@@ -93,6 +93,8 @@ export interface ExecutionTargetAdapter {
 
 export interface TerminalSpawnOptions {
   environment?: Record<string, string>;
+  /** Provider environments are complete; merging the host environment would undo instance isolation. */
+  replaceEnvironment?: boolean;
   agentLaunch?: { agent: TerminalAgentKind; executable: string; args: string[] };
 }
 
@@ -771,13 +773,18 @@ async function readWslRootPid(
   );
 }
 
-function terminalEnvironment(extra?: Record<string, string>): Record<string, string> {
+/** Ordinary shells inherit the host; Provider PTYs receive a complete, instance-owned environment. */
+export function terminalEnvironment(
+  extra?: Record<string, string>,
+  replaceEnvironment = false,
+): Record<string, string> {
   const environment: Record<string, string> = {};
-  for (const [key, value] of Object.entries(process.env))
-    if (value !== undefined) environment[key] = value;
+  if (!replaceEnvironment)
+    for (const [key, value] of Object.entries(process.env))
+      if (value !== undefined) environment[key] = value;
+  Object.assign(environment, extra);
   environment.TERM = environment.TERM || 'xterm-256color';
   environment.COLORTERM = environment.COLORTERM || 'truecolor';
-  Object.assign(environment, extra);
   return environment;
 }
 
@@ -787,6 +794,7 @@ function spawnPty(
   input: TerminalCreateParams,
   cwd: string,
   environment?: Record<string, string>,
+  replaceEnvironment = false,
 ): NodePty.IPty {
   try {
     return pty.spawn(file, args, {
@@ -794,7 +802,7 @@ function spawnPty(
       cols: input.cols,
       rows: input.rows,
       cwd,
-      env: terminalEnvironment(environment),
+      env: terminalEnvironment(environment, replaceEnvironment),
       ...(process.platform === 'win32' ? { useConpty: true } : {}),
     });
   } catch (error) {
@@ -818,8 +826,8 @@ export class LocalExecutionTargetAdapter implements ExecutionTargetAdapter {
   ): Promise<TerminalProcessHandle> {
     const file =
       process.platform === 'win32'
-        ? process.env.COMSPEC || 'cmd.exe'
-        : process.env.SHELL || '/bin/zsh';
+        ? options?.environment?.COMSPEC || process.env.COMSPEC || 'cmd.exe'
+        : options?.environment?.SHELL || process.env.SHELL || '/bin/zsh';
     const shellLaunch = this.runnerDirectory
       ? prepareLocalShellLaunch(
           file,
@@ -890,7 +898,7 @@ export class LocalExecutionTargetAdapter implements ExecutionTargetAdapter {
     const environment = agentLaunch
       ? options?.environment
       : { ...options?.environment, ...shellLaunch.environment };
-    const child = spawnPty(launchFile, args, input, cwd, environment);
+    const child = spawnPty(launchFile, args, input, cwd, environment, options?.replaceEnvironment);
     if (process.platform === 'win32') {
       try {
         const helper = await startWindowsJobHelper(child.pid);

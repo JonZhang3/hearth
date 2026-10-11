@@ -197,6 +197,7 @@ export class ProviderRegistry {
     private readonly processRegistry?: InternalProcessRegistry,
     private readonly chatAgentTools?: ChatAgentToolBridge,
     private readonly accounts?: ProviderAccountService,
+    private readonly onInstanceRemoved?: (instanceId: ProviderInstanceId) => void,
   ) {
     this.maintenance = new ProviderMaintenanceManager((instanceId) =>
       this.storage.listProviders().find((config) => config.instanceId === instanceId),
@@ -329,8 +330,11 @@ export class ProviderRegistry {
   }
 
   /** Applies the active managed account to a Provider config and builds its CLI environment. */
-  private resolveExecutionEnvironment(baseConfig: ProviderInstanceConfig) {
-    const execution = this.accounts?.resolveExecution(baseConfig) ?? {
+  private resolveExecutionEnvironment(
+    baseConfig: ProviderInstanceConfig,
+    requestedAccountId?: ProviderAccountId | null,
+  ) {
+    const execution = this.accounts?.resolveExecution(baseConfig, requestedAccountId) ?? {
       accountId: null,
       config: baseConfig,
       environmentOverrides: {},
@@ -342,10 +346,28 @@ export class ProviderRegistry {
     };
   }
 
+  /** Waits for a pending live probe before restoring an interactive CLI. */
+  async prepareTerminalLaunch(
+    instanceId: ProviderInstanceId,
+    cwd: string,
+    requestedAccountId?: ProviderAccountId | null,
+  ): Promise<ProviderTerminalLaunch> {
+    const pending = this.probeTasks.get(instanceId);
+    if (pending) await pending.task;
+    else if (this.snapshots.get(instanceId)?.status === 'checking')
+      await this.probeAdapter(this.get(instanceId));
+    return this.resolveTerminalLaunch(instanceId, cwd, requestedAccountId);
+  }
+
   /** Resolves an interactive CLI launch entirely inside Runtime-owned configuration. */
-  resolveTerminalLaunch(instanceId: ProviderInstanceId, cwd: string): ProviderTerminalLaunch {
+  resolveTerminalLaunch(
+    instanceId: ProviderInstanceId,
+    cwd: string,
+    requestedAccountId?: ProviderAccountId | null,
+  ): ProviderTerminalLaunch {
     const { accountId, config, environment } = this.resolveExecutionEnvironment(
       this.assertTerminalLaunchable(instanceId),
+      requestedAccountId,
     );
     const openCodeUrl = resolveOpenCodeServerUrl(config, environment);
     const args =
@@ -451,6 +473,7 @@ export class ProviderRegistry {
     this.maintenance.invalidate(instanceId);
     this.advanceAdapterGeneration(instanceId);
     await this.accounts?.removeAll(instanceId);
+    this.onInstanceRemoved?.(instanceId);
     const removed = this.storage.deleteProvider(instanceId);
     const current = this.storage.getProviderApplicationSettings();
     const replaceCommit = current.commitMessageModel?.instanceId === instanceId;

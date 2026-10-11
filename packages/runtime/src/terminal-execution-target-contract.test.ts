@@ -9,7 +9,24 @@ import {
   ensurePosixAgentRunner,
   recognizeTerminalAgentProcess,
   resolvePackagedNodePtyPath,
+  terminalEnvironment,
 } from './terminal-execution-target';
+
+test('Provider PTY environment replaces host variables while ordinary shells retain them', () => {
+  const previous = process.env.HEARTH_TEST_FOREIGN_ENV;
+  process.env.HEARTH_TEST_FOREIGN_ENV = 'foreign';
+  try {
+    expect(terminalEnvironment({ INSTANCE_TOKEN: 'bound' }, true)).toEqual({
+      INSTANCE_TOKEN: 'bound',
+      TERM: 'xterm-256color',
+      COLORTERM: 'truecolor',
+    });
+    expect(terminalEnvironment().HEARTH_TEST_FOREIGN_ENV).toBe('foreign');
+  } finally {
+    if (previous === undefined) delete process.env.HEARTH_TEST_FOREIGN_ENV;
+    else process.env.HEARTH_TEST_FOREIGN_ENV = previous;
+  }
+});
 
 /** Waits for a bounded asynchronous condition without hiding runner failures. */
 async function waitForCondition(

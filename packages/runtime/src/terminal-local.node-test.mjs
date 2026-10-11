@@ -3,10 +3,78 @@ import { execFile } from 'node:child_process';
 import { createRequire } from 'node:module';
 import test from 'node:test';
 import { promisify } from 'node:util';
+import { mkdtemp, rm, symlink } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const runtimeRequire = createRequire(new URL('../package.json', import.meta.url));
 const pty = runtimeRequire('node-pty');
 const execFileAsync = promisify(execFile);
+
+test(
+  'Provider PTY receives instance bindings without inheriting host secrets',
+  { skip: process.platform === 'win32' },
+  async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'hearth-provider-pty-env-'));
+    const previous = process.env.HEARTH_TEST_FOREIGN_ENV;
+    process.env.HEARTH_TEST_FOREIGN_ENV = 'foreign';
+    let child;
+    try {
+      // Run the production TypeScript adapter under Node, which owns node-pty in Runtime.
+      const compiled = join(directory, 'terminal-target.mjs');
+      await execFileAsync('bun', [
+        'build',
+        fileURLToPath(new URL('./terminal-execution-target.ts', import.meta.url)),
+        '--target=node',
+        '--outfile',
+        compiled,
+      ]);
+      await symlink(
+        fileURLToPath(new URL('../node_modules', import.meta.url)),
+        join(directory, 'node_modules'),
+        'dir',
+      );
+      const { LocalExecutionTargetAdapter } = await import(pathToFileURL(compiled).href);
+      child = await new LocalExecutionTargetAdapter(directory).spawn(
+        { target: { kind: 'local' }, cols: 80, rows: 24 },
+        directory,
+        {
+          replaceEnvironment: true,
+          environment: { PATH: '/usr/bin:/bin', INSTANCE_TOKEN: 'bound' },
+          agentLaunch: {
+            agent: 'claude',
+            executable: '/bin/sh',
+            args: [
+              '-c',
+              'printf "ENV_RESULT:%s:%s\\n" "$INSTANCE_TOKEN" "${HEARTH_TEST_FOREIGN_ENV-unset}"',
+            ],
+          },
+        },
+      );
+      let output = '';
+      const dispose = child.onData((data) => {
+        output += data;
+      });
+      try {
+        child.releaseAgentLaunch();
+        const deadline = Date.now() + 5000;
+        while (!output.includes('ENV_RESULT:bound:unset') && Date.now() < deadline)
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        assert.match(output, /ENV_RESULT:bound:unset/);
+        assert.doesNotMatch(output, /ENV_RESULT:bound:foreign/);
+      } finally {
+        dispose();
+      }
+    } finally {
+      child?.signal('SIGKILL');
+      child?.releaseOwnershipHelper(true);
+      if (previous === undefined) delete process.env.HEARTH_TEST_FOREIGN_ENV;
+      else process.env.HEARTH_TEST_FOREIGN_ENV = previous;
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);
 
 test(
   'node-pty streams Local output, resizes, and reports exit',

@@ -52,6 +52,11 @@ import {
 } from '@hearth/contracts';
 import { createTerminalTab, insertWorkspaceTab, normalizeWorkspaceSession } from '@hearth/core';
 import { HearthRuntimeError } from './errors.ts';
+import { providerBaseEnvironment } from './provider-base-environment.ts';
+import {
+  readAgentConfigEnvironment,
+  readAgentShellConfigEnvironment,
+} from './agent-session-bridge.ts';
 import type { RuntimeEventBus } from './event-bus.ts';
 import { HeadlessTerminalModel, SNAPSHOT_TOO_LARGE_MESSAGE } from './headless-terminal-model.ts';
 import { ResourceOwnershipRegistry } from './resource-ownership-registry.ts';
@@ -228,7 +233,8 @@ export class TerminalManager {
     private readonly resolveProviderLaunch: (
       instanceId: ProviderInstanceId,
       cwd: string,
-    ) => ProviderTerminalLaunch,
+      accountId?: ProviderAccountId | null,
+    ) => ProviderTerminalLaunch | Promise<ProviderTerminalLaunch>,
   ) {
     this.history = new TerminalHistoryStore(historyPath);
     for (const adapter of [
@@ -1122,6 +1128,7 @@ export class TerminalManager {
     instanceId: ProviderInstanceId,
     accountId: ProviderAccountId,
   ): Promise<void> {
+    this.agentBridge.forgetProviderHooks(instanceId, accountId);
     const owned = [...this.sessions.values()].filter(
       (managed) =>
         managed.providerAccount?.instanceId === instanceId &&
@@ -1164,18 +1171,38 @@ export class TerminalManager {
       persistedRecovery = undefined;
     }
     const resumeArgs = persistedRecovery ? buildAgentResumeArgv(persistedRecovery) : undefined;
+    let recoveredProviderLaunch: ProviderTerminalLaunch | undefined;
+    let recoveryProviderError: string | undefined;
+    if (persistedRecovery?.metadata?.providerInstanceId && resumeArgs) {
+      try {
+        recoveredProviderLaunch = await this.resolveProviderLaunch(
+          persistedRecovery.metadata.providerInstanceId,
+          persistedRecovery.cwd,
+          persistedRecovery.metadata.providerAccountId ?? null,
+        );
+        if (recoveredProviderLaunch.agent !== persistedRecovery.agentKind)
+          throw new Error('The saved Provider no longer matches the Agent kind.');
+      } catch (error) {
+        recoveredProviderLaunch = undefined;
+        recoveryProviderError = error instanceof Error ? error.message : String(error);
+      }
+    }
     const executable =
       persistedRecovery && resumeArgs
-        ? this.agentBridge.resolveExecutable(persistedRecovery.agentKind)
+        ? persistedRecovery.metadata?.providerInstanceId
+          ? recoveredProviderLaunch?.executable
+          : this.agentBridge.resolveExecutable(persistedRecovery.agentKind)
         : undefined;
     let recoveryFailureMessage = persistedRecovery
       ? !resumeArgs
         ? 'The saved Agent session locator is no longer available.'
         : process.platform === 'win32'
           ? 'Agent session recovery is not available on Windows yet.'
-          : !executable
-            ? `The ${persistedRecovery.agentKind} CLI could not be resolved from the login shell.`
-            : undefined
+          : recoveryProviderError
+            ? `The saved Provider could not be resolved: ${recoveryProviderError}`
+            : !executable
+              ? `The ${persistedRecovery.agentKind} CLI could not be resolved from the login shell.`
+              : undefined
       : undefined;
     let recovery =
       persistedRecovery && resumeArgs && executable && process.platform !== 'win32'
@@ -1212,11 +1239,27 @@ export class TerminalManager {
       input.target.kind === 'local' ? this.pendingScriptLaunches.get(paneKey) : undefined;
     let providerLaunch: ProviderTerminalLaunch | undefined;
     let providerLaunchFailureMessage: string | undefined;
-    if (!recovery && pendingProviderInstanceId) {
+    const recoveryProviderId = recovery?.record.metadata?.providerInstanceId;
+    const providerInstanceId = recoveryProviderId ?? pendingProviderInstanceId;
+    if (providerInstanceId) {
       try {
-        providerLaunch = this.resolveProviderLaunch(pendingProviderInstanceId, cwd);
+        providerLaunch =
+          recoveredProviderLaunch ??
+          (await this.resolveProviderLaunch(
+            providerInstanceId,
+            cwd,
+            recoveryProviderId ? (recovery?.record.metadata?.providerAccountId ?? null) : undefined,
+          ));
+        if (recovery && providerLaunch.agent !== recovery.record.agentKind)
+          throw new Error('The saved Provider no longer matches the Agent kind.');
       } catch (error) {
+        providerLaunch = undefined;
         providerLaunchFailureMessage = `The Provider CLI could not be started: ${error instanceof Error ? error.message : String(error)}`;
+        if (recovery) {
+          recoveryFailureMessage = providerLaunchFailureMessage;
+          this.storage.saveTerminalAgentRecovery({ ...recovery.record, status: 'failed' });
+          recovery = undefined;
+        }
       }
     }
     const launchKind = recovery?.record.agentKind ?? providerLaunch?.agent;
@@ -1233,7 +1276,7 @@ export class TerminalManager {
       rows: input.rows,
       cwd,
       createdAt,
-      ...(pendingProviderInstanceId ? { providerInstanceId: pendingProviderInstanceId } : {}),
+      ...(providerInstanceId ? { providerInstanceId } : {}),
       ...(launchKind
         ? {
             agent: {
@@ -1270,16 +1313,49 @@ export class TerminalManager {
       let priorHistory = shouldReplayPriorTerminalHistory(Boolean(recovery), false)
         ? this.history.read(input.workspaceId, input.paneId)
         : '';
+      const recoveryEnvironment =
+        !providerLaunch && recovery
+          ? {
+              ...providerBaseEnvironment(),
+              ...readAgentConfigEnvironment(recovery.record.config, recovery.record.agentKind),
+            }
+          : undefined;
+      // Hooks, recovery metadata, and the continuation shell must use the same launch environment.
+      const launchEnvironment =
+        providerLaunch?.environment ??
+        (recoveryEnvironment && recovery
+          ? {
+              ...recoveryEnvironment,
+              ...readAgentConfigEnvironment(recoveryEnvironment, recovery.record.agentKind),
+            }
+          : undefined);
+      if (launchKind && launchEnvironment) {
+        this.agentBridge.prepareProviderHooks(
+          launchKind,
+          launchEnvironment,
+          providerLaunch?.executable ?? recovery!.executable,
+          providerInstanceId && providerLaunch
+            ? { instanceId: providerInstanceId, accountId: providerLaunch.accountId }
+            : undefined,
+        );
+      }
       const bridgeInput = {
         workspaceId: input.workspaceId,
         tabId: input.tabId,
         paneId: input.paneId,
         cwd,
-        config: { ...this.agentBridge.getConfigurationEnvironment(), ...recovery?.record.config },
+        config:
+          launchKind && launchEnvironment
+            ? readAgentConfigEnvironment(launchEnvironment, launchKind)
+            : this.agentBridge.getConfigurationEnvironment(),
+        ...(launchEnvironment
+          ? { shellConfig: readAgentShellConfigEnvironment(launchEnvironment) }
+          : {}),
+        ...(launchKind ? { providerKind: launchKind } : {}),
         ...(recovery?.record.sessionFile ? { sessionFile: recovery.record.sessionFile } : {}),
-        ...(pendingProviderInstanceId && providerLaunch
+        ...(providerInstanceId && providerLaunch
           ? {
-              providerInstanceId: pendingProviderInstanceId,
+              providerInstanceId,
               providerAccountId: providerLaunch.accountId,
               providerKind: providerLaunch.agent,
             }
@@ -1293,17 +1369,23 @@ export class TerminalManager {
             : undefined;
       let processHandle: TerminalProcessHandle;
       let recoveryLaunchFailed = false;
-      const agentLaunch = recovery
-        ? { agent: recovery.record.agentKind, executable: recovery.executable, args: recovery.args }
+      let agentLaunch = recovery
+        ? {
+            agent: recovery.record.agentKind,
+            executable: providerLaunch?.executable ?? recovery.executable,
+            args: [...(providerLaunch?.args ?? []), ...recovery.args],
+          }
         : providerLaunch;
       try {
         processHandle = await adapter.spawn(input, cwd, {
           environment: {
-            ...this.agentBridge.getLaunchEnvironment(),
-            ...providerLaunch?.environment,
+            ...launchEnvironment,
+            ...(launchEnvironment
+              ? this.agentBridge.getProviderLaunchEnvironment()
+              : this.agentBridge.getLaunchEnvironment()),
             ...bridgeBinding?.env,
-            ...recovery?.record.config,
           },
+          replaceEnvironment: Boolean(agentLaunch),
           ...(agentLaunch ? { agentLaunch } : {}),
         });
       } catch (error) {
@@ -1321,8 +1403,12 @@ export class TerminalManager {
           });
         } else {
           providerLaunchFailureMessage = `The Provider CLI launcher could not start: ${error instanceof Error ? error.message : String(error)}`;
-          this.agentBridge.clearProviderIdentity(bridgeBinding?.token);
         }
+        this.agentBridge.clearProviderIdentity(bridgeBinding?.token);
+        providerLaunch = undefined;
+        agentLaunch = undefined;
+        delete creating.providerInstanceId;
+        delete creating.agent;
         try {
           if (recoveryLaunchFailed)
             priorHistory = this.history.read(input.workspaceId, input.paneId);
@@ -1432,10 +1518,10 @@ export class TerminalManager {
         agentTitleRefreshPending: false,
         agentTitleRefreshedAt: 0,
         ...(bridgeBinding ? { bridgeToken: bridgeBinding.token } : {}),
-        ...(pendingProviderInstanceId && providerLaunch?.accountId
+        ...(providerInstanceId && providerLaunch?.accountId
           ? {
               providerAccount: {
-                instanceId: pendingProviderInstanceId,
+                instanceId: providerInstanceId,
                 accountId: providerLaunch.accountId,
               },
             }
@@ -1771,6 +1857,7 @@ export class TerminalManager {
         record.agentKind === agent.kind
       ) {
         const metadata = {
+          ...record.metadata,
           title: agent.chatTitle,
           titleSource: agent.chatTitleSource,
           customTitle: agent.customTitle,

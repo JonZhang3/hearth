@@ -18,6 +18,7 @@ import {
 } from '@hearth/contracts';
 import { AsyncQueue } from '../async-queue.ts';
 import { HearthRuntimeError } from '../errors.ts';
+import { providerBaseEnvironment } from '../provider-base-environment.ts';
 
 export function now(): string {
   return new Date().toISOString();
@@ -197,12 +198,12 @@ export function makeEventQueue(): AsyncQueue<ProviderRuntimeEvent> {
   return new AsyncQueue<ProviderRuntimeEvent>();
 }
 
-/** Resolves configured environment variable names without persisting their values. */
+/** Builds an instance-owned environment without inheriting unrelated startup configuration or secrets. */
 export function providerEnvironment(
   config: ProviderInstanceConfig,
   overrides: NodeJS.ProcessEnv = {},
 ): NodeJS.ProcessEnv {
-  const environment: NodeJS.ProcessEnv = { ...process.env };
+  const environment = providerBaseEnvironment();
   if (config.kind === 'codex') {
     const codexHome = prepareCodexHome(config);
     if (codexHome) environment.CODEX_HOME = codexHome;
@@ -212,6 +213,7 @@ export function providerEnvironment(
   for (const [targetName, sourceName] of Object.entries(config.environmentVariables ?? {})) {
     const value = process.env[sourceName];
     if (value !== undefined) environment[targetName] = value;
+    else delete environment[targetName];
   }
   for (const [name, value] of Object.entries(overrides)) {
     if (value === undefined) delete environment[name];

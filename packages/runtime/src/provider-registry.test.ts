@@ -1313,6 +1313,15 @@ describe('Provider settings registry', () => {
 
     const first = registry.refresh(TEXT_GENERATION_CONFIG.instanceId);
     const second = registry.refresh(TEXT_GENERATION_CONFIG.instanceId);
+    let launched = false;
+    const launch = registry
+      .prepareTerminalLaunch(TEXT_GENERATION_CONFIG.instanceId, '/workspace')
+      .then((value) => {
+        launched = true;
+        return value;
+      });
+    await Promise.resolve();
+    expect(launched).toBeFalse();
     expect(probeCount).toBe(1);
     resolveProbe({
       instanceId: TEXT_GENERATION_CONFIG.instanceId,
@@ -1327,6 +1336,8 @@ describe('Provider settings registry', () => {
       checkedAt: '2026-09-05T00:00:00.000Z',
     });
     await Promise.all([first, second]);
+    expect(await launch).toMatchObject({ agent: 'codex', executable: 'codex' });
+    expect(probeCount).toBe(1);
   });
 
   test('does not let a stale probe verify a replacement adapter generation', async () => {

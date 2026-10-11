@@ -26,6 +26,194 @@ import {
   waitForExitOrTimeout,
 } from './terminal-manager.ts';
 import type { TerminalAgentRecoveryRecord } from './storage.ts';
+import type { TerminalSpawnOptions } from './terminal-execution-target.ts';
+
+test.each([
+  [false, false],
+  [true, false],
+  [false, true],
+  [true, true],
+])(
+  'Terminal recovery preserves launch configuration (launcher failure: %s, legacy: %s)',
+  async (failLauncher, legacy) => {
+    if (process.platform === 'win32') return;
+    const directory = await mkdtemp(join(tmpdir(), 'hearth-provider-recovery-isolation-'));
+    const previousHome = process.env.HOME;
+    const legacyHome = join(directory, 'legacy-home');
+    if (legacy) process.env.HOME = legacyHome;
+    const workspaceId = WorkspaceIdSchema.parse('workspace-provider-env');
+    const tabId = TerminalTabIdSchema.parse('tab-provider-env');
+    const paneId = TerminalPaneIdSchema.parse('pane-provider-env');
+    const accountId = ProviderAccountIdSchema.parse('11111111-1111-4111-8111-111111111111');
+    let record: TerminalAgentRecoveryRecord = {
+      workspaceId,
+      tabId,
+      paneId,
+      agentKind: 'claude',
+      providerSessionId: 'session-owned',
+      cwd: directory,
+      config: { CODEX_HOME: '/foreign-codex', CLAUDE_CONFIG_DIR: '/old-claude' },
+      ...(legacy
+        ? {}
+        : {
+            metadata: {
+              providerInstanceId: 'claude-instance' as ProviderInstanceId,
+              providerAccountId: accountId,
+            },
+          }),
+      status: 'live',
+      capturedAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    const resolved: unknown[][] = [];
+    let spawned: TerminalSpawnOptions | undefined;
+    let registeredConfig: unknown;
+    let registeredShellConfig: unknown;
+    let cleared = false;
+    let spawnCount = 0;
+    const manager = new TerminalManager(
+      RuntimeInstanceIdSchema.parse('runtime-provider-env'),
+      {
+        getWorkspace: () => ({ id: workspaceId, path: directory, availability: 'available' }),
+        getTerminalAgentRecovery: () => record,
+        saveTerminalAgentRecovery: (next: TerminalAgentRecoveryRecord) => {
+          record = next;
+        },
+        listWorkspaceSessions: () => [],
+      } as never,
+      { publish() {} } as never,
+      {} as never,
+      directory,
+      {
+        forgetProviderHooks() {},
+        prepareProviderHooks() {},
+        getConfigurationEnvironment: () => ({ CODEX_HOME: '/foreign-codex' }),
+        getLaunchEnvironment: () => ({ CODEX_HOME: '/foreign-codex' }),
+        getProviderLaunchEnvironment: () => ({}),
+        clearProviderIdentity() {
+          cleared = true;
+        },
+        preserveRecoveryOnEnd() {},
+        resolveExecutable: () => (legacy ? '/custom/claude' : undefined),
+        register: (input: { config: unknown; shellConfig: unknown }) => {
+          registeredConfig = input.config;
+          registeredShellConfig = input.shellConfig;
+          return undefined;
+        },
+        unregister() {},
+      } as never,
+      async (instance, cwd, account) => {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        resolved.push([instance, cwd, account]);
+        return {
+          agent: 'claude',
+          accountId,
+          executable: '/custom/claude',
+          args: ['--verbose'],
+          environment: {
+            PATH: '/usr/bin',
+            HOME: '/instance-home',
+            CLAUDE_CONFIG_DIR: '/original-account',
+            INSTANCE_TOKEN: 'fake-bound',
+          },
+        };
+      },
+    );
+    const internals = manager as unknown as {
+      adapters: Map<string, unknown>;
+      sessions: Map<string, { session: { state: string } }>;
+    };
+    internals.adapters.set('local', {
+      kind: 'local',
+      spawn: async (_input: unknown, _cwd: unknown, options: TerminalSpawnOptions) => {
+        spawned = options;
+        if (failLauncher && ++spawnCount === 1) throw new Error('fake launcher failure');
+        return {
+          identity: { pid: 100, creationTime: 1 },
+          ownershipScope: { kind: 'windows-job', id: 'job:test' },
+          target: { kind: 'local' },
+          shellName: 'sh',
+          commandMarkers: false,
+          resolveCwd: async () => directory,
+          inspectClose: async () => ({ requiresConfirmation: false }),
+          inspectForeground: async () => ({ kind: 'shell' }),
+          onData: () => () => {},
+          onExit: () => () => {},
+          write() {},
+          resize() {},
+          pause() {},
+          resume() {},
+          clear() {},
+          releaseAgentLaunch() {},
+          signal() {},
+          releaseOwnershipHelper() {},
+        };
+      },
+    });
+    let sessionId: string | undefined;
+    try {
+      const created = await manager.create({
+        workspaceId,
+        tabId,
+        paneId,
+        target: { kind: 'local' },
+        cwd: { kind: 'workspace' },
+        cols: 80,
+        rows: 24,
+      });
+      sessionId = created.session.id;
+      expect(resolved).toEqual(legacy ? [] : [['claude-instance', directory, accountId]]);
+      if (failLauncher) {
+        expect(cleared).toBeTrue();
+        expect(spawnCount).toBe(2);
+        expect(spawned?.agentLaunch).toBeUndefined();
+        expect(created.session.providerInstanceId).toBeUndefined();
+        expect(created.session.agent).toBeUndefined();
+        expect((internals.sessions.get(sessionId) as any).providerAccount).toBeUndefined();
+        expect(record.status).toBe('failed');
+        return;
+      }
+      expect(spawned?.replaceEnvironment).toBe(true);
+      if (legacy) {
+        expect(spawned?.environment?.HOME).toBe(legacyHome);
+        expect(spawned?.environment?.CLAUDE_CONFIG_DIR).toBe('/old-claude');
+        expect(spawned?.environment?.CODEX_HOME).toBeUndefined();
+      } else {
+        expect(spawned?.environment).toEqual({
+          PATH: '/usr/bin',
+          HOME: '/instance-home',
+          CLAUDE_CONFIG_DIR: '/original-account',
+          INSTANCE_TOKEN: 'fake-bound',
+        });
+      }
+      expect(spawned?.agentLaunch).toEqual({
+        agent: 'claude',
+        executable: '/custom/claude',
+        args: legacy ? ['--resume', 'session-owned'] : ['--verbose', '--resume', 'session-owned'],
+      });
+      const home = legacy ? legacyHome : '/instance-home';
+      expect(registeredConfig).toEqual({
+        CLAUDE_CONFIG_DIR: legacy ? '/old-claude' : '/original-account',
+      });
+      expect(registeredShellConfig).toEqual({
+        CODEX_HOME: join(home, '.codex'),
+        CLAUDE_CONFIG_DIR: legacy ? '/old-claude' : '/original-account',
+        OPENCODE_CONFIG_DIR: join(home, '.config', 'opencode'),
+        PI_CODING_AGENT_DIR: join(home, '.pi', 'agent'),
+      });
+      expect(record.metadata?.providerAccountId).toBe(legacy ? undefined : accountId);
+    } finally {
+      try {
+        if (sessionId) internals.sessions.get(sessionId)!.session.state = 'exited';
+        await manager.closeAll();
+        await rm(directory, { recursive: true, force: true });
+      } finally {
+        if (previousHome === undefined) delete process.env.HOME;
+        else process.env.HOME = previousHome;
+      }
+    }
+  },
+);
 
 describe('Terminal close lifecycle', () => {
   test('does not let an in-flight process audit delete the shutdown checkpoint', async () => {
@@ -277,6 +465,8 @@ describe('Terminal close lifecycle', () => {
       {} as never,
       directory,
       {
+        forgetProviderHooks() {},
+        prepareProviderHooks() {},
         getConfigurationEnvironment: () => ({}),
         getLaunchEnvironment: () => ({}),
         register: () => undefined,
@@ -757,6 +947,8 @@ test('publishes live Terminal output despite another pane failing history evicti
     {} as never,
     directory,
     {
+      forgetProviderHooks() {},
+      prepareProviderHooks() {},
       getConfigurationEnvironment: () => ({}),
       getLaunchEnvironment: () => ({}),
       register: () => undefined,
@@ -908,7 +1100,7 @@ test('removes account recovery after session cleanup even when history persisten
     { publish: () => {} } as never,
     {} as never,
     directory,
-    { unregister: () => (bridgeUnregistered = true) } as never,
+    { forgetProviderHooks() {}, unregister: () => (bridgeUnregistered = true) } as never,
     () => {
       throw new Error('No Provider launch expected.');
     },

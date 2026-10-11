@@ -48,6 +48,12 @@ const CONFIG_ENV_KEYS = [
   'PI_CODING_AGENT_DIR',
 ] as const;
 const AGENT_KINDS = TerminalAgentKindSchema.options;
+const CONFIG_ENV_BY_AGENT: Record<TerminalAgentKind, string> = {
+  codex: 'CODEX_HOME',
+  claude: 'CLAUDE_CONFIG_DIR',
+  opencode: 'OPENCODE_CONFIG_DIR',
+  pi: 'PI_CODING_AGENT_DIR',
+};
 const execFileAsync = promisify(execFile);
 const ENDPOINT_FILE_NAME = 'endpoint.env';
 
@@ -89,6 +95,8 @@ interface BridgeBinding {
   paneId: string;
   cwd: string;
   config: Record<string, string>;
+  /** Config roots available after the Provider runner transitions to a login shell. */
+  shellConfig?: Record<string, string>;
   preserveRecoveryOnEnd: boolean;
   turnSequence: number;
   providerSessionId?: string;
@@ -105,6 +113,16 @@ export class AgentSessionBridge {
   private readonly bindings = new Map<string, BridgeBinding>();
   private server?: Server;
   private endpoint?: string;
+  private readonly providerHookTargets = new Map<
+    string,
+    {
+      probe: AgentRuntimeProbe;
+      owners: Map<
+        string,
+        { instanceId: ProviderInstanceId; accountId: ProviderAccountId | null } | undefined
+      >;
+    }
+  >();
   private probe: AgentRuntimeProbe = { environment: {}, executables: {} };
   private updateListener?: (update: AgentHookUpdate) => void;
   private claudeStatusLineListener?: (update: ClaudeStatusLineUpdate) => void;
@@ -161,6 +179,11 @@ export class AgentSessionBridge {
       if (generation !== this.reconciliationGeneration) return;
       if (enabled) installManagedAgentHooks(this.scriptsDirectory, this.probe);
       else removeManagedAgentHooks(this.scriptsDirectory, this.probe);
+      for (const { probe } of this.providerHookTargets.values()) {
+        const kinds = Object.keys(probe.executables) as TerminalAgentKind[];
+        if (enabled) installManagedAgentHooks(this.scriptsDirectory, probe);
+        else removeManagedAgentHooks(this.scriptsDirectory, probe, kinds);
+      }
     });
     this.reconciliationTail = reconciliation.catch(() => undefined);
     await Promise.all([reconciliation, wslReconciliation]);
@@ -184,7 +207,11 @@ export class AgentSessionBridge {
     const spoolFile = join(spoolDirectory, `${paneHash}.jsonl`);
     this.bindings.set(token, {
       ...binding,
-      config: { ...this.probe.environment, ...binding.config },
+      config: binding.providerKind
+        ? { ...binding.config }
+        : { ...this.probe.environment, ...binding.config },
+      // Provider runners inherit their launch environment, not the global shell probe.
+      shellConfig: { ...(binding.shellConfig ?? this.probe.environment) },
       preserveRecoveryOnEnd: false,
       turnSequence: 0,
       spoolFile,
@@ -329,6 +356,9 @@ export class AgentSessionBridge {
     delete binding.providerInstanceId;
     delete binding.providerAccountId;
     delete binding.providerKind;
+    delete binding.sessionFile;
+    binding.config = { ...this.probe.environment };
+    binding.shellConfig = { ...this.probe.environment };
   }
 
   /** Keeps the last verified recovery point while application shutdown terminates the Agent. */
@@ -354,6 +384,46 @@ export class AgentSessionBridge {
     };
   }
 
+  /** Installs hooks in the final CLI directory, including accounts absent from the shell probe. */
+  prepareProviderHooks(
+    agent: TerminalAgentKind,
+    environment: NodeJS.ProcessEnv,
+    executable: string,
+    owner?: { instanceId: ProviderInstanceId; accountId: ProviderAccountId | null },
+  ): void {
+    const config = readAgentConfigEnvironment(environment, agent);
+    const probe: AgentRuntimeProbe = { environment: config, executables: { [agent]: executable } };
+    const key = JSON.stringify([agent, config]);
+    const target = this.providerHookTargets.get(key) ?? {
+      probe,
+      owners: new Map<string, typeof owner>(),
+    };
+    target.probe = probe;
+    target.owners.set(JSON.stringify(owner ? [owner.instanceId, owner.accountId] : null), owner);
+    this.providerHookTargets.set(key, target);
+    if (this.hooksEnabled) installManagedAgentHooks(this.scriptsDirectory, probe);
+    else removeManagedAgentHooks(this.scriptsDirectory, probe, [agent]);
+  }
+
+  /** Deleted Providers and accounts must not be recreated by a later hooks preference change. */
+  forgetProviderHooks(instanceId: ProviderInstanceId, accountId?: ProviderAccountId): void {
+    for (const [key, target] of this.providerHookTargets) {
+      for (const [ownerKey, owner] of target.owners) {
+        if (
+          owner?.instanceId === instanceId &&
+          (accountId === undefined || owner.accountId === accountId)
+        )
+          target.owners.delete(ownerKey);
+      }
+      if (target.owners.size === 0) this.providerHookTargets.delete(key);
+    }
+  }
+
+  /** Provider launches supply their own PATH and config directories; only hook control is shared. */
+  getProviderLaunchEnvironment(): Record<string, string> {
+    return !this.hooksEnabled ? disabledHookEnvironment() : {};
+  }
+
   /** Resolves the current Provider-owned title for one authenticated Terminal binding. */
   async resolveSessionTitle(
     token: string,
@@ -366,8 +436,21 @@ export class AgentSessionBridge {
       kind,
       providerSessionId,
       sessionFile: binding.sessionFile,
-      config: binding.config,
+      config: this.configurationForAgent(binding, kind),
     });
+  }
+
+  /** Keep the launched Provider isolated while resolving later shell-launched Agents independently. */
+  private configurationForAgent(
+    binding: BridgeBinding,
+    kind: TerminalAgentKind,
+  ): Record<string, string> {
+    return readAgentConfigEnvironment(
+      binding.providerKind && binding.providerKind !== kind
+        ? (binding.shellConfig ?? this.probe.environment)
+        : binding.config,
+      kind,
+    );
   }
 
   async close(): Promise<void> {
@@ -445,13 +528,32 @@ export class AgentSessionBridge {
         (source !== 'pi' || normalized.session.sessionFile)
       ) {
         const now = new Date().toISOString();
+        const previous =
+          binding.providerInstanceId && binding.providerKind === source
+            ? this.storage.getTerminalAgentRecovery(
+                binding.workspaceId,
+                binding.tabId,
+                binding.paneId,
+              )
+            : undefined;
         this.storage.saveTerminalAgentRecovery({
           workspaceId: binding.workspaceId,
           tabId: binding.tabId,
           paneId: binding.paneId,
           cwd: binding.cwd,
-          config: binding.config,
+          config: this.configurationForAgent(binding, source),
           agentKind: source,
+          ...(binding.providerInstanceId && binding.providerKind === source
+            ? {
+                metadata: {
+                  ...(previous?.providerSessionId === normalized.session.id
+                    ? previous.metadata
+                    : {}),
+                  providerInstanceId: binding.providerInstanceId,
+                  providerAccountId: binding.providerAccountId ?? null,
+                },
+              }
+            : {}),
           providerSessionId: normalized.session.id,
           ...(normalized.session.sessionFile
             ? { sessionFile: normalized.session.sessionFile }
@@ -522,7 +624,7 @@ export class AgentSessionBridge {
         kind,
         providerSessionId,
         sessionFile,
-        config: binding.config,
+        config: this.configurationForAgent(binding, kind),
         afterByteOffset,
       });
       const currentBinding = this.bindings.get(token);
@@ -903,13 +1005,29 @@ function clearSpoolFile(path: string): void {
 /** Returns only configuration locations required to reopen provider-owned state. */
 export function readAgentConfigEnvironment(
   env: NodeJS.ProcessEnv = process.env,
+  kind?: TerminalAgentKind,
 ): Record<string, string> {
   const result: Record<string, string> = {};
   for (const key of CONFIG_ENV_KEYS) {
-    const value = env[key]?.trim();
+    if (kind && key !== CONFIG_ENV_BY_AGENT[kind]) continue;
+    const home = env.HOME || env.USERPROFILE;
+    const defaults: Record<string, string | undefined> = home
+      ? {
+          CODEX_HOME: join(home, '.codex'),
+          CLAUDE_CONFIG_DIR: join(home, '.claude'),
+          OPENCODE_CONFIG_DIR: join(env.XDG_CONFIG_HOME || join(home, '.config'), 'opencode'),
+          PI_CODING_AGENT_DIR: join(home, '.pi', 'agent'),
+        }
+      : {};
+    const value = (env[key] ?? (kind ? defaults[key] : undefined))?.trim();
     if (value && isAbsolute(value)) result[key] = value;
   }
   return result;
+}
+
+/** Captures explicit and home-derived roots for every Agent the Provider's continuation shell can launch. */
+export function readAgentShellConfigEnvironment(env: NodeJS.ProcessEnv): Record<string, string> {
+  return Object.assign({}, ...AGENT_KINDS.map((kind) => readAgentConfigEnvironment(env, kind)));
 }
 
 export function buildAgentResumeArgv(record: TerminalAgentRecoveryRecord): string[] | undefined {
@@ -1060,11 +1178,15 @@ export function installManagedAgentHooks(scriptsDirectory: string, probe: AgentR
 }
 
 /** Removes only entries and files carrying this Runtime's marker. */
-export function removeManagedAgentHooks(scriptsDirectory: string, probe: AgentRuntimeProbe): void {
-  const removals = [
-    () => removeClaudeHook(probe.environment.CLAUDE_CONFIG_DIR),
-    () => removeCodexHook(probe.environment.CODEX_HOME),
-    () =>
+export function removeManagedAgentHooks(
+  scriptsDirectory: string,
+  probe: AgentRuntimeProbe,
+  kinds: readonly TerminalAgentKind[] = AGENT_KINDS,
+): void {
+  const removals: Record<TerminalAgentKind, () => void> = {
+    claude: () => removeClaudeHook(probe.environment.CLAUDE_CONFIG_DIR),
+    codex: () => removeCodexHook(probe.environment.CODEX_HOME),
+    opencode: () =>
       removeManagedFile(
         join(
           probe.environment.OPENCODE_CONFIG_DIR || join(homedir(), '.config', 'opencode'),
@@ -1072,7 +1194,7 @@ export function removeManagedAgentHooks(scriptsDirectory: string, probe: AgentRu
           `${MANAGED_MARKER}.js`,
         ),
       ),
-    () =>
+    pi: () =>
       removeManagedFile(
         join(
           probe.environment.PI_CODING_AGENT_DIR || join(homedir(), '.pi', 'agent'),
@@ -1080,22 +1202,23 @@ export function removeManagedAgentHooks(scriptsDirectory: string, probe: AgentRu
           `${MANAGED_MARKER}.ts`,
         ),
       ),
-  ];
-  for (const remove of removals) {
+  };
+  for (const kind of kinds) {
     try {
-      remove();
+      removals[kind]();
     } catch {
       /* One inaccessible integration must not block the others. */
     }
   }
-  for (const agent of AGENT_KINDS) {
+  for (const agent of kinds) {
     removeManagedFile(join(scriptsDirectory, `${MANAGED_MARKER}-${agent}.sh`));
     removeManagedFile(join(scriptsDirectory, `${MANAGED_MARKER}-${agent}.ps1`));
   }
+  if (!kinds.includes('claude')) return;
   removeManagedFile(join(scriptsDirectory, `${CLAUDE_STATUSLINE_SCRIPT}.sh`));
   removeManagedFile(join(scriptsDirectory, `${CLAUDE_STATUSLINE_SCRIPT}.ps1`));
   try {
-    unlinkSync(join(scriptsDirectory, CLAUDE_STATUSLINE_MARKER));
+    unlinkSync(claudeStatusLineMarkerPath(scriptsDirectory, probe.environment.CLAUDE_CONFIG_DIR));
   } catch {
     /* A missing marker needs no cleanup. */
   }
@@ -1259,6 +1382,16 @@ function readHooksMap(config: Record<string, unknown>): Record<string, unknown> 
   return isRecord(config.hooks) ? { ...config.hooks } : undefined;
 }
 
+/** Keep the user's statusLine deletion scoped to the config file that was installed. */
+function claudeStatusLineMarkerPath(scriptsDirectory: string, configDirectory?: string): string {
+  const configPath = join(configDirectory || join(homedir(), '.claude'), 'settings.json');
+  const ownedPath = resolveManagedWritePath(configPath);
+  if (ownedPath === join(homedir(), '.claude', 'settings.json'))
+    return join(scriptsDirectory, CLAUDE_STATUSLINE_MARKER);
+  const key = createHash('sha256').update(ownedPath).digest('hex');
+  return join(scriptsDirectory, `${CLAUDE_STATUSLINE_MARKER}-${key}`);
+}
+
 function installClaudeHook(
   scriptPath: string,
   statusLineScriptPath: string,
@@ -1290,7 +1423,7 @@ function installClaudeHook(
   }
   const statusLine = isRecord(config.statusLine) ? config.statusLine : undefined;
   const statusLineCommand = statusLine?.command;
-  const markerPath = join(scriptsDirectory, CLAUDE_STATUSLINE_MARKER);
+  const markerPath = claudeStatusLineMarkerPath(scriptsDirectory, configDirectory);
   const mayInstallStatusLine =
     managedClaudeStatusLineMatches(statusLineCommand) ||
     (statusLineCommand === undefined && !existsSync(markerPath));

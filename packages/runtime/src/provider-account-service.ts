@@ -650,26 +650,32 @@ function claudeAccountEnvironment(authPath: string): NodeJS.ProcessEnv {
 
 /** Resolves the Codex home that the system default account uses. */
 function sharedCodexHome(config: ProviderInstanceConfig): string {
-  if (config.homePath) return expandHome(config.homePath);
-  const inherited = process.env.CODEX_HOME;
-  return inherited && isAbsolute(inherited) ? inherited : join(homedir(), '.codex');
+  const env = providerEnvironment(config);
+  const home = env.CODEX_HOME;
+  return home && isAbsolute(home) ? home : join(env.HOME || env.USERPROFILE || homedir(), '.codex');
 }
 
-/** Resolves the Claude configuration directory that the system default account uses. */
+/** Resolves the same Claude configuration directory used by the instance CLI. */
 function sharedClaudeConfigDir(config: ProviderInstanceConfig): string {
-  return inheritedClaudeConfigDir(config) ?? join(expandHome(config.homePath || '~'), '.claude');
+  const env = providerEnvironment(config);
+  return (
+    inheritedClaudeConfigDir(config) ?? join(env.HOME || env.USERPROFILE || homedir(), '.claude')
+  );
 }
 
-/** Returns the relocated Claude configuration that a Provider without its own home inherits. */
+/** Only an explicit instance binding can relocate the Claude configuration directory. */
 function inheritedClaudeConfigDir(config: ProviderInstanceConfig): string | undefined {
-  const inherited = config.homePath ? undefined : process.env.CLAUDE_CONFIG_DIR;
-  return inherited && isAbsolute(inherited) ? inherited : undefined;
+  const directory = providerEnvironment(config).CLAUDE_CONFIG_DIR;
+  return directory && isAbsolute(directory) ? directory : undefined;
 }
 
-/** Resolves the system default `.claude.json`, which lives outside `.claude` unless relocated. */
+/** Claude stores `.claude.json` outside `.claude` unless the config directory is relocated. */
 function sharedClaudeStatePath(config: ProviderInstanceConfig): string {
-  const inherited = inheritedClaudeConfigDir(config);
-  return join(inherited ?? expandHome(config.homePath || '~'), '.claude.json');
+  const env = providerEnvironment(config);
+  return join(
+    inheritedClaudeConfigDir(config) ?? env.HOME ?? env.USERPROFILE ?? homedir(),
+    '.claude.json',
+  );
 }
 
 function isDefinitiveAbsence(error: unknown): boolean {

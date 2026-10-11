@@ -145,6 +145,7 @@ export class RuntimeHost {
         mcpEndpoint: (threadId) => this.chatAgentToolServer.endpoint(threadId),
       },
       this.providerAccounts,
+      (instanceId) => this.agentSessions.forgetProviderHooks(instanceId),
     );
     this.providerAccountUsage = new ProviderAccountUsageService(
       this.providers,
@@ -179,7 +180,8 @@ export class RuntimeHost {
       this.sshTargets,
       historyPath,
       this.agentSessions,
-      (instanceId, cwd) => this.providers.resolveTerminalLaunch(instanceId, cwd),
+      (instanceId, cwd, accountId) =>
+        this.providers.prepareTerminalLaunch(instanceId, cwd, accountId),
     );
     this.scripts = new ScriptManager(this.storage, this.events, this.sessions, this.terminals);
     this.terminals.setScriptLifecycle(this.scripts);

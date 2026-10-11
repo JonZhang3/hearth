@@ -1,5 +1,9 @@
 import { describe, expect, test } from 'bun:test';
-import { ProviderInstanceIdSchema } from '@hearth/contracts';
+import {
+  ProviderAccountIdSchema,
+  ProviderInstanceIdSchema,
+  ProviderApplicationSettingsSchema,
+} from '@hearth/contracts';
 import {
   existsSync,
   mkdirSync,
@@ -11,6 +15,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { ProviderRegistry } from './provider-registry.ts';
 import type { RuntimeStorage, TerminalAgentRecoveryRecord } from './storage.ts';
 import {
   AgentSessionBridge,
@@ -21,9 +26,347 @@ import {
   buildPiExtensionSource,
   installManagedAgentHooks,
   readAgentConfigEnvironment,
+  readAgentShellConfigEnvironment,
   removeManagedAgentHooks,
   type AgentRuntimeProbe,
 } from './agent-session-bridge.ts';
+
+test('Provider hook recovery retains instance ownership and excludes unrelated config roots', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'hearth-provider-recovery-env-'));
+  const restore = isolateAgentConfigEnv(directory);
+  let record: TerminalAgentRecoveryRecord | undefined;
+  const bridge = new AgentSessionBridge(
+    {
+      saveTerminalAgentRecovery: (value: TerminalAgentRecoveryRecord) => {
+        record = value;
+      },
+      getTerminalAgentRecovery: () => record,
+      deleteTerminalAgentRecovery() {},
+    } as unknown as RuntimeStorage,
+    directory,
+  );
+  try {
+    await bridge.start();
+    const registration = bridge.register({
+      workspaceId: 'workspace',
+      tabId: 'tab',
+      paneId: 'pane',
+      cwd: directory,
+      config: { CLAUDE_CONFIG_DIR: join(directory, 'instance-claude') },
+      providerInstanceId: ProviderInstanceIdSchema.parse('claude-instance'),
+      providerAccountId: null,
+      providerKind: 'claude',
+    });
+    const post = () =>
+      fetch(`${registration.env.HEARTH_AGENT_SESSION_ENDPOINT}/hook/claude`, {
+        method: 'POST',
+        headers: { 'x-hearth-agent-session-token': registration.token },
+        body: JSON.stringify({ hook_event_name: 'SessionStart', session_id: 'session-owned' }),
+      });
+    expect((await post()).status).toBe(204);
+    expect(record?.config).toEqual({ CLAUDE_CONFIG_DIR: join(directory, 'instance-claude') });
+    expect(record?.metadata).toEqual({
+      providerInstanceId: ProviderInstanceIdSchema.parse('claude-instance'),
+      providerAccountId: null,
+    });
+    if (record) record.metadata!.title = 'Keep title';
+    expect((await post()).status).toBe(204);
+    expect(record?.metadata?.title).toBe('Keep title');
+    expect(bridge.getProviderLaunchEnvironment().CODEX_HOME).toBeUndefined();
+  } finally {
+    await bridge.close();
+    restore();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('a shell-launched Agent uses its own config root after a Provider CLI exits', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'hearth-switched-agent-config-'));
+  const restore = isolateAgentConfigEnv(directory);
+  let record: TerminalAgentRecoveryRecord | undefined;
+  const bridge = new AgentSessionBridge(
+    {
+      saveTerminalAgentRecovery: (value: TerminalAgentRecoveryRecord) => {
+        record = value;
+      },
+      getTerminalAgentRecovery: () => record,
+      deleteTerminalAgentRecovery() {},
+    } as unknown as RuntimeStorage,
+    directory,
+  );
+  try {
+    await bridge.start();
+    const ownCodex = join(directory, 'own-codex');
+    const registration = bridge.register({
+      workspaceId: 'workspace',
+      tabId: 'tab',
+      paneId: 'pane',
+      cwd: directory,
+      config: { CODEX_HOME: ownCodex },
+      shellConfig: readAgentShellConfigEnvironment({
+        CODEX_HOME: ownCodex,
+        CLAUDE_CONFIG_DIR: join(directory, 'config-claude'),
+      }),
+      providerInstanceId: ProviderInstanceIdSchema.parse('codex-instance'),
+      providerAccountId: null,
+      providerKind: 'codex',
+    });
+    const post = async (kind: 'codex' | 'claude') => {
+      const response = await fetch(
+        `${registration.env.HEARTH_AGENT_SESSION_ENDPOINT}/hook/${kind}`,
+        {
+          method: 'POST',
+          headers: { 'x-hearth-agent-session-token': registration.token },
+          body: JSON.stringify(
+            kind === 'claude'
+              ? { hook_event_name: 'SessionStart', session_id: 'claude-switched' }
+              : { hook_event_name: 'SessionStart', session_id: 'codex-original' },
+          ),
+        },
+      );
+      expect(response.status).toBe(204);
+    };
+    await post('codex');
+    expect(record?.config).toEqual({ CODEX_HOME: ownCodex });
+    await post('claude');
+    expect(record?.agentKind).toBe('claude');
+    expect(record?.config).toEqual({ CLAUDE_CONFIG_DIR: join(directory, 'config-claude') });
+    expect(record?.metadata?.providerInstanceId).toBeUndefined();
+    await post('codex');
+    expect(record?.config).toEqual({ CODEX_HOME: ownCodex });
+    expect(record?.metadata?.providerInstanceId).toBe(
+      ProviderInstanceIdSchema.parse('codex-instance'),
+    );
+  } finally {
+    await bridge.close();
+    restore();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test.each([false, true])(
+  'shell-launched Agent recovery uses instance HOME and explicit roots (explicit: %s)',
+  async (explicitRoot) => {
+    const directory = mkdtempSync(join(tmpdir(), 'hearth-shell-default-agent-roots-'));
+    const restore = isolateAgentConfigEnv(directory);
+    let record: TerminalAgentRecoveryRecord | undefined;
+    const bridge = new AgentSessionBridge(
+      {
+        saveTerminalAgentRecovery: (value: TerminalAgentRecoveryRecord) => {
+          record = value;
+        },
+        getTerminalAgentRecovery: () => record,
+        deleteTerminalAgentRecovery() {},
+      } as unknown as RuntimeStorage,
+      directory,
+    );
+    try {
+      await bridge.start();
+      const home = join(directory, 'instance-home');
+      const xdg = join(directory, 'instance-xdg');
+      const codexRoot = explicitRoot ? join(directory, 'explicit-codex') : join(home, '.codex');
+      const environment = {
+        HOME: home,
+        XDG_CONFIG_HOME: xdg,
+        ...(explicitRoot ? { CODEX_HOME: codexRoot } : {}),
+      };
+      const shellConfig = readAgentShellConfigEnvironment(environment);
+      expect(shellConfig).toEqual({
+        CODEX_HOME: codexRoot,
+        CLAUDE_CONFIG_DIR: join(home, '.claude'),
+        OPENCODE_CONFIG_DIR: join(xdg, 'opencode'),
+        PI_CODING_AGENT_DIR: join(home, '.pi', 'agent'),
+      });
+      const registration = bridge.register({
+        workspaceId: 'workspace',
+        tabId: 'tab',
+        paneId: 'pane',
+        cwd: directory,
+        config: readAgentConfigEnvironment(environment, 'claude'),
+        shellConfig,
+        providerKind: 'claude',
+        ...(explicitRoot
+          ? {
+              providerInstanceId: ProviderInstanceIdSchema.parse('claude-custom-home'),
+              providerAccountId: null,
+            }
+          : {}),
+      });
+      const response = await fetch(`${registration.env.HEARTH_AGENT_SESSION_ENDPOINT}/hook/codex`, {
+        method: 'POST',
+        headers: { 'x-hearth-agent-session-token': registration.token },
+        body: JSON.stringify({ hook_event_name: 'SessionStart', session_id: 'codex-under-home' }),
+      });
+      expect(response.status).toBe(204);
+      expect(record?.config).toEqual({ CODEX_HOME: codexRoot });
+      expect(record?.metadata?.providerInstanceId).toBeUndefined();
+      const defaultRegistration = bridge.register({
+        workspaceId: 'workspace',
+        tabId: 'tab',
+        paneId: 'default-pane',
+        cwd: directory,
+        config: {},
+        shellConfig: readAgentShellConfigEnvironment({}),
+        providerKind: 'claude',
+      });
+      const defaultResponse = await fetch(
+        `${defaultRegistration.env.HEARTH_AGENT_SESSION_ENDPOINT}/hook/codex`,
+        {
+          method: 'POST',
+          headers: { 'x-hearth-agent-session-token': defaultRegistration.token },
+          body: JSON.stringify({ hook_event_name: 'SessionStart', session_id: 'codex-default' }),
+        },
+      );
+      expect(defaultResponse.status).toBe(204);
+      expect(record?.config).toEqual({});
+    } finally {
+      await bridge.close();
+      restore();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  },
+);
+
+test.each([false, true])(
+  'shared hook directories retain other Provider owners (account deletion: %s)',
+  async (accountDeletion) => {
+    const directory = mkdtempSync(join(tmpdir(), 'hearth-shared-provider-hooks-'));
+    const restore = isolateAgentConfigEnv(directory);
+    const bridge = new AgentSessionBridge(
+      {} as unknown as RuntimeStorage,
+      join(directory, 'scripts'),
+    );
+    const root = join(directory, 'shared-claude');
+    const settingsPath = join(root, 'settings.json');
+    const first = {
+      instanceId: ProviderInstanceIdSchema.parse('claude-first'),
+      accountId: null,
+    };
+    const second = {
+      instanceId: ProviderInstanceIdSchema.parse('claude-second'),
+      accountId: ProviderAccountIdSchema.parse('11111111-1111-4111-8111-111111111111'),
+    };
+    try {
+      await bridge.start();
+      bridge.prepareProviderHooks('claude', { CLAUDE_CONFIG_DIR: root }, '/custom/claude', first);
+      bridge.prepareProviderHooks('claude', { CLAUDE_CONFIG_DIR: root }, '/custom/claude', second);
+      expect(readFileSync(settingsPath, 'utf8')).toContain('hearth-agent-session');
+      bridge.forgetProviderHooks(second.instanceId, accountDeletion ? second.accountId : undefined);
+      await bridge.setManagedHooksEnabled(false);
+      expect(readFileSync(settingsPath, 'utf8')).not.toContain('hearth-agent-session');
+      await bridge.setManagedHooksEnabled(true);
+      expect(readFileSync(settingsPath, 'utf8')).toContain('hearth-agent-session');
+      bridge.forgetProviderHooks(first.instanceId);
+      rmSync(root, { recursive: true });
+      await bridge.setManagedHooksEnabled(false);
+      await bridge.setManagedHooksEnabled(true);
+      expect(existsSync(root)).toBeFalse();
+    } finally {
+      await bridge.close();
+      restore();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  },
+);
+
+test('Provider hooks follow final instance directories and the hooks preference', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'hearth-instance-hook-targets-'));
+  const restore = isolateAgentConfigEnv(directory);
+  const bridge = new AgentSessionBridge(
+    {} as unknown as RuntimeStorage,
+    join(directory, 'scripts'),
+  );
+  const codex = join(directory, 'managed-codex');
+  const claudeHome = join(directory, 'managed-claude-home');
+  const claudeSettings = join(claudeHome, '.claude', 'settings.json');
+  try {
+    await bridge.start();
+    const owner = {
+      instanceId: ProviderInstanceIdSchema.parse('codex-hook-owner'),
+      accountId: ProviderAccountIdSchema.parse('11111111-1111-4111-8111-111111111111'),
+    };
+    bridge.prepareProviderHooks('codex', { CODEX_HOME: codex }, '/custom/codex', owner);
+    bridge.prepareProviderHooks('claude', { HOME: claudeHome }, '/custom/claude');
+    expect(readFileSync(join(codex, 'hooks.json'), 'utf8')).toContain('hearth-agent-session');
+    expect(JSON.parse(readFileSync(claudeSettings, 'utf8')).statusLine.command).toContain(
+      'hearth-agent-session',
+    );
+    const foreignSettings = join(directory, 'foreign-settings');
+    mkdirSync(foreignSettings);
+    writeFileSync(join(foreignSettings, 'settings.json'), '{"user":true}');
+    await bridge.setManagedHooksEnabled(false);
+    expect(readFileSync(join(codex, 'hooks.json'), 'utf8')).not.toContain('hearth-agent-session');
+    expect(readFileSync(claudeSettings, 'utf8')).not.toContain('hearth-agent-session');
+    const disabledHome = join(directory, 'disabled-claude');
+    bridge.prepareProviderHooks('claude', { CLAUDE_CONFIG_DIR: disabledHome }, '/custom/claude');
+    expect(readFileSync(join(disabledHome, 'settings.json'), 'utf8')).not.toContain(
+      'hearth-agent-session',
+    );
+    await bridge.setManagedHooksEnabled(true);
+    expect(readFileSync(claudeSettings, 'utf8')).toContain('hearth-agent-session');
+    expect(readFileSync(join(disabledHome, 'settings.json'), 'utf8')).toContain(
+      'hearth-agent-session',
+    );
+    expect(readFileSync(join(foreignSettings, 'settings.json'), 'utf8')).toBe('{"user":true}');
+    bridge.forgetProviderHooks(owner.instanceId, owner.accountId);
+    rmSync(codex, { recursive: true });
+    await bridge.setManagedHooksEnabled(false);
+    await bridge.setManagedHooksEnabled(true);
+    expect(existsSync(codex)).toBeFalse();
+  } finally {
+    await bridge.close();
+    restore();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('deleting a Provider forgets every account hook target before preference reconciliation', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'hearth-deleted-provider-hooks-'));
+  const restore = isolateAgentConfigEnv(directory);
+  const bridge = new AgentSessionBridge(
+    {} as unknown as RuntimeStorage,
+    join(directory, 'scripts'),
+  );
+  const instanceId = ProviderInstanceIdSchema.parse('custom-codex-delete');
+  const roots = [join(directory, 'account-one'), join(directory, 'account-two')];
+  const settings = ProviderApplicationSettingsSchema.parse({});
+  const registry = new ProviderRegistry(
+    {
+      listProviders: () => [],
+      deleteProvider: () => true,
+      getProviderApplicationSettings: () => settings,
+    } as never,
+    { publish() {} } as never,
+    undefined,
+    undefined,
+    undefined,
+    {
+      removeAll: async () => {
+        for (const root of roots) rmSync(root, { recursive: true, force: true });
+      },
+    } as never,
+    (id) => bridge.forgetProviderHooks(id),
+  );
+  try {
+    await bridge.start();
+    for (const [index, root] of roots.entries()) {
+      bridge.prepareProviderHooks('codex', { CODEX_HOME: root }, '/custom/codex', {
+        instanceId,
+        accountId: ProviderAccountIdSchema.parse(`11111111-1111-4111-8111-11111111111${index}`),
+      });
+      expect(existsSync(join(root, 'hooks.json'))).toBeTrue();
+    }
+    expect((await registry.deleteSettings(instanceId)).removed).toBeTrue();
+    await bridge.setManagedHooksEnabled(false);
+    await bridge.setManagedHooksEnabled(true);
+    expect(roots.some((root) => existsSync(root))).toBeFalse();
+  } finally {
+    await registry.dispose();
+    await bridge.close();
+    restore();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
 
 /**
  * `AgentSessionBridge.start()` probes the real login shell and, when it finds a

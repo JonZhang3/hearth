@@ -17,6 +17,7 @@ import test from 'node:test';
 import { ProviderAccountIdSchema, ProviderInstanceConfigSchema } from '@hearth/contracts';
 import { ProviderAccountLoginError, ProviderAccountService } from './provider-account-service.ts';
 import { RuntimeStorage } from './storage.ts';
+import { providerEnvironment } from './providers/shared.ts';
 
 test(
   'managed Codex accounts isolate auth and threads, share user configuration, and reject duplicates',
@@ -421,3 +422,89 @@ test(
     }
   },
 );
+
+test('account identity and credentials use only the instance-bound CLI directories', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'hearth-account-env-binding-'));
+  const keys = [
+    'CODEX_HOME',
+    'CLAUDE_CONFIG_DIR',
+    'HEARTH_TEST_CODEX_DIR',
+    'HEARTH_TEST_CLAUDE_DIR',
+    'HEARTH_TEST_HOME',
+  ] as const;
+  const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
+  const storage = new RuntimeStorage(join(directory, 'runtime.sqlite3'));
+  try {
+    const ownHome = join(directory, 'own-home');
+    const boundCodex = join(directory, 'bound-codex');
+    const boundClaude = join(directory, 'bound-claude');
+    process.env.CODEX_HOME = join(directory, 'foreign-codex');
+    process.env.CLAUDE_CONFIG_DIR = join(directory, 'foreign-claude');
+    process.env.HEARTH_TEST_HOME = ownHome;
+    process.env.HEARTH_TEST_CODEX_DIR = boundCodex;
+    process.env.HEARTH_TEST_CLAUDE_DIR = boundClaude;
+    const defaultCodex = join(ownHome, '.codex');
+    const defaultClaude = join(ownHome, '.claude');
+    for (const root of [boundCodex, boundClaude, defaultCodex, defaultClaude])
+      mkdirSync(root, { recursive: true });
+    const auth = (email: string) =>
+      JSON.stringify({
+        tokens: { id_token: `x.${Buffer.from(JSON.stringify({ email })).toString('base64url')}.x` },
+      });
+    writeFileSync(join(defaultCodex, 'auth.json'), auth('default@example.com'));
+    writeFileSync(join(boundCodex, 'auth.json'), auth('bound@example.com'));
+    writeFileSync(join(defaultClaude, '.credentials.json'), 'default-credential');
+    writeFileSync(join(boundClaude, '.credentials.json'), 'bound-credential');
+    writeFileSync(
+      join(ownHome, '.claude.json'),
+      JSON.stringify({ oauthAccount: { emailAddress: 'default@example.com' } }),
+    );
+    writeFileSync(
+      join(boundClaude, '.claude.json'),
+      JSON.stringify({ oauthAccount: { emailAddress: 'bound@example.com' } }),
+    );
+    const codex = ProviderInstanceConfigSchema.parse({
+      instanceId: 'codex-env-test',
+      kind: 'codex',
+      displayName: 'Codex',
+      enabled: true,
+      binaryPath: 'codex',
+      environmentVariables: { HOME: 'HEARTH_TEST_HOME' },
+    });
+    const claude = ProviderInstanceConfigSchema.parse({
+      instanceId: 'claude-env-test',
+      kind: 'claude',
+      displayName: 'Claude',
+      enabled: true,
+      binaryPath: 'claude',
+      environmentVariables: { HOME: 'HEARTH_TEST_HOME' },
+    });
+    storage.upsertProvider(codex);
+    storage.upsertProvider(claude);
+    const service = new ProviderAccountService(storage, join(directory, 'accounts'));
+    assert.equal(service.codexHome(codex.instanceId, null), defaultCodex);
+    assert.equal(
+      (await service.claudeCredential(claude.instanceId, null)).raw,
+      'default-credential',
+    );
+    assert.ok(
+      (await service.list()).every((state) => state.systemDefault.email === 'default@example.com'),
+    );
+    codex.environmentVariables!.CODEX_HOME = 'HEARTH_TEST_CODEX_DIR';
+    claude.environmentVariables!.CLAUDE_CONFIG_DIR = 'HEARTH_TEST_CLAUDE_DIR';
+    storage.upsertProvider(codex);
+    storage.upsertProvider(claude);
+    assert.equal(service.codexHome(codex.instanceId, null), providerEnvironment(codex).CODEX_HOME);
+    assert.equal((await service.claudeCredential(claude.instanceId, null)).raw, 'bound-credential');
+    assert.ok(
+      (await service.list()).every((state) => state.systemDefault.email === 'bound@example.com'),
+    );
+  } finally {
+    storage.close();
+    for (const key of keys) {
+      if (previous[key] === undefined) delete process.env[key];
+      else process.env[key] = previous[key];
+    }
+    rmSync(directory, { recursive: true, force: true });
+  }
+});

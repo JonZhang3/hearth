@@ -122,6 +122,9 @@ export interface TerminalAgentRecoveryRecord {
   paneId: string;
   agentKind: TerminalAgentKind;
   metadata?: {
+    /** Captures Provider ownership so recovery cannot switch to the currently selected account. */
+    providerInstanceId?: ProviderInstanceId;
+    providerAccountId?: ProviderAccountId | null;
     customTitle?: string;
     title?: string;
     titleSource?: 'native' | 'prompt';
