@@ -219,7 +219,7 @@ import {
   type TerminalAgentManageInput,
   type ChatManageInput,
   type ChatManageResult,
-  type ArchivedChat,
+  type ArchivedChatListResult,
   type ArchivedChatDeleteInput,
   type ArchivedChatDeleteResult,
   type ChatTabOpenInput,
@@ -519,7 +519,7 @@ export interface HearthChatApi {
   manage(input: ChatManageInput): Promise<ChatManageResult>;
   manageAgent(input: ChatAgentActionInput): Promise<ChatAgentDescriptor>;
   readAgent(input: ChatAgentDetailInput): Promise<ChatAgentDetailSnapshot>;
-  listArchived(): Promise<ArchivedChat[]>;
+  listArchived(): Promise<ArchivedChatListResult>;
   deleteArchived(input: ArchivedChatDeleteInput): Promise<ArchivedChatDeleteResult>;
   openTab(input: ChatTabOpenInput): Promise<ChatTabCreateResult>;
   createTab(input: ChatTabCreateInput): Promise<ChatTabCreateResult>;

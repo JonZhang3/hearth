@@ -25,6 +25,7 @@ import {
   type AgentNavigationChange,
   type AgentHistoryResult,
   type ArchivedChat,
+  type ArchivedChatListResult,
   type ArchivedChatDeleteInput,
   type ArchivedChatDeleteResult,
 } from '@hearth/contracts';
@@ -457,7 +458,7 @@ export class RemoteWorkspaces {
   }
 
   /** Reads authoritative archives once per bound host and maps repository metadata to this desktop. */
-  async listArchived(local: () => ArchivedChat[]): Promise<ArchivedChat[]> {
+  async listArchived(local: () => ArchivedChat[]): Promise<ArchivedChatListResult> {
     const hostIds = new Set<SshConnectionProfileId>();
     for (const project of this.storage.listProjects())
       for (const binding of project.hostBindings ?? [])
@@ -465,8 +466,9 @@ export class RemoteWorkspaces {
     const localRows = local().filter(
       (row) => resolveWorkspaceBinding(this.storage, row.thread.workspaceId).host.kind === 'local',
     );
-    const remote = await Promise.all(
-      [...hostIds].map(async (hostId) => {
+    const hosts = [...hostIds];
+    const remote = await Promise.allSettled(
+      hosts.map(async (hostId) => {
         const routed = await this.route({
           kind: 'request',
           id: randomUUID(),
@@ -475,7 +477,7 @@ export class RemoteWorkspaces {
           host: { kind: 'ssh', connectionProfileId: hostId },
         });
         if (!routed) throw new Error('The SSH archive list was not routed.');
-        const rows = routed.result as ArchivedChat[];
+        const { items: rows } = routed.result as ArchivedChatListResult;
         const projects = this.storage.listProjects();
         return rows.flatMap((row): ArchivedChat[] => {
           if (!this.ownsWorkspace(row.thread.workspaceId, hostId)) return [];
@@ -493,9 +495,23 @@ export class RemoteWorkspaces {
       }),
     );
     // Remote mirrors are for ownership and offline recovery, never a second archive list source.
-    return [
-      ...new Map([...localRows, ...remote.flat()].map((row) => [row.thread.id, row])).values(),
-    ];
+    const rows = [...localRows];
+    const failures: ArchivedChatListResult['failures'] = [];
+    remote.forEach((result, index) => {
+      if (result.status === 'fulfilled') rows.push(...result.value);
+      else {
+        const error = toRuntimeError(result.reason);
+        failures.push({
+          connectionProfileId: hosts[index]!,
+          code: error.code,
+          message: error.message,
+        });
+      }
+    });
+    return {
+      items: [...new Map(rows.map((row) => [row.thread.id, row])).values()],
+      failures,
+    };
   }
 
   /** Splits bulk deletion by durable ownership and removes mirrors only after host confirmation. */

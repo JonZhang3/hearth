@@ -362,7 +362,8 @@ for (const nodeMode of ['existing', 'bundled'] as const)
         );
         try {
           assert.deepEqual(archiveStorage.listArchivedChatThreads(), []);
-          const archives = await archiveRouter.listArchived(() => []);
+          const { items: archives, failures } = await archiveRouter.listArchived(() => []);
+          assert.deepEqual(failures, []);
           const archived = archives.find((row) => row.thread.id === chat.snapshot.thread.id);
           assert.ok(archived);
           assert.equal(archived.projectId, projectId);

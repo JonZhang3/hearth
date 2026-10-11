@@ -1128,6 +1128,8 @@
       "unknownProject": "未知项目",
       "loading": "正在加载已归档聊天…",
       "noResults": "没有匹配的聊天",
+      "unavailableHosts": "部分 SSH 主机不可用",
+      "incompleteList": "当前仅显示可用主机的归档。所有主机加载成功前，无法删除全部归档。",
       "empty": "暂无已归档聊天",
       "deleteOne": "删除",
       "restore": "取消归档",

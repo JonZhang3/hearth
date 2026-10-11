@@ -2,8 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { Delete02Icon, Folder01Icon, MoreHorizontalIcon } from '@hugeicons/core-free-icons';
-import type { ArchivedChat, ThreadId } from '@hearth/contracts';
+import type { ArchivedChat, ArchivedChatListResult, ThreadId } from '@hearth/contracts';
+import { Alert, AlertTitle, AlertDescription, AlertAction } from '@hearth/ui/components/alert';
 import { Button } from '@hearth/ui/components/button';
+import { toast } from '@hearth/ui/components/sonner';
 import { SettingsPageHeader, SettingsSearchInput } from './settings-section';
 import {
   Select,
@@ -111,6 +113,7 @@ export function ArchivedChatsSettings() {
   const { t, i18n } = useTranslation();
   const restore = useAppStore((state) => state.restoreArchivedChat);
   const [rows, setRows] = useState<ArchivedChat[]>([]);
+  const [hostFailures, setHostFailures] = useState<ArchivedChatListResult['failures']>([]);
   const restoredView = readArchivedChatViewState();
   const [query, setQuery] = useState(restoredView.query);
   const [project, setProject] = useState<string | undefined>(restoredView.project);
@@ -126,18 +129,20 @@ export function ArchivedChatsSettings() {
   const load = useCallback(async () => {
     const request = ++generation.current;
     setLoading(true);
+    setError(undefined);
     try {
       const result = await withSshAuthentication(archiveHostIds(), () =>
         window.hearth.chat.listArchived(),
       );
       if (request === generation.current) {
-        setRows(result);
+        setRows(result.items);
+        setHostFailures(result.failures);
         // Reset filters whose last entry was restored or deleted so their selected labels remain valid.
         setProject((current) =>
-          result.some((row) => row.projectId === current) ? current : undefined,
+          result.items.some((row) => row.projectId === current) ? current : undefined,
         );
         setProvider((current) =>
-          result.some((row) => (row.thread.providerInstanceId ?? '') === current)
+          result.items.some((row) => (row.thread.providerInstanceId ?? '') === current)
             ? current
             : undefined,
         );
@@ -184,9 +189,26 @@ export function ArchivedChatsSettings() {
   /** Resolves deletion scopes against all archive rows, independently of the active search. */
   const requestDelete = (label: string, entries: ArchivedChat[]) =>
     setDeletion({ label, ids: entries.map((entry) => entry.thread.id) });
-  const deleteButton = (label: string, entries: ArchivedChat[]) => (
-    <ArchivedGroupMenu disabled={busy} onDelete={() => requestDelete(label, entries)} />
-  );
+  const deleteButton = (label: string, entries: ArchivedChat[]) => {
+    const incomplete = entries.some((entry) =>
+      useAppStore
+        .getState()
+        .projects.find((project) => project.project.id === entry.projectId)
+        ?.hostBindings?.some(
+          ({ host }) =>
+            host.kind === 'ssh' &&
+            hostFailures.some(
+              (failure) => failure.connectionProfileId === host.connectionProfileId,
+            ),
+        ),
+    );
+    return (
+      <ArchivedGroupMenu
+        disabled={busy || loading || !!error || incomplete}
+        onDelete={() => requestDelete(label, entries)}
+      />
+    );
+  };
 
   return (
     <section id="archived-chats" className="flex flex-col gap-8 text-[length:var(--ui-font-size)]">
@@ -196,7 +218,7 @@ export function ArchivedChatsSettings() {
           <Button
             variant="destructive"
             size="sm"
-            disabled={busy || !rows.length}
+            disabled={busy || loading || !!error || !!hostFailures.length || !rows.length}
             onClick={() => requestDelete(t('settings.archive.allChats'), rows)}
           >
             <HugeiconsIcon icon={Delete02Icon} className="size-3.5" />
@@ -271,6 +293,36 @@ export function ArchivedChatsSettings() {
           </SelectContent>
         </Select>
       </div>
+      {hostFailures.length ? (
+        <Alert variant="warning">
+          <AlertTitle>{t('settings.archive.unavailableHosts')}</AlertTitle>
+          <AlertDescription>
+            <p>{t('settings.archive.incompleteList')}</p>
+            <ul className="flex flex-col gap-1">
+              {hostFailures.map((failure) => {
+                const binding = useAppStore
+                  .getState()
+                  .projects.flatMap((project) => project.hostBindings ?? [])
+                  .find(
+                    (binding) =>
+                      binding.host.kind === 'ssh' &&
+                      binding.host.connectionProfileId === failure.connectionProfileId,
+                  );
+                return (
+                  <li key={failure.connectionProfileId} className="break-words">
+                    {binding?.label ?? failure.connectionProfileId}: {failure.message}
+                  </li>
+                );
+              })}
+            </ul>
+          </AlertDescription>
+          <AlertAction>
+            <Button variant="ghost" disabled={loading || busy} onClick={() => void load()}>
+              {t('common.refresh')}
+            </Button>
+          </AlertAction>
+        </Alert>
+      ) : null}
       {error ? (
         <div role="alert" className="flex items-center gap-2 text-destructive">
           <span className="min-w-0 flex-1 break-words">{error}</span>
@@ -290,7 +342,7 @@ export function ArchivedChatsSettings() {
           {t('settings.archive.loading')}
         </p>
       ) : null}
-      {!loading && !filtered.length ? (
+      {!loading && !error && !hostFailures.length && !filtered.length ? (
         <p className="text-muted-foreground">
           {rows.length ? t('settings.archive.noResults') : t('settings.archive.empty')}
         </p>
@@ -369,7 +421,6 @@ export function ArchivedChatsSettings() {
                           disabled={busy}
                           onClick={async () => {
                             setBusy(true);
-                            setError(undefined);
                             try {
                               await withSshAuthentication(
                                 archiveHostIds([thread.workspaceId]),
@@ -377,7 +428,9 @@ export function ArchivedChatsSettings() {
                               );
                               await load();
                             } catch (reason) {
-                              setError(String(reason));
+                              toast.error(
+                                reason instanceof Error ? reason.message : String(reason),
+                              );
                             } finally {
                               setBusy(false);
                             }
@@ -418,7 +471,6 @@ export function ArchivedChatsSettings() {
                 event.preventDefault();
                 if (!deletion) return;
                 setBusy(true);
-                setError(undefined);
                 try {
                   const result = await withSshAuthentication(
                     archiveHostIds(
@@ -430,15 +482,16 @@ export function ArchivedChatsSettings() {
                   );
                   setDeletion(undefined);
                   if (result.failures.length)
-                    setError(
-                      t('settings.archive.partialFailure', { count: result.failures.length }) +
-                        ' ' +
-                        result.failures.map((item) => item.message).join('; '),
+                    toast.error(
+                      t('settings.archive.partialFailure', { count: result.failures.length }),
+                      {
+                        description: result.failures.map((item) => item.message).join('; '),
+                      },
                     );
                   await load();
                 } catch (reason) {
                   setDeletion(undefined);
-                  setError(String(reason));
+                  toast.error(reason instanceof Error ? reason.message : String(reason));
                 } finally {
                   setBusy(false);
                 }

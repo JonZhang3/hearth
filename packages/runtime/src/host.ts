@@ -661,7 +661,7 @@ export class RuntimeHost {
           request.params.imageCapacity,
         );
       case 'chat.archived.list':
-        return this.chat.listArchived();
+        return { items: this.chat.listArchived(), failures: [] };
       case 'chat.archived.delete':
         return this.chat.deleteArchived(request.params);
       case 'chat.tab.open':

@@ -2,6 +2,7 @@ import '../src/renderer/index.css';
 import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
 import { TooltipProvider } from '@hearth/ui/components/tooltip';
+import { Toaster, toast } from '@hearth/ui/components/sonner';
 import { initializeI18n } from '../src/renderer/i18n';
 import {
   SshSettings,
@@ -148,6 +149,7 @@ async function run() {
       <TooltipProvider>
         <SshSettings />
         <SshAuthenticationDialog />
+        <Toaster />
       </TooltipProvider>,
     ),
   );
@@ -392,6 +394,7 @@ async function run() {
       let archiveRows = [archive(localWorkspace.id), archive(remoteWorkspace.id)];
       let authenticateList = true;
       let rejectList = false;
+      let partialList = false;
       Object.assign(window.hearth, {
         chat: {
           listArchived: async () => {
@@ -400,9 +403,28 @@ async function run() {
               await authenticateHost('other-host');
             }
             if (rejectList) throw new Error('Archive host unavailable');
-            return archiveRows;
+            if (partialList)
+              return {
+                items: archiveRows.filter((row) => row.thread.workspaceId === localWorkspace.id),
+                failures: [
+                  {
+                    connectionProfileId: profile.id,
+                    code: 'SSH_CONNECTION_LOST',
+                    message: 'Archive host unavailable',
+                  },
+                ],
+              };
+            return { items: archiveRows, failures: [] };
           },
           manage: async ({ threadId }: { threadId: string }) => {
+            if (threadId === `archived-${localWorkspace.id}`) {
+              assert(
+                Object.keys(useSshWorkspaceState.getState().authenticationHosts).length === 0,
+                'Local restoration requested SSH authentication.',
+              );
+              archiveRows = archiveRows.filter((row) => row.thread.id !== threadId);
+              return {};
+            }
             assert(
               Object.keys(useSshWorkspaceState.getState().authenticationHosts).join() ===
                 profile.id,
@@ -447,6 +469,44 @@ async function run() {
         'Successful authentication lost local or remote archive rows.',
       );
       authenticateList = false;
+      partialList = true;
+      flushSync(() => archiveRoot.unmount());
+      const partialRoot = createRoot(archiveContainer);
+      flushSync(() => partialRoot.render(<ArchivedChatsSettings />));
+      await wait();
+      assert(
+        archiveContainer
+          .querySelector('[role="alert"]')
+          ?.textContent?.includes('Archive host unavailable'),
+        'Partial archives did not identify the failed host.',
+      );
+      const deleteAll = () =>
+        [...archiveContainer.querySelectorAll('button')].find(
+          (button) => button.textContent?.trim() === '全部删除',
+        )!;
+      assert(deleteAll().disabled, 'Partial archives allowed deleting all.');
+      const localRow = [...archiveContainer.querySelectorAll('li')].find((row) =>
+        row.textContent?.includes(`Archive ${localWorkspace.id}`),
+      )!;
+      [...localRow.querySelectorAll('button')]
+        .find((button) => button.textContent?.trim() === '取消归档')!
+        .click();
+      await wait();
+      assert(
+        !archiveContainer.textContent?.includes(`Archive ${localWorkspace.id}`),
+        'An offline host blocked restoring a local archive.',
+      );
+      assert(
+        !archiveContainer.textContent?.includes('暂无已归档聊天'),
+        'Partial empty archives were presented as complete.',
+      );
+      partialList = false;
+      archiveContainer.querySelector<HTMLButtonElement>('[role="alert"] button')!.click();
+      await wait();
+      assert(
+        !archiveContainer.querySelector('[role="alert"]') && !deleteAll().disabled,
+        'Recovery did not clear the incomplete state.',
+      );
       const remoteRow = () =>
         [...archiveContainer.querySelectorAll('li')].find((row) =>
           row.textContent?.includes(`Archive ${remoteWorkspace.id}`),
@@ -464,7 +524,7 @@ async function run() {
       );
       archiveRows = [...archiveRows, archive(remoteWorkspace.id)];
       rejectList = true;
-      flushSync(() => archiveRoot.unmount());
+      flushSync(() => partialRoot.unmount());
       const retryRoot = createRoot(archiveContainer);
       flushSync(() => retryRoot.render(<ArchivedChatsSettings />));
       await wait();
@@ -496,6 +556,67 @@ async function run() {
         'Archive actions leaked permissions or changed the selected Workspace.',
       );
       flushSync(() => retryRoot.unmount());
+      archiveRows = [archive(localWorkspace.id)];
+      Object.assign(window.hearth.chat, {
+        deleteArchived: async ({ threadIds }: { threadIds: string[] }) => ({
+          deleted: [],
+          failures: threadIds.map((threadId) => ({
+            threadId,
+            message: 'Archive deletion rejected',
+          })),
+        }),
+        manage: async () => {
+          throw new Error('Archive restoration rejected');
+        },
+      });
+      const actionRoot = createRoot(archiveContainer);
+      flushSync(() => actionRoot.render(<ArchivedChatsSettings />));
+      await wait();
+      const deleteLocal = async () => {
+        archiveContainer.querySelector<HTMLButtonElement>('button[aria-label="删除"]')!.click();
+        await wait();
+        document
+          .querySelector<HTMLButtonElement>(
+            '[role="alertdialog"] [data-slot="alert-dialog-action"]',
+          )!
+          .click();
+        await wait();
+      };
+      const errorToast = (message: string) =>
+        [...document.querySelectorAll('[data-sonner-toast][data-type="error"]')].some((element) =>
+          element.textContent?.includes(message),
+        );
+      await deleteLocal();
+      assert(
+        errorToast('Archive deletion rejected') && errorToast('有 1 条聊天未能删除'),
+        'Refreshing after partial deletion cleared the failure toast.',
+      );
+      assert(
+        !archiveContainer.querySelector('[role="alert"]') &&
+          archiveContainer.textContent?.includes(`Archive ${localWorkspace.id}`),
+        'A failed deletion polluted loading status or removed the retained archive.',
+      );
+      Object.assign(window.hearth.chat, {
+        deleteArchived: async () => {
+          throw new Error('Archive deletion request failed');
+        },
+      });
+      await deleteLocal();
+      assert(
+        errorToast('Archive deletion request failed'),
+        'Rejected deletion did not show an error toast.',
+      );
+      [...archiveContainer.querySelectorAll('button')]
+        .find((button) => button.textContent?.trim() === '取消归档')!
+        .click();
+      await wait();
+      assert(
+        errorToast('Archive restoration rejected') &&
+          !archiveContainer.querySelector('[role="alert"]'),
+        'Rejected restoration did not use an error toast.',
+      );
+      toast.dismiss();
+      flushSync(() => actionRoot.unmount());
       archiveContainer.remove();
       console.log('SSH_ARCHIVE_AUTH_UI: PASS');
       const creationCalls: string[] = [];

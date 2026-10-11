@@ -19,6 +19,7 @@ import {
   WorkspaceTabGroupIdSchema,
 } from './workspace.ts';
 import { FileRelativePathSchema } from './files.ts';
+import { SshConnectionProfileIdSchema } from './ssh.ts';
 
 /** Maximum detail retained for one projected Chat activity. */
 export const CHAT_ACTIVITY_DETAIL_MAX_LENGTH = 256 * 1024;
@@ -756,6 +757,18 @@ export const ArchivedChatSchema = z.object({
 });
 export type ArchivedChat = z.infer<typeof ArchivedChatSchema>;
 export const ArchivedChatsSchema = z.array(ArchivedChatSchema);
+/** Keeps available archives usable while identifying hosts whose results are incomplete. */
+export const ArchivedChatListResultSchema = z.object({
+  items: ArchivedChatsSchema,
+  failures: z.array(
+    z.object({
+      connectionProfileId: SshConnectionProfileIdSchema,
+      code: z.string(),
+      message: z.string(),
+    }),
+  ),
+});
+export type ArchivedChatListResult = z.infer<typeof ArchivedChatListResultSchema>;
 export const ArchivedChatDeleteInputSchema = z.object({
   threadIds: z.array(ThreadIdSchema).min(1),
 });

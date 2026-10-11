@@ -923,7 +923,7 @@ function archiveRow(thread = archivedThread('remote-archive')) {
 test('archive lists fetch unseen remote Threads, map local labels and retain restore/delete routing', async () => {
   const row = archiveRow();
   const fixture = remoteGatewayFixture(async (method, params) => {
-    if (method === 'chat.archived.list') return [row];
+    if (method === 'chat.archived.list') return { items: [row], failures: [] };
     if (method === 'chat.manage')
       return {
         thread: { ...row.thread, archivedAt: params.action === 'archive' ? now : undefined },
@@ -935,7 +935,8 @@ test('archive lists fetch unseen remote Threads, map local labels and retain res
   try {
     assert.equal(fixture.storage.getChatThread(row.thread.id), undefined);
     const local = archiveRow(archivedThread('local-archive', localId));
-    const rows = await fixture.gateway.listArchived(() => [local]);
+    const { items: rows, failures } = await fixture.gateway.listArchived(() => [local]);
+    assert.deepEqual(failures, []);
     assert.deepEqual(
       rows.map((item) => item.thread.id),
       ['local-archive', row.thread.id],
@@ -979,9 +980,14 @@ test('archive lists fetch unseen remote Threads, map local labels and retain res
 
 test('archive lists query each bound host once, filter unrelated Workspaces and exclude stale mirrors', async () => {
   let rows: ReturnType<typeof archiveRow>[] = [];
-  const fixture = remoteGatewayFixture(async (method) =>
-    method === 'chat.archived.list' ? rows : [],
-  );
+  let failSecondHost = false;
+  let listRequests = 0;
+  const fixture = remoteGatewayFixture(async (method) => {
+    if (method !== 'chat.archived.list') return [];
+    if (failSecondHost && ++listRequests === 2)
+      throw new HearthRuntimeError('SSH_CONNECTION_LOST', 'Second host unavailable.');
+    return { items: rows, failures: [] };
+  });
   try {
     const otherTarget = { ...fixture.target, id: 'other-host' as typeof fixture.target.id };
     fixture.storage.saveSshTarget(otherTarget);
@@ -1017,7 +1023,7 @@ test('archive lists query each bound host once, filter unrelated Workspaces and 
     fixture.storage.createChatThread(stale.thread);
     const result = await fixture.gateway.listArchived(() => [stale]);
     assert.deepEqual(
-      result.map((row) => row.thread.id),
+      result.items.map((row) => row.thread.id),
       ['first-host', 'second-host'],
     );
     assert.equal(
@@ -1025,22 +1031,52 @@ test('archive lists query each bound host once, filter unrelated Workspaces and 
       2,
     );
     assert.equal(fixture.storage.getChatThread(rows[2]!.thread.id), undefined);
+    failSecondHost = true;
+    const local = archiveRow(archivedThread('local-archive', localId));
+    const partial = await fixture.gateway.listArchived(() => [local, stale]);
+    assert.deepEqual(
+      partial.items.map((row) => row.thread.id),
+      ['local-archive', 'first-host'],
+    );
+    assert.deepEqual(partial.failures, [
+      {
+        connectionProfileId: otherTarget.id,
+        code: 'SSH_CONNECTION_LOST',
+        message: 'Second host unavailable.',
+      },
+    ]);
+    failSecondHost = false;
+    const recovered = await fixture.gateway.listArchived(() => [local]);
+    assert.deepEqual(
+      recovered.items.map((row) => row.thread.id),
+      ['local-archive', 'first-host', 'second-host'],
+    );
+    assert.deepEqual(recovered.failures, []);
   } finally {
     fixture.close();
   }
 });
 
-test('unavailable archive hosts report failure instead of a complete empty list', async () => {
+test('unavailable archive hosts retain local archives and report an incomplete list', async () => {
   const fixture = remoteGatewayFixture(async (method) => {
     if (method === 'chat.archived.list')
       throw new HearthRuntimeError('SSH_CONNECTION_LOST', 'Host unavailable.');
     return [];
   });
   try {
-    await assert.rejects(
-      fixture.gateway.listArchived(() => []),
-      { code: 'SSH_CONNECTION_LOST' },
-    );
+    const local = archiveRow(archivedThread('local-archive', localId));
+    const result = await fixture.gateway.listArchived(() => [local]);
+    assert.deepEqual(result.items, [local]);
+    assert.deepEqual(result.failures, [
+      {
+        connectionProfileId: fixture.target.id,
+        code: 'SSH_CONNECTION_LOST',
+        message: 'Host unavailable.',
+      },
+    ]);
+    const empty = await fixture.gateway.listArchived(() => []);
+    assert.deepEqual(empty.items, []);
+    assert.deepEqual(empty.failures, result.failures);
     assert.ok(
       fixture.observed.some(
         (event) =>

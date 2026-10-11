@@ -1128,6 +1128,8 @@
       "unknownProject": "Unknown project",
       "loading": "Loading archived chats…",
       "noResults": "No matching chats",
+      "unavailableHosts": "Some SSH hosts are unavailable",
+      "incompleteList": "Only archives from available hosts are shown. Delete all is disabled until every host loads successfully.",
       "empty": "No archived chats",
       "deleteOne": "Delete",
       "restore": "Unarchive",

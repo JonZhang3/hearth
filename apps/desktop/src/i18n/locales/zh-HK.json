@@ -1128,6 +1128,8 @@
       "unknownProject": "未知項目",
       "loading": "正在載入已封存聊天…",
       "noResults": "沒有符合的聊天",
+      "unavailableHosts": "部分 SSH 主機無法使用",
+      "incompleteList": "目前僅顯示可用主機的封存。所有主機載入成功前，無法刪除全部封存。",
       "empty": "暫無已封存聊天",
       "deleteOne": "刪除",
       "restore": "取消封存",
