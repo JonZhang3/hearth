@@ -888,6 +888,40 @@ async function run() {
         row.getBoundingClientRect().right <= window.innerWidth,
         'Host actions overflow the viewport.',
       );
+      const originalConnect = window.hearth.sshTargets.connect;
+      Object.assign(window.hearth.sshTargets, {
+        connect: async () => {
+          throw new Error('SSH_CONNECTION_FAILED: OpenSSH connection failed.');
+        },
+      });
+      for (const listener of listeners)
+        listener({
+          type: 'ssh.connection',
+          state: {
+            connectionProfileId: profile.id,
+            generation: crypto.randomUUID(),
+            status: 'disconnected',
+          },
+        });
+      await wait();
+      document.querySelector<HTMLButtonElement>('button[aria-label="连接"]')!.click();
+      await wait();
+      assert(
+        [...document.querySelectorAll('[data-sonner-toast][data-type="error"]')].some((element) =>
+          element.textContent?.includes('OpenSSH connection failed.'),
+        ),
+        'Connection failure did not show an error toast.',
+      );
+      assert(
+        !document.querySelector('#root [data-slot="alert"]'),
+        'Connection failure duplicated its error in the Settings page.',
+      );
+      assert(
+        Object.keys(useSshWorkspaceState.getState().authenticationHosts).length === 0,
+        'Connection failure retained authentication permission.',
+      );
+      Object.assign(window.hearth.sshTargets, { connect: originalConnect });
+      toast.dismiss();
       return 'PASS';
     },
   });

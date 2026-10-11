@@ -23,6 +23,7 @@ import { runSshPasswordlessOperation } from './ssh-passwordless-operation';
 import { selectSshPasswordlessStatus } from './ssh-passwordless-status';
 import { Checkbox } from '@hearth/ui/components/checkbox';
 import { Button } from '@hearth/ui/components/button';
+import { toast } from '@hearth/ui/components/sonner';
 import { cn } from '@hearth/ui/lib/utils';
 import { Input } from '@hearth/ui/components/input';
 import { Badge } from '@hearth/ui/components/badge';
@@ -103,7 +104,6 @@ export function SshSettings() {
   const { t } = useTranslation();
   const [targets, setTargets] = useState<SshTarget[]>([]);
   const [connections, setConnections] = useState<SshConnectionState[]>([]);
-  const [error, setError] = useState('');
   const [editing, setEditing] = useState<SshTarget | 'new'>();
   const [keyOnly, setKeyOnly] = useState(false);
   const [authorizations, setAuthorizations] = useState<SshPasswordlessAuthorization[]>([]);
@@ -134,18 +134,17 @@ export function SshSettings() {
     void window.hearth.sshTargets
       .passwordlessAuthorizations()
       .then(setAuthorizations)
-      .catch((error: Error) => setError(error.message));
-    void refresh().catch((error: Error) => setError(error.message));
+      .catch((error: Error) => toast.error(error.message));
+    void refresh().catch((error: Error) => toast.error(error.message));
     return stop;
   }, [refresh]);
   const run = async (operation: () => Promise<unknown>) => {
-    setError('');
     setBusy(true);
     try {
       await operation();
       await refresh();
     } catch (error) {
-      setError(error instanceof Error ? error.message : String(error));
+      toast.error(error instanceof Error ? error.message : String(error));
     } finally {
       setBusy(false);
     }
@@ -153,11 +152,6 @@ export function SshSettings() {
   return (
     <>
       <SettingsPageHeader title={t('settings.sections.ssh')} description={t('ssh.description')} />
-      {error ? (
-        <Alert variant="destructive">
-          <AlertDescription>{error}</AlertDescription>
-        </Alert>
-      ) : null}
       <SettingsSectionPanel
         title={t('ssh.targets')}
         headerAction={
@@ -224,13 +218,12 @@ export function SshSettings() {
                   icon={connected ? LinkOffIcon : PlugSocketIcon}
                   variant={connected ? 'destructive-ghost' : 'outline'}
                   onClick={() => {
-                    setError('');
                     const operation = connected
                       ? window.hearth.sshTargets.disconnect(target.id)
                       : withSshAuthentication(target.id, () =>
                           window.hearth.sshTargets.connect(target.id),
                         );
-                    void operation.catch((error: Error) => setError(error.message));
+                    void operation.catch((error: Error) => toast.error(error.message));
                   }}
                 />
                 <SshHostAction
