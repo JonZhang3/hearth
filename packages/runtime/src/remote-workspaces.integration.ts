@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdtemp, mkdir, rm, writeFile, readFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm, writeFile, readFile, realpath } from 'node:fs/promises';
 import { spawn, execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import ssh2 from 'ssh2';
 import {
+  RemoteProjectAddInputSchema,
   ProjectIdSchema,
   SshTargetSchema,
   RuntimeInstanceIdSchema,
@@ -461,6 +462,116 @@ for (const nodeMode of ['existing', 'bundled'] as const)
           !storage.listProjectHostBindings(projectId).some((item) => item.id === binding.id),
         );
         assert.equal(await readFile(join(remoteRoot, 'marker.txt'), 'utf8'), 'remote\n');
+        // Direct imports have no desktop-local checkout or binding.
+        const listing = await router.browse({ connectionProfileId: target.id, path: '~' });
+        assert.equal(listing.path, await realpath(remoteHome));
+        assert.ok(listing.entries.some((entry) => entry.name === 'checkout'));
+        const folderPath = join(remoteHome, 'plain folder 中文');
+        await mkdir(folderPath);
+        const makeInput = (kind: string, input: unknown, operationId = randomUUID()) =>
+          RemoteProjectAddInputSchema.parse({
+            connectionProfileId: target.id,
+            operationId,
+            source: { kind, input },
+          });
+        assert.equal(
+          (await router.add(makeInput('existing', { path: folderPath, mode: 'detect' }))).status,
+          'confirmation-required',
+        );
+        const folder = await router.add(
+          makeInput('existing', { path: folderPath, mode: 'folder' }),
+        );
+        assert.equal(folder.status, 'added');
+        if (folder.status !== 'added') throw new Error('Folder import failed');
+        assert.equal(storage.getLocalProjectBinding(folder.project.project.id), undefined);
+        assert.equal(folder.project.project.vcs, 'none');
+        const folderSession = await request('workspaceSession.get', {
+          workspaceId: folder.project.workspaces[0]!.id,
+        });
+        assert.equal(folderSession.workspaceId, folder.project.workspaces[0]!.id);
+        await writeFile(join(folderPath, 'kept.txt'), 'keep me');
+        await request('workspace.detach', { workspaceId: folder.project.workspaces[0]!.id });
+        assert.equal(await readFile(join(folderPath, 'kept.txt'), 'utf8'), 'keep me');
+        await request('project.sync', { projectId: folder.project.project.id });
+        assert.equal(storage.listWorkspaces(folder.project.project.id).length, 0);
+        const restoredFolder = await router.add(
+          makeInput('existing', { path: folderPath, mode: 'folder' }),
+        );
+        assert.equal(
+          restoredFolder.status === 'added' && restoredFolder.project.workspaces.length,
+          1,
+        );
+        await router.unbind(folder.project.hostBindings![0]!);
+        const cloneId = randomUUID();
+        const cloneInput = makeInput(
+          'clone',
+          {
+            remoteUrl: new URL(`file://${remoteRoot}`).href,
+            parentPath: join(remoteHome, 'clones'),
+            operationId: cloneId,
+          },
+          cloneId,
+        );
+        const cloned = await router.add(cloneInput);
+        const retried = await router.add(cloneInput);
+        assert.equal(cloned.status, 'added');
+        assert.equal(retried.status, 'added');
+        if (cloned.status !== 'added' || retried.status !== 'added')
+          throw new Error('Clone failed');
+        assert.equal(cloned.project.project.id, retried.project.project.id);
+        assert.equal(storage.getLocalProjectBinding(cloned.project.project.id), undefined);
+        const cloneBinding = cloned.project.hostBindings![0]!;
+        const cloneOptions = await request('workspace.createOptions', {
+          projectId: cloned.project.project.id,
+        });
+        assert.match(cloneOptions.defaultBaseRef, /main$/);
+        const cloneWorktree = await request('workspace.create', {
+          projectId: cloned.project.project.id,
+          bindingId: cloneBinding.id,
+          name: 'Remote-only worktree',
+          baseRef: 'main',
+          branchName: 'remote-only-test',
+        });
+        assert.equal(cloneWorktree.workspace.projectId, cloned.project.project.id);
+        assert.equal(cloneWorktree.workspace.bindingId, cloneBinding.id);
+        const mainWorkspace = cloned.project.workspaces.find(
+          (workspace) => workspace.isMainWorktree,
+        )!;
+        await request('workspace.detach', { workspaceId: mainWorkspace.id });
+        await request('project.sync', { projectId: cloned.project.project.id });
+        assert.equal(storage.getWorkspace(mainWorkspace.id), undefined);
+        assert.ok(storage.getWorkspace(cloneWorktree.workspace.id));
+        await request('workspace.detach', { workspaceId: cloneWorktree.workspace.id });
+        await request('project.sync', { projectId: cloned.project.project.id });
+        assert.equal(storage.listWorkspaces(cloned.project.project.id).length, 0);
+        const restoredWorktree = await router.add(
+          makeInput('existing', { path: `${cloneWorktree.workspace.path}/`, mode: 'detect' }),
+        );
+        assert.equal(restoredWorktree.status, 'added');
+        assert.equal(
+          restoredWorktree.status === 'added' && restoredWorktree.workspaceId,
+          cloneWorktree.workspace.id,
+        );
+        assert.ok(storage.getWorkspace(cloneWorktree.workspace.id));
+        assert.equal(storage.getWorkspace(mainWorkspace.id), undefined);
+        assert.equal(
+          execFileSync('git', ['-C', cloneWorktree.workspace.path, 'branch', '--show-current'], {
+            encoding: 'utf8',
+          }).trim(),
+          'remote-only-test',
+        );
+
+        await writeFile(
+          join(remoteHome, '.gitconfig'),
+          '[user]\n name = Test\n email = test@example.test\n',
+        );
+        const createdProject = await router.add(
+          makeInput('create', { name: 'new-project', parentPath: remoteHome }),
+        );
+        assert.equal(createdProject.status, 'added');
+        if (createdProject.status !== 'added') throw new Error('Create failed');
+        assert.equal(storage.getLocalProjectBinding(createdProject.project.project.id), undefined);
+        assert.equal(createdProject.project.workspaces[0]!.head?.length, 40);
       } catch (error) {
         process.stderr.write(`SSH integration failure: ${(error as Error).message}\n`);
         process.stderr.write(diagnostics.join('').slice(-8192));

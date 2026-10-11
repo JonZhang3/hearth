@@ -1,3 +1,4 @@
+import { ProjectIdSchema } from '@hearth/contracts';
 import { strict as assert } from 'node:assert';
 import { existsSync, mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -723,3 +724,27 @@ function restoreEnvironment(name: string, value: string | undefined): void {
   if (value === undefined) delete process.env[name];
   else process.env[name] = value;
 }
+
+test('local repository refresh and worktree choices reject remote-only Projects before filesystem access', async () => {
+  const storage = new RuntimeStorage(':memory:');
+  const id = ProjectIdSchema.parse('remote-only-guard');
+  storage.saveProject(
+    {
+      id,
+      name: 'Remote',
+      rootPath: '/nonexistent-ssh-only-repository',
+      vcs: 'git',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    },
+    false,
+  );
+  const manager = new WorktreeManager(storage);
+  try {
+    await assert.rejects(manager.syncProject(id), { code: 'PROJECT_HOST_NOT_FOUND' });
+    await assert.rejects(manager.getWorkspaceCreateOptions(id), { code: 'PROJECT_HOST_NOT_FOUND' });
+    assert.equal(storage.getLocalProjectBinding(id), undefined);
+  } finally {
+    storage.close();
+  }
+});

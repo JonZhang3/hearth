@@ -170,7 +170,12 @@ export const ProjectAddInputSchema = z.object({
 export type ProjectAddInput = z.infer<typeof ProjectAddInputSchema>;
 
 export const ProjectAddResultSchema = z.discriminatedUnion('status', [
-  z.object({ status: z.literal('added'), project: ProjectWithWorkspacesSchema }),
+  z.object({
+    status: z.literal('added'),
+    project: ProjectWithWorkspacesSchema,
+    // Remote imports identify the host-owned Workspace to activate in mixed Projects.
+    workspaceId: WorkspaceIdSchema.optional(),
+  }),
   z.object({ status: z.literal('confirmation-required'), path: z.string().min(1) }),
 ]);
 export type ProjectAddResult = z.infer<typeof ProjectAddResultSchema>;
@@ -291,6 +296,30 @@ export const ProjectCreateInputSchema = z.object({
   parentPath: ProjectParentPathSchema,
 });
 export type ProjectCreateInput = z.infer<typeof ProjectCreateInputSchema>;
+
+/** Creates a desktop Project from an authoritative checkout on an SSH host. */
+export const RemoteProjectAddInputSchema = z.object({
+  connectionProfileId: ExecutionHostSchema.options[1].shape.connectionProfileId,
+  operationId: z.string().uuid(),
+  source: z.discriminatedUnion('kind', [
+    z.object({ kind: z.literal('existing'), input: ProjectAddInputSchema }),
+    z.object({ kind: z.literal('clone'), input: ProjectCloneInputSchema }),
+    z.object({ kind: z.literal('create'), input: ProjectCreateInputSchema }),
+  ]),
+});
+export type RemoteProjectAddInput = z.infer<typeof RemoteProjectAddInputSchema>;
+export const ProjectDirectoryInputSchema = z.object({ path: z.string().min(1).max(4096) });
+export const RemoteProjectDirectoryInputSchema = ProjectDirectoryInputSchema.extend({
+  connectionProfileId: ExecutionHostSchema.options[1].shape.connectionProfileId,
+});
+export type RemoteProjectDirectoryInput = z.infer<typeof RemoteProjectDirectoryInputSchema>;
+export const ProjectDirectoryResultSchema = z.object({
+  path: z.string().min(1),
+  parentPath: z.string().nullable(),
+  pathFlavor: z.enum(['posix', 'win32']),
+  entries: z.array(z.object({ name: z.string(), path: z.string() })).max(10000),
+});
+export type ProjectDirectoryResult = z.infer<typeof ProjectDirectoryResultSchema>;
 
 export const ProjectUpdateInputSchema = z.object({
   projectId: ProjectIdSchema,
@@ -415,6 +444,7 @@ export type ProjectCloneProgressPhase = z.infer<typeof ProjectCloneProgressPhase
 
 export const ProjectCloneProgressEventSchema = z.object({
   type: z.literal('project.clone.progress'),
+  host: ExecutionHostSchema.optional(),
   operationId: ProjectOperationIdSchema,
   phase: ProjectCloneProgressPhaseSchema,
   percent: z.number().int().min(0).max(100),

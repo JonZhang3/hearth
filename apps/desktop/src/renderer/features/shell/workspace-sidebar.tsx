@@ -17,7 +17,6 @@ import {
   SelectGroup,
   SelectItem,
   SelectTrigger,
-  SelectValue,
 } from '@hearth/ui/components/motion/select';
 import type { ProjectHostBindingId } from '@hearth/contracts';
 import {
@@ -707,30 +706,33 @@ function ProjectNavigationRow({
             </ContextMenuItem>
           </ContextMenuContent>
         </ContextMenu>
-        <Tooltip delayDuration={300}>
-          <TooltipTrigger asChild>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              className={cn(
-                'aria-disabled:opacity-50',
-                projectActionsOpen && 'pointer-events-none translate-x-1 opacity-0',
-              )}
-              aria-label={t('navigation.createWorkspace')}
-              aria-disabled={project.project.vcs !== 'git'}
-              onClick={() => {
-                if (project.project.vcs === 'git') onCreateWorkspace();
-              }}
-            >
-              <HugeiconsIcon icon={Add01Icon} className="size-3.5" />
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent side="top" sideOffset={6}>
-            {project.project.vcs === 'git'
-              ? t('navigation.createWorkspace')
-              : t('navigation.workspaceRequiresGit')}
-          </TooltipContent>
-        </Tooltip>
+        {project.project.vcs === 'git' ||
+        project.hostBindings?.some((binding) => binding.host.kind === 'local') ? (
+          <Tooltip delayDuration={300}>
+            <TooltipTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                className={cn(
+                  'aria-disabled:opacity-50',
+                  projectActionsOpen && 'pointer-events-none translate-x-1 opacity-0',
+                )}
+                aria-label={t('navigation.createWorkspace')}
+                aria-disabled={project.project.vcs !== 'git'}
+                onClick={() => {
+                  if (project.project.vcs === 'git') onCreateWorkspace();
+                }}
+              >
+                <HugeiconsIcon icon={Add01Icon} className="size-3.5" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent side="top" sideOffset={6}>
+              {project.project.vcs === 'git'
+                ? t('navigation.createWorkspace')
+                : t('navigation.workspaceRequiresGit')}
+            </TooltipContent>
+          </Tooltip>
+        ) : null}
       </span>
     </div>
   );
@@ -1315,21 +1317,25 @@ function WorkspaceAgentSection({
                   ) : null}
                 </div>
                 <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-1">
-                  <dt
-                    className="flex items-start text-muted-foreground"
-                    title={t('navigation.branchName')}
-                  >
-                    <HugeiconsIcon
-                      icon={GitBranchIcon}
-                      className="mt-0.5 size-3.5"
-                      aria-hidden="true"
-                    />
-                    <span className="sr-only">{t('navigation.branchName')}</span>
-                  </dt>
-                  <dd className="min-w-0 break-all">
-                    {workspace.branch ??
-                      (project.vcs === 'git' ? t('navigation.detachedHead') : '—')}
-                  </dd>
+                  {project.vcs === 'git' ? (
+                    <>
+                      <dt
+                        className="flex items-start text-muted-foreground"
+                        title={t('navigation.branchName')}
+                      >
+                        <HugeiconsIcon
+                          icon={GitBranchIcon}
+                          className="mt-0.5 size-3.5"
+                          aria-hidden="true"
+                        />
+                        <span className="sr-only">{t('navigation.branchName')}</span>
+                      </dt>
+                      <dd className="min-w-0 break-all">
+                        {workspace.branch ??
+                          (project.vcs === 'git' ? t('navigation.detachedHead') : '—')}
+                      </dd>
+                    </>
+                  ) : null}
                   <dt
                     className="flex items-start text-muted-foreground"
                     title={t('navigation.workspacePath')}
@@ -1374,11 +1380,11 @@ function WorkspaceAgentSection({
           <ContextMenuSeparator />
           <ContextMenuItem
             variant="destructive"
-            disabled={workspace.isMainWorktree}
+            disabled={workspace.isMainWorktree && !sshProfileId}
             onSelect={() => openWorkspaceRemove(workspace)}
           >
             <HugeiconsIcon icon={Delete02Icon} className="size-3.5" />
-            {t('navigation.removeWorkspace')}
+            {t(sshProfileId ? 'navigation.detachWorkspace' : 'navigation.removeWorkspace')}
           </ContextMenuItem>
         </ContextMenuContent>
       </ContextMenu>
@@ -1578,6 +1584,12 @@ export function WorkspaceSidebar({
     project: ProjectWithWorkspaces,
     bindingId?: ProjectHostBindingId,
   ): Promise<void> => {
+    if (
+      !bindingId &&
+      project.hostBindings?.length &&
+      !project.hostBindings.some((binding) => binding.host.kind === 'local')
+    )
+      bindingId = project.hostBindings[0]?.id;
     const request = ++workspaceCreateRequest.current;
     setCreateForProject(project);
     setCreateBindingId(bindingId);
@@ -1609,7 +1621,12 @@ export function WorkspaceSidebar({
     setRemoveProjectState({ project });
     setManagementError(undefined);
     try {
-      const inspection = await window.hearth.inspectProjectRemoval(project.project.id);
+      const inspection = await withSshAuthentication(
+        (project.hostBindings ?? []).flatMap((binding) =>
+          binding.host.kind === 'ssh' ? [binding.host.connectionProfileId] : [],
+        ),
+        () => window.hearth.inspectProjectRemoval(project.project.id),
+      );
       if (request === projectRemovalRequest.current) setRemoveProjectState({ project, inspection });
     } catch (error) {
       if (request === projectRemovalRequest.current)
@@ -1623,13 +1640,21 @@ export function WorkspaceSidebar({
     setRemoveWorkspaceState({ workspace });
     setManagementError(undefined);
     try {
-      const inspection = await window.hearth.inspectWorkspaceRemoval(workspace.id);
+      const binding = projects
+        .find((entry) => entry.project.id === workspace.projectId)
+        ?.hostBindings?.find((entry) => entry.id === workspace.bindingId);
+      const inspection =
+        binding?.host.kind === 'ssh'
+          ? await withSshAuthentication(binding.host.connectionProfileId, () =>
+              window.hearth.inspectWorkspaceDetach(workspace.id),
+            )
+          : await window.hearth.inspectWorkspaceRemoval(workspace.id);
       if (request !== workspaceRemovalRequest.current) return;
       setRemoveWorkspaceState({ workspace, inspection });
       setDeleteBranch(inspection.mergeStatus === 'merged');
     } catch (error) {
       if (request === workspaceRemovalRequest.current)
-        setManagementError(error instanceof Error ? error.message : String(error));
+        toast.error(error instanceof Error ? error.message : String(error));
     }
   };
 
@@ -1802,6 +1827,12 @@ export function WorkspaceSidebar({
     void openWorkspaceCreate(current);
     return true;
   });
+  const remoteRemovalBinding = projects
+    .find((entry) => entry.project.id === removeWorkspaceState?.workspace.projectId)
+    ?.hostBindings?.find(
+      (binding) =>
+        binding.id === removeWorkspaceState?.workspace.bindingId && binding.host.kind === 'ssh',
+    );
   const workspaceRemovalBlockers = removeWorkspaceState?.inspection?.blockers ?? [];
   const projectRemovalBlockers = removeProjectState?.inspection?.blockers ?? [];
 
@@ -2220,11 +2251,24 @@ export function WorkspaceSidebar({
                 }}
               >
                 <SelectTrigger aria-label={t('ssh.executionHost')}>
-                  <SelectValue />
+                  <span className="truncate">
+                    {createBindingId
+                      ? (createForProject.hostBindings?.find(
+                          (binding) => binding.id === createBindingId,
+                        )?.label ??
+                        createForProject.hostBindings?.find(
+                          (binding) => binding.id === createBindingId,
+                        )?.rootPath)
+                      : t('ssh.local')}
+                  </span>
                 </SelectTrigger>
                 <SelectContent>
                   <SelectGroup>
-                    <SelectItem value="local">{t('ssh.local')}</SelectItem>
+                    {createForProject.hostBindings?.some(
+                      (binding) => binding.host.kind === 'local',
+                    ) ? (
+                      <SelectItem value="local">{t('ssh.local')}</SelectItem>
+                    ) : null}
                     {createForProject.hostBindings
                       .filter((binding) => binding.host.kind === 'ssh')
                       .map((binding) => (
@@ -2433,8 +2477,12 @@ export function WorkspaceSidebar({
                     ({ id }) => id,
                   );
                   setManagementBusy(true);
-                  void window.hearth
-                    .removeProject(removedProjectId)
+                  void withSshAuthentication(
+                    (removeProjectState.project.hostBindings ?? []).flatMap((binding) =>
+                      binding.host.kind === 'ssh' ? [binding.host.connectionProfileId] : [],
+                    ),
+                    () => window.hearth.removeProject(removedProjectId),
+                  )
                     .then(async (next) => {
                       await activateRemovalFallback(
                         next,
@@ -2470,14 +2518,29 @@ export function WorkspaceSidebar({
         >
           <AlertDialogContent>
             <AlertDialogHeader>
-              <AlertDialogTitle>{t('navigation.removeWorkspace')}</AlertDialogTitle>
+              <AlertDialogTitle>
+                {remoteRemovalBinding
+                  ? t('navigation.detachWorkspaceTitle', {
+                      name:
+                        removeWorkspaceState?.workspace.displayName ??
+                        removeWorkspaceState?.workspace.branch ??
+                        t('navigation.detachWorkspace'),
+                    })
+                  : t('navigation.removeWorkspace')}
+              </AlertDialogTitle>
               <AlertDialogDescription>
-                {removeWorkspaceState?.inspection
-                  ? t('navigation.removeWorkspace')
-                  : t('navigation.inspectingRemoval')}
+                {remoteRemovalBinding
+                  ? t('navigation.detachWorkspaceDescription')
+                  : removeWorkspaceState?.inspection
+                    ? t('navigation.removeWorkspace')
+                    : t('navigation.inspectingRemoval')}
               </AlertDialogDescription>
             </AlertDialogHeader>
-            {removeWorkspaceState?.inspection ? (
+            {remoteRemovalBinding ? (
+              <p className="break-all text-muted-foreground">
+                {remoteRemovalBinding.label} · {removeWorkspaceState?.workspace.path}
+              </p>
+            ) : removeWorkspaceState?.inspection ? (
               <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-sm">
                 <dt className="text-muted-foreground">{t('navigation.workspacePath')}</dt>
                 <dd className="truncate" title={removeWorkspaceState.inspection.path}>
@@ -2493,7 +2556,7 @@ export function WorkspaceSidebar({
                 <dd>{removeWorkspaceState.inspection.mergeStatus}</dd>
               </dl>
             ) : null}
-            {removeWorkspaceState?.inspection?.branch ? (
+            {!remoteRemovalBinding && removeWorkspaceState?.inspection?.branch ? (
               <label className="flex items-center gap-2">
                 <Checkbox
                   checked={deleteBranch}
@@ -2502,12 +2565,26 @@ export function WorkspaceSidebar({
                 <span>{t('navigation.deleteLocalBranch')}</span>
               </label>
             ) : null}
-            {deleteBranch && removeWorkspaceState?.inspection?.mergeStatus === 'unmerged' ? (
+            {!remoteRemovalBinding &&
+            deleteBranch &&
+            removeWorkspaceState?.inspection?.mergeStatus === 'unmerged' ? (
               <p className="text-destructive">{t('navigation.unmergedBranchWarning')}</p>
+            ) : null}
+            {remoteRemovalBinding && !managementBusy ? (
+              <Button
+                variant="outline"
+                onClick={() => void openWorkspaceRemove(removeWorkspaceState!.workspace)}
+              >
+                {t('common.refresh')}
+              </Button>
             ) : null}
             {workspaceRemovalBlockers.length ? (
               <p role="alert" className="text-destructive">
-                {t('navigation.removalBlocked', { blockers: workspaceRemovalBlockers.join(', ') })}
+                {remoteRemovalBinding
+                  ? t('navigation.detachWorkspaceBlocked')
+                  : t('navigation.removalBlocked', {
+                      blockers: workspaceRemovalBlockers.join(', '),
+                    })}
               </p>
             ) : null}
             {managementError ? (
@@ -2529,8 +2606,16 @@ export function WorkspaceSidebar({
                   if (!removeWorkspaceState) return;
                   const removedWorkspace = removeWorkspaceState.workspace;
                   setManagementBusy(true);
-                  void window.hearth
-                    .removeWorkspace({ workspaceId: removedWorkspace.id, deleteBranch })
+                  const operation =
+                    remoteRemovalBinding?.host.kind === 'ssh'
+                      ? withSshAuthentication(remoteRemovalBinding.host.connectionProfileId, () =>
+                          window.hearth.detachWorkspace(removedWorkspace.id),
+                        )
+                      : window.hearth.removeWorkspace({
+                          workspaceId: removedWorkspace.id,
+                          deleteBranch,
+                        });
+                  void operation
                     .then(async (result) => {
                       await activateRemovalFallback(
                         result.projects,
@@ -2538,6 +2623,15 @@ export function WorkspaceSidebar({
                         removedWorkspace.id,
                       );
                       releaseRemovedWorkspaceStates([removedWorkspace.id], result.projects);
+                      if (remoteRemovalBinding)
+                        toast.success(
+                          t('navigation.workspaceDetached', {
+                            name:
+                              removedWorkspace.displayName ??
+                              removedWorkspace.branch ??
+                              t('navigation.detachWorkspace'),
+                          }),
+                        );
                       if (result.preservedBranch)
                         toast.warning(
                           t('navigation.branchPreservedWarning', {
@@ -2549,13 +2643,20 @@ export function WorkspaceSidebar({
                       workspaceRemovalRequest.current += 1;
                       setRemoveWorkspaceState(undefined);
                     })
-                    .catch((error) =>
-                      setManagementError(error instanceof Error ? error.message : String(error)),
-                    )
+                    .catch((error) => {
+                      if (remoteRemovalBinding)
+                        toast.error(error instanceof Error ? error.message : String(error));
+                      else
+                        setManagementError(error instanceof Error ? error.message : String(error));
+                    })
                     .finally(() => setManagementBusy(false));
                 }}
               >
-                {t('navigation.removeWorkspace')}
+                {t(
+                  remoteRemovalBinding
+                    ? 'navigation.detachWorkspace'
+                    : 'navigation.removeWorkspace',
+                )}
               </AlertDialogAction>
             </AlertDialogFooter>
           </AlertDialogContent>

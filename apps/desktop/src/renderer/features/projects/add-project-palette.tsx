@@ -1,3 +1,13 @@
+import { RemoteProjectForm } from './remote-project-form';
+import { SshProfileDialog } from '../settings/ssh-settings';
+import { useSshWorkspaceState } from '../../store/ssh-workspace-state';
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+} from '@hearth/ui/components/motion/select';
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import {
   Add01Icon,
@@ -12,6 +22,8 @@ import {
   ProjectCreateNameSchema,
   ProjectOperationIdSchema,
   ProjectParentPathSchema,
+  type SshTarget,
+  type RemoteProjectAddInput,
   type ProjectAddInput,
   type ProjectAddResult,
   type ProjectCloneInput,
@@ -68,6 +80,7 @@ interface AddProjectPaletteProps {
   pickDirectory(): Promise<string | null>;
   getDefaultParentDirectory(): Promise<string>;
   addLocalProject(input: ProjectAddInput): Promise<ProjectAddResult>;
+  addRemoteProject(input: RemoteProjectAddInput): Promise<ProjectAddResult>;
   cloneProject(input: ProjectCloneInput): Promise<unknown>;
   createProject(input: ProjectCreateInput): Promise<unknown>;
   onCloneProgress(listener: (event: ProjectCloneProgressEvent) => void): () => void;
@@ -81,11 +94,18 @@ export function AddProjectPalette({
   pickDirectory,
   getDefaultParentDirectory,
   addLocalProject,
+  addRemoteProject,
   cloneProject,
   createProject,
   onCloneProgress,
 }: AddProjectPaletteProps) {
   const { t } = useTranslation();
+  const [hostId, setHostId] = useState('local');
+  const [hosts, setHosts] = useState<SshTarget[]>([]);
+  const [addingHost, setAddingHost] = useState(false);
+  const [remoteBusy, setRemoteBusy] = useState(false);
+  const remoteBusyRef = useRef(false);
+  const connections = useSshWorkspaceState((state) => state.connections);
   const [step, setStep] = useState<AddProjectStep>('source');
   const [query, setQuery] = useState('');
   const [cloneUrl, setCloneUrl] = useState('');
@@ -106,6 +126,11 @@ export function AddProjectPalette({
 
   useEffect(() => {
     if (!open) return;
+    setHostId('local');
+    void window.hearth.sshTargets
+      ?.list()
+      .then(setHosts)
+      .catch((reason) => toast.error(errorMessage(reason)));
     setStep('source');
     setQuery('');
     setCloneUrl('');
@@ -151,7 +176,7 @@ export function AddProjectPalette({
 
   /** Keeps an in-flight filesystem mutation visible until it settles. */
   function handleOpenChange(nextOpen: boolean): void {
-    if (!nextOpen && isProjectMutation(activityRef.current)) return;
+    if (!nextOpen && (remoteBusyRef.current || isProjectMutation(activityRef.current))) return;
     onOpenChange(nextOpen);
   }
 
@@ -332,8 +357,59 @@ export function AddProjectPalette({
         description={t('projectAdd.addDescription')}
         className="top-1/2 -translate-y-1/2 sm:max-w-xl"
       >
-        <Command shouldFilter={step === 'source'} loop onKeyDown={handlePaletteKeyDown}>
-          {step === 'source' ? (
+        <Command
+          shouldFilter={hostId === 'local' && step === 'source'}
+          loop
+          onKeyDown={handlePaletteKeyDown}
+        >
+          <div className="flex items-center gap-2 border-b p-3">
+            <span className="text-muted-foreground">{t('projectAdd.host')}</span>
+            <Select
+              value={hostId}
+              disabled={busy || remoteBusy}
+              onValueChange={(value) => {
+                if (value === 'add-host') {
+                  setAddingHost(true);
+                  return;
+                }
+                setHostId(value);
+                setStep('source');
+                setError(undefined);
+              }}
+            >
+              <SelectTrigger className="min-w-0 flex-1">
+                <span className="truncate">
+                  {hostId === 'local'
+                    ? t('projectAdd.localHost')
+                    : `${hosts.find((host) => host.id === hostId)?.label ?? hostId} · ${t(`ssh.status.${connections[hostId]?.status ?? 'disconnected'}`)}`}
+                </span>
+              </SelectTrigger>
+              <SelectContent className="min-w-72">
+                <SelectGroup>
+                  <SelectItem value="add-host">{t('ssh.add')}</SelectItem>
+                  <SelectItem value="local">{t('projectAdd.localHost')}</SelectItem>
+                  {hosts.map((host) => (
+                    <SelectItem key={host.id} value={host.id}>
+                      {host.label} ·{' '}
+                      {t(`ssh.status.${connections[host.id]?.status ?? 'disconnected'}`)}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+          </div>
+          {hostId !== 'local' ? (
+            <RemoteProjectForm
+              key={hostId}
+              hostId={hostId}
+              addProject={addRemoteProject}
+              onDone={() => onOpenChange(false)}
+              onBusyChange={(value) => {
+                remoteBusyRef.current = value;
+                setRemoteBusy(value);
+              }}
+            />
+          ) : step === 'source' ? (
             <SourceStep
               query={query}
               busy={busy}
@@ -378,7 +454,7 @@ export function AddProjectPalette({
             />
           )}
 
-          {step === 'source' && error ? (
+          {hostId === 'local' && step === 'source' && error ? (
             <p
               role="alert"
               className="border-t border-destructive/20 bg-destructive/10 px-4 py-2 text-xs text-destructive"
@@ -387,13 +463,23 @@ export function AddProjectPalette({
             </p>
           ) : null}
 
-          {activity === 'cloning' && cloneProgress ? (
+          {hostId !== 'local' ? null : activity === 'cloning' && cloneProgress ? (
             <CloneProgressFooter progress={cloneProgress} />
           ) : (
             <PaletteFooter step={step} activity={activity} />
           )}
         </Command>
       </CommandDialog>
+      {addingHost ? (
+        <SshProfileDialog
+          target="new"
+          onClose={() => setAddingHost(false)}
+          onSaved={async (target) => {
+            setHosts(await window.hearth.sshTargets.list());
+            setHostId(target.id);
+          }}
+        />
+      ) : null}
       <Dialog open={Boolean(localConfirmationPath)} onOpenChange={handleConfirmationOpenChange}>
         <DialogContent
           className="sm:max-w-md"

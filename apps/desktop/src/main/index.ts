@@ -8,7 +8,12 @@ import {
 import { createNativeFontCatalog } from './system-fonts';
 import { WebsiteFaviconInputSchema } from '@hearth/contracts';
 import { SshPromptAnswerSchema } from '@hearth/contracts';
-import { ProjectHostBindInputSchema, ProjectHostBindingIdSchema } from '@hearth/contracts';
+import {
+  RemoteProjectAddInputSchema,
+  RemoteProjectDirectoryInputSchema,
+  ProjectHostBindInputSchema,
+  ProjectHostBindingIdSchema,
+} from '@hearth/contracts';
 import { restartManagedRuntime, ResourceManagementQueue } from './runtime-restart';
 import { prepareRuntimeForceKill } from './runtime-process-tree';
 import { BrowserShortcutPolicySchema } from '@hearth/contracts';
@@ -1064,14 +1069,20 @@ function registerDesktopHandlers(): void {
     ),
   );
   ipcMain.handle('hearth:project:remove-inspect', async (_event, projectId: string) =>
-    (await requireRuntimeClient()).request('project.remove.inspect', {
-      projectId: ProjectIdSchema.parse(projectId),
-    }),
+    (await requireRuntimeClient()).request(
+      'project.remove.inspect',
+      { projectId: ProjectIdSchema.parse(projectId) },
+      // Remote Projects may need interactive authentication and relay setup before inspection.
+      900_000,
+    ),
   );
   ipcMain.handle('hearth:project:remove', async (_event, projectId: string) =>
-    (await requireRuntimeClient()).request('project.remove', {
-      projectId: ProjectIdSchema.parse(projectId),
-    }),
+    (await requireRuntimeClient()).request(
+      'project.remove',
+      { projectId: ProjectIdSchema.parse(projectId) },
+      // Keep the outer deadline consistent with SSH host unbinding, including reconnection.
+      900_000,
+    ),
   );
   ipcMain.handle('hearth:script:list', async (_event, projectId: unknown) =>
     (await requireRuntimeClient()).request('script.list', {
@@ -1103,6 +1114,22 @@ function registerDesktopHandlers(): void {
       scriptId: ScriptIdSchema.parse(value.scriptId),
       workspaceId: WorkspaceIdSchema.parse(value.workspaceId),
     });
+  });
+  ipcMain.handle('hearth:project:host-add', async (event, input: unknown) => {
+    assertTrustedSender(event);
+    return (await requireRuntimeClient()).request(
+      'project.host.add',
+      RemoteProjectAddInputSchema.parse(input),
+      900_000,
+    );
+  });
+  ipcMain.handle('hearth:project:host-browse', async (event, input: unknown) => {
+    assertTrustedSender(event);
+    return (await requireRuntimeClient()).request(
+      'project.host.browse',
+      RemoteProjectDirectoryInputSchema.parse(input),
+      900_000,
+    );
   });
   ipcMain.handle('hearth:project:host-bind', async (event, input: unknown) => {
     assertTrustedSender(event);
@@ -1159,6 +1186,24 @@ function registerDesktopHandlers(): void {
       WorkspaceUpdateInputSchema.parse(input),
     ),
   );
+  ipcMain.handle('hearth:workspace:detach-inspect', async (event, workspaceId: string) => {
+    assertTrustedSender(event);
+    return (await requireRuntimeClient()).request(
+      'workspace.detach.inspect',
+      { workspaceId: WorkspaceIdSchema.parse(workspaceId) },
+      // Inspection shares the host mutation queue and may wait for SSH authentication.
+      900_000,
+    );
+  });
+  ipcMain.handle('hearth:workspace:detach', async (event, workspaceId: string) => {
+    assertTrustedSender(event);
+    return (await requireRuntimeClient()).request(
+      'workspace.detach',
+      { workspaceId: WorkspaceIdSchema.parse(workspaceId) },
+      // Allow queued host operations and interactive authentication to settle before detaching.
+      900_000,
+    );
+  });
   ipcMain.handle('hearth:workspace:remove-inspect', async (_event, workspaceId: string) =>
     (await requireRuntimeClient()).request('workspace.remove.inspect', {
       workspaceId: WorkspaceIdSchema.parse(workspaceId),

@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {
+  RemoteProjectAddInputSchema,
   ProjectIdSchema,
   ProjectHostBindingIdSchema,
   SshTargetSchema,
@@ -81,6 +82,7 @@ function remoteGatewayFixture(
       forgetWorkspaces: () => undefined,
     } as unknown as SessionSnapshotStore,
     {
+      label: () => 'Test host',
       connect: async () => undefined,
       requireTransport: () => ({}),
     } as unknown as SshConnectionManager,
@@ -1085,6 +1087,215 @@ test('unavailable archive hosts retain local archives and report an incomplete l
           event.error?.code === 'SSH_CONNECTION_LOST',
       ),
     );
+  } finally {
+    fixture.close();
+  }
+});
+
+test('remote-only projects preserve host path isolation, folder detection, and retry identity', async () => {
+  let remote: any;
+  let detachBlocked = true;
+  const fixture = remoteGatewayFixture(async (method, params) => {
+    if (method === 'project.directory.resolve')
+      return { path: '/remote-only', parentPath: '/', pathFlavor: 'posix', entries: [] };
+    if (method === 'workspace.detach.inspect')
+      return {
+        workspaceId: params.workspaceId,
+        path: '/remote-only',
+        branch: null,
+        defaultBaseRef: null,
+        mergeStatus: 'unknown',
+        blockers: detachBlocked ? ['running-agent'] : [],
+      };
+    if (method === 'project.add' && params.mode === 'detect')
+      return { status: 'confirmation-required', path: '/remote-only' };
+    if (method === 'project.add') return { status: 'added', project: remote };
+    if (method === 'project.clone' || method === 'project.create' || method === 'project.sync')
+      return remote;
+    return [];
+  });
+  try {
+    const localProject = {
+      ...fixture.storage.getProject(projectId)!,
+      id: ProjectIdSchema.parse('same-path-local'),
+      rootPath: '/remote-only',
+    };
+    fixture.storage.saveProject(localProject);
+    remote = {
+      project: { ...localProject, id: ProjectIdSchema.parse('remote-only-project'), vcs: 'none' },
+      workspaces: [
+        {
+          id: 'remote-only-workspace',
+          projectId: 'remote-only-project',
+          path: '/remote-only',
+          branch: null,
+          head: null,
+          isMainWorktree: true,
+          availability: 'available',
+        },
+      ],
+    };
+    const input = (kind: string, values: unknown) =>
+      RemoteProjectAddInputSchema.parse({
+        connectionProfileId: fixture.target.id,
+        operationId: 'bb0323d9-fb02-48bb-86d6-b2b887fda152',
+        source: { kind, input: values },
+      });
+    const detected = await fixture.gateway.add(
+      input('existing', { path: '/remote-only', mode: 'detect' }),
+    );
+    assert.equal(detected.status, 'confirmation-required');
+    const added = await fixture.gateway.add(
+      input('existing', { path: '/remote-only', mode: 'folder' }),
+    );
+    assert.equal(added.status, 'added');
+    if (added.status !== 'added') throw new Error('Expected project');
+    assert.equal(added.project.project.vcs, 'none');
+    assert.equal(fixture.storage.getLocalProjectBinding(added.project.project.id), undefined);
+    assert.equal(fixture.storage.findProjectByRootPath('/remote-only')?.id, localProject.id);
+    assert.equal(added.project.hostBindings?.length, 1);
+    const repeated = await fixture.gateway.add(
+      input('existing', { path: '/remote-only', mode: 'folder' }),
+    );
+    assert.equal(
+      repeated.status === 'added' && repeated.project.project.id,
+      added.project.project.id,
+    );
+    remote.project.vcs = 'git';
+    const synced = await fixture.gateway.route(
+      RuntimeRequestSchema.parse({
+        kind: 'request',
+        id: 'sync-remote-only',
+        method: 'project.sync',
+        params: { projectId: added.project.project.id },
+      }),
+    );
+    assert.equal((synced?.result as any).project.id, added.project.project.id);
+    assert.equal(fixture.storage.getProject(added.project.project.id)?.vcs, 'git');
+    assert.equal(fixture.storage.getLocalProjectBinding(added.project.project.id), undefined);
+    const route = (method: string) =>
+      fixture.gateway.route(
+        RuntimeRequestSchema.parse({
+          kind: 'request',
+          id: `detach-test-${method}`,
+          method,
+          params:
+            method === 'project.sync'
+              ? { projectId: added.project.project.id }
+              : { workspaceId: 'remote-only-workspace' },
+        }),
+      );
+    await assert.rejects(route('workspace.detach'), /Save your changes/);
+    assert.ok(fixture.storage.getWorkspace(WorkspaceIdSchema.parse('remote-only-workspace')));
+    detachBlocked = false;
+    await route('workspace.detach');
+    assert.equal(
+      fixture.storage.getWorkspace(WorkspaceIdSchema.parse('remote-only-workspace')),
+      undefined,
+    );
+    assert.ok(fixture.storage.getWorkspace(localId));
+    assert.ok(fixture.storage.getProjectHostBinding(added.project.hostBindings![0]!.id));
+    await route('project.sync');
+    assert.equal(
+      fixture.storage.getWorkspace(WorkspaceIdSchema.parse('remote-only-workspace')),
+      undefined,
+    );
+    assert.equal(
+      fixture.requests.some((request) => request.method === 'workspace.remove'),
+      false,
+    );
+    await fixture.gateway.add(input('existing', { path: '/remote-only', mode: 'folder' }));
+    assert.ok(fixture.storage.getWorkspace(WorkspaceIdSchema.parse('remote-only-workspace')));
+    for (const source of [
+      input('clone', {
+        operationId: 'bb0323d9-fb02-48bb-86d6-b2b887fda152',
+        remoteUrl: 'https://example.test/repo.git',
+        parentPath: '/remote',
+      }),
+      input('create', { name: 'repo', parentPath: '/remote' }),
+    ]) {
+      await fixture.gateway.add(source);
+      assert.equal(
+        fixture.requests.findLast((request) => request.method === `project.${source.source.kind}`)
+          ?.options.id,
+        source.operationId,
+      );
+    }
+  } finally {
+    fixture.close();
+  }
+});
+
+test('detached remote directory preferences survive database reopen and explicit restoration', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'hearth-detach-'));
+  const path = join(directory, 'runtime.sqlite3');
+  let storage = new RuntimeStorage(path);
+  try {
+    const { binding } = seed(storage);
+    storage.detachRemoteWorkspace(binding.id, '/remote/repo');
+    storage.close();
+    storage = new RuntimeStorage(path);
+    assert.equal(storage.isRemoteWorkspaceDetached(binding.id, '/remote/repo'), true);
+    assert.equal(storage.isRemoteWorkspaceDetached(binding.id, '/remote/other'), false);
+    storage.restoreRemoteWorkspace(binding.id, '/remote/repo');
+    assert.equal(storage.isRemoteWorkspaceDetached(binding.id, '/remote/repo'), false);
+  } finally {
+    storage.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('remote imports normalize equivalent paths and return the selected Workspace in mixed Projects', async () => {
+  let remote: any;
+  const fixture = remoteGatewayFixture(async (method) => {
+    if (method === 'project.directory.resolve')
+      return { path: '/managed/child', parentPath: '/managed', pathFlavor: 'posix', entries: [] };
+    if (method === 'project.sync') return remote;
+    if (method === 'project.add')
+      throw new Error('Managed worktrees must reuse their existing Project');
+    return [];
+  });
+  try {
+    const childId = WorkspaceIdSchema.parse('detached-child');
+    remote = {
+      project: { ...fixture.storage.getProject(projectId)!, id: 'host-project' },
+      workspaces: [
+        {
+          ...fixture.storage.getWorkspace(remoteId)!,
+          projectId: 'host-project',
+          bindingId: undefined,
+        },
+        {
+          ...fixture.storage.getWorkspace(remoteId)!,
+          id: childId,
+          projectId: 'host-project',
+          bindingId: undefined,
+          path: '/managed/child',
+          branch: 'feature',
+          isMainWorktree: false,
+        },
+      ],
+    };
+    for (const path of ['/managed/child/', '/managed/other/../child', '/symlink-to-child']) {
+      fixture.storage.detachRemoteWorkspace(fixture.binding.id, '/managed/child');
+      fixture.storage.deleteWorkspace(childId);
+      const added = await fixture.gateway.add(
+        RemoteProjectAddInputSchema.parse({
+          connectionProfileId: fixture.target.id,
+          operationId: crypto.randomUUID(),
+          source: { kind: 'existing', input: { path, mode: 'detect' } },
+        }),
+      );
+      assert.equal(added.status, 'added');
+      if (added.status !== 'added') throw new Error('Expected import');
+      assert.equal(added.workspaceId, childId);
+      assert.ok(added.project.workspaces.some((workspace) => workspace.id === localId));
+      assert.ok(added.project.workspaces.some((workspace) => workspace.id === remoteId));
+      assert.equal(
+        fixture.storage.isRemoteWorkspaceDetached(fixture.binding.id, '/managed/child'),
+        false,
+      );
+    }
   } finally {
     fixture.close();
   }

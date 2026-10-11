@@ -6835,3 +6835,75 @@ test('Workspace invalidation refreshes cached Chat after an older in-flight read
     else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
   }
 });
+
+describe('Remote project activation', () => {
+  for (const target of ['main', 'child'] as const) {
+    test(`activates the selected remote ${target} instead of the local main Workspace`, async () => {
+      const previous = useAppStore.getState();
+      const previousWindow = globalThis.window;
+      const profileId = 'host' as import('@hearth/contracts').SshConnectionProfileId;
+      const project = terminalProject();
+      const local = project.workspaces[0]!;
+      const remoteMain = {
+        ...local,
+        id: 'remote-main' as WorkspaceId,
+        bindingId: 'remote-binding' as import('@hearth/contracts').ProjectHostBindingId,
+        path: '/remote',
+      };
+      const remoteChild = {
+        ...remoteMain,
+        id: 'remote-child' as WorkspaceId,
+        path: '/remote/child',
+        branch: 'feature',
+        isMainWorktree: false,
+      };
+      project.workspaces = [local, remoteMain, remoteChild];
+      project.hostBindings = [
+        {
+          id: remoteMain.bindingId,
+          projectId: project.project.id,
+          host: {
+            kind: 'ssh',
+            connectionProfileId: profileId,
+          },
+          rootPath: '/remote',
+          workRootPath: null,
+          vcs: 'git',
+          state: 'ready',
+          pathFlavor: 'posix',
+          createdAt: project.project.createdAt,
+          updatedAt: project.project.updatedAt,
+        },
+      ];
+      const expected = target === 'main' ? remoteMain : remoteChild;
+      const selected: WorkspaceId[] = [];
+      Object.defineProperty(globalThis, 'window', {
+        configurable: true,
+        value: {
+          hearth: {
+            addRemoteProject: async () => ({ status: 'added', project, workspaceId: expected.id }),
+            listProjects: async () => [project],
+          },
+        },
+      });
+      useAppStore.setState({
+        projects: [],
+        selectWorkspace: async (workspace) => {
+          selected.push(workspace.id);
+        },
+      });
+      try {
+        await useAppStore.getState().addRemoteProject({
+          connectionProfileId: profileId,
+          operationId: crypto.randomUUID(),
+          source: { kind: 'existing', input: { path: expected.path, mode: 'detect' } },
+        });
+        expect(selected).toEqual([expected.id]);
+        expect(useAppStore.getState().projects).toEqual([project]);
+      } finally {
+        useAppStore.setState(previous);
+        Object.defineProperty(globalThis, 'window', { configurable: true, value: previousWindow });
+      }
+    });
+  }
+});

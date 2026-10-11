@@ -45,6 +45,7 @@ import {
   type GitDiffSource,
   type GitDiffTab,
   type FileRenameOutcome,
+  type RemoteProjectAddInput,
   type ProjectAddInput,
   type ProjectAddResult,
   type ProjectCloneInput,
@@ -289,6 +290,7 @@ interface WorkspaceSlice {
   applyProjectMutation(project: ProjectWithWorkspaces): void;
   applyProjectListMutation(projects: ProjectWithWorkspaces[], projectId: ProjectId): void;
   addLocalProject(input: ProjectAddInput): Promise<ProjectAddResult>;
+  addRemoteProject(input: RemoteProjectAddInput): Promise<ProjectAddResult>;
   cloneProject(input: ProjectCloneInput): Promise<ProjectWithWorkspaces>;
   createProject(input: ProjectCreateInput): Promise<ProjectWithWorkspaces>;
   syncProject(projectId: ProjectId): Promise<void>;
@@ -2188,13 +2190,16 @@ export const useAppStore = create<AppStore>()((set, get) => {
     return tabId ? session.tabs.find((tab) => tab.id === tabId) : undefined;
   };
 
-  /** Activates the authoritative main Workspace returned by a Project mutation. */
+  /** Activates the requested Workspace, defaulting to the main Workspace for local mutations. */
   const activateAddedProject = async (
     result: ProjectWithWorkspaces,
+    workspaceId?: WorkspaceId,
   ): Promise<ProjectWithWorkspaces> => {
     markProjectMutation(result.project.id);
     set({ projects: await window.hearth.listProjects() });
-    const workspace = result.workspaces.find((item) => item.isMainWorktree) ?? result.workspaces[0];
+    const workspace = workspaceId
+      ? result.workspaces.find((item) => item.id === workspaceId)
+      : (result.workspaces.find((item) => item.isMainWorktree) ?? result.workspaces[0]);
     if (workspace) await get().selectWorkspace(workspace);
     set({ workspaceError: undefined });
     return result;
@@ -4018,6 +4023,32 @@ export const useAppStore = create<AppStore>()((set, get) => {
       return result.status === 'added'
         ? { ...result, project: await activateAddedProject(result.project) }
         : result;
+    },
+
+    async addRemoteProject(input) {
+      const existingProjectIds = new Set(get().projects.map(({ project }) => project.id));
+      const result = await window.hearth.addRemoteProject(input);
+      if (result.status !== 'added') return result;
+      const hostBindings = new Set(
+        result.project.hostBindings
+          ?.filter(
+            (binding) =>
+              binding.host.kind === 'ssh' &&
+              binding.host.connectionProfileId === input.connectionProfileId,
+          )
+          .map((binding) => binding.id),
+      );
+      const workspaces = result.project.workspaces.filter(
+        (workspace) => workspace.bindingId && hostBindings.has(workspace.bindingId),
+      );
+      const workspace = result.workspaceId
+        ? workspaces.find((workspace) => workspace.id === result.workspaceId)
+        : (workspaces.find((workspace) => workspace.isMainWorktree) ?? workspaces[0]);
+      if (!workspace) throw new Error('The selected remote Workspace is unavailable.');
+      const project = await activateAddedProject(result.project, workspace.id);
+      if (existingProjectIds.has(project.project.id))
+        toast.info(desktopI18n.t('projectAdd.remoteAlreadyOpen', { name: project.project.name }));
+      return { ...result, project };
     },
 
     async cloneProject(input) {

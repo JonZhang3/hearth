@@ -7,7 +7,13 @@ import type {
 } from '@hearth/contracts';
 import type { BrowserTab } from '@hearth/contracts';
 import type { WebsiteFaviconResult } from '@hearth/contracts';
-import type { ProjectHostBindInput, ProjectHostBindingId } from '@hearth/contracts';
+import type {
+  RemoteProjectAddInput,
+  RemoteProjectDirectoryInput,
+  ProjectDirectoryResult,
+  ProjectHostBindInput,
+  ProjectHostBindingId,
+} from '@hearth/contracts';
 import {
   SshConnectionEventSchema,
   type SshConnectionState,
@@ -606,6 +612,8 @@ export interface HearthDesktopApi {
   createProject(input: ProjectCreateInput): Promise<ProjectWithWorkspaces>;
   onProjectCloneProgress(listener: (event: ProjectCloneProgressEvent) => void): () => void;
   syncProject(projectId: ProjectId): Promise<ProjectWithWorkspaces>;
+  addRemoteProject(input: RemoteProjectAddInput): Promise<ProjectAddResult>;
+  browseRemoteProjectDirectory(input: RemoteProjectDirectoryInput): Promise<ProjectDirectoryResult>;
   bindProjectHost(input: ProjectHostBindInput): Promise<ProjectWithWorkspaces>;
   syncProjectHost(bindingId: ProjectHostBindingId): Promise<ProjectWithWorkspaces>;
   unbindProjectHost(bindingId: ProjectHostBindingId): Promise<ProjectWithWorkspaces>;
@@ -624,6 +632,8 @@ export interface HearthDesktopApi {
   updateWorkspace(input: WorkspaceUpdateInput): Promise<Workspace>;
   inspectWorkspaceRemoval(workspaceId: WorkspaceId): Promise<WorkspaceRemoveInspection>;
   removeWorkspace(input: WorkspaceRemoveInput): Promise<WorkspaceRemoveResult>;
+  inspectWorkspaceDetach(workspaceId: WorkspaceId): Promise<WorkspaceRemoveInspection>;
+  detachWorkspace(workspaceId: WorkspaceId): Promise<WorkspaceRemoveResult>;
   getWorkspaceSession(workspaceId: WorkspaceId): Promise<WorkspaceSession>;
   listWorkspaceAgentSummaries(): Promise<WorkspaceAgentSummary[]>;
   getAgentNavigationSnapshot(): Promise<AgentNavigationSnapshot>;
@@ -1137,6 +1147,8 @@ const desktopApi: HearthDesktopApi = {
     return () => ipcRenderer.removeListener('hearth:project:clone-progress', handler);
   },
   syncProject: (projectId) => ipcRenderer.invoke('hearth:project:sync', projectId),
+  addRemoteProject: (input) => ipcRenderer.invoke('hearth:project:host-add', input),
+  browseRemoteProjectDirectory: (input) => ipcRenderer.invoke('hearth:project:host-browse', input),
   bindProjectHost: (input) => ipcRenderer.invoke('hearth:project:host-bind', input),
   syncProjectHost: (bindingId) => ipcRenderer.invoke('hearth:project:host-sync', bindingId),
   unbindProjectHost: (bindingId) => ipcRenderer.invoke('hearth:project:host-unbind', bindingId),
@@ -1154,6 +1166,9 @@ const desktopApi: HearthDesktopApi = {
   inspectWorkspaceRemoval: (workspaceId) =>
     ipcRenderer.invoke('hearth:workspace:remove-inspect', workspaceId),
   removeWorkspace: (input) => ipcRenderer.invoke('hearth:workspace:remove', input),
+  inspectWorkspaceDetach: (workspaceId) =>
+    ipcRenderer.invoke('hearth:workspace:detach-inspect', workspaceId),
+  detachWorkspace: (workspaceId) => ipcRenderer.invoke('hearth:workspace:detach', workspaceId),
   getWorkspaceSession: (workspaceId) =>
     ipcRenderer.invoke('hearth:workspace-session:get', workspaceId),
   listWorkspaceAgentSummaries: () =>

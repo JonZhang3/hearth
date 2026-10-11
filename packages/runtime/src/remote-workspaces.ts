@@ -4,6 +4,9 @@ import { agentNavigationKey } from './agent-navigation-key.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import {
   ProjectHostBindingIdSchema,
+  ProjectIdSchema,
+  type RemoteProjectAddInput,
+  type RemoteProjectDirectoryInput,
   ProjectWithWorkspacesSchema,
   WorkspaceSchema,
   WorkspaceSessionSchema,
@@ -37,6 +40,7 @@ import { RemoteRelayInstaller } from './remote-relay-installer.ts';
 import { RemoteRpcClient } from './remote-rpc-client.ts';
 import { isRemoteRelayMethod } from './remote-relay-server.ts';
 import { HearthRuntimeError, toRuntimeError } from './errors.ts';
+import { KeyedOperationQueue } from './keyed-operation-queue.ts';
 import { resolveWorkspaceBinding } from './workspace-execution.ts';
 
 type NavigationRead = {
@@ -46,6 +50,7 @@ type NavigationRead = {
 
 /** Routes operations by durable Workspace ownership; losing a host never selects the local filesystem. */
 export class RemoteWorkspaces {
+  private readonly additions = new KeyedOperationQueue<string>();
   private readonly storage: RuntimeStorage;
   private readonly events: RuntimeEventBus;
   private readonly sessions: SessionSnapshotStore;
@@ -79,6 +84,110 @@ export class RemoteWorkspaces {
     this.connections = connections;
     this.installer = installer;
     this.runtimeInstanceId = runtimeInstanceId;
+  }
+
+  /** Browses the selected host without requiring an existing desktop Workspace. */
+  async browse(input: RemoteProjectDirectoryInput) {
+    const relay = await this.relay(input.connectionProfileId);
+    this.requireCompatible(relay);
+    return relay.request('project.directory.list', { path: input.path });
+  }
+
+  /** Commits a host-owned Project only after its remote filesystem operation succeeds. */
+  async add(input: RemoteProjectAddInput) {
+    return this.additions.enqueue(input.connectionProfileId, async () => {
+      const relay = await this.relay(input.connectionProfileId);
+      this.requireCompatible(relay);
+      const options = { id: input.operationId, timeoutMs: 180_000 };
+      const source = input.source;
+      const selectedPath =
+        source.kind === 'existing'
+          ? (await relay.request('project.directory.resolve', { path: source.input.path })).path
+          : undefined;
+      const detachedBinding = this.storage
+        .listProjects()
+        .flatMap((project) => project.hostBindings ?? [])
+        .find(
+          (binding) =>
+            selectedPath !== undefined &&
+            binding.host.kind === 'ssh' &&
+            binding.host.connectionProfileId === input.connectionProfileId &&
+            this.storage.isRemoteWorkspaceDetached(binding.id, selectedPath),
+        );
+      // Managed worktrees already belong to their host Project and must not be imported as new Projects.
+      const result =
+        source.kind === 'existing'
+          ? detachedBinding?.remoteProjectId
+            ? {
+                status: 'added' as const,
+                project: await relay.request('project.sync', {
+                  projectId: detachedBinding.remoteProjectId,
+                }),
+              }
+            : await relay.request('project.add', source.input, options)
+          : {
+              status: 'added' as const,
+              project:
+                source.kind === 'clone'
+                  ? await relay.request('project.clone', source.input, options)
+                  : await relay.request('project.create', source.input, options),
+            };
+      if (result.status !== 'added') return result;
+      const remote = result.project;
+      const existing = this.storage
+        .listProjects()
+        .flatMap((project) => project.hostBindings ?? [])
+        .find(
+          (binding) =>
+            binding.host.kind === 'ssh' &&
+            binding.host.connectionProfileId === input.connectionProfileId &&
+            binding.rootPath === remote.project.rootPath,
+        );
+      for (const workspace of remote.workspaces) {
+        const current = this.storage.getWorkspace(workspace.id);
+        if (current && current.bindingId !== existing?.id)
+          throw new HearthRuntimeError(
+            'PROJECT_HOST_DUPLICATE',
+            'This checkout is already bound through another SSH profile.',
+          );
+      }
+      const selected =
+        remote.workspaces.find(
+          (workspace) => workspace.path === (selectedPath ?? remote.project.rootPath),
+        ) ?? remote.workspaces.find((workspace) => workspace.isMainWorktree);
+      const now = new Date().toISOString();
+      const project = this.storage.projectHostTransaction(() => {
+        const projectId = existing?.projectId ?? ProjectIdSchema.parse(randomUUID());
+        if (!existing) this.storage.saveProject({ ...remote.project, id: projectId }, false);
+        const binding = this.storage.saveProjectHostBinding({
+          id: existing?.id ?? ProjectHostBindingIdSchema.parse(randomUUID()),
+          projectId,
+          host: { kind: 'ssh', connectionProfileId: input.connectionProfileId },
+          rootPath: remote.project.rootPath,
+          workRootPath: null,
+          vcs: remote.project.vcs,
+          state: 'ready',
+          pathFlavor: relay.hello?.platform === 'win32' ? 'win32' : 'posix',
+          label: this.connections.label(input.connectionProfileId),
+          remoteProjectId: remote.project.id,
+          createdAt: existing?.createdAt ?? now,
+          updatedAt: now,
+        });
+        if (selected) this.storage.restoreRemoteWorkspace(binding.id, selected.path);
+        return this.mirrorProject(binding, remote);
+      });
+      const workspaceId = project.workspaces.find(
+        (workspace) =>
+          workspace.path === selected?.path &&
+          project.hostBindings?.some(
+            (binding) =>
+              binding.id === workspace.bindingId &&
+              binding.host.kind === 'ssh' &&
+              binding.host.connectionProfileId === input.connectionProfileId,
+          ),
+      )?.id;
+      return { status: 'added' as const, project, workspaceId };
+    });
   }
 
   async bind(input: ProjectHostBindInput): Promise<ProjectWithWorkspaces> {
@@ -162,6 +271,15 @@ export class RemoteWorkspaces {
       await relay.request('project.sync', { projectId: binding.remoteProjectId }),
     );
   }
+  async removalBlockers(binding: ProjectHostBinding) {
+    if (binding.host.kind !== 'ssh' || !binding.remoteProjectId) return [];
+    const relay = await this.relay(binding.host.connectionProfileId);
+    const result = await relay.request('project.remove.inspect', {
+      projectId: binding.remoteProjectId,
+    });
+    return result.blockers;
+  }
+
   async unbind(binding: ProjectHostBinding): Promise<ProjectWithWorkspaces> {
     if (binding.host.kind !== 'ssh')
       throw new HearthRuntimeError('PROJECT_HOST_INVALID', 'Only SSH bindings can be unbound.');
@@ -175,7 +293,12 @@ export class RemoteWorkspaces {
         'PROJECT_HOST_REMOVE_BLOCKED',
         'Resolve the Workspace drafts before unbinding this host.',
       );
-    for (const workspace of workspaces) {
+    if (binding.vcs !== 'git' && (await this.removalBlockers(binding)).length)
+      throw new HearthRuntimeError(
+        'PROJECT_HOST_REMOVE_BLOCKED',
+        'End the Workspace sessions before unbinding this host.',
+      );
+    for (const workspace of binding.vcs === 'git' ? workspaces : []) {
       const inspection = await relay.request('workspace.remove.inspect', {
         workspaceId: workspace.id,
       });
@@ -286,6 +409,28 @@ export class RemoteWorkspaces {
         ? params.workspaceId
         : (params.session as { workspaceId?: string } | undefined)?.workspaceId;
     if (workspaceId) binding = resolveWorkspaceBinding(this.storage, workspaceId as WorkspaceId);
+    // A Project without a local binding must never fall through to local filesystem services.
+    if (
+      !binding &&
+      typeof params.projectId === 'string' &&
+      !params.bindingId &&
+      !this.storage.getLocalProjectBinding(
+        params.projectId as import('@hearth/contracts').ProjectId,
+      ) &&
+      ![
+        'project.update',
+        'project.remove',
+        'project.remove.inspect',
+        'script.list',
+        'script.create',
+        'script.update',
+        'script.delete',
+      ].includes(request.method)
+    ) {
+      binding = this.storage.listProjectHostBindings(
+        params.projectId as import('@hearth/contracts').ProjectId,
+      )[0];
+    }
     if (!binding && typeof params.bindingId === 'string') {
       binding = this.storage.getProjectHostBinding(
         ProjectHostBindingIdSchema.parse(params.bindingId),
@@ -322,6 +467,18 @@ export class RemoteWorkspaces {
       request.host ??
       (owner ? { kind: 'ssh' as const, connectionProfileId: owner } : undefined);
     if (host?.kind !== 'ssh') return undefined;
+    if (request.method === 'workspace.detach' || request.method === 'workspace.detach.inspect') {
+      if (!binding || !workspaceId)
+        throw new HearthRuntimeError('WORKSPACE_NOT_FOUND', 'Workspace does not exist.');
+      return {
+        handled: true,
+        result: await this.detachWorkspace(
+          binding,
+          workspaceId as WorkspaceId,
+          request.method === 'workspace.detach',
+        ),
+      };
+    }
     if (!isRemoteRelayMethod(request.method))
       throw new HearthRuntimeError(
         'REMOTE_METHOD_UNAVAILABLE',
@@ -425,6 +582,8 @@ export class RemoteWorkspaces {
         project,
         workspace: this.mirrorWorkspace(binding, created.workspace),
       } as typeof result;
+    } else if (binding && request.method === 'project.sync') {
+      result = this.mirrorProject(binding, result as ProjectWithWorkspaces);
     } else if (binding && request.method === 'workspace.remove') {
       if (workspaceId) {
         this.storage.deleteWorkspace(workspaceId as WorkspaceId);
@@ -718,6 +877,57 @@ export class RemoteWorkspaces {
     }
   }
 
+  /** Detaches desktop ownership without changing the host filesystem or history. */
+  private async detachWorkspace(
+    binding: ProjectHostBinding,
+    workspaceId: WorkspaceId,
+    commit: boolean,
+  ) {
+    if (binding.host.kind !== 'ssh')
+      throw new HearthRuntimeError(
+        'PROJECT_HOST_INVALID',
+        'Only remote Workspaces can be detached.',
+      );
+    const profileId = binding.host.connectionProfileId;
+    return this.additions.enqueue(profileId, async () => {
+      const workspace = this.storage.getWorkspace(workspaceId);
+      if (!workspace)
+        throw new HearthRuntimeError('WORKSPACE_NOT_FOUND', 'Workspace does not exist.');
+      const relay = await this.relay(profileId);
+      this.requireCompatible(relay);
+      const inspection = await relay.request('workspace.detach.inspect', { workspaceId });
+      if (
+        this.sessions.listDirtyDrafts().some((draft) => draft.workspaceId === workspaceId) &&
+        !inspection.blockers.includes('dirty-draft')
+      )
+        inspection.blockers.push('dirty-draft');
+      if (!commit) return inspection;
+      if (inspection.blockers.length)
+        throw new HearthRuntimeError(
+          'PROJECT_HOST_REMOVE_BLOCKED',
+          'Save your changes and end running tasks or terminals before detaching this Workspace.',
+        );
+      for (const [resourceId, preview] of this.previews) {
+        if (preview.workspaceId !== workspaceId) continue;
+        await relay.request('files.preview.close', { resourceId, ownerId: preview.ownerId });
+        this.previews.delete(resourceId);
+        this.resourceOwners.delete(resourceId);
+      }
+      this.storage.projectHostTransaction(() => {
+        this.storage.detachRemoteWorkspace(binding.id, workspace.path);
+        this.storage.deleteWorkspace(workspaceId);
+      });
+      this.sessions.forgetWorkspaces([workspaceId]);
+      this.forgetNavigation([workspaceId]);
+      for (const [id, terminal] of this.remoteTerminals)
+        if (terminal.workspaceId === workspaceId) {
+          this.remoteTerminals.delete(id);
+          this.resourceOwners.delete(id);
+        }
+      return { projects: this.storage.listProjects(), deletedBranch: null, preservedBranch: null };
+    });
+  }
+
   private mirrorProject(
     binding: ProjectHostBinding,
     remote: ProjectWithWorkspaces,
@@ -732,13 +942,38 @@ export class RemoteWorkspaces {
         () => undefined,
       );
     }
-    this.storage.projectHostTransaction(() =>
+    this.storage.projectHostTransaction(() => {
+      if (binding.rootPath !== remote.project.rootPath || binding.vcs !== remote.project.vcs)
+        binding = this.storage.saveProjectHostBinding({
+          ...binding,
+          rootPath: remote.project.rootPath,
+          vcs: remote.project.vcs,
+          updatedAt: remote.project.updatedAt,
+        });
+      // The first binding supplies repository facts for a Project with no local checkout.
+      if (
+        !this.storage.getLocalProjectBinding(binding.projectId) &&
+        this.storage.listProjectHostBindings(binding.projectId)[0]?.id === binding.id
+      )
+        this.storage.updateProjectRepositoryMetadata(
+          {
+            id: binding.projectId,
+            rootPath: remote.project.rootPath,
+            vcs: remote.project.vcs,
+            updatedAt: remote.project.updatedAt,
+          },
+          false,
+        );
       this.storage.syncWorkspaces(
         binding.projectId,
-        remote.workspaces.map((workspace) => this.mirrorWorkspace(binding, workspace)),
+        remote.workspaces
+          .filter(
+            (workspace) => !this.storage.isRemoteWorkspaceDetached(binding.id, workspace.path),
+          )
+          .map((workspace) => this.mirrorWorkspace(binding, workspace)),
         binding.id,
-      ),
-    );
+      );
+    });
     return this.storage.listProjects().find(({ project }) => project.id === binding.projectId)!;
   }
   private requireCompatible(relay: RemoteRpcClient): void {
@@ -773,6 +1008,10 @@ export class RemoteWorkspaces {
         } else if (change.operation === 'remove') this.agentSummaries.delete(change.key);
       }
       if (changes.length) this.publishNavigation({ ...event, changes }, id, remoteSequence);
+      return;
+    }
+    if (event.type === 'project.clone.progress') {
+      this.events.publish({ ...event, host: { kind: 'ssh', connectionProfileId: id } });
       return;
     }
     if (event.type === 'provider.changed') {

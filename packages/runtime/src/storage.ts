@@ -282,7 +282,7 @@ export class RuntimeStorage {
         .all() as Array<{ version: number }>;
       const unsupportedVersions = appliedVersions
         .map(({ version }) => version)
-        .filter((version) => version < 1 || version > 12);
+        .filter((version) => version < 1 || version > 14);
       if (unsupportedVersions.length > 0) {
         throw new Error(
           `Unsupported Hearth SQLite schema migration version(s): ${unsupportedVersions.join(', ')}.`,
@@ -681,6 +681,31 @@ export class RuntimeStorage {
       }
       if (!appliedVersions.some(({ version }) => version === 12))
         migrateProjectHosts(this.database);
+      if (!appliedVersions.some(({ version }) => version === 13)) {
+        // Directory identity is host-scoped in bindings; equal paths on different hosts are valid.
+        this.database.exec(`
+          CREATE TABLE projects_host_scoped (
+            id TEXT PRIMARY KEY, name TEXT NOT NULL, root_path TEXT NOT NULL,
+            vcs TEXT NOT NULL CHECK (vcs IN ('git', 'none')),
+            created_at TEXT NOT NULL, updated_at TEXT NOT NULL, work_root_name TEXT,
+            icon_preference_json TEXT NOT NULL DEFAULT '{"kind":"automatic"}', automatic_icon_json TEXT
+          );
+          INSERT INTO projects_host_scoped SELECT id, name, root_path, vcs, created_at,
+            updated_at, work_root_name, icon_preference_json, automatic_icon_json FROM projects;
+          DROP TABLE projects;
+          ALTER TABLE projects_host_scoped RENAME TO projects;
+          INSERT INTO schema_migrations(version, applied_at) VALUES (13, datetime('now'));
+        `);
+      }
+      if (!appliedVersions.some(({ version }) => version === 14)) {
+        this.database.exec(`
+          CREATE TABLE detached_remote_workspaces (
+            binding_id TEXT NOT NULL REFERENCES project_host_bindings(id) ON DELETE CASCADE,
+            path TEXT NOT NULL, PRIMARY KEY(binding_id, path)
+          );
+          INSERT INTO schema_migrations(version, applied_at) VALUES (14, datetime('now'));
+        `);
+      }
       if (this.database.prepare('PRAGMA foreign_key_check').all().length > 0)
         throw new Error('Hearth SQLite migration left invalid foreign key references.');
       this.database.exec('COMMIT');
@@ -1129,7 +1154,9 @@ export class RuntimeStorage {
 
   findProjectByRootPath(rootPath: string): Project | undefined {
     const row = this.database
-      .prepare('SELECT * FROM projects WHERE root_path = ?')
+      .prepare(
+        "SELECT p.* FROM projects p JOIN project_host_bindings b ON b.project_id = p.id WHERE b.host_key = 'local' AND b.root_path = ?",
+      )
       .get(rootPath) as ProjectRow | undefined;
     return row ? this.decodeProject(row) : undefined;
   }
@@ -1161,9 +1188,11 @@ export class RuntimeStorage {
       .run(hostId, incarnation, sequence);
   }
 
+  /** Remote projections explicitly omit the local binding; their paths belong to the SSH host. */
   saveProject(
     project: Omit<Project, 'iconPreference' | 'automaticIcon'> &
       Partial<Pick<Project, 'iconPreference' | 'automaticIcon'>>,
+    localBinding = true,
   ): void {
     this.projectHostTransaction(() => {
       const value = ProjectSchema.parse(project);
@@ -1186,13 +1215,14 @@ export class RuntimeStorage {
           value.createdAt,
           value.updatedAt,
         );
-      this.saveLocalProjectBinding(value);
+      if (localBinding) this.saveLocalProjectBinding(value);
     });
   }
 
   /** Updates repository facts without replacing user-owned Project metadata or creating a missing row. */
   updateProjectRepositoryMetadata(
     input: Pick<Project, 'id' | 'rootPath' | 'vcs' | 'updatedAt'>,
+    localBinding = true,
   ): Project {
     return this.projectHostTransaction(() => {
       const projectId = ProjectIdSchema.parse(input.id);
@@ -1205,7 +1235,7 @@ export class RuntimeStorage {
         .run(value.rootPath, value.vcs, value.updatedAt, projectId);
       if (result.changes === 0)
         throw new HearthRuntimeError('PROJECT_NOT_FOUND', `Project ${projectId} does not exist.`);
-      this.saveLocalProjectBinding(value);
+      if (localBinding) this.saveLocalProjectBinding(value);
       return this.getProject(projectId)!;
     });
   }
@@ -1515,6 +1545,27 @@ export class RuntimeStorage {
         `Workspace ${workspaceId} does not exist.`,
       );
     return this.getWorkspace(workspaceId)!;
+  }
+
+  /** Remembers user-hidden remote directories across host synchronization and restarts. */
+  detachRemoteWorkspace(bindingId: ProjectHostBindingId, path: string): void {
+    this.database
+      .prepare('INSERT OR IGNORE INTO detached_remote_workspaces(binding_id, path) VALUES (?, ?)')
+      .run(bindingId, path);
+  }
+
+  restoreRemoteWorkspace(bindingId: ProjectHostBindingId, path: string): void {
+    this.database
+      .prepare('DELETE FROM detached_remote_workspaces WHERE binding_id = ? AND path = ?')
+      .run(bindingId, path);
+  }
+
+  isRemoteWorkspaceDetached(bindingId: ProjectHostBindingId, path: string): boolean {
+    return Boolean(
+      this.database
+        .prepare('SELECT 1 FROM detached_remote_workspaces WHERE binding_id = ? AND path = ?')
+        .get(bindingId, path),
+    );
   }
 
   deleteWorkspace(workspaceId: WorkspaceId): boolean {

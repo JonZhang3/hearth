@@ -816,6 +816,7 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
         pickDirectory={() => window.hearth.pickProjectDirectory()}
         getDefaultParentDirectory={window.hearth.getDefaultProjectParentDirectory}
         addLocalProject={model.addLocalProject}
+        addRemoteProject={model.addRemoteProject}
         cloneProject={model.cloneProject}
         createProject={model.createProject}
         onCloneProgress={window.hearth.onProjectCloneProgress}

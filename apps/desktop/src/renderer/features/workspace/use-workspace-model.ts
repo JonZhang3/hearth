@@ -24,6 +24,7 @@ export function useWorkspaceModel() {
         error: state.workspaceError,
         addLocalProject: state.addLocalProject,
         cloneProject: state.cloneProject,
+        addRemoteProject: state.addRemoteProject,
         createProject: state.createProject,
         syncProject: state.syncProject,
         selectWorkspace: state.selectWorkspace,

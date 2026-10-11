@@ -169,6 +169,7 @@ export class WorktreeManager {
 
   /** Returns current Git creation choices after a best-effort remote refresh. */
   async getWorkspaceCreateOptions(projectId: ProjectId): Promise<WorkspaceCreateOptions> {
+    this.requireLocalBinding(projectId);
     const project = this.requireGitProject(projectId);
     await this.requireProjectOutsideWorkRoot(project.rootPath);
     let fetchWarning: string | null = null;
@@ -592,6 +593,7 @@ export class WorktreeManager {
     const project = this.storage.getProject(projectId);
     if (!project)
       throw new HearthRuntimeError('PROJECT_NOT_FOUND', `Project ${projectId} does not exist.`);
+    this.requireLocalBinding(projectId);
     const rootPath = await this.resolveDirectory(project.rootPath);
     const inspection = await this.inspectGit(rootPath);
     if (inspection.status === 'git') {
@@ -660,7 +662,13 @@ export class WorktreeManager {
   /** Resolves symlinks and rejects missing paths, files, and inaccessible directories. */
   private async resolveDirectory(inputPath: string): Promise<string> {
     try {
-      const resolvedPath = await realpath(inputPath);
+      const expanded =
+        inputPath === '~'
+          ? homedir()
+          : inputPath.startsWith('~/')
+            ? join(homedir(), inputPath.slice(2))
+            : inputPath;
+      const resolvedPath = await realpath(expanded);
       if (!(await stat(resolvedPath)).isDirectory()) throw new Error('Not a directory.');
       return resolvedPath;
     } catch {

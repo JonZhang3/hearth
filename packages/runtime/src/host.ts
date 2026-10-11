@@ -36,7 +36,9 @@ import { ProviderAccountLoginError, ProviderAccountService } from './provider-ac
 import { ProviderAccountUsageService } from './provider-account-usage-service.ts';
 import { FileManager } from './file-manager.ts';
 import { GitManager } from './git-manager.ts';
-import { dirname, join } from 'node:path';
+import { readdir, realpath, stat } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { dirname, join, isAbsolute } from 'node:path';
 import { CommitMessageGenerator } from './commit-message-generator.ts';
 import { CommitMessageTextGenerator } from './commit-message-text-generator.ts';
 import { ChatManager } from './chat-manager.ts';
@@ -308,6 +310,20 @@ export class RuntimeHost {
           'SSH_CONNECTION_REQUIRED',
           'Select an SSH host to end its remote sessions.',
         );
+      case 'project.host.add':
+        if (!this.remoteWorkspaces)
+          throw new HearthRuntimeError(
+            'REMOTE_EXECUTION_REQUIRED',
+            'Remote projects require the desktop Runtime.',
+          );
+        return this.remoteWorkspaces.add(request.params);
+      case 'project.host.browse':
+        if (!this.remoteWorkspaces)
+          throw new HearthRuntimeError(
+            'REMOTE_EXECUTION_REQUIRED',
+            'Remote browsing requires the desktop Runtime.',
+          );
+        return this.remoteWorkspaces.browse(request.params);
       case 'project.host.bind':
         if (!this.remoteWorkspaces)
           throw new HearthRuntimeError(
@@ -362,6 +378,35 @@ export class RuntimeHost {
         this.sessions.flush();
         this.terminals.flush();
         return null;
+      case 'project.directory.resolve':
+        return { path: await this.resolveProjectDirectory(request.params.path) };
+      case 'project.directory.list': {
+        const path = await this.resolveProjectDirectory(request.params.path);
+        const entries = [];
+        for (const entry of await readdir(path, { withFileTypes: true })) {
+          if (
+            entry.isDirectory() ||
+            (entry.isSymbolicLink() &&
+              (await stat(join(path, entry.name)).then(
+                (value) => value.isDirectory(),
+                () => false,
+              )))
+          )
+            entries.push({ name: entry.name, path: join(path, entry.name) });
+          if (entries.length > 10000)
+            throw new HearthRuntimeError(
+              'DIRECTORY_TOO_LARGE',
+              'This directory contains too many folders. Enter a more specific path.',
+            );
+        }
+        entries.sort((a, b) => a.name.localeCompare(b.name));
+        return {
+          path,
+          parentPath: dirname(path) === path ? null : dirname(path),
+          pathFlavor: process.platform === 'win32' ? 'win32' : 'posix',
+          entries,
+        };
+      }
       case 'project.list':
         return this.storage.listProjects();
       case 'project.refreshAll':
@@ -391,26 +436,67 @@ export class RuntimeHost {
           );
         return this.projectIcons.read(project);
       }
-      case 'project.remove.inspect':
+      case 'project.remove.inspect': {
         this.worktrees.requireExistingProject(request.params.projectId);
         return {
           projectId: request.params.projectId,
-          blockers: this.removalBlockers(
-            this.storage.listWorkspaces(request.params.projectId).map(({ id }) => id),
-          ),
+          blockers: [
+            ...new Set([
+              ...this.removalBlockers(
+                this.storage.listWorkspaces(request.params.projectId).map(({ id }) => id),
+              ),
+              ...(this.remoteWorkspaces &&
+              !this.storage.getLocalProjectBinding(request.params.projectId)
+                ? (
+                    await Promise.all(
+                      this.storage
+                        .listProjectHostBindings(request.params.projectId)
+                        .map((binding) => this.remoteWorkspaces!.removalBlockers(binding)),
+                    )
+                  ).flat()
+                : []),
+            ]),
+          ],
         };
+      }
       case 'project.remove': {
         return this.enqueueProjectOperation(request.params.projectId, async () => {
           this.worktrees.requireExistingProject(request.params.projectId);
           if (
             this.storage
               .listProjectHostBindings(request.params.projectId)
-              .some((binding) => binding.host.kind === 'ssh')
+              .some((binding) => binding.host.kind === 'ssh') &&
+            this.storage.getLocalProjectBinding(request.params.projectId)
           )
             throw new HearthRuntimeError(
               'PROJECT_HOST_REMOVE_BLOCKED',
               'Unbind the SSH repositories before removing this Project.',
             );
+          if (
+            !this.storage.getLocalProjectBinding(request.params.projectId) &&
+            this.remoteWorkspaces
+          ) {
+            const bindings = this.storage.listProjectHostBindings(request.params.projectId);
+            const blockers = [
+              ...this.removalBlockers(
+                this.storage.listWorkspaces(request.params.projectId).map(({ id }) => id),
+              ),
+              ...(
+                await Promise.all(
+                  bindings.map((binding) => this.remoteWorkspaces!.removalBlockers(binding)),
+                )
+              ).flat(),
+            ];
+            if (blockers.length)
+              throw new HearthRuntimeError(
+                'PROJECT_REMOVE_BLOCKED',
+                'Resolve the Project sessions and drafts before removing it.',
+                false,
+                undefined,
+                { blockers },
+              );
+            for (const binding of bindings) await this.remoteWorkspaces.unbind(binding);
+          }
           const workspaceIds = this.storage
             .listWorkspaces(request.params.projectId)
             .map(({ id }) => id);
@@ -458,6 +544,24 @@ export class RuntimeHost {
           this.worktrees.updateWorkspace(request.params),
         );
       }
+      case 'workspace.detach.inspect': {
+        const workspace = this.storage.getWorkspace(request.params.workspaceId);
+        if (!workspace)
+          throw new HearthRuntimeError('WORKSPACE_NOT_FOUND', 'Workspace does not exist.');
+        return {
+          workspaceId: workspace.id,
+          path: workspace.path,
+          branch: workspace.branch,
+          defaultBaseRef: null,
+          mergeStatus: 'unknown',
+          blockers: this.removalBlockers([workspace.id]),
+        };
+      }
+      case 'workspace.detach':
+        throw new HearthRuntimeError(
+          'PROJECT_HOST_INVALID',
+          'Only remote Workspaces can be detached.',
+        );
       case 'workspace.remove.inspect': {
         const inspection = await this.worktrees.inspectWorkspaceRemoval(request.params.workspaceId);
         return {
@@ -946,6 +1050,18 @@ export class RuntimeHost {
         return this.terminals.shutdownAll();
     }
   }
+  /** Resolves host directory identity without enumerating its contents. */
+  private async resolveProjectDirectory(input: string): Promise<string> {
+    const expanded =
+      input === '~' ? homedir() : input.startsWith('~/') ? join(homedir(), input.slice(2)) : input;
+    if (!isAbsolute(expanded))
+      throw new HearthRuntimeError('INVALID_DIRECTORY', 'Choose an absolute host directory.');
+    const path = await realpath(expanded);
+    if (!(await stat(path)).isDirectory())
+      throw new HearthRuntimeError('INVALID_DIRECTORY', 'Choose a host directory.');
+    return path;
+  }
+
   /** Collects volatile Runtime blockers that Git and SQLite cannot observe alone. */
   private removalBlockers(workspaceIds: readonly WorkspaceId[]): WorkspaceRemovalBlocker[] {
     const ids = new Set(workspaceIds);

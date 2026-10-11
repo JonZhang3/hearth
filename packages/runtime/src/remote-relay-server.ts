@@ -22,7 +22,7 @@ export interface RemoteRelayHost {
 export function isRemoteRelayMethod(method: string): boolean {
   if (method === 'sshRelay.stop') return true;
   return (
-    /^(project\.(list|add|clone|sync)|workspace\.(createOptions|references\.search|create|update|remove(?:\.inspect)?)|workspaceSession\.(get|update|listAgentSummaries|agentSnapshot|agentHistory)|files\.(listDirectory|read|writeText|writeTextConditional|createEntry|renameEntry|copyEntry|search|watch|unwatch|resolveReference|resolveReferences)|git\.|chat\.|provider\.|terminal\.|browser\.localServers\.list|script\.)$/.test(
+    /^(project\.(list|add|clone|create|sync|directory\.(?:list|resolve)|icon\.read|remove\.inspect)|workspace\.(createOptions|references\.search|create|update|remove(?:\.inspect)?|detach\.inspect)|workspaceSession\.(get|update|listAgentSummaries|agentSnapshot|agentHistory)|files\.(listDirectory|read|writeText|writeTextConditional|createEntry|renameEntry|copyEntry|search|watch|unwatch|resolveReference|resolveReferences)|git\.|chat\.|provider\.|terminal\.|browser\.localServers\.list|script\.)$/.test(
       method,
     ) ||
     /^files\.preview\.(open|read|close|closeOwner)$/.test(method) ||
@@ -150,6 +150,7 @@ export class RemoteRelayServer {
               'provider.accounts.loginInput',
               'terminal.ackData',
               'terminal.ready',
+              'project.directory.resolve',
               // High-frequency channel updates must not consume durable mutation receipts.
               'terminal.write',
               'terminal.resize',

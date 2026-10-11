@@ -398,7 +398,7 @@ export function SshSettings() {
   );
 }
 
-function SshProfileDialog({
+export function SshProfileDialog({
   target,
   onClose,
   onSaved,
@@ -409,7 +409,7 @@ function SshProfileDialog({
   keyOnly?: boolean;
   initialAuthorizations?: SshPasswordlessAuthorization[];
   onClose(): void;
-  onSaved(): Promise<void>;
+  onSaved(target: SshTarget): Promise<void>;
 }) {
   const { t } = useTranslation();
   const existing = target === 'new' ? undefined : target;
@@ -472,7 +472,7 @@ function SshProfileDialog({
               )
             : await window.hearth.sshTargets.add(parsed.data);
       savedTarget.current = saved;
-      await onSaved();
+      await onSaved(saved);
       const destinationChanged =
         !current ||
         saved.source !== current.source ||
@@ -488,7 +488,7 @@ function SshProfileDialog({
       } else if (!passwordless && authorizations.some((entry) => entry.enabled)) {
         await window.hearth.sshTargets.disablePasswordless(saved.id);
       }
-      await onSaved();
+      await onSaved(saved);
       onClose();
     } catch (error) {
       setError(error instanceof Error ? error.message : String(error));

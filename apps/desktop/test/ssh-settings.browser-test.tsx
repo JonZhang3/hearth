@@ -121,6 +121,18 @@ async function run() {
     ],
     hostBindings: [
       {
+        id: 'local:ssh-ui-project',
+        projectId: 'ssh-ui-project',
+        host: { kind: 'local' },
+        rootPath: '/workspace',
+        workRootPath: null,
+        vcs: 'git',
+        state: 'ready',
+        pathFlavor: 'posix',
+        createdAt: profile.createdAt,
+        updatedAt: profile.updatedAt,
+      },
+      {
         id: 'remote-ui-binding',
         projectId: 'ssh-ui-project',
         host: { kind: 'ssh', connectionProfileId: profile.id },
@@ -684,6 +696,66 @@ async function run() {
         ),
       );
       await wait();
+      let detachedId: string | undefined;
+      Object.assign(window.hearth, {
+        inspectWorkspaceDetach: async (workspaceId: string) => ({
+          workspaceId,
+          path: '/remote',
+          branch: 'main',
+          defaultBaseRef: null,
+          mergeStatus: 'unknown',
+          blockers: [],
+        }),
+        detachWorkspace: async (workspaceId: string) => {
+          detachedId = workspaceId;
+          return {
+            projects: [{ ...project, workspaces: [localWorkspace] }],
+            deletedBranch: null,
+            preservedBranch: null,
+          };
+        },
+      });
+      const detachRemoteRow = [...sidebarContainer.querySelectorAll<HTMLButtonElement>('button')]
+        .filter(
+          (button) => button.textContent?.includes('main') && button.textContent?.includes('主要'),
+        )
+        .at(-1)!;
+      assert(detachRemoteRow, 'Remote main workspace missing');
+      detachRemoteRow.dispatchEvent(
+        new MouseEvent('contextmenu', { bubbles: true, clientX: 300, clientY: 300 }),
+      );
+      await wait();
+      const detachItem = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+        (item) => item.textContent?.trim() === '解绑工作区',
+      )!;
+      assert(
+        detachItem && !detachItem.hasAttribute('data-disabled'),
+        'Remote main workspace cannot be unlinked',
+      );
+      detachItem.click();
+      await wait();
+      const detachDialog = document.querySelector('[role="alertdialog"]')!;
+      assert(
+        detachDialog?.textContent?.includes('服务器上的文件、分支和聊天记录都会保留'),
+        'Unlink explanation missing',
+      );
+      assert(!detachDialog.textContent?.includes('删除本地分支'), 'Unlink offered branch deletion');
+      [...detachDialog.querySelectorAll<HTMLButtonElement>('button')]
+        .find((button) => button.textContent?.trim() === '解绑工作区')!
+        .click();
+      await wait();
+      assert(detachedId === remoteWorkspace.id, 'Unlink targeted the wrong workspace');
+      assert(
+        useAppStore.getState().projects[0]?.workspaces.length === 1,
+        'Sidebar store did not remove the remote workspace',
+      );
+      assert(
+        document.querySelector('[data-sonner-toast]')?.textContent?.includes('已解绑'),
+        'Unlink success feedback missing',
+      );
+      useAppStore.setState({ projects: [project], application });
+      toast.dismiss();
+      console.log('SSH_WORKSPACE_DETACH_UI: PASS');
       const creationButton = sidebarContainer.querySelector<HTMLButtonElement>(
         'button[aria-label="创建 Workspace"]',
       );
