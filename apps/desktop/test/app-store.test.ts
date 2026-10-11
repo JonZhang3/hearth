@@ -985,6 +985,126 @@ describe('Durable Composer lifecycle', () => {
 });
 
 describe('Renderer application store', () => {
+  for (const status of ['running', 'idle'] as const) {
+    test(`keeps queue registration out of Timeline when the active Turn becomes ${status}`, async () => {
+      const previous = globalThis.window;
+      const reply = deferredValue<{
+        commandId: string;
+        sequence: number;
+        disposition: 'preparing';
+      }>();
+      const initial = chatSnapshot(0, '', 'running');
+      let backend = initial;
+      const scroll = { followOutput: false, anchorId: 'old-message', anchorOffset: 42 };
+      let sent: import('@hearth/contracts').ChatSendInput | undefined;
+      const observed: unknown[] = [];
+      Object.defineProperty(globalThis, 'window', {
+        configurable: true,
+        value: {
+          hearth: {
+            chat: {
+              send: async (input: import('@hearth/contracts').ChatSendInput) => {
+                sent = input;
+                backend = chatSnapshot(1, '', status);
+                backend.thread.composerSubmissions = [
+                  { ...input, status: 'preparing', wasQueued: false, dispatched: false },
+                ];
+                useAppStore.getState().applyChatUpdated({
+                  eventId: crypto.randomUUID(),
+                  type: 'chat.updated',
+                  createdAt: input.createdAt,
+                  workspaceId: WORKSPACE_ID,
+                  threadId: CHAT_THREAD_ID,
+                  sequence: 1,
+                  thread: backend.thread,
+                  summaryChange: 'none',
+                });
+                return reply.promise;
+              },
+              getThread: async () => backend,
+              getSubmission: async () => ({
+                snapshot: backend,
+                submission: backend.thread.composerSubmissions?.[0],
+              }),
+            },
+          },
+        },
+      });
+      useAppStore.setState({
+        chatThreads: {
+          [CHAT_THREAD_ID]: {
+            snapshot: initial,
+            draft: 'Next task',
+            draftDirty: false,
+            draftSaving: false,
+            loading: false,
+            status: 'running',
+            observedSequence: 0,
+          },
+        },
+        chatScrollByThread: { [CHAT_THREAD_ID]: scroll },
+      });
+      const unsubscribe = useAppStore.subscribe((state) => {
+        observed.push(state.chatThreads[CHAT_THREAD_ID]?.optimisticMessage);
+      });
+      try {
+        const sending = useAppStore.getState().sendChatMessage(CHAT_THREAD_ID);
+        while (!sent) await Promise.resolve();
+        expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.queuedComposerMessageId).toBe(
+          sent.messageId,
+        );
+        expect(useAppStore.getState().chatScrollByThread[CHAT_THREAD_ID]).toBe(scroll);
+        reply.resolve({ commandId: sent.commandId, sequence: 1, disposition: 'preparing' });
+        await sending;
+        expect(
+          useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.pendingComposerSend,
+        ).toBeUndefined();
+        // Another preparing event can arrive after the transport owner has been released.
+        useAppStore.getState().applyChatUpdated({
+          eventId: crypto.randomUUID(),
+          type: 'chat.updated',
+          createdAt: sent.createdAt,
+          workspaceId: WORKSPACE_ID,
+          threadId: CHAT_THREAD_ID,
+          sequence: 2,
+          thread: backend.thread,
+          summaryChange: 'none',
+        });
+        backend = chatSnapshot(3, '', status);
+        backend.thread.messageQueue = {
+          paused: false,
+          items: [ChatQueuedMessageSchema.parse(sent)],
+        };
+        backend.thread.composerSubmissions = [
+          { ...sent, status: 'queued', wasQueued: true, dispatched: false },
+        ];
+        useAppStore.getState().applyChatUpdated({
+          eventId: crypto.randomUUID(),
+          type: 'chat.updated',
+          createdAt: sent.createdAt,
+          workspaceId: WORKSPACE_ID,
+          threadId: CHAT_THREAD_ID,
+          sequence: 3,
+          thread: backend.thread,
+          summaryChange: 'none',
+        });
+        expect(observed.every((message) => message === undefined)).toBe(true);
+        expect(
+          useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.queuedComposerMessageId,
+        ).toBeUndefined();
+        expect(useAppStore.getState().chatScrollByThread[CHAT_THREAD_ID]).toBe(scroll);
+        expect(
+          useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.snapshot?.thread.messageQueue
+            ?.items[0]?.content,
+        ).toBe('Next task');
+      } finally {
+        unsubscribe();
+        if (previous === undefined) delete (globalThis as { window?: Window }).window;
+        else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
+      }
+    });
+  }
+
   test('queues a running Chat submission without an optimistic Timeline message or scroll change', async () => {
     const previous = globalThis.window;
     const reply = deferredValue<{ commandId: string; sequence: number; disposition: 'queued' }>();

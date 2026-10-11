@@ -1,15 +1,13 @@
 import type { ComponentProps } from 'react';
 import { cn } from '@hearth/ui/lib/utils';
 
-/** Provides the shared elevated surface behind the Composer and its attached panels. */
+/** Aligns the Composer and its attached panels without painting behind their side insets. */
 function Shell({ className, ...props }: ComponentProps<'div'>) {
   return (
     <div
       data-slot="chat-composer-shell"
       className={cn(
         'group/chat-composer relative isolate mx-auto w-full max-w-3xl [--chat-composer-inset:1.375rem]',
-        'before:pointer-events-none before:absolute before:inset-0 before:-z-10 before:rounded-[22px] before:bg-card/96',
-        'dark:before:bg-card/92',
         className,
       )}
       {...props}

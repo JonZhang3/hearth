@@ -77,11 +77,21 @@ async function mount() {
       return structuredClone(backend);
     },
     send: async (input: ChatSendInput) => {
+      // Runtime publishes durable registration before deciding whether to enqueue.
+      backend.thread = {
+        ...backend.thread,
+        composerSubmissions: [
+          { ...input, status: 'preparing', wasQueued: false, dispatched: false },
+        ],
+      };
+      publish();
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
       backend.thread = {
         ...backend.thread,
         draft: '',
         draftDocument: undefined,
         draftRevision: backend.thread.draftRevision + 1,
+        composerSubmissions: [{ ...input, status: 'queued', wasQueued: true, dispatched: false }],
         messageQueue: {
           ...backend.thread.messageQueue!,
           items: [...backend.thread.messageQueue!.items, ChatQueuedMessageSchema.parse(input)],

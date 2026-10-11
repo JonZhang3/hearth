@@ -430,6 +430,8 @@ export interface ChatThreadState {
   requiredSnapshotSequence?: number;
   error?: string;
   optimisticMessage?: ChatMessage;
+  /** Retains queue intent across the preparing receipt until Runtime decides how to dispatch. */
+  queuedComposerMessageId?: ChatMessageId;
   /** Retains the submitted draft independently of the cleared Composer until command acceptance. */
   pendingComposerSend?: {
     messageId: ChatMessageId;
@@ -1318,6 +1320,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
             requiredSnapshotSequence: undefined,
             error: current?.error,
             pendingComposerSend: current?.pendingComposerSend,
+            queuedComposerMessageId: current?.queuedComposerMessageId,
             composerRecovery: current?.composerRecovery,
             composerSubmission: current?.composerSubmission,
             failedComposerMessageIds: mergeFailedComposerMessageIds(
@@ -1493,7 +1496,16 @@ export const useAppStore = create<AppStore>()((set, get) => {
     const current = get().chatThreads[threadId];
     const submissions = current?.snapshot?.thread.composerSubmissions;
     if (!current || !submissions) return;
-    const preparing = submissions.find((s) => !s.wasQueued && s.status === 'preparing');
+    // Registration precedes Runtime's queue decision. Do not turn an enqueue into history
+    // during that interval, including when the active Turn finishes before acknowledgment.
+    const preparing = submissions.find(
+      (s) =>
+        !s.wasQueued &&
+        s.status === 'preparing' &&
+        current.status !== 'running' &&
+        !current.snapshot?.thread.messageQueue?.items.length &&
+        current.queuedComposerMessageId !== s.messageId,
+    );
     if (
       preparing &&
       !current.optimisticMessage &&
@@ -1561,6 +1573,14 @@ export const useAppStore = create<AppStore>()((set, get) => {
           ...state.chatThreads,
           [threadId]: {
             ...latest,
+            queuedComposerMessageId:
+              submissions.some(
+                (s) => s.messageId === latest.queuedComposerMessageId && s.status === 'preparing',
+              ) ||
+              (latest.pendingComposerSend?.messageId === latest.queuedComposerMessageId &&
+                !submissions.some((s) => s.messageId === latest.queuedComposerMessageId))
+                ? latest.queuedComposerMessageId
+                : undefined,
             mutation: busy ? 'send' : latest.mutation === 'send' ? undefined : latest.mutation,
             error: submissions.find((s) => s.error)?.error ?? latest.error,
           },
@@ -3504,6 +3524,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
               ? current.composerSubmission
               : { messageId, draft: current.draft, document },
             optimisticMessage: queueSubmission ? undefined : optimisticMessage,
+            queuedComposerMessageId: queueSubmission ? messageId : undefined,
             sendStartedAt: queueSubmission ? current.sendStartedAt : sendStartedAt,
             sendAnchorMessageId: queueSubmission ? current.sendAnchorMessageId : messageId,
           },
