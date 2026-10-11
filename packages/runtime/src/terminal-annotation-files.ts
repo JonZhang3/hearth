@@ -54,7 +54,7 @@ async function runRemote(
   }
   const executable = findSystemSsh();
   if (!executable) throw new Error('System SSH client is unavailable.');
-  const profile = sshTargets.require(target.connectionProfileId);
+  const profile = await sshTargets.executionTarget(target.connectionProfileId);
   const args = buildSystemSshArgs(profile).filter((arg) => arg !== '-tt');
   const quotedScript = `'${script.replaceAll("'", "'\\''")}'`;
   return runWithInput(

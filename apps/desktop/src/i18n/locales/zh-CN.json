@@ -1684,6 +1684,31 @@
     "portForward": "端口转发",
     "portForwardDescription": "本机回环端口通过 SSH 连接远程目标。应用关闭后结束转发。",
     "remoteHost": "远程目标地址",
-    "remotePort": "远程端口"
+    "remotePort": "远程端口",
+    "passwordless": {
+      "label": "自动配置 SSH 免密登录",
+      "description": "在本机生成专用密钥并将公钥安装到主机，首次可能需要输入密码。取消勾选仅停用专用密钥，远端授权仍会保留。",
+      "remoteWarning": "公钥可能仍安装在主机上，请重试配置或撤销授权。",
+      "revoke": "撤销免密授权",
+      "revokeDescription": "仅移除 {{host}} 上由此功能安装的专用公钥，成功后删除本地私钥。其他密钥和现有会话会保留。",
+      "removeDescription": "移除 {{host}}？本地专用密钥将被删除，已安装的远端公钥仍然有效。如需移除远端授权，请先执行撤销。",
+      "status": {
+        "configuring": "正在配置免密登录",
+        "configured": "已配置免密登录",
+        "failed": "配置失败",
+        "disabled": "专用密钥已停用",
+        "revoking": "正在撤销授权",
+        "revoke-failed": "撤销失败"
+      },
+      "phase": {
+        "tools": "正在检查系统 OpenSSH",
+        "key": "正在生成专用密钥",
+        "authentication": "正在验证主机身份并认证",
+        "deployment": "正在安装公钥",
+        "verification": "正在验证专用密钥登录",
+        "revocation": "正在移除专用公钥"
+      },
+      "manage": "SSH 免密登录"
+    }
   }
 }

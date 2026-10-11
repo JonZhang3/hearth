@@ -1,11 +1,12 @@
 import { SshProviderSettings } from './ssh-provider-settings';
-import { useEffect, useState, useCallback, type ComponentProps } from 'react';
+import { useEffect, useState, useCallback, useRef, type ComponentProps } from 'react';
 import { HugeiconsIcon } from '@hugeicons/react';
 import {
   BotIcon,
   Delete02Icon,
   Edit02Icon,
   LinkOffIcon,
+  Key01Icon,
   PlugSocketIcon,
   StopCircleIcon,
 } from '@hugeicons/core-free-icons';
@@ -16,12 +17,17 @@ import {
   type SshConnectionState,
   type SshPrompt,
   type SshPortForward,
+  type SshPasswordlessAuthorization,
 } from '@hearth/contracts';
+import { runSshPasswordlessOperation } from './ssh-passwordless-operation';
+import { selectSshPasswordlessStatus } from './ssh-passwordless-status';
+import { Checkbox } from '@hearth/ui/components/checkbox';
 import { Button } from '@hearth/ui/components/button';
+import { cn } from '@hearth/ui/lib/utils';
 import { Input } from '@hearth/ui/components/input';
 import { Badge } from '@hearth/ui/components/badge';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@hearth/ui/components/tooltip';
-import { Field, FieldGroup, FieldLabel } from '@hearth/ui/components/field';
+import { Field, FieldGroup, FieldLabel, FieldDescription } from '@hearth/ui/components/field';
 import { Alert, AlertDescription } from '@hearth/ui/components/alert';
 import {
   Dialog,
@@ -53,12 +59,14 @@ const SshPortForwardIcon: ComponentProps<typeof HugeiconsIcon>['icon'] = [
 function SshHostAction({
   label,
   icon,
+  iconClassName,
   disabled,
   onClick,
   variant = 'ghost',
 }: {
   label: string;
   icon: ComponentProps<typeof HugeiconsIcon>['icon'];
+  iconClassName?: string;
   disabled?: boolean;
   onClick(): void;
   variant?: ComponentProps<typeof Button>['variant'];
@@ -71,7 +79,7 @@ function SshHostAction({
       aria-label={label}
       onClick={onClick}
     >
-      <HugeiconsIcon icon={icon} aria-hidden />
+      <HugeiconsIcon icon={icon} className={iconClassName} aria-hidden />
     </Button>
   );
   return (
@@ -97,6 +105,9 @@ export function SshSettings() {
   const [connections, setConnections] = useState<SshConnectionState[]>([]);
   const [error, setError] = useState('');
   const [editing, setEditing] = useState<SshTarget | 'new'>();
+  const [keyOnly, setKeyOnly] = useState(false);
+  const [authorizations, setAuthorizations] = useState<SshPasswordlessAuthorization[]>([]);
+  const [deleting, setDeleting] = useState<SshTarget>();
   const [busy, setBusy] = useState(false);
   const [forwardTarget, setForwardTarget] = useState<SshTarget>();
   const [providerTarget, setProviderTarget] = useState<SshTarget>();
@@ -111,6 +122,7 @@ export function SshSettings() {
   }, []);
   useEffect(() => {
     const stop = window.hearth.sshTargets.onConnectionEvent((event) => {
+      if (event.type === 'ssh.passwordless') setAuthorizations(event.authorizations);
       if (event.type === 'ssh.connection')
         setConnections((current) => [
           ...current.filter(
@@ -119,6 +131,10 @@ export function SshSettings() {
           event.state,
         ]);
     });
+    void window.hearth.sshTargets
+      .passwordlessAuthorizations()
+      .then(setAuthorizations)
+      .catch((error: Error) => setError(error.message));
     void refresh().catch((error: Error) => setError(error.message));
     return stop;
   }, [refresh]);
@@ -154,7 +170,14 @@ export function SshSettings() {
             >
               {t('ssh.import')}
             </Button>
-            <Button size="sm" disabled={busy} onClick={() => setEditing('new')}>
+            <Button
+              size="sm"
+              disabled={busy}
+              onClick={() => {
+                setKeyOnly(false);
+                setEditing('new');
+              }}
+            >
               {t('ssh.add')}
             </Button>
           </div>
@@ -173,6 +196,7 @@ export function SshSettings() {
           const state = connections.find((state) => state.connectionProfileId === target.id);
           const status = state?.status ?? 'disconnected';
           const connected = status === 'connected' || status === 'connecting';
+          const authorization = selectSshPasswordlessStatus(authorizations, target.id);
           return (
             <SettingsRow
               key={target.id}
@@ -183,6 +207,11 @@ export function SshSettings() {
                   <Badge variant="secondary" className="shrink-0">
                     {t(`ssh.status.${status}`)}
                   </Badge>
+                  {authorization ? (
+                    <Badge variant="secondary">
+                      {t(`ssh.passwordless.status.${authorization.status}`)}
+                    </Badge>
+                  ) : null}
                 </span>
               }
               description={
@@ -224,23 +253,100 @@ export function SshSettings() {
                   onClick={() => setEnding(target)}
                 />
                 <SshHostAction
+                  label={t('ssh.passwordless.manage')}
+                  icon={Key01Icon}
+                  iconClassName={cn(
+                    authorizations.some(
+                      (entry) =>
+                        entry.connectionProfileId === target.id &&
+                        entry.enabled &&
+                        entry.status === 'configured',
+                    ) && 'text-emerald-600 dark:text-emerald-400',
+                  )}
+                  disabled={
+                    busy ||
+                    authorizations.some(
+                      (entry) =>
+                        entry.connectionProfileId === target.id &&
+                        ['configuring', 'revoking'].includes(entry.status),
+                    )
+                  }
+                  onClick={() => {
+                    setKeyOnly(true);
+                    setEditing(target);
+                  }}
+                />
+                <SshHostAction
                   label={t('ssh.edit')}
                   icon={Edit02Icon}
-                  disabled={connected || busy}
-                  onClick={() => setEditing(target)}
+                  disabled={
+                    connected ||
+                    busy ||
+                    authorizations.some(
+                      (entry) =>
+                        entry.connectionProfileId === target.id &&
+                        ['configuring', 'revoking'].includes(entry.status),
+                    )
+                  }
+                  onClick={() => {
+                    setKeyOnly(false);
+                    setEditing(target);
+                  }}
                 />
                 <SshHostAction
                   label={t('ssh.remove')}
                   icon={Delete02Icon}
                   variant="destructive-ghost"
-                  disabled={connected || busy}
-                  onClick={() => void run(() => window.hearth.sshTargets.remove(target.id))}
+                  disabled={
+                    connected ||
+                    busy ||
+                    authorizations.some(
+                      (entry) =>
+                        entry.connectionProfileId === target.id &&
+                        ['configuring', 'revoking'].includes(entry.status),
+                    )
+                  }
+                  onClick={() => setDeleting(target)}
                 />
               </div>
             </SettingsRow>
           );
         })}
       </SettingsSectionPanel>
+      {deleting ? (
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (!open && !busy) setDeleting(undefined);
+          }}
+        >
+          <DialogContent closeLabel={t('ssh.cancel')}>
+            <DialogHeader>
+              <DialogTitle>{t('ssh.remove')}</DialogTitle>
+              <DialogDescription>
+                {t('ssh.passwordless.removeDescription', { host: deleting.label })}
+              </DialogDescription>
+            </DialogHeader>
+            <DialogFooter>
+              <Button variant="outline" disabled={busy} onClick={() => setDeleting(undefined)}>
+                {t('ssh.cancel')}
+              </Button>
+              <Button
+                variant="destructive"
+                disabled={busy}
+                onClick={() =>
+                  void run(async () => {
+                    await window.hearth.sshTargets.remove(deleting.id);
+                    setDeleting(undefined);
+                  })
+                }
+              >
+                {t('ssh.remove')}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      ) : null}
       {forwardTarget ? (
         <SshForwardDialog target={forwardTarget} onClose={() => setForwardTarget(undefined)} />
       ) : null}
@@ -285,8 +391,12 @@ export function SshSettings() {
       ) : null}
       {editing ? (
         <SshProfileDialog
+          initialAuthorizations={authorizations.filter(
+            (entry) => editing !== 'new' && entry.connectionProfileId === editing.id,
+          )}
           key={typeof editing === 'string' ? editing : editing.id}
           target={editing}
+          keyOnly={keyOnly}
           onClose={() => setEditing(undefined)}
           onSaved={refresh}
         />
@@ -299,8 +409,12 @@ function SshProfileDialog({
   target,
   onClose,
   onSaved,
+  initialAuthorizations = [],
+  keyOnly = false,
 }: {
   target: SshTarget | 'new';
+  keyOnly?: boolean;
+  initialAuthorizations?: SshPasswordlessAuthorization[];
   onClose(): void;
   onSaved(): Promise<void>;
 }) {
@@ -313,7 +427,27 @@ function SshProfileDialog({
     port: String(existing?.port ?? 22),
     identity: existing?.identityFile ?? '',
   });
+  const savedTarget = useRef<SshTarget | undefined>(existing);
+  const [passwordless, setPasswordless] = useState(
+    initialAuthorizations.some((entry) => entry.enabled),
+  );
+  const [authorizations, setAuthorizations] = useState(initialAuthorizations);
+  const [configurationRequested, setConfigurationRequested] = useState(false);
+  const [operationId, setOperationId] = useState<string>();
+  const [revoking, setRevoking] = useState<SshPasswordlessAuthorization>();
   const [error, setError] = useState('');
+  useEffect(
+    () =>
+      window.hearth.sshTargets.onConnectionEvent((event) => {
+        if (event.type === 'ssh.passwordless')
+          setAuthorizations(
+            event.authorizations.filter(
+              (entry) => entry.connectionProfileId === savedTarget.current?.id,
+            ),
+          );
+      }),
+    [],
+  );
   const [busy, setBusy] = useState(false);
   const submit = async () => {
     setError('');
@@ -332,84 +466,245 @@ function SshProfileDialog({
     }
     setBusy(true);
     try {
-      if (existing)
-        await window.hearth.sshTargets.update(
-          existing.id,
-          existing.source === 'ssh-config'
-            ? { label: parsed.data.label }
-            : { ...parsed.data, identityFile: parsed.data.identityFile },
-        );
-      else await window.hearth.sshTargets.add(parsed.data);
+      const current = savedTarget.current;
+      const saved =
+        keyOnly && current
+          ? current
+          : current
+            ? await window.hearth.sshTargets.update(
+                current.id,
+                current.source === 'ssh-config'
+                  ? { label: parsed.data.label }
+                  : { ...parsed.data, identityFile: parsed.data.identityFile },
+              )
+            : await window.hearth.sshTargets.add(parsed.data);
+      savedTarget.current = saved;
+      await onSaved();
+      const destinationChanged =
+        !current ||
+        saved.source !== current.source ||
+        saved.configHost !== current.configHost ||
+        saved.host !== current.host ||
+        saved.username !== current.username ||
+        saved.port !== current.port;
+      const alreadyConfigured = authorizations.some(
+        (entry) => entry.enabled && entry.status === 'configured',
+      );
+      if (passwordless && (configurationRequested || !alreadyConfigured || destinationChanged)) {
+        await runSshPasswordlessOperation({ id: saved.id, action: 'configure' }, setOperationId);
+      } else if (!passwordless && authorizations.some((entry) => entry.enabled)) {
+        await window.hearth.sshTargets.disablePasswordless(saved.id);
+      }
       await onSaved();
       onClose();
     } catch (error) {
       setError(error instanceof Error ? error.message : String(error));
     } finally {
+      setOperationId(undefined);
       setBusy(false);
     }
   };
   return (
-    <Dialog
-      open
-      onOpenChange={(open) => {
-        if (!open && !busy) onClose();
-      }}
-    >
-      <DialogContent closeLabel={t('ssh.cancel')}>
-        <DialogHeader>
-          <DialogTitle>{t(existing ? 'ssh.edit' : 'ssh.add')}</DialogTitle>
-          <DialogDescription>
-            {t(
-              existing?.source === 'ssh-config'
-                ? 'ssh.configDescription'
-                : 'ssh.profileDescription',
-            )}
-          </DialogDescription>
-        </DialogHeader>
-        <form
-          className="flex flex-col gap-4"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void submit();
+    <>
+      <Dialog
+        open
+        onOpenChange={(open) => {
+          if (!open && !busy) onClose();
+        }}
+      >
+        <DialogContent closeLabel={t('ssh.cancel')} className="max-h-[85vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>
+              {t(keyOnly ? 'ssh.passwordless.manage' : existing ? 'ssh.edit' : 'ssh.add')}
+            </DialogTitle>
+            <DialogDescription>
+              {keyOnly
+                ? `${existing?.username}@${existing?.host}:${existing?.port}`
+                : t(
+                    existing?.source === 'ssh-config'
+                      ? 'ssh.configDescription'
+                      : 'ssh.profileDescription',
+                  )}
+            </DialogDescription>
+          </DialogHeader>
+          <form
+            className="flex flex-col gap-4"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void submit();
+            }}
+          >
+            <FieldGroup>
+              {!keyOnly &&
+                (['label', 'host', 'username', 'port', 'identity'] as const).map((field) => (
+                  <Field key={field}>
+                    <FieldLabel htmlFor={`ssh-${field}`}>{t(`ssh.${field}`)}</FieldLabel>
+                    <Input
+                      id={`ssh-${field}`}
+                      type={field === 'port' ? 'number' : 'text'}
+                      min={field === 'port' ? 1 : undefined}
+                      max={field === 'port' ? 65535 : undefined}
+                      autoFocus={field === 'label'}
+                      value={values[field]}
+                      onChange={(event) =>
+                        setValues((current) => ({ ...current, [field]: event.target.value }))
+                      }
+                      disabled={busy || (field !== 'label' && existing?.source === 'ssh-config')}
+                      autoCapitalize="off"
+                      autoCorrect="off"
+                    />
+                  </Field>
+                ))}
+              <Field orientation="horizontal" className="items-start" data-disabled={busy}>
+                <Checkbox
+                  id="ssh-passwordless"
+                  checked={passwordless}
+                  disabled={busy}
+                  onCheckedChange={(checked) => {
+                    setPasswordless(checked === true);
+                    if (checked === true) setConfigurationRequested(true);
+                  }}
+                />
+                <div className="flex flex-col gap-2">
+                  <FieldLabel htmlFor="ssh-passwordless">{t('ssh.passwordless.label')}</FieldLabel>
+                  <FieldDescription>{t('ssh.passwordless.description')}</FieldDescription>
+                </div>
+              </Field>
+            </FieldGroup>
+            {authorizations.length ? (
+              <div className="flex flex-col gap-3">
+                {authorizations.map((authorization) => (
+                  <div key={authorization.id} className="flex flex-col gap-2">
+                    <Badge variant="secondary">
+                      {t(`ssh.passwordless.status.${authorization.status}`)}
+                    </Badge>
+                    <FieldDescription>
+                      {authorization.username}@{authorization.host}:{authorization.port}
+                    </FieldDescription>
+                    {authorization.fingerprint ? (
+                      <FieldDescription>{authorization.fingerprint}</FieldDescription>
+                    ) : null}
+                    {authorization.operationId &&
+                    ['configuring', 'revoking'].includes(authorization.status) &&
+                    authorization.phase ? (
+                      <p role="status">{t(`ssh.passwordless.phase.${authorization.phase}`)}</p>
+                    ) : null}
+                    {authorization.remoteMayContainKey && authorization.status !== 'configured' ? (
+                      <FieldDescription>{t('ssh.passwordless.remoteWarning')}</FieldDescription>
+                    ) : null}
+                    {authorization.error ? (
+                      <FieldDescription>{authorization.error.message}</FieldDescription>
+                    ) : null}
+                    <Button
+                      type="button"
+                      variant="destructive-ghost"
+                      size="sm"
+                      disabled={busy}
+                      onClick={() => setRevoking(authorization)}
+                    >
+                      {t('ssh.passwordless.revoke')}
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+            {error ? (
+              <Alert variant="destructive">
+                <AlertDescription>{error}</AlertDescription>
+              </Alert>
+            ) : null}
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={busy && !operationId}
+                onClick={() => {
+                  if (operationId)
+                    void window.hearth.sshTargets
+                      .cancelPasswordless(operationId)
+                      .catch((error: Error) => setError(error.message));
+                  else onClose();
+                }}
+              >
+                {t('ssh.cancel')}
+              </Button>
+              <Button type="submit" disabled={busy}>
+                {t('ssh.save')}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+      {revoking ? (
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (!open && !busy) setRevoking(undefined);
           }}
         >
-          <FieldGroup>
-            {(['label', 'host', 'username', 'port', 'identity'] as const).map((field) => (
-              <Field key={field}>
-                <FieldLabel htmlFor={`ssh-${field}`}>{t(`ssh.${field}`)}</FieldLabel>
-                <Input
-                  id={`ssh-${field}`}
-                  type={field === 'port' ? 'number' : 'text'}
-                  min={field === 'port' ? 1 : undefined}
-                  max={field === 'port' ? 65535 : undefined}
-                  autoFocus={field === 'label'}
-                  value={values[field]}
-                  onChange={(event) =>
-                    setValues((current) => ({ ...current, [field]: event.target.value }))
-                  }
-                  disabled={busy || (field !== 'label' && existing?.source === 'ssh-config')}
-                  autoCapitalize="off"
-                  autoCorrect="off"
-                />
-              </Field>
-            ))}
-          </FieldGroup>
-          {error ? (
-            <Alert variant="destructive">
-              <AlertDescription>{error}</AlertDescription>
-            </Alert>
-          ) : null}
-          <DialogFooter>
-            <Button type="button" variant="outline" disabled={busy} onClick={onClose}>
-              {t('ssh.cancel')}
-            </Button>
-            <Button type="submit" disabled={busy}>
-              {t('ssh.save')}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+          <DialogContent closeLabel={t('ssh.cancel')}>
+            <DialogHeader>
+              <DialogTitle>{t('ssh.passwordless.revoke')}</DialogTitle>
+              <DialogDescription>
+                {t('ssh.passwordless.revokeDescription', {
+                  host: `${revoking.username}@${revoking.host}:${revoking.port}`,
+                })}
+              </DialogDescription>
+            </DialogHeader>
+            <DialogFooter>
+              <Button
+                variant="outline"
+                disabled={busy && !operationId}
+                onClick={() => {
+                  if (operationId)
+                    void window.hearth.sshTargets
+                      .cancelPasswordless(operationId)
+                      .catch((error: Error) => setError(error.message));
+                  else setRevoking(undefined);
+                }}
+              >
+                {t('ssh.cancel')}
+              </Button>
+              <Button
+                variant="destructive"
+                disabled={busy}
+                onClick={() => {
+                  setBusy(true);
+                  setError('');
+                  void runSshPasswordlessOperation(
+                    {
+                      id: revoking.connectionProfileId,
+                      action: 'revoke',
+                      authorizationId: revoking.id,
+                    },
+                    setOperationId,
+                  )
+                    .then((remaining) => {
+                      const owned = remaining.filter(
+                        (entry) => entry.connectionProfileId === savedTarget.current?.id,
+                      );
+                      setAuthorizations(owned);
+                      setPasswordless(owned.some((entry) => entry.enabled));
+                      setConfigurationRequested(false);
+                      setRevoking(undefined);
+                    })
+                    .catch((error: Error) => {
+                      setError(error.message);
+                      setRevoking(undefined);
+                    })
+                    .finally(() => {
+                      setOperationId(undefined);
+                      setBusy(false);
+                    });
+                }}
+              >
+                {t('ssh.passwordless.revoke')}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      ) : null}
+    </>
   );
 }
 

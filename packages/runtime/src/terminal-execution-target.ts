@@ -29,7 +29,7 @@ import {
   type TerminalAgentKind,
 } from '@hearth/contracts';
 import { HearthRuntimeError } from './errors.ts';
-import { buildSystemSshArgs, findSystemSsh, resolveSshTarget } from './ssh-config.ts';
+import { buildSystemSshArgs, findSystemSsh } from './ssh-config.ts';
 import type { SshTargetManager } from './ssh-target-manager.ts';
 import { prepareLocalShellLaunch } from './terminal-shell-integration.ts';
 
@@ -1114,8 +1114,7 @@ export class SystemOpenSshExecutionTargetAdapter implements ExecutionTargetAdapt
   ): Promise<TerminalProcessHandle> {
     if (input.target.kind !== 'ssh')
       throw new HearthRuntimeError('TERMINAL_TARGET_UNAVAILABLE', 'SSH target is invalid.');
-    const target = this.targets.require(input.target.connectionProfileId);
-    await resolveSshTarget(target);
+    const target = await this.targets.executionTarget(input.target.connectionProfileId);
     const executable = findSystemSsh();
     if (!executable)
       throw new HearthRuntimeError(

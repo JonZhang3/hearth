@@ -7,7 +7,12 @@ import type {
 } from '@hearth/contracts';
 import type { RuntimeEventBus } from './event-bus.ts';
 import type { SshTargetManager } from './ssh-target-manager.ts';
-import { connectSshTransport, type SshTransport, type SshQuestion } from './ssh-transport.ts';
+import {
+  connectSshTransport,
+  type SshTransport,
+  type SshQuestion,
+  type SshAsk,
+} from './ssh-transport.ts';
 import { HearthRuntimeError, toRuntimeError } from './errors.ts';
 
 type Connection = {
@@ -31,12 +36,36 @@ export class SshConnectionManager {
   private readonly connections = new Map<SshConnectionProfileId, Connection>();
   private readonly prompts = new Map<string, PendingPrompt>();
   private closed = false;
+  private readonly operations = new Set<Connection>();
+
+  /** Authentication ownership for explicit operations without replacing a workspace connection. */
+  authenticationScope(id: SshConnectionProfileId): { ask: SshAsk; close(): void } {
+    if (this.closed) throw new HearthRuntimeError('RUNTIME_CLOSED', 'The SSH manager is closed.');
+    const connection: Connection = {
+      abort: new AbortController(),
+      state: { connectionProfileId: id, generation: randomUUID(), status: 'connecting' },
+    };
+    this.operations.add(connection);
+    return {
+      ask: (question) => this.ask(connection, question),
+      close: () => {
+        this.operations.delete(connection);
+        connection.abort.abort();
+        this.cancelPrompts(connection);
+      },
+    };
+  }
 
   constructor(targets: SshTargetManager, events: RuntimeEventBus, trustPath: string) {
     this.targets = targets;
     this.events = events;
     this.trustPath = trustPath;
   }
+  /** Updates future OpenSSH children while preserving existing remote processes. */
+  updateManagedIdentity(id: SshConnectionProfileId, path?: string): void {
+    this.connections.get(id)?.transport?.updateManagedIdentity?.(path);
+  }
+
   list(): SshConnectionState[] {
     return [...this.connections.values()].map(({ state }) => ({ ...state }));
   }
@@ -53,7 +82,7 @@ export class SshConnectionManager {
     const existing = this.connections.get(id);
     if (existing?.connecting) return existing.connecting;
     if (existing?.state.status === 'connected') return existing.state;
-    const target = this.targets.require(id);
+    this.targets.require(id);
     const connection: Connection = {
       abort: new AbortController(),
       state: { connectionProfileId: id, generation: randomUUID(), status: 'connecting' },
@@ -62,7 +91,7 @@ export class SshConnectionManager {
     this.publish(connection);
     connection.connecting = (async () => {
       try {
-        const config = await this.targets.resolve(id);
+        const { target, config } = await this.targets.resolveExecutionTarget(id);
         this.assertCurrent(connection);
         const transport = await connectSshTransport(
           target,
@@ -190,6 +219,8 @@ export class SshConnectionManager {
   close(): void {
     this.closed = true;
     for (const id of this.connections.keys()) this.disconnect(id);
+    for (const connection of this.operations) this.cancelPrompts(connection);
+    this.operations.clear();
   }
 
   private ask(connection: Connection, question: SshQuestion): Promise<string> {
@@ -234,7 +265,8 @@ export class SshConnectionManager {
   private isCurrent(connection: Connection): boolean {
     return (
       !this.closed &&
-      this.connections.get(connection.state.connectionProfileId) === connection &&
+      (this.operations.has(connection) ||
+        this.connections.get(connection.state.connectionProfileId) === connection) &&
       connection.state.status !== 'disconnected'
     );
   }

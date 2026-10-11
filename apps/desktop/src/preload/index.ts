@@ -13,6 +13,8 @@ import {
   type SshConnectionState,
   type SshPromptAnswer,
   type SshPrompt,
+  type SshPasswordlessAuthorization,
+  type SshPasswordlessStart,
 } from '@hearth/contracts';
 import {
   BrowserShortcutEventSchema,
@@ -410,6 +412,10 @@ export interface HearthScriptsApi {
 }
 
 export interface HearthSshTargetApi {
+  passwordlessAuthorizations(): Promise<SshPasswordlessAuthorization[]>;
+  startPasswordless(input: SshPasswordlessStart): Promise<{ operationId: string }>;
+  cancelPasswordless(operationId: string): Promise<null>;
+  disablePasswordless(id: SshConnectionProfileId): Promise<null>;
   connections(): Promise<SshConnectionState[]>;
   prompts(): Promise<SshPrompt[]>;
   connect(id: SshConnectionProfileId): Promise<SshConnectionState>;
@@ -715,6 +721,11 @@ const scripts: HearthScriptsApi = {
 };
 
 const sshTargets: HearthSshTargetApi = {
+  passwordlessAuthorizations: () => ipcRenderer.invoke('hearth:ssh-passwordless:list'),
+  startPasswordless: (input) => ipcRenderer.invoke('hearth:ssh-passwordless:start', input),
+  cancelPasswordless: (operationId) =>
+    ipcRenderer.invoke('hearth:ssh-passwordless:cancel', operationId),
+  disablePasswordless: (id) => ipcRenderer.invoke('hearth:ssh-passwordless:disable', id),
   listForwards: () => ipcRenderer.invoke('hearth:ssh-forward:list'),
   createForward: (input) => ipcRenderer.invoke('hearth:ssh-forward:create', input),
   removeForward: (id) => ipcRenderer.invoke('hearth:ssh-forward:remove', id),

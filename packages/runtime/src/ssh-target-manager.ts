@@ -12,13 +12,26 @@ import {
   type SshTargetUpdate,
 } from '@hearth/contracts';
 import { HearthRuntimeError } from './errors.ts';
-import { discoverSshConfigHosts, listSshConfigHosts, resolveSshTarget } from './ssh-config.ts';
+import {
+  discoverSshConfigHosts,
+  listSshConfigHosts,
+  resolveSshTarget,
+  type SshExecutionTarget,
+} from './ssh-config.ts';
 import type { RuntimeStorage } from './storage.ts';
 
 /** Owns durable non-secret SSH profiles and explicit OpenSSH config imports. */
 export class SshTargetManager {
   private readonly storage: RuntimeStorage;
   private readonly configPath?: string;
+  private identityResolver?: (target: SshTarget, config: SshResolvedConfig) => string | undefined;
+
+  /** Installs the Runtime-only managed identity overlay for every SSH consumer. */
+  setIdentityResolver(
+    resolve: (target: SshTarget, config: SshResolvedConfig) => string | undefined,
+  ): void {
+    this.identityResolver = resolve;
+  }
 
   constructor(storage: RuntimeStorage, configPath?: string) {
     this.storage = storage;
@@ -94,8 +107,21 @@ export class SshTargetManager {
   }
 
   async resolve(id: SshConnectionProfileId): Promise<SshResolvedConfig> {
+    return (await this.resolveExecutionTarget(id)).config;
+  }
+
+  /** Re-resolves imported aliases before applying an identity to the actual destination. */
+  async resolveExecutionTarget(
+    id: SshConnectionProfileId,
+  ): Promise<{ target: SshExecutionTarget; config: SshResolvedConfig }> {
     const target = this.require(id);
-    return resolveSshTarget(target);
+    const config = await resolveSshTarget(target);
+    const managedIdentityFile = this.identityResolver?.(target, config);
+    return { target: managedIdentityFile ? { ...target, managedIdentityFile } : target, config };
+  }
+
+  async executionTarget(id: SshConnectionProfileId): Promise<SshExecutionTarget> {
+    return (await this.resolveExecutionTarget(id)).target;
   }
 
   require(id: SshConnectionProfileId): SshTarget {

@@ -1684,6 +1684,31 @@
     "portForward": "ポート転送",
     "portForwardDescription": "ローカルのループバックポートから SSH 経由で接続します。アプリを終了すると転送も終了します。",
     "remoteHost": "リモート接続先",
-    "remotePort": "リモートポート"
+    "remotePort": "リモートポート",
+    "passwordless": {
+      "label": "SSH パスワードなしログインを自動設定",
+      "description": "この端末で専用鍵を生成し、ホストに公開鍵を登録します。初回はパスワードが必要になる場合があります。チェックを外してもホストの鍵登録は残ります。",
+      "remoteWarning": "公開鍵がホストに残っている可能性があります。設定を再試行するか、鍵の登録を解除してください。",
+      "revoke": "専用鍵の登録を解除",
+      "revokeDescription": "{{host}} にこの機能で登録した公開鍵のみを削除し、成功後にローカルの秘密鍵を削除します。他の鍵と既存のセッションは保持されます。",
+      "removeDescription": "{{host}} を削除しますか？ローカルの専用鍵は削除されますが、ホストに登録済みの公開鍵は残ります。必要な場合は先に鍵の登録を解除してください。",
+      "status": {
+        "configuring": "パスワードなしログインを設定中",
+        "configured": "パスワードなしログイン設定済み",
+        "failed": "設定に失敗",
+        "disabled": "専用鍵は無効",
+        "revoking": "鍵の登録を解除中",
+        "revoke-failed": "登録解除に失敗"
+      },
+      "phase": {
+        "tools": "システム OpenSSH を確認中",
+        "key": "専用鍵を生成中",
+        "authentication": "ホストを認証中",
+        "deployment": "公開鍵を登録中",
+        "verification": "専用鍵でのログインを検証中",
+        "revocation": "専用公開鍵を削除中"
+      },
+      "manage": "SSH パスワードなしログイン"
+    }
   }
 }

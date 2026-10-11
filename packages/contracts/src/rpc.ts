@@ -33,6 +33,9 @@ import {
   SshConnectionStateSchema,
   SshPromptAnswerSchema,
   SshPromptSchema,
+  SshPasswordlessStartSchema,
+  SshPasswordlessAuthorizationSchema,
+  SshPasswordlessOperationSchema,
 } from './ssh.ts';
 import {
   TerminalAgentManageInputSchema,
@@ -527,6 +530,10 @@ export const RuntimeRequestSchema = z.discriminatedUnion('method', [
       preamble: z.string().optional(),
     }),
   ),
+  request('sshPasswordless.list', EmptyParamsSchema),
+  request('sshPasswordless.start', SshPasswordlessStartSchema),
+  request('sshPasswordless.cancel', SshPasswordlessOperationSchema),
+  request('sshPasswordless.disable', z.object({ id: SshConnectionProfileIdSchema })),
   request('sshTarget.list', EmptyParamsSchema),
   request('sshTarget.add', z.object({ target: SshTargetCreateSchema })),
   request(
@@ -629,6 +636,10 @@ export const RuntimeResultSchemas = {
   }),
   'browser.localServers.list': z.array(BrowserLocalServerSchema).max(8),
   'resources.getSnapshot': ResourceUsageSnapshotSchema,
+  'sshPasswordless.list': z.array(SshPasswordlessAuthorizationSchema),
+  'sshPasswordless.start': SshPasswordlessOperationSchema,
+  'sshPasswordless.cancel': z.null(),
+  'sshPasswordless.disable': z.null(),
   'sshTarget.list': z.array(SshTargetSchema),
   'provider.list': z.array(ProviderSettingsEntrySchema),
   'provider.skills.list': ProviderSkillInventorySchema,

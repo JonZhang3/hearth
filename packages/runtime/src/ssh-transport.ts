@@ -7,7 +7,7 @@ import { Duplex } from 'node:stream';
 import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import type { SshTarget, SshResolvedConfig, SshPrompt } from '@hearth/contracts';
-import { buildSystemSshArgs, findSystemSsh } from './ssh-config.ts';
+import { buildSystemSshArgs, findSystemSsh, type SshExecutionTarget } from './ssh-config.ts';
 import { SshHostTrustStore } from './ssh-host-trust.ts';
 import { HearthRuntimeError } from './errors.ts';
 import { createSshAskpass } from './ssh-askpass.ts';
@@ -20,6 +20,7 @@ export interface SshTransport {
   forward(host: string, port: number): Promise<Duplex>;
   close(): void;
   onClose(listener: () => void): () => void;
+  updateManagedIdentity?(path?: string): void;
 }
 
 /** Config-backed connections use OpenSSH so unsupported Match and security options remain authoritative. */
@@ -32,6 +33,7 @@ export async function connectSshTransport(
 ): Promise<SshTransport> {
   signal?.throwIfAborted();
   if (
+    (target as SshExecutionTarget).managedIdentityFile ||
     target.source === 'ssh-config' ||
     config.proxyCommand ||
     config.proxyJump ||
@@ -230,17 +232,25 @@ class BuiltInSshTransport implements SshTransport {
 }
 
 /** Owns OpenSSH children without allocating a PTY that could corrupt the relay byte stream. */
-class OpenSshTransport implements SshTransport {
+export class OpenSshTransport implements SshTransport {
   readonly kind = 'openssh' as const;
   private readonly children = new Set<ChildProcessWithoutNullStreams>();
   private readonly listeners = new Set<() => void>();
   private closed = false;
-  private readonly target: SshTarget;
+  private target: SshExecutionTarget;
   private readonly config: SshResolvedConfig;
   private readonly trustPath: string;
   private readonly ask: SshAsk;
   private readonly secrets = new Map<string, string>();
-  constructor(target: SshTarget, config: SshResolvedConfig, trustPath: string, ask: SshAsk) {
+  private readonly argumentOverride?: string[];
+  constructor(
+    target: SshTarget,
+    config: SshResolvedConfig,
+    trustPath: string,
+    ask: SshAsk,
+    argumentOverride?: string[],
+  ) {
+    this.argumentOverride = argumentOverride;
     this.target = target;
     this.config = config;
     this.trustPath = trustPath;
@@ -252,6 +262,11 @@ class OpenSshTransport implements SshTransport {
       if (!this.closed) this.secrets.set(question.message, value);
       return value;
     };
+  }
+
+  /** A future exec uses the current association without terminating already-running children. */
+  updateManagedIdentity(path?: string): void {
+    this.target = { ...this.target, managedIdentityFile: path };
   }
 
   async exec(command: string): Promise<Duplex> {
@@ -274,8 +289,13 @@ class OpenSshTransport implements SshTransport {
       await rm(directory, { recursive: true, force: true });
       throw error;
     }
+    if (this.closed) {
+      await rm(directory, { recursive: true, force: true });
+      throw new HearthRuntimeError('SSH_CONNECTION_LOST', 'SSH is disconnected.');
+    }
     const token = randomBytes(32).toString('hex');
     let stderr = '';
+    let authenticationError: Error | undefined;
     const sockets = new Set<import('node:net').Socket>();
     const server = createServer((socket) => {
       sockets.add(socket);
@@ -323,7 +343,11 @@ class OpenSshTransport implements SshTransport {
             ...(fingerprint ? { fingerprint } : {}),
           });
           socket.end(`ok\n${value}\n`);
-        })().catch(() => socket.end('error\n'));
+        })().catch((error: unknown) => {
+          authenticationError =
+            error instanceof Error ? error : new Error('SSH authentication failed.');
+          socket.end('error\n');
+        });
       });
       socket.on('error', () => undefined);
     });
@@ -336,10 +360,15 @@ class OpenSshTransport implements SshTransport {
       server.close();
       throw new Error('SSH askpass did not bind a loopback port.');
     }
+    if (this.closed) {
+      server.close();
+      await rm(directory, { recursive: true, force: true });
+      throw new HearthRuntimeError('SSH_CONNECTION_LOST', 'SSH is disconnected.');
+    }
     const knownHosts = [
       ...new Set([
-        ...this.config.userKnownHostsFiles.filter((path) => path !== 'none'),
         this.trustPath,
+        ...this.config.userKnownHostsFiles.filter((path) => path !== 'none'),
       ]),
     ];
     const quotedPaths = knownHosts
@@ -363,7 +392,7 @@ class OpenSshTransport implements SshTransport {
       '-o',
       `UserKnownHostsFile=${quotedPaths}`,
       ...forwardingArgs,
-      ...buildSystemSshArgs(this.target).slice(1),
+      ...(this.argumentOverride ?? buildSystemSshArgs(this.target).slice(1)),
       ...(command ? [command] : []),
     ];
     const child = spawn(executable, args, {
@@ -427,7 +456,18 @@ class OpenSshTransport implements SshTransport {
       if (code !== 0) {
         this.secrets.clear();
         channel.destroy(
-          new HearthRuntimeError('SSH_CONNECTION_FAILED', 'OpenSSH connection failed.'),
+          authenticationError ??
+            new HearthRuntimeError(
+              'SSH_CONNECTION_FAILED',
+              this.argumentOverride
+                ? `OpenSSH exited with code ${code}: ${
+                    stderr
+                      .replace(/\x1b\[[0-9;]*[A-Za-z]/g, '')
+                      .slice(-2048)
+                      .trim() || 'Connection or remote command failed.'
+                  }`
+                : 'OpenSSH connection failed.',
+            ),
         );
       } else finishRead();
     });

@@ -1684,6 +1684,31 @@
     "portForward": "連接埠轉發",
     "portForwardDescription": "本機回環連接埠透過 SSH 連線到遠端目標。應用程式關閉後結束轉發。",
     "remoteHost": "遠端目標位址",
-    "remotePort": "遠端連接埠"
+    "remotePort": "遠端連接埠",
+    "passwordless": {
+      "label": "自動設定 SSH 免密登入",
+      "description": "在本機產生專用金鑰並將公鑰安裝到主機，首次可能需要輸入密碼。取消勾選僅停用專用金鑰，遠端授權仍會保留。",
+      "remoteWarning": "公鑰可能仍安裝在主機上，請重試設定或撤銷授權。",
+      "revoke": "撤銷免密授權",
+      "revokeDescription": "僅移除 {{host}} 上由此功能安裝的專用公鑰，成功後刪除本機私鑰。其他金鑰和現有工作階段會保留。",
+      "removeDescription": "移除 {{host}}？本機專用金鑰將被刪除，已安裝的遠端公鑰仍然有效。如需移除遠端授權，請先執行撤銷。",
+      "status": {
+        "configuring": "正在設定免密登入",
+        "configured": "已設定免密登入",
+        "failed": "設定失敗",
+        "disabled": "專用金鑰已停用",
+        "revoking": "正在撤銷授權",
+        "revoke-failed": "撤銷失敗"
+      },
+      "phase": {
+        "tools": "正在檢查系統 OpenSSH",
+        "key": "正在產生專用金鑰",
+        "authentication": "正在驗證主機身分並認證",
+        "deployment": "正在安裝公鑰",
+        "verification": "正在驗證專用金鑰登入",
+        "revocation": "正在移除專用公鑰"
+      },
+      "manage": "SSH 免密登入"
+    }
   }
 }

@@ -52,6 +52,7 @@ Object.defineProperty(window, 'hearth', {
   value: {
     getPlatform: () => 'darwin',
     sshTargets: {
+      passwordlessAuthorizations: async () => [],
       list: async () => [profile],
       connections: async () => [],
       prompts: async () => [],
@@ -615,6 +616,144 @@ async function run() {
       flushSync(() => sidebarRoot.unmount());
       sidebarContainer.remove();
       console.log('SSH_WORKTREE_AUTH_UI: PASS');
+
+      // A failed configuration keeps the saved profile ID for the next attempt.
+      let additions = 0;
+      let keyAttempt = 0;
+      const keyHost = { ...profile, id: 'key-host' as SshTarget['id'], label: 'Key host' };
+      Object.assign(window.hearth.sshTargets, {
+        add: async () => {
+          additions++;
+          return keyHost;
+        },
+        update: async () => keyHost,
+        startPasswordless: async () => {
+          const operationId = crypto.randomUUID();
+          const record = {
+            id: crypto.randomUUID(),
+            operationId,
+            connectionProfileId: keyHost.id,
+            host: keyHost.host,
+            port: 22,
+            username: keyHost.username,
+            enabled: false,
+            status: 'configuring' as const,
+            phase: 'authentication' as const,
+            remoteMayContainKey: false,
+          };
+          for (const listener of listeners)
+            listener({ type: 'ssh.passwordless', authorizations: [record] });
+          void authenticateHost(keyHost.id).then(() => {
+            keyAttempt++;
+            for (const listener of listeners)
+              listener({
+                type: 'ssh.passwordless',
+                operationId,
+                authorizations: [
+                  {
+                    ...record,
+                    enabled: keyAttempt > 1,
+                    status: keyAttempt === 1 ? 'failed' : 'configured',
+                    ...(keyAttempt === 1
+                      ? {
+                          error: {
+                            code: 'SSH_PASSWORDLESS_FAILED',
+                            message: 'Dedicated key rejected for verification',
+                          },
+                        }
+                      : {}),
+                  },
+                ],
+              });
+          });
+          return { operationId };
+        },
+      });
+      click('添加主机');
+      await wait();
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+      for (const [id, value] of [
+        ['ssh-label', 'Key host'],
+        ['ssh-host', 'build.example.test'],
+        ['ssh-username', 'developer'],
+      ]) {
+        const input = document.querySelector('input#' + id)!;
+        setter.call(input, value);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+      document.getElementById('ssh-passwordless')!.click();
+      await wait();
+      click('保存');
+      await wait();
+      assert(
+        document.body.textContent?.includes('SHA256:explicit-host'),
+        'Key setup did not own its authentication prompt.',
+      );
+      click('信任主机');
+      await wait();
+      assert(
+        document.body.textContent?.includes('Dedicated key rejected for verification'),
+        'Key setup failure was lost.',
+      );
+      assert(
+        Object.keys(useSshWorkspaceState.getState().authenticationHosts).length === 0,
+        'Key setup failure retained authentication permission.',
+      );
+      click('保存');
+      await wait();
+      click('信任主机');
+      await wait();
+      assert(additions === 1 && keyAttempt === 2, 'Retry duplicated the saved host.');
+      assert(
+        !document.querySelector('[role="dialog"]'),
+        'Successful key setup left the form open.',
+      );
+      assert(
+        Object.keys(useSshWorkspaceState.getState().authenticationHosts).length === 0,
+        'Key setup completion retained authentication permission.',
+      );
+      console.log('SSH_PASSWORDLESS_UI: PASS');
+
+      let connectedUpdates = 0;
+      Object.assign(window.hearth.sshTargets, {
+        update: async () => {
+          connectedUpdates++;
+          return profile;
+        },
+        startPasswordless: async ({ id }: { id: string }) => {
+          const operationId = crypto.randomUUID();
+          setTimeout(() => {
+            for (const listener of listeners)
+              listener({ type: 'ssh.passwordless', operationId, authorizations: [] });
+          }, 10);
+          assert(id === profile.id, 'Connected key setup used the wrong host.');
+          return { operationId };
+        },
+      });
+      const connectedGeneration = crypto.randomUUID();
+      for (const listener of listeners)
+        listener({
+          type: 'ssh.connection',
+          state: {
+            connectionProfileId: profile.id,
+            generation: connectedGeneration,
+            status: 'connected',
+          },
+        });
+      await wait();
+      const keyAction = document.querySelector<HTMLButtonElement>(
+        'button[aria-label="SSH 免密登录"]',
+      )!;
+      assert(!keyAction.disabled, 'Connected host cannot configure its key.');
+      keyAction.click();
+      await wait();
+      assert(!document.querySelector('input#ssh-host'), 'Key-only dialog exposed host edits.');
+      document.getElementById('ssh-passwordless')!.click();
+      await wait();
+      click('保存');
+      await wait();
+      assert(connectedUpdates === 0, 'Key setup edited a connected host.');
+      assert(!document.querySelector('[role="dialog"]'), 'Connected key setup did not finish.');
 
       const action = document.querySelector<HTMLButtonElement>(
         'button[aria-label="主机智能体与账号"]',

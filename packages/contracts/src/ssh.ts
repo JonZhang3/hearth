@@ -131,7 +131,38 @@ export const SshPromptAnswerSchema = z.object({
   value: z.string().max(8192).optional(),
 });
 export type SshPromptAnswer = z.infer<typeof SshPromptAnswerSchema>;
+/** Non-secret progress and authorization metadata; private-key paths never cross the bridge. */
+export const SshPasswordlessAuthorizationSchema = z.object({
+  id: z.string().uuid(),
+  connectionProfileId: SshConnectionProfileIdSchema,
+  host: SafeSshTextSchema,
+  port: z.number().int().min(1).max(65535),
+  username: SafeSshTextSchema,
+  fingerprint: z.string().max(256).optional(),
+  enabled: z.boolean(),
+  status: z.enum(['configuring', 'configured', 'failed', 'disabled', 'revoking', 'revoke-failed']),
+  phase: z
+    .enum(['tools', 'key', 'authentication', 'deployment', 'verification', 'revocation'])
+    .optional(),
+  operationId: z.string().uuid().optional(),
+  remoteMayContainKey: z.boolean(),
+  error: z.object({ code: z.string(), message: z.string() }).optional(),
+});
+export type SshPasswordlessAuthorization = z.infer<typeof SshPasswordlessAuthorizationSchema>;
+export const SshPasswordlessStartSchema = z.object({
+  id: SshConnectionProfileIdSchema,
+  action: z.enum(['configure', 'revoke']),
+  authorizationId: z.string().uuid().optional(),
+});
+export type SshPasswordlessStart = z.infer<typeof SshPasswordlessStartSchema>;
+export const SshPasswordlessOperationSchema = z.object({ operationId: z.string().uuid() });
+
 export const SshConnectionEventSchema = z.union([
+  z.object({
+    type: z.literal('ssh.passwordless'),
+    operationId: z.string().uuid().optional(),
+    authorizations: z.array(SshPasswordlessAuthorizationSchema),
+  }),
   z.object({
     type: z.literal('ssh.workspace.status'),
     workspaceId: z.string().min(1).brand<'WorkspaceId'>(),

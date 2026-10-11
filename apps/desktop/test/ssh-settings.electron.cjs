@@ -66,6 +66,21 @@ app
           path.join(output, 'host-actions-connected.png'),
           (await window.capturePage()).toPNG(),
         );
+        await window.webContents.executeJavaScript(
+          `document.querySelector('button[aria-label="SSH 免密登录"]').click()`,
+        );
+        await new Promise((resolve) => setTimeout(resolve, 150));
+        await window.webContents.executeJavaScript(`
+          const dialog = document.querySelector('[role="dialog"]');
+          const checkbox = document.getElementById('ssh-passwordless');
+          if (!dialog || checkbox?.getAttribute('aria-checked') !== 'false') throw new Error('Key setup should be opt-in.');
+          const bounds = dialog.getBoundingClientRect();
+          if (bounds.left < 0 || bounds.right > innerWidth || bounds.top < 0 || bounds.bottom > innerHeight) throw new Error('Key setup dialog overflowed.');
+        `);
+        writeFileSync(
+          path.join(output, 'passwordless-setup.png'),
+          (await window.capturePage()).toPNG(),
+        );
         console.log('SSH_HOST_ACTIONS_UI: PASS');
         finish();
       } catch (error) {

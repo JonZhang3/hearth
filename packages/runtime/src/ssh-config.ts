@@ -266,7 +266,8 @@ export async function resolveWithSshG(host: string): Promise<SshResolvedConfig> 
 
 /** Resolves the exact config-backed or manual argv that will be used to connect. */
 export async function resolveSshTarget(target: SshTarget): Promise<SshResolvedConfig> {
-  if (target.source === 'ssh-config') return resolveWithSshG(target.configHost ?? target.host);
+  if (target.source === 'ssh-config' && !(target as SshExecutionTarget).managedIdentityFile)
+    return resolveWithSshG(target.configHost ?? target.host);
   return resolveWithSshArguments(['-G', ...buildSystemSshArgs(target).slice(1)], target.host);
 }
 
@@ -294,12 +295,20 @@ async function resolveWithSshArguments(
   }
 }
 
-export function buildSystemSshArgs(target: SshTarget): string[] {
-  if (target.source === 'ssh-config') return ['-tt', '--', target.configHost ?? target.host];
-  const args = ['-tt', '-F', 'none', '-p', String(target.port), '-l', target.username];
+/** Runtime-only overlay, kept out of persisted profiles and Renderer DTOs. */
+export type SshExecutionTarget = SshTarget & { managedIdentityFile?: string };
+
+export function buildSystemSshArgs(target: SshExecutionTarget): string[] {
+  // Exclude unrelated agent keys so the server's authentication limit cannot hide this identity.
+  const managed = target.managedIdentityFile
+    ? ['-i', target.managedIdentityFile, '-o', 'IdentitiesOnly=yes']
+    : [];
+  if (target.source === 'ssh-config')
+    return ['-tt', ...managed, '--', target.configHost ?? target.host];
+  const args = ['-tt', ...managed, '-F', 'none', '-p', String(target.port), '-l', target.username];
   if (target.identityFile) args.push('-i', target.identityFile);
   if (target.identityAgent) args.push('-o', `IdentityAgent=${target.identityAgent}`);
-  if (target.identitiesOnly !== undefined)
+  if (!target.managedIdentityFile && target.identitiesOnly !== undefined)
     args.push('-o', `IdentitiesOnly=${target.identitiesOnly ? 'yes' : 'no'}`);
   if (target.gssapiAuthentication !== undefined)
     args.push('-o', `GSSAPIAuthentication=${target.gssapiAuthentication ? 'yes' : 'no'}`);

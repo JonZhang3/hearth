@@ -75,6 +75,8 @@ import {
   ProviderSettingsPatchSchema,
   SshConnectionProfileIdSchema,
   SshTargetCreateSchema,
+  SshPasswordlessStartSchema,
+  SshPasswordlessOperationSchema,
   SshTargetUpdateSchema,
   TerminalAckDataParamsSchema,
   TerminalCloseGuardParamsSchema,
@@ -2325,6 +2327,29 @@ function registerDesktopHandlers(): void {
     return (await requireRuntimeClient()).request('sshRelay.stop', {}, 900_000, {
       kind: 'ssh',
       connectionProfileId: SshConnectionProfileIdSchema.parse(id),
+    });
+  });
+  ipcMain.handle('hearth:ssh-passwordless:list', async (event) => {
+    assertTrustedSender(event);
+    return (await requireRuntimeClient()).request('sshPasswordless.list', {});
+  });
+  ipcMain.handle('hearth:ssh-passwordless:start', async (event, input: unknown) => {
+    assertTrustedSender(event);
+    return (await requireRuntimeClient()).request(
+      'sshPasswordless.start',
+      SshPasswordlessStartSchema.parse(input),
+    );
+  });
+  ipcMain.handle('hearth:ssh-passwordless:cancel', async (event, operationId: unknown) => {
+    assertTrustedSender(event);
+    return (await requireRuntimeClient()).request('sshPasswordless.cancel', {
+      operationId: SshPasswordlessOperationSchema.parse({ operationId }).operationId,
+    });
+  });
+  ipcMain.handle('hearth:ssh-passwordless:disable', async (event, id: unknown) => {
+    assertTrustedSender(event);
+    return (await requireRuntimeClient()).request('sshPasswordless.disable', {
+      id: SshConnectionProfileIdSchema.parse(id),
     });
   });
   ipcMain.handle('hearth:ssh-target:add', async (_event, target: unknown) =>

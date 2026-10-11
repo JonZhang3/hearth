@@ -1,3 +1,4 @@
+import { SshPasswordlessManager } from './ssh-passwordless-manager.ts';
 import { SshBrowserProxy } from './ssh-browser-proxy.ts';
 import { resolveWorkspaceBinding } from './workspace-execution.ts';
 import { WebsiteFaviconCache } from './website-favicon.ts';
@@ -60,6 +61,7 @@ export class RuntimeHost {
   private readonly websiteFavicons = new WebsiteFaviconCache();
   readonly sessions: SessionSnapshotStore;
   readonly sshTargets: SshTargetManager;
+  readonly sshPasswordless: SshPasswordlessManager;
   readonly sshConnections: SshConnectionManager;
   private readonly browserProxy: SshBrowserProxy;
   readonly remoteWorkspaces?: RemoteWorkspaces;
@@ -99,6 +101,13 @@ export class RuntimeHost {
     this.sshTargets = new SshTargetManager(this.storage);
     this.sshConnections = new SshConnectionManager(
       this.sshTargets,
+      this.events,
+      join(dirname(databasePath), 'ssh', 'known_hosts'),
+    );
+    this.sshPasswordless = new SshPasswordlessManager(
+      join(dirname(databasePath), 'ssh', 'identities'),
+      this.sshTargets,
+      this.sshConnections,
       this.events,
       join(dirname(databasePath), 'ssh', 'known_hosts'),
     );
@@ -838,21 +847,41 @@ export class RuntimeHost {
           request.params.code,
           request.params.preamble,
         );
+      case 'sshPasswordless.list':
+        return this.sshPasswordless.list();
+      case 'sshPasswordless.start':
+        return this.sshPasswordless.start(request.params);
+      case 'sshPasswordless.cancel':
+        this.sshPasswordless.cancel(request.params.operationId);
+        return null;
+      case 'sshPasswordless.disable':
+        return this.sshPasswordless.disable(request.params.id);
       case 'sshTarget.list':
         return this.sshTargets.list();
       case 'sshTarget.add':
         return this.sshTargets.add(request.params.target);
       case 'sshTarget.update':
+        this.sshPasswordless.assertIdle(request.params.id);
         this.sshConnections.assertRemovable(request.params.id);
         return this.sshTargets.update(request.params.id, request.params.patch);
-      case 'sshTarget.remove':
+      case 'sshTarget.remove': {
+        this.sshPasswordless.assertIdle(request.params.id);
         this.sshConnections.assertRemovable(request.params.id);
+        const previous = this.sshTargets.require(request.params.id);
         const removed = this.sshTargets.remove(request.params.id);
+        try {
+          await this.sshPasswordless.forget(request.params.id);
+        } catch (error) {
+          this.storage.saveSshTarget(previous);
+          throw error;
+        }
         this.browserProxy.closeHost(request.params.id);
         return { removed };
+      }
       case 'sshTarget.listConfigHosts':
         return this.sshTargets.listConfigHosts(request.params.query);
       case 'sshTarget.importConfig':
+        for (const target of this.sshTargets.list()) this.sshPasswordless.assertIdle(target.id);
         for (const target of this.sshTargets.list()) this.sshConnections.assertRemovable(target.id);
         return {
           targets: this.sshTargets.importConfig(request.params.aliases),
@@ -963,6 +992,7 @@ export class RuntimeHost {
   async close(): Promise<void> {
     this.browserProxy.close();
     this.remoteWorkspaces?.close();
+    await this.sshPasswordless.close();
     this.sshConnections.close();
     await this.resources.close();
     this.navigation.close();

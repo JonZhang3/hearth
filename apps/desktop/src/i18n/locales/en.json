@@ -1684,6 +1684,31 @@
     "portForward": "Port forwarding",
     "portForwardDescription": "A local loopback port connects through SSH. Forwards end when the application closes.",
     "remoteHost": "Remote destination",
-    "remotePort": "Remote port"
+    "remotePort": "Remote port",
+    "passwordless": {
+      "label": "Automatically configure SSH passwordless login",
+      "description": "A dedicated key is generated on this device and its public key is installed on the host. Your password may be requested once. Unchecking stops using the key but keeps its remote authorization.",
+      "remoteWarning": "The public key may still be installed on the host. Retry the configuration or revoke its authorization.",
+      "revoke": "Revoke passwordless authorization",
+      "revokeDescription": "Remove only the dedicated public key installed on {{host}}, then delete its local private key. Other keys and existing sessions are preserved.",
+      "removeDescription": "Remove {{host}}? Local dedicated keys will be deleted. Any public keys still installed on the host remain authorized; revoke them first if needed.",
+      "status": {
+        "configuring": "Configuring passwordless login",
+        "configured": "Passwordless login configured",
+        "failed": "Configuration failed",
+        "disabled": "Dedicated key disabled",
+        "revoking": "Revoking authorization",
+        "revoke-failed": "Revocation failed"
+      },
+      "phase": {
+        "tools": "Checking system OpenSSH",
+        "key": "Generating dedicated key",
+        "authentication": "Authenticating with the host",
+        "deployment": "Installing public key",
+        "verification": "Verifying dedicated key login",
+        "revocation": "Removing dedicated public key"
+      },
+      "manage": "SSH passwordless login"
+    }
   }
 }
