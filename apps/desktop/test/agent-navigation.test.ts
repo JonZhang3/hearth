@@ -86,6 +86,75 @@ async function until(predicate: () => boolean): Promise<void> {
   expect(predicate()).toBe(true);
 }
 
+test('defers unselected host history without starting IPC and resumes it once selected', async () => {
+  let selected = false;
+  let snapshots = 0;
+  let reads = 0;
+  let state: Record<string, WorkspaceAgentNavigation> = {};
+  const client = new AgentNavigationClient(
+    () => ({
+      getAgentNavigationSnapshot: async () => {
+        snapshots++;
+        return { runtimeInstanceId: 'runtime-1', sequence: 1, items: [] };
+      },
+      getAgentHistory: async () => {
+        reads++;
+        return result();
+      },
+    }),
+    (next) => {
+      state = next;
+    },
+  );
+  client.setHistoryLoadPolicy(() => selected);
+  await client.load(workspaceId);
+  client.resumeHistoryLoads();
+  await Promise.resolve();
+  expect(snapshots).toBe(0);
+  expect(reads).toBe(0);
+  selected = true;
+  client.resumeHistoryLoads();
+  await until(() => state[workspaceId]?.loaded === true);
+  expect(reads).toBe(1);
+  selected = false;
+  client.receive({
+    ...event(2),
+    event: { ...event(2).event, changes: [{ operation: 'invalidate', workspaceId }] },
+  });
+  await Promise.resolve();
+  expect(reads).toBe(1);
+  expect(state[workspaceId]?.items[0]?.title).toBe('thread-1');
+  selected = true;
+  client.resumeHistoryLoads();
+  await until(() => reads === 2);
+});
+
+test('rechecks host selection after awaiting the shared navigation snapshot', async () => {
+  let selected = true;
+  let reads = 0;
+  const snapshot = deferred<AgentNavigationSnapshot>();
+  const client = new AgentNavigationClient(
+    () => ({
+      getAgentNavigationSnapshot: () => snapshot.promise,
+      getAgentHistory: async () => {
+        reads++;
+        return result();
+      },
+    }),
+    () => undefined,
+  );
+  client.setHistoryLoadPolicy(() => selected);
+  const loading = client.load(workspaceId);
+  selected = false;
+  snapshot.resolve({ runtimeInstanceId: 'runtime-1', sequence: 1, items: [] });
+  await loading;
+  expect(reads).toBe(0);
+  expect(client.diagnostics().requests).toBe(0);
+  selected = true;
+  client.resumeHistoryLoads();
+  await until(() => reads === 1);
+});
+
 test('snapshot callers share one request and newer events survive snapshot replacement', async () => {
   const snapshot = deferred<AgentNavigationSnapshot>();
   let calls = 0;

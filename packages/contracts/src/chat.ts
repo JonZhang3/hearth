@@ -425,6 +425,8 @@ export const AgentNavigationChangeSchema = z.discriminatedUnion('operation', [
     operation: z.literal('invalidate'),
     workspaceId: WorkspaceIdSchema,
     version: z.number().int().nonnegative(),
+    /** Lost event streams also invalidate cached Chat content, beyond navigation metadata. */
+    refreshChats: z.boolean().optional(),
   }),
 ]);
 export type AgentNavigationChange = z.infer<typeof AgentNavigationChangeSchema>;

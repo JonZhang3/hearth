@@ -20,6 +20,7 @@ import { ScrollbarProvider } from './theme/scrollbar-provider';
 import { scheduleGpuEffectWarmup } from './gpu-effect-warmup';
 import { desktopI18n, initializeI18n, readPreferredLanguages } from './i18n';
 import { resolveLanguagePreference, useAppStore } from './store/app-store';
+import { useSshWorkspaceState } from './store/ssh-workspace-state';
 import {
   agentKey,
   agentNavigation,
@@ -201,6 +202,43 @@ window.hearth.providers.onAccountUsageUpdated((event) =>
   useAppStore.getState().applyProviderAccountUsageUpdated(event),
 );
 window.hearth.chat.onUpdated((event) => useAppStore.getState().applyChatUpdated(event));
+agentNavigation.setHistoryLoadPolicy((workspaceId) => {
+  const state = useAppStore.getState();
+  const project = state.projects.find((entry) =>
+    entry.workspaces.some((workspace) => workspace.id === workspaceId),
+  );
+  const workspace = project?.workspaces.find((entry) => entry.id === workspaceId);
+  if (!workspace) return false;
+  const host = project?.hostBindings?.find((entry) => entry.id === workspace.bindingId)?.host;
+  if (host?.kind !== 'ssh') return true;
+  const selected =
+    state.selectingWorkspaceId ??
+    (state.application?.currentView === 'workspace'
+      ? state.application.currentWorkspaceId
+      : undefined);
+  return workspaceId === selected;
+});
+useAppStore.subscribe((state, previous) => {
+  if (
+    state.projects !== previous.projects ||
+    state.selectingWorkspaceId !== previous.selectingWorkspaceId ||
+    state.application?.currentWorkspaceId !== previous.application?.currentWorkspaceId ||
+    state.application?.currentView !== previous.application?.currentView
+  )
+    agentNavigation.resumeHistoryLoads();
+});
+window.hearth.sshTargets.onConnectionEvent((event) =>
+  useSshWorkspaceState.getState().receive(event),
+);
+// Subscribe before hydration so a newer connection event always wins over its initial snapshot.
+void window.hearth.sshTargets
+  .connections()
+  .then((states) => {
+    for (const state of states)
+      if (!useSshWorkspaceState.getState().connections[state.connectionProfileId])
+        useSshWorkspaceState.getState().receive({ type: 'ssh.connection', state });
+  })
+  .catch(() => undefined);
 window.hearth.onAgentNavigation((event) => {
   const previousByKey = new Map(
     workspaceAgentNavigationSummaries(useAgentNavigation.getState().workspaces).map((summary) => [
@@ -210,6 +248,8 @@ window.hearth.onAgentNavigation((event) => {
   );
   agentNavigation.receive(event);
   for (const change of event.event.changes) {
+    if (change.operation === 'invalidate' && change.refreshChats)
+      useAppStore.getState().invalidateWorkspaceChatSnapshots(change.workspaceId);
     if (change.operation !== 'upsert' || !change.active || change.summary.kind !== 'chat') continue;
     if (!isNotifiableChatActivity(change.summary.activity)) continue;
     const previous = previousByKey.get(agentKey(change.summary));

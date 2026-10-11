@@ -1,8 +1,11 @@
 import { afterEach, describe, expect, test } from 'bun:test';
+import { useSshWorkspaceState } from '../src/renderer/store/ssh-workspace-state';
 import {
   ChatMessageSchema,
   ChatQueuedMessageSchema,
   WorkspaceAgentSummarySchema,
+  ScriptRunSchema,
+  ScriptRunsChangedEventSchema,
 } from '@hearth/contracts';
 import type {
   ApplicationSession,
@@ -52,6 +55,63 @@ const WORKSPACE_ID = 'workspace-files' as WorkspaceId;
 const BASELINE: FileDiskBaseline = { kind: 'existing', mtime: 1, size: 4, etag: '1-4' };
 const NEXT_BASELINE: FileDiskBaseline = { kind: 'existing', mtime: 2, size: 8, etag: '2-8' };
 const CHAT_THREAD_ID = 'thread-chat-store' as ThreadId;
+
+describe('Workspace selection during SSH authentication', () => {
+  test('clears the pending selection after host authentication fails', async () => {
+    const previous = useAppStore.getState();
+    const project = terminalProject();
+    const workspace = project.workspaces[0]!;
+    useAppStore.setState({
+      application: { ...previous.application!, currentWorkspaceId: null, currentView: 'workspace' },
+      workspaceSession: undefined,
+      loadWorkspaceProviders: async () => {
+        expect(useAppStore.getState().selectingWorkspaceId).toBe(workspace.id);
+        throw new Error('SSH authentication failed');
+      },
+    });
+    try {
+      await expect(useAppStore.getState().selectWorkspace(workspace)).rejects.toThrow(
+        'SSH authentication failed',
+      );
+      expect(useAppStore.getState().selectingWorkspaceId).toBeUndefined();
+    } finally {
+      useAppStore.setState(previous);
+    }
+  });
+
+  test('returning to the current local Workspace cancels a pending remote selection', async () => {
+    const previous = useAppStore.getState();
+    const project = terminalProject();
+    const local = project.workspaces[0]!;
+    const remote = { ...local, id: 'pending-remote-selection' as WorkspaceId };
+    let finish!: () => void;
+    const authentication = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    useAppStore.setState({
+      application: {
+        ...previous.application!,
+        currentWorkspaceId: local.id,
+        currentView: 'workspace',
+      },
+      workspaceSession: createWorkspaceSession(local.id),
+      loadWorkspaceProviders: () => authentication,
+    });
+    try {
+      const selecting = useAppStore.getState().selectWorkspace(remote);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(useAppStore.getState().selectingWorkspaceId).toBe(remote.id);
+      await useAppStore.getState().selectWorkspace(local);
+      expect(useAppStore.getState().selectingWorkspaceId).toBeUndefined();
+      finish();
+      await selecting;
+      expect(useAppStore.getState().application?.currentWorkspaceId).toBe(local.id);
+    } finally {
+      finish();
+      useAppStore.setState(previous);
+    }
+  });
+});
 
 describe('Workspace Browser reference selector', () => {
   test('keeps unmatched and missing Workspace snapshots referentially stable', () => {
@@ -4417,6 +4477,148 @@ describe('Renderer application store', () => {
     expect(useAppStore.getState().providerEntries[0]?.terminalLaunchable).toBeTrue();
   });
 
+  test('command completion updates one host without clearing commands running elsewhere', () => {
+    const initial = terminalProject();
+    const workspace = {
+      ...initial.workspaces[0]!,
+      id: 'run-remote' as WorkspaceId,
+      bindingId: 'run-binding',
+    };
+    const otherWorkspace = {
+      ...workspace,
+      id: 'run-other' as WorkspaceId,
+      bindingId: 'other-run-binding',
+    };
+    const project = {
+      ...initial,
+      workspaces: [...initial.workspaces, workspace, otherWorkspace],
+      hostBindings: [
+        { id: 'run-binding', host: { kind: 'ssh', connectionProfileId: 'run-host' } },
+        { id: 'other-run-binding', host: { kind: 'ssh', connectionProfileId: 'other-run-host' } },
+      ],
+    } as ProjectWithWorkspaces;
+    const makeRun = (workspaceId: WorkspaceId) =>
+      ScriptRunSchema.parse({
+        id: crypto.randomUUID(),
+        scriptId: crypto.randomUUID(),
+        projectId: initial.project.id,
+        workspaceId,
+        name: 'Check',
+        state: 'running',
+        tabId: crypto.randomUUID(),
+        paneId: crypto.randomUUID(),
+        createdAt: new Date(0).toISOString(),
+        updatedAt: new Date(0).toISOString(),
+      });
+    const local = makeRun(initial.workspaces[0]!.id);
+    const remote = makeRun(workspace.id);
+    const other = makeRun(otherWorkspace.id);
+    useAppStore.setState({ projects: [project], scriptRuns: [local, remote, other] });
+    const event = ScriptRunsChangedEventSchema.parse({
+      type: 'script.runs.changed',
+      eventId: crypto.randomUUID(),
+      createdAt: new Date(0).toISOString(),
+      runs: [],
+      host: { kind: 'ssh', connectionProfileId: 'run-host' },
+    });
+    useAppStore.getState().applyScriptRunsChanged(event);
+    expect(useAppStore.getState().scriptRuns.map((run) => run.id)).toEqual([local.id, other.id]);
+    useAppStore.getState().applyScriptRunsChanged({ ...event, host: undefined });
+    expect(useAppStore.getState().scriptRuns.map((run) => run.id)).toEqual([other.id]);
+    useAppStore.setState({ scriptRuns: [] });
+  });
+
+  test('a remote discovery arriving before the list response updates only its host and re-reads stale results', async () => {
+    const previous = globalThis.window;
+    const initial = terminalProject();
+    const workspace = {
+      ...initial.workspaces[0]!,
+      id: 'discovery-remote' as WorkspaceId,
+      bindingId: 'discovery-binding',
+    };
+    const otherWorkspace = {
+      ...workspace,
+      id: 'discovery-other' as WorkspaceId,
+      bindingId: 'other-binding',
+    };
+    const project = {
+      ...initial,
+      workspaces: [...initial.workspaces, workspace, otherWorkspace],
+      hostBindings: [
+        { id: 'discovery-binding', host: { kind: 'ssh', connectionProfileId: 'discovery-host' } },
+        { id: 'other-binding', host: { kind: 'ssh', connectionProfileId: 'other-host' } },
+      ],
+    } as ProjectWithWorkspaces;
+    const checking = {
+      config: { instanceId: 'codex', enabled: true },
+      snapshot: { status: 'checking', models: [] },
+      terminalLaunchable: false,
+    } as ProviderSettingsEntry;
+    const ready = {
+      ...checking,
+      snapshot: {
+        ...checking.snapshot!,
+        status: 'ready',
+        models: [{ id: 'remote-model', availability: 'available' }],
+      },
+    } as ProviderSettingsEntry;
+    const first = deferredValue<ProviderSettingsEntry[]>();
+    let lists = 0;
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        hearth: {
+          providers: {
+            requestForHost: async (_host: unknown, method: string) =>
+              method === 'provider.list' ? (++lists === 1 ? first.promise : [ready]) : [],
+          },
+        },
+      },
+    });
+    try {
+      useAppStore.setState({
+        projects: [project],
+        providerEntries: [checking],
+        workspaceProviderEntries: { [workspace.id]: [checking], [otherWorkspace.id]: [checking] },
+      });
+      const load = useAppStore.getState().loadWorkspaceProviders(workspace);
+      expect(lists).toBe(1);
+      useAppStore.getState().applyProviderChanged({
+        host: { kind: 'ssh', connectionProfileId: 'discovery-host' },
+        providerInstanceId: 'codex',
+        payload: {
+          snapshot: ready.snapshot!,
+          terminalLaunchable: true,
+          maintenance: {
+            methods: [],
+            latestVersion: null,
+            updateAvailable: false,
+            checking: false,
+          },
+          applicationSettings: {},
+        },
+      } as ProviderChangedEvent);
+      expect(
+        useAppStore.getState().workspaceProviderEntries[workspace.id]?.[0]?.snapshot?.status,
+      ).toBe('ready');
+      expect(useAppStore.getState().providerEntries[0]?.snapshot?.status).toBe('checking');
+      expect(
+        useAppStore.getState().workspaceProviderEntries[otherWorkspace.id]?.[0]?.snapshot?.status,
+      ).toBe('checking');
+      first.resolve([checking]);
+      await load;
+      expect(lists).toBe(2);
+      expect(
+        useAppStore.getState().workspaceProviderEntries[workspace.id]?.[0]?.snapshot?.models[0]?.id,
+      ).toBe('remote-model');
+      expect(useAppStore.getState().providerEntries[0]?.snapshot?.status).toBe('checking');
+    } finally {
+      if (previous === undefined) delete (globalThis as { window?: Window }).window;
+      else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
+      useAppStore.setState({ workspaceProviderEntries: {}, workspaceProviderAccounts: {} });
+    }
+  });
+
   test('keeps the application settings switch pending until Runtime reconciliation completes', async () => {
     const previous = globalThis.window;
     const update =
@@ -5453,6 +5655,117 @@ describe('Renderer application store', () => {
     }
   });
 
+  for (const outcome of ['complete', 'fail', 'switch'] as const)
+    test(`paints the application before SSH restoration and settles loading on ${outcome}`, async () => {
+      const previous = globalThis.window;
+      const initialProject = terminalProject();
+      const workspace = { ...initialProject.workspaces[0]!, bindingId: 'ssh-binding' };
+      const localWorkspace = {
+        ...workspace,
+        id: 'startup-local' as WorkspaceId,
+        bindingId: undefined,
+      };
+      const project = {
+        ...initialProject,
+        workspaces: [workspace, localWorkspace],
+        hostBindings: [
+          {
+            id: 'ssh-binding',
+            projectId: initialProject.project.id,
+            host: { kind: 'ssh', connectionProfileId: 'startup-host' },
+            rootPath: workspace.path,
+            workRootPath: null,
+            vcs: 'git',
+            state: 'ready',
+            pathFlavor: 'posix',
+            createdAt: new Date(0).toISOString(),
+            updatedAt: new Date(0).toISOString(),
+          },
+        ],
+      } as ProjectWithWorkspaces;
+      const providers = deferredValue<ProviderSettingsEntry[]>();
+      let frame: (() => void) | undefined;
+      let sshCalls = 0;
+      const session = createWorkspaceSession(workspace.id);
+      Object.defineProperty(globalThis, 'window', {
+        configurable: true,
+        value: {
+          requestAnimationFrame: (callback: FrameRequestCallback) => {
+            frame = () => callback(0);
+            return 1;
+          },
+          setTimeout: (callback: () => void) => {
+            callback();
+            return 1;
+          },
+          hearth: {
+            listProjects: async () => [project],
+            getApplicationSession: async () => ({
+              schemaVersion: 1,
+              currentProjectId: project.project.id,
+              currentWorkspaceId: workspace.id,
+              currentView: 'workspace',
+              standaloneChatStatus: 'placeholder',
+              updatedAt: new Date(0).toISOString(),
+            }),
+            refreshProjects: async () => [project],
+            getAgentNavigationSnapshot: async () => ({
+              runtimeInstanceId: 'startup',
+              sequence: 0,
+              items: [],
+            }),
+            getAgentHistory: async () => ({ items: [], nextCursor: null }),
+            getWorkspaceSession: async (id: WorkspaceId) => {
+              if (id !== workspace.id) return createWorkspaceSession(id);
+              sshCalls++;
+              return session;
+            },
+            updateApplicationSession: async (value: ApplicationSession) => value,
+            updateWorkspaceSession: async (value: WorkspaceSession) => value,
+            providers: {
+              requestForHost: async () => {
+                sshCalls++;
+                const entries = await providers.promise;
+                if (outcome === 'fail') throw new Error('SSH_CONNECTION_LOST: Host unavailable.');
+                return entries;
+              },
+            },
+            scripts: { listRuns: async () => [] },
+          },
+        },
+      });
+      try {
+        useAppStore.setState({
+          projects: [],
+          workspaceSession: undefined,
+          workspaceLoading: true,
+          workspaceError: undefined,
+        });
+        useSshWorkspaceState.setState({ checkingWorkspaces: {} });
+        await useAppStore.getState().initializeWorkspace();
+        expect(useAppStore.getState().workspaceLoading).toBe(false);
+        expect(sshCalls).toBe(0);
+        expect(useSshWorkspaceState.getState().checkingWorkspaces[workspace.id]).toBe(true);
+        frame!();
+        expect(sshCalls).toBe(2);
+        expect(useAppStore.getState().workspaceLoading).toBe(false);
+        if (outcome === 'switch') await useAppStore.getState().selectWorkspace(localWorkspace);
+        providers.resolve([]);
+        await new Promise((resolve) => setImmediate(resolve));
+        if (outcome === 'fail') {
+          expect(useAppStore.getState().workspaceError).toContain('SSH_CONNECTION_LOST');
+          expect(useAppStore.getState().workspaceLoading).toBe(false);
+        } else
+          expect(useAppStore.getState().workspaceSession?.workspaceId).toBe(
+            outcome === 'switch' ? localWorkspace.id : workspace.id,
+          );
+        expect(useSshWorkspaceState.getState().checkingWorkspaces[workspace.id]).toBeUndefined();
+      } finally {
+        if (previous === undefined) delete (globalThis as { window?: Window }).window;
+        else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
+      }
+    });
+
   test('finishes initial Workspace loading before the background Project refresh', async () => {
     const previous = globalThis.window;
     const initialProject = terminalProject();
@@ -6383,48 +6696,48 @@ describe('External file tabs', () => {
     }
   });
 
-  test.each([
-    String.raw`\\server\share\file.ts`,
-    String.raw`\\?\UNC\server\share\file.ts`,
-  ])('opens a canonical Windows UNC file tab: %s', async (absolutePath) => {
-    const bridge = installExternalBridge(async () => ({
-      accessId: 'unc-access',
-      absolutePath,
-      result: {
-        kind: 'text',
-        relativePath: 'file.ts',
-        content: 'outside',
-        size: 7,
-        mtime: 1,
-        etag: '1-7',
-      },
-    }));
-    let externalId: string | undefined;
-    try {
-      useAppStore.setState({ workspaceSession: createWorkspaceSession(WORKSPACE_ID) });
-      await useAppStore.getState().openExternalFile('//server/share/file.ts', { line: 7 });
-      const current = useAppStore.getState();
-      const tab = current.workspaceSession?.tabs[0];
-      externalId = tab?.id;
-      expect(tab?.kind).toBe('file');
-      if (tab?.kind !== 'file') throw new Error('Expected an external file tab');
-      expect(tab.externalPath).toBe(absolutePath);
-      expect(tab.relativePath).toBe('file.ts');
-      expect(tab.title).toBe('file.ts');
-      expect(current.workspaceSession?.activeTabId).toBe(tab.id);
-      expect(current.fileNavigationTargets[tab.id]?.line).toBe(7);
-      expect(await useAppStore.getState().saveFileTab(tab.id)).toBe(false);
-      expect(bridge.writes()).toBe(0);
-      expect(bridge.closed).toEqual([]);
-    } finally {
-      if (externalId) {
-        const { releasePendingExternalFileAccess } =
-          await import('../src/renderer/features/files/external-file-resource');
-        releasePendingExternalFileAccess(externalId);
+  test.each([String.raw`\\server\share\file.ts`, String.raw`\\?\UNC\server\share\file.ts`])(
+    'opens a canonical Windows UNC file tab: %s',
+    async (absolutePath) => {
+      const bridge = installExternalBridge(async () => ({
+        accessId: 'unc-access',
+        absolutePath,
+        result: {
+          kind: 'text',
+          relativePath: 'file.ts',
+          content: 'outside',
+          size: 7,
+          mtime: 1,
+          etag: '1-7',
+        },
+      }));
+      let externalId: string | undefined;
+      try {
+        useAppStore.setState({ workspaceSession: createWorkspaceSession(WORKSPACE_ID) });
+        await useAppStore.getState().openExternalFile('//server/share/file.ts', { line: 7 });
+        const current = useAppStore.getState();
+        const tab = current.workspaceSession?.tabs[0];
+        externalId = tab?.id;
+        expect(tab?.kind).toBe('file');
+        if (tab?.kind !== 'file') throw new Error('Expected an external file tab');
+        expect(tab.externalPath).toBe(absolutePath);
+        expect(tab.relativePath).toBe('file.ts');
+        expect(tab.title).toBe('file.ts');
+        expect(current.workspaceSession?.activeTabId).toBe(tab.id);
+        expect(current.fileNavigationTargets[tab.id]?.line).toBe(7);
+        expect(await useAppStore.getState().saveFileTab(tab.id)).toBe(false);
+        expect(bridge.writes()).toBe(0);
+        expect(bridge.closed).toEqual([]);
+      } finally {
+        if (externalId) {
+          const { releasePendingExternalFileAccess } =
+            await import('../src/renderer/features/files/external-file-resource');
+          releasePendingExternalFileAccess(externalId);
+        }
+        bridge.restore();
       }
-      bridge.restore();
-    }
-  });
+    },
+  );
 
   test('workspace switch during authorization closes the unused lease', async () => {
     const gate = deferred();
@@ -6449,4 +6762,76 @@ describe('External file tabs', () => {
       bridge.restore();
     }
   });
+});
+
+test('Workspace invalidation refreshes cached Chat after an older in-flight read without touching other Workspaces', async () => {
+  const previous = globalThis.window;
+  const threadId = 'gap-recovery-thread' as ThreadId;
+  const snapshot = (sequence: number, status: ChatThreadSnapshot['thread']['status'] = 'idle') => {
+    const value = chatSnapshot(sequence, '', status);
+    return { ...value, thread: { ...value.thread, id: threadId } };
+  };
+  const stale = deferredValue<ChatThreadSnapshot>();
+  const recovered = deferredValue<ChatThreadSnapshot>();
+  const otherId = 'other-workspace-thread' as ThreadId;
+  const other = {
+    ...chatSnapshot(1),
+    thread: {
+      ...chatSnapshot(1).thread,
+      id: otherId,
+      workspaceId: 'other-workspace' as WorkspaceId,
+    },
+  };
+  const reads: ThreadId[] = [];
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    value: {
+      hearth: {
+        chat: {
+          getThread: (id: ThreadId) => {
+            reads.push(id);
+            return reads.length === 1 ? stale.promise : recovered.promise;
+          },
+        },
+      },
+    },
+  });
+  try {
+    const state = (snapshot: ChatThreadSnapshot) => ({
+      snapshot,
+      draft: 'unsaved draft',
+      draftDirty: true,
+      draftSaving: false,
+      loading: false,
+      status: snapshot.thread.status,
+      observedSequence: 1,
+    });
+    useAppStore.setState({
+      chatThreads: {
+        [threadId]: { ...state(snapshot(1, 'running')), requiredSnapshotSequence: 1 },
+        [otherId]: state(other),
+      },
+    });
+    const pending = useAppStore.getState().loadChatThread(threadId);
+    useAppStore.getState().invalidateWorkspaceChatSnapshots(WORKSPACE_ID);
+    expect(reads).toEqual([threadId]);
+    stale.resolve(snapshot(1, 'running'));
+    await pending;
+    for (let i = 0; i < 10 && reads.length < 2; i++) await Promise.resolve();
+    expect(reads).toEqual([threadId, threadId]);
+    recovered.resolve(snapshot(2));
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+    expect(useAppStore.getState().chatThreads[threadId]).toMatchObject({
+      status: 'idle',
+      draft: 'unsaved draft',
+      draftDirty: true,
+      snapshot: { snapshotSequence: 2, thread: { status: 'idle' } },
+    });
+    expect(useAppStore.getState().chatThreads[otherId]?.snapshot).toBe(other);
+  } finally {
+    stale.resolve(snapshot(1));
+    recovered.resolve(snapshot(2));
+    if (previous === undefined) delete (globalThis as { window?: Window }).window;
+    else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
+  }
 });

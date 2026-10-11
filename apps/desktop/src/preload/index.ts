@@ -1,4 +1,19 @@
+import type { SshPortForward } from '@hearth/contracts';
+import type {
+  ExecutionHost,
+  RuntimeMethod,
+  RuntimeRequest,
+  RuntimeResult,
+} from '@hearth/contracts';
+import type { BrowserTab } from '@hearth/contracts';
 import type { WebsiteFaviconResult } from '@hearth/contracts';
+import type { ProjectHostBindInput, ProjectHostBindingId } from '@hearth/contracts';
+import {
+  SshConnectionEventSchema,
+  type SshConnectionState,
+  type SshPromptAnswer,
+  type SshPrompt,
+} from '@hearth/contracts';
 import {
   BrowserShortcutEventSchema,
   type BrowserShortcutPolicy,
@@ -276,6 +291,7 @@ export interface HearthFilesApi {
   ): Promise<FileMutationResult>;
   copyNativeEntry(workspaceId: WorkspaceId, relativePath: string): Promise<null>;
   copyText(text: string): Promise<null>;
+  download(workspaceId: WorkspaceId, relativePath: string): Promise<null>;
   revealEntry(workspaceId: WorkspaceId, relativePath: string): Promise<null>;
   openWith(
     workspaceId: WorkspaceId,
@@ -394,6 +410,20 @@ export interface HearthScriptsApi {
 }
 
 export interface HearthSshTargetApi {
+  connections(): Promise<SshConnectionState[]>;
+  prompts(): Promise<SshPrompt[]>;
+  connect(id: SshConnectionProfileId): Promise<SshConnectionState>;
+  disconnect(id: SshConnectionProfileId): Promise<null>;
+  endSessions(id: SshConnectionProfileId): Promise<null>;
+  answer(input: SshPromptAnswer): Promise<null>;
+  onConnectionEvent(
+    listener: (event: ReturnType<typeof SshConnectionEventSchema.parse>) => void,
+  ): () => void;
+  listForwards(): Promise<SshPortForward[]>;
+  createForward(
+    input: Pick<SshPortForward, 'connectionProfileId' | 'remoteHost' | 'remotePort'>,
+  ): Promise<SshPortForward>;
+  removeForward(id: string): Promise<null>;
   list(): Promise<SshTarget[]>;
   add(target: SshTargetCreate): Promise<SshTarget>;
   update(id: SshConnectionProfileId, patch: SshTargetUpdate): Promise<SshTarget>;
@@ -403,7 +433,27 @@ export interface HearthSshTargetApi {
   resolve(id: SshConnectionProfileId): Promise<SshResolvedConfig>;
 }
 
+export type ScopedProviderMethod = Extract<
+  RuntimeMethod,
+  | 'provider.list'
+  | 'provider.update'
+  | 'provider.refresh'
+  | 'provider.accounts.loginProgress'
+  | 'provider.accounts.loginInput'
+  | 'provider.accounts.list'
+  | 'provider.accounts.add'
+  | 'provider.accounts.cancelAdd'
+  | 'provider.accounts.reauthenticate'
+  | 'provider.accounts.select'
+  | 'provider.accounts.remove'
+>;
 export interface HearthProviderApi {
+  requestForHost<M extends ScopedProviderMethod>(
+    host: ExecutionHost,
+    method: M,
+    params: Extract<RuntimeRequest, { method: M }>['params'],
+  ): Promise<RuntimeResult<M>>;
+
   list(): Promise<ProviderSettingsEntry[]>;
   listSkills(forceReload?: boolean): Promise<ProviderSkillInventory>;
   readSkill(skillId: string): Promise<ProviderSkillContent>;
@@ -497,6 +547,11 @@ export interface HearthBrowserApi {
   setShortcutPolicy(policy: BrowserShortcutPolicy): Promise<null>;
   onShortcut(listener: (event: BrowserShortcutEvent) => void): () => void;
   /** Registers a guest only after Chromium has attached it to the trusted Renderer. */
+  prepareNetwork(input: {
+    workspaceId: WorkspaceId;
+    tabId: BrowserTab['id'];
+    profileId: string;
+  }): Promise<string>;
   register(input: BrowserGuestRegistration): Promise<null>;
   /** Releases Main-owned resources before the Renderer removes a Browser tab. */
   closeTab(tabId: string): Promise<null>;
@@ -545,11 +600,17 @@ export interface HearthDesktopApi {
   createProject(input: ProjectCreateInput): Promise<ProjectWithWorkspaces>;
   onProjectCloneProgress(listener: (event: ProjectCloneProgressEvent) => void): () => void;
   syncProject(projectId: ProjectId): Promise<ProjectWithWorkspaces>;
+  bindProjectHost(input: ProjectHostBindInput): Promise<ProjectWithWorkspaces>;
+  syncProjectHost(bindingId: ProjectHostBindingId): Promise<ProjectWithWorkspaces>;
+  unbindProjectHost(bindingId: ProjectHostBindingId): Promise<ProjectWithWorkspaces>;
   updateProject(input: ProjectUpdateInput): Promise<ProjectWithWorkspaces>;
   readProjectIcon(projectId: ProjectId): Promise<ProjectIconImage | null>;
   inspectProjectRemoval(projectId: ProjectId): Promise<ProjectRemoveInspection>;
   removeProject(projectId: ProjectId): Promise<ProjectWithWorkspaces[]>;
-  getWorkspaceCreateOptions(projectId: ProjectId): Promise<WorkspaceCreateOptions>;
+  getWorkspaceCreateOptions(
+    projectId: ProjectId,
+    bindingId?: ProjectHostBindingId,
+  ): Promise<WorkspaceCreateOptions>;
   searchWorkspaceReferences(
     input: WorkspaceReferenceSearchInput,
   ): Promise<WorkspaceReferenceSearchResult>;
@@ -654,6 +715,23 @@ const scripts: HearthScriptsApi = {
 };
 
 const sshTargets: HearthSshTargetApi = {
+  listForwards: () => ipcRenderer.invoke('hearth:ssh-forward:list'),
+  createForward: (input) => ipcRenderer.invoke('hearth:ssh-forward:create', input),
+  removeForward: (id) => ipcRenderer.invoke('hearth:ssh-forward:remove', id),
+  connections: () => ipcRenderer.invoke('hearth:ssh-connection:list'),
+  prompts: () => ipcRenderer.invoke('hearth:ssh-connection:prompts'),
+  connect: (id) => ipcRenderer.invoke('hearth:ssh-connection:connect', id),
+  disconnect: (id) => ipcRenderer.invoke('hearth:ssh-connection:disconnect', id),
+  endSessions: (id) => ipcRenderer.invoke('hearth:ssh-connection:end-sessions', id),
+  answer: (input) => ipcRenderer.invoke('hearth:ssh-connection:answer', input),
+  onConnectionEvent: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, value: unknown) => {
+      const parsed = SshConnectionEventSchema.safeParse(value);
+      if (parsed.success) listener(parsed.data);
+    };
+    ipcRenderer.on('hearth:ssh-connection:event', handler);
+    return () => ipcRenderer.removeListener('hearth:ssh-connection:event', handler);
+  },
   list: () => ipcRenderer.invoke('hearth:ssh-target:list'),
   add: (target) => ipcRenderer.invoke('hearth:ssh-target:add', target),
   update: (id, patch) => ipcRenderer.invoke('hearth:ssh-target:update', { id, patch }),
@@ -664,6 +742,8 @@ const sshTargets: HearthSshTargetApi = {
 };
 
 const providers: HearthProviderApi = {
+  requestForHost: (host, method, params) =>
+    ipcRenderer.invoke('hearth:provider:host-request', { host, method, params }),
   list: () => ipcRenderer.invoke('hearth:provider:list'),
   listSkills: (forceReload) => ipcRenderer.invoke('hearth:provider:skills:list', forceReload),
   readSkill: (skillId) => ipcRenderer.invoke('hearth:provider:skills:read', skillId),
@@ -803,6 +883,7 @@ const chat: HearthChatApi = {
 };
 
 const browser: HearthBrowserApi = {
+  prepareNetwork: (input) => ipcRenderer.invoke('hearth:browser:prepare-network', input),
   setShortcutPolicy: (policy) => ipcRenderer.invoke('hearth:browser:shortcut-policy', policy),
   onShortcut: (listener) => {
     const handler = (_event: Electron.IpcRendererEvent, value: unknown) => {
@@ -866,14 +947,23 @@ const browser: HearthBrowserApi = {
 };
 
 const files: HearthFilesApi = {
+  download: (workspaceId, relativePath) =>
+    ipcRenderer.invoke('hearth:files:download', { workspaceId, relativePath }),
   external: {
     open: async (workspaceId, absolutePath) => {
-      const result = await ipcRenderer.invoke('hearth:files:external:open', { workspaceId, absolutePath });
+      const result = await ipcRenderer.invoke('hearth:files:external:open', {
+        workspaceId,
+        absolutePath,
+      });
       return result === null ? null : ExternalFileAccessSchema.parse(result);
     },
-    preview: async (accessId) => FilePreviewResourceSchema.parse(await ipcRenderer.invoke('hearth:files:external:preview', { accessId })),
+    preview: async (accessId) =>
+      FilePreviewResourceSchema.parse(
+        await ipcRenderer.invoke('hearth:files:external:preview', { accessId }),
+      ),
     close: (accessId) => ipcRenderer.invoke('hearth:files:external:close', { accessId }),
-    openWith: (accessId, applicationId) => ipcRenderer.invoke('hearth:files:external:open-with', { accessId, applicationId }),
+    openWith: (accessId, applicationId) =>
+      ipcRenderer.invoke('hearth:files:external:open-with', { accessId, applicationId }),
   },
   preview: {
     open: async (workspaceId, relativePath) =>
@@ -1036,13 +1126,16 @@ const desktopApi: HearthDesktopApi = {
     return () => ipcRenderer.removeListener('hearth:project:clone-progress', handler);
   },
   syncProject: (projectId) => ipcRenderer.invoke('hearth:project:sync', projectId),
+  bindProjectHost: (input) => ipcRenderer.invoke('hearth:project:host-bind', input),
+  syncProjectHost: (bindingId) => ipcRenderer.invoke('hearth:project:host-sync', bindingId),
+  unbindProjectHost: (bindingId) => ipcRenderer.invoke('hearth:project:host-unbind', bindingId),
   updateProject: (input) => ipcRenderer.invoke('hearth:project:update', input),
   readProjectIcon: (projectId) => ipcRenderer.invoke('hearth:project:icon-read', { projectId }),
   inspectProjectRemoval: (projectId) =>
     ipcRenderer.invoke('hearth:project:remove-inspect', projectId),
   removeProject: (projectId) => ipcRenderer.invoke('hearth:project:remove', projectId),
-  getWorkspaceCreateOptions: (projectId) =>
-    ipcRenderer.invoke('hearth:workspace:create-options', projectId),
+  getWorkspaceCreateOptions: (projectId, bindingId) =>
+    ipcRenderer.invoke('hearth:workspace:create-options', projectId, bindingId),
   searchWorkspaceReferences: (input) =>
     ipcRenderer.invoke('hearth:workspace:references-search', input),
   createWorkspace: (input) => ipcRenderer.invoke('hearth:workspace:create', input),

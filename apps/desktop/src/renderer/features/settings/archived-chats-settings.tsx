@@ -32,6 +32,7 @@ import {
 } from '@hearth/ui/components/alert-dialog';
 import { ProviderIcon } from '../providers/provider-icons';
 import { useAppStore } from '../../store/app-store';
+import { withSshAuthentication } from '../../store/ssh-workspace-state';
 import { readArchivedChatViewState, writeArchivedChatViewState } from './settings-session-state';
 
 /** Opens a group's action menu from its button while retaining shared Context Menu behavior. */
@@ -86,7 +87,26 @@ function ArchivedGroupMenu({ disabled, onDelete }: { disabled: boolean; onDelete
   );
 }
 
-/** Manages local archive records while keeping native restoration inside Runtime. */
+/** Resolves only the hosts involved in the requested archive operation from current bindings. */
+function archiveHostIds(workspaceIds?: readonly string[]): string[] {
+  const hosts = new Set<string>();
+  for (const project of useAppStore.getState().projects) {
+    for (const binding of project.hostBindings ?? []) {
+      if (binding.host.kind !== 'ssh') continue;
+      if (
+        workspaceIds &&
+        !project.workspaces.some(
+          (workspace) => workspace.bindingId === binding.id && workspaceIds.includes(workspace.id),
+        )
+      )
+        continue;
+      hosts.add(binding.host.connectionProfileId);
+    }
+  }
+  return [...hosts];
+}
+
+/** Manages archive records while keeping native restoration inside Runtime. */
 export function ArchivedChatsSettings() {
   const { t, i18n } = useTranslation();
   const restore = useAppStore((state) => state.restoreArchivedChat);
@@ -107,7 +127,9 @@ export function ArchivedChatsSettings() {
     const request = ++generation.current;
     setLoading(true);
     try {
-      const result = await window.hearth.chat.listArchived();
+      const result = await withSshAuthentication(archiveHostIds(), () =>
+        window.hearth.chat.listArchived(),
+      );
       if (request === generation.current) {
         setRows(result);
         // Reset filters whose last entry was restored or deleted so their selected labels remain valid.
@@ -349,7 +371,10 @@ export function ArchivedChatsSettings() {
                             setBusy(true);
                             setError(undefined);
                             try {
-                              await restore(thread.id);
+                              await withSshAuthentication(
+                                archiveHostIds([thread.workspaceId]),
+                                () => restore(thread.id),
+                              );
                               await load();
                             } catch (reason) {
                               setError(String(reason));
@@ -395,9 +420,14 @@ export function ArchivedChatsSettings() {
                 setBusy(true);
                 setError(undefined);
                 try {
-                  const result = await window.hearth.chat.deleteArchived({
-                    threadIds: deletion.ids,
-                  });
+                  const result = await withSshAuthentication(
+                    archiveHostIds(
+                      rows
+                        .filter((row) => deletion.ids.includes(row.thread.id))
+                        .map((row) => row.thread.workspaceId),
+                    ),
+                    () => window.hearth.chat.deleteArchived({ threadIds: deletion.ids }),
+                  );
                   setDeletion(undefined);
                   if (result.failures.length)
                     setError(

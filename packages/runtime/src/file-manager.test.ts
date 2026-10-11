@@ -40,8 +40,11 @@ async function createFixture(): Promise<{
   const root = await mkdtemp(join(tmpdir(), 'hearth-files-'));
   temporaryDirectories.push(root);
   const storage = {
+    getLocalProjectBinding: () => ({ projectId: 'project-files', host: { kind: 'local' } }),
     getWorkspace: (id: string) =>
-      id === workspaceId ? { path: root, availability: 'available' } : undefined,
+      id === workspaceId
+        ? { path: root, projectId: 'project-files', availability: 'available' }
+        : undefined,
   } as unknown as RuntimeStorage;
   const events = new RuntimeEventBus(RuntimeInstanceIdSchema.parse('runtime-files'));
   return { root, manager: new FileManager(storage, events), events };

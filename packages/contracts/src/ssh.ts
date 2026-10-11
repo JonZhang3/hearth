@@ -101,5 +101,59 @@ export const SshResolvedConfigSchema = z.object({
   userKnownHostsFiles: z.array(SafeSshTextSchema),
   globalKnownHostsFiles: z.array(SafeSshTextSchema),
   strictHostKeyChecking: z.string(),
+  hostKeyAlias: SafeSshTextSchema.optional(),
 });
 export type SshResolvedConfig = z.infer<typeof SshResolvedConfigSchema>;
+
+export const SshConnectionStateSchema = z.object({
+  connectionProfileId: SshConnectionProfileIdSchema,
+  generation: z.string().uuid(),
+  status: z.enum(['connecting', 'connected', 'disconnected', 'error']),
+  transport: z.enum(['ssh2', 'openssh']).optional(),
+  error: z.object({ code: z.string(), message: z.string() }).optional(),
+});
+export type SshConnectionState = z.infer<typeof SshConnectionStateSchema>;
+
+export const SshPromptSchema = z.object({
+  id: z.string().uuid(),
+  connectionProfileId: SshConnectionProfileIdSchema,
+  generation: z.string().uuid(),
+  kind: z.enum(['host-key', 'password', 'passphrase', 'challenge']),
+  message: z.string().max(8192),
+  fingerprint: z.string().max(256).optional(),
+  algorithm: z.string().max(256).optional(),
+});
+export type SshPrompt = z.infer<typeof SshPromptSchema>;
+export const SshPromptAnswerSchema = z.object({
+  id: z.string().uuid(),
+  generation: z.string().uuid(),
+  accepted: z.boolean(),
+  value: z.string().max(8192).optional(),
+});
+export type SshPromptAnswer = z.infer<typeof SshPromptAnswerSchema>;
+export const SshConnectionEventSchema = z.union([
+  z.object({
+    type: z.literal('ssh.workspace.status'),
+    workspaceId: z.string().min(1).brand<'WorkspaceId'>(),
+    connectionProfileId: SshConnectionProfileIdSchema,
+    error: z.object({ code: z.string(), message: z.string() }).nullable(),
+  }),
+  z.object({ type: z.literal('ssh.connection'), state: SshConnectionStateSchema }),
+  z.object({ type: z.literal('ssh.prompt'), prompt: SshPromptSchema }),
+  z.object({ type: z.literal('ssh.prompt.closed'), id: z.string().uuid() }),
+]);
+
+export const SshPortForwardSchema = z.object({
+  id: z.string().uuid(),
+  connectionProfileId: SshConnectionProfileIdSchema,
+  localPort: z.number().int().min(1).max(65535),
+  remoteHost: z
+    .string()
+    .min(1)
+    .max(253)
+    .regex(/^[A-Za-z0-9_.:-]+$/),
+  remotePort: z.number().int().min(1).max(65535),
+});
+export type SshPortForward = z.infer<typeof SshPortForwardSchema>;
+
+export type SshConnectionEvent = z.infer<typeof SshConnectionEventSchema>;

@@ -11,7 +11,7 @@ describe('Settings navigation', () => {
       },
       {
         labelKey: 'settings.groups.workflow',
-        sections: ['git-source-control'],
+        sections: ['git-source-control', 'ssh'],
       },
       {
         labelKey: 'settings.groups.aiCapabilities',

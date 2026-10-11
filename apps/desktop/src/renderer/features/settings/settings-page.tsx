@@ -1,5 +1,6 @@
 import { COLOR_THEMES } from '@hearth/ui/lib/color-themes';
 import { ColorThemeSettings } from './color-theme-settings';
+import { SshSettings } from './ssh-settings';
 import { DEFAULT_UI_FONT_FAMILY, DEFAULT_CODE_FONT_FAMILY } from '../../theme/typography-state';
 import { FontFamilyInput } from './font-family-input';
 import {
@@ -46,6 +47,7 @@ import {
   PaintBoardIcon,
   Refresh01Icon,
   Search01Icon,
+  ServerStack01Icon,
   Settings02Icon,
   UploadCircle01Icon,
 } from '@hugeicons/core-free-icons';
@@ -216,6 +218,7 @@ const SECTIONS: ReadonlyArray<{ id: SettingsSection; icon: SettingsIcon }> = [
   { id: 'appearance', icon: PaintBoardIcon },
   { id: 'shortcuts', icon: KeyboardIcon },
   { id: 'git-source-control', icon: GitCompareArrowsIcon },
+  { id: 'ssh', icon: ServerStack01Icon },
   { id: 'providers', icon: BotIcon },
   { id: 'skills', icon: BookOpen02Icon },
   { id: 'archived-chats', icon: Archive02Icon },
@@ -337,6 +340,7 @@ export function SettingsPage() {
               {section === 'notifications' ? <NotificationSettings /> : null}
               {section === 'appearance' ? <AppearanceSettings /> : null}
               {section === 'git-source-control' ? <GitSourceControlSettings /> : null}
+              {section === 'ssh' ? <SshSettings /> : null}
               {section === 'providers' ? <ProviderSettings /> : null}
               {section === 'skills' ? (
                 <SkillsSettings inventory={skillInventory} onInventoryChange={setSkillInventory} />
@@ -2778,6 +2782,14 @@ function buildSettingsSearchItems(
       label: t('settings.codeFontSize.title'),
       description: t('settings.codeFontSize.description'),
       keywords: ['font', 'size', 'code', 'editor', 'terminal', 'px'],
+    },
+    {
+      id: 'ssh-targets',
+      section: 'ssh',
+      sectionLabel: sectionLabel('ssh'),
+      label: t('ssh.targets'),
+      description: t('ssh.description'),
+      keywords: ['ssh', 'remote', 'host', 'worktree', '远程', '主机'],
     },
     {
       id: 'git-source-control-default-layout',

@@ -54,6 +54,32 @@ for (const ending of ['close', 'exit'] as const) {
   });
 }
 
+test('Codex reports a broken stdin followed by process exit only once', () => {
+  let exits = 0;
+  let failures = 0;
+  const client = Object.assign(Object.create(CodexAppServerClient.prototype), {
+    pending: new Map([
+      [
+        1,
+        {
+          timeout: setTimeout(() => {}, 1_000),
+          reject: () => {
+            failures++;
+          },
+        },
+      ],
+    ]),
+    exitHandler: () => {
+      exits++;
+    },
+    exitReported: false,
+  }) as unknown as { handleExit(error: Error): void };
+  client.handleExit(new Error('Broken pipe'));
+  client.handleExit(new Error('Process exited'));
+  expect(exits).toBe(1);
+  expect(failures).toBe(1);
+});
+
 function alive(pid: number): boolean {
   try {
     process.kill(pid, 0);

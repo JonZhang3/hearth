@@ -378,7 +378,26 @@ function BrowserTabViewComponent({ tab, visible, recentEntries }: BrowserTabView
   useEffect(() => {
     if (!visible) closeFind();
   }, [closeFind, visible]);
-  const partition = browserPartition(tab);
+  const [preparedNetwork, setPreparedNetwork] = useState<{ key: string; partition: string }>();
+  const [networkError, setNetworkError] = useState('');
+  const networkKey = `${tab.workspaceId}:${tab.id}:${tab.profileId}`;
+  useEffect(() => {
+    let active = true;
+    setNetworkError('');
+    void window.hearth.browser
+      .prepareNetwork({ workspaceId: tab.workspaceId, tabId: tab.id, profileId: tab.profileId })
+      .then((partition) => {
+        if (active) setPreparedNetwork({ key: networkKey, partition });
+      })
+      .catch((error: Error) => {
+        if (active) setNetworkError(error.message);
+      });
+    return () => {
+      active = false;
+    };
+  }, [networkKey, tab.workspaceId, tab.id, tab.profileId, webviewGeneration]);
+  const networkReady = preparedNetwork?.key === networkKey;
+  const partition = networkReady ? preparedNetwork.partition : browserPartition(tab);
   const viewport = tab.viewport.mode === 'responsive' ? tab.viewport : undefined;
   zoomRef.current = tab.zoom;
   colorSchemeRef.current = tab.colorScheme;
@@ -447,7 +466,7 @@ function BrowserTabViewComponent({ tab, visible, recentEntries }: BrowserTabView
     registrationRef.current = undefined;
     appliedZoomRef.current = undefined;
     appliedColorSchemeRef.current = undefined;
-    if (!hasWebview) return;
+    if (!hasWebview || !networkReady) return;
     const webview = webviewRef.current;
     if (!webview) return;
     let disposed = false;
@@ -598,6 +617,7 @@ function BrowserTabViewComponent({ tab, visible, recentEntries }: BrowserTabView
   }, [
     flushNavigationMetadata,
     hasWebview,
+    networkReady,
     partition,
     persistNavigation,
     scheduleNavigationMetadata,
@@ -1019,6 +1039,10 @@ function BrowserTabViewComponent({ tab, visible, recentEntries }: BrowserTabView
             onOpen={navigate}
             onRemoveRecent={(url) => void removeBrowserRecentEntry(url)}
           />
+        ) : !networkReady ? (
+          <div className="flex min-h-0 flex-1 items-center justify-center p-4 text-muted-foreground">
+            {networkError || t('ssh.status.connecting')}
+          </div>
         ) : (
           <webview
             key={`${partition}:${webviewGeneration}`}

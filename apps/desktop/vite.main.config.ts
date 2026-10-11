@@ -8,8 +8,8 @@ const requireFromRuntime = createRequire(
 export default defineConfig({
   build: {
     rollupOptions: {
-      // Keep the Electron-ABI native addon outside the bundled Main/Runtime graph.
-      external: ['node-pty', '@parcel/watcher'],
+      // Native modules stay outside the bundle; optional CPU probing uses its JavaScript fallback.
+      external: ['node-pty', '@parcel/watcher', 'cpu-features'],
     },
   },
   resolve: {

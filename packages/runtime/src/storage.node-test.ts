@@ -1083,7 +1083,7 @@ test('runtime storage creates the current schema from an empty database', () => 
           version: number;
         }>
       ).map(({ version }) => version),
-      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
     );
     inspected.close();
   } finally {
@@ -1225,7 +1225,7 @@ test('runtime storage migration preserves commands while removing legacy Script 
           version: number;
         }>
       ).map(({ version }) => version),
-      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
     );
     inspected.close();
   } finally {
@@ -1491,7 +1491,7 @@ test('runtime storage rejects unsupported migration versions without rewriting t
     const unsupported = new DatabaseSync(path);
     unsupported.exec(`
       CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL);
-      INSERT INTO schema_migrations VALUES (12, datetime('now'));
+      INSERT INTO schema_migrations VALUES (13, datetime('now'));
     `);
     unsupported.close();
 
@@ -1507,7 +1507,7 @@ test('runtime storage rejects unsupported migration versions without rewriting t
           version: number;
         }>
       ).map(({ version }) => version),
-      [12],
+      [13],
     );
     assert.equal(
       inspected

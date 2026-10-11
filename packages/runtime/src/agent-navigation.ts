@@ -16,14 +16,9 @@ import type { RuntimeEventBus } from './event-bus';
 import type { SessionSnapshotStore } from './session-store';
 import type { TerminalManager } from './terminal-manager';
 
-/** Uses the same identity for event removal, cache ownership and Renderer navigation. */
-export function agentNavigationKey(summary: WorkspaceAgentSummary): string {
-  return summary.kind === 'chat'
-    ? `chat:${summary.threadId}`
-    : `terminal:${summary.workspaceId}:${summary.paneId}`;
-}
+import { agentNavigationKey } from './agent-navigation-key.ts';
+export { agentNavigationKey } from './agent-navigation-key.ts';
 
-/** Owns bounded summary projections and semantic changes independently of message streaming. */
 export class AgentNavigation {
   private readonly active = new Map<string, WorkspaceAgentSummary>();
   private readonly recent = new Map<string, WorkspaceAgentSummary>();

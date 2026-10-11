@@ -92,7 +92,6 @@ export class ScriptManager implements TerminalScriptLifecycle {
   }
 
   run(input: ScriptRunInput): ScriptRunResult {
-    const script = this.requireScript(input.scriptId);
     const workspace = this.storage.getWorkspace(input.workspaceId);
     if (!workspace || workspace.availability !== 'available') {
       throw new HearthRuntimeError(
@@ -100,6 +99,23 @@ export class ScriptManager implements TerminalScriptLifecycle {
         'The selected Workspace is unavailable.',
       );
     }
+    if (input.definition) {
+      const definition = ScriptDefinitionSchema.parse(input.definition);
+      if (definition.id !== input.scriptId || definition.projectId !== workspace.projectId)
+        throw new HearthRuntimeError(
+          'SCRIPT_WORKSPACE_MISMATCH',
+          'The command does not belong to the selected Workspace.',
+        );
+      const persisted = this.storage.getScript(definition.id);
+      if (persisted && persisted.projectId !== workspace.projectId)
+        throw new HearthRuntimeError(
+          'SCRIPT_WORKSPACE_MISMATCH',
+          'The command identity belongs to another Project.',
+        );
+      // Persist the transferred definition under the same identity so stop and reattachment still work.
+      this.storage.saveScript(definition);
+    }
+    const script = this.requireScript(input.scriptId);
     if (workspace.projectId !== script.projectId) {
       throw new HearthRuntimeError(
         'SCRIPT_WORKSPACE_MISMATCH',

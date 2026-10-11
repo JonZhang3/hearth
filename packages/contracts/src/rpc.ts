@@ -1,3 +1,4 @@
+import { SshPortForwardSchema } from './ssh.ts';
 import { z } from 'zod';
 import {
   ExternalFileAccessSchema,
@@ -14,6 +15,7 @@ import {
   ChatActionSchema,
   ChatActionResultSchema,
   ChatAttachmentImportResultSchema,
+  ChatAttachmentUploadInputSchema,
 } from './chat-content.ts';
 import {
   AgentNavigationSnapshotSchema,
@@ -28,6 +30,9 @@ import {
   SshTargetCreateSchema,
   SshTargetSchema,
   SshTargetUpdateSchema,
+  SshConnectionStateSchema,
+  SshPromptAnswerSchema,
+  SshPromptSchema,
 } from './ssh.ts';
 import {
   TerminalAgentManageInputSchema,
@@ -72,6 +77,7 @@ import {
   ProjectIconImageSchema,
   ProjectIconReadInputSchema,
   ProjectIdSchema,
+  ProjectHostBindInputSchema,
   ProjectRemoveInspectionSchema,
   ProjectUpdateInputSchema,
   ProjectWithWorkspacesSchema,
@@ -217,6 +223,7 @@ import {
   WorkspaceAgentSummariesSchema,
 } from './chat.ts';
 import { BrowserLocalServerSchema } from './browser.ts';
+import { ProjectHostBindingIdSchema, ExecutionHostSchema } from './execution-host.ts';
 import {
   ScriptCreateInputSchema,
   ScriptDefinitionSchema,
@@ -243,9 +250,25 @@ const request = <M extends string, S extends z.ZodType>(method: M, params: S) =>
     id: z.string().min(1),
     method: z.literal(method),
     params,
+    host: ExecutionHostSchema.optional(),
   });
 
 export const RuntimeRequestSchema = z.discriminatedUnion('method', [
+  request('sshRelay.stop', EmptyParamsSchema),
+  request('project.host.bind', ProjectHostBindInputSchema),
+  request('project.host.sync', z.object({ bindingId: ProjectHostBindingIdSchema })),
+  request('project.host.unbind', z.object({ bindingId: ProjectHostBindingIdSchema })),
+  request('sshForward.list', EmptyParamsSchema),
+  request(
+    'sshForward.create',
+    SshPortForwardSchema.pick({ connectionProfileId: true, remoteHost: true, remotePort: true }),
+  ),
+  request('sshForward.remove', z.object({ id: z.string().uuid() })),
+  request('sshConnection.list', EmptyParamsSchema),
+  request('sshConnection.prompts', EmptyParamsSchema),
+  request('sshConnection.connect', z.object({ id: SshConnectionProfileIdSchema })),
+  request('sshConnection.disconnect', z.object({ id: SshConnectionProfileIdSchema })),
+  request('sshConnection.answer', SshPromptAnswerSchema),
   request('runtime.getStatus', EmptyParamsSchema),
   request('runtime.flush', EmptyParamsSchema),
   request('project.list', EmptyParamsSchema),
@@ -266,7 +289,10 @@ export const RuntimeRequestSchema = z.discriminatedUnion('method', [
   request('script.run', ScriptRunInputSchema),
   request('script.runs.list', z.object({ workspaceId: WorkspaceIdSchema.optional() })),
   request('script.stop', z.object({ scriptId: ScriptIdSchema, workspaceId: WorkspaceIdSchema })),
-  request('workspace.createOptions', z.object({ projectId: ProjectIdSchema })),
+  request(
+    'workspace.createOptions',
+    z.object({ projectId: ProjectIdSchema, bindingId: ProjectHostBindingIdSchema.optional() }),
+  ),
   request('workspace.references.search', WorkspaceReferenceSearchInputSchema),
   request('workspace.create', WorkspaceCreateInputSchema),
   request('workspace.update', WorkspaceUpdateInputSchema),
@@ -280,6 +306,7 @@ export const RuntimeRequestSchema = z.discriminatedUnion('method', [
   request('workspaceSession.update', z.object({ session: WorkspaceSessionSchema })),
   request('applicationSession.get', EmptyParamsSchema),
   request('applicationSession.update', z.object({ session: ApplicationSessionSchema })),
+  request('browser.network.prepare', z.object({ workspaceId: WorkspaceIdSchema })),
   request('browser.localServers.list', z.object({ workspaceId: WorkspaceIdSchema })),
   request(
     'resources.getSnapshot',
@@ -300,6 +327,11 @@ export const RuntimeRequestSchema = z.discriminatedUnion('method', [
   request(
     'provider.applicationSettings.update',
     z.object({ patch: ProviderApplicationSettingsPatchSchema }),
+  ),
+  request('provider.accounts.loginProgress', ProviderAccountMutationInputSchema),
+  request(
+    'provider.accounts.loginInput',
+    ProviderAccountMutationInputSchema.extend({ value: z.string().max(4096) }),
   ),
   request('provider.accounts.list', EmptyParamsSchema),
   request('provider.accounts.add', ProviderAccountMutationInputSchema),
@@ -334,6 +366,7 @@ export const RuntimeRequestSchema = z.discriminatedUnion('method', [
       imageCapacity: z.number().int().min(0).max(8),
     }),
   ),
+  request('chat.attachments.upload', ChatAttachmentUploadInputSchema),
   request('chat.action', z.object({ threadId: ThreadIdSchema, input: ChatActionSchema })),
   request('chat.manage', ChatManageInputSchema),
   request('chat.agents.create', ChatAgentCreateInputSchema),
@@ -380,7 +413,13 @@ export const RuntimeRequestSchema = z.discriminatedUnion('method', [
     'files.external.close',
     ExternalFileAccessInputSchema.extend({ ownerId: z.string().min(1) }),
   ),
-  request('files.preview.open', FilePreviewOpenInputSchema.extend({ ownerId: z.string().min(1) })),
+  request(
+    'files.preview.open',
+    FilePreviewOpenInputSchema.extend({
+      ownerId: z.string().min(1),
+      download: z.boolean().optional(),
+    }),
+  ),
   request('files.preview.read', FilePreviewReadInputSchema.extend({ ownerId: z.string().min(1) })),
   request(
     'files.preview.close',
@@ -530,8 +569,21 @@ export type RuntimeRequest = z.infer<typeof RuntimeRequestSchema>;
 export type RuntimeMethod = RuntimeRequest['method'];
 
 export const RuntimeResultSchemas = {
+  'sshRelay.stop': z.null(),
+  'project.host.bind': ProjectWithWorkspacesSchema,
+  'project.host.sync': ProjectWithWorkspacesSchema,
+  'project.host.unbind': ProjectWithWorkspacesSchema,
+  'sshForward.list': z.array(SshPortForwardSchema),
+  'sshForward.create': SshPortForwardSchema,
+  'sshForward.remove': z.null(),
+  'sshConnection.list': z.array(SshConnectionStateSchema),
+  'sshConnection.prompts': z.array(SshPromptSchema),
+  'sshConnection.connect': SshConnectionStateSchema,
+  'sshConnection.disconnect': z.null(),
+  'sshConnection.answer': z.null(),
   'chat.action': ChatActionResultSchema,
   'chat.attachments.import': ChatAttachmentImportResultSchema,
+  'chat.attachments.upload': ChatAttachmentImportResultSchema.nullable(),
   'runtime.getStatus': z.object({
     protocolVersion: z.literal(RUNTIME_PROTOCOL_VERSION),
     runtimeInstanceId: RuntimeInstanceIdSchema,
@@ -571,6 +623,10 @@ export const RuntimeResultSchemas = {
   'workspaceSession.update': WorkspaceSessionSchema,
   'applicationSession.get': ApplicationSessionSchema,
   'applicationSession.update': ApplicationSessionSchema,
+  'browser.network.prepare': z.object({
+    host: ExecutionHostSchema,
+    proxyPort: z.number().int().min(1).max(65535).optional(),
+  }),
   'browser.localServers.list': z.array(BrowserLocalServerSchema).max(8),
   'resources.getSnapshot': ResourceUsageSnapshotSchema,
   'sshTarget.list': z.array(SshTargetSchema),
@@ -590,6 +646,8 @@ export const RuntimeResultSchemas = {
   'provider.hostPower.update': z.null(),
   'provider.applicationSettings.get': ProviderApplicationSettingsSchema,
   'provider.applicationSettings.update': ProviderApplicationSettingsSchema,
+  'provider.accounts.loginProgress': z.object({ text: z.string().max(32768), active: z.boolean() }),
+  'provider.accounts.loginInput': z.null(),
   'provider.accounts.list': z.array(ProviderAccountStateSchema),
   'provider.accounts.add': ProviderAccountLoginResultSchema,
   'provider.accounts.cancelAdd': ProviderAccountCancelResultSchema,

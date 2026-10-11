@@ -156,6 +156,7 @@ const config: ForgeConfig = {
       fontListResource,
       nodePtyResource,
       runtimeNodeModulesResource,
+      join(__dirname, '.remote-relay'),
       appIconPng,
       appIconDarkPng,
       appIconIco,
@@ -165,6 +166,12 @@ const config: ForgeConfig = {
   },
   rebuildConfig: {},
   hooks: {
+    prePackage: async () => {
+      execFileSync('bun', ['run', 'relay:build'], {
+        cwd: join(__dirname, '..', '..'),
+        stdio: 'inherit',
+      });
+    },
     postMake: notarizeMacDiskImages,
   },
   makers: [

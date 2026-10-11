@@ -1,3 +1,4 @@
+import { assertLocalWorkspace } from './workspace-execution.ts';
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { constants, existsSync } from 'node:fs';
@@ -886,6 +887,7 @@ export class GitManager {
   }
 
   private requireRoot(workspaceId: WorkspaceId): string {
+    assertLocalWorkspace(this.storage, workspaceId);
     const workspace = this.storage.getWorkspace(workspaceId);
     if (!workspace || workspace.availability !== 'available')
       throw new HearthRuntimeError('WORKSPACE_NOT_FOUND', 'The Workspace is unavailable.');

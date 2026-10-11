@@ -1,4 +1,5 @@
 import { shortcutIndex } from '../shortcuts/shortcut-registry';
+import { isRemoteOperationOutcomeUnknown } from '../../store/remote-operation-retry';
 import { useShortcutHandler } from '../shortcuts/shortcut-dispatch';
 import {
   ContextMenu,
@@ -9,6 +10,16 @@ import {
   ContextMenuSeparator,
 } from '@hearth/ui/components/context-menu';
 import { Badge } from '@hearth/ui/components/badge';
+import { ProjectSshDialog } from '../projects/project-ssh-dialog';
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@hearth/ui/components/motion/select';
+import type { ProjectHostBindingId } from '@hearth/contracts';
 import {
   Dialog,
   DialogContent,
@@ -115,6 +126,7 @@ import {
 import { useTranslation } from 'react-i18next';
 import { useShallow } from 'zustand/react/shallow';
 import { useAppStore, workspaceAgentSummaryKey } from '../../store/app-store';
+import { useSshWorkspaceState, withSshAuthentication } from '../../store/ssh-workspace-state';
 import {
   agentNavigation,
   agentNavigationEstimatedRowCount,
@@ -612,6 +624,7 @@ function ProjectNavigationRow({
   onAddCommand,
   onRemove,
   onCreateWorkspace,
+  onBindSsh,
 }: {
   project: ProjectWithWorkspaces;
   expanded: boolean;
@@ -621,6 +634,7 @@ function ProjectNavigationRow({
   onAddCommand(): void;
   onRemove(): void;
   onCreateWorkspace(): void;
+  onBindSsh(): void;
 }) {
   const { t } = useTranslation();
   const [projectActionsOpen, setProjectActionsOpen] = useState(false);
@@ -685,6 +699,7 @@ function ProjectNavigationRow({
               <HugeiconsIcon icon={Edit02Icon} />
               {t('navigation.editProject')}
             </ContextMenuItem>
+            <ContextMenuItem onSelect={onBindSsh}>{t('ssh.bindProject')}</ContextMenuItem>
             <ContextMenuSeparator />
             <ContextMenuItem variant="destructive" onSelect={onRemove}>
               <HugeiconsIcon icon={Delete02Icon} />
@@ -858,6 +873,23 @@ function WorkspaceAgentSection({
   const agentCompletionReadIds = useAppStore((state) => state.agentCompletionReadIds);
   const activateTerminalPane = useAppStore((state) => state.activateTerminalPane);
   const providerEntries = useAppStore((state) => state.providerEntries);
+  const sshProfileId = useAppStore((state) => {
+    const binding = state.projects
+      .find((entry) => entry.project.id === workspace.projectId)
+      ?.hostBindings?.find((entry) => entry.id === workspace.bindingId);
+    return binding?.host.kind === 'ssh' ? binding.host.connectionProfileId : undefined;
+  });
+  const sshConnection = useSshWorkspaceState((state) =>
+    sshProfileId ? state.connections[sshProfileId] : undefined,
+  );
+  const workspaceSshError = useSshWorkspaceState((state) => state.workspaceErrors[workspace.id]);
+  const sshError =
+    workspaceSshError && workspaceSshError.connectionProfileId === sshProfileId
+      ? workspaceSshError.error
+      : sshConnection?.error;
+  const sshChecking = useSshWorkspaceState((state) => state.checkingWorkspaces[workspace.id]);
+  const sshStatus = sshChecking ? 'connecting' : sshError ? 'error' : sshConnection?.status;
+  const showSshStatus = sshProfileId && sshStatus && sshStatus !== 'connected';
   const providerNames = useMemo(
     () =>
       new Map(providerEntries.map((entry) => [entry.config.instanceId, entry.config.displayName])),
@@ -875,7 +907,15 @@ function WorkspaceAgentSection({
   const workspaceActive =
     application?.currentView === 'workspace' && application.currentWorkspaceId === workspace.id;
   const workspaceSourceName = resolveWorkspaceSourceName(workspace, t('navigation.folder'));
-  const workspaceDisplayName = workspace.displayName ?? workspaceSourceName;
+  const hostLabel = useAppStore(
+    (state) =>
+      state.projects
+        .find((project) => project.project.id === workspace.projectId)
+        ?.hostBindings?.find(
+          (binding) => binding.id === workspace.bindingId && binding.host.kind === 'ssh',
+        )?.label,
+  );
+  const workspaceDisplayName = `${workspace.displayName ?? workspaceSourceName}${hostLabel ? ` · ${hostLabel}` : ''}`;
   const showWorkspaceSourceName = Boolean(
     workspace.displayName && workspace.displayName !== workspaceSourceName,
   );
@@ -1213,6 +1253,26 @@ function WorkspaceAgentSection({
                       </span>
                     </button>
                   </SidebarMenuSubButton>
+                  {showSshStatus ? (
+                    <span
+                      role="img"
+                      aria-label={`SSH · ${t(`ssh.status.${sshStatus}`)}`}
+                      className={cn(
+                        'inline-flex shrink-0',
+                        sshStatus === 'error' ? 'text-destructive' : 'text-muted-foreground',
+                      )}
+                    >
+                      {sshStatus === 'connecting' ? (
+                        <Spinner className="size-3.5" />
+                      ) : (
+                        <HugeiconsIcon
+                          icon={sshStatus === 'error' ? AlertCircleIcon : PauseCircleIcon}
+                          className="size-3.5"
+                          aria-hidden
+                        />
+                      )}
+                    </span>
+                  ) : null}
                   <Button
                     variant="ghost"
                     size="icon"
@@ -1283,6 +1343,25 @@ function WorkspaceAgentSection({
                   </dt>
                   <dd className="min-w-0 break-all">{workspace.path}</dd>
                 </dl>
+                {showSshStatus ? (
+                  <div className="flex flex-col gap-1 border-t pt-2.5">
+                    <span
+                      className={cn('font-medium', sshStatus === 'error' && 'text-destructive')}
+                    >
+                      SSH · {t(`ssh.status.${sshStatus}`)}
+                    </span>
+                    {sshError && sshStatus === 'error' ? (
+                      <>
+                        <span className="break-all text-[calc(var(--ui-font-size)-2px)] text-muted-foreground">
+                          {sshError.code}
+                        </span>
+                        <p className="whitespace-pre-wrap break-words leading-relaxed">
+                          {sshError.message}
+                        </p>
+                      </>
+                    ) : null}
+                  </div>
+                ) : null}
               </HoverCardContent>
             </HoverCard>
           </div>
@@ -1374,6 +1453,8 @@ export function WorkspaceSidebar({
     Record<string, ProjectIconImage | null>
   >({});
   const [createForProject, setCreateForProject] = useState<ProjectWithWorkspaces>();
+  const [bindSshProject, setBindSshProject] = useState<ProjectWithWorkspaces>();
+  const [createBindingId, setCreateBindingId] = useState<ProjectHostBindingId>();
   const [createOptions, setCreateOptions] = useState<WorkspaceCreateOptions>();
   const [references, setReferences] = useState<WorkspaceCreateReference[]>([]);
   const [referenceCursor, setReferenceCursor] = useState<string | null>(null);
@@ -1397,6 +1478,7 @@ export function WorkspaceSidebar({
   const [deleteBranch, setDeleteBranch] = useState(false);
   const [managementBusy, setManagementBusy] = useState(false);
   const [managementError, setManagementError] = useState<string>();
+  const workspaceCreateReceipt = useRef<{ signature: string; id: string } | undefined>(undefined);
   const workspaceCreateRequest = useRef(0);
   const referenceSearchRequest = useRef(0);
   const projectRemovalRequest = useRef(0);
@@ -1478,10 +1560,27 @@ export function WorkspaceSidebar({
     else onShowStandaloneChat();
   };
 
+  /** Allows prompts for the explicitly chosen creation host, independently of the selected Workspace. */
+  const withCreationAuthentication = <T,>(
+    project: ProjectWithWorkspaces,
+    bindingId: ProjectHostBindingId | undefined,
+    operation: () => Promise<T>,
+  ): Promise<T> => {
+    const binding = project.hostBindings?.find((entry) => entry.id === bindingId);
+    return withSshAuthentication(
+      binding?.host.kind === 'ssh' ? binding.host.connectionProfileId : [],
+      operation,
+    );
+  };
+
   /** Opens Workspace creation with freshly fetched Git references. */
-  const openWorkspaceCreate = async (project: ProjectWithWorkspaces): Promise<void> => {
+  const openWorkspaceCreate = async (
+    project: ProjectWithWorkspaces,
+    bindingId?: ProjectHostBindingId,
+  ): Promise<void> => {
     const request = ++workspaceCreateRequest.current;
     setCreateForProject(project);
+    setCreateBindingId(bindingId);
     setCreateOptions(undefined);
     setReferences([]);
     setReferenceCursor(null);
@@ -1492,7 +1591,9 @@ export function WorkspaceSidebar({
     setReuseExistingBranch(false);
     setManagementError(undefined);
     try {
-      const options = await window.hearth.getWorkspaceCreateOptions(project.project.id);
+      const options = await withCreationAuthentication(project, bindingId, () =>
+        window.hearth.getWorkspaceCreateOptions(project.project.id, bindingId),
+      );
       if (request !== workspaceCreateRequest.current) return;
       setCreateOptions(options);
       setBaseRef(options.defaultBaseRef ?? '');
@@ -1538,12 +1639,15 @@ export function WorkspaceSidebar({
     const request = ++referenceSearchRequest.current;
     setReferencesLoading(true);
     try {
-      const result = await window.hearth.searchWorkspaceReferences({
-        projectId: createForProject.project.id,
-        query: referenceSearch,
-        cursor: referenceCursor,
-        limit: 50,
-      });
+      const result = await withCreationAuthentication(createForProject, createBindingId, () =>
+        window.hearth.searchWorkspaceReferences({
+          projectId: createForProject.project.id,
+          bindingId: createBindingId,
+          query: referenceSearch,
+          cursor: referenceCursor,
+          limit: 50,
+        }),
+      );
       if (request !== referenceSearchRequest.current) return;
       setReferences((current) => [...current, ...result.references]);
       setReferenceCursor(result.nextCursor);
@@ -1614,8 +1718,15 @@ export function WorkspaceSidebar({
     setReferences([]);
     setReferenceCursor(null);
     const timer = window.setTimeout(() => {
-      void window.hearth
-        .searchWorkspaceReferences({ projectId, query: referenceSearch, cursor: null, limit: 50 })
+      void withCreationAuthentication(createForProject, createBindingId, () =>
+        window.hearth.searchWorkspaceReferences({
+          projectId,
+          bindingId: createBindingId,
+          query: referenceSearch,
+          cursor: null,
+          limit: 50,
+        }),
+      )
         .then((result) => {
           if (request !== referenceSearchRequest.current) return;
           setReferences(result.references);
@@ -1633,7 +1744,7 @@ export function WorkspaceSidebar({
       window.clearTimeout(timer);
       referenceSearchRequest.current += 1;
     };
-  }, [createForProject, createOptions, referenceSearch]);
+  }, [createForProject, createOptions, referenceSearch, createBindingId]);
   useEffect(
     () => () => {
       workspaceCreateRequest.current += 1;
@@ -1840,6 +1951,11 @@ export function WorkspaceSidebar({
                             projects.find(({ project }) => project.id === row.project.id)!,
                           )
                         }
+                        onBindSsh={() =>
+                          setBindSshProject(
+                            projects.find(({ project }) => project.id === row.project.id)!,
+                          )
+                        }
                       />
                     )
                   }
@@ -1991,6 +2107,13 @@ export function WorkspaceSidebar({
             </form>
           </DialogContent>
         </Dialog>
+        {bindSshProject ? (
+          <ProjectSshDialog
+            project={bindSshProject}
+            onClose={() => setBindSshProject(undefined)}
+            onSaved={replaceProject}
+          />
+        ) : null}
         {commandProject ? (
           <ScriptCommandDialogs
             project={commandProject.project}
@@ -2084,6 +2207,35 @@ export function WorkspaceSidebar({
             <DialogHeader>
               <DialogTitle>{t('navigation.createWorkspace')}</DialogTitle>
             </DialogHeader>
+            {createForProject?.hostBindings?.some((binding) => binding.host.kind === 'ssh') ? (
+              <Select
+                value={createBindingId ?? 'local'}
+                disabled={managementBusy}
+                onValueChange={(value) => {
+                  if (createForProject)
+                    void openWorkspaceCreate(
+                      createForProject,
+                      value === 'local' ? undefined : (value as ProjectHostBindingId),
+                    );
+                }}
+              >
+                <SelectTrigger aria-label={t('ssh.executionHost')}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    <SelectItem value="local">{t('ssh.local')}</SelectItem>
+                    {createForProject.hostBindings
+                      .filter((binding) => binding.host.kind === 'ssh')
+                      .map((binding) => (
+                        <SelectItem key={binding.id} value={binding.id}>
+                          {binding.label ?? binding.rootPath}
+                        </SelectItem>
+                      ))}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+            ) : null}
             {!createOptions && !managementError ? (
               <div className="flex min-h-32 items-center justify-center">
                 <Spinner />
@@ -2094,25 +2246,42 @@ export function WorkspaceSidebar({
                 onSubmit={(event) => {
                   event.preventDefault();
                   if (!createForProject || !createOptions || !baseRef || managementBusy) return;
+                  const signature = JSON.stringify({
+                    projectId: createForProject.project.id,
+                    bindingId: createBindingId,
+                    workspaceName,
+                    baseRef,
+                    branchName,
+                    reuseExistingBranch,
+                  });
+                  if (workspaceCreateReceipt.current?.signature !== signature)
+                    workspaceCreateReceipt.current = { signature, id: crypto.randomUUID() };
+                  const operationId = workspaceCreateReceipt.current.id;
                   setManagementBusy(true);
                   setManagementError(undefined);
-                  void window.hearth
-                    .createWorkspace({
+                  void withCreationAuthentication(createForProject, createBindingId, () =>
+                    window.hearth.createWorkspace({
+                      operationId,
                       projectId: createForProject.project.id,
+                      bindingId: createBindingId,
                       name: workspaceName.trim() || undefined,
                       baseRef,
                       branchName: branchName.trim() || undefined,
                       reuseExistingBranch,
-                    })
+                    }),
+                  )
                     .then((result) => {
                       replaceProject(result.project);
+                      workspaceCreateReceipt.current = undefined;
                       setCreateForProject(undefined);
                       if (result.warning) toast.warning(result.warning);
                       onSelectWorkspace(result.workspace);
                     })
-                    .catch((error) =>
-                      setManagementError(error instanceof Error ? error.message : String(error)),
-                    )
+                    .catch((error) => {
+                      if (!isRemoteOperationOutcomeUnknown(error))
+                        workspaceCreateReceipt.current = undefined;
+                      setManagementError(error instanceof Error ? error.message : String(error));
+                    })
                     .finally(() => setManagementBusy(false));
                 }}
               >

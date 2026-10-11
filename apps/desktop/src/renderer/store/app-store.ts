@@ -1,4 +1,7 @@
-import { adoptExternalFileAccess, releasePendingExternalFileAccess } from '../features/files/external-file-resource';
+import {
+  adoptExternalFileAccess,
+  releasePendingExternalFileAccess,
+} from '../features/files/external-file-resource';
 import { getColorTheme, type ColorField } from '@hearth/ui/lib/color-themes';
 import {
   applyAppearance,
@@ -191,6 +194,8 @@ import {
 import { clearFileViewerSessionState } from '../features/files/file-viewer-session-state';
 import { clearDiffViewState } from '../features/files/diff-view-state';
 import { clearProviderSettingsSessionState } from '../features/settings/settings-session-state';
+import { useSshWorkspaceState } from './ssh-workspace-state';
+import { shareChatText } from '../features/chat/chat-text-sharing';
 
 export type TopLevelView = 'workbench' | 'settings';
 export type SettingsSection =
@@ -199,6 +204,7 @@ export type SettingsSection =
   | 'notifications'
   | 'appearance'
   | 'git-source-control'
+  | 'ssh'
   | 'providers'
   | 'skills'
   | 'archived-chats';
@@ -246,6 +252,8 @@ interface WorkspaceSlice {
   /** Prevents closed Terminal views in inactive Workspaces from reattaching after recovery. */
   closedTerminalViewKeys: Record<string, true>;
   workspaceLoading: boolean;
+  /** The user's selection while its host authenticates and its session loads. */
+  selectingWorkspaceId?: WorkspaceId;
   projectsRefreshing: boolean;
   workspaceError?: string;
   terminalCloseConfirmation?: TerminalCloseConfirmation;
@@ -284,6 +292,7 @@ interface WorkspaceSlice {
   cloneProject(input: ProjectCloneInput): Promise<ProjectWithWorkspaces>;
   createProject(input: ProjectCreateInput): Promise<ProjectWithWorkspaces>;
   syncProject(projectId: ProjectId): Promise<void>;
+  loadWorkspaceProviders(workspace: Workspace): Promise<void>;
   selectWorkspace(workspace: Workspace): Promise<void>;
   showStandaloneChat(): Promise<void>;
   createTab(kind: PlaceholderTabKind, groupId?: WorkspaceTabGroupId): Promise<void>;
@@ -308,7 +317,11 @@ interface WorkspaceSlice {
     title: string,
     target?: Omit<FileNavigationTarget, 'nonce'>,
   ): Promise<void>;
-  openExternalFile(absolutePath: string, target?: Omit<FileNavigationTarget, 'nonce'>, workspaceId?: WorkspaceId): Promise<void>;
+  openExternalFile(
+    absolutePath: string,
+    target?: Omit<FileNavigationTarget, 'nonce'>,
+    workspaceId?: WorkspaceId,
+  ): Promise<void>;
   openGitDiff(source: GitDiffSource, title: string): Promise<void>;
   setSourceControlPreferences(
     preferences: WorkspaceSession['sidebar']['sourceControl'],
@@ -491,6 +504,7 @@ interface ChatSlice {
   chatScrollByThread: Record<string, ChatScrollState>;
   applyChatUpdated(event: ChatUpdatedEvent): void;
   restartChatSnapshots(): void;
+  invalidateWorkspaceChatSnapshots(workspaceId: WorkspaceId): void;
   acquireChatSnapshot(threadId: ThreadId): () => void;
   collectChatSnapshots(now?: number): void;
   loadChatThread(threadId: ThreadId): Promise<void>;
@@ -605,6 +619,8 @@ interface PreferencesSlice {
 
 interface ProvidersSlice {
   providerEntries: ProviderSettingsEntry[];
+  workspaceProviderEntries: Record<string, ProviderSettingsEntry[]>;
+  workspaceProviderAccounts: Record<string, ProviderAccountState[]>;
   providerAccountStates: ProviderAccountState[];
   providerAccountUsage: ProviderAccountUsageSnapshot[];
   providerAccountActionIds: string[];
@@ -856,6 +872,8 @@ const chatDesiredConfigurations = new Map<
   }
 >();
 let providerLoadPromise: Promise<void> | undefined;
+const workspaceProviderLoads = new Map<string, Promise<void>>();
+const workspaceProviderRevisions = new Map<string, number>();
 const providerSaveQueues = new Map<ProviderInstanceId, Promise<unknown>>();
 
 /** Tracks one account action's busy state and error, then merges the state it returns. */
@@ -1213,6 +1231,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
 
   /** Merges a Runtime snapshot without replacing a newer local draft. */
   const applyChatSnapshot = (snapshot: ChatThreadSnapshot): boolean => {
+    snapshot = shareChatText(snapshot);
     const threadId = snapshot.thread.id;
     let accepted = false;
     set((state) => {
@@ -2065,7 +2084,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
     const generation = (workspaceWriteGenerations.get(next.workspaceId) ?? 0) + 1;
     workspaceWriteGenerations.set(next.workspaceId, generation);
     const rendererGeneration = ++workspaceMutationGeneration;
-    set({ workspaceSession: next });
+    set({ workspaceSession: next, selectingWorkspaceId: undefined });
     return { generation, rendererGeneration, session: next };
   };
 
@@ -2413,7 +2432,21 @@ export const useAppStore = create<AppStore>()((set, get) => {
     },
 
     applyScriptRunsChanged(event) {
-      set({ scriptRuns: event.runs });
+      set((state) => ({
+        scriptRuns: [
+          ...state.scriptRuns.filter((run) => {
+            const project = state.projects.find((entry) => entry.project.id === run.projectId);
+            const workspace = project?.workspaces.find((entry) => entry.id === run.workspaceId);
+            const host = project?.hostBindings?.find(
+              (entry) => entry.id === workspace?.bindingId,
+            )?.host;
+            return event.host?.kind === 'ssh'
+              ? host?.kind !== 'ssh' || host.connectionProfileId !== event.host.connectionProfileId
+              : host?.kind === 'ssh';
+          }),
+          ...event.runs,
+        ],
+      }));
     },
 
     resetScriptRuns() {
@@ -2533,6 +2566,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
     restartWorkspaceAgentSummaries: () => refreshWorkspaceAgentSummaries(true),
 
     applyChatUpdated(event) {
+      event = shareChatText(event);
       let appendMismatch = false;
       set((state) => {
         const current = state.chatThreads[event.threadId];
@@ -2695,6 +2729,34 @@ export const useAppStore = create<AppStore>()((set, get) => {
         void refreshChatThread(event.threadId).catch(() => undefined);
     },
 
+    invalidateWorkspaceChatSnapshots(workspaceId) {
+      const threadIds = Object.entries(get().chatThreads)
+        .filter(([, current]) => current.snapshot?.thread.workspaceId === workspaceId)
+        .map(([id]) => id as ThreadId);
+      if (!threadIds.length) return;
+      set((state) => {
+        const chatThreads = { ...state.chatThreads };
+        for (const threadId of threadIds) {
+          const current = chatThreads[threadId]!;
+          chatThreads[threadId] = {
+            ...current,
+            requiredSnapshotSequence: current.observedSequence,
+          };
+        }
+        return { chatThreads };
+      });
+      for (const threadId of threadIds) {
+        // An older in-flight read cannot satisfy recovery after a lost event stream.
+        void Promise.resolve(chatRefreshes.get(threadId))
+          .catch(() => undefined)
+          .then(() => {
+            if (get().chatThreads[threadId]?.snapshot?.thread.workspaceId === workspaceId)
+              return refreshChatThread(threadId);
+          })
+          .catch(() => undefined);
+      }
+    },
+
     restartChatSnapshots() {
       chatSnapshotGeneration++;
       chatRefreshes.clear();
@@ -2843,12 +2905,14 @@ export const useAppStore = create<AppStore>()((set, get) => {
         },
       }));
       try {
-        const page = await window.hearth.chat.getThread(
-          threadId,
-          activityCursor
-            ? (current.snapshot.page?.activityPageBeforeCursor ?? undefined)
-            : (cursor ?? undefined),
-          activityCursor ?? undefined,
+        const page = shareChatText(
+          await window.hearth.chat.getThread(
+            threadId,
+            activityCursor
+              ? (current.snapshot.page?.activityPageBeforeCursor ?? undefined)
+              : (cursor ?? undefined),
+            activityCursor ?? undefined,
+          ),
         );
         set((state) => {
           const latest = state.chatThreads[threadId];
@@ -3749,19 +3813,47 @@ export const useAppStore = create<AppStore>()((set, get) => {
           set({ projects, application, scriptRuns });
           void refreshWorkspaceAgentSummaries();
           if (application.currentWorkspaceId) {
+            const workspace = projects
+              .flatMap((project) => project.workspaces)
+              .find((workspace) => workspace.id === application.currentWorkspaceId);
             const generation = ++workspaceMutationGeneration;
-            const persisted = await window.hearth.getWorkspaceSession(
-              application.currentWorkspaceId,
-            );
-            const prepared = prepareWorkspaceForWindowOpen(persisted);
-            const session =
-              prepared === persisted
-                ? persisted
-                : await window.hearth.updateWorkspaceSession(prepared);
-            if (workspaceMutationGeneration === generation) {
-              set({ workspaceSession: session });
-              void hydrateChatThreadStates(session);
-            }
+            set({ selectingWorkspaceId: undefined });
+            const restore = async () => {
+              if (workspaceMutationGeneration !== generation) return;
+              if (workspace) await get().loadWorkspaceProviders(workspace);
+              if (workspaceMutationGeneration !== generation) return;
+              const persisted = await window.hearth.getWorkspaceSession(
+                application.currentWorkspaceId!,
+              );
+              if (workspaceMutationGeneration !== generation) return;
+              const prepared = prepareWorkspaceForWindowOpen(persisted);
+              const session =
+                prepared === persisted
+                  ? persisted
+                  : await window.hearth.updateWorkspaceSession(prepared);
+              if (workspaceMutationGeneration === generation) {
+                set({ workspaceSession: session });
+                void hydrateChatThreadStates(session);
+              }
+            };
+            const binding = projects
+              .find((entry) => entry.project.id === workspace?.projectId)
+              ?.hostBindings?.find((entry) => entry.id === workspace?.bindingId);
+            if (workspace && binding?.host.kind === 'ssh') {
+              const id = workspace.id;
+              useSshWorkspaceState.getState().setChecking(id, true);
+              // Let the shell paint before SSH authentication, relay setup, or Provider discovery.
+              window.requestAnimationFrame(() =>
+                window.setTimeout(() => {
+                  void restore()
+                    .catch((reason) => {
+                      if (workspaceMutationGeneration === generation)
+                        set({ workspaceError: errorMessage(reason) });
+                    })
+                    .finally(() => useSshWorkspaceState.getState().setChecking(id, false));
+                }, 0),
+              );
+            } else await restore();
           }
           set({ workspaceError: undefined, workspaceLoading: false });
           void get().refreshProjects();
@@ -3815,6 +3907,51 @@ export const useAppStore = create<AppStore>()((set, get) => {
       set({ projects });
     },
 
+    async loadWorkspaceProviders(workspace) {
+      const project = get().projects.find((project) => project.project.id === workspace.projectId);
+      const binding = project?.hostBindings?.find((binding) => binding.id === workspace.bindingId);
+      if (binding?.host.kind === 'ssh') {
+        const host = binding.host;
+        const id = host.connectionProfileId;
+        const pending = workspaceProviderLoads.get(id);
+        if (pending) return pending;
+        const operation = (async () => {
+          let revision: number;
+          do {
+            revision = workspaceProviderRevisions.get(id) ?? 0;
+            const [entries, accounts] = await Promise.all([
+              window.hearth.providers.requestForHost(host, 'provider.list', {}),
+              window.hearth.providers.requestForHost(host, 'provider.accounts.list', {}),
+            ]);
+            // A discovery event can arrive before the initial list response. Read again instead of
+            // replacing a newer event with the in-flight snapshot.
+            if (revision !== (workspaceProviderRevisions.get(id) ?? 0)) continue;
+            set((state) => {
+              const workspaceProviderEntries = { ...state.workspaceProviderEntries };
+              const workspaceProviderAccounts = { ...state.workspaceProviderAccounts };
+              for (const project of state.projects)
+                for (const candidate of project.workspaces) {
+                  const owner = project.hostBindings?.find(
+                    (entry) => entry.id === candidate.bindingId,
+                  )?.host;
+                  if (owner?.kind === 'ssh' && owner.connectionProfileId === id) {
+                    workspaceProviderEntries[candidate.id] = entries;
+                    workspaceProviderAccounts[candidate.id] = accounts;
+                  }
+                }
+              return { workspaceProviderEntries, workspaceProviderAccounts };
+            });
+          } while (revision !== (workspaceProviderRevisions.get(id) ?? 0));
+        })();
+        workspaceProviderLoads.set(id, operation);
+        try {
+          await operation;
+        } finally {
+          workspaceProviderLoads.delete(id);
+        }
+      }
+    },
+
     async selectWorkspace(workspace) {
       const application = get().application;
       if (!application) return;
@@ -3823,8 +3960,13 @@ export const useAppStore = create<AppStore>()((set, get) => {
         previousSession?.workspaceId === workspace.id &&
         application.currentWorkspaceId === workspace.id &&
         application.currentView === 'workspace'
-      )
+      ) {
+        if (get().selectingWorkspaceId) {
+          ++workspaceMutationGeneration;
+          set({ selectingWorkspaceId: undefined });
+        }
         return;
+      }
       if (previousSession && previousSession.workspaceId !== workspace.id) {
         if (get().autoSaveMode === 'on-focus-change') await get().saveDirtyWorkingCopies();
         await Promise.all(
@@ -3836,25 +3978,34 @@ export const useAppStore = create<AppStore>()((set, get) => {
         await persistWorkingCopyDrafts(previousSession.workspaceId);
       }
       const generation = ++workspaceMutationGeneration;
-      const session = await window.hearth.getWorkspaceSession(workspace.id);
-      if (workspaceMutationGeneration !== generation) return;
-      set({
-        workspaceSession: session,
-        fileWorkingCopies: get().fileWorkingCopies,
-      });
-      void hydrateChatThreadStates(session);
-      await persistApplication({
-        ...application,
-        currentProjectId: workspace.projectId,
-        currentWorkspaceId: workspace.id,
-        currentView: 'workspace',
-        updatedAt: new Date().toISOString(),
-      });
+      set({ selectingWorkspaceId: workspace.id });
+      try {
+        await get().loadWorkspaceProviders(workspace);
+        if (workspaceMutationGeneration !== generation) return;
+        const session = await window.hearth.getWorkspaceSession(workspace.id);
+        if (workspaceMutationGeneration !== generation) return;
+        set({
+          workspaceSession: session,
+          fileWorkingCopies: get().fileWorkingCopies,
+        });
+        void hydrateChatThreadStates(session);
+        await persistApplication({
+          ...application,
+          currentProjectId: workspace.projectId,
+          currentWorkspaceId: workspace.id,
+          currentView: 'workspace',
+          updatedAt: new Date().toISOString(),
+        });
+      } finally {
+        if (workspaceMutationGeneration === generation) set({ selectingWorkspaceId: undefined });
+      }
     },
 
     async showStandaloneChat() {
       const application = get().application;
       if (!application) return;
+      ++workspaceMutationGeneration;
+      set({ selectingWorkspaceId: undefined });
       await persistApplication({
         ...application,
         currentView: 'standalone-chat',
@@ -5736,6 +5887,8 @@ export const useAppStore = create<AppStore>()((set, get) => {
     },
 
     providerEntries: [],
+    workspaceProviderEntries: {},
+    workspaceProviderAccounts: {},
     providerAccountStates: [],
     providerAccountUsage: [],
     providerAccountActionIds: [],
@@ -5749,6 +5902,41 @@ export const useAppStore = create<AppStore>()((set, get) => {
     providersUpdatingAll: false,
     providersError: undefined,
     applyProviderChanged(event) {
+      if (event.host?.kind === 'ssh') {
+        const id = event.host.connectionProfileId;
+        workspaceProviderRevisions.set(id, (workspaceProviderRevisions.get(id) ?? 0) + 1);
+        const workspaces = get().projects.flatMap((project) =>
+          project.workspaces.filter((workspace) => {
+            const owner = project.hostBindings?.find(
+              (binding) => binding.id === workspace.bindingId,
+            )?.host;
+            return owner?.kind === 'ssh' && owner.connectionProfileId === id;
+          }),
+        );
+        set((state) => {
+          const workspaceProviderEntries = { ...state.workspaceProviderEntries };
+          for (const workspace of workspaces)
+            if (workspaceProviderEntries[workspace.id])
+              workspaceProviderEntries[workspace.id] = workspaceProviderEntries[workspace.id]!.map(
+                (entry) =>
+                  entry.config.instanceId === event.providerInstanceId
+                    ? {
+                        ...entry,
+                        snapshot: event.payload.snapshot,
+                        terminalLaunchable: event.payload.terminalLaunchable,
+                        maintenance: event.payload.maintenance,
+                      }
+                    : entry,
+              );
+          return { workspaceProviderEntries };
+        });
+        // Refresh account selection and configs on the same host without mutating local Providers.
+        if (workspaces[0])
+          void get()
+            .loadWorkspaceProviders(workspaces[0])
+            .catch(() => undefined);
+        return;
+      }
       set((state) => ({
         providerEntries: state.providerEntries.map((entry) =>
           entry.config.instanceId === event.providerInstanceId

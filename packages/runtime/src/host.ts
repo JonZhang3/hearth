@@ -1,3 +1,5 @@
+import { SshBrowserProxy } from './ssh-browser-proxy.ts';
+import { resolveWorkspaceBinding } from './workspace-execution.ts';
 import { WebsiteFaviconCache } from './website-favicon.ts';
 import { ChatAttachments } from './chat-attachments.ts';
 import {
@@ -20,6 +22,10 @@ import {
 import { RuntimeEventBus } from './event-bus';
 import { SessionSnapshotStore } from './session-store';
 import { SshTargetManager } from './ssh-target-manager.ts';
+import { SshConnectionManager } from './ssh-connection-manager.ts';
+import { RemoteWorkspaces } from './remote-workspaces.ts';
+import { RemoteRelayInstaller } from './remote-relay-installer.ts';
+import { ProjectHostBindingIdSchema } from '@hearth/contracts';
 import { RuntimeStorage } from './storage';
 import { TerminalManager } from './terminal-manager.ts';
 import { WorktreeManager } from './worktree-manager';
@@ -54,6 +60,9 @@ export class RuntimeHost {
   private readonly websiteFavicons = new WebsiteFaviconCache();
   readonly sessions: SessionSnapshotStore;
   readonly sshTargets: SshTargetManager;
+  readonly sshConnections: SshConnectionManager;
+  private readonly browserProxy: SshBrowserProxy;
+  readonly remoteWorkspaces?: RemoteWorkspaces;
   readonly terminals: TerminalManager;
   readonly scripts: ScriptManager;
   readonly resources: ResourceMonitor;
@@ -88,6 +97,24 @@ export class RuntimeHost {
     this.worktrees = new WorktreeManager(this.storage, this.events, workRoot, this.projectIcons);
     this.sessions = new SessionSnapshotStore(this.storage);
     this.sshTargets = new SshTargetManager(this.storage);
+    this.sshConnections = new SshConnectionManager(
+      this.sshTargets,
+      this.events,
+      join(dirname(databasePath), 'ssh', 'known_hosts'),
+    );
+    this.browserProxy = new SshBrowserProxy(this.sshConnections);
+    if (process.env.HEARTH_RELAY_ASSETS)
+      this.remoteWorkspaces = new RemoteWorkspaces(
+        this.storage,
+        this.events,
+        this.sessions,
+        this.sshConnections,
+        new RemoteRelayInstaller(
+          process.env.HEARTH_RELAY_ASSETS,
+          join(dirname(databasePath), 'ssh', 'downloads'),
+        ),
+        runtimeInstanceId,
+      );
     this.agentSessions = new AgentSessionBridge(
       this.storage,
       join(dirname(historyPath), 'agent-hooks'),
@@ -243,7 +270,78 @@ export class RuntimeHost {
   }
 
   async handle(request: RuntimeRequest): Promise<unknown> {
+    if (request.method === 'browser.network.prepare') {
+      const { host } = resolveWorkspaceBinding(this.storage, request.params.workspaceId);
+      return host.kind === 'ssh'
+        ? { host, proxyPort: await this.browserProxy.prepare(host.connectionProfileId) }
+        : { host };
+    }
+    if (request.method === 'chat.thread.states' && this.remoteWorkspaces)
+      return this.remoteWorkspaces.threadStates(request.params, (ids) => this.chat.getStates(ids));
+    if (request.method === 'chat.archived.list' && this.remoteWorkspaces && !request.host)
+      return this.remoteWorkspaces.listArchived(() => this.chat.listArchived());
+    if (request.method === 'chat.archived.delete' && this.remoteWorkspaces && !request.host)
+      return this.remoteWorkspaces.deleteArchived(request.params, request.id, (input) =>
+        this.chat.deleteArchived(input),
+      );
+    const remote = await this.remoteWorkspaces?.route(request);
+    if (remote) return remote.result;
     switch (request.method) {
+      case 'sshForward.list':
+        return this.browserProxy.listForwards();
+      case 'sshForward.create':
+        return this.browserProxy.forward(request.params);
+      case 'sshForward.remove':
+        this.browserProxy.removeForward(request.params.id);
+        return null;
+      case 'sshRelay.stop':
+        throw new HearthRuntimeError(
+          'SSH_CONNECTION_REQUIRED',
+          'Select an SSH host to end its remote sessions.',
+        );
+      case 'project.host.bind':
+        if (!this.remoteWorkspaces)
+          throw new HearthRuntimeError(
+            'REMOTE_RELAY_UNAVAILABLE',
+            'The SSH relay resources are unavailable.',
+          );
+        return this.enqueueProjectOperation(request.params.projectId, () =>
+          this.remoteWorkspaces!.bind(request.params),
+        );
+      case 'project.host.sync': {
+        const binding = this.storage.getProjectHostBinding(request.params.bindingId);
+        if (!binding || !this.remoteWorkspaces)
+          throw new HearthRuntimeError(
+            'PROJECT_HOST_NOT_FOUND',
+            'The SSH Project binding is unavailable.',
+          );
+        return this.enqueueProjectOperation(binding.projectId, () =>
+          this.remoteWorkspaces!.sync(binding),
+        );
+      }
+      case 'project.host.unbind': {
+        const binding = this.storage.getProjectHostBinding(request.params.bindingId);
+        if (!binding || !this.remoteWorkspaces)
+          throw new HearthRuntimeError(
+            'PROJECT_HOST_NOT_FOUND',
+            'The SSH Project binding is unavailable.',
+          );
+        return this.enqueueProjectOperation(binding.projectId, () =>
+          this.remoteWorkspaces!.unbind(binding),
+        );
+      }
+      case 'sshConnection.list':
+        return this.sshConnections.list();
+      case 'sshConnection.prompts':
+        return this.sshConnections.listPrompts();
+      case 'sshConnection.connect':
+        return this.sshConnections.connect(request.params.id);
+      case 'sshConnection.disconnect':
+        this.sshConnections.disconnect(request.params.id);
+        return null;
+      case 'sshConnection.answer':
+        this.sshConnections.answer(request.params);
+        return null;
       case 'runtime.getStatus':
         return {
           protocolVersion: RUNTIME_PROTOCOL_VERSION,
@@ -295,6 +393,15 @@ export class RuntimeHost {
       case 'project.remove': {
         return this.enqueueProjectOperation(request.params.projectId, async () => {
           this.worktrees.requireExistingProject(request.params.projectId);
+          if (
+            this.storage
+              .listProjectHostBindings(request.params.projectId)
+              .some((binding) => binding.host.kind === 'ssh')
+          )
+            throw new HearthRuntimeError(
+              'PROJECT_HOST_REMOVE_BLOCKED',
+              'Unbind the SSH repositories before removing this Project.',
+            );
           const workspaceIds = this.storage
             .listWorkspaces(request.params.projectId)
             .map(({ id }) => id);
@@ -387,10 +494,29 @@ export class RuntimeHost {
       case 'workspaceSession.get':
         return this.sessions.getWorkspace(request.params.workspaceId);
       case 'workspaceSession.listAgentSummaries': {
-        return this.navigation.snapshot().items;
+        return [
+          ...this.navigation
+            .snapshot()
+            .items.filter(
+              (item) =>
+                resolveWorkspaceBinding(this.storage, item.workspaceId).host.kind === 'local',
+            ),
+          ...(this.remoteWorkspaces?.summaries() ?? []),
+        ];
       }
       case 'workspaceSession.agentSnapshot':
-        return this.navigation.snapshot();
+        return {
+          ...this.navigation.snapshot(),
+          items: [
+            ...this.navigation
+              .snapshot()
+              .items.filter(
+                (item) =>
+                  resolveWorkspaceBinding(this.storage, item.workspaceId).host.kind === 'local',
+              ),
+            ...(this.remoteWorkspaces?.summaries() ?? []),
+          ],
+        };
       case 'workspaceSession.agentHistory':
         return this.navigation.list(request.params);
       case 'workspaceSession.listDirtyDrafts':
@@ -443,6 +569,11 @@ export class RuntimeHost {
         }
         return settings;
       }
+      case 'provider.accounts.loginProgress':
+        return this.providerAccounts.progress(request.params.providerInstanceId);
+      case 'provider.accounts.loginInput':
+        this.providerAccounts.input(request.params.providerInstanceId, request.params.value);
+        return null;
       case 'provider.accounts.list':
         return this.providerAccounts.list();
       case 'provider.accounts.add': {
@@ -512,6 +643,8 @@ export class RuntimeHost {
         return this.chat.manageAgent(request.params, this.sessions);
       case 'chat.action':
         return this.chat.action(request.params.threadId, request.params.input);
+      case 'chat.attachments.upload':
+        return this.chat.receiveAttachmentChunk(request.params);
       case 'chat.attachments.import':
         return this.chat.importAttachments(
           request.params.threadId,
@@ -569,7 +702,11 @@ export class RuntimeHost {
           request.params.limit,
         );
       case 'files.external.open':
-        return this.files.openExternal(request.params.workspaceId, request.params.absolutePath, request.params.ownerId);
+        return this.files.openExternal(
+          request.params.workspaceId,
+          request.params.absolutePath,
+          request.params.ownerId,
+        );
       case 'files.external.preview':
         return this.files.openExternalPreview(request.params.ownerId, request.params.accessId);
       case 'files.external.target':
@@ -584,6 +721,7 @@ export class RuntimeHost {
           request.params.workspaceId,
           request.params.relativePath,
           request.params.ownerId,
+          request.params.download,
         );
       case 'files.preview.read':
         return this.files.readPreview(
@@ -705,12 +843,17 @@ export class RuntimeHost {
       case 'sshTarget.add':
         return this.sshTargets.add(request.params.target);
       case 'sshTarget.update':
+        this.sshConnections.assertRemovable(request.params.id);
         return this.sshTargets.update(request.params.id, request.params.patch);
       case 'sshTarget.remove':
-        return { removed: this.sshTargets.remove(request.params.id) };
+        this.sshConnections.assertRemovable(request.params.id);
+        const removed = this.sshTargets.remove(request.params.id);
+        this.browserProxy.closeHost(request.params.id);
+        return { removed };
       case 'sshTarget.listConfigHosts':
         return this.sshTargets.listConfigHosts(request.params.query);
       case 'sshTarget.importConfig':
+        for (const target of this.sshTargets.list()) this.sshConnections.assertRemovable(target.id);
         return {
           targets: this.sshTargets.importConfig(request.params.aliases),
         };
@@ -745,7 +888,15 @@ export class RuntimeHost {
       case 'terminal.closeTab':
         return this.terminals.closeTab(request.params);
       case 'terminal.list':
-        return this.terminals.list(request.params);
+        return {
+          sessions: [
+            ...this.terminals.list(request.params).sessions,
+            ...(this.remoteWorkspaces?.terminals() ?? []).filter(
+              (session) =>
+                !request.params.workspaceId || session.workspaceId === request.params.workspaceId,
+            ),
+          ],
+        };
       case 'terminal.getSnapshot':
         return this.terminals.getSnapshot(request.params);
       case 'terminal.ackData':
@@ -810,6 +961,9 @@ export class RuntimeHost {
   }
 
   async close(): Promise<void> {
+    this.browserProxy.close();
+    this.remoteWorkspaces?.close();
+    this.sshConnections.close();
     await this.resources.close();
     this.navigation.close();
     await this.providerAccountUsage.close();

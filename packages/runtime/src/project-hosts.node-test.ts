@@ -1,0 +1,1055 @@
+import { createWorkspaceSession, insertWorkspaceTab } from '../../core/src/workspace.ts';
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import {
+  ProjectIdSchema,
+  ProjectHostBindingIdSchema,
+  SshTargetSchema,
+  WorkspaceIdSchema,
+  WorkspaceSessionSchema,
+  RuntimeInstanceIdSchema,
+  RuntimeRequestSchema,
+  ChatTabSchema,
+  ChatThreadSchema,
+  ScriptDefinitionSchema,
+  WorkspaceAgentSummarySchema,
+  type AgentNavigationSnapshot,
+  type AgentHistoryResult,
+  type RuntimeEvent,
+  type RuntimeEventEnvelope,
+} from '@hearth/contracts';
+import { RemoteWorkspaces } from './remote-workspaces.ts';
+import { RuntimeEventBus } from './event-bus.ts';
+import { HearthRuntimeError } from './errors.ts';
+import type { SessionSnapshotStore } from './session-store.ts';
+import type { SshConnectionManager } from './ssh-connection-manager.ts';
+import type { RemoteRelayInstaller } from './remote-relay-installer.ts';
+import { RuntimeStorage } from './storage.ts';
+import { resolveWorkspaceHost, assertLocalWorkspace } from './workspace-execution.ts';
+import { SshTargetManager } from './ssh-target-manager.ts';
+
+function remoteGatewayFixture(
+  respond: (method: string, params: any) => Promise<unknown> = async () => [],
+  snapshot: () => Promise<AgentNavigationSnapshot> = async () => ({
+    runtimeInstanceId: 'host-runtime',
+    sequence: 0,
+    items: [],
+  }),
+) {
+  const storage = new RuntimeStorage(':memory:');
+  const { binding, target } = seed(storage);
+  storage.saveProjectHostBinding({
+    ...binding,
+    remoteProjectId: ProjectIdSchema.parse('host-project'),
+  });
+  const events = new RuntimeEventBus(RuntimeInstanceIdSchema.parse('routing-test'));
+  const observed: RuntimeEvent[] = [];
+  const envelopes: RuntimeEventEnvelope[] = [];
+  events.on(({ event }) => observed.push(event));
+  events.on((envelope) => envelopes.push(envelope));
+  const requests: Array<{ method: string; params: any; options: any }> = [];
+  let receive!: (event: RuntimeEventEnvelope) => void;
+  let onGap!: () => void;
+  const relay = {
+    isClosed: false,
+    buildCompatible: true,
+    request: async (method: string, params: unknown, options: unknown) => {
+      requests.push({ method, params, options });
+      if (method === 'workspaceSession.agentSnapshot') return snapshot();
+      if (method === 'script.runs.list') return [];
+      return respond(method, params);
+    },
+    onEvent: (listener: typeof receive) => {
+      receive = listener;
+    },
+    resumeEvents: (_cursor: unknown, listener: () => void) => {
+      onGap = listener;
+    },
+    onClose: () => undefined,
+    close: () => undefined,
+  };
+  const gateway = new RemoteWorkspaces(
+    storage,
+    events,
+    {
+      adoptPersistedWorkspace: () => undefined,
+      listDirtyDrafts: () => [],
+      forgetWorkspaces: () => undefined,
+    } as unknown as SessionSnapshotStore,
+    {
+      connect: async () => undefined,
+      requireTransport: () => ({}),
+    } as unknown as SshConnectionManager,
+    { attach: async () => relay } as unknown as RemoteRelayInstaller,
+    RuntimeInstanceIdSchema.parse('routing-test'),
+  );
+  return {
+    storage,
+    gateway,
+    relay,
+    observed,
+    envelopes,
+    requests,
+    binding,
+    target,
+    gap() {
+      onGap();
+    },
+    emit(event: RuntimeEvent, sequence = 1) {
+      receive({
+        kind: 'event',
+        runtimeInstanceId: RuntimeInstanceIdSchema.parse('host-runtime'),
+        sequence,
+        event,
+      });
+    },
+    close() {
+      gateway.close();
+      events.close();
+      storage.close();
+    },
+  };
+}
+
+test('host-scoped relay setup failures reach Workspace status and clear after recovery', async () => {
+  const fixture = remoteGatewayFixture();
+  try {
+    fixture.relay.buildCompatible = false;
+    const request = RuntimeRequestSchema.parse({
+      kind: 'request',
+      id: 'providers',
+      method: 'provider.list',
+      params: {},
+      host: fixture.binding.host,
+    });
+    await assert.rejects(fixture.gateway.route(request), { code: 'REMOTE_RELAY_UPGRADE_REQUIRED' });
+    const failure = fixture.observed.find((event) => event.type === 'ssh.workspace.status');
+    assert.equal(failure?.type === 'ssh.workspace.status' && failure.workspaceId, remoteId);
+    assert.equal(
+      failure?.type === 'ssh.workspace.status' && failure.error?.code,
+      'REMOTE_RELAY_UPGRADE_REQUIRED',
+    );
+    fixture.relay.buildCompatible = true;
+    await fixture.gateway.route(request);
+    assert.ok(
+      fixture.observed.some(
+        (event) =>
+          event.type === 'ssh.workspace.status' &&
+          event.workspaceId === remoteId &&
+          event.error === null,
+      ),
+    );
+    assert.ok(
+      !fixture.observed.some(
+        (event) => event.type === 'ssh.workspace.status' && event.workspaceId === localId,
+      ),
+    );
+  } finally {
+    fixture.close();
+  }
+});
+
+test('remote Provider events retain their host through the validated event bus', async () => {
+  const fixture = remoteGatewayFixture();
+  try {
+    await fixture.gateway.route(
+      RuntimeRequestSchema.parse({
+        kind: 'request',
+        id: 'providers',
+        method: 'provider.list',
+        params: {},
+        host: fixture.binding.host,
+      }),
+    );
+    fixture.emit({
+      type: 'provider.changed',
+      eventId: 'discovery',
+      createdAt: now,
+      providerInstanceId: 'codex' as any,
+      payload: {},
+    });
+    const changed = fixture.observed.find((event) => event.type === 'provider.changed');
+    assert.deepEqual(changed && 'host' in changed ? changed.host : undefined, fixture.binding.host);
+  } finally {
+    fixture.close();
+  }
+});
+
+test('a session snapshot routes remote Threads that have no local Thread record', async () => {
+  const fixture = remoteGatewayFixture();
+  try {
+    const tab = ChatTabSchema.parse({
+      id: 'existing-tab',
+      kind: 'chat',
+      title: 'Existing conversation',
+      status: 'ready',
+      workspaceId: remoteId,
+      threadId: 'remote-only-thread',
+      createdAt: now,
+    });
+    fixture.storage.saveWorkspaceSessions([
+      insertWorkspaceTab(createWorkspaceSession(remoteId), tab),
+    ]);
+    assert.equal(fixture.storage.getChatThread(tab.threadId), undefined);
+    assert.ok(
+      await fixture.gateway.route(
+        RuntimeRequestSchema.parse({
+          kind: 'request',
+          id: 'thread',
+          method: 'chat.thread.get',
+          params: { threadId: tab.threadId },
+        }),
+      ),
+    );
+    await fixture.gateway.threadStates({ threadIds: [tab.threadId] }, (ids) => {
+      assert.deepEqual(ids, []);
+      return [];
+    });
+    assert.ok(
+      fixture.requests.some(
+        (request) =>
+          request.method === 'chat.thread.get' && request.params.threadId === tab.threadId,
+      ),
+    );
+    assert.ok(
+      fixture.requests.some(
+        (request) =>
+          request.method === 'chat.thread.states' && request.params.threadIds[0] === tab.threadId,
+      ),
+    );
+  } finally {
+    fixture.close();
+  }
+});
+
+test('remote Script execution carries the local command under the host Project identity', async () => {
+  const fixture = remoteGatewayFixture(async (_method, params) => ({
+    run: {
+      id: 'run',
+      scriptId: params.scriptId,
+      projectId: 'host-project',
+      workspaceId: remoteId,
+      paneId: 'pane',
+      state: 'starting',
+    },
+  }));
+  try {
+    const definition = ScriptDefinitionSchema.parse({
+      id: 'ad1ff21b-20e5-4fdd-9ef7-942f90f9f34a',
+      projectId,
+      name: 'Check',
+      command: 'printf "remote\\n"',
+      createdAt: now,
+      updatedAt: now,
+    });
+    fixture.storage.saveScript(definition);
+    const session = createWorkspaceSession(remoteId);
+    const result = await fixture.gateway.route(
+      RuntimeRequestSchema.parse({
+        kind: 'request',
+        id: 'run',
+        method: 'script.run',
+        params: {
+          scriptId: definition.id,
+          workspaceId: remoteId,
+          targetGroupId: session.focusedGroupId,
+        },
+      }),
+    );
+    const forwarded = fixture.requests.find((request) => request.method === 'script.run');
+    assert.deepEqual(forwarded?.params.definition, { ...definition, projectId: 'host-project' });
+    assert.equal(fixture.storage.getScript(definition.id)?.projectId, projectId);
+    assert.equal((result?.result as { run: { projectId: string } }).run.projectId, projectId);
+    assert.deepEqual(fixture.gateway.terminals(), []);
+  } finally {
+    fixture.close();
+  }
+});
+
+const now = '2026-01-01T00:00:00.000Z';
+const projectId = ProjectIdSchema.parse('project');
+const localId = WorkspaceIdSchema.parse('local-workspace');
+const remoteId = WorkspaceIdSchema.parse('remote-workspace');
+const root = '/shared/repository';
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((accept) => {
+    resolve = accept;
+  });
+  return { promise, resolve };
+}
+
+function remoteSummary(threadId = 'history-thread', activity = 'idle') {
+  return WorkspaceAgentSummarySchema.parse({
+    kind: 'chat',
+    threadId,
+    workspaceId: remoteId,
+    tabId: null,
+    title: threadId,
+    activity,
+    providerKind: 'codex',
+    providerInstanceId: 'codex',
+    createdAt: now,
+    updatedAt: now,
+    sortAt: now,
+    lastResponseAt: null,
+    completionId: null,
+    sequence: 1,
+  });
+}
+
+function navigationEvent(
+  changes: Extract<RuntimeEvent, { type: 'agent.navigation.changed' }>['changes'],
+): RuntimeEvent {
+  return { type: 'agent.navigation.changed', eventId: 'navigation', createdAt: now, changes };
+}
+
+async function attachGateway(fixture: ReturnType<typeof remoteGatewayFixture>) {
+  await fixture.gateway.route(
+    RuntimeRequestSchema.parse({
+      kind: 'request',
+      id: 'attach',
+      method: 'provider.list',
+      params: {},
+      host: fixture.binding.host,
+    }),
+  );
+}
+
+test('history-only remote Threads route rename, archive, remove and state reads without opening a Tab', async () => {
+  const fixture = remoteGatewayFixture(async (method) =>
+    method === 'workspaceSession.agentHistory'
+      ? {
+          runtimeInstanceId: 'host-runtime',
+          sequence: 5000,
+          workspaceId: remoteId,
+          items: [remoteSummary()],
+        }
+      : method === 'workspace.remove.inspect'
+        ? { blockers: [] }
+        : [],
+  );
+  try {
+    await fixture.gateway.route(
+      RuntimeRequestSchema.parse({
+        kind: 'request',
+        id: 'history',
+        method: 'workspaceSession.agentHistory',
+        params: { workspaceId: remoteId },
+      }),
+    );
+    assert.equal(fixture.storage.getChatThread('history-thread' as any), undefined);
+    for (const action of ['rename', 'archive', 'remove']) {
+      assert.ok(
+        await fixture.gateway.route(
+          RuntimeRequestSchema.parse({
+            kind: 'request',
+            id: action,
+            method: 'chat.manage',
+            params: {
+              action,
+              threadId: 'history-thread',
+              ...(action === 'rename' ? { title: 'New title' } : {}),
+            },
+          }),
+        ),
+      );
+    }
+    await fixture.gateway.threadStates({ threadIds: ['history-thread' as any] }, (ids) => {
+      assert.deepEqual(ids, []);
+      return [];
+    });
+    assert.ok(fixture.requests.some((request) => request.method === 'chat.thread.states'));
+    await fixture.gateway.unbind(fixture.storage.getProjectHostBinding(fixture.binding.id)!);
+    assert.equal(
+      await fixture.gateway.route(
+        RuntimeRequestSchema.parse({
+          kind: 'request',
+          id: 'after-unbind',
+          method: 'chat.manage',
+          params: { action: 'rename', threadId: 'history-thread', title: 'New title' },
+        }),
+      ),
+      undefined,
+    );
+  } finally {
+    fixture.close();
+  }
+});
+
+test('history watermarks include host events already in the response and replay only newer desktop events', async () => {
+  const history = deferred<AgentHistoryResult>();
+  const started = deferred<void>();
+  const fixture = remoteGatewayFixture(async (method) => {
+    if (method === 'workspaceSession.agentHistory') {
+      started.resolve();
+      return history.promise;
+    }
+    return [];
+  });
+  try {
+    await attachGateway(fixture);
+    const read = fixture.gateway.route(
+      RuntimeRequestSchema.parse({
+        kind: 'request',
+        id: 'history',
+        method: 'workspaceSession.agentHistory',
+        params: { workspaceId: remoteId },
+      }),
+    );
+    await started.promise;
+    fixture.emit(
+      navigationEvent([{ operation: 'upsert', summary: remoteSummary('old'), active: false }]),
+      4999,
+    );
+    const olderSequence = fixture.envelopes.at(-1)!.sequence;
+    fixture.emit(
+      navigationEvent([{ operation: 'upsert', summary: remoteSummary('new'), active: false }]),
+      5001,
+    );
+    const newerSequence = fixture.envelopes.at(-1)!.sequence;
+    history.resolve({
+      runtimeInstanceId: 'host-runtime',
+      sequence: 5000,
+      workspaceId: remoteId,
+      items: [],
+    });
+    const result = (await read)!.result as AgentHistoryResult;
+    assert.equal(result.runtimeInstanceId, 'routing-test');
+    assert.ok(result.sequence >= olderSequence);
+    assert.ok(result.sequence < newerSequence);
+    assert.notEqual(result.sequence, 5000);
+  } finally {
+    fixture.close();
+  }
+});
+
+test('an older attachment snapshot preserves completion, removal and inactive changes received during its read', async () => {
+  const snapshot = deferred<AgentNavigationSnapshot>();
+  const fixture = remoteGatewayFixture(undefined, () => snapshot.promise);
+  try {
+    await attachGateway(fixture);
+    fixture.emit(
+      navigationEvent([
+        { operation: 'upsert', summary: remoteSummary('completed', 'done'), active: true },
+        { operation: 'remove', key: 'chat:removed', workspaceId: remoteId },
+        { operation: 'upsert', summary: remoteSummary('closed'), active: false },
+      ]),
+      11,
+    );
+    snapshot.resolve({
+      runtimeInstanceId: 'host-runtime',
+      sequence: 10,
+      items: [
+        remoteSummary('completed', 'working'),
+        remoteSummary('removed'),
+        remoteSummary('closed'),
+        remoteSummary('unchanged'),
+      ],
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    const items = fixture.gateway.summaries();
+    assert.deepEqual(items.map((item) => item.kind === 'chat' && item.threadId).sort(), [
+      'completed',
+      'unchanged',
+    ]);
+    assert.equal(
+      items.find((item) => item.kind === 'chat' && item.threadId === 'completed')?.activity,
+      'done',
+    );
+    const latest = fixture.observed
+      .filter((event) => event.type === 'agent.navigation.changed')
+      .at(-1)!;
+    assert.ok(
+      latest.type === 'agent.navigation.changed' &&
+        !latest.changes.some(
+          (change) => change.operation === 'upsert' && change.summary.activity === 'working',
+        ),
+    );
+  } finally {
+    fixture.close();
+  }
+});
+
+test('inactive navigation entries stay outside active snapshots while retaining Thread routing', async () => {
+  const fixture = remoteGatewayFixture();
+  try {
+    await attachGateway(fixture);
+    fixture.emit(
+      navigationEvent([{ operation: 'upsert', summary: remoteSummary(), active: true }]),
+      10,
+    );
+    assert.equal(fixture.gateway.summaries().length, 1);
+    fixture.emit(
+      navigationEvent([{ operation: 'upsert', summary: remoteSummary(), active: false }]),
+      11,
+    );
+    assert.deepEqual(fixture.gateway.summaries(), []);
+    assert.ok(
+      await fixture.gateway.route(
+        RuntimeRequestSchema.parse({
+          kind: 'request',
+          id: 'archive',
+          method: 'chat.manage',
+          params: { action: 'archive', threadId: 'history-thread' },
+        }),
+      ),
+    );
+  } finally {
+    fixture.close();
+  }
+});
+
+function seed(storage: RuntimeStorage) {
+  storage.saveProject({
+    id: projectId,
+    name: 'Project',
+    rootPath: root,
+    vcs: 'git',
+    createdAt: now,
+    updatedAt: now,
+  });
+  const workspace = {
+    id: localId,
+    projectId,
+    path: root,
+    branch: 'main',
+    head: null,
+    isMainWorktree: true,
+    availability: 'available' as const,
+  };
+  storage.syncWorkspaces(projectId, [workspace]);
+  const target = SshTargetSchema.parse({
+    id: 'host',
+    label: 'Host',
+    source: 'manual',
+    host: 'example.test',
+    username: 'developer',
+    port: 22,
+    createdAt: now,
+    updatedAt: now,
+  });
+  storage.saveSshTarget(target);
+  const binding = storage.saveProjectHostBinding({
+    id: ProjectHostBindingIdSchema.parse('remote-binding'),
+    projectId,
+    host: { kind: 'ssh', connectionProfileId: target.id },
+    rootPath: root,
+    workRootPath: null,
+    vcs: 'git',
+    state: 'ready',
+    pathFlavor: 'posix',
+    createdAt: now,
+    updatedAt: now,
+  });
+  storage.syncWorkspaces(
+    projectId,
+    [{ ...workspace, id: remoteId, bindingId: binding.id }],
+    binding.id,
+  );
+  return { binding, target };
+}
+
+test('SSH request failures report the owning Workspace without falling back to local execution', async () => {
+  const storage = new RuntimeStorage(':memory:');
+  const instanceId = RuntimeInstanceIdSchema.parse('test-runtime');
+  const events = new RuntimeEventBus(instanceId);
+  let gateway: RemoteWorkspaces | undefined;
+  try {
+    const { target } = seed(storage);
+    const statuses: unknown[] = [];
+    events.on(({ event }) => {
+      if (event.type === 'ssh.workspace.status') statuses.push(event);
+    });
+    gateway = new RemoteWorkspaces(
+      storage,
+      events,
+      {} as SessionSnapshotStore,
+      {
+        connect: async () => {
+          throw new HearthRuntimeError('SSH_CONNECTION_LOST', 'SSH closed during authentication.');
+        },
+      } as unknown as SshConnectionManager,
+      {} as RemoteRelayInstaller,
+      instanceId,
+    );
+    await assert.rejects(
+      gateway.route(
+        RuntimeRequestSchema.parse({
+          kind: 'request',
+          id: 'update',
+          method: 'workspaceSession.get',
+          params: { workspaceId: remoteId },
+        }),
+      ),
+      { code: 'SSH_CONNECTION_LOST' },
+    );
+    assert.deepEqual(statuses, [
+      {
+        type: 'ssh.workspace.status',
+        workspaceId: remoteId,
+        connectionProfileId: target.id,
+        error: { code: 'SSH_CONNECTION_LOST', message: 'SSH closed during authentication.' },
+      },
+    ]);
+    assert.equal(
+      await gateway.route(
+        RuntimeRequestSchema.parse({
+          kind: 'request',
+          id: 'local',
+          method: 'workspaceSession.get',
+          params: { workspaceId: localId },
+        }),
+      ),
+      undefined,
+    );
+    assert.equal(statuses.length, 1);
+  } finally {
+    gateway?.close();
+    events.close();
+    storage.close();
+  }
+});
+
+test('identical paths remain independent across hosts and local refresh preserves remote observations', () => {
+  const storage = new RuntimeStorage(':memory:');
+  try {
+    const { binding } = seed(storage);
+    assert.equal(storage.findWorkspaceByPath(root)?.id, localId);
+    assert.equal(storage.findWorkspaceByPath(root, binding.host)?.id, remoteId);
+    storage.syncWorkspaces(projectId, []);
+    assert.equal(storage.getWorkspace(localId)?.availability, 'unavailable');
+    assert.equal(storage.getWorkspace(remoteId)?.availability, 'available');
+    assert.deepEqual(resolveWorkspaceHost(storage, remoteId), binding.host);
+    assert.throws(() => assertLocalWorkspace(storage, remoteId), {
+      code: 'REMOTE_EXECUTION_REQUIRED',
+    });
+    assert.throws(() => resolveWorkspaceHost(storage, WorkspaceIdSchema.parse('missing')), {
+      code: 'WORKSPACE_NOT_FOUND',
+    });
+  } finally {
+    storage.close();
+  }
+});
+
+test('bindings reject cross-host updates and cannot be removed with associated workspaces', () => {
+  const storage = new RuntimeStorage(':memory:');
+  try {
+    const { binding, target } = seed(storage);
+    assert.throws(() => storage.saveProjectHostBinding({ ...binding, host: { kind: 'local' } }), {
+      code: 'PROJECT_HOST_MISMATCH',
+    });
+    assert.throws(() => storage.deleteProjectHostBinding(binding.id), {
+      code: 'PROJECT_HOST_REMOVE_BLOCKED',
+    });
+    assert.throws(() => new SshTargetManager(storage).remove(target.id), {
+      code: 'SSH_TARGET_REMOVE_BLOCKED',
+    });
+    assert.throws(() => storage.syncWorkspaces(projectId, [storage.getWorkspace(remoteId)!]), {
+      code: 'WORKSPACE_HOST_MISMATCH',
+    });
+    assert.equal(storage.getWorkspace(localId)?.availability, 'available');
+    storage.deleteWorkspace(remoteId);
+    assert.equal(storage.deleteProjectHostBinding(binding.id), true);
+    assert.equal(new SshTargetManager(storage).remove(target.id), true);
+    assert.equal(storage.deleteProject(projectId), true);
+    assert.equal(storage.getWorkspace(localId), undefined);
+  } finally {
+    storage.close();
+  }
+});
+
+test('version 11 migration preserves workspace session references, identities, and foreign keys', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'hearth-host-migration-'));
+  const path = join(directory, 'runtime.sqlite');
+  try {
+    const storage = new RuntimeStorage(path);
+    seed(storage);
+    storage.deleteWorkspace(remoteId);
+    const session = createWorkspaceSession(localId);
+    storage.saveWorkspaceSessions([session]);
+    storage.close();
+    const database = new DatabaseSync(path);
+    database.exec(`PRAGMA foreign_keys = OFF;
+      BEGIN;
+      CREATE TABLE workspaces_v11(id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        path TEXT NOT NULL UNIQUE, branch TEXT, head TEXT, is_main_worktree INTEGER NOT NULL, availability TEXT NOT NULL, display_name TEXT);
+      INSERT INTO workspaces_v11 SELECT id, project_id, path, branch, head, is_main_worktree, availability, display_name FROM workspaces;
+      DROP TABLE workspaces;
+      ALTER TABLE workspaces_v11 RENAME TO workspaces;
+      DROP TABLE project_host_bindings;
+      DROP TABLE remote_event_cursors;
+      DELETE FROM schema_migrations WHERE version = 12;
+      COMMIT;`);
+    database.close();
+    const reopened = new RuntimeStorage(path);
+    try {
+      assert.equal(reopened.getWorkspace(localId)?.bindingId, `local:${projectId}`);
+      assert.deepEqual(reopened.getWorkspaceSession(localId), session);
+      assert.deepEqual(resolveWorkspaceHost(reopened, localId), { kind: 'local' });
+      assert.equal(reopened.deleteProject(projectId), true);
+      assert.equal(reopened.getWorkspaceSession(localId), undefined);
+    } finally {
+      reopened.close();
+    }
+    const inspected = new DatabaseSync(path);
+    assert.deepEqual(inspected.prepare('PRAGMA foreign_key_check').all(), []);
+    inspected.close();
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('journal gaps refresh active projections and invalidate only owned Workspace history', async () => {
+  const fixture = remoteGatewayFixture(async (method) =>
+    method === 'workspaceSession.get' ? createWorkspaceSession(remoteId) : [],
+  );
+  try {
+    await fixture.gateway.route(
+      RuntimeRequestSchema.parse({
+        kind: 'request',
+        id: 'attach',
+        method: 'provider.list',
+        params: {},
+        host: fixture.binding.host,
+      }),
+    );
+    await new Promise((resolve) => setImmediate(resolve));
+    fixture.requests.length = 0;
+    fixture.observed.length = 0;
+    fixture.gap();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.ok(
+      fixture.requests.some((request) => request.method === 'workspaceSession.agentSnapshot'),
+    );
+    assert.ok(fixture.requests.some((request) => request.method === 'script.runs.list'));
+    assert.deepEqual(
+      fixture.requests
+        .filter((request) => request.method === 'workspaceSession.get')
+        .map((request) => request.params.workspaceId),
+      [remoteId],
+    );
+    const invalidations = fixture.observed.flatMap((event) =>
+      event.type === 'agent.navigation.changed'
+        ? event.changes.filter((change) => change.operation === 'invalidate')
+        : [],
+    );
+    assert.deepEqual(invalidations, [
+      { operation: 'invalidate', workspaceId: remoteId, version: 0, refreshChats: true },
+    ]);
+    fixture.gateway.close();
+    fixture.requests.length = 0;
+    fixture.gap();
+    assert.equal(fixture.requests.length, 0);
+  } finally {
+    fixture.close();
+  }
+});
+
+function archivedThread(id: string, workspaceId = remoteId) {
+  return ChatThreadSchema.parse({
+    id,
+    workspaceId,
+    title: id,
+    providerInstanceId: null,
+    modelId: null,
+    runtimeMode: 'provider-default',
+    interactionMode: 'default',
+    configurationLocked: false,
+    messageCount: 0,
+    status: 'idle',
+    activeTurnId: null,
+    draft: '',
+    archivedAt: now,
+    createdAt: now,
+    updatedAt: now,
+  });
+}
+
+test('parent-only Agent detail requests use remote Thread ownership before any Thread read', async () => {
+  const detail = { agent: { id: 'agent' }, snapshotSequence: 4, messages: [], activities: [] };
+  const fixture = remoteGatewayFixture(async (method) =>
+    method === 'chat.agents.read' ? detail : [],
+  );
+  try {
+    const session = createWorkspaceSession(remoteId);
+    const tab = ChatTabSchema.parse({
+      id: 'parent-tab',
+      kind: 'chat',
+      status: 'ready',
+      title: 'parent',
+      workspaceId: remoteId,
+      threadId: 'parent-thread',
+      createdAt: now,
+    });
+    fixture.storage.saveWorkspaceSessions([
+      insertWorkspaceTab(session, tab, session.focusedGroupId),
+    ]);
+    assert.equal(fixture.storage.getChatThread(tab.threadId), undefined);
+    const result = await fixture.gateway.route(
+      RuntimeRequestSchema.parse({
+        kind: 'request',
+        id: 'agent-read',
+        method: 'chat.agents.read',
+        params: { parentThreadId: tab.threadId, agentId: 'agent' },
+      }),
+    );
+    assert.deepEqual(result?.result, detail);
+    assert.ok(
+      fixture.requests.some(
+        (request) =>
+          request.method === 'chat.agents.read' && request.params.parentThreadId === tab.threadId,
+      ),
+    );
+    assert.equal(
+      await fixture.gateway.route(
+        RuntimeRequestSchema.parse({
+          kind: 'request',
+          id: 'local-agent-read',
+          method: 'chat.agents.read',
+          params: { parentThreadId: 'unknown-local-thread', agentId: 'agent' },
+        }),
+      ),
+      undefined,
+    );
+  } finally {
+    fixture.close();
+  }
+});
+
+test('bulk archive deletion separates hosts, preserves failed mirrors and uses stable host receipts', async () => {
+  const fixture = remoteGatewayFixture(async (method, params) => {
+    if (method !== 'chat.archived.delete') return [];
+    if (params.threadIds.includes('offline-thread'))
+      throw new HearthRuntimeError('SSH_CONNECTION_LOST', 'Host unavailable.');
+    return {
+      deleted: ['deleted-thread'],
+      failures: [{ threadId: 'rejected-thread', message: 'Archive busy.' }],
+    };
+  });
+  try {
+    const secondTarget = { ...fixture.target, id: 'second-host' as typeof fixture.target.id };
+    fixture.storage.saveSshTarget(secondTarget);
+    const secondBinding = fixture.storage.saveProjectHostBinding({
+      ...fixture.binding,
+      id: ProjectHostBindingIdSchema.parse('second-binding'),
+      host: { kind: 'ssh', connectionProfileId: secondTarget.id },
+    });
+    const secondWorkspace = {
+      ...fixture.storage.getWorkspace(remoteId)!,
+      id: WorkspaceIdSchema.parse('second-workspace'),
+      bindingId: secondBinding.id,
+    };
+    fixture.storage.syncWorkspaces(projectId, [secondWorkspace], secondBinding.id);
+    for (const thread of [
+      archivedThread('deleted-thread'),
+      archivedThread('rejected-thread'),
+      archivedThread('offline-thread', secondWorkspace.id),
+      archivedThread('local-thread', localId),
+    ])
+      fixture.storage.createChatThread(thread);
+    const localCalls: string[][] = [];
+    const local = async (input: { threadIds: any[] }) => {
+      localCalls.push(input.threadIds);
+      for (const id of input.threadIds) fixture.storage.deleteArchivedChat(id);
+      return { deleted: input.threadIds, failures: [] };
+    };
+    const input = {
+      threadIds: [
+        'local-thread',
+        'deleted-thread',
+        'rejected-thread',
+        'offline-thread',
+        'deleted-thread',
+      ] as any[],
+    };
+    const result = await fixture.gateway.deleteArchived(input, 'bulk-operation', local);
+    assert.deepEqual(localCalls, [['local-thread']]);
+    assert.deepEqual(result, {
+      deleted: ['local-thread', 'deleted-thread'],
+      failures: [
+        { threadId: 'rejected-thread', message: 'Archive busy.' },
+        { threadId: 'offline-thread', message: 'Host unavailable.' },
+      ],
+    });
+    assert.equal(fixture.storage.getChatThread('deleted-thread' as any), undefined);
+    assert.ok(fixture.storage.getChatThread('rejected-thread' as any));
+    assert.ok(fixture.storage.getChatThread('offline-thread' as any));
+    const first = fixture.requests.filter((request) => request.method === 'chat.archived.delete');
+    assert.deepEqual(
+      first.map((request) => request.params.threadIds),
+      [['deleted-thread', 'rejected-thread'], ['offline-thread']],
+    );
+    assert.notEqual(first[0]!.options.id, first[1]!.options.id);
+    // A repeated unresolved host batch retains its receipt; another attempt gets a new one.
+    await fixture.gateway.deleteArchived(
+      { threadIds: ['offline-thread' as any] },
+      'bulk-operation',
+      local,
+    );
+    await fixture.gateway.deleteArchived(
+      { threadIds: ['offline-thread' as any] },
+      'next-operation',
+      local,
+    );
+    const attempts = fixture.requests.filter(
+      (request) => request.method === 'chat.archived.delete',
+    );
+    assert.equal(attempts[2]!.options.id, first[1]!.options.id);
+    assert.notEqual(attempts[3]!.options.id, first[1]!.options.id);
+    fixture.storage.deleteRemoteChatMirror('rejected-thread' as any, secondTarget.id);
+    assert.ok(fixture.storage.getChatThread('rejected-thread' as any));
+  } finally {
+    fixture.close();
+  }
+});
+
+function archiveRow(thread = archivedThread('remote-archive')) {
+  return {
+    thread,
+    projectId: 'host-project',
+    projectName: 'Host project',
+    workspaceName: 'Host workspace',
+    providerName: 'Remote Agent',
+    providerKind: null,
+  };
+}
+
+test('archive lists fetch unseen remote Threads, map local labels and retain restore/delete routing', async () => {
+  const row = archiveRow();
+  const fixture = remoteGatewayFixture(async (method, params) => {
+    if (method === 'chat.archived.list') return [row];
+    if (method === 'chat.manage')
+      return {
+        thread: { ...row.thread, archivedAt: params.action === 'archive' ? now : undefined },
+        workspaceSession: null,
+      };
+    if (method === 'chat.archived.delete') return { deleted: [row.thread.id], failures: [] };
+    return [];
+  });
+  try {
+    assert.equal(fixture.storage.getChatThread(row.thread.id), undefined);
+    const local = archiveRow(archivedThread('local-archive', localId));
+    const rows = await fixture.gateway.listArchived(() => [local]);
+    assert.deepEqual(
+      rows.map((item) => item.thread.id),
+      ['local-archive', row.thread.id],
+    );
+    assert.equal(rows[1]!.projectId, projectId);
+    assert.equal(rows[1]!.projectName, 'Project');
+    assert.equal(rows[1]!.workspaceName, 'main');
+    assert.equal(rows[1]!.providerName, 'Remote Agent');
+    assert.ok(fixture.storage.getChatThread(row.thread.id));
+    assert.ok(
+      await fixture.gateway.route(
+        RuntimeRequestSchema.parse({
+          kind: 'request',
+          id: 'restore',
+          method: 'chat.manage',
+          params: { action: 'restore', threadId: row.thread.id },
+        }),
+      ),
+    );
+    await fixture.gateway.route(
+      RuntimeRequestSchema.parse({
+        kind: 'request',
+        id: 'archive-again',
+        method: 'chat.manage',
+        params: { action: 'archive', threadId: row.thread.id },
+      }),
+    );
+    const deleted = await fixture.gateway.deleteArchived(
+      { threadIds: [row.thread.id] },
+      'delete-archive',
+      async () => {
+        throw new Error('Remote Threads must not be deleted locally.');
+      },
+    );
+    assert.deepEqual(deleted, { deleted: [row.thread.id], failures: [] });
+    assert.equal(fixture.storage.getChatThread(row.thread.id), undefined);
+  } finally {
+    fixture.close();
+  }
+});
+
+test('archive lists query each bound host once, filter unrelated Workspaces and exclude stale mirrors', async () => {
+  let rows: ReturnType<typeof archiveRow>[] = [];
+  const fixture = remoteGatewayFixture(async (method) =>
+    method === 'chat.archived.list' ? rows : [],
+  );
+  try {
+    const otherTarget = { ...fixture.target, id: 'other-host' as typeof fixture.target.id };
+    fixture.storage.saveSshTarget(otherTarget);
+    const binding = fixture.storage.saveProjectHostBinding({
+      ...fixture.binding,
+      id: ProjectHostBindingIdSchema.parse('other-binding'),
+      host: { kind: 'ssh', connectionProfileId: otherTarget.id },
+    });
+    const otherWorkspace = {
+      ...fixture.storage.getWorkspace(remoteId)!,
+      id: WorkspaceIdSchema.parse('other-workspace'),
+      bindingId: binding.id,
+    };
+    fixture.storage.syncWorkspaces(projectId, [otherWorkspace], binding.id);
+    const extraProject = {
+      ...fixture.storage.getProject(projectId)!,
+      id: ProjectIdSchema.parse('extra-project'),
+      rootPath: '/extra',
+    };
+    fixture.storage.saveProject(extraProject);
+    fixture.storage.saveProjectHostBinding({
+      ...fixture.binding,
+      id: ProjectHostBindingIdSchema.parse('extra-binding'),
+      projectId: extraProject.id,
+      rootPath: '/extra',
+    });
+    rows = [
+      archiveRow(archivedThread('first-host')),
+      archiveRow(archivedThread('second-host', otherWorkspace.id)),
+      archiveRow(archivedThread('unbound-archive', WorkspaceIdSchema.parse('unbound-workspace'))),
+    ];
+    const stale = archiveRow(archivedThread('stale-mirror'));
+    fixture.storage.createChatThread(stale.thread);
+    const result = await fixture.gateway.listArchived(() => [stale]);
+    assert.deepEqual(
+      result.map((row) => row.thread.id),
+      ['first-host', 'second-host'],
+    );
+    assert.equal(
+      fixture.requests.filter((request) => request.method === 'chat.archived.list').length,
+      2,
+    );
+    assert.equal(fixture.storage.getChatThread(rows[2]!.thread.id), undefined);
+  } finally {
+    fixture.close();
+  }
+});
+
+test('unavailable archive hosts report failure instead of a complete empty list', async () => {
+  const fixture = remoteGatewayFixture(async (method) => {
+    if (method === 'chat.archived.list')
+      throw new HearthRuntimeError('SSH_CONNECTION_LOST', 'Host unavailable.');
+    return [];
+  });
+  try {
+    await assert.rejects(
+      fixture.gateway.listArchived(() => []),
+      { code: 'SSH_CONNECTION_LOST' },
+    );
+    assert.ok(
+      fixture.observed.some(
+        (event) =>
+          event.type === 'ssh.workspace.status' &&
+          event.workspaceId === remoteId &&
+          event.error?.code === 'SSH_CONNECTION_LOST',
+      ),
+    );
+  } finally {
+    fixture.close();
+  }
+});

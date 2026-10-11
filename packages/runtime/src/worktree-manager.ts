@@ -198,6 +198,7 @@ export class WorktreeManager {
     input: WorkspaceReferenceSearchInput,
   ): Promise<WorkspaceReferenceSearchResult> {
     const parsed = WorkspaceReferenceSearchInputSchema.parse(input);
+    this.requireLocalBinding(parsed.projectId, parsed.bindingId);
     const project = this.requireGitProject(parsed.projectId);
     await this.requireProjectOutsideWorkRoot(project.rootPath);
     const inspection = await this.inspectGit(project.rootPath);
@@ -221,6 +222,7 @@ export class WorktreeManager {
   /** Creates a managed Git worktree and persists its stable user-facing label. */
   async createWorkspace(input: WorkspaceCreateInput): Promise<WorkspaceCreateResult> {
     const parsed = WorkspaceCreateInputSchema.parse(input);
+    this.requireLocalBinding(parsed.projectId, parsed.bindingId);
     const project = this.requireGitProject(parsed.projectId);
     await this.requireProjectOutsideWorkRoot(project.rootPath);
     const options = await this.getWorkspaceCreateOptions(parsed.projectId);
@@ -1288,6 +1290,27 @@ export class WorktreeManager {
         'Workspace creation requires a Git Project.',
       );
     return project;
+  }
+
+  /** Local worktree commands must never accept a remote or cross-Project binding. */
+  private requireLocalBinding(
+    projectId: ProjectId,
+    bindingId?: import('@hearth/contracts').ProjectHostBindingId,
+  ): void {
+    const binding = bindingId
+      ? this.storage.getProjectHostBinding(bindingId)
+      : this.storage.getLocalProjectBinding(projectId);
+    if (!binding || binding.projectId !== projectId)
+      throw new HearthRuntimeError(
+        'PROJECT_HOST_NOT_FOUND',
+        'The Project host binding does not exist.',
+      );
+    if (binding.host.kind !== 'local')
+      throw new HearthRuntimeError(
+        'REMOTE_EXECUTION_REQUIRED',
+        'Workspace creation must run on its SSH host.',
+        true,
+      );
   }
 
   private gitErrorMessage(error: unknown, fallback: string): string {

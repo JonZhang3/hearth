@@ -255,6 +255,7 @@ export function parseSshGOutput(stdout: string): SshResolvedConfig {
     userKnownHostsFiles: pathList('userknownhostsfile'),
     globalKnownHostsFiles: pathList('globalknownhostsfile'),
     strictHostKeyChecking: first('stricthostkeychecking') ?? 'ask',
+    hostKeyAlias: first('hostkeyalias') === 'none' ? undefined : first('hostkeyalias'),
   });
 }
 

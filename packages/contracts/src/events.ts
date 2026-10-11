@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ExecutionHostSchema } from './execution-host.ts';
 import {
   ProviderApplicationSettingsSchema,
   ProviderAccountUsageSnapshotSchema,
@@ -10,6 +11,7 @@ import {
   TurnIdSchema,
 } from './provider.ts';
 import { RuntimeInstanceIdSchema, TerminalRuntimeEventSchema } from './terminal.ts';
+import { SshConnectionEventSchema } from './ssh.ts';
 import { ScriptRunsChangedEventSchema } from './script.ts';
 import { ProjectCloneProgressEventSchema, WorkspaceIdSchema } from './workspace.ts';
 import { FileChangedEventSchema } from './files.ts';
@@ -161,6 +163,7 @@ export type ProviderToolActivityPayload = z.infer<typeof ProviderToolActivityPay
 
 export const ProviderRuntimeEventSchema = z.object({
   eventId: z.string().min(1),
+  host: ExecutionHostSchema.optional(),
   type: RuntimeEventTypeSchema,
   createdAt: z.string().datetime(),
   provider: ProviderKindSchema.optional(),
@@ -235,6 +238,7 @@ export const ChatRemovedEventSchema = z.object({
   threadId: ThreadIdSchema,
 });
 export const RuntimeEventSchema = z.union([
+  SshConnectionEventSchema,
   ChatRemovedEventSchema,
   ProviderRuntimeEventSchema,
   ChatUpdatedEventSchema,

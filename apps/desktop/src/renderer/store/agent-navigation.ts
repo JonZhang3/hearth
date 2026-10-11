@@ -262,12 +262,23 @@ export class AgentNavigationClient {
   private refreshQueued = false;
   private readonly invalidated = new Set<string>();
   private readonly requests = new Map<string, Promise<void>>();
+  private canLoadHistory: (workspaceId: WorkspaceId) => boolean = () => true;
 
   constructor(
     private readonly api: () => NavigationApi,
     private readonly publish: (workspaces: Record<string, WorkspaceAgentNavigation>) => void,
     private workspaces: Record<string, WorkspaceAgentNavigation> = {},
   ) {}
+
+  /** Defers host reads until the application can present authentication for that Workspace. */
+  setHistoryLoadPolicy(policy: (workspaceId: WorkspaceId) => boolean): void {
+    this.canLoadHistory = policy;
+  }
+
+  /** Resumes deferred and invalidated history after the user's Workspace selection changes. */
+  resumeHistoryLoads(): void {
+    this.commit();
+  }
 
   /** Coalesces callers into one active snapshot and replays newer subscribed events. */
   refresh(): Promise<void> {
@@ -381,6 +392,10 @@ export class AgentNavigationClient {
 
   /** Loads complete Chat history and retries an invalidated response after its request slot is released. */
   load(workspaceId: WorkspaceId, force = false): Promise<void> {
+    if (!this.canLoadHistory(workspaceId)) {
+      this.invalidated.add(workspaceId);
+      return Promise.resolve();
+    }
     const key = `${workspaceId}:history`;
     const existing = this.requests.get(key);
     if (existing) return existing;
@@ -435,6 +450,10 @@ export class AgentNavigationClient {
     }
     let workspace = this.workspaces[workspaceId] ?? EMPTY_AGENT_NAVIGATION;
     if (!force && workspace.loaded) return;
+    if (!this.canLoadHistory(workspaceId)) {
+      this.invalidated.add(workspaceId);
+      return;
+    }
     const epoch = this.epoch;
     this.workspaces = {
       ...this.workspaces,
@@ -562,7 +581,11 @@ export class AgentNavigationClient {
       this.refreshQueued = false;
       for (const workspaceId of this.invalidated) {
         const workspace = this.workspaces[workspaceId];
-        if (!workspace || workspace.loading || this.requests.has(`${workspaceId}:history`))
+        if (
+          !this.canLoadHistory(workspaceId as WorkspaceId) ||
+          workspace?.loading ||
+          this.requests.has(`${workspaceId}:history`)
+        )
           continue;
         this.invalidated.delete(workspaceId);
         void this.load(workspaceId as WorkspaceId, true).catch(() => undefined);

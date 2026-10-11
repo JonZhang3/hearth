@@ -14,18 +14,20 @@ import type { SessionSnapshotStore } from './session-store.ts';
 import type { RuntimeStorage } from './storage.ts';
 import type { TerminalManager } from './terminal-manager.ts';
 
-function createHarness(interruptScriptRun = () => true) {
+function createHarness(interruptScriptRun = () => true, hasScript = true) {
   const projectId = ProjectIdSchema.parse('project-1');
   const workspaceId = WorkspaceIdSchema.parse('workspace-1');
   const scriptId = ScriptIdSchema.parse('5e9b55aa-0263-4429-b2f2-723d338f1304');
-  let script: ScriptDefinition = {
-    id: scriptId,
-    projectId,
-    name: 'Develop',
-    command: 'bun run dev',
-    createdAt: '2026-09-28T00:00:00.000Z',
-    updatedAt: '2026-09-28T00:00:00.000Z',
-  };
+  let script: ScriptDefinition | undefined = hasScript
+    ? {
+        id: scriptId,
+        projectId,
+        name: 'Develop',
+        command: 'bun run dev',
+        createdAt: '2026-09-28T00:00:00.000Z',
+        updatedAt: '2026-09-28T00:00:00.000Z',
+      }
+    : undefined;
   let workspaceSession = createWorkspaceSession(workspaceId);
   const launches: Array<{ runId: string; command: string }> = [];
   const cancelled: string[] = [];
@@ -36,7 +38,7 @@ function createHarness(interruptScriptRun = () => true) {
         ? { id: workspaceId, projectId, availability: 'available' as const }
         : undefined,
     getScript: (id: string) => (id === scriptId ? script : undefined),
-    listScripts: () => [script],
+    listScripts: () => (script ? [script] : []),
     saveScript: (value: ScriptDefinition) => (script = value),
     deleteScript: () => true,
   } as unknown as RuntimeStorage;
@@ -64,6 +66,47 @@ function createHarness(interruptScriptRun = () => true) {
 }
 
 describe('ScriptManager', () => {
+  test('imports a transferred command and keeps the same identity for stop and reattachment', () => {
+    const harness = createHarness(() => true, false);
+    const definition = {
+      id: harness.scriptId,
+      projectId: harness.projectId,
+      name: 'Remote command',
+      createdAt: '2026-09-28T00:00:00.000Z',
+      updatedAt: '2026-09-28T00:00:00.000Z',
+      command: 'printf "remote command\\n"',
+    };
+    const input = {
+      scriptId: definition.id,
+      workspaceId: harness.workspaceId,
+      targetGroupId: harness.session().focusedGroupId,
+      definition,
+    };
+    const result = harness.manager.run(input);
+    expect(harness.launches[0]?.command).toBe(definition.command);
+    expect(result.run.scriptId).toBe(definition.id);
+    expect(harness.manager.run(input).disposition).toBe('existing');
+    expect(harness.manager.list(harness.projectId)[0]?.command).toBe(definition.command);
+  });
+
+  test('rejects a transferred command from another Project before persisting or launching it', () => {
+    const harness = createHarness();
+    const definition = {
+      ...harness.manager.list(harness.projectId)[0]!,
+      projectId: ProjectIdSchema.parse('other'),
+      command: 'unexpected',
+    };
+    expect(() =>
+      harness.manager.run({
+        scriptId: harness.scriptId,
+        workspaceId: harness.workspaceId,
+        targetGroupId: harness.session().focusedGroupId,
+        definition,
+      }),
+    ).toThrow('does not belong');
+    expect(harness.launches).toHaveLength(0);
+    expect(harness.manager.list(harness.projectId)[0]?.command).toBe('bun run dev');
+  });
   test('rolls back a rejected launch so a later retry creates a real run', () => {
     const harness = createHarness();
     const register = harness.terminals.registerScriptLaunch;

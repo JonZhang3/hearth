@@ -17,7 +17,7 @@ export const SETTINGS_NAVIGATION_GROUPS: readonly SettingsNavigationGroup[] = [
   },
   {
     labelKey: 'settings.groups.workflow',
-    sections: ['git-source-control'],
+    sections: ['git-source-control', 'ssh'],
   },
   {
     labelKey: 'settings.groups.aiCapabilities',

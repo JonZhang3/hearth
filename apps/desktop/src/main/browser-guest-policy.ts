@@ -1,5 +1,5 @@
 const BROWSER_PARTITION =
-  /^(?:persist:)?hearth-browser-(?:default|workspace-[A-Za-z0-9_-]+|private-[A-Za-z0-9_-]+)$/;
+  /^(?:persist:)?hearth-browser-(?:default(?:-ssh-[A-Za-z0-9_-]+)?|workspace-[A-Za-z0-9_-]+|private-[A-Za-z0-9_-]+)$/;
 
 /** Allows only product-owned guest partitions with bounded identifier characters. */
 export function isAllowedBrowserPartition(partition: string): boolean {

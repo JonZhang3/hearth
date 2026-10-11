@@ -84,6 +84,8 @@ type CommandOptions = {
   timeoutMs: number;
   signal?: AbortSignal;
   interactive?: boolean;
+  onOutput?: (output: string) => void;
+  onInput?: (write: ((value: string) => void) | undefined) => void;
   completionProbe?: () => boolean | Promise<boolean>;
   completionProbeIntervalMs?: number;
   completionExitGraceMs?: number;
@@ -131,12 +133,39 @@ export class ProviderAccountService {
   private readonly loginTasks = new Map<string, Promise<ProviderAccountState>>();
   private readonly removing = new Set<ProviderAccountId>();
   private readonly root: string;
+  private readonly loginOutput = new Map<ProviderInstanceId, string>();
+  private readonly loginInput = new Map<ProviderInstanceId, (value: string) => void>();
 
   constructor(storage: RuntimeStorage, root: string) {
     this.storage = storage;
     this.root = resolve(root);
     mkdirSync(this.root, { recursive: true, mode: 0o700 });
     chmodSync(this.root, 0o700);
+  }
+
+  progress(id: ProviderInstanceId): { text: string; active: boolean } {
+    return { text: this.loginOutput.get(id) ?? '', active: this.loginControllers.has(id) };
+  }
+  input(id: ProviderInstanceId, value: string): void {
+    const write = this.loginInput.get(id);
+    if (!write || !this.loginControllers.has(id))
+      throw new Error('Provider sign-in is not awaiting input.');
+    write(value + '\n');
+  }
+  private interaction(
+    config: SupportedProviderConfig,
+  ): Pick<CommandOptions, 'onOutput' | 'onInput'> {
+    this.loginOutput.delete(config.instanceId);
+    return {
+      onOutput: (text) => this.loginOutput.set(config.instanceId, text.slice(-32768)),
+      onInput: (write) => {
+        if (write) this.loginInput.set(config.instanceId, write);
+        else {
+          this.loginInput.delete(config.instanceId);
+          this.loginOutput.delete(config.instanceId);
+        }
+      },
+    };
   }
 
   list(): Promise<ProviderAccountState[]> {
@@ -523,16 +552,21 @@ export class ProviderAccountService {
   ): Promise<ProviderAccountIdentity> {
     if (config.kind === 'codex') {
       const initialAuth = readOptionalFile(join(authPath, 'auth.json'));
-      await runCommand(config.binaryPath, ['login'], {
-        env: providerEnvironment(config, codexAccountEnvironment(authPath)),
-        timeoutMs: LOGIN_TIMEOUT_MS,
-        signal,
-        interactive: true,
-        completionProbe: () =>
-          credentialChanged(initialAuth, readOptionalFile(join(authPath, 'auth.json'))),
-        completionProbeIntervalMs: 500,
-        completionExitGraceMs: 5_000,
-      });
+      await runCommand(
+        config.binaryPath,
+        process.env.HEARTH_REMOTE_RELAY ? ['login', '--device-auth'] : ['login'],
+        {
+          ...this.interaction(config),
+          env: providerEnvironment(config, codexAccountEnvironment(authPath)),
+          timeoutMs: LOGIN_TIMEOUT_MS,
+          signal,
+          interactive: true,
+          completionProbe: () =>
+            credentialChanged(initialAuth, readOptionalFile(join(authPath, 'auth.json'))),
+          completionProbeIntervalMs: 500,
+          completionExitGraceMs: 5_000,
+        },
+      );
       const identity = readCodexIdentity(authPath);
       if (!identity)
         throw new Error('Codex login completed, but the account email was unavailable.');
@@ -554,6 +588,7 @@ export class ProviderAccountService {
     const env = providerEnvironment(config, claudeAccountEnvironment(authPath));
     const initialCredential = await readClaudeCredentialFingerprint(authPath);
     await runCommand(config.binaryPath, ['auth', 'login', '--claudeai'], {
+      ...this.interaction(config),
       env,
       timeoutMs: LOGIN_TIMEOUT_MS,
       signal,
@@ -988,7 +1023,10 @@ function decodeJwt(value: string | null): Record<string, unknown> | null {
 
 function runCommand(program: string, args: string[], options: CommandOptions): Promise<string> {
   return new Promise((resolvePromise, rejectPromise) => {
-    const visibleConsole = process.platform === 'win32' && options.interactive === true;
+    const visibleConsole =
+      process.platform === 'win32' &&
+      options.interactive === true &&
+      !process.env.HEARTH_REMOTE_RELAY;
     const invocation = visibleConsole
       ? {
           program: process.env.ComSpec || 'cmd.exe',
@@ -1011,10 +1049,16 @@ function runCommand(program: string, args: string[], options: CommandOptions): P
           ? ['pipe', 'pipe', 'pipe']
           : ['ignore', 'pipe', 'pipe'],
     });
+    options.onInput?.((value) => {
+      if (child.stdin?.writable) child.stdin.write(value);
+    });
+    child.stdin?.on('error', () => undefined);
     let output = '';
     let settled = false;
     const append = (chunk: Buffer | string): void => {
+      if (settled) return;
       output = `${output}${chunk.toString()}`.slice(-MAX_COMMAND_OUTPUT);
+      options.onOutput?.(output);
     };
     child.stdout?.on('data', append);
     child.stderr?.on('data', append);
@@ -1060,6 +1104,7 @@ function runCommand(program: string, args: string[], options: CommandOptions): P
     const finish = (error?: Error, code?: number | null): void => {
       if (settled) return;
       settled = true;
+      options.onInput?.(undefined);
       clearTimeout(timeout);
       if (completionProbe) clearInterval(completionProbe);
       if (completionExitGrace) clearTimeout(completionExitGrace);

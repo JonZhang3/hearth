@@ -8,9 +8,14 @@ import type { RuntimeHost } from '../../../packages/runtime/src/host';
 const events = new RuntimeEventBus(RuntimeInstanceIdSchema.parse('preview-fixture'));
 const files = new FileManager(
   {
+    getLocalProjectBinding: () => ({ projectId: 'project-files', host: { kind: 'local' } }),
     getWorkspace: (id: string) =>
       id === 'preview-workspace'
-        ? { path: process.env.HEARTH_PREVIEW_TEST_DIR!, availability: 'available' }
+        ? {
+            path: process.env.HEARTH_PREVIEW_TEST_DIR!,
+            projectId: 'project-files',
+            availability: 'available',
+          }
         : undefined,
   } as RuntimeStorage,
   events,

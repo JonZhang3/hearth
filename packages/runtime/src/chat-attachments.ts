@@ -19,11 +19,13 @@ import {
   ChatFileSchema,
   ChatImageSchema,
   type ChatAttachmentImportResult,
+  type ChatAttachmentUploadInput,
   type ChatFile,
   type ChatImage,
   type ProviderImageInput,
   type ThreadId,
 } from '@hearth/contracts';
+import { KeyedOperationQueue } from './keyed-operation-queue.ts';
 import { HearthRuntimeError } from './errors.ts';
 
 const CHAT_FILE_COPY_CHUNK_BYTES = 128 * 1024;
@@ -86,10 +88,83 @@ function safeFileName(path: string): string {
 /** Owns conversation-scoped attachments; caller-provided names never become filesystem paths. */
 export class ChatAttachments {
   private readonly root: string;
+  private readonly chunkQueue = new KeyedOperationQueue<string>();
+  private readonly chunkUploads = new Map<
+    string,
+    { name: string; totalBytes: number; offset: number }
+  >();
   private readonly pendingUploads = new Map<string, ReturnType<typeof setTimeout>>();
 
   constructor(root: string) {
     this.root = root;
+  }
+
+  /** Stages bounded, ordered chunks and applies the same validation as native imports. */
+  receiveChunk(input: ChatAttachmentUploadInput): Promise<ChatAttachmentImportResult | null> {
+    const directory = this.uploadDirectory(input.threadId, input.uploadId);
+    return this.chunkQueue.enqueue(directory, async () => {
+      const bytes = Buffer.from(input.data, 'base64');
+      if (bytes.length > 256 * 1024 || bytes.toString('base64') !== input.data)
+        throw new HearthRuntimeError('CHAT_UPLOAD_DATA', 'Invalid attachment chunk.');
+      let upload = this.chunkUploads.get(directory);
+      if (!upload) {
+        if (input.offset !== 0 || this.chunkUploads.size >= 8)
+          throw new HearthRuntimeError('CHAT_UPLOAD_STATE', 'Attachment upload cannot start.');
+        upload = { name: safeFileName(input.name), totalBytes: input.totalBytes, offset: 0 };
+        await mkdir(directory, { recursive: true, mode: 0o700 });
+        const handle = await open(join(directory, upload.name), 'wx', 0o600);
+        await handle.close();
+        this.chunkUploads.set(directory, upload);
+      }
+      try {
+        if (
+          upload.name !== safeFileName(input.name) ||
+          upload.totalBytes !== input.totalBytes ||
+          upload.offset !== input.offset ||
+          input.offset + bytes.length > input.totalBytes ||
+          (!input.finish && bytes.length === 0)
+        )
+          throw new HearthRuntimeError(
+            'CHAT_UPLOAD_STATE',
+            'Attachment chunks must be ordered and consistent.',
+          );
+        const path = join(directory, upload.name);
+        const handle = await open(path, constants.O_WRONLY | (constants.O_NOFOLLOW ?? 0));
+        try {
+          const info = await handle.stat();
+          if (!info.isFile() || info.size !== input.offset)
+            throw new HearthRuntimeError('CHAT_UPLOAD_STATE', 'Attachment staging file changed.');
+          let written = 0;
+          while (written < bytes.length) {
+            const result = await handle.write(
+              bytes,
+              written,
+              bytes.length - written,
+              input.offset + written,
+            );
+            if (!result.bytesWritten) throw new Error('Failed to stage attachment.');
+            written += result.bytesWritten;
+          }
+        } finally {
+          await handle.close();
+        }
+        upload.offset += bytes.length;
+        this.refreshPendingUpload(directory);
+        if (!input.finish) return null;
+        if (upload.offset !== input.totalBytes)
+          throw new HearthRuntimeError('CHAT_UPLOAD_STATE', 'Attachment upload is incomplete.');
+        const result = await this.importPaths(input.threadId, [path], input.imageCapacity);
+        this.clearPendingUpload(directory);
+        this.chunkUploads.delete(directory);
+        await rm(directory, { recursive: true, force: true });
+        return result;
+      } catch (error) {
+        this.clearPendingUpload(directory);
+        this.chunkUploads.delete(directory);
+        await rm(directory, { recursive: true, force: true });
+        throw error;
+      }
+    });
   }
 
   /** Derives a safe directory even when a persisted Thread identifier is not a UUID. */
@@ -110,6 +185,7 @@ export class ChatAttachments {
     if (previous) clearTimeout(previous);
     const timer = setTimeout(() => {
       this.pendingUploads.delete(path);
+      this.chunkUploads.delete(path);
       void rm(path, { recursive: true, force: true }).catch(() => undefined);
     }, delayMs);
     timer.unref?.();

@@ -1,4 +1,5 @@
 import { useShortcutHandler } from '../shortcuts/shortcut-dispatch';
+import { isSshWorkspaceError } from '../../store/ssh-workspace-state';
 import { ShortcutKbd } from '../shortcuts/shortcut-kbd';
 import {
   useCallback,
@@ -457,7 +458,9 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
     workspaceSidebarVisible &&
     model.workspaceSession?.sidebar.activeTool === 'file-explorer' &&
     !model.workspaceSession.sidebar.activeTabId
-      ? activeFileTab?.externalPath ? undefined : activeFileTab?.relativePath
+      ? activeFileTab?.externalPath
+        ? undefined
+        : activeFileTab?.relativePath
       : undefined;
 
   const sidebarTools = useMemo(() => {
@@ -844,7 +847,7 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
                 )}
               </div>
             )}
-            {model.error && (
+            {model.error && !isSshWorkspaceError(model.error) && (
               <div className="border-b border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
                 {model.error}
               </div>
@@ -1390,7 +1393,11 @@ function renderTabContent(
   if ((tab.kind === 'terminal' && !('status' in tab)) || !enabled) return null;
   // WorkspaceSession is validated at the transport boundary; preserve tab identity during ordinary shell rerenders.
   if (isReadyFileTab(tab)) {
-    return tab.externalPath ? <ExternalFileEditor tab={tab} /> : <FileEditor tab={tab} workspacePath={workspacePath} />;
+    return tab.externalPath ? (
+      <ExternalFileEditor tab={tab} />
+    ) : (
+      <FileEditor tab={tab} workspacePath={workspacePath} />
+    );
   }
   if (isReadyGitDiffTab(tab)) return <GitDiffView tab={tab} />;
   if (isReadyChatTab(tab)) return null;

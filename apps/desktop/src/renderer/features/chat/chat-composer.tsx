@@ -360,7 +360,9 @@ function ComposerEditor(props: ChatComposerProps) {
         );
       }
       const resources = await resourceCache.current.promise;
-      const providerEntries = useAppStore.getState().providerEntries;
+      const providerState = useAppStore.getState();
+      const providerEntries =
+        providerState.workspaceProviderEntries[props.workspaceId] ?? providerState.providerEntries;
       const selectedEntry = thread?.providerInstanceId
         ? providerEntries.find((entry) => entry.config.instanceId === thread.providerInstanceId)
         : undefined;
@@ -556,9 +558,10 @@ function ComposerEditor(props: ChatComposerProps) {
   const toggleFastMode = () => {
     const thread = useAppStore.getState().chatThreads[props.threadId]?.snapshot?.thread;
     if (!thread?.providerInstanceId || !thread.modelId) return;
-    const selectedEntry = useAppStore
-      .getState()
-      .providerEntries.find((entry) => entry.config.instanceId === thread.providerInstanceId);
+    const providerState = useAppStore.getState();
+    const selectedEntry = (
+      providerState.workspaceProviderEntries[props.workspaceId] ?? providerState.providerEntries
+    ).find((entry) => entry.config.instanceId === thread.providerInstanceId);
     const selectedModel = selectedEntry?.snapshot?.models.find(
       (model) => model.id === thread.modelId,
     );
@@ -689,9 +692,9 @@ function ComposerEditor(props: ChatComposerProps) {
       state.chatThreads[props.threadId]?.configurationPendingFields?.includes('interactionMode')
     )
       return false;
-    const selected = state.providerEntries.find(
-      (entry) => entry.config.instanceId === snapshot.thread.providerInstanceId,
-    );
+    const selected = (
+      state.workspaceProviderEntries[props.workspaceId] ?? state.providerEntries
+    ).find((entry) => entry.config.instanceId === snapshot.thread.providerInstanceId);
     modeShortcutPending.current = true;
     void (async () => {
       try {

@@ -25,6 +25,9 @@ import {
   ProjectIconPreferenceSchema,
   ProjectIdSchema,
   ProjectSchema,
+  ProjectHostBindingSchema,
+  ProjectHostBindingIdSchema,
+  executionHostKey,
   ScriptDefinitionSchema,
   ScriptIdSchema,
   ProviderApplicationSettingsSchema,
@@ -53,6 +56,9 @@ import {
   type ChatQueuedMessage,
   type ChatQueueActionInput,
   type Project,
+  type ProjectHostBinding,
+  type ProjectHostBindingId,
+  type ExecutionHost,
   type ProjectAutomaticIcon,
   type ProjectIconPreference,
   type ProjectId,
@@ -80,6 +86,7 @@ import { HearthRuntimeError } from './errors.ts';
 import { ChatNavigationStorage } from './chat-navigation-storage.ts';
 import { isChatSystemMessage } from './chat-system-message.ts';
 import { providerHistoryAccountScope } from './provider-history-scope.ts';
+import { migrateProjectHosts } from './project-host-migration.ts';
 
 export interface StoredProviderAccount extends ProviderManagedAccountSummary {
   authPath: string;
@@ -220,6 +227,7 @@ interface ScriptRow {
 interface WorkspaceRow {
   id: string;
   project_id: string;
+  binding_id: string;
   path: string;
   branch: string | null;
   head: string | null;
@@ -258,6 +266,8 @@ export class RuntimeStorage {
 
   /** Creates the current schema once, without carrying forward any prior version's upgrade path. */
   private migrate(): void {
+    // SQLite requires foreign keys disabled before a transaction when rebuilding a referenced table.
+    this.database.exec('PRAGMA foreign_keys = OFF');
     this.database.exec('BEGIN IMMEDIATE');
     try {
       this.database.exec(`
@@ -272,7 +282,7 @@ export class RuntimeStorage {
         .all() as Array<{ version: number }>;
       const unsupportedVersions = appliedVersions
         .map(({ version }) => version)
-        .filter((version) => version < 1 || version > 11);
+        .filter((version) => version < 1 || version > 12);
       if (unsupportedVersions.length > 0) {
         throw new Error(
           `Unsupported Hearth SQLite schema migration version(s): ${unsupportedVersions.join(', ')}.`,
@@ -669,10 +679,16 @@ export class RuntimeStorage {
           INSERT INTO schema_migrations(version, applied_at) VALUES (11, datetime('now'));
         `);
       }
+      if (!appliedVersions.some(({ version }) => version === 12))
+        migrateProjectHosts(this.database);
+      if (this.database.prepare('PRAGMA foreign_key_check').all().length > 0)
+        throw new Error('Hearth SQLite migration left invalid foreign key references.');
       this.database.exec('COMMIT');
     } catch (error) {
       this.database.exec('ROLLBACK');
       throw error;
+    } finally {
+      this.database.exec('PRAGMA foreign_keys = ON');
     }
   }
 
@@ -1118,47 +1134,80 @@ export class RuntimeStorage {
     return row ? this.decodeProject(row) : undefined;
   }
 
+  /** Keeps Project bindings and their Workspace projections consistent across partial failures. */
+  projectHostTransaction<T>(operation: () => T): T {
+    this.database.exec('SAVEPOINT project_host_projection');
+    try {
+      const result = operation();
+      this.database.exec('RELEASE project_host_projection');
+      return result;
+    } catch (error) {
+      this.database.exec('ROLLBACK TO project_host_projection');
+      this.database.exec('RELEASE project_host_projection');
+      throw error;
+    }
+  }
+
+  getRemoteEventCursor(hostId: string): { incarnation: string; sequence: number } | undefined {
+    return this.database
+      .prepare('SELECT incarnation, sequence FROM remote_event_cursors WHERE host_id = ?')
+      .get(hostId) as { incarnation: string; sequence: number } | undefined;
+  }
+  saveRemoteEventCursor(hostId: string, incarnation: string, sequence: number): void {
+    this.database
+      .prepare(
+        'INSERT INTO remote_event_cursors(host_id, incarnation, sequence) VALUES (?, ?, ?) ON CONFLICT(host_id) DO UPDATE SET incarnation=excluded.incarnation, sequence=excluded.sequence',
+      )
+      .run(hostId, incarnation, sequence);
+  }
+
   saveProject(
     project: Omit<Project, 'iconPreference' | 'automaticIcon'> &
       Partial<Pick<Project, 'iconPreference' | 'automaticIcon'>>,
   ): void {
-    const value = ProjectSchema.parse(project);
-    this.database
-      .prepare(
-        `
+    this.projectHostTransaction(() => {
+      const value = ProjectSchema.parse(project);
+      this.database
+        .prepare(
+          `
       INSERT INTO projects(id, name, root_path, vcs, icon_preference_json, automatic_icon_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET name=excluded.name, root_path=excluded.root_path,
         vcs=excluded.vcs, icon_preference_json=excluded.icon_preference_json,
         automatic_icon_json=excluded.automatic_icon_json, updated_at=excluded.updated_at
     `,
-      )
-      .run(
-        value.id,
-        value.name,
-        value.rootPath,
-        value.vcs,
-        JSON.stringify(value.iconPreference),
-        value.automaticIcon ? JSON.stringify(value.automaticIcon) : null,
-        value.createdAt,
-        value.updatedAt,
-      );
+        )
+        .run(
+          value.id,
+          value.name,
+          value.rootPath,
+          value.vcs,
+          JSON.stringify(value.iconPreference),
+          value.automaticIcon ? JSON.stringify(value.automaticIcon) : null,
+          value.createdAt,
+          value.updatedAt,
+        );
+      this.saveLocalProjectBinding(value);
+    });
   }
 
   /** Updates repository facts without replacing user-owned Project metadata or creating a missing row. */
   updateProjectRepositoryMetadata(
     input: Pick<Project, 'id' | 'rootPath' | 'vcs' | 'updatedAt'>,
   ): Project {
-    const projectId = ProjectIdSchema.parse(input.id);
-    const current = this.getProject(projectId);
-    if (!current)
-      throw new HearthRuntimeError('PROJECT_NOT_FOUND', `Project ${projectId} does not exist.`);
-    const value = ProjectSchema.parse({ ...current, ...input, id: projectId });
-    const result = this.database
-      .prepare('UPDATE projects SET root_path = ?, vcs = ?, updated_at = ? WHERE id = ?')
-      .run(value.rootPath, value.vcs, value.updatedAt, projectId);
-    if (result.changes === 0)
-      throw new HearthRuntimeError('PROJECT_NOT_FOUND', `Project ${projectId} does not exist.`);
-    return this.getProject(projectId)!;
+    return this.projectHostTransaction(() => {
+      const projectId = ProjectIdSchema.parse(input.id);
+      const current = this.getProject(projectId);
+      if (!current)
+        throw new HearthRuntimeError('PROJECT_NOT_FOUND', `Project ${projectId} does not exist.`);
+      const value = ProjectSchema.parse({ ...current, ...input, id: projectId });
+      const result = this.database
+        .prepare('UPDATE projects SET root_path = ?, vcs = ?, updated_at = ? WHERE id = ?')
+        .run(value.rootPath, value.vcs, value.updatedAt, projectId);
+      if (result.changes === 0)
+        throw new HearthRuntimeError('PROJECT_NOT_FOUND', `Project ${projectId} does not exist.`);
+      this.saveLocalProjectBinding(value);
+      return this.getProject(projectId)!;
+    });
   }
 
   /** Updates only the user-facing Project name without changing its filesystem identity. */
@@ -1248,6 +1297,7 @@ export class RuntimeStorage {
     return rows.map((row) => ({
       project: this.decodeProject(row),
       workspaces: this.listWorkspaces(ProjectIdSchema.parse(row.id)),
+      hostBindings: this.listProjectHostBindings(ProjectIdSchema.parse(row.id)),
     }));
   }
 
@@ -1299,30 +1349,59 @@ export class RuntimeStorage {
     return row ? this.decodeWorkspace(row) : undefined;
   }
 
-  findWorkspaceByPath(path: string): Workspace | undefined {
-    const row = this.database.prepare('SELECT * FROM workspaces WHERE path = ?').get(path) as
-      WorkspaceRow | undefined;
+  /** Resolves path identity on one host; omitted hosts refer only to this machine. */
+  findWorkspaceByPath(
+    path: string,
+    host: ExecutionHost = { kind: 'local' },
+  ): Workspace | undefined {
+    const row = this.database
+      .prepare(
+        `SELECT w.* FROM workspaces w
+      JOIN project_host_bindings b ON b.id = w.binding_id WHERE w.path = ? AND b.host_key = ?`,
+      )
+      .get(path, executionHostKey(host)) as WorkspaceRow | undefined;
     return row ? this.decodeWorkspace(row) : undefined;
   }
 
-  /** Replaces observed worktree facts while retaining missing rows as unavailable. */
-  syncWorkspaces(projectId: ProjectId, workspaces: readonly Workspace[]): void {
-    this.database.exec('BEGIN IMMEDIATE');
+  /** Reconciles one host binding without marking another host's workspaces unavailable. */
+  syncWorkspaces(
+    projectId: ProjectId,
+    workspaces: readonly Workspace[],
+    bindingId?: ProjectHostBindingId,
+  ): void {
+    const binding = bindingId
+      ? this.getProjectHostBinding(bindingId)
+      : this.getLocalProjectBinding(projectId);
+    if (!binding || binding.projectId !== projectId)
+      throw new HearthRuntimeError(
+        'PROJECT_HOST_NOT_FOUND',
+        'The Project host binding does not exist.',
+      );
+    const values = workspaces.map((workspace) => {
+      const value = WorkspaceSchema.parse(workspace);
+      if (value.projectId !== projectId || (value.bindingId && value.bindingId !== binding.id))
+        throw new HearthRuntimeError(
+          'WORKSPACE_HOST_MISMATCH',
+          'Workspace does not belong to this Project host.',
+        );
+      return value;
+    });
+    this.database.exec('SAVEPOINT workspace_sync');
     try {
       this.database
-        .prepare("UPDATE workspaces SET availability = 'unavailable' WHERE project_id = ?")
-        .run(projectId);
+        .prepare("UPDATE workspaces SET availability = 'unavailable' WHERE binding_id = ?")
+        .run(binding.id);
       const statement = this.database.prepare(`
-        INSERT INTO workspaces(id, project_id, path, branch, head, is_main_worktree, availability, display_name)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(path) DO UPDATE SET project_id=excluded.project_id, branch=excluded.branch,
+        INSERT INTO workspaces(id, project_id, binding_id, path, branch, head, is_main_worktree, availability, display_name)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(binding_id, path) DO UPDATE SET branch=excluded.branch,
           head=excluded.head, is_main_worktree=excluded.is_main_worktree, availability=excluded.availability
       `);
-      for (const workspace of workspaces) {
-        const value = WorkspaceSchema.parse(workspace);
+      for (const value of values)
         statement.run(
           value.id,
           value.projectId,
+          binding.id,
           value.path,
           value.branch,
           value.head,
@@ -1330,12 +1409,99 @@ export class RuntimeStorage {
           value.availability,
           value.displayName ?? null,
         );
-      }
-      this.database.exec('COMMIT');
+      this.database.exec('RELEASE workspace_sync');
     } catch (error) {
-      this.database.exec('ROLLBACK');
+      this.database.exec('ROLLBACK TO workspace_sync');
+      this.database.exec('RELEASE workspace_sync');
       throw error;
     }
+  }
+
+  /** Stores a host's canonical repository location; host identity cannot change in place. */
+  saveProjectHostBinding(binding: ProjectHostBinding): ProjectHostBinding {
+    const value = ProjectHostBindingSchema.parse(binding);
+    const current = this.getProjectHostBinding(value.id);
+    if (
+      current &&
+      (current.projectId !== value.projectId ||
+        executionHostKey(current.host) !== executionHostKey(value.host))
+    )
+      throw new HearthRuntimeError(
+        'PROJECT_HOST_MISMATCH',
+        'Project host identity cannot be replaced.',
+      );
+    this.database
+      .prepare(
+        `INSERT INTO project_host_bindings(id, project_id, host_key, ssh_target_id, root_path, snapshot_json)
+      VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET root_path=excluded.root_path, snapshot_json=excluded.snapshot_json`,
+      )
+      .run(
+        value.id,
+        value.projectId,
+        executionHostKey(value.host),
+        value.host.kind === 'ssh' ? value.host.connectionProfileId : null,
+        value.rootPath,
+        JSON.stringify(value),
+      );
+    return value;
+  }
+
+  getProjectHostBinding(id: ProjectHostBindingId): ProjectHostBinding | undefined {
+    const row = this.database
+      .prepare('SELECT snapshot_json FROM project_host_bindings WHERE id = ?')
+      .get(id) as { snapshot_json: string } | undefined;
+    return row ? ProjectHostBindingSchema.parse(JSON.parse(row.snapshot_json)) : undefined;
+  }
+
+  listProjectHostBindings(projectId: ProjectId): ProjectHostBinding[] {
+    return (
+      this.database
+        .prepare(
+          'SELECT snapshot_json FROM project_host_bindings WHERE project_id = ? ORDER BY rowid',
+        )
+        .all(projectId) as Array<{ snapshot_json: string }>
+    ).map((row) => ProjectHostBindingSchema.parse(JSON.parse(row.snapshot_json)));
+  }
+
+  getLocalProjectBinding(projectId: ProjectId): ProjectHostBinding | undefined {
+    return this.listProjectHostBindings(projectId).find((binding) => binding.host.kind === 'local');
+  }
+
+  hasSshProjectBindings(id: SshConnectionProfileId): boolean {
+    return Boolean(
+      this.database
+        .prepare('SELECT 1 FROM project_host_bindings WHERE ssh_target_id = ? LIMIT 1')
+        .get(id),
+    );
+  }
+
+  /** Unbinding never deletes remote files and requires workspace records to be removed first. */
+  deleteProjectHostBinding(id: ProjectHostBindingId): boolean {
+    if (this.database.prepare('SELECT 1 FROM workspaces WHERE binding_id = ? LIMIT 1').get(id))
+      throw new HearthRuntimeError(
+        'PROJECT_HOST_REMOVE_BLOCKED',
+        'Remove the host workspaces before unbinding this host.',
+      );
+    return (
+      this.database.prepare('DELETE FROM project_host_bindings WHERE id = ?').run(id).changes > 0
+    );
+  }
+
+  private saveLocalProjectBinding(project: Project): void {
+    const id = ProjectHostBindingIdSchema.parse(`local:${project.id}`);
+    const existing = this.getProjectHostBinding(id);
+    this.saveProjectHostBinding({
+      id,
+      projectId: project.id,
+      host: { kind: 'local' },
+      rootPath: project.rootPath,
+      workRootPath: existing?.workRootPath ?? null,
+      vcs: project.vcs,
+      state: 'ready',
+      pathFlavor: process.platform === 'win32' ? 'win32' : 'posix',
+      createdAt: project.createdAt,
+      updatedAt: project.updatedAt,
+    });
   }
 
   /** Changes only the user-facing Workspace label retained across Git synchronization. */
@@ -3408,6 +3574,20 @@ export class RuntimeStorage {
       );
   }
 
+  /** Removes a confirmed remote deletion without touching a different host's Thread. */
+  deleteRemoteChatMirror(threadId: ThreadId, hostId: SshConnectionProfileId): void {
+    this.database
+      .prepare(
+        `
+      DELETE FROM chat_threads WHERE thread_id = ? AND workspace_id IN (
+        SELECT w.id FROM workspaces w JOIN project_host_bindings b ON b.id = w.binding_id
+        WHERE b.ssh_target_id = ?
+      )
+    `,
+      )
+      .run(threadId, hostId);
+  }
+
   /** Persists an updated Thread state without mutating its fixed identity. */
   saveChatThread(thread: ChatThread): ChatThread {
     const value = ChatThreadSchema.parse({
@@ -3827,6 +4007,7 @@ export class RuntimeStorage {
     return WorkspaceSchema.parse({
       id: WorkspaceIdSchema.parse(row.id),
       projectId: ProjectIdSchema.parse(row.project_id),
+      bindingId: ProjectHostBindingIdSchema.parse(row.binding_id),
       path: row.path,
       branch: row.branch,
       head: row.head,

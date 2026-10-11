@@ -27,6 +27,7 @@ export class CodexAppServerClient {
   private closing = false;
   private closeTask?: Promise<void>;
   private terminated = false;
+  private exitReported = false;
   private readonly processTree?: OwnedProcessTree;
   private readonly identityReady: Promise<void>;
   private identityError?: unknown;
@@ -58,6 +59,11 @@ export class CodexAppServerClient {
     this.child.stderr.setEncoding('utf8');
     // Always drain stderr. Provider diagnostics must never block the protocol pipe.
     this.child.stderr.on('data', () => undefined);
+    // A remote CLI can exit between readiness and a write; stream errors must settle RPCs.
+    this.child.stdin.on('error', (error) => {
+      this.markTerminated();
+      this.handleExit(error);
+    });
     this.child.once('error', (error) => {
       this.markTerminated();
       this.handleExit(error);
@@ -307,6 +313,8 @@ export class CodexAppServerClient {
   }
 
   private handleExit(error: Error): void {
+    if (this.exitReported) return;
+    this.exitReported = true;
     this.failAll(error);
     this.exitHandler?.(error);
   }

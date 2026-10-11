@@ -102,3 +102,102 @@ test('attachment collection removes incomplete uploads after ten minutes', async
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('remote chunks preserve bytes, reject reordering, and keep conversation ownership', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'hearth-chunks-test-'));
+  try {
+    const store = new ChatAttachments(root);
+    const threadId = 'remote-thread' as never;
+    const uploadId = randomUUID();
+    const common = { threadId, uploadId, name: 'payload.bin', totalBytes: 6, imageCapacity: 0 };
+    assert.equal(
+      await store.receiveChunk({ ...common, offset: 0, data: 'YWJj', finish: false }),
+      null,
+    );
+    const imported = await store.receiveChunk({ ...common, offset: 3, data: 'ZGVm', finish: true });
+    assert.equal(imported!.files[0]!.sizeBytes, 6);
+    const [file] = await store.resolveFiles(threadId, imported!.files);
+    assert.equal(await readFile(file!.path, 'utf8'), 'abcdef');
+    await assert.rejects(store.resolveFiles('other-thread' as never, imported!.files));
+    const next = { ...common, uploadId: randomUUID() };
+    await store.receiveChunk({ ...next, offset: 0, data: 'YWJj', finish: false });
+    await assert.rejects(
+      store.receiveChunk({ ...next, offset: 2, data: 'ZGVm', finish: true }),
+      /ordered/,
+    );
+    await assert.rejects(
+      store.receiveChunk({ ...next, offset: 3, data: 'ZGVm', finish: true }),
+      /cannot start/,
+    );
+    await assert.rejects(
+      store.receiveChunk({ ...next, offset: 0, data: 'YWJj=', finish: true }),
+      /Invalid/,
+    );
+    const empty = await store.receiveChunk({
+      ...common,
+      uploadId: randomUUID(),
+      totalBytes: 0,
+      offset: 0,
+      data: '',
+      finish: true,
+    });
+    assert.equal(empty!.files[0]!.sizeBytes, 0);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('desktop uploader sends selected bytes in bounded chunks and validates file changes', async () => {
+  const { uploadRemoteAttachments } = await import('./remote-attachments.ts');
+  const root = await mkdtemp(join(tmpdir(), 'hearth-upload-test-'));
+  try {
+    const store = new ChatAttachments(join(root, 'remote'));
+    const source = join(root, 'selected.bin');
+    const bytes = Buffer.alloc(600_000, 0x65);
+    await writeFile(source, bytes);
+    const calls: any[] = [];
+    const relay = {
+      async request(method: string, input: any) {
+        assert.equal(method, 'chat.attachments.upload');
+        assert.ok(!('paths' in input));
+        assert.ok(Buffer.from(input.data, 'base64').length <= 256 * 1024);
+        calls.push(input);
+        return store.receiveChunk(input);
+      },
+    };
+    const threadId = 'upload-thread' as never;
+    const result = await uploadRemoteAttachments(relay as never, {
+      threadId,
+      paths: [source],
+      imageCapacity: 0,
+    });
+    assert.deepEqual(
+      calls.map((call) => call.offset),
+      [0, 262144, 524288],
+    );
+    const [file] = await store.resolveFiles(threadId, result.files);
+    assert.deepEqual(await readFile(file!.path), bytes);
+    calls.length = 0;
+    const changing = {
+      async request(method: string, input: any) {
+        const result = await relay.request(method, input);
+        await truncate(source, 1);
+        return result;
+      },
+    };
+    await assert.rejects(
+      uploadRemoteAttachments(changing as never, { threadId, paths: [source], imageCapacity: 0 }),
+      /changed/,
+    );
+    await assert.rejects(
+      uploadRemoteAttachments(relay as never, {
+        threadId,
+        paths: ['relative.bin'],
+        imageCapacity: 0,
+      }),
+      /absolute/,
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

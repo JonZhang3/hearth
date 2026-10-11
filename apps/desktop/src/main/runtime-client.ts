@@ -9,6 +9,7 @@ import {
   type RuntimeMethod,
   type RuntimeRequest,
   type RuntimeResult,
+  type ExecutionHost,
 } from '@hearth/contracts';
 
 interface PendingRequest {
@@ -40,6 +41,7 @@ export class RuntimeClient {
     method: M,
     params: Extract<RuntimeRequest, { method: M }>['params'],
     timeoutMs = 30_000,
+    host?: ExecutionHost,
   ): Promise<RuntimeResult<M>> {
     const id = randomUUID();
     return new Promise((resolve, reject) => {
@@ -48,7 +50,7 @@ export class RuntimeClient {
         reject(new Error(`Runtime request ${method} timed out.`));
       }, timeoutMs);
       this.pending.set(id, { method, timeout, resolve, reject });
-      this.port.postMessage({ kind: 'request', id, method, params });
+      this.port.postMessage({ kind: 'request', id, method, params, ...(host ? { host } : {}) });
     });
   }
 

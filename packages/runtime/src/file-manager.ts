@@ -48,6 +48,7 @@ import {
   shouldExcludeFromFileWatch,
 } from './file-system-ignore-policy';
 import { HearthRuntimeError } from './errors';
+import { assertLocalWorkspace } from './workspace-execution.ts';
 import type { RuntimeStorage } from './storage';
 import { assertContainedPath, resolveContainedPath } from './workspace-path.ts';
 
@@ -401,9 +402,10 @@ export class FileManager {
     workspaceId: WorkspaceId,
     relativePath: string,
     ownerId: string,
+    download = false,
   ): Promise<FilePreviewResource> {
     const path = await this.resolveExistingPath(workspaceId, relativePath, 'file');
-    return this.openPreviewPath(workspaceId, relativePath, ownerId, path);
+    return this.openPreviewPath(workspaceId, relativePath, ownerId, path, undefined, download);
   }
 
   private async openPreviewPath(
@@ -412,10 +414,13 @@ export class FileManager {
     ownerId: string,
     path: string,
     externalAccessId?: string,
+    download = false,
   ): Promise<FilePreviewResource> {
     if (this.previewsClosed || this.previews.size >= 128)
       throw new Error('Preview resource limit reached.');
-    const mimeType = PREVIEW_MIME_TYPES[extname(path).toLowerCase()];
+    const mimeType =
+      PREVIEW_MIME_TYPES[extname(path).toLowerCase()] ??
+      (download ? 'application/octet-stream' : undefined);
     if (!mimeType) throw new Error('This file does not support a binary preview.');
     const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
     try {
@@ -1172,6 +1177,7 @@ export class FileManager {
 
   /** Resolves the durable Workspace root and rejects unavailable Workspaces. */
   private async workspaceRoot(workspaceId: WorkspaceId): Promise<string> {
+    assertLocalWorkspace(this.storage, workspaceId);
     const workspace = this.storage.getWorkspace(workspaceId);
     if (!workspace || workspace.availability !== 'available')
       throw new Error('Workspace is unavailable.');

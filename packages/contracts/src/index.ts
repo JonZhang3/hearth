@@ -1,4 +1,6 @@
 export * from './events.ts';
+export * from './execution-host.ts';
+export * from './remote-relay.ts';
 export * from './agent.ts';
 export * from './browser.ts';
 export * from './external-applications.ts';

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ExecutionHostSchema, ProjectHostBindingIdSchema } from './execution-host.ts';
 import { FileDiskBaselineSchema } from './file-baseline.ts';
 import { TerminalPaneIdSchema, TerminalTabIdSchema, TerminalTabSchema } from './terminal.ts';
 import { ProviderInstanceIdSchema, ThreadIdSchema } from './provider.ts';
@@ -120,12 +121,29 @@ export const ProjectSchema = z.object({
 });
 export type Project = z.infer<typeof ProjectSchema>;
 
+export const ProjectHostBindingSchema = z.object({
+  id: ProjectHostBindingIdSchema,
+  projectId: ProjectIdSchema,
+  host: ExecutionHostSchema,
+  rootPath: z.string().min(1).max(4096),
+  workRootPath: z.string().min(1).max(4096).nullable(),
+  vcs: ProjectVcsSchema,
+  state: z.enum(['ready', 'setting-up', 'error']),
+  pathFlavor: z.enum(['posix', 'win32']),
+  remoteProjectId: ProjectIdSchema.optional(),
+  label: z.string().min(1).max(4096).optional(),
+  createdAt: z.string().datetime(),
+  updatedAt: z.string().datetime(),
+});
+export type ProjectHostBinding = z.infer<typeof ProjectHostBindingSchema>;
+
 export const WorkspaceAvailabilitySchema = z.enum(['available', 'unavailable']);
 export type WorkspaceAvailability = z.infer<typeof WorkspaceAvailabilitySchema>;
 
 export const WorkspaceSchema = z.object({
   id: WorkspaceIdSchema,
   projectId: ProjectIdSchema,
+  bindingId: ProjectHostBindingIdSchema.optional(),
   path: z.string().min(1),
   branch: z.string().min(1).nullable(),
   head: z.string().min(1).nullable(),
@@ -138,6 +156,7 @@ export type Workspace = z.infer<typeof WorkspaceSchema>;
 export const ProjectWithWorkspacesSchema = z.object({
   project: ProjectSchema,
   workspaces: z.array(WorkspaceSchema),
+  hostBindings: z.array(ProjectHostBindingSchema).optional(),
 });
 export type ProjectWithWorkspaces = z.infer<typeof ProjectWithWorkspacesSchema>;
 
@@ -231,9 +250,12 @@ export const ProjectParentPathSchema = z
   .string()
   .min(1)
   .max(4096)
-  .refine((parentPath) => parentPath.startsWith('~/') || ABSOLUTE_FILESYSTEM_PATH.test(parentPath), {
-    message: 'Project parent path must be absolute or start with ~/.',
-  });
+  .refine(
+    (parentPath) => parentPath.startsWith('~/') || ABSOLUTE_FILESYSTEM_PATH.test(parentPath),
+    {
+      message: 'Project parent path must be absolute or start with ~/.',
+    },
+  );
 
 export const ProjectOperationIdSchema = z.string().uuid().brand<'ProjectOperationId'>();
 export type ProjectOperationId = z.infer<typeof ProjectOperationIdSchema>;
@@ -244,6 +266,17 @@ export const ProjectCloneInputSchema = z.object({
   parentPath: ProjectParentPathSchema,
 });
 export type ProjectCloneInput = z.infer<typeof ProjectCloneInputSchema>;
+
+export const ProjectHostBindInputSchema = z.object({
+  projectId: ProjectIdSchema,
+  connectionProfileId: ExecutionHostSchema.options[1].shape.connectionProfileId,
+  operationId: z.string().uuid(),
+  source: z.discriminatedUnion('kind', [
+    z.object({ kind: z.literal('existing'), path: z.string().min(1).max(4096) }),
+    z.object({ kind: z.literal('clone'), input: ProjectCloneInputSchema }),
+  ]),
+});
+export type ProjectHostBindInput = z.infer<typeof ProjectHostBindInputSchema>;
 
 export const ProjectCreateNameSchema = z
   .string()
@@ -270,7 +303,9 @@ export const ProjectIconReadInputSchema = z.object({ projectId: ProjectIdSchema 
 export type ProjectIconReadInput = z.infer<typeof ProjectIconReadInputSchema>;
 
 export const WorkspaceCreateInputSchema = z.object({
+  operationId: z.string().uuid().optional(),
   projectId: ProjectIdSchema,
+  bindingId: ProjectHostBindingIdSchema.optional(),
   name: WorkspaceDisplayNameSchema.optional(),
   baseRef: z.string().trim().min(1).max(1_100).optional(),
   branchName: z.string().trim().min(1).max(1_024).optional(),
@@ -295,6 +330,7 @@ export type WorkspaceCreateOptions = z.infer<typeof WorkspaceCreateOptionsSchema
 
 export const WorkspaceReferenceSearchInputSchema = z.object({
   projectId: ProjectIdSchema,
+  bindingId: ProjectHostBindingIdSchema.optional(),
   query: z.string().trim().max(256).default(''),
   cursor: z.string().min(1).max(1_100).nullable().default(null),
   limit: z.number().int().min(1).max(100).default(50),

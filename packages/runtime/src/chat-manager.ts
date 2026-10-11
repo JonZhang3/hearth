@@ -1,3 +1,4 @@
+import type { ChatAttachmentUploadInput } from '@hearth/contracts';
 import { hasChatDraftContent } from '@hearth/core/chat-draft';
 import { isChatWriterConflict } from '@hearth/core';
 import { projectChatInteraction, chatNotificationDetail } from './chat-interaction.ts';
@@ -664,11 +665,23 @@ export class ChatManager {
       this.idleCleanupTimer.unref?.();
     }
     // Restoring pending messages never authorizes unattended execution after a Runtime restart.
-    for (const project of this.storage.listProjects())
+    const localProjects = this.storage.listProjects().map((project) => ({
+      ...project,
+      workspaces: project.workspaces.filter(
+        (workspace) =>
+          !project.hostBindings?.some(
+            (binding) => binding.id === workspace.bindingId && binding.host.kind === 'ssh',
+          ),
+      ),
+    }));
+    const localWorkspaceIds = new Set(
+      localProjects.flatMap((project) => project.workspaces.map((workspace) => workspace.id)),
+    );
+    for (const project of localProjects)
       for (const workspace of project.workspaces)
         for (const thread of this.storage.listChatThreads(workspace.id))
           if (thread.messageQueue?.items.length) this.pauseMessageQueue(thread.id, 'restarted');
-    for (const project of this.storage.listProjects()) {
+    for (const project of localProjects) {
       for (const workspace of project.workspaces) {
         for (const thread of this.storage.listChatThreads(workspace.id)) {
           for (const submission of this.storage.listComposerSubmissions?.(thread.id) ?? []) {
@@ -694,6 +707,7 @@ export class ChatManager {
     await this.attachments?.collect(this.storage.listChatAttachmentReferences());
     if (snapshots)
       for (const thread of this.storage.listArchivedChatThreads(true)) {
+        if (!localWorkspaceIds.has(thread.workspaceId)) continue;
         if (thread.archiveOperation?.nativeDone)
           await this.manage(
             {
@@ -716,6 +730,7 @@ export class ChatManager {
       },
     );
     for (const thread of this.storage.listWaitingChatAgentTurns?.() ?? []) {
+      if (!localWorkspaceIds.has(thread.workspaceId)) continue;
       const logicalTurnId = thread.agentTurn?.logicalTurnId;
       if (!logicalTurnId) continue;
       this.storage.saveChatThread({
@@ -2970,6 +2985,16 @@ export class ChatManager {
     };
     collect(value, 'command');
     return { action: 'resources', resources: [...skills, ...resources] };
+  }
+
+  async receiveAttachmentChunk(input: ChatAttachmentUploadInput) {
+    this.requireActiveThread(input.threadId);
+    if (!this.attachments)
+      throw new HearthRuntimeError(
+        'CHAT_ATTACHMENTS_UNAVAILABLE',
+        'Attachment storage is unavailable.',
+      );
+    return this.attachments.receiveChunk(input);
   }
 
   /** Imports Main-selected native paths without exposing them to the sandboxed Renderer. */

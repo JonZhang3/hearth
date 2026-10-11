@@ -282,8 +282,12 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
   const reduceMotion = useReducedMotion() ?? false;
   const { t } = useTranslation();
   const timelineViewportId = useId();
-  const providerEntries = useAppStore((state) => state.providerEntries);
-  const providerAccountStates = useAppStore((state) => state.providerAccountStates);
+  const providerEntries = useAppStore(
+    (state) => state.workspaceProviderEntries[tab.workspaceId] ?? state.providerEntries,
+  );
+  const providerAccountStates = useAppStore(
+    (state) => state.workspaceProviderAccounts[tab.workspaceId] ?? state.providerAccountStates,
+  );
   const presentedState = useRef(useAppStore.getState().chatThreads[tab.threadId]);
   const chatState = useAppStore(
     useCallback(

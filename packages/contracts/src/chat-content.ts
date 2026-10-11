@@ -23,6 +23,23 @@ export const ChatFileSchema = z.object({
 export type ChatFile = z.infer<typeof ChatFileSchema>;
 
 /** Result of importing a native file selection, split by Provider delivery semantics. */
+/** Transfers native attachments without interpreting a desktop path on another host. */
+export const ChatAttachmentUploadInputSchema = z.object({
+  threadId: z.string().min(1).brand<'ThreadId'>(),
+  uploadId: z.uuid(),
+  name: z
+    .string()
+    .min(1)
+    .max(255)
+    .refine((name) => !/[\\/]/.test(name)),
+  totalBytes: z.number().int().min(0).max(CHAT_FILE_MAX_BYTES),
+  offset: z.number().int().min(0).max(CHAT_FILE_MAX_BYTES),
+  data: z.string().max(349528),
+  finish: z.boolean(),
+  imageCapacity: z.number().int().min(0).max(8),
+});
+export type ChatAttachmentUploadInput = z.infer<typeof ChatAttachmentUploadInputSchema>;
+
 export const ChatAttachmentImportResultSchema = z.object({
   images: z.array(ChatImageSchema),
   files: z.array(ChatFileSchema),

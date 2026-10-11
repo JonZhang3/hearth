@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ExecutionHostSchema } from './execution-host.ts';
 import {
   ProjectIdSchema,
   WorkspaceIdSchema,
@@ -61,6 +62,8 @@ export const ScriptRunInputSchema = z.object({
   scriptId: ScriptIdSchema,
   workspaceId: WorkspaceIdSchema,
   targetGroupId: WorkspaceTabGroupIdSchema,
+  /** Host-translated Project command definition for execution on another host. */
+  definition: ScriptDefinitionSchema.optional(),
 });
 export type ScriptRunInput = z.infer<typeof ScriptRunInputSchema>;
 
@@ -80,6 +83,7 @@ export const ScriptRunsChangedEventSchema = z.object({
   type: z.literal('script.runs.changed'),
   eventId: z.string().uuid(),
   createdAt: z.string().datetime(),
+  host: ExecutionHostSchema.optional(),
   runs: z.array(ScriptRunSchema).max(100),
 });
 export type ScriptRunsChangedEvent = z.infer<typeof ScriptRunsChangedEventSchema>;

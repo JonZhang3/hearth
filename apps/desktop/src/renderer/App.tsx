@@ -5,6 +5,7 @@ import { Toaster } from '@hearth/ui/components/sonner';
 import { useTheme } from './theme/theme-provider';
 import { useAppStore } from './store/app-store';
 import { SettingsPage } from './features/settings/settings-page';
+import { SshAuthenticationDialog } from './features/settings/ssh-settings';
 import { ChatContextTargetDialog } from './features/chat/chat-context-target';
 import { cn } from '@hearth/ui/lib/utils';
 import { memo, useCallback, useEffect, useState } from 'react';
@@ -63,6 +64,7 @@ export function App() {
       <ApplicationShortcuts />
       <Toaster theme={resolvedTheme} richColors closeButton />
       <ChatContextTargetDialog />
+      <SshAuthenticationDialog />
       <GlobalSearchPalette open={searchOpen} onOpenChange={setSearchOpen} />
     </>
   );

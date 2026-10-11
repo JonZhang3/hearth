@@ -17,10 +17,13 @@ import type { RuntimeStorage } from './storage.ts';
 
 /** Owns durable non-secret SSH profiles and explicit OpenSSH config imports. */
 export class SshTargetManager {
-  constructor(
-    private readonly storage: RuntimeStorage,
-    private readonly configPath?: string,
-  ) {}
+  private readonly storage: RuntimeStorage;
+  private readonly configPath?: string;
+
+  constructor(storage: RuntimeStorage, configPath?: string) {
+    this.storage = storage;
+    this.configPath = configPath;
+  }
 
   list(): SshTarget[] {
     return this.storage.listSshTargets();
@@ -49,6 +52,11 @@ export class SshTargetManager {
   }
 
   remove(id: SshConnectionProfileId): boolean {
+    if (this.storage.hasSshProjectBindings(id))
+      throw new HearthRuntimeError(
+        'SSH_TARGET_REMOVE_BLOCKED',
+        'Unbind the Project workspaces before removing this SSH target.',
+      );
     return this.storage.deleteSshTarget(id);
   }
 

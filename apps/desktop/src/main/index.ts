@@ -1,5 +1,14 @@
+import { SshPortForwardSchema } from '@hearth/contracts';
+import { randomUUID } from 'node:crypto';
+import {
+  ExecutionHostSchema,
+  RuntimeRequestSchema,
+  REMOTE_PROVIDER_LOGIN_TIMEOUT_MS,
+} from '@hearth/contracts';
 import { createNativeFontCatalog } from './system-fonts';
 import { WebsiteFaviconInputSchema } from '@hearth/contracts';
+import { SshPromptAnswerSchema } from '@hearth/contracts';
+import { ProjectHostBindInputSchema, ProjectHostBindingIdSchema } from '@hearth/contracts';
 import { restartManagedRuntime, ResourceManagementQueue } from './runtime-restart';
 import { prepareRuntimeForceKill } from './runtime-process-tree';
 import { BrowserShortcutPolicySchema } from '@hearth/contracts';
@@ -15,6 +24,7 @@ import {
   nativeTheme,
   powerMonitor,
   screen,
+  session,
   shell,
   utilityProcess,
 } from 'electron';
@@ -23,8 +33,12 @@ import { AgentHistoryReadSchema } from '@hearth/contracts';
 import { ChatActionSchema } from '@hearth/contracts';
 import { mkdirSync } from 'node:fs';
 import { ExternalFileAccessController } from './external-file-access';
-import { ExternalFileOpenInputSchema, ExternalFileAccessInputSchema, ExternalApplicationIdSchema } from '@hearth/contracts';
-import { mkdtemp, open as openFile, readFile, realpath, rm, stat } from 'node:fs/promises';
+import {
+  ExternalFileOpenInputSchema,
+  ExternalFileAccessInputSchema,
+  ExternalApplicationIdSchema,
+} from '@hearth/contracts';
+import { mkdtemp, open as openFile, readFile, realpath, rm, stat, rename } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -613,6 +627,9 @@ function startRuntime(): void {
       ...process.env,
       HEARTH_DATA_ROOT: hearthDataRoot,
       HEARTH_WORK_ROOT: hearthWorkRoot,
+      HEARTH_RELAY_ASSETS: app.isPackaged
+        ? path.join(process.resourcesPath, '.remote-relay')
+        : path.join(app.getAppPath(), '.remote-relay'),
       NODE_PATH: resolveRuntimeModuleSearchPath(
         app.isPackaged,
         process.resourcesPath,
@@ -660,6 +677,8 @@ function startRuntime(): void {
           mainWindow?.webContents.send('hearth:git:changed', event.event);
         if (event.event.type === 'provider.changed')
           mainWindow?.webContents.send('hearth:provider:changed', event.event);
+        if (event.event.type.startsWith('ssh.'))
+          mainWindow?.webContents.send('hearth:ssh-connection:event', event.event);
         if (event.event.type === 'provider.accountUsage.updated')
           mainWindow?.webContents.send('hearth:provider:account-usage-updated', event.event);
         if (event.event.type === 'chat.updated')
@@ -1083,12 +1102,41 @@ function registerDesktopHandlers(): void {
       workspaceId: WorkspaceIdSchema.parse(value.workspaceId),
     });
   });
-  ipcMain.handle('hearth:workspace:create-options', async (_event, projectId: string) =>
-    (await requireRuntimeClient()).request(
-      'workspace.createOptions',
-      { projectId: ProjectIdSchema.parse(projectId) },
-      70_000,
-    ),
+  ipcMain.handle('hearth:project:host-bind', async (event, input: unknown) => {
+    assertTrustedSender(event);
+    return (await requireRuntimeClient()).request(
+      'project.host.bind',
+      ProjectHostBindInputSchema.parse(input),
+      900_000,
+    );
+  });
+  ipcMain.handle('hearth:project:host-sync', async (event, bindingId: unknown) => {
+    assertTrustedSender(event);
+    return (await requireRuntimeClient()).request(
+      'project.host.sync',
+      { bindingId: ProjectHostBindingIdSchema.parse(bindingId) },
+      900_000,
+    );
+  });
+  ipcMain.handle('hearth:project:host-unbind', async (event, bindingId: unknown) => {
+    assertTrustedSender(event);
+    return (await requireRuntimeClient()).request(
+      'project.host.unbind',
+      { bindingId: ProjectHostBindingIdSchema.parse(bindingId) },
+      900_000,
+    );
+  });
+  ipcMain.handle(
+    'hearth:workspace:create-options',
+    async (_event, projectId: string, bindingId?: unknown) =>
+      (await requireRuntimeClient()).request(
+        'workspace.createOptions',
+        {
+          projectId: ProjectIdSchema.parse(projectId),
+          ...(bindingId ? { bindingId: ProjectHostBindingIdSchema.parse(bindingId) } : {}),
+        },
+        70_000,
+      ),
   );
   ipcMain.handle('hearth:workspace:references-search', async (_event, input: unknown) =>
     (await requireRuntimeClient()).request(
@@ -1100,7 +1148,7 @@ function registerDesktopHandlers(): void {
     (await requireRuntimeClient()).request(
       'workspace.create',
       WorkspaceCreateInputSchema.parse(input),
-      70_000,
+      900_000,
     ),
   );
   ipcMain.handle('hearth:workspace:update', async (_event, input: unknown) =>
@@ -1139,6 +1187,7 @@ function registerDesktopHandlers(): void {
     (await requireRuntimeClient()).request(
       'workspaceSession.agentHistory',
       AgentHistoryReadSchema.parse(input),
+      900_000,
     ),
   );
   ipcMain.handle('hearth:workspace-session:update', async (_event, session: unknown) =>
@@ -1158,6 +1207,43 @@ function registerDesktopHandlers(): void {
     assertTrustedSender(event);
     browserGuests.setShortcutPolicy(event.sender, BrowserShortcutPolicySchema.parse(value));
     return null;
+  });
+  const browserNetworkRules = new Map<string, string>();
+  ipcMain.handle('hearth:browser:prepare-network', async (event, input: unknown) => {
+    assertTrustedSender(event);
+    const value = input as { workspaceId?: unknown; tabId?: unknown; profileId?: unknown };
+    const workspaceId = WorkspaceIdSchema.parse(value.workspaceId);
+    const tabId = BrowserTabIdSchema.parse(value.tabId);
+    if (!['default', 'workspace', 'private'].includes(String(value.profileId)))
+      throw new Error('Invalid Browser profile.');
+    const network = await (
+      await requireRuntimeClient()
+    ).request('browser.network.prepare', { workspaceId }, 600_000);
+    const base =
+      value.profileId === 'private'
+        ? `hearth-browser-private-${tabId}`
+        : value.profileId === 'workspace'
+          ? `persist:hearth-browser-workspace-${workspaceId}`
+          : 'persist:hearth-browser-default';
+    const partition =
+      network.host.kind === 'ssh' ? `${base}-ssh-${network.host.connectionProfileId}` : base;
+    const guestSession = session.fromPartition(partition);
+    const rules =
+      network.host.kind === 'ssh' ? `socks5://127.0.0.1:${network.proxyPort}` : 'system';
+    if (browserNetworkRules.get(partition) !== rules) {
+      await guestSession.setProxy(
+        network.host.kind === 'ssh'
+          ? {
+              mode: 'fixed_servers',
+              proxyRules: `socks5://127.0.0.1:${network.proxyPort}`,
+              proxyBypassRules: '<-loopback>',
+            }
+          : { mode: 'system' },
+      );
+      await guestSession.closeAllConnections();
+      browserNetworkRules.set(partition, rules);
+    }
+    return partition;
   });
   ipcMain.handle('hearth:browser:register', async (event, input: unknown) => {
     assertTrustedSender(event);
@@ -1244,6 +1330,39 @@ function registerDesktopHandlers(): void {
     return client.request('resources.getSnapshot', {
       applicationProcesses: sampleApplicationResources(),
     });
+  });
+  ipcMain.handle('hearth:provider:host-request', async (event, input: unknown) => {
+    assertTrustedSender(event);
+    const value = input as { host?: unknown; method?: unknown; params?: unknown };
+    if (
+      ![
+        'provider.list',
+        'provider.update',
+        'provider.refresh',
+        'provider.accounts.loginProgress',
+        'provider.accounts.loginInput',
+        'provider.accounts.list',
+        'provider.accounts.add',
+        'provider.accounts.cancelAdd',
+        'provider.accounts.reauthenticate',
+        'provider.accounts.select',
+        'provider.accounts.remove',
+      ].includes(String(value.method))
+    )
+      throw new Error('Unavailable host Provider operation.');
+    const request = RuntimeRequestSchema.parse({
+      kind: 'request',
+      id: randomUUID(),
+      method: value.method,
+      params: value.params,
+      host: ExecutionHostSchema.parse(value.host),
+    });
+    return (await requireRuntimeClient()).request(
+      request.method,
+      request.params,
+      REMOTE_PROVIDER_LOGIN_TIMEOUT_MS + 120_000,
+      request.host,
+    );
   });
   ipcMain.handle('hearth:provider:list', async () =>
     (await requireRuntimeClient()).request('provider.list', {}),
@@ -1429,9 +1548,11 @@ function registerDesktopHandlers(): void {
   });
   ipcMain.handle('hearth:chat:manage', async (event, input: unknown) => {
     assertTrustedSender(event);
+    const parsed = ChatManageInputSchema.parse(input);
     return (await requireRuntimeClient()).request(
       'chat.manage',
-      ChatManageInputSchema.parse(input),
+      parsed,
+      parsed.action === 'restore' ? 900_000 : undefined,
     );
   });
   ipcMain.handle('hearth:chat:agents-action', async (event, input: unknown) => {
@@ -1450,13 +1571,14 @@ function registerDesktopHandlers(): void {
   });
   ipcMain.handle('hearth:chat:archived-list', async (event) => {
     assertTrustedSender(event);
-    return (await requireRuntimeClient()).request('chat.archived.list', {});
+    return (await requireRuntimeClient()).request('chat.archived.list', {}, 900_000);
   });
   ipcMain.handle('hearth:chat:archived-delete', async (event, input: unknown) => {
     assertTrustedSender(event);
     return (await requireRuntimeClient()).request(
       'chat.archived.delete',
       ArchivedChatDeleteInputSchema.parse(input),
+      900_000,
     );
   });
   ipcMain.handle('hearth:chat:tab-open', async (event, input: unknown) => {
@@ -1526,7 +1648,7 @@ function registerDesktopHandlers(): void {
     return (await requireRuntimeClient()).request(
       'chat.attachments.import',
       { threadId: parsedThreadId, paths, imageCapacity: Number(imageCapacity) },
-      70_000,
+      900_000,
     );
   };
   ipcMain.handle(
@@ -1973,6 +2095,53 @@ function registerDesktopHandlers(): void {
     clipboard.writeText(input);
     return null;
   });
+  ipcMain.handle('hearth:files:download', async (event, input: unknown) => {
+    assertTrustedSender(event);
+    const value = input as { workspaceId?: unknown; relativePath?: unknown };
+    const workspaceId = WorkspaceIdSchema.parse(value.workspaceId);
+    const relativePath = FileRelativePathSchema.parse(value.relativePath);
+    const save = await dialog.showSaveDialog({
+      defaultPath: path.basename(relativePath),
+      title: 'Download file',
+    });
+    if (save.canceled || !save.filePath) return null;
+    const client = await requireRuntimeClient();
+    const ownerId = `download:${randomUUID()}`;
+    const resource = await client.request('files.preview.open', {
+      workspaceId,
+      relativePath,
+      ownerId,
+      download: true,
+    });
+    const temporary = path.join(path.dirname(save.filePath), `.hearth-download-${randomUUID()}`);
+    let output: Awaited<ReturnType<typeof openFile>> | undefined;
+    try {
+      output = await openFile(temporary, 'wx', 0o600);
+      for (let offset = 0; offset < resource.size;) {
+        const bytes = await client.request('files.preview.read', {
+          resourceId: resource.resourceId,
+          version: resource.version,
+          ownerId,
+          offset,
+          length: Math.min(1048576, resource.size - offset),
+        });
+        if (!bytes.length) throw new Error('The source file ended before its recorded size.');
+        await output.writeFile(bytes);
+        offset += bytes.length;
+      }
+      await output.sync();
+      await output.close();
+      output = undefined;
+      await rename(temporary, save.filePath);
+      return null;
+    } finally {
+      await output?.close();
+      await rm(temporary, { force: true });
+      await client
+        .request('files.preview.close', { resourceId: resource.resourceId, ownerId })
+        .catch(() => undefined);
+    }
+  });
   ipcMain.handle('hearth:files:reveal-entry', async (event, input: unknown) => {
     assertTrustedSender(event);
     const value = input as { workspaceId?: unknown; relativePath?: unknown };
@@ -2100,6 +2269,64 @@ function registerDesktopHandlers(): void {
   ipcMain.handle('hearth:ssh-target:list', async () =>
     (await requireRuntimeClient()).request('sshTarget.list', {}),
   );
+  ipcMain.handle('hearth:ssh-forward:list', async (event) => {
+    assertTrustedSender(event);
+    return (await requireRuntimeClient()).request('sshForward.list', {});
+  });
+  ipcMain.handle('hearth:ssh-forward:create', async (event, input: unknown) => {
+    assertTrustedSender(event);
+    return (await requireRuntimeClient()).request(
+      'sshForward.create',
+      SshPortForwardSchema.pick({
+        connectionProfileId: true,
+        remoteHost: true,
+        remotePort: true,
+      }).parse(input),
+      600_000,
+    );
+  });
+  ipcMain.handle('hearth:ssh-forward:remove', async (event, id: unknown) => {
+    assertTrustedSender(event);
+    return (await requireRuntimeClient()).request('sshForward.remove', {
+      id: SshPortForwardSchema.shape.id.parse(id),
+    });
+  });
+  ipcMain.handle('hearth:ssh-connection:list', async (event) => {
+    assertTrustedSender(event);
+    return (await requireRuntimeClient()).request('sshConnection.list', {});
+  });
+  ipcMain.handle('hearth:ssh-connection:prompts', async (event) => {
+    assertTrustedSender(event);
+    return (await requireRuntimeClient()).request('sshConnection.prompts', {});
+  });
+  ipcMain.handle('hearth:ssh-connection:connect', async (event, id: unknown) => {
+    assertTrustedSender(event);
+    return (await requireRuntimeClient()).request(
+      'sshConnection.connect',
+      { id: SshConnectionProfileIdSchema.parse(id) },
+      600_000,
+    );
+  });
+  ipcMain.handle('hearth:ssh-connection:disconnect', async (event, id: unknown) => {
+    assertTrustedSender(event);
+    return (await requireRuntimeClient()).request('sshConnection.disconnect', {
+      id: SshConnectionProfileIdSchema.parse(id),
+    });
+  });
+  ipcMain.handle('hearth:ssh-connection:answer', async (event, input: unknown) => {
+    assertTrustedSender(event);
+    return (await requireRuntimeClient()).request(
+      'sshConnection.answer',
+      SshPromptAnswerSchema.parse(input),
+    );
+  });
+  ipcMain.handle('hearth:ssh-connection:end-sessions', async (event, id: unknown) => {
+    assertTrustedSender(event);
+    return (await requireRuntimeClient()).request('sshRelay.stop', {}, 900_000, {
+      kind: 'ssh',
+      connectionProfileId: SshConnectionProfileIdSchema.parse(id),
+    });
+  });
   ipcMain.handle('hearth:ssh-target:add', async (_event, target: unknown) =>
     (await requireRuntimeClient()).request('sshTarget.add', {
       target: SshTargetCreateSchema.parse(target),

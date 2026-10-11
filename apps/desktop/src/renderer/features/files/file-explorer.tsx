@@ -1,4 +1,5 @@
 import {
+  Download01Icon,
   ArrowDown01Icon,
   ClipboardPasteIcon,
   CopyIcon,
@@ -1368,9 +1369,7 @@ export function FileExplorer({
   const renderOpenInActions = (state: FileExplorerOpenInState) => (
     <FileOpenInActions
       state={state}
-      onOpen={(application) =>
-        void openInExternalApplication(state.relativePath, application)
-      }
+      onOpen={(application) => void openInExternalApplication(state.relativePath, application)}
     />
   );
 
@@ -1462,6 +1461,18 @@ export function FileExplorer({
         ) : null}
         {isMutable || isRoot ? <ContextMenuSeparator /> : null}
         <ContextMenuGroup>
+          {!isDirectory && entry?.kind === 'file' ? (
+            <ContextMenuItem
+              onSelect={() => {
+                void runAction(async () => {
+                  await window.hearth.files.download(workspaceId, relativePath);
+                });
+              }}
+            >
+              <HugeiconsIcon icon={Download01Icon} strokeWidth={1.75} />
+              {t('ssh.download')}
+            </ContextMenuItem>
+          ) : null}
           {!isRoot ? (
             <ContextMenuItem
               onSelect={() => {
