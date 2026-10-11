@@ -103,7 +103,10 @@ export function SshProviderSettings({ target, onClose }: { target: SshTarget; on
         if (!open && !busy) onClose();
       }}
     >
-      <DialogContent closeLabel={t('ssh.cancel')}>
+      <DialogContent
+        closeLabel={t('ssh.cancel')}
+        className="max-h-[85vh] overflow-y-auto [overflow-wrap:anywhere] sm:max-w-[min(40rem,calc(100vw-2rem))]"
+      >
         <DialogHeader>
           <DialogTitle>
             {target.label} · {t('settings.providers.title')}

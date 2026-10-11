@@ -135,3 +135,28 @@ test('authentication failures without an SSH-prefixed code still belong to the h
     isSshWorkspaceError('RuntimeRequestError: RUNTIME_INTERNAL_ERROR: Connection refused.'),
   ).toBe(true);
 });
+
+test('relay checks stay on the affected Workspace row and settle after failure', () => {
+  const reportStatus = (checking: boolean, error: { code: string; message: string } | null) =>
+    useSshWorkspaceState.getState().receive(
+      SshConnectionEventSchema.parse({
+        type: 'ssh.workspace.status',
+        workspaceId: 'remote-a',
+        connectionProfileId: 'host-a',
+        checking,
+        error,
+      }),
+    );
+  reportStatus(true, null);
+  expect(useSshWorkspaceState.getState().checkingWorkspaces).toEqual({ 'remote-a': true });
+  reportStatus(false, {
+    code: 'REMOTE_SERVICE_UNRESPONSIVE',
+    message: 'Existing sessions preserved.',
+  });
+  expect(useSshWorkspaceState.getState().checkingWorkspaces).toEqual({});
+  expect(useSshWorkspaceState.getState().workspaceErrors['remote-a']?.error.code).toBe(
+    'REMOTE_SERVICE_UNRESPONSIVE',
+  );
+  reportStatus(false, null);
+  expect(useSshWorkspaceState.getState().workspaceErrors).toEqual({});
+});

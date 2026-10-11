@@ -17,6 +17,7 @@ export const RemoteRelayHelloSchema = z.object({
 export type RemoteRelayHello = z.infer<typeof RemoteRelayHelloSchema>;
 
 export const RemoteRelayControlSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('relay.unavailable'), reason: z.enum(['absent', 'unresponsive']) }),
   z.object({ kind: z.literal('relay.ping'), id: z.string().uuid() }),
   z.object({ kind: z.literal('relay.pong'), id: z.string().uuid() }),
   z.object({
@@ -28,3 +29,11 @@ export const RemoteRelayControlSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('relay.gap'), sequence: z.number().int().nonnegative() }),
   z.object({ kind: z.literal('relay.cancel'), id: z.string().min(1).max(128) }),
 ]);
+
+/** Reports volatile blockers before an atomic, non-destructive relay upgrade. */
+export const RemoteRelayStatusSchema = z.object({
+  buildId: z.string(),
+  incarnation: z.string().uuid(),
+  blockers: z.array(z.string()),
+  activeRequests: z.number().int().nonnegative(),
+});

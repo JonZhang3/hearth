@@ -129,7 +129,9 @@ test('host-scoped relay setup failures reach Workspace status and clear after re
       host: fixture.binding.host,
     });
     await assert.rejects(fixture.gateway.route(request), { code: 'REMOTE_RELAY_UPGRADE_REQUIRED' });
-    const failure = fixture.observed.find((event) => event.type === 'ssh.workspace.status');
+    const failure = fixture.observed.find(
+      (event) => event.type === 'ssh.workspace.status' && event.error,
+    );
     assert.equal(failure?.type === 'ssh.workspace.status' && failure.workspaceId, remoteId);
     assert.equal(
       failure?.type === 'ssh.workspace.status' && failure.error?.code,
@@ -591,14 +593,20 @@ test('SSH request failures report the owning Workspace without falling back to l
       ),
       { code: 'SSH_CONNECTION_LOST' },
     );
-    assert.deepEqual(statuses, [
-      {
-        type: 'ssh.workspace.status',
-        workspaceId: remoteId,
-        connectionProfileId: target.id,
-        error: { code: 'SSH_CONNECTION_LOST', message: 'SSH closed during authentication.' },
-      },
-    ]);
+    assert.deepEqual(statuses[0], {
+      type: 'ssh.workspace.status',
+      workspaceId: remoteId,
+      connectionProfileId: target.id,
+      checking: true,
+      error: null,
+    });
+    assert.deepEqual(statuses.at(-1), {
+      type: 'ssh.workspace.status',
+      workspaceId: remoteId,
+      connectionProfileId: target.id,
+      error: { code: 'SSH_CONNECTION_LOST', message: 'SSH closed during authentication.' },
+    });
+    const statusCount = statuses.length;
     assert.equal(
       await gateway.route(
         RuntimeRequestSchema.parse({
@@ -610,7 +618,7 @@ test('SSH request failures report the owning Workspace without falling back to l
       ),
       undefined,
     );
-    assert.equal(statuses.length, 1);
+    assert.equal(statuses.length, statusCount);
   } finally {
     gateway?.close();
     events.close();
@@ -1300,3 +1308,129 @@ test('remote imports normalize equivalent paths and return the selected Workspac
     fixture.close();
   }
 });
+
+test('an older relay recovers its existing Terminal without creating another process', async () => {
+  const session = {
+    id: '11111111-1111-4111-8111-111111111111',
+    runtimeInstanceId: 'host-runtime',
+    workspaceId: remoteId,
+    tabId: '22222222-2222-4222-8222-222222222222',
+    paneId: '33333333-3333-4333-8333-333333333333',
+    target: { kind: 'local' },
+    state: 'running',
+    cols: 80,
+    rows: 24,
+    cwd: '/remote',
+    createdAt: new Date().toISOString(),
+  };
+  const fixture = remoteGatewayFixture(async (method) => {
+    if (method === 'terminal.list') return { sessions: [session] };
+    throw new Error(`Unexpected operation: ${method}`);
+  });
+  try {
+    fixture.relay.buildCompatible = false;
+    const params = {
+      workspaceId: remoteId,
+      tabId: session.tabId,
+      paneId: session.paneId,
+      target: { kind: 'local' },
+      cwd: { kind: 'workspace' },
+      cols: 80,
+      rows: 24,
+    };
+    const recovered = await fixture.gateway.route(
+      RuntimeRequestSchema.parse({
+        kind: 'request',
+        id: 'recover',
+        method: 'terminal.create',
+        params,
+      }),
+    );
+    assert.ok(recovered);
+    assert.equal((recovered.result as any).disposition, 'existing');
+    assert.equal((recovered.result as any).session.id, session.id);
+    assert.equal((recovered.result as any).session.target.kind, 'ssh');
+    await assert.rejects(
+      fixture.gateway.route(
+        RuntimeRequestSchema.parse({
+          kind: 'request',
+          id: 'new-pane',
+          method: 'terminal.create',
+          params: { ...params, paneId: '44444444-4444-4444-8444-444444444444' },
+        }),
+      ),
+      { code: 'REMOTE_RELAY_UPGRADE_REQUIRED' },
+    );
+    assert.ok(fixture.requests.every((request) => request.method !== 'terminal.create'));
+  } finally {
+    fixture.close();
+  }
+});
+
+for (const outcome of ['saved', 'conflict'] as const)
+  test(`an older relay can save existing drafts while preserving ${outcome} results`, async () => {
+    const baseline = { kind: 'existing', mtime: 1, size: 3, etag: 'before' };
+    const result =
+      outcome === 'saved'
+        ? {
+            status: 'saved',
+            result: {
+              relativePath: 'draft.txt',
+              size: 5,
+              mtime: 2,
+              modifiedAt: new Date().toISOString(),
+              etag: 'after',
+            },
+          }
+        : { status: 'conflict', baseline };
+    const fixture = remoteGatewayFixture(async (method) => {
+      if (method === 'files.writeTextConditional') return result;
+      if (method === 'files.read') return { kind: 'text', content: 'disk' };
+      return [];
+    });
+    try {
+      fixture.relay.buildCompatible = false;
+      const params = {
+        workspaceId: remoteId,
+        relativePath: 'draft.txt',
+        content: 'draft',
+        baseline,
+      };
+      const saved = await fixture.gateway.route(
+        RuntimeRequestSchema.parse({
+          kind: 'request',
+          id: 'save-draft',
+          method: 'files.writeTextConditional',
+          params,
+        }),
+      );
+      assert.deepEqual(saved?.result, result);
+      assert.deepEqual(
+        fixture.requests.find(({ method }) => method === 'files.writeTextConditional')?.params,
+        params,
+      );
+      const disk = await fixture.gateway.route(
+        RuntimeRequestSchema.parse({
+          kind: 'request',
+          id: 'read-draft-baseline',
+          method: 'files.read',
+          params: { workspaceId: remoteId, relativePath: 'draft.txt' },
+        }),
+      );
+      assert.deepEqual(disk?.result, { kind: 'text', content: 'disk' });
+      await assert.rejects(
+        fixture.gateway.route(
+          RuntimeRequestSchema.parse({
+            kind: 'request',
+            id: 'unchecked-write',
+            method: 'files.writeText',
+            params: { workspaceId: remoteId, relativePath: 'draft.txt', content: 'overwrite' },
+          }),
+        ),
+        { code: 'REMOTE_RELAY_UPGRADE_REQUIRED' },
+      );
+      assert.ok(fixture.requests.every(({ method }) => method !== 'files.writeText'));
+    } finally {
+      fixture.close();
+    }
+  });

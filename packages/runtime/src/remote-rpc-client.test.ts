@@ -153,3 +153,36 @@ test('malformed handshake fails closed and aborted requests do not enter the cha
     client2.close();
   }
 });
+
+test('explicit health checks require a matching pong and preserve channels on timeout', async () => {
+  let reply = true;
+  const stream = channel((request, stream) => {
+    if (request.kind === 'relay.ping' && reply)
+      stream.push(encodeRemoteFrame({ kind: 'relay.pong', id: request.id }));
+  });
+  const client = new RemoteRpcClient(stream);
+  stream.push(encodeRemoteFrame(hello));
+  try {
+    await client.checkHealth(100);
+    reply = false;
+    await expect(client.checkHealth(10)).rejects.toMatchObject({
+      code: 'REMOTE_SERVICE_UNRESPONSIVE',
+    });
+    expect(client.isClosed).toBe(false);
+    reply = true;
+    await client.checkHealth(100);
+  } finally {
+    client.close();
+  }
+});
+
+for (const reason of ['absent', 'unresponsive'] as const)
+  test(`read-only probe distinguishes ${reason} from transport closure`, async () => {
+    const stream = channel(() => {});
+    const client = new RemoteRpcClient(stream);
+    stream.push(encodeRemoteFrame({ kind: 'relay.unavailable', reason }));
+    await expect(client.ready).rejects.toMatchObject({
+      code: reason === 'absent' ? 'REMOTE_SERVICE_ABSENT' : 'REMOTE_SERVICE_UNRESPONSIVE',
+    });
+    expect(client.isClosed).toBe(true);
+  });

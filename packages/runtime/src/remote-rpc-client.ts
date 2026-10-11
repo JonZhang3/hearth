@@ -33,6 +33,10 @@ export class RemoteRpcClient {
   private onGap?: () => void;
   buildCompatible = true;
   private readonly closeListeners = new Set<() => void>();
+  private readonly healthChecks = new Map<
+    string,
+    { resolve(): void; reject(error: Error): void; timer: ReturnType<typeof setTimeout> }
+  >();
   private helloValue: RemoteRelayHello | undefined;
   private settleHello!: (value: RemoteRelayHello) => void;
   private rejectHello!: (error: Error) => void;
@@ -114,6 +118,34 @@ export class RemoteRpcClient {
       kind: 'relay.resume',
       incarnation: this.helloValue.incarnation,
       sequence: this.eventSequence,
+    });
+  }
+
+  /** Verifies responsiveness without executing or replaying a host operation. */
+  async checkHealth(timeoutMs = 5_000): Promise<void> {
+    await this.ready;
+    if (this.closed)
+      throw new HearthRuntimeError('SSH_CONNECTION_LOST', 'The SSH relay is disconnected.', true);
+    const id = randomUUID();
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.healthChecks.delete(id);
+        reject(
+          new HearthRuntimeError(
+            'REMOTE_SERVICE_UNRESPONSIVE',
+            'The remote service is not responding. Existing sessions have been preserved.',
+            true,
+          ),
+        );
+      }, timeoutMs);
+      this.healthChecks.set(id, { resolve, reject, timer });
+      try {
+        this.send({ kind: 'relay.ping', id });
+      } catch (error) {
+        clearTimeout(timer);
+        this.healthChecks.delete(id);
+        reject(error);
+      }
     });
   }
 
@@ -227,6 +259,19 @@ export class RemoteRpcClient {
   private receive(value: unknown): void {
     if (this.closed) return;
     if (!this.helloValue) {
+      const unavailable = RemoteRelayControlSchema.safeParse(value);
+      if (unavailable.success && unavailable.data.kind === 'relay.unavailable') {
+        this.fail(
+          new HearthRuntimeError(
+            unavailable.data.reason === 'absent'
+              ? 'REMOTE_SERVICE_ABSENT'
+              : 'REMOTE_SERVICE_UNRESPONSIVE',
+            'The remote service is unavailable.',
+            true,
+          ),
+        );
+        return;
+      }
       const hello = RemoteRelayHelloSchema.parse(value);
       this.helloValue = hello;
       clearTimeout(this.helloTimer);
@@ -257,6 +302,12 @@ export class RemoteRpcClient {
     const control = RemoteRelayControlSchema.safeParse(value);
     if (control.success && control.data.kind === 'relay.pong') {
       if (control.data.id === this.heartbeat?.id) this.heartbeat = undefined;
+      const check = this.healthChecks.get(control.data.id);
+      if (check) {
+        clearTimeout(check.timer);
+        this.healthChecks.delete(control.data.id);
+        check.resolve();
+      }
       return;
     }
     if (control.success && control.data.kind === 'relay.gap') {
@@ -311,6 +362,11 @@ export class RemoteRpcClient {
         ),
       );
     }
+    for (const check of this.healthChecks.values()) {
+      clearTimeout(check.timer);
+      check.reject(error);
+    }
+    this.healthChecks.clear();
     this.pending.clear();
     this.listeners.clear();
     this.channel.destroy();

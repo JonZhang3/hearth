@@ -50,6 +50,7 @@ type NavigationRead = {
 
 /** Routes operations by durable Workspace ownership; losing a host never selects the local filesystem. */
 export class RemoteWorkspaces {
+  private readonly upgradeTimers = new Map<SshConnectionProfileId, ReturnType<typeof setTimeout>>();
   private readonly additions = new KeyedOperationQueue<string>();
   private readonly storage: RuntimeStorage;
   private readonly events: RuntimeEventBus;
@@ -84,6 +85,73 @@ export class RemoteWorkspaces {
     this.connections = connections;
     this.installer = installer;
     this.runtimeInstanceId = runtimeInstanceId;
+  }
+
+  /** Explicit connection completes only after the host service has answered a health probe. */
+  async connectHost(id: SshConnectionProfileId): Promise<void> {
+    const client = await this.relay(id);
+    try {
+      await client.checkHealth();
+    } catch (error) {
+      client.close();
+      this.publishHostStatus(id, false, toRuntimeError(error));
+      throw error;
+    }
+  }
+
+  private publishHostStatus(
+    id: SshConnectionProfileId,
+    checking: boolean,
+    error: { code: string; message: string } | null,
+  ) {
+    for (const project of this.storage.listProjects())
+      for (const workspace of project.workspaces)
+        if (this.ownsWorkspace(workspace.id, id))
+          this.events.publish({
+            type: 'ssh.workspace.status',
+            workspaceId: workspace.id,
+            connectionProfileId: id,
+            checking,
+            error,
+          });
+  }
+
+  /** Upgrade attempts are coalesced and the service itself must atomically approve retirement. */
+  private scheduleUpgrade(
+    id: SshConnectionProfileId,
+    client: RemoteRpcClient,
+    delay = 1_000,
+  ): void {
+    if (
+      this.closed ||
+      client.isClosed ||
+      client.buildCompatible ||
+      !client.hello?.capabilities.includes('relay-lifecycle') ||
+      this.upgradeTimers.has(id)
+    )
+      return;
+    const timer = setTimeout(() => {
+      this.upgradeTimers.delete(id);
+      void (async () => {
+        if (this.closed || client.isClosed || (await this.relays.get(id)) !== client) return;
+        const status = await client.request('sshRelay.status', {});
+        if (status.blockers.length || status.activeRequests) {
+          this.scheduleUpgrade(id, client, 15_000);
+          return;
+        }
+        this.relays.delete(id);
+        // Keep the old channel alive until the installer has verified and retired its daemon.
+        try {
+          await this.relay(id);
+        } finally {
+          client.close();
+        }
+      })().catch((error) => {
+        if (!this.closed) this.publishHostStatus(id, false, toRuntimeError(error));
+      });
+    }, delay);
+    timer.unref?.();
+    this.upgradeTimers.set(id, timer);
   }
 
   /** Browses the selected host without requiring an existing desktop Workspace. */
@@ -485,20 +553,26 @@ export class RemoteWorkspaces {
         'This operation is unavailable on an SSH Workspace.',
       );
     const relay = await this.relay(host.connectionProfileId);
-    if (
-      ![
-        'sshRelay.stop',
-        'terminal.list',
-        'terminal.getSnapshot',
-        'terminal.close',
-        'terminal.closeTab',
-        'terminal.signal',
-        'chat.turn.interrupt',
-        'workspaceSession.get',
-        'workspace.remove.inspect',
-      ].includes(request.method)
-    )
-      this.requireCompatible(relay);
+    if (!relay.buildCompatible && request.method === 'terminal.create') {
+      const terminals = await relay.request('terminal.list', {});
+      const params = request.params;
+      const session = terminals.sessions.find(
+        (session) =>
+          session.workspaceId === params.workspaceId &&
+          session.tabId === params.tabId &&
+          session.paneId === params.paneId,
+      );
+      if (!session) this.requireCompatible(relay);
+      const result = {
+        session: session!,
+        shellName: session!.terminalTitle ?? 'shell',
+        disposition: 'existing' as const,
+        agentRecovery: { status: 'none' as const },
+      };
+      this.observeResult(result, host.connectionProfileId);
+      return { handled: true, result: this.decorate(result, host.connectionProfileId) };
+    }
+    if (!isRelayRecoveryMethod(request.method)) this.requireCompatible(relay);
     if (request.method === 'chat.attachments.import')
       return { handled: true, result: await uploadRemoteAttachments(relay, request.params) };
     const forwarded = { ...params };
@@ -782,6 +856,8 @@ export class RemoteWorkspaces {
 
   close(): void {
     this.closed = true;
+    for (const timer of this.upgradeTimers.values()) clearTimeout(timer);
+    this.upgradeTimers.clear();
     for (const promise of this.relays.values())
       void promise.then(
         (relay) => relay.close(),
@@ -803,6 +879,7 @@ export class RemoteWorkspaces {
       if (!client.isClosed) return client;
       this.relays.delete(id);
     }
+    this.publishHostStatus(id, true, null);
     const operation = (async () => {
       await this.connections.connect(id);
       const client = await this.installer.attach(this.connections.requireTransport(id));
@@ -812,6 +889,7 @@ export class RemoteWorkspaces {
       }
       client.onEvent((envelope) => {
         this.observeEvent(envelope.event, id, envelope.sequence);
+        this.scheduleUpgrade(id, client);
         this.storage.saveRemoteEventCursor(id, envelope.runtimeInstanceId, envelope.sequence);
       });
       void this.refreshNavigation(client, id).catch(() => undefined);
@@ -848,7 +926,8 @@ export class RemoteWorkspaces {
           });
       });
       client.onClose(() => {
-        if (this.relays.get(id) === operation) this.relays.delete(id);
+        if (this.relays.get(id) !== operation) return;
+        this.relays.delete(id);
         for (const [key, session] of this.remoteTerminals)
           if (
             session.target.kind === 'ssh' &&
@@ -866,6 +945,24 @@ export class RemoteWorkspaces {
               });
           }
       });
+      void client.request('terminal.list', {}).then(
+        (result) => this.observeResult(result, id),
+        () => undefined,
+      );
+      this.publishHostStatus(
+        id,
+        false,
+        client.buildCompatible
+          ? null
+          : {
+              code: client.hello?.capabilities.includes('relay-lifecycle')
+                ? 'REMOTE_RELAY_UPGRADE_PENDING'
+                : 'REMOTE_RELAY_UPGRADE_REQUIRED',
+              message:
+                'Existing sessions are available. The remote service will upgrade when they have finished.',
+            },
+      );
+      this.scheduleUpgrade(id, client);
       return client;
     })();
     this.relays.set(id, operation);
@@ -873,6 +970,7 @@ export class RemoteWorkspaces {
       return await operation;
     } catch (error) {
       if (this.relays.get(id) === operation) this.relays.delete(id);
+      this.publishHostStatus(id, false, toRuntimeError(error));
       throw error;
     }
   }
@@ -979,8 +1077,10 @@ export class RemoteWorkspaces {
   private requireCompatible(relay: RemoteRpcClient): void {
     if (!relay.buildCompatible)
       throw new HearthRuntimeError(
-        'REMOTE_RELAY_UPGRADE_REQUIRED',
-        'End this host’s remote sessions before upgrading its SSH relay.',
+        relay.hello?.capabilities.includes('relay-lifecycle')
+          ? 'REMOTE_RELAY_UPGRADE_PENDING'
+          : 'REMOTE_RELAY_UPGRADE_REQUIRED',
+        'Complete the existing remote sessions before using features that require a newer service.',
       );
   }
   private mirrorWorkspace(binding: ProjectHostBinding, value: unknown) {
@@ -1246,4 +1346,41 @@ export class RemoteWorkspaces {
       object.target = { kind: 'local' };
     return object;
   }
+}
+
+/** Stable protocol-v1 operations that recover sessions and save drafts before an upgrade. */
+function isRelayRecoveryMethod(method: string): boolean {
+  return [
+    'sshRelay.stop',
+    'sshRelay.status',
+    'sshRelay.stopIfIdle',
+    'workspaceSession.get',
+    'workspaceSession.update',
+    'workspaceSession.agentSnapshot',
+    'workspaceSession.agentHistory',
+    'workspaceSession.listAgentSummaries',
+    'chat.thread.get',
+    'chat.thread.states',
+    'chat.tab.open',
+    'chat.turn.interrupt',
+    'chat.approval.respond',
+    'chat.userInput.respond',
+    'chat.draft.update',
+    'files.read',
+    'files.writeTextConditional',
+    'terminal.list',
+    'terminal.getSnapshot',
+    'terminal.ready',
+    'terminal.ackData',
+    'terminal.setVisibility',
+    'terminal.write',
+    'terminal.resize',
+    'terminal.signal',
+    'terminal.inspectClose',
+    'terminal.close',
+    'terminal.closeTab',
+    'script.runs.list',
+    'script.stop',
+    'workspace.remove.inspect',
+  ].includes(method);
 }

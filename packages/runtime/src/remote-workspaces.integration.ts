@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdtemp, mkdir, rm, writeFile, readFile, realpath } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm, writeFile, readFile, realpath, symlink } from 'node:fs/promises';
 import { spawn, execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -169,7 +169,7 @@ for (const nodeMode of ['existing', 'bundled'] as const)
         resolve('apps/desktop/.remote-relay'),
         resolve('.cache/ssh-node-artifacts'),
       );
-      const router = new RemoteWorkspaces(
+      let router = new RemoteWorkspaces(
         storage,
         events,
         sessions,
@@ -445,6 +445,19 @@ for (const nodeMode of ['existing', 'bundled'] as const)
         const resumed = await request('terminal.create', terminal);
         assert.equal(resumed.disposition, 'existing');
         assert.equal(resumed.session.id, opened.session.id);
+        router.close();
+        router = new RemoteWorkspaces(
+          storage,
+          events,
+          sessions,
+          connections,
+          installer,
+          instanceId,
+        );
+        const afterRestart = await request('terminal.create', terminal);
+        assert.equal(afterRestart.disposition, 'existing');
+        assert.equal(afterRestart.session.id, opened.session.id);
+        assert.equal(afterRestart.session.remoteIncarnation, opened.session.remoteIncarnation);
         await request('files.writeText', {
           workspaceId,
           relativePath: 'marker.txt',
@@ -608,3 +621,80 @@ for (const nodeMode of ['existing', 'bundled'] as const)
       }
     },
   );
+
+test(
+  'concurrent bridges recover a dead startup owner and share one daemon',
+  { timeout: 90_000 },
+  async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'hr-start-'));
+    const root = join(directory, '.hearth', 'remote');
+    const clients: import('./remote-rpc-client.ts').RemoteRpcClient[] = [];
+    const children: ReturnType<typeof spawn>[] = [];
+    const { Duplex } = await import('node:stream');
+    const { RemoteRpcClient } = await import('./remote-rpc-client.ts');
+    try {
+      await mkdir(root, { recursive: true });
+      await writeFile(
+        join(root, 'startup.lock'),
+        JSON.stringify({ id: randomUUID(), pid: 2147483647 }),
+      );
+      await writeFile(
+        join(directory, 'relay.mjs'),
+        await readFile(resolve('apps/desktop/.remote-relay/relay.mjs')),
+      );
+      await symlink(resolve('packages/runtime/node_modules'), join(directory, 'node_modules'));
+      const attach = async () => {
+        const child = spawn(process.execPath, [join(directory, 'relay.mjs'), '--bridge', root], {
+          env: { HOME: directory, TMPDIR: directory, PATH: '/usr/bin:/bin', SHELL: '/bin/sh' },
+        });
+        children.push(child);
+        const stream = new Duplex({
+          read() {
+            child.stdout!.resume();
+          },
+          write(bytes, encoding, done) {
+            child.stdin!.write(bytes, encoding, done);
+          },
+          destroy(error, done) {
+            child.stdin!.end();
+            done(error);
+          },
+        });
+        child.stdout!.on('data', (bytes) => {
+          if (!stream.push(bytes)) child.stdout!.pause();
+        });
+        child.stdout!.on('end', () => stream.push(null));
+        child.stdin!.on('error', () => stream.destroy());
+        child.on('error', (error) => stream.destroy(error));
+        const client = new RemoteRpcClient(stream, 70_000);
+        clients.push(client);
+        const hello = await client.ready;
+        await client.checkHealth();
+        return hello.incarnation;
+      };
+      const attached = await Promise.all(Array.from({ length: 3 }, attach));
+      assert.equal(new Set(attached).size, 1);
+      await assert.rejects(readFile(join(root, 'startup.lock')), { code: 'ENOENT' });
+      const retirement = await clients[0]!.request('sshRelay.stopIfIdle', {});
+      assert.equal(retirement.stopped, true);
+      await new Promise<void>((resolve) => {
+        if (clients[0]!.isClosed) resolve();
+        else clients[0]!.onClose(resolve);
+      });
+      assert.notEqual(await attach(), attached[0]);
+    } catch (error) {
+      console.error(await readFile(join(root, 'relay.log'), 'utf8').catch(() => 'No daemon log'));
+      throw error;
+    } finally {
+      // Stop only the daemon created with this test's private root.
+      if (clients.some((client) => !client.isClosed))
+        await clients
+          .find((client) => !client.isClosed)!
+          .request('sshRelay.stop', {})
+          .catch(() => undefined);
+      for (const client of clients) client.close();
+      for (const child of children) child.kill();
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);

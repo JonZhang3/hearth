@@ -1,3 +1,4 @@
+import { RemoteRelayStatusSchema } from './remote-relay.ts';
 import { SshPortForwardSchema } from './ssh.ts';
 import { z } from 'zod';
 import {
@@ -262,6 +263,8 @@ const request = <M extends string, S extends z.ZodType>(method: M, params: S) =>
 
 export const RuntimeRequestSchema = z.discriminatedUnion('method', [
   request('sshRelay.stop', EmptyParamsSchema),
+  request('sshRelay.status', EmptyParamsSchema),
+  request('sshRelay.stopIfIdle', EmptyParamsSchema),
   request('project.host.add', RemoteProjectAddInputSchema),
   request('project.host.browse', RemoteProjectDirectoryInputSchema),
   request('project.directory.list', ProjectDirectoryInputSchema),
@@ -587,6 +590,8 @@ export type RuntimeMethod = RuntimeRequest['method'];
 
 export const RuntimeResultSchemas = {
   'sshRelay.stop': z.null(),
+  'sshRelay.status': RemoteRelayStatusSchema,
+  'sshRelay.stopIfIdle': RemoteRelayStatusSchema.extend({ stopped: z.boolean() }),
   'project.host.add': ProjectAddResultSchema,
   'project.host.browse': ProjectDirectoryResultSchema,
   'project.directory.list': ProjectDirectoryResultSchema,

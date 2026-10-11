@@ -1642,6 +1642,12 @@
     "viewPreview": "View preview"
   },
   "ssh": {
+    "relayMessages": {
+      "REMOTE_SERVICE_UNRESPONSIVE": "The remote service is not responding. Existing sessions have been kept. Please try connecting again.",
+      "REMOTE_RELAY_UPGRADE_PENDING": "Existing sessions are still available. The remote service will update after running tasks and terminals finish and changes are saved.",
+      "REMOTE_RELAY_UPGRADE_REQUIRED": "The remote service version is incompatible. This feature is temporarily unavailable.",
+      "REMOTE_HANDSHAKE_TIMEOUT": "The remote service took too long to respond. Existing sessions have been kept. Please try again."
+    },
     "description": "Manage SSH hosts and verify connection identities.",
     "targets": "SSH hosts",
     "import": "Import SSH config",
@@ -1692,8 +1698,6 @@
     "bind": "Bind repository",
     "executionHost": "Execution host",
     "local": "Local",
-    "endSessions": "End remote sessions",
-    "endSessionsDescription": "End all running Chat and Terminal sessions on {{host}}?",
     "sync": "Refresh",
     "unbind": "Unbind",
     "hostAccounts": "Host Agents and accounts",

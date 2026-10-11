@@ -26,6 +26,7 @@ import { SshTargetManager } from './ssh-target-manager.ts';
 import { SshConnectionManager } from './ssh-connection-manager.ts';
 import { RemoteWorkspaces } from './remote-workspaces.ts';
 import { RemoteRelayInstaller } from './remote-relay-installer.ts';
+import { relayUpgradeBlockers } from './remote-relay-lifecycle.ts';
 import { ProjectHostBindingIdSchema } from '@hearth/contracts';
 import { RuntimeStorage } from './storage';
 import { TerminalManager } from './terminal-manager.ts';
@@ -361,8 +362,11 @@ export class RuntimeHost {
         return this.sshConnections.list();
       case 'sshConnection.prompts':
         return this.sshConnections.listPrompts();
-      case 'sshConnection.connect':
-        return this.sshConnections.connect(request.params.id);
+      case 'sshConnection.connect': {
+        const state = await this.sshConnections.connect(request.params.id);
+        await this.remoteWorkspaces?.connectHost(request.params.id);
+        return state;
+      }
       case 'sshConnection.disconnect':
         this.sshConnections.disconnect(request.params.id);
         return null;
@@ -1062,6 +1066,27 @@ export class RuntimeHost {
     if (!(await stat(path)).isDirectory())
       throw new HearthRuntimeError('INVALID_DIRECTORY', 'Choose a host directory.');
     return path;
+  }
+
+  /** Includes all host-owned work before a relay can be replaced safely. */
+  relayBlockers(): string[] {
+    const ids = this.storage
+      .listProjects()
+      .flatMap(({ workspaces }) => workspaces.map(({ id }) => id));
+    const workspaces = new Set(ids);
+    return relayUpgradeBlockers({
+      hasDirtyDrafts: this.sessions
+        .listDirtyDrafts()
+        .some(({ workspaceId }) => workspaces.has(workspaceId)),
+      hasRunningTerminals: this.terminals
+        .list({})
+        .sessions.some(({ state }) => ['creating', 'running', 'closing'].includes(state)),
+      hasScriptRuns: this.scripts.hasRunsForWorkspaces(workspaces),
+      agentActivities: this.navigation
+        .snapshot()
+        .items.filter(({ workspaceId }) => workspaces.has(workspaceId))
+        .map(({ activity }) => activity),
+    });
   }
 
   /** Collects volatile Runtime blockers that Git and SQLite cannot observe alone. */

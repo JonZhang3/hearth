@@ -165,6 +165,7 @@ export const SshConnectionEventSchema = z.union([
   }),
   z.object({
     type: z.literal('ssh.workspace.status'),
+    checking: z.boolean().optional(),
     workspaceId: z.string().min(1).brand<'WorkspaceId'>(),
     connectionProfileId: SshConnectionProfileIdSchema,
     error: z.object({ code: z.string(), message: z.string() }).nullable(),

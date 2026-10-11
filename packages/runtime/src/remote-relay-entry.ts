@@ -1,6 +1,7 @@
+import { acquireRelayStartupLock } from './remote-relay-startup-lock.ts';
 import { spawn } from 'node:child_process';
 import { randomBytes, randomUUID, createHash, timingSafeEqual } from 'node:crypto';
-import { mkdir, readFile, writeFile, chmod, rm, open, lstat } from 'node:fs/promises';
+import { mkdir, readFile, writeFile, chmod, rm, open, lstat, rename } from 'node:fs/promises';
 import { createServer, connect } from 'node:net';
 import { join, resolve } from 'node:path';
 import { homedir, tmpdir } from 'node:os';
@@ -112,6 +113,16 @@ async function daemon(): Promise<void> {
     server.listen(endpoint, resolve);
   });
   if (process.platform !== 'win32') await chmod(endpoint, 0o600);
+  // The bootstrap can reuse this executable before inspecting or installing a new release.
+  const nodeStage = join(root, `relay-node-${randomUUID()}`);
+  try {
+    await writeFile(nodeStage, process.execPath, { mode: 0o600 });
+    await rename(nodeStage, join(root, 'relay-node'));
+  } catch {
+    // Executable discovery can fall back to installed releases or the account PATH.
+  } finally {
+    await rm(nodeStage, { force: true }).catch(() => undefined);
+  }
   const incarnation = RuntimeInstanceIdSchema.parse(randomUUID());
   process.env.HEARTH_REMOTE_RELAY = '1';
   const host = new RuntimeHost(
@@ -142,7 +153,6 @@ async function daemon(): Promise<void> {
     setTimeout(() => {
       for (const channel of channels) channel.destroy();
       receipts.close();
-      if (process.platform !== 'win32') void rm(endpoint, { force: true });
     }, 100);
   };
   relay = new RemoteRelayServer(
@@ -160,9 +170,11 @@ async function daemon(): Promise<void> {
         'provider',
         'operation-receipts',
         'event-replay',
+        'relay-lifecycle',
       ],
     },
     stop,
+    () => host.relayBlockers(),
   );
   readyResolve();
   process.on(
@@ -179,77 +191,70 @@ async function daemon(): Promise<void> {
 async function bridge(): Promise<void> {
   const secret = await token();
   let started = false;
-  let startupLock: Awaited<ReturnType<typeof open>> | undefined;
+  let startupLock: Awaited<ReturnType<typeof acquireRelayStartupLock>>;
   const startupLockPath = join(root, 'startup.lock');
   let socket: ReturnType<typeof connect> | undefined;
-  for (let attempt = 0; attempt < 100; attempt++) {
-    try {
-      socket = await new Promise<ReturnType<typeof connect>>((resolve, reject) => {
-        const candidate = connect(endpoint);
-        candidate.once('connect', () => resolve(candidate));
-        candidate.once('error', (error) => {
-          candidate.destroy();
-          reject(error);
+  try {
+    for (let attempt = 0; attempt < 600; attempt++) {
+      try {
+        socket = await new Promise<ReturnType<typeof connect>>((resolve, reject) => {
+          const candidate = connect(endpoint);
+          candidate.once('connect', () => resolve(candidate));
+          candidate.once('error', (error) => {
+            candidate.destroy();
+            reject(error);
+          });
         });
-      });
-      break;
-    } catch (error) {
-      if (!['ENOENT', 'ECONNREFUSED'].includes((error as NodeJS.ErrnoException).code ?? ''))
-        throw error;
-      if (!started) {
-        try {
-          startupLock = await open(startupLockPath, 'wx', 0o600);
-          await startupLock.writeFile(JSON.stringify({ pid: process.pid, startedAt: Date.now() }));
-        } catch (lockError) {
-          if ((lockError as NodeJS.ErrnoException).code !== 'EEXIST') throw lockError;
-          try {
-            const owner = JSON.parse(await readFile(startupLockPath, 'utf8'));
-            if (Date.now() - owner.startedAt > 30_000) {
-              await rm(startupLockPath, { force: true });
-              continue;
-            }
-          } catch {
-            /* A new owner may still be writing its lease. */
+        break;
+      } catch (error) {
+        if (!['ENOENT', 'ECONNREFUSED'].includes((error as NodeJS.ErrnoException).code ?? ''))
+          throw error;
+        if (!started) {
+          startupLock = await acquireRelayStartupLock(startupLockPath);
+          if (!startupLock) {
+            await new Promise((resolve) => setTimeout(resolve, 100));
+            continue;
           }
-          await new Promise((resolve) => setTimeout(resolve, 100));
-          continue;
-        }
-        // Recheck under the startup lock before removing a stale endpoint.
-        try {
-          const existing = await new Promise<ReturnType<typeof connect>>((resolve, reject) => {
-            const candidate = connect(endpoint);
-            candidate.once('connect', () => resolve(candidate));
-            candidate.once('error', (error) => {
-              candidate.destroy();
-              reject(error);
+          // Recheck under the startup lock before removing a stale endpoint.
+          try {
+            const existing = await new Promise<ReturnType<typeof connect>>((resolve, reject) => {
+              const candidate = connect(endpoint);
+              candidate.once('connect', () => resolve(candidate));
+              candidate.once('error', (error) => {
+                candidate.destroy();
+                reject(error);
+              });
             });
-          });
-          socket = existing;
-          break;
-        } catch {
-          /* The endpoint still needs a daemon. */
+            socket = existing;
+            break;
+          } catch (error) {
+            if (!['ENOENT', 'ECONNREFUSED'].includes((error as NodeJS.ErrnoException).code ?? ''))
+              throw error;
+          }
+          started = true;
+          // Stale endpoints are removed only after a failed connection, never by killing a guessed PID.
+          if (process.platform !== 'win32') await rm(endpoint, { force: true });
+          const log = await open(join(root, 'relay.log'), 'a', 0o600);
+          try {
+            const child = spawn(process.execPath, [process.argv[1]!, '--daemon', root], {
+              detached: true,
+              stdio: ['ignore', log.fd, log.fd],
+              windowsHide: true,
+              env: process.env,
+            });
+            child.on('error', () => undefined);
+            if (child.pid) await startupLock.setDaemon(child.pid);
+            child.unref();
+          } finally {
+            await log.close();
+          }
         }
-        started = true;
-        // Stale endpoints are removed only after a failed connection, never by killing a guessed PID.
-        if (process.platform !== 'win32') await rm(endpoint, { force: true });
-        const log = await open(join(root, 'relay.log'), 'a', 0o600);
-        try {
-          const child = spawn(process.execPath, [process.argv[1]!, '--daemon', root], {
-            detached: true,
-            stdio: ['ignore', log.fd, log.fd],
-            windowsHide: true,
-            env: process.env,
-          });
-          child.unref();
-        } finally {
-          await log.close();
-        }
+        await new Promise((resolve) => setTimeout(resolve, 100));
       }
-      await new Promise((resolve) => setTimeout(resolve, 100));
     }
+  } finally {
+    await startupLock?.release();
   }
-  await startupLock?.close();
-  if (startupLock) await rm(startupLockPath, { force: true });
   if (!socket) throw new Error('The SSH relay service did not start.');
   socket.on('error', () => {
     process.exitCode = 1;

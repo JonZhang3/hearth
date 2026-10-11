@@ -426,7 +426,6 @@ export interface HearthSshTargetApi {
   prompts(): Promise<SshPrompt[]>;
   connect(id: SshConnectionProfileId): Promise<SshConnectionState>;
   disconnect(id: SshConnectionProfileId): Promise<null>;
-  endSessions(id: SshConnectionProfileId): Promise<null>;
   answer(input: SshPromptAnswer): Promise<null>;
   onConnectionEvent(
     listener: (event: ReturnType<typeof SshConnectionEventSchema.parse>) => void,
@@ -743,7 +742,6 @@ const sshTargets: HearthSshTargetApi = {
   prompts: () => ipcRenderer.invoke('hearth:ssh-connection:prompts'),
   connect: (id) => ipcRenderer.invoke('hearth:ssh-connection:connect', id),
   disconnect: (id) => ipcRenderer.invoke('hearth:ssh-connection:disconnect', id),
-  endSessions: (id) => ipcRenderer.invoke('hearth:ssh-connection:end-sessions', id),
   answer: (input) => ipcRenderer.invoke('hearth:ssh-connection:answer', input),
   onConnectionEvent: (listener) => {
     const handler = (_event: Electron.IpcRendererEvent, value: unknown) => {

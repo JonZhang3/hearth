@@ -1,3 +1,4 @@
+import { desktopI18n } from '../i18n';
 import { create } from 'zustand';
 import type { SshConnectionEvent, SshConnectionState } from '@hearth/contracts';
 
@@ -44,10 +45,13 @@ export const useSshWorkspaceState = create<{
         if (event.error)
           workspaceErrors[event.workspaceId] = {
             connectionProfileId: event.connectionProfileId,
-            error: event.error,
+            error: { ...event.error, message: sshErrorMessage(event.error) },
           };
         else delete workspaceErrors[event.workspaceId];
-        return { workspaceErrors };
+        const checkingWorkspaces = { ...state.checkingWorkspaces };
+        if (event.checking === true) checkingWorkspaces[event.workspaceId] = true;
+        else if (event.checking === false) delete checkingWorkspaces[event.workspaceId];
+        return { workspaceErrors, checkingWorkspaces };
       });
     }
   },
@@ -90,4 +94,19 @@ export function isSshWorkspaceError(message: string | undefined): boolean {
     ...Object.values(connections).map((state) => state.error),
     ...Object.values(workspaceErrors).map((state) => state.error),
   ].some((error) => error?.message && message.includes(error.message));
+}
+
+/** Localizes relay lifecycle errors while retaining unrelated host diagnostics. */
+export function sshErrorMessage(reason: unknown): string {
+  const value = reason as { code?: string; message?: string } | null;
+  const message = value?.message ?? String(reason);
+  for (const code of [
+    'REMOTE_SERVICE_UNRESPONSIVE',
+    'REMOTE_RELAY_UPGRADE_PENDING',
+    'REMOTE_RELAY_UPGRADE_REQUIRED',
+    'REMOTE_HANDSHAKE_TIMEOUT',
+  ] as const)
+    if (value?.code === code || message.includes(code))
+      return desktopI18n.t(`ssh.relayMessages.${code}`);
+  return message;
 }

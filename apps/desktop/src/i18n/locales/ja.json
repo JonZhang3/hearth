@@ -1642,6 +1642,12 @@
     "viewPreview": "プレビューを表示"
   },
   "ssh": {
+    "relayMessages": {
+      "REMOTE_SERVICE_UNRESPONSIVE": "リモートサービスが応答していません。既存のセッションは保持されています。しばらくしてから再接続してください。",
+      "REMOTE_RELAY_UPGRADE_PENDING": "既存のセッションは引き続き利用できます。実行中のタスクとターミナルを終了し、変更を保存すると、リモートサービスが自動更新されます。",
+      "REMOTE_RELAY_UPGRADE_REQUIRED": "リモートサービスのバージョンに互換性がないため、この機能は現在利用できません。",
+      "REMOTE_HANDSHAKE_TIMEOUT": "リモートサービスの応答がタイムアウトしました。既存のセッションは保持されています。しばらくしてから再試行してください。"
+    },
     "description": "SSH ホストを管理し、接続先の識別情報を確認します。",
     "targets": "SSH ホスト",
     "import": "SSH config を読み込む",
@@ -1692,8 +1698,6 @@
     "bind": "リポジトリを関連付ける",
     "executionHost": "実行ホスト",
     "local": "ローカル",
-    "endSessions": "リモートセッションを終了",
-    "endSessionsDescription": "{{host}} のすべての Chat と Terminal セッションを終了しますか？",
     "sync": "更新",
     "unbind": "紐付け解除",
     "hostAccounts": "ホストのエージェントとアカウント",

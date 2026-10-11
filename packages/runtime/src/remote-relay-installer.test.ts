@@ -1,10 +1,10 @@
 import { expect, test } from 'bun:test';
-import { mkdtemp, rm, writeFile, mkdir, readFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile, mkdir, readFile, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Duplex } from 'node:stream';
 import { RemoteRelayInstaller } from './remote-relay-installer.ts';
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { quotePosix } from './remote-node-resolution.ts';
 import type { SshTransport } from './ssh-transport.ts';
@@ -106,7 +106,8 @@ test('a verified host toolchain skips Node download and uses isolated dependency
           commands.push(command);
           let output = '';
           if (command === 'uname -sm') output = 'Linux x86_64\n';
-          if (command.includes('command -v node 2>')) output = '/opt/host node/bin/node\n';
+          if (command.includes('command -v node 2>') && !command.includes('relay.token'))
+            output = '/opt/host node/bin/node\n';
           if (command.includes('HEARTH_NODE_TOOLCHAIN'))
             output = `HEARTH_NODE_TOOLCHAIN ${JSON.stringify({ nodePath: '/opt/host node/bin/node', version, abi: version.startsWith('v22') ? '127' : '137', platform: 'linux', arch: 'x64' })}\nHEARTH_NPM_PATH /opt/host node/bin/npm\nHEARTH_NPM_VERSION\n10.9.3\n`;
           if (command.includes('HEARTH_UPLOAD_OK')) output = 'HEARTH_UPLOAD_OK\n';
@@ -151,6 +152,8 @@ test.skipIf(!existsSync('/bin/csh'))(
     const marker = join(root, 'launched');
     try {
       await mkdir(bin, { recursive: true });
+      await mkdir(join(root, '.hearth', 'remote'), { recursive: true });
+      await writeFile(join(root, '.hearth', 'remote', 'relay.token'), 'a'.repeat(64));
       await writeFile(join(root, 'manifest.json'), JSON.stringify({ buildId: 'a'.repeat(64) }));
       for (const name of ['relay.mjs', 'package.json', 'package-lock.json'])
         await writeFile(join(root, name), '{}');
@@ -168,6 +171,7 @@ case "$*" in
   *HEARTH_NODE_TOOLCHAIN*) printf '%s\\n' ${quotePosix('HEARTH_NODE_TOOLCHAIN ' + toolchain)} ;;
   --version) echo v24.21.0 ;;
   *--bridge*) touch ${quotePosix(marker)} ;;
+  *Buffer.from*) exec ${quotePosix(execFileSync('which', ['node'], { encoding: 'utf8' }).trim())} "$@" ;;
   *renameSync*) exec ${quotePosix(process.execPath)} "$@" ;;
   *) exit 0 ;;
 esac
@@ -242,3 +246,227 @@ esac
     }
   },
 );
+
+for (const mode of ['healthy', 'busy-old', 'idle-old', 'legacy-old', 'unresponsive'] as const)
+  test(`read-only relay probe handles ${mode} without installing dependencies`, async () => {
+    const root = await mkdtemp(join(tmpdir(), 'hearth-relay-probe-'));
+    const buildId = 'a'.repeat(64);
+    const incarnation = '11111111-1111-4111-8111-111111111111';
+    const commands: string[] = [];
+    const requests: string[] = [];
+    const { encodeRemoteFrame, RemoteFrameDecoder } = await import('./remote-frame.ts');
+    try {
+      await writeFile(join(root, 'manifest.json'), JSON.stringify({ buildId }));
+      const transport = {
+        async exec(command: string) {
+          commands.push(command);
+          if (commands.length > 3) throw new Error('Deployment started after idle retirement');
+          if (command.includes('Buffer.from')) {
+            let sent = false;
+            const decoder = new RemoteFrameDecoder((request: any) => {
+              if (request.kind === 'relay.ping')
+                stream.push(encodeRemoteFrame({ kind: 'relay.pong', id: request.id }));
+              if (request.kind === 'request') {
+                requests.push(request.method);
+                stream.push(
+                  encodeRemoteFrame({
+                    kind: 'response',
+                    id: request.id,
+                    ok: true,
+                    result: {
+                      buildId: 'old',
+                      incarnation,
+                      blockers: mode === 'idle-old' ? [] : ['running-terminal'],
+                      activeRequests: 0,
+                      stopped: mode === 'idle-old',
+                    },
+                  }),
+                );
+                if (mode === 'idle-old') stream.push(null);
+              }
+            });
+            const stream = new Duplex({
+              read() {
+                if (sent) return;
+                sent = true;
+                this.push(
+                  encodeRemoteFrame(
+                    mode === 'unresponsive'
+                      ? { kind: 'relay.unavailable', reason: 'unresponsive' }
+                      : {
+                          kind: 'relay.hello',
+                          protocolVersion: 1,
+                          buildId: mode === 'healthy' ? buildId : 'old',
+                          incarnation,
+                          platform: 'linux',
+                          arch: 'x64',
+                          homePath: '/home/test',
+                          capabilities: ['busy-old', 'idle-old'].includes(mode)
+                            ? ['relay-lifecycle']
+                            : [],
+                        },
+                  ),
+                );
+              },
+              write(bytes, _encoding, done) {
+                decoder.feed(bytes);
+                done();
+              },
+            });
+            return stream;
+          }
+          const output = command === 'uname -sm' ? 'Linux x86_64\n' : '/opt/node\n';
+          let sent = false;
+          return new Duplex({
+            read() {
+              if (sent) return;
+              sent = true;
+              this.push(output);
+              this.push(null);
+            },
+            write(_bytes, _encoding, done) {
+              done();
+            },
+          });
+        },
+      } as SshTransport;
+      const installer = new RemoteRelayInstaller(root, root);
+      if (mode === 'idle-old')
+        Object.defineProperty(installer, 'download', {
+          value: async () => {
+            throw new Error('Deployment started after idle retirement');
+          },
+        });
+      if (mode === 'unresponsive')
+        await expect(installer.attach(transport)).rejects.toMatchObject({
+          code: 'REMOTE_SERVICE_UNRESPONSIVE',
+        });
+      else if (mode === 'idle-old')
+        await expect(installer.attach(transport)).rejects.toThrow(
+          'Deployment started after idle retirement',
+        );
+      else {
+        const client = await installer.attach(transport);
+        expect(client.buildCompatible).toBe(mode === 'healthy');
+        client.close();
+      }
+      if (mode === 'idle-old') expect(commands.length).toBeGreaterThan(3);
+      else expect(commands).toHaveLength(3);
+      expect(requests).toEqual(
+        ['busy-old', 'idle-old'].includes(mode) ? ['sshRelay.stopIfIdle'] : [],
+      );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+for (const scenario of [
+  { saved: 'valid', fallback: 'path', absent: false },
+  { saved: 'missing', fallback: 'path', absent: false },
+  { saved: 'broken', fallback: 'bundled', absent: false },
+  { saved: 'missing', fallback: 'path', absent: true },
+] as const)
+  test(`relay probe selects a runnable Node with ${scenario.saved} saved path and ${scenario.absent ? 'absent' : 'live'} service`, async () => {
+    const root = await mkdtemp(join(tmpdir(), 'hearth-probe-node-'));
+    const buildId = 'a'.repeat(64);
+    const node = execFileSync('which', ['node'], { encoding: 'utf8' }).trim();
+    const saved = join(root, 'old tools', 'node');
+    const fallback = join(
+      root,
+      scenario.fallback === 'bundled' ? '.hearth/relay-releases/test/node-test/bin' : 'new tools',
+      'node',
+    );
+    const { dirname } = await import('node:path');
+    const { encodeRemoteFrame, RemoteFrameDecoder } = await import('./remote-frame.ts');
+    let selected: string | undefined;
+    let launched = false;
+    try {
+      await mkdir(join(root, '.hearth/remote'), { recursive: true });
+      await mkdir(dirname(saved), { recursive: true });
+      await mkdir(dirname(fallback), { recursive: true });
+      await writeFile(join(root, 'manifest.json'), JSON.stringify({ buildId }));
+      await writeFile(join(root, '.hearth/remote/relay.token'), 'b'.repeat(64));
+      await writeFile(join(root, '.hearth/remote/relay-node'), saved);
+      await symlink(node, fallback);
+      if (scenario.saved === 'valid') await symlink(node, saved);
+      if (scenario.saved === 'broken')
+        await writeFile(saved, '#!/bin/sh\nexit 1\n', { mode: 0o700 });
+      const transport = {
+        async exec(command: string) {
+          if (launched) throw new Error('Deployment reached');
+          if (command.includes('Buffer.from')) {
+            launched = true;
+            expect(command).toContain(quotePosix(quotePosix(selected!)).slice(1, -1));
+            let sent = false;
+            const decoder = new RemoteFrameDecoder((message: any) => {
+              if (message.kind === 'relay.ping')
+                stream.push(encodeRemoteFrame({ kind: 'relay.pong', id: message.id }));
+            });
+            const stream = new Duplex({
+              read() {
+                if (sent) return;
+                sent = true;
+                this.push(
+                  encodeRemoteFrame(
+                    scenario.absent
+                      ? { kind: 'relay.unavailable', reason: 'absent' }
+                      : {
+                          kind: 'relay.hello',
+                          protocolVersion: 1,
+                          buildId,
+                          incarnation: '11111111-1111-4111-8111-111111111111',
+                          platform: 'linux',
+                          arch: 'x64',
+                          homePath: root,
+                          capabilities: [],
+                        },
+                  ),
+                );
+              },
+              write(bytes, _encoding, done) {
+                decoder.feed(bytes);
+                done();
+              },
+            });
+            return stream;
+          }
+          const output =
+            command === 'uname -sm'
+              ? 'Linux x86_64\n'
+              : execFileSync('/bin/sh', ['-c', command], {
+                  encoding: 'utf8',
+                  env: { ...process.env, HOME: root, PATH: `${dirname(fallback)}:/usr/bin:/bin` },
+                });
+          if (command !== 'uname -sm') selected = output.trim();
+          let sent = false;
+          return new Duplex({
+            read() {
+              if (sent) return;
+              sent = true;
+              this.push(output);
+              this.push(null);
+            },
+            write(_bytes, _encoding, done) {
+              done();
+            },
+          });
+        },
+      } as SshTransport;
+      const installer = new RemoteRelayInstaller(root, root);
+      Object.defineProperty(installer, 'download', {
+        value: async () => {
+          throw new Error('Deployment reached');
+        },
+      });
+      if (scenario.absent)
+        await expect(installer.attach(transport)).rejects.toThrow('Deployment reached');
+      else {
+        const client = await installer.attach(transport);
+        expect(client.buildCompatible).toBe(true);
+        client.close();
+      }
+      expect(selected).toBe(scenario.saved === 'valid' ? saved : fallback);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });

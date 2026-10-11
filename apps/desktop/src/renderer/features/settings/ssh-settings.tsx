@@ -8,7 +8,6 @@ import {
   LinkOffIcon,
   Key01Icon,
   PlugSocketIcon,
-  StopCircleIcon,
 } from '@hugeicons/core-free-icons';
 import { useTranslation } from 'react-i18next';
 import {
@@ -40,7 +39,11 @@ import {
 } from '@hearth/ui/components/dialog';
 import { SettingsPageHeader, SettingsSectionPanel, SettingsRow } from './settings-section';
 import { useAppStore } from '../../store/app-store';
-import { useSshWorkspaceState, withSshAuthentication } from '../../store/ssh-workspace-state';
+import {
+  sshErrorMessage,
+  useSshWorkspaceState,
+  withSshAuthentication,
+} from '../../store/ssh-workspace-state';
 
 // Show a directed connection between two ports using the shared icon geometry.
 const SshPortForwardIcon: ComponentProps<typeof HugeiconsIcon>['icon'] = [
@@ -111,7 +114,6 @@ export function SshSettings() {
   const [busy, setBusy] = useState(false);
   const [forwardTarget, setForwardTarget] = useState<SshTarget>();
   const [providerTarget, setProviderTarget] = useState<SshTarget>();
-  const [ending, setEnding] = useState<SshTarget>();
   const refresh = useCallback(async () => {
     const [profiles, states] = await Promise.all([
       window.hearth.sshTargets.list(),
@@ -144,7 +146,7 @@ export function SshSettings() {
       await operation();
       await refresh();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : String(error));
+      toast.error(sshErrorMessage(error));
     } finally {
       setBusy(false);
     }
@@ -239,13 +241,6 @@ export function SshSettings() {
                   onClick={() => setProviderTarget(target)}
                 />
                 <SshHostAction
-                  label={t('ssh.endSessions')}
-                  icon={StopCircleIcon}
-                  variant="destructive-ghost"
-                  disabled={busy}
-                  onClick={() => setEnding(target)}
-                />
-                <SshHostAction
                   label={t('ssh.passwordless.manage')}
                   icon={Key01Icon}
                   iconClassName={cn(
@@ -313,7 +308,10 @@ export function SshSettings() {
             if (!open && !busy) setDeleting(undefined);
           }}
         >
-          <DialogContent closeLabel={t('ssh.cancel')}>
+          <DialogContent
+            closeLabel={t('ssh.cancel')}
+            className="max-h-[85vh] overflow-y-auto [overflow-wrap:anywhere] sm:max-w-[min(40rem,calc(100vw-2rem))]"
+          >
             <DialogHeader>
               <DialogTitle>{t('ssh.remove')}</DialogTitle>
               <DialogDescription>
@@ -345,42 +343,6 @@ export function SshSettings() {
       ) : null}
       {providerTarget ? (
         <SshProviderSettings target={providerTarget} onClose={() => setProviderTarget(undefined)} />
-      ) : null}
-      {ending ? (
-        <Dialog
-          open
-          onOpenChange={(open) => {
-            if (!open && !busy) setEnding(undefined);
-          }}
-        >
-          <DialogContent closeLabel={t('ssh.cancel')}>
-            <DialogHeader>
-              <DialogTitle>{t('ssh.endSessions')}</DialogTitle>
-              <DialogDescription>
-                {t('ssh.endSessionsDescription', { host: ending.label })}
-              </DialogDescription>
-            </DialogHeader>
-            <DialogFooter>
-              <Button variant="outline" disabled={busy} onClick={() => setEnding(undefined)}>
-                {t('ssh.cancel')}
-              </Button>
-              <Button
-                variant="destructive"
-                disabled={busy}
-                onClick={() =>
-                  void run(async () => {
-                    await withSshAuthentication(ending.id, () =>
-                      window.hearth.sshTargets.endSessions(ending.id),
-                    );
-                    setEnding(undefined);
-                  })
-                }
-              >
-                {t('ssh.endSessions')}
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
       ) : null}
       {editing ? (
         <SshProfileDialog
@@ -505,7 +467,10 @@ export function SshProfileDialog({
           if (!open && !busy) onClose();
         }}
       >
-        <DialogContent closeLabel={t('ssh.cancel')} className="max-h-[85vh] overflow-y-auto">
+        <DialogContent
+          closeLabel={t('ssh.cancel')}
+          className="max-h-[85vh] overflow-y-auto [overflow-wrap:anywhere] sm:max-w-[min(40rem,calc(100vw-2rem))]"
+        >
           <DialogHeader>
             <DialogTitle>
               {t(keyOnly ? 'ssh.passwordless.manage' : existing ? 'ssh.edit' : 'ssh.add')}
@@ -558,7 +523,7 @@ export function SshProfileDialog({
                     if (checked === true) setConfigurationRequested(true);
                   }}
                 />
-                <div className="flex flex-col gap-2">
+                <div className="flex min-w-0 flex-1 flex-col gap-2">
                   <FieldLabel htmlFor="ssh-passwordless">{t('ssh.passwordless.label')}</FieldLabel>
                   <FieldDescription>{t('ssh.passwordless.description')}</FieldDescription>
                 </div>
@@ -575,7 +540,9 @@ export function SshProfileDialog({
                       {authorization.username}@{authorization.host}:{authorization.port}
                     </FieldDescription>
                     {authorization.fingerprint ? (
-                      <FieldDescription>{authorization.fingerprint}</FieldDescription>
+                      <FieldDescription className="break-all">
+                        {authorization.fingerprint}
+                      </FieldDescription>
                     ) : null}
                     {authorization.operationId &&
                     ['configuring', 'revoking'].includes(authorization.status) &&
@@ -635,7 +602,10 @@ export function SshProfileDialog({
             if (!open && !busy) setRevoking(undefined);
           }}
         >
-          <DialogContent closeLabel={t('ssh.cancel')}>
+          <DialogContent
+            closeLabel={t('ssh.cancel')}
+            className="max-h-[85vh] overflow-y-auto [overflow-wrap:anywhere] sm:max-w-[min(40rem,calc(100vw-2rem))]"
+          >
             <DialogHeader>
               <DialogTitle>{t('ssh.passwordless.revoke')}</DialogTitle>
               <DialogDescription>
@@ -792,7 +762,10 @@ function SshAuthenticationPrompt({ prompt }: { prompt: SshPrompt }) {
         if (!open && !busy) void answer(false);
       }}
     >
-      <DialogContent closeLabel={t('ssh.cancel')}>
+      <DialogContent
+        closeLabel={t('ssh.cancel')}
+        className="max-h-[85vh] overflow-y-auto [overflow-wrap:anywhere] sm:max-w-[min(40rem,calc(100vw-2rem))]"
+      >
         <DialogHeader>
           <DialogTitle>{t(hostKey ? 'ssh.trustTitle' : 'ssh.authentication')}</DialogTitle>
           <DialogDescription>
@@ -894,7 +867,10 @@ function SshForwardDialog({ target, onClose }: { target: SshTarget; onClose(): v
         if (!open && !busy) onClose();
       }}
     >
-      <DialogContent closeLabel={t('ssh.cancel')}>
+      <DialogContent
+        closeLabel={t('ssh.cancel')}
+        className="max-h-[85vh] overflow-y-auto [overflow-wrap:anywhere] sm:max-w-[min(40rem,calc(100vw-2rem))]"
+      >
         <DialogHeader>
           <DialogTitle>
             {target.label} · {t('ssh.portForward')}
@@ -941,7 +917,10 @@ function SshForwardDialog({ target, onClose }: { target: SshTarget; onClose(): v
           </FieldGroup>
           {forwards.map((forward) => (
             <div key={forward.id} className="flex items-center justify-between gap-2">
-              <code className="break-all" style={{ fontSize: 'var(--code-font-size)' }}>
+              <code
+                className="min-w-0 flex-1 break-all"
+                style={{ fontSize: 'var(--code-font-size)' }}
+              >
                 127.0.0.1:{forward.localPort} → {forward.remoteHost}:{forward.remotePort}
               </code>
               <Button

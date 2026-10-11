@@ -167,14 +167,7 @@ async function run() {
   );
   await wait();
   assert(document.body.textContent?.includes('Build host'), 'SSH host list did not load.');
-  for (const label of [
-    '连接',
-    '端口转发',
-    '主机智能体与账号',
-    '结束远程会话',
-    '编辑主机',
-    '移除',
-  ]) {
+  for (const label of ['连接', '端口转发', '主机智能体与账号', '编辑主机', '移除']) {
     const action = document.querySelector(`button[aria-label="${label}"]`);
     assert(
       action?.querySelector('svg') && !action.textContent?.trim(),

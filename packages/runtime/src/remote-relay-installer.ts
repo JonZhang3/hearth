@@ -1,3 +1,4 @@
+import { REMOTE_RELAY_PROBE_SCRIPT } from './remote-relay-probe.ts';
 import {
   resolveRemoteNode,
   quotePosix,
@@ -79,6 +80,41 @@ export class RemoteRelayInstaller {
       throw new Error('Invalid SSH relay build manifest.');
     const buildId = manifest.buildId;
     const remote = await this.detect(transport);
+    const existing = await this.probe(transport, remote);
+    if (existing) {
+      existing.buildCompatible = existing.hello?.buildId === buildId;
+      if (existing.buildCompatible || !existing.hello?.capabilities.includes('relay-lifecycle'))
+        return existing;
+      try {
+        const retired = await existing.request('sshRelay.stopIfIdle', {}, { timeoutMs: 30_000 });
+        if (!retired.stopped) return existing;
+        // The reply precedes endpoint cleanup. Do not reconnect to the retiring incarnation.
+        await new Promise<void>((resolve, reject) => {
+          const timer = setTimeout(
+            () =>
+              reject(
+                new HearthRuntimeError(
+                  'REMOTE_SERVICE_UNRESPONSIVE',
+                  'The remote service did not finish shutting down.',
+                  true,
+                ),
+              ),
+            5_000,
+          );
+          existing.onClose(() => {
+            clearTimeout(timer);
+            resolve();
+          });
+          if (existing.isClosed) {
+            clearTimeout(timer);
+            resolve();
+          }
+        });
+      } catch (error) {
+        existing.close();
+        throw error;
+      }
+    }
     const existingNode = await resolveRemoteNode(remote, (script, timeoutMs) =>
       command(transport, script, undefined, timeoutMs),
     );
@@ -235,17 +271,99 @@ export class RemoteRelayInstaller {
           )
         : `export PATH=${existingNode ? quotePosix(posix.dirname(existingNode.nodePath)) : `${posixRoot}/${nodeDirectory}/bin`}:"$PATH"; exec ${posixNode} ${posixRoot}/relay.mjs --bridge`;
     const channel = await transport.exec(shellCommand(launch));
-    const client = new RemoteRpcClient(channel, 30_000);
-    const hello = await client.ready;
+    const client = new RemoteRpcClient(channel, 70_000);
+    let hello;
+    try {
+      hello = await client.ready;
+      await client.checkHealth();
+    } catch (error) {
+      client.close();
+      throw error;
+    }
     if (hello.platform !== remote.platform || hello.arch !== remote.arch) {
       client.close();
       throw new HearthRuntimeError(
         'REMOTE_RELAY_INCOMPATIBLE',
-        'The SSH host is running a different relay build. End its sessions before upgrading the host service.',
+        'The remote service platform does not match this SSH host.',
       );
     }
     client.buildCompatible = hello.buildId === buildId;
     return client;
+  }
+
+  /** Attempts a read-only attach before requiring a new toolchain or deploying dependencies. */
+  private async probe(
+    transport: SshTransport,
+    remote: RemotePlatform,
+  ): Promise<RemoteRpcClient | undefined> {
+    const locate =
+      remote.platform === 'win32'
+        ? remotePowerShell(
+            `if (-not (Test-Path (Join-Path $env:USERPROFILE '.hearth/remote/relay.token'))) { return }
+function Select-Node($candidate) {
+  if (-not $candidate -or -not (Test-Path -LiteralPath $candidate -PathType Leaf)) { return $false }
+  try {
+    & $candidate --input-type=commonjs -e 'require("node:net");require("node:crypto")' *> $null
+    return $LASTEXITCODE -eq 0
+  } catch { return $false }
+}
+$file = Join-Path $env:USERPROFILE '.hearth/remote/relay-node'
+if (Test-Path $file) {
+  $saved = (Get-Content -LiteralPath $file -Raw).Trim()
+  if (Select-Node $saved) { Write-Output $saved; return }
+}
+foreach ($node in @(Get-ChildItem (Join-Path $env:USERPROFILE '.hearth/relay-releases/*/node-*/node.exe') -ErrorAction SilentlyContinue)) {
+  if (Select-Node $node.FullName) { Write-Output $node.FullName; return }
+}
+$cmd = Get-Command node -ErrorAction SilentlyContinue
+if ($cmd -and (Select-Node $cmd.Source)) { Write-Output $cmd.Source }`,
+          )
+        : `/bin/sh -c ${quotePosix(
+            [
+              'if test -f "$HOME/.hearth/remote/relay.token"; then :; else exit; fi;',
+              // A saved executable may disappear after a host toolchain upgrade.
+              `select_node() { test -n "$1" && test -x "$1" && "$1" --input-type=commonjs -e 'require("node:net");require("node:crypto")' >/dev/null 2>&1; };`,
+              'if test -f "$HOME/.hearth/remote/relay-node"; then saved=$(cat "$HOME/.hearth/remote/relay-node"); if select_node "$saved"; then printf "%s\\n" "$saved"; exit; fi; fi;',
+              'for file in "$HOME"/.hearth/relay-releases/*/node-*/bin/node; do if select_node "$file"; then printf "%s\\n" "$file"; exit; fi; done;',
+              'node=$(command -v node 2>/dev/null || true); if select_node "$node"; then printf "%s\\n" "$node"; fi; true',
+            ].join(' '),
+          )}`;
+    const node = (await command(transport, locate)).trim();
+    if (!node) return undefined;
+    if (node.includes('\n') || node.includes('\r'))
+      throw new HearthRuntimeError(
+        'REMOTE_NODE_INVALID',
+        'The saved remote executable path is invalid.',
+      );
+    const probeScript = `eval(Buffer.from('${Buffer.from(REMOTE_RELAY_PROBE_SCRIPT).toString('base64')}', 'base64').toString())`;
+    const launch =
+      remote.platform === 'win32'
+        ? remotePowerShell(
+            `& ${quotePowerShell(node)} --input-type=commonjs -e ${quotePowerShell(probeScript)}`,
+          )
+        : `/bin/sh -c ${quotePosix(`exec ${quotePosix(node)} --input-type=commonjs -e ${quotePosix(probeScript)}`)}`;
+    const client = new RemoteRpcClient(await transport.exec(launch), 15_000);
+    try {
+      const hello = await client.ready;
+      if (hello.platform !== remote.platform || hello.arch !== remote.arch)
+        throw new HearthRuntimeError(
+          'REMOTE_RELAY_INCOMPATIBLE',
+          'The remote service platform does not match this SSH host.',
+        );
+      await client.checkHealth();
+      return client;
+    } catch (error) {
+      client.close();
+      if (error instanceof HearthRuntimeError && error.code === 'REMOTE_SERVICE_ABSENT')
+        return undefined;
+      throw new HearthRuntimeError(
+        'REMOTE_SERVICE_UNRESPONSIVE',
+        'The remote service is not responding. Existing sessions have been preserved.',
+        true,
+        undefined,
+        { reason: error instanceof Error ? error.message : String(error) },
+      );
+    }
   }
 
   private async detect(transport: SshTransport): Promise<RemotePlatform> {

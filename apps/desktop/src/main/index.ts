@@ -2351,7 +2351,7 @@ function registerDesktopHandlers(): void {
     return (await requireRuntimeClient()).request(
       'sshConnection.connect',
       { id: SshConnectionProfileIdSchema.parse(id) },
-      600_000,
+      900_000,
     );
   });
   ipcMain.handle('hearth:ssh-connection:disconnect', async (event, id: unknown) => {
@@ -2366,13 +2366,6 @@ function registerDesktopHandlers(): void {
       'sshConnection.answer',
       SshPromptAnswerSchema.parse(input),
     );
-  });
-  ipcMain.handle('hearth:ssh-connection:end-sessions', async (event, id: unknown) => {
-    assertTrustedSender(event);
-    return (await requireRuntimeClient()).request('sshRelay.stop', {}, 900_000, {
-      kind: 'ssh',
-      connectionProfileId: SshConnectionProfileIdSchema.parse(id),
-    });
   });
   ipcMain.handle('hearth:ssh-passwordless:list', async (event) => {
     assertTrustedSender(event);

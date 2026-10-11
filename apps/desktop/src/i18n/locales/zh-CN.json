@@ -1642,6 +1642,12 @@
     "viewPreview": "查看预览"
   },
   "ssh": {
+    "relayMessages": {
+      "REMOTE_SERVICE_UNRESPONSIVE": "远程服务暂时没有响应，已有会话已保留。请稍后重新连接。",
+      "REMOTE_RELAY_UPGRADE_PENDING": "已有会话仍可使用。结束正在运行的任务和终端、保存未保存的内容后，远程服务会自动更新。",
+      "REMOTE_RELAY_UPGRADE_REQUIRED": "远程服务版本不兼容，暂时无法使用此功能。",
+      "REMOTE_HANDSHAKE_TIMEOUT": "远程服务响应时间过长，已有会话已保留。请稍后重试。"
+    },
     "description": "管理 SSH 主机并验证连接身份。",
     "targets": "SSH 主机",
     "import": "导入 SSH config",
@@ -1692,8 +1698,6 @@
     "bind": "绑定仓库",
     "executionHost": "执行主机",
     "local": "本机",
-    "endSessions": "结束远程会话",
-    "endSessionsDescription": "结束 {{host}} 上运行中的所有 Chat 和 Terminal 会话？",
     "sync": "刷新",
     "unbind": "解除绑定",
     "hostAccounts": "主机智能体与账号",

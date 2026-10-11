@@ -20,7 +20,7 @@ export interface RemoteRelayHost {
 
 /** Restricts the SSH relay to host-owned services; desktop native APIs stay outside this boundary. */
 export function isRemoteRelayMethod(method: string): boolean {
-  if (method === 'sshRelay.stop') return true;
+  if (['sshRelay.stop', 'sshRelay.status', 'sshRelay.stopIfIdle'].includes(method)) return true;
   return (
     /^(project\.(list|add|clone|create|sync|directory\.(?:list|resolve)|icon\.read|remove\.inspect)|workspace\.(createOptions|references\.search|create|update|remove(?:\.inspect)?|detach\.inspect)|workspaceSession\.(get|update|listAgentSummaries|agentSnapshot|agentHistory)|files\.(listDirectory|read|writeText|writeTextConditional|createEntry|renameEntry|copyEntry|search|watch|unwatch|resolveReference|resolveReferences)|git\.|chat\.|provider\.|terminal\.|browser\.localServers\.list|script\.)$/.test(
       method,
@@ -36,6 +36,8 @@ export class RemoteRelayServer {
   private readonly receipts: RemoteOperationStore;
   private readonly hello: RemoteRelayHello;
   private active = 0;
+  private draining = false;
+  private readonly blockers: () => string[];
   private readonly eventPumps = new Set<() => void>();
   private readonly onShutdown?: () => Promise<void>;
   constructor(
@@ -43,10 +45,12 @@ export class RemoteRelayServer {
     receipts: RemoteOperationStore,
     hello: Pick<RemoteRelayHello, 'buildId' | 'incarnation' | 'capabilities'>,
     onShutdown?: () => Promise<void>,
+    blockers: () => string[] = () => [],
   ) {
     this.host = host;
     this.receipts = receipts;
     this.onShutdown = onShutdown;
+    this.blockers = blockers;
     host.events.on((event) => {
       this.receipts.appendEvent(event);
       for (const pump of this.eventPumps) pump();
@@ -125,7 +129,7 @@ export class RemoteRelayServer {
           'REMOTE_METHOD_FORBIDDEN',
           'This service is not available through the SSH relay.',
         );
-      if (this.active >= 128 || active >= 64) {
+      if (this.draining || this.active >= 128 || active >= 64) {
         send({
           kind: 'response',
           id: request.id,
@@ -151,6 +155,8 @@ export class RemoteRelayServer {
               'terminal.ackData',
               'terminal.ready',
               'project.directory.resolve',
+              'sshRelay.status',
+              'sshRelay.stopIfIdle',
               // High-frequency channel updates must not consume durable mutation receipts.
               'terminal.write',
               'terminal.resize',
@@ -170,11 +176,45 @@ export class RemoteRelayServer {
               'REMOTE_SHUTDOWN_UNAVAILABLE',
               'The remote service cannot shut down through this channel.',
             );
-          if (request.method === 'sshRelay.stop') await this.onShutdown!();
-          const result = parseRuntimeResult(
-            request.method,
-            request.method === 'sshRelay.stop' ? null : await this.host.handle(request),
-          );
+          let result: unknown;
+          if (request.method === 'sshRelay.status' || request.method === 'sshRelay.stopIfIdle') {
+            const status = {
+              buildId: this.hello.buildId,
+              incarnation: this.hello.incarnation,
+              blockers: this.blockers(),
+              activeRequests: Math.max(0, this.active - 1),
+            };
+            let stopped = false;
+            if (
+              request.method === 'sshRelay.stopIfIdle' &&
+              !status.blockers.length &&
+              status.activeRequests === 0 &&
+              this.onShutdown
+            ) {
+              // No await separates the idle check and gate; other channels cannot start new work.
+              this.draining = true;
+              try {
+                await this.onShutdown();
+                stopped = true;
+              } catch (error) {
+                this.draining = false;
+                throw error;
+              }
+            }
+            result = request.method === 'sshRelay.status' ? status : { ...status, stopped };
+          } else {
+            if (request.method === 'sshRelay.stop') {
+              this.draining = true;
+              try {
+                await this.onShutdown!();
+              } catch (error) {
+                this.draining = false;
+                throw error;
+              }
+            }
+            result = request.method === 'sshRelay.stop' ? null : await this.host.handle(request);
+          }
+          result = parseRuntimeResult(request.method, result);
           response = { kind: 'response', id: request.id, ok: true, result };
         } catch (error) {
           response = { kind: 'response', id: request.id, ok: false, error: toRuntimeError(error) };

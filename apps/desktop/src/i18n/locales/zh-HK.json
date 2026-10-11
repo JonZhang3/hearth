@@ -1642,6 +1642,12 @@
     "viewPreview": "查看預覽"
   },
   "ssh": {
+    "relayMessages": {
+      "REMOTE_SERVICE_UNRESPONSIVE": "遠端服務暫時沒有回應，已有工作階段已保留。請稍後重新連線。",
+      "REMOTE_RELAY_UPGRADE_PENDING": "已有工作階段仍可使用。結束執行中的工作和終端機、儲存尚未儲存的內容後，遠端服務會自動更新。",
+      "REMOTE_RELAY_UPGRADE_REQUIRED": "遠端服務版本不相容，暫時無法使用此功能。",
+      "REMOTE_HANDSHAKE_TIMEOUT": "遠端服務回應時間過長，已有工作階段已保留。請稍後重試。"
+    },
     "description": "管理 SSH 主機並驗證連線身分。",
     "targets": "SSH 主機",
     "import": "匯入 SSH config",
@@ -1692,8 +1698,6 @@
     "bind": "綁定儲存庫",
     "executionHost": "執行主機",
     "local": "本機",
-    "endSessions": "結束遠端工作階段",
-    "endSessionsDescription": "結束 {{host}} 上執行中的所有 Chat 和 Terminal 工作階段？",
     "sync": "重新整理",
     "unbind": "解除綁定",
     "hostAccounts": "主機智能體與帳號",
