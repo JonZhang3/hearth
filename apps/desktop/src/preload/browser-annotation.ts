@@ -186,6 +186,8 @@ function startAnnotation(input: BrowserPickInput & { sessionId: string }): void 
   host.style.cssText = 'position:fixed;inset:0;z-index:2147483646;pointer-events:none';
   // Namespace copied Hearth values so the inspected page cannot supply or override annotation tokens.
   const setTheme = (theme: BrowserPickInput['theme']) => {
+    // Hearth omits the optional hover token and uses the original translucent fallback.
+    host.style.removeProperty('--hearth-browser-primary-hover');
     for (const [name, value] of Object.entries(theme))
       host.style.setProperty(`--hearth-browser-${name.slice(2)}`, value, 'important');
   };
@@ -209,7 +211,7 @@ function startAnnotation(input: BrowserPickInput & { sessionId: string }): void 
     .comment { min-height: calc(1lh + 18px); max-height: calc(4lh + 10px); min-width: 0; flex: 1; resize: none; overflow-y: hidden; border: 1px solid var(--hearth-browser-input); border-radius: 10px; background: transparent; padding: 8px 10px 0; outline: none; transition: border-color 150ms, box-shadow 150ms; }
     .comment:focus { border-color: var(--hearth-browser-ring); box-shadow: 0 0 0 3px color-mix(in srgb, var(--hearth-browser-ring) 50%, transparent); }
     .editor .primary { width: 28px; height: 28px; align-self: center; border-radius: 50%; background: var(--hearth-browser-primary); color: var(--hearth-browser-primary-foreground); }
-    .editor .primary:hover { background: color-mix(in srgb, var(--hearth-browser-primary) 90%, transparent); color: var(--hearth-browser-primary-foreground); }
+    .editor .primary:hover { background: var(--hearth-browser-primary-hover, color-mix(in srgb, var(--hearth-browser-primary) 90%, transparent)); color: var(--hearth-browser-primary-foreground); }
     .row[data-multiline=true] > .primary { align-self: flex-end; }
     .editor .primary:not([hidden]) { animation: annotation-confirm-enter 160ms cubic-bezier(.2,.8,.2,1) both; }
     @keyframes annotation-confirm-enter { from { opacity: 0; transform: scale(.8); } to { opacity: 1; transform: scale(1); } }

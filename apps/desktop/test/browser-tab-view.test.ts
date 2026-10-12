@@ -93,6 +93,7 @@ describe('Browser tab state', () => {
     const values: Record<string, string> = {
       '--primary': 'oklch(0.553 0.195 38.402)',
       '--primary-foreground': 'oklch(0.98 0.016 73.684)',
+      '--primary-hover': '#b83000',
       '--ui-font-size': '16px',
       '--ui-font-family': '"Arial", system-ui, sans-serif',
       '--unrelated': 'ignored',
@@ -100,6 +101,7 @@ describe('Browser tab state', () => {
     expect(readBrowserAnnotationTheme({ getPropertyValue: (name) => values[name] ?? '' })).toEqual({
       '--primary': 'oklch(0.553 0.195 38.402)',
       '--primary-foreground': 'oklch(0.98 0.016 73.684)',
+      '--primary-hover': '#b83000',
       '--ui-font-size': '16px',
       '--ui-font-family': '"Arial", system-ui, sans-serif',
     });

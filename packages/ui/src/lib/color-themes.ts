@@ -5,6 +5,8 @@ export type ColorField = 'accent' | 'background' | 'foreground';
 export interface ThemePalette {
   syntax: BundledTheme;
   accent: string;
+  /** Text on solid primary surfaces; custom accents use automatic contrast selection. */
+  onPrimary?: string;
   background: string;
   foreground: string;
   ansi: Record<string, string>;
@@ -76,6 +78,7 @@ export const COLOR_THEMES: readonly ColorTheme[] = [
     light: {
       syntax: 'github-light',
       accent: '#0969da',
+      onPrimary: '#ffffff',
       background: '#ffffff',
       foreground: '#24292e',
       ansi: {
@@ -100,6 +103,7 @@ export const COLOR_THEMES: readonly ColorTheme[] = [
     dark: {
       syntax: 'github-dark',
       accent: '#58a6ff',
+      onPrimary: '#24292e',
       background: '#24292e',
       foreground: '#e1e4e8',
       ansi: {
@@ -128,6 +132,7 @@ export const COLOR_THEMES: readonly ColorTheme[] = [
     light: {
       syntax: 'catppuccin-latte',
       accent: '#8839ef',
+      onPrimary: '#eff1f5',
       background: '#eff1f5',
       foreground: '#4c4f69',
       ansi: {
@@ -152,6 +157,7 @@ export const COLOR_THEMES: readonly ColorTheme[] = [
     dark: {
       syntax: 'catppuccin-mocha',
       accent: '#cba6f7',
+      onPrimary: '#1e1e2e',
       background: '#1e1e2e',
       foreground: '#cdd6f4',
       ansi: {
@@ -180,6 +186,7 @@ export const COLOR_THEMES: readonly ColorTheme[] = [
     light: {
       syntax: 'ayu-light',
       accent: '#ff9940',
+      onPrimary: '#10141c',
       background: '#fcfcfc',
       foreground: '#5c6166',
       ansi: {
@@ -204,6 +211,7 @@ export const COLOR_THEMES: readonly ColorTheme[] = [
     dark: {
       syntax: 'ayu-dark',
       accent: '#e6b450',
+      onPrimary: '#10141c',
       background: '#10141c',
       foreground: '#bfbdb6',
       ansi: {
@@ -232,6 +240,7 @@ export const COLOR_THEMES: readonly ColorTheme[] = [
     light: {
       syntax: 'gruvbox-light-medium',
       accent: '#af3a03',
+      onPrimary: '#fbf1c7',
       background: '#fbf1c7',
       foreground: '#3c3836',
       ansi: {
@@ -256,6 +265,7 @@ export const COLOR_THEMES: readonly ColorTheme[] = [
     dark: {
       syntax: 'gruvbox-dark-medium',
       accent: '#fe8019',
+      onPrimary: '#282828',
       background: '#282828',
       foreground: '#ebdbb2',
       ansi: {
@@ -284,6 +294,7 @@ export const COLOR_THEMES: readonly ColorTheme[] = [
     light: {
       syntax: 'everforest-light',
       accent: '#8da101',
+      onPrimary: '#20282c',
       background: '#fdf6e3',
       foreground: '#5c6a72',
       ansi: {
@@ -308,6 +319,7 @@ export const COLOR_THEMES: readonly ColorTheme[] = [
     dark: {
       syntax: 'everforest-dark',
       accent: '#a7c080',
+      onPrimary: '#2d353b',
       background: '#2d353b',
       foreground: '#d3c6aa',
       ansi: {
@@ -336,6 +348,7 @@ export const COLOR_THEMES: readonly ColorTheme[] = [
     light: {
       syntax: 'solarized-light',
       accent: '#268bd2',
+      onPrimary: '#001e26',
       background: '#FDF6E3',
       foreground: '#657B83',
       ansi: {
@@ -360,6 +373,7 @@ export const COLOR_THEMES: readonly ColorTheme[] = [
     dark: {
       syntax: 'solarized-dark',
       accent: '#268bd2',
+      onPrimary: '#001e26',
       background: '#002B36',
       foreground: '#839496',
       ansi: {
@@ -388,6 +402,7 @@ export const COLOR_THEMES: readonly ColorTheme[] = [
     light: {
       syntax: 'rose-pine-dawn',
       accent: '#907aa9',
+      onPrimary: '#191724',
       background: '#faf4ed',
       foreground: '#575279',
       ansi: {
@@ -412,6 +427,7 @@ export const COLOR_THEMES: readonly ColorTheme[] = [
     dark: {
       syntax: 'rose-pine',
       accent: '#c4a7e7',
+      onPrimary: '#191724',
       background: '#191724',
       foreground: '#e0def4',
       ansi: {
@@ -439,7 +455,8 @@ export const COLOR_THEMES: readonly ColorTheme[] = [
     name: 'One',
     light: {
       syntax: 'one-light',
-      accent: '#4078f2',
+      accent: '#3268dd',
+      onPrimary: '#fafafa',
       background: '#FAFAFA',
       foreground: '#383A42',
       ansi: {
@@ -464,6 +481,7 @@ export const COLOR_THEMES: readonly ColorTheme[] = [
     dark: {
       syntax: 'one-dark-pro',
       accent: '#61afef',
+      onPrimary: '#282c34',
       background: '#282c34',
       foreground: '#abb2bf',
       ansi: {
@@ -492,6 +510,7 @@ export const COLOR_THEMES: readonly ColorTheme[] = [
     light: {
       syntax: 'kanagawa-lotus',
       accent: '#4d699b',
+      onPrimary: '#f2ecbc',
       background: '#f2ecbc',
       foreground: '#545464',
       ansi: {
@@ -516,6 +535,7 @@ export const COLOR_THEMES: readonly ColorTheme[] = [
     dark: {
       syntax: 'kanagawa-wave',
       accent: '#7e9cd8',
+      onPrimary: '#1f1f28',
       background: '#1f1f28',
       foreground: '#dcd7ba',
       ansi: {
@@ -543,7 +563,8 @@ export const COLOR_THEMES: readonly ColorTheme[] = [
     name: 'Night Owl',
     light: {
       syntax: 'night-owl-light',
-      accent: '#4876d6',
+      accent: '#416bc8',
+      onPrimary: '#fbfbfb',
       background: '#FBFBFB',
       foreground: '#403f53',
       ansi: {
@@ -568,6 +589,7 @@ export const COLOR_THEMES: readonly ColorTheme[] = [
     dark: {
       syntax: 'night-owl',
       accent: '#82aaff',
+      onPrimary: '#011627',
       background: '#011627',
       foreground: '#d6deeb',
       ansi: {
@@ -596,6 +618,7 @@ export const COLOR_THEMES: readonly ColorTheme[] = [
     light: {
       syntax: 'vitesse-light',
       accent: '#1c6b48',
+      onPrimary: '#ffffff',
       background: '#ffffff',
       foreground: '#393a34',
       ansi: {
@@ -620,6 +643,7 @@ export const COLOR_THEMES: readonly ColorTheme[] = [
     dark: {
       syntax: 'vitesse-dark',
       accent: '#4d9375',
+      onPrimary: '#121212',
       background: '#121212',
       foreground: '#dbd7ca',
       ansi: {

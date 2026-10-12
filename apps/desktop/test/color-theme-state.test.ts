@@ -11,7 +11,78 @@ import {
   updateAppearanceColor,
 } from '../src/renderer/theme/color-theme-state';
 
+function contrastRatio(first: string, second: string): number {
+  const luminance = (hex: string) =>
+    [1, 3, 5]
+      .map((index) => parseInt(hex.slice(index, index + 2), 16) / 255)
+      .map((value) => (value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4))
+      .reduce((sum, value, index) => sum + value * [0.2126, 0.7152, 0.0722][index]!, 0);
+  const a = luminance(first);
+  const b = luminance(second);
+  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+}
+
 describe('color theme preferences', () => {
+  test('applies readable theme-specific primary text in both modes outside Hearth', () => {
+    for (const theme of COLOR_THEMES.filter((theme) => theme.id !== 'hearth')) {
+      for (const mode of ['light', 'dark'] as const) {
+        const variables = new Map<string, string>();
+        const root = {
+          style: {
+            setProperty: (key: string, value: string) => variables.set(key, value),
+            removeProperty: (key: string) => variables.delete(key),
+          },
+        } as unknown as HTMLElement;
+        applyAppearance({ series: theme.id, overrides: {} }, mode, root);
+        const primary = variables.get('--primary')!;
+        const text = variables.get('--primary-foreground')!;
+        expect(text).toBe(theme[mode].onPrimary!);
+        expect(text).toMatch(/^#[0-9a-f]{6}$/i);
+        expect(variables.get('--sidebar-primary-foreground')).toBe(text);
+        expect(contrastRatio(primary, text)).toBeGreaterThanOrEqual(4.5);
+        expect(contrastRatio(variables.get('--primary-hover')!, text)).toBeGreaterThanOrEqual(
+          contrastRatio(primary, text),
+        );
+      }
+    }
+  });
+
+  test('uses light text for the refined One and Night Owl light primary surfaces', () => {
+    for (const series of ['one', 'night-owl']) {
+      const { tokens } = resolveAppearance({ series, overrides: {} }, 'light');
+      expect(parseInt(tokens['primary-foreground']!.slice(1, 3), 16)).toBeGreaterThan(240);
+      expect(contrastRatio(tokens.primary!, tokens['primary-foreground']!)).toBeGreaterThanOrEqual(
+        4.5,
+      );
+    }
+  });
+
+  test('neutral edits preserve palette text while custom accents derive text and reset restores it', () => {
+    for (const theme of COLOR_THEMES.filter((theme) => theme.id !== 'hearth')) {
+      for (const mode of ['light', 'dark'] as const) {
+        let state = { series: theme.id, overrides: {} };
+        state = updateAppearanceColor(state, mode, 'background', '#112233');
+        state = updateAppearanceColor(state, mode, 'foreground', '#aabbcc');
+        expect(resolveAppearance(state, mode).tokens['primary-foreground']).toBe(
+          theme[mode].onPrimary!,
+        );
+        for (const [accent, text] of [
+          ['#ffffff', '#000000'],
+          ['#000000', '#ffffff'],
+        ]) {
+          state = updateAppearanceColor(state, mode, 'accent', accent);
+          const { tokens } = resolveAppearance(state, mode);
+          expect(tokens['primary-foreground']).toBe(text);
+          expect(tokens['sidebar-primary-foreground']).toBe(text);
+        }
+        state = updateAppearanceColor(state, mode, 'accent');
+        expect(resolveAppearance(state, mode).tokens['primary-foreground']).toBe(
+          theme[mode].onPrimary!,
+        );
+      }
+    }
+  });
+
   test('provides twelve paired palettes with loadable syntax and opaque ANSI colors', async () => {
     expect(COLOR_THEMES).toHaveLength(12);
     expect(new Set(COLOR_THEMES.map((theme) => theme.id)).size).toBe(12);

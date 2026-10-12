@@ -150,7 +150,8 @@ const ICON_VARIANTS: Record<CoreAnimation, Variants> = {
 };
 
 const VARIANT_CLASS: Record<ActionSwapButtonVariant, string> = {
-  primary: 'bg-primary text-primary-foreground hover:bg-primary/90',
+  primary:
+    'bg-primary text-primary-foreground hover:bg-[var(--primary-hover,color-mix(in_srgb,var(--primary)_90%,transparent))]',
   secondary: 'border border-border bg-card text-foreground hover:border-border',
   outline: 'border border-border bg-transparent text-foreground hover:bg-primary/5',
   ghost: 'text-muted-foreground hover:bg-primary/5 hover:text-foreground',

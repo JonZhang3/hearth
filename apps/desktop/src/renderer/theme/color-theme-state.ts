@@ -75,6 +75,10 @@ export function resolveAppearance(preferences: AppearancePreferences, mode: Colo
   const overrides = preferences.overrides[theme.id]?.[mode] ?? {};
   const colors = { ...theme[mode], ...overrides };
   const { background: bg, foreground: fg, accent } = colors;
+  // Explicit palette text stays stable when only neutral surfaces are customized.
+  const primaryForeground = overrides.accent
+    ? accentText(accent)
+    : (colors.onPrimary ?? accentText(accent));
   const card = mix(bg, fg, 0.03),
     muted = mix(bg, fg, 0.06),
     hover = mix(bg, fg, 0.08);
@@ -88,7 +92,11 @@ export function resolveAppearance(preferences: AppearancePreferences, mode: Colo
     popover: card,
     'popover-foreground': fg,
     primary: accent,
-    'primary-foreground': accentText(accent),
+    'primary-foreground': primaryForeground,
+    // An opaque hover moves away from the text color, preserving contrast on every surface.
+    ...(theme.id !== 'hearth'
+      ? { 'primary-hover': mix(accent, accentText(primaryForeground), 0.08) }
+      : {}),
     secondary: muted,
     'secondary-foreground': fg,
     muted,
@@ -101,7 +109,7 @@ export function resolveAppearance(preferences: AppearancePreferences, mode: Colo
     sidebar: card,
     'sidebar-foreground': secondaryText,
     'sidebar-primary': accent,
-    'sidebar-primary-foreground': accentText(accent),
+    'sidebar-primary-foreground': primaryForeground,
     'sidebar-accent': hover,
     'sidebar-hover': muted,
     'sidebar-accent-foreground': fg,
@@ -120,6 +128,7 @@ export function applyAppearance(
   root = document.documentElement,
 ): void {
   const { tokens, custom } = resolveAppearance(preferences, mode);
+  root.style.removeProperty('--primary-hover');
   for (const key of Object.keys(tokens)) root.style.removeProperty('--' + key);
   if (preferences.series !== 'hearth' || custom) {
     const overrides = preferences.overrides[preferences.series]?.[mode];

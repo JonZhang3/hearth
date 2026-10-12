@@ -77,6 +77,7 @@ const BROWSER_ANNOTATION_THEME_PROPERTIES = [
   '--popover-foreground',
   '--primary',
   '--primary-foreground',
+  '--primary-hover',
   '--ring',
   '--ui-font-family',
   '--ui-font-size',
