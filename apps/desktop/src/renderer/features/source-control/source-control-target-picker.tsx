@@ -36,6 +36,7 @@ interface SourceControlTargetPickerProps {
   value: string | null;
   loading?: boolean;
   onOpen?: () => void;
+  onOpenChange?: (open: boolean) => void;
   onValueChange: (value: string) => void;
 }
 
@@ -151,37 +152,39 @@ export const SourceControlTargetPicker = memo(function SourceControlTargetPicker
   value,
   loading,
   onOpen,
+  onOpenChange,
   onValueChange,
 }: SourceControlTargetPickerProps) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (!open) return;
     const frame = window.requestAnimationFrame(() => searchInputRef.current?.focus());
     return () => window.cancelAnimationFrame(frame);
   }, [open]);
 
+  const changeOpen = (nextOpen: boolean): void => {
+    setOpen(nextOpen);
+    onOpenChange?.(nextOpen);
+    if (nextOpen) onOpen?.();
+    else setQuery('');
+  };
+
   /** Applies the selected comparison target and resets transient picker state. */
   const chooseTarget = (nextValue: string): void => {
     onValueChange(nextValue);
-    setOpen(false);
-    setQuery('');
+    changeOpen(false);
+    triggerRef.current?.focus({ preventScroll: true });
   };
 
   return (
-    <MorphPopover
-      className="min-w-0 max-w-full"
-      open={open}
-      onOpenChange={(nextOpen) => {
-        setOpen(nextOpen);
-        if (nextOpen) onOpen?.();
-        if (!nextOpen) setQuery('');
-      }}
-    >
+    <MorphPopover className="min-w-0 max-w-full" open={open} onOpenChange={changeOpen}>
       <MorphPopoverTrigger>
         <Button
+          ref={triggerRef}
           type="button"
           variant="ghost"
           size="sm"

@@ -1,0 +1,88 @@
+.source-control-comparison-refs {
+  --resize-dur: 150ms;
+  grid-template-columns: minmax(0, 1fr);
+  isolation: isolate;
+  --resize-ease: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.source-control-comparison-refs[data-revealed="true"] {
+  --resize-dur: 200ms;
+}
+
+.source-control-current-branch {
+  pointer-events: auto;
+  max-width: 100%;
+}
+
+.source-control-comparison-refs[data-revealed="true"] .source-control-current-branch {
+  max-width: 40%;
+}
+
+/* Intrinsic sizing is supported by the Chromium version bundled with Electron. */
+.source-control-comparison-reveal {
+  interpolate-size: allow-keywords;
+  width: 0;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.t-resize {
+  transition:
+    width var(--resize-dur) var(--resize-ease),
+    height var(--resize-dur) var(--resize-ease);
+  will-change: width, height;
+}
+
+.source-control-comparison-content {
+  opacity: 0;
+  transform: translateX(-6px);
+  pointer-events: none;
+  transition:
+    opacity var(--resize-dur) var(--resize-ease),
+    transform var(--resize-dur) var(--resize-ease);
+}
+
+.source-control-comparison-refs[data-revealed="true"] .source-control-comparison-reveal {
+  width: max-content;
+}
+
+.source-control-comparison-refs[data-revealed="true"] .source-control-comparison-content {
+  opacity: 1;
+  transform: translateX(0);
+  pointer-events: auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .t-resize,
+  .source-control-comparison-content {
+    transition: none !important;
+  }
+}
+
+.source-control-comparison-refs[data-has-metrics="true"] {
+  grid-template-columns: minmax(0, 1fr) fit-content(60%);
+}
+
+.source-control-comparison-main {
+  grid-area: 1 / 1 / 2 / 2;
+  z-index: 1;
+  pointer-events: none;
+}
+
+/* The target expands above the summary without pushing it to another row. */
+.source-control-comparison-refs[data-revealed="true"] .source-control-comparison-main {
+  grid-column: 1 / -1;
+}
+
+.source-control-comparison-metrics {
+  grid-area: 1 / 2 / 2 / 3;
+  justify-self: end;
+  min-width: 0;
+  max-width: 100%;
+  white-space: nowrap;
+}
+
+.source-control-comparison-content {
+  background: var(--background);
+}

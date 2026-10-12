@@ -3,7 +3,6 @@ import {
   ArrowDown01Icon,
   ArrowDown02Icon,
   ArrowLeftRightIcon,
-  ArrowRight01Icon,
   ArrowUp02Icon,
   ArrowUpDoubleIcon,
   CloudDownloadIcon,
@@ -17,7 +16,6 @@ import {
   GitBranchPlusIcon,
   GitCommitHorizontalIcon,
   GitCompareArrowsIcon,
-  GitCompareIcon,
   GitMergeIcon,
   GitPullRequestCreateArrowIcon,
   GitPullRequestCreateIcon,
@@ -133,7 +131,7 @@ import {
 } from './source-control-history-graph';
 import { CommitHistoryRow, type CommitHistoryDisplayRow } from './source-control-history-row';
 import { SourceControlHistoryScope, type HistoryRefFilter } from './source-control-history-scope';
-import { SourceControlTargetPicker } from './source-control-target-picker';
+import { SourceControlComparisonRefs } from './source-control-comparison-refs';
 import { getSourceControlActionPolicy } from './source-control-action-policy';
 import { changeSourceControlPaths, commitSourceControlChanges } from './source-control-actions';
 import { SourceControlCommitMessageInput } from './source-control-commit-message-input';
@@ -2442,6 +2440,87 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
     />
   );
 
+  const comparisonMetrics = showComparisonMetrics ? (
+    <div className="source-control-summary-metrics flex min-h-5 items-center justify-end whitespace-nowrap text-xs tabular-nums">
+      {activeCompare ? (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <div
+              tabIndex={0}
+              aria-label={comparisonTooltipLabel}
+              className="min-w-0 max-w-full truncate rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              {hasComparisonMetrics ? (
+                <>
+                  {compareAhead || compareBehind ? (
+                    <span className="mr-3 inline-flex items-center gap-1.5 align-middle text-muted-foreground">
+                      {compareAhead ? (
+                        <span className="inline-flex items-center gap-0.5">
+                          <HugeiconsIcon
+                            icon={ArrowUp02Icon}
+                            strokeWidth={1.75}
+                            className="size-3 shrink-0"
+                            aria-hidden="true"
+                          />
+                          {formatNumber(compareAhead)}
+                        </span>
+                      ) : null}
+                      {compareBehind ? (
+                        <span className="inline-flex items-center gap-0.5">
+                          <HugeiconsIcon
+                            icon={ArrowDown02Icon}
+                            strokeWidth={1.75}
+                            className="size-3 shrink-0"
+                            aria-hidden="true"
+                          />
+                          {formatNumber(compareBehind)}
+                        </span>
+                      ) : null}
+                    </span>
+                  ) : null}
+                  {compareAdditions || compareDeletions ? (
+                    <span className="inline-flex items-center gap-1.5 align-middle">
+                      {compareAdditions ? (
+                        <span className="text-git-added">+{formatNumber(compareAdditions)}</span>
+                      ) : null}
+                      {compareDeletions ? (
+                        <span className="text-git-deleted">-{formatNumber(compareDeletions)}</span>
+                      ) : null}
+                    </span>
+                  ) : null}
+                </>
+              ) : (
+                <span className="text-muted-foreground">
+                  {t('sourceControl.comparisonUnavailable')}
+                </span>
+              )}
+            </div>
+          </TooltipTrigger>
+          <TooltipContent
+            side="bottom"
+            sideOffset={6}
+            className="min-w-56 flex-col items-start gap-0.5"
+          >
+            <div className="font-medium">
+              {t('sourceControl.comparisonAgainst', { target: comparisonTarget })}
+            </div>
+            {comparisonCommitSummary ? <div>{comparisonCommitSummary}</div> : null}
+            {comparisonLineSummary ? <div>{comparisonLineSummary}</div> : null}
+            {!hasComparisonLineStats ? (
+              <div>{t('sourceControl.comparisonLinesUnavailable')}</div>
+            ) : null}
+          </TooltipContent>
+        </Tooltip>
+      ) : snapshot.errors.compare ? (
+        <span className="min-w-0 truncate text-muted-foreground" title={snapshot.errors.compare}>
+          {t('sourceControl.comparisonUnavailable')}
+        </span>
+      ) : (
+        <Skeleton className="h-3 w-24" aria-label={t('sourceControl.refreshing')} />
+      )}
+    </div>
+  ) : null;
+
   return (
     <div className="source-control-panel flex h-full w-full min-h-0 min-w-0 flex-1 self-stretch flex-col overflow-hidden bg-background text-sm">
       <div
@@ -2452,124 +2531,17 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
           {foregroundRefreshing ? (
             <Spinner className="size-3.5 shrink-0" aria-label={t('sourceControl.refreshing')} />
           ) : null}
-          <HugeiconsIcon
-            icon={GitCompareIcon}
-            strokeWidth={1.8}
-            className="size-4 shrink-0 text-muted-foreground"
+          <SourceControlComparisonRefs
+            metrics={comparisonMetrics}
+            branchLabel={currentBranch}
+            branches={branches}
+            currentBranch={status.branch}
+            value={target}
+            loading={snapshot.pending.has('branches') || snapshot.pending.has('remotes')}
+            onOpen={refreshTargetBranches}
+            onValueChange={setComparisonTarget}
           />
-          <div className="flex min-w-0 flex-1 items-center gap-2">
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <span
-                  tabIndex={0}
-                  className="max-w-[40%] shrink-0 truncate rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  {currentBranch}
-                </span>
-              </TooltipTrigger>
-              <TooltipContent side="bottom" sideOffset={6}>
-                {currentBranch}
-              </TooltipContent>
-            </Tooltip>
-            <HugeiconsIcon
-              icon={ArrowRight01Icon}
-              strokeWidth={1.8}
-              className="size-3.5 shrink-0 text-muted-foreground"
-            />
-            <SourceControlTargetPicker
-              branches={branches}
-              currentBranch={status.branch}
-              value={target}
-              loading={snapshot.pending.has('branches') || snapshot.pending.has('remotes')}
-              onOpen={refreshTargetBranches}
-              onValueChange={setComparisonTarget}
-            />
-          </div>
         </div>
-        {showComparisonMetrics ? (
-          <div className="source-control-summary-metrics flex min-h-5 items-center justify-end whitespace-nowrap text-xs tabular-nums">
-            {activeCompare ? (
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <div
-                    tabIndex={0}
-                    aria-label={comparisonTooltipLabel}
-                    className="flex items-center gap-3 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  >
-                    {hasComparisonMetrics ? (
-                      <>
-                        {compareAhead || compareBehind ? (
-                          <div className="flex items-center gap-1.5 text-muted-foreground">
-                            {compareAhead ? (
-                              <span className="inline-flex items-center gap-0.5">
-                                <HugeiconsIcon
-                                  icon={ArrowUp02Icon}
-                                  strokeWidth={1.75}
-                                  className="size-3 shrink-0"
-                                  aria-hidden="true"
-                                />
-                                {formatNumber(compareAhead)}
-                              </span>
-                            ) : null}
-                            {compareBehind ? (
-                              <span className="inline-flex items-center gap-0.5">
-                                <HugeiconsIcon
-                                  icon={ArrowDown02Icon}
-                                  strokeWidth={1.75}
-                                  className="size-3 shrink-0"
-                                  aria-hidden="true"
-                                />
-                                {formatNumber(compareBehind)}
-                              </span>
-                            ) : null}
-                          </div>
-                        ) : null}
-                        {compareAdditions || compareDeletions ? (
-                          <div className="flex items-center gap-1.5">
-                            {compareAdditions ? (
-                              <span className="text-git-added">
-                                +{formatNumber(compareAdditions)}
-                              </span>
-                            ) : null}
-                            {compareDeletions ? (
-                              <span className="text-git-deleted">
-                                -{formatNumber(compareDeletions)}
-                              </span>
-                            ) : null}
-                          </div>
-                        ) : null}
-                      </>
-                    ) : (
-                      <span className="text-muted-foreground">
-                        {t('sourceControl.comparisonUnavailable')}
-                      </span>
-                    )}
-                  </div>
-                </TooltipTrigger>
-                <TooltipContent
-                  side="bottom"
-                  sideOffset={6}
-                  className="min-w-56 flex-col items-start gap-0.5"
-                >
-                  <div className="font-medium">
-                    {t('sourceControl.comparisonAgainst', { target: comparisonTarget })}
-                  </div>
-                  {comparisonCommitSummary ? <div>{comparisonCommitSummary}</div> : null}
-                  {comparisonLineSummary ? <div>{comparisonLineSummary}</div> : null}
-                  {!hasComparisonLineStats ? (
-                    <div>{t('sourceControl.comparisonLinesUnavailable')}</div>
-                  ) : null}
-                </TooltipContent>
-              </Tooltip>
-            ) : snapshot.errors.compare ? (
-              <span className="text-muted-foreground" title={snapshot.errors.compare}>
-                {t('sourceControl.comparisonUnavailable')}
-              </span>
-            ) : (
-              <Skeleton className="h-3 w-24" aria-label={t('sourceControl.refreshing')} />
-            )}
-          </div>
-        ) : null}
       </div>
 
       {status.operation !== 'none' ? (
