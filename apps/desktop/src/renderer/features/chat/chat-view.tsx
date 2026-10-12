@@ -1969,12 +1969,7 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
                         busy={Boolean(chatState?.mutation)}
                         editDisabled={
                           hasChatDraftContent(draft, chatState?.draftDocument) ||
-                          Boolean(
-                            pendingRequest ||
-                            writerBlocked ||
-                            showingPlanDecision ||
-                            compactingContext,
-                          )
+                          Boolean(pendingRequest || writerBlocked || showingPlanDecision)
                         }
                         onAction={(action, messageId) => {
                           void useAppStore
@@ -2035,21 +2030,17 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
                             onValueChange={changeDraft}
                             onSubmit={() => send()}
                             loading={running || compactingContext || submitting}
-                            allowQueue={!compactingContext}
+                            allowQueue
                             onStop={() => void interruptChatThread(tab.threadId)}
                             submitDisabled={
                               !selected ||
                               submitting ||
                               moving ||
+                              chatState?.mutation === 'compaction' ||
                               configurationPending ||
                               accountMissing
                             }
-                            readOnly={
-                              submitting ||
-                              moving ||
-                              compactingContext ||
-                              chatState?.mutation === 'queue'
-                            }
+                            readOnly={submitting || moving || chatState?.mutation === 'queue'}
                             placeholder={t('chat.placeholder')}
                             aria-label={t('chat.placeholder')}
                             submitLabel={t('chat.send')}
@@ -2066,7 +2057,14 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
                                   usage={snapshot.thread.usage}
                                   canCompact={snapshot.capabilities?.compact === true}
                                   compactDisabled={
-                                    running || submitting || moving || Boolean(chatState?.mutation)
+                                    running ||
+                                    compactingContext ||
+                                    Boolean(
+                                      snapshot.thread.activeTurnId || snapshot.thread.agentTurn,
+                                    ) ||
+                                    submitting ||
+                                    moving ||
+                                    Boolean(chatState?.mutation)
                                   }
                                 />
                               ) : null

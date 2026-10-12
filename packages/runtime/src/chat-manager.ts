@@ -2570,7 +2570,13 @@ export class ChatManager {
           !input.document?.sourcePlan
         ) {
           const thread = this.requireActiveThread(input.threadId);
-          if (thread.status === 'running' || thread.messageQueue?.items.length) {
+          if (
+            thread.status === 'running' ||
+            thread.activeTurnId ||
+            thread.agentTurn ||
+            this.compactions.has(thread.id) ||
+            thread.messageQueue?.items.length
+          ) {
             if (thread.composerBlock)
               throw new HearthRuntimeError(
                 'CHAT_WRITER_CONFLICT',
@@ -2622,7 +2628,7 @@ export class ChatManager {
     return this.enqueue(input.threadId, async () =>
       this.enqueueCommand(() => {
         const thread = this.requireActiveThread(input.threadId);
-        if (input.action === 'edit' && (thread.composerBlock || this.compactions.has(thread.id)))
+        if (input.action === 'edit' && thread.composerBlock)
           throw new HearthRuntimeError(
             'CHAT_DRAFT_BUSY',
             'The Composer is temporarily unavailable.',
@@ -2652,7 +2658,8 @@ export class ChatManager {
       thread.messageQueue.paused ||
       thread.status === 'running' ||
       thread.activeTurnId ||
-      thread.agentTurn
+      thread.agentTurn ||
+      this.compactions.has(thread.id)
     )
       return;
     if (this.pendingMessageDrains.has(thread.id)) {
@@ -2749,7 +2756,12 @@ export class ChatManager {
     if (input.action === 'session.compact')
       return this.enqueue(threadId, async () => {
         const current = this.requireActiveThread(threadId);
-        if (current.status === 'running' || this.compactions.has(threadId))
+        if (
+          current.status === 'running' ||
+          current.activeTurnId ||
+          current.agentTurn ||
+          this.compactions.has(threadId)
+        )
           throw new HearthRuntimeError(
             'COMPACTION_ALREADY_ACTIVE',
             'Wait for the active task before compacting context.',
@@ -3043,7 +3055,11 @@ export class ChatManager {
       input.source === 'agent-notification' &&
       before.agentTurn?.phase === 'waiting-agents' &&
       before.activeTurnId === null;
-    if (before.status === 'running' && !internalContinuation)
+    if (
+      this.compactions.has(before.id) ||
+      (!internalContinuation &&
+        (before.status === 'running' || before.activeTurnId || before.agentTurn))
+    )
       throw new HearthRuntimeError(
         'TURN_ALREADY_ACTIVE',
         'Wait for the current turn or stop it before sending another message.',
@@ -3519,6 +3535,17 @@ export class ChatManager {
       ...current,
       status: status === 'resolved' ? 'interrupted' : 'idle',
       activeTurnId: null,
+      // Pause before publishing: publication can immediately wake the message queue.
+      ...(status !== 'done'
+        ? {
+            messageQueue: {
+              ...(current.messageQueue ?? { items: [] }),
+              paused: true,
+              reason: stale ? 'restarted' : status === 'failed' ? 'failed' : 'stopped',
+              ...(detail ? { error: detail } : {}),
+            },
+          }
+        : {}),
       updatedAt,
     });
     const activity = ChatActivitySchema.parse({

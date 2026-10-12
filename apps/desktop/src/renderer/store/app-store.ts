@@ -3369,7 +3369,15 @@ export const useAppStore = create<AppStore>()((set, get) => {
 
     async compactChatThread(threadId) {
       const current = get().chatThreads[threadId];
-      if (!current?.snapshot || current.mutation || current.snapshot.thread.status === 'running')
+      if (
+        !current?.snapshot ||
+        current.mutation ||
+        isChatComposerSubmitting(current) ||
+        current.status === 'running' ||
+        current.snapshot.thread.status === 'running' ||
+        current.snapshot.thread.activeTurnId ||
+        current.snapshot.thread.agentTurn
+      )
         return;
       set((state) => ({
         chatThreads: {
@@ -3471,7 +3479,10 @@ export const useAppStore = create<AppStore>()((set, get) => {
           (id) => !current.snapshot!.thread.failedComposerMessageIds?.includes(id),
         ) ?? false;
       const queueSubmission =
-        current.status === 'running' || Boolean(current.snapshot.thread.messageQueue?.items.length);
+        current.status === 'running' ||
+        current.snapshot.thread.status === 'running' ||
+        Boolean(current.snapshot.thread.activeTurnId || current.snapshot.thread.agentTurn) ||
+        Boolean(current.snapshot.thread.messageQueue?.items.length);
       const previousScroll = get().chatScrollByThread[threadId];
       const messageId = crypto.randomUUID() as ChatMessageId;
       const commandId = crypto.randomUUID() as ChatCommandId;

@@ -1,5 +1,6 @@
 import '../src/renderer/index.css';
 import {
+  ChatActivitySchema,
   ChatQueuedMessageSchema,
   ThreadIdSchema,
   TurnIdSchema,
@@ -55,6 +56,7 @@ async function mount() {
       threadId,
       sequence: backend.snapshotSequence,
       thread: backend.thread,
+      activities: backend.activities,
       summaryChange: 'none',
     });
   };
@@ -105,6 +107,9 @@ async function mount() {
       };
     },
     interrupt: async () => {
+      backend.activities = backend.activities.map((activity) =>
+        activity.kind === 'compaction' ? { ...activity, status: 'resolved' } : activity,
+      );
       backend.thread = {
         ...backend.thread,
         status: 'interrupted',
@@ -147,6 +152,30 @@ async function mount() {
         };
       },
       setDraft: (draft: string) => useAppStore.getState().setChatDraft(threadId, draft),
+      stop: () => useAppStore.getState().interruptChatThread(threadId),
+      compaction: (trigger: 'manual' | 'auto') => {
+        backend.thread = {
+          ...backend.thread,
+          status: 'running',
+          activeTurnId: trigger === 'manual' ? null : TurnIdSchema.parse('fixture-turn'),
+        };
+        backend.activities = [
+          ChatActivitySchema.parse({
+            id: 'fixture-compaction',
+            threadId,
+            ordinal: 1,
+            kind: 'compaction',
+            status: 'running',
+            eventType: 'context.compaction.started',
+            title: 'Compacting context',
+            payload: { trigger },
+            ...(trigger === 'auto' ? { turnId: 'fixture-turn' } : {}),
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+          }),
+        ];
+        publish();
+      },
       fillQueue: () => {
         backend.thread.messageQueue = {
           items: Array.from({ length: 6 }, (_, i) =>

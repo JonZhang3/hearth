@@ -76,6 +76,12 @@ function fixture() {
   );
   const events = new RuntimeEventBus(RuntimeInstanceIdSchema.parse('queue-runtime'));
   const attachments = new ChatAttachments(join(directory, 'attachments'));
+  const adapter = {
+    kind: 'codex',
+    capabilities: { features: ['session.compact'] },
+    compact: async () => {},
+    cancelCompaction: async () => {},
+  };
   const providers = {
     list: () => [
       {
@@ -98,7 +104,7 @@ function fixture() {
         ],
       },
     ],
-    get: () => ({ kind: 'codex' }),
+    get: () => adapter,
   };
   const manager = new ChatManager(storage, providers as never, events, attachments);
   const sent: string[] = [];
@@ -162,6 +168,7 @@ function fixture() {
     manager,
     events,
     attachments,
+    adapter,
     sent,
     turnInputs,
     submit,
@@ -170,6 +177,153 @@ function fixture() {
     cleanup,
   };
 }
+
+for (const outcome of ['done', 'failed', 'stopped'] as const) {
+  test(`manual compaction queues messages and settles as ${outcome} without losing drafts`, async () => {
+    const f = fixture();
+    try {
+      f.finish();
+      await f.tick();
+      f.storage.saveChatThread({ ...f.storage.getChatThread(f.threadId)!, messageCount: 1 });
+      let resolve!: () => void;
+      let reject!: (error: Error) => void;
+      f.adapter.compact = () =>
+        new Promise<void>((yes, no) => {
+          resolve = yes;
+          reject = no;
+        });
+      await f.manager.action(f.threadId, { action: 'session.compact' });
+      await assert.rejects(f.manager.action(f.threadId, { action: 'session.compact' }));
+      await assert.rejects(f.manager.send({ ...f.submit('No queue'), allowQueue: false }));
+      const first = f.submit('First after compaction');
+      const [receipt, replay] = await Promise.all([f.manager.send(first), f.manager.send(first)]);
+      assert.equal(receipt.disposition, 'queued');
+      assert.deepEqual(receipt, replay);
+      await f.manager.send(f.submit('Second after compaction'));
+      f.storage.updateChatDraft(
+        f.threadId,
+        f.storage.getChatThread(f.threadId)!.draftRevision,
+        'New unsent draft',
+      );
+      await f.tick();
+      assert.deepEqual(f.sent, []);
+      if (outcome === 'done') resolve();
+      else if (outcome === 'failed') reject(new Error('Compaction failed'));
+      else {
+        await f.manager.interrupt(f.threadId);
+        resolve(); // A late success must not release a queue paused by Stop.
+      }
+      await f.tick();
+      assert.equal(f.storage.getChatThread(f.threadId)?.draft, 'New unsent draft');
+      if (outcome !== 'done') {
+        assert.deepEqual(f.sent, []);
+        assert.equal(f.storage.getChatThread(f.threadId)?.messageQueue?.items.length, 2);
+        assert.equal(
+          f.storage.getChatThread(f.threadId)?.messageQueue?.reason,
+          outcome === 'failed' ? 'failed' : 'stopped',
+        );
+        await f.manager.manageMessageQueue({ threadId: f.threadId, action: 'resume' });
+        await f.tick();
+      }
+      assert.deepEqual(f.sent, ['First after compaction']);
+      f.finish();
+      await f.tick();
+      assert.deepEqual(f.sent, ['First after compaction', 'Second after compaction']);
+    } finally {
+      await f.cleanup();
+    }
+  });
+}
+
+test('successful manual compaction preserves an existing queue pause and allows taking messages back', async () => {
+  const f = fixture();
+  try {
+    await f.manager.send(f.submit('Take back'));
+    const retained = f.submit('Keep queued');
+    await f.manager.send(retained);
+    await f.manager.interrupt(f.threadId);
+    f.finish('turn.interrupted');
+    await f.tick();
+    f.storage.saveChatThread({ ...f.storage.getChatThread(f.threadId)!, messageCount: 1 });
+    let resolve!: () => void;
+    f.adapter.compact = () =>
+      new Promise<void>((yes) => {
+        resolve = yes;
+      });
+    await f.manager.action(f.threadId, { action: 'session.compact' });
+    const item = f.storage.getChatThread(f.threadId)!.messageQueue!.items[0]!;
+    await f.manager.manageMessageQueue({
+      threadId: f.threadId,
+      action: 'edit',
+      messageId: item.messageId,
+      expectedDraftRevision: f.storage.getChatThread(f.threadId)!.draftRevision,
+    });
+    assert.equal(f.storage.getChatThread(f.threadId)?.draft, 'Take back');
+    await assert.rejects(
+      f.manager.manageMessageQueue({
+        threadId: f.threadId,
+        action: 'edit',
+        messageId: retained.messageId,
+        expectedDraftRevision: f.storage.getChatThread(f.threadId)!.draftRevision,
+      }),
+    );
+    resolve();
+    await f.tick();
+    assert.deepEqual(f.sent, []);
+    assert.equal(f.storage.getChatThread(f.threadId)?.messageQueue?.reason, 'stopped');
+    assert.equal(f.storage.getChatThread(f.threadId)?.draft, 'Take back');
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test('automatic compaction completion does not drain the queue before its turn finishes', async () => {
+  const f = fixture();
+  try {
+    for (const type of ['context.compaction.started', 'context.compaction.completed'] as const) {
+      f.events.publish({
+        eventId: randomUUID(),
+        type,
+        createdAt: new Date().toISOString(),
+        provider: 'codex',
+        providerInstanceId: ProviderInstanceIdSchema.parse('queue-provider'),
+        threadId: f.threadId,
+        turnId: TurnIdSchema.parse('initial-turn'),
+        payload: { trigger: 'auto' },
+      });
+      if (type.endsWith('.started'))
+        assert.equal(
+          (await f.manager.send(f.submit('After automatic compaction'))).disposition,
+          'queued',
+        );
+      await assert.rejects(f.manager.action(f.threadId, { action: 'session.compact' }));
+      await f.tick();
+      assert.deepEqual(f.sent, []);
+      assert.equal(f.storage.getChatThread(f.threadId)?.status, 'running');
+    }
+    f.finish();
+    await f.tick();
+    assert.deepEqual(f.sent, ['After automatic compaction']);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test('manual compaction rejects active native or logical turns even with an idle status', async () => {
+  const f = fixture();
+  try {
+    await assert.rejects(f.manager.action(f.threadId, { action: 'session.compact' }));
+    f.storage.saveChatThread({ ...f.storage.getChatThread(f.threadId)!, status: 'idle' });
+    await assert.rejects(f.manager.action(f.threadId, { action: 'session.compact' }));
+    f.storage.saveChatThread({ ...f.storage.getChatThread(f.threadId)!, activeTurnId: null });
+    await assert.rejects(f.manager.action(f.threadId, { action: 'session.compact' }));
+    assert.equal((await f.manager.send(f.submit('Wait for logical turn'))).disposition, 'queued');
+    await f.tick();
+    assert.deepEqual(f.sent, []);
+  } finally {
+    await f.cleanup();
+  }
+});
 
 test('accepts multiple queued messages idempotently and dispatches FIFO without clearing a newer draft', async () => {
   const f = fixture();
