@@ -91,6 +91,7 @@
     "approval": "需要確認",
     "question": "需要你的回答",
     "askingQuestions": "正在詢問 {{count}} 個問題",
+    "askedQuestions": "詢問了 {{count}} 個問題",
     "waitingForAnswer": "正在等待你的回答",
     "accept": "允許本次",
     "acceptForSession": "在本工作階段中允許",

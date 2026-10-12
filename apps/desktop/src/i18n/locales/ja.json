@@ -91,6 +91,7 @@
     "approval": "承認が必要です",
     "question": "回答が必要です",
     "askingQuestions": "{{count}}件の質問をしています",
+    "askedQuestions": "{{count}}件の質問をしました",
     "waitingForAnswer": "回答を待っています",
     "accept": "今回のみ許可",
     "acceptForSession": "このセッションで許可",

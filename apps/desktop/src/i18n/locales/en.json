@@ -91,6 +91,8 @@
     "approval": "Approval required",
     "question": "Your input is required",
     "askingQuestions": "Asking {{count}} questions",
+    "askedQuestions_one": "Asked {{count}} question",
+    "askedQuestions_other": "Asked {{count}} questions",
     "waitingForAnswer": "Waiting for your answer",
     "accept": "Allow once",
     "acceptForSession": "Allow for this session",
