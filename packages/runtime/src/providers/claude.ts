@@ -90,8 +90,19 @@ interface ClaudeContext {
   processObserver?: ReturnType<typeof createTrackedClaudeProcess>;
   pendingApprovals: Map<string, DecisionResolver>;
   pendingUserInputs: Map<string, DecisionResolver>;
-  activeTools: Map<string, { toolName: string; input: unknown }>;
+  activeTools: Map<string, { toolName: string; input: unknown; ownerAgentId?: string }>;
   taskAgentIds: Map<string, string>;
+  taskToolAliases?: Map<string, string>;
+  hiddenTaskIds?: Set<string>;
+  hiddenToolIds?: Set<string>;
+  sessionStateSupported?: boolean;
+  nativeRunningTurnId?: TurnId;
+  backgroundTasks?: string[];
+  pendingResult?: Record<string, unknown>;
+  taskAgentRuns?: Map<
+    string,
+    { turnId?: TurnId; runId: string; active: boolean; parentAgentId?: string; toolUseId?: string }
+  >;
   contextUsedTokens?: number;
   contextMaxTokens?: number;
   requestInputTokens?: number;
@@ -780,7 +791,11 @@ export class ClaudeAdapter implements ProviderAdapter {
         cwd: input.cwd,
         ...(processObserver ? { spawnClaudeCodeProcess: processObserver.spawn } : {}),
         pathToClaudeCodeExecutable: this.config.binaryPath,
-        env: providerEnvironment(this.config, this.environmentOverrides),
+        env: {
+          ...providerEnvironment(this.config, this.environmentOverrides),
+          // Request authoritative idle after background agents and their parent continuation.
+          CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1',
+        },
         settingSources: ['user', 'project', 'local'],
         includePartialMessages: true,
         canUseTool,
@@ -1331,7 +1346,8 @@ export class ClaudeAdapter implements ProviderAdapter {
   ): Map<number, ProviderRuntimeEvent[]> {
     if (context.contentTurnId !== context.session.activeTurnId) {
       context.contentTurnId = context.session.activeTurnId;
-      context.contentStreams = new Map();
+      for (const key of context.contentStreams?.keys() ?? [])
+        if (!key || !context.taskAgentRuns?.get(key)?.active) context.contentStreams?.delete(key);
     }
     const streams = (context.contentStreams ??= new Map());
     const key = agentId ?? '';
@@ -1346,7 +1362,7 @@ export class ClaudeAdapter implements ProviderAdapter {
         threadId: context.session.threadId,
         turnId,
         itemId,
-        ...(agentId ? { agentId } : {}),
+        ...(agentId ? { agentId, agentRunId: context.taskAgentRuns?.get(agentId)?.runId } : {}),
       });
       // Snapshot-only responses may interleave text and tools. Defer those text
       // events to the matching content entry so ordinal assignment keeps that order.
@@ -1365,12 +1381,24 @@ export class ClaudeAdapter implements ProviderAdapter {
     record: Record<string, unknown>,
     agentId: string,
   ): void {
+    if (context.hiddenToolIds?.has(agentId)) return;
+    const toolUseId = agentId;
+    agentId = context.taskToolAliases?.get(agentId) ?? agentId;
     const type = readString(record, 'type');
-    const turnId = context.session.activeTurnId ?? TurnIdSchema.parse(`agent:${agentId}`);
+    const runs = (context.taskAgentRuns ??= new Map());
+    if (!runs.has(agentId))
+      runs.set(agentId, { turnId: context.session.activeTurnId, runId: agentId, active: true });
+    const run = runs.get(agentId);
+    // Retired aliases still identify the conversation, but cannot write into its current run.
+    if (run?.toolUseId && run.toolUseId !== toolUseId) return;
+    const turnId =
+      run?.turnId ?? context.session.activeTurnId ?? TurnIdSchema.parse(`agent:${agentId}`);
     const refs = {
       threadId: context.session.threadId,
       turnId,
       agentId,
+      agentRunId: run?.runId,
+      parentAgentId: run?.parentAgentId,
     };
     const contentEvents = this.prepareContent(context, record, turnId, agentId);
     if (type === 'stream_event') {
@@ -1380,7 +1408,8 @@ export class ClaudeAdapter implements ProviderAdapter {
       if (eventType === 'content_block_start' && block?.type === 'tool_use') {
         const itemId = readString(block, 'id');
         const toolName = readString(block, 'name') ?? 'Tool';
-        if (itemId) context.activeTools.set(itemId, { toolName, input: block.input });
+        if (itemId)
+          context.activeTools.set(itemId, { toolName, input: block.input, ownerAgentId: agentId });
         this.queue.push(
           toolActivityEvent(
             this.config,
@@ -1412,7 +1441,8 @@ export class ClaudeAdapter implements ProviderAdapter {
         if (item?.type === 'tool_use') {
           const itemId = readString(item, 'id');
           const toolName = readString(item, 'name') ?? 'Tool';
-          if (itemId) context.activeTools.set(itemId, { toolName, input: item.input });
+          if (itemId)
+            context.activeTools.set(itemId, { toolName, input: item.input, ownerAgentId: agentId });
           this.queue.push(
             toolActivityEvent(
               this.config,
@@ -1437,7 +1467,7 @@ export class ClaudeAdapter implements ProviderAdapter {
             'item.updated',
             {
               toolName: 'agent',
-              toolCallId: agentId,
+              toolCallId: toolUseId,
               itemType: 'subagent',
               action: 'tool',
               outputDelta: `${progress.join('\n\n')}\n`,
@@ -1447,7 +1477,13 @@ export class ClaudeAdapter implements ProviderAdapter {
             {
               threadId: context.session.threadId,
               turnId,
-              itemId: agentId,
+              itemId: toolUseId,
+              ...(run?.parentAgentId
+                ? {
+                    agentId: run.parentAgentId,
+                    agentRunId: runs.get(run.parentAgentId)?.runId,
+                  }
+                : {}),
             },
           ),
         );
@@ -1492,7 +1528,83 @@ export class ClaudeAdapter implements ProviderAdapter {
     }
     const subtype = readString(record, 'subtype');
     const kind = subtype ?? type;
+    // Main-session init also brackets provider-triggered work after the last user turn.
+    if (
+      type === 'system' &&
+      subtype === 'init' &&
+      !context.session.activeTurnId &&
+      !context.compaction
+    ) {
+      const autonomousTurnId = TurnIdSchema.parse(id());
+      context.pendingResult = undefined;
+      context.nativeRunningTurnId = autonomousTurnId;
+      context.session = {
+        ...context.session,
+        activeTurnId: autonomousTurnId,
+        status: 'running',
+        updatedAt: now(),
+      };
+      this.queue.push(
+        runtimeEvent(
+          this.config,
+          'turn.started',
+          {},
+          {
+            threadId: context.session.threadId,
+            turnId: autonomousTurnId,
+          },
+        ),
+      );
+    }
     const turnId = context.session.activeTurnId;
+    if (type === 'system' && subtype === 'session_state_changed') {
+      context.sessionStateSupported = true;
+      if (record.state === 'running' || record.state === 'requires_action')
+        context.nativeRunningTurnId = turnId;
+      if (
+        record.state === 'idle' &&
+        turnId &&
+        (context.pendingResult || context.nativeRunningTurnId === turnId)
+      ) {
+        // An authoritative idle also closes tasks whose individual terminal edge was lost.
+        // Idle records cessation without inventing a successful child result.
+        for (const [agentId, run] of context.taskAgentRuns ?? []) {
+          if (!run.active || run.turnId !== turnId) continue;
+          run.active = false;
+          this.queue.push(
+            runtimeEvent(
+              this.config,
+              'agent.updated',
+              { status: 'idle' },
+              {
+                threadId: context.session.threadId,
+                turnId,
+                agentId,
+                agentRunId: run.runId,
+              },
+            ),
+          );
+        }
+        context.backgroundTasks = [];
+        await this.completeTurn(context, context.pendingResult ?? {});
+      }
+      return;
+    }
+    if (type === 'system' && subtype === 'background_tasks_changed') {
+      // This is a process-scoped replacement set, independent of the task edge stream.
+      context.backgroundTasks = (Array.isArray(record.tasks) ? record.tasks : []).flatMap(
+        (value) => {
+          const task = asRecord(value);
+          return task &&
+            (task.task_type === 'local_agent' || task.task_type === 'local_workflow') &&
+            typeof task.task_id === 'string'
+            ? [task.task_id]
+            : [];
+        },
+      );
+      await this.completeLegacyTurnIfIdle(context);
+      return;
+    }
     if (type === 'system' && subtype === 'init') {
       this.queue.push(
         runtimeEvent(
@@ -1729,19 +1841,59 @@ export class ClaudeAdapter implements ProviderAdapter {
         const taskId = readString(record, 'task_id');
         const announcedToolId = readString(record, 'tool_use_id');
         const taskType = readString(record, 'task_type');
+        // Hidden maintenance work must not create transcript rows through later task edges or aliases.
+        if (kind === 'task_started' && record.skip_transcript === true) {
+          if (taskId) (context.hiddenTaskIds ??= new Set()).add(taskId);
+          if (announcedToolId) (context.hiddenToolIds ??= new Set()).add(announcedToolId);
+          return;
+        }
+        if (
+          (taskId && context.hiddenTaskIds?.has(taskId)) ||
+          (announcedToolId && context.hiddenToolIds?.has(announcedToolId))
+        )
+          return;
+        const existingTaskId = taskId ? context.taskAgentIds.get(taskId) : undefined;
         const declared =
           kind === 'task_started' &&
-          record.skip_transcript !== true &&
           Boolean(announcedToolId) &&
           (taskType === 'local_agent' ||
             taskType === 'local_workflow' ||
             (!taskType && Boolean(readString(record, 'subagent_type'))));
-        if (declared && taskId && announcedToolId)
-          context.taskAgentIds.set(taskId, announcedToolId);
+        if (declared && taskId && announcedToolId) {
+          const canonicalId = existingTaskId ?? announcedToolId;
+          context.taskAgentIds.set(taskId, canonicalId);
+          (context.taskToolAliases ??= new Map()).set(announcedToolId, canonicalId);
+        }
         const toolCallId =
           (taskId ? context.taskAgentIds.get(taskId) : undefined) ??
-          (declared ? announcedToolId : undefined);
+          (declared || (announcedToolId && context.taskAgentRuns?.has(announcedToolId))
+            ? announcedToolId
+            : undefined);
         if (!toolCallId) return;
+        const runs = (context.taskAgentRuns ??= new Map());
+        if (kind === 'task_started') {
+          runs.set(toolCallId, {
+            turnId,
+            runId:
+              !existingTaskId && runs.get(toolCallId)?.active ? runs.get(toolCallId)!.runId : id(),
+            active: true,
+            toolUseId: announcedToolId ?? runs.get(toolCallId)?.toolUseId,
+            parentAgentId:
+              (announcedToolId
+                ? context.activeTools.get(announcedToolId)?.ownerAgentId
+                : undefined) ?? runs.get(toolCallId)?.parentAgentId,
+          });
+          context.contentStreams?.delete(toolCallId);
+        }
+        const run = runs.get(toolCallId);
+        if (
+          kind !== 'task_started' &&
+          announcedToolId &&
+          run?.toolUseId &&
+          announcedToolId !== run.toolUseId
+        )
+          return;
+        const taskTurnId = run?.turnId ?? turnId;
         const patch = asRecord(record.patch);
         const nativeStatus = readString(patch, 'status') ?? readString(record, 'status');
         const status =
@@ -1752,6 +1904,7 @@ export class ClaudeAdapter implements ProviderAdapter {
               : nativeStatus === 'completed'
                 ? 'completed'
                 : 'inProgress';
+        if (run && status !== 'inProgress') run.active = false;
         const description = readString(record, 'description') ?? readString(patch, 'description');
         const summary = readString(record, 'summary');
         const subagentType = readString(record, 'subagent_type');
@@ -1780,8 +1933,10 @@ export class ClaudeAdapter implements ProviderAdapter {
             },
             {
               threadId: context.session.threadId,
-              turnId,
+              turnId: taskTurnId,
               agentId: toolCallId,
+              agentRunId: run?.runId,
+              parentAgentId: run?.parentAgentId,
               itemId: toolCallId,
             },
           ),
@@ -1796,7 +1951,7 @@ export class ClaudeAdapter implements ProviderAdapter {
               : 'item.completed',
             {
               toolName: 'agent',
-              toolCallId,
+              toolCallId: run?.toolUseId ?? announcedToolId ?? toolCallId,
               itemType: 'subagent',
               action: 'tool',
               ...(description ? { title: description } : {}),
@@ -1812,7 +1967,14 @@ export class ClaudeAdapter implements ProviderAdapter {
                   : {}),
               },
             },
-            { threadId: context.session.threadId, turnId, itemId: toolCallId },
+            {
+              threadId: context.session.threadId,
+              turnId: taskTurnId,
+              itemId: run?.toolUseId ?? announcedToolId ?? toolCallId,
+              ...(run?.parentAgentId
+                ? { agentId: run.parentAgentId, agentRunId: runs.get(run.parentAgentId)?.runId }
+                : {}),
+            },
           ),
         );
       }
@@ -1872,48 +2034,76 @@ export class ClaudeAdapter implements ProviderAdapter {
       );
       context.compaction = undefined;
     } else if (type === 'result' && turnId) {
-      const failed = record?.is_error === true;
-      await this.calibrateContextUsage(context, record, turnId);
-      if (Array.isArray(record?.permission_denials) && record.permission_denials.length > 0) {
-        this.queue.push(
-          runtimeEvent(
-            this.config,
-            'claude.permission.denied',
-            { denials: record.permission_denials },
-            { threadId: context.session.threadId, turnId },
-          ),
-        );
-      }
-      const cursor =
-        context.session.resumeCursor?.provider === 'claude'
-          ? context.session.resumeCursor
-          : undefined;
+      context.pendingResult = record;
+      if (record.is_error === true) await this.completeTurn(context, record);
+      else await this.completeLegacyTurnIfIdle(context);
+    }
+    if (kind === 'task_notification' || kind === 'task_updated')
+      await this.completeLegacyTurnIfIdle(context);
+  }
+
+  /** Older CLIs have no authoritative idle signal; retain the Turn while known children run. */
+  private async completeLegacyTurnIfIdle(context: ClaudeContext): Promise<void> {
+    if (context.sessionStateSupported || !context.pendingResult) return;
+    const busy =
+      context.backgroundTasks !== undefined
+        ? context.backgroundTasks.length > 0
+        : [...(context.taskAgentRuns?.values() ?? [])].some(
+            (run) => run.active && run.turnId === context.session.activeTurnId,
+          );
+    if (!busy) await this.completeTurn(context, context.pendingResult);
+  }
+
+  /** Releases the parent identity only when the native execution is actually over. */
+  private async completeTurn(
+    context: ClaudeContext,
+    record: Record<string, unknown>,
+  ): Promise<void> {
+    const turnId = context.session.activeTurnId;
+    if (!turnId) return;
+    context.pendingResult = undefined;
+    context.nativeRunningTurnId = undefined;
+    const failed = record?.is_error === true;
+    await this.calibrateContextUsage(context, record, turnId);
+    if (Array.isArray(record?.permission_denials) && record.permission_denials.length > 0) {
       this.queue.push(
         runtimeEvent(
           this.config,
-          failed ? 'turn.failed' : 'turn.completed',
-          failed ? { message: readString(record, 'result') ?? 'Claude turn failed.' } : {},
-          {
-            threadId: context.session.threadId,
-            turnId,
-            ...(cursor
-              ? {
-                  providerRefs: {
-                    sessionId: cursor.sessionId,
-                    ...(cursor.resumeSessionAt ? { messageId: cursor.resumeSessionAt } : {}),
-                  },
-                }
-              : {}),
-          },
+          'claude.permission.denied',
+          { denials: record.permission_denials },
+          { threadId: context.session.threadId, turnId },
         ),
       );
-      context.session = {
-        ...context.session,
-        status: failed ? 'error' : 'ready',
-        activeTurnId: undefined,
-        updatedAt: now(),
-      };
     }
+    const cursor =
+      context.session.resumeCursor?.provider === 'claude'
+        ? context.session.resumeCursor
+        : undefined;
+    this.queue.push(
+      runtimeEvent(
+        this.config,
+        failed ? 'turn.failed' : 'turn.completed',
+        failed ? { message: readString(record, 'result') ?? 'Claude turn failed.' } : {},
+        {
+          threadId: context.session.threadId,
+          turnId,
+          ...(cursor
+            ? {
+                providerRefs: {
+                  sessionId: cursor.sessionId,
+                  ...(cursor.resumeSessionAt ? { messageId: cursor.resumeSessionAt } : {}),
+                },
+              }
+            : {}),
+        },
+      ),
+    );
+    context.session = {
+      ...context.session,
+      status: failed ? 'error' : 'ready',
+      activeTurnId: undefined,
+      updatedAt: now(),
+    };
   }
 
   private handlePermission(

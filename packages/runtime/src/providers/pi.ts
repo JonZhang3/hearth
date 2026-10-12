@@ -66,6 +66,10 @@ interface PiContext {
   usagePollTimer?: ReturnType<typeof setTimeout>;
   lastUsage?: { usedTokens: number; maxTokens?: number };
   manualCompaction: boolean;
+  outcome?: { status: 'completed' | 'failed' | 'interrupted'; message?: string };
+  promptPending?: boolean;
+  settledWhilePrompting?: boolean;
+  abortRequested?: boolean;
 }
 
 const PI_USAGE_POLL_INTERVAL_MS = 3_000;
@@ -351,6 +355,10 @@ export class PiAdapter implements ProviderAdapter {
       ...(input.modelSelection ? { modelSelection: input.modelSelection } : {}),
     };
     context.lastUsage = undefined;
+    context.outcome = undefined;
+    context.abortRequested = false;
+    context.promptPending = true;
+    context.settledWhilePrompting = false;
     this.startUsagePolling(context, turnId);
     void context.sdkSession
       .prompt(input.input, {
@@ -360,7 +368,18 @@ export class PiAdapter implements ProviderAdapter {
           mimeType: image.mimeType,
         })),
       })
-      .catch((error: unknown) => this.failTurn(context, error));
+      .then(
+        () => {
+          if (context.session.activeTurnId !== turnId) return;
+          context.promptPending = false;
+          if (context.settledWhilePrompting) this.handleEvent(context, { type: 'agent_settled' });
+        },
+        (error: unknown) => {
+          if (context.session.activeTurnId !== turnId) return;
+          context.promptPending = false;
+          this.failTurn(context, error);
+        },
+      );
     return {
       threadId: input.threadId,
       turnId,
@@ -370,6 +389,8 @@ export class PiAdapter implements ProviderAdapter {
 
   async interruptTurn(input: InterruptTurnInput): Promise<void> {
     const context = this.requireSession(input.threadId);
+    context.outcome = { status: 'interrupted' };
+    context.abortRequested = true;
     this.stopUsagePolling(context);
     for (const resolve of context.extensionUi.values()) resolve(undefined);
     context.extensionUi.clear();
@@ -1111,6 +1132,16 @@ export class PiAdapter implements ProviderAdapter {
         );
     } else if (type === 'message_end') {
       const message = asRecord(event?.message);
+      if (message?.role === 'assistant')
+        context.outcome = {
+          status:
+            message.stopReason === 'error'
+              ? 'failed'
+              : message.stopReason === 'aborted'
+                ? 'interrupted'
+                : 'completed',
+          message: readString(message, 'errorMessage'),
+        };
       if (message?.role === 'assistant' && Array.isArray(message.content)) {
         for (const [index, block] of message.content.entries()) {
           const item = asRecord(block);
@@ -1182,19 +1213,34 @@ export class PiAdapter implements ProviderAdapter {
         ),
       );
     } else if (type === 'agent_settled' && turnId) {
+      // The SDK emits settled from finally, before a rejected prompt reaches us.
+      if (context.promptPending) {
+        context.settledWhilePrompting = true;
+        return;
+      }
+      if (context.abortRequested) context.outcome = { status: 'interrupted' };
       this.stopUsagePolling(context);
       this.publishContextUsage(context, turnId);
       this.queue.push(
         runtimeEvent(
           this.config,
-          'turn.completed',
-          {},
+          context.outcome?.status === 'failed'
+            ? 'turn.failed'
+            : context.outcome?.status === 'interrupted'
+              ? 'turn.interrupted'
+              : 'turn.completed',
+          context.outcome?.message ? { message: context.outcome.message } : {},
           { threadId: context.session.threadId, turnId, providerRefs },
         ),
       );
       context.session = {
         ...context.session,
-        status: 'ready',
+        status:
+          context.outcome?.status === 'failed'
+            ? 'error'
+            : context.outcome?.status === 'interrupted'
+              ? 'interrupted'
+              : 'ready',
         activeTurnId: undefined,
         updatedAt: now(),
       };
@@ -1309,18 +1355,19 @@ export class PiAdapter implements ProviderAdapter {
   private failTurn(context: PiContext, error: unknown): void {
     this.stopUsagePolling(context);
     const turnId = context.session.activeTurnId;
+    if (!turnId) return;
     if (turnId)
       this.queue.push(
         runtimeEvent(
           this.config,
-          'turn.failed',
+          context.abortRequested ? 'turn.interrupted' : 'turn.failed',
           { message: error instanceof Error ? error.message : String(error) },
           { threadId: context.session.threadId, turnId },
         ),
       );
     context.session = {
       ...context.session,
-      status: 'error',
+      status: context.abortRequested ? 'interrupted' : 'error',
       activeTurnId: undefined,
       updatedAt: now(),
       lastError: error instanceof Error ? error.message : String(error),

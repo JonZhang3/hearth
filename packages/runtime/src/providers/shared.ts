@@ -35,6 +35,7 @@ export function runtimeEvent(
     threadId?: ThreadId;
     turnId?: TurnId;
     agentId?: string;
+    agentRunId?: string;
     parentAgentId?: string;
     itemId?: string;
     requestId?: string;
@@ -51,6 +52,7 @@ export function runtimeEvent(
     ...(refs?.threadId ? { threadId: refs.threadId } : {}),
     ...(refs?.turnId ? { turnId: refs.turnId } : {}),
     ...(refs?.agentId ? { agentId: refs.agentId } : {}),
+    ...(refs?.agentRunId ? { agentRunId: refs.agentRunId } : {}),
     ...(refs?.parentAgentId ? { parentAgentId: refs.parentAgentId } : {}),
     ...(refs?.itemId ? { itemId: refs.itemId } : {}),
     ...(refs?.requestId ? { requestId: refs.requestId } : {}),

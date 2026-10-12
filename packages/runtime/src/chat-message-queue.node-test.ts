@@ -1127,3 +1127,185 @@ for (const exitBeforeRejection of [false, true])
       await f.cleanup();
     }
   });
+
+test('three-level managed tasks settle original ownership after notification continuations', async () => {
+  const f = fixture();
+  try {
+    const root = f.storage.getChatThread(f.threadId)!;
+    const childId = ThreadIdSchema.parse('nested-child');
+    const grandchildId = ThreadIdSchema.parse('nested-grandchild');
+    const childTurn = TurnIdSchema.parse('child-turn');
+    const grandchildTurn = TurnIdSchema.parse('grandchild-turn');
+    const rootTurn = TurnIdSchema.parse('initial-turn');
+    for (const [id, parentId, turnId] of [
+      [childId, f.threadId, childTurn],
+      [grandchildId, childId, grandchildTurn],
+    ] as const) {
+      f.storage.createChatThread(
+        ChatThreadSchema.parse({
+          ...root,
+          id,
+          parentThreadId: parentId,
+          activeTurnId: turnId,
+          agentTurn: { logicalTurnId: turnId, phase: 'provider-running' },
+        }),
+      );
+      f.storage.enqueueChatAgentCommand({
+        id: `task-${id}`,
+        parentThreadId: parentId,
+        threadId: id,
+        rootThreadId: f.threadId,
+        rootTurnId: rootTurn,
+        ownerTurnId: parentId === f.threadId ? rootTurn : childTurn,
+        kind: 'task',
+        prompt: 'Inspect',
+        status: 'running',
+        createdAt: root.createdAt,
+        updatedAt: root.updatedAt,
+      });
+    }
+    const finishThread = (threadId: typeof childId) =>
+      f.events.publish({
+        eventId: randomUUID(),
+        type: 'turn.completed',
+        threadId,
+        turnId: f.storage.getChatThread(threadId)!.activeTurnId!,
+        provider: 'codex',
+        providerInstanceId: root.providerInstanceId!,
+        createdAt: new Date().toISOString(),
+        payload: {},
+      });
+    f.finish();
+    finishThread(childId);
+    assert.equal(f.storage.getChatThread(f.threadId)?.agentTurn?.phase, 'waiting-agents');
+    assert.equal(f.storage.getChatThread(childId)?.agentTurn?.phase, 'waiting-agents');
+    finishThread(grandchildId);
+    await f.tick();
+    assert.equal(f.storage.getChatThread(childId)?.agentTurn?.phase, 'continuation-running');
+    assert.equal(f.storage.activeChatAgentCommand(childId, 'task')?.id, `task-${childId}`);
+    finishThread(childId);
+    await f.tick();
+    assert.equal(f.storage.getChatThread(childId)?.status, 'idle');
+    assert.equal(f.storage.activeChatAgentCommand(childId, 'task'), undefined);
+    assert.equal(f.storage.getChatThread(f.threadId)?.agentTurn?.phase, 'continuation-running');
+    f.finish();
+    await f.tick();
+    assert.equal(f.storage.getChatThread(f.threadId)?.status, 'idle');
+    assert.deepEqual(f.storage.listActiveChatAgentCommands(f.threadId, rootTurn), []);
+    assert.deepEqual(f.storage.listActiveChatAgentCommands(childId, childTurn), []);
+    assert.equal(f.sent.length, 2);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+for (const exitType of ['session.exited', 'turn.interrupted'] as const)
+  test(`canceling nested tasks does not dispatch continuations on ${exitType}`, async () => {
+    const f = fixture();
+    try {
+      const root = f.storage.getChatThread(f.threadId)!;
+      const childId = ThreadIdSchema.parse('cancel-child');
+      const grandchildId = ThreadIdSchema.parse('cancel-grandchild');
+      const childTurn = TurnIdSchema.parse('cancel-child-turn');
+      const grandchildTurn = TurnIdSchema.parse('cancel-grandchild-turn');
+      const rootTurn = root.agentTurn!.logicalTurnId;
+      for (const [id, parentId, turnId] of [
+        [childId, f.threadId, childTurn],
+        [grandchildId, childId, grandchildTurn],
+      ] as const) {
+        f.storage.createChatThread(
+          ChatThreadSchema.parse({
+            ...root,
+            id,
+            parentThreadId: parentId,
+            activeTurnId: id === childId ? null : turnId,
+            agentTurn: {
+              logicalTurnId: turnId,
+              phase: id === childId ? 'waiting-agents' : 'provider-running',
+            },
+          }),
+        );
+        f.storage.enqueueChatAgentCommand({
+          id: `task-${id}`,
+          parentThreadId: parentId,
+          threadId: id,
+          rootThreadId: f.threadId,
+          rootTurnId: rootTurn,
+          ownerTurnId: parentId === f.threadId ? rootTurn : childTurn,
+          kind: 'task',
+          prompt: 'Inspect',
+          status: 'running',
+          createdAt: root.createdAt,
+          updatedAt: root.updatedAt,
+        });
+      }
+      if (exitType === 'session.exited') {
+        Object.assign(f.adapter, { hasSession: () => true });
+        f.storage.saveSession(
+          ProviderSessionSchema.parse({
+            threadId: grandchildId,
+            providerInstanceId: root.providerInstanceId,
+            provider: 'codex',
+            status: 'running',
+            activeTurnId: grandchildTurn,
+            runtimeMode: 'provider-default',
+            cwd: f.directory,
+            createdAt: root.createdAt,
+            updatedAt: root.updatedAt,
+          }),
+        );
+        f.storage.saveChatProviderAgentProjection(
+          ChatAgentDescriptorSchema.parse({
+            id: 'native-child',
+            kind: 'provider',
+            workspaceId: f.workspaceId,
+            parentThreadId: grandchildId,
+            originTurnId: grandchildTurn,
+            threadId: null,
+            providerKind: 'codex',
+            providerInstanceId: root.providerInstanceId,
+            modelId: 'model',
+            title: 'Native child',
+            detailMode: 'provider-summary',
+            status: 'running',
+            createdAt: root.createdAt,
+            updatedAt: root.updatedAt,
+          }),
+          randomUUID(),
+          'agent.started',
+        );
+      }
+      const stopped: string[] = [];
+      const exit = async (threadId: typeof grandchildId) => {
+        stopped.push(threadId);
+        if (threadId !== grandchildId) return;
+        f.events.publish({
+          eventId: randomUUID(),
+          type: exitType,
+          threadId,
+          ...(exitType === 'turn.interrupted' ? { turnId: grandchildTurn } : {}),
+          provider: 'codex',
+          providerInstanceId: root.providerInstanceId!,
+          createdAt: new Date().toISOString(),
+          payload: { reason: 'stopped' },
+        });
+        // Allow an incorrectly queued continuation to reach the Provider before teardown resumes.
+        await f.tick();
+      };
+      f.manager.sessions.stop = exit;
+      f.manager.sessions.interrupt = exit;
+      await f.manager.interrupt(f.threadId);
+      await f.tick();
+      assert.ok(stopped.includes(grandchildId));
+      assert.deepEqual(f.sent, []);
+      for (const id of [f.threadId, childId, grandchildId]) {
+        assert.equal(f.storage.getChatThread(id)?.status, 'interrupted');
+        assert.equal(f.storage.getChatThread(id)?.activeTurnId, null);
+        assert.equal(f.storage.nextChatAgentCommand(id), undefined);
+      }
+      assert.deepEqual(f.storage.listActiveChatAgentCommands(f.threadId, rootTurn), []);
+      assert.deepEqual(f.storage.listActiveChatAgentCommands(childId, childTurn), []);
+    } finally {
+      await f.cleanup();
+    }
+  });

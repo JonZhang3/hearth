@@ -100,6 +100,12 @@ interface CodexContext {
     string,
     {
       parentAgentId: string | null;
+      turnId?: TurnId;
+      runId?: string;
+      nativeTurnId?: string;
+      startedItems?: Set<string>;
+      nativeTurns?: Set<string>;
+      operationRuns?: Map<string, string>;
       status?: 'running' | 'completed' | 'failed' | 'canceled';
     }
   >;
@@ -107,6 +113,8 @@ interface CodexContext {
     string,
     {
       rpcId: string | number;
+      threadId?: string;
+      turnId?: string;
       kind: 'approval' | 'userInput';
       decisions?: unknown[];
       method?: string;
@@ -1477,6 +1485,8 @@ export class CodexAdapter implements ProviderAdapter {
             ];
     context.pending.set(requestId, {
       rpcId,
+      threadId: readString(record, 'threadId') ?? context.providerThreadId,
+      turnId: readString(record, 'turnId') ?? context.providerTurnId,
       kind,
       method,
       itemId: readString(record, 'itemId'),
@@ -1578,7 +1588,9 @@ export class CodexAdapter implements ProviderAdapter {
       context.providerTurnId;
     const turnId =
       childThread && sourceThreadId
-        ? (context.session.activeTurnId ?? TurnIdSchema.parse(`agent:${sourceThreadId}`))
+        ? (childThread.turnId ??
+          context.session.activeTurnId ??
+          TurnIdSchema.parse(`agent:${sourceThreadId}`))
         : this.resolveEventTurn(
             context,
             readString(record, 'turnId') ?? readString(asRecord(record.turn), 'id'),
@@ -1595,6 +1607,7 @@ export class CodexAdapter implements ProviderAdapter {
       ...(childThread && sourceThreadId
         ? {
             agentId: sourceThreadId,
+            agentRunId: childThread.runId,
             ...(childThread.parentAgentId ? { parentAgentId: childThread.parentAgentId } : {}),
           }
         : {}),
@@ -1603,6 +1616,42 @@ export class CodexAdapter implements ProviderAdapter {
         ? { providerRefs: { threadId: context.providerThreadId, turnId: ownedProviderTurnId } }
         : {}),
     };
+    if (method === 'turn/started' && childThread && sourceThreadId) {
+      const nativeId = readString(asRecord(record.turn), 'id') ?? readString(record, 'turnId');
+      if (nativeId && childThread.nativeTurnId !== nativeId) {
+        if (childThread.nativeTurns?.has(nativeId)) return;
+        (childThread.nativeTurns ??= new Set()).add(nativeId);
+        if (childThread.nativeTurnId || !childThread.runId) {
+          childThread.runId = nativeId;
+          childThread.turnId = context.session.activeTurnId ?? childThread.turnId;
+        }
+        childThread.nativeTurnId = nativeId;
+        childThread.status = 'running';
+        this.queue.push(
+          runtimeEvent(
+            this.config,
+            'agent.started',
+            { status: 'running' },
+            {
+              ...refs,
+              turnId: childThread.turnId ?? turnId,
+              agentRunId: childThread.runId,
+            },
+          ),
+        );
+      }
+      return;
+    }
+    // An accepted follow-up has no native turn yet; remembered turns still belong to older runs.
+    const childNativeTurnId =
+      readString(record, 'turnId') ?? readString(asRecord(record.turn), 'id');
+    if (
+      childThread &&
+      childNativeTurnId &&
+      childNativeTurnId !== childThread.nativeTurnId &&
+      (childThread.nativeTurnId || childThread.nativeTurns?.has(childNativeTurnId))
+    )
+      return;
     if (method === 'thread/name/updated') {
       if (record.threadId !== context.providerThreadId) return;
       this.queue.push(
@@ -1627,10 +1676,18 @@ export class CodexAdapter implements ProviderAdapter {
         }
       }
     } else if (method === 'turn/completed') {
-      context.pending?.clear();
       const providerStatus =
         readString(record, 'status') ?? readString(asRecord(record?.turn), 'status');
       if (childThread && sourceThreadId) {
+        const nativeId = readString(asRecord(record.turn), 'id') ?? readString(record, 'turnId');
+        if (nativeId && childThread.nativeTurnId && nativeId !== childThread.nativeTurnId) return;
+        for (const [key, pending] of context.pending ?? [])
+          if (
+            pending.threadId === sourceThreadId &&
+            (!pending.turnId || pending.turnId === nativeId)
+          )
+            context.pending.delete(key);
+        if (nativeId) (childThread.nativeTurns ??= new Set()).add(nativeId);
         const eventType =
           providerStatus === 'failed'
             ? 'agent.failed'
@@ -1677,6 +1734,12 @@ export class CodexAdapter implements ProviderAdapter {
       if (providerTurnId && context.manualCompactionTurnIds?.delete(providerTurnId)) return;
       // A repeated completion for an earlier Turn must not stop the current one.
       if (!turnId || turnId !== context.session.activeTurnId) return;
+      for (const [key, pending] of context.pending ?? [])
+        if (
+          (!pending.threadId || pending.threadId === context.providerThreadId) &&
+          (!pending.turnId || pending.turnId === providerTurnId)
+        )
+          context.pending.delete(key);
       const eventType =
         providerStatus === 'interrupted'
           ? 'turn.interrupted'
@@ -1881,9 +1944,40 @@ export class CodexAdapter implements ProviderAdapter {
       if (itemType === 'collabAgentToolCall' || itemType === 'subAgentActivity') {
         for (const childId of childIds) {
           const knownChild = childAgentThreads.get(childId);
+          const tool = readString(item, 'tool');
+          const explicitTask =
+            ['spawnAgent', 'sendInput', 'resumeAgent'].includes(tool ?? '') &&
+            method === 'item/completed' &&
+            !codexItemFailed(item) &&
+            turnId === context.session.activeTurnId &&
+            Boolean(itemId) &&
+            !knownChild?.startedItems?.has(itemId!);
+          const startedItems = knownChild?.startedItems ?? new Set<string>();
+          if (explicitTask && itemId) startedItems.add(itemId);
+          const restart = explicitTask && knownChild?.status !== 'running';
+          const operationRuns = knownChild?.operationRuns ?? new Map<string, string>();
+          const operationRun = itemId ? operationRuns.get(itemId) : undefined;
+          if (
+            !explicitTask &&
+            operationRun &&
+            knownChild?.runId &&
+            operationRun !== knownChild.runId
+          )
+            continue;
+          const runId = restart ? itemId! : (knownChild?.runId ?? itemId ?? id());
+          if (itemId) operationRuns.set(itemId, runId);
           childAgentThreads.set(childId, {
-            parentAgentId: childThread ? (sourceThreadId ?? null) : null,
-            ...(knownChild?.status ? { status: knownChild.status } : {}),
+            ...knownChild,
+            parentAgentId: knownChild
+              ? knownChild.parentAgentId
+              : childThread
+                ? (sourceThreadId ?? null)
+                : null,
+            startedItems,
+            operationRuns,
+            turnId: restart ? turnId : (knownChild?.turnId ?? turnId),
+            runId,
+            ...(restart ? { nativeTurnId: undefined, status: 'running' as const } : {}),
           });
           const activityKind = readString(item, 'kind');
           const failed = method === 'item/completed' && codexItemFailed(item);
@@ -1903,7 +1997,8 @@ export class CodexAdapter implements ProviderAdapter {
           if (
             eventType === 'agent.started' &&
             knownChild?.status &&
-            knownChild.status !== 'running'
+            knownChild.status !== 'running' &&
+            !restart
           )
             continue;
           childAgentThreads.get(childId)!.status =
@@ -1914,31 +2009,36 @@ export class CodexAdapter implements ProviderAdapter {
                 : eventType === 'agent.canceled'
                   ? 'canceled'
                   : 'running';
+          const agentRefs = {
+            threadId: context.session.threadId,
+            turnId: childAgentThreads.get(childId)!.turnId,
+            agentRunId: childAgentThreads.get(childId)!.runId,
+            agentId: childId,
+            ...(childThread && sourceThreadId ? { parentAgentId: sourceThreadId } : {}),
+            itemId,
+          };
+          const agentDetails = {
+            title: readString(item, 'agentType') ?? readString(item, 'name') ?? 'Agent',
+            description: readString(item, 'prompt') ?? readString(item, 'description') ?? undefined,
+            prompt: readString(item, 'prompt') ?? undefined,
+          };
+          // A fast task may already be terminal when acceptance arrives. Register its
+          // execution first so the projection does not mistake its result for a stale run.
+          if (restart && eventType !== 'agent.started')
+            this.queue.push(
+              runtimeEvent(
+                this.config,
+                'agent.started',
+                { ...agentDetails, status: 'running' },
+                agentRefs,
+              ),
+            );
           this.queue.push(
             runtimeEvent(
               this.config,
               eventType,
-              {
-                status:
-                  eventType === 'agent.completed'
-                    ? 'completed'
-                    : eventType === 'agent.failed'
-                      ? 'failed'
-                      : eventType === 'agent.canceled'
-                        ? 'canceled'
-                        : 'running',
-                title: readString(item, 'agentType') ?? readString(item, 'name') ?? 'Agent',
-                description:
-                  readString(item, 'prompt') ?? readString(item, 'description') ?? undefined,
-                prompt: readString(item, 'prompt') ?? undefined,
-              },
-              {
-                threadId: context.session.threadId,
-                turnId,
-                agentId: childId,
-                ...(childThread && sourceThreadId ? { parentAgentId: sourceThreadId } : {}),
-                itemId,
-              },
+              { ...agentDetails, status: childAgentThreads.get(childId)!.status },
+              agentRefs,
             ),
           );
         }

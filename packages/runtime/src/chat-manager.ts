@@ -720,6 +720,16 @@ export class ChatManager {
     await this.sessions.prepareForStartup(
       async ({ session, interruptedTurnId, recoveryStartedAt }) => {
         if (interruptedTurnId) {
+          const owner = this.storage.getChatThread(session.threadId);
+          if (owner?.agentTurn) {
+            this.storage.saveChatThread({
+              ...owner,
+              agentTurn: { ...owner.agentTurn, phase: 'stopping' },
+            });
+            await this.cancelOwnedAgentWork(owner.id, owner.agentTurn.logicalTurnId).catch(
+              () => undefined,
+            );
+          }
           this.settleInterruptedThread(
             session.threadId,
             interruptedTurnId,
@@ -2069,7 +2079,7 @@ export class ChatManager {
       parentThreadId: rootThreadId,
       parentAgentId: child.parentThreadId === rootThreadId ? null : child.parentThreadId,
       originTurnId:
-        this.storage.activeChatAgentCommand?.(child.id)?.ownerTurnId ??
+        this.storage.activeChatAgentCommand?.(child.id, 'task')?.ownerTurnId ??
         child.agentTurn?.logicalTurnId ??
         null,
       threadId: child.id,
@@ -2095,7 +2105,7 @@ export class ChatManager {
   ) {
     const timestamp = new Date().toISOString();
     const parent = this.storage.getChatThread(parentThreadId);
-    const activeParentCommand = this.storage.activeChatAgentCommand?.(parentThreadId);
+    const activeParentCommand = this.storage.activeChatAgentCommand?.(parentThreadId, 'task');
     const ownerTurnId = ownership?.ownerTurnId ?? parent?.agentTurn?.logicalTurnId ?? undefined;
     const rootThreadId =
       ownership?.rootThreadId ?? activeParentCommand?.rootThreadId ?? parentThreadId;
@@ -3381,13 +3391,21 @@ export class ChatManager {
       );
       this.publish(failed, 'immediate', { messages: [failedMessage] });
       const activeCommand = this.storage.activeChatAgentCommand?.(thread.id);
+      const taskCommand = this.storage.activeChatAgentCommand?.(thread.id, 'task');
       if (activeCommand) this.storage.updateChatAgentCommand?.(activeCommand.id, 'failed');
-      if (thread.parentThreadId && activeCommand)
+      if (taskCommand?.kind === 'task')
+        this.storage.updateChatAgentCommand?.(taskCommand.id, 'failed');
+      const ownerCommand = taskCommand?.kind === 'task' ? taskCommand : activeCommand;
+      if (current.agentTurn)
+        void this.cancelOwnedAgentWork(thread.id, current.agentTurn.logicalTurnId).catch(
+          () => undefined,
+        );
+      if (thread.parentThreadId && ownerCommand)
         this.notifyAgentParent(
           failed,
           'failed',
-          `command:${activeCommand.id}:failed:${error instanceof Error ? error.message : String(error)}`,
-          activeCommand,
+          `command:${ownerCommand.id}:failed:${error instanceof Error ? error.message : String(error)}`,
+          ownerCommand,
         );
     } finally {
       const planId = input.document?.sourcePlan?.messageId;
@@ -3447,16 +3465,24 @@ export class ChatManager {
         ? this.sessionAdapter(current.providerInstanceId, session?.providerAccountId)
         : undefined;
       if (session && adapter?.hasSession(threadId)) await this.sessions.stop(threadId);
-      for (const agent of activeProviderAgents)
+      for (const agent of activeProviderAgents) {
+        const canceled = ChatAgentDescriptorSchema.parse({
+          ...agent,
+          status: 'canceled',
+          updatedAt: new Date().toISOString(),
+        });
         this.storage.saveChatProviderAgentProjection(
-          ChatAgentDescriptorSchema.parse({
-            ...agent,
-            status: 'canceled',
-            updatedAt: new Date().toISOString(),
-          }),
+          canceled,
           `interrupt:${logicalTurnId}:${agent.id}`,
           'agent.canceled',
         );
+        this.settleProviderAgentItems(
+          canceled,
+          `interrupt:${logicalTurnId}`,
+          'agent.canceled',
+          canceled.updatedAt,
+        );
+      }
     } else if (
       current.status === 'running' &&
       (current.activeTurnId ||
@@ -3486,9 +3512,16 @@ export class ChatManager {
     const commands = this.storage.listActiveChatAgentCommands?.(threadId, logicalTurnId) ?? [];
     for (const command of commands) {
       if (command.kind === 'task' && command.threadId !== threadId) {
-        const child = this.storage.getChatThread(command.threadId);
-        if (child?.agentTurn?.logicalTurnId)
-          await this.cancelOwnedAgentWork(child.id, child.agentTurn.logicalTurnId);
+        let child = this.storage.getChatThread(command.threadId);
+        if (child?.agentTurn?.logicalTurnId) {
+          // Suppress descendant exit notifications before any asynchronous teardown.
+          child = this.storage.saveChatThread({
+            ...child,
+            agentTurn: { ...child.agentTurn, phase: 'stopping' },
+          });
+          await this.cancelOwnedAgentWork(child.id, child.agentTurn!.logicalTurnId);
+          child = this.storage.getChatThread(command.threadId) ?? child;
+        }
         this.storage.cancelChatAgentCommands(child?.id ?? command.threadId);
         if (child?.status === 'running') {
           const providerAgents = (this.storage.listChatProviderAgents?.(child.id) ?? []).filter(
@@ -4003,9 +4036,16 @@ export class ChatManager {
       return;
     }
     if (event.type === 'session.exited') {
+      const command = this.storage.activeChatAgentCommand?.(current.id, 'task');
       const turnId = current.activeTurnId ?? event.turnId;
       if (current.status === 'running' || turnId) {
         this.settleInterruptedThread(current.id, turnId, event.createdAt, event.eventId);
+        if (current.agentTurn)
+          void this.cancelOwnedAgentWork(current.id, current.agentTurn.logicalTurnId).catch(
+            () => undefined,
+          );
+        if (command) this.storage.updateChatAgentCommand?.(command.id, 'failed');
+        this.notifyAgentParent(current, 'was interrupted', event.eventId, command);
       }
       return;
     }
@@ -4027,13 +4067,33 @@ export class ChatManager {
     const thread = this.storage.getChatThread(event.threadId);
     if (!thread) return;
     const existing = this.storage.getChatProviderAgent(event.threadId, event.agentId);
+    if (
+      ['interrupted', 'failed', 'recovery-failed'].includes(thread.status) &&
+      existing &&
+      ['interrupted', 'canceled'].includes(existing.status)
+    )
+      return;
+    const newRun =
+      event.type === 'agent.started' &&
+      Boolean(event.agentRunId) &&
+      event.agentRunId !== existing?.agentRunId;
+    // Only an explicit start may replace the current execution. Late completion or
+    // content from an older execution must not settle or overwrite its successor.
+    if (
+      existing?.agentRunId &&
+      event.agentRunId &&
+      event.agentRunId !== existing.agentRunId &&
+      !newRun
+    )
+      return;
+    if (thread.agentTurn?.phase === 'stopping' && event.type === 'agent.started') return;
     const parentAgent = event.parentAgentId
       ? this.storage.getChatProviderAgent(event.threadId, event.parentAgentId)
       : undefined;
     const lifecycle = event.type.startsWith('agent.');
     const nativeStatus =
       typeof event.payload.status === 'string' ? event.payload.status : undefined;
-    const status: ChatAgentDescriptor['status'] =
+    let status: ChatAgentDescriptor['status'] =
       event.type === 'agent.completed' || nativeStatus === 'completed'
         ? 'completed'
         : event.type === 'agent.failed' || nativeStatus === 'failed'
@@ -4044,7 +4104,23 @@ export class ChatManager {
             ? 'canceled'
             : nativeStatus === 'waiting'
               ? 'waiting'
-              : (existing?.status ?? 'running');
+              : nativeStatus === 'idle' &&
+                  (!existing || ['pending', 'running', 'waiting'].includes(existing.status))
+                ? 'idle'
+                : newRun ||
+                    (existing &&
+                      ['pending', 'waiting'].includes(existing.status) &&
+                      (nativeStatus === 'running' || nativeStatus === 'inProgress'))
+                  ? 'running'
+                  : (existing?.status ?? 'running');
+    if (!newRun && existing) {
+      if (
+        ['failed', 'canceled', 'interrupted'].includes(existing.status) ||
+        (['completed', 'idle'].includes(existing.status) &&
+          ['pending', 'running', 'waiting'].includes(status))
+      )
+        status = existing.status;
+    }
     const title = limitAgentText(
       typeof event.payload.title === 'string'
         ? event.payload.title
@@ -4076,11 +4152,12 @@ export class ChatManager {
       parentThreadId: event.threadId,
       parentAgentId: event.parentAgentId ?? existing?.parentAgentId ?? null,
       originTurnId:
-        existing?.originTurnId ??
+        (!newRun ? existing?.originTurnId : undefined) ??
         parentAgent?.originTurnId ??
+        (event.turnId === thread.activeTurnId ? thread.agentTurn?.logicalTurnId : event.turnId) ??
         thread.agentTurn?.logicalTurnId ??
-        event.turnId ??
         null,
+      agentRunId: event.agentRunId ?? existing?.agentRunId,
       threadId: null,
       providerInstanceId: event.providerInstanceId ?? thread.providerInstanceId,
       providerKind: event.provider ?? existing?.providerKind ?? null,
@@ -4108,7 +4185,7 @@ export class ChatManager {
           : '';
       const message = prompt
         ? ChatMessageSchema.parse({
-            id: `${event.agentId}:prompt`,
+            id: `${event.agentId}:${event.agentRunId ?? 'legacy'}:prompt`,
             threadId: thread.id,
             turnId: event.turnId,
             itemId: event.agentId,
@@ -4122,38 +4199,10 @@ export class ChatManager {
           })
         : undefined;
       this.storage.saveChatProviderAgentProjection(agent, event.eventId, event.type, message);
-      if (status === 'completed' || status === 'failed' || status === 'canceled') {
-        const snapshot = this.storage.getChatProviderAgentSnapshot(thread.id, event.agentId);
-        for (const item of snapshot?.messages ?? []) {
-          if (item.status !== 'streaming') continue;
-          this.storage.saveChatProviderAgentProjection(
-            agent,
-            `${event.eventId}:message:${item.id}`,
-            event.type,
-            ChatMessageSchema.parse({
-              ...item,
-              status: status === 'failed' ? 'failed' : 'done',
-              interrupted: status === 'canceled',
-              updatedAt: event.createdAt,
-            }),
-          );
-        }
-        for (const item of snapshot?.activities ?? []) {
-          if (item.status !== 'pending' && item.status !== 'running') continue;
-          this.storage.saveChatProviderAgentProjection(
-            agent,
-            `${event.eventId}:activity:${item.id}`,
-            event.type,
-            ChatActivitySchema.parse({
-              ...item,
-              status: status === 'failed' ? 'failed' : 'resolved',
-              updatedAt: event.createdAt,
-            }),
-          );
-        }
-      }
+      if (['completed', 'failed', 'canceled', 'idle'].includes(status))
+        this.settleProviderAgentItems(agent, event.eventId, event.type, event.createdAt);
       this.publish(thread, 'none', { agents: [agent] });
-      if (status === 'completed' || status === 'failed' || status === 'canceled')
+      if (['completed', 'failed', 'canceled', 'idle'].includes(status))
         this.reconcileAgentTurn(thread.id, event.createdAt);
       return;
     }
@@ -4173,6 +4222,44 @@ export class ChatManager {
     if (ACTIVITY_TYPES.has(event.type)) this.applyProviderAgentActivity(thread, agent, event);
   }
 
+  /** Finalizes buffered child text and interactions on both normal and abnormal exits. */
+  private settleProviderAgentItems(
+    agent: ChatAgentDescriptor,
+    eventId: string,
+    eventType: ProviderRuntimeEvent['type'],
+    createdAt: string,
+  ): void {
+    this.flushContent(agent.parentThreadId);
+    const snapshot = this.storage.getChatProviderAgentSnapshot?.(agent.parentThreadId, agent.id);
+    for (const item of snapshot?.messages ?? []) {
+      if (item.status !== 'streaming') continue;
+      this.storage.saveChatProviderAgentProjection(
+        agent,
+        `${eventId}:message:${item.id}`,
+        eventType,
+        ChatMessageSchema.parse({
+          ...item,
+          status: agent.status === 'failed' ? 'failed' : 'done',
+          interrupted: agent.status === 'canceled' || agent.status === 'interrupted',
+          updatedAt: createdAt,
+        }),
+      );
+    }
+    for (const item of snapshot?.activities ?? []) {
+      if (item.status !== 'pending' && item.status !== 'running') continue;
+      this.storage.saveChatProviderAgentProjection(
+        agent,
+        `${eventId}:activity:${item.id}`,
+        eventType,
+        ChatActivitySchema.parse({
+          ...item,
+          status: agent.status === 'failed' ? 'failed' : 'resolved',
+          updatedAt: createdAt,
+        }),
+      );
+    }
+  }
+
   private applyProviderAgentContent(
     thread: ChatThread,
     event: BufferedContentEvent & { agentId?: string },
@@ -4181,9 +4268,12 @@ export class ChatManager {
     if (!agentId) return;
     const agent = this.storage.getChatProviderAgent(thread.id, agentId);
     if (!agent) return;
+    if (event.agentRunId && agent.agentRunId && event.agentRunId !== agent.agentRunId) return;
     const stream = event.payload.stream === 'reasoning' ? 'reasoning' : 'assistant';
     const blockId = event.payload.blockId ?? event.itemId ?? stream;
-    const id = ChatMessageIdSchema.parse(`${event.turnId}:${agentId}:${stream}:${blockId}`);
+    const id = ChatMessageIdSchema.parse(
+      `${event.agentRunId ?? event.turnId}:${agentId}:${stream}:${blockId}`,
+    );
     const existing = this.storage.getChatProviderAgentMessage(thread.id, agentId, id);
     const complete = event.type.endsWith('.completed');
     const delta = event.payload.delta;
@@ -4233,7 +4323,7 @@ export class ChatManager {
     const currentTool = ProviderToolActivityPayloadSchema.safeParse(event.payload);
     const rawIdentity =
       event.requestId ?? currentTool.data?.toolCallId ?? event.itemId ?? event.eventId;
-    const id = `${thread.id}:${agent.id}:${event.turnId ?? 'session'}:${rawIdentity}`;
+    const id = `${thread.id}:${agent.id}:${event.agentRunId ?? event.turnId ?? 'session'}:${rawIdentity}`;
     const existing = this.storage.getChatProviderAgentActivity(thread.id, agent.id, id);
     const payload = { ...(existing?.payload ?? {}), ...event.payload };
     const existingTool = existing
@@ -4466,6 +4556,13 @@ export class ChatManager {
   }
 
   private applyTurnState(thread: ChatThread, event: ProviderRuntimeEvent): void {
+    if (thread.agentTurn?.phase === 'stopping' && event.type === 'turn.completed') return;
+    if (
+      event.type === 'turn.completed' &&
+      !thread.activeTurnId &&
+      ['interrupted', 'failed', 'recovery-failed'].includes(thread.status)
+    )
+      return;
     this.flushContent(thread.id, event.turnId ?? thread.activeTurnId ?? undefined);
     this.contentBuffer.forget(thread.id, event.turnId ?? thread.activeTurnId ?? undefined);
     this.forgetCommittedMessages(thread.id);
@@ -4481,6 +4578,7 @@ export class ChatManager {
     const eventTurnId = event.turnId ?? thread.activeTurnId;
     const logicalTurnId = thread.agentTurn?.logicalTurnId ?? eventTurnId;
     const command = this.storage.activeChatAgentCommand?.(thread.id);
+    const taskCommand = this.storage.activeChatAgentCommand?.(thread.id, 'task');
     const waitingForAgents =
       terminalStatus === 'idle' &&
       Boolean(logicalTurnId) &&
@@ -4613,6 +4711,7 @@ export class ChatManager {
           'agent.canceled',
         );
         canceledAgents.push(canceled);
+        this.settleProviderAgentItems(canceled, event.eventId, 'agent.canceled', event.createdAt);
       }
       if (canceledAgents.length > 0) this.publish(next, 'none', { agents: canceledAgents });
     }
@@ -4627,6 +4726,11 @@ export class ChatManager {
         command.id,
         terminalStatus === 'idle' || terminalStatus === 'interrupted' ? 'done' : 'failed',
       );
+    if (taskCommand?.kind === 'task' && taskCommand.id !== command?.id)
+      this.storage.updateChatAgentCommand?.(
+        taskCommand.id,
+        terminalStatus === 'idle' ? 'done' : 'failed',
+      );
     if (thread.parentThreadId && eventTurnId)
       this.notifyAgentParent(
         next,
@@ -4636,7 +4740,7 @@ export class ChatManager {
             ? 'was canceled'
             : 'failed',
         `${eventTurnId}:${terminalStatus}`,
-        command,
+        taskCommand?.kind === 'task' ? taskCommand : command,
       );
     void this.drainAgentQueue(thread.id);
   }
@@ -4712,10 +4816,18 @@ export class ChatManager {
     );
     this.completions.set(thread.id, `${logicalTurnId}:${completedAt}`);
     const command = this.storage.activeChatAgentCommand?.(thread.id);
+    const taskCommand = this.storage.activeChatAgentCommand?.(thread.id, 'task');
     if (command) this.storage.updateChatAgentCommand(command.id, 'done');
+    if (taskCommand?.kind === 'task' && taskCommand.id !== command?.id)
+      this.storage.updateChatAgentCommand(taskCommand.id, 'done');
     this.publish(next, 'immediate');
     if (thread.parentThreadId)
-      this.notifyAgentParent(next, 'finished', `${logicalTurnId}:idle`, command);
+      this.notifyAgentParent(
+        next,
+        'finished',
+        `${logicalTurnId}:idle`,
+        taskCommand?.kind === 'task' ? taskCommand : command,
+      );
     void this.drainAgentQueue(thread.id);
   }
 
@@ -4932,6 +5044,32 @@ export class ChatManager {
     const current = this.storage.getChatThread(threadId);
     if (!current) return;
     const logicalTurnId = current.agentTurn?.logicalTurnId ?? turnId;
+    for (const kind of ['task', 'notification'] as const) {
+      const command = this.storage.activeChatAgentCommand?.(threadId, kind);
+      if (command) this.storage.updateChatAgentCommand?.(command.id, 'canceled');
+    }
+    const interruptedAgents: ChatAgentDescriptor[] = [];
+    if (logicalTurnId) {
+      for (const agent of this.storage.listChatProviderAgents?.(threadId) ?? []) {
+        if (
+          agent.originTurnId !== logicalTurnId ||
+          !['pending', 'running', 'waiting'].includes(agent.status)
+        )
+          continue;
+        const interrupted = ChatAgentDescriptorSchema.parse({
+          ...agent,
+          status: 'interrupted',
+          updatedAt: createdAt,
+        });
+        this.storage.saveChatProviderAgentProjection(
+          interrupted,
+          `${eventId}:agent:${agent.id}`,
+          'agent.canceled',
+        );
+        this.settleProviderAgentItems(interrupted, eventId, 'agent.canceled', createdAt);
+        interruptedAgents.push(interrupted);
+      }
+    }
     // An exited/interrupted session cannot leave its Composer submission permanently starting.
     // Retain dispatched messages because process exit alone does not prove non-execution.
     for (const submission of this.storage.listComposerSubmissions?.(threadId) ?? []) {
@@ -5012,7 +5150,11 @@ export class ChatManager {
       }
     }
     this.storage.saveChatThread(next);
-    this.publish(next, 'immediate', { messages: updatedMessages, activities: updatedActivities });
+    this.publish(next, 'immediate', {
+      messages: updatedMessages,
+      activities: updatedActivities,
+      agents: interruptedAgents,
+    });
   }
 
   /** Validates one model and normalizes its effort against the current Provider catalog. */

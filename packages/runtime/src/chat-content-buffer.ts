@@ -21,7 +21,7 @@ export class ChatContentBuffer {
   private readonly seen = new Map<string, Set<string>>();
 
   accept(event: BufferedContentEvent): ChatContentBufferResult {
-    const turnKey = `${event.threadId}\0${event.agentId ?? ''}\0${event.turnId}`;
+    const turnKey = `${event.threadId}\0${event.agentId ?? ''}\0${event.turnId}\0${event.agentRunId ?? ''}`;
     const seen = this.seen.get(turnKey) ?? new Set<string>();
     if (seen.has(event.eventId)) return { events: [], pending: false };
     seen.add(event.eventId);

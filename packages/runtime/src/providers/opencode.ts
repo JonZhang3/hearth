@@ -71,7 +71,15 @@ interface OpenCodeContext {
   manualCompaction: boolean;
   compaction?: { resolve(): void; reject(error: Error): void };
   compactionMessageIds: Set<string>;
-  childSessions: Map<string, { parentAgentId: string | null }>;
+  childSessions: Map<
+    string,
+    {
+      parentAgentId: string | null;
+      turnId?: TurnId;
+      runId?: string;
+      status?: 'running' | 'completed' | 'failed' | 'canceled';
+    }
+  >;
   agentMcpName?: string;
   sharedAgentMcp: boolean;
   dedicatedServer: boolean;
@@ -1143,6 +1151,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
     const info = asRecord(properties?.info);
     const sessionId =
       readString(properties, 'sessionID') ??
+      readString(asRecord(properties?.part), 'sessionID') ??
       readString(info, 'sessionID') ??
       readString(info, 'id');
     const type = readString(event, 'type') ?? '';
@@ -1156,7 +1165,13 @@ export class OpenCodeAdapter implements ProviderAdapter {
     ) {
       const parentAgentId = parentSessionId === context.sessionId ? null : parentSessionId;
       const existed = childSessions.has(sessionId);
-      childSessions.set(sessionId, { parentAgentId });
+      if (!existed)
+        childSessions.set(sessionId, {
+          parentAgentId,
+          turnId: context.session.activeTurnId ?? childSessions.get(parentSessionId)?.turnId,
+          runId: id(),
+          status: 'running',
+        });
       this.queue.push(
         runtimeEvent(
           this.config,
@@ -1168,7 +1183,8 @@ export class OpenCodeAdapter implements ProviderAdapter {
           },
           {
             threadId: context.session.threadId,
-            turnId: context.session.activeTurnId,
+            turnId: childSessions.get(sessionId)?.turnId,
+            agentRunId: childSessions.get(sessionId)?.runId,
             agentId: sessionId,
             ...(parentAgentId ? { parentAgentId } : {}),
           },
@@ -1180,6 +1196,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
     const agentRefs = childSession
       ? {
           agentId: sessionId!,
+          agentRunId: childSession.runId,
           ...(childSession.parentAgentId ? { parentAgentId: childSession.parentAgentId } : {}),
         }
       : {};
@@ -1211,6 +1228,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
         );
     }
     const turnId =
+      childSession?.turnId ??
       context.session.activeTurnId ??
       (childSession && sessionId ? TurnIdSchema.parse(`agent:${sessionId}`) : undefined);
     const messageId =
@@ -1385,6 +1403,13 @@ export class OpenCodeAdapter implements ProviderAdapter {
       (type === 'session.status' && asRecord(properties?.status)?.type === 'idle')
     ) {
       if (childSession && sessionId) {
+        if (
+          childSession.status === 'failed' ||
+          childSession.status === 'completed' ||
+          childSession.status === 'canceled'
+        )
+          return;
+        childSession.status = 'completed';
         this.queue.push(
           runtimeEvent(
             this.config,
@@ -1560,6 +1585,30 @@ export class OpenCodeAdapter implements ProviderAdapter {
           }),
         );
     } else if (type === 'session.status') {
+      if (childSession && sessionId) {
+        const state = readString(asRecord(properties?.status), 'type');
+        if (state !== 'busy' && state !== 'retry') return;
+        const newRun = childSession.status !== 'running';
+        if (newRun) {
+          childSession.runId = id();
+          childSession.turnId = context.session.activeTurnId ?? childSession.turnId;
+        }
+        childSession.status = 'running';
+        this.queue.push(
+          runtimeEvent(
+            this.config,
+            newRun ? 'agent.started' : 'agent.updated',
+            { status: 'running' },
+            {
+              threadId: context.session.threadId,
+              turnId: childSession.turnId ?? turnId,
+              ...agentRefs,
+              agentRunId: childSession.runId,
+            },
+          ),
+        );
+        return;
+      }
       this.queue.push(
         runtimeEvent(
           this.config,
@@ -1569,12 +1618,17 @@ export class OpenCodeAdapter implements ProviderAdapter {
         ),
       );
     } else if (type === 'session.error') {
+      const canceled = asRecord(properties?.error)?.name === 'MessageAbortedError';
       if (childSession && sessionId) {
+        childSession.status = canceled ? 'canceled' : 'failed';
         this.queue.push(
           runtimeEvent(
             this.config,
-            'agent.failed',
-            { status: 'failed', summary: JSON.stringify(properties?.error ?? properties) },
+            canceled ? 'agent.canceled' : 'agent.failed',
+            {
+              status: childSession.status,
+              summary: JSON.stringify(properties?.error ?? properties),
+            },
             { threadId: context.session.threadId, turnId, ...agentRefs },
           ),
         );
@@ -1583,14 +1637,14 @@ export class OpenCodeAdapter implements ProviderAdapter {
       this.queue.push(
         runtimeEvent(
           this.config,
-          'turn.failed',
+          canceled ? 'turn.interrupted' : 'turn.failed',
           { message: JSON.stringify(properties?.error ?? properties) },
           { threadId: context.session.threadId, turnId },
         ),
       );
       context.session = {
         ...context.session,
-        status: 'ready',
+        status: canceled ? 'interrupted' : 'error',
         activeTurnId: undefined,
         updatedAt: now(),
       };

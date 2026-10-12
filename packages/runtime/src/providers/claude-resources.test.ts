@@ -2,7 +2,11 @@ import { expect, test } from 'bun:test';
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ProviderInstanceConfigSchema, ThreadIdSchema } from '@hearth/contracts';
+import {
+  ProviderInstanceConfigSchema,
+  ProviderInstanceIdSchema,
+  ThreadIdSchema,
+} from '@hearth/contracts';
 import { InternalProcessRegistry } from '../internal-process-registry.ts';
 import { ClaudeAdapter } from './claude.ts';
 
@@ -17,7 +21,7 @@ function fixture(respond: boolean) {
     import { appendFileSync } from 'node:fs';
     import { createInterface } from 'node:readline';
     const log = ${JSON.stringify(log)};
-    appendFileSync(log, JSON.stringify({ cwd: process.cwd(), args: process.argv }) + '\\n');
+    appendFileSync(log, JSON.stringify({ cwd: process.cwd(), args: process.argv, sessionStateEvents: process.env.CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS }) + '\\n');
     createInterface({ input: process.stdin }).on('line', line => {
       const message = JSON.parse(line);
       appendFileSync(log, JSON.stringify(message) + '\\n');
@@ -91,6 +95,28 @@ test('cancels a stalled Claude command query and releases the discovery child', 
     expect(registry.list()).toEqual([]);
   } finally {
     await adapter.dispose();
+    rmSync(directory, { recursive: true, force: true });
+  }
+}, 10000);
+
+test('Claude Chat opts into authoritative session state events through the real SDK', async () => {
+  const { directory, log, registry, adapter } = fixture(true);
+  try {
+    await adapter.startSession({
+      threadId: ThreadIdSchema.parse('lifecycle-thread'),
+      providerInstanceId: ProviderInstanceIdSchema.parse('claude-resources'),
+      cwd: directory,
+      runtimeMode: 'claude-default',
+    });
+    await (adapter as any).sessions.get('lifecycle-thread').queryRuntime.initializationResult();
+    const records = readFileSync(log, 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line));
+    expect(records[0].sessionStateEvents).toBe('1');
+  } finally {
+    await adapter.dispose();
+    await expectClosed(registry);
     rmSync(directory, { recursive: true, force: true });
   }
 }, 10000);

@@ -312,6 +312,8 @@ const ChatAgentDescriptorBaseSchema = z.object({
   parentThreadId: ThreadIdSchema,
   parentAgentId: z.string().min(1).nullable().default(null),
   originTurnId: TurnIdSchema.nullable().default(null),
+  /** Identifies one execution of a reusable Provider child, independently of its conversation. */
+  agentRunId: z.string().min(1).optional(),
   providerInstanceId: ProviderInstanceIdSchema.nullable(),
   providerKind: ProviderKindSchema.nullable(),
   modelId: z.string().min(1).nullable(),

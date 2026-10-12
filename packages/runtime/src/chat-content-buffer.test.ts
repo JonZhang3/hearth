@@ -62,3 +62,18 @@ test('publishes large batches without mixing threads or streams', () => {
   expect(buffer.drain('thread').map((item) => item.payload.delta)).toEqual(['answer', ' tail']);
   expect(buffer.drain().map((item) => item.payload.delta)).toEqual([' tail']);
 });
+
+test('never coalesces two executions of the same child and native content block', () => {
+  const buffer = new ChatContentBuffer();
+  buffer.accept(event('old-first', 'old', { agentId: 'child', agentRunId: 'old' }));
+  buffer.accept(event('old-tail', ' tail', { agentId: 'child', agentRunId: 'old' }));
+  const next = buffer.accept(event('new-first', 'new', { agentId: 'child', agentRunId: 'new' }));
+  expect(next.events.map((item) => item.payload.delta)).toEqual(['new']);
+  expect(buffer.drain().map((item) => [item.agentRunId, item.payload.delta])).toEqual([
+    ['old', ' tail'],
+  ]);
+  buffer.forget(threadId, turnId);
+  expect(
+    buffer.accept(event('new-first', 'fresh', { agentId: 'child', agentRunId: 'new' })).events,
+  ).toHaveLength(1);
+});

@@ -171,6 +171,7 @@ export const ProviderRuntimeEventSchema = z.object({
   threadId: ThreadIdSchema.optional(),
   turnId: TurnIdSchema.optional(),
   agentId: z.string().min(1).optional(),
+  agentRunId: z.string().min(1).optional(),
   parentAgentId: z.string().min(1).optional(),
   itemId: z.string().optional(),
   requestId: z.string().optional(),

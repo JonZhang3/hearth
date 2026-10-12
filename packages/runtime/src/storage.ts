@@ -2632,12 +2632,15 @@ export class RuntimeStorage {
     return row ? chatAgentCommandFromRow(row) : undefined;
   }
 
-  activeChatAgentCommand(threadId: ThreadId): ChatAgentCommand | undefined {
+  activeChatAgentCommand(
+    threadId: ThreadId,
+    kind?: ChatAgentCommand['kind'],
+  ): ChatAgentCommand | undefined {
     const row = this.database
       .prepare(
-        `${CHAT_AGENT_COMMAND_SELECT} WHERE thread_id = ? AND status = 'running' ORDER BY updated_at DESC, command_id DESC LIMIT 1`,
+        `${CHAT_AGENT_COMMAND_SELECT} WHERE thread_id = ? AND status = 'running' AND (? IS NULL OR kind = ?) ORDER BY updated_at DESC, command_id DESC LIMIT 1`,
       )
-      .get(threadId) as ChatAgentCommandRow | undefined;
+      .get(threadId, kind ?? null, kind ?? null) as ChatAgentCommandRow | undefined;
     return row ? chatAgentCommandFromRow(row) : undefined;
   }
 
