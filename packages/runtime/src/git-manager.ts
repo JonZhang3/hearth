@@ -1099,6 +1099,8 @@ export class GitManager {
         timeout,
         env: {
           ...process.env,
+          // Suppress index refreshes from background reads; required mutation locks still apply.
+          GIT_OPTIONAL_LOCKS: '0',
           GIT_TERMINAL_PROMPT: '0',
           GIT_EDITOR: 'true',
           GIT_SEQUENCE_EDITOR: 'true',
@@ -1125,8 +1127,11 @@ export class GitManager {
         .trim();
       const safe = /reconcile divergent branches/i.test(sanitized)
         ? 'Git requires a strategy to reconcile divergent branches.'
-        : sanitized.split(/\r?\n/).filter(Boolean).slice(-3).join('\n') || 'Git operation failed.';
-      throw new HearthRuntimeError('GIT_OPERATION_FAILED', safe.slice(0, 1_000));
+        : sanitized || 'Git operation failed.';
+      // Git reports lock failures at the start, but remote rejection summaries at the end.
+      const message =
+        safe.length > 1_000 ? `${safe.slice(0, 400)}\n...\n${safe.slice(-595)}` : safe;
+      throw new HearthRuntimeError('GIT_OPERATION_FAILED', message);
     }
   }
 

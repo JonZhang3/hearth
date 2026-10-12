@@ -1,6 +1,17 @@
 import { strict as assert } from 'node:assert';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  unlinkSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -1148,6 +1159,191 @@ test('GitManager defers branch divergence and pins visible details to revisions'
     );
     await assert.rejects(manager.branchDivergence({ workspaceId, refs: ['--all'] }));
     await manager.close();
+  } finally {
+    storage.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('GitManager background reads preserve the index and staging respects external locks', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'hearth-git-index-lock-'));
+  const storage = new RuntimeStorage(':memory:');
+  const projectId = ProjectIdSchema.parse('project-git-index-lock');
+  const workspaceId = WorkspaceIdSchema.parse('workspace-git-index-lock');
+  try {
+    git(root, 'init', '-b', 'main');
+    git(root, 'config', 'user.name', 'Hearth Test');
+    git(root, 'config', 'user.email', 'hearth@example.invalid');
+    const tracked = join(root, 'tracked.txt');
+    writeFileSync(tracked, 'base\n');
+    git(root, 'add', 'tracked.txt');
+    git(root, 'commit', '-m', 'Initial commit');
+    writeFileSync(join(root, 'staged.txt'), 'staged\n');
+    git(root, 'add', 'staged.txt');
+    writeFileSync(join(root, 'discard.txt'), 'untracked\n');
+    const now = new Date().toISOString();
+    storage.saveProject({
+      id: projectId,
+      name: 'Index lock',
+      rootPath: root,
+      vcs: 'git',
+      createdAt: now,
+      updatedAt: now,
+    });
+    storage.syncWorkspaces(projectId, [
+      {
+        id: workspaceId,
+        projectId,
+        path: root,
+        branch: 'main',
+        head: git(root, 'rev-parse', 'HEAD'),
+        isMainWorktree: true,
+        availability: 'available',
+      },
+    ]);
+    const manager = new GitManager(storage);
+    const indexPath = join(root, '.git', 'index');
+    const indexBefore = readFileSync(indexPath);
+    // Unchanged contents with a new timestamp force status to refresh its stat cache.
+    const changedTime = new Date(statSync(tracked).mtimeMs + 10_000);
+    utimesSync(tracked, changedTime, changedTime);
+    const decorations = await manager.decorations(workspaceId);
+    assert.ok(
+      decorations.entries.some((entry) => entry.path === 'staged.txt' && entry.area === 'staged'),
+    );
+    assert.deepEqual(
+      readFileSync(indexPath),
+      indexBefore,
+      'Decorations must not refresh the index.',
+    );
+    await manager.status(workspaceId);
+    assert.deepEqual(readFileSync(indexPath), indexBefore, 'Status must not refresh the index.');
+    const context = await manager.commitMessageContext(workspaceId, 'staged');
+    assert.equal(context.source, 'staged');
+    assert.deepEqual(
+      readFileSync(indexPath),
+      indexBefore,
+      'Commit context must not refresh the index.',
+    );
+    await manager.change({
+      workspaceId,
+      action: 'discard',
+      area: 'untracked',
+      paths: ['discard.txt'],
+    });
+    assert.equal(existsSync(join(root, 'discard.txt')), false);
+    assert.deepEqual(
+      readFileSync(indexPath),
+      indexBefore,
+      'Untracked validation must not refresh the index.',
+    );
+
+    const lockPath = join(root, '.git', 'index.lock');
+    writeFileSync(lockPath, 'external owner');
+    writeFileSync(tracked, 'changed\n');
+    const whileLocked = await manager.status(workspaceId);
+    assert.ok(
+      whileLocked.entries.some(
+        (entry) => entry.path === 'tracked.txt' && entry.area === 'unstaged',
+      ),
+    );
+    await assert.rejects(
+      manager.change({ workspaceId, action: 'stage', paths: ['tracked.txt'] }),
+      (error: unknown) => {
+        assert.ok(error instanceof Error);
+        assert.equal((error as Error & { code: string }).code, 'GIT_OPERATION_FAILED');
+        assert.match(error.message, /index\.lock/);
+        assert.ok(error.message.includes('[workspace]'));
+        assert.ok(!error.message.includes(root));
+        return true;
+      },
+    );
+    assert.equal(
+      readFileSync(lockPath, 'utf8'),
+      'external owner',
+      'An external lock must remain intact.',
+    );
+    unlinkSync(lockPath);
+    const staged = await manager.change({ workspaceId, action: 'stage', paths: ['tracked.txt'] });
+    assert.ok(
+      staged.status.entries.some(
+        (entry) => entry.path === 'tracked.txt' && entry.area === 'staged',
+      ),
+    );
+    assert.equal(existsSync(lockPath), false);
+  } finally {
+    storage.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('GitManager preserves the start and rejection summary of long remote errors', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'hearth-git-long-error-'));
+  const storage = new RuntimeStorage(':memory:');
+  const projectId = ProjectIdSchema.parse('project-git-long-error');
+  const workspaceId = WorkspaceIdSchema.parse('workspace-git-long-error');
+  try {
+    git(root, 'init', '-b', 'main');
+    git(root, 'config', 'user.name', 'Hearth Test');
+    git(root, 'config', 'user.email', 'hearth@example.invalid');
+    writeFileSync(join(root, 'tracked.txt'), 'base\n');
+    git(root, 'add', 'tracked.txt');
+    git(root, 'commit', '-m', 'Initial commit');
+    const remote = join(root, 'remote.git');
+    git(root, 'init', '--bare', remote);
+    git(root, 'remote', 'add', 'origin', remote);
+    writeFileSync(
+      join(remote, 'hooks', 'pre-receive'),
+      [
+        '#!/bin/sh',
+        'echo "POLICY_SCAN_STARTED"',
+        ...Array.from(
+          { length: 35 },
+          (_, index) =>
+            `echo "Checking repository policy ${index}: informational details before rejection"`,
+        ),
+        'echo "POLICY_DENIED: this branch requires review"',
+        'exit 1',
+        '',
+      ].join('\n'),
+      { mode: 0o755 },
+    );
+    const now = new Date().toISOString();
+    storage.saveProject({
+      id: projectId,
+      name: 'Long Git error',
+      rootPath: root,
+      vcs: 'git',
+      createdAt: now,
+      updatedAt: now,
+    });
+    storage.syncWorkspaces(projectId, [
+      {
+        id: workspaceId,
+        projectId,
+        path: root,
+        branch: 'main',
+        head: git(root, 'rev-parse', 'HEAD'),
+        isMainWorktree: true,
+        availability: 'available',
+      },
+    ]);
+    const manager = new GitManager(storage);
+    await assert.rejects(
+      manager.remote({ workspaceId, action: 'publish', remote: 'origin', branch: 'main' }),
+      (error: unknown) => {
+        assert.ok(error instanceof Error);
+        assert.equal((error as Error & { code: string }).code, 'GIT_OPERATION_FAILED');
+        assert.ok(error.message.length <= 1_000);
+        assert.match(error.message, /POLICY_SCAN_STARTED/);
+        assert.match(error.message, /POLICY_DENIED: this branch requires review/);
+        assert.match(error.message, /remote rejected/);
+        assert.match(error.message, /failed to push some refs/);
+        assert.ok(error.message.includes('[workspace]'));
+        assert.ok(!error.message.includes(root));
+        return true;
+      },
+    );
   } finally {
     storage.close();
     rmSync(root, { recursive: true, force: true });
