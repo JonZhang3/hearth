@@ -1972,3 +1972,160 @@ describe('live work disclosure', () => {
     expect(row).toMatchObject({ summary: { actions: [{ action: 'run', count }] } });
   });
 });
+
+test('turn agent records remain clickable rows and summaries follow the final answer before the next user', () => {
+  const value = snapshot('idle');
+  const time = '2026-09-04T00:00:00.000Z';
+  value.messages = [
+    ChatMessageSchema.parse({
+      id: 'first-user',
+      threadId,
+      turnId,
+      ordinal: 0,
+      role: 'user',
+      content: 'Start tasks',
+      status: 'done',
+      createdAt: time,
+      updatedAt: time,
+    }),
+    ChatMessageSchema.parse({
+      id: 'answer',
+      threadId,
+      turnId,
+      ordinal: 2,
+      role: 'assistant',
+      content: 'Done',
+      status: 'done',
+      createdAt: time,
+      updatedAt: time,
+    }),
+    ChatMessageSchema.parse({
+      id: 'second-user',
+      threadId,
+      turnId: 'next-turn',
+      ordinal: 4,
+      role: 'user',
+      content: 'Next',
+      status: 'done',
+      createdAt: time,
+      updatedAt: time,
+    }),
+  ];
+  value.activities = [
+    ChatActivitySchema.parse({
+      id: 'run',
+      threadId,
+      turnId,
+      ordinal: 1,
+      kind: 'status',
+      eventType: 'chat.agent.execution',
+      status: 'done',
+      title: 'Task',
+      payload: {},
+      createdAt: time,
+      updatedAt: time,
+    }),
+    ChatActivitySchema.parse({
+      id: 'summary',
+      threadId,
+      turnId,
+      ordinal: 3,
+      kind: 'status',
+      eventType: 'chat.agent.summary',
+      status: 'done',
+      title: 'Agents',
+      payload: { executions: [] },
+      createdAt: time,
+      updatedAt: time,
+    }),
+  ];
+  let rows = buildChatTimeline(value);
+  expect(rows.findIndex((row) => row.id === 'activity:summary')).toBeGreaterThan(
+    rows.findIndex((row) => row.id === 'message:answer'),
+  );
+  expect(rows.findIndex((row) => row.id === 'activity:summary')).toBeLessThan(
+    rows.findIndex((row) => row.id === 'message:second-user'),
+  );
+  const fold = rows.find((row) => row.type === 'turn-fold');
+  expect(
+    fold?.type === 'turn-fold' && fold.hidden.some((row) => row.id === 'activity:summary'),
+  ).toBe(false);
+  rows = buildChatTimeline(value, { expandedTurnIds: new Set([turnId]) });
+  expect(rows.some((row) => row.id === 'activity:run' && row.type === 'activity')).toBe(true);
+});
+
+test('running agent entries are never hidden behind prose or counted as ordinary tool calls', () => {
+  const value = snapshot('running');
+  const time = '2026-09-04T00:00:00.000Z';
+  value.messages = [
+    ChatMessageSchema.parse({
+      id: 'summary-prose',
+      threadId,
+      turnId,
+      ordinal: 2,
+      role: 'assistant',
+      content: 'Waiting for the child',
+      status: 'done',
+      createdAt: time,
+      updatedAt: time,
+    }),
+  ];
+  value.activities = [
+    ChatActivitySchema.parse({
+      id: 'run',
+      threadId,
+      turnId,
+      ordinal: 1,
+      kind: 'status',
+      eventType: 'chat.agent.execution',
+      status: 'running',
+      title: 'Task',
+      payload: {},
+      createdAt: time,
+      updatedAt: time,
+    }),
+  ];
+  const rows = buildChatTimeline(value);
+  expect(rows.some((row) => row.id === 'activity:run')).toBe(true);
+  expect(rows.some((row) => row.type === 'tool-group')).toBe(false);
+  expect(
+    rows.some((row) => row.type === 'activity' && row.value.eventType === 'chat.agent.summary'),
+  ).toBe(false);
+});
+
+test('backfilled agent entries sharing the turn boundary follow their user message', () => {
+  const value = snapshot('idle');
+  const at = '2026-01-01T00:00:00.000Z';
+  value.messages = [
+    ChatMessageSchema.parse({
+      id: 'owner',
+      threadId,
+      turnId,
+      ordinal: 0,
+      role: 'user',
+      content: 'Task',
+      status: 'done',
+      createdAt: at,
+      updatedAt: at,
+    }),
+  ];
+  value.activities = [
+    ChatActivitySchema.parse({
+      id: 'agent-entry',
+      threadId,
+      turnId,
+      ordinal: 0,
+      kind: 'status',
+      eventType: 'chat.agent.execution',
+      title: 'Agent',
+      status: 'done',
+      payload: {},
+      createdAt: at,
+      updatedAt: at,
+    }),
+  ];
+  const rows = buildChatTimeline(value);
+  expect(rows.findIndex((row) => row.id === 'message:owner')).toBeLessThan(
+    rows.findIndex((row) => row.id === 'activity:agent-entry'),
+  );
+});

@@ -1906,7 +1906,9 @@ export class ChatManager {
   /** Reads one child execution without granting it a writable Chat identity. */
   readAgent(parentThreadId: ThreadId, agentId: string): ChatAgentDetailSnapshot {
     const snapshot = this.get(parentThreadId);
-    const agent = snapshot.agents.find((candidate) => candidate.id === agentId);
+    const agent =
+      snapshot.agents.find((candidate) => candidate.id === agentId) ??
+      this.storage.getHistoricalChatAgent?.(parentThreadId, agentId);
     if (!agent)
       throw new HearthRuntimeError('CHAT_AGENT_NOT_FOUND', 'The selected Agent is unavailable.');
     if (agent.kind === 'managed' && agent.threadId) {
@@ -2171,6 +2173,7 @@ export class ChatManager {
     threadId: ThreadId,
     page?: Pick<ChatThreadReadInput, 'turnLimit' | 'beforeCursor' | 'beforeActivityCursor'>,
   ): ChatThreadSnapshot {
+    this.storage.backfillChatAgentTimeline?.(threadId);
     const snapshot = this.storage.getChatSnapshot(threadId, {
       turnLimit: page?.turnLimit ?? DEFAULT_CHAT_TURN_LIMIT,
       ...(page?.beforeCursor ? { beforeCursor: page.beforeCursor } : {}),
@@ -3548,6 +3551,9 @@ export class ChatManager {
       }
       this.storage.updateChatAgentCommand?.(command.id, 'canceled');
     }
+    const owner = this.storage.getChatThread(threadId);
+    if (commands.length && owner && owner.status !== 'running')
+      this.publish(owner, 'none', { invalidate: true });
   }
 
   private settleCompaction(
@@ -4747,6 +4753,7 @@ export class ChatManager {
 
   /** Coalesces child activity bursts into one parent refresh so streaming children stay cheap. */
   private invalidateAgentParent(thread: ChatThread): void {
+    this.storage.refreshChatAgentExecution?.(thread.id);
     const parentId = thread.parentThreadId;
     if (!parentId || this.agentParentInvalidations.has(parentId)) return;
     this.agentParentInvalidations.set(
@@ -5223,6 +5230,18 @@ export class ChatManager {
       invalidate?: boolean;
     },
   ): void {
+    const summary = this.storage.settleChatAgentTimeline?.(thread.id);
+    thread = this.storage.getChatThread?.(thread.id) ?? thread;
+    const turnId = thread.agentTurn?.logicalTurnId ?? thread.latestTurn?.turnId;
+    if (turnId && (patch?.agents?.length || patch?.invalidate || summary)) {
+      const executions = this.storage.listChatAgentExecutionActivities?.(thread.id, turnId) ?? [];
+      const activities = new Map(
+        (patch?.activities ?? []).map((activity) => [activity.id, activity]),
+      );
+      for (const activity of executions) activities.set(activity.id, activity);
+      if (summary) activities.set(summary.id, summary);
+      if (activities.size) patch = { ...patch, activities: [...activities.values()] };
+    }
     this.scheduleMessageQueue(thread);
     if (
       patch?.invalidate ||

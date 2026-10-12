@@ -5,7 +5,6 @@ import {
   ArrowRight01Icon,
   CancelCircleIcon,
   EllipsisIcon,
-  Task01Icon,
 } from '@hugeicons/core-free-icons';
 import type { ChatAgentActionInput, ChatAgentDescriptor } from '@hearth/contracts';
 import { Button } from '@hearth/ui/components/button';
@@ -30,9 +29,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@hearth/ui/components/dropdown-menu';
-import { Popover, PopoverContent, PopoverTrigger } from '@hearth/ui/components/popover';
-import { useEffect, useMemo, useState } from 'react';
-import { flushSync } from 'react-dom';
+import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ChatAgentAvatar } from './chat-agent-avatar';
 
@@ -56,8 +53,9 @@ function agentDepths(agents: readonly ChatAgentDescriptor[]): Map<string, number
   );
 }
 
-interface ChatAgentTrackProps {
+interface ChatAgentListProps {
   agents: ChatAgentDescriptor[];
+  currentAgents?: ChatAgentDescriptor[];
   onOpen(agent: ChatAgentDescriptor): void;
   onAction(agent: ChatAgentDescriptor, action: ChatAgentActionInput['action']): void;
 }
@@ -65,16 +63,20 @@ interface ChatAgentTrackProps {
 function AgentRow({
   agent,
   depth,
+  currentAgent,
+  label,
   onOpen,
   onAction,
 }: {
   agent: ChatAgentDescriptor;
   depth: number;
+  currentAgent?: ChatAgentDescriptor;
+  label?: string;
   onOpen(agent: ChatAgentDescriptor): void;
   onAction(agent: ChatAgentDescriptor, action: ChatAgentActionInput['action']): void;
 }) {
   const { t } = useTranslation();
-  const active = ACTIVE_STATUSES.has(agent.status);
+  const active = currentAgent && ACTIVE_STATUSES.has(currentAgent.status);
   return (
     <div className="group flex min-h-11 items-center rounded-md hover:bg-muted/45">
       <button
@@ -86,7 +88,8 @@ function AgentRow({
         <ChatAgentAvatar agent={agent} />
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[length:var(--ui-font-size)] font-medium">
-            {agent.description ?? agent.title}
+            {label ? <span className="mr-2 font-normal text-muted-foreground">{label}</span> : null}
+            {agent.title}
           </span>
           <span className="block truncate text-xs text-muted-foreground">
             {[agent.subtitle, t(`chat.agents.status.${agent.status}`), agent.progress]
@@ -100,7 +103,7 @@ function AgentRow({
           aria-hidden="true"
         />
       </button>
-      {agent.kind === 'managed' ? (
+      {currentAgent?.kind === 'managed' ? (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button
@@ -114,16 +117,19 @@ function AgentRow({
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-40">
             {active ? (
-              <DropdownMenuItem variant="destructive" onSelect={() => onAction(agent, 'cancel')}>
+              <DropdownMenuItem
+                variant="destructive"
+                onSelect={() => onAction(currentAgent, 'cancel')}
+              >
                 <HugeiconsIcon icon={CancelCircleIcon} />
                 {t('chat.agents.cancel')}
               </DropdownMenuItem>
             ) : null}
-            <DropdownMenuItem onSelect={() => onAction(agent, 'detach')}>
+            <DropdownMenuItem onSelect={() => onAction(currentAgent, 'detach')}>
               <HugeiconsIcon icon={ArrowRight01Icon} />
               {t('chat.agents.detach')}
             </DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => onAction(agent, 'archive')}>
+            <DropdownMenuItem onSelect={() => onAction(currentAgent, 'archive')}>
               <HugeiconsIcon icon={Archive01Icon} />
               {t('chat.agents.archive')}
             </DropdownMenuItem>
@@ -134,143 +140,60 @@ function AgentRow({
   );
 }
 
-/** Presents child work in a compact popover above the Composer. */
-export function ChatAgentTrack({ agents, onOpen, onAction }: ChatAgentTrackProps) {
+/** A turn-owned list keeps history visible without a global dismissal state. */
+export function ChatAgentList({
+  agents,
+  currentAgents,
+  onOpen,
+  onAction,
+  label,
+  summary = false,
+}: ChatAgentListProps & { label?: string; summary?: boolean }) {
   const { t } = useTranslation();
-  const [popoverOpen, setPopoverOpen] = useState(false);
-  const [finishedOpen, setFinishedOpen] = useState(false);
+  const [open, setOpen] = useState(true);
   const [confirmation, setConfirmation] = useState<{
     agent: ChatAgentDescriptor;
     action: 'detach' | 'archive';
   }>();
-  const [hiddenProviderAgents, setHiddenProviderAgents] = useState<Set<string>>(() => new Set());
   const depths = useMemo(() => agentDepths(agents), [agents]);
-
-  useEffect(() => {
-    const activeIds = new Set(
-      agents.filter((agent) => ACTIVE_STATUSES.has(agent.status)).map((agent) => agent.id),
-    );
-    setHiddenProviderAgents((current) => {
-      if (![...current].some((id) => activeIds.has(id))) return current;
-      return new Set([...current].filter((id) => !activeIds.has(id)));
-    });
-  }, [agents]);
-
-  const visible = agents.filter(
-    (agent) => ACTIVE_STATUSES.has(agent.status) || !hiddenProviderAgents.has(agent.id),
-  );
-  const active = visible.filter((agent) => ACTIVE_STATUSES.has(agent.status));
-  const finished = visible.filter((agent) => !ACTIVE_STATUSES.has(agent.status));
-  if (!visible.length) return null;
-
-  const clearFinished = () => {
-    const providerIds = finished
-      .filter((agent) => agent.kind === 'provider')
-      .map((agent) => agent.id);
-    if (providerIds.length)
-      setHiddenProviderAgents((current) => new Set([...current, ...providerIds]));
-    for (const agent of finished) {
-      if (agent.kind === 'managed') onAction(agent, 'archive');
-    }
-  };
-
-  const openAgent = (agent: ChatAgentDescriptor) => {
-    flushSync(() => setPopoverOpen(false));
-    onOpen(agent);
-  };
-
   const requestAction = (agent: ChatAgentDescriptor, action: ChatAgentActionInput['action']) => {
-    if (action === 'cancel') {
-      onAction(agent, action);
-      return;
-    }
-    flushSync(() => setPopoverOpen(false));
-    setConfirmation({ agent, action });
+    if (action === 'cancel') onAction(agent, action);
+    else setConfirmation({ agent, action });
   };
-
   const confirmAction = () => {
-    if (!confirmation) return;
-    onAction(confirmation.agent, confirmation.action);
+    if (confirmation) onAction(confirmation.agent, confirmation.action);
     setConfirmation(undefined);
   };
-
   const confirmationRunning = confirmation ? ACTIVE_STATUSES.has(confirmation.agent.status) : false;
-
+  const rows = agents.map((agent) => (
+    <AgentRow
+      key={`${agent.kind}:${agent.id}`}
+      agent={agent}
+      currentAgent={currentAgents?.find((current) => current.id === agent.id)}
+      label={summary ? undefined : label}
+      depth={depths.get(agent.id) ?? 0}
+      onOpen={onOpen}
+      onAction={requestAction}
+    />
+  ));
   return (
     <>
-      <Popover open={popoverOpen} onOpenChange={setPopoverOpen}>
-        <PopoverTrigger asChild>
-          <button
-            type="button"
-            className="mb-2 inline-flex h-8 max-w-full items-center gap-2 rounded-full border border-border/70 bg-background/95 px-3 text-[length:var(--ui-font-size)] shadow-sm outline-none transition-colors hover:bg-muted/45 focus-visible:ring-2 focus-visible:ring-ring/50"
-          >
-            <HugeiconsIcon icon={Task01Icon} className="size-4 text-muted-foreground" />
-            <span className="font-medium">{t('chat.agents.title')}</span>
-            <span className="text-muted-foreground">
-              {active.length
-                ? t('chat.agents.activeCount', { count: active.length })
-                : t('chat.agents.finishedCount', { count: finished.length })}
-            </span>
-            <HugeiconsIcon icon={ArrowDown01Icon} className="size-3.5 text-muted-foreground" />
-          </button>
-        </PopoverTrigger>
-        <PopoverContent
-          align="start"
-          side="top"
-          sideOffset={8}
-          className="w-[min(28rem,calc(100vw-2rem))] gap-0 p-1.5 duration-200 data-closed:duration-100 motion-reduce:animate-none motion-reduce:duration-0"
-        >
-          <div className="flex items-center justify-between px-2 py-1.5">
-            <span className="text-sm font-medium">{t('chat.agents.title')}</span>
-            {finished.length ? (
-              <Button
-                variant="ghost"
-                size="sm"
-                className="h-7 px-2 text-xs"
-                onClick={clearFinished}
-              >
-                {t('chat.agents.clearFinished')}
-              </Button>
-            ) : null}
-          </div>
-          {active.map((agent) => (
-            <AgentRow
-              key={`${agent.kind}:${agent.id}`}
-              agent={agent}
-              depth={depths.get(agent.id) ?? 0}
-              onOpen={openAgent}
-              onAction={requestAction}
-            />
-          ))}
-          {finished.length ? (
-            <Collapsible open={finishedOpen} onOpenChange={setFinishedOpen}>
-              <CollapsibleTrigger asChild>
-                <button
-                  type="button"
-                  className="flex h-8 w-full items-center gap-2 rounded-md px-2 text-xs font-medium text-muted-foreground outline-none hover:bg-muted/45 focus-visible:ring-2 focus-visible:ring-ring/50"
-                >
-                  <HugeiconsIcon
-                    icon={finishedOpen ? ArrowDown01Icon : ArrowRight01Icon}
-                    className="size-3.5"
-                  />
-                  {t('chat.agents.finishedCount', { count: finished.length })}
-                </button>
-              </CollapsibleTrigger>
-              <CollapsibleContent>
-                {finished.map((agent) => (
-                  <AgentRow
-                    key={`${agent.kind}:${agent.id}`}
-                    agent={agent}
-                    depth={depths.get(agent.id) ?? 0}
-                    onOpen={openAgent}
-                    onAction={requestAction}
-                  />
-                ))}
-              </CollapsibleContent>
-            </Collapsible>
-          ) : null}
-        </PopoverContent>
-      </Popover>
+      {summary ? (
+        <Collapsible open={open} onOpenChange={setOpen}>
+          <CollapsibleTrigger asChild>
+            <button
+              type="button"
+              className="flex items-center gap-2 py-2 text-[length:var(--ui-font-size)] text-muted-foreground"
+            >
+              <HugeiconsIcon icon={open ? ArrowDown01Icon : ArrowRight01Icon} className="size-4" />
+              {t('chat.agents.title')} · {agents.length}
+            </button>
+          </CollapsibleTrigger>
+          <CollapsibleContent>{rows}</CollapsibleContent>
+        </Collapsible>
+      ) : (
+        <div>{rows}</div>
+      )}
       <AlertDialog
         open={Boolean(confirmation)}
         onOpenChange={(open) => {

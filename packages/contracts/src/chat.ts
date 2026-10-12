@@ -342,6 +342,18 @@ export const ChatAgentDescriptorSchema = z.discriminatedUnion('kind', [
   ManagedChatAgentDescriptorSchema,
   ProviderChatAgentDescriptorSchema,
 ]);
+
+/** Durable execution snapshots carried by paginated Chat activities. */
+export const ChatAgentExecutionSchema = z.object({
+  runId: z.string().min(1),
+  agent: ChatAgentDescriptorSchema,
+  continued: z.boolean().default(false),
+});
+export type ChatAgentExecution = z.infer<typeof ChatAgentExecutionSchema>;
+
+export const ChatAgentTurnSummarySchema = z.object({
+  executions: z.array(ChatAgentExecutionSchema),
+});
 export type ChatAgentDescriptor = z.infer<typeof ChatAgentDescriptorSchema>;
 
 export const ChatAgentDetailInputSchema = z.object({
@@ -446,11 +458,26 @@ export const AgentNavigationEnvelopeSchema = z.object({
 });
 export type AgentNavigationEnvelope = z.infer<typeof AgentNavigationEnvelopeSchema>;
 
+/** Matches the full activity ordering; numeric cursors remain accepted for older clients. */
+export const ChatActivityPageCursorSchema = z.tuple([
+  z.number().int().nonnegative(),
+  z.string().datetime(),
+  z.string().min(1),
+]);
+const ChatActivityCursorInputSchema = z.string().refine((value) => {
+  if (/^\d+$/.test(value)) return true;
+  try {
+    return ChatActivityPageCursorSchema.safeParse(JSON.parse(value)).success;
+  } catch {
+    return false;
+  }
+}, 'Invalid activity cursor');
+
 export const ChatThreadReadInputSchema = z.object({
   threadId: ThreadIdSchema,
   turnLimit: z.number().int().min(1).max(100).default(25),
   beforeCursor: z.string().regex(/^\d+$/).optional(),
-  beforeActivityCursor: z.string().regex(/^\d+$/).optional(),
+  beforeActivityCursor: ChatActivityCursorInputSchema.optional(),
 });
 export type ChatThreadReadInput = z.infer<typeof ChatThreadReadInputSchema>;
 

@@ -182,7 +182,7 @@ import { resolveInlineRanges } from './chat-composer-document';
 import { chatFileTypeLabel } from './chat-file-type-label';
 import { useChatStreamingPresentation } from './chat-streaming-presentation';
 import { FileTypeIcon } from '../../components/file-type-icon';
-import { ChatAgentTrack } from './chat-agent-track';
+import { ChatAgentTimelineActivity } from './chat-agent-timeline-activity';
 
 /** Matches the fixed height reserved by the load-earlier Timeline header. */
 const CHAT_LOAD_EARLIER_HEIGHT = 40;
@@ -308,8 +308,6 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
   const respondChatUserInput = useAppStore((state) => state.respondChatUserInput);
   const setChatScroll = useAppStore((state) => state.setChatScroll);
   const moveEmptyChatThread = useAppStore((state) => state.moveEmptyChatThread);
-  const openSubagent = useAppStore((state) => state.openSubagent);
-  const manageChatAgent = useAppStore((state) => state.manageChatAgent);
   const projects = useAppStore((state) => state.projects);
   const openFile = useAppStore((state) => state.openFile);
   const pendingBrowserReferences = useAppStore((state) =>
@@ -317,13 +315,6 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
   );
   const removeBrowserReference = useAppStore((state) => state.removeBrowserReference);
   const snapshot = chatState?.snapshot;
-  const chatWorkspace = useMemo(
-    () =>
-      projects
-        .flatMap((project) => project.workspaces)
-        .find((workspace) => workspace.id === tab.workspaceId),
-    [projects, tab.workspaceId],
-  );
   const showLoadEarlier = Boolean(snapshot?.page?.hasMore || snapshot?.page?.beforeActivityCursor);
   const loadEarlierOffset = showLoadEarlier ? CHAT_LOAD_EARLIER_HEIGHT : 0;
   const pendingRequests = useMemo(
@@ -1867,21 +1858,6 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
 
       <div className="pointer-events-none absolute bottom-0 left-0 right-[var(--scrollbar-track-size)] z-20 bg-gradient-to-t from-background via-background/95 to-transparent px-3 pb-4 pt-10 sm:px-5">
         <div ref={composerRef} className="pointer-events-auto mx-auto w-full max-w-3xl">
-          <ChatAgentTrack
-            agents={snapshot?.agents ?? []}
-            onOpen={(agent) => {
-              if (!chatWorkspace) return;
-              void openSubagent(chatWorkspace, tab.threadId, agent);
-            }}
-            onAction={(agent, action) => {
-              if (!agent.threadId) return;
-              void manageChatAgent({
-                action,
-                parentThreadId: tab.threadId,
-                threadId: agent.threadId,
-              });
-            }}
-          />
           <ChatComposerSurface.Shell
             className={cn((showingPlanDecision || sessionAccessPending) && 'before:hidden')}
           >
@@ -3754,6 +3730,8 @@ function ChatActivityRow({
 }) {
   const { t } = useTranslation();
   const [expandedItems, setExpandedItems] = useChatDisclosureIds(activity.threadId);
+  if (activity.eventType === 'chat.agent.execution' || activity.eventType === 'chat.agent.summary')
+    return <ChatAgentTimelineActivity activity={activity} workspaceId={workspaceId} />;
   if (activity.kind === 'compaction') return <ChatCompactionRow activity={activity} />;
   if (activity.kind === 'approval') return null;
   if (activity.kind === 'user-input') return <ChatQuestionHistory activity={activity} />;

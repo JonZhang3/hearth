@@ -11,7 +11,7 @@ const AGENT_TOOL_NAMES = new Set([
   'manage_agent',
 ]);
 
-/** Agent work is represented by the dedicated status track, not duplicate Timeline rows. */
+/** Durable execution entries replace duplicate native agent tool status rows. */
 function isAgentStatusActivity(activity: ChatActivity): boolean {
   const tool = resolveChatToolPresentation(activity);
   return tool?.itemType === 'subagent' || AGENT_TOOL_NAMES.has(tool?.toolName ?? '');
@@ -167,6 +167,9 @@ function orderedRows(
   ].sort(
     (left, right) =>
       left.ordinal - right.ordinal ||
+      // Historical entries can share their owner message's ordinal.
+      Number(right.type === 'message' && right.value.role === 'user') -
+        Number(left.type === 'message' && left.value.role === 'user') ||
       left.createdAt.localeCompare(right.createdAt) ||
       left.id.localeCompare(right.id),
   );
@@ -207,6 +210,7 @@ function canFold(row: OrderedTimelineRow): boolean {
     const hasPlan = row.value.proposedPlan || Boolean(extractProposedPlan(row.value.content));
     return row.value.role === 'assistant' && !row.terminal && !hasPlan;
   }
+  if (row.value.eventType === 'chat.agent.summary') return false;
   return (
     row.value.kind !== 'error' &&
     !(
@@ -454,6 +458,8 @@ function foldAnsweredTurns(
     );
     if (!terminal || terminal.type !== 'message') continue;
     const canHide = (row: ChatFoldedTimelineRow): boolean => {
+      if (live && row.type === 'activity' && row.value.eventType === 'chat.agent.execution')
+        return false;
       if (row.type === 'tool-group')
         return (
           !awaitingInteraction &&
@@ -580,16 +586,18 @@ function placePlansAtTurnEnd(rows: ChatTimelineRow[]): ChatTimelineRow[] {
   let segment: ChatTimelineRow[] = [];
   const flush = () => {
     const plans: Extract<ChatTimelineRow, { type: 'message' }>[] = [];
+    const agents: ChatTimelineRow[] = [];
     const preceding: ChatTimelineRow[] = [];
     for (const row of segment) {
       const plan =
         row.type === 'message' &&
         row.value.role === 'assistant' &&
         (row.value.proposedPlan || Boolean(extractProposedPlan(row.value.content)));
-      if (plan && row.type === 'message') plans.push(row);
+      if (row.type === 'activity' && row.value.eventType === 'chat.agent.summary') agents.push(row);
+      else if (plan && row.type === 'message') plans.push(row);
       else preceding.push(row);
     }
-    result.push(...preceding, ...plans);
+    result.push(...preceding, ...plans, ...agents);
     segment = [];
   };
   for (const row of rows) {
@@ -653,7 +661,9 @@ export function buildChatTimeline(
         .some(
           (row) =>
             (row.type === 'activity' &&
-              (isChatToolActivity(row.value) || row.value.kind === 'error')) ||
+              (isChatToolActivity(row.value) ||
+                row.value.kind === 'error' ||
+                row.value.eventType === 'chat.agent.execution')) ||
             row.type === 'tool-group' ||
             row.type === 'turn-fold' ||
             (row.type === 'activity' &&

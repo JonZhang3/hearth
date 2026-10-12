@@ -9,7 +9,9 @@ import {
   CHAT_SNAPSHOT_ACTIVITY_LIMIT,
   CHAT_SNAPSHOT_MESSAGE_LIMIT,
   ChatActivitySchema,
+  ChatActivityPageCursorSchema,
   ChatAgentDescriptorSchema,
+  ChatAgentExecutionSchema,
   ChatCommandIdSchema,
   ChatComposerSubmissionSchema,
   type ChatComposerSubmission,
@@ -243,6 +245,7 @@ interface WorkspaceRow {
 export class RuntimeStorage {
   private readonly database: DatabaseSync;
   readonly navigation: ChatNavigationStorage;
+  private readonly agentTimelineBackfilled = new Set<ThreadId>();
 
   constructor(path: string) {
     if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
@@ -258,6 +261,9 @@ export class RuntimeStorage {
         thread_id, CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER), created_at, message_id);
       CREATE INDEX IF NOT EXISTS chat_activities_thread_ordinal ON chat_activities(
         thread_id, CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER), created_at, activity_id);
+      CREATE INDEX IF NOT EXISTS chat_agent_execution_turn ON chat_activities(
+        thread_id, json_extract(snapshot_json, '$.logicalTurnId'), CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER))
+        WHERE json_extract(snapshot_json, '$.eventType') = 'chat.agent.execution';
       CREATE INDEX IF NOT EXISTS chat_messages_user_ordinal ON chat_messages(
         thread_id, CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER))
         WHERE json_extract(snapshot_json, '$.role') = 'user'
@@ -2291,14 +2297,20 @@ export class RuntimeStorage {
           ...(beforeOrdinal === null ? [] : [beforeOrdinal]),
           CHAT_SNAPSHOT_MESSAGE_LIMIT,
         ) as Array<{ snapshot_json: string }>;
+      const activityCursor = page.beforeActivityCursor;
+      const legacyActivityCursor = activityCursor !== undefined && /^\d+$/.test(activityCursor);
+      const activityBoundary =
+        activityCursor !== undefined && !legacyActivityCursor
+          ? ChatActivityPageCursorSchema.parse(JSON.parse(activityCursor))
+          : undefined;
       const activities = this.database
         .prepare(
           `
-        SELECT snapshot_json FROM chat_activities
+        SELECT snapshot_json, created_at FROM chat_activities
         WHERE thread_id = ?
           AND CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER) >= ?
           ${beforeOrdinal === null ? '' : "AND CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER) < ?"}
-          ${page.beforeActivityCursor === undefined ? '' : "AND CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER) < ?"}
+          ${activityCursor === undefined ? '' : activityBoundary ? "AND (CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER), created_at, activity_id) < (?, ?, ?)" : "AND CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER) < ?"}
         ORDER BY CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER) DESC, created_at DESC, activity_id DESC
         LIMIT ?
       `,
@@ -2307,11 +2319,11 @@ export class RuntimeStorage {
           threadId,
           lowerOrdinal,
           ...(beforeOrdinal === null ? [] : [beforeOrdinal]),
-          ...(page.beforeActivityCursor === undefined
+          ...(activityCursor === undefined
             ? []
-            : [Number.parseInt(page.beforeActivityCursor, 10)]),
+            : (activityBoundary ?? [Number.parseInt(activityCursor, 10)])),
           CHAT_SNAPSHOT_ACTIVITY_LIMIT + 1,
-        ) as Array<{ snapshot_json: string }>;
+        ) as Array<{ snapshot_json: string; created_at: string }>;
       const moreActivities = activities.length > CHAT_SNAPSHOT_ACTIVITY_LIMIT;
       const visibleActivities = activities
         .slice(0, CHAT_SNAPSHOT_ACTIVITY_LIMIT)
@@ -2328,7 +2340,13 @@ export class RuntimeStorage {
         page: {
           beforeCursor: hasMore ? String(lowerOrdinal) : null,
           hasMore,
-          beforeActivityCursor: moreActivities ? String(visibleActivities[0]!.ordinal) : null,
+          beforeActivityCursor: moreActivities
+            ? JSON.stringify([
+                visibleActivities[0]!.ordinal,
+                activities[CHAT_SNAPSHOT_ACTIVITY_LIMIT - 1]!.created_at,
+                visibleActivities[0]!.id,
+              ])
+            : null,
           activityPageBeforeCursor: page.beforeCursor ?? null,
           threadSequence: snapshotSequence,
         },
@@ -2463,6 +2481,16 @@ export class RuntimeStorage {
     const activity = item && 'kind' in item ? ChatActivitySchema.parse(item) : undefined;
     this.database.exec('BEGIN IMMEDIATE');
     try {
+      const previous = this.getChatProviderAgent(descriptor.parentThreadId, descriptor.id);
+      if (
+        previous?.agentRunId &&
+        previous.agentRunId !== descriptor.agentRunId &&
+        ['pending', 'running', 'waiting'].includes(previous.status)
+      )
+        this.writeChatAgentExecution(
+          { ...previous, status: 'interrupted', updatedAt: descriptor.updatedAt },
+          previous.agentRunId,
+        );
       this.database
         .prepare(
           `
@@ -2515,6 +2543,10 @@ export class RuntimeStorage {
             activity.createdAt,
             activity.updatedAt,
           );
+      this.writeChatAgentExecution(
+        descriptor,
+        descriptor.agentRunId ?? `legacy:${descriptor.originTurnId}`,
+      );
       this.writeChatEvent(
         eventId,
         descriptor.parentThreadId,
@@ -2603,24 +2635,32 @@ export class RuntimeStorage {
   }
 
   enqueueChatAgentCommand(command: ChatAgentCommand): void {
-    this.database
-      .prepare(
-        `INSERT INTO chat_agent_commands(command_id, parent_thread_id, thread_id, root_thread_id, root_turn_id, owner_turn_id, kind, prompt, status, created_at, updated_at)
+    this.database.exec('SAVEPOINT agent_command_projection');
+    try {
+      this.database
+        .prepare(
+          `INSERT INTO chat_agent_commands(command_id, parent_thread_id, thread_id, root_thread_id, root_turn_id, owner_turn_id, kind, prompt, status, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .run(
-        command.id,
-        command.parentThreadId,
-        command.threadId,
-        command.rootThreadId ?? null,
-        command.rootTurnId ?? null,
-        command.ownerTurnId ?? null,
-        command.kind ?? 'task',
-        command.prompt,
-        command.status,
-        command.createdAt,
-        command.updatedAt,
-      );
+        )
+        .run(
+          command.id,
+          command.parentThreadId,
+          command.threadId,
+          command.rootThreadId ?? null,
+          command.rootTurnId ?? null,
+          command.ownerTurnId ?? null,
+          command.kind ?? 'task',
+          command.prompt,
+          command.status,
+          command.createdAt,
+          command.updatedAt,
+        );
+      this.writeManagedAgentExecution(command);
+      this.database.exec('RELEASE agent_command_projection');
+    } catch (error) {
+      this.database.exec('ROLLBACK TO agent_command_projection; RELEASE agent_command_projection');
+      throw error;
+    }
   }
 
   nextChatAgentCommand(threadId: ThreadId): ChatAgentCommand | undefined {
@@ -2654,17 +2694,421 @@ export class RuntimeStorage {
   }
 
   updateChatAgentCommand(id: string, status: ChatAgentCommand['status']): void {
-    this.database
-      .prepare('UPDATE chat_agent_commands SET status = ?, updated_at = ? WHERE command_id = ?')
-      .run(status, new Date().toISOString(), id);
+    this.database.exec('SAVEPOINT agent_command_projection');
+    try {
+      this.database
+        .prepare('UPDATE chat_agent_commands SET status = ?, updated_at = ? WHERE command_id = ?')
+        .run(status, new Date().toISOString(), id);
+      const row = this.database
+        .prepare(`${CHAT_AGENT_COMMAND_SELECT} WHERE command_id = ?`)
+        .get(id) as ChatAgentCommandRow | undefined;
+      if (row) this.writeManagedAgentExecution(chatAgentCommandFromRow(row));
+      this.database.exec('RELEASE agent_command_projection');
+    } catch (error) {
+      this.database.exec('ROLLBACK TO agent_command_projection; RELEASE agent_command_projection');
+      throw error;
+    }
   }
 
   cancelChatAgentCommands(threadId: ThreadId): void {
+    this.database.exec('SAVEPOINT agent_command_projection');
+    try {
+      const commands = this.database
+        .prepare(
+          `${CHAT_AGENT_COMMAND_SELECT} WHERE thread_id = ? AND status IN ('pending', 'running')`,
+        )
+        .all(threadId) as unknown as ChatAgentCommandRow[];
+      this.database
+        .prepare(
+          "UPDATE chat_agent_commands SET status = 'canceled', updated_at = ? WHERE thread_id = ? AND status IN ('pending', 'running')",
+        )
+        .run(new Date().toISOString(), threadId);
+      for (const row of commands)
+        this.writeManagedAgentExecution({
+          ...chatAgentCommandFromRow(row),
+          status: 'canceled',
+          updatedAt: new Date().toISOString(),
+        });
+      this.database.exec('RELEASE agent_command_projection');
+    } catch (error) {
+      this.database.exec('ROLLBACK TO agent_command_projection; RELEASE agent_command_projection');
+      throw error;
+    }
+  }
+
+  /** Execution history uses the same ordered, paginated storage as other timeline activities. */
+  listChatAgentExecutionActivities(threadId: ThreadId, turnId: TurnId): ChatActivity[] {
+    const rows = this.database
+      .prepare(
+        `SELECT snapshot_json FROM chat_activities WHERE thread_id = ? AND json_extract(snapshot_json, '$.eventType') = 'chat.agent.execution' AND json_extract(snapshot_json, '$.logicalTurnId') = ? ORDER BY CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER), activity_id`,
+      )
+      .all(threadId, turnId) as Array<{ snapshot_json: string }>;
+    return rows.map((row) => ChatActivitySchema.parse(JSON.parse(row.snapshot_json)));
+  }
+
+  /** Historical entries remain navigable after a managed child is archived or detached. */
+  getHistoricalChatAgent(threadId: ThreadId, agentId: string): ChatAgentDescriptor | undefined {
+    const row = this.database
+      .prepare(
+        `SELECT snapshot_json FROM chat_activities WHERE thread_id = ? AND json_extract(snapshot_json, '$.eventType') = 'chat.agent.execution' AND json_extract(snapshot_json, '$.payload.agent.id') = ? ORDER BY updated_at DESC LIMIT 1`,
+      )
+      .get(threadId, agentId) as { snapshot_json: string } | undefined;
+    if (!row) return;
+    return ChatAgentExecutionSchema.parse(JSON.parse(row.snapshot_json).payload).agent;
+  }
+
+  /** Backfills only executions whose owner and timeline position can be recovered. */
+  backfillChatAgentTimeline(threadId: ThreadId): void {
+    if (this.agentTimelineBackfilled.has(threadId)) return;
+    this.database.exec('SAVEPOINT agent_timeline_backfill');
+    try {
+      const commands = this.database
+        .prepare(
+          `${CHAT_AGENT_COMMAND_SELECT} WHERE (parent_thread_id = ? OR root_thread_id = ?) AND kind = 'task' AND owner_turn_id IS NOT NULL ORDER BY created_at, command_id`,
+        )
+        .all(threadId, threadId) as unknown as ChatAgentCommandRow[];
+      for (const row of commands)
+        this.writeManagedAgentExecution(chatAgentCommandFromRow(row), true);
+      for (const agent of this.listChatProviderAgents(threadId)) {
+        if (!agent.originTurnId) continue;
+        const runId = agent.agentRunId ?? `legacy:${agent.originTurnId}`;
+        if (this.getChatActivity(`agent-execution:${JSON.stringify([threadId, agent.id, runId])}`))
+          continue;
+        const rows = this.database
+          .prepare(
+            `SELECT snapshot_json FROM chat_activities WHERE thread_id = ? AND COALESCE(json_extract(snapshot_json, '$.logicalTurnId'), json_extract(snapshot_json, '$.turnId')) = ? AND (json_extract(snapshot_json, '$.toolCallId') IN (?, ?) OR json_extract(snapshot_json, '$.payload.toolCallId') IN (?, ?))`,
+          )
+          .all(
+            threadId,
+            agent.originTurnId,
+            agent.id,
+            agent.agentRunId ?? agent.id,
+            agent.id,
+            agent.agentRunId ?? agent.id,
+          ) as Array<{
+          snapshot_json: string;
+        }>;
+        const exactAnchor = rows
+          .map((row) => ChatActivitySchema.parse(JSON.parse(row.snapshot_json)))
+          .sort((a, b) => a.ordinal - b.ordinal)[0];
+        // Some Providers use unrelated session, execution, and tool IDs. Preserve their
+        // detail entry at the known owner-turn boundary instead of guessing a tool match.
+        const boundary = !exactAnchor
+          ? (this.database
+              .prepare(
+                `SELECT snapshot_json FROM chat_messages WHERE thread_id = ? AND COALESCE(json_extract(snapshot_json, '$.logicalTurnId'), json_extract(snapshot_json, '$.turnId')) = ? AND json_extract(snapshot_json, '$.role') = 'user' ORDER BY CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER) LIMIT 1`,
+              )
+              .get(threadId, agent.originTurnId) as { snapshot_json: string } | undefined)
+          : undefined;
+        const anchor =
+          exactAnchor ??
+          (boundary ? ChatMessageSchema.parse(JSON.parse(boundary.snapshot_json)) : undefined);
+        if (anchor)
+          this.writeChatAgentExecution(agent, runId, {
+            ordinal: anchor.ordinal,
+            createdAt:
+              exactAnchor?.createdAt ??
+              (agent.createdAt > anchor.createdAt ? agent.createdAt : anchor.createdAt),
+          });
+      }
+      const owner = this.getChatThread(threadId);
+      const rows = this.database
+        .prepare(
+          `SELECT DISTINCT json_extract(snapshot_json, '$.logicalTurnId') AS turn_id FROM chat_activities WHERE thread_id = ? AND json_extract(snapshot_json, '$.eventType') = 'chat.agent.execution'`,
+        )
+        .all(threadId) as Array<{ turn_id: string }>;
+      for (const { turn_id } of rows) {
+        const turnId = TurnIdSchema.parse(turn_id);
+        if (turnId === owner?.latestTurn?.turnId || turnId === owner?.agentTurn?.logicalTurnId)
+          continue;
+        if (this.getChatActivity(`agent-summary:${JSON.stringify([threadId, turnId])}`)) continue;
+        const executions = this.listChatAgentExecutionActivities(threadId, turnId);
+        const end = Math.max(...executions.map((activity) => activity.ordinal));
+        const next = this.database
+          .prepare(
+            `SELECT snapshot_json FROM chat_messages WHERE thread_id = ? AND json_extract(snapshot_json, '$.role') = 'user' AND COALESCE(json_extract(snapshot_json, '$.source'), 'user') <> 'agent-notification' AND COALESCE(json_extract(snapshot_json, '$.logicalTurnId'), json_extract(snapshot_json, '$.turnId')) <> ? AND CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER) > ? ORDER BY CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER) LIMIT 1`,
+          )
+          .get(threadId, turnId, end) as { snapshot_json: string } | undefined;
+        if (!next) continue;
+        const message = ChatMessageSchema.parse(JSON.parse(next.snapshot_json));
+        this.settleChatAgentTimeline(threadId, {
+          turnId,
+          ordinal: Math.max(0, message.ordinal - 1),
+          completedAt: message.createdAt,
+        });
+      }
+      this.settleChatAgentTimeline(threadId);
+      this.database.exec('RELEASE agent_timeline_backfill');
+      this.agentTimelineBackfilled.add(threadId);
+    } catch (error) {
+      this.database.exec('ROLLBACK TO agent_timeline_backfill; RELEASE agent_timeline_backfill');
+      throw error;
+    }
+  }
+
+  /** Refreshes live task presentation after child interaction and tool events. */
+  refreshChatAgentExecution(threadId: ThreadId): void {
+    const command = this.activeChatAgentCommand(threadId, 'task');
+    if (command) this.writeManagedAgentExecution(command);
+  }
+
+  /** Recovers only evidence belonging to this command's child turn, never its latest unrelated run. */
+  private historicalManagedExecution(
+    command: ChatAgentCommand,
+    child: ChatThread,
+  ): {
+    status: ChatAgentDescriptor['status'];
+    progress: string | null;
+  } {
+    const row = this.database
+      .prepare(
+        `SELECT m.snapshot_json FROM chat_events e JOIN chat_messages m ON m.message_id = json_extract(e.payload_json, '$.messageId') AND m.thread_id = e.thread_id WHERE e.command_id = ? AND e.thread_id = ? AND e.event_type = 'thread.message-sent' LIMIT 1`,
+      )
+      .get(command.id, child.id) as { snapshot_json: string } | undefined;
+    const message = row ? ChatMessageSchema.parse(JSON.parse(row.snapshot_json)) : undefined;
+    const turnId = message?.logicalTurnId ?? message?.turnId;
+    const interrupted =
+      turnId &&
+      ((child.latestTurn?.turnId === turnId && child.latestTurn.state === 'interrupted') ||
+        Boolean(
+          this.database
+            .prepare(
+              `SELECT 1 FROM chat_messages WHERE thread_id = ? AND COALESCE(json_extract(snapshot_json, '$.logicalTurnId'), json_extract(snapshot_json, '$.turnId')) = ? AND json_extract(snapshot_json, '$.interrupted') = 1 LIMIT 1`,
+            )
+            .get(child.id, turnId),
+        ));
+    const progress = turnId
+      ? (this.database
+          .prepare(
+            `SELECT json_extract(snapshot_json, '$.title') AS title FROM chat_activities WHERE thread_id = ? AND COALESCE(json_extract(snapshot_json, '$.logicalTurnId'), json_extract(snapshot_json, '$.turnId')) = ? ORDER BY CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER) DESC LIMIT 1`,
+          )
+          .get(child.id, turnId) as { title: string } | undefined)
+      : undefined;
+    return {
+      status:
+        command.status === 'done' ? (interrupted ? 'interrupted' : 'completed') : command.status,
+      progress: progress?.title ?? null,
+    };
+  }
+
+  private writeManagedAgentExecution(command: ChatAgentCommand, historical = false): void {
+    if (command.kind !== 'task' || !command.ownerTurnId) return;
+    const child = this.getChatThread(command.threadId);
+    if (!child) return;
+    const historicalResult =
+      historical && !['pending', 'running'].includes(command.status)
+        ? this.historicalManagedExecution(command, child)
+        : undefined;
+    const agent = ChatAgentDescriptorSchema.parse({
+      id: child.id,
+      kind: 'managed',
+      workspaceId: child.workspaceId,
+      parentThreadId: command.parentThreadId,
+      originTurnId: command.ownerTurnId,
+      threadId: child.id,
+      providerInstanceId: child.providerInstanceId,
+      providerKind: null,
+      modelId: child.modelId,
+      title: child.title,
+      description: command.prompt.slice(0, 2000),
+      detailMode: 'chat-thread',
+      agentRunId: command.id,
+      progress: historicalResult
+        ? historicalResult.progress
+        : (this.getLatestChatActivityTitle(child.id) ?? null),
+      status:
+        historicalResult?.status ??
+        (command.status === 'running' &&
+        this.listPendingChatActivities(child.id).some(
+          (activity) => activity.kind === 'approval' || activity.kind === 'user-input',
+        )
+          ? 'waiting'
+          : command.status === 'done'
+            ? child.status === 'interrupted'
+              ? 'interrupted'
+              : 'completed'
+            : command.status === 'canceled'
+              ? 'canceled'
+              : command.status),
+      createdAt: command.createdAt,
+      updatedAt: command.updatedAt,
+    });
+    const write = (descriptor: ChatAgentDescriptor) => {
+      if (!historical) {
+        this.writeChatAgentExecution(descriptor, command.id);
+        return;
+      }
+      if (
+        this.getChatActivity(
+          `agent-execution:${JSON.stringify([descriptor.parentThreadId, descriptor.id, command.id])}`,
+        )
+      )
+        return;
+      const row = this.database
+        .prepare(
+          `SELECT snapshot_json FROM (SELECT snapshot_json, created_at FROM chat_messages WHERE thread_id = ? UNION ALL SELECT snapshot_json, created_at FROM chat_activities WHERE thread_id = ?) WHERE COALESCE(json_extract(snapshot_json, '$.logicalTurnId'), json_extract(snapshot_json, '$.turnId')) = ? AND created_at <= ? ORDER BY CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER) DESC LIMIT 1`,
+        )
+        .get(
+          descriptor.parentThreadId,
+          descriptor.parentThreadId,
+          descriptor.originTurnId!,
+          command.createdAt,
+        ) as { snapshot_json: string } | undefined;
+      if (!row) return;
+      const value = JSON.parse(row.snapshot_json);
+      this.writeChatAgentExecution(descriptor, command.id, {
+        ordinal: value.ordinal ?? 0,
+        createdAt: command.createdAt,
+      });
+    };
+    write(agent);
+    if (
+      command.rootThreadId &&
+      command.rootTurnId &&
+      command.rootThreadId !== command.parentThreadId
+    )
+      write({
+        ...agent,
+        parentThreadId: command.rootThreadId,
+        originTurnId: command.rootTurnId,
+        parentAgentId: command.parentThreadId,
+      });
+  }
+
+  /** Called inside provider projection transactions; preserves the ordinal and prior execution snapshots. */
+  private writeChatAgentExecution(
+    agent: ChatAgentDescriptor,
+    runId: string,
+    anchor?: Pick<ChatActivity, 'ordinal' | 'createdAt'>,
+  ): void {
+    if (!agent.originTurnId) return;
+    const thread = this.getChatThread(agent.parentThreadId);
+    if (!thread) return;
+    const id = `agent-execution:${JSON.stringify([thread.id, agent.id, runId])}`;
+    const existing = this.getChatActivity(id);
+    const previous = existing ? ChatAgentExecutionSchema.safeParse(existing.payload) : undefined;
+    if (
+      previous?.success &&
+      JSON.stringify(previous.data.agent) ===
+        JSON.stringify({ ...agent, updatedAt: previous.data.agent.updatedAt })
+    )
+      return;
+    const continued = previous?.success
+      ? previous.data.continued
+      : Boolean(
+          this.database
+            .prepare(
+              `SELECT 1 FROM chat_activities WHERE thread_id = ? AND json_extract(snapshot_json, '$.eventType') = 'chat.agent.execution' AND json_extract(snapshot_json, '$.payload.agent.id') = ? LIMIT 1`,
+            )
+            .get(thread.id, agent.id),
+        );
+    this.writeAgentTimelineActivity(
+      thread,
+      ChatActivitySchema.parse({
+        id,
+        threadId: thread.id,
+        turnId: agent.originTurnId,
+        logicalTurnId: agent.originTurnId,
+        ordinal: existing?.ordinal ?? anchor?.ordinal ?? thread.nextOrdinal,
+        kind: 'status',
+        eventType: 'chat.agent.execution',
+        status: ['pending', 'running', 'waiting'].includes(agent.status)
+          ? 'running'
+          : agent.status === 'failed'
+            ? 'failed'
+            : 'done',
+        title: agent.title,
+        payload: { runId, agent, continued },
+        createdAt: existing?.createdAt ?? anchor?.createdAt ?? agent.updatedAt,
+        updatedAt: agent.updatedAt,
+      }),
+      !existing && !anchor,
+    );
+  }
+
+  private writeAgentTimelineActivity(
+    thread: ChatThread,
+    activity: ChatActivity,
+    allocateOrdinal: boolean,
+  ): void {
     this.database
       .prepare(
-        "UPDATE chat_agent_commands SET status = 'canceled', updated_at = ? WHERE thread_id = ? AND status IN ('pending', 'running')",
+        `INSERT INTO chat_activities(activity_id, thread_id, snapshot_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(activity_id) DO UPDATE SET snapshot_json=excluded.snapshot_json, updated_at=excluded.updated_at`,
       )
-      .run(new Date().toISOString(), threadId);
+      .run(
+        activity.id,
+        thread.id,
+        JSON.stringify(activity),
+        activity.createdAt,
+        activity.updatedAt,
+      );
+    if (allocateOrdinal) this.writeChatThread({ ...thread, nextOrdinal: thread.nextOrdinal + 1 });
+    this.writeChatEvent(
+      randomUUID(),
+      thread.id,
+      activity.eventType,
+      { activityId: activity.id },
+      activity.updatedAt,
+    );
+  }
+
+  /** Seals a turn's list only after all its work has settled, including notification continuations. */
+  settleChatAgentTimeline(
+    threadId: ThreadId,
+    historicalBoundary?: { turnId: TurnId; ordinal: number; completedAt: string },
+  ): ChatActivity | undefined {
+    const thread = this.getChatThread(threadId);
+    const turn = historicalBoundary ? { ...historicalBoundary, state: 'done' } : thread?.latestTurn;
+    if (
+      !thread ||
+      !turn ||
+      turn.state === 'running' ||
+      (!historicalBoundary && thread.status === 'running')
+    )
+      return;
+    const id = `agent-summary:${JSON.stringify([threadId, turn.turnId])}`;
+    const existing = this.getChatActivity(id);
+    if (existing) return existing;
+    const activities = this.listChatAgentExecutionActivities(threadId, turn.turnId);
+    if (!activities.length) return;
+    if (
+      activities.some((activity) =>
+        ['pending', 'running', 'waiting'].includes(
+          ChatAgentExecutionSchema.parse(activity.payload).agent.status,
+        ),
+      )
+    )
+      return;
+    const latest = new Map<string, unknown>();
+    for (const activity of activities) {
+      const execution = ChatAgentExecutionSchema.parse(activity.payload);
+      latest.set(execution.agent.id, execution);
+    }
+    const payload = { executions: [...latest.values()] };
+    const timestamp = turn.completedAt ?? thread.updatedAt;
+    const summary = ChatActivitySchema.parse({
+      id,
+      threadId,
+      turnId: turn.turnId,
+      logicalTurnId: turn.turnId,
+      ordinal: historicalBoundary?.ordinal ?? thread.nextOrdinal,
+      kind: 'status',
+      eventType: 'chat.agent.summary',
+      status: 'done',
+      title: 'Agents',
+      payload,
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    });
+    this.database.exec('SAVEPOINT agent_turn_summary');
+    try {
+      this.writeAgentTimelineActivity(thread, summary, !existing && !historicalBoundary);
+      this.database.exec('RELEASE agent_turn_summary');
+    } catch (error) {
+      this.database.exec('ROLLBACK TO agent_turn_summary; RELEASE agent_turn_summary');
+      throw error;
+    }
+    return summary;
   }
 
   prepareChatAgentCommandsForStartup(): ThreadId[] {
@@ -3678,6 +4122,42 @@ export class RuntimeStorage {
       throw new HearthRuntimeError('CHAT_AGENT_NOT_FOUND', 'The managed Agent is unavailable.');
     this.database.exec('BEGIN IMMEDIATE');
     try {
+      // Retire only projections outside the detached subtree; internal work continues.
+      const subtree = new Set<ThreadId>([value.id]);
+      const pending = [value.id];
+      for (let index = 0; index < pending.length; index++) {
+        for (const child of this.listChatChildThreads(pending[index]!)) {
+          if (subtree.has(child.id)) continue;
+          subtree.add(child.id);
+          pending.push(child.id);
+        }
+      }
+      for (const childId of subtree) {
+        const records = this.database
+          .prepare(
+            `SELECT snapshot_json FROM chat_activities WHERE json_extract(snapshot_json, '$.eventType') = 'chat.agent.execution' AND json_extract(snapshot_json, '$.payload.agent.threadId') = ?`,
+          )
+          .all(childId) as Array<{ snapshot_json: string }>;
+        for (const record of records) {
+          const execution = ChatAgentExecutionSchema.parse(
+            JSON.parse(record.snapshot_json).payload,
+          );
+          if (
+            !subtree.has(execution.agent.parentThreadId) &&
+            ['pending', 'running', 'waiting'].includes(execution.agent.status)
+          )
+            this.writeChatAgentExecution(
+              { ...execution.agent, status: 'canceled', updatedAt: value.updatedAt },
+              execution.runId,
+            );
+        }
+        if (childId !== value.id)
+          this.database
+            .prepare(
+              `UPDATE chat_agent_commands SET root_thread_id = ?, root_turn_id = ? WHERE thread_id = ? AND status IN ('pending', 'running')`,
+            )
+            .run(value.id, value.agentTurn?.logicalTurnId ?? null, childId);
+      }
       this.writeChatThread(value);
       this.database
         .prepare(

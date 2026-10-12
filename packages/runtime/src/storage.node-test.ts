@@ -12,6 +12,7 @@ import {
   CHAT_SNAPSHOT_MESSAGE_LIMIT,
   ChatMessageSchema,
   ChatThreadSchema,
+  ChatThreadReadInputSchema,
   DEFAULT_COMMIT_MESSAGE_PROMPT,
   ProjectIdSchema,
   ScriptIdSchema,
@@ -310,6 +311,11 @@ test('detaching a managed child preserves its work and releases the parent Turn'
   });
 
   assert.equal(detached.parentThreadId, null);
+  const historical = storage.listChatAgentExecutionActivities(parentId, turnId);
+  assert.equal(historical.length, 2);
+  assert.ok(historical.every((entry) => (entry.payload.agent as any).status === 'canceled'));
+  assert.equal(storage.getHistoricalChatAgent(parentId, childId)?.threadId, childId);
+
   assert.deepEqual(storage.listActiveChatAgentCommands(parentId, turnId), []);
   assert.deepEqual(storage.activeChatAgentCommand(childId), {
     id: 'running-child-command',
@@ -2884,6 +2890,7 @@ test('runtime storage returns deterministic bounded Chat timeline windows', () =
         JSON.stringify({
           id,
           threadId,
+          ordinal: 0,
           kind: 'status',
           eventType: 'item.updated',
           status: 'done',
@@ -2914,6 +2921,41 @@ test('runtime storage returns deterministic bounded Chat timeline windows', () =
       snapshot.activities.at(-1)?.id,
       `activity-${String(CHAT_SNAPSHOT_ACTIVITY_LIMIT).padStart(5, '0')}`,
     );
+    const firstPage = reopened.getChatSnapshot(threadId, { turnLimit: 1 })!;
+    assert.equal(firstPage.activities.length, CHAT_SNAPSHOT_ACTIVITY_LIMIT);
+    const cursor = firstPage.page!.beforeActivityCursor!;
+    assert.ok(
+      ChatThreadReadInputSchema.safeParse({ threadId, beforeActivityCursor: cursor }).success,
+    );
+    const secondPage = reopened.getChatSnapshot(threadId, {
+      turnLimit: 1,
+      beforeActivityCursor: cursor,
+    })!;
+    assert.deepEqual(
+      secondPage.activities.map((activity) => activity.id),
+      ['activity-00000'],
+    );
+    assert.equal(secondPage.page!.beforeActivityCursor, null);
+    assert.equal(
+      new Set([...firstPage.activities, ...secondPage.activities].map((activity) => activity.id))
+        .size,
+      CHAT_SNAPSHOT_ACTIVITY_LIMIT + 1,
+    );
+    assert.equal(
+      reopened.getChatSnapshot(threadId, { turnLimit: 1, beforeActivityCursor: '1' })!.activities
+        .length,
+      CHAT_SNAPSHOT_ACTIVITY_LIMIT,
+    );
+    for (const invalid of [
+      '[]',
+      '[0,"bad-date","id"]',
+      '[0,"2026-01-01T00:00:00.000Z",""]',
+      'invalid',
+    ])
+      assert.equal(
+        ChatThreadReadInputSchema.safeParse({ threadId, beforeActivityCursor: invalid }).success,
+        false,
+      );
     reopened.close();
   } finally {
     rmSync(directory, { recursive: true, force: true });
@@ -3900,3 +3942,654 @@ test('additive timeline indexes upgrade existing databases and support ordered r
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+for (const outcome of ['completed', 'failed', 'canceled', 'interrupted'] as const) {
+  test(`agent execution history persists ${outcome} per turn across reuse and restart`, () => {
+    const directory = mkdtempSync(join(tmpdir(), 'hearth-agent-turns-'));
+    const databasePath = join(directory, 'runtime.sqlite');
+    const createdAt = '2026-01-01T00:00:00.000Z';
+    const projectId = ProjectIdSchema.parse('project-provider-child');
+    const workspaceId = WorkspaceIdSchema.parse('workspace-provider-child');
+    const threadId = ThreadIdSchema.parse('thread-provider-child');
+    const firstTurn = TurnIdSchema.parse('first-turn');
+    let storage = new RuntimeStorage(databasePath);
+    try {
+      storage.saveProject({
+        id: projectId,
+        name: 'Provider child',
+        rootPath: directory,
+        vcs: 'git',
+        createdAt,
+        updatedAt: createdAt,
+      });
+      storage.syncWorkspaces(projectId, [
+        {
+          id: workspaceId,
+          projectId,
+          path: directory,
+          branch: 'main',
+          head: 'abc',
+          isMainWorktree: true,
+          availability: 'available',
+        },
+      ]);
+      storage.createChatThread(
+        ChatThreadSchema.parse({
+          id: threadId,
+          workspaceId,
+          title: 'Provider child',
+          providerInstanceId: null,
+          modelId: null,
+          runtimeMode: 'provider-default',
+          interactionMode: 'default',
+          messageCount: 0,
+          configurationLocked: false,
+          status: 'idle',
+          activeTurnId: null,
+          draft: '',
+          createdAt,
+          updatedAt: createdAt,
+        }),
+      );
+
+      const agent = ChatAgentDescriptorSchema.parse({
+        id: 'native',
+        kind: 'provider',
+        workspaceId,
+        parentThreadId: threadId,
+        originTurnId: firstTurn,
+        agentRunId: 'first-run',
+        threadId: null,
+        providerInstanceId: null,
+        providerKind: 'claude',
+        modelId: null,
+        title: 'Native task',
+        detailMode: 'provider-timeline',
+        status: 'running',
+        createdAt,
+        updatedAt: createdAt,
+      });
+      storage.saveChatProviderAgentProjection(agent, 'start', 'agent.started');
+      const started = storage.listChatAgentExecutionActivities(threadId, firstTurn)[0]!;
+      storage.saveChatThread({
+        ...storage.getChatThread(threadId)!,
+        status: 'idle',
+        latestTurn: {
+          turnId: firstTurn,
+          state: 'done',
+          requestedAt: createdAt,
+          startedAt: createdAt,
+          completedAt: createdAt,
+          assistantMessageId: null,
+        },
+      });
+      assert.equal(storage.settleChatAgentTimeline(threadId), undefined);
+      storage.saveChatProviderAgentProjection(
+        { ...agent, status: outcome },
+        'complete',
+        'agent.completed',
+      );
+      const summary = storage.settleChatAgentTimeline(threadId)!;
+      assert.ok(summary);
+      assert.equal(
+        storage.listChatAgentExecutionActivities(threadId, firstTurn)[0]!.ordinal,
+        started.ordinal,
+      );
+      assert.equal((summary.payload.executions as any[])[0].agent.status, outcome);
+      const secondTurn = TurnIdSchema.parse('second-turn');
+      storage.saveChatProviderAgentProjection(
+        { ...agent, originTurnId: secondTurn, agentRunId: 'second-run' },
+        'restart',
+        'agent.started',
+      );
+      const second = storage.listChatAgentExecutionActivities(threadId, secondTurn)[0]!;
+      assert.equal(second.payload.continued, true);
+      assert.equal((second.payload.agent as any).status, 'running');
+      assert.deepEqual(storage.getChatActivity(summary.id), summary);
+      storage.close();
+      storage = new RuntimeStorage(databasePath);
+      assert.deepEqual(storage.getChatActivity(summary.id), summary);
+      assert.equal(
+        storage
+          .getChatSnapshot(threadId, { turnLimit: 1 })!
+          .activities.filter((a) => a.eventType === 'chat.agent.execution').length,
+        2,
+      );
+      assert.equal(storage.getHistoricalChatAgent(threadId, agent.id)?.id, agent.id);
+      // Simulate a pre-timeline database whose native thread ID differs from its tool call ID.
+      storage.close();
+      const legacy = new DatabaseSync(databasePath);
+      legacy
+        .prepare(
+          "DELETE FROM chat_activities WHERE json_extract(snapshot_json, '$.eventType') = 'chat.agent.execution'",
+        )
+        .run();
+      const tool = ChatActivitySchema.parse({
+        id: 'legacy-spawn',
+        threadId,
+        turnId: secondTurn,
+        logicalTurnId: secondTurn,
+        ordinal: second.ordinal,
+        kind: 'tool',
+        eventType: 'item.completed',
+        toolCallId: 'second-run',
+        title: 'spawn_agent',
+        status: 'done',
+        payload: { toolCallId: 'second-run', itemType: 'subagent' },
+        createdAt,
+        updatedAt: createdAt,
+      });
+      legacy
+        .prepare('INSERT INTO chat_activities VALUES (?, ?, ?, ?, ?)')
+        .run(tool.id, threadId, JSON.stringify(tool), createdAt, createdAt);
+      legacy.close();
+      storage = new RuntimeStorage(databasePath);
+      storage.backfillChatAgentTimeline(threadId);
+      const restored = storage.listChatAgentExecutionActivities(threadId, secondTurn);
+      assert.equal(restored.length, 1);
+      assert.equal(restored[0]!.ordinal, second.ordinal);
+      assert.equal((restored[0]!.payload.agent as any).id, agent.id);
+      assert.deepEqual(storage.getChatActivity(summary.id), summary);
+    } finally {
+      storage.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+}
+
+test('managed execution history backfills nested commands once and seals earlier turns', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'hearth-managed-history-'));
+  const path = join(directory, 'runtime.sqlite');
+  const at = '2026-01-01T00:00:00.000Z';
+  const projectId = ProjectIdSchema.parse('history-project');
+  const workspaceId = WorkspaceIdSchema.parse('history-workspace');
+  let storage = new RuntimeStorage(path);
+  try {
+    storage.saveProject({
+      id: projectId,
+      name: 'History',
+      rootPath: directory,
+      vcs: 'none',
+      createdAt: at,
+      updatedAt: at,
+    });
+    storage.syncWorkspaces(projectId, [
+      {
+        id: workspaceId,
+        projectId,
+        path: directory,
+        branch: null,
+        head: null,
+        isMainWorktree: true,
+        availability: 'available',
+      },
+    ]);
+    const root = storage.createChatThread(
+      ChatThreadSchema.parse({
+        id: 'root',
+        workspaceId,
+        title: 'Root',
+        providerInstanceId: null,
+        modelId: null,
+        runtimeMode: 'provider-default',
+        interactionMode: 'default',
+        messageCount: 1,
+        configurationLocked: true,
+        status: 'idle',
+        activeTurnId: null,
+        draft: '',
+        createdAt: at,
+        updatedAt: at,
+      }),
+    );
+    const child = storage.createChatThread(
+      ChatThreadSchema.parse({
+        ...root,
+        id: 'child',
+        parentThreadId: root.id,
+        title: 'Child',
+        createdBy: 'agent',
+      }),
+    );
+    const nested = storage.createChatThread(
+      ChatThreadSchema.parse({ ...child, id: 'nested', parentThreadId: child.id, title: 'Nested' }),
+    );
+    storage.enqueueChatAgentCommand({
+      id: 'child-command',
+      parentThreadId: root.id,
+      threadId: child.id,
+      rootThreadId: root.id,
+      rootTurnId: TurnIdSchema.parse('first'),
+      ownerTurnId: TurnIdSchema.parse('first'),
+      kind: 'task',
+      prompt: 'Inspect',
+      status: 'done',
+      createdAt: at,
+      updatedAt: at,
+    });
+    storage.enqueueChatAgentCommand({
+      id: 'nested-command',
+      parentThreadId: child.id,
+      threadId: nested.id,
+      rootThreadId: root.id,
+      rootTurnId: TurnIdSchema.parse('first'),
+      ownerTurnId: TurnIdSchema.parse('child-turn'),
+      kind: 'task',
+      prompt: 'Verify',
+      status: 'done',
+      createdAt: at,
+      updatedAt: at,
+    });
+    assert.equal(
+      storage.listChatAgentExecutionActivities(root.id, TurnIdSchema.parse('first')).length,
+      2,
+    );
+    assert.equal(
+      (
+        storage.listChatAgentExecutionActivities(root.id, TurnIdSchema.parse('first'))[1]!.payload
+          .agent as any
+      ).parentAgentId,
+      child.id,
+    );
+    assert.equal(
+      storage.listChatAgentExecutionActivities(child.id, TurnIdSchema.parse('child-turn')).length,
+      1,
+    );
+    storage.close();
+    const database = new DatabaseSync(path);
+    database
+      .prepare(
+        "DELETE FROM chat_activities WHERE json_extract(snapshot_json, '$.eventType') = 'chat.agent.execution'",
+      )
+      .run();
+    const message = (
+      id: string,
+      threadId: string,
+      turnId: string,
+      ordinal: number,
+      createdAt = at,
+    ) =>
+      ChatMessageSchema.parse({
+        id,
+        threadId,
+        turnId,
+        logicalTurnId: turnId,
+        ordinal,
+        role: 'user',
+        content: 'Task',
+        status: 'done',
+        createdAt,
+        updatedAt: createdAt,
+      });
+    for (const item of [
+      message('first-message', root.id, 'first', 0),
+      message('second-message', root.id, 'second', 10, '2026-01-01T00:00:10.000Z'),
+      message('child-message', child.id, 'child-turn', 0),
+    ])
+      database
+        .prepare(
+          'INSERT INTO chat_messages(message_id, thread_id, snapshot_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?)',
+        )
+        .run(item.id, item.threadId, JSON.stringify(item), item.createdAt, item.updatedAt);
+    database.close();
+    storage = new RuntimeStorage(path);
+    storage.backfillChatAgentTimeline(root.id);
+    storage.backfillChatAgentTimeline(child.id);
+    const summaryId = `agent-summary:${JSON.stringify([root.id, 'first'])}`;
+    const summary = storage.getChatActivity(summaryId)!;
+    assert.equal(
+      (summary.payload.executions as any[]).length,
+      2,
+      JSON.stringify(
+        storage.listChatAgentExecutionActivities(root.id, TurnIdSchema.parse('first')),
+      ),
+    );
+    assert.equal(summary.ordinal, 9);
+    const sequence = storage.getChatThreadSequence(root.id);
+    storage.backfillChatAgentTimeline(root.id);
+    assert.equal(storage.getChatThreadSequence(root.id), sequence);
+    assert.deepEqual(storage.getChatActivity(summaryId), summary);
+  } finally {
+    storage.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('detaching a subtree retires external records without stopping internal tasks or overwriting the old summary', () => {
+  const storage = new RuntimeStorage(':memory:');
+  const at = '2026-01-01T00:00:00.000Z';
+  const projectId = ProjectIdSchema.parse('subtree-project');
+  const workspaceId = WorkspaceIdSchema.parse('subtree-workspace');
+  storage.saveProject({
+    id: projectId,
+    name: 'Subtree',
+    rootPath: '/tmp/subtree',
+    vcs: 'none',
+    createdAt: at,
+    updatedAt: at,
+  });
+  storage.syncWorkspaces(projectId, [
+    {
+      id: workspaceId,
+      projectId,
+      path: '/tmp/subtree',
+      branch: null,
+      head: null,
+      isMainWorktree: true,
+      availability: 'available',
+    },
+  ]);
+  const root = storage.createChatThread(
+    ChatThreadSchema.parse({
+      id: 'root',
+      workspaceId,
+      title: 'Root',
+      providerInstanceId: null,
+      modelId: null,
+      runtimeMode: 'provider-default',
+      interactionMode: 'default',
+      messageCount: 1,
+      configurationLocked: true,
+      status: 'running',
+      activeTurnId: null,
+      draft: '',
+      latestTurn: {
+        turnId: 'root-turn',
+        state: 'running',
+        requestedAt: at,
+        startedAt: at,
+        completedAt: null,
+        assistantMessageId: null,
+      },
+      createdAt: at,
+      updatedAt: at,
+    }),
+  );
+  const child = storage.createChatThread(
+    ChatThreadSchema.parse({
+      ...root,
+      id: 'child',
+      parentThreadId: root.id,
+      agentTurn: { logicalTurnId: 'child-turn', phase: 'waiting-agents' },
+    }),
+  );
+  const nested = storage.createChatThread(
+    ChatThreadSchema.parse({ ...root, id: 'nested', parentThreadId: child.id }),
+  );
+  const ownerTurn = TurnIdSchema.parse('root-turn');
+  const childTurn = TurnIdSchema.parse('child-turn');
+  for (const [id, parent, target, turn] of [
+    ['child-task', root.id, child.id, ownerTurn],
+    ['nested-task', child.id, nested.id, childTurn],
+  ] as const)
+    storage.enqueueChatAgentCommand({
+      id,
+      parentThreadId: parent,
+      threadId: target,
+      rootThreadId: root.id,
+      rootTurnId: ownerTurn,
+      ownerTurnId: turn,
+      kind: 'task',
+      prompt: 'Task',
+      status: 'running',
+      createdAt: at,
+      updatedAt: at,
+    });
+  const interaction = ChatActivitySchema.parse({
+    id: 'approval',
+    threadId: nested.id,
+    turnId: 'nested-turn',
+    ordinal: 0,
+    kind: 'approval',
+    eventType: 'approval.requested',
+    status: 'pending',
+    title: 'Approve command',
+    payload: {},
+    createdAt: at,
+    updatedAt: at,
+  });
+  storage.saveChatActivityProjection(
+    storage.getChatThread(nested.id)!,
+    interaction,
+    'approval-event',
+  );
+  storage.refreshChatAgentExecution(nested.id);
+  assert.equal(
+    (storage.listChatAgentExecutionActivities(root.id, ownerTurn)[1]!.payload.agent as any).status,
+    'waiting',
+  );
+  storage.saveChatActivityProjection(
+    storage.getChatThread(nested.id)!,
+    { ...interaction, status: 'resolved' },
+    'resolved-event',
+  );
+  storage.refreshChatAgentExecution(nested.id);
+  assert.equal(
+    (storage.listChatAgentExecutionActivities(root.id, ownerTurn)[1]!.payload.agent as any).status,
+    'running',
+  );
+  storage.detachChatAgent({ ...storage.getChatThread(child.id)!, parentThreadId: null });
+  assert.ok(
+    storage
+      .listChatAgentExecutionActivities(root.id, ownerTurn)
+      .every((entry) => (entry.payload.agent as any).status === 'canceled'),
+  );
+  assert.equal(storage.activeChatAgentCommand(nested.id)?.rootThreadId, child.id);
+  assert.equal(storage.activeChatAgentCommand(nested.id)?.rootTurnId, childTurn);
+  assert.equal(
+    (storage.listChatAgentExecutionActivities(child.id, childTurn)[0]!.payload.agent as any).status,
+    'running',
+  );
+  storage.saveChatThread({
+    ...storage.getChatThread(root.id)!,
+    status: 'idle',
+    latestTurn: { ...root.latestTurn!, state: 'done', completedAt: at },
+  });
+  const summary = storage.settleChatAgentTimeline(root.id)!;
+  assert.ok(summary);
+  storage.updateChatAgentCommand('nested-task', 'done');
+  assert.deepEqual(storage.getChatActivity(summary.id), summary);
+  assert.ok(
+    storage
+      .listChatAgentExecutionActivities(root.id, ownerTurn)
+      .every((entry) => (entry.payload.agent as any).status === 'canceled'),
+  );
+  assert.equal(
+    (storage.listChatAgentExecutionActivities(child.id, childTurn)[0]!.payload.agent as any).status,
+    'completed',
+  );
+  storage.close();
+});
+
+for (const latestStatus of ['idle', 'interrupted'] as const) {
+  test(`legacy agent history keeps per-command results when the reused child is ${latestStatus}`, () => {
+    const directory = mkdtempSync(join(tmpdir(), 'hearth-agent-legacy-'));
+    const path = join(directory, 'runtime.sqlite');
+    const at = '2026-01-01T00:00:00.000Z';
+    const projectId = ProjectIdSchema.parse('legacy-project');
+    const workspaceId = WorkspaceIdSchema.parse('legacy-workspace');
+    let storage = new RuntimeStorage(path);
+    try {
+      storage.saveProject({
+        id: projectId,
+        name: 'Legacy',
+        rootPath: directory,
+        vcs: 'none',
+        createdAt: at,
+        updatedAt: at,
+      });
+      storage.syncWorkspaces(projectId, [
+        {
+          id: workspaceId,
+          projectId,
+          path: directory,
+          branch: null,
+          head: null,
+          isMainWorktree: true,
+          availability: 'available',
+        },
+      ]);
+      const root = storage.createChatThread(
+        ChatThreadSchema.parse({
+          id: 'legacy-root',
+          workspaceId,
+          title: 'Root',
+          providerInstanceId: null,
+          modelId: null,
+          runtimeMode: 'provider-default',
+          interactionMode: 'default',
+          messageCount: 3,
+          configurationLocked: true,
+          status: 'idle',
+          activeTurnId: null,
+          draft: '',
+          createdAt: at,
+          updatedAt: at,
+        }),
+      );
+      const child = storage.createChatThread(
+        ChatThreadSchema.parse({
+          ...root,
+          id: 'legacy-child',
+          parentThreadId: root.id,
+          status: latestStatus,
+          latestTurn: {
+            turnId: 'unrelated-latest',
+            state: latestStatus === 'idle' ? 'done' : 'interrupted',
+            requestedAt: at,
+            startedAt: at,
+            completedAt: at,
+            assistantMessageId: null,
+          },
+        }),
+      );
+      for (const name of ['success', 'interrupted']) {
+        storage.enqueueChatAgentCommand({
+          id: name,
+          parentThreadId: root.id,
+          threadId: child.id,
+          rootThreadId: root.id,
+          rootTurnId: TurnIdSchema.parse(name),
+          ownerTurnId: TurnIdSchema.parse(name),
+          kind: 'task',
+          prompt: name,
+          status: 'done',
+          createdAt: at,
+          updatedAt: at,
+        });
+      }
+      const native = ChatAgentDescriptorSchema.parse({
+        id: 'opencode-child-session',
+        kind: 'provider',
+        workspaceId,
+        parentThreadId: root.id,
+        originTurnId: 'native-turn',
+        agentRunId: 'unrelated-random-run',
+        threadId: null,
+        providerInstanceId: null,
+        providerKind: 'opencode',
+        modelId: null,
+        title: 'Native task',
+        detailMode: 'provider-timeline',
+        status: 'completed',
+        createdAt: at,
+        updatedAt: at,
+      });
+      storage.saveChatProviderAgentProjection(native, 'native-complete', 'agent.completed');
+      storage.close();
+      const db = new DatabaseSync(path);
+      db.prepare(
+        "DELETE FROM chat_activities WHERE json_extract(snapshot_json, '$.eventType') = 'chat.agent.execution'",
+      ).run();
+      const insertMessage = (
+        id: string,
+        threadId: string,
+        turnId: string,
+        ordinal: number,
+        role: 'user' | 'assistant',
+        interrupted = false,
+      ) => {
+        const message = ChatMessageSchema.parse({
+          id,
+          threadId,
+          turnId,
+          logicalTurnId: turnId,
+          ordinal,
+          role,
+          content: 'Task',
+          status: 'done',
+          interrupted,
+          createdAt: at,
+          updatedAt: at,
+        });
+        db.prepare('INSERT INTO chat_messages VALUES (?, ?, ?, ?, ?)').run(
+          id,
+          threadId,
+          JSON.stringify(message),
+          at,
+          at,
+        );
+      };
+      for (const [index, name] of ['success', 'interrupted'].entries()) {
+        insertMessage(`parent-${name}`, root.id, name, index * 10, 'user');
+        insertMessage(`child-${name}`, child.id, `child-${name}`, index * 10, 'user');
+        insertMessage(
+          `answer-${name}`,
+          child.id,
+          `child-${name}`,
+          index * 10 + 1,
+          'assistant',
+          name === 'interrupted',
+        );
+        db.prepare(
+          'INSERT INTO chat_events(event_id, thread_id, event_type, payload_json, created_at, command_id) VALUES (?, ?, ?, ?, ?, ?)',
+        ).run(
+          `sent-${name}`,
+          child.id,
+          'thread.message-sent',
+          JSON.stringify({ messageId: `child-${name}` }),
+          at,
+          name,
+        );
+      }
+      insertMessage('native-user', root.id, 'native-turn', 20, 'user');
+      db.close();
+      storage = new RuntimeStorage(path);
+      storage.backfillChatAgentTimeline(root.id);
+      assert.equal(
+        (
+          storage.listChatAgentExecutionActivities(root.id, TurnIdSchema.parse('success'))[0]!
+            .payload.agent as any
+        ).status,
+        'completed',
+      );
+      assert.equal(
+        (
+          storage.listChatAgentExecutionActivities(root.id, TurnIdSchema.parse('interrupted'))[0]!
+            .payload.agent as any
+        ).status,
+        'interrupted',
+      );
+      const restored = storage.listChatAgentExecutionActivities(
+        root.id,
+        TurnIdSchema.parse('native-turn'),
+      );
+      assert.equal(restored.length, 1);
+      assert.equal(restored[0]!.ordinal, 20);
+      assert.equal(storage.getHistoricalChatAgent(root.id, native.id)?.id, native.id);
+      const summaries = ['success', 'interrupted'].map((turn) =>
+        storage.getChatActivity(`agent-summary:${JSON.stringify([root.id, turn])}`)!,
+      );
+      assert.equal((summaries[0]!.payload.executions as any[])[0].agent.status, 'completed');
+      assert.equal((summaries[1]!.payload.executions as any[])[0].agent.status, 'interrupted');
+      storage.close();
+      storage = new RuntimeStorage(path);
+      storage.backfillChatAgentTimeline(root.id);
+      for (const summary of summaries)
+        assert.deepEqual(storage.getChatActivity(summary.id), summary);
+    } finally {
+      storage.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+}
