@@ -3,6 +3,7 @@ const { app, BrowserWindow, utilityProcess, MessageChannelMain, ipcMain } = requ
 const { mkdtempSync, writeFileSync, rmSync, realpathSync, renameSync } = require('node:fs');
 const path = require('node:path');
 const { RuntimeClient } = require('../.vite/resource-test/client.cjs');
+const { inspectExternalPaths } = require('../.vite/resource-test/external-path-metadata.cjs');
 const directory = realpathSync(mkdtempSync('/tmp/hearth-chat-links-'));
 const outside = realpathSync(mkdtempSync('/tmp/hearth-chat-external-'));
 app.setPath('userData', path.join(directory, 'electron'));
@@ -48,6 +49,9 @@ app
     ipcMain.handle('hearth:workspace-session:update', (_event, next) => (session = next));
     ipcMain.handle('hearth:files:resolve-references', (_event, input) =>
       client.request('files.resolveReferences', input),
+    );
+    ipcMain.handle('hearth:files:external:inspect', (_event, input) =>
+      inspectExternalPaths(input.paths),
     );
     ipcMain.handle('hearth:files:external:open', async (event, input) => {
       if (!input.absolutePath.startsWith(`${outside}/`))

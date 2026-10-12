@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import {
   buildChatFileParentSuffixes,
   chatFileReferencePaths,
+  chatExternalReferencePaths,
   confirmChatFileLink,
   extractChatFileLinks,
   resolveChatFileLink,
@@ -11,6 +12,15 @@ import {
 
 describe('Chat file links', () => {
   const workspace = '/Users/jon/Developer/Hearth';
+
+  test('bounds and deduplicates external reference queries', () => {
+    const links = Array.from({ length: 105 }, (_, index) =>
+      resolveChatFileLink(`/outside/path${index}`, workspace)!,
+    );
+    expect(chatExternalReferencePaths([...links, links[0]!])).toEqual(
+      links.slice(0, 100).map(({ path }) => path),
+    );
+  });
 
   test('resolves Workspace-relative paths with source positions', () => {
     expect(resolveChatFileLink('packages/ui/src/index.ts:42:7', workspace)).toEqual({

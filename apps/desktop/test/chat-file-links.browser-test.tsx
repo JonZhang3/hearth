@@ -45,7 +45,7 @@ function App() {
             <ChatMarkdown
               workspaceId={workspaceId}
               workspacePath={directory}
-              content={`对应代码：[合并函数](${directory}/system-prompt.ts:1)、[Codex](${directory}/codex.ts:3)。\n\n见 [\`prompt-attachments.ts\`](${directory}/attachments.ts:7)。另见 \`attachments.ts:9\`。\n\n外部：[外部函数](${outside}/external.ts:7)。`}
+              content={`对应代码：[合并函数](${directory}/system-prompt.ts:1)、[Codex](${directory}/codex.ts:3)。\n\n见 [\`prompt-attachments.ts\`](${directory}/attachments.ts:7)。另见 \`attachments.ts:9\`。\n\n外部：[外部函数](${outside}/external.ts:7)。参考目录：\`${outside}\`。`}
               onOpenFile={(path, line) => opened.push({ path, line })}
             />
           </div>
@@ -75,10 +75,16 @@ async function until(predicate: () => boolean, label: string) {
 }
 try {
   await until(
-    () => document.querySelectorAll('.markdown-file-link').length === 5,
+    () => document.querySelectorAll('.markdown-file-link').length === 6,
     'file links did not render',
   );
   const links = [...document.querySelectorAll<HTMLButtonElement>('.markdown-file-link')];
+  await until(
+    () => links[5]!.getAttribute('aria-disabled') === 'true',
+    'external directory remained openable as a file',
+  );
+  if (!links[5]!.querySelector('svg') || links[5]!.querySelector('use'))
+    throw new Error('external directory did not render the folder icon');
   if (
     links[0]!.textContent !== '合并函数' ||
     links[1]!.textContent !== 'Codex' ||

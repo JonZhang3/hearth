@@ -38,8 +38,10 @@ import { AgentHistoryReadSchema } from '@hearth/contracts';
 import { ChatActionSchema } from '@hearth/contracts';
 import { mkdirSync } from 'node:fs';
 import { ExternalFileAccessController } from './external-file-access';
+import { inspectExternalPaths } from './external-path-metadata';
 import {
   ExternalFileOpenInputSchema,
+  ExternalPathInspectInputSchema,
   ExternalFileAccessInputSchema,
   ExternalApplicationIdSchema,
 } from '@hearth/contracts';
@@ -1935,6 +1937,14 @@ function registerDesktopHandlers(): void {
     }
     previewOwners.set(event.sender, client);
   };
+  ipcMain.handle('hearth:files:external:inspect', async (event, input: unknown) => {
+    assertTrustedSender(event);
+    const value = ExternalPathInspectInputSchema.parse(input);
+    await (
+      await requireRuntimeClient()
+    ).request('workspaceSession.get', { workspaceId: value.workspaceId });
+    return inspectExternalPaths(value.paths);
+  });
   ipcMain.handle('hearth:files:external:open', async (event, input: unknown) => {
     assertTrustedSender(event);
     const value = ExternalFileOpenInputSchema.parse(input);

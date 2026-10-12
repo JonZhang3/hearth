@@ -51,6 +51,8 @@ import { FileTypeIcon } from '../../components/file-type-icon';
 import { useChatCodeScrollLeft, useChatCodeWrapIds } from './chat-disclosure';
 import {
   chatFileReferencePaths,
+  chatExternalReferencePaths,
+  confirmChatExternalFileLink,
   confirmChatFileLink,
   extractChatFileLinks,
   resolveChatFileLink,
@@ -220,6 +222,30 @@ const ChatMarkdownBlock = memo(function ChatMarkdownBlock({
     [content, inlineRanges, referencedContexts, streaming, workspacePath],
   );
   const requestedPaths = useMemo(() => chatFileReferencePaths(parsedFileLinks), [parsedFileLinks]);
+  const externalPaths = useMemo(
+    () => chatExternalReferencePaths(parsedFileLinks),
+    [parsedFileLinks],
+  );
+  const [externalPathKinds, setExternalPathKinds] = useState<
+    Map<string, 'file' | 'directory' | null>
+  >(() => new Map());
+
+  useEffect(() => {
+    if (streaming || !workspaceId || externalPaths.length === 0) return;
+    let active = true;
+    void window.hearth.files.external
+      .inspect(workspaceId, externalPaths)
+      .then((metadata) => {
+        if (active)
+          setExternalPathKinds(new Map(metadata.map(({ path, pathKind }) => [path, pathKind])));
+      })
+      .catch(() => {
+        if (active) setExternalPathKinds(new Map());
+      });
+    return () => {
+      active = false;
+    };
+  }, [externalPaths, streaming, workspaceId]);
   const [resolvedPaths, setResolvedPaths] = useState<Map<string, FileReferenceResolution>>(
     () => new Map(),
   );
@@ -250,7 +276,11 @@ const ChatMarkdownBlock = memo(function ChatMarkdownBlock({
 
   const fileTag = (target: ChatFileLink, children: ReactNode, inlineCode = false) => (
     <MarkdownFileTag
-      target={materializeChatFileLink(target, resolvedPaths, workspacePath)}
+      target={materializeChatFileLink(
+        confirmChatExternalFileLink(target, externalPathKinds.get(target.path)),
+        resolvedPaths,
+        workspacePath,
+      )}
       workspaceId={workspaceId}
       workspacePath={workspacePath}
       inlineCode={inlineCode}

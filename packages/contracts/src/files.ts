@@ -13,6 +13,25 @@ export const FileReferenceResolutionSchema = z.object({
 });
 export type FileReferenceResolution = z.infer<typeof FileReferenceResolutionSchema>;
 
+/** Native path classification only; does not grant file-content access. */
+export const ExternalPathMetadataSchema = z.object({
+  path: z.string().min(1).max(32_768),
+  pathKind: z.enum(['file', 'directory']).nullable(),
+});
+export type ExternalPathMetadata = z.infer<typeof ExternalPathMetadataSchema>;
+export const ExternalPathInspectInputSchema = z.object({
+  workspaceId: WorkspaceIdSchema,
+  paths: z
+    .array(
+      z
+        .string()
+        .min(1)
+        .max(32_768)
+        .refine((value) => !value.includes('\0')),
+    )
+    .max(100),
+});
+
 export const FileEntryNameSchema = z
   .string()
   .min(1)

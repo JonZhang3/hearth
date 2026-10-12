@@ -215,6 +215,25 @@ export function chatFileReferencePaths(links: readonly ChatFileLink[]): string[]
   return [...paths].slice(0, 100);
 }
 
+/** Batches explicit external references separately from Workspace-relative resolution. */
+export function chatExternalReferencePaths(links: readonly ChatFileLink[]): string[] {
+  return [
+    ...new Set(
+      links
+        .filter((link) => !link.relativePath && isAbsolutePath(link.path))
+        .map((link) => link.path),
+    ),
+  ].slice(0, 100);
+}
+
+/** Native type metadata affects presentation only; external files still require access authorization. */
+export function confirmChatExternalFileLink(
+  target: ChatFileLink,
+  pathKind: 'file' | 'directory' | null | undefined,
+): ChatFileLink {
+  return !target.relativePath && pathKind ? { ...target, pathKind, openable: false } : target;
+}
+
 /** Reads the text represented by one rendered Markdown syntax node. */
 function markdownNodeText(node: MarkdownSyntaxNode): string {
   if (node.type === 'text') return node.value ?? '';

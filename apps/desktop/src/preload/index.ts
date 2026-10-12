@@ -28,7 +28,12 @@ import {
   type BrowserShortcutEvent,
 } from '@hearth/contracts';
 import type { ChatAction, ChatActionResult, ChatAttachmentImportResult } from '@hearth/contracts';
-import { type ExternalFileAccess, ExternalFileAccessSchema } from '@hearth/contracts';
+import {
+  type ExternalFileAccess,
+  ExternalFileAccessSchema,
+  type ExternalPathMetadata,
+  ExternalPathMetadataSchema,
+} from '@hearth/contracts';
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import {
   ResourceUsageSnapshotSchema,
@@ -253,6 +258,7 @@ import {
 
 export interface HearthFilesApi {
   readonly external: {
+    inspect(workspaceId: WorkspaceId, paths: readonly string[]): Promise<ExternalPathMetadata[]>;
     open(workspaceId: WorkspaceId, absolutePath: string): Promise<ExternalFileAccess | null>;
     preview(accessId: string): Promise<FilePreviewResource>;
     close(accessId: string): Promise<null>;
@@ -969,6 +975,10 @@ const files: HearthFilesApi = {
   download: (workspaceId, relativePath) =>
     ipcRenderer.invoke('hearth:files:download', { workspaceId, relativePath }),
   external: {
+    inspect: async (workspaceId, paths) =>
+      ExternalPathMetadataSchema.array()
+        .max(100)
+        .parse(await ipcRenderer.invoke('hearth:files:external:inspect', { workspaceId, paths })),
     open: async (workspaceId, absolutePath) => {
       const result = await ipcRenderer.invoke('hearth:files:external:open', {
         workspaceId,
