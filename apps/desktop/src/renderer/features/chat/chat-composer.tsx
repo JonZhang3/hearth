@@ -836,7 +836,7 @@ function ComposerEditor(props: ChatComposerProps) {
             />
           }
           placeholder={
-            <span className="pointer-events-none absolute left-3 top-3 text-muted-foreground">
+            <span className="pointer-events-none absolute left-3 top-3 select-none text-muted-foreground">
               {props.placeholder}
             </span>
           }

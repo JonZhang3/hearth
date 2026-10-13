@@ -2214,7 +2214,7 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
                                   >
                                     <SelectTrigger
                                       className={cn(
-                                        'h-8 w-auto max-w-48 rounded-lg border-0 bg-transparent px-2.5 py-0 text-[length:var(--ui-font-size)] shadow-none hover:bg-muted aria-expanded:bg-muted focus-visible:ring-2 focus-visible:ring-foreground/20 dark:bg-transparent dark:hover:bg-muted dark:aria-expanded:bg-muted [&>span:last-child_svg]:size-3.5',
+                                        'h-8 w-auto max-w-48 select-none rounded-lg border-0 bg-transparent px-2.5 py-0 text-[length:var(--ui-font-size)] shadow-none hover:bg-muted aria-expanded:bg-muted focus-visible:ring-2 focus-visible:ring-foreground/20 dark:bg-transparent dark:hover:bg-muted dark:aria-expanded:bg-muted [&>span:last-child_svg]:size-3.5',
                                         runtimeMode === 'codex-full-access' ||
                                           runtimeMode === 'claude-bypass'
                                           ? 'text-orange-500 hover:bg-orange-500/15 hover:text-orange-500 dark:hover:bg-orange-500/15'
@@ -2232,7 +2232,7 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
                                         }
                                       />
                                     </SelectTrigger>
-                                    <SelectContent className="w-[min(360px,calc(100vw-2rem))]">
+                                    <SelectContent className="w-[min(360px,calc(100vw-2rem))] select-none">
                                       {permissionOptions.map((option) => {
                                         const fullAccess =
                                           option.value === 'codex-full-access' ||
@@ -2308,7 +2308,11 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
                                         />
                                       </Button>
                                     </DropdownMenuTrigger>
-                                    <DropdownMenuContent side="top" align="start" className="w-64">
+                                    <DropdownMenuContent
+                                      side="top"
+                                      align="start"
+                                      className="w-64 select-none"
+                                    >
                                       <DropdownMenuLabel>{t('chat.runtimeMode')}</DropdownMenuLabel>
                                       <DropdownMenuRadioGroup
                                         value={runtimeMode}
@@ -2421,14 +2425,14 @@ function TurnFoldRow({
   );
   if (!expandable)
     return (
-      <div className="flex h-8 w-full items-center justify-center gap-3 text-sm text-muted-foreground tabular-nums before:h-px before:flex-1 before:bg-border/60 after:h-px after:flex-1 after:bg-border/60">
+      <div className="flex h-8 w-full select-none items-center justify-center gap-3 text-sm text-muted-foreground tabular-nums before:h-px before:flex-1 before:bg-border/60 after:h-px after:flex-1 after:bg-border/60">
         {label}
       </div>
     );
   return (
     <button
       type="button"
-      className="flex h-8 w-full items-center justify-center gap-1.5 text-sm text-muted-foreground before:mr-2 before:h-px before:flex-1 before:bg-border/60 after:ml-2 after:h-px after:flex-1 after:bg-border/60 transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      className="flex h-8 w-full select-none items-center justify-center gap-1.5 text-sm text-muted-foreground before:mr-2 before:h-px before:flex-1 before:bg-border/60 after:ml-2 after:h-px after:flex-1 after:bg-border/60 transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       aria-expanded={expanded}
       onClick={(event) => onExpandedChange(!expanded, event.currentTarget)}
     >
