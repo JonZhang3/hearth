@@ -125,7 +125,7 @@ import {
 import { useTranslation } from 'react-i18next';
 import { useShallow } from 'zustand/react/shallow';
 import { useAppStore, workspaceAgentSummaryKey } from '../../store/app-store';
-import { useSshWorkspaceState, withSshAuthentication } from '../../store/ssh-workspace-state';
+import { withSshAuthentication } from '../../store/ssh-workspace-state';
 import {
   agentNavigation,
   agentNavigationEstimatedRowCount,
@@ -144,6 +144,8 @@ import {
 import { SidebarVirtualList } from './sidebar-virtual-list';
 import { ProviderUpdatesNotice } from './provider-updates-notice';
 import { ProviderIcon } from '../providers/provider-icons';
+import { BadgedIcon, sshBadgeTone } from '../../components/badged-icon';
+import { useWorkspaceSshStatus } from '../workspace/use-workspace-ssh-status';
 import { providerDisplayName } from '../providers/provider-presentation';
 import { clearFileExplorerSessionState } from '../files/file-explorer-session-state';
 import { clearFileExplorerGitData } from '../files/file-explorer-git-data';
@@ -370,25 +372,30 @@ function AgentActivityIndicator({
 function AgentIdentityIcon({
   summary,
   providerName,
+  sourceName,
 }: {
   summary: WorkspaceAgentSummary;
   providerName: string;
+  /** Adds the Chat/Terminal source badge and names it for assistive technology. */
+  sourceName?: string;
 }) {
   return (
     <span
       className="inline-flex size-4 shrink-0 items-center justify-center"
-      aria-label={providerName}
+      aria-label={sourceName ? `${providerName} · ${sourceName}` : providerName}
     >
-      {summary.providerKind ? (
-        <ProviderIcon
-          kind={summary.providerKind}
-          displayName={providerName}
-          showTitle={false}
-          className="size-3.5"
-        />
-      ) : (
-        <HugeiconsIcon icon={AiBrain03Icon} className="size-3.5" aria-hidden="true" />
-      )}
+      <BadgedIcon badge={sourceName ? summary.kind : undefined}>
+        {summary.providerKind ? (
+          <ProviderIcon
+            kind={summary.providerKind}
+            displayName={providerName}
+            showTitle={false}
+            className="size-3.5"
+          />
+        ) : (
+          <HugeiconsIcon icon={AiBrain03Icon} className="size-3.5" aria-hidden="true" />
+        )}
+      </BadgedIcon>
     </span>
   );
 }
@@ -875,23 +882,11 @@ function WorkspaceAgentSection({
   const agentCompletionReadIds = useAppStore((state) => state.agentCompletionReadIds);
   const activateTerminalPane = useAppStore((state) => state.activateTerminalPane);
   const providerEntries = useAppStore((state) => state.providerEntries);
-  const sshProfileId = useAppStore((state) => {
-    const binding = state.projects
-      .find((entry) => entry.project.id === workspace.projectId)
-      ?.hostBindings?.find((entry) => entry.id === workspace.bindingId);
-    return binding?.host.kind === 'ssh' ? binding.host.connectionProfileId : undefined;
-  });
-  const sshConnection = useSshWorkspaceState((state) =>
-    sshProfileId ? state.connections[sshProfileId] : undefined,
-  );
-  const workspaceSshError = useSshWorkspaceState((state) => state.workspaceErrors[workspace.id]);
-  const sshError =
-    workspaceSshError && workspaceSshError.connectionProfileId === sshProfileId
-      ? workspaceSshError.error
-      : sshConnection?.error;
-  const sshChecking = useSshWorkspaceState((state) => state.checkingWorkspaces[workspace.id]);
-  const sshStatus = sshChecking ? 'connecting' : sshError ? 'error' : sshConnection?.status;
-  const showSshStatus = sshProfileId && sshStatus && sshStatus !== 'connected';
+  const {
+    profileId: sshProfileId,
+    status: sshStatus,
+    error: sshError,
+  } = useWorkspaceSshStatus(workspace);
   const providerNames = useMemo(
     () =>
       new Map(providerEntries.map((entry) => [entry.config.instanceId, entry.config.displayName])),
@@ -1020,7 +1015,11 @@ function WorkspaceAgentSection({
                         else void activateTerminalPane(workspace.id, summary.tabId, summary.paneId);
                       }}
                     >
-                      <AgentIdentityIcon summary={summary} providerName={resolvedProviderName} />
+                      <AgentIdentityIcon
+                        summary={summary}
+                        providerName={resolvedProviderName}
+                        sourceName={sourceName}
+                      />
                       {!compact ? (
                         <>
                           <span className="min-w-0 flex-1 truncate text-left font-normal">
@@ -1227,11 +1226,19 @@ function WorkspaceAgentSection({
                         else onSelectWorkspace(workspace);
                       }}
                     >
-                      <HugeiconsIcon
-                        icon={GitBranchIcon}
-                        className="size-3.5 shrink-0"
-                        aria-hidden="true"
-                      />
+                      <BadgedIcon
+                        badge={sshProfileId ? 'remote' : undefined}
+                        tone={sshBadgeTone(sshStatus)}
+                      >
+                        <HugeiconsIcon
+                          icon={GitBranchIcon}
+                          className="size-3.5"
+                          aria-hidden="true"
+                        />
+                      </BadgedIcon>
+                      {sshProfileId ? (
+                        <span className="sr-only">{`SSH · ${t(`ssh.status.${sshStatus ?? 'disconnected'}`)}`}</span>
+                      ) : null}
                       <span className="flex min-w-0 flex-1 items-center gap-1 text-left">
                         <span className="min-w-0 truncate">{workspaceDisplayName}</span>
                         {showWorkspaceSourceName ? (
@@ -1255,26 +1262,6 @@ function WorkspaceAgentSection({
                       </span>
                     </button>
                   </SidebarMenuSubButton>
-                  {showSshStatus ? (
-                    <span
-                      role="img"
-                      aria-label={`SSH · ${t(`ssh.status.${sshStatus}`)}`}
-                      className={cn(
-                        'inline-flex shrink-0',
-                        sshStatus === 'error' ? 'text-destructive' : 'text-muted-foreground',
-                      )}
-                    >
-                      {sshStatus === 'connecting' ? (
-                        <Spinner className="size-3.5" />
-                      ) : (
-                        <HugeiconsIcon
-                          icon={sshStatus === 'error' ? AlertCircleIcon : PauseCircleIcon}
-                          className="size-3.5"
-                          aria-hidden
-                        />
-                      )}
-                    </span>
-                  ) : null}
                   <Button
                     variant="ghost"
                     size="icon"
@@ -1349,12 +1336,12 @@ function WorkspaceAgentSection({
                   </dt>
                   <dd className="min-w-0 break-all">{workspace.path}</dd>
                 </dl>
-                {showSshStatus ? (
+                {sshProfileId ? (
                   <div className="flex flex-col gap-1 border-t pt-2.5">
                     <span
                       className={cn('font-medium', sshStatus === 'error' && 'text-destructive')}
                     >
-                      SSH · {t(`ssh.status.${sshStatus}`)}
+                      SSH · {t(`ssh.status.${sshStatus ?? 'disconnected'}`)}
                     </span>
                     {sshError && sshStatus === 'error' ? (
                       <>

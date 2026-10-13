@@ -16,7 +16,9 @@ import {
   MorphPopoverTrigger,
 } from '@hearth/ui/components/motion/popover-morph';
 import { cn } from '@hearth/ui/lib/utils';
+import { BadgedIcon, sshBadgeTone } from '../../components/badged-icon';
 import { ProjectIconView } from '../projects/project-icon';
+import { useWorkspaceSshStatus } from './use-workspace-ssh-status';
 
 export function workspaceDisplayName(workspace: Workspace): string {
   return (
@@ -38,6 +40,26 @@ export interface WorkspaceTitleProps {
   disabled: boolean;
   disabledReason?: string;
   onMove(workspaceId: WorkspaceId): void;
+}
+
+/** Branch icon with the same SSH connection badge the sidebar shows for remote Workspaces. */
+function WorkspaceOptionIcon({ workspace }: { workspace: Workspace }) {
+  const { t } = useTranslation();
+  const { profileId, status } = useWorkspaceSshStatus(workspace);
+  return (
+    <>
+      <BadgedIcon
+        className="size-4"
+        badge={profileId ? 'remote' : undefined}
+        tone={sshBadgeTone(status)}
+      >
+        <HugeiconsIcon icon={GitBranchIcon} className="size-4" aria-hidden="true" />
+      </BadgedIcon>
+      {profileId ? (
+        <span className="sr-only">{`SSH · ${t(`ssh.status.${status ?? 'disconnected'}`)}`}</span>
+      ) : null}
+    </>
+  );
 }
 
 /** Renders the "what should we build in <project>/<workspace>?" hero title, with optional Project/Workspace pickers baked into the same morphing popover surface. */
@@ -229,11 +251,7 @@ export function WorkspaceTitle({
                       onMove(candidate.id);
                     }}
                   >
-                    <HugeiconsIcon
-                      icon={GitBranchIcon}
-                      className="size-4 shrink-0"
-                      aria-hidden="true"
-                    />
+                    <WorkspaceOptionIcon workspace={candidate} />
                     <span className="min-w-0 flex-1 truncate">
                       {workspaceDisplayName(candidate)}
                     </span>
