@@ -1,3 +1,4 @@
+import { userErrorMessage } from '../../user-error-message';
 import { useId } from 'react';
 import { useTranslation } from 'react-i18next';
 import { HugeiconsIcon } from '@hugeicons/react';
@@ -21,7 +22,12 @@ export function ChatPendingMessages({
   const { t } = useTranslation();
   const statusId = useId();
   const pauseStatus = queue.paused
-    ? [t(`chatQueue.reasons.${queue.reason ?? 'blocked'}`), queue.error].filter(Boolean).join(' ')
+    ? [
+        t(`chatQueue.reasons.${queue.reason ?? 'blocked'}`),
+        queue.error ? userErrorMessage(queue.error, 'userErrors.chat', t) : undefined,
+      ]
+        .filter(Boolean)
+        .join(' ')
     : undefined;
 
   return (

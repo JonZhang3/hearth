@@ -1,3 +1,4 @@
+import { userErrorMessage } from '../user-error-message';
 import type {
   ChatBranchInput,
   ChatVersionSelectInput,
@@ -6509,7 +6510,12 @@ export const useAppStore = create<AppStore>()((set, get) => {
           input.action === 'update'
             ? 'settings.providers.updateFailed'
             : 'settings.providers.installFailed';
-        toast.error(desktopI18n.t(failureKey, { name: displayName, error: errorMessage(reason) }));
+        toast.error(
+          desktopI18n.t(failureKey, {
+            name: displayName,
+            error: userErrorMessage(reason, 'userErrors.settings'),
+          }),
+        );
         throw reason;
       } finally {
         set((state) => ({

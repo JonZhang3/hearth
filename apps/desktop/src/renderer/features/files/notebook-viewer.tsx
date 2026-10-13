@@ -1,3 +1,4 @@
+import { userErrorMessage } from '../../user-error-message';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   readNotebookViewerSessionState,
@@ -232,7 +233,7 @@ export function NotebookViewer({
     try {
       return { value: parseNotebook(content), error: undefined };
     } catch (reason) {
-      return { value: undefined, error: reason instanceof Error ? reason.message : String(reason) };
+      return { value: undefined, error: userErrorMessage(reason, 'userErrors.notebook') };
     }
   }, [content]);
   const cells = parsed.value?.cells ?? [];
@@ -304,7 +305,7 @@ export function NotebookViewer({
       });
       onChange((current) => updateNotebookCellOutputsById(current, cellId, result));
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(userErrorMessage(reason, 'userErrors.notebook'));
     } finally {
       runningRef.current = undefined;
       setRunning(undefined);

@@ -1,3 +1,4 @@
+import { userErrorMessage } from '../../user-error-message';
 import { FILE_PREVIEW_CHUNK_BYTES, type WorkspaceId } from '@hearth/contracts';
 import {
   openFilePreview,
@@ -82,7 +83,7 @@ export function PdfViewer({
           return;
         }
         const fail = (reason: unknown) => {
-          if (!cancelled) setError(reason instanceof Error ? reason.message : String(reason));
+          if (!cancelled) setError(userErrorMessage(reason, 'userErrors.preview'));
           void loadingTask?.destroy();
           void opened.close();
         };
@@ -142,7 +143,7 @@ export function PdfViewer({
         return undefined;
       })
       .catch((reason) => {
-        if (!cancelled) setError(reason instanceof Error ? reason.message : String(reason));
+        if (!cancelled) setError(userErrorMessage(reason, 'userErrors.preview'));
         void loadingTask?.destroy();
         void preview?.close();
       });

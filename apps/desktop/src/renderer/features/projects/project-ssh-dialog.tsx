@@ -1,3 +1,4 @@
+import { userErrorMessage } from '../../user-error-message';
 import { useEffect, useRef, useState } from 'react';
 import { isRemoteOperationOutcomeUnknown } from '../../store/remote-operation-retry';
 import { withSshAuthentication } from '../../store/ssh-workspace-state';
@@ -55,7 +56,7 @@ export function ProjectSshDialog({
         setTargets(targets);
         setTargetId(targets[0]?.id ?? '');
       })
-      .catch((error: Error) => setError(error.message));
+      .catch((error: Error) => setError(userErrorMessage(error, 'userErrors.ssh')));
   }, []);
   const submit = async () => {
     const source =
@@ -92,7 +93,7 @@ export function ProjectSshDialog({
       onClose();
     } catch (error) {
       if (!isRemoteOperationOutcomeUnknown(error)) receipt.current = undefined;
-      setError(error instanceof Error ? error.message : String(error));
+      setError(userErrorMessage(error, 'userErrors.ssh'));
     } finally {
       setBusy(false);
     }
@@ -143,7 +144,9 @@ export function ProjectSshDialog({
                         window.hearth.syncProjectHost(binding.id),
                       )
                         .then(onSaved)
-                        .catch((error: Error) => setError(error.message))
+                        .catch((error: Error) =>
+                          setError(userErrorMessage(error, 'userErrors.ssh')),
+                        )
                         .finally(() => setBusy(false));
                     }}
                   >
@@ -162,7 +165,9 @@ export function ProjectSshDialog({
                         window.hearth.unbindProjectHost(binding.id),
                       )
                         .then(onSaved)
-                        .catch((error: Error) => setError(error.message))
+                        .catch((error: Error) =>
+                          setError(userErrorMessage(error, 'userErrors.ssh')),
+                        )
                         .finally(() => setBusy(false));
                     }}
                   >

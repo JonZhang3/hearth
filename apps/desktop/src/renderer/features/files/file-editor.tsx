@@ -1,3 +1,4 @@
+import { userErrorMessage } from '../../user-error-message';
 import type { FileDiskBaseline, FileReadResult, FileTab } from '@hearth/contracts';
 import { Button } from '@hearth/ui/components/button';
 import {
@@ -137,7 +138,7 @@ export function FileEditor({ tab, workspacePath }: { tab: FileTab; workspacePath
             setConflict({ diskContent: '', baseline: liveConflict });
             setError(undefined);
           } else {
-            setError(reasonValue instanceof Error ? reasonValue.message : String(reasonValue));
+            setError(userErrorMessage(reasonValue, 'userErrors.files'));
           }
         }
       } finally {

@@ -1,3 +1,4 @@
+import { userErrorMessage } from '../../user-error-message';
 import { shortcutIndex } from '../shortcuts/shortcut-registry';
 import { isRemoteOperationOutcomeUnknown } from '../../store/remote-operation-retry';
 import { useShortcutHandler } from '../shortcuts/shortcut-dispatch';
@@ -1345,11 +1346,8 @@ function WorkspaceAgentSection({
                     </span>
                     {sshError && sshStatus === 'error' ? (
                       <>
-                        <span className="break-all text-[calc(var(--ui-font-size)-2px)] text-muted-foreground">
-                          {sshError.code}
-                        </span>
                         <p className="whitespace-pre-wrap break-words leading-relaxed">
-                          {sshError.message}
+                          {userErrorMessage(sshError, 'userErrors.ssh', t)}
                         </p>
                       </>
                     ) : null}
@@ -1511,7 +1509,7 @@ export function WorkspaceSidebar({
       await manageAgent(summary, action, title);
       if (action === 'rename') setRenameAgent(undefined);
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
+      const message = userErrorMessage(error, 'userErrors.project');
       if (action === 'rename') setAgentActionError(message);
       else toast.error(message);
     } finally {
@@ -1598,7 +1596,7 @@ export function WorkspaceSidebar({
       setBaseRef(options.defaultBaseRef ?? '');
     } catch (error) {
       if (request !== workspaceCreateRequest.current) return;
-      setManagementError(error instanceof Error ? error.message : String(error));
+      setManagementError(userErrorMessage(error, 'userErrors.project'));
     }
   };
 
@@ -1617,7 +1615,7 @@ export function WorkspaceSidebar({
       if (request === projectRemovalRequest.current) setRemoveProjectState({ project, inspection });
     } catch (error) {
       if (request === projectRemovalRequest.current)
-        setManagementError(error instanceof Error ? error.message : String(error));
+        setManagementError(userErrorMessage(error, 'userErrors.project'));
     }
   };
 
@@ -1641,7 +1639,7 @@ export function WorkspaceSidebar({
       setDeleteBranch(inspection.mergeStatus === 'merged');
     } catch (error) {
       if (request === workspaceRemovalRequest.current)
-        toast.error(error instanceof Error ? error.message : String(error));
+        toast.error(userErrorMessage(error, 'userErrors.project'));
     }
   };
 
@@ -1665,7 +1663,7 @@ export function WorkspaceSidebar({
       setReferenceCursor(result.nextCursor);
     } catch (error) {
       if (request === referenceSearchRequest.current)
-        setManagementError(error instanceof Error ? error.message : String(error));
+        setManagementError(userErrorMessage(error, 'userErrors.project'));
     } finally {
       if (request === referenceSearchRequest.current) setReferencesLoading(false);
     }
@@ -1746,7 +1744,7 @@ export function WorkspaceSidebar({
         })
         .catch((error) => {
           if (request === referenceSearchRequest.current)
-            setManagementError(error instanceof Error ? error.message : String(error));
+            setManagementError(userErrorMessage(error, 'userErrors.project'));
         })
         .finally(() => {
           if (request === referenceSearchRequest.current) setReferencesLoading(false);
@@ -2091,7 +2089,7 @@ export function WorkspaceSidebar({
                     setEditProject(undefined);
                   })
                   .catch((error) =>
-                    setManagementError(error instanceof Error ? error.message : String(error)),
+                    setManagementError(userErrorMessage(error, 'userErrors.project')),
                   )
                   .finally(() => setManagementBusy(false));
               }}
@@ -2181,7 +2179,7 @@ export function WorkspaceSidebar({
                     setRenameWorkspace(undefined);
                   })
                   .catch((error) =>
-                    setManagementError(error instanceof Error ? error.message : String(error)),
+                    setManagementError(userErrorMessage(error, 'userErrors.project')),
                   )
                   .finally(() => setManagementBusy(false));
               }}
@@ -2311,7 +2309,7 @@ export function WorkspaceSidebar({
                     .catch((error) => {
                       if (!isRemoteOperationOutcomeUnknown(error))
                         workspaceCreateReceipt.current = undefined;
-                      setManagementError(error instanceof Error ? error.message : String(error));
+                      setManagementError(userErrorMessage(error, 'userErrors.project'));
                     })
                     .finally(() => setManagementBusy(false));
                 }}
@@ -2483,7 +2481,7 @@ export function WorkspaceSidebar({
                     })
                     .then(() => setRemoveProjectState(undefined))
                     .catch((error) =>
-                      setManagementError(error instanceof Error ? error.message : String(error)),
+                      setManagementError(userErrorMessage(error, 'userErrors.project')),
                     )
                     .finally(() => setManagementBusy(false));
                 }}
@@ -2632,9 +2630,8 @@ export function WorkspaceSidebar({
                     })
                     .catch((error) => {
                       if (remoteRemovalBinding)
-                        toast.error(error instanceof Error ? error.message : String(error));
-                      else
-                        setManagementError(error instanceof Error ? error.message : String(error));
+                        toast.error(userErrorMessage(error, 'userErrors.project'));
+                      else setManagementError(userErrorMessage(error, 'userErrors.project'));
                     })
                     .finally(() => setManagementBusy(false));
                 }}

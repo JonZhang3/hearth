@@ -1,3 +1,4 @@
+import { userErrorMessage } from '../../user-error-message';
 import { toast } from '@hearth/ui/components/sonner';
 import { ChatMessageActions, ChatMessageEditor } from './chat-message-actions';
 import { createChatTimelineProjector } from './chat-timeline-projector';
@@ -378,7 +379,9 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
     }
     if (!foregroundActive || !snapshot || notifiedError.current === notificationError) return;
     notifiedError.current = notificationError;
-    toast.error(notificationError, { id: `chat-error:${tab.threadId}` });
+    toast.error(userErrorMessage(notificationError, 'userErrors.chat'), {
+      id: `chat-error:${tab.threadId}`,
+    });
   }, [foregroundActive, notificationError, Boolean(snapshot), tab.threadId]);
   useEffect(() => {
     if (!accountMissing) {
@@ -1498,7 +1501,7 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
   if (!snapshot) {
     return (
       <div className="grid min-h-0 flex-1 place-items-center text-sm text-muted-foreground">
-        {error ?? t('chat.loading')}
+        {error ? userErrorMessage(error, 'userErrors.chat', t) : t('chat.loading')}
       </div>
     );
   }

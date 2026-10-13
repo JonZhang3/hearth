@@ -1,3 +1,4 @@
+import { userErrorMessage } from '../../user-error-message';
 import { toast } from '@hearth/ui/components/sonner';
 import { resolveExternalFilePath } from './external-file-path';
 import { openExternalFilePreview, readPreviewBlob } from './file-preview-resource';
@@ -88,7 +89,7 @@ function MarkdownPreviewLink({
             void useAppStore
               .getState()
               .openExternalFile(path, undefined, context.workspaceId)
-              .catch((reason) => toast.error(String(reason)));
+              .catch((reason) => toast.error(userErrorMessage(reason, 'userErrors.files')));
           return;
         }
         const path = resolveRelative(relativePath, href);

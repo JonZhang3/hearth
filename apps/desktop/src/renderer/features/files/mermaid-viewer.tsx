@@ -1,3 +1,4 @@
+import { userErrorMessage } from '../../user-error-message';
 import { resolveAppearance } from '../../theme/color-theme-state';
 import DOMPurify from 'dompurify';
 import { useEffect, useId, useRef, useState } from 'react';
@@ -77,7 +78,7 @@ export function MermaidViewer({ content, stateKey }: { content: string; stateKey
           setError(undefined);
         }
       } catch (reason) {
-        if (!cancelled) setError(reason instanceof Error ? reason.message : String(reason));
+        if (!cancelled) setError(userErrorMessage(reason, 'userErrors.diagram'));
       }
     };
     renderQueue = renderQueue.then(render, render).then(() => undefined);
@@ -94,7 +95,7 @@ export function MermaidViewer({ content, stateKey }: { content: string; stateKey
   if (error)
     return (
       <div className="file-scroll-surface flex h-full flex-col gap-3 overflow-auto bg-background p-4 text-foreground">
-        <p className="text-sm text-destructive">Diagram error: {error}</p>
+        <p className="text-sm text-destructive">{error}</p>
         <pre className="code-font-size whitespace-pre-wrap">{content}</pre>
       </div>
     );

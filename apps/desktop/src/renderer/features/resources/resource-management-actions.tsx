@@ -1,3 +1,4 @@
+import { userErrorMessage } from '../../user-error-message';
 import { Delete02Icon, ReloadIcon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import {
@@ -40,7 +41,7 @@ export function ResourceManagementActions({ onSettled }: { onSettled(): void }) 
       setPending(undefined);
     } catch (error) {
       toast.error(t('resources.actions.failed'), {
-        description: error instanceof Error ? error.message : String(error),
+        description: userErrorMessage(error),
       });
     } finally {
       running.current = false;

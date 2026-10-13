@@ -1,3 +1,4 @@
+import { userErrorMessage } from '../../user-error-message';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useAppStore } from '../../store/app-store';
@@ -67,7 +68,8 @@ export function CsvViewer({
     worker.onmessage = (event: MessageEvent<Record<string, unknown>>) => {
       if (event.data.generation !== generation) return;
       if (event.data.type === 'ready') setMeta(event.data as unknown as CsvMeta);
-      if (event.data.type === 'error') setError(String(event.data.message));
+      if (event.data.type === 'error')
+        setError(userErrorMessage(event.data.message, 'userErrors.preview'));
       if (event.data.type === 'rows') {
         const start = Number(event.data.start);
         const incoming = event.data.rows as string[][];

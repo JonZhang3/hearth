@@ -1,3 +1,4 @@
+import { userErrorMessage } from '../../user-error-message';
 import { MarkdownPreview } from './markdown-preview';
 import type { ExternalFileAccess, FileTab } from '@hearth/contracts';
 import { Button } from '@hearth/ui/components/button';
@@ -62,7 +63,7 @@ export function ExternalFileEditor({ tab }: { tab: FileTab }) {
         else void window.hearth.files.external.close(value.accessId).catch(() => undefined);
       })
       .catch((reason) => {
-        if (active) setError(reason instanceof Error ? reason.message : String(reason));
+        if (active) setError(userErrorMessage(reason, 'userErrors.files'));
       });
     return () => {
       active = false;

@@ -1,3 +1,4 @@
+import { userErrorMessage } from '../../user-error-message';
 import { toast } from '@hearth/ui/components/sonner';
 import { useAppStore } from '../../store/app-store';
 import { FileOpenInActions } from '../files/file-open-in-actions';
@@ -666,7 +667,7 @@ function MarkdownFileTag({
         if (isCurrent()) onOpenFile(path, target.line, target.column);
       }
     })().catch((reason) => {
-      if (isCurrent()) toast.error(reason instanceof Error ? reason.message : String(reason));
+      if (isCurrent()) toast.error(userErrorMessage(reason, 'userErrors.files'));
     });
   };
   const openInState = canOpen
@@ -699,7 +700,9 @@ function MarkdownFileTag({
     });
   };
   const copy = (value: string) =>
-    void window.hearth.files.copyText(value).catch((reason) => toast.error(String(reason)));
+    void window.hearth.files
+      .copyText(value)
+      .catch((reason) => toast.error(userErrorMessage(reason, 'userErrors.copy')));
   return (
     <ContextMenu
       open={menuOpen}

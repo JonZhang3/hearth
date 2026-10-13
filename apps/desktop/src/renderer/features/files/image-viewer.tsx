@@ -1,3 +1,4 @@
+import { userErrorMessage } from '../../user-error-message';
 import {
   Cancel01Icon,
   Image01Icon,
@@ -77,7 +78,7 @@ export function ImageViewer({
         setSource(url);
       })
       .catch((reason) => {
-        if (!controller.signal.aborted) setError(String(reason));
+        if (!controller.signal.aborted) setError(userErrorMessage(reason, 'userErrors.preview'));
       });
     return () => {
       controller.abort();

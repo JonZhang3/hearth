@@ -1,3 +1,4 @@
+import { userErrorMessage } from '../../user-error-message';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -89,7 +90,7 @@ export function RemoteProjectForm({
       setBrowsePath(result.path);
     } catch (reason) {
       if (current === generation.current)
-        toast.error(String(reason instanceof Error ? reason.message : reason));
+        toast.error(userErrorMessage(reason, 'userErrors.project'));
     } finally {
       if (current === generation.current) setLoading(false);
     }
@@ -137,7 +138,7 @@ export function RemoteProjectForm({
       else onDone();
     } catch (reason) {
       if (!isRemoteOperationOutcomeUnknown(reason)) receipt.current = undefined;
-      toast.error(reason instanceof Error ? reason.message : String(reason));
+      toast.error(userErrorMessage(reason, 'userErrors.project'));
     } finally {
       pending.current = false;
       setBusy(false);

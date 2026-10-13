@@ -1,3 +1,4 @@
+import { userErrorMessage } from '../../user-error-message';
 import { toast } from '@hearth/ui/components/sonner';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -199,7 +200,7 @@ export function ChatMessageEditor({ message }: { message: ChatMessage }) {
     saved?.document ?? message.document,
   );
   const notifyError = (reason: unknown) =>
-    toast.error(reason instanceof Error ? reason.message : String(reason), {
+    toast.error(userErrorMessage(reason, 'userErrors.chat'), {
       id: `chat-error:${message.threadId}`,
     });
   const [sending, setPending] = useState(false);

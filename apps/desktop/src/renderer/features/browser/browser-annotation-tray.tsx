@@ -1,3 +1,4 @@
+import { userErrorMessage } from '../../user-error-message';
 import {
   ArrowUpRight01Icon,
   Cancel01Icon,
@@ -50,7 +51,7 @@ export function BrowserAnnotationTray({ workspaceId }: { workspaceId: WorkspaceI
     );
   const onCopyError = (error: unknown) =>
     toast.error(t('browser.annotationCopyFailed'), {
-      description: error instanceof Error ? error.message : undefined,
+      description: userErrorMessage(error),
     });
   const removeAll = () => {
     if (busy) return;
@@ -114,7 +115,7 @@ export function BrowserAnnotationTray({ workspaceId }: { workspaceId: WorkspaceI
           error instanceof Error
             ? error.message === 'CHAT_IMAGE_LIMIT'
               ? t('chatComposer.imageLimit')
-              : error.message
+              : userErrorMessage(error)
             : undefined,
       });
     } finally {
@@ -154,7 +155,7 @@ export function BrowserAnnotationTray({ workspaceId }: { workspaceId: WorkspaceI
           error instanceof Error
             ? error.message === 'CHAT_IMAGE_LIMIT'
               ? t('chatComposer.imageLimit')
-              : error.message
+              : userErrorMessage(error)
             : undefined,
       });
     } finally {

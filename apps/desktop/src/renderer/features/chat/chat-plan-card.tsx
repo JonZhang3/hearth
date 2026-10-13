@@ -1,3 +1,4 @@
+import { userErrorMessage } from '../../user-error-message';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useReducedMotion } from 'motion/react';
@@ -243,9 +244,7 @@ export function ChatPlanCard({
                     setFeedback('');
                     return window.hearth.clipboard.writeText(`${content.trimEnd()}\n`);
                   }}
-                  onCopyError={(error) =>
-                    setFeedback(error instanceof Error ? error.message : String(error))
-                  }
+                  onCopyError={(error) => setFeedback(userErrorMessage(error, 'userErrors.copy'))}
                 />
               </TooltipTrigger>
               <TooltipContent>{t('chatResponse.copy')}</TooltipContent>

@@ -1,3 +1,4 @@
+import { userErrorMessage } from '../../user-error-message';
 import { toast } from '@hearth/ui/components/sonner';
 import { shortcutTabTarget, adjacentShortcutGroup } from './shortcut-targets';
 import { useEffect } from 'react';
@@ -177,7 +178,7 @@ function perform(
     if (summary)
       void state
         .manageAgent(summary, 'archive')
-        .catch((error) => toast.error(error instanceof Error ? error.message : String(error)));
+        .catch((error) => toast.error(userErrorMessage(error, 'userErrors.chat')));
     return !!summary;
   }
   return false;

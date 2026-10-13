@@ -1,3 +1,4 @@
+import { userErrorMessage } from '../../user-error-message';
 import { create } from 'zustand';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -100,7 +101,7 @@ export function ChatContextTargetDialog() {
       useContextRequest.setState({ request: undefined });
       setComment('');
     } catch (reason) {
-      setError(String(reason));
+      setError(userErrorMessage(reason, 'userErrors.attachment'));
     } finally {
       setBusy(false);
     }

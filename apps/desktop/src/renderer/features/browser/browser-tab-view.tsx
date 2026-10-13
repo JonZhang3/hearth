@@ -1,3 +1,4 @@
+import { userErrorMessage } from '../../user-error-message';
 import { useShortcutHandler, type ShortcutContext } from '../shortcuts/shortcut-dispatch';
 import {
   ArrowLeft02Icon,
@@ -391,7 +392,7 @@ function BrowserTabViewComponent({ tab, visible, recentEntries }: BrowserTabView
         if (active) setPreparedNetwork({ key: networkKey, partition });
       })
       .catch((error: Error) => {
-        if (active) setNetworkError(error.message);
+        if (active) setNetworkError(userErrorMessage(error, 'userErrors.ssh'));
       });
     return () => {
       active = false;
@@ -410,7 +411,7 @@ function BrowserTabViewComponent({ tab, visible, recentEntries }: BrowserTabView
     (command: Parameters<typeof window.hearth.browser.command>[0]) =>
       window.hearth.browser.command(command).catch((error) => {
         toast.error(t('browser.actionFailed'), {
-          description: error instanceof Error ? error.message : undefined,
+          description: userErrorMessage(error),
         });
         return null;
       }),
@@ -587,7 +588,7 @@ function BrowserTabViewComponent({ tab, visible, recentEntries }: BrowserTabView
       setDisplayUrl(url);
       setLoading(false);
       toast.error(t('browser.pageLoadFailed'), {
-        description: event.errorDescription || undefined,
+        description: userErrorMessage(event.errorDescription, 'userErrors.network'),
       });
     };
     webview.addEventListener('did-start-loading', handleStart);
@@ -664,7 +665,7 @@ function BrowserTabViewComponent({ tab, visible, recentEntries }: BrowserTabView
                 return;
               }
               toast.error(t('browser.annotationEditUnavailable'), {
-                description: error instanceof Error ? error.message : undefined,
+                description: userErrorMessage(error),
               });
             });
           return;
@@ -795,7 +796,7 @@ function BrowserTabViewComponent({ tab, visible, recentEntries }: BrowserTabView
     if (pickingRef.current) {
       void window.hearth.browser.cancelPickElement(tab.id).catch((error) => {
         toast.error(t('browser.elementPickerFailed'), {
-          description: error instanceof Error ? error.message : undefined,
+          description: userErrorMessage(error),
         });
       });
       return;
@@ -817,7 +818,7 @@ function BrowserTabViewComponent({ tab, visible, recentEntries }: BrowserTabView
       })
       .catch((error) =>
         toast.error(t('browser.elementPickerFailed'), {
-          description: error instanceof Error ? error.message : undefined,
+          description: userErrorMessage(error),
         }),
       )
       .finally(() => {
@@ -865,7 +866,7 @@ function BrowserTabViewComponent({ tab, visible, recentEntries }: BrowserTabView
       .catch((error) => {
         if (requestId !== captureRequestId.current) return;
         toast.error(t('browser.screenshotFailed'), {
-          description: error instanceof Error ? error.message : undefined,
+          description: userErrorMessage(error),
         });
       });
   };

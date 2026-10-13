@@ -1751,5 +1751,43 @@
       },
       "manage": "SSH passwordless login"
     }
+  },
+  "workspaceErrors": {
+    "generic": "The operation could not be completed. Please try again.",
+    "providerUnavailable": "The agent is not ready. Check its installation and sign-in status in Settings, then try again.",
+    "providerDisabled": "This agent is disabled. Enable it in Settings, then try again.",
+    "providerMissing": "This agent is no longer available. Choose another agent in Settings.",
+    "permissionDenied": "Access was denied. Check the file or folder permissions, then try again.",
+    "fileMissing": "The file or folder could not be found. It may have been moved or deleted.",
+    "diskFull": "There is not enough disk space. Free up some space, then try again.",
+    "terminalUnavailable": "The terminal is currently unavailable. Check the working folder and terminal settings, then try again.",
+    "workspaceUnavailable": "This workspace is currently unavailable. Reopen it, then try again."
+  },
+  "userErrors": {
+    "archiveBusy": "This conversation still has an active task. Finish the task before archiving.",
+    "chat": "The conversation could not be updated. Please try again.",
+    "files": "The file operation could not be completed. Please try again.",
+    "preview": "This file could not be previewed. Try reopening it or viewing its source.",
+    "diagram": "The diagram could not be displayed. Check the Mermaid syntax in the source.",
+    "notebook": "The notebook could not be read. Check that it is a valid notebook file.",
+    "git": "The Git operation could not be completed. Refresh Source Control and try again.",
+    "settings": "The settings operation could not be completed. Please try again.",
+    "scripts": "The script operation could not be completed. Check the command and working folder.",
+    "project": "The project operation could not be completed. Check its location and access permissions.",
+    "ssh": "The remote operation could not be completed. Check the SSH connection and host settings.",
+    "copy": "Could not copy to the clipboard. Please try again.",
+    "attachment": "Could not add the attachment. Check that the file is still available and try again.",
+    "fileSize": "Attachments must be no larger than 50 MiB. Choose a smaller file.",
+    "imageType": "Choose a PNG, JPEG, GIF, or WebP image.",
+    "auth": "Authentication failed. Check your sign-in status or credentials in Settings.",
+    "network": "The connection was interrupted. Check your network and connection status before trying again.",
+    "rateLimit": "Too many requests. Wait a moment before trying again.",
+    "outcomeUnknown": "The operation result could not be confirmed. Check whether it completed before retrying.",
+    "busy": "Another operation is still running. Wait for it to finish, then try again.",
+    "stale": "The content has changed. Refresh it before trying again.",
+    "hostKey": "The host identity could not be verified. Check its fingerprint with the host administrator.",
+    "gitIdentity": "Set your Git author name and email before committing.",
+    "gitConflict": "Resolve the Git conflicts before continuing.",
+    "cancelled": "The operation was cancelled. You can start it again when ready."
   }
 }

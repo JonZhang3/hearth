@@ -1,3 +1,5 @@
+import { desktopI18n, TRANSLATION_CATALOGS } from '../src/renderer/i18n';
+import { I18NEXT_RESOURCES } from '../src/i18n/resources';
 import { describe, expect, test } from 'bun:test';
 import { ProjectIdSchema } from '@hearth/contracts';
 import {
@@ -18,9 +20,12 @@ describe('add project palette helpers', () => {
     expect(joinNativePath('C:\\Projects\\', 'hearth', 'win32')).toBe('C:\\Projects\\hearth');
   });
 
-  test('normalizes unknown failures for inline feedback', () => {
-    expect(errorMessage(new Error('Clone failed'))).toBe('Clone failed');
-    expect(errorMessage('Clone failed')).toBe('Clone failed');
+  test('localizes unknown failures without exposing runtime details', async () => {
+    await desktopI18n.init({ resources: I18NEXT_RESOURCES, lng: 'zh-CN' });
+    expect(errorMessage(new Error('Clone failed'))).toBe(
+      TRANSLATION_CATALOGS['zh-CN'].userErrors.project,
+    );
+    expect(errorMessage('Clone failed')).toBe(TRANSLATION_CATALOGS['zh-CN'].userErrors.project);
   });
 
   test('returns from both forms to the source list', () => {

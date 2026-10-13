@@ -1,3 +1,4 @@
+import { userErrorMessage } from '../../user-error-message';
 import {
   Add01Icon,
   ArrowDown01Icon,
@@ -260,7 +261,7 @@ export function preserveEditedCommitMessage(
 
 /** Converts runtime failures into a stable message suitable for toast surfaces. */
 function errorMessage(reason: unknown): string {
-  return reason instanceof Error ? reason.message : String(reason);
+  return userErrorMessage(reason, 'userErrors.git');
 }
 
 /** Produces a primitive key for request invalidation and memo dependencies. */
@@ -692,7 +693,7 @@ function SourceSection({
             variant="ghost"
             size="icon-sm"
             className="text-destructive"
-            title={error}
+            title={userErrorMessage(error, 'userErrors.git', t)}
             aria-label={t('common.refresh')}
             onClick={onRetry}
           >
@@ -1725,7 +1726,7 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
             generation === historyRequestGeneration.current &&
             !data.getSnapshot().stale.has('history')
           ) {
-            const message = errorMessage(reason);
+            const message = reason instanceof Error ? reason.message : String(reason);
             if (/history range changed|INVALID_GIT_HISTORY_SCOPE/.test(message)) void refresh();
             else setHistoryError(message);
           }
@@ -2162,7 +2163,7 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
 
   useEffect(() => {
     const error = composerState.error ? consumeSourceControlComposerError(workspaceId) : undefined;
-    if (error) toast.error(error || t('sourceControl.generateCommitMessageFailed'));
+    if (error) toast.error(userErrorMessage(error, 'sourceControl.generateCommitMessageFailed', t));
   }, [composerState.error, t, workspaceId]);
 
   /** Stops the active Runtime-owned generation while preserving the current commit draft. */
@@ -2170,11 +2171,7 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
     try {
       await cancelSourceControlCommitMessage(workspaceId);
     } catch (reason) {
-      toast.error(
-        reason instanceof Error
-          ? reason.message
-          : t('sourceControl.cancelCommitMessageGenerationFailed'),
-      );
+      toast.error(userErrorMessage(reason, 'sourceControl.cancelCommitMessageGenerationFailed', t));
     }
   }, [t, workspaceId]);
 
@@ -2512,7 +2509,10 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
           </TooltipContent>
         </Tooltip>
       ) : snapshot.errors.compare ? (
-        <span className="min-w-0 truncate text-muted-foreground" title={snapshot.errors.compare}>
+        <span
+          className="min-w-0 truncate text-muted-foreground"
+          title={userErrorMessage(snapshot.errors.compare, 'userErrors.git', t)}
+        >
           {t('sourceControl.comparisonUnavailable')}
         </span>
       ) : (

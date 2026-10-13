@@ -1,3 +1,4 @@
+import { userErrorMessage } from '../../user-error-message';
 import type { ProjectAddMode, ProjectAddResult } from '@hearth/contracts';
 
 export type AddProjectActivity =
@@ -61,7 +62,7 @@ export function joinNativePath(
 
 /** Returns a user-facing error without coupling Palette rendering to IPC error classes. */
 export function errorMessage(reason: unknown): string {
-  return reason instanceof Error ? reason.message : String(reason);
+  return userErrorMessage(reason, 'userErrors.project');
 }
 
 /** Resolves keyboard and Back button navigation without retaining transient input state. */

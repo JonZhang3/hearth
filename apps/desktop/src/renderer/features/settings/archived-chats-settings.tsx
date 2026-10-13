@@ -1,3 +1,4 @@
+import { userErrorMessage } from '../../user-error-message';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { HugeiconsIcon } from '@hugeicons/react';
@@ -148,7 +149,7 @@ export function ArchivedChatsSettings() {
         );
       }
     } catch (reason) {
-      if (request === generation.current) setError(String(reason));
+      if (request === generation.current) setError(userErrorMessage(reason, 'userErrors.chat'));
     } finally {
       if (request === generation.current) setLoading(false);
     }
@@ -310,7 +311,8 @@ export function ArchivedChatsSettings() {
                   );
                 return (
                   <li key={failure.connectionProfileId} className="break-words">
-                    {binding?.label ?? failure.connectionProfileId}: {failure.message}
+                    {binding?.label ?? failure.connectionProfileId}:{' '}
+                    {userErrorMessage(failure.message, 'userErrors.ssh', t)}
                   </li>
                 );
               })}
@@ -428,9 +430,7 @@ export function ArchivedChatsSettings() {
                               );
                               await load();
                             } catch (reason) {
-                              toast.error(
-                                reason instanceof Error ? reason.message : String(reason),
-                              );
+                              toast.error(userErrorMessage(reason, 'userErrors.chat'));
                             } finally {
                               setBusy(false);
                             }
@@ -485,13 +485,15 @@ export function ArchivedChatsSettings() {
                     toast.error(
                       t('settings.archive.partialFailure', { count: result.failures.length }),
                       {
-                        description: result.failures.map((item) => item.message).join('; '),
+                        description: result.failures
+                          .map((item) => userErrorMessage(item.message, 'userErrors.chat', t))
+                          .join('; '),
                       },
                     );
                   await load();
                 } catch (reason) {
                   setDeletion(undefined);
-                  toast.error(reason instanceof Error ? reason.message : String(reason));
+                  toast.error(userErrorMessage(reason, 'userErrors.chat'));
                 } finally {
                   setBusy(false);
                 }

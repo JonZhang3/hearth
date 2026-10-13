@@ -1,3 +1,4 @@
+import { userErrorMessage } from '../../user-error-message';
 import type { ChatAgentDescriptor, ChatAgentDetailSnapshot, SubagentTab } from '@hearth/contracts';
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -31,7 +32,7 @@ export function SubagentView({ tab, workspacePath }: { tab: SubagentTab; workspa
         setError(undefined);
       } catch (reason) {
         if (disposed) return;
-        setError(reason instanceof Error ? reason.message : String(reason));
+        setError(userErrorMessage(reason, 'userErrors.chat'));
       }
     };
     void refresh();

@@ -1,0 +1,102 @@
+import type { TFunction } from 'i18next';
+import { desktopI18n } from './i18n';
+import type en from '../i18n/locales/en.json';
+
+type ErrorKey =
+  | `userErrors.${keyof typeof en.userErrors}`
+  | `workspaceErrors.${keyof typeof en.workspaceErrors}`
+  | 'editor.saveConflict'
+  | 'chatComposer.imageLimit'
+  | 'chatResponse.accountRemoved'
+  | 'planUi.implementationFailed'
+  | 'chatComposer.draftBusy'
+  | 'chatFileLink.notFound'
+  | 'browser.annotationScreenshotRequired'
+  | 'browser.annotationNoActiveAgent'
+  | 'browser.annotationSendFailed'
+  | 'providerUsage.resetCreditRequestFailed'
+  | 'sourceControl.cancelCommitMessageGenerationFailed'
+  | 'sourceControl.generateCommitMessageFailed'
+  | `ssh.relayMessages.${keyof typeof en.ssh.relayMessages}`;
+
+const rules: readonly [RegExp, ErrorKey][] = [
+  [
+    /\bREMOTE_OUTCOME_UNKNOWN\b|Waiting for confirmation of the submitted message\./,
+    'userErrors.outcomeUnknown',
+  ],
+  [/\bREMOTE_SERVICE_UNRESPONSIVE\b/, 'ssh.relayMessages.REMOTE_SERVICE_UNRESPONSIVE'],
+  [/\bREMOTE_RELAY_UPGRADE_PENDING\b/, 'ssh.relayMessages.REMOTE_RELAY_UPGRADE_PENDING'],
+  [/\bREMOTE_RELAY_UPGRADE_REQUIRED\b/, 'ssh.relayMessages.REMOTE_RELAY_UPGRADE_REQUIRED'],
+  [/\bREMOTE_HANDSHAKE_TIMEOUT\b/, 'ssh.relayMessages.REMOTE_HANDSHAKE_TIMEOUT'],
+  [/\bPROVIDER_NOT_READY\b/, 'workspaceErrors.providerUnavailable'],
+  [/\bPROVIDER_DISABLED\b/, 'workspaceErrors.providerDisabled'],
+  [/\bPROVIDER_NOT_FOUND\b/, 'workspaceErrors.providerMissing'],
+  [/\bPROVIDER_ACCOUNT_REMOVED\b/, 'chatResponse.accountRemoved'],
+  [/\bCHAT_IMAGE_(?:LIMIT|COUNT|SIZE)\b/, 'chatComposer.imageLimit'],
+  [/\bCHAT_IMAGE_TYPE\b/, 'userErrors.imageType'],
+  [/\bCHAT_FILE_SIZE\b/, 'userErrors.fileSize'],
+  [/\bCHAT_ARCHIVE_BUSY\b/, 'userErrors.archiveBusy'],
+  [/\bSSH_HOST_KEY_REJECTED\b/, 'userErrors.hostKey'],
+  [
+    /\b(?:SSH_AUTHENTICATION_CANCELED|SSH_PASSWORDLESS_CANCELED|REMOTE_REQUEST_CANCELED|CHAT_SUBMISSION_CANCELLED)\b/,
+    'userErrors.cancelled',
+  ],
+  [
+    /\b(?:SSH_AUTHENTICATION_[A-Z_]+|AUTHENTICATION_FAILED|UNAUTHORIZED)\b|invalid[_ ]api[_ ]key|authentication failed|HTTP\s+401\b/i,
+    'userErrors.auth',
+  ],
+  [
+    /\b(?:RATE_LIMIT[A-Z_]*|RESOURCE_EXHAUSTED)\b|rate limit|too many requests|HTTP\s+429\b/i,
+    'userErrors.rateLimit',
+  ],
+  [/\b(?:EACCES|EPERM)\b/, 'workspaceErrors.permissionDenied'],
+  [/\bENOSPC\b/, 'workspaceErrors.diskFull'],
+  [
+    /\b(?:CHAT_(?:BRANCH_BUSY|DRAFT_BUSY|PLAN_BUSY|REQUEST_PENDING|WRITER_CONFLICT)|TERMINAL_SERVICE_BUSY|REMOTE_BUSY|SSH_PASSWORDLESS_BUSY)\b/,
+    'userErrors.busy',
+  ],
+  [
+    /\b(?:GIT_CHANGE_STALE|GIT_OPERATION_CHANGED|CHAT_EDIT_STALE|CHAT_THREAD_CHANGED|CHAT_VERSION_CHANGED)\b/,
+    'userErrors.stale',
+  ],
+  [/Author identity unknown|unable to auto-detect email address/i, 'userErrors.gitIdentity'],
+  [/\bCONFLICT\b|unmerged files|resolve your current index/i, 'userErrors.gitConflict'],
+  [/\bTERMINAL_[A-Z_]+\b/, 'workspaceErrors.terminalUnavailable'],
+  [/\bENOENT\b/, 'workspaceErrors.fileMissing'],
+  [/\bWORKSPACE_(?:NOT_AVAILABLE|NOT_FOUND)\b/, 'workspaceErrors.workspaceUnavailable'],
+  [
+    /\b(?:ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EPIPE|SSH_CONNECTION_LOST)\b|Failed to fetch|network error/i,
+    'userErrors.network',
+  ],
+  [/\b(?:SSH|REMOTE)_[A-Z_]+\b/, 'userErrors.ssh'],
+];
+
+/** Maps failures at presentation boundaries only; callers retain raw errors for control flow. */
+export function userErrorMessage(
+  reason: unknown,
+  fallback: ErrorKey = 'workspaceErrors.generic',
+  t: TFunction = desktopI18n.t.bind(desktopI18n),
+): string {
+  const value =
+    reason && typeof reason === 'object'
+      ? (reason as { code?: unknown; message?: unknown })
+      : undefined;
+  const message =
+    typeof reason === 'string' ? reason : typeof value?.message === 'string' ? value.message : '';
+  const code = typeof value?.code === 'string' ? value.code : '';
+  // Only explicitly curated messages may pass through, never arbitrary runtime text.
+  const safeKeys: ErrorKey[] = [
+    fallback,
+    'editor.saveConflict',
+    'planUi.implementationFailed',
+    'chatComposer.draftBusy',
+    'chatFileLink.notFound',
+    'browser.annotationScreenshotRequired',
+    'browser.annotationNoActiveAgent',
+    'browser.annotationSendFailed',
+    ...rules.map(([, key]) => key),
+  ];
+  for (const key of safeKeys) if (message === t(key)) return t(key);
+  const match = rules.find(([pattern]) => pattern.test(`${code} ${message}`));
+  return t(match?.[1] ?? fallback);
+}

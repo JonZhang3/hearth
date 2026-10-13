@@ -1,3 +1,4 @@
+import { userErrorMessage } from '../../user-error-message';
 import { resolveAppearance } from '../../theme/color-theme-state';
 import { fontFamilyStack } from '../../theme/typography-state';
 import { shortcutRecording } from '../shortcuts/shortcut-preferences';
@@ -504,7 +505,7 @@ export function TerminalTabView({
           terminal.paste(result.path);
         })
         .catch((reason) => {
-          if (!disposed) setError(reason instanceof Error ? reason.message : String(reason));
+          if (!disposed) setError(userErrorMessage(reason, 'workspaceErrors.terminalUnavailable'));
         });
     };
     syncScrollbarOverflow();
@@ -529,7 +530,7 @@ export function TerminalTabView({
         })
         .catch((reason) => {
           if (!disposed && sessionId === targetSessionId)
-            setError(reason instanceof Error ? reason.message : String(reason));
+            setError(userErrorMessage(reason, 'workspaceErrors.terminalUnavailable'));
         });
     };
     const terminfoHandler = terminal.parser.registerDcsHandler(
@@ -826,7 +827,7 @@ export function TerminalTabView({
         .catch((reason) => {
           if (!disposed && sessionId === targetSessionId) {
             if (lastForwardedSize === attemptedSize) lastForwardedSize = undefined;
-            setError(reason instanceof Error ? reason.message : String(reason));
+            setError(userErrorMessage(reason, 'workspaceErrors.terminalUnavailable'));
           }
         });
     };
@@ -1108,8 +1109,7 @@ export function TerminalTabView({
       }
       await hydrate(sessionId);
       if (created.agentRecovery.status === 'failed') {
-        const detail = created.agentRecovery.message ? ` ${created.agentRecovery.message}` : '';
-        terminal.writeln(`\r\n\x1b[33m${t('terminal.recoveryFailed')}${detail}\x1b[0m`);
+        terminal.writeln(`\r\n\x1b[33m${t('terminal.recoveryFailed')}\x1b[0m`);
       } else if (created.agentRecovery.status === 'skipped' && created.agentRecovery.message) {
         terminal.writeln(`\r\n\x1b[2m${created.agentRecovery.message}\x1b[0m`);
       }
@@ -1122,7 +1122,7 @@ export function TerminalTabView({
           .then(() => setError(undefined))
           .catch((reason) => {
             if (!disposed) {
-              setError(reason instanceof Error ? reason.message : String(reason));
+              setError(userErrorMessage(reason, 'workspaceErrors.terminalUnavailable'));
               scheduleAttach(1_500);
             }
           });
@@ -1332,7 +1332,7 @@ export function TerminalTabView({
                     void clearRef
                       .current()
                       .catch((reason) =>
-                        setError(reason instanceof Error ? reason.message : String(reason)),
+                        setError(userErrorMessage(reason, 'workspaceErrors.terminalUnavailable')),
                       )
                   }
                 >

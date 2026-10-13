@@ -1,5 +1,7 @@
 import { useShortcutHandler } from '../shortcuts/shortcut-dispatch';
 import { isSshWorkspaceError } from '../../store/ssh-workspace-state';
+import { toast } from '@hearth/ui/components/sonner';
+import { workspaceErrorMessage } from '../workspace/workspace-error-message';
 import { ShortcutKbd } from '../shortcuts/shortcut-kbd';
 import {
   useCallback,
@@ -351,6 +353,14 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
     model.workspaceSession?.workspaceId,
     (gitWatchNeeded && gitEnabled) || statusBarGitActive,
   );
+
+  useEffect(() => {
+    const error = model.error;
+    if (!error || useAppStore.getState().workspaceError !== error) return;
+    // Consume once so remounts do not replay failures and retries can report the same error.
+    useAppStore.setState({ workspaceError: undefined });
+    if (!isSshWorkspaceError(error)) toast.error(workspaceErrorMessage(error, t));
+  }, [model.error, t]);
 
   useEffect(() => {
     if (!isMac) return;
@@ -848,12 +858,6 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
                 )}
               </div>
             )}
-            {model.error && !isSshWorkspaceError(model.error) && (
-              <div className="border-b border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
-                {model.error}
-              </div>
-            )}
-
             {model.currentWorkspace && model.workspaceSession ? (
               <>
                 <div

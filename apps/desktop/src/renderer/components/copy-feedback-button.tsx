@@ -1,3 +1,4 @@
+import { userErrorMessage } from '../user-error-message';
 import { Copy01Icon, Tick02Icon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { Button } from '@hearth/ui/components/button';
@@ -50,7 +51,7 @@ export function CopyFeedbackButton({
             if (currentRequest !== requestId.current) return;
             setCopied(false);
             if (onCopyError) onCopyError(error);
-            else toast.error(error instanceof Error ? error.message : String(error));
+            else toast.error(userErrorMessage(error, 'userErrors.copy'));
           });
       }}
     >

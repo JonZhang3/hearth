@@ -1,3 +1,4 @@
+import { userErrorMessage } from '../../user-error-message';
 import { SshProviderSettings } from './ssh-provider-settings';
 import { useEffect, useState, useCallback, useRef, type ComponentProps } from 'react';
 import { HugeiconsIcon } from '@hugeicons/react';
@@ -39,11 +40,7 @@ import {
 } from '@hearth/ui/components/dialog';
 import { SettingsPageHeader, SettingsSectionPanel, SettingsRow } from './settings-section';
 import { useAppStore } from '../../store/app-store';
-import {
-  sshErrorMessage,
-  useSshWorkspaceState,
-  withSshAuthentication,
-} from '../../store/ssh-workspace-state';
+import { useSshWorkspaceState, withSshAuthentication } from '../../store/ssh-workspace-state';
 
 // Show a directed connection between two ports using the shared icon geometry.
 const SshPortForwardIcon: ComponentProps<typeof HugeiconsIcon>['icon'] = [
@@ -136,8 +133,8 @@ export function SshSettings() {
     void window.hearth.sshTargets
       .passwordlessAuthorizations()
       .then(setAuthorizations)
-      .catch((error: Error) => toast.error(error.message));
-    void refresh().catch((error: Error) => toast.error(error.message));
+      .catch((error: Error) => toast.error(userErrorMessage(error, 'userErrors.ssh')));
+    void refresh().catch((error: Error) => toast.error(userErrorMessage(error, 'userErrors.ssh')));
     return stop;
   }, [refresh]);
   const run = async (operation: () => Promise<unknown>) => {
@@ -146,7 +143,7 @@ export function SshSettings() {
       await operation();
       await refresh();
     } catch (error) {
-      toast.error(sshErrorMessage(error));
+      toast.error(userErrorMessage(error, 'userErrors.ssh', t));
     } finally {
       setBusy(false);
     }
@@ -211,7 +208,9 @@ export function SshSettings() {
                 </span>
               }
               description={
-                state?.error?.message ?? `${target.username}@${target.host}:${target.port}`
+                state?.error
+                  ? userErrorMessage(state.error, 'userErrors.ssh', t)
+                  : `${target.username}@${target.host}:${target.port}`
               }
             >
               <div className="flex flex-wrap justify-end gap-1">
@@ -225,7 +224,9 @@ export function SshSettings() {
                       : withSshAuthentication(target.id, () =>
                           window.hearth.sshTargets.connect(target.id),
                         );
-                    void operation.catch((error: Error) => toast.error(error.message));
+                    void operation.catch((error: Error) =>
+                      toast.error(userErrorMessage(error, 'userErrors.ssh')),
+                    );
                   }}
                 />
                 <SshHostAction
@@ -453,7 +454,7 @@ export function SshProfileDialog({
       await onSaved(saved);
       onClose();
     } catch (error) {
-      setError(error instanceof Error ? error.message : String(error));
+      setError(userErrorMessage(error, 'userErrors.ssh'));
     } finally {
       setOperationId(undefined);
       setBusy(false);
@@ -553,7 +554,9 @@ export function SshProfileDialog({
                       <FieldDescription>{t('ssh.passwordless.remoteWarning')}</FieldDescription>
                     ) : null}
                     {authorization.error ? (
-                      <FieldDescription>{authorization.error.message}</FieldDescription>
+                      <FieldDescription>
+                        {userErrorMessage(authorization.error, 'userErrors.ssh', t)}
+                      </FieldDescription>
                     ) : null}
                     <Button
                       type="button"
@@ -582,7 +585,7 @@ export function SshProfileDialog({
                   if (operationId)
                     void window.hearth.sshTargets
                       .cancelPasswordless(operationId)
-                      .catch((error: Error) => setError(error.message));
+                      .catch((error: Error) => setError(userErrorMessage(error, 'userErrors.ssh')));
                   else onClose();
                 }}
               >
@@ -622,7 +625,7 @@ export function SshProfileDialog({
                   if (operationId)
                     void window.hearth.sshTargets
                       .cancelPasswordless(operationId)
-                      .catch((error: Error) => setError(error.message));
+                      .catch((error: Error) => setError(userErrorMessage(error, 'userErrors.ssh')));
                   else setRevoking(undefined);
                 }}
               >
@@ -652,7 +655,7 @@ export function SshProfileDialog({
                       setRevoking(undefined);
                     })
                     .catch((error: Error) => {
-                      setError(error.message);
+                      setError(userErrorMessage(error, 'userErrors.ssh'));
                       setRevoking(undefined);
                     })
                     .finally(() => {
@@ -751,7 +754,7 @@ function SshAuthenticationPrompt({ prompt }: { prompt: SshPrompt }) {
       });
       setValue('');
     } catch (error) {
-      setError(error instanceof Error ? error.message : String(error));
+      setError(userErrorMessage(error, 'userErrors.ssh'));
       setBusy(false);
     }
   };
@@ -846,7 +849,7 @@ function SshForwardDialog({ target, onClose }: { target: SshTarget; onClose(): v
       ),
     );
   useEffect(() => {
-    void refresh().catch((error: Error) => setError(error.message));
+    void refresh().catch((error: Error) => setError(userErrorMessage(error, 'userErrors.ssh')));
   }, [target.id]);
   const run = async (operation: () => Promise<unknown>) => {
     setBusy(true);
@@ -855,7 +858,7 @@ function SshForwardDialog({ target, onClose }: { target: SshTarget; onClose(): v
       await operation();
       await refresh();
     } catch (error) {
-      setError(error instanceof Error ? error.message : String(error));
+      setError(userErrorMessage(error, 'userErrors.ssh'));
     } finally {
       setBusy(false);
     }

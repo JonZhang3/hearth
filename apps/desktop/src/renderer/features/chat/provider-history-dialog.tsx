@@ -1,3 +1,4 @@
+import { userErrorMessage } from '../../user-error-message';
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight01Icon,
@@ -202,7 +203,9 @@ function ProviderHistoryRow({
             </div>
           ) : preview.status === 'error' ? (
             <div className="flex min-h-20 flex-col items-center justify-center gap-2 text-center text-xs">
-              <span className="text-destructive">{preview.message}</span>
+              <span className="text-destructive">
+                {userErrorMessage(preview.message, 'userErrors.chat', t)}
+              </span>
               <Button type="button" variant="outline" size="xs" onClick={onRetry}>
                 {t('providerHistory.retry')}
               </Button>
@@ -322,11 +325,14 @@ export function ProviderHistoryDialog({
         if (generation !== listGeneration.current) return;
         setSessions(result.sessions);
         setFailures(
-          result.failures.map((failure) => `${failure.providerName}: ${failure.message}`),
+          result.failures.map(
+            (failure) =>
+              `${failure.providerName}: ${userErrorMessage(failure.message, 'userErrors.chat')}`,
+          ),
         );
       } catch (error) {
         if (generation === listGeneration.current)
-          setFailures([error instanceof Error ? error.message : String(error)]);
+          setFailures([userErrorMessage(error, 'userErrors.chat')]);
       } finally {
         if (generation === listGeneration.current) setLoading(false);
       }
@@ -411,7 +417,7 @@ export function ProviderHistoryDialog({
           ...current,
           [key]: {
             status: 'error',
-            message: error instanceof Error ? error.message : String(error),
+            message: userErrorMessage(error, 'userErrors.chat'),
           },
         }));
       }
@@ -439,7 +445,7 @@ export function ProviderHistoryDialog({
       await onImport(session.providerInstanceId, session.sessionKey, targetGroupId);
       onOpenChange(false);
     } catch (error) {
-      setFailures([error instanceof Error ? error.message : String(error)]);
+      setFailures([userErrorMessage(error, 'userErrors.chat')]);
     } finally {
       setImportingKey(undefined);
     }

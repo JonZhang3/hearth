@@ -1,3 +1,4 @@
+import { userErrorMessage } from '../../user-error-message';
 import { ArrowDown01Icon, Loading03Icon, Refresh01Icon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import type {
@@ -338,9 +339,7 @@ function ProviderUsagePanel({
       if (tone) toast.success(message);
       else toast.warning(message);
     } catch (reason) {
-      toast.error(
-        reason instanceof Error ? reason.message : t('providerUsage.resetCreditRequestFailed'),
-      );
+      toast.error(userErrorMessage(reason, 'providerUsage.resetCreditRequestFailed', t));
       throw reason;
     }
   };

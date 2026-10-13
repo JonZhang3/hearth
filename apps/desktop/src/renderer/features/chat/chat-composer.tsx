@@ -1,3 +1,4 @@
+import { userErrorMessage } from '../../user-error-message';
 import { hasChatDraftContent } from '@hearth/core/chat-draft';
 import { toast } from '@hearth/ui/components/sonner';
 import { useShortcutHandler } from '../shortcuts/shortcut-dispatch';
@@ -230,7 +231,7 @@ function ComposerEditor(props: ChatComposerProps) {
       );
       appendImportedAttachments(result);
     } catch (reason) {
-      toast.error(reason instanceof Error ? reason.message : String(reason));
+      toast.error(userErrorMessage(reason, 'userErrors.attachment'));
     } finally {
       setUploading(false);
     }
@@ -248,7 +249,7 @@ function ComposerEditor(props: ChatComposerProps) {
       );
       appendImportedAttachments(result);
     } catch (reason) {
-      toast.error(reason instanceof Error ? reason.message : String(reason));
+      toast.error(userErrorMessage(reason, 'userErrors.attachment'));
     } finally {
       setUploading(false);
     }
@@ -267,7 +268,7 @@ function ComposerEditor(props: ChatComposerProps) {
       );
       appendImportedAttachments(result);
     } catch (reason) {
-      toast.error(reason instanceof Error ? reason.message : String(reason));
+      toast.error(userErrorMessage(reason, 'userErrors.attachment'));
     } finally {
       setUploading(false);
     }
@@ -689,7 +690,7 @@ function ComposerEditor(props: ChatComposerProps) {
           value: current.thread.interactionMode === 'plan' ? 'default' : 'plan',
         });
       } catch (error) {
-        toast.error(error instanceof Error ? error.message : String(error));
+        toast.error(userErrorMessage(error, 'userErrors.chat'));
       } finally {
         modeShortcutPending.current = false;
       }

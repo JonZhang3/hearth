@@ -1,3 +1,4 @@
+import { userErrorMessage } from '../../user-error-message';
 import {
   CloudUploadIcon,
   GitBranchIcon,
@@ -55,7 +56,7 @@ interface SourceControlStatusBarProps {
 }
 
 function errorMessage(reason: unknown): string {
-  return reason instanceof Error ? reason.message : String(reason);
+  return userErrorMessage(reason, 'userErrors.git');
 }
 
 function sumLineStats(entries: readonly GitFileChange[]): { additions: number; deletions: number } {
@@ -144,18 +145,16 @@ export function SourceControlStatusBar({
     }
     const generationError = consumeSourceControlComposerError(workspaceId);
     if (generationError)
-      toast.error(generationError || t('sourceControl.generateCommitMessageFailed'));
+      toast.error(
+        userErrorMessage(generationError, 'sourceControl.generateCommitMessageFailed', t),
+      );
   }, [includeUnstaged, policy, t, workspaceId]);
 
   const cancelDialogCommitMessageGeneration = useCallback(async () => {
     try {
       await cancelSourceControlCommitMessage(workspaceId);
     } catch (reason) {
-      toast.error(
-        reason instanceof Error
-          ? reason.message
-          : t('sourceControl.cancelCommitMessageGenerationFailed'),
-      );
+      toast.error(userErrorMessage(reason, 'sourceControl.cancelCommitMessageGenerationFailed', t));
     }
   }, [t, workspaceId]);
 
@@ -193,7 +192,9 @@ export function SourceControlStatusBar({
             if (!resolvedMessage) {
               const generationError = consumeSourceControlComposerError(workspaceId);
               if (generationError)
-                toast.error(generationError || t('sourceControl.generateCommitMessageFailed'));
+                toast.error(
+                  userErrorMessage(generationError, 'sourceControl.generateCommitMessageFailed', t),
+                );
               return;
             }
           }
@@ -211,7 +212,11 @@ export function SourceControlStatusBar({
           if (reason instanceof SourceControlRemoteActionError) {
             commitCompleted = true;
             closeDialog();
-            toast.error(t('sourceControl.commitSucceededPushFailed', { error: reason.message }));
+            toast.error(
+              t('sourceControl.commitSucceededPushFailed', {
+                error: userErrorMessage(reason, 'userErrors.git', t),
+              }),
+            );
           } else {
             toast.error(errorMessage(reason));
           }

@@ -1,3 +1,4 @@
+import { userErrorMessage } from '../../user-error-message';
 import { Loading03Icon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import type { Project, ScriptDefinition } from '@hearth/contracts';
@@ -76,7 +77,7 @@ export function ScriptCommandDialogs({
       }
       onEditorChange(null);
     } catch (reason) {
-      setEditorError(reason instanceof Error ? reason.message : String(reason));
+      setEditorError(userErrorMessage(reason, 'userErrors.scripts'));
     } finally {
       setBusy(false);
     }
@@ -90,7 +91,7 @@ export function ScriptCommandDialogs({
       await deleteScript(deleting.id, project.id);
       onDeletingChange(undefined);
     } catch (reason) {
-      setDeleteError(reason instanceof Error ? reason.message : String(reason));
+      setDeleteError(userErrorMessage(reason, 'userErrors.scripts'));
     } finally {
       setBusy(false);
     }

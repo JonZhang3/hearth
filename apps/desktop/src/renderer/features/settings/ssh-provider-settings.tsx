@@ -1,3 +1,4 @@
+import { userErrorMessage } from '../../user-error-message';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type {
@@ -64,7 +65,7 @@ export function SshProviderSettings({ target, onClose }: { target: SshTarget; on
     });
   };
   useEffect(() => {
-    void refresh().catch((error: Error) => setError(error.message));
+    void refresh().catch((error: Error) => setError(userErrorMessage(error, 'userErrors.ssh')));
   }, [target.id]);
   useEffect(() => {
     if (!login) return;
@@ -91,7 +92,7 @@ export function SshProviderSettings({ target, onClose }: { target: SshTarget; on
       await withSshAuthentication(target.id, operation);
       await refresh();
     } catch (error) {
-      setError(error instanceof Error ? error.message : String(error));
+      setError(userErrorMessage(error, 'userErrors.ssh'));
     } finally {
       setBusy(false);
     }
@@ -262,7 +263,7 @@ export function SshProviderSettings({ target, onClose }: { target: SshTarget; on
                       value: code,
                     })
                     .then(() => setCode(''))
-                    .catch((error: Error) => setError(error.message));
+                    .catch((error: Error) => setError(userErrorMessage(error, 'userErrors.ssh')));
                 }}
               >
                 <Input

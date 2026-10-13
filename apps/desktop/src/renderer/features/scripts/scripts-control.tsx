@@ -1,3 +1,4 @@
+import { userErrorMessage } from '../../user-error-message';
 import {
   Add01Icon,
   Cancel01Icon,
@@ -69,7 +70,7 @@ export function ScriptsControl({
     try {
       await runScript(script.id, groupId);
     } catch (reason) {
-      toast.error(reason instanceof Error ? reason.message : String(reason));
+      toast.error(userErrorMessage(reason, 'userErrors.scripts'));
     } finally {
       setBusyId(undefined);
     }
@@ -81,7 +82,7 @@ export function ScriptsControl({
       const result = await stopScript(script.id, workspaceId);
       if (result.status === 'still-running') toast.error(t('scripts.stopTimeout'));
     } catch (reason) {
-      toast.error(reason instanceof Error ? reason.message : String(reason));
+      toast.error(userErrorMessage(reason, 'userErrors.scripts'));
     } finally {
       setBusyId(undefined);
     }

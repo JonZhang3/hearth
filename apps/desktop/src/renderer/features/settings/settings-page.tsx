@@ -1,3 +1,4 @@
+import { userErrorMessage } from '../../user-error-message';
 import { COLOR_THEMES } from '@hearth/ui/lib/color-themes';
 import { ColorThemeSettings } from './color-theme-settings';
 import { SshSettings } from './ssh-settings';
@@ -1276,7 +1277,7 @@ function ProviderSettings() {
       />
       {error ? (
         <Alert variant="destructive">
-          <AlertDescription>{error}</AlertDescription>
+          <AlertDescription>{userErrorMessage(error, 'userErrors.settings', t)}</AlertDescription>
         </Alert>
       ) : null}
 
@@ -1383,7 +1384,7 @@ function SkillsSettings({ inventory, onInventoryChange }: SkillsSettingsProps) {
       try {
         onInventoryChange(await window.hearth.providers.listSkills(forceReload));
       } catch (cause) {
-        setError(cause instanceof Error ? cause.message : String(cause));
+        setError(userErrorMessage(cause, 'userErrors.settings'));
       } finally {
         setLoading(false);
       }
@@ -1555,7 +1556,7 @@ function SkillsSettings({ inventory, onInventoryChange }: SkillsSettingsProps) {
         </div>
         {error ? (
           <Alert variant="destructive">
-            <AlertDescription>{error}</AlertDescription>
+            <AlertDescription>{userErrorMessage(error, 'userErrors.settings', t)}</AlertDescription>
           </Alert>
         ) : null}
         {failureNames ? (
@@ -1678,7 +1679,7 @@ function CreatePersonalSkillDialog({
       await onCreated(skill);
       onOpenChange(false);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setError(userErrorMessage(cause, 'userErrors.settings'));
     } finally {
       setSaving(false);
     }
@@ -1795,7 +1796,7 @@ function SkillDetailDialog({
         if (active) setMarkdown(content);
       })
       .catch((cause) => {
-        if (active) setError(cause instanceof Error ? cause.message : String(cause));
+        if (active) setError(userErrorMessage(cause, 'userErrors.settings'));
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -1826,7 +1827,7 @@ function SkillDetailDialog({
       const updated = inventory.skills.find(({ id }) => id === skill.id);
       if (updated) onSkillChange(updated);
     } catch (cause) {
-      toast.error(cause instanceof Error ? cause.message : String(cause));
+      toast.error(userErrorMessage(cause, 'userErrors.settings'));
     } finally {
       setSavingEnabled(false);
     }
@@ -1912,7 +1913,9 @@ function SkillDetailDialog({
                 </div>
               ) : error ? (
                 <Alert variant="destructive">
-                  <AlertDescription>{error}</AlertDescription>
+                  <AlertDescription>
+                    {userErrorMessage(error, 'userErrors.settings', t)}
+                  </AlertDescription>
                 </Alert>
               ) : markdown ? (
                 <ChatMarkdown
@@ -1988,8 +1991,8 @@ const ProviderEditor = memo(function ProviderEditor({ entry }: { entry: Provider
       ? t('settings.providerStatus.details.unknownAuth')
       : statusPresentation.detail === 'login' && auth?.loginCommand
         ? t('settings.providerStatus.details.login', { command: auth.loginCommand })
-        : statusPresentation.detail === 'message'
-          ? entry.snapshot?.message
+        : statusPresentation.detail === 'message' && statusPresentation.tone === 'danger'
+          ? userErrorMessage(entry.snapshot?.message, 'workspaceErrors.providerUnavailable', t)
           : undefined;
 
   useEffect(() => {
@@ -2008,7 +2011,7 @@ const ProviderEditor = memo(function ProviderEditor({ entry }: { entry: Provider
       await updateProvider({ instanceId: entry.config.instanceId, ...patch });
       setSaveError(undefined);
     } catch (reason) {
-      setSaveError(reason instanceof Error ? reason.message : String(reason));
+      setSaveError(userErrorMessage(reason, 'userErrors.settings'));
     }
   };
 
@@ -2022,7 +2025,7 @@ const ProviderEditor = memo(function ProviderEditor({ entry }: { entry: Provider
       });
       setSaveError(undefined);
     } catch (reason) {
-      setSaveError(reason instanceof Error ? reason.message : String(reason));
+      setSaveError(userErrorMessage(reason, 'userErrors.settings'));
     }
   };
 
@@ -2891,7 +2894,7 @@ function buildSettingsSearchItems(
         ...shared,
         id: `${idPrefix}-status`,
         label: t('settings.providers.availability'),
-        description: entry.snapshot?.message ?? t('settings.providers.availabilityDescription'),
+        description: t(getProviderStatusPresentation(entry).labelKey),
       },
       {
         ...shared,
