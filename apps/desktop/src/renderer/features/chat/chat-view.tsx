@@ -184,6 +184,7 @@ import { TimelineMinimap, updateTimelineMinimap } from './chat-timeline-minimap'
 import { resolveInlineRanges } from './chat-composer-document';
 import { chatFileTypeLabel } from './chat-file-type-label';
 import { useChatStreamingPresentation } from './chat-streaming-presentation';
+import { chatResponseFooterHosts, type ChatResponseFooter } from './chat-response-footer';
 import { FileTypeIcon } from '../../components/file-type-icon';
 import { ChatAgentTimelineActivity } from './chat-agent-timeline-activity';
 
@@ -733,6 +734,11 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
     snapshot,
   ]);
   const seenTimelineRowsRef = useRef<Set<string> | null>(null);
+  const responseFooters = useMemo(
+    () =>
+      snapshot ? chatResponseFooterHosts(rows, snapshot) : new Map<string, ChatResponseFooter>(),
+    [rows, snapshot],
+  );
   const arrivalTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [arrivingRowIds, setArrivingRowIds] = useState<Set<string>>(() => new Set());
   useLayoutEffect(() => {
@@ -1682,6 +1688,7 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
                       message={row.value}
                       messageActions
                       terminal={row.terminal}
+                      responseFooter={responseFooters.get(row.id)}
                       workspaceId={tab.workspaceId}
                       workspacePath={workspacePath}
                       onOpenFile={onOpenChatFile}
@@ -1762,7 +1769,7 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
                   >
                     <div
                       className={cn(
-                        'chat-timeline-row-content',
+                        'chat-timeline-row-content group/message',
                         arrivingRowIds.has(row.id) && 'is-arriving',
                       )}
                     >
@@ -1780,6 +1787,12 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
                       ) : (
                         content
                       )}
+                      {row.type !== 'message' && responseFooters.has(row.id) ? (
+                        <AssistantResponseFooter
+                          footer={responseFooters.get(row.id)!}
+                          messageActions
+                        />
+                      ) : null}
                     </div>
                   </div>
                 );
@@ -2453,6 +2466,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
   onPresentationChange,
   message,
   terminal,
+  responseFooter,
   workspaceId,
   workspacePath,
   onOpenFile,
@@ -2468,6 +2482,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
   ) => void;
   message: ChatMessage;
   terminal: boolean;
+  responseFooter?: ChatResponseFooter;
   workspaceId: WorkspaceId;
   workspacePath?: string;
   onOpenFile: (relativePath: string, line?: number, column?: number) => void;
@@ -2508,7 +2523,14 @@ const ChatMessageRow = memo(function ChatMessageRow({
     [user, presentedMessage.content],
   );
   if (message.stream === 'reasoning') {
-    return <ReasoningMessage message={message} />;
+    return (
+      <>
+        <ReasoningMessage message={message} />
+        {responseFooter ? (
+          <AssistantResponseFooter footer={responseFooter} messageActions={messageActions} />
+        ) : null}
+      </>
+    );
   }
   const displayContent = userPresentation?.content ?? presentedMessage.content;
   const showMessageBubble = !editing && (!user || displayContent.trim().length > 0);
@@ -2525,12 +2547,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
   const parts = completedParts ?? streamingParts;
   const plan =
     !user && presentedMessage.proposedPlan ? presentedMessage.content.trim() : parts?.plan;
-  const showFooter =
-    user ||
-    (terminal &&
-      message.status === 'done' &&
-      presentation.settled &&
-      message.content.trim().length > 0);
+  const showFooter = user || Boolean(responseFooter && presentation.settled);
   const supplemental = (
     <>
       {message.interrupted ? (
@@ -2595,12 +2612,8 @@ const ChatMessageRow = memo(function ChatMessageRow({
           />
         ) : null}
         {supplemental}
-        {showFooter ? (
-          <MessageFooter className="opacity-100 transition-opacity duration-150 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/message:opacity-100 [@media(hover:hover)]:group-focus-within/message:opacity-100">
-            <MessageTimestamp value={message.updatedAt} locale={i18n.resolvedLanguage} />
-            <CopyMessageButton content={message.content} label={t('chat.copyMessage')} />
-            {messageActions ? <ChatMessageActions message={message} terminal={terminal} /> : null}
-          </MessageFooter>
+        {showFooter && responseFooter ? (
+          <AssistantResponseFooter footer={responseFooter} messageActions={messageActions} />
         ) : null}
       </div>
     );
@@ -2705,9 +2718,12 @@ const ChatMessageRow = memo(function ChatMessageRow({
           </MessageBubble>
         ) : null}
         {showFooter ? (
-          <MessageFooter className="opacity-100 transition-opacity duration-150 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/message:opacity-100 [@media(hover:hover)]:group-focus-within/message:opacity-100">
+          <MessageFooter
+            data-chat-response-footer={user ? undefined : message.id}
+            className="opacity-100 transition-opacity duration-150 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/message:opacity-100 [@media(hover:hover)]:group-focus-within/message:opacity-100"
+          >
             <MessageTimestamp
-              value={user ? message.createdAt : message.updatedAt}
+              value={user ? message.createdAt : (responseFooter?.completedAt ?? message.updatedAt)}
               locale={i18n.resolvedLanguage}
             />
             {showMessageBubble ? (
@@ -2723,6 +2739,27 @@ const ChatMessageRow = memo(function ChatMessageRow({
     </Message>
   );
 });
+
+/** Response actions belong to the settled response tail, including trailing tool rows. */
+function AssistantResponseFooter({
+  footer,
+  messageActions = false,
+}: {
+  footer: ChatResponseFooter;
+  messageActions?: boolean;
+}) {
+  const { t, i18n } = useTranslation();
+  return (
+    <MessageFooter
+      data-chat-response-footer={footer.message.id}
+      className="opacity-100 transition-opacity duration-150 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/message:opacity-100 [@media(hover:hover)]:group-focus-within/message:opacity-100"
+    >
+      <MessageTimestamp value={footer.completedAt} locale={i18n.resolvedLanguage} />
+      <CopyMessageButton content={footer.message.content} label={t('chat.copyMessage')} />
+      {messageActions ? <ChatMessageActions message={footer.message} terminal /> : null}
+    </MessageFooter>
+  );
+}
 
 /** Keeps durable attachments above the user bubble while inline references remain in the message text. */
 function UserMessageAttachments({
@@ -3910,6 +3947,7 @@ export function ReadOnlyChatTimeline({
       }),
     [source, expandedToolGroups, project],
   );
+  const responseFooters = useMemo(() => chatResponseFooterHosts(rows, source), [rows, source]);
 
   if (rows.length === 0)
     return (
@@ -3928,6 +3966,7 @@ export function ReadOnlyChatTimeline({
                 onPresentationChange={NOOP_PRESENTATION_CHANGE}
                 message={row.value}
                 terminal={row.terminal}
+                responseFooter={responseFooters.get(row.id)}
                 workspaceId={workspaceId}
                 workspacePath={workspacePath}
                 onOpenFile={onOpenFile}
@@ -3990,6 +4029,7 @@ export function ReadOnlyChatTimeline({
             <div
               key={row.id}
               className={cn(
+                'group/message',
                 row.type === 'working' ||
                   row.type === 'thinking' ||
                   row.type === 'turn-fold' ||
@@ -3999,6 +4039,9 @@ export function ReadOnlyChatTimeline({
               )}
             >
               {content}
+              {row.type !== 'message' && responseFooters.has(row.id) ? (
+                <AssistantResponseFooter footer={responseFooters.get(row.id)!} />
+              ) : null}
             </div>
           );
         })}

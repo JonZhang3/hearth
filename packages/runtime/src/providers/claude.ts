@@ -84,6 +84,7 @@ const readClaudeHistory: ClaudeHistoryReader = async (...args) =>
 interface ClaudeContext {
   planToolIds?: Set<string>;
   contentTurnId?: string;
+  assistantTextTurnId?: TurnId;
   contentStreams?: Map<string, ClaudeContentStream>;
   session: ProviderSession;
   promptQueue: AsyncQueue<unknown>;
@@ -1375,6 +1376,8 @@ export class ClaudeAdapter implements ProviderAdapter {
     }
     const snapshots = new Map<number, ProviderRuntimeEvent[]>();
     for (const { type, itemId, snapshotIndex, ...payload } of stream.consume(record)) {
+      if (!agentId && payload.stream === 'assistant' && payload.delta.trim())
+        context.assistantTextTurnId = turnId;
       const event = runtimeEvent(this.config, type, payload, {
         threadId: context.session.threadId,
         turnId,
@@ -1691,6 +1694,33 @@ export class ClaudeAdapter implements ProviderAdapter {
         : new Map<number, ProviderRuntimeEvent[]>();
     if (type === 'stream_event') {
       const event = asRecord(record.event) ?? {};
+      const block = asRecord(event.content_block);
+      if (event.type === 'content_block_start' && block?.type === 'tool_use') {
+        const itemId = readString(block, 'id');
+        const toolName = readString(block, 'name') ?? 'Tool';
+        if (itemId && toolName === 'ExitPlanMode') {
+          (context.planToolIds ??= new Set()).add(itemId);
+        } else if (itemId) {
+          // Reserve the tool's chronological position before later text blocks arrive.
+          const existing = context.activeTools.has(itemId);
+          context.activeTools.set(itemId, { toolName, input: block.input });
+          this.queue.push(
+            toolActivityEvent(
+              this.config,
+              existing ? 'item.updated' : 'item.started',
+              {
+                toolName,
+                toolCallId: itemId,
+                itemType: toolItemType(toolName),
+                ...toolPresentation(toolName, block.input),
+                status: 'inProgress',
+                data: { item: block },
+              },
+              { threadId: context.session.threadId, turnId, itemId },
+            ),
+          );
+        }
+      }
       if (event?.type === 'message_start') {
         const usage = asRecord(asRecord(event.message)?.usage);
         context.requestInputTokens = claudeInputTokens(usage);
@@ -1731,7 +1761,8 @@ export class ClaudeAdapter implements ProviderAdapter {
           if (toolName === 'ExitPlanMode') {
             if (itemId) (context.planToolIds ??= new Set()).add(itemId);
             const plan = readString(asRecord(input), 'plan');
-            if (plan?.trim())
+            if (plan?.trim()) {
+              context.assistantTextTurnId = turnId;
               this.queue.push(
                 runtimeEvent(
                   this.config,
@@ -1740,13 +1771,15 @@ export class ClaudeAdapter implements ProviderAdapter {
                   { threadId: context.session.threadId, turnId, itemId },
                 ),
               );
+            }
             continue;
           }
+          const existing = itemId ? context.activeTools.has(itemId) : false;
           if (itemId) context.activeTools.set(itemId, { toolName, input });
           this.queue.push(
             toolActivityEvent(
               this.config,
-              'item.started',
+              existing ? 'item.updated' : 'item.started',
               {
                 toolName,
                 toolCallId: itemId,
@@ -2051,6 +2084,24 @@ export class ClaudeAdapter implements ProviderAdapter {
       );
       context.compaction = undefined;
     } else if (type === 'result' && turnId) {
+      const resultText = readString(record, 'result')?.trim();
+      if (
+        record.is_error !== true &&
+        readNonnegativeNumber(asRecord(record.usage)?.output_tokens) === 0 &&
+        resultText &&
+        context.assistantTextTurnId !== turnId
+      ) {
+        // Some native commands return text only in their result envelope.
+        context.assistantTextTurnId = turnId;
+        this.queue.push(
+          runtimeEvent(
+            this.config,
+            'content.completed',
+            { stream: 'assistant', delta: resultText, blockId: `command-result:${turnId}` },
+            { threadId: context.session.threadId, turnId, itemId: readString(record, 'uuid') },
+          ),
+        );
+      }
       context.pendingResult = record;
       if (record.is_error === true) await this.completeTurn(context, record);
       else await this.completeLegacyTurnIfIdle(context);
@@ -2140,7 +2191,8 @@ export class ClaudeAdapter implements ProviderAdapter {
       const context = this.requireSession(threadId);
       if (options.toolUseID) (context.planToolIds ??= new Set()).add(options.toolUseID);
       const plan = readString(asRecord(toolInput), 'plan');
-      if (plan?.trim())
+      if (plan?.trim()) {
+        context.assistantTextTurnId = context.session.activeTurnId;
         this.queue.push(
           runtimeEvent(
             this.config,
@@ -2149,6 +2201,7 @@ export class ClaudeAdapter implements ProviderAdapter {
             { threadId, turnId: context.session.activeTurnId, itemId: options.toolUseID },
           ),
         );
+      }
       return Promise.resolve({
         behavior: 'deny',
         message:

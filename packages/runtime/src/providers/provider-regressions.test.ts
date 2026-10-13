@@ -32,6 +32,180 @@ function config(kind: ProviderInstanceConfig['kind']): ProviderInstanceConfig {
   });
 }
 
+test('Claude reserves streamed tool order and updates the same call from its snapshot', async () => {
+  const adapter = new ClaudeAdapter(config('claude')) as any;
+  const events: any[] = [];
+  adapter.queue.push = (event: unknown) => events.push(event);
+  const context = {
+    session: { ...session('claude'), activeTurnId: 'stream-turn' },
+    activeTools: new Map(),
+  };
+  const frames = [
+    { type: 'stream_event', event: { type: 'message_start', message: { id: 'native' } } },
+    {
+      type: 'stream_event',
+      event: {
+        type: 'content_block_delta',
+        index: 0,
+        delta: { type: 'text_delta', text: 'Before' },
+      },
+    },
+    { type: 'stream_event', event: { type: 'content_block_stop', index: 0 } },
+    {
+      type: 'stream_event',
+      event: {
+        type: 'content_block_start',
+        index: 1,
+        content_block: { type: 'tool_use', id: 'read', name: 'Read', input: {} },
+      },
+    },
+    {
+      type: 'stream_event',
+      event: {
+        type: 'content_block_delta',
+        index: 1,
+        delta: { type: 'input_json_delta', partial_json: '{"file_path":"src/a.ts"}' },
+      },
+    },
+    {
+      type: 'stream_event',
+      event: {
+        type: 'content_block_delta',
+        index: 2,
+        delta: { type: 'text_delta', text: 'After' },
+      },
+    },
+    { type: 'stream_event', event: { type: 'content_block_stop', index: 2 } },
+    {
+      type: 'assistant',
+      uuid: 'snapshot',
+      message: {
+        id: 'native',
+        content: [
+          { type: 'text', text: 'Before' },
+          { type: 'tool_use', id: 'read', name: 'Read', input: { file_path: 'src/a.ts' } },
+          { type: 'text', text: 'After' },
+        ],
+      },
+    },
+  ];
+  for (const frame of frames) await adapter.handleMessage(context, frame);
+  expect(
+    events
+      .filter(({ type }) => type === 'content.delta' || type === 'item.started')
+      .map((event) => event.payload.delta ?? event.itemId),
+  ).toEqual(['Before', 'read', 'After']);
+  expect(events.filter(({ type }) => type === 'item.started')).toHaveLength(1);
+  expect(events.find(({ type }) => type === 'item.updated')).toMatchObject({
+    itemId: 'read',
+    payload: { target: 'src/a.ts' },
+  });
+  expect(
+    events
+      .filter(({ type }) => type === 'content.delta')
+      .some(({ payload }) => payload.delta.includes('file_path')),
+  ).toBe(false);
+});
+
+test.each([false, true])(
+  'Claude preserves result-only command text with session-state support %s',
+  async (sessionStateSupported) => {
+    const adapter = new ClaudeAdapter(config('claude')) as any;
+    const events: any[] = [];
+    adapter.queue.push = (event: unknown) => events.push(event);
+    const context = {
+      session: { ...session('claude'), activeTurnId: 'command-turn' },
+      activeTools: new Map(),
+      sessionStateSupported,
+      queryRuntime: { getContextUsage: async () => undefined },
+    };
+    await adapter.handleMessage(context, {
+      type: 'result',
+      subtype: 'success',
+      is_error: false,
+      result: 'Unknown command: /missing',
+      usage: { output_tokens: 0 },
+    });
+    expect(events.filter(({ type }) => type === 'content.completed')).toMatchObject([
+      { payload: { stream: 'assistant', delta: 'Unknown command: /missing' } },
+    ]);
+    if (sessionStateSupported) {
+      expect(events.some(({ type }) => type === 'turn.completed')).toBe(false);
+      await adapter.handleMessage(context, {
+        type: 'system',
+        subtype: 'session_state_changed',
+        state: 'idle',
+      });
+    }
+    expect(events.at(-1).type).toBe('turn.completed');
+  },
+);
+
+test('Claude does not duplicate assistant text from a zero-token result envelope', async () => {
+  const adapter = new ClaudeAdapter(config('claude')) as any;
+  const events: any[] = [];
+  adapter.queue.push = (event: unknown) => events.push(event);
+  const context = {
+    session: { ...session('claude'), activeTurnId: 'answer-turn' },
+    activeTools: new Map(),
+    queryRuntime: { getContextUsage: async () => undefined },
+  };
+  await adapter.handleMessage(context, {
+    type: 'assistant',
+    message: { id: 'answer', content: [{ type: 'text', text: 'Answer' }] },
+  });
+  await adapter.handleMessage(context, {
+    type: 'result',
+    is_error: false,
+    result: 'Answer',
+    usage: { output_tokens: 0 },
+  });
+  expect(events.filter(({ type }) => type === 'content.completed')).toHaveLength(1);
+});
+
+test.each(['snapshot', 'permission'] as const)(
+  'Claude counts Plan text from %s when suppressing result duplicates',
+  async (source) => {
+    const adapter = new ClaudeAdapter(config('claude')) as any;
+    const events: any[] = [];
+    adapter.queue.push = (event: unknown) => events.push(event);
+    const context = {
+      session: { ...session('claude'), activeTurnId: 'plan-turn' },
+      activeTools: new Map(),
+      queryRuntime: { getContextUsage: async () => undefined },
+    };
+    if (source === 'permission') {
+      adapter.sessions.set(threadId, context);
+      await adapter.handlePermission(
+        threadId,
+        'ExitPlanMode',
+        { plan: '# Plan' },
+        { signal: new AbortController().signal },
+        new Map(),
+        new Map(),
+      );
+    } else
+      await adapter.handleMessage(context, {
+        type: 'assistant',
+        message: {
+          id: 'plan-message',
+          content: [
+            { type: 'tool_use', id: 'plan', name: 'ExitPlanMode', input: { plan: '# Plan' } },
+          ],
+        },
+      });
+    await adapter.handleMessage(context, {
+      type: 'result',
+      is_error: false,
+      result: '# Plan',
+      usage: { output_tokens: 0 },
+    });
+    expect(events.filter(({ type }) => type === 'plan.completed')).toHaveLength(1);
+    expect(events.filter(({ type }) => type === 'content.completed')).toHaveLength(0);
+    expect(events.at(-1).type).toBe('turn.completed');
+  },
+);
+
 test('Claude correlates task lifecycle events to one subagent tool identity', async () => {
   const adapter = new ClaudeAdapter(config('claude')) as any;
   const emitted: any[] = [];

@@ -436,6 +436,10 @@ async function run() {
     'opened detail survives turn completion',
     !!host.querySelector('[data-work-member="activity:tool-0"]'),
   );
+  check(
+    'settled child response has exactly one footer',
+    host.querySelectorAll('[data-chat-response-footer="answer"]').length === 1,
+  );
   render('b');
   await wait();
   check('other agent has independent closed history', !header());
@@ -466,6 +470,40 @@ async function run() {
       .querySelector('[data-work-member="activity:tool-0"] [role="button"]')
       ?.getAttribute('aria-expanded') === 'true',
   );
+  const retainedActivities = activities;
+  const retainedMessages = messages;
+  activities = [];
+  messages = [
+    ChatMessageSchema.parse({
+      id: 'legacy-answer',
+      threadId: childId,
+      ordinal: 0,
+      role: 'assistant',
+      content: 'Legacy answer',
+      status: 'done',
+      createdAt: at,
+      updatedAt: at,
+    }),
+    ChatMessageSchema.parse({
+      id: 'legacy-reasoning',
+      threadId: childId,
+      ordinal: 1,
+      role: 'assistant',
+      stream: 'reasoning',
+      content: 'Later reasoning',
+      status: 'done',
+      createdAt: at,
+      updatedAt: at,
+    }),
+  ];
+  render('legacy');
+  await wait();
+  check(
+    'legacy child reasoning retains the preceding response footer',
+    host.querySelectorAll('[data-chat-response-footer="legacy-answer"]').length === 1,
+  );
+  activities = retainedActivities;
+  messages = retainedMessages;
   root.unmount();
   host.remove();
 
@@ -550,6 +588,26 @@ async function run() {
   await wait();
   publish(true);
   await wait();
+  useAppStore.setState((state) => {
+    const current = state.chatThreads[parentId]!;
+    return {
+      chatThreads: {
+        ...state.chatThreads,
+        [parentId]: {
+          ...current,
+          snapshot: {
+            ...current.snapshot!,
+            messages: current.snapshot!.messages.map((message) => ({ ...message, status: 'done' })),
+          },
+        },
+      },
+    };
+  });
+  await wait();
+  check(
+    'completed text has no response footer while the main Turn runs',
+    !mainHost.querySelector('[data-chat-response-footer]'),
+  );
   check(
     'main timeline retains a reopened detail after completion and prose',
     mainHost
@@ -584,9 +642,88 @@ async function run() {
   publish(true, true);
   await wait();
   check(
+    'settled main response has exactly one footer',
+    mainHost.querySelectorAll('[data-chat-response-footer="answer"]').length === 1,
+  );
+  check(
     'settling keeps the same fold row and closed choice',
     mainHost.querySelector(rowSelector) === liveHeader &&
       foldButton().getAttribute('aria-expanded') === 'false',
+  );
+  useAppStore.setState((state) => {
+    const current = state.chatThreads[parentId]!;
+    return {
+      chatThreads: {
+        ...state.chatThreads,
+        [parentId]: {
+          ...current,
+          snapshot: {
+            ...current.snapshot!,
+            activities: [
+              ...current.snapshot!.activities,
+              {
+                ...activities[0]!,
+                id: 'late-tool',
+                threadId: parentId,
+                ordinal: 28,
+                status: 'running',
+              },
+            ],
+          },
+        },
+      },
+    };
+  });
+  await wait();
+  check(
+    'response footer follows a trailing visible tool in the main timeline',
+    mainHost.querySelectorAll('[data-chat-response-footer="answer"]').length === 1 &&
+      !!mainHost.querySelector(
+        '[data-chat-row="tool-group:late-tool"] [data-chat-response-footer="answer"]',
+      ),
+  );
+  useAppStore.setState((state) => {
+    const current = state.chatThreads[parentId]!;
+    return {
+      chatThreads: {
+        ...state.chatThreads,
+        [parentId]: {
+          ...current,
+          snapshot: {
+            ...current.snapshot!,
+            activities: [],
+            messages: [
+              ChatMessageSchema.parse({
+                id: 'legacy-main-answer',
+                threadId: parentId,
+                ordinal: 0,
+                role: 'assistant',
+                content: 'Legacy main answer',
+                status: 'done',
+                createdAt: at,
+                updatedAt: at,
+              }),
+              ChatMessageSchema.parse({
+                id: 'legacy-main-reasoning',
+                threadId: parentId,
+                ordinal: 1,
+                role: 'assistant',
+                stream: 'reasoning',
+                content: 'Later reasoning',
+                status: 'done',
+                createdAt: at,
+                updatedAt: at,
+              }),
+            ],
+          },
+        },
+      },
+    };
+  });
+  await wait();
+  check(
+    'legacy main reasoning retains the preceding response footer',
+    mainHost.querySelectorAll('[data-chat-response-footer="legacy-main-answer"]').length === 1,
   );
   disposeResponseFixture();
 }
