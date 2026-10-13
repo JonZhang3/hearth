@@ -5,7 +5,6 @@ import { Button } from '@hearth/ui/components/button';
 import { Spinner } from '@hearth/ui/components/spinner';
 import { useTranslation } from 'react-i18next';
 import { useAppStore } from '../../store/app-store';
-import { isChatWriterConflict } from '@hearth/core';
 
 /** Replaces the composer while another application owns the native conversation writer. */
 export function ChatWriterNotice({
@@ -36,11 +35,6 @@ export function ChatWriterNotice({
       <div className="min-w-0 flex-1 space-y-1">
         <p className="font-medium">{t('chatResponse.writerTitle')}</p>
         <p className="text-muted-foreground">{t('chatResponse.writerDescription')}</p>
-        {state?.error && !isChatWriterConflict(state.error) ? (
-          <p role="alert" className="text-muted-foreground">
-            {t('chatResponse.writerRetryFailed')}
-          </p>
-        ) : null}
       </div>
       <div className="shrink-0 border-l pl-4">
         <Button

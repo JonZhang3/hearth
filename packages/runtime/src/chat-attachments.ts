@@ -252,9 +252,12 @@ export class ChatAttachments {
 
   /** Writes a validated image before exposing its durable identifier to the Composer. */
   async import(threadId: ThreadId, name: string, base64: string): Promise<ChatImage> {
-    if (!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(base64))
-      throw new HearthRuntimeError('CHAT_IMAGE_ENCODING', 'Invalid image encoding.');
+    if (base64.length > Math.ceil(CHAT_IMAGE_MAX_BYTES / 3) * 4)
+      throw new HearthRuntimeError('CHAT_IMAGE_SIZE', 'Images must be between 1 byte and 10 MiB.');
     const bytes = Buffer.from(base64, 'base64');
+    // Canonical round-trip validation avoids regex stack exhaustion on large clipboard payloads.
+    if (bytes.toString('base64') !== base64)
+      throw new HearthRuntimeError('CHAT_IMAGE_ENCODING', 'Invalid image encoding.');
     return this.importImageBytes(threadId, name, bytes);
   }
 

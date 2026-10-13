@@ -25,7 +25,7 @@ export function ChatPlanActions({
   const { t } = useTranslation();
   const state = useAppStore((store) => store.chatThreads[threadId]);
   const [busy, setBusy] = useState(false);
-  /** Starts implementation in the selected destination while keeping failures inside the decision panel. */
+  /** Starts implementation in the selected destination while preserving the decision panel for retries. */
   const run = async (newChat: boolean) => {
     if (busy) return;
     setBusy(true);
@@ -37,9 +37,6 @@ export function ChatPlanActions({
   };
   const disabled = busy || Boolean(state?.mutation) || state?.status === 'running';
   const feedback = state?.draft ?? '';
-  const failure = state?.planSubmissionError;
-  const error =
-    failure?.messageId === messageId ? failure.message || t('planUi.implementationFailed') : '';
   /** Sends feedback as the next Plan turn without exposing the full Composer tool strip. */
   const sendFeedback = () => {
     if (disabled || !feedback.trim()) return;
@@ -120,11 +117,6 @@ export function ChatPlanActions({
             {t(feedback.trim() ? 'chat.send' : 'planUi.skip')}
           </Button>
         </div>
-        {error ? (
-          <p role="alert" className="pt-2 text-xs text-destructive">
-            {error}
-          </p>
-        ) : null}
       </div>
       {modelControls ? (
         <div className="mt-1.5 flex min-w-0 items-center px-1">{modelControls}</div>

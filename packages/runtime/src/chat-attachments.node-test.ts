@@ -15,6 +15,48 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ChatAttachments } from './chat-attachments.ts';
+import { CHAT_IMAGE_MAX_BYTES } from '@hearth/contracts';
+
+test('large clipboard payloads validate without overflowing the stack', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'hearth-large-clipboard-'));
+  try {
+    const store = new ChatAttachments(root);
+    const threadId = 'clipboard' as never;
+    const bytes = Buffer.alloc(5 * 1024 * 1024, 1);
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]).copy(bytes);
+    const image = await store.import(threadId, 'clipboard.png', bytes.toString('base64'));
+    assert.equal(image.sizeBytes, bytes.length);
+    assert.equal((await store.read(threadId, image.id)).data, bytes.toString('base64'));
+
+    const video = Buffer.alloc(bytes.length, 1);
+    video.write('ftypisom', 4, 'ascii');
+    await assert.rejects(store.import(threadId, 'video.mp4', video.toString('base64')), {
+      code: 'CHAT_IMAGE_TYPE',
+    });
+    const path = join(root, 'video.mp4');
+    await writeFile(path, video);
+    const imported = await store.importPaths(threadId, [path], 8);
+    assert.equal(imported.images.length, 0);
+    assert.equal(imported.files[0]?.sizeBytes, video.length);
+    const [file] = await store.resolveFiles(threadId, imported.files);
+    assert.deepEqual(await readFile(file!.path), video);
+
+    for (const invalid of ['!!!!', 'Zg=', 'Zg===', 'Z g==', 'Zh==', 'Zg==AAAA'])
+      await assert.rejects(store.import(threadId, 'invalid.png', invalid), {
+        code: 'CHAT_IMAGE_ENCODING',
+      });
+    await assert.rejects(
+      store.import(
+        threadId,
+        'oversized.png',
+        Buffer.alloc(CHAT_IMAGE_MAX_BYTES + 1).toString('base64'),
+      ),
+      { code: 'CHAT_IMAGE_SIZE' },
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 test('image storage validates signatures and cannot read another conversation attachment', async () => {
   const root = await mkdtemp(join(tmpdir(), 'hearth-images-test-'));

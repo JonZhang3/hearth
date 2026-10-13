@@ -98,7 +98,6 @@ export function ChatInteractionPanel({
   activity,
   count,
   busy,
-  error,
   onApproval,
   onAnswer,
   onStop,
@@ -106,7 +105,6 @@ export function ChatInteractionPanel({
   activity: ChatActivity;
   count: number;
   busy: boolean;
-  error?: string;
   onApproval(requestId: string, decision: ApprovalDecision): void;
   onAnswer(
     requestId: string,
@@ -249,11 +247,6 @@ export function ChatInteractionPanel({
           >
             {activity.interaction.url}
           </Button>
-        ) : null}
-        {error ? (
-          <p role="alert" className="mt-2 text-destructive">
-            {error}
-          </p>
         ) : null}
       </ApprovalCard>
     );
@@ -599,11 +592,6 @@ export function ChatInteractionPanel({
       ) : (
         <p>{t('chatResponse.unavailable')}</p>
       )}
-      {error ? (
-        <p role="alert" className="mt-2 text-destructive">
-          {error}
-        </p>
-      ) : null}
     </fieldset>
   );
 }

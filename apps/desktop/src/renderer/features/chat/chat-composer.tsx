@@ -154,7 +154,6 @@ function ComposerEditor(props: ChatComposerProps) {
   const state = useAppStore((store) => store.chatThreads[props.threadId]);
   const doc = state?.draftDocument;
   const wrapperRef = useRef<HTMLDivElement>(null);
-  const [error, setError] = useState('');
   const [uploading, setUploading] = useState(false);
   const [trigger, setTrigger] = useState<ComposerTrigger | null>(null);
   const dismissedTrigger = useRef<string | null>(null);
@@ -221,7 +220,6 @@ function ComposerEditor(props: ChatComposerProps) {
   const addImages = async (files: File[]) => {
     if (!files.length || uploading || props.readOnly) return;
     setUploading(true);
-    setError('');
     try {
       const current = useAppStore.getState().chatThreads[props.threadId];
       const result = await importChatPastedAttachments(
@@ -232,7 +230,7 @@ function ComposerEditor(props: ChatComposerProps) {
       );
       appendImportedAttachments(result);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      toast.error(reason instanceof Error ? reason.message : String(reason));
     } finally {
       setUploading(false);
     }
@@ -242,7 +240,6 @@ function ComposerEditor(props: ChatComposerProps) {
   const pickAttachments = async () => {
     if (uploading || props.readOnly) return;
     setUploading(true);
-    setError('');
     try {
       const current = useAppStore.getState().chatThreads[props.threadId];
       const result = await window.hearth.chat.pickAttachments(
@@ -251,7 +248,7 @@ function ComposerEditor(props: ChatComposerProps) {
       );
       appendImportedAttachments(result);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      toast.error(reason instanceof Error ? reason.message : String(reason));
     } finally {
       setUploading(false);
     }
@@ -261,7 +258,6 @@ function ComposerEditor(props: ChatComposerProps) {
   const addDroppedAttachments = async (files: File[]) => {
     if (!files.length || uploading || props.readOnly) return;
     setUploading(true);
-    setError('');
     try {
       const current = useAppStore.getState().chatThreads[props.threadId];
       const result = await window.hearth.chat.importAttachments(
@@ -271,7 +267,7 @@ function ComposerEditor(props: ChatComposerProps) {
       );
       appendImportedAttachments(result);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      toast.error(reason instanceof Error ? reason.message : String(reason));
     } finally {
       setUploading(false);
     }
@@ -926,11 +922,6 @@ function ComposerEditor(props: ChatComposerProps) {
           onActive={setActiveId}
           onSelect={selectItem}
         />
-      ) : null}
-      {error ? (
-        <p role="alert" className="px-3 text-xs text-destructive">
-          {error}
-        </p>
       ) : null}
       <div className="flex items-center gap-1 p-2">
         <Button

@@ -1,3 +1,4 @@
+import { toast } from '@hearth/ui/components/sonner';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { HugeiconsIcon } from '@hugeicons/react';
@@ -197,7 +198,10 @@ export function ChatMessageEditor({ message }: { message: ChatMessage }) {
   const [document, setDocument] = useState<ChatDraftDocument | undefined>(
     saved?.document ?? message.document,
   );
-  const [error, setError] = useState<string>();
+  const notifyError = (reason: unknown) =>
+    toast.error(reason instanceof Error ? reason.message : String(reason), {
+      id: `chat-error:${message.threadId}`,
+    });
   const [sending, setPending] = useState(false);
   const importing = Boolean(state?.editAttachmentsPending);
   const pending = sending || importing;
@@ -240,7 +244,7 @@ export function ChatMessageEditor({ message }: { message: ChatMessage }) {
         !wasImporting.current &&
         !useAppStore.getState().chatThreads[message.threadId]?.editAttachmentsPending
       )
-        void save().catch((reason) => setError(String(reason)));
+        void save().catch((reason) => notifyError(reason));
     }, 200);
     return () => clearTimeout(timer);
   }, [content, document]);
@@ -261,7 +265,7 @@ export function ChatMessageEditor({ message }: { message: ChatMessage }) {
       await useAppStore.getState().updateChatEditDraft({ threadId: message.threadId, draft: null });
     } catch (reason) {
       stopped.current = false;
-      setError(String(reason));
+      notifyError(reason);
     }
   };
   const run = async () => {
@@ -271,7 +275,6 @@ export function ChatMessageEditor({ message }: { message: ChatMessage }) {
     );
     if (!workspace || !tab || pending) return;
     setPending(true);
-    setError(undefined);
     stopped.current = true;
     try {
       await save();
@@ -298,14 +301,13 @@ export function ChatMessageEditor({ message }: { message: ChatMessage }) {
     } catch (reason) {
       if (!uncertainBranchFailure(reason)) runRequest.current = undefined;
       stopped.current = false;
-      setError(reason instanceof Error ? reason.message : String(reason));
+      notifyError(reason);
     } finally {
       setPending(false);
     }
   };
   const attach = async (files?: File[]) => {
     if (pending || stopped.current) return;
-    setError(undefined);
     try {
       const capacity = Math.max(0, 8 - (latest.current.document?.images.length ?? 0));
       await useAppStore
@@ -324,7 +326,7 @@ export function ChatMessageEditor({ message }: { message: ChatMessage }) {
               : window.hearth.chat.pickAttachments(message.threadId, capacity),
         );
     } catch (reason) {
-      setError(String(reason));
+      notifyError(reason);
     }
   };
   const busy = Boolean(state?.mutation || state?.snapshot?.thread.status === 'running');
@@ -383,11 +385,6 @@ export function ChatMessageEditor({ message }: { message: ChatMessage }) {
           }
         }}
       />
-      {error ? (
-        <p role="alert" className="text-destructive">
-          {error}
-        </p>
-      ) : null}
       <div className="mt-auto flex flex-wrap items-center justify-between gap-2">
         <Action label={t('chat.branching.attach')} disabled={pending} onClick={() => void attach()}>
           <HugeiconsIcon icon={Attachment01Icon} />

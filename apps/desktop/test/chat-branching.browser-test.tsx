@@ -13,6 +13,7 @@ import {
 } from '@hearth/contracts';
 import { createWorkspaceSession } from '@hearth/core';
 import { TooltipProvider } from '@hearth/ui/components/tooltip';
+import { Toaster, toast } from '@hearth/ui/components/sonner';
 import { ChatView } from '../src/renderer/features/chat/chat-view';
 import { useAppStore } from '../src/renderer/store/app-store';
 import { mountResponseFixture, disposeResponseFixture } from './chat-response.browser-test';
@@ -53,11 +54,12 @@ function Fixture() {
   const tab = useAppStore((state) =>
     state.workspaceSession!.tabs.find((item) => item.id === state.workspaceSession!.activeTabId),
   );
-  return !hidden && tab?.kind === 'chat' ? (
+  return (
     <TooltipProvider>
-      <ChatView key={tab.threadId} tab={tab} />
+      <Toaster />
+      {!hidden && tab?.kind === 'chat' ? <ChatView key={tab.threadId} tab={tab} /> : null}
     </TooltipProvider>
-  ) : null;
+  );
 }
 async function run() {
   await mountResponseFixture();
@@ -386,8 +388,12 @@ async function run() {
     }),
   );
   await until(
-    () => !!document.querySelector('[data-chat-message-editor] [role="alert"]'),
-    'image limit error did not appear',
+    () => !!document.querySelector('[data-sonner-toast][data-type="error"]'),
+    'image limit toast did not appear',
+  );
+  check(
+    'edit errors appear in a toast without an inline alert',
+    !document.querySelector('[data-chat-message-editor] [role="alert"]'),
   );
   check(
     'paste image capacity includes existing attachments',
@@ -477,6 +483,67 @@ async function run() {
   }));
   await until(() => !!button('请先停止当前任务'), 'busy action not shown');
   check('running tasks disable message actions', button('请先停止当前任务')!.disabled);
+  toast.dismiss();
+  useAppStore.setState((state) => ({
+    chatThreads: {
+      ...state.chatThreads,
+      [active]: { ...state.chatThreads[active]!, error: 'Composer operation failed' },
+    },
+  }));
+  await until(
+    () =>
+      [...document.querySelectorAll('[data-sonner-toast]')].some((item) =>
+        item.textContent?.includes('Composer operation failed'),
+      ),
+    'operation error toast did not appear',
+  );
+  check(
+    'operation errors stay out of the Composer',
+    !document
+      .querySelector('[data-slot="chat-composer-shell"]')
+      ?.textContent?.includes('Composer operation failed'),
+  );
+  const errorToast = [...document.querySelectorAll('[data-sonner-toast]')].find((item) =>
+    item.textContent?.includes('Composer operation failed'),
+  )!;
+  useAppStore.setState((state) => ({
+    chatThreads: {
+      ...state.chatThreads,
+      [active]: { ...state.chatThreads[active]!, expandedItems: ['unrelated-update'] },
+    },
+  }));
+  await wait(100);
+  check(
+    'unrelated updates do not repeat the operation toast',
+    [...document.querySelectorAll('[data-sonner-toast]')].filter((item) =>
+      item.textContent?.includes('Composer operation failed'),
+    ).length === 1 && errorToast.isConnected,
+  );
+  toast.dismiss();
+  await until(
+    () => !document.querySelector('[data-sonner-toast]'),
+    'old notifications did not dismiss',
+  );
+  const composerInput = host.querySelector<HTMLElement>('[contenteditable="true"]')!;
+  check('ordinary Composer remains available after an operation error', !!composerInput);
+  const invalidPaste = new DataTransfer();
+  for (let index = 0; index < 9; index++)
+    invalidPaste.items.add(new File(['image'], `limit-${index}.png`, { type: 'image/png' }));
+  composerInput.dispatchEvent(
+    new ClipboardEvent('paste', {
+      clipboardData: invalidPaste,
+      bubbles: true,
+      cancelable: true,
+    }),
+  );
+  await until(
+    () => !!document.querySelector('[data-sonner-toast][data-type="error"]'),
+    'ordinary Composer attachment error toast did not appear',
+  );
+  check(
+    'ordinary Composer attachment errors do not add an inline alert',
+    !host.querySelector('[data-slot="chat-composer-shell"] [role="alert"]'),
+  );
   document.querySelector('#report')!.textContent = `PASS ${checks.length}: ${checks.join('; ')}`;
   console.log(`CHAT_BRANCHING:PASS ${checks.length}`);
 }

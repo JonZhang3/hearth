@@ -1,3 +1,4 @@
+import { toast } from '@hearth/ui/components/sonner';
 import { ChatMessageActions, ChatMessageEditor } from './chat-message-actions';
 import { createChatTimelineProjector } from './chat-timeline-projector';
 import { ChatForegroundContext, useChatForeground } from './chat-foreground';
@@ -363,6 +364,31 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
   const error = chatState?.error;
   const inspectedWriterBlocked = chatState?.sessionAccess?.status === 'occupied';
   const accountMissing = chatState?.sessionAccess?.status === 'account_missing';
+  const notificationError =
+    error ??
+    (chatState?.planSubmissionError
+      ? chatState.planSubmissionError.message || t('planUi.implementationFailed')
+      : undefined);
+  const notifiedError = useRef<string | undefined>(undefined);
+  const notifiedMissingAccount = useRef(false);
+  useEffect(() => {
+    if (!notificationError) {
+      notifiedError.current = undefined;
+      return;
+    }
+    if (!foregroundActive || !snapshot || notifiedError.current === notificationError) return;
+    notifiedError.current = notificationError;
+    toast.error(notificationError, { id: `chat-error:${tab.threadId}` });
+  }, [foregroundActive, notificationError, Boolean(snapshot), tab.threadId]);
+  useEffect(() => {
+    if (!accountMissing) {
+      notifiedMissingAccount.current = false;
+      return;
+    }
+    if (!foregroundActive || notifiedMissingAccount.current) return;
+    notifiedMissingAccount.current = true;
+    toast.warning(t('chatResponse.accountRemoved'), { id: `chat-account:${tab.threadId}` });
+  }, [accountMissing, foregroundActive, t, tab.threadId]);
   const writerBlocked =
     inspectedWriterBlocked ||
     snapshot?.thread.composerBlock === 'active-writer' ||
@@ -1342,7 +1368,6 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
     ),
   );
   const showingPlanDecision = Boolean(
-    (!error || chatState?.planSubmissionError?.messageId === visibleActionablePlan?.id) &&
     visibleActionablePlan &&
     !chatState?.planSubmission &&
     !running &&
@@ -1890,7 +1915,6 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
                       activity={pendingRequest}
                       count={pendingRequests.length}
                       busy={Boolean(chatState?.mutation)}
-                      error={error}
                       onApproval={(requestId, decision) =>
                         void respondChatApproval(tab.threadId, requestId, decision)
                       }
@@ -1906,35 +1930,7 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
                     />
                   ) : null}
                   <ChatComposerBanner.Presence
-                    present={accountMissing && !pendingRequest && !writerBlocked}
-                  >
-                    <ChatComposerBanner.Root variant="warning">
-                      <ChatComposerBanner.Row>
-                        <ChatComposerBanner.Icon>
-                          <HugeiconsIcon icon={AlertCircleIcon} />
-                        </ChatComposerBanner.Icon>
-                        <ChatComposerBanner.Content>
-                          <span>{t('chatResponse.accountRemoved')}</span>
-                        </ChatComposerBanner.Content>
-                      </ChatComposerBanner.Row>
-                    </ChatComposerBanner.Root>
-                  </ChatComposerBanner.Presence>
-                  <ChatComposerBanner.Presence
-                    present={Boolean(error && !pendingRequest && !writerBlocked)}
-                  >
-                    <ChatComposerBanner.Root variant="error">
-                      <ChatComposerBanner.Row>
-                        <ChatComposerBanner.Icon>
-                          <HugeiconsIcon icon={AlertCircleIcon} />
-                        </ChatComposerBanner.Icon>
-                        <ChatComposerBanner.Content className="text-destructive">
-                          <span>{error}</span>
-                        </ChatComposerBanner.Content>
-                      </ChatComposerBanner.Row>
-                    </ChatComposerBanner.Root>
-                  </ChatComposerBanner.Presence>
-                  <ChatComposerBanner.Presence
-                    present={Boolean(!pendingRequest && !writerBlocked && !error && activeTaskPlan)}
+                    present={Boolean(!pendingRequest && !writerBlocked && activeTaskPlan)}
                   >
                     {activeTaskPlan ? <ChatTaskPlan activity={activeTaskPlan} /> : null}
                   </ChatComposerBanner.Presence>
