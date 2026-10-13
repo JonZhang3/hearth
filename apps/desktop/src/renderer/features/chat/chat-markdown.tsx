@@ -49,6 +49,7 @@ import type {
 
 import { WebsiteLinkIcon } from '../../components/website-link-icon';
 import { FileTypeIcon } from '../../components/file-type-icon';
+import { ChatFileReferenceLabel } from './chat-file-reference-label';
 import { useChatCodeScrollLeft, useChatCodeWrapIds } from './chat-disclosure';
 import {
   chatFileReferencePaths,
@@ -275,7 +276,12 @@ const ChatMarkdownBlock = memo(function ChatMarkdownBlock({
     };
   }, [requestedPaths, streaming, workspaceId]);
 
-  const fileTag = (target: ChatFileLink, children: ReactNode, inlineCode = false) => (
+  const fileTag = (
+    target: ChatFileLink,
+    children: ReactNode,
+    inlineCode = false,
+    referenceLabel?: string,
+  ) => (
     <MarkdownFileTag
       target={materializeChatFileLink(
         confirmChatExternalFileLink(target, externalPathKinds.get(target.path)),
@@ -285,6 +291,7 @@ const ChatMarkdownBlock = memo(function ChatMarkdownBlock({
       workspaceId={workspaceId}
       workspacePath={workspacePath}
       inlineCode={inlineCode}
+      referenceLabel={referenceLabel}
       unavailable={Boolean(
         target.relativePath &&
         resolvedPaths.has(target.relativePath) &&
@@ -302,7 +309,7 @@ const ChatMarkdownBlock = memo(function ChatMarkdownBlock({
     const context = chatReferenceContext(href, referencedContexts);
     if (context) {
       if (context.kind !== 'file') return <InlineChatReference context={context} />;
-      return fileTag(chatContextFileLink(context, workspacePath), children);
+      return fileTag(chatContextFileLink(context, workspacePath), children, false, context.label);
     }
     const target = href && workspacePath ? resolveChatFileLink(href, workspacePath) : undefined;
     const directory =
@@ -605,6 +612,7 @@ function MarkdownFileTag({
   workspaceId,
   workspacePath,
   inlineCode,
+  referenceLabel,
   unavailable,
   onOpenFile,
   children,
@@ -613,6 +621,7 @@ function MarkdownFileTag({
   workspaceId?: WorkspaceId;
   workspacePath?: string;
   inlineCode?: boolean;
+  referenceLabel?: string;
   unavailable?: boolean;
   onOpenFile: ChatMarkdownProps['onOpenFile'];
   children: ReactNode;
@@ -719,6 +728,7 @@ function MarkdownFileTag({
           <ContextMenuTrigger asChild>
             <button
               type="button"
+              aria-label={referenceLabel}
               aria-disabled={!canOpen}
               onClick={open}
               onPointerEnter={() => setPathOpen(true)}
@@ -730,10 +740,19 @@ function MarkdownFileTag({
                 inlineCode && 'font-mono',
               )}
             >
-              <FileTypeIcon path={target.path} directory={target.pathKind === 'directory'} />
-              <FileLinkLabelContext.Provider value={true}>
-                <span className="markdown-inline-link-label">{children}</span>
-              </FileLinkLabelContext.Provider>
+              {referenceLabel !== undefined ? (
+                <ChatFileReferenceLabel
+                  path={referenceLabel}
+                  directory={target.pathKind === 'directory'}
+                />
+              ) : (
+                <>
+                  <FileTypeIcon path={target.path} directory={target.pathKind === 'directory'} />
+                  <FileLinkLabelContext.Provider value={true}>
+                    <span className="markdown-inline-link-label">{children}</span>
+                  </FileLinkLabelContext.Provider>
+                </>
+              )}
             </button>
           </ContextMenuTrigger>
         </PopoverAnchor>

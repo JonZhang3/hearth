@@ -16,7 +16,7 @@ import {
 import type { ReactElement } from 'react';
 import { ChatSkillChip } from './chat-skill-chip';
 import { ChatContextSchema, type ChatContext, type ChatDraftDocument } from '@hearth/contracts';
-import { FileTypeIcon } from '../../components/file-type-icon';
+import { ChatFileReferenceLabel } from './chat-file-reference-label';
 import {
   referenceText,
   resolveInlineRanges,
@@ -63,6 +63,16 @@ export class ChatMentionNode extends DecoratorNode<ReactElement> {
   }
   decorate(): ReactElement {
     const context = this.__context;
+    if (context.kind === 'file') {
+      return (
+        <span contentEditable={false} spellCheck={false} className="select-none">
+          <ChatFileReferenceLabel
+            path={context.label}
+            directory={context.pathKind === 'directory'}
+          />
+        </span>
+      );
+    }
     return (
       <span
         title={context.label}
@@ -70,16 +80,7 @@ export class ChatMentionNode extends DecoratorNode<ReactElement> {
         spellCheck={false}
         className="inline-flex max-w-full select-none items-center gap-1 align-[-0.125em] font-mono text-[length:var(--ui-font-size)] leading-none text-primary"
       >
-        {context.kind === 'file' ? (
-          <FileTypeIcon
-            path={context.label}
-            directory={context.pathKind === 'directory'}
-            className="size-[1em]"
-          />
-        ) : null}
-        <span className="max-w-[30ch] truncate">
-          {context.kind === 'file' ? context.label.split('/').at(-1) : context.label}
-        </span>
+        <span className="max-w-[30ch] truncate">{context.label}</span>
       </span>
     );
   }
