@@ -295,6 +295,63 @@ async function run() {
     'reopening live history reveals every member',
     host.querySelectorAll('[data-work-member]').length === 26,
   );
+  activities = activities.map((activity) =>
+    activity.id === 'resumed'
+      ? {
+          ...activity,
+          detail: 'long output\n'.repeat(150),
+          payload: {
+            ...activity.payload,
+            toolName: 'commandExecution',
+            itemType: 'command',
+            action: 'run',
+            target: 'cat output.log',
+          },
+        }
+      : activity,
+  );
+  render();
+  host.querySelector<HTMLElement>('[data-work-member="activity:resumed"] [role="button"]')!.click();
+  await wait();
+  const output = host.querySelector<HTMLElement>(
+    '[data-work-member="activity:resumed"] .max-h-96',
+  )!;
+  check(
+    'command output and tool group both overflow independently',
+    output.scrollHeight > output.clientHeight && list().scrollHeight > list().clientHeight,
+  );
+  output.scrollTop = output.scrollHeight;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    list().scrollTop = list().scrollHeight;
+    await wait(50);
+    list().scrollTop -= 60;
+    const targetTop = list().scrollTop;
+    const outputTop = output.scrollTop;
+    // Native scroll events arrive later. A render in this gap must honor the live DOM position.
+    activities = activities.map((activity) =>
+      activity.id === 'resumed' ? { ...activity, detail: activity.detail + '\nupdate' } : activity,
+    );
+    render();
+    check(
+      `update before scroll event preserves upward movement ${attempt}`,
+      Math.abs(list().scrollTop - targetTop) < 2,
+    );
+    await wait(50);
+    check(
+      `scroll stays stable after update ${attempt}`,
+      Math.abs(list().scrollTop - targetTop) < 2 && Math.abs(output.scrollTop - outputTop) < 2,
+    );
+  }
+  list().scrollTop = 30;
+  await wait(50);
+  const retainedTop = list().scrollTop;
+  flushSync(() => root.render(null));
+  render();
+  await wait();
+  check(
+    'remount still restores the outer group position',
+    Math.abs(list().scrollTop - retainedTop) < 2,
+  );
   const file = host.querySelector<HTMLButtonElement>('.group\\/path button')!;
   file.click();
   await wait();

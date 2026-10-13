@@ -3159,6 +3159,7 @@ function ToolActivityList({
 }) {
   const detailsRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
+  const restoredPositionRef = useRef<typeof scrollPosition | null>(null);
   const [scrollHints, setScrollHints] = useState({ above: false, below: false });
   const syncScrollHints = useCallback(() => {
     const details = detailsRef.current;
@@ -3185,7 +3186,9 @@ function ToolActivityList({
     const details = detailsRef.current;
     if (!details) return;
     if (following) details.scrollTop = details.scrollHeight;
-    else {
+    else if (restoredPositionRef.current !== scrollPosition) {
+      // Restore once per mounted group scope. Content updates can commit before the native
+      // scroll event saves a user's movement, so restoring again would overwrite the live position.
       const anchor = [...(contentRef.current?.children ?? [])].find(
         (child) => (child as HTMLElement).dataset.workMember === scrollPosition.anchor,
       );
@@ -3196,6 +3199,7 @@ function ToolActivityList({
           scrollPosition.offset;
       else details.scrollTop = scrollPosition.top;
     }
+    restoredPositionRef.current = scrollPosition;
     savePosition();
     syncScrollHints();
     if (typeof ResizeObserver === 'undefined') return;
