@@ -153,6 +153,7 @@ const config: ForgeConfig = {
     // The extensionless base lets Electron Packager select .icon/.icns on macOS and .ico on Windows.
     icon: appIconBase,
     extraResource: [
+      join(__dirname, '.skills-cli'),
       fontListResource,
       nodePtyResource,
       runtimeNodeModulesResource,
@@ -166,7 +167,11 @@ const config: ForgeConfig = {
   },
   rebuildConfig: {},
   hooks: {
+    preStart: async () => {
+      execFileSync(process.execPath, [join(__dirname, 'scripts', 'prepare-skills-cli.cjs')]);
+    },
     prePackage: async () => {
+      execFileSync(process.execPath, [join(__dirname, 'scripts', 'prepare-skills-cli.cjs')]);
       execFileSync('bun', ['run', 'relay:build'], {
         cwd: join(__dirname, '..', '..'),
         stdio: 'inherit',
@@ -205,6 +210,7 @@ const config: ForgeConfig = {
           entry: {
             main: 'src/main/index.ts',
             runtime: 'src/runtime.ts',
+            'skills-cli-worker': 'src/skills-cli-worker.ts',
           },
           config: 'vite.main.config.ts',
           target: 'main',

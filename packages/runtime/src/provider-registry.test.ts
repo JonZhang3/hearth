@@ -17,6 +17,8 @@ import {
 
 import type { ProviderAdapter } from './provider-adapter';
 import { ProviderRegistry } from './provider-registry';
+import { SkillCatalog } from './skill-catalog';
+import { SkillMaintenance } from './skill-maintenance';
 
 const TEXT_GENERATION_CONFIG = ProviderInstanceConfigSchema.parse({
   instanceId: 'codex',
@@ -86,6 +88,87 @@ function createTextGenerationRegistry(
 }
 
 describe('Provider Skill inventory', () => {
+  test('preserves provenance and cached update status when toggling Skill enablement', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'hearth-skill-enable-metadata-'));
+    try {
+      const directory = join(home, '.agents', 'skills', 'review');
+      mkdirSync(directory, { recursive: true });
+      writeFileSync(join(directory, 'SKILL.md'), '---\nname: review\ndescription: Test\n---\n');
+      const hash = 'a'.repeat(40);
+      const timestamp = '2026-01-01T00:00:00.000Z';
+      writeFileSync(
+        join(home, '.agents', '.skill-lock.json'),
+        JSON.stringify({
+          version: 3,
+          skills: {
+            review: {
+              source: 'owner/repository',
+              sourceType: 'github',
+              skillPath: 'skills/review/SKILL.md',
+              skillFolderHash: hash,
+              installedAt: timestamp,
+              updatedAt: timestamp,
+            },
+          },
+        }),
+      );
+      let disabledIds: string[] = [];
+      const adapter = {
+        config: TEXT_GENERATION_CONFIG,
+        kind: 'codex',
+        skillCatalogMode: 'file',
+        discoverSkills: async () => [],
+      } as unknown as ProviderAdapter;
+      const skills = new SkillCatalog(
+        () => [adapter],
+        () => disabledIds,
+        (ids) => {
+          disabledIds = ids;
+        },
+        home,
+      );
+      let checks = 0;
+      const maintenance = new SkillMaintenance(
+        (id) => skills.resolvePath(id),
+        () => {},
+        home,
+        (async () => {
+          checks++;
+          return Response.json({
+            sha: hash,
+            tree: [
+              { path: 'skills/review', type: 'tree', sha: hash },
+              { path: 'skills/review/SKILL.md', type: 'blob', sha: hash },
+            ],
+          });
+        }) as unknown as typeof fetch,
+        Date.now,
+        '',
+      );
+      const registry = Object.assign(Object.create(ProviderRegistry.prototype), {
+        skills,
+        skillMaintenance: maintenance,
+      }) as ProviderRegistry;
+      const checked = await registry.checkSkillUpdates(true);
+      const original = checked.skills[0]!;
+      expect(original.update?.status).toBe('current');
+      expect(original.source).toMatchObject({
+        repository: 'owner/repository',
+        installedAt: timestamp,
+        updatedAt: timestamp,
+      });
+      for (const enabled of [false, true]) {
+        const inventory = await registry.setSkillEnabled(original.id, enabled);
+        expect(inventory.skills[0]!.enabled).toBe(enabled);
+        expect(inventory.skills[0]!.source).toEqual(original.source);
+        expect(inventory.skills[0]!.update).toEqual(original.update);
+      }
+      expect(checks).toBe(1);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
   test('deduplicates real paths, excludes Project Skills, and preserves partial failures', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'hearth-provider-registry-skills-'));
     try {

@@ -1239,6 +1239,17 @@
         "plugin": "プラグイン · {{count}}",
         "builtin": "組み込み · {{count}}",
         "managed": "管理対象 · {{count}}"
+      },
+      "updates": {
+        "labels": {
+          "source": "提供元",
+          "status": "更新状況",
+          "checkedAt": "最終確認",
+          "installedAt": "インストール日時",
+          "updatedAt": "最終更新"
+        },
+        "expandDetails": "ソースと更新の詳細を展開",
+        "collapseDetails": "ソースと更新の詳細を折りたたむ"
       }
     },
     "notifications": {

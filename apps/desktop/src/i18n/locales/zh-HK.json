@@ -1239,6 +1239,17 @@
         "plugin": "插件 · {{count}}",
         "builtin": "內置 · {{count}}",
         "managed": "受管理 · {{count}}"
+      },
+      "updates": {
+        "labels": {
+          "source": "來源",
+          "status": "更新狀態",
+          "checkedAt": "上次檢查",
+          "installedAt": "安裝時間",
+          "updatedAt": "上次更新"
+        },
+        "expandDetails": "展開來源和更新詳情",
+        "collapseDetails": "摺疊來源和更新詳情"
       }
     },
     "notifications": {

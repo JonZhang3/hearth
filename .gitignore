@@ -11,6 +11,7 @@ dist
 .vite
 .native
 .remote-relay
+.skills-cli
 .electron-dev
 *.tgz
 .turbo

@@ -42,6 +42,7 @@ import type { ChatAgentToolBridge } from './chat-agent-tools.ts';
 import { ProviderBackgroundPolicy } from './provider-background-policy.ts';
 import { providerTerminalEnvironment } from './providers/shared.ts';
 import type { ProviderAccountService } from './provider-account-service.ts';
+import { SkillMaintenance, type SkillCliRunner } from './skill-maintenance.ts';
 import { SkillCatalog } from './skill-catalog.ts';
 
 function initialModeCapabilities(
@@ -188,6 +189,7 @@ export class ProviderRegistry {
   private readonly maintenance: ProviderMaintenanceManager;
   private readonly backgroundPolicy = new ProviderBackgroundPolicy();
   private readonly skills: SkillCatalog;
+  private readonly skillMaintenance: SkillMaintenance;
   private updateTimer?: NodeJS.Timeout;
 
   constructor(
@@ -210,6 +212,16 @@ export class ProviderRegistry {
         if (current)
           this.storage.saveProviderApplicationSettings?.({ ...current, disabledSkillIds });
       },
+    );
+    this.skillMaintenance = new SkillMaintenance(
+      (id) => this.skills.resolvePath(id),
+      () =>
+        this.eventBus.publish({
+          eventId: randomUUID(),
+          type: 'provider.skills.changed',
+          createdAt: new Date().toISOString(),
+          payload: {},
+        }),
     );
   }
 
@@ -273,7 +285,39 @@ export class ProviderRegistry {
 
   /** Aggregates global Skills from enabled Providers while keeping native paths Runtime-owned. */
   async listSkills(forceReload = false): Promise<ProviderSkillInventory> {
-    return this.skills.listGlobal(forceReload);
+    return this.skillMaintenance.decorate(await this.skills.listGlobal(forceReload));
+  }
+
+  setSkillCliRunner(runner: SkillCliRunner): void {
+    this.skillMaintenance.setRunner(runner);
+  }
+
+  async checkSkillUpdates(force = false): Promise<ProviderSkillInventory> {
+    const inventory = await this.listSkills();
+    await this.skillMaintenance.check(inventory.skills, force);
+    return this.listSkills();
+  }
+
+  /** Acknowledges the queued task; inventory events carry completion across page navigation. */
+  async updateSkill(skillId: string): Promise<ProviderSkillInventory> {
+    const inventory = await this.listSkills();
+    const skill = inventory.skills.find((entry) => entry.id === skillId);
+    if (!skill)
+      throw new HearthRuntimeError('SKILL_NOT_FOUND', 'This Skill is no longer available.');
+    const task = this.skillMaintenance.update(skill).then(async () => {
+      const refreshed = await this.listSkills(true);
+      await this.skillMaintenance.check(
+        refreshed.skills.filter((entry) => entry.id === skillId),
+        true,
+      );
+    });
+    this.eventTasks.add(task);
+    void task.then(
+      () => this.eventTasks.delete(task),
+      // The maintenance service records and publishes the bounded failure projection.
+      () => this.eventTasks.delete(task),
+    );
+    return this.listSkills();
   }
 
   /** Resolves only paths issued by the latest global Skill inventory. */
@@ -286,8 +330,8 @@ export class ProviderRegistry {
     return { markdown: await this.skills.read(skillId) };
   }
 
-  setSkillEnabled(skillId: string, enabled: boolean): Promise<ProviderSkillInventory> {
-    return this.skills.setEnabled(skillId, enabled);
+  async setSkillEnabled(skillId: string, enabled: boolean): Promise<ProviderSkillInventory> {
+    return this.skillMaintenance.decorate(await this.skills.setEnabled(skillId, enabled));
   }
 
   createPersonalSkill(name: string) {
@@ -697,6 +741,7 @@ export class ProviderRegistry {
   }
 
   async dispose(): Promise<void> {
+    this.skillMaintenance.close();
     if (this.updateTimer) clearInterval(this.updateTimer);
     for (const instanceId of this.adapters.keys()) this.invalidateProbe(instanceId);
     await Promise.all([...this.adapters.values()].map((adapter) => adapter.dispose()));

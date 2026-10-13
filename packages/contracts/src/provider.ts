@@ -57,12 +57,29 @@ export const ProviderSkillExecutionSchema = z.discriminatedUnion('kind', [
 export type ProviderSkillExecution = z.infer<typeof ProviderSkillExecutionSchema>;
 
 /** Safe Renderer projection of one discovered Skill. Native paths remain Runtime-owned. */
+export const ProviderSkillUpdateSchema = z.object({
+  status: z.enum(['idle', 'checking', 'current', 'available', 'unsupported', 'error', 'updating']),
+  reason: z.string().optional(),
+  checkedAt: z.string().datetime().optional(),
+  detail: z.string().max(10240).optional(),
+});
+export type ProviderSkillUpdate = z.infer<typeof ProviderSkillUpdateSchema>;
+
+export const ProviderSkillSourceSchema = z.object({
+  repository: z.string(),
+  url: z.string().url().optional(),
+  installedAt: z.string().datetime().optional(),
+  updatedAt: z.string().datetime().optional(),
+});
+
 export const DiscoveredProviderSkillSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
   description: z.string(),
   scope: ProviderSkillScopeSchema,
   sourceName: z.string().min(1).optional(),
+  source: ProviderSkillSourceSchema.optional(),
+  update: ProviderSkillUpdateSchema.optional(),
   execution: ProviderSkillExecutionSchema,
   enabled: z.boolean(),
   manageable: z.boolean(),

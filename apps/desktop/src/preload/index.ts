@@ -478,6 +478,9 @@ export interface HearthProviderApi {
 
   list(): Promise<ProviderSettingsEntry[]>;
   listSkills(forceReload?: boolean): Promise<ProviderSkillInventory>;
+  checkSkillUpdates(force?: boolean): Promise<ProviderSkillInventory>;
+  updateSkill(skillId: string): Promise<ProviderSkillInventory>;
+  onSkillsChanged(listener: () => void): () => void;
   readSkill(skillId: string): Promise<ProviderSkillContent>;
   openSkill(skillId: string): Promise<void>;
   revealSkill(skillId: string): Promise<void>;
@@ -779,6 +782,13 @@ const providers: HearthProviderApi = {
     ipcRenderer.invoke('hearth:provider:host-request', { host, method, params }),
   list: () => ipcRenderer.invoke('hearth:provider:list'),
   listSkills: (forceReload) => ipcRenderer.invoke('hearth:provider:skills:list', forceReload),
+  checkSkillUpdates: (force) => ipcRenderer.invoke('hearth:provider:skills:check-updates', force),
+  updateSkill: (skillId) => ipcRenderer.invoke('hearth:provider:skills:update', skillId),
+  onSkillsChanged: (listener) => {
+    const handler = () => listener();
+    ipcRenderer.on('hearth:provider:skills:changed', handler);
+    return () => ipcRenderer.removeListener('hearth:provider:skills:changed', handler);
+  },
   readSkill: (skillId) => ipcRenderer.invoke('hearth:provider:skills:read', skillId),
   openSkill: (skillId) => ipcRenderer.invoke('hearth:provider:skills:open', skillId),
   revealSkill: (skillId) => ipcRenderer.invoke('hearth:provider:skills:reveal', skillId),

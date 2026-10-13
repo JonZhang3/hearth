@@ -2,6 +2,8 @@ import { createRuntimeReadyEvent, RuntimeHost, RuntimeRpcServer } from '@hearth/
 import { randomUUID } from 'node:crypto';
 import { isAbsolute, join } from 'node:path';
 import { RuntimeInstanceIdSchema } from '@hearth/contracts';
+import { providerBaseEnvironment } from '../../../packages/runtime/src/provider-base-environment';
+import type { SkillCliResult } from '../../../packages/runtime/src/skill-maintenance';
 import { registerRuntimeSignalHandlers } from './runtime-signals';
 import { resolveRuntimeShellPath } from './runtime-shell-path';
 
@@ -27,6 +29,41 @@ async function start(): Promise<void> {
   const shellPath = await resolveRuntimeShellPath();
   if (shellPath) process.env.PATH = shellPath;
   host = new RuntimeHost(databasePath, historyPath, runtimeInstanceId, workRoot);
+  const cliPending = new Map<
+    string,
+    { resolve: (result: SkillCliResult) => void; reject: (error: Error) => void }
+  >();
+  process.parentPort?.on('message', (event) => {
+    const message = event.data;
+    if (message?.type !== 'skills.cli.result') return;
+    const pending = cliPending.get(message.id);
+    if (!pending) return;
+    cliPending.delete(message.id);
+    if (message.error) pending.reject(new Error(message.error));
+    else pending.resolve(message.result);
+  });
+  host.providers.setSkillCliRunner(
+    (args) =>
+      new Promise((resolve, reject) => {
+        const id = randomUUID();
+        const environment = providerBaseEnvironment(process.env);
+        for (const name of [
+          'XDG_STATE_HOME',
+          'XDG_CONFIG_HOME',
+          'GH_CONFIG_DIR',
+          'GITHUB_TOKEN',
+          'GH_TOKEN',
+        ]) {
+          if (process.env[name]) environment[name] = process.env[name]!;
+        }
+        environment.GH_HOST = 'github.com';
+        environment.GIT_TERMINAL_PROMPT = '0';
+        environment.NO_COLOR = '1';
+        environment.DISABLE_TELEMETRY = '1';
+        cliPending.set(id, { resolve, reject });
+        process.parentPort?.postMessage({ type: 'skills.cli.run', id, args, environment });
+      }),
+  );
   await host.start();
   process.parentPort?.postMessage(createRuntimeReadyEvent(runtimeInstanceId));
 

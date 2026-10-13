@@ -656,6 +656,10 @@ export class RuntimeHost {
         return this.providers.listSettings();
       case 'provider.skills.list':
         return this.providers.listSkills(request.params.forceReload ?? false);
+      case 'provider.skills.checkUpdates':
+        return this.providers.checkSkillUpdates(request.params.force ?? false);
+      case 'provider.skills.update':
+        return this.providers.updateSkill(request.params.skillId);
       case 'provider.skills.read':
         return this.providers.readSkill(request.params.skillId);
       case 'provider.skills.resolveNativeTarget':

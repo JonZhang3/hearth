@@ -1239,6 +1239,50 @@
         "plugin": "插件 · {{count}}",
         "builtin": "内置 · {{count}}",
         "managed": "托管 · {{count}}"
+      },
+      "updates": {
+        "check": "检查更新",
+        "checking": "正在检查…",
+        "update": "更新",
+        "retry": "重新检查",
+        "updated": "Skill 已更新",
+        "unknownSource": "来源未知",
+        "reinstallDescription": "更新会从记录的来源重新安装此 Skill，可能覆盖本地修改。",
+        "status": {
+          "idle": "未检查",
+          "checking": "检查中",
+          "current": "已是最新",
+          "available": "有更新",
+          "unsupported": "无法检查",
+          "error": "检查或更新失败",
+          "updating": "更新中"
+        },
+        "reasons": {
+          "providerManaged": "由 Provider 或 Plugin 管理。",
+          "unknownSource": "没有匹配的安装来源记录。",
+          "unsupportedSource": "自动检查目前支持 GitHub 来源。",
+          "missingVersion": "安装记录缺少有效的路径或版本 hash。",
+          "independentCopy": "此安装包含无法通过自动更新安全维护的智能体目标或副本。",
+          "remotePathMissing": "远端已不存在记录中的 Skill 路径。",
+          "repositoryUnavailable": "仓库不可访问，可能需要认证。",
+          "rateLimitedOrDenied": "GitHub 请求受限或访问被拒绝。",
+          "network": "检查失败，请确认网络后重试。",
+          "incompleteResponse": "GitHub 返回了不完整的仓库目录。",
+          "sourceChanged": "安装来源已变化，请重新检查后更新。",
+          "installationFailed": "官方 CLI 未完成安装或未保存版本记录。",
+          "interrupted": "更新已中断。",
+          "unsupportedName": "此 Skill 名称无法安全传递给官方 CLI。"
+        },
+        "diagnostics": "诊断信息",
+        "labels": {
+          "source": "来源",
+          "status": "更新状态",
+          "checkedAt": "上次检查",
+          "installedAt": "安装时间",
+          "updatedAt": "上次更新"
+        },
+        "expandDetails": "展开来源和更新详情",
+        "collapseDetails": "折叠来源和更新详情"
       }
     },
     "notifications": {

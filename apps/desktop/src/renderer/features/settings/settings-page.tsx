@@ -1,3 +1,4 @@
+import { SkillUpdateStatus } from './skill-update-status';
 import { userErrorMessage } from '../../user-error-message';
 import { COLOR_THEMES } from '@hearth/ui/lib/color-themes';
 import { ColorThemeSettings } from './color-theme-settings';
@@ -68,6 +69,11 @@ import {
 } from '@hearth/contracts';
 import { Alert, AlertAction, AlertDescription, AlertTitle } from '@hearth/ui/components/alert';
 import { Button } from '@hearth/ui/components/button';
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from '@hearth/ui/components/collapsible';
 import { CopyFeedbackButton } from '../../components/copy-feedback-button';
 import {
   Command,
@@ -1367,7 +1373,7 @@ interface SkillsSettingsProps {
 }
 
 /** Displays the global Skill inventory reported by enabled Provider instances. */
-function SkillsSettings({ inventory, onInventoryChange }: SkillsSettingsProps) {
+export function SkillsSettings({ inventory, onInventoryChange }: SkillsSettingsProps) {
   const { t } = useTranslation();
   const [loading, setLoading] = useState(!inventory);
   const [error, setError] = useState<string>();
@@ -1375,7 +1381,7 @@ function SkillsSettings({ inventory, onInventoryChange }: SkillsSettingsProps) {
   const [groupFilter, setGroupFilter] = useState<SkillGroupFilter>('all');
   const [providerFilter, setProviderFilter] = useState('all');
   const [selectedSkill, setSelectedSkill] = useState<DiscoveredProviderSkill>();
-  const [createOpen, setCreateOpen] = useState(false);
+  const [checkingUpdates, setCheckingUpdates] = useState(false);
 
   const loadSkills = useCallback(
     async (forceReload: boolean) => {
@@ -1392,9 +1398,58 @@ function SkillsSettings({ inventory, onInventoryChange }: SkillsSettingsProps) {
     [onInventoryChange],
   );
 
+  const checkUpdates = useCallback(
+    async (force: boolean) => {
+      setCheckingUpdates(true);
+      setError(undefined);
+      try {
+        onInventoryChange(await window.hearth.providers.checkSkillUpdates(force));
+      } catch (cause) {
+        setError(userErrorMessage(cause, 'userErrors.settings'));
+      } finally {
+        setCheckingUpdates(false);
+      }
+    },
+    [onInventoryChange],
+  );
+
   useEffect(() => {
-    if (!inventory) void loadSkills(false);
-  }, [inventory, loadSkills]);
+    let active = true;
+    void window.hearth.providers
+      .listSkills()
+      .then((next) => {
+        if (!active) return;
+        onInventoryChange(next);
+        setLoading(false);
+        void checkUpdates(false);
+      })
+      .catch((cause) => {
+        if (active) {
+          setError(userErrorMessage(cause, 'userErrors.settings'));
+          setLoading(false);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [onInventoryChange, checkUpdates]);
+
+  useEffect(
+    () =>
+      window.hearth.providers.onSkillsChanged(() => {
+        void window.hearth.providers
+          .listSkills()
+          .then(onInventoryChange)
+          .catch(() => undefined);
+      }),
+    [onInventoryChange],
+  );
+
+  const selectedId = selectedSkill?.id;
+  useEffect(() => {
+    if (selectedId && inventory)
+      setSelectedSkill(inventory.skills.find((entry) => entry.id === selectedId));
+  }, [inventory, selectedId]);
 
   const providerOptions = useMemo(
     () => collectSkillProviders(inventory?.skills ?? []),
@@ -1433,50 +1488,70 @@ function SkillsSettings({ inventory, onInventoryChange }: SkillsSettingsProps) {
         className="scroll-mt-24 flex flex-col gap-8 outline-none"
       >
         <SettingsPageHeader
-          title={t('settings.skills.title')}
-          description={t('settings.skills.description')}
-          actions={
-            <>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    disabled={loading}
-                    aria-label={t('settings.skills.refresh')}
-                    onClick={() => void loadSkills(true)}
-                  >
-                    <HugeiconsIcon
-                      icon={Refresh01Icon}
-                      className={cn(loading && 'animate-spin')}
-                      aria-hidden="true"
-                    />
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent
-                  className="settings-ui-font-size pointer-events-none"
-                  side="bottom"
-                  sideOffset={6}
-                >
-                  {t('settings.skills.refresh')}
-                </TooltipContent>
-              </Tooltip>
-              <Button variant="outline" size="sm" onClick={() => setCreateOpen(true)}>
-                <HugeiconsIcon icon={Add01Icon} aria-hidden="true" />
-                {t('settings.skills.add')}
-              </Button>
-            </>
+          title={
+            <span className="flex items-baseline gap-3" style={{ fontSize: 'inherit' }}>
+              <span style={{ fontSize: 'inherit' }}>{t('settings.skills.title')}</span>
+              <span className="text-[length:var(--ui-font-size)] font-normal tracking-normal whitespace-nowrap text-muted-foreground tabular-nums">
+                {t('settings.skills.count', { count: inventory?.skills.length ?? 0 })}
+              </span>
+            </span>
           }
+          description={t('settings.skills.description')}
         />
-        <SettingsSearchInput
-          value={filter}
-          placeholder={t('settings.skills.filterPlaceholder')}
-          aria-label={t('settings.skills.filterPlaceholder')}
-          onChange={(event) => setFilter(event.target.value)}
-        />
-        <p className="text-muted-foreground tabular-nums">
-          {t('settings.skills.count', { count: inventory?.skills.length ?? 0 })}
-        </p>
+        <div data-slot="skill-toolbar" className="flex min-w-0 flex-wrap items-center gap-3">
+          <div className="min-w-0 flex-1 basis-64">
+            <SettingsSearchInput
+              value={filter}
+              placeholder={t('settings.skills.filterPlaceholder')}
+              aria-label={t('settings.skills.filterPlaceholder')}
+              onChange={(event) => setFilter(event.target.value)}
+            />
+          </div>
+          <div
+            data-slot="skill-toolbar-actions"
+            className="ml-auto flex shrink-0 items-center gap-2"
+          >
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  disabled={loading}
+                  aria-label={t('settings.skills.refresh')}
+                  onClick={() => void loadSkills(true)}
+                >
+                  <HugeiconsIcon
+                    icon={Refresh01Icon}
+                    className={cn(loading && 'animate-spin')}
+                    aria-hidden="true"
+                  />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent
+                className="settings-ui-font-size pointer-events-none"
+                side="bottom"
+                sideOffset={6}
+              >
+                {t('settings.skills.refresh')}
+              </TooltipContent>
+            </Tooltip>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={
+                checkingUpdates ||
+                inventory?.skills.some((skill) => skill.update?.status === 'checking')
+              }
+              onClick={() => void checkUpdates(true)}
+            >
+              {t(
+                checkingUpdates
+                  ? 'settings.skills.updates.checking'
+                  : 'settings.skills.updates.check',
+              )}
+            </Button>
+          </div>
+        </div>
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <ToggleGroup
             type="single"
@@ -1611,9 +1686,10 @@ function SkillsSettings({ inventory, onInventoryChange }: SkillsSettingsProps) {
                         {t('settings.skills.disabled')}
                       </span>
                     ) : null}
-                    {skill.sourceName ? (
-                      <span className="truncate text-muted-foreground/70">{skill.sourceName}</span>
-                    ) : null}
+                    <span className="truncate text-muted-foreground/70">
+                      {skill.sourceName ?? t('settings.skills.updates.unknownSource')}
+                    </span>
+                    <SkillUpdateStatus skill={skill} />
                   </div>
                   {skill.description ? (
                     <p className="settings-setting-description line-clamp-2 leading-5 text-muted-foreground/80">
@@ -1634,101 +1710,7 @@ function SkillsSettings({ inventory, onInventoryChange }: SkillsSettingsProps) {
         onSkillChange={setSelectedSkill}
         onOpenChange={(open) => !open && setSelectedSkill(undefined)}
       />
-      <CreatePersonalSkillDialog
-        open={createOpen}
-        onOpenChange={setCreateOpen}
-        onCreated={async (skill) => {
-          const next = await window.hearth.providers.listSkills(true);
-          onInventoryChange(next);
-          setSelectedSkill(next.skills.find(({ id }) => id === skill.id) ?? skill);
-        }}
-      />
     </div>
-  );
-}
-
-/** Creates a Personal Skill without exposing its destination path to Renderer. */
-function CreatePersonalSkillDialog({
-  open,
-  onOpenChange,
-  onCreated,
-}: {
-  open: boolean;
-  onOpenChange(open: boolean): void;
-  onCreated(skill: DiscoveredProviderSkill): Promise<void>;
-}) {
-  const { t } = useTranslation();
-  const [name, setName] = useState('');
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string>();
-
-  useEffect(() => {
-    if (!open) {
-      setName('');
-      setError(undefined);
-    }
-  }, [open]);
-
-  const create = async () => {
-    const trimmed = name.trim();
-    if (!trimmed || saving) return;
-    setSaving(true);
-    setError(undefined);
-    try {
-      const skill = await window.hearth.providers.createPersonalSkill(trimmed);
-      await onCreated(skill);
-      onOpenChange(false);
-    } catch (cause) {
-      setError(userErrorMessage(cause, 'userErrors.settings'));
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="settings-ui-font-size sm:max-w-md" closeLabel={t('common.close')}>
-        <DialogHeader>
-          <DialogTitle>{t('settings.skills.createTitle')}</DialogTitle>
-          <DialogDescription>{t('settings.skills.createDescription')}</DialogDescription>
-        </DialogHeader>
-        <form
-          className="space-y-5"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void create();
-          }}
-        >
-          <Field data-invalid={Boolean(error)}>
-            <FieldLabel htmlFor="personal-skill-name">{t('settings.skills.name')}</FieldLabel>
-            <Input
-              id="personal-skill-name"
-              value={name}
-              autoFocus
-              autoComplete="off"
-              aria-invalid={Boolean(error)}
-              placeholder={t('settings.skills.namePlaceholder')}
-              onChange={(event) => setName(event.target.value)}
-            />
-            {error ? <FieldError>{error}</FieldError> : null}
-          </Field>
-          <DialogFooter>
-            <Button
-              type="button"
-              variant="ghost"
-              disabled={saving}
-              onClick={() => onOpenChange(false)}
-            >
-              {t('common.cancel')}
-            </Button>
-            <Button type="submit" disabled={!name.trim() || saving}>
-              {saving ? <Spinner /> : null}
-              {t('settings.skills.create')}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
   );
 }
 
@@ -1783,6 +1765,11 @@ function SkillDetailDialog({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string>();
   const [savingEnabled, setSavingEnabled] = useState(false);
+  const [pendingUpdateId, setPendingUpdateId] = useState<string>();
+  const updatingSkill = Boolean(skill && pendingUpdateId === skill.id);
+  const [metadataOpen, setMetadataOpen] = useState(false);
+
+  useEffect(() => setMetadataOpen(false), [skill?.id]);
 
   useEffect(() => {
     setMarkdown(undefined);
@@ -1804,7 +1791,7 @@ function SkillDetailDialog({
     return () => {
       active = false;
     };
-  }, [skill]);
+  }, [skill?.id, skill?.source?.updatedAt]);
 
   const performNativeAction = async (action: 'open' | 'reveal') => {
     if (!skill) return;
@@ -1815,6 +1802,31 @@ function SkillDetailDialog({
       toast.error(
         action === 'open' ? t('settings.skills.openFailed') : t('settings.skills.revealFailed'),
       );
+    }
+  };
+
+  const updateSkill = async () => {
+    if (!skill || updatingSkill) return;
+    const id = skill.id;
+    setPendingUpdateId(id);
+    try {
+      const next = await window.hearth.providers.updateSkill(skill.id);
+      onInventoryChange(next);
+      const updated = next.skills.find((entry) => entry.id === skill.id);
+      if (updated?.update?.status === 'current')
+        toast.success(t('settings.skills.updates.updated'));
+    } catch (cause) {
+      toast.error(userErrorMessage(cause, 'userErrors.settings'));
+    } finally {
+      setPendingUpdateId((pending) => (pending === id ? undefined : pending));
+    }
+  };
+
+  const recheckUpdates = async () => {
+    try {
+      onInventoryChange(await window.hearth.providers.checkSkillUpdates(true));
+    } catch (cause) {
+      toast.error(userErrorMessage(cause, 'userErrors.settings'));
     }
   };
 
@@ -1841,13 +1853,13 @@ function SkillDetailDialog({
       >
         {skill ? (
           <>
-            <DialogHeader className="gap-4 p-6 pr-24">
+            <DialogHeader className="gap-5 p-6 text-left">
               <div className="flex items-start gap-4">
                 <div className="flex size-11 shrink-0 items-center justify-center rounded-xl border bg-muted/50">
                   <HugeiconsIcon icon={BookOpen02Icon} className="size-5" aria-hidden="true" />
                 </div>
                 <div className="min-w-0 flex-1 space-y-2">
-                  <DialogTitle className="flex min-w-0 items-baseline gap-2 text-xl">
+                  <DialogTitle className="flex min-w-0 items-baseline gap-2 pr-24 text-xl">
                     <span className="truncate">{skill.name}</span>
                     <span className="font-normal text-muted-foreground">Skill</span>
                   </DialogTitle>
@@ -1857,13 +1869,156 @@ function SkillDetailDialog({
                   <SkillProviderBadges skill={skill} />
                 </div>
               </div>
+              <Collapsible
+                open={metadataOpen}
+                onOpenChange={setMetadataOpen}
+                className="relative ml-15 min-w-0 border-t border-border/60 pt-3"
+              >
+                <div
+                  data-slot="skill-metadata-summary"
+                  className={cn(
+                    'flex min-w-0 items-center gap-3',
+                    metadataOpen && 'absolute top-3 right-0',
+                  )}
+                >
+                  {!metadataOpen ? (
+                    <>
+                      <div className="min-w-0 flex-1">
+                        {skill.source?.url ? (
+                          <a
+                            href={skill.source.url}
+                            className="block truncate text-primary underline underline-offset-4"
+                            title={skill.source.repository}
+                            onClick={(event) => {
+                              event.preventDefault();
+                              void window.hearth.openExternal(skill.source!.url!);
+                            }}
+                          >
+                            {skill.source.repository}
+                          </a>
+                        ) : (
+                          <span className="block truncate">
+                            {skill.sourceName ?? t('settings.skills.updates.unknownSource')}
+                          </span>
+                        )}
+                      </div>
+                      <div className="shrink-0">
+                        <SkillUpdateStatus
+                          skill={skill}
+                          presentation="text"
+                          onUpdate={() => void updateSkill()}
+                          updating={updatingSkill}
+                        />
+                      </div>
+                    </>
+                  ) : null}
+                  <CollapsibleTrigger asChild>
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      className="ml-auto shrink-0"
+                      aria-label={t(
+                        `settings.skills.updates.${metadataOpen ? 'collapseDetails' : 'expandDetails'}`,
+                      )}
+                    >
+                      <HugeiconsIcon
+                        icon={ArrowDown01Icon}
+                        className={cn(metadataOpen && 'rotate-180')}
+                        aria-hidden="true"
+                      />
+                    </Button>
+                  </CollapsibleTrigger>
+                </div>
+                <CollapsibleContent className="flex min-w-0 flex-col gap-3">
+                  <dl
+                    data-slot="skill-metadata"
+                    className="grid min-w-0 grid-cols-[max-content_minmax(0,1fr)] items-baseline gap-x-6 gap-y-2 text-left"
+                  >
+                    <dt className="text-muted-foreground">
+                      {t('settings.skills.updates.labels.source')}
+                    </dt>
+                    <dd className="min-w-0 pr-10">
+                      {skill.source?.url ? (
+                        <a
+                          href={skill.source.url}
+                          className="break-all text-primary underline underline-offset-4"
+                          onClick={(event) => {
+                            event.preventDefault();
+                            void window.hearth.openExternal(skill.source!.url!);
+                          }}
+                        >
+                          {skill.source.repository}
+                        </a>
+                      ) : (
+                        <span>
+                          {skill.sourceName ?? t('settings.skills.updates.unknownSource')}
+                        </span>
+                      )}
+                    </dd>
+                    {skill.scope !== 'builtin' && skill.update ? (
+                      <>
+                        <dt className="flex min-h-7 items-center self-start text-muted-foreground">
+                          {t('settings.skills.updates.labels.status')}
+                        </dt>
+                        <dd className="flex min-w-0 items-start gap-3">
+                          <div className="min-w-0 flex-1">
+                            <SkillUpdateStatus
+                              skill={skill}
+                              showReason
+                              presentation="text"
+                              onUpdate={() => void updateSkill()}
+                              updating={updatingSkill}
+                            />
+                          </div>
+                          {skill.update.status === 'error' ? (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              className="shrink-0"
+                              onClick={() => void recheckUpdates()}
+                            >
+                              {t('settings.skills.updates.retry')}
+                            </Button>
+                          ) : null}
+                        </dd>
+                      </>
+                    ) : null}
+                    {(
+                      [
+                        [
+                          'checkedAt',
+                          skill.scope === 'builtin' ? undefined : skill.update?.checkedAt,
+                        ],
+                        ['installedAt', skill.source?.installedAt],
+                        ['updatedAt', skill.source?.updatedAt],
+                      ] as const
+                    ).map(([label, value]) =>
+                      value ? (
+                        <div key={label} className="contents">
+                          <dt className="text-muted-foreground">
+                            {t(`settings.skills.updates.labels.${label}`)}
+                          </dt>
+                          <dd className="min-w-0 tabular-nums">
+                            <time dateTime={value}>{new Date(value).toLocaleString()}</time>
+                          </dd>
+                        </div>
+                      ) : null,
+                    )}
+                  </dl>
+                  {skill.scope !== 'builtin' && skill.update?.status === 'available' ? (
+                    <p className="text-pretty leading-relaxed text-muted-foreground">
+                      {t('settings.skills.updates.reinstallDescription')}
+                    </p>
+                  ) : null}
+                </CollapsibleContent>
+              </Collapsible>
             </DialogHeader>
             {skill.manageable || skill.revealable ? (
               <div className="absolute top-2 right-12 flex h-8 items-center gap-1">
                 {skill.manageable ? (
                   <Switch
                     checked={skill.enabled}
-                    disabled={savingEnabled}
+                    disabled={savingEnabled || skill.update?.status === 'updating'}
                     aria-label={t('settings.skills.enabled')}
                     onCheckedChange={(enabled) => void setEnabled(enabled)}
                   />

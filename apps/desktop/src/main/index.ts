@@ -1,3 +1,4 @@
+import { SkillsCliHost } from './skills-cli';
 import {
   ChatBranchInputSchema,
   ChatVersionSelectInputSchema,
@@ -228,6 +229,7 @@ let restartTimer: ReturnType<typeof setTimeout> | undefined;
 let runtimeStabilityTimer: ReturnType<typeof setTimeout> | undefined;
 let restartAttempt = 0;
 let quitting = false;
+const skillsCliHosts = new Set<SkillsCliHost>();
 let quitCompleted = false;
 let rendererCloseApproved = false;
 let rendererReady = false;
@@ -659,7 +661,61 @@ function startRuntime(): void {
     console.error('[runtime]', chunk.toString().trimEnd()),
   );
 
+  const skillsCli = new SkillsCliHost(
+    path.join(__dirname, 'skills-cli-worker.js'),
+    app.isPackaged
+      ? path.join(process.resourcesPath, '.skills-cli')
+      : path.join(app.getAppPath(), '.skills-cli'),
+  );
+  skillsCliHosts.add(skillsCli);
+  child.once('exit', () => {
+    void skillsCli.close().finally(() => skillsCliHosts.delete(skillsCli));
+  });
   child.on('message', (message: unknown) => {
+    if (
+      message &&
+      typeof message === 'object' &&
+      'type' in message &&
+      message.type === 'skills.cli.run'
+    ) {
+      const job = message as unknown as {
+        id: string;
+        args: string[];
+        environment: Record<string, string>;
+      };
+      if (quitting) {
+        child.postMessage({
+          type: 'skills.cli.result',
+          id: job.id,
+          error: 'Skill update interrupted.',
+        });
+        return;
+      }
+      if (
+        runtimeProcess !== child ||
+        typeof job.id !== 'string' ||
+        !Array.isArray(job.args) ||
+        (job.args[0] !== 'add' &&
+          JSON.stringify(job.args) !== JSON.stringify(['list', '-g', '--json'])) ||
+        job.args.some((arg) => typeof arg !== 'string')
+      )
+        return;
+      void skillsCli.run(job.args, job.environment).then(
+        (result) => {
+          if (runtimeProcess === child)
+            child.postMessage({ type: 'skills.cli.result', id: job.id, result });
+        },
+        () => {
+          if (runtimeProcess === child)
+            child.postMessage({
+              type: 'skills.cli.result',
+              id: job.id,
+              error: 'Skills CLI execution failed.',
+            });
+        },
+      );
+      return;
+    }
     if (runtimeProcess === child && isRuntimeReadyEvent(message)) {
       const recovering = runtimeReadyCount > 0;
       runtimeReadyCount += 1;
@@ -689,6 +745,8 @@ function startRuntime(): void {
           mainWindow?.webContents.send('hearth:files:changed', event.event);
         if (event.event.type === 'git.changed')
           mainWindow?.webContents.send('hearth:git:changed', event.event);
+        if (event.event.type === 'provider.skills.changed')
+          mainWindow?.webContents.send('hearth:provider:skills:changed');
         if (event.event.type === 'provider.changed')
           mainWindow?.webContents.send('hearth:provider:changed', event.event);
         if (event.event.type.startsWith('ssh.'))
@@ -1436,6 +1494,25 @@ function registerDesktopHandlers(): void {
       await requireRuntimeClient()
     ).request('provider.skills.resolveNativeTarget', { skillId });
     shell.showItemInFolder(target.absolutePath);
+  });
+  ipcMain.handle('hearth:provider:skills:check-updates', async (event, force: unknown) => {
+    assertTrustedSender(event);
+    if (force !== undefined && typeof force !== 'boolean')
+      throw new Error('Skill check flag is invalid.');
+    return (await requireRuntimeClient()).request(
+      'provider.skills.checkUpdates',
+      { force: force === true },
+      10 * 60_000,
+    );
+  });
+  ipcMain.handle('hearth:provider:skills:update', async (event, skillId: unknown) => {
+    assertTrustedSender(event);
+    if (typeof skillId !== 'string' || !skillId) throw new Error('Skill id is invalid.');
+    return (await requireRuntimeClient()).request(
+      'provider.skills.update',
+      { skillId },
+      12 * 60_000,
+    );
   });
   ipcMain.handle('hearth:provider:skills:read', async (event, skillId: unknown) => {
     assertTrustedSender(event);
@@ -2866,6 +2943,7 @@ app.on('before-quit', (event) => {
   if (restartTimer) clearTimeout(restartTimer);
   if (runtimeStabilityTimer) clearTimeout(runtimeStabilityTimer);
   void (async () => {
+    await Promise.all([...skillsCliHosts].map((host) => host.close()));
     try {
       await runtimeClient?.request('runtime.flush', {}, 5_000);
     } catch {

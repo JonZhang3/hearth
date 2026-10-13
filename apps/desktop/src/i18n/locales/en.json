@@ -1240,6 +1240,50 @@
         "plugin": "Plugins · {{count}}",
         "builtin": "Built-in · {{count}}",
         "managed": "Managed · {{count}}"
+      },
+      "updates": {
+        "check": "Check for updates",
+        "checking": "Checking…",
+        "update": "Update",
+        "retry": "Check again",
+        "updated": "Skill updated",
+        "unknownSource": "Unknown source",
+        "reinstallDescription": "Updating reinstalls this Skill from its recorded source. Local edits may be overwritten.",
+        "status": {
+          "idle": "Not checked",
+          "checking": "Checking",
+          "current": "Up to date",
+          "available": "Update available",
+          "unsupported": "Cannot check",
+          "error": "Check or update failed",
+          "updating": "Updating"
+        },
+        "reasons": {
+          "providerManaged": "Managed by its Provider or Plugin.",
+          "unknownSource": "No matching installation source record.",
+          "unsupportedSource": "Automatic checks currently support GitHub sources.",
+          "missingVersion": "The installation record has no supported path or version hash.",
+          "independentCopy": "This installation includes agent targets or copies that automatic updates cannot safely maintain.",
+          "remotePathMissing": "The recorded Skill path is missing upstream.",
+          "repositoryUnavailable": "Repository unavailable or authentication required.",
+          "rateLimitedOrDenied": "GitHub rate limit or access denied.",
+          "network": "Check failed. Verify your connection and try again.",
+          "incompleteResponse": "GitHub returned an incomplete repository tree.",
+          "sourceChanged": "The installation source changed. Check again before updating.",
+          "installationFailed": "The official CLI did not complete the installation or save its version record.",
+          "interrupted": "The update was interrupted.",
+          "unsupportedName": "This Skill name cannot be safely passed to the official CLI."
+        },
+        "diagnostics": "Diagnostics",
+        "labels": {
+          "source": "Source",
+          "status": "Update status",
+          "checkedAt": "Last checked",
+          "installedAt": "Installed",
+          "updatedAt": "Last updated"
+        },
+        "expandDetails": "Expand source and update details",
+        "collapseDetails": "Collapse source and update details"
       }
     },
     "notifications": {
