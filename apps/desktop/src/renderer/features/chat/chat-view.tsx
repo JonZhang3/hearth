@@ -3762,12 +3762,13 @@ function ChatActivityRow({
         onStreamingSettled={onPlanStreamingSettled}
       />
     );
-  const title =
-    activity.kind === 'warning'
-      ? t('chatResponse.warning')
-      : activity.kind === 'error'
-        ? t('chatResponse.error')
-        : activity.title;
+  if (activity.kind === 'error')
+    return (
+      <pre className="app-scrollbar max-h-64 min-w-0 overflow-auto whitespace-pre-wrap break-words py-1 font-[inherit] text-[length:var(--ui-font-size)] text-destructive">
+        {activity.interaction?.description ?? activity.detail ?? activity.title}
+      </pre>
+    );
+  const title = activity.kind === 'warning' ? t('chatResponse.warning') : activity.title;
   const warningDetail = activity.interaction?.description ?? activity.detail;
   if (activity.kind === 'warning')
     return (
@@ -3785,14 +3786,9 @@ function ChatActivityRow({
     activity.interaction?.description ??
     (activity.detail?.trim().startsWith('{') ? undefined : activity.detail);
   const disclosureId = `activity:${activity.id}`;
-  const expanded = activity.kind === 'error' || expandedItems.has(disclosureId);
+  const expanded = expandedItems.has(disclosureId);
   return (
-    <div
-      className={cn(
-        'min-w-0 text-[length:var(--ui-font-size)]',
-        activity.kind === 'error' ? 'text-destructive' : 'text-muted-foreground',
-      )}
-    >
+    <div className="min-w-0 text-[length:var(--ui-font-size)] text-muted-foreground">
       <button
         type="button"
         disabled={!detail}
