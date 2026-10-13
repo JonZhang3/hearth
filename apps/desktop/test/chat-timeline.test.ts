@@ -1785,12 +1785,32 @@ describe('live work disclosure', () => {
     },
   );
   test('a collapsed group does not retain its previously opened detail', () => {
+    const value = fixture();
+    const group = buildChatTimeline(value, { disclosureIds: new Set(['first']) }).find(
+      (row) => row.type === 'tool-group',
+    )!;
+    if (group.type !== 'tool-group') throw new Error('Expected work group');
+    const disclosureIds = updateChatToolGroupDisclosure(new Set(['first']), group, false);
+    expect(disclosureIds.has('first')).toBe(false);
     expect(
-      buildChatTimeline(fixture(), {
-        disclosureIds: new Set(['first', 'collapsed:tool-group:first']),
-      }).some((row) => row.type === 'tool-group'),
+      buildChatTimeline(value, { disclosureIds }).some((row) => row.type === 'tool-group'),
     ).toBe(false);
   });
+  test.each(['done', 'failed'] as const)(
+    'retains a reopened detail in a collapsed group after %s and prose',
+    (status) => {
+      const value = fixture();
+      value.activities[0]!.status = status;
+      const disclosureIds = new Set(['first', 'collapsed:tool-group:first']);
+      expect(
+        buildChatTimeline(value, { disclosureIds }).some((row) => row.type === 'tool-group'),
+      ).toBe(true);
+      disclosureIds.delete('first');
+      expect(
+        buildChatTimeline(value, { disclosureIds }).some((row) => row.type === 'tool-group'),
+      ).toBe(false);
+    },
+  );
   test('reasoning joins work without inflating tool counts or changing archive identity', () => {
     const value = fixture();
     value.messages = [message('thought', 2, { stream: 'reasoning', status: 'done' })];

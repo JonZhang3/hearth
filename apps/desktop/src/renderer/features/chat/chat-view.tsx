@@ -2957,19 +2957,19 @@ function ToolActivityGroup({
   const scrollPosition = useChatWorkScroll(threadId, groupId);
   const collapsed = ids.has(`collapsed:${groupId}`);
   const previewIds = useChatToolPreview(threadId, groupId, previewActivities);
-  const visibleMembers = collapsed
-    ? []
-    : expanded
-      ? members
-      : members.filter(
-          (member) =>
-            (member.type === 'activity' &&
-              previewIds.has(member.value.id) &&
-              (member.value.status === 'pending' || member.value.status === 'running')) ||
-            (member.type === 'message' && member.value.status === 'streaming') ||
-            isTimelineMemberInspected(member, ids) ||
-            ids.has(`held:${groupId}:${member.id}`),
-        );
+  // Collapsing hides history, never unfinished work. Explicit choices also bypass the
+  // preview delay so a recently revealed running call stays visible after collapse or remount.
+  const visibleMembers = expanded
+    ? members
+    : members.filter(
+        (member) =>
+          (member.type === 'activity' &&
+            (collapsed || previewIds.has(member.value.id)) &&
+            (member.value.status === 'pending' || member.value.status === 'running')) ||
+          (member.type === 'message' && member.value.status === 'streaming') ||
+          isTimelineMemberInspected(member, ids) ||
+          (!collapsed && ids.has(`held:${groupId}:${member.id}`)),
+      );
   const onReadingChange = useCallback(
     (reading: boolean) =>
       setIds((current) => {
@@ -3018,7 +3018,7 @@ function ToolActivityGroup({
     );
     return () => clearTimeout(timer);
   }, [hasMembers, collapsed, scrollPosition, presence.open, presence.scope, awaitingPreview]);
-  const open = !collapsed && (hasMembers || (presence.scope === scrollPosition && presence.open));
+  const open = hasMembers || (!collapsed && presence.scope === scrollPosition && presence.open);
   const active =
     live ||
     previewActivities.some(
@@ -3046,9 +3046,9 @@ function ToolActivityGroup({
           type="button"
           className="flex min-h-6 w-full items-center gap-1.5 rounded-md px-0.5 py-0.5 text-left text-muted-foreground transition-colors duration-150 hover:bg-muted/30 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
           aria-controls={open ? detailsId : undefined}
-          aria-expanded={open}
+          aria-expanded={expanded}
           aria-label={summary.failed ? `${label}, ${t('chatResponse.failed')}` : label}
-          onClick={(event) => onExpandedChange(!open, event.currentTarget)}
+          onClick={(event) => onExpandedChange(!expanded, event.currentTarget)}
         >
           <span className="flex size-6 shrink-0 items-center justify-center">
             <HugeiconsIcon
@@ -3073,7 +3073,7 @@ function ToolActivityGroup({
           ) : null}
           <HugeiconsIcon
             icon={ArrowRight01Icon}
-            className={cn('t-acc-chevron mr-1 size-3.5 shrink-0', open && 'rotate-90')}
+            className={cn('t-acc-chevron mr-1 size-3.5 shrink-0', expanded && 'rotate-90')}
             aria-hidden="true"
           />
         </button>

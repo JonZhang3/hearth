@@ -509,12 +509,12 @@ function foldAnsweredTurns(
       Date.parse(latest?.completedAt ?? timing?.completedAt ?? terminal.value.updatedAt) -
       Date.parse(start);
     const ids = options.disclosureIds;
+    // A detail reopened after group collapse is a newer reading choice. Keep it visible
+    // through completion and prose; closing the group already clears older nested choices.
     const inspected = hidden.some((row) =>
       row.type === 'tool-group'
-        ? !ids?.has(`collapsed:${row.id}`) &&
-          (ids?.has(row.id) ||
-            ids?.has(`reading:${row.id}`) ||
-            row.members.some((member) => isTimelineMemberInspected(member, ids)))
+        ? row.members.some((member) => isTimelineMemberInspected(member, ids)) ||
+          (!ids?.has(`collapsed:${row.id}`) && (ids?.has(row.id) || ids?.has(`reading:${row.id}`)))
         : isTimelineMemberInspected(row, ids),
     );
     const expanded =

@@ -117,8 +117,8 @@ async function run() {
     ),
   );
   check(
-    'automatic group exposes its actual open state',
-    header().getAttribute('aria-expanded') === 'true' &&
+    'automatic preview leaves full history collapsed',
+    header().getAttribute('aria-expanded') === 'false' &&
       document.getElementById(header().getAttribute('aria-controls')!) === list(),
   );
   activities = activities.map((activity, index) =>
@@ -131,6 +131,56 @@ async function run() {
     !host.querySelector('[data-work-member="activity:tool-0"]') &&
       host.querySelectorAll('[data-work-member]').length === 23,
   );
+  header().click();
+  await wait();
+  check(
+    'expanding a live preview reveals completed history',
+    header().getAttribute('aria-expanded') === 'true' &&
+      host.querySelectorAll('[data-work-member]').length === 24,
+  );
+  header().click();
+  await wait();
+  check(
+    'collapsing live history preserves only unfinished calls',
+    header().getAttribute('aria-expanded') === 'false' &&
+      !host.querySelector('[data-work-member="activity:tool-0"]') &&
+      host.querySelectorAll('[data-work-member]').length === 23,
+  );
+  activities = activities.map((activity, index) =>
+    index === 1 ? { ...activity, status: 'pending' } : activity,
+  );
+  render();
+  await wait();
+  check(
+    'updates keep pending and running calls visible after collapse',
+    !!host.querySelector('[data-work-member="activity:tool-1"]') &&
+      host.querySelectorAll('[data-work-member]').length === 23,
+  );
+  flushSync(() => root.render(null));
+  render();
+  check(
+    'remount preserves unfinished calls in manually collapsed history',
+    host.querySelectorAll('[data-work-member]').length === 23,
+  );
+  activities = [
+    ...activities,
+    { ...activities[1]!, id: 'pending-after-collapse', ordinal: 25, status: 'pending' },
+  ];
+  render();
+  check(
+    'new pending calls appear immediately in collapsed history',
+    !!host.querySelector('[data-work-member="activity:pending-after-collapse"]'),
+  );
+  activities = activities.slice(0, -1);
+  render();
+  // Restore automatic mode for the preview shell lifecycle checks.
+  useAppStore.setState((state) => ({
+    chatThreads: {
+      ...state.chatThreads,
+      [parentId]: { ...state.chatThreads[parentId]!, expandedItems: [] },
+    },
+  }));
+  await wait();
   const previewBody = host.querySelector('.chat-tool-tree-scroll');
   activities = activities.map((activity) => ({ ...activity, status: 'done' }));
   render();
@@ -223,9 +273,11 @@ async function run() {
   await wait();
   header().click();
   await wait();
+  header().click();
+  await wait();
   check(
-    'one click closes an automatically open group',
-    !list() && header().getAttribute('aria-expanded') === 'false',
+    'collapsing live history keeps the preview open',
+    !!list() && header().getAttribute('aria-expanded') === 'false',
   );
   activities = activities.map((activity) => ({
     ...activity,
@@ -233,12 +285,15 @@ async function run() {
   }));
   render();
   await wait();
-  check('updates respect explicit collapse', !list());
+  check(
+    'updates respect collapsed history while retaining running calls',
+    !!list() && header().getAttribute('aria-expanded') === 'false',
+  );
   header().click();
   await wait();
   check(
-    'reopening history restores the reading position',
-    Math.abs(list().scrollTop - previousTop) < 2,
+    'reopening live history reveals every member',
+    host.querySelectorAll('[data-work-member]').length === 26,
   );
   const file = host.querySelector<HTMLButtonElement>('.group\\/path button')!;
   file.click();
@@ -268,24 +323,23 @@ async function run() {
     'reopening a child group starts with closed tool details',
     reopenedDetail.getAttribute('aria-expanded') === 'false',
   );
-  reopenedDetail.click();
+  header().click();
   await wait();
-  // Clear only the group choice to exercise an inspected automatic preview.
-  useAppStore.setState((state) => ({
-    chatThreads: {
-      ...state.chatThreads,
-      [parentId]: {
-        ...state.chatThreads[parentId]!,
-        expandedItems: state.chatThreads[parentId]!.expandedItems?.filter(
-          (id) =>
-            id !== 'agent:a:tool-group:tool-0' &&
-            !id.startsWith('agent:a:held:') &&
-            !id.startsWith('agent:a:reading:'),
-        ),
-      },
-    },
+  for (const id of ['tool-0', 'tool-1']) {
+    host.querySelector<HTMLElement>(`[data-work-member="activity:${id}"] [role="button"]`)!.click();
+    await wait();
+  }
+  check(
+    'details can reopen without expanding collapsed history',
+    header().ariaExpanded === 'false' &&
+      useAppStore
+        .getState()
+        .chatThreads[parentId]!.expandedItems?.includes('agent:a:collapsed:tool-group:tool-0'),
+  );
+  activities = activities.map((activity, index) => ({
+    ...activity,
+    status: index === 1 ? 'failed' : 'done',
   }));
-  activities = activities.map((activity) => ({ ...activity, status: 'done' }));
   messages = [
     ChatMessageSchema.parse({
       id: 'answer',
@@ -304,6 +358,18 @@ async function run() {
   check(
     'opened detail remains visible after completion and prose',
     !!host.querySelector('[data-work-member="activity:tool-0"]'),
+  );
+  check(
+    'opened failed detail remains visible while other history stays hidden',
+    !!host.querySelector('[data-work-member="activity:tool-1"]') &&
+      host.querySelectorAll('[data-work-member]').length === 2,
+  );
+  host.querySelector<HTMLElement>('[data-work-member="activity:tool-1"] [role="button"]')!.click();
+  await wait();
+  check(
+    'closing a settled detail hides only that member',
+    !host.querySelector('[data-work-member="activity:tool-1"]') &&
+      !!host.querySelector('[data-work-member="activity:tool-0"]'),
   );
   running = false;
   messages = messages.map((message) => ({ ...message, status: 'done' }));
@@ -403,10 +469,42 @@ async function run() {
   const rowSelector = '[data-chat-row="turn-fold:child-turn"]';
   const liveHeader = mainHost.querySelector(rowSelector);
   check('main timeline begins with one working row', !!liveHeader);
+  const mainGroupHeader = () =>
+    mainHost.querySelector<HTMLButtonElement>('.chat-tool-tree-header button')!;
+  mainGroupHeader().click();
+  await wait();
+  check('main timeline expands live tool history', mainGroupHeader().ariaExpanded === 'true');
+  mainGroupHeader().click();
+  await wait();
+  check(
+    'main timeline collapse preserves the running tool',
+    mainGroupHeader().ariaExpanded === 'false' &&
+      !!mainHost.querySelector('[data-work-member="activity:tool-0"]'),
+  );
+  publish(false);
+  await wait();
+  check(
+    'main timeline updates preserve the running tool after collapse',
+    !!mainHost.querySelector('[data-work-member="activity:tool-0"]'),
+  );
+  mainHost
+    .querySelector<HTMLElement>('[data-work-member="activity:tool-0"] [role="button"]')!
+    .click();
+  await wait();
   publish(true);
   await wait();
   check(
-    'first prose folds completed work in the main timeline',
+    'main timeline retains a reopened detail after completion and prose',
+    mainHost
+      .querySelector('[data-work-member="activity:tool-0"] [role="button"]')
+      ?.getAttribute('aria-expanded') === 'true',
+  );
+  mainHost
+    .querySelector<HTMLElement>('[data-work-member="activity:tool-0"] [role="button"]')!
+    .click();
+  await wait();
+  check(
+    'closing the last inspected detail folds completed work in the main timeline',
     !mainHost.querySelector('.chat-tool-tree-header'),
   );
   check(
