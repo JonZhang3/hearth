@@ -553,6 +553,16 @@ export class RemoteWorkspaces {
         'This operation is unavailable on an SSH Workspace.',
       );
     const relay = await this.relay(host.connectionProfileId);
+    if (
+      ['chat.branch.create', 'chat.version.select', 'chat.editDraft.update'].includes(
+        request.method,
+      ) &&
+      !relay.hello?.capabilities.includes('chat-branching')
+    )
+      throw new HearthRuntimeError(
+        'REMOTE_METHOD_UNAVAILABLE',
+        'Update the remote runtime before editing or branching conversations.',
+      );
     if (!relay.buildCompatible && request.method === 'terminal.create') {
       const terminals = await relay.request('terminal.list', {});
       const params = request.params;

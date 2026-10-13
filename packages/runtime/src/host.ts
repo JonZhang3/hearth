@@ -776,6 +776,12 @@ export class RuntimeHost {
         return this.chat.deleteArchived(request.params);
       case 'chat.tab.open':
         return this.chat.openTab(request.params, this.sessions);
+      case 'chat.branch.create':
+        return this.chat.branch(request.params, this.sessions);
+      case 'chat.version.select':
+        return this.chat.selectVersion(request.params, this.sessions);
+      case 'chat.editDraft.update':
+        return this.chat.updateEditDraft(request.params);
       case 'chat.tab.create':
         return this.chat.createTab(request.params, this.sessions);
       case 'chat.tab.moveEmpty':

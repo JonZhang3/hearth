@@ -498,8 +498,16 @@ function foldAnsweredTurns(
     const user = members.find((row) => row.type === 'message' && row.value.role === 'user');
     const first =
       members.find((row) => row.type !== 'message' || row.value.role !== 'user') ?? terminal;
-    const start = latest?.startedAt ?? latest?.requestedAt ?? user?.createdAt ?? first.createdAt;
-    const elapsed = Date.parse(latest?.completedAt ?? terminal.value.updatedAt) - Date.parse(start);
+    const timing = terminal.value.turnTiming;
+    const start =
+      latest?.startedAt ??
+      latest?.requestedAt ??
+      timing?.startedAt ??
+      user?.createdAt ??
+      first.createdAt;
+    const elapsed =
+      Date.parse(latest?.completedAt ?? timing?.completedAt ?? terminal.value.updatedAt) -
+      Date.parse(start);
     const ids = options.disclosureIds;
     const inspected = hidden.some((row) =>
       row.type === 'tool-group'

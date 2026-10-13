@@ -948,6 +948,18 @@
         "canceled": "Stopped",
         "interrupted": "Interrupted"
       }
+    },
+    "branching": {
+      "edit": "Edit message",
+      "fork": "Branch into new chat",
+      "stopFirst": "Stop the active task first",
+      "versions": "Message versions",
+      "previous": "Previous version",
+      "next": "Next version",
+      "attach": "Attach files",
+      "cancel": "Cancel",
+      "run": "Send",
+      "starting": "Starting…"
     }
   },
   "chatTimeline": {

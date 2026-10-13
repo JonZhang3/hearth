@@ -54,6 +54,8 @@ function agentDepths(agents: readonly ChatAgentDescriptor[]): Map<string, number
 }
 
 interface ChatAgentListProps {
+  /** Historical execution snapshots cannot control a live agent. */
+  readOnly?: boolean;
   agents: ChatAgentDescriptor[];
   currentAgents?: ChatAgentDescriptor[];
   onOpen(agent: ChatAgentDescriptor): void;
@@ -64,6 +66,7 @@ function AgentRow({
   agent,
   depth,
   currentAgent,
+  readOnly = false,
   label,
   onOpen,
   onAction,
@@ -71,6 +74,7 @@ function AgentRow({
   agent: ChatAgentDescriptor;
   depth: number;
   currentAgent?: ChatAgentDescriptor;
+  readOnly?: boolean;
   label?: string;
   onOpen(agent: ChatAgentDescriptor): void;
   onAction(agent: ChatAgentDescriptor, action: ChatAgentActionInput['action']): void;
@@ -83,6 +87,7 @@ function AgentRow({
         type="button"
         className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
         style={{ paddingLeft: `${8 + depth * 14}px` }}
+        disabled={readOnly}
         onClick={() => onOpen(agent)}
       >
         <ChatAgentAvatar agent={agent} />
@@ -99,11 +104,15 @@ function AgentRow({
         </span>
         <HugeiconsIcon
           icon={ArrowRight01Icon}
-          className="size-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100"
+          className={
+            readOnly
+              ? 'hidden'
+              : 'size-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100'
+          }
           aria-hidden="true"
         />
       </button>
-      {currentAgent?.kind === 'managed' ? (
+      {!readOnly && currentAgent?.kind === 'managed' ? (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button
@@ -148,6 +157,7 @@ export function ChatAgentList({
   onAction,
   label,
   summary = false,
+  readOnly = false,
 }: ChatAgentListProps & { label?: string; summary?: boolean }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(true);
@@ -172,6 +182,7 @@ export function ChatAgentList({
       currentAgent={currentAgents?.find((current) => current.id === agent.id)}
       label={summary ? undefined : label}
       depth={depths.get(agent.id) ?? 0}
+      readOnly={readOnly}
       onOpen={onOpen}
       onAction={requestAction}
     />

@@ -167,6 +167,7 @@ async function daemon(): Promise<void> {
         'files',
         'terminal',
         'chat',
+        'chat-branching',
         'provider',
         'operation-receipts',
         'event-replay',

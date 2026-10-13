@@ -50,6 +50,7 @@ export function ChatAgentTimelineActivity({
                 : 'chat.agents.created',
             )
       }
+      readOnly={activity.payload.historical === true}
       onOpen={(agent) => {
         if (workspace) void openSubagent(workspace, activity.threadId, agent);
       }}

@@ -201,3 +201,51 @@ test('desktop uploader sends selected bytes in bounded chunks and validates file
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('forked documents own their copied assets after the source is collected', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'hearth-branch-assets-'));
+  try {
+    const store = new ChatAttachments(root);
+    const source = 'source' as never;
+    const target = 'target' as never;
+    const png =
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aKuoAAAAASUVORK5CYII=';
+    const image = await store.import(source, 'image.png', png);
+    const filePath = join(root, 'notes.txt');
+    await writeFile(filePath, 'Original attachment');
+    const imported = await store.importPaths(source, [filePath], 0);
+    const copy = await store.cloneDocument(source, target, {
+      version: 1,
+      contexts: [
+        {
+          id: randomUUID(),
+          kind: 'browser',
+          label: 'Screenshot',
+          text: 'Selected element',
+          browserAnnotation: {
+            comment: '',
+            targetLabel: 'Element',
+            baseText: '',
+            imageId: image.id,
+          },
+        },
+      ],
+      images: [image],
+      files: imported.files,
+    });
+    assert.notEqual(copy!.images[0]!.id, image.id);
+    assert.equal(copy!.contexts[0]!.browserAnnotation!.imageId, copy!.images[0]!.id);
+    assert.notEqual(copy!.files![0]!.id, imported.files[0]!.id);
+    const sourceDirectory = join(root, createHash('sha256').update(source).digest('hex'));
+    await rm(sourceDirectory, { recursive: true, force: true });
+    assert.equal((await store.read(target, copy!.images[0]!.id)).data, png);
+    const [file] = await store.resolveFiles(target, copy!.files!);
+    assert.equal(await readFile(file!.path, 'utf8'), 'Original attachment');
+    await assert.rejects(
+      store.cloneDocument(target, 'third' as never, { version: 1, contexts: [], images: [image] }),
+      { code: 'ENOENT' },
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

@@ -1,3 +1,4 @@
+import { ChatMessageActions, ChatMessageEditor } from './chat-message-actions';
 import { createChatTimelineProjector } from './chat-timeline-projector';
 import { ChatForegroundContext, useChatForeground } from './chat-foreground';
 import { AgentCodeActivityContext } from '@hearth/ui/components/agents/agent-code';
@@ -1651,6 +1652,7 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
                     <ChatMessageRow
                       onPresentationChange={NOOP_PRESENTATION_CHANGE}
                       message={row.value}
+                      messageActions
                       terminal={row.terminal}
                       workspaceId={tab.workspaceId}
                       workspacePath={workspacePath}
@@ -2010,6 +2012,8 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
                             onStop={() => void interruptChatThread(tab.threadId)}
                             submitDisabled={
                               !selected ||
+                              Boolean(snapshot.thread.editDraft) ||
+                              chatState?.mutation === 'branch' ||
                               submitting ||
                               moving ||
                               chatState?.mutation === 'compaction' ||
@@ -2452,6 +2456,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
   onPlanExpandedChange,
   onPlanStreamingSettled,
   unframedAgentNotifications = false,
+  messageActions = false,
 }: {
   onPresentationChange: (
     messageId: string,
@@ -2466,8 +2471,13 @@ const ChatMessageRow = memo(function ChatMessageRow({
   onPlanExpandedChange: PlanExpandedChange;
   onPlanStreamingSettled: (anchor: HTMLElement) => void;
   unframedAgentNotifications?: boolean;
+  messageActions?: boolean;
 }) {
   const { t, i18n } = useTranslation();
+  const editDraft = useAppStore((state) =>
+    messageActions ? state.chatThreads[message.threadId]?.snapshot?.thread.editDraft : undefined,
+  );
+  const editing = editDraft?.messageId === message.id;
   const user = message.role === 'user';
   const agentNotification = message.source === 'agent-notification';
   const presentation = useChatStreamingPresentation(
@@ -2498,7 +2508,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
     return <ReasoningMessage message={message} />;
   }
   const displayContent = userPresentation?.content ?? presentedMessage.content;
-  const showMessageBubble = !user || displayContent.trim().length > 0;
+  const showMessageBubble = !editing && (!user || displayContent.trim().length > 0);
   const collapsible =
     user && (displayContent.length > 420 || displayContent.split('\n').length > 6);
   const completedParts =
@@ -2586,6 +2596,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
           <MessageFooter className="opacity-100 transition-opacity duration-150 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/message:opacity-100 [@media(hover:hover)]:group-focus-within/message:opacity-100">
             <MessageTimestamp value={message.updatedAt} locale={i18n.resolvedLanguage} />
             <CopyMessageButton content={message.content} label={t('chat.copyMessage')} />
+            {messageActions ? <ChatMessageActions message={message} terminal={terminal} /> : null}
           </MessageFooter>
         ) : null}
       </div>
@@ -2654,7 +2665,8 @@ const ChatMessageRow = memo(function ChatMessageRow({
       className="group/message"
     >
       <MessageContent>
-        {user ? (
+        {editing ? <ChatMessageEditor key={message.id} message={message} /> : null}
+        {user && !editing ? (
           <UserMessageAttachments
             message={message}
             mentionedFiles={userPresentation?.mentionedFiles}
@@ -2701,6 +2713,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
                 label={t('chat.copyMessage')}
               />
             ) : null}
+            {messageActions ? <ChatMessageActions message={message} terminal={terminal} /> : null}
           </MessageFooter>
         ) : null}
       </MessageContent>

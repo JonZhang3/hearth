@@ -82,7 +82,8 @@ export class ChatNavigationStorage {
           json_extract(NEW.snapshot_json, '$.messageCount') > 0, json_extract(NEW.snapshot_json, '$.status') = 'running', COALESCE(json_extract(NEW.snapshot_json, '$.updatedAt'), json_extract(NEW.snapshot_json, '$.createdAt')));
       END;
       CREATE TRIGGER IF NOT EXISTS chat_navigation_update AFTER UPDATE ON chat_threads
-      WHEN OLD.workspace_id IS NOT NEW.workspace_id
+      WHEN json_extract(OLD.snapshot_json, '$.branch.active') IS NOT json_extract(NEW.snapshot_json, '$.branch.active')
+        OR OLD.workspace_id IS NOT NEW.workspace_id
         OR json_extract(OLD.snapshot_json, '$.archivedAt') IS NOT json_extract(NEW.snapshot_json, '$.archivedAt')
         OR json_extract(OLD.snapshot_json, '$.messageCount') IS NOT json_extract(NEW.snapshot_json, '$.messageCount')
         OR json_extract(OLD.snapshot_json, '$.status') IS NOT json_extract(NEW.snapshot_json, '$.status')
@@ -109,6 +110,10 @@ export class ChatNavigationStorage {
           WHERE thread_id = NEW.thread_id AND has_messages = 0;
       END;
       CREATE TRIGGER IF NOT EXISTS chat_navigation_version_insert AFTER INSERT ON chat_navigation BEGIN
+        INSERT INTO chat_navigation_versions VALUES (NEW.workspace_id, 1) ON CONFLICT(workspace_id) DO UPDATE SET version = version + 1;
+      END;
+      CREATE TRIGGER IF NOT EXISTS chat_branch_navigation_version AFTER UPDATE ON chat_threads
+      WHEN json_extract(OLD.snapshot_json, '$.branch.active') IS NOT json_extract(NEW.snapshot_json, '$.branch.active') BEGIN
         INSERT INTO chat_navigation_versions VALUES (NEW.workspace_id, 1) ON CONFLICT(workspace_id) DO UPDATE SET version = version + 1;
       END;
       CREATE TRIGGER IF NOT EXISTS chat_navigation_version_update AFTER UPDATE ON chat_navigation
@@ -254,7 +259,7 @@ export class ChatNavigationStorage {
       FROM chat_navigation n JOIN chat_threads t USING(thread_id) LEFT JOIN provider_sessions s USING(thread_id)
       LEFT JOIN chat_navigation_open o ON o.thread_id = n.thread_id AND o.workspace_id = n.workspace_id
       LEFT JOIN provider_instances p ON p.instance_id = json_extract(t.snapshot_json, '$.providerInstanceId')
-      WHERE n.archived = 0 AND ${workspaceRootThread} AND (n.has_messages = 1 OR o.thread_id IS NOT NULL) AND ${where}
+      WHERE COALESCE(json_extract(t.snapshot_json, '$.branch.active'), 1) = 1 AND n.archived = 0 AND ${workspaceRootThread} AND (n.has_messages = 1 OR o.thread_id IS NOT NULL) AND ${where}
       ORDER BY n.sort_at DESC, n.thread_id DESC ${limit === undefined ? '' : 'LIMIT ?'}`,
     ).all(...args, ...(limit === undefined ? [] : [limit])) as {
       thread: string;

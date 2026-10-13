@@ -1,3 +1,4 @@
+import type { ForkContextInput } from '../provider-adapter.ts';
 import { normalizeChatPlanSteps } from '../chat-plan';
 import { loadOpenCodeSdk } from './sdk-loader';
 import type {
@@ -225,7 +226,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
         client.session.messages({
           sessionID: session.nativeSessionId,
           directory: cwd,
-          limit: 10_000,
+          limit: 1_000,
         }),
         client.session.diff({ sessionID: session.nativeSessionId, directory: cwd }),
         client.session.todo({ sessionID: session.nativeSessionId, directory: cwd }),
@@ -233,51 +234,70 @@ export class OpenCodeAdapter implements ProviderAdapter {
       if (messageResult.status === 'rejected') throw messageResult.reason;
       const response = messageResult.value;
       if (response.error) throw new Error('The Agent could not read the session transcript.');
+      let rows: unknown[] = Array.isArray(response.data) ? [...response.data] : [];
+      let pageRows = rows;
+      const boundaries = new Set<string>();
+      while (pageRows.length === 1_000) {
+        const before = pageRows
+          .map((row) => readString(asRecord(asRecord(row)?.info), 'id'))
+          .filter((id): id is string => !!id)
+          .sort()[0];
+        if (!before || boundaries.has(before))
+          throw new Error('The Provider repeated a history page boundary.');
+        boundaries.add(before);
+        const page = await client.session.messages({
+          sessionID: session.nativeSessionId,
+          directory: cwd,
+          limit: 1_000,
+          before,
+        });
+        if (page.error) throw new Error('The Agent could not read an earlier history page.');
+        pageRows = Array.isArray(page.data) ? page.data : [];
+        rows = [...pageRows, ...rows];
+      }
       const messages: NativeHistoryTranscript['messages'] = [];
       const activities: NativeHistoryTranscript['activities'] = [];
       let sourceOrdinal = 0;
       // Native sessions can switch models; the latest assistant selection is the resume choice.
       let modelId: string | undefined;
-      (Array.isArray(response.data) ? response.data : []).forEach(
-        (value: unknown, index: number) => {
-          const row = asRecord(value);
-          const info = asRecord(row?.info);
-          const parts = Array.isArray(row?.parts) ? row.parts : [];
-          const messageId = readString(info, 'id') ?? `${session.nativeSessionId}:${index}`;
-          const time = asRecord(info?.time);
-          const timestamp = historyTimestamp(
-            time?.created,
-            new Date(new Date(session.createdAt).getTime() + index).toISOString(),
-          );
-          if (readString(info, 'role') === 'assistant') {
-            const providerId = readString(info, 'providerID');
-            const nativeModelId = readString(info, 'modelID');
-            if (providerId && nativeModelId) modelId = `${providerId}/${nativeModelId}`;
-          }
-          const normalized = normalizeHistoryMessage(
+      rows.forEach((value: unknown, index: number) => {
+        const row = asRecord(value);
+        const info = asRecord(row?.info);
+        const parts = Array.isArray(row?.parts) ? row.parts : [];
+        const messageId = readString(info, 'id') ?? `${session.nativeSessionId}:${index}`;
+        const time = asRecord(info?.time);
+        const timestamp = historyTimestamp(
+          time?.created,
+          new Date(new Date(session.createdAt).getTime() + index).toISOString(),
+        );
+        if (readString(info, 'role') === 'assistant') {
+          const providerId = readString(info, 'providerID');
+          const nativeModelId = readString(info, 'modelID');
+          if (providerId && nativeModelId) modelId = `${providerId}/${nativeModelId}`;
+        }
+        const normalized = normalizeHistoryMessage(
+          messageId,
+          readString(info, 'role'),
+          parts,
+          timestamp,
+          sourceOrdinal,
+        );
+        for (const message of normalized.messages)
+          message.providerRefs = {
+            sessionId: session.nativeSessionId,
             messageId,
-            readString(info, 'role'),
-            parts,
-            timestamp,
-            sourceOrdinal,
-          );
-          for (const message of normalized.messages)
-            message.providerRefs = {
-              sessionId: session.nativeSessionId,
-              messageId,
-              itemId: message.key,
-            };
-          for (const activity of normalized.activities)
-            activity.providerRefs = {
-              sessionId: session.nativeSessionId,
-              messageId,
-              itemId: activity.key,
-            };
-          messages.push(...normalized.messages);
-          activities.push(...normalized.activities);
-          sourceOrdinal = normalized.nextSourceOrdinal;
-        },
-      );
+            itemId: message.key,
+          };
+        for (const activity of normalized.activities)
+          activity.providerRefs = {
+            sessionId: session.nativeSessionId,
+            messageId,
+            itemId: activity.key,
+          };
+        messages.push(...normalized.messages);
+        activities.push(...normalized.activities);
+        sourceOrdinal = normalized.nextSourceOrdinal;
+      });
       if (
         diffResult.status === 'fulfilled' &&
         !diffResult.value.error &&
@@ -736,7 +756,16 @@ export class OpenCodeAdapter implements ProviderAdapter {
     );
   }
 
-  async forkThread(input: { threadId: ThreadId; messageId?: string }): Promise<ProviderSession> {
+  /** Forks a resolved conversation prefix into a caller-owned Thread. */
+  async forkContext(input: ForkContextInput): Promise<ProviderSession> {
+    return this.forkThread({ ...input, messageId: input.exclusiveMessageId });
+  }
+
+  async forkThread(input: {
+    threadId: ThreadId;
+    targetThreadId?: ThreadId;
+    messageId?: string;
+  }): Promise<ProviderSession> {
     const source = this.requireSession(input.threadId);
     if (source.session.activeTurnId)
       throw new HearthRuntimeError(
@@ -759,7 +788,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
         false,
         'opencode',
       );
-    const childThreadId = ThreadIdSchema.parse(randomUUID());
+    const childThreadId = input.targetThreadId ?? ThreadIdSchema.parse(randomUUID());
     const child = await this.openSession(
       {
         threadId: childThreadId,
@@ -782,7 +811,11 @@ export class OpenCodeAdapter implements ProviderAdapter {
     return child;
   }
 
-  async diff(input: { threadId: ThreadId; messageId?: string }): Promise<unknown> {
+  async diff(input: {
+    threadId: ThreadId;
+    targetThreadId?: ThreadId;
+    messageId?: string;
+  }): Promise<unknown> {
     const context = this.requireSession(input.threadId);
     return this.data(
       await context.client.session.diff({

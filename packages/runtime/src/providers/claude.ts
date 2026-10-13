@@ -1,3 +1,4 @@
+import type { ForkContextInput } from '../provider-adapter.ts';
 import { randomUUID } from 'node:crypto';
 import type { InternalProcessRegistry } from '../internal-process-registry.ts';
 import { createTrackedClaudeProcess } from './claude-process.ts';
@@ -367,11 +368,20 @@ export class ClaudeAdapter implements ProviderAdapter {
 
   /** Loads the selected transcript and keeps subagent messages attached to tool history. */
   async readHistory(session: NativeHistorySession, cwd: string): Promise<NativeHistoryTranscript> {
-    const rows = await this.historyReader(session.nativeSessionId, {
-      dir: cwd,
-      limit: 10_000,
-      offset: 0,
-    });
+    const rows: Awaited<ReturnType<ClaudeHistoryReader>> = [];
+    const seen = new Set<string>();
+    for (let offset = 0; ; offset += 1_000) {
+      const page = await this.historyReader(session.nativeSessionId, {
+        dir: cwd,
+        limit: 1_000,
+        offset,
+      });
+      if (page.some((row) => seen.has(row.uuid)))
+        throw new Error('The Provider repeated a history page.');
+      for (const row of page) seen.add(row.uuid);
+      rows.push(...page);
+      if (page.length < 1_000) break;
+    }
     const messages: NativeHistoryTranscript['messages'] = [];
     const activities: NativeHistoryTranscript['activities'] = [];
     // Claude persists a final Plan as an ExitPlanMode tool block even though live events expose it as assistant content.
@@ -1023,8 +1033,14 @@ export class ClaudeAdapter implements ProviderAdapter {
     );
   }
 
+  /** Forks a resolved conversation prefix into a caller-owned Thread. */
+  async forkContext(input: ForkContextInput): Promise<ProviderSession> {
+    return this.forkThread({ ...input, upToMessageId: input.inclusiveMessageId });
+  }
+
   async forkThread(input: {
     threadId: ThreadId;
+    targetThreadId?: ThreadId;
     upToMessageId?: string;
     title?: string;
   }): Promise<ProviderSession> {
@@ -1043,13 +1059,14 @@ export class ClaudeAdapter implements ProviderAdapter {
       ...(input.upToMessageId ? { upToMessageId: input.upToMessageId } : {}),
       ...(input.title ? { title: input.title } : {}),
     });
-    const childThreadId = ThreadIdSchema.parse(randomUUID());
+    const childThreadId = input.targetThreadId ?? ThreadIdSchema.parse(randomUUID());
     const child = await this.openSession(
       {
         threadId: childThreadId,
         providerInstanceId: source.session.providerInstanceId,
         cwd: source.session.cwd,
         runtimeMode: source.session.runtimeMode,
+        autoAcceptPermissions: source.session.autoAcceptPermissions,
         modelSelection: source.session.modelSelection,
       },
       result.sessionId,

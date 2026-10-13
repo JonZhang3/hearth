@@ -20,6 +20,7 @@ import {
   ChatImageSchema,
   type ChatAttachmentImportResult,
   type ChatAttachmentUploadInput,
+  type ChatDraftDocument,
   type ChatFile,
   type ChatImage,
   type ProviderImageInput,
@@ -379,6 +380,42 @@ export class ChatAttachments {
       await Promise.all(created.map((path) => rm(path, { recursive: true, force: true })));
       throw error;
     }
+  }
+
+  /** Copies owned assets so deleting another conversation cannot break this document. */
+  async cloneDocument(
+    source: ThreadId,
+    target: ThreadId,
+    document?: ChatDraftDocument,
+  ): Promise<ChatDraftDocument | undefined> {
+    if (!document) return undefined;
+    const images = await Promise.all(
+      document.images.map(async (image) => {
+        const bytes = await this.read(source, image.id);
+        return this.import(target, image.name, bytes.data);
+      }),
+    );
+    const files = document.files?.length ? await this.resolveFiles(source, document.files) : [];
+    const imported = files.length
+      ? await this.importPaths(
+          target,
+          files.map((file) => file.path),
+          0,
+        )
+      : undefined;
+    const imageIds = new Map(document.images.map((image, index) => [image.id, images[index]!.id]));
+    const contexts = document.contexts.map((context) =>
+      context.browserAnnotation?.imageId && imageIds.has(context.browserAnnotation.imageId)
+        ? {
+            ...context,
+            browserAnnotation: {
+              ...context.browserAnnotation,
+              imageId: imageIds.get(context.browserAnnotation.imageId)!,
+            },
+          }
+        : context,
+    );
+    return { ...document, contexts, images, files: imported?.files ?? document.files };
   }
 
   /** Resolves only files owned by the requested conversation and ignores Renderer-supplied paths. */

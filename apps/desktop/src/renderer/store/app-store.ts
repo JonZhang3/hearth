@@ -1,3 +1,9 @@
+import type {
+  ChatBranchInput,
+  ChatVersionSelectInput,
+  ChatEditDraftInput,
+  ChatAttachmentImportResult,
+} from '@hearth/contracts';
 import {
   adoptExternalFileAccess,
   releasePendingExternalFileAccess,
@@ -393,7 +399,12 @@ interface WorkspaceSlice {
   setWorkspaceSidebarWidth(width: number): Promise<void>;
 }
 
+const chatEditDraftWrites = new Map<ThreadId, Promise<void>>();
+const chatEditAttachmentImports = new Map<ThreadId, Promise<void>>();
+const chatEditDraftFlushers = new Map<ThreadId, () => Promise<void>>();
+
 export interface ChatThreadState {
+  editAttachmentsPending?: boolean;
   expandedItems?: string[];
   wrappedCodeBlocks?: string[];
   codeBlockScrollLeft?: Map<string, number>;
@@ -422,7 +433,8 @@ export interface ChatThreadState {
     | 'approval'
     | 'user-input'
     | 'compaction'
-    | 'queue';
+    | 'queue'
+    | 'branch';
   configurationPendingFields?: ChatConfigurationField[];
   status?: ChatThreadStatus;
   observedSequence: number;
@@ -519,6 +531,16 @@ interface ChatSlice {
   setChatDraft(threadId: ThreadId, draft: string, document?: ChatDraftDocument): void;
   flushChatDraft(threadId: ThreadId): Promise<void>;
   flushAllChatDrafts(): Promise<void>;
+  /** Flushes mounted message editors before the Main-owned shutdown boundary. */
+  registerChatEditDraftFlush(threadId: ThreadId, flush: () => Promise<void>): () => void;
+  updateChatEditDraft(input: ChatEditDraftInput): Promise<void>;
+  importChatEditAttachments(
+    threadId: ThreadId,
+    draft: NonNullable<ChatEditDraftInput['draft']>,
+    importer: () => Promise<ChatAttachmentImportResult>,
+  ): Promise<void>;
+  branchChatMessage(input: ChatBranchInput): Promise<void>;
+  selectChatVersion(input: ChatVersionSelectInput): Promise<void>;
   sendChatMessage(threadId: ThreadId): Promise<void>;
   manageChatMessageQueue(input: ChatQueueActionInput): Promise<void>;
   implementChatPlan(
@@ -1254,6 +1276,13 @@ export const useAppStore = create<AppStore>()((set, get) => {
       const mergedSnapshot = current?.snapshot?.page
         ? {
             ...snapshot,
+            versions: [
+              ...new Map(
+                [...(current.snapshot.versions ?? []), ...(snapshot.versions ?? [])].map(
+                  (version) => [version.messageKey, version],
+                ),
+              ).values(),
+            ],
             messages: [
               ...currentMessages.filter(({ id }) => !nextMessageIds.has(id)),
               ...snapshot.messages,
@@ -1282,6 +1311,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
           ...state.chatThreads,
           [threadId]: {
             expandedItems: current?.expandedItems,
+            editAttachmentsPending: current?.editAttachmentsPending,
             wrappedCodeBlocks: current?.wrappedCodeBlocks,
             codeBlockScrollLeft: current?.codeBlockScrollLeft ?? new Map(),
             dismissedPlanMessageId:
@@ -2958,6 +2988,13 @@ export const useAppStore = create<AppStore>()((set, get) => {
                 failedComposerMessageIds,
                 snapshot: {
                   ...latest.snapshot,
+                  versions: [
+                    ...new Map(
+                      [...(latest.snapshot.versions ?? []), ...(page.versions ?? [])].map(
+                        (version) => [version.messageKey, version],
+                      ),
+                    ).values(),
+                  ],
                   thread:
                     latest.snapshot.snapshotSequence >= page.snapshotSequence
                       ? latest.snapshot.thread
@@ -3159,6 +3196,9 @@ export const useAppStore = create<AppStore>()((set, get) => {
     flushChatDraft,
 
     async flushAllChatDrafts() {
+      await Promise.all([...chatEditAttachmentImports.values()]);
+      await Promise.all([...chatEditDraftFlushers.values()].map((flush) => flush()));
+      await Promise.all([...chatEditDraftWrites.values()]);
       for (const [id, current] of Object.entries(get().chatThreads)) {
         const pending = current.pendingComposerSend;
         if (pending?.input && (!pending.persisted || pending.cancelling)) {
@@ -3457,6 +3497,193 @@ export const useAppStore = create<AppStore>()((set, get) => {
       }
     },
 
+    registerChatEditDraftFlush(threadId, flush) {
+      chatEditDraftFlushers.set(threadId, flush);
+      return () => {
+        if (chatEditDraftFlushers.get(threadId) === flush) chatEditDraftFlushers.delete(threadId);
+      };
+    },
+
+    async updateChatEditDraft(input) {
+      const previous = chatEditDraftWrites.get(input.threadId) ?? Promise.resolve();
+      const write = previous
+        .catch(() => undefined)
+        .then(async () => {
+          if (input.draft) {
+            const tab = get().workspaceSession?.tabs.find(
+              (tab) => tab.kind === 'chat' && tab.threadId === input.threadId,
+            );
+            if (tab) await get().pinTab(tab.id);
+          }
+          const snapshot = await window.hearth.chat.updateEditDraft(input);
+          if (get().chatThreads[input.threadId]) applyChatSnapshot(snapshot);
+        });
+      chatEditDraftWrites.set(input.threadId, write);
+      try {
+        await write;
+      } catch (reason) {
+        if (get().chatThreads[input.threadId])
+          set((state) => ({
+            chatThreads: {
+              ...state.chatThreads,
+              [input.threadId]: {
+                ...state.chatThreads[input.threadId]!,
+                error: errorMessage(reason),
+              },
+            },
+          }));
+        throw reason;
+      } finally {
+        if (chatEditDraftWrites.get(input.threadId) === write)
+          chatEditDraftWrites.delete(input.threadId);
+      }
+    },
+
+    async importChatEditAttachments(threadId, draft, importer) {
+      const current = get().chatThreads[threadId];
+      if (!current?.snapshot || current.editAttachmentsPending) return;
+      set((state) => ({
+        chatThreads: {
+          ...state.chatThreads,
+          [threadId]: { ...state.chatThreads[threadId]!, editAttachmentsPending: true },
+        },
+      }));
+      const operation = (async () => {
+        try {
+          // Save before importing so an unmounted editor never owns the only copy of its text.
+          await get().updateChatEditDraft({ threadId, draft });
+          const added = await importer();
+          await chatEditDraftWrites.get(threadId);
+          const saved = get().chatThreads[threadId]?.snapshot?.thread.editDraft;
+          if (saved?.messageId !== draft.messageId) return;
+          const document = saved.document;
+          await get().updateChatEditDraft({
+            threadId,
+            draft: {
+              ...saved,
+              document: {
+                ...document,
+                version: 1,
+                contexts: document?.contexts ?? [],
+                images: [...(document?.images ?? []), ...added.images],
+                files: [...(document?.files ?? []), ...added.files],
+              },
+            },
+          });
+        } finally {
+          if (get().chatThreads[threadId])
+            set((state) => ({
+              chatThreads: {
+                ...state.chatThreads,
+                [threadId]: { ...state.chatThreads[threadId]!, editAttachmentsPending: false },
+              },
+            }));
+        }
+      })();
+      chatEditAttachmentImports.set(threadId, operation);
+      try {
+        await operation;
+      } finally {
+        if (chatEditAttachmentImports.get(threadId) === operation)
+          chatEditAttachmentImports.delete(threadId);
+      }
+    },
+
+    async branchChatMessage(input) {
+      const current = get().chatThreads[input.threadId];
+      if (!current?.snapshot || current.mutation) return;
+      const workspaceId = current.snapshot.thread.workspaceId;
+      await flushChatDraft(input.threadId);
+      set((state) => ({
+        chatThreads: {
+          ...state.chatThreads,
+          [input.threadId]: {
+            ...state.chatThreads[input.threadId]!,
+            mutation: 'branch',
+            error: undefined,
+          },
+        },
+      }));
+      try {
+        await enqueueWorkspaceMutation(workspaceId, async () => {
+          const result = await window.hearth.chat.branch(input);
+          if (!get().chatThreads[input.threadId]) return;
+          applyChatSnapshot(result.snapshot);
+          if (get().workspaceSession?.workspaceId === workspaceId)
+            set({ workspaceSession: result.workspaceSession });
+        });
+      } catch (reason) {
+        if (get().chatThreads[input.threadId]) {
+          const workspace = await window.hearth.getWorkspaceSession(workspaceId);
+          if (get().workspaceSession?.workspaceId === workspaceId)
+            set({ workspaceSession: workspace });
+          set((state) => ({
+            chatThreads: {
+              ...state.chatThreads,
+              [input.threadId]: {
+                ...state.chatThreads[input.threadId]!,
+                error: errorMessage(reason),
+              },
+            },
+          }));
+        }
+        throw reason;
+      } finally {
+        if (get().chatThreads[input.threadId])
+          set((state) => ({
+            chatThreads: {
+              ...state.chatThreads,
+              [input.threadId]: { ...state.chatThreads[input.threadId]!, mutation: undefined },
+            },
+          }));
+      }
+    },
+
+    async selectChatVersion(input) {
+      const current = get().chatThreads[input.threadId];
+      if (!current?.snapshot || current.mutation) return;
+      const workspaceId = current.snapshot.thread.workspaceId;
+      await flushChatDraft(input.threadId);
+      set((state) => ({
+        chatThreads: {
+          ...state.chatThreads,
+          [input.threadId]: {
+            ...state.chatThreads[input.threadId]!,
+            mutation: 'branch',
+            error: undefined,
+          },
+        },
+      }));
+      try {
+        await enqueueWorkspaceMutation(workspaceId, async () => {
+          const result = await window.hearth.chat.selectVersion(input);
+          if (!get().chatThreads[input.threadId]) return;
+          applyChatSnapshot(result.snapshot);
+          if (get().workspaceSession?.workspaceId === workspaceId)
+            set({ workspaceSession: result.workspaceSession });
+        });
+      } catch (reason) {
+        if (get().chatThreads[input.threadId])
+          set((state) => ({
+            chatThreads: {
+              ...state.chatThreads,
+              [input.threadId]: {
+                ...state.chatThreads[input.threadId]!,
+                error: errorMessage(reason),
+              },
+            },
+          }));
+      } finally {
+        if (get().chatThreads[input.threadId])
+          set((state) => ({
+            chatThreads: {
+              ...state.chatThreads,
+              [input.threadId]: { ...state.chatThreads[input.threadId]!, mutation: undefined },
+            },
+          }));
+      }
+    },
+
     async sendChatMessage(threadId) {
       const current = get().chatThreads[threadId];
       const content = current?.draft.trim();
@@ -3471,6 +3698,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
         current.mutation ||
         isChatComposerSubmitting(current) ||
         current.planSubmission ||
+        current.snapshot.thread.editDraft ||
         (current.status === 'running' && Boolean(document?.sourcePlan))
       )
         return;

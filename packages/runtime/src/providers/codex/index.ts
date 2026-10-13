@@ -1,3 +1,4 @@
+import type { ForkContextInput } from '../../provider-adapter.ts';
 import type {
   ApprovalResponseInput,
   ChatResource,
@@ -384,7 +385,30 @@ export class CodexAdapter implements ProviderAdapter {
         }),
       );
       const thread = asRecord(response?.thread);
-      const turns = Array.isArray(thread?.turns) ? thread.turns : [];
+      const turns: unknown[] =
+        thread?.historyMode === 'paginated' ? [] : Array.isArray(thread?.turns) ? thread.turns : [];
+      if (thread?.historyMode === 'paginated') {
+        let cursor: string | undefined;
+        const cursors = new Set<string>();
+        do {
+          const page = asRecord(
+            await client.request('thread/turns/list', {
+              threadId: session.nativeSessionId,
+              itemsView: 'full',
+              sortDirection: 'asc',
+              limit: 100,
+              ...(cursor ? { cursor } : {}),
+            }),
+          );
+          if (!Array.isArray(page?.data))
+            throw new Error('The Provider returned an invalid history page.');
+          turns.push(...page.data);
+          cursor = readString(page, 'nextCursor');
+          if (cursor && cursors.has(cursor))
+            throw new Error('The Provider repeated a history page cursor.');
+          if (cursor) cursors.add(cursor);
+        } while (cursor);
+      }
       const messages: NativeHistoryTranscript['messages'] = [];
       const activities: NativeHistoryTranscript['activities'] = [];
       let sourceOrdinal = 0;
@@ -982,7 +1006,17 @@ export class CodexAdapter implements ProviderAdapter {
     );
   }
 
-  async forkThread(input: { threadId: ThreadId; lastTurnId?: string }): Promise<ProviderSession> {
+  /** Forks a resolved conversation prefix into a caller-owned Thread. */
+  async forkContext(input: ForkContextInput): Promise<ProviderSession> {
+    return this.forkThread(input);
+  }
+
+  async forkThread(input: {
+    threadId: ThreadId;
+    targetThreadId?: ThreadId;
+    lastTurnId?: string;
+    beforeTurnId?: string;
+  }): Promise<ProviderSession> {
     const source = this.requireSession(input.threadId);
     if (source.session.activeTurnId)
       throw new HearthRuntimeError(
@@ -995,16 +1029,18 @@ export class CodexAdapter implements ProviderAdapter {
       await source.client.request('thread/fork', {
         threadId: source.providerThreadId,
         ...(input.lastTurnId ? { lastTurnId: input.lastTurnId } : {}),
+        ...(input.beforeTurnId ? { beforeTurnId: input.beforeTurnId } : {}),
         cwd: source.session.cwd,
       }),
     );
-    const childThreadId = ThreadIdSchema.parse(randomUUID());
+    const childThreadId = input.targetThreadId ?? ThreadIdSchema.parse(randomUUID());
     const child = await this.openSession(
       {
         threadId: childThreadId,
         providerInstanceId: source.session.providerInstanceId,
         cwd: source.session.cwd,
         runtimeMode: source.session.runtimeMode,
+        autoAcceptPermissions: source.session.autoAcceptPermissions,
         modelSelection: source.session.modelSelection,
       },
       result.thread.id,

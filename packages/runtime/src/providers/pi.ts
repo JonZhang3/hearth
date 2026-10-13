@@ -1,3 +1,4 @@
+import type { ForkContextInput } from '../provider-adapter.ts';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
@@ -450,8 +451,19 @@ export class PiAdapter implements ProviderAdapter {
     return cleared;
   }
 
+  /** Forks a resolved conversation prefix into a caller-owned Thread. */
+  async forkContext(input: ForkContextInput): Promise<ProviderSession> {
+    if (!input.entryId)
+      throw new HearthRuntimeError(
+        'CHAT_BRANCH_BOUNDARY',
+        'The native message boundary is unavailable.',
+      );
+    return this.forkThread({ ...input, entryId: input.entryId });
+  }
+
   async forkThread(input: {
     threadId: ThreadId;
+    targetThreadId?: ThreadId;
     entryId: string;
     position?: 'before' | 'at';
   }): Promise<ProviderSession> {
@@ -467,10 +479,11 @@ export class PiAdapter implements ProviderAdapter {
     const sdk: any = await import('@earendil-works/pi-coding-agent');
     const manager = sdk.SessionManager.open(sourceFile, undefined, source.session.cwd);
     const inputBase = {
-      threadId: ThreadIdSchema.parse(randomUUID()),
+      threadId: input.targetThreadId ?? ThreadIdSchema.parse(randomUUID()),
       providerInstanceId: source.session.providerInstanceId,
       cwd: source.session.cwd,
       runtimeMode: source.session.runtimeMode,
+      autoAcceptPermissions: source.session.autoAcceptPermissions,
       modelSelection: source.session.modelSelection,
     };
     const runtime = await this.createSessionRuntime(sdk, inputBase, manager);

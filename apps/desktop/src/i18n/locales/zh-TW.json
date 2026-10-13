@@ -947,6 +947,18 @@
         "canceled": "已停止",
         "interrupted": "已中斷"
       }
+    },
+    "branching": {
+      "edit": "編輯訊息",
+      "fork": "分叉到新聊天",
+      "stopFirst": "請先停止目前任務",
+      "versions": "訊息版本",
+      "previous": "上一個版本",
+      "next": "下一個版本",
+      "attach": "新增附件",
+      "cancel": "取消",
+      "run": "傳送",
+      "starting": "正在開始…"
     }
   },
   "chatTimeline": {

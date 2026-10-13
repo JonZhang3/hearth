@@ -157,6 +157,7 @@ function RetainedChatLayerComponent({
             data-workspace-retained-surface={view.tab.id}
           >
             <ChatView
+              key={view.tab.threadId}
               tab={view.tab}
               foregroundActive={visible}
               onViewportReady={() => markReady(view.key)}

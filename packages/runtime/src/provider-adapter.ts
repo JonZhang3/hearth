@@ -110,7 +110,20 @@ export interface CompactSessionInput {
   readonly threadId: ThreadId;
 }
 
+/** A resolved native boundary; adapters must not mutate the source context. */
+export interface ForkContextInput {
+  threadId: ThreadId;
+  targetThreadId: ThreadId;
+  beforeTurnId?: string;
+  lastTurnId?: string;
+  inclusiveMessageId?: string;
+  exclusiveMessageId?: string;
+  entryId?: string;
+  position?: 'before' | 'at';
+}
+
 export interface ProviderAdapter {
+  forkContext?(input: ForkContextInput): Promise<ProviderSession>;
   /** Lists lightweight, current-directory native sessions without loading transcript bodies. */
   listHistory?(cwd: string): Promise<NativeHistorySession[]>;
   /** Reads and normalizes one selected native transcript for durable import. */

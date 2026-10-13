@@ -42,6 +42,7 @@ export type SessionStartInput = StartSessionInput & {
 };
 
 export class SessionManager {
+  private readonly removedSessions = new Map<ThreadId, ProviderSession>();
   private readonly residentIds = new Set<ThreadId>();
   private readonly pendingCleanup = new Map<ThreadId, number>();
   constructor(
@@ -49,6 +50,22 @@ export class SessionManager {
     private readonly storage: ProviderSessionStorage,
     private readonly events: RuntimeEventBus,
   ) {}
+
+  /** Keeps cleanup ownership after local deletion, including shutdown failures. */
+  releaseRemoved(session: ProviderSession): Promise<void> {
+    this.removedSessions.set(session.threadId, session);
+    this.residentIds.add(session.threadId);
+    return this.stop(session.threadId);
+  }
+
+  isRemoved(threadId: ThreadId): boolean {
+    return this.removedSessions.has(threadId);
+  }
+
+  /** Adopts a fork only after its Thread and cursor are durably committed. */
+  adoptFork(session: ProviderSession): void {
+    this.residentIds.add(session.threadId);
+  }
 
   async start(request: SessionStartInput): Promise<ProviderSession> {
     const { providerAccountId: requestedAccountId, ...input } = request;
@@ -157,6 +174,7 @@ export class SessionManager {
     }
     this.pendingCleanup.delete(threadId);
     this.residentIds.delete(threadId);
+    if (this.removedSessions.delete(threadId)) return;
     this.storage.saveSession({
       ...session,
       status: 'stopped',
@@ -305,10 +323,11 @@ export class SessionManager {
   residentSessions(): ProviderSession[] {
     const sessions: ProviderSession[] = [];
     for (const id of this.residentIds) {
-      const session = this.storage.getSession(id);
+      const session = this.storage.getSession(id) ?? this.removedSessions.get(id);
       if (!session || !this.sessionAdapter(session)?.hasSession(id)) {
         this.residentIds.delete(id);
         this.pendingCleanup.delete(id);
+        this.removedSessions.delete(id);
       } else sessions.push(session);
     }
     return sessions;
@@ -333,7 +352,7 @@ export class SessionManager {
   }
 
   private requireStoredSession(threadId: ThreadId): ProviderSession {
-    const session = this.storage.getSession(threadId);
+    const session = this.storage.getSession(threadId) ?? this.removedSessions.get(threadId);
     if (!session)
       throw new HearthRuntimeError('SESSION_NOT_FOUND', `No persisted session for ${threadId}.`);
     return session;
@@ -347,6 +366,7 @@ export class SessionManager {
   }
 
   private stopPersistedSession(session: ProviderSession): void {
+    if (this.removedSessions.delete(session.threadId)) return;
     const updatedAt = new Date().toISOString();
     if (session.activeTurnId)
       this.storage.saveTurn(session.threadId, session.activeTurnId, 'interrupted', updatedAt);

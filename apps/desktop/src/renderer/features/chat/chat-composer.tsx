@@ -39,10 +39,12 @@ import { Button as MotionButton } from '@hearth/ui/components/motion/button/inde
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { SPRING_SWAP } from '@hearth/ui/lib/ease';
 import { ChatImageLightbox } from './chat-image-lightbox';
+import { importChatPastedAttachments } from './chat-attachment-import';
 import { cn } from '@hearth/ui/lib/utils';
 import { modelHasFastMode, modelHasReasoningEffort, toggleFastModeSelection } from '@hearth/core';
 import type {
   ChatContext,
+  ChatDraftDocument,
   ChatAttachmentImportResult,
   ChatImage,
   ModelSelection,
@@ -151,11 +153,6 @@ function ComposerEditor(props: ChatComposerProps) {
   const [editor] = useLexicalComposerContext();
   const state = useAppStore((store) => store.chatThreads[props.threadId]);
   const doc = state?.draftDocument;
-  const browserAnnotations =
-    doc?.contexts.filter((context) => Boolean(context.browserAnnotation)) ?? [];
-  const browserAnnotationImageIds = new Set(
-    browserAnnotations.map((context) => context.browserAnnotation?.imageId).filter(Boolean),
-  );
   const wrapperRef = useRef<HTMLDivElement>(null);
   const [error, setError] = useState('');
   const [uploading, setUploading] = useState(false);
@@ -220,40 +217,20 @@ function ComposerEditor(props: ChatComposerProps) {
     });
   };
 
-  /** Imports image bytes before adding durable references, preserving concurrent text edits. */
+  /** Imports clipboard assets before updating the current document, preserving concurrent edits. */
   const addImages = async (files: File[]) => {
     if (!files.length || uploading || props.readOnly) return;
     setUploading(true);
     setError('');
     try {
-      if (
-        (doc?.images.length ?? 0) + files.length > 8 ||
-        files.some((file) => file.size > 10 * 1024 * 1024)
-      )
-        throw new Error(t('chatComposer.imageLimit'));
-      const added: ChatImage[] = [];
-      for (const file of files) {
-        const data = await new Promise<string>((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () => resolve(String(reader.result).split(',')[1] ?? '');
-          reader.onerror = () => reject(reader.error);
-          reader.readAsDataURL(file);
-        });
-        const result = await window.hearth.chat.action(props.threadId, {
-          action: 'image.import',
-          name: file.name || 'image',
-          data,
-        });
-        if (result.action === 'image.import') added.push(result.image);
-      }
       const current = useAppStore.getState().chatThreads[props.threadId];
-      if (!current) return;
-      useAppStore.getState().setChatDraft(props.threadId, current.draft, {
-        ...current.draftDocument,
-        version: 1,
-        contexts: current.draftDocument?.contexts ?? [],
-        images: [...(current.draftDocument?.images ?? []), ...added],
-      });
+      const result = await importChatPastedAttachments(
+        props.threadId,
+        files,
+        Math.max(0, 8 - (current?.draftDocument?.images.length ?? 0)),
+        t('chatComposer.imageLimit'),
+      );
+      appendImportedAttachments(result);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
     } finally {
@@ -836,142 +813,20 @@ function ComposerEditor(props: ChatComposerProps) {
         }
       }}
     >
-      {doc?.images.length ||
-      doc?.files?.length ||
-      doc?.contexts.some((context) => !inlineIds.current.has(context.id)) ? (
-        <div
-          data-slot="chat-composer-attachments"
-          className="app-scrollbar flex max-w-full flex-nowrap gap-2 overflow-x-auto px-3 pt-3"
-        >
-          {doc?.images
-            .filter((image) => !browserAnnotationImageIds.has(image.id))
-            .map((image) => (
-              <div key={image.id} className="group/image relative shrink-0">
-                <ChatImagePreview threadId={props.threadId} image={image} variant="composer" />
-                <Button
-                  type="button"
-                  size="icon-xs"
-                  variant="secondary"
-                  className="absolute right-1 top-1 rounded-full opacity-0 transition-opacity motion-reduce:transition-none group-hover/image:opacity-100 group-focus-within/image:opacity-100"
-                  aria-label={t('chatComposer.remove')}
-                  disabled={props.readOnly}
-                  onClick={() =>
-                    useAppStore.getState().setChatDraft(props.threadId, props.value, {
-                      ...doc,
-                      images: doc.images.filter(({ id }) => id !== image.id),
-                    })
-                  }
-                >
-                  <HugeiconsIcon icon={Cancel01Icon} />
-                </Button>
-              </div>
-            ))}
-          {doc && browserAnnotations.length ? (
-            <BrowserAnnotationAttachments
-              threadId={props.threadId}
-              contexts={browserAnnotations}
-              images={doc.images}
-              onEdit={(contextId, comment) => {
-                const current = useAppStore.getState().chatThreads[props.threadId];
-                if (!current?.draftDocument) return;
-                useAppStore.getState().setChatDraft(props.threadId, current.draft, {
-                  ...current.draftDocument,
-                  contexts: current.draftDocument.contexts.map((context) =>
-                    context.id === contextId
-                      ? editBrowserAnnotationChatContext(context, comment)
-                      : context,
-                  ),
-                });
-              }}
-              onRemove={(contextId) => {
-                const current = useAppStore.getState().chatThreads[props.threadId];
-                const document = current?.draftDocument;
-                if (!document) return;
-                const imageId = document.contexts.find(({ id }) => id === contextId)
-                  ?.browserAnnotation?.imageId;
-                useAppStore.getState().setChatDraft(props.threadId, current.draft, {
-                  ...document,
-                  contexts: document.contexts.filter(({ id }) => id !== contextId),
-                  images: document.images.filter(({ id }) => id !== imageId),
-                });
-              }}
-              onRemoveAll={() => {
-                const current = useAppStore.getState().chatThreads[props.threadId];
-                const document = current?.draftDocument;
-                if (!document) return;
-                const imageIds = new Set(
-                  document.contexts
-                    .filter((context) => Boolean(context.browserAnnotation))
-                    .map((context) => context.browserAnnotation?.imageId)
-                    .filter((id): id is string => Boolean(id)),
-                );
-                useAppStore.getState().setChatDraft(props.threadId, current.draft, {
-                  ...document,
-                  contexts: document.contexts.filter((context) => !context.browserAnnotation),
-                  images: document.images.filter(({ id }) => !imageIds.has(id)),
-                });
-              }}
-            />
-          ) : null}
-          {doc?.files?.map((file) => (
-            <div
-              key={file.id}
-              className="group/file relative flex h-16 w-64 max-w-[calc(100vw-4rem)] shrink-0 items-center gap-2 overflow-hidden rounded-lg border border-border/70 bg-muted/30 px-3 pr-10 text-xs"
-              title={file.name}
-            >
-              <FileTypeIcon path={file.name} className="size-5 shrink-0" />
-              <span className="flex min-w-0 flex-1 flex-col gap-1">
-                <span className="truncate">{file.name}</span>
-                <span className="leading-none text-muted-foreground">
-                  {chatFileTypeLabel(file)}
-                </span>
-              </span>
-              <Button
-                type="button"
-                size="icon-xs"
-                variant="secondary"
-                className="absolute right-1 top-1 rounded-full opacity-0 transition-opacity motion-reduce:transition-none group-hover/file:opacity-100 group-focus-within/file:opacity-100"
-                aria-label={t('chatComposer.remove')}
-                disabled={props.readOnly}
-                onClick={() =>
-                  useAppStore.getState().setChatDraft(props.threadId, props.value, {
-                    ...doc,
-                    files: doc.files?.filter(({ id }) => id !== file.id),
-                  })
-                }
-              >
-                <HugeiconsIcon icon={Cancel01Icon} />
-              </Button>
-            </div>
-          ))}
-          {doc?.contexts
-            .filter((context) => !context.browserAnnotation && !inlineIds.current.has(context.id))
-            .map((context) => (
-              <span
-                key={context.id}
-                className="flex h-7 max-w-72 shrink-0 items-center gap-1 rounded-full border border-border/70 bg-muted/45 pl-2.5 pr-1 text-xs"
-              >
-                <span className="truncate">{context.label}</span>
-                <Button
-                  type="button"
-                  size="icon-xs"
-                  variant="ghost"
-                  className="rounded-full"
-                  aria-label={t('chatComposer.remove')}
-                  disabled={props.readOnly}
-                  onClick={() =>
-                    useAppStore.getState().setChatDraft(props.threadId, props.value, {
-                      ...doc,
-                      contexts: doc.contexts.filter(({ id }) => id !== context.id),
-                    })
-                  }
-                >
-                  <HugeiconsIcon icon={Cancel01Icon} />
-                </Button>
-              </span>
-            ))}
-        </div>
-      ) : null}
+      <ChatComposerAttachments
+        threadId={props.threadId}
+        document={doc}
+        inlineContextIds={inlineIds.current}
+        readOnly={props.readOnly}
+        className="px-3 pt-3"
+        onUpdate={(update) => {
+          const current = useAppStore.getState().chatThreads[props.threadId];
+          if (current?.draftDocument)
+            useAppStore
+              .getState()
+              .setChatDraft(props.threadId, current.draft, update(current.draftDocument));
+        }}
+      />
       <div className="relative px-3 pt-3">
         <RichTextPlugin
           contentEditable={
@@ -1223,6 +1078,178 @@ export function ChatImagePreview({
         source={url}
         name={image.name}
       />
+    </>
+  );
+}
+
+/** Shared attachment presentation updates only the document owned by its caller. */
+export function ChatComposerAttachments({
+  threadId,
+  document: doc,
+  inlineContextIds = new Set<string>(),
+  readOnly = false,
+  className,
+  onUpdate,
+}: {
+  threadId: ThreadId;
+  document?: ChatDraftDocument;
+  inlineContextIds?: ReadonlySet<string>;
+  readOnly?: boolean;
+  className?: string;
+  onUpdate?: (update: (current: ChatDraftDocument) => ChatDraftDocument) => void;
+}) {
+  const { t } = useTranslation();
+  const browserAnnotations = doc?.contexts.filter((context) => context.browserAnnotation) ?? [];
+  const browserAnnotationImageIds = new Set(
+    browserAnnotations.map((context) => context.browserAnnotation?.imageId),
+  );
+  return (
+    <>
+      {doc?.images.length ||
+      doc?.files?.length ||
+      doc?.contexts.some((context) => !inlineContextIds.has(context.id)) ? (
+        <div
+          data-slot="chat-composer-attachments"
+          className={cn(
+            'app-scrollbar flex max-w-full flex-nowrap gap-2 overflow-x-auto',
+            className,
+          )}
+        >
+          {doc?.images
+            .filter((image) => !browserAnnotationImageIds.has(image.id))
+            .map((image) => (
+              <div key={image.id} className="group/image relative shrink-0">
+                <ChatImagePreview threadId={threadId} image={image} variant="composer" />
+                <Button
+                  type="button"
+                  size="icon-xs"
+                  variant="secondary"
+                  className="absolute right-1 top-1 rounded-full opacity-0 transition-opacity motion-reduce:transition-none group-hover/image:opacity-100 group-focus-within/image:opacity-100"
+                  aria-label={t('chatComposer.remove')}
+                  disabled={readOnly}
+                  onClick={() =>
+                    onUpdate?.((current) => ({
+                      ...current,
+                      images: current.images.filter(({ id }) => id !== image.id),
+                    }))
+                  }
+                >
+                  <HugeiconsIcon icon={Cancel01Icon} />
+                </Button>
+              </div>
+            ))}
+          {doc && browserAnnotations.length ? (
+            <BrowserAnnotationAttachments
+              threadId={threadId}
+              contexts={browserAnnotations}
+              images={doc.images}
+              onEdit={
+                readOnly
+                  ? undefined
+                  : (contextId, comment) =>
+                      onUpdate?.((current) => ({
+                        ...current,
+                        contexts: current.contexts.map((context) =>
+                          context.id === contextId
+                            ? editBrowserAnnotationChatContext(context, comment)
+                            : context,
+                        ),
+                      }))
+              }
+              onRemove={
+                readOnly
+                  ? undefined
+                  : (contextId) =>
+                      onUpdate?.((current) => {
+                        const imageId = current.contexts.find(({ id }) => id === contextId)
+                          ?.browserAnnotation?.imageId;
+                        return {
+                          ...current,
+                          contexts: current.contexts.filter(({ id }) => id !== contextId),
+                          images: current.images.filter(({ id }) => id !== imageId),
+                        };
+                      })
+              }
+              onRemoveAll={
+                readOnly
+                  ? undefined
+                  : () =>
+                      onUpdate?.((current) => {
+                        const imageIds = new Set(
+                          current.contexts
+                            .filter((context) => context.browserAnnotation)
+                            .map((context) => context.browserAnnotation?.imageId),
+                        );
+                        return {
+                          ...current,
+                          contexts: current.contexts.filter(
+                            (context) => !context.browserAnnotation,
+                          ),
+                          images: current.images.filter(({ id }) => !imageIds.has(id)),
+                        };
+                      })
+              }
+            />
+          ) : null}
+          {doc?.files?.map((file) => (
+            <div
+              key={file.id}
+              className="group/file relative flex h-16 w-64 max-w-[calc(100vw-4rem)] shrink-0 items-center gap-2 overflow-hidden rounded-lg border border-border/70 bg-muted/30 px-3 pr-10 text-xs"
+              title={file.name}
+            >
+              <FileTypeIcon path={file.name} className="size-5 shrink-0" />
+              <span className="flex min-w-0 flex-1 flex-col gap-1">
+                <span className="truncate">{file.name}</span>
+                <span className="leading-none text-muted-foreground">
+                  {chatFileTypeLabel(file)}
+                </span>
+              </span>
+              <Button
+                type="button"
+                size="icon-xs"
+                variant="secondary"
+                className="absolute right-1 top-1 rounded-full opacity-0 transition-opacity motion-reduce:transition-none group-hover/file:opacity-100 group-focus-within/file:opacity-100"
+                aria-label={t('chatComposer.remove')}
+                disabled={readOnly}
+                onClick={() =>
+                  onUpdate?.((current) => ({
+                    ...current,
+                    files: current.files?.filter(({ id }) => id !== file.id),
+                  }))
+                }
+              >
+                <HugeiconsIcon icon={Cancel01Icon} />
+              </Button>
+            </div>
+          ))}
+          {doc?.contexts
+            .filter((context) => !context.browserAnnotation && !inlineContextIds.has(context.id))
+            .map((context) => (
+              <span
+                key={context.id}
+                className="flex h-7 max-w-72 shrink-0 items-center gap-1 rounded-full border border-border/70 bg-muted/45 pl-2.5 pr-1 text-xs"
+              >
+                <span className="truncate">{context.label}</span>
+                <Button
+                  type="button"
+                  size="icon-xs"
+                  variant="ghost"
+                  className="rounded-full"
+                  aria-label={t('chatComposer.remove')}
+                  disabled={readOnly}
+                  onClick={() =>
+                    onUpdate?.((current) => ({
+                      ...current,
+                      contexts: current.contexts.filter(({ id }) => id !== context.id),
+                    }))
+                  }
+                >
+                  <HugeiconsIcon icon={Cancel01Icon} />
+                </Button>
+              </span>
+            ))}
+        </div>
+      ) : null}
     </>
   );
 }

@@ -500,3 +500,34 @@ test('a closing resident session retries cleanup and resumes before the next tur
   expect(recoverCalls).toBe(1);
   expect(sends).toBe(1);
 });
+
+test('removed sessions retain cleanup ownership without recreating deleted storage rows', async () => {
+  let alive = true;
+  let attempts = 0;
+  const adapter = {
+    hasSession: () => alive,
+    stopSession: async () => {
+      attempts++;
+      if (attempts === 1) throw new Error('Transient shutdown failure');
+      alive = false;
+    },
+  };
+  const manager = new SessionManager(
+    { get: () => adapter, findAdapter: () => adapter } as never,
+    {
+      getSession: () => undefined,
+      saveSession: () => {
+        throw new Error('Deleted session must not be recreated');
+      },
+    } as never,
+    {} as never,
+  );
+  await expect(manager.releaseRemoved(session())).rejects.toThrow('Transient shutdown failure');
+  expect(manager.isRemoved(threadId)).toBe(true);
+  expect(manager.residentSessions()).toHaveLength(1);
+  expect(manager.cleanupRetryAt(threadId)).toBeDefined();
+  await manager.stop(threadId);
+  expect(manager.isRemoved(threadId)).toBe(false);
+  expect(manager.residentSessions()).toHaveLength(0);
+  expect(attempts).toBe(2);
+});

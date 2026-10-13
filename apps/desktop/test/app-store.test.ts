@@ -7027,3 +7027,130 @@ describe('Remote project activation', () => {
     });
   }
 });
+
+for (const outcome of ['complete', 'delete', 'cancel'] as const) {
+  test(`pending edit attachment import ${outcome} preserves draft ownership and shutdown ordering`, async () => {
+    const tick = async () => {
+      for (let index = 0; index < 10; index++) await Promise.resolve();
+    };
+    const previous = globalThis.window;
+    let snapshot = chatSnapshot(0, 'ordinary draft');
+    const draft = {
+      messageId: 'edited-message' as ChatMessageId,
+      content: 'latest edit',
+      document: { version: 1 as const, images: [], contexts: [] },
+    };
+    snapshot.thread.editDraft = draft;
+    let resolve!: (value: import('@hearth/contracts').ChatAttachmentImportResult) => void;
+    const imported = new Promise<import('@hearth/contracts').ChatAttachmentImportResult>((done) => {
+      resolve = done;
+    });
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        hearth: {
+          chat: {
+            updateEditDraft: async (input: import('@hearth/contracts').ChatEditDraftInput) => {
+              snapshot = {
+                ...snapshot,
+                snapshotSequence: snapshot.snapshotSequence + 1,
+                thread: { ...snapshot.thread, editDraft: input.draft ?? undefined },
+              };
+              return snapshot;
+            },
+          },
+        },
+      },
+    });
+    useAppStore.setState({
+      workspaceSession: undefined,
+      chatThreads: {
+        [CHAT_THREAD_ID]: {
+          snapshot,
+          draft: 'ordinary draft',
+          draftDirty: false,
+          loading: false,
+          observedSequence: 0,
+        },
+      },
+    });
+    const uploading = useAppStore
+      .getState()
+      .importChatEditAttachments(CHAT_THREAD_ID, draft, () => imported);
+    try {
+      await tick();
+      expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.editAttachmentsPending).toBe(true);
+      if (outcome === 'delete') useAppStore.setState({ chatThreads: {} });
+      if (outcome === 'cancel')
+        await useAppStore.getState().updateChatEditDraft({ threadId: CHAT_THREAD_ID, draft: null });
+      let flushed = false;
+      const shutdown = useAppStore
+        .getState()
+        .flushAllChatDrafts()
+        .then(() => {
+          flushed = true;
+        });
+      await tick();
+      expect(flushed).toBe(false);
+      resolve({
+        files: [],
+        images: [
+          {
+            id: '874a955d-ea22-47dd-b9d4-6c4977eb8af3',
+            name: 'pasted.png',
+            mimeType: 'image/png',
+            sizeBytes: 68,
+          },
+        ],
+      });
+      await uploading;
+      await shutdown;
+      const current = useAppStore.getState().chatThreads[CHAT_THREAD_ID];
+      if (outcome === 'delete') expect(current).toBeUndefined();
+      else {
+        expect(current?.draft).toBe('ordinary draft');
+        expect(current?.editAttachmentsPending).toBe(false);
+        if (outcome === 'cancel') expect(current?.snapshot?.thread.editDraft).toBeUndefined();
+        else
+          expect(current?.snapshot?.thread.editDraft?.document?.images[0]?.name).toBe('pasted.png');
+      }
+    } finally {
+      resolve({ images: [], files: [] });
+      await uploading.catch(() => undefined);
+      if (previous === undefined) delete (globalThis as { window?: Window }).window;
+      else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
+    }
+  });
+}
+
+test('application shutdown waits for mounted message editors to finish saving', async () => {
+  let resolve!: () => void;
+  let flushed = false;
+  const deferred = new Promise<void>((done) => {
+    resolve = done;
+  });
+  const unregister = useAppStore
+    .getState()
+    .registerChatEditDraftFlush('edit-shutdown' as ThreadId, async () => {
+      flushed = true;
+      await deferred;
+    });
+  let finished = false;
+  const saving = useAppStore
+    .getState()
+    .flushAllChatDrafts()
+    .then(() => {
+      finished = true;
+    });
+  try {
+    await Promise.resolve();
+    expect(flushed).toBe(true);
+    expect(finished).toBe(false);
+    resolve();
+    await saving;
+    expect(finished).toBe(true);
+  } finally {
+    unregister();
+    resolve();
+  }
+});

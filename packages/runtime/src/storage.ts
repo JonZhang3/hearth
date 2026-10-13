@@ -291,7 +291,7 @@ export class RuntimeStorage {
         .all() as Array<{ version: number }>;
       const unsupportedVersions = appliedVersions
         .map(({ version }) => version)
-        .filter((version) => version < 1 || version > 14);
+        .filter((version) => version < 1 || version > 15);
       if (unsupportedVersions.length > 0) {
         throw new Error(
           `Unsupported Hearth SQLite schema migration version(s): ${unsupportedVersions.join(', ')}.`,
@@ -713,6 +713,12 @@ export class RuntimeStorage {
             path TEXT NOT NULL, PRIMARY KEY(binding_id, path)
           );
           INSERT INTO schema_migrations(version, applied_at) VALUES (14, datetime('now'));
+        `);
+      }
+      if (!appliedVersions.some(({ version }) => version === 15)) {
+        this.database.exec(`
+          CREATE INDEX chat_threads_branch_root ON chat_threads(json_extract(snapshot_json, '$.branch.rootThreadId'));
+          INSERT INTO schema_migrations(version, applied_at) VALUES (15, datetime('now'));
         `);
       }
       if (this.database.prepare('PRAGMA foreign_key_check').all().length > 0)
@@ -2225,18 +2231,142 @@ export class RuntimeStorage {
       .all() as Array<{ thread_id: ThreadId; snapshot_json: string }>;
     return rows.flatMap((row) => {
       const snapshot = JSON.parse(row.snapshot_json);
-      return [snapshot, snapshot.composerDraft ?? {}, ...(snapshot.messageQueue?.items ?? [])].map(
-        (reference) => ({
-          threadId: row.thread_id,
-          imageIds: (reference.document?.images ?? reference.draftDocument?.images ?? []).map(
-            (image: { id: string }) => image.id,
-          ),
-          fileIds: (reference.document?.files ?? reference.draftDocument?.files ?? []).map(
-            (file: { id: string }) => file.id,
-          ),
-        }),
-      );
+      const documents = [
+        snapshot,
+        snapshot.editDraft ?? {},
+        snapshot.branchSubmission ?? {},
+        snapshot.composerDraft ?? {},
+        ...(snapshot.messageQueue?.items ?? []),
+      ];
+      const owned = documents.map((reference) => ({
+        threadId: row.thread_id,
+        imageIds: (reference.document?.images ?? reference.draftDocument?.images ?? []).map(
+          (image: { id: string }) => image.id,
+        ),
+        fileIds: (reference.document?.files ?? reference.draftDocument?.files ?? []).map(
+          (file: { id: string }) => file.id,
+        ),
+      }));
+      return [...(snapshot.contextAttachmentReferences ?? []), ...owned];
     });
+  }
+
+  /** Reads the durable prefix independently of Renderer pagination limits. */
+  readChatPrefix(
+    threadId: ThreadId,
+    beforeOrdinal?: number,
+  ): { messages: ChatMessage[]; activities: ChatActivity[] } {
+    const read = (table: string) =>
+      this.database
+        .prepare(
+          `SELECT snapshot_json FROM ${table} WHERE thread_id = ? ${beforeOrdinal === undefined ? '' : "AND CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER) < ?"} ORDER BY CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER), created_at`,
+        )
+        .all(threadId, ...(beforeOrdinal === undefined ? [] : [beforeOrdinal])) as Array<{
+        snapshot_json: string;
+      }>;
+    return {
+      messages: read('chat_messages').map((row) =>
+        ChatMessageSchema.parse(JSON.parse(row.snapshot_json)),
+      ),
+      activities: read('chat_activities').map((row) =>
+        ChatActivitySchema.parse(JSON.parse(row.snapshot_json)),
+      ),
+    };
+  }
+
+  /** Atomically commits a native fork and the selected conversation/Tab binding. */
+  commitChatBranch(input: {
+    thread?: ChatThread;
+    session?: ProviderSession;
+    messages?: Array<{ nativeKey: string; value: ChatMessage }>;
+    activities?: Array<{ nativeKeys: string[]; value: ChatActivity }>;
+    updatedThreads: ChatThread[];
+    workspaceSession: WorkspaceSession;
+  }): void {
+    this.database.exec('BEGIN IMMEDIATE');
+    try {
+      if (input.thread) this.createChatThread(input.thread);
+      for (const thread of input.updatedThreads) {
+        this.requireChatThread(thread.id);
+        this.writeChatThread(ChatThreadSchema.parse(thread));
+        this.writeChatEvent(
+          randomUUID(),
+          thread.id,
+          'thread.updated',
+          {},
+          new Date().toISOString(),
+        );
+      }
+      const session = input.session;
+      if (session) {
+        const value = ProviderSessionSchema.parse(session);
+        this.database
+          .prepare('INSERT INTO provider_sessions VALUES (?, ?, ?)')
+          .run(value.threadId, JSON.stringify(value), value.updatedAt);
+        const nativeId =
+          value.resumeCursor?.provider === 'codex'
+            ? value.resumeCursor.threadId
+            : value.resumeCursor?.sessionId;
+        if (!nativeId)
+          throw new HearthRuntimeError('CHAT_BRANCH_CURSOR', 'The fork has no recovery cursor.');
+        const account = providerHistoryAccountKey(
+          providerHistoryAccountScope(value.provider, value.providerAccountId),
+        );
+        this.database
+          .prepare(
+            `INSERT INTO provider_history_imports(provider_instance_id, provider_account_id, native_session_id, thread_id, synchronized_at, activated_at, native_updated_at, last_sync_error) VALUES (?, ?, ?, ?, ?, ?, ?, NULL)`,
+          )
+          .run(
+            value.providerInstanceId,
+            account,
+            nativeId,
+            value.threadId,
+            value.updatedAt,
+            value.updatedAt,
+            value.updatedAt,
+          );
+        // Tool calls and results can share a native key after coalescing. Match history
+        // reconciliation's mapping policy while keeping every Timeline projection intact.
+        const map = this.database.prepare(
+          `INSERT INTO provider_history_items VALUES (?, ?, ?, ?, ?, ?)
+          ON CONFLICT(provider_instance_id, provider_account_id, native_session_id, native_item_key)
+          DO UPDATE SET projection_kind=excluded.projection_kind, projection_id=excluded.projection_id`,
+        );
+        for (const { nativeKey, value: message } of input.messages ?? []) {
+          this.writeChatMessage(ChatMessageSchema.parse(message));
+          map.run(value.providerInstanceId, account, nativeId, nativeKey, 'message', message.id);
+        }
+        for (const { nativeKeys, value: activity } of input.activities ?? []) {
+          const parsed = ChatActivitySchema.parse(activity);
+          this.database
+            .prepare('INSERT INTO chat_activities VALUES (?, ?, ?, ?, ?)')
+            .run(
+              parsed.id,
+              parsed.threadId,
+              JSON.stringify(parsed),
+              parsed.createdAt,
+              parsed.updatedAt,
+            );
+          for (const key of nativeKeys)
+            map.run(value.providerInstanceId, account, nativeId, key, 'activity', parsed.id);
+        }
+      }
+      const workspace = WorkspaceSessionSchema.parse(input.workspaceSession);
+      this.database
+        .prepare(
+          'INSERT INTO workspace_sessions VALUES (?, ?, ?, ?) ON CONFLICT(workspace_id) DO UPDATE SET snapshot_json=excluded.snapshot_json, schema_version=excluded.schema_version, updated_at=excluded.updated_at',
+        )
+        .run(
+          workspace.workspaceId,
+          workspace.schemaVersion,
+          JSON.stringify(workspace),
+          workspace.updatedAt,
+        );
+      this.database.exec('COMMIT');
+    } catch (error) {
+      this.database.exec('ROLLBACK');
+      throw error;
+    }
   }
 
   /** Loads the newest bounded Timeline window and restores chronological order. */
@@ -3996,7 +4126,7 @@ export class RuntimeStorage {
   listArchivedChatThreads(includeOperations = false): ChatThread[] {
     const rows = this.database
       .prepare(
-        `SELECT snapshot_json FROM chat_threads WHERE json_extract(snapshot_json, '$.archivedAt') IS NOT NULL ${includeOperations ? "OR json_extract(snapshot_json, '$.archiveOperation') IS NOT NULL" : ''} ORDER BY json_extract(snapshot_json, '$.archivedAt') DESC`,
+        `SELECT snapshot_json FROM chat_threads WHERE COALESCE(json_extract(snapshot_json, '$.branch.active'), 1) = 1 AND (json_extract(snapshot_json, '$.archivedAt') IS NOT NULL ${includeOperations ? "OR json_extract(snapshot_json, '$.archiveOperation') IS NOT NULL" : ''}) ORDER BY json_extract(snapshot_json, '$.archivedAt') DESC`,
       )
       .all() as Array<{ snapshot_json: string }>;
     return rows.map((row) => ChatThreadSchema.parse(JSON.parse(row.snapshot_json)));
@@ -4007,6 +4137,15 @@ export class RuntimeStorage {
     this.database.exec('BEGIN IMMEDIATE');
     try {
       this.saveChatThread(thread);
+      if (thread.branch)
+        for (const member of this.listChatThreads(thread.workspaceId)) {
+          if (member.id !== thread.id && member.branch?.rootThreadId === thread.branch.rootThreadId)
+            this.saveChatThread({
+              ...member,
+              archivedAt: thread.archivedAt,
+              archiveOperation: null,
+            });
+        }
       if (session)
         this.database
           .prepare(
@@ -4030,7 +4169,13 @@ export class RuntimeStorage {
     this.database.exec('BEGIN IMMEDIATE');
     try {
       this.requireChatThread(threadId);
-      for (const child of this.listChatChildThreads(threadId)) {
+      const owner = this.requireChatThread(threadId);
+      const members = owner.branch
+        ? this.listChatThreads(owner.workspaceId).filter(
+            (member) => member.branch?.rootThreadId === owner.branch!.rootThreadId,
+          )
+        : [owner];
+      for (const child of members.flatMap((member) => this.listChatChildThreads(member.id))) {
         const detached = { ...child, parentThreadId: null, updatedAt: new Date().toISOString() };
         this.writeChatThread(detached);
         this.database
@@ -4043,7 +4188,12 @@ export class RuntimeStorage {
           .run(detached.updatedAt, child.id);
         this.writeChatEvent(randomUUID(), child.id, 'thread.updated', {}, detached.updatedAt);
       }
-      this.database.prepare('DELETE FROM chat_threads WHERE thread_id = ?').run(threadId);
+      const root = this.requireChatThread(threadId).branch?.rootThreadId ?? threadId;
+      this.database
+        .prepare(
+          "DELETE FROM chat_threads WHERE thread_id = ? OR json_extract(snapshot_json, '$.branch.rootThreadId') = ?",
+        )
+        .run(root, root);
       this.database
         .prepare(
           'INSERT INTO workspace_sessions(workspace_id, schema_version, snapshot_json, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(workspace_id) DO UPDATE SET snapshot_json=excluded.snapshot_json, updated_at=excluded.updated_at, schema_version=excluded.schema_version',
@@ -4063,30 +4213,33 @@ export class RuntimeStorage {
 
   /** Permanently deletes only an archived local conversation and its cascading child records. */
   deleteArchivedChat(threadId: ThreadId): void {
-    const result = this.database
-      .prepare(
-        "DELETE FROM chat_threads WHERE thread_id = ? AND json_extract(snapshot_json, '$.archivedAt') IS NOT NULL AND json_extract(snapshot_json, '$.archiveOperation') IS NULL",
-      )
-      .run(threadId);
-    if (!result.changes)
+    const thread = this.getChatThread(threadId);
+    if (!thread?.archivedAt || thread.archiveOperation)
       throw new HearthRuntimeError(
         'CHAT_DELETE_NOT_ARCHIVED',
         'Only settled archived conversations can be deleted.',
       );
+    const root = thread.branch?.rootThreadId ?? threadId;
+    this.database
+      .prepare(
+        "DELETE FROM chat_threads WHERE thread_id = ? OR json_extract(snapshot_json, '$.branch.rootThreadId') = ?",
+      )
+      .run(root, root);
   }
 
   /** Removes a confirmed remote deletion without touching a different host's Thread. */
   deleteRemoteChatMirror(threadId: ThreadId, hostId: SshConnectionProfileId): void {
+    const root = this.getChatThread(threadId)?.branch?.rootThreadId ?? threadId;
     this.database
       .prepare(
         `
-      DELETE FROM chat_threads WHERE thread_id = ? AND workspace_id IN (
+      DELETE FROM chat_threads WHERE (thread_id = ? OR json_extract(snapshot_json, '$.branch.rootThreadId') = ?) AND workspace_id IN (
         SELECT w.id FROM workspaces w JOIN project_host_bindings b ON b.id = w.binding_id
         WHERE b.ssh_target_id = ?
       )
     `,
       )
-      .run(threadId, hostId);
+      .run(root, root, hostId);
   }
 
   /** Persists an updated Thread state without mutating its fixed identity. */

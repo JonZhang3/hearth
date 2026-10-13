@@ -1,3 +1,10 @@
+import { chatVersions, resolveChatVersion } from './chat-versions.ts';
+import { chatUserGroups, nativeUserGroups } from './chat-branch-boundary.ts';
+import type {
+  ChatBranchInput,
+  ChatVersionSelectInput,
+  ChatEditDraftInput,
+} from '@hearth/contracts';
 import type { ChatAttachmentUploadInput } from '@hearth/contracts';
 import { hasChatDraftContent } from '@hearth/core/chat-draft';
 import { isChatWriterConflict } from '@hearth/core';
@@ -53,6 +60,7 @@ import {
   type ChatContext,
   type ChatFile,
   type ChatImage,
+  type ChatDraftDocument,
   type ChatDraftUpdateInput,
   type ChatSendInput,
   type ChatQueueActionInput,
@@ -91,6 +99,7 @@ import {
 } from '@hearth/contracts';
 import {
   extractProposedPlan,
+  parseUserAttachmentEnvelope,
   removeWorkspaceTabFromSession,
   getReasoningEffort,
   insertWorkspacePreviewTab,
@@ -403,6 +412,7 @@ export class ChatManager {
   private readonly pendingMessageDrains = new Set<ThreadId>();
   private readonly messageQueueWakeups = new Set<ThreadId>();
   private readonly agentParentInvalidations = new Map<ThreadId, ReturnType<typeof setTimeout>>();
+  private readonly branching = new Set<ThreadId>();
   readonly sessions: SessionManager;
 
   /** Serializes user mutations for one Thread while allowing independent conversations to proceed. */
@@ -479,7 +489,26 @@ export class ChatManager {
     const result: ArchivedChatDeleteResult = { deleted: [], failures: [] };
     for (const threadId of new Set(input.threadIds)) {
       try {
-        await this.enqueue(threadId, async () => this.storage.deleteArchivedChat(threadId));
+        await this.enqueue(threadId, async () => {
+          const thread = this.storage.getChatThread(threadId);
+          const members = thread?.branch
+            ? this.storage
+                .listChatThreads(thread.workspaceId)
+                .filter((member) => member.branch?.rootThreadId === thread.branch!.rootThreadId)
+            : thread
+              ? [thread]
+              : [];
+          const sessions = thread?.branch
+            ? members.flatMap((member) => {
+                const session = this.storage.getSession(member.id);
+                return session ? [session] : [];
+              })
+            : [];
+          this.storage.deleteArchivedChat(threadId);
+          for (const session of sessions)
+            void this.sessions.releaseRemoved(session).catch(() => undefined);
+          this.forgetRemovedChats(members);
+        });
         this.completions.delete(threadId);
         result.deleted.push(threadId);
       } catch (error) {
@@ -492,46 +521,83 @@ export class ChatManager {
     return result;
   }
 
+  /** Invalidates every backing version so deleted conversations cannot retain Renderer drafts. */
+  private forgetRemovedChats(members: ChatThread[]): void {
+    for (const member of members) {
+      clearTimeout(this.contentFlushTimers.get(member.id));
+      this.contentFlushTimers.delete(member.id);
+      this.contentBuffer.forget(member.id);
+      this.forgetCommittedMessages(member.id);
+      this.completions.delete(member.id);
+      this.events.publish({
+        type: 'chat.removed',
+        eventId: randomUUID(),
+        createdAt: new Date().toISOString(),
+        workspaceId: member.workspaceId,
+        threadId: member.id,
+      });
+    }
+  }
+
   /** Applies local management and reconciles native archive work with Workspace views. */
   manage(input: ChatManageInput, snapshots: SessionSnapshotStore): Promise<ChatManageResult> {
     return this.enqueue(input.threadId, async () => {
       let thread = this.get(input.threadId).thread;
       if (input.action === 'remove') {
+        const members = thread.branch
+          ? this.storage
+              .listChatThreads(thread.workspaceId)
+              .filter((member) => member.branch?.rootThreadId === thread.branch!.rootThreadId)
+          : [thread];
+        const removedIds = new Set<string>(members.map((member) => member.id));
         let workspaceSession = snapshots.getWorkspace(thread.workspaceId);
         for (const tab of workspaceSession.tabs) {
           if (
-            (tab.kind === 'chat' && tab.threadId === thread.id) ||
-            (tab.kind === 'subagent' && tab.parentThreadId === thread.id)
+            (tab.kind === 'chat' &&
+              typeof tab.threadId === 'string' &&
+              removedIds.has(tab.threadId)) ||
+            (tab.kind === 'subagent' &&
+              typeof tab.parentThreadId === 'string' &&
+              removedIds.has(tab.parentThreadId))
           )
             workspaceSession =
               removeWorkspaceTabFromSession(workspaceSession, tab.id) ?? workspaceSession;
         }
-        // Provider state must never gate local removal or trigger native archive/delete calls.
-        const children = this.storage.listChatChildThreads?.(thread.id) ?? [];
+        // Native archive/delete calls must never gate local removal.
+        const removedSessions = thread.branch
+          ? members.flatMap((member) => {
+              const session = this.storage.getSession(member.id);
+              return session ? [session] : [];
+            })
+          : [];
+        const children = members.flatMap(
+          (member) => this.storage.listChatChildThreads?.(member.id) ?? [],
+        );
         this.storage.removeChat(thread.id, workspaceSession);
+        for (const session of removedSessions)
+          void this.sessions.releaseRemoved(session).catch(() => undefined);
         for (const child of children) {
           const detached = this.storage.getChatThread(child.id);
           if (detached) this.publish(detached);
         }
-        clearTimeout(this.contentFlushTimers.get(thread.id));
-        this.contentFlushTimers.delete(thread.id);
-        this.contentBuffer.forget(thread.id);
-        this.forgetCommittedMessages(thread.id);
-        this.completions.delete(thread.id);
         snapshots.adoptPersistedWorkspace(workspaceSession);
-        this.events.publish({
-          type: 'chat.removed',
-          eventId: randomUUID(),
-          createdAt: new Date().toISOString(),
-          workspaceId: thread.workspaceId,
-          threadId: thread.id,
-        });
+        this.forgetRemovedChats(members);
         return { thread, workspaceSession };
       }
 
       if (input.action === 'rename') {
         this.requireActiveThread(thread.id);
         thread = this.storage.saveChatThread({ ...thread, title: input.title, manualTitle: true });
+        if (thread.branch)
+          for (const member of this.storage.listChatThreads(thread.workspaceId)) {
+            if (
+              member.id !== thread.id &&
+              member.branch?.rootThreadId === thread.branch.rootThreadId
+            )
+              this.publish(
+                this.storage.saveChatThread({ ...member, title: input.title, manualTitle: true }),
+              );
+          }
         this.publish(thread);
         return { thread, workspaceSession: null };
       }
@@ -704,6 +770,32 @@ export class ChatManager {
         }
       }
     }
+    for (const project of localProjects)
+      for (const workspace of project.workspaces) {
+        for (const thread of this.storage.listChatThreads(workspace.id)) {
+          const pending = thread.branchSubmission;
+          if (!pending) continue;
+          const submitted = this.storage.getChatMessage(pending.messageId);
+          const source = this.storage.getChatThread(pending.sourceThreadId);
+          if (source && !submitted?.turnId && !pending.dispatched && thread.branch && snapshots) {
+            this.restoreUnstartedEdit(thread.id, snapshots);
+          } else {
+            if (!submitted?.turnId && pending.dispatched && thread.status === 'running')
+              this.settleInterruptedThread(
+                thread.id,
+                undefined,
+                new Date().toISOString(),
+                randomUUID(),
+              );
+            this.storage.saveChatThread({
+              ...this.storage.getChatThread(thread.id)!,
+              branchSubmission: undefined,
+            });
+            if (source && submitted?.turnId)
+              this.storage.saveChatThread({ ...source, editDraft: undefined });
+          }
+        }
+      }
     await this.attachments?.collect(this.storage.listChatAttachmentReferences());
     if (snapshots)
       for (const thread of this.storage.listArchivedChatThreads(true)) {
@@ -1567,7 +1659,892 @@ export class ChatManager {
     return normalized.slice(0, end);
   }
 
-  /** Atomically creates one durable Thread and the only Tab initially bound to it. */
+  /** Editing is isolated from Composer ownership and never truncates a transcript. */
+  updateEditDraft(input: ChatEditDraftInput): ChatThreadSnapshot {
+    const thread = this.requireActiveThread(input.threadId);
+    if (input.draft) {
+      this.assertBranchIdle(thread);
+      const last = this.storage
+        .readChatPrefix(thread.id)
+        .messages.findLast(
+          (message) =>
+            message.role === 'user' &&
+            message.source !== 'agent-notification' &&
+            (message.status !== 'failed' || Boolean(message.turnId)),
+        );
+      if (last?.id !== input.draft.messageId)
+        throw new HearthRuntimeError(
+          'CHAT_EDIT_STALE',
+          'Only the latest user message can be edited.',
+        );
+    }
+    this.publish(this.storage.saveChatThread({ ...thread, editDraft: input.draft ?? undefined }));
+    return this.get(thread.id);
+  }
+
+  private cloneBranchDocument(
+    source: ThreadId,
+    target: ThreadId,
+    document?: ChatDraftDocument,
+  ): Promise<ChatDraftDocument | undefined> {
+    if (this.attachments) return this.attachments.cloneDocument(source, target, document);
+    if (document?.images.length || document?.files?.length)
+      throw new HearthRuntimeError(
+        'CHAT_ATTACHMENTS_UNAVAILABLE',
+        'Attachment storage is unavailable.',
+      );
+    return Promise.resolve(document ? structuredClone(document) : undefined);
+  }
+
+  private assertBranchIdle(thread: ChatThread): void {
+    if (
+      thread.status === 'running' ||
+      thread.activeTurnId ||
+      thread.agentTurn ||
+      thread.composerBlock ||
+      thread.messageQueue?.items.length ||
+      this.compactions.has(thread.id) ||
+      this.storage
+        .listComposerSubmissions(thread.id)
+        .some((submission) => ['preparing', 'starting'].includes(submission.status)) ||
+      this.storage
+        .listPendingChatActivities(thread.id)
+        .some((activity) => activity.kind === 'approval' || activity.kind === 'user-input')
+    )
+      throw new HearthRuntimeError(
+        'CHAT_BRANCH_BUSY',
+        'Stop the active task before changing the conversation.',
+      );
+    if (thread.branch && !thread.branch.active)
+      throw new HearthRuntimeError(
+        'CHAT_VERSION_CHANGED',
+        'The selected conversation version changed.',
+      );
+  }
+
+  /** Selects a complete saved continuation, preserving the stable Tab identity. */
+  selectVersion(
+    input: ChatVersionSelectInput,
+    sessions: SessionSnapshotStore,
+  ): Promise<ChatTabCreateResult> {
+    const source = this.requireActiveThread(input.threadId);
+    const root = source.branch?.rootThreadId ?? source.id;
+    return this.enqueue(root, async () => {
+      const current = this.requireActiveThread(input.threadId);
+      this.assertBranchIdle(current);
+      const group = this.storage
+        .listChatThreads(current.workspaceId)
+        .filter((thread) => thread.branch?.rootThreadId === root);
+      const target = resolveChatVersion(group, root, input.messageKey, input.variantThreadId);
+      if (!target || !current.branch?.path[input.messageKey])
+        throw new HearthRuntimeError(
+          'CHAT_VERSION_NOT_FOUND',
+          'The selected message version is unavailable.',
+        );
+      if (target.status === 'running' || target.activeTurnId || target.agentTurn)
+        throw new HearthRuntimeError(
+          'CHAT_BRANCH_BUSY',
+          'Stop the active task before changing the conversation.',
+        );
+      const workspace = this.rebindVersion(
+        sessions.getWorkspace(current.workspaceId),
+        current.id,
+        target.id,
+      );
+      const now = new Date().toISOString();
+      const updated = group.map((thread) => ({
+        ...thread,
+        branch: {
+          ...thread.branch!,
+          active: thread.id === target.id,
+          selectedAt: thread.id === target.id ? now : thread.branch!.selectedAt,
+        },
+      }));
+      this.storage.commitChatBranch({ updatedThreads: updated, workspaceSession: workspace });
+      sessions.adoptPersistedWorkspace(workspace);
+      for (const thread of updated) this.publish(thread);
+      return { workspaceSession: workspace, snapshot: this.get(target.id) };
+    });
+  }
+
+  /** Restores a rejected edit without deleting its alternate transcript or ordinary draft. */
+  private restoreUnstartedEdit(childId: ThreadId, snapshots: SessionSnapshotStore): boolean {
+    const child = this.storage.getChatThread(childId);
+    const pending = child?.branchSubmission;
+    const source = pending && this.storage.getChatThread(pending.sourceThreadId);
+    const message = pending && this.storage.getChatMessage(pending.messageId);
+    if (!child?.branch || !pending || !source || message?.turnId) return false;
+    const group = this.storage
+      .listChatThreads(child.workspaceId)
+      .filter((member) => member.branch?.rootThreadId === child.branch!.rootThreadId);
+    const workspace = this.rebindVersion(
+      snapshots.getWorkspace(child.workspaceId),
+      child.id,
+      source.id,
+    );
+    const updatedAt = new Date().toISOString();
+    const updated = group.map((member) => ({
+      ...member,
+      branchSubmission: member.id === childId ? undefined : member.branchSubmission,
+      branch: { ...member.branch!, active: member.id === source.id },
+      ...(member.id === childId
+        ? {
+            status: 'failed' as const,
+            activeTurnId: null,
+            agentTurn: null,
+            latestTurn: member.latestTurn
+              ? { ...member.latestTurn, state: 'failed' as const, completedAt: updatedAt }
+              : null,
+          }
+        : {}),
+    }));
+    this.storage.commitChatBranch({ updatedThreads: updated, workspaceSession: workspace });
+    const current = this.storage.getChatThread(child.id)!;
+    const failed = ChatMessageSchema.parse({
+      ...message,
+      id: pending.messageId,
+      threadId: child.id,
+      versionKey: pending.messageKey,
+      role: 'user',
+      source: 'user',
+      content: pending.content,
+      document: pending.document,
+      ordinal: message?.ordinal ?? current.nextOrdinal,
+      status: 'failed',
+      createdAt: message?.createdAt ?? child.createdAt,
+      updatedAt,
+    });
+    this.storage.saveChatMessageProjection(
+      message ? current : { ...current, nextOrdinal: current.nextOrdinal + 1 },
+      failed,
+      randomUUID(),
+      'message.failed',
+    );
+    snapshots.adoptPersistedWorkspace(workspace);
+    for (const thread of updated) this.publish(thread);
+    return true;
+  }
+
+  private rebindVersion(
+    workspace: WorkspaceSession,
+    source: ThreadId,
+    target: ThreadId,
+  ): WorkspaceSession {
+    return WorkspaceSessionSchema.parse({
+      ...workspace,
+      updatedAt: new Date().toISOString(),
+      tabs: workspace.tabs.map((tab) =>
+        tab.kind === 'chat' && tab.threadId === source ? { ...tab, threadId: target } : tab,
+      ),
+    });
+  }
+
+  /** Forks native context first, then commits a recoverable conversation and its view atomically. */
+  branch(input: ChatBranchInput, sessions: SessionSnapshotStore): Promise<ChatTabCreateResult> {
+    const source = this.requireActiveThread(input.threadId);
+    const root = source.branch?.rootThreadId ?? source.id;
+    return this.enqueue(root, async () => {
+      const replay = this.storage
+        .listChatThreads(source.workspaceId)
+        .find((thread) => thread.branchOperationId === input.operationId);
+      const requestKey = createHash('sha256').update(JSON.stringify(input)).digest('hex');
+      if (replay) {
+        if (replay.branchRequestKey !== requestKey)
+          throw new HearthRuntimeError(
+            'CHAT_BRANCH_ID_CONFLICT',
+            'The operation identifier belongs to a different request.',
+          );
+        const replayedSnapshot = this.get(replay.id);
+        const lastUser = replayedSnapshot.messages.findLast(
+          (message) => message.role === 'user' && message.source !== 'agent-notification',
+        );
+        if (input.edit && lastUser?.status === 'failed' && !lastUser.turnId)
+          throw new HearthRuntimeError(
+            'CHAT_EDIT_START_FAILED',
+            'The revised message could not start. Your original conversation and edit are retained.',
+          );
+        return {
+          workspaceSession: sessions.getWorkspace(source.workspaceId),
+          snapshot: replayedSnapshot,
+        };
+      }
+      if (this.closed)
+        throw new HearthRuntimeError('RUNTIME_CLOSED', 'The application is shutting down.');
+      const current = this.requireActiveThread(input.threadId);
+      this.assertBranchIdle(current);
+      const full = this.storage.readChatPrefix(current.id);
+      const userMessages = full.messages.filter(
+        (message) =>
+          message.role === 'user' &&
+          message.source !== 'agent-notification' &&
+          (message.status !== 'failed' || Boolean(message.turnId)),
+      );
+      const visibleLastUser = full.messages.findLast(
+        (message) =>
+          message.role === 'user' &&
+          message.source !== 'agent-notification' &&
+          !current.failedComposerMessageIds?.includes(message.id),
+      );
+      const target = full.messages.find((message) => message.id === input.messageId);
+      const user = input.edit
+        ? target
+        : userMessages.findLast((message) => message.ordinal < (target?.ordinal ?? -1));
+      if (
+        !target ||
+        !user ||
+        (input.edit &&
+          (userMessages.at(-1)?.id !== target.id || visibleLastUser?.id !== target.id)) ||
+        (!input.edit &&
+          (target.role !== 'assistant' ||
+            target.stream === 'reasoning' ||
+            target.status !== 'done'))
+      )
+        throw new HearthRuntimeError(
+          'CHAT_BRANCH_BOUNDARY',
+          'The selected message is no longer a valid conversation boundary.',
+        );
+      const nextUser = userMessages.find((message) => message.ordinal > user.ordinal);
+      if (
+        !input.edit &&
+        full.messages.some(
+          (message) =>
+            message.ordinal > target.ordinal &&
+            (!nextUser || message.ordinal < nextUser.ordinal) &&
+            message.role === 'assistant' &&
+            message.stream !== 'reasoning',
+        )
+      )
+        throw new HearthRuntimeError(
+          'CHAT_BRANCH_BOUNDARY',
+          'Choose the final response of the completed turn.',
+        );
+      if (
+        input.edit &&
+        !input.edit.content.trim() &&
+        !input.edit.document?.images.length &&
+        !input.edit.document?.files?.length &&
+        !input.edit.document?.contexts.length
+      )
+        throw new HearthRuntimeError(
+          'CHAT_MESSAGE_EMPTY',
+          'Add text or an attachment before running.',
+        );
+      if (input.edit) {
+        const envelope = parseUserAttachmentEnvelope(user.content);
+        const owned = new Set(
+          [
+            ...(user.document?.images ?? []),
+            ...(user.document?.files ?? []),
+            ...(input.edit.document?.images ?? []),
+            ...(input.edit.document?.files ?? []),
+          ].map((file) => file.name),
+        );
+        if (envelope.mentionedFiles.some((file) => !owned.has(file.name)))
+          throw new HearthRuntimeError(
+            'CHAT_EDIT_ATTACHMENTS_UNAVAILABLE',
+            'Attach the original files again before editing this imported message.',
+          );
+      }
+      const workspace = this.storage.getWorkspace(current.workspaceId);
+      if (
+        !workspace ||
+        workspace.availability !== 'available' ||
+        !current.providerInstanceId ||
+        !current.modelId
+      )
+        throw new HearthRuntimeError(
+          'WORKSPACE_NOT_AVAILABLE',
+          'The conversation workspace or Provider is unavailable.',
+        );
+      const currentWorkspace = sessions.getWorkspace(current.workspaceId);
+      if (!currentWorkspace.tabGroups.some((group) => group.id === input.targetGroupId))
+        throw new HearthRuntimeError(
+          'WORKSPACE_TAB_GROUP_NOT_FOUND',
+          'The selected Tab Group is unavailable.',
+        );
+      if (!input.edit && currentWorkspace.tabs.some((tab) => tab.id === input.tabId))
+        throw new HearthRuntimeError(
+          'WORKSPACE_TAB_ALREADY_EXISTS',
+          'The selected Tab identifier is already used.',
+        );
+      if (
+        input.edit &&
+        !currentWorkspace.tabs.some(
+          (tab) => tab.kind === 'chat' && tab.threadId === current.id && tab.id === input.tabId,
+        )
+      )
+        throw new HearthRuntimeError('CHAT_TAB_NOT_FOUND', 'The source Tab is no longer open.');
+      const selection = this.resolveModelSelection(
+        current.providerInstanceId,
+        current.modelId,
+        current.modelOptions,
+        false,
+      );
+      this.branching.add(root);
+      let childSession: ProviderSession | undefined;
+      let committed = false;
+      let adapter: ProviderAdapter | undefined;
+      try {
+        const sourceSession = await this.ensureProviderSession(current, workspace.path, selection);
+        adapter = this.providers.get(
+          current.providerInstanceId,
+          sourceSession.providerAccountId ?? null,
+        );
+        if (!adapter.forkContext || !adapter.readHistory || !sourceSession.resumeCursor)
+          throw new HearthRuntimeError(
+            'CHAT_BRANCH_UNSUPPORTED',
+            'This Provider does not support conversation branching.',
+          );
+        const read = async (session: ProviderSession) => {
+          const cursor = session.resumeCursor!;
+          const transcript = await adapter!.readHistory!(
+            {
+              nativeSessionId: cursor.provider === 'codex' ? cursor.threadId : cursor.sessionId,
+              createdAt: session.createdAt,
+              updatedAt: session.updatedAt,
+              title: current.title,
+              ...(cursor.provider === 'pi' ? { locator: cursor.sessionFile } : {}),
+            },
+            workspace.path,
+          );
+          if (cursor.provider === 'claude' && cursor.resumeSessionAt) {
+            const boundaries = [...transcript.messages, ...transcript.activities].filter(
+              (row) => row.providerRefs?.messageId === cursor.resumeSessionAt,
+            );
+            if (!boundaries.length)
+              throw new HearthRuntimeError(
+                'CHAT_BRANCH_BOUNDARY',
+                'The saved native context boundary is unavailable.',
+              );
+            const ordinal = Math.max(...boundaries.map((row) => row.sourceOrdinal));
+            return {
+              ...transcript,
+              messages: transcript.messages.filter((row) => row.sourceOrdinal <= ordinal),
+              activities: transcript.activities.filter((row) => row.sourceOrdinal <= ordinal),
+            };
+          }
+          return transcript;
+        };
+        const native = await read(sourceSession);
+        const nativeGroups = nativeUserGroups(native.messages, adapter.kind);
+        const localGroups = chatUserGroups(userMessages, nativeGroups);
+        const index = localGroups.findIndex((group) =>
+          group.some((message) => message.id === user.id),
+        );
+        const nativeUser = nativeGroups[index]?.[0];
+        if (!nativeUser)
+          throw new HearthRuntimeError(
+            'CHAT_BRANCH_BOUNDARY',
+            'The native user message is unavailable.',
+          );
+        const nativeNext = nativeGroups[index + 1]?.[0];
+        const firstUser = localGroups[index]![0]!;
+        const retainedBlocks = input.edit
+          ? localGroups[index]!.filter((message) => message.ordinal < user.ordinal)
+          : [];
+        const retainedText = retainedBlocks
+          .map((message) => parseUserAttachmentEnvelope(message.content).content)
+          .filter(Boolean)
+          .join('\n');
+        const editedContent =
+          input.edit && retainedText
+            ? `${retainedText}\n${input.edit.content}`
+            : input.edit?.content;
+        const retainedDocuments = retainedBlocks.flatMap((message) =>
+          message.document ? [message.document] : [],
+        );
+        const editDocuments = [
+          ...retainedDocuments,
+          ...(input.edit?.document ? [input.edit.document] : []),
+        ];
+        const availableFiles = new Set(
+          editDocuments
+            .flatMap((doc) => [...doc.images, ...(doc.files ?? [])])
+            .map((file) => file.name),
+        );
+        if (
+          retainedBlocks.some((message) =>
+            parseUserAttachmentEnvelope(message.content).mentionedFiles.some(
+              (file) => !availableFiles.has(file.name),
+            ),
+          )
+        )
+          throw new HearthRuntimeError(
+            'CHAT_EDIT_ATTACHMENTS_UNAVAILABLE',
+            'Attach the original files again before editing this imported message.',
+          );
+        // Prepending retained text invalidates the edited block's semantic offsets.
+        const editedDocument =
+          retainedDocuments.length || (retainedText && input.edit?.document)
+            ? {
+                ...input.edit?.document,
+                version: 1 as const,
+                contexts: [
+                  ...new Map(
+                    editDocuments
+                      .flatMap((doc) => doc.contexts)
+                      .map((context) => [context.id, context]),
+                  ).values(),
+                ],
+                images: [
+                  ...new Map(
+                    editDocuments.flatMap((doc) => doc.images).map((image) => [image.id, image]),
+                  ).values(),
+                ],
+                files: [
+                  ...new Map(
+                    editDocuments.flatMap((doc) => doc.files ?? []).map((file) => [file.id, file]),
+                  ).values(),
+                ],
+                inlineReferences: undefined,
+                inlineSkills: undefined,
+                nativeCommand: undefined,
+              }
+            : input.edit?.document;
+        const nativeRows = [...native.messages, ...native.activities].sort(
+          (a, b) => a.sourceOrdinal - b.sourceOrdinal,
+        );
+        const prefix = nativeRows.filter((row) =>
+          input.edit
+            ? row.sourceOrdinal < nativeUser.sourceOrdinal
+            : !nativeNext || row.sourceOrdinal < nativeNext.sourceOrdinal,
+        );
+        const last = prefix.at(-1);
+        const lastNativeMessage = prefix.findLast((row) => 'role' in row);
+        const childId = ThreadIdSchema.parse(randomUUID());
+        const start = {
+          threadId: childId,
+          providerInstanceId: current.providerInstanceId,
+          cwd: workspace.path,
+          runtimeMode: current.runtimeMode,
+          autoAcceptPermissions: current.autoAcceptPermissions,
+          modelSelection: selection,
+        };
+        childSession =
+          input.edit && index === 0
+            ? await adapter.startSession(start)
+            : await adapter.forkContext({
+                threadId: current.id,
+                targetThreadId: childId,
+                ...(input.edit
+                  ? { beforeTurnId: nativeUser.nativeTurnId }
+                  : {
+                      lastTurnId:
+                        lastNativeMessage && 'nativeTurnId' in lastNativeMessage
+                          ? lastNativeMessage.nativeTurnId
+                          : undefined,
+                    }),
+                inclusiveMessageId: last?.providerRefs?.messageId,
+                exclusiveMessageId: (input.edit ? nativeUser : nativeNext)?.providerRefs?.messageId,
+                entryId: input.edit
+                  ? nativeUser.providerRefs?.entryId
+                  : last?.providerRefs?.entryId,
+                position: input.edit ? 'before' : 'at',
+              });
+        childSession = { ...childSession, providerAccountId: sourceSession.providerAccountId };
+        if (
+          adapter.kind === 'codex' &&
+          !(input.edit
+            ? nativeUser.nativeTurnId
+            : lastNativeMessage &&
+              'nativeTurnId' in lastNativeMessage &&
+              lastNativeMessage.nativeTurnId)
+        )
+          throw new HearthRuntimeError(
+            'CHAT_BRANCH_BOUNDARY',
+            'The native turn identity is unavailable.',
+          );
+        const childNative =
+          input.edit && index === 0
+            ? { ...native, messages: [], activities: [], resumeCursor: childSession.resumeCursor! }
+            : await read(childSession);
+        const childGroups = nativeUserGroups(childNative.messages, adapter.kind);
+        if (childGroups.length !== index + (input.edit ? 0 : 1))
+          throw new HearthRuntimeError(
+            'CHAT_BRANCH_BOUNDARY',
+            'The Provider returned an unexpected conversation prefix.',
+          );
+        const projected = await this.projectProviderHistory(
+          current.providerInstanceId,
+          childSession.providerAccountId,
+          childSession.resumeCursor!.provider === 'codex'
+            ? childSession.resumeCursor!.threadId
+            : childSession.resumeCursor!.sessionId,
+          childId,
+          childNative,
+        );
+        const localPrefix = full.messages.filter((message) =>
+          input.edit
+            ? message.ordinal < firstUser.ordinal
+            : !nextUser || message.ordinal < nextUser.ordinal,
+        );
+        const originalUsers = new Map<string, ChatMessage>();
+        for (const [groupIndex, group] of childGroups.entries()) {
+          const originals = localGroups[groupIndex]!;
+          for (const [blockIndex, block] of group.entries()) {
+            const original =
+              originals.length === group.length
+                ? originals[blockIndex]
+                : blockIndex === group.length - 1
+                  ? originals.at(-1)
+                  : undefined;
+            if (original) originalUsers.set(block.key, original);
+          }
+        }
+        const sourceTurns = new Map<TurnId, TurnId>();
+        const copiedMessages = new Set<string>();
+        for (const item of projected.messages) {
+          const projectedTurn = item.value.logicalTurnId ?? item.value.turnId;
+          const sourceTurn = projectedTurn ? sourceTurns.get(projectedTurn) : undefined;
+          const original =
+            item.value.role === 'user' && item.value.source !== 'agent-notification'
+              ? originalUsers.get(item.nativeKey)
+              : localPrefix.find(
+                  (message) =>
+                    !copiedMessages.has(message.id) &&
+                    (!sourceTurn || (message.logicalTurnId ?? message.turnId) === sourceTurn) &&
+                    message.role === item.value.role &&
+                    message.content === item.value.content,
+                );
+          if (original) {
+            copiedMessages.add(original.id);
+            const originalTurn = original.logicalTurnId ?? original.turnId;
+            if (projectedTurn && originalTurn && original.role === 'user')
+              sourceTurns.set(projectedTurn, originalTurn);
+            const originalUser = originalTurn
+              ? localPrefix.find(
+                  (message) =>
+                    message.role === 'user' &&
+                    message.source !== 'agent-notification' &&
+                    (message.logicalTurnId ?? message.turnId) === originalTurn,
+                )
+              : undefined;
+            item.value = {
+              ...item.value,
+              createdAt: original.createdAt,
+              updatedAt: original.updatedAt,
+              lastContentAt: original.lastContentAt,
+              turnTiming:
+                current.latestTurn?.completedAt &&
+                current.latestTurn.turnId === (original.logicalTurnId ?? original.turnId)
+                  ? {
+                      startedAt: current.latestTurn.startedAt ?? current.latestTurn.requestedAt,
+                      completedAt: current.latestTurn.completedAt,
+                    }
+                  : (original.turnTiming ??
+                    (original.role === 'assistant' && originalUser
+                      ? { startedAt: originalUser.createdAt, completedAt: original.updatedAt }
+                      : undefined)),
+              versionKey: original.versionKey ?? original.id,
+              document: await this.cloneBranchDocument(current.id, childId, original.document),
+              interactionMode: original.interactionMode,
+              interrupted: original.interrupted,
+            };
+          }
+        }
+        const copiedActivities = new Set<string>();
+        for (const item of projected.activities) {
+          const projectedTurn = item.value.logicalTurnId ?? item.value.turnId;
+          const sourceTurn = projectedTurn ? sourceTurns.get(projectedTurn) : undefined;
+          const candidates = full.activities.filter(
+            (activity) =>
+              !copiedActivities.has(activity.id) &&
+              activity.kind === item.value.kind &&
+              (!sourceTurn || (activity.logicalTurnId ?? activity.turnId) === sourceTurn),
+          );
+          // Native item identities take precedence; tool call identities are only unique within a Turn.
+          const original =
+            (item.value.itemId
+              ? candidates.find((activity) => activity.itemId === item.value.itemId)
+              : undefined) ??
+            (sourceTurn && item.value.toolCallId
+              ? candidates.find((activity) => activity.toolCallId === item.value.toolCallId)
+              : undefined);
+          if (original) {
+            copiedActivities.add(original.id);
+            item.value = {
+              ...item.value,
+              createdAt: original.createdAt,
+              updatedAt: original.updatedAt,
+              detail: original.detail ?? item.value.detail,
+              payload: { ...original.payload, historical: true },
+              interaction: original.interaction,
+              answerDetails: original.answerDetails,
+              steps: original.steps,
+              status: ['running', 'pending'].includes(original.status)
+                ? 'resolved'
+                : original.status,
+            };
+          }
+        }
+        for (const original of full.activities) {
+          if (
+            copiedActivities.has(original.id) ||
+            (input.edit
+              ? original.ordinal >= firstUser.ordinal
+              : nextUser && original.ordinal >= nextUser.ordinal)
+          )
+            continue;
+          // Locally answered interactions and execution summaries have no native transcript row.
+          if (
+            !['approval', 'user-input'].includes(original.kind) &&
+            !original.eventType.startsWith('chat.agent.')
+          )
+            continue;
+          const preceding = localPrefix.findLast((message) => message.ordinal <= original.ordinal);
+          const mapped = preceding
+            ? projected.messages.find(
+                (item) => item.value.versionKey === (preceding.versionKey ?? preceding.id),
+              )?.value
+            : undefined;
+          projected.activities.push({
+            nativeKeys: [],
+            value: {
+              ...original,
+              id: randomUUID(),
+              threadId: childId,
+              turnId: mapped?.turnId,
+              logicalTurnId: mapped?.logicalTurnId,
+              ordinal: mapped?.ordinal ?? 0,
+              status: 'resolved',
+              payload: { ...original.payload, historical: true },
+            },
+          });
+        }
+        const editDocument = input.edit
+          ? await this.cloneBranchDocument(current.id, childId, editedDocument)
+          : undefined;
+        if (editDocument) {
+          delete editDocument.sourcePlan;
+          delete editDocument.interactions;
+        }
+        if (this.closed)
+          throw new HearthRuntimeError('RUNTIME_CLOSED', 'The application is shutting down.');
+        const latest = this.requireActiveThread(current.id);
+        this.assertBranchIdle(latest);
+        if (
+          this.storage
+            .readChatPrefix(current.id)
+            .messages.findLast(
+              (message) =>
+                message.role === 'user' &&
+                message.source !== 'agent-notification' &&
+                (message.status !== 'failed' || Boolean(message.turnId)),
+            )?.id !== userMessages.at(-1)?.id
+        )
+          throw new HearthRuntimeError(
+            'CHAT_EDIT_STALE',
+            'The conversation changed while branching.',
+          );
+        const now = new Date().toISOString();
+        const revisedMessageId = ChatMessageIdSchema.parse(randomUUID());
+        const key = user.versionKey ?? user.id;
+        const sourcePath = { ...latest.branch?.path };
+        if (input.edit && !Object.hasOwn(sourcePath, key)) sourcePath[key] = latest.id;
+        const assetOwners = new Map<
+          string,
+          { threadId: ThreadId; imageIds: Set<string>; fileIds: Set<string> }
+        >();
+        const preserveAssets = (reference: {
+          threadId: ThreadId;
+          imageIds: string[];
+          fileIds: string[];
+        }) => {
+          const owned = assetOwners.get(reference.threadId) ?? {
+            threadId: reference.threadId,
+            imageIds: new Set<string>(),
+            fileIds: new Set<string>(),
+          };
+          for (const id of reference.imageIds) owned.imageIds.add(id);
+          for (const id of reference.fileIds) owned.fileIds.add(id);
+          assetOwners.set(reference.threadId, owned);
+        };
+        for (const reference of latest.contextAttachmentReferences ?? []) preserveAssets(reference);
+        preserveAssets({
+          threadId: current.id,
+          imageIds: localPrefix.flatMap(
+            (message) => message.document?.images.map((image) => image.id) ?? [],
+          ),
+          fileIds: localPrefix.flatMap(
+            (message) => message.document?.files?.map((file) => file.id) ?? [],
+          ),
+        });
+        const contextAttachmentReferences = [...assetOwners.values()]
+          .filter((owner) => owner.imageIds.size || owner.fileIds.size)
+          .map((owner) => ({
+            threadId: owner.threadId,
+            imageIds: [...owner.imageIds],
+            fileIds: [...owner.fileIds],
+          }));
+        const child = ChatThreadSchema.parse({
+          ...latest,
+          id: childId,
+          contextAttachmentReferences,
+          parentThreadId: null,
+          // Reserve suffix space without splitting a UTF-16 surrogate pair.
+          title: input.edit
+            ? latest.title
+            : `${latest.title.slice(0, 153).replace(/[\uD800-\uDBFF]$/u, '')} (fork)`,
+          branchOperationId: input.operationId,
+          branchRequestKey: requestKey,
+          branchSubmission: input.edit
+            ? {
+                sourceThreadId: current.id,
+                messageId: revisedMessageId,
+                messageKey: key,
+                content: editedContent!,
+                document: editDocument,
+              }
+            : undefined,
+          branch: input.edit
+            ? {
+                rootThreadId: root,
+                path: { ...sourcePath, [key]: childId },
+                active: true,
+                selectedAt: now,
+              }
+            : undefined,
+          editDraft: undefined,
+          draft: '',
+          draftDocument: undefined,
+          draftRevision: 0,
+          failedComposerMessageIds: undefined,
+          composerSubmissions: undefined,
+          messageQueue: undefined,
+          implementedPlans: undefined,
+          dismissedPlanMessageIds: projected.messages
+            .filter((item) => item.value.proposedPlan || extractProposedPlan(item.value.content))
+            .map((item) => item.value.id),
+          status: 'idle',
+          activeTurnId: null,
+          agentTurn: null,
+          latestTurn: null,
+          usage: undefined,
+          turnConfiguration: undefined,
+          composerBlock: undefined,
+          configurationLocked: true,
+          createdAt: now,
+          updatedAt: now,
+          messageCount: projected.messages.length,
+          nextOrdinal:
+            Math.max(
+              -1,
+              ...projected.messages.map((item) => item.value.ordinal),
+              ...projected.activities.map((item) => item.value.ordinal),
+            ) + 1,
+        });
+        const liveWorkspace = sessions.getWorkspace(current.workspaceId);
+        if (
+          input.edit &&
+          !liveWorkspace.tabs.some(
+            (tab) => tab.kind === 'chat' && tab.id === input.tabId && tab.threadId === current.id,
+          )
+        )
+          throw new HearthRuntimeError(
+            'CHAT_TAB_NOT_FOUND',
+            'The source Tab was closed while preparing the edit.',
+          );
+        if (!liveWorkspace.tabGroups.some((group) => group.id === input.targetGroupId))
+          throw new HearthRuntimeError(
+            'WORKSPACE_TAB_GROUP_NOT_FOUND',
+            'The target Tab Group was closed while branching.',
+          );
+        const nextWorkspace = input.edit
+          ? this.rebindVersion(liveWorkspace, current.id, childId)
+          : insertWorkspaceTab(
+              liveWorkspace,
+              ChatTabSchema.parse({
+                id: input.tabId,
+                kind: 'chat',
+                title: child.title,
+                status: 'ready',
+                workspaceId: child.workspaceId,
+                threadId: childId,
+                createdAt: now,
+              }),
+              input.targetGroupId,
+            );
+        const updated = input.edit
+          ? this.storage
+              .listChatThreads(current.workspaceId)
+              .filter((thread) => thread.id === current.id || thread.branch?.rootThreadId === root)
+              .map((thread) => ({
+                ...thread,
+                editDraft:
+                  thread.id === current.id
+                    ? { messageId: user.id, ...input.edit! }
+                    : thread.editDraft,
+                branch: {
+                  rootThreadId: root,
+                  path: thread.id === current.id ? sourcePath : thread.branch!.path,
+                  active: false,
+                  selectedAt: thread.branch?.selectedAt ?? now,
+                },
+              }))
+          : [];
+        this.storage.commitChatBranch({
+          thread: child,
+          session: childSession,
+          messages: projected.messages,
+          activities: projected.activities,
+          updatedThreads: updated,
+          workspaceSession: nextWorkspace,
+        });
+        committed = true;
+        this.sessions.adoptFork(childSession);
+        sessions.adoptPersistedWorkspace(nextWorkspace);
+        for (const thread of updated) this.publish(thread);
+        this.publish(child);
+        if (input.edit) {
+          const submission = {
+            commandId: ChatCommandIdSchema.parse(input.operationId),
+            threadId: childId,
+            messageId: revisedMessageId,
+            content: editedContent!,
+            document: editDocument,
+            versionKey: key,
+            createdAt: now,
+            allowQueue: false,
+          };
+          this.acceptTurn(submission);
+          await this.providerOperations.get(childId);
+          const failed = this.storage.getChatMessage(submission.messageId);
+          if (
+            (failed?.status === 'failed' && !failed.turnId) ||
+            (this.closed && !this.storage.getChatThread(childId)?.branchSubmission?.dispatched)
+          ) {
+            this.restoreUnstartedEdit(childId, sessions);
+            throw new HearthRuntimeError(
+              'CHAT_EDIT_START_FAILED',
+              'The revised message could not start. Your original conversation and edit are retained.',
+            );
+          }
+          const savedChild = this.storage.getChatThread(childId);
+          if (savedChild && failed?.turnId)
+            this.publish(
+              this.storage.saveChatThread({ ...savedChild, branchSubmission: undefined }),
+            );
+          const owner = this.storage.getChatThread(current.id);
+          if (owner && failed?.turnId)
+            this.publish(this.storage.saveChatThread({ ...owner, editDraft: undefined }));
+        }
+        return {
+          workspaceSession: sessions.getWorkspace(current.workspaceId),
+          snapshot: this.get(childId),
+        };
+      } catch (error) {
+        if (committed && input.edit && childSession)
+          this.restoreUnstartedEdit(childSession.threadId, sessions);
+        if (childSession && !committed)
+          await this.sessions.releaseRemoved(childSession).catch(() => undefined);
+        throw error;
+      } finally {
+        this.branching.delete(root);
+      }
+    });
+  }
+
+  /** Atomically creates one durable Thread and its initial Tab. */
   createTab(input: ChatTabCreateInput, sessions: SessionSnapshotStore): ChatTabCreateResult {
     const thread = this.buildThread(input);
     const current = sessions.getWorkspace(input.workspaceId);
@@ -1736,6 +2713,16 @@ export class ChatManager {
     input: ChatTabOpenInput,
     sessions: SessionSnapshotStore,
   ): Promise<ChatTabCreateResult> {
+    const original = this.requireActiveThread(input.threadId);
+    if (original.branch && !original.branch.active) {
+      const active = this.storage
+        .listChatThreads(original.workspaceId)
+        .find(
+          (thread) =>
+            thread.branch?.rootThreadId === original.branch!.rootThreadId && thread.branch.active,
+        );
+      if (active) input = { ...input, threadId: active.id };
+    }
     const snapshot = this.get(input.threadId);
     if (snapshot.thread.workspaceId !== input.workspaceId)
       throw new HearthRuntimeError(
@@ -2207,6 +3194,13 @@ export class ChatManager {
       )
         snapshot.thread = { ...snapshot.thread, composerBlock: 'active-writer' };
     }
+    snapshot.versions = snapshot.thread.branch
+      ? chatVersions(
+          snapshot.thread,
+          snapshot.messages,
+          this.storage.listChatThreads(snapshot.thread.workspaceId),
+        )
+      : [];
     snapshot.activePlan = this.storage.getChatPlan?.(threadId);
     snapshot.pendingInteractions = this.storage
       .listPendingChatActivities(threadId)
@@ -3034,7 +4028,10 @@ export class ChatManager {
   }
 
   /** Accepts a turn durably before starting any external work. */
-  private acceptTurn(input: ChatSendInput, queuedMessageId?: ChatMessageId): ChatTurnStartResult {
+  private acceptTurn(
+    input: ChatSendInput & { versionKey?: string },
+    queuedMessageId?: ChatMessageId,
+  ): ChatTurnStartResult {
     const previous = this.storage.getChatCommandReceipt?.(input.commandId);
     if (previous) {
       if (previous.threadId !== input.threadId)
@@ -3049,6 +4046,19 @@ export class ChatManager {
       };
     }
     const before = this.requireActiveThread(input.threadId);
+    if (
+      this.branching.has(before.branch?.rootThreadId ?? before.id) &&
+      input.commandId !== before.branchOperationId
+    )
+      throw new HearthRuntimeError(
+        'CHAT_BRANCH_BUSY',
+        'Wait for the conversation operation to finish.',
+      );
+    if (before.branch && !before.branch.active)
+      throw new HearthRuntimeError(
+        'CHAT_VERSION_CHANGED',
+        'Select this version before sending a message.',
+      );
     if (before.composerBlock)
       throw new HearthRuntimeError(
         'CHAT_WRITER_CONFLICT',
@@ -3136,6 +4146,7 @@ export class ChatManager {
       );
     const message = ChatMessageSchema.parse({
       id: input.messageId,
+      versionKey: input.versionKey,
       threadId: before.id,
       role: 'user',
       source: input.source ?? 'user',
@@ -3254,6 +4265,12 @@ export class ChatManager {
       if (!this.storage.getChatThread(thread.id)) return;
       if (cancelled()) return;
       this.storage.updateComposerMessage?.(message.id, { dispatched: true });
+      const pendingBranch = this.storage.getChatThread(thread.id);
+      if (pendingBranch?.branchSubmission?.messageId === message.id)
+        this.storage.saveChatThread({
+          ...pendingBranch,
+          branchSubmission: { ...pendingBranch.branchSubmission, dispatched: true },
+        });
       const result = await this.sessions.sendTurn({
         threadId: thread.id,
         input: providerContent,
@@ -3347,13 +4364,17 @@ export class ChatManager {
       const pendingSubmission = submission();
       const failureText = error instanceof Error ? error.message : String(error);
       if (
-        pendingSubmission?.dispatched &&
+        (pendingSubmission?.dispatched ||
+          this.storage.getChatThread(thread.id)?.branchSubmission?.dispatched) &&
         /timed out|timeout|connection.*(?:closed|lost)|disconnected|app-server exited|EPIPE/i.test(
           failureText,
         )
       ) {
         // A Provider transport failure is not proof that the native turn was rejected.
-        this.storage.updateComposerSubmission(pendingSubmission.commandId, { error: failureText });
+        if (pendingSubmission)
+          this.storage.updateComposerSubmission(pendingSubmission.commandId, {
+            error: failureText,
+          });
         const uncertain = this.storage.getChatThread(thread.id);
         if (uncertain) this.publish(uncertain);
         return;
@@ -3745,6 +4766,8 @@ export class ChatManager {
     }
     const openThreads = this.openChatThreadIds();
     const canStop = (threadId: ThreadId, openIds = openThreads): boolean => {
+      if (this.sessions.isRemoved(threadId))
+        return (this.sessions.cleanupRetryAt(threadId) ?? 0) <= now;
       const session = this.storage.getSession(threadId);
       const thread = this.storage.getChatThread(threadId);
       const retryAt = this.sessions.cleanupRetryAt(threadId);

@@ -1,3 +1,8 @@
+import {
+  ChatBranchInputSchema,
+  ChatVersionSelectInputSchema,
+  ChatEditDraftInputSchema,
+} from './chat.ts';
 import { RemoteRelayStatusSchema } from './remote-relay.ts';
 import { SshPortForwardSchema } from './ssh.ts';
 import { z } from 'zod';
@@ -368,6 +373,9 @@ export const RuntimeRequestSchema = z.discriminatedUnion('method', [
   ),
   request('provider.generateCommitMessage', GenerateCommitMessageInputSchema),
   request('provider.cancelCommitMessageGeneration', CancelCommitMessageGenerationInputSchema),
+  request('chat.branch.create', ChatBranchInputSchema),
+  request('chat.version.select', ChatVersionSelectInputSchema),
+  request('chat.editDraft.update', ChatEditDraftInputSchema),
   request('chat.tab.create', ChatTabCreateInputSchema),
   request('chat.tab.moveEmpty', ChatEmptyTabMoveInputSchema),
   request('chat.providerHistory.list', ProviderHistoryListInputSchema),
@@ -693,6 +701,9 @@ export const RuntimeResultSchemas = {
   'provider.maintenance.execute': ProviderMaintenanceResultSchema,
   'provider.generateCommitMessage': GenerateCommitMessageResultSchema,
   'provider.cancelCommitMessageGeneration': CancelCommitMessageGenerationResultSchema,
+  'chat.branch.create': ChatTabCreateResultSchema,
+  'chat.version.select': ChatTabCreateResultSchema,
+  'chat.editDraft.update': ChatThreadSnapshotSchema,
   'chat.tab.create': ChatTabCreateResultSchema,
   'chat.tab.moveEmpty': ChatEmptyTabMoveResultSchema,
   'chat.providerHistory.list': ProviderHistoryListResultSchema,

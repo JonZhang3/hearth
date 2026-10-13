@@ -1,3 +1,8 @@
+import type {
+  ChatBranchInput,
+  ChatVersionSelectInput,
+  ChatEditDraftInput,
+} from '@hearth/contracts';
 import type { SshPortForward } from '@hearth/contracts';
 import type {
   ExecutionHost,
@@ -518,6 +523,9 @@ export interface HearthProviderApi {
 }
 
 export interface HearthChatApi {
+  branch(input: ChatBranchInput): Promise<ChatTabCreateResult>;
+  selectVersion(input: ChatVersionSelectInput): Promise<ChatTabCreateResult>;
+  updateEditDraft(input: ChatEditDraftInput): Promise<ChatThreadSnapshot>;
   action(threadId: ThreadId, input: ChatAction): Promise<ChatActionResult>;
   /** Opens the native picker and imports selected files without exposing their source paths. */
   pickAttachments(threadId: ThreadId, imageCapacity: number): Promise<ChatAttachmentImportResult>;
@@ -854,6 +862,9 @@ const notifications: HearthNotificationApi = {
 };
 
 const chat: HearthChatApi = {
+  branch: (input) => ipcRenderer.invoke('hearth:chat:branch', input),
+  selectVersion: (input) => ipcRenderer.invoke('hearth:chat:version-select', input),
+  updateEditDraft: (input) => ipcRenderer.invoke('hearth:chat:edit-draft', input),
   action: (threadId, input) => ipcRenderer.invoke('hearth:chat:action', threadId, input),
   pickAttachments: (threadId, imageCapacity) =>
     ipcRenderer.invoke('hearth:chat:attachments-pick', threadId, imageCapacity),

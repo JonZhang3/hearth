@@ -947,6 +947,18 @@
         "canceled": "停止済み",
         "interrupted": "中断済み"
       }
+    },
+    "branching": {
+      "edit": "メッセージを編集",
+      "fork": "新しいチャットに分岐",
+      "stopFirst": "先に実行中のタスクを停止してください",
+      "versions": "メッセージのバージョン",
+      "previous": "前のバージョン",
+      "next": "次のバージョン",
+      "attach": "ファイルを添付",
+      "cancel": "キャンセル",
+      "run": "送信",
+      "starting": "開始中…"
     }
   },
   "chatTimeline": {

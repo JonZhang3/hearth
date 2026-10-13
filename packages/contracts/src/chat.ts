@@ -122,6 +122,15 @@ export const ChatMessageSchema = z.object({
   itemId: z.string().min(1).optional(),
   blockId: z.string().min(1).optional(),
   ordinal: z.number().int().nonnegative().default(0),
+  /** Stable identity of a user message across conversation versions. */
+  versionKey: z.string().optional(),
+  /** Preserves completed Turn timing when native history is copied into another Chat. */
+  turnTiming: z
+    .object({
+      startedAt: z.string().datetime(),
+      completedAt: z.string().datetime(),
+    })
+    .optional(),
   role: z.enum(['user', 'assistant']),
   source: z.enum(['user', 'agent-notification']).default('user'),
   stream: z.enum(['assistant', 'reasoning']).default('assistant'),
@@ -267,6 +276,45 @@ export const ChatThreadSchema = z.object({
     })
     .nullable()
     .default(null),
+  /** Native fork history can still refer to these owned asset paths after source deletion. */
+  contextAttachmentReferences: z
+    .array(
+      z.object({
+        threadId: ThreadIdSchema,
+        imageIds: z.array(z.string().uuid()),
+        fileIds: z.array(z.string().uuid()),
+      }),
+    )
+    .optional(),
+  /** Internal conversation versions share one navigation entry. */
+  branch: z
+    .object({
+      rootThreadId: ThreadIdSchema,
+      path: z.record(z.string(), ThreadIdSchema),
+      active: z.boolean(),
+      selectedAt: z.string().datetime(),
+    })
+    .optional(),
+  editDraft: z
+    .object({
+      messageId: ChatMessageIdSchema,
+      content: z.string().max(256 * 1024),
+      document: ChatDraftDocumentSchema.optional(),
+    })
+    .optional(),
+  branchOperationId: z.string().optional(),
+  branchRequestKey: z.string().optional(),
+  /** Retains an independent edit command through a Runtime crash before Provider startup. */
+  branchSubmission: z
+    .object({
+      dispatched: z.boolean().optional(),
+      sourceThreadId: ThreadIdSchema,
+      messageId: ChatMessageIdSchema,
+      messageKey: z.string(),
+      content: z.string().max(256 * 1024),
+      document: ChatDraftDocumentSchema.optional(),
+    })
+    .optional(),
   implementedPlans: z
     .array(
       z.object({ messageId: z.string(), targetThreadId: z.string(), targetMessageId: z.string() }),
@@ -483,6 +531,15 @@ export type ChatThreadReadInput = z.infer<typeof ChatThreadReadInputSchema>;
 
 export const ChatThreadSnapshotSchema = z.object({
   snapshotSequence: z.number().int().nonnegative(),
+  versions: z
+    .array(
+      z.object({
+        messageKey: z.string(),
+        currentThreadId: ThreadIdSchema,
+        choices: z.array(ThreadIdSchema),
+      }),
+    )
+    .optional(),
   thread: ChatThreadSchema,
   agents: z.array(ChatAgentDescriptorSchema).max(500).default([]),
   activePlan: ChatMessageSchema.optional(),
@@ -807,3 +864,27 @@ export const ArchivedChatDeleteResultSchema = z.object({
   failures: z.array(z.object({ threadId: ThreadIdSchema, message: z.string() })),
 });
 export type ArchivedChatDeleteResult = z.infer<typeof ArchivedChatDeleteResultSchema>;
+
+/** Creates an independent native context without changing the source transcript. */
+export const ChatBranchInputSchema = z.object({
+  threadId: ThreadIdSchema,
+  messageId: ChatMessageIdSchema,
+  operationId: z.string().uuid(),
+  targetGroupId: WorkspaceTabGroupIdSchema,
+  tabId: z.string().min(1),
+  edit: z
+    .object({ content: z.string().max(256 * 1024), document: ChatDraftDocumentSchema.optional() })
+    .optional(),
+});
+export type ChatBranchInput = z.infer<typeof ChatBranchInputSchema>;
+export const ChatVersionSelectInputSchema = z.object({
+  threadId: ThreadIdSchema,
+  messageKey: z.string().min(1),
+  variantThreadId: ThreadIdSchema,
+});
+export type ChatVersionSelectInput = z.infer<typeof ChatVersionSelectInputSchema>;
+export const ChatEditDraftInputSchema = z.object({
+  threadId: ThreadIdSchema,
+  draft: ChatThreadSchema.shape.editDraft.nullable(),
+});
+export type ChatEditDraftInput = z.infer<typeof ChatEditDraftInputSchema>;

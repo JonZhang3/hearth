@@ -1,3 +1,8 @@
+import {
+  ChatBranchInputSchema,
+  ChatVersionSelectInputSchema,
+  ChatEditDraftInputSchema,
+} from '@hearth/contracts';
 import { SshPortForwardSchema } from '@hearth/contracts';
 import { randomUUID } from 'node:crypto';
 import {
@@ -1635,6 +1640,28 @@ function registerDesktopHandlers(): void {
     return (await requireRuntimeClient()).request(
       'chat.tab.open',
       ChatTabOpenInputSchema.parse(input),
+    );
+  });
+  ipcMain.handle('hearth:chat:branch', async (event, input: unknown) => {
+    assertTrustedSender(event);
+    return (await requireRuntimeClient()).request(
+      'chat.branch.create',
+      ChatBranchInputSchema.parse(input),
+      120_000,
+    );
+  });
+  ipcMain.handle('hearth:chat:version-select', async (event, input: unknown) => {
+    assertTrustedSender(event);
+    return (await requireRuntimeClient()).request(
+      'chat.version.select',
+      ChatVersionSelectInputSchema.parse(input),
+    );
+  });
+  ipcMain.handle('hearth:chat:edit-draft', async (event, input: unknown) => {
+    assertTrustedSender(event);
+    return (await requireRuntimeClient()).request(
+      'chat.editDraft.update',
+      ChatEditDraftInputSchema.parse(input),
     );
   });
   ipcMain.handle('hearth:chat:tab-create', async (event, input: unknown) => {
