@@ -21,27 +21,32 @@ export function ChatQuestionHistory({ activity }: { activity: ChatActivity }) {
   const expanded = expandedItems.has(disclosureId);
   const answered = activity.status === 'done' && activity.payload.answers !== undefined;
   const questions = activity.interaction?.questions;
+  const waiting = activity.status === 'pending' || activity.status === 'running';
   if (!answered)
     return (
       <section
-        role={activity.status === 'pending' || activity.status === 'running' ? 'status' : undefined}
+        role={waiting ? 'status' : undefined}
         className="min-w-0 space-y-2 py-2 text-[length:var(--ui-font-size)] text-muted-foreground"
         aria-label={t('chatResponse.question')}
       >
-        <p className="flex items-center gap-2">
-          <HugeiconsIcon icon={HelpCircleIcon} className="size-4 shrink-0" aria-hidden="true" />
-          <span>{t('chatResponse.askingQuestions', { count: questions?.length ?? 0 })}</span>
-        </p>
-        <p className="flex items-center gap-2">
-          <HugeiconsIcon icon={Task01Icon} className="size-4 shrink-0" aria-hidden="true" />
+        <p className="flex min-h-6 items-center gap-1.5 px-0.5">
+          <span className="flex size-6 shrink-0 items-center justify-center">
+            <HugeiconsIcon icon={HelpCircleIcon} className="size-4" aria-hidden="true" />
+          </span>
           <span>
-            {t(
-              activity.status === 'pending' || activity.status === 'running'
-                ? 'chatResponse.waitingForAnswer'
-                : 'chatResponse.interrupted',
-            )}
+            {t(waiting ? 'chatResponse.askingQuestionsWaiting' : 'chatResponse.askingQuestions', {
+              count: questions?.length ?? 0,
+            })}
           </span>
         </p>
+        {!waiting ? (
+          <p className="flex min-h-6 items-center gap-1.5 px-0.5">
+            <span className="flex size-6 shrink-0 items-center justify-center">
+              <HugeiconsIcon icon={Task01Icon} className="size-4" aria-hidden="true" />
+            </span>
+            <span>{t('chatResponse.interrupted')}</span>
+          </p>
+        ) : null}
       </section>
     );
   return (
@@ -51,7 +56,7 @@ export function ChatQuestionHistory({ activity }: { activity: ChatActivity }) {
     >
       <button
         type="button"
-        className="flex items-center gap-2 rounded-sm py-1 text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+        className="flex min-h-6 items-center gap-1.5 rounded-sm px-0.5 py-1 text-left text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
         aria-expanded={expanded}
         aria-controls={detailsId}
         onClick={() =>
@@ -63,7 +68,9 @@ export function ChatQuestionHistory({ activity }: { activity: ChatActivity }) {
           })
         }
       >
-        <HugeiconsIcon icon={HelpCircleIcon} className="size-4 shrink-0" aria-hidden="true" />
+        <span className="flex size-6 shrink-0 items-center justify-center">
+          <HugeiconsIcon icon={HelpCircleIcon} className="size-4" aria-hidden="true" />
+        </span>
         <span>{t('chatResponse.askedQuestions', { count: questions?.length ?? 0 })}</span>
         <HugeiconsIcon
           icon={expanded ? ArrowDown01Icon : ArrowRight01Icon}

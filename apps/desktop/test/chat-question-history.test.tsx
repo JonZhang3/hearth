@@ -86,8 +86,7 @@ async function renderHistory(
 
 test('pending question history shows only a compact waiting summary', async () => {
   const markup = await renderHistory('pending');
-  expect(markup).toContain('Asking 3 questions');
-  expect(markup).toContain('Waiting for your answer');
+  expect(markup).toContain('Asking 3 questions, waiting for your answer');
   expect(markup).not.toContain('Choose scope');
   expect(markup).not.toContain('All providers');
 });
