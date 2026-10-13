@@ -96,6 +96,29 @@ async function run() {
   );
   host.style.maxHeight = '';
   await wait();
+  const chat = viewport.closest<HTMLElement>('[data-chat-thread]')!;
+  const previousStyle = chat.getAttribute('style');
+  const previousThumbPosition = thumb.style.transform;
+  chat.style.width = '639px';
+  chat.style.flex = 'none';
+  chat.style.height = '100%';
+  await wait();
+  check('narrow Chat hides the overview', getComputedStyle(rail).display === 'none');
+  check(
+    'hidden overview retains its thumb position',
+    thumb.style.transform === previousThumbPosition,
+  );
+  chat.style.width = '640px';
+  await wait();
+  check(
+    'restored overview retains its scroll mapping',
+    getComputedStyle(rail).display === 'block' &&
+      thumb.style.transform === previousThumbPosition &&
+      track.getAttribute('aria-valuenow') === '100',
+  );
+  if (previousStyle === null) chat.removeAttribute('style');
+  else chat.setAttribute('style', previousStyle);
+  await wait();
   const controls = document.createElement('div');
   controls.id = 'controls';
   document.body.insertBefore(controls, host);

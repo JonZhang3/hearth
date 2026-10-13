@@ -1518,7 +1518,7 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
       data-workspace-tab-anchor={tab.id}
       data-chat-thread={tab.threadId}
       data-chat-foreground={foregroundActive}
-      className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-background"
+      className="@container/chat-view relative flex min-h-0 flex-1 flex-col overflow-hidden bg-background"
     >
       <div className="relative min-h-0 flex-1">
         <div

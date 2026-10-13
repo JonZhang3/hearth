@@ -158,18 +158,23 @@ export function TimelineMinimap({
     const viewport = viewportRef.current;
     const track = trackRef.current;
     if (!viewport || !track) return;
+    const height = rootRef.current?.clientHeight ?? 0;
+    const hidden = rootRef.current?.getClientRects().length === 0;
+    // A container query can hide the rail during resizing. Keep the last visible layout so
+    // restoring it does not briefly project the thumb through a zero-height track.
     const next = {
-      height: rootRef.current?.clientHeight ?? 0,
+      height,
       scrollHeight: viewport.scrollHeight,
       scrollable: viewport.scrollHeight > viewport.clientHeight + 1,
     };
-    setMetrics((old) =>
-      old.height === next.height &&
-      old.scrollHeight === next.scrollHeight &&
-      old.scrollable === next.scrollable
+    setMetrics((old) => {
+      const visibleHeight = hidden ? old.height : next.height;
+      return old.height === visibleHeight &&
+        old.scrollHeight === next.scrollHeight &&
+        old.scrollable === next.scrollable
         ? old
-        : next,
-    );
+        : { ...next, height: visibleHeight };
+    });
     updateTimelineMinimap(viewport, thumbRef.current, track);
   };
   // Measurements may change without a viewport resize (streaming and disclosures).
@@ -343,7 +348,7 @@ export function TimelineMinimap({
       ref={rootRef}
       data-chat-minimap=""
       className={cn(
-        'pointer-events-none absolute left-0 top-4 z-10 hidden w-6 opacity-60 transition-opacity hover:opacity-100 focus-within:opacity-100 data-[dragging]:opacity-100 sm:block',
+        'pointer-events-none absolute left-0 top-4 z-10 hidden w-6 opacity-60 transition-opacity hover:opacity-100 focus-within:opacity-100 data-[dragging]:opacity-100 @min-[640px]/chat-view:block',
         !metrics.scrollable && 'invisible',
       )}
       style={{ bottom: bottomInset }}
@@ -488,8 +493,11 @@ export function updateTimelineMinimap(
   track: HTMLDivElement | null,
 ) {
   if (!thumb || !track) return;
+  // Hidden tracks have no geometry; preserve feedback until their layout is visible again.
+  const trackHeight = track.clientHeight;
+  if (trackHeight === 0) return;
   const geometry = minimapThumbGeometry(
-    track.clientHeight,
+    trackHeight,
     viewport.scrollHeight,
     viewport.clientHeight,
     viewport.scrollTop,
