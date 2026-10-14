@@ -2,7 +2,7 @@ import '../src/renderer/index.css';
 import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
-import { SkillsSettings } from '../src/renderer/features/settings/settings-page';
+import { SkillsSettings } from '../src/renderer/features/settings/skills-settings';
 import { initializeI18n, desktopI18n } from '../src/renderer/i18n';
 import { TooltipProvider } from '@hearth/ui/components/tooltip';
 import { DiscoveredProviderSkillSchema, type ProviderSkillInventory } from '@hearth/contracts';
