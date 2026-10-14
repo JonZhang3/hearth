@@ -58,6 +58,32 @@ app.whenReady().then(() => {
         });
         return;
       }
+      if (event.message === 'CHAT_IMAGE:PINCH_SCREENSHOT') {
+        const bounds = await window.webContents.executeJavaScript(`(() => {
+          const r = document.querySelector('[data-chat-image-lightbox] img').getBoundingClientRect();
+          return { left: r.left, right: r.right, width: r.width, y: r.top + r.height / 2, viewport: innerWidth };
+        })()`);
+        const screenshot = await window.webContents.capturePage();
+        const target = path.join(directory, 'portrait-pinch.png');
+        fs.writeFileSync(target, screenshot.toPNG());
+        console.log(`CHAT_IMAGE:pinch screenshot ${target}`);
+        // The fixture has a flat backdrop here. Old right edges must match the clear left side.
+        const size = screenshot.getSize();
+        const scale = size.width / bounds.viewport;
+        const pixels = screenshot.toBitmap();
+        const row = Math.floor(bounds.y * scale);
+        const reference = (row * size.width + Math.floor((bounds.left - 10) * scale)) * 4;
+        const oldRight = (bounds.left + bounds.right) / 2 + bounds.width / 0.43 / 2;
+        for (let x = Math.ceil((bounds.right + 2) * scale); x <= Math.ceil(oldRight * scale); x++) {
+          const offset = (row * size.width + x) * 4;
+          for (let channel = 0; channel < 3; channel++) {
+            if (Math.abs(pixels[offset + channel] - pixels[reference + channel]) > 2)
+              throw new Error(`Pinch left stale image pixels at x=${x}`);
+          }
+        }
+        console.log('CHAT_IMAGE:pinch backdrop pixels verified');
+        return;
+      }
       if (event.message === 'CHAT_IMAGE:RESIZE') {
         window.setSize(900, 700);
         return;

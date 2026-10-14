@@ -167,6 +167,8 @@ function ImageStage({ source, name, onOpenChange }: ChatImageLightboxProps) {
           style={{
             width: fitted.width,
             height: fitted.height,
+            // Keep continuous pinch updates composited to avoid stale fractional-scale edges.
+            willChange: 'transform',
             transform: `translate(-50%, -50%) translate(${transform.x}px, ${transform.y}px) scale(${transform.zoom})`,
             cursor: transform.zoom > 1 ? (dragging ? 'grabbing' : 'grab') : 'default',
           }}

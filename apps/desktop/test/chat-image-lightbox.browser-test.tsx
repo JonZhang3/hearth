@@ -20,7 +20,7 @@ async function run() {
   await initializeI18n(['en']);
   const fixtures = [
     { name: 'landscape.png', width: 2400, height: 1200 },
-    { name: 'portrait.png', width: 600, height: 1800 },
+    { name: 'portrait.png', width: 240, height: 2400 },
     { name: 'small.png', width: 80, height: 40 },
   ].map((item) => {
     const canvas = document.createElement('canvas');
@@ -180,6 +180,35 @@ async function run() {
   check('backdrop dismisses', !lightbox());
   await open(1);
   check('portrait fits', image().getBoundingClientRect().height <= stage().clientHeight);
+  const portraitHeight = image().getBoundingClientRect().height;
+  const stageBounds = stage().getBoundingClientRect();
+  for (let frame = 0; frame < 60; frame++) {
+    const pinch = new WheelEvent('wheel', {
+      ctrlKey: true,
+      deltaY: -Math.log(0.43) / 0.01 / 60,
+      clientX: stageBounds.right - 40,
+      clientY: stageBounds.top + 40,
+      bubbles: true,
+      cancelable: true,
+    });
+    stage().dispatchEvent(pinch);
+    check(`continuous pinch ${frame} prevents page zoom`, pinch.defaultPrevented);
+    await new Promise(requestAnimationFrame);
+  }
+  await wait();
+  const shrunk = image().getBoundingClientRect();
+  check('continuous pinch reaches 43 percent', button('Reset zoom').textContent === '43%');
+  check(
+    'continuous pinch scales portrait geometry',
+    Math.abs(shrunk.height / portraitHeight - 0.43) < 0.001,
+  );
+  check(
+    'small portrait remains centered',
+    Math.abs((shrunk.left + shrunk.right) / 2 - (stageBounds.left + stageBounds.right) / 2) < 1,
+  );
+  check('pinch keeps a single image', lightbox().querySelectorAll('img').length === 1);
+  console.log('CHAT_IMAGE:PINCH_SCREENSHOT');
+  await wait(700);
   document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
   await wait();
   check('Escape dismisses message image', !lightbox());
