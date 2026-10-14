@@ -1,3 +1,5 @@
+import { allocateSessionMcpAliases } from '../../managed-mcp.ts';
+import type { SessionMcpAccess } from '../../managed-mcp.ts';
 import type { ForkContextInput } from '../../provider-adapter.ts';
 import type {
   ApprovalResponseInput,
@@ -286,6 +288,7 @@ export class CodexAdapter implements ProviderAdapter {
     private readonly processRegistry?: InternalProcessRegistry,
     private readonly chatAgentTools?: ChatAgentToolExecutor,
     private readonly environmentOverrides: NodeJS.ProcessEnv = {},
+    private readonly sessionMcp?: SessionMcpAccess,
   ) {}
 
   hasSession(threadId: ThreadId): boolean {
@@ -737,9 +740,52 @@ export class CodexAdapter implements ProviderAdapter {
         'codex',
       );
     await this.stopSession(input.threadId);
-    const client = this.createClient(input.cwd, input.threadId);
+    // Read the effective configuration before preparing overrides. Codex rejects disabled
+    // placeholder tables without a transport, so absent native names must stay absent.
+    const bindings = (await this.sessionMcp?.prepare(this.config, input.threadId)) ?? [];
+    const nativeNames = new Set<string>();
+    if (bindings.length) {
+      const probe = this.createClient(input.cwd);
+      try {
+        await this.initialize(probe);
+        const effective = asRecord(asRecord(await probe.request('config/read', {}))?.config);
+        for (const name of Object.keys(asRecord(effective?.mcp_servers) ?? {}))
+          nativeNames.add(name);
+      } catch (error) {
+        this.sessionMcp?.release(input.threadId);
+        throw error;
+      } finally {
+        await probe.close();
+      }
+    }
+    const aliases = allocateSessionMcpAliases(bindings, nativeNames);
+    const overrides = aliases.flatMap((binding) => [
+      ...(nativeNames.has(binding.name) ? [`mcp_servers.${binding.name}.enabled=false`] : []),
+      `mcp_servers.${binding.alias}={enabled=${binding.enabled},url=${JSON.stringify(binding.url)},http_headers={Authorization=${JSON.stringify(binding.headers.Authorization)}}}`,
+    ]);
+    const client = this.createClient(input.cwd, input.threadId, overrides);
     try {
       await this.initialize(client);
+      if (aliases.length) {
+        const effective = asRecord(
+          asRecord(await client.request('config/read', {}))?.config,
+        )?.mcp_servers;
+        const entries = asRecord(effective);
+        if (
+          aliases.some(
+            (binding) =>
+              (entries?.[binding.name] !== undefined &&
+                asRecord(entries[binding.name])?.enabled !== false) ||
+              asRecord(entries?.[binding.alias])?.url !== binding.url ||
+              asRecord(entries?.[binding.alias])?.enabled !== binding.enabled,
+          )
+        )
+          throw new HearthRuntimeError(
+            'MCP_INTERFACE_UNAVAILABLE',
+            'MCP_INTERFACE_UNAVAILABLE',
+            false,
+          );
+      }
       const effort = getReasoningEffort(input.modelSelection);
       const serviceTier = getFastMode(input.modelSelection);
       const openResult = CodexThreadResultSchema.parse(
@@ -818,7 +864,11 @@ export class CodexAdapter implements ProviderAdapter {
       );
       return session;
     } catch (error) {
-      await client.close();
+      try {
+        await client.close();
+      } finally {
+        this.sessionMcp?.release(input.threadId);
+      }
       throw error;
     }
   }
@@ -1303,6 +1353,7 @@ export class CodexAdapter implements ProviderAdapter {
     context.manualCompactionCompletion = undefined;
     context.manualCompaction = false;
     await context.client.close();
+    this.sessionMcp?.release(threadId);
     this.sessions.delete(threadId);
     this.queue.push(
       runtimeEvent(this.config, 'session.exited', { reason: 'stopped' }, { threadId }),
@@ -1314,7 +1365,11 @@ export class CodexAdapter implements ProviderAdapter {
     this.queue.close();
   }
 
-  private createClient(cwd: string, threadId?: ThreadId): CodexAppServerClient {
+  private createClient(
+    cwd: string,
+    threadId?: ThreadId,
+    configOverrides: string[] = [],
+  ): CodexAppServerClient {
     const home = this.config.homePath ? { CODEX_HOME: this.config.homePath } : {};
     return new CodexAppServerClient(
       this.config.binaryPath,
@@ -1322,6 +1377,7 @@ export class CodexAdapter implements ProviderAdapter {
       { ...providerEnvironment(this.config, this.environmentOverrides), ...home },
       this.processRegistry,
       { threadId, label: this.config.displayName },
+      configOverrides,
     );
   }
 
@@ -2166,7 +2222,8 @@ export class CodexAdapter implements ProviderAdapter {
   }
 
   private handleProcessExit(context: CodexContext, error: Error): void {
-    if (!this.sessions.has(context.session.threadId)) return;
+    if (this.sessions.get(context.session.threadId) !== context) return;
+    this.sessionMcp?.release(context.session.threadId);
     const turnId = context.session.activeTurnId;
     if (turnId)
       this.queue.push(

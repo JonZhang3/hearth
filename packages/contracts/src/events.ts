@@ -28,6 +28,7 @@ import {
 export const RuntimeEventTypeSchema = z.enum([
   'provider.changed',
   'provider.skills.changed',
+  'provider.mcp.changed',
   'provider.accountUsage.updated',
   'session.started',
   'session.state.changed',

@@ -29,6 +29,51 @@ async function start(): Promise<void> {
   const shellPath = await resolveRuntimeShellPath();
   if (shellPath) process.env.PATH = shellPath;
   host = new RuntimeHost(databasePath, historyPath, runtimeInstanceId, workRoot);
+  let releaseMcpStartup!: () => void;
+  host.providers.mcp.setStartupGate(
+    new Promise<void>((resolve) => {
+      releaseMcpStartup = resolve;
+    }),
+  );
+  process.parentPort?.on('message', (event) => {
+    if (event.data?.type === 'mcp.renderer.ready') releaseMcpStartup();
+  });
+  const vaultPending = new Map<
+    string,
+    {
+      resolve(value: string): void;
+      reject(error: Error): void;
+      timer: ReturnType<typeof setTimeout>;
+    }
+  >();
+  const vaultRequest = (operation: string, value: string): Promise<string> =>
+    new Promise((resolve, reject) => {
+      const id = randomUUID();
+      const timer = setTimeout(() => {
+        vaultPending.delete(id);
+        reject(new Error('MCP_SECURE_STORAGE_UNAVAILABLE'));
+      }, 30_000);
+      vaultPending.set(id, { resolve, reject, timer });
+      process.parentPort?.postMessage({ type: 'mcp.vault.request', id, operation, value });
+    });
+  host.providers.mcp.setSecretVault({
+    encrypt: (value) => vaultRequest('encrypt', value),
+    decrypt: (value) => vaultRequest('decrypt', value),
+    openAuthorization: async (value) => {
+      await vaultRequest('openAuthorization', value);
+    },
+  });
+  process.parentPort?.on('message', (event) => {
+    const message = event.data;
+    if (message?.type !== 'mcp.vault.result') return;
+    const pending = vaultPending.get(message.id);
+    if (!pending) return;
+    vaultPending.delete(message.id);
+    clearTimeout(pending.timer);
+    if (message.error) pending.reject(new Error('MCP_SECURE_STORAGE_UNAVAILABLE'));
+    else if (typeof message.result === 'string') pending.resolve(message.result);
+    else pending.reject(new Error('MCP_SECURE_STORAGE_UNAVAILABLE'));
+  });
   const cliPending = new Map<
     string,
     { resolve: (result: SkillCliResult) => void; reject: (error: Error) => void }

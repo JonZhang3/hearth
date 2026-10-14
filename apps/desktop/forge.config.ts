@@ -154,6 +154,7 @@ const config: ForgeConfig = {
     icon: appIconBase,
     extraResource: [
       join(__dirname, '.skills-cli'),
+      join(__dirname, '.pi-sdk'),
       fontListResource,
       nodePtyResource,
       runtimeNodeModulesResource,
@@ -169,9 +170,11 @@ const config: ForgeConfig = {
   hooks: {
     preStart: async () => {
       execFileSync(process.execPath, [join(__dirname, 'scripts', 'prepare-skills-cli.cjs')]);
+      execFileSync(process.execPath, [join(__dirname, 'scripts', 'prepare-pi-sdk.cjs')]);
     },
     prePackage: async () => {
       execFileSync(process.execPath, [join(__dirname, 'scripts', 'prepare-skills-cli.cjs')]);
+      execFileSync(process.execPath, [join(__dirname, 'scripts', 'prepare-pi-sdk.cjs')]);
       execFileSync('bun', ['run', 'relay:build'], {
         cwd: join(__dirname, '..', '..'),
         stdio: 'inherit',

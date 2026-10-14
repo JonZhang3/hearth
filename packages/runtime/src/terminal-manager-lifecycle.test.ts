@@ -71,6 +71,8 @@ test.each([
     let registeredShellConfig: unknown;
     let cleared = false;
     let spawnCount = 0;
+    let preparedMcp = 0;
+    let releasedMcp = 0;
     const manager = new TerminalManager(
       RuntimeInstanceIdSchema.parse('runtime-provider-env'),
       {
@@ -115,6 +117,18 @@ test.each([
             HOME: '/instance-home',
             CLAUDE_CONFIG_DIR: '/original-account',
             INSTANCE_TOKEN: 'fake-bound',
+          },
+        };
+      },
+      async (_instance, launch) => {
+        preparedMcp++;
+        let released = false;
+        return {
+          ...launch,
+          args: [...launch.args, '--mcp-fixture'],
+          releaseMcp() {
+            if (!released) releasedMcp++;
+            released = true;
           },
         };
       },
@@ -163,7 +177,9 @@ test.each([
       });
       sessionId = created.session.id;
       expect(resolved).toEqual(legacy ? [] : [['claude-instance', directory, accountId]]);
+      expect(preparedMcp).toBe(legacy ? 0 : 1);
       if (failLauncher) {
+        expect(releasedMcp).toBe(legacy ? 0 : 1);
         expect(cleared).toBeTrue();
         expect(spawnCount).toBe(2);
         expect(spawned?.agentLaunch).toBeUndefined();
@@ -189,7 +205,9 @@ test.each([
       expect(spawned?.agentLaunch).toEqual({
         agent: 'claude',
         executable: '/custom/claude',
-        args: legacy ? ['--resume', 'session-owned'] : ['--verbose', '--resume', 'session-owned'],
+        args: legacy
+          ? ['--resume', 'session-owned']
+          : ['--verbose', '--mcp-fixture', '--resume', 'session-owned'],
       });
       const home = legacy ? legacyHome : '/instance-home';
       expect(registeredConfig).toEqual({
@@ -206,6 +224,7 @@ test.each([
       try {
         if (sessionId) internals.sessions.get(sessionId)!.session.state = 'exited';
         await manager.closeAll();
+        expect(releasedMcp).toBe(legacy ? 0 : 1);
         await rm(directory, { recursive: true, force: true });
       } finally {
         if (previousHome === undefined) delete process.env.HOME;

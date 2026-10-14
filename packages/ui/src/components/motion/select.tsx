@@ -1,7 +1,7 @@
 'use client';
 // beui.dev/components/motion/select
 
-import { ArrowDown01Icon, Tick02Icon } from '@hugeicons/core-free-icons';
+import { ArrowDown01Icon, MinusSignIcon, Tick02Icon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import {
   motion,
@@ -46,7 +46,8 @@ const ITEM_VARIANTS: Variants = {
 type SelectPlacement = 'bottom' | 'top';
 
 interface SelectContextValue {
-  value: string | undefined;
+  value: string | string[] | undefined;
+  multiple: boolean;
   open: boolean;
   setOpen(open: boolean): void;
   select(value: string): void;
@@ -73,10 +74,7 @@ function useSelectContext(component: string) {
   return context;
 }
 
-export interface SelectProps {
-  value?: string;
-  defaultValue?: string;
-  onValueChange?(value: string): void;
+interface SelectBaseProps {
   open?: boolean;
   defaultOpen?: boolean;
   onOpenChange?(open: boolean): void;
@@ -84,19 +82,37 @@ export interface SelectProps {
   className?: string;
   children: ReactNode;
 }
+/** Multiple selection toggles values without closing the list or moving option focus. */
+export type SelectProps = SelectBaseProps &
+  (
+    | {
+        multiple?: false;
+        value?: string;
+        defaultValue?: string;
+        onValueChange?(value: string): void;
+      }
+    | {
+        multiple: true;
+        value?: string[];
+        defaultValue?: string[];
+        onValueChange?(value: string[]): void;
+      }
+  );
 
 /** Owns selection, disclosure, option labels, and focus recovery for one Select. */
-export function Select({
-  value,
-  defaultValue,
-  onValueChange,
-  open: openProp,
-  defaultOpen = false,
-  onOpenChange,
-  disabled = false,
-  className,
-  children,
-}: SelectProps) {
+export function Select(props: SelectProps) {
+  const {
+    value,
+    defaultValue,
+    onValueChange,
+    multiple = false,
+    open: openProp,
+    defaultOpen = false,
+    onOpenChange,
+    disabled = false,
+    className,
+    children,
+  } = props;
   const reduce = useReducedMotion() ?? false;
   const baseId = useId();
   const rootRef = useRef<HTMLDivElement>(null);
@@ -122,12 +138,21 @@ export function Select({
 
   const select = useCallback(
     (nextValue: string) => {
+      if (props.multiple) {
+        const values = Array.isArray(currentValue) ? currentValue : [];
+        const next = values.includes(nextValue)
+          ? values.filter((value) => value !== nextValue)
+          : [...values, nextValue];
+        if (!controlled) setInternalValue(next);
+        props.onValueChange?.(next);
+        return;
+      }
       if (!controlled) setInternalValue(nextValue);
-      onValueChange?.(nextValue);
+      props.onValueChange?.(nextValue);
       setOpen(false);
       requestAnimationFrame(() => triggerRef.current?.focus({ preventScroll: true }));
     },
-    [controlled, onValueChange, setOpen],
+    [controlled, currentValue, multiple, onValueChange, setOpen],
   );
 
   const register = useCallback((optionValue: string, label: ReactNode) => {
@@ -150,8 +175,20 @@ export function Select({
     const handlePointerDown = (event: PointerEvent) => {
       if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
     };
+    // Intercept before Dialog's document listener so Escape closes only the active list.
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || !rootRef.current?.contains(event.target as Node)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setOpen(false);
+      requestAnimationFrame(() => triggerRef.current?.focus({ preventScroll: true }));
+    };
+    window.addEventListener('keydown', handleEscape, true);
     window.addEventListener('pointerdown', handlePointerDown);
-    return () => window.removeEventListener('pointerdown', handlePointerDown);
+    return () => {
+      window.removeEventListener('pointerdown', handlePointerDown);
+      window.removeEventListener('keydown', handleEscape, true);
+    };
   }, [open, setOpen]);
 
   useEffect(() => {
@@ -161,6 +198,7 @@ export function Select({
   const context = useMemo<SelectContextValue>(
     () => ({
       value: currentValue,
+      multiple,
       open,
       setOpen,
       select,
@@ -181,6 +219,7 @@ export function Select({
     [
       baseId,
       currentValue,
+      multiple,
       disabled,
       labels,
       open,
@@ -203,13 +242,25 @@ export function Select({
 }
 
 export interface SelectValueProps {
+  children?: ReactNode;
   placeholder?: ReactNode;
   className?: string;
 }
 
-export function SelectValue({ placeholder, className }: SelectValueProps) {
+export function SelectValue({ placeholder, className, children }: SelectValueProps) {
   const context = useSelectContext('SelectValue');
-  const label = context.labelFor(context.value);
+  const label =
+    children ??
+    (Array.isArray(context.value)
+      ? context.value.length
+        ? context.value.map((value, index) => (
+            <span key={value} className="inline-flex items-center gap-1.5">
+              {index > 0 && <span aria-hidden="true">,</span>}
+              {context.labelFor(value) ?? value}
+            </span>
+          ))
+        : undefined
+      : context.labelFor(context.value));
   return (
     <span
       className={cn(
@@ -407,6 +458,7 @@ export function SelectContent({
     const currentIndex = options.indexOf(document.activeElement as HTMLButtonElement);
     if (event.key === 'Escape') {
       event.preventDefault();
+      event.stopPropagation();
       context.setOpen(false);
       requestAnimationFrame(() => context.triggerRef.current?.focus({ preventScroll: true }));
       return;
@@ -421,6 +473,7 @@ export function SelectContent({
       focusSelectOption(options[nextIndex]);
       return;
     }
+    if (event.key === ' ' || event.key === 'Enter') return;
     if (event.key.length !== 1 || event.ctrlKey || event.metaKey || event.altKey) return;
     typeaheadRef.current += event.key.toLocaleLowerCase();
     if (typeaheadTimerRef.current !== undefined) window.clearTimeout(typeaheadTimerRef.current);
@@ -442,6 +495,7 @@ export function SelectContent({
       ref={context.contentRef}
       id={context.listId}
       role="listbox"
+      aria-multiselectable={context.multiple || undefined}
       aria-labelledby={context.triggerId}
       aria-hidden={!context.open}
       inert={!context.open}
@@ -535,6 +589,8 @@ export interface SelectItemProps extends Omit<
   children: ReactNode;
   label?: ReactNode;
   textValue?: string;
+  /** Overrides the visual state for bulk actions; partial selection is announced as unselected. */
+  selected?: boolean | 'indeterminate';
 }
 
 export function SelectItem({
@@ -544,11 +600,14 @@ export function SelectItem({
   textValue,
   className,
   disabled,
+  selected: selectedProp,
   onClick,
   ...props
 }: SelectItemProps) {
   const context = useSelectContext('SelectItem');
-  const selected = context.value === value;
+  const selected =
+    selectedProp ??
+    (Array.isArray(context.value) ? context.value.includes(value) : context.value === value);
   const accessibleText = textValue ?? (typeof children === 'string' ? children : value);
   const selectedLabel = label ?? (typeof children === 'string' ? children : accessibleText);
 
@@ -563,16 +622,19 @@ export function SelectItem({
         {...props}
         type="button"
         role="option"
-        aria-selected={selected}
+        aria-selected={selected === true}
+        data-selection-state={
+          selected === 'indeterminate' ? 'indeterminate' : selected ? 'selected' : 'unselected'
+        }
         data-text-value={accessibleText}
-        disabled={disabled}
+        disabled={disabled || context.disabled}
         onClick={(event) => {
           onClick?.(event);
           if (!event.defaultPrevented) context.select(value);
         }}
         className={cn(
           'flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[length:var(--ui-font-size)] outline-none transition-colors',
-          selected
+          selected === true
             ? 'bg-muted text-foreground'
             : 'text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:bg-muted focus-visible:text-foreground',
           'disabled:pointer-events-none disabled:opacity-50',
@@ -581,7 +643,11 @@ export function SelectItem({
       >
         <span className="flex min-w-0 flex-1 items-center gap-1.5">{children}</span>
         {selected ? (
-          <HugeiconsIcon icon={Tick02Icon} className="size-3.5 shrink-0" aria-hidden="true" />
+          <HugeiconsIcon
+            icon={selected === 'indeterminate' ? MinusSignIcon : Tick02Icon}
+            className="size-3.5 shrink-0"
+            aria-hidden="true"
+          />
         ) : null}
       </button>
     </motion.li>

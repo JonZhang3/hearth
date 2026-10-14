@@ -2394,6 +2394,9 @@ describe('provider regression coverage', () => {
     const selected = { provider: 'deepseek', id: 'deepseek-flash' };
     let createdWith: Record<string, unknown> | undefined;
     const sdk = {
+      createCodemodeExtension: () => () => undefined,
+      createToolSearchExtension: () => () => undefined,
+      createMcpExtension: () => () => undefined,
       createAgentSessionServices: async () => ({
         modelRuntime: {
           getModel: (provider: string, modelId: string) =>

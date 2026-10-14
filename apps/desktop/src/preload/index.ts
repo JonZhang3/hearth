@@ -1,9 +1,17 @@
+import { McpAuthorizeResultSchema } from '@hearth/contracts';
 import type {
   ChatBranchInput,
   ChatVersionSelectInput,
   ChatEditDraftInput,
 } from '@hearth/contracts';
 import type { SshPortForward } from '@hearth/contracts';
+import type { McpAddInput, McpInventory, McpSetEnabledInput } from '@hearth/contracts';
+import type {
+  McpEditReadInput,
+  McpEditUpdateInput,
+  McpEditSnapshot,
+  McpEditResult,
+} from '@hearth/contracts';
 import type {
   ExecutionHost,
   RuntimeMethod,
@@ -477,6 +485,26 @@ export interface HearthProviderApi {
   ): Promise<RuntimeResult<M>>;
 
   list(): Promise<ProviderSettingsEntry[]>;
+  authorizeMcp(input: {
+    managedId: string;
+    action: 'start' | 'cancel' | 'revoke';
+  }): Promise<{ managedId: string; state: import('@hearth/contracts').McpAuthState }>;
+  adoptMcp(input: McpEditReadInput): Promise<McpEditSnapshot>;
+  onMcpChanged(
+    listener: (value: {
+      name?: string;
+      managedId: string;
+      state: import('@hearth/contracts').McpAuthState;
+    }) => void,
+  ): () => void;
+  listMcp(providerInstanceId: ProviderInstanceId): Promise<McpInventory>;
+  addMcp(input: McpAddInput): Promise<McpInventory>;
+  setMcpEnabled(input: McpSetEnabledInput): Promise<McpInventory>;
+  readMcpEdit(input: McpEditReadInput): Promise<McpEditSnapshot>;
+  releaseMcpEdit(editId: string): Promise<{ released: true }>;
+  updateMcp(input: McpEditUpdateInput): Promise<McpEditResult>;
+  retryMcpEdit(operationId: string): Promise<McpEditResult>;
+  removeMcp(editId: string): Promise<McpEditResult>;
   listSkills(forceReload?: boolean): Promise<ProviderSkillInventory>;
   checkSkillUpdates(force?: boolean): Promise<ProviderSkillInventory>;
   updateSkill(skillId: string): Promise<ProviderSkillInventory>;
@@ -687,6 +715,7 @@ export interface HearthDesktopApi {
   };
   readonly lifecycle: {
     notifyReady(): void;
+    notifyPaintReady(): void;
     /** Invalidates volatile Renderer caches after Runtime replacement. */
     onRuntimeRestart(listener: () => void): () => void;
     onBeforeClose(
@@ -782,6 +811,26 @@ const providers: HearthProviderApi = {
     ipcRenderer.invoke('hearth:provider:host-request', { host, method, params }),
   list: () => ipcRenderer.invoke('hearth:provider:list'),
   listSkills: (forceReload) => ipcRenderer.invoke('hearth:provider:skills:list', forceReload),
+  authorizeMcp: (input) => ipcRenderer.invoke('hearth:provider:mcp:authorize', input),
+  adoptMcp: (input) => ipcRenderer.invoke('hearth:provider:mcp:adopt', input),
+  onMcpChanged: (listener) => {
+    const handler = (_event: import('electron').IpcRendererEvent, value: unknown) => {
+      const parsed = McpAuthorizeResultSchema.safeParse(value);
+      if (parsed.success) listener(parsed.data);
+    };
+    ipcRenderer.on('hearth:provider:mcp:changed', handler);
+    return () => ipcRenderer.removeListener('hearth:provider:mcp:changed', handler);
+  },
+  listMcp: (providerInstanceId) =>
+    ipcRenderer.invoke('hearth:provider:mcp:list', providerInstanceId),
+  removeMcp: (editId) => ipcRenderer.invoke('hearth:provider:mcp:remove', { editId }),
+  addMcp: (input) => ipcRenderer.invoke('hearth:provider:mcp:add', input),
+  setMcpEnabled: (input) => ipcRenderer.invoke('hearth:provider:mcp:set-enabled', input),
+  readMcpEdit: (input) => ipcRenderer.invoke('hearth:provider:mcp:edit-read', input),
+  releaseMcpEdit: (editId) => ipcRenderer.invoke('hearth:provider:mcp:edit-release', { editId }),
+  updateMcp: (input) => ipcRenderer.invoke('hearth:provider:mcp:edit-update', input),
+  retryMcpEdit: (operationId) =>
+    ipcRenderer.invoke('hearth:provider:mcp:edit-retry', { operationId }),
   checkSkillUpdates: (force) => ipcRenderer.invoke('hearth:provider:skills:check-updates', force),
   updateSkill: (skillId) => ipcRenderer.invoke('hearth:provider:skills:update', skillId),
   onSkillsChanged: (listener) => {
@@ -1271,6 +1320,7 @@ const desktopApi: HearthDesktopApi = {
   },
   lifecycle: {
     notifyReady: () => ipcRenderer.send('hearth:lifecycle:ready'),
+    notifyPaintReady: () => ipcRenderer.send('hearth:lifecycle:paint-ready'),
     onRuntimeRestart: (listener) => {
       const handler = (): void => listener();
       ipcRenderer.on('hearth:lifecycle:runtime-restart', handler);

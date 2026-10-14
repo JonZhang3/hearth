@@ -1,3 +1,6 @@
+import { allocateSessionMcpAliases } from '../managed-mcp.ts';
+import type { SessionMcpAccess } from '../managed-mcp.ts';
+import { loadPiSdk, loadPiAi, loadPiMcpSupport } from './sdk-loader.ts';
 import type { ForkContextInput } from '../provider-adapter.ts';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -121,11 +124,12 @@ export class PiAdapter implements ProviderAdapter {
     readonly config: ProviderInstanceConfig,
     private readonly processRegistry?: InternalProcessRegistry,
     private readonly chatAgentTools?: ChatAgentToolExecutor,
+    private readonly sessionMcp?: SessionMcpAccess,
   ) {}
 
   /** Lists sessions from the configured Pi data directory for the selected Workspace. */
   async listHistory(cwd: string): Promise<NativeHistorySession[]> {
-    const sdk: any = await import('@earendil-works/pi-coding-agent');
+    const sdk: any = await loadPiSdk();
     const sessionDir = resolvePiSessionDirectory(cwd, this.agentDir());
     const sessions = await sdk.SessionManager.list(cwd, sessionDir);
     return sessions
@@ -150,7 +154,7 @@ export class PiAdapter implements ProviderAdapter {
         false,
         'pi',
       );
-    const sdk: any = await import('@earendil-works/pi-coding-agent');
+    const sdk: any = await loadPiSdk();
     const manager = sdk.SessionManager.open(sessionFile, undefined, cwd);
     const messages: NativeHistoryTranscript['messages'] = [];
     const activities: NativeHistoryTranscript['activities'] = [];
@@ -295,13 +299,18 @@ export class PiAdapter implements ProviderAdapter {
         'pi',
       );
     await this.stopSession(input.threadId).catch(() => undefined);
-    const sdk: any = await import('@earendil-works/pi-coding-agent');
+    const sdk: any = await loadPiSdk();
     const agentDir = this.agentDir();
     const sessionManager = sessionFile
       ? sdk.SessionManager.open(sessionFile, undefined, input.cwd)
-      : sdk.SessionManager.create(input.cwd);
-    const sessionRuntime = await this.createSessionRuntime(sdk, input, sessionManager);
-    return this.attachRuntime(input, sessionRuntime);
+      : sdk.SessionManager.create(input.cwd, resolvePiSessionDirectory(input.cwd, agentDir));
+    try {
+      const sessionRuntime = await this.createSessionRuntime(sdk, input, sessionManager);
+      return await this.attachRuntime(input, sessionRuntime);
+    } catch (error) {
+      this.sessionMcp?.release(input.threadId);
+      throw error;
+    }
   }
 
   async sendTurn(input: SendTurnInput): Promise<TurnStartResult> {
@@ -476,7 +485,7 @@ export class PiAdapter implements ProviderAdapter {
         false,
         'pi',
       );
-    const sdk: any = await import('@earendil-works/pi-coding-agent');
+    const sdk: any = await loadPiSdk();
     const manager = sdk.SessionManager.open(sourceFile, undefined, source.session.cwd);
     const inputBase = {
       threadId: input.targetThreadId ?? ThreadIdSchema.parse(randomUUID()),
@@ -486,29 +495,37 @@ export class PiAdapter implements ProviderAdapter {
       autoAcceptPermissions: source.session.autoAcceptPermissions,
       modelSelection: source.session.modelSelection,
     };
-    const runtime = await this.createSessionRuntime(sdk, inputBase, manager);
-    const result = await runtime.fork(input.entryId, {
-      position: input.position ?? 'at',
+    const runtime = await this.createSessionRuntime(sdk, inputBase, manager).catch((error) => {
+      this.sessionMcp?.release(inputBase.threadId);
+      throw error;
     });
-    if (result.cancelled) {
-      await runtime.dispose();
-      throw new HearthRuntimeError(
-        'PI_FORK_CANCELLED',
-        'Pi cancelled the session fork.',
-        false,
-        'pi',
+    try {
+      const result = await runtime.fork(input.entryId, {
+        position: input.position ?? 'at',
+      });
+      if (result.cancelled) {
+        throw new HearthRuntimeError(
+          'PI_FORK_CANCELLED',
+          'Pi cancelled the session fork.',
+          false,
+          'pi',
+        );
+      }
+      const child = await this.attachRuntime(inputBase, runtime);
+      this.queue.push(
+        runtimeEvent(
+          this.config,
+          'thread.forked',
+          { sourceThreadId: input.threadId, forkPoint: input.entryId },
+          { threadId: child.threadId },
+        ),
       );
+      return child;
+    } catch (error) {
+      await runtime.dispose().catch(() => undefined);
+      this.sessionMcp?.release(inputBase.threadId);
+      throw error;
     }
-    const child = await this.attachRuntime(inputBase, runtime);
-    this.queue.push(
-      runtimeEvent(
-        this.config,
-        'thread.forked',
-        { sourceThreadId: input.threadId, forkPoint: input.entryId },
-        { threadId: child.threadId },
-      ),
-    );
-    return child;
   }
 
   async compact(input: { threadId: ThreadId; instructions?: string }): Promise<void> {
@@ -596,7 +613,7 @@ export class PiAdapter implements ProviderAdapter {
     input: ProviderSkillDiscoveryInput,
   ): Promise<ProviderDiscoveredSkill[]> {
     if (signal.aborted) throw signal.reason;
-    const sdk: any = await import('@earendil-works/pi-coding-agent');
+    const sdk: any = await loadPiSdk();
     const loader = new sdk.DefaultResourceLoader({
       cwd: input.cwd,
       agentDir: this.agentDir(),
@@ -688,6 +705,7 @@ export class PiAdapter implements ProviderAdapter {
     context.extensionUi.clear();
     context.unsubscribe();
     await context.sessionRuntime.dispose().catch(() => undefined);
+    this.sessionMcp?.release(threadId);
     this.sessions.delete(threadId);
     this.queue.push(
       runtimeEvent(this.config, 'session.exited', { reason: 'stopped' }, { threadId }),
@@ -702,7 +720,7 @@ export class PiAdapter implements ProviderAdapter {
   private async discoverModels(signal: AbortSignal): Promise<ProviderModel[]> {
     const models = await this.discoverModelsWithRpc(signal);
     if (signal.aborted) throw signal.reason;
-    const sdk: any = await import('@earendil-works/pi-coding-agent');
+    const sdk: any = await loadPiSdk();
     const services = await sdk.createAgentSessionServices({
       cwd: process.cwd(),
       agentDir: this.agentDir(),
@@ -883,9 +901,66 @@ export class PiAdapter implements ProviderAdapter {
       agentDir: string;
       sessionManager: any;
     }) => {
+      const mcp = await loadPiMcpSupport();
+      const bindings = (await this.sessionMcp?.prepare(this.config, input.threadId)) ?? [];
       const services = await sdk.createAgentSessionServices({
         cwd: options.cwd,
         agentDir: options.agentDir,
+        resourceLoaderOptions: {
+          extensionFactories: [
+            {
+              name: 'codemode',
+              builtin: true,
+              replaceable: true,
+              factory: sdk.createCodemodeExtension(),
+            },
+            {
+              name: 'tool-search',
+              builtin: true,
+              replaceable: true,
+              factory: sdk.createToolSearchExtension(),
+            },
+            {
+              name: 'mcp',
+              builtin: true,
+              replaceable: true,
+              factory: sdk.createMcpExtension({
+                loadConfig: (ctx: import('@earendil-works/pi-coding-agent').ExtensionContext) => {
+                  const loaded = mcp.loadMcpConfig({
+                    agentDir: options.agentDir,
+                    cwd: ctx.cwd,
+                    projectTrusted: ctx.isProjectTrusted(),
+                  });
+                  const aliases = allocateSessionMcpAliases(
+                    bindings,
+                    new Set(loaded.servers.map((server) => server.name)),
+                  );
+                  return {
+                    ...loaded,
+                    servers: [
+                      ...loaded.servers.filter(
+                        (server) => !bindings.some((binding) => binding.name === server.name),
+                      ),
+                      ...aliases.map((binding) => ({
+                        name: binding.alias,
+                        config: {
+                          type: 'http' as const,
+                          url: binding.url,
+                          headers: binding.headers,
+                          enabled: binding.enabled,
+                        },
+                        source: 'Hearth',
+                        scope: 'extension' as const,
+                      })),
+                    ],
+                  };
+                },
+                credentials: mcp.createCredentials(options.agentDir),
+                logPath: join(options.agentDir, 'mcp.log'),
+              }),
+            },
+          ],
+        },
       });
       const model = input.modelSelection
         ? this.findModel(services.modelRuntime, input.modelSelection.model)
@@ -915,7 +990,7 @@ export class PiAdapter implements ProviderAdapter {
   }
 
   private async managedAgentTools(sdk: any, threadId: ThreadId): Promise<any[]> {
-    const { Type } = await import('@earendil-works/pi-ai');
+    const { Type } = await loadPiAi();
     const execute = this.chatAgentTools!;
     const agentId = Type.String({ minLength: 1 });
     const parameters: Record<ChatAgentToolName, unknown> = {

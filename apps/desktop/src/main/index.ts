@@ -1,5 +1,16 @@
 import { SkillsCliHost } from './skills-cli';
 import {
+  McpListInputSchema,
+  McpAuthorizeInputSchema,
+  McpAddInputSchema,
+  McpSetEnabledInputSchema,
+  McpEditReadInputSchema,
+  McpEditReleaseInputSchema,
+  McpEditUpdateInputSchema,
+  McpEditRetryInputSchema,
+  McpRemoveInputSchema,
+} from '@hearth/contracts';
+import {
   ChatBranchInputSchema,
   ChatVersionSelectInputSchema,
   ChatEditDraftInputSchema,
@@ -37,6 +48,7 @@ import {
   screen,
   session,
   shell,
+  safeStorage,
   utilityProcess,
 } from 'electron';
 import { execFile, spawn } from 'node:child_process';
@@ -233,6 +245,7 @@ const skillsCliHosts = new Set<SkillsCliHost>();
 let quitCompleted = false;
 let rendererCloseApproved = false;
 let rendererReady = false;
+let mcpRendererReady = false;
 let rendererProcessGone = false;
 let closeRequestSequence = 0;
 let pendingCloseRequest:
@@ -643,6 +656,9 @@ function startRuntime(): void {
       ...process.env,
       HEARTH_DATA_ROOT: hearthDataRoot,
       HEARTH_WORK_ROOT: hearthWorkRoot,
+      HEARTH_PI_SDK_ROOT: app.isPackaged
+        ? path.join(process.resourcesPath, '.pi-sdk')
+        : path.join(app.getAppPath(), '.pi-sdk'),
       HEARTH_RELAY_ASSETS: app.isPackaged
         ? path.join(process.resourcesPath, '.remote-relay')
         : path.join(app.getAppPath(), '.remote-relay'),
@@ -672,6 +688,67 @@ function startRuntime(): void {
     void skillsCli.close().finally(() => skillsCliHosts.delete(skillsCli));
   });
   child.on('message', (message: unknown) => {
+    if (
+      message &&
+      typeof message === 'object' &&
+      'type' in message &&
+      message.type === 'mcp.vault.request'
+    ) {
+      const job = message as { id?: unknown; operation?: unknown; value?: unknown };
+      if (
+        runtimeProcess !== child ||
+        typeof job.id !== 'string' ||
+        typeof job.value !== 'string' ||
+        job.value.length > 12 * 1024 * 1024
+      )
+        return;
+      const id = job.id;
+      const value = job.value;
+      if (quitting) {
+        child.postMessage({ type: 'mcp.vault.result', id, error: 'MCP_CLOSED' });
+        return;
+      }
+      void (async () => {
+        try {
+          let result: string;
+          if (job.operation === 'openAuthorization') {
+            const url = new URL(value);
+            if (
+              url.protocol !== 'https:' &&
+              !(
+                url.protocol === 'http:' &&
+                ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)
+              )
+            )
+              throw new Error('Invalid URL');
+            await shell.openExternal(url.href);
+            result = '';
+          } else {
+            if (
+              !safeStorage.isEncryptionAvailable() ||
+              (process.platform === 'linux' &&
+                safeStorage.getSelectedStorageBackend() === 'basic_text')
+            )
+              throw new Error('Secure storage unavailable');
+            if (job.operation === 'encrypt')
+              result = safeStorage.encryptString(value).toString('base64');
+            else if (job.operation === 'decrypt')
+              result = safeStorage.decryptString(Buffer.from(value, 'base64'));
+            else throw new Error('Invalid operation');
+          }
+          if (runtimeProcess === child) child.postMessage({ type: 'mcp.vault.result', id, result });
+        } catch {
+          if (runtimeProcess === child)
+            child.postMessage({
+              type: 'mcp.vault.result',
+              id,
+              error: 'MCP_SECURE_STORAGE_UNAVAILABLE',
+            });
+        }
+      })();
+      return;
+    }
+
     if (
       message &&
       typeof message === 'object' &&
@@ -723,6 +800,7 @@ function startRuntime(): void {
       externalFileAccess.clear();
       const { port1, port2 } = new MessageChannelMain();
       child.postMessage({ type: 'runtime.connect' }, [port1]);
+      if (mcpRendererReady) child.postMessage({ type: 'mcp.renderer.ready' });
       runtimeClient?.close();
       runtimeClient = new RuntimeClient(port2);
       updateProviderHostPower();
@@ -745,6 +823,8 @@ function startRuntime(): void {
           mainWindow?.webContents.send('hearth:files:changed', event.event);
         if (event.event.type === 'git.changed')
           mainWindow?.webContents.send('hearth:git:changed', event.event);
+        if (event.event.type === 'provider.mcp.changed')
+          mainWindow?.webContents.send('hearth:provider:mcp:changed', event.event.payload);
         if (event.event.type === 'provider.skills.changed')
           mainWindow?.webContents.send('hearth:provider:skills:changed');
         if (event.event.type === 'provider.changed')
@@ -1004,6 +1084,11 @@ function registerDesktopHandlers(): void {
   ipcMain.handle('hearth:notification:open-system-settings', (event) => {
     assertTrustedSender(event);
     return notificationService.openSystemSettings();
+  });
+  ipcMain.on('hearth:lifecycle:paint-ready', (event) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents) return;
+    mcpRendererReady = true;
+    runtimeProcess?.postMessage({ type: 'mcp.renderer.ready' });
   });
   ipcMain.on('hearth:lifecycle:ready', (event) => {
     if (!mainWindow || event.sender !== mainWindow.webContents) return;
@@ -1479,6 +1564,85 @@ function registerDesktopHandlers(): void {
   ipcMain.handle('hearth:provider:list', async () =>
     (await requireRuntimeClient()).request('provider.list', {}),
   );
+  ipcMain.handle('hearth:provider:mcp:authorize', async (event, input: unknown) => {
+    assertTrustedSender(event);
+    return (await requireRuntimeClient()).request(
+      'provider.mcp.authorize',
+      McpAuthorizeInputSchema.parse(input),
+      30_000,
+    );
+  });
+  ipcMain.handle('hearth:provider:mcp:adopt', async (event, input: unknown) => {
+    assertTrustedSender(event);
+    return (await requireRuntimeClient()).request(
+      'provider.mcp.adopt',
+      McpEditReadInputSchema.parse(input),
+      120_000,
+    );
+  });
+  ipcMain.handle('hearth:provider:mcp:list', async (event, providerInstanceId: unknown) => {
+    assertTrustedSender(event);
+    return (await requireRuntimeClient()).request(
+      'provider.mcp.list',
+      McpListInputSchema.parse({ providerInstanceId }),
+      90_000,
+    );
+  });
+  ipcMain.handle('hearth:provider:mcp:edit-read', async (event, input: unknown) => {
+    assertTrustedSender(event);
+    return (await requireRuntimeClient()).request(
+      'provider.mcp.editRead',
+      McpEditReadInputSchema.parse(input),
+      120_000,
+    );
+  });
+  ipcMain.handle('hearth:provider:mcp:edit-release', async (event, input: unknown) => {
+    assertTrustedSender(event);
+    return (await requireRuntimeClient()).request(
+      'provider.mcp.editRelease',
+      McpEditReleaseInputSchema.parse(input),
+    );
+  });
+  ipcMain.handle('hearth:provider:mcp:edit-update', async (event, input: unknown) => {
+    assertTrustedSender(event);
+    return (await requireRuntimeClient()).request(
+      'provider.mcp.editUpdate',
+      McpEditUpdateInputSchema.parse(input),
+      300_000,
+    );
+  });
+  ipcMain.handle('hearth:provider:mcp:edit-retry', async (event, input: unknown) => {
+    assertTrustedSender(event);
+    return (await requireRuntimeClient()).request(
+      'provider.mcp.editRetry',
+      McpEditRetryInputSchema.parse(input),
+      300_000,
+    );
+  });
+  ipcMain.handle('hearth:provider:mcp:remove', async (event, input: unknown) => {
+    assertTrustedSender(event);
+    return (await requireRuntimeClient()).request(
+      'provider.mcp.remove',
+      McpRemoveInputSchema.parse(input),
+      300_000,
+    );
+  });
+  ipcMain.handle('hearth:provider:mcp:add', async (event, input: unknown) => {
+    assertTrustedSender(event);
+    return (await requireRuntimeClient()).request(
+      'provider.mcp.add',
+      McpAddInputSchema.parse(input),
+      120_000,
+    );
+  });
+  ipcMain.handle('hearth:provider:mcp:set-enabled', async (event, input: unknown) => {
+    assertTrustedSender(event);
+    return (await requireRuntimeClient()).request(
+      'provider.mcp.setEnabled',
+      McpSetEnabledInputSchema.parse(input),
+      90_000,
+    );
+  });
   ipcMain.handle('hearth:provider:skills:list', async (event, forceReload: unknown) => {
     assertTrustedSender(event);
     if (forceReload !== undefined && typeof forceReload !== 'boolean')
@@ -2677,6 +2841,7 @@ function zodStringArray(value: unknown): string[] {
 function createWindow(): void {
   rendererCloseApproved = false;
   rendererReady = false;
+  mcpRendererReady = false;
   rendererProcessGone = false;
   clearPendingCloseRequest();
   const windowSizePath = path.join(app.getPath('userData'), WINDOW_SIZE_FILE_NAME);
@@ -2800,6 +2965,7 @@ function createWindow(): void {
 
   window.webContents.on('render-process-gone', (_event, details) => {
     rendererReady = false;
+    mcpRendererReady = false;
     rendererProcessGone = true;
     const reason = details.reason as RendererExitReason;
     const action = recoveryPolicy.decide(reason, Date.now());
@@ -2840,6 +3006,7 @@ function createWindow(): void {
   });
   window.webContents.on('did-start-loading', () => {
     rendererReady = false;
+    mcpRendererReady = false;
     clearPendingCloseRequest();
   });
 

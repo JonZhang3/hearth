@@ -7,11 +7,13 @@ node_modules
 # output
 out
 output/playwright/
+/apps/desktop/output/playwright/
 dist
 .vite
 .native
 .remote-relay
 .skills-cli
+.pi-sdk
 .electron-dev
 *.tgz
 .turbo

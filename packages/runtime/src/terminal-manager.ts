@@ -154,6 +154,7 @@ export async function waitForExitOrTimeout(
 }
 
 interface ManagedSession {
+  releaseMcp?: () => void;
   session: TerminalSession;
   shellName: string;
   process: TerminalProcessHandle;
@@ -235,6 +236,12 @@ export class TerminalManager {
       cwd: string,
       accountId?: ProviderAccountId | null,
     ) => ProviderTerminalLaunch | Promise<ProviderTerminalLaunch>,
+    private readonly prepareProviderMcp?: (
+      instanceId: ProviderInstanceId,
+      launch: ProviderTerminalLaunch,
+      sessionId: string,
+      cwd: string,
+    ) => Promise<ProviderTerminalLaunch>,
   ) {
     this.history = new TerminalHistoryStore(historyPath);
     for (const adapter of [
@@ -1252,6 +1259,13 @@ export class TerminalManager {
           ));
         if (recovery && providerLaunch.agent !== recovery.record.agentKind)
           throw new Error('The saved Provider no longer matches the Agent kind.');
+        if (this.prepareProviderMcp && input.target.kind === 'local')
+          providerLaunch = await this.prepareProviderMcp(
+            providerInstanceId,
+            providerLaunch,
+            sessionId,
+            cwd,
+          );
       } catch (error) {
         providerLaunch = undefined;
         providerLaunchFailureMessage = `The Provider CLI could not be started: ${error instanceof Error ? error.message : String(error)}`;
@@ -1405,6 +1419,7 @@ export class TerminalManager {
           providerLaunchFailureMessage = `The Provider CLI launcher could not start: ${error instanceof Error ? error.message : String(error)}`;
         }
         this.agentBridge.clearProviderIdentity(bridgeBinding?.token);
+        providerLaunch?.releaseMcp?.();
         providerLaunch = undefined;
         agentLaunch = undefined;
         delete creating.providerInstanceId;
@@ -1468,6 +1483,7 @@ export class TerminalManager {
         ...(input.target.kind === 'ssh' ? { remoteVerdict: 'live' } : {}),
       });
       managed = {
+        releaseMcp: providerLaunch?.releaseMcp,
         session: running,
         shellName: processHandle.shellName,
         process: processHandle,
@@ -1599,6 +1615,7 @@ export class TerminalManager {
                 : { status: 'none' },
       };
     } catch (error) {
+      providerLaunch?.releaseMcp?.();
       if (pendingScriptLaunch) {
         this.cancelledScriptLaunches.delete(pendingScriptLaunch.runId);
         this.scriptLifecycle?.finished(pendingScriptLaunch.runId);
@@ -1691,6 +1708,7 @@ export class TerminalManager {
   private queueExit(managed: ManagedSession, code: number, signal?: number): void {
     if (managed.exitQueued || managed.session.state === 'exited') return;
     managed.exitQueued = true;
+    managed.releaseMcp?.();
     managed.disposeData();
     managed.disposeData = () => {};
     managed.output.enqueue(() => this.finishExited(managed, code, signal));
@@ -1740,6 +1758,7 @@ export class TerminalManager {
   }
 
   private cleanupManaged(managed: ManagedSession): void {
+    managed.releaseMcp?.();
     this.finishScriptRun(managed);
     managed.disposeData();
     managed.disposeExit();
@@ -2037,6 +2056,7 @@ export class TerminalManager {
     if (observed.kind !== 'shell' || !managed.session.agent || reason === 'command-started') return;
     const exitingAgent = managed.session.agent.kind;
     managed.agentExitConfirmed = true;
+    managed.releaseMcp?.();
     managed.session = TerminalSessionSchema.parse({
       ...managed.session,
       agent: undefined,

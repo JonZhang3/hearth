@@ -291,7 +291,7 @@ export class RuntimeStorage {
         .all() as Array<{ version: number }>;
       const unsupportedVersions = appliedVersions
         .map(({ version }) => version)
-        .filter((version) => version < 1 || version > 15);
+        .filter((version) => version < 1 || version > 18);
       if (unsupportedVersions.length > 0) {
         throw new Error(
           `Unsupported Hearth SQLite schema migration version(s): ${unsupportedVersions.join(', ')}.`,
@@ -721,6 +721,27 @@ export class RuntimeStorage {
           INSERT INTO schema_migrations(version, applied_at) VALUES (15, datetime('now'));
         `);
       }
+      if (!appliedVersions.some(({ version }) => version === 16)) {
+        this.database.exec(`
+          CREATE TABLE mcp_associations (
+            provider_instance_id TEXT NOT NULL REFERENCES provider_instances(instance_id) ON DELETE CASCADE,
+            target TEXT NOT NULL, name TEXT NOT NULL, group_id TEXT NOT NULL,
+            PRIMARY KEY(provider_instance_id, target, name)
+          );
+          INSERT INTO schema_migrations(version, applied_at) VALUES (16, datetime('now'));
+        `);
+      }
+      if (!appliedVersions.some(({ version }) => version === 17)) {
+        this.database.exec(`
+          ALTER TABLE mcp_associations ADD COLUMN fingerprint TEXT;
+          CREATE TABLE mcp_edit_operations (id TEXT PRIMARY KEY, state_json TEXT NOT NULL);
+          INSERT INTO schema_migrations(version, applied_at) VALUES (17, datetime('now'));
+        `);
+      }
+      if (!appliedVersions.some(({ version }) => version === 18)) {
+        this.database.exec(`CREATE TABLE managed_mcp (id TEXT PRIMARY KEY, encrypted TEXT NOT NULL);
+          INSERT INTO schema_migrations(version, applied_at) VALUES (18, datetime('now'));`);
+      }
       if (this.database.prepare('PRAGMA foreign_key_check').all().length > 0)
         throw new Error('Hearth SQLite migration left invalid foreign key references.');
       this.database.exec('COMMIT');
@@ -840,6 +861,77 @@ export class RuntimeStorage {
       if (JSON.stringify(repaired) !== JSON.stringify(thread))
         updateThread.run(JSON.stringify(repaired), row.thread_id);
     }
+  }
+
+  /** Stores provenance only; credentials remain in each Provider's native configuration. */
+  saveMcpAssociation(providerId: string, target: string, name: string, groupId: string): void {
+    this.database
+      .prepare(
+        `INSERT INTO mcp_associations(provider_instance_id,target,name,group_id)
+      VALUES (?,?,?,?) ON CONFLICT(provider_instance_id,target,name) DO UPDATE SET group_id=excluded.group_id`,
+      )
+      .run(providerId, target, name, groupId);
+  }
+  getMcpAssociation(providerId: string, target: string, name: string): string | undefined {
+    return (
+      this.database
+        .prepare(
+          'SELECT group_id FROM mcp_associations WHERE provider_instance_id=? AND target=? AND name=?',
+        )
+        .get(providerId, target, name) as { group_id: string } | undefined
+    )?.group_id;
+  }
+  listMcpAssociations(): import('./mcp-edit.ts').McpAssociation[] {
+    return this.database
+      .prepare(
+        'SELECT provider_instance_id AS providerId, target, name, group_id AS groupId, fingerprint FROM mcp_associations',
+      )
+      .all() as unknown as import('./mcp-edit.ts').McpAssociation[];
+  }
+  fingerprintMcpAssociation(providerId: string, target: string, name: string, value: string): void {
+    this.database
+      .prepare(
+        'UPDATE mcp_associations SET fingerprint=? WHERE provider_instance_id=? AND target=? AND name=?',
+      )
+      .run(value, providerId, target, name);
+  }
+  removeMcpAssociation(providerId: string, target: string, name: string): void {
+    this.database
+      .prepare('DELETE FROM mcp_associations WHERE provider_instance_id=? AND target=? AND name=?')
+      .run(providerId, target, name);
+  }
+  listManagedMcp(): Array<{ id: string; encrypted: string }> {
+    return this.database.prepare('SELECT id, encrypted FROM managed_mcp').all() as Array<{
+      id: string;
+      encrypted: string;
+    }>;
+  }
+  saveManagedMcp(id: string, encrypted: string): void {
+    this.database
+      .prepare(
+        'INSERT INTO managed_mcp(id,encrypted) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET encrypted=excluded.encrypted',
+      )
+      .run(id, encrypted);
+  }
+  removeManagedMcp(id: string): void {
+    this.database.prepare('DELETE FROM managed_mcp WHERE id=?').run(id);
+  }
+  listMcpEditOperations(): string[] {
+    return (
+      this.database.prepare('SELECT state_json FROM mcp_edit_operations').all() as Array<{
+        state_json: string;
+      }>
+    ).map((row) => row.state_json);
+  }
+  saveMcpEditOperation(id: string, value: string): void {
+    this.database
+      .prepare(
+        'INSERT INTO mcp_edit_operations(id,state_json) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET state_json=excluded.state_json',
+      )
+      .run(id, value);
+  }
+  removeMcpEditOperation(id: string): void {
+    this.database.prepare('DELETE FROM mcp_edit_operations WHERE id=?').run(id);
   }
 
   upsertProvider(config: ProviderInstanceConfig): void {

@@ -1,3 +1,4 @@
+import { toast } from '@hearth/ui/components/sonner';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { I18nextProvider } from 'react-i18next';
@@ -375,6 +376,19 @@ useAppStore.subscribe((state, previous) => {
   )
     state.clearVisibleAgentUnread();
 });
+window.hearth.providers.onMcpChanged(({ managedId, state, name }) => {
+  if (state !== 'required') {
+    toast.dismiss(`mcp-authorization-${managedId}`);
+    return;
+  }
+  toast.error(desktopI18n.t('settings.mcp.authNeeded', { name: name ?? 'MCP' }), {
+    id: `mcp-authorization-${managedId}`,
+    action: {
+      label: desktopI18n.t('settings.mcp.openSettings'),
+      onClick: () => useAppStore.getState().openSettings('mcp'),
+    },
+  });
+});
 window.hearth.lifecycle.notifyReady();
 
 const root = document.getElementById('root');
@@ -409,6 +423,10 @@ async function renderApplication(container: HTMLElement): Promise<void> {
         </ThemeProvider>
       </I18nextProvider>
     </StrictMode>,
+  );
+  // Proxy startup stays outside the initial paint, including restored Chat sessions.
+  requestAnimationFrame(() =>
+    requestAnimationFrame(() => window.hearth.lifecycle.notifyPaintReady()),
   );
   scheduleGpuEffectWarmup();
 }

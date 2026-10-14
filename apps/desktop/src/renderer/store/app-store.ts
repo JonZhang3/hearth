@@ -215,6 +215,7 @@ export type SettingsSection =
   | 'ssh'
   | 'providers'
   | 'skills'
+  | 'mcp'
   | 'archived-chats';
 export type LanguagePreference = 'system' | SupportedLocale;
 export interface FileNavigationTarget {

@@ -183,6 +183,8 @@ export class RuntimeHost {
       this.agentSessions,
       (instanceId, cwd, accountId) =>
         this.providers.prepareTerminalLaunch(instanceId, cwd, accountId),
+      (instanceId, launch, sessionId, cwd) =>
+        this.providers.prepareTerminalMcp(instanceId, launch, sessionId, cwd),
     );
     this.scripts = new ScriptManager(this.storage, this.events, this.sessions, this.terminals);
     this.terminals.setScriptLifecycle(this.scripts);
@@ -654,6 +656,26 @@ export class RuntimeHost {
         return this.resources.getSnapshot(request.params.applicationProcesses);
       case 'provider.list':
         return this.providers.listSettings();
+      case 'provider.mcp.authorize':
+        return this.providers.mcp.authorize(request.params);
+      case 'provider.mcp.adopt':
+        return this.providers.mcp.adopt(request.params);
+      case 'provider.mcp.list':
+        return this.providers.mcp.list(request.params.providerInstanceId);
+      case 'provider.mcp.add':
+        return this.providers.mcp.add(request.params);
+      case 'provider.mcp.setEnabled':
+        return this.providers.mcp.setEnabled(request.params);
+      case 'provider.mcp.editRelease':
+        return this.providers.mcp.editRelease(request.params);
+      case 'provider.mcp.editRead':
+        return this.providers.mcp.editRead(request.params);
+      case 'provider.mcp.editUpdate':
+        return this.providers.mcp.editUpdate(request.params);
+      case 'provider.mcp.remove':
+        return this.providers.mcp.remove(request.params);
+      case 'provider.mcp.editRetry':
+        return this.providers.mcp.editRetry(request.params.operationId);
       case 'provider.skills.list':
         return this.providers.listSkills(request.params.forceReload ?? false);
       case 'provider.skills.checkUpdates':

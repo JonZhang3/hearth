@@ -1,3 +1,7 @@
+import { allocateSessionMcpAliases } from '../managed-mcp.ts';
+import { openCodeMcpConfig, openCodeNativeMcpNames } from './opencode-mcp-config.ts';
+import { KeyedOperationQueue } from '../keyed-operation-queue.ts';
+import type { SessionMcpAccess, SessionMcpBinding } from '../managed-mcp.ts';
 import type { ForkContextInput } from '../provider-adapter.ts';
 import { normalizeChatPlanSteps } from '../chat-plan';
 import { loadOpenCodeSdk } from './sdk-loader';
@@ -165,12 +169,23 @@ export class OpenCodeAdapter implements ProviderAdapter {
     }
   }
   private readonly serverOwner: OpenCodeServerOwner;
+  private readonly managedStarts = new KeyedOperationQueue<string>();
+  private readonly managedOwners = new Map<
+    string,
+    {
+      owner: OpenCodeServerOwner;
+      sessions: Set<ThreadId>;
+      bindingId: string;
+      aliases: SessionMcpBinding[];
+    }
+  >();
 
   constructor(
     readonly config: ProviderInstanceConfig,
     private readonly processRegistry?: InternalProcessRegistry,
     private readonly serverIdleTimeoutMs = OPENCODE_SERVER_IDLE_TIMEOUT_MS,
     private readonly chatAgentToolEndpoint?: (threadId: ThreadId) => Promise<string>,
+    private readonly sessionMcp?: SessionMcpAccess,
   ) {
     this.serverOwner = new OpenCodeServerOwner(
       config,
@@ -448,21 +463,134 @@ export class OpenCodeAdapter implements ProviderAdapter {
         'opencode',
       );
     await this.stopSession(input.threadId).catch(() => undefined);
+    const snapshot = (await this.sessionMcp?.snapshotKey?.(this.config)) ?? '';
+    const poolKey = snapshot ? JSON.stringify([input.cwd, snapshot]) : '';
+    // Reserve pending starts while allocating the shared service so a last Chat closing
+    // cannot dispose an owner that another Chat is about to acquire.
+    const allocate = async () => {
+      let pooled = poolKey ? this.managedOwners.get(poolKey) : undefined;
+      const bindingId =
+        pooled?.bindingId ??
+        (poolKey ? `opencode:${this.config.instanceId}:${randomUUID()}` : input.threadId);
+      if (pooled) pooled.sessions.add(input.threadId);
+      let bindings;
+      try {
+        bindings = (await this.sessionMcp?.prepare(this.config, bindingId)) ?? [];
+      } catch (error) {
+        if (pooled) {
+          pooled.sessions.delete(input.threadId);
+          if (!pooled.sessions.size) {
+            if (this.managedOwners.get(poolKey) === pooled) this.managedOwners.delete(poolKey);
+            await pooled.owner.dispose();
+            this.sessionMcp?.release(bindingId);
+          }
+        }
+        throw error;
+      }
+      let aliases = pooled?.aliases ?? bindings;
+      let overlay: NodeJS.ProcessEnv = {};
+      try {
+        if (bindings.length && !pooled) {
+          aliases = allocateSessionMcpAliases(
+            bindings,
+            await openCodeNativeMcpNames(
+              this.config.binaryPath,
+              providerEnvironment(this.config),
+              input.cwd,
+            ),
+          );
+          overlay = {
+            OPENCODE_CONFIG_CONTENT: openCodeMcpConfig(
+              providerEnvironment(this.config).OPENCODE_CONFIG_CONTENT,
+              aliases,
+            ),
+          };
+        }
+      } catch (error) {
+        if (pooled) pooled.sessions.delete(input.threadId);
+        else this.sessionMcp?.release(bindingId);
+        throw error;
+      }
+      if (poolKey && !pooled) {
+        const sessions = new Set<ThreadId>([input.threadId]);
+        const owner = new OpenCodeServerOwner(
+          this.config,
+          this.processRegistry,
+          this.serverIdleTimeoutMs,
+          (code) => {
+            if (this.managedOwners.get(poolKey)?.owner === owner)
+              this.managedOwners.delete(poolKey);
+            for (const threadId of [...sessions]) this.handleSessionServerExit(threadId, code);
+            this.sessionMcp?.release(bindingId);
+          },
+          overlay,
+        );
+        pooled = { owner, sessions, bindingId, aliases };
+        this.managedOwners.set(poolKey, pooled);
+      }
+      return { pooled, bindingId, bindings, aliases, overlay };
+    };
+    const { pooled, bindingId, aliases, overlay } = poolKey
+      ? await this.managedStarts.enqueue(poolKey, allocate)
+      : await allocate();
     const dedicatedOwner =
-      this.chatAgentToolEndpoint && !this.config.serverUrl
+      pooled?.owner ??
+      ((this.chatAgentToolEndpoint || aliases.length) && !this.config.serverUrl
         ? new OpenCodeServerOwner(
             this.config,
             this.processRegistry,
             this.serverIdleTimeoutMs,
             (code) => this.handleSessionServerExit(input.threadId, code),
+            overlay,
           )
-        : undefined;
-    const lease = await (dedicatedOwner ?? this.serverOwner).acquire();
+        : undefined);
+    const lease = await (dedicatedOwner ?? this.serverOwner).acquire().catch(async (error) => {
+      pooled?.sessions.delete(input.threadId);
+      if (pooled && !pooled.sessions.size) {
+        if (this.managedOwners.get(poolKey) === pooled) this.managedOwners.delete(poolKey);
+        await pooled.owner.dispose();
+        this.sessionMcp?.release(bindingId);
+      } else if (!pooled) this.sessionMcp?.release(bindingId);
+      throw error;
+    });
+    const releaseServer = async (immediate?: boolean) => {
+      if (pooled) {
+        pooled.sessions.delete(input.threadId);
+        await lease.release(!pooled.sessions.size);
+        if (!pooled.sessions.size) {
+          if (this.managedOwners.get(poolKey) === pooled) this.managedOwners.delete(poolKey);
+          await pooled.owner.dispose();
+          this.sessionMcp?.release(bindingId);
+        }
+      } else {
+        await lease.release(immediate);
+        this.sessionMcp?.release(bindingId);
+      }
+    };
     let client: any;
     let providerSession: Record<string, unknown> | undefined;
     let agentMcpName: string | undefined;
     try {
       client = await this.createClient(lease.server.url, input.cwd);
+      if (aliases.length) {
+        const effective = asRecord(
+          (await client.config.get({ directory: input.cwd, throwOnError: true })).data,
+        );
+        const mcp = asRecord(effective?.mcp);
+        if (
+          aliases.some(
+            (binding) =>
+              asRecord(mcp?.[binding.name])?.enabled !== false ||
+              asRecord(mcp?.[binding.alias])?.url !== binding.url ||
+              asRecord(mcp?.[binding.alias])?.enabled !== binding.enabled,
+          )
+        )
+          throw new HearthRuntimeError(
+            'MCP_INTERFACE_UNAVAILABLE',
+            'MCP_INTERFACE_UNAVAILABLE',
+            false,
+          );
+      }
       const endpoint = await this.chatAgentToolEndpoint?.(input.threadId);
       if (endpoint) {
         agentMcpName = `hearth-agents-${input.threadId}`;
@@ -501,7 +629,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
           .disconnect({ name: agentMcpName, directory: input.cwd })
           .catch(() => undefined);
       }
-      await lease.release(true);
+      await releaseServer(true);
       throw error;
     }
     const sessionId = readString(providerSession, 'id');
@@ -512,7 +640,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
           .disconnect({ name: agentMcpName, directory: input.cwd })
           .catch(() => undefined);
       }
-      await lease.release(true);
+      await releaseServer(true);
       throw new HearthRuntimeError(
         'OPENCODE_PROTOCOL_ERROR',
         'OpenCode did not return a session id.',
@@ -541,12 +669,12 @@ export class OpenCodeAdapter implements ProviderAdapter {
       abortEvents: new AbortController(),
       pendingPermissions: new Set(),
       pendingQuestions: new Set(),
-      releaseServer: lease.release,
+      releaseServer,
       manualCompaction: false,
       compactionMessageIds: new Set(),
       childSessions: new Map(),
       ...(agentMcpName ? { agentMcpName } : {}),
-      sharedAgentMcp: Boolean(agentMcpName && this.config.serverUrl),
+      sharedAgentMcp: Boolean(agentMcpName && (this.config.serverUrl || pooled)),
       dedicatedServer: Boolean(dedicatedOwner),
     };
     this.sessions.set(input.threadId, context);
@@ -1049,6 +1177,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
         .catch(() => undefined);
     }
     this.sessions.delete(threadId);
+    this.sessionMcp?.release(threadId);
     await context.releaseServer(true);
     this.queue.push(
       runtimeEvent(this.config, 'session.exited', { reason: 'stopped' }, { threadId }),
@@ -1058,6 +1187,13 @@ export class OpenCodeAdapter implements ProviderAdapter {
   async dispose(): Promise<void> {
     await Promise.all([...this.sessions.keys()].map((threadId) => this.stopSession(threadId)));
     await this.serverOwner.dispose();
+    await Promise.all(
+      [...this.managedOwners.values()].map(async (pooled) => {
+        await pooled.owner.dispose();
+        this.sessionMcp?.release(pooled.bindingId);
+      }),
+    );
+    this.managedOwners.clear();
     this.queue.close();
   }
 
@@ -1760,6 +1896,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
     );
     context.abortEvents.abort();
     this.sessions.delete(threadId);
+    this.sessionMcp?.release(threadId);
     if (context.agentMcpName) this.agentMcpNames.delete(context.agentMcpName);
     void context.releaseServer();
     void this.recoverAfterServerExit([context.session]);

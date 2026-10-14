@@ -30,6 +30,7 @@ export class OpenCodeServerOwner {
     processRegistry?: InternalProcessRegistry,
     private readonly idleTimeoutMs = 30_000,
     private readonly onUnexpectedExit?: (code: number | null) => void,
+    private readonly environmentOverrides: NodeJS.ProcessEnv = {},
   ) {
     this.supervisor = new ProcessSupervisor(processRegistry, { label: config.displayName });
   }
@@ -149,7 +150,7 @@ export class OpenCodeServerOwner {
       this.config.binaryPath,
       ['serve', '--hostname=127.0.0.1', `--port=${port}`],
       {
-        env: providerEnvironment(this.config),
+        env: providerEnvironment(this.config, this.environmentOverrides),
         stdio: ['ignore', 'pipe', 'pipe'],
       },
     );

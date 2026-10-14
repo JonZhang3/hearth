@@ -30,7 +30,7 @@ export function SettingsPageHeader({
 /** Search occupies its own full-width row on every Settings page that supports filtering. */
 export function SettingsSearchInput(props: ComponentProps<typeof InputGroupInput>) {
   return (
-    <InputGroup className="h-9 rounded-full bg-muted/40">
+    <InputGroup className="rounded-full bg-muted/40">
       <InputGroupAddon className="pl-3">
         <HugeiconsIcon icon={Search01Icon} aria-hidden="true" />
       </InputGroupAddon>

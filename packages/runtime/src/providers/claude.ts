@@ -1,3 +1,6 @@
+import { allocateSessionMcpAliases } from '../managed-mcp.ts';
+import { claudeManagedMcpSettings, claudeNativeMcpNames } from './claude-mcp-settings.ts';
+import type { SessionMcpAccess } from '../managed-mcp.ts';
 import type { ForkContextInput } from '../provider-adapter.ts';
 import { randomUUID } from 'node:crypto';
 import type { InternalProcessRegistry } from '../internal-process-registry.ts';
@@ -353,6 +356,7 @@ export class ClaudeAdapter implements ProviderAdapter {
     private readonly chatAgentTools?: ChatAgentToolExecutor,
     private readonly environmentOverrides: NodeJS.ProcessEnv = {},
     private readonly processRegistry?: InternalProcessRegistry,
+    private readonly sessionMcp?: SessionMcpAccess,
   ) {}
 
   /** Lists top-level sessions scoped by the SDK to the selected Workspace directory. */
@@ -796,54 +800,86 @@ export class ClaudeAdapter implements ProviderAdapter {
           label: this.config.displayName,
         })
       : undefined;
-    const queryRuntime: any = sdk.query({
-      prompt,
-      options: {
-        cwd: input.cwd,
-        ...(processObserver ? { spawnClaudeCodeProcess: processObserver.spawn } : {}),
-        pathToClaudeCodeExecutable: this.config.binaryPath,
-        env: {
-          ...providerEnvironment(this.config, this.environmentOverrides),
-          // Request authoritative idle after background agents and their parent continuation.
-          CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1',
+    const bindings = (await this.sessionMcp?.prepare(this.config, input.threadId)) ?? [];
+    let queryRuntime: any;
+    try {
+      const launchArgs = [...this.config.launchArgs];
+      const aliases = bindings.length
+        ? allocateSessionMcpAliases(
+            bindings,
+            await claudeNativeMcpNames(
+              providerEnvironment(this.config, this.environmentOverrides),
+              launchArgs,
+              input.cwd,
+            ),
+          )
+        : [];
+      const sessionServers = Object.fromEntries(
+        aliases.map((binding) => [
+          binding.alias,
+          { type: 'http', url: binding.url, headers: binding.headers },
+        ]),
+      );
+      const mcpSettings = bindings.length
+        ? await claudeManagedMcpSettings(bindings, launchArgs, input.cwd)
+        : {};
+      queryRuntime = sdk.query({
+        prompt,
+        options: {
+          cwd: input.cwd,
+          ...(processObserver ? { spawnClaudeCodeProcess: processObserver.spawn } : {}),
+          pathToClaudeCodeExecutable: this.config.binaryPath,
+          env: {
+            ...providerEnvironment(this.config, this.environmentOverrides),
+            // Request authoritative idle after background agents and their parent continuation.
+            CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1',
+          },
+          settingSources: ['user', 'project', 'local'],
+          includePartialMessages: true,
+          canUseTool,
+          permissionMode,
+          ...(this.chatAgentTools
+            ? {
+                allowedTools: CHAT_AGENT_TOOLS.map(
+                  ({ name }) => `mcp__${CLAUDE_AGENT_MCP_SERVER}__${name}`,
+                ),
+              }
+            : {}),
+          ...(permissionMode === 'bypassPermissions'
+            ? { allowDangerouslySkipPermissions: true }
+            : {}),
+          ...(input.modelSelection ? { model: input.modelSelection.model } : {}),
+          ...(effort && !thinkingDisabled ? { effort: ultracode ? 'xhigh' : effort } : {}),
+          ...(fastModeSupported || ultracode || bindings.length
+            ? {
+                settings: {
+                  ...mcpSettings,
+                  ...(fastModeSupported ? { fastMode } : {}),
+                  ...(ultracode ? { ultracode: true } : {}),
+                },
+              }
+            : {}),
+          ...(thinking ? { thinking } : {}),
+          ...(this.chatAgentTools || bindings.length
+            ? {
+                mcpServers: {
+                  ...sessionServers,
+                  ...(this.chatAgentTools
+                    ? { [CLAUDE_AGENT_MCP_SERVER]: this.managedAgentMcpServer(input.threadId, sdk) }
+                    : {}),
+                },
+              }
+            : {}),
+          ...(this.extraArgs(launchArgs) ? { extraArgs: this.extraArgs(launchArgs) } : {}),
+          ...(resume ? { resume } : { sessionId }),
+          ...(resumeSessionAt ? { resumeSessionAt } : {}),
         },
-        settingSources: ['user', 'project', 'local'],
-        includePartialMessages: true,
-        canUseTool,
-        permissionMode,
-        ...(this.chatAgentTools
-          ? {
-              allowedTools: CHAT_AGENT_TOOLS.map(
-                ({ name }) => `mcp__${CLAUDE_AGENT_MCP_SERVER}__${name}`,
-              ),
-            }
-          : {}),
-        ...(permissionMode === 'bypassPermissions'
-          ? { allowDangerouslySkipPermissions: true }
-          : {}),
-        ...(input.modelSelection ? { model: input.modelSelection.model } : {}),
-        ...(effort && !thinkingDisabled ? { effort: ultracode ? 'xhigh' : effort } : {}),
-        ...(fastModeSupported || ultracode
-          ? {
-              settings: {
-                ...(fastModeSupported ? { fastMode } : {}),
-                ...(ultracode ? { ultracode: true } : {}),
-              },
-            }
-          : {}),
-        ...(thinking ? { thinking } : {}),
-        ...(this.chatAgentTools
-          ? {
-              mcpServers: {
-                [CLAUDE_AGENT_MCP_SERVER]: this.managedAgentMcpServer(input.threadId, sdk),
-              },
-            }
-          : {}),
-        ...(this.extraArgs() ? { extraArgs: this.extraArgs() } : {}),
-        ...(resume ? { resume } : { sessionId }),
-        ...(resumeSessionAt ? { resumeSessionAt } : {}),
-      },
-    } as any);
+      } as any);
+    } catch (error) {
+      queryRuntime?.close();
+      this.sessionMcp?.release(input.threadId);
+      throw error;
+    }
     const timestamp = now();
     const session: ProviderSession = {
       threadId: input.threadId,
@@ -901,8 +937,8 @@ export class ClaudeAdapter implements ProviderAdapter {
   }
 
   /** Converts validated line-based launch arguments to the SDK's flag map. */
-  private extraArgs(): Record<string, string | null> | undefined {
-    const entries = this.config.launchArgs.flatMap((argument) => {
+  private extraArgs(args = this.config.launchArgs): Record<string, string | null> | undefined {
+    const entries = args.flatMap((argument) => {
       const match = /^--([A-Za-z0-9][A-Za-z0-9-]*)(?:=(.*))?$/.exec(argument);
       return match ? [[match[1], match[2] ?? null] as const] : [];
     });
@@ -1245,6 +1281,7 @@ export class ClaudeAdapter implements ProviderAdapter {
     context.compaction = undefined;
     context.promptQueue.close();
     context.queryRuntime.close();
+    this.sessionMcp?.release(threadId);
     this.sessions.delete(threadId);
     if (emitExit)
       this.queue.push(
@@ -1299,6 +1336,7 @@ export class ClaudeAdapter implements ProviderAdapter {
       for (const resolve of context.pendingUserInputs.values()) resolve({});
       context.pendingApprovals.clear();
       context.pendingUserInputs.clear();
+      this.sessionMcp?.release(context.session.threadId);
       this.sessions.delete(context.session.threadId);
       this.queue.push(
         runtimeEvent(

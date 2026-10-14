@@ -1089,7 +1089,7 @@ test('runtime storage creates the current schema from an empty database', () => 
           version: number;
         }>
       ).map(({ version }) => version),
-      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18],
     );
     inspected.close();
   } finally {
@@ -1231,7 +1231,7 @@ test('runtime storage migration preserves commands while removing legacy Script 
           version: number;
         }>
       ).map(({ version }) => version),
-      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18],
     );
     inspected.close();
   } finally {
@@ -1497,7 +1497,7 @@ test('runtime storage rejects unsupported migration versions without rewriting t
     const unsupported = new DatabaseSync(path);
     unsupported.exec(`
       CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL);
-      INSERT INTO schema_migrations VALUES (16, datetime('now'));
+      INSERT INTO schema_migrations VALUES (19, datetime('now'));
     `);
     unsupported.close();
 
@@ -1513,7 +1513,7 @@ test('runtime storage rejects unsupported migration versions without rewriting t
           version: number;
         }>
       ).map(({ version }) => version),
-      [16],
+      [19],
     );
     assert.equal(
       inspected
@@ -4593,3 +4593,90 @@ for (const latestStatus of ['idle', 'interrupted'] as const) {
     }
   });
 }
+
+test('MCP provenance survives reopen, distinguishes targets, and cascades Provider removal', () => {
+  const root = mkdtempSync(join(tmpdir(), 'hearth-mcp-storage-'));
+  const path = join(root, 'data.sqlite3');
+  let storage = new RuntimeStorage(path);
+  try {
+    storage.upsertProvider(
+      ProviderInstanceConfigSchema.parse({
+        instanceId: 'pi',
+        kind: 'pi',
+        displayName: 'Pi',
+        enabled: true,
+        binaryPath: 'pi',
+      }),
+    );
+    storage.saveMcpAssociation('pi', '/first', 'docs', '11111111-1111-4111-8111-111111111111');
+    storage.fingerprintMcpAssociation('pi', '/first', 'docs', 'native-hash');
+    storage.saveMcpEditOperation(
+      'operation',
+      JSON.stringify({ members: [{ providerId: 'pi', before: 'old-hash', after: 'native-hash' }] }),
+    );
+    storage.close();
+    storage = new RuntimeStorage(path);
+    assert.equal(
+      storage.getMcpAssociation('pi', '/first', 'docs'),
+      '11111111-1111-4111-8111-111111111111',
+    );
+    assert.equal(storage.getMcpAssociation('pi', '/second', 'docs'), undefined);
+    assert.equal(storage.listMcpAssociations()[0]?.fingerprint, 'native-hash');
+    assert.equal(storage.listMcpEditOperations().length, 1);
+    storage.removeMcpEditOperation('operation');
+    assert.equal(storage.listMcpEditOperations().length, 0);
+    storage.deleteProvider('pi');
+    assert.equal(storage.getMcpAssociation('pi', '/first', 'docs'), undefined);
+  } finally {
+    storage.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('MCP migration upgrades schema 15 without changing existing Provider configuration', () => {
+  const root = mkdtempSync(join(tmpdir(), 'hearth-mcp-upgrade-'));
+  const path = join(root, 'data.sqlite3');
+  const original = ProviderInstanceConfigSchema.parse({
+    instanceId: 'pi',
+    kind: 'pi',
+    displayName: 'Pi',
+    enabled: true,
+    binaryPath: 'pi',
+    agentDir: '/preserved',
+  });
+  const initial = new RuntimeStorage(path);
+  initial.upsertProvider(original);
+  initial.close();
+  const old = new DatabaseSync(path);
+  old.exec(
+    'DROP TABLE mcp_associations; DROP TABLE mcp_edit_operations; DROP TABLE managed_mcp; DELETE FROM schema_migrations WHERE version>=16',
+  );
+  old.close();
+  const upgraded = new RuntimeStorage(path);
+  try {
+    assert.deepEqual(upgraded.listProviders(), [original]);
+    assert.equal(upgraded.getMcpAssociation('pi', '/preserved', 'docs'), undefined);
+    upgraded.saveMcpAssociation('pi', '/preserved', 'docs', '11111111-1111-4111-8111-111111111111');
+  } finally {
+    upgraded.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('managed MCP stores encrypted envelopes independently of native associations', () => {
+  const storage = new RuntimeStorage(':memory:');
+  try {
+    assert.deepEqual(storage.listManagedMcp(), []);
+    storage.saveManagedMcp('test', 'encrypted-envelope');
+    assert.deepEqual(
+      storage.listManagedMcp().map((row) => ({ ...row })),
+      [{ id: 'test', encrypted: 'encrypted-envelope' }],
+    );
+    storage.saveManagedMcp('test', 'new-envelope');
+    assert.equal(storage.listManagedMcp()[0]!.encrypted, 'new-envelope');
+    storage.removeManagedMcp('test');
+    assert.deepEqual(storage.listManagedMcp(), []);
+  } finally {
+    storage.close();
+  }
+});

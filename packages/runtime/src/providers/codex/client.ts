@@ -38,14 +38,19 @@ export class CodexAppServerClient {
     environment: NodeJS.ProcessEnv,
     processRegistry?: InternalProcessRegistry,
     owner?: InternalProcessOwner,
+    configOverrides: string[] = [],
   ) {
-    this.child = spawn(binaryPath, ['app-server'], {
-      cwd,
-      env: environment,
-      stdio: ['pipe', 'pipe', 'pipe'],
-      // Isolate owned tool descendants so shutdown can signal them after the leader exits.
-      detached: process.platform !== 'win32',
-    });
+    this.child = spawn(
+      binaryPath,
+      ['app-server', ...configOverrides.flatMap((value) => ['--config', value])],
+      {
+        cwd,
+        env: environment,
+        stdio: ['pipe', 'pipe', 'pipe'],
+        // Isolate owned tool descendants so shutdown can signal them after the leader exits.
+        detached: process.platform !== 'win32',
+      },
+    );
     if (this.child.pid) this.processTree = new OwnedProcessTree(this.child.pid);
     processRegistry?.track(this.child, owner);
     let buffered = '';

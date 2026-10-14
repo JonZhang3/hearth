@@ -1,4 +1,5 @@
 import { SkillUpdateStatus } from './skill-update-status';
+import { McpSettings } from './mcp-settings';
 import { userErrorMessage } from '../../user-error-message';
 import { COLOR_THEMES } from '@hearth/ui/lib/color-themes';
 import { ColorThemeSettings } from './color-theme-settings';
@@ -228,6 +229,7 @@ const SECTIONS: ReadonlyArray<{ id: SettingsSection; icon: SettingsIcon }> = [
   { id: 'ssh', icon: ServerStack01Icon },
   { id: 'providers', icon: BotIcon },
   { id: 'skills', icon: BookOpen02Icon },
+  { id: 'mcp', icon: ServerStack01Icon },
   { id: 'archived-chats', icon: Archive02Icon },
 ];
 
@@ -349,6 +351,7 @@ export function SettingsPage() {
               {section === 'git-source-control' ? <GitSourceControlSettings /> : null}
               {section === 'ssh' ? <SshSettings /> : null}
               {section === 'providers' ? <ProviderSettings /> : null}
+              {section === 'mcp' ? <McpSettings entries={entries} /> : null}
               {section === 'skills' ? (
                 <SkillsSettings inventory={skillInventory} onInventoryChange={setSkillInventory} />
               ) : null}
@@ -1576,7 +1579,6 @@ export function SkillsSettings({ inventory, onInventoryChange }: SkillsSettingsP
 
           <Select value={providerFilter} onValueChange={setProviderFilter}>
             <SelectTrigger
-              size="sm"
               className="max-w-full rounded-full px-3 text-[length:var(--ui-font-size)] font-normal"
               aria-label={t('settings.skills.filters.provider')}
             >
@@ -2780,6 +2782,23 @@ function buildSettingsSearchItems(
 ): SettingsSearchItem[] {
   const sectionLabel = (section: SettingsSection) => t(`settings.sections.${section}`);
   const items: SettingsSearchItem[] = [
+    {
+      id: 'mcp-overview',
+      section: 'mcp',
+      sectionLabel: sectionLabel('mcp'),
+      label: 'MCP',
+      description: t('settings.mcp.description'),
+      keywords: [
+        'mcp',
+        'model context protocol',
+        'stdio',
+        'http',
+        'Codex',
+        'Claude',
+        'OpenCode',
+        'Pi',
+      ],
+    },
     {
       id: 'archived-chats',
       section: 'archived-chats',

@@ -1,4 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { prepareTerminalMcp } from './terminal-mcp.ts';
+import { McpService } from './mcp-service.ts';
 import {
   ModelSelectionSchema,
   ProviderApplicationSettingsSchema,
@@ -75,6 +77,8 @@ function initialModeCapabilities(
 
 /** Contains the Runtime-only executable, argv, and environment for one interactive Provider CLI. */
 export interface ProviderTerminalLaunch {
+  /** Releases session-only MCP routes and temporary extension files. */
+  releaseMcp?(): void;
   agent: ProviderInstanceConfig['kind'];
   /** Managed account whose credentials the CLI uses; null for the system default. */
   accountId: ProviderAccountId | null;
@@ -145,6 +149,17 @@ function resolveOpenCodeServerUrl(
 }
 
 interface ProviderRegistryStorage {
+  listManagedMcp?(): Array<{ id: string; encrypted: string }>;
+  saveManagedMcp?(id: string, encrypted: string): void;
+  removeManagedMcp?(id: string): void;
+  getMcpAssociation?(providerId: string, target: string, name: string): string | undefined;
+  saveMcpAssociation?(providerId: string, target: string, name: string, groupId: string): void;
+  listMcpAssociations?(): import('./mcp-edit.ts').McpAssociation[];
+  fingerprintMcpAssociation?(providerId: string, target: string, name: string, value: string): void;
+  removeMcpAssociation?(providerId: string, target: string, name: string): void;
+  listMcpEditOperations?(): string[];
+  saveMcpEditOperation?(id: string, value: string): void;
+  removeMcpEditOperation?(id: string): void;
   upsertProvider(config: ProviderInstanceConfig): void;
   insertProviderIfMissing(config: ProviderInstanceConfig): void;
   listProviders(): ProviderInstanceConfig[];
@@ -169,6 +184,7 @@ interface ProviderRegistryStorage {
 }
 
 export class ProviderRegistry {
+  readonly mcp: McpService;
   private readonly adapters = new Map<ProviderInstanceId, ProviderAdapter>();
   private readonly accountAdapters = new Map<string, ProviderAdapter>();
   private readonly accountAdapterIds = new WeakMap<ProviderAdapter, ProviderAccountId>();
@@ -203,6 +219,44 @@ export class ProviderRegistry {
   ) {
     this.maintenance = new ProviderMaintenanceManager((instanceId) =>
       this.storage.listProviders().find((config) => config.instanceId === instanceId),
+    );
+    this.mcp = new McpService(
+      (id) => this.storage.listProviders().find((config) => config.instanceId === id),
+      this.processRegistry,
+      storage.getMcpAssociation && storage.saveMcpAssociation
+        ? {
+            get: (id, target, name) => storage.getMcpAssociation!(id, target, name),
+            save: (id, target, name, groupId) =>
+              storage.saveMcpAssociation!(id, target, name, groupId),
+            list: () => storage.listMcpAssociations?.() ?? [],
+            fingerprint: (id, target, name, value) =>
+              storage.fingerprintMcpAssociation?.(id, target, name, value),
+            remove: (id, target, name) => storage.removeMcpAssociation?.(id, target, name),
+            operations: () => storage.listMcpEditOperations?.() ?? [],
+            saveOperation: (id, value) => storage.saveMcpEditOperation?.(id, value),
+            removeOperation: (id) => storage.removeMcpEditOperation?.(id),
+          }
+        : undefined,
+      undefined,
+      (id) =>
+        this.listSettings().some(
+          (entry) =>
+            entry.config.instanceId === id && entry.config.enabled && entry.terminalLaunchable,
+        ),
+      storage.listManagedMcp && storage.saveManagedMcp && storage.removeManagedMcp
+        ? {
+            listManagedMcp: () => storage.listManagedMcp!(),
+            saveManagedMcp: (id, value) => storage.saveManagedMcp!(id, value),
+            removeManagedMcp: (id) => storage.removeManagedMcp!(id),
+          }
+        : undefined,
+      (managedId, state) =>
+        this.eventBus.publish({
+          eventId: randomUUID(),
+          type: 'provider.mcp.changed',
+          createdAt: new Date().toISOString(),
+          payload: { managedId, state, name: this.mcp.managed?.nameFor(managedId) },
+        }),
     );
     this.skills = new SkillCatalog(
       () => this.listAdapters(),
@@ -403,6 +457,21 @@ export class ProviderRegistry {
     return this.resolveTerminalLaunch(instanceId, cwd, requestedAccountId);
   }
 
+  prepareTerminalMcp(
+    instanceId: ProviderInstanceId,
+    launch: ProviderTerminalLaunch,
+    sessionId: string,
+    cwd: string,
+  ): Promise<ProviderTerminalLaunch> {
+    return prepareTerminalMcp(
+      this.mcp.managed,
+      this.get(instanceId).config,
+      launch,
+      sessionId,
+      cwd,
+    );
+  }
+
   /** Resolves an interactive CLI launch entirely inside Runtime-owned configuration. */
   resolveTerminalLaunch(
     instanceId: ProviderInstanceId,
@@ -516,6 +585,7 @@ export class ProviderRegistry {
     this.snapshots.delete(instanceId);
     this.maintenance.invalidate(instanceId);
     this.advanceAdapterGeneration(instanceId);
+    await this.mcp.detachProvider(instanceId);
     await this.accounts?.removeAll(instanceId);
     this.onInstanceRemoved?.(instanceId);
     const removed = this.storage.deleteProvider(instanceId);
@@ -741,6 +811,7 @@ export class ProviderRegistry {
   }
 
   async dispose(): Promise<void> {
+    await this.mcp.close();
     this.skillMaintenance.close();
     if (this.updateTimer) clearInterval(this.updateTimer);
     for (const instanceId of this.adapters.keys()) this.invalidateProbe(instanceId);
@@ -762,6 +833,7 @@ export class ProviderRegistry {
           this.processRegistry,
           this.chatAgentTools?.execute,
           environmentOverrides,
+          this.mcp.managed,
         );
       case 'claude':
         return new ClaudeAdapter(
@@ -770,6 +842,7 @@ export class ProviderRegistry {
           this.chatAgentTools?.execute,
           environmentOverrides,
           this.processRegistry,
+          this.mcp.managed,
         );
       case 'opencode':
         return new OpenCodeAdapter(
@@ -777,9 +850,15 @@ export class ProviderRegistry {
           this.processRegistry,
           undefined,
           this.chatAgentTools?.mcpEndpoint,
+          this.mcp.managed,
         );
       case 'pi':
-        return new PiAdapter(config, this.processRegistry, this.chatAgentTools?.execute);
+        return new PiAdapter(
+          config,
+          this.processRegistry,
+          this.chatAgentTools?.execute,
+          this.mcp.managed,
+        );
     }
   }
 
