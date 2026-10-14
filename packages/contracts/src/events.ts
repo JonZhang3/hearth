@@ -116,6 +116,22 @@ export const ProviderContextUsagePayloadSchema = z.object({
 });
 export type ProviderContextUsagePayload = z.infer<typeof ProviderContextUsagePayloadSchema>;
 
+/** Structured web activity shared by live events and historical timeline rendering. */
+export const ProviderWebSearchSchema = z.object({
+  operation: z.enum(['unknown', 'search', 'openPage', 'findInPage']),
+  queries: z.array(z.string()),
+  url: z.string().optional(),
+  pattern: z.string().optional(),
+  results: z.array(
+    z.object({
+      title: z.string(),
+      url: z.string().optional(),
+      snippet: z.string().optional(),
+    }),
+  ),
+});
+export type ProviderWebSearch = z.infer<typeof ProviderWebSearchSchema>;
+
 /** Transport-neutral presentation data for one logical Provider tool call. */
 export const ProviderToolActivityPayloadSchema = z.object({
   toolName: z.string().trim().min(1),
@@ -155,6 +171,7 @@ export const ProviderToolActivityPayloadSchema = z.object({
       links: z.array(z.object({ url: z.string(), label: z.string() })).optional(),
     })
     .optional(),
+  webSearch: ProviderWebSearchSchema.optional(),
   outputDelta: z.string().optional(),
   exitCode: z.number().int().optional(),
   changedFiles: z.array(z.string()).optional(),

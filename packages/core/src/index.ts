@@ -12,3 +12,5 @@ export * from './terminal-keyboard-mode.ts';
 export * from './chat-user-attachments.ts';
 
 export * from './chat-draft.ts';
+
+export * from './provider-web-search.ts';

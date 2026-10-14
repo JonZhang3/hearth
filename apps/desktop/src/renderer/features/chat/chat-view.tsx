@@ -1,3 +1,4 @@
+import { WebSearchTarget } from './chat-tool-details';
 import { userErrorMessage } from '../../user-error-message';
 import { toast } from '@hearth/ui/components/sonner';
 import { ChatMessageActions, ChatMessageEditor } from './chat-message-actions';
@@ -3415,6 +3416,8 @@ const ToolActivityRow = memo(function ToolActivityRow({
     Boolean(tool?.itemType === 'file-read' && /^(?:list|ls)/i.test(tool.toolName)),
   );
   const search = resolveChatToolSearch(tool);
+  const web = tool?.webSearch;
+  const webTarget = web?.url ?? web?.pattern ?? web?.queries.join(' · ');
   const target =
     tool?.itemType === 'file-change'
       ? fileChanges.length === 1
@@ -3423,8 +3426,11 @@ const ToolActivityRow = memo(function ToolActivityRow({
           ? t('chatResponse.changedFileCount', { count: fileChanges.length })
           : tool.target
       : (tool?.target ?? activity.detail);
-  const actionTitle =
-    action === 'tool'
+  const actionTitle = web
+    ? t(
+        `chatResponse.webActions.${web.operation}.${activity.status === 'running' ? 'active' : activity.status === 'done' ? 'complete' : 'idle'}`,
+      )
+    : action === 'tool'
       ? (tool?.title ??
         (activity.title === 'Tool' ? tool?.toolName : activity.title) ??
         activity.title)
@@ -3450,6 +3456,7 @@ const ToolActivityRow = memo(function ToolActivityRow({
     .join('\n');
   const expandable = Boolean(
     detail ||
+    (web && (web.queries.length > 0 || web.url || web.pattern || web.results.length > 0)) ||
     tool?.result ||
     tool?.input ||
     tool?.itemType === 'image-view' ||
@@ -3528,7 +3535,19 @@ const ToolActivityRow = memo(function ToolActivityRow({
             {actionTitle}
           </span>
         </span>
-        {toolPath ? (
+        {webTarget ? (
+          <span className="min-w-0 flex-1 truncate text-muted-foreground" title={webTarget}>
+            {web && !web.url && web.queries.length > 1 ? (
+              webTarget
+            ) : (
+              <WebSearchTarget value={webTarget} />
+            )}
+          </span>
+        ) : web?.operation === 'unknown' && activity.status === 'running' ? (
+          <span className="min-w-0 flex-1 truncate text-muted-foreground/70">
+            {t('toolDetails.waitingForWebDetails')}
+          </span>
+        ) : toolPath ? (
           <ToolPathChip path={toolPath} />
         ) : search ? (
           <span

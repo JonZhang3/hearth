@@ -6,7 +6,11 @@
     "command": "コマンド",
     "input": "入力",
     "output": "出力",
-    "result": "結果"
+    "result": "結果",
+    "query": "検索語",
+    "url": "URL",
+    "pattern": "検索文字列",
+    "waitingForWebDetails": "操作の詳細を待っています…"
   },
   "scripts": {
     "title": "コマンド",
@@ -174,7 +178,29 @@
     "writerDescription": "別のアプリで閉じてから、ここで続けてください。",
     "writerRetry": "再試行",
     "writerRetrying": "再試行中…",
-    "writerRetryFailed": "再接続できませんでした。もう一度お試しください。"
+    "writerRetryFailed": "再接続できませんでした。もう一度お試しください。",
+    "webActions": {
+      "search": {
+        "active": "ウェブを検索中",
+        "complete": "ウェブを検索しました",
+        "idle": "ウェブを検索"
+      },
+      "openPage": {
+        "active": "ページを開いています",
+        "complete": "ページを開きました",
+        "idle": "ページを開く"
+      },
+      "findInPage": {
+        "active": "ページ内を検索中",
+        "complete": "ページ内を検索しました",
+        "idle": "ページ内を検索"
+      },
+      "unknown": {
+        "active": "ウェブツールを実行中",
+        "complete": "ウェブツールを実行しました",
+        "idle": "ウェブツールを実行"
+      }
+    }
   },
   "chatComposer": {
     "account": "アカウント",

@@ -6,7 +6,11 @@
     "command": "命令",
     "input": "输入",
     "output": "输出",
-    "result": "结果"
+    "result": "结果",
+    "query": "搜索词",
+    "url": "网址",
+    "pattern": "查找内容",
+    "waitingForWebDetails": "等待操作详情…"
   },
   "scripts": {
     "title": "命令",
@@ -174,7 +178,29 @@
     "writerDescription": "请在其他应用中关闭此对话，再回到这里继续。",
     "writerRetry": "重试",
     "writerRetrying": "重试中…",
-    "writerRetryFailed": "无法重新连接，请重试。"
+    "writerRetryFailed": "无法重新连接，请重试。",
+    "webActions": {
+      "search": {
+        "active": "正在搜索网页",
+        "complete": "已搜索网页",
+        "idle": "搜索网页"
+      },
+      "openPage": {
+        "active": "正在打开网页",
+        "complete": "已打开网页",
+        "idle": "打开网页"
+      },
+      "findInPage": {
+        "active": "正在页内查找",
+        "complete": "已完成页内查找",
+        "idle": "页内查找"
+      },
+      "unknown": {
+        "active": "正在访问网页",
+        "complete": "已访问网页",
+        "idle": "访问网页"
+      }
+    }
   },
   "chatComposer": {
     "account": "账户",

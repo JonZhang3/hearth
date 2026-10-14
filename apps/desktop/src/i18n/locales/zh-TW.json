@@ -6,7 +6,11 @@
     "command": "命令",
     "input": "輸入",
     "output": "輸出",
-    "result": "結果"
+    "result": "結果",
+    "query": "搜尋詞",
+    "url": "網址",
+    "pattern": "尋找內容",
+    "waitingForWebDetails": "等待操作詳情…"
   },
   "scripts": {
     "title": "命令",
@@ -174,7 +178,29 @@
     "writerDescription": "請在其他應用程式中關閉此對話，再回到這裡繼續。",
     "writerRetry": "重試",
     "writerRetrying": "重試中…",
-    "writerRetryFailed": "無法重新連線，請重試。"
+    "writerRetryFailed": "無法重新連線，請重試。",
+    "webActions": {
+      "search": {
+        "active": "正在搜尋網頁",
+        "complete": "已搜尋網頁",
+        "idle": "搜尋網頁"
+      },
+      "openPage": {
+        "active": "正在開啟網頁",
+        "complete": "已開啟網頁",
+        "idle": "開啟網頁"
+      },
+      "findInPage": {
+        "active": "正在頁內尋找",
+        "complete": "已完成頁內尋找",
+        "idle": "頁內尋找"
+      },
+      "unknown": {
+        "active": "正在存取網頁",
+        "complete": "已存取網頁",
+        "idle": "存取網頁"
+      }
+    }
   },
   "chatComposer": {
     "account": "帳戶",

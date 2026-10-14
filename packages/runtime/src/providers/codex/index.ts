@@ -18,7 +18,7 @@ import type {
   TurnStartResult,
   UserInputResponse,
 } from '@hearth/contracts';
-import { getFastMode, getReasoningEffort } from '@hearth/core';
+import { getFastMode, getReasoningEffort, normalizeProviderWebSearch } from '@hearth/core';
 import { ProviderToolActivityPayloadSchema, ThreadIdSchema, TurnIdSchema } from '@hearth/contracts';
 import { randomUUID } from 'node:crypto';
 import { existsSync, readdirSync } from 'node:fs';
@@ -2303,6 +2303,7 @@ function codexToolPresentation(item: Record<string, unknown> | undefined) {
   const toolName = readString(item, 'name') ?? readString(item, 'tool') ?? (itemType || 'Tool');
   const input = item.input ?? item.arguments;
   const base = toolPresentation(toolName, input);
+  const webSearch = normalizeProviderWebSearch(item);
   const target =
     base.target ??
     readString(item, 'command') ??
@@ -2340,6 +2341,7 @@ function codexToolPresentation(item: Record<string, unknown> | undefined) {
     toolName,
     itemType: canonicalType as ReturnType<typeof toolItemType>,
     ...base,
+    ...(webSearch ? { webSearch } : {}),
     ...(typeof item.exitCode === 'number' ? { exitCode: item.exitCode } : {}),
     ...(changedFiles ? { changedFiles } : {}),
     ...(target ? { target } : {}),

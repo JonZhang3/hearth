@@ -7,7 +7,9 @@ import { CopyFeedbackButton } from '../../components/copy-feedback-button';
 import { AgentCode, type AgentCodeLanguage } from '@hearth/ui/components/agents/agent-code';
 import { cn } from '@hearth/ui/lib/utils';
 import { resolveChatFileLink } from './chat-file-links';
-import { ChatMarkdown } from './chat-markdown';
+import { ChatMarkdown, ExternalMarkdownLink } from './chat-markdown';
+import { webSearchUrl } from '@hearth/core';
+import type { ProviderWebSearch } from '@hearth/contracts';
 import { useChatToolWorkspace } from './chat-tool-context';
 import { resolveChatToolPresentation } from './chat-tool-presentation';
 import {
@@ -76,6 +78,9 @@ export function ChatToolDetails({
         }}
       />
     );
+  }
+  if (tool?.webSearch) {
+    return <WebSearchToolDetails web={tool.webSearch} detail={detail} />;
   }
   const input =
     tool?.input !== undefined ? JSON.stringify(tool.input, null, 2).slice(0, 131072) : '';
@@ -398,5 +403,65 @@ export function DiffStats({ additions, deletions }: { additions: number; deletio
       <span className="text-emerald-400">+{additions}</span>
       <span className="text-red-400">-{deletions}</span>
     </span>
+  );
+}
+
+/** Uses the message link surface while keeping provider titles and snippets as literal text. */
+export function WebSearchTarget({ value, label }: { value: string; label?: string }) {
+  const url = webSearchUrl(value);
+  return url ? (
+    <span className="chat-web-link">
+      <ExternalMarkdownLink href={url}>{label ?? value}</ExternalMarkdownLink>
+    </span>
+  ) : (
+    <span>{label ?? value}</span>
+  );
+}
+
+function WebSearchToolDetails({ web, detail }: { web: ProviderWebSearch; detail: string }) {
+  const { t } = useTranslation();
+  return (
+    <div className="ml-7 mt-2 min-w-0 space-y-3 pb-1">
+      {web.queries.length > 0 ? (
+        <ToolOutputSection label={t('toolDetails.query')}>
+          <div className="space-y-1 break-words">
+            {web.queries.map((query) => (
+              <div key={query}>
+                <WebSearchTarget value={query} />
+              </div>
+            ))}
+          </div>
+        </ToolOutputSection>
+      ) : null}
+      {web.url ? (
+        <ToolOutputSection label={t('toolDetails.url')}>
+          <div className="break-words">
+            <WebSearchTarget value={web.url} />
+          </div>
+        </ToolOutputSection>
+      ) : null}
+      {web.pattern ? (
+        <ToolOutputSection label={t('toolDetails.pattern')}>
+          <p className="whitespace-pre-wrap break-words">{web.pattern}</p>
+        </ToolOutputSection>
+      ) : null}
+      {web.results.length > 0 ? (
+        <ToolOutputSection label={t('toolDetails.result')}>
+          <ul className="space-y-3">
+            {web.results.map((result, index) => (
+              <li key={index} className="min-w-0 break-words">
+                <WebSearchTarget value={result.url ?? ''} label={result.title} />
+                {result.snippet ? (
+                  <p className="mt-1 whitespace-pre-wrap text-muted-foreground">{result.snippet}</p>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        </ToolOutputSection>
+      ) : null}
+      {detail ? (
+        <ToolCodeSection label={t('toolDetails.output')} code={detail} language="text" />
+      ) : null}
+    </div>
   );
 }

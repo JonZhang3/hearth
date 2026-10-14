@@ -1,3 +1,4 @@
+import { normalizeProviderWebSearch } from '@hearth/core';
 import {
   ProviderToolActivityPayloadSchema,
   type ChatActivity,
@@ -146,7 +147,13 @@ export function resolveChatToolPresentation(
   activity: ChatActivity,
 ): ProviderToolActivityPayload | undefined {
   const normalized = ProviderToolActivityPayloadSchema.safeParse(activity.payload);
-  if (normalized.success) return normalized.data;
+  if (normalized.success) {
+    const tool = normalized.data;
+    if (tool.itemType !== 'web-search' || tool.webSearch) return tool;
+    const params = asRecord(tool.data?.params);
+    const webSearch = normalizeProviderWebSearch(params?.item ?? tool.data?.item);
+    return webSearch ? { ...tool, webSearch } : tool;
+  }
   const payload = asRecord(activity.payload);
   const fileChange =
     activity.eventType === 'codex.fileChange.updated' ||

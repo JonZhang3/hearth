@@ -3200,3 +3200,34 @@ for (const operation of ['probe', 'discoverSkills'] as const) {
     });
   }
 }
+
+test('Codex web tools retain search inputs and results through event normalization', () => {
+  const adapter = new CodexAdapter(config('codex')) as any;
+  const emitted: any[] = [];
+  adapter.queue.push = (event: unknown) => emitted.push(event);
+  const context = {
+    session: { ...session('codex'), activeTurnId: 'web-turn' },
+    providerThreadId: 'native-thread',
+  };
+  adapter.handleNotification(context, 'item/started', {
+    item: { id: 'web-1', type: 'webSearch', query: '', action: { type: 'other' } },
+  });
+  adapter.handleNotification(context, 'item/completed', {
+    item: {
+      id: 'web-1',
+      type: 'webSearch',
+      query: 'hearth docs',
+      action: { type: 'search', query: 'hearth docs' },
+      results: [{ title: 'Docs', url: 'https://example.com', snippet: 'Documentation' }],
+    },
+  });
+  const tools = emitted.filter((event) => event.payload.toolName === 'webSearch');
+  expect(tools).toHaveLength(2);
+  expect(tools[0].payload.webSearch).toEqual({ operation: 'unknown', queries: [], results: [] });
+  expect(tools[0].payload.toolCallId).toBe(tools[1].payload.toolCallId);
+  expect(ProviderToolActivityPayloadSchema.parse(tools[1].payload).webSearch).toEqual({
+    operation: 'search',
+    queries: ['hearth docs'],
+    results: [{ title: 'Docs', url: 'https://example.com', snippet: 'Documentation' }],
+  });
+});

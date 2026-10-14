@@ -6,7 +6,11 @@
     "command": "Command",
     "input": "Input",
     "output": "Output",
-    "result": "Result"
+    "result": "Result",
+    "query": "Query",
+    "url": "URL",
+    "pattern": "Pattern",
+    "waitingForWebDetails": "Waiting for details…"
   },
   "scripts": {
     "title": "Commands",
@@ -176,7 +180,29 @@
     "writerDescription": "Close it there to continue here.",
     "writerRetry": "Retry",
     "writerRetrying": "Retrying…",
-    "writerRetryFailed": "Could not reconnect. Please try again."
+    "writerRetryFailed": "Could not reconnect. Please try again.",
+    "webActions": {
+      "search": {
+        "active": "Searching the web",
+        "complete": "Searched the web",
+        "idle": "Search the web"
+      },
+      "openPage": {
+        "active": "Opening page",
+        "complete": "Opened page",
+        "idle": "Open page"
+      },
+      "findInPage": {
+        "active": "Finding in page",
+        "complete": "Found in page",
+        "idle": "Find in page"
+      },
+      "unknown": {
+        "active": "Using web tool",
+        "complete": "Used web tool",
+        "idle": "Use web tool"
+      }
+    }
   },
   "chatComposer": {
     "account": "Account",

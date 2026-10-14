@@ -789,7 +789,8 @@ function MarkdownFileTag({
   );
 }
 
-function ExternalMarkdownLink({ href, children }: { href?: string; children: ReactNode }) {
+/** Shared website link behavior for messages and structured tool results. */
+export function ExternalMarkdownLink({ href, children }: { href?: string; children: ReactNode }) {
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>
@@ -798,6 +799,7 @@ function ExternalMarkdownLink({ href, children }: { href?: string; children: Rea
           className="markdown-inline-link"
           onClick={(event) => {
             event.preventDefault();
+            event.stopPropagation();
             if (href) void window.hearth.openExternal(href);
           }}
         >
@@ -805,7 +807,8 @@ function ExternalMarkdownLink({ href, children }: { href?: string; children: Rea
           <span className="markdown-inline-link-label">{children}</span>
         </a>
       </ContextMenuTrigger>
-      <ContextMenuContent>
+      {/* Portal clicks still bubble through React to the enclosing tool disclosure. */}
+      <ContextMenuContent onClick={(event) => event.stopPropagation()}>
         <ContextMenuItem
           disabled={!href}
           onSelect={() => href && void window.hearth.openExternal(href)}
