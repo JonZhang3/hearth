@@ -1,7 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 import type { GitFileChange } from '@hearth/contracts';
 
-import { projectSourceControlRows } from '../src/renderer/features/source-control/source-control-tree-model';
+import {
+  projectSourceControlRows,
+  reconcileSourceControlDisclosure,
+} from '../src/renderer/features/source-control/source-control-tree-model';
 
 const entries: GitFileChange[] = [
   {
@@ -29,6 +32,53 @@ const entries: GitFileChange[] = [
 ];
 
 describe('Source Control tree projection', () => {
+  test('reveals moved visible files without expanding unrelated folders', () => {
+    const before: GitFileChange[] = [{ area: 'unstaged', path: 'src/a.ts', status: 'modified' }];
+    const after: GitFileChange[] = [{ ...before[0]!, area: 'staged' }];
+    const paths = new Set(['staged:src', 'staged:other']);
+    const areas = new Set<GitFileChange['area']>(['staged', 'untracked']);
+    const next = reconcileSourceControlDisclosure(
+      projectSourceControlRows(before, 'tree', paths, areas),
+      after,
+      paths,
+      areas,
+    )!;
+    expect([...next.paths]).toEqual(['staged:other']);
+    expect([...next.areas]).toEqual(['untracked']);
+    expect(projectSourceControlRows(after, 'tree', next.paths, next.areas).at(-1)?.kind).toBe(
+      'file',
+    );
+  });
+
+  test('does not reveal files moved from a manually collapsed source', () => {
+    const before: GitFileChange[] = [{ area: 'unstaged', path: 'src/a.ts', status: 'modified' }];
+    const after: GitFileChange[] = [{ ...before[0]!, area: 'staged' }];
+    const areas = new Set<GitFileChange['area']>(['unstaged', 'staged']);
+    expect(
+      reconcileSourceControlDisclosure(
+        projectSourceControlRows(before, 'tree', new Set(), areas),
+        after,
+        new Set(),
+        areas,
+      ),
+    ).toBeUndefined();
+  });
+
+  test('keeps an expanded parent open when disappearing files merge it with a collapsed child', () => {
+    const before: GitFileChange[] = [
+      { area: 'unstaged', path: 'src/a.ts', status: 'modified' },
+      { area: 'unstaged', path: 'src/sub/b.ts', status: 'modified' },
+    ];
+    const paths = new Set(['unstaged:src/sub', 'unstaged:other']);
+    const previous = projectSourceControlRows(before, 'tree', paths, new Set());
+    expect(reconcileSourceControlDisclosure(previous, before, paths, new Set())).toBeUndefined();
+    const next = reconcileSourceControlDisclosure(previous, before.slice(1), paths, new Set())!;
+    expect([...next.paths]).toEqual(['unstaged:other']);
+    expect(
+      projectSourceControlRows(before.slice(1), 'tree', next.paths, next.areas).at(-1)?.kind,
+    ).toBe('file');
+  });
+
   test('compacts single-directory chains by default while keeping areas isolated', () => {
     const rows = projectSourceControlRows(entries, 'tree', new Set(), new Set());
 

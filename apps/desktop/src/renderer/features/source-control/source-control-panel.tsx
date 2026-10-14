@@ -153,7 +153,10 @@ import {
   type SourceControlSectionId,
   type SourceControlSectionPair,
 } from './source-control-section-layout';
-import { projectSourceControlRows } from './source-control-tree-model';
+import {
+  projectSourceControlRows,
+  reconcileSourceControlDisclosure,
+} from './source-control-tree-model';
 import {
   getClosingChangeRowOffsets,
   isClosingChangeViewportCovered,
@@ -1495,6 +1498,40 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
       ),
     [allEntries, collapsedBranchPaths, collapsedChangeAreas, preferences?.viewMode],
   );
+
+  const previousChangeProjection = useRef<
+    { workspaceId: WorkspaceId; entries: typeof allEntries; rows: typeof rows } | undefined
+  >(undefined);
+  useLayoutEffect(() => {
+    if (!snapshot.validated || !preferences) return;
+    const previous = previousChangeProjection.current;
+    previousChangeProjection.current = { workspaceId, entries: allEntries, rows };
+    if (!previous || previous.workspaceId !== workspaceId || previous.entries === allEntries)
+      return;
+    const next = reconcileSourceControlDisclosure(
+      previous.rows,
+      allEntries,
+      collapsedBranchPaths,
+      collapsedChangeAreas,
+    );
+    if (!next) return;
+    collapsedChangeAreasRef.current = next.areas;
+    setCollapsedChangeAreas(next.areas);
+    void setPreferences({
+      ...preferences,
+      collapsedChangeAreas: CHANGE_AREA_ORDER.filter((area) => next.areas.has(area)),
+      collapsedBranchPaths: [...next.paths],
+    });
+  }, [
+    allEntries,
+    rows,
+    workspaceId,
+    snapshot.validated,
+    preferences,
+    collapsedBranchPaths,
+    collapsedChangeAreas,
+    setPreferences,
+  ]);
 
   const animateChangeRows = useCallback(
     (scrollViewport: HTMLDivElement) => {

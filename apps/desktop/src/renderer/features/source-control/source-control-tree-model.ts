@@ -144,3 +144,42 @@ export function projectSourceControlRows(
   }
   return rows;
 }
+
+/** Preserves visible changes when Git moves files between areas or compacts directory chains. */
+export function reconcileSourceControlDisclosure(
+  previousRows: readonly SourceControlTreeRow[],
+  entries: readonly GitFileChange[],
+  collapsedPaths: ReadonlySet<string>,
+  collapsedAreas: ReadonlySet<GitFileArea>,
+): { paths: Set<string>; areas: Set<GitFileArea> } | undefined {
+  const paths = new Set(collapsedPaths);
+  const areas = new Set(collapsedAreas);
+  const nextFiles = new Set(entries.map((entry) => `file:${entry.area}:${entry.path}`));
+  const movedVisiblePaths = new Set(
+    previousRows
+      .filter((row) => row.kind === 'file' && row.area !== 'committed' && !nextFiles.has(row.id))
+      .map((row) => row.path),
+  );
+  for (const entry of entries) {
+    if (entry.area === 'committed' || !movedVisiblePaths.has(entry.path)) continue;
+    areas.delete(entry.area);
+    const parts = entry.path.split('/');
+    for (let depth = 1; depth < parts.length; depth++)
+      paths.delete(`${entry.area}:${parts.slice(0, depth).join('/')}`);
+  }
+
+  const expandedDirectoryKeys = new Set(
+    previousRows.flatMap((row) =>
+      row.kind === 'directory' && row.expanded ? row.collapseKeys : [],
+    ),
+  );
+  for (const row of projectSourceControlRows(entries, 'tree', new Set(), areas)) {
+    if (row.kind !== 'directory') continue;
+    // A previously expanded parent must not inherit a collapsed child's state after compaction.
+    if (row.collapseKeys.slice(0, -1).some((key) => expandedDirectoryKeys.has(key)))
+      for (const key of row.collapseKeys) paths.delete(key);
+  }
+  return paths.size !== collapsedPaths.size || areas.size !== collapsedAreas.size
+    ? { paths, areas }
+    : undefined;
+}
