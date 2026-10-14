@@ -273,6 +273,8 @@ export function TerminalTabView({
       cursorAccent: colors.background,
       selectionBackground: tokens.selection,
       selectionInactiveBackground: tokens['selection-inactive'],
+      // Palette ANSI tables omit this option; xterm otherwise draws a white ruler border.
+      overviewRulerBorder: 'transparent',
     };
   }, [resolvedTheme, appearance]);
   const pane = tab.panes.find((candidate) => candidate.id === tab.activePaneId) ?? tab.panes[0];
