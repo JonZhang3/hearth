@@ -1,6 +1,38 @@
 /** Insets a newly submitted message from the top of the conversation viewport. */
 export const CHAT_ANCHOR_OFFSET = 24;
 
+/** Avoids deferred row removal when its destination viewport would contain unmounted rows. */
+export function canAnimateChatRowCollapse(
+  rows: readonly { id: string }[],
+  measurements: readonly { start: number; end: number }[],
+  removedIds: ReadonlySet<string>,
+  mountedIds: ReadonlySet<string>,
+  viewport: { scrollTop: number; height: number; totalHeight: number },
+): boolean {
+  let removedHeight = 0;
+  const survivors: Array<{ id: string; start: number; end: number }> = [];
+  for (let index = 0; index < rows.length; index++) {
+    const row = rows[index]!;
+    const item = measurements[index];
+    if (!item) return false;
+    if (removedIds.has(row.id)) removedHeight += item.end - item.start;
+    else
+      survivors.push({
+        id: row.id,
+        start: item.start - removedHeight,
+        end: item.end - removedHeight,
+      });
+  }
+  const scrollTop = Math.min(
+    viewport.scrollTop,
+    Math.max(0, viewport.totalHeight - removedHeight - viewport.height),
+  );
+  return survivors.every(
+    (row) =>
+      row.end <= scrollTop || row.start >= scrollTop + viewport.height || mountedIds.has(row.id),
+  );
+}
+
 /** Frame-rate independent, monotonic following without overshoot or restarting on new output. */
 export function chatFollowStep(current: number, target: number, elapsedMs: number): number {
   if (target <= current || target - current <= 0.5) return target;

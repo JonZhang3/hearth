@@ -1,5 +1,46 @@
 import { expect, test } from 'bun:test';
-import { chatFollowStep, chatSendScrollStep } from '../src/renderer/features/chat/chat-scroll';
+import {
+  canAnimateChatRowCollapse,
+  chatFollowStep,
+  chatSendScrollStep,
+} from '../src/renderer/features/chat/chat-scroll';
+
+test('turn collapse requires every newly visible survivor to be mounted', () => {
+  const rows = ['header', 'tools', 'answer', 'next'].map((id) => ({ id }));
+  const measurements = [
+    { start: 24, end: 64 },
+    { start: 64, end: 1064 },
+    { start: 1064, end: 1264 },
+    { start: 1264, end: 1464 },
+  ];
+  const removed = new Set(['tools']);
+  const viewport = { scrollTop: 0, height: 400, totalHeight: 1600 };
+  expect(
+    canAnimateChatRowCollapse(rows, measurements, removed, new Set(['header', 'tools']), viewport),
+  ).toBeFalse();
+  expect(
+    canAnimateChatRowCollapse(
+      rows,
+      measurements,
+      removed,
+      new Set(['header', 'answer', 'next']),
+      viewport,
+    ),
+  ).toBeTrue();
+  // A shrinking scroll range exposes rows above the old viewport as well.
+  expect(
+    canAnimateChatRowCollapse(rows, measurements, removed, new Set(['next']), {
+      ...viewport,
+      scrollTop: 1100,
+    }),
+  ).toBeFalse();
+  expect(
+    canAnimateChatRowCollapse(rows, measurements, removed, new Set(['answer', 'next']), {
+      ...viewport,
+      scrollTop: 1100,
+    }),
+  ).toBeTrue();
+});
 
 test('continuous following is monotonic and independent of display refresh rate', () => {
   const follow = (hz: number) => {

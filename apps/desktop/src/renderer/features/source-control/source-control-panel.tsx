@@ -154,7 +154,10 @@ import {
   type SourceControlSectionPair,
 } from './source-control-section-layout';
 import { projectSourceControlRows } from './source-control-tree-model';
-import { getClosingChangeRowOffsets } from './source-control-change-motion';
+import {
+  getClosingChangeRowOffsets,
+  isClosingChangeViewportCovered,
+} from './source-control-change-motion';
 import {
   cancelSourceControlCommitMessage,
   consumeSourceControlComposerError,
@@ -1533,6 +1536,27 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
         };
       });
       const animations: Animation[] = [];
+      if (
+        closingAreas.size > 0 &&
+        !isClosingChangeViewportCovered(
+          rows,
+          closingOffsets,
+          new Set(measurements.map(({ element }) => element.dataset.changeRowId ?? '')),
+          CHANGE_ROW_HEIGHT,
+          { scrollTop: scrollViewport.scrollTop, height: scrollViewport.clientHeight },
+        )
+      ) {
+        // Rebind the final virtual range immediately instead of animating a partially empty viewport.
+        areaLayoutAnimationsRef.current = [];
+        const nextCollapsed = new Set(collapsedChangeAreasRef.current);
+        for (const area of closingAreas) nextCollapsed.add(area);
+        collapsedChangeAreasRef.current = nextCollapsed;
+        setCollapsedChangeAreas(nextCollapsed);
+        setClosingAreas(new Set());
+        setOpeningAreas(new Set());
+        persistCollapsedChangeAreas(nextCollapsed);
+        return;
+      }
       const options: KeyframeAnimationOptions = {
         duration: CHANGE_AREA_DURATION_MS,
         easing: 'cubic-bezier(0.22, 1, 0.36, 1)',

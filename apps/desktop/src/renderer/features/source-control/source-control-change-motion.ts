@@ -6,6 +6,22 @@ import {
 } from '../../components/virtual-tree/virtual-tree-model';
 import type { SourceControlTreeRow } from './source-control-tree-model';
 
+/** A deferred collapse is safe only when every destination-visible row is already mounted. */
+export function isClosingChangeViewportCovered(
+  rows: readonly SourceControlTreeRow[],
+  offsets: ReadonlyMap<string, number>,
+  mountedIds: ReadonlySet<string>,
+  rowHeight: number,
+  viewport: { scrollTop: number; height: number },
+): boolean {
+  return rows.every((row, index) => {
+    const offset = offsets.get(row.id);
+    if (offset === undefined) return true;
+    const top = index * rowHeight + offset - viewport.scrollTop;
+    return top >= viewport.height || top + rowHeight <= 0 || mountedIds.has(row.id);
+  });
+}
+
 /** Moves surviving rows toward their collapsed positions while exiting rows remain mounted. */
 export function getClosingChangeRowOffsets(
   rows: readonly SourceControlTreeRow[],

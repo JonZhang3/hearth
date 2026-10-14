@@ -143,6 +143,7 @@ import {
 import { ChatMarkdown } from './chat-markdown';
 import {
   CHAT_ANCHOR_OFFSET,
+  canAnimateChatRowCollapse,
   chatClampScrollTop,
   chatDisclosureAnchorPlan,
   chatEndPadding,
@@ -862,8 +863,8 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
     [collapsingTurns, rows, virtualizer.measurementsCache],
   );
 
-  const disclosureContextRef = useRef({ rows, virtualizer });
-  disclosureContextRef.current = { rows, virtualizer };
+  const disclosureContextRef = useRef({ rows, virtualizer, collapsingTurns });
+  disclosureContextRef.current = { rows, virtualizer, collapsingTurns };
 
   /** Activates bounded position transitions while virtual rows enter, leave, or move. */
   const beginTimelineDisclosureMotion = useCallback((duration: number) => {
@@ -998,6 +999,46 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
       if (pendingCollapse) {
         clearTimeout(pendingCollapse);
         turnCollapseTimers.current.delete(turnId);
+      }
+      const removedIds = new Set(
+        rows.flatMap((row) =>
+          row.type === 'turn-fold' &&
+          (row.turnId === turnId || disclosureContextRef.current.collapsingTurns.has(row.turnId))
+            ? row.hidden.map(({ id }) => id)
+            : [],
+        ),
+      );
+      if (
+        !expanded &&
+        (reduceMotion ||
+          !viewport ||
+          !canAnimateChatRowCollapse(
+            rows,
+            virtualizer.measurementsCache,
+            removedIds,
+            new Set(virtualizer.getVirtualItems().map((item) => rows[item.index]!.id)),
+            {
+              scrollTop: viewport.scrollTop,
+              height: viewport.clientHeight,
+              totalHeight: virtualizer.getTotalSize() + virtualizer.options.scrollMargin,
+            },
+          ))
+      ) {
+        // Commit the final range before paint; fading only mounted rows would leave a temporary gap.
+        clearTimeout(timelineDisclosureMotionTimer.current);
+        setTimelineDisclosureMotionDuration(null);
+        setCollapsingTurns((current) => {
+          const next = new Set(current);
+          next.delete(turnId);
+          return next;
+        });
+        setExpandedItems((current) => {
+          const next = new Set(current);
+          next.delete(turnId);
+          next.add(`collapsed:${turnId}`);
+          return next;
+        });
+        return;
       }
       beginTimelineDisclosureMotion(
         expanded ? CHAT_DISCLOSURE_ENTER_DURATION_MS : CHAT_DISCLOSURE_EXIT_DURATION_MS,

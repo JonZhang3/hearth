@@ -1,7 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 import type { GitFileArea, GitFileChange } from '@hearth/contracts';
 
-import { getClosingChangeRowOffsets } from '../src/renderer/features/source-control/source-control-change-motion';
+import {
+  getClosingChangeRowOffsets,
+  isClosingChangeViewportCovered,
+} from '../src/renderer/features/source-control/source-control-change-motion';
 import { projectSourceControlRows } from '../src/renderer/features/source-control/source-control-tree-model';
 
 const entries: GitFileChange[] = [
@@ -63,6 +66,17 @@ describe('Changes concurrent collapse geometry', () => {
           const animatedTop = originalIndex * 32 - scenario.scrollTop + offsets.get(row.id)!;
           expect(animatedTop).toBe(index * 32 - scenario.finalScrollTop);
         });
+        const visibleIds = new Set(
+          finalRows
+            .filter((_, index) => {
+              const top = index * 32 - scenario.finalScrollTop;
+              return top < scenario.height && top + 32 > 0;
+            })
+            .map((row) => row.id),
+        );
+        expect(isClosingChangeViewportCovered(rows, offsets, visibleIds, 32, scenario)).toBeTrue();
+        visibleIds.delete([...visibleIds].at(-1)!);
+        expect(isClosingChangeViewportCovered(rows, offsets, visibleIds, 32, scenario)).toBeFalse();
         if (scenario.scrollTop === 992) {
           expect(32 * 32 - scenario.finalScrollTop).toBe(224);
           const staged = finalRows.find((row) => row.kind === 'area' && row.area === 'staged')!;
@@ -95,6 +109,23 @@ describe('Changes concurrent collapse geometry', () => {
     const offsets = getClosingChangeRowOffsets(rows, new Set(['unstaged']), 32);
     const untracked = rows.find((row) => row.kind === 'area' && row.area === 'untracked')!;
     expect(offsets.get(untracked.id)).toBe(-32);
+  });
+
+  test('skips deferred collapse when the old render band omits newly visible siblings', () => {
+    const rows = projectSourceControlRows(longEntries, 'list', new Set(), new Set());
+    const viewport = { scrollTop: 0, height: 320 };
+    const offsets = getClosingChangeRowOffsets(rows, new Set(['conflict']), 32, viewport);
+    const mountedIds = new Set(rows.slice(0, 35).map((row) => row.id));
+    expect(isClosingChangeViewportCovered(rows, offsets, mountedIds, 32, viewport)).toBeFalse();
+    expect(
+      isClosingChangeViewportCovered(
+        rows,
+        offsets,
+        new Set(rows.map((row) => row.id)),
+        32,
+        viewport,
+      ),
+    ).toBeTrue();
   });
 
   test('reopening one group restores its space while another group continues closing', () => {
