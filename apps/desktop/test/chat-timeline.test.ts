@@ -1472,6 +1472,19 @@ describe('Chat Timeline', () => {
     expect(formatChatDuration(2)).toBe('2ms');
     expect(formatChatDuration(2_400)).toBe('2.4s');
     expect(formatChatDuration(128_000)).toBe('2m 8s');
+    expect(formatChatDuration(59_600)).toBe('1m');
+  });
+
+  test.each([
+    [60_000, '1m'],
+    [3_599_000, '59m 59s'],
+    [3_600_000, '1h'],
+    [3_660_000, '1h 1m'],
+    [7_770_000, '2h 9m'],
+    [90_060_000, '25h 1m'],
+  ] as const)('keeps live and completed duration units consistent at %i ms', (duration, label) => {
+    expect(formatWorkingDuration(duration)).toBe(label);
+    expect(formatChatDuration(duration)).toBe(label);
   });
 
   test('formats and schedules the live Working clock on elapsed-second boundaries', () => {

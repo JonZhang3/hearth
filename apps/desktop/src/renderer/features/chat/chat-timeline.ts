@@ -78,10 +78,7 @@ export function formatChatDuration(milliseconds: number): string {
   const duration = Math.max(0, milliseconds);
   if (duration < 1_000) return `${Math.max(1, Math.round(duration))}ms`;
   if (duration < 10_000) return `${(Math.round(duration / 100) / 10).toFixed(1)}s`;
-  const seconds = Math.round(duration / 1_000);
-  if (seconds < 60) return `${seconds}s`;
-  const minutes = Math.floor(seconds / 60);
-  return `${minutes}m ${seconds % 60}s`;
+  return formatWorkingDuration(Math.round(duration / 1_000) * 1_000);
 }
 
 /** Formats a live Turn clock using only fully elapsed whole seconds. */
