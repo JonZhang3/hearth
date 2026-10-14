@@ -45,6 +45,7 @@ import {
   LayoutTwoColumnIcon,
   LayoutTwoRowIcon,
   Loading03Icon,
+  McpServerIcon,
   MoreHorizontalIcon,
   Notification01Icon,
   PaintBoardIcon,
@@ -229,7 +230,7 @@ const SECTIONS: ReadonlyArray<{ id: SettingsSection; icon: SettingsIcon }> = [
   { id: 'ssh', icon: ServerStack01Icon },
   { id: 'providers', icon: BotIcon },
   { id: 'skills', icon: BookOpen02Icon },
-  { id: 'mcp', icon: ServerStack01Icon },
+  { id: 'mcp', icon: McpServerIcon },
   { id: 'archived-chats', icon: Archive02Icon },
 ];
 

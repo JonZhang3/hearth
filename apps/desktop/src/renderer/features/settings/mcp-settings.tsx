@@ -269,13 +269,13 @@ export function McpSettings({ entries: allEntries }: { entries: ProviderSettings
     }
   }
   return (
-    <section id="mcp-overview" className="flex min-w-0 flex-col gap-5">
+    <section id="mcp-overview" className="flex min-w-0 flex-col gap-8">
       <SettingsPageHeader
         title={
-          <span className="inline-flex items-baseline gap-3">
+          <span className="flex items-baseline gap-3" style={{ fontSize: 'inherit' }}>
             <span style={{ fontSize: 'inherit' }}>MCP</span>
             {!loading && (
-              <span className="font-normal text-muted-foreground text-[length:var(--ui-font-size)] tabular-nums">
+              <span className="text-[length:var(--ui-font-size)] font-normal tracking-normal whitespace-nowrap text-muted-foreground tabular-nums">
                 {t('settings.mcp.count', { count })}
               </span>
             )}
