@@ -2652,6 +2652,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
       ) : (
         <ChatMarkdown
           content={displayContent}
+          codeBlockVariant={user ? 'compact' : 'default'}
           streaming={presentedMessage.status === 'streaming'}
           threadId={message.threadId}
           codeBlockStateKey={`${message.id}:body`}

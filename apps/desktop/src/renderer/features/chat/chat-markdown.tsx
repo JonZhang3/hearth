@@ -70,6 +70,7 @@ interface ChatMarkdownProps {
   streaming: boolean;
   threadId?: ThreadId;
   codeBlockStateKey?: string;
+  codeBlockVariant?: 'default' | 'compact';
   workspaceId?: WorkspaceId;
   workspacePath?: string;
   document?: ChatDraftDocument;
@@ -194,6 +195,7 @@ const ChatMarkdownBlock = memo(function ChatMarkdownBlock({
   streaming,
   threadId,
   codeBlockStateKey,
+  codeBlockVariant = 'default',
   workspaceId,
   workspacePath,
   document,
@@ -329,7 +331,9 @@ const ChatMarkdownBlock = memo(function ChatMarkdownBlock({
   };
 
   return (
-    <MarkdownBlockContext.Provider value={{ streaming, threadId, codeBlockStateKey, sourceOffset }}>
+    <MarkdownBlockContext.Provider
+      value={{ streaming, threadId, codeBlockStateKey, codeBlockVariant, sourceOffset }}
+    >
       <MarkdownLinkContext.Provider value={renderLink}>
         <ReactMarkdown
           urlTransform={(url) =>
@@ -422,17 +426,20 @@ const MarkdownBlockContext = createContext<{
   streaming: boolean;
   threadId?: ThreadId;
   codeBlockStateKey?: string;
+  codeBlockVariant?: 'default' | 'compact';
   sourceOffset: number;
 }>({ streaming: false, sourceOffset: 0 });
 
 /** A stable component type preserves code controls when a prefix or completion status changes. */
 function MarkdownPre({ children, node }: { children?: ReactNode; node?: unknown }) {
-  const { streaming, threadId, codeBlockStateKey, sourceOffset } = useContext(MarkdownBlockContext);
+  const { streaming, threadId, codeBlockStateKey, codeBlockVariant, sourceOffset } =
+    useContext(MarkdownBlockContext);
   const block = parseChatCodeBlockNode(node);
   return block ? (
     <MarkdownCodeBlock
       code={block.code}
       language={block.language}
+      compact={codeBlockVariant === 'compact'}
       streaming={streaming}
       threadId={threadId}
       stateId={
@@ -827,12 +834,14 @@ export function ExternalMarkdownLink({ href, children }: { href?: string; childr
 }
 
 function MarkdownCodeBlock({
+  compact = false,
   code,
   language,
   streaming,
   threadId,
   stateId,
 }: {
+  compact?: boolean;
   code: string;
   language: string;
   streaming: boolean;
@@ -859,15 +868,18 @@ function MarkdownCodeBlock({
     wrap ? 'sourceControl.diffToolbar.disableWordWrap' : 'sourceControl.diffToolbar.enableWordWrap',
   );
   return (
-    <div className="not-prose my-4">
+    <div className={cn('not-prose my-4', compact && 'my-2 first:mt-0 last:mb-0')}>
       <CodeBlock
         code={code}
         language={agentCodeLanguage(language)}
         status={streaming ? 'streaming' : 'complete'}
-        wrap={wrap}
+        wrap={compact ? false : wrap}
+        showHeader={!compact}
         initialScrollLeft={retainedId ? (scrollLeftById?.get(retainedId) ?? 0) : undefined}
         onScrollLeftChange={retainedId ? handleScrollLeftChange : undefined}
-        className="rounded-2xl"
+        className={
+          compact ? 'rounded-xl bg-background/70 [--code-block-padding-x:0.75rem]' : 'rounded-2xl'
+        }
         headerActions={
           <Tooltip>
             <TooltipTrigger asChild>

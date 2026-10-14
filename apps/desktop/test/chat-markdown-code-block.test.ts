@@ -60,7 +60,7 @@ describe('Chat Markdown code blocks', () => {
       'utf8',
     );
 
-    expect(chatMarkdownSource).toContain('className="not-prose my-4"');
+    expect(chatMarkdownSource).toContain("'not-prose my-4'");
     expect(codeBlockSource).toContain('data-slot="code-block"');
     expect(codeBlockSource).toContain('!m-0 !rounded-none !bg-transparent !p-0');
     expect(codeBlockSource).toContain('!rounded-none !bg-transparent !p-0 !text-[length:inherit]');
