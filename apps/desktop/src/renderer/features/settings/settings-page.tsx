@@ -1725,7 +1725,7 @@ function SkillProviderBadges({ skill }: { skill: DiscoveredProviderSkill }) {
         <span
           key={provider.instanceId}
           className={cn(
-            'inline-flex items-center gap-1.5 rounded-full border px-2 py-1 text-muted-foreground',
+            'settings-provider-badge inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 leading-normal text-muted-foreground',
             !provider.enabled && 'border-dashed',
           )}
           title={
@@ -1738,7 +1738,7 @@ function SkillProviderBadges({ skill }: { skill: DiscoveredProviderSkill }) {
             kind={provider.kind}
             displayName={provider.displayName}
             showTitle={false}
-            className="size-3.5"
+            className="size-3"
           />
           <span>{provider.displayName}</span>
         </span>

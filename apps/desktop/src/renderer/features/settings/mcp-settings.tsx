@@ -402,12 +402,12 @@ type McpMember = {
 };
 function AgentBadge({ provider }: { provider: ProviderSettingsEntry }) {
   return (
-    <span className="inline-flex min-w-0 items-center gap-1.5 rounded-full border px-2 py-1 text-muted-foreground">
+    <span className="settings-provider-badge inline-flex min-w-0 items-center gap-1 rounded-full border px-1.5 py-0.5 leading-normal text-muted-foreground">
       <ProviderIcon
         kind={provider.config.kind}
         displayName={provider.config.displayName}
         showTitle={false}
-        className="size-3.5"
+        className="size-3"
       />
       <span className="truncate">{provider.config.displayName}</span>
     </span>

@@ -263,6 +263,12 @@ body,
   line-height: 1.2;
 }
 
+/* Secondary provider labels stay compact while following the user's UI font size. */
+.settings-ui-font-size .settings-provider-badge,
+.settings-ui-font-size .settings-provider-badge * {
+  font-size: calc(var(--ui-font-size) * 6 / 7);
+}
+
 .settings-ui-font-size .settings-setting-description,
 .settings-ui-font-size .settings-setting-description * {
   font-size: calc(var(--ui-font-size) - 2px);
