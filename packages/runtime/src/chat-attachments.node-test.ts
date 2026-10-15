@@ -291,3 +291,29 @@ test('forked documents own their copied assets after the source is collected', a
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('branch attachment copies deduplicate across documents and retain independent bytes', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'hearth-copy-cache-'));
+  try {
+    const store = new ChatAttachments(root);
+    const source = 'source' as never,
+      child = 'child' as never;
+    const bytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 1, 2]);
+    const image = await store.import(source, 'image.png', bytes.toString('base64'));
+    const path = join(root, 'note.txt');
+    await writeFile(path, 'file contents');
+    const imported = await store.importPaths(source, [path], 0);
+    const document = { version: 1 as const, contexts: [], images: [image], files: imported.files };
+    const copies = { images: new Map(), files: new Map() };
+    const first = await store.cloneDocument(source, child, document, copies);
+    const second = await store.cloneDocument(source, child, { ...document, contexts: [] }, copies);
+    assert.equal(first?.images[0]?.id, second?.images[0]?.id);
+    assert.equal(first?.files?.[0]?.id, second?.files?.[0]?.id);
+    assert.notEqual(first?.images[0]?.id, image.id);
+    assert.equal((await store.read(child, first!.images[0]!.id)).data, bytes.toString('base64'));
+    const [copied] = await store.resolveFiles(child, first!.files!);
+    assert.equal(await readFile(copied!.path, 'utf8'), 'file contents');
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

@@ -3558,7 +3558,10 @@ export const useAppStore = create<AppStore>()((set, get) => {
           const result = await window.hearth.chat.branch(input);
           if (!get().chatThreads[input.threadId]) return;
           applyChatSnapshot(result.snapshot);
-          if (get().workspaceSession?.workspaceId === workspaceId)
+          if (
+            get().workspaceSession?.workspaceId === workspaceId &&
+            get().chatThreads[result.snapshot.thread.id]?.snapshot?.thread.branch?.active !== false
+          )
             set({ workspaceSession: result.workspaceSession });
         });
       } catch (reason) {

@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { loadClaudeSdk } from './sdk-loader';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -354,6 +356,373 @@ function session(provider: ProviderSession['provider']): ProviderSession {
 }
 
 describe('provider regression coverage', () => {
+  for (const failFork of [false, true]) {
+    test(`Codex fork ${failFork ? 'failure closes only the child client' : 'keeps one writer per session across independent clients'}`, async () => {
+      const adapter = new CodexAdapter(config('codex')) as any;
+      const owners = new Map<string, number>([['source', 0]]);
+      const closed: number[] = [];
+      const calls: Array<[number, string]> = [];
+      const makeClient = (owner: number) => ({
+        request: async (method: string, params: any) => {
+          calls.push([owner, method]);
+          if (method === 'thread/fork' || method === 'thread/resume') {
+            if (method === 'thread/fork' && failFork) throw new Error('Fork failed');
+            const nativeId = method === 'thread/fork' ? 'child' : params.threadId;
+            if (owners.has(nativeId) && owners.get(nativeId) !== owner)
+              throw new Error(`thread ${nativeId} already has an active writer`);
+            owners.set(nativeId, owner);
+            return { thread: { id: nativeId } };
+          }
+          if (method === 'turn/start') {
+            expect(owners.get(params.threadId)).toBe(owner);
+            return { turn: { id: 'turn-child' } };
+          }
+          throw new Error(method);
+        },
+        onNotification: () => {},
+        onServerRequest: () => {},
+        onExit: () => {},
+        close: async () => {
+          closed.push(owner);
+          for (const [key, value] of owners) if (value === owner) owners.delete(key);
+        },
+      });
+      const sourceClient = makeClient(0);
+      const childClient = makeClient(1);
+      adapter.sessions.set(threadId, {
+        session: session('codex'),
+        providerThreadId: 'source',
+        client: sourceClient,
+      });
+      adapter.createClient = () => childClient;
+      adapter.initialize = async () => {};
+      const childId = ThreadIdSchema.parse('child-local');
+      const fork = adapter.forkContext({
+        threadId,
+        targetThreadId: childId,
+        beforeTurnId: 'edited',
+      });
+      if (failFork) {
+        await expect(fork).rejects.toThrow('Fork failed');
+        expect(adapter.sessions.has(childId)).toBe(false);
+      } else {
+        const child = await fork;
+        expect(child.resumeCursor.threadId).toBe('child');
+        expect(adapter.sessions.get(childId).client).toBe(childClient);
+        await adapter.sendTurn({ threadId: childId, input: 'edited prompt' });
+        await adapter.stopSession(childId);
+      }
+      expect(calls.filter(([, method]) => method === 'thread/resume')).toEqual([]);
+      expect(calls[0]).toEqual([1, 'thread/fork']);
+      expect(closed).toEqual([1]);
+      expect(owners.get('source')).toBe(0);
+      expect(adapter.sessions.get(threadId).client).toBe(sourceClient);
+    });
+  }
+
+  for (const failRead of [false, true]) {
+    test(`Codex resident history reads ${failRead ? 'fail without closing the writer' : 'reuse the writer without a temporary process'}`, async () => {
+      const adapter = new CodexAdapter(config('codex')) as any;
+      let closed = false;
+      const client = {
+        isReady: true,
+        close: async () => {
+          closed = true;
+        },
+        request: async (method: string) => {
+          if (failRead) throw new Error('Read failed');
+          if (method === 'thread/read')
+            return { thread: { id: 'source', historyMode: 'paginated' } };
+          return { data: [] };
+        },
+      };
+      adapter.sessions.set(threadId, {
+        session: session('codex'),
+        providerThreadId: 'source',
+        client,
+      });
+      adapter.createClient = () => {
+        throw new Error('Unexpected temporary process');
+      };
+      adapter.initialize = () => {
+        throw new Error('Unexpected reinitialization');
+      };
+      const read = adapter.readHistory(
+        {
+          nativeSessionId: 'source',
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        },
+        '/tmp',
+      );
+      if (failRead) await expect(read).rejects.toThrow('Read failed');
+      else expect((await read).messages).toEqual([]);
+      expect(closed).toBe(false);
+    });
+  }
+
+  test('Codex forks metadata-only and reads paginated turns with full items', async () => {
+    const adapter = new CodexAdapter(config('codex')) as any;
+    const source = { ...session('codex'), resumeCursor: { provider: 'codex', threadId: 'source' } };
+    const requests: Array<[string, any]> = [];
+    const client = {
+      request: async (method: string, params: any) => {
+        requests.push([method, params]);
+        if (method === 'thread/fork' || method === 'thread/resume') {
+          if (!params.excludeTurns) throw new Error('Full-history request');
+          return { thread: { id: 'child' } };
+        }
+        if (method === 'thread/read') {
+          if (params.includeTurns) throw new Error('Full-history read');
+          return { thread: { id: 'child', historyMode: 'paginated' } };
+        }
+        if (method === 'thread/turns/list') {
+          expect(params.itemsView).toBe('full');
+          return params.cursor
+            ? {
+                data: [
+                  { id: 'second', items: [{ id: 'answer', type: 'agentMessage', text: 'Reply' }] },
+                ],
+              }
+            : {
+                data: [
+                  {
+                    id: 'first',
+                    items: [
+                      {
+                        id: 'prompt',
+                        type: 'userMessage',
+                        content: [{ type: 'text', text: 'Question' }],
+                      },
+                    ],
+                  },
+                ],
+                nextCursor: 'next',
+              };
+        }
+        throw new Error(method);
+      },
+      onNotification: () => {},
+      onServerRequest: () => {},
+      onExit: () => {},
+      close: async () => {},
+    };
+    adapter.sessions.set(threadId, { session: source, providerThreadId: 'source', client });
+    adapter.createClient = () => client;
+    adapter.initialize = async () => {};
+    const child = await adapter.forkContext({
+      threadId,
+      targetThreadId: ThreadIdSchema.parse('child'),
+      beforeTurnId: 'edited',
+    });
+    const history = await adapter.readThread(child.threadId);
+    expect(history.thread.turns.map((turn: any) => turn.id)).toEqual(['first', 'second']);
+    expect(requests.find(([method]) => method === 'thread/fork')?.[1]).toMatchObject({
+      beforeTurnId: 'edited',
+      excludeTurns: true,
+    });
+    const transcript = await adapter.readHistory(
+      { nativeSessionId: 'child', createdAt: source.createdAt, updatedAt: source.updatedAt },
+      source.cwd,
+    );
+    expect(transcript.messages.map((message: any) => message.content)).toEqual([
+      'Question',
+      'Reply',
+    ]);
+  });
+
+  for (const badPage of [undefined, { data: [], nextCursor: 'same' }]) {
+    test(`Codex rejects ${badPage ? 'repeated' : 'invalid'} history pages without silently losing history`, async () => {
+      const adapter = new CodexAdapter(config('codex')) as any;
+      const client = {
+        request: async (method: string) =>
+          method === 'thread/read' ? { thread: { historyMode: 'paginated' } } : badPage,
+      };
+      await expect(adapter.readThreadHistory(client, 'source')).rejects.toThrow(/history page/);
+    });
+  }
+
+  test('Claude forks the exact prefix through the real SDK and remaps every message UUID', async () => {
+    const sdk = await loadClaudeSdk();
+    const sourceId = randomUUID();
+    const ids = Array.from({ length: 4 }, () => randomUUID());
+    const source = ids.map((uuid, index) => ({
+      type: index % 2 ? 'assistant' : 'user',
+      uuid,
+      parentUuid: ids[index - 1] ?? null,
+      sessionId: sourceId,
+      isSidechain: false,
+      timestamp: new Date(index * 1000).toISOString(),
+      message: {
+        role: index % 2 ? 'assistant' : 'user',
+        content: [{ type: 'text', text: `message ${index}` }],
+      },
+    }));
+    const entries = new Map<string, any[]>([[sourceId, source]]);
+    const store = {
+      load: async (key: { sessionId: string }) => entries.get(key.sessionId) ?? null,
+      append: async (key: { sessionId: string }, rows: any[]) => {
+        entries.set(key.sessionId, [...(entries.get(key.sessionId) ?? []), ...rows]);
+      },
+    };
+    const adapter = new ClaudeAdapter(config('claude'), (id, options) =>
+      sdk.getSessionMessages(id, { ...options, sessionStore: store }),
+    ) as any;
+    adapter.forkNativeSession = (id: string, options: any) =>
+      sdk.forkSession(id, { ...options, sessionStore: store });
+    adapter.sessions.set(threadId, {
+      session: { ...session('claude'), resumeCursor: { provider: 'claude', sessionId: sourceId } },
+    });
+    adapter.openSession = async (input: any, sessionId: string) => ({
+      ...session('claude'),
+      ...input,
+      resumeCursor: { provider: 'claude', sessionId },
+    });
+    const child = await adapter.forkContext({
+      threadId,
+      targetThreadId: ThreadIdSchema.parse('child'),
+      inclusiveMessageId: ids[1],
+      exclusiveMessageId: ids[2],
+      position: 'before',
+    });
+    const transcript = await adapter.readHistory(
+      {
+        nativeSessionId: child.resumeCursor.sessionId,
+        createdAt: child.createdAt,
+        updatedAt: child.updatedAt,
+      },
+      child.cwd,
+    );
+    expect(transcript.messages.map((message: any) => message.content)).toEqual([
+      'message 0',
+      'message 1',
+    ]);
+    expect(
+      transcript.messages.every((message: any) => !ids.includes(message.providerRefs.messageId)),
+    ).toBe(true);
+    expect(entries.get(sourceId)).toEqual(source);
+  });
+
+  test('Claude submits and exposes the same native user UUID before response streaming', async () => {
+    const adapter = new ClaudeAdapter(config('claude')) as any;
+    const prompts: any[] = [],
+      events: any[] = [];
+    adapter.queue.push = (event: any) => events.push(event);
+    adapter.sessions.set(threadId, {
+      session: { ...session('claude'), resumeCursor: { provider: 'claude', sessionId: 'source' } },
+      queryRuntime: {},
+      promptQueue: { push: (value: any) => prompts.push(value) },
+    });
+    await adapter.sendTurn({ threadId, input: 'edited prompt' });
+    expect(prompts[0].uuid).toBe(
+      events.find((event) => event.type === 'message.user.bound').providerRefs.messageId,
+    );
+    expect(prompts[0].message.content).toEqual([{ type: 'text', text: 'edited prompt' }]);
+  });
+
+  test('OpenCode edit forks exclude the target message and adopt only the returned session', async () => {
+    const adapter = new OpenCodeAdapter(config('opencode')) as any;
+    const sourceMessages = ['first', 'reply', 'edited', 'old reply'];
+    let copied: string[] = [];
+    adapter.sessions.set(threadId, {
+      session: session('opencode'),
+      sessionId: 'source',
+      client: {
+        session: {
+          fork: async ({ sessionID, messageID }: any) => {
+            expect(sessionID).toBe('source');
+            const boundary = sourceMessages.indexOf(messageID);
+            if (boundary < 0) throw new Error('Unknown message');
+            copied = sourceMessages.slice(0, boundary);
+            return { data: { id: 'child-native' } };
+          },
+        },
+      },
+    });
+    adapter.openSession = async (input: any, sessionId: string) => ({
+      ...session('opencode'),
+      ...input,
+      resumeCursor: { provider: 'opencode', sessionId },
+    });
+    const child = await adapter.forkContext({
+      threadId,
+      targetThreadId: ThreadIdSchema.parse('child'),
+      exclusiveMessageId: 'edited',
+      position: 'before',
+    });
+    expect(copied).toEqual(['first', 'reply']);
+    expect(child.resumeCursor.sessionId).toBe('child-native');
+    expect(sourceMessages).toHaveLength(4);
+  });
+
+  test('Pi forks a real session file before an entry without changing the source', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'hearth-pi-branch-'));
+    const sourceFile = join(root, 'source.jsonl');
+    const timestamp = new Date().toISOString();
+    const source =
+      [
+        { type: 'session', version: 3, id: randomUUID(), timestamp, cwd: root },
+        ...['first', 'reply', 'edited', 'old reply'].map((text, index) => ({
+          type: 'message',
+          id: `entry-${index}`,
+          parentId: index ? `entry-${index - 1}` : null,
+          timestamp,
+          message: {
+            role: index % 2 ? 'assistant' : 'user',
+            content: [{ type: 'text', text }],
+            timestamp: Date.now(),
+            ...(index % 2
+              ? {
+                  api: 'openai-responses',
+                  provider: 'openai',
+                  model: 'gpt-5',
+                  stopReason: 'stop',
+                  usage: {
+                    input: 0,
+                    output: 0,
+                    cacheRead: 0,
+                    cacheWrite: 0,
+                    totalTokens: 0,
+                    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+                  },
+                }
+              : {}),
+          },
+        })),
+      ]
+        .map((row) => JSON.stringify(row))
+        .join('\n') + '\n';
+    writeFileSync(sourceFile, source);
+    const adapter = new PiAdapter({ ...config('pi'), agentDir: root }) as any;
+    const target = ThreadIdSchema.parse('child');
+    try {
+      adapter.sessions.set(threadId, {
+        session: { ...session('pi'), cwd: root },
+        sdkSession: { sessionFile: sourceFile },
+      });
+      const child = await adapter.forkContext({
+        threadId,
+        targetThreadId: target,
+        entryId: 'entry-2',
+        position: 'before',
+      });
+      const history = await adapter.readHistory(
+        {
+          nativeSessionId: child.resumeCursor.sessionId,
+          locator: child.resumeCursor.sessionFile,
+          createdAt: child.createdAt,
+          updatedAt: child.updatedAt,
+        },
+        root,
+      );
+      expect(history.messages.map((message: any) => message.content)).toEqual(['first', 'reply']);
+      expect(child.resumeCursor.sessionFile).not.toBe(sourceFile);
+      expect(readFileSync(sourceFile, 'utf8')).toBe(source);
+    } finally {
+      await adapter.stopSession(target);
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
   test('Codex history mirrors generated names and falls back to the native preview', async () => {
     const adapter = new CodexAdapter(config('codex')) as any;
     adapter.createClient = () => ({

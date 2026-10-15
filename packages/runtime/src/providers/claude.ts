@@ -990,8 +990,25 @@ export class ClaudeAdapter implements ProviderAdapter {
     };
     context.requestInputTokens = undefined;
     context.requestOutputTokens = undefined;
+    const messageId = randomUUID();
+    this.queue.push(
+      runtimeEvent(
+        this.config,
+        'message.user.bound',
+        {},
+        {
+          threadId: input.threadId,
+          turnId,
+          providerRefs: {
+            sessionId: (context.session.resumeCursor as { sessionId: string }).sessionId,
+            messageId,
+          },
+        },
+      ),
+    );
     context.promptQueue.push({
       type: 'user',
+      uuid: messageId,
       session_id: (context.session.resumeCursor as { sessionId: string }).sessionId,
       parent_tool_use_id: null,
       message: {
@@ -1082,6 +1099,13 @@ export class ClaudeAdapter implements ProviderAdapter {
     title?: string;
   }): Promise<ProviderSession> {
     const source = this.requireSession(input.threadId);
+    if (source.session.activeTurnId)
+      throw new HearthRuntimeError(
+        'TURN_ALREADY_ACTIVE',
+        'Cannot fork a running Claude session.',
+        false,
+        'claude',
+      );
     const cursor = source.session.resumeCursor;
     if (cursor?.provider !== 'claude')
       throw new HearthRuntimeError(
@@ -1090,8 +1114,7 @@ export class ClaudeAdapter implements ProviderAdapter {
         false,
         'claude',
       );
-    const { forkSession } = await loadClaudeSdk();
-    const result = await forkSession(cursor.sessionId, {
+    const result = await this.forkNativeSession(cursor.sessionId, {
       dir: source.session.cwd,
       ...(input.upToMessageId ? { upToMessageId: input.upToMessageId } : {}),
       ...(input.title ? { title: input.title } : {}),
@@ -1117,6 +1140,11 @@ export class ClaudeAdapter implements ProviderAdapter {
       ),
     );
     return child;
+  }
+
+  /** Keeps native transcript I/O separate from starting the fork's writer process. */
+  private async forkNativeSession(...args: Parameters<ClaudeSdk['forkSession']>) {
+    return (await loadClaudeSdk()).forkSession(...args);
   }
 
   async rewindFiles(input: {

@@ -2044,6 +2044,7 @@ export class RuntimeStorage {
           'The native session is already bound to another Thread.',
         );
       const existing = this.getChatThread(threadValue.id);
+      let appendedOrdinal = existing?.nextOrdinal ?? 0;
       if (existing) this.writeChatThread(threadValue);
       else
         this.database
@@ -2088,7 +2089,7 @@ export class RuntimeStorage {
       // Remove stale mapped rows without touching locally observed messages that have no native mapping.
       for (const item of priorItems) {
         if (currentItems.get(item.nativeKey) === item.projectionKind) continue;
-        if (!retainedProjectionIds.has(item.projectionId)) {
+        if (!threadValue.branchOperationId && !retainedProjectionIds.has(item.projectionId)) {
           const table = item.projectionKind === 'message' ? 'chat_messages' : 'chat_activities';
           const idColumn = item.projectionKind === 'message' ? 'message_id' : 'activity_id';
           this.database
@@ -2174,6 +2175,7 @@ export class RuntimeStorage {
                 ...local,
                 ...entry.value,
                 id: local.id,
+                ...(threadValue.branchOperationId ? { ordinal: local.ordinal } : {}),
                 turnId: entry.value.turnId ?? local.turnId,
                 document: local.document ?? entry.value.document,
                 ...(preserveLocalUser
@@ -2185,7 +2187,11 @@ export class RuntimeStorage {
                     }
                   : {}),
               }
-            : { ...entry.value, ...(mapped ? { id: mapped.projectionId } : {}) },
+            : {
+                ...entry.value,
+                ...(mapped ? { id: mapped.projectionId } : {}),
+                ...(threadValue.branchOperationId ? { ordinal: appendedOrdinal++ } : {}),
+              },
         );
         this.writeChatMessage(value);
         this.database
@@ -2240,17 +2246,23 @@ export class RuntimeStorage {
                 activity.title === entry.value.title &&
                 activity.detail === entry.value.detail),
           );
+        const local = candidate ?? (mapped ? this.getChatActivity(mapped.projectionId) : undefined);
         const value = ChatActivitySchema.parse(
-          candidate
+          local
             ? {
-                ...candidate,
+                ...local,
                 ...entry.value,
-                id: candidate.id,
-                turnId: candidate.turnId ?? entry.value.turnId,
-                interaction: candidate.interaction ?? entry.value.interaction,
-                answerDetails: candidate.answerDetails ?? entry.value.answerDetails,
+                id: local.id,
+                ...(threadValue.branchOperationId ? { ordinal: local.ordinal } : {}),
+                turnId: local.turnId ?? entry.value.turnId,
+                interaction: local.interaction ?? entry.value.interaction,
+                answerDetails: local.answerDetails ?? entry.value.answerDetails,
               }
-            : { ...entry.value, ...(mapped ? { id: mapped.projectionId } : {}) },
+            : {
+                ...entry.value,
+                ...(mapped ? { id: mapped.projectionId } : {}),
+                ...(threadValue.branchOperationId ? { ordinal: appendedOrdinal++ } : {}),
+              },
         );
         this.database
           .prepare(
@@ -2373,7 +2385,7 @@ export class RuntimeStorage {
   commitChatBranch(input: {
     thread?: ChatThread;
     session?: ProviderSession;
-    messages?: Array<{ nativeKey: string; value: ChatMessage }>;
+    messages?: Array<{ nativeKey?: string; value: ChatMessage }>;
     activities?: Array<{ nativeKeys: string[]; value: ChatActivity }>;
     updatedThreads: ChatThread[];
     workspaceSession: WorkspaceSession;
@@ -2429,7 +2441,8 @@ export class RuntimeStorage {
         );
         for (const { nativeKey, value: message } of input.messages ?? []) {
           this.writeChatMessage(ChatMessageSchema.parse(message));
-          map.run(value.providerInstanceId, account, nativeId, nativeKey, 'message', message.id);
+          if (nativeKey)
+            map.run(value.providerInstanceId, account, nativeId, nativeKey, 'message', message.id);
         }
         for (const { nativeKeys, value: activity } of input.activities ?? []) {
           const parsed = ChatActivitySchema.parse(activity);

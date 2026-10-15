@@ -390,22 +390,41 @@ export class ChatAttachments {
     source: ThreadId,
     target: ThreadId,
     document?: ChatDraftDocument,
+    copies?: { images: Map<string, Promise<ChatImage>>; files: Map<string, Promise<ChatFile>> },
   ): Promise<ChatDraftDocument | undefined> {
     if (!document) return undefined;
-    const images = await Promise.all(
-      document.images.map(async (image) => {
-        const bytes = await this.read(source, image.id);
-        return this.import(target, image.name, bytes.data);
-      }),
-    );
-    const files = document.files?.length ? await this.resolveFiles(source, document.files) : [];
-    const imported = files.length
-      ? await this.importPaths(
-          target,
-          files.map((file) => file.path),
-          0,
-        )
-      : undefined;
+    const images: ChatImage[] = [];
+    const files: ChatFile[] = [];
+    // Serialize within a document to bound image decoding and file-copy memory.
+    for (const image of document.images) {
+      const key = JSON.stringify([source, target, image.id]);
+      let copy = copies?.images.get(key);
+      if (!copy) {
+        copy = this.read(source, image.id).then((bytes) =>
+          this.import(target, image.name, bytes.data),
+        );
+        copies?.images.set(key, copy);
+      }
+      images.push(await copy);
+    }
+    for (const file of document.files ?? []) {
+      const key = JSON.stringify([source, target, file.id]);
+      let copy = copies?.files.get(key);
+      if (!copy) {
+        copy = this.resolveFiles(source, [file]).then(async ([resolved]) => {
+          const imported = await this.importPaths(target, [resolved!.path], 0);
+          const result = imported.files?.[0];
+          if (!result)
+            throw new HearthRuntimeError(
+              'CHAT_FILE_UNAVAILABLE',
+              'The attachment could not be copied.',
+            );
+          return result;
+        });
+        copies?.files.set(key, copy);
+      }
+      files.push(await copy);
+    }
     const imageIds = new Map(document.images.map((image, index) => [image.id, images[index]!.id]));
     const contexts = document.contexts.map((context) =>
       context.browserAnnotation?.imageId && imageIds.has(context.browserAnnotation.imageId)
@@ -418,7 +437,7 @@ export class ChatAttachments {
           }
         : context,
     );
-    return { ...document, contexts, images, files: imported?.files ?? document.files };
+    return { ...document, contexts, images, files: document.files ? files : undefined };
   }
 
   /** Resolves only files owned by the requested conversation and ignores Renderer-supplied paths. */

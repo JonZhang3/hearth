@@ -1,6 +1,7 @@
 import { allocateSessionMcpAliases } from '../managed-mcp.ts';
 import type { SessionMcpAccess } from '../managed-mcp.ts';
 import { loadPiSdk, loadPiAi, loadPiMcpSupport } from './sdk-loader.ts';
+import type { SessionStartEvent } from '@earendil-works/pi-coding-agent';
 import type { ForkContextInput } from '../provider-adapter.ts';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -60,6 +61,9 @@ import {
 import { inspectNativeSessionProcess } from './native-session-access.ts';
 
 interface PiContext {
+  /** The first submitted user object is resolved after the SDK persists its entry. */
+  submittedUserMessage?: Record<string, unknown>;
+  submittedUserEntryId?: string;
   currentMessageId?: string;
   session: ProviderSession;
   sdkSession: any;
@@ -365,6 +369,8 @@ export class PiAdapter implements ProviderAdapter {
       ...(input.modelSelection ? { modelSelection: input.modelSelection } : {}),
     };
     context.lastUsage = undefined;
+    context.submittedUserMessage = undefined;
+    context.submittedUserEntryId = undefined;
     context.outcome = undefined;
     context.abortRequested = false;
     context.promptPending = true;
@@ -477,6 +483,13 @@ export class PiAdapter implements ProviderAdapter {
     position?: 'before' | 'at';
   }): Promise<ProviderSession> {
     const source = this.requireSession(input.threadId);
+    if (source.session.activeTurnId)
+      throw new HearthRuntimeError(
+        'TURN_ALREADY_ACTIVE',
+        'Cannot fork a running Pi session.',
+        false,
+        'pi',
+      );
     const sourceFile = source.sdkSession.sessionFile as string | undefined;
     if (!sourceFile)
       throw new HearthRuntimeError(
@@ -487,6 +500,37 @@ export class PiAdapter implements ProviderAdapter {
       );
     const sdk: any = await loadPiSdk();
     const manager = sdk.SessionManager.open(sourceFile, undefined, source.session.cwd);
+    const position = input.position ?? 'at';
+    const selected = manager.getEntry(input.entryId);
+    if (
+      !selected ||
+      (position === 'before' && (selected.type !== 'message' || selected.message.role !== 'user'))
+    )
+      throw new HearthRuntimeError(
+        'CHAT_BRANCH_BOUNDARY',
+        'The native message boundary is unavailable.',
+        false,
+        'pi',
+      );
+    const runner = source.sdkSession.extensionRunner;
+    if (runner?.hasHandlers('session_before_fork')) {
+      const result = await runner.emit({
+        type: 'session_before_fork',
+        entryId: input.entryId,
+        position,
+      });
+      if (result?.cancel === true)
+        throw new HearthRuntimeError(
+          'PI_FORK_CANCELLED',
+          'Pi cancelled the session fork.',
+          false,
+          'pi',
+        );
+    }
+    // Runtime initialization can persist settings. It must only touch an independent file.
+    const leaf = position === 'before' ? selected.parentId : selected.id;
+    if (leaf) manager.createBranchedSession(leaf);
+    else manager.newSession({ parentSession: sourceFile });
     const inputBase = {
       threadId: input.targetThreadId ?? ThreadIdSchema.parse(randomUUID()),
       providerInstanceId: source.session.providerInstanceId,
@@ -495,22 +539,15 @@ export class PiAdapter implements ProviderAdapter {
       autoAcceptPermissions: source.session.autoAcceptPermissions,
       modelSelection: source.session.modelSelection,
     };
-    const runtime = await this.createSessionRuntime(sdk, inputBase, manager).catch((error) => {
+    const runtime = await this.createSessionRuntime(sdk, inputBase, manager, {
+      type: 'session_start',
+      reason: 'fork',
+      previousSessionFile: sourceFile,
+    }).catch((error) => {
       this.sessionMcp?.release(inputBase.threadId);
       throw error;
     });
     try {
-      const result = await runtime.fork(input.entryId, {
-        position: input.position ?? 'at',
-      });
-      if (result.cancelled) {
-        throw new HearthRuntimeError(
-          'PI_FORK_CANCELLED',
-          'Pi cancelled the session fork.',
-          false,
-          'pi',
-        );
-      }
       const child = await this.attachRuntime(inputBase, runtime);
       this.queue.push(
         runtimeEvent(
@@ -894,12 +931,14 @@ export class PiAdapter implements ProviderAdapter {
     sdk: any,
     input: StartSessionInput & { threadId: ThreadId },
     sessionManager: any,
+    sessionStartEvent?: SessionStartEvent,
   ): Promise<any> {
     const agentDir = this.agentDir();
     const createRuntime = async (options: {
       cwd: string;
       agentDir: string;
       sessionManager: any;
+      sessionStartEvent?: SessionStartEvent;
     }) => {
       const mcp = await loadPiMcpSupport();
       const bindings = (await this.sessionMcp?.prepare(this.config, input.threadId)) ?? [];
@@ -975,6 +1014,7 @@ export class PiAdapter implements ProviderAdapter {
       const result = await sdk.createAgentSessionFromServices({
         services,
         sessionManager: options.sessionManager,
+        sessionStartEvent: options.sessionStartEvent,
         ...(model ? { model } : {}),
         ...(this.chatAgentTools
           ? { customTools: await this.managedAgentTools(sdk, input.threadId) }
@@ -986,6 +1026,7 @@ export class PiAdapter implements ProviderAdapter {
       cwd: input.cwd,
       agentDir,
       sessionManager,
+      sessionStartEvent,
     });
   }
 
@@ -1181,6 +1222,30 @@ export class PiAdapter implements ProviderAdapter {
     const event = asRecord(value);
     const type = readString(event, 'type') ?? '';
     const turnId = context.session.activeTurnId;
+    // Public message_end precedes SDK persistence; the next event can resolve the saved entry.
+    if (turnId && context.submittedUserMessage && !context.submittedUserEntryId) {
+      const userEntry = context.sdkSession.sessionManager
+        ?.getBranch()
+        .find(
+          (entry: any) =>
+            entry.type === 'message' && entry.message === context.submittedUserMessage,
+        );
+      if (userEntry?.id) {
+        context.submittedUserEntryId = userEntry.id;
+        this.queue.push(
+          runtimeEvent(
+            this.config,
+            'message.user.bound',
+            {},
+            {
+              threadId: context.session.threadId,
+              turnId,
+              providerRefs: { sessionId: context.sdkSession.sessionId, entryId: userEntry.id },
+            },
+          ),
+        );
+      }
+    }
     const entryId = readString(event, 'entryId') ?? readString(event, 'messageId');
     const providerRefs = {
       sessionId: context.sdkSession.sessionId,
@@ -1220,6 +1285,8 @@ export class PiAdapter implements ProviderAdapter {
         );
     } else if (type === 'message_end') {
       const message = asRecord(event?.message);
+      if (message?.role === 'user' && !context.submittedUserMessage)
+        context.submittedUserMessage = message;
       if (message?.role === 'assistant')
         context.outcome = {
           status:

@@ -35,6 +35,7 @@ export const RuntimeEventTypeSchema = z.enum([
   'session.exited',
   'thread.recovery.failed',
   'turn.started',
+  'message.user.bound',
   'turn.completed',
   'turn.interrupted',
   'turn.failed',

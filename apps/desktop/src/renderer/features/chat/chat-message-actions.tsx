@@ -13,6 +13,7 @@ import {
 import type { ChatBranchInput, ChatDraftDocument, ChatMessage } from '@hearth/contracts';
 import { Button } from '@hearth/ui/components/button';
 import { Textarea } from '@hearth/ui/components/textarea';
+import { Spinner } from '@hearth/ui/components/spinner';
 import { ChatComposerAttachments } from './chat-composer';
 import { importChatPastedAttachments } from './chat-attachment-import';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@hearth/ui/components/tooltip';
@@ -147,7 +148,7 @@ export function ChatMessageActions({
       {canEdit && !thread.editDraft ? (
         <Action
           label={busy ? t('chat.branching.stopFirst') : t('chat.branching.edit')}
-          disabled={busy}
+          disabled={busy || !message.editBoundary}
           onClick={begin}
         >
           <HugeiconsIcon icon={PencilLineIcon} />
@@ -274,7 +275,8 @@ export function ChatMessageEditor({ message }: { message: ChatMessage }) {
     const tab = workspace?.tabs.find(
       (item) => item.kind === 'chat' && item.threadId === message.threadId,
     );
-    if (!workspace || !tab || pending) return;
+    if (!workspace || !tab || pending || busy || empty || !message.editBoundary || stopped.current)
+      return;
     setPending(true);
     stopped.current = true;
     try {
@@ -376,13 +378,14 @@ export function ChatMessageEditor({ message }: { message: ChatMessage }) {
           );
         }}
         onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
           if (event.key === 'Escape' && !pending) {
             event.preventDefault();
             void cancel();
           }
-          if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !empty) {
+          if (event.key === 'Enter' && !event.shiftKey && !event.altKey) {
             event.preventDefault();
-            void run();
+            if (!event.repeat) void run();
           }
         }}
       />
@@ -403,9 +406,11 @@ export function ChatMessageEditor({ message }: { message: ChatMessage }) {
           <Button
             size="sm"
             className="rounded-xl bg-foreground text-background hover:bg-foreground/90"
-            disabled={pending || busy || empty}
+            disabled={pending || busy || empty || !message.editBoundary}
+            aria-busy={sending}
             onClick={() => void run()}
           >
+            {sending ? <Spinner data-icon="inline-start" aria-hidden="true" /> : null}
             {t('chat.branching.run')}
           </Button>
         </div>

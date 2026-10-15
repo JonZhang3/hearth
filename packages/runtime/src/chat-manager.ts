@@ -14,7 +14,13 @@ import type {
   FileReadResult,
 } from '@hearth/contracts';
 import { chatVersions, resolveChatVersion } from './chat-versions.ts';
-import { chatUserGroups, nativeUserGroups } from './chat-branch-boundary.ts';
+import {
+  assertNativePrefix,
+  branchImageDigest,
+  chatUserGroups,
+  nativeUserGroups,
+  remapInheritedUserRefs,
+} from './chat-branch-boundary.ts';
 import type {
   ChatBranchInput,
   ChatVersionSelectInput,
@@ -1344,6 +1350,11 @@ export class ChatManager {
     messages: Array<{ nativeKey: string; value: ChatMessage }>;
     activities: Array<{ nativeKeys: string[]; value: ChatActivity }>;
   }> {
+    const excluded = new Set(this.storage.getChatThread(threadId)?.historyExcludedMessageKeys);
+    transcript = {
+      ...transcript,
+      messages: transcript.messages.filter((message) => !excluded.has(message.key)),
+    };
     const turnIds = new Map<string, TurnId>();
     const turnByItemKey = new Map<string, TurnId>();
     const continuationNativeTurnIds = new Set(
@@ -1397,6 +1408,47 @@ export class ChatManager {
         turnIds.set(nativeTurnKey, turnId);
       }
       turnByItemKey.set(item.key, turnId);
+    }
+    const editBoundaries = new Map<string, ChatMessage['editBoundary']>();
+    const nativeRows = [...transcript.messages, ...transcript.activities].sort(
+      (a, b) => a.sourceOrdinal - b.sourceOrdinal,
+    );
+    for (const [index, group] of nativeUserGroups(
+      transcript.messages,
+      transcript.resumeCursor.provider,
+    ).entries()) {
+      const first = group[0]!;
+      const provider = transcript.resumeCursor.provider;
+      const previous = nativeRows.findLast((row) => row.sourceOrdinal < first.sourceOrdinal);
+      const nativeId =
+        provider === 'codex'
+          ? first.nativeTurnId
+          : provider === 'pi'
+            ? first.providerRefs?.entryId
+            : provider === 'opencode'
+              ? first.providerRefs?.messageId
+              : previous?.providerRefs?.messageId;
+      const boundary: ChatMessage['editBoundary'] =
+        index === 0 && !previous
+          ? { provider, sourceThreadId: threadId, sessionId: nativeSessionId, kind: 'empty' }
+          : nativeId
+            ? {
+                provider,
+                sourceThreadId: threadId,
+                sessionId: nativeSessionId,
+                nativeId,
+                kind:
+                  provider === 'codex'
+                    ? 'before-turn'
+                    : provider === 'pi'
+                      ? 'before-entry'
+                      : provider === 'opencode'
+                        ? 'before-message'
+                        : 'through-message',
+              }
+            : undefined;
+      for (const block of group)
+        editBoundaries.set(block.key, boundary ? { ...boundary, groupId: first.key } : undefined);
     }
     const messages = await Promise.all(
       transcript.messages.map(async (message) => {
@@ -1462,6 +1514,13 @@ export class ChatManager {
               : {}),
             ...(message.providerRefs?.itemId ? { itemId: message.providerRefs.itemId } : {}),
             ...(message.providerRefs?.blockId ? { blockId: message.providerRefs.blockId } : {}),
+            editBoundary: existing?.editBoundary ?? editBoundaries.get(message.key),
+            nativeRefs: {
+              provider: transcript.resumeCursor.provider,
+              ...message.providerRefs,
+              sessionId: nativeSessionId,
+              ...(message.nativeTurnId ? { turnId: message.nativeTurnId } : {}),
+            },
             ...(images.length > 0 ? { document: { version: 1, contexts: [], images } } : {}),
             status: 'done',
             createdAt: message.createdAt,
@@ -1793,6 +1852,15 @@ export class ChatManager {
     const source = pending && this.storage.getChatThread(pending.sourceThreadId);
     const message = pending && this.storage.getChatMessage(pending.messageId);
     if (!child?.branch || !pending || !source || message?.turnId) return false;
+    if (
+      !child.branch.active ||
+      !snapshots
+        .getWorkspace(child.workspaceId)
+        .tabs.some((tab) => tab.kind === 'chat' && tab.threadId === childId)
+    ) {
+      this.publish(this.storage.saveChatThread({ ...child, branchSubmission: undefined }));
+      return false;
+    }
     const group = this.storage
       .listChatThreads(child.workspaceId)
       .filter((member) => member.branch?.rootThreadId === child.branch!.rootThreadId);
@@ -1858,8 +1926,433 @@ export class ChatManager {
     });
   }
 
+  /** Uses durable boundaries and local projections without hydrating native transcripts. */
+  private async editFromBoundary(
+    input: ChatBranchInput,
+    sessions: SessionSnapshotStore,
+    current: ChatThread,
+    user: ChatMessage,
+    requestKey: string,
+    queuedAt: number,
+  ): Promise<ChatTabCreateResult> {
+    const startedAt = performance.now();
+    const phases: Record<string, number> = { queue: Math.round(startedAt - queuedAt) };
+    let phaseAt = startedAt;
+    const phase = (name: string) => {
+      const now = performance.now();
+      phases[name] = Math.round(now - phaseAt);
+      phaseAt = now;
+    };
+    const boundary = user.editBoundary;
+    if (!boundary || (boundary.kind !== 'empty' && !boundary.nativeId))
+      throw new HearthRuntimeError(
+        'CHAT_EDIT_BOUNDARY_UNAVAILABLE',
+        'The message has no confirmed native edit boundary.',
+      );
+    const expectedKind =
+      boundary.provider === 'codex'
+        ? 'before-turn'
+        : boundary.provider === 'claude'
+          ? 'through-message'
+          : boundary.provider === 'pi'
+            ? 'before-entry'
+            : 'before-message';
+    if (boundary.kind !== 'empty' && boundary.kind !== expectedKind)
+      throw new HearthRuntimeError(
+        'CHAT_EDIT_BOUNDARY_UNAVAILABLE',
+        'The edit boundary type does not match the Provider.',
+      );
+    const root = current.branch?.rootThreadId ?? current.id;
+    const origin = this.storage.getChatThread(boundary.sourceThreadId);
+    const originSession = origin && this.storage.getSession(origin.id);
+    const cursor = originSession?.resumeCursor;
+    const nativeId = cursor?.provider === 'codex' ? cursor.threadId : cursor?.sessionId;
+    if (
+      !origin ||
+      !originSession ||
+      origin.providerInstanceId !== current.providerInstanceId ||
+      origin.workspaceId !== current.workspaceId ||
+      (origin.branch?.rootThreadId ?? origin.id) !== root ||
+      originSession.provider !== boundary.provider ||
+      nativeId !== boundary.sessionId
+    )
+      throw new HearthRuntimeError(
+        'CHAT_EDIT_BOUNDARY_UNAVAILABLE',
+        'The native edit boundary no longer belongs to this conversation.',
+      );
+    const workspace = this.storage.getWorkspace(current.workspaceId)!;
+    const selection = this.resolveModelSelection(
+      current.providerInstanceId!,
+      current.modelId!,
+      current.modelOptions,
+      false,
+    );
+    const childId = ThreadIdSchema.parse(randomUUID());
+    let childSession: ProviderSession | undefined;
+    let committed = false;
+    let ownsChild = false;
+    this.branching.add(root);
+    try {
+      await this.ensureProviderSession(origin, workspace.path, selection);
+      const sourceCursor = JSON.stringify(this.storage.getSession(origin.id)?.resumeCursor);
+      const readyCursor = this.storage.getSession(origin.id)?.resumeCursor;
+      if (
+        (readyCursor?.provider === 'codex' ? readyCursor.threadId : readyCursor?.sessionId) !==
+        boundary.sessionId
+      )
+        throw new HearthRuntimeError(
+          'CHAT_EDIT_STALE',
+          'The native session changed before the fork.',
+        );
+      const adapter = this.providers.get(
+        current.providerInstanceId!,
+        originSession.providerAccountId ?? null,
+      );
+      const start = {
+        threadId: childId,
+        providerInstanceId: current.providerInstanceId!,
+        cwd: workspace.path,
+        runtimeMode: current.runtimeMode,
+        autoAcceptPermissions: current.autoAcceptPermissions,
+        modelSelection: selection,
+      };
+      phase('prepare');
+      if (boundary.kind !== 'empty' && !adapter.forkContext)
+        throw new HearthRuntimeError(
+          'CHAT_BRANCH_UNSUPPORTED',
+          'This Provider does not support conversation branching.',
+        );
+      childSession =
+        boundary.kind === 'empty'
+          ? await adapter.startSession(start)
+          : await adapter.forkContext!({
+              threadId: origin.id,
+              targetThreadId: childId,
+              ...(boundary.kind === 'before-turn' ? { beforeTurnId: boundary.nativeId } : {}),
+              ...(boundary.kind === 'before-message'
+                ? { exclusiveMessageId: boundary.nativeId }
+                : {}),
+              ...(boundary.kind === 'through-message'
+                ? { inclusiveMessageId: boundary.nativeId }
+                : {}),
+              ...(boundary.kind === 'before-entry'
+                ? { entryId: boundary.nativeId, position: 'before' as const }
+                : {}),
+            });
+      childSession = { ...childSession, providerAccountId: originSession.providerAccountId };
+      const childCursor = childSession.resumeCursor;
+      const childNativeId =
+        childCursor?.provider === 'codex' ? childCursor.threadId : childCursor?.sessionId;
+      if (
+        !childNativeId ||
+        childNativeId === boundary.sessionId ||
+        childSession.threadId !== childId ||
+        childSession.provider !== boundary.provider
+      )
+        throw new HearthRuntimeError(
+          'CHAT_BRANCH_BOUNDARY',
+          'The Provider returned an invalid fork identity.',
+        );
+      ownsChild = true;
+      phase('fork');
+      const prefix = this.storage.readChatPrefix(current.id);
+      const sameBoundary = prefix.messages.filter(
+        (message) =>
+          message.role === 'user' &&
+          message.ordinal <= user.ordinal &&
+          (message.id === user.id ||
+            (boundary.groupId &&
+              message.editBoundary?.groupId === boundary.groupId &&
+              message.editBoundary.sourceThreadId === boundary.sourceThreadId &&
+              message.editBoundary.sessionId === boundary.sessionId)),
+      );
+      const firstOrdinal = sameBoundary[0]?.ordinal ?? user.ordinal;
+      const retained = sameBoundary.filter((message) => message.ordinal < user.ordinal);
+      const editedContent = [
+        ...retained.map((message) => parseUserAttachmentEnvelope(message.content).content),
+        input.edit!.content,
+      ]
+        .filter(Boolean)
+        .join('\n');
+      const documents = [
+        ...retained.flatMap((message) => (message.document ? [message.document] : [])),
+        ...(input.edit!.document ? [input.edit!.document] : []),
+      ];
+      const availableFiles = new Set(
+        documents.flatMap((doc) => [...doc.images, ...(doc.files ?? [])]).map((file) => file.name),
+      );
+      if (
+        retained.some((message) =>
+          parseUserAttachmentEnvelope(message.content).mentionedFiles.some(
+            (file) => !availableFiles.has(file.name),
+          ),
+        )
+      )
+        throw new HearthRuntimeError(
+          'CHAT_EDIT_ATTACHMENTS_UNAVAILABLE',
+          'Attach the original files again before editing this imported message.',
+        );
+      const editedDocument =
+        retained.length && documents.length
+          ? {
+              ...input.edit!.document,
+              version: 1 as const,
+              contexts: [
+                ...new Map(
+                  documents.flatMap((doc) => doc.contexts).map((value) => [value.id, value]),
+                ).values(),
+              ],
+              images: [
+                ...new Map(
+                  documents.flatMap((doc) => doc.images).map((value) => [value.id, value]),
+                ).values(),
+              ],
+              files: [
+                ...new Map(
+                  documents.flatMap((doc) => doc.files ?? []).map((value) => [value.id, value]),
+                ).values(),
+              ],
+              inlineReferences: undefined,
+              inlineSkills: undefined,
+              nativeCommand: undefined,
+            }
+          : input.edit!.document;
+      const originals = prefix.messages.filter((message) => message.ordinal < firstOrdinal);
+      const originalActivities = prefix.activities.filter(
+        (activity) => activity.ordinal < firstOrdinal,
+      );
+      const turns = new Map<string, TurnId>();
+      const turn = (id?: string) => {
+        if (!id) return undefined;
+        if (!turns.has(id)) turns.set(id, TurnIdSchema.parse(randomUUID()));
+        return turns.get(id);
+      };
+      const copiedDocuments = new Map<string, Promise<ChatDraftDocument | undefined>>();
+      const copies = { images: new Map(), files: new Map() };
+      const clone = (document?: ChatDraftDocument) => {
+        const key = JSON.stringify(document);
+        if (!copiedDocuments.has(key))
+          copiedDocuments.set(
+            key,
+            this.attachments
+              ? this.attachments.cloneDocument(current.id, childId, document, copies)
+              : this.cloneBranchDocument(current.id, childId, document),
+          );
+        return copiedDocuments.get(key)!;
+      };
+      const messages: Array<{ value: ChatMessage }> = [];
+      // Keep session-scoped provenance so later forks can verify and rebind rewritten IDs.
+      for (const original of originals) {
+        messages.push({
+          value: {
+            ...original,
+            id: ChatMessageIdSchema.parse(randomUUID()),
+            threadId: childId,
+            turnId: turn(original.turnId),
+            logicalTurnId: turn(original.logicalTurnId ?? original.turnId),
+            itemId: undefined,
+            blockId: undefined,
+            versionKey: original.versionKey ?? original.id,
+            document: await clone(original.document),
+          },
+        });
+      }
+      const activities = originalActivities.map((activity) => ({
+        nativeKeys: [] as string[],
+        value: {
+          ...activity,
+          id: randomUUID(),
+          threadId: childId,
+          turnId: turn(activity.turnId),
+          logicalTurnId: turn(activity.logicalTurnId ?? activity.turnId),
+        },
+      }));
+      const document = await clone(editedDocument);
+      if (document) {
+        delete document.sourcePlan;
+        delete document.interactions;
+      }
+      phase('copy');
+      const latest = this.requireActiveThread(current.id);
+      this.assertBranchIdle(latest);
+      if (
+        this.closed ||
+        JSON.stringify(this.storage.getSession(origin.id)?.resumeCursor) !== sourceCursor ||
+        this.storage
+          .readChatPrefix(current.id)
+          .messages.findLast(
+            (message) => message.role === 'user' && message.source !== 'agent-notification',
+          )?.id !== user.id
+      )
+        throw new HearthRuntimeError(
+          'CHAT_EDIT_STALE',
+          'The conversation changed while preparing the edit.',
+        );
+      const workspaceSession = sessions.getWorkspace(current.workspaceId);
+      if (
+        !workspaceSession.tabs.some(
+          (tab) => tab.kind === 'chat' && tab.id === input.tabId && tab.threadId === current.id,
+        )
+      )
+        throw new HearthRuntimeError(
+          'CHAT_TAB_NOT_FOUND',
+          'The source Tab was closed while preparing the edit.',
+        );
+      const now = new Date().toISOString();
+      const revisedId = ChatMessageIdSchema.parse(randomUUID());
+      const key = user.versionKey ?? user.id;
+      const sourcePath = { ...latest.branch?.path };
+      if (!Object.hasOwn(sourcePath, key)) sourcePath[key] = latest.id;
+      const child = ChatThreadSchema.parse({
+        ...latest,
+        id: childId,
+        parentThreadId: null,
+        branchOperationId: input.operationId,
+        branchRequestKey: requestKey,
+        branch: {
+          rootThreadId: root,
+          path: { ...sourcePath, [key]: childId },
+          active: true,
+          selectedAt: now,
+        },
+        branchSubmission: {
+          sourceThreadId: current.id,
+          messageId: revisedId,
+          messageKey: key,
+          content: editedContent,
+          document,
+        },
+        contextAttachmentReferences: [
+          ...(latest.contextAttachmentReferences ?? []),
+          {
+            threadId: current.id,
+            imageIds: originals.flatMap(
+              (message) => message.document?.images.map((image) => image.id) ?? [],
+            ),
+            fileIds: originals.flatMap(
+              (message) => message.document?.files?.map((file) => file.id) ?? [],
+            ),
+          },
+        ],
+        historyExcludedMessageKeys: undefined,
+        editDraft: undefined,
+        draft: '',
+        draftDocument: undefined,
+        draftRevision: 0,
+        failedComposerMessageIds: undefined,
+        composerSubmissions: undefined,
+        messageQueue: undefined,
+        implementedPlans: undefined,
+        dismissedPlanMessageIds: undefined,
+        usage: undefined,
+        turnConfiguration: undefined,
+        composerBlock: undefined,
+        status: 'idle',
+        activeTurnId: null,
+        agentTurn: null,
+        latestTurn: null,
+        createdAt: now,
+        updatedAt: now,
+        messageCount: messages.length,
+        nextOrdinal:
+          Math.max(
+            -1,
+            ...messages.map(({ value }) => value.ordinal),
+            ...activities.map(({ value }) => value.ordinal),
+          ) + 1,
+      });
+      const updated = this.storage
+        .listChatThreads(current.workspaceId)
+        .filter((thread) => thread.id === current.id || thread.branch?.rootThreadId === root)
+        .map((thread) => ({
+          ...thread,
+          editDraft:
+            thread.id === current.id ? { messageId: user.id, ...input.edit! } : thread.editDraft,
+          branch: {
+            rootThreadId: root,
+            path: thread.id === current.id ? sourcePath : thread.branch!.path,
+            active: false,
+            selectedAt: thread.branch?.selectedAt ?? now,
+          },
+        }));
+      const nextWorkspace = this.rebindVersion(workspaceSession, current.id, childId);
+      this.storage.commitChatBranch({
+        thread: child,
+        session: childSession,
+        messages,
+        activities,
+        updatedThreads: updated,
+        workspaceSession: nextWorkspace,
+      });
+      committed = true;
+      this.sessions.adoptFork(childSession);
+      sessions.adoptPersistedWorkspace(nextWorkspace);
+      for (const thread of updated) this.publish(thread);
+      this.publish(child);
+      this.acceptTurn({
+        commandId: ChatCommandIdSchema.parse(input.operationId),
+        threadId: childId,
+        messageId: revisedId,
+        content: editedContent,
+        document,
+        versionKey: key,
+        createdAt: now,
+        allowQueue: false,
+      });
+      const accepted = this.storage.getChatMessage(revisedId)!;
+      this.storage.saveChatMessageProjection(
+        this.storage.getChatThread(childId)!,
+        { ...accepted, editBoundary: { ...boundary, groupId: undefined } },
+        randomUUID(),
+        'message.edit-boundary',
+      );
+      // The durable command owns startup from here; the request need not wait for the Provider.
+      void this.providerOperations
+        .get(childId)
+        ?.then(() => {
+          if (process.env.HEARTH_DEBUG_CHAT_TIMING === '1')
+            console.debug('[chat-edit-startup]', {
+              provider: boundary.provider,
+              totalMs: Math.round(performance.now() - startedAt),
+            });
+          const saved = this.storage.getChatThread(childId);
+          if (!saved?.branchSubmission) return;
+          const message = this.storage.getChatMessage(revisedId);
+          if (message?.turnId) {
+            this.publish(this.storage.saveChatThread({ ...saved, branchSubmission: undefined }));
+            const owner = this.storage.getChatThread(current.id);
+            if (
+              owner?.editDraft?.messageId === user.id &&
+              owner.editDraft.content === input.edit!.content
+            )
+              this.publish(this.storage.saveChatThread({ ...owner, editDraft: undefined }));
+          } else if (message?.status === 'failed') {
+            this.restoreUnstartedEdit(childId, sessions);
+          }
+        })
+        .catch(() => console.error('[chat-edit-recovery]', { threadId: childId }));
+      phase('commit');
+      if (process.env.HEARTH_DEBUG_CHAT_TIMING === '1')
+        console.debug('[chat-edit]', {
+          provider: boundary.provider,
+          phases,
+          totalMs: Math.round(performance.now() - startedAt),
+          nativeHistoryReads: 0,
+        });
+      return { workspaceSession: nextWorkspace, snapshot: this.get(childId) };
+    } catch (error) {
+      if (committed) this.restoreUnstartedEdit(childId, sessions);
+      else if (childSession && ownsChild)
+        await this.sessions.releaseRemoved(childSession).catch(() => undefined);
+      throw error;
+    } finally {
+      this.branching.delete(root);
+    }
+  }
+
   /** Forks native context first, then commits a recoverable conversation and its view atomically. */
   branch(input: ChatBranchInput, sessions: SessionSnapshotStore): Promise<ChatTabCreateResult> {
+    const queuedAt = performance.now();
     const source = this.requireActiveThread(input.threadId);
     const root = source.branch?.rootThreadId ?? source.id;
     return this.enqueue(root, async () => {
@@ -1993,6 +2486,15 @@ export class ChatManager {
         )
       )
         throw new HearthRuntimeError('CHAT_TAB_NOT_FOUND', 'The source Tab is no longer open.');
+      const isEditing = Boolean(input.edit);
+      if (isEditing) {
+        const edit = () =>
+          this.editFromBoundary(input, sessions, current, user, requestKey, queuedAt);
+        const originId = user.editBoundary?.sourceThreadId;
+        // Reclamation owns the source Thread queue. Wait for any ongoing stop and keep
+        // the source alive through fork preparation; the root queue is already held.
+        return originId && originId !== root ? this.enqueue(originId, edit) : edit();
+      }
       const selection = this.resolveModelSelection(
         current.providerInstanceId,
         current.modelId,
@@ -2005,6 +2507,7 @@ export class ChatManager {
       let adapter: ProviderAdapter | undefined;
       try {
         const sourceSession = await this.ensureProviderSession(current, workspace.path, selection);
+        const sourceCursor = JSON.stringify(this.storage.getSession(current.id)?.resumeCursor);
         adapter = this.providers.get(
           current.providerInstanceId,
           sourceSession.providerAccountId ?? null,
@@ -2026,6 +2529,11 @@ export class ChatManager {
             },
             workspace.path,
           );
+          const nativeSessionId = cursor.provider === 'codex' ? cursor.threadId : cursor.sessionId;
+          transcript.messages = transcript.messages.map((message) => ({
+            ...message,
+            providerRefs: { ...message.providerRefs, sessionId: nativeSessionId },
+          }));
           if (cursor.provider === 'claude' && cursor.resumeSessionAt) {
             const boundaries = [...transcript.messages, ...transcript.activities].filter(
               (row) => row.providerRefs?.messageId === cursor.resumeSessionAt,
@@ -2046,7 +2554,116 @@ export class ChatManager {
         };
         const native = await read(sourceSession);
         const nativeGroups = nativeUserGroups(native.messages, adapter.kind);
-        const localGroups = chatUserGroups(userMessages, nativeGroups);
+        const nativeCursor = native.resumeCursor;
+        const nativeSessionId =
+          nativeCursor.provider === 'codex' ? nativeCursor.threadId : nativeCursor.sessionId;
+        const nativeOwners = new Map<string, ThreadId>();
+        for (const member of this.storage.listChatThreads(current.workspaceId)) {
+          if (
+            member.providerInstanceId !== current.providerInstanceId ||
+            (member.branch?.rootThreadId ?? member.id) !== root
+          )
+            continue;
+          const session = this.storage.getSession(member.id);
+          const cursor = session?.resumeCursor;
+          if (
+            session?.provider !== adapter.kind ||
+            !cursor ||
+            (session.providerAccountId ?? null) !== (sourceSession.providerAccountId ?? null)
+          )
+            continue;
+          nativeOwners.set(
+            cursor.provider === 'codex' ? cursor.threadId : cursor.sessionId,
+            member.id,
+          );
+        }
+        let matchingUsers = userMessages;
+        const inherited = new Map<ThreadId, ChatMessage[]>();
+        for (const message of userMessages) {
+          const refs = message.nativeRefs;
+          if (!refs || refs.sessionId === nativeSessionId) continue;
+          // An edit boundary can predate the session that received the revised prompt.
+          const ownerId =
+            refs.provider === adapter.kind ? nativeOwners.get(refs.sessionId) : undefined;
+          if (!ownerId)
+            throw new HearthRuntimeError(
+              'CHAT_BRANCH_BOUNDARY',
+              'The inherited native context is unavailable.',
+            );
+          const rows = inherited.get(ownerId) ?? [];
+          rows.push(message);
+          inherited.set(ownerId, rows);
+        }
+        // Ordinary forks can hydrate history; edit submission keeps its fast path unchanged.
+        for (const [ownerId, rows] of inherited) {
+          const resolve = async () => {
+            const owner = this.storage.getChatThread(ownerId);
+            const session = this.storage.getSession(ownerId);
+            const cursor = session?.resumeCursor;
+            const sessionId = cursor?.provider === 'codex' ? cursor.threadId : cursor?.sessionId;
+            if (
+              !owner ||
+              !session ||
+              !cursor ||
+              owner.providerInstanceId !== current.providerInstanceId ||
+              owner.workspaceId !== current.workspaceId ||
+              (owner.branch?.rootThreadId ?? owner.id) !== root ||
+              session.provider !== adapter!.kind ||
+              (session.providerAccountId ?? null) !== (sourceSession.providerAccountId ?? null)
+            )
+              throw new HearthRuntimeError(
+                'CHAT_BRANCH_BOUNDARY',
+                'The inherited native context is unavailable.',
+              );
+            if (rows.some((message) => message.nativeRefs?.sessionId !== sessionId))
+              throw new HearthRuntimeError(
+                'CHAT_BRANCH_BOUNDARY',
+                'The inherited native session changed while preparing the fork.',
+              );
+            const remapped = new Map(
+              remapInheritedUserRefs(rows, await read(session), native).map((message) => [
+                message.id,
+                message,
+              ]),
+            );
+            matchingUsers = matchingUsers.map((message) => remapped.get(message.id) ?? message);
+          };
+          if (ownerId === root) await resolve();
+          else await this.enqueue(ownerId, resolve);
+        }
+        const nativeTexts = new Set(
+          nativeGroups.flatMap((group) => [
+            group
+              .map((message) => message.content)
+              .join('\n')
+              .trim(),
+            ...group.map((message) => message.content.trim()),
+          ]),
+        );
+        const imageDigests = new Map<string, string[]>();
+        if (this.attachments)
+          for (const message of userMessages) {
+            if (
+              message.nativeRefs ||
+              !message.document?.images.length ||
+              !nativeTexts.has(message.content.trim())
+            )
+              continue;
+            try {
+              const digests: string[] = [];
+              for (const image of message.document.images)
+                digests.push(
+                  branchImageDigest((await this.attachments.read(current.id, image.id)).data),
+                );
+              imageDigests.set(message.id, digests);
+            } catch {
+              // Missing bytes leave the legacy boundary unverifiable; no text-only fallback.
+            }
+          }
+        const originalUsersById = new Map(userMessages.map((message) => [message.id, message]));
+        const localGroups = chatUserGroups(matchingUsers, nativeGroups, imageDigests).map((group) =>
+          group.map((message) => originalUsersById.get(message.id)!),
+        );
         const index = localGroups.findIndex((group) =>
           group.some((message) => message.id === user.id),
         );
@@ -2054,10 +2671,13 @@ export class ChatManager {
         if (!nativeUser)
           throw new HearthRuntimeError(
             'CHAT_BRANCH_BOUNDARY',
-            'The native user message is unavailable.',
+            'The native message boundary could not be verified. The original conversation is unchanged.',
           );
         const nativeNext = nativeGroups[index + 1]?.[0];
         const firstUser = localGroups[index]![0]!;
+        const emptyContext = Boolean(input.edit && firstUser.id === userMessages[0]?.id);
+        const matchedUsers = new Set(localGroups.flat().map((message) => message.id));
+        const detachedHistory = userMessages.some((message) => !matchedUsers.has(message.id));
         const retainedBlocks = input.edit
           ? localGroups[index]!.filter((message) => message.ordinal < user.ordinal)
           : [];
@@ -2074,7 +2694,7 @@ export class ChatManager {
         );
         const editDocuments = [
           ...retainedDocuments,
-          ...(input.edit?.document ? [input.edit.document] : []),
+          ...(input.edit?.document ? [input.edit!.document] : []),
         ];
         const availableFiles = new Set(
           editDocuments
@@ -2130,6 +2750,22 @@ export class ChatManager {
         );
         const last = prefix.at(-1);
         const lastNativeMessage = prefix.findLast((row) => 'role' in row);
+        if (
+          !emptyContext &&
+          ((adapter.kind === 'codex' &&
+            !(input.edit ? nativeUser.nativeTurnId : lastNativeMessage?.nativeTurnId)) ||
+            (adapter.kind === 'opencode' && input.edit && !nativeUser.providerRefs?.messageId) ||
+            (adapter.kind === 'pi' && !(input.edit ? nativeUser : last)?.providerRefs?.entryId))
+        )
+          throw new HearthRuntimeError(
+            'CHAT_BRANCH_BOUNDARY',
+            'The native message boundary is unavailable.',
+          );
+        if (!emptyContext && adapter.kind === 'claude' && !last?.providerRefs?.messageId)
+          throw new HearthRuntimeError(
+            'CHAT_BRANCH_BOUNDARY',
+            'The native boundary preceding this message is unavailable.',
+          );
         const childId = ThreadIdSchema.parse(randomUUID());
         const start = {
           threadId: childId,
@@ -2139,45 +2775,33 @@ export class ChatManager {
           autoAcceptPermissions: current.autoAcceptPermissions,
           modelSelection: selection,
         };
-        childSession =
-          input.edit && index === 0
-            ? await adapter.startSession(start)
-            : await adapter.forkContext({
-                threadId: current.id,
-                targetThreadId: childId,
-                ...(input.edit
-                  ? { beforeTurnId: nativeUser.nativeTurnId }
-                  : {
-                      lastTurnId:
-                        lastNativeMessage && 'nativeTurnId' in lastNativeMessage
-                          ? lastNativeMessage.nativeTurnId
-                          : undefined,
-                    }),
-                inclusiveMessageId: last?.providerRefs?.messageId,
-                exclusiveMessageId: (input.edit ? nativeUser : nativeNext)?.providerRefs?.messageId,
-                entryId: input.edit
-                  ? nativeUser.providerRefs?.entryId
-                  : last?.providerRefs?.entryId,
-                position: input.edit ? 'before' : 'at',
-              });
+        childSession = emptyContext
+          ? await adapter.startSession(start)
+          : await adapter.forkContext({
+              threadId: current.id,
+              targetThreadId: childId,
+              ...(input.edit
+                ? { beforeTurnId: nativeUser.nativeTurnId }
+                : {
+                    lastTurnId:
+                      lastNativeMessage && 'nativeTurnId' in lastNativeMessage
+                        ? lastNativeMessage.nativeTurnId
+                        : undefined,
+                  }),
+              inclusiveMessageId: last?.providerRefs?.messageId,
+              exclusiveMessageId: (input.edit ? nativeUser : nativeNext)?.providerRefs?.messageId,
+              entryId: input.edit ? nativeUser.providerRefs?.entryId : last?.providerRefs?.entryId,
+              position: input.edit ? 'before' : 'at',
+            });
         childSession = { ...childSession, providerAccountId: sourceSession.providerAccountId };
-        if (
-          adapter.kind === 'codex' &&
-          !(input.edit
-            ? nativeUser.nativeTurnId
-            : lastNativeMessage &&
-              'nativeTurnId' in lastNativeMessage &&
-              lastNativeMessage.nativeTurnId)
-        )
-          throw new HearthRuntimeError(
-            'CHAT_BRANCH_BOUNDARY',
-            'The native turn identity is unavailable.',
-          );
-        const childNative =
-          input.edit && index === 0
-            ? { ...native, messages: [], activities: [], resumeCursor: childSession.resumeCursor! }
-            : await read(childSession);
+        const childNative = emptyContext
+          ? { ...native, messages: [], activities: [], resumeCursor: childSession.resumeCursor! }
+          : await read(childSession);
         const childGroups = nativeUserGroups(childNative.messages, adapter.kind);
+        assertNativePrefix(
+          emptyContext ? [] : native.messages.filter((message) => prefix.includes(message)),
+          childNative.messages,
+        );
         if (childGroups.length !== index + (input.edit ? 0 : 1))
           throw new HearthRuntimeError(
             'CHAT_BRANCH_BOUNDARY',
@@ -2212,6 +2836,8 @@ export class ChatManager {
         }
         const sourceTurns = new Map<TurnId, TurnId>();
         const copiedMessages = new Set<string>();
+        const displayOrdinals = new Map<string, number>();
+        const excludedMessageKeys: string[] = [];
         for (const item of projected.messages) {
           const projectedTurn = item.value.logicalTurnId ?? item.value.turnId;
           const sourceTurn = projectedTurn ? sourceTurns.get(projectedTurn) : undefined;
@@ -2221,11 +2847,13 @@ export class ChatManager {
               : localPrefix.find(
                   (message) =>
                     !copiedMessages.has(message.id) &&
+                    (!detachedHistory || Boolean(sourceTurn)) &&
                     (!sourceTurn || (message.logicalTurnId ?? message.turnId) === sourceTurn) &&
                     message.role === item.value.role &&
                     message.content === item.value.content,
                 );
           if (original) {
+            displayOrdinals.set(item.value.id, original.ordinal);
             copiedMessages.add(original.id);
             const originalTurn = original.logicalTurnId ?? original.turnId;
             if (projectedTurn && originalTurn && original.role === 'user')
@@ -2259,9 +2887,12 @@ export class ChatManager {
               interactionMode: original.interactionMode,
               interrupted: original.interrupted,
             };
+          } else if (detachedHistory) {
+            excludedMessageKeys.push(item.nativeKey);
           }
         }
         const copiedActivities = new Set<string>();
+        const retainedActivityTurns = new Map<string, TurnId>();
         for (const item of projected.activities) {
           const projectedTurn = item.value.logicalTurnId ?? item.value.turnId;
           const sourceTurn = projectedTurn ? sourceTurns.get(projectedTurn) : undefined;
@@ -2280,6 +2911,7 @@ export class ChatManager {
               ? candidates.find((activity) => activity.toolCallId === item.value.toolCallId)
               : undefined);
           if (original) {
+            displayOrdinals.set(item.value.id, original.ordinal);
             copiedActivities.add(original.id);
             item.value = {
               ...item.value,
@@ -2306,6 +2938,7 @@ export class ChatManager {
             continue;
           // Locally answered interactions and execution summaries have no native transcript row.
           if (
+            !detachedHistory &&
             !['approval', 'user-input'].includes(original.kind) &&
             !original.eventType.startsWith('chat.agent.')
           )
@@ -2329,6 +2962,58 @@ export class ChatManager {
               payload: { ...original.payload, historical: true },
             },
           });
+          displayOrdinals.set(projected.activities.at(-1)!.value.id, original.ordinal);
+          const originalTurn = original.logicalTurnId ?? original.turnId;
+          if (originalTurn)
+            retainedActivityTurns.set(projected.activities.at(-1)!.value.id, originalTurn);
+        }
+        // Compaction changes model context, not the history the user already saw.
+        const branchMessages: Array<{ nativeKey?: string; value: ChatMessage }> =
+          projected.messages.filter((item) => !excludedMessageKeys.includes(item.nativeKey));
+        if (detachedHistory) {
+          const mappedTurns = new Map([...sourceTurns].map(([child, source]) => [source, child]));
+          for (const original of localPrefix) {
+            if (copiedMessages.has(original.id)) continue;
+            const originalTurn = original.logicalTurnId ?? original.turnId;
+            let turnId = originalTurn ? mappedTurns.get(originalTurn) : undefined;
+            if (!turnId && originalTurn) {
+              turnId = TurnIdSchema.parse(randomUUID());
+              mappedTurns.set(originalTurn, turnId);
+            }
+            const value: ChatMessage = {
+              ...original,
+              id: ChatMessageIdSchema.parse(randomUUID()),
+              threadId: childId,
+              turnId,
+              logicalTurnId: turnId,
+              itemId: undefined,
+              blockId: undefined,
+              nativeRefs: undefined,
+              versionKey: original.versionKey ?? original.id,
+              document: await this.cloneBranchDocument(current.id, childId, original.document),
+            };
+            branchMessages.push({ value });
+            displayOrdinals.set(value.id, original.ordinal);
+          }
+          for (const item of projected.activities) {
+            const originalTurn = retainedActivityTurns.get(item.value.id);
+            if (originalTurn) {
+              const turnId = mappedTurns.get(originalTurn);
+              item.value = { ...item.value, turnId, logicalTurnId: turnId };
+            }
+          }
+          const rows = [
+            ...branchMessages.map((item) => item.value),
+            ...projected.activities.map((item) => item.value),
+          ];
+          rows.sort(
+            (a, b) =>
+              (displayOrdinals.get(a.id) ?? a.ordinal) - (displayOrdinals.get(b.id) ?? b.ordinal),
+          );
+          rows.forEach((row, ordinal) => {
+            row.ordinal = ordinal;
+          });
+          branchMessages.sort((a, b) => a.value.ordinal - b.value.ordinal);
         }
         const editDocument = input.edit
           ? await this.cloneBranchDocument(current.id, childId, editedDocument)
@@ -2341,6 +3026,11 @@ export class ChatManager {
           throw new HearthRuntimeError('RUNTIME_CLOSED', 'The application is shutting down.');
         const latest = this.requireActiveThread(current.id);
         this.assertBranchIdle(latest);
+        if (JSON.stringify(this.storage.getSession(current.id)?.resumeCursor) !== sourceCursor)
+          throw new HearthRuntimeError(
+            'CHAT_EDIT_STALE',
+            'The native session changed while branching.',
+          );
         if (
           this.storage
             .readChatPrefix(current.id)
@@ -2405,6 +3095,7 @@ export class ChatManager {
             ? latest.title
             : `${latest.title.slice(0, 153).replace(/[\uD800-\uDBFF]$/u, '')} (fork)`,
           branchOperationId: input.operationId,
+          historyExcludedMessageKeys: excludedMessageKeys.length ? excludedMessageKeys : undefined,
           branchRequestKey: requestKey,
           branchSubmission: input.edit
             ? {
@@ -2444,11 +3135,11 @@ export class ChatManager {
           configurationLocked: true,
           createdAt: now,
           updatedAt: now,
-          messageCount: projected.messages.length,
+          messageCount: branchMessages.length,
           nextOrdinal:
             Math.max(
               -1,
-              ...projected.messages.map((item) => item.value.ordinal),
+              ...branchMessages.map((item) => item.value.ordinal),
               ...projected.activities.map((item) => item.value.ordinal),
             ) + 1,
         });
@@ -2504,7 +3195,7 @@ export class ChatManager {
         this.storage.commitChatBranch({
           thread: child,
           session: childSession,
-          messages: projected.messages,
+          messages: branchMessages,
           activities: projected.activities,
           updatedThreads: updated,
           workspaceSession: nextWorkspace,
@@ -4546,6 +5237,39 @@ export class ChatManager {
       await this.ensureProviderSession(thread, workspace.path, modelSelection);
       if (!this.storage.getChatThread(thread.id)) return;
       if (cancelled()) return;
+      const boundMessage = this.storage.getChatMessage(message.id);
+      const nativeSession = this.storage.getSession(thread.id);
+      const nativeCursor = nativeSession?.resumeCursor;
+      if (boundMessage && !boundMessage.editBoundary && nativeCursor) {
+        const earlierUser = this.storage
+          .readChatPrefix(thread.id)
+          .messages.some(
+            (row) =>
+              row.role === 'user' &&
+              row.source !== 'agent-notification' &&
+              row.ordinal < boundMessage.ordinal,
+          );
+        const sessionId =
+          nativeCursor.provider === 'codex' ? nativeCursor.threadId : nativeCursor.sessionId;
+        const boundary: ChatMessage['editBoundary'] = !earlierUser
+          ? { provider: nativeCursor.provider, sourceThreadId: thread.id, sessionId, kind: 'empty' }
+          : nativeCursor.provider === 'claude' && nativeCursor.resumeSessionAt
+            ? {
+                provider: 'claude',
+                sourceThreadId: thread.id,
+                sessionId,
+                kind: 'through-message',
+                nativeId: nativeCursor.resumeSessionAt,
+              }
+            : undefined;
+        if (boundary)
+          this.storage.saveChatMessageProjection(
+            this.storage.getChatThread(thread.id)!,
+            { ...boundMessage, editBoundary: boundary },
+            randomUUID(),
+            'message.edit-boundary',
+          );
+      }
       this.storage.updateComposerMessage?.(message.id, { dispatched: true });
       const pendingBranch = this.storage.getChatThread(thread.id);
       if (pendingBranch?.branchSubmission?.messageId === message.id)
@@ -4592,7 +5316,7 @@ export class ChatManager {
         });
         this.storage.saveChatThread(thread);
         const assignedMessage = ChatMessageSchema.parse({
-          ...message,
+          ...(this.storage.getChatMessage(message.id) ?? message),
           turnId: result.turnId,
           logicalTurnId,
         });
@@ -4609,7 +5333,7 @@ export class ChatManager {
         this.storage.getComposerSubmissionForMessage?.(message.id)
       ) {
         const assigned = ChatMessageSchema.parse({
-          ...message,
+          ...(this.storage.getChatMessage(message.id) ?? message),
           turnId: result.turnId,
           logicalTurnId: result.turnId,
         });
@@ -5133,7 +5857,6 @@ export class ChatManager {
         }
         if (!canStop(session.threadId)) continue;
         const candidate = this.closedSessionCandidates.get(session.threadId);
-        const retryAt = this.sessions.cleanupRetryAt(session.threadId);
         // The same queue order as send prevents reclamation from racing a newly accepted turn.
         await this.enqueue(session.threadId, async () => {
           const stillEligible = () =>
@@ -5143,17 +5866,10 @@ export class ChatManager {
           if (!shouldStop || !stillEligible()) return;
           // Provider shutdown can wait on processes or network cleanup. The Thread queue keeps
           // this conversation serialized without blocking durable commands for other Threads.
-          const startedAt = Date.now();
           await this.sessions.stop(session.threadId, now);
-          console.info('[session-reclamation] completed', {
-            threadId: session.threadId,
-            reason: retryAt !== undefined ? 'cleanup-retry' : candidate ? 'closed-tab' : 'idle',
-            durationMs: Date.now() - startedAt,
-          });
           this.closedSessionCandidates.delete(session.threadId);
           stopped++;
-        }).catch((error: unknown) => {
-          console.warn('[session-reclamation] failed', { threadId: session.threadId, error });
+        }).catch(() => {
           const candidate = this.closedSessionCandidates.get(session.threadId);
           if (candidate) candidate.retryAfter = now + SESSION_CLEANUP_RETRY_MS;
         });
@@ -5327,6 +6043,66 @@ export class ChatManager {
         event as ProviderRuntimeEvent & { turnId: NonNullable<ProviderRuntimeEvent['turnId']> },
       );
       this.invalidateAgentParent(current);
+      return;
+    }
+    if (
+      event.type === 'message.user.bound' &&
+      event.turnId &&
+      event.provider &&
+      event.providerRefs
+    ) {
+      const refs = event.providerRefs;
+      const sessionId = refs.sessionId ?? refs.threadId;
+      if (!sessionId) return;
+      const message = this.storage
+        .readChatPrefix(current.id)
+        .messages.findLast((value) => value.role === 'user' && value.turnId === event.turnId);
+      if (!message) return;
+      // A second user item in the same native Turn is not the original submitted prompt.
+      if (
+        message.nativeRefs?.messageId ||
+        message.nativeRefs?.entryId ||
+        message.nativeRefs?.itemId
+      )
+        return;
+      const nativeId =
+        event.provider === 'codex'
+          ? refs.turnId
+          : event.provider === 'pi'
+            ? refs.entryId
+            : refs.messageId;
+      const editBoundary =
+        message.editBoundary ??
+        (nativeId && event.provider !== 'claude'
+          ? {
+              provider: event.provider,
+              sourceThreadId: current.id,
+              sessionId,
+              kind:
+                event.provider === 'codex'
+                  ? 'before-turn'
+                  : event.provider === 'pi'
+                    ? 'before-entry'
+                    : 'before-message',
+              nativeId,
+            }
+          : undefined);
+      const assigned = ChatMessageSchema.parse({
+        ...message,
+        editBoundary,
+        nativeRefs: {
+          ...refs,
+          provider: event.provider,
+          sessionId,
+        },
+      });
+      this.storage.saveChatMessageProjection(
+        current,
+        assigned,
+        event.eventId,
+        'message.native-bound',
+      );
+      this.publish(current, 'immediate', { messages: [assigned] });
       return;
     }
     if (
@@ -5739,7 +6515,36 @@ export class ChatManager {
       updatedAt: event.createdAt,
     });
     const assignedMessage = userMessage
-      ? ChatMessageSchema.parse({ ...userMessage, turnId: event.turnId, logicalTurnId })
+      ? ChatMessageSchema.parse({
+          ...userMessage,
+          turnId: event.turnId,
+          logicalTurnId,
+          ...(!userMessage.editBoundary &&
+          event.provider === 'codex' &&
+          event.providerRefs?.turnId &&
+          event.providerRefs.threadId
+            ? {
+                editBoundary: {
+                  provider: 'codex',
+                  sourceThreadId: thread.id,
+                  sessionId: event.providerRefs.threadId,
+                  kind: 'before-turn',
+                  nativeId: event.providerRefs.turnId,
+                },
+              }
+            : {}),
+          ...(event.provider &&
+          event.providerRefs?.turnId &&
+          (event.providerRefs.sessionId ?? event.providerRefs.threadId)
+            ? {
+                nativeRefs: {
+                  ...event.providerRefs,
+                  provider: event.provider,
+                  sessionId: event.providerRefs.sessionId ?? event.providerRefs.threadId,
+                },
+              }
+            : {}),
+        })
       : undefined;
     if (assignedMessage) {
       this.storage.saveChatMessageProjection(

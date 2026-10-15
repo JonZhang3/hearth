@@ -378,40 +378,15 @@ export class CodexAdapter implements ProviderAdapter {
 
   /** Reads all available turns from the selected native thread. */
   async readHistory(session: NativeHistorySession, cwd: string): Promise<NativeHistoryTranscript> {
-    const client = this.createClient(cwd);
+    const resident = [...this.sessions.values()].find(
+      (context) => context.providerThreadId === session.nativeSessionId && context.client.isReady,
+    );
+    const client = resident?.client ?? this.createClient(cwd);
     try {
-      await this.initialize(client);
-      const response = asRecord(
-        await client.request('thread/read', {
-          threadId: session.nativeSessionId,
-          includeTurns: true,
-        }),
-      );
+      if (!resident) await this.initialize(client);
+      const response = await this.readThreadHistory(client, session.nativeSessionId);
       const thread = asRecord(response?.thread);
-      const turns: unknown[] =
-        thread?.historyMode === 'paginated' ? [] : Array.isArray(thread?.turns) ? thread.turns : [];
-      if (thread?.historyMode === 'paginated') {
-        let cursor: string | undefined;
-        const cursors = new Set<string>();
-        do {
-          const page = asRecord(
-            await client.request('thread/turns/list', {
-              threadId: session.nativeSessionId,
-              itemsView: 'full',
-              sortDirection: 'asc',
-              limit: 100,
-              ...(cursor ? { cursor } : {}),
-            }),
-          );
-          if (!Array.isArray(page?.data))
-            throw new Error('The Provider returned an invalid history page.');
-          turns.push(...page.data);
-          cursor = readString(page, 'nextCursor');
-          if (cursor && cursors.has(cursor))
-            throw new Error('The Provider repeated a history page cursor.');
-          if (cursor) cursors.add(cursor);
-        } while (cursor);
-      }
+      const turns: unknown[] = Array.isArray(thread?.turns) ? thread.turns : [];
       const messages: NativeHistoryTranscript['messages'] = [];
       const activities: NativeHistoryTranscript['activities'] = [];
       let sourceOrdinal = 0;
@@ -590,7 +565,7 @@ export class CodexAdapter implements ProviderAdapter {
         activities,
       };
     } finally {
-      await client.close();
+      if (!resident) await client.close();
     }
   }
 
@@ -731,6 +706,7 @@ export class CodexAdapter implements ProviderAdapter {
   private async openSession(
     input: StartSessionInput & { threadId: ThreadId },
     resumeThreadId?: string,
+    fork?: { threadId: string; lastTurnId?: string; beforeTurnId?: string },
   ): Promise<ProviderSession> {
     if (input.runtimeMode !== 'provider-default' && !input.runtimeMode.startsWith('codex-'))
       throw new HearthRuntimeError(
@@ -789,30 +765,37 @@ export class CodexAdapter implements ProviderAdapter {
       const effort = getReasoningEffort(input.modelSelection);
       const serviceTier = getFastMode(input.modelSelection);
       const openResult = CodexThreadResultSchema.parse(
-        await client.request(resumeThreadId ? 'thread/resume' : 'thread/start', {
-          ...(resumeThreadId ? { threadId: resumeThreadId } : {}),
-          cwd: input.cwd,
-          approvalPolicy: input.runtimeMode === 'codex-full-access' ? 'never' : 'on-request',
-          sandbox:
-            input.runtimeMode === 'codex-full-access' ? 'danger-full-access' : 'workspace-write',
-          ...(input.runtimeMode === 'codex-auto-review'
-            ? { approvalsReviewer: 'auto_review' }
-            : {}),
-          ...(input.modelSelection ? { model: input.modelSelection.model } : {}),
-          ...(effort ? { effort } : {}),
-          ...(serviceTier ? { serviceTier } : {}),
-          ...(!resumeThreadId && this.chatAgentTools
-            ? {
-                dynamicTools: CHAT_AGENT_TOOLS.map((tool) => ({
-                  type: 'function',
-                  name: tool.name,
-                  description: tool.description,
-                  inputSchema: chatAgentToolJsonSchema(tool),
-                  deferLoading: false,
-                })),
-              }
-            : {}),
-        }),
+        await client.request(
+          fork ? 'thread/fork' : resumeThreadId ? 'thread/resume' : 'thread/start',
+          {
+            ...(fork
+              ? { ...fork, excludeTurns: true }
+              : resumeThreadId
+                ? { threadId: resumeThreadId, excludeTurns: true }
+                : {}),
+            cwd: input.cwd,
+            approvalPolicy: input.runtimeMode === 'codex-full-access' ? 'never' : 'on-request',
+            sandbox:
+              input.runtimeMode === 'codex-full-access' ? 'danger-full-access' : 'workspace-write',
+            ...(input.runtimeMode === 'codex-auto-review'
+              ? { approvalsReviewer: 'auto_review' }
+              : {}),
+            ...(input.modelSelection ? { model: input.modelSelection.model } : {}),
+            ...(effort ? { effort } : {}),
+            ...(serviceTier ? { serviceTier } : {}),
+            ...(!resumeThreadId && !fork && this.chatAgentTools
+              ? {
+                  dynamicTools: CHAT_AGENT_TOOLS.map((tool) => ({
+                    type: 'function',
+                    name: tool.name,
+                    description: tool.description,
+                    inputSchema: chatAgentToolJsonSchema(tool),
+                    deferLoading: false,
+                  })),
+                }
+              : {}),
+          },
+        ),
       );
       const providerThreadId = openResult.thread.id;
       const timestamp = now();
@@ -1048,12 +1031,42 @@ export class CodexAdapter implements ProviderAdapter {
 
   async readThread(threadId: ThreadId): Promise<unknown> {
     const context = this.requireSession(threadId);
-    return CodexObjectResultSchema.parse(
-      await context.client.request('thread/read', {
-        threadId: context.providerThreadId,
-        includeTurns: true,
-      }),
+    return this.readThreadHistory(context.client, context.providerThreadId);
+  }
+
+  /** Metadata selects the history protocol before any full-history request is made. */
+  private async readThreadHistory(client: CodexAppServerClient, threadId: string) {
+    const response = CodexObjectResultSchema.parse(
+      await client.request('thread/read', { threadId }),
     );
+    const thread = asRecord(response.thread);
+    if (!thread) throw new Error('The Provider returned an invalid thread.');
+    if (thread.historyMode !== 'paginated')
+      return CodexObjectResultSchema.parse(
+        await client.request('thread/read', { threadId, includeTurns: true }),
+      );
+    const turns: unknown[] = [];
+    let cursor: string | undefined;
+    const cursors = new Set<string>();
+    do {
+      const page = asRecord(
+        await client.request('thread/turns/list', {
+          threadId,
+          itemsView: 'full',
+          sortDirection: 'asc',
+          limit: 100,
+          ...(cursor ? { cursor } : {}),
+        }),
+      );
+      if (!Array.isArray(page?.data))
+        throw new Error('The Provider returned an invalid history page.');
+      turns.push(...page.data);
+      cursor = readString(page, 'nextCursor');
+      if (cursor && cursors.has(cursor))
+        throw new Error('The Provider repeated a history page cursor.');
+      if (cursor) cursors.add(cursor);
+    } while (cursor);
+    return { ...response, thread: { ...thread, turns } };
   }
 
   /** Forks a resolved conversation prefix into a caller-owned Thread. */
@@ -1075,14 +1088,7 @@ export class CodexAdapter implements ProviderAdapter {
         false,
         'codex',
       );
-    const result = CodexThreadResultSchema.parse(
-      await source.client.request('thread/fork', {
-        threadId: source.providerThreadId,
-        ...(input.lastTurnId ? { lastTurnId: input.lastTurnId } : {}),
-        ...(input.beforeTurnId ? { beforeTurnId: input.beforeTurnId } : {}),
-        cwd: source.session.cwd,
-      }),
-    );
+    // Fork acquires the child writer. Create it on its owning client without resuming it again.
     const childThreadId = input.targetThreadId ?? ThreadIdSchema.parse(randomUUID());
     const child = await this.openSession(
       {
@@ -1093,7 +1099,12 @@ export class CodexAdapter implements ProviderAdapter {
         autoAcceptPermissions: source.session.autoAcceptPermissions,
         modelSelection: source.session.modelSelection,
       },
-      result.thread.id,
+      undefined,
+      {
+        threadId: source.providerThreadId,
+        ...(input.lastTurnId ? { lastTurnId: input.lastTurnId } : {}),
+        ...(input.beforeTurnId ? { beforeTurnId: input.beforeTurnId } : {}),
+      },
     );
     this.queue.push(
       runtimeEvent(
@@ -2018,6 +2029,23 @@ export class CodexAdapter implements ProviderAdapter {
       const item = asRecord(record.item);
       const itemId = readString(item, 'id') ?? readString(record, 'itemId');
       const itemType = readString(item, 'type');
+      if (itemType === 'userMessage' && itemId && !childThread && turnId)
+        this.queue.push(
+          runtimeEvent(
+            this.config,
+            'message.user.bound',
+            {},
+            {
+              threadId: context.session.threadId,
+              turnId,
+              providerRefs: {
+                threadId: context.providerThreadId,
+                itemId,
+                ...(ownedProviderTurnId ? { turnId: ownedProviderTurnId } : {}),
+              },
+            },
+          ),
+        );
       const receiverThreadIds = Array.isArray(item?.receiverThreadIds)
         ? item.receiverThreadIds.filter(
             (value): value is string => typeof value === 'string' && value.length > 0,

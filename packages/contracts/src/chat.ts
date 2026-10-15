@@ -120,6 +120,28 @@ export const ChatMessageSchema = z.object({
   /** Groups Provider continuation turns under the user-visible Turn that owns them. */
   logicalTurnId: TurnIdSchema.optional(),
   itemId: z.string().min(1).optional(),
+  /** Session-scoped native boundary; content block IDs are not message boundaries. */
+  nativeRefs: z
+    .object({
+      provider: ProviderKindSchema,
+      sessionId: z.string().min(1),
+      messageId: z.string().min(1).optional(),
+      entryId: z.string().min(1).optional(),
+      itemId: z.string().min(1).optional(),
+      turnId: z.string().min(1).optional(),
+    })
+    .optional(),
+  /** Exact native context before this prompt; inherited versions retain the original owner. */
+  editBoundary: z
+    .object({
+      provider: ProviderKindSchema,
+      sourceThreadId: ThreadIdSchema,
+      sessionId: z.string().min(1),
+      kind: z.enum(['empty', 'before-turn', 'before-message', 'before-entry', 'through-message']),
+      nativeId: z.string().min(1).optional(),
+      groupId: z.string().min(1).optional(),
+    })
+    .optional(),
   blockId: z.string().min(1).optional(),
   ordinal: z.number().int().nonnegative().default(0),
   /** Stable identity of a user message across conversation versions. */
@@ -303,6 +325,8 @@ export const ChatThreadSchema = z.object({
     })
     .optional(),
   branchOperationId: z.string().optional(),
+  /** Native-only summary rows omitted from a branch's preserved display transcript. */
+  historyExcludedMessageKeys: z.array(z.string()).optional(),
   branchRequestKey: z.string().optional(),
   /** Retains an independent edit command through a Runtime crash before Provider startup. */
   branchSubmission: z

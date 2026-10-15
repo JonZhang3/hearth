@@ -1408,6 +1408,19 @@ export class OpenCodeAdapter implements ProviderAdapter {
       sessionId: sessionId ?? context.sessionId,
       ...(messageId ? { messageId } : {}),
     };
+    if (type === 'message.updated' && info?.role === 'user' && messageId && !childSession && turnId)
+      this.queue.push(
+        runtimeEvent(
+          this.config,
+          'message.user.bound',
+          {},
+          {
+            threadId: context.session.threadId,
+            turnId,
+            providerRefs,
+          },
+        ),
+      );
     if (type === 'message.part.updated') {
       const part = asRecord(properties?.part);
       const delta = readString(properties, 'delta');

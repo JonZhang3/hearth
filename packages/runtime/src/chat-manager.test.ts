@@ -1348,6 +1348,7 @@ describe('Chat command acceptance', () => {
       },
     };
     const storage = {
+      getChatMessage: () => undefined,
       getChatThreadSequence: () => 1,
       getChatCommandReceipt: () => undefined,
       getChatThread: () => thread,
@@ -2192,6 +2193,7 @@ describe('Agent history import', () => {
         getProviderTurnIdByNativeTurn: () => undefined,
         getProviderHistoryProjection: () => undefined,
         getChatMessage: () => undefined,
+        getChatThread: () => undefined,
       } as never,
       {} as never,
       eventBus,
@@ -2205,6 +2207,7 @@ describe('Agent history import', () => {
           nativeSessionId: string,
           targetThreadId: ThreadId,
           transcript: {
+            resumeCursor: { provider: 'codex'; threadId: string };
             messages: Array<{
               key: string;
               nativeTurnId: string;
@@ -2230,6 +2233,7 @@ describe('Agent history import', () => {
         }>;
       }
     ).projectProviderHistory('codex', null, 'native-session', threadId, {
+      resumeCursor: { provider: 'codex', threadId: 'native-session' },
       messages: [
         {
           key: 'root-user',

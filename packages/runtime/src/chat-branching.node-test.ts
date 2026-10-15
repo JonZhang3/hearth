@@ -13,6 +13,7 @@ import {
   WorkspaceIdSchema,
   WorkspaceSessionSchema,
   ProjectIdSchema,
+  type ProviderSession,
 } from '@hearth/contracts';
 import { createWorkspaceSession } from '@hearth/core';
 import { RuntimeStorage } from './storage.ts';
@@ -21,9 +22,854 @@ import { SessionSnapshotStore } from './session-store.ts';
 import { RuntimeEventBus } from './event-bus.ts';
 import type { ForkContextInput, NativeHistoryTranscript } from './provider-adapter.ts';
 import { normalizeHistoryMessage } from './provider-history-normalizer.ts';
+import {
+  branchImageDigest,
+  chatUserGroups,
+  nativeUserGroups,
+  remapInheritedUserRefs,
+} from './chat-branch-boundary.ts';
 import { buildChatTimeline } from '../../../apps/desktop/src/renderer/features/chat/chat-timeline.ts';
 
 const date = '2026-10-12T00:00:00.000Z';
+
+for (const kind of ['codex', 'claude', 'opencode', 'pi'] as const) {
+  for (const changedPrefix of [false, true]) {
+    test(`${kind} ${changedPrefix ? 'rejects a changed inherited prefix' : 'forks an inherited response with attached context'} after editing`, async () => {
+      const f = fixture(false, kind);
+      try {
+        const original = ChatMessageSchema.parse({
+          ...f.messages[0]!,
+          nativeRefs: {
+            provider: kind,
+            sessionId: 'native-source',
+            ...(kind === 'codex'
+              ? { itemId: f.messages[0]!.id, turnId: 'native-turn-0' }
+              : kind === 'pi'
+                ? { entryId: f.messages[0]!.id }
+                : { messageId: f.messages[0]!.id }),
+          },
+          document: {
+            version: 1,
+            images: [],
+            contexts: [
+              { id: randomUUID(), kind: 'terminal', label: 'Terminal', text: 'build output' },
+            ],
+          },
+        });
+        f.storage.saveChatMessageProjection(f.source, original, randomUUID(), 'message.fixture');
+        f.histories.get('native-source')!.messages[0]!.content = 'first\n\nbuild output';
+        let reads = 0;
+        const read = f.adapter.readHistory;
+        f.adapter.readHistory = async (session) => {
+          reads++;
+          return read(session);
+        };
+        const edited = await f.manager.branch(
+          {
+            ...f.input,
+            tabId: 'tab',
+            messageId: f.messages[2]!.id,
+            edit: { content: 'revised' },
+          },
+          f.sessions,
+        );
+        assert.equal(reads, 0);
+        await (f.manager as any).providerOperations.get(edited.snapshot.thread.id);
+        await f.manager.interrupt(edited.snapshot.thread.id);
+        const inherited = f.storage.readChatPrefix(edited.snapshot.thread.id).messages;
+        assert.deepEqual(inherited[0]!.nativeRefs, original.nativeRefs);
+        const session = f.storage.getSession(edited.snapshot.thread.id)!;
+        const cursor = session.resumeCursor!;
+        const nativeId = cursor.provider === 'codex' ? cursor.threadId : cursor.sessionId;
+        if (changedPrefix)
+          f.histories.get(nativeId)!.messages[0] = {
+            ...f.histories.get(nativeId)!.messages[0]!,
+            content: 'changed native context',
+          };
+        const branching = f.manager.branch(
+          {
+            ...f.input,
+            operationId: randomUUID(),
+            threadId: edited.snapshot.thread.id,
+            messageId: inherited.find((message) => message.role === 'assistant')!.id,
+          },
+          f.sessions,
+        );
+        if (changedPrefix) {
+          await assert.rejects(branching, /unexpected conversation prefix/);
+          assert.equal(f.forks.length, 1);
+        } else {
+          const result = await branching;
+          assert.deepEqual(
+            result.snapshot.messages.map((message) => message.content),
+            ['first\n\nbuild output', 'first reply'],
+          );
+          assert.equal(result.snapshot.messages[0]!.document?.contexts[0]?.text, 'build output');
+          assert.equal(
+            result.snapshot.messages[0]!.nativeRefs?.sessionId,
+            result.snapshot.messages[0]!.editBoundary?.sessionId,
+          );
+          assert.notEqual(result.snapshot.messages[0]!.nativeRefs?.sessionId, 'native-source');
+        }
+      } finally {
+        await f.close();
+      }
+    });
+  }
+}
+
+for (const kind of ['codex', 'claude', 'opencode', 'pi'] as const) {
+  test(`${kind} forks a revised response after continuing and editing a later prompt`, async () => {
+    const f = fixture(false, kind);
+    try {
+      let turn = 0;
+      const send = f.adapter.sendTurn;
+      f.adapter.sendTurn = async (input) => {
+        const result = await send(input);
+        const turnId = `revision-turn-${++turn}`;
+        const cursor = f.storage.getSession(input.threadId as never)!.resumeCursor!;
+        const nativeId = cursor.provider === 'codex' ? cursor.threadId : cursor.sessionId;
+        f.histories.get(nativeId)!.messages.at(-1)!.nativeTurnId = `native-${turnId}`;
+        return { ...result, turnId };
+      };
+      const finish = async (threadId: typeof f.source.id) => {
+        await (f.manager as any).providerOperations.get(threadId);
+        const session = f.storage.getSession(threadId)!;
+        const cursor = session.resumeCursor!;
+        const nativeId = cursor.provider === 'codex' ? cursor.threadId : cursor.sessionId;
+        const history = f.histories.get(nativeId)!;
+        const nativeUser = history.messages.at(-1)!;
+        const user = f.storage.readChatPrefix(threadId).messages.at(-1)!;
+        const refs = {
+          sessionId: nativeId,
+          ...(kind === 'codex'
+            ? { itemId: nativeUser.key, turnId: nativeUser.nativeTurnId }
+            : kind === 'pi'
+              ? { entryId: nativeUser.key }
+              : { messageId: nativeUser.key }),
+        };
+        (f.manager as any).applyProviderEvent({
+          eventId: randomUUID(),
+          type: 'message.user.bound',
+          provider: kind,
+          threadId,
+          turnId: user.turnId,
+          providerRefs: refs,
+          payload: {},
+          createdAt: date,
+        });
+        const reply = ChatMessageSchema.parse({
+          id: randomUUID(),
+          threadId,
+          turnId: user.turnId,
+          role: 'assistant',
+          content: `Reply to ${user.content}`,
+          ordinal: f.storage.getChatThread(threadId)!.nextOrdinal,
+          status: 'done',
+          createdAt: date,
+          updatedAt: date,
+        });
+        history.messages.push({
+          key: reply.id,
+          nativeTurnId: nativeUser.nativeTurnId,
+          role: 'assistant',
+          content: reply.content,
+          sourceOrdinal: history.messages.length,
+          providerRefs: { messageId: reply.id, itemId: reply.id, entryId: reply.id },
+          createdAt: date,
+        });
+        f.storage.saveChatMessageProjection(
+          { ...f.storage.getChatThread(threadId)!, nextOrdinal: reply.ordinal + 1 },
+          reply,
+          randomUUID(),
+          'message.fixture',
+        );
+        if (cursor.provider === 'claude')
+          f.storage.saveSession({
+            ...session,
+            resumeCursor: { ...cursor, resumeSessionAt: reply.id },
+          });
+        await f.manager.interrupt(threadId);
+        return { user: f.storage.getChatMessage(user.id)!, reply };
+      };
+      const first = await f.manager.branch(
+        {
+          ...f.input,
+          tabId: 'tab',
+          messageId: f.messages[2]!.id,
+          edit: { content: 'revised second' },
+        },
+        f.sessions,
+      );
+      const completed = await finish(first.snapshot.thread.id);
+      assert.equal(completed.user.editBoundary?.sourceThreadId, f.source.id);
+      assert.notEqual(completed.user.nativeRefs?.sessionId, completed.user.editBoundary?.sessionId);
+      const thirdId = randomUUID() as (typeof f.messages)[0]['id'];
+      await f.manager.send({
+        commandId: randomUUID() as never,
+        threadId: first.snapshot.thread.id,
+        messageId: thirdId,
+        content: 'third',
+        createdAt: date,
+      });
+      await finish(first.snapshot.thread.id);
+      const second = await f.manager.branch(
+        {
+          ...f.input,
+          operationId: randomUUID(),
+          tabId: 'tab',
+          threadId: first.snapshot.thread.id,
+          messageId: thirdId,
+          edit: { content: 'revised third' },
+        },
+        f.sessions,
+      );
+      await finish(second.snapshot.thread.id);
+      const target = f.storage
+        .readChatPrefix(second.snapshot.thread.id)
+        .messages.find((message) => message.versionKey === completed.reply.id)!;
+      const result = await f.manager.branch(
+        {
+          ...f.input,
+          operationId: randomUUID(),
+          threadId: second.snapshot.thread.id,
+          messageId: target.id,
+        },
+        f.sessions,
+      );
+      assert.deepEqual(
+        result.snapshot.messages.map((message) => message.content),
+        ['first', 'first reply', 'revised second', 'Reply to revised second'],
+      );
+    } finally {
+      await f.close();
+    }
+  });
+}
+
+test('inherited identities distinguish repeated prompts and remap every imported block', () => {
+  const source: NativeHistoryTranscript = {
+    session: { nativeSessionId: 'source', title: 'Source', createdAt: date, updatedAt: date },
+    resumeCursor: { provider: 'claude', sessionId: 'source' },
+    messages: ['same', 'same', 'same'].map((content, index) => ({
+      key: `source-block-${index}`,
+      role: 'user',
+      content,
+      sourceOrdinal: index,
+      createdAt: date,
+      providerRefs: { sessionId: 'source', messageId: index ? 'compound' : 'first' },
+    })),
+    activities: [],
+  };
+  const target: NativeHistoryTranscript = {
+    ...source,
+    resumeCursor: { provider: 'claude', sessionId: 'target' },
+    messages: source.messages.map((row, index) => ({
+      ...row,
+      key: `target-block-${index}`,
+      providerRefs: { sessionId: 'target', messageId: index ? 'new-compound' : 'new-first' },
+    })),
+  };
+  const local = source.messages.map((row, index) =>
+    ChatMessageSchema.parse({
+      id: `local-${index}`,
+      threadId: 'child',
+      role: 'user',
+      content: 'same',
+      ordinal: index,
+      status: 'done',
+      createdAt: date,
+      updatedAt: date,
+      nativeRefs: { ...row.providerRefs, provider: 'claude' },
+    }),
+  );
+  const remapped = remapInheritedUserRefs(local, source, target);
+  assert.deepEqual(
+    chatUserGroups(remapped, nativeUserGroups(target.messages, 'claude')).map((group) =>
+      group.map((message) => message.id),
+    ),
+    [['local-0'], ['local-1', 'local-2']],
+  );
+  assert.equal(local[0]!.nativeRefs?.sessionId, 'source');
+});
+
+for (const kind of ['codex', 'claude', 'opencode', 'pi'] as const) {
+  for (const [localCount, nativeCount] of kind === 'claude'
+    ? [
+        [34, 26],
+        [171, 47],
+      ]
+    : [[34, 26]]) {
+    test(`${kind} edits compacted history (${localCount} local users, ${nativeCount} native users) without losing display history`, async () => {
+      const f = fixture(false, kind);
+      try {
+        const extra = localCount! - 2;
+        const values = [
+          ...Array.from({ length: extra * 2 }, (_, ordinal) =>
+            ChatMessageSchema.parse({
+              ...f.messages[ordinal % 2]!,
+              id: `old-${ordinal}`,
+              ordinal,
+              turnId: `old-turn-${Math.floor(ordinal / 2)}`,
+              content: `older content ${ordinal}`,
+            }),
+          ),
+          ...f.messages.map((message) => ({ ...message, ordinal: message.ordinal + extra * 2 })),
+        ];
+        for (const message of values)
+          f.storage.saveChatMessageProjection(
+            f.storage.getChatThread(f.source.id)!,
+            message,
+            randomUUID(),
+            'message.fixture',
+          );
+        const history = f.histories.get('native-source')!;
+        const kept = values.slice(-(nativeCount! - 1) * 2);
+        history.messages = [
+          ...['Compacted context', 'Context summary'].map((content, ordinal) => ({
+            key: `summary-${ordinal}`,
+            sourceOrdinal: ordinal,
+            role: ordinal ? ('assistant' as const) : ('user' as const),
+            content,
+            createdAt: date,
+            nativeTurnId: 'summary-turn',
+            providerRefs: {
+              messageId: `summary-${ordinal}`,
+              entryId: `summary-${ordinal}`,
+              itemId: `summary-${ordinal}`,
+            },
+          })),
+          ...kept.map((message, index) => ({
+            key: message.id,
+            sourceOrdinal: index + 2,
+            role: message.role,
+            content: message.content,
+            createdAt: date,
+            nativeTurnId: `native-${message.turnId}`,
+            providerRefs: { messageId: message.id, entryId: message.id, itemId: message.id },
+          })),
+        ];
+        f.adapter.readHistory = async () => {
+          throw new Error('Editing must not hydrate native history');
+        };
+        const edited = await f.manager.branch(
+          {
+            ...f.input,
+            tabId: 'tab',
+            messageId: f.messages[2]!.id,
+            edit: { content: 'revision after compaction' },
+          },
+          f.sessions,
+        );
+        assert.equal(f.forks.length, 1);
+        const childId = edited.snapshot.thread.id;
+        const expected = [
+          ...values.slice(0, -2).map((message) => message.content),
+          'revision after compaction',
+        ];
+        assert.deepEqual(
+          f.storage.readChatPrefix(childId).messages.map((message) => message.content),
+          expected,
+        );
+        await f.manager.interrupt(childId);
+        assert.ok(f.storage.getProviderHistoryBinding(childId)?.activatedAt);
+        const revised = f.storage.readChatPrefix(childId).messages.at(-1)!;
+        const again = await f.manager.branch(
+          {
+            ...f.input,
+            threadId: childId,
+            tabId: 'tab',
+            operationId: randomUUID(),
+            messageId: revised.id,
+            edit: { content: 'second revision' },
+          },
+          f.sessions,
+        );
+        assert.deepEqual(
+          f.storage
+            .readChatPrefix(again.snapshot.thread.id)
+            .messages.map((message) => message.content),
+          [...expected.slice(0, -1), 'second revision'],
+        );
+        await f.manager.interrupt(again.snapshot.thread.id);
+      } finally {
+        await f.close();
+      }
+    });
+  }
+}
+
+for (const kind of ['codex', 'claude', 'opencode', 'pi'] as const) {
+  test(`${kind} acknowledges a durable edit before a delayed provider starts`, async () => {
+    const f = fixture(false, kind);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const send = f.adapter.sendTurn;
+    f.adapter.sendTurn = async (input) => {
+      await gate;
+      return send(input);
+    };
+    f.adapter.readHistory = async () => {
+      throw new Error('Unexpected history hydration');
+    };
+    try {
+      const result = await f.manager.branch(
+        { ...f.input, tabId: 'tab', messageId: f.messages[2]!.id, edit: { content: 'revised' } },
+        f.sessions,
+      );
+      assert.equal(result.snapshot.messages.at(-1)?.content, 'revised');
+      assert.equal(result.snapshot.messages.at(-1)?.turnId, undefined);
+      assert.ok(result.snapshot.thread.branchSubmission);
+      release();
+      await (f.manager as any).providerOperations.get(result.snapshot.thread.id);
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.equal(f.storage.getChatThread(result.snapshot.thread.id)?.branchSubmission, undefined);
+      assert.ok(f.storage.readChatPrefix(result.snapshot.thread.id).messages.at(-1)?.editBoundary);
+      await f.manager.interrupt(result.snapshot.thread.id);
+    } finally {
+      release();
+      await f.close();
+    }
+  });
+}
+
+test('Claude captures the preceding context before submitting a new user prompt', async () => {
+  const f = fixture(false, 'claude');
+  try {
+    const session = f.storage.getSession(f.source.id)!;
+    f.storage.saveSession({
+      ...session,
+      resumeCursor: {
+        provider: 'claude',
+        sessionId: 'native-source',
+        resumeSessionAt: 'previous-answer',
+      },
+    });
+    const send = f.adapter.sendTurn;
+    f.adapter.sendTurn = async (input) => {
+      f.storage.saveSession({
+        ...session,
+        resumeCursor: {
+          provider: 'claude',
+          sessionId: 'native-source',
+          resumeSessionAt: 'new-answer',
+        },
+      });
+      return send(input);
+    };
+    const id = 'next-user' as never;
+    await f.manager.send({
+      commandId: randomUUID() as never,
+      threadId: f.source.id,
+      messageId: id,
+      content: 'next',
+      createdAt: date,
+    });
+    await (f.manager as any).providerOperations.get(f.source.id);
+    assert.equal(f.storage.getChatMessage(id)?.editBoundary?.nativeId, 'previous-answer');
+    await f.manager.interrupt(f.source.id);
+  } finally {
+    await f.close();
+  }
+});
+
+test('missing edit boundaries fail without reading history or preparing a native fork', async () => {
+  const f = fixture();
+  try {
+    const message = { ...f.messages[2]!, editBoundary: undefined };
+    f.storage.saveChatMessageProjection(f.source, message, randomUUID(), 'message.fixture');
+    f.adapter.readHistory = async () => {
+      throw new Error('Unexpected history hydration');
+    };
+    await assert.rejects(
+      f.manager.branch(
+        { ...f.input, tabId: 'tab', messageId: message.id, edit: { content: 'revised' } },
+        f.sessions,
+      ),
+      /confirmed native edit boundary/,
+    );
+    assert.equal(f.forks.length, 0);
+  } finally {
+    await f.close();
+  }
+});
+
+test('late startup failure does not take back a tab that has already moved to another version', async () => {
+  const f = fixture();
+  let reject!: (reason: Error) => void;
+  f.adapter.sendTurn = () =>
+    new Promise((_, fail) => {
+      reject = fail;
+    });
+  try {
+    const result = await f.manager.branch(
+      { ...f.input, tabId: 'tab', messageId: f.messages[2]!.id, edit: { content: 'revised' } },
+      f.sessions,
+    );
+    while (!reject) await new Promise((resolve) => setImmediate(resolve));
+    const workspace = f.sessions.getWorkspace(f.source.workspaceId);
+    f.sessions.adoptPersistedWorkspace({
+      ...workspace,
+      tabs: workspace.tabs.map((tab) =>
+        tab.kind === 'chat' ? { ...tab, threadId: f.source.id } : tab,
+      ),
+    });
+    const child = f.storage.getChatThread(result.snapshot.thread.id)!;
+    f.storage.saveChatThread({ ...child, branch: { ...child.branch!, active: false } });
+    reject(new Error('Provider startup rejected'));
+    await (f.manager as any).providerOperations.get(child.id);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(
+      (f.sessions.getWorkspace(f.source.workspaceId).tabs[0] as any).threadId,
+      f.source.id,
+    );
+    assert.equal(f.storage.getChatThread(child.id)?.branchSubmission, undefined);
+    assert.equal(f.storage.getChatThread(f.source.id)?.editDraft?.content, 'revised');
+  } finally {
+    await f.close();
+  }
+});
+
+test('an uncertain provider start retains the accepted version without replaying the fork', async () => {
+  const f = fixture();
+  try {
+    f.adapter.sendTurn = async () => {
+      throw new Error('Connection timed out');
+    };
+    const input = {
+      ...f.input,
+      tabId: 'tab',
+      messageId: f.messages[2]!.id,
+      edit: { content: 'revised' },
+    };
+    const result = await f.manager.branch(input, f.sessions);
+    await (f.manager as any).providerOperations.get(result.snapshot.thread.id);
+    assert.equal(f.storage.getChatThread(result.snapshot.thread.id)?.branch?.active, true);
+    assert.equal(
+      f.storage.getChatThread(result.snapshot.thread.id)?.branchSubmission?.dispatched,
+      true,
+    );
+    await f.manager.branch(input, f.sessions);
+    assert.equal(f.forks.length, 1);
+    await f.manager.interrupt(result.snapshot.thread.id);
+  } finally {
+    await f.close();
+  }
+});
+
+test('ambiguous legacy prompts and foreign native identities never become positional matches', () => {
+  const message = ChatMessageSchema.parse({
+    id: 'a',
+    threadId: 'thread',
+    role: 'user',
+    content: 'same',
+    status: 'done',
+    createdAt: date,
+    updatedAt: date,
+  });
+  const group = [
+    {
+      key: 'native',
+      role: 'user' as const,
+      content: 'same',
+      sourceOrdinal: 0,
+      createdAt: date,
+      providerRefs: { sessionId: 'current', messageId: 'native' },
+    },
+  ];
+  assert.deepEqual(
+    chatUserGroups([message, { ...message, id: 'b' as typeof message.id }], [group]),
+    [[]],
+  );
+  assert.deepEqual(
+    chatUserGroups(
+      [
+        {
+          ...message,
+          nativeRefs: { provider: 'claude', sessionId: 'foreign', messageId: 'native' },
+        },
+      ],
+      [group],
+    ),
+    [[]],
+  );
+});
+
+test('legacy image boundaries require identical attachment bytes', () => {
+  const message = ChatMessageSchema.parse({
+    id: 'image-message',
+    threadId: 'thread',
+    role: 'user',
+    content: 'same',
+    status: 'done',
+    createdAt: date,
+    updatedAt: date,
+    document: {
+      version: 1,
+      contexts: [],
+      images: [
+        {
+          id: randomUUID(),
+          name: 'local.png',
+          mimeType: 'image/png',
+          sizeBytes: 3,
+        },
+      ],
+    },
+  });
+  const group = [
+    {
+      key: 'native',
+      role: 'user' as const,
+      content: 'same',
+      sourceOrdinal: 0,
+      createdAt: date,
+      images: [{ name: 'native.png', data: 'YWJj' }],
+    },
+  ];
+  assert.deepEqual(chatUserGroups([message], [group]), [[]]);
+  assert.deepEqual(
+    chatUserGroups([message], [group], new Map([[message.id, [branchImageDigest('ZGVm')]]])),
+    [[]],
+  );
+  assert.deepEqual(
+    chatUserGroups([message], [group], new Map([[message.id, [branchImageDigest('YWJj')]]])),
+    [[message]],
+  );
+});
+
+test('a stale native item cannot fall back to a matching turn or text', () => {
+  const message = ChatMessageSchema.parse({
+    id: 'a',
+    threadId: 'thread',
+    role: 'user',
+    content: 'same',
+    status: 'done',
+    createdAt: date,
+    updatedAt: date,
+    nativeRefs: { provider: 'codex', sessionId: 'session', itemId: 'old', turnId: 'turn' },
+  });
+  assert.deepEqual(
+    chatUserGroups(
+      [message],
+      [
+        [
+          {
+            key: 'new',
+            role: 'user',
+            content: 'same',
+            sourceOrdinal: 0,
+            createdAt: date,
+            nativeTurnId: 'turn',
+            providerRefs: { sessionId: 'session', itemId: 'new' },
+          },
+        ],
+      ],
+    ),
+    [[]],
+  );
+});
+
+for (const provider of ['codex', 'claude', 'opencode', 'pi'] as const) {
+  test(`${provider} persists a session-scoped user boundary and ignores later user items in the same Turn`, async () => {
+    const f = fixture(false, provider);
+    try {
+      const refs = {
+        sessionId: 'native-source',
+        turnId: 'native-turn-1',
+        messageId: 'message-2',
+        entryId: 'message-2',
+        itemId: 'message-2',
+      };
+      if (provider !== 'claude')
+        f.storage.saveChatMessageProjection(
+          f.source,
+          { ...f.messages[2]!, editBoundary: undefined },
+          randomUUID(),
+          'message.fixture',
+        );
+      const event = {
+        type: 'message.user.bound',
+        eventId: randomUUID(),
+        provider,
+        threadId: f.source.id,
+        turnId: f.messages[2]!.turnId,
+        providerRefs: refs,
+        payload: {},
+        createdAt: date,
+      };
+      (f.manager as any).applyProviderEvent(event);
+      (f.manager as any).applyProviderEvent({
+        ...event,
+        eventId: randomUUID(),
+        providerRefs: { ...refs, messageId: 'injected' },
+      });
+      assert.equal(f.storage.getChatMessage(f.messages[2]!.id)?.nativeRefs?.messageId, 'message-2');
+      assert.ok(f.storage.getChatMessage(f.messages[2]!.id)?.editBoundary);
+      const edited = await f.manager.branch(
+        {
+          ...f.input,
+          tabId: 'tab',
+          messageId: f.messages[2]!.id,
+          edit: { content: 'replacement' },
+        },
+        f.sessions,
+      );
+      assert.equal(edited.snapshot.messages.at(-1)?.content, 'replacement');
+      await f.manager.interrupt(edited.snapshot.thread.id);
+    } finally {
+      await f.close();
+    }
+  });
+
+  test(`${provider} rejects changed native identity after preparing a branch`, async () => {
+    const f = fixture(false, provider);
+    try {
+      const fork = f.adapter.forkContext;
+      f.adapter.forkContext = async (input) => {
+        const child = await fork(input);
+        const source = f.storage.getSession(f.source.id)!;
+        f.storage.saveSession({
+          ...source,
+          resumeCursor:
+            source.resumeCursor?.provider === 'codex'
+              ? { ...source.resumeCursor, threadId: 'another-session' }
+              : { ...source.resumeCursor!, sessionId: 'another-session' },
+        });
+        return child;
+      };
+      await assert.rejects(
+        f.manager.branch(
+          {
+            ...f.input,
+            tabId: 'tab',
+            messageId: f.messages[2]!.id,
+            edit: { content: 'replacement' },
+          },
+          f.sessions,
+        ),
+        { code: 'CHAT_EDIT_STALE' },
+      );
+      assert.deepEqual(
+        f.storage.readChatPrefix(f.source.id).messages.map((message) => message.content),
+        f.messages.map((message) => message.content),
+      );
+      assert.equal(f.sessions.getWorkspace(f.workspace.workspaceId).tabs[0]?.id, 'tab');
+    } finally {
+      await f.close();
+    }
+  });
+}
+
+for (const provider of ['codex', 'claude', 'opencode', 'pi'] as const) {
+  for (const order of ['fork-first', 'fork-fails', 'cleanup-first'] as const) {
+    test(`${provider} serializes ancestor reclamation with editing (${order})`, async () => {
+      const f = fixture(false, provider);
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let entered!: () => void;
+      const started = new Promise<void>((resolve) => {
+        entered = resolve;
+      });
+      let editing: ReturnType<ChatManager['branch']> | undefined;
+      let cleanup: Promise<number> | undefined;
+      try {
+        // Make the native boundary owner a non-root ancestor of the selected version.
+        const root = ThreadIdSchema.parse('version-root');
+        f.storage.createChatThread({ ...f.source, id: root });
+        f.storage.saveChatThread({
+          ...f.source,
+          branch: { rootThreadId: root, path: {}, active: true, selectedAt: date },
+        });
+        const first = await f.manager.branch(
+          { ...f.input, tabId: 'tab', messageId: f.messages[2]!.id, edit: { content: 'revision' } },
+          f.sessions,
+        );
+        await (f.manager as any).providerOperations.get(first.snapshot.thread.id);
+        await f.manager.interrupt(first.snapshot.thread.id);
+        (f.manager as any).workspaceSnapshots = f.sessions;
+        const current = f.storage.readChatPrefix(first.snapshot.thread.id).messages.at(-1)!;
+        assert.equal(current.editBoundary?.sourceThreadId, f.source.id);
+        const now = Date.now();
+        await f.manager.cleanupIdleSessions(now);
+        let stops = 0;
+        let stopped = false;
+        const adapter = f.adapter as any;
+        adapter.hasSession = (id: string) => id !== f.source.id || !stopped;
+        adapter.recoverSession = async ({ session }: { session: ProviderSession }) => {
+          assert.equal(stopped, true);
+          stopped = false;
+          return { ...session, status: 'ready' };
+        };
+        adapter.stopSession = async (id: string) => {
+          if (id !== f.source.id) return;
+          stops++;
+          if (order === 'cleanup-first') {
+            entered();
+            await gate;
+          }
+          stopped = true;
+        };
+        const fork = f.adapter.forkContext;
+        f.adapter.forkContext = async (input) => {
+          assert.equal(stopped, false);
+          if (order !== 'cleanup-first') {
+            entered();
+            await gate;
+            if (order === 'fork-fails') throw new Error('Fork rejected');
+          }
+          return fork(input);
+        };
+        if (order === 'cleanup-first') {
+          cleanup = f.manager.cleanupIdleSessions(now + 60_000);
+          await started;
+        }
+        editing = f.manager.branch(
+          {
+            ...f.input,
+            threadId: first.snapshot.thread.id,
+            tabId: 'tab',
+            messageId: current.id,
+            operationId: randomUUID(),
+            edit: { content: 'another revision' },
+          },
+          f.sessions,
+        );
+        if (order === 'cleanup-first') {
+          await new Promise((resolve) => setImmediate(resolve));
+          assert.equal(f.forks.length, 1);
+        } else {
+          await started;
+          assert.equal(await f.manager.cleanupIdleSessions(now + 60_000), 0);
+          assert.equal(stops, 0);
+        }
+        release();
+        if (cleanup) assert.equal(await cleanup, 1);
+        if (order === 'fork-fails') await assert.rejects(editing, /Fork rejected/);
+        else {
+          const result = await editing;
+          await (f.manager as any).providerOperations.get(result.snapshot.thread.id);
+          await f.manager.interrupt(result.snapshot.thread.id);
+        }
+        // Both success and failure release the source queue for subsequent reclamation.
+        const previousStops = stops;
+        await f.manager.cleanupIdleSessions(now + 120_000);
+        await f.manager.cleanupIdleSessions(now + 180_000);
+        assert.equal(stops, previousStops + 1);
+      } finally {
+        release();
+        await editing?.catch(() => undefined);
+        await cleanup?.catch(() => undefined);
+        await f.close();
+      }
+    });
+  }
+}
+
 function fixture(singleTurn = false, kind: 'codex' | 'claude' | 'opencode' | 'pi' = 'codex') {
   const storage = new RuntimeStorage(':memory:');
   const projectId = ProjectIdSchema.parse('branch-project');
@@ -82,6 +928,33 @@ function fixture(singleTurn = false, kind: 'codex' | 'claude' | 'opencode' | 'pi
       turnId: `turn-${Math.floor(ordinal / 2)}`,
       ordinal,
       role: ordinal % 2 ? 'assistant' : 'user',
+      editBoundary:
+        ordinal % 2
+          ? undefined
+          : {
+              provider: kind,
+              sourceThreadId: 'source',
+              sessionId: 'native-source',
+              groupId: `message-${ordinal}`,
+              kind:
+                ordinal === 0
+                  ? 'empty'
+                  : kind === 'codex'
+                    ? 'before-turn'
+                    : kind === 'claude'
+                      ? 'through-message'
+                      : kind === 'pi'
+                        ? 'before-entry'
+                        : 'before-message',
+              ...(ordinal === 0
+                ? {}
+                : {
+                    nativeId:
+                      kind === 'codex'
+                        ? `native-turn-${Math.floor(ordinal / 2)}`
+                        : `message-${kind === 'claude' ? ordinal - 1 : ordinal}`,
+                  }),
+            },
       content,
       status: 'done',
       createdAt: date,
@@ -221,8 +1094,10 @@ function fixture(singleTurn = false, kind: 'codex' | 'claude' | 'opencode' | 'pi
       const history = histories.get(
         cursor.provider === 'codex' ? cursor.threadId : cursor.sessionId,
       )!;
+      const key = randomUUID();
       history.messages.push({
-        key: randomUUID(),
+        key,
+        providerRefs: { messageId: key, entryId: key, itemId: key },
         nativeTurnId: 'new-turn',
         sourceOrdinal: history.messages.length,
         role: 'user',
@@ -278,6 +1153,7 @@ function fixture(singleTurn = false, kind: 'codex' | 'claude' | 'opencode' | 'pi
     messages,
     forks,
     histories,
+    adapter,
     rejectStart: () => {
       rejectStart = true;
     },
@@ -431,6 +1307,12 @@ test('mixed imported block projections and live messages resolve their native me
         'message.fixture',
       );
     const history = f.histories.get('native-source')!;
+    f.storage.saveChatMessageProjection(
+      f.storage.getChatThread(f.source.id)!,
+      { ...f.storage.getChatMessage(f.messages[2]!.id)!, itemId: f.messages[2]!.id },
+      randomUUID(),
+      'message.fixture',
+    );
     history.messages = [
       { ...history.messages[0]!, key: 'native-left', content: 'left', sourceOrdinal: 0 },
       { ...history.messages[0]!, key: 'native-right', content: 'right', sourceOrdinal: 1 },
@@ -457,6 +1339,12 @@ test('a live single user projection can fork native history containing multiple 
   const f = fixture(false, 'claude');
   try {
     const history = f.histories.get('native-source')!;
+    f.storage.saveChatMessageProjection(
+      f.storage.getChatThread(f.source.id)!,
+      { ...f.messages[0]!, itemId: f.messages[0]!.id },
+      randomUUID(),
+      'message.fixture',
+    );
     const original = history.messages[0]!;
     history.messages = [
       { ...original, key: 'part-0', content: 'first part', sourceOrdinal: 0 },
@@ -470,7 +1358,7 @@ test('a live single user projection can fork native history containing multiple 
       f.sessions,
     );
     assert.equal(edited.snapshot.messages.at(-1)?.content, 'revised');
-    assert.equal(edited.snapshot.messages[1]?.versionKey, f.messages[0]!.id);
+    assert.equal(edited.snapshot.messages[0]?.versionKey, f.messages[0]!.id);
     await f.manager.interrupt(edited.snapshot.thread.id);
   } finally {
     await f.close();
@@ -507,6 +1395,21 @@ for (const edit of [false, true]) {
         ...activity,
         nativeTurnId: 'native-turn-0',
       }));
+      if (edit) {
+        const projection = await (f.manager as any).projectProviderHistory(
+          'codex',
+          undefined,
+          'native-source',
+          f.source.id,
+          history,
+        );
+        for (const item of projection.activities)
+          f.storage.saveChatActivityProjection(
+            f.storage.getChatThread(f.source.id)!,
+            { ...item.value, ordinal: 1 },
+            randomUUID(),
+          );
+      }
       const branched = await f.manager.branch(
         edit
           ? { ...f.input, tabId: 'tab', messageId: f.messages[2]!.id, edit: { content: 'revised' } }
@@ -529,7 +1432,7 @@ for (const edit of [false, true]) {
           'shared-tool-key',
           'activity',
         ),
-        activity.id,
+        edit ? undefined : activity.id,
       );
       // Reconciliation must retain the fork's mapping and avoid duplicating the merged tool row.
       const messages = f.storage.readChatPrefix(threadId).messages.slice(0, 2);
@@ -839,13 +1742,12 @@ test('startup failure restores the original binding and retains the independent 
       draft: { messageId: f.messages[2]!.id, content: 'revised' },
     });
     f.rejectStart();
-    await assert.rejects(
-      f.manager.branch(
-        { ...f.input, tabId: 'tab', messageId: f.messages[2]!.id, edit: { content: 'revised' } },
-        f.sessions,
-      ),
-      /could not start/,
+    const accepted = await f.manager.branch(
+      { ...f.input, tabId: 'tab', messageId: f.messages[2]!.id, edit: { content: 'revised' } },
+      f.sessions,
     );
+    await (f.manager as any).providerOperations.get(accepted.snapshot.thread.id);
+    await new Promise((resolve) => setImmediate(resolve));
     assert.equal(f.sessions.getWorkspace(f.source.workspaceId).tabs[0]?.kind, 'chat');
     assert.equal(
       (f.sessions.getWorkspace(f.source.workspaceId).tabs[0] as { threadId: string }).threadId,
