@@ -353,7 +353,7 @@ export function McpSettings({ entries: allEntries }: { entries: ProviderSettings
           </div>
         </SettingsSectionPanel>
       )}
-      {loading && (
+      {loading && visibleGroups.length === 0 && (
         <div className="space-y-3" aria-label={t('settings.mcp.loading')}>
           <Skeleton className="h-8" />
           <Skeleton className="h-8" />

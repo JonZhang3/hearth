@@ -90,6 +90,14 @@ async function run() {
     }),
   );
   const listed: string[] = [];
+  let releaseInitialLoad!: () => void;
+  const initialLoad = new Promise<void>((resolve) => {
+    releaseInitialLoad = resolve;
+  });
+  let releaseSlowProvider!: () => void;
+  const slowProviderLoad = new Promise<void>((resolve) => {
+    releaseSlowProvider = resolve;
+  });
   const saved = new Map<string, McpInventory>();
   let added: McpAddInput | undefined;
   let failNext = false;
@@ -183,6 +191,8 @@ async function run() {
         listMcp: async (id: McpInventory['providerInstanceId']) => {
           listCalls++;
           listed.push(id);
+          await initialLoad;
+          if (id === 'pi') await slowProviderLoad;
           await new Promise((resolve) => setTimeout(resolve, 50));
           if (failNext) {
             failNext = false;
@@ -338,6 +348,19 @@ async function run() {
       </StrictMode>,
     );
   renderEntries();
+  await until(() => !!document.querySelector('[data-slot="skeleton"]'));
+  assert(!document.querySelector('[data-slot="mcp-row"]'), 'Initial loading showed MCP rows');
+  releaseInitialLoad();
+  await until(() => document.querySelectorAll('[data-slot="mcp-row"]').length === 3);
+  assert(
+    (document.querySelector('[aria-label="Refresh MCP"]') as HTMLButtonElement).disabled,
+    'Refresh must remain busy while a Provider is loading',
+  );
+  assert(
+    !document.querySelector('[data-slot="skeleton"]'),
+    'Partial MCP inventory showed trailing loading skeletons',
+  );
+  releaseSlowProvider();
   await until(() => document.body.textContent?.includes('codex-existing') === true);
   await until(() => document.querySelectorAll('[data-slot="mcp-row"]').length === 4);
   assert(
