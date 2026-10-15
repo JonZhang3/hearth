@@ -411,8 +411,8 @@ export function DiffCard({
         {label && <span className="text-xs text-muted-foreground">{label}</span>}
         {stats && (
           <span className="shrink-0 text-xs tabular-nums">
-            <span className="text-emerald-500">+{stats.add}</span>{' '}
-            <span className="text-destructive">−{stats.del}</span>
+            <span className="text-git-added">+{stats.add}</span>{' '}
+            <span className="text-git-deleted">−{stats.del}</span>
           </span>
         )}
         {showHunkNavigation && (
@@ -492,6 +492,8 @@ export function DiffCard({
                     '--diffs-line-height': 'calc(var(--code-font-size) * 1.5)',
                     '--diffs-light-bg': 'var(--background)',
                     '--diffs-dark-bg': 'var(--background)',
+                    '--diffs-addition-color-override': 'var(--git-added)',
+                    '--diffs-deletion-color-override': 'var(--git-deleted)',
                   } as CSSProperties
                 }
               >

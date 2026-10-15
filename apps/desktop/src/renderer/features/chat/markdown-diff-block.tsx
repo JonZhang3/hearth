@@ -81,8 +81,8 @@ export function MarkdownDiffBlock({
                 key={index}
                 className={cn(
                   'block min-h-[1lh] px-3',
-                  !metadata && line.startsWith('+') && 'bg-emerald-500/10',
-                  !metadata && line.startsWith('-') && 'bg-destructive/10',
+                  !metadata && line.startsWith('+') && 'bg-git-added/10',
+                  !metadata && line.startsWith('-') && 'bg-git-deleted/10',
                   metadata && 'text-muted-foreground',
                 )}
               >
