@@ -28,13 +28,16 @@ function ComposerSurface({ children }: { children: ReactNode }) {
   const present = useIsPresent();
   const reduce = useReducedMotion();
   const root = useRef<HTMLDivElement>(null);
+  const focused = useRef(false);
   const focus = () => {
-    if (!present) return;
-    root.current
-      ?.querySelector<HTMLElement>(
-        '[contenteditable="true"], input:not(:disabled), textarea:not(:disabled), button:not(:disabled)',
-      )
-      ?.focus({ preventScroll: true });
+    if (!present || focused.current) return;
+    focused.current = true;
+    // Layout animations must not steal the caret or a native text selection after editing.
+    const control =
+      root.current?.querySelector<HTMLElement>(
+        '[contenteditable="true"], input:not(:disabled), textarea:not(:disabled)',
+      ) ?? root.current?.querySelector<HTMLElement>('button:not(:disabled)');
+    control?.focus({ preventScroll: true });
   };
   useEffect(() => {
     if (!present && root.current?.contains(document.activeElement))

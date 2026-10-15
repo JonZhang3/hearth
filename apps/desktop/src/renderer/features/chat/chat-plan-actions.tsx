@@ -91,7 +91,7 @@ export function ChatPlanActions({
         </div>
         <div className="mt-2 flex items-end gap-2 rounded-xl bg-muted/45 px-2.5 py-1.5">
           <span
-            className="mb-1 grid size-6 shrink-0 place-items-center rounded-full border border-border bg-background text-muted-foreground"
+            className="mt-1 grid size-6 shrink-0 self-start place-items-center rounded-full border border-border bg-background text-muted-foreground"
             aria-hidden="true"
           >
             <HugeiconsIcon icon={Edit02Icon} className="size-3.5" />
@@ -102,13 +102,13 @@ export function ChatPlanActions({
             disabled={disabled}
             aria-label={t('planUi.feedbackPlaceholder')}
             placeholder={t('planUi.feedbackPlaceholder')}
-            className="max-h-24 min-h-8 flex-1 resize-none border-0 bg-transparent px-1 py-1.5 shadow-none focus-visible:border-transparent focus-visible:ring-0 dark:bg-transparent"
+            className="app-scrollbar max-h-48 min-h-8 min-w-0 flex-1 resize-none overflow-y-auto border-0 bg-transparent px-1 py-1.5 text-[length:var(--ui-font-size)] shadow-none focus-visible:border-transparent focus-visible:ring-0 md:text-[length:var(--ui-font-size)] dark:bg-transparent"
             onChange={(event) => useAppStore.getState().setChatDraft(threadId, event.target.value)}
             onKeyDown={handleFeedbackKeyDown}
           />
           <Button
             type="button"
-            variant="ghost"
+            variant={feedback.trim() ? 'default' : 'ghost'}
             size="sm"
             className="mb-0.5 shrink-0 font-normal"
             disabled={feedback.trim() ? disabled : false}

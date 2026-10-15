@@ -13,6 +13,7 @@ import { AnimatePresence, motion, useIsPresent, useReducedMotion } from 'motion/
 import { ApprovalCard } from '@hearth/ui/components/agents/approval-card/index';
 import { Button } from '@hearth/ui/components/button';
 import { Checkbox } from '@hearth/ui/components/checkbox';
+import { Textarea } from '@hearth/ui/components/textarea';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@hearth/ui/components/tooltip';
 import { EASE_OUT } from '@hearth/ui/lib/ease';
 import { cn } from '@hearth/ui/lib/utils';
@@ -300,8 +301,8 @@ export function ChatInteractionPanel({
       onKeyDown={(event) => {
         if (event.nativeEvent.isComposing || event.key !== 'Enter' || busy) return;
         if (
-          (event.target instanceof HTMLInputElement && event.target.type === 'text') ||
-          (event.target instanceof HTMLTextAreaElement && (event.metaKey || event.ctrlKey))
+          event.target instanceof HTMLInputElement ||
+          (event.target instanceof HTMLTextAreaElement && !event.shiftKey)
         ) {
           event.preventDefault();
           root.current?.querySelector<HTMLButtonElement>('[data-confirm-answer]')?.click();
@@ -474,6 +475,10 @@ export function ChatInteractionPanel({
                         }}
                         onKeyDown={(event) => {
                           if (
+                            event.shiftKey ||
+                            event.metaKey ||
+                            event.ctrlKey ||
+                            event.altKey ||
                             !['ArrowDown', 'ArrowRight', 'ArrowUp', 'ArrowLeft'].includes(event.key)
                           )
                             return;
@@ -488,7 +493,6 @@ export function ChatInteractionPanel({
                             event.key === 'ArrowDown' || event.key === 'ArrowRight' ? 1 : -1;
                           const next = options[(current + delta + options.length) % options.length];
                           next?.focus();
-                          next?.click();
                         }}
                       >
                         <span
@@ -526,7 +530,7 @@ export function ChatInteractionPanel({
                   })}
                 </div>
                 {question.allowCustom !== false ? (
-                  question.multiline ? (
+                  !question.secret ? (
                     <div className="flex min-w-0 items-start gap-2 px-2.5">
                       <span
                         aria-hidden="true"
@@ -535,12 +539,14 @@ export function ChatInteractionPanel({
                         <HugeiconsIcon icon={Edit02Icon} className="size-3.5" />
                       </span>
                       <div className="min-w-0 flex-1 space-y-2">
-                        <textarea
+                        <Textarea
                           data-question-control
+                          rows={question.multiline ? 3 : 1}
                           disabled={busy}
                           aria-labelledby={`question-${activity.id}-${question.id}`}
                           value={answer?.custom ?? ''}
-                          className="app-scrollbar min-h-20 max-h-48 w-full rounded-xl border bg-transparent p-2.5 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          placeholder={t('chatResponse.customAnswer')}
+                          className="app-scrollbar min-h-8 max-h-48 w-full min-w-0 resize-none overflow-y-auto rounded-xl border bg-transparent p-2.5 text-[length:var(--ui-font-size)] outline-none focus-visible:ring-2 focus-visible:ring-ring md:text-[length:var(--ui-font-size)]"
                           onChange={(event) =>
                             save({
                               answers: {
