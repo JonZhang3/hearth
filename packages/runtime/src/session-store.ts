@@ -149,26 +149,17 @@ export class SessionSnapshotStore {
     const result: WorkspaceDirtyDraftRef[] = [];
     for (const session of sessions.values()) {
       for (const tab of session.tabs) {
-        if (tab.kind === 'file' && tab.status === 'ready' && !tab.externalPath && tab.dirtyDraftContent !== undefined) {
+        if (
+          tab.kind === 'file' &&
+          tab.status === 'ready' &&
+          !tab.externalPath &&
+          tab.dirtyDraftContent !== undefined
+        ) {
           result.push({
             workspaceId: session.workspaceId,
             tabId: tab.id,
             owner: 'file',
             relativePath: tab.relativePath,
-            diskBaseline: tab.diskBaseline,
-          });
-        } else if (
-          tab.kind === 'git-diff' &&
-          tab.status === 'ready' &&
-          tab.dirtyDraftContent !== undefined &&
-          tab.source.kind === 'status' &&
-          tab.source.area === 'unstaged'
-        ) {
-          result.push({
-            workspaceId: session.workspaceId,
-            tabId: tab.id,
-            owner: 'git-diff',
-            relativePath: tab.source.path,
             diskBaseline: tab.diskBaseline,
           });
         }

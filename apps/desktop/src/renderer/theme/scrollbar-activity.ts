@@ -52,9 +52,7 @@ export function installNativeScrollbarActivity(doc: Document = document): () => 
           : null;
     if (
       !target ||
-      target.closest(
-        '.no-scrollbar, .scrollbar-hide, .terminal-host, .file-monaco-editor-host, .file-monaco-diff-host',
-      )
+      target.closest('.no-scrollbar, .scrollbar-hide, .terminal-host, .file-monaco-editor-host')
     )
       return;
     activity.mark(target);

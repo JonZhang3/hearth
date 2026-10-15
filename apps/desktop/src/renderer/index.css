@@ -571,48 +571,33 @@ body[data-sidebar-resizing="right"] .workspace-tools-sidebar {
   scrollbar-width: none;
 }
 
-.file-monaco-editor-host .monaco-scrollable-element > .scrollbar,
-.file-monaco-diff-host .monaco-scrollable-element > .scrollbar {
+.file-monaco-editor-host .monaco-scrollable-element > .scrollbar {
   transition: opacity 150ms ease-out;
 }
 
-:is(.file-monaco-editor-host, .file-monaco-diff-host) .monaco-scrollable-element > .scrollbar {
+.file-monaco-editor-host .monaco-scrollable-element > .scrollbar {
   background: var(--scrollbar-track);
 }
 
-:is(.file-monaco-editor-host, .file-monaco-diff-host)
-  .monaco-scrollable-element
-  > .scrollbar
-  > .slider {
+.file-monaco-editor-host .monaco-scrollable-element > .scrollbar > .slider {
   border-radius: var(--scrollbar-thumb-radius);
   background: var(--scrollbar-thumb);
 }
 
-:is(.file-monaco-editor-host, .file-monaco-diff-host):hover
-  .monaco-scrollable-element
-  > .scrollbar
-  > .slider {
+.file-monaco-editor-host:hover .monaco-scrollable-element > .scrollbar > .slider {
   background: var(--scrollbar-thumb-hover);
 }
 
-:is(.file-monaco-editor-host, .file-monaco-diff-host)
-  .monaco-scrollable-element
-  > .scrollbar
-  > .slider.active {
+.file-monaco-editor-host .monaco-scrollable-element > .scrollbar > .slider.active {
   background: var(--scrollbar-thumb-active);
 }
 
-.file-monaco-editor-host .monaco-scrollable-element > .scrollbar,
-.file-monaco-diff-host .monaco-scrollable-element > .scrollbar {
+.file-monaco-editor-host .monaco-scrollable-element > .scrollbar {
   opacity: 0;
   pointer-events: none;
 }
 
-:is(.file-monaco-editor-host, .file-monaco-diff-host):is(
-    :hover,
-    [data-scrollbar-active],
-    [data-scrollbar-dragging]
-  )
+.file-monaco-editor-host:is(:hover, [data-scrollbar-active], [data-scrollbar-dragging])
   .monaco-scrollable-element
   > .scrollbar.visible {
   z-index: 11;
@@ -620,50 +605,8 @@ body[data-sidebar-resizing="right"] .workspace-tools-sidebar {
   pointer-events: auto;
 }
 
-/* Keep Diff's overview markers and pointer geometry, but paint its viewport as a native-sized thumb. */
-.file-monaco-diff-host .monaco-diff-editor .diffOverview,
-.file-monaco-diff-host .monaco-diff-editor .diffOverview .diffViewport {
-  background: transparent;
-}
-
-.file-monaco-diff-host .diffViewport::before {
-  content: "";
-  position: absolute;
-  inset-block: 0;
-  right: var(--scrollbar-thumb-inset);
-  width: var(--scrollbar-thumb-size);
-  border-radius: var(--scrollbar-thumb-radius);
-  background: var(--scrollbar-thumb);
-  pointer-events: none;
-  transition: opacity 150ms ease-out;
-}
-
-.file-monaco-diff-host:hover .diffViewport::before {
-  background: var(--scrollbar-thumb-hover);
-}
-
-.file-monaco-diff-host[data-scrollbar-dragging] .diffViewport::before {
-  background: var(--scrollbar-thumb-active);
-}
-
-.file-monaco-diff-host .diffViewport::before {
-  opacity: 0;
-}
-
-.file-monaco-diff-host:is(:hover, [data-scrollbar-active], [data-scrollbar-dragging])
-  .diffViewport::before {
-  opacity: 1;
-}
-
-/* A fully visible document has no scroll thumb even though Monaco retains its overview element. */
-.file-monaco-diff-host:not([data-scrollbar-overflow="true"]) .diffViewport::before {
-  content: none;
-}
-
 @media (prefers-reduced-motion: reduce) {
   .file-monaco-editor-host .monaco-scrollable-element > .scrollbar,
-  .file-monaco-diff-host .monaco-scrollable-element > .scrollbar,
-  .file-monaco-diff-host .diffViewport::before,
   .terminal-host
     .xterm
     .xterm-scrollable-element

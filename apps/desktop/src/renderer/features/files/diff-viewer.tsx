@@ -35,19 +35,9 @@ import { useAppStore } from '../../store/app-store';
 import { FileTypeIcon } from '../../components/file-type-icon';
 import { CopyFeedbackButton } from '../../components/copy-feedback-button';
 import { parseDiff, type DiffInput } from './diff-parser';
-import type { SyntaxLanguageId } from './language';
 import { DiffButton, DiffTooltip, type DiffDisplayOptions } from './diff-controls';
-import type { DiffLayoutPreference } from './git-diff-preferences';
 
 const cardPreferences = new Map<string, { layout?: 'unified' | 'split'; wrap: boolean }>();
-
-export interface GitDiffToolbarConfig {
-  defaultLayout: DiffLayoutPreference;
-  sourceLabel: string;
-  tabId: string;
-  viewStateKey?: string;
-  onOpenFile(): void;
-}
 
 /** Read-only file card shared by workspace, historical and inline diffs. */
 export function DiffCard({
@@ -542,37 +532,19 @@ export function DiffCard({
   );
 }
 
-export function UnifiedPatchViewer({
-  patch,
-  path = 'changes.diff',
-}: {
-  patch: string;
-  path?: string;
-}) {
-  return <DiffCard path={path} patch={patch} />;
-}
-
-/** Compatibility wrapper for the ordinary editor's read-only disk/draft comparison. */
+/** Displays the ordinary editor's read-only disk/draft comparison. */
 export function FileDiffViewer({
   original,
   modified,
-  modelPath,
-  toolbar,
+  path,
 }: {
   original: string;
   modified: string;
-  language: SyntaxLanguageId;
-  modelPath: string;
-  toolbar?: GitDiffToolbarConfig;
+  path: string;
 }) {
   return (
     <div data-editor-shortcut-surface className="app-scrollbar relative h-full overflow-auto p-3">
-      <DiffCard
-        path={toolbar?.sourceLabel ?? modelPath}
-        original={original}
-        modified={modified}
-        onOpenFile={toolbar?.onOpenFile}
-      />
+      <DiffCard path={path} original={original} modified={modified} />
     </div>
   );
 }

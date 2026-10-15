@@ -2,12 +2,8 @@ import { describe, expect, test } from 'bun:test';
 
 import {
   DEFAULT_DIFF_LAYOUT_STORAGE_KEY,
-  deleteGitDiffToolbarState,
-  gitDiffEditorViewOptions,
   gitDiffSourceSummary,
-  readGitDiffToolbarState,
   readStoredDefaultDiffLayout,
-  writeGitDiffToolbarState,
   writeStoredDefaultDiffLayout,
 } from '../src/renderer/features/files/git-diff-preferences';
 
@@ -30,45 +26,6 @@ describe('Git diff preferences', () => {
     const storage = memoryStorage();
     writeStoredDefaultDiffLayout('inline', storage);
     expect(storage.value()).toBe('inline');
-  });
-
-  test('keeps layout and word wrap overrides local to each tab until close', () => {
-    const firstId = 'git-diff-preference-first';
-    const secondId = 'git-diff-preference-second';
-    expect(readGitDiffToolbarState(firstId, 'inline')).toEqual({
-      layout: 'inline',
-      wordWrap: false,
-    });
-    writeGitDiffToolbarState(firstId, { layout: 'side-by-side', wordWrap: true });
-    expect(readGitDiffToolbarState(firstId, 'inline')).toEqual({
-      layout: 'side-by-side',
-      wordWrap: true,
-    });
-    expect(readGitDiffToolbarState(secondId, 'inline')).toEqual({
-      layout: 'inline',
-      wordWrap: false,
-    });
-
-    deleteGitDiffToolbarState(firstId);
-    expect(readGitDiffToolbarState(firstId, 'inline')).toEqual({
-      layout: 'inline',
-      wordWrap: false,
-    });
-    deleteGitDiffToolbarState(firstId);
-    deleteGitDiffToolbarState(secondId);
-  });
-
-  test('maps toolbar state to deterministic Monaco options', () => {
-    expect(gitDiffEditorViewOptions({ layout: 'inline', wordWrap: true })).toEqual({
-      diffWordWrap: 'on',
-      renderSideBySide: false,
-      useInlineViewWhenSpaceIsLimited: false,
-    });
-    expect(gitDiffEditorViewOptions({ layout: 'side-by-side', wordWrap: false })).toEqual({
-      diffWordWrap: 'off',
-      renderSideBySide: true,
-      useInlineViewWhenSpaceIsLimited: false,
-    });
   });
 
   test('describes every Git diff source without embedding localized text', () => {

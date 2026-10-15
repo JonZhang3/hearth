@@ -1,13 +1,6 @@
-import { deleteDiffDisplayState } from './diff-toolbar-state';
 import type { GitDiffSource } from '@hearth/contracts';
-import type { editor } from 'monaco-editor';
 
 export type DiffLayoutPreference = 'side-by-side' | 'inline';
-
-export interface GitDiffToolbarState {
-  layout: DiffLayoutPreference;
-  wordWrap: boolean;
-}
 
 export type GitDiffSourceSummary =
   | { key: `sourceControl.area.${Extract<GitDiffSource, { kind: 'status' }>['area']}` }
@@ -16,9 +9,6 @@ export type GitDiffSourceSummary =
   | { key: 'chatResponse.changedFiles' };
 
 export const DEFAULT_DIFF_LAYOUT_STORAGE_KEY = 'hearth-default-diff-layout';
-
-const MAX_TRANSIENT_DIFF_STATES = 20;
-const transientDiffStates = new Map<string, GitDiffToolbarState>();
 
 /** Reads a validated default layout without making Renderer storage mandatory. */
 export function readStoredDefaultDiffLayout(
@@ -47,51 +37,6 @@ export function writeStoredDefaultDiffLayout(
   } catch {
     // The current Renderer session still reflects the selected layout.
   }
-}
-
-/** Restores one tab-local toolbar state and bounds stale entries from closed tabs. */
-export function readGitDiffToolbarState(
-  tabId: string,
-  defaultLayout: DiffLayoutPreference,
-): GitDiffToolbarState {
-  const existing = transientDiffStates.get(tabId);
-  if (existing) {
-    transientDiffStates.delete(tabId);
-    transientDiffStates.set(tabId, existing);
-    return existing;
-  }
-  const state = { layout: defaultLayout, wordWrap: false } satisfies GitDiffToolbarState;
-  transientDiffStates.set(tabId, state);
-  while (transientDiffStates.size > MAX_TRANSIENT_DIFF_STATES) {
-    transientDiffStates.delete(transientDiffStates.keys().next().value!);
-  }
-  return state;
-}
-
-/** Saves a temporary toolbar override for the lifetime of the Renderer process. */
-export function writeGitDiffToolbarState(tabId: string, state: GitDiffToolbarState): void {
-  transientDiffStates.delete(tabId);
-  transientDiffStates.set(tabId, state);
-}
-
-/** Removes the temporary view state when its owning tab closes. */
-export function deleteGitDiffToolbarState(tabId: string): void {
-  transientDiffStates.delete(tabId);
-  deleteDiffDisplayState(tabId);
-}
-
-/** Maps toolbar state to options that update an existing Monaco DiffEditor in place. */
-export function gitDiffEditorViewOptions(
-  state: GitDiffToolbarState,
-): Pick<
-  editor.IDiffEditorOptions,
-  'diffWordWrap' | 'renderSideBySide' | 'useInlineViewWhenSpaceIsLimited'
-> {
-  return {
-    diffWordWrap: state.wordWrap ? 'on' : 'off',
-    renderSideBySide: state.layout === 'side-by-side',
-    useInlineViewWhenSpaceIsLimited: false,
-  };
 }
 
 /** Describes the localized source label without coupling the pure rule to i18n. */

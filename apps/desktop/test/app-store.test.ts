@@ -5022,11 +5022,12 @@ describe('Renderer application store', () => {
     });
   });
 
-  test('read-only Git Diff never creates a writable working copy', () => {
-    const { tab } = gitDiffSession();
-    useAppStore.setState({ fileWorkingCopies: {} });
-    useAppStore.getState().syncGitDiffWorkingCopy(tab, 'disk', BASELINE);
-    expect(useAppStore.getState().fileWorkingCopies[tab.id]).toBeUndefined();
+  test('does not save a read-only Git Diff as a file', async () => {
+    const { session, tab } = gitDiffSession();
+    useAppStore.setState({ workspaceSession: session, fileWorkingCopies: {} });
+
+    expect(await useAppStore.getState().saveFileTab(tab.id)).toBeFalse();
+    expect(useAppStore.getState().fileWorkingCopies).toEqual({});
   });
 
   test('confirms before closing a migrated unmounted Diff draft', async () => {
@@ -5044,6 +5045,35 @@ describe('Renderer application store', () => {
     await useAppStore.getState().closeTab(tab.id);
 
     expect(useAppStore.getState().fileCloseConfirmation).toEqual({ tabId: tab.id });
+  });
+
+  test('saves a migrated Diff draft through the ordinary file save with its original baseline', async () => {
+    const stub = installFileWindow(async () => undefined);
+    const write = window.hearth.files.writeTextConditional;
+    let usedBaseline: FileDiskBaseline | undefined;
+    window.hearth.files.writeTextConditional = async (...args) => {
+      usedBaseline = args[3];
+      return write(...args);
+    };
+    try {
+      const { session, tab } = gitDiffSession();
+      const restored = normalizeWorkspaceSession({
+        ...session,
+        tabs: [{ ...tab, dirtyDraftContent: 'recovered draft', diskBaseline: BASELINE }],
+      });
+      useAppStore.setState({ workspaceSession: restored, fileWorkingCopies: {} });
+
+      expect(await useAppStore.getState().saveFileTab(tab.id)).toBeTrue();
+      expect(stub.writes).toEqual(['recovered draft']);
+      expect(usedBaseline).toEqual(BASELINE);
+      expect(useAppStore.getState().workspaceSession?.tabs[0]).toMatchObject({
+        id: tab.id,
+        kind: 'file',
+        dirtyDraftContent: undefined,
+      });
+    } finally {
+      stub.restore();
+    }
   });
 
   test('detects persisted drafts outside the active Workspace before application close', async () => {

@@ -407,8 +407,7 @@ export function FileEditor({ tab, workspacePath }: { tab: FileTab; workspacePath
                 <FileDiffViewer
                   original={conflict.diskContent}
                   modified={content}
-                  language={language}
-                  modelPath={modelPath}
+                  path={tab.relativePath}
                 />
               </Suspense>
             ) : null}

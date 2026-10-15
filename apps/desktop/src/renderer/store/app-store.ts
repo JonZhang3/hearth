@@ -134,11 +134,6 @@ import {
   prefetchFileRead,
 } from '../features/files/file-resource-cache';
 import {
-  isEditableGitDiffSource,
-  syncGitDiffWorkingCopy as mergeGitDiffWorkingCopySnapshot,
-} from '../features/files/git-diff-edit-state';
-import {
-  deleteGitDiffToolbarState,
   readStoredDefaultDiffLayout,
   writeStoredDefaultDiffLayout,
   type DiffLayoutPreference,
@@ -200,7 +195,7 @@ import {
   type NotificationPreferences,
 } from '../features/settings/notification-preferences';
 import { clearFileViewerSessionState } from '../features/files/file-viewer-session-state';
-import { clearDiffViewState } from '../features/files/diff-view-state';
+import { deleteDiffDisplayState } from '../features/files/diff-toolbar-state';
 import { clearProviderSettingsSessionState } from '../features/settings/settings-session-state';
 import { useSshWorkspaceState } from './ssh-workspace-state';
 import { shareChatText } from '../features/chat/chat-text-sharing';
@@ -345,12 +340,6 @@ interface WorkspaceSlice {
     tab: FileTab,
     diskContent: string,
     diskBaseline: FileDiskBaseline,
-  ): void;
-  /** Creates or refreshes the writable snapshot behind an unstaged Git diff tab. */
-  syncGitDiffWorkingCopy(
-    tab: GitDiffTab,
-    modifiedContent: string,
-    diskBaseline?: FileDiskBaseline,
   ): void;
   /** Applies an editor mutation synchronously and returns the resulting live content. */
   updateFileWorkingCopy(tabId: string, update: FileContentUpdate): string | undefined;
@@ -789,7 +778,7 @@ export function selectWorkspaceBrowserReferences(
 }
 
 export interface FileWorkingCopy {
-  owner: 'file' | 'git-diff';
+  owner: 'file';
   workspaceId: WorkspaceId;
   relativePath: string;
   content: string;
@@ -981,17 +970,6 @@ export function workspaceAgentSummaryKey(summary: WorkspaceAgentSummary): string
 /** Returns whether the live Working Copy or its persisted fallback contains unsaved content. */
 function isFileTabDirty(state: Pick<AppStore, 'fileWorkingCopies'>, tab: FileTab): boolean {
   if (tab.externalPath) return false;
-  const workingCopy = state.fileWorkingCopies[tab.id];
-  return workingCopy
-    ? workingCopy.content !== workingCopy.savedContent
-    : tab.dirtyDraftContent !== undefined;
-}
-
-/** Returns whether a tab has a live edit or a persisted draft while its view is unmounted. */
-function isWorkingCopyDirty(
-  state: Pick<AppStore, 'fileWorkingCopies'>,
-  tab: Pick<FileTab | GitDiffTab, 'id' | 'dirtyDraftContent'>,
-): boolean {
   const workingCopy = state.fileWorkingCopies[tab.id];
   return workingCopy
     ? workingCopy.content !== workingCopy.savedContent
@@ -2218,8 +2196,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
     if (autoSaveTimer !== undefined) globalThis.clearTimeout(autoSaveTimer);
     autoSaveTimers.delete(tabId);
     releasePendingExternalFileAccess(tabId);
-    deleteGitDiffToolbarState(tabId);
-    clearDiffViewState(tabId);
+    deleteDiffDisplayState(tabId);
     set((state) => {
       const fileWorkingCopies = { ...state.fileWorkingCopies };
       delete fileWorkingCopies[tabId];
@@ -2301,23 +2278,6 @@ export const useAppStore = create<AppStore>()((set, get) => {
               diskBaseline: copy.diskBaseline,
             };
           }
-          if (
-            tab.kind === 'git-diff' &&
-            tab.status === 'ready' &&
-            isEditableGitDiffSource(tab.source)
-          ) {
-            if (
-              tab.dirtyDraftContent === dirtyDraftContent &&
-              JSON.stringify(tab.diskBaseline) === JSON.stringify(copy.diskBaseline)
-            )
-              return tab;
-            changed = true;
-            return {
-              ...tab,
-              dirtyDraftContent,
-              ...(copy.diskBaseline ? { diskBaseline: copy.diskBaseline } : {}),
-            };
-          }
           return tab;
         });
         return changed ? { ...session, tabs, updatedAt: new Date().toISOString() } : undefined;
@@ -2340,19 +2300,6 @@ export const useAppStore = create<AppStore>()((set, get) => {
           ) {
             changed = true;
             return { ...tab, dirtyDraftContent: undefined };
-          }
-          if (
-            tab.kind === 'git-diff' &&
-            tab.status === 'ready' &&
-            isEditableGitDiffSource(tab.source) &&
-            (tab.dirtyDraftContent !== undefined || tab.diskBaseline !== undefined)
-          ) {
-            changed = true;
-            return {
-              ...tab,
-              dirtyDraftContent: undefined,
-              diskBaseline: undefined,
-            };
           }
           return tab;
         });
@@ -5131,38 +5078,6 @@ export const useAppStore = create<AppStore>()((set, get) => {
       });
     },
 
-    syncGitDiffWorkingCopy(tab, modifiedContent, diskBaseline) {
-      if (!isEditableGitDiffSource(tab.source)) return;
-      set((state) => {
-        const current = state.fileWorkingCopies[tab.id];
-        const next = mergeGitDiffWorkingCopySnapshot(
-          current,
-          {
-            workspaceId: tab.workspaceId,
-            relativePath: tab.source.path,
-          },
-          tab.dirtyDraftContent ?? modifiedContent,
-        );
-        if (next === current) return state;
-        const restoredPersistedDraft = !current && tab.dirtyDraftContent !== undefined;
-        return {
-          fileWorkingCopies: {
-            ...state.fileWorkingCopies,
-            [tab.id]: {
-              ...next,
-              owner: 'git-diff',
-              content: next.content,
-              savedContent: modifiedContent,
-              diskBaseline: restoredPersistedDraft
-                ? tab.diskBaseline
-                : (diskBaseline ?? tab.diskBaseline ?? current?.diskBaseline),
-              ...(current?.conflict ? { conflict: current.conflict } : {}),
-            },
-          },
-        };
-      });
-    },
-
     updateFileWorkingCopy(tabId, update) {
       let nextContent: string | undefined;
       set((state) => {
@@ -5235,20 +5150,12 @@ export const useAppStore = create<AppStore>()((set, get) => {
           const sessionTab = session?.tabs.find((candidate) => candidate.id === tabId);
           const fileTab =
             sessionTab?.kind === 'file' && sessionTab.status === 'ready' ? sessionTab : undefined;
-          const gitDiffTab =
-            sessionTab?.kind === 'git-diff' &&
-            sessionTab.status === 'ready' &&
-            isEditableGitDiffSource(sessionTab.source)
-              ? sessionTab
-              : undefined;
-          if (!session || (!fileTab && !gitDiffTab) || fileTab?.externalPath) return false;
-          const relativePath = fileTab?.relativePath ?? gitDiffTab!.source.path;
-          const nextContent =
-            workingCopy?.content ?? fileTab?.dirtyDraftContent ?? gitDiffTab?.dirtyDraftContent;
+          if (!session || !fileTab || fileTab.externalPath) return false;
+          const relativePath = fileTab.relativePath;
+          const nextContent = workingCopy?.content ?? fileTab.dirtyDraftContent;
           if (nextContent === undefined) return true;
           if (workingCopy && workingCopy.content === workingCopy.savedContent) return true;
-          const diskBaseline =
-            workingCopy?.diskBaseline ?? fileTab?.diskBaseline ?? gitDiffTab?.diskBaseline;
+          const diskBaseline = workingCopy?.diskBaseline ?? fileTab.diskBaseline;
           if (workingCopy?.conflict) return false;
           if (!diskBaseline) {
             let savedContent = '';
@@ -5269,7 +5176,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
               fileWorkingCopies: {
                 ...latestState.fileWorkingCopies,
                 [tabId]: {
-                  owner: fileTab ? 'file' : 'git-diff',
+                  owner: 'file',
                   workspaceId: session.workspaceId,
                   relativePath,
                   content: nextContent,
@@ -5296,7 +5203,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
               let savedContent = '';
               if (outcome.baseline.kind === 'existing') {
                 const disk = await window.hearth.files
-                  .read(session.workspaceId, fileTab?.relativePath ?? gitDiffTab!.source.path)
+                  .read(session.workspaceId, fileTab.relativePath)
                   .catch(() => undefined);
                 if (disk?.kind === 'text') savedContent = disk.content;
               }
@@ -5305,9 +5212,9 @@ export const useAppStore = create<AppStore>()((set, get) => {
                 const nextCopy: FileWorkingCopy = current
                   ? { ...current, conflict: outcome.baseline }
                   : {
-                      owner: fileTab ? 'file' : 'git-diff',
+                      owner: 'file',
                       workspaceId: session.workspaceId,
-                      relativePath: fileTab?.relativePath ?? gitDiffTab!.source.path,
+                      relativePath: fileTab.relativePath,
                       content: nextContent,
                       savedContent,
                       revision: 1,
@@ -5358,22 +5265,6 @@ export const useAppStore = create<AppStore>()((set, get) => {
                 tabs: latest.tabs.map((candidate) => {
                   if (candidate.id !== tabId) return candidate;
                   if (candidate.kind === 'file' && candidate.status === 'ready') {
-                    return {
-                      ...candidate,
-                      dirtyDraftContent: undefined,
-                      diskBaseline: {
-                        kind: 'existing' as const,
-                        mtime: result.mtime,
-                        size: result.size,
-                        etag: result.etag,
-                      },
-                    };
-                  }
-                  if (
-                    candidate.kind === 'git-diff' &&
-                    candidate.status === 'ready' &&
-                    isEditableGitDiffSource(candidate.source)
-                  ) {
                     return {
                       ...candidate,
                       dirtyDraftContent: undefined,
@@ -5671,10 +5562,6 @@ export const useAppStore = create<AppStore>()((set, get) => {
       const fileTab = initial.tabs.find(
         (tab): tab is FileTab => tab.id === tabId && tab.kind === 'file' && tab.status === 'ready',
       );
-      const gitDiffTab = initial.tabs.find(
-        (tab): tab is GitDiffTab =>
-          tab.id === tabId && tab.kind === 'git-diff' && tab.status === 'ready',
-      );
       const chatTab = initial.tabs.find(
         (tab): tab is ChatTab => tab.id === tabId && tab.kind === 'chat' && tab.status === 'ready',
       );
@@ -5682,13 +5569,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
         (tab): tab is BrowserTab =>
           tab.id === tabId && tab.kind === 'browser' && tab.status === 'ready',
       );
-      const dirty = fileTab
-        ? isFileTabDirty(get(), fileTab)
-        : Boolean(
-            gitDiffTab &&
-            isEditableGitDiffSource(gitDiffTab.source) &&
-            isWorkingCopyDirty(get(), gitDiffTab),
-          );
+      const dirty = fileTab ? isFileTabDirty(get(), fileTab) : false;
       if (dirty && !confirmedRunningProcess) {
         set({ fileCloseConfirmation: { tabId } });
         return;
@@ -5740,8 +5621,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
           if (autoSaveTimer !== undefined) globalThis.clearTimeout(autoSaveTimer);
           autoSaveTimers.delete(tabId);
           releasePendingExternalFileAccess(tabId);
-          deleteGitDiffToolbarState(tabId);
-          clearDiffViewState(tabId);
+          deleteDiffDisplayState(tabId);
           clearFileViewerSessionState(`${workspaceId}:${tabId}:`);
           set((state) => {
             const fileWorkingCopies = { ...state.fileWorkingCopies };
@@ -5830,12 +5710,6 @@ export const useAppStore = create<AppStore>()((set, get) => {
           sessionTab?.kind === 'file' &&
           sessionTab.status === 'ready' &&
           isFileTabDirty(get(), sessionTab)
-        )
-          return;
-        if (
-          sessionTab?.kind === 'git-diff' &&
-          sessionTab.status === 'ready' &&
-          isWorkingCopyDirty(get(), sessionTab)
         )
           return;
       } else {
