@@ -23,7 +23,6 @@ import {
   ArrowDown01Icon,
   DragDropVerticalIcon,
   InformationCircleIcon,
-  StarIcon,
   ViewIcon,
   ViewOffIcon,
 } from '@hugeicons/core-free-icons';
@@ -100,7 +99,6 @@ export const ProviderModelList = memo(function ProviderModelList({
     () => readProviderModelPreferences(entry.config.instanceId),
     [entry.config.instanceId, preferenceRevision],
   );
-  const favoriteIds = useMemo(() => new Set(preferences.favoriteIds), [preferences.favoriteIds]);
   const hiddenIds = useMemo(() => new Set(preferences.hiddenIds), [preferences.hiddenIds]);
   const availableModels = useMemo(
     () => availableProviderModels(models, preferences),
@@ -157,15 +155,6 @@ export const ProviderModelList = memo(function ProviderModelList({
     );
     return () => cancelAnimationFrame(frame);
   }, [hiddenModels.length, showHidden, virtualizer, visibleModels.length]);
-
-  /** Persists a favorite toggle without changing the shared model order. */
-  const toggleFavorite = (modelId: string) => {
-    writeProviderModelPreferences(entry.config.instanceId, {
-      favoriteIds: favoriteIds.has(modelId)
-        ? preferences.favoriteIds.filter((id) => id !== modelId)
-        : [...preferences.favoriteIds, modelId],
-    });
-  };
 
   /** Hides a model or restores it at the end of the current visible order. */
   const setModelHidden = (modelId: string, hidden: boolean) => {
@@ -272,8 +261,6 @@ export const ProviderModelList = memo(function ProviderModelList({
                       model={row.model}
                       start={virtualRow.start}
                       showDivider={virtualRow.index < virtualRows.length - 1}
-                      favorite={favoriteIds.has(row.model.id)}
-                      onToggleFavorite={() => toggleFavorite(row.model.id)}
                       onHide={() => setModelHidden(row.model.id, true)}
                     />
                   );
@@ -300,15 +287,11 @@ function SortableModelRow({
   model,
   start,
   showDivider,
-  favorite,
-  onToggleFavorite,
   onHide,
 }: {
   model: ProviderModel;
   start: number;
   showDivider: boolean;
-  favorite: boolean;
-  onToggleFavorite(): void;
   onHide(): void;
 }) {
   const { t } = useTranslation();
@@ -339,20 +322,6 @@ function SortableModelRow({
       >
         <ModelIdentity model={model} />
         <div className="flex shrink-0 items-center gap-0.5">
-          <ModelAction
-            label={t('settings.providers.favorite')}
-            pressed={favorite}
-            onClick={onToggleFavorite}
-          >
-            <HugeiconsIcon
-              icon={StarIcon}
-              className={cn(
-                'size-4',
-                favorite ? 'fill-current text-primary' : 'text-muted-foreground',
-              )}
-              aria-hidden="true"
-            />
-          </ModelAction>
           <Tooltip>
             <TooltipTrigger asChild>
               <Button
@@ -548,12 +517,10 @@ function ModelInformation({ model }: { model: ProviderModel }) {
 /** Provides a consistent icon action with keyboard focus and localized help. */
 function ModelAction({
   label,
-  pressed,
   onClick,
   children,
 }: {
   label: string;
-  pressed?: boolean;
   onClick(): void;
   children: ReactNode;
 }) {
@@ -564,7 +531,6 @@ function ModelAction({
           variant="ghost"
           size="icon-sm"
           aria-label={label}
-          aria-pressed={pressed}
           onClick={onClick}
         >
           {children}
