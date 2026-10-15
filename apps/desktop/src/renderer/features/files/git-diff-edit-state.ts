@@ -9,11 +9,11 @@ export interface GitDiffWorkingCopy {
   savedRevision: number;
 }
 
-/** Limits writable diff models to unstaged worktree content. */
+/** Diff surfaces are read-only; old drafts migrate to ordinary file tabs. */
 export function isEditableGitDiffSource(
   source: GitDiffSource,
 ): source is Extract<GitDiffSource, { kind: 'status'; area: 'unstaged' }> {
-  return source.kind === 'status' && source.area === 'unstaged';
+  return false;
 }
 
 /** Refreshes a clean snapshot while preserving an unsaved diff draft. */

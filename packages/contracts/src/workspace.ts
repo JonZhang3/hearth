@@ -1,3 +1,4 @@
+import { TurnIdSchema } from './provider.ts';
 import { z } from 'zod';
 import { ExecutionHostSchema, ProjectHostBindingIdSchema } from './execution-host.ts';
 import { FileDiskBaselineSchema } from './file-baseline.ts';
@@ -575,6 +576,10 @@ const GitDiffTabBodySchema = z.object({
   title: z.string().min(1),
   status: z.literal('ready'),
   workspaceId: WorkspaceIdSchema,
+  collection: z.enum(['uncommitted', 'commit', 'turn']).optional(),
+  expandAll: z.boolean().optional(),
+  // Explicit navigation must be distinguishable from a refreshed Workspace snapshot.
+  focusRequest: z.string().optional(),
   source: z.discriminatedUnion('kind', [
     z.object({
       kind: z.literal('status'),
@@ -598,6 +603,7 @@ const GitDiffTabBodySchema = z.object({
       kind: z.literal('chat-activity'),
       threadId: ThreadIdSchema,
       activityId: z.string().min(1),
+      turnId: TurnIdSchema.optional(),
       path: z.string().min(1).max(4096),
       previousPath: z.string().min(1).max(4096).optional(),
     }),

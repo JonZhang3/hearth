@@ -551,6 +551,23 @@ export function activateWorkspaceTab(session: WorkspaceSession, tabId: string): 
 /** Validates stable identities and repairs active references without changing a valid layout. */
 export function normalizeWorkspaceSession(input: WorkspaceSessionInput): WorkspaceSession {
   const parsed = WorkspaceSessionSchema.parse(input);
+  // Migrate writable Diff drafts without changing tab identity or losing conflicting copies.
+  parsed.tabs = parsed.tabs.map((tab) =>
+    tab.kind === 'git-diff' && tab.status === 'ready' && tab.dirtyDraftContent !== undefined
+      ? {
+          id: tab.id,
+          kind: 'file' as const,
+          title: tab.title,
+          status: 'ready' as const,
+          workspaceId: tab.workspaceId,
+          relativePath: tab.source.path,
+          viewMode: 'source' as const,
+          dirtyDraftContent: tab.dirtyDraftContent,
+          diskBaseline: tab.diskBaseline,
+          createdAt: tab.createdAt,
+        }
+      : tab,
+  );
   for (const tab of parsed.tabs) {
     if (!isTerminalTab(tab)) continue;
     const paneIds: string[] = tab.panes.map((pane) => pane.id);

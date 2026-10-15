@@ -746,6 +746,8 @@ test('GitManager preserves rename identity across status, comparison, and commit
     const commit = git(root, 'rev-parse', 'HEAD');
     const files = await manager.commitFiles(workspaceId, commit);
     assert.deepEqual(files[0], {
+      additions: 1,
+      deletions: 1,
       path: 'new.txt',
       previousPath: 'old.txt',
       status: 'renamed',
@@ -951,7 +953,7 @@ test('GitManager lists and opens merge commits against their first parent', asyn
     const manager = new GitManager(storage);
 
     assert.deepEqual(await manager.commitFiles(workspaceId, mergeCommit), [
-      { path: 'feature.txt', status: 'added' },
+      { path: 'feature.txt', status: 'added', additions: 1, deletions: 0 },
     ]);
     const mergeDiff = await manager.diff(workspaceId, {
       kind: 'commit',
@@ -963,7 +965,7 @@ test('GitManager lists and opens merge commits against their first parent', asyn
     assert.equal(mergeDiff.modified, 'feature\n');
 
     assert.deepEqual(await manager.commitFiles(workspaceId, rootCommit), [
-      { path: 'base.txt', status: 'added' },
+      { path: 'base.txt', status: 'added', additions: 1, deletions: 0 },
     ]);
     const rootDiff = await manager.diff(workspaceId, {
       kind: 'commit',

@@ -3121,7 +3121,7 @@ describe('Chat Provider tool patches', () => {
       }),
     ).toMatchObject({
       state: 'patch',
-      patch: '@@ -1 +1 @@\n-old\n+new\n@@ -4 +4,2 @@\n-old followup\n+new followup\n+another line',
+      patch: '@@ -1 +1 @@\n-old\n+new',
     });
 
     manager.close();

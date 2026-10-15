@@ -172,6 +172,7 @@ export class RuntimeHost {
       this.providers,
       this.events,
       new ChatAttachments(join(dirname(databasePath), 'chat-attachments')),
+      (workspaceId, path) => this.files.read(workspaceId, path),
     );
     this.browserLocalServers = new BrowserLocalServerManager(this.storage, this.internalProcesses);
     this.terminals = new TerminalManager(
@@ -966,9 +967,15 @@ export class RuntimeHost {
         return this.git.branchDivergence(request.params);
       case 'git.remotes':
         return this.git.remotes(request.params.workspaceId);
+      case 'git.exportPatch':
+        return request.params.source.kind === 'chat-activity'
+          ? this.chat.exportTurnPatch(request.params)
+          : this.git.exportPatch(request.params);
+      case 'git.turnChanges':
+        return this.chat.turnChanges(request.params);
       case 'git.diff':
         return request.params.source.kind === 'chat-activity'
-          ? this.chat.activityDiff(request.params.workspaceId, request.params.source)
+          ? this.chat.turnDiff(request.params.workspaceId, request.params.source)
           : this.git.diff(request.params.workspaceId, request.params.source);
       case 'git.change':
         return this.git.change(request.params);

@@ -809,3 +809,19 @@ export function reconcileChatTimeline<T extends ChatTimelineRow>(
     ? (previous as T[])
     : reconciled;
 }
+
+/** A settled agent summary owns the turn's changes footer below its agent list. */
+export function turnHasAgentSummary(
+  rows: readonly ChatTimelineRow[],
+  turnId: TurnId | undefined,
+): boolean {
+  return (
+    turnId !== undefined &&
+    rows.some(
+      (row) =>
+        row.type === 'activity' &&
+        row.value.eventType === 'chat.agent.summary' &&
+        (row.value.logicalTurnId ?? row.value.turnId) === turnId,
+    )
+  );
+}

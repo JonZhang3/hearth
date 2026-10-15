@@ -168,6 +168,8 @@ async function daemon(): Promise<void> {
         'terminal',
         'chat',
         'chat-branching',
+        'turn-diffs',
+        'diff-patch-export',
         'provider',
         'operation-receipts',
         'event-replay',

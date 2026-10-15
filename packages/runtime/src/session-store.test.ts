@@ -184,7 +184,7 @@ describe('session snapshot store', () => {
       {
         workspaceId,
         tabId: 'diff-1',
-        owner: 'git-diff',
+        owner: 'file',
         relativePath: 'code.ts',
         diskBaseline: { kind: 'missing' },
       },

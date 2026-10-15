@@ -7,6 +7,8 @@ import { promisify } from 'node:util';
 import { resolve } from 'node:path';
 
 import {
+  type GitExportPatchInput,
+  type GitExportPatchResult,
   GitBranchDivergenceInputSchema,
   type GitBranchDivergenceInput,
   type GitBranchDivergence,
@@ -550,10 +552,20 @@ export class GitManager {
           commitOid,
           '--',
         ]);
+    const stats = await this.readNumstat(root, [
+      'diff',
+      '--numstat',
+      '-z',
+      '--find-renames',
+      parentOid ?? GIT_EMPTY_TREE,
+      commitOid,
+      '--',
+    ]);
     return this.parseNameStatus(output.stdout).map((entry) => ({
       path: entry.path,
       ...(entry.previousPath ? { previousPath: entry.previousPath } : {}),
       status: entry.status,
+      ...stats.get(entry.path),
     }));
   }
 
@@ -737,6 +749,93 @@ export class GitManager {
     }
     const includeWorkingBaseline = source.kind === 'status' && source.area === 'unstaged';
     return this.createDiffResult(source.path, original, modified, includeWorkingBaseline);
+  }
+
+  /** Exports native Git metadata without changing the index or applying the patch. */
+  async exportPatch(input: GitExportPatchInput): Promise<GitExportPatchResult> {
+    const root = this.requireRoot(input.workspaceId);
+    const { source, collection } = input;
+    if (source.kind === 'chat-activity') return { state: 'unavailable', reason: 'historical' };
+    const flags = [
+      '--binary',
+      '--full-index',
+      '--no-ext-diff',
+      '--no-textconv',
+      '--no-color',
+      '--src-prefix=a/',
+      '--dst-prefix=b/',
+    ];
+    const signal = AbortSignal.timeout(GIT_TIMEOUT_MS);
+    const run = async (args: string[], allowed: number[] = []) =>
+      (await this.git(root, args, GIT_TIMEOUT_MS, allowed, { maxBuffer: GIT_DIFF_LIMIT, signal }))
+        .stdout;
+    try {
+      let patch = '';
+      if (collection === 'uncommitted') {
+        const status = await this.readStatus(input.workspaceId, root);
+        if (status.entries.some((entry) => entry.area === 'conflict'))
+          return { state: 'unavailable', reason: 'conflict' };
+        patch = await run(['diff', ...flags, status.head ?? GIT_EMPTY_TREE, '--']);
+        for (const entry of status.entries.filter((entry) => entry.area === 'untracked')) {
+          patch += await run(['diff', '--no-index', ...flags, '--', '/dev/null', entry.path], [1]);
+          if (Buffer.byteLength(patch) > GIT_DIFF_LIMIT)
+            return { state: 'unavailable', reason: 'tooLarge' };
+        }
+      } else if (source.kind === 'commit') {
+        const commit = await this.verifyRef(root, source.commit);
+        const parent = await this.resolveFirstParent(root, commit);
+        patch = await run([
+          '--literal-pathspecs',
+          'diff',
+          ...flags,
+          parent ?? GIT_EMPTY_TREE,
+          commit,
+          '--',
+          ...(collection === 'commit' ? [] : [source.previousPath ?? source.path, source.path]),
+        ]);
+      } else if (source.kind === 'committed') {
+        const target = await this.verifyRef(root, source.target);
+        const base =
+          (
+            await this.git(root, ['merge-base', '--', target, 'HEAD'], GIT_TIMEOUT_MS, [1])
+          ).stdout.trim() || target;
+        patch = await run([
+          '--literal-pathspecs',
+          'diff',
+          ...flags,
+          base,
+          'HEAD',
+          '--',
+          source.previousPath ?? source.path,
+          source.path,
+        ]);
+      } else {
+        if (source.area === 'conflict') return { state: 'unavailable', reason: 'conflict' };
+        if (source.area === 'untracked')
+          patch = await run(['diff', '--no-index', ...flags, '--', '/dev/null', source.path], [1]);
+        else
+          patch = await run([
+            '--literal-pathspecs',
+            'diff',
+            ...flags,
+            ...(source.area === 'staged' ? ['--cached'] : []),
+            '--',
+            source.previousPath ?? source.path,
+            source.path,
+          ]);
+      }
+      if (Buffer.byteLength(patch) > GIT_DIFF_LIMIT)
+        return { state: 'unavailable', reason: 'tooLarge' };
+      return patch.trim() ? { state: 'ready', patch } : { state: 'unavailable', reason: 'empty' };
+    } catch (error) {
+      return {
+        state: 'unavailable',
+        reason:
+          error instanceof Error && /maxBuffer|buffer|limit/i.test(error.message)
+            ? 'tooLarge'
+            : 'failed',
+      };
+    }
   }
 
   /** Stages the whole worktree, or changes a bounded set of Workspace-relative paths. */

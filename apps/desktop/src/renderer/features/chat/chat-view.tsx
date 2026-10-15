@@ -1,3 +1,5 @@
+import { turnHasAgentSummary } from './chat-timeline';
+import { ChatTurnChanges } from './chat-turn-changes';
 import { WebSearchTarget } from './chat-tool-details';
 import { userErrorMessage } from '../../user-error-message';
 import { toast } from '@hearth/ui/components/sonner';
@@ -1730,6 +1732,9 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
                       message={row.value}
                       messageActions
                       terminal={row.terminal}
+                      showTurnChanges={
+                        !turnHasAgentSummary(rows, row.value.logicalTurnId ?? row.value.turnId)
+                      }
                       responseFooter={responseFooters.get(row.id)}
                       workspaceId={tab.workspaceId}
                       workspacePath={workspacePath}
@@ -1746,15 +1751,33 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
                       </ThinkingShimmer>
                     </div>
                   ) : row.type === 'turn-fold' ? (
-                    <TurnFoldRow
-                      durationMs={row.durationMs}
-                      expandable={row.hidden.length > 0}
-                      expanded={!!row.expanded && !collapsingTurns.has(row.turnId)}
-                      startedAt={row.startedAt}
-                      onExpandedChange={(expanded, trigger) =>
-                        setTimelineDisclosureExpanded(row.turnId, expanded, trigger)
-                      }
-                    />
+                    <>
+                      <TurnFoldRow
+                        durationMs={row.durationMs}
+                        expandable={row.hidden.length > 0}
+                        expanded={!!row.expanded && !collapsingTurns.has(row.turnId)}
+                        startedAt={row.startedAt}
+                        onExpandedChange={(expanded, trigger) =>
+                          setTimelineDisclosureExpanded(row.turnId, expanded, trigger)
+                        }
+                      />
+                      {!row.startedAt &&
+                        !turnHasAgentSummary(rows, row.turnId) &&
+                        !rows.some(
+                          (candidate) =>
+                            candidate.type === 'message' &&
+                            candidate.terminal &&
+                            candidate.value.role === 'assistant' &&
+                            (candidate.value.logicalTurnId ?? candidate.value.turnId) ===
+                              row.turnId,
+                        ) && (
+                          <ChatTurnChanges
+                            workspaceId={tab.workspaceId}
+                            threadId={tab.threadId}
+                            turnId={row.turnId}
+                          />
+                        )}
+                    </>
                   ) : row.type === 'tool-group' ? (
                     <ToolActivityGroup
                       groupId={row.id}
@@ -2515,6 +2538,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
   onPlanExpandedChange,
   onPlanStreamingSettled,
   unframedAgentNotifications = false,
+  showTurnChanges = true,
   messageActions = false,
 }: {
   onPresentationChange: (
@@ -2531,6 +2555,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
   onPlanExpandedChange: PlanExpandedChange;
   onPlanStreamingSettled: (anchor: HTMLElement) => void;
   unframedAgentNotifications?: boolean;
+  showTurnChanges?: boolean;
   messageActions?: boolean;
 }) {
   const { t, i18n } = useTranslation();
@@ -2760,6 +2785,13 @@ const ChatMessageRow = memo(function ChatMessageRow({
             </MessageBubbleContent>
           </MessageBubble>
         ) : null}
+        {!user && terminal && showTurnChanges && (message.logicalTurnId ?? message.turnId) && (
+          <ChatTurnChanges
+            workspaceId={workspaceId}
+            threadId={message.threadId}
+            turnId={(message.logicalTurnId ?? message.turnId)!}
+          />
+        )}
         {showFooter ? (
           <MessageFooter
             data-chat-response-footer={user ? undefined : message.id}
@@ -4027,6 +4059,9 @@ export function ReadOnlyChatTimeline({
                 onPresentationChange={NOOP_PRESENTATION_CHANGE}
                 message={row.value}
                 terminal={row.terminal}
+                showTurnChanges={
+                  !turnHasAgentSummary(rows, row.value.logicalTurnId ?? row.value.turnId)
+                }
                 responseFooter={responseFooters.get(row.id)}
                 workspaceId={workspaceId}
                 workspacePath={workspacePath}
@@ -4042,25 +4077,42 @@ export function ReadOnlyChatTimeline({
                 <ThinkingShimmer className="font-normal">{t('chat.thinking')}</ThinkingShimmer>
               </div>
             ) : row.type === 'turn-fold' ? (
-              <TurnFoldRow
-                durationMs={row.durationMs}
-                startedAt={row.startedAt}
-                expandable={row.hidden.length > 0}
-                expanded={!!row.expanded}
-                onExpandedChange={(expanded) =>
-                  setExpandedToolGroups((current) => {
-                    const next = new Set(current);
-                    if (expanded) {
-                      next.add(row.turnId);
-                      next.delete(`collapsed:${row.turnId}`);
-                    } else {
-                      next.delete(row.turnId);
-                      next.add(`collapsed:${row.turnId}`);
-                    }
-                    return next;
-                  })
-                }
-              />
+              <>
+                <TurnFoldRow
+                  durationMs={row.durationMs}
+                  startedAt={row.startedAt}
+                  expandable={row.hidden.length > 0}
+                  expanded={!!row.expanded}
+                  onExpandedChange={(expanded) =>
+                    setExpandedToolGroups((current) => {
+                      const next = new Set(current);
+                      if (expanded) {
+                        next.add(row.turnId);
+                        next.delete(`collapsed:${row.turnId}`);
+                      } else {
+                        next.delete(row.turnId);
+                        next.add(`collapsed:${row.turnId}`);
+                      }
+                      return next;
+                    })
+                  }
+                />
+                {!row.startedAt &&
+                  !turnHasAgentSummary(rows, row.turnId) &&
+                  !rows.some(
+                    (candidate) =>
+                      candidate.type === 'message' &&
+                      candidate.terminal &&
+                      candidate.value.role === 'assistant' &&
+                      (candidate.value.logicalTurnId ?? candidate.value.turnId) === row.turnId,
+                  ) && (
+                    <ChatTurnChanges
+                      workspaceId={workspaceId}
+                      threadId={threadId}
+                      turnId={row.turnId}
+                    />
+                  )}
+              </>
             ) : row.type === 'tool-group' ? (
               <ToolActivityGroup
                 groupId={row.id}

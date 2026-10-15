@@ -332,7 +332,7 @@ interface WorkspaceSlice {
     target?: Omit<FileNavigationTarget, 'nonce'>,
     workspaceId?: WorkspaceId,
   ): Promise<void>;
-  openGitDiff(source: GitDiffSource, title: string): Promise<void>;
+  openGitDiff(source: GitDiffSource, title: string, expandAll?: boolean): Promise<void>;
   setSourceControlPreferences(
     preferences: WorkspaceSession['sidebar']['sourceControl'],
   ): Promise<void>;
@@ -4923,9 +4923,17 @@ export const useAppStore = create<AppStore>()((set, get) => {
       }
     },
 
-    async openGitDiff(source, title) {
+    async openGitDiff(source, title, expandAll = false) {
       const session = get().workspaceSession;
       if (!session) return;
+      const collection =
+        source.kind === 'status'
+          ? 'uncommitted'
+          : source.kind === 'commit'
+            ? 'commit'
+            : source.kind === 'chat-activity' && source.turnId
+              ? 'turn'
+              : undefined;
       const sourceKey = JSON.stringify(source);
       const tabId = crypto.randomUUID();
       let replacedPreviewTab: WorkspaceSession['tabs'][number] | undefined;
@@ -4934,14 +4942,29 @@ export const useAppStore = create<AppStore>()((set, get) => {
           (tab): tab is GitDiffTab =>
             tab.kind === 'git-diff' &&
             tab.status === 'ready' &&
-            JSON.stringify(tab.source) === sourceKey,
+            (collection === 'uncommitted'
+              ? tab.collection === collection
+              : collection === 'commit'
+                ? tab.collection === collection &&
+                  tab.source.kind === 'commit' &&
+                  source.kind === 'commit' &&
+                  tab.source.commit === source.commit
+                : collection === 'turn'
+                  ? tab.collection === 'turn' &&
+                    tab.source.kind === 'chat-activity' &&
+                    source.kind === 'chat-activity' &&
+                    tab.source.threadId === source.threadId &&
+                    tab.source.turnId === source.turnId
+                  : JSON.stringify(tab.source) === sourceKey),
         );
         if (existing)
           return activateWorkspaceTab(
             {
               ...latest,
               tabs: latest.tabs.map((tab) =>
-                tab.id === existing.id ? { ...existing, source } : tab,
+                tab.id === existing.id
+                  ? { ...existing, source, expandAll, focusRequest: crypto.randomUUID() }
+                  : tab,
               ),
             },
             existing.id,
@@ -4949,7 +4972,15 @@ export const useAppStore = create<AppStore>()((set, get) => {
         const tab: GitDiffTab = {
           id: tabId,
           kind: 'git-diff',
-          title,
+          collection,
+          expandAll,
+          focusRequest: tabId,
+          title:
+            collection === 'uncommitted'
+              ? desktopI18n.t('diffViewer.uncommitted')
+              : collection === 'commit' && source.kind === 'commit'
+                ? source.commit.slice(0, 7)
+                : title,
           status: 'ready',
           workspaceId: latest.workspaceId,
           source,

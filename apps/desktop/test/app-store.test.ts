@@ -29,6 +29,7 @@ import type {
   WorkspaceSession,
 } from '@hearth/contracts';
 import {
+  normalizeWorkspaceSession,
   createTerminalTab,
   createWorkspaceSession,
   insertWorkspacePreviewTab,
@@ -5021,38 +5022,14 @@ describe('Renderer application store', () => {
     });
   });
 
-  test('adopts the latest baseline when a clean Git Diff refreshes', () => {
+  test('read-only Git Diff never creates a writable working copy', () => {
     const { tab } = gitDiffSession();
     useAppStore.setState({ fileWorkingCopies: {} });
-    const state = useAppStore.getState();
-    state.syncGitDiffWorkingCopy(tab, 'disk', BASELINE);
-
-    state.syncGitDiffWorkingCopy(tab, 'external', NEXT_BASELINE);
-
-    expect(useAppStore.getState().fileWorkingCopies[tab.id]).toMatchObject({
-      content: 'external',
-      savedContent: 'external',
-      diskBaseline: NEXT_BASELINE,
-    });
+    useAppStore.getState().syncGitDiffWorkingCopy(tab, 'disk', BASELINE);
+    expect(useAppStore.getState().fileWorkingCopies[tab.id]).toBeUndefined();
   });
 
-  test('keeps an unstaged diff draft across refresh and confirms before close', async () => {
-    const { session, tab } = gitDiffSession();
-    useAppStore.setState({ workspaceSession: session, fileWorkingCopies: {} });
-    const state = useAppStore.getState();
-    state.syncGitDiffWorkingCopy(tab, 'disk', BASELINE);
-    state.updateFileWorkingCopy(tab.id, 'restored hunk');
-    state.syncGitDiffWorkingCopy(tab, 'external refresh');
-
-    expect(useAppStore.getState().fileWorkingCopies[tab.id]).toMatchObject({
-      content: 'restored hunk',
-      savedContent: 'disk',
-    });
-    await state.closeTab(tab.id);
-    expect(useAppStore.getState().fileCloseConfirmation).toEqual({ tabId: tab.id });
-  });
-
-  test('confirms before closing an unmounted unstaged diff draft', async () => {
+  test('confirms before closing a migrated unmounted Diff draft', async () => {
     const { session, tab } = gitDiffSession();
     const dirtyTab: GitDiffTab = {
       ...tab,
@@ -5060,7 +5037,7 @@ describe('Renderer application store', () => {
       diskBaseline: BASELINE,
     };
     useAppStore.setState({
-      workspaceSession: { ...session, tabs: [dirtyTab] },
+      workspaceSession: normalizeWorkspaceSession({ ...session, tabs: [dirtyTab] }),
       fileWorkingCopies: {},
     });
 
@@ -5270,71 +5247,6 @@ describe('Renderer application store', () => {
       expect(await useAppStore.getState().saveDirtyWorkingCopies()).toBeTrue();
       expect(writes).toEqual(['persisted draft']);
       expect((session.tabs[0] as FileTab).dirtyDraftContent).toBeUndefined();
-    } finally {
-      if (previous === undefined) delete (globalThis as { window?: Window }).window;
-      else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
-    }
-  });
-
-  test('saves an unstaged diff draft only while its disk baseline is current', async () => {
-    const previous = globalThis.window;
-    const writes: string[] = [];
-    let diskContent = 'disk';
-    Object.defineProperty(globalThis, 'window', {
-      configurable: true,
-      value: {
-        hearth: {
-          files: {
-            writeTextConditional: async (
-              _workspaceId: WorkspaceId,
-              relativePath: string,
-              content: string,
-            ) => {
-              if (diskContent !== 'disk' && diskContent !== 'restored hunk') {
-                return {
-                  status: 'conflict' as const,
-                  baseline: {
-                    kind: 'existing' as const,
-                    mtime: 3,
-                    size: diskContent.length,
-                    etag: `3-${diskContent.length}`,
-                  },
-                };
-              }
-              writes.push(content);
-              diskContent = content;
-              return {
-                status: 'saved' as const,
-                result: {
-                  relativePath,
-                  size: content.length,
-                  mtime: 2,
-                  modifiedAt: new Date().toISOString(),
-                  etag: `2-${content.length}`,
-                },
-              };
-            },
-          },
-        },
-      },
-    });
-    try {
-      const { session, tab } = gitDiffSession();
-      useAppStore.setState({ workspaceSession: session, fileWorkingCopies: {} });
-      const state = useAppStore.getState();
-      state.syncGitDiffWorkingCopy(tab, 'disk', BASELINE);
-      state.updateFileWorkingCopy(tab.id, 'restored hunk');
-      expect(await state.saveFileTab(tab.id)).toBe(true);
-      expect(writes).toEqual(['restored hunk']);
-      expect(useAppStore.getState().fileWorkingCopies[tab.id]).toMatchObject({
-        content: 'restored hunk',
-        savedContent: 'restored hunk',
-      });
-
-      useAppStore.getState().updateFileWorkingCopy(tab.id, 'second draft');
-      diskContent = 'external change';
-      expect(await useAppStore.getState().saveFileTab(tab.id)).toBe(false);
-      expect(writes).toEqual(['restored hunk']);
     } finally {
       if (previous === undefined) delete (globalThis as { window?: Window }).window;
       else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });

@@ -1,9 +1,36 @@
 import fs from 'node:fs';
 import { describe, expect, test } from 'bun:test';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { TooltipProvider } from '@hearth/ui/components/tooltip';
 
-import { parseChatCodeBlockNode } from '../src/renderer/features/chat/chat-markdown';
+import { ChatMarkdown, parseChatCodeBlockNode } from '../src/renderer/features/chat/chat-markdown';
 
 describe('Chat Markdown code blocks', () => {
+  for (const language of ['', 'text', 'typescript', 'python', 'unknown', 'diff', 'patch', 'DIFF']) {
+    test(`hides all code controls in user messages for ${language || 'unlabelled'} fences`, () => {
+      const render = (codeBlockVariant: 'compact' | 'default') =>
+        renderToStaticMarkup(
+          createElement(
+            TooltipProvider,
+            null,
+            createElement(ChatMarkdown, {
+              content: `\`\`\`${language}\n-example before\n+example after\n\`\`\``,
+              streaming: false,
+              codeBlockVariant,
+              onOpenFile: () => {},
+            }),
+          ),
+        );
+      const user = render('compact');
+      expect(user).toContain('data-slot="code-block"');
+      expect(user).toContain('example');
+      expect(user).not.toContain('<button');
+      expect(user).not.toContain('<header');
+      expect(render('default')).toContain('<button');
+    });
+  }
+
   test('uses the CodeBlock path for an unlabelled fence', () => {
     expect(
       parseChatCodeBlockNode({

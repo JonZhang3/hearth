@@ -1,3 +1,4 @@
+import { GitExportPatchInputSchema, TurnChangesInputSchema } from '@hearth/contracts';
 import { SkillsCliHost } from './skills-cli';
 import {
   McpListInputSchema,
@@ -2144,6 +2145,15 @@ function registerDesktopHandlers(): void {
       workspaceId: WorkspaceIdSchema.parse(value.workspaceId),
     });
   });
+  ipcMain.handle('hearth:git:export-patch', async (_event, input: unknown) =>
+    (await requireRuntimeClient()).request(
+      'git.exportPatch',
+      GitExportPatchInputSchema.parse(input),
+    ),
+  );
+  ipcMain.handle('hearth:git:turn-changes', async (_event, input: unknown) =>
+    (await requireRuntimeClient()).request('git.turnChanges', TurnChangesInputSchema.parse(input)),
+  );
   ipcMain.handle('hearth:git:diff', async (_event, input: unknown) => {
     const value = input as { workspaceId?: unknown; source?: unknown };
     return (await requireRuntimeClient()).request('git.diff', {

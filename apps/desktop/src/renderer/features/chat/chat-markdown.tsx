@@ -1,3 +1,4 @@
+import { MarkdownDiffBlock } from './markdown-diff-block';
 import { userErrorMessage } from '../../user-error-message';
 import { toast } from '@hearth/ui/components/sonner';
 import { useAppStore } from '../../store/app-store';
@@ -435,6 +436,18 @@ function MarkdownPre({ children, node }: { children?: ReactNode; node?: unknown 
   const { streaming, threadId, codeBlockStateKey, codeBlockVariant, sourceOffset } =
     useContext(MarkdownBlockContext);
   const block = parseChatCodeBlockNode(node);
+  if (codeBlockVariant !== 'compact' && block && /^(diff|patch)$/i.test(block.language))
+    return (
+      <MarkdownDiffBlock
+        code={block.code}
+        threadId={threadId}
+        stateId={
+          codeBlockStateKey
+            ? `${codeBlockStateKey}:${sourceOffset + block.sourceOffset}`
+            : undefined
+        }
+      />
+    );
   return block ? (
     <MarkdownCodeBlock
       code={block.code}
@@ -905,6 +918,7 @@ function agentCodeLanguage(
 ): 'bash' | 'diff' | 'json' | 'text' | 'tsx' | 'typescript' {
   if (language === 'sh' || language === 'shell') return 'bash';
   if (language === 'ts') return 'typescript';
+  if (/^(diff|patch)$/i.test(language)) return 'diff';
   if (language === 'js' || language === 'jsx') return 'tsx';
   if (
     language === 'bash' ||

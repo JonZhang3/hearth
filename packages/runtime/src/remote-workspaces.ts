@@ -563,6 +563,25 @@ export class RemoteWorkspaces {
         'REMOTE_METHOD_UNAVAILABLE',
         'Update the remote runtime before editing or branching conversations.',
       );
+    if (
+      (request.method === 'git.turnChanges' ||
+        (request.method === 'git.diff' &&
+          request.params.source.kind === 'chat-activity' &&
+          request.params.source.turnId)) &&
+      !relay.hello?.capabilities.includes('turn-diffs')
+    )
+      throw new HearthRuntimeError(
+        'REMOTE_METHOD_UNAVAILABLE',
+        'Update the remote runtime before viewing historical turn changes.',
+      );
+    if (
+      request.method === 'git.exportPatch' &&
+      !relay.hello?.capabilities.includes('diff-patch-export')
+    )
+      throw new HearthRuntimeError(
+        'REMOTE_METHOD_UNAVAILABLE',
+        'Update the remote runtime before exporting patches.',
+      );
     if (!relay.buildCompatible && request.method === 'terminal.create') {
       const terminals = await relay.request('terminal.list', {});
       const params = request.params;

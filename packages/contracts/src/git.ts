@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { FileDiskBaselineSchema } from './file-baseline.ts';
 import { FileRelativePathSchema } from './files.ts';
 import { WorkspaceIdSchema } from './workspace.ts';
-import { ThreadIdSchema } from './provider.ts';
+import { TurnIdSchema, ThreadIdSchema } from './provider.ts';
 
 export const GitRefSchema = z
   .string()
@@ -313,6 +313,7 @@ export const GitDiffSourceSchema = z.discriminatedUnion('kind', [
     kind: z.literal('chat-activity'),
     threadId: ThreadIdSchema,
     activityId: z.string().min(1),
+    turnId: TurnIdSchema.optional(),
     path: FileRelativePathSchema,
     previousPath: FileRelativePathSchema.optional(),
   }),
@@ -404,3 +405,43 @@ export type GitRemoteActionInput = z.infer<typeof GitRemoteActionInputSchema>;
 
 export const GitMutationResultSchema = z.object({ status: GitStatusResultSchema });
 export type GitMutationResult = z.infer<typeof GitMutationResultSchema>;
+
+/** Historical summaries never include file contents. */
+export const TurnChangesInputSchema = z.object({
+  workspaceId: WorkspaceIdSchema,
+  threadId: ThreadIdSchema,
+  turnIds: z.array(TurnIdSchema).min(1).max(100),
+});
+export const TurnChangesResultSchema = z.array(
+  z.object({
+    turnId: TurnIdSchema,
+    state: z.enum(['ready', 'partial', 'unavailable']),
+    files: z.array(
+      z.object({
+        path: FileRelativePathSchema,
+        state: z.enum(['text', 'patch', 'missing']),
+        additions: z.number().int().nonnegative().optional(),
+        deletions: z.number().int().nonnegative().optional(),
+      }),
+    ),
+  }),
+);
+export type TurnChangesInput = z.infer<typeof TurnChangesInputSchema>;
+export type TurnChangesResult = z.infer<typeof TurnChangesResultSchema>;
+
+export const GitExportPatchInputSchema = z
+  .object({
+    workspaceId: WorkspaceIdSchema,
+    source: GitDiffSourceSchema,
+    collection: z.enum(['uncommitted', 'commit', 'turn']).optional(),
+  })
+  .strict();
+export type GitExportPatchInput = z.infer<typeof GitExportPatchInputSchema>;
+export const GitExportPatchResultSchema = z.discriminatedUnion('state', [
+  z.object({ state: z.literal('ready'), patch: z.string().max(6_000_000) }),
+  z.object({
+    state: z.literal('unavailable'),
+    reason: z.enum(['conflict', 'tooLarge', 'historical', 'empty', 'failed']),
+  }),
+]);
+export type GitExportPatchResult = z.infer<typeof GitExportPatchResultSchema>;

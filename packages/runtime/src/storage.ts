@@ -1,3 +1,4 @@
+import { TurnDiffStore } from './turn-diff-store.ts';
 import { hasChatDraftContent } from '@hearth/core/chat-draft';
 import { extractProposedPlan } from '@hearth/core/chat-plan';
 import { createHash, randomUUID } from 'node:crypto';
@@ -243,11 +244,13 @@ interface WorkspaceRow {
 
 /** Owns the SQLite implementation for durable Hearth product and recovery state. */
 export class RuntimeStorage {
+  readonly turnDiffs: TurnDiffStore;
   private readonly database: DatabaseSync;
   readonly navigation: ChatNavigationStorage;
   private readonly agentTimelineBackfilled = new Set<ThreadId>();
 
   constructor(path: string) {
+    this.turnDiffs = new TurnDiffStore(path === ':memory:' ? path : `${path}.turn-diffs.sqlite`);
     if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
     this.database = new DatabaseSync(path);
     this.database.exec(
@@ -3474,6 +3477,16 @@ export class RuntimeStorage {
     return rows.map(({ snapshot_json }) => ChatActivitySchema.parse(JSON.parse(snapshot_json)));
   }
 
+  /** Reads the entire logical turn, independently of the paged Renderer timeline. */
+  listLogicalTurnActivities(threadId: ThreadId, turnId: TurnId): ChatActivity[] {
+    const rows = this.database
+      .prepare(
+        "SELECT snapshot_json FROM chat_activities WHERE thread_id=? AND COALESCE(json_extract(snapshot_json, '$.logicalTurnId'), json_extract(snapshot_json, '$.turnId'))=? ORDER BY CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER), created_at, activity_id",
+      )
+      .all(threadId, turnId) as Array<{ snapshot_json: string }>;
+    return rows.map((row) => ChatActivitySchema.parse(JSON.parse(row.snapshot_json)));
+  }
+
   /** Lists unresolved Activities that must be settled when a native Session exits. */
   listPendingChatActivities(threadId: ThreadId, turnId?: TurnId): ChatActivity[] {
     const rows = turnId
@@ -4297,6 +4310,7 @@ export class RuntimeStorage {
           session.updatedAt,
         );
       this.database.exec('COMMIT');
+      for (const member of members) void this.turnDiffs.delete(member.id).catch(() => undefined);
     } catch (error) {
       this.database.exec('ROLLBACK');
       throw error;
@@ -4312,11 +4326,15 @@ export class RuntimeStorage {
         'Only settled archived conversations can be deleted.',
       );
     const root = thread.branch?.rootThreadId ?? threadId;
+    const members = this.listChatThreads(thread.workspaceId).filter(
+      (member) => member.id === root || member.branch?.rootThreadId === root,
+    );
     this.database
       .prepare(
         "DELETE FROM chat_threads WHERE thread_id = ? OR json_extract(snapshot_json, '$.branch.rootThreadId') = ?",
       )
       .run(root, root);
+    for (const member of members) void this.turnDiffs.delete(member.id).catch(() => undefined);
   }
 
   /** Removes a confirmed remote deletion without touching a different host's Thread. */
@@ -4758,6 +4776,7 @@ export class RuntimeStorage {
   }
 
   close(): void {
+    void this.turnDiffs.close().catch(() => undefined);
     this.database.close();
   }
 

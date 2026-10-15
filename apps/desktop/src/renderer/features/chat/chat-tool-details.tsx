@@ -1,5 +1,5 @@
 import { openFilePreview, readPreviewBlob } from '../files/file-preview-resource';
-import { useEffect, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ChatActivity } from '@hearth/contracts';
 import { Button } from '@hearth/ui/components/button';
@@ -12,12 +12,11 @@ import { webSearchUrl } from '@hearth/core';
 import type { ProviderWebSearch } from '@hearth/contracts';
 import { useChatToolWorkspace } from './chat-tool-context';
 import { resolveChatToolPresentation } from './chat-tool-presentation';
-import {
-  parseChatDiffLines,
-  resolveChatToolFileChanges,
-  summarizeChatDiff,
-  type ChatToolFileChange,
-} from './chat-tool-diff';
+import { resolveChatToolFileChanges, type ChatToolFileChange } from './chat-tool-diff';
+
+const DiffCard = lazy(() =>
+  import('../files/diff-viewer').then((module) => ({ default: module.DiffCard })),
+);
 
 /** Renders result blocks without treating tool output as assistant Markdown or executable HTML. */
 export function ChatToolDetails({
@@ -317,7 +316,7 @@ export function commandOutputLanguage(command: string, output: string): AgentCod
   return 'text';
 }
 
-/** Displays each changed file as an inline, line-numbered unified diff. */
+/** Uses the same read-only card as workspace and historical changes. */
 function FileChangeToolDetails({
   changes,
   onOpenFile,
@@ -325,72 +324,18 @@ function FileChangeToolDetails({
   changes: ChatToolFileChange[];
   onOpenFile: (path: string) => void;
 }) {
-  const { t } = useTranslation();
-  if (changes.length === 0) return null;
   return (
-    <div className="ml-7 mt-1 space-y-2">
-      {changes.map((change, index) => {
-        const stats = summarizeChatDiff(change.diff);
-        return (
-          <div
-            key={`${change.path}:${index}`}
-            className="overflow-hidden rounded-xl border border-border/80 bg-card/45"
-          >
-            <div className="flex h-9 items-center gap-2 border-b border-border/70 px-3 text-sm">
-              <button
-                type="button"
-                className="min-w-0 flex-1 truncate text-left text-muted-foreground hover:text-foreground"
-                title={change.path}
-                onClick={() => onOpenFile(change.path)}
-              >
-                {change.path}
-              </button>
-              <DiffStats additions={stats.additions} deletions={stats.deletions} />
-              {change.diff ? (
-                <CopyFeedbackButton
-                  type="button"
-                  variant="ghost"
-                  size="icon-xs"
-                  aria-label={t('chatResponse.copy')}
-                  iconClassName="size-4"
-                  onCopy={() => window.hearth.clipboard.writeText(change.diff)}
-                />
-              ) : null}
-            </div>
-            {change.diff ? (
-              <div className="app-scrollbar code-font-size max-h-96 min-h-0 overflow-auto overscroll-x-contain overscroll-y-auto font-mono [scrollbar-gutter:stable]">
-                {parseChatDiffLines(change.diff).map((line, lineIndex) => (
-                  <div
-                    key={lineIndex}
-                    className={cn(
-                      'grid w-max min-w-full grid-cols-[3rem_3rem_minmax(max-content,1fr)] leading-5',
-                      line.kind === 'addition' && 'bg-emerald-500/12',
-                      line.kind === 'deletion' && 'bg-destructive/15',
-                      line.kind === 'meta' && 'text-muted-foreground',
-                    )}
-                  >
-                    <span className="select-none border-r border-border/40 px-2 text-right text-muted-foreground/55">
-                      {line.oldLine ?? ''}
-                    </span>
-                    <span className="select-none border-r border-border/40 px-2 text-right text-muted-foreground/55">
-                      {line.newLine ?? ''}
-                    </span>
-                    <code
-                      className={cn(
-                        'whitespace-pre px-3',
-                        line.kind === 'addition' && 'text-emerald-400',
-                        line.kind === 'deletion' && 'text-red-400',
-                      )}
-                    >
-                      {line.content || ' '}
-                    </code>
-                  </div>
-                ))}
-              </div>
-            ) : null}
-          </div>
-        );
-      })}
+    <div className="ml-7 mt-1 flex flex-col gap-2">
+      {changes.map((change, index) => (
+        <Suspense key={`${change.path}:${index}`} fallback={null}>
+          <DiffCard
+            responsive={false}
+            path={change.path}
+            patch={change.diff}
+            onOpenFile={() => onOpenFile(change.path)}
+          />
+        </Suspense>
+      ))}
     </div>
   );
 }

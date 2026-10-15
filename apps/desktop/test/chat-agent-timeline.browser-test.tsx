@@ -1,4 +1,5 @@
 import '../src/renderer/index.css';
+import { TooltipProvider } from '@hearth/ui/components/tooltip';
 import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
 import {
@@ -18,8 +19,20 @@ function check(name: string, value: unknown) {
   if (!value) throw new Error(name);
   checks.push(name);
 }
+function installTurnChanges() {
+  window.hearth.git = {
+    ...window.hearth.git,
+    turnChanges: async ({ turnIds }) =>
+      turnIds.map((turnId) => ({
+        turnId,
+        state: 'ready' as const,
+        files: [{ path: 'summary.ts', state: 'text' as const, additions: 1, deletions: 0 }],
+      })),
+  };
+}
 async function run() {
   await mountResponseFixture();
+  installTurnChanges();
   disposeResponseFixture();
   const at = '2026-10-12T00:00:00.000Z';
   const workspace = WorkspaceSchema.parse({
@@ -101,7 +114,7 @@ async function run() {
   const render = () =>
     flushSync(() =>
       root.render(
-        <>
+        <TooltipProvider>
           <div data-entry>
             <ChatAgentTimelineActivity activity={entry} workspaceId={workspace.id} />
           </div>
@@ -109,7 +122,7 @@ async function run() {
           <div data-summary>
             <ChatAgentTimelineActivity activity={summary} workspaceId={workspace.id} />
           </div>
-        </>,
+        </TooltipProvider>,
       ),
     );
   render();
@@ -132,7 +145,10 @@ async function run() {
   const rowButtons = () => [
     ...host.querySelectorAll<HTMLButtonElement>('[data-summary] .group > button'),
   ];
-  check('finished list defaults to expanded', rowButtons().length === 2);
+  check('finished list defaults to collapsed', rowButtons().length === 0);
+  host.querySelector<HTMLButtonElement>('[data-summary] [data-slot=collapsible-trigger]')!.click();
+  await wait();
+  check('finished list expands on request', rowButtons().length === 2);
   rowButtons()[0]!.click();
   await wait();
   session = useAppStore.getState().workspaceSession!;
@@ -155,17 +171,23 @@ async function run() {
   root.unmount();
   const secondRoot = createRoot(host);
   flushSync(() =>
-    secondRoot.render(<ChatAgentTimelineActivity activity={summary} workspaceId={workspace.id} />),
+    secondRoot.render(
+      <TooltipProvider>
+        <ChatAgentTimelineActivity activity={summary} workspaceId={workspace.id} />
+      </TooltipProvider>,
+    ),
   );
   check(
-    'remount retains finished entries',
-    host.textContent?.includes('Inspect lifecycle') && host.textContent?.includes('Verify results'),
+    'remounted summary defaults to collapsed',
+    host.querySelector('[data-slot=collapsible-trigger]')?.getAttribute('aria-expanded') ===
+      'false',
   );
   check('no clear-finished control remains', !host.textContent?.includes('清理已完成'));
   secondRoot.unmount();
   host.remove();
   document.body.style.height = '900px';
   await mountResponseFixture();
+  installTurnChanges();
   useAppStore.setState({ projects: [project] });
   const current = useAppStore.getState().chatThreads['fixture-chat']!;
   const initial = current.snapshot!;
@@ -216,8 +238,22 @@ async function run() {
   await wait();
   await wait();
   check(
-    'full timeline shows the finished list',
-    document.body.textContent?.includes('Verify results'),
+    'full timeline defaults the finished list to collapsed',
+    document
+      .querySelector('[data-chat-agent-summary=turn] [data-slot=collapsible-trigger]')
+      ?.getAttribute('aria-expanded') === 'false',
+  );
+  const summaryHost = document.querySelector('[data-chat-agent-summary=turn]')!;
+  const changes = summaryHost.querySelector('[data-turn-changes=turn]');
+  check(
+    'turn changes follow the settled agent summary',
+    changes &&
+      summaryHost.querySelector('[data-slot=collapsible]')!.compareDocumentPosition(changes) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+  );
+  check(
+    'the turn changes card is not duplicated under the final response',
+    document.querySelectorAll('[data-turn-changes=turn]').length === 1,
   );
   check(
     'composer has no global agent popover',
@@ -226,6 +262,7 @@ async function run() {
   document.querySelector('#report')!.textContent = 'CHAT_AGENT_TIMELINE:PASS\n' + checks.join('\n');
 }
 run().catch((error) => {
-  document.querySelector('#report')!.textContent = 'CHAT_AGENT_TIMELINE:FAIL\n' + String(error);
+  document.querySelector('#report')!.textContent =
+    'CHAT_AGENT_TIMELINE:FAIL\n' + (error instanceof Error ? error.stack : String(error));
   console.error(error);
 });

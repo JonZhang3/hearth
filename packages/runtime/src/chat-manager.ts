@@ -1,3 +1,18 @@
+import { exportHistoricalPatch } from './turn-patch-export.ts';
+import {
+  mergeTurnEvidence,
+  reverseToolEdits,
+  reverseFilePatch,
+  splitTurnPatch,
+} from './turn-diff-evidence.ts';
+import type { StoredTurnDiff } from './turn-diff-store.ts';
+import type {
+  GitExportPatchInput,
+  GitExportPatchResult,
+  TurnChangesInput,
+  TurnChangesResult,
+  FileReadResult,
+} from '@hearth/contracts';
 import { chatVersions, resolveChatVersion } from './chat-versions.ts';
 import { chatUserGroups, nativeUserGroups } from './chat-branch-boundary.ts';
 import type {
@@ -704,6 +719,10 @@ export class ChatManager {
     private readonly providers: ProviderRegistry,
     private readonly events: RuntimeEventBus,
     private readonly attachments?: ChatAttachments,
+    private readonly readDiffFile?: (
+      workspaceId: WorkspaceId,
+      path: string,
+    ) => Promise<FileReadResult>,
   ) {
     this.sessions = new SessionManager(providers, storage, events);
     this.unsubscribe = events.on(({ event }) => {
@@ -3233,6 +3252,271 @@ export class ChatManager {
     return stored;
   }
 
+  private readonly diffFinalizations = new Set<Promise<unknown>>();
+  private readonly diffWrites = new Map<string, Promise<void>>();
+  private readonly diffEvidenceIds = new Set<string>();
+  private readonly turnSummaryCache = new Map<
+    string,
+    {
+      sequence: number;
+      expiresAt: number;
+      summary: TurnChangesResult[number];
+    }
+  >();
+  private readonly nativeDiffs = new Map<
+    string,
+    {
+      revision: string;
+      result: Promise<StoredTurnDiff[] | undefined>;
+    }
+  >();
+
+  /** Coalesces concurrent readers and retains summaries only, never full patch strings. */
+  private materializeNativeDiff(
+    thread: ChatThread,
+    turnId: TurnId,
+    activity: ChatActivity,
+    patch: string,
+  ): Promise<StoredTurnDiff[] | undefined> {
+    const key = `${thread.id}:${turnId}`;
+    const revision = createHash('sha256').update(patch).digest('hex');
+    const previous = this.nativeDiffs.get(key);
+    if (previous?.revision === revision) return previous.result;
+    const workspace = this.storage.getWorkspace(thread.workspaceId);
+    const result = (async () => {
+      // A newer net patch must commit after an older in-flight version.
+      await previous?.result.catch(() => undefined);
+      const parsed = splitTurnPatch(patch);
+      if (!parsed) return undefined;
+      const files = parsed.filter(
+        (file) => normalizeProviderChangedFilePath(workspace?.path, file.path) === file.path,
+      );
+      await this.storage.turnDiffs.recordMany(
+        thread.workspaceId,
+        thread.id,
+        turnId,
+        files,
+        Date.parse(activity.createdAt),
+      );
+      return files.map(({ path, state, additions, deletions }) => ({
+        path,
+        state,
+        additions,
+        deletions,
+      }));
+    })();
+    this.nativeDiffs.set(key, { revision, result });
+    if (this.nativeDiffs.size > 128) this.nativeDiffs.delete(this.nativeDiffs.keys().next().value!);
+    void result.catch(() => {
+      if (this.nativeDiffs.get(key)?.result === result) this.nativeDiffs.delete(key);
+    });
+    return result;
+  }
+
+  /** Serializes evidence per logical turn without delaying Provider event delivery. */
+  private captureDiffEvidence(thread: ChatThread, activity: ChatActivity): void {
+    const turnId = activity.logicalTurnId ?? activity.turnId;
+    if (!turnId || activity.status !== 'done' || !this.storage.turnDiffs || !this.readDiffFile)
+      return;
+    const tool = ProviderToolActivityPayloadSchema.safeParse(activity.payload);
+    if (!tool.success) return;
+    const workspace = this.storage.getWorkspace(thread.workspaceId);
+    if (!workspace) return;
+    const data = providerRecord(tool.data.data);
+    const item = providerRecord(data?.item);
+    const part = providerRecord(data?.part);
+    const nativeEvent = providerRecord(data?.event);
+    const input =
+      providerRecord(tool.data.input) ??
+      providerRecord(item?.input) ??
+      providerRecord(providerRecord(part?.state)?.input) ??
+      providerRecord(nativeEvent?.args) ??
+      providerRecord(data?.input) ??
+      providerRecord(data?.arguments) ??
+      providerRecord(data?.params);
+    const patches = providerFilePatches(tool.data, workspace.path);
+    const inputPath = [input?.file_path, input?.filePath, input?.path].find(
+      (value): value is string => typeof value === 'string' && value.length > 0,
+    );
+    const paths = [
+      ...new Set([
+        ...patches.map((file) => file.path),
+        ...(tool.data.changedFiles ?? []).flatMap((path) => {
+          const relative = normalizeProviderChangedFilePath(workspace.path, path);
+          return relative ? [relative] : [];
+        }),
+        ...((tool.data.action === 'edit' || tool.data.itemType === 'file-change') && inputPath
+          ? [normalizeProviderChangedFilePath(workspace.path, inputPath)].filter(
+              (path): path is string => !!path,
+            )
+          : []),
+      ]),
+    ];
+    if (!paths.length || Date.now() - Date.parse(activity.createdAt) > 100 * 86400000) return;
+    const identity = `${thread.id}:${turnId}:${activity.id}:${createHash('sha256').update(JSON.stringify(activity.payload)).digest('hex')}`;
+    if (this.diffEvidenceIds.has(identity)) return;
+    this.diffEvidenceIds.add(identity);
+    if (this.diffEvidenceIds.size > 4096)
+      this.diffEvidenceIds.delete(this.diffEvidenceIds.values().next().value!);
+    const key = `${thread.id}:${turnId}`;
+    const task = (this.diffWrites.get(key) ?? Promise.resolve())
+      .catch(() => undefined)
+      .then(async () => {
+        this.nativeDiffs.delete(key);
+        this.turnSummaryCache.delete(key);
+        const captured: StoredTurnDiff[] = [];
+        for (const path of paths) {
+          let next: StoredTurnDiff = { path, state: 'missing' };
+          try {
+            const current = await this.readDiffFile!(thread.workspaceId, path);
+            if (current.kind === 'text' && current.content.length <= 1_000_000) {
+              const patch = patches.find((file) => file.path === path)?.diff;
+              const original =
+                reverseToolEdits(current.content, input) ??
+                (patch ? reverseFilePatch(current.content, patch) : undefined);
+              if (original !== undefined)
+                next = { path, state: 'text', original, modified: current.content };
+            }
+          } catch {
+            /* Missing or unreadable files need explicit unavailable evidence. */
+          }
+          const previous = await this.storage.turnDiffs.read(thread.id, turnId, path);
+          captured.push(mergeTurnEvidence(previous, next));
+        }
+        await this.storage.turnDiffs.recordMany(
+          thread.workspaceId,
+          thread.id,
+          turnId,
+          captured,
+          Date.parse(activity.createdAt),
+        );
+      });
+    this.diffWrites.set(key, task);
+    void task
+      .catch(() => {
+        this.diffEvidenceIds.delete(identity);
+      })
+      .finally(() => {
+        if (this.diffWrites.get(key) === task) this.diffWrites.delete(key);
+      });
+  }
+
+  /** Resolves historical summaries from complete durable turns, not a paged timeline. */
+  async turnChanges(input: TurnChangesInput): Promise<TurnChangesResult> {
+    const thread = this.storage.getChatThread(input.threadId);
+    if (!thread || thread.workspaceId !== input.workspaceId)
+      throw new HearthRuntimeError('CHAT_TURN_DIFF_UNAVAILABLE', 'Turn changes are unavailable.');
+    const workspace = this.storage.getWorkspace(input.workspaceId);
+    const results: TurnChangesResult = [];
+    for (const turnId of input.turnIds) {
+      const key = `${thread.id}:${turnId}`;
+      await this.diffWrites.get(key)?.catch(() => undefined);
+      const sequence = this.storage.getChatThreadSequence(thread.id);
+      const cached = this.turnSummaryCache.get(key);
+      if (cached?.sequence === sequence && Date.now() < cached.expiresAt) {
+        results.push(cached.summary);
+        continue;
+      }
+      const activities = this.storage.listLogicalTurnActivities(thread.id, turnId);
+      if (activities.length && Date.now() - Date.parse(activities[0]!.createdAt) > 100 * 86400000) {
+        results.push({ turnId, state: 'unavailable', files: [] });
+        continue;
+      }
+      const physicalTurns = new Set(
+        activities.flatMap((activity) => (activity.turnId ? [activity.turnId] : [])),
+      );
+      const net =
+        physicalTurns.size <= 1
+          ? activities.findLast((activity) => activity.eventType === 'codex.diff.updated')
+          : undefined;
+      const params = providerRecord(net?.payload.params);
+      const nativeFiles =
+        typeof params?.diff === 'string'
+          ? await this.materializeNativeDiff(thread, turnId, net!, params.diff)
+          : undefined;
+      let files = nativeFiles ?? (await this.storage.turnDiffs.list(thread.id, turnId));
+      if (!nativeFiles) {
+        const known = new Set(files.map((file) => file.path));
+        for (const activity of activities) {
+          const tool = ProviderToolActivityPayloadSchema.safeParse(activity.payload);
+          if (!tool.success) continue;
+          for (const rawPath of tool.data.changedFiles ?? []) {
+            const path = normalizeProviderChangedFilePath(workspace?.path, rawPath);
+            if (path && !known.has(path)) {
+              known.add(path);
+              files.push({ path, state: 'missing' });
+            }
+          }
+        }
+      }
+      results.push({
+        turnId,
+        state:
+          files.length === 0
+            ? 'unavailable'
+            : files.some((file) => file.state === 'missing')
+              ? 'partial'
+              : 'ready',
+        files: files.map(({ path, state, additions, deletions }) => ({
+          path,
+          state,
+          additions,
+          deletions,
+        })),
+      });
+      this.turnSummaryCache.set(key, {
+        sequence,
+        expiresAt: activities.length
+          ? Date.parse(activities[0]!.createdAt) + 100 * 86400000
+          : Date.now() + 60_000,
+        summary: results[results.length - 1]!,
+      });
+      if (this.turnSummaryCache.size > 128)
+        this.turnSummaryCache.delete(this.turnSummaryCache.keys().next().value!);
+    }
+    return results;
+  }
+
+  /** Exports only a provider-owned net patch, never a concatenation of tool edits. */
+  async exportTurnPatch(input: GitExportPatchInput): Promise<GitExportPatchResult> {
+    const source = input.source;
+    if (source.kind !== 'chat-activity' || !source.turnId || input.collection !== 'turn')
+      return { state: 'unavailable', reason: 'historical' };
+    await this.turnChanges({
+      workspaceId: input.workspaceId,
+      threadId: source.threadId,
+      turnIds: [source.turnId],
+    });
+    const activities = this.storage.listLogicalTurnActivities(source.threadId, source.turnId);
+    if (
+      !activities.length ||
+      Date.now() - Date.parse(activities[0]!.createdAt) > 100 * 86400000 ||
+      new Set(activities.flatMap((activity) => (activity.turnId ? [activity.turnId] : []))).size > 1
+    )
+      return { state: 'unavailable', reason: 'historical' };
+    const native = activities.findLast((activity) => activity.eventType === 'codex.diff.updated');
+    const patch = providerRecord(native?.payload.params)?.diff;
+    return typeof patch === 'string'
+      ? exportHistoricalPatch(patch)
+      : { state: 'unavailable', reason: 'historical' };
+  }
+
+  async turnDiff(
+    workspaceId: WorkspaceId,
+    source: Extract<GitDiffSource, { kind: 'chat-activity' }>,
+  ): Promise<GitDiffResult> {
+    if (!source.turnId) return this.activityDiff(workspaceId, source);
+    const [summary] = await this.turnChanges({
+      workspaceId,
+      threadId: source.threadId,
+      turnIds: [source.turnId],
+    });
+    if (!summary?.files.some((file) => file.path === source.path))
+      return { path: source.path, state: 'missing' };
+    const file = await this.storage.turnDiffs.read(source.threadId, source.turnId, source.path);
+    return GitDiffResultSchema.parse(file ?? { path: source.path, state: 'missing' });
+  }
+
   /** Reads one immutable Provider patch through the shared Diff Editor surface. */
   activityDiff(
     workspaceId: WorkspaceId,
@@ -3251,9 +3535,7 @@ export class ChatManager {
         'CHAT_ACTIVITY_DIFF_UNAVAILABLE',
         'The selected Agent file change is unavailable.',
       );
-    const activities = activity.turnId
-      ? this.storage.listChatTurnActivities(source.threadId, activity.turnId)
-      : [activity];
+    const activities = [activity];
     const patch = activities
       .flatMap((candidate) => {
         const tool = ProviderToolActivityPayloadSchema.safeParse(candidate.payload);
@@ -4909,6 +5191,9 @@ export class ChatManager {
     this.agentParentInvalidations.clear();
     this.unsubscribe();
     await this.idleCleanup;
+    await Promise.allSettled(this.diffFinalizations);
+    await Promise.allSettled(this.diffWrites.values());
+    await this.storage.turnDiffs?.close();
   }
 
   private flushContent(threadId?: ThreadId, turnId?: ProviderRuntimeEvent['turnId']): void {
@@ -5061,6 +5346,22 @@ export class ChatManager {
       event.type === 'thread.recovery.failed'
     ) {
       this.applyTurnState(current, event);
+      const diffThreadId = current.id;
+      const diffTurn = current.agentTurn?.logicalTurnId ?? event.turnId ?? current.activeTurnId;
+      if (diffTurn && this.storage.turnDiffs) {
+        const finalization = this.turnChanges({
+          workspaceId: current.workspaceId,
+          threadId: current.id,
+          turnIds: [diffTurn],
+        })
+          .then(() => {
+            const latest = this.storage.getChatThread(diffThreadId);
+            if (latest && !this.closed) this.publish(latest, 'none');
+          })
+          .catch(() => undefined);
+        this.diffFinalizations.add(finalization);
+        void finalization.finally(() => this.diffFinalizations.delete(finalization));
+      }
       this.invalidateAgentParent(current);
       return;
     }
@@ -6051,6 +6352,7 @@ export class ChatManager {
       updatedAt: event.createdAt,
     });
     this.storage.saveChatActivityProjection(next, activity, event.eventId);
+    this.captureDiffEvidence(next, activity);
     if (publishUpdate)
       this.publish(
         next,

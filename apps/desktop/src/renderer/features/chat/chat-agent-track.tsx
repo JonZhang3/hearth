@@ -160,7 +160,7 @@ export function ChatAgentList({
   readOnly = false,
 }: ChatAgentListProps & { label?: string; summary?: boolean }) {
   const { t } = useTranslation();
-  const [open, setOpen] = useState(true);
+  const [open, setOpen] = useState(false);
   const [confirmation, setConfirmation] = useState<{
     agent: ChatAgentDescriptor;
     action: 'detach' | 'archive';

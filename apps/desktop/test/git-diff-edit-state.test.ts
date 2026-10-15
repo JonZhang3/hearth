@@ -9,9 +9,9 @@ import {
 const WORKSPACE_ID = 'workspace-git-diff-edit' as WorkspaceId;
 
 describe('Git diff edit state', () => {
-  test('makes only unstaged worktree diffs editable', () => {
+  test('keeps all diff sources read-only', () => {
     expect(isEditableGitDiffSource({ kind: 'status', area: 'unstaged', path: 'file.ts' })).toBe(
-      true,
+      false,
     );
     expect(isEditableGitDiffSource({ kind: 'status', area: 'staged', path: 'file.ts' })).toBe(
       false,

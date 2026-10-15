@@ -434,3 +434,28 @@ describe('workspace session rules', () => {
     expect(session.tabGroups[0]?.tabIds).toEqual(['a', 'b']);
   });
 });
+
+test('restores multiple legacy Diff drafts as separate file tabs without losing recovery state', () => {
+  const tabs = ['first-draft', 'second-draft'].map((id) => ({
+    id,
+    kind: 'git-diff' as const,
+    title: 'draft.ts',
+    status: 'ready' as const,
+    workspaceId: WORKSPACE_ID,
+    createdAt: '2026-01-01T00:00:00.000Z',
+    source: { kind: 'status' as const, area: 'unstaged' as const, path: 'draft.ts' },
+    dirtyDraftContent: id,
+  }));
+  const restored = normalizeWorkspaceSession(sessionInputWithTabs(tabs, 'second-draft'));
+  expect(restored.activeTabId).toBe('second-draft');
+  expect(
+    restored.tabs.map((tab) => [
+      tab.id,
+      tab.kind,
+      'dirtyDraftContent' in tab ? tab.dirtyDraftContent : null,
+    ]),
+  ).toEqual([
+    ['first-draft', 'file', 'first-draft'],
+    ['second-draft', 'file', 'second-draft'],
+  ]);
+});

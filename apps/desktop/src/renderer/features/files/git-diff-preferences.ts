@@ -1,3 +1,4 @@
+import { deleteDiffDisplayState } from './diff-toolbar-state';
 import type { GitDiffSource } from '@hearth/contracts';
 import type { editor } from 'monaco-editor';
 
@@ -76,6 +77,7 @@ export function writeGitDiffToolbarState(tabId: string, state: GitDiffToolbarSta
 /** Removes the temporary view state when its owning tab closes. */
 export function deleteGitDiffToolbarState(tabId: string): void {
   transientDiffStates.delete(tabId);
+  deleteDiffDisplayState(tabId);
 }
 
 /** Maps toolbar state to options that update an existing Monaco DiffEditor in place. */

@@ -1,0 +1,39 @@
+:root {
+  --acc-expand: 250ms;
+  --acc-collapse: 250ms;
+  --acc-chevron: 250ms;
+  --acc-ease: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Animate only the clipping track. Filtering large code surfaces makes bulk
+   disclosure rasterize every visible diff on each animation frame. */
+.t-acc-panel {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows var(--acc-collapse) var(--acc-ease);
+}
+.t-acc[data-open="true"] .t-acc-panel {
+  grid-template-rows: 1fr;
+  transition: grid-template-rows var(--acc-expand) var(--acc-ease);
+}
+.t-acc-panel-inner {
+  overflow: hidden;
+}
+/* Off-screen bodies still mount progressively, but do not keep the entire list
+   resizing for animations the user cannot see. */
+.t-acc[data-open="true"][data-animate-expansion="false"] .t-acc-panel {
+  transition: none;
+}
+.diff-disclosure-chevron {
+  display: inline-flex;
+  transition: transform var(--acc-chevron) var(--acc-ease);
+}
+.t-acc[data-open="true"] .diff-disclosure-chevron {
+  transform: rotate(90deg);
+}
+@media (prefers-reduced-motion: reduce) {
+  .t-acc-panel,
+  .diff-disclosure-chevron {
+    transition: none;
+  }
+}

@@ -1,3 +1,9 @@
+import type {
+  GitExportPatchInput,
+  GitExportPatchResult,
+  TurnChangesInput,
+  TurnChangesResult,
+} from '@hearth/contracts';
 import { McpAuthorizeResultSchema } from '@hearth/contracts';
 import type {
   ChatBranchInput,
@@ -332,6 +338,8 @@ export interface HearthFilesApi {
 }
 
 export interface HearthGitApi {
+  exportPatch(input: GitExportPatchInput): Promise<GitExportPatchResult>;
+  turnChanges(input: TurnChangesInput): Promise<TurnChangesResult>;
   watch(workspaceId: WorkspaceId): Promise<null>;
   unwatch(workspaceId: WorkspaceId): Promise<null>;
   onChanged(listener: (event: GitChangedEvent) => void): () => void;
@@ -356,7 +364,15 @@ export interface HearthGitApi {
   commitFiles(
     workspaceId: WorkspaceId,
     commit: string,
-  ): Promise<Array<{ path: string; previousPath?: string; status: GitFileStatus }>>;
+  ): Promise<
+    Array<{
+      path: string;
+      previousPath?: string;
+      status: GitFileStatus;
+      additions?: number;
+      deletions?: number;
+    }>
+  >;
   branches(workspaceId: WorkspaceId, includeDivergence?: boolean): Promise<GitBranch[]>;
   /** Reads bounded branch graph details for the visible list range. */
   branchDivergence(input: GitBranchDivergenceInput): Promise<GitBranchDivergence[]>;
@@ -1189,6 +1205,8 @@ const git: HearthGitApi = {
     ipcRenderer.invoke('hearth:git:branches', { workspaceId, includeDivergence }),
   branchDivergence: (input) => ipcRenderer.invoke('hearth:git:branch-divergence', input),
   remotes: (workspaceId) => ipcRenderer.invoke('hearth:git:remotes', { workspaceId }),
+  exportPatch: (input) => ipcRenderer.invoke('hearth:git:export-patch', input),
+  turnChanges: (input) => ipcRenderer.invoke('hearth:git:turn-changes', input),
   diff: (workspaceId, source) => ipcRenderer.invoke('hearth:git:diff', { workspaceId, source }),
   change: (input) => ipcRenderer.invoke('hearth:git:change', input),
   commit: (input) => ipcRenderer.invoke('hearth:git:commit', input),

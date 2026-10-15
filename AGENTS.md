@@ -32,7 +32,7 @@ TypeScript/Electron desktop coding-agent application.
 
 ## Lifecycle Invariants
 
-- Keep the active Git Diff Editor mounted and full-width across right Sidebar and Source Control tab switches, preserving its Monaco models, undo history, selection, and view state.
+- Keep read-only Pierre Diff views mounted and full-width across right Sidebar and Source Control tab switches, preserving file expansion, selection, and scroll state. Recover legacy Diff drafts in ordinary file tabs before removing their write ownership.
 - Keep application shutdown Main-owned: complete Renderer dirty-draft confirmation before Runtime teardown, ignore Runtime `SIGINT`, and reserve Runtime `SIGTERM` for graceful Main-controlled shutdown.
 
 ## Typography

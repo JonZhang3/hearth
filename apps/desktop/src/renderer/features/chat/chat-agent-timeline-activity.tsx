@@ -1,3 +1,4 @@
+import { ChatTurnChanges } from './chat-turn-changes';
 import {
   ChatAgentExecutionSchema,
   ChatAgentTurnSummarySchema,
@@ -35,33 +36,41 @@ export function ChatAgentTimelineActivity({
     : execution.success
       ? [execution.data]
       : [];
-  if (!executions.length) return null;
+  const turnId = activity.logicalTurnId ?? activity.turnId;
+  if (!executions.length && !summary) return null;
   return (
-    <ChatAgentList
-      agents={executions.map((item) => item.agent)}
-      currentAgents={currentAgents}
-      summary={summary}
-      label={
-        summary
-          ? undefined
-          : t(
-              execution.success && execution.data.continued
-                ? 'chat.agents.continued'
-                : 'chat.agents.created',
-            )
-      }
-      readOnly={activity.payload.historical === true}
-      onOpen={(agent) => {
-        if (workspace) void openSubagent(workspace, activity.threadId, agent);
-      }}
-      onAction={(agent, action) => {
-        if (agent.threadId)
-          void manageChatAgent({
-            parentThreadId: activity.threadId,
-            threadId: agent.threadId,
-            action,
-          });
-      }}
-    />
+    <div className="w-full min-w-0" data-chat-agent-summary={summary ? turnId : undefined}>
+      {executions.length > 0 && (
+        <ChatAgentList
+          agents={executions.map((item) => item.agent)}
+          currentAgents={currentAgents}
+          summary={summary}
+          label={
+            summary
+              ? undefined
+              : t(
+                  execution.success && execution.data.continued
+                    ? 'chat.agents.continued'
+                    : 'chat.agents.created',
+                )
+          }
+          readOnly={activity.payload.historical === true}
+          onOpen={(agent) => {
+            if (workspace) void openSubagent(workspace, activity.threadId, agent);
+          }}
+          onAction={(agent, action) => {
+            if (agent.threadId)
+              void manageChatAgent({
+                parentThreadId: activity.threadId,
+                threadId: agent.threadId,
+                action,
+              });
+          }}
+        />
+      )}
+      {summary && turnId && (
+        <ChatTurnChanges workspaceId={workspaceId} threadId={activity.threadId} turnId={turnId} />
+      )}
+    </div>
   );
 }
