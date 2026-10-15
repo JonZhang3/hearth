@@ -4,13 +4,13 @@ import { promisify } from 'node:util';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir, homedir } from 'node:os';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import type { ProviderInstanceConfig } from '@hearth/contracts';
 import type { ProviderTerminalLaunch } from './provider-registry.ts';
 import type { SessionMcpAccess } from './managed-mcp.ts';
 import { managedMcpError, allocateSessionMcpAliases } from './managed-mcp.ts';
 import { claudeManagedMcpSettings, claudeNativeMcpNames } from './providers/claude-mcp-settings.ts';
-import { resolvePiSdkDirectory } from './providers/sdk-loader.ts';
+import { resolvePiInstallation } from './providers/pi-installation.ts';
+import { piMcpExtensionSource } from './providers/pi-bridge.ts';
 
 /** Reads effective native names without starting a conversation or connecting MCP transports. */
 export async function readTerminalCodexMcpNames(
@@ -112,9 +112,7 @@ export async function prepareTerminalMcp(
     } else {
       // Disable only the built-in extension to avoid duplicate /mcp registration warnings.
       // Our official loader still preserves trusted project entries and unrelated native servers.
-      const sdk = resolvePiSdkDirectory();
-      const extensionUrl = pathToFileURL(join(sdk, 'dist/extensions/mcp/index.js')).href;
-      const configUrl = pathToFileURL(join(sdk, 'dist/extensions/mcp/config.js')).href;
+      const installation = await resolvePiInstallation(launch.executable, environment, cwd);
       const agentDir =
         environment.PI_CODING_AGENT_DIR || config.agentDir || join(homedir(), '.pi/agent');
       const expandedAgentDir = agentDir.startsWith('~/')
@@ -124,28 +122,7 @@ export async function prepareTerminalMcp(
       const extension = join(directory, 'mcp.mjs');
       await writeFile(
         extension,
-        `
-import { createMcpExtension } from ${JSON.stringify(extensionUrl)};
-import { loadMcpConfig } from ${JSON.stringify(configUrl)};
-const bindings = ${JSON.stringify(bindings)};
-const allocateSessionMcpAliases = ${allocateSessionMcpAliases.toString()};
-export default createMcpExtension({
-  loadConfig(ctx) {
-    const loaded = loadMcpConfig({
-      agentDir: ${JSON.stringify(expandedAgentDir)}, cwd: ctx.cwd,
-      projectTrusted: ctx.isProjectTrusted(),
-    });
-    const aliases = allocateSessionMcpAliases(bindings, new Set(loaded.servers.map(server => server.name)));
-    return { ...loaded, servers: [
-      ...loaded.servers.filter(server => !bindings.some(b => b.name === server.name)),
-      ...aliases.map(b => ({
-        name: b.alias, config: { type: 'http', url: b.url, headers: b.headers, enabled: b.enabled },
-        source: 'Hearth', scope: 'extension',
-      })),
-    ] };
-  },
-});
-`,
+        piMcpExtensionSource(installation, expandedAgentDir, bindings) + '\nexport default mcp;\n',
         { mode: 0o600 },
       );
       args.push('--extension', extension, '--no-mcp');

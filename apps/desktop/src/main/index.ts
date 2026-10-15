@@ -666,9 +666,6 @@ function startRuntime(): void {
       ...process.env,
       HEARTH_DATA_ROOT: hearthDataRoot,
       HEARTH_WORK_ROOT: hearthWorkRoot,
-      HEARTH_PI_SDK_ROOT: app.isPackaged
-        ? path.join(process.resourcesPath, '.pi-sdk')
-        : path.join(app.getAppPath(), '.pi-sdk'),
       HEARTH_RELAY_ASSETS: app.isPackaged
         ? path.join(process.resourcesPath, '.remote-relay')
         : path.join(app.getAppPath(), '.remote-relay'),

@@ -103,59 +103,63 @@ test('Terminal external OpenCode attach refuses managed injection and releases a
   expect(released).toEqual(['terminal:test']);
 });
 
-test('Terminal Pi loads a private official extension with scoped overrides and cleans it up', async () => {
-  const { config, launch, released, access: mcpAccess } = setup('pi');
-  const root = await mkdtemp(join(tmpdir(), 'hearth-terminal-pi-test-'));
-  launch.environment.PI_CODING_AGENT_DIR = root;
-  const native = JSON.stringify({
-    mcpServers: {
-      docs: { url: 'http://127.0.0.1:1/original' },
-      other: { command: 'echo', args: ['native'] },
-    },
-  });
-  await writeFile(join(root, 'mcp.json'), native);
-  const result = await prepareTerminalMcp(mcpAccess, config, launch, 'test');
-  const file = result.args[1]!;
-  try {
-    expect(result.args[0]).toBe('--extension');
-    expect(result.args).toContain('--no-mcp');
-    if (process.platform !== 'win32') expect((await stat(file)).mode & 0o777).toBe(0o600);
-    // The injected extension retains /mcp after the built-in extension is disabled.
-    const extension = await import(file);
-    const commands: string[] = [];
-    extension.default({
-      registerToolRenderer() {},
-      registerTool() {},
-      registerCommand(name: string) {
-        commands.push(name);
+test.skipIf(!process.env.HEARTH_TEST_PI)(
+  'Terminal Pi loads a private official extension with scoped overrides and cleans it up',
+  async () => {
+    const { config, launch, released, access: mcpAccess } = setup('pi');
+    const root = await mkdtemp(join(tmpdir(), 'hearth-terminal-pi-test-'));
+    launch.executable = process.env.HEARTH_TEST_PI!;
+    launch.environment = { ...process.env, PI_CODING_AGENT_DIR: root } as Record<string, string>;
+    const native = JSON.stringify({
+      mcpServers: {
+        docs: { url: 'http://127.0.0.1:1/original' },
+        other: { command: 'echo', args: ['native'] },
       },
-      registerFlag() {},
-      on() {},
     });
-    expect(commands).toContain('mcp');
-    expect(await readFile(join(root, 'mcp.json'), 'utf8')).toBe(native);
-  } finally {
-    result.releaseMcp?.();
-    for (let i = 0; i < 50; i++) {
-      if (
-        !(await access(file).then(
+    await writeFile(join(root, 'mcp.json'), native);
+    const result = await prepareTerminalMcp(mcpAccess, config, launch, 'test');
+    const file = result.args[1]!;
+    try {
+      expect(result.args[0]).toBe('--extension');
+      expect(result.args).toContain('--no-mcp');
+      if (process.platform !== 'win32') expect((await stat(file)).mode & 0o777).toBe(0o600);
+      // The injected extension retains /mcp after the built-in extension is disabled.
+      const extension = await import(file);
+      const commands: string[] = [];
+      extension.default({
+        registerToolRenderer() {},
+        registerTool() {},
+        registerCommand(name: string) {
+          commands.push(name);
+        },
+        registerFlag() {},
+        on() {},
+      });
+      expect(commands).toContain('mcp');
+      expect(await readFile(join(root, 'mcp.json'), 'utf8')).toBe(native);
+    } finally {
+      result.releaseMcp?.();
+      for (let i = 0; i < 50; i++) {
+        if (
+          !(await access(file).then(
+            () => true,
+            () => false,
+          ))
+        )
+          break;
+        await Bun.sleep(10);
+      }
+      expect(
+        await access(file).then(
           () => true,
           () => false,
-        ))
-      )
-        break;
-      await Bun.sleep(10);
+        ),
+      ).toBe(false);
+      expect(released).toEqual(['terminal:test']);
+      await rm(root, { recursive: true, force: true });
     }
-    expect(
-      await access(file).then(
-        () => true,
-        () => false,
-      ),
-    ).toBe(false);
-    expect(released).toEqual(['terminal:test']);
-    await rm(root, { recursive: true, force: true });
-  }
-});
+  },
+);
 
 for (const collision of [false, true])
   test.skipIf(!process.env.HEARTH_TEST_CODEX)(
@@ -206,11 +210,11 @@ for (const collision of [false, true])
     },
   );
 
-test.skipIf(!process.env.HEARTH_TEST_NODE && !process.env.HEARTH_TEST_PI)(
+test.skipIf(!process.env.HEARTH_TEST_PI)(
   'Pi CLI loads the generated extension and connects the session override',
   async () => {
-    const { resolvePiSdkDirectory } = await import('./providers/sdk-loader.ts');
     const { config, launch, access: mcpAccess } = setup('pi');
+    launch.executable = process.env.HEARTH_TEST_PI!;
     const root = await mkdtemp(join(tmpdir(), 'hearth-terminal-pi-cli-'));
     let calls = 0;
     const upstream = Bun.serve({
@@ -248,15 +252,7 @@ test.skipIf(!process.env.HEARTH_TEST_NODE && !process.env.HEARTH_TEST_PI)(
     await writeFile(join(root, 'mcp.json'), original);
     const result = await prepareTerminalMcp(mcpAccess, config, launch, 'test', root);
     const child = Bun.spawn(
-      [
-        ...(process.env.HEARTH_TEST_PI
-          ? [process.env.HEARTH_TEST_PI]
-          : [process.env.HEARTH_TEST_NODE!, join(resolvePiSdkDirectory(), 'dist/cli.js')]),
-        '--mode',
-        'rpc',
-        '--no-session',
-        ...result.args,
-      ],
+      [process.env.HEARTH_TEST_PI!, '--mode', 'rpc', '--no-session', ...result.args],
       {
         cwd: root,
         env: result.environment,

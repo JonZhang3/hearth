@@ -9,13 +9,7 @@ export default defineConfig({
   build: {
     rollupOptions: {
       // Native modules stay outside the bundle; optional CPU probing uses its JavaScript fallback.
-      external: [
-        'node-pty',
-        '@parcel/watcher',
-        'cpu-features',
-        '@earendil-works/pi-coding-agent',
-        '@earendil-works/pi-ai',
-      ],
+      external: ['node-pty', '@parcel/watcher', 'cpu-features'],
     },
   },
   resolve: {

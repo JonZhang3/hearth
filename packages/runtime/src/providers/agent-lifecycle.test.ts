@@ -368,7 +368,7 @@ for (const [reason, expected] of [
     adapter.queue.push = (event: any) => events.push(event);
     const context: any = {
       session: session('pi'),
-      sdkSession: { sessionId: 'native', getSessionStats: () => ({}) },
+      cliSession: { sessionId: 'native', getSessionStats: () => ({}) },
       usagePollGeneration: 0,
     };
     adapter.handleEvent(context, {
@@ -387,7 +387,7 @@ test('Pi retry success replaces a provisional failure and prompt rejection canno
   adapter.queue.push = (event: any) => events.push(event);
   const context: any = {
     session: session('pi'),
-    sdkSession: { sessionId: 'native', getSessionStats: () => ({}) },
+    cliSession: { sessionId: 'native', getSessionStats: () => ({}) },
     usagePollGeneration: 0,
     promptPending: true,
   };

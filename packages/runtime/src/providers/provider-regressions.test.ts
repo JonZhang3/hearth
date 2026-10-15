@@ -19,7 +19,7 @@ import { claudeModelsFromSdk } from './claude-model-catalog';
 import { CodexAdapter, hasCodexRolloutOwner, mapCodexAuth } from './codex';
 import { CodexAppServerClient } from './codex/client';
 import { OpenCodeAdapter, projectOpenCodeContextUsage } from './opencode';
-import { filterPiModelsForRuntime, PiAdapter, resolvePiSessionDirectory } from './pi';
+import { PiAdapter, resolvePiSessionDirectory } from './pi';
 import { hasNativeSessionProcess } from './native-session-access';
 
 const threadId = ThreadIdSchema.parse('thread-1');
@@ -655,74 +655,77 @@ describe('provider regression coverage', () => {
     expect(sourceMessages).toHaveLength(4);
   });
 
-  test('Pi forks a real session file before an entry without changing the source', async () => {
-    const root = mkdtempSync(join(tmpdir(), 'hearth-pi-branch-'));
-    const sourceFile = join(root, 'source.jsonl');
-    const timestamp = new Date().toISOString();
-    const source =
-      [
-        { type: 'session', version: 3, id: randomUUID(), timestamp, cwd: root },
-        ...['first', 'reply', 'edited', 'old reply'].map((text, index) => ({
-          type: 'message',
-          id: `entry-${index}`,
-          parentId: index ? `entry-${index - 1}` : null,
-          timestamp,
-          message: {
-            role: index % 2 ? 'assistant' : 'user',
-            content: [{ type: 'text', text }],
-            timestamp: Date.now(),
-            ...(index % 2
-              ? {
-                  api: 'openai-responses',
-                  provider: 'openai',
-                  model: 'gpt-5',
-                  stopReason: 'stop',
-                  usage: {
-                    input: 0,
-                    output: 0,
-                    cacheRead: 0,
-                    cacheWrite: 0,
-                    totalTokens: 0,
-                    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-                  },
-                }
-              : {}),
+  test.skipIf(!process.env.HEARTH_TEST_PI)(
+    'Pi forks a real session file before an entry without changing the source',
+    async () => {
+      const root = mkdtempSync(join(tmpdir(), 'hearth-pi-branch-'));
+      const sourceFile = join(root, 'source.jsonl');
+      const timestamp = new Date().toISOString();
+      const source =
+        [
+          { type: 'session', version: 3, id: randomUUID(), timestamp, cwd: root },
+          ...['first', 'reply', 'edited', 'old reply'].map((text, index) => ({
+            type: 'message',
+            id: `entry-${index}`,
+            parentId: index ? `entry-${index - 1}` : null,
+            timestamp,
+            message: {
+              role: index % 2 ? 'assistant' : 'user',
+              content: [{ type: 'text', text }],
+              timestamp: Date.now(),
+              ...(index % 2
+                ? {
+                    api: 'openai-responses',
+                    provider: 'openai',
+                    model: 'gpt-5',
+                    stopReason: 'stop',
+                    usage: {
+                      input: 0,
+                      output: 0,
+                      cacheRead: 0,
+                      cacheWrite: 0,
+                      totalTokens: 0,
+                      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+                    },
+                  }
+                : {}),
+            },
+          })),
+        ]
+          .map((row) => JSON.stringify(row))
+          .join('\n') + '\n';
+      writeFileSync(sourceFile, source);
+      const adapter = new PiAdapter({ ...config('pi'), agentDir: join(root, 'agent') }) as any;
+      const target = ThreadIdSchema.parse('child');
+      try {
+        adapter.sessions.set(threadId, {
+          session: { ...session('pi'), cwd: root },
+          cliSession: { sessionFile: sourceFile },
+        });
+        const child = await adapter.forkContext({
+          threadId,
+          targetThreadId: target,
+          entryId: 'entry-2',
+          position: 'before',
+        });
+        const history = await adapter.readHistory(
+          {
+            nativeSessionId: child.resumeCursor.sessionId,
+            locator: child.resumeCursor.sessionFile,
+            createdAt: child.createdAt,
+            updatedAt: child.updatedAt,
           },
-        })),
-      ]
-        .map((row) => JSON.stringify(row))
-        .join('\n') + '\n';
-    writeFileSync(sourceFile, source);
-    const adapter = new PiAdapter({ ...config('pi'), agentDir: root }) as any;
-    const target = ThreadIdSchema.parse('child');
-    try {
-      adapter.sessions.set(threadId, {
-        session: { ...session('pi'), cwd: root },
-        sdkSession: { sessionFile: sourceFile },
-      });
-      const child = await adapter.forkContext({
-        threadId,
-        targetThreadId: target,
-        entryId: 'entry-2',
-        position: 'before',
-      });
-      const history = await adapter.readHistory(
-        {
-          nativeSessionId: child.resumeCursor.sessionId,
-          locator: child.resumeCursor.sessionFile,
-          createdAt: child.createdAt,
-          updatedAt: child.updatedAt,
-        },
-        root,
-      );
-      expect(history.messages.map((message: any) => message.content)).toEqual(['first', 'reply']);
-      expect(child.resumeCursor.sessionFile).not.toBe(sourceFile);
-      expect(readFileSync(sourceFile, 'utf8')).toBe(source);
-    } finally {
-      await adapter.stopSession(target);
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
+          root,
+        );
+        expect(history.messages.map((message: any) => message.content)).toEqual(['first', 'reply']);
+        expect(child.resumeCursor.sessionFile).not.toBe(sourceFile);
+        expect(readFileSync(sourceFile, 'utf8')).toBe(source);
+      } finally {
+        await adapter.stopSession(target);
+        rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
   test('Codex history mirrors generated names and falls back to the native preview', async () => {
     const adapter = new CodexAdapter(config('codex')) as any;
     adapter.createClient = () => ({
@@ -788,114 +791,119 @@ describe('provider regression coverage', () => {
     );
   });
 
-  test('Pi history retains native tool metadata and direct image blocks', async () => {
-    const directory = mkdtempSync(join(tmpdir(), 'hearth-pi-history-'));
-    const file = join(directory, 'session.jsonl');
-    const timestamp = '2026-09-14T08:00:00.000Z';
-    try {
-      writeFileSync(
-        file,
-        [
-          { type: 'session', version: 3, id: 'pi-history', timestamp, cwd: directory },
-          {
-            type: 'message',
-            id: 'user-1',
-            parentId: null,
-            timestamp,
-            message: {
-              role: 'user',
-              content: [
-                { type: 'text', text: 'Inspect this image' },
-                { type: 'image', data: 'cG5n', mimeType: 'image/png' },
-              ],
-              timestamp: Date.parse(timestamp),
+  test.skipIf(!process.env.HEARTH_TEST_PI)(
+    'Pi history retains native tool metadata and direct image blocks',
+    async () => {
+      const directory = mkdtempSync(join(tmpdir(), 'hearth-pi-history-'));
+      const file = join(directory, 'session.jsonl');
+      const timestamp = '2026-09-14T08:00:00.000Z';
+      try {
+        writeFileSync(
+          file,
+          [
+            { type: 'session', version: 3, id: 'pi-history', timestamp, cwd: directory },
+            {
+              type: 'message',
+              id: 'user-1',
+              parentId: null,
+              timestamp,
+              message: {
+                role: 'user',
+                content: [
+                  { type: 'text', text: 'Inspect this image' },
+                  { type: 'image', data: 'cG5n', mimeType: 'image/png' },
+                ],
+                timestamp: Date.parse(timestamp),
+              },
             },
-          },
-          {
-            type: 'message',
-            id: 'assistant-1',
-            parentId: 'user-1',
-            timestamp,
-            message: {
-              role: 'assistant',
-              content: [
-                {
-                  type: 'toolCall',
-                  id: 'call-1',
-                  name: 'read',
-                  arguments: { path: 'src/index.ts' },
-                },
-              ],
-              provider: 'openai',
-              model: 'gpt-5',
-              timestamp: Date.parse(timestamp),
+            {
+              type: 'message',
+              id: 'assistant-1',
+              parentId: 'user-1',
+              timestamp,
+              message: {
+                role: 'assistant',
+                content: [
+                  {
+                    type: 'toolCall',
+                    id: 'call-1',
+                    name: 'read',
+                    arguments: { path: 'src/index.ts' },
+                  },
+                ],
+                provider: 'openai',
+                model: 'gpt-5',
+                timestamp: Date.parse(timestamp),
+              },
             },
-          },
-          {
-            type: 'message',
-            id: 'result-1',
-            parentId: 'assistant-1',
-            timestamp,
-            message: {
-              role: 'toolResult',
-              toolCallId: 'call-1',
-              toolName: 'read',
-              content: [{ type: 'text', text: 'file content' }],
-              isError: false,
-              timestamp: Date.parse(timestamp),
+            {
+              type: 'message',
+              id: 'result-1',
+              parentId: 'assistant-1',
+              timestamp,
+              message: {
+                role: 'toolResult',
+                toolCallId: 'call-1',
+                toolName: 'read',
+                content: [{ type: 'text', text: 'file content' }],
+                isError: false,
+                timestamp: Date.parse(timestamp),
+              },
             },
-          },
-          {
-            type: 'message',
-            id: 'assistant-2',
-            parentId: 'result-1',
-            timestamp,
-            message: {
-              role: 'assistant',
-              content: [{ type: 'text', text: '<proposed_plan>\n# Final plan\n</proposed_plan>' }],
-              provider: 'openai',
-              model: 'gpt-5',
-              timestamp: Date.parse(timestamp),
+            {
+              type: 'message',
+              id: 'assistant-2',
+              parentId: 'result-1',
+              timestamp,
+              message: {
+                role: 'assistant',
+                content: [
+                  { type: 'text', text: '<proposed_plan>\n# Final plan\n</proposed_plan>' },
+                ],
+                provider: 'openai',
+                model: 'gpt-5',
+                timestamp: Date.parse(timestamp),
+              },
             },
-          },
-        ]
-          .map((row) => JSON.stringify(row))
-          .join('\n') + '\n',
-      );
+          ]
+            .map((row) => JSON.stringify(row))
+            .join('\n') + '\n',
+        );
 
-      const transcript = await new PiAdapter(config('pi')).readHistory(
-        {
-          nativeSessionId: 'pi-history',
-          locator: file,
-          title: 'Pi history',
-          createdAt: timestamp,
-          updatedAt: timestamp,
-          messageCount: 3,
-        },
-        directory,
-      );
+        const transcript = await new PiAdapter(config('pi')).readHistory(
+          {
+            nativeSessionId: 'pi-history',
+            locator: file,
+            title: 'Pi history',
+            createdAt: timestamp,
+            updatedAt: timestamp,
+            messageCount: 3,
+          },
+          directory,
+        );
 
-      expect(transcript.messages[0]?.images).toEqual([{ name: 'Imported image', data: 'cG5n' }]);
-      expect(transcript.messages.at(-1)?.content).toContain('<proposed_plan>');
-      expect(transcript.activities).toEqual([
-        expect.objectContaining({
-          sourceOrdinal: 1,
-          title: 'read',
-          toolCallId: 'call-1',
-          status: 'done',
-        }),
-        expect.objectContaining({
-          sourceOrdinal: 2,
-          title: 'read',
-          toolCallId: 'call-1',
-          detail: 'file content',
-          status: 'done',
-        }),
-      ]);
-    } finally {
-      rmSync(directory, { recursive: true, force: true });
-    }
-  });
+        expect(transcript.messages[0]?.images).toEqual([{ name: 'Imported image', data: 'cG5n' }]);
+        expect(transcript.messages.at(-1)?.content).toContain('<proposed_plan>');
+        expect(transcript.activities).toEqual([
+          expect.objectContaining({
+            sourceOrdinal: 1,
+            title: 'read',
+            toolCallId: 'call-1',
+            status: 'done',
+          }),
+          expect.objectContaining({
+            sourceOrdinal: 2,
+            title: 'read',
+            toolCallId: 'call-1',
+            detail: 'file content',
+            status: 'done',
+          }),
+        ]);
+      } finally {
+        rmSync(directory, { recursive: true, force: true });
+      }
+    },
+  );
 
   test('OpenCode history retains the latest native assistant model', async () => {
     const adapter = new OpenCodeAdapter(config('opencode')) as any;
@@ -1338,7 +1346,7 @@ describe('provider regression coverage', () => {
     const pi = new PiAdapter(config('pi')) as any;
     pi.sessions.set(threadId, {
       session: session('pi'),
-      sdkSession: {
+      cliSession: {
         sessionId: 'native',
         prompt: async () => undefined,
       },
@@ -1379,7 +1387,7 @@ describe('provider regression coverage', () => {
       context: {},
       invoke: () =>
         pi.handleEvent(
-          { session: session('pi'), sdkSession: { sessionId: 'pi-session' } },
+          { session: session('pi'), cliSession: { sessionId: 'pi-session' } },
           {
             type: 'message_update',
             assistantMessageEvent: { type: 'toolcall_delta', delta: '{"path":"secret.ts"}' },
@@ -1462,7 +1470,7 @@ describe('provider regression coverage', () => {
     const adapter = new PiAdapter(config('pi')) as any;
     const emitted: any[] = [];
     adapter.queue.push = (event: any) => emitted.push(event);
-    const context = { session: session('pi'), sdkSession: { sessionId: 'pi-session' } };
+    const context = { session: session('pi'), cliSession: { sessionId: 'pi-session' } };
 
     adapter.handleEvent(context, {
       type: 'message_update',
@@ -1541,7 +1549,7 @@ describe('provider regression coverage', () => {
 
     const piContext = {
       session: { ...session('pi'), activeTurnId: compactionTurnId },
-      sdkSession: { sessionId: 'pi-session' },
+      cliSession: { sessionId: 'pi-session' },
       manualCompaction: false,
     };
     pi.handleEvent(piContext, { type: 'compaction_start', reason: 'threshold' });
@@ -1668,7 +1676,7 @@ describe('provider regression coverage', () => {
     adapter.queue.push = (event: any) => emitted.push(event);
     const context = {
       session: { ...session('pi'), activeTurnId: 'turn-compaction' },
-      sdkSession: { sessionId: 'pi-session' },
+      cliSession: { sessionId: 'pi-session' },
       manualCompaction: false,
     };
 
@@ -1713,11 +1721,11 @@ describe('provider regression coverage', () => {
       adapter.queue.push = (event: any) => emitted.push(event);
 
     adapters.pi.handleEvent(
-      { session: session('pi'), sdkSession: { sessionId: 'pi-session' } },
+      { session: session('pi'), cliSession: { sessionId: 'pi-session' } },
       { type: 'message_update', assistantMessageEvent: { type: 'text_delta', delta: 'pi' } },
     );
     adapters.pi.handleEvent(
-      { session: session('pi'), sdkSession: { sessionId: 'pi-session' } },
+      { session: session('pi'), cliSession: { sessionId: 'pi-session' } },
       {
         type: 'tool_execution_start',
         toolCallId: 'pi-tool',
@@ -2745,58 +2753,20 @@ describe('provider regression coverage', () => {
     expect(models[0].reasoningEfforts).toEqual(['minimal', 'low', 'medium', 'high', 'xhigh']);
   });
 
-  test('Pi exposes only CLI models supported by its bundled runtime', () => {
-    const models = [
-      { id: 'deepseek/deepseek-flash', name: 'Flash', provider: 'deepseek' },
-      { id: 'deepseek/deepseek-v4-pro', name: 'Pro', provider: 'deepseek' },
-    ] as ProviderModel[];
-
-    expect(
-      filterPiModelsForRuntime(models, {
-        getModels: () => [{ provider: 'deepseek', id: 'deepseek-v4-pro' }],
-      }).map(({ id }) => id),
-    ).toEqual(['deepseek/deepseek-v4-pro']);
-  });
-
-  test('Pi resolves session models through the current SDK model runtime', async () => {
+  test('Pi retains CLI models without a bundled catalog intersection', () => {
     const adapter = new PiAdapter(config('pi')) as any;
-    const selected = { provider: 'deepseek', id: 'deepseek-flash' };
-    let createdWith: Record<string, unknown> | undefined;
-    const sdk = {
-      createCodemodeExtension: () => () => undefined,
-      createToolSearchExtension: () => () => undefined,
-      createMcpExtension: () => () => undefined,
-      createAgentSessionServices: async () => ({
-        modelRuntime: {
-          getModel: (provider: string, modelId: string) =>
-            provider === selected.provider && modelId === selected.id ? selected : undefined,
-        },
-        diagnostics: [],
-      }),
-      createAgentSessionFromServices: async (options: Record<string, unknown>) => {
-        createdWith = options;
-        return { session: {} };
+    const models = adapter.parseRpcModels({
+      data: {
+        models: [
+          { provider: 'deepseek', id: 'deepseek-flash' },
+          { provider: 'deepseek', id: 'deepseek-v4-pro' },
+        ],
       },
-      createAgentSessionRuntime: (factory: (options: unknown) => unknown, options: unknown) =>
-        factory(options),
-    };
-
-    await adapter.createSessionRuntime(
-      sdk,
-      {
-        threadId,
-        providerInstanceId: ProviderInstanceIdSchema.parse('pi'),
-        cwd: '/tmp/hearth-provider-test',
-        runtimeMode: 'provider-default',
-        modelSelection: {
-          instanceId: ProviderInstanceIdSchema.parse('pi'),
-          model: 'deepseek/deepseek-flash',
-        },
-      },
-      {},
-    );
-
-    expect(createdWith?.model).toBe(selected);
+    });
+    expect(models.map((model: ProviderModel) => model.id)).toEqual([
+      'deepseek/deepseek-flash',
+      'deepseek/deepseek-v4-pro',
+    ]);
   });
 
   test('Pi remains available without account authentication', async () => {
@@ -3278,7 +3248,7 @@ test('Provider adapters normalize context usage before emitting runtime events',
   pi.handleEvent(
     {
       session: { ...session('pi'), activeTurnId: 'turn' },
-      sdkSession: {
+      cliSession: {
         sessionId: 'native',
         getSessionStats: () => ({ contextUsage: { tokens: 300, contextWindow: 8_000 } }),
       },
@@ -3286,8 +3256,9 @@ test('Provider adapters normalize context usage before emitting runtime events',
     },
     { type: 'agent_settled' },
   );
-  expect(piEvents.map((event) => event.type)).toEqual(['pi.usage.updated', 'turn.completed']);
-  expect(piEvents[0].payload).toEqual({ usedTokens: 300, maxTokens: 8_000 });
+  await Promise.resolve();
+  expect(piEvents.map((event) => event.type)).toEqual(['turn.completed', 'pi.usage.updated']);
+  expect(piEvents[1].payload).toEqual({ usedTokens: 300, maxTokens: 8_000 });
 });
 
 test('OpenCode context usage includes generated and cached tokens with a total fallback', () => {
