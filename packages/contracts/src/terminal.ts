@@ -216,6 +216,12 @@ export type TerminalCreateResult = z.infer<typeof TerminalCreateResultSchema>;
 
 export const TerminalWriteParamsSchema = z.object({
   sessionId: TerminalSessionIdSchema,
+  // Optional correlation only; never forwarded into the PTY input stream.
+  traceId: z
+    .string()
+    .max(80)
+    .regex(/^[a-zA-Z0-9-]+$/)
+    .optional(),
   data: z
     .string()
     .refine(

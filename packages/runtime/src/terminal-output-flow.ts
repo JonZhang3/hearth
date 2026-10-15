@@ -1,3 +1,4 @@
+import { terminalTrace } from './terminal-diagnostics';
 import type {
   TerminalDataEvent,
   TerminalSessionId,
@@ -24,7 +25,9 @@ interface TerminalOutputFlowOptions {
   resumeProducer(): void;
 }
 
-function splitUtf8(value: string): string[] {
+/** Splits PTY output at UTF-8 boundaries; small chunks avoid a per-character copy. */
+export function splitTerminalOutput(value: string): string[] {
+  if (Buffer.byteLength(value, 'utf8') <= MAX_EVENT_BYTES) return value ? [value] : [];
   const chunks: string[] = [];
   let current = '';
   let bytes = 0;
@@ -83,7 +86,7 @@ export class TerminalOutputFlow {
   }
 
   ingest(data: string): void {
-    for (const part of splitUtf8(data)) {
+    for (const part of splitTerminalOutput(data)) {
       const bytes = Buffer.byteLength(part, 'utf8');
       this.pending.push({ sequence: this.nextSequence++, data: part, bytes });
       this.pendingBytes += bytes;
@@ -158,6 +161,12 @@ export class TerminalOutputFlow {
       this.pendingBytes -= chunk.bytes;
       this.inFlight.set(chunk.sequence, chunk.bytes);
       this.inFlightBytes += chunk.bytes;
+      terminalTrace?.record('output-published', {
+        sessionId: this.options.sessionId,
+        sequence: chunk.sequence,
+        bytes: chunk.bytes,
+        pending: this.pendingBytes + this.queuedBytes,
+      });
       this.options.publishData({
         eventId: crypto.randomUUID(),
         createdAt: new Date().toISOString(),
@@ -172,6 +181,10 @@ export class TerminalOutputFlow {
   }
 
   private requestSnapshot(reason: TerminalSnapshotRequiredEvent['reason']): void {
+    terminalTrace?.record('snapshot-required', {
+      sessionId: this.options.sessionId,
+      sequence: this.latestSequence,
+    });
     this.options.requireSnapshot({
       eventId: crypto.randomUUID(),
       createdAt: new Date().toISOString(),
@@ -185,9 +198,17 @@ export class TerminalOutputFlow {
   private updateProducerState(): void {
     const retainedBytes = this.queuedBytes + this.pendingBytes;
     if (!this.producerPaused && retainedBytes >= PAUSE_PENDING_BYTES) {
+      terminalTrace?.record('producer-paused', {
+        sessionId: this.options.sessionId,
+        pending: retainedBytes,
+      });
       this.producerPaused = true;
       this.options.pauseProducer();
     } else if (this.producerPaused && retainedBytes <= RESUME_PENDING_BYTES) {
+      terminalTrace?.record('producer-resumed', {
+        sessionId: this.options.sessionId,
+        pending: retainedBytes,
+      });
       this.producerPaused = false;
       this.options.resumeProducer();
     }

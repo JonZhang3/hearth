@@ -1,3 +1,4 @@
+import { terminalTrace } from './terminal-diagnostics';
 import { userErrorMessage } from '../../user-error-message';
 import { resolveAppearance } from '../../theme/color-theme-state';
 import { fontFamilyStack } from '../../theme/typography-state';
@@ -61,7 +62,9 @@ import { ContentFindBar } from '../shortcuts/content-find-bar';
 import { matchesPointerShortcut } from '../shortcuts/shortcut-registry';
 import { createStableTerminalFitScheduler } from './terminal-fit-scheduler';
 import { terminalExitMarker } from './terminal-exit-marker';
-import { splitTerminalInput } from './terminal-input';
+import { TerminalInputQueue } from './terminal-input';
+import { attachTerminalWheel } from './terminal-wheel';
+import { TerminalOutputScheduler } from './terminal-output-scheduler';
 import {
   createTerminalGeometryStability,
   decideInitialTerminalMeasurement,
@@ -79,6 +82,8 @@ import { createTerminalTabTitle } from './terminal-tab-title';
 import { parseTerminalCwd } from './terminal-cwd';
 import {
   shouldAttachTerminalWebgl,
+  presentTerminalSurface,
+  watchTerminalContextLoss,
   unsupportedTerminalCapabilityResponse,
 } from './terminal-compatibility';
 import {
@@ -216,6 +221,7 @@ export function TerminalTabView({
   const linkMenuInvocationRef = useRef(false);
   const pendingSelectAllRef = useRef(false);
   const activeRef = useRef(active);
+  const resetWheelRef = useRef<() => void>(() => undefined);
   const releaseAgentLaunchRef = useRef<() => void>(() => undefined);
   const onDefaultTitleResolvedRef = useRef(onDefaultTitleResolved);
   const onParkReadyChangeRef = useRef(onParkReadyChange);
@@ -349,6 +355,8 @@ export function TerminalTabView({
   useEffect(() => {
     const sessionId = sessionIdRef.current;
     if (!sessionId) return;
+    if (!active) resetWheelRef.current();
+    terminalTrace?.record('visibility', { sessionId, visible: active });
     void window.hearth.terminal.setVisibility({ sessionId, visible: active }).then(() => {
       if (activeRef.current) releaseAgentLaunchRef.current();
     });
@@ -393,6 +401,7 @@ export function TerminalTabView({
     let sessionId: TerminalSessionId | undefined;
     let attachedSessionId: TerminalSessionId | undefined;
     let writable = false;
+    let agentKind: string | undefined;
     let reattachTimer: ReturnType<typeof setTimeout> | undefined;
     let fitFrame: number | undefined;
     let webglRefreshFrame: number | undefined;
@@ -409,7 +418,56 @@ export function TerminalTabView({
     const pendingData: TerminalDataEvent[] = [];
     const clearPendingData: TerminalDataEvent[] = [];
     let clearOperation: Promise<void> | undefined;
-    let inputQueue = Promise.resolve();
+    const project = useAppStore
+      .getState()
+      .projects.find((entry) => entry.workspaces.some((workspace) => workspace.id === workspaceId));
+    const workspace = project?.workspaces.find((entry) => entry.id === workspaceId);
+    const executionHost = project?.hostBindings?.find(
+      (binding) => binding.id === workspace?.bindingId,
+    )?.host;
+    const inputTracePrefix = terminalTrace ? crypto.randomUUID() : '';
+    let inputTraceSequence = 0;
+    const inputQueue = new TerminalInputQueue(
+      (id, data) => {
+        const traceId = terminalTrace ? `${inputTracePrefix}-${++inputTraceSequence}` : undefined;
+        const started = terminalTrace ? performance.now() : 0;
+        terminalTrace?.record('input-sent', {
+          sessionId: id,
+          id: traceId,
+          bytes: new TextEncoder().encode(data).length,
+        });
+        const result = window.hearth.terminal.write({
+          sessionId: id as TerminalSessionId,
+          data,
+          ...(traceId ? { traceId } : {}),
+        });
+        if (terminalTrace)
+          void result.then(
+            () =>
+              terminalTrace?.record('input-ack', {
+                sessionId: id,
+                id: traceId,
+                elapsedMs: performance.now() - started,
+              }),
+            () =>
+              terminalTrace?.record('input-error', {
+                sessionId: id,
+                id: traceId,
+                elapsedMs: performance.now() - started,
+              }),
+          );
+        return result;
+      },
+      (id) => !disposed && writable && sessionId === id,
+      (id, reason) => {
+        if (!disposed && sessionId === id)
+          setError(userErrorMessage(reason, 'workspaceErrors.terminalUnavailable'));
+      },
+      pane.target.kind === 'local' && executionHost?.kind === 'local' ? 4 : 1,
+      terminalTrace
+        ? (pending, count) => terminalTrace?.record('input-queue', { sessionId, pending, count })
+        : undefined,
+    );
     let readySessionId: TerminalSessionId | undefined;
     let readyInFlightSessionId: TerminalSessionId | undefined;
     const terminal = new Terminal({
@@ -466,6 +524,7 @@ export function TerminalTabView({
     };
     const links = new WebLinksAddon((event, uri) => activateLink(event, { kind: 'url', url: uri }));
     let webgl: WebglAddon | undefined;
+    let disposeWebglContextLoss: (() => void) | undefined;
     terminal.loadAddon(fit);
     terminal.loadAddon(searchAddon);
     const searchSubscription = searchAddon.onDidChangeResults(({ resultIndex, resultCount }) => {
@@ -473,6 +532,60 @@ export function TerminalTabView({
     });
     terminal.loadAddon(links);
     terminal.open(host);
+    const wheel = attachTerminalWheel(
+      terminal,
+      (data, transient) => {
+        if (!sessionId || !writable) return;
+        if (transient) inputQueue.enqueueTransient(sessionId, data);
+        else inputQueue.enqueue(sessionId, data);
+      },
+      {
+        protectedInput: () => agentKind === 'claude',
+        isActive: () => activeRef.current && writable,
+        canSend: () => inputQueue.canAcceptTransient(),
+        discard: () => inputQueue.discardTransient(),
+        observe: terminalTrace
+          ? (stage, count) => terminalTrace?.record(stage, { sessionId, count })
+          : undefined,
+      },
+    );
+    resetWheelRef.current = wheel.reset;
+    let syncStarted: number | undefined;
+    const traceParsed = terminalTrace
+      ? terminal.onWriteParsed(() => {
+          const sync = terminal.modes.synchronizedOutputMode;
+          if (sync && syncStarted === undefined) syncStarted = performance.now();
+          terminalTrace?.record('sync-state', {
+            sessionId,
+            sequence: lastSequence,
+            sync,
+            elapsedMs: syncStarted === undefined ? 0 : performance.now() - syncStarted,
+          });
+          if (!sync) syncStarted = undefined;
+        })
+      : undefined;
+    const traceRender = terminalTrace
+      ? terminal.onRender(() =>
+          terminalTrace?.record('render', {
+            sessionId,
+            sequence: lastSequence,
+            sync: terminal.modes.synchronizedOutputMode,
+            visible: activeRef.current,
+          }),
+        )
+      : undefined;
+    const longTasks =
+      terminalTrace && PerformanceObserver.supportedEntryTypes.includes('longtask')
+        ? new PerformanceObserver((list) => {
+            for (const entry of list.getEntries())
+              terminalTrace?.record('long-task', {
+                sessionId,
+                elapsedMs: entry.duration,
+                visible: activeRef.current,
+              });
+          })
+        : undefined;
+    longTasks?.observe({ type: 'longtask' });
     const scrollbarActivity = createScrollbarActivity();
     const syncScrollbarOverflow = (): boolean => {
       const overflow = hasTerminalScrollbarOverflow(terminal.buffer.active.baseY);
@@ -523,17 +636,7 @@ export function TerminalTabView({
     const forwardInput = (data: string): void => {
       const targetSessionId = sessionId;
       if (!targetSessionId || !writable) return;
-      const chunks = splitTerminalInput(data);
-      inputQueue = inputQueue
-        .then(async () => {
-          for (const chunk of chunks) {
-            await window.hearth.terminal.write({ sessionId: targetSessionId, data: chunk });
-          }
-        })
-        .catch((reason) => {
-          if (!disposed && sessionId === targetSessionId)
-            setError(userErrorMessage(reason, 'workspaceErrors.terminalUnavailable'));
-        });
+      inputQueue.enqueue(targetSessionId, data);
     };
     const terminfoHandler = terminal.parser.registerDcsHandler(
       { intermediates: '+', final: 'q' },
@@ -598,7 +701,34 @@ export function TerminalTabView({
       return true;
     });
 
+    const reportOutputFailure = (reason: unknown): void => {
+      if (disposed) return;
+      setError(userErrorMessage(reason, 'workspaceErrors.terminalUnavailable'));
+      onParkReadyChangeRef.current(true);
+    };
+    let parserRecoveryAttempted = false;
+    const outputScheduler = new TerminalOutputScheduler(terminal, {
+      isVisible: () => activeRef.current,
+      observe: terminalTrace
+        ? (stage, fields) => terminalTrace?.record(stage, { sessionId, ...fields })
+        : undefined,
+      onFailure: (reason) => {
+        if (disposed) return;
+        const id = sessionId;
+        if (!id || parserRecoveryAttempted) {
+          setError(userErrorMessage(reason, 'workspaceErrors.terminalUnavailable'));
+          return;
+        }
+        parserRecoveryAttempted = true;
+        void hydrate(id).catch(reportOutputFailure);
+      },
+    });
     const acknowledge = (event: TerminalDataEvent) => {
+      terminalTrace?.record('renderer-parsed', {
+        sessionId: event.sessionId,
+        sequence: event.sequence,
+        bytes: event.byteLength,
+      });
       processedBytes += event.byteLength;
       void window.hearth.terminal.ackData({
         sessionId: event.sessionId,
@@ -607,19 +737,24 @@ export function TerminalTabView({
       });
     };
     const renderData = (event: TerminalDataEvent) => {
+      terminalTrace?.record('renderer-received', {
+        sessionId: event.sessionId,
+        sequence: event.sequence,
+        bytes: event.byteLength,
+      });
       if (event.sequence <= lastSequence) return;
       if (event.sequence !== lastSequence + 1) {
-        void hydrate(event.sessionId);
+        void hydrate(event.sessionId).catch(reportOutputFailure);
         return;
       }
       lastSequence = event.sequence;
       keyboardModeRef.current.scan(event.data);
-      terminal.write(event.data, () => acknowledge(event));
+      outputScheduler.write(event.data, () => acknowledge(event));
     };
     const renderExit = () => {
       if (!hydrated || !exit || exitRenderedGeneration === outputLifecycle.generation) return;
       exitRenderedGeneration = outputLifecycle.generation;
-      terminal.write(terminalExitMarker(exit));
+      outputScheduler.write(terminalExitMarker(exit));
     };
     /** Releases a deferred Provider only after this visible xterm can return terminal responses. */
     const releaseAgentLaunchIfReady = async (id: TerminalSessionId): Promise<void> => {
@@ -633,7 +768,7 @@ export function TerminalTabView({
         readyInFlightSessionId === id
       )
         return;
-      await inputQueue;
+      await inputQueue.waitForDrain();
       if (disposed || sessionId !== id || !hydrated || !writable || !activeRef.current) return;
       readyInFlightSessionId = id;
       try {
@@ -651,22 +786,30 @@ export function TerminalTabView({
     };
 
     const hydrate = async (id: TerminalSessionId): Promise<boolean> => {
+      terminalTrace?.record('hydrate', { sessionId: id });
       const generation = outputLifecycle.beginHydration();
       if (generation === undefined) return false;
       hydrated = false;
+      wheel.reset();
+      outputScheduler.reset();
       onParkReadyChangeRef.current(false);
       const snapshot = await window.hearth.terminal.getSnapshot({ sessionId: id });
       if (disposed || sessionId !== id || !outputLifecycle.isCurrent(generation)) return false;
+      await waitForTerminalWritesParsed(terminal);
+      if (disposed || sessionId !== id || !outputLifecycle.isCurrent(generation)) return false;
       terminal.reset();
-      await new Promise<void>((resolve) => terminal.write(snapshot.ansi, resolve));
+      terminal.write(snapshot.ansi);
+      await waitForTerminalWritesParsed(terminal);
       keyboardModeRef.current.restore(snapshot.keyboardFlags ?? 0, snapshot.screen);
-      if (snapshot.keyboardFlags)
-        await new Promise<void>((resolve) =>
-          terminal.write(`\x1b[=${snapshot.keyboardFlags}u`, resolve),
-        );
+      if (snapshot.keyboardFlags) {
+        terminal.write(`\x1b[=${snapshot.keyboardFlags}u`);
+        await waitForTerminalWritesParsed(terminal);
+      }
       if (searchOpenRef.current && searchQueryRef.current)
         searchAddon.findNext(searchQueryRef.current, searchOptionsRef.current);
       if (disposed || sessionId !== id || !outputLifecycle.isCurrent(generation)) return false;
+      if (activeRef.current && host.getBoundingClientRect().height > 0)
+        presentTerminalSurface(terminal);
       lastSequence = snapshot.throughSequence;
       await window.hearth.terminal.ackData({
         sessionId: id,
@@ -677,11 +820,12 @@ export function TerminalTabView({
       const queued = terminalEventsAfterSequence([pendingData.splice(0)], snapshot.throughSequence);
       if (hasTerminalSequenceGap(queued, snapshot.throughSequence)) {
         pendingData.push(...queued);
-        void hydrate(id);
+        void hydrate(id).catch(reportOutputFailure);
         return false;
       }
       hydrated = true;
       queued.forEach(renderData);
+      await outputScheduler.flush();
       await waitForTerminalWritesParsed(terminal);
       if (disposed || sessionId !== id || !outputLifecycle.isCurrent(generation)) return false;
       renderExit();
@@ -702,6 +846,7 @@ export function TerminalTabView({
       clearOperation = (async () => {
         try {
           const result = await window.hearth.terminal.clear({ sessionId: targetSessionId });
+          await outputScheduler.flush();
           // An older snapshot may already be inside xterm's parser queue even though its generation is invalid.
           await waitForTerminalWritesParsed(terminal);
           if (
@@ -774,6 +919,8 @@ export function TerminalTabView({
         hydrated = false;
         exit = undefined;
         exitRenderedGeneration = undefined;
+        wheel.reset();
+        outputScheduler.reset();
         outputLifecycle.invalidate();
         pendingData.length = 0;
         clearPendingData.length = 0;
@@ -785,8 +932,17 @@ export function TerminalTabView({
         return;
       }
       if (event.type === 'terminal.sessionChanged' && event.session.id === sessionId) {
+        if (agentKind !== event.session.agent?.kind) wheel.reset();
+        agentKind = event.session.agent?.kind;
         writable = event.session.state === 'running';
         writableRef.current = writable;
+        if (event.session.state === 'failed')
+          setError(
+            userErrorMessage(
+              new Error('Terminal state processing failed.'),
+              'workspaceErrors.terminalUnavailable',
+            ),
+          );
         if (event.session.state === 'exited' && event.session.exit) {
           exit = event.session.exit;
           renderExit();
@@ -796,7 +952,8 @@ export function TerminalTabView({
         else if (hydrated) renderData(event);
         else pendingData.push(event);
       } else if (event.type === 'terminal.snapshotRequired' && event.sessionId === sessionId) {
-        if (outputLifecycle.requestHydration()) void hydrate(event.sessionId);
+        if (outputLifecycle.requestHydration())
+          void hydrate(event.sessionId).catch(reportOutputFailure);
       } else if (event.type === 'terminal.exit' && event.sessionId === sessionId) {
         writable = false;
         writableRef.current = false;
@@ -805,7 +962,6 @@ export function TerminalTabView({
       }
     });
 
-    const inputDisposable = terminal.onData(forwardInput);
     /** Releases pending attachment once initial geometry is ready or the view is disposed. */
     const resolveGeometryWaiters = () => {
       for (const resolve of geometryWaiters.splice(0)) resolve();
@@ -890,8 +1046,11 @@ export function TerminalTabView({
         return;
       try {
         const addon = new WebglAddon();
-        addon.onContextLoss(() => {
+        webgl = addon;
+        const onContextLoss = () => {
           if (webgl !== addon) return;
+          disposeWebglContextLoss?.();
+          disposeWebglContextLoss = undefined;
           webgl = undefined;
           webglDisabledAfterContextLoss = true;
           addon.dispose();
@@ -902,9 +1061,10 @@ export function TerminalTabView({
             safeFit();
             terminal.refresh(0, Math.max(0, terminal.rows - 1));
           });
-        });
+        };
+        addon.onContextLoss(onContextLoss);
+        disposeWebglContextLoss = watchTerminalContextLoss(terminalHost, onContextLoss);
         terminal.loadAddon(addon);
-        webgl = addon;
         terminal.refresh(0, Math.max(0, terminal.rows - 1));
         // DOM and WebGL may measure a cell differently; settle that transition once.
         if (webglRefreshFrame !== undefined) cancelAnimationFrame(webglRefreshFrame);
@@ -914,8 +1074,11 @@ export function TerminalTabView({
         });
       } catch {
         webglAttachFailed = true;
+        disposeWebglContextLoss?.();
+        disposeWebglContextLoss = undefined;
         webgl?.dispose();
         webgl = undefined;
+        terminal.refresh(0, Math.max(0, terminal.rows - 1));
       }
     }
 
@@ -1016,7 +1179,8 @@ export function TerminalTabView({
       }
       runtimeFitScheduler.runSynchronously();
       attachWebglAfterFit();
-      terminal.refresh(0, Math.max(0, terminal.rows - 1));
+      if (activeRef.current && host.getBoundingClientRect().height > 0)
+        presentTerminalSurface(terminal);
     };
     fitTerminalRef.current = synchronizeTerminalSurface;
     /** Keeps Provider startup behind a measured grid so terminal queries see final dimensions. */
@@ -1049,7 +1213,7 @@ export function TerminalTabView({
       webglDisabledAfterContextLoss = false;
       webglAttachFailed = false;
       synchronizeTerminalSurface();
-      if (sessionId) void hydrate(sessionId);
+      if (sessionId) void hydrate(sessionId).catch(reportOutputFailure);
     });
 
     const attach = async (config: TerminalPaneConfig) => {
@@ -1090,6 +1254,7 @@ export function TerminalTabView({
       onParkReadyChangeRef.current(false);
       // Subscribe this pane identity before follow-up RPCs so output emitted during attach is buffered.
       sessionId = created.session.id;
+      agentKind = created.session.agent?.kind;
       lastForwardedSize = {
         sessionId: created.session.id,
         cols: created.session.cols,
@@ -1157,7 +1322,14 @@ export function TerminalTabView({
       unsubscribeResume();
       unsubscribeSyncTerminalFit();
       resizeObserver.disconnect();
-      inputDisposable.dispose();
+      outputScheduler.dispose();
+      inputQueue.dispose();
+      resetWheelRef.current = () => undefined;
+      traceParsed?.dispose();
+      traceRender?.dispose();
+      longTasks?.disconnect();
+      terminalTrace?.flush();
+      wheel.dispose();
       releaseAgentLaunchRef.current = () => undefined;
       resizeDisposable.dispose();
       scrollDisposable.dispose();
@@ -1165,6 +1337,7 @@ export function TerminalTabView({
       bufferChangeDisposable.dispose();
       searchSubscription.dispose();
       searchAddonRef.current = undefined;
+      disposeWebglContextLoss?.();
       webgl?.dispose();
       links.dispose();
       fileLinks.dispose();

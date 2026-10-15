@@ -178,3 +178,70 @@ Process identity includes PID and creation time. Ownership scope is a Unix proce
 - Real Provider login-state recovery still requires application-level validation for each CLI.
 - Windows ConPTY/Job and WSL ownership require Windows device validation.
 - OpenSSH tests cover parsing and safe argv, not real password, FIDO2, Kerberos, or remote-host infrastructure.
+
+## Interactive throughput and rendering
+
+Terminal input uses bounded FIFO batching. Local panes permit four outstanding writes of at most
+64 KiB each; SSH/WSL panes retain one outstanding write. The Runtime RPC boundary serializes
+Terminal writes per host and session even when asynchronous routing completes out of order.
+A failed input batch is never retried automatically, and queued input for that session is rejected.
+Provider readiness waits for all outstanding input acknowledgments.
+
+Runtime coalesces adjacent output up to 64 KiB without crossing snapshot, clear, resize, or exit
+operations. The pinned headless parser uses a guarded synchronous entry; absence falls back to
+asynchronous parsing, while parser exceptions are never retried on partially applied state.
+Parsing failure marks the session failed. Output drains yield through `setImmediate` after a 4ms
+slice. Flow reservations still cover all pending bytes, and only parsed output enters delivery.
+
+Renderer output shares a MessageChannel scheduler. Visible panes have priority, equal-priority
+panes rotate, and a turn admits at most eight 16 KiB writes or 4ms of scheduling work. Each pane
+has one parser batch in flight. Credits are returned after parsing, not when a batch is queued.
+Snapshot replacement invalidates queued callbacks before waiting for the old parser to settle.
+A visible parser stalled for two seconds triggers one snapshot recovery attempt per mounted view;
+a repeated failure is reported instead of causing an unbounded remount loop.
+
+Pixel trackpad distance maps linearly to terminal rows with fractional carry and immediate direction
+changes. Line/page events retain their declared units; legacy wheelDeltaY is not a device detector.
+Each gesture passes through xterm once for protocol encoding and coordinates; its synchronous
+input report is repeated as a single batch without dispatching a DOM event per row. Normal scrollback and Shift-wheel remain xterm-owned.
+
+Desktop platforms attempt WebGL after geometry settles. Context loss or attachment failure falls
+back to DOM for that mounted view. Visible reveal flushes observer-parked resize work before
+requesting a repaint. Ordinary writes retain xterm's dirty-row rendering and DEC 2026 synchronized
+output handling, including its one-second incomplete-frame safety timeout. Private compatibility
+access is isolated and must be revalidated when updating xterm.
+
+Run `node scripts/test-terminal-rendering.cjs` for an isolated Electron + utilityProcess + PTY
+smoke test. It measures synthetic wheel-to-render-callback latency and Runtime parsing, verifies
+balanced scrolling, hidden resize/reveal, and forced WebGL context-loss fallback. A second stream
+sends 120 pixel gestures at 4ms intervals with 80 rows per gesture, checks intermediate drawing
+and final position, and measures event handling and frame gaps. It writes JSON results and a
+screenshot to a printed temporary directory. The smoke test does not send Provider
+prompts and does not substitute for long-conversation testing in a Provider TUI.
+
+Claude application-owned mouse scrolling additionally uses an input budget of eight reports per
+8ms and at most sixteen pending reports. Small gestures pass immediately when the input path is
+idle. Excess distance is intentionally coalesced under load instead of preserving an unbounded
+catch-up queue. Pending wheel input expires after 50ms without a gesture and is discarded on
+keyboard/pointer input, direction reversal, visibility loss, hydration, or session changes. It cannot
+queue behind an outstanding input RPC. Other providers and native scrollback retain their existing
+input paths. The policy is selected from the Runtime session's agent identity, not the tab title.
+
+Run `node scripts/test-terminal-provider-scroll.cjs` for a real locally installed Claude CLI test
+with synthetic long history, isolated configuration, disabled hooks, and no model requests. It
+exercises production wheel/input/output helpers and headless parsing through an independent
+Electron utility process, comparing ordinary and burst gestures with and without the input budget.
+Reported timings cover changing terminal rows, not just render callbacks. This fixture does not
+exercise the full React view, Main RPC path, or the user's actual trackpad/conversation.
+
+Run `node scripts/run-terminal-diagnostics.cjs` to open a separate full development application.
+Its Runtime data, managed worktrees, and Chromium profile are isolated from existing instances;
+packaged applications ignore the test-root override. The printed directory contains build identity
+and diagnostics. `HEARTH_TERMINAL_TRACE=1` enables Runtime timing and
+`VITE_HEARTH_TERMINAL_TRACE=1` enables Renderer timing at build time. Both are off by default.
+Records contain only allow-listed timing, sequence, byte-count, queue, visibility, and sync-state
+metadata; terminal content, commands, environment values, and paths are not recorded. Batches
+are bounded to 1024 entries per second with a dropped-entry count. Stream IDs separate process
+clocks; correlate input IDs and output sequences without subtracting timestamps across processes.
+Use these traces to distinguish provider output stalls from Runtime parsing, IPC, Renderer parsing,
+DEC 2026 holds, long tasks, and snapshot recovery before changing the output pipeline further.

@@ -271,3 +271,16 @@ Important stable error codes include:
 - `TERMINAL_CLOSE_CONFIRMATION_REQUIRED`.
 
 Credential failures and host-key prompts are system OpenSSH PTY interaction, not application RPC errors.
+
+## Batched delivery semantics
+
+One `terminal.data` sequence identifies a delivered batch, not necessarily one original PTY callback.
+Batching preserves the concatenated byte stream and cumulative `byteLength` accounting. Snapshots
+cover the final committed sequence; output merging cannot cross a queued snapshot or clear operation.
+
+Input batching preserves the `terminal.write` 64 KiB UTF-8 limit. An optional `traceId`
+(up to 80 ASCII letters, digits, or hyphens) correlates diagnostic input records; it is never sent
+to the PTY and is omitted when diagnostics are disabled. Multiple local requests
+may be outstanding, but Runtime applies writes for a host/session in request arrival order. A readiness
+barrier waits for outstanding replies. Failed input is not automatically replayed because acceptance
+may be uncertain. Remote panes retain a single outstanding request for compatibility with older relays.

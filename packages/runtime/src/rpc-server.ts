@@ -1,3 +1,4 @@
+import { terminalTrace } from './terminal-diagnostics';
 import {
   RuntimeRequestSchema,
   type RuntimeEventEnvelope,
@@ -15,6 +16,7 @@ export interface RuntimeMessagePort {
 
 export class RuntimeRpcServer {
   private eventTask?: Promise<void>;
+  private readonly terminalWrites = new Map<string, Promise<unknown>>();
 
   constructor(
     private readonly host: RuntimeHost,
@@ -52,7 +54,23 @@ export class RuntimeRpcServer {
       return;
     }
     try {
-      const result = await this.host.handle(parsed.data);
+      const request = parsed.data;
+      let operation: Promise<unknown>;
+      if (request.method === 'terminal.write') {
+        terminalTrace?.record('input-rpc-received', {
+          sessionId: request.params.sessionId,
+          id: request.params.traceId,
+        });
+        const key = `${JSON.stringify(request.host ?? null)}:${request.params.sessionId}`;
+        const previous = this.terminalWrites.get(key) ?? Promise.resolve();
+        operation = previous.then(() => this.host.handle(request));
+        this.terminalWrites.set(key, operation);
+        const release = () => {
+          if (this.terminalWrites.get(key) === operation) this.terminalWrites.delete(key);
+        };
+        void operation.then(release, release);
+      } else operation = this.host.handle(request);
+      const result = await operation;
       this.port.postMessage({
         kind: 'response',
         id: parsed.data.id,

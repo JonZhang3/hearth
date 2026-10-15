@@ -59,3 +59,26 @@ describe('runtime RPC transport', () => {
     });
   });
 });
+
+test('pipelined terminal writes retain order across asynchronous routing', async () => {
+  const port = new FakePort();
+  const writes: string[] = [];
+  const host = {
+    events: emptyEvents,
+    async handle(request: { params: { data: string } }) {
+      await Bun.sleep(request.params.data === 'first' ? 10 : 0);
+      writes.push(request.params.data);
+      return { accepted: true };
+    },
+  };
+  new RuntimeRpcServer(host as never, port).start();
+  for (const data of ['first', 'second', 'third'])
+    port.receive({
+      kind: 'request',
+      id: data,
+      method: 'terminal.write',
+      params: { sessionId: '00000000-0000-4000-8000-000000000001', data },
+    });
+  await Bun.sleep(40);
+  expect(writes).toEqual(['first', 'second', 'third']);
+});

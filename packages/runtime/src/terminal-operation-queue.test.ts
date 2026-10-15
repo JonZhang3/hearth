@@ -78,3 +78,91 @@ test('terminal exit runs after every output chunk observed before it', async () 
   await queue.run(() => undefined);
   expect(operations).toEqual(['final-output', 'exit']);
 });
+
+test('coalesces pending output with exact byte accounting', async () => {
+  const queue = new TerminalOperationQueue();
+  const batches: Array<[string, number]> = [];
+  const apply = async (data: string, bytes: number) => {
+    batches.push([data, bytes]);
+  };
+  queue.enqueueOutput('你', 3, apply);
+  queue.enqueueOutput('🙂', 4, apply);
+  await queue.run(() => undefined);
+  expect(batches).toEqual([['你🙂', 7]]);
+});
+
+test('output batches cannot cross snapshot, clear, resize, or exit operations', async () => {
+  const queue = new TerminalOperationQueue();
+  const operations: string[] = [];
+  const apply = async (data: string) => {
+    operations.push(data);
+  };
+  for (const boundary of ['snapshot', 'clear', 'resize', 'exit']) {
+    queue.enqueueOutput('a', 1, apply);
+    queue.enqueueOutput('b', 1, apply);
+    queue.enqueue(() => {
+      operations.push(boundary);
+    });
+  }
+  queue.enqueueOutput('last', 4, apply);
+  await queue.run(() => undefined);
+  expect(operations).toEqual([
+    'ab',
+    'snapshot',
+    'ab',
+    'clear',
+    'ab',
+    'resize',
+    'ab',
+    'exit',
+    'last',
+  ]);
+});
+
+test('does not mutate an in-flight batch and limits queued batch size', async () => {
+  const queue = new TerminalOperationQueue();
+  const batches: string[] = [];
+  let release!: () => void;
+  const blocked = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const apply = async (data: string) => {
+    batches.push(data);
+    if (batches.length === 1) await blocked;
+  };
+  queue.enqueueOutput('first', 5, apply);
+  await Promise.resolve();
+  queue.enqueueOutput('x'.repeat(65536), 65536, apply);
+  queue.enqueueOutput('a', 1, apply);
+  queue.enqueueOutput('b', 1, apply);
+  release();
+  await queue.run(() => undefined);
+  expect(batches).toEqual(['first', 'x'.repeat(65536), 'ab']);
+});
+
+test('output parsing failure does not block later batches', async () => {
+  const queue = new TerminalOperationQueue();
+  const batches: string[] = [];
+  queue.enqueueOutput('bad', 3, async () => {
+    throw new Error('parse failed');
+  });
+  queue.enqueue(() => undefined);
+  queue.enqueueOutput('good', 4, async (data) => {
+    batches.push(data);
+  });
+  await queue.run(() => undefined);
+  expect(batches).toEqual(['good']);
+});
+
+test('bounds a large producer chunk without splitting Unicode or losing reservations', async () => {
+  const queue = new TerminalOperationQueue();
+  const data = '🙂'.repeat(40000);
+  const batches: Array<{ data: string; bytes: number }> = [];
+  queue.enqueueOutput(data, Buffer.byteLength(data), async (data, bytes) => {
+    batches.push({ data, bytes });
+  });
+  await queue.run(() => undefined);
+  expect(batches.map((batch) => batch.data).join('')).toBe(data);
+  expect(batches.every((batch) => batch.bytes <= 65536)).toBe(true);
+  expect(batches.reduce((sum, batch) => sum + batch.bytes, 0)).toBe(Buffer.byteLength(data));
+});

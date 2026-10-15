@@ -1,3 +1,4 @@
+import { terminalTrace } from './terminal-diagnostics';
 import type { ResourceTerminateResult } from '@hearth/contracts';
 import { removeWorkspaceTabFromSession } from '@hearth/core';
 import { randomUUID } from 'node:crypto';
@@ -579,6 +580,11 @@ export class TerminalManager {
         'Terminal session is not writable.',
         true,
       );
+    terminalTrace?.record('pty-write', {
+      sessionId: input.sessionId,
+      id: input.traceId,
+      bytes: Buffer.byteLength(input.data),
+    });
     managed.process.write(input.data);
     if (!managed.process.commandMarkers && managed.inputBoundary.scan(input.data)) {
       this.scheduleAgentInspection(managed, 'input-boundary');
@@ -685,17 +691,19 @@ export class TerminalManager {
     return { path };
   }
 
-  resize(input: TerminalResizeParams): null {
+  async resize(input: TerminalResizeParams): Promise<null> {
     const managed = this.require(input.sessionId);
-    if (managed.session.cols === input.cols && managed.session.rows === input.rows) return null;
-    managed.process.resize(input.cols, input.rows);
-    managed.model.resize(input.cols, input.rows);
-    managed.session = TerminalSessionSchema.parse({
-      ...managed.session,
-      cols: input.cols,
-      rows: input.rows,
+    return managed.output.run(() => {
+      if (managed.session.cols === input.cols && managed.session.rows === input.rows) return null;
+      managed.process.resize(input.cols, input.rows);
+      managed.model.resize(input.cols, input.rows);
+      managed.session = TerminalSessionSchema.parse({
+        ...managed.session,
+        cols: input.cols,
+        rows: input.rows,
+      });
+      return null;
     });
-    return null;
   }
 
   signal(input: TerminalSignalParams): null {
@@ -1550,14 +1558,32 @@ export class TerminalManager {
         this.publishSession(managed.session);
       });
       managed.disposeData = processHandle.onData((data) => {
+        if (managed.session.state === 'failed') return;
         managed.osc133.scan(data);
+        const receivedAt = terminalTrace ? performance.now() : 0;
+        terminalTrace?.record('pty-output', {
+          sessionId: managed.session.id,
+          bytes: Buffer.byteLength(data),
+        });
         const reservedBytes = flow.reserve(data);
-        managed.output.enqueue(async () => {
+        managed.output.enqueueOutput(data, reservedBytes, async (data, reservedBytes) => {
           try {
+            terminalTrace?.record('runtime-parse-start', {
+              sessionId: managed.session.id,
+              bytes: reservedBytes,
+              elapsedMs: performance.now() - receivedAt,
+            });
             await model.write(data);
+            terminalTrace?.record('runtime-parsed', {
+              sessionId: managed.session.id,
+              bytes: reservedBytes,
+              elapsedMs: performance.now() - receivedAt,
+            });
             flow.commit(data, reservedBytes);
           } catch (error) {
             flow.release(reservedBytes);
+            managed.session = TerminalSessionSchema.parse({ ...managed.session, state: 'failed' });
+            this.publishSession(managed.session);
             throw error;
           }
           try {

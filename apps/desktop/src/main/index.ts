@@ -584,7 +584,16 @@ function applyApplicationIconTheme(theme: ApplicationIconTheme): void {
 }
 
 // Keep the development Electron profile separate from the packaged Hearth profile.
-if (!app.isPackaged) app.setName('Hearth Dev');
+const terminalTestRoot =
+  !app.isPackaged &&
+  process.env.HEARTH_TERMINAL_TEST_ROOT &&
+  path.isAbsolute(process.env.HEARTH_TERMINAL_TEST_ROOT)
+    ? process.env.HEARTH_TERMINAL_TEST_ROOT
+    : undefined;
+if (!app.isPackaged)
+  app.setName(
+    terminalTestRoot ? `Hearth Terminal Test ${path.basename(terminalTestRoot)}` : 'Hearth Dev',
+  );
 
 const applicationMenuTemplate = createApplicationMenuTemplate(app.isPackaged, process.platform);
 if (applicationMenuTemplate)
@@ -592,8 +601,8 @@ if (applicationMenuTemplate)
 
 // Hearth-owned Runtime data remains independent from Electron's platform-managed profile.
 const listSystemFontFamilies = createNativeFontCatalog(app.isPackaged, process.resourcesPath);
-const hearthDataRoot = resolveHearthDataRoot(homedir(), app.isPackaged);
-const hearthWorkRoot = resolveHearthWorkRoot(homedir(), app.isPackaged);
+const hearthDataRoot = resolveHearthDataRoot(homedir(), app.isPackaged, terminalTestRoot);
+const hearthWorkRoot = resolveHearthWorkRoot(homedir(), app.isPackaged, terminalTestRoot);
 const browserGuests = new BrowserGuestManager(path.join(hearthDataRoot, 'browser-artifacts'));
 mkdirSync(hearthDataRoot, { recursive: true });
 app.setAppLogsPath();
@@ -2885,6 +2894,12 @@ function createWindow(): void {
   });
   if (initialState.maximized) window.maximize();
   mainWindow = window;
+  if (process.env.HEARTH_TERMINAL_TRACE === '1') {
+    // Forward only the bounded, content-free diagnostic channel to the development log.
+    window.webContents.on('console-message', (event) => {
+      if (event.message.startsWith('[terminal-trace]')) console.debug(event.message);
+    });
+  }
   window.webContents.on('before-input-event', (_event, input) => {
     window.webContents.setIgnoreMenuShortcuts(
       browserGuests.suppressHostMenuShortcut(window.webContents, input),

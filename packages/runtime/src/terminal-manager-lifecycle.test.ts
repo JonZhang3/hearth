@@ -954,7 +954,7 @@ test('publishes live Terminal output despite another pane failing history evicti
   const tabId = TerminalTabIdSchema.parse('tab-history-failure');
   const paneId = TerminalPaneIdSchema.parse('pane-history-failure');
   let emitData: (data: string) => void = () => {};
-  const events: Array<{ type: string; data?: string; sequence?: number }> = [];
+  const events: Array<{ type: string; data?: string; sequence?: number; byteLength?: number }> = [];
   const manager = new TerminalManager(
     RuntimeInstanceIdSchema.parse('runtime-history-failure'),
     {
@@ -1031,10 +1031,11 @@ test('publishes live Terminal output despite another pane failing history evicti
     emitData('c');
     const snapshot = await manager.getSnapshot({ sessionId: created.session.id });
     expect(snapshot.ansi).toBe('bc');
-    expect(snapshot.throughSequence).toBe(2);
+    expect(snapshot.throughSequence).toBe(1);
     const data = events.filter((event) => event.type === 'terminal.data');
     expect(data.map((event) => event.data).join('')).toBe('bc');
-    expect(data.map((event) => event.sequence)).toEqual([1, 2]);
+    expect(data.map((event) => event.sequence)).toEqual([1]);
+    expect(data[0]?.byteLength).toBe(2);
     expect(report).toHaveBeenCalledTimes(1);
     await rm(blockedPath, { recursive: true });
     internals.history.flush();

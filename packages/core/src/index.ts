@@ -14,3 +14,4 @@ export * from './chat-user-attachments.ts';
 export * from './chat-draft.ts';
 
 export * from './provider-web-search.ts';
+export { TerminalPerformanceTrace, type TerminalTraceFields } from './terminal-performance-trace';

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import {
   resolveDefaultProjectParentDirectory,
   resolveHearthDataRoot,
@@ -25,4 +25,18 @@ describe('desktop data root', () => {
     const homeDirectory = join('Users', 'tester');
     expect(resolveDefaultProjectParentDirectory(homeDirectory)).toBe(join(homeDirectory, 'hearth'));
   });
+});
+
+test('terminal test data and worktrees are isolated only in development', () => {
+  const homeDirectory = resolve('Users', 'tester');
+  const testRoot = resolve('tmp', 'terminal-test');
+  expect(resolveHearthDataRoot(homeDirectory, false, testRoot)).toBe(join(testRoot, 'runtime'));
+  expect(resolveHearthWorkRoot(homeDirectory, false, testRoot)).toBe(join(testRoot, 'work'));
+  expect(resolveHearthDataRoot(homeDirectory, true, testRoot)).toBe(join(homeDirectory, '.hearth'));
+  expect(resolveHearthWorkRoot(homeDirectory, true, testRoot)).toBe(
+    join(homeDirectory, 'hearth', 'work'),
+  );
+  expect(resolveHearthDataRoot(homeDirectory, false, '../relative')).toBe(
+    join(homeDirectory, '.hearth-dev'),
+  );
 });

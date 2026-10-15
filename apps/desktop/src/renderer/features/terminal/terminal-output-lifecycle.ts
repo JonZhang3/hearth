@@ -66,7 +66,18 @@ export class TerminalOutputLifecycle {
 
 /** Waits behind every xterm write already accepted by its FIFO parser. */
 export function waitForTerminalWritesParsed(terminal: TerminalWriteTarget): Promise<void> {
-  return new Promise<void>((resolve) => terminal.write('', resolve));
+  return new Promise<void>((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error('Terminal parser did not settle.')), 2000);
+    try {
+      terminal.write('', () => {
+        clearTimeout(timeout);
+        resolve();
+      });
+    } catch (reason) {
+      clearTimeout(timeout);
+      reject(reason);
+    }
+  });
 }
 
 /** Keeps one ordered copy of each event strictly newer than the authoritative clear boundary. */
