@@ -276,7 +276,10 @@
     "statusDescription": "查看会话 ID 和上下文用量",
     "threadId": "会话 ID",
     "fastModeDescription": "部分请求响应更快",
-    "reasoningEffortDescription": "调整模型回答前的思考程度"
+    "reasoningEffortDescription": "调整模型回答前的思考程度",
+    "simplify": "简化代码",
+    "simplifyDescription": "简化最近改动，保持功能不变",
+    "groupPlugins": "插件"
   },
   "agentNotification": {
     "actions": {
@@ -1218,7 +1221,8 @@
       "skills": "Skills",
       "shortcuts": "键盘快捷键",
       "ssh": "SSH 主机",
-      "mcp": "MCP"
+      "mcp": "MCP",
+      "plugins": "插件"
     },
     "skills": {
       "title": "Skills",
@@ -1672,6 +1676,24 @@
       "managedDescription": "在 Hearth 中配置共享连接和授权，原生客户端配置保持不变。",
       "authNeeded": "{{name}} 需要授权。",
       "openSettings": "打开 MCP 设置"
+    },
+    "plugins": {
+      "description": "按需启用适合当前工作流的插件。",
+      "bundled": "Hearth 内置",
+      "details": "详情",
+      "manageOwner": "在插件中管理",
+      "search": "搜索插件",
+      "filter": "筛选插件",
+      "all": "全部",
+      "enabled": "已启用",
+      "noResults": "没有符合当前条件的插件。",
+      "detailsFor": "查看 {{name}} 的详情",
+      "categories": {
+        "development": "开发工具",
+        "productivity": "效率工具",
+        "design": "设计与创作",
+        "other": "其他"
+      }
     }
   },
   "shortcuts": {
@@ -1977,7 +1999,10 @@
     "hostKey": "无法验证主机身份，请向主机管理员核实指纹。",
     "gitIdentity": "请先配置 Git 作者姓名和邮箱，再提交更改。",
     "gitConflict": "请先解决 Git 冲突，再继续操作。",
-    "cancelled": "操作已取消，准备好后可以重新发起。"
+    "cancelled": "操作已取消，准备好后可以重新发起。",
+    "pluginDisabled": "此插件已关闭。请在设置 → 插件中开启，或从消息中移除该 Skill。",
+    "pluginConflict": "请在单独的消息中调用 Hearth Skill，不要与原生命令混用。",
+    "pluginCliUnavailable": "请更新 CLI 或关闭对应的 Hearth 插件。Chat 仍可使用。"
   },
   "diffViewer": {
     "turnFiles": "{{count}} 个文件变更",

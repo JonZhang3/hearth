@@ -12,6 +12,7 @@ export async function createPiCliSession(options: {
   cwd: string;
   agentDir: string;
   sessionFile?: string;
+  pluginArgs?: string[];
   signal?: AbortSignal;
   query?: 'history' | 'resources' | 'models';
   fork?: boolean;
@@ -37,6 +38,7 @@ export async function createPiCliSession(options: {
   const rpc = new PiRpcClient(
     options.config.binaryPath,
     [
+      ...(options.pluginArgs ?? []),
       '--mode',
       'rpc',
       '--extension',

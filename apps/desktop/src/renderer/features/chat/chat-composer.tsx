@@ -31,6 +31,7 @@ import {
   CpuIcon,
   FileEditIcon,
   PlugIcon,
+  PuzzleIcon,
   ShrinkIcon,
   Task01Icon,
   ZapIcon,
@@ -156,6 +157,15 @@ function ComposerEditor(props: ChatComposerProps) {
   const doc = state?.draftDocument;
   const wrapperRef = useRef<HTMLDivElement>(null);
   const [uploading, setUploading] = useState(false);
+  const [pluginRevision, setPluginRevision] = useState(0);
+  useEffect(
+    () =>
+      window.hearth.plugins.onChanged(() => {
+        resourceCache.current = undefined;
+        setPluginRevision((value) => value + 1);
+      }),
+    [],
+  );
   const [trigger, setTrigger] = useState<ComposerTrigger | null>(null);
   const dismissedTrigger = useRef<string | null>(null);
   const triggerBehindButtonMenu = useRef<ComposerTrigger | null>(null);
@@ -351,6 +361,7 @@ function ComposerEditor(props: ChatComposerProps) {
           ));
       const skills = resources
         .filter((resource) => resource.kind === 'skill')
+        .filter((resource) => !resource.pluginOwner)
         .map((resource) => ({
           id: resource.invocation,
           label: resource.name,
@@ -483,7 +494,39 @@ function ComposerEditor(props: ChatComposerProps) {
           group: 'primary',
         },
       ];
-      const results: ComposerMenuItem[] = [...builtins, ...commands, ...skills];
+      const plugins: ComposerMenuItem[] = resources
+        .filter((resource) => resource.kind === 'skill')
+        .filter((resource) => resource.pluginOwner)
+        .map((resource) => ({
+          id: resource.pluginOwner!.componentId,
+          label:
+            resource.quickAction === 'simplify'
+              ? t('chatComposer.simplify')
+              : (resource.displayName ?? resource.name),
+          description:
+            resource.quickAction === 'simplify'
+              ? t('chatComposer.simplifyDescription')
+              : resource.description,
+          kind: 'skill',
+          group: 'plugins',
+          icon: PuzzleIcon,
+          iconUrl: resource.icon,
+          searchTerms: [
+            resource.name,
+            resource.displayName ?? '',
+            resource.invocation,
+            ...(resource.aliases ?? []),
+            resource.description,
+            ...(resource.quickAction ? [resource.quickAction] : []),
+          ],
+          skillExecution: {
+            kind: resource.execution,
+            invocation: resource.invocation,
+            aliases: resource.aliases,
+          },
+        }));
+      // Keep keyboard traversal in the same order as the rendered groups.
+      const results: ComposerMenuItem[] = [...builtins, ...commands, ...plugins, ...skills];
       const query = trigger.query.toLowerCase();
       // The scrollable menu must retain every group even when a Provider has many commands.
       return results.filter(
@@ -519,6 +562,7 @@ function ComposerEditor(props: ChatComposerProps) {
   }, [
     props.threadId,
     props.workspaceId,
+    pluginRevision,
     trigger?.marker,
     trigger?.query,
     state?.snapshot?.thread.providerInstanceId,

@@ -24,6 +24,7 @@ import {
   writeSettingsSearchQuery,
 } from './settings-session-state';
 import { SettingsSidebar } from './settings-sidebar';
+import { PluginsSettings } from './plugins-settings';
 import { SkillsSettings } from './skills-settings';
 
 /** Renders Settings with fixed navigation and state-driven section content. */
@@ -113,7 +114,9 @@ export function SettingsPage() {
             ref={mainRef}
             className="app-scrollbar min-h-0 flex-1 overflow-y-auto p-6 pb-20 sm:p-8 sm:pb-20"
           >
-            <div className="mx-auto flex w-full max-w-3xl flex-col gap-8">
+            <div
+              className={`mx-auto flex w-full flex-col gap-8 ${section === 'plugins' ? 'max-w-5xl' : 'max-w-3xl'}`}
+            >
               {['general', 'notifications', 'appearance', 'git-source-control'].includes(
                 section,
               ) ? (
@@ -127,6 +130,7 @@ export function SettingsPage() {
               {section === 'git-source-control' ? <GitSourceControlSettings /> : null}
               {section === 'ssh' ? <SshSettings /> : null}
               {section === 'providers' ? <ProviderSettings /> : null}
+              {section === 'plugins' ? <PluginsSettings /> : null}
               {section === 'mcp' ? <McpSettings entries={entries} /> : null}
               {section === 'skills' ? (
                 <SkillsSettings inventory={skillInventory} onInventoryChange={setSkillInventory} />

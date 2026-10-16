@@ -1,3 +1,4 @@
+import type { ChatPlugins } from '../chat-plugins.ts';
 import { allocateSessionMcpAliases } from '../managed-mcp.ts';
 import { openCodeMcpConfig, openCodeNativeMcpNames } from './opencode-mcp-config.ts';
 import { KeyedOperationQueue } from '../keyed-operation-queue.ts';
@@ -67,6 +68,7 @@ import { CHAT_AGENT_TOOLS } from '../chat-agent-tools.ts';
 
 interface OpenCodeContext {
   session: ProviderSession;
+  sendGeneration?: number;
   sessionId: string;
   client: any;
   abortEvents: AbortController;
@@ -76,6 +78,8 @@ interface OpenCodeContext {
   manualCompaction: boolean;
   compaction?: { resolve(): void; reject(error: Error): void };
   compactionMessageIds: Set<string>;
+  messageRoles?: Map<string, 'user' | 'assistant'>;
+  pendingTextParts?: Array<{ messageKey: string; event: unknown }>;
   childSessions: Map<
     string,
     {
@@ -113,6 +117,7 @@ export function projectOpenCodeContextUsage(
 }
 
 export class OpenCodeAdapter implements ProviderAdapter {
+  chatPlugins?: ChatPlugins;
   readonly skillCatalogMode = 'file' as const;
   readonly kind = 'opencode' as const;
   readonly capabilities: ProviderCapabilities = {
@@ -463,8 +468,21 @@ export class OpenCodeAdapter implements ProviderAdapter {
         'opencode',
       );
     await this.stopSession(input.threadId).catch(() => undefined);
+    const pluginLaunch = await this.chatPlugins?.prepare(
+      input.threadId,
+      {
+        agent: 'opencode',
+        accountId: null,
+        executable: this.config.binaryPath,
+        args: this.config.serverUrl ? ['attach', this.config.serverUrl] : [],
+        environment: providerEnvironment(this.config),
+      },
+      input.cwd,
+    );
+    const pluginConfig = pluginLaunch?.environment.HEARTH_TERMINAL_MCP_CONFIG;
     const snapshot = (await this.sessionMcp?.snapshotKey?.(this.config)) ?? '';
-    const poolKey = snapshot ? JSON.stringify([input.cwd, snapshot]) : '';
+    const poolKey =
+      snapshot || pluginConfig ? JSON.stringify([input.cwd, snapshot, pluginConfig]) : '';
     // Reserve pending starts while allocating the shared service so a last Chat closing
     // cannot dispose an owner that another Chat is about to acquire.
     const allocate = async () => {
@@ -488,7 +506,9 @@ export class OpenCodeAdapter implements ProviderAdapter {
         throw error;
       }
       let aliases = pooled?.aliases ?? bindings;
-      let overlay: NodeJS.ProcessEnv = {};
+      let overlay: NodeJS.ProcessEnv = pluginConfig
+        ? { OPENCODE_CONFIG_CONTENT: pluginConfig }
+        : {};
       try {
         if (bindings.length && !pooled) {
           aliases = allocateSessionMcpAliases(
@@ -501,7 +521,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
           );
           overlay = {
             OPENCODE_CONFIG_CONTENT: openCodeMcpConfig(
-              providerEnvironment(this.config).OPENCODE_CONFIG_CONTENT,
+              pluginConfig ?? providerEnvironment(this.config).OPENCODE_CONFIG_CONTENT,
               aliases,
             ),
           };
@@ -535,7 +555,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
       : await allocate();
     const dedicatedOwner =
       pooled?.owner ??
-      ((this.chatAgentToolEndpoint || aliases.length) && !this.config.serverUrl
+      ((this.chatAgentToolEndpoint || aliases.length || pluginConfig) && !this.config.serverUrl
         ? new OpenCodeServerOwner(
             this.config,
             this.processRegistry,
@@ -691,7 +711,25 @@ export class OpenCodeAdapter implements ProviderAdapter {
   }
 
   async sendTurn(input: SendTurnInput): Promise<TurnStartResult> {
+    const pluginCalls = this.chatPlugins?.calls(input) ?? input.pluginCalls;
+    if (pluginCalls?.length) input = { ...input, pluginCalls };
     const context = this.requireSession(input.threadId);
+    const generation = context.sendGeneration ?? 0;
+    if (this.chatPlugins && pluginCalls?.length) {
+      input =
+        (
+          await this.chatPlugins?.resolve(input, async (call) => {
+            // session.command cannot carry the per-turn tool mask required by a shared Agent MCP server.
+            if (context.sharedAgentMcp || typeof context.client.command?.list !== 'function')
+              return false;
+            const commands = this.data(
+              await context.client.command.list({ directory: context.session.cwd }),
+            );
+            return collectNamedRecords(commands, (name) => name).includes(call.command);
+          })
+        )?.input ?? input;
+    }
+
     const runtimeMode = input.runtimeMode ?? context.session.runtimeMode;
     if (runtimeMode !== 'provider-default')
       throw new HearthRuntimeError(
@@ -713,6 +751,15 @@ export class OpenCodeAdapter implements ProviderAdapter {
           'opencode',
         );
     }
+    if (
+      this.sessions.get(input.threadId) !== context ||
+      (context.sendGeneration ?? 0) !== generation
+    )
+      throw new HearthRuntimeError(
+        'TURN_CANCELLED',
+        'OpenCode turn was cancelled before it started.',
+      );
+    this.chatPlugins?.assertEnabled(pluginCalls);
     const turnId = context.session.activeTurnId ?? TurnIdSchema.parse(id());
     if (!context.session.activeTurnId)
       this.queue.push(
@@ -789,6 +836,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
 
   async interruptTurn(input: InterruptTurnInput): Promise<void> {
     const context = this.requireSession(input.threadId);
+    context.sendGeneration = (context.sendGeneration ?? 0) + 1;
     await context.client.session.abort({
       sessionID: context.sessionId,
       directory: context.session.cwd,
@@ -1162,8 +1210,10 @@ export class OpenCodeAdapter implements ProviderAdapter {
   }
 
   async stopSession(threadId: ThreadId): Promise<void> {
+    this.chatPlugins?.forget(threadId);
     const context = this.sessions.get(threadId);
     if (!context) return;
+    context.sendGeneration = (context.sendGeneration ?? 0) + 1;
     context.compaction?.reject(new Error('OpenCode session stopped during context compaction.'));
     context.compaction = undefined;
     context.abortEvents.abort();
@@ -1318,9 +1368,10 @@ export class OpenCodeAdapter implements ProviderAdapter {
     const event = asRecord(value);
     const properties = asRecord(event?.properties);
     const info = asRecord(properties?.info);
+    const part = asRecord(properties?.part);
     const sessionId =
       readString(properties, 'sessionID') ??
-      readString(asRecord(properties?.part), 'sessionID') ??
+      readString(part, 'sessionID') ??
       readString(info, 'sessionID') ??
       readString(info, 'id');
     const type = readString(event, 'type') ?? '';
@@ -1403,7 +1454,20 @@ export class OpenCodeAdapter implements ProviderAdapter {
     const messageId =
       readString(properties, 'messageID') ??
       readString(properties, 'messageId') ??
-      readString(asRecord(properties?.info), 'id');
+      readString(part, 'messageID') ??
+      readString(info, 'id');
+    const messageKey = messageId ? `${sessionId ?? context.sessionId}\0${messageId}` : undefined;
+    const messageRoles = (context.messageRoles ??= new Map());
+    if (
+      type === 'message.updated' &&
+      messageKey &&
+      (info?.role === 'user' || info?.role === 'assistant')
+    ) {
+      messageRoles.delete(messageKey);
+      messageRoles.set(messageKey, info.role);
+      // Keep recent identities through turn boundaries without retaining the whole transcript.
+      if (messageRoles.size > 2_048) messageRoles.delete(messageRoles.keys().next().value!);
+    }
     const providerRefs = {
       sessionId: sessionId ?? context.sessionId,
       ...(messageId ? { messageId } : {}),
@@ -1421,11 +1485,28 @@ export class OpenCodeAdapter implements ProviderAdapter {
           },
         ),
       );
+    if (type === 'message.updated' && messageKey && messageRoles.has(messageKey)) {
+      const pending = context.pendingTextParts ?? [];
+      context.pendingTextParts = pending.filter((item) => item.messageKey !== messageKey);
+      if (messageRoles.get(messageKey) === 'assistant')
+        for (const item of pending)
+          if (item.messageKey === messageKey) this.handleEvent(context, item.event);
+    }
     if (type === 'message.part.updated') {
-      const part = asRecord(properties?.part);
       const delta = readString(properties, 'delta');
       const partType = readString(part, 'type');
       const partMessageId = readString(part, 'messageID') ?? messageId;
+      if (partType === 'text' || partType === 'reasoning') {
+        const role = messageKey ? messageRoles.get(messageKey) : undefined;
+        if (role !== 'assistant') {
+          // User prompt parts are echoed by OpenCode too. Wait for parent metadata rather
+          // than guessing an unknown role and exposing input as an assistant response.
+          const pending = (context.pendingTextParts ??= []);
+          if (!role && messageKey && pending.length < 128)
+            pending.push({ messageKey, event: value });
+          return;
+        }
+      }
       if (partType === 'compaction' && partMessageId)
         (context.compactionMessageIds ??= new Set()).add(partMessageId);
       if (

@@ -1,4 +1,6 @@
+import { ChatPlugins } from './chat-plugins.ts';
 import { createHash, randomUUID } from 'node:crypto';
+import { prepareTerminalPlugins } from './terminal-plugins.ts';
 import { prepareTerminalMcp } from './terminal-mcp.ts';
 import { McpService } from './mcp-service.ts';
 import {
@@ -45,6 +47,7 @@ import { ProviderBackgroundPolicy } from './provider-background-policy.ts';
 import { providerTerminalEnvironment } from './providers/shared.ts';
 import type { ProviderAccountService } from './provider-account-service.ts';
 import { SkillMaintenance, type SkillCliRunner } from './skill-maintenance.ts';
+import { PluginRegistry, pluginInvocationTokens } from './plugin-registry.ts';
 import { SkillCatalog } from './skill-catalog.ts';
 
 function initialModeCapabilities(
@@ -204,6 +207,7 @@ export class ProviderRegistry {
   private readonly verifiedAdapterGenerations = new Map<ProviderInstanceId, number>();
   private readonly maintenance: ProviderMaintenanceManager;
   private readonly backgroundPolicy = new ProviderBackgroundPolicy();
+  readonly plugins: PluginRegistry;
   private readonly skills: SkillCatalog;
   private readonly skillMaintenance: SkillMaintenance;
   private updateTimer?: NodeJS.Timeout;
@@ -257,6 +261,25 @@ export class ProviderRegistry {
           createdAt: new Date().toISOString(),
           payload: { managedId, state, name: this.mcp.managed?.nameFor(managedId) },
         }),
+    );
+    let fallbackDisabled: string[] = [];
+    this.plugins = new PluginRegistry(
+      () => this.storage.getProviderApplicationSettings?.().disabledPluginIds ?? fallbackDisabled,
+      (disabledPluginIds) => {
+        fallbackDisabled = disabledPluginIds;
+        const current = this.storage.getProviderApplicationSettings?.();
+        if (current)
+          this.storage.saveProviderApplicationSettings?.({ ...current, disabledPluginIds });
+      },
+      () => {
+        for (const type of ['plugins.changed', 'provider.skills.changed'] as const)
+          this.eventBus.publish({
+            eventId: randomUUID(),
+            type,
+            createdAt: new Date().toISOString(),
+            payload: {},
+          });
+      },
     );
     this.skills = new SkillCatalog(
       () => this.listAdapters(),
@@ -339,7 +362,32 @@ export class ProviderRegistry {
 
   /** Aggregates global Skills from enabled Providers while keeping native paths Runtime-owned. */
   async listSkills(forceReload = false): Promise<ProviderSkillInventory> {
-    return this.skillMaintenance.decorate(await this.skills.listGlobal(forceReload));
+    const inventory = await this.skillMaintenance.decorate(
+      await this.skills.listGlobal(forceReload),
+    );
+    const adapters = this.listAdapters();
+    if (adapters.length)
+      for (const plugin of this.plugins.list())
+        for (const component of plugin.components)
+          inventory.skills.push({
+            id: component.id,
+            name: component.invocation,
+            description: plugin.description,
+            scope: 'builtin',
+            sourceName: plugin.displayName ?? plugin.name,
+            pluginOwner: { pluginId: plugin.id, componentId: component.id },
+            execution: { kind: 'file', invocation: component.invocation },
+            enabled: plugin.enabled,
+            manageable: false,
+            revealable: false,
+            providers: adapters.map((adapter) => ({
+              instanceId: adapter.config.instanceId,
+              kind: adapter.kind,
+              displayName: adapter.config.displayName,
+              enabled: plugin.enabled,
+            })),
+          });
+    return inventory;
   }
 
   setSkillCliRunner(runner: SkillCliRunner): void {
@@ -381,23 +429,54 @@ export class ProviderRegistry {
 
   /** Reads bounded Skill Markdown after resolving the opaque inventory id. */
   async readSkill(skillId: string): Promise<ProviderSkillContent> {
-    return { markdown: await this.skills.read(skillId) };
+    const plugin = this.plugins
+      .list()
+      .find((entry) => entry.components.some((component) => component.id === skillId));
+    return {
+      markdown: plugin ? this.plugins.read(plugin.id).markdown : await this.skills.read(skillId),
+    };
   }
 
   async setSkillEnabled(skillId: string, enabled: boolean): Promise<ProviderSkillInventory> {
-    return this.skillMaintenance.decorate(await this.skills.setEnabled(skillId, enabled));
+    await this.skills.setEnabled(skillId, enabled);
+    return this.listSkills();
   }
 
   createPersonalSkill(name: string) {
     return this.skills.createPersonal(name);
   }
 
-  listComposerSkills(adapter: ProviderAdapter, cwd: string) {
-    return this.skills.listComposer(adapter, cwd);
+  async listComposerSkills(adapter: ProviderAdapter, cwd: string) {
+    const bundledNames = new Set(
+      this.plugins
+        .list()
+        .flatMap((plugin) =>
+          plugin.components.flatMap((component) =>
+            pluginInvocationTokens(plugin.name, component.invocation).map((token) =>
+              token.slice(1),
+            ),
+          ),
+        ),
+    );
+    return [
+      ...this.plugins.resources(),
+      ...(await this.skills.listComposer(adapter, cwd)).filter(
+        (resource) => !bundledNames.has(resource.name),
+      ),
+    ];
   }
 
-  expandSkillPrompt(adapter: ProviderAdapter, cwd: string, prompt: string) {
-    return this.skills.expandPrompt(adapter, cwd, prompt);
+  async expandSkillPrompt(adapter: ProviderAdapter, cwd: string, prompt: string) {
+    this.plugins.assertAvailable(prompt);
+    const expanded = await this.skills.expandPrompt(
+      adapter,
+      cwd,
+      prompt,
+      this.plugins
+        .list()
+        .flatMap((entry) => entry.components.map((component) => component.invocation)),
+    );
+    return adapter.chatPlugins ? expanded : this.plugins.expand(prompt, expanded);
   }
 
   /** Validates that the latest live Provider generation may create a new CLI Terminal. */
@@ -457,19 +536,25 @@ export class ProviderRegistry {
     return this.resolveTerminalLaunch(instanceId, cwd, requestedAccountId);
   }
 
-  prepareTerminalMcp(
+  async prepareTerminalMcp(
     instanceId: ProviderInstanceId,
     launch: ProviderTerminalLaunch,
     sessionId: string,
     cwd: string,
   ): Promise<ProviderTerminalLaunch> {
-    return prepareTerminalMcp(
+    const prepared = await prepareTerminalMcp(
       this.mcp.managed,
       this.get(instanceId).config,
       launch,
       sessionId,
       cwd,
     );
+    try {
+      return await prepareTerminalPlugins(this.plugins, prepared, cwd);
+    } catch (error) {
+      prepared.releaseMcp?.();
+      throw error;
+    }
   }
 
   /** Resolves an interactive CLI launch entirely inside Runtime-owned configuration. */
@@ -826,17 +911,19 @@ export class ProviderRegistry {
     config: ProviderInstanceConfig,
     environmentOverrides: NodeJS.ProcessEnv = {},
   ): ProviderAdapter {
+    let adapter: ProviderAdapter;
     switch (config.kind) {
       case 'codex':
-        return new CodexAdapter(
+        adapter = new CodexAdapter(
           config,
           this.processRegistry,
           this.chatAgentTools?.execute,
           environmentOverrides,
           this.mcp.managed,
         );
+        break;
       case 'claude':
-        return new ClaudeAdapter(
+        adapter = new ClaudeAdapter(
           config,
           undefined,
           this.chatAgentTools?.execute,
@@ -844,22 +931,27 @@ export class ProviderRegistry {
           this.processRegistry,
           this.mcp.managed,
         );
+        break;
       case 'opencode':
-        return new OpenCodeAdapter(
+        adapter = new OpenCodeAdapter(
           config,
           this.processRegistry,
           undefined,
           this.chatAgentTools?.mcpEndpoint,
           this.mcp.managed,
         );
+        break;
       case 'pi':
-        return new PiAdapter(
+        adapter = new PiAdapter(
           config,
           this.processRegistry,
           this.chatAgentTools?.execute,
           this.mcp.managed,
         );
+        break;
     }
+    adapter.chatPlugins = new ChatPlugins(this.plugins, config.kind);
+    return adapter;
   }
 
   private accountAdapterKey(instanceId: ProviderInstanceId, accountId: ProviderAccountId): string {

@@ -1,3 +1,4 @@
+import type { ChatPlugins } from '../../chat-plugins.ts';
 import { allocateSessionMcpAliases } from '../../managed-mcp.ts';
 import type { SessionMcpAccess } from '../../managed-mcp.ts';
 import type { ForkContextInput } from '../../provider-adapter.ts';
@@ -90,6 +91,7 @@ function codexVersionAtLeast(value: string | null, minimum: readonly number[]): 
 
 interface CodexContext {
   session: ProviderSession;
+  sendGeneration?: number;
   client: CodexAppServerClient;
   providerThreadId: string;
   providerTurnId?: string;
@@ -259,6 +261,7 @@ function withinBudget<T, F>(operation: Promise<T>, budgetMs: number, fallback: F
 }
 
 export class CodexAdapter implements ProviderAdapter {
+  chatPlugins?: ChatPlugins;
   readonly skillCatalogMode = 'file' as const;
   readonly kind = 'codex' as const;
   readonly capabilities: ProviderCapabilities = {
@@ -739,6 +742,22 @@ export class CodexAdapter implements ProviderAdapter {
       ...(nativeNames.has(binding.name) ? [`mcp_servers.${binding.name}.enabled=false`] : []),
       `mcp_servers.${binding.alias}={enabled=${binding.enabled},url=${JSON.stringify(binding.url)},http_headers={Authorization=${JSON.stringify(binding.headers.Authorization)}}}`,
     ]);
+    const pluginLaunch = await this.chatPlugins?.prepare(
+      input.threadId,
+      {
+        agent: 'codex',
+        accountId: null,
+        executable: this.config.binaryPath,
+        args: [],
+        environment: {
+          ...providerEnvironment(this.config, this.environmentOverrides),
+          ...(this.config.homePath ? { CODEX_HOME: this.config.homePath } : {}),
+        },
+      },
+      input.cwd,
+    );
+    for (let i = 0; i < (pluginLaunch?.args.length ?? 0); i += 2)
+      overrides.push(pluginLaunch!.args[i + 1]!);
     const client = this.createClient(input.cwd, input.threadId, overrides);
     try {
       await this.initialize(client);
@@ -858,6 +877,35 @@ export class CodexAdapter implements ProviderAdapter {
 
   async sendTurn(input: SendTurnInput): Promise<TurnStartResult> {
     const context = this.requireSession(input.threadId);
+    const generation = context.sendGeneration ?? 0;
+    const pluginCalls = this.chatPlugins?.calls(input) ?? input.pluginCalls;
+    if (pluginCalls?.length) input = { ...input, pluginCalls };
+    const resolved = pluginCalls?.length
+      ? await this.chatPlugins?.resolve(input, async (call) => {
+          const response = (await context.client.request('skills/list', {
+            cwds: [context.session.cwd],
+            forceReload: true,
+          })) as any;
+          const skill = response.data
+            ?.flatMap((entry: any) => entry.skills ?? [])
+            .find(
+              (skill: any) =>
+                skill.name === call.name &&
+                skill.enabled !== false &&
+                skill.pluginId === call.pluginId,
+            );
+          if (skill) call.path = skill.path;
+          return Boolean(skill);
+        })
+      : undefined;
+    input = resolved?.input ?? input;
+    if (
+      this.sessions.get(input.threadId) !== context ||
+      (context.sendGeneration ?? 0) !== generation
+    )
+      throw new HearthRuntimeError('TURN_CANCELLED', 'Codex turn was cancelled before it started.');
+    this.chatPlugins?.assertEnabled(pluginCalls);
+
     const runtimeMode = input.runtimeMode ?? context.session.runtimeMode;
     const permissionOverrides = this.turnPermissionOverrides(runtimeMode);
     const effort = getReasoningEffort(input.modelSelection);
@@ -866,6 +914,9 @@ export class CodexAdapter implements ProviderAdapter {
       await context.client.request('turn/start', {
         threadId: context.providerThreadId,
         input: [
+          ...(resolved?.skill
+            ? [{ type: 'skill', name: resolved.skill.name, path: resolved.skill.path }]
+            : []),
           ...(input.input ? [{ type: 'text', text: input.input }] : []),
           ...(input.images ?? []).map((image) => ({
             type: 'image',
@@ -950,6 +1001,7 @@ export class CodexAdapter implements ProviderAdapter {
 
   async interruptTurn(input: InterruptTurnInput): Promise<void> {
     const context = this.requireSession(input.threadId);
+    context.sendGeneration = (context.sendGeneration ?? 0) + 1;
     if (!context.session.activeTurnId || !context.providerTurnId) return;
     await context.client.request('turn/interrupt', {
       threadId: context.providerThreadId,
@@ -1356,8 +1408,10 @@ export class CodexAdapter implements ProviderAdapter {
   }
 
   async stopSession(threadId: ThreadId): Promise<void> {
+    this.chatPlugins?.forget(threadId);
     const context = this.sessions.get(threadId);
     if (!context) return;
+    context.sendGeneration = (context.sendGeneration ?? 0) + 1;
     context.manualCompactionCompletion?.reject(
       new Error('Codex session stopped during context compaction.'),
     );

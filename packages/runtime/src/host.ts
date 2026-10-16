@@ -287,6 +287,14 @@ export class RuntimeHost {
   }
 
   async handle(request: RuntimeRequest): Promise<unknown> {
+    if (request.pluginPolicy)
+      return this.providers.plugins.run(request.pluginPolicy, () =>
+        this.handleLocalRequest(request),
+      );
+    return this.handleLocalRequest(request);
+  }
+
+  private async handleLocalRequest(request: RuntimeRequest): Promise<unknown> {
     if (request.method === 'browser.network.prepare') {
       const { host } = resolveWorkspaceBinding(this.storage, request.params.workspaceId);
       return host.kind === 'ssh'
@@ -301,7 +309,10 @@ export class RuntimeHost {
       return this.remoteWorkspaces.deleteArchived(request.params, request.id, (input) =>
         this.chat.deleteArchived(input),
       );
-    const remote = await this.remoteWorkspaces?.route(request);
+    const remote = await this.remoteWorkspaces?.route({
+      ...request,
+      pluginPolicy: this.providers.plugins.snapshot(),
+    });
     if (remote) return remote.result;
     switch (request.method) {
       case 'sshForward.list':
@@ -677,6 +688,21 @@ export class RuntimeHost {
         return this.providers.mcp.remove(request.params);
       case 'provider.mcp.editRetry':
         return this.providers.mcp.editRetry(request.params.operationId);
+      case 'plugins.list':
+        return this.providers.plugins.list();
+      case 'plugins.read':
+        return this.providers.plugins.read(request.params.pluginId);
+      case 'plugins.sync':
+        this.providers.plugins.sync(request.params);
+        return null;
+      case 'plugins.setEnabled': {
+        const result = this.providers.plugins.setEnabled(
+          request.params.pluginId,
+          request.params.enabled,
+        );
+        await this.remoteWorkspaces?.syncPlugins(this.providers.plugins.snapshot());
+        return result;
+      }
       case 'provider.skills.list':
         return this.providers.listSkills(request.params.forceReload ?? false);
       case 'provider.skills.checkUpdates':

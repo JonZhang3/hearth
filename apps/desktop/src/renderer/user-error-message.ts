@@ -20,6 +20,12 @@ type ErrorKey =
   | `ssh.relayMessages.${keyof typeof en.ssh.relayMessages}`;
 
 const rules: readonly [RegExp, ErrorKey][] = [
+  [/\bPLUGIN_DISABLED\b|Enable its plugin in Settings/, 'userErrors.pluginDisabled'],
+  [
+    /\bPLUGIN_NATIVE_COMMAND_CONFLICT\b|Invoke the Hearth skill in a separate message/,
+    'userErrors.pluginConflict',
+  ],
+  [/\bPLUGIN_CLI_UNAVAILABLE\b/, 'userErrors.pluginCliUnavailable'],
   [
     /\bREMOTE_OUTCOME_UNKNOWN\b|Waiting for confirmation of the submitted message\./,
     'userErrors.outcomeUnknown',

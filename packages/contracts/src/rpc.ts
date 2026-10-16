@@ -7,6 +7,12 @@ import { RemoteRelayStatusSchema } from './remote-relay.ts';
 import { SshPortForwardSchema } from './ssh.ts';
 import { z } from 'zod';
 import {
+  PluginSummarySchema,
+  PluginDetailSchema,
+  PluginSetEnabledSchema,
+  PluginPolicySchema,
+} from './plugins.ts';
+import {
   McpAddInputSchema,
   McpListInputSchema,
   McpAuthorizeInputSchema,
@@ -283,6 +289,7 @@ const request = <M extends string, S extends z.ZodType>(method: M, params: S) =>
     method: z.literal(method),
     params,
     host: ExecutionHostSchema.optional(),
+    pluginPolicy: PluginPolicySchema.optional(),
   });
 
 export const RuntimeRequestSchema = z.discriminatedUnion('method', [
@@ -352,6 +359,10 @@ export const RuntimeRequestSchema = z.discriminatedUnion('method', [
     'resources.getSnapshot',
     z.object({ applicationProcesses: z.array(ApplicationResourceProcessSchema).optional() }),
   ),
+  request('plugins.list', EmptyParamsSchema),
+  request('plugins.read', z.object({ pluginId: z.string().min(1) })),
+  request('plugins.setEnabled', PluginSetEnabledSchema),
+  request('plugins.sync', PluginPolicySchema),
   request('provider.list', EmptyParamsSchema),
   request('provider.skills.list', z.object({ forceReload: z.boolean().optional() })),
   request('provider.mcp.authorize', McpAuthorizeInputSchema),
@@ -703,6 +714,10 @@ export const RuntimeResultSchemas = {
   'sshPasswordless.cancel': z.null(),
   'sshPasswordless.disable': z.null(),
   'sshTarget.list': z.array(SshTargetSchema),
+  'plugins.list': z.array(PluginSummarySchema),
+  'plugins.read': PluginDetailSchema,
+  'plugins.setEnabled': z.array(PluginSummarySchema),
+  'plugins.sync': z.null(),
   'provider.list': z.array(ProviderSettingsEntrySchema),
   'provider.skills.list': ProviderSkillInventorySchema,
   'provider.mcp.authorize': McpAuthorizeResultSchema,

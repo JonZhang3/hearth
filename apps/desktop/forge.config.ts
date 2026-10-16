@@ -168,6 +168,7 @@ const config: ForgeConfig = {
   rebuildConfig: {},
   hooks: {
     preStart: async () => {
+      execFileSync('bun', [join(__dirname, '..', '..', 'scripts', 'bundle-plugins.ts')]);
       execFileSync(process.execPath, [join(__dirname, 'scripts', 'prepare-skills-cli.cjs')]);
     },
     prePackage: async () => {

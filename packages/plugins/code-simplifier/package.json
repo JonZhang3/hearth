@@ -1,0 +1,11 @@
+{
+  "name": "@hearth/plugin-code-simplifier",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "exports": "./bundled-plugins.generated.ts",
+  "scripts": {
+    "generate": "bun ../../../scripts/bundle-plugins.ts",
+    "typecheck": "tsc --noEmit"
+  }
+}

@@ -20,6 +20,7 @@ export interface RemoteRelayHost {
 
 /** Restricts the SSH relay to host-owned services; desktop native APIs stay outside this boundary. */
 export function isRemoteRelayMethod(method: string): boolean {
+  if (method === 'plugins.sync') return true;
   if (['sshRelay.stop', 'sshRelay.status', 'sshRelay.stopIfIdle'].includes(method)) return true;
   return (
     /^(project\.(list|add|clone|create|sync|directory\.(?:list|resolve)|icon\.read|remove\.inspect)|workspace\.(createOptions|references\.search|create|update|remove(?:\.inspect)?|detach\.inspect)|workspaceSession\.(get|update|listAgentSummaries|agentSnapshot|agentHistory)|files\.(listDirectory|read|writeText|writeTextConditional|createEntry|renameEntry|copyEntry|search|watch|unwatch|resolveReference|resolveReferences)|git\.|chat\.|provider\.|terminal\.|browser\.localServers\.list|script\.)$/.test(

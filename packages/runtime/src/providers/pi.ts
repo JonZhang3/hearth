@@ -1,3 +1,5 @@
+import { providerEnvironment } from './shared.ts';
+import type { ChatPlugins } from '../chat-plugins.ts';
 import type { SessionMcpAccess } from '../managed-mcp.ts';
 import { createPiCliSession } from './pi-cli-session.ts';
 import type { ForkContextInput } from '../provider-adapter.ts';
@@ -80,6 +82,7 @@ interface PiContext {
 const PI_USAGE_POLL_INTERVAL_MS = 3_000;
 
 export class PiAdapter implements ProviderAdapter {
+  chatPlugins?: ChatPlugins;
   readonly skillCatalogMode = 'native' as const;
   readonly kind = 'pi' as const;
   readonly capabilities: ProviderCapabilities = {
@@ -312,6 +315,8 @@ export class PiAdapter implements ProviderAdapter {
   }
 
   async sendTurn(input: SendTurnInput): Promise<TurnStartResult> {
+    const pluginCalls = this.chatPlugins?.calls(input) ?? input.pluginCalls;
+    if (pluginCalls?.length) input = { ...input, pluginCalls };
     const context = this.requireSession(input.threadId);
     const generation = context.sendGeneration ?? 0;
     const assertNotCancelled = () => {
@@ -326,6 +331,18 @@ export class PiAdapter implements ProviderAdapter {
           'pi',
         );
     };
+    if (this.chatPlugins && pluginCalls?.length) {
+      input =
+        (
+          await this.chatPlugins?.resolve(input, async (call) => {
+            const resources = await context.cliSession.resources();
+            return resources.skills.skills.some(
+              (skill: any) => skill.name === call.name && skill.filePath === call.path,
+            );
+          })
+        )?.input ?? input;
+    }
+
     const runtimeMode = input.runtimeMode ?? context.session.runtimeMode;
     if (runtimeMode !== 'provider-default')
       throw new HearthRuntimeError(
@@ -358,6 +375,7 @@ export class PiAdapter implements ProviderAdapter {
     const effort = getReasoningEffort(input.modelSelection);
     if (effort) await context.cliSession.setThinkingLevel(effort);
     assertNotCancelled();
+    this.chatPlugins?.assertEnabled(pluginCalls);
     const turnId = TurnIdSchema.parse(id());
     this.queue.push(
       runtimeEvent(
@@ -752,6 +770,7 @@ export class PiAdapter implements ProviderAdapter {
   }
 
   async stopSession(threadId: ThreadId): Promise<void> {
+    this.chatPlugins?.forget(threadId);
     const context = this.sessions.get(threadId);
     if (!context) return;
     context.sendGeneration = (context.sendGeneration ?? 0) + 1;
@@ -877,12 +896,24 @@ export class PiAdapter implements ProviderAdapter {
     sessionFile?: string,
     fork = false,
   ) {
+    const pluginLaunch = await this.chatPlugins?.prepare(
+      input.threadId,
+      {
+        agent: 'pi',
+        accountId: null,
+        executable: this.config.binaryPath,
+        args: [],
+        environment: { ...providerEnvironment(this.config), PI_CODING_AGENT_DIR: this.agentDir() },
+      },
+      input.cwd,
+    );
     const bindings = (await this.sessionMcp?.prepare(this.config, input.threadId)) ?? [];
     const runtime = await createPiCliSession({
       config: this.config,
       cwd: input.cwd,
       agentDir: this.agentDir(),
       sessionFile,
+      pluginArgs: pluginLaunch?.args,
       fork,
       threadId: input.threadId,
       registry: this.processRegistry,

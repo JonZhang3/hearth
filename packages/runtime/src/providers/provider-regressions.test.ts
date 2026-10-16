@@ -1733,22 +1733,26 @@ describe('provider regression coverage', () => {
         args: { path: 'pi.ts' },
       },
     );
-    adapters.opencode.handleEvent(
-      {
-        session: session('opencode'),
-        sessionId: 'native-session',
-        pendingPermissions: new Set(),
-        pendingQuestions: new Set(),
+    const openCodeContext = {
+      session: session('opencode'),
+      sessionId: 'native-session',
+      pendingPermissions: new Set(),
+      pendingQuestions: new Set(),
+    };
+    adapters.opencode.handleEvent(openCodeContext, {
+      type: 'message.updated',
+      properties: {
+        info: { id: 'open-assistant', sessionID: 'native-session', role: 'assistant' },
       },
-      {
-        type: 'message.part.updated',
-        properties: {
-          sessionID: 'native-session',
-          delta: 'opencode',
-          part: { id: 'text-1', type: 'text' },
-        },
+    });
+    adapters.opencode.handleEvent(openCodeContext, {
+      type: 'message.part.updated',
+      properties: {
+        sessionID: 'native-session',
+        delta: 'opencode',
+        part: { id: 'text-1', messageID: 'open-assistant', type: 'text' },
       },
-    );
+    });
     adapters.opencode.handleEvent(
       {
         session: session('opencode'),

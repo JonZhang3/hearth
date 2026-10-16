@@ -276,7 +276,10 @@
     "statusDescription": "スレッド ID とコンテキスト使用量を表示",
     "threadId": "スレッド ID",
     "fastModeDescription": "対応リクエストで応答を高速化",
-    "reasoningEffortDescription": "回答前にモデルがどれだけ考えるかを調整"
+    "reasoningEffortDescription": "回答前にモデルがどれだけ考えるかを調整",
+    "simplify": "コードを簡素化",
+    "simplifyDescription": "動作を維持しながら最近の変更を簡素化",
+    "groupPlugins": "プラグイン"
   },
   "agentNotification": {
     "actions": {
@@ -1218,7 +1221,8 @@
       "skills": "Skills",
       "shortcuts": "キーボードショートカット",
       "ssh": "SSH ホスト",
-      "mcp": "MCP"
+      "mcp": "MCP",
+      "plugins": "プラグイン"
     },
     "skills": {
       "title": "Skills",
@@ -1639,6 +1643,24 @@
       "managedDescription": "Hearth 内で接続と認証を共有します。ネイティブクライアントの設定は変更しません。",
       "authNeeded": "{{name}} の認証が必要です。",
       "openSettings": "MCP 設定を開く"
+    },
+    "plugins": {
+      "description": "ワークフローに合ったプラグインを有効にできます。",
+      "bundled": "Hearth に内蔵",
+      "details": "詳細",
+      "manageOwner": "プラグインで管理",
+      "search": "プラグインを検索",
+      "filter": "プラグインを絞り込む",
+      "all": "すべて",
+      "enabled": "有効",
+      "noResults": "条件に一致するプラグインはありません。",
+      "detailsFor": "{{name}} の詳細を表示",
+      "categories": {
+        "development": "開発ツール",
+        "productivity": "生産性",
+        "design": "デザイン・制作",
+        "other": "その他"
+      }
     }
   },
   "shortcuts": {
@@ -1944,7 +1966,10 @@
     "hostKey": "ホストの識別情報を確認できません。管理者にフィンガープリントを確認してください。",
     "gitIdentity": "コミットする前に Git の作成者名とメールアドレスを設定してください。",
     "gitConflict": "Git の競合を解決してから続行してください。",
-    "cancelled": "操作はキャンセルされました。準備ができたら再度開始できます。"
+    "cancelled": "操作はキャンセルされました。準備ができたら再度開始できます。",
+    "pluginDisabled": "このプラグインは無効です。設定 → プラグインで有効にするか、メッセージから Skill を削除してください。",
+    "pluginConflict": "Hearth Skill はネイティブコマンドとは別のメッセージで呼び出してください。",
+    "pluginCliUnavailable": "CLI を更新するか、対応する Hearth プラグインを無効にしてください。Chat は引き続き利用できます。"
   },
   "diffViewer": {
     "turnFiles": "{{count}} 個の変更ファイル",

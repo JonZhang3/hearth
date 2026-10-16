@@ -23,6 +23,14 @@ export function buildSettingsSearchItems(
   const sectionLabel = (section: SettingsSection) => t(`settings.sections.${section}`);
   const items: SettingsSearchItem[] = [
     {
+      id: 'plugins-overview',
+      section: 'plugins',
+      sectionLabel: sectionLabel('plugins'),
+      label: t('settings.sections.plugins'),
+      description: t('settings.plugins.description'),
+      keywords: ['plugin', 'simplify', 'code-simplifier'],
+    },
+    {
       id: 'mcp-overview',
       section: 'mcp',
       sectionLabel: sectionLabel('mcp'),

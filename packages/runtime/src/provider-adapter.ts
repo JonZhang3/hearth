@@ -1,3 +1,4 @@
+import type { ChatPlugins } from './chat-plugins.ts';
 import type {
   ChatActivity,
   ProviderCapabilities,
@@ -123,6 +124,7 @@ export interface ForkContextInput {
 }
 
 export interface ProviderAdapter {
+  chatPlugins?: ChatPlugins;
   forkContext?(input: ForkContextInput): Promise<ProviderSession>;
   /** Lists lightweight, current-directory native sessions without loading transcript bodies. */
   listHistory?(cwd: string): Promise<NativeHistorySession[]>;

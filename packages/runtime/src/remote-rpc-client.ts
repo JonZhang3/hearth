@@ -152,7 +152,12 @@ export class RemoteRpcClient {
   async request<M extends RuntimeMethod>(
     method: M,
     params: Extract<RuntimeRequest, { method: M }>['params'],
-    options: { id?: string; timeoutMs?: number; signal?: AbortSignal } = {},
+    options: {
+      id?: string;
+      timeoutMs?: number;
+      signal?: AbortSignal;
+      pluginPolicy?: import('@hearth/contracts').PluginPolicy;
+    } = {},
   ): Promise<RuntimeResult<M>> {
     await this.ready;
     if (this.closed)
@@ -171,7 +176,13 @@ export class RemoteRpcClient {
         'REMOTE_REQUEST_DUPLICATE',
         'This operation is already in flight.',
       );
-    const request = RuntimeRequestSchema.parse({ kind: 'request', id, method, params });
+    const request = RuntimeRequestSchema.parse({
+      kind: 'request',
+      id,
+      method,
+      params,
+      pluginPolicy: options.pluginPolicy,
+    });
     const timeoutMs = options.timeoutMs ?? 30_000;
     if (!Number.isFinite(timeoutMs) || timeoutMs < 1 || timeoutMs > REMOTE_REQUEST_MAX_TIMEOUT_MS)
       throw new HearthRuntimeError(

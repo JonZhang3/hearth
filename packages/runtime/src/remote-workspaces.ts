@@ -87,6 +87,15 @@ export class RemoteWorkspaces {
     this.runtimeInstanceId = runtimeInstanceId;
   }
 
+  async syncPlugins(policy: import('@hearth/contracts').PluginPolicy): Promise<void> {
+    await Promise.all(
+      [...this.relays.values()].map(async (pending) => {
+        const relay = await pending;
+        if (!relay.isClosed && relay.buildCompatible) await relay.request('plugins.sync', policy);
+      }),
+    );
+  }
+
   /** Explicit connection completes only after the host service has answered a health probe. */
   async connectHost(id: SshConnectionProfileId): Promise<void> {
     const client = await this.relay(id);
@@ -636,6 +645,7 @@ export class RemoteWorkspaces {
     let result: unknown;
     try {
       result = await relay.request(translated.method, translated.params, {
+        pluginPolicy: request.pluginPolicy,
         id:
           request.method === 'workspace.create'
             ? (request.params.operationId ?? request.id)

@@ -1,3 +1,4 @@
+import './bundle-plugins.ts';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';

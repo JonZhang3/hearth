@@ -147,6 +147,7 @@ describe('Provider Skill inventory', () => {
       );
       const registry = Object.assign(Object.create(ProviderRegistry.prototype), {
         skills,
+        listAdapters: () => [],
         skillMaintenance: maintenance,
       }) as ProviderRegistry;
       const checked = await registry.checkSkillUpdates(true);
@@ -250,7 +251,7 @@ describe('Provider Skill inventory', () => {
           message: 'Unavailable',
         },
       ]);
-      expect(inventory.skills).toHaveLength(1);
+      expect(inventory.skills.filter((skill) => !skill.pluginOwner)).toHaveLength(1);
       expect(inventory.skills[0]).toMatchObject({
         name: 'shared',
         scope: 'plugin',

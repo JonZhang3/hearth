@@ -1,3 +1,4 @@
+import { PluginOwnerSchema } from './plugins.ts';
 import { z } from 'zod';
 import { ProviderImageInputSchema } from './chat-content.ts';
 
@@ -78,6 +79,7 @@ export const DiscoveredProviderSkillSchema = z.object({
   description: z.string(),
   scope: ProviderSkillScopeSchema,
   sourceName: z.string().min(1).optional(),
+  pluginOwner: PluginOwnerSchema.optional(),
   source: ProviderSkillSourceSchema.optional(),
   update: ProviderSkillUpdateSchema.optional(),
   execution: ProviderSkillExecutionSchema,
@@ -554,6 +556,9 @@ export const SendTurnInputSchema = z.object({
   input: z.string(),
   images: z.array(ProviderImageInputSchema).max(8).optional(),
   command: z.string().min(1).max(256).optional(),
+  // Runtime resolves these stable component references to execution-host resources.
+  /** Stable plugin references; native paths and invocation payloads are resolved by Runtime. */
+  pluginCalls: z.array(z.object({ pluginId: z.string(), componentId: z.string() })).optional(),
   modelSelection: ModelSelectionSchema.optional(),
   runtimeMode: RuntimeModeSchema.optional(),
   interactionMode: z.enum(['default', 'plan']).optional(),
@@ -686,6 +691,7 @@ export const ProviderApplicationSettingsSchema = z.object({
     .string()
     .max(MAX_COMMIT_MESSAGE_PROMPT_LENGTH)
     .default(DEFAULT_COMMIT_MESSAGE_PROMPT),
+  disabledPluginIds: z.array(z.string()).optional(),
   disabledSkillIds: z.array(z.string().min(1)).max(1_000).default([]),
 });
 export type ProviderApplicationSettings = z.infer<typeof ProviderApplicationSettingsSchema>;

@@ -1,3 +1,4 @@
+export * from './plugins.ts';
 export * from './events.ts';
 export * from './execution-host.ts';
 export * from './remote-relay.ts';

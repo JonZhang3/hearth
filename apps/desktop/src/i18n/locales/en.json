@@ -278,7 +278,10 @@
     "statusDescription": "Show thread ID and context usage",
     "threadId": "Thread ID",
     "fastModeDescription": "Faster responses on supported requests",
-    "reasoningEffortDescription": "Adjust how much the model thinks before responding"
+    "reasoningEffortDescription": "Adjust how much the model thinks before responding",
+    "simplify": "Simplify code",
+    "simplifyDescription": "Simplify recent changes while preserving behavior",
+    "groupPlugins": "Plugins"
   },
   "agentNotification": {
     "actions": {
@@ -1220,7 +1223,8 @@
       "skills": "Skills",
       "shortcuts": "Keyboard shortcuts",
       "ssh": "SSH Hosts",
-      "mcp": "MCP"
+      "mcp": "MCP",
+      "plugins": "Plugins"
     },
     "skills": {
       "title": "Skills",
@@ -1676,6 +1680,24 @@
       "managedDescription": "Share connections and authorization within Hearth. Native client configuration stays unchanged.",
       "authNeeded": "{{name}} requires authorization.",
       "openSettings": "Open MCP settings"
+    },
+    "plugins": {
+      "description": "Choose the plugins that fit your workflow.",
+      "bundled": "Bundled with Hearth",
+      "details": "Details",
+      "manageOwner": "Manage in Plugins",
+      "search": "Search plugins",
+      "filter": "Filter plugins",
+      "all": "All",
+      "enabled": "Enabled",
+      "noResults": "No plugins match this view.",
+      "detailsFor": "View details for {{name}}",
+      "categories": {
+        "development": "Developer tools",
+        "productivity": "Productivity",
+        "design": "Design and creation",
+        "other": "Other"
+      }
     }
   },
   "shortcuts": {
@@ -1981,7 +2003,10 @@
     "hostKey": "The host identity could not be verified. Check its fingerprint with the host administrator.",
     "gitIdentity": "Set your Git author name and email before committing.",
     "gitConflict": "Resolve the Git conflicts before continuing.",
-    "cancelled": "The operation was cancelled. You can start it again when ready."
+    "cancelled": "The operation was cancelled. You can start it again when ready.",
+    "pluginDisabled": "This plugin is disabled. Enable it in Settings → Plugins or remove the Skill from your message.",
+    "pluginConflict": "Invoke the Hearth Skill in a separate message from native commands.",
+    "pluginCliUnavailable": "Update the CLI or disable its Hearth plugin. Chat remains available."
   },
   "diffViewer": {
     "turnFiles": "Changed files: {{count}}",

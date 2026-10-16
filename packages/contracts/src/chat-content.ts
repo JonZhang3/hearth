@@ -1,3 +1,4 @@
+import { PluginOwnerSchema, PluginSummarySchema } from './plugins.ts';
 import { z } from 'zod';
 import { BrowserAnnotationSchema } from './browser-annotation.ts';
 
@@ -135,6 +136,10 @@ const ChatResourceBaseSchema = z.object({
 export const ChatResourceSchema = z.discriminatedUnion('kind', [
   ChatResourceBaseSchema.extend({
     kind: z.literal('skill'),
+    quickAction: z.literal('simplify').optional(),
+    pluginOwner: PluginOwnerSchema.optional(),
+    displayName: z.string().optional(),
+    icon: PluginSummarySchema.shape.icon,
     scope: z.enum(['project', 'personal', 'plugin', 'builtin', 'managed']),
     execution: z.enum(['file', 'native']),
     invocation: z.string().trim().min(1),

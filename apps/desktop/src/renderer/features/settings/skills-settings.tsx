@@ -49,6 +49,7 @@ import { userErrorMessage } from '../../user-error-message';
 import { SettingsPageHeader, SettingsSearchInput, SettingsSectionPanel } from './settings-section';
 import { SkillUpdateStatus } from './skill-update-status';
 
+import { useAppStore } from '../../store/app-store';
 import { ChatMarkdown } from '../chat/chat-markdown';
 import { ProviderIcon } from '../providers/provider-icons';
 import {
@@ -703,6 +704,19 @@ function SkillDetailDialog({
                 </CollapsibleContent>
               </Collapsible>
             </DialogHeader>
+            {skill.pluginOwner ? (
+              <div className="absolute top-2 right-12">
+                <Button
+                  variant="ghost"
+                  onClick={() => {
+                    onOpenChange(false);
+                    useAppStore.getState().setSettingsSection('plugins');
+                  }}
+                >
+                  {t('settings.plugins.manageOwner')}
+                </Button>
+              </div>
+            ) : null}
             {skill.manageable || skill.revealable ? (
               <div className="absolute top-2 right-12 flex h-8 items-center gap-1">
                 {skill.manageable ? (

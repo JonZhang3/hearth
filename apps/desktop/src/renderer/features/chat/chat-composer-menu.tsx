@@ -14,7 +14,7 @@ import {
 import { Badge } from '@hearth/ui/components/badge';
 import { composerMenuScrollTop } from './chat-composer-menu-scroll';
 
-export type ComposerMenuGroup = 'primary' | 'commands' | 'skills';
+export type ComposerMenuGroup = 'primary' | 'commands' | 'plugins' | 'skills';
 
 export interface ComposerMenuItem {
   /** Stable dispatch or catalog identity when the visible label is not unique enough. */
@@ -24,6 +24,8 @@ export interface ComposerMenuItem {
   kind: 'file' | 'skill' | 'command' | 'action';
   pathKind?: 'file' | 'directory';
   icon?: IconSvgElement;
+  /** Plugin artwork supplied as a bundled image data URL by Runtime. */
+  iconUrl?: string;
   group?: ComposerMenuGroup;
   badge?: string;
   searchTerms?: string[];
@@ -39,7 +41,7 @@ export interface ComposerMenuItem {
 }
 
 /** Fixed render order for grouped items; anything without a recognized group renders last, unheaded. */
-const GROUP_ORDER: ComposerMenuGroup[] = ['primary', 'commands', 'skills'];
+const GROUP_ORDER: ComposerMenuGroup[] = ['primary', 'commands', 'plugins', 'skills'];
 
 /** Uses resource identity rather than result position for keyboard and pointer selection. */
 export function composerMenuItemId(item: ComposerMenuItem): string {
@@ -163,8 +165,9 @@ export function ComposerMenu({
   }, [activeId, items, geometry, anchor]);
   const portalRoot = anchor.current?.closest<HTMLElement>('[data-slot="chat-composer-shell"]');
   if (!geometry || !portalRoot) return null;
-  // Product actions and Provider commands stay unheaded above the Skills group.
+  // Product actions and Provider commands stay unheaded above plugin and Skill groups.
   const groupLabels: Partial<Record<ComposerMenuGroup, string>> = {
+    plugins: t('chatComposer.groupPlugins'),
     skills: t('chatComposer.groupSkills'),
   };
   // File mentions and other ungrouped resources render last, unheaded.
@@ -230,7 +233,14 @@ export function ComposerMenu({
                       : undefined
                   }
                 >
-                  {item.icon ? (
+                  {item.iconUrl ? (
+                    <img
+                      src={item.iconUrl}
+                      alt=""
+                      className="size-4 shrink-0 rounded-sm object-cover"
+                      draggable={false}
+                    />
+                  ) : item.icon ? (
                     <HugeiconsIcon
                       icon={item.icon}
                       className="size-4 shrink-0 text-muted-foreground"

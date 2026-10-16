@@ -1,7 +1,8 @@
 import '../src/renderer/index.css';
-import { ThreadIdSchema, type ChatResource } from '@hearth/contracts';
+import { ChatMessageSchema, ThreadIdSchema, type ChatResource } from '@hearth/contracts';
 import { mountResponseFixture } from './chat-response.browser-test';
 import { useAppStore } from '../src/renderer/store/app-store';
+import { bundledPluginFiles } from '../../../packages/plugins/code-simplifier/bundled-plugins.generated';
 
 const commands: ChatResource[] = Array.from({ length: 55 }, (_, index) => ({
   kind: 'command',
@@ -16,6 +17,33 @@ const skills: ChatResource[] = Array.from({ length: 3 }, (_, index) => ({
   execution: 'file',
   invocation: `catalog-skill-${index}`,
 }));
+const plugins: ChatResource[] = [
+  {
+    kind: 'skill',
+    name: 'code-simplifier',
+    displayName: 'Code Simplifier',
+    icon: `data:image/png;base64,${bundledPluginFiles['code-simplifier/icon.png']}`,
+    quickAction: 'simplify',
+    description: 'Simplify changed code.',
+    pluginOwner: {
+      pluginId: 'hearth.code-simplifier',
+      componentId: 'hearth.code-simplifier/skills/code-simplifier',
+    },
+    scope: 'builtin',
+    execution: 'file',
+    invocation: 'code-simplifier',
+  },
+  {
+    kind: 'skill',
+    name: 'review-code',
+    displayName: 'Code Review',
+    description: 'Review changed code.',
+    pluginOwner: { pluginId: 'example.review', componentId: 'example.review/skills/review-code' },
+    scope: 'builtin',
+    execution: 'file',
+    invocation: 'review-code',
+  },
+];
 
 /** Exercises real Composer filtering with a catalog larger than the former shared result cap. */
 async function mount() {
@@ -23,14 +51,77 @@ async function mount() {
   const host = document.body.lastElementChild as HTMLElement;
   host.style.height = '0';
   host.style.flex = '1';
+  let catalogReads = 0;
+  window.hearth.plugins.list = async () => {
+    catalogReads++;
+    return plugins.flatMap((resource) =>
+      resource.kind === 'skill' && resource.pluginOwner
+        ? [
+            {
+              id: resource.pluginOwner.pluginId,
+              name: resource.name,
+              displayName: resource.displayName,
+              icon: resource.icon,
+              description: resource.description,
+              version: '1.0.0',
+              origin: 'bundled' as const,
+              enabled: false,
+              components: [
+                {
+                  id: resource.pluginOwner.componentId,
+                  kind: 'skill' as const,
+                  invocation: resource.invocation,
+                },
+              ],
+            },
+          ]
+        : [],
+    );
+  };
   window.hearth.chat.action = async () => ({
     action: 'resources',
-    resources: [...skills, ...commands],
+    resources: [...skills, ...commands, ...plugins],
   });
-  useAppStore.getState().setChatDraft(ThreadIdSchema.parse('fixture-chat'), '');
+  const threadId = ThreadIdSchema.parse('fixture-chat');
+  const current = useAppStore.getState().chatThreads[threadId]!;
+  useAppStore.setState({
+    chatThreads: {
+      ...useAppStore.getState().chatThreads,
+      [threadId]: {
+        ...current,
+        snapshot: {
+          ...current.snapshot!,
+          messages: current.snapshot!.messages.map((message) =>
+            message.role === 'user'
+              ? ChatMessageSchema.parse({
+                  ...message,
+                  content: '/code-simplifier',
+                  document: {
+                    version: 1,
+                    contexts: [],
+                    images: [],
+                    inlineSkills: [{ invocation: 'code-simplifier', start: 0, end: 16 }],
+                  },
+                })
+              : message,
+          ),
+        },
+      },
+    },
+  });
+  useAppStore.getState().setChatDraft(threadId, '');
   Object.assign(window, {
     composerResourcesFixture: {
       draft: () => useAppStore.getState().chatThreads[ThreadIdSchema.parse('fixture-chat')]?.draft,
+      catalogReads: () => catalogReads,
+      restoreDraft(invocation: string) {
+        useAppStore.getState().setChatDraft(threadId, `/${invocation}`, {
+          version: 1,
+          contexts: [],
+          images: [],
+          inlineSkills: [{ invocation, start: 0, end: invocation.length + 1 }],
+        });
+      },
       assertComplete() {
         const rows = Array.from(document.querySelectorAll<HTMLElement>('[cmdk-item]'));
         const ids = rows.map((row) => row.dataset.value);
@@ -43,6 +134,18 @@ async function mount() {
         for (const skill of skills)
           if (ids.indexOf(`skill:${skill.name}`) <= lastCommand)
             throw new Error(`Skill is missing or precedes Provider commands: ${skill.name}`);
+        const firstSkill = Math.min(...skills.map((skill) => ids.indexOf(`skill:${skill.name}`)));
+        for (const plugin of plugins) {
+          if (plugin.kind !== 'skill') continue;
+          const index = ids.indexOf(`skill:${plugin.pluginOwner!.componentId}`);
+          if (index <= lastCommand || index >= firstSkill)
+            throw new Error(`Plugin is missing or outside its group: ${plugin.name}`);
+          if (
+            rows[index]?.closest('[cmdk-group]')?.querySelector('[cmdk-group-heading]')
+              ?.textContent !== '插件'
+          )
+            throw new Error(`Missing plugin group heading: ${plugin.name}`);
+        }
       },
     },
   });

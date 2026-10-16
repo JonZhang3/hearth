@@ -832,6 +832,8 @@ function startRuntime(): void {
           mainWindow?.webContents.send('hearth:git:changed', event.event);
         if (event.event.type === 'provider.mcp.changed')
           mainWindow?.webContents.send('hearth:provider:mcp:changed', event.event.payload);
+        if (event.event.type === 'plugins.changed')
+          mainWindow?.webContents.send('hearth:plugins:changed');
         if (event.event.type === 'provider.skills.changed')
           mainWindow?.webContents.send('hearth:provider:skills:changed');
         if (event.event.type === 'provider.changed')
@@ -1648,6 +1650,23 @@ function registerDesktopHandlers(): void {
       'provider.mcp.setEnabled',
       McpSetEnabledInputSchema.parse(input),
       90_000,
+    );
+  });
+  ipcMain.handle('hearth:plugins:list', async (event) => {
+    assertTrustedSender(event);
+    return (await requireRuntimeClient()).request('plugins.list', {});
+  });
+  ipcMain.handle('hearth:plugins:read', async (event, pluginId: unknown) => {
+    assertTrustedSender(event);
+    if (typeof pluginId !== 'string' || !pluginId) throw new Error('Invalid plugin id.');
+    return (await requireRuntimeClient()).request('plugins.read', { pluginId });
+  });
+  ipcMain.handle('hearth:plugins:set-enabled', async (event, input: unknown) => {
+    assertTrustedSender(event);
+    const { PluginSetEnabledSchema } = await import('@hearth/contracts');
+    return (await requireRuntimeClient()).request(
+      'plugins.setEnabled',
+      PluginSetEnabledSchema.parse(input),
     );
   });
   ipcMain.handle('hearth:provider:skills:list', async (event, forceReload: unknown) => {

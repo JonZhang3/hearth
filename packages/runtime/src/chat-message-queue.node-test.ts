@@ -1,4 +1,6 @@
 import test from 'node:test';
+import { PluginRegistry } from './plugin-registry.ts';
+import { bundledPluginFiles } from './bundled-plugins.ts';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
@@ -27,7 +29,7 @@ import { RuntimeEventBus } from './event-bus.ts';
 import { ChatManager } from './chat-manager.ts';
 import { ChatAttachments } from './chat-attachments.ts';
 
-function fixture() {
+function fixture(nativePlugins = false, requiresPluginPolicy = false) {
   const directory = mkdtempSync(join(tmpdir(), 'hearth-message-queue-'));
   const databasePath = join(directory, 'runtime.sqlite');
   const storage = new RuntimeStorage(databasePath);
@@ -78,11 +80,25 @@ function fixture() {
   const attachments = new ChatAttachments(join(directory, 'attachments'));
   const adapter = {
     kind: 'codex',
+    ...(nativePlugins ? { chatPlugins: {} } : {}),
     capabilities: { features: ['session.compact'] },
     compact: async () => {},
     cancelCompaction: async () => {},
   };
+  let disabledPlugins: string[] = [];
+  const plugins = new PluginRegistry(
+    () => disabledPlugins,
+    (ids) => {
+      disabledPlugins = ids;
+    },
+    undefined,
+    bundledPluginFiles,
+    requiresPluginPolicy,
+  );
   const providers = {
+    plugins,
+    expandSkillPrompt: async (_adapter: unknown, _cwd: string, prompt: string) =>
+      nativePlugins ? prompt : plugins.expand(prompt),
     list: () => [
       {
         instanceId: providerInstanceId,
@@ -157,9 +173,10 @@ function fixture() {
     events.close();
     await tick();
     storage.close();
-    rmSync(directory, { recursive: true, force: true });
+    rmSync(directory, { recursive: true, force: true, maxRetries: 3, retryDelay: 10 });
   };
   return {
+    plugins,
     directory,
     databasePath,
     storage,
@@ -1309,3 +1326,162 @@ for (const exitType of ['session.exited', 'turn.interrupted'] as const)
       await f.cleanup();
     }
   });
+
+test('disabled plugin admission preserves an unsent draft and blocks retry', async () => {
+  const f = fixture();
+  try {
+    const content = '/code-simplifier src';
+    f.storage.updateChatDraft(
+      f.threadId,
+      f.storage.getChatThread(f.threadId)!.draftRevision,
+      content,
+    );
+    f.plugins.setEnabled('hearth.code-simplifier', false);
+    const input = { ...f.submit(content), composerDraft: { text: content } };
+    assert.throws(() => f.manager.send(input), /Enable its plugin/);
+    assert.throws(() => f.manager.send(input), /Enable its plugin/);
+    assert.equal(f.storage.getChatThread(f.threadId)!.draft, content);
+    assert.deepEqual(f.sent, []);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test('disabling a plugin while queued preserves a recoverable submission and never dispatches it', async () => {
+  const f = fixture();
+  try {
+    const content = '/code-simplifier src';
+    const input = { ...f.submit(content), composerDraft: { text: content } };
+    await f.manager.send(input);
+    await f.tick();
+    assert.equal(f.storage.getComposerSubmission(input.commandId)?.status, 'queued');
+    f.plugins.setEnabled('hearth.code-simplifier', false);
+    f.finish();
+    await f.tick();
+    assert.deepEqual(f.sent, []);
+    assert.equal(f.storage.getComposerSubmission(input.commandId)?.status, 'failed');
+    const restored = f.storage.restoreComposerSubmission({
+      threadId: f.threadId,
+      commandId: input.commandId,
+      expectedDraftRevision: f.storage.getChatThread(f.threadId)!.draftRevision,
+    });
+    assert.equal(restored.draft, content);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test('disabling a plugin during session setup prevents dispatch after expansion', async () => {
+  const f = fixture();
+  try {
+    f.finish();
+    await f.tick();
+    const ensure = f.manager.sessions.ensureReady;
+    let release!: () => void;
+    f.manager.sessions.ensureReady = async (...args) => {
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return ensure(...args);
+    };
+    await f.manager.send(f.submit('/code-simplifier'));
+    await f.tick();
+    f.plugins.setEnabled('hearth.code-simplifier', false);
+    release();
+    await f.tick();
+    assert.deepEqual(f.sent, []);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test('native plugin submissions preserve original content and pass stable component identities', async () => {
+  const f = fixture(true);
+  try {
+    f.finish();
+    await f.tick();
+    const content = '/code-simplifier src';
+    await f.manager.send(f.submit(content));
+    await f.tick();
+    assert.deepEqual(f.sent, [content]);
+    assert.deepEqual(f.turnInputs[0]!.pluginCalls, f.plugins.calls(content));
+  } finally {
+    await f.cleanup();
+  }
+});
+
+for (const enabled of [true, false])
+  test(`remote queued plugins retain their submitting desktop policy when enabled=${enabled}`, async () => {
+    const f = fixture(false, true);
+    try {
+      const owner = { owner: 'submitting-desktop', revision: 1, disabled: [] };
+      const drainer = {
+        owner: 'other-desktop',
+        revision: 1,
+        disabled: enabled ? ['hearth.code-simplifier'] : [],
+      };
+      const content = '/code-simplifier src';
+      const input = { ...f.submit(content), composerDraft: { text: content } };
+      await f.plugins.run(owner, () => f.manager.send(input));
+      await f.tick();
+      assert.equal(f.storage.getComposerSubmission(input.commandId)?.status, 'queued');
+      f.plugins.sync({
+        ...owner,
+        revision: 2,
+        disabled: enabled ? [] : ['hearth.code-simplifier'],
+      });
+      f.plugins.run(drainer, () => f.finish());
+      await f.tick();
+      if (enabled) {
+        assert.equal(f.sent.length, 1);
+        assert.ok(f.sent[0]?.includes(f.plugins.read('hearth.code-simplifier').markdown));
+      } else {
+        assert.deepEqual(f.sent, []);
+        assert.equal(f.storage.getComposerSubmission(input.commandId)?.status, 'failed');
+      }
+    } finally {
+      await f.cleanup();
+    }
+  });
+
+test('native plugin command metadata resolves as a managed invocation', async () => {
+  const f = fixture(true);
+  try {
+    f.finish();
+    await f.tick();
+    const content = '/skill:code-simplifier src';
+    await f.manager.send(
+      f.submit(content, {
+        version: 1,
+        images: [],
+        contexts: [],
+        nativeCommand: 'skill:code-simplifier',
+      }),
+    );
+    await f.tick();
+    assert.deepEqual(f.sent, [content]);
+    assert.equal(f.turnInputs[0]?.command, undefined);
+    assert.deepEqual(f.turnInputs[0]?.pluginCalls, f.plugins.calls(content));
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test('a separate native command cannot carry a plugin alias as arguments', async () => {
+  const f = fixture(true);
+  try {
+    f.finish();
+    await f.tick();
+    const content = '/review /skill:code-simplifier';
+    const input = {
+      ...f.submit(content, { version: 1, images: [], contexts: [], nativeCommand: 'review' }),
+      composerDraft: { text: content },
+    };
+    await f.manager.send(input);
+    await f.tick();
+    assert.deepEqual(f.sent, []);
+    assert.equal(f.storage.getComposerSubmission(input.commandId)?.status, 'failed');
+  } finally {
+    await f.cleanup();
+  }
+});

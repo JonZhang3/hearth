@@ -710,6 +710,15 @@ export interface HearthDesktopApi {
   readonly terminal: HearthTerminalApi;
   readonly scripts: HearthScriptsApi;
   readonly notifications: HearthNotificationApi;
+  readonly plugins: {
+    list(): Promise<import('@hearth/contracts').PluginSummary[]>;
+    read(pluginId: string): Promise<import('@hearth/contracts').PluginDetail>;
+    setEnabled(
+      pluginId: string,
+      enabled: boolean,
+    ): Promise<import('@hearth/contracts').PluginSummary[]>;
+    onChanged(listener: () => void): () => void;
+  };
   readonly providers: HearthProviderApi;
   readonly chat: HearthChatApi;
   readonly browser: HearthBrowserApi;
@@ -1222,6 +1231,17 @@ const clipboardApi: HearthClipboardApi = {
 };
 
 const desktopApi: HearthDesktopApi = {
+  plugins: {
+    list: () => ipcRenderer.invoke('hearth:plugins:list'),
+    read: (pluginId) => ipcRenderer.invoke('hearth:plugins:read', pluginId),
+    setEnabled: (pluginId, enabled) =>
+      ipcRenderer.invoke('hearth:plugins:set-enabled', { pluginId, enabled }),
+    onChanged: (listener) => {
+      const handler = () => listener();
+      ipcRenderer.on('hearth:plugins:changed', handler);
+      return () => ipcRenderer.removeListener('hearth:plugins:changed', handler);
+    },
+  },
   getPlatform: () => process.platform,
   getPreferredSystemLanguages: () => ipcRenderer.invoke('hearth:system:preferred-languages'),
   setLocale: (locale) => ipcRenderer.invoke('hearth:system:set-locale', locale),

@@ -390,12 +390,22 @@ export class SkillCatalog {
     return created;
   }
 
-  async expandPrompt(adapter: ProviderAdapter, cwd: string, prompt: string): Promise<string> {
+  async expandPrompt(
+    adapter: ProviderAdapter,
+    cwd: string,
+    prompt: string,
+    excludedNames: string[] = [],
+  ): Promise<string> {
     if (adapter.skillCatalogMode === 'native') return prompt;
     const resources = await this.listComposer(adapter, cwd);
     const files = new Map(
       resources
-        .filter((resource) => resource.kind === 'skill' && resource.execution === 'file')
+        .filter(
+          (resource) =>
+            resource.kind === 'skill' &&
+            resource.execution === 'file' &&
+            !excludedNames.includes(resource.name),
+        )
         .map((resource) => [skillNameKey(resource.name), resource]),
     );
     const selected: ChatResource[] = [];

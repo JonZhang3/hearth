@@ -4443,6 +4443,8 @@ export class ChatManager {
 
   /** Register before slow history/session work; retries observe the same durable command. */
   send(input: ChatSendInput): Promise<ChatTurnStartResult> {
+    this.providers.plugins?.assertAvailable(input.content);
+    this.providers.plugins?.bindInvocation(input.commandId);
     if (!input.composerDraft) return this.sendCommand(input);
     let registered: ReturnType<RuntimeStorage['registerComposerSubmission']>;
     try {
@@ -4681,19 +4683,28 @@ export class ChatManager {
             return;
           }
           const item = current.messageQueue.items[0]!;
-          try {
-            this.acceptTurn(
+          const commandId = ChatCommandIdSchema.parse(randomUUID());
+          const accept = () => {
+            this.providers.plugins?.bindInvocation(commandId);
+            return this.acceptTurn(
               {
                 ...item,
-                commandId: ChatCommandIdSchema.parse(randomUUID()),
+                commandId,
                 threadId: current.id,
                 // Time waiting in the queue is not part of the new Turn's execution.
                 createdAt: new Date().toISOString(),
               },
               item.messageId,
             );
+          };
+          try {
+            if (this.providers.plugins)
+              this.providers.plugins.runForInvocation(item.commandId, accept);
+            else accept();
+            this.providers.plugins?.releaseInvocation(item.commandId);
             accepted = true;
           } catch (error) {
+            this.providers.plugins?.releaseInvocation(commandId);
             this.publish(
               this.pauseMessageQueue(
                 current.id,
@@ -5151,6 +5162,8 @@ export class ChatManager {
       };
     const thread = accepted.thread;
     this.publish(thread, 'immediate', { messages: [message] });
+    // Edits also accept turns directly, without passing through send's policy binding.
+    this.providers.plugins?.bindInvocation(input.commandId);
     this.enqueueProviderOperation(thread.id, () =>
       this.runAcceptedTurn(input, message, content, thread),
     );
@@ -5163,6 +5176,20 @@ export class ChatManager {
 
   /** Dispatches an accepted turn while slow setup continues outside the command queue. */
   private async runAcceptedTurn(
+    input: ChatSendInput,
+    message: ChatMessage,
+    content: string,
+    acceptedThread: ChatThread,
+  ): Promise<void> {
+    const run = () => this.dispatchAcceptedTurn(input, message, content, acceptedThread);
+    return this.providers.plugins
+      ? this.providers.plugins
+          .runForInvocation(input.commandId, run)
+          .finally(() => this.providers.plugins.releaseInvocation(input.commandId))
+      : run();
+  }
+
+  private async dispatchAcceptedTurn(
     input: ChatSendInput,
     message: ChatMessage,
     content: string,
@@ -5218,7 +5245,21 @@ export class ChatManager {
         thread.providerInstanceId,
         savedProviderSession?.providerAccountId ?? null,
       );
-      const nativeCommand = activeNativeCommand(input.content, input.document?.nativeCommand);
+      this.providers.plugins?.assertAvailable(content);
+      let nativeCommand = activeNativeCommand(input.content, input.document?.nativeCommand);
+      if (
+        nativeCommand &&
+        this.providers.plugins &&
+        this.providers.plugins.calls(content).length > 0
+      ) {
+        // A native spelling of this same plugin is still a managed plugin invocation.
+        if (this.providers.plugins.calls(`/${nativeCommand}`).length > 0) nativeCommand = undefined;
+        else
+          throw new HearthRuntimeError(
+            'PLUGIN_NATIVE_COMMAND_CONFLICT',
+            'Invoke the Hearth skill in a separate message from native commands.',
+          );
+      }
       const expandedContent =
         nativeCommand || !this.providers.expandSkillPrompt
           ? content
@@ -5270,6 +5311,7 @@ export class ChatManager {
             'message.edit-boundary',
           );
       }
+      this.providers.plugins?.assertAvailable(content);
       this.storage.updateComposerMessage?.(message.id, { dispatched: true });
       const pendingBranch = this.storage.getChatThread(thread.id);
       if (pendingBranch?.branchSubmission?.messageId === message.id)
@@ -5280,6 +5322,7 @@ export class ChatManager {
       const result = await this.sessions.sendTurn({
         threadId: thread.id,
         input: providerContent,
+        ...(skillAdapter.chatPlugins ? { pluginCalls: this.providers.plugins.calls(content) } : {}),
         ...(nativeCommand ? { command: nativeCommand } : {}),
         ...(images.length ? { images } : {}),
         modelSelection,

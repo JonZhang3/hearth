@@ -1,3 +1,4 @@
+import type { ChatPlugins } from '../chat-plugins.ts';
 import { allocateSessionMcpAliases } from '../managed-mcp.ts';
 import { claudeManagedMcpSettings, claudeNativeMcpNames } from './claude-mcp-settings.ts';
 import type { SessionMcpAccess } from '../managed-mcp.ts';
@@ -85,6 +86,7 @@ type ClaudeHistoryReader = ClaudeSdk['getSessionMessages'];
 const readClaudeHistory: ClaudeHistoryReader = async (...args) =>
   (await loadClaudeSdk()).getSessionMessages(...args);
 interface ClaudeContext {
+  sendGeneration?: number;
   planToolIds?: Set<string>;
   contentTurnId?: string;
   assistantTextTurnId?: TurnId;
@@ -309,6 +311,7 @@ export function mapClaudeAuth(value: unknown, evidence: ClaudeAuthEvidence): Pro
 }
 
 export class ClaudeAdapter implements ProviderAdapter {
+  chatPlugins?: ChatPlugins;
   readonly skillCatalogMode = 'file' as const;
   readonly kind = 'claude' as const;
   readonly capabilities: ProviderCapabilities = {
@@ -763,6 +766,18 @@ export class ClaudeAdapter implements ProviderAdapter {
   ): Promise<ProviderSession> {
     const sdk = await loadClaudeSdk();
     await this.stopSession(input.threadId).catch(() => undefined);
+    const pluginLaunch = await this.chatPlugins?.prepare(
+      input.threadId,
+      {
+        agent: 'claude',
+        accountId: null,
+        executable: this.config.binaryPath,
+        args: [],
+        environment: providerEnvironment(this.config, this.environmentOverrides),
+      },
+      input.cwd,
+    );
+    const pluginPaths = (pluginLaunch?.args ?? []).filter((_, i) => i % 2 === 1);
     const promptQueue = new AsyncQueue<unknown>();
     const pendingApprovals = new Map<string, DecisionResolver>();
     const pendingUserInputs = new Map<string, DecisionResolver>();
@@ -827,6 +842,9 @@ export class ClaudeAdapter implements ProviderAdapter {
         prompt,
         options: {
           cwd: input.cwd,
+          ...(pluginPaths.length
+            ? { plugins: pluginPaths.map((path) => ({ type: 'local' as const, path })) }
+            : {}),
           ...(processObserver ? { spawnClaudeCodeProcess: processObserver.spawn } : {}),
           pathToClaudeCodeExecutable: this.config.binaryPath,
           env: {
@@ -946,6 +964,8 @@ export class ClaudeAdapter implements ProviderAdapter {
   }
 
   async sendTurn(input: SendTurnInput): Promise<TurnStartResult> {
+    const pluginCalls = this.chatPlugins?.calls(input) ?? input.pluginCalls;
+    if (pluginCalls?.length) input = { ...input, pluginCalls };
     let context = this.requireSession(input.threadId);
     if (
       input.modelSelection &&
@@ -959,6 +979,18 @@ export class ClaudeAdapter implements ProviderAdapter {
       await this.recoverSession({ session: { ...session, modelSelection: input.modelSelection } });
       context = this.requireSession(input.threadId);
     }
+    const generation = context.sendGeneration ?? 0;
+    if (this.chatPlugins && pluginCalls?.length) {
+      input =
+        (
+          await this.chatPlugins?.resolve(input, async (call) => {
+            if (typeof context.queryRuntime.supportedCommands !== 'function') return false;
+            const commands = await context.queryRuntime.supportedCommands();
+            return commands.some((command: { name: string }) => command.name === call.command);
+          })
+        )?.input ?? input;
+    }
+
     const turnId = context.session.activeTurnId ?? TurnIdSchema.parse(id());
     const runtimeMode = input.runtimeMode ?? context.session.runtimeMode;
     const modelChanged = Boolean(
@@ -976,6 +1008,15 @@ export class ClaudeAdapter implements ProviderAdapter {
         input.interactionMode === 'plan' ? 'plan' : claudePermissionMode(runtimeMode);
       await context.queryRuntime.setPermissionMode(permissionMode);
     }
+    if (
+      this.sessions.get(input.threadId) !== context ||
+      (context.sendGeneration ?? 0) !== generation
+    )
+      throw new HearthRuntimeError(
+        'TURN_CANCELLED',
+        'Claude turn was cancelled before it started.',
+      );
+    this.chatPlugins?.assertEnabled(pluginCalls);
     if (!context.session.activeTurnId)
       this.queue.push(
         runtimeEvent(this.config, 'turn.started', {}, { threadId: input.threadId, turnId }),
@@ -1031,6 +1072,7 @@ export class ClaudeAdapter implements ProviderAdapter {
 
   async interruptTurn(input: InterruptTurnInput): Promise<void> {
     const context = this.requireSession(input.threadId);
+    context.sendGeneration = (context.sendGeneration ?? 0) + 1;
     await context.queryRuntime.interrupt();
   }
 
@@ -1303,8 +1345,10 @@ export class ClaudeAdapter implements ProviderAdapter {
   }
 
   async stopSession(threadId: ThreadId, emitExit = true): Promise<void> {
+    this.chatPlugins?.forget(threadId);
     const context = this.sessions.get(threadId);
     if (!context) return;
+    context.sendGeneration = (context.sendGeneration ?? 0) + 1;
     context.compaction?.reject(new Error('Claude session stopped during context compaction.'));
     context.compaction = undefined;
     context.promptQueue.close();

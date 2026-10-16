@@ -18,6 +18,8 @@ import {
 import { createWorkspaceSession } from '@hearth/core';
 import { RuntimeStorage } from './storage.ts';
 import { ChatManager } from './chat-manager.ts';
+import { PluginRegistry } from './plugin-registry.ts';
+import { bundledPluginFiles } from './bundled-plugins.ts';
 import { SessionSnapshotStore } from './session-store.ts';
 import { RuntimeEventBus } from './event-bus.ts';
 import type { ForkContextInput, NativeHistoryTranscript } from './provider-adapter.ts';
@@ -870,7 +872,11 @@ for (const provider of ['codex', 'claude', 'opencode', 'pi'] as const) {
   }
 }
 
-function fixture(singleTurn = false, kind: 'codex' | 'claude' | 'opencode' | 'pi' = 'codex') {
+function fixture(
+  singleTurn = false,
+  kind: 'codex' | 'claude' | 'opencode' | 'pi' = 'codex',
+  plugins?: PluginRegistry,
+) {
   const storage = new RuntimeStorage(':memory:');
   const projectId = ProjectIdSchema.parse('branch-project');
   const workspaceId = WorkspaceIdSchema.parse('branch-workspace');
@@ -1110,6 +1116,9 @@ function fixture(singleTurn = false, kind: 'codex' | 'claude' | 'opencode' | 'pi
     interruptTurn: async () => {},
   };
   const providers = {
+    plugins,
+    expandSkillPrompt: async (_adapter: unknown, _cwd: string, prompt: string) =>
+      plugins ? plugins.expand(prompt) : prompt,
     list: () => [
       {
         instanceId: config.instanceId,
@@ -1165,6 +1174,62 @@ function fixture(singleTurn = false, kind: 'codex' | 'claude' | 'opencode' | 'pi
       storage.close();
     },
   };
+}
+
+for (const kind of ['codex', 'claude', 'opencode', 'pi'] as const) {
+  for (const enabled of [true, false]) {
+    test(`${kind} edited remote messages use the submitting desktop's latest plugin policy (enabled=${enabled})`, async () => {
+      const pluginId = 'hearth.code-simplifier';
+      const plugins = new PluginRegistry(
+        () => [],
+        () => {},
+        undefined,
+        bundledPluginFiles,
+        true,
+      );
+      const owner = { owner: 'editing-desktop', revision: 0, disabled: [] };
+      const f = fixture(false, kind, plugins);
+      const fork = f.adapter.forkContext;
+      f.adapter.forkContext = async (input) => {
+        const session = await fork(input);
+        plugins.sync({ ...owner, revision: 1, disabled: enabled ? [] : [pluginId] });
+        return session;
+      };
+      const sent: string[] = [];
+      const send = f.adapter.sendTurn;
+      f.adapter.sendTurn = async (input) => {
+        assert.equal(plugins.read(pluginId).enabled, true);
+        sent.push(input.input);
+        return send(input);
+      };
+      try {
+        const result = await plugins.run(owner, () =>
+          f.manager.branch(
+            {
+              ...f.input,
+              tabId: 'tab',
+              messageId: f.messages[2]!.id,
+              edit: { content: '/code-simplifier src' },
+            },
+            f.sessions,
+          ),
+        );
+        await (f.manager as any).providerOperations.get(result.snapshot.thread.id);
+        const message = f.storage.readChatPrefix(result.snapshot.thread.id).messages.at(-1)!;
+        if (enabled) {
+          assert.equal(sent.length, 1);
+          assert.ok(sent[0]!.includes(plugins.read(pluginId).markdown));
+          assert.equal(message.turnId, 'new-turn');
+        } else {
+          assert.deepEqual(sent, []);
+          assert.equal(message.status, 'failed');
+          assert.equal(message.turnId, undefined);
+        }
+      } finally {
+        await f.close();
+      }
+    });
+  }
 }
 
 for (const kind of ['codex', 'claude', 'opencode', 'pi'] as const) {

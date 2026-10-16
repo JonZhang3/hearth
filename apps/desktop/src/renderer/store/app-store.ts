@@ -209,6 +209,7 @@ export type SettingsSection =
   | 'git-source-control'
   | 'ssh'
   | 'providers'
+  | 'plugins'
   | 'skills'
   | 'mcp'
   | 'archived-chats';

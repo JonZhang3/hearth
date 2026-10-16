@@ -276,7 +276,10 @@
     "statusDescription": "查看對話 ID 和上下文用量",
     "threadId": "對話 ID",
     "fastModeDescription": "部分請求回應更快",
-    "reasoningEffortDescription": "調整模型回答前的思考程度"
+    "reasoningEffortDescription": "調整模型回答前的思考程度",
+    "simplify": "簡化程式碼",
+    "simplifyDescription": "簡化最近變更，保持功能不變",
+    "groupPlugins": "外掛程式"
   },
   "agentNotification": {
     "actions": {
@@ -1218,7 +1221,8 @@
       "skills": "Skills",
       "shortcuts": "鍵盤快捷鍵",
       "ssh": "SSH 主機",
-      "mcp": "MCP"
+      "mcp": "MCP",
+      "plugins": "外掛程式"
     },
     "skills": {
       "title": "Skills",
@@ -1639,6 +1643,24 @@
       "managedDescription": "在 Hearth 中設定共用連線與授權，原生客戶端設定保持不變。",
       "authNeeded": "{{name}} 需要授權。",
       "openSettings": "開啟 MCP 設定"
+    },
+    "plugins": {
+      "description": "依需求啟用適合目前工作流程的外掛程式。",
+      "bundled": "Hearth 內建",
+      "details": "詳細資訊",
+      "manageOwner": "在外掛程式中管理",
+      "search": "搜尋外掛程式",
+      "filter": "篩選外掛程式",
+      "all": "全部",
+      "enabled": "已啟用",
+      "noResults": "沒有符合目前條件的外掛程式。",
+      "detailsFor": "查看 {{name}} 的詳細資訊",
+      "categories": {
+        "development": "開發工具",
+        "productivity": "效率工具",
+        "design": "設計與創作",
+        "other": "其他"
+      }
     }
   },
   "shortcuts": {
@@ -1944,7 +1966,10 @@
     "hostKey": "無法驗證主機身分，請向主機管理員核實指紋。",
     "gitIdentity": "請先設定 Git 作者姓名和電子郵件，再提交變更。",
     "gitConflict": "請先解決 Git 衝突，再繼續操作。",
-    "cancelled": "操作已取消，準備好後可以重新開始。"
+    "cancelled": "操作已取消，準備好後可以重新開始。",
+    "pluginDisabled": "此外掛程式已關閉。請在設定 → 外掛程式中開啟，或從訊息中移除該 Skill。",
+    "pluginConflict": "請在單獨的訊息中呼叫 Hearth Skill，不要與原生命令混用。",
+    "pluginCliUnavailable": "請更新 CLI 或關閉對應的 Hearth 外掛程式。Chat 仍可使用。"
   },
   "diffViewer": {
     "turnFiles": "{{count}} 個檔案變更",
