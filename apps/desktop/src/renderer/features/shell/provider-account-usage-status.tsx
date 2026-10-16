@@ -29,9 +29,11 @@ import {
 } from '@hearth/ui/components/dropdown-menu';
 import { Popover, PopoverContent, PopoverTrigger } from '@hearth/ui/components/popover';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@hearth/ui/components/tooltip';
+import { Skeleton } from '@hearth/ui/components/skeleton';
 import { toast } from '@hearth/ui/components/sonner';
 import { cn } from '@hearth/ui/lib/utils';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { useShallow } from 'zustand/react/shallow';
 import { useAppStore } from '../../store/app-store';
@@ -40,12 +42,20 @@ import { ProviderIcon } from '../providers/provider-icons';
 const SYSTEM_ACCOUNT = 'system-default';
 const ALL_USAGE_CACHE_MS = 15 * 60_000;
 
+// Keep the healthy quota color quiet, with sufficient contrast in either app theme.
+const AVAILABLE_QUOTA_COLOR = 'light-dark(oklch(0.5 0.1 165), oklch(0.74 0.1 165))';
+
+function visibleUsage(snapshot: ProviderAccountUsageSnapshot | undefined) {
+  return snapshot?.status === 'ok' || snapshot?.status === 'fetching' ? snapshot : undefined;
+}
+
 function remainingPercent(window: ProviderUsageWindow): number {
   return Math.round(Math.min(100, Math.max(0, 100 - window.usedPercent)));
 }
 
 function tightestWindow(snapshot: ProviderAccountUsageSnapshot | undefined) {
-  return [snapshot?.session, snapshot?.weekly]
+  const usage = visibleUsage(snapshot);
+  return [usage?.session, usage?.weekly]
     .filter((window): window is ProviderUsageWindow => Boolean(window))
     .toSorted((left, right) => remainingPercent(left) - remainingPercent(right))[0];
 }
@@ -61,7 +71,7 @@ function maskEmail(email: string): string {
   return `${local.slice(0, 2)}•••@${domain}`;
 }
 
-function formatCountdown(resetsAt: string | null, now: number): string | null {
+function formatCountdown(resetsAt: string | null, now: number, t?: TFunction): string | null {
   if (!resetsAt) return null;
   const remaining = Math.max(0, Date.parse(resetsAt) - now);
   const minutes = Math.ceil(remaining / 60_000);
@@ -69,16 +79,21 @@ function formatCountdown(resetsAt: string | null, now: number): string | null {
   const days = Math.floor(minutes / 1_440);
   const hours = Math.floor((minutes % 1_440) / 60);
   const rest = minutes % 60;
-  if (days > 0) return `${days}d ${hours}h`;
-  if (hours > 0) return `${hours}h ${rest}m`;
-  return `${rest}m`;
+  if (days > 0)
+    return t ? t('providerUsage.resetsInDaysHours', { days, hours }) : `${days}d ${hours}h`;
+  if (hours > 0)
+    return t
+      ? t('providerUsage.resetsInHoursMinutes', { hours, minutes: rest })
+      : `${hours}h ${rest}m`;
+  return t ? t('providerUsage.resetsInMinutes', { minutes: rest }) : `${rest}m`;
 }
 
 function elapsedPercent(window: ProviderUsageWindow, now: number): number | null {
   if (!window.resetsAt) return null;
-  const end = Date.parse(window.resetsAt);
-  const start = end - window.windowMinutes * 60_000;
-  return Math.min(100, Math.max(0, ((now - start) / (end - start)) * 100));
+  const resetsAt = Date.parse(window.resetsAt);
+  if (!Number.isFinite(resetsAt)) return null;
+  const duration = window.windowMinutes * 60_000;
+  return Math.min(100, Math.max(0, 100 - ((resetsAt - now) / duration) * 100));
 }
 
 function formatCreditDate(value: string | null, locale: string): string | null {
@@ -141,13 +156,13 @@ function CircularQuota({
 
 function QuotaBar({ remaining, className }: { remaining: number; className?: string }) {
   return (
-    <div className={cn('h-1.5 overflow-hidden rounded-full bg-muted', className)}>
+    <div className={cn('h-1.5 overflow-hidden rounded-full bg-foreground/8', className)}>
       <div
-        className={cn(
-          'h-full rounded-full bg-current transition-[width] duration-200',
-          quotaTone(remaining),
-        )}
-        style={{ width: `${remaining}%` }}
+        className={cn('h-full rounded-full bg-current', quotaTone(remaining))}
+        style={{
+          width: `${remaining}%`,
+          color: remaining >= 20 ? AVAILABLE_QUOTA_COLOR : undefined,
+        }}
       />
     </div>
   );
@@ -162,30 +177,42 @@ function UsageWindowRow({
   window: ProviderUsageWindow;
   now: number;
 }) {
+  const { t } = useTranslation();
   const remaining = remainingPercent(window);
+  const countdown = formatCountdown(window.resetsAt, now, t);
   const elapsed = elapsedPercent(window, now);
-  const countdown = formatCountdown(window.resetsAt, now);
   return (
-    <div className="grid grid-cols-[2.5rem_minmax(0,1fr)_auto] items-center gap-3">
-      <span className="font-medium tabular-nums text-muted-foreground">{label}</span>
-      <div className="flex min-w-0 flex-col gap-1">
-        <QuotaBar remaining={remaining} />
+    <div className="col-span-2 grid min-h-11 grid-cols-subgrid items-center gap-y-1 text-[length:var(--ui-font-size)] tabular-nums">
+      <div className="col-span-2 flex flex-wrap items-baseline gap-x-2 gap-y-1">
+        <span className="font-medium text-muted-foreground">{label}</span>
+        {countdown ? (
+          <span className="text-[length:calc(var(--ui-font-size)-2px)] text-muted-foreground">
+            {countdown}
+          </span>
+        ) : null}
+      </div>
+      <div className="flex min-w-0 flex-col gap-1.5">
+        <div
+          role="meter"
+          aria-label={label}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={remaining}
+          aria-valuetext={t('providerUsage.remainingPercent', { percent: remaining })}
+        >
+          <QuotaBar remaining={remaining} />
+        </div>
         {elapsed !== null ? (
-          <div className="h-1 overflow-hidden rounded-full bg-muted">
+          <div className="h-[3px] overflow-hidden rounded-full bg-foreground/10" aria-hidden="true">
             <div
-              className="h-full rounded-full bg-muted-foreground/50"
+              className="h-full rounded-full bg-muted-foreground/65"
               style={{ width: `${elapsed}%` }}
             />
           </div>
         ) : null}
       </div>
-      <span className={cn('min-w-12 text-right font-semibold tabular-nums', quotaTone(remaining))}>
+      <span className={cn('text-right font-medium whitespace-nowrap', quotaTone(remaining))}>
         {remaining}%
-        {countdown ? (
-          <span className="ml-1 hidden text-xs font-normal text-muted-foreground sm:inline">
-            {countdown}
-          </span>
-        ) : null}
       </span>
     </div>
   );
@@ -220,40 +247,50 @@ function CodexResetCredits({
   if (!credits || credits.availableCount <= 0) return null;
   const nextExpiry = formatCountdown(credits.nextExpiresAt, now);
   return (
-    <div className="mt-3 rounded-md bg-muted/40 px-3">
-      {credits.availableCredits.length > 0 ? (
-        <div className="divide-y">
-          {credits.availableCredits.map((credit, index) => {
-            const expiresAt = formatCreditDate(credit.expiresAt, i18n.language);
-            return (
-              <div
-                key={`${credit.grantedAt ?? 'unknown'}:${credit.expiresAt ?? 'unknown'}:${index}`}
-                className="flex min-h-12 items-center justify-between gap-4 py-3"
-              >
-                <span className="min-w-0 font-semibold">{t('providerUsage.resetCreditItem')}</span>
-                <span className="shrink-0 text-right text-xs tabular-nums text-muted-foreground">
-                  {expiresAt
-                    ? t('providerUsage.resetCreditExpiresAt', { date: expiresAt })
-                    : t('providerUsage.resetCreditDateUnavailable')}
-                </span>
-              </div>
-            );
-          })}
-        </div>
-      ) : (
-        <div className="flex min-h-12 items-center justify-between gap-4 py-3">
-          <span className="min-w-0 font-semibold">
-            {t('providerUsage.resetCreditsAvailable', { count: credits.availableCount })}
-          </span>
-          <span className="shrink-0 text-right text-xs text-muted-foreground">
-            {nextExpiry
-              ? t('providerUsage.resetCreditNextExpiry', { duration: nextExpiry })
-              : t('providerUsage.resetCreditDetailsUnavailable')}
-          </span>
-        </div>
-      )}
-      <div className="flex justify-end border-t py-3">
-        <Button size="sm" variant="secondary" disabled={busy} onClick={() => setConfirmOpen(true)}>
+    <div className="mt-3 border-t pt-3">
+      <div className="rounded-md bg-muted/60 px-3 py-1">
+        {credits.availableCredits.length > 0 ? (
+          <div className="flex flex-col">
+            {credits.availableCredits.map((credit, index) => {
+              const expiresAt = formatCreditDate(credit.expiresAt, i18n.language);
+              return (
+                <div
+                  key={`${credit.grantedAt ?? 'unknown'}:${credit.expiresAt ?? 'unknown'}:${index}`}
+                  className="flex min-h-9 items-center justify-between gap-4 py-1.5"
+                >
+                  <span className="min-w-0 text-[length:var(--ui-font-size)] text-muted-foreground">
+                    {t('providerUsage.resetCreditItem')}
+                  </span>
+                  <span className="shrink-0 text-right text-[length:var(--ui-font-size)] tabular-nums text-muted-foreground">
+                    {expiresAt
+                      ? t('providerUsage.resetCreditExpiresAt', { date: expiresAt })
+                      : t('providerUsage.resetCreditDateUnavailable')}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="flex min-h-9 items-center justify-between gap-4 py-1.5">
+            <span className="min-w-0 text-[length:var(--ui-font-size)] text-muted-foreground">
+              {t('providerUsage.resetCreditsAvailable', { count: credits.availableCount })}
+            </span>
+            <span className="shrink-0 text-right text-[length:var(--ui-font-size)] text-muted-foreground">
+              {nextExpiry
+                ? t('providerUsage.resetCreditNextExpiry', { duration: nextExpiry })
+                : t('providerUsage.resetCreditDetailsUnavailable')}
+            </span>
+          </div>
+        )}
+      </div>
+      <div className="flex justify-end pt-2">
+        <Button
+          size="sm"
+          variant="default"
+          style={{ fontSize: 'var(--ui-font-size)' }}
+          disabled={busy}
+          onClick={() => setConfirmOpen(true)}
+        >
           {busy ? (
             <HugeiconsIcon icon={Loading03Icon} className="animate-spin" aria-hidden="true" />
           ) : null}
@@ -322,6 +359,11 @@ function ProviderUsagePanel({
   const resetActionId = `reset-credit:${state.providerInstanceId}:${activeId ?? 'system'}`;
   const consumingReset = actionIds.includes(resetActionId);
   const refreshing = snapshot?.status === 'fetching';
+  const unavailable =
+    snapshot?.status === 'error' ||
+    snapshot?.status === 'unavailable' ||
+    (refreshing && Boolean(snapshot.error));
+  const usage = visibleUsage(snapshot);
   const consume = async () => {
     if (!snapshot?.resetCredits) return;
     try {
@@ -344,8 +386,8 @@ function ProviderUsagePanel({
     }
   };
   return (
-    <section className="rounded-lg border bg-card/40 p-3">
-      <div className="mb-3 flex items-center gap-2">
+    <section className="px-4 py-3" aria-busy={refreshing || selecting}>
+      <div className="mb-1 flex min-h-7 items-center gap-2">
         <ProviderIcon
           kind={entry.config.kind}
           displayName={entry.config.displayName}
@@ -353,20 +395,24 @@ function ProviderUsagePanel({
           className="size-5"
         />
         <span className="min-w-0 flex-1 truncate font-semibold">{entry.config.displayName}</span>
-        {snapshot?.resetCredits && snapshot.resetCredits.availableCount > 0 ? (
-          <Badge variant="secondary">
-            {t('providerUsage.resetCredits', { count: snapshot.resetCredits.availableCount })}
+        {usage?.resetCredits && usage.resetCredits.availableCount > 0 ? (
+          <Badge variant="secondary" className="h-auto min-h-5 text-[length:var(--ui-font-size)]">
+            {t('providerUsage.resetCredits', { count: usage.resetCredits.availableCount })}
           </Badge>
         ) : null}
-        {snapshot?.planType ? <Badge variant="secondary">{snapshot.planType}</Badge> : null}
+        {usage?.planType ? (
+          <Badge variant="secondary" className="h-auto min-h-5 text-[length:var(--ui-font-size)]">
+            {usage.planType}
+          </Badge>
+        ) : null}
       </div>
-      <div className="mb-3 flex items-center justify-between gap-2">
+      <div className="mb-2 flex min-h-7 items-center justify-between gap-2 pl-7">
         <DropdownMenu modal={false}>
           <DropdownMenuTrigger asChild>
             <Button
               variant="ghost"
               size="xs"
-              className="min-w-0 max-w-56 px-1.5"
+              className="-ml-2 min-w-0 max-w-56 text-[length:var(--ui-font-size)]"
               disabled={selecting || consumingReset}
             >
               <span className="truncate">
@@ -381,7 +427,9 @@ function ProviderUsagePanel({
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="w-72">
-            <DropdownMenuLabel>{t('providerUsage.account')}</DropdownMenuLabel>
+            <DropdownMenuLabel className="text-[length:var(--ui-font-size)]">
+              {t('providerUsage.account')}
+            </DropdownMenuLabel>
             <DropdownMenuRadioGroup
               value={activeId ?? SYSTEM_ACCOUNT}
               onValueChange={(value) =>
@@ -436,22 +484,31 @@ function ProviderUsagePanel({
           />
         </Button>
       </div>
-      <div className="flex flex-col gap-2.5">
-        {snapshot?.session ? (
-          <UsageWindowRow label="5h" window={snapshot.session} now={now} />
+      <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-2">
+        {usage?.session ? (
+          <UsageWindowRow
+            label={t('providerUsage.sessionLimit')}
+            window={usage.session}
+            now={now}
+          />
         ) : null}
-        {snapshot?.weekly ? <UsageWindowRow label="7d" window={snapshot.weekly} now={now} /> : null}
+        {usage?.weekly ? (
+          <UsageWindowRow label={t('providerUsage.weeklyLimit')} window={usage.weekly} now={now} />
+        ) : null}
+        {refreshing && !unavailable && !usage?.session && !usage?.weekly ? (
+          <div className="col-span-2 flex flex-col gap-2" aria-hidden="true">
+            <Skeleton className="h-11 w-full" />
+            <Skeleton className="h-11 w-full" />
+          </div>
+        ) : null}
       </div>
-      {entry.config.kind === 'codex' && snapshot ? (
-        <CodexResetCredits
-          snapshot={snapshot}
-          busy={consumingReset}
-          now={now}
-          onConsume={consume}
-        />
+      {entry.config.kind === 'codex' && usage ? (
+        <CodexResetCredits snapshot={usage} busy={consumingReset} now={now} onConsume={consume} />
       ) : null}
-      {snapshot?.status === 'error' || snapshot?.status === 'unavailable' ? (
-        <p className="mt-2 text-xs text-muted-foreground">{t('providerUsage.unavailable')}</p>
+      {unavailable ? (
+        <p className="mt-2 text-[length:var(--ui-font-size)] text-muted-foreground">
+          {t('providerUsage.unavailable')}
+        </p>
       ) : null}
     </section>
   );
@@ -500,6 +557,7 @@ export function ProviderAccountUsageStatus() {
   const [open, setOpen] = useState(false);
   const [now, setNow] = useState(Date.now());
   const lastAllRefresh = useRef(0);
+  const panelRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 60_000);
     return () => window.clearInterval(timer);
@@ -542,12 +600,13 @@ export function ProviderAccountUsageStatus() {
       <PopoverTrigger asChild>
         <button
           type="button"
-          className="mr-auto flex h-full min-w-0 select-none items-center gap-3 rounded px-2 text-xs hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="mr-auto flex h-full min-w-0 select-none items-center gap-3 rounded px-2 text-[length:var(--ui-font-size)] hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           aria-label={t('providerUsage.title')}
         >
           {supported.map(({ entry, snapshot }) => {
             const tightest = tightestWindow(snapshot);
-            const windows = [snapshot?.session, snapshot?.weekly].filter(
+            const visible = visibleUsage(snapshot);
+            const windows = [visible?.session, visible?.weekly].filter(
               (window): window is ProviderUsageWindow => Boolean(window),
             );
             return (
@@ -556,7 +615,16 @@ export function ProviderAccountUsageStatus() {
                 className="inline-flex min-w-0 items-center gap-1.5"
               >
                 <span className="md:hidden">
-                  <CircularQuota entry={entry} window={tightest} />
+                  {tightest ? (
+                    <CircularQuota entry={entry} window={tightest} />
+                  ) : (
+                    <ProviderIcon
+                      kind={entry.config.kind}
+                      displayName={entry.config.displayName}
+                      showTitle={false}
+                      className="size-4"
+                    />
+                  )}
                 </span>
                 <ProviderIcon
                   kind={entry.config.kind}
@@ -597,30 +665,29 @@ export function ProviderAccountUsageStatus() {
                       ))}
                     </span>
                   </>
-                ) : (
-                  <span className="hidden text-muted-foreground md:inline">--</span>
-                )}
+                ) : null}
               </span>
             );
           })}
-          {refreshing ? (
-            <HugeiconsIcon
-              icon={Loading03Icon}
-              className="size-3 animate-spin text-muted-foreground"
-              aria-hidden="true"
-            />
-          ) : null}
         </button>
       </PopoverTrigger>
       <PopoverContent
+        ref={panelRef}
+        tabIndex={-1}
+        aria-label={t('providerUsage.title')}
+        onOpenAutoFocus={(event) => {
+          // Focus the panel instead of opening the first button's tooltip on every visit.
+          event.preventDefault();
+          panelRef.current?.focus({ preventScroll: true });
+        }}
         side="top"
         align="start"
         sideOffset={8}
-        className="w-[min(28rem,calc(100vw-1rem))] gap-2 p-2"
+        className="w-[min(28rem,calc(100vw-1rem))] gap-0 p-0 text-[length:var(--ui-font-size)]"
       >
-        <div className="flex items-center justify-between px-1 py-0.5">
+        <div className="flex h-11 shrink-0 items-center justify-between border-b px-4">
           <span className="font-medium">{t('providerUsage.title')}</span>
-          <Tooltip>
+          <Tooltip delayDuration={500}>
             <TooltipTrigger asChild>
               <Button
                 variant="ghost"
@@ -640,10 +707,12 @@ export function ProviderAccountUsageStatus() {
                 />
               </Button>
             </TooltipTrigger>
-            <TooltipContent side="top">{t('providerUsage.refreshAll')}</TooltipContent>
+            <TooltipContent side="top" className="text-[length:var(--ui-font-size)]">
+              {t('providerUsage.refreshAll')}
+            </TooltipContent>
           </Tooltip>
         </div>
-        <div className="flex max-h-[min(34rem,calc(100vh-4rem))] flex-col gap-2 overflow-y-auto">
+        <div className="flex max-h-[min(34rem,calc(100vh-7rem))] flex-col divide-y overflow-y-auto overscroll-contain [scrollbar-gutter:stable]">
           {supported.map(({ entry, state, snapshot }) => (
             <ProviderUsagePanel
               key={entry.config.instanceId}

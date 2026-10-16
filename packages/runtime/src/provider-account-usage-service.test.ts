@@ -1,5 +1,6 @@
 import {
   ProviderAccountIdSchema,
+  ProviderAccountUsageSnapshotSchema,
   ProviderInstanceIdSchema,
   RuntimeInstanceIdSchema,
   type ProviderAccountState,
@@ -201,6 +202,97 @@ describe('ProviderAccountUsageService', () => {
       });
     } finally {
       rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  test('retains verified quotas during refresh without reviving failed data on retry', async () => {
+    const state = accountState('claude', null);
+    let fail = false;
+    const events = new RuntimeEventBus(runtimeId);
+    const fetching: Array<unknown> = [];
+    events.on(({ event }) => {
+      if (event.type !== 'provider.accountUsage.updated') return;
+      const snapshot = ProviderAccountUsageSnapshotSchema.parse(event.payload.snapshot);
+      if (snapshot.status === 'fetching') fetching.push(snapshot);
+    });
+    const accounts = {
+      list: async () => [state],
+      claudeCredential: async () => ({
+        raw: JSON.stringify({ claudeAiOauth: { accessToken: 'test-access' } }),
+      }),
+    } as unknown as ProviderAccountService;
+    const request = (async () => {
+      if (fail) throw new Error('offline');
+      return Response.json({ five_hour: { utilization: 35, resets_at: '2026-10-17T00:00:00Z' } });
+    }) as unknown as typeof fetch;
+    const service = new ProviderAccountUsageService(
+      {} as ProviderRegistry,
+      accounts,
+      events,
+      request,
+    );
+    const input = { providerInstanceId: state.providerInstanceId, accountId: null };
+    try {
+      expect((await service.list())[0]).toMatchObject({
+        status: 'ok',
+        session: { usedPercent: 35 },
+      });
+      fetching.length = 0;
+      await service.refresh(input);
+      expect(fetching[0]).toMatchObject({
+        status: 'fetching',
+        error: null,
+        session: { usedPercent: 35 },
+      });
+      fail = true;
+      expect((await service.refresh(input))[0]).toMatchObject({ status: 'error' });
+      fetching.length = 0;
+      await service.refresh(input);
+      expect(fetching[0]).toMatchObject({
+        status: 'fetching',
+        session: null,
+        weekly: null,
+        resetCredits: null,
+        error: 'Could not refresh account usage.',
+      });
+      fail = false;
+      expect((await service.refresh(input))[0]).toMatchObject({
+        status: 'ok',
+        error: null,
+        session: { usedPercent: 35 },
+      });
+    } finally {
+      await service.close();
+    }
+  });
+
+  test('preserves unavailable feedback while retrying an unsigned account', async () => {
+    const state = accountState('claude', null);
+    const events = new RuntimeEventBus(runtimeId);
+    const fetching: Array<unknown> = [];
+    events.on(({ event }) => {
+      if (event.type !== 'provider.accountUsage.updated') return;
+      const snapshot = ProviderAccountUsageSnapshotSchema.parse(event.payload.snapshot);
+      if (snapshot.status === 'fetching') fetching.push(snapshot);
+    });
+    const accounts = {
+      list: async () => [state],
+      claudeCredential: async () => ({ raw: null }),
+    } as unknown as ProviderAccountService;
+    const service = new ProviderAccountUsageService({} as ProviderRegistry, accounts, events);
+    try {
+      expect((await service.list())[0]).toMatchObject({ status: 'unavailable' });
+      expect(fetching[0]).toMatchObject({ status: 'fetching', error: null });
+      fetching.length = 0;
+      await service.refresh({ providerInstanceId: state.providerInstanceId, accountId: null });
+      expect(fetching[0]).toMatchObject({
+        status: 'fetching',
+        error: 'Account is not signed in.',
+        session: null,
+        weekly: null,
+      });
+    } finally {
+      await service.close();
     }
   });
 

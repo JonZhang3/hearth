@@ -481,9 +481,14 @@ export class ProviderAccountUsageService {
     const signal = this.lifetime.signal;
     const startedAt = this.now();
     this.publish({
-      ...(previous ?? this.empty(target)),
+      // Only keep verified data visible while refreshing; failed quotas must not reappear.
+      ...(previous?.status === 'ok' ? previous : this.empty(target)),
       status: 'fetching',
-      error: null,
+      // Preserve the last failure during retries so the UI keeps its unavailable state.
+      error:
+        previous?.status === 'error' || previous?.status === 'unavailable'
+          ? (previous.error ?? 'Account usage is unavailable.')
+          : null,
     });
     try {
       const snapshot = await (target.provider === 'codex'
