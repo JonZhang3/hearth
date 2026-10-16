@@ -168,13 +168,13 @@ export function ChatTurnChanges({
   return (
     <section
       data-turn-changes={turnId}
-      className="my-3 w-full min-w-0 self-stretch overflow-hidden rounded-lg border border-border/60 bg-background"
+      className="my-3 w-full min-w-0 self-stretch overflow-hidden rounded-2xl border border-border/60 bg-background"
       aria-label={t('diffViewer.turn')}
     >
       <header className="relative flex min-h-10 flex-wrap items-center justify-between gap-x-3 gap-y-1 bg-muted/50 px-3 py-1.5">
         <button
           type="button"
-          className="absolute inset-0 rounded-t-lg focus-visible:bg-accent/50 focus-visible:outline-none"
+          className="absolute inset-0 rounded-t-2xl focus-visible:bg-accent/50 focus-visible:outline-none"
           aria-label={t('diffViewer.turn')}
           aria-expanded={open}
           aria-controls={contentId}

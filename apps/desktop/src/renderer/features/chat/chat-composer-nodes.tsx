@@ -42,7 +42,7 @@ export class ChatMentionNode extends DecoratorNode<ReactElement> {
   }
   createDOM(): HTMLElement {
     const element = document.createElement('span');
-    element.className = 'inline-block align-baseline rounded-sm [&[data-selected]]:bg-accent';
+    element.className = 'inline rounded-sm [&[data-selected]]:bg-accent';
     element.dataset.chatReference = this.__context.id;
     return element;
   }
@@ -78,7 +78,7 @@ export class ChatMentionNode extends DecoratorNode<ReactElement> {
         title={context.label}
         contentEditable={false}
         spellCheck={false}
-        className="inline-flex max-w-full select-none items-center gap-1 align-[-0.125em] font-mono text-[length:var(--ui-font-size)] leading-none text-primary"
+        className="inline-flex max-w-full select-none items-center gap-1 align-middle font-mono text-[length:var(--ui-font-size)] leading-none text-primary"
       >
         <span className="max-w-[30ch] truncate">{context.label}</span>
       </span>
@@ -104,7 +104,7 @@ export class ChatSkillNode extends DecoratorNode<ReactElement> {
   }
   createDOM(): HTMLElement {
     const element = document.createElement('span');
-    element.className = 'inline-block align-baseline rounded-md';
+    element.className = 'inline rounded-md';
     return element;
   }
   updateDOM(): false {
