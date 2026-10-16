@@ -1,8 +1,10 @@
+import { execFileSync } from 'node:child_process';
+import { TurnChangeCapture } from './turn-change-capture.ts';
 import test from 'node:test';
 import { PluginRegistry } from './plugin-registry.ts';
 import { bundledPluginFiles } from './bundled-plugins.ts';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
@@ -29,8 +31,10 @@ import { RuntimeEventBus } from './event-bus.ts';
 import { ChatManager } from './chat-manager.ts';
 import { ChatAttachments } from './chat-attachments.ts';
 
-function fixture(nativePlugins = false, requiresPluginPolicy = false) {
+function fixture(nativePlugins = false, requiresPluginPolicy = false, snapshots = false) {
   const directory = mkdtempSync(join(tmpdir(), 'hearth-message-queue-'));
+  const root = snapshots ? join(directory, 'workspace') : directory;
+  if (snapshots) mkdirSync(root);
   const databasePath = join(directory, 'runtime.sqlite');
   const storage = new RuntimeStorage(databasePath);
   const threadId = ThreadIdSchema.parse('queue-thread');
@@ -50,7 +54,7 @@ function fixture(nativePlugins = false, requiresPluginPolicy = false) {
     {
       id: workspaceId,
       projectId,
-      path: directory,
+      path: root,
       branch: 'main',
       head: null,
       isMainWorktree: true,
@@ -122,7 +126,14 @@ function fixture(nativePlugins = false, requiresPluginPolicy = false) {
     ],
     get: () => adapter,
   };
-  const manager = new ChatManager(storage, providers as never, events, attachments);
+  const manager = new ChatManager(
+    storage,
+    providers as never,
+    events,
+    attachments,
+    undefined,
+    snapshots ? new TurnChangeCapture(storage.turnDiffs) : undefined,
+  );
   const sent: string[] = [];
   const turnInputs: Parameters<typeof manager.sessions.sendTurn>[0][] = [];
   manager.sessions.ensureReady = async () =>
@@ -169,7 +180,7 @@ function fixture(nativePlugins = false, requiresPluginPolicy = false) {
     for (let i = 0; i < 5; i++) await new Promise<void>((resolve) => setImmediate(resolve));
   };
   const cleanup = async () => {
-    manager.close();
+    await manager.close();
     events.close();
     await tick();
     storage.close();
@@ -178,6 +189,7 @@ function fixture(nativePlugins = false, requiresPluginPolicy = false) {
   return {
     plugins,
     directory,
+    root,
     databasePath,
     storage,
     threadId,
@@ -553,7 +565,7 @@ test('waits for a logical Turn with active Provider children instead of consumin
         originTurnId: 'initial-turn',
         threadId: null,
         providerKind: 'codex',
-        providerInstanceId: 'queue-provider',
+        providerInstanceId: ProviderInstanceIdSchema.parse('queue-provider'),
         modelId: 'model',
         title: 'Child',
         detailMode: 'provider-summary',
@@ -1483,5 +1495,544 @@ test('a separate native command cannot carry a plugin alias as arguments', async
     assert.equal(f.storage.getComposerSubmission(input.commandId)?.status, 'failed');
   } finally {
     await f.cleanup();
+  }
+});
+
+test('workspace capture survives completion before send acknowledgement and publishes only settled results', async () => {
+  const f = fixture(false, false, true);
+  try {
+    f.finish();
+    await f.tick();
+    await Promise.allSettled((f.manager as any).diffFinalizations);
+    writeFileSync(join(f.root, 'script.txt'), 'before\n');
+    const updates: any[] = [];
+    const unsubscribe = f.events.on(({ event }) => {
+      if (event.type === 'chat.updated' && event.turnChanges) updates.push(event);
+    });
+    f.manager.sessions.sendTurn = async () => {
+      writeFileSync(join(f.root, 'script.txt'), 'after\n');
+      f.events.publish({
+        eventId: randomUUID(),
+        type: 'turn.completed',
+        createdAt: new Date().toISOString(),
+        provider: 'codex',
+        providerInstanceId: ProviderInstanceIdSchema.parse('queue-provider'),
+        threadId: f.threadId,
+        turnId: 'early',
+        payload: {},
+      } as ProviderRuntimeEvent);
+      return { threadId: f.threadId, turnId: TurnIdSchema.parse('early') };
+    };
+    await f.manager.send(f.submit('edit file'));
+    await (f.manager as any).providerOperations.get(f.threadId);
+    await Promise.allSettled((f.manager as any).diffFinalizations);
+    const [summary] = await f.manager.turnChanges({
+      workspaceId: f.workspaceId,
+      threadId: f.threadId,
+      turnIds: [TurnIdSchema.parse('early')],
+    });
+    assert.equal(summary?.phase, 'settled');
+    assert.equal(summary?.state, 'ready');
+    assert.deepEqual(summary?.files, [
+      { path: 'script.txt', state: 'text', additions: 1, deletions: 1 },
+    ]);
+    assert.equal(updates.filter((event) => event.turnChanges.turnId === 'early').length, 1);
+    const exported = await f.manager.exportTurnPatch({
+      workspaceId: f.workspaceId,
+      collection: 'turn',
+      source: {
+        kind: 'chat-activity',
+        threadId: f.threadId,
+        turnId: TurnIdSchema.parse('early'),
+        activityId: 'turn:early',
+        path: 'script.txt',
+      },
+    });
+    assert.equal(exported.state, 'ready');
+    if (exported.state === 'ready') {
+      assert.match(exported.patch, /-before\n\+after/);
+      writeFileSync(join(f.root, 'script.txt'), 'before\n');
+      execFileSync('git', ['apply', '--check', '-'], { cwd: f.root, input: exported.patch });
+    }
+    unsubscribe();
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test('OpenCode cumulative notifications update one unscoped activity rather than appending turn rows', async () => {
+  const f = fixture();
+  try {
+    for (const files of [[{ file: 'a', additions: 1 }], [{ file: 'b', additions: 2 }], []]) {
+      f.events.publish({
+        eventId: randomUUID(),
+        type: 'opencode.diff.updated',
+        createdAt: new Date().toISOString(),
+        provider: 'opencode',
+        providerInstanceId: ProviderInstanceIdSchema.parse('queue-provider'),
+        threadId: f.threadId,
+        itemId: 'session:native:diff',
+        payload: {
+          diffScope: 'session:native:diff',
+          properties: { sessionID: 'native', diff: files },
+        },
+      } as ProviderRuntimeEvent);
+    }
+    const activities = f.storage
+      .getChatSnapshot(f.threadId)!
+      .activities.filter((activity) => activity.eventType === 'opencode.diff.updated');
+    assert.equal(activities.length, 1);
+    assert.equal(activities[0]!.turnId, undefined);
+    assert.equal(activities[0]!.logicalTurnId, undefined);
+    assert.deepEqual((activities[0]!.payload.properties as any).diff, []);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test('a continuation acknowledgement cannot rebind a settled logical snapshot to its physical turn', async () => {
+  const f = fixture(false, false, true);
+  try {
+    f.finish();
+    await f.tick();
+    await Promise.allSettled((f.manager as any).diffFinalizations);
+    const logical = TurnIdSchema.parse('logical');
+    writeFileSync(join(f.root, 'file'), 'original\n');
+    await (f.manager as any).turnCapture.begin(f.workspaceId, f.threadId, logical, f.root, false);
+    writeFileSync(join(f.root, 'file'), 'intermediate\n');
+    const current = f.storage.getChatThread(f.threadId)!;
+    f.storage.saveChatThread({
+      ...current,
+      status: 'running',
+      activeTurnId: null,
+      agentTurn: { logicalTurnId: logical, phase: 'waiting-agents' },
+      latestTurn: { ...current.latestTurn!, turnId: logical, state: 'running', completedAt: null },
+    });
+    f.manager.sessions.sendTurn = async () => {
+      writeFileSync(join(f.root, 'file'), 'final\n');
+      f.events.publish({
+        eventId: randomUUID(),
+        type: 'turn.completed',
+        createdAt: new Date().toISOString(),
+        provider: 'codex',
+        providerInstanceId: ProviderInstanceIdSchema.parse('queue-provider'),
+        threadId: f.threadId,
+        turnId: 'physical',
+        payload: {},
+      } as ProviderRuntimeEvent);
+      return { threadId: f.threadId, turnId: TurnIdSchema.parse('physical') };
+    };
+    await f.manager.send({ ...f.submit('continue'), source: 'agent-notification' });
+    await (f.manager as any).providerOperations.get(f.threadId);
+    await Promise.allSettled((f.manager as any).diffFinalizations);
+    assert.equal((await f.storage.turnDiffs.metadata(f.threadId, logical))?.phase, 'settled');
+    assert.equal(await f.storage.turnDiffs.metadata(f.threadId, 'physical'), null);
+    const file = await f.storage.turnDiffs.read(f.threadId, logical, 'file');
+    assert.equal(file?.original, 'original\n');
+    assert.equal(file?.modified, 'final\n');
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test('session exit without a physical turn settles the logical snapshot after owned writers stop', async () => {
+  const f = fixture(false, false, true);
+  let release!: () => void;
+  try {
+    f.finish();
+    await f.tick();
+    await Promise.allSettled((f.manager as any).diffFinalizations);
+    const logical = TurnIdSchema.parse('waiting-logical');
+    writeFileSync(join(f.root, 'file'), 'before\n');
+    await (f.manager as any).turnCapture.begin(f.workspaceId, f.threadId, logical, f.root, false);
+    const current = f.storage.getChatThread(f.threadId)!;
+    f.storage.saveChatThread({
+      ...current,
+      status: 'running',
+      activeTurnId: null,
+      agentTurn: { logicalTurnId: logical, phase: 'waiting-agents' },
+    });
+    let entered!: () => void;
+    const stopping = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const stopped = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    (f.manager as any).cancelOwnedAgentWork = async () => {
+      entered();
+      await stopped;
+    };
+    f.events.publish({
+      eventId: randomUUID(),
+      type: 'session.exited',
+      createdAt: new Date().toISOString(),
+      provider: 'codex',
+      providerInstanceId: ProviderInstanceIdSchema.parse('queue-provider'),
+      threadId: f.threadId,
+      payload: {},
+    } as ProviderRuntimeEvent);
+    await stopping;
+    assert.equal((await f.storage.turnDiffs.metadata(f.threadId, logical))?.phase, 'collecting');
+    writeFileSync(join(f.root, 'file'), 'last child write\n');
+    release();
+    await Promise.allSettled((f.manager as any).diffFinalizations);
+    assert.equal((await f.storage.turnDiffs.metadata(f.threadId, logical))?.phase, 'settled');
+    assert.equal(
+      (await f.storage.turnDiffs.read(f.threadId, logical, 'file'))?.modified,
+      'last child write\n',
+    );
+    assert.equal(f.storage.getChatThread(f.threadId)?.status, 'interrupted');
+  } finally {
+    release?.();
+    await f.cleanup();
+  }
+});
+
+test('disabling a plugin during baseline capture prevents dispatch and preserves recovery', async () => {
+  const f = fixture(false, false, true);
+  let release!: () => void;
+  try {
+    f.finish();
+    await f.tick();
+    await Promise.allSettled((f.manager as any).diffFinalizations);
+    let entered!: () => void;
+    const capturing = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const blocked = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const begin = f.storage.turnDiffs.begin.bind(f.storage.turnDiffs);
+    f.storage.turnDiffs.begin = async (...args) => {
+      await begin(...args);
+      entered();
+      await blocked;
+    };
+    const content = '/code-simplifier src';
+    const input = { ...f.submit(content), composerDraft: { text: content } };
+    await f.manager.send(input);
+    await capturing;
+    assert.equal(f.storage.getComposerSubmission(input.commandId)?.dispatched, false);
+    f.plugins.setEnabled('hearth.code-simplifier', false);
+    release();
+    await (f.manager as any).providerOperations.get(f.threadId);
+    await Promise.allSettled((f.manager as any).diffFinalizations);
+    assert.deepEqual(f.sent, []);
+    assert.equal(f.storage.getComposerSubmission(input.commandId)?.status, 'failed');
+    assert.equal(f.storage.getComposerSubmission(input.commandId)?.dispatched, false);
+    const restored = f.storage.restoreComposerSubmission({
+      threadId: f.threadId,
+      commandId: input.commandId,
+      expectedDraftRevision: f.storage.getChatThread(f.threadId)!.draftRevision,
+    });
+    assert.equal(restored.draft, content);
+  } finally {
+    release?.();
+    await f.cleanup();
+  }
+});
+
+test('turn patch export applies exact filenames including control characters and UTF-8', async () => {
+  const f = fixture(false, false, true);
+  const target = mkdtempSync(join(tmpdir(), 'hearth-turn-patch-target-'));
+  try {
+    f.finish();
+    await f.tick();
+    await Promise.allSettled((f.manager as any).diffFinalizations);
+    const names = [
+      'bell\u0007.txt',
+      'tab\t.txt',
+      'line\n.txt',
+      'quote".txt',
+      'back\\slash.txt',
+      '中文.txt',
+      'space name.txt',
+    ];
+    const turn = TurnIdSchema.parse('quoted-paths');
+    await (f.manager as any).turnCapture.begin(f.workspaceId, f.threadId, turn, f.root, false);
+    for (const name of names) writeFileSync(join(f.root, name), 'new\n');
+    await (f.manager as any).turnCapture.finish(f.threadId, turn);
+    const result = await f.manager.exportTurnPatch({
+      workspaceId: f.workspaceId,
+      collection: 'turn',
+      source: {
+        kind: 'chat-activity',
+        threadId: f.threadId,
+        turnId: turn,
+        activityId: 'turn:quoted-paths',
+        path: names[0]!,
+      },
+    });
+    assert.equal(result.state, 'ready');
+    if (result.state !== 'ready') return;
+    execFileSync('git', ['apply', '--check', '-'], { cwd: target, input: result.patch });
+    execFileSync('git', ['apply', '-'], { cwd: target, input: result.patch });
+    assert.deepEqual(readdirSync(target).sort(), [...names].sort());
+    for (const name of names) assert.equal(readFileSync(join(target, name), 'utf8'), 'new\n');
+  } finally {
+    await f.cleanup();
+    rmSync(target, { recursive: true, force: true });
+  }
+});
+
+test('completion waits for pending tool evidence before finalizing oversized UTF-8 text', async () => {
+  const f = fixture(false, false, true);
+  let release!: () => void;
+  try {
+    f.finish();
+    await f.tick();
+    await Promise.allSettled((f.manager as any).diffFinalizations);
+    const turn = TurnIdSchema.parse('pending-evidence');
+    const original = '中'.repeat(400_000) + 'old\n';
+    const modified = '中'.repeat(400_000) + 'new\n';
+    writeFileSync(join(f.root, 'large.txt'), original);
+    await (f.manager as any).turnCapture.begin(f.workspaceId, f.threadId, turn, f.root, false);
+    writeFileSync(join(f.root, 'large.txt'), modified);
+    const thread = f.storage.getChatThread(f.threadId)!;
+    f.storage.saveChatThread({
+      ...thread,
+      status: 'running',
+      activeTurnId: turn,
+      agentTurn: { logicalTurnId: turn, phase: 'provider-running' },
+    });
+    let entered!: () => void;
+    const reading = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const blocked = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    (f.manager as any).readDiffFile = async () => {
+      entered();
+      await blocked;
+      return { kind: 'text', content: modified };
+    };
+    (f.manager as any).captureDiffEvidence(f.storage.getChatThread(f.threadId)!, {
+      id: 'edit-large',
+      turnId: turn,
+      status: 'done',
+      createdAt: new Date().toISOString(),
+      payload: {
+        toolName: 'Edit',
+        itemType: 'file-change',
+        action: 'edit',
+        status: 'completed',
+        input: { file_path: join(f.root, 'large.txt'), old_string: 'old', new_string: 'new' },
+      },
+    });
+    await reading;
+    f.finish();
+    await f.tick();
+    assert.equal((await f.storage.turnDiffs.metadata(f.threadId, turn))?.phase, 'collecting');
+    release();
+    await Promise.allSettled((f.manager as any).diffFinalizations);
+    const [summary] = await f.manager.turnChanges({
+      workspaceId: f.workspaceId,
+      threadId: f.threadId,
+      turnIds: [turn],
+    });
+    assert.equal(summary?.phase, 'settled');
+    assert.equal(summary?.state, 'ready');
+    assert.deepEqual(summary?.files, [
+      { path: 'large.txt', state: 'text', additions: 1, deletions: 1 },
+    ]);
+    const file = await f.storage.turnDiffs.read(f.threadId, turn, 'large.txt');
+    assert.equal(file?.original, original);
+    assert.equal(file?.modified, modified);
+  } finally {
+    release?.();
+    await f.cleanup();
+  }
+});
+
+test('failed continuation captures the last child write before allowing the next baseline', async () => {
+  const f = fixture(false, false, true);
+  let release!: () => void;
+  let cancellation: Promise<void> | undefined;
+  try {
+    f.finish();
+    await f.tick();
+    await Promise.allSettled((f.manager as any).diffFinalizations);
+    const turn = TurnIdSchema.parse('failed-continuation');
+    writeFileSync(join(f.root, 'file'), 'before\n');
+    await (f.manager as any).turnCapture.begin(f.workspaceId, f.threadId, turn, f.root, false);
+    writeFileSync(join(f.root, 'file'), 'middle\n');
+    const current = f.storage.getChatThread(f.threadId)!;
+    f.storage.saveChatThread({
+      ...current,
+      status: 'running',
+      activeTurnId: null,
+      agentTurn: { logicalTurnId: turn, phase: 'waiting-agents' },
+      latestTurn: { ...current.latestTurn!, turnId: turn, state: 'running', completedAt: null },
+    });
+    let entered!: () => void;
+    const stopping = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const stopped = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    (f.manager as any).cancelOwnedAgentWork = () =>
+      (cancellation = (async () => {
+        entered();
+        await stopped;
+        writeFileSync(join(f.root, 'file'), 'last child write\n');
+      })());
+    f.manager.sessions.sendTurn = async () => {
+      throw new Error('request rejected');
+    };
+    await f.manager.send({ ...f.submit('continue'), source: 'agent-notification' });
+    await (f.manager as any).providerOperations.get(f.threadId);
+    await stopping;
+    assert.equal((await f.storage.turnDiffs.metadata(f.threadId, turn))?.phase, 'collecting');
+    let nextStarted = false;
+    const next = (f.manager as any).turnCapture
+      .begin(f.workspaceId, f.threadId, 'next', f.root, false)
+      .then(() => {
+        nextStarted = true;
+      });
+    await f.tick();
+    assert.equal(nextStarted, false);
+    release();
+    await cancellation;
+    await Promise.allSettled((f.manager as any).diffFinalizations);
+    await next;
+    assert.equal(
+      (await f.storage.turnDiffs.read(f.threadId, turn, 'file'))?.modified,
+      'last child write\n',
+    );
+    writeFileSync(join(f.root, 'file'), 'next turn\n');
+    await (f.manager as any).turnCapture.finish(f.threadId, 'next');
+    assert.equal(
+      (await f.storage.turnDiffs.read(f.threadId, 'next', 'file'))?.original,
+      'last child write\n',
+    );
+  } finally {
+    release?.();
+    await cancellation;
+    await f.cleanup();
+  }
+});
+
+test('directory replacement exports an applicable patch with complete deletion statistics', async () => {
+  const f = fixture(false, false, true);
+  const target = mkdtempSync(join(tmpdir(), 'hearth-directory-patch-'));
+  try {
+    f.finish();
+    await f.tick();
+    await Promise.allSettled((f.manager as any).diffFinalizations);
+    for (const root of [f.root, target]) {
+      mkdirSync(join(root, 'dir', 'nested'), { recursive: true });
+      writeFileSync(join(root, 'dir', 'nested', 'child.txt'), 'old\nsecond\n');
+    }
+    const turn = TurnIdSchema.parse('directory-replacement');
+    await (f.manager as any).turnCapture.begin(f.workspaceId, f.threadId, turn, f.root, false);
+    rmSync(join(f.root, 'dir'), { recursive: true });
+    writeFileSync(join(f.root, 'dir'), 'replacement\n');
+    await (f.manager as any).turnCapture.finish(f.threadId, turn);
+    const [summary] = await f.manager.turnChanges({
+      workspaceId: f.workspaceId,
+      threadId: f.threadId,
+      turnIds: [turn],
+    });
+    assert.equal(summary?.state, 'ready');
+    assert.deepEqual(summary?.files, [
+      { path: 'dir', state: 'text', additions: 1, deletions: 0 },
+      { path: 'dir/nested/child.txt', state: 'text', additions: 0, deletions: 2 },
+    ]);
+    const result = await f.manager.exportTurnPatch({
+      workspaceId: f.workspaceId,
+      collection: 'turn',
+      source: {
+        kind: 'chat-activity',
+        threadId: f.threadId,
+        turnId: turn,
+        activityId: 'turn:directory-replacement',
+        path: 'dir',
+      },
+    });
+    assert.equal(result.state, 'ready');
+    if (result.state !== 'ready') return;
+    execFileSync('git', ['apply', '--check', '-'], { cwd: target, input: result.patch });
+    execFileSync('git', ['apply', '-'], { cwd: target, input: result.patch });
+    assert.deepEqual(readdirSync(target), ['dir']);
+    assert.equal(readFileSync(join(target, 'dir'), 'utf8'), 'replacement\n');
+  } finally {
+    await f.cleanup();
+    rmSync(target, { recursive: true, force: true });
+  }
+});
+
+test('submodule summary, file Diff and exported patch share one settled boundary', async () => {
+  const f = fixture(false, false, true);
+  const target = mkdtempSync(join(tmpdir(), 'hearth-submodule-patch-'));
+  try {
+    f.finish();
+    await f.tick();
+    await Promise.allSettled((f.manager as any).diffFinalizations);
+    const module = join(f.root, 'module');
+    mkdirSync(module);
+    const git = (cwd: string, ...args: string[]) =>
+      execFileSync('git', ['-C', cwd, ...args], { stdio: 'pipe' });
+    git(f.root, 'init', '-q');
+    git(module, 'init', '-q');
+    writeFileSync(join(module, 'file.txt'), 'before\n');
+    git(module, 'add', '.');
+    git(
+      module,
+      '-c',
+      'user.name=Test',
+      '-c',
+      'user.email=test@example.com',
+      'commit',
+      '-qm',
+      'initial',
+    );
+    git(f.root, 'add', 'module');
+    mkdirSync(join(target, 'module'));
+    writeFileSync(join(target, 'module', 'file.txt'), 'before\n');
+    const turn = TurnIdSchema.parse('submodule-boundary');
+    await (f.manager as any).turnCapture.begin(f.workspaceId, f.threadId, turn, f.root, false);
+    writeFileSync(join(module, 'file.txt'), 'after\nsecond\n');
+    writeFileSync(join(module, 'empty.txt'), '');
+    await (f.manager as any).turnCapture.finish(f.threadId, turn);
+    const [summary] = await f.manager.turnChanges({
+      workspaceId: f.workspaceId,
+      threadId: f.threadId,
+      turnIds: [turn],
+    });
+    assert.equal(summary?.state, 'ready');
+    assert.deepEqual(summary?.files, [
+      { path: 'module/empty.txt', state: 'text', additions: 0, deletions: 0 },
+      { path: 'module/file.txt', state: 'text', additions: 2, deletions: 1 },
+    ]);
+    const source = {
+      kind: 'chat-activity' as const,
+      threadId: f.threadId,
+      turnId: turn,
+      activityId: 'turn:submodule-boundary',
+      path: 'module/file.txt',
+    };
+    assert.deepEqual(await f.manager.turnDiff(f.workspaceId, source), {
+      path: 'module/file.txt',
+      state: 'text',
+      original: 'before\n',
+      modified: 'after\nsecond\n',
+    });
+    const result = await f.manager.exportTurnPatch({
+      workspaceId: f.workspaceId,
+      collection: 'turn',
+      source,
+    });
+    assert.equal(result.state, 'ready');
+    if (result.state !== 'ready') return;
+    execFileSync('git', ['apply', '--check', '-'], { cwd: target, input: result.patch });
+    execFileSync('git', ['apply', '-'], { cwd: target, input: result.patch });
+    assert.equal(readFileSync(join(target, 'module', 'file.txt'), 'utf8'), 'after\nsecond\n');
+    assert.equal(readFileSync(join(target, 'module', 'empty.txt'), 'utf8'), '');
+  } finally {
+    await f.cleanup();
+    rmSync(target, { recursive: true, force: true });
   }
 });

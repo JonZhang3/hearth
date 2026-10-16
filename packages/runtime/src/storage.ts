@@ -1,3 +1,4 @@
+import { visibleFileChangeActivities } from '@hearth/core/file-change-evidence';
 import { TurnDiffStore } from './turn-diff-store.ts';
 import { hasChatDraftContent } from '@hearth/core/chat-draft';
 import { extractProposedPlan } from '@hearth/core/chat-plan';
@@ -294,7 +295,7 @@ export class RuntimeStorage {
         .all() as Array<{ version: number }>;
       const unsupportedVersions = appliedVersions
         .map(({ version }) => version)
-        .filter((version) => version < 1 || version > 18);
+        .filter((version) => version < 1 || version > 19);
       if (unsupportedVersions.length > 0) {
         throw new Error(
           `Unsupported Hearth SQLite schema migration version(s): ${unsupportedVersions.join(', ')}.`,
@@ -744,6 +745,46 @@ export class RuntimeStorage {
       if (!appliedVersions.some(({ version }) => version === 18)) {
         this.database.exec(`CREATE TABLE managed_mcp (id TEXT PRIMARY KEY, encrypted TEXT NOT NULL);
           INSERT INTO schema_migrations(version, applied_at) VALUES (18, datetime('now'));`);
+      }
+      if (!appliedVersions.some(({ version }) => version === 19)) {
+        const rows = this.database
+          .prepare(
+            "SELECT snapshot_json FROM chat_activities WHERE json_extract(snapshot_json, '$.eventType') = 'opencode.diff.updated' ORDER BY updated_at, created_at, CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER), activity_id",
+          )
+          .all() as Array<{ snapshot_json: string }>;
+        const activities = rows.map((row) =>
+          ChatActivitySchema.parse(JSON.parse(row.snapshot_json)),
+        );
+        const visible = visibleFileChangeActivities(activities);
+        this.database.exec(
+          "DELETE FROM chat_activities WHERE json_extract(snapshot_json, '$.eventType') = 'opencode.diff.updated'",
+        );
+        const insert = this.database.prepare('INSERT INTO chat_activities VALUES (?,?,?,?,?)');
+        for (const activity of visible) {
+          const properties = activity.payload.properties as Record<string, unknown>;
+          const scope =
+            typeof properties.sessionID === 'string'
+              ? `session:${properties.sessionID}:diff`
+              : undefined;
+          const canonical = scope
+            ? {
+                ...activity,
+                id: `${activity.threadId}:session:${scope}`,
+                itemId: scope,
+                payload: { ...activity.payload, diffScope: scope },
+              }
+            : activity;
+          insert.run(
+            canonical.id,
+            canonical.threadId,
+            JSON.stringify(canonical),
+            canonical.createdAt,
+            canonical.updatedAt,
+          );
+        }
+        this.database.exec(
+          "INSERT INTO schema_migrations(version, applied_at) VALUES (19, datetime('now'))",
+        );
       }
       if (this.database.prepare('PRAGMA foreign_key_check').all().length > 0)
         throw new Error('Hearth SQLite migration left invalid foreign key references.');

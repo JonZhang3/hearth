@@ -24,6 +24,30 @@ export function ChatTurnChanges({
   const { t } = useTranslation();
   const openGitDiff = useAppStore((state) => state.openGitDiff);
   const status = useAppStore((state) => state.chatThreads[threadId]?.snapshot?.thread.status);
+  const running = useAppStore((state) => {
+    const snapshot = state.chatThreads[threadId]?.snapshot;
+    const thread = snapshot?.thread;
+    return (
+      thread?.agentTurn?.logicalTurnId === turnId ||
+      thread?.activeTurnId === turnId ||
+      (thread?.latestTurn?.turnId === turnId && thread.latestTurn.state === 'running') ||
+      Boolean(
+        snapshot?.messages.some(
+          (message) =>
+            (message.logicalTurnId ?? message.turnId) === turnId && message.status === 'streaming',
+        ),
+      )
+    );
+  });
+  const [revision, setRevision] = useState(0);
+  useEffect(
+    () =>
+      window.hearth.chat.onUpdated((event) => {
+        if (event.threadId === threadId && event.turnChanges?.turnId === turnId)
+          setRevision((value) => Math.max(value + 1, event.turnChanges!.revision));
+      }),
+    [threadId, turnId],
+  );
   // Late file events can replace evidence without changing the thread's running state.
   const evidence = useAppStore(
     useShallow((state) =>
@@ -46,6 +70,7 @@ export function ChatTurnChanges({
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
   const nodes = useMemo(() => buildTurnChangesTree(summary?.files ?? []), [summary]);
   useEffect(() => {
+    if (running) return;
     let active = true;
     void loadTurnChanges({ workspaceId, threadId, turnIds: [turnId] }).then(
       ([value]) => {
@@ -58,8 +83,14 @@ export function ChatTurnChanges({
     return () => {
       active = false;
     };
-  }, [workspaceId, threadId, turnId, status, evidence]);
-  if (!summary?.files.length) return null;
+  }, [workspaceId, threadId, turnId, status, evidence, running, revision]);
+  if (
+    running ||
+    !summary?.files.length ||
+    summary.turnId !== turnId ||
+    (summary.phase && summary.phase !== 'settled')
+  )
+    return null;
   const openDiff = (path: string, expandAll = false) =>
     void openGitDiff(
       { kind: 'chat-activity', threadId, turnId, activityId: `turn:${turnId}`, path },
@@ -76,14 +107,14 @@ export function ChatTurnChanges({
     });
   collect(nodes);
   const allExpanded = directories.every((path) => !collapsed.has(path));
-  const stats = (items: TurnChangeNode[]) => ({
-    additions: items.every((node) => node.additions !== undefined)
-      ? items.reduce((n, node) => n + node.additions!, 0)
+  const totals = {
+    additions: summary.files.some((file) => file.additions !== undefined)
+      ? summary.files.reduce((sum, file) => sum + (file.additions ?? 0), 0)
       : undefined,
-    deletions: items.every((node) => node.deletions !== undefined)
-      ? items.reduce((n, node) => n + node.deletions!, 0)
+    deletions: summary.files.some((file) => file.deletions !== undefined)
+      ? summary.files.reduce((sum, file) => sum + (file.deletions ?? 0), 0)
       : undefined,
-  });
+  };
   const renderNode = (node: TurnChangeNode, depth: number) => {
     const expanded = !collapsed.has(node.path);
     return (
@@ -157,7 +188,10 @@ export function ChatTurnChanges({
           <span className="font-medium">
             {t('diffViewer.turnFiles', { count: summary.files.length })}
           </span>
-          <ChangeStats {...stats(nodes)} />
+          <ChangeStats {...totals} />
+          {summary.state !== 'ready' && (
+            <span className="text-xs text-muted-foreground">{t('diffViewer.partialTurn')}</span>
+          )}
         </div>
         <div className="relative ml-auto flex shrink-0 items-center gap-1">
           {directories.length > 0 && (
@@ -181,7 +215,7 @@ export function ChatTurnChanges({
       <ul
         id={contentId}
         hidden={!open}
-        className="app-scrollbar max-h-80 overflow-x-hidden overflow-y-auto overscroll-contain border-t border-border/50 p-1.5"
+        className="app-scrollbar max-h-80 overflow-x-hidden overflow-y-auto overscroll-y-auto border-t border-border/50 p-1.5"
       >
         {nodes.map((node) => renderNode(node, 0))}
       </ul>

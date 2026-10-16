@@ -1,4 +1,6 @@
-import { exportHistoricalPatch } from './turn-patch-export.ts';
+import type { TurnChangeCapture } from './turn-change-capture.ts';
+import { createTwoFilesPatch } from 'diff';
+import { quoteGitPatchPath } from './turn-patch-export.ts';
 import {
   mergeTurnEvidence,
   reverseToolEdits,
@@ -729,6 +731,7 @@ export class ChatManager {
       workspaceId: WorkspaceId,
       path: string,
     ) => Promise<FileReadResult>,
+    private readonly turnCapture?: TurnChangeCapture,
   ) {
     this.sessions = new SessionManager(providers, storage, events);
     this.unsubscribe = events.on(({ event }) => {
@@ -3943,6 +3946,42 @@ export class ChatManager {
     return stored;
   }
 
+  private readonly finalizedDiffTurns = new Map<string, Promise<void>>();
+
+  private finalizeTurnChanges(
+    thread: ChatThread,
+    turnId: TurnId,
+    stopped?: Promise<unknown>,
+  ): void {
+    const key = `${thread.id}:${turnId}`;
+    if (this.finalizedDiffTurns.has(key)) return;
+    const operation = (async () => {
+      const evidenceReady = (async () => {
+        await stopped;
+        await this.diffWrites.get(key)?.catch(() => undefined);
+      })();
+      await this.turnCapture?.finish(thread.id, turnId, evidenceReady);
+      await evidenceReady;
+      await this.diffWrites.get(`${thread.id}:${turnId}`)?.catch(() => undefined);
+      this.turnSummaryCache.delete(`${thread.id}:${turnId}`);
+      const [summary] = await this.turnChanges({
+        workspaceId: thread.workspaceId,
+        threadId: thread.id,
+        turnIds: [turnId],
+      });
+      const current = this.storage.getChatThread(thread.id);
+      if (current && !this.closed)
+        this.publish(current, 'none', {
+          turnChanges: { turnId, revision: summary?.revision ?? 0 },
+        });
+    })().catch(() => undefined);
+    this.finalizedDiffTurns.set(key, operation);
+    if (this.finalizedDiffTurns.size > 128)
+      this.finalizedDiffTurns.delete(this.finalizedDiffTurns.keys().next().value!);
+    this.diffFinalizations.add(operation);
+    void operation.finally(() => this.diffFinalizations.delete(operation));
+  }
+
   private readonly diffFinalizations = new Set<Promise<unknown>>();
   private readonly diffWrites = new Map<string, Promise<void>>();
   private readonly diffEvidenceIds = new Set<string>();
@@ -4102,6 +4141,50 @@ export class ChatManager {
     for (const turnId of input.turnIds) {
       const key = `${thread.id}:${turnId}`;
       await this.diffWrites.get(key)?.catch(() => undefined);
+      let capture = await this.storage.turnDiffs.metadata?.(thread.id, turnId);
+      if (capture) {
+        let files = await this.storage.turnDiffs.list(thread.id, turnId);
+        if (capture.phase === 'settled' && files.some((file) => file.state === 'missing')) {
+          const activities = this.storage.listLogicalTurnActivities(thread.id, turnId);
+          const physicalTurns = new Set(activities.flatMap((a) => (a.turnId ? [a.turnId] : [])));
+          const net =
+            physicalTurns.size <= 1
+              ? activities.findLast((a) => a.eventType === 'codex.diff.updated')
+              : undefined;
+          const patch = providerRecord(net?.payload.params)?.diff;
+          const missing = new Set(
+            files.filter((file) => file.state === 'missing').map((file) => file.path),
+          );
+          const fallback =
+            typeof patch === 'string'
+              ? splitTurnPatch(patch)?.filter(
+                  (file) => missing.has(file.path) && file.state === 'patch',
+                )
+              : undefined;
+          if (fallback?.length) {
+            await this.storage.turnDiffs.fillMissing(
+              thread.workspaceId,
+              thread.id,
+              turnId,
+              fallback,
+            );
+            files = await this.storage.turnDiffs.list(thread.id, turnId);
+            capture = (await this.storage.turnDiffs.metadata(thread.id, turnId)) ?? capture;
+          }
+        }
+        results.push({
+          turnId,
+          ...capture,
+          state:
+            capture.phase !== 'settled' ||
+            capture.reasons.length ||
+            files.some((file) => file.state === 'missing' || file.additions === undefined)
+              ? 'partial'
+              : 'ready',
+          files,
+        });
+        continue;
+      }
       const sequence = this.storage.getChatThreadSequence(thread.id);
       const cached = this.turnSummaryCache.get(key);
       if (cached?.sequence === sequence && Date.now() < cached.expiresAt) {
@@ -4125,7 +4208,8 @@ export class ChatManager {
         typeof params?.diff === 'string'
           ? await this.materializeNativeDiff(thread, turnId, net!, params.diff)
           : undefined;
-      let files = nativeFiles ?? (await this.storage.turnDiffs.list(thread.id, turnId));
+      // The final native patch defines the net file set, including an empty result after reverts.
+      const files = nativeFiles ?? (await this.storage.turnDiffs.list(thread.id, turnId));
       if (!nativeFiles) {
         const known = new Set(files.map((file) => file.path));
         for (const activity of activities) {
@@ -4142,18 +4226,22 @@ export class ChatManager {
       }
       results.push({
         turnId,
-        state:
-          files.length === 0
-            ? 'unavailable'
-            : files.some((file) => file.state === 'missing')
-              ? 'partial'
-              : 'ready',
-        files: files.map(({ path, state, additions, deletions }) => ({
-          path,
-          state,
-          additions,
-          deletions,
-        })),
+        phase:
+          thread.agentTurn?.logicalTurnId === turnId || thread.activeTurnId === turnId
+            ? 'collecting'
+            : 'settled',
+        source: 'evidence',
+        reasons: ['historical-incomplete'],
+        revision: sequence,
+        state: files.length ? 'partial' : 'unavailable',
+        files: files
+          .sort((a, b) => a.path.localeCompare(b.path))
+          .map(({ path, state, additions, deletions }) => ({
+            path,
+            state,
+            additions,
+            deletions,
+          })),
       });
       this.turnSummaryCache.set(key, {
         sequence,
@@ -4168,7 +4256,7 @@ export class ChatManager {
     return results;
   }
 
-  /** Exports only a provider-owned net patch, never a concatenation of tool edits. */
+  /** Exports the same settled workspace boundary shown by the historical Diff view. */
   async exportTurnPatch(input: GitExportPatchInput): Promise<GitExportPatchResult> {
     const source = input.source;
     if (source.kind !== 'chat-activity' || !source.turnId || input.collection !== 'turn')
@@ -4178,18 +4266,45 @@ export class ChatManager {
       threadId: source.threadId,
       turnIds: [source.turnId],
     });
-    const activities = this.storage.listLogicalTurnActivities(source.threadId, source.turnId);
-    if (
-      !activities.length ||
-      Date.now() - Date.parse(activities[0]!.createdAt) > 100 * 86400000 ||
-      new Set(activities.flatMap((activity) => (activity.turnId ? [activity.turnId] : []))).size > 1
-    )
-      return { state: 'unavailable', reason: 'historical' };
-    const native = activities.findLast((activity) => activity.eventType === 'codex.diff.updated');
-    const patch = providerRecord(native?.payload.params)?.diff;
-    return typeof patch === 'string'
-      ? exportHistoricalPatch(patch)
-      : { state: 'unavailable', reason: 'historical' };
+    const capture = await this.storage.turnDiffs.metadata?.(source.threadId, source.turnId);
+    if (capture) {
+      if (capture.phase !== 'settled' || capture.reasons.length)
+        return { state: 'unavailable', reason: 'historical' };
+      const files = await this.storage.turnDiffs.list(source.threadId, source.turnId);
+      if (!files.length) return { state: 'unavailable', reason: 'empty' };
+      let patch = '';
+      for (const item of files) {
+        const file = await this.storage.turnDiffs.read(source.threadId, source.turnId, item.path);
+        if (!file || file.state !== 'text') return { state: 'unavailable', reason: 'historical' };
+        const name = (prefix: string) => quoteGitPatchPath(prefix + file.path);
+        patch += `diff --git ${name('a/')} ${name('b/')}\n`;
+        const mode = (value: number | undefined) =>
+          (value ?? 0o644) & 0o111 ? '100755' : '100644';
+        if (
+          file.originalExists !== false &&
+          file.modifiedExists !== false &&
+          file.originalMode !== file.modifiedMode &&
+          mode(file.originalMode) === mode(file.modifiedMode)
+        )
+          return { state: 'unavailable', reason: 'historical' };
+        if (file.originalExists === false) patch += `new file mode ${mode(file.modifiedMode)}\n`;
+        else if (file.modifiedExists === false)
+          patch += `deleted file mode ${mode(file.originalMode)}\n`;
+        else if (file.originalMode !== file.modifiedMode)
+          patch += `old mode ${mode(file.originalMode)}\nnew mode ${mode(file.modifiedMode)}\n`;
+        if (file.original !== file.modified)
+          patch += createTwoFilesPatch(
+            file.originalExists === false ? '/dev/null' : name('a/'),
+            file.modifiedExists === false ? '/dev/null' : name('b/'),
+            file.original ?? '',
+            file.modified ?? '',
+          ).replace(/^=+\n/m, '');
+        if (Buffer.byteLength(patch) > 6_000_000)
+          return { state: 'unavailable', reason: 'tooLarge' };
+      }
+      return { state: 'ready', patch };
+    }
+    return { state: 'unavailable', reason: 'historical' };
   }
 
   async turnDiff(
@@ -5312,6 +5427,19 @@ export class ChatManager {
           );
       }
       this.providers.plugins?.assertAvailable(content);
+      await this.turnCapture?.begin(
+        thread.workspaceId,
+        thread.id,
+        input.commandId,
+        workspace.path,
+        input.source === 'agent-notification' && Boolean(thread.agentTurn?.logicalTurnId),
+      );
+      if (cancelled()) {
+        await this.turnCapture?.finish(thread.id, TurnIdSchema.parse(input.commandId));
+        return;
+      }
+      // Policy can change while the workspace baseline is being captured.
+      this.providers.plugins?.assertAvailable(content);
       this.storage.updateComposerMessage?.(message.id, { dispatched: true });
       const pendingBranch = this.storage.getChatThread(thread.id);
       if (pendingBranch?.branchSubmission?.messageId === message.id)
@@ -5330,6 +5458,14 @@ export class ChatManager {
         interactionMode: thread.interactionMode,
         autoAcceptPermissions: thread.autoAcceptPermissions,
       });
+      await this.turnCapture
+        ?.bind(
+          thread.id,
+          thread.agentTurn?.logicalTurnId ??
+            this.storage.getChatThread(thread.id)?.agentTurn?.logicalTurnId ??
+            result.turnId,
+        )
+        .catch(() => undefined);
       const current = this.storage.getChatThread(thread.id);
       if (!current) return;
       if (current.status === 'running' && current.activeTurnId === null) {
@@ -5462,6 +5598,18 @@ export class ChatManager {
               error: error instanceof Error ? error.message : String(error),
             },
       );
+      const logicalTurnId = current.agentTurn?.logicalTurnId;
+      const ownerThreadId = thread.id;
+      const stopped = logicalTurnId
+        ? Promise.resolve()
+            .then(() => this.cancelOwnedAgentWork(ownerThreadId, logicalTurnId))
+            .catch(() => undefined)
+        : undefined;
+      this.finalizeTurnChanges(
+        failed,
+        logicalTurnId ?? current.activeTurnId ?? TurnIdSchema.parse(input.commandId),
+        stopped,
+      );
       this.publish(failed, 'immediate', { messages: [failedMessage] });
       const activeCommand = this.storage.activeChatAgentCommand?.(thread.id);
       const taskCommand = this.storage.activeChatAgentCommand?.(thread.id, 'task');
@@ -5469,10 +5617,6 @@ export class ChatManager {
       if (taskCommand?.kind === 'task')
         this.storage.updateChatAgentCommand?.(taskCommand.id, 'failed');
       const ownerCommand = taskCommand?.kind === 'task' ? taskCommand : activeCommand;
-      if (current.agentTurn)
-        void this.cancelOwnedAgentWork(thread.id, current.agentTurn.logicalTurnId).catch(
-          () => undefined,
-        );
       if (thread.parentThreadId && ownerCommand)
         this.notifyAgentParent(
           failed,
@@ -6165,22 +6309,6 @@ export class ChatManager {
       event.type === 'thread.recovery.failed'
     ) {
       this.applyTurnState(current, event);
-      const diffThreadId = current.id;
-      const diffTurn = current.agentTurn?.logicalTurnId ?? event.turnId ?? current.activeTurnId;
-      if (diffTurn && this.storage.turnDiffs) {
-        const finalization = this.turnChanges({
-          workspaceId: current.workspaceId,
-          threadId: current.id,
-          turnIds: [diffTurn],
-        })
-          .then(() => {
-            const latest = this.storage.getChatThread(diffThreadId);
-            if (latest && !this.closed) this.publish(latest, 'none');
-          })
-          .catch(() => undefined);
-        this.diffFinalizations.add(finalization);
-        void finalization.finally(() => this.diffFinalizations.delete(finalization));
-      }
       this.invalidateAgentParent(current);
       return;
     }
@@ -6188,11 +6316,14 @@ export class ChatManager {
       const command = this.storage.activeChatAgentCommand?.(current.id, 'task');
       const turnId = current.activeTurnId ?? event.turnId;
       if (current.status === 'running' || turnId) {
-        this.settleInterruptedThread(current.id, turnId, event.createdAt, event.eventId);
-        if (current.agentTurn)
-          void this.cancelOwnedAgentWork(current.id, current.agentTurn.logicalTurnId).catch(
-            () => undefined,
-          );
+        const ownerTurn = current.agentTurn?.logicalTurnId;
+        const ownerThreadId = current.id;
+        const stopped = ownerTurn
+          ? Promise.resolve()
+              .then(() => this.cancelOwnedAgentWork(ownerThreadId, ownerTurn))
+              .catch(() => undefined)
+          : undefined;
+        this.settleInterruptedThread(current.id, turnId, event.createdAt, event.eventId, stopped);
         if (command) this.storage.updateChatAgentCommand?.(command.id, 'failed');
         this.notifyAgentParent(current, 'was interrupted', event.eventId, command);
       }
@@ -6865,12 +6996,19 @@ export class ChatManager {
       updatedActivities.push(this.applyActivity(next, event, false));
       next = this.storage.getChatThread(thread.id)!;
     }
+    if (logicalTurnId && !waitingForAgents)
+      this.finalizeTurnChanges(
+        next,
+        logicalTurnId,
+        terminalStatus !== 'idle'
+          ? this.cancelOwnedAgentWork(thread.id, logicalTurnId).catch(() => undefined)
+          : undefined,
+      );
     this.publish(next, 'immediate', {
       messages: updatedMessages,
       activities: updatedActivities,
     });
     if (terminalStatus !== 'idle' && logicalTurnId) {
-      void this.cancelOwnedAgentWork(thread.id, logicalTurnId).catch(() => undefined);
       const canceledAgents: ChatAgentDescriptor[] = [];
       for (const agent of this.storage.listChatProviderAgents?.(thread.id) ?? []) {
         if (
@@ -6993,6 +7131,7 @@ export class ChatManager {
         updatedAt: completedAt,
       }),
     );
+    this.finalizeTurnChanges(next, logicalTurnId);
     this.completions.set(thread.id, `${logicalTurnId}:${completedAt}`);
     const command = this.storage.activeChatAgentCommand?.(thread.id);
     const taskCommand = this.storage.activeChatAgentCommand?.(thread.id, 'task');
@@ -7165,10 +7304,12 @@ export class ChatManager {
       : (interaction?.description ?? chatNotificationDetail(payload));
     if (detail && detail.length > CHAT_ACTIVITY_DETAIL_MAX_LENGTH) payload.detailTruncated = true;
     const logicalTurnId =
-      existing?.logicalTurnId ??
-      (event.turnId && event.turnId !== thread.activeTurnId
-        ? event.turnId
-        : thread.agentTurn?.logicalTurnId);
+      event.type === 'opencode.diff.updated' && event.payload.diffScope
+        ? undefined
+        : (existing?.logicalTurnId ??
+          (event.turnId && event.turnId !== thread.activeTurnId
+            ? event.turnId
+            : thread.agentTurn?.logicalTurnId));
     const activity = ChatActivitySchema.parse({
       id: existing?.id ?? identity,
       threadId: thread.id,
@@ -7218,6 +7359,7 @@ export class ChatManager {
     turnId: ProviderRuntimeEvent['turnId'],
     createdAt: string,
     eventId: string,
+    stopped?: Promise<unknown>,
   ): void {
     this.flushContent(threadId, turnId);
     this.contentBuffer.forget(threadId, turnId);
@@ -7330,6 +7472,7 @@ export class ChatManager {
       }
     }
     this.storage.saveChatThread(next);
+    if (logicalTurnId) this.finalizeTurnChanges(next, logicalTurnId, stopped);
     this.publish(next, 'immediate', {
       messages: updatedMessages,
       activities: updatedActivities,
@@ -7400,6 +7543,7 @@ export class ChatManager {
       }>;
       activities?: ChatActivity[];
       agents?: ChatAgentDescriptor[];
+      turnChanges?: { turnId: TurnId; revision: number };
       invalidate?: boolean;
     },
   ): void {

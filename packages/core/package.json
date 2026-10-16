@@ -4,6 +4,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./file-change-evidence": "./src/file-change-evidence.ts",
     "./chat-plan": "./src/chat-plan.ts",
     "./chat-draft": "./src/chat-draft.ts"
   },

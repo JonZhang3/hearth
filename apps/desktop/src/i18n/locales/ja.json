@@ -1972,6 +1972,7 @@
     "pluginCliUnavailable": "CLI を更新するか、対応する Hearth プラグインを無効にしてください。Chat は引き続き利用できます。"
   },
   "diffViewer": {
+    "partialTurn": "一部の変更・集計済み",
     "turnFiles": "{{count}} 個の変更ファイル",
     "openTurnDiff": "変更を表示",
     "collapseFolders": "すべてのフォルダーを折りたたむ",

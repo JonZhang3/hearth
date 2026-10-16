@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { strict as assert } from 'node:assert';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -1089,7 +1090,7 @@ test('runtime storage creates the current schema from an empty database', () => 
           version: number;
         }>
       ).map(({ version }) => version),
-      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18],
+      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19],
     );
     inspected.close();
   } finally {
@@ -1231,7 +1232,7 @@ test('runtime storage migration preserves commands while removing legacy Script 
           version: number;
         }>
       ).map(({ version }) => version),
-      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18],
+      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19],
     );
     inspected.close();
   } finally {
@@ -1497,7 +1498,7 @@ test('runtime storage rejects unsupported migration versions without rewriting t
     const unsupported = new DatabaseSync(path);
     unsupported.exec(`
       CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL);
-      INSERT INTO schema_migrations VALUES (19, datetime('now'));
+      INSERT INTO schema_migrations VALUES (20, datetime('now'));
     `);
     unsupported.close();
 
@@ -1513,7 +1514,7 @@ test('runtime storage rejects unsupported migration versions without rewriting t
           version: number;
         }>
       ).map(({ version }) => version),
-      [19],
+      [20],
     );
     assert.equal(
       inspected
@@ -4678,5 +4679,107 @@ test('managed MCP stores encrypted envelopes independently of native association
     assert.deepEqual(storage.listManagedMcp(), []);
   } finally {
     storage.close();
+  }
+});
+
+test('migrates duplicate file summaries to one session activity without touching edit tools', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'hearth-diff-migration-'));
+  const databasePath = join(directory, 'runtime.sqlite');
+  const now = new Date().toISOString();
+  let storage = new RuntimeStorage(databasePath);
+  try {
+    const projectId = ProjectIdSchema.parse('p'),
+      workspaceId = WorkspaceIdSchema.parse('w'),
+      threadId = ThreadIdSchema.parse('t');
+    storage.saveProject({
+      id: projectId,
+      name: 'Test',
+      rootPath: directory,
+      vcs: 'none',
+      createdAt: now,
+      updatedAt: now,
+    });
+    storage.syncWorkspaces(projectId, [
+      {
+        id: workspaceId,
+        projectId,
+        path: directory,
+        branch: null,
+        head: null,
+        isMainWorktree: true,
+        availability: 'available',
+      },
+    ]);
+    let thread = storage.createChatThread(
+      ChatThreadSchema.parse({
+        id: threadId,
+        workspaceId,
+        title: 'Test',
+        providerInstanceId: null,
+        modelId: null,
+        runtimeMode: 'provider-default',
+        interactionMode: 'default',
+        messageCount: 1,
+        configurationLocked: false,
+        status: 'idle',
+        activeTurnId: null,
+        draft: '',
+        createdAt: now,
+        updatedAt: now,
+      }),
+    );
+    for (const [id, diff] of [
+      ['old', [{ file: 'a', additions: 1 }]],
+      ['latest', [{ file: 'b', additions: 2 }]],
+      ['empty', []],
+    ] as const) {
+      const activity = ChatActivitySchema.parse({
+        id,
+        threadId,
+        turnId: 'old-turn',
+        logicalTurnId: 'old-turn',
+        ordinal: thread.nextOrdinal,
+        kind: 'diff',
+        eventType: 'opencode.diff.updated',
+        status: 'done',
+        title: 'Files changed',
+        payload: { properties: { sessionID: id === 'empty' ? 'empty-session' : 'native', diff } },
+        createdAt: now,
+        updatedAt: now,
+      });
+      storage.saveChatActivityProjection(
+        { ...thread, nextOrdinal: thread.nextOrdinal + 1 },
+        activity,
+        randomUUID(),
+      );
+      thread = storage.getChatThread(threadId)!;
+    }
+    const tool = ChatActivitySchema.parse({
+      id: 'tool',
+      threadId,
+      ordinal: thread.nextOrdinal,
+      kind: 'tool',
+      eventType: 'item.completed',
+      status: 'done',
+      title: 'edit',
+      payload: {},
+      createdAt: now,
+      updatedAt: now,
+    });
+    storage.saveChatActivityProjection(thread, tool, randomUUID());
+    storage.close();
+    const previous = new DatabaseSync(databasePath);
+    previous.exec('DELETE FROM schema_migrations WHERE version=19');
+    previous.close();
+    storage = new RuntimeStorage(databasePath);
+    const activities = storage.getChatSnapshot(threadId)!.activities;
+    assert.deepEqual(activities.map((a) => a.id).sort(), ['t:session:session:native:diff', 'tool']);
+    const summary = activities.find((a) => a.kind === 'diff')!;
+    assert.equal(summary.turnId, undefined);
+    assert.equal(summary.logicalTurnId, undefined);
+    assert.deepEqual((summary.payload.properties as any).diff, [{ file: 'b', additions: 2 }]);
+  } finally {
+    storage.close();
+    rmSync(directory, { recursive: true, force: true });
   }
 });

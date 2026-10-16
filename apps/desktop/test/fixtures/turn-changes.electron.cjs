@@ -15,6 +15,7 @@ app.whenReady().then(async () => {
     });
     await win.loadURL('http://127.0.0.1:5197/test/fixtures/turn-changes.html');
     await new Promise((r) => setTimeout(r, 2200));
+    await win.webContents.executeJavaScript("document.documentElement.classList.remove('dark')");
     fs.writeFileSync('/tmp/hearth-turn-initial.png', (await win.webContents.capturePage()).toPNG());
     console.log(
       await win.webContents.executeJavaScript(
@@ -35,6 +36,7 @@ app.whenReady().then(async () => {
  disclosure.click();await wait(()=>body.hidden);
  disclosure.click();await wait(()=>!body.hidden);
  const multi=document.querySelectorAll('section')[1];
+ if(!multi.querySelector('header').textContent.includes('部分变更'))throw Error('Partial statistics are not labeled');
  multi.querySelector('button[title="apps/desktop/src/renderer/features/chat"]').click();
  await wait(()=>!multi.querySelector('button[title$="chat-view.tsx"]'));
  multi.querySelector('button[aria-label="展开所有文件夹"]').click();
@@ -45,6 +47,18 @@ app.whenReady().then(async () => {
  single.querySelector('button[aria-label="查看变更"]').click();
  await wait(()=>JSON.parse(document.documentElement.dataset.openedDiff).expandAll===true);
  if(body.hidden)throw Error('Action button toggled the header');
+ window.setTurnPhase('collecting',true);
+ await wait(()=>!document.querySelector('[data-turn-changes="single"]'));
+ if(!document.querySelector('[data-turn-changes="multiple"]'))throw Error('Historical card disappeared');
+ window.setTurnPhase('finalizing',false);
+ await new Promise(r=>setTimeout(r,100));
+ if(document.querySelector('[data-turn-changes="single"]'))throw Error('Card appeared before capture settled');
+ window.setTurnPhase('settled',true);
+ await new Promise(r=>setTimeout(r,100));
+ if(document.querySelector('[data-turn-changes="single"]'))throw Error('Card appeared while response was streaming');
+ window.setTurnPhase('settled',false);
+ await wait(()=>document.querySelector('[data-turn-changes="single"]'));
+ if(document.querySelectorAll('[data-turn-changes="single"]').length!==1)throw Error('Duplicate card');
  const reads=Number(document.documentElement.dataset.summaryReads);
  document.getElementById('unrelated-update').click();
  await new Promise(r=>setTimeout(r,80));
@@ -52,11 +66,11 @@ app.whenReady().then(async () => {
  document.getElementById('late-edit').click();
  await wait(()=>Number(document.documentElement.dataset.summaryReads)===reads+1);
  document.getElementById('late-edit').click();
- await wait(()=>single.textContent.includes('+3'));
+ await wait(()=>document.querySelector('[data-turn-changes="single"]').textContent.includes('+3'));
  await new Promise(r=>setTimeout(r,250));
- if(!single.textContent.includes('+3'))throw Error('Stale summary replaced late edit');
+ if(!document.querySelector('[data-turn-changes="single"]').textContent.includes('+3'))throw Error('Stale summary replaced late edit');
  if(Number(document.documentElement.dataset.summaryReads)!==reads+2)throw Error('Unchanged turn reloaded');
- return {cards:2,sharedIcons:true,folderToggle:true,fileNavigation:true,fullDiff:true,lateEvidence:true,staleRequest:true};
+ return {cards:2,sharedIcons:true,folderToggle:true,fileNavigation:true,fullDiff:true,lateEvidence:true,staleRequest:true,completionGate:true};
 })()`);
     fs.writeFileSync('/tmp/hearth-turn-light.png', (await win.webContents.capturePage()).toPNG());
     await win.webContents.executeJavaScript(`document.documentElement.classList.add('dark')`);

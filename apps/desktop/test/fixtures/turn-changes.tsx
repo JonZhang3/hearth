@@ -8,7 +8,37 @@ import '../../src/renderer/index.css';
 
 let lateVersion = 0;
 let summaryReads = 0;
+const updateListeners = new Set<(event: any) => void>();
+let capturePhase = 'settled';
+(window as any).setTurnPhase = (phase: string, streaming = false) => {
+  capturePhase = phase;
+  const current = useAppStore.getState().chatThreads.fixture!;
+  useAppStore.setState({
+    chatThreads: {
+      fixture: {
+        ...current,
+        snapshot: {
+          ...current.snapshot!,
+          thread: {
+            ...current.snapshot!.thread,
+            activeTurnId: streaming ? 'single' : null,
+            status: streaming ? 'running' : 'idle',
+          },
+          messages: streaming ? [{ id: 'stream', turnId: 'single', status: 'streaming' }] : [],
+        },
+      } as never,
+    },
+  });
+  for (const listener of updateListeners)
+    listener({ threadId: 'fixture', turnChanges: { turnId: 'single', revision: Date.now() } });
+};
 window.hearth = {
+  chat: {
+    onUpdated: (listener: (event: any) => void) => {
+      updateListeners.add(listener);
+      return () => updateListeners.delete(listener);
+    },
+  },
   git: {
     turnChanges: async ({ turnIds }: { turnIds: string[] }) => {
       const version = lateVersion;
@@ -16,7 +46,9 @@ window.hearth = {
       if (version === 1) await new Promise((resolve) => setTimeout(resolve, 200));
       return turnIds.map((turnId) => ({
         turnId,
-        state: 'ready',
+        state: turnId === 'single' ? 'ready' : 'partial',
+        phase: turnId === 'single' ? capturePhase : 'settled',
+        source: 'snapshot',
         files:
           turnId === 'single'
             ? [{ path: 'new-file.txt', state: 'text', additions: 1 + version, deletions: 0 }]
@@ -52,7 +84,7 @@ useAppStore.getState().initializeTheme();
 useAppStore.getState().initializeTypography();
 useAppStore.setState({
   chatThreads: {
-    fixture: { snapshot: { thread: { status: 'idle' }, activities: [] } } as never,
+    fixture: { snapshot: { thread: { status: 'idle' }, activities: [], messages: [] } } as never,
   },
   openGitDiff: async (source, _title, expandAll) => {
     document.documentElement.dataset.openedDiff = JSON.stringify({ source, expandAll });

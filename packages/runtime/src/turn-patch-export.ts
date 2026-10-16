@@ -2,6 +2,17 @@ import { parsePatch } from 'diff';
 import { FileRelativePathSchema, type GitExportPatchResult } from '@hearth/contracts';
 import { decodeGitPatchPath } from './turn-diff-evidence.ts';
 
+/** Git path headers use C escapes over UTF-8 bytes rather than JSON Unicode escapes. */
+export function quoteGitPatchPath(path: string): string {
+  let quoted = '"';
+  for (const byte of Buffer.from(path, 'utf8')) {
+    if (byte === 34 || byte === 92) quoted += '\\' + String.fromCharCode(byte);
+    else if (byte < 32 || byte >= 127) quoted += '\\' + byte.toString(8).padStart(3, '0');
+    else quoted += String.fromCharCode(byte);
+  }
+  return quoted + '"';
+}
+
 /** Only complete, path-safe provider patches can be exported; display-only fragments cannot. */
 export function exportHistoricalPatch(patch: string): GitExportPatchResult {
   if (Buffer.byteLength(patch) > 6_000_000) return { state: 'unavailable', reason: 'tooLarge' };

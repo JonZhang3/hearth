@@ -48,6 +48,20 @@ export function GitDiffView({ tab }: { tab: GitDiffTab }) {
   const sourceRef = useRef(tab.source);
   sourceRef.current = tab.source;
   const focus = diffFileKey(jump ?? tab.source);
+  useEffect(
+    () =>
+      window.hearth.chat.onUpdated((event) => {
+        const source = sourceRef.current;
+        if (
+          event.turnChanges &&
+          source.kind === 'chat-activity' &&
+          source.threadId === event.threadId &&
+          source.turnId === event.turnChanges?.turnId
+        )
+          setRevision((value) => value + 1);
+      }),
+    [identity],
+  );
   useEffect(() => {
     let active = true;
     setFailed(false);

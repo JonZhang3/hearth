@@ -416,6 +416,11 @@ export const TurnChangesResultSchema = z.array(
   z.object({
     turnId: TurnIdSchema,
     state: z.enum(['ready', 'partial', 'unavailable']),
+    phase: z.enum(['collecting', 'finalizing', 'settled']).optional(),
+    source: z.enum(['snapshot', 'evidence']).optional(),
+    reasons: z.array(z.string()).optional(),
+    overlap: z.boolean().optional(),
+    revision: z.number().int().nonnegative().optional(),
     files: z.array(
       z.object({
         path: FileRelativePathSchema,

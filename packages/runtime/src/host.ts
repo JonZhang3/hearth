@@ -1,3 +1,4 @@
+import { TurnChangeCapture } from './turn-change-capture.ts';
 import { SshPasswordlessManager } from './ssh-passwordless-manager.ts';
 import { SshBrowserProxy } from './ssh-browser-proxy.ts';
 import { resolveWorkspaceBinding } from './workspace-execution.ts';
@@ -173,6 +174,7 @@ export class RuntimeHost {
       this.events,
       new ChatAttachments(join(dirname(databasePath), 'chat-attachments')),
       (workspaceId, path) => this.files.read(workspaceId, path),
+      new TurnChangeCapture(this.storage.turnDiffs),
     );
     this.browserLocalServers = new BrowserLocalServerManager(this.storage, this.internalProcesses);
     this.terminals = new TerminalManager(

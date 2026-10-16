@@ -1,3 +1,4 @@
+import { meaningfulFileDiffs } from '@hearth/core';
 import type { ChatPlugins } from '../chat-plugins.ts';
 import { allocateSessionMcpAliases } from '../managed-mcp.ts';
 import { openCodeMcpConfig, openCodeNativeMcpNames } from './opencode-mcp-config.ts';
@@ -78,6 +79,7 @@ interface OpenCodeContext {
   manualCompaction: boolean;
   compaction?: { resolve(): void; reject(error: Error): void };
   compactionMessageIds: Set<string>;
+  diffSignatures?: Map<string, string>;
   messageRoles?: Map<string, 'user' | 'assistant'>;
   pendingTextParts?: Array<{ messageKey: string; event: unknown }>;
   childSessions: Map<
@@ -1821,15 +1823,35 @@ export class OpenCodeAdapter implements ProviderAdapter {
           { threadId: context.session.threadId, turnId },
         ),
       );
-    } else if (type.includes('diff') || type.includes('file.')) {
+    } else if (type === 'session.diff') {
+      if (!Array.isArray(properties?.diff)) return;
+      const files = meaningfulFileDiffs(properties.diff).sort((a, b) =>
+        String(a.file).localeCompare(String(b.file)),
+      );
+      const scope = `session:${sessionId ?? context.sessionId}:diff`;
+      const signatures = (context.diffSignatures ??= new Map());
+      const signature = JSON.stringify(files);
+      // The first empty update must clear a persisted summary from a previous session context.
+      if (signatures.get(scope) === signature) return;
+      signatures.set(scope, signature);
       this.queue.push(
         runtimeEvent(
           this.config,
           'opencode.diff.updated',
-          { properties },
-          { threadId: context.session.threadId, turnId },
+          {
+            properties: { sessionID: sessionId ?? context.sessionId, diff: files },
+            diffScope: scope,
+          },
+          {
+            threadId: context.session.threadId,
+            itemId: scope,
+            providerRefs: { sessionId: sessionId ?? context.sessionId },
+          },
         ),
       );
+    } else if (type === 'file.edited' || type === 'file.watcher.updated') {
+      // Boundary snapshots include these writes without attributing directory-wide notifications to a turn.
+      return;
     } else if (type.includes('usage')) {
       const usageInfo = asRecord(properties?.info) ?? properties;
       const providerId = readString(usageInfo, 'providerID');

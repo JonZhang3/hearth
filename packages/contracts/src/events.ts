@@ -224,6 +224,9 @@ export type ProviderAccountUsageUpdatedEvent = z.infer<
 export const ChatUpdatedEventSchema = z.object({
   eventId: z.string().min(1),
   type: z.literal('chat.updated'),
+  turnChanges: z
+    .object({ turnId: TurnIdSchema, revision: z.number().int().nonnegative() })
+    .optional(),
   createdAt: z.string().datetime(),
   workspaceId: WorkspaceIdSchema,
   threadId: ThreadIdSchema,

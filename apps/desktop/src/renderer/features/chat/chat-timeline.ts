@@ -1,4 +1,8 @@
-import { extractProposedPlan, isChatWriterConflict } from '@hearth/core';
+import {
+  extractProposedPlan,
+  isChatWriterConflict,
+  visibleFileChangeActivities,
+} from '@hearth/core';
 import type { ChatActivity, ChatMessage, ChatThreadSnapshot, TurnId } from '@hearth/contracts';
 import { isChatToolActivity, resolveChatToolPresentation } from './chat-tool-presentation';
 import { chatCommandActionKind, resolveChatCommandActions } from './chat-tool-command';
@@ -144,7 +148,7 @@ function orderedRows(
       value,
       terminal: terminalIds.has(value.id),
     })),
-    ...snapshot.activities
+    ...visibleFileChangeActivities(snapshot.activities)
       .filter(
         (activity) =>
           activity.id !== activePlanActivityId &&

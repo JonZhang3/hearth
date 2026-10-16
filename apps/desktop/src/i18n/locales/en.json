@@ -2009,6 +2009,7 @@
     "pluginCliUnavailable": "Update the CLI or disable its Hearth plugin. Chat remains available."
   },
   "diffViewer": {
+    "partialTurn": "Partial changes · counted lines",
     "turnFiles": "Changed files: {{count}}",
     "openTurnDiff": "View changes",
     "collapseFolders": "Collapse all folders",
