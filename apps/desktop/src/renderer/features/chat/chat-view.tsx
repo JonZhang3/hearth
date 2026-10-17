@@ -4032,6 +4032,7 @@ export function ReadOnlyChatTimeline({
   const rows = useMemo(
     () =>
       project(source, {
+        includeAgentNotifications: true,
         expandedTurnIds: expandedToolGroups as Set<TurnId>,
         disclosureIds: expandedToolGroups,
       }),

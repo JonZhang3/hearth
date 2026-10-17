@@ -751,3 +751,206 @@ for (const target of ['root', 'child']) {
     }
   });
 }
+
+for (const provider of ['claude', 'codex', 'opencode'] as const) {
+  for (const failed of [false, true]) {
+    test(`${provider} child tool ${failed ? 'failure' : 'completion'} does not settle its agent`, async () => {
+      const f = projection(provider);
+      const adapter: any =
+        provider === 'claude'
+          ? new ClaudeAdapter(config(provider))
+          : provider === 'codex'
+            ? new CodexAdapter(config(provider))
+            : new OpenCodeAdapter(config(provider));
+      adapter.queue.push = f.publish;
+      const context: any = {
+        session: session(provider),
+        activeTools: new Map(),
+        taskAgentIds: new Map(),
+        providerThreadId: 'native-root',
+        providerTurnId: 'native-turn',
+        sessionId: 'native-root',
+        pending: new Map(),
+        childAgentThreads: new Map(),
+        childSessions: new Map(),
+        compactionItemIds: new Set(),
+        manualCompaction: false,
+      };
+      try {
+        if (provider === 'claude') {
+          await adapter.handleMessage(context, task('child'));
+          await adapter.handleMessage(context, {
+            type: 'assistant',
+            parent_tool_use_id: 'child',
+            message: {
+              content: [
+                {
+                  type: 'tool_use',
+                  id: 'tool',
+                  name: 'Bash',
+                  input: { command: 'pwd', description: 'Inspect directory' },
+                },
+              ],
+            },
+          });
+          await adapter.handleMessage(context, {
+            type: 'user',
+            parent_tool_use_id: 'child',
+            message: {
+              content: [
+                {
+                  type: 'tool_result',
+                  tool_use_id: 'tool',
+                  is_error: failed,
+                  content: 'tool output',
+                },
+              ],
+            },
+          });
+        } else if (provider === 'codex') {
+          adapter.handleNotification(context, 'item/completed', {
+            threadId: 'native-root',
+            item: {
+              id: 'spawn',
+              type: 'collabAgentToolCall',
+              tool: 'spawnAgent',
+              status: 'completed',
+              receiverThreadIds: ['child'],
+              agentsStates: { child: { status: 'running' } },
+            },
+          });
+          adapter.handleNotification(context, 'item/completed', {
+            threadId: 'child',
+            item: {
+              id: 'tool',
+              type: 'commandExecution',
+              command: 'pwd',
+              status: failed ? 'failed' : 'completed',
+              exitCode: failed ? 1 : 0,
+              aggregatedOutput: 'tool output',
+            },
+          });
+        } else {
+          adapter.handleEvent(context, {
+            type: 'session.created',
+            properties: { info: { id: 'child', parentID: 'native-root', title: 'Child' } },
+          });
+          adapter.handleEvent(context, {
+            type: 'message.part.updated',
+            properties: {
+              part: {
+                id: 'part',
+                sessionID: 'child',
+                messageID: 'msg',
+                type: 'tool',
+                tool: 'bash',
+                callID: 'tool',
+                state: {
+                  status: failed ? 'error' : 'completed',
+                  input: { command: 'pwd' },
+                  output: 'tool output',
+                  error: failed ? 'tool failed' : undefined,
+                },
+              },
+            },
+          });
+        }
+        expect(f.agents.get('child').status).toBe('running');
+        expect(f.thread().status).toBe('running');
+        // Unrelated tool metadata must never rename or reclassify the owning task.
+        const before = f.agents.get('child');
+        f.publish({
+          eventId: 'tool-metadata',
+          type: 'item.updated',
+          threadId: 'parent',
+          turnId: 'turn-1',
+          agentId: 'child',
+          agentRunId: before.agentRunId,
+          provider,
+          providerInstanceId: provider,
+          createdAt: timestamp,
+          payload: {
+            toolName: 'Bash',
+            toolCallId: 'tool',
+            itemType: 'command',
+            status: 'inProgress',
+            title: 'Running pwd',
+            description: 'Tool description',
+            subtitle: 'bash',
+            summary: 'Tool summary',
+            modelId: 'tool-model',
+          },
+        });
+        expect(f.agents.get('child')).toMatchObject({
+          status: 'running',
+          title: before.title,
+          description: before.description,
+          subtitle: before.subtitle,
+          progress: before.progress,
+          modelId: before.modelId,
+        });
+        if (provider === 'claude') await adapter.handleMessage(context, completed('child'));
+        else if (provider === 'codex')
+          adapter.handleNotification(context, 'turn/completed', {
+            threadId: 'child',
+            turn: { status: 'completed' },
+          });
+        else
+          adapter.handleEvent(context, {
+            type: 'session.status',
+            properties: { sessionID: 'child', status: { type: 'idle' } },
+          });
+        expect(f.agents.get('child').status).toBe('completed');
+      } finally {
+        f.close();
+      }
+    });
+  }
+}
+
+test('Claude preserves the first sidechain text without a task-start edge', async () => {
+  const f = claude();
+  try {
+    await f.send({
+      type: 'assistant',
+      parent_tool_use_id: 'child',
+      message: { content: [{ type: 'text', text: 'First child response' }] },
+    });
+    expect(f.agents.get('child').status).toBe('running');
+    expect([...f.childMessages.values()].map((message) => message.content)).toEqual([
+      'First child response',
+    ]);
+  } finally {
+    f.close();
+  }
+});
+
+for (const isError of [false, true]) {
+  test(`Pi tool end with isError=${isError} waits for agent settlement`, () => {
+    const f = projection('pi');
+    const adapter: any = new PiAdapter(config('pi'));
+    adapter.queue.push = f.publish;
+    const context: any = {
+      session: session('pi'),
+      cliSession: { sessionId: 'native', getSessionStats: () => ({}) },
+      usagePollGeneration: 0,
+    };
+    try {
+      adapter.handleEvent(context, {
+        type: 'tool_execution_end',
+        toolCallId: 'tool',
+        toolName: 'bash',
+        args: { command: 'pwd' },
+        result: { content: [{ type: 'text', text: 'Tool output' }] },
+        isError,
+      });
+      expect(f.thread().status).toBe('running');
+      expect(f.agents.size).toBe(0);
+      expect(f.events.some((event) => event.type.startsWith('turn.'))).toBe(false);
+      adapter.handleEvent(context, { type: 'agent_settled' });
+      expect(f.events.filter((event) => event.type === 'turn.completed')).toHaveLength(1);
+    } finally {
+      f.close();
+    }
+  });
+}

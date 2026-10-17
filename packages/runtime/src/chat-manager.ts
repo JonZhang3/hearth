@@ -6577,8 +6577,9 @@ export class ChatManager {
       ? this.storage.getChatProviderAgent(event.threadId, event.parentAgentId)
       : undefined;
     const lifecycle = event.type.startsWith('agent.');
-    const nativeStatus =
-      typeof event.payload.status === 'string' ? event.payload.status : undefined;
+    // Child tool payloads describe the tool, never the owning agent's lifecycle or identity.
+    const agentPayload = lifecycle ? event.payload : {};
+    const nativeStatus = typeof agentPayload.status === 'string' ? agentPayload.status : undefined;
     let status: ChatAgentDescriptor['status'] =
       event.type === 'agent.completed' || nativeStatus === 'completed'
         ? 'completed'
@@ -6608,26 +6609,26 @@ export class ChatManager {
         status = existing.status;
     }
     const title = limitAgentText(
-      typeof event.payload.title === 'string'
-        ? event.payload.title
-        : typeof event.payload.subagentType === 'string'
-          ? event.payload.subagentType
+      typeof agentPayload.title === 'string'
+        ? agentPayload.title
+        : typeof agentPayload.subagentType === 'string'
+          ? agentPayload.subagentType
           : existing?.title,
       AGENT_TITLE_MAX_LENGTH,
     );
     const description = limitAgentText(
-      typeof event.payload.description === 'string'
-        ? event.payload.description
-        : typeof event.payload.prompt === 'string'
-          ? event.payload.prompt
+      typeof agentPayload.description === 'string'
+        ? agentPayload.description
+        : typeof agentPayload.prompt === 'string'
+          ? agentPayload.prompt
           : existing?.description,
       AGENT_SUMMARY_MAX_LENGTH,
     );
     const progress = limitAgentText(
-      typeof event.payload.progress === 'string'
-        ? event.payload.progress
-        : typeof event.payload.summary === 'string'
-          ? event.payload.summary
+      typeof agentPayload.progress === 'string'
+        ? agentPayload.progress
+        : typeof agentPayload.summary === 'string'
+          ? agentPayload.summary
           : existing?.progress,
       AGENT_SUMMARY_MAX_LENGTH,
     );
@@ -6648,14 +6649,14 @@ export class ChatManager {
       providerInstanceId: event.providerInstanceId ?? thread.providerInstanceId,
       providerKind: event.provider ?? existing?.providerKind ?? null,
       modelId:
-        typeof event.payload.modelId === 'string'
-          ? event.payload.modelId
+        typeof agentPayload.modelId === 'string'
+          ? agentPayload.modelId
           : (existing?.modelId ?? thread.turnConfiguration?.modelId ?? thread.modelId),
       title: title ?? 'Agent',
       description,
       subtitle:
-        typeof event.payload.subtitle === 'string'
-          ? limitAgentText(event.payload.subtitle, 512)
+        typeof agentPayload.subtitle === 'string'
+          ? limitAgentText(agentPayload.subtitle, 512)
           : (existing?.subtitle ?? null),
       detailMode: 'provider-timeline',
       status,
@@ -6698,6 +6699,14 @@ export class ChatManager {
       event.turnId &&
       typeof event.payload.delta === 'string'
     ) {
+      // Sidechain content can arrive without a task-start edge. Persist its owner
+      // before flushing content, which resolves the descriptor from storage.
+      if (!existing)
+        this.storage.saveChatProviderAgentProjection(
+          agent,
+          `${event.eventId}:owner`,
+          'agent.started',
+        );
       const result = this.contentBuffer.accept(event as BufferedContentEvent);
       this.applyBufferedContent(result.events);
       if (result.pending) this.scheduleContentFlush(thread.id);

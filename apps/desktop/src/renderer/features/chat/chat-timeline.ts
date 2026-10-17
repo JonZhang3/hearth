@@ -63,6 +63,8 @@ export type ChatTimelineRow =
   | { id: string; type: 'thinking'; createdAt: string; ordinal: number };
 
 export interface ChatTimelineOptions {
+  /** Child details retain assistant summaries; injected user notifications always stay hidden. */
+  includeAgentNotifications?: boolean;
   optimisticMessage?: ChatMessage;
   sendStartedAt?: string;
   expandedTurnIds?: ReadonlySet<TurnId>;
@@ -130,13 +132,16 @@ function orderedRows(
   snapshot: ChatThreadSnapshot,
   optimisticMessage?: ChatMessage,
   activePlanActivityId?: string,
+  includeAgentNotifications = false,
 ): OrderedTimelineRow[] {
   const sourceMessages =
     optimisticMessage && !snapshot.messages.some(({ id }) => id === optimisticMessage.id)
       ? [...snapshot.messages, optimisticMessage]
       : snapshot.messages;
   const messages = visibleChatMessages(sourceMessages).filter(
-    (message) => message.source !== 'agent-notification',
+    (message) =>
+      message.source !== 'agent-notification' ||
+      (includeAgentNotifications && message.role === 'assistant'),
   );
   const terminalIds = terminalAssistantMessageIds(messages);
   return [
@@ -623,7 +628,12 @@ export function buildChatTimeline(
   options: ChatTimelineOptions = {},
 ): ChatTimelineRow[] {
   const ordered = collapseToolLifecycles(
-    orderedRows(snapshot, options.optimisticMessage, options.activePlanActivityId),
+    orderedRows(
+      snapshot,
+      options.optimisticMessage,
+      options.activePlanActivityId,
+      options.includeAgentNotifications,
+    ),
   );
   const rows = foldAnsweredTurns(ordered, snapshot, options);
   const running = snapshot.thread?.status === 'running' || options.optimisticMessage !== undefined;

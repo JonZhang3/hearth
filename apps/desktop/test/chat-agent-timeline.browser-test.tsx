@@ -4,12 +4,14 @@ import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
 import {
   ChatActivitySchema,
+  ChatMessageSchema,
   ChatAgentDescriptorSchema,
   WorkspaceSchema,
   ProjectWithWorkspacesSchema,
 } from '@hearth/contracts';
 import { createWorkspaceSession } from '@hearth/core';
 import { ChatAgentTimelineActivity } from '../src/renderer/features/chat/chat-agent-timeline-activity';
+import { SubagentView } from '../src/renderer/features/chat/provider-agent-view';
 import { useAppStore } from '../src/renderer/store/app-store';
 import { mountResponseFixture, disposeResponseFixture } from './chat-response.browser-test';
 
@@ -259,6 +261,59 @@ async function run() {
     'composer has no global agent popover',
     !document.querySelector('button[aria-haspopup="dialog"]')?.textContent?.includes('子智能体'),
   );
+  // Exercise the same read API and component used by Sidebar child tabs.
+  const detailsHost = document.createElement('div');
+  document.body.append(detailsHost);
+  const detailsRoot = createRoot(detailsHost);
+  window.hearth.chat.readAgent = async () => ({
+    agent,
+    snapshotSequence: 1,
+    messages: [
+      ChatMessageSchema.parse({
+        id: 'fallback-summary',
+        threadId: agent.parentThreadId,
+        ordinal: 0,
+        role: 'assistant',
+        source: 'agent-notification',
+        stream: 'assistant',
+        content: 'Child fallback result is visible',
+        status: 'done',
+        createdAt: at,
+        updatedAt: at,
+      }),
+    ],
+    activities: [],
+  });
+  flushSync(() =>
+    detailsRoot.render(
+      <TooltipProvider>
+        <SubagentView
+          tab={{
+            id: 'child-details',
+            kind: 'subagent',
+            workspaceId: workspace.id,
+            parentThreadId: agent.parentThreadId,
+            agentId: agent.id,
+            title: agent.title,
+          }}
+          workspacePath={workspace.path}
+        />
+      </TooltipProvider>,
+    ),
+  );
+  await wait();
+  await wait();
+  check(
+    'Sidebar child details render a fallback summary',
+    detailsHost.textContent?.includes('Child fallback result is visible'),
+  );
+  check(
+    'Sidebar child details do not show the empty placeholder',
+    !detailsHost.textContent?.includes('暂时没有可查看的详情') &&
+      !detailsHost.textContent?.includes('No details are available yet'),
+  );
+  detailsRoot.unmount();
+  detailsHost.remove();
   document.querySelector('#report')!.textContent = 'CHAT_AGENT_TIMELINE:PASS\n' + checks.join('\n');
 }
 run().catch((error) => {

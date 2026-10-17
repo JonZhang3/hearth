@@ -2162,3 +2162,60 @@ test('backfilled agent entries sharing the turn boundary follow their user messa
     rows.findIndex((row) => row.id === 'activity:agent-entry'),
   );
 });
+
+test('child details show fallback agent summaries without duplicating parent notifications', () => {
+  const value = snapshot();
+  value.messages = [
+    ChatMessageSchema.parse({
+      id: 'child-summary',
+      threadId,
+      ordinal: 0,
+      role: 'assistant',
+      source: 'agent-notification',
+      stream: 'assistant',
+      content: 'Child result',
+      status: 'done',
+      createdAt: value.thread.createdAt,
+      updatedAt: value.thread.updatedAt,
+    }),
+  ];
+  expect(buildChatTimeline(value)).toEqual([]);
+  expect(buildChatTimeline(value, { includeAgentNotifications: true })).toMatchObject([
+    { type: 'message', value: { content: 'Child result' } },
+  ]);
+});
+
+test('child details hide nested agent hand-backs while retaining assistant summaries', () => {
+  const value = snapshot();
+  const notification = ChatMessageSchema.parse({
+    id: 'nested-handback',
+    threadId,
+    ordinal: 0,
+    role: 'user',
+    source: 'agent-notification',
+    stream: 'assistant',
+    content:
+      '<hearth-system>\n{"kind":"agent-notification","agent":"Nested child","outcome":"finished","report":"Internal hand-back"}\n</hearth-system>',
+    status: 'done',
+    createdAt: value.thread.createdAt,
+    updatedAt: value.thread.updatedAt,
+  });
+  value.messages = [notification];
+  expect(buildChatTimeline(value, { includeAgentNotifications: true })).toEqual([]);
+  value.messages.push(
+    ChatMessageSchema.parse({
+      ...notification,
+      id: 'child-summary',
+      ordinal: 1,
+      role: 'assistant',
+      content: 'Visible child result',
+    }),
+  );
+  expect(buildChatTimeline(value)).toEqual([]);
+  const rows = buildChatTimeline(value, { includeAgentNotifications: true });
+  expect(rows).toHaveLength(1);
+  expect(rows[0]).toMatchObject({
+    type: 'message',
+    value: { id: 'child-summary', content: 'Visible child result' },
+  });
+});

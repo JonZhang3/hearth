@@ -1819,6 +1819,11 @@ test('projects Provider child messages and tools into one durable read-only time
     },
     'read-1',
   );
+  const toolDetail = manager.readAgent(threadId, 'agent-1');
+  expect(toolDetail.agent.status).toBe('running');
+  expect(toolDetail.activities).toHaveLength(1);
+  expect(toolDetail.activities[0]).toMatchObject({ status: 'done', toolCallId: 'read-1' });
+
   publish('answer', 'content.completed', {
     stream: 'assistant',
     blockId: 'answer-1',
@@ -1837,6 +1842,15 @@ test('projects Provider child messages and tools into one durable read-only time
   ]);
   expect(detail.activities).toHaveLength(1);
   expect(detail.activities[0]).toMatchObject({ status: 'done', toolCallId: 'read-1' });
+
+  // Providers without streamed child prose still expose their terminal summary.
+  messages.clear();
+  activities.clear();
+  const summaryDetail = manager.readAgent(threadId, 'agent-1');
+  expect(summaryDetail.messages).toMatchObject([
+    { source: 'agent-notification', content: '# Final report' },
+  ]);
+  expect(summaryDetail.activities).toEqual([]);
 
   manager.close();
   bus.close();
