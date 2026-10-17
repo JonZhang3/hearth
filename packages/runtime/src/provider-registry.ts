@@ -193,6 +193,10 @@ export class ProviderRegistry {
   private readonly adapters = new Map<ProviderInstanceId, ProviderAdapter>();
   private readonly accountAdapters = new Map<string, ProviderAdapter>();
   private readonly accountAdapterIds = new WeakMap<ProviderAdapter, ProviderAccountId>();
+  private codexRateLimitsListener?: (
+    event: ProviderRuntimeEvent,
+    accountId: ProviderAccountId | null,
+  ) => void;
   private readonly snapshots = new Map<ProviderInstanceId, ProviderSnapshot>();
   private readonly eventTasks = new Set<Promise<void>>();
   private readonly probeTasks = new Map<
@@ -1431,6 +1435,16 @@ export class ProviderRegistry {
     this.probeTasks.delete(instanceId);
   }
 
+  /** Binds live Codex quotas to the emitting adapter, independent of the selected account. */
+  onCodexRateLimits(
+    listener: (event: ProviderRuntimeEvent, accountId: ProviderAccountId | null) => void,
+  ): () => void {
+    this.codexRateLimitsListener = listener;
+    return () => {
+      if (this.codexRateLimitsListener === listener) this.codexRateLimitsListener = undefined;
+    };
+  }
+
   /** Tracks event consumers without retaining settled tasks for the Registry lifetime. */
   private trackEvents(adapter: ProviderAdapter): void {
     const task = this.consumeEvents(adapter);
@@ -1478,6 +1492,8 @@ export class ProviderRegistry {
       try {
         this.applySessionEvent(event);
         this.eventBus.publish(event);
+        if (adapter.kind === 'codex' && event.type === 'codex.rateLimits.updated')
+          this.codexRateLimitsListener?.(event, this.accountAdapterIds.get(adapter) ?? null);
       } catch (error) {
         this.eventBus.publish({
           eventId: randomUUID(),

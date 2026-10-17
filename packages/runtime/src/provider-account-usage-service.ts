@@ -27,6 +27,7 @@ import type { RuntimeStorage, StoredCodexResetAttempt } from './storage.ts';
 const REFRESH_INTERVAL_MS = 15 * 60_000;
 const RESUME_REFRESH_AGE_MS = 5 * 60_000;
 const LIVE_CLAUDE_DEDUPE_MS = 30_000;
+const CLAUDE_TURN_REFRESH_AGE_MS = 30_000;
 const REQUEST_TIMEOUT_MS = 10_000;
 // Keeps the initial list RPC well inside Main's IPC timeout; later results arrive as events.
 const LIST_WAIT_MS = 5_000;
@@ -38,12 +39,17 @@ type UsageTarget = {
   accountId: ProviderAccountId | null;
   provider: 'codex' | 'claude';
 };
+type UsageFetchTask = {
+  promise: Promise<ProviderAccountUsageSnapshot>;
+  skipRecentClaudeUsage: boolean;
+  skipped: boolean;
+};
 type ResetAttemptStorage = Pick<
   RuntimeStorage,
   'getCodexResetAttempt' | 'saveCodexResetAttempt' | 'deleteCodexResetAttempt'
 >;
 
-export interface ClaudeStatusLineUsageUpdate {
+export interface AccountUsageUpdate {
   providerInstanceId: ProviderInstanceId;
   accountId: ProviderAccountId | null;
   payload: Record<string, unknown>;
@@ -89,6 +95,20 @@ function codexWindow(value: unknown, fallbackMinutes: number): ProviderUsageWind
 
 function codexCreditTimestamp(value: unknown): string | null {
   return resetIso(value);
+}
+
+function codexWindows(value: unknown) {
+  const limits = record(value);
+  const windows = [record(limits?.primary), record(limits?.secondary)];
+  const findWindow = (minutes: number) =>
+    windows.find((window) => {
+      const duration = number(window?.windowDurationMins);
+      return duration !== undefined && Math.abs(duration - minutes) <= 1;
+    });
+  return {
+    session: codexWindow(findWindow(300), 300),
+    weekly: codexWindow(findWindow(10_080), 10_080),
+  };
 }
 
 function codexResetCreditDetails(value: unknown): CodexResetCreditDetails | null {
@@ -194,9 +214,10 @@ function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
 /** Owns account-scoped quota reads, caching, and Renderer-safe projections. */
 export class ProviderAccountUsageService {
   private readonly snapshots = new Map<string, ProviderAccountUsageSnapshot>();
-  private readonly tasks = new Map<string, Promise<ProviderAccountUsageSnapshot>>();
+  private readonly tasks = new Map<string, UsageFetchTask>();
   private readonly lifetime = new AbortController();
   private readonly lastLiveClaudeUpdate = new Map<string, number>();
+  private readonly lastClaudeStatusLineReceivedAt = new Map<string, number>();
   private readonly resetTasks = new Map<string, Promise<CodexResetCreditConsumeResult>>();
   private readonly volatileResetAttempts = new Map<string, StoredCodexResetAttempt>();
   private queueTail: Promise<void> = Promise.resolve();
@@ -249,6 +270,15 @@ export class ProviderAccountUsageService {
     return this.values();
   }
 
+  /** Uses the completion read only as a fallback for missing or stale live Claude quotas. */
+  async refreshAfterClaudeTurn(
+    account: Pick<AccountUsageUpdate, 'providerInstanceId' | 'accountId'>,
+  ): Promise<void> {
+    if (this.closed || !this.providers.accountExists(account.providerInstanceId, account.accountId))
+      return;
+    await this.fetchTarget({ ...account, provider: 'claude' }, true);
+  }
+
   async close(): Promise<void> {
     this.closed = true;
     if (this.timer) clearInterval(this.timer);
@@ -273,8 +303,38 @@ export class ProviderAccountUsageService {
     return tracked;
   }
 
+  /** Applies live Codex limits without an extra request or losing reset-credit metadata. */
+  ingestCodexRateLimits(update: AccountUsageUpdate): boolean {
+    if (this.closed || !this.providers.accountExists(update.providerInstanceId, update.accountId))
+      return false;
+    const limits = record(record(update.payload.params)?.rateLimits);
+    if (!limits) return false;
+    const { session, weekly } = codexWindows(limits);
+    const target: UsageTarget = {
+      providerInstanceId: update.providerInstanceId,
+      accountId: update.accountId,
+      provider: 'codex',
+    };
+    const previous = this.snapshots.get(this.key(target));
+    this.publish(
+      ProviderAccountUsageSnapshotSchema.parse({
+        ...(previous ?? this.empty(target)),
+        ...target,
+        status: 'ok',
+        session,
+        weekly,
+        resetCredits: previous?.resetCredits
+          ? withOfferRevision(previous.resetCredits, session, weekly)
+          : null,
+        updatedAt: new Date(this.now()).toISOString(),
+        error: null,
+      }),
+    );
+    return true;
+  }
+
   /** Applies account-bound Claude usage emitted by a running Claude Code session. */
-  ingestClaudeStatusLine(update: ClaudeStatusLineUsageUpdate): boolean {
+  ingestClaudeStatusLine(update: AccountUsageUpdate): boolean {
     if (this.closed || !this.providers.accountExists(update.providerInstanceId, update.accountId))
       return false;
     const limits = record(update.payload.rate_limits);
@@ -292,6 +352,8 @@ export class ProviderAccountUsageService {
     const session = freshSession ?? previous?.session ?? null;
     const weekly = freshWeekly ?? previous?.weekly ?? null;
     const now = this.now();
+    // Identical values still confirm freshness, even when their publication is deduplicated.
+    this.lastClaudeStatusLineReceivedAt.set(key, now);
     if (
       previous?.status === 'ok' &&
       now - (this.lastLiveClaudeUpdate.get(key) ?? -Infinity) < LIVE_CLAUDE_DEDUPE_MS &&
@@ -457,20 +519,46 @@ export class ProviderAccountUsageService {
     this.volatileResetAttempts.delete(this.key({ providerInstanceId, accountId }));
   }
 
-  private fetchTarget(target: UsageTarget): Promise<ProviderAccountUsageSnapshot> {
+  private fetchTarget(
+    target: UsageTarget,
+    skipRecentClaudeUsage = false,
+  ): Promise<ProviderAccountUsageSnapshot> {
     const key = this.key(target);
     const existing = this.tasks.get(key);
-    if (existing) return existing;
-    const queued = this.queueTail.then(() => this.runFetchTarget(target));
+    if (existing) {
+      if (!skipRecentClaudeUsage) {
+        existing.skipRecentClaudeUsage = false;
+        // A completed skip cannot satisfy a later explicit read; wait for its cleanup first.
+        if (existing.skipped) return existing.promise.then(() => this.fetchTarget(target));
+      }
+      return existing.promise;
+    }
+    let task: UsageFetchTask;
+    const queued = this.queueTail.then(() => {
+      const previous = this.snapshots.get(key);
+      // Check when dequeued so incoming live data and explicit refreshes both take effect.
+      if (
+        !this.closed &&
+        task.skipRecentClaudeUsage &&
+        target.provider === 'claude' &&
+        previous?.status === 'ok' &&
+        this.now() - (this.lastClaudeStatusLineReceivedAt.get(key) ?? -Infinity) <
+          CLAUDE_TURN_REFRESH_AGE_MS
+      ) {
+        task.skipped = true;
+        return previous;
+      }
+      return this.runFetchTarget(target);
+    });
     this.queueTail = queued.then(
       () => undefined,
       () => undefined,
     );
-    let tracked: Promise<ProviderAccountUsageSnapshot>;
-    tracked = queued.finally(() => {
-      if (this.tasks.get(key) === tracked) this.tasks.delete(key);
+    const tracked = queued.finally(() => {
+      if (this.tasks.get(key) === task) this.tasks.delete(key);
     });
-    this.tasks.set(key, tracked);
+    task = { promise: tracked, skipRecentClaudeUsage, skipped: false };
+    this.tasks.set(key, task);
     return tracked;
   }
 
@@ -495,7 +583,19 @@ export class ProviderAccountUsageService {
         ? this.fetchCodex(target, signal)
         : this.fetchClaude(target, signal));
       const current = this.snapshots.get(key);
-      if (current?.status === 'ok' && Date.parse(current.updatedAt) >= startedAt) return current;
+      if (current?.status === 'ok' && Date.parse(current.updatedAt) >= startedAt) {
+        if (target.provider !== 'codex') return current;
+        // Live limits win the race, while the read can still fill plan and credit metadata.
+        const merged = {
+          ...current,
+          planType: snapshot.planType ?? current.planType,
+          resetCredits: snapshot.resetCredits
+            ? withOfferRevision(snapshot.resetCredits, current.session, current.weekly)
+            : current.resetCredits,
+        };
+        this.publish(merged);
+        return merged;
+      }
       this.publish(snapshot);
       return snapshot;
     } catch {
@@ -522,25 +622,7 @@ export class ProviderAccountUsageService {
       signal,
     );
     const wrapper = record(limitsValue);
-    const limits = record(wrapper?.rateLimits);
-    const primary = record(limits?.primary);
-    const secondary = record(limits?.secondary);
-    const primaryMinutes = number(primary?.windowDurationMins);
-    const secondaryMinutes = number(secondary?.windowDurationMins);
-    const sessionRaw =
-      primaryMinutes !== undefined && Math.abs(primaryMinutes - 300) <= 1
-        ? primary
-        : secondaryMinutes !== undefined && Math.abs(secondaryMinutes - 300) <= 1
-          ? secondary
-          : undefined;
-    const weeklyRaw =
-      primaryMinutes !== undefined && Math.abs(primaryMinutes - 10_080) <= 1
-        ? primary
-        : secondaryMinutes !== undefined && Math.abs(secondaryMinutes - 10_080) <= 1
-          ? secondary
-          : undefined;
-    const session = codexWindow(sessionRaw, 300);
-    const weekly = codexWindow(weeklyRaw, 10_080);
+    const { session, weekly } = codexWindows(wrapper?.rateLimits);
     let creditDetails = codexResetCreditDetails(wrapper?.rateLimitResetCredits);
     if (
       !creditDetails ||
@@ -646,6 +728,7 @@ export class ProviderAccountUsageService {
       if (valid.has(key)) continue;
       this.snapshots.delete(key);
       this.lastLiveClaudeUpdate.delete(key);
+      this.lastClaudeStatusLineReceivedAt.delete(key);
     }
     for (const key of this.volatileResetAttempts.keys()) {
       if (!valid.has(key)) this.volatileResetAttempts.delete(key);

@@ -38,7 +38,6 @@ import { WslAgentHookRelayManager } from './wsl-agent-hook-relay.ts';
 const MAX_REQUEST_BYTES = 256 * 1024;
 const MANAGED_MARKER = 'hearth-agent-session';
 const MANAGED_HOOK_TIMEOUT_SECONDS = 10;
-const CLAUDE_STATUSLINE_MIN_POST_SECONDS = 15;
 const CLAUDE_STATUSLINE_SCRIPT = `${MANAGED_MARKER}-claude-statusline`;
 const CLAUDE_STATUSLINE_MARKER = `${CLAUDE_STATUSLINE_SCRIPT}.installed`;
 const CONFIG_ENV_KEYS = [
@@ -126,6 +125,9 @@ export class AgentSessionBridge {
   private probe: AgentRuntimeProbe = { environment: {}, executables: {} };
   private updateListener?: (update: AgentHookUpdate) => void;
   private claudeStatusLineListener?: (update: ClaudeStatusLineUpdate) => void;
+  private claudeTurnCompletedListener?: (
+    account: Pick<ClaudeStatusLineUpdate, 'providerInstanceId' | 'accountId'>,
+  ) => void;
   private hooksEnabled = true;
   private reconciliationGeneration = 0;
   private reconciliationTail: Promise<void> = Promise.resolve();
@@ -341,6 +343,17 @@ export class AgentSessionBridge {
     this.claudeStatusLineListener = listener;
     return () => {
       if (this.claudeStatusLineListener === listener) this.claudeStatusLineListener = undefined;
+    };
+  }
+
+  /** Requests a quota read even when the user owns Claude's statusLine configuration. */
+  onClaudeTurnCompleted(
+    listener: (account: Pick<ClaudeStatusLineUpdate, 'providerInstanceId' | 'accountId'>) => void,
+  ): () => void {
+    this.claudeTurnCompletedListener = listener;
+    return () => {
+      if (this.claudeTurnCompletedListener === listener)
+        this.claudeTurnCompletedListener = undefined;
     };
   }
 
@@ -583,6 +596,17 @@ export class AgentSessionBridge {
         ended: normalized.ended,
       });
       response.writeHead(204).end();
+      if (
+        source === 'claude' &&
+        normalized.activity === 'done' &&
+        binding.providerKind === 'claude' &&
+        binding.providerInstanceId
+      ) {
+        this.claudeTurnCompletedListener?.({
+          providerInstanceId: binding.providerInstanceId,
+          accountId: binding.providerAccountId ?? null,
+        });
+      }
       if (
         normalized.activity === 'done' &&
         !normalized.notification.lastAssistantMessage &&
@@ -1226,24 +1250,17 @@ export function removeManagedAgentHooks(
 
 /** Builds a silent POSIX statusLine that forwards Claude's piggybacked quota windows. */
 export function buildPosixClaudeStatusLineScript(): string {
+  // Runtime dedupes quota values; dropping script invocations can lose a turn's final update.
   return (
     `#!/bin/sh\n# ${MANAGED_MARKER}\n` +
     'payload=\n' +
     'while IFS= read -r line || [ -n "$line" ]; do payload="${payload}${line}"; done\n' +
     'case "$payload" in *\'"rate_limits"\'*) ;; *) exit 0 ;; esac\n' +
     '[ -n "$HEARTH_AGENT_SESSION_TOKEN" ] || exit 0\n' +
-    'stamp="${TMPDIR:-/tmp}/hearth-claude-statusline-${HEARTH_AGENT_SESSION_TOKEN}"\n' +
-    'now=$(date +%s 2>/dev/null) || now=\n' +
-    'if [ -n "$now" ] && [ -r "$stamp" ]; then\n' +
-    '  last=; IFS= read -r last <"$stamp" 2>/dev/null || :\n' +
-    '  case "$last" in 0|[1-9]|[1-9][0-9]*) elapsed=$((now - last));; *) elapsed=999;; esac\n' +
-    `  [ "$elapsed" -ge 0 ] && [ "$elapsed" -lt ${CLAUDE_STATUSLINE_MIN_POST_SECONDS} ] && exit 0\n` +
-    'fi\n' +
     'if [ -n "$HEARTH_AGENT_SESSION_ENDPOINT_FILE" ] && [ -r "$HEARTH_AGENT_SESSION_ENDPOINT_FILE" ]; then\n' +
     '  endpoint=$(sed -n "s/^HEARTH_AGENT_SESSION_ENDPOINT=//p" "$HEARTH_AGENT_SESSION_ENDPOINT_FILE" 2>/dev/null | tail -n 1)\n' +
     'else endpoint=${HEARTH_AGENT_SESSION_ENDPOINT:-}; fi\n' +
     '[ -n "$endpoint" ] || exit 0\n' +
-    '[ -n "$now" ] && printf \'%s\' "$now" >"$stamp" 2>/dev/null || :\n' +
     'curl -fsS --connect-timeout 0.25 --max-time 1 -X POST "$endpoint/statusline/claude" ' +
     '-H "Content-Type: application/json" -H "X-Hearth-Agent-Session-Token: $HEARTH_AGENT_SESSION_TOKEN" --data-binary "$payload" >/dev/null 2>&1 || true\n' +
     'exit 0\n'
@@ -1259,12 +1276,6 @@ export function buildWindowsClaudeStatusLineScript(): string {
     'if ($payload -notmatch \'"rate_limits"\') { exit 0 }\n' +
     '$token = $env:HEARTH_AGENT_SESSION_TOKEN\n' +
     'if ([string]::IsNullOrWhiteSpace($token)) { exit 0 }\n' +
-    "$stamp = Join-Path ([IO.Path]::GetTempPath()) ('hearth-claude-statusline-' + $token)\n" +
-    '$now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()\n' +
-    'if (Test-Path -LiteralPath $stamp) {\n' +
-    '  $last = [long]0; [long]::TryParse((Get-Content -LiteralPath $stamp -Raw), [ref]$last) | Out-Null\n' +
-    `  if (($now - $last) -ge 0 -and ($now - $last) -lt ${CLAUDE_STATUSLINE_MIN_POST_SECONDS}) { exit 0 }\n` +
-    '}\n' +
     '$endpoint = $env:HEARTH_AGENT_SESSION_ENDPOINT\n' +
     '$endpointFile = $env:HEARTH_AGENT_SESSION_ENDPOINT_FILE\n' +
     'if (-not [string]::IsNullOrWhiteSpace($endpointFile) -and (Test-Path -LiteralPath $endpointFile)) {\n' +
@@ -1272,7 +1283,6 @@ export function buildWindowsClaudeStatusLineScript(): string {
     "  if ($line) { $endpoint = $line.Substring('HEARTH_AGENT_SESSION_ENDPOINT='.Length).Trim() }\n" +
     '}\n' +
     'if ([string]::IsNullOrWhiteSpace($endpoint)) { exit 0 }\n' +
-    'Set-Content -LiteralPath $stamp -Value $now -NoNewline\n' +
     "Invoke-WebRequest -UseBasicParsing -Method Post -Uri ($endpoint + '/statusline/claude') -Headers @{ 'X-Hearth-Agent-Session-Token' = $token } -ContentType 'application/json' -Body $payload -TimeoutSec 1 | Out-Null\n" +
     'exit 0\n'
   );

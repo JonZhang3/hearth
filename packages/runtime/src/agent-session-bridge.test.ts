@@ -24,6 +24,7 @@ import {
   buildOpenCodePluginSource,
   buildAgentResumeArgv,
   buildPiExtensionSource,
+  buildPosixClaudeStatusLineScript,
   installManagedAgentHooks,
   readAgentConfigEnvironment,
   readAgentShellConfigEnvironment,
@@ -906,6 +907,109 @@ describe('agent session recovery', () => {
           payload: { rate_limits: { five_hour: { used_percentage: 37 } } },
         },
       ]);
+    } finally {
+      await bridge.close();
+      restoreAgentConfigEnv();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  test.skipIf(process.platform === 'win32')(
+    'forwards consecutive Claude quota changes without dropping the last statusline update',
+    async () => {
+      const directory = mkdtempSync(join(tmpdir(), 'hearth-claude-statusline-burst-'));
+      const restoreAgentConfigEnv = isolateAgentConfigEnv(directory);
+      const bridge = new AgentSessionBridge({} as RuntimeStorage, directory);
+      try {
+        await bridge.start();
+        const updates: unknown[] = [];
+        bridge.onClaudeStatusLine((update) => updates.push(update.payload));
+        const registration = bridge.register({
+          workspaceId: 'workspace-1',
+          tabId: 'tab-1',
+          paneId: 'pane-1',
+          cwd: '/workspace',
+          config: {},
+          providerInstanceId: ProviderInstanceIdSchema.parse('claude-default'),
+          providerAccountId: null,
+          providerKind: 'claude',
+        });
+        const scriptPath = join(directory, 'statusline.sh');
+        writeFileSync(scriptPath, buildPosixClaudeStatusLineScript());
+        for (const used of [37, 38]) {
+          const child = Bun.spawn(['sh', scriptPath], {
+            env: { ...process.env, ...registration.env },
+            stdin: 'pipe',
+            stdout: 'pipe',
+            stderr: 'pipe',
+          });
+          child.stdin.write(
+            JSON.stringify({ rate_limits: { five_hour: { used_percentage: used } } }),
+          );
+          child.stdin.end();
+          expect(await child.exited).toBe(0);
+          expect(await new Response(child.stdout).text()).toBe('');
+        }
+        expect(updates).toEqual([
+          { rate_limits: { five_hour: { used_percentage: 37 } } },
+          { rate_limits: { five_hour: { used_percentage: 38 } } },
+        ]);
+      } finally {
+        await bridge.close();
+        restoreAgentConfigEnv();
+        rmSync(directory, { recursive: true, force: true });
+      }
+    },
+  );
+
+  test('requests Claude completion quotas for the bound account without requiring statusline data', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'hearth-claude-completion-usage-'));
+    const restoreAgentConfigEnv = isolateAgentConfigEnv(directory);
+    const bridge = new AgentSessionBridge(
+      { deleteTerminalAgentRecovery() {} } as unknown as RuntimeStorage,
+      directory,
+    );
+    try {
+      await bridge.start();
+      const completed: unknown[] = [];
+      const dispose = bridge.onClaudeTurnCompleted((account) => completed.push(account));
+      const accountId = ProviderAccountIdSchema.parse('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
+      const input = {
+        workspaceId: 'workspace-1',
+        tabId: 'tab-1',
+        paneId: 'pane-1',
+        cwd: '/workspace',
+        config: {},
+      };
+      const owned = bridge.register({
+        ...input,
+        providerInstanceId: ProviderInstanceIdSchema.parse('claude-default'),
+        providerAccountId: accountId,
+        providerKind: 'claude',
+      });
+      const shell = bridge.register({ ...input, paneId: 'pane-2' });
+      const post = async (registration: typeof owned, hook: string) => {
+        const response = await fetch(
+          `${registration.env.HEARTH_AGENT_SESSION_ENDPOINT}/hook/claude`,
+          {
+            method: 'POST',
+            headers: {
+              'content-type': 'application/json',
+              'x-hearth-agent-session-token': registration.token,
+            },
+            body: JSON.stringify({ hook_event_name: hook }),
+          },
+        );
+        expect(response.status).toBe(204);
+      };
+      await post(owned, 'UserPromptSubmit');
+      await post(shell, 'Stop');
+      expect(completed).toEqual([]);
+      await post(owned, 'Stop');
+      expect(completed).toEqual([{ providerInstanceId: 'claude-default', accountId }]);
+      dispose();
+      await post(owned, 'Stop');
+      expect(completed).toHaveLength(1);
     } finally {
       await bridge.close();
       restoreAgentConfigEnv();

@@ -4,6 +4,7 @@ import {
   ProviderInstanceIdSchema,
   RuntimeInstanceIdSchema,
   type ProviderAccountState,
+  type ProviderAccountUsageSnapshot,
 } from '@hearth/contracts';
 import { describe, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -48,6 +49,112 @@ function accountState(
 }
 
 describe('ProviderAccountUsageService', () => {
+  test('publishes live Codex quotas for their bound account and rejects removed accounts', async () => {
+    const accountId = ProviderAccountIdSchema.parse('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
+    const state = accountState('codex', accountId);
+    let exists = true;
+    let now = Date.parse('2026-10-17T00:00:00.000Z');
+    const events = new RuntimeEventBus(runtimeId);
+    const published: ProviderAccountUsageSnapshot[] = [];
+    events.on(({ event }) => {
+      if (event.type === 'provider.accountUsage.updated')
+        published.push(ProviderAccountUsageSnapshotSchema.parse(event.payload.snapshot));
+    });
+    const service = new ProviderAccountUsageService(
+      {
+        accountExists: () => exists,
+        getCodex: () => ({
+          accountRateLimits: async () => ({
+            rateLimits: { secondary: { usedPercent: 20, windowDurationMins: 10_080 } },
+            rateLimitResetCredits: { availableCount: 0, credits: [] },
+          }),
+          accountUsage: async () => ({ planType: 'pro' }),
+        }),
+      } as unknown as ProviderRegistry,
+      { list: async () => [state] } as unknown as ProviderAccountService,
+      events,
+      globalThis.fetch,
+      () => now,
+    );
+    const [initial] = await service.refresh({});
+    now += 1_000;
+    const update = {
+      providerInstanceId: state.providerInstanceId,
+      accountId,
+      payload: {
+        params: {
+          rateLimits: {
+            primary: { usedPercent: 35, windowDurationMins: 300 },
+            secondary: { usedPercent: 55, windowDurationMins: 10_080 },
+          },
+        },
+      },
+    };
+    expect(service.ingestCodexRateLimits(update)).toBeTrue();
+    expect(published.at(-1)).toMatchObject({
+      accountId,
+      status: 'ok',
+      session: { usedPercent: 35 },
+      weekly: { usedPercent: 55 },
+      planType: 'pro',
+      resetCredits: { availableCount: 0 },
+    });
+    expect(published.at(-1)!.resetCredits!.offerRevision).not.toBe(
+      initial!.resetCredits!.offerRevision,
+    );
+    expect(service.ingestCodexRateLimits({ ...update, payload: {} })).toBeFalse();
+    exists = false;
+    expect(service.ingestCodexRateLimits(update)).toBeFalse();
+    const count = published.length;
+    await service.close();
+    exists = true;
+    expect(service.ingestCodexRateLimits(update)).toBeFalse();
+    expect(published).toHaveLength(count);
+  });
+
+  test('keeps live Codex limits when an older quota request finishes later', async () => {
+    const state = accountState('codex', null);
+    let now = Date.parse('2026-10-17T00:00:00.000Z');
+    let finish!: (value: unknown) => void;
+    const read = new Promise((resolve) => {
+      finish = resolve;
+    });
+    const service = new ProviderAccountUsageService(
+      {
+        accountExists: () => true,
+        getCodex: () => ({
+          accountRateLimits: () => read,
+          accountUsage: async () => ({ planType: 'pro' }),
+        }),
+      } as unknown as ProviderRegistry,
+      { list: async () => [state] } as unknown as ProviderAccountService,
+      new RuntimeEventBus(runtimeId),
+      globalThis.fetch,
+      () => now,
+    );
+    const pending = service.refresh({});
+    await Bun.sleep(0);
+    now += 1_000;
+    service.ingestCodexRateLimits({
+      providerInstanceId: state.providerInstanceId,
+      accountId: null,
+      payload: {
+        params: { rateLimits: { primary: { usedPercent: 42, windowDurationMins: 300 } } },
+      },
+    });
+    finish({
+      rateLimits: { primary: { usedPercent: 20, windowDurationMins: 300 } },
+      rateLimitResetCredits: { availableCount: 0, credits: [] },
+    });
+    expect((await pending)[0]).toMatchObject({
+      status: 'ok',
+      session: { usedPercent: 42 },
+      planType: 'pro',
+      resetCredits: { availableCount: 0 },
+    });
+    await service.close();
+  });
+
   test('reads active Codex usage and lazily loads every account', async () => {
     const accountId = ProviderAccountIdSchema.parse('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
     const state = accountState('codex', accountId);
@@ -475,6 +582,160 @@ describe('ProviderAccountUsageService', () => {
       session: { usedPercent: 37, windowMinutes: 300 },
       weekly: { usedPercent: 41, windowMinutes: 10_080 },
     });
+    now += 1_000;
+    expect(
+      service.ingestClaudeStatusLine({
+        ...update,
+        payload: { rate_limits: { five_hour: { used_percentage: 38 } } },
+      }),
+    ).toBeTrue();
+    expect(snapshots).toHaveLength(3);
+    expect(snapshots.at(-1)).toMatchObject({
+      session: { usedPercent: 38 },
+      weekly: { usedPercent: 41 },
+    });
+  });
+
+  test('skips completion reads for fresh live Claude quotas while refreshing missing or stale accounts', async () => {
+    const accountId = ProviderAccountIdSchema.parse('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
+    const state = accountState('claude', accountId);
+    let now = Date.parse('2026-10-17T00:00:00.000Z');
+    let requests = 0;
+    const snapshots: ProviderAccountUsageSnapshot[] = [];
+    const events = new RuntimeEventBus(runtimeId);
+    events.on(({ event }) => {
+      if (event.type === 'provider.accountUsage.updated')
+        snapshots.push(ProviderAccountUsageSnapshotSchema.parse(event.payload.snapshot));
+    });
+    const service = new ProviderAccountUsageService(
+      { accountExists: () => true } as unknown as ProviderRegistry,
+      {
+        list: async () => [state],
+        claudeCredential: async () => ({
+          raw: JSON.stringify({ claudeAiOauth: { accessToken: 'test', expiresAt: now + 60_000 } }),
+        }),
+      } as unknown as ProviderAccountService,
+      events,
+      (async () => {
+        requests += 1;
+        return new Response('', { status: 500 });
+      }) as unknown as typeof fetch,
+      () => now,
+    );
+    const account = { providerInstanceId: state.providerInstanceId, accountId };
+    service.ingestClaudeStatusLine({
+      ...account,
+      payload: { rate_limits: { five_hour: { used_percentage: 37 } } },
+    });
+    now += 1;
+    await service.refreshAfterClaudeTurn(account);
+    expect(requests).toBe(0);
+    expect(snapshots).toHaveLength(1);
+    expect(snapshots.at(-1)).toMatchObject({ status: 'ok', session: { usedPercent: 37 } });
+
+    now += 28_999;
+    expect(
+      service.ingestClaudeStatusLine({
+        ...account,
+        payload: { rate_limits: { five_hour: { used_percentage: 37 } } },
+      }),
+    ).toBeFalse();
+    now += 2_000;
+    await service.refreshAfterClaudeTurn(account);
+    expect(requests).toBe(0);
+    expect(snapshots).toHaveLength(1);
+
+    // A different account has no live data and still needs the completion fallback.
+    await service.refreshAfterClaudeTurn({ ...account, accountId: null });
+    expect(requests).toBe(1);
+    expect(snapshots.at(-1)).toMatchObject({ accountId: null, status: 'error' });
+    now += 30_000;
+    await service.refreshAfterClaudeTurn(account);
+    expect(requests).toBe(2);
+    expect(snapshots.at(-1)).toMatchObject({ accountId, status: 'error' });
+    await service.close();
+  });
+
+  test('checks live Claude freshness after a completion read leaves the shared request queue', async () => {
+    const codex = accountState('codex', null);
+    const claude = accountState('claude', null);
+    let finish!: (value: unknown) => void;
+    const limits = new Promise((resolve) => {
+      finish = resolve;
+    });
+    const service = new ProviderAccountUsageService(
+      {
+        accountExists: () => true,
+        getCodex: () => ({ accountRateLimits: () => limits, accountUsage: async () => ({}) }),
+      } as unknown as ProviderRegistry,
+      { list: async () => [codex, claude] } as unknown as ProviderAccountService,
+      new RuntimeEventBus(runtimeId),
+    );
+    const first = service.refresh({ providerInstanceId: codex.providerInstanceId });
+    await Bun.sleep(0);
+    const account = { providerInstanceId: claude.providerInstanceId, accountId: null };
+    const completion = service.refreshAfterClaudeTurn(account);
+    service.ingestClaudeStatusLine({
+      ...account,
+      payload: { rate_limits: { five_hour: { used_percentage: 37 } } },
+    });
+    finish({ rateLimits: {}, rateLimitResetCredits: { availableCount: 0, credits: [] } });
+    await Promise.all([first, completion]);
+    expect((await service.list()).find((snapshot) => snapshot.provider === 'claude')).toMatchObject(
+      {
+        status: 'ok',
+        session: { usedPercent: 37 },
+      },
+    );
+    await service.close();
+  });
+
+  test('upgrades a queued completion fallback when explicit Claude refreshes arrive', async () => {
+    const codex = accountState('codex', null);
+    const claude = accountState('claude', null);
+    let finish!: (value: unknown) => void;
+    const limits = new Promise((resolve) => {
+      finish = resolve;
+    });
+    let requests = 0;
+    const service = new ProviderAccountUsageService(
+      {
+        accountExists: () => true,
+        getCodex: () => ({ accountRateLimits: () => limits, accountUsage: async () => ({}) }),
+      } as unknown as ProviderRegistry,
+      {
+        list: async () => [codex, claude],
+        claudeCredential: async () => ({
+          raw: JSON.stringify({
+            claudeAiOauth: { accessToken: 'test', expiresAt: Date.now() + 60_000 },
+          }),
+        }),
+      } as unknown as ProviderAccountService,
+      new RuntimeEventBus(runtimeId),
+      (async () => {
+        requests += 1;
+        return Response.json({ five_hour: { utilization: 45 } });
+      }) as unknown as typeof fetch,
+    );
+    const first = service.refresh({ providerInstanceId: codex.providerInstanceId });
+    await Bun.sleep(0);
+    const account = { providerInstanceId: claude.providerInstanceId, accountId: null };
+    const completion = service.refreshAfterClaudeTurn(account);
+    service.ingestClaudeStatusLine({
+      ...account,
+      payload: { rate_limits: { five_hour: { used_percentage: 37 } } },
+    });
+    const explicit = service.refresh(account);
+    const duplicate = service.refresh(account);
+    await Bun.sleep(0);
+    finish({ rateLimits: {}, rateLimitResetCredits: { availableCount: 0, credits: [] } });
+    const [, , snapshots] = await Promise.all([first, completion, explicit, duplicate]);
+    expect(requests).toBe(1);
+    expect(snapshots.find((snapshot) => snapshot.provider === 'claude')).toMatchObject({
+      status: 'ok',
+      session: { usedPercent: 45 },
+    });
+    await service.close();
   });
 
   test('persists and reuses one reset id after an ambiguous network failure', async () => {

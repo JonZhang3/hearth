@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   DEFAULT_COMMIT_MESSAGE_PROMPT,
+  ProviderAccountIdSchema,
   ProviderApplicationSettingsSchema,
   ProviderInstanceConfigSchema,
   ProviderInstanceIdSchema,
@@ -26,6 +27,46 @@ const TEXT_GENERATION_CONFIG = ProviderInstanceConfigSchema.parse({
   displayName: 'Codex',
   enabled: true,
   binaryPath: 'codex',
+});
+
+test('routes Codex live limits by adapter ownership instead of the selected or reported account', async () => {
+  const accountId = ProviderAccountIdSchema.parse('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
+  const event: ProviderRuntimeEvent = {
+    eventId: 'live-quota',
+    type: 'codex.rateLimits.updated',
+    provider: 'codex',
+    providerInstanceId: TEXT_GENERATION_CONFIG.instanceId,
+    createdAt: '2026-10-17T00:00:00.000Z',
+    payload: { accountId: 'untrusted-account', params: { rateLimits: {} } },
+  };
+  const makeAdapter = () =>
+    ({
+      kind: 'codex',
+      config: TEXT_GENERATION_CONFIG,
+      events: {
+        async *[Symbol.asyncIterator]() {
+          yield event;
+        },
+      },
+    }) as unknown as ProviderAdapter;
+  const managed = makeAdapter();
+  const system = makeAdapter();
+  const registry = createTextGenerationRegistry(system);
+  const internal = registry as unknown as {
+    accountAdapterIds: WeakMap<ProviderAdapter, typeof accountId>;
+    eventBus: { publish(event: ProviderRuntimeEvent): void };
+    consumeEvents(adapter: ProviderAdapter): Promise<void>;
+  };
+  internal.accountAdapterIds.set(managed, accountId);
+  internal.eventBus = { publish() {} };
+  const received: Array<string | null> = [];
+  const dispose = registry.onCodexRateLimits((_event, owner) => received.push(owner));
+  await internal.consumeEvents(managed);
+  await internal.consumeEvents(system);
+  expect(received).toEqual([accountId, null]);
+  dispose();
+  await internal.consumeEvents(managed);
+  expect(received).toHaveLength(2);
 });
 
 function markSnapshotVerified(registry: ProviderRegistry, instanceId: ProviderInstanceId): void {

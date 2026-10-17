@@ -160,6 +160,17 @@ export class RuntimeHost {
     this.agentSessions.onClaudeStatusLine((update) => {
       this.providerAccountUsage.ingestClaudeStatusLine(update);
     });
+    this.providers.onCodexRateLimits((event, accountId) => {
+      if (event.providerInstanceId)
+        this.providerAccountUsage.ingestCodexRateLimits({
+          providerInstanceId: event.providerInstanceId,
+          accountId,
+          payload: event.payload,
+        });
+    });
+    this.agentSessions.onClaudeTurnCompleted((account) => {
+      void this.providerAccountUsage.refreshAfterClaudeTurn(account).catch(() => undefined);
+    });
     this.files = new FileManager(this.storage, this.events);
     this.git = new GitManager(this.storage, this.events);
     this.commitMessageTextGenerator = new CommitMessageTextGenerator(this.internalProcesses);
@@ -226,6 +237,10 @@ export class RuntimeHost {
     try {
       const state = await login();
       await this.refreshProviderQuietly(providerInstanceId);
+      // New accounts need not be selected; refresh every account of this Provider after login.
+      void this.providerAccountUsage
+        .refresh({ providerInstanceId, allAccounts: true })
+        .catch(() => undefined);
       return { status: 'completed', state };
     } catch (error) {
       if (error instanceof ProviderAccountLoginError) return { status: error.status };
