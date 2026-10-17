@@ -60,12 +60,22 @@ export class RemoteWorkspaces {
   private readonly runtimeInstanceId: RuntimeInstanceId;
   private readonly relays = new Map<SshConnectionProfileId, Promise<RemoteRpcClient>>();
   private readonly resourceOwners = new Map<string, SshConnectionProfileId>();
+  private readonly pendingFileOwnerClosures = new Map<SshConnectionProfileId, Set<string>>();
+  private readonly externalFiles = new Map<
+    string,
+    { profileId: SshConnectionProfileId; workspaceId: string; ownerId: string }
+  >();
   private readonly agentSummaries = new Map<string, WorkspaceAgentSummary>();
   private readonly threadOwners = new Map<ThreadId, WorkspaceId>();
   private readonly navigationReads = new Set<NavigationRead>();
   private readonly previews = new Map<
     string,
-    { profileId: SshConnectionProfileId; workspaceId: string; ownerId: string }
+    {
+      profileId: SshConnectionProfileId;
+      workspaceId: string;
+      ownerId: string;
+      externalAccessId?: string;
+    }
   >();
   private readonly remoteTerminals = new Map<string, TerminalSession>();
   private closed = false;
@@ -387,6 +397,10 @@ export class RemoteWorkspaces {
           'End the Workspace sessions before unbinding this host.',
         );
     }
+    await this.closeWorkspaceExternalFiles(
+      workspaces.map((workspace) => workspace.id),
+      relay,
+    );
     for (const [resourceId, preview] of this.previews)
       if (workspaces.some((workspace) => workspace.id === preview.workspaceId)) {
         await relay.request('files.preview.close', { resourceId, ownerId: preview.ownerId });
@@ -461,14 +475,17 @@ export class RemoteWorkspaces {
   ): Promise<{ handled: true; result: unknown } | undefined> {
     if (request.method === 'files.preview.closeOwner') {
       const hosts = new Set(
-        [...this.previews.values()]
+        [...this.previews.values(), ...this.externalFiles.values()]
           .filter((preview) => preview.ownerId === request.params.ownerId)
           .map((preview) => preview.profileId),
       );
-      await Promise.all(
+      await Promise.allSettled(
         [...hosts].map(async (id) => {
+          const pending = this.pendingFileOwnerClosures.get(id) ?? new Set<string>();
+          pending.add(request.params.ownerId);
+          this.pendingFileOwnerClosures.set(id, pending);
           const relay = await this.relay(id);
-          await relay.request('files.preview.closeOwner', request.params);
+          await this.flushFileOwnerClosures(id, relay);
         }),
       );
       for (const [id, preview] of this.previews)
@@ -476,10 +493,19 @@ export class RemoteWorkspaces {
           this.previews.delete(id);
           this.resourceOwners.delete(id);
         }
+      for (const [id, access] of this.externalFiles)
+        if (access.ownerId === request.params.ownerId) {
+          this.externalFiles.delete(id);
+          this.resourceOwners.delete(id);
+        }
       return undefined;
     }
     if (request.method.startsWith('project.host.')) return undefined;
     const params = request.params as Record<string, unknown>;
+    const externalAccess =
+      typeof params.accessId === 'string' ? this.externalFiles.get(params.accessId) : undefined;
+    if (externalAccess && params.ownerId !== externalAccess.ownerId)
+      throw new HearthRuntimeError('FILE_ACCESS_EXPIRED', 'External file access expired.');
     let binding: ProjectHostBinding | undefined;
     const workspaceId =
       typeof params.workspaceId === 'string'
@@ -538,12 +564,19 @@ export class RemoteWorkspaces {
         ? this.resourceOwners.get(params.sessionId)
         : typeof params.resourceId === 'string'
           ? this.resourceOwners.get(params.resourceId)
-          : undefined;
+          : typeof params.accessId === 'string'
+            ? this.resourceOwners.get(params.accessId)
+            : undefined;
     const host =
       binding?.host ??
       request.host ??
       (owner ? { kind: 'ssh' as const, connectionProfileId: owner } : undefined);
     if (host?.kind !== 'ssh') return undefined;
+    if (request.method === 'files.external.target')
+      throw new HearthRuntimeError(
+        'REMOTE_NATIVE_FILE_UNAVAILABLE',
+        'Remote files can only be opened inside Hearth.',
+      );
     if (request.method === 'workspace.detach' || request.method === 'workspace.detach.inspect') {
       if (!binding || !workspaceId)
         throw new HearthRuntimeError('WORKSPACE_NOT_FOUND', 'Workspace does not exist.');
@@ -715,12 +748,38 @@ export class RemoteWorkspaces {
       result = workspace as typeof result;
     }
     this.observeResult(result, host.connectionProfileId);
+    if (request.method === 'files.external.open') {
+      const accessId = (result as { accessId: string }).accessId;
+      this.externalFiles.set(accessId, {
+        profileId: host.connectionProfileId,
+        workspaceId: request.params.workspaceId,
+        ownerId: request.params.ownerId,
+      });
+      this.resourceOwners.set(accessId, host.connectionProfileId);
+    }
     if (request.method === 'files.preview.open')
       this.previews.set((result as { resourceId: string }).resourceId, {
         profileId: host.connectionProfileId,
         workspaceId: request.params.workspaceId,
         ownerId: request.params.ownerId,
       });
+    if (request.method === 'files.external.preview') {
+      const access = this.externalFiles.get(request.params.accessId);
+      if (access)
+        this.previews.set((result as { resourceId: string }).resourceId, {
+          ...access,
+          externalAccessId: request.params.accessId,
+        });
+    }
+    if (request.method === 'files.external.close') {
+      this.externalFiles.delete(request.params.accessId);
+      this.resourceOwners.delete(request.params.accessId);
+      for (const [id, preview] of this.previews)
+        if (preview.externalAccessId === request.params.accessId) {
+          this.previews.delete(id);
+          this.resourceOwners.delete(id);
+        }
+    }
     if (request.method === 'files.preview.close') {
       this.previews.delete(request.params.resourceId);
       this.resourceOwners.delete(request.params.resourceId);
@@ -904,6 +963,8 @@ export class RemoteWorkspaces {
       );
     this.relays.clear();
     this.resourceOwners.clear();
+    this.externalFiles.clear();
+    this.previews.clear();
     this.threadOwners.clear();
     this.agentSummaries.clear();
     this.navigationReads.clear();
@@ -915,15 +976,19 @@ export class RemoteWorkspaces {
     const existing = this.relays.get(id);
     if (existing) {
       const client = await existing;
-      if (!client.isClosed) return client;
+      if (!client.isClosed) {
+        await this.flushFileOwnerClosures(id, client);
+        return client;
+      }
       this.relays.delete(id);
     }
     this.publishHostStatus(id, true, null);
+    let attachedClient: RemoteRpcClient | undefined;
     const operation = (async () => {
       await this.connections.connect(id);
       const client = await this.installer.attach(this.connections.requireTransport(id));
+      attachedClient = client;
       if (this.closed) {
-        client.close();
         throw new Error('SSH Workspace routing closed.');
       }
       client.onEvent((envelope) => {
@@ -1017,12 +1082,14 @@ export class RemoteWorkspaces {
             },
       );
       this.scheduleUpgrade(id, client);
+      await this.flushFileOwnerClosures(id, client);
       return client;
     })();
     this.relays.set(id, operation);
     try {
       return await operation;
     } catch (error) {
+      attachedClient?.close();
       if (this.relays.get(id) === operation) this.relays.delete(id);
       this.publishHostStatus(id, false, toRuntimeError(error));
       throw error;
@@ -1059,6 +1126,7 @@ export class RemoteWorkspaces {
           'PROJECT_HOST_REMOVE_BLOCKED',
           'Save your changes and end running tasks or terminals before detaching this Workspace.',
         );
+      await this.closeWorkspaceExternalFiles([workspaceId], relay);
       for (const [resourceId, preview] of this.previews) {
         if (preview.workspaceId !== workspaceId) continue;
         await relay.request('files.preview.close', { resourceId, ownerId: preview.ownerId });
@@ -1324,6 +1392,39 @@ export class RemoteWorkspaces {
       () => undefined,
     );
   }
+  /** Retries window cleanup after an SSH outage before reusing that host's file services. */
+  private async flushFileOwnerClosures(
+    id: SshConnectionProfileId,
+    relay: RemoteRpcClient,
+  ): Promise<void> {
+    const pending = this.pendingFileOwnerClosures.get(id);
+    if (!pending) return;
+    for (const ownerId of pending) {
+      await relay.request('files.preview.closeOwner', { ownerId });
+      pending.delete(ownerId);
+    }
+    // An overlapping flush may have finished this set and a new window queued a replacement.
+    if (pending.size === 0 && this.pendingFileOwnerClosures.get(id) === pending)
+      this.pendingFileOwnerClosures.delete(id);
+  }
+
+  private async closeWorkspaceExternalFiles(
+    workspaceIds: readonly string[],
+    relay: RemoteRpcClient,
+  ): Promise<void> {
+    for (const [accessId, access] of this.externalFiles) {
+      if (!workspaceIds.includes(access.workspaceId)) continue;
+      await relay.request('files.external.close', { accessId, ownerId: access.ownerId });
+      this.externalFiles.delete(accessId);
+      this.resourceOwners.delete(accessId);
+      for (const [id, preview] of this.previews)
+        if (preview.externalAccessId === accessId) {
+          this.previews.delete(id);
+          this.resourceOwners.delete(id);
+        }
+    }
+  }
+
   private observeResult(value: unknown, id: SshConnectionProfileId): void {
     if (value instanceof Uint8Array) return;
     if (!value || typeof value !== 'object') return;

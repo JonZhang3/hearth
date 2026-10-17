@@ -2,6 +2,19 @@ import '../src/renderer/index.css';
 import { ChatActivitySchema, ThreadIdSchema } from '@hearth/contracts';
 import { mountResponseFixture } from './chat-response.browser-test';
 import { useAppStore } from '../src/renderer/store/app-store';
+import {
+  ChatToolContext,
+  useChatToolWorkspace,
+} from '../src/renderer/features/chat/chat-tool-context';
+import { flushSync } from 'react-dom';
+import { createRoot } from 'react-dom/client';
+import { ImageViewer } from '../src/renderer/features/files/image-viewer';
+import { toast } from '@hearth/ui/components/sonner';
+
+function ToolFileNavigationProbe({ path }: { path: string }) {
+  const { onOpenFile } = useChatToolWorkspace(threadId);
+  return <button onClick={() => onOpenFile(path, 12, 3)}>Open tool file</button>;
+}
 
 const wait = () => new Promise((resolve) => setTimeout(resolve, 350));
 const threadId = ThreadIdSchema.parse('fixture-chat');
@@ -222,6 +235,135 @@ async function run() {
     !!single.querySelector(':scope > .whitespace-nowrap'),
   );
   check('single command does not duplicate summary', !host.querySelector('[data-command-summary]'));
+
+  const imagePath = '/tmp/hearth-fx/sheet-dark-archive.png';
+  let opened: { path: string; workspaceId?: string } | undefined;
+  const imageState = useAppStore.getState().chatThreads[threadId]!;
+  useAppStore.setState({
+    openExternalFile: async (path, _target, workspaceId) => {
+      opened = { path, workspaceId };
+    },
+    chatThreads: {
+      [threadId]: {
+        ...imageState,
+        snapshot: {
+          ...imageState.snapshot!,
+          activities: [
+            {
+              ...activity,
+              id: 'external-image',
+              payload: {
+                toolName: 'view_image',
+                itemType: 'image-view',
+                action: 'read',
+                status: 'completed',
+                target: imagePath,
+              },
+            },
+          ],
+        },
+      },
+    },
+  });
+  await wait();
+  const imageGroup = host.querySelector<HTMLButtonElement>('.chat-tool-tree-header button');
+  if (imageGroup?.getAttribute('aria-expanded') === 'false') {
+    imageGroup.click();
+    await wait();
+  }
+  const imageButton = host.querySelector<HTMLButtonElement>(
+    `.group\\/path button[title="${imagePath}"]`,
+  );
+  check('external image path is an accessible button', !!imageButton);
+  const imageRow = imageButton!.closest('[role="button"]')!;
+  const expandedBefore = imageRow.getAttribute('aria-expanded');
+  imageButton!.click();
+  await wait();
+  check('external image opens through the in-app file action', opened?.path === imagePath);
+  check(
+    'external image retains its owning workspace',
+    opened?.workspaceId === imageState.snapshot!.thread.workspaceId,
+  );
+  check(
+    'opening an image does not toggle tool details',
+    imageRow.getAttribute('aria-expanded') === expandedBefore,
+  );
+
+  opened = undefined;
+  if (imageRow.getAttribute('aria-expanded') !== 'true') imageRow.click();
+  await wait();
+  check('expanding external image details does not request file access', opened === undefined);
+  const imagePreview = [...host.querySelectorAll<HTMLButtonElement>('button[aria-label]')].find(
+    (button) =>
+      button !== imageButton &&
+      button.getAttribute('aria-label') === imageButton!.getAttribute('aria-label'),
+  );
+  check('external image details offer an explicit preview action', !!imagePreview);
+  imagePreview!.click();
+  await wait();
+  check('image detail preview opens through the shared file action', opened?.path === imagePath);
+
+  const probe = document.createElement('div');
+  document.body.append(probe);
+  const root = createRoot(probe);
+  let internal: { path: string; line?: number; column?: number } | undefined;
+  const workspaceId = imageState.snapshot!.thread.workspaceId;
+  const navigate = async (path: string) => {
+    flushSync(() =>
+      root.render(
+        <ChatToolContext.Provider
+          value={{
+            workspaceId,
+            workspacePath: '/repo',
+            onOpenFile: (path, line, column) => {
+              internal = { path, line, column };
+            },
+          }}
+        >
+          <ToolFileNavigationProbe path={path} />
+        </ChatToolContext.Provider>,
+      ),
+    );
+    probe.querySelector('button')!.click();
+    await wait();
+  };
+  try {
+    await navigate('/repo/src/Dockerfile');
+    check(
+      'shared tool routing keeps workspace files on their owner callback',
+      internal?.path === 'src/Dockerfile' && internal.line === 12 && internal.column === 3,
+    );
+    await navigate('../notes/report.txt');
+    check(
+      'shared tool routing authorizes relative paths escaping the workspace',
+      opened?.path === '/notes/report.txt' && opened.workspaceId === workspaceId,
+    );
+    flushSync(() =>
+      root.render(
+        <ImageViewer
+          workspaceId={workspaceId}
+          filePath="failed-image.png"
+          version="1"
+          stateKey="toast-fixture"
+          openPreview={async () => {
+            throw new Error('preview denied');
+          }}
+        />,
+      ),
+    );
+    await wait();
+    const errorToast = toast
+      .getHistory()
+      .find((entry) => entry.id === 'image-preview:toast-fixture');
+    check('image read failures produce a toast', errorToast?.type === 'error');
+    check(
+      'image read errors are absent from the main content',
+      !!errorToast && !probe.textContent?.includes(String(errorToast.title)),
+    );
+  } finally {
+    root.unmount();
+    probe.remove();
+  }
 }
 run()
   .then(() => console.log(`TOOL_LAYOUT:PASS ${checks.length} checks`))

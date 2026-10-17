@@ -333,13 +333,20 @@ export class FileManager {
     }
   }
 
-  /** Only Main may call this after authorizing the canonical path; no external write API exists. */
-  async openExternal(workspaceId: WorkspaceId, path: string, ownerId: string) {
+  /** Main authorizes local paths; SSH reads use the remote user's filesystem permissions. */
+  async openExternal(
+    workspaceId: WorkspaceId,
+    path: string,
+    ownerId: string,
+    canonicalize = false,
+  ) {
     await this.workspaceRoot(workspaceId);
     if (this.previewsClosed || this.externalFiles.size >= 128)
       throw new Error('External file limit reached.');
-    if (!isAbsolute(path) || path !== (await realpath(path)))
-      throw new Error('External path is not canonical.');
+    if (!isAbsolute(path)) throw new Error('External path must be absolute.');
+    const canonical = await realpath(path);
+    if (!canonicalize && path !== canonical) throw new Error('External path is not canonical.');
+    path = canonical;
     const before = await lstat(path);
     if (!before.isFile() || before.isSymbolicLink())
       throw new Error('External file is unavailable.');

@@ -109,7 +109,6 @@ import { cn } from '@hearth/ui/lib/utils';
 import 'katex/dist/katex.min.css';
 import {
   memo,
-  useContext,
   type CSSProperties,
   useCallback,
   useEffect,
@@ -3374,10 +3373,11 @@ function ToolActivityList({
 }
 
 /** Keeps file navigation and disclosure as separate controls with a complete copyable path. */
-function ToolPathChip({ path }: { path: ChatToolPathPresentation }) {
+function ToolPathChip({ path, threadId }: { path: ChatToolPathPresentation; threadId: ThreadId }) {
   const { t } = useTranslation();
-  const toolContext = useContext(ChatToolContext);
-  const openFile = useAppStore((state) => state.openFile);
+  const { workspaceId, onOpenFile } = useChatToolWorkspace(threadId);
+  const external = !path.relativePath && /^(?:\/|[A-Za-z]:[\\/])/.test(path.fullPath);
+  const canOpen = !path.directory && Boolean(path.relativePath || (workspaceId && external));
   const content = (
     <>
       <FileTypeIcon
@@ -3392,7 +3392,7 @@ function ToolPathChip({ path }: { path: ChatToolPathPresentation }) {
   );
   return (
     <span className="group/path flex min-w-0 max-w-full items-center gap-0.5">
-      {path.relativePath && !path.directory ? (
+      {canOpen ? (
         <button
           type="button"
           className="flex min-w-0 items-center gap-1 rounded-md bg-muted/55 px-1.5 py-0.5 text-left text-foreground/80 hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -3400,12 +3400,7 @@ function ToolPathChip({ path }: { path: ChatToolPathPresentation }) {
           aria-label={t('chatResponse.openFilePath', { path: path.displayPath })}
           onClick={(event) => {
             event.stopPropagation();
-            if (toolContext) toolContext.onOpenFile(path.relativePath!);
-            else
-              void openFile(
-                path.relativePath!,
-                path.relativePath!.split('/').at(-1) ?? path.relativePath!,
-              );
+            onOpenFile(path.relativePath ?? path.fullPath);
           }}
           onKeyDown={(event) => event.stopPropagation()}
         >
@@ -3483,7 +3478,9 @@ const ToolActivityRow = memo(function ToolActivityRow({
         : tool.changedFiles?.length === 1
           ? tool.changedFiles[0]
           : undefined
-      : tool?.itemType === 'file-read' || (tool?.action === 'read' && tool.itemType !== 'command')
+      : tool?.itemType === 'file-read' ||
+          tool?.itemType === 'image-view' ||
+          (tool?.action === 'read' && tool.itemType !== 'command')
         ? tool.target
         : undefined,
     workspacePath,
@@ -3622,7 +3619,7 @@ const ToolActivityRow = memo(function ToolActivityRow({
             {t('toolDetails.waitingForWebDetails')}
           </span>
         ) : toolPath ? (
-          <ToolPathChip path={toolPath} />
+          <ToolPathChip path={toolPath} threadId={activity.threadId} />
         ) : search ? (
           <span
             className="min-w-0 flex-1 truncate text-muted-foreground"
@@ -3813,7 +3810,7 @@ function CommandActivityRows({
                 </span>
               </span>
               {path ? (
-                <ToolPathChip path={path} />
+                <ToolPathChip path={path} threadId={activity.threadId} />
               ) : (
                 <span className="min-w-0 flex-1 truncate text-muted-foreground" title={target}>
                   {target}

@@ -31,6 +31,8 @@ import {
   ExternalFileAccessSchema,
   ExternalFileOpenInputSchema,
   ExternalFileAccessInputSchema,
+  ExternalPathInspectInputSchema,
+  ExternalPathMetadataSchema,
 } from './files.ts';
 import { WebsiteFaviconInputSchema, WebsiteFaviconResultSchema } from './website.ts';
 import {
@@ -465,8 +467,13 @@ export const RuntimeRequestSchema = z.discriminatedUnion('method', [
   request('files.search', FileSearchInputSchema),
   request(
     'files.external.open',
-    ExternalFileOpenInputSchema.extend({ ownerId: z.string().min(1) }),
+    ExternalFileOpenInputSchema.extend({
+      ownerId: z.string().min(1),
+      canonicalize: z.boolean().optional(),
+    }),
   ),
+  request('files.external.context', z.object({ workspaceId: WorkspaceIdSchema })),
+  request('files.external.inspect', ExternalPathInspectInputSchema),
   request(
     'files.external.preview',
     ExternalFileAccessInputSchema.extend({ ownerId: z.string().min(1) }),
@@ -798,6 +805,8 @@ export const RuntimeResultSchemas = {
   'files.search': FileSearchResultSchema,
   'files.read': FileReadResultSchema,
   'files.external.open': ExternalFileAccessSchema,
+  'files.external.context': ExecutionHostSchema,
+  'files.external.inspect': z.array(ExternalPathMetadataSchema),
   'files.external.preview': FilePreviewResourceSchema,
   'files.external.target': NativeFileTargetSchema,
   'files.external.close': z.null(),

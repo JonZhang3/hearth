@@ -62,7 +62,6 @@ import { AgentHistoryReadSchema } from '@hearth/contracts';
 import { ChatActionSchema } from '@hearth/contracts';
 import { mkdirSync } from 'node:fs';
 import { ExternalFileAccessController } from './external-file-access';
-import { inspectExternalPaths } from './external-path-metadata';
 import {
   ExternalFileOpenInputSchema,
   ExternalPathInspectInputSchema,
@@ -2265,7 +2264,7 @@ function registerDesktopHandlers(): void {
     await (
       await requireRuntimeClient()
     ).request('workspaceSession.get', { workspaceId: value.workspaceId });
-    return inspectExternalPaths(value.paths);
+    return (await requireRuntimeClient()).request('files.external.inspect', value);
   });
   ipcMain.handle('hearth:files:external:open', async (event, input: unknown) => {
     assertTrustedSender(event);
@@ -2273,13 +2272,12 @@ function registerDesktopHandlers(): void {
     const client = await requireRuntimeClient();
     const ownerId = String(event.sender.id);
     const frame = event.senderFrame;
-    await client.request('workspaceSession.get', { workspaceId: value.workspaceId });
+    const host = await client.request('files.external.context', { workspaceId: value.workspaceId });
     trackFileOwner(event.sender, client);
-    const canonical = await externalFileAccess.authorize(
-      ownerId,
-      value.workspaceId,
-      value.absolutePath,
-    );
+    const canonical =
+      host.kind === 'ssh'
+        ? value.absolutePath
+        : await externalFileAccess.authorize(ownerId, value.workspaceId, value.absolutePath);
     if (!canonical) return null;
     if (event.sender.isDestroyed() || !frame || frame.isDestroyed())
       throw new Error('File window closed.');
@@ -2287,6 +2285,7 @@ function registerDesktopHandlers(): void {
       ...value,
       absolutePath: canonical,
       ownerId,
+      canonicalize: host.kind === 'ssh',
     });
     if (event.sender.isDestroyed() || frame.isDestroyed()) {
       await client.request('files.external.close', { accessId: access.accessId, ownerId });

@@ -2,6 +2,7 @@ import { userErrorMessage } from '../../user-error-message';
 import { MarkdownPreview } from './markdown-preview';
 import type { ExternalFileAccess, FileTab } from '@hearth/contracts';
 import { Button } from '@hearth/ui/components/button';
+import { toast } from '@hearth/ui/components/sonner';
 import { Skeleton } from '@hearth/ui/components/skeleton';
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -35,7 +36,7 @@ const ignoreChange = () => {};
 export function ExternalFileEditor({ tab }: { tab: FileTab }) {
   const { t } = useTranslation();
   const [access, setAccess] = useState<ExternalFileAccess>();
-  const [error, setError] = useState<string>();
+  const [failed, setFailed] = useState(false);
   const [retry, setRetry] = useState(0);
   const revision = usePreviewRuntimeRevision();
   const accessRevision = useExternalFileAccessRevision(tab.id);
@@ -46,7 +47,7 @@ export function ExternalFileEditor({ tab }: { tab: FileTab }) {
     let active = true;
     let owned: ExternalFileAccess | undefined;
     setAccess(undefined);
-    setError(undefined);
+    setFailed(false);
     const pending = consumeExternalFileAccess(tab.id);
     void (
       pending
@@ -55,15 +56,26 @@ export function ExternalFileEditor({ tab }: { tab: FileTab }) {
     )
       .then((value) => {
         if (!value) {
-          if (active) setError(t('chatFileLink.accessCancelled'));
+          if (active) {
+            setFailed(true);
+            toast.error(t('chatFileLink.accessCancelled'), { id: `external-file:${tab.id}` });
+          }
           return;
         }
         owned = value;
-        if (active) setAccess(value);
-        else void window.hearth.files.external.close(value.accessId).catch(() => undefined);
+        if (active) {
+          setAccess(value);
+          if (value.result.kind === 'unsupported-binary')
+            toast.error(t('chatFileLink.unsupportedBinary'), { id: `external-file:${tab.id}` });
+        } else void window.hearth.files.external.close(value.accessId).catch(() => undefined);
       })
       .catch((reason) => {
-        if (active) setError(userErrorMessage(reason, 'userErrors.files'));
+        if (active) {
+          setFailed(true);
+          toast.error(userErrorMessage(reason, 'userErrors.files'), {
+            id: `external-file:${tab.id}`,
+          });
+        }
       });
     return () => {
       active = false;
@@ -93,22 +105,16 @@ export function ExternalFileEditor({ tab }: { tab: FileTab }) {
       (kind === 'markdown' && result.size <= 300 * 1024));
   const fallback = <Skeleton className="h-full w-full rounded-none" />;
   let body;
-  if (error)
+  if (failed)
     body = (
-      <div className="flex h-full flex-col items-center justify-center gap-3 p-4 text-destructive">
-        <span>{error}</span>
+      <div className="flex h-full items-center justify-center p-4">
         <Button variant="outline" size="sm" onClick={() => setRetry((value) => value + 1)}>
           {t('chatFileLink.retry')}
         </Button>
       </div>
     );
   else if (!result) body = fallback;
-  else if (result.kind === 'unsupported-binary')
-    body = (
-      <div className="flex h-full items-center justify-center text-muted-foreground">
-        {t('chatFileLink.unsupportedBinary')}
-      </div>
-    );
+  else if (result.kind === 'unsupported-binary') body = null;
   else if (result.kind === 'binary-preview')
     body =
       result.mimeType === 'application/pdf' ? (

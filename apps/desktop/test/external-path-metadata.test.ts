@@ -3,7 +3,7 @@ import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { ExternalPathInspectInputSchema } from '@hearth/contracts';
-import { inspectExternalPaths } from '../src/main/external-path-metadata';
+import { inspectExternalPaths } from '../../../packages/runtime/src/external-path-metadata';
 
 describe('External path metadata', () => {
   test.skipIf(isAbsolute('C:/code/project'))(

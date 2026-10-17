@@ -3,15 +3,15 @@ import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ChatActivity } from '@hearth/contracts';
 import { Button } from '@hearth/ui/components/button';
+import { toast } from '@hearth/ui/components/sonner';
 import { CopyFeedbackButton } from '../../components/copy-feedback-button';
 import { AgentCode, type AgentCodeLanguage } from '@hearth/ui/components/agents/agent-code';
 import { cn } from '@hearth/ui/lib/utils';
-import { resolveChatFileLink } from './chat-file-links';
 import { ChatMarkdown, ExternalMarkdownLink } from './chat-markdown';
 import { webSearchUrl } from '@hearth/core';
 import type { ProviderWebSearch } from '@hearth/contracts';
 import { useChatToolWorkspace } from './chat-tool-context';
-import { resolveChatToolPresentation } from './chat-tool-presentation';
+import { resolveChatToolPath, resolveChatToolPresentation } from './chat-tool-presentation';
 import { resolveChatToolFileChanges, type ChatToolFileChange } from './chat-tool-diff';
 
 const DiffCard = lazy(() =>
@@ -32,12 +32,12 @@ export function ChatToolDetails({
   const tool = resolveChatToolPresentation(activity);
   const { workspaceId, workspacePath, onOpenFile } = useChatToolWorkspace(activity.threadId);
   const [preview, setPreview] = useState<string>();
-  const [error, setError] = useState('');
   const [nativeImage, setNativeImage] = useState<string>();
-  const imagePath =
-    tool?.itemType === 'image-view' && tool.target && workspacePath
-      ? resolveChatFileLink(tool.target, workspacePath)?.relativePath
-      : undefined;
+  const imageTarget =
+    tool?.itemType === 'image-view' ? resolveChatToolPath(tool.target, workspacePath) : undefined;
+  const imagePath = imageTarget?.relativePath;
+  const externalImage =
+    workspaceId && imageTarget && !imagePath && /^(?:\/|[A-Za-z]:[\\/])/.test(imageTarget.fullPath);
   useEffect(() => {
     const controller = new AbortController();
     let url: string | undefined;
@@ -51,13 +51,14 @@ export function ChatToolDetails({
           setNativeImage(url);
         })
         .catch(() => {
-          if (!controller.signal.aborted) setError(t('chatResponse.imageUnavailable'));
+          if (!controller.signal.aborted)
+            toast.error(t('chatResponse.imageUnavailable'), { id: `tool-image:${activity.id}` });
         });
     return () => {
       controller.abort();
       if (url) URL.revokeObjectURL(url);
     };
-  }, [active, workspaceId, imagePath, t]);
+  }, [active, workspaceId, imagePath, activity.id, t]);
   if (tool?.itemType === 'command') {
     const output = tool.detail ?? activity.detail ?? tool.outputDelta ?? '';
     return (
@@ -66,17 +67,7 @@ export function ChatToolDetails({
   }
   if (tool?.itemType === 'file-change') {
     const changes = resolveChatToolFileChanges(activity, tool);
-    return (
-      <FileChangeToolDetails
-        changes={changes}
-        onOpenFile={(path) => {
-          const relativePath = workspacePath
-            ? (resolveChatFileLink(path, workspacePath)?.relativePath ?? path)
-            : path;
-          onOpenFile(relativePath);
-        }}
-      />
-    );
+    return <FileChangeToolDetails changes={changes} onOpenFile={onOpenFile} />;
   }
   if (tool?.webSearch) {
     return <WebSearchToolDetails web={tool.webSearch} detail={detail} />;
@@ -125,6 +116,18 @@ export function ChatToolDetails({
           />
         </button>
       ) : null}
+      {externalImage ? (
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          className="font-normal"
+          aria-label={t('chatResponse.openFilePath', { path: imageTarget.fullPath })}
+          onClick={() => onOpenFile(imageTarget.fullPath)}
+        >
+          {t('chatResponse.previewImage')}
+        </Button>
+      ) : null}
       {structured ? (
         <ToolCodeSection label={t('toolDetails.result')} code={structured} language="json" copy />
       ) : null}
@@ -163,7 +166,11 @@ export function ChatToolDetails({
                 src={url}
                 alt={t('chatResponse.previewImage')}
                 className="max-h-32 max-w-48 rounded-md object-contain"
-                onError={() => setError(t('chatResponse.imageUnavailable'))}
+                onError={() =>
+                  toast.error(t('chatResponse.imageUnavailable'), {
+                    id: `tool-image:${activity.id}`,
+                  })
+                }
               />
             </button>
           );
@@ -183,7 +190,6 @@ export function ChatToolDetails({
           />
         </button>
       ) : null}
-      {error ? <p className="text-muted-foreground">{error}</p> : null}
     </div>
   );
 }

@@ -55,6 +55,7 @@ import { ChatAgentMcpServer } from './chat-agent-mcp-server.ts';
 import { ScriptManager } from './script-manager.ts';
 import { ResourceMonitor } from './resource-monitor.ts';
 import { collectResourceInventory } from './resource-inventory.ts';
+import { inspectExternalPaths } from './external-path-metadata.ts';
 
 /** Coordinates the first-stage product modules exposed over the runtime seam. */
 export class RuntimeHost {
@@ -312,6 +313,8 @@ export class RuntimeHost {
   }
 
   private async handleLocalRequest(request: RuntimeRequest): Promise<unknown> {
+    if (request.method === 'files.external.context')
+      return resolveWorkspaceBinding(this.storage, request.params.workspaceId).host;
     if (request.method === 'browser.network.prepare') {
       const { host } = resolveWorkspaceBinding(this.storage, request.params.workspaceId);
       return host.kind === 'ssh'
@@ -901,7 +904,11 @@ export class RuntimeHost {
           request.params.workspaceId,
           request.params.absolutePath,
           request.params.ownerId,
+          request.params.canonicalize,
         );
+      case 'files.external.inspect':
+        resolveWorkspaceBinding(this.storage, request.params.workspaceId);
+        return inspectExternalPaths(request.params.paths);
       case 'files.external.preview':
         return this.files.openExternalPreview(request.params.ownerId, request.params.accessId);
       case 'files.external.target':

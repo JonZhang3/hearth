@@ -1,4 +1,5 @@
 import { userErrorMessage } from '../../user-error-message';
+import { toast } from '@hearth/ui/components/sonner';
 import { FILE_PREVIEW_CHUNK_BYTES, type WorkspaceId } from '@hearth/contracts';
 import {
   openFilePreview,
@@ -46,14 +47,12 @@ export function PdfViewer({
   const findRef = useRef<PDFFindController | null>(null);
   const [scale, setScale] = useState(restored?.scale ?? 1);
   const [query, setQuery] = useState(restored?.query ?? '');
-  const [error, setError] = useState<string>();
   const queryRef = useRef(query);
   const scaleRef = useRef(scale);
   queryRef.current = query;
   scaleRef.current = scale;
 
   useEffect(() => {
-    setError(undefined);
     const container = containerRef.current;
     const viewerElement = viewerRef.current;
     if (!container || !viewerElement) return;
@@ -83,7 +82,10 @@ export function PdfViewer({
           return;
         }
         const fail = (reason: unknown) => {
-          if (!cancelled) setError(userErrorMessage(reason, 'userErrors.preview'));
+          if (!cancelled)
+            toast.error(userErrorMessage(reason, 'userErrors.preview'), {
+              id: `pdf-preview:${stateKey}`,
+            });
           void loadingTask?.destroy();
           void opened.close();
         };
@@ -143,7 +145,10 @@ export function PdfViewer({
         return undefined;
       })
       .catch((reason) => {
-        if (!cancelled) setError(userErrorMessage(reason, 'userErrors.preview'));
+        if (!cancelled)
+          toast.error(userErrorMessage(reason, 'userErrors.preview'), {
+            id: `pdf-preview:${stateKey}`,
+          });
         void loadingTask?.destroy();
         void preview?.close();
       });
@@ -189,11 +194,6 @@ export function PdfViewer({
   };
   return (
     <div className="relative flex h-full min-h-0 flex-col">
-      {error ? (
-        <div className="absolute inset-0 z-10 flex items-center justify-center bg-background p-4 text-sm text-destructive">
-          {error}
-        </div>
-      ) : null}
       <div className="flex items-center gap-2 border-b px-3 py-1.5">
         <Input
           className="h-8 max-w-64"

@@ -1,4 +1,6 @@
 import { userErrorMessage } from '../../user-error-message';
+import { useTranslation } from 'react-i18next';
+import { toast } from '@hearth/ui/components/sonner';
 import {
   Cancel01Icon,
   Image01Icon,
@@ -43,6 +45,7 @@ export function ImageViewer({
   stateKey: string;
   openPreview?: () => Promise<import('./file-preview-resource').OpenFilePreview>;
 }) {
+  const { t } = useTranslation();
   const runtimeRevision = usePreviewRuntimeRevision();
   const restored = useMemo(() => readImageViewerSessionState(stateKey), [stateKey]);
   const [zoom, setZoom] = useState(restored?.zoom ?? 1);
@@ -64,12 +67,10 @@ export function ImageViewer({
       });
   }, [restored, stateKey]);
   const [source, setSource] = useState<string>();
-  const [error, setError] = useState<string>();
   useEffect(() => {
     const controller = new AbortController();
     let url: string | undefined;
     setSource(undefined);
-    setError(undefined);
     void (openPreview ? openPreview() : openFilePreview(workspaceId, filePath))
       .then((preview) => readPreviewBlob(preview, controller.signal))
       .then((blob) => {
@@ -78,7 +79,10 @@ export function ImageViewer({
         setSource(url);
       })
       .catch((reason) => {
-        if (!controller.signal.aborted) setError(userErrorMessage(reason, 'userErrors.preview'));
+        if (!controller.signal.aborted)
+          toast.error(userErrorMessage(reason, 'userErrors.preview'), {
+            id: `image-preview:${stateKey}`,
+          });
       });
     return () => {
       controller.abort();
@@ -109,12 +113,13 @@ export function ImageViewer({
   );
   const image = (
     <div className="flex min-h-full min-w-full items-center justify-center p-4">
-      {error ? (
-        <span className="text-sm text-destructive">{error}</span>
-      ) : source ? (
+      {source ? (
         <img
           src={source}
           alt={name}
+          onError={() =>
+            toast.error(t('chatResponse.imageUnavailable'), { id: `image-preview:${stateKey}` })
+          }
           className="block max-w-none object-contain"
           style={{ width: `${zoom * 100}%`, maxHeight: zoom <= 1 ? '100%' : undefined }}
         />

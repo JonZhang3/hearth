@@ -74,8 +74,9 @@ function remoteGatewayFixture(
     onClose: (listener: () => void) => {
       onRelayClose = listener;
     },
-    close: () => undefined,
+    close: (): void => undefined,
   };
+  const installer = { attach: async () => relay };
   const gateway = new RemoteWorkspaces(
     storage,
     events,
@@ -89,13 +90,14 @@ function remoteGatewayFixture(
       connect: async () => undefined,
       requireTransport: () => ({}),
     } as unknown as SshConnectionManager,
-    { attach: async () => relay } as unknown as RemoteRelayInstaller,
+    installer as unknown as RemoteRelayInstaller,
     RuntimeInstanceIdSchema.parse('routing-test'),
   );
   return {
     storage,
     gateway,
     relay,
+    installer,
     observed,
     envelopes,
     requests,
@@ -123,6 +125,229 @@ function remoteGatewayFixture(
     },
   };
 }
+
+test('external file access and preview capabilities stay on their SSH host until released', async () => {
+  const accessId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const resourceId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  let failCleanup = false;
+  let cleanupAttempts = 0;
+  const fixture = remoteGatewayFixture(async (method) => {
+    if (method === 'files.preview.closeOwner') {
+      cleanupAttempts += 1;
+      if (failCleanup) throw new Error('SSH unavailable');
+      return null;
+    }
+    if (method === 'files.external.open') return { accessId, absolutePath: '/tmp/remote-only.png' };
+    if (method === 'files.external.preview')
+      return { resourceId, version: 'remote-version', size: 8, mimeType: 'image/png' };
+    if (method === 'files.preview.read') return new Uint8Array([1, 2, 3]);
+    if (method === 'files.external.inspect')
+      return [{ path: '/tmp/remote-only.png', pathKind: 'file' }];
+    return null;
+  });
+  const route = (method: string, params: unknown) =>
+    fixture.gateway.route(
+      RuntimeRequestSchema.parse({
+        kind: 'request',
+        id: crypto.randomUUID(),
+        method,
+        params,
+      }),
+    );
+  const open = () =>
+    route('files.external.open', {
+      workspaceId: remoteId,
+      absolutePath: '/tmp/remote-only.png',
+      ownerId: 'window-1',
+      canonicalize: true,
+    });
+  try {
+    assert.deepEqual(
+      (
+        await route('files.external.inspect', {
+          workspaceId: remoteId,
+          paths: ['/tmp/remote-only.png'],
+        })
+      )?.result,
+      [{ path: '/tmp/remote-only.png', pathKind: 'file' }],
+    );
+    await open();
+    await assert.rejects(route('files.external.close', { accessId, ownerId: 'other-window' }), {
+      code: 'FILE_ACCESS_EXPIRED',
+    });
+    assert.equal(
+      (await route('files.external.preview', { accessId, ownerId: 'window-1' }))?.handled,
+      true,
+    );
+    assert.deepEqual(
+      (
+        await route('files.preview.read', {
+          resourceId,
+          version: 'remote-version',
+          offset: 0,
+          length: 3,
+          ownerId: 'window-1',
+        })
+      )?.result,
+      new Uint8Array([1, 2, 3]),
+    );
+    await assert.rejects(route('files.external.target', { accessId, ownerId: 'window-1' }), {
+      code: 'REMOTE_NATIVE_FILE_UNAVAILABLE',
+    });
+    await route('files.external.close', { accessId, ownerId: 'window-1' });
+    assert.equal(
+      await route('files.external.preview', { accessId, ownerId: 'window-1' }),
+      undefined,
+    );
+    assert.equal(
+      await route('files.preview.close', { resourceId, ownerId: 'window-1' }),
+      undefined,
+    );
+
+    // Even an access that never created a preview must be released with its window.
+    await open();
+    await route('files.preview.closeOwner', { ownerId: 'window-1' });
+    assert.ok(fixture.requests.some(({ method }) => method === 'files.preview.closeOwner'));
+    assert.equal(
+      await route('files.external.preview', { accessId, ownerId: 'window-1' }),
+      undefined,
+    );
+    await open();
+    failCleanup = true;
+    cleanupAttempts = 0;
+    await route('files.preview.closeOwner', { ownerId: 'window-1' });
+    assert.equal(cleanupAttempts, 1);
+    failCleanup = false;
+    await route('files.external.inspect', {
+      workspaceId: remoteId,
+      paths: ['/tmp/remote-only.png'],
+    });
+    assert.equal(
+      cleanupAttempts,
+      2,
+      'window cleanup is retried when the SSH host becomes available',
+    );
+  } finally {
+    fixture.close();
+  }
+});
+
+test('failed cleanup on a newly attached relay closes it and retries on the next connection', async () => {
+  let failCleanup = false;
+  let cleanupAttempts = 0;
+  const fixture = remoteGatewayFixture(async (method) => {
+    if (method === 'files.external.open')
+      return {
+        accessId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+        absolutePath: '/tmp/remote-only.png',
+      };
+    if (method === 'files.preview.closeOwner') {
+      cleanupAttempts += 1;
+      if (failCleanup) throw new HearthRuntimeError('REMOTE_BUSY', 'Cleanup temporarily failed.');
+    }
+    return null;
+  });
+  const route = (method: string, params: unknown) =>
+    fixture.gateway.route(
+      RuntimeRequestSchema.parse({ kind: 'request', id: crypto.randomUUID(), method, params }),
+    );
+  const inspect = () =>
+    route('files.external.inspect', { workspaceId: remoteId, paths: ['/tmp/remote-only.png'] });
+  const attached: Array<typeof fixture.relay> = [];
+  try {
+    await route('files.external.open', {
+      workspaceId: remoteId,
+      absolutePath: '/tmp/remote-only.png',
+      ownerId: 'window-1',
+      canonicalize: true,
+    });
+    failCleanup = true;
+    await route('files.preview.closeOwner', { ownerId: 'window-1' });
+    fixture.disconnect();
+    fixture.installer.attach = async () => {
+      let onClose: () => void = () => undefined;
+      const client = {
+        ...fixture.relay,
+        isClosed: false,
+        onClose: (listener: () => void) => {
+          onClose = listener;
+        },
+        close: () => {
+          client.isClosed = true;
+          onClose();
+        },
+      };
+      attached.push(client);
+      return client;
+    };
+    await assert.rejects(inspect(), { code: 'REMOTE_BUSY' });
+    assert.equal(attached.length, 1);
+    assert.equal(attached[0]!.isClosed, true, 'failed initialization releases the attached relay');
+    failCleanup = false;
+    await inspect();
+    assert.equal(cleanupAttempts, 3, 'failed owner cleanup is retained for the next connection');
+    assert.equal(attached.length, 2);
+    assert.equal(attached[1]!.isClosed, false);
+    await inspect();
+    assert.equal(attached.length, 2, 'the recovered connection is reused');
+    assert.equal(cleanupAttempts, 3, 'successful cleanup is not repeated');
+  } finally {
+    fixture.close();
+  }
+});
+
+test('an older concurrent cleanup cannot discard a newer window cleanup retry', async () => {
+  const cleanup = Array.from({ length: 3 }, () => Promise.withResolvers<null>());
+  const started = Array.from({ length: 3 }, () => Promise.withResolvers<void>());
+  const owners: string[] = [];
+  const fixture = remoteGatewayFixture(async (method, params) => {
+    if (method === 'files.external.open')
+      return { accessId: crypto.randomUUID(), absolutePath: '/tmp/remote-only.png' };
+    if (method === 'files.preview.closeOwner') {
+      const attempt = owners.push(params.ownerId) - 1;
+      started[attempt]?.resolve();
+      return cleanup[attempt]?.promise ?? null;
+    }
+    return null;
+  });
+  const route = (method: string, params: unknown) =>
+    fixture.gateway.route(
+      RuntimeRequestSchema.parse({ kind: 'request', id: crypto.randomUUID(), method, params }),
+    );
+  const inspect = () =>
+    route('files.external.inspect', { workspaceId: remoteId, paths: ['/tmp/remote-only.png'] });
+  try {
+    for (const ownerId of ['window-1', 'window-2'])
+      await route('files.external.open', {
+        workspaceId: remoteId,
+        absolutePath: '/tmp/remote-only.png',
+        ownerId,
+        canonicalize: true,
+      });
+    const first = route('files.preview.closeOwner', { ownerId: 'window-1' });
+    await started[0]!.promise;
+    const concurrent = inspect();
+    await started[1]!.promise;
+    cleanup[0]!.resolve(null);
+    await first;
+
+    // The first flush emptied the old set; this window now owns a new set on the same host.
+    const second = route('files.preview.closeOwner', { ownerId: 'window-2' });
+    await started[2]!.promise;
+    cleanup[1]!.resolve(null);
+    await concurrent;
+    cleanup[2]!.reject(new HearthRuntimeError('REMOTE_BUSY', 'Cleanup temporarily failed.'));
+    await second;
+
+    await inspect();
+    assert.deepEqual(owners, ['window-1', 'window-1', 'window-2', 'window-2']);
+    await inspect();
+    assert.equal(owners.length, 4, 'successful cleanup is removed from the retry queue');
+  } finally {
+    for (const pending of cleanup) pending.resolve(null);
+    fixture.close();
+  }
+});
 
 test('host-scoped relay setup failures reach Workspace status and clear after recovery', async () => {
   const fixture = remoteGatewayFixture();

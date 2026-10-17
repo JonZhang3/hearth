@@ -27,6 +27,7 @@ export function isRemoteRelayMethod(method: string): boolean {
       method,
     ) ||
     /^files\.preview\.(open|read|close|closeOwner)$/.test(method) ||
+    /^files\.external\.(inspect|open|preview|close)$/.test(method) ||
     /^(git|chat|provider|terminal|script)\./.test(method)
   );
 }

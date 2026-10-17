@@ -1,6 +1,7 @@
 import '../src/renderer/index.css';
 import { createRoot } from 'react-dom/client';
 import { WorkspaceIdSchema } from '@hearth/contracts';
+import { toast } from '@hearth/ui/components/sonner';
 import { PdfViewer } from '../src/renderer/features/files/pdf-viewer';
 import { ImageViewer } from '../src/renderer/features/files/image-viewer';
 import { writePdfViewerSessionState } from '../src/renderer/features/files/file-viewer-session-state';
@@ -31,7 +32,11 @@ async function run() {
     </div>,
   );
   const failureDeadline = performance.now() + 10_000;
-  while (!document.body.textContent?.includes('Invalid PDF')) {
+  while (
+    !toast
+      .getHistory()
+      .some((entry) => entry.id === 'pdf-preview:invalid-preview-pdf' && entry.type === 'error')
+  ) {
     if (performance.now() > failureDeadline) throw new Error('Invalid PDF did not report failure');
     await wait(100);
   }

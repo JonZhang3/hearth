@@ -839,6 +839,28 @@ describe('External read-only file access', () => {
     await manager.close();
   });
 
+  test('canonicalizes SSH external paths on their owning filesystem without weakening local authorization', async () => {
+    const { root, manager } = await createFixture();
+    const outside = await mkdtemp(join(tmpdir(), 'hearth-ssh-external-'));
+    temporaryDirectories.push(outside);
+    const path = join(await realpath(outside), 'remote.txt');
+    await writeFile(path, 'remote user content');
+    const alias = join(root, 'remote-link.txt');
+    await symlink(path, alias);
+    await expect(manager.openExternal(workspaceId, alias, 'window-1')).rejects.toThrow('canonical');
+    const access = await manager.openExternal(workspaceId, alias, 'window-1', true);
+    expect(access.absolutePath).toBe(path);
+    expect(access.result).toMatchObject({ kind: 'text', content: 'remote user content' });
+    await expect(manager.openExternalPreview('other-window', access.accessId)).rejects.toThrow(
+      'expired',
+    );
+    await expect(
+      manager.openExternal(workspaceId, join(outside, 'missing.txt'), 'window-1', true),
+    ).rejects.toThrow();
+    await manager.closeExternal('window-1', access.accessId);
+    await manager.close();
+  });
+
   test('rejects replaced files and releases all grants with their owner', async () => {
     const { manager } = await createFixture();
     const outside = await mkdtemp(join(tmpdir(), 'hearth-external-replacement-'));

@@ -191,7 +191,7 @@ export const NotebookRunResultSchema = z.object({
 });
 export type NotebookRunResult = z.infer<typeof NotebookRunResultSchema>;
 
-/** Window-owned read-only access granted by Main after a user opens an external reference. */
+/** Window-owned read-only access; local external references require Main authorization. */
 export const ExternalFileAccessSchema = z.object({
   accessId: z.string().uuid(),
   absolutePath: z.string().min(1).max(32_768),
