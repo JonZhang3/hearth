@@ -4444,6 +4444,7 @@ export class ChatManager {
     return {
       kind: 'chat' as const,
       sortAt: row.sortAt,
+      executionLive: this.sessions.hasResidentSession(thread.id),
       canArchive:
         thread.messageCount > 0 &&
         !thread.activeTurnId &&

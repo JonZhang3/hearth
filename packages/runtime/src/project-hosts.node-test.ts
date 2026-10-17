@@ -55,6 +55,7 @@ function remoteGatewayFixture(
   const requests: Array<{ method: string; params: any; options: any }> = [];
   let receive!: (event: RuntimeEventEnvelope) => void;
   let onGap!: () => void;
+  let onRelayClose: () => void = () => undefined;
   const relay = {
     isClosed: false,
     buildCompatible: true,
@@ -70,7 +71,9 @@ function remoteGatewayFixture(
     resumeEvents: (_cursor: unknown, listener: () => void) => {
       onGap = listener;
     },
-    onClose: () => undefined,
+    onClose: (listener: () => void) => {
+      onRelayClose = listener;
+    },
     close: () => undefined,
   };
   const gateway = new RemoteWorkspaces(
@@ -100,6 +103,10 @@ function remoteGatewayFixture(
     target,
     gap() {
       onGap();
+    },
+    disconnect() {
+      relay.isClosed = true;
+      onRelayClose();
     },
     emit(event: RuntimeEvent, sequence = 1) {
       receive({
@@ -1434,3 +1441,28 @@ for (const outcome of ['saved', 'conflict'] as const)
       fixture.close();
     }
   });
+
+test('remote disconnect revokes execution confirmation without declaring the task finished', async () => {
+  const fixture = remoteGatewayFixture(undefined, async () => ({
+    runtimeInstanceId: 'host-runtime',
+    sequence: 1,
+    items: [{ ...remoteSummary('running-agent', 'working'), executionLive: true }],
+  }));
+  try {
+    await attachGateway(fixture);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(fixture.gateway.summaries()[0]?.executionLive, true);
+    fixture.disconnect();
+    assert.equal(fixture.gateway.summaries()[0]?.executionLive, false);
+    assert.equal(fixture.gateway.summaries()[0]?.activity, 'working');
+    const event = fixture.observed.findLast((event) => event.type === 'agent.navigation.changed');
+    assert.ok(
+      event?.type === 'agent.navigation.changed' &&
+        event.changes.some(
+          (change) => change.operation === 'upsert' && change.summary.executionLive === false,
+        ),
+    );
+  } finally {
+    fixture.close();
+  }
+});

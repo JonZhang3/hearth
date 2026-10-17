@@ -44,6 +44,7 @@ export type SessionStartInput = StartSessionInput & {
 export class SessionManager {
   private readonly removedSessions = new Map<ThreadId, ProviderSession>();
   private readonly residentIds = new Set<ThreadId>();
+  private readonly startingIds = new Set<ThreadId>();
   private readonly pendingCleanup = new Map<ThreadId, number>();
   constructor(
     private readonly providers: ProviderRegistry,
@@ -85,13 +86,18 @@ export class SessionManager {
           : null;
     const adapter = this.providers.get(input.providerInstanceId, providerAccountId);
     const hadLocalThread = Boolean(this.storage.getChatThread?.(threadId));
-    const started = await adapter.startSession({ ...input, threadId });
-    const session = { ...started, providerAccountId };
-    this.residentIds.add(threadId);
-    // A local removal may finish while the Provider is starting the session.
-    if (!hadLocalThread || this.storage.getChatThread?.(threadId))
-      this.storage.saveSession(session);
-    return session;
+    this.startingIds.add(threadId);
+    try {
+      const started = await adapter.startSession({ ...input, threadId });
+      const session = { ...started, providerAccountId };
+      this.residentIds.add(threadId);
+      // A local removal may finish while the Provider is starting the session.
+      if (!hadLocalThread || this.storage.getChatThread?.(threadId))
+        this.storage.saveSession(session);
+      return session;
+    } finally {
+      this.startingIds.delete(threadId);
+    }
   }
 
   async sendTurn(input: SendTurnInput): Promise<TurnStartResult> {
@@ -317,6 +323,14 @@ export class SessionManager {
         recoveryStartedAt,
       });
     }
+  }
+
+  /** Historical database rows alone never prove that an execution is live. */
+  hasResidentSession(threadId: ThreadId): boolean {
+    if (this.startingIds.has(threadId)) return true;
+    if (!this.residentIds.has(threadId)) return false;
+    const session = this.storage.getSession(threadId);
+    return !!session && this.sessionAdapter(session)?.hasSession(threadId) === true;
   }
 
   /** Lists only sessions made resident by this Runtime, without scanning historical records. */

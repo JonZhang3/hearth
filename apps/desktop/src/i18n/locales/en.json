@@ -1711,6 +1711,36 @@
         "design": "Design and creation",
         "other": "Other"
       }
+    },
+    "power": {
+      "title": "Prevent sleep while running",
+      "description": "Keep tasks running, even when the screen turns off.",
+      "lidTitle": "Keep running with the lid closed",
+      "loading": "Loading power settings…",
+      "retry": "Retry",
+      "platform": {
+        "darwin": "Sleep prevention does not override lid-close sleep. Closed-lid behavior follows macOS settings.",
+        "win32": "To keep running with the lid closed, set the system lid-close action to “Do nothing” for both battery and plugged-in power.",
+        "linux": "Request sleep and lid-switch inhibition while Agents run. Availability depends on system services and permissions.",
+        "other": "Closed-lid operation is not available on this platform."
+      },
+      "states": {
+        "off": "Off",
+        "waiting": "Enabled, waiting for an Agent task",
+        "requesting": "Requesting sleep prevention…",
+        "requested": "Sleep prevention requested",
+        "failed": "Request failed",
+        "unsupported": "Not available"
+      },
+      "errors": {
+        "unavailable": "The required system command is not installed.",
+        "permission": "System policy denied the request. No administrator access will be requested.",
+        "service": "Could not request sleep prevention. Retrying while tasks run.",
+        "release": "Could not confirm release of the sleep request. Retrying.",
+        "sync": "Could not confirm current Agent activity. Retrying.",
+        "load": "Could not load power settings.",
+        "save": "Could not save power settings. Your previous preferences are unchanged."
+      }
     }
   },
   "shortcuts": {

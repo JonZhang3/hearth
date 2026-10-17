@@ -48,7 +48,14 @@ export function SettingsPage() {
   );
 
   const searchItems = useMemo(
-    () => buildSettingsSearchItems(t, entries, externalApplications, skillInventory?.skills ?? []),
+    () =>
+      buildSettingsSearchItems(
+        t,
+        entries,
+        externalApplications,
+        skillInventory?.skills ?? [],
+        window.hearth.getPlatform(),
+      ),
     [entries, externalApplications, skillInventory, t],
   );
   const searchResults = useMemo(

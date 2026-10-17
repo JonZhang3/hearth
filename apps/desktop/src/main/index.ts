@@ -1,3 +1,7 @@
+import { PowerPreferencesPatchSchema } from '@hearth/contracts';
+import { PowerService } from './power-service';
+import { PowerAgentObserver } from './power-agent-observer';
+import { readPowerPreferences, writePowerPreferences } from './power-preferences';
 import { GitExportPatchInputSchema, TurnChangesInputSchema } from '@hearth/contracts';
 import { SkillsCliHost } from './skills-cli';
 import {
@@ -46,6 +50,7 @@ import {
   nativeImage,
   nativeTheme,
   powerMonitor,
+  powerSaveBlocker,
   screen,
   session,
   shell,
@@ -263,6 +268,10 @@ const runtimeGitWatchedWorkspaces = new Set<WorkspaceId>();
 const runtimeGitWatchStarts = new Map<WorkspaceId, Promise<void>>();
 const boundWatchOwners = new Set<number>();
 let runtimeReadyCount = 0;
+let powerService: PowerService | undefined;
+const powerAgents = new PowerAgentObserver((count, failed) =>
+  powerService?.setWorkingCount(count, failed),
+);
 let hostSuspended = false;
 let hostLocked = false;
 let hostLowPower = false;
@@ -810,6 +819,7 @@ function startRuntime(): void {
       if (mcpRendererReady) child.postMessage({ type: 'mcp.renderer.ready' });
       runtimeClient?.close();
       runtimeClient = new RuntimeClient(port2);
+      powerAgents.connect(runtimeClient, message.runtimeInstanceId);
       updateProviderHostPower();
       activeRuntimeInstanceId = message.runtimeInstanceId;
       if (recovering) mainWindow?.webContents.send('hearth:lifecycle:runtime-restart');
@@ -861,6 +871,7 @@ function startRuntime(): void {
 
   child.on('exit', (code) => {
     if (runtimeProcess !== child) return;
+    powerAgents.disconnect();
     terminalLinkAccess.clear();
     externalFileAccess.clear();
     if (runtimeStabilityTimer) {
@@ -1078,6 +1089,14 @@ async function copyNativeEntryToClipboard(absolutePath: string): Promise<void> {
 
 /** Registers the narrow desktop interface used by the sandboxed Renderer. */
 function registerDesktopHandlers(): void {
+  ipcMain.handle('hearth:power:get', (event) => {
+    assertTrustedSender(event);
+    return powerService!.getStatus();
+  });
+  ipcMain.handle('hearth:power:update', (event, patch: unknown) => {
+    assertTrustedSender(event);
+    return powerService!.update(PowerPreferencesPatchSchema.parse(patch));
+  });
   ipcMain.handle('hearth:notification:dispatch', (event, input: unknown) => {
     assertTrustedSender(event);
     return notificationService.dispatch(SystemNotificationRequestSchema.parse(input));
@@ -3085,6 +3104,16 @@ void app.whenReady().then(async () => {
   applyApplicationIconTheme(nativeTheme.shouldUseDarkColors ? 'dark' : 'light');
   desktopLocale = resolveTerminalLinkLocale(app.getPreferredSystemLanguages());
   await initializeMainI18n(desktopLocale);
+  const powerFile = path.join(app.getPath('userData'), 'power-preferences.json');
+  powerService = new PowerService(
+    readPowerPreferences(powerFile),
+    powerSaveBlocker,
+    (preferences) => writePowerPreferences(powerFile, preferences),
+  );
+  powerService.subscribe((status) => {
+    if (mainWindow && !mainWindow.isDestroyed())
+      mainWindow.webContents.send('hearth:power:changed', status);
+  });
   registerDesktopHandlers();
   startRuntime();
   createWindow();
@@ -3095,6 +3124,8 @@ void app.whenReady().then(async () => {
     updateProviderHostPower();
   });
   powerMonitor.on('resume', () => {
+    powerAgents.refresh();
+    powerService?.reconcile();
     hostSuspended = false;
     updateProviderHostPower();
     mainWindow?.webContents.send('hearth:system:resume');
@@ -3147,6 +3178,8 @@ app.on('before-quit', (event) => {
   event.preventDefault();
   if (quitting) return;
   quitting = true;
+  powerAgents.disconnect();
+  powerService?.dispose();
   browserGuests.closeAll();
   if (restartTimer) clearTimeout(restartTimer);
   if (runtimeStabilityTimer) clearTimeout(runtimeStabilityTimer);

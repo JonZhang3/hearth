@@ -635,6 +635,7 @@ describe('Terminal close lifecycle', () => {
         kind: 'terminal',
         sessionId,
         title: 'Review changes',
+        executionLive: true,
         providerKind: 'codex',
         providerInstanceId: 'codex-work',
         activity: 'done',
@@ -642,6 +643,8 @@ describe('Terminal close lifecycle', () => {
         statusSequence: 7,
       }),
     ]);
+    session.agent!.replayed = true;
+    expect(manager.listAgentSummaries([workspaceSession])[0]?.executionLive).toBe(false);
     (manager as unknown as { sessions: Map<string, unknown> }).sessions.clear();
     await manager.closeAll();
     await rm(historyDirectory, { recursive: true, force: true });
@@ -803,6 +806,33 @@ describe('Terminal close lifecycle', () => {
     expect(metadataOnly?.activity).toBe('done');
     expect(metadataOnly?.modelId).toBe('updated-model');
     expect(metadataOnly?.lastResponseAt).toBe(responseAt);
+
+    onAgentUpdate?.({
+      token: 'bridge-token',
+      kind: 'codex',
+      activity: 'working',
+      replayed: true,
+      ended: false,
+    });
+    onAgentUpdate?.({
+      token: 'bridge-token',
+      kind: 'codex',
+      activity: 'idle',
+      metadataOnly: true,
+      modelId: 'new-model',
+      ended: false,
+    });
+    expect(
+      manager.listAgentSummaries([
+        createWorkspaceSession(WorkspaceIdSchema.parse('workspace-completion')),
+      ])[0]?.executionLive,
+    ).toBe(false);
+    onAgentUpdate?.({ token: 'bridge-token', kind: 'codex', activity: 'working', ended: false });
+    expect(
+      manager.listAgentSummaries([
+        createWorkspaceSession(WorkspaceIdSchema.parse('workspace-completion')),
+      ])[0]?.executionLive,
+    ).toBe(true);
 
     sessions.clear();
     await manager.closeAll();

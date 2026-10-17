@@ -967,6 +967,21 @@ export class RemoteWorkspaces {
       client.onClose(() => {
         if (this.relays.get(id) !== operation) return;
         this.relays.delete(id);
+        const changes: AgentNavigationChange[] = [];
+        for (const [key, summary] of this.agentSummaries) {
+          if (!this.ownsWorkspace(summary.workspaceId, id)) continue;
+          const unconfirmed = { ...summary, executionLive: false };
+          this.agentSummaries.set(key, unconfirmed);
+          changes.push({ operation: 'upsert', summary: unconfirmed, active: true });
+        }
+        if (changes.length)
+          this.events.publish({
+            type: 'agent.navigation.changed',
+            eventId: randomUUID(),
+            createdAt: new Date().toISOString(),
+            changes,
+          });
+
         for (const [key, session] of this.remoteTerminals)
           if (
             session.target.kind === 'ssh' &&

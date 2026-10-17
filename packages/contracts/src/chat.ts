@@ -453,6 +453,8 @@ export const WorkspaceAgentActivitySchema = AgentActivitySchema;
 export type WorkspaceAgentActivity = z.infer<typeof WorkspaceAgentActivitySchema>;
 
 const WorkspaceAgentSummaryBaseSchema = z.object({
+  /** Execution confirmed by the owning runtime; absent on older remote hosts. */
+  executionLive: z.boolean().optional(),
   workspaceId: WorkspaceIdSchema,
   title: z.string().min(1),
   providerKind: ProviderKindSchema.nullable(),

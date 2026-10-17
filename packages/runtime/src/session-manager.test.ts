@@ -531,3 +531,18 @@ test('removed sessions retain cleanup ownership without recreating deleted stora
   expect(manager.residentSessions()).toHaveLength(0);
   expect(attempts).toBe(2);
 });
+
+test('power eligibility excludes historical sessions and verifies adopted execution', () => {
+  let alive = true;
+  const adapter = { hasSession: () => alive };
+  const manager = new SessionManager(
+    { get: () => adapter, findAdapter: () => adapter } as never,
+    { getSession: () => session('running') } as never,
+    {} as never,
+  );
+  expect(manager.hasResidentSession(threadId)).toBe(false);
+  manager.adoptFork(session('running'));
+  expect(manager.hasResidentSession(threadId)).toBe(true);
+  alive = false;
+  expect(manager.hasResidentSession(threadId)).toBe(false);
+});

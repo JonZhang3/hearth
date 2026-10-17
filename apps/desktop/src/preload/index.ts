@@ -1,3 +1,9 @@
+import {
+  PowerStatusSchema,
+  PowerPreferencesPatchSchema,
+  type PowerStatus,
+  type PowerPreferencesPatch,
+} from '@hearth/contracts';
 import type {
   GitExportPatchInput,
   GitExportPatchResult,
@@ -710,6 +716,11 @@ export interface HearthDesktopApi {
   readonly terminal: HearthTerminalApi;
   readonly scripts: HearthScriptsApi;
   readonly notifications: HearthNotificationApi;
+  readonly power: {
+    get(): Promise<PowerStatus>;
+    update(patch: PowerPreferencesPatch): Promise<PowerStatus>;
+    onChanged(listener: (status: PowerStatus) => void): () => void;
+  };
   readonly plugins: {
     list(): Promise<import('@hearth/contracts').PluginSummary[]>;
     read(pluginId: string): Promise<import('@hearth/contracts').PluginDetail>;
@@ -1312,6 +1323,21 @@ const desktopApi: HearthDesktopApi = {
   terminal,
   scripts,
   notifications,
+  power: {
+    get: async () => PowerStatusSchema.parse(await ipcRenderer.invoke('hearth:power:get')),
+    update: async (patch) =>
+      PowerStatusSchema.parse(
+        await ipcRenderer.invoke('hearth:power:update', PowerPreferencesPatchSchema.parse(patch)),
+      ),
+    onChanged: (listener) => {
+      const handler = (_event: Electron.IpcRendererEvent, value: unknown) => {
+        const parsed = PowerStatusSchema.safeParse(value);
+        if (parsed.success) listener(parsed.data);
+      };
+      ipcRenderer.on('hearth:power:changed', handler);
+      return () => ipcRenderer.removeListener('hearth:power:changed', handler);
+    },
+  },
   providers,
   chat,
   browser,

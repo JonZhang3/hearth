@@ -355,7 +355,10 @@ export class TerminalManager {
               : {}),
           ...(toolName ? { toolName } : {}),
           ...(toolInput ? { toolInput } : {}),
-          ...(update.replayed ? { replayed: true } : {}),
+          ...(update.replayed ||
+          (update.metadataOnly && !agentIdentityChanged && previous?.replayed)
+            ? { replayed: true }
+            : {}),
         },
       });
       this.publishSession(managed.session);
@@ -833,6 +836,7 @@ export class TerminalManager {
         return [
           {
             kind: 'terminal' as const,
+            executionLive: session.agent.replayed !== true,
             providerSessionId: session.agent.providerSessionId,
             workspaceId: session.workspaceId,
             tabId: session.tabId,

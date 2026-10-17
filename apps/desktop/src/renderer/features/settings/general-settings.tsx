@@ -1,3 +1,4 @@
+import { PowerSettings } from './power-settings';
 import { type ExternalApplicationId } from '@hearth/contracts';
 import { Input } from '@hearth/ui/components/input';
 import {
@@ -186,6 +187,7 @@ export function GeneralSettings() {
             </SelectContent>
           </Select>
         </SettingsRow>
+        <PowerSettings />
       </SettingsSectionPanel>
     </>
   );

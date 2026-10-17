@@ -19,9 +19,18 @@ export function buildSettingsSearchItems(
   entries: readonly ProviderSettingsEntry[],
   externalApplications: readonly AvailableExternalApplication[],
   skills: readonly DiscoveredProviderSkill[],
+  platform?: string,
 ): SettingsSearchItem[] {
   const sectionLabel = (section: SettingsSection) => t(`settings.sections.${section}`);
   const items: SettingsSearchItem[] = [
+    ...(platform === 'linux' ? ['prevent-sleep', 'lid-awake'] : ['prevent-sleep']).map((kind) => ({
+      id: `general-${kind}`,
+      section: 'general' as const,
+      sectionLabel: sectionLabel('general'),
+      label: t(kind === 'prevent-sleep' ? 'settings.power.title' : 'settings.power.lidTitle'),
+      description: t('settings.power.description'),
+      keywords: ['sleep', 'awake', 'power', 'lid', '休眠', '唤醒', '合盖', '熄屏'],
+    })),
     {
       id: 'plugins-overview',
       section: 'plugins',
