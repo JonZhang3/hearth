@@ -269,12 +269,13 @@ export function ChatInteractionPanel({
     });
   };
   const answerActions = question ? (
-    <div className="flex shrink-0 items-center justify-end gap-1.5">
+    <div className="mb-0.5 flex shrink-0 items-center justify-end gap-1.5">
       {canSkip ? (
         <Button
           type="button"
           size="sm"
-          variant="outline"
+          variant="ghost"
+          className="font-normal"
           disabled={busy}
           onClick={skipCurrentQuestion}
         >
@@ -286,6 +287,7 @@ export function ChatInteractionPanel({
           type="button"
           size="sm"
           data-confirm-answer
+          className="font-normal"
           disabled={!valid || busy}
           onClick={confirmCurrentAnswer}
         >
@@ -530,52 +532,22 @@ export function ChatInteractionPanel({
                   })}
                 </div>
                 {question.allowCustom !== false ? (
-                  !question.secret ? (
-                    <div className="flex min-w-0 items-start gap-2 px-2.5">
-                      <span
-                        aria-hidden="true"
-                        className="flex size-6 shrink-0 items-center justify-center rounded-full border border-border bg-background text-muted-foreground"
-                      >
-                        <HugeiconsIcon icon={Edit02Icon} className="size-3.5" />
-                      </span>
-                      <div className="min-w-0 flex-1 space-y-2">
-                        <Textarea
-                          data-question-control
-                          rows={question.multiline ? 3 : 1}
-                          disabled={busy}
-                          aria-labelledby={`question-${activity.id}-${question.id}`}
-                          value={answer?.custom ?? ''}
-                          placeholder={t('chatResponse.customAnswer')}
-                          className="app-scrollbar min-h-8 max-h-48 w-full min-w-0 resize-none overflow-y-auto rounded-xl border bg-transparent p-2.5 text-[length:var(--ui-font-size)] outline-none focus-visible:ring-2 focus-visible:ring-ring md:text-[length:var(--ui-font-size)]"
-                          onChange={(event) =>
-                            save({
-                              answers: {
-                                ...allAnswers,
-                                [question.id]: { selected: [], custom: event.target.value },
-                              },
-                            })
-                          }
-                        />
-                        {answerActions}
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="flex min-w-0 items-center gap-2 px-2.5">
-                      <span
-                        aria-hidden="true"
-                        className="flex size-6 shrink-0 items-center justify-center rounded-full border border-border bg-background text-muted-foreground"
-                      >
-                        <HugeiconsIcon icon={Edit02Icon} className="size-3.5" />
-                      </span>
-                      <input
+                  <div className="flex min-w-0 items-end gap-2 rounded-xl bg-muted/45 px-2.5 py-1.5">
+                    <span
+                      aria-hidden="true"
+                      className="mt-1 grid size-6 shrink-0 self-start place-items-center rounded-full border border-border bg-background text-muted-foreground"
+                    >
+                      <HugeiconsIcon icon={Edit02Icon} className="size-3.5" />
+                    </span>
+                    {!question.secret ? (
+                      <Textarea
                         data-question-control
+                        rows={question.multiline ? 3 : 1}
                         disabled={busy}
                         aria-labelledby={`question-${activity.id}-${question.id}`}
-                        type={question.secret ? 'password' : 'text'}
-                        autoComplete="off"
-                        placeholder={t('chatResponse.customAnswer')}
                         value={answer?.custom ?? ''}
-                        className="h-8 min-w-0 flex-1 rounded-xl border bg-transparent px-2.5 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        placeholder={t('chatResponse.customAnswer')}
+                        className="app-scrollbar max-h-48 min-h-8 min-w-0 flex-1 resize-none overflow-y-auto border-0 bg-transparent px-1 py-1.5 text-[length:var(--ui-font-size)] shadow-none focus-visible:border-transparent focus-visible:ring-0 md:text-[length:var(--ui-font-size)] dark:bg-transparent"
                         onChange={(event) =>
                           save({
                             answers: {
@@ -585,9 +557,28 @@ export function ChatInteractionPanel({
                           })
                         }
                       />
-                      {answerActions}
-                    </div>
-                  )
+                    ) : (
+                      <input
+                        data-question-control
+                        disabled={busy}
+                        aria-labelledby={`question-${activity.id}-${question.id}`}
+                        type="password"
+                        autoComplete="off"
+                        placeholder={t('chatResponse.customAnswer')}
+                        value={answer?.custom ?? ''}
+                        className="h-8 min-w-0 flex-1 border-0 bg-transparent px-1 py-1.5 outline-none"
+                        onChange={(event) =>
+                          save({
+                            answers: {
+                              ...allAnswers,
+                              [question.id]: { selected: [], custom: event.target.value },
+                            },
+                          })
+                        }
+                      />
+                    )}
+                    {answerActions}
+                  </div>
                 ) : needsExplicitConfirmation || canSkip ? (
                   <div className="flex justify-end">{answerActions}</div>
                 ) : null}
