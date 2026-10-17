@@ -184,7 +184,7 @@ function UsageWindowRow({
   return (
     <div className="col-span-2 grid min-h-11 grid-cols-subgrid items-center gap-y-1 text-[length:var(--ui-font-size)] tabular-nums">
       <div className="col-span-2 flex flex-wrap items-baseline gap-x-2 gap-y-1">
-        <span className="font-medium text-muted-foreground">{label}</span>
+        <span className="font-normal text-muted-foreground">{label}</span>
         {countdown ? (
           <span className="text-[length:calc(var(--ui-font-size)-2px)] text-muted-foreground">
             {countdown}
@@ -211,7 +211,7 @@ function UsageWindowRow({
           </div>
         ) : null}
       </div>
-      <span className={cn('text-right font-medium whitespace-nowrap', quotaTone(remaining))}>
+      <span className={cn('text-right font-normal whitespace-nowrap', quotaTone(remaining))}>
         {remaining}%
       </span>
     </div>
@@ -287,6 +287,7 @@ function CodexResetCredits({
         <Button
           size="sm"
           variant="default"
+          className="font-normal"
           style={{ fontSize: 'var(--ui-font-size)' }}
           disabled={busy}
           onClick={() => setConfirmOpen(true)}
@@ -396,7 +397,10 @@ function ProviderUsagePanel({
         />
         <span className="min-w-0 flex-1 truncate font-semibold">{entry.config.displayName}</span>
         {usage?.resetCredits && usage.resetCredits.availableCount > 0 ? (
-          <Badge variant="secondary" className="h-auto min-h-5 text-[length:var(--ui-font-size)]">
+          <Badge
+            variant="secondary"
+            className="h-auto min-h-5 text-[length:var(--ui-font-size)] font-normal"
+          >
             {t('providerUsage.resetCredits', { count: usage.resetCredits.availableCount })}
           </Badge>
         ) : null}
