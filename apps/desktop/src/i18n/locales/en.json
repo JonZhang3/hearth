@@ -701,6 +701,8 @@
     "expandAllAgents": "Show all chats",
     "removeChat": "Remove",
     "archiveChat": "Archive chat",
+    "archivedAnnouncement": "Archived “{{title}}”",
+    "removedAnnouncement": "Removed “{{title}}”",
     "renameAgent": "Rename",
     "agentTitle": "Title",
     "showAgentGroup": "Show all {{count}} agents",

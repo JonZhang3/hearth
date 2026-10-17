@@ -3,7 +3,8 @@ import { toast } from '@hearth/ui/components/sonner';
 import { shortcutTabTarget, adjacentShortcutGroup } from './shortcut-targets';
 import { useEffect } from 'react';
 import { WorkspaceTabGroupIdSchema } from '@hearth/contracts';
-import { useAppStore } from '../../store/app-store';
+import { useAppStore, workspaceAgentSummaryKey } from '../../store/app-store';
+import { runSidebarAgentEffect } from '../shell/sidebar-fx';
 import {
   ShortcutMatcher,
   commandAllowed,
@@ -176,9 +177,11 @@ function perform(
       (agent) => agent.kind === 'chat' && agent.threadId === tab.threadId,
     );
     if (summary)
-      void state
-        .manageAgent(summary, 'archive')
-        .catch((error) => toast.error(userErrorMessage(error, 'userErrors.chat')));
+      void runSidebarAgentEffect(
+        'archive',
+        { key: workspaceAgentSummaryKey(summary), title: summary.title },
+        () => state.manageAgent(summary, 'archive'),
+      ).catch((error) => toast.error(userErrorMessage(error, 'userErrors.chat')));
     return !!summary;
   }
   return false;

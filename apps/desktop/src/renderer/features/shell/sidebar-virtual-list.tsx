@@ -8,6 +8,8 @@ import {
   type RefObject,
 } from 'react';
 
+type ReservedSlot = 'hold' | 'collapse';
+
 interface SidebarVirtualListProps<T> {
   rows: readonly T[];
   scrollRef: RefObject<HTMLDivElement | null>;
@@ -18,6 +20,47 @@ interface SidebarVirtualListProps<T> {
   protectedKeys?: readonly string[];
   overscan?: number;
   onRangeChange?(rows: readonly T[]): void;
+  /** Eases surviving rows into place, for example while a departing row leaves its gap. */
+  animateLayout?: boolean;
+  /**
+   * Keeps an empty slot where a removed key used to be; `collapse` eases it to zero height.
+   * Keys still present in `rows` are unaffected.
+   */
+  reservedSlots?: ReadonlyMap<string, ReservedSlot>;
+}
+
+interface DisplayEntry<T> {
+  key: string;
+  row?: T;
+  size: number;
+  slot?: ReservedSlot;
+}
+
+const NO_SLOTS: ReadonlyMap<string, ReservedSlot> = new Map();
+
+/** Re-inserts reserved removed keys after their nearest surviving predecessor. */
+function withReservedSlots<T>(
+  entries: DisplayEntry<T>[],
+  previous: readonly DisplayEntry<T>[],
+  slots: ReadonlyMap<string, ReservedSlot>,
+): DisplayEntry<T>[] {
+  if (!slots.size) return entries;
+  const present = new Set(entries.map((entry) => entry.key));
+  previous.forEach((entry, index) => {
+    const slot = slots.get(entry.key);
+    if (!slot || present.has(entry.key)) return;
+    let insertAt = 0;
+    for (let before = index - 1; before >= 0; before--) {
+      const position = entries.findIndex((candidate) => candidate.key === previous[before]!.key);
+      if (position >= 0) {
+        insertAt = position + 1;
+        break;
+      }
+    }
+    entries.splice(insertAt, 0, { key: entry.key, size: entry.size, slot });
+    present.add(entry.key);
+  });
+  return entries;
 }
 
 /** Virtualizes measured rows against the Sidebar's single native scroll container. */
@@ -31,16 +74,25 @@ export function SidebarVirtualList<T>({
   protectedKeys = [],
   overscan = 10,
   onRangeChange,
+  animateLayout = false,
+  reservedSlots = NO_SLOTS,
 }: SidebarVirtualListProps<T>) {
   const root = useRef<HTMLDivElement>(null);
   const [margin, setMargin] = useState(0);
   const [focusKey, setFocusKey] = useState<string>();
-  const keys = rows.map(getKey);
+  const previousDisplay = useRef<readonly DisplayEntry<T>[]>([]);
+  const display = withReservedSlots(
+    rows.map((row) => ({ key: getKey(row), row, size: estimateSize(row) })),
+    previousDisplay.current,
+    reservedSlots,
+  );
+  previousDisplay.current = display;
+  const keys = display.map((entry) => entry.key);
   const protectedIndices = [...protectedKeys, ...(focusKey ? [focusKey] : [])]
     .map((key) => keys.indexOf(key))
     .filter((index) => index >= 0);
   const virtualizer = useVirtualizer({
-    count: rows.length,
+    count: display.length,
     getScrollElement: () => scrollRef.current,
     // New Workspace lists share the existing viewport offset instead of resetting it.
     initialOffset: () => scrollRef.current?.scrollTop ?? 0,
@@ -48,13 +100,13 @@ export function SidebarVirtualList<T>({
     useFlushSync: false,
     useAnimationFrameWithResizeObserver: true,
     getItemKey: (index) => keys[index]!,
-    estimateSize: (index) => estimateSize(rows[index]!),
+    estimateSize: (index) => display[index]!.size,
     gap,
     scrollMargin: margin,
     overscan,
     rangeExtractor: (range) => {
       const scroll = scrollRef.current;
-      const distance = overscan * (rows[0] ? estimateSize(rows[0]) : 28);
+      const distance = overscan * (display[0]?.size ?? 28);
       const outside = scroll && margin > scroll.scrollTop + scroll.clientHeight + distance;
       return [
         ...new Set([...(outside ? [] : defaultRangeExtractor(range)), ...protectedIndices]),
@@ -84,10 +136,28 @@ export function SidebarVirtualList<T>({
       scroll.removeEventListener('scroll', updateMargin);
     };
   }, [scrollRef, updateMargin]);
+  const renderEntry = (entry: DisplayEntry<T>): ReactNode =>
+    entry.row !== undefined ? (
+      renderRow(entry.row)
+    ) : (
+      <div
+        aria-hidden
+        style={{
+          height: entry.slot === 'collapse' ? 0 : entry.size,
+          // Reduced motion closes the slot at once instead of sliding the rows below it.
+          transition: animateLayout ? 'height 260ms cubic-bezier(0.22, 1, 0.36, 1)' : undefined,
+        }}
+      />
+    );
   const visible = virtualizer.getVirtualItems();
   const rangeKey = visible.map((item) => item.key).join('|');
   useLayoutEffect(() => {
-    onRangeChange?.(visible.map((item) => rows[item.index]!));
+    onRangeChange?.(
+      visible.flatMap((item) => {
+        const row = display[item.index]?.row;
+        return row === undefined ? [] : [row];
+      }),
+    );
   }, [rangeKey, onRangeChange, rows]);
 
   // Retain a surviving identity through rank changes instead of preserving a stale pixel offset.
@@ -97,10 +167,15 @@ export function SidebarVirtualList<T>({
   useLayoutEffect(() => {
     const scroll = scrollRef.current;
     const previous = anchor.current;
-    if (scroll && previous && Math.abs(scroll.scrollTop - previous.scrollTop) <= 1 && rows.length) {
+    if (
+      scroll &&
+      previous &&
+      Math.abs(scroll.scrollTop - previous.scrollTop) <= 1 &&
+      display.length
+    ) {
       const survivingIndex = keys.indexOf(previous.key);
       const index =
-        survivingIndex >= 0 ? survivingIndex : Math.min(previous.index, rows.length - 1);
+        survivingIndex >= 0 ? survivingIndex : Math.min(previous.index, display.length - 1);
       const start = virtualizer.getOffsetForIndex(index, 'start')?.[0];
       if (start !== undefined && Math.abs(start - scroll.scrollTop - previous.offset) > 1)
         scroll.scrollTop = start - previous.offset;
@@ -141,9 +216,12 @@ export function SidebarVirtualList<T>({
             left: 0,
             width: '100%',
             transform: `translateY(${item.start - margin}px)`,
+            transition: animateLayout
+              ? 'transform 240ms cubic-bezier(0.22, 1, 0.36, 1)'
+              : undefined,
           }}
         >
-          {renderRow(rows[item.index]!)}
+          {renderEntry(display[item.index]!)}
         </div>
       ))}
     </div>

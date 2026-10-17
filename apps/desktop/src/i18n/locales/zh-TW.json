@@ -792,6 +792,8 @@
     "noAgents": "沒有對話",
     "removeChat": "移除",
     "archiveChat": "封存聊天",
+    "archivedAnnouncement": "已封存「{{title}}」",
+    "removedAnnouncement": "已移除「{{title}}」",
     "renameAgent": "重新命名",
     "agentTitle": "標題",
     "showAgentGroup": "顯示此組全部 {{count}} 個智能體",

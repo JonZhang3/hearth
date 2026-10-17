@@ -792,6 +792,8 @@
     "noAgents": "会話はありません",
     "removeChat": "取り除く",
     "archiveChat": "チャットをアーカイブ",
+    "archivedAnnouncement": "「{{title}}」をアーカイブしました",
+    "removedAnnouncement": "「{{title}}」を取り除きました",
     "renameAgent": "名前を変更",
     "agentTitle": "タイトル",
     "showAgentGroup": "グループ内の {{count}} 件のエージェントを表示",

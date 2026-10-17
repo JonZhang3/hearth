@@ -143,6 +143,14 @@ import {
   type WorkspaceAgentNavigation,
 } from '../../store/agent-navigation';
 import { SidebarVirtualList } from './sidebar-virtual-list';
+import { SidebarFxLayer } from './sidebar-fx-layer';
+import {
+  SIDEBAR_AGENT_META_ATTRIBUTE,
+  SIDEBAR_AGENT_ROW_ATTRIBUTE,
+  SIDEBAR_AGENT_VISUAL_ATTRIBUTE,
+  runSidebarAgentEffect,
+  useSidebarFx,
+} from './sidebar-fx';
 import { ProviderUpdatesNotice } from './provider-updates-notice';
 import { ProviderIcon } from '../providers/provider-icons';
 import { BadgedIcon, sshBadgeTone } from '../../components/badged-icon';
@@ -765,6 +773,9 @@ function VirtualAgentRows({
   protectedKey?: string;
 }) {
   const { t } = useTranslation();
+  const reducedMotion = useReducedMotion();
+  const layoutAnimating = useSidebarFx((state) => state.layoutAnimating);
+  const reservedSlots = useSidebarFx((state) => state.slots);
   const rows = useMemo(
     () => agentNavigationRows(navigation),
     [navigation.active, navigation.items, navigation.loaded, navigation.showAll, navigation.error],
@@ -793,6 +804,8 @@ function VirtualAgentRows({
         estimateSize={() => 28}
         gap={NAVIGATION_ITEM_GAP}
         protectedKeys={protectedKey ? [protectedKey] : []}
+        animateLayout={layoutAnimating && !reducedMotion}
+        reservedSlots={reservedSlots}
         renderRow={(row) =>
           row.summary ? (
             <ul>
@@ -895,6 +908,7 @@ function WorkspaceAgentSection({
   );
   const [workspaceCardOpen, setWorkspaceCardOpen] = useState(false);
   const reducedMotion = useReducedMotion();
+  const leavingAgents = useSidebarFx((state) => state.leaving);
   const navigation = useAgentNavigation(
     (state) => state.workspaces[workspace.id] ?? EMPTY_AGENT_NAVIGATION,
   );
@@ -976,6 +990,7 @@ function WorkspaceAgentSection({
         <ContextMenuTrigger asChild>
           <li
             key={agentKey}
+            {...(!compact ? { [SIDEBAR_AGENT_ROW_ATTRIBUTE]: agentKey } : {})}
             className={cn('group/agent relative', !compact ? 'mr-1.5 ml-4' : 'shrink-0')}
             style={compact ? { zIndex: active ? 2 : 1 } : undefined}
           >
@@ -995,7 +1010,10 @@ function WorkspaceAgentSection({
             >
               <HoverCardTrigger asChild>
                 {/* Keep both row actions inside one non-button trigger so moving to Archive preserves the HoverCard. */}
-                <div className="relative">
+                <div
+                  {...{ [SIDEBAR_AGENT_VISUAL_ATTRIBUTE]: '' }}
+                  className={cn('relative', !compact && leavingAgents.has(agentKey) && 'invisible')}
+                >
                   <SidebarMenuSubButton
                     asChild
                     isActive={active}
@@ -1027,6 +1045,7 @@ function WorkspaceAgentSection({
                             {summary.title}
                           </span>
                           <span
+                            {...{ [SIDEBAR_AGENT_META_ATTRIBUTE]: '' }}
                             className={cn(
                               'flex min-w-12 shrink-0 items-center justify-end gap-2 transition-opacity duration-150 motion-reduce:transition-none',
                               canArchive &&
@@ -1506,7 +1525,15 @@ export function WorkspaceSidebar({
     setAgentActionError(undefined);
     setBusyAgent(workspaceAgentSummaryKey(summary));
     try {
-      await manageAgent(summary, action, title);
+      const execute = () => manageAgent(summary, action, title);
+      // Departure effects only describe Chat rows the Runtime actually archives or deletes.
+      if (summary.kind === 'chat' && (action === 'archive' || action === 'remove'))
+        await runSidebarAgentEffect(
+          action,
+          { key: workspaceAgentSummaryKey(summary), title: summary.title },
+          execute,
+        );
+      else await execute();
       if (action === 'rename') setRenameAgent(undefined);
     } catch (error) {
       const message = userErrorMessage(error, 'userErrors.project');
@@ -2664,6 +2691,7 @@ export function WorkspaceSidebar({
             </SidebarMenuItem>
           </SidebarMenu>
         </SidebarFooter>
+        <SidebarFxLayer />
       </Sidebar>
     </AgentSidebarContext.Provider>
   );

@@ -699,6 +699,8 @@
     "noAgents": "没有对话",
     "removeChat": "移除",
     "archiveChat": "归档聊天",
+    "archivedAnnouncement": "已归档“{{title}}”",
+    "removedAnnouncement": "已移除“{{title}}”",
     "renameAgent": "重命名",
     "agentTitle": "标题",
     "showAgentGroup": "显示此组全部 {{count}} 个智能体",
