@@ -281,7 +281,8 @@
     "reasoningEffortDescription": "Adjust how much the model thinks before responding",
     "simplify": "Simplify code",
     "simplifyDescription": "Simplify recent changes while preserving behavior",
-    "groupPlugins": "Plugins"
+    "groupPlugins": "Plugins",
+    "groupCommands": "Commands"
   },
   "agentNotification": {
     "actions": {

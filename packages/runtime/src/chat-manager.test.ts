@@ -32,6 +32,14 @@ import {
   normalizeProviderChangedFilePath,
 } from './chat-manager';
 import { RuntimeEventBus } from './event-bus';
+import { OpenCodeAdapter } from './providers/opencode';
+import { PluginRegistry } from './plugin-registry';
+import { SkillCatalog } from './skill-catalog';
+import { ProviderRegistry } from './provider-registry';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 test('formats Runtime-owned file paths as Provider-readable attachment context', () => {
   expect(
@@ -57,6 +65,329 @@ test('uses native command metadata only while it matches the submitted text', ()
   expect(activeNativeCommand('/review carefully', 'skill:audit')).toBeUndefined();
   expect(activeNativeCommand('prefix /skill:audit', 'skill:audit')).toBeUndefined();
 });
+
+for (const [label, content, marker, nativeAudit, expectedCommand] of [
+  [
+    'plugin composition',
+    '/beui /hearth-code-simplifier:code-simplifier focus on parser',
+    'beui',
+    true,
+    undefined,
+  ],
+  ['inline native-only Skill', 'Please use /beui now', 'beui', true, undefined],
+  ['inline multiple native Skills', 'Please use /beui /audit now', 'audit', true, undefined],
+  [
+    'plugin before native Skill',
+    '/hearth-code-simplifier:code-simplifier /beui inspect',
+    undefined,
+    true,
+    undefined,
+  ],
+  [
+    'ordinary same-name plugin command',
+    '/code-simplifier inspect',
+    undefined,
+    true,
+    'code-simplifier',
+  ],
+  ['file Skill marker shadowed by command', '/review inspect', undefined, true, 'review'],
+  ['typed second Skill', '/beui /audit inspect this', 'beui', true, undefined],
+  ['menu-selected second Skill', '/beui /audit inspect this', 'audit', true, undefined],
+  [
+    'multiple Skills without command metadata',
+    '/beui /audit inspect this',
+    undefined,
+    true,
+    undefined,
+  ],
+  ['multiline Skills', '/beui\n/audit inspect this', 'audit', true, undefined],
+  ['file-only first Skill', '/local /audit inspect this', 'audit', true, undefined],
+  ['file-only second Skill', '/beui /audit inspect this', 'beui', false, undefined],
+  ['repeated second Skill', '/beui /audit /audit inspect this', 'beui', true, undefined],
+  ['unknown slash argument', '/beui /tmp inspect this', 'beui', true, 'beui'],
+  ['single Skill', '/beui inspect this', 'beui', true, 'beui'],
+  ['typed single Skill', '/beui inspect this', undefined, true, 'beui'],
+  ['typed single command', '/review inspect this', undefined, true, 'review'],
+  ['pasted multiline command', '  /review\n inspect this ', undefined, true, 'review'],
+  ['Skill with a fenced example', '/beui explain:\n```text\n/audit\n```', 'beui', true, 'beui'],
+  ['typed Skill with an inline example', '/beui explain ` /audit `', undefined, true, 'beui'],
+  [
+    'ordinary command with a Skill argument',
+    '/review /audit inspect this',
+    'review',
+    true,
+    'review',
+  ],
+] as const) {
+  test(`OpenCode Skill dispatch: ${label}`, async () => {
+    const createdAt = '2026-01-01T00:00:00.000Z';
+    const thread = ChatThreadSchema.parse({
+      id: 'skill-plugin-thread',
+      workspaceId: 'skill-plugin-workspace',
+      title: 'Skill composition',
+      providerInstanceId: 'opencode',
+      modelId: 'model',
+      runtimeMode: 'provider-default',
+      interactionMode: 'default',
+      messageCount: 0,
+      configurationLocked: false,
+      status: 'idle',
+      activeTurnId: null,
+      draft: '',
+      createdAt,
+      updatedAt: createdAt,
+    });
+    const plugins = new PluginRegistry(
+      () => [],
+      () => undefined,
+    );
+    const adapter = new OpenCodeAdapter({
+      instanceId: 'opencode',
+      kind: 'opencode',
+      binaryPath: 'opencode',
+    } as any) as any;
+    adapter.chatPlugins = {};
+    adapter.serverOwner.withServer = async (
+      _signal: AbortSignal,
+      operation: (server: { url: string }) => Promise<unknown>,
+    ) => operation({ url: 'http://localhost' });
+    adapter.createClient = () => ({
+      command: {
+        list: async () => ({
+          data: [
+            { name: 'beui', source: 'skill', template: 'Build the UI using beUI.' },
+            { name: 'review', source: 'command', template: 'Custom command.' },
+            { name: 'code-simplifier', source: 'command', template: 'User command.' },
+            ...(nativeAudit
+              ? [{ name: 'audit', source: 'skill', template: 'Audit native instructions.' }]
+              : []),
+          ],
+        }),
+      },
+    });
+    let exists = true;
+    let sent: any;
+    let excluded: string[] = [];
+    const storage = {
+      getWorkspace: () => ({
+        id: thread.workspaceId,
+        path: '/workspace',
+        availability: 'available',
+      }),
+      getChatThread: () => (exists ? thread : undefined),
+      getChatMessage: () => undefined,
+      getSession: () => undefined,
+    };
+    const providers = {
+      get: () => adapter,
+      getOpenCode: () => adapter,
+      list: () => [],
+      plugins,
+      expandSkillPrompt: async (
+        _adapter: unknown,
+        _cwd: string,
+        prompt: string,
+        excludedNames: string[] = [],
+      ) => {
+        excluded = excludedNames;
+        return prompt.includes('/local')
+          ? `Local first instructions.\n\n${prompt}`
+          : prompt.includes('/audit') && !excludedNames.includes('audit')
+            ? `Audit local instructions.\n\n${prompt}`
+            : prompt;
+      },
+    };
+    const events = new RuntimeEventBus(RuntimeInstanceIdSchema.parse('skill-plugin-runtime'));
+    const manager = new ChatManager(storage as never, providers as never, events) as any;
+    manager.ensureProviderSession = async () => undefined;
+    manager.resolveModelSelection = () => ({ model: 'model' });
+    manager.sessions.sendTurn = async (input: unknown) => {
+      sent = input;
+      exists = false;
+      return { threadId: thread.id, turnId: 'skill-plugin-turn' };
+    };
+    try {
+      await manager.dispatchAcceptedTurn(
+        {
+          threadId: thread.id,
+          commandId: 'skill-plugin-command',
+          content,
+          document: {
+            version: 1,
+            contexts: [],
+            images: [],
+            nativeCommand: marker,
+            ...(label === 'file Skill marker shadowed by command'
+              ? { inlineSkills: [{ invocation: 'review', start: 0, end: 7 }] }
+              : {}),
+          },
+        },
+        { id: 'skill-plugin-message' },
+        content,
+        thread,
+      );
+      expect(sent.command).toBe(expectedCommand);
+      if (!expectedCommand) {
+        if (content.includes('/beui'))
+          expect(sent.input.split('Build the UI using beUI.')).toHaveLength(2);
+        if (content.includes('/local'))
+          expect(sent.input.split('Local first instructions.')).toHaveLength(2);
+        if (content.includes('/audit'))
+          expect(
+            sent.input.split(
+              nativeAudit ? 'Audit native instructions.' : 'Audit local instructions.',
+            ),
+          ).toHaveLength(2);
+        expect(excluded).toContain('beui');
+        expect(excluded).toContain('review');
+        if (nativeAudit) expect(excluded).toContain('audit');
+      } else {
+        expect(sent.input).toBe(content);
+      }
+      expect(sent.input).toContain(content);
+      expect(sent.pluginCalls).toEqual(plugins.calls(content));
+    } finally {
+      await manager.close();
+      events.close();
+    }
+  });
+}
+
+for (const disabledScope of ['personal', 'project', 'all'] as const) {
+  for (const inline of [false, true]) {
+    test(`OpenCode preserves enabled file fallbacks: disabled=${disabledScope}, inline=${inline}`, async () => {
+      const root = mkdtempSync(join(tmpdir(), 'hearth-skill-fallback-'));
+      const workspace = join(root, 'workspace');
+      const home = join(root, 'home');
+      const files = (['project', 'personal'] as const).map((scope) => {
+        const directory = join(
+          scope === 'project' ? workspace : home,
+          '.agents',
+          'skills',
+          'review',
+        );
+        mkdirSync(directory, { recursive: true });
+        writeFileSync(
+          join(directory, 'SKILL.md'),
+          `---\nname: review\ndescription: Review\n---\n${scope} file instructions`,
+        );
+        return {
+          name: 'review',
+          description: 'Review',
+          scope,
+          path: realpathSync(join(directory, 'SKILL.md')),
+          enabled: true,
+        };
+      });
+      const disabledIds = files
+        .filter((file) => disabledScope === 'all' || file.scope === disabledScope)
+        .map((file) => createHash('sha256').update(`path\0${file.path}`).digest('base64url'));
+      const adapter = new OpenCodeAdapter({
+        instanceId: 'opencode',
+        kind: 'opencode',
+        binaryPath: 'opencode',
+      } as any) as any;
+      adapter.chatPlugins = {};
+      adapter.discoverSkills = async () => files;
+      adapter.serverOwner.withServer = async (
+        _signal: unknown,
+        operation: (server: { url: string }) => Promise<unknown>,
+      ) => operation({ url: 'http://localhost' });
+      adapter.createClient = () => ({
+        command: {
+          list: async () => ({
+            data: [{ name: 'review', source: 'skill', template: 'Native body must stay excluded' }],
+          }),
+        },
+      });
+      const plugins = new PluginRegistry(
+        () => [],
+        () => undefined,
+      );
+      const skills = new SkillCatalog(
+        () => [adapter],
+        () => disabledIds,
+        () => undefined,
+        home,
+      );
+      const providers: ProviderRegistry = Object.assign(Object.create(ProviderRegistry.prototype), {
+        plugins,
+        skills,
+        get: () => adapter,
+        getOpenCode: () => adapter,
+        list: () => [],
+      });
+      const createdAt = '2026-01-01T00:00:00.000Z';
+      const thread = ChatThreadSchema.parse({
+        id: 'fallback-thread',
+        workspaceId: 'fallback-workspace',
+        title: 'Fallback',
+        providerInstanceId: 'opencode',
+        modelId: 'model',
+        runtimeMode: 'provider-default',
+        interactionMode: 'default',
+        messageCount: 0,
+        configurationLocked: false,
+        status: 'idle',
+        activeTurnId: null,
+        draft: '',
+        createdAt,
+        updatedAt: createdAt,
+      });
+      let exists = true;
+      let sent: any;
+      const storage = {
+        getWorkspace: () => ({
+          id: thread.workspaceId,
+          path: workspace,
+          availability: 'available',
+        }),
+        getChatThread: () => (exists ? thread : undefined),
+        getChatMessage: () => undefined,
+        getSession: () => undefined,
+      };
+      const events = new RuntimeEventBus(RuntimeInstanceIdSchema.parse('fallback-runtime'));
+      const manager = new ChatManager(storage as never, providers, events) as any;
+      manager.ensureProviderSession = async () => undefined;
+      manager.resolveModelSelection = () => ({ model: 'model' });
+      manager.sessions.sendTurn = async (input: unknown) => {
+        sent = input;
+        exists = false;
+        return { threadId: thread.id, turnId: 'fallback-turn' };
+      };
+      try {
+        const catalog = await adapter.readCommandCatalog(workspace);
+        const resources = (
+          await providers.listComposerSkills(adapter, workspace, catalog.resources)
+        ).filter((resource) => resource.name === 'review');
+        const content = inline ? 'Please use /review now' : '/review inspect';
+        await manager.dispatchAcceptedTurn(
+          { threadId: thread.id, commandId: 'fallback-command', content },
+          { id: 'fallback-message' },
+          content,
+          thread,
+        );
+        expect(sent.command).toBeUndefined();
+        expect(sent.input).not.toContain('Native body must stay excluded');
+        if (disabledScope === 'all') {
+          expect(resources).toEqual([]);
+          expect(sent.input).toBe(content);
+        } else {
+          const enabledScope = disabledScope === 'personal' ? 'project' : 'personal';
+          expect(resources).toMatchObject([
+            { kind: 'skill', name: 'review', scope: enabledScope, execution: 'file' },
+          ]);
+          expect(sent.input).toContain(`${enabledScope} file instructions`);
+          expect(sent.input).not.toContain(`${disabledScope} file instructions`);
+        }
+      } finally {
+        await manager.close();
+        events.close();
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
+  }
+}
 
 describe('managed Agent lifecycle actions', () => {
   const createdAt = '2026-01-01T00:00:00.000Z';
@@ -1522,6 +1853,13 @@ describe('Chat session ownership', () => {
       createdAt,
       updatedAt: createdAt,
     });
+    const nativeSkill = {
+      kind: 'skill' as const,
+      name: 'beui',
+      description: 'Native UI skill',
+      execution: 'native' as const,
+      invocation: 'beui',
+    };
     let starts = 0;
     const adapter = {
       kind: 'codex' as const,
@@ -1529,6 +1867,8 @@ describe('Chat session ownership', () => {
       discoverResources: async () => [
         { name: 'code-review', description: 'Review changes', aliases: ['review', null, ''] },
         { name: 'simplify', description: 'Review changed code for simplification' },
+        nativeSkill,
+        { kind: 'command', name: 'review', description: 'Custom command', source: 'command' },
       ],
       startSession: async () => {
         starts += 1;
@@ -1549,7 +1889,11 @@ describe('Chat session ownership', () => {
       storage as never,
       {
         get: () => (discoveryEnabled ? adapter : { ...adapter, discoverResources: undefined }),
-        listComposerSkills: async () => [
+        listComposerSkills: async (
+          _adapter: unknown,
+          _cwd: string,
+          nativeSkills: unknown[] = [],
+        ) => [
           {
             kind: 'skill' as const,
             name: 'review',
@@ -1558,6 +1902,7 @@ describe('Chat session ownership', () => {
             execution: 'file' as const,
             invocation: 'review',
           },
+          ...nativeSkills,
         ],
       } as never,
       eventBus,
@@ -1574,6 +1919,7 @@ describe('Chat session ownership', () => {
           execution: 'file',
           invocation: 'review',
         },
+        nativeSkill,
         {
           kind: 'command',
           name: 'code-review',
@@ -1585,6 +1931,7 @@ describe('Chat session ownership', () => {
           name: 'simplify',
           description: 'Review changed code for simplification',
         },
+        { kind: 'command', name: 'review', description: 'Custom command', source: 'command' },
       ],
     });
     expect(starts).toBe(0);

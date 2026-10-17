@@ -279,7 +279,8 @@
     "reasoningEffortDescription": "调整模型回答前的思考程度",
     "simplify": "简化代码",
     "simplifyDescription": "简化最近改动，保持功能不变",
-    "groupPlugins": "插件"
+    "groupPlugins": "插件",
+    "groupCommands": "命令"
   },
   "agentNotification": {
     "actions": {

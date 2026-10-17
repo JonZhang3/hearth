@@ -1209,7 +1209,7 @@ for (const kind of ['codex', 'claude', 'opencode', 'pi'] as const) {
               ...f.input,
               tabId: 'tab',
               messageId: f.messages[2]!.id,
-              edit: { content: '/code-simplifier src' },
+              edit: { content: '/hearth-code-simplifier:code-simplifier src' },
             },
             f.sessions,
           ),

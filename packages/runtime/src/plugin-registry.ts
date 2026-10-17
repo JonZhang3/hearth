@@ -1,3 +1,5 @@
+import { pluginInvocation } from '@hearth/core';
+import { invokedSkillNames } from './chat-resources.ts';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
@@ -31,18 +33,6 @@ const Manifest = z
     }),
   })
   .strict();
-const TOKEN = /(^|\s)([/$][a-z0-9-]+(?::[a-z0-9-]+)?)(?=\s|$)/g;
-
-/** Explicit spellings owned by one bundled component across supported Providers. */
-export function pluginInvocationTokens(pluginName: string, invocation: string): string[] {
-  return [
-    `/${invocation}`,
-    `/skill:${invocation}`,
-    `/hearth-${pluginName}:${invocation}`,
-    `$${pluginName}:${invocation}`,
-  ];
-}
-
 /** Owns bundled components and per-desktop policy, independent of native Provider skills. */
 export class PluginRegistry {
   private readonly context = new AsyncLocalStorage<string>();
@@ -108,7 +98,9 @@ export class PluginRegistry {
     if (
       new Set(this.entries.map((entry) => entry.id)).size !== this.entries.length ||
       new Set(
-        this.entries.flatMap((entry) => entry.components.map((component) => component.invocation)),
+        this.entries.flatMap((entry) =>
+          entry.components.map((component) => pluginInvocation(entry.name, component.invocation)),
+        ),
       ).size !== this.entries.length
     )
       throw new Error('Duplicate bundled plugin identity.');
@@ -176,7 +168,7 @@ export class PluginRegistry {
           description: entry.description,
           scope: 'builtin' as const,
           execution: 'file' as const,
-          invocation: component.invocation,
+          invocation: pluginInvocation(entry.name, component.invocation),
           pluginOwner: { pluginId: entry.id, componentId: component.id },
           quickAction: component.quickAction,
         })),
@@ -186,26 +178,15 @@ export class PluginRegistry {
     const selected = new Set<string>();
     const invocations = new Map(
       this.entries.flatMap((entry) =>
-        entry.components.flatMap((component) =>
-          pluginInvocationTokens(entry.name, component.invocation).map(
-            (token) => [token, component.invocation] as const,
-          ),
+        entry.components.map(
+          (component) =>
+            [pluginInvocation(entry.name, component.invocation), component.id] as const,
         ),
       ),
     );
-    let fence: string | undefined;
-    for (const line of prompt.split(/\r?\n/)) {
-      const marker = line.trimStart().match(/^(`{3,}|~{3,})/);
-      if (marker) {
-        if (!fence) fence = marker[1]![0];
-        else if (fence === marker[1]![0]) fence = undefined;
-        continue;
-      }
-      if (fence || line.trimStart().startsWith('>')) continue;
-      for (const match of line.replace(/`[^`]*`/g, '').matchAll(TOKEN)) {
-        const invocation = invocations.get(match[2]!);
-        if (invocation) selected.add(invocation);
-      }
+    for (const name of invokedSkillNames(prompt)) {
+      const invocation = invocations.get(name);
+      if (invocation) selected.add(invocation);
     }
     return [...selected];
   }
@@ -214,7 +195,7 @@ export class PluginRegistry {
     const selected = this.selected(prompt);
     return this.entries.flatMap((entry) =>
       entry.components
-        .filter((component) => selected.includes(component.invocation))
+        .filter((component) => selected.includes(component.id))
         .map((component) => ({ pluginId: entry.id, componentId: component.id })),
     );
   }
@@ -222,26 +203,37 @@ export class PluginRegistry {
   assertAvailable(prompt: string): void {
     for (const name of this.selected(prompt)) {
       const entry = this.list().find((entry) =>
-        entry.components.some((component) => component.invocation === name),
+        entry.components.some((component) => component.id === name),
       );
       if (!entry?.enabled)
         throw new HearthRuntimeError(
           'PLUGIN_DISABLED',
-          `/${name} is unavailable. Enable its plugin in Settings → Plugins or remove it from your message.`,
+          `The selected Skill is unavailable. Enable its plugin in Settings → Plugins or remove it from your message.`,
         );
     }
   }
   expand(prompt: string, expandedPrompt = prompt): string {
     this.assertAvailable(prompt);
-    const selected = this.selected(prompt);
-    const blocks = this.entries
-      .filter((entry) =>
-        entry.components.some((component) => selected.includes(component.invocation)),
-      )
-      .map((entry) => entry.markdown);
+    return this.expandCalls(this.calls(prompt), expandedPrompt);
+  }
+
+  /** Expands resolved identities without interpreting generated text as new invocations. */
+  expandCalls(calls: readonly { pluginId: string; componentId: string }[], prompt: string): string {
+    const selected = new Set<string>();
+    const blocks: string[] = [];
+    for (const call of calls) {
+      const entry = this.read(call.pluginId);
+      if (!entry.enabled)
+        throw new HearthRuntimeError('PLUGIN_DISABLED', 'Enable its plugin in Settings → Plugins.');
+      if (!entry.components.some((component) => component.id === call.componentId))
+        throw new Error('Unknown plugin component.');
+      if (selected.has(entry.id)) continue;
+      selected.add(entry.id);
+      blocks.push(entry.markdown);
+    }
     return blocks.length
-      ? `The user explicitly invoked the following Hearth skills. Follow their instructions.\n\n${blocks.join('\n\n')}\n\n---\n\n${expandedPrompt}`
-      : expandedPrompt;
+      ? `The user explicitly invoked the following Hearth skills. Follow their instructions.\n\n${blocks.join('\n\n')}\n\n---\n\n${prompt}`
+      : prompt;
   }
   /** Content-addressed host-local files survive existing CLI sessions and never use ASAR paths. */
   materialize(base = join(homedir(), '.hearth', 'plugin-snapshots')): string {

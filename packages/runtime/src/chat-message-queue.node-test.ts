@@ -1342,7 +1342,7 @@ for (const exitType of ['session.exited', 'turn.interrupted'] as const)
 test('disabled plugin admission preserves an unsent draft and blocks retry', async () => {
   const f = fixture();
   try {
-    const content = '/code-simplifier src';
+    const content = '/hearth-code-simplifier:code-simplifier src';
     f.storage.updateChatDraft(
       f.threadId,
       f.storage.getChatThread(f.threadId)!.draftRevision,
@@ -1362,7 +1362,7 @@ test('disabled plugin admission preserves an unsent draft and blocks retry', asy
 test('disabling a plugin while queued preserves a recoverable submission and never dispatches it', async () => {
   const f = fixture();
   try {
-    const content = '/code-simplifier src';
+    const content = '/hearth-code-simplifier:code-simplifier src';
     const input = { ...f.submit(content), composerDraft: { text: content } };
     await f.manager.send(input);
     await f.tick();
@@ -1396,7 +1396,7 @@ test('disabling a plugin during session setup prevents dispatch after expansion'
       });
       return ensure(...args);
     };
-    await f.manager.send(f.submit('/code-simplifier'));
+    await f.manager.send(f.submit('/hearth-code-simplifier:code-simplifier'));
     await f.tick();
     f.plugins.setEnabled('hearth.code-simplifier', false);
     release();
@@ -1412,7 +1412,7 @@ test('native plugin submissions preserve original content and pass stable compon
   try {
     f.finish();
     await f.tick();
-    const content = '/code-simplifier src';
+    const content = '/hearth-code-simplifier:code-simplifier src';
     await f.manager.send(f.submit(content));
     await f.tick();
     assert.deepEqual(f.sent, [content]);
@@ -1432,7 +1432,7 @@ for (const enabled of [true, false])
         revision: 1,
         disabled: enabled ? ['hearth.code-simplifier'] : [],
       };
-      const content = '/code-simplifier src';
+      const content = '/hearth-code-simplifier:code-simplifier src';
       const input = { ...f.submit(content), composerDraft: { text: content } };
       await f.plugins.run(owner, () => f.manager.send(input));
       await f.tick();
@@ -1461,13 +1461,13 @@ test('native plugin command metadata resolves as a managed invocation', async ()
   try {
     f.finish();
     await f.tick();
-    const content = '/skill:code-simplifier src';
+    const content = '/hearth-code-simplifier:code-simplifier src';
     await f.manager.send(
       f.submit(content, {
         version: 1,
         images: [],
         contexts: [],
-        nativeCommand: 'skill:code-simplifier',
+        nativeCommand: 'hearth-code-simplifier:code-simplifier',
       }),
     );
     await f.tick();
@@ -1484,7 +1484,7 @@ test('a separate native command cannot carry a plugin alias as arguments', async
   try {
     f.finish();
     await f.tick();
-    const content = '/review /skill:code-simplifier';
+    const content = '/review /hearth-code-simplifier:code-simplifier';
     const input = {
       ...f.submit(content, { version: 1, images: [], contexts: [], nativeCommand: 'review' }),
       composerDraft: { text: content },
@@ -1709,7 +1709,7 @@ test('disabling a plugin during baseline capture prevents dispatch and preserves
       entered();
       await blocked;
     };
-    const content = '/code-simplifier src';
+    const content = '/hearth-code-simplifier:code-simplifier src';
     const input = { ...f.submit(content), composerDraft: { text: content } };
     await f.manager.send(input);
     await capturing;

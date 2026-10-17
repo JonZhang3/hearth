@@ -265,9 +265,11 @@ export async function mountResponseFixture(
       clipboard: { writeText: async () => null },
       openExternal: async () => null,
       files: { resolveReferences: async () => [] },
+      git: { turnChanges: async () => [] },
       plugins: { list: async () => [], onChanged: () => () => {} },
       chat: {
         action: async () => ({ action: 'resources', resources: [] }),
+        onUpdated: () => () => {},
         inspectSessionAccess: async () => ({ status: 'available', checkedAt: createdAt }),
       },
     },

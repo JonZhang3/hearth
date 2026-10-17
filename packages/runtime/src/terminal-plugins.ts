@@ -1,3 +1,4 @@
+import { pluginInvocation } from '@hearth/core';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import {
@@ -134,7 +135,7 @@ export async function prepareTerminalPlugins(
     config.command = { ...config.command };
     for (const plugin of enabled)
       for (const component of plugin.components)
-        config.command[component.invocation] = {
+        config.command[pluginInvocation(plugin.name, component.invocation)] = {
           description: plugin.description,
           template: registry.read(plugin.id).markdown + '\n\n$ARGUMENTS',
         };

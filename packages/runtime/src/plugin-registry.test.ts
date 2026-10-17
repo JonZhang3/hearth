@@ -72,6 +72,31 @@ describe('bundled plugins', () => {
       'policy:\n  allow_implicit_invocation: false\n',
     );
   });
+  test('keeps same-named components owned by distinct plugin namespaces', () => {
+    const files = { ...bundledPluginFiles };
+    for (const [path, content] of Object.entries(bundledPluginFiles)) {
+      files[path.replace('code-simplifier/', 'another-plugin/')] = path.endsWith('/plugin.json')
+        ? JSON.stringify({
+            ...JSON.parse(content),
+            name: 'another-plugin',
+            hearth: { id: 'example.another', invocation: 'code-simplifier' },
+          })
+        : content;
+    }
+    const plugins = new PluginRegistry(
+      () => [],
+      () => {},
+      undefined,
+      files,
+    );
+    expect(plugins.calls('/hearth-another-plugin:code-simplifier')).toEqual([
+      { pluginId: 'example.another', componentId: 'example.another/skills/code-simplifier' },
+    ]);
+    expect(plugins.calls('/code-simplifier')).toEqual([]);
+    expect(plugins.calls('/hearth-code-simplifier:code-simplifier')).toEqual([
+      { pluginId: id, componentId: `${id}/skills/code-simplifier` },
+    ]);
+  });
   test('loads plugins without presentation metadata and materializes exact PNG bytes', () => {
     const manifest = JSON.parse(bundledPluginFiles['code-simplifier/plugin.json']!);
     const { icon, category, displayName, ...minimal } = manifest;
@@ -198,34 +223,47 @@ describe('bundled plugins', () => {
   test('expands only explicit unquoted invocations and blocks disabled old messages', () => {
     const { plugins } = fixture();
     expect(plugins.expand('Please review this.')).toBe('Please review this.');
-    expect(plugins.expand('> /code-simplifier')).toBe('> /code-simplifier');
-    expect(plugins.expand('```\n/code-simplifier\n```')).toBe('```\n/code-simplifier\n```');
-    expect(plugins.expand('/simplify')).toBe('/simplify');
-    expect(plugins.expand('/code-simplifier src')).toContain(plugins.read(id).markdown);
-    expect(plugins.expand('hello', 'other skill body /code-simplifier')).toBe(
-      'other skill body /code-simplifier',
+    expect(plugins.expand('> /hearth-code-simplifier:code-simplifier')).toBe(
+      '> /hearth-code-simplifier:code-simplifier',
     );
+    expect(plugins.expand('```\n/hearth-code-simplifier:code-simplifier\n```')).toBe(
+      '```\n/hearth-code-simplifier:code-simplifier\n```',
+    );
+    expect(plugins.expand('/simplify')).toBe('/simplify');
+    expect(plugins.expand('/hearth-code-simplifier:code-simplifier src')).toContain(
+      plugins.read(id).markdown,
+    );
+    expect(
+      plugins.expand('hello', 'other skill body /hearth-code-simplifier:code-simplifier'),
+    ).toBe('other skill body /hearth-code-simplifier:code-simplifier');
     plugins.setEnabled(id, false);
     expect(plugins.expand('/simplify')).toBe('/simplify');
     expect(plugins.expand('/custom-skill')).toBe('/custom-skill');
-    expect(() => plugins.expand('/code-simplifier src')).toThrow('Enable its plugin');
+    expect(() => plugins.expand('/hearth-code-simplifier:code-simplifier src')).toThrow(
+      'Enable its plugin',
+    );
   });
   test('applies the same policy to native plugin spellings without capturing other commands', () => {
     const { plugins } = fixture();
     const spellings = [
-      '/code-simplifier',
-      '/skill:code-simplifier',
       '/hearth-code-simplifier:code-simplifier',
-      '$code-simplifier:code-simplifier',
+      '/hearth-code-simplifier:code-simplifier',
     ];
-    const expected = plugins.calls('/code-simplifier');
+    const expected = plugins.calls('/hearth-code-simplifier:code-simplifier');
     for (const token of spellings) {
       expect(plugins.calls(`${token} src`)).toEqual(expected);
       expect(plugins.calls(`\`${token}\``)).toEqual([]);
       expect(plugins.calls(`> ${token}`)).toEqual([]);
       expect(plugins.calls(`\`\`\`\n${token}\n\`\`\``)).toEqual([]);
     }
-    for (const token of ['/skill:another', '/hearth-debug:review', '$another:code-simplifier'])
+    for (const token of [
+      '/code-simplifier',
+      '/skill:code-simplifier',
+      '$code-simplifier:code-simplifier',
+      '/skill:another',
+      '/hearth-debug:review',
+      '$another:code-simplifier',
+    ])
       expect(plugins.calls(token)).toEqual([]);
     plugins.setEnabled(id, false);
     for (const token of spellings)
@@ -247,13 +285,18 @@ describe('bundled plugins', () => {
       (await registry.listComposerSkills({} as ProviderAdapter, '/workspace')).map(
         (resource) => resource.name,
       ),
-    ).toEqual(['code-simplifier', 'hearth-debug', 'hearth-code-simplifier-notes']);
+    ).toEqual([
+      'code-simplifier',
+      'hearth-debug',
+      'hearth-code-simplifier-notes',
+      'code-simplifier',
+    ]);
     plugins.setEnabled(id, false);
     expect(
       (await registry.listComposerSkills({} as ProviderAdapter, '/workspace')).map(
         (resource) => resource.name,
       ),
-    ).toEqual(['hearth-debug', 'hearth-code-simplifier-notes']);
+    ).toEqual(['hearth-debug', 'hearth-code-simplifier-notes', 'code-simplifier']);
   });
   test('keeps relay clients isolated and uses the latest policy for queued dispatch', async () => {
     const { plugins } = fixture();
@@ -266,7 +309,9 @@ describe('bundled plugins', () => {
     plugins.sync({ ...a, revision: 2, disabled: [id] });
     plugins.sync(a);
     expect(() =>
-      plugins.runForInvocation('thread-a', () => plugins.expand('/code-simplifier')),
+      plugins.runForInvocation('thread-a', () =>
+        plugins.expand('/hearth-code-simplifier:code-simplifier'),
+      ),
     ).toThrow();
     expect(plugins.read(id).enabled).toBe(true);
     await plugins.run(b, async () => {
@@ -293,7 +338,7 @@ describe('bundled plugins', () => {
       bundledPluginFiles,
       true,
     );
-    expect(() => plugins.expand('/code-simplifier')).toThrow();
+    expect(() => plugins.expand('/hearth-code-simplifier:code-simplifier')).toThrow();
     expect(
       plugins.run({ owner: 'desktop', revision: 0, disabled: [] }, () => plugins.resources()),
     ).toHaveLength(1);
@@ -323,12 +368,16 @@ describe('bundled plugins', () => {
             directory,
           ),
         }) as ProviderRegistry;
-        expect(await registry.expandSkillPrompt(adapter, directory, '/code-simplifier')).toContain(
-          plugins.read(id).markdown,
-        );
+        expect(
+          await registry.expandSkillPrompt(
+            adapter,
+            directory,
+            '/hearth-code-simplifier:code-simplifier',
+          ),
+        ).toContain(plugins.read(id).markdown);
         plugins.setEnabled(id, false);
         await expect(
-          registry.expandSkillPrompt(adapter, directory, '/code-simplifier'),
+          registry.expandSkillPrompt(adapter, directory, '/hearth-code-simplifier:code-simplifier'),
         ).rejects.toThrow();
       } finally {
         rmSync(directory, { recursive: true, force: true });
@@ -367,7 +416,10 @@ describe('terminal plugin adapters', () => {
             OPENCODE_CONFIG_CONTENT: JSON.stringify({
               theme: 'custom',
               skills: { paths: ['/native'] },
-              command: { review: { template: 'review' } },
+              command: {
+                review: { template: 'review' },
+                'code-simplifier': { template: 'user command' },
+              },
               mcp: { native: { enabled: false } },
             }),
           },
@@ -394,7 +446,10 @@ describe('terminal plugin adapters', () => {
           const config = JSON.parse(launch.environment.HEARTH_TERMINAL_MCP_CONFIG!);
           expect(config.skills).toEqual({ paths: ['/native'] });
           expect(config.command.review.template).toBe('review');
-          expect(config.command['code-simplifier'].template).toContain('$ARGUMENTS');
+          expect(config.command['code-simplifier'].template).toBe('user command');
+          expect(config.command['hearth-code-simplifier:code-simplifier'].template).toContain(
+            '$ARGUMENTS',
+          );
           expect(config.mcp.native.enabled).toBe(false);
         }
         plugins.setEnabled(id, false);

@@ -140,13 +140,15 @@ export const ChatResourceSchema = z.discriminatedUnion('kind', [
     pluginOwner: PluginOwnerSchema.optional(),
     displayName: z.string().optional(),
     icon: PluginSummarySchema.shape.icon,
-    scope: z.enum(['project', 'personal', 'plugin', 'builtin', 'managed']),
+    // Native command discovery may identify a Skill without exposing its installation scope.
+    scope: z.enum(['project', 'personal', 'plugin', 'builtin', 'managed']).optional(),
     execution: z.enum(['file', 'native']),
     invocation: z.string().trim().min(1),
     aliases: z.array(z.string().trim().min(1)).optional(),
   }),
   ChatResourceBaseSchema.extend({
     kind: z.literal('command'),
+    source: z.enum(['command', 'mcp']).optional(),
     aliases: z.array(z.string().trim().min(1)).optional(),
   }),
   ChatResourceBaseSchema.extend({

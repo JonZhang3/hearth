@@ -1,7 +1,8 @@
+import { pluginInvocation } from '@hearth/core';
 import { basename, join } from 'node:path';
 import { readFileSync } from 'node:fs';
 import type { ProviderKind, SendTurnInput } from '@hearth/contracts';
-import { pluginInvocationTokens, type PluginRegistry } from './plugin-registry.ts';
+import type { PluginRegistry } from './plugin-registry.ts';
 import type { ProviderTerminalLaunch } from './provider-registry.ts';
 import { prepareTerminalPlugins } from './terminal-plugins.ts';
 import { HearthRuntimeError } from './errors.ts';
@@ -69,6 +70,11 @@ export class ChatPlugins {
     }
   }
 
+  /** Checks only public plugin names, never Provider-native aliases. */
+  ownsInvocation(name: string): boolean {
+    return this.registry.calls(`/${name}`).length > 0;
+  }
+
   /** Retains explicit references and recognizes commands sent directly to an adapter. */
   calls(input: SendTurnInput): NonNullable<SendTurnInput['pluginCalls']> {
     const leading = input.input.match(/^\s*([/$][^\s]+)/)?.[1] ?? '';
@@ -99,10 +105,7 @@ export class ChatPlugins {
         input: {
           ...input,
           pluginCalls: undefined,
-          input: this.registry.expand(
-            entries.map(({ component }) => `/${component.invocation}`).join(' '),
-            input.input,
-          ),
+          input: this.registry.expandCalls(input.pluginCalls!, input.input),
         },
       };
     };
@@ -112,10 +115,11 @@ export class ChatPlugins {
     if (!session?.components.has(component.id)) return fallback('session-resource-unavailable');
     // Validate immutable resources again before handing a native file reference to the Provider.
     if (session.root !== this.registry.materialize()) return fallback('resource-version-changed');
-    const spellings = pluginInvocationTokens(entry.name, component.invocation)
-      .map((value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
-      .join('|');
-    const token = new RegExp(`(^|\\s)(?:${spellings})(?=\\s|$)`, 'g');
+    const spelling = `/${pluginInvocation(entry.name, component.invocation)}`.replace(
+      /[.*+?^${}()|[\]\\]/g,
+      '\\$&',
+    );
+    const token = new RegExp(`(^|\\s)(?:${spelling})(?=\\s|$)`, 'g');
     if ([...input.input.matchAll(token)].length !== 1) return fallback('message-composition');
     const args = input.input.replace(token, '$1').trim();
     // Leading commands in arguments could acquire different semantics in a native parser.
@@ -131,7 +135,7 @@ export class ChatPlugins {
           ? `hearth-${entry.name}:${component.invocation}`
           : this.kind === 'pi'
             ? `skill:${component.invocation}`
-            : component.invocation,
+            : pluginInvocation(entry.name, component.invocation),
     };
     let supported: boolean;
     try {

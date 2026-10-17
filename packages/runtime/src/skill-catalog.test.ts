@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { mkdtempSync } from 'node:fs';
 import { describe, expect, test } from 'bun:test';
-import { ProviderInstanceConfigSchema } from '@hearth/contracts';
+import { ProviderInstanceConfigSchema, type ChatResource } from '@hearth/contracts';
 import type { ProviderAdapter, ProviderDiscoveredSkill } from './provider-adapter.ts';
 import { SkillCatalog } from './skill-catalog.ts';
 
@@ -40,6 +40,127 @@ function adapter(
 }
 
 describe('SkillCatalog', () => {
+  for (const commandName of ['Review', 'review']) {
+    for (const withNativeSkill of [false, true]) {
+      test(`preserves native name casing and merge order: command=${commandName}, native=${withNativeSkill}`, async () => {
+        const root = mkdtempSync(join(tmpdir(), 'hearth-skill-name-casing-'));
+        try {
+          const home = join(root, 'home');
+          const workspace = join(root, 'workspace');
+          skillFile(join(home, '.agents', 'skills'), 'review', 'review', 'File review');
+          const fileAdapter = adapter('opencode', 'file', []);
+          const catalog = new SkillCatalog(
+            () => [fileAdapter],
+            () => [],
+            () => undefined,
+            home,
+          );
+          const command: ChatResource = {
+            kind: 'command',
+            name: commandName,
+            description: 'Custom review',
+          };
+          const nativeSkill: ChatResource = {
+            kind: 'skill',
+            name: 'review',
+            description: 'Native review',
+            execution: 'native',
+            invocation: 'review',
+          };
+          const nativeResources = withNativeSkill ? [command, nativeSkill] : [command];
+          const expected: ChatResource[] =
+            commandName === 'review'
+              ? []
+              : [
+                  {
+                    kind: 'skill',
+                    name: 'review',
+                    description: withNativeSkill ? 'Native review' : 'review',
+                    scope: 'personal',
+                    execution: withNativeSkill ? 'native' : 'file',
+                    invocation: 'review',
+                  },
+                ];
+          expect(await catalog.listComposer(fileAdapter, workspace, nativeResources)).toEqual(
+            expected,
+          );
+          expect(
+            await catalog.listComposer(fileAdapter, workspace, [...nativeResources].reverse()),
+          ).toEqual(expected);
+        } finally {
+          rmSync(root, { recursive: true, force: true });
+        }
+      });
+    }
+  }
+
+  test('merges native Skill commands while preserving file scope and disabled state', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'hearth-native-skill-commands-'));
+    try {
+      const home = join(root, 'home');
+      const workspace = join(root, 'workspace');
+      const path = skillFile(join(home, '.agents', 'skills'), 'beui', 'beui', 'UI instructions');
+      const fileAdapter = adapter('opencode', 'file', []);
+      const disabled: string[] = [];
+      const catalog = new SkillCatalog(
+        () => [fileAdapter],
+        () => disabled,
+        () => undefined,
+        home,
+      );
+      const nativeSkills = [
+        {
+          kind: 'skill' as const,
+          name: 'beui',
+          description: 'Native UI',
+          execution: 'native' as const,
+          invocation: 'beui',
+        },
+        {
+          kind: 'skill' as const,
+          name: 'provider-only',
+          description: 'Native only',
+          execution: 'native' as const,
+          invocation: 'provider-only',
+        },
+      ];
+      await expect(catalog.listComposer(fileAdapter, workspace, nativeSkills)).resolves.toEqual([
+        {
+          kind: 'skill',
+          name: 'beui',
+          description: 'Native UI',
+          scope: 'personal',
+          execution: 'native',
+          invocation: 'beui',
+        },
+        nativeSkills[1]!,
+      ]);
+      await expect(
+        catalog.listComposer(fileAdapter, workspace, [
+          { kind: 'command', name: 'beui', description: 'Custom UI command', source: 'command' },
+        ]),
+      ).resolves.toEqual([]);
+      expect(await catalog.expandPrompt(fileAdapter, workspace, '/beui inspect', ['beui'])).toBe(
+        '/beui inspect',
+      );
+      expect(
+        await catalog.expandPrompt(
+          fileAdapter,
+          workspace,
+          'Attachment mentions /beui',
+          [],
+          'Explain attachment',
+        ),
+      ).toBe('Attachment mentions /beui');
+      disabled.push(idForPath(path));
+      await expect(catalog.listComposer(fileAdapter, workspace, nativeSkills)).resolves.toEqual([
+        nativeSkills[1]!,
+      ]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test('isolates file catalogs by Provider while keeping project and personal .agents skills shared', async () => {
     const root = mkdtempSync(join(tmpdir(), 'hearth-skill-provider-isolation-'));
     try {

@@ -1,3 +1,4 @@
+import { openCodeSkillInstructions } from './providers/opencode.ts';
 import type { TurnChangeCapture } from './turn-change-capture.ts';
 import { createTwoFilesPatch } from 'diff';
 import { quoteGitPatchPath } from './turn-patch-export.ts';
@@ -43,7 +44,7 @@ import type {
 import type { ChatAttachments } from './chat-attachments.ts';
 import { mergeChatUsage, projectChatUsage } from './chat-usage.ts';
 import { projectChatPlan } from './chat-plan.ts';
-import { searchChatFiles } from './chat-resources.ts';
+import { invokedSkillNames, parseLeadingSlashCommand, searchChatFiles } from './chat-resources.ts';
 import { formatChatSystemMessage } from './chat-system-message.ts';
 import { collectNamedRecords } from './record-walker.ts';
 import {
@@ -53,6 +54,7 @@ import {
   ChatCommandIdSchema,
   ChatMessageIdSchema,
   ChatMessageSchema,
+  ChatResourceSchema,
   GitDiffResultSchema,
   ModelSelectionSchema,
   ProviderAccountIdSchema,
@@ -5057,13 +5059,20 @@ export class ChatManager {
       thread.providerInstanceId,
       providerSession?.providerAccountId ?? null,
     );
-    const skills = this.providers.listComposerSkills
-      ? await this.providers.listComposerSkills(adapter, workspace.path)
-      : [];
     let value: unknown;
-    if (adapter.discoverResources)
+    if (adapter.kind === 'opencode')
+      value = await this.providers
+        .getOpenCode(thread.providerInstanceId)
+        .discoverResources(workspace.path, new AbortController().signal, threadId);
+    else if (adapter.discoverResources)
       value = await adapter.discoverResources(workspace.path, new AbortController().signal);
-    else if (!adapter.hasSession(threadId)) return { action: 'resources', resources: skills };
+    else if (!adapter.hasSession(threadId))
+      return {
+        action: 'resources',
+        resources: this.providers.listComposerSkills
+          ? await this.providers.listComposerSkills(adapter, workspace.path)
+          : [],
+      };
     else if (adapter.kind === 'codex')
       value = await this.providers
         .getCodex(thread.providerInstanceId, providerSession?.providerAccountId ?? null)
@@ -5072,10 +5081,9 @@ export class ChatManager {
       value = await this.providers
         .getClaude(thread.providerInstanceId, providerSession?.providerAccountId ?? null)
         .commands(threadId);
-    else if (adapter.kind === 'opencode')
-      value = await this.providers.getOpenCode(thread.providerInstanceId).listCommands(threadId);
     else value = this.providers.getPi(thread.providerInstanceId).listCommands(threadId);
     const resources: ChatResource[] = [];
+    const nativeSkills: ChatResource[] = [];
     const collect = (candidate: unknown, kind: ChatResource['kind']): void => {
       if (Array.isArray(candidate)) {
         for (const item of candidate) collect(item, kind);
@@ -5084,11 +5092,19 @@ export class ChatManager {
       if (!candidate || typeof candidate !== 'object') return;
       const record = candidate as Record<string, unknown>;
       if (typeof record.name === 'string') {
+        if (record.kind === 'skill') {
+          const parsed = ChatResourceSchema.safeParse(record);
+          if (parsed.success) nativeSkills.push(parsed.data);
+        }
         if (record.kind !== 'skill' && kind !== 'skill')
           resources.push({
             kind: record.kind === 'command' || record.kind === 'agent' ? record.kind : kind,
             name: record.name,
             description: typeof record.description === 'string' ? record.description : '',
+            ...(record.kind === 'command' &&
+            (record.source === 'command' || record.source === 'mcp')
+              ? { source: record.source }
+              : {}),
             ...(Array.isArray(record.aliases)
               ? {
                   aliases: record.aliases.filter(
@@ -5102,7 +5118,24 @@ export class ChatManager {
           collect(item, key === 'skills' ? 'skill' : kind);
     };
     collect(value, 'command');
-    return { action: 'resources', resources: [...skills, ...resources] };
+    const skills = this.providers.listComposerSkills
+      ? await this.providers.listComposerSkills(
+          adapter,
+          workspace.path,
+          adapter.kind === 'opencode' ? [...nativeSkills, ...resources] : nativeSkills,
+        )
+      : nativeSkills;
+    return {
+      action: 'resources',
+      resources: [
+        ...skills,
+        ...resources.filter(
+          (resource) =>
+            resource.kind !== 'command' ||
+            !this.providers.plugins?.calls(`/${resource.name}`).length,
+        ),
+      ],
+    };
   }
 
   async receiveAttachmentChunk(input: ChatAttachmentUploadInput) {
@@ -5360,25 +5393,114 @@ export class ChatManager {
         thread.providerInstanceId,
         savedProviderSession?.providerAccountId ?? null,
       );
-      this.providers.plugins?.assertAvailable(content);
+      this.providers.plugins?.assertAvailable(input.content);
       let nativeCommand = activeNativeCommand(input.content, input.document?.nativeCommand);
-      if (
-        nativeCommand &&
-        this.providers.plugins &&
-        this.providers.plugins.calls(content).length > 0
-      ) {
-        // A native spelling of this same plugin is still a managed plugin invocation.
-        if (this.providers.plugins.calls(`/${nativeCommand}`).length > 0) nativeCommand = undefined;
-        else
-          throw new HearthRuntimeError(
-            'PLUGIN_NATIVE_COMMAND_CONFLICT',
-            'Invoke the Hearth skill in a separate message from native commands.',
+      const pluginCalls = this.providers.plugins?.calls(input.content) ?? [];
+      const isPlugin = (name: string) => Boolean(this.providers.plugins?.calls(`/${name}`).length);
+      if (nativeCommand && isPlugin(nativeCommand)) nativeCommand = undefined;
+      let expandedContent = content;
+      const leading = parseLeadingSlashCommand(input.content);
+      const skillNames = invokedSkillNames(input.content);
+      if (skillAdapter.kind === 'opencode') {
+        // Re-resolve against the active session; editor markers cannot override catalog ownership.
+        nativeCommand = undefined;
+        if ((leading && !isPlugin(leading.name)) || skillNames.some((name) => !isPlugin(name))) {
+          const selection = this.resolveModelSelection(
+            thread.providerInstanceId,
+            thread.modelId,
+            thread.modelOptions,
+            false,
+            true,
           );
+          await this.ensureProviderSession(thread, workspace.path, selection);
+          if (cancelled() || !this.storage.getChatThread(thread.id)) return;
+          const adapter = this.providers.getOpenCode(thread.providerInstanceId);
+          const catalog = await adapter.readCommandCatalog(workspace.path, thread.id);
+          const skills = this.providers.listComposerSkills
+            ? await this.providers.listComposerSkills(
+                skillAdapter,
+                workspace.path,
+                catalog.resources,
+              )
+            : catalog.resources;
+          const leadingResource = catalog.resources.find(
+            (resource) => resource.name === leading?.name && !isPlugin(resource.name),
+          );
+          if (leadingResource?.kind === 'command') {
+            nativeCommand = leadingResource.name;
+          } else {
+            const enabledNative = new Set(
+              skills
+                .filter(
+                  (resource) =>
+                    resource.kind === 'skill' &&
+                    resource.execution === 'native' &&
+                    !resource.pluginOwner,
+                )
+                .map((resource) => resource.name),
+            );
+            const selected = skillNames.filter(
+              (name) => enabledNative.has(name) && !isPlugin(name),
+            );
+            const fileFallbacks = new Set(
+              skills
+                .filter(
+                  (resource) =>
+                    resource.kind === 'skill' &&
+                    resource.execution === 'file' &&
+                    !resource.pluginOwner,
+                )
+                .map((resource) => resource.name),
+            );
+            // Honor enabled file fallbacks when a disabled duplicate prevents native execution.
+            // Commands and names with no enabled fallback still suppress file expansion.
+            expandedContent = this.providers.expandSkillPrompt
+              ? await this.providers.expandSkillPrompt(
+                  skillAdapter,
+                  workspace.path,
+                  content,
+                  catalog.resources
+                    .filter(
+                      (resource) => resource.kind !== 'skill' || !fileFallbacks.has(resource.name),
+                    )
+                    .map((resource) => resource.name),
+                  input.content,
+                )
+              : content;
+            if (
+              selected.length === 1 &&
+              selected[0] === leading?.name &&
+              !pluginCalls.length &&
+              expandedContent === content
+            ) {
+              nativeCommand = selected[0];
+            } else if (selected.length) {
+              expandedContent = `${openCodeSkillInstructions(catalog, selected)}\n\n---\n\n${expandedContent}`;
+            }
+          }
+        } else if (this.providers.expandSkillPrompt) {
+          expandedContent = await this.providers.expandSkillPrompt(
+            skillAdapter,
+            workspace.path,
+            content,
+            [],
+            input.content,
+          );
+        }
+      } else if (!nativeCommand && this.providers.expandSkillPrompt) {
+        expandedContent = await this.providers.expandSkillPrompt(
+          skillAdapter,
+          workspace.path,
+          content,
+          [],
+          input.content,
+        );
       }
-      const expandedContent =
-        nativeCommand || !this.providers.expandSkillPrompt
-          ? content
-          : await this.providers.expandSkillPrompt(skillAdapter, workspace.path, content);
+      if (nativeCommand && pluginCalls.length > 0)
+        throw new HearthRuntimeError(
+          'PLUGIN_NATIVE_COMMAND_CONFLICT',
+          'Invoke the Hearth skill in a separate message from native commands.',
+        );
       const providerContent = [expandedContent, ...formatAgentFiles(files ?? [])]
         .filter(Boolean)
         .join('\n\n');
@@ -5426,7 +5548,7 @@ export class ChatManager {
             'message.edit-boundary',
           );
       }
-      this.providers.plugins?.assertAvailable(content);
+      this.providers.plugins?.assertAvailable(input.content);
       await this.turnCapture?.begin(
         thread.workspaceId,
         thread.id,
@@ -5439,7 +5561,7 @@ export class ChatManager {
         return;
       }
       // Policy can change while the workspace baseline is being captured.
-      this.providers.plugins?.assertAvailable(content);
+      this.providers.plugins?.assertAvailable(input.content);
       this.storage.updateComposerMessage?.(message.id, { dispatched: true });
       const pendingBranch = this.storage.getChatThread(thread.id);
       if (pendingBranch?.branchSubmission?.messageId === message.id)
@@ -5450,7 +5572,9 @@ export class ChatManager {
       const result = await this.sessions.sendTurn({
         threadId: thread.id,
         input: providerContent,
-        ...(skillAdapter.chatPlugins ? { pluginCalls: this.providers.plugins.calls(content) } : {}),
+        ...(skillAdapter.chatPlugins
+          ? { pluginCalls: this.providers.plugins.calls(input.content) }
+          : {}),
         ...(nativeCommand ? { command: nativeCommand } : {}),
         ...(images.length ? { images } : {}),
         modelSelection,

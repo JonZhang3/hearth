@@ -1,3 +1,4 @@
+import { pluginInvocation } from '@hearth/core';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { PluginCategorySchema, type PluginDetail, type PluginSummary } from '@hearth/contracts';
@@ -240,7 +241,11 @@ export function PluginsSettings() {
           {detail ? (
             <div className="app-scrollbar flex min-h-0 flex-col gap-6 overflow-y-auto">
               <p>
-                {detail.components.map((component) => `Skill /${component.invocation}`).join(', ')}
+                {detail.components
+                  .map(
+                    (component) => `Skill /${pluginInvocation(detail.name, component.invocation)}`,
+                  )
+                  .join(', ')}
               </p>
               <ChatMarkdown
                 streaming={false}

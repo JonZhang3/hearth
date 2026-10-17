@@ -24,8 +24,8 @@ function fixture(kind: ProviderKind, unsupported = false) {
   });
   const input = {
     threadId: 'thread',
-    input: '/code-simplifier focus on parser',
-    pluginCalls: registry.calls('/code-simplifier'),
+    input: '/hearth-code-simplifier:code-simplifier focus on parser',
+    pluginCalls: registry.calls('/hearth-code-simplifier:code-simplifier'),
     images: [{ mimeType: 'image/png', data: 'image' }],
   } as SendTurnInput;
   const prepare = () =>
@@ -55,14 +55,14 @@ describe('native chat plugins', () => {
     try {
       await f.prepare();
       for (const token of [
-        '/code-simplifier',
-        '/skill:code-simplifier',
         '/hearth-code-simplifier:code-simplifier',
-        '$code-simplifier:code-simplifier',
+        '/hearth-code-simplifier:code-simplifier',
       ]) {
         const input: SendTurnInput = { ...f.input, input: `${token} src`, pluginCalls: [] };
         input.pluginCalls = f.helper.calls(input);
-        expect(input.pluginCalls).toEqual(f.registry.calls('/code-simplifier'));
+        expect(input.pluginCalls).toEqual(
+          f.registry.calls('/hearth-code-simplifier:code-simplifier'),
+        );
         const result = await f.helper.resolve(input, async () => true);
         expect(result.input.input).toBe('/skill:code-simplifier src');
       }
@@ -70,7 +70,7 @@ describe('native chat plugins', () => {
         f.helper.calls({
           ...f.input,
           pluginCalls: [],
-          input: 'Other Skill instructions mention /code-simplifier',
+          input: 'Other Skill instructions mention /hearth-code-simplifier:code-simplifier',
         }),
       ).toEqual([]);
     } finally {
@@ -97,7 +97,7 @@ describe('native chat plugins', () => {
               ? 'hearth-code-simplifier:code-simplifier'
               : kind === 'pi'
                 ? 'skill:code-simplifier'
-                : 'code-simplifier';
+                : 'hearth-code-simplifier:code-simplifier';
           expect(result.input.input).toBe(`/${command} focus on parser`);
           expect(result.input.command).toBe(kind === 'opencode' ? command : undefined);
         }
@@ -180,7 +180,10 @@ describe('native chat plugins', () => {
     const f = fixture('claude');
     try {
       await f.prepare();
-      const complex = { ...f.input, input: '/code-simplifier /another-command' };
+      const complex = {
+        ...f.input,
+        input: '/hearth-code-simplifier:code-simplifier /another-command',
+      };
       const result = await f.helper.resolve(complex, async () => {
         throw new Error('must not probe');
       });
@@ -215,7 +218,7 @@ function adapterFor(kind: ProviderKind): any {
 }
 
 for (const kind of ['codex', 'claude', 'opencode', 'pi'] as const) {
-  test(`${kind} blocks disabled native aliases even without caller-supplied references`, async () => {
+  test(`${kind} blocks disabled public plugin invocations even without caller-supplied references`, async () => {
     const f = fixture(kind);
     try {
       await f.prepare();
@@ -223,12 +226,7 @@ for (const kind of ['codex', 'claude', 'opencode', 'pi'] as const) {
       const adapter = adapterFor(kind);
       adapter.chatPlugins = f.helper;
       adapter.sessions.set(f.input.threadId, { session: { status: 'ready' } });
-      const native = {
-        codex: '$code-simplifier:code-simplifier',
-        claude: '/hearth-code-simplifier:code-simplifier',
-        pi: '/skill:code-simplifier',
-        opencode: '/code-simplifier',
-      }[kind];
+      const native = '/hearth-code-simplifier:code-simplifier';
       await expect(
         adapter.sendTurn({ ...f.input, input: native, pluginCalls: [] }),
       ).rejects.toThrow('Enable its plugin');
@@ -309,7 +307,10 @@ for (const kind of ['codex', 'claude', 'opencode', 'pi'] as const) {
         } else if (kind === 'opencode')
           context.client = {
             command: {
-              list: () => discover({ data: nativeAvailable ? [{ name: 'code-simplifier' }] : [] }),
+              list: () =>
+                discover({
+                  data: nativeAvailable ? [{ name: 'hearth-code-simplifier:code-simplifier' }] : [],
+                }),
             },
             session: {
               abort: async () => {},
@@ -421,7 +422,9 @@ for (const kind of ['codex', 'claude', 'opencode', 'pi'] as const) {
           session,
           sessionId: 'native',
           client: {
-            command: { list: async () => ({ data: [{ name: 'code-simplifier' }] }) },
+            command: {
+              list: async () => ({ data: [{ name: 'hearth-code-simplifier:code-simplifier' }] }),
+            },
             session: {
               command: async (request: any) => {
                 calls++;
@@ -467,7 +470,7 @@ for (const kind of ['codex', 'claude', 'opencode', 'pi'] as const) {
         );
         expect(dispatched.message.content[1].source.data).toBe('image');
       } else if (kind === 'opencode') {
-        expect(dispatched.command).toBe('code-simplifier');
+        expect(dispatched.command).toBe('hearth-code-simplifier:code-simplifier');
         expect(dispatched.arguments).toBe('focus on parser');
         expect(dispatched.parts[0].url).toBe('data:image/png;base64,image');
       } else {
@@ -542,3 +545,77 @@ test('OpenCode shared Agent MCP preserves its tool mask through pre-dispatch fal
     f.dispose();
   }
 });
+
+for (const extra of ['none', 'plugin', 'audit']) {
+  const withPlugin = extra === 'plugin';
+  test(`OpenCode expands only the resolved leading Skill with shared Agent isolation: ${extra}`, async () => {
+    const f = fixture('opencode');
+    try {
+      await f.prepare();
+      const adapter = new OpenCodeAdapter({
+        kind: 'opencode',
+        instanceId: 'opencode',
+        binaryPath: 'opencode',
+      } as any) as any;
+      adapter.chatPlugins = f.helper;
+      adapter.agentToolSelection = () => ({ other_chat: false, current_chat: true });
+      let request: any;
+      let commands = 0;
+      adapter.sessions.set(f.input.threadId, {
+        session: {
+          threadId: f.input.threadId,
+          cwd: '/',
+          runtimeMode: 'provider-default',
+          status: 'ready',
+        },
+        sessionId: 'native',
+        sharedAgentMcp: true,
+        client: {
+          command: {
+            list: async () => ({
+              data: [
+                { name: 'beui', source: 'skill', template: 'Build the UI using beUI.' },
+                { name: 'audit', source: 'skill', template: 'Audit native instructions.' },
+                {
+                  name: 'code-simplifier',
+                  source: 'skill',
+                  template: 'Unrelated same-name instructions.',
+                },
+              ],
+            }),
+          },
+          session: {
+            command: async () => {
+              commands++;
+              return { data: {} };
+            },
+            promptAsync: async (value: any) => {
+              request = value;
+            },
+          },
+        },
+      });
+      const input = {
+        ...f.input,
+        command: 'beui',
+        input: `/beui ${withPlugin ? '/hearth-code-simplifier:code-simplifier ' : extra === 'audit' ? '/audit ' : ''}focus on parser`,
+        pluginCalls: withPlugin ? f.input.pluginCalls : undefined,
+      };
+      await adapter.sendTurn(input);
+      expect(commands).toBe(0);
+      expect(request.parts[0].text).not.toContain('Unrelated same-name instructions.');
+      expect(request.tools).toEqual({ other_chat: false, current_chat: true });
+      expect(request.parts[0].text).toContain('Build the UI using beUI.');
+      expect(request.parts[0].text).toContain('focus on parser');
+      if (extra === 'audit')
+        expect(request.parts[0].text).not.toContain('Audit native instructions.');
+      if (withPlugin)
+        expect(
+          request.parts[0].text.split(f.registry.read('hearth.code-simplifier').markdown),
+        ).toHaveLength(2);
+      expect(request.parts[1].url).toBe('data:image/png;base64,image');
+    } finally {
+      f.dispose();
+    }
+  });
+}

@@ -1,3 +1,4 @@
+import { pluginInvocation } from '@hearth/core';
 import { useSyncExternalStore } from 'react';
 import type { PluginSummary } from '@hearth/contracts';
 
@@ -32,6 +33,8 @@ function subscribe(listener: () => void): () => void {
 export function useChatPluginPresentation(invocation: string): PluginSummary | undefined {
   const plugins = useSyncExternalStore(subscribe, snapshot, snapshot);
   return plugins?.find((plugin) =>
-    plugin.components.some((component) => component.invocation === invocation),
+    plugin.components.some(
+      (component) => pluginInvocation(plugin.name, component.invocation) === invocation,
+    ),
   );
 }

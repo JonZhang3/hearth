@@ -279,7 +279,8 @@
     "reasoningEffortDescription": "回答前にモデルがどれだけ考えるかを調整",
     "simplify": "コードを簡素化",
     "simplifyDescription": "動作を維持しながら最近の変更を簡素化",
-    "groupPlugins": "プラグイン"
+    "groupPlugins": "プラグイン",
+    "groupCommands": "コマンド"
   },
   "agentNotification": {
     "actions": {

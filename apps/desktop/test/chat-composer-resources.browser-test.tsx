@@ -6,7 +6,7 @@ import { bundledPluginFiles } from '../../../packages/plugins/code-simplifier/bu
 
 const commands: ChatResource[] = Array.from({ length: 55 }, (_, index) => ({
   kind: 'command',
-  name: `catalog-command-${index}`,
+  name: index === 54 ? 'code-simplifier' : `catalog-command-${index}`,
   description: 'Provider command',
 }));
 const skills: ChatResource[] = Array.from({ length: 3 }, (_, index) => ({
@@ -17,6 +17,13 @@ const skills: ChatResource[] = Array.from({ length: 3 }, (_, index) => ({
   execution: 'file',
   invocation: `catalog-skill-${index}`,
 }));
+skills.push({
+  kind: 'skill',
+  name: 'catalog-native-skill',
+  description: 'OpenCode native skill without installation scope',
+  execution: 'native',
+  invocation: 'catalog-native-skill',
+});
 const plugins: ChatResource[] = [
   {
     kind: 'skill',
@@ -31,7 +38,7 @@ const plugins: ChatResource[] = [
     },
     scope: 'builtin',
     execution: 'file',
-    invocation: 'code-simplifier',
+    invocation: 'hearth-code-simplifier:code-simplifier',
   },
   {
     kind: 'skill',
@@ -41,7 +48,7 @@ const plugins: ChatResource[] = [
     pluginOwner: { pluginId: 'example.review', componentId: 'example.review/skills/review-code' },
     scope: 'builtin',
     execution: 'file',
-    invocation: 'review-code',
+    invocation: 'hearth-review:review-code',
   },
 ];
 
@@ -59,7 +66,7 @@ async function mount() {
         ? [
             {
               id: resource.pluginOwner.pluginId,
-              name: resource.name,
+              name: resource.invocation.slice('hearth-'.length).split(':')[0]!,
               displayName: resource.displayName,
               icon: resource.icon,
               description: resource.description,
@@ -70,7 +77,7 @@ async function mount() {
                 {
                   id: resource.pluginOwner.componentId,
                   kind: 'skill' as const,
-                  invocation: resource.invocation,
+                  invocation: resource.invocation.split(':').at(-1)!,
                 },
               ],
             },
@@ -95,12 +102,18 @@ async function mount() {
             message.role === 'user'
               ? ChatMessageSchema.parse({
                   ...message,
-                  content: '/code-simplifier',
+                  content: '/hearth-code-simplifier:code-simplifier',
                   document: {
                     version: 1,
                     contexts: [],
                     images: [],
-                    inlineSkills: [{ invocation: 'code-simplifier', start: 0, end: 16 }],
+                    inlineSkills: [
+                      {
+                        invocation: 'hearth-code-simplifier:code-simplifier',
+                        start: 0,
+                        end: '/hearth-code-simplifier:code-simplifier'.length,
+                      },
+                    ],
                   },
                 })
               : message,
@@ -113,6 +126,7 @@ async function mount() {
   Object.assign(window, {
     composerResourcesFixture: {
       draft: () => useAppStore.getState().chatThreads[ThreadIdSchema.parse('fixture-chat')]?.draft,
+      draftDocument: () => useAppStore.getState().chatThreads[threadId]?.draftDocument,
       catalogReads: () => catalogReads,
       restoreDraft(invocation: string) {
         useAppStore.getState().setChatDraft(threadId, `/${invocation}`, {
@@ -128,17 +142,27 @@ async function mount() {
         for (const command of commands)
           if (!ids.includes(`command:${command.name}`))
             throw new Error(`Missing Provider command: ${command.name}`);
+        const firstCommand = Math.min(
+          ...commands.map((command) => ids.indexOf(`command:${command.name}`)),
+        );
+        for (const command of commands) {
+          const row = rows[ids.indexOf(`command:${command.name}`)];
+          if (
+            row?.closest('[cmdk-group]')?.querySelector('[cmdk-group-heading]')?.textContent !==
+            '命令'
+          )
+            throw new Error(`Missing command group heading: ${command.name}`);
+        }
         const lastCommand = Math.max(
           ...commands.map((command) => ids.indexOf(`command:${command.name}`)),
         );
         for (const skill of skills)
           if (ids.indexOf(`skill:${skill.name}`) <= lastCommand)
             throw new Error(`Skill is missing or precedes Provider commands: ${skill.name}`);
-        const firstSkill = Math.min(...skills.map((skill) => ids.indexOf(`skill:${skill.name}`)));
         for (const plugin of plugins) {
           if (plugin.kind !== 'skill') continue;
           const index = ids.indexOf(`skill:${plugin.pluginOwner!.componentId}`);
-          if (index <= lastCommand || index >= firstSkill)
+          if (index < 0 || index >= firstCommand)
             throw new Error(`Plugin is missing or outside its group: ${plugin.name}`);
           if (
             rows[index]?.closest('[cmdk-group]')?.querySelector('[cmdk-group-heading]')

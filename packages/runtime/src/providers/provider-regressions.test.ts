@@ -9,6 +9,7 @@ import {
   ProviderInstanceConfigSchema,
   ProviderToolActivityPayloadSchema,
   ThreadIdSchema,
+  TurnIdSchema,
   type ProviderInstanceConfig,
   type ProviderModel,
   type ProviderSession,
@@ -1952,7 +1953,7 @@ describe('provider regression coverage', () => {
     expect(context.pendingQuestions.has('question-1')).toBe(false);
   });
 
-  test('OpenCode resource discovery preserves commands and agents when either request fails', async () => {
+  test('OpenCode resource discovery tolerates missing agents but propagates command failures', async () => {
     const adapter = new OpenCodeAdapter(config('opencode')) as any;
     adapter.serverOwner.withServer = async (
       _signal: AbortSignal,
@@ -1983,7 +1984,233 @@ describe('provider regression coverage', () => {
     fail = 'commands';
     await expect(
       adapter.discoverResources('/tmp/hearth-provider-test', new AbortController().signal),
-    ).resolves.toEqual([{ kind: 'agent', name: 'plan', description: 'Plan before editing' }]);
+    ).rejects.toThrow('commands unavailable');
+  });
+
+  test('OpenCode distinguishes Skill commands, MCP prompts and ordinary commands', async () => {
+    const adapter = new OpenCodeAdapter(config('opencode')) as any;
+    adapter.serverOwner.withServer = async (
+      _signal: AbortSignal,
+      operation: (server: { url: string }) => Promise<unknown>,
+    ) => operation({ url: 'http://localhost' });
+    adapter.createClient = () => ({
+      command: {
+        list: async () => ({
+          data: [
+            { name: 'review', description: 'Custom review', source: 'command' },
+            { name: 'beui', description: 'UI skill', source: 'skill' },
+            { name: 'docs', description: 'MCP prompt', source: 'mcp' },
+            { name: 'legacy', description: 'Older server' },
+          ],
+        }),
+      },
+      app: { agents: async () => ({ data: [] }) },
+    });
+    await expect(
+      adapter.discoverResources('/workspace', new AbortController().signal),
+    ).resolves.toEqual([
+      { kind: 'command', name: 'review', description: 'Custom review', source: 'command' },
+      {
+        kind: 'skill',
+        name: 'beui',
+        description: 'UI skill',
+        execution: 'native',
+        invocation: 'beui',
+      },
+      { kind: 'command', name: 'docs', description: 'MCP prompt', source: 'mcp' },
+      { kind: 'command', name: 'legacy', description: 'Older server' },
+    ]);
+  });
+
+  test('OpenCode expands only verified Skill templates and rejects unreadable bodies', async () => {
+    const adapter = new OpenCodeAdapter(config('opencode')) as any;
+    adapter.serverOwner.withServer = async (
+      _signal: AbortSignal,
+      operation: (server: { url: string }) => Promise<unknown>,
+    ) => operation({ url: 'http://localhost' });
+    let source = 'skill';
+    let template: string | undefined = 'Build the UI using beUI.';
+    adapter.createClient = () => ({
+      command: {
+        list: async (parameters: unknown, options: unknown) => {
+          expect(parameters).toEqual({ directory: '/workspace' });
+          expect(options).toEqual({ throwOnError: true });
+          return { data: [{ name: 'beui', source, template }] };
+        },
+      },
+    });
+    expect(
+      (await adapter.resolveNativeSkill(adapter.createClient(), '/workspace', 'beui'))
+        ?.instructions,
+    ).toContain(template);
+    source = 'command';
+    expect(
+      await adapter.resolveNativeSkill(adapter.createClient(), '/workspace', 'beui'),
+    ).toBeUndefined();
+    source = 'mcp';
+    expect(
+      await adapter.resolveNativeSkill(adapter.createClient(), '/workspace', 'beui'),
+    ).toBeUndefined();
+    source = 'skill';
+    template = undefined;
+    await expect(
+      adapter.resolveNativeSkill(adapter.createClient(), '/workspace', 'beui'),
+    ).rejects.toThrow('unreadable');
+  });
+
+  test('OpenCode catalog reads use the active session and propagate SDK errors', async () => {
+    const adapter = new OpenCodeAdapter(config('opencode')) as any;
+    adapter.serverOwner.withServer = () => {
+      throw new Error('unexpected base server');
+    };
+    let error = false;
+    adapter.sessions.set('catalog-thread', {
+      client: {
+        command: {
+          list: async () =>
+            error
+              ? { error: { message: 'catalog unavailable' } }
+              : {
+                  data: [
+                    { name: 'review', source: 'command' },
+                    { name: 'beui', source: 'skill', template: 'UI body' },
+                  ],
+                },
+        },
+      },
+    });
+    const catalog = await adapter.readCommandCatalog('/workspace', 'catalog-thread');
+    expect(catalog.resources.map((resource: any) => [resource.name, resource.kind])).toEqual([
+      ['review', 'command'],
+      ['beui', 'skill'],
+    ]);
+    expect(catalog.templates.get('beui')).toBe('UI body');
+    error = true;
+    await expect(adapter.readCommandCatalog('/workspace', 'catalog-thread')).rejects.toThrow(
+      'catalog unavailable',
+    );
+  });
+
+  test('OpenCode turns native command rejection responses into failed events', async () => {
+    const adapter = new OpenCodeAdapter(config('opencode')) as any;
+    let finishFailure!: (event: any) => void;
+    const failed = new Promise<any>((resolve) => {
+      finishFailure = resolve;
+    });
+    adapter.queue.push = (event: any) => {
+      if (event.type === 'turn.failed') finishFailure(event);
+    };
+    const context = {
+      session: session('opencode'),
+      sessionId: 'native-session',
+      sharedAgentMcp: false,
+      client: {
+        session: {
+          command: async () => ({ error: { name: 'BadRequestError', message: 'Unknown command' } }),
+        },
+      },
+    };
+    adapter.sessions.set(context.session.threadId, context);
+    await adapter.sendTurn({
+      threadId: context.session.threadId,
+      input: '/missing',
+      command: 'missing',
+    });
+    const event = await failed;
+    expect(event.payload.message).toContain('Unknown command');
+    expect(context.session.status).toBe('ready');
+    expect(context.session.activeTurnId).toBeUndefined();
+  });
+
+  test('OpenCode does not fail a replacement turn when an earlier command response arrives late', async () => {
+    const adapter = new OpenCodeAdapter(config('opencode')) as any;
+    let reply!: (response: unknown) => void;
+    const pending = new Promise((resolve) => {
+      reply = resolve;
+    });
+    const events: any[] = [];
+    adapter.queue.push = (event: any) => events.push(event);
+    const context = {
+      session: session('opencode'),
+      sessionId: 'native-session',
+      sharedAgentMcp: false,
+      sendGeneration: 0,
+      client: { session: { command: () => pending } },
+    };
+    adapter.sessions.set(context.session.threadId, context);
+    const run = adapter.runCommand.bind(adapter);
+    let commandResult: Promise<unknown> | undefined;
+    adapter.runCommand = (input: unknown) => {
+      commandResult = run(input);
+      return commandResult;
+    };
+    await adapter.sendTurn({
+      threadId: context.session.threadId,
+      input: '/review inspect',
+      command: 'review',
+    });
+    context.sendGeneration++;
+    context.session.activeTurnId = TurnIdSchema.parse('replacement-command-turn');
+    reply({ error: { message: 'Late rejection' } });
+    await expect(commandResult!).rejects.toThrow('Late rejection');
+    expect(context.session.status).toBe('running');
+    expect(context.session.activeTurnId).toBe(TurnIdSchema.parse('replacement-command-turn'));
+    expect(events.filter((event) => event.type === 'turn.failed')).toHaveLength(0);
+  });
+
+  test('OpenCode retains native Skill execution on a dedicated server', async () => {
+    const adapter = new OpenCodeAdapter(config('opencode')) as any;
+    let command: any;
+    adapter.sessions.set(session('opencode').threadId, {
+      session: session('opencode'),
+      sessionId: 'native-session',
+      sharedAgentMcp: false,
+      client: {
+        session: {
+          command: async (request: unknown) => {
+            command = request;
+            return { data: {} };
+          },
+        },
+      },
+    });
+    await adapter.sendTurn({
+      threadId: session('opencode').threadId,
+      input: '/beui build page',
+      command: 'beui',
+    });
+    expect(command.command).toBe('beui');
+    expect(command.arguments).toBe('build page');
+  });
+
+  test('OpenCode does not dispatch an unreadable Skill on a shared server', async () => {
+    const adapter = new OpenCodeAdapter(config('opencode')) as any;
+    let dispatched = false;
+    adapter.sessions.set(session('opencode').threadId, {
+      session: session('opencode'),
+      sessionId: 'native-session',
+      sharedAgentMcp: true,
+      client: {
+        command: { list: async () => ({ data: [{ name: 'beui', source: 'skill' }] }) },
+        session: {
+          command: async () => {
+            dispatched = true;
+            return { data: {} };
+          },
+          promptAsync: async () => {
+            dispatched = true;
+          },
+        },
+      },
+    });
+    await expect(
+      adapter.sendTurn({
+        threadId: session('opencode').threadId,
+        input: '/beui build page',
+        command: 'beui',
+      }),
+    ).rejects.toThrow('unreadable');
+    expect(dispatched).toBe(false);
   });
 
   test('OpenCode auto accepts permission prompts once without creating an approval', async () => {

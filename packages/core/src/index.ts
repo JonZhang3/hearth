@@ -17,3 +17,5 @@ export * from './provider-web-search.ts';
 export { TerminalPerformanceTrace, type TerminalTraceFields } from './terminal-performance-trace';
 
 export * from './file-change-evidence.ts';
+
+export { pluginInvocation } from './plugin-invocation.ts';

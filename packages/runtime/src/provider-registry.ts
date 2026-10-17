@@ -1,3 +1,4 @@
+import { pluginInvocation } from '@hearth/core';
 import { ChatPlugins } from './chat-plugins.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { prepareTerminalPlugins } from './terminal-plugins.ts';
@@ -12,6 +13,7 @@ import {
   ProviderModelSchema,
   ProviderResumeCursorSchema,
   type ModelSelection,
+  type ChatResource,
   type ProviderApplicationSettings,
   type ProviderApplicationSettingsPatch,
   type ProviderAccountId,
@@ -47,7 +49,7 @@ import { ProviderBackgroundPolicy } from './provider-background-policy.ts';
 import { providerTerminalEnvironment } from './providers/shared.ts';
 import type { ProviderAccountService } from './provider-account-service.ts';
 import { SkillMaintenance, type SkillCliRunner } from './skill-maintenance.ts';
-import { PluginRegistry, pluginInvocationTokens } from './plugin-registry.ts';
+import { PluginRegistry } from './plugin-registry.ts';
 import { SkillCatalog } from './skill-catalog.ts';
 
 function initialModeCapabilities(
@@ -376,7 +378,10 @@ export class ProviderRegistry {
             scope: 'builtin',
             sourceName: plugin.displayName ?? plugin.name,
             pluginOwner: { pluginId: plugin.id, componentId: component.id },
-            execution: { kind: 'file', invocation: component.invocation },
+            execution: {
+              kind: 'file',
+              invocation: pluginInvocation(plugin.name, component.invocation),
+            },
             enabled: plugin.enabled,
             manageable: false,
             revealable: false,
@@ -446,37 +451,49 @@ export class ProviderRegistry {
     return this.skills.createPersonal(name);
   }
 
-  async listComposerSkills(adapter: ProviderAdapter, cwd: string) {
+  async listComposerSkills(
+    adapter: ProviderAdapter,
+    cwd: string,
+    nativeResources: readonly ChatResource[] = [],
+  ) {
     const bundledNames = new Set(
       this.plugins
         .list()
         .flatMap((plugin) =>
-          plugin.components.flatMap((component) =>
-            pluginInvocationTokens(plugin.name, component.invocation).map((token) =>
-              token.slice(1),
-            ),
-          ),
+          plugin.components.map((component) => pluginInvocation(plugin.name, component.invocation)),
         ),
     );
     return [
       ...this.plugins.resources(),
-      ...(await this.skills.listComposer(adapter, cwd)).filter(
+      ...(await this.skills.listComposer(adapter, cwd, nativeResources)).filter(
         (resource) => !bundledNames.has(resource.name),
       ),
     ];
   }
 
-  async expandSkillPrompt(adapter: ProviderAdapter, cwd: string, prompt: string) {
-    this.plugins.assertAvailable(prompt);
+  async expandSkillPrompt(
+    adapter: ProviderAdapter,
+    cwd: string,
+    prompt: string,
+    excludedNames: string[] = [],
+    invocationPrompt = prompt,
+  ) {
+    this.plugins.assertAvailable(invocationPrompt);
     const expanded = await this.skills.expandPrompt(
       adapter,
       cwd,
       prompt,
-      this.plugins
-        .list()
-        .flatMap((entry) => entry.components.map((component) => component.invocation)),
+      [
+        ...excludedNames,
+        ...this.plugins
+          .list()
+          .flatMap((entry) =>
+            entry.components.map((component) => pluginInvocation(entry.name, component.invocation)),
+          ),
+      ],
+      invocationPrompt,
     );
-    return adapter.chatPlugins ? expanded : this.plugins.expand(prompt, expanded);
+    return adapter.chatPlugins ? expanded : this.plugins.expand(invocationPrompt, expanded);
   }
 
   /** Validates that the latest live Provider generation may create a new CLI Terminal. */

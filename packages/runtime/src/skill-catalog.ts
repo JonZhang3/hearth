@@ -23,12 +23,12 @@ import type {
   ProviderSkillDiscoveryInput,
 } from './provider-adapter.ts';
 import { scanProviderSkillRoots } from './provider-skill-discovery.ts';
+import { invokedSkillNames } from './chat-resources.ts';
 
 const MAX_SKILL_FILE_BYTES = 256 * 1024;
 const SKILL_DISCOVERY_TIMEOUT_MS = 20_000;
 const NATIVE_CACHE_TTL_MS = 30_000;
 const NATIVE_RETRY_MS = 5_000;
-const SKILL_TOKEN_RE = /(^|\s)\/([a-z0-9]+(?:-[a-z0-9]+)*(?::[a-z0-9]+(?:-[a-z0-9]+)*)?)(?=\s|$)/g;
 const SCOPE_PRIORITY: Record<ProviderSkillScope, number> = {
   project: 0,
   personal: 1,
@@ -247,7 +247,11 @@ export class SkillCatalog {
     return { skills, failures };
   }
 
-  async listComposer(adapter: ProviderAdapter, cwd: string): Promise<ChatResource[]> {
+  async listComposer(
+    adapter: ProviderAdapter,
+    cwd: string,
+    nativeResources: readonly ChatResource[] = [],
+  ): Promise<ChatResource[]> {
     let discovered: ProviderDiscoveredSkill[];
     if (adapter.skillCatalogMode === 'native') {
       discovered = await this.listNativeComposer(adapter, cwd);
@@ -265,7 +269,8 @@ export class SkillCatalog {
       discovered = overlayDiscoveredSkills(fallback, current);
     }
     const disabled = new Set(this.disabledIds());
-    const resources = new Map<string, ChatResource>();
+    const resources = new Map<string, Extract<ChatResource, { kind: 'skill' }>>();
+    const disabledNames = new Set<string>();
     const workspacePrefix = `${resolve(cwd)}\0`;
     for (const key of this.composerPaths.keys())
       if (key.startsWith(workspacePrefix)) this.composerPaths.delete(key);
@@ -275,8 +280,11 @@ export class SkillCatalog {
       const identity = nativePath
         ? pathIdentity(nativePath)
         : nativeIdentity(adapter.config.instanceId, skill.scope, skill.name);
-      if (!skill.enabled || disabled.has(opaqueId(identity))) continue;
       const key = skillNameKey(skill.name);
+      if (!skill.enabled || disabled.has(opaqueId(identity))) {
+        disabledNames.add(skill.name);
+        continue;
+      }
       if (resources.has(key)) continue;
       resources.set(key, {
         kind: 'skill',
@@ -292,7 +300,32 @@ export class SkillCatalog {
         this.composerPaths.set(`${workspacePrefix}${key}`, nativePath);
       }
     }
-    return [...resources.values()];
+    // Native calls use exact names. Resolve command ownership before merging Skills
+    // so input ordering cannot hide a differently cased call or restore a shadowed one.
+    const commandNames = new Set(
+      nativeResources
+        .filter((resource) => resource.kind === 'command')
+        .map((resource) => resource.name),
+    );
+    const merged = new Map(
+      [...resources.values()]
+        .filter((resource) => !commandNames.has(resource.name))
+        .map((resource) => [resource.name, resource]),
+    );
+    for (const resource of nativeResources) {
+      if (resource.kind !== 'skill' || resource.execution !== 'native') continue;
+      // Native discovery cannot identify the source file. Keep any enabled file fallback
+      // when a same-named copy is disabled, rather than executing the disabled native body.
+      if (commandNames.has(resource.name) || disabledNames.has(resource.name)) continue;
+      const existing = merged.get(resource.name);
+      merged.set(resource.name, {
+        ...resource,
+        ...(existing?.scope ? { scope: existing.scope } : {}),
+        execution: 'native',
+        invocation: resource.invocation,
+      });
+    }
+    return [...merged.values()];
   }
 
   private async listNativeComposer(
@@ -395,6 +428,7 @@ export class SkillCatalog {
     cwd: string,
     prompt: string,
     excludedNames: string[] = [],
+    invocationPrompt = prompt,
   ): Promise<string> {
     if (adapter.skillCatalogMode === 'native') return prompt;
     const resources = await this.listComposer(adapter, cwd);
@@ -409,17 +443,9 @@ export class SkillCatalog {
         .map((resource) => [skillNameKey(resource.name), resource]),
     );
     const selected: ChatResource[] = [];
-    const seen = new Set<string>();
-    for (const line of prompt.split(/\r?\n/)) {
-      if (line.trimStart().startsWith('>')) continue;
-      for (const match of line.matchAll(SKILL_TOKEN_RE)) {
-        const key = skillNameKey(match[2]!);
-        const skill = files.get(key);
-        if (skill && !seen.has(key)) {
-          seen.add(key);
-          selected.push(skill);
-        }
-      }
+    for (const name of invokedSkillNames(invocationPrompt)) {
+      const skill = files.get(skillNameKey(name));
+      if (skill) selected.push(skill);
     }
     if (!selected.length) return prompt;
     const blocks: string[] = [];

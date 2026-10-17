@@ -41,7 +41,7 @@ export interface ComposerMenuItem {
 }
 
 /** Fixed render order for grouped items; anything without a recognized group renders last, unheaded. */
-const GROUP_ORDER: ComposerMenuGroup[] = ['primary', 'commands', 'plugins', 'skills'];
+const GROUP_ORDER: ComposerMenuGroup[] = ['primary', 'plugins', 'commands', 'skills'];
 
 /** Uses resource identity rather than result position for keyboard and pointer selection. */
 export function composerMenuItemId(item: ComposerMenuItem): string {
@@ -165,9 +165,10 @@ export function ComposerMenu({
   }, [activeId, items, geometry, anchor]);
   const portalRoot = anchor.current?.closest<HTMLElement>('[data-slot="chat-composer-shell"]');
   if (!geometry || !portalRoot) return null;
-  // Product actions and Provider commands stay unheaded above plugin and Skill groups.
+  // Product actions stay unheaded; catalog resources have explicit section headings.
   const groupLabels: Partial<Record<ComposerMenuGroup, string>> = {
     plugins: t('chatComposer.groupPlugins'),
+    commands: t('chatComposer.groupCommands'),
     skills: t('chatComposer.groupSkills'),
   };
   // File mentions and other ungrouped resources render last, unheaded.

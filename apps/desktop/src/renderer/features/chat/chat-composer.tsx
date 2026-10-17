@@ -368,7 +368,7 @@ function ComposerEditor(props: ChatComposerProps) {
           description: resource.description,
           kind: 'skill' as const,
           group: 'skills' as const,
-          badge: t(`chatComposer.skillScopes.${resource.scope}`),
+          badge: resource.scope ? t(`chatComposer.skillScopes.${resource.scope}`) : undefined,
           icon: BookOpen02Icon,
           searchTerms: [resource.invocation, ...(resource.aliases ?? [])],
           skillExecution: {
@@ -526,14 +526,17 @@ function ComposerEditor(props: ChatComposerProps) {
           },
         }));
       // Keep keyboard traversal in the same order as the rendered groups.
-      const results: ComposerMenuItem[] = [...builtins, ...commands, ...plugins, ...skills];
+      const results: ComposerMenuItem[] = [...builtins, ...plugins, ...commands, ...skills];
       const query = trigger.query.toLowerCase();
       // The scrollable menu must retain every group even when a Provider has many commands.
       return results.filter(
         (item) =>
-          item.label.toLowerCase().includes(query) ||
-          Boolean(item.id?.toLowerCase().includes(query)) ||
-          Boolean(item.searchTerms?.some((term) => term.toLowerCase().includes(query))),
+          (trigger.start === 0 ||
+            item.kind === 'skill' ||
+            (trigger.source === 'button' && item.kind === 'action')) &&
+          (item.label.toLowerCase().includes(query) ||
+            Boolean(item.id?.toLowerCase().includes(query)) ||
+            Boolean(item.searchTerms?.some((term) => term.toLowerCase().includes(query)))),
       );
     };
     const timer = setTimeout(

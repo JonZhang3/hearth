@@ -118,6 +118,49 @@ export function projectOpenCodeContextUsage(
   return { usedTokens, ...(readPositiveNumber(maxTokens) ? { maxTokens } : {}) };
 }
 
+export interface OpenCodeCommandCatalog {
+  resources: ChatResource[];
+  templates: Map<string, unknown>;
+}
+
+function commandCatalog(value: unknown): OpenCodeCommandCatalog {
+  const records = new Map(collectNamedRecords(value, (name, record) => [name, record] as const));
+  return {
+    resources: [...records].map(([name, record]): ChatResource => {
+      const description = typeof record.description === 'string' ? record.description : '';
+      return record.source === 'skill'
+        ? { kind: 'skill', name, description, execution: 'native', invocation: name }
+        : {
+            kind: 'command',
+            name,
+            description,
+            ...(record.source === 'command' || record.source === 'mcp'
+              ? { source: record.source }
+              : {}),
+          };
+    }),
+    templates: new Map([...records].map(([name, record]) => [name, record.template])),
+  };
+}
+
+/** Builds instructions only for names resolved from the original user input. */
+export function openCodeSkillInstructions(
+  catalog: OpenCodeCommandCatalog,
+  names: readonly string[],
+): string {
+  const blocks = [...new Set(names)].map((name) => {
+    const template = catalog.templates.get(name);
+    if (typeof template !== 'string' || !template.trim())
+      throw new HearthRuntimeError('SKILL_NOT_READABLE', `OpenCode Skill ${name} is unreadable.`);
+    return `## /${name}\n\n${template.trim()}`;
+  });
+  return [
+    'The user invoked the following OpenCode skills. Follow their instructions.',
+    '',
+    blocks.join('\n\n'),
+  ].join('\n');
+}
+
 export class OpenCodeAdapter implements ProviderAdapter {
   chatPlugins?: ChatPlugins;
   readonly skillCatalogMode = 'file' as const;
@@ -717,6 +760,20 @@ export class OpenCodeAdapter implements ProviderAdapter {
     if (pluginCalls?.length) input = { ...input, pluginCalls };
     const context = this.requireSession(input.threadId);
     const generation = context.sendGeneration ?? 0;
+    if (input.command && context.sharedAgentMcp) {
+      const expanded = await this.resolveNativeSkill(
+        context.client,
+        context.session.cwd,
+        input.command,
+      );
+      // session.command cannot carry the per-turn mask that isolates shared Agent endpoints.
+      if (expanded !== undefined)
+        input = {
+          ...input,
+          command: undefined,
+          input: `${expanded.instructions}\n\n---\n\n${input.input}`,
+        };
+    }
     if (this.chatPlugins && pluginCalls?.length) {
       input =
         (
@@ -791,12 +848,22 @@ export class OpenCodeAdapter implements ProviderAdapter {
       void this.runCommand({
         threadId: input.threadId,
         command: input.command,
-        arguments: input.input.slice(input.command.length + 2),
+        arguments: input.input
+          .trimStart()
+          .slice(input.command.length + 1)
+          .trim(),
         ...(input.interactionMode === 'plan' ? { agent: 'plan' } : {}),
         model: input.modelSelection?.model,
         variant,
         images: input.images,
       }).catch((error: unknown) => {
+        // A late response cannot fail a replacement turn or an already settled command.
+        if (
+          this.sessions.get(input.threadId) !== context ||
+          (context.sendGeneration ?? 0) !== generation ||
+          context.session.activeTurnId !== turnId
+        )
+          return;
         context.session = {
           ...context.session,
           status: 'ready',
@@ -1009,6 +1076,35 @@ export class OpenCodeAdapter implements ProviderAdapter {
     return this.data(await context.client.command.list({ directory: context.session.cwd }));
   }
 
+  /** Reads the active session's catalog, or a temporary directory catalog before session creation. */
+  async readCommandCatalog(cwd: string, threadId?: ThreadId): Promise<OpenCodeCommandCatalog> {
+    const read = async (client: OpenCodeContext['client']) => {
+      const response = await client.command.list({ directory: cwd }, { throwOnError: true });
+      if (response.error) throw new Error(JSON.stringify(response.error));
+      return commandCatalog(this.data(response));
+    };
+    const context = threadId ? this.sessions.get(threadId) : undefined;
+    if (context) return read(context.client);
+    return this.serverOwner.withServer(new AbortController().signal, async (server) =>
+      read(await this.createClient(server.url, cwd)),
+    );
+  }
+
+  private async resolveNativeSkill(
+    client: OpenCodeContext['client'],
+    cwd: string,
+    name: string,
+  ): Promise<{ instructions: string } | undefined> {
+    if (this.chatPlugins?.ownsInvocation(name)) return undefined;
+    const response = await client.command.list({ directory: cwd }, { throwOnError: true });
+    if (response.error) throw new Error(JSON.stringify(response.error));
+    const catalog = commandCatalog(this.data(response));
+    if (!catalog.resources.some((resource) => resource.kind === 'skill' && resource.name === name))
+      return undefined;
+    // Other user Skills were resolved before dispatch. Never scan attachment or injected text here.
+    return { instructions: openCodeSkillInstructions(catalog, [name]) };
+  }
+
   async discoverSkills(
     signal: AbortSignal,
     input: ProviderSkillDiscoveryInput,
@@ -1037,36 +1133,36 @@ export class OpenCodeAdapter implements ProviderAdapter {
   /** Lists this directory's native commands (e.g. the built-in `init` AGENTS.md setup) from a
    * throwaway server lease, so the `/`-menu can discover them before a Thread has an active
    * session — mirrors CodexAdapter.discoverResources. */
-  async discoverResources(cwd: string, signal: AbortSignal): Promise<ChatResource[]> {
-    return this.serverOwner
-      .withServer(signal, async (server) => {
-        const client = await this.createClient(server.url, cwd);
-        const [commandsResult, agentsResult] = await Promise.allSettled([
-          Promise.resolve().then(() => client.command.list({ directory: cwd })),
-          Promise.resolve().then(() => client.app.agents({ directory: cwd })),
-        ]);
-        const commands =
-          commandsResult.status === 'fulfilled'
-            ? collectNamedRecords<ChatResource>(
-                this.data(commandsResult.value),
-                (name, record) => ({
-                  kind: 'command',
-                  name,
-                  description: typeof record.description === 'string' ? record.description : '',
-                }),
-              )
-            : [];
-        const agents =
-          agentsResult.status === 'fulfilled'
-            ? collectNamedRecords<ChatResource>(this.data(agentsResult.value), (name, record) => ({
-                kind: 'agent',
-                name,
-                description: typeof record.description === 'string' ? record.description : '',
-              }))
-            : [];
-        return [...commands, ...agents];
-      })
-      .catch(() => []);
+  async discoverResources(
+    cwd: string,
+    signal: AbortSignal,
+    threadId?: ThreadId,
+  ): Promise<ChatResource[]> {
+    const read = async (client: OpenCodeContext['client']) => {
+      const [commandsResult, agentsResult] = await Promise.allSettled([
+        Promise.resolve().then(() =>
+          client.command.list({ directory: cwd }, { throwOnError: true }),
+        ),
+        Promise.resolve().then(() => client.app.agents({ directory: cwd })),
+      ]);
+      if (commandsResult.status === 'rejected') throw commandsResult.reason;
+      if (commandsResult.value.error) throw new Error(JSON.stringify(commandsResult.value.error));
+      const commands = commandCatalog(this.data(commandsResult.value)).resources;
+      const agents =
+        agentsResult.status === 'fulfilled'
+          ? collectNamedRecords<ChatResource>(this.data(agentsResult.value), (name, record) => ({
+              kind: 'agent',
+              name,
+              description: typeof record.description === 'string' ? record.description : '',
+            }))
+          : [];
+      return [...commands, ...agents];
+    };
+    const context = threadId ? this.sessions.get(threadId) : undefined;
+    if (context) return read(context.client);
+    return this.serverOwner.withServer(signal, async (server) =>
+      read(await this.createClient(server.url, cwd)),
+    );
   }
 
   async runCommand(input: {
@@ -1079,26 +1175,29 @@ export class OpenCodeAdapter implements ProviderAdapter {
     images?: SendTurnInput['images'];
   }): Promise<unknown> {
     const context = this.requireSession(input.threadId);
-    return this.data(
-      await context.client.session.command({
-        sessionID: context.sessionId,
-        directory: context.session.cwd,
-        command: input.command,
-        arguments: input.arguments ?? '',
-        ...(input.images?.length
-          ? {
-              parts: input.images.map((image) => ({
-                type: 'file',
-                mime: image.mimeType,
-                url: `data:${image.mimeType};base64,${image.data}`,
-              })),
-            }
-          : {}),
-        ...(input.agent ? { agent: input.agent } : {}),
-        ...(input.model ? { model: input.model } : {}),
-        ...(input.variant ? { variant: input.variant } : {}),
-      }),
-    );
+    const response = await context.client.session.command({
+      sessionID: context.sessionId,
+      directory: context.session.cwd,
+      command: input.command,
+      arguments: input.arguments ?? '',
+      ...(input.images?.length
+        ? {
+            parts: input.images.map((image) => ({
+              type: 'file',
+              mime: image.mimeType,
+              url: `data:${image.mimeType};base64,${image.data}`,
+            })),
+          }
+        : {}),
+      ...(input.agent ? { agent: input.agent } : {}),
+      ...(input.model ? { model: input.model } : {}),
+      ...(input.variant ? { variant: input.variant } : {}),
+    });
+    if (response.error)
+      throw new Error(
+        typeof response.error === 'string' ? response.error : JSON.stringify(response.error),
+      );
+    return this.data(response);
   }
 
   async listAgents(threadId: ThreadId): Promise<unknown> {
