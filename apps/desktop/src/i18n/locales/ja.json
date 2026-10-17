@@ -210,6 +210,8 @@
     "searching": "検索中…",
     "noResults": "一致する結果がありません。",
     "searchFailed": "検索に失敗しました。検索語を変更して再試行してください。",
+    "providerResourcesFailed": "Provider のコマンドとスキルを読み込めませんでした。ローカルの操作は引き続き利用できます。",
+    "retrySearch": "再試行",
     "imageLimit": "画像は最大 8 枚、各 10 MiB 以下です。",
     "annotationCount": "注釈 {{count}} 件",
     "editAnnotation": "注釈を編集",

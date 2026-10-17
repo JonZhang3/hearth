@@ -212,6 +212,8 @@
     "searching": "Searching…",
     "noResults": "No matching results.",
     "searchFailed": "Search failed. Change the query to retry.",
+    "providerResourcesFailed": "Provider commands and skills could not be loaded. Local actions are still available.",
+    "retrySearch": "Retry",
     "imageLimit": "Attach up to 8 images, each no larger than 10 MiB.",
     "annotationCount": "{{count}} annotations",
     "editAnnotation": "Edit annotation",

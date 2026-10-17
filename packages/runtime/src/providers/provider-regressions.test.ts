@@ -1997,8 +1997,13 @@ describe('provider regression coverage', () => {
       command: {
         list: async () => ({
           data: [
-            { name: 'review', description: 'Custom review', source: 'command' },
-            { name: 'beui', description: 'UI skill', source: 'skill' },
+            {
+              name: 'review',
+              description: 'Custom review',
+              source: 'command',
+              hints: ['<commit>', '[focus]'],
+            },
+            { name: 'beui', description: 'UI skill', source: 'skill', hints: ['<component>'] },
             { name: 'docs', description: 'MCP prompt', source: 'mcp' },
             { name: 'legacy', description: 'Older server' },
           ],
@@ -2009,13 +2014,20 @@ describe('provider regression coverage', () => {
     await expect(
       adapter.discoverResources('/workspace', new AbortController().signal),
     ).resolves.toEqual([
-      { kind: 'command', name: 'review', description: 'Custom review', source: 'command' },
+      {
+        kind: 'command',
+        name: 'review',
+        description: 'Custom review',
+        source: 'command',
+        argumentHint: '<commit> [focus]',
+      },
       {
         kind: 'skill',
         name: 'beui',
         description: 'UI skill',
         execution: 'native',
         invocation: 'beui',
+        argumentHint: '<component>',
       },
       { kind: 'command', name: 'docs', description: 'MCP prompt', source: 'mcp' },
       { kind: 'command', name: 'legacy', description: 'Older server' },

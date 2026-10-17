@@ -33,7 +33,8 @@ function maskInlineCode(text: string): string {
 /** Collects explicit Skill tokens outside Markdown quotes and code, once per invocation. */
 export function invokedSkillNames(prompt: string): string[] {
   const names = new Set<string>();
-  const token = /(^|\s)\/([a-z0-9]+(?:-[a-z0-9]+)*(?::[a-z0-9]+(?:-[a-z0-9]+)*)?)(?=\s|$)/g;
+  // Catalog lookup decides ownership; preserve Provider spellings without accepting paths or code delimiters.
+  const token = /(^|\s)\/([^\s/`"'<>\0]+)(?=\s|$)/g;
   let fence: string | undefined;
   const prose: string[] = [];
   for (const line of prompt.split(/\r?\n/)) {

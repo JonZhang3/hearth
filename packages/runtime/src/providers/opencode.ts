@@ -128,12 +128,17 @@ function commandCatalog(value: unknown): OpenCodeCommandCatalog {
   return {
     resources: [...records].map(([name, record]): ChatResource => {
       const description = typeof record.description === 'string' ? record.description : '';
+      const argumentHint = Array.isArray(record.hints)
+        ? record.hints
+            .filter((hint): hint is string => typeof hint === 'string' && Boolean(hint.trim()))
+            .join(' ')
+        : '';
+      const metadata = { name, description, ...(argumentHint ? { argumentHint } : {}) };
       return record.source === 'skill'
-        ? { kind: 'skill', name, description, execution: 'native', invocation: name }
+        ? { kind: 'skill', ...metadata, execution: 'native', invocation: name }
         : {
             kind: 'command',
-            name,
-            description,
+            ...metadata,
             ...(record.source === 'command' || record.source === 'mcp'
               ? { source: record.source }
               : {}),

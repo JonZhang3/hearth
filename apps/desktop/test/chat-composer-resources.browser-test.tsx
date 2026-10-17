@@ -8,6 +8,7 @@ const commands: ChatResource[] = Array.from({ length: 55 }, (_, index) => ({
   kind: 'command',
   name: index === 54 ? 'code-simplifier' : `catalog-command-${index}`,
   description: 'Provider command',
+  argumentHint: index === 0 ? '<target> [focus]' : undefined,
 }));
 const skills: ChatResource[] = Array.from({ length: 3 }, (_, index) => ({
   kind: 'skill',
@@ -85,10 +86,20 @@ async function mount() {
         : [],
     );
   };
-  window.hearth.chat.action = async () => ({
-    action: 'resources',
-    resources: [...skills, ...commands, ...plugins],
-  });
+  let resourceMode: 'ready' | 'partial' | 'rejected' | 'loading' = 'ready';
+  let resourceReads = 0;
+  let finishLoading: (() => void) | undefined;
+  window.hearth.chat.action = async () => {
+    resourceReads++;
+    if (resourceMode === 'rejected') throw new Error('Resource transport unavailable');
+    if (resourceMode === 'loading')
+      await new Promise<void>((resolve) => {
+        finishLoading = resolve;
+      });
+    return resourceMode === 'partial'
+      ? { action: 'resources', resources: plugins, providerResourcesUnavailable: true }
+      : { action: 'resources', resources: [...skills, ...commands, ...plugins] };
+  };
   const threadId = ThreadIdSchema.parse('fixture-chat');
   const current = useAppStore.getState().chatThreads[threadId]!;
   useAppStore.setState({
@@ -128,6 +139,14 @@ async function mount() {
       draft: () => useAppStore.getState().chatThreads[ThreadIdSchema.parse('fixture-chat')]?.draft,
       draftDocument: () => useAppStore.getState().chatThreads[threadId]?.draftDocument,
       catalogReads: () => catalogReads,
+      resourceReads: () => resourceReads,
+      setResourceMode(mode: typeof resourceMode) {
+        resourceMode = mode;
+      },
+      finishLoading() {
+        resourceMode = 'ready';
+        finishLoading?.();
+      },
       restoreDraft(invocation: string) {
         useAppStore.getState().setChatDraft(threadId, `/${invocation}`, {
           version: 1,

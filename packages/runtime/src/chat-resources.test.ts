@@ -45,6 +45,18 @@ test('parses typed commands with whitespace and rejects paths and embedded token
   expect(parseLeadingSlashCommand('`/review`')).not.toEqual({ name: 'review', arguments: '' });
 });
 
+test('preserves catalog spellings without treating paths or Markdown examples as invocations', () => {
+  expect(invokedSkillNames('/Review /code_review /tools:Review.v2 /review /Review')).toEqual([
+    'Review',
+    'code_review',
+    'tools:Review.v2',
+    'review',
+  ]);
+  expect(
+    invokedSkillNames('`/Review`\n> /code_review\n~~~\n/tools:Review.v2\n~~~\n/tmp/Review'),
+  ).toEqual([]);
+});
+
 test('excludes fenced examples while preserving Skills after the closing fence', () => {
   expect(invokedSkillNames('/beui\n```text\n/audit\n```\n/after')).toEqual(['beui', 'after']);
   expect(invokedSkillNames('/beui\n~~~~text\n/audit\n~~~\n/still-code\n~~~~\n/after')).toEqual([

@@ -51,6 +51,7 @@ import type {
   ChatImage,
   ModelSelection,
   ChatResource,
+  ChatActionResult,
   ThreadId,
   WorkspaceId,
 } from '@hearth/contracts';
@@ -156,13 +157,14 @@ function ComposerEditor(props: ChatComposerProps) {
   const state = useAppStore((store) => store.chatThreads[props.threadId]);
   const doc = state?.draftDocument;
   const wrapperRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
   const [uploading, setUploading] = useState(false);
-  const [pluginRevision, setPluginRevision] = useState(0);
+  const [resourceRevision, setResourceRevision] = useState(0);
   useEffect(
     () =>
       window.hearth.plugins.onChanged(() => {
         resourceCache.current = undefined;
-        setPluginRevision((value) => value + 1);
+        setResourceRevision((value) => value + 1);
       }),
     [],
   );
@@ -178,7 +180,12 @@ function ComposerEditor(props: ChatComposerProps) {
   const inlineIds = useRef(new Set<string>());
   const pendingNativeCommand = useRef<string | null | undefined>(undefined);
   const resourceCache = useRef<
-    { key: string; promise: Promise<ChatResource[]>; resources?: ChatResource[] } | undefined
+    | {
+        key: string;
+        promise: Promise<Extract<ChatActionResult, { action: 'resources' }>>;
+        resources?: ChatResource[];
+      }
+    | undefined
   >(undefined);
   const previousSearch = useRef<{ threadId: string; marker: string } | null>(null);
   const keyHandler = useRef<(event: KeyboardEvent) => boolean>(() => false);
@@ -306,44 +313,12 @@ function ComposerEditor(props: ChatComposerProps) {
       setSearchStatus('loading');
     }
     previousSearch.current = { threadId: props.threadId, marker: trigger.marker };
-    const load = async (): Promise<ComposerMenuItem[]> => {
-      if (trigger.marker === '@') {
-        const result = await window.hearth.chat.action(props.threadId, {
-          action: 'files.search',
-          query: trigger.query,
-        });
-        return result.action === 'files.search'
-          ? (result.entries ?? result.paths.map((path) => ({ path, kind: 'file' as const }))).map(
-              ({ path, kind }) => ({
-                label: path,
-                description: path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '',
-                kind: 'file' as const,
-                pathKind: kind,
-              }),
-            )
-          : [];
-      }
+    const buildSlashItems = (
+      resources: ChatResource[],
+      catalogReady: boolean,
+    ): ComposerMenuItem[] => {
       const snapshot = useAppStore.getState().chatThreads[props.threadId]?.snapshot;
       const thread = snapshot?.thread;
-      const key = `${props.workspaceId}:${thread?.providerInstanceId}`;
-      if (!resourceCache.current || resourceCache.current.key !== key) {
-        const cache = {
-          key,
-          promise: window.hearth.chat
-            .action(props.threadId, { action: 'resources' })
-            .then((result) => (result.action === 'resources' ? result.resources : [])),
-        };
-        resourceCache.current = cache;
-        void cache.promise.then(
-          (resources) => {
-            if (resourceCache.current === cache) resourceCache.current = { ...cache, resources };
-          },
-          () => {
-            if (resourceCache.current === cache) resourceCache.current = undefined;
-          },
-        );
-      }
-      const resources = await resourceCache.current.promise;
       const providerState = useAppStore.getState();
       const providerEntries =
         providerState.workspaceProviderEntries[props.workspaceId] ?? providerState.providerEntries;
@@ -368,6 +343,7 @@ function ComposerEditor(props: ChatComposerProps) {
           description: resource.description,
           kind: 'skill' as const,
           group: 'skills' as const,
+          argumentHint: resource.argumentHint,
           badge: resource.scope ? t(`chatComposer.skillScopes.${resource.scope}`) : undefined,
           icon: BookOpen02Icon,
           searchTerms: [resource.invocation, ...(resource.aliases ?? [])],
@@ -414,15 +390,20 @@ function ComposerEditor(props: ChatComposerProps) {
           icon: CpuIcon,
           group: 'primary',
         },
-        {
-          id: 'init',
-          label: t('chatComposer.init'),
-          description: t('chatComposer.initDescription'),
-          kind: 'command',
-          icon: FileEditIcon,
-          group: 'primary',
-          nativeCommand: nativeInit?.label,
-        },
+        ...(catalogReady
+          ? [
+              {
+                id: 'init',
+                label: t('chatComposer.init'),
+                description: t('chatComposer.initDescription'),
+                kind: 'command',
+                icon: FileEditIcon,
+                group: 'primary',
+                nativeCommand: nativeInit?.label,
+                argumentHint: nativeInit?.argumentHint,
+              } satisfies ComposerMenuItem,
+            ]
+          : []),
         ...(supportsPlan
           ? [
               {
@@ -539,19 +520,73 @@ function ComposerEditor(props: ChatComposerProps) {
             Boolean(item.searchTerms?.some((term) => term.toLowerCase().includes(query)))),
       );
     };
+    if (trigger.marker === '/' && !sameSlashSearch) {
+      const localItems = buildSlashItems([], false);
+      setItems(localItems);
+      setActiveId(localItems[0] ? composerMenuItemId(localItems[0]) : '');
+    }
+    const load = async (): Promise<{ items: ComposerMenuItem[]; status: 'ready' | 'error' }> => {
+      if (trigger.marker === '@') {
+        const result = await window.hearth.chat.action(props.threadId, {
+          action: 'files.search',
+          query: trigger.query,
+        });
+        const entries: ComposerMenuItem[] =
+          result.action === 'files.search'
+            ? (result.entries ?? result.paths.map((path) => ({ path, kind: 'file' as const }))).map(
+                ({ path, kind }) => ({
+                  label: path,
+                  description: path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '',
+                  kind: 'file' as const,
+                  pathKind: kind,
+                }),
+              )
+            : [];
+        return { items: entries, status: 'ready' };
+      }
+      const thread = useAppStore.getState().chatThreads[props.threadId]?.snapshot?.thread;
+      const key = `${props.workspaceId}:${thread?.providerInstanceId}`;
+      if (!resourceCache.current || resourceCache.current.key !== key) {
+        const cache = {
+          key,
+          promise: window.hearth.chat
+            .action(props.threadId, { action: 'resources' })
+            .then((result): Extract<ChatActionResult, { action: 'resources' }> =>
+              result.action === 'resources' ? result : { action: 'resources', resources: [] },
+            ),
+        };
+        resourceCache.current = cache;
+        void cache.promise.then(
+          (result) => {
+            if (resourceCache.current === cache)
+              resourceCache.current = { ...cache, resources: result.resources };
+          },
+          () => {
+            if (resourceCache.current === cache) resourceCache.current = undefined;
+          },
+        );
+      }
+      const result = await resourceCache.current.promise;
+      return {
+        items: buildSlashItems(result.resources, !result.providerResourcesUnavailable),
+        status: result.providerResourcesUnavailable ? ('error' as const) : ('ready' as const),
+      };
+    };
     const timer = setTimeout(
       () => {
         void load()
           .then((result) => {
             if (!cancelled) {
-              setItems(result);
-              setActiveId(result[0] ? composerMenuItemId(result[0]) : '');
-              setSearchStatus('ready');
+              setItems(result.items);
+              setActiveId(result.items[0] ? composerMenuItemId(result.items[0]) : '');
+              setSearchStatus(result.status);
             }
           })
           .catch(() => {
             if (!cancelled) {
-              setItems([]);
+              const localItems = trigger.marker === '/' ? buildSlashItems([], false) : [];
+              setItems(localItems);
+              setActiveId(localItems[0] ? composerMenuItemId(localItems[0]) : '');
               setSearchStatus('error');
             }
           });
@@ -565,7 +600,7 @@ function ComposerEditor(props: ChatComposerProps) {
   }, [
     props.threadId,
     props.workspaceId,
-    pluginRevision,
+    resourceRevision,
     trigger?.marker,
     trigger?.query,
     state?.snapshot?.thread.providerInstanceId,
@@ -766,6 +801,14 @@ function ComposerEditor(props: ChatComposerProps) {
     if (trigger?.source === 'button' && !menuKey) setTrigger(null);
     if (trigger && menuKey) {
       event.preventDefault();
+      // Retry is a focusable control outside the command rows, reached with Tab on failure.
+      if (event.key === 'Tab' && searchStatus === 'error') {
+        const retry = menuRef.current?.querySelector<HTMLButtonElement>('[data-composer-retry]');
+        if (retry) {
+          retry.focus();
+          return true;
+        }
+      }
       if (event.key === 'Escape') {
         dismissedTrigger.current = JSON.stringify(trigger);
         setTrigger(null);
@@ -838,7 +881,12 @@ function ComposerEditor(props: ChatComposerProps) {
       ref={wrapperRef}
       className={cn('relative rounded-2xl border border-border bg-card', props.className)}
       onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget)) setTrigger(null);
+        // The attached menu is portaled outside this element but shares its focus boundary.
+        if (
+          !event.currentTarget.contains(event.relatedTarget) &&
+          !menuRef.current?.contains(event.relatedTarget)
+        )
+          setTrigger(null);
       }}
       onDragOver={(event) => {
         if (event.dataTransfer.types.includes('Files')) event.preventDefault();
@@ -964,9 +1012,24 @@ function ComposerEditor(props: ChatComposerProps) {
       {trigger ? (
         <ComposerMenu
           anchor={wrapperRef}
+          menuRef={menuRef}
           items={items}
           activeId={activeId}
           status={searchStatus}
+          errorMessage={
+            trigger.marker === '/' ? t('chatComposer.providerResourcesFailed') : undefined
+          }
+          onRetry={() => {
+            // The retry control unmounts while loading; restore focus before removing it.
+            editor.focus();
+            resourceCache.current = undefined;
+            setResourceRevision((value) => value + 1);
+          }}
+          onDismiss={() => {
+            dismissedTrigger.current = JSON.stringify(trigger);
+            setTrigger(null);
+            editor.focus();
+          }}
           onActive={setActiveId}
           onSelect={selectItem}
         />

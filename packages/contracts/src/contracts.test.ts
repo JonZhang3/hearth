@@ -9,6 +9,7 @@ import {
   ChatAttachmentImportResultSchema,
   ChatDraftDocumentSchema,
   ChatResourceSchema,
+  ChatActionResultSchema,
   DEFAULT_COMMIT_MESSAGE_PROMPT,
   OpenWithApplicationInputSchema,
   DirectoryEntrySchema,
@@ -323,8 +324,27 @@ describe('runtime contracts', () => {
         name: 'code-review',
         description: 'Review changes',
         aliases: ['review'],
+        argumentHint: '<commit> [focus]',
       }),
-    ).toMatchObject({ kind: 'command', aliases: ['review'] });
+    ).toMatchObject({ kind: 'command', aliases: ['review'], argumentHint: '<commit> [focus]' });
+  });
+
+  test('preserves partial resource discovery without changing complete catalog responses', () => {
+    expect(ChatActionResultSchema.parse({ action: 'resources', resources: [] })).toEqual({
+      action: 'resources',
+      resources: [],
+    });
+    expect(
+      ChatActionResultSchema.parse({
+        action: 'resources',
+        resources: [],
+        providerResourcesUnavailable: true,
+      }),
+    ).toEqual({
+      action: 'resources',
+      resources: [],
+      providerResourcesUnavailable: true,
+    });
   });
 
   test('validates Skill management inputs strictly', () => {

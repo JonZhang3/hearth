@@ -12,6 +12,7 @@ import {
   CommandEmpty,
 } from '@hearth/ui/components/command';
 import { Badge } from '@hearth/ui/components/badge';
+import { Button } from '@hearth/ui/components/button';
 import { composerMenuScrollTop } from './chat-composer-menu-scroll';
 
 export type ComposerMenuGroup = 'primary' | 'commands' | 'plugins' | 'skills';
@@ -21,6 +22,7 @@ export interface ComposerMenuItem {
   id?: string;
   label: string;
   description: string;
+  argumentHint?: string;
   kind: 'file' | 'skill' | 'command' | 'action';
   pathKind?: 'file' | 'directory';
   icon?: IconSvgElement;
@@ -61,16 +63,24 @@ function updateScrollFade(viewport: HTMLElement, overlap: number): void {
 /** Positions an attached drawer without changing Composer height or the conversation viewport. */
 export function ComposerMenu({
   anchor,
+  menuRef,
   items,
   activeId,
   status,
+  errorMessage,
+  onRetry,
+  onDismiss,
   onActive,
   onSelect,
 }: {
   anchor: RefObject<HTMLDivElement | null>;
+  menuRef: RefObject<HTMLDivElement | null>;
   items: ComposerMenuItem[];
   activeId: string;
   status: 'loading' | 'ready' | 'error';
+  errorMessage?: string;
+  onRetry(): void;
+  onDismiss(): void;
   onActive(id: string): void;
   onSelect(item: ComposerMenuItem): void;
 }) {
@@ -186,6 +196,7 @@ export function ComposerMenu({
   ].filter((bucket) => bucket.entries.length > 0);
   return createPortal(
     <div
+      ref={menuRef}
       data-chat-composer-menu
       className="pointer-events-none absolute z-0"
       style={{ left: geometry.left, bottom: geometry.bottom, width: geometry.width }}
@@ -253,6 +264,14 @@ export function ComposerMenu({
                   <span className="max-w-[45%] shrink-0 truncate">
                     {item.kind === 'file' ? item.label.split('/').at(-1) : item.label}
                   </span>
+                  {item.argumentHint ? (
+                    <span
+                      className="max-w-[30%] truncate text-muted-foreground"
+                      title={item.argumentHint}
+                    >
+                      {item.argumentHint}
+                    </span>
+                  ) : null}
                   <span className="min-w-0 flex-1 truncate text-muted-foreground">
                     {item.description}
                   </span>
@@ -271,8 +290,35 @@ export function ComposerMenu({
           {status === 'ready' ? (
             <CommandEmpty>{t('chatComposer.noResults')}</CommandEmpty>
           ) : (
-            <div role="status" className="px-2.5 py-2 text-muted-foreground">
-              {t(status === 'loading' ? 'chatComposer.searching' : 'chatComposer.searchFailed')}
+            <div
+              role="status"
+              className="flex items-center gap-2 px-2.5 py-2 text-muted-foreground"
+            >
+              <span className="min-w-0 flex-1">
+                {status === 'loading'
+                  ? t('chatComposer.searching')
+                  : (errorMessage ?? t('chatComposer.searchFailed'))}
+              </span>
+              {status === 'error' ? (
+                <Button
+                  data-composer-retry
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onMouseDown={(event) => event.preventDefault()}
+                  // Keep Enter on this button from selecting the active command row.
+                  onKeyDown={(event) => {
+                    event.stopPropagation();
+                    if (event.key === 'Escape') {
+                      event.preventDefault();
+                      onDismiss();
+                    }
+                  }}
+                  onClick={onRetry}
+                >
+                  {t('chatComposer.retrySearch')}
+                </Button>
+              ) : null}
             </div>
           )}
         </CommandList>

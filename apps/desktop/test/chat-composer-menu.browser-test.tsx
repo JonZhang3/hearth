@@ -25,6 +25,7 @@ export function mountComposerMenuFixture(): void {
   root = createRoot(host);
   function Fixture() {
     const anchor = useRef<HTMLDivElement>(null);
+    const menuRef = useRef<HTMLDivElement>(null);
     const [query, setQuery] = useState('');
     const [activeId, setActiveId] = useState(composerMenuItemId(items[0]!));
     const [open, setOpen] = useState(false);
@@ -101,9 +102,12 @@ export function mountComposerMenuFixture(): void {
               {open ? (
                 <ComposerMenu
                   anchor={anchor}
+                  menuRef={menuRef}
                   items={results}
                   activeId={activeId}
                   status="ready"
+                  onRetry={() => undefined}
+                  onDismiss={() => setOpen(false)}
                   onActive={setActiveId}
                   onSelect={select}
                 />

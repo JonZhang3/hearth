@@ -254,5 +254,117 @@ async function runComposerResourceChecks(page) {
   );
   await chip.waitFor();
   await page.screenshot({ path: 'output/playwright/plugin-chips-dark.png', fullPage: true });
+  await replaceDraft('/catalog-command-0');
+  const hintedCommand = page.locator('[cmdk-item][data-value="command:catalog-command-0"]');
+  await hintedCommand.waitFor();
+  check(
+    'command parameter hints remain visible beside the label',
+    (await hintedCommand.locator('[title="<target> [focus]"]').count()) === 1,
+  );
+  await page.evaluate(() => window.composerResourcesFixture.setResourceMode('partial'));
+  await replaceDraft('/');
+  const menu = page.locator('[data-chat-composer-menu]');
+  await menu.getByRole('button', { name: '重试', exact: true }).waitFor();
+  check(
+    'partial discovery retains local actions and plugin Skills',
+    (await menu.locator('[data-value="action:model"]').count()) === 1 &&
+      (await menu.locator('[data-value="action:attachment"]').count()) === 1 &&
+      (await menu
+        .locator('[data-value="skill:hearth.code-simplifier/skills/code-simplifier"]')
+        .count()) === 1,
+  );
+  check(
+    'partial discovery does not invent native commands or file Skill ownership',
+    (await menu.locator('[data-value^="command:"]').count()) === 0 &&
+      (await menu.locator('[data-value^="skill:catalog-"]').count()) === 0,
+  );
+  for (const key of ['Enter', 'Space']) {
+    const retry = menu.getByRole('button', { name: '重试', exact: true });
+    const before = await page.evaluate(() => window.composerResourcesFixture.resourceReads());
+    await input.press('Tab');
+    await page.waitForTimeout(50);
+    check(
+      `Tab keeps the menu open and focuses retry before ${key}`,
+      (await retry.count()) === 1 &&
+        (await retry.evaluate((element) => document.activeElement === element)),
+    );
+    check(
+      `focusing retry leaves the draft and resource request unchanged before ${key}`,
+      await page.evaluate(
+        (reads) =>
+          window.composerResourcesFixture.draft() === '/' &&
+          window.composerResourcesFixture.resourceReads() === reads,
+        before,
+      ),
+    );
+    await page.evaluate(() => window.composerResourcesFixture.setResourceMode('ready'));
+    await retry.press(key);
+    await page.waitForFunction(() => document.querySelectorAll('[cmdk-item]').length > 60);
+    check(
+      `${key} retries once without selecting a command row`,
+      await page.evaluate(
+        (reads) =>
+          window.composerResourcesFixture.resourceReads() === reads + 1 &&
+          window.composerResourcesFixture.draft() === '/',
+        before,
+      ),
+    );
+    check(
+      `${key} restores input focus after retry`,
+      await input.evaluate((element) => document.activeElement === element),
+    );
+    await page.evaluate(() => window.composerResourcesFixture.setResourceMode('partial'));
+    await replaceDraft('/');
+    await retry.waitFor();
+  }
+  await input.press('Tab');
+  await menu.getByRole('button', { name: '重试', exact: true }).press('Escape');
+  await menu.waitFor({ state: 'detached' });
+  check(
+    'Escape from retry dismisses completion and restores input focus',
+    await input.evaluate((element) => document.activeElement === element),
+  );
+  await replaceDraft('/');
+  await menu.getByRole('button', { name: '重试', exact: true }).waitFor();
+  await input.press('Tab');
+  await page.getByRole('button', { name: '复制消息', exact: true }).first().focus();
+  await menu.waitFor({ state: 'detached' });
+  check('moving focus outside both input and menu dismisses completion', true);
+  await replaceDraft('/');
+  await menu.getByRole('button', { name: '重试', exact: true }).waitFor();
+  const readsBeforeRetry = await page.evaluate(() =>
+    window.composerResourcesFixture.resourceReads(),
+  );
+  await page.evaluate(() => window.composerResourcesFixture.setResourceMode('ready'));
+  await menu.getByRole('button', { name: '重试', exact: true }).click();
+  await page.waitForFunction(() => document.querySelectorAll('[cmdk-item]').length > 60);
+  check(
+    'retry refreshes the native catalog without editing the draft',
+    await page.evaluate(
+      (before) => window.composerResourcesFixture.resourceReads() === before + 1,
+      readsBeforeRetry,
+    ),
+  );
+  check(
+    'retry preserves Composer focus',
+    await input.evaluate((element) => document.activeElement === element),
+  );
+  await page.evaluate(() => window.composerResourcesFixture.setResourceMode('rejected'));
+  await replaceDraft('/');
+  await menu.getByRole('button', { name: '重试', exact: true }).waitFor();
+  check(
+    'transport failure retains product actions',
+    (await menu.locator('[data-value="action:model"]').count()) === 1,
+  );
+  await page.evaluate(() => window.composerResourcesFixture.setResourceMode('loading'));
+  await menu.getByRole('button', { name: '重试', exact: true }).click();
+  await menu.locator('[cmdk-list][aria-busy="true"]').waitFor();
+  check(
+    'local actions are available while native discovery is pending',
+    (await menu.locator('[data-value="action:model"]').count()) === 1,
+  );
+  await page.evaluate(() => window.composerResourcesFixture.finishLoading());
+  await page.waitForFunction(() => document.querySelectorAll('[cmdk-item]').length > 60);
+  check('pending discovery completes without losing grouped resources', true);
   return { checks };
 }

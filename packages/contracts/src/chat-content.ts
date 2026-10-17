@@ -130,6 +130,7 @@ export type ProviderImageInput = z.infer<typeof ProviderImageInputSchema>;
 const ChatResourceBaseSchema = z.object({
   name: z.string().min(1),
   description: z.string(),
+  argumentHint: z.string().optional(),
 });
 
 /** Normalized discoverable resources used by the Composer command menu. */
@@ -185,7 +186,12 @@ export const ChatActionResultSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('session.compact'), status: z.literal('accepted') }),
   z.object({ action: z.literal('image.import'), image: ChatImageSchema }),
   z.object({ action: z.literal('image.read'), image: ProviderImageInputSchema }),
-  z.object({ action: z.literal('resources'), resources: z.array(ChatResourceSchema) }),
+  z.object({
+    action: z.literal('resources'),
+    resources: z.array(ChatResourceSchema),
+    /** Partial discovery keeps local resources available without implying an empty native catalog. */
+    providerResourcesUnavailable: z.boolean().optional(),
+  }),
   z.object({
     action: z.literal('files.search'),
     paths: z.array(z.string()),

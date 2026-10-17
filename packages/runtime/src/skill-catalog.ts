@@ -440,11 +440,11 @@ export class SkillCatalog {
             resource.execution === 'file' &&
             !excludedNames.includes(resource.name),
         )
-        .map((resource) => [skillNameKey(resource.name), resource]),
+        .map((resource) => [resource.name, resource]),
     );
     const selected: ChatResource[] = [];
     for (const name of invokedSkillNames(invocationPrompt)) {
-      const skill = files.get(skillNameKey(name));
+      const skill = files.get(name);
       if (skill) selected.push(skill);
     }
     if (!selected.length) return prompt;

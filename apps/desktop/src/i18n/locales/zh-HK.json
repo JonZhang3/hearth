@@ -210,6 +210,8 @@
     "searching": "搜尋中…",
     "noResults": "沒有符合的結果。",
     "searchFailed": "搜尋失敗，請修改關鍵字重試。",
+    "providerResourcesFailed": "無法載入 Provider 命令和技能，仍可使用本機操作。",
+    "retrySearch": "重試",
     "imageLimit": "最多加入 8 張圖片，每張不超過 10 MiB。",
     "annotationCount": "{{count}} 條註釋",
     "editAnnotation": "編輯註釋",

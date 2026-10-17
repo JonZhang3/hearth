@@ -5060,11 +5060,20 @@ export class ChatManager {
       providerSession?.providerAccountId ?? null,
     );
     let value: unknown;
-    if (adapter.kind === 'opencode')
-      value = await this.providers
-        .getOpenCode(thread.providerInstanceId)
-        .discoverResources(workspace.path, new AbortController().signal, threadId);
-    else if (adapter.discoverResources)
+    if (adapter.kind === 'opencode') {
+      try {
+        value = await this.providers
+          .getOpenCode(thread.providerInstanceId)
+          .discoverResources(workspace.path, new AbortController().signal, threadId);
+      } catch {
+        // Keep local plugins visible, but do not guess native ownership from filesystem fallbacks.
+        return {
+          action: 'resources',
+          resources: this.providers.plugins?.resources() ?? [],
+          providerResourcesUnavailable: true,
+        };
+      }
+    } else if (adapter.discoverResources)
       value = await adapter.discoverResources(workspace.path, new AbortController().signal);
     else if (!adapter.hasSession(threadId))
       return {
@@ -5101,6 +5110,9 @@ export class ChatManager {
             kind: record.kind === 'command' || record.kind === 'agent' ? record.kind : kind,
             name: record.name,
             description: typeof record.description === 'string' ? record.description : '',
+            ...(typeof record.argumentHint === 'string'
+              ? { argumentHint: record.argumentHint }
+              : {}),
             ...(record.kind === 'command' &&
             (record.source === 'command' || record.source === 'mcp')
               ? { source: record.source }

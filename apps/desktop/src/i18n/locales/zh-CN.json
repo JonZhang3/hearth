@@ -210,6 +210,8 @@
     "searching": "搜索中…",
     "noResults": "没有匹配结果。",
     "searchFailed": "搜索失败，请修改关键词重试。",
+    "providerResourcesFailed": "无法加载 Provider 命令和技能，仍可使用本地操作。",
+    "retrySearch": "重试",
     "imageLimit": "最多添加 8 张图片，每张不超过 10 MiB。",
     "annotationCount": "{{count}} 条注释",
     "editAnnotation": "编辑注释",

@@ -94,6 +94,35 @@ describe('SkillCatalog', () => {
     }
   }
 
+  test('file expansion preserves exact names when native names differ only in casing', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'hearth-skill-exact-invocation-'));
+    try {
+      const home = join(root, 'home');
+      const workspace = join(root, 'workspace');
+      skillFile(join(home, '.agents', 'skills'), 'review', 'review', 'FILE_BODY_SENTINEL');
+      const fileAdapter = adapter('opencode', 'file', []);
+      const catalog = new SkillCatalog(
+        () => [fileAdapter],
+        () => [],
+        () => undefined,
+        home,
+      );
+      expect(
+        await catalog.expandPrompt(fileAdapter, workspace, '/Review inspect', ['Review']),
+      ).toBe('/Review inspect');
+      const expanded = await catalog.expandPrompt(
+        fileAdapter,
+        workspace,
+        '/Review /review inspect',
+        ['Review'],
+      );
+      expect(expanded.split('FILE_BODY_SENTINEL')).toHaveLength(2);
+      expect(expanded).toContain('## /review');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test('merges native Skill commands while preserving file scope and disabled state', async () => {
     const root = mkdtempSync(join(tmpdir(), 'hearth-native-skill-commands-'));
     try {

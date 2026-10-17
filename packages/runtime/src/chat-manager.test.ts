@@ -66,7 +66,34 @@ test('uses native command metadata only while it matches the submitted text', ()
   expect(activeNativeCommand('prefix /skill:audit', 'skill:audit')).toBeUndefined();
 });
 
-for (const [label, content, marker, nativeAudit, expectedCommand] of [
+for (const [label, content, marker, nativeAudit, expectedCommand, nativeSkillName = 'beui'] of [
+  ['uppercase native Skill', '/Review inspect', 'Review', true, 'Review', 'Review'],
+  [
+    'underscore native Skill',
+    '/code_review inspect',
+    undefined,
+    true,
+    'code_review',
+    'code_review',
+  ],
+  ['inline uppercase native Skill', 'Please use /Review now', 'Review', true, undefined, 'Review'],
+  [
+    'inline underscore native Skill',
+    'Please use /code_review now',
+    undefined,
+    true,
+    undefined,
+    'code_review',
+  ],
+  [
+    'namespaced native Skill',
+    '/tools:Review.v2 inspect',
+    undefined,
+    true,
+    'tools:Review.v2',
+    'tools:Review.v2',
+  ],
+  ['mixed native spellings', '/Review /audit inspect', 'Review', true, undefined, 'Review'],
   [
     'plugin composition',
     '/beui /hearth-code-simplifier:code-simplifier focus on parser',
@@ -155,7 +182,7 @@ for (const [label, content, marker, nativeAudit, expectedCommand] of [
       command: {
         list: async () => ({
           data: [
-            { name: 'beui', source: 'skill', template: 'Build the UI using beUI.' },
+            { name: nativeSkillName, source: 'skill', template: 'Build the UI using beUI.' },
             { name: 'review', source: 'command', template: 'Custom command.' },
             { name: 'code-simplifier', source: 'command', template: 'User command.' },
             ...(nativeAudit
@@ -228,7 +255,7 @@ for (const [label, content, marker, nativeAudit, expectedCommand] of [
       );
       expect(sent.command).toBe(expectedCommand);
       if (!expectedCommand) {
-        if (content.includes('/beui'))
+        if (content.includes(`/${nativeSkillName}`))
           expect(sent.input.split('Build the UI using beUI.')).toHaveLength(2);
         if (content.includes('/local'))
           expect(sent.input.split('Local first instructions.')).toHaveLength(2);
@@ -238,7 +265,7 @@ for (const [label, content, marker, nativeAudit, expectedCommand] of [
               nativeAudit ? 'Audit native instructions.' : 'Audit local instructions.',
             ),
           ).toHaveLength(2);
-        expect(excluded).toContain('beui');
+        expect(excluded).toContain(nativeSkillName);
         expect(excluded).toContain('review');
         if (nativeAudit) expect(excluded).toContain('audit');
       } else {
@@ -252,6 +279,99 @@ for (const [label, content, marker, nativeAudit, expectedCommand] of [
     }
   });
 }
+
+test('OpenCode discovery failure retains enabled local plugins and allows a fresh retry', async () => {
+  const createdAt = '2026-01-01T00:00:00.000Z';
+  const thread = ChatThreadSchema.parse({
+    id: 'partial-resources-thread',
+    workspaceId: 'partial-resources-workspace',
+    title: 'Resources',
+    providerInstanceId: 'opencode',
+    modelId: 'model',
+    runtimeMode: 'provider-default',
+    interactionMode: 'default',
+    messageCount: 0,
+    configurationLocked: false,
+    status: 'idle',
+    activeTurnId: null,
+    draft: '',
+    createdAt,
+    updatedAt: createdAt,
+  });
+  const disabled: string[] = [];
+  const plugins = new PluginRegistry(
+    () => disabled,
+    () => undefined,
+  );
+  let unavailable = true;
+  let skillReads = 0;
+  const adapter = {
+    kind: 'opencode',
+    discoverResources: async () => {
+      if (unavailable) throw new Error('catalog unavailable');
+      return [
+        {
+          kind: 'command',
+          name: 'Review',
+          description: 'Review changes',
+          argumentHint: '<commit>',
+        },
+      ];
+    },
+  };
+  const storage = {
+    getChatThread: () => thread,
+    getSession: () => undefined,
+    getChatSnapshot: () => ({ thread, messages: [], activities: [] }),
+    listPendingChatActivities: () => [],
+    getWorkspace: () => ({ id: thread.workspaceId, path: '/workspace', availability: 'available' }),
+  };
+  const events = new RuntimeEventBus(RuntimeInstanceIdSchema.parse('partial-resources-runtime'));
+  const manager = new ChatManager(
+    storage as never,
+    {
+      get: () => adapter,
+      getOpenCode: () => adapter,
+      plugins,
+      listComposerSkills: async () => {
+        skillReads++;
+        return plugins.resources();
+      },
+    } as never,
+    events,
+  );
+  try {
+    expect(plugins.resources().length).toBeGreaterThan(0);
+    expect(await manager.action(thread.id, { action: 'resources' })).toEqual({
+      action: 'resources',
+      resources: plugins.resources(),
+      providerResourcesUnavailable: true,
+    });
+    expect(skillReads).toBe(0);
+    disabled.push(...plugins.list().map((plugin) => plugin.id));
+    expect(await manager.action(thread.id, { action: 'resources' })).toEqual({
+      action: 'resources',
+      resources: [],
+      providerResourcesUnavailable: true,
+    });
+    unavailable = false;
+    expect(await manager.action(thread.id, { action: 'resources' })).toEqual({
+      action: 'resources',
+      resources: [
+        {
+          kind: 'command',
+          name: 'Review',
+          description: 'Review changes',
+          argumentHint: '<commit>',
+        },
+      ],
+    });
+    expect(skillReads).toBe(1);
+  } finally {
+    await manager.close();
+    events.close();
+  }
+});
 
 for (const disabledScope of ['personal', 'project', 'all'] as const) {
   for (const inline of [false, true]) {
@@ -1868,7 +1988,13 @@ describe('Chat session ownership', () => {
         { name: 'code-review', description: 'Review changes', aliases: ['review', null, ''] },
         { name: 'simplify', description: 'Review changed code for simplification' },
         nativeSkill,
-        { kind: 'command', name: 'review', description: 'Custom command', source: 'command' },
+        {
+          kind: 'command',
+          name: 'review',
+          description: 'Custom command',
+          source: 'command',
+          argumentHint: '<target>',
+        },
       ],
       startSession: async () => {
         starts += 1;
@@ -1931,7 +2057,13 @@ describe('Chat session ownership', () => {
           name: 'simplify',
           description: 'Review changed code for simplification',
         },
-        { kind: 'command', name: 'review', description: 'Custom command', source: 'command' },
+        {
+          kind: 'command',
+          name: 'review',
+          description: 'Custom command',
+          source: 'command',
+          argumentHint: '<target>',
+        },
       ],
     });
     expect(starts).toBe(0);
