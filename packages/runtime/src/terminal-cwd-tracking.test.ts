@@ -11,7 +11,7 @@ import {
 } from './terminal-execution-target';
 
 test('parses the cwd field from macOS process inspection output', () => {
-  expect(parseMacProcessCwd('p123\nfcwd\nn/Users/jon/project\n')).toBe('/Users/jon/project');
+  expect(parseMacProcessCwd('p123\nfcwd\nn/workspace/project\n')).toBe('/workspace/project');
   expect(parseMacProcessCwd('p123\n')).toBeUndefined();
 });
 
@@ -21,7 +21,7 @@ test('accepts local OSC 7 paths and rejects remote POSIX hosts', () => {
 });
 
 test('normalizes Windows drive and known UNC paths', () => {
-  expect(parseLocalFileUrl('file:///C:/Users/Jon/project', 'win32')).toBe('C:/Users/Jon/project');
+  expect(parseLocalFileUrl('file:///C:/workspaces/project', 'win32')).toBe('C:/workspaces/project');
   expect(parseLocalFileUrl('file://server/share/project', 'win32', '\\\\server\\share\\old')).toBe(
     '\\\\server\\share\\project',
   );

@@ -787,8 +787,8 @@ describe('provider regression coverage', () => {
   });
 
   test('Pi resolves the Workspace session directory without relying on a package-root export', () => {
-    expect(resolvePiSessionDirectory('/Users/jon/Project:One', '/tmp/pi-agent')).toBe(
-      '/tmp/pi-agent/sessions/--Users-jon-Project-One--',
+    expect(resolvePiSessionDirectory('/workspace/Project:One', '/tmp/pi-agent')).toBe(
+      '/tmp/pi-agent/sessions/--workspace-Project-One--',
     );
   });
 

@@ -6,8 +6,8 @@ test('parses a local OSC 7 working directory', () => {
 });
 
 test('removes the file URL root slash before a Windows drive path', () => {
-  expect(parseTerminalCwd('file:///C:/Users/Jon/My%20Project', 'win32')).toBe(
-    'C:/Users/Jon/My Project',
+  expect(parseTerminalCwd('file:///C:/workspaces/My%20Project', 'win32')).toBe(
+    'C:/workspaces/My Project',
   );
   expect(parseTerminalCwd('file://workstation/D:/work/project', 'win32')).toBe('D:/work/project');
 });

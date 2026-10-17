@@ -480,7 +480,7 @@ describe('Provider maintenance resolution', () => {
     ).toBeNull();
     expect(
       npmGlobalPrefixFromCommandPath(
-        '/Users/me/.local/share/mise/installs/bun/1/lib/node_modules/@openai/codex/bin/codex.js',
+        '/Users/example/.local/share/mise/installs/bun/1/lib/node_modules/@openai/codex/bin/codex.js',
         '@openai/codex',
       ),
     ).toBeNull();

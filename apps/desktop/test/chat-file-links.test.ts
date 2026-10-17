@@ -11,7 +11,8 @@ import {
 } from '../src/renderer/features/chat/chat-file-links';
 
 describe('Chat file links', () => {
-  const workspace = '/Users/jon/Developer/Hearth';
+  // Synthetic paths exercise link parsing without accessing the host filesystem.
+  const workspace = '/workspace/hearth';
 
   test('bounds and deduplicates external reference queries', () => {
     const links = Array.from({ length: 105 }, (_, index) =>
@@ -39,7 +40,7 @@ describe('Chat file links', () => {
     expect(
       confirmChatFileLink(parsed!, 'apps/desktop/src/preload/index.ts', workspace),
     ).toMatchObject({
-      path: '/Users/jon/Developer/Hearth/apps/desktop/src/preload/index.ts',
+      path: `${workspace}/apps/desktop/src/preload/index.ts`,
       relativePath: 'apps/desktop/src/preload/index.ts',
       line: 8,
       openable: true,
@@ -92,9 +93,9 @@ describe('Chat file links', () => {
   });
 
   test('supports file URLs and keeps outside-Workspace files non-openable', () => {
-    expect(resolveChatFileLink('file:///Users/jon/Other/file.ts#L8C2', workspace)).toEqual({
-      path: '/Users/jon/Other/file.ts',
-      sourcePath: '/Users/jon/Other/file.ts',
+    expect(resolveChatFileLink('file:///outside/file.ts#L8C2', workspace)).toEqual({
+      path: '/outside/file.ts',
+      sourcePath: '/outside/file.ts',
       line: 8,
       column: 2,
       openable: false,
@@ -131,9 +132,7 @@ describe('Chat file links', () => {
     expect(resolveChatInlineCodeFileLink('/usr/local/bin', workspace)).toMatchObject({
       sourcePath: '/usr/local/bin',
     });
-    expect(
-      resolveChatInlineCodeFileLink('/Users/jon/Developer/Hearth/packages/ui', workspace),
-    ).toMatchObject({
+    expect(resolveChatInlineCodeFileLink(`${workspace}/packages/ui`, workspace)).toMatchObject({
       relativePath: 'packages/ui',
     });
   });
