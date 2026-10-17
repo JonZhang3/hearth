@@ -8,7 +8,7 @@ import { allocateSessionMcpAliases, type SessionMcpBinding } from '../managed-mc
 import { CHAT_AGENT_TOOLS } from '../chat-agent-tools.ts';
 import type { PiRpcClient } from './pi-rpc.ts';
 
-export const PI_BRIDGE_VERSION = 3;
+export const PI_BRIDGE_VERSION = 4;
 const RESULT_CHUNK_BYTES = 1024 * 1024;
 /** Shared process-local MCP overlay. Modules always belong to the selected CLI. */
 export function piMcpExtensionSource(
@@ -198,6 +198,28 @@ async function sendResult(id, result) {
 }
 export default async function hearthBridge(pi) {
   await mcp(pi);
+  // Capture this session's extension service before children can replace the global registration.
+  let childService;
+  let childContext;
+  let childTimer;
+  const childFiles = new Map();
+  pi.on('session_start', (_event, ctx) => {
+    childContext = ctx;
+    childService = globalThis[Symbol.for('@gotgenes/pi-subagents:service')];
+    clearInterval(childTimer);
+    childTimer = setInterval(() => {
+      if (!childService || typeof childService.listAgents !== 'function') return;
+      try {
+        for (const child of childService.listAgents()) {
+          if (typeof child.id !== 'string' || typeof child.outputFile !== 'string' || childFiles.get(child.id) === child.outputFile) continue;
+          childFiles.set(child.id, child.outputFile);
+          childContext.ui.notify('HEARTH_CHILD_SESSION ' + JSON.stringify({agentId: child.id, file: child.outputFile}), 'info');
+        }
+      } catch { /* Extension shutdown can race the session teardown. */ }
+    }, 500);
+    childTimer.unref?.();
+  });
+  pi.on('session_shutdown', () => { clearInterval(childTimer); childFiles.clear(); });
   if (!native.SessionManager?.inMemory || typeof loadEntriesFromFile !== 'function' || !native.DefaultResourceLoader || !native.DefaultPackageManager || !native.SettingsManager || typeof pi.registerCommand !== 'function' || typeof pi.registerTool !== 'function') throw new Error('Pi extension API is incompatible. Upgrade Pi.');
   const tools = ${JSON.stringify(options.executeTool ? CHAT_AGENT_TOOLS : [])};
   const string = { type: 'string', minLength: 1 };

@@ -983,7 +983,9 @@
         "failed": "Failed",
         "canceled": "Stopped",
         "interrupted": "Interrupted"
-      }
+      },
+      "loadOlder": "Load earlier activity",
+      "backToParent": "Back to parent Agent"
     },
     "branching": {
       "edit": "Edit message",

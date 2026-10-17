@@ -52,6 +52,7 @@ import {
   type ChatActivity,
   type ChatAgentDescriptor,
   type ChatAgentDetailSnapshot,
+  type ChatAgentPageOptions,
   type ChatCommandId,
   type ChatMessage,
   type ChatMessageId,
@@ -245,6 +246,19 @@ interface WorkspaceRow {
 
 /** Owns the SQLite implementation for durable Hearth product and recovery state. */
 export class RuntimeStorage {
+  private readonly agentListeners = new Set<
+    (agent: ChatAgentDescriptor, item?: ChatMessage | ChatActivity) => void
+  >();
+
+  onAgentProjection(
+    listener: (agent: ChatAgentDescriptor, item?: ChatMessage | ChatActivity) => void,
+  ): () => void {
+    this.agentListeners.add(listener);
+    return () => {
+      this.agentListeners.delete(listener);
+    };
+  }
+
   readonly turnDiffs: TurnDiffStore;
   private readonly database: DatabaseSync;
   readonly navigation: ChatNavigationStorage;
@@ -258,6 +272,10 @@ export class RuntimeStorage {
       'PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;',
     );
     this.migrate();
+    this.database.exec(`
+      CREATE INDEX IF NOT EXISTS chat_child_messages_ordinal ON chat_provider_agent_messages(parent_thread_id, agent_id, CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER), message_id);
+      CREATE INDEX IF NOT EXISTS chat_child_activities_ordinal ON chat_provider_agent_activities(parent_thread_id, agent_id, CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER), activity_id);
+    `);
     // Additive indexes also benefit existing databases without changing their data format.
     this.database.exec(`
       CREATE INDEX IF NOT EXISTS chat_events_thread_sequence ON chat_events(thread_id, sequence);
@@ -2838,48 +2856,129 @@ export class RuntimeStorage {
       this.database.exec('ROLLBACK');
       throw error;
     }
+    for (const listener of this.agentListeners) listener(descriptor, message ?? activity);
   }
 
-  /** Loads the bounded durable timeline for one Provider-owned child. */
+  hasChatProviderAgentAssistantMessage(parentThreadId: ThreadId, agentId: string): boolean {
+    return Boolean(
+      this.database
+        .prepare(
+          `SELECT 1 FROM chat_provider_agent_messages WHERE parent_thread_id = ? AND agent_id = ? AND json_extract(snapshot_json, '$.role') = 'assistant' AND length(trim(json_extract(snapshot_json, '$.content'))) > 0 LIMIT 1`,
+        )
+        .get(parentThreadId, agentId),
+    );
+  }
+
+  /** Settlement must include active items outside the visible page. */
+  getChatProviderAgentPendingItems(parentThreadId: ThreadId, agentId: string) {
+    const rows = (table: string, statuses: string) =>
+      this.database
+        .prepare(
+          `SELECT snapshot_json FROM ${table} WHERE parent_thread_id = ? AND agent_id = ? AND json_extract(snapshot_json, '$.status') IN (${statuses})`,
+        )
+        .all(parentThreadId, agentId) as { snapshot_json: string }[];
+    return {
+      messages: rows('chat_provider_agent_messages', "'streaming'").map((row) =>
+        ChatMessageSchema.parse(JSON.parse(row.snapshot_json)),
+      ),
+      activities: rows('chat_provider_agent_activities', "'pending', 'running'").map((row) =>
+        ChatActivitySchema.parse(JSON.parse(row.snapshot_json)),
+      ),
+    };
+  }
+
+  /** Reads a stable ordinal window shared by messages and activities. */
+  getChatAgentPage(
+    parentThreadId: ThreadId,
+    agentId: string | undefined,
+    options: ChatAgentPageOptions = {},
+  ) {
+    const direction = options.direction ?? 'tail';
+    const limit = Math.min(500, Math.max(1, options.limit ?? 200));
+    const owner = `${parentThreadId}:${agentId ?? 'managed'}`;
+    let position: [number, string, string] | undefined;
+    if (options.cursor) {
+      try {
+        const cursor = JSON.parse(Buffer.from(options.cursor, 'base64url').toString('utf8'));
+        if (
+          cursor.owner !== owner ||
+          !Number.isSafeInteger(cursor.ordinal) ||
+          !['message', 'activity'].includes(cursor.kind) ||
+          typeof cursor.id !== 'string'
+        )
+          throw new Error();
+        position = [cursor.ordinal, cursor.kind, cursor.id];
+      } catch {
+        throw new HearthRuntimeError(
+          'INVALID_AGENT_CURSOR',
+          'The Agent timeline cursor is invalid.',
+        );
+      }
+    }
+    if (direction !== 'tail' && !position)
+      throw new HearthRuntimeError('INVALID_AGENT_CURSOR', 'A timeline cursor is required.');
+    const where = agentId === undefined ? 'thread_id = ?' : 'parent_thread_id = ? AND agent_id = ?';
+    const prefix = agentId === undefined ? 'chat_' : 'chat_provider_agent_';
+    const bindings = agentId === undefined ? [parentThreadId] : [parentThreadId, agentId];
+    const union = `SELECT CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER) AS ordinal,
+      'message' AS kind, message_id AS id, snapshot_json FROM ${prefix}messages WHERE ${where}
+      UNION ALL SELECT CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER),
+      'activity', activity_id, snapshot_json FROM ${prefix}activities WHERE ${where}`;
+    type Row = { ordinal: number; kind: string; id: string; snapshot_json: string };
+    const ascending = direction === 'after';
+    const predicate =
+      direction === 'tail' ? '' : `WHERE (ordinal, kind, id) ${ascending ? '>' : '<'} (?, ?, ?)`;
+    const order = ascending ? 'ASC' : 'DESC';
+    const rows = this.database
+      .prepare(
+        `SELECT * FROM (${union}) ${predicate}
+      ORDER BY ordinal ${order}, kind ${order}, id ${order} LIMIT ?`,
+      )
+      .all(...bindings, ...bindings, ...(direction === 'tail' ? [] : position!), limit) as Row[];
+    if (!ascending) rows.reverse();
+    const encode = (row: Row | undefined) =>
+      row
+        ? Buffer.from(
+            JSON.stringify({ owner, ordinal: row.ordinal, kind: row.kind, id: row.id }),
+          ).toString('base64url')
+        : null;
+    const exists = (row: Row | undefined, comparison: string) =>
+      Boolean(
+        row &&
+        this.database
+          .prepare(
+            `SELECT 1 FROM (${union}) WHERE (ordinal, kind, id) ${comparison} (?, ?, ?) LIMIT 1`,
+          )
+          .get(...bindings, ...bindings, row.ordinal, row.kind, row.id),
+      );
+    return {
+      messages: rows
+        .filter((row) => row.kind === 'message')
+        .map((row) => ChatMessageSchema.parse(JSON.parse(row.snapshot_json))),
+      activities: rows
+        .filter((row) => row.kind === 'activity')
+        .map((row) => ChatActivitySchema.parse(JSON.parse(row.snapshot_json))),
+      page: {
+        startCursor: encode(rows[0]),
+        endCursor: encode(rows.at(-1)),
+        hasOlder: exists(rows[0], '<'),
+        hasNewer: exists(rows.at(-1), '>'),
+      },
+    };
+  }
+
+  /** Loads the latest durable timeline for one Provider-owned child. */
   getChatProviderAgentSnapshot(
     parentThreadId: ThreadId,
     agentId: string,
+    options: ChatAgentPageOptions = {},
   ): ChatAgentDetailSnapshot | undefined {
     const agent = this.getChatProviderAgent(parentThreadId, agentId);
     if (!agent) return undefined;
-    const messages = this.database
-      .prepare(
-        `
-        SELECT snapshot_json FROM chat_provider_agent_messages
-        WHERE parent_thread_id = ? AND agent_id = ?
-        ORDER BY CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER), created_at, message_id
-        LIMIT ?
-      `,
-      )
-      .all(parentThreadId, agentId, CHAT_SNAPSHOT_MESSAGE_LIMIT) as Array<{
-      snapshot_json: string;
-    }>;
-    const activities = this.database
-      .prepare(
-        `
-        SELECT snapshot_json FROM chat_provider_agent_activities
-        WHERE parent_thread_id = ? AND agent_id = ?
-        ORDER BY CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER), created_at, activity_id
-        LIMIT ?
-      `,
-      )
-      .all(parentThreadId, agentId, CHAT_SNAPSHOT_ACTIVITY_LIMIT) as Array<{
-      snapshot_json: string;
-    }>;
     return {
       agent,
       snapshotSequence: this.getChatThreadSequence(parentThreadId),
-      messages: messages.map(({ snapshot_json }) =>
-        ChatMessageSchema.parse(JSON.parse(snapshot_json)),
-      ),
-      activities: activities.map(({ snapshot_json }) =>
-        ChatActivitySchema.parse(JSON.parse(snapshot_json)),
-      ),
+      ...this.getChatAgentPage(parentThreadId, agentId, options),
     };
   }
 

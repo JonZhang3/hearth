@@ -167,6 +167,7 @@ import {
   ChatThreadReadInputSchema,
   ChatAgentActionInputSchema,
   ChatAgentDetailInputSchema,
+  ChatAgentWatchInputSchema,
   TerminalAgentManageInputSchema,
   ChatManageInputSchema,
   ArchivedChatDeleteInputSchema,
@@ -851,6 +852,8 @@ function startRuntime(): void {
           mainWindow?.webContents.send('hearth:ssh-connection:event', event.event);
         if (event.event.type === 'provider.accountUsage.updated')
           mainWindow?.webContents.send('hearth:provider:account-usage-updated', event.event);
+        if (event.event.type === 'chat.agent.updated')
+          mainWindow?.webContents.send('hearth:chat:agent-updated', event.event);
         if (event.event.type === 'chat.updated')
           mainWindow?.webContents.send('hearth:chat:updated', event.event);
         if (event.event.type === 'agent.navigation.changed')
@@ -1901,6 +1904,15 @@ function registerDesktopHandlers(): void {
       ChatAgentActionInputSchema.parse(input),
     );
   });
+  for (const action of ['watch', 'unwatch'] as const) {
+    ipcMain.handle(`hearth:chat:agents-${action}`, async (event, input: unknown) => {
+      assertTrustedSender(event);
+      return (await requireRuntimeClient()).request(
+        `chat.agents.${action}`,
+        ChatAgentWatchInputSchema.parse(input),
+      );
+    });
+  }
   ipcMain.handle('hearth:chat:agents-read', async (event, input: unknown) => {
     assertTrustedSender(event);
     return (await requireRuntimeClient()).request(

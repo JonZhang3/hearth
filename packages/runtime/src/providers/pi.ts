@@ -1,3 +1,4 @@
+import { PiSubagents } from './pi-subagents.ts';
 import { providerEnvironment } from './shared.ts';
 import type { ChatPlugins } from '../chat-plugins.ts';
 import type { SessionMcpAccess } from '../managed-mcp.ts';
@@ -58,6 +59,7 @@ import {
 import { inspectNativeSessionProcess } from './native-session-access.ts';
 
 interface PiContext {
+  subagents?: PiSubagents;
   /** The first submitted user message is correlated with its persisted CLI entry. */
   submittedUserMessage?: Record<string, unknown>;
   submittedUserEntryId?: string;
@@ -451,6 +453,8 @@ export class PiAdapter implements ProviderAdapter {
     context.sendGeneration = (context.sendGeneration ?? 0) + 1;
     context.outcome = { status: 'interrupted' };
     context.abortRequested = true;
+    context.subagents?.close();
+    context.subagents = undefined;
     this.stopUsagePolling(context);
     for (const resolve of context.extensionUi.values()) resolve(undefined);
     context.extensionUi.clear();
@@ -777,6 +781,7 @@ export class PiAdapter implements ProviderAdapter {
     this.stopUsagePolling(context);
     for (const resolve of context.extensionUi.values()) resolve(undefined);
     context.extensionUi.clear();
+    context.subagents?.close();
     context.unsubscribe();
     await context.sessionRuntime.dispose().catch(() => undefined);
     this.sessionMcp?.release(threadId);
@@ -1019,8 +1024,19 @@ export class PiAdapter implements ProviderAdapter {
     const event = asRecord(value);
     const type = readString(event, 'type') ?? '';
     const turnId = context.session.activeTurnId;
+    context.subagents ??= new PiSubagents(this.config, context.session.threadId, (event) =>
+      this.queue.push(event),
+    );
+    context.subagents.handle(value, turnId);
+    if (
+      type === 'extension_ui_request' &&
+      typeof event?.message === 'string' &&
+      event.message.startsWith('HEARTH_CHILD_SESSION ')
+    )
+      return;
     if (type === 'hearth_process_exit') {
       this.failTurn(context, new Error(readString(event, 'error') ?? 'Pi CLI exited.'));
+      context.subagents?.close();
       context.unsubscribe();
       void context.sessionRuntime.dispose();
       this.sessions.delete(context.session.threadId);

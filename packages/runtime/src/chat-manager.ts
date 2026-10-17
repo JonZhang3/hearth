@@ -78,6 +78,9 @@ import {
   type ChatAgentActionInput,
   type ChatAgentCreateInput,
   type ChatAgentDetailSnapshot,
+  type ChatAgentPageOptions,
+  type ChatAgentWatchInput,
+  type ChatUpdatedEvent,
   type ChatAgentDescriptor,
   type ChatAgentPromptInput,
   type ChatMessageId,
@@ -723,6 +726,100 @@ export class ChatManager {
   }
 
   private readonly unsubscribe: () => void;
+  private readonly unsubscribeAgentProjection?: () => void;
+  private readonly agentWatches = new Map<
+    string,
+    ChatAgentWatchInput & { sequence: number; sourceThreadId: ThreadId; expiresAt: number }
+  >();
+
+  /** Leases a child subscription so disconnected clients cannot retain it indefinitely. */
+  watchAgent(input: ChatAgentWatchInput): void {
+    const detail = this.readAgent(input.parentThreadId, input.agentId, { limit: 1 });
+    const previous = this.agentWatches.get(input.subscriptionId);
+    if (
+      previous &&
+      (previous.parentThreadId !== input.parentThreadId || previous.agentId !== input.agentId)
+    )
+      throw new HearthRuntimeError('INVALID_AGENT_WATCH', 'Subscription identity cannot change.');
+    this.agentWatches.set(input.subscriptionId, {
+      ...input,
+      sequence: previous?.sequence ?? detail.snapshotSequence,
+      sourceThreadId: detail.agent.threadId ?? input.parentThreadId,
+      expiresAt: Date.now() + 90_000,
+    });
+  }
+
+  unwatchAgent(input: ChatAgentWatchInput): void {
+    const watch = this.agentWatches.get(input.subscriptionId);
+    if (watch?.parentThreadId === input.parentThreadId && watch.agentId === input.agentId)
+      this.agentWatches.delete(input.subscriptionId);
+  }
+
+  private publishAgentUpdate(
+    agent: ChatAgentDescriptor,
+    item?: ChatMessage | ChatActivity,
+    patch?: {
+      messages?: ChatMessage[];
+      activities?: ChatActivity[];
+      invalidate?: boolean;
+      reset?: boolean;
+    },
+  ): void {
+    const sequence = this.storage.getChatThreadSequence(agent.threadId ?? agent.parentThreadId);
+    for (const [id, watch] of this.agentWatches) {
+      if (watch.expiresAt < Date.now()) {
+        this.agentWatches.delete(id);
+        continue;
+      }
+      if (watch.parentThreadId !== agent.parentThreadId || watch.agentId !== agent.id) continue;
+      const baseSequence = watch.sequence;
+      watch.sequence = sequence;
+      this.events.publish({
+        type: 'chat.agent.updated',
+        eventId: randomUUID(),
+        createdAt: agent.updatedAt,
+        workspaceId: agent.workspaceId,
+        threadId: agent.parentThreadId,
+        agentId: agent.id,
+        subscriptionId: id,
+        baseSequence,
+        sequence,
+        agent,
+        ...(patch ??
+          (item && 'role' in item
+            ? { messages: [item] }
+            : item
+              ? { activities: [item] }
+              : { invalidate: true })),
+      });
+    }
+  }
+
+  private publishManagedAgentUpdate(event: ChatUpdatedEvent): void {
+    const published = new Set<string>();
+    for (const watch of this.agentWatches.values()) {
+      if (watch.sourceThreadId !== event.threadId || watch.agentId !== event.threadId) continue;
+      if (published.has(watch.parentThreadId)) continue;
+      published.add(watch.parentThreadId);
+      const child = this.storage.getChatThread(event.threadId);
+      if (child) {
+        const messages = [...(event.messages ?? [])];
+        for (const append of event.messageAppends ?? []) {
+          const message = this.storage.getChatMessage(append.messageId);
+          if (message?.threadId === child.id) messages.push(message);
+        }
+        const reset = Boolean(
+          event.invalidate || event.removedMessageIds?.length || event.removedActivityIds?.length,
+        );
+        this.publishAgentUpdate(this.agentDescriptor(watch.parentThreadId, child), undefined, {
+          messages,
+          activities: event.activities,
+          invalidate: reset || Boolean(event.agents?.length),
+          reset,
+        });
+      }
+    }
+  }
 
   constructor(
     private readonly storage: RuntimeStorage,
@@ -736,7 +833,19 @@ export class ChatManager {
     private readonly turnCapture?: TurnChangeCapture,
   ) {
     this.sessions = new SessionManager(providers, storage, events);
+    this.unsubscribeAgentProjection = storage.onAgentProjection?.((agent, item) => {
+      this.publishAgentUpdate(agent, item);
+      if (agent.parentAgentId) {
+        const parent = storage.getChatProviderAgent(agent.parentThreadId, agent.parentAgentId);
+        if (parent) this.publishAgentUpdate(parent);
+      } else {
+        const parent = storage.getChatThread(agent.parentThreadId);
+        if (parent?.parentThreadId)
+          this.publishAgentUpdate(this.agentDescriptor(parent.parentThreadId, parent));
+      }
+    });
     this.unsubscribe = events.on(({ event }) => {
+      if (event.type === 'chat.updated') this.publishManagedAgentUpdate(event);
       if ('payload' in event && event.threadId && event.type !== 'provider.changed')
         this.applyProviderEvent(event);
     });
@@ -756,6 +865,8 @@ export class ChatManager {
     }
     if (!this.idleCleanupTimer) {
       this.idleCleanupTimer = setInterval(() => {
+        for (const [id, watch] of this.agentWatches)
+          if (watch.expiresAt < Date.now()) this.agentWatches.delete(id);
         void this.cleanupIdleSessions().catch(() => undefined);
       }, SESSION_CLEANUP_INTERVAL_MS);
       this.idleCleanupTimer.unref?.();
@@ -3606,23 +3717,65 @@ export class ChatManager {
   }
 
   /** Reads one child execution without granting it a writable Chat identity. */
-  readAgent(parentThreadId: ThreadId, agentId: string): ChatAgentDetailSnapshot {
-    const snapshot = this.get(parentThreadId);
+  readAgent(
+    parentThreadId: ThreadId,
+    agentId: string,
+    options: ChatAgentPageOptions = {},
+  ): ChatAgentDetailSnapshot {
+    const parentThread = this.storage.getChatThread(parentThreadId);
+    if (!parentThread)
+      throw new HearthRuntimeError('CHAT_NOT_FOUND', 'The conversation is unavailable.');
+    if (parentThread.archivedAt || parentThread.archiveOperation)
+      throw new HearthRuntimeError(
+        'CHAT_ARCHIVED',
+        'Restore this conversation before opening its Agents.',
+      );
+    const agents = [
+      ...this.listAgentDescriptors(parentThreadId),
+      ...(this.storage.listChatProviderAgents?.(parentThreadId) ?? []),
+    ];
     const agent =
-      snapshot.agents.find((candidate) => candidate.id === agentId) ??
+      agents.find((candidate) => candidate.id === agentId) ??
       this.storage.getHistoricalChatAgent?.(parentThreadId, agentId);
     if (!agent)
       throw new HearthRuntimeError('CHAT_AGENT_NOT_FOUND', 'The selected Agent is unavailable.');
+    const context = {
+      workspacePath: this.storage.getWorkspace?.(agent.workspaceId)?.path,
+      children: [
+        ...agents.filter((child) => child.parentAgentId === agent.id),
+        ...(agent.threadId
+          ? (this.storage.listChatProviderAgents?.(agent.threadId) ?? []).filter(
+              (child) => !child.parentAgentId,
+            )
+          : []),
+      ],
+      parentAgent:
+        agents.find((candidate) => candidate.id === agent.parentAgentId) ??
+        (parentThread.parentThreadId
+          ? this.agentDescriptor(parentThread.parentThreadId, parentThread)
+          : undefined),
+    };
     if (agent.kind === 'managed' && agent.threadId) {
-      const child = this.get(agent.threadId);
+      const child = this.storage.getChatAgentPage
+        ? {
+            ...this.storage.getChatAgentPage(agent.threadId, undefined, options),
+            snapshotSequence: this.storage.getChatThreadSequence(agent.threadId),
+          }
+        : this.get(agent.threadId);
       return {
+        ...context,
+        ...(child.page && 'startCursor' in child.page ? { page: child.page } : {}),
         agent,
         snapshotSequence: child.snapshotSequence,
         messages: child.messages,
         activities: child.activities,
       };
     }
-    const providerSnapshot = this.storage.getChatProviderAgentSnapshot?.(parentThreadId, agentId);
+    const providerSnapshot = this.storage.getChatProviderAgentSnapshot?.(
+      parentThreadId,
+      agentId,
+      options,
+    );
     if (providerSnapshot) {
       const summary = providerSnapshot.agent.progress?.trim();
       const hasAssistantMessage = providerSnapshot.messages.some(
@@ -3630,7 +3783,9 @@ export class ChatManager {
       );
       if (
         summary &&
+        !providerSnapshot.page?.hasNewer &&
         !hasAssistantMessage &&
+        !(this.storage.hasChatProviderAgentAssistantMessage?.(parentThreadId, agentId) ?? false) &&
         ['completed', 'failed', 'canceled', 'interrupted'].includes(providerSnapshot.agent.status)
       )
         providerSnapshot.messages.push(
@@ -3647,12 +3802,13 @@ export class ChatManager {
             updatedAt: providerSnapshot.agent.updatedAt,
           }),
         );
-      return providerSnapshot;
+      return { ...providerSnapshot, ...context };
     }
     const summary = agent.progress?.trim() || agent.description?.trim();
     return {
       agent,
-      snapshotSequence: snapshot.snapshotSequence,
+      ...context,
+      snapshotSequence: this.storage.getChatThreadSequence(parentThreadId),
       messages: summary
         ? [
             ChatMessageSchema.parse({
@@ -6299,6 +6455,8 @@ export class ChatManager {
     for (const timer of this.agentParentInvalidations.values()) clearTimeout(timer);
     this.agentParentInvalidations.clear();
     this.unsubscribe();
+    this.unsubscribeAgentProjection?.();
+    this.agentWatches.clear();
     await this.idleCleanup;
     await Promise.allSettled(this.diffFinalizations);
     await Promise.allSettled(this.diffWrites.values());
@@ -6725,7 +6883,9 @@ export class ChatManager {
     createdAt: string,
   ): void {
     this.flushContent(agent.parentThreadId);
-    const snapshot = this.storage.getChatProviderAgentSnapshot?.(agent.parentThreadId, agent.id);
+    const snapshot =
+      this.storage.getChatProviderAgentPendingItems?.(agent.parentThreadId, agent.id) ??
+      this.storage.getChatProviderAgentSnapshot?.(agent.parentThreadId, agent.id);
     for (const item of snapshot?.messages ?? []) {
       if (item.status !== 'streaming') continue;
       this.storage.saveChatProviderAgentProjection(

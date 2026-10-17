@@ -240,6 +240,9 @@ import {
   FileChangedEventSchema,
   GitChangedEventSchema,
   ChatUpdatedEventSchema,
+  ChatAgentUpdatedEventSchema,
+  type ChatAgentUpdatedEvent,
+  type ChatAgentWatchInput,
   type ApprovalResponseInput,
   type ChatDraftUpdateInput,
   type ChatAgentActionInput,
@@ -618,6 +621,9 @@ export interface HearthChatApi {
   interrupt(threadId: ThreadId): Promise<ChatThreadSnapshot>;
   respondApproval(input: ApprovalResponseInput): Promise<ChatThreadSnapshot>;
   respondUserInput(input: UserInputResponse): Promise<ChatThreadSnapshot>;
+  watchAgent(input: ChatAgentWatchInput): Promise<null>;
+  unwatchAgent(input: ChatAgentWatchInput): Promise<null>;
+  onAgentUpdated(listener: (event: ChatAgentUpdatedEvent) => void): () => void;
   onUpdated(listener: (event: ChatUpdatedEvent) => void): () => void;
 }
 
@@ -980,6 +986,16 @@ const chat: HearthChatApi = {
     ipcRenderer.invoke('hearth:chat:session-access-inspect', threadId),
   manage: (input) => ipcRenderer.invoke('hearth:chat:manage', input),
   manageAgent: (input) => ipcRenderer.invoke('hearth:chat:agents-action', input),
+  watchAgent: (input) => ipcRenderer.invoke('hearth:chat:agents-watch', input),
+  unwatchAgent: (input) => ipcRenderer.invoke('hearth:chat:agents-unwatch', input),
+  onAgentUpdated: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, value: unknown) => {
+      const parsed = ChatAgentUpdatedEventSchema.safeParse(value);
+      if (parsed.success) listener(parsed.data);
+    };
+    ipcRenderer.on('hearth:chat:agent-updated', handler);
+    return () => ipcRenderer.removeListener('hearth:chat:agent-updated', handler);
+  },
   readAgent: (input) => ipcRenderer.invoke('hearth:chat:agents-read', input),
   listArchived: () => ipcRenderer.invoke('hearth:chat:archived-list'),
   deleteArchived: (input) => ipcRenderer.invoke('hearth:chat:archived-delete', input),

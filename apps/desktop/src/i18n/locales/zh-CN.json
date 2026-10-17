@@ -981,7 +981,9 @@
         "failed": "失败",
         "canceled": "已停止",
         "interrupted": "已中断"
-      }
+      },
+      "loadOlder": "加载更早记录",
+      "backToParent": "返回上级 Agent"
     },
     "branching": {
       "edit": "编辑消息",

@@ -3520,7 +3520,7 @@ test('Claude reconciles parent and child content independently and resets native
   adapter.queue.push = (event: unknown) => emitted.push(event);
   const context = {
     session: { ...session('claude'), activeTurnId: 'turn-first' },
-    activeTools: new Map(),
+    activeTools: new Map([['child-1', { toolName: 'Agent' }]]),
   };
   for (const parent of [undefined, 'child-1']) {
     for (const frame of [
@@ -3573,7 +3573,10 @@ test('Claude keeps snapshot-only text and tool order for both parent and child t
     const emitted: any[] = [];
     adapter.queue.push = (event: unknown) => emitted.push(event);
     await adapter.handleMessage(
-      { session: { ...session('claude'), activeTurnId: 'turn-1' }, activeTools: new Map() },
+      {
+        session: { ...session('claude'), activeTurnId: 'turn-1' },
+        activeTools: new Map([['child', { toolName: 'Agent' }]]),
+      },
       {
         type: 'assistant',
         parent_tool_use_id: parent,

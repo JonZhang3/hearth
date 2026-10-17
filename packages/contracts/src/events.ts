@@ -262,11 +262,31 @@ export const ChatRemovedEventSchema = z.object({
   workspaceId: WorkspaceIdSchema,
   threadId: ThreadIdSchema,
 });
+/** Updates one subscribed child timeline independently of parent traffic. */
+export const ChatAgentUpdatedEventSchema = z.object({
+  type: z.literal('chat.agent.updated'),
+  eventId: z.string(),
+  createdAt: z.string(),
+  workspaceId: WorkspaceIdSchema,
+  threadId: ThreadIdSchema,
+  agentId: z.string(),
+  subscriptionId: z.string(),
+  baseSequence: z.number().int().nonnegative(),
+  sequence: z.number().int().nonnegative(),
+  agent: ChatAgentDescriptorSchema,
+  messages: z.array(ChatMessageSchema).optional(),
+  activities: z.array(ChatActivitySchema).optional(),
+  invalidate: z.boolean().optional(),
+  reset: z.boolean().optional(),
+});
+export type ChatAgentUpdatedEvent = z.infer<typeof ChatAgentUpdatedEventSchema>;
+
 export const RuntimeEventSchema = z.union([
   SshConnectionEventSchema,
   ChatRemovedEventSchema,
   ProviderRuntimeEventSchema,
   ChatUpdatedEventSchema,
+  ChatAgentUpdatedEventSchema,
   AgentNavigationEventSchema,
   TerminalRuntimeEventSchema,
   ScriptRunsChangedEventSchema,

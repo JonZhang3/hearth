@@ -428,12 +428,36 @@ export const ChatAgentTurnSummarySchema = z.object({
 });
 export type ChatAgentDescriptor = z.infer<typeof ChatAgentDescriptorSchema>;
 
+export const ChatAgentPageOptionsSchema = z.object({
+  direction: z.enum(['tail', 'before', 'after']).optional(),
+  cursor: z.string().max(2048).optional(),
+  limit: z.number().int().min(1).max(500).optional(),
+});
+export type ChatAgentPageOptions = z.infer<typeof ChatAgentPageOptionsSchema>;
+export const ChatAgentWatchInputSchema = z.object({
+  parentThreadId: ThreadIdSchema,
+  agentId: z.string().min(1),
+  subscriptionId: z.string().min(1).max(128),
+});
+export type ChatAgentWatchInput = z.infer<typeof ChatAgentWatchInputSchema>;
 export const ChatAgentDetailInputSchema = z.object({
   parentThreadId: ThreadIdSchema,
   agentId: z.string().min(1),
+  ...ChatAgentPageOptionsSchema.shape,
 });
 export type ChatAgentDetailInput = z.infer<typeof ChatAgentDetailInputSchema>;
 export const ChatAgentDetailSnapshotSchema = z.object({
+  workspacePath: z.string().optional(),
+  children: z.array(ChatAgentDescriptorSchema).optional(),
+  parentAgent: ChatAgentDescriptorSchema.optional(),
+  page: z
+    .object({
+      startCursor: z.string().nullable(),
+      endCursor: z.string().nullable(),
+      hasOlder: z.boolean(),
+      hasNewer: z.boolean(),
+    })
+    .optional(),
   agent: ChatAgentDescriptorSchema,
   snapshotSequence: z.number().int().nonnegative(),
   messages: z.array(ChatMessageSchema).max(CHAT_SNAPSHOT_MESSAGE_LIMIT),

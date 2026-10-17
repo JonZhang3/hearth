@@ -830,7 +830,17 @@ export class RuntimeHost {
       case 'chat.agents.list':
         return this.chat.listAgents(request.params.parentThreadId);
       case 'chat.agents.read':
-        return this.chat.readAgent(request.params.parentThreadId, request.params.agentId);
+        return this.chat.readAgent(
+          request.params.parentThreadId,
+          request.params.agentId,
+          request.params,
+        );
+      case 'chat.agents.watch':
+        this.chat.watchAgent(request.params);
+        return null;
+      case 'chat.agents.unwatch':
+        this.chat.unwatchAgent(request.params);
+        return null;
       case 'chat.agents.action':
         return this.chat.manageAgent(request.params, this.sessions);
       case 'chat.action':

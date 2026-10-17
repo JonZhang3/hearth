@@ -132,6 +132,152 @@ test('runtime storage persists Provider child descriptors and full timeline item
   }
 });
 
+test('child pages span large histories with a stable mixed-item cursor', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'hearth-provider-child-'));
+  const databasePath = join(directory, 'runtime.sqlite');
+  const createdAt = '2026-01-01T00:00:00.000Z';
+  const projectId = ProjectIdSchema.parse('project-provider-child');
+  const workspaceId = WorkspaceIdSchema.parse('workspace-provider-child');
+  const threadId = ThreadIdSchema.parse('thread-provider-child');
+  try {
+    const storage = new RuntimeStorage(databasePath);
+    storage.saveProject({
+      id: projectId,
+      name: 'Provider child',
+      rootPath: directory,
+      vcs: 'git',
+      createdAt,
+      updatedAt: createdAt,
+    });
+    storage.syncWorkspaces(projectId, [
+      {
+        id: workspaceId,
+        projectId,
+        path: directory,
+        branch: 'main',
+        head: 'abc',
+        isMainWorktree: true,
+        availability: 'available',
+      },
+    ]);
+    storage.createChatThread(
+      ChatThreadSchema.parse({
+        id: threadId,
+        workspaceId,
+        title: 'Provider child',
+        providerInstanceId: null,
+        modelId: null,
+        runtimeMode: 'provider-default',
+        interactionMode: 'default',
+        messageCount: 0,
+        configurationLocked: false,
+        status: 'idle',
+        activeTurnId: null,
+        draft: '',
+        createdAt,
+        updatedAt: createdAt,
+      }),
+    );
+    const agent = ChatAgentDescriptorSchema.parse({
+      id: 'agent-1',
+      kind: 'provider',
+      workspaceId,
+      parentThreadId: threadId,
+      parentAgentId: null,
+      threadId: null,
+      providerInstanceId: null,
+      providerKind: 'claude',
+      modelId: null,
+      title: 'Explore',
+      description: 'Inspect the project',
+      detailMode: 'provider-timeline',
+      status: 'running',
+      createdAt,
+      updatedAt: createdAt,
+    });
+    const message = ChatMessageSchema.parse({
+      id: 'agent-message-1',
+      threadId,
+      ordinal: 0,
+      role: 'assistant',
+      content: 'Working',
+      status: 'streaming',
+      createdAt,
+      updatedAt: createdAt,
+    });
+    const activity = ChatActivitySchema.parse({
+      id: 'agent-activity-1',
+      threadId,
+      ordinal: 1,
+      kind: 'tool',
+      eventType: 'item.started',
+      status: 'running',
+      title: 'Read',
+      payload: {},
+      createdAt,
+      updatedAt: createdAt,
+    });
+    storage.saveChatProviderAgentProjection(agent, 'agent-message-event', 'content.delta', message);
+    storage.saveChatProviderAgentProjection(agent, 'agent-tool-event', 'item.started', activity);
+    const sqlite = new DatabaseSync(databasePath);
+    sqlite.exec('BEGIN');
+    const insert = sqlite.prepare(
+      'INSERT INTO chat_provider_agent_messages VALUES (?, ?, ?, ?, ?, ?)',
+    );
+    for (let index = 2; index < 20_210; index++) {
+      const row = { ...message, id: `row-${index}`, ordinal: index, status: 'done' };
+      insert.run(threadId, agent.id, row.id, JSON.stringify(row), createdAt, createdAt);
+    }
+    sqlite.exec('COMMIT');
+    sqlite.close();
+    const tail = storage.getChatProviderAgentSnapshot(threadId, agent.id)!;
+    assert.equal(tail.messages.length, 200);
+    assert.equal(tail.messages.at(-1)?.ordinal, 20_209);
+    assert.equal(tail.page?.hasOlder, true);
+    const before = storage.getChatProviderAgentSnapshot(threadId, agent.id, {
+      direction: 'before',
+      cursor: tail.page!.startCursor!,
+      limit: 500,
+    })!;
+    assert.equal(before.messages.at(-1)?.ordinal, 20_009);
+    const after = storage.getChatProviderAgentSnapshot(threadId, agent.id, {
+      direction: 'after',
+      cursor: before.page!.endCursor!,
+    })!;
+    assert.deepEqual(after.messages, tail.messages);
+    let page = before;
+    let count = 200;
+    while (true) {
+      count += page.messages.length + page.activities.length;
+      if (!page.page?.hasOlder) break;
+      page = storage.getChatProviderAgentSnapshot(threadId, agent.id, {
+        direction: 'before',
+        cursor: page.page.startCursor!,
+        limit: 500,
+      })!;
+    }
+    assert.equal(count, 20_210);
+    assert.equal(page.activities[0]?.id, activity.id);
+    assert.throws(() =>
+      storage.getChatAgentPage(threadId, 'other', {
+        direction: 'before',
+        cursor: tail.page!.startCursor!,
+      }),
+    );
+    assert.throws(() =>
+      storage.getChatAgentPage(threadId, agent.id, { direction: 'before', cursor: 'broken' }),
+    );
+    assert.equal(storage.getChatProviderAgentPendingItems(threadId, agent.id).messages.length, 1);
+    assert.equal(storage.getChatProviderAgentPendingItems(threadId, agent.id).activities.length, 1);
+    storage.close();
+    const reopened = new RuntimeStorage(databasePath);
+    assert.deepEqual(reopened.getChatProviderAgentSnapshot(threadId, agent.id)?.page, tail.page);
+    reopened.close();
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test('managed Agent reports use the latest visible assistant response', () => {
   const storage = new RuntimeStorage(':memory:');
   const createdAt = '2026-01-01T00:00:00.000Z';

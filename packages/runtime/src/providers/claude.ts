@@ -100,6 +100,7 @@ interface ClaudeContext {
   pendingUserInputs: Map<string, DecisionResolver>;
   activeTools: Map<string, { toolName: string; input: unknown; ownerAgentId?: string }>;
   taskAgentIds: Map<string, string>;
+  rejectedTaskTools?: Set<string>;
   taskToolAliases?: Map<string, string>;
   hiddenTaskIds?: Set<string>;
   hiddenToolIds?: Set<string>;
@@ -862,6 +863,7 @@ export class ClaudeAdapter implements ProviderAdapter {
           },
           settingSources: ['user', 'project', 'local'],
           includePartialMessages: true,
+          forwardSubagentText: true,
           canUseTool,
           permissionMode,
           ...(this.chatAgentTools
@@ -1524,6 +1526,15 @@ export class ClaudeAdapter implements ProviderAdapter {
     agentId: string,
   ): void {
     if (context.hiddenToolIds?.has(agentId)) return;
+    // A declared task owns its sidechain. Older CLIs may omit task declarations,
+    // but still must provide an Agent/Task tool call as ownership evidence.
+    const declared = context.taskToolAliases?.has(agentId) || context.taskAgentRuns?.has(agentId);
+    const ownerTool = context.activeTools.get(agentId)?.toolName.toLowerCase();
+    if (
+      context.rejectedTaskTools?.has(agentId) ||
+      (!declared && !['agent', 'task'].includes(ownerTool ?? ''))
+    )
+      return;
     const toolUseId = agentId;
     agentId = context.taskToolAliases?.get(agentId) ?? agentId;
     const type = readString(record, 'type');
@@ -2031,6 +2042,8 @@ export class ClaudeAdapter implements ProviderAdapter {
           (taskType === 'local_agent' ||
             taskType === 'local_workflow' ||
             (!taskType && Boolean(readString(record, 'subagent_type'))));
+        if (kind === 'task_started' && !declared && announcedToolId)
+          (context.rejectedTaskTools ??= new Set()).add(announcedToolId);
         if (declared && taskId && announcedToolId) {
           const canonicalId = existingTaskId ?? announcedToolId;
           context.taskAgentIds.set(taskId, canonicalId);

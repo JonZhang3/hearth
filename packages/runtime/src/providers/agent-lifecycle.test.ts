@@ -910,6 +910,7 @@ for (const provider of ['claude', 'codex', 'opencode'] as const) {
 
 test('Claude preserves the first sidechain text without a task-start edge', async () => {
   const f = claude();
+  f.context.activeTools.set('child', { toolName: 'Agent' });
   try {
     await f.send({
       type: 'assistant',
@@ -954,3 +955,20 @@ for (const isError of [false, true]) {
     }
   });
 }
+
+test('Claude ignores undeclared and non-agent sidechains', async () => {
+  const f = claude();
+  try {
+    await f.send({ ...task('shell'), task_type: 'local_bash' });
+    for (const id of ['shell', 'unknown'])
+      await f.send({
+        type: 'assistant',
+        parent_tool_use_id: id,
+        message: { content: [{ type: 'text', text: 'Not an agent' }] },
+      });
+    expect(f.agents.size).toBe(0);
+    expect(f.childMessages.size).toBe(0);
+  } finally {
+    f.close();
+  }
+});

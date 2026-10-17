@@ -263,27 +263,85 @@ async function run() {
   );
   // Exercise the same read API and component used by Sidebar child tabs.
   const detailsHost = document.createElement('div');
+  detailsHost.style.cssText = 'height:400px;display:flex;';
   document.body.append(detailsHost);
   const detailsRoot = createRoot(detailsHost);
-  window.hearth.chat.readAgent = async () => ({
+  let subscription = '';
+  let receiveAgent: ((event: any) => void) | undefined;
+  let unwatchCount = 0;
+  let readCount = 0;
+  let serverSequence = 1;
+  const agentMessage = (id: string, ordinal: number, content: string) =>
+    ChatMessageSchema.parse({
+      id,
+      threadId: agent.parentThreadId,
+      ordinal,
+      role: 'assistant',
+      content,
+      status: 'done',
+      createdAt: at,
+      updatedAt: at,
+    });
+  const liveMessage = agentMessage('live', 2, 'Live child output');
+  const update = (sequence: number, baseSequence: number, messages: any[] = []) => ({
+    type: 'chat.agent.updated',
+    eventId: String(sequence),
+    createdAt: at,
+    workspaceId: agent.workspaceId,
+    threadId: agent.parentThreadId,
+    agentId: agent.id,
+    subscriptionId: subscription,
     agent,
-    snapshotSequence: 1,
-    messages: [
-      ChatMessageSchema.parse({
-        id: 'fallback-summary',
-        threadId: agent.parentThreadId,
-        ordinal: 0,
-        role: 'assistant',
-        source: 'agent-notification',
-        stream: 'assistant',
-        content: 'Child fallback result is visible',
-        status: 'done',
-        createdAt: at,
-        updatedAt: at,
-      }),
-    ],
-    activities: [],
+    sequence,
+    baseSequence,
+    messages,
   });
+  window.hearth.chat.watchAgent = async (input) => {
+    subscription = input.subscriptionId;
+    if (serverSequence === 1) receiveAgent?.(update(2, 1, [liveMessage]));
+    return null;
+  };
+  window.hearth.chat.unwatchAgent = async () => {
+    unwatchCount++;
+    return null;
+  };
+  window.hearth.chat.onAgentUpdated = (listener) => {
+    receiveAgent = listener;
+    return () => {
+      receiveAgent = undefined;
+    };
+  };
+  window.hearth.chat.readAgent = async (input) => {
+    readCount++;
+    if (input.direction === 'before')
+      return {
+        agent,
+        snapshotSequence: serverSequence,
+        messages: [agentMessage('older', 0, 'Earlier child output')],
+        activities: [],
+        page: { startCursor: 'first', endCursor: 'older', hasOlder: false, hasNewer: true },
+      };
+    return {
+      agent,
+      snapshotSequence: serverSequence,
+      page: { startCursor: 'start', endCursor: 'end', hasOlder: true, hasNewer: false },
+      messages: [
+        ChatMessageSchema.parse({
+          id: 'fallback-summary',
+          threadId: agent.parentThreadId,
+          ordinal: 1,
+          role: 'assistant',
+          source: 'agent-notification',
+          stream: 'assistant',
+          content: 'Child fallback result is visible' + '\n\nDetail paragraph.'.repeat(30),
+          status: 'done',
+          createdAt: at,
+          updatedAt: at,
+        }),
+      ],
+      activities: [],
+    };
+  };
   flushSync(() =>
     detailsRoot.render(
       <TooltipProvider>
@@ -312,7 +370,118 @@ async function run() {
     !detailsHost.textContent?.includes('暂时没有可查看的详情') &&
       !detailsHost.textContent?.includes('No details are available yet'),
   );
+  check(
+    'watch-before-read retains a racing child update',
+    detailsHost.textContent?.includes('Live child output'),
+  );
+  const initialReads = readCount;
+  useAppStore.setState((state) => ({
+    chatThreads: {
+      ...state.chatThreads,
+      [agent.parentThreadId]: { ...state.chatThreads[agent.parentThreadId], observedSequence: 99 },
+    },
+  }));
+  await wait();
+  check('parent updates do not reread child details', readCount === initialReads);
+  receiveAgent?.({ ...update(3, 2), subscriptionId: 'another-child' });
+  receiveAgent?.(update(2, 1, [liveMessage]));
+  await wait();
+  check('duplicates and unrelated subscriptions do not reread details', readCount === initialReads);
+  serverSequence = 5;
+  receiveAgent?.(update(5, 4));
+  await wait();
+  check('a revision gap refreshes the child snapshot', readCount === initialReads + 1);
+  const olderButton = [...detailsHost.querySelectorAll('button')].find(
+    (button) =>
+      button.textContent?.includes('加载更早') || button.textContent?.includes('Load earlier'),
+  );
+  check('older page control is available', olderButton);
+  const scroll = detailsHost.querySelector('.app-scrollbar') as HTMLElement;
+  scroll.scrollTop = 80;
+  scroll.dispatchEvent(new Event('scroll'));
+  const previousHeight = scroll.scrollHeight;
+  const previousTop = scroll.scrollTop;
+  const readAgent = window.hearth.chat.readAgent;
+  let releaseRefresh: (() => void) | undefined;
+  window.hearth.chat.readAgent = async (input) => {
+    const result = await readAgent(input);
+    if (!input.direction)
+      await new Promise<void>((resolve) => {
+        releaseRefresh = resolve;
+      });
+    return result;
+  };
+  serverSequence = 6;
+  receiveAgent?.({ ...update(6, 5), invalidate: true });
+  await wait();
+  check('detail refresh is pending before history loading', releaseRefresh);
+  olderButton!.click();
+  await wait();
+  check(
+    'older page merges into the current timeline',
+    detailsHost.textContent?.includes('Earlier child output') &&
+      detailsHost.textContent?.includes('Child fallback result is visible'),
+  );
+  check(
+    'loading history preserves the viewport anchor',
+    Math.abs(scroll.scrollTop - Math.max(0, previousTop + scroll.scrollHeight - previousHeight)) <
+      3,
+  );
+  releaseRefresh!();
+  await wait();
+  check(
+    'pending refresh preserves concurrently loaded history',
+    detailsHost.textContent?.includes('Earlier child output'),
+  );
+  window.hearth.chat.readAgent = readAgent;
+  scroll.scrollTop = 20;
+  scroll.dispatchEvent(new Event('scroll'));
+  receiveAgent?.(update(7, 6, [agentMessage('later', 3, 'Later live output')]));
+  await wait();
+  check(
+    'live output does not move a reader away from history',
+    Math.abs(scroll.scrollTop - 20) < 3,
+  );
+  serverSequence = 9;
+  receiveAgent?.(update(9, 8));
+  await wait();
+  let releaseOldPage: (() => void) | undefined;
+  window.hearth.chat.readAgent = async (input) => {
+    const result = await readAgent(input);
+    if (input.direction === 'before')
+      await new Promise<void>((resolve) => {
+        releaseOldPage = resolve;
+      });
+    return result;
+  };
+  const historyButton = [...detailsHost.querySelectorAll('button')].find(
+    (button) =>
+      button.textContent?.includes('加载更早') || button.textContent?.includes('Load earlier'),
+  )!;
+  historyButton.click();
+  await wait();
+  check('history request is pending before reset', releaseOldPage);
+  serverSequence = 11;
+  receiveAgent?.(update(11, 10));
+  await wait();
+  releaseOldPage!();
+  await wait();
+  check(
+    'reset discards history responses from the previous window',
+    !detailsHost.textContent?.includes('Earlier child output'),
+  );
+  check('discarded history does not leave pagination disabled', !historyButton.disabled);
+  window.hearth.chat.readAgent = readAgent;
+  historyButton.click();
+  await wait();
+  check(
+    'history can be loaded from the reset window',
+    detailsHost.textContent?.includes('Earlier child output'),
+  );
   detailsRoot.unmount();
+  await wait();
+  check('closing child details releases its subscription', unwatchCount === 1 && !receiveAgent);
+
   detailsHost.remove();
   document.querySelector('#report')!.textContent = 'CHAT_AGENT_TIMELINE:PASS\n' + checks.join('\n');
 }

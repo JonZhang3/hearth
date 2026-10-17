@@ -981,7 +981,9 @@
         "failed": "失敗",
         "canceled": "停止済み",
         "interrupted": "中断済み"
-      }
+      },
+      "loadOlder": "読み込み",
+      "backToParent": "親 Agent に戻る"
     },
     "branching": {
       "edit": "メッセージを編集",
