@@ -2,6 +2,14 @@
 
 Hearth owns plugin enablement independently of Provider Skill preferences. The first bundled plugin is `hearth.code-simplifier`, a Hearth-authored workflow for simplifying changed code while preserving behavior. Invocation policy lives in Provider configuration; the Skill instructions describe the work to perform.
 
+## Code Simplifier workflow
+
+The Skill covers the user's specified target or, by default, all staged, unstaged, untracked, and newly added code in the current workspace. It checks reuse, simplicity and readability, efficiency, and abstractions and responsibilities. Local, straightforward changes are reviewed by the coordinating agent; broader or more complex changes use four independent reviewers when subagent tools are available. The choice depends on scope and complexity, without file-count or line thresholds.
+
+Each reviewer receives the common scope and project constraints, inspects one angle without editing or further delegation, and reports concrete findings. The coordinating agent waits for the reviews, verifies and deduplicates suggestions, resolves conflicts, and applies useful behavior-preserving changes after rechecking the files. If tools or capacity are unavailable, or a reviewer fails, it completes the remaining angles itself and reports the actual approach and any coverage gaps. No applicable changes or no useful findings means no edits.
+
+These are model-facing workflow instructions, not Runtime-enforced scheduling or read-only permissions. The final report identifies the review approach, improvements, important skipped suggestions, and verification actually completed. Resource and transport tests verify packaging and dispatch; real model runs are needed to assess adherence to the review workflow.
+
 ## Resources and builds
 
 Each plugin is an independent workspace package under `packages/plugins/<name>/`, with its own `package.json`, version, generated resource archive exported directly as its entrypoint. The first is `@hearth/plugin-code-simplifier`. The parent directory is only a grouping directory, not a package.
