@@ -33,6 +33,7 @@ import {
 } from './chat-manager';
 import { RuntimeEventBus } from './event-bus';
 import { OpenCodeAdapter } from './providers/opencode';
+import { ClaudeAdapter } from './providers/claude';
 import { PluginRegistry } from './plugin-registry';
 import { SkillCatalog } from './skill-catalog';
 import { ProviderRegistry } from './provider-registry';
@@ -280,13 +281,196 @@ for (const [label, content, marker, nativeAudit, expectedCommand, nativeSkillNam
   });
 }
 
-test('OpenCode discovery failure retains enabled local plugins and allows a fresh retry', async () => {
+for (const providerKind of ['opencode', 'claude', 'codex', 'pi'] as const) {
+  for (const failureStage of ['discovery', 'session', 'skills'] as const) {
+    if (providerKind === 'opencode' && failureStage === 'session') continue;
+    test(`${providerKind} retains enabled plugins after ${failureStage} failure and retries fresh`, async () => {
+      const createdAt = '2026-01-01T00:00:00.000Z';
+      const thread = ChatThreadSchema.parse({
+        id: 'partial-resources-thread',
+        workspaceId: 'partial-resources-workspace',
+        title: 'Resources',
+        providerInstanceId: providerKind,
+        modelId: 'model',
+        runtimeMode: 'provider-default',
+        interactionMode: 'default',
+        messageCount: 0,
+        configurationLocked: false,
+        status: 'idle',
+        activeTurnId: null,
+        draft: '',
+        createdAt,
+        updatedAt: createdAt,
+      });
+      const disabled: string[] = [];
+      const plugins = new PluginRegistry(
+        () => disabled,
+        () => undefined,
+      );
+      let unavailable = true;
+      let skillReads = 0;
+      const piSession = providerKind === 'pi' && failureStage === 'session';
+      const piSkill = {
+        kind: 'skill',
+        name: 'Review',
+        description: 'Pi Skill',
+        execution: 'native',
+        invocation: 'skill:Review',
+      } as const;
+      const readNative = async () => {
+        if (unavailable && failureStage !== 'skills') throw new Error('catalog unavailable');
+        const command = {
+          kind: 'command',
+          name: 'Review',
+          description: 'Review changes',
+          argumentHint: '<commit>',
+        };
+        return piSession ? { prompts: [command], skills: [{ name: 'Review' }] } : [command];
+      };
+      const adapter = {
+        kind: providerKind,
+        hasSession: () => true,
+        ...(failureStage === 'session' ? {} : { discoverResources: readNative }),
+        listCommands: readNative,
+        listSkills: readNative,
+        commands: readNative,
+      };
+      const storage = {
+        getChatThread: () => thread,
+        getSession: () => undefined,
+        getChatSnapshot: () => ({ thread, messages: [], activities: [] }),
+        listPendingChatActivities: () => [],
+        getWorkspace: () => ({
+          id: thread.workspaceId,
+          path: '/workspace',
+          availability: 'available',
+        }),
+      };
+      const events = new RuntimeEventBus(
+        RuntimeInstanceIdSchema.parse('partial-resources-runtime'),
+      );
+      const manager = new ChatManager(
+        storage as never,
+        {
+          get: () => adapter,
+          getOpenCode: () => adapter,
+          getClaude: () => adapter,
+          getCodex: () => adapter,
+          getPi: () => adapter,
+          plugins,
+          listComposerSkills: async () => {
+            skillReads++;
+            if (unavailable && failureStage === 'skills')
+              throw new Error('skill inventory unavailable');
+            return [...plugins.resources(), ...(piSession ? [piSkill] : [])];
+          },
+        } as never,
+        events,
+      );
+      try {
+        expect(plugins.resources().length).toBeGreaterThan(0);
+        expect(await manager.action(thread.id, { action: 'resources' })).toEqual({
+          action: 'resources',
+          resources: plugins.resources(),
+          providerResourcesUnavailable: true,
+        });
+        expect(skillReads).toBe(failureStage === 'skills' ? 1 : 0);
+        disabled.push(...plugins.list().map((plugin) => plugin.id));
+        expect(await manager.action(thread.id, { action: 'resources' })).toEqual({
+          action: 'resources',
+          resources: [],
+          providerResourcesUnavailable: true,
+        });
+        unavailable = false;
+        expect(await manager.action(thread.id, { action: 'resources' })).toEqual({
+          action: 'resources',
+          resources: [
+            ...(piSession ? [piSkill] : []),
+            {
+              kind: 'command',
+              name: 'Review',
+              description: 'Review changes',
+              argumentHint: '<commit>',
+            },
+          ],
+        });
+        expect(skillReads).toBe(failureStage === 'skills' ? 3 : 1);
+      } finally {
+        await manager.close();
+        events.close();
+      }
+    });
+  }
+}
+
+test('Claude merges SDK Skills with enabled file state without duplicate command entries', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'hearth-claude-skill-resources-'));
+  const home = join(root, 'home');
+  const workspace = join(root, 'workspace');
+  const files = (['project', 'personal'] as const).map((scope) => {
+    const directory = join(scope === 'project' ? workspace : home, '.agents', 'skills', 'review');
+    mkdirSync(directory, { recursive: true });
+    const path = join(directory, 'SKILL.md');
+    writeFileSync(
+      path,
+      `---\nname: review\ndescription: Review\nargument-hint: <file>\ncontext: fork\n---\n${scope} body sentinel\nReview $ARGUMENTS\n!\`git diff\``,
+    );
+    return {
+      name: 'review',
+      description: 'Review',
+      scope,
+      path: realpathSync(path),
+      enabled: true,
+    };
+  });
+  const disabled: string[] = [];
+  const adapter = new ClaudeAdapter({
+    instanceId: 'claude',
+    kind: 'claude',
+    binaryPath: 'claude',
+  } as any) as any;
+  adapter.chatPlugins = {};
+  adapter.discoverSkills = async () => files;
+  adapter.withMetadataQuery = async (
+    _cwd: unknown,
+    _signal: unknown,
+    read: (runtime: unknown) => unknown,
+  ) =>
+    read({
+      supportedCommands: async () => [
+        { name: 'review', description: 'SDK review', argumentHint: '<file>', aliases: ['audit'] },
+        { name: 'remote:review', description: 'Provider-only Skill', argumentHint: '' },
+      ],
+    });
+  adapter.commands = () => adapter.discoverResources(workspace, new AbortController().signal);
+  const localDirectory = join(workspace, '.agents', 'skills', 'local-only');
+  mkdirSync(localDirectory, { recursive: true });
+  writeFileSync(
+    join(localDirectory, 'SKILL.md'),
+    '---\nname: local-only\ndescription: Local instructions\n---\nLocal body sentinel',
+  );
+  const plugins = new PluginRegistry(
+    () => [],
+    () => undefined,
+  );
+  const skills = new SkillCatalog(
+    () => [adapter],
+    () => disabled,
+    () => undefined,
+    home,
+  );
+  const providers: ProviderRegistry = Object.assign(Object.create(ProviderRegistry.prototype), {
+    plugins,
+    skills,
+    get: () => adapter,
+    list: () => [],
+  });
   const createdAt = '2026-01-01T00:00:00.000Z';
   const thread = ChatThreadSchema.parse({
-    id: 'partial-resources-thread',
-    workspaceId: 'partial-resources-workspace',
-    title: 'Resources',
-    providerInstanceId: 'opencode',
+    id: 'claude-skill-thread',
+    workspaceId: 'claude-skill-workspace',
+    title: 'Skills',
+    providerInstanceId: 'claude',
     modelId: 'model',
     runtimeMode: 'provider-default',
     interactionMode: 'default',
@@ -298,78 +482,159 @@ test('OpenCode discovery failure retains enabled local plugins and allows a fres
     createdAt,
     updatedAt: createdAt,
   });
-  const disabled: string[] = [];
-  const plugins = new PluginRegistry(
-    () => disabled,
-    () => undefined,
-  );
-  let unavailable = true;
-  let skillReads = 0;
-  const adapter = {
-    kind: 'opencode',
-    discoverResources: async () => {
-      if (unavailable) throw new Error('catalog unavailable');
-      return [
-        {
-          kind: 'command',
-          name: 'Review',
-          description: 'Review changes',
-          argumentHint: '<commit>',
-        },
-      ];
-    },
-  };
+  let exists = true;
+  let failure: string | undefined;
   const storage = {
-    getChatThread: () => thread,
-    getSession: () => undefined,
+    getChatThread: () => (exists ? thread : undefined),
+    getChatThreadSequence: () => 0,
     getChatSnapshot: () => ({ thread, messages: [], activities: [] }),
     listPendingChatActivities: () => [],
-    getWorkspace: () => ({ id: thread.workspaceId, path: '/workspace', availability: 'available' }),
+    getSession: () => undefined,
+    getChatMessage: () => undefined,
+    getWorkspace: () => ({ id: thread.workspaceId, path: workspace, availability: 'available' }),
+    saveChatThread: (next: ChatThread) => next,
+    saveChatMessageProjection: () => undefined,
+    updateComposerMessage: (_id: string, update: { error?: string }) => {
+      if (update.error) failure = update.error;
+    },
   };
-  const events = new RuntimeEventBus(RuntimeInstanceIdSchema.parse('partial-resources-runtime'));
-  const manager = new ChatManager(
-    storage as never,
-    {
-      get: () => adapter,
-      getOpenCode: () => adapter,
-      plugins,
-      listComposerSkills: async () => {
-        skillReads++;
-        return plugins.resources();
-      },
-    } as never,
-    events,
-  );
+  const events = new RuntimeEventBus(RuntimeInstanceIdSchema.parse('claude-skill-runtime'));
+  const manager = new ChatManager(storage as never, providers, events) as any;
   try {
-    expect(plugins.resources().length).toBeGreaterThan(0);
-    expect(await manager.action(thread.id, { action: 'resources' })).toEqual({
-      action: 'resources',
-      resources: plugins.resources(),
-      providerResourcesUnavailable: true,
-    });
-    expect(skillReads).toBe(0);
-    disabled.push(...plugins.list().map((plugin) => plugin.id));
-    expect(await manager.action(thread.id, { action: 'resources' })).toEqual({
-      action: 'resources',
-      resources: [],
-      providerResourcesUnavailable: true,
-    });
-    unavailable = false;
-    expect(await manager.action(thread.id, { action: 'resources' })).toEqual({
-      action: 'resources',
-      resources: [
+    for (const disabledScope of ['none', 'personal', 'project', 'all']) {
+      disabled.splice(
+        0,
+        disabled.length,
+        ...files
+          .filter((file) => disabledScope === 'all' || file.scope === disabledScope)
+          .map((file) => createHash('sha256').update(`path\0${file.path}`).digest('base64url')),
+      );
+      const result = await manager.action(thread.id, { action: 'resources' });
+      expect(result.action).toBe('resources');
+      expect(result.resources.some((resource: any) => resource.kind === 'command')).toBeFalse();
+      const review = result.resources.filter((resource: any) => resource.name === 'review');
+      if (disabledScope === 'all') expect(review).toEqual([]);
+      else
+        expect(review).toEqual([
+          {
+            kind: 'skill',
+            name: 'review',
+            description: 'SDK review',
+            execution: disabledScope === 'none' ? 'native' : 'file',
+            invocation: 'review',
+            scope: disabledScope === 'project' ? 'personal' : 'project',
+            argumentHint: '<file>',
+            aliases: ['audit'],
+          },
+        ]);
+      expect(
+        result.resources.find((resource: any) => resource.name === 'remote:review'),
+      ).toMatchObject({
+        kind: 'skill',
+        execution: 'native',
+        invocation: 'remote:review',
+      });
+    }
+    let sent: any;
+    manager.ensureProviderSession = async () => undefined;
+    manager.resolveModelSelection = () => ({ model: 'model' });
+    manager.sessions.sendTurn = async (input: unknown) => {
+      sent = input;
+      exists = false;
+      return { threadId: thread.id, turnId: 'claude-skill-turn' };
+    };
+    const dispatch = async (content: string, nativeCommand?: string, expectSend = true) => {
+      exists = true;
+      sent = undefined;
+      failure = undefined;
+      await manager.dispatchAcceptedTurn(
         {
-          kind: 'command',
-          name: 'Review',
-          description: 'Review changes',
-          argumentHint: '<commit>',
+          threadId: thread.id,
+          commandId: 'claude-skill-command',
+          content,
+          ...(nativeCommand
+            ? { document: { version: 1, images: [], contexts: [], nativeCommand } }
+            : {}),
         },
-      ],
-    });
-    expect(skillReads).toBe(1);
+        ChatMessageSchema.parse({
+          id: 'claude-skill-message',
+          threadId: thread.id,
+          role: 'user',
+          content,
+          status: 'pending',
+          createdAt,
+          updatedAt: createdAt,
+        }),
+        content,
+        thread,
+      );
+      if (expectSend) expect(sent).toBeDefined();
+      else expect(sent).toBeUndefined();
+      return sent;
+    };
+    disabled.length = 0;
+    // Typed input and menu selection must both retain the CLI's native preprocessing.
+    for (const marker of [undefined, 'review']) {
+      await dispatch('/review src/app.ts', marker);
+      expect(sent.command).toBe('review');
+      expect(sent.input).toBe('/review src/app.ts');
+      expect(sent.input).not.toContain('$ARGUMENTS');
+      expect(sent.input).not.toContain('context: fork');
+    }
+    await dispatch('/remote:review src/app.ts');
+    expect(sent.command).toBe('remote:review');
+    expect(sent.input).toBe('/remote:review src/app.ts');
+
+    for (const content of [
+      '/review /hearth-code-simplifier:code-simplifier inspect',
+      'Please use /review to inspect src/app.ts',
+      '/review /remote:review inspect src/app.ts',
+      '/review /local-only inspect src/app.ts',
+    ]) {
+      await dispatch(content, 'review');
+      expect(sent.command).toBeUndefined();
+      expect(sent.input).toContain('Invoke each with the Skill tool');
+      expect(sent.input).toContain(JSON.stringify({ skill: 'review' }));
+      expect(sent.input).not.toContain('project body sentinel');
+      expect(sent.input).not.toContain('personal body sentinel');
+      expect(sent.input).not.toContain('$ARGUMENTS');
+      expect(sent.input).not.toContain('!`git diff`');
+      expect(sent.pluginCalls).toEqual(plugins.calls(content));
+      if (content.includes('/local-only'))
+        expect(sent.input.split('Local body sentinel')).toHaveLength(2);
+      if (content.includes('/remote:review'))
+        expect(sent.input).toContain(JSON.stringify({ skill: 'remote:review' }));
+    }
+
+    await dispatch('/local-only inspect');
+    expect(sent.command).toBeUndefined();
+    expect(sent.input.split('Local body sentinel')).toHaveLength(2);
+    expect(sent.input).not.toContain('Invoke each with the Skill tool');
+
+    // A stale native marker must not execute a disabled same-name copy.
+    for (const file of files) {
+      disabled.splice(
+        0,
+        disabled.length,
+        createHash('sha256').update(`path\0${file.path}`).digest('base64url'),
+      );
+      await dispatch('/review inspect', 'review');
+      expect(sent.command).toBeUndefined();
+      expect(sent.input).not.toContain(`${file.scope} body sentinel`);
+      const enabledScope = file.scope === 'personal' ? 'project' : 'personal';
+      expect(sent.input.split(`${enabledScope} body sentinel`)).toHaveLength(2);
+    }
+    disabled.splice(
+      0,
+      disabled.length,
+      ...files.map((file) => createHash('sha256').update(`path\0${file.path}`).digest('base64url')),
+    );
+    await dispatch('/review inspect', 'review', false);
+    expect(failure).toBe('Enable this Skill in Settings → Skills.');
   } finally {
     await manager.close();
     events.close();
+    rmSync(root, { recursive: true, force: true });
   }
 });
 

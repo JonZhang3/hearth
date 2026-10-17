@@ -30,7 +30,7 @@ function fixture(respond: boolean) {
           type: 'control_response',
           response: { subtype: 'success', request_id: message.request_id, response: {
             commands: [
-              { name: 'code-review', description: 'Review changes', argumentHint: '', aliases: ['review'] },
+              { name: 'code-review', description: 'Review changes', argumentHint: '<file>', aliases: ['review'] },
               { name: 'simplify', description: 'Review code quality', argumentHint: '' },
             ], models: [],
           } },
@@ -62,14 +62,28 @@ async function expectClosed(registry: InternalProcessRegistry) {
   expect(registry.list()).toEqual([]);
 }
 
-test('discovers Claude commands without a resident session or a user prompt, then closes the child', async () => {
+test('discovers Claude Skills with argument hints without a resident session or a user prompt', async () => {
   const { directory, log, registry, adapter } = fixture(true);
   try {
     const threadId = ThreadIdSchema.parse('unloaded-thread');
     expect(adapter.hasSession(threadId)).toBeFalse();
     expect(await adapter.discoverResources(directory, AbortSignal.timeout(5000))).toEqual([
-      { kind: 'command', name: 'code-review', description: 'Review changes', aliases: ['review'] },
-      { kind: 'command', name: 'simplify', description: 'Review code quality' },
+      {
+        kind: 'skill',
+        name: 'code-review',
+        description: 'Review changes',
+        execution: 'native',
+        invocation: 'code-review',
+        argumentHint: '<file>',
+        aliases: ['review'],
+      },
+      {
+        kind: 'skill',
+        name: 'simplify',
+        description: 'Review code quality',
+        execution: 'native',
+        invocation: 'simplify',
+      },
     ]);
     expect(adapter.hasSession(threadId)).toBeFalse();
     await expectClosed(registry);
@@ -109,6 +123,32 @@ test('Claude Chat opts into authoritative session state events through the real 
       runtimeMode: 'claude-default',
     });
     await (adapter as any).sessions.get('lifecycle-thread').queryRuntime.initializationResult();
+    expect(await adapter.commands(ThreadIdSchema.parse('lifecycle-thread'))).toMatchObject([
+      { kind: 'skill', name: 'code-review', argumentHint: '<file>', aliases: ['review'] },
+      { kind: 'skill', name: 'simplify' },
+    ]);
+    const context = (adapter as any).sessions.get('lifecycle-thread');
+    await (adapter as any).handleMessage(context, {
+      type: 'system',
+      subtype: 'commands_changed',
+      commands: [{ name: 'new-skill', description: 'Live Skill', argumentHint: '<file>' }],
+    });
+    expect(await adapter.commands(ThreadIdSchema.parse('lifecycle-thread'))).toEqual([
+      {
+        kind: 'skill',
+        name: 'new-skill',
+        description: 'Live Skill',
+        execution: 'native',
+        invocation: 'new-skill',
+        argumentHint: '<file>',
+      },
+    ]);
+    await (adapter as any).handleMessage(context, {
+      type: 'system',
+      subtype: 'commands_changed',
+      commands: [],
+    });
+    expect(await adapter.commands(ThreadIdSchema.parse('lifecycle-thread'))).toEqual([]);
     const records = readFileSync(log, 'utf8')
       .trim()
       .split('\n')

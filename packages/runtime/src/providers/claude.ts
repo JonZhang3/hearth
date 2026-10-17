@@ -9,7 +9,7 @@ import { createTrackedClaudeProcess } from './claude-process.ts';
 import { homedir, platform } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { loadClaudeSdk } from './sdk-loader';
-import type { PermissionUpdate, Query } from '@anthropic-ai/claude-agent-sdk';
+import type { PermissionUpdate, Query, SlashCommand } from '@anthropic-ai/claude-agent-sdk';
 import type {
   ApprovalResponseInput,
   ChatResource,
@@ -86,6 +86,7 @@ type ClaudeHistoryReader = ClaudeSdk['getSessionMessages'];
 const readClaudeHistory: ClaudeHistoryReader = async (...args) =>
   (await loadClaudeSdk()).getSessionMessages(...args);
 interface ClaudeContext {
+  commands?: ChatResource[];
   sendGeneration?: number;
   planToolIds?: Set<string>;
   contentTurnId?: string;
@@ -308,6 +309,19 @@ export function mapClaudeAuth(value: unknown, evidence: ClaudeAuthEvidence): Pro
     ...(email ? { account: email } : {}),
     ...(label ? { label } : {}),
   };
+}
+
+/** The SDK command inventory advertises Skills, including plugin-qualified names. */
+function claudeSkillResources(commands: readonly SlashCommand[]): ChatResource[] {
+  return commands.map((command) => ({
+    kind: 'skill',
+    name: command.name,
+    description: command.description,
+    execution: 'native',
+    invocation: command.name,
+    ...(command.argumentHint ? { argumentHint: command.argumentHint } : {}),
+    ...(command.aliases?.length ? { aliases: command.aliases } : {}),
+  }));
 }
 
 export class ClaudeAdapter implements ProviderAdapter {
@@ -673,18 +687,12 @@ export class ClaudeAdapter implements ProviderAdapter {
     });
   }
 
-  /** Reads directory-scoped commands without resuming a Chat or sending a user prompt. */
+  /** Reads SDK-advertised Skills without resuming a Chat or sending a user prompt. */
   async discoverResources(cwd: string, signal: AbortSignal): Promise<ChatResource[]> {
     return this.withMetadataQuery(
       cwd,
       AbortSignal.any([signal, AbortSignal.timeout(20_000)]),
-      async (runtime) =>
-        (await runtime.supportedCommands()).map((command) => ({
-          kind: 'command' as const,
-          name: command.name,
-          description: command.description,
-          ...(command.aliases?.length ? { aliases: command.aliases } : {}),
-        })),
+      async (runtime) => claudeSkillResources(await runtime.supportedCommands()),
     );
   }
 
@@ -1245,8 +1253,12 @@ export class ClaudeAdapter implements ProviderAdapter {
   async models(threadId: ThreadId): Promise<unknown> {
     return this.requireSession(threadId).queryRuntime.supportedModels();
   }
-  async commands(threadId: ThreadId): Promise<unknown> {
-    return this.requireSession(threadId).queryRuntime.supportedCommands();
+  async commands(threadId: ThreadId): Promise<ChatResource[]> {
+    const context = this.requireSession(threadId);
+    if (context.commands) return context.commands;
+    const initial = claudeSkillResources(await context.queryRuntime.supportedCommands());
+    // SDK initialization is a snapshot; streamed updates own the live catalog.
+    return context.commands ?? initial;
   }
   async discoverSkills(
     signal: AbortSignal,
@@ -2171,6 +2183,8 @@ export class ClaudeAdapter implements ProviderAdapter {
       const usedTokens = claudeTotalTokens(record.usage ?? record);
       if (usedTokens !== undefined) this.emitContextUsage(context, usedTokens, turnId);
     } else if (kind === 'commands_changed') {
+      if (Array.isArray(record.commands))
+        context.commands = claudeSkillResources(record.commands as SlashCommand[]);
       this.queue.push(
         runtimeEvent(
           this.config,

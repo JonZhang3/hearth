@@ -5059,95 +5059,96 @@ export class ChatManager {
       thread.providerInstanceId,
       providerSession?.providerAccountId ?? null,
     );
-    let value: unknown;
-    if (adapter.kind === 'opencode') {
-      try {
+    try {
+      let value: unknown;
+      if (adapter.kind === 'opencode')
         value = await this.providers
           .getOpenCode(thread.providerInstanceId)
           .discoverResources(workspace.path, new AbortController().signal, threadId);
-      } catch {
-        // Keep local plugins visible, but do not guess native ownership from filesystem fallbacks.
+      else if (adapter.discoverResources)
+        value = await adapter.discoverResources(workspace.path, new AbortController().signal);
+      else if (!adapter.hasSession(threadId))
         return {
           action: 'resources',
-          resources: this.providers.plugins?.resources() ?? [],
-          providerResourcesUnavailable: true,
+          resources: this.providers.listComposerSkills
+            ? await this.providers.listComposerSkills(adapter, workspace.path)
+            : [],
         };
-      }
-    } else if (adapter.discoverResources)
-      value = await adapter.discoverResources(workspace.path, new AbortController().signal);
-    else if (!adapter.hasSession(threadId))
+      else if (adapter.kind === 'codex')
+        value = await this.providers
+          .getCodex(thread.providerInstanceId, providerSession?.providerAccountId ?? null)
+          .listSkills({ threadId });
+      else if (adapter.kind === 'claude')
+        value = await this.providers
+          .getClaude(thread.providerInstanceId, providerSession?.providerAccountId ?? null)
+          .commands(threadId);
+      else value = await this.providers.getPi(thread.providerInstanceId).listCommands(threadId);
+      const resources: ChatResource[] = [];
+      const nativeSkills: ChatResource[] = [];
+      const collect = (candidate: unknown, kind: ChatResource['kind']): void => {
+        if (Array.isArray(candidate)) {
+          for (const item of candidate) collect(item, kind);
+          return;
+        }
+        if (!candidate || typeof candidate !== 'object') return;
+        const record = candidate as Record<string, unknown>;
+        if (typeof record.name === 'string') {
+          if (record.kind === 'skill') {
+            const parsed = ChatResourceSchema.safeParse(record);
+            if (parsed.success) nativeSkills.push(parsed.data);
+          }
+          if (record.kind !== 'skill' && kind !== 'skill')
+            resources.push({
+              kind: record.kind === 'command' || record.kind === 'agent' ? record.kind : kind,
+              name: record.name,
+              description: typeof record.description === 'string' ? record.description : '',
+              ...(typeof record.argumentHint === 'string'
+                ? { argumentHint: record.argumentHint }
+                : {}),
+              ...(record.kind === 'command' &&
+              (record.source === 'command' || record.source === 'mcp')
+                ? { source: record.source }
+                : {}),
+              ...(Array.isArray(record.aliases)
+                ? {
+                    aliases: record.aliases.filter(
+                      (alias): alias is string =>
+                        typeof alias === 'string' && Boolean(alias.trim()),
+                    ),
+                  }
+                : {}),
+            });
+        } else
+          for (const [key, item] of Object.entries(record))
+            collect(item, key === 'skills' ? 'skill' : kind);
+      };
+      collect(value, 'command');
+      const skills = this.providers.listComposerSkills
+        ? await this.providers.listComposerSkills(
+            adapter,
+            workspace.path,
+            adapter.kind === 'opencode' ? [...nativeSkills, ...resources] : nativeSkills,
+          )
+        : nativeSkills;
       return {
         action: 'resources',
-        resources: this.providers.listComposerSkills
-          ? await this.providers.listComposerSkills(adapter, workspace.path)
-          : [],
+        resources: [
+          ...skills,
+          ...resources.filter(
+            (resource) =>
+              resource.kind !== 'command' ||
+              !this.providers.plugins?.calls(`/${resource.name}`).length,
+          ),
+        ],
       };
-    else if (adapter.kind === 'codex')
-      value = await this.providers
-        .getCodex(thread.providerInstanceId, providerSession?.providerAccountId ?? null)
-        .listSkills({ threadId });
-    else if (adapter.kind === 'claude')
-      value = await this.providers
-        .getClaude(thread.providerInstanceId, providerSession?.providerAccountId ?? null)
-        .commands(threadId);
-    else value = this.providers.getPi(thread.providerInstanceId).listCommands(threadId);
-    const resources: ChatResource[] = [];
-    const nativeSkills: ChatResource[] = [];
-    const collect = (candidate: unknown, kind: ChatResource['kind']): void => {
-      if (Array.isArray(candidate)) {
-        for (const item of candidate) collect(item, kind);
-        return;
-      }
-      if (!candidate || typeof candidate !== 'object') return;
-      const record = candidate as Record<string, unknown>;
-      if (typeof record.name === 'string') {
-        if (record.kind === 'skill') {
-          const parsed = ChatResourceSchema.safeParse(record);
-          if (parsed.success) nativeSkills.push(parsed.data);
-        }
-        if (record.kind !== 'skill' && kind !== 'skill')
-          resources.push({
-            kind: record.kind === 'command' || record.kind === 'agent' ? record.kind : kind,
-            name: record.name,
-            description: typeof record.description === 'string' ? record.description : '',
-            ...(typeof record.argumentHint === 'string'
-              ? { argumentHint: record.argumentHint }
-              : {}),
-            ...(record.kind === 'command' &&
-            (record.source === 'command' || record.source === 'mcp')
-              ? { source: record.source }
-              : {}),
-            ...(Array.isArray(record.aliases)
-              ? {
-                  aliases: record.aliases.filter(
-                    (alias): alias is string => typeof alias === 'string' && Boolean(alias.trim()),
-                  ),
-                }
-              : {}),
-          });
-      } else
-        for (const [key, item] of Object.entries(record))
-          collect(item, key === 'skills' ? 'skill' : kind);
-    };
-    collect(value, 'command');
-    const skills = this.providers.listComposerSkills
-      ? await this.providers.listComposerSkills(
-          adapter,
-          workspace.path,
-          adapter.kind === 'opencode' ? [...nativeSkills, ...resources] : nativeSkills,
-        )
-      : nativeSkills;
-    return {
-      action: 'resources',
-      resources: [
-        ...skills,
-        ...resources.filter(
-          (resource) =>
-            resource.kind !== 'command' ||
-            !this.providers.plugins?.calls(`/${resource.name}`).length,
-        ),
-      ],
-    };
+    } catch {
+      // Preserve local plugins without guessing native ownership after partial discovery.
+      return {
+        action: 'resources',
+        resources: this.providers.plugins?.resources() ?? [],
+        providerResourcesUnavailable: true,
+      };
+    }
   }
 
   async receiveAttachmentChunk(input: ChatAttachmentUploadInput) {
@@ -5498,6 +5499,74 @@ export class ChatManager {
             [],
             input.content,
           );
+        }
+      } else if (skillAdapter.kind === 'claude' && skillNames.some((name) => !isPlugin(name))) {
+        // Resolve current ownership even for typed invocations and stale editor markers.
+        nativeCommand = undefined;
+        const selection = this.resolveModelSelection(
+          thread.providerInstanceId,
+          thread.modelId,
+          thread.modelOptions,
+          false,
+          true,
+        );
+        await this.ensureProviderSession(thread, workspace.path, selection);
+        if (cancelled() || !this.storage.getChatThread(thread.id)) return;
+        const nativeResources = await this.providers
+          .getClaude(thread.providerInstanceId, savedProviderSession?.providerAccountId ?? null)
+          .commands(thread.id);
+        const skills = this.providers.listComposerSkills
+          ? await this.providers.listComposerSkills(skillAdapter, workspace.path, nativeResources)
+          : nativeResources;
+        const providerSkills = skills
+          .filter((resource) => resource.kind === 'skill')
+          .filter((resource) => !resource.pluginOwner);
+        const selected = providerSkills.filter(
+          (resource) => resource.execution === 'native' && skillNames.includes(resource.name),
+        );
+        const fileFallbacks = new Set(
+          providerSkills
+            .filter((resource) => resource.execution === 'file')
+            .map((resource) => resource.name),
+        );
+        const nativeNames = nativeResources
+          .filter((resource) => !fileFallbacks.has(resource.name))
+          .map((resource) => resource.name);
+        if (
+          skillNames.some(
+            (name) =>
+              !isPlugin(name) &&
+              nativeNames.includes(name) &&
+              !providerSkills.some((resource) => resource.name === name),
+          )
+        )
+          throw new HearthRuntimeError('SKILL_DISABLED', 'Enable this Skill in Settings → Skills.');
+        expandedContent = this.providers.expandSkillPrompt
+          ? await this.providers.expandSkillPrompt(
+              skillAdapter,
+              workspace.path,
+              content,
+              nativeNames,
+              input.content,
+            )
+          : content;
+        if (
+          selected.length === 1 &&
+          selected[0]!.name === leading?.name &&
+          !pluginCalls.length &&
+          expandedContent === content
+        ) {
+          // Preserve CLI argument substitution, dynamic context, and forked execution.
+          nativeCommand = selected[0]!.name;
+        } else if (selected.length) {
+          expandedContent = [
+            'The user explicitly invoked Claude Skills. Invoke each with the Skill tool, using the arguments from the original request below. Do not substitute local Skill file contents for these calls. If a Skill cannot be invoked with the tool, explain that it needs a separate slash-command message.',
+            ...selected.map((resource) => JSON.stringify({ skill: resource.invocation })),
+            '',
+            '---',
+            '',
+            expandedContent,
+          ].join('\n');
         }
       } else if (!nativeCommand && this.providers.expandSkillPrompt) {
         expandedContent = await this.providers.expandSkillPrompt(

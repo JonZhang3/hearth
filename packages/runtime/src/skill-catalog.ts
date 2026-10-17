@@ -316,12 +316,18 @@ export class SkillCatalog {
       if (resource.kind !== 'skill' || resource.execution !== 'native') continue;
       // Native discovery cannot identify the source file. Keep any enabled file fallback
       // when a same-named copy is disabled, rather than executing the disabled native body.
-      if (commandNames.has(resource.name) || disabledNames.has(resource.name)) continue;
       const existing = merged.get(resource.name);
+      const fileBackedClaudeSkill = adapter.kind === 'claude' && existing?.execution === 'file';
+      if (
+        commandNames.has(resource.name) ||
+        (disabledNames.has(resource.name) && !fileBackedClaudeSkill)
+      )
+        continue;
       merged.set(resource.name, {
         ...resource,
         ...(existing?.scope ? { scope: existing.scope } : {}),
-        execution: 'native',
+        // Only use a local body when native resolution might select a disabled copy.
+        execution: fileBackedClaudeSkill && disabledNames.has(resource.name) ? 'file' : 'native',
         invocation: resource.invocation,
       });
     }
