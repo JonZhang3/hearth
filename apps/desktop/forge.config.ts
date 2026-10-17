@@ -212,6 +212,7 @@ const config: ForgeConfig = {
             main: 'src/main/index.ts',
             runtime: 'src/runtime.ts',
             'skills-cli-worker': 'src/skills-cli-worker.ts',
+            'claude-title-worker': 'src/claude-title-worker.ts',
           },
           config: 'vite.main.config.ts',
           target: 'main',

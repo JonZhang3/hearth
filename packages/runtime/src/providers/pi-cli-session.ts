@@ -113,6 +113,7 @@ export async function createPiCliSession(options: {
       rpc,
       bridge,
       sessionId: state.sessionId,
+      sessionName: state.sessionName,
       sessionFile: state.sessionFile,
       modelRuntime: {
         getModels: () => models,
@@ -145,6 +146,7 @@ export async function createPiCliSession(options: {
         // Fork startup hooks can register models after initial readiness has completed.
         models = (await rpc.request('get_available_models')).models;
         session.sessionId = current.sessionId;
+        session.sessionName = current.sessionName;
         session.sessionFile = current.sessionFile;
       },
     };

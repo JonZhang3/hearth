@@ -1,3 +1,4 @@
+import { nativeSessionTitle, readAgentSessionChatTitle } from '../agent-session-title.ts';
 import { PiSubagents } from './pi-subagents.ts';
 import { providerEnvironment } from './shared.ts';
 import type { ChatPlugins } from '../chat-plugins.ts';
@@ -132,6 +133,36 @@ export class PiAdapter implements ProviderAdapter {
     private readonly chatAgentTools?: ChatAgentToolExecutor,
     private readonly sessionMcp?: SessionMcpAccess,
   ) {}
+
+  async readSessionTitle(session: ProviderSession): Promise<string | undefined> {
+    if (session.resumeCursor?.provider !== 'pi') return undefined;
+    const active = this.sessions.get(session.threadId);
+    if (active)
+      return nativeSessionTitle((await active.cliSession.rpc.request('get_state')).sessionName);
+    const title = await readAgentSessionChatTitle({
+      kind: 'pi',
+      providerSessionId: session.resumeCursor.sessionId,
+      sessionFile: session.resumeCursor.sessionFile,
+      config: {},
+    });
+    return title?.source === 'native' ? title.title : undefined;
+  }
+
+  async renameSession(session: ProviderSession, title: string): Promise<void> {
+    if (session.resumeCursor?.provider !== 'pi') return;
+    const active = this.sessions.get(session.threadId);
+    if (active) {
+      await active.cliSession.rpc.request('set_session_name', { name: title });
+      return;
+    }
+    const access = await this.inspectSessionAccess(session);
+    if (access.status === 'occupied') throw new Error('Pi session has an external writer.');
+    await this.query(session.cwd, 'session-rename', {
+      file: session.resumeCursor.sessionFile,
+      sessionId: session.resumeCursor.sessionId,
+      title,
+    });
+  }
 
   /** Lists sessions from the configured Pi data directory for the selected Workspace. */
   async listHistory(cwd: string): Promise<NativeHistorySession[]> {
@@ -994,6 +1025,15 @@ export class PiAdapter implements ProviderAdapter {
       sendGeneration: 0,
     };
     this.sessions.set(input.threadId, context);
+    if (nativeSessionTitle(cliSession.sessionName))
+      this.queue.push(
+        runtimeEvent(
+          this.config,
+          'thread.metadata.updated',
+          { title: cliSession.sessionName },
+          { threadId: input.threadId },
+        ),
+      );
     context.unsubscribe = cliSession.subscribe((event: unknown) =>
       this.handleEvent(context, event),
     );

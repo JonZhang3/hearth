@@ -124,6 +124,12 @@ export interface ForkContextInput {
 }
 
 export interface ProviderAdapter {
+  /** Reads only a native display title without acquiring a conversation writer. */
+  readSessionTitle?(session: ProviderSession): Promise<string | undefined>;
+  /** Updates native metadata without prompting or resuming the conversation. */
+  renameSession?(session: ProviderSession, title: string): Promise<void>;
+  /** Metadata-only lookup for a Terminal binding without a Hearth Chat thread. */
+  readNativeTitle?(sessionId: string, cwd: string): Promise<string | undefined>;
   chatPlugins?: ChatPlugins;
   forkContext?(input: ForkContextInput): Promise<ProviderSession>;
   /** Lists lightweight, current-directory native sessions without loading transcript bodies. */
@@ -153,7 +159,7 @@ export interface ProviderAdapter {
   mcpStatus?(threadId: ThreadId): Promise<unknown>;
   probe(signal: AbortSignal): Promise<ProviderSnapshot>;
   startSession(
-    input: StartSessionInput & { readonly threadId: ThreadId },
+    input: StartSessionInput & { readonly threadId: ThreadId; title?: string },
   ): Promise<ProviderSession>;
   recoverSession(input: RecoverSessionInput): Promise<ProviderSession>;
   sendTurn(input: SendTurnInput): Promise<TurnStartResult>;

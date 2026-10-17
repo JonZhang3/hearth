@@ -20,6 +20,8 @@ if (!workRoot || !isAbsolute(workRoot))
 const databasePath = join(dataRoot, 'hearth.sqlite3');
 const historyPath = join(dataRoot, 'terminal-history');
 const runtimeInstanceId = RuntimeInstanceIdSchema.parse(randomUUID());
+// Metadata SDK calls run with isolated account environments in a bundled worker.
+process.env.HEARTH_CLAUDE_TITLE_WORKER = join(__dirname, 'claude-title-worker.js');
 
 let host: RuntimeHost | undefined;
 let rpcServer: RuntimeRpcServer | undefined;

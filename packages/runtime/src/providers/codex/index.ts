@@ -1,3 +1,4 @@
+import { nativeSessionTitle } from '../../agent-session-title.ts';
 import type { ChatPlugins } from '../../chat-plugins.ts';
 import { allocateSessionMcpAliases } from '../../managed-mcp.ts';
 import type { SessionMcpAccess } from '../../managed-mcp.ts';
@@ -662,6 +663,38 @@ export class CodexAdapter implements ProviderAdapter {
 
   async startSession(input: StartSessionInput & { threadId: ThreadId }): Promise<ProviderSession> {
     return this.openSession(input, undefined);
+  }
+
+  /** Uses a management connection for dormant threads, never thread/resume. */
+  private async titleRequest(
+    session: ProviderSession,
+    method: string,
+    params: Record<string, unknown>,
+  ): Promise<any> {
+    const active = this.sessions.get(session.threadId);
+    const client = active?.client ?? this.createClient(session.cwd);
+    try {
+      if (!active) await this.initialize(client);
+      return await client.request(method, params);
+    } finally {
+      if (!active) await client.close();
+    }
+  }
+
+  async readSessionTitle(session: ProviderSession): Promise<string | undefined> {
+    if (session.resumeCursor?.provider !== 'codex') return undefined;
+    const result = await this.titleRequest(session, 'thread/read', {
+      threadId: session.resumeCursor.threadId,
+    });
+    return nativeSessionTitle(result.thread?.name);
+  }
+
+  async renameSession(session: ProviderSession, title: string): Promise<void> {
+    if (session.resumeCursor?.provider !== 'codex') return;
+    await this.titleRequest(session, 'thread/name/set', {
+      threadId: session.resumeCursor.threadId,
+      name: title,
+    });
   }
 
   /** Archives an existing native Thread through its active writer or a temporary management connection. */
@@ -1812,7 +1845,12 @@ export class CodexAdapter implements ProviderAdapter {
     if (method === 'thread/name/updated') {
       if (record.threadId !== context.providerThreadId) return;
       this.queue.push(
-        runtimeEvent(this.config, 'thread.metadata.updated', { title: record.threadName }, refs),
+        runtimeEvent(
+          this.config,
+          'thread.metadata.updated',
+          { title: record.threadName },
+          { threadId: context.session.threadId },
+        ),
       );
     } else if (method === 'item/tool/requestUserInput/answered') {
       for (const [requestId, pending] of context.pending ?? []) {

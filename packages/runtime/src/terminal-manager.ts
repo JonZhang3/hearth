@@ -86,7 +86,7 @@ import {
 import { classifyTerminalLinkTarget, resolveTerminalLinkTarget } from './terminal-link-target.ts';
 import type { SshTargetManager } from './ssh-target-manager.ts';
 import { AgentSessionBridge, buildAgentResumeArgv } from './agent-session-bridge.ts';
-import { mergeAgentChatTitle } from './agent-session-title.ts';
+import { mergeAgentChatTitle, nativeSessionTitle } from './agent-session-title.ts';
 import type { ProviderTerminalLaunch } from './provider-registry.ts';
 import type { SessionSnapshotStore } from './session-store.ts';
 
@@ -97,7 +97,6 @@ const AGENT_RECOVERY_AUDIT_MS = 10_000;
 const TERMINAL_LINK_RESOLUTION_TTL_MS = 5 * 60_000;
 const MAX_TERMINAL_LINK_RESOLUTIONS = 256;
 const AGENT_FALLBACK_INSPECTION_MS = 2_000;
-const AGENT_TITLE_REFRESH_MS = 20_000;
 const SCRIPT_FALLBACK_INSPECTION_MS = 1_200;
 const SCRIPT_SHELL_READY_TIMEOUT_MS = 5_000;
 
@@ -182,7 +181,6 @@ interface ManagedSession {
   agentExitConfirmed: boolean;
   agentTitleRefreshGeneration: number;
   agentTitleRefreshPending: boolean;
-  agentTitleRefreshedAt: number;
   linkResolutions: Map<string, TerminalLinkResolution>;
   scriptRunId?: string;
   scriptCommand?: string;
@@ -272,6 +270,11 @@ export class TerminalManager {
         (previous && previous.kind !== update.kind) ||
         (update.providerSessionId && previous?.providerSessionId !== update.providerSessionId),
       );
+      if (agentIdentityChanged) {
+        // A lookup for the old native session must not consume the new session's opportunity.
+        managed.agentTitleRefreshGeneration += 1;
+        managed.agentTitleRefreshPending = false;
+      }
       const generation =
         previous?.kind === update.kind && !agentIdentityChanged
           ? previous.generation
@@ -347,6 +350,10 @@ export class TerminalManager {
             ? { customTitle: previous.customTitle }
             : {}),
           ...(title ? { chatTitle: title.title, chatTitleSource: title.source } : {}),
+          titleReadState:
+            !agentIdentityChanged || (previous?.kind === update.kind && !previous.providerSessionId)
+              ? previous?.titleReadState
+              : undefined,
           ...(lastAssistantMessage ? { lastAssistantMessage } : {}),
           ...(update.interactionMessage
             ? { interactionMessage: update.interactionMessage }
@@ -361,11 +368,32 @@ export class TerminalManager {
             : {}),
         },
       });
-      this.publishSession(managed.session);
-      const currentAgent = managed.session.agent;
-      if (currentAgent?.providerSessionId) {
-        void this.refreshAgentChatTitle(managed, agentIdentityChanged || !currentAgent.chatTitle);
+      const currentAgent = managed.session.agent!;
+      let readTitle = false;
+      if (!update.replayed && !update.metadataOnly) {
+        if (!currentAgent.titleReadState && update.userSubmitted)
+          currentAgent.titleReadState = 'pending';
+        const settled =
+          update.activity === 'done' ||
+          update.activity === 'failed' ||
+          update.activity === 'interrupted' ||
+          update.ended;
+        if (currentAgent.titleReadState === 'pending' && settled) {
+          currentAgent.titleReadState = 'consumed';
+          readTitle =
+            update.activity === 'done' &&
+            !update.ended &&
+            !currentAgent.customTitle &&
+            !(
+              currentAgent.chatTitleSource === 'native' &&
+              nativeSessionTitle(currentAgent.chatTitle)
+            ) &&
+            managed.session.target.kind === 'local';
+        }
       }
+      // Persist consumption before I/O, including failed/interrupted first turns.
+      this.publishSession(managed.session);
+      if (readTitle) void this.refreshAgentChatTitle(managed).catch(() => undefined);
       this.syncFallbackInspection(managed);
     });
   }
@@ -1308,6 +1336,7 @@ export class TerminalManager {
             agent: {
               kind: launchKind,
               activity: 'connecting',
+              ...(recovery ? { titleReadState: 'consumed' } : {}),
               ...(recovery?.record.metadata
                 ? {
                     customTitle: recovery.record.metadata.customTitle,
@@ -1544,7 +1573,6 @@ export class TerminalManager {
         agentExitConfirmed: false,
         agentTitleRefreshGeneration: 0,
         agentTitleRefreshPending: false,
-        agentTitleRefreshedAt: 0,
         ...(bridgeBinding ? { bridgeToken: bridgeBinding.token } : {}),
         ...(providerInstanceId && providerLaunch?.accountId
           ? {
@@ -1909,6 +1937,7 @@ export class TerminalManager {
           ...record.metadata,
           title: agent.chatTitle,
           titleSource: agent.chatTitleSource,
+          titleReadState: agent.titleReadState,
           customTitle: agent.customTitle,
           modelId: agent.modelId,
           lastResponseAt: agent.lastResponseAt,
@@ -1977,8 +2006,6 @@ export class TerminalManager {
           if (managed.session.agent)
             await this.inspectAgentForeground(managed, managed.session.agent.generation, 'audit');
           if (this.shuttingDown || managed.session.state !== 'running') return;
-          if (managed.session.agent?.providerSessionId)
-            void this.refreshAgentChatTitle(managed, false);
           const record = this.storage.getTerminalAgentRecovery(
             managed.session.workspaceId,
             managed.session.tabId,
@@ -2165,13 +2192,11 @@ export class TerminalManager {
   }
 
   /** Refreshes a live Agent title while fencing exits, replacements, and stale asynchronous reads. */
-  private async refreshAgentChatTitle(managed: ManagedSession, immediate: boolean): Promise<void> {
+  private async refreshAgentChatTitle(managed: ManagedSession): Promise<void> {
     const agent = managed.session.agent;
     if (!agent?.providerSessionId || !managed.bridgeToken || managed.agentTitleRefreshPending)
       return;
-    if (!immediate && Date.now() - managed.agentTitleRefreshedAt < AGENT_TITLE_REFRESH_MS) return;
     managed.agentTitleRefreshPending = true;
-    managed.agentTitleRefreshedAt = Date.now();
     const requestGeneration = ++managed.agentTitleRefreshGeneration;
     const expectedAgentGeneration = agent.generation;
     const expectedProviderSessionId = agent.providerSessionId;
@@ -2187,7 +2212,9 @@ export class TerminalManager {
         requestGeneration !== managed.agentTitleRefreshGeneration ||
         current?.generation !== expectedAgentGeneration ||
         current.providerSessionId !== expectedProviderSessionId ||
-        managed.session.state !== 'running'
+        managed.session.state !== 'running' ||
+        current.customTitle ||
+        (current.chatTitleSource === 'native' && nativeSessionTitle(current.chatTitle))
       )
         return;
       const title = mergeAgentChatTitle(
@@ -2215,11 +2242,6 @@ export class TerminalManager {
     } finally {
       if (requestGeneration === managed.agentTitleRefreshGeneration) {
         managed.agentTitleRefreshPending = false;
-        if (
-          managed.session.state === 'running' &&
-          managed.session.agent?.providerSessionId !== expectedProviderSessionId
-        )
-          void this.refreshAgentChatTitle(managed, true);
       }
     }
   }

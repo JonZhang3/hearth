@@ -132,6 +132,9 @@ export class RuntimeHost {
     this.agentSessions = new AgentSessionBridge(
       this.storage,
       join(dirname(historyPath), 'agent-hooks'),
+      (instanceId, accountId, sessionId, cwd) =>
+        this.providers.get(instanceId, accountId).readNativeTitle?.(sessionId, cwd) ??
+        Promise.resolve(undefined),
     );
     this.providerAccounts = new ProviderAccountService(
       this.storage,

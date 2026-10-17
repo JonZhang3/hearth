@@ -270,6 +270,15 @@ export const ChatThreadSchema = z.object({
   createdBy: z.enum(['user', 'agent']).default('user'),
   title: z.string().trim().min(1).max(160),
   manualTitle: z.boolean().default(false),
+  /** Absent on legacy/imported conversations: never backfill them by polling. */
+  titleRead: z
+    .object({
+      messageId: ChatMessageIdSchema,
+      turnId: TurnIdSchema.optional(),
+      consumed: z.boolean(),
+    })
+    .optional(),
+  nativeTitle: z.boolean().optional(),
   archivedAt: z.string().datetime().nullable().default(null),
   archiveOperation: z
     .object({ archived: z.boolean(), nativeDone: z.boolean() })

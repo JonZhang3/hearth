@@ -133,6 +133,7 @@ export interface TerminalAgentRecoveryRecord {
     customTitle?: string;
     title?: string;
     titleSource?: 'native' | 'prompt';
+    titleReadState?: 'pending' | 'consumed';
     modelId?: string;
     lastResponseAt?: string;
   };
@@ -4216,6 +4217,17 @@ export class RuntimeStorage {
                 .slice(0, 80)
                 .join('') || current.title
             : current.title,
+        ...(visibleUserMessage && current.messageCount === 0
+          ? {
+              titleRead: {
+                messageId: input.message.id,
+                ...(input.message.logicalTurnId || input.message.turnId
+                  ? { turnId: input.message.logicalTurnId ?? input.message.turnId }
+                  : {}),
+                consumed: false,
+              },
+            }
+          : {}),
         messageCount: current.messageCount + (visibleUserMessage ? 1 : 0),
         nextOrdinal: Math.max(current.nextOrdinal, input.message.ordinal + 1),
         configurationLocked: true,

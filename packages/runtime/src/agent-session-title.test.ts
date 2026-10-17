@@ -164,3 +164,39 @@ describe('Agent Session title', () => {
     }
   });
 });
+
+test('Pi session_info entry IDs do not hide the latest name or admit a foreign session', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'hearth-pi-title-'));
+  const sessionFile = join(directory, 'pi.jsonl');
+  try {
+    writeFileSync(
+      sessionFile,
+      [
+        { type: 'session', id: 'session-id', version: 3 },
+        { type: 'message', id: 'entry-1', message: { role: 'user', content: 'First prompt' } },
+        { type: 'session_info', id: 'entry-2', parentId: 'entry-1', name: 'Generated title' },
+        { type: 'session_info', id: 'entry-3', parentId: 'entry-2', name: 'Renamed title' },
+      ]
+        .map((entry) => JSON.stringify(entry))
+        .join('\n'),
+    );
+    const input = { kind: 'pi' as const, providerSessionId: 'session-id', sessionFile, config: {} };
+    expect(await readAgentSessionChatTitle(input)).toEqual({
+      title: 'Renamed title',
+      source: 'native',
+    });
+    expect(
+      await readAgentSessionChatTitle({ ...input, providerSessionId: 'foreign' }),
+    ).toBeUndefined();
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('OpenCode default labels do not displace the first prompt as a native title', () => {
+  expect(
+    resolveAgentHookChatTitle('opencode', 'sessioncreated', {
+      properties: { info: { title: 'New session - 2026-10-17T00:00:00.000Z' } },
+    }),
+  ).toBeUndefined();
+});

@@ -1,3 +1,4 @@
+import { claudeSessionTitle } from './claude-session-title.ts';
 import type { ChatPlugins } from '../chat-plugins.ts';
 import { allocateSessionMcpAliases } from '../managed-mcp.ts';
 import { claudeManagedMcpSettings, claudeNativeMcpNames } from './claude-mcp-settings.ts';
@@ -377,6 +378,25 @@ export class ClaudeAdapter implements ProviderAdapter {
     private readonly sessionMcp?: SessionMcpAccess,
   ) {}
 
+  async readSessionTitle(session: ProviderSession): Promise<string | undefined> {
+    if (session.resumeCursor?.provider !== 'claude') return undefined;
+    return claudeSessionTitle(
+      providerEnvironment(this.config, this.environmentOverrides),
+      session.resumeCursor.sessionId,
+      session.cwd,
+    );
+  }
+
+  async renameSession(session: ProviderSession, title: string): Promise<void> {
+    if (session.resumeCursor?.provider !== 'claude') return;
+    await claudeSessionTitle(
+      providerEnvironment(this.config, this.environmentOverrides),
+      session.resumeCursor.sessionId,
+      session.cwd,
+      title,
+    );
+  }
+
   /** Lists top-level sessions scoped by the SDK to the selected Workspace directory. */
   async listHistory(cwd: string): Promise<NativeHistorySession[]> {
     const { listSessions } = await loadClaudeSdk();
@@ -743,7 +763,9 @@ export class ClaudeAdapter implements ProviderAdapter {
     }
   }
 
-  startSession(input: StartSessionInput & { threadId: ThreadId }): Promise<ProviderSession> {
+  startSession(
+    input: StartSessionInput & { threadId: ThreadId; title?: string },
+  ): Promise<ProviderSession> {
     return this.openSession(input);
   }
 
@@ -769,7 +791,7 @@ export class ClaudeAdapter implements ProviderAdapter {
   }
 
   private async openSession(
-    input: StartSessionInput & { threadId: ThreadId },
+    input: StartSessionInput & { threadId: ThreadId; title?: string },
     resume?: string,
     resumeSessionAt?: string,
   ): Promise<ProviderSession> {
@@ -851,6 +873,7 @@ export class ClaudeAdapter implements ProviderAdapter {
         prompt,
         options: {
           cwd: input.cwd,
+          ...(!resume && input.title ? { title: input.title } : {}),
           ...(pluginPaths.length
             ? { plugins: pluginPaths.map((path) => ({ type: 'local' as const, path })) }
             : {}),
@@ -1763,7 +1786,7 @@ export class ClaudeAdapter implements ProviderAdapter {
         runtimeEvent(
           this.config,
           'thread.metadata.updated',
-          { modelId: record?.model },
+          { modelId: record?.model, title: record?.session_title },
           { threadId: context.session.threadId },
         ),
       );

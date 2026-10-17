@@ -240,6 +240,15 @@ export default async function hearthBridge(pi) {
         if (!resources.loader) throw new Error('Pi does not expose the active resource loader to this bridge. Upgrade Pi.');
         result = { version: ${PI_BRIDGE_VERSION}, capabilities: ['history', 'fork-position', 'resources', 'reload', 'agent-tools', 'startup-ui', 'user-entry', 'run-state', 'chunked-results'], sessionId: ctx.sessionManager.getSessionId(), sessionFile: ctx.sessionManager.getSessionFile() };
       } else if (operation === 'history-list') result = await native.SessionManager.list(input.cwd, input.sessionDir);
+      else if (operation === 'session-rename') {
+        // Validate before open(), which may create or migrate a session file.
+        const header = loadEntriesFromFile(input.file).find(entry => entry.type === 'session');
+        if (header?.id !== input.sessionId) throw new Error('Pi session identity changed.');
+        const manager = native.SessionManager.open(input.file);
+        if (manager.getSessionId() !== input.sessionId) throw new Error('Pi session identity changed.');
+        manager.appendSessionInfo(input.title);
+        result = {};
+      }
       else if (operation === 'run-state') result = { busy: !ctx.isIdle() || resources.pendingRuns > 0 };
       else if (operation === 'ready') { await resources.startup; result = {}; }
       else if (operation === 'user-entry') { const entry = ctx.sessionManager.getBranch().findLast(entry => entry.type === 'message' && entry.message.role === 'user' && entry.message.timestamp === input.timestamp); result = { entryId: entry?.id }; }

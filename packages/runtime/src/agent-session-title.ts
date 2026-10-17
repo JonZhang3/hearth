@@ -1,4 +1,5 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
+import type { DatabaseSync as NativeDatabase } from 'node:sqlite';
 import { open, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -72,16 +73,18 @@ export function resolveAgentHookChatTitle(
   const explicitNativeTitle = firstTitle([
     payload.customTitle,
     payload.aiTitle,
+    payload.session_title,
     payload.thread_name,
     payload.threadName,
     properties.customTitle,
     properties.aiTitle,
+    properties.session_title,
     properties.thread_name,
     properties.threadName,
   ]);
   const sessionNativeTitle =
     source === 'opencode' && (eventName === 'sessioncreated' || eventName === 'sessionupdated')
-      ? firstTitle([info?.title, properties.title])
+      ? nativeSessionTitle(info?.title ?? properties.title)
       : undefined;
   const nativeTitle = explicitNativeTitle ?? sessionNativeTitle;
   if (nativeTitle) return { title: nativeTitle, source: 'native' };
@@ -96,11 +99,10 @@ export async function readAgentSessionChatTitle(
 ): Promise<AgentChatTitle | undefined> {
   if (input.kind === 'codex') {
     const codexHome = input.config.CODEX_HOME || join(homedir(), '.codex');
-    return readCachedTitle(
-      `codex:${codexHome}:${input.providerSessionId}`,
-      join(codexHome, 'session_index.jsonl'),
-      () => readCodexTitle(input),
-    );
+    // SQLite names need not be mirrored to session_index.jsonl; WAL writes also
+    // make the index's mtime an invalid cache key for this lookup.
+    const name = await readCodexDatabaseTitle(codexHome, input.providerSessionId);
+    return name ? { title: name, source: 'native' } : readCodexTitle(input);
   }
   if (
     (input.kind === 'claude' || input.kind === 'pi') &&
@@ -204,8 +206,13 @@ async function readJsonLinesTitle(
   for (const line of contents.split('\n')) {
     const record = parseRecord(line);
     if (!record) continue;
-    const sessionId = normalizeAgentChatTitle(record.sessionId ?? record.id);
-    if (sessionId && sessionId !== providerSessionId) continue;
+    const sessionId = normalizeAgentChatTitle(
+      record.sessionId ?? (record.type === 'session' ? record.id : undefined),
+    );
+    if (sessionId && sessionId !== providerSessionId) {
+      if (kind === 'pi' && record.type === 'session') return undefined;
+      continue;
+    }
     if (kind === 'claude') {
       if (record.type === 'custom-title')
         customTitle = firstTitle([record.customTitle]) ?? customTitle;
@@ -216,7 +223,7 @@ async function readJsonLinesTitle(
     } else if (record.type === 'session' || record.type === 'session_info') {
       nativeTitle = firstTitle([record.name, record.title]) ?? nativeTitle;
     }
-    if (!promptTitle && record.type === 'message') {
+    if (!promptTitle && (record.type === 'message' || record.type === 'user')) {
       const message = asRecord(record.message);
       if (message?.role === 'user') promptTitle = extractMessageText(message.content);
     }
@@ -389,4 +396,44 @@ export async function readAgentSessionMetadata(
     // A temporarily missing transcript does not erase known metadata.
   }
   return result;
+}
+
+/** Selects a compatible native state database without creating or migrating it. */
+async function readCodexDatabaseTitle(
+  home: string,
+  sessionId: string,
+): Promise<string | undefined> {
+  // Node/Electron owns native SQLite; lightweight Bun tests retain the index fallback.
+  const sqlite = await import('node:sqlite').catch(() => undefined);
+  if (!sqlite) return undefined;
+  let files: string[];
+  try {
+    files = readdirSync(home)
+      .filter((name) => /^state_\d+\.sqlite$/.test(name))
+      .sort((a, b) => Number(b.match(/\d+/)![0]) - Number(a.match(/\d+/)![0]));
+  } catch {
+    return undefined;
+  }
+  for (const file of files) {
+    let database: NativeDatabase | undefined;
+    try {
+      database = new sqlite.DatabaseSync(join(home, file), { readOnly: true });
+      const columns = database.prepare('PRAGMA table_info(threads)').all();
+      if (!columns.some((column) => column.name === 'name')) continue;
+      const row = database.prepare('SELECT name FROM threads WHERE id = ?').get(sessionId);
+      const title = normalizeAgentChatTitle(row?.name);
+      if (title) return title;
+    } catch {
+      /* Older schemas or temporarily unavailable databases use the index fallback. */
+    } finally {
+      database?.close();
+    }
+  }
+  return undefined;
+}
+
+/** Default Provider labels are placeholders, not generated conversation names. */
+export function nativeSessionTitle(value: unknown): string | undefined {
+  const title = normalizeAgentChatTitle(value);
+  return title && !/^(?:New session|Child session) - \d{4}-/.test(title) ? title : undefined;
 }

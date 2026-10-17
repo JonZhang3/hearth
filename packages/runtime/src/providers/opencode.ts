@@ -1,3 +1,4 @@
+import { nativeSessionTitle } from '../agent-session-title.ts';
 import { meaningfulFileDiffs } from '@hearth/core';
 import type { ChatPlugins } from '../chat-plugins.ts';
 import { allocateSessionMcpAliases } from '../managed-mcp.ts';
@@ -241,12 +242,14 @@ export class OpenCodeAdapter implements ProviderAdapter {
     private readonly serverIdleTimeoutMs = OPENCODE_SERVER_IDLE_TIMEOUT_MS,
     private readonly chatAgentToolEndpoint?: (threadId: ThreadId) => Promise<string>,
     private readonly sessionMcp?: SessionMcpAccess,
+    metadataEnvironment: NodeJS.ProcessEnv = {},
   ) {
     this.serverOwner = new OpenCodeServerOwner(
       config,
       processRegistry,
       serverIdleTimeoutMs,
       (code) => this.handleServerExit(code),
+      metadataEnvironment,
     );
   }
 
@@ -465,8 +468,44 @@ export class OpenCodeAdapter implements ProviderAdapter {
     }
   }
 
-  async startSession(input: StartSessionInput & { threadId: ThreadId }): Promise<ProviderSession> {
+  async startSession(
+    input: StartSessionInput & { threadId: ThreadId; title?: string },
+  ): Promise<ProviderSession> {
     return this.openSession(input);
+  }
+
+  /** Reads metadata without prompting or opening a conversation writer. */
+  async readNativeTitle(sessionId: string, cwd: string): Promise<string | undefined> {
+    const lease = await this.serverOwner.acquire();
+    try {
+      const client = await this.createClient(lease.server.url, cwd);
+      const result = await client.session.get({ sessionID: sessionId, directory: cwd });
+      if (result.error) throw new Error('The Provider could not read the session title.');
+      return nativeSessionTitle(result.data?.title);
+    } finally {
+      await lease.release();
+    }
+  }
+
+  async readSessionTitle(session: ProviderSession): Promise<string | undefined> {
+    if (session.resumeCursor?.provider !== 'opencode') return undefined;
+    return this.readNativeTitle(session.resumeCursor.sessionId, session.cwd);
+  }
+
+  async renameSession(session: ProviderSession, title: string): Promise<void> {
+    if (session.resumeCursor?.provider !== 'opencode') return;
+    const lease = await this.serverOwner.acquire();
+    try {
+      const client = await this.createClient(lease.server.url, session.cwd);
+      const result = await client.session.update({
+        sessionID: session.resumeCursor.sessionId,
+        directory: session.cwd,
+        title,
+      });
+      if (result.error) throw new Error('The Provider could not rename the session.');
+    } finally {
+      await lease.release();
+    }
   }
 
   /** Updates native archive metadata without starting a prompt or event subscription. */
@@ -507,7 +546,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
   }
 
   private async openSession(
-    input: StartSessionInput & { threadId: ThreadId },
+    input: StartSessionInput & { threadId: ThreadId; title?: string },
     resumeSessionId?: string,
   ): Promise<ProviderSession> {
     if (input.runtimeMode !== 'provider-default')
@@ -687,7 +726,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
           );
       } else {
         const response = await client.session.create({
-          title: `Hearth ${input.threadId}`,
+          ...(input.title ? { title: input.title } : {}),
           directory: input.cwd,
         });
         providerSession = asRecord(response.data);
@@ -748,6 +787,15 @@ export class OpenCodeAdapter implements ProviderAdapter {
       dedicatedServer: Boolean(dedicatedOwner),
     };
     this.sessions.set(input.threadId, context);
+    if (nativeSessionTitle(providerSession?.title))
+      this.queue.push(
+        runtimeEvent(
+          this.config,
+          'thread.metadata.updated',
+          { title: providerSession?.title },
+          { threadId: input.threadId },
+        ),
+      );
     void this.consumeEvents(context);
     this.queue.push(
       runtimeEvent(

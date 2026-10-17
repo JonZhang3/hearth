@@ -38,6 +38,8 @@ export interface SessionRecoveryContext {
 
 /** Starts a session with an explicit account; undefined follows the Provider's active account. */
 export type SessionStartInput = StartSessionInput & {
+  /** Explicit local name for Providers that persist a session only after its first prompt. */
+  title?: string;
   providerAccountId?: ProviderAccountId | null;
 };
 

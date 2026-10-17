@@ -1789,6 +1789,7 @@ test('runtime storage locks Provider identity with the first durable Message', (
   assert.equal(locked.configurationLocked, true);
   assert.equal(locked.messageCount, 1);
   assert.equal(locked.title, 'hello');
+  assert.deepEqual(locked.titleRead, { messageId: message.id, consumed: false });
   assert.equal(storage.listChatThreads(workspaceId)[0]?.title, 'hello');
   const runningUpdated = storage.updateChatThreadConfiguration(threadId, {
     providerInstanceId: configured.providerInstanceId,

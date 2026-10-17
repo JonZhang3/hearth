@@ -1,3 +1,4 @@
+import { nativeSessionTitle } from './agent-session-title.ts';
 import { openCodeSkillInstructions } from './providers/opencode.ts';
 import type { TurnChangeCapture } from './turn-change-capture.ts';
 import { createTwoFilesPatch } from 'diff';
@@ -627,6 +628,24 @@ export class ChatManager {
               );
           }
         this.publish(thread);
+        const renamed = thread.branch
+          ? this.storage
+              .listChatThreads(thread.workspaceId)
+              .filter(
+                (member) =>
+                  member.id === thread.id ||
+                  member.branch?.rootThreadId === thread.branch!.rootThreadId,
+              )
+          : [thread];
+        const nativeTargets = new Set<string>();
+        for (const member of renamed) {
+          const session = this.storage.getSession(member.id);
+          if (!session?.resumeCursor) continue;
+          const identity = this.titleSessionIdentity(session);
+          if (nativeTargets.has(identity)) continue;
+          nativeTargets.add(identity);
+          this.syncManualTitle(member.id);
+        }
         return { thread, workspaceSession: null };
       }
       const archived = input.action === 'archive';
@@ -1412,6 +1431,103 @@ export class ChatManager {
     }
   }
 
+  private readonly titleWrites = new Map<string, Promise<void>>();
+
+  /** Local names are authoritative; serialize native writes and discard superseded requests. */
+  private syncManualTitle(threadId: ThreadId): void {
+    const thread = this.storage.getChatThread(threadId);
+    const session = this.storage.getSession(threadId);
+    if (!thread?.manualTitle || !session?.resumeCursor || this.closed) return;
+    const identity = this.titleSessionIdentity(session);
+    const title = thread.title;
+    const previous = this.titleWrites.get(identity) ?? Promise.resolve();
+    const task = previous
+      .catch(() => undefined)
+      .then(async () => {
+        const current = this.storage.getChatThread(threadId);
+        const bound = this.storage.getSession(threadId);
+        if (
+          this.closed ||
+          !current?.manualTitle ||
+          current.title !== title ||
+          !bound ||
+          this.titleSessionIdentity(bound) !== identity
+        )
+          return;
+        await this.providers
+          .get(bound.providerInstanceId, bound.providerAccountId ?? null)
+          .renameSession?.(bound, title);
+      })
+      .catch((error) => {
+        console.warn(
+          'Provider title write failed',
+          session.provider,
+          error instanceof Error ? error.message : 'Unknown error',
+        );
+      })
+      .finally(() => {
+        if (this.titleWrites.get(identity) === task) this.titleWrites.delete(identity);
+      });
+    this.titleWrites.set(identity, task);
+  }
+
+  private titleSessionIdentity(session: ProviderSession): string {
+    const cursor = session.resumeCursor;
+    // Message positions can advance while metadata I/O is pending for the same native session.
+    return JSON.stringify([
+      session.providerInstanceId,
+      session.providerAccountId ?? null,
+      cursor?.provider,
+      cursor?.provider === 'codex' ? cursor.threadId : cursor?.sessionId,
+    ]);
+  }
+
+  /** Consume the single read opportunity before I/O; later turns never retry it. */
+  private async readFirstTurnTitle(
+    threadId: ThreadId,
+    turnId: TurnId,
+    completed: boolean,
+  ): Promise<void> {
+    const thread = this.storage.getChatThread(threadId);
+    if (this.closed || !thread?.titleRead || thread.titleRead.consumed) return;
+    const firstMessage = this.storage.getChatMessage?.(thread.titleRead.messageId);
+    const firstTurnId =
+      thread.titleRead.turnId ?? firstMessage?.logicalTurnId ?? firstMessage?.turnId;
+    if (firstTurnId !== turnId && (completed || firstTurnId)) return;
+    this.publish(
+      this.storage.saveChatThread({
+        ...thread,
+        titleRead: { ...thread.titleRead, turnId: firstTurnId, consumed: true },
+      }),
+    );
+    if (!completed || thread.manualTitle || thread.nativeTitle) return;
+    const session = this.storage.getSession(threadId);
+    if (!session?.resumeCursor) return;
+    const identity = this.titleSessionIdentity(session);
+    try {
+      const title = nativeSessionTitle(
+        await this.providers
+          .get(session.providerInstanceId, session.providerAccountId ?? null)
+          .readSessionTitle?.(session),
+      );
+      const current = this.storage.getChatThread(threadId);
+      const bound = this.storage.getSession(threadId);
+      if (
+        !title ||
+        this.closed ||
+        !current ||
+        current.manualTitle ||
+        current.nativeTitle ||
+        !bound ||
+        this.titleSessionIdentity(bound) !== identity
+      )
+        return;
+      this.publish(this.storage.saveChatThread({ ...current, title, nativeTitle: true }));
+    } catch {
+      /* A one-shot title lookup never interrupts the conversation or retries. */
+    }
+  }
+
   /** Acquires one Provider writer from the persisted cursor without replaying native history. */
   private async ensureProviderSession(
     thread: ChatThread,
@@ -1420,7 +1536,10 @@ export class ChatManager {
   ): Promise<ProviderSession> {
     const providerInstanceId = thread.providerInstanceId!;
     const providerAccountId = this.requestedProviderAccount(thread);
+    const adapter = this.providers.get(providerInstanceId, providerAccountId);
+    const wasResident = adapter.isSessionReady?.(thread.id) ?? adapter.hasSession(thread.id);
     const session = await this.sessions.ensureReady({
+      ...(thread.manualTitle ? { title: thread.title } : {}),
       threadId: thread.id,
       providerInstanceId,
       cwd,
@@ -1440,6 +1559,7 @@ export class ChatManager {
         : undefined;
     if (latest && latest.providerAccountId !== boundAccountId)
       this.publish(this.storage.saveChatThread({ ...latest, providerAccountId: boundAccountId }));
+    if (!wasResident && (latest ?? thread).manualTitle) this.syncManualTitle(thread.id);
     return session;
   }
 
@@ -4111,6 +4231,16 @@ export class ChatManager {
     turnId: TurnId,
     stopped?: Promise<unknown>,
   ): void {
+    // Defer until the caller has finished saving/publishing its final projection.
+    void Promise.resolve()
+      .then(() =>
+        this.readFirstTurnTitle(
+          thread.id,
+          turnId,
+          thread.latestTurn?.state === 'done' || (thread.status === 'idle' && !stopped),
+        ),
+      )
+      .catch(() => undefined);
     const key = `${thread.id}:${turnId}`;
     if (this.finalizedDiffTurns.has(key)) return;
     const operation = (async () => {
@@ -6538,7 +6668,8 @@ export class ChatManager {
       event.turnId &&
       current.activeTurnId &&
       event.turnId !== current.activeTurnId &&
-      event.type !== 'turn.started'
+      event.type !== 'turn.started' &&
+      event.type !== 'thread.metadata.updated'
     ) {
       // Only reconcile an already-known tool. Late content, requests, and Turn
       // lifecycle events must not change the active response or open new rows.
@@ -6571,18 +6702,30 @@ export class ChatManager {
       return;
     }
     if (event.type === 'thread.metadata.updated') {
+      if (
+        event.providerInstanceId &&
+        current.providerInstanceId &&
+        event.providerInstanceId !== current.providerInstanceId
+      )
+        return;
       const title =
         !current.manualTitle && typeof event.payload.title === 'string'
-          ? Array.from(event.payload.title.replace(/\s+/gu, ' ').trim()).slice(0, 80).join('')
+          ? nativeSessionTitle(event.payload.title)
           : undefined;
       const modelId =
-        typeof event.payload.modelId === 'string' && event.payload.modelId.trim()
+        !(event.turnId && current.activeTurnId && event.turnId !== current.activeTurnId) &&
+        typeof event.payload.modelId === 'string' &&
+        event.payload.modelId.trim()
           ? event.payload.modelId
           : undefined;
-      if ((!title || title === current.title) && (!modelId || modelId === current.modelId)) return;
+      if (
+        (!title || (title === current.title && current.nativeTitle)) &&
+        (!modelId || modelId === current.modelId)
+      )
+        return;
       const next = this.storage.saveChatThread({
         ...current,
-        ...(title ? { title } : {}),
+        ...(title ? { title, nativeTitle: true } : {}),
         ...(modelId ? { modelId } : {}),
       });
       this.publish(next);

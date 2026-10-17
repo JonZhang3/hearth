@@ -1,3 +1,4 @@
+import { OpenCodeAdapter } from './providers/opencode.ts';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import {
@@ -17,6 +18,7 @@ import { homedir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
 import { promisify } from 'node:util';
 import {
+  ProviderInstanceIdSchema,
   TerminalAgentKindSchema,
   TerminalAgentProviderSessionSchema,
   type TerminalAgentActivity,
@@ -128,6 +130,7 @@ export class AgentSessionBridge {
   private claudeTurnCompletedListener?: (
     account: Pick<ClaudeStatusLineUpdate, 'providerInstanceId' | 'accountId'>,
   ) => void;
+  private readonly titleAdapters = new Map<string, OpenCodeAdapter>();
   private hooksEnabled = true;
   private reconciliationGeneration = 0;
   private reconciliationTail: Promise<void> = Promise.resolve();
@@ -136,6 +139,12 @@ export class AgentSessionBridge {
   constructor(
     private readonly storage: RuntimeStorage,
     private readonly scriptsDirectory: string,
+    private readonly readOpenCodeTitle?: (
+      instanceId: ProviderInstanceId,
+      accountId: ProviderAccountId | null,
+      sessionId: string,
+      cwd: string,
+    ) => Promise<string | undefined>,
   ) {
     this.wslRelays = new WslAgentHookRelayManager({
       scriptsDirectory,
@@ -444,7 +453,45 @@ export class AgentSessionBridge {
     providerSessionId: string,
   ): Promise<AgentSessionMetadata | undefined> {
     const binding = this.bindings.get(token);
-    if (!binding) return undefined;
+    if (!binding || binding.providerSessionId !== providerSessionId) return undefined;
+    if (kind === 'opencode') {
+      let title: string | undefined;
+      if (binding.providerKind === kind && binding.providerInstanceId && this.readOpenCodeTitle) {
+        title = await this.readOpenCodeTitle(
+          binding.providerInstanceId,
+          binding.providerAccountId ?? null,
+          providerSessionId,
+          binding.cwd,
+        );
+      } else {
+        const binaryPath = this.probe.executables.opencode;
+        if (!binaryPath) return undefined;
+        const environmentVariables = this.configurationForAgent(binding, kind);
+        const key = JSON.stringify([binaryPath, environmentVariables]);
+        let adapter = this.titleAdapters.get(key);
+        if (!adapter) {
+          adapter = new OpenCodeAdapter(
+            {
+              instanceId: ProviderInstanceIdSchema.parse('terminal-title-opencode'),
+              kind,
+              displayName: 'OpenCode',
+              enabled: true,
+              binaryPath,
+              environmentVariables: {},
+              launchArgs: [],
+            },
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            environmentVariables,
+          );
+          this.titleAdapters.set(key, adapter);
+        }
+        title = await adapter.readNativeTitle(providerSessionId, binding.cwd);
+      }
+      return title ? { title: { title, source: 'native' } } : undefined;
+    }
     return readAgentSessionMetadata({
       kind,
       providerSessionId,
@@ -467,6 +514,8 @@ export class AgentSessionBridge {
   }
 
   async close(): Promise<void> {
+    await Promise.allSettled([...this.titleAdapters.values()].map((adapter) => adapter.dispose()));
+    this.titleAdapters.clear();
     this.wslRelays.close();
     this.bindings.clear();
     const server = this.server;

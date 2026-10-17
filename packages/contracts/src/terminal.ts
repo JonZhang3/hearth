@@ -44,6 +44,8 @@ export const TerminalAgentStateSchema = z.object({
   modelId: z.string().min(1).max(512).optional(),
   chatTitle: unicodeTextSchema(80, 'Agent chat title').optional(),
   chatTitleSource: TerminalAgentChatTitleSourceSchema.optional(),
+  /** One metadata read after the first observed prompt completes; retained across recovery. */
+  titleReadState: z.enum(['pending', 'consumed']).optional(),
   customTitle: unicodeTextSchema(80, 'Agent title').optional(),
   lastAssistantMessage: unicodeTextSchema(4_096, 'Assistant message').optional(),
   interactionMessage: unicodeTextSchema(4_096, 'Interaction message').optional(),
