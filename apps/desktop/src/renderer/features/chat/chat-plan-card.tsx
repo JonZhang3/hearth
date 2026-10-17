@@ -193,7 +193,9 @@ export function ChatPlanCard({
       data-chat-plan
       className="rounded-[24px] border border-border/80 bg-card/70 p-4 sm:p-5"
     >
-      <div ref={headerSentinelRef} aria-hidden="true" />
+      {/* Match the header's negative top margin without changing the card's layout. Otherwise
+          the header sticks one padding-width before the observer gives it a background. */}
+      <div ref={headerSentinelRef} aria-hidden="true" className="relative -top-4 sm:-top-5" />
       <div
         data-stuck={headerStuck ? '' : undefined}
         // Pulled out to the card's edges so the surface it grows while floating covers the document
