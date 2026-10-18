@@ -77,3 +77,43 @@ test('new error catalogs have complete non-empty translations', () => {
     }
   }
 });
+
+test('terminal notices distinguish known causes and preserve operation-specific fallbacks', async () => {
+  const i18n = createInstance();
+  await i18n.init({ resources: I18NEXT_RESOURCES, lng: 'en' });
+  for (const locale of SUPPORTED_LOCALES) {
+    const t = i18n.getFixedT(locale);
+    for (const [code, key] of [
+      ['TERMINAL_CWD_UNAVAILABLE', 'terminalDirectoryUnavailable'],
+      ['TERMINAL_SPAWN_FAILED', 'terminalStartFailed'],
+      ['TERMINAL_SESSION_NOT_FOUND', 'terminalSessionMissing'],
+      ['TERMINAL_NOT_WRITABLE', 'terminalNotWritable'],
+      ['TERMINAL_TARGET_UNAVAILABLE', 'terminalTargetUnavailable'],
+      ['TERMINAL_SNAPSHOT_TOO_LARGE', 'terminalSnapshotTooLarge'],
+    ] as const) {
+      expect(
+        userErrorMessage(
+          new Error(`RuntimeRequestError: ${code}: /private/workspace`),
+          'workspaceErrors.terminalConnectFailed',
+          t,
+        ),
+      ).toBe(t(`workspaceErrors.${key}`));
+    }
+    for (const key of [
+      'terminalInputFailed',
+      'terminalClipboardFailed',
+      'terminalDisplayFailed',
+      'terminalResizeFailed',
+      'terminalConnectFailed',
+      'terminalClearFailed',
+    ] as const) {
+      expect(userErrorMessage(new Error('private diagnostic'), `workspaceErrors.${key}`, t)).toBe(
+        t(`workspaceErrors.${key}`),
+      );
+    }
+    // Specific actionable system errors still take priority over a wrapped terminal failure.
+    expect(
+      userErrorMessage('TERMINAL_SPAWN_FAILED: EACCES', 'workspaceErrors.terminalConnectFailed', t),
+    ).toBe(t('workspaceErrors.permissionDenied'));
+  }
+});

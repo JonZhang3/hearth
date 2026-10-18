@@ -44,6 +44,8 @@ import { Button } from '@hearth/ui/components/button';
 import { toast } from '@hearth/ui/components/sonner';
 import { HugeiconsIcon } from '@hugeicons/react';
 import {
+  Alert02Icon,
+  Cancel01Icon,
   CopyIcon,
   Delete01Icon,
   PencilEdit01Icon,
@@ -461,7 +463,7 @@ export function TerminalTabView({
       (id) => !disposed && writable && sessionId === id,
       (id, reason) => {
         if (!disposed && sessionId === id)
-          setError(userErrorMessage(reason, 'workspaceErrors.terminalUnavailable'));
+          setError(userErrorMessage(reason, 'workspaceErrors.terminalInputFailed'));
       },
       pane.target.kind === 'local' && executionHost?.kind === 'local' ? 4 : 1,
       terminalTrace
@@ -620,7 +622,8 @@ export function TerminalTabView({
           terminal.paste(result.path);
         })
         .catch((reason) => {
-          if (!disposed) setError(userErrorMessage(reason, 'workspaceErrors.terminalUnavailable'));
+          if (!disposed)
+            setError(userErrorMessage(reason, 'workspaceErrors.terminalClipboardFailed'));
         });
     };
     syncScrollbarOverflow();
@@ -703,7 +706,7 @@ export function TerminalTabView({
 
     const reportOutputFailure = (reason: unknown): void => {
       if (disposed) return;
-      setError(userErrorMessage(reason, 'workspaceErrors.terminalUnavailable'));
+      setError(userErrorMessage(reason, 'workspaceErrors.terminalDisplayFailed'));
       onParkReadyChangeRef.current(true);
     };
     let parserRecoveryAttempted = false;
@@ -716,7 +719,7 @@ export function TerminalTabView({
         if (disposed) return;
         const id = sessionId;
         if (!id || parserRecoveryAttempted) {
-          setError(userErrorMessage(reason, 'workspaceErrors.terminalUnavailable'));
+          setError(userErrorMessage(reason, 'workspaceErrors.terminalDisplayFailed'));
           return;
         }
         parserRecoveryAttempted = true;
@@ -985,7 +988,7 @@ export function TerminalTabView({
         .catch((reason) => {
           if (!disposed && sessionId === targetSessionId) {
             if (lastForwardedSize === attemptedSize) lastForwardedSize = undefined;
-            setError(userErrorMessage(reason, 'workspaceErrors.terminalUnavailable'));
+            setError(userErrorMessage(reason, 'workspaceErrors.terminalResizeFailed'));
           }
         });
     };
@@ -1289,7 +1292,7 @@ export function TerminalTabView({
           .then(() => setError(undefined))
           .catch((reason) => {
             if (!disposed) {
-              setError(userErrorMessage(reason, 'workspaceErrors.terminalUnavailable'));
+              setError(userErrorMessage(reason, 'workspaceErrors.terminalConnectFailed'));
               scheduleAttach(1_500);
             }
           });
@@ -1400,8 +1403,30 @@ export function TerminalTabView({
               onClose={() => setSearchOpen(false)}
             />
             {error ? (
-              <div className="absolute inset-x-3 bottom-3 rounded-md bg-destructive px-3 py-2 text-xs text-destructive-foreground">
-                {error}
+              <div
+                className={`absolute inset-x-3 z-10 flex max-w-lg items-start gap-2 rounded-lg border border-border bg-popover p-3 text-[length:var(--ui-font-size)] text-popover-foreground shadow-sm ${searchOpen ? 'top-14' : 'top-3'}`}
+              >
+                <HugeiconsIcon
+                  icon={Alert02Icon}
+                  size={18}
+                  className="mt-0.5 shrink-0 text-muted-foreground"
+                  aria-hidden="true"
+                />
+                <p role="status" className="min-w-0 flex-1 break-words leading-relaxed">
+                  {error}
+                </p>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  className="-mr-1 -mt-1 shrink-0 text-muted-foreground"
+                  aria-label={t('common.close')}
+                  onClick={() => {
+                    setError(undefined);
+                    terminalRef.current?.focus();
+                  }}
+                >
+                  <HugeiconsIcon icon={Cancel01Icon} />
+                </Button>
               </div>
             ) : null}
           </section>
@@ -1507,7 +1532,7 @@ export function TerminalTabView({
                     void clearRef
                       .current()
                       .catch((reason) =>
-                        setError(userErrorMessage(reason, 'workspaceErrors.terminalUnavailable')),
+                        setError(userErrorMessage(reason, 'workspaceErrors.terminalClearFailed')),
                       )
                   }
                 >
