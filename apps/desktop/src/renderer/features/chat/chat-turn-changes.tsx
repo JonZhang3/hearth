@@ -123,7 +123,7 @@ export function ChatTurnChanges({
           type="button"
           title={node.file?.path ?? node.path}
           aria-expanded={node.file ? undefined : expanded}
-          className="flex min-h-8 w-full items-center gap-2 rounded-md py-1 pr-2 text-left text-sm hover:bg-accent/60 focus-visible:bg-accent/60 focus-visible:outline-none"
+          className="flex min-h-8 w-full items-center gap-2 rounded-md py-1 pr-2 text-left text-sm hover:bg-state-hover focus-visible:bg-state-hover focus-visible:outline-none"
           style={{ paddingInlineStart: 8 + depth * 14 }}
           onClick={() =>
             node.file
@@ -168,13 +168,13 @@ export function ChatTurnChanges({
   return (
     <section
       data-turn-changes={turnId}
-      className="my-3 w-full min-w-0 self-stretch overflow-hidden rounded-2xl border border-border/60 bg-background"
+      className="my-3 w-full min-w-0 self-stretch overflow-hidden rounded-2xl border border-edge bg-background"
       aria-label={t('diffViewer.turn')}
     >
-      <header className="relative flex min-h-10 flex-wrap items-center justify-between gap-x-3 gap-y-1 bg-muted/50 px-3 py-1.5">
+      <header className="relative flex min-h-10 flex-wrap items-center justify-between gap-x-3 gap-y-1 bg-sunken px-3 py-1.5">
         <button
           type="button"
-          className="absolute inset-0 rounded-t-2xl focus-visible:bg-accent/50 focus-visible:outline-none"
+          className="absolute inset-0 rounded-t-2xl focus-visible:bg-state-hover focus-visible:outline-none"
           aria-label={t('diffViewer.turn')}
           aria-expanded={open}
           aria-controls={contentId}
@@ -215,7 +215,7 @@ export function ChatTurnChanges({
       <ul
         id={contentId}
         hidden={!open}
-        className="app-scrollbar max-h-80 overflow-x-hidden overflow-y-auto overscroll-y-auto border-t border-border/50 p-1.5"
+        className="app-scrollbar max-h-80 overflow-x-hidden overflow-y-auto overscroll-y-auto border-t border-edge p-1.5"
       >
         {nodes.map((node) => renderNode(node, 0))}
       </ul>

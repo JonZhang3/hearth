@@ -1491,7 +1491,7 @@ export function TerminalTabView({
             />
             {error ? (
               <div
-                className={`absolute inset-x-3 z-10 flex max-w-lg items-start gap-2 rounded-lg border border-border bg-popover p-3 text-[length:var(--ui-font-size)] text-popover-foreground shadow-sm ${searchOpen ? 'top-14' : 'top-3'}`}
+                className={`absolute inset-x-3 z-10 flex max-w-lg items-start gap-2 rounded-lg border border-border bg-popover p-3 text-[length:var(--ui-font-size)] text-popover-foreground shadow-overlay ${searchOpen ? 'top-14' : 'top-3'}`}
               >
                 <HugeiconsIcon
                   icon={Alert02Icon}

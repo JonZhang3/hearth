@@ -4,13 +4,14 @@ TypeScript/Electron desktop coding-agent application.
 
 ## Commands
 
-| Task      | Command                |
-| --------- | ---------------------- |
-| Install   | `bun install`          |
-| Develop   | `bun run desktop:dev`  |
-| Test      | `bun run test`         |
-| Typecheck | `bun run typecheck`    |
-| Package   | `bun run desktop:make` |
+| Task      | Command                   |
+| --------- | ------------------------- |
+| Install   | `bun install`             |
+| Develop   | `bun run desktop:dev`     |
+| Test      | `bun run test`            |
+| Typecheck | `bun run typecheck`       |
+| UI tokens | `bun run check:ui-tokens` |
+| Package   | `bun run desktop:make`    |
 
 ## Structure
 
@@ -34,6 +35,12 @@ TypeScript/Electron desktop coding-agent application.
 
 - Keep read-only Pierre Diff views mounted and full-width across right Sidebar and Source Control tab switches, preserving file expansion, selection, and scroll state. Recover legacy Diff drafts in ordinary file tabs before removing their write ownership.
 - Keep application shutdown Main-owned: complete Renderer dirty-draft confirmation before Runtime teardown, ignore Runtime `SIGINT`, and reserve Runtime `SIGTERM` for graceful Main-controlled shutdown.
+
+## Visual Tokens
+
+- Build surfaces, edges, state layers, elevation, and focus rings from the Tailwind tokens in `packages/ui/src/styles/globals.css`: `bg-canvas`/`panel`/`well`/`sunken`/`raised`, `border-edge`, `bg-state-hover`/`selected`/`active`, `shadow-whisper`/`raised`/`panel`/`overlay`, and the `focus-ring` utility (width from `--focus-ring-width`).
+- Do not reintroduce theme surfaces with ad hoc opacity, Tailwind default shadows, arbitrary box-shadows, or thick focus rings; `bun run check:ui-tokens` enforces this.
+- Mark selection with a raised fill rather than a border. Keep controls pill-shaped and multi-line fields on `rounded-card`.
 
 ## Typography
 

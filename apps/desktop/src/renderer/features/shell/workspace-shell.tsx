@@ -147,7 +147,7 @@ const RIGHT_TOOLS = [
 }>;
 
 const TOOLBAR_ICON_BUTTON_CLASS =
-  'text-muted-foreground hover:bg-background hover:text-foreground hover:shadow-xs aria-expanded:bg-background aria-expanded:text-foreground aria-expanded:shadow-xs active:bg-background/80 focus-visible:bg-background';
+  'text-muted-foreground hover:bg-background hover:text-foreground hover:shadow-whisper aria-expanded:bg-background aria-expanded:text-foreground aria-expanded:shadow-whisper active:bg-background/80 focus-visible:bg-background';
 
 /** Opens the shared Context Menu below a button for ordinary click and keyboard activation. */
 function openCreateResourceMenu(event: ReactMouseEvent<HTMLButtonElement>): void {

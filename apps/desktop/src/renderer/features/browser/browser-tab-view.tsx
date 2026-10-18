@@ -885,7 +885,7 @@ function BrowserTabViewComponent({ tab, visible, recentEntries }: BrowserTabView
       ) : null}
       {!floating ? (
         <form
-          className="flex h-10 shrink-0 items-center gap-1 border-b border-border/60 bg-background px-2"
+          className="flex h-10 shrink-0 items-center gap-1 border-b border-edge bg-background px-2"
           onSubmit={(event) => {
             event.preventDefault();
             navigate();
@@ -918,7 +918,7 @@ function BrowserTabViewComponent({ tab, visible, recentEntries }: BrowserTabView
               icon={Refresh01Icon}
             />
           </div>
-          <InputGroup className="group/address h-7 flex-1 bg-muted/25">
+          <InputGroup className="group/address h-7 flex-1 bg-well">
             <InputGroupInput
               ref={addressRef}
               value={inputFocused ? address : displayUrl === 'about:blank' ? '' : displayUrl}
@@ -1029,7 +1029,7 @@ function BrowserTabViewComponent({ tab, visible, recentEntries }: BrowserTabView
       <div
         className={cn(
           'app-scrollbar flex min-h-0 flex-1 justify-center overflow-auto',
-          viewport && !floating && 'bg-muted/50 p-4',
+          viewport && !floating && 'bg-sunken p-4',
         )}
       >
         {!hasWebview ? (
@@ -1051,7 +1051,7 @@ function BrowserTabViewComponent({ tab, visible, recentEntries }: BrowserTabView
             ref={webviewRef}
             src={guestSourceRef.current?.src ?? tab.url}
             partition={partition}
-            className="min-h-0 bg-white shadow-sm"
+            className="min-h-0 bg-white shadow-raised"
             style={
               floating
                 ? { width: '100%', height: '100%' }
@@ -1085,7 +1085,7 @@ function BrowserDeviceToolbar({
     onChange(width, height);
   };
   return (
-    <div className="flex h-9 shrink-0 items-center justify-center gap-1.5 border-b border-border/60 bg-muted/20 px-2">
+    <div className="flex h-9 shrink-0 items-center justify-center gap-1.5 border-b border-edge bg-well px-2">
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button type="button" variant="ghost" size="xs">
@@ -1423,7 +1423,7 @@ function BrowserEmptyState({
               <HugeiconsIcon icon={Radio01Icon} className="size-4 shrink-0" />
               <h2 className="font-medium">{t('browser.localServers')}</h2>
             </div>
-            <div className="flex flex-col divide-y divide-border/60 overflow-hidden rounded-xl border border-border/70 bg-background">
+            <div className="flex flex-col divide-y divide-edge overflow-hidden rounded-xl border border-edge bg-background">
               {servers.map((server) => (
                 <Button
                   key={server.port}
@@ -1475,11 +1475,11 @@ function BrowserLinkGroup({
         <HugeiconsIcon icon={Globe02Icon} className="size-4 shrink-0" />
         <h2 className="font-medium">{title}</h2>
       </div>
-      <div className="flex flex-col divide-y divide-border/60 overflow-hidden rounded-xl border border-border/70 bg-background">
+      <div className="flex flex-col divide-y divide-edge overflow-hidden rounded-xl border border-edge bg-background">
         {entries.map((entry) => (
           <div
             key={entry.url}
-            className="group flex items-center hover:bg-muted focus-within:bg-muted dark:hover:bg-muted/50"
+            className="group flex items-center hover:bg-state-hover focus-within:bg-state-hover"
           >
             <Button
               type="button"

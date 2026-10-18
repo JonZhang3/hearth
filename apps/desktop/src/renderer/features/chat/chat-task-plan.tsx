@@ -48,7 +48,7 @@ export function ChatTaskPlan({
       aria-label={t('chatResponse.tasks')}
       className={cn(
         'overflow-hidden text-[length:var(--ui-font-size)]',
-        'rounded-xl border border-border/70',
+        'rounded-xl border border-edge',
         presentation === 'docked' && 'bg-background',
       )}
     >
@@ -56,7 +56,7 @@ export function ChatTaskPlan({
         type="button"
         aria-expanded={expanded}
         aria-controls={regionId}
-        className="flex min-h-10 w-full items-center gap-3 rounded-xl px-4 py-2 text-left outline-none focus-visible:bg-muted/70"
+        className="flex min-h-10 w-full items-center gap-3 rounded-xl px-4 py-2 text-left outline-none focus-visible:bg-state-hover"
         onClick={(event) => {
           onExpandedChange(!expanded, event.currentTarget);
           setDisclosures((current) => {

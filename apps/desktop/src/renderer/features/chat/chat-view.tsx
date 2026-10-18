@@ -191,6 +191,10 @@ import { chatResponseFooterHosts, type ChatResponseFooter } from './chat-respons
 import { FileTypeIcon } from '../../components/file-type-icon';
 import { ChatAgentTimelineActivity } from './chat-agent-timeline-activity';
 
+/** Fixed-height attachment chip shared by file, image, and fallback attachments. */
+const ATTACHMENT_CHIP_CLASS =
+  'flex h-12 max-w-72 shrink-0 items-center gap-2 rounded-lg border border-edge bg-sunken px-3 text-xs text-foreground';
+
 /** Matches the fixed height reserved by the load-earlier Timeline header. */
 const CHAT_LOAD_EARLIER_HEIGHT = 40;
 /** Covers the disclosure transition and the following virtual-row measurement frame. */
@@ -1876,7 +1880,7 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
             type="button"
             variant="secondary"
             size="icon-sm"
-            className="absolute bottom-3 left-1/2 z-10 -translate-x-1/2 rounded-full shadow-sm"
+            className="absolute bottom-3 left-1/2 z-10 -translate-x-1/2 rounded-full shadow-raised"
             aria-label={t('chat.scrollToBottom')}
             onClick={() => {
               cancelFollowScroll();
@@ -2285,11 +2289,12 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
                                     className="z-20"
                                   >
                                     <SelectTrigger
+                                      variant="ghost"
                                       className={cn(
-                                        'h-8 w-auto max-w-48 select-none rounded-lg border-0 bg-transparent px-2.5 py-0 text-[length:var(--ui-font-size)] shadow-none hover:bg-muted aria-expanded:bg-muted focus-visible:ring-2 focus-visible:ring-foreground/20 dark:bg-transparent dark:hover:bg-muted dark:aria-expanded:bg-muted [&>span:last-child_svg]:size-3.5',
+                                        'h-8 w-auto max-w-48 select-none px-2.5 py-0 text-[length:var(--ui-font-size)] [&>span:last-child_svg]:size-3.5',
                                         runtimeMode === 'codex-full-access' ||
                                           runtimeMode === 'claude-bypass'
-                                          ? 'text-orange-500 hover:bg-orange-500/15 hover:text-orange-500 dark:hover:bg-orange-500/15'
+                                          ? 'text-orange-500 hover:bg-orange-500/15 hover:text-orange-500'
                                           : undefined,
                                       )}
                                       aria-label={t('chat.runtimeMode')}
@@ -2465,7 +2470,7 @@ function WorkingRow({ startedAt, inline = false }: { startedAt: string; inline?:
       </span>
     );
   return (
-    <div className="flex h-8 items-center gap-3 text-sm text-muted-foreground before:h-px before:flex-1 before:bg-border/60 after:h-px after:flex-1 after:bg-border/60">
+    <div className="flex h-8 items-center gap-3 text-sm text-muted-foreground before:h-px before:flex-1 before:bg-edge after:h-px after:flex-1 after:bg-edge">
       <span ref={textRef} className="tabular-nums">
         {label()}
       </span>
@@ -2497,14 +2502,14 @@ function TurnFoldRow({
   );
   if (!expandable)
     return (
-      <div className="flex h-8 w-full select-none items-center justify-center gap-3 text-sm text-muted-foreground tabular-nums before:h-px before:flex-1 before:bg-border/60 after:h-px after:flex-1 after:bg-border/60">
+      <div className="flex h-8 w-full select-none items-center justify-center gap-3 text-sm text-muted-foreground tabular-nums before:h-px before:flex-1 before:bg-edge after:h-px after:flex-1 after:bg-edge">
         {label}
       </div>
     );
   return (
     <button
       type="button"
-      className="flex h-8 w-full select-none items-center justify-center gap-1.5 text-sm text-muted-foreground before:mr-2 before:h-px before:flex-1 before:bg-border/60 after:ml-2 after:h-px after:flex-1 after:bg-border/60 transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      className="flex h-8 w-full select-none items-center justify-center gap-1.5 text-sm text-muted-foreground before:mr-2 before:h-px before:flex-1 before:bg-edge after:ml-2 after:h-px after:flex-1 after:bg-edge transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-(length:--focus-ring-width) focus-visible:ring-ring/70"
       aria-expanded={expanded}
       onClick={(event) => onExpandedChange(!expanded, event.currentTarget)}
     >
@@ -2751,9 +2756,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
           <MessageBubble
             variant={user && !agentNotification ? 'soft' : 'ghost'}
             className={cn(
-              agentNotification &&
-                !unframedAgentNotifications &&
-                'border border-border/70 bg-muted/35',
+              agentNotification && !unframedAgentNotifications && 'border border-edge bg-well',
             )}
           >
             <MessageBubbleContent
@@ -2862,11 +2865,7 @@ function UserMessageAttachments({
       className="app-scrollbar flex max-w-[82%] items-end gap-2 overflow-x-auto pb-0.5"
     >
       {fallbackFiles.map((file) => (
-        <span
-          key={file.name}
-          className="flex h-12 max-w-72 shrink-0 items-center gap-2 rounded-lg border border-border/70 bg-muted/45 px-3 text-xs text-foreground"
-          title={file.name}
-        >
+        <span key={file.name} className={ATTACHMENT_CHIP_CLASS} title={file.name}>
           <FileTypeIcon path={file.name} className="size-4 shrink-0" />
           <span className="truncate">{file.name}</span>
         </span>
@@ -2903,10 +2902,7 @@ function UserMessageAttachments({
 
 function UserFileAttachment({ file }: { file: ChatFile }) {
   return (
-    <span
-      className="flex h-12 max-w-72 shrink-0 items-center gap-2 rounded-lg border border-border/70 bg-muted/45 px-3 text-xs text-foreground"
-      title={file.name}
-    >
+    <span className={ATTACHMENT_CHIP_CLASS} title={file.name}>
       <FileTypeIcon path={file.name} className="size-4 shrink-0" />
       <span className="flex min-w-0 flex-col gap-1">
         <span className="truncate">{file.name}</span>
@@ -2918,10 +2914,7 @@ function UserFileAttachment({ file }: { file: ChatFile }) {
 
 function UserContextAttachment({ context }: { context: ChatContext }) {
   return (
-    <span
-      className="flex h-12 max-w-72 shrink-0 items-center gap-2 rounded-lg border border-border/70 bg-muted/45 px-3 text-xs text-foreground"
-      title={context.label}
-    >
+    <span className={ATTACHMENT_CHIP_CLASS} title={context.label}>
       {context.kind === 'file' ? (
         <FileTypeIcon
           path={context.label}
@@ -2951,7 +2944,7 @@ function ReasoningMessage({ message }: { message: ChatMessage }) {
     <div className="text-muted-foreground">
       <button
         type="button"
-        className="flex min-h-7 items-center gap-1.5 rounded-md py-1 pr-2 text-left hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="flex min-h-7 items-center gap-1.5 rounded-md py-1 pr-2 text-left hover:text-foreground focus-visible:outline-none focus-visible:ring-(length:--focus-ring-width) focus-visible:ring-ring/70"
         aria-expanded={expanded}
         onClick={() =>
           setExpandedItems((current) => {
@@ -3147,7 +3140,7 @@ function ToolActivityGroup({
       <div className="chat-tool-tree-header" data-tree-visible={open || undefined}>
         <button
           type="button"
-          className="flex min-h-6 w-full items-center gap-1.5 rounded-md px-0.5 py-0.5 text-left text-muted-foreground transition-colors duration-150 hover:bg-muted/30 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
+          className="flex min-h-6 w-full items-center gap-1.5 rounded-md px-0.5 py-0.5 text-left text-muted-foreground transition-colors duration-150 hover:bg-state-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-(length:--focus-ring-width) focus-visible:ring-inset focus-visible:ring-ring/70"
           aria-controls={open ? detailsId : undefined}
           aria-expanded={expanded}
           aria-label={summary.failed ? `${label}, ${t('chatResponse.failed')}` : label}
@@ -3336,7 +3329,7 @@ function ToolActivityList({
           const el = event.currentTarget;
           onReadingChange(el.scrollTop + el.clientHeight < el.scrollHeight - 2);
         }}
-        className="app-scrollbar max-h-[min(24rem,40vh)] overflow-y-auto overscroll-y-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70 [scrollbar-gutter:stable]"
+        className="app-scrollbar max-h-[min(24rem,40vh)] overflow-y-auto overscroll-y-auto focus-visible:outline-none focus-visible:ring-(length:--focus-ring-width) focus-visible:ring-inset focus-visible:ring-ring/70 [scrollbar-gutter:stable]"
       >
         <div ref={contentRef}>
           {members.map((member, index) => (
@@ -3387,7 +3380,7 @@ function ToolPathChip({ path, threadId }: { path: ChatToolPathPresentation; thre
       {canOpen ? (
         <button
           type="button"
-          className="flex min-w-0 items-center gap-1 rounded-md bg-muted/55 px-1.5 py-0.5 text-left text-foreground/80 hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="flex min-w-0 items-center gap-1 rounded-md bg-sunken px-1.5 py-0.5 text-left text-foreground/80 hover:bg-state-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-(length:--focus-ring-width) focus-visible:ring-ring/70"
           title={path.fullPath}
           aria-label={t('chatResponse.openFilePath', { path: path.displayPath })}
           onClick={(event) => {
@@ -3400,7 +3393,7 @@ function ToolPathChip({ path, threadId }: { path: ChatToolPathPresentation; thre
         </button>
       ) : (
         <span
-          className="flex min-w-0 items-center gap-1 rounded-md bg-muted/55 px-1.5 py-0.5 text-foreground/80"
+          className="flex min-w-0 items-center gap-1 rounded-md bg-sunken px-1.5 py-0.5 text-foreground/80"
           title={path.fullPath}
         >
           {content}
@@ -3574,7 +3567,7 @@ const ToolActivityRow = memo(function ToolActivityRow({
         className={cn(
           'flex min-h-7 w-full min-w-0 items-center gap-1.5 rounded-md px-0.5 py-0.5 text-left leading-5',
           expandable &&
-            'cursor-pointer hover:bg-muted/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+            'cursor-pointer hover:bg-state-hover focus-visible:outline-none focus-visible:ring-(length:--focus-ring-width) focus-visible:ring-ring/70',
         )}
       >
         <span className="flex shrink-0 items-center gap-1.5 rounded-md text-left">
@@ -3780,7 +3773,7 @@ function CommandActivityRows({
                 event.preventDefault();
                 toggleAction(disclosureId);
               }}
-              className="flex min-h-7 w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-0.5 py-0.5 text-left hover:bg-muted/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="flex min-h-7 w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-0.5 py-0.5 text-left hover:bg-state-hover focus-visible:outline-none focus-visible:ring-(length:--focus-ring-width) focus-visible:ring-ring/70"
             >
               <span className="flex shrink-0 items-center gap-1.5 rounded-md text-left">
                 <span className="flex size-6 shrink-0 items-center justify-center">
@@ -3923,7 +3916,7 @@ function ChatActivityRow({
       <button
         type="button"
         disabled={!detail}
-        className="flex min-h-7 items-center gap-1.5 rounded-md py-1 pr-2 text-left enabled:hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="flex min-h-7 items-center gap-1.5 rounded-md py-1 pr-2 text-left enabled:hover:text-foreground focus-visible:outline-none focus-visible:ring-(length:--focus-ring-width) focus-visible:ring-ring/70"
         aria-expanded={detail ? expanded : undefined}
         onClick={() =>
           setExpandedItems((current) => {

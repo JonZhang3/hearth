@@ -122,11 +122,11 @@ function ProviderHistoryRow({
   const modelId = resolved?.modelId ?? session.modelId;
 
   return (
-    <div className="border-border/70 border-b last:border-b-0">
+    <div className="border-edge border-b last:border-b-0">
       <div
         className={cn(
-          'hover:bg-muted/70 focus-within:bg-muted/70 flex min-w-0 items-center rounded-lg transition-colors',
-          expanded && 'bg-muted/45',
+          'hover:bg-state-hover focus-within:bg-state-hover flex min-w-0 items-center rounded-lg transition-colors',
+          expanded && 'bg-state-selected',
         )}
       >
         <button
@@ -195,7 +195,7 @@ function ProviderHistoryRow({
         </Tooltip>
       </div>
       {expanded ? (
-        <div className="border-border/60 mx-10 mb-3 border-t pt-3">
+        <div className="border-edge mx-10 mb-3 border-t pt-3">
           {preview?.status === 'loading' || !preview ? (
             <div className="text-muted-foreground flex min-h-20 items-center justify-center gap-2 text-xs">
               <HugeiconsIcon icon={Loading03Icon} className="size-3.5 animate-spin" />
@@ -226,7 +226,7 @@ function ProviderHistoryRow({
               ) : (
                 <p className="text-muted-foreground text-xs">{t('providerHistory.noPreview')}</p>
               )}
-              <div className="border-border/60 flex justify-end border-t pt-3">
+              <div className="border-edge flex justify-end border-t pt-3">
                 <Button
                   type="button"
                   variant="secondary"
@@ -262,7 +262,7 @@ function PreviewSection({
   return (
     <section>
       <h3 className="text-muted-foreground mb-1 text-xs font-medium">{label}</h3>
-      <div className="divide-border/50 divide-y">
+      <div className="divide-y divide-edge">
         {messages.map((message, index) => (
           <div
             key={`${message.createdAt}:${message.role}:${index}`}

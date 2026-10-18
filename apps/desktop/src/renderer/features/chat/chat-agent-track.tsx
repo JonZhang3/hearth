@@ -82,10 +82,10 @@ function AgentRow({
   const { t } = useTranslation();
   const active = currentAgent && ACTIVE_STATUSES.has(currentAgent.status);
   return (
-    <div className="group flex min-h-11 items-center rounded-md hover:bg-muted/45">
+    <div className="group flex min-h-11 items-center rounded-md hover:bg-state-hover">
       <button
         type="button"
-        className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+        className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1.5 text-left outline-none focus-visible:ring-(length:--focus-ring-width) focus-visible:ring-ring/70"
         style={{ paddingLeft: `${8 + depth * 14}px` }}
         disabled={readOnly}
         onClick={() => onOpen(agent)}

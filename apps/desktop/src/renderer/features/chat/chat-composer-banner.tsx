@@ -19,7 +19,7 @@ function Root({
       data-slot="chat-composer-banner"
       data-variant={variant}
       className={cn(
-        'relative mx-auto -mb-[17px] w-[calc(100%-2*var(--chat-composer-inset,1.375rem))] rounded-t-2xl border border-b-0 bg-card/96 px-1 pb-5 pt-1 text-xs shadow-sm',
+        'relative mx-auto -mb-[17px] w-[calc(100%-2*var(--chat-composer-inset,1.375rem))] rounded-t-2xl border border-b-0 border-edge bg-raised/96 px-1 pb-5 pt-1 text-xs shadow-raised',
         variant === 'error' && 'border-destructive/30 bg-destructive/5',
         variant === 'warning' && 'border-orange-500/25 bg-orange-500/5',
         className,

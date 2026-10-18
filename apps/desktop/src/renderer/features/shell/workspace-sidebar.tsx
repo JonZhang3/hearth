@@ -2378,8 +2378,8 @@ export function WorkspaceSidebar({
                       type="button"
                       disabled={reference.checkedOut}
                       className={cn(
-                        'flex w-full items-center justify-between gap-2 rounded px-2 py-1.5 text-left hover:bg-accent disabled:opacity-50',
-                        baseRef === reference.fullName && 'bg-accent',
+                        'flex w-full items-center justify-between gap-2 rounded px-2 py-1.5 text-left hover:bg-state-hover disabled:opacity-50',
+                        baseRef === reference.fullName && 'bg-state-selected',
                       )}
                       onClick={() => {
                         setSelectedReference(reference);

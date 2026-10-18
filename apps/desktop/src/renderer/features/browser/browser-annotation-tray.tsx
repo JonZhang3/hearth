@@ -167,7 +167,7 @@ export function BrowserAnnotationTray({ workspaceId }: { workspaceId: WorkspaceI
       {entries.length ? (
         <aside
           aria-label={t('browser.pendingAnnotations')}
-          className="pointer-events-auto flex min-h-0 flex-col overflow-hidden rounded-xl border bg-popover text-popover-foreground shadow-xl"
+          className="pointer-events-auto flex min-h-0 flex-col overflow-hidden rounded-xl border bg-popover text-popover-foreground shadow-overlay"
         >
           <div className="flex min-h-9 shrink-0 items-center gap-1 border-b px-3 text-xs font-medium">
             <span className="min-w-0 flex-1 truncate">
@@ -222,7 +222,7 @@ export function BrowserAnnotationTray({ workspaceId }: { workspaceId: WorkspaceI
             {entries.map((entry) => (
               <div
                 key={entry.id}
-                className="group flex items-center gap-2 rounded-lg p-1.5 hover:bg-accent"
+                className="group flex items-center gap-2 rounded-lg p-1.5 hover:bg-state-hover"
               >
                 <Button
                   type="button"
@@ -279,7 +279,7 @@ export function BrowserAnnotationTray({ workspaceId }: { workspaceId: WorkspaceI
       {screenshot ? (
         <div
           role="status"
-          className="pointer-events-auto flex items-center gap-2 rounded-xl border bg-popover p-2 text-popover-foreground shadow-xl"
+          className="pointer-events-auto flex items-center gap-2 rounded-xl border bg-popover p-2 text-popover-foreground shadow-overlay"
         >
           <img
             src={screenshot.dataUrl}

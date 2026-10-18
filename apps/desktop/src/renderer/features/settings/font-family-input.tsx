@@ -262,7 +262,7 @@ function FontChip({ family, onRemove }: { family: string; onRemove(): void }) {
       ref={setNodeRef}
       role="listitem"
       className={cn(
-        'flex max-w-full items-center rounded-md bg-muted/60',
+        'flex max-w-full items-center rounded-md bg-sunken',
         isDragging && 'opacity-50',
       )}
       style={{ transform: CSS.Translate.toString(transform), transition }}

@@ -193,7 +193,7 @@ export const ProviderModelList = memo(function ProviderModelList({
     <section
       id={`provider-${entry.config.instanceId}-models`}
       tabIndex={-1}
-      className="scroll-mt-24 border-t border-border/60 px-4 py-4 outline-none sm:px-5"
+      className="scroll-mt-24 border-t border-edge px-4 py-4 outline-none sm:px-5"
       aria-labelledby={`provider-${entry.config.instanceId}-models-title`}
     >
       <header className="mb-3 space-y-1">
@@ -313,8 +313,8 @@ function SortableModelRow({
       <div
         ref={setNodeRef}
         className={cn(
-          'flex h-full w-full items-center gap-3 px-1 hover:bg-muted/25',
-          showDivider && 'border-b border-border/60',
+          'flex h-full w-full items-center gap-3 px-1 hover:bg-state-hover',
+          showDivider && 'border-b border-edge',
           isDragging && 'relative z-10 opacity-30',
         )}
         style={{ transform: CSS.Transform.toString(transform), transition }}
@@ -373,8 +373,8 @@ function HiddenModelRow({
     >
       <div
         className={cn(
-          'flex h-full w-full items-center gap-3 bg-muted/10 px-1 text-muted-foreground hover:bg-muted/25',
-          showDivider && 'border-b border-border/60',
+          'flex h-full w-full items-center gap-3 bg-well px-1 text-muted-foreground hover:bg-state-hover',
+          showDivider && 'border-b border-edge',
         )}
         role="listitem"
       >
@@ -402,11 +402,11 @@ function HiddenModelsSeparator({
   const { t } = useTranslation();
   return (
     <div
-      className="absolute top-0 left-0 w-full border-y border-border/70 bg-muted/20"
+      className="absolute top-0 left-0 w-full border-y border-edge bg-well"
       style={{ height: MODEL_ROW_HEIGHT, transform: `translateY(${start}px)` }}
     >
       <Button
-        className="h-full w-full justify-between rounded-none px-1 font-normal text-muted-foreground hover:bg-muted/30"
+        className="h-full w-full justify-between rounded-none px-1 font-normal text-muted-foreground hover:bg-state-hover"
         variant="ghost"
         aria-expanded={expanded}
         onClick={onToggle}
@@ -451,7 +451,7 @@ function ModelIdentity({
 /** Keeps a dragged virtual row visible even when its source slot leaves the mounted range. */
 function ModelDragPreview({ model }: { model: ProviderModel }) {
   return (
-    <div className="settings-ui-font-size flex h-[52px] w-full min-w-80 items-center gap-3 bg-popover px-2 text-popover-foreground shadow-md ring-1 ring-border">
+    <div className="settings-ui-font-size flex h-[52px] w-full min-w-80 items-center gap-3 bg-popover px-2 text-popover-foreground shadow-overlay ring-1 ring-border">
       <ModelIdentity model={model} showInformation={false} />
       <HugeiconsIcon
         icon={DragDropVerticalIcon}

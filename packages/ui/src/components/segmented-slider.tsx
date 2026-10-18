@@ -200,7 +200,7 @@ function SegmentedSlider({
       >
         <SliderPrimitive.Track
           data-slot="segmented-slider-track"
-          className="relative h-7 w-full grow overflow-hidden rounded-full bg-state-hover shadow-[inset_0_0_0_1px_var(--edge)]"
+          className="relative h-7 w-full grow overflow-hidden rounded-full bg-state-hover shadow-inset-edge"
         >
           {stepCount > 1 &&
             Array.from({ length: lastIndex - liveIndex }, (_, i) => liveIndex + 1 + i).map(
@@ -254,7 +254,7 @@ function SegmentedSlider({
         <SliderPrimitive.Thumb
           data-slot="segmented-slider-thumb"
           className={cn(
-            'block h-4 w-[3px] shrink-0 rounded-full bg-white shadow-[0_0_2px_rgba(0,0,0,0.35)] transition-transform focus-visible:scale-125 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50',
+            'block h-4 w-[3px] shrink-0 rounded-full bg-white shadow-thumb transition-transform focus-visible:scale-125 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50',
             // At index 0 with the classic domain, Radix centers the thumb exactly on the track's
             // left edge (0%) — half its width would poke out past the boundary on its own, and the
             // usual left-shift (used everywhere else to nestle the thumb inside the colored fill)

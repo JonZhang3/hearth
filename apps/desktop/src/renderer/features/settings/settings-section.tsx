@@ -30,7 +30,7 @@ export function SettingsPageHeader({
 /** Search occupies its own full-width row on every Settings page that supports filtering. */
 export function SettingsSearchInput(props: ComponentProps<typeof InputGroupInput>) {
   return (
-    <InputGroup className="rounded-full bg-muted/40">
+    <InputGroup className="rounded-full bg-sunken">
       <InputGroupAddon className="pl-3">
         <HugeiconsIcon icon={Search01Icon} aria-hidden="true" />
       </InputGroupAddon>
@@ -73,7 +73,7 @@ export function SettingsSectionPanel({
         </div>
       ) : null}
       {notice}
-      <div className="relative overflow-visible rounded-2xl border bg-card text-card-foreground shadow-sm/4">
+      <div className="relative overflow-visible rounded-2xl border bg-card text-card-foreground shadow-whisper">
         {children}
       </div>
     </section>
@@ -100,7 +100,7 @@ export function SettingsRow({
     <div
       id={id}
       tabIndex={-1}
-      className="scroll-mt-24 border-t border-border/60 px-4 py-3.5 outline-none first:border-t-0 sm:px-5"
+      className="scroll-mt-24 border-t border-edge px-4 py-3.5 outline-none first:border-t-0 sm:px-5"
     >
       <div
         className={cn(

@@ -95,7 +95,7 @@ export function SettingsPage() {
 
   return (
     <SidebarProvider
-      className="settings-ui-font-size h-svh min-h-0 bg-sidebar"
+      className="settings-ui-font-size h-svh min-h-0 bg-canvas"
       style={{ '--sidebar-width': '16rem' } as React.CSSProperties}
       open
       onOpenChange={() => undefined}
@@ -113,8 +113,8 @@ export function SettingsPage() {
         onResultSelect={openSearchResult}
       />
 
-      <div className="relative flex h-full min-h-0 min-w-0 flex-1 bg-sidebar md:py-2 md:pr-2">
-        <SidebarInset className="z-10 flex h-full min-h-0 flex-col overflow-hidden md:rounded-2xl md:shadow-sm">
+      <div className="relative flex h-full min-h-0 min-w-0 flex-1 bg-canvas md:py-2 md:pr-2">
+        <SidebarInset className="z-10 flex h-full min-h-0 flex-col overflow-hidden md:rounded-panel md:shadow-panel md:ring-1 md:ring-edge">
           <div className="window-drag-region h-13 shrink-0" />
 
           <main

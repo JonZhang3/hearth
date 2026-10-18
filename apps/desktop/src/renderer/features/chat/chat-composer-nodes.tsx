@@ -42,7 +42,7 @@ export class ChatMentionNode extends DecoratorNode<ReactElement> {
   }
   createDOM(): HTMLElement {
     const element = document.createElement('span');
-    element.className = 'inline rounded-sm [&[data-selected]]:bg-accent';
+    element.className = 'inline rounded-sm [&[data-selected]]:bg-state-selected';
     element.dataset.chatReference = this.__context.id;
     return element;
   }

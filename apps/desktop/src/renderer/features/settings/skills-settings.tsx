@@ -363,7 +363,7 @@ export function SkillsSettings({ inventory, onInventoryChange }: SkillsSettingsP
                 key={skill.id}
                 id={`skill-${skill.id}`}
                 className={cn(
-                  'scroll-mt-24 block w-full border-t border-border/60 px-4 py-3.5 text-left outline-none first:border-t-0 hover:bg-muted/40 focus-visible:bg-muted/40 sm:px-5',
+                  'scroll-mt-24 block w-full border-t border-edge px-4 py-3.5 text-left outline-none first:border-t-0 hover:bg-state-hover focus-visible:bg-state-hover sm:px-5',
                   disabled && 'opacity-60',
                 )}
                 onClick={() => setSelectedSkill(skill)}
@@ -547,7 +547,7 @@ function SkillDetailDialog({
           <>
             <DialogHeader className="gap-5 p-6 text-left">
               <div className="flex items-start gap-4">
-                <div className="flex size-11 shrink-0 items-center justify-center rounded-xl border bg-muted/50">
+                <div className="flex size-11 shrink-0 items-center justify-center rounded-xl border bg-sunken">
                   <HugeiconsIcon icon={BookOpen02Icon} className="size-5" aria-hidden="true" />
                 </div>
                 <div className="min-w-0 flex-1 space-y-2">
@@ -564,7 +564,7 @@ function SkillDetailDialog({
               <Collapsible
                 open={metadataOpen}
                 onOpenChange={setMetadataOpen}
-                className="relative ml-15 min-w-0 border-t border-border/60 pt-3"
+                className="relative ml-15 min-w-0 border-t border-edge pt-3"
               >
                 <div
                   data-slot="skill-metadata-summary"
@@ -764,7 +764,7 @@ function SkillDetailDialog({
                 ) : null}
               </div>
             ) : null}
-            <div className="app-scrollbar min-h-0 overflow-y-auto border-t bg-muted/20 p-6">
+            <div className="app-scrollbar min-h-0 overflow-y-auto border-t bg-well p-6">
               {loading ? (
                 <div className="space-y-3" aria-label={t('settings.skills.loadingContent')}>
                   <Skeleton className="h-5 w-3/4" />

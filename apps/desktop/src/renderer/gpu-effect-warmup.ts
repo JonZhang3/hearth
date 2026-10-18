@@ -20,7 +20,7 @@ const WARMUP_PROBES: readonly {
   { className: 'bg-popover', keyframes: [{ filter: 'blur(10px)' }, { filter: 'blur(0px)' }] },
   // Context Menu and PopoverMorph: a rounded clip-path morph inside a drop-shadow positioner.
   {
-    className: 'rounded-xl border border-border/80 bg-popover',
+    className: 'rounded-xl border border-edge-strong bg-popover',
     wrapperClassName: 'drop-shadow-md',
     keyframes: [
       { clipPath: 'inset(45% 45% 45% 45% round 10px)' },
@@ -39,7 +39,7 @@ const WARMUP_PROBES: readonly {
   // Composer menus.
   {
     className:
-      'bg-[color-mix(in_oklab,var(--popover)_66%,transparent)] shadow-lg shadow-foreground/5 backdrop-blur-xl',
+      'bg-[color-mix(in_oklab,var(--popover)_66%,transparent)] shadow-overlay backdrop-blur-xl',
     keyframes: [{ opacity: 0 }, { opacity: 1 }],
   },
 ];

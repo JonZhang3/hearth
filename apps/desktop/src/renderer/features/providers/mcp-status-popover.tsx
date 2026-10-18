@@ -55,7 +55,7 @@ export function McpStatusPopover({
             (servers ?? []).map((server) => (
               <div
                 key={server.name}
-                className="flex items-center justify-between gap-3 rounded-md border border-border/60 px-2.5 py-1.5"
+                className="flex items-center justify-between gap-3 rounded-md border border-edge px-2.5 py-1.5"
               >
                 <span className="min-w-0 truncate">{server.name}</span>
                 <span

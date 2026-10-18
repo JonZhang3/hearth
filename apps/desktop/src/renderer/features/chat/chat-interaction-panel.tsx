@@ -13,7 +13,7 @@ import { AnimatePresence, motion, useIsPresent, useReducedMotion } from 'motion/
 import { ApprovalCard } from '@hearth/ui/components/agents/approval-card/index';
 import { Button } from '@hearth/ui/components/button';
 import { Checkbox } from '@hearth/ui/components/checkbox';
-import { Textarea } from '@hearth/ui/components/textarea';
+import { Textarea, textareaBareClassName } from '@hearth/ui/components/textarea';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@hearth/ui/components/tooltip';
 import { EASE_OUT } from '@hearth/ui/lib/ease';
 import { cn } from '@hearth/ui/lib/utils';
@@ -213,7 +213,7 @@ export function ChatInteractionPanel({
             {count > 1 ? ` · 1 / ${count}` : ''}
           </>
         }
-        className="rounded-[22px] border border-border/80 bg-card shadow-sm dark:shadow-none"
+        className="rounded-[22px] border border-edge-strong bg-card shadow-raised"
         actions={
           <div className="flex flex-wrap gap-2">
             {activity.interaction?.options?.map((option) => (
@@ -311,7 +311,7 @@ export function ChatInteractionPanel({
         }
       }}
       data-chat-interaction
-      className="min-w-0 overflow-hidden rounded-[22px] border border-border/80 bg-card p-3 text-[length:var(--ui-font-size)] shadow-sm dark:shadow-none"
+      className="min-w-0 overflow-hidden rounded-[22px] border border-edge-strong bg-card p-3 text-[length:var(--ui-font-size)] shadow-raised"
     >
       <legend className="sr-only">{t('chatComposer.pending')}</legend>
       <div className="mb-2 grid min-h-6 grid-cols-[minmax(0,1fr)_auto] items-start gap-2">
@@ -417,8 +417,8 @@ export function ChatInteractionPanel({
                           htmlFor={optionId}
                           data-selected={selected || undefined}
                           className={cn(
-                            'flex cursor-pointer items-start gap-2 rounded-xl px-2.5 py-1.5 transition-colors hover:bg-muted/70',
-                            selected && 'bg-muted/70',
+                            'flex cursor-pointer items-start gap-2 rounded-xl px-2.5 py-1.5 transition-colors hover:bg-state-hover',
+                            selected && 'bg-state-selected',
                             busy && 'pointer-events-none opacity-50',
                           )}
                         >
@@ -465,8 +465,8 @@ export function ChatInteractionPanel({
                         tabIndex={selected || (!answer?.selected.length && index === 0) ? 0 : -1}
                         disabled={busy}
                         className={cn(
-                          'group flex w-full items-start gap-2 rounded-xl px-2.5 py-1.5 text-left transition-colors hover:bg-muted/70 focus-visible:bg-muted/70 focus-visible:outline-none',
-                          selected && 'bg-muted/70',
+                          'group flex w-full items-start gap-2 rounded-xl px-2.5 py-1.5 text-left transition-colors hover:bg-state-hover focus-visible:bg-state-hover focus-visible:outline-none',
+                          selected && 'bg-state-selected',
                         )}
                         onClick={() => {
                           const answers = {
@@ -532,7 +532,7 @@ export function ChatInteractionPanel({
                   })}
                 </div>
                 {question.allowCustom !== false ? (
-                  <div className="flex min-w-0 items-end gap-2 rounded-xl bg-muted/45 px-2.5 py-1.5">
+                  <div className="flex min-w-0 items-end gap-2 rounded-xl bg-sunken px-2.5 py-1.5">
                     <span
                       aria-hidden="true"
                       className="mt-1 grid size-6 shrink-0 self-start place-items-center rounded-full border border-border bg-background text-muted-foreground"
@@ -547,7 +547,10 @@ export function ChatInteractionPanel({
                         aria-labelledby={`question-${activity.id}-${question.id}`}
                         value={answer?.custom ?? ''}
                         placeholder={t('chatResponse.customAnswer')}
-                        className="app-scrollbar max-h-48 min-h-8 min-w-0 flex-1 resize-none overflow-y-auto border-0 bg-transparent px-1 py-1.5 text-[length:var(--ui-font-size)] shadow-none hover:border-transparent focus-visible:border-transparent focus-visible:outline-transparent md:text-[length:var(--ui-font-size)] dark:bg-transparent"
+                        className={cn(
+                          textareaBareClassName,
+                          'app-scrollbar max-h-48 min-h-8 min-w-0 flex-1 resize-none overflow-y-auto px-1 py-1.5 text-[length:var(--ui-font-size)] md:text-[length:var(--ui-font-size)]',
+                        )}
                         onChange={(event) =>
                           save({
                             answers: {

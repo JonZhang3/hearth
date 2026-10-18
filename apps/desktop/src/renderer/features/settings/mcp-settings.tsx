@@ -463,7 +463,7 @@ function McpRow({
   return (
     <div
       data-slot="mcp-row"
-      className="flex min-h-14 items-center justify-between gap-4 border-b border-border/60 py-3 last:border-b-0"
+      className="flex min-h-14 items-center justify-between gap-4 border-b border-edge py-3 last:border-b-0"
     >
       <div className="min-w-0 flex flex-col gap-2">
         <span data-slot="mcp-name" className="truncate" title={name}>
@@ -1329,7 +1329,7 @@ function AddMcpDialog({
                   )}
                 </Field>
                 {effectiveTransport === 'http' && (
-                  <Field className="rounded-lg bg-muted/50 p-4">
+                  <Field className="rounded-lg bg-sunken p-4">
                     <FieldLabel>{t('settings.mcp.management')}</FieldLabel>
                     {edit ? (
                       <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">

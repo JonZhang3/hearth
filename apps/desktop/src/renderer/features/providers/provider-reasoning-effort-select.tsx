@@ -64,9 +64,10 @@ export function ProviderReasoningEffortSelect({
       }
     >
       <SelectTrigger
+        variant={presentation === 'composer' ? 'ghost' : 'default'}
         className={cn(
           presentation === 'composer' &&
-            'h-8 w-auto max-w-32 rounded-lg border-0 bg-transparent px-2 py-0 text-muted-foreground shadow-none hover:bg-muted hover:text-foreground aria-expanded:bg-muted focus-visible:ring-2 focus-visible:ring-foreground/20 dark:bg-transparent dark:hover:bg-muted dark:aria-expanded:bg-muted [&>span:last-child_svg]:size-3.5',
+            'h-8 w-auto max-w-32 px-2 py-0 text-muted-foreground hover:text-foreground [&>span:last-child_svg]:size-3.5',
         )}
         aria-label={ariaLabel}
       >

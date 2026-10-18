@@ -43,7 +43,7 @@ export function ContentFindBar({
       role="search"
       aria-label={t('editor.find')}
       className={cn(
-        'absolute top-2 right-2 z-30 flex w-[min(28rem,calc(100%-1rem))] items-center gap-1 rounded-lg border bg-popover p-1.5 text-popover-foreground shadow-md',
+        'absolute top-2 right-2 z-30 flex w-[min(28rem,calc(100%-1rem))] items-center gap-1 rounded-lg border bg-popover p-1.5 text-popover-foreground shadow-overlay',
         className,
       )}
       onKeyDown={(event) => {

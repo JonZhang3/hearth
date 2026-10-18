@@ -156,7 +156,7 @@ function CircularQuota({
 
 function QuotaBar({ remaining, className }: { remaining: number; className?: string }) {
   return (
-    <div className={cn('h-1.5 overflow-hidden rounded-full bg-foreground/8', className)}>
+    <div className={cn('h-1.5 overflow-hidden rounded-full bg-state-selected', className)}>
       <div
         className={cn('h-full rounded-full bg-current', quotaTone(remaining))}
         style={{
@@ -203,7 +203,10 @@ function UsageWindowRow({
           <QuotaBar remaining={remaining} />
         </div>
         {elapsed !== null ? (
-          <div className="h-[3px] overflow-hidden rounded-full bg-foreground/10" aria-hidden="true">
+          <div
+            className="h-[3px] overflow-hidden rounded-full bg-state-selected"
+            aria-hidden="true"
+          >
             <div
               className="h-full rounded-full bg-muted-foreground/65"
               style={{ width: `${elapsed}%` }}
@@ -248,7 +251,7 @@ function CodexResetCredits({
   const nextExpiry = formatCountdown(credits.nextExpiresAt, now);
   return (
     <div className="mt-3 border-t pt-3">
-      <div className="rounded-md bg-muted/60 px-3 py-1">
+      <div className="rounded-md bg-sunken px-3 py-1">
         {credits.availableCredits.length > 0 ? (
           <div className="flex flex-col">
             {credits.availableCredits.map((credit, index) => {
@@ -604,7 +607,7 @@ export function ProviderAccountUsageStatus() {
       <PopoverTrigger asChild>
         <button
           type="button"
-          className="mr-auto flex h-full min-w-0 select-none items-center gap-3 rounded px-2 text-[length:var(--ui-font-size)] hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="mr-auto flex h-full min-w-0 select-none items-center gap-3 rounded px-2 text-[length:var(--ui-font-size)] hover:bg-state-hover focus-visible:outline-none focus-visible:ring-(length:--focus-ring-width) focus-visible:ring-ring/70"
           aria-label={t('providerUsage.title')}
         >
           {supported.map(({ entry, snapshot }) => {

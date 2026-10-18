@@ -379,7 +379,7 @@ const ChatMarkdownBlock = memo(function ChatMarkdownBlock({
             details: ({ children, ...props }) => (
               <details
                 {...props}
-                className="group my-3 rounded-lg border border-border/70 px-3 open:pb-3"
+                className="group my-3 rounded-lg border border-edge px-3 open:pb-3"
               >
                 {children}
               </details>

@@ -1148,7 +1148,7 @@ export function ChatImagePreview({
         disabled={!url}
         title={image.name}
         className={cn(
-          'inline-flex shrink-0 items-center justify-center overflow-hidden rounded-lg border bg-muted/30',
+          'inline-flex shrink-0 items-center justify-center overflow-hidden rounded-lg border bg-well',
           previewFrameSize,
         )}
       >
@@ -1296,7 +1296,7 @@ export function ChatComposerAttachments({
           {doc?.files?.map((file) => (
             <div
               key={file.id}
-              className="group/file relative flex h-16 w-64 max-w-[calc(100vw-4rem)] shrink-0 items-center gap-2 overflow-hidden rounded-lg border border-border/70 bg-muted/30 px-3 pr-10 text-xs"
+              className="group/file relative flex h-16 w-64 max-w-[calc(100vw-4rem)] shrink-0 items-center gap-2 overflow-hidden rounded-lg border border-edge bg-well px-3 pr-10 text-xs"
               title={file.name}
             >
               <FileTypeIcon path={file.name} className="size-5 shrink-0" />
@@ -1329,7 +1329,7 @@ export function ChatComposerAttachments({
             .map((context) => (
               <span
                 key={context.id}
-                className="flex h-7 max-w-72 shrink-0 items-center gap-1 rounded-full border border-border/70 bg-muted/45 pl-2.5 pr-1 text-xs"
+                className="flex h-7 max-w-72 shrink-0 items-center gap-1 rounded-full border border-edge bg-sunken pl-2.5 pr-1 text-xs"
               >
                 <span className="truncate">{context.label}</span>
                 <Button

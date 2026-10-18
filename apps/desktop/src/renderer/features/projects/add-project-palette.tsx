@@ -703,7 +703,7 @@ function ProjectFormStep({
         </Field>
         {targetPreview ? (
           <p
-            className="truncate rounded-lg border bg-muted/30 px-3 py-2 font-mono text-xs text-muted-foreground"
+            className="truncate rounded-lg border bg-well px-3 py-2 font-mono text-xs text-muted-foreground"
             title={targetPreview}
           >
             {targetPreview}
@@ -769,7 +769,7 @@ function CloneProgressFooter({ progress }: { progress: ProjectCloneProgressEvent
   const phase = t(`clonePhase.${progress.phase}`);
 
   return (
-    <div className="-mx-1 -mb-1 flex min-h-14 shrink-0 flex-col justify-center gap-2 border-t bg-muted/30 px-4">
+    <div className="-mx-1 -mb-1 flex min-h-14 shrink-0 flex-col justify-center gap-2 border-t bg-well px-4">
       <div className="flex items-center justify-between text-xs text-muted-foreground">
         <span>{phase}</span>
         <span>{progress.percent}%</span>
@@ -807,7 +807,7 @@ function PaletteFooter({
 
   if (isProjectMutation(activity)) {
     return (
-      <div className="-mx-1 -mb-1 flex min-h-11 shrink-0 items-center border-t bg-muted/30 px-4 text-xs text-muted-foreground">
+      <div className="-mx-1 -mb-1 flex min-h-11 shrink-0 items-center border-t bg-well px-4 text-xs text-muted-foreground">
         <span>{t('projectAdd.projectPending', { action: actionLabel })}</span>
         <span className="ml-auto">{t('common.pleaseWait')}</span>
       </div>
@@ -815,7 +815,7 @@ function PaletteFooter({
   }
 
   return (
-    <div className="-mx-1 -mb-1 flex min-h-11 shrink-0 items-center gap-4 border-t bg-muted/30 px-4 text-xs text-muted-foreground">
+    <div className="-mx-1 -mb-1 flex min-h-11 shrink-0 items-center gap-4 border-t bg-well px-4 text-xs text-muted-foreground">
       {step === 'source' ? (
         <KbdGroup>
           <Kbd>↑</Kbd>

@@ -78,7 +78,7 @@ export function SubagentView({ tab, workspacePath }: { tab: SubagentTab; workspa
 
   return (
     <section className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">
-      <header className="shrink-0 border-b border-border/70 py-4">
+      <header className="shrink-0 border-b border-edge py-4">
         <div className="flex w-full items-start gap-3 px-5">
           <ChatAgentAvatar agent={snapshot.agent} size={32} className="mt-0.5" />
           <div className="min-w-0 flex-1">

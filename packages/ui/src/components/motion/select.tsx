@@ -34,6 +34,21 @@ const INSTANT_TRANSITION: Transition = { duration: 0 };
 /** Pill Trigger radii (half the control height) and the concentric card radius of the panel. */
 const TRIGGER_RADIUS_PX = { sm: 14, default: 16 } as const;
 const SELECT_RADIUS_PX = 14;
+/** Trigger edge facing the panel: square while attached, rounding back as the panel detaches. */
+type RadiusPhase = 'rest' | 'opening' | 'closing';
+const RADIUS_DIP: Record<
+  Exclude<RadiusPhase, 'rest'>,
+  { keyframes: (radius: number) => number[]; transition: Transition }
+> = {
+  opening: {
+    keyframes: (radius) => [0, 0, radius],
+    transition: { duration: 0.6, times: [0, 0.4, 1], ease: EASE_OUT },
+  },
+  closing: {
+    keyframes: (radius) => [radius, 0, radius],
+    transition: { duration: 0.42, times: [0, 0.5, 1], ease: EASE_OUT },
+  },
+};
 const CHEVRON_TRANSITION: Transition = { type: 'spring', duration: 0.4, bounce: 0.3 };
 const LIST_VARIANTS: Variants = {
   hidden: {},
@@ -278,6 +293,8 @@ export function SelectValue({ placeholder, className, children }: SelectValuePro
 export interface SelectTriggerProps extends Omit<HTMLMotionProps<'button'>, 'children'> {
   children: ReactNode;
   size?: 'sm' | 'default';
+  /** `ghost` drops the raised field for inline pickers that sit in toolbars and text. */
+  variant?: 'default' | 'ghost';
 }
 
 /** Keeps the Trigger stationary while animating the edge facing the detached panel. */
@@ -285,6 +302,7 @@ export function SelectTrigger({
   children,
   className,
   size = 'default',
+  variant = 'default',
   onClick,
   onKeyDown,
   ...props
@@ -292,14 +310,21 @@ export function SelectTrigger({
   const context = useSelectContext('SelectTrigger');
   const isTop = context.placement === 'top';
   const triggerRadius = TRIGGER_RADIUS_PX[size];
-  const radiusKeyframes = context.open
-    ? [0, 0, triggerRadius]
-    : [triggerRadius, 0, triggerRadius];
-  const radiusTransition: Transition = context.reduce
-    ? { duration: 0 }
-    : context.open
-      ? { duration: 0.6, times: [0, 0.4, 1], ease: EASE_OUT }
-      : { duration: 0.42, times: [0, 0.5, 1], ease: EASE_OUT };
+  // The edge dip plays only after a real toggle. A fresh mount (StrictMode, page switches) starts
+  // at rest with a plain radius, so it cannot replay the dip and leave the corners square.
+  const [toggle, setToggle] = useState<{ open: boolean; phase: RadiusPhase }>({
+    open: context.open,
+    phase: 'rest',
+  });
+  if (toggle.open !== context.open) {
+    setToggle({ open: context.open, phase: context.open ? 'opening' : 'closing' });
+  }
+  const radiusKeyframes =
+    toggle.phase === 'rest' ? triggerRadius : RADIUS_DIP[toggle.phase].keyframes(triggerRadius);
+  const radiusTransition: Transition =
+    context.reduce || toggle.phase === 'rest'
+      ? INSTANT_TRANSITION
+      : RADIUS_DIP[toggle.phase].transition;
 
   /** Opens toward the requested keyboard boundary without replacing native button behavior. */
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>) => {
@@ -345,7 +370,9 @@ export function SelectTrigger({
       className={cn(
         'relative z-10 flex w-full items-center justify-between gap-2 rounded-full border border-edge bg-raised text-[length:var(--ui-font-size)] text-foreground shadow-whisper transition-[color,background-color,border-color,box-shadow,outline-color] duration-150 ease-out',
         size === 'sm' ? 'h-7 pl-3 pr-2' : 'h-8 pl-3.5 pr-2.5',
-        'outline-(length:--focus-ring-width) outline-offset-2 outline-transparent focus-visible:outline-ring/70 hover:border-edge-strong hover:bg-raised-hover aria-expanded:border-edge-strong focus-visible:border-edge-strong disabled:pointer-events-none disabled:opacity-50 disabled:shadow-none aria-invalid:border-destructive aria-invalid:outline-destructive/35 dark:aria-invalid:border-destructive/50',
+        'focus-ring hover:border-edge-strong hover:bg-raised-hover aria-expanded:border-edge-strong focus-visible:border-edge-strong disabled:pointer-events-none disabled:opacity-50 disabled:shadow-none aria-invalid:border-destructive aria-invalid:outline-destructive/35 dark:aria-invalid:border-destructive/50',
+        variant === 'ghost' &&
+          'border-transparent bg-transparent shadow-none hover:border-transparent hover:bg-state-hover aria-expanded:border-transparent aria-expanded:bg-state-selected focus-visible:border-transparent',
         className,
       )}
     >

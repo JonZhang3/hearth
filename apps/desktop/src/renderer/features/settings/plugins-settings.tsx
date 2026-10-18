@@ -30,7 +30,7 @@ function PluginIcon({ plugin }: { plugin: PluginSummary }) {
       />
     );
   return (
-    <span className="flex size-12 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-muted ring-1 ring-border/60">
+    <span className="flex size-12 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-muted ring-1 ring-edge">
       <HugeiconsIcon
         icon={PuzzleIcon}
         className="size-6 text-muted-foreground"
@@ -173,11 +173,11 @@ export function PluginsSettings() {
                       key={plugin.id}
                       id={`plugin-${plugin.id}`}
                       tabIndex={-1}
-                      className="-mx-3 flex min-w-0 scroll-mt-24 items-center gap-3 rounded-2xl px-3 py-3 outline-none hover:bg-muted/40 focus-visible:bg-muted/70"
+                      className="-mx-3 flex min-w-0 scroll-mt-24 items-center gap-3 rounded-2xl px-3 py-3 outline-none hover:bg-state-hover focus-visible:bg-state-hover"
                     >
                       <button
                         type="button"
-                        className="flex min-w-0 flex-1 items-center gap-3.5 rounded-xl text-left outline-none focus-visible:bg-muted/70"
+                        className="flex min-w-0 flex-1 items-center gap-3.5 rounded-xl text-left outline-none focus-visible:bg-state-hover"
                         aria-label={t('settings.plugins.detailsFor', {
                           name: plugin.displayName ?? plugin.name,
                         })}

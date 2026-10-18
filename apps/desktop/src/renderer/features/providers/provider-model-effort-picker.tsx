@@ -361,7 +361,7 @@ function MainScreen({
         <button
           type="button"
           aria-label={ariaLabel}
-          className="mx-auto flex max-w-[240px] flex-col items-center gap-0.5 rounded-lg px-2 py-2 text-center outline-none hover:bg-foreground/[0.06]"
+          className="mx-auto flex max-w-[240px] flex-col items-center gap-0.5 rounded-lg px-2 py-2 text-center outline-none hover:bg-state-hover"
           onClick={onOpenProviders}
         >
           <span className="max-w-full truncate text-[length:var(--ui-font-size)]">
@@ -490,7 +490,7 @@ function ProvidersScreen({
             key={entry.config.instanceId}
             type="button"
             role="option"
-            className="flex w-full items-center gap-2 rounded-md px-2 py-2.5 text-left outline-none hover:bg-muted focus-visible:bg-muted"
+            className="flex w-full items-center gap-2 rounded-md px-2 py-2.5 text-left outline-none hover:bg-state-hover focus-visible:bg-state-hover"
             onClick={() => onChoose(entry)}
           >
             <ProviderIcon
@@ -555,7 +555,7 @@ function ModelsScreen({
       />
       {models.length > 10 ? (
         <div className="w-full shrink-0 border-b py-1">
-          <InputGroup className="h-10 rounded-none border-0 bg-transparent px-3 shadow-none focus-within:bg-muted/30 has-[[data-slot=input-group-control]:focus-visible]:border-0 has-[[data-slot=input-group-control]:focus-visible]:ring-0 dark:bg-transparent">
+          <InputGroup className="h-10 rounded-none border-0 bg-transparent px-3 shadow-none focus-within:bg-state-hover has-[[data-slot=input-group-control]:focus-visible]:border-0 has-[[data-slot=input-group-control]:focus-visible]:outline-transparent">
             <InputGroupAddon>
               <HugeiconsIcon icon={Search01Icon} aria-hidden="true" />
             </InputGroupAddon>
@@ -585,7 +585,7 @@ function ModelsScreen({
               type="button"
               role="option"
               aria-selected={isSelected}
-              className="flex w-full items-center gap-2 rounded-md px-2 py-2.5 text-left outline-none hover:bg-muted focus-visible:bg-muted"
+              className="flex w-full items-center gap-2 rounded-md px-2 py-2.5 text-left outline-none hover:bg-state-hover focus-visible:bg-state-hover"
               onClick={() => onChoose(item)}
             >
               <span

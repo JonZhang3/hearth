@@ -922,9 +922,9 @@ function WorkspaceGlobalDropOverlay({ preview }: { preview: WorkspaceDropPreview
       }}
     >
       {preview.kind === 'tab-insertion' ? (
-        <div className="absolute inset-0 rounded-full bg-primary shadow-sm" />
+        <div className="absolute inset-0 rounded-full bg-primary shadow-raised" />
       ) : (
-        <div className="absolute inset-2 rounded-lg border-2 border-primary/50 bg-primary/10 shadow-sm" />
+        <div className="absolute inset-2 rounded-lg border-2 border-primary/50 bg-primary/10 shadow-raised" />
       )}
     </div>,
     document.body,
@@ -1375,7 +1375,7 @@ function WorkspaceTabLayoutComponent(props: WorkspaceTabLayoutProps) {
         ? createPortal(
             <div
               ref={floatingRef}
-              className="pointer-events-none fixed left-0 top-0 flex items-center gap-2 rounded-lg border bg-background px-3 shadow-lg"
+              className="pointer-events-none fixed left-0 top-0 flex items-center gap-2 rounded-lg border bg-background px-3 shadow-overlay"
               style={{
                 transform:
                   'translate3d(' +

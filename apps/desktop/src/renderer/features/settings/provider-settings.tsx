@@ -353,7 +353,7 @@ const ProviderEditor = memo(function ProviderEditor({ entry }: { entry: Provider
   };
 
   return (
-    <div className="border-t border-border/60 first:border-t-0">
+    <div className="border-t border-edge first:border-t-0">
       <div
         id={`provider-${entry.config.instanceId}-status`}
         tabIndex={-1}
@@ -378,7 +378,7 @@ const ProviderEditor = memo(function ProviderEditor({ entry }: { entry: Provider
           <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
             <button
               type="button"
-              className="min-w-0 truncate text-left font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+              className="min-w-0 truncate text-left font-medium outline-none focus-visible:ring-(length:--focus-ring-width) focus-visible:ring-ring/70 focus-visible:ring-offset-2"
               onClick={() => setExpanded((value) => !value)}
               aria-expanded={expanded}
             >
@@ -547,7 +547,7 @@ const ProviderEditor = memo(function ProviderEditor({ entry }: { entry: Provider
       </div>
 
       {expanded ? (
-        <div className="relative border-t border-border/60 bg-muted/25 px-4 py-2 before:pointer-events-none before:absolute before:inset-x-0 before:top-0 before:h-2 before:bg-linear-to-b before:from-border/40 before:to-transparent before:content-[''] after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:h-2 after:bg-linear-to-t after:from-border/40 after:to-transparent after:content-[''] motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-top-1 motion-safe:duration-200 sm:px-6">
+        <div className="relative border-t border-edge bg-well px-4 py-2 before:pointer-events-none before:absolute before:inset-x-0 before:top-0 before:h-2 before:bg-linear-to-b before:from-border/40 before:to-transparent before:content-[''] after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:h-2 after:bg-linear-to-t after:from-border/40 after:to-transparent after:content-[''] motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-top-1 motion-safe:duration-200 sm:px-6">
           <AutoSaveInputRow
             id={`provider-${entry.config.instanceId}-name`}
             label={t('settings.providers.displayName')}
@@ -570,7 +570,7 @@ const ProviderEditor = memo(function ProviderEditor({ entry }: { entry: Provider
           maintenanceMethod &&
           !maintenanceMethod.direct &&
           maintenanceMethod.commandPreview ? (
-            <div className="border-t border-border/60 p-4 sm:px-5">
+            <div className="border-t border-edge p-4 sm:px-5">
               <Alert>
                 <AlertTitle>{t('settings.providers.manualUpdate')}</AlertTitle>
                 <AlertDescription className="space-y-2">
@@ -595,14 +595,14 @@ const ProviderEditor = memo(function ProviderEditor({ entry }: { entry: Provider
             </div>
           ) : null}
           {saveError ? (
-            <div className="border-t border-border/60 p-4 sm:px-5">
+            <div className="border-t border-edge p-4 sm:px-5">
               <Alert variant="destructive">
                 <AlertDescription>{saveError}</AlertDescription>
               </Alert>
             </div>
           ) : null}
           {!entry.isDefault ? (
-            <div className="flex items-center justify-end border-t border-border/60 px-4 py-3 sm:px-5">
+            <div className="flex items-center justify-end border-t border-edge px-4 py-3 sm:px-5">
               <AlertDialog>
                 <AlertDialogTrigger asChild>
                   <Button variant="destructive" size="xs">

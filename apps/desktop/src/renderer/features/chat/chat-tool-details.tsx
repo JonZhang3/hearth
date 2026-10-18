@@ -11,6 +11,13 @@ import type { ProviderWebSearch } from '@hearth/contracts';
 import { useChatToolWorkspace } from './chat-tool-context';
 import { resolveChatToolPresentation } from './chat-tool-presentation';
 import { resolveChatToolFileChanges, type ChatToolFileChange } from './chat-tool-diff';
+import { cn } from '@hearth/ui/lib/utils';
+
+/** Recessed, scrollable well that frames raw tool input and output. */
+const TOOL_OUTPUT_WELL_CLASS =
+  'app-scrollbar rounded-lg border border-edge bg-sunken px-3 py-2.5 [scrollbar-gutter:stable]';
+const TOOL_OUTPUT_SCROLL_CLASS =
+  'max-h-96 min-h-0 overflow-auto overscroll-x-contain overscroll-y-auto';
 
 const DiffCard = lazy(() =>
   import('../files/diff-viewer').then((module) => ({ default: module.DiffCard })),
@@ -165,7 +172,7 @@ function ToolCodeSection({
         ) : undefined
       }
     >
-      <div className="app-scrollbar max-h-96 min-h-0 overflow-auto overscroll-x-contain overscroll-y-auto rounded-lg border border-border/70 bg-muted/45 px-3 py-2.5 [scrollbar-gutter:stable]">
+      <div className={cn(TOOL_OUTPUT_WELL_CLASS, TOOL_OUTPUT_SCROLL_CLASS)}>
         <AgentCode
           code={code}
           language={language}
@@ -192,7 +199,7 @@ function CommandToolDetails({
   return (
     <div className="ml-7 mt-2 min-w-0 space-y-3 pb-1">
       <ToolOutputSection label={t('toolDetails.command')}>
-        <div className="app-scrollbar overflow-x-auto rounded-lg border border-border/70 bg-muted/45 px-3 py-2.5 [scrollbar-gutter:stable]">
+        <div className={cn(TOOL_OUTPUT_WELL_CLASS, 'overflow-x-auto')}>
           <AgentCode code={command} language="bash" className="min-w-max text-foreground/90" />
         </div>
       </ToolOutputSection>
@@ -216,7 +223,7 @@ function CommandToolDetails({
             </>
           }
         >
-          <div className="app-scrollbar max-h-96 min-h-0 overflow-auto overscroll-x-contain overscroll-y-auto rounded-lg border border-border/70 bg-muted/45 px-3 py-2.5 [scrollbar-gutter:stable]">
+          <div className={cn(TOOL_OUTPUT_WELL_CLASS, TOOL_OUTPUT_SCROLL_CLASS)}>
             {output ? (
               <AgentCode
                 code={output}

@@ -187,7 +187,7 @@ export function ProviderModelTriggerButton({
         'justify-between',
         presentation === 'composer'
           ? cn(
-              'h-8 min-w-0 gap-1.5 rounded-xl border-0 bg-transparent px-2 text-[length:var(--ui-font-size)] font-normal text-foreground/85 shadow-none hover:bg-muted hover:text-foreground disabled:text-muted-foreground',
+              'h-8 min-w-0 gap-1.5 rounded-xl border-0 bg-transparent px-2 text-[length:var(--ui-font-size)] font-normal text-foreground/85 shadow-none hover:bg-state-hover hover:text-foreground disabled:text-muted-foreground',
               compact ? 'w-8 justify-center px-0' : 'w-auto max-w-64',
             )
           : 'w-full sm:w-60',
@@ -398,7 +398,7 @@ export function ProviderModelMenuContent({
   return (
     <div className="flex h-full min-h-0">
       <nav
-        className="flex w-16 shrink-0 flex-col items-center gap-1 border-r bg-muted/25 p-2"
+        className="flex w-16 shrink-0 flex-col items-center gap-1 border-r bg-well p-2"
         aria-label={t('settings.sections.providers')}
       >
         <Button
@@ -407,7 +407,7 @@ export function ProviderModelMenuContent({
           className={cn(
             'rounded-xl',
             activeGroup === 'favorites' &&
-              'rounded-lg bg-foreground/[0.09] text-foreground ring-1 ring-foreground/20 shadow-xs hover:bg-foreground/[0.12]',
+              'bg-state-selected text-foreground hover:bg-state-active',
           )}
           title={t('settings.providers.favorite')}
           aria-label={t('settings.providers.favorite')}
@@ -426,8 +426,7 @@ export function ProviderModelMenuContent({
               size="icon-lg"
               className={cn(
                 'rounded-xl',
-                active &&
-                  'rounded-lg bg-foreground/[0.09] text-foreground ring-1 ring-foreground/20 shadow-xs hover:bg-foreground/[0.12]',
+                active && 'bg-state-selected text-foreground hover:bg-state-active',
               )}
               title={entry.config.displayName}
               aria-label={entry.config.displayName}
@@ -481,8 +480,8 @@ export function ProviderModelMenuContent({
                       role="option"
                       aria-selected={selectedRow}
                       className={cn(
-                        'flex min-w-0 flex-1 items-center rounded-md px-2 py-2 text-left outline-none hover:bg-muted focus-visible:bg-muted',
-                        row.index === activeIndex && 'bg-muted/70',
+                        'flex min-w-0 flex-1 items-center rounded-md px-2 py-2 text-left outline-none hover:bg-state-hover focus-visible:bg-state-hover',
+                        row.index === activeIndex && 'bg-state-selected',
                       )}
                       onClick={() => onChoose(item)}
                       onFocus={() => setActiveIndex(row.index)}

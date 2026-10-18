@@ -231,10 +231,7 @@ export function PdfViewer({
           </Button>
         </div>
       </div>
-      <div
-        ref={containerRef}
-        className="absolute inset-x-0 bottom-0 top-11 overflow-auto bg-muted/20"
-      >
+      <div ref={containerRef} className="absolute inset-x-0 bottom-0 top-11 overflow-auto bg-well">
         <div ref={viewerRef} className="pdfViewer" />
       </div>
     </div>

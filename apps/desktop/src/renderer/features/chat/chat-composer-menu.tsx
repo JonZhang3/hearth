@@ -206,7 +206,7 @@ export function ComposerMenu({
         shouldFilter={false}
         value={activeId}
         onValueChange={onActive}
-        className="pointer-events-auto h-auto rounded-t-2xl rounded-b-none border border-b-0 border-border/70 bg-[color-mix(in_oklab,var(--popover)_66%,transparent)] shadow-lg shadow-foreground/5 backdrop-blur-xl [--composer-menu-selection:color-mix(in_oklab,var(--foreground)_6%,var(--popover))]"
+        className="pointer-events-auto h-auto rounded-t-2xl rounded-b-none border border-b-0 border-edge bg-[color-mix(in_oklab,var(--popover)_66%,transparent)] shadow-overlay backdrop-blur-xl [--composer-menu-selection:color-mix(in_oklab,var(--foreground)_6%,var(--popover))]"
         onMouseDown={(event) => event.preventDefault()}
         onPointerMoveCapture={(event) => {
           const item =
@@ -278,7 +278,7 @@ export function ComposerMenu({
                   {item.badge ? (
                     <Badge
                       variant="outline"
-                      className="h-5 border-border/70 bg-background/30 px-2 py-0 text-[0.78em] font-normal text-muted-foreground"
+                      className="h-5 border-edge bg-background/30 px-2 py-0 text-[0.78em] font-normal text-muted-foreground"
                     >
                       {item.badge}
                     </Badge>

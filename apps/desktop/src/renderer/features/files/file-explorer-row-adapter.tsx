@@ -37,6 +37,10 @@ interface FileExplorerRowAdapterOptions {
 }
 
 /** Returns a stable DOM id for active-descendant focus semantics. */
+/** Shared by the React and pooled DOM rows; state comes from `data-context-active` and `data-ignored`. */
+export const FILE_EXPLORER_ROW_LABEL_CLASS =
+  'flex h-8 w-max min-w-full items-center gap-1 whitespace-nowrap rounded-md bg-background px-2 py-1 text-sm transition-colors hover:bg-state-hover in-data-[focus=true]:bg-state-hover data-context-active:bg-state-selected data-[ignored=true]:text-muted-foreground/60 not-in-data-[folder=true]:ps-7 [&_svg]:pointer-events-none [&_svg]:shrink-0';
+
 export function fileExplorerRowDomId(relativePath: string): string {
   return `file-explorer-row-${encodeURIComponent(relativePath)}`;
 }
@@ -67,10 +71,7 @@ export function calculateFileExplorerRowWidth(
 /** Renders the static display template reused by every physical File Explorer row. */
 function renderFileExplorerRowSlot() {
   return (
-    <div
-      data-slot="tree-item-label"
-      className="bg-background hover:bg-accent in-data-[focus=true]:bg-accent in-data-[focus=true]:text-accent-foreground flex h-8 w-max min-w-full items-center gap-1 whitespace-nowrap rounded-md px-2 py-1 text-sm transition-colors not-in-data-[folder=true]:ps-7 [&_svg]:pointer-events-none [&_svg]:shrink-0"
-    >
+    <div data-slot="tree-item-label" className={FILE_EXPLORER_ROW_LABEL_CLASS}>
       <span data-pool-chevron>
         <HugeiconsIcon
           icon={ArrowDown01Icon}
@@ -159,9 +160,7 @@ export function useFileExplorerRowAdapter(
       else slot.root.removeAttribute('aria-expanded');
       slot.root.style.paddingInlineStart = `${row.level * indent}px`;
       slot.label.dataset.ignored = row.entry.ignored ? 'true' : '';
-      slot.label.classList.toggle('bg-accent', contextActive);
-      slot.label.classList.toggle('text-accent-foreground', contextActive);
-      slot.label.classList.toggle('text-muted-foreground/60', row.entry.ignored);
+      slot.label.toggleAttribute('data-context-active', contextActive);
       slot.chevron.hidden = !isDirectory;
       slot.chevron.classList.toggle('-rotate-90', isDirectory && !expanded);
       slot.folderIcon.hidden = !isDirectory || expanded;

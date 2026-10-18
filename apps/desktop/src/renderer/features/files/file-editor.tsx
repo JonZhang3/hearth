@@ -256,7 +256,7 @@ export function FileEditor({ tab, workspacePath }: { tab: FileTab; workspacePath
 
   let body;
   if (loading && !result)
-    body = <div className="h-full animate-pulse bg-muted/20" aria-label="Loading file" />;
+    body = <div className="h-full animate-pulse bg-well" aria-label="Loading file" />;
   else if (error)
     body = (
       <div className="flex h-full flex-col items-center justify-center gap-3 p-4 text-sm text-destructive">
@@ -426,7 +426,7 @@ export function FileEditor({ tab, workspacePath }: { tab: FileTab; workspacePath
 function ViewerFallback() {
   return (
     <div
-      className="flex h-full items-center justify-center bg-muted/20 text-xs text-muted-foreground"
+      className="flex h-full items-center justify-center bg-well text-xs text-muted-foreground"
       role="status"
     >
       Loading preview...

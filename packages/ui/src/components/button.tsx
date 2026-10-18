@@ -11,7 +11,7 @@ const GROUPED = '[[data-slot=button-group]_&]';
 const buttonVariants = cva(
   [
     'group/button inline-flex shrink-0 items-center justify-center rounded-full border border-transparent text-sm font-medium tracking-[-0.006em] whitespace-nowrap select-none',
-    'outline-(length:--focus-ring-width) outline-offset-2 outline-transparent focus-visible:outline-ring/70',
+    'focus-ring',
     'transition-[color,background-color,border-color,box-shadow,scale,outline-color] duration-200 ease-[cubic-bezier(0.2,0.8,0.2,1)] hover:duration-120 active:duration-80',
     '[--btn-press:0.98] active:not-aria-[haspopup]:scale-(--btn-press) motion-reduce:[--btn-press:1]',
     `${GROUPED}:[--btn-press:1]`,

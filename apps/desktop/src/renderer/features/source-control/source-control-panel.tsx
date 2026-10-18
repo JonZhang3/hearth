@@ -684,8 +684,8 @@ function SourceSection({
       style={sectionStyle}
     >
       {resizeHandle}
-      <div className="flex h-8 shrink-0 items-center bg-background px-1 transition-colors hover:bg-accent/40">
-        <CollapsibleTrigger className="flex h-full min-w-0 flex-1 items-center gap-1 px-1.5 text-left font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset">
+      <div className="flex h-8 shrink-0 items-center bg-background px-1 transition-colors hover:bg-state-hover">
+        <CollapsibleTrigger className="flex h-full min-w-0 flex-1 items-center gap-1 px-1.5 text-left font-medium outline-none focus-visible:ring-(length:--focus-ring-width) focus-visible:ring-ring/70 focus-visible:ring-inset">
           <span data-slot="source-control-section-chevron">
             <HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={2} className="size-3.5" />
           </span>
@@ -2506,7 +2506,7 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
             <div
               tabIndex={0}
               aria-label={comparisonTooltipLabel}
-              className="min-w-0 max-w-full truncate rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="min-w-0 max-w-full truncate rounded-sm outline-none focus-visible:ring-(length:--focus-ring-width) focus-visible:ring-ring/70"
             >
               {hasComparisonMetrics ? (
                 <>
@@ -3167,7 +3167,7 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                   return (
                     <ContextMenu>
                       <ContextMenuTrigger asChild>
-                        <div className="flex h-full items-center gap-2 px-2 hover:bg-accent/60">
+                        <div className="flex h-full items-center gap-2 px-2 hover:bg-state-hover">
                           <HugeiconsIcon
                             icon={GitBranchIcon}
                             strokeWidth={1.7}
@@ -3345,7 +3345,7 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                 className="min-h-32 flex-1"
                 render={(item) => (
                   <div
-                    className="flex h-full items-center gap-2 px-2 hover:bg-accent/60"
+                    className="flex h-full items-center gap-2 px-2 hover:bg-state-hover"
                     title={
                       item.branch ? `${item.remote.name}/${item.branch}` : item.remote.fetchUrl
                     }

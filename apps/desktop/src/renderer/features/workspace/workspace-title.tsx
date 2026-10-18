@@ -182,7 +182,7 @@ export function WorkspaceTitle({
                     type="button"
                     role="option"
                     aria-selected={selected}
-                    className="relative z-10 flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[length:var(--ui-font-size)] outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    className="relative z-10 flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[length:var(--ui-font-size)] outline-none focus-visible:ring-(length:--focus-ring-width) focus-visible:ring-ring/70"
                     onClick={() => openWorkspaceAfterProject(entry.project.id)}
                   >
                     <ProjectIconView
@@ -244,7 +244,7 @@ export function WorkspaceTitle({
                     type="button"
                     role="option"
                     aria-selected={selected}
-                    className="relative z-10 flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[length:var(--ui-font-size)] outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    className="relative z-10 flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[length:var(--ui-font-size)] outline-none focus-visible:ring-(length:--focus-ring-width) focus-visible:ring-ring/70"
                     onClick={() => {
                       setWorkspaceOpen(false);
                       setPendingProjectId(undefined);

@@ -95,7 +95,11 @@ import {
   resolveFileExplorerOpenInState,
   type FileExplorerOpenInState,
 } from './file-explorer-open-in';
-import { fileExplorerRowDomId, useFileExplorerRowAdapter } from './file-explorer-row-adapter';
+import {
+  FILE_EXPLORER_ROW_LABEL_CLASS,
+  fileExplorerRowDomId,
+  useFileExplorerRowAdapter,
+} from './file-explorer-row-adapter';
 import {
   findVisibleParentPath,
   projectFileExplorerRows,
@@ -189,11 +193,8 @@ function FileExplorerEntryRow(props: FileExplorerEntryRowProps) {
       <span
         data-slot="tree-item-label"
         data-ignored={entry.ignored || undefined}
-        className={cn(
-          'bg-background hover:bg-accent in-data-[focus=true]:bg-accent in-data-[focus=true]:text-accent-foreground flex h-8 w-max min-w-full items-center gap-1 whitespace-nowrap rounded-md px-2 py-1 text-sm transition-colors not-in-data-[folder=true]:ps-7 [&_svg]:pointer-events-none [&_svg]:shrink-0',
-          contextMenuActive && 'bg-accent text-accent-foreground',
-          entry.ignored && 'text-muted-foreground/60',
-        )}
+        data-context-active={contextMenuActive || undefined}
+        className={FILE_EXPLORER_ROW_LABEL_CLASS}
       >
         {isDirectory ? (
           <HugeiconsIcon

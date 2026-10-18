@@ -369,7 +369,7 @@ export function TimelineMinimap({
           aria-valuemax={100}
           aria-valuenow={0}
           style={{ height: layout.height }}
-          className="pointer-events-auto absolute inset-x-0 top-0 cursor-grab rounded-full touch-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [[data-dragging]_&]:cursor-grabbing"
+          className="pointer-events-auto absolute inset-x-0 top-0 cursor-grab rounded-full touch-none focus-visible:outline-none focus-visible:ring-(length:--focus-ring-width) focus-visible:ring-ring/70 [[data-dragging]_&]:cursor-grabbing"
           onPointerDown={(event) => startDrag(event)}
           onKeyDown={(event) => {
             const viewport = viewportRef.current;
@@ -387,7 +387,7 @@ export function TimelineMinimap({
           }}
         />
         <div
-          className="pointer-events-none absolute left-1.5 top-0 w-3 rounded-full bg-foreground/[0.07] shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--foreground)_6%,transparent)]"
+          className="pointer-events-none absolute left-1.5 top-0 w-3 rounded-full bg-state-selected shadow-inset-edge"
           style={{ height: layout.height }}
           aria-hidden="true"
         >
@@ -419,7 +419,7 @@ export function TimelineMinimap({
               <button
                 type="button"
                 data-minimap-position={group.position}
-                className="pointer-events-auto absolute left-0 flex h-3 w-6 touch-none items-center justify-center rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="pointer-events-auto absolute left-0 flex h-3 w-6 touch-none items-center justify-center rounded-sm focus-visible:outline-none focus-visible:ring-(length:--focus-ring-width) focus-visible:ring-ring/70"
                 style={{
                   top: group.hitStart,
                   height: Math.min(12, layout.height - group.hitStart),
@@ -470,7 +470,7 @@ export function TimelineMinimap({
                     <button
                       key={anchor.row.id}
                       type="button"
-                      className="rounded-md p-2 text-left hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
+                      className="rounded-md p-2 text-left hover:bg-state-hover focus-visible:bg-state-hover focus-visible:outline-none"
                       onClick={() => selectAnchor(anchor)}
                     >
                       {preview(anchor)}

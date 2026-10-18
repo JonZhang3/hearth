@@ -12,7 +12,8 @@ import {
 } from '@hugeicons/core-free-icons';
 import type { ChatBranchInput, ChatDraftDocument, ChatMessage } from '@hearth/contracts';
 import { Button } from '@hearth/ui/components/button';
-import { Textarea } from '@hearth/ui/components/textarea';
+import { Textarea, textareaBareClassName } from '@hearth/ui/components/textarea';
+import { cn } from '@hearth/ui/lib/utils';
 import { Spinner } from '@hearth/ui/components/spinner';
 import { ChatComposerAttachments } from './chat-composer';
 import { importChatPastedAttachments } from './chat-attachment-import';
@@ -340,7 +341,7 @@ export function ChatMessageEditor({ message }: { message: ChatMessage }) {
     !document?.contexts.length;
   return (
     <div
-      className="flex min-h-28 w-full flex-col gap-3 rounded-[22px] bg-foreground/10 p-3 text-foreground"
+      className="flex min-h-28 w-full flex-col gap-3 rounded-[22px] bg-state-active p-3 text-foreground"
       data-chat-message-editor
       onPaste={(event) => {
         const files = Array.from(event.clipboardData.files);
@@ -356,7 +357,7 @@ export function ChatMessageEditor({ message }: { message: ChatMessage }) {
         onUpdate={(update) => setDocument((current) => (current ? update(current) : current))}
       />
       <Textarea
-        className="min-h-12 resize-none rounded-none border-0 bg-transparent p-0 shadow-none hover:border-transparent focus-visible:border-transparent focus-visible:outline-transparent disabled:bg-transparent dark:bg-transparent dark:disabled:bg-transparent"
+        className={cn(textareaBareClassName, 'min-h-12 resize-none p-0')}
         autoFocus
         value={content}
         disabled={pending}
@@ -397,7 +398,7 @@ export function ChatMessageEditor({ message }: { message: ChatMessage }) {
           <Button
             variant="outline"
             size="sm"
-            className="rounded-xl border-border bg-transparent shadow-none dark:bg-transparent"
+            className="rounded-xl border-border bg-transparent shadow-none"
             disabled={pending}
             onClick={() => void cancel()}
           >

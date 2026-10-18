@@ -222,8 +222,8 @@ export function ProjectIconPicker({
                   aria-pressed={color === item}
                   onClick={() => setColor(item)}
                   className={cn(
-                    'flex size-8 items-center justify-center rounded-full outline-none ring-offset-background transition-transform hover:scale-105 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2',
-                    color === item && 'bg-accent',
+                    'flex size-8 items-center justify-center rounded-full outline-none ring-offset-background transition-transform hover:scale-105 focus-visible:ring-(length:--focus-ring-width) focus-visible:ring-ring/70 focus-visible:ring-offset-2',
+                    color === item && 'bg-state-selected',
                   )}
                 >
                   <span className={cn('size-5 rounded-full', projectIconSwatchClass(item))} />
@@ -239,8 +239,8 @@ export function ProjectIconPicker({
                   aria-label={t(`navigation.projectIcon.names.${name}`)}
                   onClick={() => select({ kind: 'icon', name, color })}
                   className={cn(
-                    'flex size-9 items-center justify-center rounded-md outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring',
-                    value.kind === 'icon' && value.name === name && 'bg-accent',
+                    'flex size-9 items-center justify-center rounded-md outline-none hover:bg-state-hover focus-visible:ring-(length:--focus-ring-width) focus-visible:ring-ring/70',
+                    value.kind === 'icon' && value.name === name && 'bg-state-selected',
                   )}
                 >
                   <ProjectIconView

@@ -120,7 +120,7 @@ export function ScriptsControl({
                 return (
                   <div
                     key={script.id}
-                    className="flex items-center gap-1 rounded-md focus-within:bg-accent"
+                    className="flex items-center gap-1 rounded-md focus-within:bg-state-hover"
                   >
                     <DropdownMenuItem
                       className="min-w-0 flex-1"

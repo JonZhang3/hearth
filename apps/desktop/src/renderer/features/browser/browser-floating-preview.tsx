@@ -152,7 +152,7 @@ export function BrowserFloatingPreview({
     <section
       ref={rootRef}
       aria-label={t('browser.floatingPreview')}
-      className="pointer-events-none absolute overflow-visible rounded-xl bg-muted shadow-2xl"
+      className="pointer-events-none absolute overflow-visible rounded-xl bg-muted shadow-overlay"
       style={
         preview.position
           ? {
@@ -197,7 +197,7 @@ export function BrowserFloatingPreview({
         data-workspace-browser-floating-anchor={tab.id}
         className="absolute inset-x-0 top-8 bottom-0 rounded-b-xl"
       />
-      <div className="pointer-events-none absolute inset-x-0 top-8 bottom-0 z-20 rounded-b-xl ring-1 ring-inset ring-border/80" />
+      <div className="pointer-events-none absolute inset-x-0 top-8 bottom-0 z-20 rounded-b-xl ring-1 ring-inset ring-edge" />
       <button
         type="button"
         aria-label={t('browser.resizeFloatingPreview')}

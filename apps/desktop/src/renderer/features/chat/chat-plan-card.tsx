@@ -192,7 +192,7 @@ export function ChatPlanCard({
     <section
       ref={rootRef}
       data-chat-plan
-      className="rounded-[24px] border border-border/80 bg-card/70 p-4 sm:p-5"
+      className="rounded-[24px] border border-edge-strong bg-raised p-4 sm:p-5"
     >
       {/* Match the header's negative top margin without changing the card's layout. Otherwise
           the header sticks one padding-width before the observer gives it a background. */}
@@ -203,7 +203,7 @@ export function ChatPlanCard({
         // scrolling beneath it, then re-inset so the header itself does not move.
         className={cn(
           'sticky top-0 z-10 -mx-4 -mt-4 rounded-t-[24px] border-b px-4 pb-4 pt-4 transition-colors duration-150 sm:-mx-5 sm:-mt-5 sm:px-5 sm:pt-5',
-          headerStuck ? 'border-border/60 bg-card/95 backdrop-blur-md' : 'border-transparent',
+          headerStuck ? 'border-edge bg-raised/95 backdrop-blur-md' : 'border-transparent',
         )}
       >
         <div className="flex items-center justify-between gap-3">

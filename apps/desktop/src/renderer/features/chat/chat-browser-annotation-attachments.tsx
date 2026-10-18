@@ -143,7 +143,7 @@ export function BrowserAnnotationAttachments({
                 type="button"
                 variant="ghost"
                 size="icon-xs"
-                className="rounded-full bg-background hover:bg-background focus-visible:bg-muted focus-visible:ring-0 dark:hover:bg-background"
+                className="rounded-full bg-background hover:bg-background focus-visible:bg-state-hover focus-visible:outline-transparent"
                 aria-label={t('chatComposer.removeAllAnnotations')}
                 onPointerEnter={cancelClose}
                 onClick={(event) => {
@@ -174,7 +174,7 @@ export function BrowserAnnotationAttachments({
           return (
             <div
               key={context.id}
-              className={index ? 'border-t border-border/70 px-2 py-3' : 'px-2 pb-3 pt-1'}
+              className={index ? 'border-t border-edge px-2 py-3' : 'px-2 pb-3 pt-1'}
             >
               <div className="flex min-w-0 items-start gap-2">
                 {image ? <BrowserAnnotationThumbnail threadId={threadId} image={image} /> : null}

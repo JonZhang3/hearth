@@ -189,7 +189,7 @@ export function CsvViewer({
               <div
                 role="row"
                 key={virtualRow.key}
-                className="absolute left-0 top-0 grid hover:bg-accent/40"
+                className="absolute left-0 top-0 grid hover:bg-state-hover"
                 style={{
                   gridTemplateColumns: grid,
                   height: ROW_HEIGHT,

@@ -207,7 +207,7 @@ export function MonacoFindWidget({
   return (
     <div
       ref={panelRef}
-      className="absolute top-2 right-2 z-20 grid w-[min(28rem,calc(100%-1rem))] grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-1 rounded-lg border bg-popover p-1.5 text-popover-foreground shadow-md @3xl/find-editor:w-[min(32rem,calc(100%-1rem))] @3xl/find-editor:grid-cols-[auto_minmax(0,1fr)_auto_auto_auto]"
+      className="absolute top-2 right-2 z-20 grid w-[min(28rem,calc(100%-1rem))] grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-1 rounded-lg border bg-popover p-1.5 text-popover-foreground shadow-overlay @3xl/find-editor:w-[min(32rem,calc(100%-1rem))] @3xl/find-editor:grid-cols-[auto_minmax(0,1fr)_auto_auto_auto]"
       role="search"
       aria-label={t('editor.find')}
     >

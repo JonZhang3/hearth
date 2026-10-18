@@ -57,10 +57,10 @@ export function Checkbox({
         data-state={checked ? 'checked' : indeterminate ? 'indeterminate' : 'unchecked'}
         className={cn(
           'inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md border shadow-whisper transition-[color,background-color,border-color,box-shadow,outline-color] duration-200',
-          'outline-(length:--focus-ring-width) outline-offset-2 outline-transparent focus-visible:outline-ring/70',
+          'focus-ring',
           'disabled:cursor-not-allowed disabled:opacity-60',
           showMark
-            ? 'border-primary bg-primary text-primary-foreground shadow-[inset_0_1px_0_rgb(255_255_255/0.16)]'
+            ? 'border-primary bg-primary text-primary-foreground shadow-inset-highlight'
             : 'border-foreground/20 bg-raised hover:border-foreground/30',
         )}
       >

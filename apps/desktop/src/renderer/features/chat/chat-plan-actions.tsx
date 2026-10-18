@@ -4,7 +4,8 @@ import { HugeiconsIcon } from '@hugeicons/react';
 import { Edit02Icon } from '@hugeicons/core-free-icons';
 import type { ChatMessageId, ThreadId } from '@hearth/contracts';
 import { Button } from '@hearth/ui/components/button';
-import { Textarea } from '@hearth/ui/components/textarea';
+import { Textarea, textareaBareClassName } from '@hearth/ui/components/textarea';
+import { cn } from '@hearth/ui/lib/utils';
 import { useAppStore } from '../../store/app-store';
 import { ChatComposerBanner } from './chat-composer-banner';
 
@@ -51,7 +52,7 @@ export function ChatPlanActions({
     <div className="text-[length:var(--ui-font-size)]">
       <div
         aria-label={t('chatResponse.planFollowUp')}
-        className="rounded-[22px] border border-border/80 bg-card p-3 shadow-sm dark:shadow-none"
+        className="rounded-[22px] border border-edge-strong bg-card p-3 shadow-raised"
       >
         <div className="mb-2 grid min-h-6 grid-cols-[minmax(0,1fr)_auto] items-start gap-2">
           <h3 className="min-w-0 pt-0.5 font-medium leading-5 text-foreground">
@@ -89,7 +90,7 @@ export function ChatPlanActions({
             <span>{t('planUi.implementNew')}</span>
           </Button>
         </div>
-        <div className="mt-2 flex items-end gap-2 rounded-xl bg-muted/45 px-2.5 py-1.5">
+        <div className="mt-2 flex items-end gap-2 rounded-xl bg-sunken px-2.5 py-1.5">
           <span
             className="mt-1 grid size-6 shrink-0 self-start place-items-center rounded-full border border-border bg-background text-muted-foreground"
             aria-hidden="true"
@@ -102,7 +103,10 @@ export function ChatPlanActions({
             disabled={disabled}
             aria-label={t('planUi.feedbackPlaceholder')}
             placeholder={t('planUi.feedbackPlaceholder')}
-            className="app-scrollbar max-h-48 min-h-8 min-w-0 flex-1 resize-none overflow-y-auto border-0 bg-transparent px-1 py-1.5 text-[length:var(--ui-font-size)] shadow-none hover:border-transparent focus-visible:border-transparent focus-visible:outline-transparent md:text-[length:var(--ui-font-size)] dark:bg-transparent"
+            className={cn(
+              textareaBareClassName,
+              'app-scrollbar max-h-48 min-h-8 min-w-0 flex-1 resize-none overflow-y-auto px-1 py-1.5 text-[length:var(--ui-font-size)] md:text-[length:var(--ui-font-size)]',
+            )}
             onChange={(event) => useAppStore.getState().setChatDraft(threadId, event.target.value)}
             onKeyDown={handleFeedbackKeyDown}
           />
