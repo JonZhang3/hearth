@@ -8,8 +8,7 @@ const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'hearth-terminal-test-')
 const log = fs.openSync(path.join(directory, 'diagnostics.log'), 'a');
 const hash = require('node:crypto').createHash('sha256');
 for (const file of [
-  'terminal-wheel.ts',
-  'terminal-wheel-throttle.ts',
+  'terminal-clipboard.ts',
   'terminal-input.ts',
   'terminal-output-scheduler.ts',
   'terminal-tab-view.tsx',

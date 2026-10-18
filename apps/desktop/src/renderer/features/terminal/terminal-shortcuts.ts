@@ -1,3 +1,4 @@
+import { TERMINAL_APPLICATION_COPY } from './terminal-clipboard';
 import { matchesKeyboardShortcut } from '../shortcuts/shortcut-registry';
 
 export type TerminalShortcutAction =
@@ -31,8 +32,13 @@ export function resolveTerminalShortcutAction(
   event: TerminalShortcutEvent,
   platform: string,
   keyboardFlags = 0,
+  copyContext = { hasSelection: true, applicationCopy: false },
 ): TerminalShortcutAction | undefined {
-  if (matchesKeyboardShortcut('terminal.copy', event, platform)) return { kind: 'copy' };
+  if (matchesKeyboardShortcut('terminal.copy', event, platform)) {
+    if (copyContext.hasSelection) return { kind: 'copy' };
+    if (copyContext.applicationCopy) return { kind: 'input', data: TERMINAL_APPLICATION_COPY };
+    return undefined;
+  }
   if (matchesKeyboardShortcut('terminal.selectAll', event, platform)) return { kind: 'select-all' };
   if (matchesKeyboardShortcut('terminal.find', event, platform)) return { kind: 'find' };
   if (event.key === 'Enter' && !event.altKey && !event.metaKey) {

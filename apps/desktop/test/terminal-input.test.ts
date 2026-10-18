@@ -126,33 +126,3 @@ test('pipelines four ordered batches and waits for all acknowledgments', async (
   await finished;
   expect(drained).toBe(true);
 });
-
-test('transient scrolling yields to typing and never queues behind a pending RPC', async () => {
-  const writes: string[] = [];
-  let release!: () => void;
-  const blocked = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  const queue = new TerminalInputQueue(
-    async (_id, data) => {
-      writes.push(data);
-      if (writes.length === 1) await blocked;
-    },
-    () => true,
-    () => {},
-  );
-  queue.enqueueTransient('one', 'obsolete-wheel');
-  queue.discardTransient();
-  queue.enqueue('one', 'typing');
-  queue.enqueueTransient('one', 'wheel-behind-key');
-  await Promise.resolve();
-  expect(queue.canAcceptTransient()).toBe(false);
-  queue.enqueueTransient('one', 'wheel-behind-rpc');
-  release();
-  await queue.waitForDrain();
-  expect(writes).toEqual(['typing']);
-  expect(queue.canAcceptTransient()).toBe(true);
-  queue.enqueueTransient('one', 'fresh-wheel');
-  await queue.waitForDrain();
-  expect(writes).toEqual(['typing', 'fresh-wheel']);
-});

@@ -45,7 +45,7 @@ function schedule(scheduler: TerminalOutputScheduler): void {
 /** Shares a cooperative foreground-first drain; credits follow parsing, never enqueueing. */
 export class TerminalOutputScheduler {
   private pending: PendingWrite[] = [];
-  private inFlight = false;
+  private inFlightBytes = 0;
   private generation = 0;
   private disposed = false;
   private watchdog: ReturnType<typeof setTimeout> | undefined;
@@ -68,11 +68,11 @@ export class TerminalOutputScheduler {
     );
     this.options.observe?.('renderer-queued', { pending: this.pending.length });
     if (!parts.length) done?.();
-    if (!this.inFlight && this.pending.length) schedule(this);
+    if (this.pending.length && this.inFlightBytes < 128 * 1024) schedule(this);
   }
 
   flush(): Promise<void> {
-    if (!this.pending.length && !this.inFlight) return Promise.resolve();
+    if (!this.pending.length && !this.inFlightBytes) return Promise.resolve();
     return new Promise((resolve, reject) => this.waiters.push({ resolve, reject }));
   }
 
@@ -80,7 +80,7 @@ export class TerminalOutputScheduler {
   reset(): void {
     this.generation++;
     this.pending = [];
-    this.inFlight = false;
+    this.inFlightBytes = 0;
     ready.delete(this);
     clearTimeout(this.watchdog);
     this.watchdog = undefined;
@@ -93,7 +93,7 @@ export class TerminalOutputScheduler {
   }
 
   drain(): void {
-    if (this.disposed || this.inFlight || !this.pending.length) return;
+    if (this.disposed || this.inFlightBytes >= 128 * 1024 || !this.pending.length) return;
     const first = this.pending.shift()!;
     let data = first.data;
     let bytes = new TextEncoder().encode(data).length;
@@ -108,7 +108,7 @@ export class TerminalOutputScheduler {
       if (next.done) completed.push(next.done);
     }
     const generation = this.generation;
-    this.inFlight = true;
+    this.inFlightBytes += bytes;
     const fail = (reason: unknown) => {
       if (generation !== this.generation || this.disposed) return;
       for (const waiter of this.waiters.splice(0)) waiter.reject(reason);
@@ -123,18 +123,21 @@ export class TerminalOutputScheduler {
       }
       fail(new Error('Terminal output parser stopped responding.'));
     };
-    this.watchdog = setTimeout(watch, 2000);
+    if (this.watchdog === undefined) this.watchdog = setTimeout(watch, 2000);
     try {
       this.options.observe?.('renderer-parse-start', { pending: this.pending.length, bytes });
       this.target.write(data, () => {
         if (generation !== this.generation || this.disposed) return;
         clearTimeout(this.watchdog);
         this.watchdog = undefined;
-        this.inFlight = false;
+        this.inFlightBytes -= bytes;
+        if (this.inFlightBytes) this.watchdog = setTimeout(watch, 2000);
         for (const done of completed) done();
         if (this.pending.length) schedule(this);
-        else for (const waiter of this.waiters.splice(0)) waiter.resolve();
+        else if (!this.inFlightBytes) for (const waiter of this.waiters.splice(0)) waiter.resolve();
       });
+      if (generation === this.generation && this.pending.length && this.inFlightBytes < 128 * 1024)
+        schedule(this);
     } catch (reason) {
       fail(reason);
     }

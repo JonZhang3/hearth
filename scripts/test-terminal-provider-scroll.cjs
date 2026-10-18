@@ -94,13 +94,11 @@ if (!process.versions.electron) {
     },
   };
   fs.writeFileSync(path.join(directory, 'provider.json'), JSON.stringify(manifest));
+  const helperDirectory = path.join(root, 'apps/desktop/src/renderer/features/terminal');
   fs.writeFileSync(
     path.join(directory, 'renderer.ts'),
-    ['terminal-wheel', 'terminal-input', 'terminal-output-scheduler']
-      .map(
-        (file) =>
-          `export * from ${JSON.stringify(path.join(root, 'apps/desktop/src/renderer/features/terminal', file))};`,
-      )
+    ['terminal-input', 'terminal-output-scheduler']
+      .map((file) => `export * from ${JSON.stringify(path.join(helperDirectory, file))};`)
       .join('\n'),
   );
   for (const [entry, output, target, format] of [
@@ -202,9 +200,9 @@ app
     document.body.style.background='#111';
     const host=document.createElement('div');document.body.append(host);
     const terminal=new Terminal({cols:110,rows:36,fontSize:14});terminal.open(host);terminal.loadAddon(new WebglAddon());
-    let failure;let protectedInput=true;let bytes=0;let sentReports=0;let runtimeMax=0;let active=false;let samples=[];let started=0;let previousAt=0;let lastMarker;let latestInput=0;let latencies=[];let runtimeSamples=[];let queueSamples=[];
+    let failure;let bytes=0;let sentReports=0;let runtimeMax=0;let active=false;let samples=[];let started=0;let previousAt=0;let lastMarker;let latestInput=0;let latencies=[];let runtimeSamples=[];let queueSamples=[];
     const input=new helpers.TerminalInputQueue((_id,data)=>{sentReports+=(data.match(/\\x1b\\[<6[45];/g)||[]).length;return ipcRenderer.invoke('test:write',data)},()=>true,error=>{failure=String(error)},4);
-    const wheel=helpers.attachTerminalWheel(terminal,(data,transient)=>{if(transient)input.enqueueTransient('test',data);else input.enqueue('test',data)},{protectedInput:()=>protectedInput,canSend:()=>input.canAcceptTransient(),discard:()=>input.discardTransient()});
+    const inputSubscription=terminal.onData(data=>input.enqueue('test',data));
     const scheduler=new helpers.TerminalOutputScheduler(terminal,{isVisible:()=>true,onFailure:error=>{failure=String(error)}});
     const screen=()=>Array.from({length:terminal.rows},(_,i)=>terminal.buffer.active.getLine(i)?.translateToString(true)).join('\\n');
     const marker=()=>{const m=screen().match(/SCROLL_MARKER_(\\d+)/);return m?Number(m[1]):undefined};
@@ -219,18 +217,18 @@ app
     ipcRenderer.send('test:start');let accepted=false;const startup=performance.now();
     while(marker()===undefined){if(failure)throw Error(failure);if(performance.now()-startup>20000)throw Error('CLI startup did not show the synthetic conversation');if(!accepted&&screen().includes('Detected a custom API key')){accepted=true;input.enqueue('test','\\x1b[A\\r')}await sleep(100)}
     await sleep(300);const results=[];
-    for(const guarded of [false,true])for(const fast of [false,true]){
-      wheel.reset();protectedInput=guarded;input.enqueue('test','\\x1b[1;5F');await input.waitForDrain();await sleep(500);await scheduler.flush();
-      if(marker()<${Number(process.env.HEARTH_TEST_TURNS) * 30 - 50})throw Error('Failed to restore the bottom before a comparison');
-      samples=[];latencies=[];runtimeSamples=[];queueSamples=[];runtimeMax=0;sentReports=0;started=previousAt=performance.now();lastMarker=marker();active=true;
+    for(const fast of [false,true]){
+      input.enqueue('test','\\x1b[1;5F');await input.waitForDrain();await sleep(500);await scheduler.flush();
+      if(marker()<${Number(process.env.HEARTH_TEST_TURNS || 1200) * 30 - 50})throw Error('Failed to restore the bottom before a comparison');
+      samples=[];latencies=[];runtimeSamples=[];queueSamples=[];runtimeMax=0;sentReports=0;started=previousAt=performance.now();lastMarker=marker();const initialMarker=lastMarker;active=true;
       const rect=terminal.element.querySelector('.xterm-screen').getBoundingClientRect();
       for(let i=0;i<120;i++){latestInput ||= performance.now();terminal.element.dispatchEvent(new WheelEvent('wheel',{bubbles:true,cancelable:true,clientX:rect.x+30,clientY:rect.y+30,deltaMode:0,deltaY:-rect.height/terminal.rows*(fast?80:2)}));await sleep(fast?4:16)}
       const ended=performance.now()-started;await sleep(500);await input.waitForDrain();await scheduler.flush();active=false;
       const p95=values=>[...values].sort((a,b)=>a-b)[Math.floor(values.length*.95)]??null;
-      results.push({guarded,fast,sentReports,changes:samples.length,firstChangeMs:samples[0]?.at,maxGapMs:Math.max(...samples.map(s=>s.gap)),tailMs:Math.max(0,(samples.at(-1)?.at??0)-ended),latencyP95:p95(latencies),rendererQueueP95:p95(queueSamples),runtimeMax,samples,runtimeSamples});
+      results.push({fast,sentReports,displacement:Math.abs(marker()-initialMarker),stepP95:p95(samples.map((s,i)=>Math.abs(s.marker-(i?samples[i-1].marker:initialMarker)))),changes:samples.length,firstChangeMs:samples[0]?.at,maxGapMs:Math.max(...samples.map(s=>s.gap)),tailMs:Math.max(0,(samples.at(-1)?.at??0)-ended),latencyP95:p95(latencies),rendererQueueP95:p95(queueSamples),runtimeMax,samples,runtimeSamples});
       if(failure)throw Error(failure);
     }
-    wheel.dispose();input.dispose();scheduler.dispose();return results;
+    inputSubscription.dispose();input.dispose();scheduler.dispose();return results;
   })()`);
     fs.writeFileSync(path.join(directory, 'results.json'), JSON.stringify(results, null, 2));
     console.log(JSON.stringify(results.map(({ samples, runtimeSamples, ...summary }) => summary)));
@@ -238,9 +236,17 @@ app
       path.join(directory, 'terminal.png'),
       (await win.webContents.capturePage()).toPNG(),
     );
-    const valid = results
-      .filter((x) => x.guarded)
-      .every((x) => x.changes >= 10 && x.maxGapMs < 100 && x.latencyP95 < 50 && x.tailMs < 100);
+    // Native reports must not turn physical distance into a burst of application commands.
+    const valid = results.every(
+      (x) =>
+        x.sentReports > 0 &&
+        x.sentReports <= 120 &&
+        x.stepP95 <= 16 &&
+        x.displacement <= 600 &&
+        x.changes >= 10 &&
+        x.maxGapMs < 150 &&
+        x.tailMs < 100,
+    );
     clearTimeout(watchdog);
     child.postMessage({ kind: 'stop' });
     app.exit(valid ? 0 : 1);

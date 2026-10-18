@@ -118,3 +118,32 @@ test('visible parser stalls are detected without repeated recovery loops', async
   expect(errors).toHaveLength(1);
   scheduler.dispose();
 });
+
+test('pipelines ordinary output with bounded parser backlog and flush waits for every credit', async () => {
+  const callbacks: Array<() => void> = [];
+  let credits = 0;
+  const scheduler = new TerminalOutputScheduler(
+    {
+      write(_data, done) {
+        callbacks.push(done);
+      },
+    },
+    { isVisible: () => true, onFailure: () => {} },
+  );
+  for (let i = 0; i < 12; i++) scheduler.write('a'.repeat(16384), () => credits++);
+  await tick();
+  expect(callbacks).toHaveLength(8);
+  expect(credits).toBe(0);
+  let flushed = false;
+  const flushing = scheduler.flush().then(() => {
+    flushed = true;
+  });
+  for (const callback of callbacks.splice(0)) callback();
+  await tick();
+  expect(callbacks).toHaveLength(4);
+  expect(flushed).toBe(false);
+  for (const callback of callbacks) callback();
+  await flushing;
+  expect(credits).toBe(12);
+  scheduler.dispose();
+});

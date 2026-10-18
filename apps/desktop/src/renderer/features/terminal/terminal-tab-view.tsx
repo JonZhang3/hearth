@@ -65,7 +65,11 @@ import { matchesPointerShortcut } from '../shortcuts/shortcut-registry';
 import { createStableTerminalFitScheduler } from './terminal-fit-scheduler';
 import { terminalExitMarker } from './terminal-exit-marker';
 import { TerminalInputQueue } from './terminal-input';
-import { attachTerminalWheel } from './terminal-wheel';
+import {
+  attachTerminalClipboard,
+  preserveTerminalSelectionOnRightClick,
+  TERMINAL_APPLICATION_COPY,
+} from './terminal-clipboard';
 import { TerminalOutputScheduler } from './terminal-output-scheduler';
 import {
   createTerminalGeometryStability,
@@ -222,8 +226,10 @@ export function TerminalTabView({
   const clearRef = useRef<() => Promise<void>>(async () => undefined);
   const linkMenuInvocationRef = useRef(false);
   const pendingSelectAllRef = useRef(false);
+  const menuSelectionRef = useRef('');
+  const applicationCopyRef = useRef<(() => void) | undefined>(undefined);
+  const canCopyApplicationRef = useRef<() => boolean>(() => false);
   const activeRef = useRef(active);
-  const resetWheelRef = useRef<() => void>(() => undefined);
   const releaseAgentLaunchRef = useRef<() => void>(() => undefined);
   const onDefaultTitleResolvedRef = useRef(onDefaultTitleResolved);
   const onParkReadyChangeRef = useRef(onParkReadyChange);
@@ -348,16 +354,22 @@ export function TerminalTabView({
     [openSystemLink],
   );
 
-  const copySelection = useCallback(async () => {
-    const selection = terminalRef.current?.getSelection();
-    if (!selection) return;
-    await window.hearth.clipboard.writeText(selection);
+  const copySelection = useCallback(async (savedText?: string) => {
+    const selection = savedText ?? terminalRef.current?.getSelection();
+    if (!selection) {
+      if (canCopyApplicationRef.current()) applicationCopyRef.current?.();
+      return;
+    }
+    try {
+      await window.hearth.clipboard.writeText(selection);
+    } catch (reason) {
+      setError(userErrorMessage(reason, 'workspaceErrors.terminalInputFailed'));
+    }
   }, []);
 
   useEffect(() => {
     const sessionId = sessionIdRef.current;
     if (!sessionId) return;
-    if (!active) resetWheelRef.current();
     terminalTrace?.record('visibility', { sessionId, visible: active });
     void window.hearth.terminal.setVisibility({ sessionId, visible: active }).then(() => {
       if (activeRef.current) releaseAgentLaunchRef.current();
@@ -475,6 +487,7 @@ export function TerminalTabView({
     const terminal = new Terminal({
       vtExtensions: { kittyKeyboard: platform !== 'win32' || pane.target.kind !== 'local' },
       cursorBlink: true,
+      macOptionClickForcesSelection: true,
       fontFamily: codeFontFamilyRef.current,
       fontSize: codeFontSizeRef.current,
       fontWeight: '400',
@@ -534,24 +547,24 @@ export function TerminalTabView({
     });
     terminal.loadAddon(links);
     terminal.open(host);
-    const wheel = attachTerminalWheel(
-      terminal,
-      (data, transient) => {
-        if (!sessionId || !writable) return;
-        if (transient) inputQueue.enqueueTransient(sessionId, data);
-        else inputQueue.enqueue(sessionId, data);
-      },
-      {
-        protectedInput: () => agentKind === 'claude',
-        isActive: () => activeRef.current && writable,
-        canSend: () => inputQueue.canAcceptTransient(),
-        discard: () => inputQueue.discardTransient(),
-        observe: terminalTrace
-          ? (stage, count) => terminalTrace?.record(stage, { sessionId, count })
-          : undefined,
-      },
-    );
-    resetWheelRef.current = wheel.reset;
+    // Keep application mouse reports in xterm's native order and cadence.
+    const inputSubscription = terminal.onData((data) => {
+      if (sessionId && writable) inputQueue.enqueue(sessionId, data);
+    });
+    canCopyApplicationRef.current = () =>
+      agentKind === 'claude' && writable && terminal.modes.mouseTrackingMode !== 'none';
+    applicationCopyRef.current = () => {
+      if (!sessionId || !canCopyApplicationRef.current()) return;
+      inputQueue.enqueue(sessionId, TERMINAL_APPLICATION_COPY);
+    };
+    const clipboard = attachTerminalClipboard(terminal, {
+      isLive: () => !disposed && hydrated && activeRef.current && writable,
+      writeText: (text) => window.hearth.clipboard.writeText(text),
+      onError: (reason) =>
+        setError(userErrorMessage(reason, 'workspaceErrors.terminalInputFailed')),
+    });
+    host.addEventListener('mousedown', preserveTerminalSelectionOnRightClick, true);
+    host.addEventListener('mouseup', preserveTerminalSelectionOnRightClick, true);
     let syncStarted: number | undefined;
     const traceParsed = terminalTrace
       ? terminal.onWriteParsed(() => {
@@ -657,6 +670,7 @@ export function TerminalTabView({
         event,
         platform,
         keyboardModeRef.current.currentFlags,
+        { hasSelection: terminal.hasSelection(), applicationCopy: canCopyApplicationRef.current() },
       );
       if (!action) return true;
       event.preventDefault();
@@ -793,7 +807,6 @@ export function TerminalTabView({
       const generation = outputLifecycle.beginHydration();
       if (generation === undefined) return false;
       hydrated = false;
-      wheel.reset();
       outputScheduler.reset();
       onParkReadyChangeRef.current(false);
       const snapshot = await window.hearth.terminal.getSnapshot({ sessionId: id });
@@ -922,7 +935,6 @@ export function TerminalTabView({
         hydrated = false;
         exit = undefined;
         exitRenderedGeneration = undefined;
-        wheel.reset();
         outputScheduler.reset();
         outputLifecycle.invalidate();
         pendingData.length = 0;
@@ -935,7 +947,6 @@ export function TerminalTabView({
         return;
       }
       if (event.type === 'terminal.sessionChanged' && event.session.id === sessionId) {
-        if (agentKind !== event.session.agent?.kind) wheel.reset();
         agentKind = event.session.agent?.kind;
         writable = event.session.state === 'running';
         writableRef.current = writable;
@@ -1327,12 +1338,16 @@ export function TerminalTabView({
       resizeObserver.disconnect();
       outputScheduler.dispose();
       inputQueue.dispose();
-      resetWheelRef.current = () => undefined;
       traceParsed?.dispose();
       traceRender?.dispose();
       longTasks?.disconnect();
       terminalTrace?.flush();
-      wheel.dispose();
+      clipboard.dispose();
+      host.removeEventListener('mousedown', preserveTerminalSelectionOnRightClick, true);
+      host.removeEventListener('mouseup', preserveTerminalSelectionOnRightClick, true);
+      applicationCopyRef.current = undefined;
+      canCopyApplicationRef.current = () => false;
+      inputSubscription.dispose();
       releaseAgentLaunchRef.current = () => undefined;
       resizeDisposable.dispose();
       scrollDisposable.dispose();
@@ -1382,6 +1397,9 @@ export function TerminalTabView({
             ref={menuTriggerRef}
             className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden p-1 pb-[var(--radius-2xl)]"
             style={{ backgroundColor: 'var(--background)', color: terminalTheme.foreground }}
+            onContextMenuCapture={() => {
+              menuSelectionRef.current = terminalRef.current?.getSelection() ?? '';
+            }}
             onContextMenu={() => {
               if (!linkMenuInvocationRef.current) setMenuMode({ kind: 'terminal' });
             }}
@@ -1485,17 +1503,17 @@ export function TerminalTabView({
                   <ShortcutKbd className="ml-auto" commandId="terminal.find" />
                 </ContextMenuItem>
                 <ContextMenuItem
-                  disabled={!terminalRef.current?.hasSelection()}
-                  onSelect={() => void copySelection()}
+                  disabled={!menuSelectionRef.current && !canCopyApplicationRef.current()}
+                  onSelect={() => void copySelection(menuSelectionRef.current)}
                 >
                   <HugeiconsIcon icon={CopyIcon} />
                   {t('terminal.copy', { defaultValue: 'Copy' })}
                   <ShortcutKbd className="ml-auto" commandId="terminal.copy" />
                 </ContextMenuItem>
                 <ContextMenuItem
-                  disabled={!terminalRef.current?.hasSelection()}
+                  disabled={!menuSelectionRef.current}
                   onSelect={() => {
-                    const text = terminalRef.current?.getSelection();
+                    const text = menuSelectionRef.current;
                     if (text)
                       requestChatContext(workspaceId, {
                         kind: 'terminal',

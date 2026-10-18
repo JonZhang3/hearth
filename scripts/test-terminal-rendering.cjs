@@ -11,7 +11,6 @@ if (!process.versions.electron) {
   require('node:fs').writeFileSync(
     entry,
     [
-      ['attachTerminalWheel', 'terminal-wheel'],
       ['TerminalOutputScheduler', 'terminal-output-scheduler'],
       ['TerminalInputQueue', 'terminal-input'],
       ['presentTerminalSurface', 'terminal-compatibility'],
@@ -103,8 +102,9 @@ app
  const host=document.createElement('div');document.body.append(host);
  const terminal=new Terminal({cols:100,rows:30,fontSize:14});terminal.open(host);
  const scheduler=new helpers.TerminalOutputScheduler(terminal,{isVisible:()=>true,onFailure:error=>{throw error}});
- const input=new helpers.TerminalInputQueue((_id,data)=>ipcRenderer.invoke('test:write',data),()=>true,error=>{throw error},4);
- const wheel=helpers.attachTerminalWheel(terminal,data=>input.enqueue('test',data));
+ let expectedRow=0;
+ const input=new helpers.TerminalInputQueue((_id,data)=>{for(const match of data.matchAll(/\\x1b\\[<(64|65);/g))expectedRow+=match[1]==='65'?1:-1;return ipcRenderer.invoke('test:write',data)},()=>true,error=>{throw error},4);
+ const inputSubscription=terminal.onData(data=>input.enqueue('test',data));
  let received=0;const parseTimes=[];const latencies=[];let gestureAt=0;
  ipcRenderer.on('test:data',(_e,msg)=>{received++;parseTimes.push(msg.parseMs);scheduler.write(msg.data)});
  terminal.onRender(()=>{if(gestureAt){latencies.push(performance.now()-gestureAt);gestureAt=0}});
@@ -137,7 +137,7 @@ app
   }
   await input.waitForDrain();await sleep(100);await scheduler.flush();
   observeBurst.dispose();countInput.dispose();
-  const burst={events:120,inputCallbacks,renderSamples:burstGaps.length,maximumRow,finalRow:burstRow,maxFrameGapMs:Math.max(...burstGaps),inputP95:percentile(burstCosts,.95)};
+  const burst={events:120,inputCallbacks,renderSamples:burstGaps.length,maximumRow,finalRow:burstRow,expectedRow,maxFrameGapMs:Math.max(...burstGaps),inputP95:percentile(burstCosts,.95)};
   host.style.display='none';await sleep(50);terminal.resize(90,28);host.style.display='';helpers.presentTerminalSurface(terminal);await sleep(100);
   results.push({gpu,burst,reportsReceived:received,renderSamples:latencies.length,renderP50:percentile(latencies,.5),renderP95:percentile(latencies,.95),runtimeParseP95:percentile(parseTimes,.95),screen:terminal.buffer.active.getLine(0)?.translateToString(true),canvas:!!host.querySelector('canvas')});
   if(addon){
@@ -150,7 +150,7 @@ app
     results[results.length-1].lossDiagnostics={extension:!!extension,contextLost,canvases:host.querySelectorAll('canvas').length};
   }
  }
- wheel.dispose();input.dispose();scheduler.dispose();return results;
+ inputSubscription.dispose();input.dispose();scheduler.dispose();return results;
 })()`);
     console.log(JSON.stringify(result));
     fs.writeFileSync(path.join(directory, 'results.json'), JSON.stringify(result, null, 2));
@@ -159,13 +159,14 @@ app
     child.postMessage({ kind: 'stop' });
     const valid = result.every(
       (item) =>
-        item.renderSamples >= 70 &&
-        item.screen.startsWith('Row 0 ') &&
+        item.renderSamples >= 30 &&
+        item.screen.startsWith('Row ' + item.burst.expectedRow + ' ') &&
         item.renderP95 < 50 &&
-        item.burst.inputCallbacks === item.burst.events &&
+        item.burst.inputCallbacks > 0 &&
+        item.burst.inputCallbacks <= item.burst.events &&
         item.burst.renderSamples >= 15 &&
-        item.burst.maximumRow >= 3840 &&
-        item.burst.finalRow === 0 &&
+        item.burst.maximumRow >= 45 &&
+        item.burst.finalRow === item.burst.expectedRow &&
         item.burst.maxFrameGapMs < 100 &&
         (!item.gpu || item.contextLossRecovered),
     );

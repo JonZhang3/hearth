@@ -31,7 +31,7 @@ function utf8CodePointBytes(codePoint: number): number {
 
 /** Coalesces input and bounds outstanding RPCs without pacing every event by round-trip time. */
 export class TerminalInputQueue {
-  private pending: Array<{ sessionId: string; data: string; transient?: boolean }> = [];
+  private pending: Array<{ sessionId: string; data: string }> = [];
   private readonly inFlight = new Map<Promise<void>, string>();
   private readonly failedSessions = new Set<string>();
   private scheduled = false;
@@ -52,30 +52,6 @@ export class TerminalInputQueue {
     for (const chunk of splitTerminalInput(data)) this.pending.push({ sessionId, data: chunk });
     this.observe?.(this.pending.length, this.inFlight.size);
     this.schedule();
-  }
-
-  /** Transient gestures may not accumulate behind keyboard input or an outstanding RPC. */
-  canAcceptTransient(): boolean {
-    return !this.disposed && !this.pending.length && !this.inFlight.size;
-  }
-
-  enqueueTransient(sessionId: string, data: string): void {
-    if (
-      !this.canAcceptTransient() ||
-      !data ||
-      this.failedSessions.has(sessionId) ||
-      !this.isWritable(sessionId)
-    )
-      return;
-    for (const chunk of splitTerminalInput(data))
-      this.pending.push({ sessionId, data: chunk, transient: true });
-    this.observe?.(this.pending.length, this.inFlight.size);
-    this.schedule();
-  }
-
-  discardTransient(): void {
-    this.pending = this.pending.filter((item) => !item.transient);
-    this.settleWaiters();
   }
 
   async waitForDrain(): Promise<void> {
