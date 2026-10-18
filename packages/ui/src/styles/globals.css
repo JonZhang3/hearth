@@ -300,7 +300,8 @@
   --well: color-mix(in oklab, var(--background), var(--foreground) 2.5%);
   --sunken: color-mix(in oklab, var(--background), var(--foreground) 4%);
   --raised: color-mix(in oklab, var(--background), white 75%);
-  --raised-hover: white;
+  /* Keeps the palette's tint on hover so cream themes do not jump to pure white. */
+  --raised-hover: color-mix(in oklab, var(--background), white 85%);
   --edge: color-mix(in oklab, var(--foreground) 9%, transparent);
   --edge-strong: color-mix(in oklab, var(--foreground) 13%, transparent);
   --state-hover: color-mix(in oklab, var(--foreground) 6%, transparent);
@@ -384,8 +385,9 @@
   --update-accent: oklch(0.3 0.026 175);
   --update-accent-foreground: oklch(0.8 0.085 175);
 
-  --raised: color-mix(in oklab, var(--background), var(--foreground) 5%);
-  --raised-hover: color-mix(in oklab, var(--background), var(--foreground) 8%);
+  /* Lifts from the canvas so selected sidebar rows stay distinct when the sidebar sits near the sheet. */
+  --raised: color-mix(in oklab, var(--canvas), var(--foreground) 8%);
+  --raised-hover: color-mix(in oklab, var(--canvas), var(--foreground) 11%);
   /* Recessed surfaces read darker than the sheet in dark mode. */
   --sunken: color-mix(in oklab, var(--background), black 16%);
   --well: color-mix(in oklab, var(--background), black 12%);
