@@ -1,3 +1,4 @@
+import { TerminalErrorNotice, type TerminalErrorOperation } from './terminal-error-notice';
 import { terminalTrace } from './terminal-diagnostics';
 import { userErrorMessage } from '../../user-error-message';
 import { resolveAppearance } from '../../theme/color-theme-state';
@@ -234,6 +235,18 @@ export function TerminalTabView({
   const onDefaultTitleResolvedRef = useRef(onDefaultTitleResolved);
   const onParkReadyChangeRef = useRef(onParkReadyChange);
   const [error, setError] = useState<string>();
+  const [errorNotice] = useState(() => new TerminalErrorNotice(setError));
+  const reportError = useCallback(
+    (operation: TerminalErrorOperation, message: string) => {
+      errorNotice.begin(operation).fail(message);
+    },
+    [errorNotice],
+  );
+  const beginErrorOperation = useCallback(
+    (operation: TerminalErrorOperation) => errorNotice.begin(operation),
+    [errorNotice],
+  );
+
   const [titleDialogOpen, setTitleDialogOpen] = useState(false);
   const [titleDraft, setTitleDraft] = useState(tab.customTitle ?? tab.title);
   const [menuMode, setMenuMode] = useState<TerminalMenuMode>({ kind: 'terminal' });
@@ -354,18 +367,23 @@ export function TerminalTabView({
     [openSystemLink],
   );
 
-  const copySelection = useCallback(async (savedText?: string) => {
-    const selection = savedText ?? terminalRef.current?.getSelection();
-    if (!selection) {
-      if (canCopyApplicationRef.current()) applicationCopyRef.current?.();
-      return;
-    }
-    try {
-      await window.hearth.clipboard.writeText(selection);
-    } catch (reason) {
-      setError(userErrorMessage(reason, 'workspaceErrors.terminalInputFailed'));
-    }
-  }, []);
+  const copySelection = useCallback(
+    async (savedText?: string) => {
+      const selection = savedText ?? terminalRef.current?.getSelection();
+      if (!selection) {
+        if (canCopyApplicationRef.current()) applicationCopyRef.current?.();
+        return;
+      }
+      const recovered = beginErrorOperation('copy');
+      try {
+        await window.hearth.clipboard.writeText(selection);
+        recovered.succeed();
+      } catch (reason) {
+        recovered.fail(userErrorMessage(reason, 'workspaceErrors.terminalInputFailed'));
+      }
+    },
+    [beginErrorOperation],
+  );
 
   useEffect(() => {
     const sessionId = sessionIdRef.current;
@@ -443,6 +461,7 @@ export function TerminalTabView({
     let inputTraceSequence = 0;
     const inputQueue = new TerminalInputQueue(
       (id, data) => {
+        const recovered = beginErrorOperation('input');
         const traceId = terminalTrace ? `${inputTracePrefix}-${++inputTraceSequence}` : undefined;
         const started = terminalTrace ? performance.now() : 0;
         terminalTrace?.record('input-sent', {
@@ -470,13 +489,20 @@ export function TerminalTabView({
                 elapsedMs: performance.now() - started,
               }),
           );
-        return result;
+        return result.then(
+          (value) => {
+            if (!disposed && sessionId === id) recovered.succeed();
+            return value;
+          },
+          (reason) => {
+            if (!disposed && sessionId === id)
+              recovered.fail(userErrorMessage(reason, 'workspaceErrors.terminalInputFailed'));
+            throw reason;
+          },
+        );
       },
       (id) => !disposed && writable && sessionId === id,
-      (id, reason) => {
-        if (!disposed && sessionId === id)
-          setError(userErrorMessage(reason, 'workspaceErrors.terminalInputFailed'));
-      },
+      () => {},
       pane.target.kind === 'local' && executionHost?.kind === 'local' ? 4 : 1,
       terminalTrace
         ? (pending, count) => terminalTrace?.record('input-queue', { sessionId, pending, count })
@@ -559,9 +585,17 @@ export function TerminalTabView({
     };
     const clipboard = attachTerminalClipboard(terminal, {
       isLive: () => !disposed && hydrated && activeRef.current && writable,
-      writeText: (text) => window.hearth.clipboard.writeText(text),
-      onError: (reason) =>
-        setError(userErrorMessage(reason, 'workspaceErrors.terminalInputFailed')),
+      writeText: async (text) => {
+        const recovered = beginErrorOperation('copy');
+        try {
+          await window.hearth.clipboard.writeText(text);
+          if (!disposed) recovered.succeed();
+        } catch (reason) {
+          if (!disposed)
+            recovered.fail(userErrorMessage(reason, 'workspaceErrors.terminalInputFailed'));
+        }
+      },
+      onError: () => {},
     });
     host.addEventListener('mousedown', preserveTerminalSelectionOnRightClick, true);
     host.addEventListener('mouseup', preserveTerminalSelectionOnRightClick, true);
@@ -626,6 +660,7 @@ export function TerminalTabView({
     const onPasteCapture = (event: ClipboardEvent): void => {
       if (event.clipboardData?.getData('text/plain') || !sessionId || !writable) return;
       const targetSessionId = sessionId;
+      const recovered = beginErrorOperation('paste');
       event.preventDefault();
       event.stopPropagation();
       void window.hearth.terminal
@@ -633,10 +668,11 @@ export function TerminalTabView({
         .then((result) => {
           if (!result || disposed || sessionId !== targetSessionId || !writable) return;
           terminal.paste(result.path);
+          recovered.succeed();
         })
         .catch((reason) => {
           if (!disposed)
-            setError(userErrorMessage(reason, 'workspaceErrors.terminalClipboardFailed'));
+            recovered.fail(userErrorMessage(reason, 'workspaceErrors.terminalClipboardFailed'));
         });
     };
     syncScrollbarOverflow();
@@ -718,9 +754,8 @@ export function TerminalTabView({
       return true;
     });
 
-    const reportOutputFailure = (reason: unknown): void => {
+    const reportOutputFailure = (): void => {
       if (disposed) return;
-      setError(userErrorMessage(reason, 'workspaceErrors.terminalDisplayFailed'));
       onParkReadyChangeRef.current(true);
     };
     let parserRecoveryAttempted = false;
@@ -733,7 +768,7 @@ export function TerminalTabView({
         if (disposed) return;
         const id = sessionId;
         if (!id || parserRecoveryAttempted) {
-          setError(userErrorMessage(reason, 'workspaceErrors.terminalDisplayFailed'));
+          reportError('display', userErrorMessage(reason, 'workspaceErrors.terminalDisplayFailed'));
           return;
         }
         parserRecoveryAttempted = true;
@@ -766,7 +801,11 @@ export function TerminalTabView({
       }
       lastSequence = event.sequence;
       keyboardModeRef.current.scan(event.data);
-      outputScheduler.write(event.data, () => acknowledge(event));
+      const recovered = beginErrorOperation('display');
+      outputScheduler.write(event.data, () => {
+        acknowledge(event);
+        recovered.succeed();
+      });
     };
     const renderExit = () => {
       if (!hydrated || !exit || exitRenderedGeneration === outputLifecycle.generation) return;
@@ -806,48 +845,60 @@ export function TerminalTabView({
       terminalTrace?.record('hydrate', { sessionId: id });
       const generation = outputLifecycle.beginHydration();
       if (generation === undefined) return false;
-      hydrated = false;
-      outputScheduler.reset();
-      onParkReadyChangeRef.current(false);
-      const snapshot = await window.hearth.terminal.getSnapshot({ sessionId: id });
-      if (disposed || sessionId !== id || !outputLifecycle.isCurrent(generation)) return false;
-      await waitForTerminalWritesParsed(terminal);
-      if (disposed || sessionId !== id || !outputLifecycle.isCurrent(generation)) return false;
-      terminal.reset();
-      terminal.write(snapshot.ansi);
-      await waitForTerminalWritesParsed(terminal);
-      keyboardModeRef.current.restore(snapshot.keyboardFlags ?? 0, snapshot.screen);
-      if (snapshot.keyboardFlags) {
-        terminal.write(`\x1b[=${snapshot.keyboardFlags}u`);
+      const recovered = beginErrorOperation('display');
+      try {
+        hydrated = false;
+        outputScheduler.reset();
+        onParkReadyChangeRef.current(false);
+        const snapshot = await window.hearth.terminal.getSnapshot({ sessionId: id });
+        if (disposed || sessionId !== id || !outputLifecycle.isCurrent(generation)) return false;
         await waitForTerminalWritesParsed(terminal);
+        if (disposed || sessionId !== id || !outputLifecycle.isCurrent(generation)) return false;
+        terminal.reset();
+        terminal.write(snapshot.ansi);
+        await waitForTerminalWritesParsed(terminal);
+        keyboardModeRef.current.restore(snapshot.keyboardFlags ?? 0, snapshot.screen);
+        if (snapshot.keyboardFlags) {
+          terminal.write(`\x1b[=${snapshot.keyboardFlags}u`);
+          await waitForTerminalWritesParsed(terminal);
+        }
+        if (searchOpenRef.current && searchQueryRef.current)
+          searchAddon.findNext(searchQueryRef.current, searchOptionsRef.current);
+        if (disposed || sessionId !== id || !outputLifecycle.isCurrent(generation)) return false;
+        if (activeRef.current && host.getBoundingClientRect().height > 0)
+          presentTerminalSurface(terminal);
+        lastSequence = snapshot.throughSequence;
+        await window.hearth.terminal.ackData({
+          sessionId: id,
+          throughSequence: snapshot.throughSequence,
+          processedBytes,
+        });
+        if (disposed || sessionId !== id || !outputLifecycle.isCurrent(generation)) return false;
+        const queued = terminalEventsAfterSequence(
+          [pendingData.splice(0)],
+          snapshot.throughSequence,
+        );
+        if (hasTerminalSequenceGap(queued, snapshot.throughSequence)) {
+          pendingData.push(...queued);
+          void hydrate(id).catch(reportOutputFailure);
+          return false;
+        }
+        hydrated = true;
+        queued.forEach(renderData);
+        await outputScheduler.flush();
+        await waitForTerminalWritesParsed(terminal);
+        if (disposed || sessionId !== id || !outputLifecycle.isCurrent(generation)) return false;
+        renderExit();
+        onParkReadyChangeRef.current(true);
+        await releaseAgentLaunchIfReady(id);
+        if (!disposed && sessionId === id && outputLifecycle.isCurrent(generation))
+          recovered.succeed();
+        return true;
+      } catch (reason) {
+        if (!disposed && sessionId === id && outputLifecycle.isCurrent(generation))
+          recovered.fail(userErrorMessage(reason, 'workspaceErrors.terminalDisplayFailed'));
+        throw reason;
       }
-      if (searchOpenRef.current && searchQueryRef.current)
-        searchAddon.findNext(searchQueryRef.current, searchOptionsRef.current);
-      if (disposed || sessionId !== id || !outputLifecycle.isCurrent(generation)) return false;
-      if (activeRef.current && host.getBoundingClientRect().height > 0)
-        presentTerminalSurface(terminal);
-      lastSequence = snapshot.throughSequence;
-      await window.hearth.terminal.ackData({
-        sessionId: id,
-        throughSequence: snapshot.throughSequence,
-        processedBytes,
-      });
-      if (disposed || sessionId !== id || !outputLifecycle.isCurrent(generation)) return false;
-      const queued = terminalEventsAfterSequence([pendingData.splice(0)], snapshot.throughSequence);
-      if (hasTerminalSequenceGap(queued, snapshot.throughSequence)) {
-        pendingData.push(...queued);
-        void hydrate(id).catch(reportOutputFailure);
-        return false;
-      }
-      hydrated = true;
-      queued.forEach(renderData);
-      await outputScheduler.flush();
-      await waitForTerminalWritesParsed(terminal);
-      if (disposed || sessionId !== id || !outputLifecycle.isCurrent(generation)) return false;
-      renderExit();
-      onParkReadyChangeRef.current(true);
-      await releaseAgentLaunchIfReady(id);
-      return true;
     };
     clearRef.current = () => {
       if (clearOperation) return clearOperation;
@@ -951,12 +1002,14 @@ export function TerminalTabView({
         writable = event.session.state === 'running';
         writableRef.current = writable;
         if (event.session.state === 'failed')
-          setError(
+          reportError(
+            'session',
             userErrorMessage(
               new Error('Terminal state processing failed.'),
               'workspaceErrors.terminalUnavailable',
             ),
           );
+        if (event.session.state === 'running') beginErrorOperation('session').succeed();
         if (event.session.state === 'exited' && event.session.exit) {
           exit = event.session.exit;
           renderExit();
@@ -992,14 +1045,19 @@ export function TerminalTabView({
         lastForwardedSize.rows === dimensions.rows
       )
         return;
+      const recovered = beginErrorOperation('resize');
       const attemptedSize = { sessionId: targetSessionId, ...dimensions };
       lastForwardedSize = attemptedSize;
       void window.hearth.terminal
         .resize({ sessionId: targetSessionId, ...dimensions })
+        .then(() => {
+          if (!disposed && sessionId === targetSessionId && lastForwardedSize === attemptedSize)
+            recovered.succeed();
+        })
         .catch((reason) => {
           if (!disposed && sessionId === targetSessionId) {
             if (lastForwardedSize === attemptedSize) lastForwardedSize = undefined;
-            setError(userErrorMessage(reason, 'workspaceErrors.terminalResizeFailed'));
+            recovered.fail(userErrorMessage(reason, 'workspaceErrors.terminalResizeFailed'));
           }
         });
     };
@@ -1231,88 +1289,96 @@ export function TerminalTabView({
     });
 
     const attach = async (config: TerminalPaneConfig) => {
-      await waitForInitialGeometry();
-      if (
-        disposed ||
-        useAppStore.getState().closedTerminalViewKeys[terminalViewKey(workspaceId, tab.id)]
-      )
-        return;
-      const created = await window.hearth.terminal.create({
-        workspaceId,
-        tabId: tab.id,
-        paneId: config.id,
-        target: config.target,
-        shellProfileId: config.shellProfileId,
-        cwd: config.cwd,
-        cols: terminal.cols,
-        rows: terminal.rows,
-      });
-      attachedSessionId = created.session.id;
-      writable = created.session.state === 'running';
-      writableRef.current = writable;
-      cwdRef.current = created.session.cwd;
-      exit = created.session.state === 'exited' ? created.session.exit : undefined;
-      exitRenderedGeneration = undefined;
-      sessionIdRef.current = created.session.id;
-      onDefaultTitleResolvedRef.current(
-        tab.id,
-        createTerminalTabTitle(created.shellName, created.session.cwd),
-      );
-      if (disposed) {
-        void window.hearth.terminal.setVisibility({
-          sessionId: created.session.id,
-          visible: false,
+      let recovered = beginErrorOperation('connect');
+      try {
+        await waitForInitialGeometry();
+        if (
+          disposed ||
+          useAppStore.getState().closedTerminalViewKeys[terminalViewKey(workspaceId, tab.id)]
+        )
+          return;
+        const created = await window.hearth.terminal.create({
+          workspaceId,
+          tabId: tab.id,
+          paneId: config.id,
+          target: config.target,
+          shellProfileId: config.shellProfileId,
+          cwd: config.cwd,
+          cols: terminal.cols,
+          rows: terminal.rows,
         });
-        return;
-      }
-      onParkReadyChangeRef.current(false);
-      // Subscribe this pane identity before follow-up RPCs so output emitted during attach is buffered.
-      sessionId = created.session.id;
-      agentKind = created.session.agent?.kind;
-      lastForwardedSize = {
-        sessionId: created.session.id,
-        cols: created.session.cols,
-        rows: created.session.rows,
-      };
-      if (created.session.cols !== terminal.cols || created.session.rows !== terminal.rows) {
-        forwardPtyResize({ cols: terminal.cols, rows: terminal.rows });
-      }
-      await window.hearth.terminal.setVisibility({
-        sessionId: created.session.id,
-        visible: activeRef.current,
-      });
-      if (disposed) {
-        void window.hearth.terminal.setVisibility({
+        attachedSessionId = created.session.id;
+        writable = created.session.state === 'running';
+        writableRef.current = writable;
+        cwdRef.current = created.session.cwd;
+        exit = created.session.state === 'exited' ? created.session.exit : undefined;
+        exitRenderedGeneration = undefined;
+        sessionIdRef.current = created.session.id;
+        onDefaultTitleResolvedRef.current(
+          tab.id,
+          createTerminalTabTitle(created.shellName, created.session.cwd),
+        );
+        if (disposed) {
+          void window.hearth.terminal.setVisibility({
+            sessionId: created.session.id,
+            visible: false,
+          });
+          return;
+        }
+        onParkReadyChangeRef.current(false);
+        // Subscribe this pane identity before follow-up RPCs so output emitted during attach is buffered.
+        sessionId = created.session.id;
+        errorNotice.setSession(sessionId);
+        recovered = beginErrorOperation('connect');
+        agentKind = created.session.agent?.kind;
+        lastForwardedSize = {
           sessionId: created.session.id,
-          visible: false,
+          cols: created.session.cols,
+          rows: created.session.rows,
+        };
+        if (created.session.cols !== terminal.cols || created.session.rows !== terminal.rows) {
+          forwardPtyResize({ cols: terminal.cols, rows: terminal.rows });
+        }
+        await window.hearth.terminal.setVisibility({
+          sessionId: created.session.id,
+          visible: activeRef.current,
         });
-        return;
+        if (disposed) {
+          void window.hearth.terminal.setVisibility({
+            sessionId: created.session.id,
+            visible: false,
+          });
+          return;
+        }
+        if (!(await hydrate(sessionId)) || disposed) return;
+        recovered.succeed();
+        if (created.agentRecovery.status === 'failed') {
+          terminal.writeln(`\r\n\x1b[33m${t('terminal.recoveryFailed')}\x1b[0m`);
+        } else if (created.agentRecovery.status === 'skipped' && created.agentRecovery.message) {
+          terminal.writeln(`\r\n\x1b[2m${created.agentRecovery.message}\x1b[0m`);
+        }
+        if (activeRef.current) terminal.focus();
+      } catch (reason) {
+        if (!disposed)
+          recovered.fail(userErrorMessage(reason, 'workspaceErrors.terminalConnectFailed'));
+        throw reason;
       }
-      await hydrate(sessionId);
-      if (created.agentRecovery.status === 'failed') {
-        terminal.writeln(`\r\n\x1b[33m${t('terminal.recoveryFailed')}\x1b[0m`);
-      } else if (created.agentRecovery.status === 'skipped' && created.agentRecovery.message) {
-        terminal.writeln(`\r\n\x1b[2m${created.agentRecovery.message}\x1b[0m`);
-      }
-      if (activeRef.current) terminal.focus();
     };
     function scheduleAttach(delay = 500) {
       if (reattachTimer) clearTimeout(reattachTimer);
       reattachTimer = setTimeout(() => {
-        void attach(pane)
-          .then(() => setError(undefined))
-          .catch((reason) => {
-            if (!disposed) {
-              setError(userErrorMessage(reason, 'workspaceErrors.terminalConnectFailed'));
-              scheduleAttach(1_500);
-            }
-          });
+        void attach(pane).catch(() => {
+          if (!disposed) {
+            scheduleAttach(1_500);
+          }
+        });
       }, delay);
     }
     scheduleAttach(0);
 
     return () => {
       disposed = true;
+      errorNotice.dismiss();
       outputLifecycle.invalidate();
       writableRef.current = false;
       clearRef.current = async () => undefined;
@@ -1370,6 +1436,9 @@ export function TerminalTabView({
     };
   }, [
     copySelection,
+    beginErrorOperation,
+    reportError,
+    errorNotice,
     executionKey,
     openSystemLink,
     platform,
@@ -1439,7 +1508,7 @@ export function TerminalTabView({
                   className="-mr-1 -mt-1 shrink-0 text-muted-foreground"
                   aria-label={t('common.close')}
                   onClick={() => {
-                    setError(undefined);
+                    errorNotice.dismiss();
                     terminalRef.current?.focus();
                   }}
                 >
@@ -1546,13 +1615,17 @@ export function TerminalTabView({
                   {t('terminal.setTitle', { defaultValue: 'Set Title' })}
                 </ContextMenuItem>
                 <ContextMenuItem
-                  onSelect={() =>
+                  onSelect={() => {
+                    const recovered = beginErrorOperation('clear');
                     void clearRef
                       .current()
+                      .then(recovered.succeed)
                       .catch((reason) =>
-                        setError(userErrorMessage(reason, 'workspaceErrors.terminalClearFailed')),
-                      )
-                  }
+                        recovered.fail(
+                          userErrorMessage(reason, 'workspaceErrors.terminalClearFailed'),
+                        ),
+                      );
+                  }}
                 >
                   <HugeiconsIcon icon={Delete01Icon} />
                   {t('terminal.clearScreen', { defaultValue: 'Clear Screen' })}
