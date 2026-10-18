@@ -441,6 +441,257 @@
   }
 }
 
+/**
+ * Clean pill Button material. Surfaces stay quiet: hairline edges and whisper shadows define
+ * shape, and only the primary action carries a soft top edge and a neutral lift. Colors derive
+ * from theme tokens so every palette inherits the treatment.
+ * States assign `--btn-inset` and `--btn-drop` (two layers each so changes interpolate);
+ * ButtonGroup swaps in the downward-only `--btn-drop-flat` so neighbors never cast onto each other.
+ */
+@layer components {
+  :where(.btn, .btn-primary, .btn-outline) {
+    --btn-inset: inset 0 0 0 0 transparent, inset 0 0 0 0 transparent;
+    --btn-drop: 0 0 0 0 transparent, 0 0 0 0 transparent;
+    --btn-drop-flat: 0 0 0 0 transparent;
+    box-shadow: var(--btn-inset), var(--btn-drop);
+  }
+
+  .btn {
+    --btn-press-scale: 0.98;
+    border-color: transparent;
+    letter-spacing: -0.006em;
+    outline: 2px solid transparent;
+    outline-offset: 2px;
+    transition-property: color, background-color, border-color, box-shadow, transform, outline-color;
+    transition-duration: 200ms;
+    transition-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+
+  .btn[data-size^="icon"] {
+    --btn-press-scale: 0.94;
+  }
+
+  /* Joined buttons press in place; scaling would open their shared seams. */
+  [data-slot="button-group"] .btn {
+    --btn-press-scale: 1;
+    box-shadow: var(--btn-inset), var(--btn-drop-flat);
+  }
+
+  .btn:focus-visible {
+    outline-color: color-mix(in oklch, var(--ring) 70%, transparent);
+  }
+
+  .btn[aria-invalid="true"] {
+    outline-color: color-mix(in oklch, var(--destructive) 35%, transparent);
+  }
+
+  .btn:disabled {
+    opacity: 0.5;
+  }
+
+  :is(.btn, .btn-primary, .btn-outline):disabled:disabled {
+    --btn-inset: inset 0 0 0 0 transparent, inset 0 0 0 0 transparent;
+    --btn-drop: 0 0 0 0 transparent, 0 0 0 0 transparent;
+    --btn-drop-flat: 0 0 0 0 transparent;
+  }
+
+  @media (hover: hover) {
+    .btn:hover:not(:disabled) {
+      transition-duration: 120ms;
+    }
+  }
+
+  .btn:active:not(:disabled):not([aria-haspopup]) {
+    transform: scale(var(--btn-press-scale));
+    transition-duration: 80ms;
+  }
+
+  /* Primary: the one tactile surface — flat fill, a fine top edge, and a soft neutral lift. */
+  .btn-primary {
+    color: var(--primary-foreground);
+    background-color: var(--primary);
+    --btn-inset: inset 0 1px 0 rgb(255 255 255 / 0.16), inset 0 0 0 1px rgb(255 255 255 / 0.04);
+    --btn-drop: 0 1px 2px rgb(0 0 0 / 0.1), 0 4px 12px -4px rgb(0 0 0 / 0.18);
+    --btn-drop-flat: 0 1px 1px rgb(0 0 0 / 0.08);
+  }
+
+  @media (hover: hover) {
+    .btn-primary:hover:not(:disabled) {
+      background-color: var(--primary-hover, color-mix(in oklch, var(--primary), white 7%));
+      --btn-drop: 0 1px 2px rgb(0 0 0 / 0.12), 0 6px 16px -5px rgb(0 0 0 / 0.22);
+    }
+  }
+
+  .btn-primary:active:not(:disabled):not([aria-haspopup]) {
+    background-color: color-mix(in oklch, var(--primary), black 6%);
+    --btn-drop: 0 1px 1px rgb(0 0 0 / 0.1), 0 0 0 0 transparent;
+  }
+
+  .dark .btn-primary {
+    --btn-inset: inset 0 1px 0 rgb(255 255 255 / 0.14), inset 0 0 0 1px rgb(255 255 255 / 0.04);
+    --btn-drop: 0 1px 2px rgb(0 0 0 / 0.3), 0 4px 12px -4px rgb(0 0 0 / 0.4);
+    --btn-drop-flat: 0 1px 1px rgb(0 0 0 / 0.25);
+  }
+
+  @media (hover: hover) {
+    .dark .btn-primary:hover:not(:disabled) {
+      --btn-drop: 0 1px 2px rgb(0 0 0 / 0.32), 0 6px 16px -5px rgb(0 0 0 / 0.45);
+    }
+  }
+
+  .dark .btn-primary:active:not(:disabled):not([aria-haspopup]) {
+    --btn-drop: 0 1px 1px rgb(0 0 0 / 0.3), 0 0 0 0 transparent;
+  }
+
+  .btn-primary.btn-primary:disabled {
+    /* Translucent fill stays recessive in both modes; dark `--muted` sits below the canvas. */
+    color: var(--muted-foreground);
+    background-color: color-mix(in oklch, var(--foreground) 7%, transparent);
+    opacity: 0.7;
+  }
+
+  /* Outline: a raised neutral surface defined by a hairline and a whisper of shadow. */
+  .btn-outline {
+    background-color: color-mix(in oklch, var(--background), white 75%);
+    border-color: color-mix(in oklch, var(--foreground) 9%, transparent);
+    --btn-drop: 0 1px 2px rgb(0 0 0 / 0.04), 0 0 0 0 transparent;
+    --btn-drop-flat: 0 1px 1px rgb(0 0 0 / 0.03);
+  }
+
+  @media (hover: hover) {
+    .btn-outline:hover:not(:disabled) {
+      color: var(--foreground);
+      background-color: white;
+      border-color: color-mix(in oklch, var(--foreground) 13%, transparent);
+      --btn-drop: 0 1px 2px rgb(0 0 0 / 0.05), 0 2px 8px -3px rgb(0 0 0 / 0.08);
+    }
+  }
+
+  .btn-outline[aria-expanded="true"],
+  .btn-outline:active:not(:disabled):not([aria-haspopup]) {
+    color: var(--foreground);
+    background-color: color-mix(in oklch, var(--background), var(--foreground) 4%);
+    --btn-drop: 0 0 0 0 transparent, 0 0 0 0 transparent;
+  }
+
+  .dark .btn-outline {
+    background-color: color-mix(in oklch, var(--background), var(--foreground) 5%);
+    border-color: color-mix(in oklch, var(--foreground) 9%, transparent);
+    --btn-drop: 0 1px 2px rgb(0 0 0 / 0.2), 0 0 0 0 transparent;
+    --btn-drop-flat: 0 1px 1px rgb(0 0 0 / 0.16);
+  }
+
+  @media (hover: hover) {
+    .dark .btn-outline:hover:not(:disabled) {
+      background-color: color-mix(in oklch, var(--background), var(--foreground) 8%);
+      border-color: color-mix(in oklch, var(--foreground) 13%, transparent);
+      --btn-drop: 0 1px 2px rgb(0 0 0 / 0.24), 0 2px 8px -3px rgb(0 0 0 / 0.3);
+    }
+  }
+
+  .dark .btn-outline[aria-expanded="true"],
+  .dark .btn-outline:active:not(:disabled):not([aria-haspopup]) {
+    background-color: color-mix(in oklch, var(--background), var(--foreground) 3%);
+    --btn-drop: 0 0 0 0 transparent, 0 0 0 0 transparent;
+  }
+
+  /* Secondary: a soft filled pill with no edge or shadow. */
+  .btn-secondary {
+    color: var(--secondary-foreground);
+    background-color: var(--secondary);
+  }
+
+  @media (hover: hover) {
+    .btn-secondary:hover:not(:disabled) {
+      background-color: color-mix(in oklch, var(--secondary), var(--foreground) 5%);
+    }
+  }
+
+  .btn-secondary.btn-secondary[aria-expanded="true"],
+  .btn-secondary:active:not(:disabled):not([aria-haspopup]) {
+    background-color: color-mix(in oklch, var(--secondary), var(--foreground) 9%);
+  }
+
+  /* Ghost: translucent state layers that read correctly on every surface. */
+  @media (hover: hover) {
+    .btn-ghost:hover:not(:disabled) {
+      color: var(--foreground);
+      background-color: color-mix(in oklch, var(--foreground) 6%, transparent);
+    }
+  }
+
+  .btn-ghost[aria-expanded="true"] {
+    color: var(--foreground);
+    background-color: color-mix(in oklch, var(--foreground) 7%, transparent);
+  }
+
+  .btn-ghost:active:not(:disabled):not([aria-haspopup]) {
+    background-color: color-mix(in oklch, var(--foreground) 10%, transparent);
+  }
+
+  /* Destructive variants. */
+  .btn-destructive {
+    color: var(--destructive);
+    background-color: color-mix(in oklch, var(--destructive) 10%, transparent);
+  }
+
+  @media (hover: hover) {
+    .btn-destructive:hover:not(:disabled) {
+      background-color: color-mix(in oklch, var(--destructive) 15%, transparent);
+    }
+  }
+
+  .btn-destructive:active:not(:disabled):not([aria-haspopup]) {
+    background-color: color-mix(in oklch, var(--destructive) 20%, transparent);
+  }
+
+  .dark .btn-destructive {
+    background-color: color-mix(in oklch, var(--destructive) 18%, transparent);
+  }
+
+  @media (hover: hover) {
+    .dark .btn-destructive:hover:not(:disabled) {
+      background-color: color-mix(in oklch, var(--destructive) 25%, transparent);
+    }
+  }
+
+  .btn-destructive-ghost {
+    color: var(--muted-foreground);
+  }
+
+  .btn-destructive-ghost:focus-visible {
+    color: var(--destructive);
+  }
+
+  @media (hover: hover) {
+    .btn-destructive-ghost:hover:not(:disabled) {
+      color: var(--destructive);
+      background-color: color-mix(in oklch, var(--destructive) 10%, transparent);
+    }
+  }
+
+  .btn-destructive-ghost:active:not(:disabled):not([aria-haspopup]) {
+    background-color: color-mix(in oklch, var(--destructive) 15%, transparent);
+  }
+
+  .btn-destructive:focus-visible,
+  .btn-destructive-ghost:focus-visible {
+    outline-color: color-mix(in oklch, var(--destructive) 45%, transparent);
+  }
+
+  .btn-link {
+    color: var(--primary);
+    --btn-press-scale: 1;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .btn {
+      --btn-press-scale: 1;
+      transition-property: color, background-color, border-color, box-shadow, outline-color;
+    }
+  }
+}
+
 /** Code surfaces override UI monospace labels, including nested highlighted code. */
 .code-font-size :where(code) {
   font-family: var(--code-font-family);

@@ -1878,16 +1878,19 @@ export function WorkspaceSidebar({
           <div className={cn('window-drag-region h-13 shrink-0', isMac && 'pl-21')} />
           <SidebarMenu className="px-2 pb-2">
             <SidebarMenuItem>
-              <SidebarMenuButton
+              {/* Shares the Button pill material; list rows below keep SidebarMenuButton. */}
+              <Button
+                variant="ghost"
+                className="w-full justify-start gap-2 px-3 font-normal text-sidebar-foreground hover:text-sidebar-accent-foreground aria-expanded:text-sidebar-accent-foreground has-data-[icon=inline-start]:pl-3"
                 onClick={() => {
                   setOpenAgentCardKey(undefined);
                   onOpenSearch();
                 }}
               >
-                <HugeiconsIcon icon={Search01Icon} aria-hidden="true" />
-                <span>{t('navigation.search')}</span>
+                <HugeiconsIcon icon={Search01Icon} data-icon="inline-start" aria-hidden="true" />
+                <span className="truncate">{t('navigation.search')}</span>
                 <ShortcutKbd className="ml-auto shrink-0" commandId="navigation.quickOpen" />
-              </SidebarMenuButton>
+              </Button>
             </SidebarMenuItem>
           </SidebarMenu>
         </SidebarHeader>
