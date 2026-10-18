@@ -258,6 +258,7 @@ async function run() {
                 action: 'read',
                 status: 'completed',
                 target: imagePath,
+                result: { images: [{ mimeType: 'image/png', data: 'iVBORw0KGgo=' }] },
               },
             },
           ],
@@ -293,15 +294,7 @@ async function run() {
   if (imageRow.getAttribute('aria-expanded') !== 'true') imageRow.click();
   await wait();
   check('expanding external image details does not request file access', opened === undefined);
-  const imagePreview = [...host.querySelectorAll<HTMLButtonElement>('button[aria-label]')].find(
-    (button) =>
-      button !== imageButton &&
-      button.getAttribute('aria-label') === imageButton!.getAttribute('aria-label'),
-  );
-  check('external image details offer an explicit preview action', !!imagePreview);
-  imagePreview!.click();
-  await wait();
-  check('image detail preview opens through the shared file action', opened?.path === imagePath);
+  check('image details do not render inline previews', host.querySelectorAll('img').length === 0);
 
   const probe = document.createElement('div');
   document.body.append(probe);
