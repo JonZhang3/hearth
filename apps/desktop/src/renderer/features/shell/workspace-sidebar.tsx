@@ -146,9 +146,8 @@ import { SidebarVirtualList } from './sidebar-virtual-list';
 import { SidebarFxLayer } from './sidebar-fx-layer';
 import {
   SIDEBAR_AGENT_META_ATTRIBUTE,
-  SIDEBAR_AGENT_ROW_ATTRIBUTE,
   SIDEBAR_AGENT_VISUAL_ATTRIBUTE,
-  runSidebarAgentEffect,
+  runAgentDeparture,
   useSidebarFx,
 } from './sidebar-fx';
 import { ProviderUpdatesNotice } from './provider-updates-notice';
@@ -788,17 +787,17 @@ function VirtualAgentRows({
   }, [workspace.id, navigation.loaded, navigation.loading, navigation.error]);
   return (
     <div className="mt-0.5 min-w-0 pb-1.5">
-      {rows.length === 0 && (
-        <div
-          role="status"
-          className="mx-4 flex min-h-8 items-center justify-center gap-2 px-3 py-2 text-center text-[calc(var(--ui-font-size)-2px)] font-normal text-muted-foreground"
-        >
-          {navigation.loading && <Spinner className="size-3.5 shrink-0" />}
-          {navigation.loading ? t('navigation.loadingAgents') : t('navigation.noAgents')}
-        </div>
-      )}
       <SidebarVirtualList
         rows={rows}
+        empty={
+          <div
+            role="status"
+            className="mx-4 flex min-h-8 items-center justify-center gap-2 px-3 py-2 text-center text-[calc(var(--ui-font-size)-2px)] font-normal text-muted-foreground"
+          >
+            {navigation.loading && <Spinner className="size-3.5 shrink-0" />}
+            {navigation.loading ? t('navigation.loadingAgents') : t('navigation.noAgents')}
+          </div>
+        }
         scrollRef={scrollRef}
         getKey={(row) => row.key}
         estimateSize={() => 28}
@@ -908,11 +907,18 @@ function WorkspaceAgentSection({
   );
   const [workspaceCardOpen, setWorkspaceCardOpen] = useState(false);
   const reducedMotion = useReducedMotion();
-  const leavingAgents = useSidebarFx((state) => state.leaving);
   const navigation = useAgentNavigation(
     (state) => state.workspaces[workspace.id] ?? EMPTY_AGENT_NAVIGATION,
   );
   // Runtime keeps running and actionable Threads active even after their Tabs close.
+  // Only this Workspace's departing rows re-render the section.
+  const leavingAgents = useSidebarFx(
+    useShallow((state) =>
+      [...navigation.active, ...navigation.items]
+        .map(workspaceAgentSummaryKey)
+        .filter((key) => state.leaving.has(key)),
+    ),
+  );
   const visibleSummaries = workspaceExpanded
     ? agentNavigationVisibleSummaries(navigation)
     : [...navigation.active].sort(compareAgentChats);
@@ -990,7 +996,6 @@ function WorkspaceAgentSection({
         <ContextMenuTrigger asChild>
           <li
             key={agentKey}
-            {...(!compact ? { [SIDEBAR_AGENT_ROW_ATTRIBUTE]: agentKey } : {})}
             className={cn('group/agent relative', !compact ? 'mr-1.5 ml-4' : 'shrink-0')}
             style={compact ? { zIndex: active ? 2 : 1 } : undefined}
           >
@@ -1011,8 +1016,11 @@ function WorkspaceAgentSection({
               <HoverCardTrigger asChild>
                 {/* Keep both row actions inside one non-button trigger so moving to Archive preserves the HoverCard. */}
                 <div
-                  {...{ [SIDEBAR_AGENT_VISUAL_ATTRIBUTE]: '' }}
-                  className={cn('relative', !compact && leavingAgents.has(agentKey) && 'invisible')}
+                  {...(!compact ? { [SIDEBAR_AGENT_VISUAL_ATTRIBUTE]: agentKey } : {})}
+                  className={cn(
+                    'relative',
+                    !compact && leavingAgents.includes(agentKey) && 'invisible',
+                  )}
                 >
                   <SidebarMenuSubButton
                     asChild
@@ -1525,15 +1533,7 @@ export function WorkspaceSidebar({
     setAgentActionError(undefined);
     setBusyAgent(workspaceAgentSummaryKey(summary));
     try {
-      const execute = () => manageAgent(summary, action, title);
-      // Departure effects only describe Chat rows the Runtime actually archives or deletes.
-      if (summary.kind === 'chat' && (action === 'archive' || action === 'remove'))
-        await runSidebarAgentEffect(
-          action,
-          { key: workspaceAgentSummaryKey(summary), title: summary.title },
-          execute,
-        );
-      else await execute();
+      await runAgentDeparture(summary, action, () => manageAgent(summary, action, title));
       if (action === 'rename') setRenameAgent(undefined);
     } catch (error) {
       const message = userErrorMessage(error, 'userErrors.project');

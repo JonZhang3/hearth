@@ -15,6 +15,7 @@ import {
   SIDEBAR_AGENT_META_ATTRIBUTE,
   collapseSidebarFxSlot,
   finishSidebarFxGhost,
+  registerSidebarFxRoot,
   useSidebarFx,
   visibleSidebarElement,
   type SidebarFxGhost,
@@ -57,14 +58,23 @@ function ghostStyle(ghost: SidebarFxGhost): CSSProperties {
   };
 }
 
-/** Mounts the static row copy once, tolerating StrictMode's repeated effects. */
+/** Mounts the static row copy into the returned container. */
 function useGhostNode(ghost: SidebarFxGhost) {
   const container = useRef<HTMLDivElement>(null);
-  const started = useRef(false);
   useLayoutEffect(() => {
     container.current?.append(ghost.node);
   }, [ghost.node]);
-  return { container, started };
+  return container;
+}
+
+/** CSS-pixel rectangle of the particle field around a removed row. */
+function dissolveField(ghost: SidebarFxGhost) {
+  return {
+    left: ghost.rect.left - DISSOLVE_BOUNDS.left,
+    top: ghost.rect.top - DISSOLVE_BOUNDS.top,
+    width: ghost.rect.width + DISSOLVE_BOUNDS.left + DISSOLVE_BOUNDS.right,
+    height: ghost.rect.height + DISSOLVE_BOUNDS.top + DISSOLVE_BOUNDS.bottom,
+  };
 }
 
 /** Shrinks a row into a capsule and throws it into the bin, returning it if the action fails. */
@@ -79,7 +89,9 @@ function ArchiveGhost({
   reducedMotion: boolean;
   onFinish(ghost: SidebarFxGhost, restore: boolean): void;
 }) {
-  const { container, started } = useGhostNode(ghost);
+  const container = useGhostNode(ghost);
+  // StrictMode replays effects; each ghost's sequence must start exactly once.
+  const started = useRef(false);
   useEffect(() => {
     const element = container.current;
     if (!element || started.current) return;
@@ -104,7 +116,8 @@ function ArchiveGhost({
         {
           width: capsuleWidth,
           borderRadius: 999,
-          backgroundColor: 'var(--sidebar-accent)',
+          // Matches the bin; unlike --sidebar-accent it stays above the Sidebar surface in dark.
+          backgroundColor: 'var(--secondary)',
           boxShadow: '0 6px 18px -6px rgb(0 0 0 / 0.35)',
         },
         { duration: 0.14, ease: [0.22, 1, 0.36, 1] },
@@ -182,7 +195,8 @@ function DissolveGhost({
   reducedMotion: boolean;
   onFinish(ghost: SidebarFxGhost, restore: boolean): void;
 }) {
-  const { container, started } = useGhostNode(ghost);
+  const container = useGhostNode(ghost);
+  const started = useRef(false);
   const canvas = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const element = container.current;
@@ -202,12 +216,9 @@ function DissolveGhost({
         return;
       }
       const scale = window.devicePixelRatio || 1;
-      const width = Math.round(
-        (ghost.rect.width + DISSOLVE_BOUNDS.left + DISSOLVE_BOUNDS.right) * scale,
-      );
-      const height = Math.round(
-        (ghost.rect.height + DISSOLVE_BOUNDS.top + DISSOLVE_BOUNDS.bottom) * scale,
-      );
+      const fieldRect = dissolveField(ghost);
+      const width = Math.round(fieldRect.width * scale);
+      const height = Math.round(fieldRect.height * scale);
       field.width = width;
       field.height = height;
       const context = field.getContext('2d')!;
@@ -217,7 +228,7 @@ function DissolveGhost({
       const ashColor = getComputedStyle(document.documentElement)
         .getPropertyValue('--muted-foreground')
         .trim();
-      const [ashRed, ashGreen, ashBlue] = resolveCssColor(ashColor || 'gray');
+      const ash = resolveCssColor(ashColor || 'gray');
       const originX = DISSOLVE_BOUNDS.left * scale;
       const originY = DISSOLVE_BOUNDS.top * scale;
       const particles = createDissolveParticles(source, {
@@ -225,7 +236,7 @@ function DissolveGhost({
         offsetX: originX,
         offsetY: originY,
         scale,
-        ash: [ashRed, ashGreen, ashBlue],
+        ash,
         seed: ghost.id * 7919,
       });
       const frame = context.createImageData(width, height);
@@ -276,7 +287,8 @@ function DissolveGhost({
         });
       await play();
       if (!failed) {
-        failed = !(await ghost.outcome);
+        // The outcome handler above has already updated `failed` when this resumes.
+        await ghost.outcome;
         if (failed) await play();
       }
       if (failed) element.style.visibility = 'visible';
@@ -286,16 +298,7 @@ function DissolveGhost({
   }, []);
   return (
     <>
-      <canvas
-        ref={canvas}
-        style={{
-          position: 'fixed',
-          left: ghost.rect.left - DISSOLVE_BOUNDS.left,
-          top: ghost.rect.top - DISSOLVE_BOUNDS.top,
-          width: ghost.rect.width + DISSOLVE_BOUNDS.left + DISSOLVE_BOUNDS.right,
-          height: ghost.rect.height + DISSOLVE_BOUNDS.top + DISSOLVE_BOUNDS.bottom,
-        }}
-      />
+      <canvas ref={canvas} style={{ position: 'fixed', ...dissolveField(ghost) }} />
       <div ref={container} style={ghostStyle(ghost)} />
     </>
   );
@@ -313,11 +316,13 @@ export function SidebarFxLayer() {
   const shown = useRef(false);
   const hideTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
+  // Rendered inside the Sidebar, the anchor tells effects which Sidebar owns them.
+  const anchor = useRef<HTMLSpanElement>(null);
   useEffect(() => {
-    useSidebarFx.setState((state) => ({ mounted: state.mounted + 1 }));
+    registerSidebarFxRoot(anchor.current?.closest<HTMLElement>('[data-sidebar="sidebar"]') ?? null);
     return () => {
       clearTimeout(hideTimer.current);
-      useSidebarFx.setState((state) => ({ mounted: state.mounted - 1 }));
+      registerSidebarFxRoot(null);
     };
   }, []);
 
@@ -382,37 +387,42 @@ export function SidebarFxLayer() {
     finishSidebarFxGhost(ghost, restore);
   };
 
-  return createPortal(
+  return (
     <>
-      <div aria-hidden className="pointer-events-none fixed inset-0 z-40 overflow-hidden" inert>
-        <ArchiveBinLayers handleRef={binHandle} reducedMotion={reducedMotion}>
-          {ghosts
-            .filter((ghost) => ghost.kind === 'archive')
-            .map((ghost) => (
-              <ArchiveGhost
-                key={ghost.id}
-                ghost={ghost}
-                bin={bin}
-                reducedMotion={reducedMotion}
-                onFinish={finish}
-              />
-            ))}
-        </ArchiveBinLayers>
-        {ghosts
-          .filter((ghost) => ghost.kind === 'remove')
-          .map((ghost) => (
-            <DissolveGhost
-              key={ghost.id}
-              ghost={ghost}
-              reducedMotion={reducedMotion}
-              onFinish={finish}
-            />
-          ))}
-      </div>
-      <div role="status" aria-live="polite" className="sr-only">
-        {announcement}
-      </div>
-    </>,
-    document.body,
+      <span ref={anchor} hidden />
+      {createPortal(
+        <>
+          <div aria-hidden className="pointer-events-none fixed inset-0 z-40 overflow-hidden" inert>
+            <ArchiveBinLayers handleRef={binHandle} reducedMotion={reducedMotion}>
+              {ghosts
+                .filter((ghost) => ghost.kind === 'archive')
+                .map((ghost) => (
+                  <ArchiveGhost
+                    key={ghost.id}
+                    ghost={ghost}
+                    bin={bin}
+                    reducedMotion={reducedMotion}
+                    onFinish={finish}
+                  />
+                ))}
+            </ArchiveBinLayers>
+            {ghosts
+              .filter((ghost) => ghost.kind === 'remove')
+              .map((ghost) => (
+                <DissolveGhost
+                  key={ghost.id}
+                  ghost={ghost}
+                  reducedMotion={reducedMotion}
+                  onFinish={finish}
+                />
+              ))}
+          </div>
+          <div role="status" aria-live="polite" className="sr-only">
+            {announcement}
+          </div>
+        </>,
+        document.body,
+      )}
+    </>
   );
 }

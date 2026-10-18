@@ -52,6 +52,7 @@ app
       await wait(300);
       await shot(`raster-${theme}`);
     }
+    await window.webContents.executeJavaScript(`window.fxTheme('light')`);
     const archiveTimes = [0, 120, 240, 360, 480, 600, 700, 760, 820, 880, 960, 1100, 1300, 1600];
     const removeTimes = [0, 80, 180, 300, 420, 560, 720, 900, 1100];
     await run('archive', `window.fx('archive', 'chat:3')`, archiveTimes);
@@ -82,6 +83,14 @@ app
       JSON.stringify(
         await window.webContents.executeJavaScript(
           `window.fxTrack('chat:5', () => window.fx('remove', 'chat:4'), 1400)`,
+        ),
+      ),
+    );
+    console.log(
+      'solo-heights',
+      JSON.stringify(
+        await window.webContents.executeJavaScript(
+          `window.fxTrackHeight('#solo-workspace', () => window.fx('remove', 'solo:0'), 1400)`,
         ),
       ),
     );

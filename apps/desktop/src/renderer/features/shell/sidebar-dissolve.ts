@@ -1,17 +1,10 @@
 /** Canvas particle dissolve for removed Sidebar rows; the particle model is pure so it can reverse. */
 
-export interface DissolveBounds {
-  /** CSS pixels the particle field extends beyond the row on each side. */
-  left: number;
-  top: number;
-  right: number;
-  bottom: number;
-}
-
-export const DISSOLVE_BOUNDS: DissolveBounds = { left: 8, top: 72, right: 132, bottom: 12 };
+/** CSS pixels the particle field extends beyond the row on each side. */
+export const DISSOLVE_BOUNDS = { left: 8, top: 72, right: 132, bottom: 12 } as const;
 export const DISSOLVE_DURATION = 900;
 /** Normalized time the launch front takes to cross the row from left to right. */
-export const DISSOLVE_SWEEP = 0.42;
+const DISSOLVE_SWEEP = 0.42;
 
 /**
  * Returns the source-relative x (device pixels) left of which particles may have launched.
@@ -195,16 +188,21 @@ export function paintDissolveFrame(
   }
 }
 
-/** Resolves any CSS color (including oklch) to sRGB bytes through the canvas color parser. */
-export function resolveCssColor(color: string): [number, number, number, number] {
-  const canvas = document.createElement('canvas');
-  canvas.width = 1;
-  canvas.height = 1;
-  const context = canvas.getContext('2d', { willReadFrequently: true })!;
-  context.fillStyle = color;
-  context.fillRect(0, 0, 1, 1);
-  const [red, green, blue, alpha] = context.getImageData(0, 0, 1, 1).data;
-  return [red!, green!, blue!, alpha!];
+let colorProbe: CanvasRenderingContext2D | undefined;
+
+/** Resolves any CSS color (including oklch) to sRGB bytes through one reused canvas parser. */
+export function resolveCssColor(color: string): [number, number, number] {
+  if (!colorProbe) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 1;
+    canvas.height = 1;
+    colorProbe = canvas.getContext('2d', { willReadFrequently: true })!;
+  }
+  colorProbe.clearRect(0, 0, 1, 1);
+  colorProbe.fillStyle = color;
+  colorProbe.fillRect(0, 0, 1, 1);
+  const [red, green, blue] = colorProbe.getImageData(0, 0, 1, 1).data;
+  return [red!, green!, blue!];
 }
 
 /** Serializes a canvas font; `font` is empty when longhands such as tabular numerals lack a shorthand. */

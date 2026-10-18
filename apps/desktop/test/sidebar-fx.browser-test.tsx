@@ -17,7 +17,6 @@ import { rasterizeElement } from '../src/renderer/features/shell/sidebar-dissolv
 import { ProviderIcon } from '../src/renderer/features/providers/provider-icons';
 import {
   SIDEBAR_AGENT_META_ATTRIBUTE,
-  SIDEBAR_AGENT_ROW_ATTRIBUTE,
   SIDEBAR_AGENT_VISUAL_ATTRIBUTE,
   runSidebarAgentEffect,
   useSidebarFx,
@@ -37,6 +36,11 @@ declare global {
     /** Paints the provider-icon strip through the dissolve rasterizer next to the live strip. */
     fxRaster(): Promise<void>;
     /** Samples a row's viewport top every frame while `action` runs. */
+    fxTrackHeight(
+      selector: string,
+      action: () => Promise<unknown>,
+      milliseconds: number,
+    ): Promise<number[]>;
     fxTrack(key: string, action: () => Promise<unknown>, milliseconds: number): Promise<number[]>;
   }
 }
@@ -48,7 +52,9 @@ const initial = [
   'Add archive bin animation',
   'Review provider updates notice',
   'Explore Pierre Diff retention',
-].map((title, index) => ({ key: `chat:${index}`, title, time: `${index + 2}m` }));
+]
+  .map((title, index) => ({ key: `chat:${index}`, title, time: `${index + 2}m` }))
+  .concat({ key: 'solo:0', title: 'New Chat', time: '1m' });
 
 let setRowsExternal: (update: (rows: typeof initial) => typeof initial) => void = () => {};
 
@@ -61,6 +67,35 @@ function Fixture() {
   const reducedMotion = useReducedMotion();
   const reservedSlots = useSidebarFx((state) => state.slots);
   const [scrollElement, setScrollElement] = useState<HTMLDivElement | null>(null);
+  const renderRow = (row: (typeof initial)[number]) => (
+    <ul>
+      <li className="group/agent relative mr-1.5 ml-4">
+        <div
+          {...{ [SIDEBAR_AGENT_VISUAL_ATTRIBUTE]: row.key }}
+          className={cn('relative', leaving.has(row.key) && 'invisible')}
+        >
+          <SidebarMenuSubButton
+            asChild
+            isActive={row.key === 'chat:1'}
+            className="w-full pl-3 pr-1.5 text-muted-foreground data-active:bg-sidebar-accent data-active:text-sidebar-accent-foreground"
+          >
+            <button type="button">
+              <HugeiconsIcon icon={Chat01Icon} className="size-4" />
+              <span className="min-w-0 flex-1 truncate text-left font-normal">{row.title}</span>
+              <span
+                {...{ [SIDEBAR_AGENT_META_ATTRIBUTE]: '' }}
+                className="flex min-w-12 shrink-0 items-center justify-end"
+              >
+                <span className="text-[calc(var(--ui-font-size)-2px)] tabular-nums text-muted-foreground">
+                  {row.time}
+                </span>
+              </span>
+            </button>
+          </SidebarMenuSubButton>
+        </div>
+      </li>
+    </ul>
+  );
   const scroll = useMemo(() => ({ current: scrollElement }), [scrollElement]);
   return (
     <SidebarProvider>
@@ -68,48 +103,34 @@ function Fixture() {
         <SidebarContent ref={setScrollElement} className="pt-10">
           <div className="px-3 pb-1 text-muted-foreground">hearth · main</div>
           <SidebarVirtualList
-            rows={rows}
+            rows={rows.filter((row) => !row.key.startsWith('solo:'))}
             scrollRef={scroll}
             getKey={(row) => row.key}
             estimateSize={() => 28}
             gap={2}
             animateLayout={layoutAnimating && !reducedMotion}
             reservedSlots={reservedSlots}
-            renderRow={(row) => (
-              <ul>
-                <li
-                  {...{ [SIDEBAR_AGENT_ROW_ATTRIBUTE]: row.key }}
-                  className="group/agent relative mr-1.5 ml-4"
-                >
-                  <div
-                    {...{ [SIDEBAR_AGENT_VISUAL_ATTRIBUTE]: '' }}
-                    className={cn('relative', leaving.has(row.key) && 'invisible')}
-                  >
-                    <SidebarMenuSubButton
-                      asChild
-                      isActive={row.key === 'chat:1'}
-                      className="w-full pl-3 pr-1.5 text-muted-foreground data-active:bg-sidebar-accent data-active:text-sidebar-accent-foreground"
-                    >
-                      <button type="button">
-                        <HugeiconsIcon icon={Chat01Icon} className="size-4" />
-                        <span className="min-w-0 flex-1 truncate text-left font-normal">
-                          {row.title}
-                        </span>
-                        <span
-                          {...{ [SIDEBAR_AGENT_META_ATTRIBUTE]: '' }}
-                          className="flex min-w-12 shrink-0 items-center justify-end"
-                        >
-                          <span className="text-[calc(var(--ui-font-size)-2px)] tabular-nums text-muted-foreground">
-                            {row.time}
-                          </span>
-                        </span>
-                      </button>
-                    </SidebarMenuSubButton>
-                  </div>
-                </li>
-              </ul>
-            )}
+            renderRow={renderRow}
           />
+          {/* A Workspace whose only Chat is removed, matching the empty-state transition. */}
+          <div id="solo-workspace" className="mx-2 mt-3 rounded-lg border border-dashed px-1 py-1">
+            <div className="px-2 pb-1 text-muted-foreground">solo · master</div>
+            <SidebarVirtualList
+              rows={rows.filter((row) => row.key.startsWith('solo:'))}
+              scrollRef={scroll}
+              getKey={(row) => row.key}
+              estimateSize={() => 28}
+              gap={2}
+              animateLayout={layoutAnimating && !reducedMotion}
+              reservedSlots={reservedSlots}
+              renderRow={renderRow}
+              empty={
+                <div className="flex min-h-8 items-center justify-center text-muted-foreground">
+                  No agents
+                </div>
+              }
+            />
+          </div>
         </SidebarContent>
         <SidebarFooter>
           <Button className="w-full justify-start font-normal" variant="ghost">
@@ -163,10 +184,23 @@ window.fxTrack = (key, action, milliseconds) =>
     const tops: number[] = [];
     const started = performance.now();
     const sample = () => {
-      const row = document.querySelector(`[${SIDEBAR_AGENT_ROW_ATTRIBUTE}="${key}"]`);
+      const row = document.querySelector(`[${SIDEBAR_AGENT_VISUAL_ATTRIBUTE}="${key}"]`);
       if (row) tops.push(Math.round(row.getBoundingClientRect().top * 10) / 10);
       if (performance.now() - started < milliseconds) requestAnimationFrame(sample);
       else resolve([...new Set(tops)]);
+    };
+    requestAnimationFrame(sample);
+    void action();
+  });
+window.fxTrackHeight = (selector, action, milliseconds) =>
+  new Promise((resolve) => {
+    const heights: number[] = [];
+    const started = performance.now();
+    const sample = () => {
+      const element = document.querySelector(selector);
+      if (element) heights.push(Math.round(element.getBoundingClientRect().height));
+      if (performance.now() - started < milliseconds) requestAnimationFrame(sample);
+      else resolve(heights);
     };
     requestAnimationFrame(sample);
     void action();

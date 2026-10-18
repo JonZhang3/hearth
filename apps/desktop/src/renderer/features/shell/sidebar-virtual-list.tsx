@@ -8,7 +8,12 @@ import {
   type RefObject,
 } from 'react';
 
-type ReservedSlot = 'hold' | 'collapse';
+export type ReservedSlot = 'hold' | 'collapse';
+
+const SETTLE_EASE_CSS = 'cubic-bezier(0.22, 1, 0.36, 1)';
+/** How long a `collapse` slot takes to close; owners release the slot after this. */
+export const RESERVED_SLOT_COLLAPSE_MS = 260;
+const LAYOUT_SHIFT_MS = 240;
 
 interface SidebarVirtualListProps<T> {
   rows: readonly T[];
@@ -27,6 +32,11 @@ interface SidebarVirtualListProps<T> {
    * Keys still present in `rows` are unaffected.
    */
   reservedSlots?: ReadonlyMap<string, ReservedSlot>;
+  /**
+   * Shown when `rows` is empty and no held slot still occupies the space, so a departing last
+   * row hands its space to the empty state instead of stacking on top of it.
+   */
+  empty?: ReactNode;
 }
 
 interface DisplayEntry<T> {
@@ -45,10 +55,12 @@ function withReservedSlots<T>(
   slots: ReadonlyMap<string, ReservedSlot>,
 ): DisplayEntry<T>[] {
   if (!slots.size) return entries;
+  // With no surviving rows the empty state takes over the space, so closing slots are dropped.
+  const emptied = entries.length === 0;
   const present = new Set(entries.map((entry) => entry.key));
   previous.forEach((entry, index) => {
     const slot = slots.get(entry.key);
-    if (!slot || present.has(entry.key)) return;
+    if (!slot || present.has(entry.key) || (emptied && slot === 'collapse')) return;
     let insertAt = 0;
     for (let before = index - 1; before >= 0; before--) {
       const position = entries.findIndex((candidate) => candidate.key === previous[before]!.key);
@@ -76,6 +88,7 @@ export function SidebarVirtualList<T>({
   onRangeChange,
   animateLayout = false,
   reservedSlots = NO_SLOTS,
+  empty,
 }: SidebarVirtualListProps<T>) {
   const root = useRef<HTMLDivElement>(null);
   const [margin, setMargin] = useState(0);
@@ -145,7 +158,9 @@ export function SidebarVirtualList<T>({
         style={{
           height: entry.slot === 'collapse' ? 0 : entry.size,
           // Reduced motion closes the slot at once instead of sliding the rows below it.
-          transition: animateLayout ? 'height 260ms cubic-bezier(0.22, 1, 0.36, 1)' : undefined,
+          transition: animateLayout
+            ? `height ${RESERVED_SLOT_COLLAPSE_MS}ms ${SETTLE_EASE_CSS}`
+            : undefined,
         }}
       />
     );
@@ -194,36 +209,41 @@ export function SidebarVirtualList<T>({
           }
         : undefined;
   });
+  // A held slot keeps a departing last row's space until the empty state replaces it.
+  const showEmpty = display.length === 0;
   return (
-    <div
-      ref={root}
-      role="list"
-      style={{ height: virtualizer.getTotalSize(), position: 'relative' }}
-    >
-      {visible.map((item) => (
-        <div
-          key={item.key}
-          ref={virtualizer.measureElement}
-          data-index={item.index}
-          role="listitem"
-          onFocusCapture={() => setFocusKey(String(item.key))}
-          onBlurCapture={(event) => {
-            if (!event.currentTarget.contains(event.relatedTarget)) setFocusKey(undefined);
-          }}
-          style={{
-            position: 'absolute',
-            top: 0,
-            left: 0,
-            width: '100%',
-            transform: `translateY(${item.start - margin}px)`,
-            transition: animateLayout
-              ? 'transform 240ms cubic-bezier(0.22, 1, 0.36, 1)'
-              : undefined,
-          }}
-        >
-          {renderEntry(display[item.index]!)}
-        </div>
-      ))}
-    </div>
+    <>
+      {showEmpty ? empty : null}
+      <div
+        ref={root}
+        role="list"
+        style={{ height: virtualizer.getTotalSize(), position: 'relative' }}
+      >
+        {visible.map((item) => (
+          <div
+            key={item.key}
+            ref={virtualizer.measureElement}
+            data-index={item.index}
+            role="listitem"
+            onFocusCapture={() => setFocusKey(String(item.key))}
+            onBlurCapture={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget)) setFocusKey(undefined);
+            }}
+            style={{
+              position: 'absolute',
+              top: 0,
+              left: 0,
+              width: '100%',
+              transform: `translateY(${item.start - margin}px)`,
+              transition: animateLayout
+                ? `transform ${LAYOUT_SHIFT_MS}ms ${SETTLE_EASE_CSS}`
+                : undefined,
+            }}
+          >
+            {renderEntry(display[item.index]!)}
+          </div>
+        ))}
+      </div>
+    </>
   );
 }

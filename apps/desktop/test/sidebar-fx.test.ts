@@ -6,7 +6,14 @@ import {
   particleAt,
   type ParticleFrame,
 } from '../src/renderer/features/shell/sidebar-dissolve';
-import { runSidebarAgentEffect, useSidebarFx } from '../src/renderer/features/shell/sidebar-fx';
+import type { WorkspaceAgentSummary } from '@hearth/contracts';
+import {
+  finishSidebarFxGhost,
+  runSidebarAgentEffect,
+  useSidebarFx,
+  type SidebarFxGhost,
+} from '../src/renderer/features/shell/sidebar-fx';
+import { EMPTY_AGENT_NAVIGATION, useAgentNavigation } from '../src/renderer/store/agent-navigation';
 
 /** Builds a solid source with a transparent right half. */
 function halfFilledSource(width: number, height: number) {
@@ -73,7 +80,7 @@ test('the particle model is stateless so a failed removal can replay it backward
 });
 
 test('agent actions run once and rethrow when no Sidebar effect layer is mounted', async () => {
-  expect(useSidebarFx.getState().mounted).toBe(0);
+  expect(useSidebarFx.getState().sidebar).toBeNull();
   let runs = 0;
   await runSidebarAgentEffect('archive', { key: 'chat:a', title: 'A' }, async () => {
     runs++;
@@ -88,4 +95,19 @@ test('agent actions run once and rethrow when no Sidebar effect layer is mounted
   expect(runs).toBe(2);
   expect(useSidebarFx.getState()).toMatchObject({ ghosts: [], binPulses: 0 });
   expect(useSidebarFx.getState().leaving.size).toBe(0);
+});
+
+test('a departed row stays hidden until navigation stops listing it', async () => {
+  const summary = { kind: 'chat', threadId: 'gone', title: 'Gone' } as WorkspaceAgentSummary;
+  const listing = (items: WorkspaceAgentSummary[]) =>
+    useAgentNavigation.setState({ workspaces: { w: { ...EMPTY_AGENT_NAVIGATION, items } } });
+  listing([summary]);
+  useSidebarFx.setState({ leaving: new Set(['chat:gone']) });
+  finishSidebarFxGhost({ id: -1, key: 'chat:gone' } as SidebarFxGhost, false);
+  await Promise.resolve();
+  expect(useSidebarFx.getState().leaving.has('chat:gone')).toBe(true);
+  listing([]);
+  await Promise.resolve();
+  expect(useSidebarFx.getState().leaving.has('chat:gone')).toBe(false);
+  useAgentNavigation.setState({ workspaces: {} });
 });
