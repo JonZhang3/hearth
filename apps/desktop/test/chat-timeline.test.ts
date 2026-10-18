@@ -613,6 +613,7 @@ describe('Chat Timeline', () => {
     const rows = buildChatTimeline(value);
     const groups = rows.filter((row) => row.type === 'tool-group');
     expect(groups.map((row) => row.values.map(({ id }) => id))).toEqual([
+      ['before-message'],
       ['after-message', 'after-approval', 'after-diff'],
       ['after-question'],
       ['after-warning'],
@@ -1752,24 +1753,52 @@ describe('live work disclosure', () => {
     value.messages = [message('prose', 2)];
     return value;
   };
+  const settle = (value: ChatThreadSnapshot) => {
+    value.thread.status = 'idle';
+    value.thread.activeTurnId = null;
+    value.thread.latestTurn = {
+      ...value.thread.latestTurn!,
+      state: 'done',
+      completedAt: at,
+    };
+    value.messages = value.messages.map((message) => ({ ...message, status: 'done' }));
+    return value;
+  };
   test.each([undefined, 'commentary', 'final_answer'])(
-    'folds answered work during %s prose',
+    'keeps all work visible during %s prose',
     (phase) => {
       const value = fixture();
       value.messages = [message('prose', 2, { phase })];
       const rows = buildChatTimeline(value);
-      expect(rows.map((row) => row.type)).toEqual(['turn-fold', 'message']);
-      expect(rows[0]).toMatchObject({
-        id: `turn-fold:${turnId}`,
-        startedAt: value.thread.createdAt,
-        expanded: false,
-        hidden: [{ id: 'tool-group:first' }],
-      });
-      expect(
-        buildChatTimeline(value, { expandedTurnIds: new Set([turnId]) }).map((row) => row.type),
-      ).toEqual(['turn-fold', 'tool-group', 'message']);
+      expect(rows.map((row) => row.type)).toEqual(['working', 'tool-group', 'message']);
+      expect(rows[1]).toMatchObject({ id: 'tool-group:first', live: false, previewValues: [] });
+      expect(buildChatTimeline(value, { disclosureIds: new Set([`collapsed:${turnId}`]) })).toEqual(
+        rows,
+      );
     },
   );
+  test('keeps logical continuation work visible while prior turns remain folded', () => {
+    const value = fixture();
+    const continuationId = TurnIdSchema.parse('continuation');
+    const priorId = TurnIdSchema.parse('prior-turn');
+    value.thread.activeTurnId = continuationId;
+    value.thread.agentTurn = { logicalTurnId: turnId, phase: 'continuation-running' };
+    value.thread.latestTurn = { ...value.thread.latestTurn!, turnId: continuationId };
+    value.activities[0] = tool('first', 3);
+    value.activities.unshift(tool('prior-tool', 0, { turnId: priorId }));
+    value.messages.unshift(message('prior-answer', 1, { turnId: priorId, status: 'done' }));
+    value.messages[1] = message('prose', 4, {
+      turnId: continuationId,
+      logicalTurnId: turnId,
+      status: 'done',
+    });
+    const rows = buildChatTimeline(value);
+    expect(rows.filter((row) => row.type === 'turn-fold').map((row) => row.turnId)).toEqual([
+      priorId,
+    ]);
+    expect(rows.find((row) => row.type === 'tool-group')).toMatchObject({ id: 'tool-group:first' });
+    expect(rows.some((row) => row.type === 'message' && row.value.id === 'prose')).toBe(true);
+  });
   test.each([
     { content: '' },
     { stream: 'reasoning' },
@@ -1792,9 +1821,9 @@ describe('live work disclosure', () => {
     expect(buildChatTimeline(value).some((row) => row.type === 'turn-fold')).toBe(false);
   });
   test.each(['tool-group:first', 'first', 'reading:tool-group:first', 'first:command-action:0'])(
-    'protects reading state %s and respects an explicit outer collapse',
+    'protects settled reading state %s and respects an explicit outer collapse',
     (id) => {
-      const value = fixture();
+      const value = settle(fixture());
       value.activities[0]!.payload.data = {
         item: { commandActions: [{ type: 'read', path: 'a.ts', command: 'cat a.ts' }] },
       };
@@ -1807,7 +1836,7 @@ describe('live work disclosure', () => {
     },
   );
   test('a collapsed group does not retain its previously opened detail', () => {
-    const value = fixture();
+    const value = settle(fixture());
     const group = buildChatTimeline(value, { disclosureIds: new Set(['first']) }).find(
       (row) => row.type === 'tool-group',
     )!;
@@ -1821,7 +1850,7 @@ describe('live work disclosure', () => {
   test.each(['done', 'failed'] as const)(
     'retains a reopened detail in a collapsed group after %s and prose',
     (status) => {
-      const value = fixture();
+      const value = settle(fixture());
       value.activities[0]!.status = status;
       const disclosureIds = new Set(['first', 'collapsed:tool-group:first']);
       expect(
@@ -1844,8 +1873,8 @@ describe('live work disclosure', () => {
       summary: { actions: [{ action: 'run', count: 2 }] },
     });
     value.messages.push(message('answer', 4));
-    const fold = buildChatTimeline(value).find((row) => row.type === 'turn-fold')!;
-    expect(fold.type === 'turn-fold' && fold.hidden[0]?.id).toBe(live.id);
+    expect(buildChatTimeline(value).find((row) => row.type === 'tool-group')?.id).toBe(live.id);
+    expect(buildChatTimeline(value).some((row) => row.type === 'turn-fold')).toBe(false);
     value.thread.status = 'idle';
     value.messages[1] = { ...value.messages[1]!, status: 'done' };
     const archived = buildChatTimeline(value).find((row) => row.type === 'turn-fold')!;
@@ -1859,33 +1888,57 @@ describe('live work disclosure', () => {
     value.activities = [tool('first', 1)];
     expect(buildChatTimeline(value).find((row) => row.type === 'tool-group')?.id).toBe(before.id);
   });
-  test('new work stays outside the answered prefix and folds after later prose', async () => {
+  test('all messages and groups survive new work, text appends and turn completion', async () => {
     const { createChatTimelineProjector } =
       await import('../src/renderer/features/chat/chat-timeline-projector');
     const project = createChatTimelineProjector();
     let value = fixture();
     value.activities.push(tool('second', 3, { status: 'running' }));
-    expect(project(value).map((row) => row.type)).toEqual(['turn-fold', 'message', 'tool-group']);
+    expect(project(value).map((row) => row.type)).toEqual([
+      'working',
+      'tool-group',
+      'message',
+      'tool-group',
+    ]);
     value = {
       ...value,
       activities: value.activities.map((activity) => ({ ...activity, status: 'done' })),
       messages: [...value.messages, message('next', 4)],
     };
     expect(project(value)).toEqual(buildChatTimeline(value));
-    expect(project(value).map((row) => row.type)).toEqual(['turn-fold', 'message']);
+    expect(project(value).map((row) => row.type)).toEqual([
+      'working',
+      'tool-group',
+      'message',
+      'tool-group',
+      'message',
+    ]);
     value = {
       ...value,
       messages: [value.messages[0]!, { ...value.messages[1]!, content: 'next token' }],
     };
     expect(project(value)).toEqual(buildChatTimeline(value));
+    value = settle({ ...value, thread: { ...value.thread } });
+    const settled = project(value);
+    expect(settled).toEqual(buildChatTimeline(value));
+    expect(settled.map((row) => row.type)).toEqual(['turn-fold', 'message']);
+    expect(settled[0]).toMatchObject({
+      hidden: [{ id: 'tool-group:first' }, { id: 'message:prose' }, { id: 'tool-group:second' }],
+      expanded: false,
+    });
   });
-  test('plans and errors separate live folding segments', () => {
+  test('errors leave every live work segment visible', () => {
     const value = fixture();
     value.activities.push(tool('error', 2, { kind: 'error', status: 'failed' }), tool('second', 3));
     value.messages = [message('prose', 4)];
     const rows = buildChatTimeline(value);
-    expect(rows.map((row) => row.type)).toEqual(['turn-fold', 'tool-group', 'activity', 'message']);
-    expect(rows[0]).toMatchObject({ hidden: [{ id: 'tool-group:second' }] });
+    expect(rows.map((row) => row.type)).toEqual([
+      'working',
+      'tool-group',
+      'activity',
+      'tool-group',
+      'message',
+    ]);
   });
   test('parallel completions leave history intact and remove settled previews', () => {
     const value = fixture();

@@ -407,18 +407,6 @@ export function isTimelineMemberInspected(
   );
 }
 
-function isProse(row: OrderedTimelineRow): boolean {
-  return (
-    row.type === 'message' &&
-    row.value.role === 'assistant' &&
-    row.value.stream !== 'reasoning' &&
-    !!row.value.content.trim() &&
-    !row.value.proposedPlan &&
-    !row.value.content.includes('<proposed_plan') &&
-    !extractProposedPlan(row.value.content)
-  );
-}
-
 /** Groups contiguous work once; reasoning-only runs retain their existing presentation. */
 function groupTools(rows: readonly OrderedTimelineRow[]): ChatFoldedTimelineRow[] {
   const result: ChatFoldedTimelineRow[] = [];
@@ -474,11 +462,7 @@ function foldAnsweredTurns(
   options: ChatTimelineOptions,
 ): ChatTimelineRow[] {
   const activeTurnId =
-    snapshot.thread?.status === 'running'
-      ? snapshot.thread.latestTurn?.state === 'running'
-        ? snapshot.thread.latestTurn.turnId
-        : snapshot.thread.activeTurnId
-      : undefined;
+    snapshot.thread?.status === 'running' ? activeChatTaskTurn(snapshot) : undefined;
   const grouped = groupTools(rows);
   const membersByTurn = new Map<TurnId, ChatFoldedTimelineRow[]>();
   for (const row of grouped) {
@@ -493,7 +477,8 @@ function foldAnsweredTurns(
   const folds = new Map<string, Extract<ChatTimelineRow, { type: 'turn-fold' }>>();
   const hiddenIds = new Set<string>();
   for (const [turnId, members] of membersByTurn) {
-    const live = turnId === activeTurnId;
+    // Keep the entire active turn visible; only settled turns have an outer disclosure.
+    if (turnId === activeTurnId) continue;
     const awaitingInteraction = (snapshot.pendingInteractions ?? snapshot.activities).some(
       (activity) =>
         (!activity.turnId || (activity.logicalTurnId ?? activity.turnId) === turnId) &&
@@ -501,14 +486,10 @@ function foldAnsweredTurns(
         (activity.status === 'pending' || activity.status === 'running'),
     );
     const terminal = members.findLast(
-      (row) =>
-        row.type === 'message' &&
-        (live ? isProse(row) : row.terminal && row.value.status !== 'streaming'),
+      (row) => row.type === 'message' && row.terminal && row.value.status !== 'streaming',
     );
     if (!terminal || terminal.type !== 'message') continue;
     const canHide = (row: ChatFoldedTimelineRow): boolean => {
-      if (live && row.type === 'activity' && row.value.eventType === 'chat.agent.execution')
-        return false;
       if (row.type === 'tool-group')
         return (
           !awaitingInteraction &&
@@ -519,29 +500,14 @@ function foldAnsweredTurns(
               member.value.status !== 'streaming',
           )
         );
-      if (live && row.type === 'message')
-        return (
-          isProse(row) || (row.value.stream === 'reasoning' && row.value.status !== 'streaming')
-        );
       if (
         row.type === 'activity' &&
-        (row.value.status === 'pending' ||
-          row.value.status === 'running' ||
-          (live && row.value.kind === 'plan'))
+        (row.value.status === 'pending' || row.value.status === 'running')
       )
         return false;
       return canFold(row);
     };
-    let hidden: ChatFoldedTimelineRow[];
-    if (live) {
-      // A pending interaction can arrive after its tool event; never hide its work trail.
-      if (awaitingInteraction) continue;
-      const end = members.indexOf(terminal);
-      let start = end;
-      while (start > 0 && canHide(members[start - 1]!)) start--;
-      hidden = members.slice(start, end);
-      if (!hidden.some((row) => row.type === 'tool-group')) continue;
-    } else hidden = members.filter((row) => row !== terminal && canHide(row));
+    const hidden = members.filter((row) => row !== terminal && canHide(row));
     const latest =
       snapshot.thread?.latestTurn?.turnId === turnId ? snapshot.thread.latestTurn : undefined;
     const user = members.find((row) => row.type === 'message' && row.value.role === 'user');
@@ -571,7 +537,7 @@ function foldAnsweredTurns(
       Boolean(
         options.expandedTurnIds?.has(turnId) ||
         inspected ||
-        (!live && options.retainProcessTurnIds?.has(turnId)),
+        options.retainProcessTurnIds?.has(turnId),
       );
     folds.set(first.id, {
       id: `turn-fold:${turnId}`,
@@ -580,25 +546,19 @@ function foldAnsweredTurns(
       ordinal: first.ordinal,
       turnId,
       durationMs: Number.isFinite(elapsed) && elapsed >= 0 ? elapsed : null,
-      ...(live ? { startedAt: start } : {}),
       hidden,
       expanded,
     });
     for (const row of hidden) hiddenIds.add(row.id);
   }
-  const revealedIds = new Set(
-    [...folds.values()].flatMap((fold) =>
-      fold.expanded && fold.startedAt ? fold.hidden.map((row) => row.id) : [],
-    ),
-  );
   const result: ChatTimelineRow[] = [];
   for (const row of grouped) {
     const fold = folds.get(row.id);
     if (fold) {
       result.push(fold);
-      if (fold.expanded && !fold.startedAt) result.push(...fold.hidden);
+      if (fold.expanded) result.push(...fold.hidden);
     }
-    if (!hiddenIds.has(row.id) || revealedIds.has(row.id)) result.push(row);
+    if (!hiddenIds.has(row.id)) result.push(row);
   }
   return result;
 }

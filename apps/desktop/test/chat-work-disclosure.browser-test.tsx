@@ -619,26 +619,20 @@ async function run() {
     .click();
   await wait();
   check(
-    'closing the last inspected detail folds completed work in the main timeline',
-    !mainHost.querySelector('.chat-tool-tree-header'),
+    'closing the last inspected detail keeps the completed group visible during output',
+    !!mainHost.querySelector('.chat-tool-tree-header'),
   );
   check(
-    'live fold preserves working row identity',
-    mainHost.querySelector(rowSelector) === liveHeader,
+    'working row preserves its identity during output',
+    mainHost.querySelector(rowSelector) === liveHeader && !liveHeader?.querySelector('button'),
   );
-  const foldButton = () => mainHost.querySelector<HTMLButtonElement>(`${rowSelector} button`)!;
-  foldButton().click();
-  await wait();
-  check('live work can be manually revealed', !!mainHost.querySelector('.chat-tool-tree-header'));
   publish(true);
   await wait();
   check(
-    'streaming respects manual turn expansion',
+    'streaming keeps the completed group visible',
     !!mainHost.querySelector('.chat-tool-tree-header'),
   );
-  foldButton().click();
-  await wait();
-  check('live turn can be explicitly collapsed', !mainHost.querySelector('.chat-tool-tree-header'));
+  const foldButton = () => mainHost.querySelector<HTMLButtonElement>(`${rowSelector} button`)!;
   publish(true, true);
   await wait();
   check(
@@ -646,9 +640,10 @@ async function run() {
     mainHost.querySelectorAll('[data-chat-response-footer="answer"]').length === 1,
   );
   check(
-    'settling keeps the same fold row and closed choice',
+    'settling folds completed work and preserves the status row identity',
     mainHost.querySelector(rowSelector) === liveHeader &&
-      foldButton().getAttribute('aria-expanded') === 'false',
+      foldButton().getAttribute('aria-expanded') === 'false' &&
+      !mainHost.querySelector('.chat-tool-tree-header'),
   );
   useAppStore.setState((state) => {
     const current = state.chatThreads[parentId]!;
