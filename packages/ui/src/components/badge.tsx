@@ -5,17 +5,17 @@ import * as Slot from '@radix-ui/react-slot';
 import { cn } from '@hearth/ui/lib/utils';
 
 const badgeVariants = cva(
-  'group/badge inline-flex h-5 w-fit shrink-0 items-center justify-center gap-1 overflow-hidden rounded-4xl border border-transparent px-2 py-0.5 text-xs font-medium whitespace-nowrap transition-all focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 [&>svg]:pointer-events-none [&>svg]:size-3!',
+  'group/badge inline-flex h-5 w-fit shrink-0 items-center justify-center gap-1 overflow-hidden rounded-full border border-transparent px-2 py-0.5 text-xs font-medium whitespace-nowrap transition-[color,background-color,border-color,outline-color] duration-150 ease-out outline-(length:--focus-ring-width) outline-offset-2 outline-transparent focus-visible:outline-ring/70 has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 aria-invalid:border-destructive aria-invalid:outline-destructive/35 [&>svg]:pointer-events-none [&>svg]:size-3!',
   {
     variants: {
       variant: {
         default:
-          'bg-primary text-primary-foreground [a]:hover:bg-[var(--primary-hover,color-mix(in_srgb,var(--primary)_80%,transparent))]',
-        secondary: 'bg-secondary text-secondary-foreground [a]:hover:bg-secondary/80',
+          'bg-primary text-primary-foreground [a]:hover:bg-primary-emphasis',
+        secondary: 'bg-secondary text-secondary-foreground [a]:hover:bg-secondary-hover',
         destructive:
-          'bg-destructive/10 text-destructive focus-visible:ring-destructive/20 dark:bg-destructive/20 dark:focus-visible:ring-destructive/40 [a]:hover:bg-destructive/20',
-        outline: 'border-border text-foreground [a]:hover:bg-muted [a]:hover:text-muted-foreground',
-        ghost: 'hover:bg-muted hover:text-muted-foreground dark:hover:bg-muted/50',
+          'bg-destructive/10 text-destructive focus-visible:outline-destructive/45 dark:bg-destructive/18 [a]:hover:bg-destructive/15',
+        outline: 'border-edge bg-raised text-foreground [a]:hover:border-edge-strong [a]:hover:bg-raised-hover',
+        ghost: 'hover:bg-state-hover hover:text-foreground',
         link: 'text-primary underline-offset-4 hover:underline',
       },
     },

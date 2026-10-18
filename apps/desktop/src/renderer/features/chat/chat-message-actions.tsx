@@ -356,7 +356,7 @@ export function ChatMessageEditor({ message }: { message: ChatMessage }) {
         onUpdate={(update) => setDocument((current) => (current ? update(current) : current))}
       />
       <Textarea
-        className="min-h-12 resize-none rounded-none border-0 bg-transparent p-0 shadow-none focus-visible:border-transparent focus-visible:ring-0 disabled:bg-transparent dark:bg-transparent dark:disabled:bg-transparent"
+        className="min-h-12 resize-none rounded-none border-0 bg-transparent p-0 shadow-none hover:border-transparent focus-visible:border-transparent focus-visible:outline-transparent disabled:bg-transparent dark:bg-transparent dark:disabled:bg-transparent"
         autoFocus
         value={content}
         disabled={pending}

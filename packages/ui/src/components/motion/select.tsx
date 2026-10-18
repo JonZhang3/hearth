@@ -31,8 +31,9 @@ import { cn } from '@hearth/ui/lib/utils';
 import { EASE_OUT } from '@hearth/ui/lib/ease';
 
 const INSTANT_TRANSITION: Transition = { duration: 0 };
-/** Keeps the animated Select surfaces aligned with the project's shadcn control radius. */
-const SELECT_RADIUS_PX = 10;
+/** Pill Trigger radii (half the control height) and the concentric card radius of the panel. */
+const TRIGGER_RADIUS_PX = { sm: 14, default: 16 } as const;
+const SELECT_RADIUS_PX = 14;
 const CHEVRON_TRANSITION: Transition = { type: 'spring', duration: 0.4, bounce: 0.3 };
 const LIST_VARIANTS: Variants = {
   hidden: {},
@@ -290,9 +291,10 @@ export function SelectTrigger({
 }: SelectTriggerProps) {
   const context = useSelectContext('SelectTrigger');
   const isTop = context.placement === 'top';
+  const triggerRadius = TRIGGER_RADIUS_PX[size];
   const radiusKeyframes = context.open
-    ? [0, 0, SELECT_RADIUS_PX]
-    : [SELECT_RADIUS_PX, 0, SELECT_RADIUS_PX];
+    ? [0, 0, triggerRadius]
+    : [triggerRadius, 0, triggerRadius];
   const radiusTransition: Transition = context.reduce
     ? { duration: 0 }
     : context.open
@@ -322,10 +324,10 @@ export function SelectTrigger({
       aria-controls={context.listId}
       initial={false}
       animate={{
-        borderTopLeftRadius: isTop ? radiusKeyframes : SELECT_RADIUS_PX,
-        borderTopRightRadius: isTop ? radiusKeyframes : SELECT_RADIUS_PX,
-        borderBottomLeftRadius: isTop ? SELECT_RADIUS_PX : radiusKeyframes,
-        borderBottomRightRadius: isTop ? SELECT_RADIUS_PX : radiusKeyframes,
+        borderTopLeftRadius: isTop ? radiusKeyframes : triggerRadius,
+        borderTopRightRadius: isTop ? radiusKeyframes : triggerRadius,
+        borderBottomLeftRadius: isTop ? triggerRadius : radiusKeyframes,
+        borderBottomRightRadius: isTop ? triggerRadius : radiusKeyframes,
       }}
       transition={{
         borderTopLeftRadius: isTop ? radiusTransition : INSTANT_TRANSITION,
@@ -341,9 +343,9 @@ export function SelectTrigger({
       }}
       onKeyDown={handleKeyDown}
       className={cn(
-        'relative z-10 flex w-full items-center justify-between gap-2 rounded-lg border border-input bg-transparent text-[length:var(--ui-font-size)] text-foreground outline-none transition-colors',
-        size === 'sm' ? 'h-7 px-2' : 'h-8 px-2.5',
-        'focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 dark:bg-input/30 dark:hover:bg-input/50 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40',
+        'relative z-10 flex w-full items-center justify-between gap-2 rounded-full border border-edge bg-raised text-[length:var(--ui-font-size)] text-foreground shadow-whisper transition-[color,background-color,border-color,box-shadow,outline-color] duration-150 ease-out',
+        size === 'sm' ? 'h-7 pl-3 pr-2' : 'h-8 pl-3.5 pr-2.5',
+        'outline-(length:--focus-ring-width) outline-offset-2 outline-transparent focus-visible:outline-ring/70 hover:border-edge-strong hover:bg-raised-hover aria-expanded:border-edge-strong focus-visible:border-edge-strong disabled:pointer-events-none disabled:opacity-50 disabled:shadow-none aria-invalid:border-destructive aria-invalid:outline-destructive/35 dark:aria-invalid:border-destructive/50',
         className,
       )}
     >
@@ -538,7 +540,7 @@ export function SelectContent({
         pointerEvents: context.open ? 'auto' : 'none',
       }}
       className={cn(
-        'absolute left-0 z-20 min-w-32 rounded-lg bg-popover text-[length:var(--ui-font-size)] text-popover-foreground shadow-md border',
+        'absolute left-0 z-20 min-w-32 rounded-card border border-edge bg-popover text-[length:var(--ui-font-size)] text-popover-foreground shadow-overlay',
         isTop ? 'bottom-full' : 'top-full',
         className,
       )}
@@ -635,8 +637,8 @@ export function SelectItem({
         className={cn(
           'flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[length:var(--ui-font-size)] outline-none transition-colors',
           selected === true
-            ? 'bg-muted text-foreground'
-            : 'text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:bg-muted focus-visible:text-foreground',
+            ? 'bg-state-selected text-foreground hover:bg-state-active focus-visible:bg-state-active'
+            : 'text-muted-foreground hover:bg-state-hover hover:text-foreground focus-visible:bg-state-hover focus-visible:text-foreground',
           'disabled:pointer-events-none disabled:opacity-50',
           className,
         )}

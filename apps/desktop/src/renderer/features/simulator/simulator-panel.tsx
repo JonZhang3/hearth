@@ -427,6 +427,7 @@ function DevicePanel({
         <ToggleGroup
           type="single"
           size="sm"
+          segmented={false}
           className="w-full justify-start overflow-x-auto rounded-none border-b border-border px-3 py-2"
           aria-label={t('simulator.title')}
           value={attachment?.deviceId ?? ''}

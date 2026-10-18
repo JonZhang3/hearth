@@ -941,8 +941,8 @@ export function MorphingTabs({
                       className={cn(
                         'absolute inset-0 rounded-lg transition-colors duration-200',
                         isDragging
-                          ? 'bg-background'
-                          : 'bg-transparent group-hover:bg-background/80',
+                          ? 'bg-background shadow-raised'
+                          : 'bg-transparent group-hover:bg-state-hover',
                       )}
                     />
                   ) : null}
@@ -982,9 +982,7 @@ export function MorphingTabs({
                       aria-hidden
                       className={cn(
                         'pointer-events-none absolute inset-1 opacity-0 transition-opacity group-focus-visible:opacity-100',
-                        isActive
-                          ? 'rounded-md ring-2 ring-ring/50'
-                          : 'rounded-md ring-2 ring-ring/60',
+                        'rounded-md ring-(length:--focus-ring-width) ring-ring/70',
                       )}
                     />
                     {item.icon ? (
@@ -1022,7 +1020,7 @@ export function MorphingTabs({
                         onClose(item.id);
                       }}
                       className={cn(
-                        'absolute right-1.5 top-1/2 z-20 grid size-6 -translate-y-1/2 place-items-center rounded-md text-muted-foreground/70 transition-[color,background-color,opacity] hover:bg-muted hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-3.5',
+                        'absolute right-1.5 top-1/2 z-20 grid size-6 -translate-y-1/2 place-items-center rounded-full text-muted-foreground/70 outline-(length:--focus-ring-width) outline-offset-1 outline-transparent transition-[color,background-color,opacity,outline-color] hover:bg-state-hover hover:text-foreground active:bg-state-active focus-visible:opacity-100 focus-visible:outline-ring/70 [&_svg]:size-3.5',
                         !isActive && 'opacity-0 group-hover:opacity-100',
                         classNames?.close,
                       )}

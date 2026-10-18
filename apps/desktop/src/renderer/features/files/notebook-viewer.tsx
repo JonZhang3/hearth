@@ -456,7 +456,7 @@ export function NotebookViewer({
                   ) : (
                     <Textarea
                       readOnly={readOnly}
-                      className="code-font-size min-h-32 rounded-none border-0 font-mono"
+                      className="code-font-size min-h-32 rounded-none border-0 bg-transparent font-mono shadow-none"
                       value={cell.source}
                       onFocus={() => setActiveCell(cell.key)}
                       onChange={(event) => changeSource(virtualCell.index, event.target.value)}

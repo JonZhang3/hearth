@@ -102,7 +102,7 @@ export function ChatPlanActions({
             disabled={disabled}
             aria-label={t('planUi.feedbackPlaceholder')}
             placeholder={t('planUi.feedbackPlaceholder')}
-            className="app-scrollbar max-h-48 min-h-8 min-w-0 flex-1 resize-none overflow-y-auto border-0 bg-transparent px-1 py-1.5 text-[length:var(--ui-font-size)] shadow-none focus-visible:border-transparent focus-visible:ring-0 md:text-[length:var(--ui-font-size)] dark:bg-transparent"
+            className="app-scrollbar max-h-48 min-h-8 min-w-0 flex-1 resize-none overflow-y-auto border-0 bg-transparent px-1 py-1.5 text-[length:var(--ui-font-size)] shadow-none hover:border-transparent focus-visible:border-transparent focus-visible:outline-transparent md:text-[length:var(--ui-font-size)] dark:bg-transparent"
             onChange={(event) => useAppStore.getState().setChatDraft(threadId, event.target.value)}
             onKeyDown={handleFeedbackKeyDown}
           />

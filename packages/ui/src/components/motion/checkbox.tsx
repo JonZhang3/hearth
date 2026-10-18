@@ -56,12 +56,12 @@ export function Checkbox({
         transition={SPRING_PRESS}
         data-state={checked ? 'checked' : indeterminate ? 'indeterminate' : 'unchecked'}
         className={cn(
-          'inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md border-2 outline-none transition-colors duration-200',
-          'focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
+          'inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md border shadow-whisper transition-[color,background-color,border-color,box-shadow,outline-color] duration-200',
+          'outline-(length:--focus-ring-width) outline-offset-2 outline-transparent focus-visible:outline-ring/70',
           'disabled:cursor-not-allowed disabled:opacity-60',
           showMark
-            ? 'border-primary bg-primary text-primary-foreground'
-            : 'border-muted-foreground/50 bg-background hover:border-muted-foreground',
+            ? 'border-primary bg-primary text-primary-foreground shadow-[inset_0_1px_0_rgb(255_255_255/0.16)]'
+            : 'border-foreground/20 bg-raised hover:border-foreground/30',
         )}
       >
         <AnimatePresence initial={false}>

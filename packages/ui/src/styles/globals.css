@@ -295,6 +295,8 @@
    * content) → raised (cards, controls, selected rows) → overlay (menus, dialogs).
    * Concentric radii: inner radius = outer radius − padding (panel 18px → card 14px → control).
    */
+  /* Shared focus ring: a fine outline separated from the control by a 2px gap. */
+  --focus-ring-width: 1.5px;
   --canvas: var(--sidebar);
   --panel: var(--background);
   --well: color-mix(in oklab, var(--background), var(--foreground) 2.5%);

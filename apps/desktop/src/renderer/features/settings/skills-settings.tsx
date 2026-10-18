@@ -249,6 +249,7 @@ export function SkillsSettings({ inventory, onInventoryChange }: SkillsSettingsP
             type="single"
             value={groupFilter}
             spacing={1}
+            segmented={false}
             aria-label={t('settings.skills.filters.group')}
             className="max-w-full flex-wrap"
             onValueChange={(value) => {

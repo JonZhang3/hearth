@@ -200,7 +200,7 @@ function SegmentedSlider({
       >
         <SliderPrimitive.Track
           data-slot="segmented-slider-track"
-          className="relative h-7 w-full grow overflow-hidden rounded-xl bg-muted"
+          className="relative h-7 w-full grow overflow-hidden rounded-full bg-state-hover shadow-[inset_0_0_0_1px_var(--edge)]"
         >
           {stepCount > 1 &&
             Array.from({ length: lastIndex - liveIndex }, (_, i) => liveIndex + 1 + i).map(
@@ -226,7 +226,7 @@ function SegmentedSlider({
             <span
               ref={labelRef}
               aria-hidden="true"
-              className="invisible absolute top-0 left-3 whitespace-nowrap text-[length:var(--ui-font-size)] font-medium"
+              className="invisible absolute top-0 left-3.5 whitespace-nowrap text-[length:var(--ui-font-size)] font-medium"
             >
               {activeStep?.label}
             </span>
@@ -246,7 +246,7 @@ function SegmentedSlider({
                 text={activeStep?.label}
                 direction={direction}
                 reduceMotion={reduceMotion}
-                className={cn('pl-3', isEmpty ? 'text-foreground' : 'text-white')}
+                className={cn('pl-3.5', isEmpty ? 'text-foreground' : 'text-white')}
               />
             ) : null}
           </div>

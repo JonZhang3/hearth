@@ -108,10 +108,10 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
         ref={fieldRef}
         data-state={hasError ? 'error' : success ? 'success' : focused ? 'focused' : 'idle'}
         className={cn(
-          'relative h-11 overflow-hidden rounded-full border transition-colors duration-200',
-          'border-border',
-          focused && !hasError && 'border-foreground/40 ring-2 ring-ring/40',
-          hasError && 'border-destructive ring-2 ring-destructive/25',
+          'relative h-11 overflow-hidden rounded-full border bg-raised shadow-whisper outline-(length:--focus-ring-width) outline-offset-2 outline-transparent transition-[border-color,box-shadow,outline-color] duration-200',
+          'border-edge hover:border-edge-strong',
+          focused && !hasError && 'border-edge-strong outline-ring/70',
+          hasError && 'border-destructive outline-destructive/35',
           disabled && 'opacity-60',
           classNames?.field,
         )}
