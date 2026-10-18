@@ -73,6 +73,21 @@ function installMacNotificationHelper(
       ],
       { stdio: 'inherit' },
     );
+    const displayHelper = join(buildPath, appName, 'Contents', 'MacOS', 'hearth-display-metrics');
+    execFileSync(
+      process.execPath,
+      [
+        join(__dirname, 'scripts', 'build-display-metrics-macos.cjs'),
+        '--output',
+        displayHelper,
+        '--arch',
+        arch,
+      ],
+      { stdio: 'inherit' },
+    );
+    const displaySignArguments = ['--sign', macSignIdentity, '--force'];
+    if (!isAdHocMacSign) displaySignArguments.push('--timestamp', '--options', 'runtime');
+    execFileSync('codesign', [...displaySignArguments, displayHelper], { stdio: 'inherit' });
     const helperPath = join(
       buildPath,
       appName,

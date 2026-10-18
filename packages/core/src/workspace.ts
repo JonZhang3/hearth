@@ -165,7 +165,8 @@ export function canPlaceWorkspaceTabInSidebar(tab: WorkspaceTab): boolean {
     tab.kind === 'browser' ||
     tab.kind === 'file' ||
     tab.kind === 'git-diff' ||
-    tab.kind === 'subagent'
+    tab.kind === 'subagent' ||
+    tab.kind === 'simulator'
   );
 }
 

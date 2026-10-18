@@ -1,4 +1,5 @@
 import { TurnChangeCapture } from './turn-change-capture.ts';
+import { SimulatorService } from './simulator/service.ts';
 import { SshPasswordlessManager } from './ssh-passwordless-manager.ts';
 import { SshBrowserProxy } from './ssh-browser-proxy.ts';
 import { resolveWorkspaceBinding } from './workspace-execution.ts';
@@ -59,6 +60,7 @@ import { inspectExternalPaths } from './external-path-metadata.ts';
 
 /** Coordinates the first-stage product modules exposed over the runtime seam. */
 export class RuntimeHost {
+  readonly simulators: SimulatorService;
   readonly storage: RuntimeStorage;
   readonly events: RuntimeEventBus;
   readonly worktrees: WorktreeManager;
@@ -100,6 +102,9 @@ export class RuntimeHost {
   ) {
     this.storage = new RuntimeStorage(databasePath);
     this.events = new RuntimeEventBus(runtimeInstanceId);
+    this.simulators = new SimulatorService(this.storage, undefined, (threadId) => {
+      this.events.publish({ type: 'simulator.changed', threadId });
+    });
     this.projectIcons = new ProjectIconCache(join(dirname(databasePath), 'project-icons'));
     this.worktrees = new WorktreeManager(this.storage, this.events, workRoot, this.projectIcons);
     this.sessions = new SessionSnapshotStore(this.storage);
@@ -316,6 +321,33 @@ export class RuntimeHost {
   }
 
   private async handleLocalRequest(request: RuntimeRequest): Promise<unknown> {
+    if (request.method.startsWith('simulator.')) {
+      if (request.host?.kind === 'ssh')
+        throw new HearthRuntimeError(
+          'unsupported_host',
+          'Mobile devices are available only in local Workspaces.',
+        );
+      switch (request.method) {
+        case 'simulator.snapshot':
+          return this.simulators.snapshot(request.params.threadId);
+        case 'simulator.attach':
+          return this.simulators.attach(
+            request.params.threadId,
+            request.params.deviceId,
+            request.params.boot,
+          );
+        case 'simulator.preferences':
+          return this.simulators.updatePreferences(request.params.threadId, request.params.patch);
+        case 'simulator.detach':
+          return this.simulators.detach(request.params);
+        case 'simulator.shutdown':
+          return this.simulators.detach(request.params, true);
+        case 'simulator.screenshot':
+          return this.simulators.screenshot(request.params);
+        case 'simulator.input':
+          return this.simulators.input(request.params, request.params.action);
+      }
+    }
     if (request.method === 'files.external.context')
       return resolveWorkspaceBinding(this.storage, request.params.workspaceId).host;
     if (request.method === 'browser.network.prepare') {
@@ -1235,6 +1267,7 @@ export class RuntimeHost {
   }
 
   async close(): Promise<void> {
+    await this.simulators.close();
     this.browserProxy.close();
     this.remoteWorkspaces?.close();
     await this.sshPasswordless.close();

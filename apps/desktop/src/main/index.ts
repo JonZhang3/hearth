@@ -675,6 +675,14 @@ function startRuntime(): void {
       ...process.env,
       HEARTH_DATA_ROOT: hearthDataRoot,
       HEARTH_WORK_ROOT: hearthWorkRoot,
+      HEARTH_SIMULATOR_HELPER: app.isPackaged
+        ? path.join(process.resourcesPath, 'simulator', process.arch, 'hearth-simulator')
+        : path.resolve(
+            app.getAppPath(),
+            '../../.native/simulator',
+            process.arch,
+            'hearth-simulator',
+          ),
       HEARTH_RELAY_ASSETS: app.isPackaged
         ? path.join(process.resourcesPath, '.remote-relay')
         : path.join(app.getAppPath(), '.remote-relay'),
@@ -838,6 +846,8 @@ function startRuntime(): void {
           mainWindow?.webContents.send('hearth:script:runs-changed', event.event);
         if (event.event.type === 'files.changed')
           mainWindow?.webContents.send('hearth:files:changed', event.event);
+        if (event.event.type === 'simulator.changed')
+          mainWindow?.webContents.send('hearth:simulator:changed', event.event);
         if (event.event.type === 'git.changed')
           mainWindow?.webContents.send('hearth:git:changed', event.event);
         if (event.event.type === 'provider.mcp.changed')
@@ -1091,6 +1101,10 @@ async function copyNativeEntryToClipboard(absolutePath: string): Promise<void> {
 
 /** Registers the narrow desktop interface used by the sandboxed Renderer. */
 function registerDesktopHandlers(): void {
+  registerSimulatorHandlers(assertTrustedSender, requireRuntimeClient, (target, port) => {
+    if (!runtimeProcess) throw new Error('The Runtime is unavailable.');
+    runtimeProcess.postMessage({ type: 'simulator.connect', target }, [port]);
+  });
   ipcMain.handle('hearth:power:get', (event) => {
     assertTrustedSender(event);
     return powerService!.getStatus();
@@ -3219,3 +3233,4 @@ app.on('before-quit', (event) => {
     app.quit();
   })();
 });
+import { registerSimulatorHandlers } from './simulator-handlers';

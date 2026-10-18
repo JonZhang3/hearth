@@ -752,7 +752,12 @@ function WorkspaceTabSidebarComponent({ props }: { props: WorkspaceTabLayoutProp
       <MorphingTabs
         ariaLabel={props.sidebarAriaLabel}
         className="h-full w-full min-w-60 self-stretch"
-        classNames={{ root: 'w-full', content: 'w-full [&>div]:w-full' }}
+        classNames={{
+          root: 'w-full',
+          tab: 'window-no-drag',
+          close: 'window-no-drag',
+          content: 'window-no-drag w-full [&>div]:w-full',
+        }}
         items={items}
         value={activeContent?.id ?? activeTool?.id ?? null}
         onOrderChange={(ids) => props.onReorderSidebarTabs(ids.filter((id) => tabsById.has(id)))}

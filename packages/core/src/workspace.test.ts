@@ -459,3 +459,37 @@ test('restores multiple legacy Diff drafts as separate file tabs without losing 
     ['second-draft', 'file', 'second-draft'],
   ]);
 });
+
+test('device tabs use ordinary sidebar ordering, main-area moves, and close semantics', () => {
+  const threadId = ThreadIdSchema.parse('thread-device');
+  let session = createWorkspaceSession(WORKSPACE_ID);
+  const groupId = session.focusedGroupId;
+  session = insertWorkspaceTab(session, {
+    id: 'device',
+    kind: 'simulator',
+    status: 'ready',
+    title: 'Devices',
+    workspaceId: WORKSPACE_ID,
+    threadId,
+    createdAt: new Date().toISOString(),
+  });
+  session = insertWorkspaceTab(session, {
+    id: 'other',
+    kind: 'file',
+    status: 'placeholder',
+    title: 'Other',
+    createdAt: new Date().toISOString(),
+  });
+  session = moveWorkspaceTab(session, 'device', { kind: 'sidebar' });
+  session = moveWorkspaceTab(session, 'other', { kind: 'sidebar' });
+  session = reorderWorkspaceSidebarTabs(session, ['other', 'device']);
+  expect(session.sidebar.tabIds).toEqual(['other', 'device']);
+  session = moveWorkspaceTab(session, 'device', { kind: 'group', groupId });
+  expect(session.tabGroups.find((group) => group.id === groupId)?.tabIds).toContain('device');
+  expect(session.tabs.find((tab) => tab.id === 'device')).toMatchObject({ threadId });
+  session = moveWorkspaceTab(session, 'device', { kind: 'sidebar', index: 0 });
+  expect(normalizeWorkspaceSession(session).sidebar.tabIds).toEqual(['device', 'other']);
+  session = removeWorkspaceTabFromSession(session, 'device')!;
+  expect(session.sidebar.tabIds).toEqual(['other']);
+  expect(session.tabs.some((tab) => tab.id === 'device')).toBe(false);
+});

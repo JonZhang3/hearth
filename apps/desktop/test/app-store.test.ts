@@ -153,6 +153,46 @@ describe('Workspace Browser reference selector', () => {
 });
 
 describe('Workspace Sidebar updates', () => {
+  test('reactivates a device tab after switching to either fixed Sidebar tool', async () => {
+    const previousWindow = globalThis.window;
+    const previousState = useAppStore.getState();
+    const deviceTab = {
+      id: 'simulator-sidebar',
+      kind: 'simulator' as const,
+      title: 'Devices',
+      status: 'ready' as const,
+      workspaceId: WORKSPACE_ID,
+      threadId: CHAT_THREAD_ID,
+      createdAt: new Date(0).toISOString(),
+    };
+    const session = moveWorkspaceTab(
+      insertWorkspaceTab(createWorkspaceSession(WORKSPACE_ID), deviceTab),
+      deviceTab.id,
+      { kind: 'sidebar' },
+    );
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: { hearth: { updateWorkspaceSession: async (next: WorkspaceSession) => next } },
+    });
+    try {
+      useAppStore.setState({ workspaceSession: session, workspaceAgentSummaries: [] });
+      for (const tool of ['file-explorer', 'source-control'] as const) {
+        await useAppStore.getState().setWorkspaceSidebarTool(tool);
+        expect(useAppStore.getState().workspaceSession?.sidebar.activeTabId).toBeNull();
+        expect(useAppStore.getState().workspaceSession?.activeTabId).toBe(deviceTab.id);
+
+        await useAppStore.getState().activateTab(deviceTab.id);
+
+        expect(useAppStore.getState().workspaceSession?.sidebar.activeTabId).toBe(deviceTab.id);
+      }
+    } finally {
+      useAppStore.setState(previousState);
+      if (previousWindow === undefined) delete (globalThis as { window?: Window }).window;
+      else
+        Object.defineProperty(globalThis, 'window', { configurable: true, value: previousWindow });
+    }
+  });
+
   test('skips persistence when the selected tool is already active', async () => {
     const previous = globalThis.window;
     const session = createWorkspaceSession(WORKSPACE_ID);

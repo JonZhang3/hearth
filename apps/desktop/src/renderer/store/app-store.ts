@@ -388,6 +388,7 @@ interface WorkspaceSlice {
   setTerminalTitle(workspaceId: WorkspaceId, tabId: string, title: string): Promise<void>;
   setWorkspaceSidebarTool(activeTool: WorkspaceSidebarTool): Promise<void>;
   setWorkspaceSidebarVisible(visible: boolean): Promise<void>;
+  openSimulatorTab(threadId?: ThreadId): Promise<void>;
   setWorkspaceSidebarWidth(width: number): Promise<void>;
 }
 
@@ -5532,7 +5533,12 @@ export const useAppStore = create<AppStore>()((set, get) => {
     async activateTab(tabId) {
       const session = get().workspaceSession;
       if (!session) return;
-      if (session.activeTabId === tabId) {
+      // Fixed Sidebar tools clear their active resource without changing the Workspace's
+      // last active tab. That resource must still be selectable when returning from a tool.
+      if (
+        session.activeTabId === tabId &&
+        (!session.sidebar.tabIds.includes(tabId) || session.sidebar.activeTabId === tabId)
+      ) {
         get().clearVisibleAgentUnread();
         return;
       }
@@ -5891,6 +5897,28 @@ export const useAppStore = create<AppStore>()((set, get) => {
       if (activeTabId && get().autoSaveMode === 'on-focus-change')
         void get().saveFileTab(activeTabId);
       await update;
+    },
+    async openSimulatorTab(threadId) {
+      const session = get().workspaceSession;
+      if (!session) return;
+      const id = `simulator:${session.workspaceId}:${threadId ?? 'unbound'}`;
+      const existing = session.tabs.find((tab) => tab.id === id);
+      // Reopening an existing view preserves the location chosen by dragging it.
+      if (existing) {
+        await get().activateTab(id);
+        if (session.sidebar.tabIds.includes(id)) await get().setWorkspaceSidebarVisible(true);
+        return;
+      }
+      const next = insertWorkspaceTab(session, {
+        id,
+        kind: 'simulator',
+        status: 'ready',
+        title: 'Devices',
+        workspaceId: session.workspaceId,
+        threadId: threadId ?? null,
+        createdAt: new Date().toISOString(),
+      });
+      await persistWorkspace(moveWorkspaceTab(next, id, { kind: 'sidebar' }));
     },
     setWorkspaceSidebarVisible: (visible) => updateWorkspaceSidebar({ visible }),
     setWorkspaceSidebarWidth: (width) => updateWorkspaceSidebar({ width }),

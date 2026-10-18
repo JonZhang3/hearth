@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { SimulatorChangedEventSchema } from './simulator.ts';
 import { ExecutionHostSchema } from './execution-host.ts';
 import {
   ProviderApplicationSettingsSchema,
@@ -26,6 +27,7 @@ import {
 } from './chat.ts';
 
 export const RuntimeEventTypeSchema = z.enum([
+  'simulator.changed',
   'provider.changed',
   'provider.skills.changed',
   'plugins.changed',
@@ -291,6 +293,7 @@ export const RuntimeEventSchema = z.union([
   AgentNavigationEventSchema,
   TerminalRuntimeEventSchema,
   ScriptRunsChangedEventSchema,
+  SimulatorChangedEventSchema,
   ProjectCloneProgressEventSchema,
   FileChangedEventSchema,
   GitChangedEventSchema,

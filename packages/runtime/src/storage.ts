@@ -314,7 +314,7 @@ export class RuntimeStorage {
         .all() as Array<{ version: number }>;
       const unsupportedVersions = appliedVersions
         .map(({ version }) => version)
-        .filter((version) => version < 1 || version > 19);
+        .filter((version) => version < 1 || version > 21);
       if (unsupportedVersions.length > 0) {
         throw new Error(
           `Unsupported Hearth SQLite schema migration version(s): ${unsupportedVersions.join(', ')}.`,
@@ -805,6 +805,32 @@ export class RuntimeStorage {
           "INSERT INTO schema_migrations(version, applied_at) VALUES (19, datetime('now'))",
         );
       }
+      if (!appliedVersions.some(({ version }) => version === 20)) {
+        this.database.exec(`
+          CREATE TABLE IF NOT EXISTS simulator_thread_state (
+            thread_id TEXT PRIMARY KEY REFERENCES chat_threads(thread_id) ON DELETE CASCADE,
+            snapshot_json TEXT NOT NULL
+          );
+          INSERT INTO schema_migrations(version, applied_at) VALUES (20, datetime('now'));
+        `);
+      }
+      if (!appliedVersions.some(({ version }) => version === 21)) {
+        this.database.exec(`
+          CREATE TABLE IF NOT EXISTS simulator_device_generations (
+            device_id TEXT PRIMARY KEY,
+            generation INTEGER NOT NULL
+          );
+          INSERT INTO simulator_device_generations(device_id, generation)
+          SELECT json_extract(attachment.value, '$.deviceId'),
+                 MAX(CAST(json_extract(attachment.value, '$.generation') AS INTEGER))
+          FROM simulator_thread_state, json_each(snapshot_json, '$.attachments') AS attachment
+          WHERE json_type(attachment.value, '$.deviceId') = 'text'
+            AND json_type(attachment.value, '$.generation') = 'integer'
+          GROUP BY json_extract(attachment.value, '$.deviceId')
+          ON CONFLICT(device_id) DO UPDATE SET generation = MAX(generation, excluded.generation);
+          INSERT INTO schema_migrations(version, applied_at) VALUES (21, datetime('now'));
+        `);
+      }
       if (this.database.prepare('PRAGMA foreign_key_check').all().length > 0)
         throw new Error('Hearth SQLite migration left invalid foreign key references.');
       this.database.exec('COMMIT');
@@ -814,6 +840,36 @@ export class RuntimeStorage {
     } finally {
       this.database.exec('PRAGMA foreign_keys = ON');
     }
+  }
+
+  /** Allocate durable device generations independently of Thread/attachment deletion. */
+  nextSimulatorGeneration(deviceId: string, previous = 0): number {
+    const row = this.database
+      .prepare(
+        `
+      INSERT INTO simulator_device_generations(device_id, generation) VALUES (?, ?)
+      ON CONFLICT(device_id) DO UPDATE SET generation = MAX(generation + 1, excluded.generation)
+      RETURNING generation
+    `,
+      )
+      .get(deviceId, previous + 1) as { generation: number };
+    return row.generation;
+  }
+
+  /** Stores reconnectable intent only; native handles and process identities must remain transient. */
+  saveSimulatorState(threadId: string, state: unknown): void {
+    this.database
+      .prepare(
+        'INSERT INTO simulator_thread_state(thread_id, snapshot_json) VALUES (?, ?) ON CONFLICT(thread_id) DO UPDATE SET snapshot_json = excluded.snapshot_json',
+      )
+      .run(threadId, JSON.stringify(state));
+  }
+
+  listSimulatorStates(): Array<{ threadId: string; state: unknown }> {
+    const rows = this.database
+      .prepare('SELECT thread_id, snapshot_json FROM simulator_thread_state')
+      .all() as Array<{ thread_id: string; snapshot_json: string }>;
+    return rows.map((row) => ({ threadId: row.thread_id, state: JSON.parse(row.snapshot_json) }));
   }
 
   /** Repairs historical Provider replays that exposed internal continuation prompts as user turns. */
@@ -1815,7 +1871,7 @@ export class RuntimeStorage {
         AND NOT EXISTS (
           SELECT 1 FROM workspace_sessions, json_each(workspace_sessions.snapshot_json, '$.tabs') AS tab
           WHERE workspace_sessions.workspace_id = chat_threads.workspace_id
-            AND json_extract(tab.value, '$.kind') = 'chat'
+            AND json_extract(tab.value, '$.kind') IN ('chat', 'simulator')
             AND json_extract(tab.value, '$.threadId') = chat_threads.thread_id
         );
     `);

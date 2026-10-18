@@ -1,4 +1,5 @@
 import { createRuntimeReadyEvent, RuntimeHost, RuntimeRpcServer } from '@hearth/runtime';
+import { connectSimulatorStream } from './simulator-runtime-stream';
 import { randomUUID } from 'node:crypto';
 import { isAbsolute, join } from 'node:path';
 import { RuntimeInstanceIdSchema } from '@hearth/contracts';
@@ -31,6 +32,10 @@ async function start(): Promise<void> {
   const shellPath = await resolveRuntimeShellPath();
   if (shellPath) process.env.PATH = shellPath;
   host = new RuntimeHost(databasePath, historyPath, runtimeInstanceId, workRoot);
+  process.parentPort?.on('message', (event) => {
+    if (event.data?.type === 'simulator.connect' && event.ports[0] && host)
+      connectSimulatorStream(host.simulators, event.data.target, event.ports[0]);
+  });
   let releaseMcpStartup!: () => void;
   host.providers.mcp.setStartupGate(
     new Promise<void>((resolve) => {
@@ -114,10 +119,11 @@ async function start(): Promise<void> {
   await host.start();
   process.parentPort?.postMessage(createRuntimeReadyEvent(runtimeInstanceId));
 
-  process.parentPort?.once('message', (event) => {
+  process.parentPort?.on('message', (event) => {
     const message = event.data as { type?: string } | undefined;
     const port = event.ports[0];
-    if (message?.type !== 'runtime.connect' || !port || !host) {
+    if (message?.type !== 'runtime.connect') return;
+    if (!port || !host || rpcServer) {
       throw new Error('Hearth runtime did not receive its MessagePort.');
     }
     rpcServer = new RuntimeRpcServer(host, port);

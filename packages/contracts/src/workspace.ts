@@ -622,7 +622,10 @@ export const GitDiffTabSchema = GitDiffTabBodySchema.transform(
 );
 export type GitDiffTab = z.infer<typeof GitDiffTabSchema>;
 
-export const WorkspaceSidebarToolSchema = z.enum(['file-explorer', 'source-control']);
+export const WorkspaceSidebarToolSchema = z.preprocess(
+  (value) => (value === 'simulator' ? 'file-explorer' : value),
+  z.enum(['file-explorer', 'source-control']),
+);
 export type WorkspaceSidebarTool = z.infer<typeof WorkspaceSidebarToolSchema>;
 
 export const WorkspaceTabGroupIdSchema = z.string().min(1).brand<'WorkspaceTabGroupId'>();
@@ -673,6 +676,18 @@ export const WorkspaceTabGroupLayoutNodeSchema: z.ZodType<WorkspaceTabGroupLayou
     ]),
 );
 
+/** An ordinary movable device view; its Thread ownership survives tab moves. */
+export const SimulatorTabSchema = z.object({
+  id: z.string().min(1),
+  kind: z.literal('simulator'),
+  title: z.string().min(1),
+  status: z.literal('ready'),
+  workspaceId: WorkspaceIdSchema,
+  threadId: ThreadIdSchema.nullable(),
+  createdAt: z.string().datetime(),
+});
+export type SimulatorTab = z.infer<typeof SimulatorTabSchema>;
+
 export const WorkspaceTabSchema = z.union([
   TerminalTabSchema,
   FileTabSchema,
@@ -680,6 +695,7 @@ export const WorkspaceTabSchema = z.union([
   ChatTabSchema,
   SubagentTabSchema,
   BrowserTabSchema,
+  SimulatorTabSchema,
   PlaceholderTabSchema,
 ]);
 export type WorkspaceTab = z.infer<typeof WorkspaceTabSchema>;
@@ -873,7 +889,14 @@ function validateWorkspaceLayout(
   ) {
     context.addIssue({ code: 'custom', message: 'Active Sidebar Tab must belong to the Sidebar.' });
   }
-  const sidebarKinds = new Set(['terminal', 'browser', 'file', 'git-diff', 'subagent']);
+  const sidebarKinds = new Set([
+    'terminal',
+    'browser',
+    'file',
+    'git-diff',
+    'subagent',
+    'simulator',
+  ]);
   if (session.sidebar.tabIds.some((id) => !sidebarKinds.has(tabsById.get(id)?.kind ?? ''))) {
     context.addIssue({ code: 'custom', message: 'The Sidebar contains an unsupported Tab kind.' });
   }

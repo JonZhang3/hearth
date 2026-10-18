@@ -1236,7 +1236,7 @@ test('runtime storage creates the current schema from an empty database', () => 
           version: number;
         }>
       ).map(({ version }) => version),
-      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19],
+      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21],
     );
     inspected.close();
   } finally {
@@ -1378,7 +1378,7 @@ test('runtime storage migration preserves commands while removing legacy Script 
           version: number;
         }>
       ).map(({ version }) => version),
-      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19],
+      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21],
     );
     inspected.close();
   } finally {
@@ -1644,7 +1644,7 @@ test('runtime storage rejects unsupported migration versions without rewriting t
     const unsupported = new DatabaseSync(path);
     unsupported.exec(`
       CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL);
-      INSERT INTO schema_migrations VALUES (20, datetime('now'));
+      INSERT INTO schema_migrations VALUES (22, datetime('now'));
     `);
     unsupported.close();
 
@@ -1660,7 +1660,7 @@ test('runtime storage rejects unsupported migration versions without rewriting t
           version: number;
         }>
       ).map(({ version }) => version),
-      [20],
+      [22],
     );
     assert.equal(
       inspected
@@ -5008,6 +5008,95 @@ test('task list state survives restart independently of timeline pagination and 
     );
     assert.deepEqual(storage.getLatestChatTaskList(threadId, 'claude.todo.updated')?.steps, []);
     assert.deepEqual(storage.getChatActivity(plan.id)?.steps, plan.steps);
+  } finally {
+    storage.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('an open simulator retains its empty Thread until the last view closes', () => {
+  const storage = new RuntimeStorage(':memory:');
+  const projectId = ProjectIdSchema.parse('project-empty-chat');
+  const workspaceId = WorkspaceIdSchema.parse('workspace-empty-chat');
+  const now = new Date(0).toISOString();
+  storage.saveProject({
+    id: projectId,
+    name: 'Chat',
+    rootPath: '/tmp/empty-chat',
+    vcs: 'git',
+    createdAt: now,
+    updatedAt: now,
+  });
+  storage.syncWorkspaces(projectId, [
+    {
+      id: workspaceId,
+      projectId,
+      path: '/tmp/empty-chat',
+      branch: 'main',
+      head: 'abc',
+      isMainWorktree: true,
+      availability: 'available',
+    },
+  ]);
+  const thread = storage.createChatThread(
+    ChatThreadSchema.parse({
+      id: 'empty-chat',
+      workspaceId,
+      title: 'New Chat',
+      providerInstanceId: null,
+      modelId: null,
+      runtimeMode: 'provider-default',
+      interactionMode: 'default',
+      messageCount: 0,
+      configurationLocked: false,
+      status: 'idle',
+      activeTurnId: null,
+      draft: '',
+      createdAt: now,
+      updatedAt: now,
+    }),
+  );
+  const session = emptyWorkspaceSession(workspaceId);
+  session.tabs = [
+    {
+      id: 'empty-view',
+      kind: 'chat',
+      status: 'ready',
+      workspaceId,
+      threadId: thread.id,
+      title: thread.title,
+      createdAt: now,
+    },
+  ];
+  session.tabGroups[0]!.tabIds = ['empty-view'];
+  session.tabGroups[0]!.activeTabId = 'empty-view';
+  session.activeTabId = 'empty-view';
+  storage.saveWorkspaceSessions([session]);
+  assert.ok(storage.getChatThread(thread.id));
+  storage.saveSimulatorState(thread.id, { attachments: [], preferences: {} });
+  session.tabs = [
+    { ...session.tabs[0]!, kind: 'simulator', status: 'ready', workspaceId, threadId: thread.id },
+  ];
+  storage.saveWorkspaceSessions([session]);
+  assert.ok(storage.getChatThread(thread.id));
+  assert.equal(storage.listSimulatorStates().length, 1);
+  storage.saveWorkspaceSessions([emptyWorkspaceSession(workspaceId)]);
+  assert.equal(storage.getChatThread(thread.id), undefined);
+  assert.equal(storage.listSimulatorStates().length, 0);
+  storage.close();
+});
+
+test('simulator generation allocation survives closing and reopening storage', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'hearth-device-generation-'));
+  const path = join(directory, 'runtime.sqlite');
+  let storage = new RuntimeStorage(path);
+  try {
+    const first = storage.nextSimulatorGeneration('device', 7);
+    assert.equal(first, 8);
+    storage.close();
+    storage = new RuntimeStorage(path);
+    assert.equal(storage.nextSimulatorGeneration('device'), 9);
+    assert.equal(storage.nextSimulatorGeneration('device', 20), 21);
   } finally {
     storage.close();
     rmSync(directory, { recursive: true, force: true });

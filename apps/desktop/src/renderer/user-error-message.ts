@@ -19,6 +19,14 @@ type ErrorKey =
   | 'sourceControl.generateCommitMessageFailed'
   | `ssh.relayMessages.${keyof typeof en.ssh.relayMessages}`;
 
+const simulatorRules: readonly [RegExp, ErrorKey][] = [
+  [/\b(?:device_gone|device_not_ready|stale_attachment)\b/, 'userErrors.simulatorDisconnected'],
+  [/\bdevice_in_use\b/, 'userErrors.simulatorInUse'],
+  [/\battachment_limit\b/, 'userErrors.simulatorLimit'],
+  [/\bunsupported_capability\b/, 'userErrors.simulatorUnsupported'],
+  [/\boutcome_unknown\b/, 'userErrors.simulatorOutcomeUnknown'],
+];
+
 const rules: readonly [RegExp, ErrorKey][] = [
   [/\bPLUGIN_DISABLED\b|Enable its plugin in Settings/, 'userErrors.pluginDisabled'],
   [
@@ -96,6 +104,9 @@ export function userErrorMessage(
   const message =
     typeof reason === 'string' ? reason : typeof value?.message === 'string' ? value.message : '';
   const code = typeof value?.code === 'string' ? value.code : '';
+  const activeRules = fallback.startsWith('userErrors.simulator')
+    ? [...simulatorRules, ...rules]
+    : rules;
   // Only explicitly curated messages may pass through, never arbitrary runtime text.
   const safeKeys: ErrorKey[] = [
     fallback,
@@ -106,9 +117,9 @@ export function userErrorMessage(
     'browser.annotationScreenshotRequired',
     'browser.annotationNoActiveAgent',
     'browser.annotationSendFailed',
-    ...rules.map(([, key]) => key),
+    ...activeRules.map(([, key]) => key),
   ];
   for (const key of safeKeys) if (message === t(key)) return t(key);
-  const match = rules.find(([pattern]) => pattern.test(`${code} ${message}`));
+  const match = activeRules.find(([pattern]) => pattern.test(`${code} ${message}`));
   return t(match?.[1] ?? fallback);
 }

@@ -1,4 +1,14 @@
 import {
+  SimulatorSnapshotSchema,
+  SimulatorChangedEventSchema,
+  SimulatorImageSchema,
+  type SimulatorSnapshot,
+  type SimulatorPreferences,
+  type SimulatorTarget,
+  type SimulatorImage,
+  type SimulatorAction,
+} from '@hearth/contracts';
+import {
   PowerStatusSchema,
   PowerPreferencesPatchSchema,
   type PowerStatus,
@@ -727,6 +737,26 @@ export interface HearthDesktopApi {
     update(patch: PowerPreferencesPatch): Promise<PowerStatus>;
     onChanged(listener: (status: PowerStatus) => void): () => void;
   };
+  readonly simulator: {
+    onChanged(listener: (threadId: ThreadId) => void): () => void;
+    displayMetrics(): Promise<{ cssPixelsPerMillimeter: number } | null>;
+    openStream(target: SimulatorTarget, token: string): Promise<void>;
+    closeStream(token: string): Promise<void>;
+    snapshot(threadId: ThreadId): Promise<SimulatorSnapshot>;
+    attach(threadId: ThreadId, deviceId: string, boot: boolean): Promise<SimulatorSnapshot>;
+    detach(target: SimulatorTarget): Promise<SimulatorSnapshot>;
+    shutdown(target: SimulatorTarget): Promise<SimulatorSnapshot>;
+    preferences(
+      threadId: ThreadId,
+      patch: Partial<SimulatorPreferences>,
+    ): Promise<SimulatorSnapshot>;
+    screenshot(target: SimulatorTarget): Promise<SimulatorImage>;
+    saveScreenshot(target: SimulatorTarget): Promise<boolean>;
+    input(
+      target: SimulatorTarget,
+      action: SimulatorAction,
+    ): Promise<{ accepted?: number; dropped?: number }>;
+  };
   readonly plugins: {
     list(): Promise<import('@hearth/contracts').PluginSummary[]>;
     read(pluginId: string): Promise<import('@hearth/contracts').PluginDetail>;
@@ -1339,6 +1369,39 @@ const desktopApi: HearthDesktopApi = {
   terminal,
   scripts,
   notifications,
+  simulator: {
+    onChanged: (listener) => {
+      const handler = (_event: Electron.IpcRendererEvent, value: unknown) => {
+        const result = SimulatorChangedEventSchema.safeParse(value);
+        if (result.success) listener(result.data.threadId);
+      };
+      ipcRenderer.on('hearth:simulator:changed', handler);
+      return () => ipcRenderer.removeListener('hearth:simulator:changed', handler);
+    },
+    displayMetrics: () => ipcRenderer.invoke('hearth:simulator:display-metrics'),
+    closeStream: (token) => ipcRenderer.invoke('hearth:simulator:close-stream', token),
+    openStream: (target, token) => ipcRenderer.invoke('hearth:simulator:stream', { target, token }),
+    snapshot: async (threadId) =>
+      SimulatorSnapshotSchema.parse(
+        await ipcRenderer.invoke('hearth:simulator:snapshot', { threadId }),
+      ),
+    attach: async (threadId, deviceId, boot) =>
+      SimulatorSnapshotSchema.parse(
+        await ipcRenderer.invoke('hearth:simulator:attach', { threadId, deviceId, boot }),
+      ),
+    detach: async (input) =>
+      SimulatorSnapshotSchema.parse(await ipcRenderer.invoke('hearth:simulator:detach', input)),
+    shutdown: async (input) =>
+      SimulatorSnapshotSchema.parse(await ipcRenderer.invoke('hearth:simulator:shutdown', input)),
+    preferences: async (threadId, patch) =>
+      SimulatorSnapshotSchema.parse(
+        await ipcRenderer.invoke('hearth:simulator:preferences', { threadId, patch }),
+      ),
+    screenshot: async (input) =>
+      SimulatorImageSchema.parse(await ipcRenderer.invoke('hearth:simulator:screenshot', input)),
+    saveScreenshot: (input) => ipcRenderer.invoke('hearth:simulator:save-screenshot', input),
+    input: (target, action) => ipcRenderer.invoke('hearth:simulator:input', { ...target, action }),
+  },
   power: {
     get: async () => PowerStatusSchema.parse(await ipcRenderer.invoke('hearth:power:get')),
     update: async (patch) =>
@@ -1427,3 +1490,9 @@ const desktopApi: HearthDesktopApi = {
 };
 
 contextBridge.exposeInMainWorld('hearth', desktopApi);
+ipcRenderer.on('hearth:simulator:port', (event, token: unknown) => {
+  if (typeof token !== 'string' || !event.ports[0]) return;
+  window.postMessage({ type: 'hearth:simulator:port', token }, window.location.origin, [
+    event.ports[0],
+  ]);
+});

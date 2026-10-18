@@ -1,3 +1,6 @@
+import { SimulatorSidebarPanel } from '../simulator/simulator-panel';
+import { SmartPhone01Icon } from '@hugeicons/core-free-icons';
+import type { ThreadId } from '@hearth/contracts';
 import { useShortcutHandler } from '../shortcuts/shortcut-dispatch';
 import { isSshWorkspaceError } from '../../store/ssh-workspace-state';
 import { toast } from '@hearth/ui/components/sonner';
@@ -27,6 +30,7 @@ import {
 import { HugeiconsIcon } from '@hugeicons/react';
 import {
   TerminalTabSchema,
+  SimulatorTabSchema,
   type BrowserTab,
   type ChatTab,
   type FileTab,
@@ -456,6 +460,44 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
   const workspacePath = model.currentWorkspace?.path;
   const projectId = model.currentProject?.id;
   const currentProjectEntry = model.projects.find(({ project }) => project.id === projectId);
+  const [deviceThreads, setDeviceThreads] = useState<Record<string, ThreadId>>({});
+  const activeChat = model.workspaceSession?.tabs.find(
+    (tab) => tab.id === model.workspaceSession?.activeTabId && isReadyChatTab(tab),
+  );
+  const activeThreadId = activeChat && isReadyChatTab(activeChat) ? activeChat.threadId : undefined;
+  useEffect(() => {
+    if (workspaceId && activeThreadId)
+      setDeviceThreads((current) =>
+        current[workspaceId] === activeThreadId
+          ? current
+          : { ...current, [workspaceId]: activeThreadId },
+      );
+  }, [workspaceId, activeThreadId]);
+  const rememberedThread = workspaceId ? deviceThreads[workspaceId] : undefined;
+  const selectedDeviceTab = SimulatorTabSchema.safeParse(
+    model.workspaceSession?.tabs.find((tab) => tab.id === model.workspaceSession?.activeTabId),
+  );
+  const selectedDeviceThread = selectedDeviceTab.success ? selectedDeviceTab.data.threadId : null;
+  const deviceThreadId =
+    activeThreadId ??
+    selectedDeviceThread ??
+    (model.workspaceSession?.tabs.some(
+      (tab) => isReadyChatTab(tab) && tab.threadId === rememberedThread,
+    )
+      ? rememberedThread
+      : undefined);
+  const localDevices =
+    Boolean(model.currentWorkspace) &&
+    currentProjectEntry?.hostBindings?.find(
+      (binding) => binding.id === model.currentWorkspace?.bindingId,
+    )?.host.kind !== 'ssh';
+  const devicesVisible =
+    model.workspaceSession?.tabs.some(
+      (tab) =>
+        tab.kind === 'simulator' &&
+        visibleWorkspaceTabIds(model.workspaceSession!, !standalone, hiddenTabIds).includes(tab.id),
+    ) ?? false;
+
   const sourceControlUnavailable = model.currentProject?.vcs === 'none';
   /** Reveals the active File tab only while File Explorer is the visible Sidebar surface. */
   const activeFileTab = model.workspaceSession?.tabs.find(
@@ -550,6 +592,19 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
             buttonClassName={TOOLBAR_ICON_BUTTON_CLASS}
           />
         ) : null}
+        {localDevices && (
+          <Button
+            className={TOOLBAR_ICON_BUTTON_CLASS}
+            aria-label={t('simulator.title')}
+            title={t('simulator.title')}
+            aria-expanded={devicesVisible}
+            variant="ghost"
+            size="icon-sm"
+            onClick={() => void useAppStore.getState().openSimulatorTab(deviceThreadId)}
+          >
+            <HugeiconsIcon icon={SmartPhone01Icon} aria-hidden="true" strokeWidth={1.75} />
+          </Button>
+        )}
         <Button
           className={TOOLBAR_ICON_BUTTON_CLASS}
           aria-label={
@@ -570,7 +625,16 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
         </Button>
       </div>
     ),
-    [model.currentProject, model.setSidebarVisible, model.workspaceSession, t, workspaceId],
+    [
+      model.currentProject,
+      model.setSidebarVisible,
+      model.workspaceSession,
+      deviceThreadId,
+      localDevices,
+      devicesVisible,
+      t,
+      workspaceId,
+    ],
   );
   const emptyContent = useMemo(
     () => (
@@ -606,12 +670,34 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
     [model.createProviderTerminal, model.createTab, providerEntries],
   );
   const renderWorkspaceTabContent = useCallback(
-    (tab: WorkspaceTab) =>
-      workspacePath ? renderTabContent(workspacePath, tab, t, !standalone) : null,
-    [standalone, t, workspacePath],
+    (tab: WorkspaceTab) => {
+      const simulator = SimulatorTabSchema.safeParse(tab);
+      if (simulator.success)
+        return simulator.data.threadId ? (
+          <SimulatorSidebarPanel
+            key={simulator.data.threadId}
+            threadId={simulator.data.threadId}
+            active={Boolean(
+              model.workspaceSession &&
+              visibleWorkspaceTabIds(model.workspaceSession, !standalone, hiddenTabIds).includes(
+                tab.id,
+              ),
+            )}
+          />
+        ) : (
+          <PlaceholderContent
+            compact
+            title={t('simulator.title')}
+            description={t('simulator.selectConversation')}
+          />
+        );
+      return workspacePath ? renderTabContent(workspacePath, tab, t, !standalone) : null;
+    },
+    [standalone, t, workspacePath, model.workspaceSession, hiddenTabIds],
   );
   const getWorkspaceTabTitle = useCallback(
     (tab: WorkspaceTab) => {
+      if (tab.kind === 'simulator') return t('simulator.title');
       if (isReadyChatTab(tab)) {
         const summary = agentSummaries.find(
           (agent) => agent.kind === 'chat' && agent.threadId === tab.threadId,
@@ -838,10 +924,7 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
           onWidthCommit={handleSidebarWidthCommit}
         />
       )}
-      <div
-        data-workbench-content
-        className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-canvas"
-      >
+      <div data-workbench-content className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-canvas">
         <div
           className={cn(
             'relative flex min-h-0 min-w-0 flex-1 transition-[padding-left] duration-200 ease-linear md:pt-2 md:pr-2',
@@ -1265,6 +1348,15 @@ function isReadyBrowserTab(tab: WorkspaceTab): tab is BrowserTab {
 
 /** Displays file identity and overlays the live Working Copy dirty indicator. */
 function workspaceTabIcon(tab: WorkspaceTab) {
+  if (tab.kind === 'simulator')
+    return (
+      <HugeiconsIcon
+        icon={SmartPhone01Icon}
+        className="size-4 shrink-0"
+        strokeWidth={1.6}
+        aria-hidden="true"
+      />
+    );
   if (isReadyFileTab(tab)) return <WorkspaceFileTabIcon tab={tab} />;
   if (isReadyGitDiffTab(tab)) return <WorkspaceGitDiffTabIcon tab={tab} />;
   if (isReadyBrowserTab(tab)) return <BrowserWorkspaceTabIcon tab={tab} />;

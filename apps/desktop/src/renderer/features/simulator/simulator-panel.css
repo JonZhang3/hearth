@@ -1,0 +1,146 @@
+.simulator-panel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex-shrink: 0;
+  background: var(--background);
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  flex: 1;
+  font-size: var(--ui-font-size);
+}
+.simulator-toolbar {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  padding: 4px 8px;
+  min-height: 44px;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--border);
+}
+.simulator-device-label {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.4;
+}
+.simulator-device-label strong {
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.simulator-device-label small {
+  font-size: inherit;
+  color: var(--muted-foreground);
+}
+.simulator-stage {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 4px 20px 2px;
+  background: color-mix(in oklab, var(--muted) 35%, var(--background));
+}
+.simulator-device {
+  flex-shrink: 0;
+  margin: auto;
+  position: relative;
+}
+.simulator-frame-coordinate-space {
+  position: absolute;
+  transform-origin: top left;
+}
+.simulator-frame-body,
+.simulator-frame-screen {
+  position: absolute;
+}
+.simulator-frame-body[data-framed="true"] {
+  background: oklch(0.14 0.005 260);
+  border: 3px solid oklch(0.62 0.008 260);
+  box-shadow:
+    inset 0 0 0 2px oklch(0.3 0.005 260),
+    0 0 0 1px oklch(0.23 0.005 260),
+    0 12px 28px -12px #0008;
+}
+.simulator-frame-screen {
+  overflow: hidden;
+  background: var(--muted);
+}
+.simulator-hardware-key,
+.simulator-hardware-decoration {
+  position: absolute;
+  padding: 0;
+  min-width: 0;
+  border: 1px solid oklch(0.16 0.005 260);
+  border-radius: 3px;
+  background: oklch(0.45 0.008 260);
+  box-shadow: inset 1px 0 0 oklch(0.65 0.008 260);
+}
+.simulator-hardware-key::after {
+  content: "";
+  position: absolute;
+  inset: -7px;
+}
+.simulator-hardware-key:hover {
+  background: oklch(0.58 0.008 260);
+}
+.simulator-hardware-key[data-pressed="true"] {
+  background: oklch(0.32 0.008 260);
+  box-shadow: inset 0 0 0 1px oklch(0.2 0.005 260);
+}
+.simulator-hardware-key[data-button="home"] {
+  border-radius: 50%;
+  background: oklch(0.17 0.005 260);
+  border: 2px solid oklch(0.48 0.008 260);
+}
+.simulator-hardware-key:disabled {
+  opacity: 1;
+}
+.simulator-device canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  outline: none;
+}
+.simulator-frame-screen:focus-within {
+  outline: 2px solid var(--ring);
+  outline-offset: 3px;
+}
+.simulator-controls {
+  display: flex;
+  justify-content: center;
+  padding: 2px 16px 8px;
+  background: color-mix(in oklab, var(--muted) 35%, var(--background));
+}
+.simulator-controls-inner {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 5px;
+  border: 1px solid var(--border);
+  border-radius: 24px;
+  background: var(--background);
+  box-shadow: 0 3px 12px -8px #0005;
+}
+.simulator-setup {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  max-width: 420px;
+  text-align: left;
+  margin-top: 12px;
+}
+.simulator-setup section {
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+}
+.simulator-setup p {
+  max-width: none;
+  margin-top: 4px;
+}

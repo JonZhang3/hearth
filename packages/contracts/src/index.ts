@@ -24,3 +24,4 @@ export * from './chat-content.ts';
 export * from './website.ts';
 export * from './mcp.ts';
 export * from './power.ts';
+export * from './simulator.ts';

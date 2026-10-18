@@ -117,3 +117,21 @@ test('terminal notices distinguish known causes and preserve operation-specific 
     ).toBe(t('workspaceErrors.permissionDenied'));
   }
 });
+
+test('simulator errors hide native diagnostics in every supported locale', async () => {
+  const i18n = createInstance();
+  await i18n.init({ resources: I18NEXT_RESOURCES, lng: 'en' });
+  for (const locale of SUPPORTED_LOCALES) {
+    const t = i18n.getFixedT(locale);
+    const raw = new Error(
+      "Error invoking remote method 'hearth:simulator:shutdown': RuntimeRequestError: device_operation_failed: CoreSimulator code=405 /private/device",
+    );
+    expect(userErrorMessage(raw, 'userErrors.simulator', t)).toBe(t('userErrors.simulator'));
+    expect(
+      userErrorMessage(new Error('stale_attachment: private details'), 'userErrors.simulator', t),
+    ).toBe(t('userErrors.simulatorDisconnected'));
+    expect(userErrorMessage('unknown decoder error', 'userErrors.simulatorPreview', t)).toBe(
+      t('userErrors.simulatorPreview'),
+    );
+  }
+});

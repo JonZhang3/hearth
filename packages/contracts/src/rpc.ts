@@ -7,6 +7,15 @@ import { RemoteRelayStatusSchema } from './remote-relay.ts';
 import { SshPortForwardSchema } from './ssh.ts';
 import { z } from 'zod';
 import {
+  SimulatorContextSchema,
+  SimulatorAttachSchema,
+  SimulatorTargetSchema,
+  SimulatorInputSchema,
+  SimulatorPreferencesInputSchema,
+  SimulatorSnapshotSchema,
+  SimulatorImageSchema,
+} from './simulator.ts';
+import {
   PluginSummarySchema,
   PluginDetailSchema,
   PluginSetEnabledSchema,
@@ -358,6 +367,13 @@ export const RuntimeRequestSchema = z.discriminatedUnion('method', [
   request('applicationSession.update', z.object({ session: ApplicationSessionSchema })),
   request('browser.network.prepare', z.object({ workspaceId: WorkspaceIdSchema })),
   request('browser.localServers.list', z.object({ workspaceId: WorkspaceIdSchema })),
+  request('simulator.snapshot', SimulatorContextSchema),
+  request('simulator.attach', SimulatorAttachSchema),
+  request('simulator.detach', SimulatorTargetSchema),
+  request('simulator.shutdown', SimulatorTargetSchema),
+  request('simulator.preferences', SimulatorPreferencesInputSchema),
+  request('simulator.screenshot', SimulatorTargetSchema),
+  request('simulator.input', SimulatorInputSchema),
   request(
     'resources.getSnapshot',
     z.object({ applicationProcesses: z.array(ApplicationResourceProcessSchema).optional() }),
@@ -718,6 +734,16 @@ export const RuntimeResultSchemas = {
     proxyPort: z.number().int().min(1).max(65535).optional(),
   }),
   'browser.localServers.list': z.array(BrowserLocalServerSchema).max(8),
+  'simulator.snapshot': SimulatorSnapshotSchema,
+  'simulator.attach': SimulatorSnapshotSchema,
+  'simulator.detach': SimulatorSnapshotSchema,
+  'simulator.shutdown': SimulatorSnapshotSchema,
+  'simulator.preferences': SimulatorSnapshotSchema,
+  'simulator.screenshot': SimulatorImageSchema,
+  'simulator.input': z.object({
+    accepted: z.number().int().nonnegative().optional(),
+    dropped: z.number().int().nonnegative().optional(),
+  }),
   'resources.getSnapshot': ResourceUsageSnapshotSchema,
   'sshPasswordless.list': z.array(SshPasswordlessAuthorizationSchema),
   'sshPasswordless.start': SshPasswordlessOperationSchema,

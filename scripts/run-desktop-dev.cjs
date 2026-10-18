@@ -138,6 +138,15 @@ function buildMacBundle({ sourceApp, targetApp, marker, expectedMarker, electron
     ],
     { stdio: 'inherit' },
   );
+  execFileSync(
+    process.execPath,
+    [
+      path.join(desktopRoot, 'scripts', 'build-display-metrics-macos.cjs'),
+      '--output',
+      path.join(targetApp, 'Contents', 'MacOS', 'hearth-display-metrics'),
+    ],
+    { stdio: 'inherit' },
+  );
   execFileSync('/usr/bin/codesign', ['--force', '--deep', '--sign', '-', targetApp], {
     stdio: 'inherit',
   });
@@ -233,6 +242,12 @@ if (process.platform === 'darwin') {
         arch: process.arch,
         electronVersion,
         bundleId: macBundleId,
+        displayMetricsSource: digestFile(
+          path.join(desktopRoot, 'native/display-metrics-macos/main.swift'),
+        ),
+        displayMetricsBuild: digestFile(
+          path.join(desktopRoot, 'scripts/build-display-metrics-macos.cjs'),
+        ),
         helperSource: digestFile(helperSource),
         helperBuildScript: digestFile(helperBuildScript),
         applicationIcon: digestFile(applicationIcon),

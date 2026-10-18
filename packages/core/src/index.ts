@@ -19,3 +19,5 @@ export { TerminalPerformanceTrace, type TerminalTraceFields } from './terminal-p
 export * from './file-change-evidence.ts';
 
 export { pluginInvocation } from './plugin-invocation.ts';
+export * from './simulator.ts';
+export * from './simulator-video.ts';
