@@ -1,11 +1,56 @@
+import { z } from 'zod';
 import type { ChatActivity, ProviderRuntimeEvent } from '@hearth/contracts';
+
+const taskStep = z.object({
+  id: z.string().min(1),
+  title: z.string().trim().min(1),
+  status: z.enum(['pending', 'in-progress', 'completed', 'cancelled']),
+});
+const taskUpdate = z.discriminatedUnion('operation', [
+  z.object({ operation: z.literal('replace'), steps: z.array(taskStep) }),
+  z.object({
+    operation: z.literal('upsert'),
+    step: taskStep.partial({ title: true, status: true }),
+  }),
+  z.object({ operation: z.literal('remove'), id: z.string().min(1) }),
+]);
+export type ChatTaskListUpdate = z.infer<typeof taskUpdate>;
+
+/** Applies native deltas to durable state, never inventing a title for an unknown task ID. */
+export function applyChatTaskListUpdate(
+  source: unknown,
+  previous: NonNullable<ChatActivity['steps']> = [],
+): ChatActivity['steps'] {
+  const parsed = taskUpdate.safeParse(source);
+  if (!parsed.success) return undefined;
+  const update = parsed.data;
+  if (update.operation === 'replace') return update.steps;
+  if (update.operation === 'remove') return previous.filter((step) => step.id !== update.id);
+  const index = previous.findIndex((step) => step.id === update.step.id);
+  const step = taskStep.safeParse({ ...(index >= 0 ? previous[index] : {}), ...update.step });
+  if (!step.success) return undefined;
+  const next = [...previous];
+  if (index >= 0) next[index] = step.data;
+  else next.push(step.data);
+  return next;
+}
+
+/** Identifies progress snapshots separately from proposed-plan documents and background tasks. */
+export function isChatTaskListEvent(type: ProviderRuntimeEvent['type']): boolean {
+  return (
+    type === 'codex.plan.updated' ||
+    type === 'opencode.todo.updated' ||
+    type === 'claude.todo.updated'
+  );
+}
 
 /** Normalizes Provider task progress without treating it as a final proposed Plan document. */
 export function normalizeChatPlanSteps(source: unknown): ChatActivity['steps'] {
   const record = (value: unknown): Record<string, unknown> =>
     value && typeof value === 'object' ? (value as Record<string, unknown>) : {};
   if (!Array.isArray(source)) return undefined;
-  return source.flatMap((value, index) => {
+  const steps: NonNullable<ChatActivity['steps']> = [];
+  for (const [index, value] of source.entries()) {
     const item = record(value);
     const title =
       typeof item.step === 'string'
@@ -13,7 +58,13 @@ export function normalizeChatPlanSteps(source: unknown): ChatActivity['steps'] {
         : typeof item.content === 'string'
           ? item.content
           : '';
-    if (!title.trim()) return [];
+    if (
+      !title.trim() ||
+      !['pending', 'in_progress', 'inProgress', 'completed', 'cancelled'].includes(
+        String(item.status),
+      )
+    )
+      return undefined;
     const status =
       item.status === 'completed'
         ? 'completed'
@@ -22,14 +73,22 @@ export function normalizeChatPlanSteps(source: unknown): ChatActivity['steps'] {
           : item.status === 'cancelled'
             ? 'cancelled'
             : 'pending';
-    return [
-      { id: typeof item.id === 'string' ? item.id : String(index), title, status },
-    ] as NonNullable<ChatActivity['steps']>;
-  });
+    steps.push({
+      id: typeof item.id === 'string' ? item.id : String(index),
+      title,
+      status,
+    });
+  }
+  return steps;
 }
 
 /** Normalizes native task lists without presenting arbitrary tool output as executable plans. */
-export function projectChatPlan(event: ProviderRuntimeEvent): ChatActivity['steps'] {
+export function projectChatPlan(
+  event: ProviderRuntimeEvent,
+  previous?: ChatActivity['steps'],
+): ChatActivity['steps'] {
+  if (event.type === 'claude.todo.updated')
+    return applyChatTaskListUpdate(event.payload.update, previous);
   const record = (value: unknown): Record<string, unknown> =>
     value && typeof value === 'object' ? (value as Record<string, unknown>) : {};
   const payload = event.payload;

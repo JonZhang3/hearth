@@ -71,6 +71,10 @@ function harness(
     getChatThread: () => thread,
     getChatMessage: (id: string) => messages.get(id),
     getChatActivity: (id: string) => activities.get(id),
+    getLatestChatTaskList: (_threadId: unknown, eventType: string) =>
+      [...activities.values()]
+        .filter((activity) => activity.eventType === eventType && activity.steps)
+        .sort((a, b) => b.ordinal - a.ordinal)[0],
     getChatSnapshot: () => ({
       snapshotSequence: durableSequence,
       thread,
@@ -735,5 +739,90 @@ test('native writer errors settle running tools and block the composer immediate
   expect([...h.activities.values()].find((activity) => activity.kind === 'tool')?.status).toBe(
     'resolved',
   );
+  h.close();
+});
+
+test('task list deltas update one durable card, survive turn boundaries, and retain incomplete states', () => {
+  const h = harness();
+  h.publish('claude.todo.updated', {
+    update: { operation: 'upsert', step: { id: '1', title: 'Inspect', status: 'pending' } },
+    sourceToolCallId: 'create',
+  });
+  const first = [...h.activities.values()][0]!;
+  h.publish('claude.todo.updated', {
+    update: { operation: 'upsert', step: { id: '1', status: 'in-progress' } },
+    sourceToolCallId: 'update',
+  });
+  expect(h.activities.size).toBe(1);
+  expect(h.activities.get(first.id)?.ordinal).toBe(first.ordinal);
+  expect(h.activities.get(first.id)?.payload.sourceToolCallIds).toEqual(['create', 'update']);
+  h.publish('turn.interrupted', {});
+  expect(h.activities.get(first.id)?.steps?.[0]?.status).toBe('in-progress');
+  const nextTurn = TurnIdSchema.parse('second-turn');
+  h.publish('turn.started', {}, { turnId: nextTurn });
+  h.publish(
+    'claude.todo.updated',
+    { update: { operation: 'upsert', step: { id: '1', status: 'completed' } } },
+    { turnId: nextTurn },
+  );
+  const plans = [...h.activities.values()].filter((activity) => activity.kind === 'plan');
+  expect(plans).toHaveLength(2);
+  expect(plans[0]?.steps?.[0]?.status).toBe('in-progress');
+  expect(plans[1]?.steps?.[0]).toEqual({ id: '1', title: 'Inspect', status: 'completed' });
+  h.publish(
+    'claude.todo.updated',
+    { update: { operation: 'replace', steps: [] } },
+    { turnId: nextTurn },
+  );
+  expect(h.activities.get(plans[1]!.id)?.steps).toEqual([]);
+  h.close();
+});
+
+test.each(['codex.plan.updated', 'opencode.todo.updated'] as const)(
+  'native %s replaces snapshots including empty lists',
+  (type) => {
+    const h = harness();
+    const payload = (empty: boolean) =>
+      type === 'codex.plan.updated'
+        ? { params: { plan: empty ? [] : [{ step: 'Inspect', status: 'inProgress' }] } }
+        : { properties: { todos: empty ? [] : [{ content: 'Inspect', status: 'in_progress' }] } };
+    h.publish(type, payload(false));
+    h.publish(type, payload(true));
+    expect(h.activities.size).toBe(1);
+    expect([...h.activities.values()][0]?.steps).toEqual([]);
+    h.close();
+  },
+);
+
+test('provider continuation turns share one logical-turn task card', () => {
+  const h = harness();
+  h.thread().agentTurn = { logicalTurnId: turnId, phase: 'provider-running' };
+  h.publish('codex.plan.updated', { params: { plan: [{ step: 'Inspect', status: 'pending' }] } });
+  const continuation = TurnIdSchema.parse('continuation');
+  h.thread().activeTurnId = continuation;
+  h.publish(
+    'codex.plan.updated',
+    { params: { plan: [{ step: 'Inspect', status: 'completed' }] } },
+    { turnId: continuation },
+  );
+  expect(h.activities.size).toBe(1);
+  expect([...h.activities.values()][0]?.steps?.[0]?.status).toBe('completed');
+  h.close();
+});
+
+test('replayed task creation cannot regress a task already marked completed', () => {
+  const h = harness();
+  const create = {
+    update: { operation: 'upsert', step: { id: '1', title: 'Inspect', status: 'pending' } },
+    sourceToolCallId: 'create-1',
+  };
+  h.publish('claude.todo.updated', create);
+  h.publish('claude.todo.updated', {
+    update: { operation: 'upsert', step: { id: '1', status: 'completed' } },
+    sourceToolCallId: 'update-1',
+  });
+  h.publish('claude.todo.updated', create);
+  expect(h.activities.size).toBe(1);
+  expect([...h.activities.values()][0]?.steps?.[0]?.status).toBe('completed');
   h.close();
 });

@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { createChatTimelineProjector } from '../src/renderer/features/chat/chat-timeline-projector';
 import {
   ChatActivitySchema,
   ChatMessageSchema,
@@ -11,6 +12,8 @@ import {
 } from '@hearth/contracts';
 import {
   buildChatTimeline,
+  activeChatTaskPlans,
+  turnHasProgress,
   updateChatToolGroupDisclosure,
   formatChatDuration,
   formatWorkingDuration,
@@ -761,7 +764,7 @@ describe('Chat Timeline', () => {
     });
   });
 
-  test('keeps the active Task Plan in the Composer instead of duplicating it in the Timeline', () => {
+  test('keeps the active task list in the Timeline', () => {
     const value = snapshot('running');
     value.messages.push(
       ChatMessageSchema.parse({
@@ -793,9 +796,11 @@ describe('Chat Timeline', () => {
       }),
     );
 
-    expect(
-      buildChatTimeline(value, { activePlanActivityId: 'plan-1' }).map(({ type }) => type),
-    ).toEqual(['message', 'working']);
+    expect(buildChatTimeline(value).map(({ type }) => type)).toEqual([
+      'message',
+      'working',
+      'activity',
+    ]);
   });
 
   test('keeps historical Plan activities out of tool groups', () => {
@@ -1348,7 +1353,7 @@ describe('Chat Timeline', () => {
     expect(working?.type === 'working' ? working.startedAt : null).toBe(nextUser.createdAt);
   });
 
-  test('folds trailing task progress without absorbing session-level changes', () => {
+  test('keeps trailing task progress visible without absorbing session-level changes', () => {
     const value = snapshot();
     value.messages.push(
       ChatMessageSchema.parse({
@@ -1404,17 +1409,21 @@ describe('Chat Timeline', () => {
     );
 
     const rows = buildChatTimeline(value);
-    expect(rows.map(({ type }) => type)).toEqual(['message', 'turn-fold', 'message', 'tool-group']);
-    expect(rows[1]?.type === 'turn-fold' ? rows[1].hidden.map(({ id }) => id) : []).toEqual([
-      'activity:task-plan',
+    expect(rows.map(({ type }) => type)).toEqual([
+      'message',
+      'turn-fold',
+      'message',
+      'activity',
+      'tool-group',
     ]);
+    expect(rows[1]?.type === 'turn-fold' ? rows[1].hidden.map(({ id }) => id) : []).toEqual([]);
     expect(
       buildChatTimeline(value, { expandedTurnIds: new Set([turnId]) }).map(({ id }) => id),
     ).toEqual([
       'message:user-1',
       `turn-fold:${turnId}`,
-      'activity:task-plan',
       'message:assistant-1',
+      'activity:task-plan',
       'tool-group:session-changes',
     ]);
   });
@@ -2217,5 +2226,159 @@ test('child details hide nested agent hand-backs while retaining assistant summa
   expect(rows[0]).toMatchObject({
     type: 'message',
     value: { id: 'child-summary', content: 'Visible child result' },
+  });
+});
+
+test('only suppresses successfully projected task calls and hides empty cleared lists', () => {
+  const value = snapshot();
+  const createdAt = '2026-09-04T00:00:01.000Z';
+  const activity = (id: string, extra: Record<string, unknown>) =>
+    ChatActivitySchema.parse({
+      id,
+      threadId,
+      turnId,
+      kind: 'tool',
+      eventType: 'item.completed',
+      status: 'done',
+      title: 'TaskCreate',
+      payload: {},
+      createdAt,
+      updatedAt: createdAt,
+      ...extra,
+    });
+  value.activities = [
+    activity('success', { toolCallId: 'call-1' }),
+    activity('failure', { toolCallId: 'call-2', status: 'failed' }),
+    activity('unknown', { toolCallId: 'call-3' }),
+    activity('list', {
+      kind: 'plan',
+      eventType: 'claude.todo.updated',
+      steps: [],
+      payload: { sourceToolCallIds: ['call-1', 'call-2'] },
+    }),
+  ];
+  const rows = buildChatTimeline(value);
+  const ids = rows.flatMap((row) =>
+    row.type === 'tool-group'
+      ? row.values.map((activity) => activity.id)
+      : row.type === 'activity'
+        ? [row.value.id]
+        : [],
+  );
+  expect(ids.sort()).toEqual(['failure', 'unknown']);
+});
+
+describe('Turn progress layout', () => {
+  function progressSnapshot(running = false) {
+    const value = snapshot(running ? 'running' : 'idle');
+    const at = value.thread.createdAt;
+    value.messages = ['user', 'assistant', 'user'].map((role, index) =>
+      ChatMessageSchema.parse({
+        id: `details-message-${index}`,
+        threadId,
+        turnId: index === 2 ? 'next-turn' : turnId,
+        role,
+        content: 'Response',
+        status: 'done',
+        ordinal: index * 3,
+        createdAt: at,
+        updatedAt: at,
+      }),
+    );
+    value.activities = [
+      ChatActivitySchema.parse({
+        id: 'details-tasks',
+        threadId,
+        turnId,
+        ordinal: 1,
+        kind: 'plan',
+        eventType: 'codex.plan.updated',
+        title: 'Tasks',
+        status: running ? 'running' : 'done',
+        steps: [{ id: '1', title: 'Inspect', status: 'completed' }],
+        payload: {},
+        createdAt: at,
+        updatedAt: at,
+      }),
+      ChatActivitySchema.parse({
+        id: 'details-agents',
+        threadId,
+        turnId,
+        ordinal: 4,
+        kind: 'status',
+        eventType: 'chat.agent.summary',
+        title: 'Agents',
+        status: 'done',
+        payload: { executions: [] },
+        createdAt: at,
+        updatedAt: at,
+      }),
+    ];
+    return value;
+  }
+
+  test('groups tasks and agents after the answer and before the next user with one changes owner', () => {
+    const value = progressSnapshot();
+    const rows = buildChatTimeline(value, { turnProgress: true, dockActiveTasks: true });
+    const index = rows.findIndex((row) => row.type === 'turn-progress');
+    expect(index).toBeGreaterThan(rows.findIndex((row) => row.id === 'message:details-message-1'));
+    expect(index).toBeLessThan(rows.findIndex((row) => row.id === 'message:details-message-2'));
+    expect(rows[index]).toMatchObject({
+      tasks: [value.activities[0]],
+      agents: [value.activities[1]],
+    });
+    expect(rows.filter((row) => row.type === 'turn-progress')).toHaveLength(1);
+    expect(turnHasProgress(rows, turnId)).toBe(true);
+    expect(rows.some((row) => row.id === 'activity:details-tasks')).toBe(false);
+    expect(activeChatTaskPlans(value)).toEqual([]);
+  });
+
+  test('docks live tasks once and retains them through logical-turn continuation', () => {
+    const value = progressSnapshot(true);
+    value.thread.activeTurnId = TurnIdSchema.parse('continuation');
+    value.thread.agentTurn = { logicalTurnId: turnId, phase: 'waiting-agents' };
+    expect(activeChatTaskPlans(value)).toEqual([value.activities[0]!]);
+    const rows = buildChatTimeline(value, { turnProgress: true, dockActiveTasks: true });
+    expect(rows.some((row) => row.id === 'activity:details-tasks')).toBe(false);
+    expect(rows.some((row) => row.type === 'turn-progress')).toBe(false);
+    expect(
+      buildChatTimeline(value, { turnProgress: true }).some(
+        (row) => row.id === 'activity:details-tasks',
+      ),
+    ).toBe(true);
+  });
+
+  test('retains orphaned task history before the next user and supports task-only turns', () => {
+    const value = progressSnapshot();
+    value.messages = value.messages.slice(2);
+    value.activities = value.activities.slice(0, 1);
+    const rows = buildChatTimeline(value, { turnProgress: true });
+    expect(rows[0]?.type).toBe('turn-progress');
+    expect(rows[1]?.id).toBe('message:details-message-2');
+  });
+
+  test('settles details when logical agent work ends without changing provider messages', () => {
+    const value = progressSnapshot();
+    value.thread.agentTurn = { logicalTurnId: turnId, phase: 'waiting-agents' };
+    const project = createChatTimelineProjector();
+    const options = { turnProgress: true, dockActiveTasks: true };
+    expect(project(value, options).some((row) => row.type === 'turn-progress')).toBe(false);
+    const settled = { ...value, thread: { ...value.thread, agentTurn: null } };
+    expect(project(settled, options).some((row) => row.type === 'turn-progress')).toBe(true);
+  });
+
+  test('reconciles unchanged details and updates changed task states', () => {
+    const value = progressSnapshot();
+    const before = buildChatTimeline(value, { turnProgress: true });
+    const same = reconcileChatTimeline(before, buildChatTimeline(value, { turnProgress: true }));
+    expect(same).toBe(before);
+    value.activities[0] = {
+      ...value.activities[0]!,
+      steps: [{ id: '1', title: 'Inspect', status: 'pending' }],
+    };
+    const after = reconcileChatTimeline(before, buildChatTimeline(value, { turnProgress: true }));
+    expect(after.find((row) => row.type === 'turn-progress')).not.toBe(
+      before.find((row) => row.type === 'turn-progress'),
+    );
   });
 });

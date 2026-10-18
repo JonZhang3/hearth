@@ -1,3 +1,4 @@
+import { claudeTaskListUpdate } from './claude-task-list';
 import { claudeSessionTitle } from './claude-session-title.ts';
 import type { ChatPlugins } from '../chat-plugins.ts';
 import { allocateSessionMcpAliases } from '../managed-mcp.ts';
@@ -883,6 +884,8 @@ export class ClaudeAdapter implements ProviderAdapter {
             ...providerEnvironment(this.config, this.environmentOverrides),
             // Request authoritative idle after background agents and their parent continuation.
             CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1',
+            // Newer CLI/model defaults omit native task tools unless explicitly enabled.
+            CLAUDE_CODE_ENABLE_TODO_TOOLS: '1',
           },
           settingSources: ['user', 'project', 'local'],
           includePartialMessages: true,
@@ -2007,6 +2010,25 @@ export class ClaudeAdapter implements ProviderAdapter {
               },
             ),
           );
+          const update = claudeTaskListUpdate(
+            toolName,
+            activeTool?.input,
+            record.tool_use_result,
+            item?.is_error === true,
+          );
+          if (update && itemId) {
+            this.queue.push(
+              runtimeEvent(
+                this.config,
+                'claude.todo.updated',
+                {
+                  update,
+                  sourceToolCallId: itemId,
+                },
+                { threadId: context.session.threadId, turnId },
+              ),
+            );
+          }
           if (itemId) context.activeTools.delete(itemId);
         }
       }

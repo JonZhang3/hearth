@@ -8,16 +8,22 @@ import {
 import { useTranslation } from 'react-i18next';
 import { useAppStore } from '../../store/app-store';
 import { ChatAgentList } from './chat-agent-track';
+import { useChatDisclosureIds } from './chat-disclosure';
 
 /** Both timeline entry points share the existing right-side detail navigation. */
 export function ChatAgentTimelineActivity({
   activity,
   workspaceId,
+  showTurnChanges = true,
+  onExpandedChange,
 }: {
   activity: ChatActivity;
+  showTurnChanges?: boolean;
+  onExpandedChange?(expanded: boolean, anchor: HTMLElement): void;
   workspaceId: WorkspaceId;
 }) {
   const { t } = useTranslation();
+  const [disclosures, setDisclosures] = useChatDisclosureIds(activity.threadId);
   const workspace = useAppStore((state) =>
     state.projects.flatMap((project) => project.workspaces).find((item) => item.id === workspaceId),
   );
@@ -45,6 +51,27 @@ export function ChatAgentTimelineActivity({
           agents={executions.map((item) => item.agent)}
           currentAgents={currentAgents}
           summary={summary}
+          disclosure={
+            summary
+              ? {
+                  expanded:
+                    !disclosures.has(`agent-list-closed:${activity.id}`) &&
+                    (disclosures.has(`agent-list-open:${activity.id}`) ||
+                      executions.some(
+                        ({ agent }) => !['completed', 'idle'].includes(agent.status),
+                      )),
+                  onChange: (expanded, anchor) => {
+                    onExpandedChange?.(expanded, anchor);
+                    setDisclosures((current) => {
+                      const next = new Set(current);
+                      next.delete(`agent-list-${expanded ? 'closed' : 'open'}:${activity.id}`);
+                      next.add(`agent-list-${expanded ? 'open' : 'closed'}:${activity.id}`);
+                      return next;
+                    });
+                  },
+                }
+              : undefined
+          }
           label={
             summary
               ? undefined
@@ -68,7 +95,7 @@ export function ChatAgentTimelineActivity({
           }}
         />
       )}
-      {summary && turnId && (
+      {summary && showTurnChanges && turnId && (
         <ChatTurnChanges workspaceId={workspaceId} threadId={activity.threadId} turnId={turnId} />
       )}
     </div>

@@ -76,6 +76,7 @@ export const RuntimeEventTypeSchema = z.enum([
   'codex.rateLimits.updated',
   'codex.model.rerouted',
   'claude.task.updated',
+  'claude.todo.updated',
   'claude.subagent.updated',
   'claude.hook.updated',
   'claude.files.updated',

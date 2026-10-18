@@ -190,3 +190,20 @@ test('OpenCode resumed contexts clear persisted summaries with their first empty
   })) as ChatActivity[];
   expect(visibleFileChangeActivities(rows)).toEqual([]);
 });
+
+test('OpenCode forwards exact todo snapshots including clears, without treating other todo events as lists', () => {
+  const f = fixture();
+  f.event({
+    type: 'todo.updated',
+    properties: {
+      sessionID: 'native',
+      todos: [{ content: 'Inspect', status: 'pending', priority: 'high' }],
+    },
+  });
+  f.event({ type: 'todo.updated', properties: { sessionID: 'native', todos: [] } });
+  f.event({ type: 'todo.other', properties: { sessionID: 'native', todos: [] } });
+  expect(f.events.filter((event) => event.type === 'opencode.todo.updated')).toHaveLength(2);
+  expect(
+    f.events.filter((event) => event.type === 'opencode.todo.updated')[1].payload.properties.todos,
+  ).toEqual([]);
+});

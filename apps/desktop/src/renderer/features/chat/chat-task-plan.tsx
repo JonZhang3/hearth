@@ -1,126 +1,157 @@
-import { useState } from 'react';
+import { useId } from 'react';
 import { useTranslation } from 'react-i18next';
 import { HugeiconsIcon } from '@hugeicons/react';
-import { Task01Icon } from '@hugeicons/core-free-icons';
-import { useReducedMotion } from 'motion/react';
-import { AgentDisclosure } from '@hearth/ui/components/agents/agent-disclosure';
+import {
+  ArrowDown01Icon,
+  CancelCircleIcon,
+  Tick02Icon,
+  CircleIcon,
+} from '@hugeicons/core-free-icons';
 import type { ChatActivity } from '@hearth/contracts';
-import { EASE_OUT } from '@hearth/ui/lib/ease';
 import { cn } from '@hearth/ui/lib/utils';
-import { ChatComposerBanner } from './chat-composer-banner';
+import { useChatDisclosureIds } from './chat-disclosure';
+import './chat-task-plan.css';
 
-/** Displays the active Turn plan as an attached Composer task drawer. */
-export function ChatTaskPlan({ activity }: { activity: ChatActivity }) {
+/** Read-only native task progress. Disclosure choices survive virtual-row unmounts. */
+export function ChatTaskPlan({
+  activity,
+  onExpandedChange,
+  presentation = 'card',
+  settled = false,
+}: {
+  activity: ChatActivity;
+  presentation?: 'card' | 'docked';
+  settled?: boolean;
+  onExpandedChange(expanded: boolean, anchor: HTMLElement): void;
+}) {
   const { t } = useTranslation();
-  const [expanded, setExpanded] = useState(false);
-  const reducedMotion = useReducedMotion();
+  const regionId = useId();
+  const [disclosures, setDisclosures] = useChatDisclosureIds(activity.threadId);
+  const collapsedId = `task-list-collapsed:${activity.id}`;
   const steps = activity.steps ?? [];
-  if (steps.length === 0) return null;
-  const current =
-    steps.find((step) => step.status === 'in-progress') ??
-    steps.find((step) => step.status === 'pending') ??
-    steps.at(-1);
+  const expanded =
+    !disclosures.has(collapsedId) &&
+    (!settled ||
+      steps.some((step) => step.status !== 'completed') ||
+      disclosures.has(`task-list-opened:${activity.id}`));
+  if (!steps.length) return null;
   const completed = steps.filter((step) => step.status === 'completed').length;
+  const labels = {
+    pending: t('chatResponse.taskPending'),
+    'in-progress': t('chatResponse.taskInProgress'),
+    completed: t('chatResponse.done'),
+    cancelled: t('chatResponse.taskCancelled'),
+  };
   return (
-    <ChatComposerBanner.Root>
+    <section
+      data-expanded={expanded}
+      aria-label={t('chatResponse.tasks')}
+      className={cn(
+        'overflow-hidden text-[length:var(--ui-font-size)]',
+        'rounded-xl border border-border/70',
+        presentation === 'docked' && 'bg-background',
+      )}
+    >
       <button
         type="button"
-        className="w-full rounded-lg text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         aria-expanded={expanded}
-        aria-label={`${t('chatResponse.tasks')}: ${completed}/${steps.length}. ${current?.title ?? ''}`}
-        onPointerDown={(event) => event.preventDefault()}
-        onClick={() => setExpanded((value) => !value)}
+        aria-controls={regionId}
+        className="flex min-h-10 w-full items-center gap-3 rounded-xl px-4 py-2 text-left outline-none focus-visible:bg-muted/70"
+        onClick={(event) => {
+          onExpandedChange(!expanded, event.currentTarget);
+          setDisclosures((current) => {
+            const next = new Set(current);
+            if (expanded) {
+              next.add(collapsedId);
+              next.delete(`task-list-opened:${activity.id}`);
+            } else {
+              next.delete(collapsedId);
+              next.add(`task-list-opened:${activity.id}`);
+            }
+            return next;
+          });
+        }}
       >
-        <ChatComposerBanner.Row>
-          <ChatComposerBanner.Icon>
-            <HugeiconsIcon icon={Task01Icon} />
-          </ChatComposerBanner.Icon>
-          <ChatComposerBanner.Content>
-            <span className="shrink-0 text-muted-foreground">{t('chatResponse.tasks')}</span>
-            <span className="min-w-0 flex-1 truncate font-medium text-foreground/80">
-              {current?.title}
-            </span>
-          </ChatComposerBanner.Content>
-          <ChatComposerBanner.Actions>
-            <ChatComposerBanner.Count
-              className={completed === steps.length ? 'text-emerald-500' : undefined}
-            >
-              {completed}/{steps.length}
-            </ChatComposerBanner.Count>
-            {steps.length > 1 && steps.length <= 10 ? (
-              <span className="hidden w-20 items-center gap-0.5 sm:flex" aria-hidden="true">
-                {steps.map((step) => (
-                  <span
-                    key={step.id}
-                    className={cn(
-                      'h-[3px] min-w-0 flex-1 rounded-full',
-                      step.status === 'completed'
-                        ? 'bg-emerald-500'
-                        : step.status === 'in-progress'
-                          ? 'bg-primary'
-                          : step.status === 'cancelled'
-                            ? 'bg-destructive/40'
-                            : 'bg-muted-foreground/25',
-                    )}
-                  />
-                ))}
-              </span>
-            ) : null}
-            <ChatComposerBanner.Toggle expanded={expanded} />
-          </ChatComposerBanner.Actions>
-        </ChatComposerBanner.Row>
+        <span className="flex-1 font-medium">{t('chatResponse.tasks')}</span>
+        <span className="tabular-nums text-muted-foreground" aria-live="polite" aria-atomic="true">
+          <span className="sr-only">{t('chatResponse.done')}: </span>
+          {completed}/{steps.length}
+        </span>
+        <HugeiconsIcon
+          icon={ArrowDown01Icon}
+          aria-hidden="true"
+          className="chat-task-chevron size-4 text-muted-foreground"
+        />
       </button>
-      <AgentDisclosure
-        open={expanded}
-        transition={{ duration: reducedMotion ? 0 : expanded ? 0.15 : 0.09, ease: EASE_OUT }}
-      >
-        <ChatComposerBanner.Scroll className="pb-1">
-          <ul role="list" className="grid gap-px">
-            {steps.map((step) => (
-              <li
-                key={step.id}
-                className="grid min-h-6 grid-cols-[1.75rem_minmax(0,1fr)] items-center gap-x-1"
-              >
-                <span
-                  aria-hidden="true"
-                  className={cn(
-                    'text-center font-mono text-[10px]',
-                    step.status === 'completed'
-                      ? 'text-emerald-500'
-                      : step.status === 'in-progress'
-                        ? 'text-primary'
-                        : step.status === 'cancelled'
-                          ? 'text-destructive'
-                          : 'text-muted-foreground/40',
-                  )}
+      <div id={regionId} aria-hidden={!expanded} inert={!expanded} className="chat-task-panel">
+        <div className="min-h-0 overflow-hidden">
+          <div className="px-4 pb-3">
+            <ul className="space-y-2">
+              {steps.map((step) => (
+                <li
+                  key={step.id}
+                  data-status={step.status}
+                  data-running={!settled && step.status === 'in-progress'}
+                  className="chat-task-row flex items-start gap-2.5 leading-relaxed"
                 >
-                  {step.status === 'completed'
-                    ? '✓'
-                    : step.status === 'in-progress'
-                      ? '●'
-                      : step.status === 'cancelled'
-                        ? '×'
-                        : '○'}
-                </span>
-                <span
-                  className={cn(
-                    'min-w-0 text-xs',
-                    step.status === 'completed'
-                      ? 'text-muted-foreground/55'
-                      : step.status === 'in-progress'
-                        ? 'text-foreground/90'
-                        : step.status === 'cancelled'
-                          ? 'text-destructive/70 line-through'
-                          : 'text-muted-foreground/70',
+                  {step.status === 'in-progress' ? (
+                    <svg
+                      viewBox="0 0 24 24"
+                      aria-hidden="true"
+                      className={cn(
+                        'mt-[0.2em] size-[1.2em] shrink-0 text-foreground',
+                        !settled && 'chat-task-dots',
+                      )}
+                    >
+                      {Array.from({ length: 8 }, (_, index) => (
+                        <circle
+                          key={index}
+                          cx="12"
+                          cy="3"
+                          r="2"
+                          fill="currentColor"
+                          transform={`rotate(${index * 45} 12 12)`}
+                          style={{ animationDelay: `${index * 0.1 - 0.8}s` }}
+                        />
+                      ))}
+                    </svg>
+                  ) : (
+                    <HugeiconsIcon
+                      icon={
+                        step.status === 'completed'
+                          ? Tick02Icon
+                          : step.status === 'cancelled'
+                            ? CancelCircleIcon
+                            : CircleIcon
+                      }
+                      aria-hidden="true"
+                      className={cn(
+                        'mt-[0.2em] size-[1.2em] shrink-0',
+                        step.status === 'completed' &&
+                          'rounded-full bg-muted-foreground p-[0.15em] text-background',
+                        step.status === 'pending' &&
+                          'text-muted-foreground [&_path]:[stroke-dasharray:3_3] [&_circle]:[stroke-dasharray:3_3]',
+                        step.status === 'cancelled' && 'text-muted-foreground',
+                      )}
+                    />
                   )}
-                >
-                  {step.title}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </ChatComposerBanner.Scroll>
-      </AgentDisclosure>
-    </ChatComposerBanner.Root>
+                  <span className="sr-only">{labels[step.status]}: </span>
+                  <span
+                    className={cn(
+                      'min-w-0 whitespace-pre-wrap break-words [overflow-wrap:anywhere]',
+                      step.status === 'completed' && 'text-muted-foreground',
+                      step.status === 'in-progress' && 'font-medium',
+                      step.status === 'cancelled' && 'text-muted-foreground line-through',
+                    )}
+                  >
+                    {step.title}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
   );
 }

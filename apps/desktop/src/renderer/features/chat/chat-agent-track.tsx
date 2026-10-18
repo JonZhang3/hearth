@@ -29,7 +29,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@hearth/ui/components/dropdown-menu';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ChatAgentAvatar } from './chat-agent-avatar';
 
@@ -158,9 +158,16 @@ export function ChatAgentList({
   label,
   summary = false,
   readOnly = false,
-}: ChatAgentListProps & { label?: string; summary?: boolean }) {
+  disclosure,
+}: ChatAgentListProps & {
+  label?: string;
+  summary?: boolean;
+  disclosure?: { expanded: boolean; onChange(expanded: boolean, anchor: HTMLElement): void };
+}) {
   const { t } = useTranslation();
-  const [open, setOpen] = useState(false);
+  const [localOpen, setOpen] = useState(false);
+  const open = disclosure?.expanded ?? localOpen;
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const [confirmation, setConfirmation] = useState<{
     agent: ChatAgentDescriptor;
     action: 'detach' | 'archive';
@@ -190,9 +197,16 @@ export function ChatAgentList({
   return (
     <>
       {summary ? (
-        <Collapsible open={open} onOpenChange={setOpen}>
+        <Collapsible
+          open={open}
+          onOpenChange={(expanded) => {
+            if (disclosure && triggerRef.current) disclosure.onChange(expanded, triggerRef.current);
+            else setOpen(expanded);
+          }}
+        >
           <CollapsibleTrigger asChild>
             <button
+              ref={triggerRef}
               type="button"
               className="flex items-center gap-2 py-2 text-[length:var(--ui-font-size)] text-muted-foreground"
             >

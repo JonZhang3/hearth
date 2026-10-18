@@ -25,10 +25,13 @@ export function chatResponseFooterHosts(
     const value =
       row.type === 'tool-group'
         ? row.members[0]?.value
-        : row.type === 'turn-fold'
+        : row.type === 'turn-fold' || row.type === 'turn-progress'
           ? null
           : row.value;
-    const turnId = row.type === 'turn-fold' ? row.turnId : (value?.logicalTurnId ?? value?.turnId);
+    const turnId =
+      row.type === 'turn-fold' || row.type === 'turn-progress'
+        ? row.turnId
+        : (value?.logicalTurnId ?? value?.turnId);
     const key = turnId ? `turn:${turnId}` : `segment:${segment}`;
     const response = responses.get(key) ?? { rowId: row.id, segment };
     response.rowId = row.id;

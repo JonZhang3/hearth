@@ -1,4 +1,4 @@
-import { turnHasAgentSummary } from './chat-timeline';
+import { turnHasProgress, activeChatTaskPlans } from './chat-timeline';
 import { ChatTurnChanges } from './chat-turn-changes';
 import { WebSearchTarget } from './chat-tool-details';
 import { userErrorMessage } from '../../user-error-message';
@@ -102,7 +102,6 @@ import {
   MessageFooter,
 } from '@hearth/ui/components/agents/message';
 import { ThinkingShimmer } from '@hearth/ui/components/agents/loading-states/thinking-shimmer';
-import { TodoList } from '@hearth/ui/components/agents/todo-list';
 import { ChatComposer as PromptInput, ChatImagePreview } from './chat-composer';
 import { BrowserAnnotationAttachments } from './chat-browser-annotation-attachments';
 import { cn } from '@hearth/ui/lib/utils';
@@ -162,6 +161,7 @@ import { ChatContextMeter } from './chat-context-meter';
 import { ChatPlanCard } from './chat-plan-card';
 import { ChatPlanActions } from './chat-plan-actions';
 import { ChatTaskPlan } from './chat-task-plan';
+import { ChatTurnProgress } from './chat-turn-progress';
 import {
   resolveChatToolPath,
   resolveChatToolPresentation,
@@ -348,23 +348,6 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
       : undefined;
   const visibleActionablePlan =
     actionablePlan?.id === chatState?.dismissedPlanMessageId ? undefined : actionablePlan;
-  const activeTurnId =
-    snapshot?.thread.activeTurnId ??
-    (snapshot?.thread.latestTurn?.state === 'running'
-      ? snapshot.thread.latestTurn.turnId
-      : undefined);
-  const activeTaskPlan = useMemo(
-    () =>
-      snapshot?.thread.status === 'running'
-        ? snapshot.activities.findLast(
-            (activity) =>
-              activity.kind === 'plan' &&
-              activity.turnId === activeTurnId &&
-              Boolean(activity.steps?.length),
-          )
-        : undefined,
-    [snapshot?.thread.status, snapshot?.activities, activeTurnId],
-  );
   const draft = chatState?.draft ?? '';
   const error = chatState?.error;
   const inspectedWriterBlocked = chatState?.sessionAccess?.status === 'occupied';
@@ -720,22 +703,18 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
   const rows = useMemo(() => {
     return snapshot
       ? projectTimeline(snapshot, {
+          turnProgress: true,
+          dockActiveTasks: true,
           ...(chatState?.optimisticMessage
             ? { optimisticMessage: chatState.optimisticMessage }
             : {}),
           ...(chatState?.sendStartedAt ? { sendStartedAt: chatState.sendStartedAt } : {}),
           expandedTurnIds: expandedTurns,
           disclosureIds: expandedItems,
-          ...(activeTaskPlan ? { activePlanActivityId: activeTaskPlan.id } : {}),
         })
       : [];
-  }, [
-    activeTaskPlan,
-    chatState?.optimisticMessage,
-    chatState?.sendStartedAt,
-    expandedTurns,
-    snapshot,
-  ]);
+  }, [chatState?.optimisticMessage, chatState?.sendStartedAt, expandedTurns, snapshot]);
+  const dockedTasks = useMemo(() => (snapshot ? activeChatTaskPlans(snapshot) : []), [snapshot]);
   const seenTimelineRowsRef = useRef<Set<string> | null>(null);
   const responseFooters = useMemo(
     () =>
@@ -1732,7 +1711,7 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
                       messageActions
                       terminal={row.terminal}
                       showTurnChanges={
-                        !turnHasAgentSummary(rows, row.value.logicalTurnId ?? row.value.turnId)
+                        !turnHasProgress(rows, row.value.logicalTurnId ?? row.value.turnId)
                       }
                       responseFooter={responseFooters.get(row.id)}
                       workspaceId={tab.workspaceId}
@@ -1740,6 +1719,12 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
                       onOpenFile={onOpenChatFile}
                       onPlanExpandedChange={setTimelineDisclosureExpanded}
                       onPlanStreamingSettled={onPlanStreamingSettled}
+                    />
+                  ) : row.type === 'turn-progress' ? (
+                    <ChatTurnProgress
+                      row={row}
+                      workspaceId={tab.workspaceId}
+                      onExpandedChange={setTimelineDisclosureExpanded}
                     />
                   ) : row.type === 'working' ? (
                     <WorkingRow startedAt={row.startedAt} />
@@ -1761,7 +1746,7 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
                         }
                       />
                       {!row.startedAt &&
-                        !turnHasAgentSummary(rows, row.turnId) &&
+                        !turnHasProgress(rows, row.turnId) &&
                         !rows.some(
                           (candidate) =>
                             candidate.type === 'message' &&
@@ -1965,6 +1950,18 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
 
       <div className="pointer-events-none absolute bottom-0 left-0 right-[var(--scrollbar-track-size)] z-20 bg-gradient-to-t from-background via-background/95 to-transparent px-3 pb-4 pt-10 sm:px-5">
         <div ref={composerRef} className="pointer-events-auto mx-auto w-full max-w-3xl">
+          {dockedTasks.length > 0 && (
+            <div data-chat-task-dock className="mb-2">
+              {dockedTasks.map((activity) => (
+                <ChatTaskPlan
+                  key={activity.id}
+                  activity={activity}
+                  presentation="docked"
+                  onExpandedChange={() => {}}
+                />
+              ))}
+            </div>
+          )}
           <ChatComposerSurface.Shell
             className={cn((showingPlanDecision || sessionAccessPending) && 'before:hidden')}
           >
@@ -2009,11 +2006,6 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
                       onStop={() => void interruptChatThread(tab.threadId)}
                     />
                   ) : null}
-                  <ChatComposerBanner.Presence
-                    present={Boolean(!pendingRequest && !writerBlocked && activeTaskPlan)}
-                  >
-                    {activeTaskPlan ? <ChatTaskPlan activity={activeTaskPlan} /> : null}
-                  </ChatComposerBanner.Presence>
                   <ChatComposerBanner.Presence
                     present={Boolean(snapshot.thread.messageQueue?.items.length)}
                   >
@@ -3883,7 +3875,12 @@ function ChatActivityRow({
   if (activity.kind === 'approval') return null;
   if (activity.kind === 'user-input') return <ChatQuestionHistory activity={activity} />;
   if (activity.kind === 'plan' && activity.steps?.length)
-    return <TodoList title={t('planUi.label')} items={activity.steps} defaultOpen />;
+    return (
+      <ChatTaskPlan
+        activity={activity}
+        onExpandedChange={(expanded, anchor) => onPlanExpandedChange(activity.id, expanded, anchor)}
+      />
+    );
   if (activity.kind === 'plan' && activity.detail?.trim())
     return (
       <ChatPlanCard
@@ -4032,6 +4029,7 @@ export function ReadOnlyChatTimeline({
   const rows = useMemo(
     () =>
       project(source, {
+        turnProgress: true,
         includeAgentNotifications: true,
         expandedTurnIds: expandedToolGroups as Set<TurnId>,
         disclosureIds: expandedToolGroups,
@@ -4058,7 +4056,7 @@ export function ReadOnlyChatTimeline({
                 message={row.value}
                 terminal={row.terminal}
                 showTurnChanges={
-                  !turnHasAgentSummary(rows, row.value.logicalTurnId ?? row.value.turnId)
+                  !turnHasProgress(rows, row.value.logicalTurnId ?? row.value.turnId)
                 }
                 responseFooter={responseFooters.get(row.id)}
                 workspaceId={workspaceId}
@@ -4068,6 +4066,8 @@ export function ReadOnlyChatTimeline({
                 onPlanStreamingSettled={NOOP_PLAN_STREAMING_SETTLED}
                 unframedAgentNotifications
               />
+            ) : row.type === 'turn-progress' ? (
+              <ChatTurnProgress row={row} workspaceId={workspaceId} onExpandedChange={() => {}} />
             ) : row.type === 'working' ? (
               <WorkingRow startedAt={row.startedAt} />
             ) : row.type === 'thinking' ? (
@@ -4096,7 +4096,7 @@ export function ReadOnlyChatTimeline({
                   }
                 />
                 {!row.startedAt &&
-                  !turnHasAgentSummary(rows, row.turnId) &&
+                  !turnHasProgress(rows, row.turnId) &&
                   !rows.some(
                     (candidate) =>
                       candidate.type === 'message' &&

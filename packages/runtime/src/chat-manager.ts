@@ -44,7 +44,7 @@ import type {
 } from '@hearth/contracts';
 import type { ChatAttachments } from './chat-attachments.ts';
 import { mergeChatUsage, projectChatUsage } from './chat-usage.ts';
-import { projectChatPlan } from './chat-plan.ts';
+import { projectChatPlan, isChatTaskListEvent } from './chat-plan.ts';
 import { invokedSkillNames, parseLeadingSlashCommand, searchChatFiles } from './chat-resources.ts';
 import { formatChatSystemMessage } from './chat-system-message.ts';
 import { collectNamedRecords } from './record-walker.ts';
@@ -267,6 +267,7 @@ const ACTIVITY_TYPES = new Set([
   'codex.plan.updated',
   'codex.diff.updated',
   'claude.files.updated',
+  'claude.todo.updated',
   'opencode.todo.updated',
   'opencode.diff.updated',
   'opencode.permission.updated',
@@ -283,6 +284,9 @@ const ACTIVITY_TYPES = new Set([
 ]);
 
 const CONTENT_FLUSH_ACTIVITY_TYPES = new Set([
+  'claude.todo.updated',
+  'codex.plan.updated',
+  'opencode.todo.updated',
   'item.started',
   'approval.requested',
   'userInput.requested',
@@ -7705,12 +7709,18 @@ export class ChatManager {
     publishUpdate = true,
   ): ChatActivity {
     const currentTool = ProviderToolActivityPayloadSchema.safeParse(event.payload);
+    const taskListEvent = isChatTaskListEvent(event.type);
+    const taskTurnId =
+      event.turnId && event.turnId !== thread.activeTurnId
+        ? event.turnId
+        : (thread.agentTurn?.logicalTurnId ?? event.turnId);
+    const activityTurnId = taskListEvent ? taskTurnId : event.turnId;
     const rawIdentity = event.type.startsWith('context.compaction.')
       ? `${event.turnId ?? thread.id}:compaction`
-      : event.type === 'codex.plan.updated' || event.type === 'opencode.todo.updated'
-        ? `${event.turnId ?? thread.id}:plan`
+      : taskListEvent
+        ? `${taskTurnId ?? thread.id}:plan`
         : (event.requestId ?? currentTool.data?.toolCallId ?? event.itemId ?? event.eventId);
-    const identity = `${thread.id}:${event.requestId ? 'request' : (event.turnId ?? 'session')}:${rawIdentity}`;
+    const identity = `${thread.id}:${event.requestId ? 'request' : (activityTurnId ?? 'session')}:${rawIdentity}`;
     const legacy = this.storage.getChatActivity(rawIdentity);
     const existing =
       this.storage.getChatActivity(identity) ??
@@ -7720,7 +7730,25 @@ export class ChatManager {
             .listPendingChatActivities(thread.id)
             .find((activity) => activity.requestId === event.requestId)
         : undefined);
+    const previousSteps =
+      existing?.steps ??
+      (event.type === 'claude.todo.updated'
+        ? this.storage.getLatestChatTaskList?.(thread.id, event.type)?.steps
+        : undefined);
+    // SDK replay may repeat a full tool call/result pair after newer updates.
+    const sourceToolCallId = event.payload.sourceToolCallId;
+    const sourceToolCallIds = Array.isArray(existing?.payload.sourceToolCallIds)
+      ? existing.payload.sourceToolCallIds
+      : [];
+    const alreadyProjected =
+      typeof sourceToolCallId === 'string' && sourceToolCallIds.includes(sourceToolCallId);
+    const projectedSteps = alreadyProjected
+      ? existing?.steps
+      : projectChatPlan(event, previousSteps);
     const payload = { ...(existing?.payload ?? {}), ...event.payload };
+    if (taskListEvent && projectedSteps !== undefined && typeof sourceToolCallId === 'string') {
+      payload.sourceToolCallIds = [...new Set([...sourceToolCallIds, sourceToolCallId])];
+    }
     const existingTool = existing
       ? ProviderToolActivityPayloadSchema.safeParse(existing.payload)
       : undefined;
@@ -7849,7 +7877,7 @@ export class ChatManager {
       payload,
       interaction,
       answerDetails,
-      steps: projectChatPlan(event) ?? existing?.steps,
+      steps: projectedSteps ?? existing?.steps,
       createdAt: existing?.createdAt ?? event.createdAt,
       updatedAt: event.createdAt,
     });

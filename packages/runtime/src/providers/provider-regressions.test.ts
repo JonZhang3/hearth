@@ -3817,3 +3817,84 @@ test('Codex web tools retain search inputs and results through event normalizati
     results: [{ title: 'Docs', url: 'https://example.com', snippet: 'Documentation' }],
   });
 });
+
+test('Claude emits checklist changes only after matching successful tool results', async () => {
+  const adapter = new ClaudeAdapter(config('claude')) as any;
+  const events: any[] = [];
+  adapter.queue.push = (event: unknown) => events.push(event);
+  const context = {
+    session: { ...session('claude'), activeTurnId: 'todo-turn' },
+    activeTools: new Map(),
+  };
+  const call = {
+    type: 'assistant',
+    message: {
+      content: [
+        { type: 'tool_use', id: 'create-1', name: 'TaskCreate', input: { subject: 'Inspect' } },
+      ],
+    },
+  };
+  await adapter.handleMessage(context, call);
+  expect(events.some((event) => event.type === 'claude.todo.updated')).toBe(false);
+  const result = {
+    type: 'user',
+    message: {
+      content: [{ type: 'tool_result', tool_use_id: 'create-1', content: 'Task created' }],
+    },
+    tool_use_result: { task: { id: '42', subject: 'Inspect' } },
+  };
+  await adapter.handleMessage(context, result);
+  await adapter.handleMessage(context, result);
+  expect(events.filter((event) => event.type === 'claude.todo.updated')).toEqual([
+    expect.objectContaining({
+      turnId: 'todo-turn',
+      payload: {
+        sourceToolCallId: 'create-1',
+        update: { operation: 'upsert', step: { id: '42', title: 'Inspect', status: 'pending' } },
+      },
+    }),
+  ]);
+  await adapter.handleMessage(context, { ...call, parent_tool_use_id: 'child' });
+  await adapter.handleMessage(context, { ...result, parent_tool_use_id: 'child' });
+  expect(events.filter((event) => event.type === 'claude.todo.updated')).toHaveLength(1);
+});
+
+for (const operation of ['start', 'resume', 'fork'] as const) {
+  test(`Codex enables the native plan tool on thread ${operation}`, async () => {
+    const adapter = new CodexAdapter(config('codex')) as any;
+    const requests: Array<{ method: string; params: any }> = [];
+    adapter.createClient = () => ({
+      isReady: true,
+      async request(method: string, params: any) {
+        requests.push({ method, params });
+        return method === 'initialize' ? {} : { thread: { id: 'native-plan-thread' } };
+      },
+      notify() {},
+      onNotification() {},
+      onServerRequest() {},
+      onExit() {},
+      async close() {},
+    });
+    try {
+      await adapter.openSession(
+        {
+          threadId,
+          providerInstanceId: config('codex').instanceId,
+          cwd: '/workspace',
+          runtimeMode: 'provider-default',
+        },
+        operation === 'resume' ? 'native-plan-thread' : undefined,
+        operation === 'fork' ? { threadId: 'source-thread' } : undefined,
+      );
+      expect(requests.find(({ method }) => method === `thread/${operation}`)?.params).toMatchObject(
+        {
+          config: { 'tools.update_plan.enabled': true },
+          approvalPolicy: 'on-request',
+          sandbox: 'workspace-write',
+        },
+      );
+    } finally {
+      await adapter.dispose();
+    }
+  });
+}

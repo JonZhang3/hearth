@@ -94,3 +94,11 @@ test('merges partial usage only for the current model', () => {
     ),
   ).toEqual({ usedTokens: 5, modelId: 'model-b' });
 });
+
+test('malformed task snapshots are ignored rather than clearing or inventing pending work', () => {
+  expect(normalizeChatPlanSteps([{ content: 'Inspect', status: 'unknown' }])).toBeUndefined();
+  expect(
+    normalizeChatPlanSteps([{ content: 'Inspect', status: 'pending' }, { status: 'completed' }]),
+  ).toBeUndefined();
+  expect(normalizeChatPlanSteps([])).toEqual([]);
+});

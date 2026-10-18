@@ -46,8 +46,19 @@ export type ChatToolGroupRow = {
 };
 export type ChatFoldedTimelineRow = OrderedTimelineRow | ChatToolGroupRow;
 
+export interface ChatTurnProgressRow {
+  id: string;
+  type: 'turn-progress';
+  createdAt: string;
+  ordinal: number;
+  turnId: TurnId;
+  tasks: ChatActivity[];
+  agents: ChatActivity[];
+}
+
 export type ChatTimelineRow =
   | ChatFoldedTimelineRow
+  | ChatTurnProgressRow
   | {
       id: string;
       type: 'turn-fold';
@@ -63,12 +74,14 @@ export type ChatTimelineRow =
   | { id: string; type: 'thinking'; createdAt: string; ordinal: number };
 
 export interface ChatTimelineOptions {
+  /** Group settled progress below the response; the main Chat can dock active tasks. */
+  turnProgress?: boolean;
+  dockActiveTasks?: boolean;
   /** Child details retain assistant summaries; injected user notifications always stay hidden. */
   includeAgentNotifications?: boolean;
   optimisticMessage?: ChatMessage;
   sendStartedAt?: string;
   expandedTurnIds?: ReadonlySet<TurnId>;
-  activePlanActivityId?: string;
   retainProcessTurnIds?: ReadonlySet<TurnId>;
   /** Explicit disclosure choices and reading holds, owned by the view. */
   disclosureIds?: ReadonlySet<string>;
@@ -131,7 +144,6 @@ export function terminalAssistantMessageIds(messages: readonly ChatMessage[]): S
 function orderedRows(
   snapshot: ChatThreadSnapshot,
   optimisticMessage?: ChatMessage,
-  activePlanActivityId?: string,
   includeAgentNotifications = false,
 ): OrderedTimelineRow[] {
   const sourceMessages =
@@ -144,6 +156,31 @@ function orderedRows(
       (includeAgentNotifications && message.role === 'assistant'),
   );
   const terminalIds = terminalAssistantMessageIds(messages);
+  const openCodeTaskTurns = new Set(
+    snapshot.activities
+      .filter(
+        (activity) =>
+          activity.eventType === 'opencode.todo.updated' && activity.steps !== undefined,
+      )
+      .map((activity) => activity.logicalTurnId ?? activity.turnId),
+  );
+  const isProjectedTaskCall = (activity: ChatActivity): boolean => {
+    if (activity.kind !== 'tool' || activity.status !== 'done') return false;
+    if (projectedTaskCalls.has(activity.toolCallId ?? activity.itemId ?? '')) return true;
+    // OpenCode's session snapshot has no call ID. Only its own successful todo tool is redundant.
+    const tool = resolveChatToolPresentation(activity);
+    return (
+      tool?.toolName === 'todowrite' &&
+      openCodeTaskTurns.has(activity.logicalTurnId ?? activity.turnId)
+    );
+  };
+  const projectedTaskCalls = new Set(
+    snapshot.activities.flatMap((activity) =>
+      activity.kind === 'plan' && Array.isArray(activity.payload.sourceToolCallIds)
+        ? activity.payload.sourceToolCallIds.filter((id): id is string => typeof id === 'string')
+        : [],
+    ),
+  );
   return [
     ...messages.map((value) => ({
       id: `message:${value.id}`,
@@ -156,7 +193,9 @@ function orderedRows(
     ...visibleFileChangeActivities(snapshot.activities)
       .filter(
         (activity) =>
-          activity.id !== activePlanActivityId &&
+          !(activity.kind === 'plan' && activity.steps?.length === 0) &&
+          !(activity.eventType === 'claude.todo.updated' && !activity.steps) &&
+          !isProjectedTaskCall(activity) &&
           activity.kind !== 'approval' &&
           activity.eventType !== 'codex.diff.updated' &&
           activity.eventType !== 'claude.hook.updated' &&
@@ -216,7 +255,11 @@ function canFold(row: OrderedTimelineRow): boolean {
     const hasPlan = row.value.proposedPlan || Boolean(extractProposedPlan(row.value.content));
     return row.value.role === 'assistant' && !row.terminal && !hasPlan;
   }
-  if (row.value.eventType === 'chat.agent.summary') return false;
+  if (
+    row.value.eventType === 'chat.agent.summary' ||
+    (row.value.kind === 'plan' && row.value.steps !== undefined)
+  )
+    return false;
   return (
     row.value.kind !== 'error' &&
     !(
@@ -628,12 +671,7 @@ export function buildChatTimeline(
   options: ChatTimelineOptions = {},
 ): ChatTimelineRow[] {
   const ordered = collapseToolLifecycles(
-    orderedRows(
-      snapshot,
-      options.optimisticMessage,
-      options.activePlanActivityId,
-      options.includeAgentNotifications,
-    ),
+    orderedRows(snapshot, options.optimisticMessage, options.includeAgentNotifications),
   );
   const rows = foldAnsweredTurns(ordered, snapshot, options);
   const running = snapshot.thread?.status === 'running' || options.optimisticMessage !== undefined;
@@ -674,7 +712,6 @@ export function buildChatTimeline(
     );
     const hasVisibleActivity =
       hasPendingInteraction ||
-      Boolean(options.activePlanActivityId) ||
       rows
         .slice(lastUserIndex + 2)
         .some(
@@ -682,6 +719,7 @@ export function buildChatTimeline(
             (row.type === 'activity' &&
               (isChatToolActivity(row.value) ||
                 row.value.kind === 'error' ||
+                row.value.kind === 'plan' ||
                 row.value.eventType === 'chat.agent.execution')) ||
             row.type === 'tool-group' ||
             row.type === 'turn-fold' ||
@@ -748,7 +786,10 @@ export function buildChatTimeline(
       ? snapshot.thread.latestTurn.turnId
       : snapshot.thread?.activeTurnId
     : undefined;
-  return toolGroupPreviewActivities(grouped, activeTurnId);
+  const projected = toolGroupPreviewActivities(grouped, activeTurnId);
+  return options.turnProgress
+    ? placeTurnProgress(projected, activeChatTaskTurn(snapshot), options.dockActiveTasks)
+    : projected;
 }
 
 function sameToolSummary(left: ChatToolGroupSummary, right: ChatToolGroupSummary): boolean {
@@ -773,6 +814,14 @@ function reconcileTimelineRow(
   }
   if (next.type === 'activity' && previous.type === 'activity')
     return previous.value === next.value ? previous : next;
+  if (next.type === 'turn-progress' && previous.type === 'turn-progress') {
+    return previous.tasks.length === next.tasks.length &&
+      previous.tasks.every((task, index) => task === next.tasks[index]) &&
+      previous.agents.length === next.agents.length &&
+      previous.agents.every((agent, index) => agent === next.agents[index])
+      ? previous
+      : next;
+  }
   if (next.type === 'tool-group' && previous.type === 'tool-group') {
     const sameValues =
       previous.values.length === next.values.length &&
@@ -822,6 +871,98 @@ export function reconcileChatTimeline<T extends ChatTimelineRow>(
     reconciled.every((row, index) => row === previous[index])
     ? (previous as T[])
     : reconciled;
+}
+
+/** Uses the logical turn while the provider continues work through child agents. */
+export function activeChatTaskTurn(snapshot: ChatThreadSnapshot): TurnId | undefined {
+  return (
+    snapshot.thread.agentTurn?.logicalTurnId ??
+    snapshot.thread.activeTurnId ??
+    (snapshot.thread.latestTurn?.state === 'running'
+      ? snapshot.thread.latestTurn.turnId
+      : undefined)
+  );
+}
+
+export function activeChatTaskPlans(snapshot: ChatThreadSnapshot): ChatActivity[] {
+  const turnId = activeChatTaskTurn(snapshot);
+  return turnId
+    ? snapshot.activities.filter(
+        (activity) =>
+          (activity.logicalTurnId ?? activity.turnId) === turnId &&
+          activity.kind === 'plan' &&
+          Boolean(activity.steps?.length),
+      )
+    : [];
+}
+
+/** Keep live progress in place, and gather settled progress once at the turn's end. */
+function placeTurnProgress(
+  rows: ChatTimelineRow[],
+  activeTurnId?: TurnId,
+  dockActiveTasks = false,
+): ChatTimelineRow[] {
+  const details = new Map<TurnId, ChatTurnProgressRow>();
+  const remaining = rows.filter((row) => {
+    if (row.type !== 'activity') return true;
+    const task = row.value.kind === 'plan' && Boolean(row.value.steps?.length);
+    const agent = row.value.eventType === 'chat.agent.summary';
+    const turnId = row.value.logicalTurnId ?? row.value.turnId;
+    if (!turnId || (!task && !agent)) return true;
+    if (turnId === activeTurnId) return !(task && dockActiveTasks);
+    let entry = details.get(turnId);
+    if (!entry) {
+      entry = {
+        id: `turn-progress:${turnId}`,
+        type: 'turn-progress',
+        createdAt: row.createdAt,
+        ordinal: row.ordinal,
+        turnId,
+        tasks: [],
+        agents: [],
+      };
+      details.set(turnId, entry);
+    }
+    (task ? entry.tasks : entry.agents).push(row.value);
+    return false;
+  });
+  // Locate the last visible row of each turn, including tool-only and interrupted turns.
+  const last = new Map<TurnId, number>();
+  rows.forEach((row, index) => {
+    const turnId =
+      row.type === 'message' || row.type === 'activity'
+        ? (row.value.logicalTurnId ?? row.value.turnId)
+        : row.type === 'turn-fold'
+          ? row.turnId
+          : row.type === 'tool-group'
+            ? (row.members[0]?.value.logicalTurnId ?? row.members[0]?.value.turnId)
+            : undefined;
+    if (turnId) last.set(turnId, index);
+  });
+  const result: ChatTimelineRow[] = [];
+  const visible = new Set(remaining);
+  rows.forEach((row, index) => {
+    if (visible.has(row)) result.push(row);
+    for (const [turnId, entry] of details) {
+      if (last.get(turnId) === index) result.push(entry);
+    }
+  });
+  for (const [turnId, entry] of details) if (!last.has(turnId)) result.push(entry);
+  return result;
+}
+
+/** A progress row owns the changes footer, keeping it below both independent groups. */
+export function turnHasProgress(rows: readonly ChatTimelineRow[], turnId?: TurnId): boolean {
+  return (
+    turnId !== undefined &&
+    rows.some(
+      (row) =>
+        (row.type === 'turn-progress' && row.turnId === turnId) ||
+        (row.type === 'activity' &&
+          row.value.eventType === 'chat.agent.summary' &&
+          (row.value.logicalTurnId ?? row.value.turnId) === turnId),
+    )
+  );
 }
 
 /** A settled agent summary owns the turn's changes footer below its agent list. */

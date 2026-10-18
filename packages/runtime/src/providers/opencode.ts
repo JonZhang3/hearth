@@ -1966,7 +1966,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
           },
         ),
       );
-    } else if (type.includes('todo')) {
+    } else if (type === 'todo.updated') {
       this.queue.push(
         runtimeEvent(
           this.config,

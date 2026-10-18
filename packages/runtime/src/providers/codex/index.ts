@@ -826,6 +826,8 @@ export class CodexAdapter implements ProviderAdapter {
                 ? { threadId: resumeThreadId, excludeTurns: true }
                 : {}),
             cwd: input.cwd,
+            // Enable the native plan tool for new, resumed, and forked Hearth sessions.
+            config: { 'tools.update_plan.enabled': true },
             approvalPolicy: input.runtimeMode === 'codex-full-access' ? 'never' : 'on-request',
             sandbox:
               input.runtimeMode === 'codex-full-access' ? 'danger-full-access' : 'workspace-write',

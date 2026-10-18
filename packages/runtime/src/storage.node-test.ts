@@ -4930,3 +4930,86 @@ test('migrates duplicate file summaries to one session activity without touching
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+test('task list state survives restart independently of timeline pagination and preserves empty clears', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'hearth-task-lists-'));
+  const databasePath = join(directory, 'runtime.sqlite');
+  const createdAt = '2026-10-18T00:00:00.000Z';
+  const projectId = ProjectIdSchema.parse('task-project');
+  const workspaceId = WorkspaceIdSchema.parse('task-workspace');
+  const threadId = ThreadIdSchema.parse('task-thread');
+  let storage = new RuntimeStorage(databasePath);
+  try {
+    storage.saveProject({
+      id: projectId,
+      name: 'Task test',
+      rootPath: directory,
+      vcs: 'git',
+      createdAt,
+      updatedAt: createdAt,
+    });
+    storage.syncWorkspaces(projectId, [
+      {
+        id: workspaceId,
+        projectId,
+        path: directory,
+        branch: 'main',
+        head: 'abc',
+        isMainWorktree: true,
+        availability: 'available',
+      },
+    ]);
+    const thread = ChatThreadSchema.parse({
+      id: threadId,
+      workspaceId,
+      title: 'Tasks',
+      providerInstanceId: null,
+      modelId: null,
+      runtimeMode: 'provider-default',
+      interactionMode: 'default',
+      messageCount: 1,
+      configurationLocked: false,
+      status: 'idle',
+      activeTurnId: null,
+      draft: '',
+      createdAt,
+      updatedAt: createdAt,
+    });
+    storage.createChatThread(thread);
+    const plan = ChatActivitySchema.parse({
+      id: 'task-plan-1',
+      threadId,
+      ordinal: 1,
+      kind: 'plan',
+      eventType: 'claude.todo.updated',
+      status: 'resolved',
+      title: 'Tasks',
+      payload: {},
+      steps: [{ id: '1', title: 'Inspect', status: 'in-progress' }],
+      createdAt,
+      updatedAt: createdAt,
+    });
+    storage.saveChatActivityProjection(thread, plan, 'task-event-1');
+    storage.close();
+    storage = new RuntimeStorage(databasePath);
+    assert.deepEqual(
+      storage.getLatestChatTaskList(threadId, 'claude.todo.updated')?.steps,
+      plan.steps,
+    );
+    assert.equal(storage.getLatestChatTaskList(threadId, 'opencode.todo.updated'), undefined);
+    assert.equal(
+      storage.getLatestChatTaskList(ThreadIdSchema.parse('other-thread'), 'claude.todo.updated'),
+      undefined,
+    );
+    storage.saveChatActivityProjection(
+      thread,
+      { ...plan, id: 'task-plan-2', ordinal: 2, steps: [] },
+      'task-event-2',
+    );
+    assert.deepEqual(storage.getLatestChatTaskList(threadId, 'claude.todo.updated')?.steps, []);
+    assert.deepEqual(storage.getChatActivity(plan.id)?.steps, plan.steps);
+  } finally {
+    storage.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});

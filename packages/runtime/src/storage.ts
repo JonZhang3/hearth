@@ -3617,6 +3617,22 @@ export class RuntimeStorage {
     return row ? ChatActivitySchema.parse(JSON.parse(row.snapshot_json)) : undefined;
   }
 
+  /** Restores native incremental task state even when its last update is outside the Timeline page. */
+  getLatestChatTaskList(threadId: ThreadId, eventType: string): ChatActivity | undefined {
+    const row = this.database
+      .prepare(
+        `
+      SELECT snapshot_json FROM chat_activities
+      WHERE thread_id = ? AND json_extract(snapshot_json, '$.eventType') = ?
+        AND json_type(snapshot_json, '$.steps') = 'array'
+      ORDER BY CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER) DESC
+      LIMIT 1
+    `,
+      )
+      .get(threadId, eventType) as { snapshot_json: string } | undefined;
+    return row ? ChatActivitySchema.parse(JSON.parse(row.snapshot_json)) : undefined;
+  }
+
   /** Lists every durable Activity for one Turn in presentation order. */
   listChatTurnActivities(threadId: ThreadId, turnId: TurnId): ChatActivity[] {
     const rows = this.database
