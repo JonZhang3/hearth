@@ -35,8 +35,9 @@ export interface ButtonLinkProps extends Omit<HTMLMotionProps<'a'>, 'children'> 
 type Ripple = { id: number; x: number; y: number; size: number };
 
 const VARIANT_CLASS: Record<ButtonVariant, string> = {
-  // Shares the tactile `.btn-primary` material; Motion keeps ownership of press and hover scale.
-  primary: 'btn-primary border border-transparent',
+  // Shares the Button primary material; Motion keeps ownership of press and hover scale.
+  primary:
+    'border border-transparent bg-primary text-primary-foreground shadow-primary hover:bg-primary-emphasis hover:shadow-primary-hover active:bg-primary-press active:shadow-primary-press disabled:bg-state-selected disabled:text-muted-foreground disabled:shadow-none',
   secondary: 'border border-border bg-card text-foreground hover:border-border',
   ghost: 'text-muted-foreground hover:text-foreground hover:bg-primary/5',
   outline: 'border border-border bg-transparent text-foreground hover:bg-primary/5',

@@ -903,7 +903,7 @@ export function MorphingTabs({
         suppressClickRef.current = false;
       }}
       className={cn(
-        'relative isolate flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-secondary text-foreground',
+        'relative isolate flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-sunken text-foreground',
         classNames?.root,
         className,
       )}

@@ -21,7 +21,7 @@ function Host({ className, ...props }: ComponentProps<'div'>) {
     <div
       data-slot="chat-composer-host"
       className={cn(
-        'relative z-10 w-full rounded-[22px] border border-border/80 bg-card/96 shadow-xs dark:bg-card/92 dark:shadow-none',
+        'relative z-10 w-full rounded-[22px] border border-edge bg-raised/96 shadow-raised transition-[border-color,box-shadow] duration-150 ease-out focus-within:border-edge-strong',
         className,
       )}
       {...props}

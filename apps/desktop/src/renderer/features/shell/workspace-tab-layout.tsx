@@ -490,7 +490,7 @@ function SplitResizeHandle({
       aria-valuemax={85}
       aria-valuenow={Math.round(ratio * 100)}
       className={cn(
-        'workspace-split-resize-handle window-no-drag relative shrink-0 outline-none before:absolute before:bg-border',
+        'workspace-split-resize-handle window-no-drag relative shrink-0 outline-none before:absolute before:bg-edge',
         vertical
           ? 'w-1 cursor-col-resize before:inset-y-0 before:left-1/2 before:w-px'
           : 'h-1 cursor-row-resize before:inset-x-0 before:top-1/2 before:h-px',
@@ -1344,7 +1344,7 @@ function WorkspaceTabLayoutComponent(props: WorkspaceTabLayoutProps) {
         {/* Keep the Sidebar in layout so its width can transition to and from zero. */}
         <aside
           className={cn(
-            'workspace-tools-sidebar relative flex min-w-0 shrink-0 select-none flex-col overflow-visible border-l',
+            'workspace-tools-sidebar relative flex min-w-0 shrink-0 select-none flex-col overflow-visible border-l border-edge',
             !props.sidebarVisible && 'border-transparent',
           )}
           data-workspace-tab-sidebar

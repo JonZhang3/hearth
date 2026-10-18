@@ -1,5 +1,27 @@
 import { clsx, type ClassValue } from 'clsx';
-import { twMerge } from 'tailwind-merge';
+import { extendTailwindMerge } from 'tailwind-merge';
+
+/**
+ * Registers the material tokens from `globals.css` so caller overrides such as `shadow-none`
+ * or `rounded-md` replace them instead of being treated as unrelated classes.
+ */
+const twMerge = extendTailwindMerge({
+  extend: {
+    theme: {
+      shadow: [
+        'whisper',
+        'raised',
+        'panel',
+        'overlay',
+        'primary',
+        'primary-hover',
+        'primary-press',
+        'primary-flat',
+      ],
+      radius: ['card', 'panel'],
+    },
+  },
+});
 
 /** Combines conditional class names while resolving Tailwind conflicts. */
 export function cn(...inputs: ClassValue[]) {

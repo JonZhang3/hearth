@@ -802,7 +802,7 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
   return (
     <SidebarProvider
       ref={shellRootRef}
-      className="workspace-shell-with-status-bar h-svh min-h-0 bg-sidebar"
+      className="workspace-shell-with-status-bar h-svh min-h-0 bg-canvas"
       style={sidebarStyle}
       open={sidebarOpen}
       onOpenChange={handleSidebarOpenChange}
@@ -840,7 +840,7 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
       )}
       <div
         data-workbench-content
-        className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-sidebar"
+        className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-canvas"
       >
         <div
           className={cn(
@@ -848,7 +848,7 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
             !sidebarOpen && 'md:pl-2',
           )}
         >
-          <SidebarInset className="z-10 h-full min-h-0 overflow-hidden md:rounded-2xl md:shadow-sm">
+          <SidebarInset className="z-10 h-full min-h-0 overflow-hidden md:rounded-panel md:shadow-panel md:ring-1 md:ring-edge">
             {(!model.currentWorkspace || standalone) && (
               <div className="window-drag-region pointer-events-none absolute inset-x-0 top-0 z-20 flex h-10 items-center px-1">
                 {!isMac && (
@@ -1203,7 +1203,7 @@ function WorkspaceEmptyActions({
             <button
               key={action.id}
               type="button"
-              className="group flex min-h-24 min-w-0 flex-col items-start justify-between rounded-xl bg-muted/30 p-4 text-left text-foreground transition-[background-color,box-shadow,transform] duration-150 ease-out hover:bg-muted/60 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none active:translate-y-px"
+              className="group flex min-h-24 min-w-0 flex-col items-start justify-between rounded-card bg-raised p-4 text-left text-foreground shadow-whisper ring-1 ring-edge outline-2 outline-offset-2 outline-transparent transition-[background-color,box-shadow,scale,outline-color] duration-150 ease-out hover:bg-raised-hover hover:shadow-raised hover:ring-edge-strong focus-visible:outline-ring/70 active:scale-[0.98] motion-reduce:active:scale-100"
               onClick={action.onSelect}
             >
               <HugeiconsIcon

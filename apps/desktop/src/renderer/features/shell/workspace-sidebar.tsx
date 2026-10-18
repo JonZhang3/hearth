@@ -665,7 +665,7 @@ function ProjectNavigationRow({
     );
   };
   return (
-    <div className="group/project flex h-8 min-w-0 items-center rounded-md transition-colors duration-150 ease-out hover:bg-sidebar-hover has-[:focus-visible]:bg-sidebar-hover motion-reduce:transition-none">
+    <div className="group/project flex h-8 min-w-0 items-center rounded-lg transition-colors duration-150 ease-out hover:bg-state-hover has-[:focus-visible]:bg-state-hover motion-reduce:transition-none">
       <SidebarMenuButton
         className="min-w-0 flex-1 bg-transparent pr-1 hover:bg-transparent"
         aria-expanded={expanded}
@@ -1026,9 +1026,9 @@ function WorkspaceAgentSection({
                     asChild
                     isActive={active}
                     className={cn(
-                      'translate-x-0 text-muted-foreground transition-colors duration-150 ease-out motion-reduce:transition-none hover:bg-sidebar-hover hover:text-sidebar-accent-foreground data-active:bg-sidebar-accent data-active:text-sidebar-accent-foreground data-active:hover:bg-sidebar-accent',
+                      'translate-x-0 text-muted-foreground transition-[color,background-color,box-shadow] duration-150 ease-out motion-reduce:transition-none hover:bg-state-hover hover:text-sidebar-accent-foreground data-active:bg-raised data-active:text-sidebar-accent-foreground data-active:hover:bg-raised',
                       !compact
-                        ? 'w-full pl-3 pr-1.5 group-hover/agent:bg-sidebar-hover group-hover/agent:text-sidebar-accent-foreground group-hover/agent:data-active:bg-sidebar-accent'
+                        ? 'w-full pl-3 pr-1.5 group-hover/agent:bg-state-hover group-hover/agent:text-sidebar-accent-foreground group-hover/agent:data-active:bg-raised'
                         : 'size-6 justify-center rounded-sm bg-sidebar px-0 ring-1 ring-border',
                     )}
                   >
@@ -1209,7 +1209,7 @@ function WorkspaceAgentSection({
       className={cn(
         'rounded-lg border transition-colors duration-150 ease-out motion-reduce:transition-none',
         workspaceActive
-          ? 'border-dashed border-sidebar-border bg-sidebar-accent/30'
+          ? 'border-edge bg-state-hover/50'
           : 'border-transparent',
       )}
     >
@@ -1231,12 +1231,12 @@ function WorkspaceAgentSection({
             >
               <HoverCardTrigger asChild>
                 {/* Match Chat rows by using the complete row as both the hover target and positioning anchor. */}
-                <div className="flex min-w-0 items-center rounded-lg pr-1.5 transition-colors duration-150 ease-out hover:bg-sidebar-hover motion-reduce:transition-none">
+                <div className="flex min-w-0 items-center rounded-lg pr-1.5 transition-colors duration-150 ease-out hover:bg-state-hover motion-reduce:transition-none">
                   <SidebarMenuSubButton
                     asChild
                     isActive={workspaceActive}
                     className={cn(
-                      'min-w-0 flex-1 translate-x-0 bg-transparent pl-3 pr-1.5 font-normal transition-colors duration-150 ease-out motion-reduce:transition-none hover:bg-transparent data-active:bg-transparent data-active:font-normal data-active:hover:bg-transparent',
+                      'min-w-0 flex-1 translate-x-0 bg-transparent pl-3 pr-1.5 font-normal transition-colors duration-150 ease-out motion-reduce:transition-none hover:bg-transparent data-active:bg-transparent data-active:font-normal data-active:shadow-none data-active:ring-0 data-active:hover:bg-transparent',
                       workspace.availability === 'unavailable' && 'text-muted-foreground',
                     )}
                   >
@@ -2680,7 +2680,7 @@ export function WorkspaceSidebar({
           <SidebarMenu>
             <SidebarMenuItem>
               <Button
-                className="w-full justify-start font-normal hover:bg-sidebar-hover dark:hover:bg-sidebar-hover"
+                className="w-full justify-start font-normal"
                 variant="ghost"
                 size="default"
                 onClick={() => {
