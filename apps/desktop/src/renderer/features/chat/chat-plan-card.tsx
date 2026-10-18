@@ -7,6 +7,7 @@ import { ArrowDown01Icon, Download01Icon } from '@hugeicons/core-free-icons';
 import type { ChatActivity, ChatMessage, WorkspaceId } from '@hearth/contracts';
 import { Badge } from '@hearth/ui/components/badge';
 import { Button } from '@hearth/ui/components/button';
+import { Spinner } from '@hearth/ui/components/spinner';
 import { CollapsibleHeightPanel } from '@hearth/ui/components/agents/collapsible-height-panel';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@hearth/ui/components/tooltip';
 import { CopyFeedbackButton } from '../../components/copy-feedback-button';
@@ -213,7 +214,7 @@ export function ChatPlanCard({
             </h3>
             {streaming ? (
               <span className="shrink-0 text-xs text-muted-foreground">
-                {t('chatResponse.planGenerating')}
+                <Spinner aria-label={t('chatResponse.planGenerating')} />
               </span>
             ) : null}
           </div>
