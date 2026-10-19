@@ -164,6 +164,44 @@
   background: linear-gradient(to top, var(--background), transparent);
 }
 
+.chat-load-earlier-arrows {
+  overflow: visible;
+}
+
+.chat-load-earlier-arrows path {
+  /* A short upward cue followed by a quiet pause, without moving the label or row. */
+  animation: chat-load-earlier-arrow 2.6s var(--easing-standard) infinite;
+}
+
+.chat-load-earlier-arrows path:first-child {
+  animation-delay: 100ms;
+}
+
+@keyframes chat-load-earlier-arrow {
+  0%,
+  23%,
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+
+  12% {
+    opacity: 0;
+    transform: translateY(-4.5px);
+  }
+
+  13% {
+    opacity: 0;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-load-earlier-arrows path {
+    animation: none;
+  }
+}
+
 @keyframes chat-timeline-row-arrive {
   from {
     opacity: 0;

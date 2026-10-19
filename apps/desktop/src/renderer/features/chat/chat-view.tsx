@@ -9,6 +9,7 @@ import { ChatForegroundContext, useChatForeground } from './chat-foreground';
 import { AgentCodeActivityContext } from '@hearth/ui/components/agents/agent-code';
 import { hasChatDraftContent } from '@hearth/core/chat-draft';
 import { ChatPendingMessages } from './chat-message-queue';
+import { ChatLoadEarlierButton } from './chat-load-earlier-button';
 import { chatUserContent, type UserMentionedFile } from './chat-user-content';
 import { ChatWriterNotice } from './chat-writer-notice';
 import { isChatWriterConflict } from '@hearth/core';
@@ -1665,11 +1666,8 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
         >
           {showLoadEarlier ? (
             <div className="flex h-10 items-center justify-center">
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                disabled={chatState?.loading}
+              <ChatLoadEarlierButton
+                loading={Boolean(chatState?.loading)}
                 onClick={() => {
                   const viewport = viewportRef.current;
                   const first = virtualizer
@@ -1683,9 +1681,7 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
                     };
                   void loadEarlierChatTurns(tab.threadId);
                 }}
-              >
-                {t('chat.loadEarlier')}
-              </Button>
+              />
             </div>
           ) : null}
           {rows.length === 0 ? null : (
