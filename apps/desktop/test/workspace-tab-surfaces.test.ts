@@ -108,12 +108,18 @@ describe('Workspace retained surface geometry', () => {
   test('keeps interaction layers above retained surfaces', () => {
     expect(WORKSPACE_SURFACE_LAYERS.retained).toBeLessThan(WORKSPACE_SURFACE_LAYERS.resizeHandle);
     expect(WORKSPACE_SURFACE_LAYERS.resizeHandle).toBeLessThan(
+      WORKSPACE_SURFACE_LAYERS.floatingSurface,
+    );
+    expect(WORKSPACE_SURFACE_LAYERS.floatingSurface).toBeLessThan(
+      WORKSPACE_SURFACE_LAYERS.floatingChrome,
+    );
+    expect(WORKSPACE_SURFACE_LAYERS.floatingChrome).toBeLessThan(
       WORKSPACE_SURFACE_LAYERS.dropPreview,
     );
     expect(WORKSPACE_SURFACE_LAYERS.dropPreview).toBeLessThan(WORKSPACE_SURFACE_LAYERS.dragOverlay);
   });
 
-  test('scopes surface lookup and clipping to the owning Workspace layout', () => {
+  test('scopes surface lookup to its owning application or Workspace root', () => {
     const surfaceSource = fs.readFileSync(
       new URL('../src/renderer/features/shell/workspace-tab-surfaces.tsx', import.meta.url),
       'utf8',
@@ -136,7 +142,7 @@ describe('Workspace retained surface geometry', () => {
     );
 
     expect(surfaceSource).toContain(
-      "layoutRootRef.current ?? plane?.closest<HTMLElement>('[data-workspace-tab-layout-root]')",
+      '[data-workspace-surface-root], [data-workspace-tab-layout-root]',
     );
     expect(surfaceSource).toContain('const surface = plane.querySelector');
     expect(surfaceSource).not.toContain('document.querySelector');

@@ -13,6 +13,15 @@ export const BrowserGuestRegistrationSchema = z.object({
 });
 export type BrowserGuestRegistration = z.infer<typeof BrowserGuestRegistrationSchema>;
 
+/** Physical viewport size whose rendered frame is needed before revealing a retained guest. */
+export const BrowserFrameReadyInputSchema = z.object({
+  tabId: BrowserTabIdSchema,
+  webContentsId: z.number().int().positive(),
+  width: z.number().int().positive().max(65_536),
+  height: z.number().int().positive().max(65_536),
+});
+export type BrowserFrameReadyInput = z.infer<typeof BrowserFrameReadyInputSchema>;
+
 export const BrowserGuestCommandSchema = z.discriminatedUnion('action', [
   z.object({
     tabId: BrowserTabIdSchema,

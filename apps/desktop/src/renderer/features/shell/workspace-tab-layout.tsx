@@ -55,7 +55,7 @@ import {
   type WorkspaceTabInsertionItem,
   type WorkspaceTabDropZone,
 } from './workspace-tab-drop-preview';
-import { WORKSPACE_SURFACE_LAYERS, WorkspaceSurfacePlane } from './workspace-tab-surfaces';
+import { WORKSPACE_SURFACE_LAYERS } from './workspace-tab-surfaces';
 import {
   createWorkspaceTabExternalInsertionStore,
   type WorkspaceTabExternalInsertionStore,
@@ -145,10 +145,6 @@ interface WorkspaceTabLayoutProps {
   startContent?: ReactNode;
   endContent?: ReactNode;
   emptyContent: ReactNode;
-  retainedContent?: ReactNode;
-  overlayContent?: ReactNode;
-  surfaceAnchorRevision?: string;
-  surfaceTabIds: readonly string[];
   createControl: (groupId: WorkspaceTabGroupId) => ReactNode;
   renderTabContent: (tab: WorkspaceTab) => ReactNode;
   renderTabIcon: (tab: WorkspaceTab) => ReactNode;
@@ -959,23 +955,6 @@ function WorkspaceTabLayoutComponent(props: WorkspaceTabLayoutProps) {
       node.kind === 'leaf' ? [node.groupId] : [...visit(node.first), ...visit(node.second)];
     return visit(props.session.mainLayout);
   }, [props.session.mainLayout]);
-  const surfaceAnchorRevision = useMemo(
-    () =>
-      JSON.stringify({
-        layout: props.session.mainLayout,
-        groups: props.session.tabGroups.map((group) => [group.id, group.activeTabId]),
-        sidebar: [props.session.sidebar.visible, props.session.sidebar.activeTabId],
-        overlay: props.surfaceAnchorRevision,
-      }),
-    [
-      props.session.mainLayout,
-      props.session.sidebar.activeTabId,
-      props.session.sidebar.visible,
-      props.session.tabGroups,
-      props.surfaceAnchorRevision,
-    ],
-  );
-
   /** Positions the global preview without publishing high-frequency pointer state to React. */
   const updateFloatingPreview = useCallback(
     (event: MorphingTabDragEvent, slot?: MorphingTabsExternalInsertionRect | null): void => {
@@ -1336,7 +1315,7 @@ function WorkspaceTabLayoutComponent(props: WorkspaceTabLayoutProps) {
     <>
       <div
         ref={layoutRootRef}
-        className="relative isolate flex min-h-0 min-w-0 flex-1 overflow-hidden"
+        className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden"
         data-workspace-tab-layout-root
       >
         <WorkspaceMainArea
@@ -1361,14 +1340,6 @@ function WorkspaceTabLayoutComponent(props: WorkspaceTabLayoutProps) {
           {props.sidebarResizeHandle}
           <WorkspaceTabSidebar props={childProps} />
         </aside>
-        <WorkspaceSurfacePlane
-          layoutRootRef={layoutRootRef}
-          anchorRevision={surfaceAnchorRevision}
-          tabIds={props.surfaceTabIds}
-        >
-          {props.retainedContent}
-        </WorkspaceSurfacePlane>
-        {props.overlayContent}
       </div>
       <WorkspaceGlobalDropOverlay preview={dropPreview} />
       {activeTab
@@ -1422,10 +1393,6 @@ export const WorkspaceTabLayout = memo(WorkspaceTabLayoutComponent, (previous, n
     previous.startContent === next.startContent &&
     previous.endContent === next.endContent &&
     previous.emptyContent === next.emptyContent &&
-    previous.retainedContent === next.retainedContent &&
-    previous.overlayContent === next.overlayContent &&
-    previous.surfaceTabIds === next.surfaceTabIds &&
-    previous.surfaceAnchorRevision === next.surfaceAnchorRevision &&
     previous.createControl === next.createControl &&
     previous.renderTabContent === next.renderTabContent &&
     previous.renderTabIcon === next.renderTabIcon &&

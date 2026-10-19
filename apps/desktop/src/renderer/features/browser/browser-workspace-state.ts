@@ -1,4 +1,4 @@
-import type { BrowserAnnotation, ThreadId, WorkspaceId } from '@hearth/contracts';
+import type { BrowserAnnotation, ThreadId, WorkspaceId, WorkspaceSession } from '@hearth/contracts';
 import { create } from 'zustand';
 
 export interface PendingBrowserAnnotation {
@@ -11,6 +11,7 @@ export interface PendingBrowserAnnotation {
 
 export interface FloatingBrowserPreview {
   tabId: string;
+  closingId?: number;
   position: { x: number; y: number } | null;
   size: { width: number; height: number };
 }
@@ -43,16 +44,31 @@ interface BrowserWorkspaceState {
   clearAnnotationEdit(workspaceId: WorkspaceId, id: string): void;
   openFloating(workspaceId: WorkspaceId, tabId: string): void;
   closeFloating(workspaceId: WorkspaceId): void;
+  finishFloatingClose(workspaceId: WorkspaceId, closingId: number): void;
   moveFloating(workspaceId: WorkspaceId, tabId: string, position: { x: number; y: number }): void;
+  /** Commits size and an optional shifted origin together during edge resizing. */
   resizeFloating(
     workspaceId: WorkspaceId,
     tabId: string,
     size: { width: number; height: number },
+    position?: { x: number; y: number },
   ): void;
   removeTab(workspaceId: WorkspaceId, tabId: string): void;
 }
 
 const DEFAULT_FLOATING_SIZE = Object.freeze({ width: 384, height: 240 });
+let floatingCloseSequence = 0;
+
+/** Selects an adjacent Tab in the same pane, without disturbing an unrelated active pane. */
+export function floatingBrowserReturnTabId(session: WorkspaceSession, tabId: string) {
+  const group = session.tabGroups.find((candidate) => candidate.tabIds.includes(tabId));
+  const tabIds = group?.tabIds ?? session.sidebar.tabIds;
+  const activeTabId = group?.activeTabId ?? session.sidebar.activeTabId;
+  if (activeTabId !== tabId) return undefined;
+  const index = tabIds.indexOf(tabId);
+  if (index < 0) return undefined;
+  return tabIds[index - 1] ?? tabIds[index + 1];
+}
 
 /** Owns run-scoped Browser UI that must survive Tab visibility changes without entering persisted Workspace state. */
 export const useBrowserWorkspaceState = create<BrowserWorkspaceState>()((set) => ({
@@ -130,9 +146,23 @@ export const useBrowserWorkspaceState = create<BrowserWorkspaceState>()((set) =>
       };
     }),
   closeFloating: (workspaceId) =>
-    set((state) => ({
-      floatingByWorkspace: { ...state.floatingByWorkspace, [workspaceId]: undefined },
-    })),
+    set((state) => {
+      const current = state.floatingByWorkspace[workspaceId];
+      if (!current || current.closingId !== undefined) return state;
+      return {
+        floatingByWorkspace: {
+          ...state.floatingByWorkspace,
+          [workspaceId]: { ...current, closingId: ++floatingCloseSequence },
+        },
+      };
+    }),
+  finishFloatingClose: (workspaceId, closingId) =>
+    set((state) => {
+      if (state.floatingByWorkspace[workspaceId]?.closingId !== closingId) return state;
+      return {
+        floatingByWorkspace: { ...state.floatingByWorkspace, [workspaceId]: undefined },
+      };
+    }),
   moveFloating: (workspaceId, tabId, position) =>
     set((state) => {
       const current = state.floatingByWorkspace[workspaceId];
@@ -149,17 +179,22 @@ export const useBrowserWorkspaceState = create<BrowserWorkspaceState>()((set) =>
         },
       };
     }),
-  resizeFloating: (workspaceId, tabId, size) =>
+  resizeFloating: (workspaceId, tabId, size, position) =>
     set((state) => {
       const current = state.floatingByWorkspace[workspaceId];
       if (
         !current ||
         current.tabId !== tabId ||
-        (current.size.width === size.width && current.size.height === size.height)
+        (current.size.width === size.width &&
+          current.size.height === size.height &&
+          (!position || (current.position?.x === position.x && current.position.y === position.y)))
       )
         return state;
       return {
-        floatingByWorkspace: { ...state.floatingByWorkspace, [workspaceId]: { ...current, size } },
+        floatingByWorkspace: {
+          ...state.floatingByWorkspace,
+          [workspaceId]: { ...current, size, position: position ?? current.position },
+        },
       };
     }),
   removeTab: (workspaceId, tabId) =>
@@ -192,8 +227,8 @@ export function clampFloatingPreviewSize(
   bounds: { width: number; height: number },
 ) {
   return {
-    width: Math.min(Math.max(280, size.width), Math.max(280, bounds.width - 32)),
-    height: Math.min(Math.max(180, size.height), Math.max(180, bounds.height - 32)),
+    width: Math.min(Math.max(280, size.width), Math.max(0, bounds.width - 32)),
+    height: Math.min(Math.max(180, size.height), Math.max(0, bounds.height - 32)),
   };
 }
 
@@ -206,4 +241,27 @@ export function clampFloatingPreviewPosition(
     x: Math.min(Math.max(16, position.x), Math.max(16, bounds.width - size.width - 16)),
     y: Math.min(Math.max(16, position.y), Math.max(16, bounds.height - size.height - 16)),
   };
+}
+
+export type FloatingResizeEdge = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw';
+
+/** Moves only the selected edges, keeping the opposite edges fixed at size and window limits. */
+export function resizeFloatingPreview(
+  rect: { x: number; y: number; width: number; height: number },
+  edge: FloatingResizeEdge,
+  delta: { x: number; y: number },
+  bounds: { width: number; height: number },
+) {
+  const minWidth = Math.min(280, Math.max(0, bounds.width - 32));
+  const minHeight = Math.min(180, Math.max(0, bounds.height - 32));
+  const clamp = (value: number, min: number, max: number) => Math.min(Math.max(min, value), max);
+  let left = rect.x;
+  let top = rect.y;
+  let right = rect.x + rect.width;
+  let bottom = rect.y + rect.height;
+  if (edge.includes('w')) left = clamp(left + delta.x, 16, right - minWidth);
+  if (edge.includes('e')) right = clamp(right + delta.x, left + minWidth, bounds.width - 16);
+  if (edge.includes('n')) top = clamp(top + delta.y, 16, bottom - minHeight);
+  if (edge.includes('s')) bottom = clamp(bottom + delta.y, top + minHeight, bounds.height - 16);
+  return { x: left, y: top, width: right - left, height: bottom - top };
 }

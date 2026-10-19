@@ -247,9 +247,65 @@ body,
   -webkit-app-region: no-drag;
 }
 
+/* Opacity preserves native guest layout/painting while preventing stale resized pixels from showing. */
+[data-browser-restoring-frame] {
+  opacity: 0;
+  pointer-events: none;
+}
+
 /** Prevents a retained surface from painting at the Workspace origin before its anchor is measured. */
 [data-workspace-retained-surface]:not([data-workspace-surface-placed]) {
   visibility: hidden;
+}
+
+/* Clip the actual guest surface; the floating chrome is a separate sibling. */
+[data-workspace-retained-surface][data-workspace-floating-surface] {
+  @apply overflow-hidden rounded-b-xl;
+}
+
+/* Animate both sibling layers without changing the retained guest's placement transform. */
+[data-browser-floating-preview],
+[data-workspace-retained-surface][data-workspace-floating-surface] {
+  animation: browser-floating-enter var(--motion-emphasis) var(--ease-emphasized) backwards;
+}
+
+[data-browser-floating-preview][data-floating-closing],
+[data-workspace-retained-surface][data-workspace-floating-surface][data-floating-closing] {
+  animation: browser-floating-exit var(--motion-slow) var(--ease-exit) both;
+  pointer-events: none;
+}
+
+[data-browser-floating-preview][data-floating-closing] * {
+  pointer-events: none;
+}
+
+@keyframes browser-floating-enter {
+  from {
+    opacity: 0;
+    filter: blur(2px);
+  }
+  to {
+    opacity: 1;
+    filter: blur(0);
+  }
+}
+
+@keyframes browser-floating-exit {
+  from {
+    opacity: 1;
+    filter: blur(0);
+  }
+  to {
+    opacity: 0;
+    filter: blur(2px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-browser-floating-preview],
+  [data-workspace-retained-surface][data-workspace-floating-surface] {
+    animation: none !important;
+  }
 }
 
 /** Keeps every Settings surface, including portaled overlays, on the user UI size. */

@@ -1,10 +1,14 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 import type { BrowserAnnotation, ThreadId, WorkspaceId } from '@hearth/contracts';
+import { createWorkspaceSession } from '@hearth/core';
 
 import {
   clampFloatingPreviewPosition,
   clampFloatingPreviewSize,
   useBrowserWorkspaceState,
+  resizeFloatingPreview,
+  type FloatingResizeEdge,
+  floatingBrowserReturnTabId,
 } from '../src/renderer/features/browser/browser-workspace-state';
 
 const workspaceId = 'workspace-browser' as WorkspaceId;
@@ -21,6 +25,45 @@ const annotation = {
   createdAt: new Date(0).toISOString(),
 } satisfies BrowserAnnotation;
 
+describe('Floating Browser return Tab', () => {
+  const session = createWorkspaceSession(workspaceId);
+  const group = session.tabGroups[0]!;
+  const withTabs = (tabIds: string[], activeTabId: string) => ({
+    ...session,
+    tabGroups: [{ ...group, tabIds, activeTabId }],
+  });
+
+  test('selects the Tab immediately to the left in the same group', () => {
+    expect(
+      floatingBrowserReturnTabId(withTabs(['chat', 'browser', 'file'], 'browser'), 'browser'),
+    ).toBe('chat');
+  });
+  test('falls back to the right Tab when the Browser is first', () => {
+    expect(floatingBrowserReturnTabId(withTabs(['browser', 'chat'], 'browser'), 'browser')).toBe(
+      'chat',
+    );
+  });
+  test('keeps the placeholder when the Browser is alone', () => {
+    expect(floatingBrowserReturnTabId(withTabs(['browser'], 'browser'), 'browser')).toBeUndefined();
+  });
+  test('does not switch an unrelated active Tab', () => {
+    expect(
+      floatingBrowserReturnTabId(withTabs(['chat', 'browser'], 'chat'), 'browser'),
+    ).toBeUndefined();
+  });
+  test('uses Sidebar Tab order without selecting a main-area Tab', () => {
+    expect(
+      floatingBrowserReturnTabId(
+        {
+          ...withTabs(['main'], 'main'),
+          sidebar: { ...session.sidebar, tabIds: ['side-chat', 'browser'], activeTabId: 'browser' },
+        },
+        'browser',
+      ),
+    ).toBe('side-chat');
+  });
+});
+
 describe('Browser Workspace state', () => {
   beforeEach(() =>
     useBrowserWorkspaceState.setState({
@@ -30,6 +73,37 @@ describe('Browser Workspace state', () => {
       annotationEditByWorkspace: {},
     }),
   );
+
+  test('keeps the floating guest present until its close animation finishes', () => {
+    const store = useBrowserWorkspaceState.getState();
+    store.openFloating(workspaceId, 'browser');
+    store.closeFloating(workspaceId);
+    const closing = useBrowserWorkspaceState.getState().floatingByWorkspace[workspaceId]!;
+    expect(closing.tabId).toBe('browser');
+    expect(closing.closingId).toBeNumber();
+    store.closeFloating(workspaceId);
+    expect(useBrowserWorkspaceState.getState().floatingByWorkspace[workspaceId]).toBe(closing);
+    store.finishFloatingClose(workspaceId, closing.closingId!);
+    expect(useBrowserWorkspaceState.getState().floatingByWorkspace[workspaceId]).toBeUndefined();
+  });
+
+  test('ignores an obsolete animation completion after reopening and closing again', () => {
+    const store = useBrowserWorkspaceState.getState();
+    store.openFloating(workspaceId, 'browser');
+    store.closeFloating(workspaceId);
+    const firstId =
+      useBrowserWorkspaceState.getState().floatingByWorkspace[workspaceId]!.closingId!;
+    store.openFloating(workspaceId, 'browser');
+    expect(
+      useBrowserWorkspaceState.getState().floatingByWorkspace[workspaceId]!.closingId,
+    ).toBeUndefined();
+    store.closeFloating(workspaceId);
+    const second = useBrowserWorkspaceState.getState().floatingByWorkspace[workspaceId]!;
+    store.finishFloatingClose(workspaceId, firstId);
+    expect(useBrowserWorkspaceState.getState().floatingByWorkspace[workspaceId]).toBe(second);
+    store.finishFloatingClose(workspaceId, second.closingId!);
+    expect(useBrowserWorkspaceState.getState().floatingByWorkspace[workspaceId]).toBeUndefined();
+  });
 
   test('keeps pending annotations run-scoped and removes only the consumed item', () => {
     const store = useBrowserWorkspaceState.getState();
@@ -177,5 +251,77 @@ describe('Browser Workspace state', () => {
     unsubscribe();
     expect(useBrowserWorkspaceState.getState()).toBe(before);
     expect(notifications).toBe(0);
+  });
+});
+
+describe('Floating Browser edge resizing', () => {
+  const rect = { x: 200, y: 200, width: 400, height: 300 };
+  const bounds = { width: 1000, height: 800 };
+  for (const edge of ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'] as FloatingResizeEdge[]) {
+    test(`moves only the ${edge} edges and fixes their opposites`, () => {
+      const next = resizeFloatingPreview(rect, edge, { x: 40, y: 30 }, bounds);
+      expect(next.x).toBe(edge.includes('w') ? 240 : 200);
+      expect(next.y).toBe(edge.includes('n') ? 230 : 200);
+      expect(next.x + next.width).toBe(edge.includes('e') ? 640 : 600);
+      expect(next.y + next.height).toBe(edge.includes('s') ? 530 : 500);
+    });
+  }
+  test('enforces minimum size without moving the opposite corner', () => {
+    expect(resizeFloatingPreview(rect, 'nw', { x: 500, y: 500 }, bounds)).toEqual({
+      x: 320,
+      y: 320,
+      width: 280,
+      height: 180,
+    });
+    expect(resizeFloatingPreview(rect, 'se', { x: -500, y: -500 }, bounds)).toEqual({
+      x: 200,
+      y: 200,
+      width: 280,
+      height: 180,
+    });
+  });
+  test('stops dragged edges at the application bounds', () => {
+    expect(resizeFloatingPreview(rect, 'nw', { x: -500, y: -500 }, bounds)).toEqual({
+      x: 16,
+      y: 16,
+      width: 584,
+      height: 484,
+    });
+    expect(resizeFloatingPreview(rect, 'se', { x: 900, y: 900 }, bounds)).toEqual({
+      x: 200,
+      y: 200,
+      width: 784,
+      height: 584,
+    });
+    expect(
+      clampFloatingPreviewSize({ width: 400, height: 300 }, { width: 240, height: 160 }),
+    ).toEqual({ width: 208, height: 128 });
+  });
+  test('publishes a resized rectangle atomically and preserves identity on repetition', () => {
+    const store = useBrowserWorkspaceState.getState();
+    store.openFloating(workspaceId, 'browser-geometry');
+    let updates = 0;
+    const unsubscribe = useBrowserWorkspaceState.subscribe(() => updates++);
+    store.resizeFloating(
+      workspaceId,
+      'browser-geometry',
+      { width: 500, height: 400 },
+      { x: 80, y: 90 },
+    );
+    const snapshot = useBrowserWorkspaceState.getState();
+    expect(snapshot.floatingByWorkspace[workspaceId]).toEqual({
+      tabId: 'browser-geometry',
+      position: { x: 80, y: 90 },
+      size: { width: 500, height: 400 },
+    });
+    store.resizeFloating(
+      workspaceId,
+      'browser-geometry',
+      { width: 500, height: 400 },
+      { x: 80, y: 90 },
+    );
+    expect(useBrowserWorkspaceState.getState()).toBe(snapshot);
+    expect(updates).toBe(1);
+    unsubscribe();
   });
 });

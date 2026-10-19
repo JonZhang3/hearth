@@ -290,6 +290,7 @@ import {
   type BrowserPickInput,
   type BrowserGuestCommand,
   type BrowserGuestRegistration,
+  type BrowserFrameReadyInput,
   type BrowserLocalServer,
   type BrowserPreviewFrame,
 } from '@hearth/contracts';
@@ -653,6 +654,8 @@ export interface HearthBrowserApi {
   onFindShortcut(listener: (event: { tabId: string; webContentsId: number }) => void): () => void;
   capture(tabId: string, options?: BrowserCaptureOptions): Promise<BrowserCaptureArtifact>;
   captureFrame(tabId: string): Promise<BrowserPreviewFrame>;
+  /** True when the restored viewport is painted; false if the guest or request was superseded. */
+  waitForFrame(input: BrowserFrameReadyInput): Promise<boolean>;
   /** Resolves when the continuous annotation session ends. */
   pickElement(input: BrowserPickInput): Promise<null>;
   /** Updates the active isolated annotation surface without restarting the picker. */
@@ -1088,6 +1091,7 @@ const browser: HearthBrowserApi = {
   capture: (tabId, options = { persist: true, copyToClipboard: false }) =>
     ipcRenderer.invoke('hearth:browser:capture', { tabId, options }),
   captureFrame: (tabId) => ipcRenderer.invoke('hearth:browser:capture-frame', tabId),
+  waitForFrame: (input) => ipcRenderer.invoke('hearth:browser:wait-for-frame', input),
   pickElement: (input) => ipcRenderer.invoke('hearth:browser:pick-element', input),
   setAnnotationTheme: (tabId, theme) =>
     ipcRenderer.invoke('hearth:browser:set-annotation-theme', { tabId, theme }),

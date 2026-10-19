@@ -180,6 +180,7 @@ import {
   ChatThreadStatesInputSchema,
   BrowserGuestCommandSchema,
   BrowserGuestRegistrationSchema,
+  BrowserFrameReadyInputSchema,
   BrowserCaptureOptionsSchema,
   BrowserPickInputSchema,
   BrowserAnnotationThemeSchema,
@@ -1516,6 +1517,10 @@ function registerDesktopHandlers(): void {
   ipcMain.handle('hearth:browser:capture-frame', async (event, tabId: unknown) => {
     assertTrustedSender(event);
     return browserGuests.captureFrame(event.sender, BrowserTabIdSchema.parse(tabId));
+  });
+  ipcMain.handle('hearth:browser:wait-for-frame', async (event, input: unknown) => {
+    assertTrustedSender(event);
+    return browserGuests.waitForFrame(event.sender, BrowserFrameReadyInputSchema.parse(input));
   });
   ipcMain.handle('hearth:browser:pick-element', async (event, input: unknown) => {
     assertTrustedSender(event);

@@ -59,7 +59,8 @@ import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from '@hearth/ui/components/sonner';
 import { useAppStore } from '../../store/app-store';
-import { useBrowserWorkspaceState } from './browser-workspace-state';
+import { floatingBrowserReturnTabId, useBrowserWorkspaceState } from './browser-workspace-state';
+import { useBrowserRestoredFrame } from './use-browser-restored-frame';
 import { replaceBrowserAnnotationInChatDraft } from './browser-annotation-chat-draft';
 import { ContentFindBar } from '../shortcuts/content-find-bar';
 
@@ -283,6 +284,13 @@ function BrowserTabViewComponent({ tab, visible, recentEntries }: BrowserTabView
   const floating = useBrowserWorkspaceState(
     (state) => state.floatingByWorkspace[tab.workspaceId]?.tabId === tab.id,
   );
+  const restoringFrame = useBrowserRestoredFrame({
+    floating,
+    visible,
+    guestReady,
+    tabId: tab.id,
+    webviewRef,
+  });
   const appearance = useAppStore((state) => state.appearance);
   const resolvedTheme = useAppStore((state) => state.resolvedTheme);
   const uiFontFamilies = useAppStore((state) => state.uiFontFamilies);
@@ -984,11 +992,21 @@ function BrowserTabViewComponent({ tab, visible, recentEntries }: BrowserTabView
             label={floating ? t('browser.closeFloatingPreview') : t('browser.floatPreview')}
             disabled={!guestReady}
             pressed={floating}
-            onClick={() =>
-              floating
-                ? useBrowserWorkspaceState.getState().closeFloating(tab.workspaceId)
-                : useBrowserWorkspaceState.getState().openFloating(tab.workspaceId, tab.id)
-            }
+            onClick={() => {
+              const browser = useBrowserWorkspaceState.getState();
+              if (floating) {
+                browser.closeFloating(tab.workspaceId);
+                return;
+              }
+              const app = useAppStore.getState();
+              const session = app.workspaceSession;
+              const returnTabId =
+                session?.workspaceId === tab.workspaceId
+                  ? floatingBrowserReturnTabId(session, tab.id)
+                  : undefined;
+              browser.openFloating(tab.workspaceId, tab.id);
+              if (returnTabId) void app.activateTab(returnTabId);
+            }}
             icon={PictureInPictureIcon}
           />
           <BrowserMoreMenu
@@ -1047,6 +1065,7 @@ function BrowserTabViewComponent({ tab, visible, recentEntries }: BrowserTabView
           </div>
         ) : (
           <webview
+            data-browser-restoring-frame={restoringFrame ? '' : undefined}
             key={`${partition}:${webviewGeneration}`}
             ref={webviewRef}
             src={guestSourceRef.current?.src ?? tab.url}

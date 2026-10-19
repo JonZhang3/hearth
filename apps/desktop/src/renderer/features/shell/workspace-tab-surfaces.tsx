@@ -17,12 +17,16 @@ export interface WorkspaceSurfacePlacement {
 export const WORKSPACE_SURFACE_LAYERS = Object.freeze({
   retained: 10,
   resizeHandle: 30,
+  floatingSurface: 40,
+  floatingChrome: 41,
   dropPreview: 10_001,
   dragOverlay: 10_002,
 });
 
 interface WorkspaceSurfacePlaneProps {
   anchorRevision: string;
+  floatingTabId?: string;
+  floatingClosing?: boolean;
   children?: ReactNode;
   layoutRootRef: RefObject<HTMLDivElement | null>;
   tabIds: readonly string[];
@@ -100,6 +104,8 @@ export function selectWorkspaceSurfaceUpdates(
 /** Owns retained surface stacking and placement without scheduling Workspace React renders. */
 function WorkspaceSurfacePlaneComponent({
   anchorRevision,
+  floatingTabId,
+  floatingClosing,
   children,
   layoutRootRef,
   tabIds,
@@ -112,7 +118,10 @@ function WorkspaceSurfacePlaneComponent({
     // Child layout effects run before the parent's host ref is attached on
     // first mount. The committed DOM already identifies the owning root.
     const root =
-      layoutRootRef.current ?? plane?.closest<HTMLElement>('[data-workspace-tab-layout-root]');
+      layoutRootRef.current ??
+      plane?.closest<HTMLElement>(
+        '[data-workspace-surface-root], [data-workspace-tab-layout-root]',
+      );
     if (!root || !plane || tabIds.length === 0) return;
 
     const cached = new Map<string, WorkspaceSurfaceGeometry>();
@@ -128,7 +137,10 @@ function WorkspaceSurfacePlaneComponent({
         const anchor =
           root.querySelector<HTMLElement>(
             `[data-workspace-browser-floating-anchor="${escapedId}"]`,
-          ) ?? root.querySelector<HTMLElement>(`[data-workspace-tab-anchor="${escapedId}"]`);
+          ) ??
+          [...root.querySelectorAll<HTMLElement>(`[data-workspace-tab-anchor="${escapedId}"]`)]
+            // Retained content also identifies its Tab; it must not anchor itself.
+            .find((candidate) => !plane.contains(candidate));
         const surface = plane.querySelector<HTMLElement>(
           `[data-workspace-retained-surface="${escapedId}"]`,
         );
@@ -156,10 +168,39 @@ function WorkspaceSurfacePlaneComponent({
           cached.delete(tabId);
         }
       }
-      const placements = entries.map(({ anchor, tabId }) => ({
-        tabId,
-        geometry: resolveWorkspaceSurfaceGeometry(rootRect, anchor.getBoundingClientRect()),
-      }));
+      const placements = entries.map(({ anchor, surface, tabId }) => {
+        const rect = anchor.getBoundingClientRect();
+        const boundary = anchor.closest<HTMLElement>('[data-workspace-content-clip]');
+        let clipPath = '';
+        if (boundary && tabId !== floatingTabId) {
+          resizeObserver.observe(boundary);
+          const bounds = boundary.getBoundingClientRect();
+          const style = getComputedStyle(boundary);
+          // Project the original shell's rounded clip into each retained surface. Negative
+          // insets keep internal split edges square while preserving the shell's outer corners.
+          clipPath = `inset(${bounds.top - rect.top}px ${rect.right - bounds.right}px ${rect.bottom - bounds.bottom}px ${bounds.left - rect.left}px round ${style.borderTopLeftRadius} ${style.borderTopRightRadius} ${style.borderBottomRightRadius} ${style.borderBottomLeftRadius})`;
+        }
+        return {
+          tabId,
+          surface,
+          clipPath,
+          geometry: resolveWorkspaceSurfaceGeometry(rootRect, rect),
+        };
+      });
+      for (const { surface, clipPath } of placements) surface.style.clipPath = clipPath;
+      // Each retained surface owns its layer so a floating guest can rise above application chrome.
+      for (const { surface, tabId } of entries) {
+        surface.toggleAttribute('data-workspace-floating-surface', tabId === floatingTabId);
+        surface.toggleAttribute(
+          'data-floating-closing',
+          tabId === floatingTabId && Boolean(floatingClosing),
+        );
+        surface.style.zIndex = String(
+          tabId === floatingTabId
+            ? WORKSPACE_SURFACE_LAYERS.floatingSurface
+            : WORKSPACE_SURFACE_LAYERS.retained,
+        );
+      }
       const updates = selectWorkspaceSurfaceUpdates(cached, placements);
       for (const { geometry, tabId } of updates) cached.set(tabId, geometry);
       for (const { geometry, tabId } of updates) {
@@ -191,14 +232,14 @@ function WorkspaceSurfacePlaneComponent({
       window.removeEventListener('resize', scheduleUpdate);
       if (frame !== undefined) window.cancelAnimationFrame(frame);
     };
-  }, [anchorRevision, identity, layoutRootRef]);
+  }, [anchorRevision, floatingTabId, floatingClosing, identity, layoutRootRef]);
 
+  // Leave the plane without a stacking context so each surface shares the application's layer order.
   return (
     <div
       ref={planeRef}
-      className="pointer-events-none absolute inset-0 overflow-hidden"
+      className="pointer-events-none absolute inset-0"
       data-workspace-surface-plane
-      style={{ zIndex: WORKSPACE_SURFACE_LAYERS.retained }}
     >
       {children}
     </div>
@@ -210,6 +251,8 @@ export const WorkspaceSurfacePlane = memo(
   WorkspaceSurfacePlaneComponent,
   (previous, next) =>
     previous.anchorRevision === next.anchorRevision &&
+    previous.floatingTabId === next.floatingTabId &&
+    previous.floatingClosing === next.floatingClosing &&
     previous.children === next.children &&
     previous.layoutRootRef === next.layoutRootRef &&
     previous.tabIds === next.tabIds,

@@ -20,10 +20,12 @@ import {
   type BrowserCaptureOptions,
   type BrowserGuestCommand,
   type BrowserGuestRegistration,
+  type BrowserFrameReadyInput,
   type BrowserPickInput,
   type BrowserPreviewFrame,
 } from '@hearth/contracts';
 import { isAllowedBrowserGuestUrl, isAllowedBrowserPartition } from './browser-guest-policy';
+import { waitForBrowserFrame } from './browser-frame-readiness';
 import { isBrowserFindShortcut } from './browser-find-shortcut';
 import { installNativeTextContextMenu } from './native-text-context-menu';
 import {
@@ -46,6 +48,7 @@ interface RegisteredGuest {
   debuggerDetached: () => void;
   findShortcutDetached: () => void;
   nativeTextContextMenuDetached: () => void;
+  restoreFrameRequestId?: number;
 }
 
 interface PickSession {
@@ -310,6 +313,23 @@ export class BrowserGuestManager {
       createdAt,
       clipboardCopied,
     };
+  }
+
+  /** Keeps restoration scoped to the exact guest owned by the requesting window. */
+  async waitForFrame(owner: WebContents, input: BrowserFrameReadyInput): Promise<boolean> {
+    const registered = this.guests.get(input.tabId);
+    if (!registered) return false;
+    if (registered.owner !== owner) throw new Error('Browser guest is not owned by this window.');
+    if (registered.guest.isDestroyed() || registered.guest.id !== input.webContentsId) return false;
+    const requestId = (registered.restoreFrameRequestId ?? 0) + 1;
+    registered.restoreFrameRequestId = requestId;
+    return waitForBrowserFrame(
+      registered.guest,
+      input,
+      () =>
+        this.guests.get(input.tabId) === registered &&
+        registered.restoreFrameRequestId === requestId,
+    );
   }
 
   /** Captures a lightweight in-memory frame for the visible floating preview. */

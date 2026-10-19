@@ -1,4 +1,8 @@
 import { SimulatorSidebarPanel } from '../simulator/simulator-panel';
+import {
+  BrowserFloatingTabIndicator,
+  BrowserFloatingTabPlaceholder,
+} from '../browser/browser-floating-tab-state';
 import { SmartPhone01Icon } from '@hugeicons/core-free-icons';
 import type { ThreadId } from '@hearth/contracts';
 import { useShortcutHandler } from '../shortcuts/shortcut-dispatch';
@@ -119,7 +123,7 @@ import { SidebarResizeHandle } from './sidebar-resize-handle';
 import { WorkspaceSidebar } from './workspace-sidebar';
 import { WorkspaceToolsResizeHandle } from './workspace-tools-resize-handle';
 import { WorkspaceTabLayout } from './workspace-tab-layout';
-import { visibleWorkspaceTabIds } from './workspace-tab-surfaces';
+import { WorkspaceSurfacePlane, visibleWorkspaceTabIds } from './workspace-tab-surfaces';
 import { FileTypeIcon } from '../../components/file-type-icon';
 import { ProviderIcon } from '../providers/provider-icons';
 import { ScriptsControl } from '../scripts/scripts-control';
@@ -785,7 +789,7 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
       );
     });
     const floatingTab = floatingPreview ? tabsById.get(floatingPreview.tabId) : undefined;
-    if (floatingTab && isReadyBrowserTab(floatingTab)) visible.push(floatingTab.id);
+    if (!standalone && floatingTab && isReadyBrowserTab(floatingTab)) visible.push(floatingTab.id);
     return [...new Set(visible)];
   }, [
     floatingPreview,
@@ -826,7 +830,7 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
           currentSession={model.workspaceSession}
           hiddenTabIds={hiddenTabIds}
           workbenchVisible={!standalone}
-          floatingTabId={floatingBrowserTab?.id}
+          floatingTabId={!standalone ? floatingBrowserTab?.id : undefined}
         />
       </>
     ),
@@ -881,11 +885,29 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
   return (
     <SidebarProvider
       ref={shellRootRef}
-      className="workspace-shell-with-status-bar h-svh min-h-0 bg-canvas"
+      className="workspace-shell-with-status-bar relative h-svh min-h-0 overflow-hidden bg-canvas"
+      data-workspace-surface-root
       style={sidebarStyle}
       open={sidebarOpen}
       onOpenChange={handleSidebarOpenChange}
     >
+      {/* Keep guests in one application-level DOM plane; reparenting a webview recreates its guest. */}
+      <WorkspaceSurfacePlane
+        floatingClosing={floatingPreview?.closingId !== undefined}
+        layoutRootRef={shellRootRef}
+        anchorRevision={JSON.stringify({
+          layout: model.workspaceSession?.mainLayout,
+          groups: model.workspaceSession?.tabGroups.map((group) => [group.id, group.activeTabId]),
+          sidebar: model.workspaceSession?.sidebar,
+          floating: floatingBrowserTab?.id,
+          standalone,
+        })}
+        tabIds={surfaceTabIds}
+        floatingTabId={!standalone ? floatingBrowserTab?.id : undefined}
+      >
+        {retainedContent}
+      </WorkspaceSurfacePlane>
+      {!standalone ? browserFloatingOverlay : null}
       <WorkspaceSidebarShortcut />
       <WorkspaceSidebar
         isMac={isMac}
@@ -924,7 +946,10 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
             !sidebarOpen && 'md:pl-2',
           )}
         >
-          <SidebarInset className="z-10 h-full min-h-0 overflow-hidden md:rounded-panel md:shadow-panel">
+          <SidebarInset
+            data-workspace-content-clip
+            className="h-full min-h-0 overflow-hidden md:rounded-panel md:shadow-panel"
+          >
             {(!model.currentWorkspace || standalone) && (
               <div className="window-drag-region pointer-events-none absolute inset-x-0 top-0 z-20 flex h-10 items-center px-1">
                 {!isMac && (
@@ -957,10 +982,6 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
                     renderTabContent={renderWorkspaceTabContent}
                     renderTabIcon={workspaceTabIcon}
                     getTabTitle={getWorkspaceTabTitle}
-                    surfaceTabIds={surfaceTabIds}
-                    retainedContent={retainedContent}
-                    overlayContent={browserFloatingOverlay}
-                    surfaceAnchorRevision={floatingBrowserTab?.id}
                     onActivateTab={handleActivateTab}
                     onPinTab={handlePinTab}
                     onActivateTool={handleActivateTool}
@@ -1358,18 +1379,23 @@ function workspaceTabIcon(tab: WorkspaceTab) {
 /** Shows the current page favicon and falls back when its image cannot load. */
 function BrowserWorkspaceTabIcon({ tab }: { tab: BrowserTab }) {
   const [failedUrl, setFailedUrl] = useState<string>();
-  return tab.faviconUrl && failedUrl !== tab.faviconUrl ? (
-    <img
-      src={tab.faviconUrl}
-      alt=""
-      aria-hidden="true"
-      draggable={false}
-      referrerPolicy="no-referrer"
-      className="size-4 shrink-0 rounded-sm object-contain"
-      onError={() => setFailedUrl(tab.faviconUrl)}
-    />
-  ) : (
-    <HugeiconsIcon icon={Globe02Icon} className="size-4" />
+  return (
+    <span className="relative inline-flex size-4 shrink-0">
+      {tab.faviconUrl && failedUrl !== tab.faviconUrl ? (
+        <img
+          src={tab.faviconUrl}
+          alt=""
+          aria-hidden="true"
+          draggable={false}
+          referrerPolicy="no-referrer"
+          className="size-4 shrink-0 rounded-sm object-contain"
+          onError={() => setFailedUrl(tab.faviconUrl)}
+        />
+      ) : (
+        <HugeiconsIcon icon={Globe02Icon} className="size-4" />
+      )}
+      <BrowserFloatingTabIndicator tab={tab} />
+    </span>
   );
 }
 
@@ -1479,7 +1505,7 @@ function renderTabContent(
   if (isReadyGitDiffTab(tab)) return <GitDiffView tab={tab} />;
   if (isReadyChatTab(tab)) return null;
   if (isReadySubagentTab(tab)) return <SubagentView tab={tab} workspacePath={workspacePath} />;
-  if (isReadyBrowserTab(tab)) return null;
+  if (isReadyBrowserTab(tab)) return <BrowserFloatingTabPlaceholder tab={tab} />;
   const placeholder = tab as { kind: string; title: string };
   return (
     <PlaceholderContent
