@@ -957,7 +957,9 @@
     "showLess": "折りたたむ",
     "copyMessage": "メッセージをコピー",
     "scrollToBottom": "一番下へ移動",
-    "loadEarlier": "以前のメッセージを読み込む",
+    "loadingEarlier": "以前のメッセージを読み込み中…",
+    "loadEarlierFailed": "以前のメッセージを読み込めませんでした",
+    "retryEarlier": "再試行",
     "agents": {
       "title": "サブエージェント",
       "created": "サブエージェントを作成",

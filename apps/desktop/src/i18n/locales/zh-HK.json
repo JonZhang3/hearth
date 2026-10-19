@@ -957,7 +957,9 @@
     "showLess": "收起",
     "copyMessage": "複製訊息",
     "scrollToBottom": "捲動到底部",
-    "loadEarlier": "載入較早訊息",
+    "loadingEarlier": "正在載入較早訊息…",
+    "loadEarlierFailed": "暫時無法載入較早訊息",
+    "retryEarlier": "重試",
     "agents": {
       "title": "子智能體",
       "created": "建立子智能體",

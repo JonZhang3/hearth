@@ -9,7 +9,6 @@ import { ChatForegroundContext, useChatForeground } from './chat-foreground';
 import { AgentCodeActivityContext } from '@hearth/ui/components/agents/agent-code';
 import { hasChatDraftContent } from '@hearth/core/chat-draft';
 import { ChatPendingMessages } from './chat-message-queue';
-import { ChatLoadEarlierButton } from './chat-load-earlier-button';
 import { chatUserContent, type UserMentionedFile } from './chat-user-content';
 import { ChatWriterNotice } from './chat-writer-notice';
 import { isChatWriterConflict } from '@hearth/core';
@@ -42,6 +41,7 @@ import {
   ComputerTerminal01Icon,
   EllipsisIcon,
   File01Icon,
+  Loading03Icon,
   MinusSignIcon,
   PencilLineIcon,
   Search01Icon,
@@ -198,6 +198,7 @@ const ATTACHMENT_CHIP_CLASS =
 
 /** Matches the fixed height reserved by the load-earlier Timeline header. */
 const CHAT_LOAD_EARLIER_HEIGHT = 40;
+const CHAT_HISTORY_PRELOAD_DISTANCE = 160;
 /** Covers the disclosure transition and the following virtual-row measurement frame. */
 const CHAT_ANCHOR_RESTORE_WINDOW_MS = 320;
 /** Keeps virtual-row transitions active through the following measurement frame. */
@@ -208,6 +209,14 @@ const NOOP_PLAN_EXPANDED_CHANGE: PlanExpandedChange = () => undefined;
 const NOOP_PLAN_STREAMING_SETTLED = () => undefined;
 
 type PlanExpandedChange = (disclosureId: string, expanded: boolean, anchor: HTMLElement) => void;
+
+/** Matches the actual message/activity cursor pair passed by loadEarlierChatTurns. */
+function historyPageCursor(page: ChatThreadSnapshot['page']): string {
+  return JSON.stringify([
+    page?.beforeActivityCursor ? page.activityPageBeforeCursor : page?.beforeCursor,
+    page?.beforeActivityCursor,
+  ]);
+}
 
 /** Reports whether a resized row sits entirely above the fold, so compensating for it preserves
  * the reading position rather than shifting it. See the call site for why this replaces the
@@ -448,6 +457,25 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
   const previousScrollTopRef = useRef(0);
   const restoredScrollRef = useRef(false);
   const historyAnchorRef = useRef<{ id: string; offset: number } | null>(null);
+  const [historyLoadState, setHistoryLoadState] = useState<'idle' | 'loading' | 'error'>('idle');
+  const historyPagination = useMemo(
+    () => ({
+      enabled: false,
+      pending: false,
+      blocked: false,
+      mounted: true,
+      cursors: new Set<string>(),
+    }),
+    [tab.threadId],
+  );
+  const requestEarlierRef = useRef<() => void>(() => {});
+  useLayoutEffect(() => {
+    historyPagination.mounted = true;
+    setHistoryLoadState('idle');
+    return () => {
+      historyPagination.mounted = false;
+    };
+  }, [historyPagination]);
   const positionedSendAnchorRef = useRef<ChatMessageId | null>(null);
   const sendMotionCleanup = useRef<(() => void) | null>(null);
   // A restored send anchor is history, not a new send in this mounted view.
@@ -1219,6 +1247,80 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
     snapshot,
   ]);
 
+  const captureHistoryAnchor = useCallback(() => {
+    const viewport = viewportRef.current;
+    const first = virtualizer
+      .getVirtualItems()
+      .find(({ end }) => end >= (viewport?.scrollTop ?? 0));
+    const row = first ? rows[first.index] : undefined;
+    historyAnchorRef.current =
+      viewport && first && row ? { id: row.id, offset: viewport.scrollTop - first.start } : null;
+  }, [rows, virtualizer]);
+
+  const requestEarlier = useCallback(() => {
+    const viewport = viewportRef.current;
+    const current = useAppStore.getState().chatThreads[tab.threadId];
+    const page = current?.snapshot?.page;
+    if (
+      !foregroundActive ||
+      !historyPagination.mounted ||
+      !historyPagination.enabled ||
+      historyPagination.pending ||
+      historyPagination.blocked ||
+      current?.loading ||
+      !viewportReadyRef.current ||
+      !viewport ||
+      viewport.closest('[inert]') ||
+      document.hidden ||
+      viewport.scrollTop > CHAT_HISTORY_PRELOAD_DISTANCE ||
+      positioningCleanup.current ||
+      (!page?.hasMore && !page?.beforeActivityCursor) ||
+      (!page?.beforeCursor && !page?.beforeActivityCursor)
+    )
+      return;
+    const cursor = historyPageCursor(page);
+    if (historyPagination.cursors.has(cursor)) {
+      historyPagination.blocked = true;
+      setHistoryLoadState('error');
+      return;
+    }
+    historyPagination.cursors.add(cursor);
+    historyPagination.pending = true;
+    setHistoryLoadState('loading');
+    captureHistoryAnchor();
+    void loadEarlierChatTurns(tab.threadId).then(() => {
+      if (!historyPagination.mounted) return;
+      const next = useAppStore.getState().chatThreads[tab.threadId]?.snapshot?.page;
+      const nextCursor = historyPageCursor(next);
+      if (!next?.hasMore && !next?.beforeActivityCursor) historyPagination.enabled = false;
+      historyPagination.blocked =
+        Boolean(next?.hasMore || next?.beforeActivityCursor) && cursor === nextCursor;
+      setHistoryLoadState(historyPagination.blocked ? 'error' : 'idle');
+      // Let the prepend anchor and measured rows settle before filling a still-short viewport.
+      queueRestoreFrame(() =>
+        queueRestoreFrame(() => {
+          historyPagination.pending = false;
+          requestEarlierRef.current();
+        }),
+      );
+    });
+  }, [
+    foregroundActive,
+    historyPagination,
+    tab.threadId,
+    captureHistoryAnchor,
+    loadEarlierChatTurns,
+    queueRestoreFrame,
+  ]);
+  useLayoutEffect(() => {
+    requestEarlierRef.current = requestEarlier;
+  }, [requestEarlier]);
+
+  const navigateHistory = (upward: boolean) => {
+    historyPagination.enabled = upward;
+    if (upward) requestEarlier();
+  };
+
   /** Restores the first visible row after older Turn rows are prepended. */
   useLayoutEffect(() => {
     const anchor = historyAnchorRef.current;
@@ -1562,6 +1664,7 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
             )
               return;
             interruptAutomaticPositioning();
+            navigateHistory(event.deltaY < 0);
             if (event.deltaY < 0) {
               followOutputRef.current = false;
               persistScroll({ followOutput: false }, true);
@@ -1580,6 +1683,7 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
             if (!deltaY || chatChildConsumesScroll(event.target, event.currentTarget, deltaY))
               return;
             interruptAutomaticPositioning();
+            navigateHistory(deltaY < 0);
             if (deltaY < 0) {
               followOutputRef.current = false;
               persistScroll({ followOutput: false }, true);
@@ -1612,6 +1716,7 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
               ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)
             ) {
               interruptAutomaticPositioning();
+              navigateHistory(direction < 0);
             }
             if (
               ['ArrowUp', 'PageUp', 'Home'].includes(event.key) ||
@@ -1639,11 +1744,19 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
               viewport.scrollTop,
               viewport.clientHeight,
             );
+            const upward = viewport.scrollTop < previousScrollTopRef.current;
+            const clamped =
+              previousScrollTopRef.current >
+              Math.max(0, viewport.scrollHeight - viewport.clientHeight);
             previousScrollTopRef.current = viewport.scrollTop;
             followOutputRef.current = followOutput;
+            if (historyPagination.pending && historyAnchorRef.current) captureHistoryAnchor();
+            // Browser clamping after content shrinks is not an upward reading gesture.
+            if (!clamped) navigateHistory(upward);
             syncScrollButton();
             if (positioningCleanup.current) return;
             if (followOutput) {
+              historyAnchorRef.current = null;
               persistScroll({ followOutput: true }, wasFollowing !== followOutput);
               return;
             }
@@ -1663,25 +1776,39 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
               wasFollowing !== followOutput,
             );
           }}
+          // Explicit minimap navigation also uses programmatic writes; check once it has landed.
+          onScrollEnd={requestEarlier}
         >
           {showLoadEarlier ? (
             <div className="flex h-10 items-center justify-center">
-              <ChatLoadEarlierButton
-                loading={Boolean(chatState?.loading)}
-                onClick={() => {
-                  const viewport = viewportRef.current;
-                  const first = virtualizer
-                    .getVirtualItems()
-                    .find(({ end }) => end >= (viewport?.scrollTop ?? 0));
-                  const row = first ? rows[first.index] : undefined;
-                  if (viewport && first && row)
-                    historyAnchorRef.current = {
-                      id: row.id,
-                      offset: viewport.scrollTop - first.start,
-                    };
-                  void loadEarlierChatTurns(tab.threadId);
-                }}
-              />
+              {historyLoadState === 'loading' ? (
+                <span role="status" className="flex items-center gap-1.5 text-muted-foreground">
+                  <HugeiconsIcon
+                    icon={Loading03Icon}
+                    className="size-4 animate-spin motion-reduce:animate-none"
+                    aria-hidden="true"
+                  />
+                  {t('chat.loadingEarlier')}
+                </span>
+              ) : historyLoadState === 'error' ? (
+                <div className="flex items-center gap-1.5 text-muted-foreground">
+                  <span role="status">{t('chat.loadEarlierFailed')}</span>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="font-normal"
+                    onClick={() => {
+                      historyPagination.blocked = false;
+                      historyPagination.cursors.clear();
+                      historyPagination.enabled = true;
+                      requestEarlier();
+                    }}
+                  >
+                    {t('chat.retryEarlier')}
+                  </Button>
+                </div>
+              ) : null}
             </div>
           ) : null}
           {rows.length === 0 ? null : (
@@ -1881,6 +2008,8 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
             aria-label={t('chat.scrollToBottom')}
             onClick={() => {
               cancelFollowScroll();
+              historyPagination.enabled = false;
+              historyAnchorRef.current = null;
               flushScrollPersistence();
               positioningCleanup.current?.();
               clearTimeout(scrollButtonTimer.current);
@@ -1915,10 +2044,13 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
               syncScrollButton();
             }}
             onScrollToOffset={(offset) => {
+              const previousTop = viewportRef.current?.scrollTop ?? offset;
               // Replace the virtualizer's reconciliation target as well as the DOM offset.
               virtualizerScrollPendingRef.current = true;
               virtualizer.scrollToOffset(offset, { behavior: 'auto' });
               const viewport = viewportRef.current;
+              if (historyPagination.pending) captureHistoryAnchor();
+              navigateHistory(offset < previousTop);
               const anchor = virtualizer.measurementsCache.find(
                 (item) => item.end >= (viewport?.scrollTop ?? offset),
               );
@@ -1934,6 +2066,10 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
               syncScrollButton();
             }}
             onSelectRow={(index) => {
+              historyPagination.enabled = true;
+              // A new explicit destination supersedes the reading position saved by a pending page.
+              if (historyPagination.pending && rows[index])
+                historyAnchorRef.current = { id: rows[index].id, offset: 0 };
               persistScroll(
                 { followOutput: false, anchorId: rows[index]?.id, anchorOffset: 0 },
                 true,
@@ -1944,6 +2080,13 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
                   ? 'auto'
                   : 'smooth',
               });
+              const target = virtualizer.getOffsetForIndex(index, 'start')?.[0];
+              if (
+                target !== undefined &&
+                Math.abs((viewportRef.current?.scrollTop ?? -1) - target) <= 1
+              )
+                // Selecting a row already at its destination produces no scrollend event.
+                queueRestoreFrame(() => requestEarlierRef.current());
             }}
           />
         ) : null}

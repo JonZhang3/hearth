@@ -7,6 +7,7 @@ node_modules
 # output
 out
 output/playwright/
+.playwright-cli/
 /apps/desktop/output/playwright/
 dist
 .vite

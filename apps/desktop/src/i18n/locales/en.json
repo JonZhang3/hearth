@@ -957,7 +957,9 @@
     "showLess": "Show less",
     "copyMessage": "Copy message",
     "scrollToBottom": "Scroll to bottom",
-    "loadEarlier": "Load earlier messages",
+    "loadingEarlier": "Loading earlier messages…",
+    "loadEarlierFailed": "Could not load earlier messages",
+    "retryEarlier": "Retry",
     "agents": {
       "title": "Agents",
       "created": "Created agent",
