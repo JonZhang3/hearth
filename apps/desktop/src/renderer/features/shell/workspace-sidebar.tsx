@@ -1122,7 +1122,9 @@ function WorkspaceAgentSection({
                     <HugeiconsIcon
                       icon={summary.kind === 'chat' ? Chat01Icon : ComputerTerminal01Icon}
                       className="size-3.5"
-                      aria-hidden="true" strokeWidth={2} />
+                      aria-hidden="true"
+                      strokeWidth={2}
+                    />
                     {sourceName}
                   </span>
                 </div>
@@ -1206,9 +1208,7 @@ function WorkspaceAgentSection({
       key={workspace.id}
       className={cn(
         'rounded-lg border transition-colors duration-150 ease-standard motion-reduce:transition-none',
-        workspaceActive
-          ? 'border-edge bg-state-hover/50'
-          : 'border-transparent',
+        workspaceActive ? 'border-edge bg-state-hover/50' : 'border-transparent',
       )}
     >
       <ContextMenu
@@ -2020,25 +2020,6 @@ export function WorkspaceSidebar({
                   <span>{t('navigation.loadingAgents')}</span>
                 </div>
               ) : null}
-            </SidebarGroupContent>
-          </SidebarGroup>
-          <SidebarGroup>
-            <SidebarGroupLabel>{t('navigation.chats')}</SidebarGroupLabel>
-            <SidebarGroupContent>
-              <SidebarMenu>
-                <SidebarMenuItem>
-                  <SidebarMenuButton
-                    isActive={application?.currentView === 'standalone-chat'}
-                    onClick={() => {
-                      setOpenAgentCardKey(undefined);
-                      onShowStandaloneChat();
-                    }}
-                  >
-                    <HugeiconsIcon icon={Chat01Icon} aria-hidden="true" />
-                    <span>{t('navigation.standaloneChat')}</span>
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-              </SidebarMenu>
             </SidebarGroupContent>
           </SidebarGroup>
         </SidebarContent>
