@@ -354,7 +354,7 @@ function scan(root, baselinePaths = [], captureExcluded = false) {
   return {
     files,
     reasons: [...reasons],
-    coverage: { unknown: [...unknown], truncatedAfter },
+    coverage: { unknown: [...unknown], truncatedAfter, git },
   };
 }
 function absenceKnown(coverage, name) {
@@ -491,6 +491,14 @@ function snapshotOperation(op, args) {
         ),
       );
     const coverage = row.coverage ? JSON.parse(row.coverage) : null;
+    // Normalize both boundaries together if either belongs to Git, including init/removal mid-turn.
+    // Raw snapshot modes preserve full permissions when neither boundary belongs to Git.
+    const mode = (entry) => {
+      if (!entry) return undefined;
+      if ((coverage?.git || after.coverage.git) && entry.kind === 'file')
+        return entry.mode & 0o100 ? 0o755 : 0o644;
+      return entry.mode;
+    };
     const reasons = [...new Set([...meta.reasons, ...after.reasons])],
       files = [];
     const observed = new Set([...before.keys(), ...after.files.keys()]);
@@ -519,7 +527,7 @@ function snapshotOperation(op, args) {
           path: name,
           state: 'missing',
           modifiedExists: true,
-          modifiedMode: next?.mode,
+          modifiedMode: mode(next),
         });
         continue;
       }
@@ -528,7 +536,7 @@ function snapshotOperation(op, args) {
         next &&
         old.hash &&
         old.hash === next.hash &&
-        old.mode === next.mode &&
+        mode(old) === mode(next) &&
         old.kind === next.kind
       )
         continue;
@@ -545,8 +553,8 @@ function snapshotOperation(op, args) {
           : absenceKnown(after.coverage, name)
             ? false
             : undefined,
-        originalMode: old?.mode,
-        modifiedMode: next?.mode,
+        originalMode: mode(old),
+        modifiedMode: mode(next),
       };
       // Absence is trustworthy only when enumeration completed on that side.
       const oldKnown = old

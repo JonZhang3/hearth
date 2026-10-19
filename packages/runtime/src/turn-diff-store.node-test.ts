@@ -311,6 +311,103 @@ test('captures shell writes against dirty staged and untracked baselines without
   });
 });
 
+test('Git captures ignore regenerated read/write permissions but retain content and executable changes', async () => {
+  if (process.platform === 'win32') return;
+  await workspaceFixture(async (root, store, capture) => {
+    const git = (...args: string[]) =>
+      execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', stdio: 'pipe' });
+    git('init', '-q');
+    git('config', 'core.filemode', 'true');
+    const unchanged = [
+      ['asset.xml', Buffer.from('<asset/>\n')],
+      ['asset.webp', Buffer.from([0, 1, 2])],
+      ['empty', Buffer.alloc(0)],
+    ] as const;
+    for (const [name, content] of unchanged) {
+      await writeFile(join(root, name), content);
+      await chmod(join(root, name), 0o600);
+    }
+    for (const name of ['content', 'executable', 'group-only', 'no-longer-executable']) {
+      await writeFile(join(root, name), 'before\n');
+      await chmod(join(root, name), name === 'no-longer-executable' ? 0o700 : 0o600);
+    }
+    git('add', '.');
+    await capture.begin('w', 't', 'turn', root, false);
+    // Asset generators delete and recreate identical text/binary files with default permissions.
+    for (const [name, content] of unchanged) {
+      await unlink(join(root, name));
+      await writeFile(join(root, name), content);
+      await chmod(join(root, name), 0o644);
+    }
+    await writeFile(join(root, 'content'), 'after\n');
+    await chmod(join(root, 'content'), 0o644);
+    await chmod(join(root, 'executable'), 0o744);
+    await chmod(join(root, 'group-only'), 0o610);
+    await chmod(join(root, 'no-longer-executable'), 0o644);
+    await capture.finish('t', 'turn');
+    const paths = (await store.list('t', 'turn')).map((file) => file.path).sort();
+    assert.deepEqual(paths, ['content', 'executable', 'no-longer-executable']);
+    assert.deepEqual(paths, git('diff', '--name-only').trim().split('\n').sort());
+    const content = await store.read('t', 'turn', 'content');
+    assert.equal(content?.original, 'before\n');
+    assert.equal(content?.modified, 'after\n');
+    assert.equal(content?.originalMode, 0o644);
+    assert.equal(content?.modifiedMode, 0o644);
+    const executable = await store.read('t', 'turn', 'executable');
+    assert.equal(executable?.originalMode, 0o644);
+    assert.equal(executable?.modifiedMode, 0o755);
+    const nonExecutable = await store.read('t', 'turn', 'no-longer-executable');
+    assert.equal(nonExecutable?.originalMode, 0o755);
+    assert.equal(nonExecutable?.modifiedMode, 0o644);
+  });
+});
+
+for (const transition of ['init', 'remove'] as const) {
+  test(`Git ${transition} mid-turn keeps permission comparisons consistent`, async () => {
+    if (process.platform === 'win32') return;
+    await workspaceFixture(async (root, store, capture) => {
+      const init = () => execFileSync('git', ['-C', root, 'init', '-q'], { stdio: 'pipe' });
+      if (transition === 'remove') init();
+      for (const name of ['unchanged', 'read-write', 'executable', 'content']) {
+        await writeFile(join(root, name), 'before\n');
+        await chmod(join(root, name), 0o600);
+      }
+      await capture.begin('w', 't', 'turn', root, false);
+      if (transition === 'init') init();
+      else await rm(join(root, '.git'), { recursive: true });
+      await chmod(join(root, 'read-write'), 0o644);
+      await chmod(join(root, 'executable'), 0o744);
+      await writeFile(join(root, 'content'), 'after\n');
+      await capture.finish('t', 'turn');
+      assert.deepEqual((await store.list('t', 'turn')).map((file) => file.path).sort(), [
+        'content',
+        'executable',
+      ]);
+      const executable = await store.read('t', 'turn', 'executable');
+      assert.equal(executable?.originalMode, 0o644);
+      assert.equal(executable?.modifiedMode, 0o755);
+      const content = await store.read('t', 'turn', 'content');
+      assert.equal(content?.original, 'before\n');
+      assert.equal(content?.modified, 'after\n');
+    });
+  });
+}
+
+test('non-Git captures retain read/write permission changes', async () => {
+  if (process.platform === 'win32') return;
+  await workspaceFixture(async (root, store, capture) => {
+    await writeFile(join(root, 'private.txt'), 'unchanged\n');
+    await chmod(join(root, 'private.txt'), 0o600);
+    await capture.begin('w', 't', 'turn', root, false);
+    await chmod(join(root, 'private.txt'), 0o644);
+    await capture.finish('t', 'turn');
+    const file = await store.read('t', 'turn', 'private.txt');
+    assert.equal(file?.original, file?.modified);
+    assert.equal(file?.originalMode, 0o600);
+    assert.equal(file?.modifiedMode, 0o644);
+  });
+});
+
 test('nets repeated edits and reversions, preserves empty files, deletion, permissions and opaque files', async () => {
   await workspaceFixture(async (root, store, capture) => {
     await writeFile(join(root, 'same'), 'before\r\n');
