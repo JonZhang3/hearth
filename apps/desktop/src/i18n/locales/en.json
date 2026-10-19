@@ -1577,14 +1577,7 @@
       "custom": "Custom",
       "reset": "Reset",
       "resetAll": "Restore current colors",
-      "accentNames": [
-        "Orange",
-        "Blue",
-        "Green",
-        "Purple",
-        "Pink",
-        "Yellow"
-      ]
+      "accentNames": ["Orange", "Blue", "Green", "Purple", "Pink", "Yellow"]
     },
     "mcp": {
       "description": "Manage user-scoped MCP servers for each agent provider.",
@@ -2046,6 +2039,7 @@
     "workspaceUnavailable": "This workspace is currently unavailable. Reopen it, then try again."
   },
   "userErrors": {
+    "planUnavailable": "This plan is no longer awaiting confirmation. Check the latest conversation.",
     "simulatorDisconnected": "The device is disconnected. Select it again to reconnect.",
     "simulatorInUse": "This device is being used in another conversation.",
     "simulatorLimit": "Up to four devices can be connected. Disconnect one first.",

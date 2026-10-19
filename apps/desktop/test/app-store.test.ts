@@ -6308,6 +6308,11 @@ describe('Independent Plan implementation', () => {
       createdAt: new Date(0).toISOString(),
       updatedAt: new Date(0).toISOString(),
     });
+    source.thread.pendingPlanRequest = {
+      id: 'request-plan',
+      messageId: planId,
+      turnId: 'plan-turn' as never,
+    };
     source.messages = [source.activePlan];
     target = {
       ...chatSnapshot(),
@@ -6424,7 +6429,11 @@ describe('Independent Plan implementation', () => {
     expect(sent).toHaveLength(1);
     expect(sent[0]?.content).toBe('Proceed with the plan above.');
     expect(sent[0]?.allowQueue).toBe(false);
-    expect(sent[0]?.document?.sourcePlan).toEqual({ threadId: CHAT_THREAD_ID, messageId: planId });
+    expect(sent[0]?.document?.sourcePlan).toEqual({
+      threadId: CHAT_THREAD_ID,
+      messageId: planId,
+      requestId: 'request-plan',
+    });
     expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.draft).toBe('Keep my feedback');
     expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.draftDocument).toBe(draftDocument);
     expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.planSubmission).toBeDefined();
@@ -7136,3 +7145,292 @@ test('application shutdown waits for mounted message editors to finish saving', 
     resolve();
   }
 });
+
+test('live updates never recreate a plan decision from restored history', () => {
+  const initial = chatSnapshot();
+  const plan = ChatMessageSchema.parse({
+    id: 'historical-plan',
+    threadId: CHAT_THREAD_ID,
+    role: 'assistant',
+    content: '# Previous plan',
+    proposedPlan: true,
+    status: 'done',
+    ordinal: 1,
+    createdAt: new Date(0).toISOString(),
+    updatedAt: new Date(0).toISOString(),
+  });
+  const reply = ChatMessageSchema.parse({
+    ...plan,
+    id: 'ordinary-reply',
+    ordinal: 3,
+    proposedPlan: false,
+    content: 'Implementation is complete.',
+  });
+  initial.messages = [plan];
+  initial.activePlan = undefined;
+  useAppStore.setState({
+    chatThreads: {
+      [CHAT_THREAD_ID]: {
+        snapshot: initial,
+        observedSequence: 0,
+        draft: '',
+        draftDirty: false,
+        draftSaving: false,
+        loading: false,
+        status: 'idle',
+      },
+    },
+  });
+  useAppStore.getState().applyChatUpdated({
+    eventId: 'ordinary-reply-event',
+    type: 'chat.updated',
+    createdAt: reply.updatedAt,
+    workspaceId: WORKSPACE_ID,
+    threadId: CHAT_THREAD_ID,
+    sequence: 1,
+    thread: initial.thread,
+    messages: [reply],
+    activePlan: null,
+  });
+  expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.snapshot?.activePlan).toBeUndefined();
+});
+
+test('authoritative plan decisions work outside the loaded page and clear without message changes', () => {
+  const initial = chatSnapshot();
+  initial.messages = [];
+  const plan = ChatMessageSchema.parse({
+    id: 'off-page-plan',
+    threadId: CHAT_THREAD_ID,
+    role: 'assistant',
+    content: '# Current plan',
+    proposedPlan: true,
+    status: 'done',
+    ordinal: 1,
+    createdAt: new Date(0).toISOString(),
+    updatedAt: new Date(0).toISOString(),
+  });
+  const request = {
+    id: 'current-plan-request',
+    messageId: plan.id,
+    turnId: 'current-plan-turn' as never,
+  };
+  useAppStore.setState({
+    chatThreads: {
+      [CHAT_THREAD_ID]: {
+        snapshot: initial,
+        observedSequence: 0,
+        draft: '',
+        draftDirty: false,
+        draftSaving: false,
+        loading: false,
+        status: 'idle',
+      },
+    },
+  });
+  const event = {
+    eventId: 'plan-requested',
+    type: 'chat.updated' as const,
+    createdAt: plan.updatedAt,
+    workspaceId: WORKSPACE_ID,
+    threadId: CHAT_THREAD_ID,
+    sequence: 1,
+    thread: { ...initial.thread, pendingPlanRequest: request },
+    activePlan: plan,
+  };
+  useAppStore.getState().applyChatUpdated(event);
+  expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.snapshot?.activePlan?.id).toBe(
+    plan.id,
+  );
+  expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.snapshot?.messages).toEqual([]);
+  useAppStore.getState().applyChatUpdated({
+    ...event,
+    eventId: 'plan-consumed',
+    sequence: 2,
+    thread: { ...event.thread, pendingPlanRequest: undefined },
+    activePlan: null,
+  });
+  expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.snapshot?.activePlan).toBeUndefined();
+  useAppStore.getState().applyChatUpdated({ ...event, eventId: 'late-plan-event', sequence: 1 });
+  expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.snapshot?.activePlan).toBeUndefined();
+});
+
+for (const update of ['event', 'snapshot'] as const) {
+  for (const outcome of ['approved', 'superseded', 'replaced'] as const) {
+    test(`releases an obsolete plan dismissal before closing its successor (${update}, ${outcome})`, async () => {
+      const previous = globalThis.window;
+      const threadId = `plan-dismissal-${update}-${outcome}` as ThreadId;
+      const initial = chatSnapshot();
+      initial.thread = { ...initial.thread, id: threadId };
+      const firstPlan = ChatMessageSchema.parse({
+        id: 'first-dismissal-plan',
+        threadId: threadId,
+        turnId: 'first-plan-turn',
+        role: 'assistant',
+        content: '# First plan',
+        proposedPlan: true,
+        status: 'done',
+        ordinal: 0,
+        createdAt: new Date(0).toISOString(),
+        updatedAt: new Date(0).toISOString(),
+      });
+      const secondPlan = ChatMessageSchema.parse({
+        ...firstPlan,
+        id: 'second-dismissal-plan',
+        turnId: 'second-plan-turn',
+        ordinal: 1,
+      });
+      initial.activePlan = firstPlan;
+      initial.messages = [firstPlan];
+      initial.thread.pendingPlanRequest = {
+        id: 'first-request',
+        messageId: firstPlan.id,
+        turnId: firstPlan.turnId!,
+      };
+      const successor: ChatThreadSnapshot = {
+        ...initial,
+        snapshotSequence: 3,
+        activePlan: secondPlan,
+        messages: [firstPlan, secondPlan],
+        thread: {
+          ...initial.thread,
+          pendingPlanRequest: {
+            id: 'second-request',
+            messageId: secondPlan.id,
+            turnId: secondPlan.turnId!,
+          },
+        },
+      };
+      const resolved: ChatThreadSnapshot = {
+        ...initial,
+        snapshotSequence: 2,
+        activePlan: undefined,
+        thread: {
+          ...initial.thread,
+          pendingPlanRequest: undefined,
+          implementedPlans:
+            outcome === 'approved'
+              ? [
+                  {
+                    messageId: firstPlan.id,
+                    targetThreadId: threadId,
+                    targetMessageId: 'implementation',
+                  },
+                ]
+              : undefined,
+        },
+      };
+      const firstReply = Promise.withResolvers<{ action: 'plan.dismiss'; sequence: number }>();
+      const secondReply = Promise.withResolvers<{ action: 'plan.dismiss'; sequence: number }>();
+      const calls: string[] = [];
+      let durable = initial;
+      Object.defineProperty(globalThis, 'window', {
+        configurable: true,
+        value: {
+          hearth: {
+            chat: {
+              action: async (_threadId: ThreadId, input: { messageId: string }) => {
+                calls.push(input.messageId);
+                return input.messageId === firstPlan.id ? firstReply.promise : secondReply.promise;
+              },
+              getThread: async () => durable,
+            },
+          },
+        },
+      });
+      useAppStore.setState({
+        chatThreads: {
+          [threadId]: {
+            snapshot: initial,
+            observedSequence: 0,
+            draft: '',
+            draftDirty: false,
+            draftSaving: false,
+            loading: false,
+            status: 'idle',
+          },
+        },
+      });
+      const apply = async (snapshot: ChatThreadSnapshot) => {
+        if (update === 'event') {
+          useAppStore.getState().applyChatUpdated({
+            type: 'chat.updated',
+            eventId: crypto.randomUUID(),
+            createdAt: new Date().toISOString(),
+            workspaceId: WORKSPACE_ID,
+            threadId: threadId,
+            sequence: snapshot.snapshotSequence,
+            thread: snapshot.thread,
+            activePlan: snapshot.activePlan ?? null,
+          });
+        } else {
+          durable = snapshot;
+          useAppStore.setState((state) => ({
+            chatThreads: {
+              ...state.chatThreads,
+              [threadId]: {
+                ...state.chatThreads[threadId]!,
+                requiredSnapshotSequence: snapshot.snapshotSequence,
+              },
+            },
+          }));
+          await useAppStore.getState().loadChatThread(threadId);
+        }
+      };
+      const firstClose = useAppStore.getState().dismissChatPlan(threadId, firstPlan.id);
+      try {
+        expect(useAppStore.getState().chatThreads[threadId]?.dismissedPlanMessageId).toBe(
+          firstPlan.id,
+        );
+        await apply({ ...initial, snapshotSequence: 1 });
+        expect(useAppStore.getState().chatThreads[threadId]?.dismissedPlanMessageId).toBe(
+          firstPlan.id,
+        );
+        await useAppStore.getState().dismissChatPlan(threadId, firstPlan.id);
+        expect(calls).toEqual([firstPlan.id]);
+        if (outcome === 'superseded') {
+          firstReply.resolve({ action: 'plan.dismiss', sequence: 2 });
+          await firstClose;
+          expect(useAppStore.getState().chatThreads[threadId]?.dismissedPlanMessageId).toBe(
+            firstPlan.id,
+          );
+        }
+        await apply(outcome === 'replaced' ? successor : resolved);
+        expect(
+          useAppStore.getState().chatThreads[threadId]?.dismissedPlanMessageId,
+        ).toBeUndefined();
+        if (outcome !== 'replaced') await apply(successor);
+        const secondClose = useAppStore.getState().dismissChatPlan(threadId, secondPlan.id);
+        await useAppStore.getState().dismissChatPlan(threadId, secondPlan.id);
+        expect(calls).toEqual([firstPlan.id, secondPlan.id]);
+        if (outcome === 'approved') firstReply.reject(new Error('Obsolete close failed'));
+        else firstReply.resolve({ action: 'plan.dismiss', sequence: 2 });
+        await firstClose;
+        expect(useAppStore.getState().chatThreads[threadId]?.dismissedPlanMessageId).toBe(
+          secondPlan.id,
+        );
+        expect(useAppStore.getState().chatThreads[threadId]?.error).toBeUndefined();
+        await apply({
+          ...successor,
+          snapshotSequence: 4,
+          activePlan: undefined,
+          thread: {
+            ...successor.thread,
+            pendingPlanRequest: undefined,
+            dismissedPlanMessageIds: [secondPlan.id],
+          },
+        });
+        secondReply.resolve({ action: 'plan.dismiss', sequence: 4 });
+        await secondClose;
+        expect(
+          useAppStore.getState().chatThreads[threadId]?.dismissedPlanMessageId,
+        ).toBeUndefined();
+      } finally {
+        firstReply.resolve({ action: 'plan.dismiss', sequence: 2 });
+        secondReply.resolve({ action: 'plan.dismiss', sequence: 4 });
+        await firstClose;
+        if (previous === undefined) delete (globalThis as { window?: Window }).window;
+        else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
+      }
+    });
+  }
+}

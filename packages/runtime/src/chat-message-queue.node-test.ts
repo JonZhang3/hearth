@@ -84,6 +84,7 @@ function fixture(nativePlugins = false, requiresPluginPolicy = false, snapshots 
   const attachments = new ChatAttachments(join(directory, 'attachments'));
   const adapter = {
     kind: 'codex',
+    hasSession: () => false,
     ...(nativePlugins ? { chatPlugins: {} } : {}),
     capabilities: { features: ['session.compact'] },
     compact: async () => {},
@@ -602,6 +603,11 @@ test('waits for a logical Turn with active Provider children instead of consumin
 test('keeps a proposed Plan pending until it is dismissed and the queue is resumed', async () => {
   const f = fixture();
   try {
+    const current = f.storage.getChatThread(f.threadId)!;
+    f.storage.saveChatThread({
+      ...current,
+      turnConfiguration: ChatTurnConfigurationSchema.parse({ ...current, interactionMode: 'plan' }),
+    });
     await f.manager.send(f.submit('Next'));
     f.storage.saveChatMessageProjection(
       f.storage.getChatThread(f.threadId)!,
@@ -623,9 +629,12 @@ test('keeps a proposed Plan pending until it is dismissed and the queue is resum
     await f.tick();
     assert.equal(f.storage.getChatThread(f.threadId)?.messageQueue?.reason, 'plan');
     assert.equal(f.sent.length, 0);
-    f.storage.saveChatThread({
-      ...f.storage.getChatThread(f.threadId)!,
-      dismissedPlanMessageIds: [ChatMessageIdSchema.parse('plan')],
+    const request = f.storage.getChatThread(f.threadId)!.pendingPlanRequest!;
+    assert.ok(request);
+    await f.manager.action(f.threadId, {
+      action: 'plan.dismiss',
+      messageId: request.messageId,
+      requestId: request.id,
     });
     await f.manager.manageMessageQueue({ threadId: f.threadId, action: 'resume' });
     await f.tick();

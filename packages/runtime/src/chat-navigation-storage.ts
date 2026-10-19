@@ -255,7 +255,7 @@ export class ChatNavigationStorage {
       `SELECT t.snapshot_json AS thread, s.snapshot_json AS session, p.kind AS provider_kind, n.sort_at, n.response_at,
       EXISTS(SELECT 1 FROM chat_activities a WHERE a.thread_id = t.thread_id AND ${pending} AND json_extract(a.snapshot_json, '$.kind') = 'approval' AND (json_extract(t.snapshot_json, '$.activeTurnId') IS NULL OR json_extract(a.snapshot_json, '$.turnId') = json_extract(t.snapshot_json, '$.activeTurnId'))) AS permission,
       EXISTS(SELECT 1 FROM chat_activities a WHERE a.thread_id = t.thread_id AND ${pending} AND json_extract(a.snapshot_json, '$.kind') = 'user-input' AND (json_extract(t.snapshot_json, '$.activeTurnId') IS NULL OR json_extract(a.snapshot_json, '$.turnId') = json_extract(t.snapshot_json, '$.activeTurnId'))) AS input,
-      EXISTS(SELECT 1 FROM chat_activities a WHERE a.thread_id = t.thread_id AND json_extract(a.snapshot_json, '$.kind') = 'plan' AND json_extract(a.snapshot_json, '$.status') IN ('done', 'resolved') AND json_extract(a.snapshot_json, '$.turnId') = json_extract(t.snapshot_json, '$.latestTurn.turnId')) AS plan
+      (json_extract(t.snapshot_json, '$.pendingPlanRequest.id') IS NOT NULL) AS plan
       FROM chat_navigation n JOIN chat_threads t USING(thread_id) LEFT JOIN provider_sessions s USING(thread_id)
       LEFT JOIN chat_navigation_open o ON o.thread_id = n.thread_id AND o.workspace_id = n.workspace_id
       LEFT JOIN provider_instances p ON p.instance_id = json_extract(t.snapshot_json, '$.providerInstanceId')

@@ -1577,14 +1577,7 @@
       "custom": "カスタム",
       "reset": "リセット",
       "resetAll": "現在の配色をリセット",
-      "accentNames": [
-        "オレンジ",
-        "青",
-        "緑",
-        "紫",
-        "ピンク",
-        "黄"
-      ]
+      "accentNames": ["オレンジ", "青", "緑", "紫", "ピンク", "黄"]
     },
     "mcp": {
       "description": "各エージェント Provider のユーザー設定で MCP サーバーを管理します。",
@@ -2046,6 +2039,7 @@
     "workspaceUnavailable": "このワークスペースは現在利用できません。開き直してから、もう一度お試しください。"
   },
   "userErrors": {
+    "planUnavailable": "このプランは確認待ちではありません。最新の会話を確認してください。",
     "simulatorDisconnected": "デバイスが切断されました。選択し直して接続してください。",
     "simulatorInUse": "このデバイスは別の会話で使用中です。",
     "simulatorLimit": "接続できるデバイスは4台までです。先に1台切断してください。",

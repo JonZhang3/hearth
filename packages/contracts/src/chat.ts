@@ -348,6 +348,10 @@ export const ChatThreadSchema = z.object({
       document: ChatDraftDocumentSchema.optional(),
     })
     .optional(),
+  /** Only live Runtime turns create actionable plan requests; history is display-only. */
+  pendingPlanRequest: z
+    .object({ id: z.string().min(1), messageId: ChatMessageIdSchema, turnId: TurnIdSchema })
+    .optional(),
   implementedPlans: z
     .array(
       z.object({ messageId: z.string(), targetThreadId: z.string(), targetMessageId: z.string() }),

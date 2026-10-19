@@ -2010,6 +2010,29 @@ test('runtime storage accepts turn commands atomically and fences stale draft wr
       'Keep feedback and attachments',
       feedbackDocument,
     );
+    const sourcePlan = ChatMessageSchema.parse({
+      ...message,
+      id: `source-plan-${withRevision}`,
+      role: 'assistant',
+      proposedPlan: true,
+      turnId: 'source-plan-turn',
+      content: '# Plan',
+      ordinal: feedback.nextOrdinal,
+    });
+    storage.saveChatMessageProjection(
+      feedback,
+      sourcePlan,
+      `source-plan-event-${withRevision}`,
+      'plan.completed',
+    );
+    storage.saveChatThread({
+      ...storage.getChatThread(threadId)!,
+      pendingPlanRequest: {
+        id: `request-plan-${withRevision}`,
+        messageId: sourcePlan.id,
+        turnId: TurnIdSchema.parse('source-plan-turn'),
+      },
+    });
     const implemented = storage.acceptChatTurnCommand({
       commandId: ChatCommandIdSchema.parse(`plan-independent-${withRevision}`),
       messageEventId: `plan-message-${withRevision}`,
@@ -2024,7 +2047,7 @@ test('runtime storage accepts turn commands atomically and fences stale draft wr
           version: 1,
           contexts: [],
           images: [],
-          sourcePlan: { threadId, messageId: 'source-plan' },
+          sourcePlan: { threadId, messageId: sourcePlan.id },
         },
       }),
     }).thread;
@@ -3560,7 +3583,7 @@ test('runtime storage does not revive a dismissed or superseded Plan after reope
       updatedAt: now,
     });
     storage.saveChatMessageProjection(thread, plan, 'dismissed-plan-event', 'plan.completed');
-    assert.equal(storage.getChatPlan(threadId)?.id, plan.id);
+    assert.equal(storage.getChatPlan(threadId), undefined);
     const current = storage.getChatThread(threadId)!;
     storage.saveChatThread({ ...current, dismissedPlanMessageIds: [plan.id] });
     storage.close();
@@ -5102,3 +5125,274 @@ test('simulator generation allocation survives closing and reopening storage', (
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+function planRequestFixture() {
+  const directory = mkdtempSync(join(tmpdir(), 'hearth-plan-request-'));
+  const path = join(directory, 'runtime.sqlite3');
+  const storage = new RuntimeStorage(path);
+  const now = '2026-01-01T00:00:00.000Z';
+  const projectId = ProjectIdSchema.parse('project-plan-request');
+  const workspaceId = WorkspaceIdSchema.parse('workspace-plan-request');
+  storage.saveProject({
+    id: projectId,
+    name: 'Plan',
+    rootPath: directory,
+    vcs: 'git',
+    createdAt: now,
+    updatedAt: now,
+  });
+  storage.syncWorkspaces(projectId, [
+    {
+      id: workspaceId,
+      projectId,
+      path: directory,
+      branch: 'main',
+      head: 'abc',
+      isMainWorktree: true,
+      availability: 'available',
+    },
+  ]);
+  const thread = storage.createChatThread(
+    ChatThreadSchema.parse({
+      id: 'thread-plan-request',
+      workspaceId,
+      title: 'Plan',
+      providerInstanceId: 'codex',
+      modelId: 'gpt-5',
+      runtimeMode: 'provider-default',
+      interactionMode: 'plan',
+      status: 'idle',
+      activeTurnId: null,
+      messageCount: 0,
+      draft: '',
+      configurationLocked: true,
+      createdAt: now,
+      updatedAt: now,
+      turnConfiguration: {
+        providerInstanceId: 'codex',
+        modelId: 'gpt-5',
+        runtimeMode: 'provider-default',
+        interactionMode: 'plan',
+      },
+      latestTurn: {
+        turnId: 'turn-plan-request',
+        state: 'done',
+        requestedAt: now,
+        startedAt: now,
+        completedAt: now,
+        assistantMessageId: 'plan-request-message',
+      },
+    }),
+  );
+  const turnId = thread.latestTurn!.turnId;
+  const plan = ChatMessageSchema.parse({
+    id: 'plan-request-message',
+    threadId: thread.id,
+    turnId,
+    logicalTurnId: turnId,
+    ordinal: 1,
+    role: 'assistant',
+    proposedPlan: true,
+    content: '# Plan',
+    status: 'done',
+    createdAt: now,
+    updatedAt: now,
+  });
+  storage.saveChatMessageProjection(thread, plan, 'plan-document-event', 'plan.completed');
+  const message = (id: string, target = thread.id) =>
+    ChatMessageSchema.parse({
+      id,
+      threadId: target,
+      ordinal: 2,
+      role: 'user',
+      content: 'Continue',
+      status: 'done',
+      createdAt: now,
+      updatedAt: now,
+    });
+  const accept = (value: ReturnType<typeof message>, commandId = value.id) =>
+    storage.acceptChatTurnCommand({
+      commandId: ChatCommandIdSchema.parse(commandId),
+      messageEventId: `${commandId}:message`,
+      requestEventId: `${commandId}:request`,
+      message: value,
+    });
+  return { storage, path, directory, thread, turnId, plan, now, message, accept };
+}
+
+test('plan requests survive reopening and consumed requests cannot replay or close a newer request', () => {
+  const f = planRequestFixture();
+  let storage = f.storage;
+  try {
+    assert.equal(storage.getChatPlan(f.thread.id), undefined);
+    const pending = storage.createChatPlanRequest(f.thread.id, f.turnId).pendingPlanRequest!;
+    assert.equal(storage.getChatPlan(f.thread.id)?.id, f.plan.id);
+    assert.equal(storage.navigation.get(f.thread.id)?.planReady, true);
+    storage.close();
+    storage = new RuntimeStorage(f.path);
+    assert.deepEqual(storage.getChatThread(f.thread.id)?.pendingPlanRequest, pending);
+    storage.dismissChatPlanRequest(f.thread.id, f.plan.id, 'stale-request');
+    assert.equal(storage.getChatPlan(f.thread.id)?.id, f.plan.id);
+    storage.dismissChatPlanRequest(f.thread.id, f.plan.id, pending.id);
+    assert.equal(storage.navigation.get(f.thread.id)?.planReady, false);
+    storage.dismissChatPlanRequest(f.thread.id, f.plan.id, pending.id);
+    assert.equal(
+      storage.createChatPlanRequest(f.thread.id, f.turnId).pendingPlanRequest,
+      undefined,
+    );
+    const nextTurn = TurnIdSchema.parse('next-plan-turn');
+    storage.saveChatThread({
+      ...storage.getChatThread(f.thread.id)!,
+      latestTurn: { ...f.thread.latestTurn!, turnId: nextTurn },
+    });
+    storage.saveChatMessageProjection(
+      storage.getChatThread(f.thread.id)!,
+      {
+        ...f.plan,
+        id: ChatMessageIdSchema.parse('new-plan-message'),
+        turnId: nextTurn,
+        logicalTurnId: nextTurn,
+        ordinal: 3,
+      },
+      'new-plan-document',
+      'plan.completed',
+    );
+    const newer = storage.createChatPlanRequest(f.thread.id, nextTurn).pendingPlanRequest!;
+    storage.dismissChatPlanRequest(f.thread.id, f.plan.id, pending.id);
+    assert.deepEqual(storage.getChatThread(f.thread.id)?.pendingPlanRequest, newer);
+  } finally {
+    storage.close();
+    rmSync(f.directory, { recursive: true, force: true });
+  }
+});
+
+test('only successful plan-mode turns with a valid current document create requests', () => {
+  const f = planRequestFixture();
+  try {
+    for (const patch of [
+      {
+        turnConfiguration: { ...f.thread.turnConfiguration!, interactionMode: 'default' as const },
+      },
+      { latestTurn: { ...f.thread.latestTurn!, state: 'failed' as const } },
+      { latestTurn: { ...f.thread.latestTurn!, state: 'interrupted' as const } },
+      { status: 'running' as const },
+      { agentTurn: { logicalTurnId: f.turnId, phase: 'waiting-agents' as const } },
+    ]) {
+      f.storage.saveChatThread({ ...f.thread, ...patch });
+      assert.equal(
+        f.storage.createChatPlanRequest(f.thread.id, f.turnId).pendingPlanRequest,
+        undefined,
+      );
+    }
+    f.storage.saveChatThread(f.thread);
+    assert.equal(
+      f.storage.createChatPlanRequest(f.thread.id, TurnIdSchema.parse('historical-turn'))
+        .pendingPlanRequest,
+      undefined,
+    );
+    f.storage.saveChatMessageProjection(
+      f.thread,
+      { ...f.plan, content: '' },
+      'empty-plan',
+      'plan.completed',
+    );
+    assert.equal(
+      f.storage.createChatPlanRequest(f.thread.id, f.turnId).pendingPlanRequest,
+      undefined,
+    );
+    f.storage.saveChatMessageProjection(
+      f.thread,
+      { ...f.plan, interrupted: true },
+      'interrupted-plan',
+      'plan.completed',
+    );
+    assert.equal(
+      f.storage.createChatPlanRequest(f.thread.id, f.turnId).pendingPlanRequest,
+      undefined,
+    );
+    f.storage.saveChatMessageProjection(f.thread, f.plan, 'valid-plan', 'plan.completed');
+    assert.ok(f.storage.createChatPlanRequest(f.thread.id, f.turnId).pendingPlanRequest);
+  } finally {
+    f.storage.close();
+    rmSync(f.directory, { recursive: true, force: true });
+  }
+});
+
+test('ordinary accepted messages supersede requests without approving them and rejection preserves them', () => {
+  const f = planRequestFixture();
+  try {
+    const pending = f.storage.createChatPlanRequest(f.thread.id, f.turnId).pendingPlanRequest!;
+    f.storage.saveChatThread({ ...f.storage.getChatThread(f.thread.id)!, status: 'running' });
+    assert.throws(() => f.accept(f.message('rejected-message')), /current turn/);
+    assert.deepEqual(f.storage.getChatThread(f.thread.id)?.pendingPlanRequest, pending);
+    f.storage.saveChatThread({ ...f.storage.getChatThread(f.thread.id)!, status: 'idle' });
+    f.accept({ ...f.message('notification-message'), source: 'agent-notification' });
+    assert.deepEqual(f.storage.getChatThread(f.thread.id)?.pendingPlanRequest, pending);
+    f.storage.saveChatThread({ ...f.storage.getChatThread(f.thread.id)!, status: 'idle' });
+    f.accept(f.message('follow-up-message'));
+    assert.equal(f.storage.getChatThread(f.thread.id)?.pendingPlanRequest, undefined);
+    assert.equal(f.storage.getChatThread(f.thread.id)?.implementedPlans, undefined);
+    assert.equal(
+      f.storage.createChatPlanRequest(f.thread.id, f.turnId).pendingPlanRequest,
+      undefined,
+    );
+  } finally {
+    f.storage.close();
+    rmSync(f.directory, { recursive: true, force: true });
+  }
+});
+
+for (const newChat of [false, true]) {
+  test(`plan implementation atomically consumes its request and supports command replay (new Chat: ${newChat})`, () => {
+    const f = planRequestFixture();
+    try {
+      const pending = f.storage.createChatPlanRequest(f.thread.id, f.turnId).pendingPlanRequest!;
+      const targetId = newChat ? ThreadIdSchema.parse('plan-implementation-target') : f.thread.id;
+      if (newChat)
+        f.storage.createChatThread({
+          ...f.thread,
+          id: targetId,
+          pendingPlanRequest: undefined,
+          latestTurn: null,
+          interactionMode: 'default',
+        });
+      const message = {
+        ...f.message('implementation-message', targetId),
+        document: {
+          version: 1 as const,
+          contexts: [],
+          images: [],
+          sourcePlan: { threadId: f.thread.id, messageId: f.plan.id, requestId: pending.id },
+        },
+      };
+      assert.throws(
+        () =>
+          f.accept({
+            ...message,
+            document: {
+              ...message.document,
+              sourcePlan: { ...message.document.sourcePlan, requestId: 'stale' },
+            },
+          }),
+        /no longer available/,
+      );
+      assert.equal(f.storage.getChatMessage(message.id), undefined);
+      assert.deepEqual(f.storage.getChatThread(f.thread.id)?.pendingPlanRequest, pending);
+      const result = f.accept(message);
+      assert.equal(result.replayed, false);
+      assert.equal(f.storage.getChatThread(f.thread.id)?.pendingPlanRequest, undefined);
+      assert.deepEqual(f.storage.getChatThread(f.thread.id)?.implementedPlans, [
+        { messageId: f.plan.id, targetThreadId: targetId, targetMessageId: message.id },
+      ]);
+      assert.equal(f.accept(message).replayed, true);
+      assert.equal(f.storage.getChatThread(f.thread.id)?.implementedPlans?.length, 1);
+      assert.throws(
+        () => f.accept({ ...message, id: ChatMessageIdSchema.parse('second-implementation') }),
+        /current turn|no longer available/,
+      );
+    } finally {
+      f.storage.close();
+      rmSync(f.directory, { recursive: true, force: true });
+    }
+  });
+}

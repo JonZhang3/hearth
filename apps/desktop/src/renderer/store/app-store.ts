@@ -1298,6 +1298,9 @@ export const useAppStore = create<AppStore>()((set, get) => {
             codeBlockScrollLeft: current?.codeBlockScrollLeft ?? new Map(),
             dismissedPlanMessageId:
               current?.dismissedPlanMessageId &&
+              snapshot.thread.pendingPlanRequest?.messageId === current.dismissedPlanMessageId &&
+              snapshot.thread.pendingPlanRequest.id ===
+                current.snapshot?.thread.pendingPlanRequest?.id &&
               !snapshot.thread.dismissedPlanMessageIds?.includes(current.dismissedPlanMessageId)
                 ? current.dismissedPlanMessageId
                 : undefined,
@@ -2636,11 +2639,6 @@ export const useAppStore = create<AppStore>()((set, get) => {
           appendMismatch ||
           !snapshot ||
           current?.requiredSnapshotSequence !== undefined;
-        const dismissedPlans = event.thread.dismissedPlanMessageIds ?? [];
-        const previousDismissedPlans = snapshot?.thread.dismissedPlanMessageIds ?? [];
-        const sameDismissedPlans =
-          dismissedPlans.length === previousDismissedPlans.length &&
-          dismissedPlans.every((id, index) => id === previousDismissedPlans[index]);
         const nextSnapshot = snapshot
           ? {
               ...snapshot,
@@ -2649,15 +2647,13 @@ export const useAppStore = create<AppStore>()((set, get) => {
               messages,
               activities,
               agents: upsert(snapshot.agents ?? [], event.agents),
-              activePlan:
-                messages === snapshot.messages && sameDismissedPlans
-                  ? snapshot.activePlan
-                  : messages.findLast(
-                      (message) =>
-                        message.proposedPlan &&
-                        message.status === 'done' &&
-                        !event.thread.dismissedPlanMessageIds?.includes(message.id),
-                    ),
+              activePlan: event.thread.pendingPlanRequest
+                ? event.activePlan === undefined
+                  ? snapshot.thread.pendingPlanRequest?.id === event.thread.pendingPlanRequest.id
+                    ? snapshot.activePlan
+                    : undefined
+                  : (event.activePlan ?? undefined)
+                : undefined,
               pendingInteractions:
                 activities === snapshot.activities
                   ? snapshot.pendingInteractions
@@ -2687,6 +2683,9 @@ export const useAppStore = create<AppStore>()((set, get) => {
               ...current,
               dismissedPlanMessageId:
                 current?.dismissedPlanMessageId &&
+                event.thread.pendingPlanRequest?.messageId === current.dismissedPlanMessageId &&
+                event.thread.pendingPlanRequest.id ===
+                  current.snapshot?.thread.pendingPlanRequest?.id &&
                 !event.thread.dismissedPlanMessageIds?.includes(current.dismissedPlanMessageId)
                   ? current.dismissedPlanMessageId
                   : undefined,
@@ -3201,6 +3200,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
       if (
         !source?.providerInstanceId ||
         !source.modelId ||
+        source.pendingPlanRequest?.messageId !== messageId ||
         source.status === 'running' ||
         current?.mutation ||
         current?.planSubmission ||
@@ -3298,12 +3298,19 @@ export const useAppStore = create<AppStore>()((set, get) => {
           content: newChat
             ? `Implement the following plan:\n\n${markdown}`
             : 'Proceed with the plan above.',
-          document: { version: 1, contexts: [], images: [], sourcePlan: { threadId, messageId } },
+          document: {
+            version: 1,
+            contexts: [],
+            images: [],
+            sourcePlan: { threadId, messageId, requestId: source.pendingPlanRequest?.id },
+          },
           createdAt,
           allowQueue: false,
         });
         reconcilePlanSubmissions();
       } catch (reason) {
+        if (/CHAT_PLAN_UNAVAILABLE|This plan is no longer available/.test(errorMessage(reason)))
+          await refreshChatThread(threadId).catch(() => undefined);
         // Record the destination even when creation succeeds but submission fails.
         set((state) => {
           const latest = state.chatThreads[threadId];
@@ -3339,7 +3346,11 @@ export const useAppStore = create<AppStore>()((set, get) => {
           : state;
       });
       try {
-        await window.hearth.chat.action(threadId, { action: 'plan.dismiss', messageId });
+        await window.hearth.chat.action(threadId, {
+          action: 'plan.dismiss',
+          messageId,
+          requestId: current.snapshot.thread.pendingPlanRequest?.id,
+        });
       } catch (reason) {
         set((state) => {
           const latest = state.chatThreads[threadId];

@@ -227,6 +227,8 @@ export type ProviderAccountUsageUpdatedEvent = z.infer<
 export const ChatUpdatedEventSchema = z.object({
   eventId: z.string().min(1),
   type: z.literal('chat.updated'),
+  /** Authoritative plan content, independent of the loaded Timeline page. */
+  activePlan: ChatMessageSchema.nullable().optional(),
   turnChanges: z
     .object({ turnId: TurnIdSchema, revision: z.number().int().nonnegative() })
     .optional(),

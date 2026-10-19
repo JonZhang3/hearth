@@ -1577,14 +1577,7 @@
       "custom": "自訂",
       "reset": "重設",
       "resetAll": "還原目前配色",
-      "accentNames": [
-        "橙色",
-        "藍色",
-        "綠色",
-        "紫色",
-        "粉色",
-        "黃色"
-      ]
+      "accentNames": ["橙色", "藍色", "綠色", "紫色", "粉色", "黃色"]
     },
     "mcp": {
       "description": "管理各個智能體 Provider 的使用者層級 MCP 設定。",
@@ -2046,6 +2039,7 @@
     "workspaceUnavailable": "此工作區暫時無法使用，請重新開啟後重試。"
   },
   "userErrors": {
+    "planUnavailable": "此計畫已無需確認，請查看最新對話。",
     "simulatorDisconnected": "裝置已中斷連線，請重新選取裝置連線。",
     "simulatorInUse": "此裝置正在另一段對話中使用。",
     "simulatorLimit": "最多可連接四台裝置，請先中斷一台。",

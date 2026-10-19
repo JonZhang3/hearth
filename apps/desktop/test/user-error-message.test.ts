@@ -23,6 +23,10 @@ test('error presentation preserves actionable distinctions in every supported la
       t('userErrors.outcomeUnknown'),
     );
     expect(present('CHAT_WRITER_CONFLICT')).toBe(t('userErrors.busy'));
+    expect(present('CHAT_PLAN_UNAVAILABLE')).toBe(t('userErrors.planUnavailable'));
+    expect(present(new Error('This plan is no longer available.'))).toBe(
+      t('userErrors.planUnavailable'),
+    );
     expect(
       present({ code: 'CHAT_ARCHIVE_BUSY', message: 'Finish the active task before archiving.' }),
     ).toBe(t('userErrors.archiveBusy'));

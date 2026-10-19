@@ -4,6 +4,7 @@ import {
   ChatActivitySchema,
   ChatAgentDescriptorSchema,
   ChatMessageSchema,
+  ChatMessageIdSchema,
   ChatThreadSchema,
   ProjectIdSchema,
   ProviderAccountIdSchema,
@@ -2662,6 +2663,10 @@ describe('Chat Plan dismissal', () => {
       updatedAt: now,
     });
     const storage = {
+      dismissChatPlanRequest: () => {
+        thread = { ...thread, pendingPlanRequest: undefined, dismissedPlanMessageIds: [plan.id] };
+        return thread;
+      },
       getChatThread: () => thread,
       getChatSnapshot: () => ({ thread, messages: [plan], activities: [] }),
       getChatPlan: () => (thread.dismissedPlanMessageIds?.includes(plan.id) ? undefined : plan),
@@ -2714,6 +2719,10 @@ describe('Chat Plan implementation', () => {
           id: threadId,
           workspaceId: input.workspaceId,
           title: 'Plan',
+          pendingPlanRequest:
+            threadId === input.sourceThreadId
+              ? { id: 'request-plan', messageId: plan.id, turnId: 'plan-turn' }
+              : undefined,
           providerInstanceId,
           modelId: 'gpt-5.6',
           runtimeMode: 'provider-default',
@@ -3069,6 +3078,7 @@ describe('Agent history import', () => {
     const workspaceId = WorkspaceIdSchema.parse('workspace-history-import');
     const providerInstanceId = ProviderInstanceIdSchema.parse('codex');
     const createdAt = '2026-01-01T00:00:00.000Z';
+    let activated = false;
     let importedThread: ChatThread | undefined;
     let importedSession: ProviderSession | undefined;
     let importedMessages: ChatMessage[] = [];
@@ -3087,7 +3097,7 @@ describe('Agent history import', () => {
         path: '/tmp/history-import',
         availability: 'available',
       }),
-      getProviderHistoryThread: () => undefined,
+      getProviderHistoryThread: () => importedThread?.id,
       getProviderTurnIdByNativeTurn: () => undefined,
       getProviderHistoryBinding: () =>
         importedThread
@@ -3097,7 +3107,7 @@ describe('Agent history import', () => {
               nativeSessionId: 'native-history',
               threadId: importedThread.id,
               synchronizedAt: createdAt,
-              activatedAt: null,
+              activatedAt: activated ? createdAt : null,
               nativeUpdatedAt: createdAt,
               lastSyncError: null,
             }
@@ -3318,6 +3328,8 @@ describe('Agent history import', () => {
       snapshots as never,
     );
 
+    expect(result.snapshot.thread.pendingPlanRequest).toBeUndefined();
+    expect(result.snapshot.activePlan).toBeUndefined();
     expect(result.snapshot.thread.status).toBe('idle');
     expect(result.snapshot.thread.activeTurnId).toBeNull();
     expect(result.snapshot.thread.title.length).toBe(160);
@@ -3345,6 +3357,18 @@ describe('Agent history import', () => {
     expect(importedSession?.status).toBe('interrupted');
     expect(historyInvalidated).toBe(true);
 
+    const restoreInput = {
+      workspaceId,
+      providerInstanceId,
+      sessionKey: Buffer.from(JSON.stringify({ id: 'native-history' })).toString('base64url'),
+      tabId: 'history-tab',
+      targetGroupId: workspaceSession.focusedGroupId,
+    };
+    const restored = await manager.importProviderHistory(restoreInput, snapshots as never);
+    expect(restored.snapshot.thread.id).toBe(result.snapshot.thread.id);
+    expect(restored.snapshot.thread.pendingPlanRequest).toBeUndefined();
+    expect(restored.snapshot.activePlan).toBeUndefined();
+
     transcriptVersion = 1;
     const barrier = Promise.withResolvers<void>();
     historyReadBarrier = barrier.promise;
@@ -3357,7 +3381,7 @@ describe('Agent history import', () => {
         ): Promise<unknown>;
       }
     ).synchronizeImportedProviderHistory(importedThread!.id, true);
-    while (historyReadStarted < 3) await Promise.resolve();
+    while (historyReadStarted < 4) await Promise.resolve();
     importedThread = ChatThreadSchema.parse({
       ...importedThread!,
       title: 'Chosen title',
@@ -3369,12 +3393,23 @@ describe('Agent history import', () => {
     barrier.resolve();
     await expect(synchronization).rejects.toThrow('conversation changed');
 
-    expect(importCount).toBe(1);
+    expect(importCount).toBe(2);
     expect(importedThread).toMatchObject({
       title: 'Chosen title',
       manualTitle: true,
       usage: { usedTokens: 10 },
     });
+
+    activated = true;
+    const request = {
+      id: 'local-plan-request',
+      messageId: ChatMessageIdSchema.parse('local-plan'),
+      turnId: TurnIdSchema.parse('local-plan-turn'),
+    };
+    importedThread = { ...importedThread!, pendingPlanRequest: request };
+    const activatedRestore = await manager.importProviderHistory(restoreInput, snapshots as never);
+    expect(activatedRestore.snapshot.thread.pendingPlanRequest).toEqual(request);
+    expect(importCount).toBe(2);
 
     manager.close();
     eventBus.close();
@@ -3490,6 +3525,7 @@ describe('Chat Sidebar summaries', () => {
       id: threadId,
       workspaceId,
       title: 'Plan',
+      pendingPlanRequest: { id: 'sidebar-plan-request', messageId: 'sidebar-plan-message', turnId },
       providerInstanceId,
       modelId: 'claude-sonnet',
       runtimeMode: 'provider-default',
@@ -4583,3 +4619,103 @@ test('Runtime close flushes received content and interrupts active resident Chat
   expect(calls).toEqual(['flush', active, 'flush']);
   bus.close();
 });
+
+for (const mode of ['plan', 'default'] as const) {
+  test(`only a live completed plan turn requests a decision (mode: ${mode})`, () => {
+    const now = '2026-01-01T00:00:00.000Z';
+    const turnId = TurnIdSchema.parse('decision-turn');
+    let thread = ChatThreadSchema.parse({
+      id: 'decision-thread',
+      workspaceId: 'decision-workspace',
+      providerInstanceId: 'codex',
+      modelId: 'gpt-5',
+      title: 'Decision',
+      runtimeMode: 'provider-default',
+      interactionMode: mode,
+      configurationLocked: true,
+      status: 'running',
+      activeTurnId: turnId,
+      agentTurn: { logicalTurnId: turnId, phase: 'provider-running' },
+      turnConfiguration: {
+        providerInstanceId: 'codex',
+        modelId: 'gpt-5',
+        runtimeMode: 'provider-default',
+        interactionMode: mode,
+      },
+      messageCount: 1,
+      draft: '',
+      createdAt: now,
+      updatedAt: now,
+    });
+    let message = ChatMessageSchema.parse({
+      id: 'decision-plan',
+      threadId: thread.id,
+      turnId,
+      ordinal: 0,
+      role: 'assistant',
+      proposedPlan: true,
+      content: '# Plan',
+      status: 'done',
+      createdAt: now,
+      updatedAt: now,
+    });
+    let requests = 0;
+    let sequence = 0;
+    const storage = {
+      getChatThread: () => thread,
+      getChatSnapshot: () => ({ thread, messages: [message], activities: [] }),
+      getChatThreadSequence: () => sequence,
+      getChatPlan: () => (thread.pendingPlanRequest ? message : undefined),
+      listPendingChatActivities: () => [],
+      saveChatThread: (next: ChatThread) => {
+        thread = next;
+        sequence++;
+        return thread;
+      },
+      saveChatMessageProjection: (next: ChatThread, value: ChatMessage) => {
+        thread = next;
+        message = value;
+        sequence++;
+      },
+      createChatPlanRequest: (_id: ThreadId, _turn: TurnId, next: ChatThread) => {
+        expect(next.latestTurn?.state).toBe('done');
+        expect(next.activeTurnId).toBeNull();
+        requests++;
+        thread = {
+          ...next,
+          pendingPlanRequest: { id: 'decision-request', messageId: message.id, turnId },
+        };
+        sequence++;
+        return thread;
+      },
+    };
+    const bus = new RuntimeEventBus(RuntimeInstanceIdSchema.parse('decision-runtime'));
+    const manager = new ChatManager(storage as never, {} as never, bus);
+    let authoritativePlan: unknown;
+    bus.on(({ event }) => {
+      if (event.type === 'chat.updated') authoritativePlan = event.activePlan;
+    });
+    const completed = {
+      eventId: 'decision-completed',
+      type: 'turn.completed' as const,
+      threadId: thread.id,
+      turnId,
+      provider: 'codex' as const,
+      providerInstanceId: ProviderInstanceIdSchema.parse('codex'),
+      createdAt: now,
+      payload: {},
+    };
+    try {
+      bus.publish(completed);
+      expect(requests).toBe(mode === 'plan' ? 1 : 0);
+      expect(authoritativePlan).toEqual(mode === 'plan' ? message : null);
+      thread = { ...thread, pendingPlanRequest: undefined };
+      bus.publish({ ...completed, eventId: 'decision-completed-replay' });
+      expect(requests).toBe(mode === 'plan' ? 1 : 0);
+      expect(authoritativePlan).toBeNull();
+    } finally {
+      manager.close();
+      bus.close();
+    }
+  });
+}

@@ -103,7 +103,13 @@ export const ChatDraftDocumentSchema = z.object({
     )
     .max(100)
     .optional(),
-  sourcePlan: z.object({ threadId: z.string().min(1), messageId: z.string().min(1) }).optional(),
+  sourcePlan: z
+    .object({
+      threadId: z.string().min(1),
+      messageId: z.string().min(1),
+      requestId: z.string().min(1).optional(),
+    })
+    .optional(),
   nativeCommand: z.string().min(1).max(256).optional(),
   interactions: z
     .record(
@@ -177,7 +183,11 @@ export const ChatActionSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('image.read'), id: z.string().uuid() }),
   z.object({ action: z.literal('resources') }),
   z.object({ action: z.literal('files.search'), query: z.string().max(512) }),
-  z.object({ action: z.literal('plan.dismiss'), messageId: z.string().min(1) }),
+  z.object({
+    action: z.literal('plan.dismiss'),
+    messageId: z.string().min(1),
+    requestId: z.string().min(1).optional(),
+  }),
   z.object({ action: z.literal('mcp.status') }),
 ]);
 export type ChatAction = z.infer<typeof ChatActionSchema>;

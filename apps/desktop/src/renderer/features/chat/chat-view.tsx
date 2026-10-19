@@ -346,6 +346,7 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
   const activePlan = snapshot?.activePlan;
   const actionablePlan =
     activePlan &&
+    snapshot?.thread.pendingPlanRequest?.messageId === activePlan.id &&
     !snapshot?.thread.dismissedPlanMessageIds?.includes(activePlan.id) &&
     !snapshot?.thread.implementedPlans?.some((plan) => plan.messageId === activePlan.id)
       ? activePlan

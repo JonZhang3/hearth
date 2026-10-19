@@ -1225,6 +1225,7 @@ export class ChatManager {
       status: existing?.status ?? 'idle',
       activeTurnId: null,
       latestTurn: existing?.latestTurn ?? null,
+      pendingPlanRequest: undefined,
       messageCount: existing?.messageCount ?? 0,
       nextOrdinal: existing?.nextOrdinal ?? 0,
       draft: existing?.draft ?? '',
@@ -1349,6 +1350,7 @@ export class ChatManager {
       const thread = ChatThreadSchema.parse({
         ...existing,
         title: existing.manualTitle ? existing.title : this.historyTitle(transcript.session.title),
+        pendingPlanRequest: undefined,
         modelId: selection.model,
         modelOptions:
           existing.modelId === selection.model ? existing.modelOptions : selection.options,
@@ -2482,6 +2484,7 @@ export class ChatManager {
         failedComposerMessageIds: undefined,
         composerSubmissions: undefined,
         messageQueue: undefined,
+        pendingPlanRequest: undefined,
         implementedPlans: undefined,
         dismissedPlanMessageIds: undefined,
         usage: undefined,
@@ -3361,6 +3364,7 @@ export class ChatManager {
           failedComposerMessageIds: undefined,
           composerSubmissions: undefined,
           messageQueue: undefined,
+          pendingPlanRequest: undefined,
           implementedPlans: undefined,
           dismissedPlanMessageIds: projected.messages
             .filter((item) => item.value.proposedPlan || extractProposedPlan(item.value.content))
@@ -4674,10 +4678,7 @@ export class ChatManager {
           thread.activeTurnId ?? undefined,
         );
         const session = this.storage.getSession(thread.id);
-        const planReady =
-          (thread.turnConfiguration?.interactionMode ?? thread.interactionMode) === 'plan' &&
-          thread.latestTurn?.state === 'done' &&
-          this.storage.hasCompletedChatPlan(thread.id, thread.latestTurn.turnId);
+        const planReady = Boolean(thread.pendingPlanRequest);
         return [
           this.projectAgentSummary(
             {
@@ -4708,10 +4709,7 @@ export class ChatManager {
     const tab = workspace.tabs.find(
       (candidate) => candidate.kind === 'chat' && candidate.threadId === thread.id,
     );
-    const planReady =
-      row.planReady &&
-      (thread.turnConfiguration?.interactionMode ?? thread.interactionMode) === 'plan' &&
-      thread.latestTurn?.state === 'done';
+    const planReady = Boolean(thread.pendingPlanRequest);
     const activity: WorkspaceAgentActivity = row.permission
       ? 'waiting-permission'
       : row.input
@@ -5282,30 +5280,11 @@ export class ChatManager {
       });
     if (input.action === 'plan.dismiss')
       return this.enqueue(threadId, async () => {
-        const current = this.requireActiveThread(threadId);
-        const messageId = ChatMessageIdSchema.parse(input.messageId);
-        if (current.status === 'running')
-          throw new HearthRuntimeError(
-            'TURN_ALREADY_ACTIVE',
-            'Stop the current turn before dismissing its plan.',
-          );
-        if (current.dismissedPlanMessageIds?.includes(messageId)) {
-          return { action: 'plan.dismiss', sequence: this.storage.getChatThreadSequence(threadId) };
-        }
-        const plan = this.storage.getChatPlan(threadId);
-        if (plan?.id !== messageId)
-          throw new HearthRuntimeError(
-            'CHAT_PLAN_UNAVAILABLE',
-            'This plan is no longer available.',
-          );
-        const next = this.storage.saveChatThread(
-          ChatThreadSchema.parse({
-            ...current,
-            dismissedPlanMessageIds: [...(current.dismissedPlanMessageIds ?? []), plan.id].slice(
-              -100,
-            ),
-            updatedAt: new Date().toISOString(),
-          }),
+        this.requireActiveThread(threadId);
+        const next = this.storage.dismissChatPlanRequest(
+          threadId,
+          ChatMessageIdSchema.parse(input.messageId),
+          input.requestId,
         );
         this.publish(next);
         return { action: 'plan.dismiss', sequence: this.storage.getChatThreadSequence(threadId) };
@@ -5539,7 +5518,10 @@ export class ChatManager {
         source.threadId !== owner.id ||
         owner.workspaceId !== before.workspaceId ||
         owner.dismissedPlanMessageIds?.includes(source.id) ||
-        (this.storage.getChatPlan?.(owner.id)?.id ?? source.id) !== source.id ||
+        owner.pendingPlanRequest?.messageId !== source.id ||
+        (input.document.sourcePlan.requestId &&
+          owner.pendingPlanRequest.id !== input.document.sourcePlan.requestId) ||
+        this.storage.getChatPlan?.(owner.id)?.id !== source.id ||
         source.status !== 'done' ||
         source.interrupted ||
         !markdown ||
@@ -5614,6 +5596,12 @@ export class ChatManager {
       };
     const thread = accepted.thread;
     this.publish(thread, 'immediate', { messages: [message] });
+    if (input.document?.sourcePlan && input.document.sourcePlan.threadId !== thread.id) {
+      const owner = this.storage.getChatThread(
+        ThreadIdSchema.parse(input.document.sourcePlan.threadId),
+      );
+      if (owner) this.publish(owner);
+    }
     // Edits also accept turns directly, without passing through send's policy binding.
     this.providers.plugins?.bindInvocation(input.commandId);
     this.enqueueProviderOperation(thread.id, () =>
@@ -6022,24 +6010,6 @@ export class ChatManager {
       }
       const settled = this.storage.getChatThread(thread.id);
       if (settled) this.publish(settled);
-      if (input.document?.sourcePlan) {
-        const source = this.storage.getChatThread(
-          ThreadIdSchema.parse(input.document.sourcePlan.threadId),
-        )!;
-        this.publish(
-          this.storage.saveChatThread({
-            ...source,
-            implementedPlans: [
-              ...(source.implementedPlans ?? []),
-              {
-                messageId: input.document.sourcePlan.messageId,
-                targetThreadId: thread.id,
-                targetMessageId: input.messageId,
-              },
-            ],
-          }),
-        );
-      }
     } catch (error) {
       if (cancelled()) return;
       const pendingSubmission = submission();
@@ -7513,7 +7483,15 @@ export class ChatManager {
         updatedActivities.push(completed);
       }
     }
-    this.storage.saveChatThread(next);
+    if (
+      terminalStatus === 'idle' &&
+      logicalTurnId &&
+      !waitingForAgents &&
+      (thread.activeTurnId || thread.agentTurn) &&
+      thread.turnConfiguration?.interactionMode === 'plan'
+    )
+      next = this.storage.createChatPlanRequest(thread.id, logicalTurnId, next);
+    else this.storage.saveChatThread(next);
     if (terminalStatus === 'failed' || terminalStatus === 'recovery-failed') {
       updatedActivities.push(this.applyActivity(next, event, false));
       next = this.storage.getChatThread(thread.id)!;
@@ -7636,23 +7614,25 @@ export class ChatManager {
           message.role === 'assistant' &&
           message.stream === 'assistant',
       )?.id ?? null;
-    const next = this.storage.saveChatThread(
-      ChatThreadSchema.parse({
-        ...thread,
-        status: 'idle',
-        activeTurnId: null,
-        agentTurn: null,
-        latestTurn: thread.latestTurn
-          ? {
-              ...thread.latestTurn,
-              state: 'done',
-              completedAt,
-              assistantMessageId,
-            }
-          : null,
-        updatedAt: completedAt,
-      }),
-    );
+    let next = ChatThreadSchema.parse({
+      ...thread,
+      status: 'idle',
+      activeTurnId: null,
+      agentTurn: null,
+      latestTurn: thread.latestTurn
+        ? {
+            ...thread.latestTurn,
+            state: 'done',
+            completedAt,
+            assistantMessageId,
+          }
+        : null,
+      updatedAt: completedAt,
+    });
+    next =
+      thread.turnConfiguration?.interactionMode === 'plan'
+        ? this.storage.createChatPlanRequest(thread.id, logicalTurnId, next)
+        : this.storage.saveChatThread(next);
     this.finalizeTurnChanges(next, logicalTurnId);
     this.completions.set(thread.id, `${logicalTurnId}:${completedAt}`);
     const command = this.storage.activeChatAgentCommand?.(thread.id);
@@ -8122,6 +8102,9 @@ export class ChatManager {
       threadId: thread.id,
       sequence: this.storage.getChatThreadSequence(thread.id),
       thread: { ...thread, composerSubmissions: this.storage.listComposerSubmissions?.(thread.id) },
+      activePlan: thread.pendingPlanRequest
+        ? (this.storage.getChatPlan?.(thread.id) ?? null)
+        : null,
       ...patch,
       summaryChange,
     });

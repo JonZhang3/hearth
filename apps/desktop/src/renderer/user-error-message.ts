@@ -28,6 +28,7 @@ const simulatorRules: readonly [RegExp, ErrorKey][] = [
 ];
 
 const rules: readonly [RegExp, ErrorKey][] = [
+  [/\bCHAT_PLAN_UNAVAILABLE\b|This plan is no longer available/, 'userErrors.planUnavailable'],
   [/\bPLUGIN_DISABLED\b|Enable its plugin in Settings/, 'userErrors.pluginDisabled'],
   [
     /\bPLUGIN_NATIVE_COMMAND_CONFLICT\b|Invoke the Hearth skill in a separate message/,

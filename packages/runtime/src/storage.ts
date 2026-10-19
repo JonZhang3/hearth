@@ -4230,7 +4230,7 @@ export class RuntimeStorage {
         return { receipt: existing, thread, replayed: true };
       }
 
-      const current = this.requireChatThread(input.message.threadId);
+      let current = this.requireChatThread(input.message.threadId);
       if (current.archivedAt || current.archiveOperation)
         throw new HearthRuntimeError(
           'CHAT_ARCHIVED',
@@ -4267,6 +4267,66 @@ export class RuntimeStorage {
           'CHAT_SUBMISSION_CANCELLED',
           'This submission has been cancelled.',
         );
+      const sourcePlan = input.message.document?.sourcePlan;
+      if (sourcePlan) {
+        const owner = this.requireChatThread(ThreadIdSchema.parse(sourcePlan.threadId));
+        const request = owner.pendingPlanRequest;
+        if (
+          owner.workspaceId !== current.workspaceId ||
+          owner.archivedAt ||
+          owner.archiveOperation ||
+          owner.status === 'running' ||
+          !request ||
+          request.messageId !== sourcePlan.messageId ||
+          (sourcePlan.requestId && request.id !== sourcePlan.requestId) ||
+          !this.getChatPlan(owner.id)
+        )
+          throw new HearthRuntimeError(
+            'CHAT_PLAN_UNAVAILABLE',
+            'This plan is no longer available for execution.',
+          );
+        const approved = {
+          ...owner,
+          pendingPlanRequest: undefined,
+          implementedPlans: [
+            ...(owner.implementedPlans ?? []),
+            {
+              messageId: sourcePlan.messageId,
+              targetThreadId: current.id,
+              targetMessageId: input.message.id,
+            },
+          ],
+          updatedAt: input.message.createdAt,
+        };
+        this.writeChatThread(approved);
+        this.writeChatEvent(
+          randomUUID(),
+          owner.id,
+          'plan.resolved',
+          {
+            requestId: request.id,
+            outcome: 'approved',
+            targetThreadId: current.id,
+            targetMessageId: input.message.id,
+          },
+          input.message.createdAt,
+        );
+        if (owner.id === current.id) current = approved;
+      }
+      if (
+        input.message.source !== 'agent-notification' &&
+        !input.allowRunning &&
+        current.pendingPlanRequest
+      ) {
+        this.writeChatEvent(
+          randomUUID(),
+          current.id,
+          'plan.resolved',
+          { requestId: current.pendingPlanRequest.id, outcome: 'superseded' },
+          input.message.createdAt,
+        );
+        current = { ...current, pendingPlanRequest: undefined };
+      }
       this.writeChatMessage(input.message);
       const visibleUserMessage = input.message.source !== 'agent-notification';
       // Queue consumption must never erase a draft entered while the preceding Turn was running.
@@ -4940,36 +5000,125 @@ export class RuntimeStorage {
       );
   }
 
-  /** Finds the latest valid plan independently of the loaded Timeline page. */
+  /** Reads only the plan explicitly awaiting a decision, independent of Timeline pagination. */
   getChatPlan(threadId: ThreadId): ChatMessage | undefined {
-    const dismissed = new Set(this.getChatThread(threadId)?.dismissedPlanMessageIds ?? []);
-    const rows = this.database
-      .prepare(
-        `SELECT plan.snapshot_json FROM chat_messages AS plan
-      WHERE plan.thread_id = ?
-        AND json_extract(plan.snapshot_json, '$.role') = 'assistant'
-        AND (json_extract(plan.snapshot_json, '$.proposedPlan') = 1 OR instr(json_extract(plan.snapshot_json, '$.content'), '<proposed_plan>') > 0)
-        AND NOT EXISTS (
-          SELECT 1 FROM chat_messages AS newer
-          WHERE newer.thread_id = plan.thread_id
-            AND json_extract(newer.snapshot_json, '$.role') = 'user'
-            AND COALESCE(json_extract(newer.snapshot_json, '$.source'), 'user') <> 'agent-notification'
-            AND CAST(json_extract(newer.snapshot_json, '$.ordinal') AS INTEGER) > CAST(json_extract(plan.snapshot_json, '$.ordinal') AS INTEGER)
-        )
-      ORDER BY CAST(json_extract(plan.snapshot_json, '$.ordinal') AS INTEGER) DESC`,
-      )
-      .all(threadId);
-    for (const row of rows) {
-      const message = ChatMessageSchema.parse(JSON.parse(String(row.snapshot_json)));
+    const request = this.getChatThread(threadId)?.pendingPlanRequest;
+    if (!request) return undefined;
+    const message = this.getChatMessage(request.messageId);
+    return message?.threadId === threadId &&
+      (message.logicalTurnId ?? message.turnId) === request.turnId &&
+      message.role === 'assistant' &&
+      message.status === 'done' &&
+      !message.interrupted &&
+      (message.proposedPlan ? message.content.trim() : extractProposedPlan(message.content))
+      ? message
+      : undefined;
+  }
+
+  /** Creates at most one request per live completed turn, including after replay or restart. */
+  createChatPlanRequest(
+    threadId: ThreadId,
+    turnId: TurnId,
+    completedThread?: ChatThread,
+  ): ChatThread {
+    this.database.exec('BEGIN IMMEDIATE');
+    try {
+      let thread = this.requireChatThread(threadId);
+      if (completedThread) thread = this.saveChatThread(completedThread);
+      const eventId = `plan-request:${threadId}:${turnId}`;
       if (
-        message.status === 'done' &&
-        !message.interrupted &&
-        (message.proposedPlan ? message.content.trim() : extractProposedPlan(message.content))
+        thread.status === 'idle' &&
+        !thread.activeTurnId &&
+        !thread.agentTurn &&
+        thread.latestTurn?.turnId === turnId &&
+        thread.latestTurn.state === 'done' &&
+        thread.turnConfiguration?.interactionMode === 'plan' &&
+        !this.hasChatEvent(eventId)
       ) {
-        return dismissed.has(message.id) ? undefined : message;
+        const rows = this.database
+          .prepare(
+            `SELECT snapshot_json FROM chat_messages
+          WHERE thread_id = ? AND COALESCE(json_extract(snapshot_json, '$.logicalTurnId'), json_extract(snapshot_json, '$.turnId')) = ?
+          AND json_extract(snapshot_json, '$.role') = 'assistant'
+          AND (json_extract(snapshot_json, '$.proposedPlan') = 1 OR instr(json_extract(snapshot_json, '$.content'), '<proposed_plan>') > 0)
+          ORDER BY CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER) DESC`,
+          )
+          .all(threadId, turnId);
+        const plan = rows
+          .map((row) => ChatMessageSchema.parse(JSON.parse(String(row.snapshot_json))))
+          .find(
+            (message) =>
+              message.status === 'done' &&
+              !message.interrupted &&
+              (message.proposedPlan
+                ? message.content.trim()
+                : extractProposedPlan(message.content)),
+          );
+        if (plan) {
+          if (thread.pendingPlanRequest)
+            this.writeChatEvent(
+              randomUUID(),
+              threadId,
+              'plan.resolved',
+              { requestId: thread.pendingPlanRequest.id, outcome: 'superseded' },
+              thread.updatedAt,
+            );
+          thread = {
+            ...thread,
+            pendingPlanRequest: { id: randomUUID(), messageId: plan.id, turnId },
+          };
+          this.writeChatThread(thread);
+          this.writeChatEvent(
+            eventId,
+            threadId,
+            'plan.requested',
+            { request: thread.pendingPlanRequest },
+            thread.updatedAt,
+          );
+        }
       }
+      this.database.exec('COMMIT');
+      return thread;
+    } catch (error) {
+      this.database.exec('ROLLBACK');
+      throw error;
     }
-    return undefined;
+  }
+
+  /** Closing an obsolete request is harmless and cannot consume a newer proposal. */
+  dismissChatPlanRequest(
+    threadId: ThreadId,
+    messageId: ChatMessageId,
+    requestId?: string,
+  ): ChatThread {
+    this.database.exec('BEGIN IMMEDIATE');
+    try {
+      let thread = this.requireChatThread(threadId);
+      const request = thread.pendingPlanRequest;
+      if (request?.messageId === messageId && (!requestId || request.id === requestId)) {
+        thread = {
+          ...thread,
+          pendingPlanRequest: undefined,
+          dismissedPlanMessageIds: [...(thread.dismissedPlanMessageIds ?? []), messageId].slice(
+            -100,
+          ),
+          updatedAt: new Date().toISOString(),
+        };
+        this.writeChatThread(thread);
+        this.writeChatEvent(
+          randomUUID(),
+          threadId,
+          'plan.resolved',
+          { requestId: request.id, outcome: 'dismissed' },
+          thread.updatedAt,
+        );
+      }
+      this.database.exec('COMMIT');
+      return thread;
+    } catch (error) {
+      this.database.exec('ROLLBACK');
+      throw error;
+    }
   }
 
   /** Rejects replayed projection events before applying their text or output deltas. */
