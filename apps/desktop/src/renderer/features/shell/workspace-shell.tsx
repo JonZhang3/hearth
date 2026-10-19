@@ -587,11 +587,11 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
         ) : null}
         {localDevices && (
           <Button
-            className={TOOLBAR_ICON_BUTTON_CLASS}
+            className="text-muted-foreground"
             aria-label={t('simulator.title')}
             title={t('simulator.title')}
             aria-expanded={devicesVisible}
-            variant="ghost"
+            variant="toggle"
             size="icon-sm"
             onClick={() => void useAppStore.getState().openSimulatorTab(deviceThreadId)}
           >

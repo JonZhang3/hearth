@@ -361,6 +361,10 @@
   );
   --state-selected: color-mix(in oklab, var(--foreground) 7%, transparent);
   --state-active: color-mix(in oklab, var(--foreground) 10%, transparent);
+  /* Derive Toggle selection from the active palette, including live theme changes. */
+  --toggle-selected: color-mix(in oklab, var(--primary) 16%, var(--background));
+  --toggle-selected-hover: color-mix(in oklab, var(--primary) 24%, var(--background));
+  --toggle-foreground: var(--primary);
   --primary-emphasis: var(--primary-hover, color-mix(in oklab, var(--primary), white 7%));
   --primary-press: color-mix(in oklab, var(--primary), black 6%);
   --secondary-hover: color-mix(in oklab, var(--secondary), var(--foreground) 5%);
@@ -535,6 +539,9 @@
   --color-state-hover-solid: var(--state-hover-solid);
   --color-state-selected: var(--state-selected);
   --color-state-active: var(--state-active);
+  --color-toggle-selected: var(--toggle-selected);
+  --color-toggle-selected-hover: var(--toggle-selected-hover);
+  --color-toggle-foreground: var(--toggle-foreground);
   --color-primary-emphasis: var(--primary-emphasis);
   --color-primary-press: var(--primary-press);
   --color-secondary-hover: var(--secondary-hover);

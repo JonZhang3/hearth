@@ -46,6 +46,11 @@ const buttonVariants = cva(
           'aria-expanded:bg-state-selected aria-expanded:text-foreground',
           'active:not-aria-[haspopup]:bg-state-active',
         ],
+        toggle: [
+          'rounded-lg hover:bg-state-hover hover:text-foreground',
+          'aria-pressed:bg-toggle-selected aria-pressed:text-toggle-foreground aria-pressed:hover:bg-toggle-selected-hover',
+          'aria-expanded:bg-toggle-selected aria-expanded:text-toggle-foreground aria-expanded:hover:bg-toggle-selected-hover',
+        ],
         'destructive-ghost': [
           'text-muted-foreground hover:bg-destructive/10 hover:text-destructive',
           'active:not-aria-[haspopup]:bg-destructive/15',
