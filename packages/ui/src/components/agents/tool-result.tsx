@@ -133,7 +133,7 @@ export function ToolResultOutput({
     <AgentCode
       code={children}
       language={language}
-      className={cn('whitespace-pre-wrap break-words text-foreground/80', className)}
+      className={cn('whitespace-pre-wrap break-words text-foreground', className)}
     />
   );
 }
@@ -246,15 +246,15 @@ export function ToolResult({
           {icon ?? <KindIcon kind={kind} />}
         </span>
         <span className="flex min-w-0 flex-1 items-baseline gap-2">
-          <span className="min-w-0 truncate font-medium text-foreground/90">
+          <span className="min-w-0 truncate font-medium text-foreground">
             <ActionSwapRollText value={titleKey}>{title}</ActionSwapRollText>
           </span>
           {meta ? (
-            <span className="shrink-0 text-xs text-muted-foreground/60">
+            <span className="shrink-0 text-xs text-faint-foreground">
               <ActionSwapRollText value={metaKey}>{meta}</ActionSwapRollText>
             </span>
           ) : null}
-          <span className="min-w-0 truncate font-mono text-[11px] text-muted-foreground/55">
+          <span className="min-w-0 truncate font-mono text-[11px] text-faint-foreground">
             <ActionSwapRollText value={toolKey}>{tool}</ActionSwapRollText>
           </span>
         </span>
@@ -271,7 +271,7 @@ export function ToolResult({
           aria-hidden="true"
           animate={{ rotate: currentOpen ? 180 : 0 }}
           transition={reduce ? { duration: 0 } : SPRING_SWAP}
-          className="shrink-0 text-muted-foreground/50 transition-colors group-hover:text-muted-foreground"
+          className="shrink-0 text-faint-foreground transition-colors group-hover:text-muted-foreground"
         >
           <ChevronDown className="size-3.5" />
         </motion.span>
@@ -306,7 +306,7 @@ export function ToolResult({
                     <RotateCcw className="size-3.5" />
                   </ToolResultAction>
                 ) : null}
-                <span className="ml-auto text-[11px] text-muted-foreground/55">
+                <span className="ml-auto text-[11px] text-faint-foreground">
                   <ActionSwapRollText value={status}>{statusLabel}</ActionSwapRollText>
                 </span>
               </div>

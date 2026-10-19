@@ -147,7 +147,7 @@ function ProviderHistoryRow({
               {messageCount !== undefined ? (
                 <>
                   <span aria-hidden="true">·</span>
-                  <span className="shrink-0">
+                  <span className="shrink-0 tabular-nums">
                     {t('providerHistory.messageCount', { count: messageCount })}
                   </span>
                 </>
@@ -273,7 +273,7 @@ function PreviewSection({
                 ? t('providerHistory.userRole')
                 : t('providerHistory.agentRole')}
             </div>
-            <p className="text-foreground/90 line-clamp-4 whitespace-pre-wrap break-words text-xs leading-relaxed">
+            <p className="text-foreground line-clamp-4 whitespace-pre-wrap break-words text-xs leading-relaxed">
               {message.content}
             </p>
           </div>

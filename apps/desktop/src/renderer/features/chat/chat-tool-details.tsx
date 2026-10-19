@@ -173,11 +173,7 @@ function ToolCodeSection({
       }
     >
       <div className={cn(TOOL_OUTPUT_WELL_CLASS, TOOL_OUTPUT_SCROLL_CLASS)}>
-        <AgentCode
-          code={code}
-          language={language}
-          className="min-w-full w-max text-foreground/85"
-        />
+        <AgentCode code={code} language={language} className="min-w-full w-max text-foreground" />
       </div>
     </ToolOutputSection>
   );
@@ -200,7 +196,7 @@ function CommandToolDetails({
     <div className="ml-7 mt-2 min-w-0 space-y-3 pb-1">
       <ToolOutputSection label={t('toolDetails.command')}>
         <div className={cn(TOOL_OUTPUT_WELL_CLASS, 'overflow-x-auto')}>
-          <AgentCode code={command} language="bash" className="min-w-max text-foreground/90" />
+          <AgentCode code={command} language="bash" className="min-w-max text-foreground" />
         </div>
       </ToolOutputSection>
       {output || typeof exitCode === 'number' ? (
@@ -228,7 +224,7 @@ function CommandToolDetails({
               <AgentCode
                 code={output}
                 language={outputLanguage}
-                className="min-w-full w-max text-foreground/85"
+                className="min-w-full w-max text-foreground"
               />
             ) : (
               <span className="text-muted-foreground">{t('chatResponse.done')}</span>

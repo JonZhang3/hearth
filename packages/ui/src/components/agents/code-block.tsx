@@ -124,13 +124,13 @@ export function CodeBlock({
     >
       {showHeader ? (
         <div className="flex h-12 items-center gap-2.5 px-5">
-          <SourceCode aria-hidden="true" className="size-4 shrink-0 text-foreground/85" />
+          <SourceCode aria-hidden="true" className="size-4 shrink-0 text-foreground" />
           {filename ? (
-            <span className="min-w-0 truncate font-mono text-[length:var(--ui-font-size)] text-foreground/80">
+            <span className="min-w-0 truncate font-mono text-[length:var(--ui-font-size)] text-foreground">
               {filename}
             </span>
           ) : null}
-          <span className="text-[length:var(--ui-font-size)] font-medium text-foreground/85">
+          <span className="text-[length:var(--ui-font-size)] font-medium text-foreground">
             {languageLabel(language)}
           </span>
           <span className="ml-auto" />
@@ -177,7 +177,7 @@ export function CodeBlock({
       >
         <pre
           className={cn(
-            'code-font-size !m-0 !rounded-none !bg-transparent !p-0 font-mono text-foreground/85',
+            'code-font-size !m-0 !rounded-none !bg-transparent !p-0 font-mono text-foreground',
             wrap ? 'w-full min-w-0' : 'min-w-max',
           )}
         >

@@ -119,7 +119,7 @@ export function SourceControlHistoryFilter({
     <div className="flex shrink-0 flex-col gap-1.5 px-2 py-1.5">
       <InputGroup>
         <InputGroupAddon>
-          <HugeiconsIcon icon={Search01Icon} aria-hidden="true" strokeWidth={1.75} />
+          <HugeiconsIcon icon={Search01Icon} aria-hidden="true" />
         </InputGroupAddon>
         <InputGroupInput
           value={query}
@@ -148,11 +148,11 @@ export function SourceControlHistoryFilter({
                 className="relative"
                 aria-label={t('sourceControl.historyFilters')}
               >
-                <HugeiconsIcon icon={FilterHorizontalIcon} aria-hidden="true" strokeWidth={1.8} />
+                <HugeiconsIcon icon={FilterHorizontalIcon} aria-hidden="true" />
                 {activeFilterCount ? (
                   <Badge
                     variant="secondary"
-                    className="absolute -top-1 -right-1 h-4 min-w-4 px-1 text-[length:calc(var(--ui-font-size)-3px)]"
+                    className="absolute -top-1 -right-1 h-4 min-w-4 px-1 text-[length:calc(var(--ui-font-size)-3px)] tabular-nums"
                   >
                     {activeFilterCount}
                   </Badge>

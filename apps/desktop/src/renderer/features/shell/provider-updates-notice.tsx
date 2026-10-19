@@ -129,9 +129,9 @@ export function ProviderUpdatesNotice() {
                       {current && latest && current !== latest ? (
                         <HugeiconsIcon
                           icon={ArrowRight02Icon}
-                          strokeWidth={1.75}
                           className="mx-1 inline-block size-3 align-text-bottom"
                           aria-hidden="true"
+                          strokeWidth={2}
                         />
                       ) : null}
                       {current === latest ? '' : latest}

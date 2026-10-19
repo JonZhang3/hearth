@@ -39,7 +39,7 @@ interface FileExplorerRowAdapterOptions {
 /** Returns a stable DOM id for active-descendant focus semantics. */
 /** Shared by the React and pooled DOM rows; state comes from `data-context-active` and `data-ignored`. */
 export const FILE_EXPLORER_ROW_LABEL_CLASS =
-  'flex h-8 w-max min-w-full items-center gap-1 whitespace-nowrap rounded-md bg-background px-2 py-1 text-sm transition-colors hover:bg-state-hover in-data-[focus=true]:bg-state-hover data-context-active:bg-state-selected data-[ignored=true]:text-muted-foreground/60 not-in-data-[folder=true]:ps-7 [&_svg]:pointer-events-none [&_svg]:shrink-0';
+  'flex h-8 w-max min-w-full items-center gap-1 whitespace-nowrap rounded-md bg-background px-2 py-1 text-sm transition-colors hover:bg-state-hover in-data-[focus=true]:bg-state-hover data-context-active:bg-state-selected data-[ignored=true]:text-faint-foreground not-in-data-[folder=true]:ps-7 [&_svg]:pointer-events-none [&_svg]:shrink-0';
 
 export function fileExplorerRowDomId(relativePath: string): string {
   return `file-explorer-row-${encodeURIComponent(relativePath)}`;
@@ -80,18 +80,10 @@ function renderFileExplorerRowSlot() {
         />
       </span>
       <span data-pool-folder>
-        <HugeiconsIcon
-          icon={Folder01Icon}
-          strokeWidth={1.6}
-          className="size-4 text-muted-foreground"
-        />
+        <HugeiconsIcon icon={Folder01Icon} className="size-4 text-muted-foreground" />
       </span>
       <span data-pool-folder-open>
-        <HugeiconsIcon
-          icon={FolderOpenIcon}
-          strokeWidth={1.6}
-          className="size-4 text-muted-foreground"
-        />
+        <HugeiconsIcon icon={FolderOpenIcon} className="size-4 text-muted-foreground" />
       </span>
       <span data-pool-file className="size-4 shrink-0" />
       <span data-pool-name className="shrink-0" />

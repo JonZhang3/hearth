@@ -104,7 +104,7 @@ export function DiffToolbar({
         <span className="truncate" title={tab.title}>
           {tab.collection === 'uncommitted' ? t('diffViewer.uncommitted') : tab.title}
         </span>
-        <span className="shrink-0 text-muted-foreground">{sources.length}</span>
+        <span className="shrink-0 text-muted-foreground tabular-nums">{sources.length}</span>
         {completeStats && (
           <span className="shrink-0 tabular-nums">
             <span className="text-git-added">+{stats.add}</span>{' '}

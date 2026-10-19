@@ -173,6 +173,7 @@ import {
   readSourceControlViewState,
   writeSourceControlViewState,
 } from './source-control-view-state';
+import { EASE_STANDARD_CSS, MOTION_MS } from '@hearth/ui/lib/ease';
 
 export { resolveComparisonTarget } from './source-control-data';
 
@@ -180,10 +181,10 @@ const ROW_HEIGHT = 30;
 const CHANGE_ROW_HEIGHT = 32;
 const CHANGE_TREE_OVERSCAN = 20;
 const CHANGE_TREE_LOOK_AHEAD = 520;
-const CHANGE_AREA_DURATION_MS = 180;
-const SECTION_EXPAND_DURATION_MS = 180;
+const CHANGE_AREA_DURATION_MS = MOTION_MS.slow;
+const SECTION_EXPAND_DURATION_MS = MOTION_MS.slow;
 const WORKTREE_HISTORY_SCOPE = 'worktree';
-const SECTION_COLLAPSE_DURATION_MS = 140;
+const SECTION_COLLAPSE_DURATION_MS = MOTION_MS.base;
 const HISTORY_SEARCH_DEBOUNCE_MS = 250;
 const SOURCE_CONTROL_EVENT_DEBOUNCE_MS = 200;
 const SOURCE_CONTROL_EVENT_MAX_WAIT_MS = 1_000;
@@ -1331,7 +1332,7 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
         ],
         {
           duration: previousLayout.duration,
-          easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+          easing: EASE_STANDARD_CSS,
           fill: 'both',
         },
       ),
@@ -1596,7 +1597,7 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
       }
       const options: KeyframeAnimationOptions = {
         duration: CHANGE_AREA_DURATION_MS,
-        easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+        easing: EASE_STANDARD_CSS,
         fill: 'both',
       };
       const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -2516,9 +2517,9 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                         <span className="inline-flex items-center gap-0.5">
                           <HugeiconsIcon
                             icon={ArrowUp02Icon}
-                            strokeWidth={1.75}
                             className="size-3 shrink-0"
                             aria-hidden="true"
+                            strokeWidth={2}
                           />
                           {formatNumber(compareAhead)}
                         </span>
@@ -2527,9 +2528,9 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                         <span className="inline-flex items-center gap-0.5">
                           <HugeiconsIcon
                             icon={ArrowDown02Icon}
-                            strokeWidth={1.75}
                             className="size-3 shrink-0"
                             aria-hidden="true"
+                            strokeWidth={2}
                           />
                           {formatNumber(compareBehind)}
                         </span>
@@ -2537,7 +2538,7 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                     </span>
                   ) : null}
                   {compareAdditions || compareDeletions ? (
-                    <span className="inline-flex items-center gap-1.5 align-middle">
+                    <span className="inline-flex items-center gap-1.5 align-middle tabular-nums">
                       {compareAdditions ? (
                         <span className="text-git-added">+{formatNumber(compareAdditions)}</span>
                       ) : null}
@@ -2679,7 +2680,6 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                   <HugeiconsIcon
                     icon={MoreHorizontalIcon}
                     data-icon="inline-start"
-                    strokeWidth={1.75}
                     aria-hidden="true"
                   />
                 </Button>
@@ -2694,11 +2694,11 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                     }}
                   >
                     <ContextMenuRadioItem value="tree">
-                      <HugeiconsIcon icon={FolderTreeIcon} strokeWidth={1.8} />
+                      <HugeiconsIcon icon={FolderTreeIcon} />
                       {t('sourceControl.treeView')}
                     </ContextMenuRadioItem>
                     <ContextMenuRadioItem value="list">
-                      <HugeiconsIcon icon={ListIcon} strokeWidth={1.8} />
+                      <HugeiconsIcon icon={ListIcon} />
                       {t('sourceControl.listView')}
                     </ContextMenuRadioItem>
                   </ContextMenuRadioGroup>
@@ -2706,7 +2706,7 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                 <ContextMenuSeparator />
                 <ContextMenuGroup>
                   <ContextMenuItem onSelect={() => void refresh(true)}>
-                    <HugeiconsIcon icon={Refresh01Icon} strokeWidth={1.8} className="size-3.5" />
+                    <HugeiconsIcon icon={Refresh01Icon} className="size-3.5" strokeWidth={2} />
                     {t('common.refresh')}
                   </ContextMenuItem>
                 </ContextMenuGroup>
@@ -2755,7 +2755,6 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                             <HugeiconsIcon
                               icon={primaryActionIcon}
                               data-icon="inline-start"
-                              strokeWidth={1.75}
                               aria-hidden="true"
                             />
                           )}
@@ -2786,21 +2785,21 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                           disabled={!actionPolicy.menu.commitAll}
                           onSelect={() => commit(true)}
                         >
-                          <HugeiconsIcon icon={GitCommitHorizontalIcon} strokeWidth={1.8} />
+                          <HugeiconsIcon icon={GitCommitHorizontalIcon} />
                           {t('sourceControl.commitAll')}
                         </ContextMenuItem>
                         <ContextMenuItem
                           disabled={!actionPolicy.menu.commitPush}
                           onSelect={() => commit(false, 'push')}
                         >
-                          <HugeiconsIcon icon={CloudUploadIcon} strokeWidth={1.8} />
+                          <HugeiconsIcon icon={CloudUploadIcon} />
                           {t('sourceControl.commitPush')}
                         </ContextMenuItem>
                         <ContextMenuItem
                           disabled={!actionPolicy.menu.commitSync}
                           onSelect={() => commit(false, 'sync')}
                         >
-                          <HugeiconsIcon icon={CloudSyncIcon} strokeWidth={1.8} />
+                          <HugeiconsIcon icon={CloudSyncIcon} />
                           {t('sourceControl.commitSync')}
                         </ContextMenuItem>
                       </ContextMenuGroup>
@@ -2811,7 +2810,7 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                           checked={amend}
                           onCheckedChange={(value) => setAmend(value === true)}
                         >
-                          <HugeiconsIcon icon={PencilEdit01Icon} strokeWidth={1.8} />
+                          <HugeiconsIcon icon={PencilEdit01Icon} />
                           {t('sourceControl.amend')}
                         </ContextMenuCheckboxItem>
                         <ContextMenuCheckboxItem
@@ -2819,7 +2818,7 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                           checked={signoff}
                           onCheckedChange={(value) => setSignoff(value === true)}
                         >
-                          <HugeiconsIcon icon={SignatureIcon} strokeWidth={1.8} />
+                          <HugeiconsIcon icon={SignatureIcon} />
                           {t('sourceControl.signoff')}
                         </ContextMenuCheckboxItem>
                       </ContextMenuGroup>
@@ -2829,22 +2828,22 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                           disabled={!actionPolicy.menu.push}
                           onSelect={() => runRemote('push')}
                         >
-                          <HugeiconsIcon icon={CloudUploadIcon} strokeWidth={1.8} />
+                          <HugeiconsIcon icon={CloudUploadIcon} />
                           {t('sourceControl.push')}
                         </ContextMenuItem>
                         <ContextMenuItem
                           disabled={!actionPolicy.menu.forcePush}
                           onSelect={() => runRemote('force-push')}
                         >
-                          <HugeiconsIcon icon={ArrowUpDoubleIcon} strokeWidth={1.8} />
+                          <HugeiconsIcon icon={ArrowUpDoubleIcon} />
                           {t('sourceControl.forcePush')}
                         </ContextMenuItem>
                         <ContextMenuItem disabled>
-                          <HugeiconsIcon icon={GitPullRequestCreateIcon} strokeWidth={1.8} />
+                          <HugeiconsIcon icon={GitPullRequestCreateIcon} />
                           {t('sourceControl.createPr')}
                         </ContextMenuItem>
                         <ContextMenuItem disabled>
-                          <HugeiconsIcon icon={GitPullRequestCreateArrowIcon} strokeWidth={1.8} />
+                          <HugeiconsIcon icon={GitPullRequestCreateArrowIcon} />
                           {t('sourceControl.pushBeforePr')}
                         </ContextMenuItem>
                       </ContextMenuGroup>
@@ -2854,21 +2853,21 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                           disabled={!actionPolicy.menu.pull}
                           onSelect={() => runRemote('pull')}
                         >
-                          <HugeiconsIcon icon={CloudDownloadIcon} strokeWidth={1.8} />
+                          <HugeiconsIcon icon={CloudDownloadIcon} />
                           {t('sourceControl.pull')}
                         </ContextMenuItem>
                         <ContextMenuItem
                           disabled={!actionPolicy.menu.fastForward}
                           onSelect={() => runRemote('fast-forward')}
                         >
-                          <HugeiconsIcon icon={GitFastForwardIcon} strokeWidth={1.8} />
+                          <HugeiconsIcon icon={GitFastForwardIcon} />
                           {t('sourceControl.fastForward')}
                         </ContextMenuItem>
                         <ContextMenuItem
                           disabled={!actionPolicy.menu.sync}
                           onSelect={() => runRemote('sync')}
                         >
-                          <HugeiconsIcon icon={CloudSyncIcon} strokeWidth={1.8} />
+                          <HugeiconsIcon icon={CloudSyncIcon} />
                           {t('sourceControl.sync')}
                         </ContextMenuItem>
                         <ContextMenuItem
@@ -2877,21 +2876,21 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                             target && runBranch({ workspaceId, action: 'rebase', branch: target })
                           }
                         >
-                          <HugeiconsIcon icon={GitRebaseIcon} strokeWidth={1.8} />
+                          <HugeiconsIcon icon={GitRebaseIcon} />
                           {t('sourceControl.rebaseFrom', { branch: target ?? '' })}
                         </ContextMenuItem>
                         <ContextMenuItem
                           disabled={!actionPolicy.menu.fetch}
                           onSelect={() => runRemote('fetch')}
                         >
-                          <HugeiconsIcon icon={Download04Icon} strokeWidth={1.8} />
+                          <HugeiconsIcon icon={Download04Icon} />
                           {t('sourceControl.fetch')}
                         </ContextMenuItem>
                         <ContextMenuItem
                           disabled={!actionPolicy.menu.publish}
                           onSelect={() => runRemote('publish')}
                         >
-                          <HugeiconsIcon icon={CloudPublishIcon} strokeWidth={1.8} />
+                          <HugeiconsIcon icon={CloudPublishIcon} />
                           {t('sourceControl.publishBranch')}
                         </ContextMenuItem>
                       </ContextMenuGroup>
@@ -2960,11 +2959,7 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                     aria-label={t('sourceControl.historyFollowComparison')}
                     onPressedChange={setHistoryFollowComparison}
                   >
-                    <HugeiconsIcon
-                      icon={GitCompareArrowsIcon}
-                      aria-hidden="true"
-                      strokeWidth={1.8}
-                    />
+                    <HugeiconsIcon icon={GitCompareArrowsIcon} aria-hidden="true" />
                   </Toggle>
                 </TooltipTrigger>
                 <TooltipContent side="bottom" sideOffset={4}>
@@ -3001,7 +2996,6 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                     <HugeiconsIcon
                       icon={MoreHorizontalIcon}
                       data-icon="inline-start"
-                      strokeWidth={1.75}
                       aria-hidden="true"
                     />
                   </Button>
@@ -3016,11 +3010,11 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                       }}
                     >
                       <ContextMenuRadioItem value="tree">
-                        <HugeiconsIcon icon={FolderTreeIcon} strokeWidth={1.8} />
+                        <HugeiconsIcon icon={FolderTreeIcon} />
                         {t('sourceControl.treeView')}
                       </ContextMenuRadioItem>
                       <ContextMenuRadioItem value="list">
-                        <HugeiconsIcon icon={ListIcon} strokeWidth={1.8} />
+                        <HugeiconsIcon icon={ListIcon} />
                         {t('sourceControl.listView')}
                       </ContextMenuRadioItem>
                     </ContextMenuRadioGroup>
@@ -3170,8 +3164,8 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                         <div className="flex h-full items-center gap-2 px-2 hover:bg-state-hover">
                           <HugeiconsIcon
                             icon={GitBranchIcon}
-                            strokeWidth={1.7}
                             className="size-3.5"
+                            strokeWidth={2}
                           />
                           <span
                             className={cn(
@@ -3197,9 +3191,9 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                             <span className="inline-flex items-center gap-0.5 text-xs tabular-nums text-muted-foreground">
                               <HugeiconsIcon
                                 icon={ArrowUp02Icon}
-                                strokeWidth={1.75}
                                 className="size-3 shrink-0"
                                 aria-hidden="true"
+                                strokeWidth={2}
                               />
                               {formatNumber(branch.ahead)}
                             </span>
@@ -3208,9 +3202,9 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                             <span className="inline-flex items-center gap-0.5 text-xs tabular-nums text-muted-foreground">
                               <HugeiconsIcon
                                 icon={ArrowDown02Icon}
-                                strokeWidth={1.75}
                                 className="size-3 shrink-0"
                                 aria-hidden="true"
+                                strokeWidth={2}
                               />
                               {formatNumber(branch.behind)}
                             </span>
@@ -3232,7 +3226,7 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                             runBranch({ workspaceId, action: 'switch', branch: branch.name })
                           }
                         >
-                          <HugeiconsIcon icon={ArrowLeftRightIcon} strokeWidth={1.8} />
+                          <HugeiconsIcon icon={ArrowLeftRightIcon} />
                           {t('sourceControl.switch')}
                         </ContextMenuItem>
                         <ContextMenuItem
@@ -3242,7 +3236,7 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                             setBranchValue('');
                           }}
                         >
-                          <HugeiconsIcon icon={GitBranchPlusIcon} strokeWidth={1.8} />
+                          <HugeiconsIcon icon={GitBranchPlusIcon} />
                           {t('sourceControl.createFrom')}
                         </ContextMenuItem>
                         <ContextMenuSeparator />
@@ -3252,7 +3246,7 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                             runBranch({ workspaceId, action: 'merge', branch: branch.name })
                           }
                         >
-                          <HugeiconsIcon icon={GitMergeIcon} strokeWidth={1.8} />
+                          <HugeiconsIcon icon={GitMergeIcon} />
                           {t('sourceControl.merge')}
                         </ContextMenuItem>
                         <ContextMenuItem
@@ -3261,7 +3255,7 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                             runBranch({ workspaceId, action: 'rebase', branch: branch.name })
                           }
                         >
-                          <HugeiconsIcon icon={GitRebaseIcon} strokeWidth={1.8} />
+                          <HugeiconsIcon icon={GitRebaseIcon} />
                           {t('sourceControl.rebase')}
                         </ContextMenuItem>
                         {branch.kind === 'local' ? (
@@ -3355,14 +3349,14 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                         <span className="w-3" />
                         <HugeiconsIcon
                           icon={GitBranchIcon}
-                          strokeWidth={1.7}
                           className="size-3.5 text-muted-foreground"
+                          strokeWidth={2}
                         />
                         <span className="truncate">{item.branch}</span>
                       </>
                     ) : (
                       <>
-                        <HugeiconsIcon icon={CloudIcon} strokeWidth={1.7} className="size-3.5" />
+                        <HugeiconsIcon icon={CloudIcon} className="size-3.5" strokeWidth={2} />
                         <span className="truncate font-medium">{item.remote.name}</span>
                         <span className="ms-auto truncate text-xs text-muted-foreground">
                           {item.remote.headBranch}

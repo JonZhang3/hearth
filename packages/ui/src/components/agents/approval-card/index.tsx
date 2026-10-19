@@ -317,7 +317,7 @@ export function ApprovalCard({
               <ActionSwapRollText value={titleKey}>{displayTitle}</ActionSwapRollText>
             </h3>
             {questionMode && interactive ? (
-              <span className="shrink-0 text-xs tabular-nums text-muted-foreground/65">
+              <span className="shrink-0 text-xs tabular-nums text-faint-foreground">
                 {currentStep + 1}/{questions.length}
               </span>
             ) : (

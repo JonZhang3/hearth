@@ -7,13 +7,13 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
+import { EASE_STANDARD_CSS, MOTION_MS } from '@hearth/ui/lib/ease';
 
 export type ReservedSlot = 'hold' | 'collapse';
 
-const SETTLE_EASE_CSS = 'cubic-bezier(0.22, 1, 0.36, 1)';
 /** How long a `collapse` slot takes to close; owners release the slot after this. */
-export const RESERVED_SLOT_COLLAPSE_MS = 260;
-const LAYOUT_SHIFT_MS = 240;
+export const RESERVED_SLOT_COLLAPSE_MS = MOTION_MS.emphasis;
+const LAYOUT_SHIFT_MS = MOTION_MS.emphasis;
 
 interface SidebarVirtualListProps<T> {
   rows: readonly T[];
@@ -159,7 +159,7 @@ export function SidebarVirtualList<T>({
           height: entry.slot === 'collapse' ? 0 : entry.size,
           // Reduced motion closes the slot at once instead of sliding the rows below it.
           transition: animateLayout
-            ? `height ${RESERVED_SLOT_COLLAPSE_MS}ms ${SETTLE_EASE_CSS}`
+            ? `height ${RESERVED_SLOT_COLLAPSE_MS}ms ${EASE_STANDARD_CSS}`
             : undefined,
         }}
       />
@@ -236,7 +236,7 @@ export function SidebarVirtualList<T>({
               width: '100%',
               transform: `translateY(${item.start - margin}px)`,
               transition: animateLayout
-                ? `transform ${LAYOUT_SHIFT_MS}ms ${SETTLE_EASE_CSS}`
+                ? `transform ${LAYOUT_SHIFT_MS}ms ${EASE_STANDARD_CSS}`
                 : undefined,
             }}
           >

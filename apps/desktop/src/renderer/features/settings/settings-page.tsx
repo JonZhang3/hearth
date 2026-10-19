@@ -114,7 +114,7 @@ export function SettingsPage() {
       />
 
       <div className="relative flex h-full min-h-0 min-w-0 flex-1 bg-canvas md:py-2 md:pr-2">
-        <SidebarInset className="z-10 flex h-full min-h-0 flex-col overflow-hidden md:rounded-panel md:shadow-panel md:ring-1 md:ring-edge">
+        <SidebarInset className="z-10 flex h-full min-h-0 flex-col overflow-hidden md:rounded-panel md:shadow-panel">
           <div className="window-drag-region h-13 shrink-0" />
 
           <main

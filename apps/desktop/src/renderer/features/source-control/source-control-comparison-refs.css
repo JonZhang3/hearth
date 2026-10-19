@@ -1,12 +1,12 @@
 .source-control-comparison-refs {
-  --resize-dur: 150ms;
+  --resize-dur: var(--motion-base);
   grid-template-columns: minmax(0, 1fr);
   isolation: isolate;
-  --resize-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --resize-ease: var(--easing-standard);
 }
 
 .source-control-comparison-refs[data-revealed="true"] {
-  --resize-dur: 200ms;
+  --resize-dur: var(--motion-slow);
 }
 
 .source-control-current-branch {

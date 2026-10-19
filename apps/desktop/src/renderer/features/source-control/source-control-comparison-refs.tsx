@@ -78,7 +78,6 @@ export function SourceControlComparisonRefs({
       <div className="source-control-comparison-main flex min-w-0 items-center gap-2">
         <HugeiconsIcon
           icon={GitCompareIcon}
-          strokeWidth={1.8}
           className="pointer-events-auto size-4 shrink-0 text-muted-foreground"
           aria-hidden="true"
         />
@@ -104,9 +103,9 @@ export function SourceControlComparisonRefs({
             <div className="source-control-comparison-content flex min-w-0 items-center gap-2 pl-2">
               <HugeiconsIcon
                 icon={ArrowRight01Icon}
-                strokeWidth={1.8}
                 className="size-3.5 shrink-0 text-muted-foreground"
                 aria-hidden="true"
+                strokeWidth={2}
               />
               <SourceControlTargetPicker
                 branches={branches}

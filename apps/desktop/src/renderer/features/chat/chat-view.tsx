@@ -71,7 +71,7 @@ import { splitProposedPlan, splitStreamingProposedPlan, extractProposedPlan } fr
 import { Button } from '@hearth/ui/components/button';
 import { BubbleBurst } from '@hearth/ui/components/motion/bubble-burst';
 import { CopyFeedbackButton } from '../../components/copy-feedback-button';
-import { EASE_OUT, EASE_OUT_CSS } from '@hearth/ui/lib/ease';
+import { EASE_OUT, EASE_OUT_CSS, EASE_STANDARD_CSS, MOTION_MS } from '@hearth/ui/lib/ease';
 import { AnimatePresence, animate, motion, useReducedMotion } from 'motion/react';
 import { Alert, AlertDescription, AlertTitle } from '@hearth/ui/components/alert';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@hearth/ui/components/tooltip';
@@ -1319,7 +1319,7 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
             { opacity: 0, transform: 'translateY(8px)' },
             { opacity: 1, transform: 'translateY(0)' },
           ],
-          { duration: 220, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
+          { duration: MOTION_MS.slow, easing: EASE_STANDARD_CSS },
         );
       }
       updateTimelineMinimap(viewport, minimapThumbRef.current, minimapTrackRef.current);
@@ -3149,7 +3149,7 @@ function ToolActivityGroup({
           <span className="flex size-6 shrink-0 items-center justify-center">
             <HugeiconsIcon
               icon={icon}
-              className="size-4 text-muted-foreground/70"
+              className="size-4 text-muted-foreground"
               aria-hidden="true"
             />
           </span>
@@ -3380,7 +3380,7 @@ function ToolPathChip({ path, threadId }: { path: ChatToolPathPresentation; thre
       {canOpen ? (
         <button
           type="button"
-          className="flex min-w-0 items-center gap-1 rounded-md bg-sunken px-1.5 py-0.5 text-left text-foreground/80 hover:bg-state-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-(length:--focus-ring-width) focus-visible:ring-ring/70"
+          className="flex min-w-0 items-center gap-1 rounded-md bg-sunken px-1.5 py-0.5 text-left text-foreground hover:bg-state-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-(length:--focus-ring-width) focus-visible:ring-ring/70"
           title={path.fullPath}
           aria-label={t('chatResponse.openFilePath', { path: path.displayPath })}
           onClick={(event) => {
@@ -3393,7 +3393,7 @@ function ToolPathChip({ path, threadId }: { path: ChatToolPathPresentation; thre
         </button>
       ) : (
         <span
-          className="flex min-w-0 items-center gap-1 rounded-md bg-sunken px-1.5 py-0.5 text-foreground/80"
+          className="flex min-w-0 items-center gap-1 rounded-md bg-sunken px-1.5 py-0.5 text-foreground"
           title={path.fullPath}
         >
           {content}
@@ -3574,7 +3574,7 @@ const ToolActivityRow = memo(function ToolActivityRow({
           <span className="flex size-6 shrink-0 items-center justify-center">
             <HugeiconsIcon
               icon={icon}
-              className="size-4 text-muted-foreground/70"
+              className="size-4 text-muted-foreground"
               aria-hidden="true"
             />
           </span>
@@ -3600,7 +3600,7 @@ const ToolActivityRow = memo(function ToolActivityRow({
             )}
           </span>
         ) : web?.operation === 'unknown' && activity.status === 'running' ? (
-          <span className="min-w-0 flex-1 truncate text-muted-foreground/70">
+          <span className="min-w-0 flex-1 truncate text-muted-foreground">
             {t('toolDetails.waitingForWebDetails')}
           </span>
         ) : toolPath ? (
@@ -3621,7 +3621,7 @@ const ToolActivityRow = memo(function ToolActivityRow({
         {tool?.itemType === 'file-change' ? (
           <DiffStats additions={fileStats.additions} deletions={fileStats.deletions} />
         ) : outputLines ? (
-          <span className="ml-auto shrink-0 text-muted-foreground">
+          <span className="ml-auto shrink-0 text-muted-foreground tabular-nums">
             {t(
               outputLines.truncated ? 'chatResponse.shownOutputLines' : 'chatResponse.outputLines',
               { count: outputLines.count },
@@ -3724,7 +3724,7 @@ function CommandActivityRows({
             {t(`chatResponse.${activity.status}`)}
           </span>
           {outputLines ? (
-            <span className="ml-auto shrink-0 whitespace-nowrap">
+            <span className="ml-auto shrink-0 whitespace-nowrap tabular-nums">
               {t(
                 outputLines.truncated
                   ? 'chatResponse.shownOutputLines'
@@ -3779,7 +3779,7 @@ function CommandActivityRows({
                 <span className="flex size-6 shrink-0 items-center justify-center">
                   <HugeiconsIcon
                     icon={icon}
-                    className="size-4 text-muted-foreground/70"
+                    className="size-4 text-muted-foreground"
                     aria-hidden="true"
                   />
                 </span>
@@ -3802,7 +3802,7 @@ function CommandActivityRows({
                 </span>
               )}
               {!compound && outputLines ? (
-                <span className="ml-auto shrink-0 whitespace-nowrap text-muted-foreground">
+                <span className="ml-auto shrink-0 whitespace-nowrap text-muted-foreground tabular-nums">
                   {t(
                     outputLines.truncated
                       ? 'chatResponse.shownOutputLines'

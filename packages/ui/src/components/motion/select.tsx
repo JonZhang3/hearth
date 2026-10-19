@@ -368,7 +368,7 @@ export function SelectTrigger({
       }}
       onKeyDown={handleKeyDown}
       className={cn(
-        'relative z-10 flex w-full items-center justify-between gap-2 rounded-full border border-edge bg-raised text-[length:var(--ui-font-size)] text-foreground shadow-whisper transition-[color,background-color,border-color,box-shadow,outline-color] duration-150 ease-out',
+        'relative z-10 flex w-full items-center justify-between gap-2 rounded-full border border-edge bg-raised text-[length:var(--ui-font-size)] text-foreground shadow-whisper transition-[color,background-color,border-color,box-shadow,outline-color] duration-150 ease-standard',
         size === 'sm' ? 'h-7 pl-3 pr-2' : 'h-8 pl-3.5 pr-2.5',
         'focus-ring hover:border-edge-strong hover:bg-raised-hover aria-expanded:border-edge-strong focus-visible:border-edge-strong disabled:pointer-events-none disabled:opacity-50 disabled:shadow-none aria-invalid:border-destructive aria-invalid:outline-destructive/35 dark:aria-invalid:border-destructive/50',
         variant === 'ghost' &&

@@ -399,7 +399,6 @@ export function CommitHistoryRow({
             icon={row.expanded ? FolderOpenIcon : Folder01Icon}
             aria-hidden="true"
             className="size-4 shrink-0 text-muted-foreground"
-            strokeWidth={1.6}
           />
           <span className="min-w-0 flex-1 truncate" title={row.path}>
             {row.label}
@@ -515,7 +514,7 @@ export function CommitHistoryRow({
             {hiddenRefCount > 0 ? (
               <Badge
                 variant="secondary"
-                className="history-row-ref shrink-0 px-1.5 text-[length:calc(var(--ui-font-size)-2px)]"
+                className="history-row-ref shrink-0 px-1.5 text-[length:calc(var(--ui-font-size)-2px)] tabular-nums"
               >
                 +{hiddenRefCount}
               </Badge>
@@ -567,23 +566,23 @@ export function CommitHistoryRow({
         <ContextMenuSeparator />
         <ContextMenuGroup>
           <ContextMenuItem onSelect={() => onCopyCommitHash(item)}>
-            <HugeiconsIcon icon={CopyIcon} aria-hidden="true" strokeWidth={1.75} />
+            <HugeiconsIcon icon={CopyIcon} aria-hidden="true" />
             {t('sourceControl.copyCommitHash')}
           </ContextMenuItem>
           <ContextMenuItem onSelect={() => onCopyCommitMessage(item)}>
-            <HugeiconsIcon icon={CopyIcon} aria-hidden="true" strokeWidth={1.75} />
+            <HugeiconsIcon icon={CopyIcon} aria-hidden="true" />
             {t('sourceControl.copyCommitMessage')}
           </ContextMenuItem>
         </ContextMenuGroup>
         <ContextMenuSeparator />
         <ContextMenuGroup>
           <ContextMenuItem onSelect={() => onCreateTag(item)}>
-            <HugeiconsIcon icon={Tag01Icon} aria-hidden="true" strokeWidth={1.75} />
+            <HugeiconsIcon icon={Tag01Icon} aria-hidden="true" />
             {t('sourceControl.createTag')}
           </ContextMenuItem>
           {gitHubCommitUrl ? (
             <ContextMenuItem onSelect={() => onOpenGitHubCommit(gitHubCommitUrl)}>
-              <HugeiconsIcon icon={LinkSquare01Icon} aria-hidden="true" strokeWidth={1.75} />
+              <HugeiconsIcon icon={LinkSquare01Icon} aria-hidden="true" />
               {t('sourceControl.openOnGitHub')}
             </ContextMenuItem>
           ) : null}

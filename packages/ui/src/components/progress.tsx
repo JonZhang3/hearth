@@ -19,7 +19,7 @@ function Progress({
     >
       <ProgressPrimitive.Indicator
         data-slot="progress-indicator"
-        className="size-full bg-primary transition-transform duration-300 ease-out"
+        className="size-full bg-primary transition-transform duration-(--motion-emphasis) ease-standard"
         style={{ transform: `translateX(-${100 - (value ?? 0)}%)` }}
       />
     </ProgressPrimitive.Root>

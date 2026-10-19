@@ -45,11 +45,12 @@ import {
 } from '../providers/provider-model-preferences';
 import { visibleModelDescription } from '../providers/provider-model-description';
 import { readShowHiddenModels, writeShowHiddenModels } from './settings-session-state';
+import { EASE_STANDARD_CSS, MOTION_MS } from '@hearth/ui/lib/ease';
 
 const EMPTY_MODELS: readonly ProviderModel[] = [];
 const MODEL_ROW_HEIGHT = 52;
 const MODEL_LIST_MAX_HEIGHT = MODEL_ROW_HEIGHT * 8;
-const SORT_TRANSITION = { duration: 150, easing: 'cubic-bezier(0.25, 1, 0.5, 1)' } as const;
+const SORT_TRANSITION = { duration: MOTION_MS.base, easing: EASE_STANDARD_CSS } as const;
 const VERTICAL_ONLY_MODIFIER: Modifier = ({ transform }) => ({ ...transform, x: 0 });
 const DND_MODIFIERS = [VERTICAL_ONLY_MODIFIER];
 
@@ -203,7 +204,7 @@ export const ProviderModelList = memo(function ProviderModelList({
         >
           {t('settings.providers.models')}
         </h3>
-        <p className="text-muted-foreground/80">
+        <p className="text-muted-foreground">
           {entry.snapshot?.modelsStale && availableModels.length > 0
             ? t('providerModels.cachedCount', { count: availableModels.length })
             : t('providerModels.available', { count: availableModels.length })}
@@ -440,7 +441,7 @@ function ModelIdentity({
         {showInformation ? <ModelInformation model={model} /> : null}
       </div>
       {description ? (
-        <div className="truncate text-muted-foreground/80" title={model.id}>
+        <div className="truncate text-muted-foreground" title={model.id}>
           {description}
         </div>
       ) : null}

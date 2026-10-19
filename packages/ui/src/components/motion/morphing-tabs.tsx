@@ -1020,12 +1020,12 @@ export function MorphingTabs({
                         onClose(item.id);
                       }}
                       className={cn(
-                        'absolute right-1.5 top-1/2 z-20 grid size-6 -translate-y-1/2 place-items-center rounded-full text-muted-foreground/70 outline-(length:--focus-ring-width) outline-offset-1 outline-transparent transition-[color,background-color,opacity,outline-color] hover:bg-state-hover hover:text-foreground active:bg-state-active focus-visible:opacity-100 focus-visible:outline-ring/70 [&_svg]:size-3.5',
+                        'absolute right-1.5 top-1/2 z-20 grid size-6 -translate-y-1/2 place-items-center rounded-full text-muted-foreground outline-(length:--focus-ring-width) outline-offset-1 outline-transparent transition-[color,background-color,opacity,outline-color] hover:bg-state-hover hover:text-foreground active:bg-state-active focus-visible:opacity-100 focus-visible:outline-ring/70 [&_svg]:size-3.5',
                         !isActive && 'opacity-0 group-hover:opacity-100',
                         classNames?.close,
                       )}
                     >
-                      <HugeiconsIcon aria-hidden icon={Cancel01Icon} strokeWidth={1.5} />
+                      <HugeiconsIcon aria-hidden icon={Cancel01Icon} />
                     </button>
                   ) : null}
                 </div>

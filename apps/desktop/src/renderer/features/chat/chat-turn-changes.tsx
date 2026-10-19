@@ -185,7 +185,7 @@ export function ChatTurnChanges({
             icon={ArrowRight01Icon}
             className={`size-3.5 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none ${open ? 'rotate-90' : ''}`}
           />
-          <span className="font-medium">
+          <span className="font-medium tabular-nums">
             {t('diffViewer.turnFiles', { count: summary.files.length })}
           </span>
           <ChangeStats {...totals} />

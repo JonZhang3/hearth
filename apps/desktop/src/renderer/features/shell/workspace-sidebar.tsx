@@ -360,7 +360,7 @@ function AgentActivityIndicator({
       {activity === 'working' || activity === 'connecting' ? (
         <RoutineStatusIcon activity={activity} />
       ) : (
-        <HugeiconsIcon icon={icon} className="size-3.5" strokeWidth={1.75} aria-hidden />
+        <HugeiconsIcon icon={icon} className="size-3.5" aria-hidden strokeWidth={2} />
       )}
       {showLabel ? <span className="whitespace-nowrap">{label}</span> : null}
     </span>
@@ -665,7 +665,7 @@ function ProjectNavigationRow({
     );
   };
   return (
-    <div className="group/project flex h-8 min-w-0 items-center rounded-lg transition-colors duration-150 ease-out hover:bg-state-hover has-[:focus-visible]:bg-state-hover motion-reduce:transition-none">
+    <div className="group/project flex h-8 min-w-0 items-center rounded-lg transition-colors duration-150 ease-standard hover:bg-state-hover has-[:focus-visible]:bg-state-hover motion-reduce:transition-none">
       <SidebarMenuButton
         className="min-w-0 flex-1 bg-transparent pr-1 hover:bg-transparent"
         aria-expanded={expanded}
@@ -680,9 +680,9 @@ function ProjectNavigationRow({
       </SidebarMenuButton>
       <span
         className={cn(
-          'pointer-events-none flex w-16 shrink-0 translate-x-1 items-center justify-end gap-0.5 pr-1 opacity-0 transition-[opacity,translate] duration-150 ease-in-out group-hover/project:pointer-events-auto group-hover/project:translate-x-0 group-hover/project:opacity-100 group-hover/project:duration-200 group-hover/project:ease-[cubic-bezier(0.22,1,0.36,1)] group-has-[:focus-visible]/project:pointer-events-auto group-has-[:focus-visible]/project:translate-x-0 group-has-[:focus-visible]/project:opacity-100 group-has-[:focus-visible]/project:duration-200 group-has-[:focus-visible]/project:ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:translate-none motion-reduce:transition-none',
+          'pointer-events-none flex w-16 shrink-0 translate-x-1 items-center justify-end gap-0.5 pr-1 opacity-0 transition-[opacity,translate] duration-150 ease-standard group-hover/project:pointer-events-auto group-hover/project:translate-x-0 group-hover/project:opacity-100 group-hover/project:duration-200 group-hover/project:ease-standard group-has-[:focus-visible]/project:pointer-events-auto group-has-[:focus-visible]/project:translate-x-0 group-has-[:focus-visible]/project:opacity-100 group-has-[:focus-visible]/project:duration-200 group-has-[:focus-visible]/project:ease-standard motion-reduce:translate-none motion-reduce:transition-none',
           projectActionsOpen &&
-            'pointer-events-auto translate-x-0 opacity-100 duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]',
+            'pointer-events-auto translate-x-0 opacity-100 duration-200 ease-standard',
         )}
       >
         <ContextMenu onOpenChange={setProjectActionsOpen}>
@@ -1026,7 +1026,7 @@ function WorkspaceAgentSection({
                     asChild
                     isActive={active}
                     className={cn(
-                      'translate-x-0 text-muted-foreground transition-[color,background-color,box-shadow] duration-150 ease-out motion-reduce:transition-none hover:bg-state-hover hover:text-sidebar-accent-foreground data-active:bg-raised data-active:text-sidebar-accent-foreground data-active:hover:bg-raised',
+                      'translate-x-0 text-muted-foreground transition-[color,background-color,box-shadow] duration-150 ease-standard motion-reduce:transition-none hover:bg-state-hover hover:text-sidebar-accent-foreground data-active:bg-raised data-active:text-sidebar-accent-foreground data-active:hover:bg-raised',
                       !compact
                         ? 'w-full pl-3 pr-1.5 group-hover/agent:bg-state-hover group-hover/agent:text-sidebar-accent-foreground group-hover/agent:data-active:bg-raised'
                         : 'size-6 justify-center rounded-sm bg-sidebar px-0 ring-1 ring-border',
@@ -1122,9 +1122,7 @@ function WorkspaceAgentSection({
                     <HugeiconsIcon
                       icon={summary.kind === 'chat' ? Chat01Icon : ComputerTerminal01Icon}
                       className="size-3.5"
-                      strokeWidth={1.75}
-                      aria-hidden="true"
-                    />
+                      aria-hidden="true" strokeWidth={2} />
                     {sourceName}
                   </span>
                 </div>
@@ -1207,7 +1205,7 @@ function WorkspaceAgentSection({
     <SidebarMenuSubItem
       key={workspace.id}
       className={cn(
-        'rounded-lg border transition-colors duration-150 ease-out motion-reduce:transition-none',
+        'rounded-lg border transition-colors duration-150 ease-standard motion-reduce:transition-none',
         workspaceActive
           ? 'border-edge bg-state-hover/50'
           : 'border-transparent',
@@ -1231,12 +1229,12 @@ function WorkspaceAgentSection({
             >
               <HoverCardTrigger asChild>
                 {/* Match Chat rows by using the complete row as both the hover target and positioning anchor. */}
-                <div className="flex min-w-0 items-center rounded-lg pr-1.5 transition-colors duration-150 ease-out hover:bg-state-hover motion-reduce:transition-none">
+                <div className="flex min-w-0 items-center rounded-lg pr-1.5 transition-colors duration-150 ease-standard hover:bg-state-hover motion-reduce:transition-none">
                   <SidebarMenuSubButton
                     asChild
                     isActive={workspaceActive}
                     className={cn(
-                      'min-w-0 flex-1 translate-x-0 bg-transparent pl-3 pr-1.5 font-normal transition-colors duration-150 ease-out motion-reduce:transition-none hover:bg-transparent data-active:bg-transparent data-active:font-normal data-active:shadow-none data-active:ring-0 data-active:hover:bg-transparent',
+                      'min-w-0 flex-1 translate-x-0 bg-transparent pl-3 pr-1.5 font-normal transition-colors duration-150 ease-standard motion-reduce:transition-none hover:bg-transparent data-active:bg-transparent data-active:font-normal data-active:shadow-none data-active:ring-0 data-active:hover:bg-transparent',
                       workspace.availability === 'unavailable' && 'text-muted-foreground',
                     )}
                   >

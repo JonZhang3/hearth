@@ -167,7 +167,6 @@ export function ProjectIconView({
         icon={ICON_BY_NAME.get(preference.name) ?? Folder01Icon}
         aria-hidden="true"
         className={cn('size-4 shrink-0', COLOR_CLASS[preference.color], className)}
-        strokeWidth={1.8}
       />
     );
   }

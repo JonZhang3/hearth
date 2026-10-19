@@ -293,7 +293,6 @@ export function SourceControlStatusBar({
               <HugeiconsIcon
                 icon={primaryIsPush ? CloudUploadIcon : GitCommitHorizontalIcon}
                 data-icon="inline-start"
-                strokeWidth={1.75}
                 aria-hidden="true"
               />
             )}

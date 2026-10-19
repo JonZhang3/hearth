@@ -64,9 +64,7 @@ function CommandInput({
   return (
     <div data-slot="command-input-wrapper" className="relative border-b">
       <div className="absolute top-1/2 left-3 flex size-4 -translate-y-1/2 items-center justify-center text-muted-foreground">
-        {startContent ?? (
-          <HugeiconsIcon icon={Search01Icon} aria-hidden="true" strokeWidth={1.75} />
-        )}
+        {startContent ?? <HugeiconsIcon icon={Search01Icon} aria-hidden="true" />}
       </div>
       <CommandPrimitive.Input
         data-slot="command-input"

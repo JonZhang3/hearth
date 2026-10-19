@@ -2,8 +2,9 @@ import { clsx, type ClassValue } from 'clsx';
 import { extendTailwindMerge } from 'tailwind-merge';
 
 /**
- * Registers the material tokens from `globals.css` so caller overrides such as `shadow-none`
- * or `rounded-md` replace them instead of being treated as unrelated classes.
+ * Registers the material and motion tokens from `globals.css` so caller overrides such as
+ * `shadow-none`, `rounded-md`, `ease-linear`, or `transition-none` replace them instead of
+ * being treated as unrelated classes.
  */
 const twMerge = extendTailwindMerge({
   extend: {
@@ -22,6 +23,10 @@ const twMerge = extendTailwindMerge({
         'thumb',
       ],
       radius: ['card', 'panel'],
+      ease: ['standard', 'emphasized', 'exit', 'spring'],
+    },
+    classGroups: {
+      transition: [{ transition: ['press'] }],
     },
   },
 });

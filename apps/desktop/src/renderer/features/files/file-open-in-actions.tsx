@@ -30,7 +30,7 @@ export function FileOpenInActions({
       </ContextMenuItem>
       <ContextMenuSub>
         <ContextMenuSubTrigger>
-          <HugeiconsIcon icon={FolderOpenIcon} strokeWidth={1.75} />
+          <HugeiconsIcon icon={FolderOpenIcon} />
           {t('fileExplorer.openIn')}
         </ContextMenuSubTrigger>
         <ContextMenuPortal>

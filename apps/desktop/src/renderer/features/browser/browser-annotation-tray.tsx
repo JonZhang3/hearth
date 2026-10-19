@@ -170,7 +170,7 @@ export function BrowserAnnotationTray({ workspaceId }: { workspaceId: WorkspaceI
           className="pointer-events-auto flex min-h-0 flex-col overflow-hidden rounded-xl border bg-popover text-popover-foreground shadow-overlay"
         >
           <div className="flex min-h-9 shrink-0 items-center gap-1 border-b px-3 text-xs font-medium">
-            <span className="min-w-0 flex-1 truncate">
+            <span className="min-w-0 flex-1 truncate tabular-nums">
               {t('browser.pendingAnnotations')} · {entries.length}
             </span>
             <Tooltip>

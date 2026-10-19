@@ -12,7 +12,7 @@ function Checkbox({ className, ...props }: React.ComponentProps<typeof CheckboxP
     <CheckboxPrimitive.Root
       data-slot="checkbox"
       className={cn(
-        'peer relative flex size-4 shrink-0 items-center justify-center rounded-[5px] border border-foreground/20 bg-raised shadow-whisper transition-[color,background-color,border-color,box-shadow,outline-color] duration-150 ease-out focus-ring group-has-disabled/field:opacity-50 group-has-[:focus-visible]/field-label:outline-transparent after:absolute after:-inset-x-3 after:-inset-y-2 hover:border-foreground/30 disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive aria-invalid:outline-destructive/35 aria-invalid:aria-checked:border-primary dark:aria-invalid:border-destructive/50 data-[state=checked]:border-primary data-[state=checked]:bg-primary data-[state=checked]:text-primary-foreground data-[state=checked]:shadow-inset-highlight',
+        'peer relative flex size-4 shrink-0 items-center justify-center rounded-[5px] border border-foreground/20 bg-raised shadow-whisper transition-[color,background-color,border-color,box-shadow,outline-color] duration-150 ease-standard focus-ring group-has-disabled/field:opacity-50 group-has-[:focus-visible]/field-label:outline-transparent after:absolute after:-inset-x-3 after:-inset-y-2 hover:border-foreground/30 disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive aria-invalid:outline-destructive/35 aria-invalid:aria-checked:border-primary dark:aria-invalid:border-destructive/50 data-[state=checked]:border-primary data-[state=checked]:bg-primary data-[state=checked]:text-primary-foreground data-[state=checked]:shadow-inset-highlight',
         className,
       )}
       {...props}

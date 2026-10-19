@@ -24,11 +24,11 @@ export function ChatUsageDetails({ usage }: { usage: NonNullable<ChatThread['usa
       <div className="flex items-baseline justify-between gap-4">
         <span className="font-medium text-muted-foreground">{t('chatResponse.contextWindow')}</span>
         <span className="whitespace-nowrap tabular-nums">
-          <span className="font-semibold text-foreground">
+          <span className="font-semibold text-foreground tabular-nums">
             {formatTokenCount(usage.usedTokens)}
           </span>
           {percentage !== undefined ? (
-            <span className="text-muted-foreground">
+            <span className="text-muted-foreground tabular-nums">
               {' '}
               / {formatTokenCount(usage.maxTokens!)} · {Math.round(percentage)}%
             </span>
@@ -106,7 +106,7 @@ export function ChatContextMeter({
               fill="none"
               stroke="currentColor"
               strokeWidth="3"
-              className="text-muted-foreground/20"
+              className="text-edge-strong"
             />
             <circle
               cx="12"

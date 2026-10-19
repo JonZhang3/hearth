@@ -1,11 +1,11 @@
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import type { ReactNode } from 'react';
-import { EASE_OUT } from '@hearth/ui/lib/ease';
+import { EASE_OUT, MOTION_MS } from '@hearth/ui/lib/ease';
 import { cn } from '@hearth/ui/lib/utils';
 
-export const CHAT_DISCLOSURE_ENTER_DURATION_MS = 220;
+export const CHAT_DISCLOSURE_ENTER_DURATION_MS = MOTION_MS.slow;
 export const CHAT_DISCLOSURE_ENTER_OPACITY_DURATION_MS = CHAT_DISCLOSURE_ENTER_DURATION_MS;
-export const CHAT_DISCLOSURE_EXIT_DURATION_MS = 160;
+export const CHAT_DISCLOSURE_EXIT_DURATION_MS = MOTION_MS.base;
 export const CHAT_DISCLOSURE_EXIT_OPACITY_DURATION_MS = CHAT_DISCLOSURE_EXIT_DURATION_MS;
 
 // Height is animated on Motion's JS clock; keep opacity and movement on the same frame.

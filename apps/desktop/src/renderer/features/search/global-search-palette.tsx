@@ -371,7 +371,7 @@ function GlobalSearchContent({
                 <SearchItem
                   key={`command:${command.id}`}
                   value={`command:${command.id}:${command.label}:${command.keywords}:${command.context ?? ''}`}
-                  icon={<HugeiconsIcon icon={command.icon} aria-hidden="true" strokeWidth={1.75} />}
+                  icon={<HugeiconsIcon icon={command.icon} aria-hidden="true" />}
                   title={command.label}
                   description={command.description}
                   trailing={command.context}
@@ -390,7 +390,6 @@ function GlobalSearchContent({
                     <HugeiconsIcon
                       icon={workspace.branch ? GitBranchIcon : Folder01Icon}
                       aria-hidden="true"
-                      strokeWidth={1.75}
                     />
                   }
                   title={workspaceDisplayName(workspace)}
@@ -420,7 +419,6 @@ function GlobalSearchContent({
                       <HugeiconsIcon
                         icon={entry.project.vcs === 'git' ? FolderGitTwoIcon : Folder01Icon}
                         aria-hidden="true"
-                        strokeWidth={1.75}
                       />
                     }
                     title={entry.project.name}
@@ -495,7 +493,7 @@ function TabResultIcon({ tab }: { tab: WorkspaceTab }) {
           : tab.kind === 'git-diff'
             ? GitMergeIcon
             : Files01Icon;
-  return <HugeiconsIcon icon={icon} aria-hidden="true" strokeWidth={1.75} />;
+  return <HugeiconsIcon icon={icon} aria-hidden="true" />;
 }
 
 function resolveTabTitle(

@@ -99,7 +99,7 @@ export function ScriptsControl({
             aria-label={t('scripts.title')}
             title={t('scripts.title')}
           >
-            <HugeiconsIcon icon={PlayIcon} strokeWidth={1.75} />
+            <HugeiconsIcon icon={PlayIcon} />
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" sideOffset={6} className="w-80">

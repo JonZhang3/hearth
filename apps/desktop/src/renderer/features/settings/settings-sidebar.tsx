@@ -96,7 +96,7 @@ export function SettingsSidebar({
         <Command className="h-auto w-full rounded-none bg-transparent p-2" shouldFilter={false}>
           <InputGroup>
             <InputGroupAddon>
-              <HugeiconsIcon icon={Search01Icon} aria-hidden="true" strokeWidth={1.75} />
+              <HugeiconsIcon icon={Search01Icon} aria-hidden="true" />
             </InputGroupAddon>
             <InputGroupInput
               type="search"
@@ -142,7 +142,7 @@ export function SettingsSidebar({
         <SidebarContent>
           {SETTINGS_NAVIGATION_GROUPS.map((group) => (
             <SidebarGroup className="py-1.5" key={group.labelKey}>
-              <SidebarGroupLabel className="h-6 px-2 font-normal tracking-normal text-muted-foreground/60">
+              <SidebarGroupLabel className="h-6 px-2 font-normal tracking-normal text-faint-foreground">
                 {t(group.labelKey)}
               </SidebarGroupLabel>
               <SidebarGroupContent>
@@ -156,7 +156,7 @@ export function SettingsSidebar({
                           isActive={activeSection === item.id}
                           onClick={() => onSectionChange(item.id)}
                         >
-                          <HugeiconsIcon icon={item.icon} aria-hidden="true" strokeWidth={1.75} />
+                          <HugeiconsIcon icon={item.icon} aria-hidden="true" />
                           <span>{t(`settings.sections.${item.id}`)}</span>
                         </SidebarMenuButton>
                       </SidebarMenuItem>

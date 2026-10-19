@@ -207,9 +207,8 @@ function FileExplorerEntryRow(props: FileExplorerEntryRowProps) {
           icon={isDirectory ? (expanded ? FolderOpenIcon : Folder01Icon) : File01Icon}
           className={cn(
             'size-4 shrink-0 text-muted-foreground',
-            entry.ignored && 'text-muted-foreground/50',
+            entry.ignored && 'text-faint-foreground',
           )}
-          strokeWidth={1.6}
         />
         {renaming ? (
           <Input
@@ -1308,7 +1307,6 @@ export function FileExplorer({
                 <HugeiconsIcon
                   icon={isDirectory ? Folder01Icon : File01Icon}
                   className="size-4 shrink-0 text-muted-foreground"
-                  strokeWidth={1.6}
                 />
                 <Input
                   ref={focusInlineInput}
@@ -1403,22 +1401,22 @@ export function FileExplorer({
           <>
             <ContextMenuGroup>
               <ContextMenuItem onSelect={() => requestCreate(relativePath, 'file')}>
-                <HugeiconsIcon icon={FileAddIcon} strokeWidth={1.75} />
+                <HugeiconsIcon icon={FileAddIcon} />
                 {t('fileExplorer.newFile')}
               </ContextMenuItem>
               <ContextMenuItem onSelect={() => requestCreate(relativePath, 'directory')}>
-                <HugeiconsIcon icon={FolderAddIcon} strokeWidth={1.75} />
+                <HugeiconsIcon icon={FolderAddIcon} />
                 {t('fileExplorer.newFolder')}
               </ContextMenuItem>
             </ContextMenuGroup>
             <ContextMenuSeparator />
             <ContextMenuGroup>
               <ContextMenuItem onSelect={() => expandAll(relativePath)}>
-                <HugeiconsIcon icon={UnfoldMoreIcon} strokeWidth={1.75} />
+                <HugeiconsIcon icon={UnfoldMoreIcon} />
                 {t('fileExplorer.expandAll')}
               </ContextMenuItem>
               <ContextMenuItem onSelect={() => collapseAll(relativePath)}>
-                <HugeiconsIcon icon={UnfoldLessIcon} strokeWidth={1.75} />
+                <HugeiconsIcon icon={UnfoldLessIcon} />
                 {t('fileExplorer.collapseAll')}
               </ContextMenuItem>
             </ContextMenuGroup>
@@ -1432,7 +1430,7 @@ export function FileExplorer({
                 void copyEntry(entry);
               }}
             >
-              <HugeiconsIcon icon={CopyIcon} strokeWidth={1.75} />
+              <HugeiconsIcon icon={CopyIcon} />
               {t('fileExplorer.copy')}
             </ContextMenuItem>
             {entry.kind === 'directory' ? (
@@ -1442,7 +1440,7 @@ export function FileExplorer({
                   void pasteEntry(entry.relativePath);
                 }}
               >
-                <HugeiconsIcon icon={ClipboardPasteIcon} strokeWidth={1.75} />
+                <HugeiconsIcon icon={ClipboardPasteIcon} />
                 {t('fileExplorer.paste')}
               </ContextMenuItem>
             ) : null}
@@ -1455,7 +1453,7 @@ export function FileExplorer({
                 void pasteEntry('');
               }}
             >
-              <HugeiconsIcon icon={ClipboardPasteIcon} strokeWidth={1.75} />
+              <HugeiconsIcon icon={ClipboardPasteIcon} />
               {t('fileExplorer.paste')}
             </ContextMenuItem>
           </ContextMenuGroup>
@@ -1470,7 +1468,7 @@ export function FileExplorer({
                 });
               }}
             >
-              <HugeiconsIcon icon={Download01Icon} strokeWidth={1.75} />
+              <HugeiconsIcon icon={Download01Icon} />
               {t('ssh.download')}
             </ContextMenuItem>
           ) : null}
@@ -1480,7 +1478,7 @@ export function FileExplorer({
                 void copyText(relativePath);
               }}
             >
-              <HugeiconsIcon icon={CopyLinkIcon} strokeWidth={1.75} />
+              <HugeiconsIcon icon={CopyLinkIcon} />
               {t('fileExplorer.copyPath')}
             </ContextMenuItem>
           ) : null}
@@ -1489,7 +1487,7 @@ export function FileExplorer({
               void copyText(absoluteFilePath(workspacePath, relativePath));
             }}
           >
-            <HugeiconsIcon icon={LinkSquare01Icon} strokeWidth={1.75} />
+            <HugeiconsIcon icon={LinkSquare01Icon} />
             {t('fileExplorer.copyAbsolutePath')}
           </ContextMenuItem>
           <ContextMenuItem
@@ -1499,7 +1497,7 @@ export function FileExplorer({
               });
             }}
           >
-            <HugeiconsIcon icon={FolderViewIcon} strokeWidth={1.75} />
+            <HugeiconsIcon icon={FolderViewIcon} />
             {revealLabel}
           </ContextMenuItem>
         </ContextMenuGroup>
@@ -1511,19 +1509,19 @@ export function FileExplorer({
                 if (entry) startRename(entry);
               }}
             >
-              <HugeiconsIcon icon={PencilEdit01Icon} strokeWidth={1.75} />
+              <HugeiconsIcon icon={PencilEdit01Icon} />
               {t('fileExplorer.rename')}
             </ContextMenuItem>
           ) : null}
           {isRoot ? (
             <ContextMenuItem onSelect={() => enqueueRefresh(refreshVisibleDirectories)}>
-              <HugeiconsIcon icon={Refresh01Icon} strokeWidth={1.75} className="size-3.5" />
+              <HugeiconsIcon icon={Refresh01Icon} className="size-3.5" strokeWidth={2} />
               {t('fileExplorer.refresh')}
             </ContextMenuItem>
           ) : null}
           {isMutable ? (
             <ContextMenuItem variant="destructive" onSelect={() => requestTrash(entry)}>
-              <HugeiconsIcon icon={Delete01Icon} strokeWidth={1.75} />
+              <HugeiconsIcon icon={Delete01Icon} />
               {t('fileExplorer.moveToTrash')}
             </ContextMenuItem>
           ) : null}
@@ -1548,12 +1546,7 @@ export function FileExplorer({
                 aria-label={t('fileExplorer.newFile')}
                 onClick={() => requestCreate('', 'file')}
               >
-                <HugeiconsIcon
-                  icon={FileAddIcon}
-                  data-icon="inline-start"
-                  strokeWidth={1.75}
-                  aria-hidden="true"
-                />
+                <HugeiconsIcon icon={FileAddIcon} data-icon="inline-start" aria-hidden="true" />
               </Button>
             </TooltipTrigger>
             <TooltipContent className="pointer-events-none" side="bottom" sideOffset={6}>
@@ -1569,12 +1562,7 @@ export function FileExplorer({
                 aria-label={t('fileExplorer.newFolder')}
                 onClick={() => requestCreate('', 'directory')}
               >
-                <HugeiconsIcon
-                  icon={FolderAddIcon}
-                  data-icon="inline-start"
-                  strokeWidth={1.75}
-                  aria-hidden="true"
-                />
+                <HugeiconsIcon icon={FolderAddIcon} data-icon="inline-start" aria-hidden="true" />
               </Button>
             </TooltipTrigger>
             <TooltipContent className="pointer-events-none" side="bottom" sideOffset={6}>
@@ -1590,12 +1578,7 @@ export function FileExplorer({
                 aria-label={t('fileExplorer.collapseAll')}
                 onClick={() => collapseAll('')}
               >
-                <HugeiconsIcon
-                  icon={UnfoldLessIcon}
-                  data-icon="inline-start"
-                  strokeWidth={1.75}
-                  aria-hidden="true"
-                />
+                <HugeiconsIcon icon={UnfoldLessIcon} data-icon="inline-start" aria-hidden="true" />
               </Button>
             </TooltipTrigger>
             <TooltipContent className="pointer-events-none" side="bottom" sideOffset={6}>
@@ -1617,7 +1600,6 @@ export function FileExplorer({
                 <HugeiconsIcon
                   icon={MoreHorizontalIcon}
                   data-icon="inline-start"
-                  strokeWidth={1.75}
                   aria-hidden="true"
                 />
               </Button>
@@ -1648,7 +1630,7 @@ export function FileExplorer({
               <ContextMenuSeparator />
               <ContextMenuGroup>
                 <ContextMenuItem onSelect={() => enqueueRefresh(refreshVisibleDirectories)}>
-                  <HugeiconsIcon icon={Refresh01Icon} strokeWidth={1.75} className="size-3.5" />
+                  <HugeiconsIcon icon={Refresh01Icon} className="size-3.5" strokeWidth={2} />
                   {t('fileExplorer.refresh')}
                 </ContextMenuItem>
               </ContextMenuGroup>

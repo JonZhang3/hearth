@@ -607,12 +607,7 @@ interface SourceItemProps {
 function SourceItem({ icon, value, title, description, disabled, onSelect }: SourceItemProps) {
   return (
     <CommandItem value={value} disabled={disabled} onSelect={onSelect}>
-      <HugeiconsIcon
-        icon={icon}
-        className="size-5 text-muted-foreground"
-        aria-hidden="true"
-        strokeWidth={1.75}
-      />
+      <HugeiconsIcon icon={icon} className="size-5 text-muted-foreground" aria-hidden="true" />
       <span className="flex min-w-0 flex-col">
         <span className="font-medium">{title}</span>
         <span className="text-xs text-muted-foreground">{description}</span>

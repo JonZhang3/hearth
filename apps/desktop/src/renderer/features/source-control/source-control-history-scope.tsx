@@ -177,7 +177,7 @@ export function SourceControlHistoryScope({
       aria-expanded={disabled ? undefined : menuOpen}
       onClick={disabled ? undefined : toggleMenu}
     >
-      <HugeiconsIcon icon={GitBranchIcon} aria-hidden="true" strokeWidth={1.8} />
+      <HugeiconsIcon icon={GitBranchIcon} aria-hidden="true" />
     </Button>
   );
 
@@ -199,7 +199,7 @@ export function SourceControlHistoryScope({
         <div role="none" className="sticky -top-1.5 z-20 -mx-1.5 -mt-1.5 bg-popover px-1.5 pt-1.5">
           <InputGroup>
             <InputGroupAddon>
-              <HugeiconsIcon icon={Search01Icon} aria-hidden="true" strokeWidth={1.75} />
+              <HugeiconsIcon icon={Search01Icon} aria-hidden="true" />
             </InputGroupAddon>
             <InputGroupInput
               ref={searchInputRef}

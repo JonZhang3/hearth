@@ -62,12 +62,11 @@ export function SourceControlCommitMessageInput({
                 <Spinner className="group-hover:hidden" />
                 <HugeiconsIcon
                   icon={StopCircleIcon}
-                  strokeWidth={1.8}
                   className="hidden text-destructive group-hover:block"
                 />
               </>
             ) : (
-              <HugeiconsIcon icon={ArtificialIntelligence08Icon} strokeWidth={1.8} />
+              <HugeiconsIcon icon={ArtificialIntelligence08Icon} />
             )}
           </Button>
         </TooltipTrigger>

@@ -208,14 +208,14 @@ export function CreateResourceControl({
           size="icon-sm"
           onClick={openCreateResourceMenu}
         >
-          <HugeiconsIcon icon={Add01Icon} aria-hidden="true" strokeWidth={1.75} />
+          <HugeiconsIcon icon={Add01Icon} aria-hidden="true" />
         </Button>
       </ContextMenuTrigger>
       <ContextMenuContent>
         <ContextMenuGroup>
           {RESOURCE_ACTIONS.map((action) => (
             <ContextMenuItem key={action.kind} onSelect={() => onCreate(action.kind, groupId)}>
-              <HugeiconsIcon icon={action.icon} aria-hidden="true" strokeWidth={1.75} />
+              <HugeiconsIcon icon={action.icon} aria-hidden="true" />
               {t(TAB_TITLE_KEYS[action.kind])}
               <ShortcutKbd
                 className="ml-auto"
@@ -259,7 +259,7 @@ export function CreateResourceControl({
         ) : null}
         <ContextMenuSeparator />
         <ContextMenuItem onSelect={() => onOpenProviderHistory(groupId)}>
-          <HugeiconsIcon icon={Chat01Icon} aria-hidden="true" strokeWidth={1.75} />
+          <HugeiconsIcon icon={Chat01Icon} aria-hidden="true" />
           {t('providerHistory.openMenu')}
         </ContextMenuItem>
       </ContextMenuContent>
@@ -525,14 +525,7 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
         label,
         title: unavailable ? t('workspace.sourceControlUnavailableReason') : label,
         disabled: unavailable,
-        icon: (
-          <HugeiconsIcon
-            icon={tool.icon}
-            className="size-4"
-            aria-hidden="true"
-            strokeWidth={1.75}
-          />
-        ),
+        icon: <HugeiconsIcon icon={tool.icon} className="size-4" aria-hidden="true" />,
         content:
           tool.id === 'file-explorer' ? (
             <FileExplorer
@@ -602,7 +595,7 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
             size="icon-sm"
             onClick={() => void useAppStore.getState().openSimulatorTab(deviceThreadId)}
           >
-            <HugeiconsIcon icon={SmartPhone01Icon} aria-hidden="true" strokeWidth={1.75} />
+            <HugeiconsIcon icon={SmartPhone01Icon} aria-hidden="true" />
           </Button>
         )}
         <Button
@@ -621,7 +614,7 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
           size="icon-sm"
           onClick={() => void model.setSidebarVisible(!model.workspaceSession?.sidebar.visible)}
         >
-          <HugeiconsIcon icon={SidebarRightIcon} data-icon="inline-start" strokeWidth={1.75} />
+          <HugeiconsIcon icon={SidebarRightIcon} data-icon="inline-start" />
         </Button>
       </div>
     ),
@@ -931,7 +924,7 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
             !sidebarOpen && 'md:pl-2',
           )}
         >
-          <SidebarInset className="z-10 h-full min-h-0 overflow-hidden md:rounded-panel md:shadow-panel md:ring-1 md:ring-edge">
+          <SidebarInset className="z-10 h-full min-h-0 overflow-hidden md:rounded-panel md:shadow-panel">
             {(!model.currentWorkspace || standalone) && (
               <div className="window-drag-region pointer-events-none absolute inset-x-0 top-0 z-20 flex h-10 items-center px-1">
                 {!isMac && (
@@ -1286,14 +1279,13 @@ function WorkspaceEmptyActions({
             <button
               key={action.id}
               type="button"
-              className="group flex min-h-24 min-w-0 flex-col items-start justify-between rounded-card bg-raised p-4 text-left text-foreground shadow-whisper ring-1 ring-edge outline-2 outline-offset-2 outline-transparent transition-[background-color,box-shadow,scale,outline-color] duration-150 ease-out hover:bg-raised-hover hover:shadow-raised hover:ring-edge-strong focus-visible:outline-ring/70 active:scale-[0.98] motion-reduce:active:scale-100"
+              className="group flex min-h-24 min-w-0 flex-col items-start justify-between rounded-card bg-raised p-4 text-left text-foreground shadow-whisper ring-1 ring-edge focus-ring transition-press hover:bg-raised-hover hover:shadow-raised hover:ring-edge-strong active:scale-[0.98] motion-reduce:active:scale-100"
               onClick={action.onSelect}
             >
               <HugeiconsIcon
                 icon={action.icon}
                 className="size-5 text-muted-foreground transition-colors group-hover:text-foreground"
                 aria-hidden="true"
-                strokeWidth={1.75}
               />
               <span className="text-[length:var(--ui-font-size)] font-medium">{action.label}</span>
             </button>
@@ -1349,14 +1341,7 @@ function isReadyBrowserTab(tab: WorkspaceTab): tab is BrowserTab {
 /** Displays file identity and overlays the live Working Copy dirty indicator. */
 function workspaceTabIcon(tab: WorkspaceTab) {
   if (tab.kind === 'simulator')
-    return (
-      <HugeiconsIcon
-        icon={SmartPhone01Icon}
-        className="size-4 shrink-0"
-        strokeWidth={1.6}
-        aria-hidden="true"
-      />
-    );
+    return <HugeiconsIcon icon={SmartPhone01Icon} className="size-4 shrink-0" aria-hidden="true" />;
   if (isReadyFileTab(tab)) return <WorkspaceFileTabIcon tab={tab} />;
   if (isReadyGitDiffTab(tab)) return <WorkspaceGitDiffTabIcon tab={tab} />;
   if (isReadyBrowserTab(tab)) return <BrowserWorkspaceTabIcon tab={tab} />;
@@ -1384,7 +1369,7 @@ function BrowserWorkspaceTabIcon({ tab }: { tab: BrowserTab }) {
       onError={() => setFailedUrl(tab.faviconUrl)}
     />
   ) : (
-    <HugeiconsIcon icon={Globe02Icon} className="size-4" strokeWidth={1.6} />
+    <HugeiconsIcon icon={Globe02Icon} className="size-4" />
   );
 }
 
@@ -1417,12 +1402,7 @@ function TerminalAgentTabIcon({ tab }: { tab: TerminalTab }) {
   if (!session?.agent) {
     return (
       <span className="grid size-4 shrink-0 place-items-center">
-        <HugeiconsIcon
-          icon={ComputerTerminal01Icon}
-          className="size-4"
-          strokeWidth={1.6}
-          aria-hidden="true"
-        />
+        <HugeiconsIcon icon={ComputerTerminal01Icon} className="size-4" aria-hidden="true" />
       </span>
     );
   }
@@ -1455,7 +1435,7 @@ function WorkspaceGitDiffTabIcon({ tab }: { tab: GitDiffTab }) {
   });
   return (
     <span className="relative grid size-4 place-items-center">
-      <HugeiconsIcon icon={GitMergeIcon} className="size-4" strokeWidth={1.6} />
+      <HugeiconsIcon icon={GitMergeIcon} className="size-4" />
       {dirty ? (
         <span className="absolute -top-0.5 -left-0.5 size-1.5 rounded-full bg-primary ring-2 ring-background" />
       ) : null}

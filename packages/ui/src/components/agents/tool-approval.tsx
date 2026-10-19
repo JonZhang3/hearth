@@ -200,9 +200,7 @@ export function ToolApproval({
               className="grid grid-cols-[minmax(0,7rem)_minmax(0,1fr)] items-center gap-3 text-xs"
             >
               <dt className="text-muted-foreground">{parameter.label}</dt>
-              <dd className="min-w-0 break-words font-mono text-foreground/85">
-                {parameter.value}
-              </dd>
+              <dd className="min-w-0 break-words font-mono text-foreground">{parameter.value}</dd>
             </div>
           ))}
         </dl>

@@ -1,6 +1,6 @@
 .resource-disclosure-content,
 .resource-disclosure-chevron {
-  --resource-disclosure-duration: 250ms;
+  --resource-disclosure-duration: var(--motion-emphasis);
 }
 
 .resource-disclosure-content {

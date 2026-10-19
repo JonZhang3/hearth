@@ -23,7 +23,7 @@ export function RedactedSensitiveText({
       type="button"
       variant="ghost"
       size="xs"
-      className="h-auto min-w-0 max-w-full shrink rounded-sm p-0 font-normal text-muted-foreground/80 hover:bg-transparent hover:text-foreground"
+      className="h-auto min-w-0 max-w-full shrink rounded-sm p-0 font-normal text-muted-foreground hover:bg-transparent hover:text-foreground"
       aria-label={revealed ? hideLabel : revealLabel}
       aria-pressed={revealed}
       title={revealed ? hideLabel : revealLabel}

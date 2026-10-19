@@ -389,9 +389,9 @@ const ProviderEditor = memo(function ProviderEditor({ entry }: { entry: Provider
                 <span>{versionPresentation.current}</span>
                 <HugeiconsIcon
                   icon={ArrowRight02Icon}
-                  className="size-3 text-muted-foreground/50"
-                  strokeWidth={1.75}
+                  className="size-3 text-faint-foreground"
                   aria-hidden="true"
+                  strokeWidth={2}
                 />
                 <span>{versionPresentation.latest}</span>
               </span>
@@ -425,8 +425,8 @@ const ProviderEditor = memo(function ProviderEditor({ entry }: { entry: Provider
                   <HugeiconsIcon
                     icon={maintenanceBusy ? Loading03Icon : UploadCircle01Icon}
                     className={cn('size-3.5', maintenanceBusy && 'animate-spin')}
-                    strokeWidth={1.75}
                     aria-hidden="true"
+                    strokeWidth={2}
                   />
                 </Button>
               ) : (
@@ -453,15 +453,15 @@ const ProviderEditor = memo(function ProviderEditor({ entry }: { entry: Provider
               <HugeiconsIcon
                 icon={StatusIcon}
                 className="size-3.5 shrink-0"
-                strokeWidth={1.75}
                 aria-hidden="true"
+                strokeWidth={2}
               />
               <span>{t(statusPresentation.labelKey)}</span>
             </span>
             {showAuthMetadata && auth?.account ? (
               <>
                 <span className="h-3.5 w-px shrink-0 bg-border" aria-hidden="true" />
-                <span className="inline-flex min-w-0 items-center gap-1.5 text-muted-foreground/80">
+                <span className="inline-flex min-w-0 items-center gap-1.5 text-muted-foreground">
                   <span className="shrink-0">{t('settings.providerStatus.connectedAs')}</span>
                   <RedactedSensitiveText
                     value={auth.account}
@@ -474,15 +474,13 @@ const ProviderEditor = memo(function ProviderEditor({ entry }: { entry: Provider
             {showAuthMetadata && auth?.label ? (
               <>
                 <span className="h-3.5 w-px shrink-0 bg-border" aria-hidden="true" />
-                <span className="min-w-0 text-muted-foreground/80 wrap-anywhere">{auth.label}</span>
+                <span className="min-w-0 text-muted-foreground wrap-anywhere">{auth.label}</span>
               </>
             ) : null}
             {statusDetail ? (
               <>
                 <span className="h-3.5 w-px shrink-0 bg-border" aria-hidden="true" />
-                <span className="min-w-0 text-muted-foreground/80 wrap-anywhere">
-                  {statusDetail}
-                </span>
+                <span className="min-w-0 text-muted-foreground wrap-anywhere">{statusDetail}</span>
               </>
             ) : null}
           </div>
@@ -773,7 +771,6 @@ function EnvironmentBindingsEditor({
             <code className="min-w-0 flex-1 truncate">{binding.targetName}</code>
             <HugeiconsIcon
               icon={ArrowRight02Icon}
-              strokeWidth={1.75}
               className="size-4 shrink-0 text-muted-foreground"
               aria-hidden="true"
             />

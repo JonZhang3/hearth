@@ -98,7 +98,7 @@ function IconButton({
           disabled={disabled}
           onClick={onClick}
         >
-          <HugeiconsIcon icon={icon} aria-hidden="true" strokeWidth={1.75} />
+          <HugeiconsIcon icon={icon} aria-hidden="true" />
         </Button>
       </TooltipTrigger>
       <TooltipContent>{label}</TooltipContent>
@@ -319,7 +319,7 @@ function DevicePanel({
                     : 'iOS · Android'}
                 </small>
               </span>
-              <HugeiconsIcon icon={ArrowDown01Icon} aria-hidden="true" strokeWidth={1.75} />
+              <HugeiconsIcon icon={ArrowDown01Icon} aria-hidden="true" />
             </Button>
           </PopoverTrigger>
           <PopoverContent align="start" className="w-80 max-w-[calc(100vw-2rem)] p-0">
@@ -377,7 +377,6 @@ function DevicePanel({
                               <HugeiconsIcon
                                 icon={CheckmarkCircle02Icon}
                                 aria-hidden="true"
-                                strokeWidth={1.75}
                                 className="size-4 text-primary"
                               />
                             )}
@@ -459,7 +458,7 @@ function DevicePanel({
         <Empty>
           <EmptyHeader>
             <EmptyMedia variant="icon">
-              <HugeiconsIcon icon={SmartPhone01Icon} aria-hidden="true" strokeWidth={1.75} />
+              <HugeiconsIcon icon={SmartPhone01Icon} aria-hidden="true" />
             </EmptyMedia>
             <EmptyTitle>{device?.name ?? t('simulator.empty')}</EmptyTitle>
             <EmptyDescription>
@@ -540,7 +539,7 @@ function DevicePanel({
                   size="icon-sm"
                   aria-label={t('simulator.more')}
                 >
-                  <HugeiconsIcon icon={MoreHorizontalIcon} aria-hidden="true" strokeWidth={1.75} />
+                  <HugeiconsIcon icon={MoreHorizontalIcon} aria-hidden="true" />
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
@@ -878,7 +877,7 @@ function DeviceSurface({
         <Empty role="status">
           <EmptyHeader>
             <EmptyMedia variant="icon">
-              <HugeiconsIcon icon={SmartPhone01Icon} aria-hidden="true" strokeWidth={1.75} />
+              <HugeiconsIcon icon={SmartPhone01Icon} aria-hidden="true" />
             </EmptyMedia>
             <EmptyDescription>
               {error ||

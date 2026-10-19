@@ -2,12 +2,12 @@
 @plugin "@tailwindcss/typography";
 
 :root {
-  --acc-chevron: 250ms;
-  --acc-ease: cubic-bezier(0.22, 1, 0.36, 1);
-  --chat-disclosure-enter: 220ms;
-  --chat-disclosure-exit: 160ms;
-  --chat-disclosure-ease: cubic-bezier(0.16, 1, 0.3, 1);
-  --chat-content-swap: 150ms;
+  --acc-chevron: var(--motion-emphasis);
+  --acc-ease: var(--easing-standard);
+  --chat-disclosure-enter: var(--motion-slow);
+  --chat-disclosure-exit: var(--motion-base);
+  --chat-disclosure-ease: var(--easing-emphasized);
+  --chat-content-swap: var(--motion-base);
 }
 
 /* Agent updates use a secondary accent so an application release can retain its own emphasis. */
@@ -22,7 +22,7 @@
 .provider-updates-notice [data-size="icon-sm"] {
   border-radius: 50%;
   transition-property: background-color, box-shadow;
-  transition-duration: 150ms;
+  transition-duration: var(--motion-base);
 }
 
 @media (hover: hover) {
@@ -33,7 +33,7 @@
 }
 
 .provider-updates-chevron {
-  transition: transform 180ms var(--acc-ease);
+  transition: transform var(--motion-slow) var(--acc-ease);
 }
 
 .provider-updates-notice
@@ -276,7 +276,7 @@ body,
 
 /** Briefly announces an available Provider update without continuous motion. */
 .provider-update-attention {
-  animation: provider-update-attention 900ms cubic-bezier(0.22, 1, 0.36, 1) 3;
+  animation: provider-update-attention 900ms var(--easing-standard) 3;
 }
 
 @keyframes provider-update-attention {
@@ -325,8 +325,8 @@ body,
   );
   transform: translate(-50%, -50%);
   transition:
-    opacity 150ms ease-out,
-    background 150ms ease-out;
+    opacity var(--motion-base) var(--easing-standard),
+    background var(--motion-base) var(--easing-standard);
 }
 
 .workspace-tools-resize-handle::after {
@@ -380,7 +380,7 @@ body[data-sidebar-resizing] {
 }
 
 [data-source-control-section] {
-  transition: border-color 150ms ease-out;
+  transition: border-color var(--motion-base) var(--easing-standard);
 }
 
 .source-control-section-resize-handle::after {
@@ -400,8 +400,8 @@ body[data-sidebar-resizing] {
   );
   transform: translate(-50%, -50%);
   transition:
-    opacity 150ms ease-out,
-    background 150ms ease-out;
+    opacity var(--motion-base) var(--easing-standard),
+    background var(--motion-base) var(--easing-standard);
 }
 
 .source-control-section-resize-handle:hover::after,
@@ -445,8 +445,8 @@ body[data-source-control-resizing] {
 
 .workspace-tools-sidebar {
   transition:
-    width 200ms linear,
-    border-color 150ms ease-out;
+    width var(--motion-slow) linear,
+    border-color var(--motion-base) var(--easing-standard);
 }
 
 .workspace-tools-sidebar:has(.workspace-tools-resize-handle:hover),
@@ -479,7 +479,7 @@ body[data-sidebar-resizing="right"] .workspace-tools-sidebar {
   z-index: 11;
   opacity: 1;
   background: transparent;
-  transition: opacity 100ms linear;
+  transition: opacity var(--motion-fast) linear;
 }
 
 .terminal-host .xterm .xterm-scrollable-element > :is(.xterm-invisible, .invisible) {
@@ -501,7 +501,7 @@ body[data-sidebar-resizing="right"] .workspace-tools-sidebar {
   ) {
   opacity: 0;
   pointer-events: none;
-  transition: opacity 150ms ease-out;
+  transition: opacity var(--motion-base) var(--easing-standard);
 }
 
 .terminal-host[data-scrollbar-overflow="true"]:is(
@@ -572,7 +572,7 @@ body[data-sidebar-resizing="right"] .workspace-tools-sidebar {
 }
 
 .file-monaco-editor-host .monaco-scrollable-element > .scrollbar {
-  transition: opacity 150ms ease-out;
+  transition: opacity var(--motion-base) var(--easing-standard);
 }
 
 .file-monaco-editor-host .monaco-scrollable-element > .scrollbar {
@@ -783,7 +783,7 @@ body[data-sidebar-resizing="right"] .workspace-tools-sidebar {
     inset 0 1px 1px oklch(0.98 0.006 75 / 0.95),
     inset 0 -1px 1px color-mix(in srgb, var(--foreground) 16%, transparent),
     0 2px 5px color-mix(in srgb, var(--foreground) 14%, transparent);
-  transition: box-shadow 160ms ease-out;
+  transition: box-shadow var(--motion-base) var(--easing-standard);
 }
 
 /* Curved highlights suggest a clear lens while leaving the timeline visible beneath it. */
@@ -798,7 +798,7 @@ body[data-sidebar-resizing="right"] .workspace-tools-sidebar {
     radial-gradient(ellipse 80% 12px at 75% 100%, oklch(0.98 0.006 75 / 0.35), transparent),
     linear-gradient(105deg, oklch(0.98 0.006 75 / 0.22), transparent 40%);
   opacity: 0.75;
-  transition: opacity 160ms ease-out;
+  transition: opacity var(--motion-base) var(--easing-standard);
 }
 
 [data-chat-minimap]:is(:hover, :focus-within, [data-dragging]) .chat-minimap-thumb::before {

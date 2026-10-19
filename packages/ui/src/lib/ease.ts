@@ -5,8 +5,14 @@ export const EASE_DRAWER = [0.32, 0.72, 0, 1] as const;
  * the entrance simply played backwards (context menus, morph popovers). */
 export const EASE_DISMISS = [0.7, 0, 0.84, 0] as const;
 
-/** CSS string form of EASE_OUT for inline style transitions. */
+/** CSS string form of EASE_OUT (`--easing-emphasized`) for inline style transitions. */
 export const EASE_OUT_CSS = 'cubic-bezier(0.16, 1, 0.3, 1)';
+
+/** CSS string form of `--easing-standard` for APIs that cannot read CSS variables (WAAPI, dnd-kit). */
+export const EASE_STANDARD_CSS = 'cubic-bezier(0.22, 1, 0.36, 1)';
+
+/** Millisecond mirror of the `--motion-*` duration tokens in globals.css. */
+export const MOTION_MS = { fast: 100, base: 150, slow: 200, emphasis: 250, spring: 380 } as const;
 
 /** Press feedback on buttons and other tappable surfaces. */
 export const SPRING_PRESS = {

@@ -85,7 +85,6 @@ export function GitSourceControlSettings() {
                       <HugeiconsIcon
                         icon={DIFF_LAYOUT_ICONS[layout]}
                         className="size-4 shrink-0"
-                        strokeWidth={1.7}
                         aria-hidden="true"
                       />
                       {t(`settings.gitSourceControl.${layout}`)}
@@ -95,7 +94,6 @@ export function GitSourceControlSettings() {
                   <HugeiconsIcon
                     icon={DIFF_LAYOUT_ICONS[layout]}
                     className="size-4 shrink-0"
-                    strokeWidth={1.7}
                     aria-hidden="true"
                   />
                   {t(`settings.gitSourceControl.${layout}`)}

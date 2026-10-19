@@ -199,7 +199,7 @@ export function AgentCode({ code, language = 'bash', className }: AgentCodeProps
   return (
     <pre
       className={cn(
-        'code-font-size m-0 overflow-x-auto whitespace-pre font-mono text-foreground/85',
+        'code-font-size m-0 overflow-x-auto whitespace-pre font-mono text-foreground',
         className,
       )}
     >

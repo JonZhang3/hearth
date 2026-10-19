@@ -187,7 +187,7 @@ export function ProviderModelTriggerButton({
         'justify-between',
         presentation === 'composer'
           ? cn(
-              'h-8 min-w-0 gap-1.5 rounded-xl border-0 bg-transparent px-2 text-[length:var(--ui-font-size)] font-normal text-foreground/85 shadow-none hover:bg-state-hover hover:text-foreground disabled:text-muted-foreground',
+              'h-8 min-w-0 gap-1.5 rounded-xl border-0 bg-transparent px-2 text-[length:var(--ui-font-size)] font-normal text-foreground shadow-none hover:bg-state-hover hover:text-foreground disabled:text-muted-foreground',
               compact ? 'w-8 justify-center px-0' : 'w-auto max-w-64',
             )
           : 'w-full sm:w-60',

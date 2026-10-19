@@ -501,7 +501,7 @@ function ProvidersScreen({
             <span className="min-w-0 flex-1 truncate text-[length:var(--ui-font-size)]">
               {entry.config.displayName}
             </span>
-            <span className="shrink-0 text-[length:var(--ui-font-size)] text-muted-foreground">
+            <span className="shrink-0 text-[length:var(--ui-font-size)] text-muted-foreground tabular-nums">
               {t('chatComposer.modelCount', {
                 count: modelCounts.get(entry.config.instanceId) ?? 0,
               })}

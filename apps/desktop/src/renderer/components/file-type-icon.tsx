@@ -984,7 +984,6 @@ export const FileTypeIcon = memo(function FileTypeIcon({
       <HugeiconsIcon
         icon={Folder01Icon}
         className={cn('size-4 text-muted-foreground', className)}
-        strokeWidth={1.6}
       />
     );
   const token = resolveFileTypeIcon(path);
@@ -1022,10 +1021,6 @@ export function fileNameForLanguage(language: string): string {
 
 export function GenericFileIcon({ className }: { className?: string }) {
   return (
-    <HugeiconsIcon
-      icon={File01Icon}
-      className={cn('size-4 text-muted-foreground', className)}
-      strokeWidth={1.6}
-    />
+    <HugeiconsIcon icon={File01Icon} className={cn('size-4 text-muted-foreground', className)} />
   );
 }

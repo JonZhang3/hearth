@@ -147,7 +147,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
           }}
           className={cn(
             'peer h-full w-full bg-transparent text-base leading-6 text-foreground caret-foreground outline-none',
-            'placeholder:text-muted-foreground/60',
+            'placeholder:text-faint-foreground',
             leftIcon ? 'pl-10' : 'pl-3.5',
             rightSlot || success ? 'pr-10' : 'pr-3.5',
             disabled && 'cursor-not-allowed',

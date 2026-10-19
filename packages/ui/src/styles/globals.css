@@ -157,30 +157,30 @@
 }
 
 .context-menu-motion-positioner[data-state="open"][data-morph-ready="true"] {
-  animation: context-menu-fade-in 300ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: context-menu-fade-in 300ms var(--easing-emphasized) both;
   will-change: opacity;
 }
 
 .context-menu-motion-positioner[data-slot="context-menu-sub-content"][data-state="open"]
   > .context-menu-motion-surface {
-  animation: context-menu-morph-in 300ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: context-menu-morph-in 300ms var(--easing-emphasized) both;
   will-change: clip-path;
 }
 
 .context-menu-motion-positioner[data-state="closed"] {
-  animation: context-menu-fade-out 100ms cubic-bezier(0.7, 0, 0.84, 0) both;
+  animation: context-menu-fade-out var(--motion-fast) var(--easing-exit) both;
   will-change: opacity;
 }
 
 .context-menu-motion-positioner[data-slot="context-menu-sub-content"][data-state="closed"]
   > .context-menu-motion-surface {
-  animation: context-menu-morph-out 100ms cubic-bezier(0.7, 0, 0.84, 0) both;
+  animation: context-menu-morph-out var(--motion-fast) var(--easing-exit) both;
   will-change: clip-path;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .context-menu-motion-positioner[data-state="open"][data-morph-ready] {
-    animation: context-menu-fade-in 100ms cubic-bezier(0.16, 1, 0.3, 1) both;
+    animation: context-menu-fade-in var(--motion-fast) var(--easing-emphasized) both;
   }
 
   .context-menu-motion-positioner[data-slot="context-menu-sub-content"][data-state="open"]
@@ -190,7 +190,7 @@
   }
 
   .context-menu-motion-positioner[data-state="closed"] {
-    animation: context-menu-fade-out 100ms cubic-bezier(0.16, 1, 0.3, 1) both;
+    animation: context-menu-fade-out var(--motion-fast) var(--easing-emphasized) both;
   }
 
   .context-menu-motion-positioner[data-slot="context-menu-sub-content"][data-state="closed"]
@@ -221,9 +221,9 @@
   --ui-font-size: 14px;
   --code-font-size: 14px;
   --ui-font-size-offset: calc(var(--ui-font-size) - 14px);
-  --source-control-section-expand-duration: 180ms;
-  --source-control-section-collapse-duration: 140ms;
-  --source-control-section-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --source-control-section-expand-duration: var(--motion-slow);
+  --source-control-section-collapse-duration: var(--motion-base);
+  --source-control-section-ease: var(--easing-standard);
   --background: #faf9f5;
   --foreground: oklch(0.1908 0.002 106.5859);
   --card: oklch(0.9818 0.0054 95.0986);
@@ -297,6 +297,51 @@
    */
   /* Shared focus ring: a fine outline separated from the control by a 2px gap. */
   --focus-ring-width: 1.5px;
+  /* Third text tier below foreground and muted-foreground: hints, placeholders, and metadata. */
+  --faint-foreground: color-mix(in oklab, var(--muted-foreground), var(--background) 35%);
+  /* Motion scale. Durations pair with the matching duration-100/150/200 utilities. */
+  --motion-fast: 100ms;
+  --motion-base: 150ms;
+  --motion-slow: 200ms;
+  --motion-emphasis: 250ms;
+  /* Settling time of --easing-spring; shorter durations clip its overshoot. */
+  --motion-spring: 380ms;
+  /* Easing scale: settle into place, emphasized entrances, quick exits, and a damped spring
+   * (ζ≈0.58, ~380ms) sampled into linear() for press release. Exposed as ease-* utilities. */
+  --easing-standard: cubic-bezier(0.22, 1, 0.36, 1);
+  --easing-emphasized: cubic-bezier(0.16, 1, 0.3, 1);
+  --easing-exit: cubic-bezier(0.7, 0, 0.84, 0);
+  --easing-spring: linear(
+    0,
+    0.053,
+    0.182,
+    0.35,
+    0.526,
+    0.691,
+    0.831,
+    0.941,
+    1.021,
+    1.071,
+    1.098,
+    1.106,
+    1.101,
+    1.088,
+    1.07,
+    1.051,
+    1.034,
+    1.019,
+    1.007,
+    0.998,
+    0.993,
+    0.99,
+    0.989,
+    0.989,
+    0.991,
+    0.992,
+    0.994,
+    0.996,
+    1
+  );
   --canvas: var(--sidebar);
   --panel: var(--background);
   --well: color-mix(in oklab, var(--background), var(--foreground) 2.5%);
@@ -441,6 +486,7 @@
   --color-secondary-foreground: var(--secondary-foreground);
   --color-muted: var(--muted);
   --color-muted-foreground: var(--muted-foreground);
+  --color-faint-foreground: var(--faint-foreground);
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
@@ -507,6 +553,11 @@
   --shadow-thumb: 0 1px 2px rgb(0 0 0 / 0.18), 0 0 0 0.5px rgb(0 0 0 / 0.04);
   --radius-card: var(--radius-xl);
   --radius-panel: var(--radius-2xl);
+  /* Easing scale, backed by the --easing-* custom properties on :root. */
+  --ease-standard: var(--easing-standard);
+  --ease-emphasized: var(--easing-emphasized);
+  --ease-exit: var(--easing-exit);
+  --ease-spring: var(--easing-spring);
 }
 
 @layer base {
@@ -553,6 +604,23 @@
 
   &:focus-visible {
     outline-color: color-mix(in oklab, var(--ring) 70%, transparent);
+  }
+}
+
+/** Press motion for tappable controls: surface colors settle on the standard curve while scale
+ * presses in quickly and releases on the spring, so a tap reads as a soft, physical rebound. */
+@utility transition-press {
+  transition-property: color, background-color, border-color, box-shadow, scale, outline-color;
+  transition-duration:
+    var(--motion-base), var(--motion-base), var(--motion-base), var(--motion-base),
+    var(--motion-spring), var(--motion-base);
+  transition-timing-function:
+    var(--easing-standard), var(--easing-standard), var(--easing-standard), var(--easing-standard),
+    var(--easing-spring), var(--easing-standard);
+
+  &:active {
+    transition-duration: var(--motion-fast);
+    transition-timing-function: var(--easing-standard);
   }
 }
 

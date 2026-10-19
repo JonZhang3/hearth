@@ -12,7 +12,7 @@ const buttonVariants = cva(
   [
     'group/button inline-flex shrink-0 items-center justify-center rounded-full border border-transparent text-sm font-medium tracking-[-0.006em] whitespace-nowrap select-none',
     'focus-ring',
-    'transition-[color,background-color,border-color,box-shadow,scale,outline-color] duration-200 ease-[cubic-bezier(0.2,0.8,0.2,1)] hover:duration-120 active:duration-80',
+    'transition-press',
     '[--btn-press:0.98] active:not-aria-[haspopup]:scale-(--btn-press) motion-reduce:[--btn-press:1]',
     `${GROUPED}:[--btn-press:1]`,
     'disabled:pointer-events-none disabled:opacity-50',

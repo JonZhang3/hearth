@@ -99,7 +99,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       onPointerDown={handlePointerDown}
       className={cn(
         'inline-flex items-center justify-center font-medium select-none',
-        'transition-[color,background-color,border-color,box-shadow] duration-150 ease-out',
+        'transition-[color,background-color,border-color,box-shadow] duration-150 ease-standard',
         'disabled:pointer-events-none disabled:opacity-50',
         ripple && 'relative overflow-hidden',
         VARIANT_CLASS[variant],

@@ -356,7 +356,7 @@ export function ArchivedChatsSettings() {
             <h2 className="min-w-0 flex-1 truncate font-medium">
               {group.name || t('settings.archive.unknownProject')}
             </h2>
-            <span className="text-muted-foreground">{group.entries.length}</span>
+            <span className="text-muted-foreground tabular-nums">{group.entries.length}</span>
             {deleteButton(
               group.name,
               rows.filter((row) => row.projectId === group.id),
@@ -396,7 +396,7 @@ export function ArchivedChatsSettings() {
                       <li key={thread.id} className="flex items-center gap-3 py-3">
                         <div className="min-w-0 flex-1">
                           <p className="truncate">{thread.title}</p>
-                          <p className="text-[calc(var(--ui-font-size)-2px)] text-muted-foreground">
+                          <p className="text-[calc(var(--ui-font-size)-2px)] text-muted-foreground tabular-nums">
                             {workspaceName} ·{' '}
                             {thread.archivedAt
                               ? new Date(thread.archivedAt).toLocaleString(i18n.resolvedLanguage)

@@ -897,7 +897,7 @@ function McpProviderMultiSelect({
           ) : selected.length ? (
             <>
               <HugeiconsIcon icon={BotIcon} className="size-3.5" />
-              <span className="truncate">
+              <span className="truncate tabular-nums">
                 {t('settings.mcp.selectedAgents', { count: selected.length })}
               </span>
             </>

@@ -275,10 +275,10 @@ function CodexResetCredits({
           </div>
         ) : (
           <div className="flex min-h-9 items-center justify-between gap-4 py-1.5">
-            <span className="min-w-0 text-[length:var(--ui-font-size)] text-muted-foreground">
+            <span className="min-w-0 text-[length:var(--ui-font-size)] text-muted-foreground tabular-nums">
               {t('providerUsage.resetCreditsAvailable', { count: credits.availableCount })}
             </span>
-            <span className="shrink-0 text-right text-[length:var(--ui-font-size)] text-muted-foreground">
+            <span className="shrink-0 text-right text-[length:var(--ui-font-size)] text-muted-foreground tabular-nums">
               {nextExpiry
                 ? t('providerUsage.resetCreditNextExpiry', { duration: nextExpiry })
                 : t('providerUsage.resetCreditDetailsUnavailable')}
@@ -402,7 +402,7 @@ function ProviderUsagePanel({
         {usage?.resetCredits && usage.resetCredits.availableCount > 0 ? (
           <Badge
             variant="secondary"
-            className="h-auto min-h-5 text-[length:var(--ui-font-size)] font-normal"
+            className="h-auto min-h-5 text-[length:var(--ui-font-size)] font-normal tabular-nums"
           >
             {t('providerUsage.resetCredits', { count: usage.resetCredits.availableCount })}
           </Badge>

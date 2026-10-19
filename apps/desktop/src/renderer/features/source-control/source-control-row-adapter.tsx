@@ -114,12 +114,7 @@ function SourceControlRowAction({
           data-change-action={action}
           aria-label={label}
         >
-          <HugeiconsIcon
-            icon={icon}
-            data-icon="inline-start"
-            strokeWidth={1.75}
-            aria-hidden="true"
-          />
+          <HugeiconsIcon icon={icon} data-icon="inline-start" aria-hidden="true" />
         </Button>
       </TooltipTrigger>
       <TooltipContent side="bottom" sideOffset={6}>
@@ -138,7 +133,7 @@ function renderSourceControlRowSlot(labels: SourceControlRowLabels) {
     >
       <span
         data-row-chevron
-        className="inline-flex transition-transform duration-[160ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
+        className="inline-flex transition-transform duration-150 ease-standard motion-reduce:transition-none"
       >
         <HugeiconsIcon
           icon={ArrowDown01Icon}
@@ -147,18 +142,10 @@ function renderSourceControlRowSlot(labels: SourceControlRowLabels) {
         />
       </span>
       <span data-row-folder-closed>
-        <HugeiconsIcon
-          icon={Folder01Icon}
-          strokeWidth={1.6}
-          className="size-4 text-muted-foreground"
-        />
+        <HugeiconsIcon icon={Folder01Icon} className="size-4 text-muted-foreground" />
       </span>
       <span data-row-folder-open>
-        <HugeiconsIcon
-          icon={FolderOpenIcon}
-          strokeWidth={1.6}
-          className="size-4 text-muted-foreground"
-        />
+        <HugeiconsIcon icon={FolderOpenIcon} className="size-4 text-muted-foreground" />
       </span>
       <span data-row-file className="size-4 shrink-0" />
       <span className="flex min-w-0 flex-1 items-center gap-1">

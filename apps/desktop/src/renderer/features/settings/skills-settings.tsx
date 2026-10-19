@@ -378,13 +378,13 @@ export function SkillsSettings({ inventory, onInventoryChange }: SkillsSettingsP
                         {t('settings.skills.disabled')}
                       </span>
                     ) : null}
-                    <span className="truncate text-muted-foreground/70">
+                    <span className="truncate text-muted-foreground">
                       {skill.sourceName ?? t('settings.skills.updates.unknownSource')}
                     </span>
                     <SkillUpdateStatus skill={skill} />
                   </div>
                   {skill.description ? (
-                    <p className="settings-setting-description line-clamp-2 leading-5 text-muted-foreground/80">
+                    <p className="settings-setting-description line-clamp-2 leading-5 text-muted-foreground">
                       {skill.description}
                     </p>
                   ) : null}

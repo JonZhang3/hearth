@@ -80,7 +80,7 @@ export function ProviderAccountsSectionContent() {
                 />
                 <div className="min-w-0">
                   <div className="truncate font-medium">{entry.config.displayName}</div>
-                  <div className="text-muted-foreground">
+                  <div className="text-muted-foreground tabular-nums">
                     {t('settings.providerAccounts.accountCount', {
                       count: state.accounts.length,
                     })}

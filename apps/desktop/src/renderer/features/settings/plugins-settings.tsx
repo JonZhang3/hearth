@@ -165,7 +165,9 @@ export function PluginsSettings() {
                   className="mb-4 flex items-center gap-2 font-medium"
                 >
                   {t(`settings.plugins.categories.${group.category}`)}
-                  <span className="font-normal text-muted-foreground">{group.plugins.length}</span>
+                  <span className="font-normal text-muted-foreground tabular-nums">
+                    {group.plugins.length}
+                  </span>
                 </h2>
                 <ul className="grid grid-cols-1 gap-x-10 gap-y-2 @2xl:grid-cols-2">
                   {group.plugins.map((plugin) => (

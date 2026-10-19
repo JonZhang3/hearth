@@ -1,8 +1,8 @@
 :root {
-  --acc-expand: 250ms;
-  --acc-collapse: 250ms;
-  --acc-chevron: 250ms;
-  --acc-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --acc-expand: var(--motion-emphasis);
+  --acc-collapse: var(--motion-emphasis);
+  --acc-chevron: var(--motion-emphasis);
+  --acc-ease: var(--easing-standard);
 }
 
 /* Animate only the clipping track. Filtering large code surfaces makes bulk
