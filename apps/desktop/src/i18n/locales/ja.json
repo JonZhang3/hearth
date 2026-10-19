@@ -888,6 +888,11 @@
     "tabs": "ワークスペースタブ"
   },
   "chat": {
+    "link": {
+      "openInAppBrowser": "アプリ内ブラウザーで開く",
+      "copyLink": "リンクをコピー",
+      "modifierClick": "{{modifier}}+クリック"
+    },
     "loading": "会話を読み込み中…",
     "emptyTitle": "<project/> / <workspace/> で何を作りましょうか？",
     "chooseProject": "この Chat のプロジェクトを選択",

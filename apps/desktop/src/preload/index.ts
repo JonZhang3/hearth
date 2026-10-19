@@ -41,7 +41,7 @@ import type {
   RuntimeResult,
 } from '@hearth/contracts';
 import type { BrowserTab } from '@hearth/contracts';
-import type { WebsiteFaviconResult } from '@hearth/contracts';
+import type { WebsiteFaviconResult, WebsiteTitleResult } from '@hearth/contracts';
 import type {
   RemoteProjectAddInput,
   RemoteProjectDirectoryInput,
@@ -727,6 +727,8 @@ export interface HearthDesktopApi {
   updateApplicationSession(session: ApplicationSession): Promise<ApplicationSession>;
   /** Returns icon data, an unavailable result, or a pending status for an HTTP(S) origin. */
   readWebsiteFavicon(origin: string, rejectedUrls?: string[]): Promise<WebsiteFaviconResult>;
+  /** Reads a public page title without browser cookies; null retains the original URL. */
+  readWebsiteTitle(url: string): Promise<WebsiteTitleResult>;
   openExternal(url: string): Promise<void>;
   readonly clipboard: HearthClipboardApi;
   readonly terminal: HearthTerminalApi;
@@ -1362,6 +1364,7 @@ const desktopApi: HearthDesktopApi = {
   getApplicationSession: () => ipcRenderer.invoke('hearth:application-session:get'),
   updateApplicationSession: (session) =>
     ipcRenderer.invoke('hearth:application-session:update', session),
+  readWebsiteTitle: (url) => ipcRenderer.invoke('hearth:website:title', { url }),
   readWebsiteFavicon: (origin, rejectedUrls) =>
     ipcRenderer.invoke('hearth:website:favicon', { origin, rejectedUrls }),
   openExternal: (url) => ipcRenderer.invoke('hearth:external:open', url),

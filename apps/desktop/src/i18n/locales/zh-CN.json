@@ -888,6 +888,11 @@
     "tabs": "工作区标签页"
   },
   "chat": {
+    "link": {
+      "openInAppBrowser": "在应用内浏览器中打开",
+      "copyLink": "复制链接",
+      "modifierClick": "{{modifier}}+点击"
+    },
     "loading": "正在加载对话…",
     "emptyTitle": "我们要在 <project/> / <workspace/> 中构建什么？",
     "chooseProject": "为此 Chat 选择项目",

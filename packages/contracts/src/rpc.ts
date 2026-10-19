@@ -43,7 +43,12 @@ import {
   ExternalPathInspectInputSchema,
   ExternalPathMetadataSchema,
 } from './files.ts';
-import { WebsiteFaviconInputSchema, WebsiteFaviconResultSchema } from './website.ts';
+import {
+  WebsiteFaviconInputSchema,
+  WebsiteFaviconResultSchema,
+  WebsiteTitleInputSchema,
+  WebsiteTitleResultSchema,
+} from './website.ts';
 import {
   ApplicationResourceProcessSchema,
   ResourceUsageSnapshotSchema,
@@ -337,6 +342,7 @@ export const RuntimeRequestSchema = z.discriminatedUnion('method', [
   request('project.update', ProjectUpdateInputSchema),
   request('project.icon.read', ProjectIconReadInputSchema),
   request('website.favicon', WebsiteFaviconInputSchema),
+  request('website.title', WebsiteTitleInputSchema),
   request('project.remove.inspect', z.object({ projectId: ProjectIdSchema })),
   request('project.remove', z.object({ projectId: ProjectIdSchema })),
   request('script.list', z.object({ projectId: ProjectIdSchema })),
@@ -704,6 +710,7 @@ export const RuntimeResultSchemas = {
   'project.update': ProjectWithWorkspacesSchema,
   'project.icon.read': ProjectIconImageSchema.nullable(),
   'website.favicon': WebsiteFaviconResultSchema,
+  'website.title': WebsiteTitleResultSchema,
   'project.remove.inspect': ProjectRemoveInspectionSchema,
   'project.remove': z.array(ProjectWithWorkspacesSchema),
   'script.list': z.array(ScriptDefinitionSchema),

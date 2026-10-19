@@ -28,7 +28,7 @@ import {
   REMOTE_PROVIDER_LOGIN_TIMEOUT_MS,
 } from '@hearth/contracts';
 import { createNativeFontCatalog } from './system-fonts';
-import { WebsiteFaviconInputSchema } from '@hearth/contracts';
+import { WebsiteFaviconInputSchema, WebsiteTitleInputSchema } from '@hearth/contracts';
 import { SshPromptAnswerSchema } from '@hearth/contracts';
 import {
   RemoteProjectAddInputSchema,
@@ -1249,6 +1249,9 @@ function registerDesktopHandlers(): void {
   );
   ipcMain.handle('hearth:project:update', async (_event, input: unknown) =>
     (await requireRuntimeClient()).request('project.update', ProjectUpdateInputSchema.parse(input)),
+  );
+  ipcMain.handle('hearth:website:title', async (_event, input: unknown) =>
+    (await requireRuntimeClient()).request('website.title', WebsiteTitleInputSchema.parse(input)),
   );
   ipcMain.handle('hearth:website:favicon', async (_event, input: unknown) =>
     (await requireRuntimeClient()).request(

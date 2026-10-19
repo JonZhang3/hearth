@@ -3,6 +3,7 @@ import { SimulatorService } from './simulator/service.ts';
 import { SshPasswordlessManager } from './ssh-passwordless-manager.ts';
 import { SshBrowserProxy } from './ssh-browser-proxy.ts';
 import { resolveWorkspaceBinding } from './workspace-execution.ts';
+import { WebsiteTitleCache } from './website-title.ts';
 import { WebsiteFaviconCache } from './website-favicon.ts';
 import { ChatAttachments } from './chat-attachments.ts';
 import {
@@ -66,6 +67,7 @@ export class RuntimeHost {
   readonly worktrees: WorktreeManager;
   readonly projectIcons: ProjectIconCache;
   private readonly websiteFavicons = new WebsiteFaviconCache();
+  private readonly websiteTitles = new WebsiteTitleCache();
   readonly sessions: SessionSnapshotStore;
   readonly sshTargets: SshTargetManager;
   readonly sshPasswordless: SshPasswordlessManager;
@@ -500,6 +502,8 @@ export class RuntimeHost {
         return this.enqueueProjectOperation(request.params.projectId, () =>
           this.worktrees.updateProject(request.params),
         );
+      case 'website.title':
+        return this.websiteTitles.read(request.params.url);
       case 'website.favicon':
         return this.websiteFavicons.read(request.params.origin, request.params.rejectedUrls);
       case 'project.icon.read': {

@@ -1,3 +1,4 @@
+import { browserWebsiteUrl, opensInSystemBrowser } from '../browser/browser-link';
 import { MarkdownDiffBlock } from './markdown-diff-block';
 import { userErrorMessage } from '../../user-error-message';
 import { toast } from '@hearth/ui/components/sonner';
@@ -23,7 +24,13 @@ import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import remarkParse from 'remark-parse';
 import { unified } from 'unified';
-import { Attachment01Icon, TextWrapIcon } from '@hugeicons/core-free-icons';
+import {
+  Attachment01Icon,
+  TextWrapIcon,
+  BrowserIcon,
+  ArrowUpRight01Icon,
+  Copy01Icon,
+} from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { useTranslation } from 'react-i18next';
 
@@ -35,6 +42,7 @@ import {
   ContextMenuSeparator,
   ContextMenuItem,
   ContextMenuTrigger,
+  ContextMenuShortcut,
 } from '@hearth/ui/components/context-menu';
 import { Popover, PopoverAnchor, PopoverContent } from '@hearth/ui/components/popover';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@hearth/ui/components/tooltip';
@@ -48,6 +56,7 @@ import type {
   WorkspaceId,
 } from '@hearth/contracts';
 
+import { WebsiteLinkLabel } from '../../components/website-link-label';
 import { WebsiteLinkIcon } from '../../components/website-link-icon';
 import { FileTypeIcon } from '../../components/file-type-icon';
 import { ChatFileReferenceLabel } from './chat-file-reference-label';
@@ -811,36 +820,63 @@ function MarkdownFileTag({
 
 /** Shared website link behavior for messages and structured tool results. */
 export function ExternalMarkdownLink({ href, children }: { href?: string; children: ReactNode }) {
+  const { streaming } = useContext(MarkdownBlockContext);
+  const { t } = useTranslation();
+  const workspaceAvailable = useAppStore((state) => Boolean(state.workspaceSession));
+  const website = browserWebsiteUrl(href);
+  const canOpenInApp = Boolean(website && workspaceAvailable);
+  const platform = window.hearth.getPlatform?.() ?? 'linux';
+  const openInAppBrowser = () => {
+    if (website) void useAppStore.getState().openBrowserUrl(website);
+  };
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>
         <a
           href={href}
-          className="markdown-inline-link"
+          className="markdown-inline-link markdown-website-link"
           onClick={(event) => {
             event.preventDefault();
             event.stopPropagation();
-            if (href) void window.hearth.openExternal(href);
+            if (!href) return;
+            if (canOpenInApp && !opensInSystemBrowser(event, platform)) openInAppBrowser();
+            else void window.hearth.openExternal(href);
           }}
         >
           {href ? <WebsiteLinkIcon href={href} /> : null}
-          <span className="markdown-inline-link-label">{children}</span>
+          <WebsiteLinkLabel href={href} enabled={!streaming}>
+            {children}
+          </WebsiteLinkLabel>
         </a>
       </ContextMenuTrigger>
       {/* Portal clicks still bubble through React to the enclosing tool disclosure. */}
       <ContextMenuContent onClick={(event) => event.stopPropagation()}>
-        <ContextMenuItem
-          disabled={!href}
-          onSelect={() => href && void window.hearth.openExternal(href)}
-        >
-          Open link
-        </ContextMenuItem>
-        <ContextMenuItem
-          disabled={!href}
-          onSelect={() => href && void navigator.clipboard.writeText(href)}
-        >
-          Copy link
-        </ContextMenuItem>
+        <ContextMenuGroup>
+          <ContextMenuItem disabled={!canOpenInApp} onSelect={openInAppBrowser}>
+            <HugeiconsIcon icon={BrowserIcon} aria-hidden="true" />
+            {t('chat.link.openInAppBrowser')}
+          </ContextMenuItem>
+          <ContextMenuItem
+            disabled={!href}
+            onSelect={() => href && void window.hearth.openExternal(href)}
+          >
+            <HugeiconsIcon icon={ArrowUpRight01Icon} aria-hidden="true" />
+            {t('browser.openInSystemBrowser')}
+            <ContextMenuShortcut>
+              {t('chat.link.modifierClick', { modifier: platform === 'darwin' ? '⌘' : 'Ctrl' })}
+            </ContextMenuShortcut>
+          </ContextMenuItem>
+        </ContextMenuGroup>
+        <ContextMenuSeparator />
+        <ContextMenuGroup>
+          <ContextMenuItem
+            disabled={!href}
+            onSelect={() => href && void navigator.clipboard.writeText(href)}
+          >
+            <HugeiconsIcon icon={Copy01Icon} aria-hidden="true" />
+            {t('chat.link.copyLink')}
+          </ContextMenuItem>
+        </ContextMenuGroup>
       </ContextMenuContent>
     </ContextMenu>
   );

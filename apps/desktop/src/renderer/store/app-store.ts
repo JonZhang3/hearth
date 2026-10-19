@@ -1,3 +1,4 @@
+import { browserWebsiteUrl } from '../features/browser/browser-link';
 import { userErrorMessage } from '../user-error-message';
 import type {
   ChatBranchInput,
@@ -302,6 +303,8 @@ interface WorkspaceSlice {
   selectWorkspace(workspace: Workspace): Promise<void>;
   showStandaloneChat(): Promise<void>;
   createTab(kind: PlaceholderTabKind, groupId?: WorkspaceTabGroupId): Promise<void>;
+  /** Opens a website in a new Browser tab in the focused Workspace group. */
+  openBrowserUrl(url: string): Promise<void>;
   createProviderTerminal(
     providerInstanceId: ProviderInstanceId,
     groupId?: WorkspaceTabGroupId,
@@ -1134,6 +1137,27 @@ export function resolveLanguagePreference(
   preferredLanguages: readonly string[],
 ): SupportedLocale {
   return preference === 'system' ? resolveSupportedLocale(preferredLanguages) : preference;
+}
+
+/** Uses one reconstructable Browser tab shape for blank tabs and links opened from Chat. */
+function createBrowserWorkspaceTab(
+  workspaceId: WorkspaceId,
+  id: string,
+  url = 'about:blank',
+): BrowserTab {
+  return {
+    id,
+    kind: 'browser',
+    title: DEFAULT_TAB_TITLES.browser,
+    status: 'ready',
+    workspaceId,
+    url,
+    profileId: 'default',
+    viewport: { mode: 'fill' },
+    zoom: 1,
+    colorScheme: 'system',
+    createdAt: new Date().toISOString(),
+  };
 }
 
 /** Moves one visited page to the front while preserving metadata learned by later Webview events. */
@@ -4676,19 +4700,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
                 title: DEFAULT_TAB_TITLES[kind],
               })
             : kind === 'browser'
-              ? {
-                  id,
-                  kind,
-                  title: DEFAULT_TAB_TITLES[kind],
-                  status: 'ready' as const,
-                  workspaceId: session.workspaceId,
-                  url: 'about:blank',
-                  profileId: 'default',
-                  viewport: { mode: 'fill' as const },
-                  zoom: 1,
-                  colorScheme: 'system' as const,
-                  createdAt: new Date().toISOString(),
-                }
+              ? createBrowserWorkspaceTab(session.workspaceId, id)
               : {
                   id,
                   kind,
@@ -4697,6 +4709,18 @@ export const useAppStore = create<AppStore>()((set, get) => {
                   createdAt: new Date().toISOString(),
                 };
         await persistWorkspace(insertWorkspaceTab(session, tab, groupId));
+      } catch (reason) {
+        set({ workspaceError: errorMessage(reason) });
+      }
+    },
+
+    async openBrowserUrl(value) {
+      const url = browserWebsiteUrl(value);
+      const session = get().workspaceSession;
+      if (!url || !session) return;
+      const tab = createBrowserWorkspaceTab(session.workspaceId, crypto.randomUUID(), url);
+      try {
+        await persistWorkspace(insertWorkspaceTab(session, tab, session.focusedGroupId));
       } catch (reason) {
         set({ workspaceError: errorMessage(reason) });
       }

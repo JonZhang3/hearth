@@ -18,6 +18,7 @@
     "@xterm/addon-serialize": "0.15.0-beta.287",
     "@xterm/headless": "6.1.0-beta.287",
     "diff": "8.0.2",
+    "html-encoding-sniffer": "4.0.0",
     "ignore": "7.0.6",
     "jsonc-parser": "3.3.1",
     "node-pty": "1.1.0",
@@ -26,6 +27,7 @@
     "zod": "^4.0.0"
   },
   "devDependencies": {
+    "@types/html-encoding-sniffer": "^3.0.2",
     "@types/node": "26.2.0",
     "@types/ssh2": "^1.15.6"
   }

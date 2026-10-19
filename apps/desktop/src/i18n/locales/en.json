@@ -888,6 +888,11 @@
     "tabs": "Workspace tabs"
   },
   "chat": {
+    "link": {
+      "openInAppBrowser": "Open in app browser",
+      "copyLink": "Copy link",
+      "modifierClick": "{{modifier}}+Click"
+    },
     "loading": "Loading conversation…",
     "emptyTitle": "What should we build in <project/> / <workspace/>?",
     "chooseProject": "Choose Project for this Chat",

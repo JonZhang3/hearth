@@ -4171,6 +4171,56 @@ describe('Renderer application store', () => {
     }
   });
 
+  test('opens original website URLs in focused Browser tabs without losing concurrent additions', async () => {
+    const previous = globalThis.window;
+    const { session, tab: chat } = chatSession();
+    let persisted = session;
+    let writes = 0;
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        hearth: {
+          updateWorkspaceSession: async (next: WorkspaceSession) => {
+            writes++;
+            persisted = next;
+            return next;
+          },
+        },
+      },
+    });
+    try {
+      useAppStore.setState({ workspaceSession: session });
+      for (const url of ['file:///tmp/a', 'javascript:alert(1)', 'https://user:pass@example.com'])
+        await useAppStore.getState().openBrowserUrl(url);
+      expect(writes).toBe(0);
+      const first = 'https://example.com/design?file=Trip+Detail+v2#add-stop';
+      const second = 'https://example.com/other';
+      await Promise.all([
+        useAppStore.getState().openBrowserUrl(first),
+        useAppStore.getState().openBrowserUrl(second),
+      ]);
+      expect(persisted.tabs.find((tab) => tab.id === chat.id)).toEqual(chat);
+      const browsers = persisted.tabs.filter((tab): tab is BrowserTab => tab.kind === 'browser');
+      expect(browsers.map((tab) => tab.url)).toEqual([first, second]);
+      expect(new Set(browsers.map((tab) => tab.id)).size).toBe(2);
+      expect(
+        browsers.every(
+          (tab) =>
+            tab.status === 'ready' &&
+            tab.profileId === 'default' &&
+            tab.workspaceId === session.workspaceId,
+        ),
+      ).toBe(true);
+      const group = persisted.tabGroups.find((group) => group.id === session.focusedGroupId)!;
+      expect(group.tabIds).toEqual([chat.id, ...browsers.map((tab) => tab.id)]);
+      expect(group.activeTabId).toBe(browsers[1]!.id);
+      expect(useAppStore.getState().workspaceSession).toEqual(persisted);
+    } finally {
+      if (previous === undefined) delete (globalThis as { window?: Window }).window;
+      else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
+    }
+  });
+
   test('creates and updates a reconstructable Browser tab', async () => {
     const previous = globalThis.window;
     const { session } = chatSession();
