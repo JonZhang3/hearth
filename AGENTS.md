@@ -38,7 +38,7 @@ TypeScript/Electron desktop coding-agent application.
 
 ## Visual Tokens
 
-- Build surfaces, edges, state layers, elevation, and focus rings from the Tailwind tokens in `packages/ui/src/styles/globals.css`: `bg-canvas`/`panel`/`well`/`sunken`/`raised`, `border-edge`, `bg-state-hover`/`selected`/`active`, `shadow-whisper`/`raised`/`panel`/`overlay`, and the `focus-ring` utility (width from `--focus-ring-width`).
+- Build surfaces, edges, state layers, elevation, and focus rings from the Tailwind tokens in `packages/ui/src/styles/globals.css`: `bg-canvas`/`panel`/`well`/`sunken`/`raised`, `border-edge`, `bg-state-hover`/`selected`/`active`, `shadow-whisper`/`raised`/`panel`/`overlay`, and the `focus-ring` utility (`focus-ring-inset` inside clipping rows; width from `--focus-ring-width`).
 - Do not reintroduce theme surfaces with ad hoc opacity, Tailwind default shadows, arbitrary box-shadows, or thick focus rings; `bun run check:ui-tokens` enforces this.
 - Mark selection with a raised fill rather than a border. Keep controls pill-shaped and multi-line fields on `rounded-card`.
 - Use three text tiers: `text-foreground`, `text-muted-foreground`, and `text-faint-foreground`. Add `tabular-nums` to counts, diff stats, token usage, durations, and times.

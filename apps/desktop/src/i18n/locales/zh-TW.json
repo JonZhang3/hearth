@@ -95,8 +95,10 @@
     "approval": "需要確認",
     "question": "需要你的回答",
     "askingQuestions": "正在詢問 {{count}} 個問題",
-    "askingQuestionsWaiting": "正在詢問 {{count}} 個問題，等待你的回答",
-    "askedQuestions": "詢問了 {{count}} 個問題",
+    "askingQuestionsWaiting_one": "正在詢問 {{count}} 個問題，等待你的回答",
+    "askingQuestionsWaiting_other": "正在詢問 {{count}} 個問題，等待你的回答",
+    "askedQuestions_one": "詢問了 {{count}} 個問題",
+    "askedQuestions_other": "詢問了 {{count}} 個問題",
     "waitingForAnswer": "正在等待你的回答",
     "accept": "允許本次",
     "acceptForSession": "在本工作階段中允許",
@@ -986,7 +988,7 @@
         "interrupted": "已中斷"
       },
       "loadOlder": "加载更早记录",
-      "backToParent": "返回上级 Agent"
+      "backToParent": "返回上級智能體"
     },
     "branching": {
       "edit": "編輯訊息",
@@ -1299,7 +1301,40 @@
           "updatedAt": "上次更新"
         },
         "expandDetails": "展開來源和更新詳情",
-        "collapseDetails": "摺疊來源和更新詳情"
+        "collapseDetails": "摺疊來源和更新詳情",
+        "check": "檢查更新",
+        "checking": "正在檢查…",
+        "update": "更新",
+        "retry": "重新檢查",
+        "updated": "Skill 已更新",
+        "unknownSource": "來源不明",
+        "reinstallDescription": "更新會從記錄的來源重新安裝此 Skill，可能覆寫本機修改。",
+        "status": {
+          "idle": "未檢查",
+          "checking": "檢查中",
+          "current": "已是最新",
+          "available": "有可用更新",
+          "unsupported": "無法檢查",
+          "error": "檢查或更新失敗",
+          "updating": "更新中"
+        },
+        "reasons": {
+          "providerManaged": "由 Provider 或 Plugin 管理。",
+          "unknownSource": "沒有相符的安裝來源記錄。",
+          "unsupportedSource": "自動檢查目前支援 GitHub 來源。",
+          "missingVersion": "安裝記錄缺少有效的路徑或版本雜湊。",
+          "independentCopy": "此安裝包含無法透過自動更新安全維護的智能體目標或副本。",
+          "remotePathMissing": "遠端已不存在記錄中的 Skill 路徑。",
+          "repositoryUnavailable": "無法存取儲存庫，可能需要驗證。",
+          "rateLimitedOrDenied": "GitHub 請求受限或存取遭拒。",
+          "network": "檢查失敗，請確認網路連線後重試。",
+          "incompleteResponse": "GitHub 傳回了不完整的儲存庫目錄。",
+          "sourceChanged": "安裝來源已變更，請重新檢查後再更新。",
+          "installationFailed": "官方 CLI 未完成安裝或未儲存版本記錄。",
+          "interrupted": "更新已中斷。",
+          "unsupportedName": "此 Skill 名稱無法安全傳遞給官方 CLI。"
+        },
+        "diagnostics": "診斷資訊"
       }
     },
     "notifications": {
@@ -1552,9 +1587,11 @@
       ]
     },
     "mcp": {
-      "description": "管理各個 Agent Provider 的使用者層級 MCP 設定。",
+      "description": "管理各個智能體 Provider 的使用者層級 MCP 設定。",
       "count": "{{count}} 個服務",
-      "provider": "Agent Provider",
+      "count_one": "{{count}} 個服務",
+      "count_other": "{{count}} 個服務",
+      "provider": "智能體 Provider",
       "refresh": "重新整理 MCP",
       "add": "新增 MCP",
       "target": "設定目標",
@@ -1567,7 +1604,7 @@
       "configured": "已設定",
       "disabled": "已停用",
       "empty": "尚無使用者層級 MCP。新增服務後可在新建工作階段使用。",
-      "noProviders": "目前沒有可用的 Agent provider。請先在 Agent 設定中啟用並設定 Agent。",
+      "noProviders": "目前沒有可用的智能體 provider。請先在智能體設定中啟用並設定智能體。",
       "added": "MCP 已新增，新建工作階段時生效。",
       "addDescription": "新增至 {{provider}} 的使用者設定，新建工作階段時生效。",
       "addMethod": "新增方式",
@@ -1589,14 +1626,14 @@
       "errors": {
         "MCP_NAME_EXISTS": "同名服務已存在，請使用其他名稱。",
         "MCP_CONFIG_INVALID": "MCP 設定格式有誤，請修復 Provider 設定後重試。",
-        "MCP_PROVIDER_MISSING": "該 Agent Provider 已無法使用。",
+        "MCP_PROVIDER_MISSING": "該智能體 Provider 已無法使用。",
         "MCP_INTERFACE_UNAVAILABLE": "目前 Provider 版本缺少所需設定介面，請更新 Provider。",
         "MCP_IMPORT_SINGLE": "每次只能匯入一個 MCP 服務。",
         "MCP_IMPORT_FIELDS": "JSON 包含不支援的欄位，請僅保留單個 MCP 服務設定。",
         "MCP_FORM_INVALID": "請檢查名稱和設定，使用有效 HTTP URL，或填寫執行檔及獨立參數。不支援的 JSON 欄位會被拒絕。",
         "MCP_OPERATION_FAILED": "無法讀取或儲存 MCP 設定，請檢查 Provider 安裝、檔案權限和伺服器連線後重試。",
         "MCP_NAME_RESERVED": "此名稱用於 Hearth 內建工具，請使用其他名稱。",
-        "MCP_EXECUTABLE_NOT_FOUND": "找不到 Agent CLI。請在 Agent 設定中填寫執行檔的絕對路徑，或將其加入 Hearth 使用的 PATH。",
+        "MCP_EXECUTABLE_NOT_FOUND": "找不到智能體 CLI。請在智能體設定中填寫執行檔的絕對路徑，或將其加入 Hearth 使用的 PATH。",
         "MCP_ASSOCIATION_FAILED": "无法保存 Hearth MCP 关联。",
         "MCP_FIELDS_UNSUPPORTED": "所選 Agents 無法全部支援這些欄位。環境變數引用需要 Codex；工作目錄需要 Codex 或 Pi。",
         "MCP_EDIT_CONFLICT": "設定已在 Hearth 外部修改，未覆寫原設定。請重新整理並開啟編輯表單。",
@@ -1619,7 +1656,7 @@
       "unrecorded": "已新增，但 Hearth 關聯儲存失敗。",
       "retryFailed": "重試失敗項目",
       "envVars": "環境變數傳遞",
-      "envVarsHint": "僅支援 Codex。填寫從 Agent 環境傳遞的變數名稱，而不是變數值。",
+      "envVarsHint": "僅支援 Codex。填寫從智能體環境傳遞的變數名稱，而不是變數值。",
       "cwd": "工作目錄",
       "cwdHint": "支援 Codex 和 Pi。預設使用 ~/hearth/mcp，新增服務時自動建立目錄。",
       "bearerTokenEnvVar": "Bearer 權杖環境變數",
@@ -1647,7 +1684,7 @@
       "externalUnavailable": "外部 OpenCode server 不支援 Hearth 工作階段覆寫，請使用原生設定。",
       "adopt": "切換為 Hearth 共用授權",
       "authActions": "管理操作",
-      "nativeEditHint": "目前由各 Agent 獨立管理授權。切換後，只需授權一次，即可在 Hearth 內供多個 Agent 共用。",
+      "nativeEditHint": "目前由各智能體獨立管理授權。切換後，只需授權一次，即可在 Hearth 內供多個智能體共用。",
       "exportNative": "複製到原生設定",
       "exported": "已複製真實 URL，請在原生客戶端獨立授權。",
       "authorize": "授權",
@@ -1690,18 +1727,18 @@
     "power": {
       "title": "執行時防止自動睡眠",
       "description": "任務執行時保持喚醒，螢幕關閉也能繼續。",
-      "lidTitle": "Agent 執行時闔蓋保持運作",
+      "lidTitle": "智能體執行時闔蓋保持運作",
       "loading": "正在載入電源設定…",
       "retry": "重試",
       "platform": {
         "darwin": "防止自動睡眠不涵蓋闔蓋睡眠，闔蓋後的行為由 macOS 決定。",
         "win32": "如需闔蓋繼續執行，請在系統電源設定中，將使用電池及接通電源時的闔蓋行為均設為「不執行任何動作」。",
-        "linux": "Agent 執行時請求阻止睡眠及闔蓋睡眠。是否可用取決於系統服務與權限。",
+        "linux": "智能體執行時請求阻止睡眠及闔蓋睡眠。是否可用取決於系統服務與權限。",
         "other": "此平台不支援應用程式內闔蓋控制。"
       },
       "states": {
         "off": "已關閉",
-        "waiting": "已開啟，等待 Agent 任務",
+        "waiting": "已開啟，等待智能體任務",
         "requesting": "正在請求保持喚醒…",
         "requested": "已請求保持喚醒",
         "failed": "請求失敗",
@@ -1712,7 +1749,7 @@
         "permission": "系統原則拒絕了請求，不會要求管理員權限。",
         "service": "無法請求保持喚醒，任務執行期間將重試。",
         "release": "無法確認防睡眠請求已釋放，正在重試。",
-        "sync": "無法確認目前 Agent 活動，正在重試。",
+        "sync": "無法確認目前智能體活動，正在重試。",
         "load": "無法載入電源設定。",
         "save": "無法儲存電源設定，原有偏好保持不變。"
       }

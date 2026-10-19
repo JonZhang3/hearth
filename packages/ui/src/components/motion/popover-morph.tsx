@@ -252,7 +252,7 @@ export function MorphPopoverHighlight({ children, className }: MorphPopoverHighl
               y: active.y,
             }}
             transition={reduce ? { duration: 0 } : SPRING_LAYOUT}
-            className="pointer-events-none absolute top-0 left-0 z-0 rounded-lg bg-foreground/[0.065]"
+            className="pointer-events-none absolute top-0 left-0 z-0 rounded-lg bg-state-hover"
           />
         ) : null}
         {children}
@@ -472,7 +472,7 @@ export function MorphPopoverContent({
                 maxWidth: position?.availableWidth,
                 maxHeight: position?.availableHeight,
               }}
-              className={cn('overflow-hidden border border-border bg-popover', className)}
+              className={cn('overflow-hidden border border-edge bg-popover', className)}
             >
               {children}
             </motion.div>

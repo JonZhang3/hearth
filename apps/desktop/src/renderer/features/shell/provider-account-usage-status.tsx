@@ -607,7 +607,7 @@ export function ProviderAccountUsageStatus() {
       <PopoverTrigger asChild>
         <button
           type="button"
-          className="mr-auto flex h-full min-w-0 select-none items-center gap-3 rounded px-2 text-[length:var(--ui-font-size)] hover:bg-state-hover focus-visible:outline-none focus-visible:ring-(length:--focus-ring-width) focus-visible:ring-ring/70"
+          className="mr-auto flex h-full min-w-0 select-none items-center gap-3 rounded px-2 text-[length:var(--ui-font-size)] hover:bg-state-hover focus-ring-inset"
           aria-label={t('providerUsage.title')}
         >
           {supported.map(({ entry, snapshot }) => {

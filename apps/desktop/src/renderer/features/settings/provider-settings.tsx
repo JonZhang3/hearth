@@ -378,7 +378,7 @@ const ProviderEditor = memo(function ProviderEditor({ entry }: { entry: Provider
           <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
             <button
               type="button"
-              className="min-w-0 truncate text-left font-medium outline-none focus-visible:ring-(length:--focus-ring-width) focus-visible:ring-ring/70 focus-visible:ring-offset-2"
+              className="min-w-0 truncate text-left font-medium focus-ring"
               onClick={() => setExpanded((value) => !value)}
               aria-expanded={expanded}
             >

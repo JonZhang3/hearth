@@ -686,7 +686,7 @@ function SourceSection({
     >
       {resizeHandle}
       <div className="flex h-8 shrink-0 items-center bg-background px-1 transition-colors hover:bg-state-hover">
-        <CollapsibleTrigger className="flex h-full min-w-0 flex-1 items-center gap-1 px-1.5 text-left font-medium outline-none focus-visible:ring-(length:--focus-ring-width) focus-visible:ring-ring/70 focus-visible:ring-inset">
+        <CollapsibleTrigger className="flex h-full min-w-0 flex-1 items-center gap-1 px-1.5 text-left font-medium focus-ring-inset focus-visible:ring-inset">
           <span data-slot="source-control-section-chevron">
             <HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={2} className="size-3.5" />
           </span>
@@ -2507,7 +2507,7 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
             <div
               tabIndex={0}
               aria-label={comparisonTooltipLabel}
-              className="min-w-0 max-w-full truncate rounded-sm outline-none focus-visible:ring-(length:--focus-ring-width) focus-visible:ring-ring/70"
+              className="min-w-0 max-w-full truncate rounded-sm focus-ring-inset"
             >
               {hasComparisonMetrics ? (
                 <>

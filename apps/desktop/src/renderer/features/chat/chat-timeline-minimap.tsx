@@ -369,7 +369,7 @@ export function TimelineMinimap({
           aria-valuemax={100}
           aria-valuenow={0}
           style={{ height: layout.height }}
-          className="pointer-events-auto absolute inset-x-0 top-0 cursor-grab rounded-full touch-none focus-visible:outline-none focus-visible:ring-(length:--focus-ring-width) focus-visible:ring-ring/70 [[data-dragging]_&]:cursor-grabbing"
+          className="pointer-events-auto absolute inset-x-0 top-0 cursor-grab rounded-full touch-none focus-ring-inset [[data-dragging]_&]:cursor-grabbing"
           onPointerDown={(event) => startDrag(event)}
           onKeyDown={(event) => {
             const viewport = viewportRef.current;
@@ -419,7 +419,7 @@ export function TimelineMinimap({
               <button
                 type="button"
                 data-minimap-position={group.position}
-                className="pointer-events-auto absolute left-0 flex h-3 w-6 touch-none items-center justify-center rounded-sm focus-visible:outline-none focus-visible:ring-(length:--focus-ring-width) focus-visible:ring-ring/70"
+                className="pointer-events-auto absolute left-0 flex h-3 w-6 touch-none items-center justify-center rounded-sm focus-ring-inset"
                 style={{
                   top: group.hitStart,
                   height: Math.min(12, layout.height - group.hitStart),

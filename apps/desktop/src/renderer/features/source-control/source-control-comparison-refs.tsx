@@ -86,7 +86,7 @@ export function SourceControlComparisonRefs({
             <TooltipTrigger asChild>
               <span
                 tabIndex={0}
-                className="source-control-current-branch shrink-0 truncate rounded-sm outline-none focus-visible:ring-(length:--focus-ring-width) focus-visible:ring-ring/70"
+                className="source-control-current-branch shrink-0 truncate rounded-sm focus-ring-inset"
               >
                 {branchLabel}
               </span>

@@ -170,7 +170,7 @@ export function PromptInput({
     <form
       onSubmit={submit}
       className={cn(
-        'relative w-full rounded-2xl border border-border/80 bg-background p-2 transition-colors has-[>textarea:focus]:border-foreground/25',
+        'relative w-full rounded-2xl border border-edge bg-background p-2 outline-(length:--focus-ring-width) outline-offset-2 outline-transparent transition-[border-color,outline-color] has-[>textarea:focus-visible]:border-edge-strong has-[>textarea:focus-visible]:outline-ring/70',
         disabled && 'opacity-60',
         className,
       )}
@@ -233,7 +233,7 @@ export function PromptInput({
                     onAction?.(action.value);
                     setActionsOpen(false);
                   }}
-                  className="flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left outline-none transition-colors hover:bg-muted focus-visible:bg-muted disabled:pointer-events-none disabled:opacity-50"
+                  className="flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left outline-none transition-colors hover:bg-state-hover focus-visible:bg-state-hover disabled:pointer-events-none disabled:opacity-50"
                 >
                   {action.icon ? (
                     <span className="mt-0.5 grid size-5 shrink-0 place-items-center text-muted-foreground [&_svg]:size-4">
@@ -256,7 +256,7 @@ export function PromptInput({
         {leadingAction}
         {models.length ? (
           <Select value={currentModelValue} onValueChange={setModel} disabled={disabled || loading}>
-            <SelectTrigger className="h-8 max-w-52 rounded-lg border-0 bg-transparent px-2 py-0 hover:bg-muted aria-expanded:bg-muted focus-visible:ring-2 focus-visible:ring-foreground/20 dark:bg-transparent dark:hover:bg-muted dark:aria-expanded:bg-muted">
+            <SelectTrigger variant="ghost" className="h-8 max-w-52 px-2 py-0">
               <span className="flex min-w-0 items-center gap-1.5">
                 {currentModel?.icon ? (
                   <span className="grid size-4 shrink-0 place-items-center text-muted-foreground [&_svg]:size-3.5">

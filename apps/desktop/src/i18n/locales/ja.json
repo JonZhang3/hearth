@@ -95,8 +95,10 @@
     "approval": "承認が必要です",
     "question": "回答が必要です",
     "askingQuestions": "{{count}}件の質問をしています",
-    "askingQuestionsWaiting": "{{count}}件の質問をしています。回答を待っています",
-    "askedQuestions": "{{count}}件の質問をしました",
+    "askingQuestionsWaiting_one": "{{count}}件の質問をしています。回答を待っています",
+    "askingQuestionsWaiting_other": "{{count}}件の質問をしています。回答を待っています",
+    "askedQuestions_one": "{{count}}件の質問をしました",
+    "askedQuestions_other": "{{count}}件の質問をしました",
     "waitingForAnswer": "回答を待っています",
     "accept": "今回のみ許可",
     "acceptForSession": "このセッションで許可",
@@ -986,7 +988,7 @@
         "interrupted": "中断済み"
       },
       "loadOlder": "読み込み",
-      "backToParent": "親 Agent に戻る"
+      "backToParent": "親エージェントに戻る"
     },
     "branching": {
       "edit": "メッセージを編集",
@@ -1299,7 +1301,40 @@
           "updatedAt": "最終更新"
         },
         "expandDetails": "ソースと更新の詳細を展開",
-        "collapseDetails": "ソースと更新の詳細を折りたたむ"
+        "collapseDetails": "ソースと更新の詳細を折りたたむ",
+        "check": "アップデートを確認",
+        "checking": "確認中…",
+        "update": "アップデート",
+        "retry": "再確認",
+        "updated": "Skill をアップデートしました",
+        "unknownSource": "ソース不明",
+        "reinstallDescription": "アップデートすると、記録されたソースからこの Skill を再インストールします。ローカルの変更は上書きされる場合があります。",
+        "status": {
+          "idle": "未確認",
+          "checking": "確認中",
+          "current": "最新",
+          "available": "アップデートあり",
+          "unsupported": "確認できません",
+          "error": "確認またはアップデートに失敗しました",
+          "updating": "アップデート中"
+        },
+        "reasons": {
+          "providerManaged": "Provider または Plugin によって管理されています。",
+          "unknownSource": "一致するインストールソースの記録がありません。",
+          "unsupportedSource": "自動確認は現在 GitHub ソースのみに対応しています。",
+          "missingVersion": "インストール記録に有効なパスまたはバージョンハッシュがありません。",
+          "independentCopy": "このインストールには、自動アップデートでは安全に管理できないエージェントのターゲットまたはコピーが含まれています。",
+          "remotePathMissing": "記録された Skill のパスがアップストリームに存在しません。",
+          "repositoryUnavailable": "リポジトリにアクセスできないか、認証が必要です。",
+          "rateLimitedOrDenied": "GitHub のレート制限に達したか、アクセスが拒否されました。",
+          "network": "確認に失敗しました。接続を確認してから再試行してください。",
+          "incompleteResponse": "GitHub から不完全なリポジトリツリーが返されました。",
+          "sourceChanged": "インストールソースが変更されました。アップデートする前に再確認してください。",
+          "installationFailed": "公式 CLI がインストールを完了しなかったか、バージョン記録を保存しませんでした。",
+          "interrupted": "アップデートが中断されました。",
+          "unsupportedName": "この Skill 名は公式 CLI に安全に渡せません。"
+        },
+        "diagnostics": "診断情報"
       }
     },
     "notifications": {
@@ -1552,9 +1587,11 @@
       ]
     },
     "mcp": {
-      "description": "各 Agent Provider のユーザー設定で MCP サーバーを管理します。",
+      "description": "各エージェント Provider のユーザー設定で MCP サーバーを管理します。",
       "count": "{{count}} サーバー",
-      "provider": "Agent Provider",
+      "count_one": "{{count}} サーバー",
+      "count_other": "{{count}} サーバー",
+      "provider": "エージェント Provider",
       "refresh": "MCP を更新",
       "add": "MCP を追加",
       "target": "設定先",
@@ -1567,7 +1604,7 @@
       "configured": "設定済み",
       "disabled": "無効",
       "empty": "ユーザー設定の MCP はありません。追加すると新しいセッションで利用できます。",
-      "noProviders": "利用可能な Agent provider がありません。先に Agent 設定で Agent を有効化して設定してください。",
+      "noProviders": "利用可能なエージェント provider がありません。先にエージェント設定でエージェントを有効化して設定してください。",
       "added": "MCP を追加しました。新しいセッションから反映されます。",
       "addDescription": "{{provider}} のユーザー設定に追加します。新しいセッションから反映されます。",
       "addMethod": "追加方法",
@@ -1589,14 +1626,14 @@
       "errors": {
         "MCP_NAME_EXISTS": "同名のサーバーがあります。別の名前を指定してください。",
         "MCP_CONFIG_INVALID": "MCP 設定が無効です。Provider の設定を修正して再試行してください。",
-        "MCP_PROVIDER_MISSING": "この Agent Provider は利用できません。",
+        "MCP_PROVIDER_MISSING": "このエージェント Provider は利用できません。",
         "MCP_INTERFACE_UNAVAILABLE": "この Provider は必要な設定 API に対応していません。Provider を更新してください。",
         "MCP_IMPORT_SINGLE": "一度に一つのサーバーを読み込んでください。",
         "MCP_IMPORT_FIELDS": "JSON に未対応の項目があります。単一の MCP サーバー設定だけを含めてください。",
         "MCP_FORM_INVALID": "名前と設定を確認してください。有効な HTTP URL、または実行ファイルと個別の引数を指定します。未対応の JSON 項目は拒否されます。",
         "MCP_OPERATION_FAILED": "MCP 設定を読み込みまたは保存できません。Provider のインストール、権限、サーバー接続を確認して再試行してください。",
         "MCP_NAME_RESERVED": "この名前は Hearth の組み込みツールで使用します。別の名前を指定してください。",
-        "MCP_EXECUTABLE_NOT_FOUND": "Agent CLI が見つかりません。Agent 設定で実行ファイルの絶対パスを指定するか、Hearth が使用する PATH に追加してください。",
+        "MCP_EXECUTABLE_NOT_FOUND": "エージェント CLI が見つかりません。エージェント設定で実行ファイルの絶対パスを指定するか、Hearth が使用する PATH に追加してください。",
         "MCP_ASSOCIATION_FAILED": "Hearth MCP の関連付けを保存できませんでした。",
         "MCP_FIELDS_UNSUPPORTED": "選択した Agents はこれらの項目すべてに対応していません。環境変数の参照は Codex、作業ディレクトリは Codex または Pi が必要です。",
         "MCP_EDIT_CONFLICT": "設定が Hearth の外部で変更されました。上書きしていません。更新して編集画面を開き直してください。",
@@ -1619,7 +1656,7 @@
       "unrecorded": "追加済みですが、Hearth の関連付けを保存できませんでした。",
       "retryFailed": "失敗した項目を再試行",
       "envVars": "環境変数の引き継ぎ",
-      "envVarsHint": "Codex のみ対応。Agent 環境から渡す変数名を入力します。値は入力しません。",
+      "envVarsHint": "Codex のみ対応。エージェント環境から渡す変数名を入力します。値は入力しません。",
       "cwd": "作業ディレクトリ",
       "cwdHint": "Codex と Pi に対応。既定値は ~/hearth/mcp です。追加時にディレクトリを自動作成します。",
       "bearerTokenEnvVar": "Bearer トークンの環境変数",
@@ -1647,7 +1684,7 @@
       "externalUnavailable": "外部 OpenCode server では Hearth のセッション設定を適用できません。ネイティブ設定を使用してください。",
       "adopt": "Hearth の共有認証に切り替え",
       "authActions": "管理操作",
-      "nativeEditHint": "現在、各 Agent が個別に認証を管理しています。切り替えると、一度の認証を Hearth 内の複数の Agent で共有できます。",
+      "nativeEditHint": "現在、各エージェントが個別に認証を管理しています。切り替えると、一度の認証を Hearth 内の複数のエージェントで共有できます。",
       "exportNative": "ネイティブ設定にコピー",
       "exported": "実際の URL をコピーしました。各クライアントで認証してください。",
       "authorize": "認証",
@@ -1690,18 +1727,18 @@
     "power": {
       "title": "実行中の自動スリープを防ぐ",
       "description": "画面が消えてもタスクの実行を続けます。",
-      "lidTitle": "Agent の実行中は蓋を閉じても動作を続ける",
+      "lidTitle": "エージェントの実行中は蓋を閉じても動作を続ける",
       "loading": "電源設定を読み込み中…",
       "retry": "再試行",
       "platform": {
         "darwin": "自動スリープの防止は蓋を閉じた際のスリープには適用されません。動作は macOS の設定に従います。",
         "win32": "蓋を閉じても動作を続けるには、システムの電源設定で、バッテリー使用時と電源接続時の両方を「何もしない」に設定してください。",
-        "linux": "Agent の実行中にスリープと蓋を閉じた際のスリープの抑制を要求します。利用可否はシステムサービスと権限に依存します。",
+        "linux": "エージェントの実行中にスリープと蓋を閉じた際のスリープの抑制を要求します。利用可否はシステムサービスと権限に依存します。",
         "other": "このプラットフォームではアプリ内での蓋の制御に対応していません。"
       },
       "states": {
         "off": "オフ",
-        "waiting": "有効、Agent タスクを待機中",
+        "waiting": "有効、エージェントタスクを待機中",
         "requesting": "スリープ防止を要求中…",
         "requested": "スリープ防止を要求済み",
         "failed": "要求に失敗しました",
@@ -1712,7 +1749,7 @@
         "permission": "システムポリシーにより拒否されました。管理者権限は要求しません。",
         "service": "スリープ防止を要求できませんでした。タスク実行中に再試行します。",
         "release": "スリープ防止要求の解除を確認できませんでした。再試行します。",
-        "sync": "現在の Agent の動作を確認できませんでした。再試行します。",
+        "sync": "現在のエージェントの動作を確認できませんでした。再試行します。",
         "load": "電源設定を読み込めませんでした。",
         "save": "電源設定を保存できませんでした。以前の設定は変更されていません。"
       }

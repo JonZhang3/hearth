@@ -3460,6 +3460,7 @@ describe('Chat Sidebar summaries', () => {
         activity: 'waiting-permission',
         sequence: 3,
         createdAt,
+        executionLive: false,
         updatedAt: createdAt,
         lastResponseAt: createdAt,
         completionId: null,

@@ -3,6 +3,8 @@
 # come from the Tailwind tokens in packages/ui/src/styles/globals.css instead of ad hoc values.
 # Usage: bash scripts/check-ui-tokens.sh   (exits non-zero and lists offenders when a rule matches)
 set -euo pipefail
+# macOS ships bash 3.2, where expanding an empty array under `set -u` aborts; arrays below use
+# ${name[@]+"${name[@]}"} so ALLOW and PENDING may become empty.
 cd "$(dirname "$0")/.."
 
 # Everything is scanned; exceptions must be listed below with a reason.
@@ -14,28 +16,12 @@ ALLOW=(
   apps/desktop/src/renderer/features/shell/sidebar-archive-bin.tsx
   # Mirrors overlay classes to pre-compile GPU pipelines; follows the overlay pass.
   apps/desktop/src/renderer/gpu-effect-warmup.ts
-  # Unused effect button kept for the motion catalog.
-  packages/ui/src/components/motion/button/metallic.tsx
   # Defines the CSS easing strings mirrored for APIs that cannot read CSS variables.
   packages/ui/src/lib/ease.ts
 )
 
 # Not migrated yet. Remove an entry once its component uses the tokens.
-PENDING=(
-  # Overlay pass: menus, dialogs, popovers, and sheets.
-  packages/ui/src/components/alert-dialog.tsx
-  packages/ui/src/components/command.tsx
-  packages/ui/src/components/context-menu.tsx
-  packages/ui/src/components/dialog.tsx
-  packages/ui/src/components/dropdown-menu.tsx
-  packages/ui/src/components/hover-card.tsx
-  packages/ui/src/components/popover.tsx
-  packages/ui/src/components/motion/popover-morph.tsx
-  packages/ui/src/components/sheet.tsx
-  # Shared agent UI kit and the range slider.
-  packages/ui/src/components/agents/
-  packages/ui/src/components/slider.tsx
-)
+PENDING=()
 
 # A class token may not start mid-word, so `drop-shadow-*` and custom tokens stay legal; any chain
 # of variants (`hover:`, `data-[x]:`, `group-hover/name:`) may precede it.
@@ -50,7 +36,7 @@ RULES=(
   "ring color with ad hoc opacity → ring-edge / ring-edge-strong|${B}ring-(foreground|border|input)/[0-9]+"
   "Tailwind default elevation → shadow-whisper / -raised / -panel / -overlay|${B}shadow-(xs|sm|md|lg|xl|2xl)([^A-Za-z0-9_/-]|$)"
   "arbitrary box-shadow → add an elevation token|${B}shadow-\[[^]]+\]"
-  "legacy thick focus ring → focus-ring utility or --focus-ring-width|focus-visible:ring-(2|3|\[3px\])([^A-Za-z0-9_-]|$)"
+  "hand-rolled focus ring → focus-ring / focus-ring-inset utilities|focus-visible:ring-(2|3|\[3px\]|\(length:--focus-ring-width\))([^A-Za-z0-9_-]|$)"
   "text color with ad hoc opacity → text-foreground / -muted-foreground / -faint-foreground|${B}text-(foreground|muted-foreground|sidebar-foreground)/[0-9]+"
   "arbitrary easing or duration → ease-standard / -emphasized / -exit / -spring, duration-100/150/200|${B}(ease|duration)-\[[^]]+\]"
   "duration off the motion scale → duration-100/150/200 or duration-(--motion-emphasis)|${B}duration-([1-9][0-9]?|1([0-9][1-9]|[1-46-9]0)|2([0-9][1-9]|[1-9]0)|[3-9][0-9]{2}|[0-9]{4,})([^A-Za-z0-9_/-]|$)"
@@ -59,18 +45,22 @@ RULES=(
 
 # One literal-anchored pass collects candidate lines; the variant-heavy rules then run only on those.
 exclude=()
-for path in "${ALLOW[@]}" "${PENDING[@]}"; do
+for path in ${ALLOW[@]+"${ALLOW[@]}"} ${PENDING[@]+"${PENDING[@]}"}; do
   [[ "$path" == */ ]] && exclude+=(-e "$path") || exclude+=(-e "$path:")
 done
+# Drops excluded paths; with nothing to exclude, `grep -vF` would get no pattern and swallow every line.
+drop_excluded() {
+  if ((${#exclude[@]})); then grep -vF "${exclude[@]}" || true; else cat; fi
+}
 candidates=$(
   grep -rnE --include='*.ts' --include='*.tsx' --exclude='*.test.*' \
     '(bg|border|divide|ring|shadow|text|ease|duration)-|focus-visible:ring-|cubic-bezier' "${SCOPE[@]}" |
-    grep -vF "${exclude[@]}" || true
+    drop_excluded || true
 )
 
 status=0
 # A renamed or deleted path would otherwise widen an exception or silently skip a scan root.
-for path in "${SCOPE[@]}" "${ALLOW[@]}" "${PENDING[@]}"; do
+for path in "${SCOPE[@]}" ${ALLOW[@]+"${ALLOW[@]}"} ${PENDING[@]+"${PENDING[@]}"}; do
   if [[ ! -e "${path%/}" ]]; then
     status=1
     printf '✗ listed path does not exist: %s\n' "$path"
@@ -114,7 +104,7 @@ icon_hits=$(
         my $line = 1 + (substr($_, 0, $-[0]) =~ tr/\n//);
         print "$ARGV:$line: strokeWidth $1\n";
       }' |
-    grep -vF "${exclude[@]}" || true
+    drop_excluded || true
 )
 if [[ -n "$icon_hits" ]]; then
   status=1

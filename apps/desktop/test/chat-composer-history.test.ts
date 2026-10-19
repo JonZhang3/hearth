@@ -100,7 +100,7 @@ test('restores reference and command text as plain text without historical metad
     }),
   ]);
   expect(result.text).toBe('/review @src/main.ts');
-  expect(result.references).toEqual({ contexts: [], ranges: [] });
+  expect(result.references).toEqual({ contexts: [], ranges: [], skills: [] });
 });
 
 test('removes trailing line endings while preserving line breaks inside the message', () => {

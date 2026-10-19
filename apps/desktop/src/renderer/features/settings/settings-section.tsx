@@ -64,7 +64,7 @@ export function SettingsSectionPanel({
       {title || headerAction ? (
         <div className="flex min-h-5 items-center justify-between gap-4 px-1">
           <h2 className="flex min-w-0 items-center gap-2 font-normal tracking-normal text-faint-foreground">
-            <span className="inline-block h-px w-3 shrink-0 bg-border" aria-hidden="true" />
+            <span className="inline-block h-px w-3 shrink-0 bg-edge-strong" aria-hidden="true" />
             {title}
           </h2>
           {headerAction ? (
@@ -73,7 +73,7 @@ export function SettingsSectionPanel({
         </div>
       ) : null}
       {notice}
-      <div className="relative overflow-visible rounded-2xl border bg-card text-card-foreground shadow-whisper">
+      <div className="relative overflow-visible rounded-card border border-edge bg-card text-card-foreground shadow-whisper">
         {children}
       </div>
     </section>

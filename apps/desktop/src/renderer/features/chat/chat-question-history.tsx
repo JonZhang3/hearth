@@ -56,7 +56,7 @@ export function ChatQuestionHistory({ activity }: { activity: ChatActivity }) {
     >
       <button
         type="button"
-        className="flex min-h-6 items-center gap-1.5 rounded-sm px-0.5 py-1 text-left text-muted-foreground outline-none hover:text-foreground focus-visible:ring-(length:--focus-ring-width) focus-visible:ring-ring/70"
+        className="flex min-h-6 items-center gap-1.5 rounded-sm px-0.5 py-1 text-left text-muted-foreground hover:text-foreground focus-ring-inset"
         aria-expanded={expanded}
         aria-controls={detailsId}
         onClick={() =>

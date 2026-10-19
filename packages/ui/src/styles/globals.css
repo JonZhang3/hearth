@@ -120,13 +120,13 @@
   }
 
   to {
-    clip-path: inset(0 0 0 0 round 12px);
+    clip-path: inset(0 0 0 0 round 14px);
   }
 }
 
 @keyframes context-menu-morph-out {
   from {
-    clip-path: inset(0 0 0 0 round 12px);
+    clip-path: inset(0 0 0 0 round 14px);
   }
 
   to {
@@ -186,7 +186,7 @@
   .context-menu-motion-positioner[data-slot="context-menu-sub-content"][data-state="open"]
     > .context-menu-motion-surface {
     animation: none;
-    clip-path: inset(0 0 0 0 round 12px);
+    clip-path: inset(0 0 0 0 round 14px);
   }
 
   .context-menu-motion-positioner[data-state="closed"] {
@@ -196,7 +196,7 @@
   .context-menu-motion-positioner[data-slot="context-menu-sub-content"][data-state="closed"]
     > .context-menu-motion-surface {
     animation: none;
-    clip-path: inset(0 0 0 0 round 12px);
+    clip-path: inset(0 0 0 0 round 14px);
   }
 }
 
@@ -602,7 +602,21 @@
   outline: var(--focus-ring-width) solid transparent;
   outline-offset: 2px;
 
+  /* Restates the style so a stray `outline-none`, which sorts later, cannot hide the ring. */
   &:focus-visible {
+    outline-style: solid;
+    outline-color: color-mix(in oklab, var(--ring) 70%, transparent);
+  }
+}
+
+/** Inset variant for rows and list items whose containers clip anything drawn outside them. */
+@utility focus-ring-inset {
+  outline: var(--focus-ring-width) solid transparent;
+  outline-offset: calc(var(--focus-ring-width) * -1);
+
+  /* Restates the style so a stray `outline-none`, which sorts later, cannot hide the ring. */
+  &:focus-visible {
+    outline-style: solid;
     outline-color: color-mix(in oklab, var(--ring) 70%, transparent);
   }
 }
@@ -622,6 +636,12 @@
     transition-duration: var(--motion-fast);
     transition-timing-function: var(--easing-standard);
   }
+}
+
+/** Sonner injects unlayered styles that outrank Tailwind's layers, so toast elevation is set here,
+ * unlayered and with a more specific selector. */
+[data-sonner-toaster] [data-sonner-toast][data-styled="true"].cn-toast {
+  box-shadow: var(--elevation-overlay);
 }
 
 /** Code surfaces override UI monospace labels, including nested highlighted code. */

@@ -77,7 +77,7 @@ export function ToolApprovalCode({ code, language = 'bash', className }: ToolApp
       className={cn(
         // Parameter values sit in a narrow grid column with nowhere to scroll
         // on touch, so they wrap instead of clipping (as ToolResultOutput does).
-        'whitespace-pre-wrap break-words rounded-lg border border-border/50 bg-muted/30 px-2.5 py-2',
+        'whitespace-pre-wrap break-words rounded-lg border border-edge bg-well px-2.5 py-2',
         className,
       )}
     />
@@ -127,7 +127,7 @@ export function ToolApproval({
       data-state={status}
       aria-busy={busy}
       className={cn(
-        'w-full overflow-hidden rounded-2xl border border-border/60 bg-muted/20 text-sm',
+        'w-full overflow-hidden rounded-2xl border border-edge bg-well text-sm',
         className,
       )}
     >
@@ -135,7 +135,7 @@ export function ToolApproval({
         <span
           aria-hidden="true"
           className={cn(
-            'mt-0.5 grid size-8 shrink-0 place-items-center rounded-xl border border-border/60 bg-background text-muted-foreground',
+            'mt-0.5 grid size-8 shrink-0 place-items-center rounded-xl border border-edge bg-background text-muted-foreground',
             error && 'text-destructive',
           )}
         >
@@ -177,7 +177,7 @@ export function ToolApproval({
               aria-expanded={currentOpen}
               aria-controls={detailsId}
               onClick={() => setOpen(!currentOpen)}
-              className="mt-2 inline-flex items-center gap-1 rounded-md text-xs font-medium text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+              className="mt-2 inline-flex items-center gap-1 rounded-md text-xs font-medium text-muted-foreground transition-colors hover:text-foreground focus-ring"
             >
               View details
               <motion.span
@@ -193,7 +193,7 @@ export function ToolApproval({
       </div>
 
       <AgentDisclosure id={detailsId} open={currentOpen}>
-        <dl className="mx-4 mb-4 grid gap-2 rounded-xl border border-border/50 bg-background/70 p-3">
+        <dl className="mx-4 mb-4 grid gap-2 rounded-xl border border-edge bg-raised p-3">
           {parameters.map((parameter) => (
             <div
               key={parameter.id}
@@ -213,14 +213,14 @@ export function ToolApproval({
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0 }}
             transition={{ duration: reduce ? 0.12 : 0.22, ease: EASE_OUT }}
-            className="flex flex-wrap items-center gap-2 border-t border-border/60 px-4 py-3"
+            className="flex flex-wrap items-center gap-2 border-t border-edge px-4 py-3"
           >
             <motion.button
               type="button"
               onClick={onApprove}
               whileTap={reduce ? undefined : { scale: 0.97 }}
               transition={SPRING_PRESS}
-              className="rounded-xl bg-foreground px-3 py-1.5 text-xs font-medium text-background outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+              className="rounded-xl bg-foreground px-3 py-1.5 text-xs font-medium text-background focus-ring"
             >
               Allow once
             </motion.button>
@@ -230,7 +230,7 @@ export function ToolApproval({
                 onClick={onAlwaysAllow}
                 whileTap={reduce ? undefined : { scale: 0.97 }}
                 transition={SPRING_PRESS}
-                className="rounded-xl border border-border/60 bg-background px-3 py-1.5 text-xs font-medium text-foreground outline-none transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+                className="rounded-xl border border-edge bg-background px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-state-hover focus-ring"
               >
                 Always allow
               </motion.button>
@@ -238,7 +238,7 @@ export function ToolApproval({
             <button
               type="button"
               onClick={onDeny}
-              className="rounded-xl px-3 py-1.5 text-xs font-medium text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+              className="rounded-xl px-3 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground focus-ring"
             >
               Deny
             </button>

@@ -86,8 +86,9 @@ describe('Terminal appearance', () => {
       new URL('../../../packages/ui/src/styles/globals.css', import.meta.url),
       'utf8',
     );
-    expect(css).toMatch(/:root\s*\{[\s\S]*?--background:\s*#ffffff;/);
-    expect(css).toMatch(/\.dark\s*\{[\s\S]*?--background:\s*#0a0a0a;/);
+    // xterm only parses Hex; the palette values themselves belong to the theme.
+    expect(css).toMatch(/:root\s*\{[\s\S]*?--background:\s*#[0-9a-f]{6};/i);
+    expect(css).toMatch(/\.dark\s*\{[\s\S]*?--background:\s*#[0-9a-f]{6};/i);
   });
 
   test('defines readable selection tokens for both color modes', () => {

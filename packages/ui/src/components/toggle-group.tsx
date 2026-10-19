@@ -47,7 +47,7 @@ function ToggleGroup({
       className={cn(
         // Single-choice groups read as a segmented control: a recessed track holding a raised chip.
         'group/toggle-group flex w-fit flex-row items-center gap-[--spacing(var(--gap))] rounded-full data-vertical:flex-col data-vertical:items-stretch data-vertical:rounded-card',
-        'data-[segmented=true]:gap-0.5 data-[segmented=true]:bg-state-hover data-[segmented=true]:p-0.5',
+        'data-[segmented=true]:gap-0.5 data-[segmented=true]:bg-state-hover data-[segmented=true]:p-0.5 dark:data-[segmented=true]:bg-sunken',
         className,
       )}
       {...props}

@@ -20,11 +20,11 @@ const WARMUP_PROBES: readonly {
   { className: 'bg-popover', keyframes: [{ filter: 'blur(10px)' }, { filter: 'blur(0px)' }] },
   // Context Menu and PopoverMorph: a rounded clip-path morph inside a drop-shadow positioner.
   {
-    className: 'rounded-xl border border-edge-strong bg-popover',
+    className: 'rounded-card border border-edge bg-popover',
     wrapperClassName: 'drop-shadow-md',
     keyframes: [
       { clipPath: 'inset(45% 45% 45% 45% round 10px)' },
-      { clipPath: 'inset(0 0 0 0 round 12px)' },
+      { clipPath: 'inset(0 0 0 0 round 14px)' },
     ],
   },
   // Disclosure reveals that clip from the bottom edge.

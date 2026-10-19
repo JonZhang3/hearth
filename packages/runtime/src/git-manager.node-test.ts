@@ -21,6 +21,9 @@ import { ProjectIdSchema, WorkspaceIdSchema, type GitChangedEvent } from '@heart
 import { GitManager } from './git-manager.ts';
 import { RuntimeStorage } from './storage.ts';
 
+// Assertions match Git's English messages; keep a localized system from translating them.
+process.env.LC_ALL = 'C';
+
 /** Runs Git with deterministic local identity inside an isolated repository. */
 function git(root: string, ...args: string[]): string {
   return execFileSync('git', ['-C', root, ...args], {

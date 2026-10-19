@@ -38,7 +38,7 @@ function StepRow({ item }: { item: AgentActivityStep }) {
         ) : state === 'active' ? (
           <span className="relative grid size-3 place-items-center">
             <motion.span
-              className="absolute inset-0 rounded-full bg-foreground/10"
+              className="absolute inset-0 rounded-full bg-state-active"
               animate={{ opacity: [0.35, 0.8, 0.35] }}
               transition={{ duration: 1.5, repeat: Number.POSITIVE_INFINITY }}
             />
@@ -85,8 +85,8 @@ function SearchResultRow({ result }: { result: AgentSearchResult }) {
     </>
   );
   const className = cn(
-    'flex min-h-7 items-center gap-2 rounded-md px-1.5 py-1 text-left outline-none transition-colors',
-    result.url && 'focus-visible:ring-2 focus-visible:ring-ring',
+    'flex min-h-7 items-center gap-2 rounded-md px-1.5 py-1 text-left transition-colors',
+    result.url && 'focus-ring',
   );
 
   return result.url ? (
@@ -174,7 +174,7 @@ function ToolRow({ item }: { item: AgentActivityTool }) {
         <ActionIcon action={item.action} />
       </span>
       <span className="shrink-0 font-medium text-foreground">{action}</span>
-      <span className="min-w-0 flex-1 truncate rounded-lg bg-muted/80 px-2.5 py-1 font-mono text-xs text-muted-foreground">
+      <span className="min-w-0 flex-1 truncate rounded-lg bg-sunken px-2.5 py-1 font-mono text-xs text-muted-foreground">
         {item.target}
       </span>
       {typeof item.additions === 'number' || typeof item.deletions === 'number' ? (
@@ -208,7 +208,7 @@ function TraceRow({ item }: { item: AgentActivityTrace }) {
       </span>
       <span className="font-medium text-foreground">{item.label}</span>
       {item.detail ? (
-        <span className="min-w-0 truncate rounded-lg bg-muted/80 px-2.5 py-1 font-mono text-xs text-muted-foreground">
+        <span className="min-w-0 truncate rounded-lg bg-sunken px-2.5 py-1 font-mono text-xs text-muted-foreground">
           {item.detail}
         </span>
       ) : (

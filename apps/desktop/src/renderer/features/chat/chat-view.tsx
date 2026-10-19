@@ -2509,7 +2509,7 @@ function TurnFoldRow({
   return (
     <button
       type="button"
-      className="flex h-8 w-full select-none items-center justify-center gap-1.5 text-sm text-muted-foreground before:mr-2 before:h-px before:flex-1 before:bg-edge after:ml-2 after:h-px after:flex-1 after:bg-edge transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-(length:--focus-ring-width) focus-visible:ring-ring/70"
+      className="flex h-8 w-full select-none items-center justify-center gap-1.5 text-sm text-muted-foreground before:mr-2 before:h-px before:flex-1 before:bg-edge after:ml-2 after:h-px after:flex-1 after:bg-edge transition-colors hover:text-foreground focus-ring-inset"
       aria-expanded={expanded}
       onClick={(event) => onExpandedChange(!expanded, event.currentTarget)}
     >
@@ -2944,7 +2944,7 @@ function ReasoningMessage({ message }: { message: ChatMessage }) {
     <div className="text-muted-foreground">
       <button
         type="button"
-        className="flex min-h-7 items-center gap-1.5 rounded-md py-1 pr-2 text-left hover:text-foreground focus-visible:outline-none focus-visible:ring-(length:--focus-ring-width) focus-visible:ring-ring/70"
+        className="flex min-h-7 items-center gap-1.5 rounded-md py-1 pr-2 text-left hover:text-foreground focus-ring-inset"
         aria-expanded={expanded}
         onClick={() =>
           setExpandedItems((current) => {
@@ -3140,7 +3140,7 @@ function ToolActivityGroup({
       <div className="chat-tool-tree-header" data-tree-visible={open || undefined}>
         <button
           type="button"
-          className="flex min-h-6 w-full items-center gap-1.5 rounded-md px-0.5 py-0.5 text-left text-muted-foreground transition-colors duration-150 hover:bg-state-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-(length:--focus-ring-width) focus-visible:ring-inset focus-visible:ring-ring/70"
+          className="flex min-h-6 w-full items-center gap-1.5 rounded-md px-0.5 py-0.5 text-left text-muted-foreground transition-colors duration-150 hover:bg-state-hover hover:text-foreground focus-ring-inset"
           aria-controls={open ? detailsId : undefined}
           aria-expanded={expanded}
           aria-label={summary.failed ? `${label}, ${t('chatResponse.failed')}` : label}
@@ -3329,7 +3329,7 @@ function ToolActivityList({
           const el = event.currentTarget;
           onReadingChange(el.scrollTop + el.clientHeight < el.scrollHeight - 2);
         }}
-        className="app-scrollbar max-h-[min(24rem,40vh)] overflow-y-auto overscroll-y-auto focus-visible:outline-none focus-visible:ring-(length:--focus-ring-width) focus-visible:ring-inset focus-visible:ring-ring/70 [scrollbar-gutter:stable]"
+        className="app-scrollbar max-h-[min(24rem,40vh)] overflow-y-auto overscroll-y-auto focus-ring-inset [scrollbar-gutter:stable]"
       >
         <div ref={contentRef}>
           {members.map((member, index) => (
@@ -3380,7 +3380,7 @@ function ToolPathChip({ path, threadId }: { path: ChatToolPathPresentation; thre
       {canOpen ? (
         <button
           type="button"
-          className="flex min-w-0 items-center gap-1 rounded-md bg-sunken px-1.5 py-0.5 text-left text-foreground hover:bg-state-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-(length:--focus-ring-width) focus-visible:ring-ring/70"
+          className="flex min-w-0 items-center gap-1 rounded-md bg-sunken px-1.5 py-0.5 text-left text-foreground hover:bg-state-hover hover:text-foreground focus-ring-inset"
           title={path.fullPath}
           aria-label={t('chatResponse.openFilePath', { path: path.displayPath })}
           onClick={(event) => {
@@ -3566,8 +3566,7 @@ const ToolActivityRow = memo(function ToolActivityRow({
         }
         className={cn(
           'flex min-h-7 w-full min-w-0 items-center gap-1.5 rounded-md px-0.5 py-0.5 text-left leading-5',
-          expandable &&
-            'cursor-pointer hover:bg-state-hover focus-visible:outline-none focus-visible:ring-(length:--focus-ring-width) focus-visible:ring-ring/70',
+          expandable && 'cursor-pointer hover:bg-state-hover focus-ring-inset',
         )}
       >
         <span className="flex shrink-0 items-center gap-1.5 rounded-md text-left">
@@ -3773,7 +3772,7 @@ function CommandActivityRows({
                 event.preventDefault();
                 toggleAction(disclosureId);
               }}
-              className="flex min-h-7 w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-0.5 py-0.5 text-left hover:bg-state-hover focus-visible:outline-none focus-visible:ring-(length:--focus-ring-width) focus-visible:ring-ring/70"
+              className="flex min-h-7 w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-0.5 py-0.5 text-left hover:bg-state-hover focus-ring-inset"
             >
               <span className="flex shrink-0 items-center gap-1.5 rounded-md text-left">
                 <span className="flex size-6 shrink-0 items-center justify-center">
@@ -3916,7 +3915,7 @@ function ChatActivityRow({
       <button
         type="button"
         disabled={!detail}
-        className="flex min-h-7 items-center gap-1.5 rounded-md py-1 pr-2 text-left enabled:hover:text-foreground focus-visible:outline-none focus-visible:ring-(length:--focus-ring-width) focus-visible:ring-ring/70"
+        className="flex min-h-7 items-center gap-1.5 rounded-md py-1 pr-2 text-left enabled:hover:text-foreground focus-ring-inset"
         aria-expanded={detail ? expanded : undefined}
         onClick={() =>
           setExpandedItems((current) => {

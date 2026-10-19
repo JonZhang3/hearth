@@ -118,7 +118,7 @@ export function CodeBlock({
       data-state={status}
       aria-busy={streaming}
       className={cn(
-        'w-full overflow-hidden rounded-2xl bg-muted/65 text-[length:var(--ui-font-size)]',
+        'w-full overflow-hidden rounded-2xl bg-sunken text-[length:var(--ui-font-size)]',
         className,
       )}
     >

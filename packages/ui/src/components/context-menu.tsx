@@ -30,7 +30,7 @@ const CONTEXT_MENU_EXIT_DURATION = 0.1;
 /** Reverses EASE_OUT so dismissal remains visible while retracing the entrance. */
 const CONTEXT_MENU_EXIT_EASE = EASE_DISMISS;
 /** Keeps the expanded surface radius stable while clip-path interpolates. */
-const CONTEXT_MENU_SHOWN_CLIP = 'inset(0px 0px 0px 0px round 12px)';
+const CONTEXT_MENU_SHOWN_CLIP = 'inset(0px 0px 0px 0px round 14px)';
 
 interface ContextMenuRootMotionContextValue {
   invocation: number;
@@ -126,7 +126,7 @@ function ContextMenuMotionSurface({
           : undefined
       }
       className={cn(
-        'context-menu-motion-surface relative isolate w-full rounded-xl border border-border/80 bg-popover',
+        'context-menu-motion-surface relative isolate w-full rounded-card border border-edge bg-popover',
         className,
       )}
     >
@@ -138,7 +138,7 @@ function ContextMenuMotionSurface({
             animate={{ x: active.x, y: active.y }}
             className={cn(
               'pointer-events-none absolute top-0 left-0 z-0 rounded-lg',
-              active.variant === 'destructive' ? 'bg-destructive/10' : 'bg-foreground/[0.065]',
+              active.variant === 'destructive' ? 'bg-destructive/10' : 'bg-state-hover',
             )}
             style={{ height: active.height, width: active.width }}
             transition={reducedMotion ? { duration: 0 } : SPRING_LAYOUT}
@@ -161,7 +161,7 @@ function useContextMenuHighlight(variant: 'default' | 'destructive' = 'default')
 }
 
 const contextMenuPositionerClasses =
-  'context-menu-motion-positioner relative z-50 rounded-xl text-popover-foreground drop-shadow-md outline-none';
+  'context-menu-motion-positioner relative z-50 rounded-card text-popover-foreground drop-shadow-md outline-none';
 
 function ContextMenu({
   children,
@@ -581,7 +581,7 @@ function ContextMenuSeparator({
   return (
     <ContextMenuPrimitive.Separator
       data-slot="context-menu-separator"
-      className={cn('relative z-10 -mx-1 my-1 h-px bg-border', className)}
+      className={cn('relative z-10 -mx-1 my-1 h-px bg-edge', className)}
       {...props}
     />
   );

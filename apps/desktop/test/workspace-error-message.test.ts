@@ -18,7 +18,7 @@ test('workspace failures use localized recovery guidance without exposing IPC di
       t('workspaceErrors.fileMissing'),
     );
     expect(workspaceErrorMessage('TERMINAL_SPAWN_FAILED: ENOENT', t)).toBe(
-      t('workspaceErrors.terminalUnavailable'),
+      t('workspaceErrors.terminalStartFailed'),
     );
     expect(workspaceErrorMessage(t('editor.saveConflict'), t)).toBe(t('editor.saveConflict'));
     for (const unknown of [

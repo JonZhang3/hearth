@@ -148,7 +148,7 @@ function bubbleSurfaceClass(variant: MessageBubbleVariant, align: MessageBubbleA
     variant === 'solid' && 'bg-foreground',
     variant === 'soft' && 'bg-muted',
     variant === 'tint' && 'bg-primary/10',
-    variant === 'outline' && 'border border-border/70 bg-background',
+    variant === 'outline' && 'border border-edge bg-background',
     variant === 'danger' && 'bg-destructive/10',
   );
 }
@@ -321,7 +321,7 @@ export function MessageBubbleCollapsible({
         aria-controls={contentId}
         onClick={() => setOpen(!currentOpen)}
         className={cn(
-          'mt-2 inline-flex h-4 items-center gap-1 rounded-full px-2 text-xs font-medium text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring',
+          'mt-2 inline-flex h-4 items-center gap-1 rounded-full px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground focus-ring',
           triggerClassName,
         )}
       >
