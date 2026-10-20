@@ -32,12 +32,17 @@ import { ResourceManagementActions } from './resource-management-actions';
 import { useResourceUsage } from './use-resource-usage';
 
 const rowClass = 'grid grid-cols-[minmax(0,1fr)_7ch_10ch] items-center gap-2';
+// Expansion reveals children; it does not select the row.
+const disclosureClass =
+  'h-auto min-h-8 w-full px-2 py-1 text-left focus-ring-inset aria-expanded:bg-transparent aria-expanded:hover:bg-state-hover [&[data-state=closed]_svg]:-rotate-90';
 
 function Metrics({ usage }: { usage: ResourceUsage }) {
   return (
     <>
-      <span className="text-right tabular-nums">{formatResourceCpu(usage.cpu)}</span>
-      <span className="text-right tabular-nums">{formatResourceMemory(usage.memory)}</span>
+      <span className="text-right font-normal tabular-nums">{formatResourceCpu(usage.cpu)}</span>
+      <span className="text-right font-normal tabular-nums">
+        {formatResourceMemory(usage.memory)}
+      </span>
     </>
   );
 }
@@ -66,24 +71,18 @@ function WorkspaceRows({
   return (
     <Collapsible open={expanded ?? current} onOpenChange={setExpanded}>
       <CollapsibleTrigger asChild>
-        <Button
-          variant="ghost"
-          className={cn(
-            rowClass,
-            'h-auto min-h-8 w-full px-2 py-1 text-left [&[data-state=closed]_svg]:-rotate-90',
-          )}
-        >
+        <Button variant="ghost" className={cn(rowClass, disclosureClass, 'font-normal')}>
           <span className="flex min-w-0 items-center gap-1.5">
             <HugeiconsIcon
               icon={ArrowDown01Icon}
-              className="resource-disclosure-chevron"
+              className="resource-disclosure-chevron text-faint-foreground"
               aria-hidden="true"
             />
             <span className="truncate" title={workspace.workspaceName}>
               {workspace.workspaceName}
             </span>
             {current ? (
-              <span className="shrink-0 font-normal text-muted-foreground">
+              <span className="shrink-0 font-normal text-faint-foreground">
                 {t('resources.current')}
               </span>
             ) : null}
@@ -117,15 +116,12 @@ function ProjectRows({
     />
   ));
   return (
-    <Collapsible defaultOpen className="py-1" data-resource-project>
+    <Collapsible defaultOpen className="py-2" data-resource-project>
       <CollapsibleTrigger asChild>
-        <Button
-          variant="ghost"
-          className="h-auto min-h-8 w-full justify-start px-2 py-1 text-left [&[data-state=closed]_svg]:-rotate-90"
-        >
+        <Button variant="ghost" className={cn(disclosureClass, 'justify-start')}>
           <HugeiconsIcon
             icon={ArrowDown01Icon}
-            className="resource-disclosure-chevron"
+            className="resource-disclosure-chevron text-faint-foreground"
             aria-hidden="true"
           />
           <span className="truncate" title={project.name}>
@@ -144,19 +140,13 @@ function ApplicationRows({ sources }: { sources: ResourceSource[] }) {
   const { t } = useTranslation();
   const groups = applicationResourceGroups(sources);
   return (
-    <Collapsible defaultOpen className="py-1" data-resource-application>
+    <Collapsible defaultOpen className="py-2" data-resource-application>
       <CollapsibleTrigger asChild>
-        <Button
-          variant="ghost"
-          className={cn(
-            rowClass,
-            'h-auto min-h-8 w-full px-2 py-1 text-left [&[data-state=closed]_svg]:-rotate-90',
-          )}
-        >
+        <Button variant="ghost" className={cn(rowClass, disclosureClass)}>
           <span className="flex min-w-0 items-center gap-1.5">
             <HugeiconsIcon
               icon={ArrowDown01Icon}
-              className="resource-disclosure-chevron"
+              className="resource-disclosure-chevron text-faint-foreground"
               aria-hidden="true"
             />
             <span>Hearth</span>
