@@ -1,3 +1,4 @@
+import { agentActivityColor } from './agent-activity-presentation';
 import { userErrorMessage } from '../../user-error-message';
 import { shortcutIndex } from '../shortcuts/shortcut-registry';
 import { isRemoteOperationOutcomeUnknown } from '../../store/remote-operation-retry';
@@ -316,22 +317,7 @@ function AgentActivityIndicator({
 }) {
   if (activity === 'idle') return null;
   const label = agentActivityLabel(activity, t);
-  const color =
-    activity === 'waiting-permission'
-      ? 'text-amber-600 dark:text-amber-300/90'
-      : activity === 'waiting-input'
-        ? 'text-amber-600 dark:text-amber-300/90'
-        : activity === 'plan-ready'
-          ? 'text-violet-600 dark:text-violet-300/90'
-          : activity === 'done'
-            ? 'text-emerald-600 dark:text-emerald-300/90'
-            : activity === 'failed'
-              ? 'text-destructive'
-              : activity === 'interrupted'
-                ? 'text-orange-600 dark:text-orange-300/90'
-                : ['idle', 'unknown'].includes(activity)
-                  ? 'text-muted-foreground'
-                  : 'text-sky-600 dark:text-sky-300/80';
+  const color = agentActivityColor[activity];
   const icon =
     activity === 'waiting-permission' || activity === 'waiting-input'
       ? BubbleChatQuestionIcon
