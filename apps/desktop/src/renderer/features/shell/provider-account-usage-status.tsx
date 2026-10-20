@@ -605,9 +605,11 @@ export function ProviderAccountUsageStatus() {
       }}
     >
       <PopoverTrigger asChild>
-        <button
+        <Button
           type="button"
-          className="mr-auto flex h-full min-w-0 select-none items-center gap-3 rounded px-2 text-[length:var(--ui-font-size)] hover:bg-state-hover focus-ring-inset"
+          variant="ghost"
+          size="sm"
+          className="mr-auto min-w-0 shrink gap-3 px-2 font-normal text-muted-foreground hover:text-muted-foreground aria-expanded:text-muted-foreground"
           aria-label={t('providerUsage.title')}
         >
           {supported.map(({ entry, snapshot }) => {
@@ -676,7 +678,7 @@ export function ProviderAccountUsageStatus() {
               </span>
             );
           })}
-        </button>
+        </Button>
       </PopoverTrigger>
       <PopoverContent
         ref={panelRef}
