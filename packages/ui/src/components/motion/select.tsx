@@ -28,6 +28,7 @@ import {
 } from 'react';
 
 import { cn } from '@hearth/ui/lib/utils';
+import { useHostEnvironment } from '@hearth/ui/lib/host-environment';
 import { EASE_OUT } from '@hearth/ui/lib/ease';
 
 const INSTANT_TRANSITION: Transition = { duration: 0 };
@@ -117,6 +118,7 @@ export type SelectProps = SelectBaseProps &
 
 /** Owns selection, disclosure, option labels, and focus recovery for one Select. */
 export function Select(props: SelectProps) {
+  const { window: hostWindow } = useHostEnvironment();
   const {
     value,
     defaultValue,
@@ -166,9 +168,9 @@ export function Select(props: SelectProps) {
       if (!controlled) setInternalValue(nextValue);
       props.onValueChange?.(nextValue);
       setOpen(false);
-      requestAnimationFrame(() => triggerRef.current?.focus({ preventScroll: true }));
+      hostWindow.requestAnimationFrame(() => triggerRef.current?.focus({ preventScroll: true }));
     },
-    [controlled, currentValue, multiple, onValueChange, setOpen],
+    [controlled, currentValue, multiple, onValueChange, setOpen, hostWindow],
   );
 
   const register = useCallback((optionValue: string, label: ReactNode) => {
@@ -197,15 +199,15 @@ export function Select(props: SelectProps) {
       event.preventDefault();
       event.stopPropagation();
       setOpen(false);
-      requestAnimationFrame(() => triggerRef.current?.focus({ preventScroll: true }));
+      hostWindow.requestAnimationFrame(() => triggerRef.current?.focus({ preventScroll: true }));
     };
-    window.addEventListener('keydown', handleEscape, true);
-    window.addEventListener('pointerdown', handlePointerDown);
+    hostWindow.addEventListener('keydown', handleEscape, true);
+    hostWindow.addEventListener('pointerdown', handlePointerDown);
     return () => {
-      window.removeEventListener('pointerdown', handlePointerDown);
-      window.removeEventListener('keydown', handleEscape, true);
+      hostWindow.removeEventListener('pointerdown', handlePointerDown);
+      hostWindow.removeEventListener('keydown', handleEscape, true);
     };
-  }, [open, setOpen]);
+  }, [open, setOpen, hostWindow]);
 
   useEffect(() => {
     if (disabled && open) setOpen(false);
@@ -402,6 +404,7 @@ export function SelectContent({
   ...props
 }: SelectContentProps) {
   const context = useSelectContext('SelectContent');
+  const { window: hostWindow, document: hostDocument } = useHostEnvironment();
   const innerRef = useRef<HTMLUListElement>(null);
   const focusedOpenRef = useRef(false);
   const typeaheadRef = useRef('');
@@ -440,19 +443,19 @@ export function SelectContent({
         rect.top,
         rect.bottom,
         content.scrollHeight,
-        window.innerHeight,
+        hostWindow.innerHeight,
       );
       context.setPlacement(layout.placement);
       setAvailableHeight(layout.availableHeight);
     };
     updateLayout();
-    window.addEventListener('resize', updateLayout);
-    window.addEventListener('scroll', updateLayout, true);
+    hostWindow.addEventListener('resize', updateLayout);
+    hostWindow.addEventListener('scroll', updateLayout, true);
     return () => {
-      window.removeEventListener('resize', updateLayout);
-      window.removeEventListener('scroll', updateLayout, true);
+      hostWindow.removeEventListener('resize', updateLayout);
+      hostWindow.removeEventListener('scroll', updateLayout, true);
     };
-  }, [context.open, context.setPlacement, context.triggerRef, height]);
+  }, [context.open, context.setPlacement, context.triggerRef, height, hostWindow]);
 
   useLayoutEffect(() => {
     if (!context.open || focusedOpenRef.current) return;
@@ -474,9 +477,12 @@ export function SelectContent({
 
   useEffect(
     () => () => {
-      if (typeaheadTimerRef.current !== undefined) window.clearTimeout(typeaheadTimerRef.current);
+      if (typeaheadTimerRef.current !== undefined)
+        hostWindow.clearTimeout(typeaheadTimerRef.current);
+      typeaheadTimerRef.current = undefined;
+      typeaheadRef.current = '';
     },
-    [],
+    [hostWindow],
   );
 
   /** Handles listbox navigation and prefix matching from one delegated listener. */
@@ -484,12 +490,14 @@ export function SelectContent({
     onKeyDown?.(event);
     if (event.defaultPrevented) return;
     const options = enabledOptions(context.contentRef.current);
-    const currentIndex = options.indexOf(document.activeElement as HTMLButtonElement);
+    const currentIndex = options.indexOf(hostDocument.activeElement as HTMLButtonElement);
     if (event.key === 'Escape') {
       event.preventDefault();
       event.stopPropagation();
       context.setOpen(false);
-      requestAnimationFrame(() => context.triggerRef.current?.focus({ preventScroll: true }));
+      hostWindow.requestAnimationFrame(() =>
+        context.triggerRef.current?.focus({ preventScroll: true }),
+      );
       return;
     }
     if (event.key === 'Tab') {
@@ -505,8 +513,8 @@ export function SelectContent({
     if (event.key === ' ' || event.key === 'Enter') return;
     if (event.key.length !== 1 || event.ctrlKey || event.metaKey || event.altKey) return;
     typeaheadRef.current += event.key.toLocaleLowerCase();
-    if (typeaheadTimerRef.current !== undefined) window.clearTimeout(typeaheadTimerRef.current);
-    typeaheadTimerRef.current = window.setTimeout(() => {
+    if (typeaheadTimerRef.current !== undefined) hostWindow.clearTimeout(typeaheadTimerRef.current);
+    typeaheadTimerRef.current = hostWindow.setTimeout(() => {
       typeaheadRef.current = '';
     }, 500);
     const match = options.find((option) =>

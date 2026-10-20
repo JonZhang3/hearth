@@ -1,3 +1,4 @@
+import { useHostEnvironment } from '@hearth/ui/lib/host-environment';
 import { userErrorMessage } from '../../user-error-message';
 import { hasChatDraftContent } from '@hearth/core/chat-draft';
 import { toast } from '@hearth/ui/components/sonner';
@@ -154,6 +155,20 @@ function ComposerEditor(props: ChatComposerProps) {
   const { t } = useTranslation();
   const reduceMotion = useReducedMotion() ?? false;
   const [editor] = useLexicalComposerContext();
+  const hostEnvironment = useHostEnvironment();
+  useEffect(
+    () =>
+      hostEnvironment.onMove({
+        before: () => {
+          editor.setRootElement(null);
+        },
+        after: () => {
+          const root = wrapperRef.current?.querySelector<HTMLElement>('[contenteditable="true"]');
+          if (root) editor.setRootElement(root);
+        },
+      }),
+    [editor, hostEnvironment.onMove],
+  );
   const state = useAppStore((store) => store.chatThreads[props.threadId]);
   const doc = state?.draftDocument;
   const wrapperRef = useRef<HTMLDivElement>(null);
@@ -731,7 +746,7 @@ function ComposerEditor(props: ChatComposerProps) {
     const owner = root?.closest<HTMLElement>('[data-chat-thread]')?.dataset.chatThread;
     const tab = useAppStore
       .getState()
-      .workspaceSession?.tabs.find((tab) => tab.id === context.tabId);
+      .workspaceSessions[props.workspaceId]?.tabs.find((tab) => tab.id === context.tabId);
     if (tab?.kind !== 'chat' || tab.status !== 'ready' || tab.threadId !== owner) return false;
     editor.focus();
     return true;
@@ -782,7 +797,7 @@ function ComposerEditor(props: ChatComposerProps) {
   useShortcutHandler('chat.stop', (context) => {
     const tab = useAppStore
       .getState()
-      .workspaceSession?.tabs.find((tab) => tab.id === context.tabId);
+      .workspaceSessions[props.workspaceId]?.tabs.find((tab) => tab.id === context.tabId);
     if (
       tab?.kind !== 'chat' ||
       tab.status !== 'ready' ||

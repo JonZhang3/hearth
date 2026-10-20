@@ -1,0 +1,40 @@
+diff --git a/dist/index.js b/dist/index.js
+index 8d95cebbb86140f598c9e45ac056d126fb88a914..b01406eae816f1d0e280be42b9bd54e757860ddc 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -262,11 +262,13 @@ function getFocusIntent(event, orientation, dir) {
+ }
+ __name(getFocusIntent, "getFocusIntent");
+ function focusFirst(candidates, preventScroll = false) {
+-  const PREVIOUSLY_FOCUSED_ELEMENT = document.activeElement;
++  // Focus candidates can live in a different native window from this module.
++  const document = candidates[0]?.ownerDocument;
++  const PREVIOUSLY_FOCUSED_ELEMENT = document?.activeElement;
+   for (const candidate of candidates) {
+     if (candidate === PREVIOUSLY_FOCUSED_ELEMENT) return;
+     candidate.focus({ preventScroll });
+-    if (document.activeElement !== PREVIOUSLY_FOCUSED_ELEMENT) return;
++    if (document?.activeElement !== PREVIOUSLY_FOCUSED_ELEMENT) return;
+   }
+ }
+ __name(focusFirst, "focusFirst");
+diff --git a/dist/index.mjs b/dist/index.mjs
+index 04679947af8ba61decbd6f3f743541ae8142c91c..a8650389981060523c3638fd3f288324e0da1604 100644
+--- a/dist/index.mjs
++++ b/dist/index.mjs
+@@ -224,11 +224,13 @@ function getFocusIntent(event, orientation, dir) {
+ }
+ __name(getFocusIntent, "getFocusIntent");
+ function focusFirst(candidates, preventScroll = false) {
+-  const PREVIOUSLY_FOCUSED_ELEMENT = document.activeElement;
++  // Focus candidates can live in a different native window from this module.
++  const document = candidates[0]?.ownerDocument;
++  const PREVIOUSLY_FOCUSED_ELEMENT = document?.activeElement;
+   for (const candidate of candidates) {
+     if (candidate === PREVIOUSLY_FOCUSED_ELEMENT) return;
+     candidate.focus({ preventScroll });
+-    if (document.activeElement !== PREVIOUSLY_FOCUSED_ELEMENT) return;
++    if (document?.activeElement !== PREVIOUSLY_FOCUSED_ELEMENT) return;
+   }
+ }
+ __name(focusFirst, "focusFirst");

@@ -1,3 +1,4 @@
+import { navigateWorkspace } from '../detached-tabs/workspace-navigation';
 import { loadTurnChanges } from './turn-changes-loader';
 import { useEffect, useId, useMemo, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
@@ -92,10 +93,12 @@ export function ChatTurnChanges({
   )
     return null;
   const openDiff = (path: string, expandAll = false) =>
-    void openGitDiff(
-      { kind: 'chat-activity', threadId, turnId, activityId: `turn:${turnId}`, path },
-      t('diffViewer.turn'),
-      expandAll,
+    void navigateWorkspace(workspaceId, () =>
+      openGitDiff(
+        { kind: 'chat-activity', threadId, turnId, activityId: `turn:${turnId}`, path },
+        t('diffViewer.turn'),
+        expandAll,
+      ),
     );
   const directories: string[] = [];
   const collect = (items: TurnChangeNode[]) =>

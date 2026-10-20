@@ -1,4 +1,6 @@
-import type { CSSProperties } from 'react';
+import { useSyncExternalStore, type CSSProperties } from 'react';
+import { createPortal } from 'react-dom';
+import { activeHostDocument, subscribeActiveHost } from '@hearth/ui/lib/host-environment';
 import { Toaster as Sonner, toast, type ToasterProps } from 'sonner';
 import { HugeiconsIcon } from '@hugeicons/react';
 import {
@@ -11,7 +13,8 @@ import {
 
 /** Renders shadcn's Sonner host using Hearth's semantic surface tokens. */
 const Toaster = ({ ...props }: ToasterProps) => {
-  return (
+  const document = useSyncExternalStore(subscribeActiveHost, activeHostDocument, () => undefined);
+  const content = (
     <Sonner
       className="toaster group"
       icons={{
@@ -41,6 +44,7 @@ const Toaster = ({ ...props }: ToasterProps) => {
       {...props}
     />
   );
+  return document?.body ? createPortal(content, document.body) : content;
 };
 
 export { Toaster, toast };

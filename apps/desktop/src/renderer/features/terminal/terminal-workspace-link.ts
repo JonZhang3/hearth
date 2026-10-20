@@ -17,6 +17,7 @@ export async function openTerminalWorkspaceTarget(target: ResolvedWorkspaceTarge
     .find(({ id }) => id === target.workspaceId);
   if (!workspace) return;
 
+  await window.hearth.detachedTabs?.focusMain?.();
   await initialState.selectWorkspace(workspace);
 
   // A newer link operation or Workspace selection invalidates this action while its session is loading.

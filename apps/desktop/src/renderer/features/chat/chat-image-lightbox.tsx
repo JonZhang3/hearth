@@ -1,3 +1,4 @@
+import { useHostEnvironment } from '@hearth/ui/lib/host-environment';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Add01Icon, Cancel01Icon, Download04Icon, Remove01Icon } from '@hugeicons/core-free-icons';
@@ -44,6 +45,7 @@ export function ChatImageLightbox(props: ChatImageLightboxProps) {
 }
 
 function ImageStage({ source, name, onOpenChange }: ChatImageLightboxProps) {
+  const { document } = useHostEnvironment();
   const { t } = useTranslation();
   const surfaceRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);

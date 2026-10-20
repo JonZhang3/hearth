@@ -1,3 +1,4 @@
+import { useHostEnvironment } from '@hearth/ui/lib/host-environment';
 import * as React from 'react';
 import * as ContextMenuPrimitive from '@radix-ui/react-context-menu';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
@@ -279,7 +280,13 @@ function ContextMenuGroup({
 }
 
 function ContextMenuPortal({ ...props }: React.ComponentProps<typeof ContextMenuPrimitive.Portal>) {
-  return <ContextMenuPrimitive.Portal data-slot="context-menu-portal" {...props} />;
+  return (
+    <ContextMenuPrimitive.Portal
+      container={useHostEnvironment().overlayContainer}
+      data-slot="context-menu-portal"
+      {...props}
+    />
+  );
 }
 
 function ContextMenuSub({ ...props }: React.ComponentProps<typeof ContextMenuPrimitive.Sub>) {
@@ -356,7 +363,7 @@ function ContextMenuContent({
   ]);
 
   return (
-    <ContextMenuPrimitive.Portal>
+    <ContextMenuPrimitive.Portal container={useHostEnvironment().overlayContainer}>
       <ContextMenuPrimitive.Content
         ref={setContentRef}
         data-slot="context-menu-content"

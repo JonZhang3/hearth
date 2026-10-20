@@ -1,3 +1,5 @@
+import { useHostVisibility } from '@hearth/ui/hooks/use-host-visibility';
+import { useHostEnvironment } from '@hearth/ui/lib/host-environment';
 import { TerminalErrorNotice, type TerminalErrorOperation } from './terminal-error-notice';
 import { terminalTrace } from './terminal-diagnostics';
 import { userErrorMessage } from '../../user-error-message';
@@ -115,6 +117,10 @@ import {
 } from './terminal-theme';
 import '@xterm/xterm/css/xterm.css';
 
+// Cold parking may dispose a Terminal; ordinary window moves keep the live instance and buffer.
+const terminalViewportState: Record<string, { followOutput: boolean; distanceFromBottom: number }> =
+  {};
+
 interface TerminalTabViewProps {
   workspaceId: WorkspaceId;
   tab: TerminalTab;
@@ -122,6 +128,7 @@ interface TerminalTabViewProps {
   onTitleChange: (tabId: string, title: string) => Promise<void>;
   onParkReadyChange: (ready: boolean) => void;
   active: boolean;
+  shortcutActive?: boolean;
 }
 
 type AvailablePathTarget = Exclude<TerminalLinkClassification, { status: 'unavailable' }>;
@@ -202,7 +209,14 @@ export function TerminalTabView({
   onTitleChange,
   onParkReadyChange,
   active,
+  shortcutActive = active,
 }: TerminalTabViewProps) {
+  const hostVisible = useHostVisibility();
+  const hostEnvironment = useHostEnvironment();
+  const hostEnvironmentRef = useRef(hostEnvironment);
+  hostEnvironmentRef.current = hostEnvironment;
+  const focusAllowedRef = useRef(shortcutActive);
+  focusAllowedRef.current = shortcutActive && hostVisible;
   const platform = window.hearth.getPlatform();
   const { t } = useTranslation();
   const appearance = useAppStore((state) => state.appearance);
@@ -213,6 +227,16 @@ export function TerminalTabView({
   const hostRef = useRef<HTMLDivElement>(null);
   const menuTriggerRef = useRef<HTMLElement>(null);
   const terminalRef = useRef<Terminal | undefined>(undefined);
+  const focusSelectedTerminal = useCallback(() => {
+    if (!focusAllowedRef.current) return;
+    const doc = hostRef.current?.ownerDocument;
+    if (
+      doc?.querySelector('[role="dialog"],[role="alertdialog"]') ||
+      doc?.activeElement?.closest('[role="search"]')
+    )
+      return;
+    terminalRef.current?.focus();
+  }, []);
   const searchAddonRef = useRef<SearchAddon | undefined>(undefined);
   const keyboardModeRef = useRef(new TerminalKeyboardMode());
   const searchQueryRef = useRef('');
@@ -253,7 +277,13 @@ export function TerminalTabView({
   const [contextMenuOpen, setContextMenuOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   useShortcutHandler('terminal.find', (context) => {
-    if (!active || context.tabId !== tab.id) return false;
+    const targetPane =
+      context.target?.closest<HTMLElement>('[data-terminal-pane-id]')?.dataset.terminalPaneId;
+    if (
+      (targetPane ? targetPane !== tab.activePaneId : !shortcutActive) ||
+      context.tabId !== tab.id
+    )
+      return false;
     setSearchOpen(true);
     return true;
   });
@@ -307,7 +337,7 @@ export function TerminalTabView({
   const pane = tab.panes.find((candidate) => candidate.id === tab.activePaneId) ?? tab.panes[0];
   const executionKey = useMemo(() => (pane ? terminalPaneExecutionKey(pane) : undefined), [pane]);
 
-  activeRef.current = active;
+  activeRef.current = active && hostVisible;
   searchQueryRef.current = searchQuery;
   searchOpenRef.current = searchOpen;
   codeFontSizeRef.current = codeFontSize;
@@ -318,7 +348,7 @@ export function TerminalTabView({
 
   useEffect(() => {
     if (!active) setSearchOpen(false);
-  }, [active]);
+  }, [active, shortcutActive]);
 
   useEffect(() => {
     const addon = searchAddonRef.current;
@@ -388,17 +418,19 @@ export function TerminalTabView({
   useEffect(() => {
     const sessionId = sessionIdRef.current;
     if (!sessionId) return;
-    terminalTrace?.record('visibility', { sessionId, visible: active });
-    void window.hearth.terminal.setVisibility({ sessionId, visible: active }).then(() => {
-      if (activeRef.current) releaseAgentLaunchRef.current();
-    });
-    if (active) {
+    terminalTrace?.record('visibility', { sessionId, visible: active && hostVisible });
+    void window.hearth.terminal
+      .setVisibility({ sessionId, visible: active && hostVisible })
+      .then(() => {
+        if (activeRef.current) releaseAgentLaunchRef.current();
+      });
+    if (active && hostVisible) {
       notifySyncTerminalFit();
       requestAnimationFrame(() => {
-        if (activeRef.current) terminalRef.current?.focus();
+        focusSelectedTerminal();
       });
     }
-  }, [active]);
+  }, [active, shortcutActive, hostVisible, focusSelectedTerminal]);
 
   useLayoutEffect(() => {
     const terminal = terminalRef.current;
@@ -683,8 +715,22 @@ export function TerminalTabView({
     const bufferChangeDisposable = terminal.buffer.onBufferChange(syncScrollbarOverflow);
     host.addEventListener('pointerdown', onScrollbarPointerDown, true);
     host.addEventListener('paste', onPasteCapture, true);
-    window.addEventListener('pointerup', finishScrollbarDrag, true);
-    window.addEventListener('pointercancel', finishScrollbarDrag, true);
+    let eventWindow = host.ownerDocument.defaultView!;
+    const bindHost = () => {
+      eventWindow = host.ownerDocument.defaultView!;
+      terminal.open(host);
+      eventWindow.addEventListener('pointerup', finishScrollbarDrag, true);
+      eventWindow.addEventListener('pointercancel', finishScrollbarDrag, true);
+      fitTerminalRef.current();
+      terminal.refresh(0, Math.max(0, terminal.rows - 1));
+    };
+    const unbindHost = () => {
+      finishScrollbarDrag();
+      eventWindow.removeEventListener('pointerup', finishScrollbarDrag, true);
+      eventWindow.removeEventListener('pointercancel', finishScrollbarDrag, true);
+    };
+    bindHost();
+    const releaseHost = hostEnvironmentRef.current.onMove({ before: unbindHost, after: bindHost });
     const forwardInput = (data: string): void => {
       const targetSessionId = sessionId;
       if (!targetSessionId || !writable) return;
@@ -698,7 +744,10 @@ export function TerminalTabView({
       },
     );
     terminal.attachCustomKeyEventHandler((event) => {
-      if (shortcutRecording || document.querySelector('[role="dialog"],[role="alertdialog"]'))
+      if (
+        shortcutRecording ||
+        host.ownerDocument.querySelector('[role="dialog"],[role="alertdialog"]')
+      )
         return false;
       if (event.isComposing || event.key === 'Process') return true;
       if (isTerminalPasteShortcut(event, platform)) return false;
@@ -889,14 +938,25 @@ export function TerminalTabView({
         await waitForTerminalWritesParsed(terminal);
         if (disposed || sessionId !== id || !outputLifecycle.isCurrent(generation)) return false;
         renderExit();
+        const viewport = terminalViewportState[`${workspaceId}:${tab.id}:${pane?.id}`];
+        delete terminalViewportState[`${workspaceId}:${tab.id}:${pane?.id}`];
+        if (viewport && terminal.buffer.active.type === 'normal') {
+          if (viewport.followOutput) terminal.scrollToBottom();
+          else
+            terminal.scrollToLine(
+              Math.max(0, terminal.buffer.active.baseY - viewport.distanceFromBottom),
+            );
+        }
         onParkReadyChangeRef.current(true);
         await releaseAgentLaunchIfReady(id);
         if (!disposed && sessionId === id && outputLifecycle.isCurrent(generation))
           recovered.succeed();
         return true;
       } catch (reason) {
-        if (!disposed && sessionId === id && outputLifecycle.isCurrent(generation))
-          recovered.fail(userErrorMessage(reason, 'workspaceErrors.terminalDisplayFailed'));
+        // A newer hydration can reset xterm and discard an older parser barrier. Its timeout
+        // belongs to the superseded snapshot, not to the live PTY attachment.
+        if (disposed || sessionId !== id || !outputLifecycle.isCurrent(generation)) return false;
+        recovered.fail(userErrorMessage(reason, 'workspaceErrors.terminalDisplayFailed'));
         throw reason;
       }
     };
@@ -1274,7 +1334,7 @@ export function TerminalTabView({
     });
     resizeObserver.observe(host);
     const unsubscribeSyncTerminalFit = onSyncTerminalFit(synchronizeTerminalSurface);
-    void document.fonts.ready.then(() => {
+    void host.ownerDocument.fonts.ready.then(() => {
       if (disposed) return;
       fontsReady = true;
       initialMeasurementRetryFrames = 0;
@@ -1357,7 +1417,7 @@ export function TerminalTabView({
         } else if (created.agentRecovery.status === 'skipped' && created.agentRecovery.message) {
           terminal.writeln(`\r\n\x1b[2m${created.agentRecovery.message}\x1b[0m`);
         }
-        if (activeRef.current) terminal.focus();
+        focusSelectedTerminal();
       } catch (reason) {
         if (!disposed)
           recovered.fail(userErrorMessage(reason, 'workspaceErrors.terminalConnectFailed'));
@@ -1377,6 +1437,11 @@ export function TerminalTabView({
     scheduleAttach(0);
 
     return () => {
+      const buffer = terminal.buffer.active;
+      terminalViewportState[`${workspaceId}:${tab.id}:${pane?.id}`] = {
+        followOutput: buffer.viewportY >= buffer.baseY,
+        distanceFromBottom: Math.max(0, buffer.baseY - buffer.viewportY),
+      };
       disposed = true;
       errorNotice.dismiss();
       outputLifecycle.invalidate();
@@ -1394,8 +1459,8 @@ export function TerminalTabView({
       delete host.dataset.scrollbarOverflow;
       host.removeEventListener('pointerdown', onScrollbarPointerDown, true);
       host.removeEventListener('paste', onPasteCapture, true);
-      window.removeEventListener('pointerup', finishScrollbarDrag, true);
-      window.removeEventListener('pointercancel', finishScrollbarDrag, true);
+      releaseHost();
+      unbindHost();
       resolveGeometryWaiters();
       runtimeFitScheduler.cancel();
       unsubscribe();
@@ -1436,6 +1501,7 @@ export function TerminalTabView({
     };
   }, [
     copySelection,
+    focusSelectedTerminal,
     beginErrorOperation,
     reportError,
     errorNotice,

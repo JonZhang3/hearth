@@ -1,6 +1,7 @@
 'use client';
 
 import { type MutableRefObject, useCallback, useLayoutEffect, useState } from 'react';
+import { useHostEnvironment } from '@hearth/ui/lib/host-environment';
 
 export type PortalLayout = {
   trigger: {
@@ -133,6 +134,7 @@ export function usePopoverPortalPosition<
   active: boolean,
 ) {
   const [layout, setLayout] = useState<PortalLayout | null>(null);
+  const { window: hostWindow } = useHostEnvironment();
 
   const update = useCallback(() => {
     const trigger = triggerRef.current;
@@ -143,8 +145,14 @@ export function usePopoverPortalPosition<
     const boundaryRect = boundaryRef?.current?.getBoundingClientRect();
     const boundaryLeft = Math.max(0, boundaryRect?.left ?? 0);
     const boundaryTop = Math.max(0, boundaryRect?.top ?? 0);
-    const boundaryRight = Math.min(window.innerWidth, boundaryRect?.right ?? window.innerWidth);
-    const boundaryBottom = Math.min(window.innerHeight, boundaryRect?.bottom ?? window.innerHeight);
+    const boundaryRight = Math.min(
+      hostWindow.innerWidth,
+      boundaryRect?.right ?? hostWindow.innerWidth,
+    );
+    const boundaryBottom = Math.min(
+      hostWindow.innerHeight,
+      boundaryRect?.bottom ?? hostWindow.innerHeight,
+    );
     const next: PortalLayout = {
       trigger: {
         left: rect.left,
@@ -164,7 +172,7 @@ export function usePopoverPortalPosition<
       },
     };
     setLayout((current) => (sameLayout(current, next) ? current : next));
-  }, [boundaryRef, contentRef, triggerRef]);
+  }, [boundaryRef, contentRef, triggerRef, hostWindow]);
 
   useLayoutEffect(() => {
     update();
@@ -178,14 +186,14 @@ export function usePopoverPortalPosition<
     if (content) observer.observe(content);
     if (boundary) observer.observe(boundary);
 
-    window.addEventListener('scroll', update, true);
-    window.addEventListener('resize', update);
+    hostWindow.addEventListener('scroll', update, true);
+    hostWindow.addEventListener('resize', update);
     return () => {
       observer.disconnect();
-      window.removeEventListener('scroll', update, true);
-      window.removeEventListener('resize', update);
+      hostWindow.removeEventListener('scroll', update, true);
+      hostWindow.removeEventListener('resize', update);
     };
-  }, [active, boundaryRef, contentRef, triggerRef, update]);
+  }, [active, boundaryRef, contentRef, triggerRef, update, hostWindow]);
 
   return layout;
 }

@@ -1,3 +1,4 @@
+import { useHostEnvironment } from '@hearth/ui/lib/host-environment';
 import * as React from 'react';
 import * as SheetPrimitive from '@radix-ui/react-dialog';
 
@@ -19,7 +20,13 @@ function SheetClose({ ...props }: React.ComponentProps<typeof SheetPrimitive.Clo
 }
 
 function SheetPortal({ ...props }: React.ComponentProps<typeof SheetPrimitive.Portal>) {
-  return <SheetPrimitive.Portal data-slot="sheet-portal" {...props} />;
+  return (
+    <SheetPrimitive.Portal
+      container={useHostEnvironment().overlayContainer}
+      data-slot="sheet-portal"
+      {...props}
+    />
+  );
 }
 
 function SheetOverlay({

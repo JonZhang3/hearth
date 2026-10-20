@@ -43,11 +43,12 @@ export function createScrollbarActivity(clock: ScrollbarClock = window) {
 /** Delegates native scrolling once; custom editors own their own activity and drag lifecycles. */
 export function installNativeScrollbarActivity(doc: Document = document): () => void {
   const activity = createScrollbarActivity();
+  const HtmlElement = doc.defaultView?.HTMLElement ?? HTMLElement;
   const onScroll = (event: Event): void => {
     const target =
-      event.target instanceof HTMLElement
+      event.target instanceof HtmlElement
         ? event.target
-        : event.target === doc && doc.scrollingElement instanceof HTMLElement
+        : event.target === doc && doc.scrollingElement instanceof HtmlElement
           ? doc.scrollingElement
           : null;
     if (

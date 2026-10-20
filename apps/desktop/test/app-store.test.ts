@@ -65,6 +65,7 @@ describe('Workspace selection during SSH authentication', () => {
     useAppStore.setState({
       application: { ...previous.application!, currentWorkspaceId: null, currentView: 'workspace' },
       workspaceSession: undefined,
+      workspaceSessions: {},
       loadWorkspaceProviders: async () => {
         expect(useAppStore.getState().selectingWorkspaceId).toBe(workspace.id);
         throw new Error('SSH authentication failed');
@@ -539,6 +540,7 @@ afterEach(() => {
     projects: [],
     application: undefined,
     workspaceSession: undefined,
+    workspaceSessions: {},
     pendingTabClosures: {},
     terminalSessions: {},
     workspaceAgentSummaries: [],
@@ -5165,6 +5167,71 @@ describe('Renderer application store', () => {
       stub.restore();
     }
   });
+
+  for (const fail of [false, true]) {
+    test(`application close saves a Chat outside the selected Workspace (failure: ${fail})`, async () => {
+      const previous = globalThis.window;
+      const saved = deferredValue<ChatThreadSnapshot>();
+      const responses: Array<{ requestId: number; proceed: boolean }> = [];
+      const writes: string[] = [];
+      Object.defineProperty(globalThis, 'window', {
+        configurable: true,
+        value: {
+          hearth: {
+            chat: {
+              updateDraft: async ({ draft }: { draft: string }) => {
+                writes.push(draft);
+                const snapshot = await saved.promise;
+                if (fail) throw new Error('Chat draft persistence failed');
+                return snapshot;
+              },
+            },
+            listDirtyWorkspaceDrafts: async () => [],
+            lifecycle: {
+              respondToClose: (requestId: number, proceed: boolean) =>
+                responses.push({ requestId, proceed }),
+            },
+          },
+        },
+      });
+      try {
+        const selected = createWorkspaceSession('another-workspace' as WorkspaceId);
+        useAppStore.setState({
+          workspaceSessions: { [selected.workspaceId]: selected },
+          selectedWorkspaceSessionId: selected.workspaceId,
+          fileWorkingCopies: {},
+          chatThreads: {
+            [CHAT_THREAD_ID]: {
+              snapshot: chatSnapshot(),
+              draft: 'Independent window draft',
+              draftDirty: true,
+              loading: false,
+              observedSequence: 0,
+            },
+          },
+        });
+        const closing = useAppStore
+          .getState()
+          .requestApplicationClose({ requestId: 322, isQuitting: true });
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(writes).toEqual(['Independent window draft']);
+        expect(responses).toEqual([]);
+        saved.resolve(chatSnapshot(1, 'Independent window draft'));
+        await closing;
+        expect(responses).toEqual([{ requestId: 322, proceed: !fail }]);
+        expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.draft).toBe(
+          'Independent window draft',
+        );
+        if (fail) {
+          expect(useAppStore.getState().workspaceError).toBe('Chat draft persistence failed');
+          expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.draftDirty).toBe(true);
+        }
+      } finally {
+        if (previous === undefined) delete (globalThis as { window?: Window }).window;
+        else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
+      }
+    });
+  }
 
   test('detects persisted drafts outside the active Workspace before application close', async () => {
     const previous = globalThis.window;

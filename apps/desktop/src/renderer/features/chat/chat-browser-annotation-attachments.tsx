@@ -16,6 +16,7 @@ import { useAppStore } from '../../store/app-store';
 import { BrowserAnnotationCommentTextarea } from '../browser/browser-annotation-comment-textarea';
 import { browserAnnotationSelectionForEdit } from '../browser/browser-annotation-context';
 import { useBrowserWorkspaceState } from '../browser/browser-workspace-state';
+import { navigateWorkspace } from '../detached-tabs/workspace-navigation';
 
 interface BrowserAnnotationAttachmentsProps {
   threadId: ThreadId;
@@ -60,7 +61,9 @@ export function BrowserAnnotationAttachments({
   };
   const startEditing = (context: ChatContext) => {
     const annotation = context.browserAnnotation!;
-    const session = useAppStore.getState().workspaceSession;
+    const model = useAppStore.getState();
+    const workspaceId = model.chatThreads[threadId]?.snapshot?.thread.workspaceId;
+    const session = workspaceId ? model.workspaceSessions[workspaceId] : undefined;
     const sourceTab =
       annotation.sourceTabId &&
       session?.tabs.find(
@@ -80,17 +83,18 @@ export function BrowserAnnotationAttachments({
       contextId: context.id,
       annotation: selection,
     };
-    useBrowserWorkspaceState.getState().requestAnnotationEdit(session.workspaceId, request);
     setOpen(false);
-    void useAppStore
-      .getState()
-      .activateTab(sourceTab.id)
-      .catch(() => {
+    void navigateWorkspace(session.workspaceId, async () => {
+      useBrowserWorkspaceState.getState().requestAnnotationEdit(session.workspaceId, request);
+      try {
+        await useAppStore.getState().activateTab(sourceTab.id);
+      } catch {
         useBrowserWorkspaceState.getState().clearAnnotationEdit(session.workspaceId, request.id);
         setEditingId(context.id);
         setEditValue(annotation.comment);
         setOpen(true);
-      });
+      }
+    });
   };
   if (!contexts.length) return null;
   return (

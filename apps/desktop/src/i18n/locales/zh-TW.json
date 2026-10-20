@@ -2183,5 +2183,14 @@
     "send": "傳送",
     "textDropped": "有 {{count}} 個不支援的字元未輸入。",
     "selectConversation": "選擇對話以連接及查看其裝置。"
+  },
+  "detached": {
+    "open": "移至獨立視窗",
+    "returnToMain": "移回主視窗",
+    "returnToTab": "移回此分頁",
+    "floating": "此 Tab 已在獨立視窗中開啟",
+    "focus": "顯示視窗",
+    "closeWindow": "關閉視窗",
+    "minimizeWindow": "最小化視窗"
   }
 }

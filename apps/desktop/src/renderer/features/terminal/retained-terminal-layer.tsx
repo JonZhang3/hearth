@@ -1,3 +1,5 @@
+import { TabSurface } from '../detached-tabs/tab-surface';
+import { useDetachedTabs } from '../detached-tabs/detached-tab-state';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   type ProjectWithWorkspaces,
@@ -6,7 +8,7 @@ import {
   type WorkspaceSession,
 } from '@hearth/contracts';
 
-import { TerminalTabView } from './terminal-tab-view';
+import { TerminalTabSurface } from './terminal-tab-surface';
 import {
   selectTerminalParking,
   type TerminalRetentionClock,
@@ -38,7 +40,8 @@ interface RetainedTerminalLayerProps {
 /** Narrows recoverable Workspace entries to concrete Terminal tabs. */
 function terminalTabs(session: WorkspaceSession): TerminalTab[] {
   return session.tabs.filter(
-    (candidate): candidate is TerminalTab => candidate.kind === 'terminal',
+    (candidate): candidate is TerminalTab =>
+      candidate.kind === 'terminal' && !('status' in candidate),
   );
 }
 
@@ -205,6 +208,8 @@ function RetainedTerminalLayerComponent({
   onDefaultTitleResolved,
   onTitleChange,
 }: RetainedTerminalLayerProps) {
+  const detached = useDetachedTabs((state) => state.states);
+  const sessions = useAppStore((state) => state.workspaceSessions);
   const closedViewKeys = useAppStore((state) => state.closedTerminalViewKeys);
   const [retained, setRetained] = useState<Map<string, RetainedTerminalView>>(() => new Map());
   const [parkReadyKeys, setParkReadyKeys] = useState<ReadonlySet<string>>(() => new Set());
@@ -226,19 +231,43 @@ function RetainedTerminalLayerComponent({
       new Set([...previousHiddenTabIdsRef.current].filter((tabId) => !hiddenTabIds?.has(tabId))),
     [hiddenTabIds],
   );
-  const views = useMemo(
-    () =>
-      projectRetainedTerminalViews(
-        retained,
-        projects,
-        currentSession,
-        visibleTabIds,
-        hiddenTabIds,
-        closedTabIds,
-        closedViewKeys,
-      ),
-    [closedTabIds, closedViewKeys, currentSession, hiddenTabIds, projects, retained, visibleTabIds],
-  );
+  const views = useMemo(() => {
+    let next = projectRetainedTerminalViews(
+      retained,
+      projects,
+      currentSession,
+      visibleTabIds,
+      hiddenTabIds,
+      closedTabIds,
+      closedViewKeys,
+    );
+    for (const session of Object.values(sessions)) {
+      const floating = detached
+        .filter((state) => state.workspaceId === session.workspaceId)
+        .map((state) => state.tabId);
+      if (floating.length || session.workspaceId !== currentSession?.workspaceId)
+        next = projectRetainedTerminalViews(
+          next,
+          projects,
+          session,
+          floating,
+          hiddenTabIds,
+          closedTabIds,
+          closedViewKeys,
+        );
+    }
+    return next;
+  }, [
+    closedTabIds,
+    closedViewKeys,
+    currentSession,
+    hiddenTabIds,
+    projects,
+    retained,
+    visibleTabIds,
+    sessions,
+    detached,
+  ]);
   const viewList = useMemo(() => [...views.values()], [views]);
   const activeWorkspaceId = workbenchVisible ? currentSession?.workspaceId : undefined;
   const activeKey = useMemo(() => {
@@ -250,12 +279,15 @@ function RetainedTerminalLayerComponent({
   }, [currentSession, workbenchVisible]);
   const visibleKeys = useMemo(
     () =>
-      new Set(
-        currentSession
+      new Set([
+        ...(currentSession
           ? visibleTabIds.map((tabId) => terminalViewKey(currentSession.workspaceId, tabId))
-          : [],
-      ),
-    [currentSession, visibleTabIds],
+          : []),
+        ...detached
+          .filter((state) => state.kind === 'terminal')
+          .map((state) => terminalViewKey(state.workspaceId, state.tabId)),
+      ]),
+    [currentSession, visibleTabIds, detached],
   );
 
   useEffect(() => {
@@ -290,8 +322,9 @@ function RetainedTerminalLayerComponent({
       tabClocks: tabClocksRef.current,
       workspaceClocks: workspaceClocksRef.current,
     });
+    for (const state of detached) workspaceClocksRef.current.delete(state.workspaceId);
     setParkingRevision((revision) => revision + 1);
-  }, [activeKey, activeWorkspaceId, viewIdentity, visibleKeys]);
+  }, [activeKey, activeWorkspaceId, viewIdentity, visibleKeys, detached]);
 
   const retentionViews = useMemo<TerminalRetentionView[]>(
     () =>
@@ -337,16 +370,21 @@ function RetainedTerminalLayerComponent({
   return (
     <>
       {viewList.map((view) => {
-        const visible = visibleKeys.has(view.key);
-        const active = visible && foregroundActive;
+        const floating = detached.some(
+          (state) => state.workspaceId === view.workspaceId && state.tabId === view.tab.id,
+        );
+        const visible = floating || visibleKeys.has(view.key);
+        const active = floating || (visible && foregroundActive);
         const workspaceParked =
           view.workspaceId !== activeWorkspaceId &&
           parking.parkedWorkspaceIds.has(view.workspaceId);
         const tabParked = !visible && parking.parkedTabKeys.has(view.key);
-        if (workspaceParked || tabParked) return null;
+        if (!floating && (workspaceParked || tabParked)) return null;
         return (
-          <div
+          <TabSurface
             key={view.key}
+            target={{ workspaceId: view.workspaceId, tabId: view.tab.id }}
+            tab={view.tab}
             className="absolute top-0 left-0 min-h-0 min-w-0"
             style={{
               display: visible ? 'flex' : 'none',
@@ -358,7 +396,7 @@ function RetainedTerminalLayerComponent({
             data-terminal-view-key={view.key}
             data-workspace-retained-surface={view.tab.id}
           >
-            <TerminalTabView
+            <TerminalTabSurface
               workspaceId={view.workspaceId}
               tab={view.tab}
               active={active}
@@ -368,7 +406,7 @@ function RetainedTerminalLayerComponent({
               onTitleChange={(tabId, title) => onTitleChange(view.workspaceId, tabId, title)}
               onParkReadyChange={(ready) => handleParkReadyChange(view.key, ready)}
             />
-          </div>
+          </TabSurface>
         );
       })}
     </>

@@ -231,10 +231,14 @@ test('return-to-bottom stays available after a small manual scroll during stream
   expect(chatShouldShowScrollToBottom(true, 1200, 380, 600)).toBe(false);
 });
 
-test('nested scroll navigation stays local until its scroll range is exhausted', () => {
+test('nested scroll navigation stays local across node realms until its scroll range is exhausted', () => {
   const originalElement = globalThis.Element;
   const originalStyle = globalThis.getComputedStyle;
   class ScrollElement {
+    nodeType = 1;
+    ownerDocument = {
+      defaultView: { getComputedStyle: (element: ScrollElement) => element.style },
+    };
     parentElement: ScrollElement | null = null;
     scrollHeight = 400;
     clientHeight = 100;
@@ -242,8 +246,10 @@ test('nested scroll navigation stays local until its scroll range is exhausted',
     style = { overflowY: 'auto', overscrollBehaviorY: 'auto' };
   }
   Object.assign(globalThis, {
-    Element: ScrollElement,
-    getComputedStyle: (element: ScrollElement) => element.style,
+    Element: class MainElement {},
+    getComputedStyle: () => {
+      throw new Error('Styles must be read from the presenting window.');
+    },
   });
   try {
     const viewport = new ScrollElement();

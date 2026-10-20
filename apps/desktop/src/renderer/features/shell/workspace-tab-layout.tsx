@@ -1,3 +1,6 @@
+import { DetachedTabPlaceholder, DetachedTabIcon } from '../detached-tabs/detached-tab-placeholder';
+import { openDetachedTab } from '../detached-tabs/detached-tab-state';
+import { toast } from '@hearth/ui/components/sonner';
 import { ShortcutKbd } from '../shortcuts/shortcut-kbd';
 import type {
   WorkspaceSession,
@@ -302,6 +305,7 @@ function canSplitWorkspaceGroup(session: WorkspaceSession, groupId: WorkspaceTab
 function DraggableTabFrame({
   tab,
   source,
+  workspaceId,
   groupId,
   index,
   onMove,
@@ -313,6 +317,7 @@ function DraggableTabFrame({
 }: {
   tab: WorkspaceTab;
   source: 'group' | 'sidebar';
+  workspaceId: WorkspaceSession['workspaceId'];
   groupId?: WorkspaceTabGroupId;
   index: number;
   onMove: (target: WorkspaceTabMoveTarget) => void;
@@ -345,6 +350,17 @@ function DraggableTabFrame({
         </div>
       </ContextMenuTrigger>
       <ContextMenuContent>
+        {tab.kind === 'terminal' || (tab.kind === 'chat' && tab.status === 'ready') ? (
+          <ContextMenuItem
+            onSelect={() =>
+              void openDetachedTab({ workspaceId, tabId: tab.id }).catch((error) =>
+                toast.error(String(error)),
+              )
+            }
+          >
+            {t('detached.open')}
+          </ContextMenuItem>
+        ) : null}
         {preview ? (
           <ContextMenuGroup>
             <ContextMenuItem onSelect={onPin}>
@@ -530,8 +546,16 @@ function TabGroupPanel({
       tabs.map((tab) => ({
         id: tab.id,
         label: props.getTabTitle(tab),
-        icon: props.renderTabIcon(tab),
-        content: workspaceTabRetainsMountedContent(tab) ? null : props.renderTabContent(tab),
+        icon: (
+          <DetachedTabIcon workspaceId={props.session.workspaceId} tabId={tab.id}>
+            {props.renderTabIcon(tab)}
+          </DetachedTabIcon>
+        ),
+        content: (
+          <DetachedTabPlaceholder workspaceId={props.session.workspaceId} tabId={tab.id}>
+            {workspaceTabRetainsMountedContent(tab) ? null : props.renderTabContent(tab)}
+          </DetachedTabPlaceholder>
+        ),
         contentTransition:
           tab.kind === 'terminal' || tab.kind === 'browser' ? 'lightweight' : 'standard',
         labelClassName: group.previewTabId === tab.id ? 'italic [font-synthesis:style]' : undefined,
@@ -575,6 +599,7 @@ function TabGroupPanel({
           return tab ? (
             <DraggableTabFrame
               tab={tab}
+              workspaceId={props.session.workspaceId}
               source="group"
               groupId={group.id}
               index={index}
@@ -711,7 +736,11 @@ function WorkspaceTabSidebarComponent({ props }: { props: WorkspaceTabLayoutProp
       ...contentTabs.map((tab) => ({
         id: tab.id,
         label: props.getTabTitle(tab),
-        icon: props.renderTabIcon(tab),
+        icon: (
+          <DetachedTabIcon workspaceId={props.session.workspaceId} tabId={tab.id}>
+            {props.renderTabIcon(tab)}
+          </DetachedTabIcon>
+        ),
         content: null,
         contentTransition:
           tab.kind === 'terminal' || tab.kind === 'browser'
@@ -725,18 +754,26 @@ function WorkspaceTabSidebarComponent({ props }: { props: WorkspaceTabLayoutProp
     () => (
       <>
         {contentTabs
-          .filter((tab) => !workspaceTabRetainsMountedContent(tab))
+          .filter(
+            (tab) =>
+              !workspaceTabRetainsMountedContent(tab) ||
+              tab.kind === 'chat' ||
+              tab.kind === 'terminal',
+          )
           .map((tab) => (
             <div
               key={tab.id}
               className={cn(
                 'absolute inset-0 z-10 flex min-h-0 min-w-0',
+                workspaceTabRetainsMountedContent(tab) && 'pointer-events-none',
                 tab.id !== activeContent?.id && 'invisible pointer-events-none',
               )}
               aria-hidden={tab.id !== activeContent?.id}
               inert={tab.id !== activeContent?.id}
             >
-              {props.renderTabContent(tab)}
+              <DetachedTabPlaceholder workspaceId={props.session.workspaceId} tabId={tab.id}>
+                {workspaceTabRetainsMountedContent(tab) ? null : props.renderTabContent(tab)}
+              </DetachedTabPlaceholder>
             </div>
           ))}
       </>
@@ -779,6 +816,7 @@ function WorkspaceTabSidebarComponent({ props }: { props: WorkspaceTabLayoutProp
           return tab ? (
             <DraggableTabFrame
               tab={tab}
+              workspaceId={props.session.workspaceId}
               source="sidebar"
               groupId={props.session.focusedGroupId}
               index={index}

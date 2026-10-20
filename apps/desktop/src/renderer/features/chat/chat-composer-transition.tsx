@@ -1,3 +1,4 @@
+import { useHostEnvironment } from '@hearth/ui/lib/host-environment';
 import { useEffect, useRef, type ReactNode } from 'react';
 import { AnimatePresence, motion, useIsPresent, useReducedMotion } from 'motion/react';
 import { EASE_OUT } from '@hearth/ui/lib/ease';
@@ -25,6 +26,7 @@ export function chatComposerSurfaceKey({
 
 /** Removes outgoing controls from interaction before the next surface enters. */
 function ComposerSurface({ children }: { children: ReactNode }) {
+  const { document } = useHostEnvironment();
   const present = useIsPresent();
   const reduce = useReducedMotion();
   const root = useRef<HTMLDivElement>(null);

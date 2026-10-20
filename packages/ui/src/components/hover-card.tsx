@@ -1,3 +1,4 @@
+import { useHostEnvironment } from '@hearth/ui/lib/host-environment';
 import * as React from 'react';
 import { HoverCard as HoverCardPrimitive } from 'radix-ui';
 import { cn } from '@hearth/ui/lib/utils';
@@ -17,7 +18,10 @@ function HoverCardContent({
   ...props
 }: React.ComponentProps<typeof HoverCardPrimitive.Content>) {
   return (
-    <HoverCardPrimitive.Portal data-slot="hover-card-portal">
+    <HoverCardPrimitive.Portal
+      container={useHostEnvironment().overlayContainer}
+      data-slot="hover-card-portal"
+    >
       <HoverCardPrimitive.Content
         data-slot="hover-card-content"
         align={align}

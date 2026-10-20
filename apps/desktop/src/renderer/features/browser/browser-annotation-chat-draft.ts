@@ -5,18 +5,15 @@ import {
   type ChatImage,
   type ThreadId,
 } from '@hearth/contracts';
-import { useAppStore } from '../../store/app-store';
+import { useAppStore, withChatDraftMutation } from '../../store/app-store';
 import { createBrowserAnnotationChatContext } from './browser-annotation-context';
-
-const queues = new Map<string, Promise<void>>();
 
 /** Atomically adds ordered annotations to one draft after image imports succeed. */
 export async function appendBrowserAnnotationsToChatDraft(
   annotations: readonly BrowserAnnotation[],
   threadId: ThreadId,
 ): Promise<void> {
-  const previous = queues.get(threadId);
-  const operation = (previous?.catch(() => undefined) ?? Promise.resolve()).then(async () => {
+  return withChatDraftMutation(threadId, async (threadId) => {
     const store = useAppStore.getState();
     await store.loadChatThread(threadId);
     const initial = useAppStore.getState().chatThreads[threadId];
@@ -59,12 +56,6 @@ export async function appendBrowserAnnotationsToChatDraft(
     });
     await useAppStore.getState().flushChatDraft(threadId);
   });
-  queues.set(threadId, operation);
-  try {
-    await operation;
-  } finally {
-    if (queues.get(threadId) === operation) queues.delete(threadId);
-  }
 }
 
 /** Replaces one draft attachment after its refreshed screenshot is imported. */
@@ -73,6 +64,15 @@ export async function replaceBrowserAnnotationInChatDraft(
   contextId: string,
   annotation: BrowserAnnotation,
 ): Promise<void> {
+  return withChatDraftMutation(threadId, (threadId) =>
+    replaceAnnotation(threadId, contextId, annotation),
+  );
+}
+async function replaceAnnotation(
+  threadId: ThreadId,
+  contextId: string,
+  annotation: BrowserAnnotation,
+) {
   await useAppStore.getState().loadChatThread(threadId);
   const initial = useAppStore.getState().chatThreads[threadId];
   if (initial?.mutation === 'send' || initial?.mutation === 'move')

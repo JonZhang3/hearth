@@ -1,6 +1,7 @@
+import type { WorkspaceSession } from '@hearth/contracts';
 import { describe, expect, test } from 'bun:test';
 import { ProjectWithWorkspacesSchema } from '@hearth/contracts';
-import { createWorkspaceSession, insertWorkspaceTab } from '@hearth/core';
+import { createTerminalTab, createWorkspaceSession, insertWorkspaceTab } from '@hearth/core';
 import { applyTerminatedTerminalTabs } from '../src/renderer/features/resources/terminated-terminal-tabs';
 
 import {
@@ -244,4 +245,22 @@ describe('Terminal hidden view retention', () => {
     expect(parking.parkedWorkspaceIds.size).toBe(0);
     expect(parking.parkedKeys.has(pending.key)).toBeFalse();
   });
+});
+
+test('confirmed Terminal closures also update canonical inactive Workspace sessions', () => {
+  const active = createWorkspaceSession('active' as WorkspaceSession['workspaceId']);
+  const inactive = createWorkspaceSession('inactive' as WorkspaceSession['workspaceId']);
+  const tab = createTerminalTab({ id: 'background-terminal', paneId: 'background-pane' });
+  const session = { ...inactive, tabs: [tab] };
+  const result = applyTerminatedTerminalTabs(
+    {
+      workspaceSession: active,
+      workspaceSessions: { active, inactive: session },
+      closedTerminalViewKeys: {},
+    },
+    [{ workspaceId: 'inactive', tabId: tab.id }],
+  );
+  expect(result.workspaceSession).toBe(active);
+  expect(result.workspaceSessions?.inactive?.tabs).toHaveLength(0);
+  expect(result.workspaceSessions?.active).toBe(active);
 });

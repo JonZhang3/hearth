@@ -30,6 +30,7 @@ import {
 } from './popover-position';
 import { EASE_DISMISS, EASE_OUT, SPRING_LAYOUT, SPRING_PANEL } from '@hearth/ui/lib/ease';
 import { cn } from '@hearth/ui/lib/utils';
+import { useHostEnvironment } from '@hearth/ui/lib/host-environment';
 
 type MorphContextValue = {
   open: boolean;
@@ -74,6 +75,7 @@ export function MorphPopover({
   onOpenChange,
   className,
 }: MorphPopoverProps) {
+  const { window: hostWindow, document: hostDocument } = useHostEnvironment();
   const baseId = useId();
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
   const [trigger, setTrigger] = useState<HTMLElement | null>(null);
@@ -113,13 +115,13 @@ export function MorphPopover({
   // there is nowhere better than where the keyboard already is, so leave it.
   const close = useCallback(() => {
     setOpen(false);
-    const focused = document.activeElement;
-    const inPanel = focused instanceof HTMLElement && contentRef.current?.contains(focused);
+    const focused = hostDocument.activeElement;
+    const inPanel = focused !== null && contentRef.current?.contains(focused);
     if (!inPanel) return;
     if (trapFocusRef.current) return;
     const restore = trigger ?? (root && root.tabIndex >= 0 ? root : null);
     restore?.focus();
-  }, [root, setOpen, trigger]);
+  }, [root, setOpen, trigger, hostDocument]);
 
   useEffect(() => {
     if (!open) return;
@@ -133,13 +135,13 @@ export function MorphPopover({
       const target = e.target as Node;
       if (root && !root.contains(target) && !contentRef.current?.contains(target)) close();
     };
-    window.addEventListener('keydown', onKey);
-    window.addEventListener('pointerdown', onPointer);
+    hostWindow.addEventListener('keydown', onKey);
+    hostWindow.addEventListener('pointerdown', onPointer);
     return () => {
-      window.removeEventListener('keydown', onKey);
-      window.removeEventListener('pointerdown', onPointer);
+      hostWindow.removeEventListener('keydown', onKey);
+      hostWindow.removeEventListener('pointerdown', onPointer);
     };
-  }, [open, root, close]);
+  }, [open, root, close, hostWindow]);
 
   const ctx = useMemo<MorphContextValue>(
     () => ({
@@ -349,6 +351,7 @@ export function MorphPopoverContent({
   className,
 }: MorphPopoverContentProps) {
   const ctx = useMorphContext('MorphPopoverContent');
+  const { window: hostWindow, document: hostDocument, overlayContainer } = useHostEnvironment();
   const reduce = useReducedMotion() ?? false;
   const [portalReady, setPortalReady] = useState(false);
   const restoreFocusRef = useRef<HTMLElement | null>(null);
@@ -368,10 +371,10 @@ export function MorphPopoverContent({
   }, [ctx.trapFocusRef, trapFocus]);
   const portalRoot = portalReady
     ? (ctx.triggerRef.current?.closest<HTMLElement>('[data-slot="dialog-content"]') ??
-      document.body)
+      overlayContainer)
     : null;
   const portalRootRect =
-    portalRoot && portalRoot !== document.body ? portalRoot.getBoundingClientRect() : null;
+    portalRoot && portalRoot !== overlayContainer ? portalRoot.getBoundingClientRect() : null;
   const position = layout
     ? resolvePopoverPosition(layout, {
         side,
@@ -450,15 +453,15 @@ export function MorphPopoverContent({
                 return;
               }
               restoreFocusRef.current =
-                document.activeElement instanceof HTMLElement
-                  ? document.activeElement
+                hostDocument.activeElement instanceof hostDocument.defaultView!.HTMLElement
+                  ? hostDocument.activeElement
                   : ctx.triggerRef.current;
             }}
             onUnmountAutoFocus={(event) => {
               event.preventDefault();
               if (!trapFocus) return;
               const restore = restoreFocusRef.current ?? ctx.triggerRef.current;
-              setTimeout(() => restore?.focus({ preventScroll: true }), 0);
+              hostWindow.setTimeout(() => restore?.focus({ preventScroll: true }), 0);
             }}
           >
             <motion.div
@@ -480,6 +483,6 @@ export function MorphPopoverContent({
         </motion.div>
       ) : null}
     </AnimatePresence>,
-    portalRoot ?? document.body,
+    portalRoot ?? overlayContainer,
   );
 }

@@ -1,3 +1,4 @@
+import { useHostEnvironment } from '@hearth/ui/lib/host-environment';
 import * as React from 'react';
 import { Popover as PopoverPrimitive } from 'radix-ui';
 
@@ -18,7 +19,7 @@ function PopoverContent({
   ...props
 }: React.ComponentProps<typeof PopoverPrimitive.Content>) {
   return (
-    <PopoverPrimitive.Portal>
+    <PopoverPrimitive.Portal container={useHostEnvironment().overlayContainer}>
       <PopoverPrimitive.Content
         data-slot="popover-content"
         align={align}

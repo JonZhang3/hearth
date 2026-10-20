@@ -2183,5 +2183,14 @@
     "send": "发送",
     "textDropped": "未输入 {{count}} 个不支持的字符。",
     "selectConversation": "选择一个对话以连接和查看其设备。"
+  },
+  "detached": {
+    "open": "移到独立窗口",
+    "returnToMain": "移回主窗口",
+    "returnToTab": "移回此标签页",
+    "floating": "此 Tab 已在独立窗口中打开",
+    "focus": "显示窗口",
+    "closeWindow": "关闭窗口",
+    "minimizeWindow": "最小化窗口"
   }
 }

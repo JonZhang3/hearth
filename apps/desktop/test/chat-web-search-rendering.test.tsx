@@ -10,7 +10,7 @@ test('web result links reuse message link styling and escape provider labels', (
   const markup = renderToStaticMarkup(
     <WebSearchTarget value="https://example.com/docs" label="<img src=x onerror=alert(1)>" />,
   );
-  expect(markup).toContain('markdown-inline-link"');
+  expect(markup).toMatch(/class="[^"]*\bmarkdown-inline-link\b/);
   expect(markup).toContain('website-link-icon');
   expect(markup).toContain('href="https://example.com/docs"');
   expect(markup).toContain('&lt;img');

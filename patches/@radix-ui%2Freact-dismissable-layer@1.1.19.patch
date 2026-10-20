@@ -1,0 +1,308 @@
+diff --git a/dist/index.js b/dist/index.js
+index 3fef516c8d5679d16fe2e004e8d98ff24c0fb45b..1a19f93c04ed25fa06a0308f498dc97d8516211f 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -50,18 +50,22 @@ var import_jsx_runtime = require("react/jsx-runtime");
+ var CONTEXT_UPDATE = "dismissableLayer.update";
+ var POINTER_DOWN_OUTSIDE = "dismissableLayer.pointerDownOutside";
+ var FOCUS_OUTSIDE = "dismissableLayer.focusOutside";
+-var originalBodyPointerEvents;
+-var DismissableLayerContext = React.createContext({
+-  layers: /* @__PURE__ */ new Set(),
+-  layersWithOutsidePointerEventsDisabled: /* @__PURE__ */ new Set(),
+-  branches: /* @__PURE__ */ new Set(),
+-  // Outside elements that belong to a layer's own dismiss affordance (eg, a
+-  // dialog overlay). Pressing them should dismiss the layer regardless of
+-  // whether or not they stop propagation.
+-  //
+-  // See https://github.com/radix-ui/primitives/issues/3346
+-  dismissableSurfaces: /* @__PURE__ */ new Set()
+-});
++// Native windows share this module, but each Document owns its layers and pointer lock.
++var documentContexts = new WeakMap();
++function getDocumentContext(document) {
++  let context = documentContexts.get(document);
++  if (!context) {
++    context = {
++      layers: new Set(),
++      layersWithOutsidePointerEventsDisabled: new Set(),
++      branches: new Set(),
++      dismissableSurfaces: new Set(),
++      originalBodyPointerEvents: ""
++    };
++    if (document) documentContexts.set(document, context);
++  }
++  return context;
++}
+ var DismissableLayer = /* @__PURE__ */ React.forwardRef(
+   // blank line to reduce diff noise
+   /* @__PURE__ */ __name(function DismissableLayer2(props, forwardedRef) {
+@@ -75,9 +79,9 @@ var DismissableLayer = /* @__PURE__ */ React.forwardRef(
+       onDismiss,
+       ...layerProps
+     } = props;
+-    const context = React.useContext(DismissableLayerContext);
+     const [node, setNode] = React.useState(null);
+     const ownerDocument = node?.ownerDocument ?? globalThis?.document;
++    const context = getDocumentContext(ownerDocument);
+     const [, force] = React.useState({});
+     const composedRefs = (0, import_react_compose_refs.useComposedRefs)(forwardedRef, setNode);
+     const layers = Array.from(context.layers);
+@@ -102,7 +106,7 @@ var DismissableLayer = /* @__PURE__ */ React.forwardRef(
+         dismissableSurfaces: context.dismissableSurfaces,
+         shouldHandlePointerDownOutside: React.useCallback(
+           (target) => {
+-            if (!(target instanceof Node)) {
++            if (!target || !("nodeType" in target)) {
+               return false;
+             }
+             const isPointerDownOnBranch = [...context.branches].some(
+@@ -143,22 +147,27 @@ var DismissableLayer = /* @__PURE__ */ React.forwardRef(
+       ownerDocument.addEventListener("keydown", handleKeyDown, { capture: true });
+       return () => ownerDocument.removeEventListener("keydown", handleKeyDown, { capture: true });
+     }, [ownerDocument, isHighestLayer, handleKeyDown]);
++    React.useEffect(() => {
++      const handleUpdate = /* @__PURE__ */ __name(() => force({}), "handleUpdate");
++      ownerDocument.addEventListener(CONTEXT_UPDATE, handleUpdate);
++      return () => ownerDocument.removeEventListener(CONTEXT_UPDATE, handleUpdate);
++    }, [ownerDocument]);
+     React.useEffect(() => {
+       if (!node) return;
+       if (disableOutsidePointerEvents) {
+         if (context.layersWithOutsidePointerEventsDisabled.size === 0) {
+-          originalBodyPointerEvents = ownerDocument.body.style.pointerEvents;
++          context.originalBodyPointerEvents = ownerDocument.body.style.pointerEvents;
+           ownerDocument.body.style.pointerEvents = "none";
+         }
+         context.layersWithOutsidePointerEventsDisabled.add(node);
+       }
+       context.layers.add(node);
+-      dispatchUpdate();
++      dispatchUpdate(ownerDocument);
+       return () => {
+         if (disableOutsidePointerEvents) {
+           context.layersWithOutsidePointerEventsDisabled.delete(node);
+           if (context.layersWithOutsidePointerEventsDisabled.size === 0) {
+-            ownerDocument.body.style.pointerEvents = originalBodyPointerEvents;
++            ownerDocument.body.style.pointerEvents = context.originalBodyPointerEvents;
+           }
+         }
+       };
+@@ -168,14 +177,9 @@ var DismissableLayer = /* @__PURE__ */ React.forwardRef(
+         if (!node) return;
+         context.layers.delete(node);
+         context.layersWithOutsidePointerEventsDisabled.delete(node);
+-        dispatchUpdate();
++        dispatchUpdate(ownerDocument);
+       };
+-    }, [node, context]);
+-    React.useEffect(() => {
+-      const handleUpdate = /* @__PURE__ */ __name(() => force({}), "handleUpdate");
+-      document.addEventListener(CONTEXT_UPDATE, handleUpdate);
+-      return () => document.removeEventListener(CONTEXT_UPDATE, handleUpdate);
+-    }, []);
++    }, [node, ownerDocument, context]);
+     return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+       import_react_primitive.Primitive.div,
+       {
+@@ -196,23 +200,22 @@ var DismissableLayer = /* @__PURE__ */ React.forwardRef(
+   }, "DismissableLayer")
+ );
+ var DismissableLayerBranch = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name(function DismissableLayerBranch2(props, forwardedRef) {
+-  const context = React.useContext(DismissableLayerContext);
+-  const ref = React.useRef(null);
+-  const composedRefs = (0, import_react_compose_refs.useComposedRefs)(forwardedRef, ref);
++  const [node, setNode] = React.useState(null);
++  const context = getDocumentContext(node?.ownerDocument ?? globalThis?.document);
++  const composedRefs = (0, import_react_compose_refs.useComposedRefs)(forwardedRef, setNode);
+   React.useEffect(() => {
+-    const node = ref.current;
+     if (node) {
+       context.branches.add(node);
+       return () => {
+         context.branches.delete(node);
+       };
+     }
+-  }, [context.branches]);
++  }, [node, context]);
+   return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_react_primitive.Primitive.div, { ...props, ref: composedRefs });
+ }, "DismissableLayerBranch"));
+ function useDismissableLayerSurface() {
+-  const context = React.useContext(DismissableLayerContext);
+   const [node, setNode] = React.useState(null);
++  const context = getDocumentContext(node?.ownerDocument ?? globalThis?.document);
+   React.useEffect(() => {
+     if (!node) {
+       return;
+@@ -256,7 +259,7 @@ function usePointerDownOutside(onPointerDownOutside, args) {
+         return;
+       }
+       const target = event.target;
+-      const isDismissableSurface = target instanceof Node && [...dismissableSurfaces].some((surface) => surface.contains(target));
++      const isDismissableSurface = target && "nodeType" in target && [...dismissableSurfaces].some((surface) => surface.contains(target));
+       if (!isDismissableSurface) {
+         interceptedOutsideInteractionEventsRef.current.set(event.type, true);
+       }
+@@ -374,7 +377,7 @@ function useFocusOutside(onFocusOutside, ownerDocument = globalThis?.document) {
+   };
+ }
+ __name(useFocusOutside, "useFocusOutside");
+-function dispatchUpdate() {
++function dispatchUpdate(document) {
+   const event = new CustomEvent(CONTEXT_UPDATE);
+   document.dispatchEvent(event);
+ }
+diff --git a/dist/index.mjs b/dist/index.mjs
+index b30bb957ec4911a88217d130af18fa7ca290c408..93a9bdc089241ea8585d630417f98bd630cd9f37 100644
+--- a/dist/index.mjs
++++ b/dist/index.mjs
+@@ -12,18 +12,22 @@ import { jsx } from "react/jsx-runtime";
+ var CONTEXT_UPDATE = "dismissableLayer.update";
+ var POINTER_DOWN_OUTSIDE = "dismissableLayer.pointerDownOutside";
+ var FOCUS_OUTSIDE = "dismissableLayer.focusOutside";
+-var originalBodyPointerEvents;
+-var DismissableLayerContext = React.createContext({
+-  layers: /* @__PURE__ */ new Set(),
+-  layersWithOutsidePointerEventsDisabled: /* @__PURE__ */ new Set(),
+-  branches: /* @__PURE__ */ new Set(),
+-  // Outside elements that belong to a layer's own dismiss affordance (eg, a
+-  // dialog overlay). Pressing them should dismiss the layer regardless of
+-  // whether or not they stop propagation.
+-  //
+-  // See https://github.com/radix-ui/primitives/issues/3346
+-  dismissableSurfaces: /* @__PURE__ */ new Set()
+-});
++// Native windows share this module, but each Document owns its layers and pointer lock.
++var documentContexts = new WeakMap();
++function getDocumentContext(document) {
++  let context = documentContexts.get(document);
++  if (!context) {
++    context = {
++      layers: new Set(),
++      layersWithOutsidePointerEventsDisabled: new Set(),
++      branches: new Set(),
++      dismissableSurfaces: new Set(),
++      originalBodyPointerEvents: ""
++    };
++    if (document) documentContexts.set(document, context);
++  }
++  return context;
++}
+ var DismissableLayer = /* @__PURE__ */ React.forwardRef(
+   // blank line to reduce diff noise
+   /* @__PURE__ */ __name(function DismissableLayer2(props, forwardedRef) {
+@@ -37,9 +41,9 @@ var DismissableLayer = /* @__PURE__ */ React.forwardRef(
+       onDismiss,
+       ...layerProps
+     } = props;
+-    const context = React.useContext(DismissableLayerContext);
+     const [node, setNode] = React.useState(null);
+     const ownerDocument = node?.ownerDocument ?? globalThis?.document;
++    const context = getDocumentContext(ownerDocument);
+     const [, force] = React.useState({});
+     const composedRefs = useComposedRefs(forwardedRef, setNode);
+     const layers = Array.from(context.layers);
+@@ -64,7 +68,7 @@ var DismissableLayer = /* @__PURE__ */ React.forwardRef(
+         dismissableSurfaces: context.dismissableSurfaces,
+         shouldHandlePointerDownOutside: React.useCallback(
+           (target) => {
+-            if (!(target instanceof Node)) {
++            if (!target || !("nodeType" in target)) {
+               return false;
+             }
+             const isPointerDownOnBranch = [...context.branches].some(
+@@ -105,22 +109,27 @@ var DismissableLayer = /* @__PURE__ */ React.forwardRef(
+       ownerDocument.addEventListener("keydown", handleKeyDown, { capture: true });
+       return () => ownerDocument.removeEventListener("keydown", handleKeyDown, { capture: true });
+     }, [ownerDocument, isHighestLayer, handleKeyDown]);
++    React.useEffect(() => {
++      const handleUpdate = /* @__PURE__ */ __name(() => force({}), "handleUpdate");
++      ownerDocument.addEventListener(CONTEXT_UPDATE, handleUpdate);
++      return () => ownerDocument.removeEventListener(CONTEXT_UPDATE, handleUpdate);
++    }, [ownerDocument]);
+     React.useEffect(() => {
+       if (!node) return;
+       if (disableOutsidePointerEvents) {
+         if (context.layersWithOutsidePointerEventsDisabled.size === 0) {
+-          originalBodyPointerEvents = ownerDocument.body.style.pointerEvents;
++          context.originalBodyPointerEvents = ownerDocument.body.style.pointerEvents;
+           ownerDocument.body.style.pointerEvents = "none";
+         }
+         context.layersWithOutsidePointerEventsDisabled.add(node);
+       }
+       context.layers.add(node);
+-      dispatchUpdate();
++      dispatchUpdate(ownerDocument);
+       return () => {
+         if (disableOutsidePointerEvents) {
+           context.layersWithOutsidePointerEventsDisabled.delete(node);
+           if (context.layersWithOutsidePointerEventsDisabled.size === 0) {
+-            ownerDocument.body.style.pointerEvents = originalBodyPointerEvents;
++            ownerDocument.body.style.pointerEvents = context.originalBodyPointerEvents;
+           }
+         }
+       };
+@@ -130,14 +139,9 @@ var DismissableLayer = /* @__PURE__ */ React.forwardRef(
+         if (!node) return;
+         context.layers.delete(node);
+         context.layersWithOutsidePointerEventsDisabled.delete(node);
+-        dispatchUpdate();
++        dispatchUpdate(ownerDocument);
+       };
+-    }, [node, context]);
+-    React.useEffect(() => {
+-      const handleUpdate = /* @__PURE__ */ __name(() => force({}), "handleUpdate");
+-      document.addEventListener(CONTEXT_UPDATE, handleUpdate);
+-      return () => document.removeEventListener(CONTEXT_UPDATE, handleUpdate);
+-    }, []);
++    }, [node, ownerDocument, context]);
+     return /* @__PURE__ */ jsx(
+       Primitive.div,
+       {
+@@ -158,23 +162,22 @@ var DismissableLayer = /* @__PURE__ */ React.forwardRef(
+   }, "DismissableLayer")
+ );
+ var DismissableLayerBranch = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ __name(function DismissableLayerBranch2(props, forwardedRef) {
+-  const context = React.useContext(DismissableLayerContext);
+-  const ref = React.useRef(null);
+-  const composedRefs = useComposedRefs(forwardedRef, ref);
++  const [node, setNode] = React.useState(null);
++  const context = getDocumentContext(node?.ownerDocument ?? globalThis?.document);
++  const composedRefs = useComposedRefs(forwardedRef, setNode);
+   React.useEffect(() => {
+-    const node = ref.current;
+     if (node) {
+       context.branches.add(node);
+       return () => {
+         context.branches.delete(node);
+       };
+     }
+-  }, [context.branches]);
++  }, [node, context]);
+   return /* @__PURE__ */ jsx(Primitive.div, { ...props, ref: composedRefs });
+ }, "DismissableLayerBranch"));
+ function useDismissableLayerSurface() {
+-  const context = React.useContext(DismissableLayerContext);
+   const [node, setNode] = React.useState(null);
++  const context = getDocumentContext(node?.ownerDocument ?? globalThis?.document);
+   React.useEffect(() => {
+     if (!node) {
+       return;
+@@ -218,7 +221,7 @@ function usePointerDownOutside(onPointerDownOutside, args) {
+         return;
+       }
+       const target = event.target;
+-      const isDismissableSurface = target instanceof Node && [...dismissableSurfaces].some((surface) => surface.contains(target));
++      const isDismissableSurface = target && "nodeType" in target && [...dismissableSurfaces].some((surface) => surface.contains(target));
+       if (!isDismissableSurface) {
+         interceptedOutsideInteractionEventsRef.current.set(event.type, true);
+       }
+@@ -336,7 +339,7 @@ function useFocusOutside(onFocusOutside, ownerDocument = globalThis?.document) {
+   };
+ }
+ __name(useFocusOutside, "useFocusOutside");
+-function dispatchUpdate() {
++function dispatchUpdate(document) {
+   const event = new CustomEvent(CONTEXT_UPDATE);
+   document.dispatchEvent(event);
+ }

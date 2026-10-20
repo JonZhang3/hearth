@@ -1,5 +1,7 @@
 'use client';
 
+import { useHostEnvironment } from '@hearth/ui/lib/host-environment';
+
 import * as React from 'react';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { Cancel01Icon } from '@hugeicons/core-free-icons';
@@ -16,7 +18,13 @@ function DialogTrigger(props: React.ComponentProps<typeof DialogPrimitive.Trigge
 }
 
 function DialogPortal(props: React.ComponentProps<typeof DialogPrimitive.Portal>) {
-  return <DialogPrimitive.Portal data-slot="dialog-portal" {...props} />;
+  return (
+    <DialogPrimitive.Portal
+      container={useHostEnvironment().overlayContainer}
+      data-slot="dialog-portal"
+      {...props}
+    />
+  );
 }
 
 function DialogClose(props: React.ComponentProps<typeof DialogPrimitive.Close>) {

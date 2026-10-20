@@ -1,3 +1,4 @@
+import type { DetachedTabState, DetachedTabTarget } from '@hearth/contracts';
 import {
   SimulatorSnapshotSchema,
   SimulatorChangedEventSchema,
@@ -675,6 +676,27 @@ export interface HearthBrowserApi {
 }
 
 export interface HearthDesktopApi {
+  readonly detachedTabs: {
+    focusMain(): Promise<null>;
+    list(): Promise<DetachedTabState[]>;
+    open(target: DetachedTabTarget): Promise<string | null>;
+    focus(target: DetachedTabTarget): Promise<null>;
+    relocate(source: DetachedTabTarget, destination: DetachedTabTarget): Promise<null>;
+    control(target: DetachedTabTarget, action: 'close' | 'minimize'): Promise<null>;
+    restore(target: DetachedTabTarget, activate: boolean): Promise<null>;
+    ready(target: DetachedTabTarget, ticket?: string): Promise<null>;
+    returned(target: DetachedTabTarget, success?: boolean): Promise<null>;
+    cancel(target: DetachedTabTarget, ticket?: string): Promise<null>;
+    flushed(requestId: number, success: boolean): Promise<null>;
+    onChanged(listener: (states: DetachedTabState[]) => void): () => void;
+    onReturn(
+      listener: (value: { target: DetachedTabTarget; activate: boolean }) => void,
+    ): () => void;
+    onNotification(listener: (target: NotificationNavigationTarget) => void): () => void;
+    onFreeze(listener: (frozen: boolean) => void): () => void;
+    onFlush(listener: (requestId: number) => void): () => void;
+  };
+
   /** Reads resource usage for Runtime-owned processes without exposing process control. */
   readonly resources: {
     getSnapshot(): Promise<ResourceUsageSnapshot>;
@@ -1293,7 +1315,34 @@ const clipboardApi: HearthClipboardApi = {
   writeText: (text) => ipcRenderer.invoke('hearth:clipboard:write-text', text),
 };
 
+function detachedListener<T>(channel: string, listener: (value: T) => void): () => void {
+  const handler = (_event: Electron.IpcRendererEvent, value: T) => listener(value);
+  ipcRenderer.on(channel, handler);
+  return () => ipcRenderer.removeListener(channel, handler);
+}
+
 const desktopApi: HearthDesktopApi = {
+  detachedTabs: {
+    focusMain: () => ipcRenderer.invoke('hearth:detached-tabs:focus-main'),
+    list: () => ipcRenderer.invoke('hearth:detached-tabs:list'),
+    open: (target) => ipcRenderer.invoke('hearth:detached-tabs:open', target),
+    focus: (target) => ipcRenderer.invoke('hearth:detached-tabs:focus', target),
+    relocate: (source, destination) =>
+      ipcRenderer.invoke('hearth:detached-tabs:relocate', source, destination),
+    control: (target, action) => ipcRenderer.invoke('hearth:detached-tabs:control', target, action),
+    restore: (target, activate) =>
+      ipcRenderer.invoke('hearth:detached-tabs:restore', target, activate),
+    ready: (target, ticket) => ipcRenderer.invoke('hearth:detached-tabs:ready', target, ticket),
+    returned: (target, success = true) =>
+      ipcRenderer.invoke('hearth:detached-tabs:returned', target, success),
+    cancel: (target, ticket) => ipcRenderer.invoke('hearth:detached-tabs:cancel', target, ticket),
+    flushed: (id, success) => ipcRenderer.invoke('hearth:detached-tabs:flushed', id, success),
+    onChanged: (listener) => detachedListener('hearth:detached-tabs:changed', listener),
+    onReturn: (listener) => detachedListener('hearth:detached-tabs:return', listener),
+    onNotification: (listener) => detachedListener('hearth:detached-tabs:notification', listener),
+    onFreeze: (listener) => detachedListener('hearth:detached-tabs:freeze', listener),
+    onFlush: (listener) => detachedListener('hearth:detached-tabs:flush', listener),
+  },
   plugins: {
     list: () => ipcRenderer.invoke('hearth:plugins:list'),
     read: (pluginId) => ipcRenderer.invoke('hearth:plugins:read', pluginId),

@@ -1,3 +1,4 @@
+import { desktopI18n } from '../../i18n';
 import { userErrorMessage } from '../../user-error-message';
 import { create } from 'zustand';
 import { useState } from 'react';
@@ -11,7 +12,7 @@ import {
 import { Dialog, DialogContent, DialogTitle } from '@hearth/ui/components/dialog';
 import { Button } from '@hearth/ui/components/button';
 import { Textarea } from '@hearth/ui/components/textarea';
-import { useAppStore } from '../../store/app-store';
+import { useAppStore, withChatDraftMutation } from '../../store/app-store';
 
 const useContextRequest = create<{
   request?: {
@@ -29,16 +30,70 @@ export function requestChatContext(
   image?: { data: string; name: string },
   onAttached?: () => void,
 ): void {
+  void globalThis.window?.hearth?.detachedTabs?.focusMain?.();
   useContextRequest.setState({
     request: { workspaceId, context: { ...context, id: crypto.randomUUID() }, image, onAttached },
   });
+}
+
+/** Writes context in the window that owns the destination draft. */
+export async function attachChatContext(
+  target: ThreadId,
+  input: ChatContext,
+  attachment?: { data: string; name: string },
+) {
+  return withChatDraftMutation(target, (target) =>
+    attachContextToThread(target, input, attachment),
+  );
+}
+async function attachContextToThread(
+  target: ThreadId,
+  input: ChatContext,
+  attachment?: { data: string; name: string },
+) {
+  await useAppStore.getState().loadChatThread(target);
+  const initialDocument = useAppStore.getState().chatThreads[target]?.draftDocument;
+  if (attachment && (initialDocument?.images.length ?? 0) >= CHAT_DRAFT_MAX_IMAGES)
+    throw new Error(desktopI18n.t('chatComposer.imageLimit'));
+  const image = attachment
+    ? await window.hearth.chat.action(target, { action: 'image.import', ...attachment })
+    : undefined;
+  const state = useAppStore.getState().chatThreads[target];
+  if (state?.mutation === 'send' || state?.mutation === 'move')
+    throw new Error(desktopI18n.t('chatComposer.draftBusy'));
+  const document = state?.draftDocument ?? { version: 1 as const, contexts: [], images: [] };
+  if (attachment && document.images.length >= CHAT_DRAFT_MAX_IMAGES)
+    throw new Error(desktopI18n.t('chatComposer.imageLimit'));
+  const context = input.browserAnnotation
+    ? {
+        ...input,
+        browserAnnotation: {
+          ...input.browserAnnotation,
+          ...(image?.action === 'image.import' ? { imageId: image.image.id } : {}),
+        },
+      }
+    : input;
+  useAppStore
+    .getState()
+    .setChatDraft(
+      target,
+      input.browserAnnotation
+        ? (state?.draft ?? '')
+        : `${state?.draft ? `${state.draft}\n` : ''}@${context.label}`,
+      {
+        ...document,
+        contexts: [...document.contexts, context],
+        images: [...document.images, ...(image?.action === 'image.import' ? [image.image] : [])],
+      },
+    );
+  await useAppStore.getState().flushChatDraft(target);
 }
 
 /** Selects a conversation explicitly when a Workspace contains multiple Chat tabs. */
 export function ChatContextTargetDialog() {
   const request = useContextRequest((state) => state.request);
   const workspaceTabs = useAppStore((state) => {
-    const session = state.workspaceSession;
+    const session = request ? state.workspaceSessions[request.workspaceId] : undefined;
     if (!session || session.workspaceId !== request?.workspaceId) return undefined;
     return session.tabs;
   });
@@ -54,48 +109,21 @@ export function ChatContextTargetDialog() {
     try {
       let target = threadId;
       if (!target) target = await useAppStore.getState().createContextChat(request.workspaceId);
-      await useAppStore.getState().loadChatThread(target);
-      const initialDocument = useAppStore.getState().chatThreads[target]?.draftDocument;
-      if (request.image && (initialDocument?.images.length ?? 0) >= CHAT_DRAFT_MAX_IMAGES)
-        throw new Error(t('chatComposer.imageLimit'));
-      const image = request.image
-        ? await window.hearth.chat.action(target, { action: 'image.import', ...request.image })
-        : undefined;
-      const state = useAppStore.getState().chatThreads[target];
-      if (state?.mutation === 'send' || state?.mutation === 'move')
-        throw new Error(t('chatComposer.draftBusy'));
-      const document = state?.draftDocument ?? { version: 1 as const, contexts: [], images: [] };
-      if (request.image && document.images.length >= CHAT_DRAFT_MAX_IMAGES)
-        throw new Error(t('chatComposer.imageLimit'));
-      const context = request.context.browserAnnotation
-        ? {
-            ...request.context,
-            browserAnnotation: {
-              ...request.context.browserAnnotation,
-              ...(image?.action === 'image.import' ? { imageId: image.image.id } : {}),
-            },
-          }
-        : comment.trim()
+      const context =
+        !request.context.browserAnnotation && comment.trim()
           ? { ...request.context, text: `${request.context.text}\n\nComment: ${comment.trim()}` }
           : request.context;
-      useAppStore
-        .getState()
-        .setChatDraft(
-          target,
-          request.context.browserAnnotation
-            ? (state?.draft ?? '')
-            : `${state?.draft ? `${state.draft}\n` : ''}@${context.label}`,
-          {
-            ...document,
-            contexts: [...document.contexts, context],
-            images: [
-              ...document.images,
-              ...(image?.action === 'image.import' ? [image.image] : []),
-            ],
-          },
+      await attachChatContext(target, context, request.image);
+      const floating =
+        tabId &&
+        (await window.hearth.detachedTabs.list()).find(
+          (entry) => entry.workspaceId === request.workspaceId && entry.tabId === tabId,
         );
-      await useAppStore.getState().flushChatDraft(target);
-      if (tabId && useAppStore.getState().workspaceSession?.workspaceId === request.workspaceId)
+      if (floating) await window.hearth.detachedTabs.focus(floating);
+      else if (
+        tabId &&
+        useAppStore.getState().workspaceSession?.workspaceId === request.workspaceId
+      )
         await useAppStore.getState().activateTab(tabId);
       request.onAttached?.();
       useContextRequest.setState({ request: undefined });

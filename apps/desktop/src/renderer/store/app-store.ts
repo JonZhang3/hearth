@@ -1,3 +1,4 @@
+import { tabSurfaces, tabWindows, tabTargetKey } from '../features/detached-tabs/tab-hosts';
 import { browserWebsiteUrl } from '../features/browser/browser-link';
 import { userErrorMessage } from '../user-error-message';
 import type {
@@ -252,7 +253,11 @@ const LANGUAGE_STORAGE_KEY = 'hearth-language';
 interface WorkspaceSlice {
   projects: ProjectWithWorkspaces[];
   application?: ApplicationSession;
-  workspaceSession?: WorkspaceSession;
+  /** Canonical sessions, including Workspaces displayed only in independent windows. */
+  workspaceSessions: Record<string, WorkspaceSession>;
+  selectedWorkspaceSessionId?: string;
+  /** Derived compatibility selector; never owns a separate session snapshot. */
+  readonly workspaceSession?: WorkspaceSession;
   /** Tabs hidden from the workbench while their owned resources finish closing. */
   pendingTabClosures: Record<string, true>;
   /** Prevents closed Terminal views in inactive Workspaces from reattaching after recovery. */
@@ -364,6 +369,7 @@ interface WorkspaceSlice {
   trashFileEntry(relativePath: string): Promise<void>;
   activateTab(tabId: string): Promise<void>;
   pinTab(tabId: string): Promise<void>;
+  selectTerminalPane(workspaceId: WorkspaceId, tabId: string, paneId: string): Promise<void>;
   activateTerminalPane(workspaceId: WorkspaceId, tabId: string, paneId: string): Promise<void>;
   closeTab(tabId: string, confirmedRunningProcess?: boolean): Promise<void>;
   confirmTerminalClose(): Promise<void>;
@@ -693,6 +699,7 @@ const EMPTY_BROWSER_REFERENCES: readonly BrowserPendingReference[] = [];
 interface RendererVisibilitySnapshot {
   documentVisible: boolean;
   windowFocused: boolean;
+  floatingTargets?: { workspaceId: string; tabId: string; paneId?: string }[];
 }
 
 /** Determines whether one Terminal pane is actually visible in the focused Workspace surface. */
@@ -701,6 +708,15 @@ export function isAgentPaneVisible(
   session: Pick<TerminalSession, 'workspaceId' | 'tabId' | 'paneId'>,
   visibility: RendererVisibilitySnapshot,
 ): boolean {
+  if (
+    visibility.floatingTargets?.some(
+      (target) =>
+        target.workspaceId === session.workspaceId &&
+        target.tabId === session.tabId &&
+        target.paneId === session.paneId,
+    )
+  )
+    return true;
   if (!visibility.documentVisible || !visibility.windowFocused || state.activeView !== 'workbench')
     return false;
   if (
@@ -729,6 +745,15 @@ export function isAgentSummaryVisible(
   summary: WorkspaceAgentSummary,
   visibility: RendererVisibilitySnapshot,
 ): boolean {
+  if (
+    visibility.floatingTargets?.some(
+      (target) =>
+        target.workspaceId === summary.workspaceId &&
+        target.tabId === summary.tabId &&
+        (summary.kind === 'chat' || target.paneId === summary.paneId),
+    )
+  )
+    return true;
   if (!visibility.documentVisible || !visibility.windowFocused || state.activeView !== 'workbench')
     return false;
   if (
@@ -753,7 +778,22 @@ export function isAgentSummaryVisible(
 
 /** Reads the current Renderer visibility without coupling the pure visibility rule to browser globals. */
 function readRendererVisibility(): RendererVisibilitySnapshot {
+  const floatingTargets = [...tabSurfaces].flatMap(([key, surface]) => {
+    const doc = surface.container.ownerDocument;
+    if (doc === globalThis.document || doc.hidden || !doc.hasFocus()) return [];
+    const [workspaceId, tabId] = key.split('\0');
+    return [
+      {
+        workspaceId: workspaceId!,
+        tabId: tabId!,
+        paneId:
+          doc.activeElement?.closest<HTMLElement>('[data-terminal-pane-id]')?.dataset
+            .terminalPaneId,
+      },
+    ];
+  });
   return {
+    floatingTargets,
     documentVisible: typeof document !== 'undefined' && document.visibilityState === 'visible',
     windowFocused: typeof document !== 'undefined' && document.hasFocus(),
   };
@@ -803,6 +843,7 @@ let workspaceMutationGeneration = 0;
 const projectMutationVersions = new Map<ProjectId, number>();
 let terminalSessionLoadGeneration = 0;
 const workspaceWriteGenerations = new Map<WorkspaceId, number>();
+const chatContextMutations = new Set<Promise<unknown>>();
 const workspaceMutationQueues = new Map<WorkspaceId, Promise<void>>();
 const workspaceTabPinPromises = new Map<string, Promise<void>>();
 const closingTabs = new Set<string>();
@@ -1195,7 +1236,38 @@ function writeLanguagePreference(preference: LanguagePreference): void {
 }
 
 /** Owns all Renderer state that is shared across product surfaces. */
-export const useAppStore = create<AppStore>()((set, get) => {
+export const useAppStore = create<AppStore>()((rawSet, get, api) => {
+  // Normalize all writes into the canonical map. The current-session property is a derived getter,
+  // so legacy consumers cannot diverge from the session used by independent Tab surfaces.
+  const deriveSession = (state: AppStore): AppStore =>
+    Object.defineProperty(state, 'workspaceSession', {
+      enumerable: true,
+      configurable: true,
+      get() {
+        return this.selectedWorkspaceSessionId
+          ? this.workspaceSessions[this.selectedWorkspaceSessionId]
+          : undefined;
+      },
+    });
+  const set: typeof rawSet = ((update: Parameters<typeof rawSet>[0], replace?: boolean) => {
+    const current = get();
+    const patch = typeof update === 'function' ? update(current) : update;
+    if (patch === current) return;
+    const next = { ...(replace ? {} : current), ...patch } as AppStore;
+    if (Object.hasOwn(patch, 'workspaceSession')) {
+      const session = patch.workspaceSession;
+      next.workspaceSessions = session
+        ? { ...next.workspaceSessions, [session.workspaceId]: session }
+        : (next.workspaceSessions ?? {});
+      next.selectedWorkspaceSessionId = session?.workspaceId;
+    }
+    rawSet(deriveSession(next), true);
+  }) as typeof rawSet;
+  api.setState = set;
+  const cacheWorkspaceSession = (session: WorkspaceSession) =>
+    set((state) => ({
+      workspaceSessions: { ...state.workspaceSessions, [session.workspaceId]: session },
+    }));
   /** Releases the submission lock and restores the source decision on failure. */
   const settlePlanSubmission = (
     threadId: ThreadId,
@@ -2137,6 +2209,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
   interface PendingWorkspaceWrite {
     generation: number;
     rendererGeneration: number;
+    base?: WorkspaceSession;
     session: WorkspaceSession;
   }
 
@@ -2144,9 +2217,10 @@ export const useAppStore = create<AppStore>()((set, get) => {
   const beginWorkspaceWrite = (next: WorkspaceSession): PendingWorkspaceWrite => {
     const generation = (workspaceWriteGenerations.get(next.workspaceId) ?? 0) + 1;
     workspaceWriteGenerations.set(next.workspaceId, generation);
-    const rendererGeneration = ++workspaceMutationGeneration;
-    set({ workspaceSession: next, selectingWorkspaceId: undefined });
-    return { generation, rendererGeneration, session: next };
+    const rendererGeneration = workspaceMutationGeneration;
+    const base = get().workspaceSessions[next.workspaceId];
+    cacheWorkspaceSession(next);
+    return { generation, rendererGeneration, base, session: next };
   };
 
   /** Commits an already-queued optimistic write while ignoring superseded requests and responses. */
@@ -2154,17 +2228,72 @@ export const useAppStore = create<AppStore>()((set, get) => {
     pending: PendingWorkspaceWrite,
     propagateErrors = false,
   ): Promise<void> => {
-    const { generation, rendererGeneration, session } = pending;
+    const { generation, rendererGeneration, base } = pending;
+    let session = pending.session;
     if (workspaceWriteGenerations.get(session.workspaceId) !== generation) return;
+    const live = get().workspaceSessions[session.workspaceId];
+    if (base && live && live !== session) {
+      // Layout snapshots may wait behind version switches or resource mutations in this queue.
+      // Preserve their committed identities while retaining the user's requested placement.
+      for (const tab of session.tabs) {
+        if (
+          base.tabs.some((previous) => previous.id === tab.id) &&
+          !live.tabs.some((current) => current.id === tab.id)
+        )
+          session = removeWorkspaceTab(session, tab.id) ?? session;
+      }
+      session = {
+        ...session,
+        tabs: session.tabs.map((tab) => {
+          const current = live.tabs.find((current) => current.id === tab.id);
+          return current && (current.kind === 'chat' || current.kind === 'terminal')
+            ? current
+            : tab;
+        }),
+      };
+      for (const tab of live.tabs) {
+        if (
+          base.tabs.some((previous) => previous.id === tab.id) ||
+          session.tabs.some((current) => current.id === tab.id)
+        )
+          continue;
+        const placement = live.tabGroups.find((group) => group.tabIds.includes(tab.id));
+        const group =
+          session.tabGroups.find((group) => group.id === placement?.id) ??
+          session.tabGroups.find((group) => group.id === session.focusedGroupId);
+        if (live.sidebar.tabIds.includes(tab.id)) {
+          session = {
+            ...session,
+            tabs: [...session.tabs, tab],
+            sidebar: { ...session.sidebar, tabIds: [...session.sidebar.tabIds, tab.id] },
+          };
+        } else if (group) {
+          session = {
+            ...session,
+            tabs: [...session.tabs, tab],
+            tabGroups: session.tabGroups.map((current) =>
+              current.id === group.id
+                ? {
+                    ...current,
+                    tabIds: [...current.tabIds, tab.id],
+                    ...(placement?.previewTabId === tab.id && !current.previewTabId
+                      ? { previewTabId: tab.id }
+                      : {}),
+                  }
+                : current,
+            ),
+          };
+        }
+      }
+      cacheWorkspaceSession(session);
+    }
     try {
       const normalized = await window.hearth.updateWorkspaceSession(session);
-      if (workspaceMutationGeneration !== rendererGeneration) return;
-      const current = get().workspaceSession;
-      set({
-        workspaceSession:
-          current && workspaceSessionsEqual(current, normalized) ? current : normalized,
-        workspaceError: undefined,
-      });
+      if (workspaceWriteGenerations.get(session.workspaceId) !== generation) return;
+      const current = get().workspaceSessions[session.workspaceId];
+      if (!current || !workspaceSessionsEqual(current, normalized))
+        cacheWorkspaceSession(normalized);
+      set({ workspaceError: undefined });
     } catch (reason) {
       if (workspaceMutationGeneration === rendererGeneration)
         set({ workspaceError: errorMessage(reason) });
@@ -2185,30 +2314,12 @@ export const useAppStore = create<AppStore>()((set, get) => {
     options?: { propagateErrors?: boolean },
   ): Promise<void> => {
     await enqueueWorkspaceMutation(workspaceId, async () => {
-      const activeBeforeRead = get().workspaceSession;
       const fetched =
-        activeBeforeRead?.workspaceId === workspaceId
-          ? activeBeforeRead
-          : await window.hearth.getWorkspaceSession(workspaceId);
-      const activeAfterRead = get().workspaceSession;
-      const base = activeAfterRead?.workspaceId === workspaceId ? activeAfterRead : fetched;
+        get().workspaceSessions[workspaceId] ??
+        (await window.hearth.getWorkspaceSession(workspaceId));
+      const base = get().workspaceSessions[workspaceId] ?? fetched;
       const next = mutation(base);
-      if (!next) return;
-
-      if (get().workspaceSession?.workspaceId === workspaceId) {
-        await commitWorkspaceWrite(beginWorkspaceWrite(next), options?.propagateErrors);
-        return;
-      }
-
-      await window.hearth.updateWorkspaceSession(next);
-      const newlyActive = get().workspaceSession;
-      if (newlyActive?.workspaceId === workspaceId) {
-        const rebased = mutation(newlyActive);
-        if (rebased)
-          await commitWorkspaceWrite(beginWorkspaceWrite(rebased), options?.propagateErrors);
-      } else {
-        set({ workspaceError: undefined });
-      }
+      if (next) await commitWorkspaceWrite(beginWorkspaceWrite(next), options?.propagateErrors);
     });
   };
 
@@ -2367,7 +2478,10 @@ export const useAppStore = create<AppStore>()((set, get) => {
       session.activeTabId === ref.tabId
         ? session
         : await window.hearth.updateWorkspaceSession(activateWorkspaceTab(session, ref.tabId));
-    set({ workspaceSession: nextSession });
+    set((state) => ({
+      workspaceSessions: { ...state.workspaceSessions, [nextSession.workspaceId]: nextSession },
+      selectedWorkspaceSessionId: nextSession.workspaceId,
+    }));
     const application = get().application;
     if (!application || application.currentWorkspaceId === ref.workspaceId) return;
     const projectId =
@@ -2427,10 +2541,26 @@ export const useAppStore = create<AppStore>()((set, get) => {
     workingCopyDraftTimers.set(workspaceId, timer);
   };
 
-  return {
+  /** Returns a closing resource before React disposes its editor and native DOM bindings. */
+  const dockClosingTab = async (workspaceId: WorkspaceId, tabId: string) => {
+    const api = window.hearth.detachedTabs;
+    if (!api?.list) return;
+    if (!(await api.list()).some((tab) => tab.workspaceId === workspaceId && tab.tabId === tabId))
+      return;
+    const tab = get().workspaceSessions[workspaceId]?.tabs.find((tab) => tab.id === tabId);
+    if (tab?.kind === 'chat' && tab.status === 'ready') {
+      await chatEditDraftFlushers.get(tab.threadId)?.();
+      await chatEditDraftWrites.get(tab.threadId);
+      await flushChatDraft(tab.threadId);
+    }
+    await api.restore({ workspaceId, tabId }, false);
+  };
+
+  return deriveSession({
     projects: [],
     application: undefined,
-    workspaceSession: undefined,
+    workspaceSessions: {},
+    selectedWorkspaceSessionId: undefined,
     pendingTabClosures: {},
     closedTerminalViewKeys: {},
     workspaceLoading: true,
@@ -2543,15 +2673,20 @@ export const useAppStore = create<AppStore>()((set, get) => {
           workspaceId: session.workspaceId,
           targetGroupId: groupId,
         });
-        if (get().workspaceSession?.workspaceId !== session.workspaceId) return;
         set((state) => ({
-          workspaceSession: result.workspaceSession,
+          workspaceSessions: {
+            ...state.workspaceSessions,
+            [result.workspaceSession.workspaceId]: result.workspaceSession,
+          },
           scriptRuns: [...state.scriptRuns.filter((run) => run.id !== result.run.id), result.run],
-          workspaceError: undefined,
+          ...(state.selectedWorkspaceSessionId === session.workspaceId
+            ? { workspaceError: undefined }
+            : {}),
         }));
         if (result.disposition === 'existing') existingTabId = result.run.tabId;
       });
-      if (existingTabId) await get().activateTab(existingTabId);
+      if (existingTabId && get().workspaceSession?.workspaceId === session.workspaceId)
+        await get().activateTab(existingTabId);
     },
 
     stopScript(scriptId, workspaceId) {
@@ -3159,10 +3294,13 @@ export const useAppStore = create<AppStore>()((set, get) => {
           composer.draftDocument?.files?.length ||
           composer.draftDocument?.contexts.length)
       ) {
-        const tabId = get().workspaceSession?.tabs.find(
+        const workspaceId = composer.snapshot?.thread.workspaceId;
+        const session = workspaceId ? get().workspaceSessions[workspaceId] : undefined;
+        const tabId = session?.tabs.find(
           (tab) => tab.kind === 'chat' && tab.threadId === threadId,
         )?.id;
-        if (tabId) void get().pinTab(tabId);
+        if (tabId && workspaceId)
+          void mutateWorkspace(workspaceId, (session) => pinWorkspaceTab(session, tabId));
       }
       scheduleChatDraftSave(threadId);
     },
@@ -3170,6 +3308,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
     flushChatDraft,
 
     async flushAllChatDrafts() {
+      if (chatContextMutations.size) await Promise.all([...chatContextMutations]);
       await Promise.all([...chatEditAttachmentImports.values()]);
       await Promise.all([...chatEditDraftFlushers.values()].map((flush) => flush()));
       await Promise.all([...chatEditDraftWrites.values()]);
@@ -3191,15 +3330,15 @@ export const useAppStore = create<AppStore>()((set, get) => {
         .map(([threadId]) => threadId as ThreadId);
       await Promise.all(threadIds.map((threadId) => flushChatDraft(threadId)));
       await Promise.all([...chatDraftFlushes.values()]);
+      await Promise.all([...workspaceMutationQueues.values()]);
     },
 
     /** Serializes context destination creation with other mutations in the same Workspace. */
     async createContextChat(workspaceId) {
       return enqueueWorkspaceMutation(workspaceId, async () => {
         const workspace =
-          get().workspaceSession?.workspaceId === workspaceId
-            ? get().workspaceSession!
-            : await window.hearth.getWorkspaceSession(workspaceId);
+          get().workspaceSessions[workspaceId] ??
+          (await window.hearth.getWorkspaceSession(workspaceId));
         const replacedPreviewTab = previewTabForGroup(workspace, workspace.focusedGroupId);
         const result = await window.hearth.chat.createTab({
           workspaceId,
@@ -3210,8 +3349,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
           interactionMode: 'default',
         });
         applyChatSnapshot(result.snapshot);
-        if (get().workspaceSession?.workspaceId === workspaceId)
-          set({ workspaceSession: result.workspaceSession });
+        cacheWorkspaceSession(result.workspaceSession);
         releaseReplacedPreviewState(replacedPreviewTab);
         return result.snapshot.thread.id;
       });
@@ -3243,7 +3381,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
       }));
       let targetId = threadId;
       try {
-        const sourceTab = get().workspaceSession?.tabs.find(
+        const sourceTab = get().workspaceSessions[source.workspaceId]?.tabs.find(
           (tab) => tab.kind === 'chat' && tab.threadId === threadId,
         );
         // Finish pinning before creating a preview; both operations use the same Workspace queue.
@@ -3259,9 +3397,8 @@ export const useAppStore = create<AppStore>()((set, get) => {
         if (newChat) {
           await enqueueWorkspaceMutation(source.workspaceId, async () => {
             const workspace =
-              get().workspaceSession?.workspaceId === source.workspaceId
-                ? get().workspaceSession!
-                : await window.hearth.getWorkspaceSession(source.workspaceId);
+              get().workspaceSessions[source.workspaceId] ??
+              (await window.hearth.getWorkspaceSession(source.workspaceId));
             const result = await window.hearth.chat.createTab({
               workspaceId: source.workspaceId,
               tabId: crypto.randomUUID(),
@@ -3275,8 +3412,12 @@ export const useAppStore = create<AppStore>()((set, get) => {
             });
             targetId = result.snapshot.thread.id;
             applyChatSnapshot(result.snapshot);
-            if (get().workspaceSession?.workspaceId === source.workspaceId)
-              set({ workspaceSession: result.workspaceSession });
+            cacheWorkspaceSession(result.workspaceSession);
+            const owner = get()
+              .projects.flatMap((project) => project.workspaces)
+              .find((workspace) => workspace.id === source.workspaceId);
+            if (owner) await get().selectWorkspace(owner);
+            if (window.hearth.detachedTabs?.focusMain) await window.hearth.detachedTabs.focusMain();
           });
         } else {
           await get().configureChatThread(threadId, { field: 'interactionMode', value: 'default' });
@@ -3596,16 +3737,21 @@ export const useAppStore = create<AppStore>()((set, get) => {
           if (!get().chatThreads[input.threadId]) return;
           applyChatSnapshot(result.snapshot);
           if (
-            get().workspaceSession?.workspaceId === workspaceId &&
             get().chatThreads[result.snapshot.thread.id]?.snapshot?.thread.branch?.active !== false
           )
-            set({ workspaceSession: result.workspaceSession });
+            cacheWorkspaceSession(result.workspaceSession);
         });
+        if (!input.edit) {
+          const owner = get()
+            .projects.flatMap((project) => project.workspaces)
+            .find((workspace) => workspace.id === workspaceId);
+          if (owner) await get().selectWorkspace(owner);
+          if (window.hearth.detachedTabs?.focusMain) await window.hearth.detachedTabs.focusMain();
+        }
       } catch (reason) {
         if (get().chatThreads[input.threadId]) {
           const workspace = await window.hearth.getWorkspaceSession(workspaceId);
-          if (get().workspaceSession?.workspaceId === workspaceId)
-            set({ workspaceSession: workspace });
+          cacheWorkspaceSession(workspace);
           set((state) => ({
             chatThreads: {
               ...state.chatThreads,
@@ -3648,8 +3794,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
           const result = await window.hearth.chat.selectVersion(input);
           if (!get().chatThreads[input.threadId]) return;
           applyChatSnapshot(result.snapshot);
-          if (get().workspaceSession?.workspaceId === workspaceId)
-            set({ workspaceSession: result.workspaceSession });
+          cacheWorkspaceSession(result.workspaceSession);
         });
       } catch (reason) {
         if (get().chatThreads[input.threadId])
@@ -4086,7 +4231,10 @@ export const useAppStore = create<AppStore>()((set, get) => {
                   ? persisted
                   : await window.hearth.updateWorkspaceSession(prepared);
               if (workspaceMutationGeneration === generation) {
-                set({ workspaceSession: session });
+                set((state) => ({
+                  workspaceSessions: { ...state.workspaceSessions, [session.workspaceId]: session },
+                  selectedWorkspaceSessionId: session.workspaceId,
+                }));
                 void hydrateChatThreadStates(session);
               }
             };
@@ -4236,12 +4384,15 @@ export const useAppStore = create<AppStore>()((set, get) => {
       try {
         await get().loadWorkspaceProviders(workspace);
         if (workspaceMutationGeneration !== generation) return;
-        const session = await window.hearth.getWorkspaceSession(workspace.id);
+        const beforeRead = get().workspaceSessions[workspace.id];
+        const fetched = await window.hearth.getWorkspaceSession(workspace.id);
         if (workspaceMutationGeneration !== generation) return;
-        set({
-          workspaceSession: session,
-          fileWorkingCopies: get().fileWorkingCopies,
-        });
+        const live = get().workspaceSessions[workspace.id];
+        const session = live && live !== beforeRead ? live : fetched;
+        set((state) => ({
+          workspaceSessions: { ...state.workspaceSessions, [session.workspaceId]: session },
+          selectedWorkspaceSessionId: session.workspaceId,
+        }));
         void hydrateChatThreadStates(session);
         await persistApplication({
           ...application,
@@ -4324,12 +4475,17 @@ export const useAppStore = create<AppStore>()((set, get) => {
     /** Restores archive visibility without selecting a Workspace or opening a Tab. */
     async restoreArchivedChat(threadId) {
       const result = await window.hearth.chat.manage({ action: 'restore', threadId });
-      if (get().workspaceSession?.workspaceId === result.workspaceSession?.workspaceId)
-        set({ workspaceSession: result.workspaceSession ?? undefined });
+      if (result.workspaceSession) cacheWorkspaceSession(result.workspaceSession);
     },
 
     /** Applies Agent actions through the Workspace mutation queue to preserve concurrent Tab edits. */
     async manageAgent(summary, action, title) {
+      if (
+        summary.tabId &&
+        tabWindows.has(tabTargetKey({ workspaceId: summary.workspaceId, tabId: summary.tabId })) &&
+        ['close', 'archive', 'remove'].includes(action)
+      )
+        await dockClosingTab(summary.workspaceId, summary.tabId);
       await enqueueWorkspaceMutation(summary.workspaceId, async () => {
         if (summary.kind === 'chat') {
           if (action === 'close') {
@@ -4341,9 +4497,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
                 : await window.hearth.getWorkspaceSession(summary.workspaceId);
             const next = removeWorkspaceTab(current, summary.tabId);
             if (next) {
-              await window.hearth.updateWorkspaceSession(next);
-              if (get().workspaceSession?.workspaceId === summary.workspaceId)
-                set({ workspaceSession: next });
+              cacheWorkspaceSession(await window.hearth.updateWorkspaceSession(next));
             }
           } else {
             if (action === 'remove') {
@@ -4389,11 +4543,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
                 return { chatThreads };
               });
             } else if (cached) applyChatSnapshot({ ...cached, thread: result.thread });
-            if (
-              result.workspaceSession &&
-              get().workspaceSession?.workspaceId === summary.workspaceId
-            )
-              set({ workspaceSession: result.workspaceSession });
+            if (result.workspaceSession) cacheWorkspaceSession(result.workspaceSession);
           }
         } else {
           if (!summary.sessionId || action === 'archive' || action === 'remove') return;
@@ -4404,8 +4554,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
             action,
             ...(title ? { title } : {}),
           });
-          if (get().workspaceSession?.workspaceId === summary.workspaceId)
-            set({ workspaceSession: next });
+          cacheWorkspaceSession(next);
         }
       });
     },
@@ -4436,6 +4585,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
     /** Opens the existing conversation in its Workspace without duplicating its Thread. */
     async openChatThread(workspace, threadId) {
       try {
+        if (window.hearth.detachedTabs?.focusMain) await window.hearth.detachedTabs.focusMain();
         const activeSession = get().workspaceSession;
         const application = get().application;
         if (
@@ -4485,8 +4635,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
             openMode: 'preview',
           });
           applyChatSnapshot(result.snapshot);
-          if (get().workspaceSession?.workspaceId !== workspace.id) return;
-          set({ workspaceSession: result.workspaceSession });
+          cacheWorkspaceSession(result.workspaceSession);
           if (
             replacedPreviewTab &&
             !result.workspaceSession.tabs.some((tab) => tab.id === replacedPreviewTab.id)
@@ -4507,6 +4656,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
     /** Opens child execution details in a reusable read-only Sidebar tab. */
     async openSubagent(workspace, parentThreadId, agent) {
       try {
+        if (window.hearth.detachedTabs?.focusMain) await window.hearth.detachedTabs.focusMain();
         if (get().workspaceSession?.workspaceId !== workspace.id)
           await get().selectWorkspace(workspace);
         const session = get().workspaceSession;
@@ -4581,14 +4731,14 @@ export const useAppStore = create<AppStore>()((set, get) => {
           [threadId]: { ...state.chatThreads[threadId]!, mutation: 'move', error: undefined },
         },
       }));
+      let floated = false;
       try {
         await flushChatDraft(threadId);
         await enqueueWorkspaceMutations([sourceWorkspaceId, targetWorkspaceId], async () => {
           const current = get().chatThreads[threadId];
           const sourceSession =
-            get().workspaceSession?.workspaceId === sourceWorkspaceId
-              ? get().workspaceSession!
-              : await window.hearth.getWorkspaceSession(sourceWorkspaceId);
+            get().workspaceSessions[sourceWorkspaceId] ??
+            (await window.hearth.getWorkspaceSession(sourceWorkspaceId));
           const sourceTab = sourceSession.tabs.find(
             (tab): tab is ChatTab =>
               tab.kind === 'chat' && tab.status === 'ready' && tab.threadId === threadId,
@@ -4607,12 +4757,24 @@ export const useAppStore = create<AppStore>()((set, get) => {
             targetGroupId: targetSession.focusedGroupId,
           });
           applyChatSnapshot(result.snapshot);
-          if (get().workspaceSession?.workspaceId === sourceWorkspaceId)
-            set({ workspaceSession: result.sourceWorkspaceSession });
+          const { relocateDetachedTab } =
+            await import('../features/detached-tabs/detached-tab-state');
+          floated = await relocateDetachedTab(
+            { workspaceId: sourceWorkspaceId, tabId: sourceTab.id },
+            { workspaceId: targetWorkspaceId, tabId: sourceTab.id },
+            () =>
+              set((state) => ({
+                workspaceSessions: {
+                  ...state.workspaceSessions,
+                  [sourceWorkspaceId]: result.sourceWorkspaceSession,
+                  [targetWorkspaceId]: result.targetWorkspaceSession,
+                },
+              })),
+          );
           if (result.replacedTargetTabId && replacedPreviewTab?.id === result.replacedTargetTabId)
             releaseReplacedPreviewState(replacedPreviewTab);
         });
-        await get().selectWorkspace(targetWorkspace);
+        if (!floated) await get().selectWorkspace(targetWorkspace);
       } catch (reason) {
         set((state) => ({
           chatThreads: {
@@ -4648,8 +4810,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
           targetGroupId,
         });
         applyChatSnapshot(result.snapshot);
-        if (get().workspaceSession?.workspaceId !== workspaceId) return;
-        set({ workspaceSession: result.workspaceSession });
+        cacheWorkspaceSession(result.workspaceSession);
         const tab = result.workspaceSession.tabs.find(
           (candidate) =>
             candidate.kind === 'chat' && candidate.threadId === result.snapshot.thread.id,
@@ -4679,15 +4840,15 @@ export const useAppStore = create<AppStore>()((set, get) => {
               interactionMode: 'default',
             });
             applyChatSnapshot(result.snapshot);
-            if (get().workspaceSession?.workspaceId === session.workspaceId) {
-              set({ workspaceSession: result.workspaceSession, workspaceError: undefined });
-              const previousPreview = previewTabForGroup(session, groupId);
-              if (
-                previousPreview &&
-                !result.workspaceSession.tabs.some((tab) => tab.id === previousPreview.id)
-              ) {
-                releaseReplacedPreviewState(previousPreview);
-              }
+            cacheWorkspaceSession(result.workspaceSession);
+            if (get().workspaceSession?.workspaceId === session.workspaceId)
+              set({ workspaceError: undefined });
+            const previousPreview = previewTabForGroup(session, groupId);
+            if (
+              previousPreview &&
+              !result.workspaceSession.tabs.some((tab) => tab.id === previousPreview.id)
+            ) {
+              releaseReplacedPreviewState(previousPreview);
             }
           });
           return;
@@ -4741,13 +4902,27 @@ export const useAppStore = create<AppStore>()((set, get) => {
             targetGroupId: groupId,
             providerInstanceId,
           });
-          if (get().workspaceSession?.workspaceId === session.workspaceId) {
-            set({ workspaceSession: result.workspaceSession, workspaceError: undefined });
-          }
+          cacheWorkspaceSession(result.workspaceSession);
+          if (get().workspaceSession?.workspaceId === session.workspaceId)
+            set({ workspaceError: undefined });
         });
       } catch (reason) {
         set({ workspaceError: errorMessage(reason) });
       }
+    },
+
+    async selectTerminalPane(workspaceId, tabId, paneId) {
+      await mutateWorkspace(workspaceId, (session) => ({
+        ...session,
+        tabs: session.tabs.map((tab) =>
+          tab.id === tabId &&
+          tab.kind === 'terminal' &&
+          !('status' in tab) &&
+          tab.panes.some((pane) => pane.id === paneId)
+            ? { ...tab, activePaneId: TerminalPaneIdSchema.parse(paneId) }
+            : tab,
+        ),
+      }));
     },
 
     async activateTerminalPane(workspaceId, tabId, paneId) {
@@ -5641,6 +5816,8 @@ export const useAppStore = create<AppStore>()((set, get) => {
               return;
             }
           }
+          if (tabWindows.has(tabTargetKey({ workspaceId, tabId })))
+            await dockClosingTab(workspaceId, tabId);
           if (retainsSurface) {
             set((state) => ({
               pendingTabClosures: { ...state.pendingTabClosures, [tabId]: true },
@@ -5697,7 +5874,15 @@ export const useAppStore = create<AppStore>()((set, get) => {
             const pendingTabClosures = { ...state.pendingTabClosures };
             delete pendingTabClosures[tabId];
             return {
-              workspaceSession: restored ?? state.workspaceSession,
+              ...(restored
+                ? {
+                    workspaceSessions: {
+                      ...state.workspaceSessions,
+                      [restored.workspaceId]: restored,
+                    },
+                    selectedWorkspaceSessionId: restored.workspaceId,
+                  }
+                : {}),
               pendingTabClosures,
               workspaceError: errorMessage(reason),
             };
@@ -6498,7 +6683,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
         }));
       }
     },
-  };
+  } as AppStore);
 });
 
 // Keep action and completion consumers on the same metadata as the Sidebar.
@@ -6506,3 +6691,37 @@ useAgentNavigation.subscribe(({ workspaces }) => {
   useAppStore.setState({ workspaceAgentSummaries: workspaceAgentNavigationSummaries(workspaces) });
   useAppStore.getState().clearVisibleAgentUnread();
 });
+
+/** Serializes async attachment imports with version changes, then resolves the Tab's current Thread. */
+export function withChatDraftMutation<T>(
+  threadId: ThreadId,
+  write: (currentThreadId: ThreadId) => Promise<T>,
+): Promise<T> {
+  const operation = (async () => {
+    const initial = useAppStore.getState();
+    if (!initial.chatThreads[threadId]?.snapshot) await initial.loadChatThread(threadId);
+    return withChatDraftMutationLoaded(threadId, write);
+  })();
+  chatContextMutations.add(operation);
+  void operation.finally(() => chatContextMutations.delete(operation)).catch(() => undefined);
+  return operation;
+}
+async function withChatDraftMutationLoaded<T>(
+  threadId: ThreadId,
+  write: (currentThreadId: ThreadId) => Promise<T>,
+): Promise<T> {
+  const initial = useAppStore.getState();
+  const workspaceId = initial.chatThreads[threadId]?.snapshot?.thread.workspaceId;
+  if (!workspaceId) throw new Error('The Chat is unavailable.');
+  const tabId = initial.workspaceSessions[workspaceId]?.tabs.find(
+    (tab) => tab.kind === 'chat' && tab.threadId === threadId,
+  )?.id;
+  return enqueueWorkspaceMutation(workspaceId, async () => {
+    const tab = tabId
+      ? useAppStore.getState().workspaceSessions[workspaceId]?.tabs.find((tab) => tab.id === tabId)
+      : undefined;
+    if (tabId && (!tab || tab.kind !== 'chat' || tab.status !== 'ready'))
+      throw new Error('The Chat Tab is unavailable.');
+    return write(tab?.kind === 'chat' && tab.status === 'ready' ? tab.threadId : threadId);
+  });
+}

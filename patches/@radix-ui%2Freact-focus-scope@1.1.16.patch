@@ -1,0 +1,198 @@
+diff --git a/dist/index.js b/dist/index.js
+index e8906db3b1e87bfc568b75d72b7ed3d8d1d3c09a..8f4441f1710e51e10ec40ea8e1d43d523533acaf 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -70,7 +70,8 @@ var FocusScope = /* @__PURE__ */ React.forwardRef(
+       }
+     }).current;
+     React.useEffect(() => {
+-      if (trapped) {
++      if (trapped && container) {
++        const document = container.ownerDocument;
+         let handleFocusIn2 = function(event) {
+           if (focusScope.paused || !container) return;
+           const target = event.target;
+@@ -110,6 +111,8 @@ var FocusScope = /* @__PURE__ */ React.forwardRef(
+     }, [trapped, container, focusScope.paused]);
+     React.useEffect(() => {
+       if (container) {
++        const document = container.ownerDocument;
++        const focusScopesStack = getFocusScopesStack(document);
+         focusScopesStack.add(focusScope);
+         const previouslyFocusedElement = document.activeElement;
+         const hasFocusedCandidate = container.contains(previouslyFocusedElement);
+@@ -144,7 +147,7 @@ var FocusScope = /* @__PURE__ */ React.forwardRef(
+         if (!loop && !trapped) return;
+         if (focusScope.paused) return;
+         const isTabKey = event.key === "Tab" && !event.altKey && !event.ctrlKey && !event.metaKey;
+-        const focusedElement = document.activeElement;
++        const focusedElement = event.currentTarget.ownerDocument.activeElement;
+         if (isTabKey && focusedElement) {
+           const container2 = event.currentTarget;
+           const [first, last] = getTabbableEdges(container2);
+@@ -168,10 +171,11 @@ var FocusScope = /* @__PURE__ */ React.forwardRef(
+   }, "FocusScope")
+ );
+ function focusFirst(candidates, { select = false } = {}) {
+-  const previouslyFocusedElement = document.activeElement;
++  const document = candidates[0]?.ownerDocument;
++  const previouslyFocusedElement = document?.activeElement;
+   for (const candidate of candidates) {
+     focus(candidate, { select });
+-    if (document.activeElement !== previouslyFocusedElement) return;
++    if (document?.activeElement !== previouslyFocusedElement) return;
+   }
+ }
+ __name(focusFirst, "focusFirst");
+@@ -184,7 +188,7 @@ function getTabbableEdges(container) {
+ __name(getTabbableEdges, "getTabbableEdges");
+ function getTabbableCandidates(container) {
+   const nodes = [];
+-  const walker = document.createTreeWalker(container, NodeFilter.SHOW_ELEMENT, {
++  const walker = container.ownerDocument.createTreeWalker(container, NodeFilter.SHOW_ELEMENT, {
+     acceptNode: /* @__PURE__ */ __name((node) => {
+       const isHiddenInput = node.tagName === "INPUT" && node.type === "hidden";
+       if (node.disabled || node.hidden || isHiddenInput) return NodeFilter.FILTER_SKIP;
+@@ -206,29 +210,38 @@ function findVisible(elements, container) {
+ }
+ __name(findVisible, "findVisible");
+ function isHidden(node, { upTo }) {
+-  if (getComputedStyle(node).visibility === "hidden") return true;
++  if (node.ownerDocument.defaultView.getComputedStyle(node).visibility === "hidden") return true;
+   while (node) {
+     if (upTo !== void 0 && node === upTo) return false;
+-    if (getComputedStyle(node).display === "none") return true;
++    if (node.ownerDocument.defaultView.getComputedStyle(node).display === "none") return true;
+     node = node.parentElement;
+   }
+   return false;
+ }
+ __name(isHidden, "isHidden");
+ function isSelectableInput(element) {
+-  return element instanceof HTMLInputElement && "select" in element;
++  return element?.tagName === "INPUT" && "select" in element;
+ }
+ __name(isSelectableInput, "isSelectableInput");
+ function focus(element, { select = false } = {}) {
+   if (element && element.focus) {
+-    const previouslyFocusedElement = document.activeElement;
++    const previouslyFocusedElement = element.ownerDocument.activeElement;
+     element.focus({ preventScroll: true });
+     if (element !== previouslyFocusedElement && isSelectableInput(element) && select)
+       element.select();
+   }
+ }
+ __name(focus, "focus");
+-var focusScopesStack = createFocusScopesStack();
++// Focus scopes in separate native windows must not pause or redirect each other.
++var focusScopesStacks = new WeakMap();
++function getFocusScopesStack(document) {
++  let stack = focusScopesStacks.get(document);
++  if (!stack) {
++    stack = createFocusScopesStack();
++    focusScopesStacks.set(document, stack);
++  }
++  return stack;
++}
+ function createFocusScopesStack() {
+   let stack = [];
+   return {
+diff --git a/dist/index.mjs b/dist/index.mjs
+index 030ff1a4d2383c9a0a1ba850aa4591890f028784..d2f5caae516067cfd9ec3b0029d87c41eaf0c68b 100644
+--- a/dist/index.mjs
++++ b/dist/index.mjs
+@@ -35,7 +35,8 @@ var FocusScope = /* @__PURE__ */ React.forwardRef(
+       }
+     }).current;
+     React.useEffect(() => {
+-      if (trapped) {
++      if (trapped && container) {
++        const document = container.ownerDocument;
+         let handleFocusIn2 = function(event) {
+           if (focusScope.paused || !container) return;
+           const target = event.target;
+@@ -75,6 +76,8 @@ var FocusScope = /* @__PURE__ */ React.forwardRef(
+     }, [trapped, container, focusScope.paused]);
+     React.useEffect(() => {
+       if (container) {
++        const document = container.ownerDocument;
++        const focusScopesStack = getFocusScopesStack(document);
+         focusScopesStack.add(focusScope);
+         const previouslyFocusedElement = document.activeElement;
+         const hasFocusedCandidate = container.contains(previouslyFocusedElement);
+@@ -109,7 +112,7 @@ var FocusScope = /* @__PURE__ */ React.forwardRef(
+         if (!loop && !trapped) return;
+         if (focusScope.paused) return;
+         const isTabKey = event.key === "Tab" && !event.altKey && !event.ctrlKey && !event.metaKey;
+-        const focusedElement = document.activeElement;
++        const focusedElement = event.currentTarget.ownerDocument.activeElement;
+         if (isTabKey && focusedElement) {
+           const container2 = event.currentTarget;
+           const [first, last] = getTabbableEdges(container2);
+@@ -133,10 +136,11 @@ var FocusScope = /* @__PURE__ */ React.forwardRef(
+   }, "FocusScope")
+ );
+ function focusFirst(candidates, { select = false } = {}) {
+-  const previouslyFocusedElement = document.activeElement;
++  const document = candidates[0]?.ownerDocument;
++  const previouslyFocusedElement = document?.activeElement;
+   for (const candidate of candidates) {
+     focus(candidate, { select });
+-    if (document.activeElement !== previouslyFocusedElement) return;
++    if (document?.activeElement !== previouslyFocusedElement) return;
+   }
+ }
+ __name(focusFirst, "focusFirst");
+@@ -149,7 +153,7 @@ function getTabbableEdges(container) {
+ __name(getTabbableEdges, "getTabbableEdges");
+ function getTabbableCandidates(container) {
+   const nodes = [];
+-  const walker = document.createTreeWalker(container, NodeFilter.SHOW_ELEMENT, {
++  const walker = container.ownerDocument.createTreeWalker(container, NodeFilter.SHOW_ELEMENT, {
+     acceptNode: /* @__PURE__ */ __name((node) => {
+       const isHiddenInput = node.tagName === "INPUT" && node.type === "hidden";
+       if (node.disabled || node.hidden || isHiddenInput) return NodeFilter.FILTER_SKIP;
+@@ -171,29 +175,38 @@ function findVisible(elements, container) {
+ }
+ __name(findVisible, "findVisible");
+ function isHidden(node, { upTo }) {
+-  if (getComputedStyle(node).visibility === "hidden") return true;
++  if (node.ownerDocument.defaultView.getComputedStyle(node).visibility === "hidden") return true;
+   while (node) {
+     if (upTo !== void 0 && node === upTo) return false;
+-    if (getComputedStyle(node).display === "none") return true;
++    if (node.ownerDocument.defaultView.getComputedStyle(node).display === "none") return true;
+     node = node.parentElement;
+   }
+   return false;
+ }
+ __name(isHidden, "isHidden");
+ function isSelectableInput(element) {
+-  return element instanceof HTMLInputElement && "select" in element;
++  return element?.tagName === "INPUT" && "select" in element;
+ }
+ __name(isSelectableInput, "isSelectableInput");
+ function focus(element, { select = false } = {}) {
+   if (element && element.focus) {
+-    const previouslyFocusedElement = document.activeElement;
++    const previouslyFocusedElement = element.ownerDocument.activeElement;
+     element.focus({ preventScroll: true });
+     if (element !== previouslyFocusedElement && isSelectableInput(element) && select)
+       element.select();
+   }
+ }
+ __name(focus, "focus");
+-var focusScopesStack = createFocusScopesStack();
++// Focus scopes in separate native windows must not pause or redirect each other.
++var focusScopesStacks = new WeakMap();
++function getFocusScopesStack(document) {
++  let stack = focusScopesStacks.get(document);
++  if (!stack) {
++    stack = createFocusScopesStack();
++    focusScopesStacks.set(document, stack);
++  }
++  return stack;
++}
+ function createFocusScopesStack() {
+   let stack = [];
+   return {

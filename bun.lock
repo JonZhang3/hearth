@@ -199,9 +199,13 @@
   ],
   "patchedDependencies": {
     "@xterm/xterm@6.1.0-beta.287": "patches/@xterm__xterm@6.1.0-beta.287.patch",
+    "@radix-ui/react-dismissable-layer@1.1.19": "patches/@radix-ui%2Freact-dismissable-layer@1.1.19.patch",
+    "@radix-ui/react-focus-scope@1.1.16": "patches/@radix-ui%2Freact-focus-scope@1.1.16.patch",
+    "@radix-ui/react-context-menu@2.3.7": "patches/@radix-ui%2Freact-context-menu@2.3.7.patch",
+    "@radix-ui/react-roving-focus@1.1.19": "patches/@radix-ui%2Freact-roving-focus@1.1.19.patch",
     "@xterm/addon-serialize@0.15.0-beta.287": "patches/@xterm__addon-serialize@0.15.0-beta.287.patch",
     "@xterm/addon-webgl@0.20.0-beta.286": "patches/@xterm__addon-webgl@0.20.0-beta.286.patch",
-    "@radix-ui/react-context-menu@2.3.7": "patches/@radix-ui%2Freact-context-menu@2.3.7.patch",
+    "@radix-ui/react-menu@2.1.24": "patches/@radix-ui%2Freact-menu@2.1.24.patch",
   },
   "packages": {
     "@animateicons/react": ["@animateicons/react@0.3.4", "", { "peerDependencies": { "react": "^18.0.0 || ^19.0.0", "react-dom": "^18.0.0 || ^19.0.0" } }, "sha512-7IO7aLBdp7p4awGx3sOTVVcU8s9kzHXBK2R27y1gGKfk3nI1gYh8+McVCtCkwa7ouiFwmBEDwrUEODpNOv+bSQ=="],

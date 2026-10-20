@@ -109,7 +109,7 @@ export function ChatMessageActions({
       })
       .catch(() => undefined);
   const fork = () => {
-    const workspace = useAppStore.getState().workspaceSession;
+    const workspace = useAppStore.getState().workspaceSessions[thread.workspaceId];
     if (!workspace || workspace.workspaceId !== thread.workspaceId) return;
     const sourceTab = workspace.tabs.find(
       (tab) => tab.kind === 'chat' && tab.threadId === message.threadId,
@@ -272,7 +272,9 @@ export function ChatMessageEditor({ message }: { message: ChatMessage }) {
     }
   };
   const run = async () => {
-    const workspace = useAppStore.getState().workspaceSession;
+    const owner =
+      useAppStore.getState().chatThreads[message.threadId]?.snapshot?.thread.workspaceId;
+    const workspace = owner ? useAppStore.getState().workspaceSessions[owner] : undefined;
     const tab = workspace?.tabs.find(
       (item) => item.kind === 'chat' && item.threadId === message.threadId,
     );

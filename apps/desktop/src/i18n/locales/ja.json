@@ -2183,5 +2183,14 @@
     "send": "送信",
     "textDropped": "未対応の文字 {{count}} 個は入力されませんでした。",
     "selectConversation": "会話を選択してデバイスを接続・表示します。"
+  },
+  "detached": {
+    "open": "独立ウィンドウに移動",
+    "returnToMain": "メインウィンドウに戻す",
+    "returnToTab": "このタブに戻す",
+    "floating": "このタブは独立ウィンドウで開いています",
+    "focus": "ウィンドウを表示",
+    "closeWindow": "ウィンドウを閉じる",
+    "minimizeWindow": "ウィンドウを最小化"
   }
 }

@@ -1,3 +1,6 @@
+import { TabSurface } from '../detached-tabs/tab-surface';
+import { useAppStore } from '../../store/app-store';
+import { useDetachedTabs } from '../detached-tabs/detached-tab-state';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ProjectWithWorkspaces, WorkspaceSession } from '@hearth/contracts';
 
@@ -27,6 +30,8 @@ function RetainedChatLayerComponent({
   hiddenTabIds,
   workbenchVisible,
 }: RetainedChatLayerProps) {
+  const detached = useDetachedTabs((state) => state.states);
+  const sessions = useAppStore((state) => state.workspaceSessions);
   const [retained, setRetained] = useState<Map<string, RetainedChatView>>(() => new Map());
   const [readyKeys, setReadyKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [, setRetentionRevision] = useState(0);
@@ -43,30 +48,55 @@ function RetainedChatLayerComponent({
   );
   const visibleKeys = useMemo(
     () =>
-      new Set(
-        currentSession
+      new Set([
+        ...(currentSession
           ? visibleTabIds.map((tabId) => chatViewKey(currentSession.workspaceId, tabId))
-          : [],
-      ),
-    [currentSession, visibleTabIds],
+          : []),
+        ...detached
+          .filter((state) => state.kind === 'chat')
+          .map((state) => chatViewKey(state.workspaceId, state.tabId)),
+      ]),
+    [currentSession, visibleTabIds, detached],
   );
   const closedTabIds = useMemo(
     () =>
       new Set([...previousHiddenTabIdsRef.current].filter((tabId) => !hiddenTabIds?.has(tabId))),
     [hiddenTabIds],
   );
-  const views = useMemo(
-    () =>
-      projectRetainedChatViews(
-        retained,
-        validWorkspaceIds,
-        currentSession,
-        visibleTabIds,
-        hiddenTabIds,
-        closedTabIds,
-      ),
-    [closedTabIds, currentSession, hiddenTabIds, retained, validWorkspaceIds, visibleTabIds],
-  );
+  const views = useMemo(() => {
+    let next = projectRetainedChatViews(
+      retained,
+      validWorkspaceIds,
+      currentSession,
+      visibleTabIds,
+      hiddenTabIds,
+      closedTabIds,
+    );
+    for (const session of Object.values(sessions)) {
+      const floating = detached
+        .filter((state) => state.workspaceId === session.workspaceId)
+        .map((state) => state.tabId);
+      if (floating.length || session.workspaceId !== currentSession?.workspaceId)
+        next = projectRetainedChatViews(
+          next,
+          validWorkspaceIds,
+          session,
+          floating,
+          hiddenTabIds,
+          closedTabIds,
+        );
+    }
+    return next;
+  }, [
+    closedTabIds,
+    currentSession,
+    hiddenTabIds,
+    retained,
+    validWorkspaceIds,
+    visibleTabIds,
+    sessions,
+    detached,
+  ]);
 
   useEffect(() => {
     if (!retainedChatViewsEqual(retained, views)) setRetained(views);
@@ -144,8 +174,10 @@ function RetainedChatLayerComponent({
         const visible = visibleKeys.has(view.key);
         const ready = readyKeys.has(view.key);
         return (
-          <div
-            key={view.key}
+          <TabSurface
+            key={view.tab.id}
+            target={{ workspaceId: view.workspaceId, tabId: view.tab.id }}
+            tab={view.tab}
             className="absolute top-0 left-0 flex min-h-0 min-w-0"
             style={{
               visibility: visible && ready ? 'visible' : 'hidden',
@@ -162,7 +194,7 @@ function RetainedChatLayerComponent({
               foregroundActive={visible}
               onViewportReady={() => markReady(view.key)}
             />
-          </div>
+          </TabSurface>
         );
       })}
     </>

@@ -1,3 +1,6 @@
+import { useHostVisibility } from '@hearth/ui/hooks/use-host-visibility';
+import { navigateWorkspace } from '../detached-tabs/workspace-navigation';
+import { useHostEnvironment } from '@hearth/ui/lib/host-environment';
 import { turnHasProgress, activeChatTaskPlans } from './chat-timeline';
 import { ChatTurnChanges } from './chat-turn-changes';
 import { WebSearchTarget } from './chat-tool-details';
@@ -288,7 +291,8 @@ export function ChatView(props: {
   onViewportReady?: () => void;
   foregroundActive?: boolean;
 }) {
-  const active = props.foregroundActive ?? true;
+  const hostVisible = useHostVisibility();
+  const active = (props.foregroundActive ?? true) && hostVisible;
   return (
     <ChatForegroundContext value={active}>
       <AgentCodeActivityContext value={active}>
@@ -328,6 +332,7 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
   const respondChatApproval = useAppStore((state) => state.respondChatApproval);
   const respondChatUserInput = useAppStore((state) => state.respondChatUserInput);
   const setChatScroll = useAppStore((state) => state.setChatScroll);
+  const hostEnvironment = useHostEnvironment();
   const moveEmptyChatThread = useAppStore((state) => state.moveEmptyChatThread);
   const projects = useAppStore((state) => state.projects);
   const openFile = useAppStore((state) => state.openFile);
@@ -512,13 +517,15 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
   }, []);
   const onOpenChatFile = useCallback(
     (relativePath: string, line?: number, column?: number) => {
-      void openFile(
-        relativePath,
-        relativePath.split('/').at(-1) ?? relativePath,
-        line ? { line, ...(column ? { column } : {}) } : undefined,
+      void navigateWorkspace(tab.workspaceId, () =>
+        openFile(
+          relativePath,
+          relativePath.split('/').at(-1) ?? relativePath,
+          line ? { line, ...(column ? { column } : {}) } : undefined,
+        ),
       );
     },
-    [openFile],
+    [openFile, tab.workspaceId],
   );
 
   const flushScrollPersistence = useCallback(() => {
@@ -1271,7 +1278,7 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
       !viewportReadyRef.current ||
       !viewport ||
       viewport.closest('[inert]') ||
-      document.hidden ||
+      hostEnvironment.document.hidden ||
       viewport.scrollTop > CHAT_HISTORY_PRELOAD_DISTANCE ||
       positioningCleanup.current ||
       (!page?.hasMore && !page?.beforeActivityCursor) ||
@@ -1405,7 +1412,7 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
     };
     sendMotionCleanup.current = cleanup;
     const tick = (now: number) => {
-      if (viewport.closest('[inert]') || document.hidden) {
+      if (viewport.closest('[inert]') || hostEnvironment.document.hidden) {
         cleanup();
         return;
       }
@@ -1702,8 +1709,8 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
           }}
           onKeyDown={(event) => {
             if (
-              event.target instanceof Element &&
-              event.target.closest('input, textarea, [contenteditable="true"]')
+              'closest' in event.target &&
+              (event.target as Element).closest('input, textarea, [contenteditable="true"]')
             )
               return;
             const direction =

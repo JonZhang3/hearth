@@ -2183,5 +2183,14 @@
     "send": "Send",
     "textDropped": "{{count}} unsupported characters were not entered.",
     "selectConversation": "Select a conversation to connect its devices."
+  },
+  "detached": {
+    "open": "Move to independent window",
+    "returnToMain": "Move back to main window",
+    "returnToTab": "Move back to this tab",
+    "floating": "This Tab is in an independent window",
+    "focus": "Show window",
+    "closeWindow": "Close window",
+    "minimizeWindow": "Minimize window"
   }
 }

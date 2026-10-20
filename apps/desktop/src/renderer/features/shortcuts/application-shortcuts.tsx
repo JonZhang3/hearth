@@ -1,8 +1,9 @@
+import { navigateWorkspace } from '../detached-tabs/workspace-navigation';
 import { userErrorMessage } from '../../user-error-message';
 import { toast } from '@hearth/ui/components/sonner';
 import { shortcutTabTarget, adjacentShortcutGroup } from './shortcut-targets';
 import { useEffect } from 'react';
-import { WorkspaceTabGroupIdSchema } from '@hearth/contracts';
+import { WorkspaceTabGroupIdSchema, type DetachedTabState } from '@hearth/contracts';
 import { useAppStore } from '../../store/app-store';
 import { runAgentDeparture } from '../shell/sidebar-fx';
 import {
@@ -185,12 +186,23 @@ function perform(
   return false;
 }
 
-export function ApplicationShortcuts() {
+export function ApplicationShortcuts({
+  detachedTab,
+  hostWindow,
+}: {
+  detachedTab?: Pick<DetachedTabState, 'workspaceId' | 'tabId' | 'kind'>;
+  hostWindow?: Window;
+} = {}) {
+  const domWindow = hostWindow ?? window;
+  const document = domWindow.document;
+  const detachedTabId = detachedTab?.tabId;
+  const detachedKind = detachedTab?.kind;
   useEffect(() => {
-    const detachPreferences = initializeShortcutPreferences();
+    const detachPreferences = detachedTabId ? () => {} : initializeShortcutPreferences();
     const matcher = new ShortcutMatcher();
     const platform = window.hearth.getPlatform();
     const policy = () => {
+      if (detachedTabId) return;
       void window.hearth.browser.setShortcutPolicy({
         recording: shortcutRecording,
         bindings: SHORTCUT_COMMANDS.filter((command) => command.editable).flatMap(({ id }) => {
@@ -229,6 +241,7 @@ export function ApplicationShortcuts() {
         );
       });
       if (overlays.length) {
+        if (detachedTabId) return false;
         // Local Escape keeps precedence over application commands.
         if (
           event.key === 'Escape' ||
@@ -242,12 +255,35 @@ export function ApplicationShortcuts() {
         }
         context.allowedCommands = ['navigation.quickOpen'];
       }
-      context.workbench = useAppStore.getState().activeView === 'workbench';
+      context.workbench =
+        Boolean(detachedTabId) || useAppStore.getState().activeView === 'workbench';
       const match = matcher.match(event, context, platform);
+      if (detachedTab && match.id) {
+        if (runShortcut(match.id, context, event)) return true;
+        if (match.id === 'tab.close') {
+          void window.hearth.detachedTabs.restore(detachedTab, false);
+          return true;
+        }
+        void navigateWorkspace(detachedTab.workspaceId, () => {
+          perform(match.id!, context, event);
+        });
+        return true;
+      }
       return match.id ? perform(match.id, context, event) : match.consumed;
     };
     const keydown = (event: KeyboardEvent) => {
-      const context = resolveShortcutContext(event.target instanceof Element ? event.target : null);
+      if (document.querySelector<HTMLElement>('#root,[data-tab-host]')?.inert) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        return;
+      }
+      const context = resolveShortcutContext(
+        event.target && 'closest' in event.target ? (event.target as Element) : null,
+      );
+      if (detachedTabId) {
+        context.tabId = detachedTabId;
+        if (context.scope === 'other') context.scope = detachedKind ?? 'other';
+      }
       if (!context.tabId) context.tabId = activeTab(context)?.id;
       const tab = activeTab(context);
       if (context.scope === 'other' && tab)
@@ -262,28 +298,35 @@ export function ApplicationShortcuts() {
         event.stopImmediatePropagation();
       }
     };
-    const detachGuest = window.hearth.browser.onShortcut((event) => {
-      const tab = useAppStore
-        .getState()
-        .workspaceSession?.tabs.find((tab) => tab.id === event.tabId);
-      if (tab?.kind !== 'browser') return;
-      const webviews = document.querySelectorAll<Electron.WebviewTag>(
-        `[data-workspace-tab-anchor="${CSS.escape(event.tabId)}"] webview`,
-      );
-      const currentGuest = Array.from(webviews).some((webview) => {
-        try {
-          return webview.getWebContentsId() === event.webContentsId;
-        } catch {
-          return false;
-        }
-      });
-      if (!currentGuest) return;
-      handle(event.input, { scope: 'browser', editable: false, tabId: event.tabId, target: null });
-    });
+    const detachGuest = detachedTabId
+      ? () => undefined
+      : window.hearth.browser.onShortcut((event) => {
+          const tab = useAppStore
+            .getState()
+            .workspaceSession?.tabs.find((tab) => tab.id === event.tabId);
+          if (tab?.kind !== 'browser') return;
+          const webviews = document.querySelectorAll<Electron.WebviewTag>(
+            `[data-workspace-tab-anchor="${CSS.escape(event.tabId)}"] webview`,
+          );
+          const currentGuest = Array.from(webviews).some((webview) => {
+            try {
+              return webview.getWebContentsId() === event.webContentsId;
+            } catch {
+              return false;
+            }
+          });
+          if (!currentGuest) return;
+          handle(event.input, {
+            scope: 'browser',
+            editable: false,
+            tabId: event.tabId,
+            target: null,
+          });
+        });
     policy();
     const detachChanges = subscribeShortcuts(policy);
-    window.addEventListener('keydown', keydown, true);
-    window.addEventListener('hearth-shortcut-context', policy);
+    domWindow.addEventListener('keydown', keydown, true);
+    domWindow.addEventListener('hearth-shortcut-context', policy);
     let lastWorkspace = useAppStore.getState().workspaceSession?.workspaceId;
     let lastView = useAppStore.getState().activeView;
     const detachState = useAppStore.subscribe((state) => {
@@ -301,9 +344,9 @@ export function ApplicationShortcuts() {
       detachChanges();
       detachGuest();
       detachState();
-      window.removeEventListener('keydown', keydown, true);
-      window.removeEventListener('hearth-shortcut-context', policy);
+      domWindow.removeEventListener('keydown', keydown, true);
+      domWindow.removeEventListener('hearth-shortcut-context', policy);
     };
-  }, []);
+  }, [detachedTabId, detachedKind, detachedTab?.workspaceId, domWindow]);
   return null;
 }

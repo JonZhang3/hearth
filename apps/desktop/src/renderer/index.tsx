@@ -1,3 +1,5 @@
+import { tabWindows } from './features/detached-tabs/tab-hosts';
+import { initializeDetachedTabs } from './features/detached-tabs/detached-tab-state';
 import { toast } from '@hearth/ui/components/sonner';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -40,6 +42,7 @@ import {
 } from './features/agent-notification';
 import { dispatchConfiguredSystemNotification } from './features/notification-sound';
 
+initializeDetachedTabs();
 useAppStore.getState().initializeTheme();
 useAppStore.getState().initializeTypography();
 useAppStore.getState().initializePointerCursor();
@@ -165,8 +168,11 @@ function reportProviderBackgroundActivity(): void {
   const now = Date.now();
   void window.hearth.providers
     .reportBackgroundActivity({
-      visible: document.visibilityState === 'visible',
-      focused: document.hasFocus(),
+      visible:
+        document.visibilityState === 'visible' ||
+        [...tabWindows.values()].some((host) => !host.document.hidden),
+      focused:
+        document.hasFocus() || [...tabWindows.values()].some((host) => host.document.hasFocus()),
       recentlyInteracted: now - lastProviderInteractionAt <= PROVIDER_RECENT_INTERACTION_MS,
       scope: 'provider-status',
       ttlMs: PROVIDER_ACTIVITY_TTL_MS,
@@ -186,6 +192,10 @@ for (const eventName of ['pointerdown', 'keydown'] as const) {
   );
 }
 window.addEventListener('focus', reportProviderBackgroundActivity);
+window.addEventListener('hearth-host-interaction', () => {
+  lastProviderInteractionAt = Date.now();
+  reportProviderBackgroundActivity();
+});
 document.addEventListener('visibilitychange', reportProviderBackgroundActivity);
 setInterval(reportProviderBackgroundActivity, PROVIDER_ACTIVITY_REPORT_INTERVAL_MS);
 reportProviderBackgroundActivity();
@@ -367,6 +377,7 @@ window.hearth.lifecycle.onRuntimeRestart(() => {
 /** Clears completion markers when Renderer navigation or native visibility reveals their pane. */
 const clearVisibleAgentUnread = () => useAppStore.getState().clearVisibleAgentUnread();
 window.addEventListener('focus', clearVisibleAgentUnread);
+window.addEventListener('hearth-host-interaction', clearVisibleAgentUnread);
 document.addEventListener('visibilitychange', clearVisibleAgentUnread);
 useAppStore.subscribe((state, previous) => {
   if (

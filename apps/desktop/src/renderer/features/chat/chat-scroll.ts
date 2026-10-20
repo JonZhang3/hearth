@@ -66,9 +66,11 @@ export function chatChildConsumesScroll(
   viewport: HTMLElement,
   deltaY?: number,
 ): boolean {
-  let element = target instanceof Element ? target : null;
+  // Adopted nodes and nodes created after a move can belong to different JS realms.
+  let element =
+    target && 'nodeType' in target && target.nodeType === 1 ? (target as Element) : null;
   while (element && element !== viewport) {
-    const style = getComputedStyle(element);
+    const style = element.ownerDocument.defaultView!.getComputedStyle(element);
     if (/^(auto|scroll)$/.test(style.overflowY) && element.scrollHeight > element.clientHeight) {
       if (
         deltaY === undefined ||

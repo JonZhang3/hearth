@@ -1,3 +1,4 @@
+import { useHostEnvironment } from '@hearth/ui/lib/host-environment';
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@hearth/ui/components/hover-card';
 import { Popover, PopoverAnchor, PopoverContent } from '@hearth/ui/components/popover';
 import { cn } from '@hearth/ui/lib/utils';
@@ -47,6 +48,7 @@ function MarkerPreview({
   trigger: ReactElement<ComponentProps<'button'>>;
   children: ReactNode;
 }) {
+  const { document } = useHostEnvironment();
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const cancel = () => {
     clearTimeout(timer.current);
@@ -141,6 +143,7 @@ export function TimelineMinimap({
   onSelectRow,
   onScrollToOffset,
 }: TimelineMinimapProps) {
+  const hostEnvironment = useHostEnvironment();
   const { t, i18n } = useTranslation();
   const rootRef = useRef<HTMLDivElement>(null);
   const cleanupRef = useRef<(() => void) | null>(null);
@@ -148,6 +151,17 @@ export function TimelineMinimap({
   const suppressClickRef = useRef(false);
   const [dragging, setDragging] = useState(false);
   const [openId, setOpenId] = useState<string>();
+  useEffect(
+    () =>
+      hostEnvironment.onMove({
+        before: () => {
+          cleanupRef.current?.();
+          setDragging(false);
+        },
+        after: () => {},
+      }),
+    [hostEnvironment.onMove],
+  );
   const [metrics, setMetrics] = useState({ height: 0, scrollHeight: 1, scrollable: false });
   const layout = useMemo(
     () => buildMinimapLayout(rows, measurements, metrics.height),
@@ -243,6 +257,7 @@ export function TimelineMinimap({
     const thumb = thumbRef.current;
     const viewport = viewportRef.current;
     const capture = rootRef.current;
+    const pointerWindow = capture?.ownerDocument.defaultView;
     if (!track || !thumb || !viewport || !capture) return;
     const trackRect = track.getBoundingClientRect();
     const thumbRect = thumb.getBoundingClientRect();
@@ -284,9 +299,9 @@ export function TimelineMinimap({
       }
     };
     const cleanup = () => {
-      window.removeEventListener('pointermove', move);
-      window.removeEventListener('pointerup', finish);
-      window.removeEventListener('pointercancel', finish);
+      pointerWindow!.removeEventListener('pointermove', move);
+      pointerWindow!.removeEventListener('pointerup', finish);
+      pointerWindow!.removeEventListener('pointercancel', finish);
       capture.removeEventListener('lostpointercapture', finish);
       cleanupRef.current = null;
       delete capture.dataset.dragging;
@@ -305,9 +320,9 @@ export function TimelineMinimap({
       setDragging(false);
     };
     cleanupRef.current = cleanup;
-    window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', finish);
-    window.addEventListener('pointercancel', finish);
+    pointerWindow!.addEventListener('pointermove', move);
+    pointerWindow!.addEventListener('pointerup', finish);
+    pointerWindow!.addEventListener('pointercancel', finish);
     capture.addEventListener('lostpointercapture', finish);
     if (active) {
       activate();

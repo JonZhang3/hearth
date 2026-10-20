@@ -1,3 +1,4 @@
+import { navigateWorkspace } from '../detached-tabs/workspace-navigation';
 import { browserWebsiteUrl, opensInSystemBrowser } from '../browser/browser-link';
 import { MarkdownDiffBlock } from './markdown-diff-block';
 import { userErrorMessage } from '../../user-error-message';
@@ -677,7 +678,8 @@ function MarkdownFileTag({
         ? `${workspacePath.replace(/[\\/]$/, '')}/${target.relativePath}`
         : target.path;
   const location = target.line ? `:${target.line}${target.column ? `:${target.column}` : ''}` : '';
-  const isCurrent = () => useAppStore.getState().workspaceSession?.workspaceId === workspaceId;
+  const isCurrent = () =>
+    Boolean(workspaceId && useAppStore.getState().workspaceSessions[workspaceId]);
   const resolve = async () => {
     if (!workspaceId || !target.relativePath || !workspacePath)
       throw new Error(t('chatFileLink.notFound'));
@@ -692,14 +694,16 @@ function MarkdownFileTag({
     if (!canOpen || !isCurrent()) return;
     setPathOpen(false);
     void (async () => {
-      if (external)
-        await useAppStore
-          .getState()
-          .openExternalFile(
-            target.path,
-            target.line ? { line: target.line, column: target.column } : undefined,
-            workspaceId,
-          );
+      if (external && workspaceId)
+        await navigateWorkspace(workspaceId, () =>
+          useAppStore
+            .getState()
+            .openExternalFile(
+              target.path,
+              target.line ? { line: target.line, column: target.column } : undefined,
+              workspaceId,
+            ),
+        );
       else {
         const path = await resolve();
         if (isCurrent()) onOpenFile(path, target.line, target.column);
@@ -820,14 +824,20 @@ function MarkdownFileTag({
 
 /** Shared website link behavior for messages and structured tool results. */
 export function ExternalMarkdownLink({ href, children }: { href?: string; children: ReactNode }) {
-  const { streaming } = useContext(MarkdownBlockContext);
+  const { streaming, threadId } = useContext(MarkdownBlockContext);
   const { t } = useTranslation();
-  const workspaceAvailable = useAppStore((state) => Boolean(state.workspaceSession));
+  const workspaceId = useAppStore((state) =>
+    threadId
+      ? state.chatThreads[threadId]?.snapshot?.thread.workspaceId
+      : state.workspaceSession?.workspaceId,
+  );
+  const workspaceAvailable = Boolean(workspaceId);
   const website = browserWebsiteUrl(href);
   const canOpenInApp = Boolean(website && workspaceAvailable);
-  const platform = window.hearth.getPlatform?.() ?? 'linux';
+  const platform = globalThis.window?.hearth?.getPlatform?.() ?? 'linux';
   const openInAppBrowser = () => {
-    if (website) void useAppStore.getState().openBrowserUrl(website);
+    if (website && workspaceId)
+      void navigateWorkspace(workspaceId, () => useAppStore.getState().openBrowserUrl(website));
   };
   return (
     <ContextMenu>

@@ -1,6 +1,21 @@
+import {
+  HostEnvironmentContext,
+  useHostEnvironment,
+  activeHostDocument,
+  subscribeActiveHost,
+} from '@hearth/ui/lib/host-environment';
+import { useDetachedTabs } from '../detached-tabs/detached-tab-state';
+import { tabWindows, tabTargetKey } from '../detached-tabs/tab-hosts';
 import { userErrorMessage } from '../../user-error-message';
 import { SshProviderSettings } from './ssh-provider-settings';
-import { useEffect, useState, useCallback, useRef, type ComponentProps } from 'react';
+import {
+  useEffect,
+  useState,
+  useCallback,
+  useRef,
+  useSyncExternalStore,
+  type ComponentProps,
+} from 'react';
 import { HugeiconsIcon } from '@hugeicons/react';
 import {
   BotIcon,
@@ -677,9 +692,17 @@ export function SshProfileDialog({
 /** Remains mounted across Settings changes so authentication cannot lose its presentation owner. */
 export function SshAuthenticationDialog() {
   const [prompts, setPrompts] = useState<SshPrompt[]>([]);
+  const host = useHostEnvironment();
+  const activeDocument =
+    useSyncExternalStore(subscribeActiveHost, activeHostDocument, () => undefined) ?? host.document;
+  const detached = useDetachedTabs((state) => state.states);
+  const presentedWorkspaceId = detached.find(
+    (state) => tabWindows.get(tabTargetKey(state))?.document === activeDocument,
+  )?.workspaceId;
   const authenticationHosts = useSshWorkspaceState((state) => state.authenticationHosts);
   const selectedHostId = useAppStore((state) => {
     const workspaceId =
+      presentedWorkspaceId ??
       state.selectingWorkspaceId ??
       (state.application?.currentView === 'workspace'
         ? state.application.currentWorkspaceId
@@ -733,7 +756,19 @@ export function SshAuthenticationDialog() {
   const prompt =
     prompts.find((entry) => authenticationHosts[entry.connectionProfileId]) ??
     prompts.find((entry) => entry.connectionProfileId === selectedHostId);
-  return prompt ? <SshAuthenticationPrompt key={prompt.id} prompt={prompt} /> : null;
+  // Keep one prompt controller, but present it in the native window requesting authentication.
+  return prompt ? (
+    <HostEnvironmentContext
+      value={{
+        ...host,
+        document: activeDocument,
+        window: activeDocument.defaultView!,
+        overlayContainer: activeDocument.body,
+      }}
+    >
+      <SshAuthenticationPrompt key={prompt.id} prompt={prompt} />
+    </HostEnvironmentContext>
+  ) : null;
 }
 
 function SshAuthenticationPrompt({ prompt }: { prompt: SshPrompt }) {
