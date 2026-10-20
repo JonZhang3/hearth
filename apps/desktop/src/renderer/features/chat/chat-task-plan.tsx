@@ -57,7 +57,7 @@ export function ChatTaskPlan({
         type="button"
         aria-expanded={expanded}
         aria-controls={regionId}
-        className="focus-ring-inset flex min-h-10 w-full items-center gap-3 rounded-full px-4 py-2 text-left text-muted-foreground hover:bg-state-hover"
+        className="group/task-header focus-ring-inset flex min-h-10 w-full items-center gap-3 rounded-full px-4 py-2 text-left text-muted-foreground transition-colors duration-150 hover:text-foreground"
         onClick={(event) => {
           onExpandedChange(!expanded, event.currentTarget);
           setDisclosures((current) => {
@@ -81,7 +81,7 @@ export function ChatTaskPlan({
         <HugeiconsIcon
           icon={ArrowDown01Icon}
           aria-hidden="true"
-          className="chat-task-chevron size-4 text-muted-foreground"
+          className="chat-task-chevron size-4 text-muted-foreground group-hover/task-header:text-foreground"
         />
       </button>
       <div id={regionId} aria-hidden={!expanded} inert={!expanded} className="chat-task-panel">
