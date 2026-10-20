@@ -753,7 +753,8 @@ body[data-sidebar-resizing="right"] .workspace-tools-sidebar {
   line-height: 1;
 }
 
-.markdown-preview :where(.markdown-inline-code) {
+.markdown-preview :where(.markdown-inline-code),
+:where(.inline-code) {
   font-family: var(--ui-monospace-font-family);
   -webkit-box-decoration-break: clone;
   box-decoration-break: clone;

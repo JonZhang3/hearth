@@ -157,6 +157,7 @@ export class RemoteRelayServer {
               'terminal.ackData',
               'terminal.ready',
               'project.directory.resolve',
+              'script.discover',
               'sshRelay.status',
               'sshRelay.stopIfIdle',
               // High-frequency channel updates must not consume durable mutation receipts.

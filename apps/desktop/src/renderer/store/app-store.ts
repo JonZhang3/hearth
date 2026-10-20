@@ -1,3 +1,4 @@
+import type { ScriptCreateManyInput, ScriptCreateManyResult } from '@hearth/contracts';
 import {
   moveTabSurface,
   tabSurfaces,
@@ -293,6 +294,7 @@ interface WorkspaceSlice {
   resetScriptRuns(): void;
   loadScripts(projectId: ProjectId): Promise<void>;
   createScript(input: ScriptCreateInput): Promise<ScriptDefinition>;
+  createScripts(input: ScriptCreateManyInput): Promise<ScriptCreateManyResult>;
   updateScript(input: ScriptUpdateInput): Promise<ScriptDefinition>;
   deleteScript(scriptId: ScriptId, projectId: ProjectId): Promise<void>;
   runScript(scriptId: ScriptId, groupId?: WorkspaceTabGroupId): Promise<void>;
@@ -2641,6 +2643,25 @@ export const useAppStore = create<AppStore>()((rawSet, get, api) => {
         },
       }));
       return script;
+    },
+
+    async createScripts(input) {
+      const result = await window.hearth.scripts.createMany(input);
+      set((state) => {
+        const existing = state.scriptsByProject[input.projectId] ?? [];
+        return {
+          scriptsByProject: {
+            ...state.scriptsByProject,
+            [input.projectId]: [
+              ...existing,
+              ...result.created.filter(
+                (script) => !existing.some((saved) => saved.id === script.id),
+              ),
+            ],
+          },
+        };
+      });
+      return result;
     },
 
     async updateScript(input) {

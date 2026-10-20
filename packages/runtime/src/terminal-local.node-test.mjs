@@ -3,7 +3,7 @@ import { execFile } from 'node:child_process';
 import { createRequire } from 'node:module';
 import test from 'node:test';
 import { promisify } from 'node:util';
-import { mkdtemp, rm, symlink } from 'node:fs/promises';
+import { mkdtemp, rm, symlink, mkdir, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -175,3 +175,41 @@ async function waitForIdleShell(pid) {
   }
   throw new Error('Interactive shell did not become ready.');
 }
+
+test(
+  'a discovered command runs in its resolved subpackage directory in a real PTY',
+  { skip: process.platform === 'win32' },
+  async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'hearth-script-cwd-'));
+    let child;
+    try {
+      await mkdir(join(directory, 'packages/app'), { recursive: true });
+      const { resolveScriptWorkingDirectory } = await import('./script-working-directory.ts');
+      const cwd = await resolveScriptWorkingDirectory(directory, 'packages/app');
+      child = pty.spawn('/bin/sh', ['-c', 'printf "HEARTH_CWD:%s\\n" "$PWD"'], {
+        name: 'xterm-256color',
+        cols: 80,
+        rows: 24,
+        cwd,
+        env: { PATH: '/usr/bin:/bin' },
+      });
+      let output = '';
+      await new Promise((resolve, reject) => {
+        const timeout = setTimeout(() => reject(new Error('PTY cwd probe timed out')), 5000);
+        child.onData((data) => {
+          output += data;
+        });
+        child.onExit(({ exitCode }) => {
+          clearTimeout(timeout);
+          exitCode === 0 ? resolve() : reject(new Error(`PTY exited ${exitCode}`));
+        });
+      });
+      assert.ok(output.includes(`HEARTH_CWD:${await realpath(join(directory, 'packages/app'))}`));
+    } finally {
+      try {
+        child?.kill();
+      } catch {}
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);

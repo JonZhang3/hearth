@@ -1,5 +1,9 @@
+import { discoverScriptCommands } from './script-discovery.ts';
+import { assertLocalWorkspace } from './workspace-execution.ts';
 import {
   ScriptCreateInputSchema,
+  ScriptCreateManyInputSchema,
+  type ScriptCreateManyInput,
   ScriptDefinitionSchema,
   ScriptIdSchema,
   ScriptRunIdSchema,
@@ -70,6 +74,31 @@ export class ScriptManager implements TerminalScriptLifecycle {
     );
   }
 
+  createMany(input: ScriptCreateManyInput) {
+    const parsed = ScriptCreateManyInputSchema.parse(input);
+    this.requireProject(parsed.projectId);
+    const now = new Date().toISOString();
+    return this.storage.saveNewScripts(
+      parsed.items.map((item) =>
+        ScriptDefinitionSchema.parse({
+          ...normalizeFields(item),
+          projectId: parsed.projectId,
+          id: randomUUID(),
+          createdAt: now,
+          updatedAt: now,
+        }),
+      ),
+    );
+  }
+
+  async discover(workspaceId: WorkspaceId) {
+    assertLocalWorkspace(this.storage, workspaceId);
+    const workspace = this.storage.getWorkspace(workspaceId);
+    if (!workspace || workspace.availability !== 'available')
+      throw new HearthRuntimeError('WORKSPACE_NOT_AVAILABLE', 'The Workspace is unavailable.');
+    return discoverScriptCommands(workspace.path);
+  }
+
   update(input: ScriptUpdateInput): ScriptDefinition {
     const parsed = normalizeFields(ScriptUpdateInputSchema.parse(input));
     const current = this.requireScript(parsed.scriptId);
@@ -79,6 +108,7 @@ export class ScriptManager implements TerminalScriptLifecycle {
         ...current,
         name: parsed.name,
         command: parsed.command,
+        workingDirectory: parsed.workingDirectory ?? current.workingDirectory,
         updatedAt: new Date().toISOString(),
       }),
     );
@@ -167,6 +197,7 @@ export class ScriptManager implements TerminalScriptLifecycle {
         paneId,
         runId,
         command: script.command,
+        workingDirectory: script.workingDirectory,
       });
       const workspaceSession = this.sessions.updateWorkspace(
         insertWorkspaceTab(current, tab, input.targetGroupId),

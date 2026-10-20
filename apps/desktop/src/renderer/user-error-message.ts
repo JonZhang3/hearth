@@ -6,6 +6,8 @@ type ErrorKey =
   | `userErrors.${keyof typeof en.userErrors}`
   | `workspaceErrors.${keyof typeof en.workspaceErrors}`
   | 'editor.saveConflict'
+  | 'scripts.discoveryFailed'
+  | 'scripts.discoverySaveFailed'
   | 'chatComposer.imageLimit'
   | 'chatResponse.accountRemoved'
   | 'planUi.implementationFailed'

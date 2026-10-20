@@ -1,5 +1,5 @@
 import { describe, expect, spyOn, test } from 'bun:test';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, realpath } from 'node:fs/promises';
 import { mkdirSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { TerminalHistoryStore } from './terminal-history.ts';
@@ -464,106 +464,119 @@ describe('Terminal close lifecycle', () => {
     }
   });
 
-  test('waits for the initial cmd prompt before submitting and completing a command', async () => {
-    const directory = await mkdtemp(join(tmpdir(), 'hearth-script-cmd-prompt-'));
-    const workspaceId = WorkspaceIdSchema.parse('workspace-script-cmd');
-    const tabId = TerminalTabIdSchema.parse('terminal-script-cmd');
-    const paneId = TerminalPaneIdSchema.parse('pane-script-cmd');
-    const writes: string[] = [];
-    const started: string[] = [];
-    const finished: string[] = [];
-    let emitData: (data: string) => void = () => undefined;
-    const manager = new TerminalManager(
-      RuntimeInstanceIdSchema.parse('runtime-test'),
-      {
-        getWorkspace: () => ({ id: workspaceId, path: directory, availability: 'available' }),
-        getTerminalAgentRecovery: () => undefined,
-        listWorkspaceSessions: () => [],
-      } as never,
-      { publish: () => undefined } as never,
-      {} as never,
-      directory,
-      {
-        forgetProviderHooks() {},
-        prepareProviderHooks() {},
-        getConfigurationEnvironment: () => ({}),
-        getLaunchEnvironment: () => ({}),
-        register: () => undefined,
-        unregister: () => undefined,
-      } as never,
-      () => {
-        throw new Error('No Provider launch is expected.');
-      },
-    );
-    const internals = manager as unknown as {
-      adapters: Map<string, { kind: 'local'; spawn(): Promise<unknown> }>;
-      sessions: Map<string, unknown>;
-    };
-    internals.adapters.set('local', {
-      kind: 'local',
-      spawn: async () => ({
-        identity: { pid: 100, creationTime: 1 },
-        ownershipScope: { kind: 'windows-job', id: 'job:test' },
-        target: { kind: 'local' },
-        shellName: 'cmd.exe',
-        commandMarkers: false,
-        resolveCwd: async () => directory,
-        inspectClose: async () => ({ requiresConfirmation: false }),
-        inspectForeground: async () => ({ kind: 'shell' as const }),
-        onData: (listener: (data: string) => void) => {
-          emitData = listener;
-          return () => undefined;
+  test.each(['.', 'packages/app'])(
+    'launches commands in %s and waits for the initial prompt before submission',
+    async (workingDirectory) => {
+      const directory = await mkdtemp(join(tmpdir(), 'hearth-script-cmd-prompt-'));
+      const workspaceId = WorkspaceIdSchema.parse('workspace-script-cmd');
+      const tabId = TerminalTabIdSchema.parse('terminal-script-cmd');
+      const paneId = TerminalPaneIdSchema.parse('pane-script-cmd');
+      mkdirSync(join(directory, 'packages/app'), { recursive: true });
+      let spawnedCwd: string | undefined;
+      const writes: string[] = [];
+      const started: string[] = [];
+      const finished: string[] = [];
+      let emitData: (data: string) => void = () => undefined;
+      const manager = new TerminalManager(
+        RuntimeInstanceIdSchema.parse('runtime-test'),
+        {
+          getWorkspace: () => ({ id: workspaceId, path: directory, availability: 'available' }),
+          getTerminalAgentRecovery: () => undefined,
+          listWorkspaceSessions: () => [],
+        } as never,
+        { publish: () => undefined } as never,
+        {} as never,
+        directory,
+        {
+          forgetProviderHooks() {},
+          prepareProviderHooks() {},
+          getConfigurationEnvironment: () => ({}),
+          getLaunchEnvironment: () => ({}),
+          register: () => undefined,
+          unregister: () => undefined,
+        } as never,
+        () => {
+          throw new Error('No Provider launch is expected.');
         },
-        onExit: () => () => undefined,
-        write: (data: string) => writes.push(data),
-        resize: () => undefined,
-        pause: () => undefined,
-        resume: () => undefined,
-        clear: () => undefined,
-        releaseAgentLaunch: () => undefined,
-        signal: () => undefined,
-        releaseOwnershipHelper: () => undefined,
-      }),
-    });
-    manager.setScriptLifecycle({
-      started: (runId) => started.push(runId),
-      finished: (runId) => finished.push(runId),
-    });
-    manager.registerScriptLaunch({
-      workspaceId,
-      tabId,
-      paneId,
-      runId: 'run-script-cmd',
-      command: 'echo ready',
-    });
-    try {
-      const created = await manager.create({
+      );
+      const internals = manager as unknown as {
+        adapters: Map<
+          string,
+          { kind: 'local'; spawn(input: unknown, cwd: string): Promise<unknown> }
+        >;
+        sessions: Map<string, unknown>;
+      };
+      internals.adapters.set('local', {
+        kind: 'local',
+        spawn: async (_input, cwd) => {
+          spawnedCwd = cwd;
+          return {
+            identity: { pid: 100, creationTime: 1 },
+            ownershipScope: { kind: 'windows-job', id: 'job:test' },
+            target: { kind: 'local' },
+            shellName: 'cmd.exe',
+            commandMarkers: false,
+            resolveCwd: async () => directory,
+            inspectClose: async () => ({ requiresConfirmation: false }),
+            inspectForeground: async () => ({ kind: 'shell' as const }),
+            onData: (listener: (data: string) => void) => {
+              emitData = listener;
+              return () => undefined;
+            },
+            onExit: () => () => undefined,
+            write: (data: string) => writes.push(data),
+            resize: () => undefined,
+            pause: () => undefined,
+            resume: () => undefined,
+            clear: () => undefined,
+            releaseAgentLaunch: () => undefined,
+            signal: () => undefined,
+            releaseOwnershipHelper: () => undefined,
+          };
+        },
+      });
+      manager.setScriptLifecycle({
+        started: (runId) => started.push(runId),
+        finished: (runId) => finished.push(runId),
+      });
+      manager.registerScriptLaunch({
         workspaceId,
         tabId,
         paneId,
-        target: { kind: 'local' },
-        cwd: { kind: 'workspace' },
-        cols: 80,
-        rows: 24,
+        runId: 'run-script-cmd',
+        command: 'echo ready',
+        workingDirectory,
       });
+      try {
+        const created = await manager.create({
+          workspaceId,
+          tabId,
+          paneId,
+          target: { kind: 'local' },
+          cwd: { kind: 'workspace' },
+          cols: 80,
+          rows: 24,
+        });
 
-      emitData('\x1b]133;D\x1b\\');
-      expect(writes).toEqual([]);
-      expect(finished).toEqual([]);
+        expect(spawnedCwd).toBe(await realpath(join(directory, workingDirectory)));
+        emitData('\x1b]133;D\x1b\\');
+        expect(writes).toEqual([]);
+        expect(finished).toEqual([]);
 
-      emitData('\x1b]133;A\x1b\\');
-      expect(writes).toEqual(['echo ready\r']);
-      expect(started).toEqual(['run-script-cmd']);
+        emitData('\x1b]133;A\x1b\\');
+        expect(writes).toEqual(['echo ready\r']);
+        expect(started).toEqual(['run-script-cmd']);
 
-      emitData('\x1b]133;D\x1b\\');
-      expect(finished).toEqual(['run-script-cmd']);
-      await manager.getSnapshot({ sessionId: created.session.id });
-    } finally {
-      internals.sessions.clear();
-      await manager.closeAll();
-      await rm(directory, { recursive: true, force: true });
-    }
-  });
+        emitData('\x1b]133;D\x1b\\');
+        expect(finished).toEqual(['run-script-cmd']);
+        await manager.getSnapshot({ sessionId: created.session.id });
+      } finally {
+        internals.sessions.clear();
+        await manager.closeAll();
+        await rm(directory, { recursive: true, force: true });
+      }
+    },
+  );
 
   test('projects Provider CLI panes into the shared Sidebar summary shape', async () => {
     const workspaceId = WorkspaceIdSchema.parse('workspace-provider-summary');

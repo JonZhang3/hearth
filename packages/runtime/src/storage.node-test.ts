@@ -1236,7 +1236,7 @@ test('runtime storage creates the current schema from an empty database', () => 
           version: number;
         }>
       ).map(({ version }) => version),
-      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21],
+      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22],
     );
     inspected.close();
   } finally {
@@ -1330,7 +1330,7 @@ test('runtime storage migration preserves commands while removing legacy Script 
 
     const legacy = new DatabaseSync(path);
     legacy.exec(`
-      DELETE FROM schema_migrations WHERE version = 9;
+      DELETE FROM schema_migrations WHERE version IN (9, 22);
       ALTER TABLE project_scripts RENAME TO project_scripts_current;
       CREATE TABLE project_scripts (
         id TEXT PRIMARY KEY,
@@ -1359,6 +1359,7 @@ test('runtime storage migration preserves commands while removing legacy Script 
       projectId,
       name: 'Develop',
       command: 'bun run dev',
+      workingDirectory: '.',
       createdAt,
       updatedAt: createdAt,
     });
@@ -1378,7 +1379,7 @@ test('runtime storage migration preserves commands while removing legacy Script 
           version: number;
         }>
       ).map(({ version }) => version),
-      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21],
+      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22],
     );
     inspected.close();
   } finally {
@@ -1644,7 +1645,7 @@ test('runtime storage rejects unsupported migration versions without rewriting t
     const unsupported = new DatabaseSync(path);
     unsupported.exec(`
       CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL);
-      INSERT INTO schema_migrations VALUES (22, datetime('now'));
+      INSERT INTO schema_migrations VALUES (23, datetime('now'));
     `);
     unsupported.close();
 
@@ -1660,7 +1661,7 @@ test('runtime storage rejects unsupported migration versions without rewriting t
           version: number;
         }>
       ).map(({ version }) => version),
-      [22],
+      [23],
     );
     assert.equal(
       inspected
@@ -4820,7 +4821,7 @@ test('MCP migration upgrades schema 15 without changing existing Provider config
   initial.close();
   const old = new DatabaseSync(path);
   old.exec(
-    'DROP TABLE mcp_associations; DROP TABLE mcp_edit_operations; DROP TABLE managed_mcp; DELETE FROM schema_migrations WHERE version>=16',
+    'ALTER TABLE project_scripts DROP COLUMN working_directory; DROP TABLE mcp_associations; DROP TABLE mcp_edit_operations; DROP TABLE managed_mcp; DELETE FROM schema_migrations WHERE version>=16',
   );
   old.close();
   const upgraded = new RuntimeStorage(path);
@@ -5396,3 +5397,58 @@ for (const newChat of [false, true]) {
     }
   });
 }
+
+test('command directory migration and atomic batch deduplication preserve saved commands', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'hearth-command-directory-'));
+  const path = join(directory, 'runtime.sqlite3');
+  const projectId = ProjectIdSchema.parse('command-discovery');
+  const now = '2026-10-20T00:00:00.000Z';
+  const command = (name: string, workingDirectory = '.') => ({
+    id: ScriptIdSchema.parse(randomUUID()),
+    projectId,
+    name,
+    command: 'bun run test',
+    workingDirectory,
+    createdAt: now,
+    updatedAt: now,
+  });
+  let storage: RuntimeStorage | undefined;
+  try {
+    storage = new RuntimeStorage(path);
+    storage.saveProject({
+      id: projectId,
+      name: 'Discovery',
+      rootPath: directory,
+      vcs: 'none',
+      createdAt: now,
+      updatedAt: now,
+    });
+    const legacy = command('root');
+    storage.saveScript(legacy);
+    storage.close();
+    storage = undefined;
+    const old = new DatabaseSync(path);
+    old.exec(
+      'ALTER TABLE project_scripts DROP COLUMN working_directory; DELETE FROM schema_migrations WHERE version = 22;',
+    );
+    old.close();
+    storage = new RuntimeStorage(path);
+    assert.equal(storage.getScript(legacy.id)?.workingDirectory, '.');
+    const one = command('app', 'packages/app');
+    const two = command('same command', 'packages/app');
+    const result = storage.saveNewScripts([one, two, command('root again')]);
+    assert.equal(result.created.length, 1);
+    assert.equal(result.skipped, 2);
+    assert.equal(storage.saveNewScripts([one]).skipped, 1);
+    assert.equal(storage.getScript(one.id)?.workingDirectory, 'packages/app');
+    const invalid = { ...command('invalid'), projectId: ProjectIdSchema.parse('missing-project') };
+    assert.throws(() => storage!.saveNewScripts([command('new', 'other'), invalid]));
+    assert.equal(storage.listScripts(projectId).length, 2);
+    storage.close();
+    storage = new RuntimeStorage(path);
+    assert.equal(storage.getScript(one.id)?.workingDirectory, 'packages/app');
+  } finally {
+    storage?.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});

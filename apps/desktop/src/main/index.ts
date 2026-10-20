@@ -88,6 +88,8 @@ import {
   ProjectIdSchema,
   ProjectUpdateInputSchema,
   ScriptCreateInputSchema,
+  ScriptCreateManyInputSchema,
+  ScriptDiscoverInputSchema,
   ScriptIdSchema,
   ScriptRunInputSchema,
   ScriptUpdateInputSchema,
@@ -1367,6 +1369,18 @@ function registerDesktopHandlers(): void {
     (await requireRuntimeClient()).request('script.list', {
       projectId: ProjectIdSchema.parse(projectId),
     }),
+  );
+  handleDesktopInvoke('hearth:script:discover', async (_event, input: unknown) =>
+    (await requireRuntimeClient()).request(
+      'script.discover',
+      ScriptDiscoverInputSchema.parse(input),
+    ),
+  );
+  handleDesktopInvoke('hearth:script:create-many', async (_event, input: unknown) =>
+    (await requireRuntimeClient()).request(
+      'script.createMany',
+      ScriptCreateManyInputSchema.parse(input),
+    ),
   );
   handleDesktopInvoke('hearth:script:create', async (_event, input: unknown) =>
     (await requireRuntimeClient()).request('script.create', ScriptCreateInputSchema.parse(input)),

@@ -225,6 +225,7 @@ interface ProjectRow {
 }
 
 interface ScriptRow {
+  working_directory: string;
   id: string;
   project_id: string;
   name: string;
@@ -314,7 +315,7 @@ export class RuntimeStorage {
         .all() as Array<{ version: number }>;
       const unsupportedVersions = appliedVersions
         .map(({ version }) => version)
-        .filter((version) => version < 1 || version > 21);
+        .filter((version) => version < 1 || version > 22);
       if (unsupportedVersions.length > 0) {
         throw new Error(
           `Unsupported Hearth SQLite schema migration version(s): ${unsupportedVersions.join(', ')}.`,
@@ -829,6 +830,12 @@ export class RuntimeStorage {
           GROUP BY json_extract(attachment.value, '$.deviceId')
           ON CONFLICT(device_id) DO UPDATE SET generation = MAX(generation, excluded.generation);
           INSERT INTO schema_migrations(version, applied_at) VALUES (21, datetime('now'));
+        `);
+      }
+      if (!appliedVersions.some(({ version }) => version === 22)) {
+        this.database.exec(`
+          ALTER TABLE project_scripts ADD COLUMN working_directory TEXT NOT NULL DEFAULT '.';
+          INSERT INTO schema_migrations(version, applied_at) VALUES (22, datetime('now'));
         `);
       }
       if (this.database.prepare('PRAGMA foreign_key_check').all().length > 0)
@@ -1584,13 +1591,48 @@ export class RuntimeStorage {
     const value = ScriptDefinitionSchema.parse(script);
     this.database
       .prepare(
-        `INSERT INTO project_scripts(id, project_id, name, command, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?)
-         ON CONFLICT(id) DO UPDATE SET name=excluded.name, command=excluded.command,
+        `INSERT INTO project_scripts(id, project_id, name, command, created_at, updated_at, working_directory)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET name=excluded.name, command=excluded.command, working_directory=excluded.working_directory,
            updated_at=excluded.updated_at`,
       )
-      .run(value.id, value.projectId, value.name, value.command, value.createdAt, value.updatedAt);
+      .run(
+        value.id,
+        value.projectId,
+        value.name,
+        value.command,
+        value.createdAt,
+        value.updatedAt,
+        value.workingDirectory ?? '.',
+      );
     return value;
+  }
+
+  /** Atomically adds a selection; repeat submissions cannot duplicate saved commands. */
+  saveNewScripts(scripts: ScriptDefinition[]): { created: ScriptDefinition[]; skipped: number } {
+    this.database.exec('BEGIN IMMEDIATE');
+    try {
+      const created: ScriptDefinition[] = [];
+      const known = new Map<ProjectId, Set<string>>();
+      const key = (script: ScriptDefinition) =>
+        `${script.workingDirectory ?? '.'}\0${script.command}`;
+      for (const script of scripts) {
+        let keys = known.get(script.projectId);
+        if (!keys) {
+          keys = new Set(this.listScripts(script.projectId).map(key));
+          known.set(script.projectId, keys);
+        }
+        if (!keys.has(key(script))) {
+          created.push(this.saveScript(script));
+          keys.add(key(script));
+        }
+      }
+      this.database.exec('COMMIT');
+      return { created, skipped: scripts.length - created.length };
+    } catch (error) {
+      this.database.exec('ROLLBACK');
+      throw error;
+    }
   }
 
   deleteScript(scriptId: ScriptId): boolean {
@@ -5185,6 +5227,7 @@ export class RuntimeStorage {
       projectId: ProjectIdSchema.parse(row.project_id),
       name: row.name,
       command: row.command,
+      workingDirectory: row.working_directory,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     });

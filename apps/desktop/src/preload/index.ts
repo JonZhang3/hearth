@@ -1,3 +1,8 @@
+import type {
+  ScriptCreateManyInput,
+  ScriptCreateManyResult,
+  ScriptDiscoverResult,
+} from '@hearth/contracts';
 import type { DetachedHeaderRegions, DetachedTabState, DetachedTabTarget } from '@hearth/contracts';
 import {
   SimulatorSnapshotSchema,
@@ -463,6 +468,8 @@ export interface HearthNotificationApi {
 }
 
 export interface HearthScriptsApi {
+  discover(workspaceId: WorkspaceId): Promise<ScriptDiscoverResult>;
+  createMany(input: ScriptCreateManyInput): Promise<ScriptCreateManyResult>;
   list(projectId: ProjectId): Promise<ScriptDefinition[]>;
   create(input: ScriptCreateInput): Promise<ScriptDefinition>;
   update(input: ScriptUpdateInput): Promise<ScriptDefinition>;
@@ -862,6 +869,8 @@ const terminal: HearthTerminalApi = {
 };
 
 const scripts: HearthScriptsApi = {
+  discover: (workspaceId) => ipcRenderer.invoke('hearth:script:discover', { workspaceId }),
+  createMany: (input) => ipcRenderer.invoke('hearth:script:create-many', input),
   list: (projectId) => ipcRenderer.invoke('hearth:script:list', projectId),
   create: (input) => ipcRenderer.invoke('hearth:script:create', input),
   update: (input) => ipcRenderer.invoke('hearth:script:update', input),

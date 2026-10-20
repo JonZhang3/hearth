@@ -597,6 +597,10 @@ export class RuntimeHost {
       }
       case 'script.list':
         return this.scripts.list(request.params.projectId);
+      case 'script.discover':
+        return this.scripts.discover(request.params.workspaceId);
+      case 'script.createMany':
+        return this.scripts.createMany(request.params);
       case 'script.create':
         return this.scripts.create(request.params);
       case 'script.update':

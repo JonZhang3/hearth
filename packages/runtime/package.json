@@ -18,12 +18,16 @@
     "@xterm/addon-serialize": "0.15.0-beta.287",
     "@xterm/headless": "6.1.0-beta.287",
     "diff": "8.0.2",
+    "fast-xml-parser": "^5.11.2",
     "html-encoding-sniffer": "4.0.0",
     "ignore": "7.0.6",
     "jsonc-parser": "3.3.1",
+    "minimatch": "^10.2.6",
     "node-pty": "1.1.0",
     "parse5-parser-stream": "7.1.2",
+    "smol-toml": "^1.9.1",
     "ssh2": "^1.17.0",
+    "yaml": "^2.9.1",
     "zod": "^4.0.0"
   },
   "devDependencies": {

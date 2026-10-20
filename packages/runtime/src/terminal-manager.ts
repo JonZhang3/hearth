@@ -1,3 +1,4 @@
+import { resolveScriptWorkingDirectory } from './script-working-directory.ts';
 import { terminalTrace } from './terminal-diagnostics';
 import type { ResourceTerminateResult } from '@hearth/contracts';
 import { removeWorkspaceTabFromSession } from '@hearth/core';
@@ -194,6 +195,7 @@ interface ManagedSession {
 }
 
 interface PendingScriptLaunch {
+  workingDirectory?: string;
   runId: string;
   command: string;
 }
@@ -414,6 +416,7 @@ export class TerminalManager {
     this.pendingScriptLaunches.set(this.paneKey(input), {
       runId: input.runId,
       command: input.command,
+      workingDirectory: input.workingDirectory,
     });
   }
 
@@ -1278,7 +1281,14 @@ export class TerminalManager {
         updatedAt: new Date().toISOString(),
       });
     }
-    const cwd = recovery?.record.cwd ?? (await this.resolveCwd(input));
+    const launchDirectory = this.pendingScriptLaunches.get(paneKey)?.workingDirectory;
+    const cwd =
+      launchDirectory !== undefined
+        ? await resolveScriptWorkingDirectory(
+            this.storage.getWorkspace(input.workspaceId)?.path,
+            launchDirectory,
+          )
+        : (recovery?.record.cwd ?? (await this.resolveCwd(input)));
     const pendingProviderInstanceId =
       input.target.kind === 'local' ? this.pendingProviderLaunches.get(paneKey) : undefined;
     this.pendingProviderLaunches.delete(paneKey);

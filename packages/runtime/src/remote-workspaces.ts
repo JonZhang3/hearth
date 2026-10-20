@@ -526,6 +526,7 @@ export class RemoteWorkspaces {
         'project.remove.inspect',
         'script.list',
         'script.create',
+        'script.createMany',
         'script.update',
         'script.delete',
       ].includes(request.method)
@@ -644,6 +645,14 @@ export class RemoteWorkspaces {
       return { handled: true, result: this.decorate(result, host.connectionProfileId) };
     }
     if (!isRelayRecoveryMethod(request.method)) this.requireCompatible(relay);
+    if (
+      request.method === 'script.discover' &&
+      !relay.hello?.capabilities.includes('script-discovery')
+    )
+      throw new HearthRuntimeError(
+        'REMOTE_RELAY_UPGRADE_REQUIRED',
+        'Update the remote runtime before discovering commands.',
+      );
     if (request.method === 'chat.attachments.import')
       return { handled: true, result: await uploadRemoteAttachments(relay, request.params) };
     const forwarded = { ...params };
@@ -655,6 +664,15 @@ export class RemoteWorkspaces {
         throw new HearthRuntimeError(
           'SCRIPT_WORKSPACE_MISMATCH',
           'The command does not belong to the selected Workspace.',
+        );
+      if (
+        script.workingDirectory &&
+        script.workingDirectory !== '.' &&
+        !relay.hello?.capabilities.includes('script-discovery')
+      )
+        throw new HearthRuntimeError(
+          'REMOTE_RELAY_UPGRADE_REQUIRED',
+          'Update the remote runtime before running commands in subdirectories.',
         );
       forwarded.definition = { ...script, projectId: binding.remoteProjectId };
     }

@@ -281,6 +281,10 @@ import { BrowserLocalServerSchema } from './browser.ts';
 import { ProjectHostBindingIdSchema, ExecutionHostSchema } from './execution-host.ts';
 import {
   ScriptCreateInputSchema,
+  ScriptCreateManyInputSchema,
+  ScriptCreateManyResultSchema,
+  ScriptDiscoverInputSchema,
+  ScriptDiscoverResultSchema,
   ScriptDefinitionSchema,
   ScriptIdSchema,
   ScriptRunInputSchema,
@@ -347,6 +351,8 @@ export const RuntimeRequestSchema = z.discriminatedUnion('method', [
   request('project.remove', z.object({ projectId: ProjectIdSchema })),
   request('script.list', z.object({ projectId: ProjectIdSchema })),
   request('script.create', ScriptCreateInputSchema),
+  request('script.createMany', ScriptCreateManyInputSchema),
+  request('script.discover', ScriptDiscoverInputSchema),
   request('script.update', ScriptUpdateInputSchema),
   request('script.delete', z.object({ scriptId: ScriptIdSchema })),
   request('script.run', ScriptRunInputSchema),
@@ -715,6 +721,8 @@ export const RuntimeResultSchemas = {
   'project.remove': z.array(ProjectWithWorkspacesSchema),
   'script.list': z.array(ScriptDefinitionSchema),
   'script.create': ScriptDefinitionSchema,
+  'script.createMany': ScriptCreateManyResultSchema,
+  'script.discover': ScriptDiscoverResultSchema,
   'script.update': ScriptDefinitionSchema,
   'script.delete': z.object({ removed: z.boolean() }),
   'script.run': ScriptRunResultSchema,
