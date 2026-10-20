@@ -9,6 +9,8 @@ const manifestRoot = resolve(root, 'packages/runtime/remote');
 const manifest = JSON.parse(await readFile(resolve(manifestRoot, 'package.json'), 'utf8')) as {
   dependencies: Record<string, string>;
 };
+// Keep UMD packages such as jsonc-parser external: their indirect relative require calls
+// must resolve beside the installed package, not beside the single-file relay bundle.
 const external = Object.keys(manifest.dependencies).filter((name) => !name.startsWith('@xterm/'));
 await mkdir(output, { recursive: true });
 const initial = await Bun.build({

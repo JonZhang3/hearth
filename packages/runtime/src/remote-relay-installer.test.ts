@@ -143,9 +143,9 @@ test('a verified host toolchain skips Node download and uses isolated dependency
   }
 });
 
-test.skipIf(!existsSync('/bin/csh'))(
-  'deployment survives a csh account shell and spaced toolchain paths',
-  async () => {
+test.skipIf(!existsSync('/bin/csh')).each([false, true])(
+  'csh deployment validates the bundle before marking ready (broken bundle: %s)',
+  async (brokenBundle) => {
     const root = await mkdtemp(join(tmpdir(), 'hearth-csh-install-'));
     const bin = join(root, 'host tools', 'bin');
     const node = join(bin, 'node');
@@ -170,6 +170,7 @@ test.skipIf(!existsSync('/bin/csh'))(
 case "$*" in
   *HEARTH_NODE_TOOLCHAIN*) printf '%s\\n' ${quotePosix('HEARTH_NODE_TOOLCHAIN ' + toolchain)} ;;
   --version) echo v24.21.0 ;;
+  *--check*) ${brokenBundle ? `echo "Cannot find module './impl/format'" >&2; exit 1` : 'exit 0'} ;;
   *--bridge*) touch ${quotePosix(marker)} ;;
   *Buffer.from*) exec ${quotePosix(execFileSync('which', ['node'], { encoding: 'utf8' }).trim())} "$@" ;;
   *renameSync*) exec ${quotePosix(process.execPath)} "$@" ;;
@@ -231,6 +232,20 @@ esac
           throw new Error('Host Node must be used');
         },
       });
+      if (brokenBundle) {
+        let failure: any;
+        try {
+          await installer.attach(transport);
+        } catch (error) {
+          failure = error;
+        }
+        expect(failure.code).toBe('REMOTE_SETUP_FAILED');
+        expect(failure.message).toContain("Cannot find module './impl/format'");
+        const installLog = failure.details.installLogPath.replace('~', root);
+        expect(existsSync(join(installLog, '..', 'ready'))).toBe(false);
+        expect(existsSync(marker)).toBe(false);
+        return;
+      }
       // The shim exits at launch instead of serving RPC; all deployment stages have already run.
       await installer.attach(transport).catch((error) => {
         if (!existsSync(marker)) throw error;

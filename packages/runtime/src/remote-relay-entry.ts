@@ -270,7 +270,14 @@ async function bridge(): Promise<void> {
   socket.once('close', () => process.stdin.destroy());
 }
 
-void (process.argv[2] === '--daemon' ? daemon() : bridge()).catch(() => {
+// Import the complete deployed bundle before marking a release ready, without starting a service.
+void (
+  process.argv[2] === '--check'
+    ? Promise.resolve()
+    : process.argv[2] === '--daemon'
+      ? daemon()
+      : bridge()
+).catch(() => {
   // stdout is exclusively binary protocol; authentication material never enters logs.
   process.stderr.write('The SSH relay could not start.\n');
   process.exitCode = 1;

@@ -21,9 +21,10 @@ import {
   BotIcon,
   Delete02Icon,
   Edit02Icon,
+  Link01Icon,
   LinkOffIcon,
+  Loading03Icon,
   Key01Icon,
-  PlugSocketIcon,
 } from '@hugeicons/core-free-icons';
 import { useTranslation } from 'react-i18next';
 import {
@@ -212,11 +213,11 @@ export function SshSettings() {
               label={
                 <span className="flex min-w-0 flex-wrap items-center gap-2">
                   <span className="min-w-0 break-all">{target.label}</span>
-                  <Badge variant="secondary" className="shrink-0">
+                  <Badge variant="secondary" className="shrink-0 font-normal">
                     {t(`ssh.status.${status}`)}
                   </Badge>
                   {authorization ? (
-                    <Badge variant="secondary">
+                    <Badge variant="secondary" className="font-normal">
                       {t(`ssh.passwordless.status.${authorization.status}`)}
                     </Badge>
                   ) : null}
@@ -231,8 +232,20 @@ export function SshSettings() {
               <div className="flex flex-wrap justify-end gap-1">
                 <SshHostAction
                   label={t(connected ? 'ssh.disconnect' : 'ssh.connect')}
-                  icon={connected ? LinkOffIcon : PlugSocketIcon}
-                  variant={connected ? 'destructive-ghost' : 'outline'}
+                  icon={
+                    status === 'connecting'
+                      ? Loading03Icon
+                      : status === 'connected'
+                        ? Link01Icon
+                        : LinkOffIcon
+                  }
+                  iconClassName={cn(
+                    status === 'connected' && 'text-emerald-600 dark:text-emerald-400',
+                    status === 'connecting' &&
+                      'animate-spin text-warning-foreground motion-reduce:animate-none',
+                    status === 'error' && 'text-destructive',
+                    status === 'disconnected' && 'text-muted-foreground',
+                  )}
                   onClick={() => {
                     const operation = connected
                       ? window.hearth.sshTargets.disconnect(target.id)

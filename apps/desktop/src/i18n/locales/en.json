@@ -819,7 +819,7 @@
     "standaloneChat": "Standalone Chat",
     "toggleSidebar": "Toggle sidebar",
     "agentCount": "{{count}} agents",
-    "loadingAgents": "Loading agents…",
+    "loadingAgents": "Loading conversations…",
     "agentListUnavailable": "Agents unavailable",
     "unreadAgent": "Agent done",
     "agentModelUnknown": "Unknown model",

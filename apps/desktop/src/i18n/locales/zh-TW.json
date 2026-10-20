@@ -819,7 +819,7 @@
     "standaloneChat": "獨立聊天",
     "toggleSidebar": "切換側邊欄",
     "agentCount": "{{count}} 個智能體",
-    "loadingAgents": "正在載入智能體…",
+    "loadingAgents": "正在載入對話…",
     "agentListUnavailable": "無法載入智能體",
     "unreadAgent": "智能體已完成",
     "agentModelUnknown": "模型未知",

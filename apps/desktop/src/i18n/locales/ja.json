@@ -819,7 +819,7 @@
     "standaloneChat": "単独チャット",
     "toggleSidebar": "サイドバーを切り替え",
     "agentCount": "{{count}} 件のエージェント",
-    "loadingAgents": "エージェントを読み込み中…",
+    "loadingAgents": "会話を読み込み中…",
     "agentListUnavailable": "エージェントを読み込めません",
     "unreadAgent": "エージェントが完了しました",
     "agentModelUnknown": "モデル不明",
