@@ -13,7 +13,7 @@ export const WORKSPACE_SHELL_END_PADDING = 8;
 
 /** Keeps the macOS Sidebar control clear of traffic lights unless full screen hides them. */
 export function macSidebarTriggerPositionClass(fullScreen: boolean): string {
-  return fullScreen ? 'left-2' : 'left-21';
+  return fullScreen ? 'left-3' : 'left-22';
 }
 
 /** Reserves only the visible macOS title-bar controls before the first Tab. */

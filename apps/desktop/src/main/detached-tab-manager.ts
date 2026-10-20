@@ -142,7 +142,7 @@ export class DetachedTabManager {
         fullscreenable: process.platform === 'darwin',
         maximizable: process.platform === 'darwin',
         ...(process.platform === 'darwin'
-          ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 16, y: 21 } }
+          ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 16, y: 19 } }
           : { frame: false }),
         // No parent: the window can move to another screen or Space independently.
         webPreferences: {

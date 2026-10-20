@@ -1054,7 +1054,7 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
       {isMac && (
         <div
           className={cn(
-            'window-no-drag pointer-events-auto fixed top-2 z-30 flex h-10 items-center',
+            'window-no-drag pointer-events-auto fixed top-2 z-30 flex h-9 items-center',
             macSidebarTriggerPositionClass(windowFullScreen),
           )}
         >

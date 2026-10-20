@@ -2915,7 +2915,7 @@ function createWindow(): void {
     ...(process.platform === 'darwin'
       ? {
           titleBarStyle: 'hiddenInset' as const,
-          trafficLightPosition: { x: 16, y: 21 },
+          trafficLightPosition: { x: 16, y: 19 },
         }
       : { icon: resolveApplicationIconPath() }),
     webPreferences: {

@@ -42,8 +42,8 @@ function createStorage(initialValues: Record<string, string> = {}) {
 
 describe('desktop shell state', () => {
   test('moves the macOS Sidebar control into the space vacated in full screen', () => {
-    expect(macSidebarTriggerPositionClass(false)).toBe('left-21');
-    expect(macSidebarTriggerPositionClass(true)).toBe('left-2');
+    expect(macSidebarTriggerPositionClass(false)).toBe('left-22');
+    expect(macSidebarTriggerPositionClass(true)).toBe('left-3');
     expect(macTitlebarStartContentClass(false)).toBe('w-28');
     expect(macTitlebarStartContentClass(true)).toBe('w-10');
   });
