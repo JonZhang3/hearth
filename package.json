@@ -15,7 +15,12 @@
     "test:chat-branching": "node scripts/test-chat-branching.cjs",
     "test:chat-queue": "node scripts/test-chat-message-queue.cjs",
     "test:ssh-askpass": "node scripts/test-ssh-askpass.cjs",
-    "test:ssh": "bun run relay:build && node --test packages/runtime/src/remote-workspaces.integration.ts"
+    "test:ssh": "bun run relay:build && node --test packages/runtime/src/remote-workspaces.integration.ts",
+    "test:tabs": "bun test apps/desktop/test/window-bounds-animation.test.ts apps/desktop/test/detached-header-regions.test.ts apps/desktop/test/detached-tab-manager.test.ts apps/desktop/test/detached-tab-state.test.ts apps/desktop/test/detached-tab-geometry.test.ts apps/desktop/test/retained-chat-layer.test.ts",
+    "test:tabs:native": "HEARTH_RUN_WINDOW_TESTS=1 apps/desktop/node_modules/.bin/electron apps/desktop/test/detached-tabs.electron.cjs",
+    "test:tabs:spaces": "HEARTH_TEST_FULLSCREEN=1 bun run test:tabs:native",
+    "test:tabs:ui": "HEARTH_RUN_WINDOW_TESTS=1 apps/desktop/node_modules/.bin/electron apps/desktop/test/detached-tabs-ui.electron.cjs",
+    "test:tooltip-host": "apps/desktop/node_modules/.bin/electron apps/desktop/test/tooltip-host.electron.cjs"
   },
   "workspaces": [
     "apps/*",
@@ -36,7 +41,8 @@
     "@radix-ui/react-focus-scope@1.1.16": "patches/@radix-ui%2Freact-focus-scope@1.1.16.patch",
     "@radix-ui/react-dismissable-layer@1.1.19": "patches/@radix-ui%2Freact-dismissable-layer@1.1.19.patch",
     "@radix-ui/react-roving-focus@1.1.19": "patches/@radix-ui%2Freact-roving-focus@1.1.19.patch",
-    "@radix-ui/react-menu@2.1.24": "patches/@radix-ui%2Freact-menu@2.1.24.patch"
+    "@radix-ui/react-menu@2.1.24": "patches/@radix-ui%2Freact-menu@2.1.24.patch",
+    "@radix-ui/react-tooltip@1.2.16": "patches/@radix-ui%2Freact-tooltip@1.2.16.patch"
   },
   "devDependencies": {
     "@types/bun": "1.3.14",

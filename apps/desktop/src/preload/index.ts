@@ -1,4 +1,4 @@
-import type { DetachedTabState, DetachedTabTarget } from '@hearth/contracts';
+import type { DetachedHeaderRegions, DetachedTabState, DetachedTabTarget } from '@hearth/contracts';
 import {
   SimulatorSnapshotSchema,
   SimulatorChangedEventSchema,
@@ -677,18 +677,24 @@ export interface HearthBrowserApi {
 
 export interface HearthDesktopApi {
   readonly detachedTabs: {
+    setHeaderRegions(target: DetachedTabTarget, regions: DetachedHeaderRegions): Promise<null>;
     focusMain(): Promise<null>;
     list(): Promise<DetachedTabState[]>;
     open(target: DetachedTabTarget): Promise<string | null>;
     focus(target: DetachedTabTarget): Promise<null>;
     relocate(source: DetachedTabTarget, destination: DetachedTabTarget): Promise<null>;
-    control(target: DetachedTabTarget, action: 'close' | 'minimize'): Promise<null>;
+    control(
+      target: DetachedTabTarget,
+      action: 'close' | 'minimize' | 'toggle-width',
+    ): Promise<null>;
     restore(target: DetachedTabTarget, activate: boolean): Promise<null>;
     ready(target: DetachedTabTarget, ticket?: string): Promise<null>;
     returned(target: DetachedTabTarget, success?: boolean): Promise<null>;
+    setClosing(target: DetachedTabTarget, closing: boolean): Promise<null>;
     cancel(target: DetachedTabTarget, ticket?: string): Promise<null>;
     flushed(requestId: number, success: boolean): Promise<null>;
     onChanged(listener: (states: DetachedTabState[]) => void): () => void;
+    onClose(listener: (target: DetachedTabTarget) => void): () => void;
     onReturn(
       listener: (value: { target: DetachedTabTarget; activate: boolean }) => void,
     ): () => void;
@@ -1329,15 +1335,20 @@ const desktopApi: HearthDesktopApi = {
     focus: (target) => ipcRenderer.invoke('hearth:detached-tabs:focus', target),
     relocate: (source, destination) =>
       ipcRenderer.invoke('hearth:detached-tabs:relocate', source, destination),
+    setHeaderRegions: (target, regions) =>
+      ipcRenderer.invoke('hearth:detached-tabs:header-regions', target, regions),
     control: (target, action) => ipcRenderer.invoke('hearth:detached-tabs:control', target, action),
     restore: (target, activate) =>
       ipcRenderer.invoke('hearth:detached-tabs:restore', target, activate),
     ready: (target, ticket) => ipcRenderer.invoke('hearth:detached-tabs:ready', target, ticket),
     returned: (target, success = true) =>
       ipcRenderer.invoke('hearth:detached-tabs:returned', target, success),
+    setClosing: (target, closing) =>
+      ipcRenderer.invoke('hearth:detached-tabs:closing', target, closing),
     cancel: (target, ticket) => ipcRenderer.invoke('hearth:detached-tabs:cancel', target, ticket),
     flushed: (id, success) => ipcRenderer.invoke('hearth:detached-tabs:flushed', id, success),
     onChanged: (listener) => detachedListener('hearth:detached-tabs:changed', listener),
+    onClose: (listener) => detachedListener('hearth:detached-tabs:close', listener),
     onReturn: (listener) => detachedListener('hearth:detached-tabs:return', listener),
     onNotification: (listener) => detachedListener('hearth:detached-tabs:notification', listener),
     onFreeze: (listener) => detachedListener('hearth:detached-tabs:freeze', listener),

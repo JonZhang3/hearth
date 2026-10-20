@@ -340,6 +340,7 @@ test('relocation commits its destination before a delayed native state event', a
         detachedTabs: {
           relocate: async () => undefined,
           onChanged: (callback: (states: DetachedTabState[]) => void) => callback(states),
+          onClose: () => undefined,
           onReturn: () => undefined,
           onNotification: () => undefined,
           onFreeze: () => undefined,
@@ -494,3 +495,182 @@ for (const operation of [
     });
   }
 }
+
+test('closing a background Chat Tab preserves its running turn and Main selection', async () => {
+  const { session, other } = setup();
+  const thread = ChatThreadSchema.parse({
+    id: threadId,
+    workspaceId,
+    title: 'Running Chat',
+    providerInstanceId: 'codex',
+    modelId: 'model',
+    runtimeMode: 'provider-default',
+    interactionMode: 'default',
+    messageCount: 1,
+    configurationLocked: true,
+    draft: '',
+    status: 'running',
+    activeTurnId: 'active-turn',
+    createdAt: new Date(0).toISOString(),
+    updatedAt: new Date(0).toISOString(),
+  });
+  const chat = {
+    id: 'running-chat',
+    kind: 'chat' as const,
+    status: 'ready' as const,
+    workspaceId,
+    threadId,
+    title: 'Running Chat',
+    createdAt: thread.createdAt,
+  };
+  useAppStore.setState({
+    workspaceSessions: {
+      ...useAppStore.getState().workspaceSessions,
+      [workspaceId]: insertWorkspaceTab(session, chat),
+    },
+    chatThreads: {
+      [threadId]: {
+        snapshot: { thread, messages: [], activities: [], snapshotSequence: 0 },
+        draft: '',
+        draftDirty: false,
+        draftSaving: false,
+        loading: false,
+        observedSequence: 0,
+      },
+    },
+  });
+  let interrupted = false;
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    value: {
+      hearth: {
+        updateWorkspaceSession: async (value: WorkspaceSession) => value,
+        chat: {
+          interrupt: async () => {
+            interrupted = true;
+            throw new Error('Must not interrupt');
+          },
+        },
+      },
+    },
+  });
+  await useAppStore.getState().closeTab(chat.id, false, workspaceId);
+  expect(interrupted).toBe(false);
+  expect(useAppStore.getState().workspaceSession).toBe(other);
+  expect(
+    useAppStore.getState().workspaceSessions[workspaceId]?.tabs.some((tab) => tab.id === chat.id),
+  ).toBe(false);
+  expect(useAppStore.getState().chatThreads[threadId]?.snapshot?.thread.activeTurnId).toBe(
+    'active-turn',
+  );
+});
+
+test('Terminal confirmation closes its original Workspace even when Main displays another', async () => {
+  const { other } = setup();
+  const requests: Array<{ workspaceId: WorkspaceId; confirmedRunningProcess: boolean }> = [];
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    value: {
+      hearth: {
+        updateWorkspaceSession: async (value: WorkspaceSession) => value,
+        terminal: {
+          closeTab: async (input: (typeof requests)[number]) => {
+            requests.push(input);
+            return input.confirmedRunningProcess
+              ? { status: 'closed' }
+              : { status: 'confirmation-required', processes: [] };
+          },
+        },
+      },
+    },
+  });
+  await useAppStore.getState().closeTab('terminal', false, workspaceId);
+  expect(useAppStore.getState().terminalCloseConfirmation?.workspaceId).toBe(workspaceId);
+  expect(useAppStore.getState().workspaceSessions[workspaceId]?.tabs).toHaveLength(1);
+  await useAppStore.getState().confirmTerminalClose();
+  expect(requests.map((request) => request.workspaceId)).toEqual([workspaceId, workspaceId]);
+  expect(useAppStore.getState().workspaceSessions[workspaceId]?.tabs).toHaveLength(0);
+  expect(useAppStore.getState().workspaceSession).toBe(other);
+});
+
+test('a failed background Tab save restores the Tab without selecting its Workspace', async () => {
+  const { other } = setup();
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    value: {
+      hearth: {
+        updateWorkspaceSession: async () => {
+          throw new Error('Save failed');
+        },
+        terminal: { closeTab: async () => ({ status: 'closed' }) },
+      },
+    },
+  });
+  await useAppStore.getState().closeTab('terminal', false, workspaceId);
+  expect(
+    useAppStore
+      .getState()
+      .workspaceSessions[workspaceId]?.tabs.some((tab) => tab.id === 'terminal'),
+  ).toBe(true);
+  expect(useAppStore.getState().workspaceSession).toBe(other);
+  expect(useAppStore.getState().workspaceError).toBe('Save failed');
+});
+
+test('failed detached close keeps content in its child throughout persistence', async () => {
+  const { other } = setup();
+  const { tabWindows, tabSurfaces, tabTargetKey } =
+    await import('../src/renderer/features/detached-tabs/tab-hosts');
+  const target = { workspaceId, tabId: 'terminal' };
+  const key = tabTargetKey(target);
+  const child = { closed: false } as Window;
+  // No DOM adoption APIs: touching them before a successful save must fail this test.
+  const container = { style: { visibility: '' } } as HTMLElement;
+  tabWindows.set(key, child);
+  tabSurfaces.set(key, {
+    container,
+  } as import('../src/renderer/features/detached-tabs/tab-hosts').TabSurface);
+  let rejectSave!: (error: Error) => void;
+  const closing: boolean[] = [];
+  let destroyed = false;
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    value: {
+      hearth: {
+        updateWorkspaceSession: () =>
+          new Promise((_resolve, reject) => {
+            rejectSave = reject;
+          }),
+        terminal: { closeTab: async () => ({ status: 'closed' }) },
+        detachedTabs: {
+          setClosing: async (_target: unknown, value: boolean) => {
+            closing.push(value);
+          },
+          cancel: async () => {
+            destroyed = true;
+          },
+        },
+      },
+    },
+  });
+  try {
+    const operation = useAppStore.getState().closeTab('terminal', false, workspaceId);
+    await tick();
+    expect(closing).toEqual([true]);
+    expect(container.style.visibility).toBe('');
+    expect(destroyed).toBe(false);
+    rejectSave(new Error('Save failed'));
+    await operation;
+    expect(closing).toEqual([true, false]);
+    expect(container.style.visibility).toBe('');
+    expect(destroyed).toBe(false);
+    expect(useAppStore.getState().workspaceSession).toBe(other);
+    expect(
+      useAppStore
+        .getState()
+        .workspaceSessions[workspaceId]?.tabs.some((tab) => tab.id === 'terminal'),
+    ).toBe(true);
+  } finally {
+    tabWindows.delete(key);
+    tabSurfaces.delete(key);
+  }
+});

@@ -1,3 +1,10 @@
+// Visible window automation is opt-in; use test:tabs for routine headless regression.
+if (process.env.HEARTH_RUN_WINDOW_TESTS !== '1') {
+  console.log(
+    'Skipped visible window tests. Use bun run test:tabs:native, test:tabs:spaces or test:tabs:ui.',
+  );
+  process.exit(0);
+}
 // Requires the desktop Vite server at http://127.0.0.1:5197.
 // Run without concurrent builds or source edits: Fast Refresh intentionally recreates effects.
 const { app, BrowserWindow, ipcMain } = require('electron');
@@ -25,6 +32,12 @@ process.on('uncaughtException', (error) => {
   console.error(error);
   app.exit(1);
 });
+if (process.platform === 'darwin') {
+  execFileSync('node', [path.join(__dirname, '../scripts/build-window-header-macos.cjs')], {
+    stdio: 'inherit',
+  });
+  app.setAppPath(path.join(__dirname, '..'));
+}
 const { DetachedTabManager } = require(path.join(dir, 'manager.cjs'));
 const contracts = require(path.join(dir, 'contracts.cjs'));
 const now = new Date().toISOString();
@@ -207,6 +220,12 @@ app
       'relocate',
     ])
       handle(`hearth:detached-tabs:${name}`, (_event, ...args) => manager[name](...args));
+    handle('hearth:detached-tabs:closing', (_event, target, closing) =>
+      manager.setClosing(target, closing),
+    );
+    handle('hearth:detached-tabs:header-regions', (_event, target, regions) =>
+      manager.setHeaderRegions(target, contracts.DetachedHeaderRegionsSchema.parse(regions)),
+    );
     handle('hearth:detached-tabs:focus-main', () => manager.focusMain());
     handle('hearth:detached-tabs:list', () => manager.list());
     handle('hearth:detached-tabs:flushed', (event, id, success) => manager.flushed(id, success));
@@ -1020,10 +1039,7 @@ app
               (await child.webContents.capturePage()).toPNG(),
             );
           if (tabId === 'terminal' && cycle === 4) await openTerminalTitle(child);
-          if (cycle % 2) {
-            child.close();
-            for (let attempt = 0; manager.size && attempt < 100; attempt++) await wait(10);
-          } else await manager.restore(target, true);
+          await manager.restore(target, true);
           assert.equal(manager.size, 0);
           checks++;
           if (tabId === 'terminal' && cycle === 4) {
@@ -1075,6 +1091,17 @@ app
       thread.draft = '';
       delete thread.draftDocument;
       messages.length = 0;
+      await run(`window.fixture.store.setState(state => {
+        const source = state.projects[0];
+        const destination = source.workspaces.find(workspace => workspace.id === 'fixture-other');
+        return {projects: [
+          ...state.projects.map(project => ({
+            ...project, workspaces: project.workspaces.filter(workspace => workspace.id !== 'fixture-other')
+          })),
+          {...source, id: 'other-project', name: 'Other project',
+            workspaces: [{...destination, projectId: 'other-project'}]}
+        ]};
+      })`);
       await run(
         `window.fixture.store.setState(state=>({chatThreads:{...state.chatThreads,thread:{...state.chatThreads.thread,draft:'',draftDocument:undefined,snapshot:{...state.chatThreads.thread.snapshot,thread:${JSON.stringify(thread)},messages:[],activities:[]}}}}))`,
       );
@@ -1121,8 +1148,40 @@ app
       );
       checks++;
       await manager.restore({ workspaceId: 'fixture-other', tabId: 'chat' }, true);
+      for (let attempt = 0; manager.size && attempt < 100; attempt++) await wait(10);
+      assert.equal(manager.size, 0, 'return action restores the relocated Chat');
+      assert.equal(
+        await run('window.fixture.store.getState().workspaceSession.workspaceId'),
+        'fixture-other',
+        'return action selects the destination Workspace',
+      );
+      assert.equal(
+        await run('window.fixture.store.getState().workspaceSession.activeTabId'),
+        'chat',
+      );
+      assert.equal(
+        await run('window.fixture.store.getState().application.currentProjectId'),
+        'other-project',
+      );
+      assert.ok(
+        await run(`{
+          const surface = document.querySelector('[data-workspace-retained-surface="chat"]');
+          surface && !surface.inert && getComputedStyle(surface).visibility === 'visible';
+        }`),
+        'relocated Chat stays ready and visible after returning to Main',
+      );
+      checks += 5;
       await run("window.fixture.open({workspaceId:'fixture-other',tabId:'chat'})");
-      await run("window.fixture.store.getState().closeTab('chat')");
+      BrowserWindow.getAllWindows()
+        .find((window) => window !== main)
+        .close();
+      for (let attempt = 0; manager.size && attempt < 100; attempt++) await wait(10);
+      assert.equal(
+        await run(
+          "window.fixture.store.getState().workspaceSessions['fixture-other'].tabs.some(tab => tab.id === 'chat')",
+        ),
+        false,
+      );
       assert.equal(
         manager.size,
         0,

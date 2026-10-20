@@ -1155,6 +1155,13 @@ function registerDesktopHandlers(): void {
     detachedTabs.focus(DetachedTabTargetSchema.parse(input));
     return null;
   });
+  handleDesktopInvoke('hearth:detached-tabs:header-regions', (_event, input, regions) => {
+    detachedTabs.setHeaderRegions(
+      DetachedTabTargetSchema.parse(input),
+      DetachedHeaderRegionsSchema.parse(regions),
+    );
+    return null;
+  });
   handleDesktopInvoke('hearth:detached-tabs:control', (_event, input, action) => {
     detachedTabs.control(DetachedTabTargetSchema.parse(input), action);
     return null;
@@ -1171,6 +1178,11 @@ function registerDesktopHandlers(): void {
   });
   handleDesktopInvoke('hearth:detached-tabs:returned', (_event, input, success) => {
     detachedTabs.returned(DetachedTabTargetSchema.parse(input), success !== false);
+    return null;
+  });
+  handleDesktopInvoke('hearth:detached-tabs:closing', (_event, input, closing) => {
+    if (typeof closing !== 'boolean') throw new Error('Invalid closing state.');
+    detachedTabs.setClosing(DetachedTabTargetSchema.parse(input), closing);
     return null;
   });
   handleDesktopInvoke('hearth:detached-tabs:cancel', (_event, input, ticket) => {
@@ -3233,4 +3245,4 @@ app.on('before-quit', (event) => {
 });
 import { registerSimulatorHandlers } from './simulator-handlers';
 import { DetachedTabManager } from './detached-tab-manager';
-import { DetachedTabTargetSchema } from '@hearth/contracts';
+import { DetachedHeaderRegionsSchema, DetachedTabTargetSchema } from '@hearth/contracts';

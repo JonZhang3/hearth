@@ -1,3 +1,5 @@
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 import { createRequire } from 'node:module';
 
@@ -6,6 +8,19 @@ const requireFromRuntime = createRequire(
 );
 
 export default defineConfig({
+  plugins: [
+    {
+      name: 'native-window-header',
+      buildStart() {
+        if (process.platform === 'darwin')
+          execFileSync(
+            process.execPath,
+            [fileURLToPath(new URL('./scripts/build-window-header-macos.cjs', import.meta.url))],
+            { stdio: 'inherit' },
+          );
+      },
+    },
+  ],
   build: {
     rollupOptions: {
       // Native modules stay outside the bundle; optional CPU probing uses its JavaScript fallback.

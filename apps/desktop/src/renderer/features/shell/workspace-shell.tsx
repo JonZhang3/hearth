@@ -1,3 +1,5 @@
+import { HostEnvironmentContext } from '@hearth/ui/lib/host-environment';
+import { tabSurfaces, tabTargetKey } from '../detached-tabs/tab-hosts';
 import { ChatProviderTabIcon, TerminalAgentTabIcon } from './workspace-agent-tab-icon';
 import { SimulatorSidebarPanel } from '../simulator/simulator-panel';
 import {
@@ -1105,37 +1107,50 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-      <Dialog
-        open={Boolean(model.terminalCloseConfirmation)}
-        onOpenChange={(open) => {
-          if (!open) model.cancelTerminalClose();
-        }}
+      <HostEnvironmentContext.Provider
+        value={
+          model.terminalCloseConfirmation?.workspaceId
+            ? tabSurfaces.get(
+                tabTargetKey({
+                  workspaceId: model.terminalCloseConfirmation.workspaceId,
+                  tabId: model.terminalCloseConfirmation.tabId,
+                }),
+              )?.host
+            : undefined
+        }
       >
-        <DialogContent closeLabel={t('common.close')}>
-          <DialogHeader>
-            <DialogTitle>{t('terminal.closeTitle')}</DialogTitle>
-            <DialogDescription>{t('terminal.closeDescription')}</DialogDescription>
-          </DialogHeader>
-          <div className="flex flex-col gap-2">
-            {model.terminalCloseConfirmation?.processes.map((process) => (
-              <div key={process.sessionId} className="font-medium">
-                {t('terminal.processLocation', {
-                  process: process.processName ?? t('terminal.name'),
-                  location: terminalLocationName(process.cwd),
-                })}
-              </div>
-            ))}
-          </div>
-          <DialogFooter>
-            <DialogClose asChild>
-              <Button variant="outline">{t('common.cancel')}</Button>
-            </DialogClose>
-            <Button variant="destructive" onClick={() => void model.confirmTerminalClose()}>
-              {t('terminal.stopAndClose')}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+        <Dialog
+          open={Boolean(model.terminalCloseConfirmation)}
+          onOpenChange={(open) => {
+            if (!open) model.cancelTerminalClose();
+          }}
+        >
+          <DialogContent closeLabel={t('common.close')}>
+            <DialogHeader>
+              <DialogTitle>{t('terminal.closeTitle')}</DialogTitle>
+              <DialogDescription>{t('terminal.closeDescription')}</DialogDescription>
+            </DialogHeader>
+            <div className="flex flex-col gap-2">
+              {model.terminalCloseConfirmation?.processes.map((process) => (
+                <div key={process.sessionId} className="font-medium">
+                  {t('terminal.processLocation', {
+                    process: process.processName ?? t('terminal.name'),
+                    location: terminalLocationName(process.cwd),
+                  })}
+                </div>
+              ))}
+            </div>
+            <DialogFooter>
+              <DialogClose asChild>
+                <Button variant="outline">{t('common.cancel')}</Button>
+              </DialogClose>
+              <Button variant="destructive" onClick={() => void model.confirmTerminalClose()}>
+                {t('terminal.stopAndClose')}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      </HostEnvironmentContext.Provider>
       <Dialog
         open={Boolean(model.chatCloseConfirmation)}
         onOpenChange={(open) => {

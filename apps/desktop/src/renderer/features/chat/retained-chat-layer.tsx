@@ -23,6 +23,9 @@ interface RetainedChatLayerProps {
   workbenchVisible: boolean;
 }
 
+// Readiness belongs to the mounted Chat, which survives Workspace relocation.
+const viewportKey = ({ tab }: RetainedChatView) => `${tab.id}\0${tab.threadId}`;
+
 /** Keeps recently visible Chat DOM and virtualizer measurements alive across Workspace switches. */
 function RetainedChatLayerComponent({
   projects,
@@ -32,6 +35,7 @@ function RetainedChatLayerComponent({
 }: RetainedChatLayerProps) {
   const detached = useDetachedTabs((state) => state.states);
   const sessions = useAppStore((state) => state.workspaceSessions);
+  const pendingClosures = useAppStore((state) => state.pendingTabClosures);
   const [retained, setRetained] = useState<Map<string, RetainedChatView>>(() => new Map());
   const [readyKeys, setReadyKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [, setRetentionRevision] = useState(0);
@@ -86,6 +90,10 @@ function RetainedChatLayerComponent({
           closedTabIds,
         );
     }
+    // A failed close must recover the same live surface, even after an optimistic Tab removal.
+    for (const [key, view] of retained)
+      if (pendingClosures[view.tab.id] && validWorkspaceIds.has(view.workspaceId))
+        next.set(key, view);
     return next;
   }, [
     closedTabIds,
@@ -96,6 +104,7 @@ function RetainedChatLayerComponent({
     visibleTabIds,
     sessions,
     detached,
+    pendingClosures,
   ]);
 
   useEffect(() => {
@@ -157,7 +166,7 @@ function RetainedChatLayerComponent({
   }, [nextExpiry]);
 
   useEffect(() => {
-    const validKeys = new Set(views.keys());
+    const validKeys = new Set([...views.values()].map(viewportKey));
     setReadyKeys((current) => {
       const next = new Set([...current].filter((key) => validKeys.has(key)));
       return next.size === current.size ? current : next;
@@ -172,7 +181,7 @@ function RetainedChatLayerComponent({
     <>
       {[...views.values()].map((view) => {
         const visible = visibleKeys.has(view.key);
-        const ready = readyKeys.has(view.key);
+        const ready = readyKeys.has(viewportKey(view));
         return (
           <TabSurface
             key={view.tab.id}
@@ -192,7 +201,7 @@ function RetainedChatLayerComponent({
               key={view.tab.threadId}
               tab={view.tab}
               foregroundActive={visible}
-              onViewportReady={() => markReady(view.key)}
+              onViewportReady={() => markReady(viewportKey(view))}
             />
           </TabSurface>
         );

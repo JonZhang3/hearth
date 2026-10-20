@@ -1,7 +1,8 @@
-import type { TerminalCloseGuardResult, WorkspaceSession } from '@hearth/contracts';
+import type { TerminalCloseGuardResult, WorkspaceSession, WorkspaceId } from '@hearth/contracts';
 import { removeWorkspaceTabFromSession } from '@hearth/core';
 
 export interface TerminalCloseConfirmation {
+  workspaceId?: WorkspaceId;
   tabId: string;
   processes: TerminalCloseGuardResult[];
 }

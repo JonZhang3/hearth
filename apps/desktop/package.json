@@ -31,6 +31,7 @@
     "@electron-forge/plugin-vite": "7.11.2",
     "@electron-forge/shared-types": "7.11.2",
     "@electron/fuses": "1.8.0",
+    "@pierre/vscode-icons": "0.0.9",
     "@tailwindcss/typography": "0.5.19",
     "@tailwindcss/vite": "4.3.3",
     "@types/electron-squirrel-startup": "1.0.2",
@@ -38,8 +39,8 @@
     "@types/react": "19.1.17",
     "@types/react-dom": "19.1.11",
     "@vitejs/plugin-react": "4.3.4",
-    "@pierre/vscode-icons": "0.0.9",
     "electron": "43.4.1",
+    "node-api-headers": "^1.9.0",
     "ts-node": "10.9.2",
     "typescript": "7.0.2",
     "vite": "5.4.21"

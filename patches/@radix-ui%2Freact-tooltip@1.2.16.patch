@@ -1,0 +1,289 @@
+diff --git a/node_modules/@radix-ui/react-tooltip/.bun-tag-dd27af86185d4878 b/.bun-tag-dd27af86185d4878
+new file mode 100644
+index 0000000000000000000000000000000000000000..e69de29bb2d1d6434b8b29ae775ad8c2e48c5391
+diff --git a/dist/index.d.mts b/dist/index.d.mts
+index c89a9e709715d9b48f0e883c5265c917c1da6e9f..af01099e99bbd41ef16721a143f5a5c378c9917f 100644
+--- a/dist/index.d.mts
++++ b/dist/index.d.mts
+@@ -26,6 +26,8 @@ interface TooltipProviderProps {
+ }
+ declare const TooltipProvider: React.FC<TooltipProviderProps>;
+ interface TooltipProps {
++    /** The document hosting a shared Renderer Portal. */
++    ownerDocument?: Document;
+     children?: React.ReactNode;
+     open?: boolean;
+     defaultOpen?: boolean;
+diff --git a/dist/index.d.ts b/dist/index.d.ts
+index c89a9e709715d9b48f0e883c5265c917c1da6e9f..af01099e99bbd41ef16721a143f5a5c378c9917f 100644
+--- a/dist/index.d.ts
++++ b/dist/index.d.ts
+@@ -26,6 +26,8 @@ interface TooltipProviderProps {
+ }
+ declare const TooltipProvider: React.FC<TooltipProviderProps>;
+ interface TooltipProps {
++    /** The document hosting a shared Renderer Portal. */
++    ownerDocument?: Document;
+     children?: React.ReactNode;
+     open?: boolean;
+     defaultOpen?: boolean;
+diff --git a/dist/index.js b/dist/index.js
+index 0fd24d22e5030c52269d146fd3553b60670a776c..3c8fac332db400e57304ae0f2b69ef4723a5e693 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -125,12 +125,14 @@ var Tooltip = /* @__PURE__ */ __name((props) => {
+     open: openProp,
+     defaultOpen,
+     onOpenChange,
++    ownerDocument: ownerDocumentProp,
+     disableHoverableContent: disableHoverableContentProp,
+     delayDuration: delayDurationProp
+   } = props;
+   const providerContext = useTooltipProviderContext(TOOLTIP_NAME, props.__scopeTooltip);
+   const popperScope = usePopperScope(__scopeTooltip);
+   const [trigger, setTrigger] = React.useState(null);
++  const ownerDocument = ownerDocumentProp ?? trigger?.ownerDocument ?? globalThis.document;
+   const [contentIdState, setContentId] = React.useState(void 0);
+   const generatedContentId = (0, import_react_id.useId)();
+   const openTimerRef = React.useRef(0);
+@@ -143,7 +145,7 @@ var Tooltip = /* @__PURE__ */ __name((props) => {
+     onChange: /* @__PURE__ */ __name((open2) => {
+       if (open2) {
+         providerContext.onOpen();
+-        document.dispatchEvent(new CustomEvent(TOOLTIP_OPEN));
++        ownerDocument.dispatchEvent(new (ownerDocument.defaultView?.CustomEvent ?? CustomEvent)(TOOLTIP_OPEN));
+       } else {
+         providerContext.onClose();
+       }
+@@ -192,6 +194,7 @@ var Tooltip = /* @__PURE__ */ __name((props) => {
+       stateAttribute,
+       trigger,
+       onTriggerChange: setTrigger,
++      ownerDocument,
+       onTriggerEnter: React.useCallback(() => {
+         if (providerContext.isOpenDelayedRef.current) handleDelayedOpen();
+         else handleOpen();
+@@ -220,12 +223,17 @@ var TooltipTrigger = /* @__PURE__ */ React.forwardRef(
+     const popperScope = usePopperScope(__scopeTooltip);
+     const ref = React.useRef(null);
+     const composedRefs = (0, import_react_compose_refs.useComposedRefs)(forwardedRef, ref, context.onTriggerChange);
++    const ownerDocument = context.ownerDocument;
+     const isPointerDownRef = React.useRef(false);
+     const hasPointerMoveOpenedRef = React.useRef(false);
+     const handlePointerUp = React.useCallback(() => isPointerDownRef.current = false, []);
+     React.useEffect(() => {
+-      return () => document.removeEventListener("pointerup", handlePointerUp);
+-    }, [handlePointerUp]);
++      return () => {
++        ownerDocument.removeEventListener("pointerup", handlePointerUp);
++        isPointerDownRef.current = false;
++        hasPointerMoveOpenedRef.current = false;
++      };
++    }, [handlePointerUp, ownerDocument]);
+     return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(PopperPrimitive.Anchor, { asChild: true, ...popperScope, children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+       import_react_primitive.Primitive.button,
+       {
+@@ -249,7 +257,7 @@ var TooltipTrigger = /* @__PURE__ */ React.forwardRef(
+             context.onClose();
+           }
+           isPointerDownRef.current = true;
+-          document.addEventListener("pointerup", handlePointerUp, { once: true });
++          ownerDocument.addEventListener("pointerup", handlePointerUp, { once: true });
+         }),
+         onFocus: (0, import_primitive.composeEventHandlers)(props.onFocus, () => {
+           if (!isPointerDownRef.current) context.onOpen();
+@@ -284,7 +292,7 @@ var TooltipContentHoverable = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ _
+   const ref = React.useRef(null);
+   const composedRefs = (0, import_react_compose_refs.useComposedRefs)(forwardedRef, ref);
+   const [pointerGraceArea, setPointerGraceArea] = React.useState(null);
+-  const { trigger, onClose } = context;
++  const { trigger, onClose, ownerDocument } = context;
+   const content = ref.current;
+   const { onPointerInTransitChange } = providerContext;
+   const handleRemoveGraceArea = React.useCallback(() => {
+@@ -306,7 +314,7 @@ var TooltipContentHoverable = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ _
+   );
+   React.useEffect(() => {
+     return () => handleRemoveGraceArea();
+-  }, [handleRemoveGraceArea]);
++  }, [handleRemoveGraceArea, ownerDocument]);
+   React.useEffect(() => {
+     if (trigger && content) {
+       const handleTriggerLeave = /* @__PURE__ */ __name((event) => handleCreateGraceArea(event, content), "handleTriggerLeave");
+@@ -333,10 +341,10 @@ var TooltipContentHoverable = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ _
+           onClose();
+         }
+       }, "handleTrackPointerGrace");
+-      document.addEventListener("pointermove", handleTrackPointerGrace);
+-      return () => document.removeEventListener("pointermove", handleTrackPointerGrace);
++      ownerDocument.addEventListener("pointermove", handleTrackPointerGrace);
++      return () => ownerDocument.removeEventListener("pointermove", handleTrackPointerGrace);
+     }
+-  }, [trigger, content, pointerGraceArea, onClose, handleRemoveGraceArea]);
++  }, [trigger, content, pointerGraceArea, onClose, handleRemoveGraceArea, ownerDocument]);
+   return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(TooltipContentImpl, { ...props, ref: composedRefs });
+ }, "TooltipContentHoverable"));
+ var Slottable = (0, import_react_slot.createSlottable)("TooltipContent");
+@@ -354,22 +362,23 @@ var TooltipContentImpl = /* @__PURE__ */ React.forwardRef(
+     } = props;
+     const context = useTooltipContext(CONTENT_NAME, __scopeTooltip);
+     const popperScope = usePopperScope(__scopeTooltip);
+-    const { onClose } = context;
++    const { onClose, ownerDocument } = context;
+     React.useEffect(() => {
+-      document.addEventListener(TOOLTIP_OPEN, onClose);
+-      return () => document.removeEventListener(TOOLTIP_OPEN, onClose);
+-    }, [onClose]);
++      ownerDocument.addEventListener(TOOLTIP_OPEN, onClose);
++      return () => ownerDocument.removeEventListener(TOOLTIP_OPEN, onClose);
++    }, [onClose, ownerDocument]);
+     React.useEffect(() => {
+-      if (context.trigger) {
++      const ownerWindow = ownerDocument.defaultView;
++      if (context.trigger && ownerWindow) {
+         const handleScroll = /* @__PURE__ */ __name((event) => {
+-          if (event.target instanceof Node && event.target.contains(context.trigger)) {
++          if (event.target instanceof ownerWindow.Node && event.target.contains(context.trigger)) {
+             onClose();
+           }
+         }, "handleScroll");
+-        window.addEventListener("scroll", handleScroll, { capture: true });
+-        return () => window.removeEventListener("scroll", handleScroll, { capture: true });
++        ownerWindow.addEventListener("scroll", handleScroll, { capture: true });
++        return () => ownerWindow.removeEventListener("scroll", handleScroll, { capture: true });
+       }
+-    }, [context.trigger, onClose]);
++    }, [context.trigger, onClose, ownerDocument]);
+     const { setContentId } = context;
+     (0, import_react_use_layout_effect.useLayoutEffect)(() => {
+       setContentId(idProp);
+diff --git a/dist/index.mjs b/dist/index.mjs
+index 073c04431b4d9dba896f13d64afcc99476d0bf87..75fb9f0fc4bcce9b6c2dd0a5b23ab9f27cf99d8a 100644
+--- a/dist/index.mjs
++++ b/dist/index.mjs
+@@ -79,12 +79,14 @@ var Tooltip = /* @__PURE__ */ __name((props) => {
+     open: openProp,
+     defaultOpen,
+     onOpenChange,
++    ownerDocument: ownerDocumentProp,
+     disableHoverableContent: disableHoverableContentProp,
+     delayDuration: delayDurationProp
+   } = props;
+   const providerContext = useTooltipProviderContext(TOOLTIP_NAME, props.__scopeTooltip);
+   const popperScope = usePopperScope(__scopeTooltip);
+   const [trigger, setTrigger] = React.useState(null);
++  const ownerDocument = ownerDocumentProp ?? trigger?.ownerDocument ?? globalThis.document;
+   const [contentIdState, setContentId] = React.useState(void 0);
+   const generatedContentId = useId();
+   const openTimerRef = React.useRef(0);
+@@ -97,7 +99,7 @@ var Tooltip = /* @__PURE__ */ __name((props) => {
+     onChange: /* @__PURE__ */ __name((open2) => {
+       if (open2) {
+         providerContext.onOpen();
+-        document.dispatchEvent(new CustomEvent(TOOLTIP_OPEN));
++        ownerDocument.dispatchEvent(new (ownerDocument.defaultView?.CustomEvent ?? CustomEvent)(TOOLTIP_OPEN));
+       } else {
+         providerContext.onClose();
+       }
+@@ -146,6 +148,7 @@ var Tooltip = /* @__PURE__ */ __name((props) => {
+       stateAttribute,
+       trigger,
+       onTriggerChange: setTrigger,
++      ownerDocument,
+       onTriggerEnter: React.useCallback(() => {
+         if (providerContext.isOpenDelayedRef.current) handleDelayedOpen();
+         else handleOpen();
+@@ -174,12 +177,17 @@ var TooltipTrigger = /* @__PURE__ */ React.forwardRef(
+     const popperScope = usePopperScope(__scopeTooltip);
+     const ref = React.useRef(null);
+     const composedRefs = useComposedRefs(forwardedRef, ref, context.onTriggerChange);
++    const ownerDocument = context.ownerDocument;
+     const isPointerDownRef = React.useRef(false);
+     const hasPointerMoveOpenedRef = React.useRef(false);
+     const handlePointerUp = React.useCallback(() => isPointerDownRef.current = false, []);
+     React.useEffect(() => {
+-      return () => document.removeEventListener("pointerup", handlePointerUp);
+-    }, [handlePointerUp]);
++      return () => {
++        ownerDocument.removeEventListener("pointerup", handlePointerUp);
++        isPointerDownRef.current = false;
++        hasPointerMoveOpenedRef.current = false;
++      };
++    }, [handlePointerUp, ownerDocument]);
+     return /* @__PURE__ */ jsx(PopperPrimitive.Anchor, { asChild: true, ...popperScope, children: /* @__PURE__ */ jsx(
+       Primitive.button,
+       {
+@@ -203,7 +211,7 @@ var TooltipTrigger = /* @__PURE__ */ React.forwardRef(
+             context.onClose();
+           }
+           isPointerDownRef.current = true;
+-          document.addEventListener("pointerup", handlePointerUp, { once: true });
++          ownerDocument.addEventListener("pointerup", handlePointerUp, { once: true });
+         }),
+         onFocus: composeEventHandlers(props.onFocus, () => {
+           if (!isPointerDownRef.current) context.onOpen();
+@@ -238,7 +246,7 @@ var TooltipContentHoverable = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ _
+   const ref = React.useRef(null);
+   const composedRefs = useComposedRefs(forwardedRef, ref);
+   const [pointerGraceArea, setPointerGraceArea] = React.useState(null);
+-  const { trigger, onClose } = context;
++  const { trigger, onClose, ownerDocument } = context;
+   const content = ref.current;
+   const { onPointerInTransitChange } = providerContext;
+   const handleRemoveGraceArea = React.useCallback(() => {
+@@ -260,7 +268,7 @@ var TooltipContentHoverable = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ _
+   );
+   React.useEffect(() => {
+     return () => handleRemoveGraceArea();
+-  }, [handleRemoveGraceArea]);
++  }, [handleRemoveGraceArea, ownerDocument]);
+   React.useEffect(() => {
+     if (trigger && content) {
+       const handleTriggerLeave = /* @__PURE__ */ __name((event) => handleCreateGraceArea(event, content), "handleTriggerLeave");
+@@ -287,10 +295,10 @@ var TooltipContentHoverable = /* @__PURE__ */ React.forwardRef(/* @__PURE__ */ _
+           onClose();
+         }
+       }, "handleTrackPointerGrace");
+-      document.addEventListener("pointermove", handleTrackPointerGrace);
+-      return () => document.removeEventListener("pointermove", handleTrackPointerGrace);
++      ownerDocument.addEventListener("pointermove", handleTrackPointerGrace);
++      return () => ownerDocument.removeEventListener("pointermove", handleTrackPointerGrace);
+     }
+-  }, [trigger, content, pointerGraceArea, onClose, handleRemoveGraceArea]);
++  }, [trigger, content, pointerGraceArea, onClose, handleRemoveGraceArea, ownerDocument]);
+   return /* @__PURE__ */ jsx(TooltipContentImpl, { ...props, ref: composedRefs });
+ }, "TooltipContentHoverable"));
+ var Slottable = createSlottable("TooltipContent");
+@@ -308,22 +316,23 @@ var TooltipContentImpl = /* @__PURE__ */ React.forwardRef(
+     } = props;
+     const context = useTooltipContext(CONTENT_NAME, __scopeTooltip);
+     const popperScope = usePopperScope(__scopeTooltip);
+-    const { onClose } = context;
++    const { onClose, ownerDocument } = context;
+     React.useEffect(() => {
+-      document.addEventListener(TOOLTIP_OPEN, onClose);
+-      return () => document.removeEventListener(TOOLTIP_OPEN, onClose);
+-    }, [onClose]);
++      ownerDocument.addEventListener(TOOLTIP_OPEN, onClose);
++      return () => ownerDocument.removeEventListener(TOOLTIP_OPEN, onClose);
++    }, [onClose, ownerDocument]);
+     React.useEffect(() => {
+-      if (context.trigger) {
++      const ownerWindow = ownerDocument.defaultView;
++      if (context.trigger && ownerWindow) {
+         const handleScroll = /* @__PURE__ */ __name((event) => {
+-          if (event.target instanceof Node && event.target.contains(context.trigger)) {
++          if (event.target instanceof ownerWindow.Node && event.target.contains(context.trigger)) {
+             onClose();
+           }
+         }, "handleScroll");
+-        window.addEventListener("scroll", handleScroll, { capture: true });
+-        return () => window.removeEventListener("scroll", handleScroll, { capture: true });
++        ownerWindow.addEventListener("scroll", handleScroll, { capture: true });
++        return () => ownerWindow.removeEventListener("scroll", handleScroll, { capture: true });
+       }
+-    }, [context.trigger, onClose]);
++    }, [context.trigger, onClose, ownerDocument]);
+     const { setContentId } = context;
+     useLayoutEffect(() => {
+       setContentId(idProp);

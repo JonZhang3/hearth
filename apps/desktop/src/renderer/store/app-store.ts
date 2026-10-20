@@ -1,4 +1,9 @@
-import { tabSurfaces, tabWindows, tabTargetKey } from '../features/detached-tabs/tab-hosts';
+import {
+  moveTabSurface,
+  tabSurfaces,
+  tabWindows,
+  tabTargetKey,
+} from '../features/detached-tabs/tab-hosts';
 import { browserWebsiteUrl } from '../features/browser/browser-link';
 import { userErrorMessage } from '../user-error-message';
 import type {
@@ -371,7 +376,11 @@ interface WorkspaceSlice {
   pinTab(tabId: string): Promise<void>;
   selectTerminalPane(workspaceId: WorkspaceId, tabId: string, paneId: string): Promise<void>;
   activateTerminalPane(workspaceId: WorkspaceId, tabId: string, paneId: string): Promise<void>;
-  closeTab(tabId: string, confirmedRunningProcess?: boolean): Promise<void>;
+  closeTab(
+    tabId: string,
+    confirmedRunningProcess?: boolean,
+    workspaceId?: WorkspaceId,
+  ): Promise<void>;
   confirmTerminalClose(): Promise<void>;
   cancelTerminalClose(): void;
   confirmChatClose(): Promise<void>;
@@ -5776,8 +5785,10 @@ export const useAppStore = create<AppStore>()((rawSet, get, api) => {
       await operation;
     },
 
-    async closeTab(tabId, confirmedRunningProcess = false) {
-      const initial = get().workspaceSession;
+    async closeTab(tabId, confirmedRunningProcess = false, targetWorkspaceId) {
+      const initial = targetWorkspaceId
+        ? get().workspaceSessions[targetWorkspaceId]
+        : get().workspaceSession;
       if (!initial || closingTabs.has(tabId)) return;
       const fileTab = initial.tabs.find(
         (tab): tab is FileTab => tab.id === tabId && tab.kind === 'file' && tab.status === 'ready',
@@ -5795,11 +5806,16 @@ export const useAppStore = create<AppStore>()((rawSet, get, api) => {
         return;
       }
       const workspaceId = initial.workspaceId;
+      const target = { workspaceId, tabId };
+      const child = tabWindows.get(tabTargetKey(target));
+      let surfaceMoved = false;
+      const surface = child ? tabSurfaces.get(tabTargetKey(target)) : undefined;
+      const previousVisibility = surface?.container.style.visibility;
       const terminalTab = TerminalTabSchema.safeParse(initial.tabs.find((tab) => tab.id === tabId));
       const next = removeWorkspaceTab(initial, tabId);
       if (!next) return;
       closingTabs.add(tabId);
-      const retainsSurface = terminalTab.success || Boolean(browserTab);
+      const retainsSurface = terminalTab.success || Boolean(browserTab) || Boolean(child);
       let removedFromSession = false;
       let removal: Promise<void> | undefined;
       const operation = (async () => {
@@ -5812,19 +5828,27 @@ export const useAppStore = create<AppStore>()((rawSet, get, api) => {
             });
             if (result.status === 'confirmation-required') {
               closingTabs.delete(tabId);
-              set({ terminalCloseConfirmation: { tabId, processes: result.processes } });
+              set({
+                terminalCloseConfirmation: { workspaceId, tabId, processes: result.processes },
+              });
               return;
             }
           }
-          if (tabWindows.has(tabTargetKey({ workspaceId, tabId })))
-            await dockClosingTab(workspaceId, tabId);
+          if (child) {
+            if (chatTab) {
+              await chatEditDraftFlushers.get(chatTab.threadId)?.();
+              await chatEditDraftWrites.get(chatTab.threadId);
+              await flushChatDraft(chatTab.threadId);
+            }
+            await window.hearth.detachedTabs.setClosing(target, true);
+          }
           if (retainsSurface) {
             set((state) => ({
               pendingTabClosures: { ...state.pendingTabClosures, [tabId]: true },
             }));
           }
           removedFromSession = true;
-          if (terminalTab.success) {
+          if (terminalTab.success || child || targetWorkspaceId) {
             removal = mutateWorkspace(
               workspaceId,
               (latest) => removeWorkspaceTab(latest, tabId) ?? latest,
@@ -5833,12 +5857,20 @@ export const useAppStore = create<AppStore>()((rawSet, get, api) => {
           } else {
             removal = persistWorkspace(next);
           }
-          const cleanup = chatTab
-            ? flushChatDraft(chatTab.threadId)
-            : browserTab
-              ? window.hearth.browser.closeTab(browserTab.id).catch(() => null)
-              : Promise.resolve();
+          const cleanup =
+            chatTab && !child
+              ? flushChatDraft(chatTab.threadId)
+              : browserTab
+                ? window.hearth.browser.closeTab(browserTab.id).catch(() => null)
+                : Promise.resolve();
           await Promise.all([removal, cleanup]);
+          if (child) {
+            // Reclaim DOM only after saving, invisibly, without presenting it in Main.
+            if (surface) surface.container.style.visibility = 'hidden';
+            await moveTabSurface(target);
+            surfaceMoved = true;
+            await window.hearth.detachedTabs.cancel(target);
+          }
           const autoSaveTimer = autoSaveTimers.get(tabId);
           if (autoSaveTimer !== undefined) globalThis.clearTimeout(autoSaveTimer);
           autoSaveTimers.delete(tabId);
@@ -5865,9 +5897,9 @@ export const useAppStore = create<AppStore>()((rawSet, get, api) => {
           });
           if (chatTab) retainChatThread(chatTab.threadId);
         } catch (reason) {
-          const current = get().workspaceSession;
+          const current = get().workspaceSessions[workspaceId];
           const restored =
-            removedFromSession && terminalTab.success && current?.workspaceId === workspaceId
+            removedFromSession && (terminalTab.success || child || targetWorkspaceId) && current
               ? restoreRemovedWorkspaceTab(current, initial, next, tabId)
               : undefined;
           set((state) => {
@@ -5880,13 +5912,21 @@ export const useAppStore = create<AppStore>()((rawSet, get, api) => {
                       ...state.workspaceSessions,
                       [restored.workspaceId]: restored,
                     },
-                    selectedWorkspaceSessionId: restored.workspaceId,
                   }
                 : {}),
               pendingTabClosures,
               workspaceError: errorMessage(reason),
             };
           });
+          if (child && !child.closed) {
+            try {
+              if (surfaceMoved) await moveTabSurface(target, child);
+            } finally {
+              if (surface) surface.container.style.visibility = previousVisibility ?? '';
+              await window.hearth.detachedTabs.setClosing(target, false);
+            }
+          }
+          if (child) toast.error(errorMessage(reason));
         } finally {
           closingTabs.delete(tabId);
         }
@@ -5903,7 +5943,7 @@ export const useAppStore = create<AppStore>()((rawSet, get, api) => {
       const confirmation = get().terminalCloseConfirmation;
       if (!confirmation) return;
       set({ terminalCloseConfirmation: undefined });
-      await get().closeTab(confirmation.tabId, true);
+      await get().closeTab(confirmation.tabId, true, confirmation.workspaceId);
     },
 
     cancelTerminalClose() {

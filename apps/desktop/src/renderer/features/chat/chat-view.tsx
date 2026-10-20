@@ -41,8 +41,8 @@ import {
   Cancel01Icon,
   CancelCircleIcon,
   CheckmarkCircle02Icon,
+  Tick02Icon,
   ComputerTerminal01Icon,
-  EllipsisIcon,
   File01Icon,
   Loading03Icon,
   MinusSignIcon,
@@ -86,8 +86,6 @@ import {
   DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from '@hearth/ui/components/dropdown-menu';
 import {
@@ -132,7 +130,12 @@ import {
   type ChatConfigurationField,
   type ChatScrollState,
 } from '../../store/app-store';
-import { chatComposerLayout } from './chat-composer-layout';
+import { chatComposerLayout, observeComposerSize } from './chat-composer-layout';
+import {
+  MorphPopover,
+  MorphPopoverTrigger,
+  MorphPopoverContent,
+} from '@hearth/ui/components/motion/popover-morph';
 import { chatPermissionOptions, normalizeChatRuntimeMode } from './chat-permissions';
 import {
   isTimelineMemberInspected,
@@ -430,7 +433,8 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
     providerPending || (pendingConfigurationFields?.includes('runtimeMode') ?? false);
   const autoAcceptPermissionsPending =
     providerPending || (pendingConfigurationFields?.includes('autoAcceptPermissions') ?? false);
-  const [composerWidth, setComposerWidth] = useState<number | null>(null);
+  const [compactComposer, setCompactComposer] = useState(false);
+  const [permissionMenuOpen, setPermissionMenuOpen] = useState(false);
   const [composerHeight, setComposerHeight] = useState(0);
   const [expandedItems, setExpandedItems] = useChatDisclosureIds(tab.threadId);
   const expandedTurns = expandedItems as Set<TurnId>;
@@ -730,16 +734,13 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
     if (!foregroundActive) return;
     const composer = composerRef.current;
     if (!composer) return;
-    const measure = () => {
-      setComposerWidth(composer.clientWidth);
-      setComposerHeight(composer.clientHeight);
-    };
-    measure();
-    if (typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(composer);
-    return () => observer.disconnect();
-  }, [foregroundActive, snapshot?.thread.id]);
+    return observeComposerSize(composer, (width, height) => {
+      const compact = chatComposerLayout(width).compactControls;
+      setCompactComposer(compact);
+      if (!compact) setPermissionMenuOpen(false);
+      setComposerHeight(height);
+    });
+  }, [foregroundActive, snapshot?.thread.id, hostEnvironment.window]);
   const [projectTimeline] = useState(createChatTimelineProjector);
   const rows = useMemo(() => {
     return snapshot
@@ -1540,8 +1541,6 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
     snapshot.messages.length === 0 &&
     snapshot.activities.length === 0,
   );
-  const { compactControls: compactComposer, compactModelPicker } =
-    chatComposerLayout(composerWidth);
 
   /** Saves the next turn selection while preserving the conversation's Provider binding. */
   const selectModel = (selection: ModelSelection) => {
@@ -2202,7 +2201,6 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
                                 value={selected}
                                 ariaLabel={t('chat.model')}
                                 disabled={effortPending}
-                                compact={compactModelPicker}
                                 collisionBoundaryRef={chatViewRef}
                                 onSelectModel={(value) => void selectModel(value)}
                                 onSelectEffort={selectEffort}
@@ -2324,7 +2322,6 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
                                   value={selected}
                                   ariaLabel={t('chat.model')}
                                   disabled={effortPending}
-                                  compact={compactModelPicker}
                                   collisionBoundaryRef={chatViewRef}
                                   onSelectModel={(value) => void selectModel(value)}
                                   onSelectEffort={selectEffort}
@@ -2516,56 +2513,93 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
                                   </Select>
                                 ) : null}
                                 {compactComposer && permissionOptions.length > 0 ? (
-                                  <DropdownMenu>
-                                    <DropdownMenuTrigger asChild>
+                                  <MorphPopover
+                                    open={permissionMenuOpen}
+                                    onOpenChange={setPermissionMenuOpen}
+                                    className="shrink-0"
+                                  >
+                                    <MorphPopoverTrigger>
                                       <Button
                                         variant="ghost"
                                         size="icon-sm"
-                                        className="shrink-0"
                                         disabled={!providerKind || runtimeModePending}
-                                        aria-label={t('chat.moreControls')}
+                                        aria-label={t('chat.runtimeMode')}
+                                        title={t(
+                                          permissionOptions.find(
+                                            (option) => option.value === runtimeMode,
+                                          )?.labelKey ?? 'chat.runtimeMode',
+                                        )}
+                                        className={cn(
+                                          (runtimeMode === 'codex-full-access' ||
+                                            runtimeMode === 'claude-bypass') &&
+                                            'text-orange-500 hover:text-orange-500',
+                                        )}
                                       >
                                         <HugeiconsIcon
-                                          icon={EllipsisIcon}
+                                          icon={permissionIcon(runtimeMode)}
                                           className="size-4"
                                           aria-hidden="true"
                                         />
                                       </Button>
-                                    </DropdownMenuTrigger>
-                                    <DropdownMenuContent
-                                      side="top"
+                                    </MorphPopoverTrigger>
+                                    <MorphPopoverContent
                                       align="start"
-                                      className="w-64 select-none"
+                                      side="top"
+                                      sideOffset={8}
+                                      radius={16}
+                                      collisionPadding={12}
+                                      collisionBoundaryRef={chatViewRef}
+                                      aria-label={t('chat.runtimeMode')}
+                                      className="w-64 bg-popover p-1.5 text-popover-foreground select-none"
                                     >
-                                      <DropdownMenuLabel>{t('chat.runtimeMode')}</DropdownMenuLabel>
-                                      <DropdownMenuRadioGroup
-                                        value={runtimeMode}
-                                        onValueChange={(value) =>
-                                          void updateModes({ runtimeMode: value as RuntimeMode })
-                                        }
+                                      <div className="px-2.5 py-2 text-[length:var(--ui-font-size)] text-muted-foreground">
+                                        {t('chat.runtimeMode')}
+                                      </div>
+                                      <div
+                                        role="group"
+                                        aria-label={t('chat.runtimeMode')}
+                                        className="flex flex-col gap-0.5"
                                       >
                                         {permissionOptions.map((option) => (
-                                          <DropdownMenuRadioItem
+                                          <Button
                                             key={option.value}
-                                            value={option.value}
-                                            className={
-                                              option.value === 'codex-full-access' ||
-                                              option.value === 'claude-bypass'
-                                                ? 'text-orange-500 focus:text-orange-500'
-                                                : undefined
-                                            }
+                                            variant="ghost"
+                                            disabled={!providerKind || runtimeModePending}
+                                            aria-pressed={runtimeMode === option.value}
+                                            className={cn(
+                                              'h-auto w-full justify-start gap-2.5 px-2.5 py-2 text-[length:var(--ui-font-size)] font-normal',
+                                              runtimeMode === option.value && 'bg-state-selected',
+                                              (option.value === 'codex-full-access' ||
+                                                option.value === 'claude-bypass') &&
+                                                'text-orange-500 hover:text-orange-500',
+                                            )}
+                                            onClick={() => {
+                                              setPermissionMenuOpen(false);
+                                              void updateModes({
+                                                runtimeMode: option.value as RuntimeMode,
+                                              });
+                                            }}
                                           >
                                             <HugeiconsIcon
                                               icon={permissionIcon(option.value)}
-                                              className="size-3.5"
+                                              className="size-4 shrink-0"
                                               aria-hidden="true"
                                             />
-                                            {t(option.labelKey)}
-                                          </DropdownMenuRadioItem>
+                                            <span className="min-w-0 flex-1 text-left">
+                                              {t(option.labelKey)}
+                                            </span>
+                                            {runtimeMode === option.value ? (
+                                              <HugeiconsIcon
+                                                icon={Tick02Icon}
+                                                className="size-4 shrink-0"
+                                                aria-hidden="true"
+                                              />
+                                            ) : null}
+                                          </Button>
                                         ))}
-                                      </DropdownMenuRadioGroup>
-                                    </DropdownMenuContent>
-                                  </DropdownMenu>
+                                      </div>
+                                    </MorphPopoverContent>
+                                  </MorphPopover>
                                 ) : null}
                               </div>
                             }

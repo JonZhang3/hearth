@@ -172,6 +172,12 @@ export function initializeDetachedTabs() {
       }
     useDetachedTabs.setState({ states });
   });
+  window.hearth.detachedTabs.onClose((target) => {
+    void useAppStore
+      .getState()
+      .closeTab(target.tabId, false, target.workspaceId)
+      .catch((error) => toast.error(String(error)));
+  });
   window.hearth.detachedTabs.onReturn(({ target, activate }) => {
     void (async () => {
       const child = tabWindows.get(tabTargetKey(target));

@@ -1,4 +1,5 @@
-import { BrowserWindow, screen, type HandlerDetails } from 'electron';
+import { animateWindowBounds } from './window-bounds-animation';
+import { BrowserWindow, screen, systemPreferences, type HandlerDetails } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import {
@@ -8,6 +9,8 @@ import {
   type WorkspaceSession,
   type NotificationNavigationTarget,
 } from '@hearth/contracts';
+import { observeWindowHeader } from './window-header-macos';
+import type { DetachedHeaderRegions } from '@hearth/contracts';
 import { detachedTabGeometry } from './detached-tab-geometry';
 
 interface Entry {
@@ -19,6 +22,12 @@ interface Entry {
   timer?: ReturnType<typeof setTimeout>;
   returned?: (success: boolean) => void;
   moving?: Promise<void>;
+  closingTab?: boolean;
+  expandedWidth?: number;
+  boundsAnimation?: { target: Electron.Rectangle; cancel: () => void };
+  headerRegions?: DetachedHeaderRegions;
+  stopHeaderObserver?: () => void;
+  normalFrameSize?: { width: number; height: number };
 }
 interface Options {
   main: () => BrowserWindow | undefined;
@@ -130,8 +139,8 @@ export class DetachedTabManager {
         show: false,
         backgroundColor: main.getBackgroundColor(),
         title: entry.title,
-        fullscreenable: false,
-        maximizable: false,
+        fullscreenable: process.platform === 'darwin',
+        maximizable: process.platform === 'darwin',
         ...(process.platform === 'darwin'
           ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 16, y: 21 } }
           : { frame: false }),
@@ -155,6 +164,34 @@ export class DetachedTabManager {
       return;
     }
     entry.window = window;
+    // Capture normal window chrome before full screen can remove it.
+    const initialBounds = window.getBounds();
+    const [contentWidth, contentHeight] = window.getContentSize();
+    entry.normalFrameSize = {
+      width: initialBounds.width - contentWidth,
+      height: initialBounds.height - contentHeight,
+    };
+    entry.stopHeaderObserver = observeWindowHeader(window, (x, y) => {
+      // AppKit reports points; Windows already converts its caption coordinates to CSS pixels.
+      if (process.platform === 'darwin') {
+        const zoom = window.webContents.getZoomFactor();
+        x /= zoom;
+        y /= zoom;
+      }
+      const regions = entry.headerRegions;
+      if (
+        !regions ||
+        entry.state.phase !== 'detached' ||
+        window.isFullScreen() ||
+        window.isMaximized()
+      )
+        return false;
+      const contains = (rect: DetachedHeaderRegions['bounds']) =>
+        x >= rect.x && y >= rect.y && x < rect.x + rect.width && y < rect.y + rect.height;
+      if (!contains(regions.bounds) || regions.excluded.some(contains)) return false;
+      this.control(entry.state, 'toggle-width');
+      return true;
+    });
     const visibility = () => {
       if (window.isDestroyed()) return;
       const visible = window.isVisible() && !window.isMinimized();
@@ -169,7 +206,7 @@ export class DetachedTabManager {
     window.on('close', (event) => {
       if (this.shuttingDown) return;
       event.preventDefault();
-      void this.restore(entry.state, false).catch(() => window.show());
+      if (!entry.moving) this.send('hearth:detached-tabs:close', entry.state);
     });
     window.on('closed', () => this.remove(entry));
     window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -204,11 +241,56 @@ export class DetachedTabManager {
     entry.window.show();
     entry.window.focus();
   }
+  setHeaderRegions(target: DetachedTabTarget, regions: DetachedHeaderRegions) {
+    const entry = this.entries.get(this.key(target));
+    if (entry) entry.headerRegions = regions;
+  }
   control(target: DetachedTabTarget, action: unknown) {
-    const window = this.entries.get(this.key(target))?.window;
+    const entry = this.entries.get(this.key(target));
+    const window = entry?.window;
     if (action === 'close') window?.close();
     else if (action === 'minimize') window?.minimize();
-    else throw new Error('Unsupported window action.');
+    else if (action === 'toggle-width') {
+      if (!entry || !window || window.isDestroyed() || entry.state.phase !== 'detached') return;
+      // Full-screen and maximized bounds belong to the OS, not the compact-width toggle.
+      if (window.isFullScreen() || window.isMaximized()) return;
+      const bounds = window.getBounds();
+      const intended = entry.boundsAnimation?.target ?? bounds;
+      entry.boundsAnimation?.cancel();
+      const area = screen.getDisplayMatching(bounds).workArea;
+      const chromeWidth = bounds.width - window.getContentSize()[0];
+      const preset = DETACHED_TAB_SIZES[entry.state.kind];
+      const minimum = Math.min(
+        area.width,
+        Math.max(window.getMinimumSize()[0], preset.minimum.width + chromeWidth),
+      );
+      const compact = intended.width > minimum + 1;
+      if (compact) entry.expandedWidth = intended.width;
+      const width = compact
+        ? minimum
+        : Math.min(
+            area.width,
+            Math.max(minimum, entry.expandedWidth ?? preset.initial.width + chromeWidth),
+          );
+      // Keep height and vertical position, even after a manual height change while compact.
+      const x = compact
+        ? bounds.x
+        : Math.max(area.x, Math.min(bounds.x, area.x + area.width - width));
+      const targetBounds = { ...bounds, x, width };
+      const { prefersReducedMotion, shouldRenderRichAnimation } =
+        systemPreferences.getAnimationSettings();
+      const animate = !prefersReducedMotion && shouldRenderRichAnimation !== false;
+      if (process.platform === 'darwin' || !animate) {
+        window.setBounds(targetBounds, animate && process.platform === 'darwin');
+      } else {
+        entry.boundsAnimation = {
+          target: targetBounds,
+          cancel: animateWindowBounds(window, targetBounds, () => {
+            entry.boundsAnimation = undefined;
+          }),
+        };
+      }
+    } else throw new Error('Unsupported window action.');
   }
   /** Native visibility remains authoritative while the shared Renderer keeps animating. */
   activitySnapshot() {
@@ -246,7 +328,9 @@ export class DetachedTabManager {
     const entry = this.entries.get(this.key(target));
     if (!entry) return;
     if (entry.moving) return entry.moving;
-    this.focusMain();
+    if (entry.closingTab) throw new Error('The Tab is closing.');
+    entry.boundsAnimation?.cancel();
+    if (activate) this.focusMain();
     entry.moving = new Promise<void>((resolve, reject) => {
       const fail = (message: string) => {
         clearTimeout(timer);
@@ -280,6 +364,13 @@ export class DetachedTabManager {
     if (entry) entry.returned = undefined;
     returned?.(success);
   }
+  /** Suppresses automatic docking while Renderer commits a Tab close. */
+  setClosing(target: DetachedTabTarget, closing: boolean) {
+    const entry = this.entries.get(this.key(target));
+    if (!entry) return;
+    if (closing && entry.moving) throw new Error('The Tab is already returning.');
+    entry.closingTab = closing;
+  }
   cancel(target: DetachedTabTarget, ticket?: string) {
     const entry = this.entries.get(this.key(target));
     if (entry && (ticket === undefined || ticket === entry.ticket)) this.remove(entry);
@@ -287,6 +378,9 @@ export class DetachedTabManager {
   private remove(entry: Entry) {
     if (this.entries.get(this.key(entry.state)) !== entry) return;
     this.entries.delete(this.key(entry.state));
+    entry.boundsAnimation?.cancel();
+    entry.stopHeaderObserver?.();
+    entry.stopHeaderObserver = undefined;
     clearTimeout(entry.timer);
     const returned = entry.returned;
     entry.returned = undefined;
@@ -300,8 +394,15 @@ export class DetachedTabManager {
         } catch {
           /* Optional geometry. */
         }
-        const [width, height] = window.getContentSize();
-        const { x, y } = window.getBounds();
+        const restoreNormal = window.isFullScreen() || window.isMaximized() || window.isMinimized();
+        const bounds = restoreNormal ? window.getNormalBounds() : window.getBounds();
+        const [width, height] = restoreNormal
+          ? [
+              bounds.width - (entry.normalFrameSize?.width ?? 0),
+              bounds.height - (entry.normalFrameSize?.height ?? 0),
+            ]
+          : window.getContentSize();
+        const { x, y } = bounds;
         saved[entry.state.kind] = { x, y, width, height };
         writeFileSync(this.options.geometryFile(), JSON.stringify(saved));
       } catch {
@@ -316,6 +417,7 @@ export class DetachedTabManager {
       if (entry.state.workspaceId !== session.workspaceId) continue;
       const tab = session.tabs.find((tab) => tab.id === entry.state.tabId);
       if (!tab) {
+        if (entry.closingTab) continue;
         void this.restore(entry.state, false).catch(() => this.remove(entry));
         continue;
       }

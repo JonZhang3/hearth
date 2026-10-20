@@ -73,6 +73,21 @@ function installMacNotificationHelper(
       ],
       { stdio: 'inherit' },
     );
+    const headerBinding = join(buildPath, appName, 'Contents', 'Resources', 'window-header.node');
+    execFileSync(
+      process.execPath,
+      [
+        join(__dirname, 'scripts', 'build-window-header-macos.cjs'),
+        '--output',
+        headerBinding,
+        '--arch',
+        arch,
+      ],
+      { stdio: 'inherit' },
+    );
+    const headerSignArguments = ['--sign', macSignIdentity, '--force'];
+    if (!isAdHocMacSign) headerSignArguments.push('--timestamp', '--options', 'runtime');
+    execFileSync('codesign', [...headerSignArguments, headerBinding], { stdio: 'inherit' });
     const displayHelper = join(buildPath, appName, 'Contents', 'MacOS', 'hearth-display-metrics');
     execFileSync(
       process.execPath,
