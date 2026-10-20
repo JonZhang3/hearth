@@ -10,7 +10,7 @@ import {
   CloudIcon,
   CloudSyncIcon,
   CloudUploadIcon,
-  Delete01Icon,
+  Delete02Icon,
   Download04Icon,
   FolderTreeIcon,
   GitBranchIcon,
@@ -3286,7 +3286,7 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                                 })
                               }
                             >
-                              <HugeiconsIcon icon={Delete01Icon} strokeWidth={2} />
+                              <HugeiconsIcon icon={Delete02Icon} strokeWidth={2} />
                               {t('common.delete')}
                             </ContextMenuItem>
                           </>

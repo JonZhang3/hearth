@@ -1,9 +1,9 @@
 import { userErrorMessage } from '../../user-error-message';
 import {
-  ArrowUpRight01Icon,
   Cancel01Icon,
   CursorPointer01Icon,
   Delete02Icon,
+  SentIcon,
 } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { TerminalTabSchema, type TerminalTab, type WorkspaceId } from '@hearth/contracts';
@@ -197,7 +197,7 @@ export function BrowserAnnotationTray({ workspaceId }: { workspaceId: WorkspaceI
                   aria-label={t('browser.sendAllAnnotations')}
                   onClick={() => void sendAll()}
                 >
-                  <HugeiconsIcon icon={ArrowUpRight01Icon} />
+                  <HugeiconsIcon icon={SentIcon} />
                 </Button>
               </TooltipTrigger>
               <TooltipContent>{t('browser.sendAllAnnotations')}</TooltipContent>
@@ -269,7 +269,7 @@ export function BrowserAnnotationTray({ workspaceId }: { workspaceId: WorkspaceI
                   disabled={busy}
                   onClick={() => remove(entry)}
                 >
-                  <HugeiconsIcon icon={Delete02Icon} />
+                  <HugeiconsIcon icon={Cancel01Icon} />
                 </Button>
               </div>
             ))}

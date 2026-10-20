@@ -42,28 +42,31 @@ import { Checkbox } from '@hearth/ui/components/checkbox';
 import { Input } from '@hearth/ui/components/input';
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@hearth/ui/components/input-group';
 import {
-  Add01Icon,
-  Archive02Icon,
-  Delete02Icon,
-  Edit02Icon,
-  Cancel01Icon,
-  ArrowRight01Icon,
   Activity01Icon,
+  Add01Icon,
   AiBrain03Icon,
   AlertCircleIcon,
+  Archive02Icon,
+  ArrowRight01Icon,
   BubbleChatQuestionIcon,
+  Cancel01Icon,
   Chat01Icon,
-  ComputerTerminal01Icon,
   CheckmarkCircle01Icon,
+  ComputerTerminal01Icon,
+  Delete02Icon,
+  Edit02Icon,
   Folder01Icon,
   FolderAddIcon,
+  FolderCloudIcon,
+  FolderRemoveIcon,
   GitBranchIcon,
   MoreHorizontalIcon,
   NoteDoneIcon,
   PauseCircleIcon,
-  PlayIcon,
+  PencilEdit01Icon,
   Search01Icon,
   Settings02Icon,
+  Unlink02Icon,
 } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import {
@@ -683,17 +686,20 @@ function ProjectNavigationRow({
           </Tooltip>
           <ContextMenuContent className="w-40">
             <ContextMenuItem onSelect={onAddCommand}>
-              <HugeiconsIcon icon={PlayIcon} />
+              <HugeiconsIcon icon={Add01Icon} />
               {t('scripts.add')}
             </ContextMenuItem>
             <ContextMenuItem onSelect={onEdit}>
               <HugeiconsIcon icon={Edit02Icon} />
               {t('navigation.editProject')}
             </ContextMenuItem>
-            <ContextMenuItem onSelect={onBindSsh}>{t('ssh.bindProject')}</ContextMenuItem>
+            <ContextMenuItem onSelect={onBindSsh}>
+              <HugeiconsIcon icon={FolderCloudIcon} />
+              {t('ssh.bindProject')}
+            </ContextMenuItem>
             <ContextMenuSeparator />
             <ContextMenuItem variant="destructive" onSelect={onRemove}>
-              <HugeiconsIcon icon={Delete02Icon} />
+              <HugeiconsIcon icon={FolderRemoveIcon} />
               {t('navigation.removeProject')}
             </ContextMenuItem>
           </ContextMenuContent>
@@ -1117,7 +1123,7 @@ function WorkspaceAgentSection({
                 setRenameAgent(summary);
               }}
             >
-              <HugeiconsIcon icon={Edit02Icon} className="size-3.5" />
+              <HugeiconsIcon icon={PencilEdit01Icon} className="size-3.5" />
               {t('navigation.renameAgent')}
             </ContextMenuItem>
             {summary.kind === 'chat' ? (
@@ -1332,7 +1338,7 @@ function WorkspaceAgentSection({
         </ContextMenuTrigger>
         <ContextMenuContent>
           <ContextMenuItem onSelect={() => openWorkspaceRename(workspace)}>
-            <HugeiconsIcon icon={Edit02Icon} className="size-3.5" />
+            <HugeiconsIcon icon={PencilEdit01Icon} className="size-3.5" />
             {t('navigation.renameWorkspace')}
           </ContextMenuItem>
           <ContextMenuSeparator />
@@ -1341,7 +1347,7 @@ function WorkspaceAgentSection({
             disabled={workspace.isMainWorktree && !sshProfileId}
             onSelect={() => openWorkspaceRemove(workspace)}
           >
-            <HugeiconsIcon icon={Delete02Icon} className="size-3.5" />
+            <HugeiconsIcon icon={sshProfileId ? Unlink02Icon : Delete02Icon} className="size-3.5" />
             {t(sshProfileId ? 'navigation.detachWorkspace' : 'navigation.removeWorkspace')}
           </ContextMenuItem>
         </ContextMenuContent>

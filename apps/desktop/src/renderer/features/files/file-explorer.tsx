@@ -1,17 +1,16 @@
 import {
-  Download01Icon,
   ArrowDown01Icon,
   ClipboardPasteIcon,
-  CopyIcon,
+  Copy01Icon,
   CopyLinkIcon,
-  Delete01Icon,
+  Delete02Icon,
+  Download01Icon,
   File01Icon,
   FileAddIcon,
   Folder01Icon,
   FolderAddIcon,
   FolderOpenIcon,
   FolderViewIcon,
-  LinkSquare01Icon,
   MoreHorizontalIcon,
   PencilEdit01Icon,
   Refresh01Icon,
@@ -1430,7 +1429,7 @@ export function FileExplorer({
                 void copyEntry(entry);
               }}
             >
-              <HugeiconsIcon icon={CopyIcon} />
+              <HugeiconsIcon icon={Copy01Icon} />
               {t('fileExplorer.copy')}
             </ContextMenuItem>
             {entry.kind === 'directory' ? (
@@ -1487,7 +1486,7 @@ export function FileExplorer({
               void copyText(absoluteFilePath(workspacePath, relativePath));
             }}
           >
-            <HugeiconsIcon icon={LinkSquare01Icon} />
+            <HugeiconsIcon icon={CopyLinkIcon} />
             {t('fileExplorer.copyAbsolutePath')}
           </ContextMenuItem>
           <ContextMenuItem
@@ -1521,7 +1520,7 @@ export function FileExplorer({
           ) : null}
           {isMutable ? (
             <ContextMenuItem variant="destructive" onSelect={() => requestTrash(entry)}>
-              <HugeiconsIcon icon={Delete01Icon} />
+              <HugeiconsIcon icon={Delete02Icon} />
               {t('fileExplorer.moveToTrash')}
             </ContextMenuItem>
           ) : null}

@@ -12,9 +12,11 @@ import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 
 import {
   Add01Icon,
   ArrowLeft01Icon,
+  ComputerIcon,
   Folder01Icon,
   FolderGitTwoIcon,
   FolderOpenIcon,
+  ServerStack01Icon,
 } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import {
@@ -386,14 +388,44 @@ export function AddProjectPalette({
               </SelectTrigger>
               <SelectContent className="min-w-72">
                 <SelectGroup>
-                  <SelectItem value="add-host">{t('ssh.add')}</SelectItem>
-                  <SelectItem value="local">{t('projectAdd.localHost')}</SelectItem>
-                  {hosts.map((host) => (
-                    <SelectItem key={host.id} value={host.id}>
-                      {host.label} ·{' '}
-                      {t(`ssh.status.${connections[host.id]?.status ?? 'disconnected'}`)}
-                    </SelectItem>
-                  ))}
+                  <SelectItem value="add-host" label={t('ssh.add')} textValue={t('ssh.add')}>
+                    <HugeiconsIcon
+                      icon={Add01Icon}
+                      className="size-4 shrink-0"
+                      aria-hidden="true"
+                    />
+                    {t('ssh.add')}
+                  </SelectItem>
+                  <SelectItem
+                    value="local"
+                    label={t('projectAdd.localHost')}
+                    textValue={t('projectAdd.localHost')}
+                  >
+                    <HugeiconsIcon
+                      icon={ComputerIcon}
+                      className="size-4 shrink-0"
+                      aria-hidden="true"
+                    />
+                    {t('projectAdd.localHost')}
+                  </SelectItem>
+                  {hosts.map((host) => {
+                    const hostText = `${host.label} · ${t(`ssh.status.${connections[host.id]?.status ?? 'disconnected'}`)}`;
+                    return (
+                      <SelectItem
+                        key={host.id}
+                        value={host.id}
+                        label={hostText}
+                        textValue={hostText}
+                      >
+                        <HugeiconsIcon
+                          icon={ServerStack01Icon}
+                          className="size-4 shrink-0"
+                          aria-hidden="true"
+                        />
+                        {hostText}
+                      </SelectItem>
+                    );
+                  })}
                 </SelectGroup>
               </SelectContent>
             </Select>

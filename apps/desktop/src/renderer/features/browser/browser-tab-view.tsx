@@ -5,19 +5,35 @@ import {
   ArrowRight02Icon,
   ArrowUpRight01Icon,
   Camera01Icon,
-  Globe02Icon,
+  Cancel01Icon,
+  ComputerIcon,
+  CookieIcon,
   CursorPointer01Icon,
   Delete02Icon,
-  MinusSignIcon,
+  Folder01Icon,
+  Globe02Icon,
+  IncognitoIcon,
+  LinkSquare01Icon,
+  Moon02Icon,
   MoreVerticalIcon,
   PictureInPictureIcon,
-  PlusSignIcon,
   Radio01Icon,
   Refresh01Icon,
+  ReloadIcon,
   Search01Icon,
+  SearchAreaIcon,
+  SmartPhone01Icon,
+  SourceCodeIcon,
+  Sun03Icon,
+  Tablet01Icon,
+  TabletSmartphoneIcon,
   Tick02Icon,
+  UserCircleIcon,
+  ZoomInAreaIcon,
+  ZoomOutAreaIcon,
 } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
+import { DeviceRotateIcon } from '../../components/app-icons';
 import type {
   BrowserAnnotation,
   BrowserLocalServer,
@@ -960,7 +976,7 @@ function BrowserTabViewComponent({ tab, visible, recentEntries }: BrowserTabView
                       aria-label={t('browser.openInSystemBrowser')}
                       onClick={() => void window.hearth.openExternal(displayUrl)}
                     >
-                      <HugeiconsIcon icon={ArrowUpRight01Icon} />
+                      <HugeiconsIcon icon={LinkSquare01Icon} />
                     </InputGroupButton>
                   </TooltipTrigger>
                   <TooltipContent>{t('browser.openInSystemBrowser')}</TooltipContent>
@@ -1114,12 +1130,15 @@ function BrowserDeviceToolbar({
         <DropdownMenuContent align="center">
           <DropdownMenuGroup>
             <DropdownMenuItem onSelect={() => onChange(390, 844)}>
+              <HugeiconsIcon icon={SmartPhone01Icon} />
               {t('browser.mobile')} · 390 × 844
             </DropdownMenuItem>
             <DropdownMenuItem onSelect={() => onChange(768, 1024)}>
+              <HugeiconsIcon icon={Tablet01Icon} />
               {t('browser.tablet')} · 768 × 1024
             </DropdownMenuItem>
             <DropdownMenuItem onSelect={() => onChange(1440, 900)}>
+              <HugeiconsIcon icon={ComputerIcon} />
               {t('browser.desktop')} · 1440 × 900
             </DropdownMenuItem>
           </DropdownMenuGroup>
@@ -1162,7 +1181,7 @@ function BrowserDeviceToolbar({
               )
             }
           >
-            <HugeiconsIcon icon={Refresh01Icon} />
+            <HugeiconsIcon icon={DeviceRotateIcon} />
           </Button>
         </TooltipTrigger>
         <TooltipContent>{t('browser.rotateViewport')}</TooltipContent>
@@ -1259,12 +1278,15 @@ function BrowserMoreMenu({
       <DropdownMenuContent align="end" className="w-60">
         <DropdownMenuGroup>
           <DropdownMenuItem disabled={disabled} onSelect={() => command('hard-reload')}>
+            <HugeiconsIcon icon={ReloadIcon} />
             {t('browser.hardReload')}
           </DropdownMenuItem>
           <DropdownMenuItem disabled={disabled} onSelect={() => command('open-devtools')}>
+            <HugeiconsIcon icon={SourceCodeIcon} />
             {t('browser.openDevTools')}
           </DropdownMenuItem>
           <DropdownMenuItem disabled={disabled} onSelect={onNativePreview}>
+            <HugeiconsIcon icon={nativePreview ? Cancel01Icon : ArrowUpRight01Icon} />
             {nativePreview ? t('browser.closeSeparatePreview') : t('browser.openSeparatePreview')}
           </DropdownMenuItem>
           <DropdownMenuItem
@@ -1278,13 +1300,17 @@ function BrowserMoreMenu({
               })
             }
           >
+            <HugeiconsIcon icon={TabletSmartphoneIcon} />
             {tab.viewport.mode === 'fill'
               ? t('browser.showDeviceToolbar')
               : t('browser.hideDeviceToolbar')}
           </DropdownMenuItem>
         </DropdownMenuGroup>
         <DropdownMenuSub>
-          <DropdownMenuSubTrigger>{t('browser.appearance')}</DropdownMenuSubTrigger>
+          <DropdownMenuSubTrigger>
+            <HugeiconsIcon icon={Sun03Icon} />
+            {t('browser.appearance')}
+          </DropdownMenuSubTrigger>
           <DropdownMenuSubContent>
             <DropdownMenuRadioGroup
               value={tab.colorScheme}
@@ -1292,26 +1318,41 @@ function BrowserMoreMenu({
                 onUpdate({ colorScheme: value as BrowserTab['colorScheme'] })
               }
             >
-              <DropdownMenuRadioItem value="system">{t('browser.system')}</DropdownMenuRadioItem>
-              <DropdownMenuRadioItem value="light">{t('browser.light')}</DropdownMenuRadioItem>
-              <DropdownMenuRadioItem value="dark">{t('browser.dark')}</DropdownMenuRadioItem>
+              <DropdownMenuRadioItem value="system">
+                <HugeiconsIcon icon={ComputerIcon} />
+                {t('browser.system')}
+              </DropdownMenuRadioItem>
+              <DropdownMenuRadioItem value="light">
+                <HugeiconsIcon icon={Sun03Icon} />
+                {t('browser.light')}
+              </DropdownMenuRadioItem>
+              <DropdownMenuRadioItem value="dark">
+                <HugeiconsIcon icon={Moon02Icon} />
+                {t('browser.dark')}
+              </DropdownMenuRadioItem>
             </DropdownMenuRadioGroup>
           </DropdownMenuSubContent>
         </DropdownMenuSub>
         <DropdownMenuSub>
-          <DropdownMenuSubTrigger>{t('browser.profile')}</DropdownMenuSubTrigger>
+          <DropdownMenuSubTrigger>
+            <HugeiconsIcon icon={UserCircleIcon} />
+            {t('browser.profile')}
+          </DropdownMenuSubTrigger>
           <DropdownMenuSubContent>
             <DropdownMenuRadioGroup
               value={tab.profileId}
               onValueChange={(profileId) => onUpdate({ profileId })}
             >
               <DropdownMenuRadioItem value="default">
+                <HugeiconsIcon icon={UserCircleIcon} />
                 {t('browser.profileDefault')}
               </DropdownMenuRadioItem>
               <DropdownMenuRadioItem value="workspace">
+                <HugeiconsIcon icon={Folder01Icon} />
                 {t('browser.profileWorkspace')}
               </DropdownMenuRadioItem>
               <DropdownMenuRadioItem value="private">
+                <HugeiconsIcon icon={IncognitoIcon} />
                 {t('browser.profilePrivate')}
               </DropdownMenuRadioItem>
             </DropdownMenuRadioGroup>
@@ -1323,7 +1364,10 @@ function BrowserMoreMenu({
           onSelect={(event) => event.preventDefault()}
           className="justify-between"
         >
-          <span>{t('browser.zoom')}</span>
+          <span className="flex items-center gap-2">
+            <HugeiconsIcon icon={SearchAreaIcon} />
+            {t('browser.zoom')}
+          </span>
           <span className="flex items-center gap-1">
             <Button
               variant="outline"
@@ -1334,7 +1378,7 @@ function BrowserMoreMenu({
               }}
               aria-label={t('browser.zoomOut')}
             >
-              <HugeiconsIcon icon={MinusSignIcon} />
+              <HugeiconsIcon icon={ZoomOutAreaIcon} />
             </Button>
             <span className="min-w-12 text-center text-xs tabular-nums text-muted-foreground">
               {Math.round(tab.zoom * 100)}%
@@ -1348,7 +1392,7 @@ function BrowserMoreMenu({
               }}
               aria-label={t('browser.zoomIn')}
             >
-              <HugeiconsIcon icon={PlusSignIcon} />
+              <HugeiconsIcon icon={ZoomInAreaIcon} />
             </Button>
             <Button
               variant="ghost"
@@ -1359,7 +1403,7 @@ function BrowserMoreMenu({
               }}
               aria-label={t('browser.resetZoom')}
             >
-              <HugeiconsIcon icon={Refresh01Icon} />
+              <HugeiconsIcon icon={ReloadIcon} />
             </Button>
           </span>
         </DropdownMenuItem>
@@ -1368,9 +1412,11 @@ function BrowserMoreMenu({
           {t('browser.profileCurrent', { profile: profileLabel })}
         </DropdownMenuLabel>
         <DropdownMenuItem disabled={disabled} onSelect={() => command('clear-cookies')}>
+          <HugeiconsIcon icon={CookieIcon} />
           {t('browser.clearCookies')}
         </DropdownMenuItem>
         <DropdownMenuItem disabled={disabled} onSelect={() => command('clear-cache')}>
+          <HugeiconsIcon icon={Delete02Icon} />
           {t('browser.clearCache')}
         </DropdownMenuItem>
       </DropdownMenuContent>
@@ -1528,7 +1574,7 @@ function BrowserLinkGroup({
                   aria-label={t('browser.removeRecent')}
                   onClick={() => onRemove(entry.url)}
                 >
-                  <HugeiconsIcon icon={Delete02Icon} />
+                  <HugeiconsIcon icon={Cancel01Icon} />
                 </Button>
               </TooltipTrigger>
               <TooltipContent>{t('browser.removeRecent')}</TooltipContent>

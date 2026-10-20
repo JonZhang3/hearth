@@ -1,7 +1,12 @@
 import { useHostEnvironment } from '@hearth/ui/lib/host-environment';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Add01Icon, Cancel01Icon, Download04Icon, Remove01Icon } from '@hugeicons/core-free-icons';
+import {
+  Cancel01Icon,
+  Download01Icon,
+  ZoomInAreaIcon,
+  ZoomOutAreaIcon,
+} from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { Button } from '@hearth/ui/components/button';
 import {
@@ -219,7 +224,7 @@ function ImageStage({ source, name, onOpenChange }: ChatImageLightboxProps) {
           aria-label={t('chatImagePreview.download')}
           title={t('chatImagePreview.download')}
         >
-          <HugeiconsIcon icon={Download04Icon} />
+          <HugeiconsIcon icon={Download01Icon} />
         </Button>
         <Button
           className={controlClass}
@@ -240,7 +245,7 @@ function ImageStage({ source, name, onOpenChange }: ChatImageLightboxProps) {
           onClick={() => adjust(1 / 1.25)}
           aria-label={t('browser.zoomOut')}
         >
-          <HugeiconsIcon icon={Remove01Icon} />
+          <HugeiconsIcon icon={ZoomOutAreaIcon} />
         </Button>
         <Button
           variant="ghost"
@@ -259,7 +264,7 @@ function ImageStage({ source, name, onOpenChange }: ChatImageLightboxProps) {
           onClick={() => adjust(1.25)}
           aria-label={t('browser.zoomIn')}
         >
-          <HugeiconsIcon icon={Add01Icon} />
+          <HugeiconsIcon icon={ZoomInAreaIcon} />
         </Button>
       </div>
     </DialogSurface>

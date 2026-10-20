@@ -48,9 +48,15 @@ import { toast } from '@hearth/ui/components/sonner';
 import { HugeiconsIcon } from '@hugeicons/react';
 import {
   Alert02Icon,
+  AppWindowIcon,
+  Attachment01Icon,
+  BrowserIcon,
   Cancel01Icon,
-  CopyIcon,
-  Delete01Icon,
+  Copy01Icon,
+  EraserIcon,
+  File01Icon,
+  FolderOpenIcon,
+  LinkSquare01Icon,
   PencilEdit01Icon,
   Search01Icon,
   TextSelectionIcon,
@@ -1599,10 +1605,12 @@ export function TerminalTabView({
               {linkTarget.kind === 'url' ? (
                 <>
                   <ContextMenuItem disabled>
+                    <HugeiconsIcon icon={BrowserIcon} />
                     {t('terminal.openBrowserInApp', { defaultValue: 'Open in App' })}
                     <ShortcutKbd className="ml-auto" commandId="terminal.openLinkInApp" />
                   </ContextMenuItem>
                   <ContextMenuItem onSelect={() => void runPrimaryLinkAction(linkTarget)}>
+                    <HugeiconsIcon icon={LinkSquare01Icon} />
                     {t('terminal.openWithSystemBrowser', {
                       defaultValue: 'Open with System Browser',
                     })}
@@ -1612,12 +1620,16 @@ export function TerminalTabView({
               ) : (
                 <>
                   <ContextMenuItem onSelect={() => void runPrimaryLinkAction(linkTarget)}>
+                    <HugeiconsIcon icon={File01Icon} />
                     {primaryLinkLabel}
                     <ShortcutKbd className="ml-auto" commandId="terminal.openLinkInApp" />
                   </ContextMenuItem>
                   {pathTarget?.value.status === 'resolved' &&
                   (pathTarget.value.kind === 'workspace' || pathTarget.value.kind === 'file') ? (
                     <ContextMenuItem onSelect={() => void openSystemLink(pathTarget.params)}>
+                      <HugeiconsIcon
+                        icon={pathTarget.value.kind === 'file' ? AppWindowIcon : FolderOpenIcon}
+                      />
                       {pathTarget.value.kind === 'file'
                         ? t('terminal.openFileWithDefaultApp', {
                             defaultValue: 'Open with Default App',
@@ -1641,7 +1653,7 @@ export function TerminalTabView({
                   disabled={!menuSelectionRef.current && !canCopyApplicationRef.current()}
                   onSelect={() => void copySelection(menuSelectionRef.current)}
                 >
-                  <HugeiconsIcon icon={CopyIcon} />
+                  <HugeiconsIcon icon={Copy01Icon} />
                   {t('terminal.copy', { defaultValue: 'Copy' })}
                   <ShortcutKbd className="ml-auto" commandId="terminal.copy" />
                 </ContextMenuItem>
@@ -1657,6 +1669,7 @@ export function TerminalTabView({
                       });
                   }}
                 >
+                  <HugeiconsIcon icon={Attachment01Icon} />
                   {t('chatComposer.addContext')}
                 </ContextMenuItem>
                 <ContextMenuItem
@@ -1693,7 +1706,7 @@ export function TerminalTabView({
                       );
                   }}
                 >
-                  <HugeiconsIcon icon={Delete01Icon} />
+                  <HugeiconsIcon icon={EraserIcon} />
                   {t('terminal.clearScreen', { defaultValue: 'Clear Screen' })}
                 </ContextMenuItem>
               </ContextMenuGroup>

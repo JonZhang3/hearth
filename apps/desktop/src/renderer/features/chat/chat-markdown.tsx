@@ -27,10 +27,12 @@ import remarkParse from 'remark-parse';
 import { unified } from 'unified';
 import {
   Attachment01Icon,
-  TextWrapIcon,
   BrowserIcon,
-  ArrowUpRight01Icon,
   Copy01Icon,
+  CopyLinkIcon,
+  File01Icon,
+  LinkSquare01Icon,
+  TextWrapIcon,
 } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { useTranslation } from 'react-i18next';
@@ -802,6 +804,7 @@ function MarkdownFileTag({
       <ContextMenuContent>
         <ContextMenuGroup>
           <ContextMenuItem disabled={!canOpen} onSelect={open}>
+            <HugeiconsIcon icon={File01Icon} aria-hidden="true" />
             {t('chatFileLink.open')}
           </ContextMenuItem>
         </ContextMenuGroup>
@@ -810,10 +813,12 @@ function MarkdownFileTag({
         <ContextMenuGroup>
           {target.relativePath && (
             <ContextMenuItem onSelect={() => copy(target.relativePath!)}>
+              <HugeiconsIcon icon={CopyLinkIcon} aria-hidden="true" />
               {t('chatFileLink.copyRelativePath')}
             </ContextMenuItem>
           )}
           <ContextMenuItem onSelect={() => copy(fullPath)}>
+            <HugeiconsIcon icon={CopyLinkIcon} aria-hidden="true" />
             {t('chatFileLink.copyFullPath')}
           </ContextMenuItem>
         </ContextMenuGroup>
@@ -870,7 +875,7 @@ export function ExternalMarkdownLink({ href, children }: { href?: string; childr
             disabled={!href}
             onSelect={() => href && void window.hearth.openExternal(href)}
           >
-            <HugeiconsIcon icon={ArrowUpRight01Icon} aria-hidden="true" />
+            <HugeiconsIcon icon={LinkSquare01Icon} aria-hidden="true" />
             {t('browser.openInSystemBrowser')}
             <ContextMenuShortcut>
               {t('chat.link.modifierClick', { modifier: platform === 'darwin' ? '⌘' : 'Ctrl' })}

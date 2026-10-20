@@ -1,7 +1,7 @@
 import {
   ArrowDown01Icon,
   CloudIcon,
-  CopyIcon,
+  Copy01Icon,
   Folder01Icon,
   FolderOpenIcon,
   GitBranchIcon,
@@ -566,11 +566,11 @@ export function CommitHistoryRow({
         <ContextMenuSeparator />
         <ContextMenuGroup>
           <ContextMenuItem onSelect={() => onCopyCommitHash(item)}>
-            <HugeiconsIcon icon={CopyIcon} aria-hidden="true" />
+            <HugeiconsIcon icon={Copy01Icon} aria-hidden="true" />
             {t('sourceControl.copyCommitHash')}
           </ContextMenuItem>
           <ContextMenuItem onSelect={() => onCopyCommitMessage(item)}>
-            <HugeiconsIcon icon={CopyIcon} aria-hidden="true" />
+            <HugeiconsIcon icon={Copy01Icon} aria-hidden="true" />
             {t('sourceControl.copyCommitMessage')}
           </ContextMenuItem>
         </ContextMenuGroup>

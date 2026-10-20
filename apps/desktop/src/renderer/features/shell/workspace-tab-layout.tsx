@@ -2,6 +2,21 @@ import { DetachedTabPlaceholder, DetachedTabIcon } from '../detached-tabs/detach
 import { openDetachedTab } from '../detached-tabs/detached-tab-state';
 import { toast } from '@hearth/ui/components/sonner';
 import { ShortcutKbd } from '../shortcuts/shortcut-kbd';
+import { HugeiconsIcon } from '@hugeicons/react';
+import {
+  ArrowUpRight01Icon,
+  Cancel01Icon,
+  LayoutTwoColumnIcon,
+  PinIcon,
+  SidebarRightIcon,
+  SquareArrowLeft01Icon,
+} from '@hugeicons/core-free-icons';
+import {
+  SplitPaneBottomIcon,
+  SplitPaneLeftIcon,
+  SplitPaneRightIcon,
+  SplitPaneTopIcon,
+} from '../../components/app-icons';
 import type {
   WorkspaceSession,
   WorkspaceTab,
@@ -358,12 +373,14 @@ function DraggableTabFrame({
               )
             }
           >
+            <HugeiconsIcon icon={ArrowUpRight01Icon} />
             {t('detached.open')}
           </ContextMenuItem>
         ) : null}
         {preview ? (
           <ContextMenuGroup>
             <ContextMenuItem onSelect={onPin}>
+              <HugeiconsIcon icon={PinIcon} />
               {t('workspace.pinTab')}
               <ShortcutKbd className="ml-auto" commandId="tab.pin" />
             </ContextMenuItem>
@@ -376,20 +393,27 @@ function DraggableTabFrame({
               <>
                 {canSplit ? (
                   <ContextMenuSub>
-                    <ContextMenuSubTrigger>{t('workspace.moveToSplit')}</ContextMenuSubTrigger>
+                    <ContextMenuSubTrigger>
+                      <HugeiconsIcon icon={LayoutTwoColumnIcon} />
+                      {t('workspace.moveToSplit')}
+                    </ContextMenuSubTrigger>
                     <ContextMenuPortal>
                       <ContextMenuSubContent>
                         <ContextMenuGroup>
                           <ContextMenuItem onSelect={() => moveToSplit('left')}>
+                            <HugeiconsIcon icon={SplitPaneLeftIcon} />
                             {t('workspace.splitLeft')}
                           </ContextMenuItem>
                           <ContextMenuItem onSelect={() => moveToSplit('right')}>
+                            <HugeiconsIcon icon={SplitPaneRightIcon} />
                             {t('workspace.splitRight')}
                           </ContextMenuItem>
                           <ContextMenuItem onSelect={() => moveToSplit('up')}>
+                            <HugeiconsIcon icon={SplitPaneTopIcon} />
                             {t('workspace.splitUp')}
                           </ContextMenuItem>
                           <ContextMenuItem onSelect={() => moveToSplit('down')}>
+                            <HugeiconsIcon icon={SplitPaneBottomIcon} />
                             {t('workspace.splitDown')}
                           </ContextMenuItem>
                         </ContextMenuGroup>
@@ -399,12 +423,14 @@ function DraggableTabFrame({
                 ) : null}
                 {canMoveToSidebar ? (
                   <ContextMenuItem onSelect={() => onMove({ kind: 'sidebar' })}>
+                    <HugeiconsIcon icon={SidebarRightIcon} />
                     {t('workspace.moveToSidebar')}
                   </ContextMenuItem>
                 ) : null}
               </>
             ) : (
               <ContextMenuItem onSelect={() => onMove({ kind: 'group', groupId: groupId! })}>
+                <HugeiconsIcon icon={SquareArrowLeft01Icon} />
                 {t('workspace.moveToMain')}
               </ContextMenuItem>
             )}
@@ -413,6 +439,7 @@ function DraggableTabFrame({
         {hasMoveActions ? <ContextMenuSeparator /> : null}
         <ContextMenuGroup>
           <ContextMenuItem onSelect={onClose}>
+            <HugeiconsIcon icon={Cancel01Icon} />
             {t('workspace.closeTab')}
             <ShortcutKbd className="ml-auto" commandId="tab.close" />
           </ContextMenuItem>

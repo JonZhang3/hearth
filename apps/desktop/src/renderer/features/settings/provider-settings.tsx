@@ -29,7 +29,7 @@ import {
   ArrowRight02Icon,
   CancelCircleIcon,
   CheckmarkCircle02Icon,
-  Delete01Icon,
+  Delete02Icon,
   InformationCircleIcon,
   Loading03Icon,
   Refresh01Icon,
@@ -604,7 +604,7 @@ const ProviderEditor = memo(function ProviderEditor({ entry }: { entry: Provider
               <AlertDialog>
                 <AlertDialogTrigger asChild>
                   <Button variant="destructive" size="xs">
-                    <HugeiconsIcon icon={Delete01Icon} data-icon="inline-start" />
+                    <HugeiconsIcon icon={Delete02Icon} data-icon="inline-start" />
                     {t('common.delete')}
                   </Button>
                 </AlertDialogTrigger>
@@ -785,7 +785,7 @@ function EnvironmentBindingsEditor({
                 void commit({ environmentBindings: next });
               }}
             >
-              <HugeiconsIcon icon={Delete01Icon} />
+              <HugeiconsIcon icon={Delete02Icon} />
             </Button>
           </div>
         ))}

@@ -1,18 +1,25 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent } from 'react';
 import { useTranslation } from 'react-i18next';
-import { HugeiconsIcon } from '@hugeicons/react';
+import { HugeiconsIcon, type IconSvgElement } from '@hugeicons/react';
 import {
-  SmartPhone01Icon,
   ArrowDown01Icon,
   ArrowLeft01Icon,
   Camera01Icon,
+  CheckmarkCircle02Icon,
   Home01Icon,
+  Layers01Icon,
+  LockIcon,
   MoreHorizontalIcon,
-  SearchFocusIcon,
+  PowerIcon,
   RulerIcon,
+  SearchFocusIcon,
+  SmartPhone01Icon,
+  TouchInteraction01Icon,
+  Unlink02Icon,
+  VolumeHighIcon,
+  VolumeLowIcon,
   ZoomInIcon,
   ZoomOutIcon,
-  CheckmarkCircle02Icon,
 } from '@hugeicons/core-free-icons';
 import { Button } from '@hearth/ui/components/button';
 import {
@@ -72,6 +79,13 @@ import {
   supportsHardwareButton,
   type HardwareButton,
 } from './device-frame-layout';
+
+const HARDWARE_BUTTON_ICONS: Record<HardwareButton, IconSvgElement> = {
+  home: Home01Icon,
+  lock: LockIcon,
+  volumeUp: VolumeHighIcon,
+  volumeDown: VolumeLowIcon,
+};
 
 function IconButton({
   label,
@@ -548,10 +562,12 @@ function DevicePanel({
                     checked={snapshot?.preferences.frame}
                     onCheckedChange={(frame) => preferences({ frame })}
                   >
+                    <HugeiconsIcon icon={SmartPhone01Icon} />
                     {t('simulator.frame')}
                   </DropdownMenuCheckboxItem>
                   {device.capabilities.includes('recents') && (
                     <DropdownMenuItem onSelect={() => input({ kind: 'button', button: 'recents' })}>
+                      <HugeiconsIcon icon={Layers01Icon} />
                       {t('simulator.recents')}
                     </DropdownMenuItem>
                   )}
@@ -562,6 +578,7 @@ function DevicePanel({
                         key={button}
                         onSelect={() => input({ kind: 'button', button })}
                       >
+                        <HugeiconsIcon icon={HARDWARE_BUTTON_ICONS[button]} />
                         {t(`simulator.${button}`)}
                       </DropdownMenuItem>
                     ))}
@@ -570,6 +587,7 @@ function DevicePanel({
                       key={`long-${button}`}
                       onSelect={() => input({ kind: 'button', button, press: 'long' })}
                     >
+                      <HugeiconsIcon icon={TouchInteraction01Icon} />
                       {t('simulator.longPressButton', { button: t(`simulator.${button}`) })}
                     </DropdownMenuItem>
                   ))}
@@ -580,6 +598,7 @@ function DevicePanel({
                     disabled={busy}
                     onSelect={() => void run(() => window.hearth.simulator.detach(target))}
                   >
+                    <HugeiconsIcon icon={Unlink02Icon} />
                     {t('simulator.detach')}
                   </DropdownMenuItem>
                   <DropdownMenuItem
@@ -587,6 +606,7 @@ function DevicePanel({
                     variant="destructive"
                     onSelect={() => setShutdownRequest({ target, name: device.name })}
                   >
+                    <HugeiconsIcon icon={PowerIcon} />
                     {t('simulator.shutdown')}
                   </DropdownMenuItem>
                 </DropdownMenuGroup>

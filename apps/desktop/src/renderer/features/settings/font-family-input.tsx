@@ -19,7 +19,7 @@ import {
 import { CSS } from '@dnd-kit/utilities';
 import {
   Add01Icon,
-  CancelCircleIcon,
+  Cancel01Icon,
   DragDropVerticalIcon,
   ReloadIcon,
 } from '@hugeicons/core-free-icons';
@@ -288,7 +288,7 @@ function FontChip({ family, onRemove }: { family: string; onRemove(): void }) {
         onClick={onRemove}
         aria-label={t('settings.fontFamilies.remove', { font: family })}
       >
-        <HugeiconsIcon icon={CancelCircleIcon} />
+        <HugeiconsIcon icon={Cancel01Icon} />
       </Button>
     </div>
   );

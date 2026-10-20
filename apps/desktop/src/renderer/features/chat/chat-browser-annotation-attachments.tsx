@@ -1,10 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import {
-  Cancel01Icon,
-  CursorPointer01Icon,
-  Delete02Icon,
-  Edit02Icon,
-} from '@hugeicons/core-free-icons';
+import { Cancel01Icon, CursorPointer01Icon, Edit02Icon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import type { BrowserTab, ChatContext, ChatImage, ThreadId } from '@hearth/contracts';
 import { Badge } from '@hearth/ui/components/badge';
@@ -206,7 +201,7 @@ export function BrowserAnnotationAttachments({
                         if (contexts.length === 1) setOpen(false);
                       }}
                     >
-                      <HugeiconsIcon icon={Delete02Icon} />
+                      <HugeiconsIcon icon={Cancel01Icon} />
                     </Button>
                   </div>
                 ) : null}

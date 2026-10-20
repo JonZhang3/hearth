@@ -1,9 +1,9 @@
 import {
   Add01Icon,
   CheckmarkCircle02Icon,
-  Delete01Icon,
+  Delete02Icon,
   Loading03Icon,
-  Refresh01Icon,
+  Login03Icon,
 } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import type {
@@ -236,7 +236,7 @@ function ManagedAccountRow({
           onClick={onReauthenticate}
         >
           <HugeiconsIcon
-            icon={reauthenticating ? Loading03Icon : Refresh01Icon}
+            icon={reauthenticating ? Loading03Icon : Login03Icon}
             className={cn(reauthenticating && 'animate-spin')}
             aria-hidden="true"
           />
@@ -249,7 +249,7 @@ function ManagedAccountRow({
               disabled={removing}
               aria-label={t('settings.providerAccounts.remove')}
             >
-              <HugeiconsIcon icon={Delete01Icon} aria-hidden="true" />
+              <HugeiconsIcon icon={Delete02Icon} aria-hidden="true" />
             </Button>
           </AlertDialogTrigger>
           <AlertDialogContent>

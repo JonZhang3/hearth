@@ -1,7 +1,7 @@
 import {
   Add01Icon,
   ArrowDown01Icon,
-  Delete01Icon,
+  Delete02Icon,
   Folder01Icon,
   FolderOpenIcon,
   MinusSignIcon,
@@ -160,7 +160,7 @@ function renderSourceControlRowSlot(labels: SourceControlRowLabels) {
         data-row-actions
         className="pointer-events-auto absolute inset-y-0 right-2 flex items-center rounded-r-full bg-state-hover-solid px-1 opacity-100 transition-opacity can-hover:pointer-events-none can-hover:opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100"
       >
-        <SourceControlRowAction action="delete" icon={Delete01Icon} label={labels.delete} />
+        <SourceControlRowAction action="delete" icon={Delete02Icon} label={labels.delete} />
         <SourceControlRowAction action="discard" icon={Undo02Icon} label={labels.discard} />
         <SourceControlRowAction action="stage" icon={Add01Icon} label={labels.stage} />
         <SourceControlRowAction action="unstage" icon={MinusSignIcon} label={labels.unstage} />

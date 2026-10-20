@@ -1,10 +1,11 @@
 import { HugeiconsIcon } from '@hugeicons/react';
 import {
-  Archive01Icon,
+  Archive02Icon,
   ArrowDown01Icon,
   ArrowRight01Icon,
-  CancelCircleIcon,
   EllipsisIcon,
+  StopIcon,
+  Unlink02Icon,
 } from '@hugeicons/core-free-icons';
 import type { ChatAgentActionInput, ChatAgentDescriptor } from '@hearth/contracts';
 import { Button } from '@hearth/ui/components/button';
@@ -130,16 +131,16 @@ function AgentRow({
                 variant="destructive"
                 onSelect={() => onAction(currentAgent, 'cancel')}
               >
-                <HugeiconsIcon icon={CancelCircleIcon} />
+                <HugeiconsIcon icon={StopIcon} />
                 {t('chat.agents.cancel')}
               </DropdownMenuItem>
             ) : null}
             <DropdownMenuItem onSelect={() => onAction(currentAgent, 'detach')}>
-              <HugeiconsIcon icon={ArrowRight01Icon} />
+              <HugeiconsIcon icon={Unlink02Icon} />
               {t('chat.agents.detach')}
             </DropdownMenuItem>
             <DropdownMenuItem onSelect={() => onAction(currentAgent, 'archive')}>
-              <HugeiconsIcon icon={Archive01Icon} />
+              <HugeiconsIcon icon={Archive02Icon} />
               {t('chat.agents.archive')}
             </DropdownMenuItem>
           </DropdownMenuContent>

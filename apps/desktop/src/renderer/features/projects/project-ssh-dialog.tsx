@@ -28,6 +28,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@hearth/ui/components/motion/select';
+import { HugeiconsIcon } from '@hugeicons/react';
+import { ServerStack01Icon } from '@hugeicons/core-free-icons';
 import { ToggleGroup, ToggleGroupItem } from '@hearth/ui/components/toggle-group';
 
 /** Binds an existing remote checkout or performs an explicit remote clone. */
@@ -190,7 +192,17 @@ export function ProjectSshDialog({
                 <SelectContent>
                   <SelectGroup>
                     {targets.map((target) => (
-                      <SelectItem key={target.id} value={target.id}>
+                      <SelectItem
+                        key={target.id}
+                        value={target.id}
+                        label={target.label}
+                        textValue={target.label}
+                      >
+                        <HugeiconsIcon
+                          icon={ServerStack01Icon}
+                          className="size-4 shrink-0"
+                          aria-hidden="true"
+                        />
                         {target.label}
                       </SelectItem>
                     ))}

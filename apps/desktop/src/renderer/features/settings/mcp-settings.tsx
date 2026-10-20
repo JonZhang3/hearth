@@ -3,10 +3,13 @@ import { useTranslation } from 'react-i18next';
 import {
   Add01Icon,
   BotIcon,
-  Delete01Icon,
+  Delete02Icon,
+  Edit02Icon,
+  FileExportIcon,
+  Login03Icon,
+  Logout03Icon,
   MoreHorizontalIcon,
   Refresh01Icon,
-  Settings02Icon,
 } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import {
@@ -500,7 +503,7 @@ function McpRow({
           aria-label={t('settings.mcp.editLabel', { name })}
           onClick={onEdit}
         >
-          <HugeiconsIcon icon={Settings02Icon} />
+          <HugeiconsIcon icon={Edit02Icon} />
         </Button>
         {members.length === 1 && controls[0]}
       </div>
@@ -623,15 +626,18 @@ function McpAuthorization({
             {authenticated && (
               <>
                 <ContextMenuItem onSelect={() => void run('start')}>
+                  <HugeiconsIcon icon={Login03Icon} />
                   {t('settings.mcp.reauthorize')}
                 </ContextMenuItem>
                 <ContextMenuItem variant="destructive" onSelect={() => void run('revoke')}>
+                  <HugeiconsIcon icon={Logout03Icon} />
                   {t('settings.mcp.revoke')}
                 </ContextMenuItem>
               </>
             )}
             {onExport && (
               <ContextMenuItem onSelect={onExport}>
+                <HugeiconsIcon icon={FileExportIcon} />
                 {t('settings.mcp.exportNative')}
               </ContextMenuItem>
             )}
@@ -702,7 +708,7 @@ function McpRemoveButton({
       {busy ? (
         <Spinner data-icon="inline-start" />
       ) : (
-        <HugeiconsIcon icon={Delete01Icon} data-icon="inline-start" />
+        <HugeiconsIcon icon={Delete02Icon} data-icon="inline-start" />
       )}
       {t(
         failed
@@ -1596,7 +1602,7 @@ function AddMcpDialog({
                                 aria-label={t('settings.mcp.remove')}
                                 onClick={() => setArgs(args.filter((_, i) => i !== index))}
                               >
-                                <HugeiconsIcon icon={Delete01Icon} />
+                                <HugeiconsIcon icon={Delete02Icon} />
                               </Button>
                             </div>
                           ))}
@@ -1779,7 +1785,7 @@ function KeyValueFields({
             aria-label={t('settings.mcp.remove')}
             onClick={() => onChange(rows.filter((_, i) => i !== index))}
           >
-            <HugeiconsIcon icon={Delete01Icon} />
+            <HugeiconsIcon icon={Delete02Icon} />
           </Button>
         </div>
       ))}
@@ -1829,7 +1835,7 @@ function StringListField({
             aria-label={t('settings.mcp.remove')}
             onClick={() => onChange(rows.filter((_, i) => i !== index))}
           >
-            <HugeiconsIcon icon={Delete01Icon} />
+            <HugeiconsIcon icon={Delete02Icon} />
           </Button>
         </div>
       ))}

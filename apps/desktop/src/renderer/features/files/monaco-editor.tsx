@@ -23,6 +23,13 @@ import { WorkspaceIdSchema } from '@hearth/contracts';
 import { SCROLLBAR_THUMB_SIZE, SCROLLBAR_TRACK_SIZE } from '../../theme/scrollbar-state';
 import { useTheme } from '../../theme/theme-provider';
 import { ShortcutKbd } from '../shortcuts/shortcut-kbd';
+import { HugeiconsIcon } from '@hugeicons/react';
+import {
+  Attachment01Icon,
+  ClipboardPasteIcon,
+  Copy01Icon,
+  ScissorIcon,
+} from '@hugeicons/core-free-icons';
 import { MonacoFindWidget } from './monaco-find-widget';
 import { exceedsSelectionDragThreshold, hasSelectedText } from './monaco-interactions';
 import { pasteMonacoText, type MonacoClipboardMetadata } from './monaco-paste';
@@ -478,10 +485,12 @@ export function FileMonacoEditor({
             disabled={readOnly}
             onSelect={() => triggerClipboardAction(editorRef.current, 'cut')}
           >
+            <HugeiconsIcon icon={ScissorIcon} />
             {t('editor.cut')}
             <ShortcutKbd className="ml-auto" commandId="editor.cut" />
           </ContextMenuItem>
           <ContextMenuItem onSelect={() => triggerClipboardAction(editorRef.current, 'copy')}>
+            <HugeiconsIcon icon={Copy01Icon} />
             {t('editor.copy')}
             <ShortcutKbd className="ml-auto" commandId="editor.copy" />
           </ContextMenuItem>
@@ -504,6 +513,7 @@ export function FileMonacoEditor({
               });
             }}
           >
+            <HugeiconsIcon icon={Attachment01Icon} />
             {t('chatComposer.addContext')}
           </ContextMenuItem>
           <ContextMenuItem
@@ -512,6 +522,7 @@ export function FileMonacoEditor({
               void pasteFromContextMenu();
             }}
           >
+            <HugeiconsIcon icon={ClipboardPasteIcon} />
             {t('editor.paste')}
             <ShortcutKbd className="ml-auto" commandId="editor.paste" />
           </ContextMenuItem>
