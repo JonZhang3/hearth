@@ -174,6 +174,53 @@ async function mount() {
           'no duplicate task card',
           document.querySelectorAll('section[aria-label="任务清单"]').length === 1,
         );
+        const panel = () => card().querySelector<HTMLElement>('.chat-task-panel')!;
+        // Match RetainedChatLayer: keep the Chat mounted but hide and disable its surface.
+        host.style.visibility = 'hidden';
+        host.inert = true;
+        check(
+          'expanded tasks inherit hidden tab visibility',
+          getComputedStyle(panel()).visibility === 'hidden',
+        );
+        check(
+          'task rows do not escape hidden tab',
+          getComputedStyle(card().querySelector('li')!).visibility === 'hidden',
+        );
+        host.style.visibility = 'visible';
+        host.inert = false;
+        check(
+          'returning to tab restores tasks',
+          getComputedStyle(panel()).visibility === 'visible',
+        );
+        button().click();
+        await wait();
+        check('collapsed tasks remain hidden', getComputedStyle(panel()).visibility === 'hidden');
+        button().click();
+        host.style.visibility = 'hidden';
+        host.inert = true;
+        await wait();
+        check(
+          'expansion cannot reveal tasks after tab switch',
+          getComputedStyle(panel()).visibility === 'hidden',
+        );
+        host.style.visibility = 'visible';
+        host.inert = false;
+        check(
+          'task drawer shares composer shell and inset',
+          dock()?.closest('[data-slot="chat-composer-shell"]') &&
+            dock()!.getBoundingClientRect().left >
+              document.querySelector('[data-slot="chat-composer-host"]')!.getBoundingClientRect()
+                .left,
+        );
+        // Restore the default disclosure choice before testing completion behavior.
+        flushSync(() =>
+          useAppStore.setState((state) => ({
+            chatThreads: {
+              ...state.chatThreads,
+              [threadId]: { ...state.chatThreads[threadId]!, expandedItems: [] },
+            },
+          })),
+        );
         const longSteps = Array.from({ length: 30 }, (_, index) => ({
           id: String(index),
           title: `Task ${index}: ${'Long task title '.repeat(8)}`,
@@ -184,7 +231,10 @@ async function mount() {
         const content = card().querySelector('ul')!.parentElement!;
         check(
           'all tasks expand without internal scrolling',
-          content.scrollHeight === content.clientHeight && content.clientHeight > 288,
+          content.scrollHeight === content.clientHeight &&
+            content.clientHeight > 288 &&
+            getComputedStyle(content).maxHeight === 'none' &&
+            getComputedStyle(content).overflowY === 'visible',
         );
         check(
           'task dock does not cap or scroll the card',
@@ -306,7 +356,7 @@ async function mount() {
           'settled unfinished task retains status without loading',
           !unfinished.querySelector('.chat-task-dots') &&
             getComputedStyle(unfinished.querySelector('circle')!).animationName === 'none' &&
-            getComputedStyle(unfinished).transform === 'matrix(1, 0, 0, 1, 0, 0)',
+            getComputedStyle(unfinished).transform === 'none',
         );
         update();
         await wait();

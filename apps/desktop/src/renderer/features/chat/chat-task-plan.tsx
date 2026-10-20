@@ -48,15 +48,16 @@ export function ChatTaskPlan({
       aria-label={t('chatResponse.tasks')}
       className={cn(
         'overflow-hidden text-[length:var(--ui-font-size)]',
-        'rounded-xl border border-edge',
-        presentation === 'docked' && 'bg-background',
+        presentation === 'docked'
+          ? 'rounded-t-2xl border border-b-0 border-edge bg-popover pb-4 shadow-overlay'
+          : 'rounded-xl border border-edge',
       )}
     >
       <button
         type="button"
         aria-expanded={expanded}
         aria-controls={regionId}
-        className="flex min-h-10 w-full items-center gap-3 rounded-xl px-4 py-2 text-left outline-none focus-visible:bg-state-hover"
+        className="focus-ring-inset flex min-h-10 w-full items-center gap-3 rounded-full px-4 py-2 text-left text-muted-foreground hover:bg-state-hover"
         onClick={(event) => {
           onExpandedChange(!expanded, event.currentTarget);
           setDisclosures((current) => {
@@ -85,14 +86,17 @@ export function ChatTaskPlan({
       </button>
       <div id={regionId} aria-hidden={!expanded} inert={!expanded} className="chat-task-panel">
         <div className="min-h-0 overflow-hidden">
-          <div className="px-4 pb-3">
-            <ul className="space-y-2">
+          <div className="px-2 pb-2">
+            <ul className="space-y-0.5">
               {steps.map((step) => (
                 <li
                   key={step.id}
                   data-status={step.status}
                   data-running={!settled && step.status === 'in-progress'}
-                  className="chat-task-row flex items-start gap-2.5 leading-relaxed"
+                  className={cn(
+                    'chat-task-row flex items-start gap-2.5 rounded-xl px-2 py-1.5 leading-relaxed',
+                    !settled && step.status === 'in-progress' && 'bg-state-selected',
+                  )}
                 >
                   {step.status === 'in-progress' ? (
                     <svg
@@ -140,7 +144,6 @@ export function ChatTaskPlan({
                     className={cn(
                       'min-w-0 whitespace-pre-wrap break-words [overflow-wrap:anywhere]',
                       step.status === 'completed' && 'text-muted-foreground',
-                      step.status === 'in-progress' && 'font-medium',
                       step.status === 'cancelled' && 'text-muted-foreground line-through',
                     )}
                   >

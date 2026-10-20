@@ -2100,21 +2100,24 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
 
       <div className="pointer-events-none absolute bottom-0 left-0 right-[var(--scrollbar-track-size)] z-20 bg-gradient-to-t from-background via-background/95 to-transparent px-3 pb-4 pt-10 sm:px-5">
         <div ref={composerRef} className="pointer-events-auto mx-auto w-full max-w-3xl">
-          {dockedTasks.length > 0 && (
-            <div data-chat-task-dock className="mb-2">
-              {dockedTasks.map((activity) => (
-                <ChatTaskPlan
-                  key={activity.id}
-                  activity={activity}
-                  presentation="docked"
-                  onExpandedChange={() => {}}
-                />
-              ))}
-            </div>
-          )}
           <ChatComposerSurface.Shell
             className={cn((showingPlanDecision || sessionAccessPending) && 'before:hidden')}
           >
+            {dockedTasks.length > 0 && (
+              <div
+                data-chat-task-dock
+                className="relative z-0 mx-[var(--chat-composer-inset)] -mb-4"
+              >
+                {dockedTasks.map((activity) => (
+                  <ChatTaskPlan
+                    key={activity.id}
+                    activity={activity}
+                    presentation="docked"
+                    onExpandedChange={() => {}}
+                  />
+                ))}
+              </div>
+            )}
             {sessionAccessPending ? (
               <div className="min-h-32" aria-hidden="true" />
             ) : (

@@ -9,7 +9,8 @@
 
 [data-expanded="true"] > .chat-task-panel {
   grid-template-rows: 1fr;
-  visibility: visible;
+  /* Retained tabs hide their ancestor; expanded content must not override that boundary. */
+  visibility: inherit;
   transition:
     grid-template-rows var(--motion-emphasis) var(--easing-standard),
     visibility 0s;
@@ -21,19 +22,6 @@
 
 [data-expanded="true"] > button .chat-task-chevron {
   transform: rotate(180deg);
-}
-
-.chat-task-row {
-  /* Reserve the scaled width without changing wrapping when task status changes. */
-  width: calc(100% / 1.03);
-  transform-origin: left center;
-  transform: scale(1);
-  transition: transform var(--motion-slow) var(--easing-standard);
-}
-
-.chat-task-row[data-running="true"] {
-  transform: scale(1.03);
-  transition-duration: var(--motion-slow);
 }
 
 .chat-task-dots circle {
@@ -52,13 +40,8 @@
 @media (prefers-reduced-motion: reduce) {
   .chat-task-panel,
   [data-expanded="true"] > .chat-task-panel,
-  .chat-task-chevron,
-  .chat-task-row {
+  .chat-task-chevron {
     transition: none;
-  }
-
-  .chat-task-row[data-running="true"] {
-    transform: none;
   }
 
   .chat-task-dots circle {
