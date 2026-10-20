@@ -475,11 +475,6 @@ function agentRelativeTime(
 }
 
 /** Groups compact Agent entries while holding their positions during pointer and keyboard interaction. */
-interface AgentTreeBranch {
-  first: boolean;
-  terminal: boolean;
-}
-
 function CollapsedAgentGroups({
   summaries,
   receipts,
@@ -490,11 +485,7 @@ function CollapsedAgentGroups({
   summaries: WorkspaceAgentSummary[];
   receipts: Readonly<Record<string, string>>;
   activeKey?: string;
-  renderAgent: (
-    summary: WorkspaceAgentSummary,
-    compact: boolean,
-    treeBranch?: AgentTreeBranch,
-  ) => ReactNode;
+  renderAgent: (summary: WorkspaceAgentSummary, compact: boolean) => ReactNode;
   t: TFunction;
 }) {
   const [pointerInside, setPointerInside] = useState(false);
@@ -665,7 +656,7 @@ function ProjectNavigationRow({
     );
   };
   return (
-    <div className="group/project flex h-8 min-w-0 items-center rounded-lg transition-colors duration-150 ease-standard hover:bg-state-hover has-[:focus-visible]:bg-state-hover motion-reduce:transition-none">
+    <div className="group/project flex h-8 min-w-0 items-center rounded-full transition-colors duration-150 ease-standard hover:bg-state-hover has-[:focus-visible]:bg-state-hover motion-reduce:transition-none">
       <SidebarMenuButton
         className="min-w-0 flex-1 bg-transparent pr-1 hover:bg-transparent"
         aria-expanded={expanded}
@@ -764,11 +755,7 @@ function VirtualAgentRows({
   workspace: Workspace;
   navigation: WorkspaceAgentNavigation;
   scrollRef: RefObject<HTMLDivElement | null>;
-  renderAgent(
-    summary: WorkspaceAgentSummary,
-    compact: boolean,
-    treeBranch?: AgentTreeBranch,
-  ): ReactNode;
+  renderAgent(summary: WorkspaceAgentSummary, compact: boolean): ReactNode;
   protectedKey?: string;
 }) {
   const { t } = useTranslation();
@@ -779,8 +766,6 @@ function VirtualAgentRows({
     () => agentNavigationRows(navigation),
     [navigation.active, navigation.items, navigation.loaded, navigation.showAll, navigation.error],
   );
-  const firstBranchKey = rows.find((row) => row.summary)?.key;
-  const terminalBranchKey = rows.findLast((row) => row.summary)?.key;
   useEffect(() => {
     if (!navigation.loaded && !navigation.loading && !navigation.error)
       void agentNavigation.load(workspace.id);
@@ -807,12 +792,7 @@ function VirtualAgentRows({
         reservedSlots={reservedSlots}
         renderRow={(row) =>
           row.summary ? (
-            <ul>
-              {renderAgent(row.summary, false, {
-                first: row.key === firstBranchKey,
-                terminal: row.key === terminalBranchKey,
-              })}
-            </ul>
+            <ul>{renderAgent(row.summary, false)}</ul>
           ) : row.footer ? (
             <Button
               variant="ghost"
@@ -947,11 +927,7 @@ function WorkspaceAgentSection({
       )
     : undefined;
   /** Shares activation, selection and hover details across compact and full Agent entries. */
-  const renderAgent = (
-    summary: WorkspaceAgentSummary,
-    compact: boolean,
-    treeBranch?: AgentTreeBranch,
-  ): ReactNode => {
+  const renderAgent = (summary: WorkspaceAgentSummary, compact: boolean): ReactNode => {
     const active =
       workspaceActive &&
       (summary.kind === 'chat'
@@ -979,12 +955,6 @@ function WorkspaceAgentSection({
     );
     const canArchive = summary.kind === 'chat' && summary.canArchive === true;
     const disabled = busyAgent !== undefined;
-    // Paint one path so the translucent tree guide has neither overlapping highlights nor segmented seams.
-    const treeBranchPath = treeBranch
-      ? treeBranch.terminal
-        ? `M 0.5 ${treeBranch.first ? -16 : -2} V 10.5 Q 0.5 14.5 4.5 14.5 H 10.5`
-        : `M 0.5 ${treeBranch.first ? -16 : -2} V 28 M 0.5 10.5 Q 0.5 14.5 4.5 14.5 H 10.5`
-      : undefined;
     return (
       <ContextMenu
         key={agentKey}
@@ -996,17 +966,9 @@ function WorkspaceAgentSection({
         <ContextMenuTrigger asChild>
           <li
             key={agentKey}
-            className={cn('group/agent relative', !compact ? 'mr-1.5 ml-4' : 'shrink-0')}
+            className={cn('group/agent relative', !compact ? 'mr-1 ml-3' : 'shrink-0')}
             style={compact ? { zIndex: active ? 2 : 1 } : undefined}
           >
-            {treeBranchPath ? (
-              <svg
-                aria-hidden
-                className="pointer-events-none absolute top-0 left-0 z-10 h-7 w-3 overflow-visible text-sidebar-border"
-              >
-                <path d={treeBranchPath} fill="none" stroke="currentColor" strokeWidth="1" />
-              </svg>
-            ) : null}
             <HoverCard
               open={!contextAgent && openAgentCardKey === agentKey}
               onOpenChange={(open) => setOpenAgentCardKey(open ? agentKey : undefined)}
@@ -1028,7 +990,7 @@ function WorkspaceAgentSection({
                     className={cn(
                       'translate-x-0 text-muted-foreground transition-[color,background-color,box-shadow] duration-150 ease-standard motion-reduce:transition-none hover:bg-state-hover hover:text-sidebar-accent-foreground data-active:bg-raised data-active:text-sidebar-accent-foreground data-active:hover:bg-raised',
                       !compact
-                        ? 'w-full pl-3 pr-1.5 group-hover/agent:bg-state-hover group-hover/agent:text-sidebar-accent-foreground group-hover/agent:data-active:bg-raised'
+                        ? 'w-full pl-2.5 pr-1.5 group-hover/agent:bg-state-hover group-hover/agent:text-sidebar-accent-foreground group-hover/agent:data-active:bg-raised'
                         : 'size-6 justify-center rounded-sm bg-sidebar px-0 ring-1 ring-border',
                     )}
                   >
@@ -1207,7 +1169,7 @@ function WorkspaceAgentSection({
     <SidebarMenuSubItem
       key={workspace.id}
       className={cn(
-        'rounded-lg border transition-colors duration-150 ease-standard motion-reduce:transition-none',
+        'rounded-[18px] border transition-colors duration-150 ease-standard motion-reduce:transition-none',
         workspaceActive ? 'border-edge bg-state-hover/50' : 'border-transparent',
       )}
     >
@@ -1229,7 +1191,7 @@ function WorkspaceAgentSection({
             >
               <HoverCardTrigger asChild>
                 {/* Match Chat rows by using the complete row as both the hover target and positioning anchor. */}
-                <div className="flex min-w-0 items-center rounded-lg pr-1.5 transition-colors duration-150 ease-standard hover:bg-state-hover motion-reduce:transition-none">
+                <div className="flex min-w-0 items-center rounded-full pr-1.5 transition-colors duration-150 ease-standard hover:bg-state-hover motion-reduce:transition-none">
                   <SidebarMenuSubButton
                     asChild
                     isActive={workspaceActive}
@@ -1956,7 +1918,7 @@ export function WorkspaceSidebar({
                         id={`project-workspace-${row.workspace.id}`}
                         expanded={row.expanded}
                       >
-                        <ul className="ml-4 w-[calc(100%-1rem)] pb-2">
+                        <ul className="ml-1.5 w-[calc(100%-0.375rem)] pb-2">
                           <WorkspaceAgentSection
                             workspace={row.workspace}
                             project={row.project}
