@@ -101,9 +101,11 @@ export class ChatNavigationStorage {
         UPDATE chat_navigation SET attention = ${attention},
           sort_at = ${userSortAt} WHERE thread_id = NEW.thread_id;
       END;
+      -- Draft autosaves update thread metadata without changing conversation ranking.
       CREATE TRIGGER IF NOT EXISTS chat_navigation_empty_sort_update AFTER UPDATE ON chat_threads
       WHEN json_extract(OLD.snapshot_json, '$.messageCount') = 0
         AND json_extract(NEW.snapshot_json, '$.messageCount') = 0
+        AND json_extract(OLD.snapshot_json, '$.draftRevision') IS json_extract(NEW.snapshot_json, '$.draftRevision')
         AND json_extract(OLD.snapshot_json, '$.updatedAt') IS NOT json_extract(NEW.snapshot_json, '$.updatedAt')
       BEGIN
         UPDATE chat_navigation SET sort_at = COALESCE(json_extract(NEW.snapshot_json, '$.updatedAt'), json_extract(NEW.snapshot_json, '$.createdAt'))

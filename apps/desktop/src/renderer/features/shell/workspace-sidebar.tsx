@@ -752,6 +752,7 @@ function VirtualAgentRows({
 }) {
   const { t } = useTranslation();
   const reducedMotion = useReducedMotion();
+  const [footerLoading, setFooterLoading] = useState(false);
   const layoutAnimating = useSidebarFx((state) => state.layoutAnimating);
   const reservedSlots = useSidebarFx((state) => state.slots);
   const rows = useMemo(
@@ -790,14 +791,20 @@ function VirtualAgentRows({
               variant="ghost"
               size="sm"
               className="ml-4 font-normal"
-              disabled={navigation.loading}
-              onClick={() =>
-                void (navigation.error
-                  ? agentNavigation.load(workspace.id, true)
-                  : agentNavigation.expandAll(workspace.id))
-              }
+              disabled={footerLoading}
+              onClick={async () => {
+                // Background history refreshes must not replace this action's label.
+                setFooterLoading(true);
+                try {
+                  await (navigation.error
+                    ? agentNavigation.load(workspace.id, true)
+                    : agentNavigation.expandAll(workspace.id));
+                } finally {
+                  setFooterLoading(false);
+                }
+              }}
             >
-              {navigation.loading ? (
+              {footerLoading ? (
                 <Spinner className="size-3.5" />
               ) : navigation.error ? (
                 t('common.refresh')

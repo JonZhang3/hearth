@@ -1121,7 +1121,16 @@ test('navigation ignores streamed timestamps for populated Chats and keeps empty
   );
   storage.navigation.setOpen(workspaceId, [empty.id]);
   const versionBeforeEmptyUpdate = storage.navigation.version(workspaceId);
-  storage.saveChatThread({ ...empty, updatedAt: laterTime });
+  for (const draft of ['H', 'He', 'Hello']) {
+    const current = storage.getChatThread(empty.id)!;
+    const saved = storage.updateChatDraft(empty.id, current.draftRevision, draft);
+    assert.equal(saved.draft, draft);
+    assert.equal(saved.draftRevision, current.draftRevision + 1);
+    assert.notEqual(saved.updatedAt, initialTime);
+    assert.equal(storage.navigation.get(empty.id)?.sortAt, initialTime);
+    assert.equal(storage.navigation.version(workspaceId), versionBeforeEmptyUpdate);
+  }
+  storage.saveChatThread({ ...storage.getChatThread(empty.id)!, updatedAt: laterTime });
   assert.equal(storage.navigation.get(empty.id)?.sortAt, laterTime);
   assert.equal(storage.navigation.version(workspaceId), versionBeforeEmptyUpdate + 1);
   storage.close();
