@@ -1,4 +1,4 @@
-import { Cancel01Icon, MaximizeScreenIcon } from '@hugeicons/core-free-icons';
+import { Cancel01Icon, PictureInPictureExitIcon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import type { BrowserTab, WorkspaceId } from '@hearth/contracts';
 import { Button } from '@hearth/ui/components/button';
@@ -191,7 +191,7 @@ export function BrowserFloatingPreview({
               onPointerDown={(event) => event.stopPropagation()}
               onClick={onRestore}
             >
-              <HugeiconsIcon icon={MaximizeScreenIcon} />
+              <HugeiconsIcon icon={PictureInPictureExitIcon} />
             </Button>
           </TooltipTrigger>
           <TooltipContent>{t('browser.restoreFloatingPreview')}</TooltipContent>

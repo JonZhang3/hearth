@@ -4,7 +4,6 @@ import { toast } from '@hearth/ui/components/sonner';
 import { ShortcutKbd } from '../shortcuts/shortcut-kbd';
 import { HugeiconsIcon } from '@hugeicons/react';
 import {
-  ArrowUpRight01Icon,
   Cancel01Icon,
   LayoutTwoColumnIcon,
   PinIcon,
@@ -16,6 +15,7 @@ import {
   SplitPaneLeftIcon,
   SplitPaneRightIcon,
   SplitPaneTopIcon,
+  WindowDetachIcon,
 } from '../../components/app-icons';
 import type {
   WorkspaceSession,
@@ -373,7 +373,7 @@ function DraggableTabFrame({
               )
             }
           >
-            <HugeiconsIcon icon={ArrowUpRight01Icon} />
+            <HugeiconsIcon icon={WindowDetachIcon} />
             {t('detached.open')}
           </ContextMenuItem>
         ) : null}

@@ -3,7 +3,6 @@ import { useShortcutHandler, type ShortcutContext } from '../shortcuts/shortcut-
 import {
   ArrowLeft02Icon,
   ArrowRight02Icon,
-  ArrowUpRight01Icon,
   Camera01Icon,
   Cancel01Icon,
   ComputerIcon,
@@ -33,7 +32,7 @@ import {
   ZoomOutAreaIcon,
 } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
-import { DeviceRotateIcon } from '../../components/app-icons';
+import { DeviceRotateIcon, WindowAttachIcon, WindowDetachIcon } from '../../components/app-icons';
 import type {
   BrowserAnnotation,
   BrowserLocalServer,
@@ -1286,7 +1285,7 @@ function BrowserMoreMenu({
             {t('browser.openDevTools')}
           </DropdownMenuItem>
           <DropdownMenuItem disabled={disabled} onSelect={onNativePreview}>
-            <HugeiconsIcon icon={nativePreview ? Cancel01Icon : ArrowUpRight01Icon} />
+            <HugeiconsIcon icon={nativePreview ? WindowAttachIcon : WindowDetachIcon} />
             {nativePreview ? t('browser.closeSeparatePreview') : t('browser.openSeparatePreview')}
           </DropdownMenuItem>
           <DropdownMenuItem

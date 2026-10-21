@@ -2,7 +2,8 @@ import { observeHeaderRegions } from './observe-header-regions';
 import { useLayoutEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { HugeiconsIcon } from '@hugeicons/react';
-import { ArrowDownLeft01Icon, Cancel01Icon, MinusSignIcon } from '@hugeicons/core-free-icons';
+import { WindowAttachIcon } from '../../components/app-icons';
+import { Cancel01Icon, MinusSignIcon } from '@hugeicons/core-free-icons';
 import type { DetachedTabTarget, WorkspaceTab } from '@hearth/contracts';
 import { Button } from '@hearth/ui/components/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@hearth/ui/components/tooltip';
@@ -112,7 +113,7 @@ export function DetachedWindowHeader({
                 .catch((error) => toast.error(String(error)))
             }
           >
-            <HugeiconsIcon icon={ArrowDownLeft01Icon} />
+            <HugeiconsIcon icon={WindowAttachIcon} />
           </Button>
         </TooltipTrigger>
         <TooltipContent>{t('detached.returnToMain')}</TooltipContent>

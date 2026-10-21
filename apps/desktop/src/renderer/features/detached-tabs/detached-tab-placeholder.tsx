@@ -4,7 +4,7 @@ import { Button } from '@hearth/ui/components/button';
 import { toast } from '@hearth/ui/components/sonner';
 import { useTranslation } from 'react-i18next';
 import { HugeiconsIcon } from '@hugeicons/react';
-import { ArrowUpRight01Icon } from '@hugeicons/core-free-icons';
+import { WindowDetachIcon } from '../../components/app-icons';
 import { presentationMoved, useDetachedTabs } from './detached-tab-state';
 
 type Props = { workspaceId: WorkspaceId; tabId: string; children?: ReactNode };
@@ -17,7 +17,7 @@ export function DetachedTabPlaceholder({ workspaceId, tabId, children }: Props) 
     void operation.catch((error) => toast.error(String(error)));
   return (
     <div className="pointer-events-auto absolute inset-0 flex flex-col items-center justify-center gap-3 text-muted-foreground">
-      <HugeiconsIcon icon={ArrowUpRight01Icon} size={24} />
+      <HugeiconsIcon icon={WindowDetachIcon} size={24} />
       <p>{t('detached.floating')}</p>
       <div className="flex gap-2">
         <Button
@@ -46,7 +46,7 @@ export function DetachedTabIcon({ workspaceId, tabId, children }: Props) {
       {moved ? (
         <HugeiconsIcon
           className="bg-canvas absolute -right-1 -bottom-1 rounded-full"
-          icon={ArrowUpRight01Icon}
+          icon={WindowDetachIcon}
           size={10}
         />
       ) : null}
