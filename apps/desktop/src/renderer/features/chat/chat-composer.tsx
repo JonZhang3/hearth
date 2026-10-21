@@ -42,6 +42,7 @@ import { Button as MotionButton } from '@hearth/ui/components/motion/button/inde
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { SPRING_SWAP } from '@hearth/ui/lib/ease';
 import { ChatImageLightbox } from './chat-image-lightbox';
+import { ComposerSendIcon } from './chat-composer-send-icon';
 import { importChatPastedAttachments } from './chat-attachment-import';
 import { cn } from '@hearth/ui/lib/utils';
 import { modelHasFastMode, modelHasReasoningEffort, toggleFastModeSelection } from '@hearth/core';
@@ -107,20 +108,6 @@ interface ChatComposerProps {
   minRows?: number;
   maxRows?: number;
   'aria-label'?: string;
-}
-
-function ComposerSendIcon() {
-  return (
-    <svg className="size-4" viewBox="0 0 14 14" fill="none" aria-hidden="true">
-      <path
-        d="M7 11.5V2.5M7 2.5L3 6.5M7 2.5L11 6.5"
-        stroke="currentColor"
-        strokeWidth="1.8"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
 }
 
 function ComposerStopIcon() {

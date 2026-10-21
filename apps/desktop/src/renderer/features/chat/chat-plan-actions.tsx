@@ -4,10 +4,12 @@ import { HugeiconsIcon } from '@hugeicons/react';
 import { Edit02Icon } from '@hugeicons/core-free-icons';
 import type { ChatMessageId, ThreadId } from '@hearth/contracts';
 import { Button } from '@hearth/ui/components/button';
+import { Button as MotionButton } from '@hearth/ui/components/motion/button/index';
 import { Textarea, textareaBareClassName } from '@hearth/ui/components/textarea';
 import { cn } from '@hearth/ui/lib/utils';
 import { useAppStore } from '../../store/app-store';
 import { ChatComposerBanner } from './chat-composer-banner';
+import { ComposerSendIcon } from './chat-composer-send-icon';
 
 /** Presents the mutually exclusive follow-up choices for one completed Plan. */
 export function ChatPlanActions({
@@ -110,16 +112,28 @@ export function ChatPlanActions({
             onChange={(event) => useAppStore.getState().setChatDraft(threadId, event.target.value)}
             onKeyDown={handleFeedbackKeyDown}
           />
-          <Button
-            type="button"
-            variant={feedback.trim() ? 'default' : 'ghost'}
-            size="sm"
-            className="mb-0.5 shrink-0 font-normal"
-            disabled={feedback.trim() ? disabled : false}
-            onClick={feedback.trim() ? sendFeedback : onDismiss}
-          >
-            {t(feedback.trim() ? 'chat.send' : 'planUi.skip')}
-          </Button>
+          {feedback.trim() ? (
+            <MotionButton
+              type="button"
+              size="icon"
+              className="size-8 shrink-0 rounded-full focus-ring"
+              aria-label={t('chat.send')}
+              disabled={disabled}
+              onClick={sendFeedback}
+            >
+              <ComposerSendIcon />
+            </MotionButton>
+          ) : (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="mb-0.5 shrink-0 font-normal"
+              onClick={onDismiss}
+            >
+              {t('planUi.skip')}
+            </Button>
+          )}
         </div>
       </div>
       {modelControls ? (
