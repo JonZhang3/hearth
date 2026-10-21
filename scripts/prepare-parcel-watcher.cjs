@@ -26,8 +26,16 @@ mkdirSync(packagedModulesRoot, { recursive: true });
 
 const watcherRoot = dirname(watcherPackagePath);
 let watcherBinding = join(watcherRoot, 'build', 'Release', 'watcher.node');
-if (targetPlatform !== process.platform || targetArch !== process.arch) {
-  const bindingPackageName = `@parcel/watcher-${targetPlatform}-${targetArch}`;
+if (
+  targetPlatform !== process.platform ||
+  targetArch !== process.arch ||
+  !existsSync(watcherBinding)
+) {
+  let bindingPackageName = `@parcel/watcher-${targetPlatform}-${targetArch}`;
+  if (targetPlatform === 'linux') {
+    const { MUSL, familySync } = watcherRequire('detect-libc');
+    bindingPackageName += familySync() === MUSL ? '-musl' : '-glibc';
+  }
   try {
     watcherBinding = watcherRequire.resolve(`${bindingPackageName}/watcher.node`);
   } catch (error) {

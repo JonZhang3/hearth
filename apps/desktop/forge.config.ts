@@ -195,7 +195,11 @@ const config: ForgeConfig = {
     ],
     afterCopyExtraResources: [installMacNotificationHelper],
   },
-  rebuildConfig: {},
+  rebuildConfig: {
+    // These packages ship Node-API prebuilds for Windows. Reuse them instead of
+    // invoking node-gyp (watcher's binary lives in a separate optional package).
+    ignoreModules: process.platform === 'win32' ? ['@parcel/watcher', 'node-pty'] : [],
+  },
   hooks: {
     preStart: async () => {
       execFileSync('bun', [join(__dirname, '..', '..', 'scripts', 'bundle-plugins.ts')]);

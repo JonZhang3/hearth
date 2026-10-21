@@ -1,6 +1,6 @@
 import { useHostEnvironment } from '@hearth/ui/lib/host-environment';
 import * as React from 'react';
-import { HoverCard as HoverCardPrimitive } from 'radix-ui';
+import * as HoverCardPrimitive from '@radix-ui/react-hover-card';
 import { cn } from '@hearth/ui/lib/utils';
 
 function HoverCard({ ...props }: React.ComponentProps<typeof HoverCardPrimitive.Root>) {

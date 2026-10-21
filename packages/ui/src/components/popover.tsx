@@ -1,6 +1,6 @@
 import { useHostEnvironment } from '@hearth/ui/lib/host-environment';
 import * as React from 'react';
-import { Popover as PopoverPrimitive } from 'radix-ui';
+import * as PopoverPrimitive from '@radix-ui/react-popover';
 
 import { cn } from '@hearth/ui/lib/utils';
 
