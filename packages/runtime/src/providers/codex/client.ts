@@ -1,4 +1,5 @@
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { resolveCodexBinary } from './executable';
 import { OwnedProcessTree } from '../../owned-process-tree';
 import { HearthRuntimeError } from '../../errors';
 import { CodexJsonRpcMessageSchema } from './protocol';
@@ -41,12 +42,13 @@ export class CodexAppServerClient {
     configOverrides: string[] = [],
   ) {
     this.child = spawn(
-      binaryPath,
+      resolveCodexBinary(binaryPath, cwd, environment),
       ['app-server', ...configOverrides.flatMap((value) => ['--config', value])],
       {
         cwd,
         env: environment,
         stdio: ['pipe', 'pipe', 'pipe'],
+        windowsHide: true,
         // Isolate owned tool descendants so shutdown can signal them after the leader exits.
         detached: process.platform !== 'win32',
       },
