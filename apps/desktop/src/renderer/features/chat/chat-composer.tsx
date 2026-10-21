@@ -939,6 +939,8 @@ function ComposerEditor(props: ChatComposerProps) {
           contentEditable={
             <ContentEditable
               role="combobox"
+              // Keep native focus when submission temporarily makes the editor read-only.
+              tabIndex={0}
               aria-autocomplete="list"
               aria-expanded={Boolean(trigger)}
               aria-label={props['aria-label']}
