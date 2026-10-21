@@ -41,9 +41,12 @@ describe('bundled plugins', () => {
       const [pluginName, ...resourcePath] = path.split('/');
       const directory = new URL(`../../plugins/${pluginName}/`, import.meta.url);
       const bytes = readFileSync(new URL(resourcePath.join('/'), directory));
-      expect(bytes.toString(resourcePath.join('/') === 'icon.png' ? 'base64' : 'utf8')).toBe(
-        content,
-      );
+      // Text resources are archived with LF endings regardless of the checkout's line endings.
+      const source =
+        resourcePath.join('/') === 'icon.png'
+          ? bytes.toString('base64')
+          : bytes.toString('utf8').replace(/\r\n?/g, '\n');
+      expect(source).toBe(content);
       if (resourcePath.join('/') === 'plugin.json') {
         const metadata = JSON.parse(readFileSync(new URL('package.json', directory), 'utf8'));
         expect(JSON.parse(content).version).toBe(metadata.version);

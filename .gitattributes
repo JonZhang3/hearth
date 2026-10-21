@@ -1,2 +1,5 @@
 # Bun hashes patch files byte-for-byte; line-ending conversion would break installation.
 /patches/*.patch -text -diff
+
+# Bundled plugin resources are embedded verbatim in a generated archive; keep LF on every platform.
+/packages/plugins/** text=auto eol=lf

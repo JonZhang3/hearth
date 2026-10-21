@@ -5,13 +5,15 @@ import { format } from 'prettier';
 
 // Embed the same reviewed resources in both desktop and relay bundles.
 const root = fileURLToPath(new URL('../packages/plugins/', import.meta.url));
+// Normalize line endings so a Windows (CRLF) checkout generates the same archive as macOS/Linux.
+const readText = (path: string): string => readFileSync(path, 'utf8').replace(/\r\n?/g, '\n');
 function collect(directory: string, files: Record<string, string>, prefix = ''): void {
   for (const entry of readdirSync(directory, { withFileTypes: true }).sort((a, b) =>
     a.name.localeCompare(b.name),
   )) {
     const name = prefix + entry.name;
     if (entry.isDirectory()) collect(join(directory, entry.name), files, name + '/');
-    else files[name] = readFileSync(join(directory, entry.name), 'utf8');
+    else files[name] = readText(join(directory, entry.name));
   }
 }
 for (const entry of readdirSync(root, { withFileTypes: true })) {
@@ -24,11 +26,11 @@ for (const entry of readdirSync(root, { withFileTypes: true })) {
   }
   const files: Record<string, string> = {};
   // Include only plugin resources, never package tooling or the generated archive itself.
-  files[`${entry.name}/plugin.json`] = readFileSync(join(directory, 'plugin.json'), 'utf8');
+  files[`${entry.name}/plugin.json`] = readText(join(directory, 'plugin.json'));
   // Third-party plugins may include notices; original plugins need not supply them.
   for (const name of ['LICENSE', 'UPSTREAM.md'])
     if (existsSync(join(directory, name)))
-      files[`${entry.name}/${name}`] = readFileSync(join(directory, name), 'utf8');
+      files[`${entry.name}/${name}`] = readText(join(directory, name));
   if (manifest.icon) {
     if (manifest.icon !== './icon.png')
       throw new Error(`Unsupported plugin icon: ${manifest.icon}`);
