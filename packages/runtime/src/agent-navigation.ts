@@ -127,10 +127,10 @@ export class AgentNavigation {
     return { ...this.events.watermark(), items: [...this.active.values()] };
   }
 
-  /** Hydrates every eligible Chat in one Workspace and keeps active metadata authoritative. */
+  /** Hydrates one bounded Chat page and keeps active metadata authoritative. */
   list(input: AgentHistoryRead): AgentHistoryResult {
     this.start();
-    const rows = this.storage.navigation.list(input.workspaceId);
+    const { rows, nextCursor } = this.storage.navigation.listPage(input.workspaceId, input.cursor);
     const workspace = this.sessions.getWorkspace(input.workspaceId);
     const items = rows.map((row) =>
       this.retain(
@@ -139,7 +139,7 @@ export class AgentNavigation {
       ),
     );
     this.versions.set(input.workspaceId, this.storage.navigation.version(input.workspaceId));
-    return { ...this.events.watermark(), workspaceId: input.workspaceId, items };
+    return { ...this.events.watermark(), workspaceId: input.workspaceId, items, nextCursor };
   }
 
   /** Stops owned timers and subscriptions before SQLite shutdown. */

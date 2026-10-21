@@ -654,6 +654,7 @@ test('history watermarks include host events already in the response and replay 
       sequence: 5000,
       workspaceId: remoteId,
       items: [],
+      nextCursor: null,
     });
     const result = (await read)!.result as AgentHistoryResult;
     assert.equal(result.runtimeInstanceId, 'routing-test');
@@ -1687,6 +1688,43 @@ test('remote disconnect revokes execution confirmation without declaring the tas
           (change) => change.operation === 'upsert' && change.summary.executionLive === false,
         ),
     );
+  } finally {
+    fixture.close();
+  }
+});
+
+test('remote history forwards page cursors and preserves continuation with the desktop watermark', async () => {
+  const cursor = { sortAt: now, threadId: 'previous-boundary' };
+  const nextCursor = { sortAt: now, threadId: 'next-boundary' };
+  const fixture = remoteGatewayFixture(async (method) =>
+    method === 'workspaceSession.agentHistory'
+      ? {
+          runtimeInstanceId: 'host-runtime',
+          sequence: 5000,
+          workspaceId: remoteId,
+          items: [remoteSummary()],
+          nextCursor,
+        }
+      : [],
+  );
+  try {
+    const routed = await fixture.gateway.route(
+      RuntimeRequestSchema.parse({
+        kind: 'request',
+        id: 'history-page',
+        method: 'workspaceSession.agentHistory',
+        params: { workspaceId: remoteId, cursor },
+      }),
+    );
+    assert.ok(routed);
+    const forwarded = fixture.requests.find(
+      (request) => request.method === 'workspaceSession.agentHistory',
+    );
+    assert.deepEqual(forwarded?.params.cursor, cursor);
+    const result = routed.result as AgentHistoryResult;
+    assert.deepEqual(result.nextCursor, nextCursor);
+    assert.equal(result.runtimeInstanceId, 'routing-test');
+    assert.ok(result.sequence <= fixture.envelopes.at(-1)!.sequence);
   } finally {
     fixture.close();
   }

@@ -757,7 +757,9 @@
   },
   "navigation": {
     "noAgents": "No conversations",
-    "expandAllAgents": "Show all chats",
+    "expandAgents": "Show more",
+    "collapseAgents": "Collapse",
+    "retryAgents": "Retry",
     "removeChat": "Remove",
     "archiveChat": "Archive chat",
     "archivedAnnouncement": "Archived “{{title}}”",

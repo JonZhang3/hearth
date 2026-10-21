@@ -32,6 +32,8 @@ interface SidebarVirtualListProps<T> {
    * Keys still present in `rows` are unaffected.
    */
   reservedSlots?: ReadonlyMap<string, ReservedSlot>;
+  /** Lets trailing fallback rows yield to held departure slots without growing the list. */
+  canYieldToReservedSlot?(row: T): boolean;
   /**
    * Shown when `rows` is empty and no held slot still occupies the space, so a departing last
    * row hands its space to the empty state instead of stacking on top of it.
@@ -44,6 +46,9 @@ interface DisplayEntry<T> {
   row?: T;
   size: number;
   slot?: ReservedSlot;
+  replacesRow?: boolean;
+  /** Rows already visible when departure began must never yield to its slot. */
+  originalKeys?: ReadonlySet<string>;
 }
 
 const NO_SLOTS: ReadonlyMap<string, ReservedSlot> = new Map();
@@ -53,14 +58,32 @@ function withReservedSlots<T>(
   entries: DisplayEntry<T>[],
   previous: readonly DisplayEntry<T>[],
   slots: ReadonlyMap<string, ReservedSlot>,
+  canYield?: (row: T) => boolean,
 ): DisplayEntry<T>[] {
   if (!slots.size) return entries;
   // With no surviving rows the empty state takes over the space, so closing slots are dropped.
   const emptied = entries.length === 0;
   const present = new Set(entries.map((entry) => entry.key));
+  const rowBudget = Math.max(
+    entries.length,
+    previous.filter((entry) => entry.slot !== 'collapse').length,
+  );
+  const replacementIndex = (originalKeys: ReadonlySet<string>) =>
+    entries.findLastIndex(
+      (candidate) =>
+        candidate.row !== undefined &&
+        !slots.has(candidate.key) &&
+        !originalKeys.has(candidate.key) &&
+        canYield?.(candidate.row),
+    );
   previous.forEach((entry, index) => {
     const slot = slots.get(entry.key);
     if (!slot || present.has(entry.key) || (emptied && slot === 'collapse')) return;
+    const originalKeys =
+      entry.originalKeys ??
+      new Set(previous.filter((item) => item.row !== undefined).map((item) => item.key));
+    // Once the ghost ends, a fallback can take over directly; surviving rows still animate.
+    if (slot === 'collapse' && entry.replacesRow && replacementIndex(originalKeys) >= 0) return;
     let insertAt = 0;
     for (let before = index - 1; before >= 0; before--) {
       const position = entries.findIndex((candidate) => candidate.key === previous[before]!.key);
@@ -69,7 +92,22 @@ function withReservedSlots<T>(
         break;
       }
     }
-    entries.splice(insertAt, 0, { key: entry.key, size: entry.size, slot });
+    const held: DisplayEntry<T> = {
+      key: entry.key,
+      size: entry.size,
+      slot,
+      replacesRow: entry.replacesRow,
+      originalKeys,
+    };
+    entries.splice(insertAt, 0, held);
+    if (slot === 'hold' && entries.length > rowBudget) {
+      const replacement = replacementIndex(originalKeys);
+      if (replacement >= 0) {
+        const [replaced] = entries.splice(replacement, 1);
+        present.delete(replaced!.key);
+        held.replacesRow = true;
+      }
+    }
     present.add(entry.key);
   });
   return entries;
@@ -88,6 +126,7 @@ export function SidebarVirtualList<T>({
   onRangeChange,
   animateLayout = false,
   reservedSlots = NO_SLOTS,
+  canYieldToReservedSlot,
   empty,
 }: SidebarVirtualListProps<T>) {
   const root = useRef<HTMLDivElement>(null);
@@ -98,6 +137,7 @@ export function SidebarVirtualList<T>({
     rows.map((row) => ({ key: getKey(row), row, size: estimateSize(row) })),
     previousDisplay.current,
     reservedSlots,
+    canYieldToReservedSlot,
   );
   previousDisplay.current = display;
   const keys = display.map((entry) => entry.key);
@@ -175,7 +215,8 @@ export function SidebarVirtualList<T>({
     );
   }, [rangeKey, onRangeChange, rows]);
 
-  // Retain a surviving identity through rank changes instead of preserving a stale pixel offset.
+  // Pin a reading position only inside a clipped list. Fully visible or offscreen lists must not
+  // move the shared viewport when new entries arrive above their previous first row.
   const anchor = useRef<
     { key: string; index: number; offset: number; scrollTop: number } | undefined
   >(undefined);
@@ -185,6 +226,7 @@ export function SidebarVirtualList<T>({
     if (
       scroll &&
       previous &&
+      scroll.scrollTop > margin + 1 &&
       Math.abs(scroll.scrollTop - previous.scrollTop) <= 1 &&
       display.length
     ) {
@@ -198,9 +240,15 @@ export function SidebarVirtualList<T>({
   }, [rows]);
   useLayoutEffect(() => {
     const scroll = scrollRef.current;
-    const item = visible.find((candidate) => candidate.end > (scroll?.scrollTop ?? 0));
+    const item =
+      scroll &&
+      visible.find(
+        (candidate) =>
+          candidate.end > scroll.scrollTop &&
+          candidate.start < scroll.scrollTop + scroll.clientHeight,
+      );
     anchor.current =
-      scroll && item
+      scroll && scroll.scrollTop > margin + 1 && item
         ? {
             key: String(item.key),
             index: item.index,

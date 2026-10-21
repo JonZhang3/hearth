@@ -56,7 +56,7 @@ test('10,000 streamed deltas across 20 active threads never trigger global summa
         globalReads++;
         return threads.map(row);
       },
-      list: () => threads.map(row),
+      listPage: () => ({ rows: threads.map(row).slice(0, 8), nextCursor: null }),
       get: (id: string) => {
         reads++;
         const thread = threads.find((thread) => thread.id === id);
@@ -93,7 +93,7 @@ test('10,000 streamed deltas across 20 active threads never trigger global summa
     navigation.start();
     assert.equal(navigation.snapshot().items.length, 20);
     const listed = navigation.list({ workspaceId });
-    assert.equal(listed.items.length, 20);
+    assert.equal(listed.items.length, 8);
     reads = 0;
     responseWrites = 0;
     globalReads = 0;
@@ -229,7 +229,7 @@ test('unrelated Workspace layout and Tab activation changes skip Agent reconcili
   }
 });
 
-test('lists all eligible Chat summaries in one ordered result and retains bounded runtime projections', () => {
+test('lists one bounded Chat page without retaining the complete Workspace projection', () => {
   const workspaceId = WorkspaceIdSchema.parse('list-workspace');
   const events = new RuntimeEventBus(RuntimeInstanceIdSchema.parse('list-runtime'));
   const createdAt = new Date(0).toISOString();
@@ -246,7 +246,10 @@ test('lists all eligible Chat summaries in one ordered result and retains bounde
     {
       navigation: {
         listActive: () => [],
-        list: () => rows,
+        listPage: () => ({
+          rows: rows.slice(0, 8),
+          nextCursor: { sortAt: createdAt, threadId: rows[7]!.thread.id },
+        }),
         setOpen: () => undefined,
         version: () => 1,
       },
@@ -281,8 +284,9 @@ test('lists all eligible Chat summaries in one ordered result and retains bounde
   );
   try {
     const result = navigation.list({ workspaceId });
-    assert.equal(result.items.length, 700);
-    assert.equal(navigation.diagnostics().recent, 500);
+    assert.equal(result.items.length, 8);
+    assert.deepEqual(result.nextCursor, { sortAt: createdAt, threadId: rows[7]!.thread.id });
+    assert.equal(navigation.diagnostics().recent, 8);
   } finally {
     navigation.close();
     events.close();

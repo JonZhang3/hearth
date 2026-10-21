@@ -134,7 +134,6 @@ import { withSshAuthentication } from '../../store/ssh-workspace-state';
 import {
   agentNavigation,
   agentNavigationEstimatedRowCount,
-  agentNavigationRows,
   agentNavigationVisibleSummaries,
   collapsedAgentGroups,
   COLLAPSED_AGENT_ACTIVITY_PRIORITY,
@@ -144,9 +143,9 @@ import {
   visibleAgentActivity,
   EMPTY_AGENT_NAVIGATION,
   type CollapsedAgentGroup,
-  type WorkspaceAgentNavigation,
 } from '../../store/agent-navigation';
 import { SidebarVirtualList } from './sidebar-virtual-list';
+import { VirtualAgentRows } from './sidebar-agent-history';
 import { SidebarFxLayer } from './sidebar-fx-layer';
 import {
   SIDEBAR_AGENT_META_ATTRIBUTE,
@@ -732,93 +731,6 @@ function ProjectNavigationRow({
           </Tooltip>
         ) : null}
       </span>
-    </div>
-  );
-}
-
-/** Renders the virtualized Chat list after loading one complete Workspace projection. */
-function VirtualAgentRows({
-  workspace,
-  navigation,
-  scrollRef,
-  renderAgent,
-  protectedKey,
-}: {
-  workspace: Workspace;
-  navigation: WorkspaceAgentNavigation;
-  scrollRef: RefObject<HTMLDivElement | null>;
-  renderAgent(summary: WorkspaceAgentSummary, compact: boolean): ReactNode;
-  protectedKey?: string;
-}) {
-  const { t } = useTranslation();
-  const reducedMotion = useReducedMotion();
-  const [footerLoading, setFooterLoading] = useState(false);
-  const layoutAnimating = useSidebarFx((state) => state.layoutAnimating);
-  const reservedSlots = useSidebarFx((state) => state.slots);
-  const rows = useMemo(
-    () => agentNavigationRows(navigation),
-    [navigation.active, navigation.items, navigation.loaded, navigation.showAll, navigation.error],
-  );
-  useEffect(() => {
-    if (!navigation.loaded && !navigation.loading && !navigation.error)
-      void agentNavigation.load(workspace.id);
-  }, [workspace.id, navigation.loaded, navigation.loading, navigation.error]);
-  return (
-    <div className="mt-0.5 min-w-0 pb-1.5">
-      <SidebarVirtualList
-        rows={rows}
-        empty={
-          <div
-            role="status"
-            className="mx-4 flex min-h-8 items-center justify-center gap-2 px-3 py-2 text-center text-[calc(var(--ui-font-size)-2px)] font-normal text-muted-foreground"
-          >
-            {navigation.loading && <Spinner className="size-3.5 shrink-0" />}
-            {navigation.loading ? t('navigation.loadingAgents') : t('navigation.noAgents')}
-          </div>
-        }
-        scrollRef={scrollRef}
-        getKey={(row) => row.key}
-        estimateSize={() => 28}
-        gap={NAVIGATION_ITEM_GAP}
-        protectedKeys={protectedKey ? [protectedKey] : []}
-        animateLayout={layoutAnimating && !reducedMotion}
-        reservedSlots={reservedSlots}
-        renderRow={(row) =>
-          row.summary ? (
-            <ul>{renderAgent(row.summary, false)}</ul>
-          ) : row.footer ? (
-            <Button
-              variant="ghost"
-              size="sm"
-              className="ml-4 font-normal"
-              disabled={footerLoading}
-              onClick={async () => {
-                // Background history refreshes must not replace this action's label.
-                setFooterLoading(true);
-                try {
-                  await (navigation.error
-                    ? agentNavigation.load(workspace.id, true)
-                    : agentNavigation.expandAll(workspace.id));
-                } finally {
-                  setFooterLoading(false);
-                }
-              }}
-            >
-              {footerLoading ? (
-                <Spinner className="size-3.5" />
-              ) : navigation.error ? (
-                t('common.refresh')
-              ) : (
-                t('navigation.expandAllAgents')
-              )}
-            </Button>
-          ) : (
-            <div aria-hidden className="mx-4 flex h-7 items-center">
-              <span className="h-2 w-20 rounded bg-muted" />
-            </div>
-          )
-        }
-      />
     </div>
   );
 }
@@ -1693,7 +1605,7 @@ export function WorkspaceSidebar({
   const toggleWorkspace = (workspaceId: string): void => {
     setOpenAgentCardKey(undefined);
     if (!collapsedWorkspaces.has(workspaceId))
-      agentNavigation.setShowAll(workspaceId as Workspace['id'], false);
+      agentNavigation.collapse(workspaceId as Workspace['id']);
     setCollapsedWorkspaces((current) => {
       const next = new Set(current);
       if (next.has(workspaceId)) next.delete(workspaceId);

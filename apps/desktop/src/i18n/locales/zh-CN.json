@@ -756,7 +756,9 @@
     }
   },
   "navigation": {
-    "expandAllAgents": "展开所有聊天",
+    "expandAgents": "展开显示",
+    "collapseAgents": "折叠",
+    "retryAgents": "重试",
     "noAgents": "没有对话",
     "removeChat": "移除",
     "archiveChat": "归档聊天",

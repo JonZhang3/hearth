@@ -5461,3 +5461,96 @@ test('command directory migration and atomic batch deduplication preserve saved 
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+test('navigation pages use bounded indexed reads across equal timestamps, archives and deletions', () => {
+  const storage = new RuntimeStorage(':memory:');
+  try {
+    const projectId = ProjectIdSchema.parse('paged-navigation-project');
+    const workspaceId = WorkspaceIdSchema.parse('paged-navigation-workspace');
+    const now = new Date(0).toISOString();
+    storage.saveProject({
+      id: projectId,
+      name: 'Paged',
+      rootPath: '/tmp/paged',
+      vcs: 'git',
+      createdAt: now,
+      updatedAt: now,
+    });
+    storage.syncWorkspaces(projectId, [
+      {
+        id: workspaceId,
+        projectId,
+        path: '/tmp/paged',
+        branch: 'main',
+        head: 'abc',
+        isMainWorktree: true,
+        availability: 'available',
+      },
+    ]);
+    assert.deepEqual(storage.navigation.listPage(workspaceId), { rows: [], nextCursor: null });
+    const add = (index: number) =>
+      storage.createChatThread(
+        ChatThreadSchema.parse({
+          id: `paged-${String(index).padStart(3, '0')}`,
+          workspaceId,
+          title: `Chat ${index}`,
+          providerInstanceId: null,
+          modelId: null,
+          runtimeMode: 'provider-default',
+          interactionMode: 'default',
+          messageCount: 1,
+          configurationLocked: true,
+          status: 'idle',
+          activeTurnId: null,
+          draft: '',
+          createdAt: now,
+          updatedAt: now,
+        }),
+      );
+    for (let index = 0; index < 8; index++) add(index);
+    assert.equal(storage.navigation.listPage(workspaceId).rows.length, 8);
+    assert.equal(storage.navigation.listPage(workspaceId).nextCursor, null);
+    for (let index = 8; index < 19; index++) add(index);
+    const db = (storage as unknown as { database: DatabaseSync }).database;
+    const original = db.prepare.bind(db);
+    const queries: Array<{ sql: string; args: unknown[] }> = [];
+    db.prepare = ((sql: string) => {
+      const statement = original(sql);
+      if (sql.includes('SELECT t.snapshot_json AS thread')) {
+        const all = statement.all.bind(statement);
+        statement.all = ((...args: any[]) => {
+          queries.push({ sql, args });
+          return all(...args);
+        }) as typeof statement.all;
+      }
+      return statement;
+    }) as typeof db.prepare;
+    // Cursor SQL is compiled after instrumentation; the first-page statement is already cached.
+    const first = storage.navigation.listPage(workspaceId);
+    assert.equal(first.rows.length, 8);
+    assert.equal(first.rows[0]!.thread.id, 'paged-018');
+    assert.ok(first.nextCursor);
+    const archived = storage.navigation.get(ThreadIdSchema.parse('paged-010'))!;
+    storage.commitChatArchive({ ...archived.thread, archivedAt: now });
+    // Removing the boundary row cannot break keyset continuation.
+    const boundary = first.rows.at(-1)!;
+    storage.commitChatArchive({ ...boundary.thread, archivedAt: now });
+    storage.deleteArchivedChat(boundary.thread.id);
+    const second = storage.navigation.listPage(workspaceId, first.nextCursor!);
+    const third = storage.navigation.listPage(workspaceId, second.nextCursor!);
+    assert.equal(second.rows.length, 8);
+    assert.equal(third.rows.length, 2);
+    assert.equal(third.nextCursor, null);
+    const ids = [...first.rows, ...second.rows, ...third.rows].map((row) => row.thread.id);
+    assert.equal(new Set(ids).size, ids.length);
+    assert.ok(!ids.includes(ThreadIdSchema.parse('paged-010')));
+    assert.ok(queries.some(({ sql, args }) => sql.includes('LIMIT ?') && args.at(-1) === 9));
+    const plan = original(
+      'EXPLAIN QUERY PLAN SELECT n.thread_id FROM chat_navigation n WHERE n.workspace_id = ? AND n.archived = 0 AND (n.sort_at, n.thread_id) < (?, ?) ORDER BY n.sort_at DESC, n.thread_id DESC LIMIT ?',
+    ).all(workspaceId, now, first.nextCursor!.threadId, 9) as { detail: string }[];
+    assert.ok(plan.some((row) => row.detail.includes('chat_navigation_order')));
+    assert.ok(!plan.some((row) => row.detail.includes('USE TEMP B-TREE')));
+  } finally {
+    storage.close();
+  }
+});

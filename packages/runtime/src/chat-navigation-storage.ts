@@ -1,5 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import {
+  AGENT_HISTORY_PAGE_SIZE,
+  type AgentHistoryCursor,
   ChatThreadSchema,
   ProviderSessionSchema,
   ProviderKindSchema,
@@ -296,6 +298,30 @@ export class ChatNavigationStorage {
       `n.thread_id IN (SELECT thread_id FROM chat_navigation WHERE working = 1 UNION SELECT thread_id FROM chat_navigation WHERE attention = 1 UNION SELECT thread_id FROM chat_navigation WHERE starting = 1 UNION SELECT thread_id FROM chat_navigation_open)`,
       [],
     );
+  }
+
+  /** Uses the ranking index and a lookahead row instead of hydrating the full Workspace. */
+  listPage(
+    workspaceId: WorkspaceId,
+    cursor?: AgentHistoryCursor,
+  ): {
+    rows: ChatNavigationRow[];
+    nextCursor: AgentHistoryCursor | null;
+  } {
+    const candidates = this.read(
+      'n.workspace_id = ?' + (cursor ? ' AND (n.sort_at, n.thread_id) < (?, ?)' : ''),
+      cursor ? [workspaceId, cursor.sortAt, cursor.threadId] : [workspaceId],
+      AGENT_HISTORY_PAGE_SIZE + 1,
+    );
+    const rows = candidates.slice(0, AGENT_HISTORY_PAGE_SIZE);
+    const last = rows.at(-1);
+    return {
+      rows,
+      nextCursor:
+        candidates.length > AGENT_HISTORY_PAGE_SIZE && last
+          ? { sortAt: last.sortAt, threadId: last.thread.id }
+          : null,
+    };
   }
 
   /** Reads every eligible Chat for one Workspace in the same order used by the Sidebar. */

@@ -527,8 +527,18 @@ export const WorkspaceAgentSummarySchema = z.discriminatedUnion('kind', [
 export type WorkspaceAgentSummary = z.infer<typeof WorkspaceAgentSummarySchema>;
 export const WorkspaceAgentSummariesSchema = z.array(WorkspaceAgentSummarySchema);
 
-/** Reads all non-archived Chat summaries for one Workspace in Sidebar order. */
-export const AgentHistoryReadSchema = z.object({ workspaceId: WorkspaceIdSchema });
+export const AGENT_HISTORY_PAGE_SIZE = 8;
+export const AgentHistoryCursorSchema = z.object({
+  sortAt: z.string().min(1).max(100),
+  threadId: ThreadIdSchema,
+});
+export type AgentHistoryCursor = z.infer<typeof AgentHistoryCursorSchema>;
+
+/** Reads one page of non-archived Chat summaries in stable Sidebar order. */
+export const AgentHistoryReadSchema = z.object({
+  workspaceId: WorkspaceIdSchema,
+  cursor: AgentHistoryCursorSchema.optional(),
+});
 export type AgentHistoryRead = z.infer<typeof AgentHistoryReadSchema>;
 export const AgentNavigationSnapshotSchema = z.object({
   runtimeInstanceId: z.string(),
@@ -538,6 +548,7 @@ export const AgentNavigationSnapshotSchema = z.object({
 export type AgentNavigationSnapshot = z.infer<typeof AgentNavigationSnapshotSchema>;
 export const AgentHistoryResultSchema = AgentNavigationSnapshotSchema.extend({
   workspaceId: WorkspaceIdSchema,
+  nextCursor: AgentHistoryCursorSchema.nullable(),
 });
 export type AgentHistoryResult = z.infer<typeof AgentHistoryResultSchema>;
 export const AgentNavigationChangeSchema = z.discriminatedUnion('operation', [

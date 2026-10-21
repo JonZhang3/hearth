@@ -2924,7 +2924,8 @@ describe('Renderer application store', () => {
       active: [live],
       items: [history],
       loaded: true,
-      showAll: false,
+      visibleCount: 8,
+      nextCursor: null,
       loading: false,
     };
 
