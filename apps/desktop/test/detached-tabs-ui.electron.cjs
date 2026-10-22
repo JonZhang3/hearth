@@ -239,6 +239,19 @@ app
     });
     handle('hearth:system:preferred-languages', () => ['en']);
     handle('hearth:system:set-application-icon-theme', () => null);
+    handle('hearth:system:windows-header-appearance', (_event, appearance) => {
+      for (const window of BrowserWindow.getAllWindows()) {
+        if (window !== main)
+          window.setTitleBarOverlay({
+            ...appearance,
+            height: Math.round(40 * window.webContents.getZoomFactor()),
+          });
+      }
+      return null;
+    });
+    handle('hearth:system:windows-detached-maximized', (_event, target) =>
+      manager.isMaximized(target),
+    );
     handle('hearth:system:font-families', () => []);
     handle('hearth:project:list', () => [
       contracts.ProjectWithWorkspacesSchema.parse({
@@ -645,6 +658,25 @@ app
           );
           checks++;
           if (cycle === 0 && tabId === 'chat') {
+            if (process.platform === 'win32') {
+              child.maximize();
+              await wait(250);
+              assert.equal(
+                await child.webContents.executeJavaScript(
+                  'document.querySelector("[data-detached-toggle-width]").disabled',
+                ),
+                true,
+              );
+              child.unmaximize();
+              await wait(250);
+              assert.equal(
+                await child.webContents.executeJavaScript(
+                  'document.querySelector("[data-detached-toggle-width]").disabled',
+                ),
+                false,
+              );
+              checks += 2;
+            }
             const scrollBefore = await run(
               'window.fixture.store.getState().chatScrollByThread.thread',
             );

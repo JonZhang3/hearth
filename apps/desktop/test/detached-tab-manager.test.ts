@@ -44,6 +44,9 @@ if (process.env.HEARTH_TAB_MANAGER_UNIT_TEST !== '1') {
     getMinimumSize() {
       return [100, 100];
     }
+    setAutoHideMenuBar() {}
+    setMenuBarVisibility() {}
+    setTitleBarOverlay() {}
     isFullScreen() {
       return this.fullScreen;
     }
@@ -185,6 +188,26 @@ if (process.env.HEARTH_TAB_MANAGER_UNIT_TEST !== '1') {
       });
     }
   }
+  test('maximized state follows native windows and rejects stale generations', async () => {
+    const { manager, open } = setup();
+    const { child, ticket } = await open();
+    manager.ready(target, ticket);
+    const current = manager.list()[0];
+    expect(manager.isMaximized(current)).toBe(false);
+    child.maximized = true;
+    expect(manager.isMaximized(current)).toBe(true);
+    expect(manager.isMaximized({ ...current, generation: current.generation + 1 })).toBe(false);
+    const before = { ...child.bounds };
+    manager.control(current, 'toggle-width');
+    expect(child.bounds).toEqual(before);
+  });
+  if (process.platform === 'win32')
+    test('Windows leaves native caption double-clicks to the OS', async () => {
+      acceptDoubleClick = undefined!;
+      const { open } = setup();
+      await open();
+      expect(acceptDoubleClick).toBeUndefined();
+    });
   for (const kind of ['chat', 'terminal'] as const) {
     test(`${kind}: secure independent host, readiness and stale tickets`, async () => {
       const { manager, details, open } = setup(kind);
@@ -193,10 +216,17 @@ if (process.env.HEARTH_TAB_MANAGER_UNIT_TEST !== '1') {
       expect(result.overrideBrowserWindowOptions).toMatchObject({
         show: false,
         fullscreenable: process.platform === 'darwin',
-        maximizable: process.platform === 'darwin',
+        maximizable: process.platform === 'darwin' || process.platform === 'win32',
         webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
       });
       expect(result.overrideBrowserWindowOptions?.parent).toBeUndefined();
+      if (process.platform === 'win32') {
+        expect(result.overrideBrowserWindowOptions).toMatchObject({
+          titleBarStyle: 'hidden',
+          titleBarOverlay: { height: 40 },
+        });
+        expect(result.overrideBrowserWindowOptions?.frame).toBeUndefined();
+      }
       expect(manager.windowOpen(details(ticket)).action).toBe('deny');
       manager.ready(target, 'stale');
       manager.cancel(target, 'stale');
@@ -241,31 +271,32 @@ if (process.env.HEARTH_TAB_MANAGER_UNIT_TEST !== '1') {
       expect(child.bounds).toEqual({ x: 1440 - width, y: 80, width, height: 700 });
     });
   }
-  test('native header double-click includes empty areas, excludes controls and releases the observer', async () => {
-    const { manager, open } = setup();
-    const { child, ticket } = await open();
-    manager.ready(target, ticket);
-    manager.setHeaderRegions(target, {
-      bounds: { x: 0, y: 0, width: 1000, height: 52 },
-      excluded: [
-        { x: 0, y: 0, width: 96, height: 52 },
-        { x: 950, y: 0, width: 50, height: 52 },
-      ],
+  if (process.platform !== 'win32')
+    test('native header double-click includes empty areas, excludes controls and releases the observer', async () => {
+      const { manager, open } = setup();
+      const { child, ticket } = await open();
+      manager.ready(target, ticket);
+      manager.setHeaderRegions(target, {
+        bounds: { x: 0, y: 0, width: 1000, height: 52 },
+        excluded: [
+          { x: 0, y: 0, width: 96, height: 52 },
+          { x: 950, y: 0, width: 50, height: 52 },
+        ],
+      });
+      expect(acceptDoubleClick(700, 20)).toBe(true);
+      expect(child.bounds.width).toBe(DETACHED_TAB_SIZES.chat.minimum.width);
+      expect(child.bounds.height).toBe(800);
+      expect(acceptDoubleClick(40, 20)).toBe(false);
+      expect(acceptDoubleClick(975, 20)).toBe(false);
+      expect(acceptDoubleClick(200, 100)).toBe(false);
+      expect(acceptDoubleClick(120, 20)).toBe(true);
+      expect(child.bounds.width).toBe(1000);
+      child.fullScreen = true;
+      expect(acceptDoubleClick(700, 20)).toBe(false);
+      const before = stopObserver.mock.calls.length;
+      manager.cancel(target);
+      expect(stopObserver.mock.calls.length).toBe(before + 1);
     });
-    expect(acceptDoubleClick(700, 20)).toBe(true);
-    expect(child.bounds.width).toBe(DETACHED_TAB_SIZES.chat.minimum.width);
-    expect(child.bounds.height).toBe(800);
-    expect(acceptDoubleClick(40, 20)).toBe(false);
-    expect(acceptDoubleClick(975, 20)).toBe(false);
-    expect(acceptDoubleClick(200, 100)).toBe(false);
-    expect(acceptDoubleClick(120, 20)).toBe(true);
-    expect(child.bounds.width).toBe(1000);
-    child.fullScreen = true;
-    expect(acceptDoubleClick(700, 20)).toBe(false);
-    const before = stopObserver.mock.calls.length;
-    manager.cancel(target);
-    expect(stopObserver.mock.calls.length).toBe(before + 1);
-  });
   if (process.platform === 'darwin') {
     test('native header hit testing follows live page zoom and excludes content and controls', async () => {
       const { manager, open } = setup();
@@ -283,23 +314,24 @@ if (process.env.HEARTH_TAB_MANAGER_UNIT_TEST !== '1') {
       }
     });
   }
-  test('resizing the same Header updates right-side hit testing and control exclusions', async () => {
-    const { manager, open } = setup();
-    const { child, ticket } = await open();
-    manager.ready(target, ticket);
-    const regions = (width: number) => ({
-      bounds: { x: 0, y: 0, width, height: 52 },
-      excluded: [{ x: width - 48, y: 0, width: 48, height: 52 }],
+  if (process.platform !== 'win32')
+    test('resizing the same Header updates right-side hit testing and control exclusions', async () => {
+      const { manager, open } = setup();
+      const { child, ticket } = await open();
+      manager.ready(target, ticket);
+      const regions = (width: number) => ({
+        bounds: { x: 0, y: 0, width, height: 52 },
+        excluded: [{ x: width - 48, y: 0, width: 48, height: 52 }],
+      });
+      manager.setHeaderRegions(target, regions(680));
+      expect(acceptDoubleClick(1200, 20)).toBe(false);
+      child.bounds.width = 1440;
+      manager.setHeaderRegions(target, regions(1440));
+      expect(acceptDoubleClick(1410, 20)).toBe(false);
+      expect(acceptDoubleClick(1200, 20)).toBe(true);
+      expect(child.bounds.width).toBe(DETACHED_TAB_SIZES.chat.minimum.width);
+      expect(child.bounds.height).toBe(800);
     });
-    manager.setHeaderRegions(target, regions(680));
-    expect(acceptDoubleClick(1200, 20)).toBe(false);
-    child.bounds.width = 1440;
-    manager.setHeaderRegions(target, regions(1440));
-    expect(acceptDoubleClick(1410, 20)).toBe(false);
-    expect(acceptDoubleClick(1200, 20)).toBe(true);
-    expect(child.bounds.width).toBe(DETACHED_TAB_SIZES.chat.minimum.width);
-    expect(child.bounds.height).toBe(800);
-  });
   test('compact and expanded widths use native animation unless reduced motion is enabled', async () => {
     const { manager, open } = setup();
     const { child, ticket } = await open();

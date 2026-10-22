@@ -10,6 +10,7 @@ import { ChatContextTargetDialog } from './features/chat/chat-context-target';
 import { cn } from '@hearth/ui/lib/utils';
 import { memo, useCallback, useEffect, useState } from 'react';
 import { GlobalSearchPalette } from './features/search/global-search-palette';
+import { WindowsHeader } from './features/shell/windows-header';
 
 const RetainedWorkspaceShell = memo(WorkspaceShell);
 const STARTUP_SPLASH_EXIT_MS = 180;
@@ -42,7 +43,13 @@ export function App() {
 
   return (
     <>
-      <div className="grid h-svh min-h-0 overflow-hidden">
+      {window.hearth.getPlatform() === 'win32' ? <WindowsHeader /> : null}
+      <div
+        className={cn(
+          'grid h-svh min-h-0 overflow-hidden',
+          window.hearth.getPlatform() === 'win32' && 'windows-app-content',
+        )}
+      >
         {/* Preserve Workbench geometry so retained editors do not observe a zero-size layout while Settings is open. */}
         <div
           className={cn(

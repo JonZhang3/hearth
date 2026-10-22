@@ -87,12 +87,12 @@ export function TabSurface({
   const title =
     chatTitle ??
     ('customTitle' in tab && typeof tab.customTitle === 'string' ? tab.customTitle : tab.title);
-  const visible = useDetachedTabs(
-    (state) =>
-      state.states.find(
-        (state) => state.workspaceId === target.workspaceId && state.tabId === target.tabId,
-      )?.visible,
+  const detached = useDetachedTabs((state) =>
+    state.states.find(
+      (state) => state.workspaceId === target.workspaceId && state.tabId === target.tabId,
+    ),
   );
+  const visible = detached?.visible;
   const environment = useMemo(() => ({ ...host, visible }), [host, visible]);
   const child = tabWindows.get(tabTargetKey(target));
   const header = child?.document.querySelector('[data-tab-header]');
@@ -109,7 +109,11 @@ export function TabSurface({
       {header
         ? createPortal(
             <HostEnvironmentContext value={environment}>
-              <DetachedWindowHeader title={title} target={target} tab={tab} />
+              <DetachedWindowHeader
+                title={title}
+                target={{ ...target, generation: detached?.generation }}
+                tab={tab}
+              />
               <ApplicationShortcuts
                 hostWindow={child}
                 detachedTab={{ ...target, kind: tab.kind as 'chat' | 'terminal' }}

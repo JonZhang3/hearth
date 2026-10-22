@@ -1,4 +1,12 @@
 {
+  "windowHeader": {
+    "file": "ファイル",
+    "edit": "編集",
+    "view": "表示",
+    "window": "ウィンドウ",
+    "applicationMenu": "アプリケーションメニュー",
+    "toggleWidth": "コンパクト幅を切り替え"
+  },
   "chatImagePreview": {
     "download": "画像をダウンロード"
   },

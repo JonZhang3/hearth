@@ -32,9 +32,11 @@
     <style>
       :root {
         --startup-background: #faf9f5;
+        --startup-foreground: #30302e;
       }
       :root.dark {
         --startup-background: #262624;
+        --startup-foreground: #faf9f5;
       }
       html,
       body {
@@ -67,6 +69,19 @@
         }
       }
     </style>
+    <script>
+      (() => {
+        if (window.hearth?.getPlatform() !== 'win32') return;
+        const style = getComputedStyle(document.documentElement);
+        const color = style.getPropertyValue('--startup-background').trim();
+        const symbolColor = style.getPropertyValue('--startup-foreground').trim();
+        // Preload is available before the application bundle. Match the parser-rendered
+        // loading surface, including cached theme colors, before React mounts.
+        void window.hearth.system
+          .setWindowsHeaderAppearance({ color, symbolColor })
+          .catch(() => {});
+      })();
+    </script>
   </head>
   <body>
     <div id="startup-splash" role="status" aria-label="Hearth is starting">

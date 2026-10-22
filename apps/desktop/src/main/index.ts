@@ -222,6 +222,17 @@ import { matchesPendingCloseRequest, resolveWindowCloseAction } from './window-c
 import { isAllowedBrowserGuestUrl, isAllowedBrowserPartition } from './browser-guest-policy';
 import { BrowserGuestManager } from './browser-guest-manager';
 import { createApplicationMenuTemplate } from './application-menu';
+import { showMainWindowWhenReady } from './window-startup';
+import {
+  windowsChromeOptions,
+  rememberWindowsHeaderAppearance,
+  installWindowsChrome,
+} from './windows-chrome';
+import {
+  isWindowsHeaderAppearance,
+  isWindowsMenuRequest,
+  WINDOWS_MENU_IDS,
+} from '../window-chrome';
 import { installNativeTextContextMenu } from './native-text-context-menu';
 import { resolveRuntimeModuleSearchPath } from './runtime-module-search-path';
 import { sanitizeRuntimeEnvironment } from './runtime-environment';
@@ -1261,6 +1272,42 @@ function registerDesktopHandlers(): void {
   });
   handleDesktopInvoke('hearth:system:font-families', (_event) => {
     return listSystemFontFamilies();
+  });
+  handleDesktopInvoke('hearth:system:windows-header-appearance', (_event, input: unknown) => {
+    if (process.platform !== 'win32' || !isWindowsHeaderAppearance(input))
+      throw new Error('Invalid Windows header appearance.');
+    rememberWindowsHeaderAppearance(input);
+    return null;
+  });
+  handleDesktopInvoke('hearth:system:windows-detached-maximized', (_event, input: unknown) =>
+    detachedTabs.isMaximized(DetachedTabTargetSchema.parse(input)),
+  );
+  handleDesktopInvoke('hearth:system:windows-menu', (_event, input: unknown) => {
+    if (
+      process.platform !== 'win32' ||
+      !isWindowsMenuRequest(input) ||
+      !mainWindow ||
+      mainWindow.isDestroyed()
+    )
+      throw new Error('Invalid Windows menu request.');
+    const [width, height] = mainWindow.getContentSize();
+    const zoom = mainWindow.webContents.getZoomFactor();
+    if (input.x * zoom > width || input.y * zoom > height)
+      throw new Error('Menu position is outside the window.');
+    const applicationMenu = Menu.getApplicationMenu();
+    const submenu =
+      input.menu === 'application'
+        ? applicationMenu
+        : applicationMenu?.items[WINDOWS_MENU_IDS.indexOf(input.menu)]?.submenu;
+    if (!submenu) throw new Error('Application menu is unavailable.');
+    return new Promise<null>((resolve) =>
+      submenu.popup({
+        window: mainWindow,
+        x: Math.round(input.x * zoom),
+        y: Math.round(input.y * zoom),
+        callback: () => resolve(null),
+      }),
+    );
   });
   handleDesktopInvoke('hearth:system:preferred-languages', () => app.getPreferredSystemLanguages());
   handleDesktopInvoke('hearth:system:window-full-screen', (_event) => {
@@ -2926,6 +2973,8 @@ function createWindow(): void {
     minHeight: MINIMUM_WINDOW_SIZE.height,
     show: false,
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#0a0a0a' : '#ffffff',
+    // Until the parser reports the cached startup palette, blend with the splash.
+    ...windowsChromeOptions(process.platform, true),
     ...(process.platform === 'darwin'
       ? {
           titleBarStyle: 'hiddenInset' as const,
@@ -2942,8 +2991,8 @@ function createWindow(): void {
       backgroundThrottling: false,
     },
   });
-  if (initialState.maximized) window.maximize();
   mainWindow = window;
+  installWindowsChrome(window, true);
   if (process.env.HEARTH_TERMINAL_TRACE === '1') {
     // Forward only the bounded, content-free diagnostic channel to the development log.
     window.webContents.on('console-message', (event) => {
@@ -2957,9 +3006,7 @@ function createWindow(): void {
   });
   const detachNativeTextContextMenu = installNativeTextContextMenu(window.webContents, window);
   window.once('closed', detachNativeTextContextMenu);
-  window.once('ready-to-show', () => {
-    if (!window.isDestroyed()) window.show();
-  });
+  showMainWindowWhenReady(window, initialState.maximized);
   installPrivilegedNavigationPolicy(
     window.webContents,
     (url) => shell.openExternal(url),

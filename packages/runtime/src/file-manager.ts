@@ -908,6 +908,9 @@ export class FileManager {
       },
       {
         ignore: FILE_WATCHER_IGNORE_PATTERNS,
+        // Default discovery probes Watchman through native _popen("cmd /c ...") on
+        // Windows, which can briefly open Windows Terminal outside Node's windowsHide.
+        ...(process.platform === 'win32' ? { backend: 'windows' as const } : {}),
       },
     );
     this.watchers.set(workspaceId, state);

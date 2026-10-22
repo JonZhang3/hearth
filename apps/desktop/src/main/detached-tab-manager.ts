@@ -12,6 +12,7 @@ import {
 import { observeWindowHeader } from './window-header-macos';
 import type { DetachedHeaderRegions } from '@hearth/contracts';
 import { detachedTabGeometry } from './detached-tab-geometry';
+import { windowsChromeOptions, installWindowsChrome } from './windows-chrome';
 
 interface Entry {
   state: DetachedTabState;
@@ -47,6 +48,17 @@ export class DetachedTabManager {
   constructor(private readonly options: Options) {}
   get size() {
     return this.entries.size;
+  }
+  isMaximized(target: DetachedTabTarget): boolean {
+    const entry = this.entries.get(this.key(target));
+    if (
+      !entry ||
+      entry.state.generation !== target.generation ||
+      !entry.window ||
+      entry.window.isDestroyed()
+    )
+      return false;
+    return entry.window.isMaximized();
   }
   private key(target: DetachedTabTarget) {
     return `${target.workspaceId}:${target.tabId}`;
@@ -140,10 +152,12 @@ export class DetachedTabManager {
         backgroundColor: main.getBackgroundColor(),
         title: entry.title,
         fullscreenable: process.platform === 'darwin',
-        maximizable: process.platform === 'darwin',
+        maximizable: process.platform === 'darwin' || process.platform === 'win32',
         ...(process.platform === 'darwin'
           ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 16, y: 19 } }
-          : { frame: false }),
+          : process.platform === 'win32'
+            ? windowsChromeOptions()
+            : { frame: false }),
         // No parent: the window can move to another screen or Space independently.
         webPreferences: {
           contextIsolation: true,
@@ -164,6 +178,12 @@ export class DetachedTabManager {
       return;
     }
     entry.window = window;
+    installWindowsChrome(window);
+    if (process.platform === 'win32')
+      window.on('maximize', () => {
+        entry.boundsAnimation?.cancel();
+        entry.boundsAnimation = undefined;
+      });
     // Capture normal window chrome before full screen can remove it.
     const initialBounds = window.getBounds();
     const [contentWidth, contentHeight] = window.getContentSize();
@@ -171,27 +191,28 @@ export class DetachedTabManager {
       width: initialBounds.width - contentWidth,
       height: initialBounds.height - contentHeight,
     };
-    entry.stopHeaderObserver = observeWindowHeader(window, (x, y) => {
-      // AppKit reports points; Windows already converts its caption coordinates to CSS pixels.
-      if (process.platform === 'darwin') {
-        const zoom = window.webContents.getZoomFactor();
-        x /= zoom;
-        y /= zoom;
-      }
-      const regions = entry.headerRegions;
-      if (
-        !regions ||
-        entry.state.phase !== 'detached' ||
-        window.isFullScreen() ||
-        window.isMaximized()
-      )
-        return false;
-      const contains = (rect: DetachedHeaderRegions['bounds']) =>
-        x >= rect.x && y >= rect.y && x < rect.x + rect.width && y < rect.y + rect.height;
-      if (!contains(regions.bounds) || regions.excluded.some(contains)) return false;
-      this.control(entry.state, 'toggle-width');
-      return true;
-    });
+    if (process.platform !== 'win32')
+      entry.stopHeaderObserver = observeWindowHeader(window, (x, y) => {
+        // AppKit reports points; Windows already converts its caption coordinates to CSS pixels.
+        if (process.platform === 'darwin') {
+          const zoom = window.webContents.getZoomFactor();
+          x /= zoom;
+          y /= zoom;
+        }
+        const regions = entry.headerRegions;
+        if (
+          !regions ||
+          entry.state.phase !== 'detached' ||
+          window.isFullScreen() ||
+          window.isMaximized()
+        )
+          return false;
+        const contains = (rect: DetachedHeaderRegions['bounds']) =>
+          x >= rect.x && y >= rect.y && x < rect.x + rect.width && y < rect.y + rect.height;
+        if (!contains(regions.bounds) || regions.excluded.some(contains)) return false;
+        this.control(entry.state, 'toggle-width');
+        return true;
+      });
     const visibility = () => {
       if (window.isDestroyed()) return;
       const visible = window.isVisible() && !window.isMinimized();

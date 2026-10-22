@@ -1,4 +1,12 @@
 {
+  "windowHeader": {
+    "file": "File",
+    "edit": "Edit",
+    "view": "View",
+    "window": "Window",
+    "applicationMenu": "Application menu",
+    "toggleWidth": "Toggle compact width"
+  },
   "chatImagePreview": {
     "download": "Download image"
   },

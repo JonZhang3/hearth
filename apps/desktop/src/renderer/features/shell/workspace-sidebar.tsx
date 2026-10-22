@@ -1746,7 +1746,10 @@ export function WorkspaceSidebar({
     >
       <Sidebar className="workspace-sidebar-container select-none" collapsible="offcanvas">
         <SidebarHeader className="shrink-0 gap-0 p-0">
-          <div className={cn('window-drag-region h-13 shrink-0', isMac && 'pl-21')} />
+          <div
+            data-window-header-spacer
+            className={cn('window-drag-region h-13 shrink-0', isMac && 'pl-21')}
+          />
           <SidebarMenu className="px-2 pb-2">
             <SidebarMenuItem>
               {/* Shares the Button pill material; list rows below keep SidebarMenuButton. */}

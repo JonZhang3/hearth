@@ -1,3 +1,4 @@
+import type { WindowsHeaderAppearance, WindowsMenuRequestId } from '../window-chrome';
 import type {
   ScriptCreateManyInput,
   ScriptCreateManyResult,
@@ -815,6 +816,9 @@ export interface HearthDesktopApi {
   readonly externalApplications: HearthExternalApplicationsApi;
   readonly notebook: HearthNotebookApi;
   readonly system: {
+    setWindowsHeaderAppearance(appearance: WindowsHeaderAppearance): Promise<null>;
+    getWindowsDetachedMaximized(target: DetachedTabTarget): Promise<boolean>;
+    openWindowsMenu(menu: WindowsMenuRequestId, x: number, y: number): Promise<null>;
     /** Lists installed font families on the desktop host without exposing filesystem paths. */
     listFontFamilies(): Promise<string[]>;
     /** Returns whether the native application window currently occupies macOS full screen. */
@@ -1519,6 +1523,12 @@ const desktopApi: HearthDesktopApi = {
     runPythonCell: (input) => ipcRenderer.invoke('hearth:notebook:run-python-cell', input),
   },
   system: {
+    setWindowsHeaderAppearance: (appearance) =>
+      ipcRenderer.invoke('hearth:system:windows-header-appearance', appearance),
+    getWindowsDetachedMaximized: (target) =>
+      ipcRenderer.invoke('hearth:system:windows-detached-maximized', target),
+    openWindowsMenu: (menu, x, y) =>
+      ipcRenderer.invoke('hearth:system:windows-menu', { menu, x, y }),
     listFontFamilies: () => ipcRenderer.invoke('hearth:system:font-families'),
     getWindowFullScreen: async () =>
       (await ipcRenderer.invoke('hearth:system:window-full-screen')) === true,

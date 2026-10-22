@@ -247,6 +247,41 @@ body,
   -webkit-app-region: no-drag;
 }
 
+.windows-header {
+  height: 40px;
+  font-size: var(--ui-font-size);
+}
+
+.windows-header-safe-area {
+  width: var(--windows-header-safe-width, env(titlebar-area-width, calc(100% - 160px)));
+  margin-left: var(--windows-header-safe-x, env(titlebar-area-x, 0px));
+}
+
+.windows-app-content {
+  height: calc(100svh - 40px);
+}
+
+.windows-app-content > [data-app-surface],
+.windows-app-content .workspace-shell-with-status-bar,
+.windows-app-content [data-app-surface="settings"] > [data-slot="sidebar-wrapper"] {
+  height: 100%;
+  min-height: 0;
+}
+
+.windows-app-content [data-slot="sidebar-container"] {
+  top: 40px;
+  height: calc(100svh - 40px);
+}
+
+.windows-app-content [data-window-header-spacer] {
+  display: none;
+}
+
+/* Match the workbench's md:pt-2 after removing the native-titlebar spacer. */
+.windows-app-content .workspace-sidebar-container [data-slot="sidebar-header"] {
+  @apply md:pt-2;
+}
+
 /* Opacity preserves native guest layout/painting while preventing stale resized pixels from showing. */
 [data-browser-restoring-frame] {
   opacity: 0;
