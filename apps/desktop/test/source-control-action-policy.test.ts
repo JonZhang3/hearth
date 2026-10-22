@@ -79,7 +79,7 @@ describe('Source Control action policy', () => {
     ).toBeTrue();
   });
 
-  test('keeps staging available during recovery but blocks commit and remote mutations', () => {
+  test('keeps staging and Fetch available during recovery but blocks integration and commits', () => {
     expect(
       getSourceControlActionPolicy(input({ areas: ['conflict'], operation: 'merge' })).primary,
     ).toEqual({ kind: 'stage-all', disabled: false });
@@ -87,7 +87,10 @@ describe('Source Control action policy', () => {
       input({ areas: ['staged'], operation: 'merge', hasMessage: true }),
     );
     expect(policy.primary.disabled).toBeTrue();
-    expect(policy.menu.fetch).toBeFalse();
+    expect(policy.menu.fetch).toBeTrue();
+    expect(policy.menu.sync).toBeFalse();
+    expect(policy.branch.enabled).toBeFalse();
+    expect(policy.branch.rebase).toBeFalse();
   });
 
   test('enables menu actions only when their deterministic prerequisites hold', () => {
@@ -106,7 +109,7 @@ describe('Source Control action policy', () => {
       push: false,
       forcePush: true,
       pull: true,
-      fastForward: false,
+      fastForward: true,
       sync: true,
       rebase: false,
       fetch: true,
@@ -120,6 +123,55 @@ describe('Source Control action policy', () => {
     const unpublished = getSourceControlActionPolicy(input({ hasUpstream: false })).menu;
     expect(unpublished.publish).toBeTrue();
     expect(unpublished.push).toBeFalse();
+  });
+
+  test('allows Pull before Fetch updates the cached behind count', () => {
+    expect(getSourceControlActionPolicy(input({ behind: 0 })).menu.pull).toBeTrue();
+    expect(getSourceControlActionPolicy(input({ ahead: 2, behind: 0 })).menu.pull).toBeTrue();
+    expect(getSourceControlActionPolicy(input({ hasUpstream: false })).menu.pull).toBeFalse();
+    expect(getSourceControlActionPolicy(input({ busy: true })).menu.pull).toBeFalse();
+    for (const operation of ['merge', 'rebase', 'cherry-pick', 'revert'] as const) {
+      expect(getSourceControlActionPolicy(input({ operation })).menu.pull).toBeFalse();
+    }
+  });
+
+  test('lets Git check fast-forward safety after fetching instead of using cached counts', () => {
+    for (const counts of [
+      { ahead: 0, behind: 0 },
+      { ahead: 2, behind: 0 },
+      { ahead: 1, behind: 1 },
+    ]) {
+      expect(getSourceControlActionPolicy(input(counts)).menu.fastForward).toBeTrue();
+    }
+    expect(
+      getSourceControlActionPolicy(input({ hasUpstream: false })).menu.fastForward,
+    ).toBeFalse();
+    expect(getSourceControlActionPolicy(input({ busy: true })).menu.fastForward).toBeFalse();
+    for (const operation of ['merge', 'rebase', 'cherry-pick', 'revert', 'unknown'] as const) {
+      expect(getSourceControlActionPolicy(input({ operation })).menu.fastForward).toBeFalse();
+    }
+  });
+
+  test('allows Sync with stale counts and Rebase with unrelated untracked files', () => {
+    expect(getSourceControlActionPolicy(input({})).menu.sync).toBeTrue();
+    const untracked = getSourceControlActionPolicy(input({ areas: ['untracked'] }));
+    expect(untracked.menu.rebase).toBeTrue();
+    expect(untracked.branch.rebase).toBeTrue();
+    expect(getSourceControlActionPolicy(input({ hasTarget: false })).menu.rebase).toBeFalse();
+    expect(getSourceControlActionPolicy(input({ hasTarget: false })).branch.rebase).toBeTrue();
+    for (const area of ['staged', 'unstaged', 'conflict'] as const) {
+      const policy = getSourceControlActionPolicy(input({ areas: [area] }));
+      expect(policy.menu.rebase).toBeFalse();
+      expect(policy.branch.rebase).toBeFalse();
+    }
+    expect(getSourceControlActionPolicy(input({ hasUpstream: false })).menu.sync).toBeFalse();
+    expect(getSourceControlActionPolicy(input({ busy: true })).branch.enabled).toBeFalse();
+    for (const operation of ['merge', 'rebase', 'cherry-pick', 'revert', 'unknown'] as const) {
+      const policy = getSourceControlActionPolicy(input({ operation }));
+      expect(policy.menu.fetch).toBeTrue();
+      expect(policy.menu.sync).toBeFalse();
+      expect(policy.branch.enabled).toBeFalse();
+    }
   });
 
   test('disables remote operations without a remote and every mutation while busy', () => {

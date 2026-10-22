@@ -80,6 +80,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@hearth/ui/components/dialog';
+import {
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+} from '@hearth/ui/components/dropdown-menu';
 import { Input } from '@hearth/ui/components/input';
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@hearth/ui/components/empty';
 import { Field, FieldGroup, FieldLabel } from '@hearth/ui/components/field';
@@ -804,6 +811,8 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
   const [signoff, setSignoff] = useState(false);
   const [branchDialog, setBranchDialog] = useState<BranchDialogState>();
   const [branchValue, setBranchValue] = useState('');
+  const [publishDialogOpen, setPublishDialogOpen] = useState(false);
+  const [publishRemote, setPublishRemote] = useState('');
   const [tagDialogCommit, setTagDialogCommit] = useState<GitHistoryItem>();
   const [tagName, setTagName] = useState('');
   const [tagMessage, setTagMessage] = useState('');
@@ -857,7 +866,8 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
         : null,
     [snapshot.status, status, branches, remotes, preferences?.targetBranch],
   );
-  const activeCompare = compare?.target === target ? compare : undefined;
+  const activeCompare =
+    !snapshot.errors.compare && compare?.target === target ? compare : undefined;
   const historyScope = historyContext?.scope;
   historyScopeRef.current = historyScope;
   const historyScopeKey = getHistoryScopeKey(historyScope);
@@ -1438,12 +1448,14 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
   /** Runs a mutation with shared busy, refresh, project sync, and error handling. */
   const mutate = useCallback(
     async (operation: () => Promise<unknown>, projectChanged = false) => {
-      if (busy || !snapshot.validated) return;
-      await runSourceControlOperation(workspaceId, async () => {
+      if (busy || !snapshot.validated) return false;
+      let succeeded = false;
+      const executed = await runSourceControlOperation(workspaceId, async () => {
         mutationRefreshActiveRef.current = true;
         try {
           await operation();
           if (projectChanged) await syncProject(projectId);
+          succeeded = true;
         } catch (reason) {
           toast.error(errorMessage(reason));
         } finally {
@@ -1459,6 +1471,7 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
           await refresh();
         }
       });
+      return executed && succeeded;
     },
     [busy, projectId, refresh, syncProject, snapshot.validated],
   );
@@ -2245,20 +2258,39 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
   /** Runs one branch action and refreshes Project worktree metadata when HEAD can change. */
   const runBranch = useCallback(
     (input: GitBranchActionInput) => {
-      void mutate(
+      if (status.operation !== 'none') return Promise.resolve(false);
+      if (
+        input.action === 'rebase' &&
+        status.entries.some((entry) => ['staged', 'unstaged', 'conflict'].includes(entry.area))
+      )
+        return Promise.resolve(false);
+      return mutate(
         () => window.hearth.git.branch(input),
         ['switch', 'create', 'rename'].includes(input.action),
       );
     },
-    [mutate],
+    [mutate, status.operation, status.entries],
   );
 
   /** Runs one remote action without silently adding stash or reset behavior. */
   const runRemote = useCallback(
     (action: GitRemoteActionInput['action']) => {
-      void mutate(() => window.hearth.git.remote({ workspaceId, action }));
+      if (busy || !snapshot.validated || (action !== 'fetch' && status.operation !== 'none'))
+        return;
+      if (action === 'publish' && remotes.length !== 1) {
+        setPublishRemote('');
+        setPublishDialogOpen(true);
+        return;
+      }
+      void mutate(() =>
+        window.hearth.git.remote({
+          workspaceId,
+          action,
+          ...(action === 'publish' ? { remote: remotes[0]!.name } : {}),
+        }),
+      );
     },
-    [mutate, workspaceId],
+    [busy, snapshot.validated, status.operation, remotes, mutate, workspaceId],
   );
 
   /** Copies one commit field and confirms completion only after the native clipboard write succeeds. */
@@ -3125,7 +3157,7 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
           resizeHandle={renderSectionResizeHandle('branches', 'commits')}
           actions={
             <Button
-              disabled={!snapshot.validated}
+              disabled={!actionPolicy.branch.enabled}
               variant="ghost"
               size="icon-sm"
               aria-label={t('sourceControl.createBranch')}
@@ -3217,7 +3249,7 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                       <ContextMenuContent className="w-52">
                         <ContextMenuItem
                           disabled={
-                            !snapshot.validated ||
+                            !actionPolicy.branch.enabled ||
                             branch.current ||
                             branch.kind === 'remote' ||
                             Boolean(branch.checkedOutWorkspaceId)
@@ -3230,7 +3262,7 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                           {t('sourceControl.switch')}
                         </ContextMenuItem>
                         <ContextMenuItem
-                          disabled={!snapshot.validated}
+                          disabled={!actionPolicy.branch.enabled}
                           onSelect={() => {
                             setBranchDialog({ kind: 'create', branch });
                             setBranchValue('');
@@ -3241,7 +3273,7 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                         </ContextMenuItem>
                         <ContextMenuSeparator />
                         <ContextMenuItem
-                          disabled={!snapshot.validated || branch.current}
+                          disabled={!actionPolicy.branch.enabled || branch.current}
                           onSelect={() =>
                             runBranch({ workspaceId, action: 'merge', branch: branch.name })
                           }
@@ -3250,7 +3282,7 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                           {t('sourceControl.merge')}
                         </ContextMenuItem>
                         <ContextMenuItem
-                          disabled={!snapshot.validated || branch.current}
+                          disabled={!actionPolicy.branch.rebase || branch.current}
                           onSelect={() =>
                             runBranch({ workspaceId, action: 'rebase', branch: branch.name })
                           }
@@ -3262,7 +3294,7 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                           <>
                             <ContextMenuSeparator />
                             <ContextMenuItem
-                              disabled={!snapshot.validated}
+                              disabled={!actionPolicy.branch.enabled}
                               onSelect={() => {
                                 setBranchDialog({ kind: 'rename', branch });
                                 setBranchValue(branch.name);
@@ -3274,7 +3306,7 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                             <ContextMenuItem
                               variant="destructive"
                               disabled={
-                                !snapshot.validated ||
+                                !actionPolicy.branch.enabled ||
                                 branch.current ||
                                 Boolean(branch.checkedOutWorkspaceId)
                               }
@@ -3315,7 +3347,7 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
             <Button
               variant="ghost"
               size="icon-sm"
-              disabled={!snapshot.validated}
+              disabled={!actionPolicy.menu.fetch}
               aria-label={t('sourceControl.fetch')}
               title={t('sourceControl.fetch')}
               onClick={() => runRemote('fetch')}
@@ -3371,9 +3403,64 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
         </SourceSection>
       </div>
 
+      <Dialog open={publishDialogOpen} onOpenChange={(open) => !busy && setPublishDialogOpen(open)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{t('sourceControl.publishBranch')}</DialogTitle>
+            <DialogDescription>{t('sourceControl.publishRemoteDescription')}</DialogDescription>
+          </DialogHeader>
+          <FieldGroup>
+            <Field>
+              <FieldLabel htmlFor="source-control-publish-remote">
+                {t('sourceControl.publishRemote')}
+              </FieldLabel>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button id="source-control-publish-remote" variant="outline" disabled={busy}>
+                    {publishRemote || t('sourceControl.selectPublishRemote')}
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent>
+                  <DropdownMenuRadioGroup value={publishRemote} onValueChange={setPublishRemote}>
+                    {remotes.map((remote) => (
+                      <DropdownMenuRadioItem key={remote.name} value={remote.name}>
+                        {remote.name}
+                      </DropdownMenuRadioItem>
+                    ))}
+                  </DropdownMenuRadioGroup>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </Field>
+          </FieldGroup>
+          <DialogFooter>
+            <Button variant="outline" disabled={busy} onClick={() => setPublishDialogOpen(false)}>
+              {t('common.cancel')}
+            </Button>
+            <Button
+              disabled={
+                !actionPolicy.menu.publish ||
+                !remotes.some((remote) => remote.name === publishRemote)
+              }
+              onClick={async () => {
+                const succeeded = await mutate(() =>
+                  window.hearth.git.remote({
+                    workspaceId,
+                    action: 'publish',
+                    remote: publishRemote,
+                  }),
+                );
+                if (succeeded) setPublishDialogOpen(false);
+              }}
+            >
+              {t('sourceControl.publishBranch')}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       <Dialog
         open={Boolean(branchDialog)}
-        onOpenChange={(open) => !open && setBranchDialog(undefined)}
+        onOpenChange={(open) => !open && !busy && setBranchDialog(undefined)}
       >
         <DialogContent>
           <DialogHeader>
@@ -3390,33 +3477,35 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
           </DialogHeader>
           <Input
             autoFocus
+            disabled={!actionPolicy.branch.enabled}
             value={branchValue}
             onChange={(event) => setBranchValue(event.target.value)}
           />
           <DialogFooter>
-            <Button variant="outline" onClick={() => setBranchDialog(undefined)}>
+            <Button variant="outline" disabled={busy} onClick={() => setBranchDialog(undefined)}>
               {t('common.cancel')}
             </Button>
             <Button
-              disabled={!branchValue.trim()}
-              onClick={() => {
+              disabled={!actionPolicy.branch.enabled || !branchValue.trim()}
+              onClick={async () => {
                 if (!branchDialog) return;
                 const value = branchValue.trim();
-                if (branchDialog.kind === 'create')
-                  runBranch({
-                    workspaceId,
-                    action: 'create',
-                    branch: value,
-                    startPoint: branchDialog.branch.name,
-                  });
-                else
-                  runBranch({
-                    workspaceId,
-                    action: 'rename',
-                    branch: branchDialog.branch.name,
-                    newName: value,
-                  });
-                setBranchDialog(undefined);
+                const succeeded = await runBranch(
+                  branchDialog.kind === 'create'
+                    ? {
+                        workspaceId,
+                        action: 'create',
+                        branch: value,
+                        startPoint: branchDialog.branch.name,
+                      }
+                    : {
+                        workspaceId,
+                        action: 'rename',
+                        branch: branchDialog.branch.name,
+                        newName: value,
+                      },
+                );
+                if (succeeded) setBranchDialog(undefined);
               }}
             >
               {t('common.confirm')}
@@ -3477,7 +3566,7 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
 
       <AlertDialog
         open={Boolean(destructiveRequest)}
-        onOpenChange={(open) => !open && setDestructiveRequest(undefined)}
+        onOpenChange={(open) => !open && !busy && setDestructiveRequest(undefined)}
       >
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -3491,9 +3580,14 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
+            <AlertDialogCancel disabled={busy}>{t('common.cancel')}</AlertDialogCancel>
             <AlertDialogAction
               variant="destructive"
+              disabled={
+                busy ||
+                !snapshot.validated ||
+                (destructiveRequest?.kind === 'delete-branch' && !actionPolicy.branch.enabled)
+              }
               onClick={() => {
                 const request = destructiveRequest;
                 setDestructiveRequest(undefined);

@@ -2206,8 +2206,19 @@ export class GitManager {
     const args = ['push', ...(force ? ['--force-with-lease'] : [])];
     if (input.remote && input.branch)
       args.push('--set-upstream', input.remote, `HEAD:${input.branch}`);
-    else if (input.action === 'publish')
-      args.push('--set-upstream', input.remote ?? 'origin', 'HEAD');
+    else if (input.action === 'publish') {
+      const remotes = (await this.git(root, ['remote'])).stdout
+        .trim()
+        .split(/\r?\n/)
+        .filter(Boolean);
+      const remote = input.remote ?? (remotes.length === 1 ? remotes[0] : undefined);
+      if (!remote || !remotes.includes(remote))
+        throw new HearthRuntimeError(
+          'GIT_OPERATION_FAILED',
+          'Select an available remote before publishing this branch.',
+        );
+      args.push('--set-upstream', remote, 'HEAD');
+    }
     await this.git(root, args, GIT_REMOTE_TIMEOUT_MS);
   }
 }

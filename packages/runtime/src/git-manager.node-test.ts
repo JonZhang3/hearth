@@ -1282,6 +1282,116 @@ test('GitManager background reads preserve the index and staging respects extern
   }
 });
 
+test('GitManager pulls without a prior Fetch and preserves fast-forward safety', async () => {
+  const fixture = mkdtempSync(join(tmpdir(), 'hearth-git-direct-pull-'));
+  const root = join(fixture, 'local');
+  const remote = join(fixture, 'remote.git');
+  const peer = join(fixture, 'peer');
+  const storage = new RuntimeStorage(':memory:');
+  const projectId = ProjectIdSchema.parse('project-git-direct-pull');
+  const workspaceId = WorkspaceIdSchema.parse('workspace-git-direct-pull');
+  const manager = new GitManager(storage);
+  try {
+    git(fixture, 'init', '--bare', '-b', 'main', remote);
+    git(fixture, 'clone', remote, root);
+    git(root, 'config', 'user.name', 'Hearth Test');
+    git(root, 'config', 'user.email', 'hearth@example.invalid');
+    writeFileSync(join(root, 'tracked.txt'), 'base\n');
+    git(root, 'add', 'tracked.txt');
+    git(root, 'commit', '-m', 'Initial commit');
+    git(root, 'branch', '-M', 'main');
+    git(root, 'push', '-u', 'origin', 'main');
+    const initialHead = git(root, 'rev-parse', 'HEAD');
+
+    const now = new Date().toISOString();
+    storage.saveProject({
+      id: projectId,
+      name: 'Direct Pull',
+      rootPath: root,
+      vcs: 'git',
+      createdAt: now,
+      updatedAt: now,
+    });
+    storage.syncWorkspaces(projectId, [
+      {
+        id: workspaceId,
+        projectId,
+        path: root,
+        branch: 'main',
+        head: initialHead,
+        isMainWorktree: true,
+        availability: 'available',
+      },
+    ]);
+
+    // Publishing uses the only configured remote, and requires a choice when ambiguous.
+    git(root, 'remote', 'rename', 'origin', 'team');
+    git(root, 'switch', '-c', 'publish-topic');
+    await manager.remote({ workspaceId, action: 'publish' });
+    assert.equal(git(root, 'rev-parse', '--abbrev-ref', '@{upstream}'), 'team/publish-topic');
+    git(root, 'remote', 'add', 'secondary', remote);
+    await assert.rejects(
+      manager.remote({ workspaceId, action: 'publish' }),
+      /Select an available remote/,
+    );
+    await manager.remote({ workspaceId, action: 'publish', remote: 'secondary' });
+    assert.equal(git(root, 'rev-parse', '--abbrev-ref', '@{upstream}'), 'secondary/publish-topic');
+    git(root, 'switch', 'main');
+    git(root, 'remote', 'remove', 'secondary');
+    git(root, 'remote', 'rename', 'team', 'origin');
+
+    git(fixture, 'clone', '--branch', 'main', remote, peer);
+    git(peer, 'config', 'user.name', 'Hearth Test');
+    git(peer, 'config', 'user.email', 'hearth@example.invalid');
+    writeFileSync(join(peer, 'tracked.txt'), 'remote update\n');
+    git(peer, 'commit', '-am', 'Remote update');
+    git(peer, 'push');
+    const remoteHead = git(peer, 'rev-parse', 'HEAD');
+
+    const before = await manager.status(workspaceId);
+    assert.equal(before.upstream, 'origin/main');
+    assert.equal(before.behind, 0);
+    assert.equal(git(root, 'rev-parse', 'origin/main'), initialHead);
+
+    const result = await manager.remote({ workspaceId, action: 'pull' });
+    assert.equal(result.status.head, remoteHead);
+    assert.equal(result.status.behind, 0);
+    assert.equal(git(root, 'rev-parse', 'origin/main'), remoteHead);
+    assert.equal(readFileSync(join(root, 'tracked.txt'), 'utf8'), 'remote update\n');
+
+    writeFileSync(join(peer, 'tracked.txt'), 'fast-forward update\n');
+    git(peer, 'commit', '-am', 'Fast-forward update');
+    git(peer, 'push');
+    const fastForwardHead = git(peer, 'rev-parse', 'HEAD');
+    assert.equal((await manager.status(workspaceId)).behind, 0);
+    const fastForward = await manager.remote({ workspaceId, action: 'fast-forward' });
+    assert.equal(fastForward.status.head, fastForwardHead);
+    assert.equal(readFileSync(join(root, 'tracked.txt'), 'utf8'), 'fast-forward update\n');
+    const unchanged = await manager.remote({ workspaceId, action: 'fast-forward' });
+    assert.equal(unchanged.status.head, fastForwardHead);
+
+    // Diverge with non-conflicting edits so an accidental merge fallback would succeed.
+    writeFileSync(join(root, 'local.txt'), 'local commit\n');
+    git(root, 'add', 'local.txt');
+    git(root, 'commit', '-m', 'Local commit');
+    const localHead = git(root, 'rev-parse', 'HEAD');
+    writeFileSync(join(peer, 'tracked.txt'), 'diverged remote update\n');
+    git(peer, 'commit', '-am', 'Diverged remote update');
+    git(peer, 'push');
+    assert.equal((await manager.status(workspaceId)).behind, 0);
+    await assert.rejects(manager.remote({ workspaceId, action: 'fast-forward' }));
+    assert.equal(git(root, 'rev-parse', 'origin/main'), git(peer, 'rev-parse', 'HEAD'));
+    assert.equal(git(root, 'rev-parse', 'HEAD'), localHead);
+    assert.equal(readFileSync(join(root, 'tracked.txt'), 'utf8'), 'fast-forward update\n');
+    assert.equal(readFileSync(join(root, 'local.txt'), 'utf8'), 'local commit\n');
+    assert.equal(git(root, 'status', '--porcelain'), '');
+  } finally {
+    await manager.close();
+    storage.close();
+    rmSync(fixture, { recursive: true, force: true });
+  }
+});
+
 test('GitManager preserves the start and rejection summary of long remote errors', async () => {
   const root = mkdtempSync(join(tmpdir(), 'hearth-git-long-error-'));
   const storage = new RuntimeStorage(':memory:');

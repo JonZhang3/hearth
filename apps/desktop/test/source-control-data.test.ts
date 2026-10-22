@@ -362,6 +362,27 @@ describe('Source Control query ownership', () => {
     expect(data.getSnapshot().validated).toBe(false);
   });
 
+  test('comparison failures remain retryable without blocking core Git operations', async () => {
+    let fail = true;
+    const { data } = fixture({
+      compare: async () => {
+        if (fail) throw new Error('comparison unavailable');
+        return null;
+      },
+    });
+    const selected = { ...selection, targetBranch: 'main' };
+    await data.refresh(selected);
+    expect(data.getSnapshot().status).toEqual(status);
+    expect(data.getSnapshot().validated).toBeTrue();
+    expect(data.getSnapshot().errors.compare).toBe('comparison unavailable');
+    expect(data.needsRefresh('files')).toBeTrue();
+    fail = false;
+    await data.refresh(selected, 'files');
+    expect(data.getSnapshot().validated).toBeTrue();
+    expect(data.getSnapshot().errors.compare).toBeUndefined();
+    expect(data.needsRefresh('files')).toBeFalse();
+  });
+
   test('clearing an entry rejects late completion and cannot repopulate its cache', async () => {
     const pending = deferred<GitStatusResult>();
     const { data } = fixture({ status: () => pending.promise });

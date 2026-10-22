@@ -25,6 +25,10 @@ export interface SourceControlActionPolicy {
     kind: SourceControlPrimaryActionKind;
     disabled: boolean;
   };
+  branch: {
+    enabled: boolean;
+    rebase: boolean;
+  };
   menu: {
     commitAll: boolean;
     commitPush: boolean;
@@ -51,6 +55,9 @@ export function getSourceControlActionPolicy(
   const hasStaged = input.areas.includes('staged');
   const hasUnstaged = input.areas.some((area) => UNSTAGED_AREAS.has(area));
   const hasUncommitted = hasStaged || hasUnstaged;
+  const hasTrackedChanges = input.areas.some((area) =>
+    ['staged', 'unstaged', 'conflict'].includes(area),
+  );
   const operationActive = input.operation !== 'none';
   const mutationBlocked = input.busy || operationActive;
 
@@ -75,6 +82,10 @@ export function getSourceControlActionPolicy(
       disabled: !hasUncommitted && !(input.amend && input.hasHead),
     },
     primary,
+    branch: {
+      enabled: !mutationBlocked,
+      rebase: !mutationBlocked && !hasTrackedChanges,
+    },
     menu: {
       commitAll: !mutationBlocked && input.hasMessage && hasUncommitted,
       commitPush:
@@ -88,11 +99,12 @@ export function getSourceControlActionPolicy(
       signoff: !input.busy && !operationActive,
       push: !mutationBlocked && input.hasUpstream && input.ahead > 0 && input.behind === 0,
       forcePush: !mutationBlocked && input.hasUpstream && (input.ahead > 0 || input.behind > 0),
-      pull: !mutationBlocked && input.hasUpstream && input.behind > 0,
-      fastForward: !mutationBlocked && input.hasUpstream && input.behind > 0 && input.ahead === 0,
-      sync: !mutationBlocked && input.hasUpstream && (input.ahead > 0 || input.behind > 0),
-      rebase: !mutationBlocked && input.hasTarget && !hasUncommitted,
-      fetch: !mutationBlocked && input.hasRemote,
+      // Both pull modes fetch first; Git checks fast-forward safety against the updated refs.
+      pull: !mutationBlocked && input.hasUpstream,
+      fastForward: !mutationBlocked && input.hasUpstream,
+      sync: !mutationBlocked && input.hasUpstream,
+      rebase: !mutationBlocked && input.hasTarget && !hasTrackedChanges,
+      fetch: !input.busy && input.hasRemote,
       publish:
         !mutationBlocked &&
         input.hasRemote &&

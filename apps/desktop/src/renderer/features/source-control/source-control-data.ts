@@ -34,6 +34,7 @@ export interface SourceControlSnapshot {
   pending: ReadonlySet<DataArea>;
   stale: ReadonlySet<StaleArea>;
   errors: Partial<Record<DataArea, string>>;
+  /** Core Git metadata is ready for mutations, independently of comparison rendering. */
   validated: boolean;
   divergence: ReadonlyMap<string, GitBranchDivergence>;
 }
@@ -454,7 +455,7 @@ export class SourceControlData {
       if (current()) this.publishStale();
       if (current() && !this.queued) {
         this.publish({
-          validated: !['status', 'branches', 'remotes', 'compare'].some(
+          validated: !['status', 'branches', 'remotes'].some(
             (area) => this.snapshot.errors[area as DataArea],
           ),
         });
