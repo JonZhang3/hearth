@@ -1,3 +1,4 @@
+import { SourceControlTooltip } from './source-control-tooltip';
 import { GitBranchIcon, Search01Icon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import type { GitHistoryReference } from '@hearth/contracts';
@@ -181,7 +182,12 @@ export function SourceControlHistoryScope({
     </Button>
   );
 
-  if (disabled) return trigger;
+  if (disabled)
+    return (
+      <SourceControlTooltip content={t('sourceControl.historyRangeControlled')} disabled>
+        {trigger}
+      </SourceControlTooltip>
+    );
 
   return (
     <ContextMenu
@@ -191,7 +197,12 @@ export function SourceControlHistoryScope({
         if (!open) setQuery('');
       }}
     >
-      <ContextMenuTrigger asChild>{trigger}</ContextMenuTrigger>
+      <SourceControlTooltip
+        content={t('sourceControl.historyRange')}
+        open={menuOpen ? false : undefined}
+      >
+        <ContextMenuTrigger asChild>{trigger}</ContextMenuTrigger>
+      </SourceControlTooltip>
       <ContextMenuContent
         ref={contentRef}
         className="w-[min(22rem,var(--radix-context-menu-content-available-width))] [&_[data-slot=context-menu-motion-surface]]:max-h-80"

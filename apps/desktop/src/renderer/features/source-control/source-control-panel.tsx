@@ -1,3 +1,6 @@
+import { SourceControlTooltip } from './source-control-tooltip';
+import { remapGitRemotePreferences } from '@hearth/core';
+import { SourceControlRemoteDialog, type RemoteDialogState } from './source-control-remote-dialog';
 import { userErrorMessage } from '../../user-error-message';
 import {
   Add01Icon,
@@ -12,6 +15,7 @@ import {
   CloudUploadIcon,
   Delete02Icon,
   Download04Icon,
+  FolderLockIcon,
   FolderTreeIcon,
   GitBranchIcon,
   GitBranchPlusIcon,
@@ -703,16 +707,18 @@ function SourceSection({
           ) : null}
         </CollapsibleTrigger>
         {error ? (
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            className="text-destructive"
-            title={userErrorMessage(error, 'userErrors.git', t)}
-            aria-label={t('common.refresh')}
-            onClick={onRetry}
-          >
-            <HugeiconsIcon icon={Refresh01Icon} className="size-3.5" />
-          </Button>
+          <SourceControlTooltip content={userErrorMessage(error, 'userErrors.git', t)}>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="text-destructive"
+
+              aria-label={t('common.refresh')}
+              onClick={onRetry}
+            >
+              <HugeiconsIcon icon={Refresh01Icon} className="size-3.5" />
+            </Button>
+          </SourceControlTooltip>
         ) : null}
         {actions}
       </div>
@@ -811,6 +817,7 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
   const [signoff, setSignoff] = useState(false);
   const [branchDialog, setBranchDialog] = useState<BranchDialogState>();
   const [branchValue, setBranchValue] = useState('');
+  const [remoteDialog, setRemoteDialog] = useState<RemoteDialogState>();
   const [publishDialogOpen, setPublishDialogOpen] = useState(false);
   const [publishRemote, setPublishRemote] = useState('');
   const [tagDialogCommit, setTagDialogCommit] = useState<GitHistoryItem>();
@@ -2266,7 +2273,7 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
         return Promise.resolve(false);
       return mutate(
         () => window.hearth.git.branch(input),
-        ['switch', 'create', 'rename'].includes(input.action),
+        ['switch', 'create', 'rename', 'checkout-tracking'].includes(input.action),
       );
     },
     [mutate, status.operation, status.entries],
@@ -2274,7 +2281,7 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
 
   /** Runs one remote action without silently adding stash or reset behavior. */
   const runRemote = useCallback(
-    (action: GitRemoteActionInput['action']) => {
+    (action: 'fetch' | 'pull' | 'fast-forward' | 'push' | 'force-push' | 'sync' | 'publish') => {
       if (busy || !snapshot.validated || (action !== 'fetch' && status.operation !== 'none'))
         return;
       if (action === 'publish' && remotes.length !== 1) {
@@ -2292,6 +2299,59 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
     },
     [busy, snapshot.validated, status.operation, remotes, mutate, workspaceId],
   );
+
+  /** Reports per-remote fetch failures while retaining successfully written configuration. */
+  const runRemoteInput = async (input: GitRemoteActionInput): Promise<boolean> => {
+    if (
+      busy ||
+      !snapshot.validated ||
+      (!['fetch', 'fetch-all'].includes(input.action) && status.operation !== 'none')
+    )
+      return false;
+    return mutate(async () => {
+      const result = await window.hearth.git.remote(input);
+      const change = result.remoteChange;
+      if (change)
+        useAppStore.setState((state) => {
+          const workspaceSessions = { ...state.workspaceSessions };
+          for (const id of change.workspaceIds) {
+            const session = workspaceSessions[id];
+            if (session)
+              workspaceSessions[id] = {
+                ...session,
+                sidebar: {
+                  ...session.sidebar,
+                  sourceControl: remapGitRemotePreferences(
+                    session.sidebar.sourceControl,
+                    change.refs,
+                  ),
+                },
+              };
+          }
+          return { workspaceSessions };
+        });
+      const failures = result.remoteResults?.filter((item) => item.error) ?? [];
+      if (failures.length)
+        toast.error(
+          t(
+            input.action === 'add'
+              ? 'sourceControl.remoteAddedFetchFailed'
+              : 'sourceControl.fetchPartialFailure',
+            { remotes: failures.map((item) => item.remote).join(', ') },
+          ),
+          { description: failures.map((item) => item.error).join('\n') },
+        );
+    });
+  };
+
+  const openTrackingCheckout = (remote: GitRemote, branch: string) => {
+    const local = branches.find((item) => item.kind === 'local' && item.name === branch);
+    if (local?.checkedOutWorkspaceId && local.checkedOutWorkspaceId !== workspaceId) {
+      toast.error(t('sourceControl.checkedOut'));
+      return;
+    }
+    setRemoteDialog({ kind: 'checkout', remote, branch });
+  };
 
   /** Copies one commit field and confirms completion only after the native clipboard write succeeds. */
   const copyCommitText = useCallback((value: string, successMessage: string): void => {
@@ -2698,24 +2758,28 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
           height={resolveSectionHeight('changes')}
           actions={
             <ContextMenu open={changesMenuOpen} onOpenChange={setChangesMenuOpen}>
-              <ContextMenuTrigger asChild>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label={t('sourceControl.moreActions')}
-                  title={t('sourceControl.moreActions')}
-                  aria-haspopup="menu"
-                  aria-expanded={changesMenuOpen}
-                  onClick={toggleChangesMenu}
-                >
-                  <HugeiconsIcon
-                    icon={MoreHorizontalIcon}
-                    data-icon="inline-start"
-                    aria-hidden="true"
-                  />
-                </Button>
-              </ContextMenuTrigger>
+              <SourceControlTooltip
+                content={t('sourceControl.moreActions')}
+                open={changesMenuOpen ? false : undefined}
+              >
+                <ContextMenuTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={t('sourceControl.moreActions')}
+                    aria-haspopup="menu"
+                    aria-expanded={changesMenuOpen}
+                    onClick={toggleChangesMenu}
+                  >
+                    <HugeiconsIcon
+                      icon={MoreHorizontalIcon}
+                      data-icon="inline-start"
+                      aria-hidden="true"
+                    />
+                  </Button>
+                </ContextMenuTrigger>
+              </SourceControlTooltip>
               <ContextMenuContent className="w-48">
                 <ContextMenuGroup>
                   <ContextMenuRadioGroup
@@ -2919,6 +2983,27 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                           {t('sourceControl.fetch')}
                         </ContextMenuItem>
                         <ContextMenuItem
+                          disabled={
+                            !actionPolicy.branch.enabled ||
+                            !status.branch ||
+                            !status.head ||
+                            !remotes.length
+                          }
+                          title={
+                            !status.branch ? t('sourceControl.localBranchRequired') : undefined
+                          }
+                          onSelect={() =>
+                            setRemoteDialog({
+                              kind: 'push-to',
+                              branch: status.branch!,
+                              hasUpstream: Boolean(status.upstream),
+                            })
+                          }
+                        >
+                          <HugeiconsIcon icon={CloudUploadIcon} />
+                          {t('sourceControl.pushTo')}
+                        </ContextMenuItem>
+                        <ContextMenuItem
                           disabled={!actionPolicy.menu.publish}
                           onSelect={() => runRemote('publish')}
                         >
@@ -2994,7 +3079,7 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                     <HugeiconsIcon icon={GitCompareArrowsIcon} aria-hidden="true" />
                   </Toggle>
                 </TooltipTrigger>
-                <TooltipContent side="bottom" sideOffset={4}>
+                <TooltipContent side="top" sideOffset={6}>
                   {target ? (
                     <span className="inline-flex items-center gap-1.5">
                       <span>{t('sourceControl.historyFollowingComparison')}</span>
@@ -3014,24 +3099,28 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                 </TooltipContent>
               </Tooltip>
               <ContextMenu open={commitsMenuOpen} onOpenChange={setCommitsMenuOpen}>
-                <ContextMenuTrigger asChild>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label={t('sourceControl.moreActions')}
-                    title={t('sourceControl.moreActions')}
-                    aria-haspopup="menu"
-                    aria-expanded={commitsMenuOpen}
-                    onClick={toggleCommitsMenu}
-                  >
-                    <HugeiconsIcon
-                      icon={MoreHorizontalIcon}
-                      data-icon="inline-start"
-                      aria-hidden="true"
-                    />
-                  </Button>
-                </ContextMenuTrigger>
+                <SourceControlTooltip
+                  content={t('sourceControl.moreActions')}
+                  open={commitsMenuOpen ? false : undefined}
+                >
+                  <ContextMenuTrigger asChild>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label={t('sourceControl.moreActions')}
+                      aria-haspopup="menu"
+                      aria-expanded={commitsMenuOpen}
+                      onClick={toggleCommitsMenu}
+                    >
+                      <HugeiconsIcon
+                        icon={MoreHorizontalIcon}
+                        data-icon="inline-start"
+                        aria-hidden="true"
+                      />
+                    </Button>
+                  </ContextMenuTrigger>
+                </SourceControlTooltip>
                 <ContextMenuContent className="w-48">
                   <ContextMenuGroup>
                     <ContextMenuRadioGroup
@@ -3156,22 +3245,40 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
           height={resolveSectionHeight('branches')}
           resizeHandle={renderSectionResizeHandle('branches', 'commits')}
           actions={
-            <Button
-              disabled={!actionPolicy.branch.enabled}
-              variant="ghost"
-              size="icon-sm"
-              aria-label={t('sourceControl.createBranch')}
-              title={t('sourceControl.createBranch')}
-              onClick={() => {
-                const branch = branches.find((item) => item.current) ?? branches[0];
-                if (branch) {
-                  setBranchDialog({ kind: 'create', branch });
-                  setBranchValue('');
-                }
-              }}
+            <SourceControlTooltip
+              content={t(
+                status.head ? 'sourceControl.createBranch' : 'sourceControl.firstCommitRequired',
+              )}
+              disabled={!actionPolicy.branch.enabled || !status.head}
             >
-              <HugeiconsIcon icon={GitBranchPlusIcon} strokeWidth={2} />
-            </Button>
+              <Button
+                disabled={!actionPolicy.branch.enabled || !status.head}
+                variant="ghost"
+                size="icon-sm"
+                aria-label={t('sourceControl.createBranch')}
+                onClick={() => {
+                  if (!status.head) return;
+                  setBranchDialog({
+                    kind: 'create',
+                    branch: {
+                      name: 'HEAD',
+                      fullName: 'HEAD',
+                      kind: 'local',
+                      current: true,
+                      target: status.head,
+                      upstream: null,
+                      ahead: null,
+                      behind: null,
+                      subject: '',
+                      checkedOutWorkspaceId: null,
+                    },
+                  });
+                  setBranchValue('');
+                }}
+              >
+                <HugeiconsIcon icon={GitBranchPlusIcon} strokeWidth={2} />
+              </Button>
+            </SourceControlTooltip>
           }
         >
           {() => (
@@ -3193,7 +3300,7 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                   return (
                     <ContextMenu>
                       <ContextMenuTrigger asChild>
-                        <div className="flex h-full items-center gap-2 px-2 hover:bg-state-hover">
+                        <div className="flex h-full items-center gap-2 rounded-full px-2 hover:bg-state-hover data-[state=open]:bg-state-hover">
                           <HugeiconsIcon
                             icon={GitBranchIcon}
                             className="size-3.5"
@@ -3219,30 +3326,72 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                               {detail?.unavailable ? '—' : '…'}
                             </span>
                           ) : null}
-                          {branch.ahead ? (
-                            <span className="inline-flex items-center gap-0.5 text-xs tabular-nums text-muted-foreground">
-                              <HugeiconsIcon
-                                icon={ArrowUp02Icon}
-                                className="size-3 shrink-0"
-                                aria-hidden="true"
-                                strokeWidth={2}
-                              />
-                              {formatNumber(branch.ahead)}
-                            </span>
-                          ) : null}
-                          {branch.behind ? (
-                            <span className="inline-flex items-center gap-0.5 text-xs tabular-nums text-muted-foreground">
-                              <HugeiconsIcon
-                                icon={ArrowDown02Icon}
-                                className="size-3 shrink-0"
-                                aria-hidden="true"
-                                strokeWidth={2}
-                              />
-                              {formatNumber(branch.behind)}
-                            </span>
-                          ) : null}
+                          {(['ahead', 'behind'] as const).map((direction) => {
+                            const count = branch[direction];
+                            if (!count || !branch.upstream) return null;
+                            const label = t(
+                              direction === 'ahead'
+                                ? 'sourceControl.branchAhead'
+                                : 'sourceControl.branchBehind',
+                              {
+                                count,
+                                formattedCount: formatNumber(count),
+                                upstream: branch.upstream,
+                              },
+                            );
+                            return (
+                              <Tooltip key={direction}>
+                                <TooltipTrigger asChild>
+                                  <span
+                                    role="img"
+                                    tabIndex={0}
+                                    aria-label={label}
+                                    className={cn(
+                                      'inline-flex shrink-0 items-center gap-1 rounded-full bg-well px-1.5 py-0.5 text-xs font-medium tabular-nums focus-ring-inset',
+                                      direction === 'ahead'
+                                        ? 'text-git-added'
+                                        : 'text-git-modified',
+                                    )}
+                                  >
+                                    <HugeiconsIcon
+                                      icon={direction === 'ahead' ? ArrowUp02Icon : ArrowDown02Icon}
+                                      className="size-3.5 shrink-0"
+                                      aria-hidden="true"
+                                      strokeWidth={2}
+                                    />
+                                    {formatNumber(count)}
+                                  </span>
+                                </TooltipTrigger>
+                                <TooltipContent side="top" align="end" sideOffset={6}>
+                                  <div className="flex flex-col gap-1">
+                                    <span>{label}</span>
+                                    <span>{t('sourceControl.branchComparisonHint')}</span>
+                                  </div>
+                                </TooltipContent>
+                              </Tooltip>
+                            );
+                          })}
                           {branch.checkedOutWorkspaceId && !branch.current ? (
-                            <span title={t('sourceControl.checkedOut')}>●</span>
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <span
+                                  role="img"
+                                  tabIndex={0}
+                                  aria-label={t('sourceControl.branchInUseDescription')}
+                                  className="inline-flex size-6 shrink-0 items-center justify-center rounded-full bg-well text-muted-foreground focus-ring-inset"
+                                >
+                                  <HugeiconsIcon
+                                    icon={FolderLockIcon}
+                                    className="size-3.5"
+                                    aria-hidden="true"
+                                    strokeWidth={2}
+                                  />
+                                </span>
+                              </TooltipTrigger>
+                              <TooltipContent side="top" align="end" sideOffset={6}>
+                                {t('sourceControl.branchInUseDescription')}
+                              </TooltipContent>
+                            </Tooltip>
                           ) : null}
                         </div>
                       </ContextMenuTrigger>
@@ -3251,15 +3400,35 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                           disabled={
                             !actionPolicy.branch.enabled ||
                             branch.current ||
-                            branch.kind === 'remote' ||
                             Boolean(branch.checkedOutWorkspaceId)
                           }
-                          onSelect={() =>
-                            runBranch({ workspaceId, action: 'switch', branch: branch.name })
-                          }
+                          onSelect={() => {
+                            if (branch.kind === 'local')
+                              void runBranch({
+                                workspaceId,
+                                action: 'switch',
+                                branch: branch.name,
+                              });
+                            else {
+                              const remote = remotes
+                                .toSorted((left, right) => right.name.length - left.name.length)
+                                .find((item) =>
+                                  branch.fullName.startsWith(`refs/remotes/${item.name}/`),
+                                );
+                              if (remote)
+                                openTrackingCheckout(
+                                  remote,
+                                  branch.fullName.slice(`refs/remotes/${remote.name}/`.length),
+                                );
+                            }
+                          }}
                         >
                           <HugeiconsIcon icon={ArrowLeftRightIcon} />
-                          {t('sourceControl.switch')}
+                          {t(
+                            branch.kind === 'remote'
+                              ? 'sourceControl.checkoutTracking'
+                              : 'sourceControl.switch',
+                          )}
                         </ContextMenuItem>
                         <ContextMenuItem
                           disabled={!actionPolicy.branch.enabled}
@@ -3292,6 +3461,29 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                         </ContextMenuItem>
                         {branch.kind === 'local' ? (
                           <>
+                            <ContextMenuItem
+                              disabled={!actionPolicy.branch.enabled || !remotes.length}
+                              onSelect={() =>
+                                setRemoteDialog({
+                                  kind: 'upstream',
+                                  branch: branch.fullName.slice('refs/heads/'.length),
+                                })
+                              }
+                            >
+                              {t('sourceControl.setUpstream')}
+                            </ContextMenuItem>
+                            <ContextMenuItem
+                              disabled={!actionPolicy.branch.enabled || !branch.upstream}
+                              onSelect={() =>
+                                void runBranch({
+                                  workspaceId,
+                                  action: 'unset-upstream',
+                                  branch: branch.fullName.slice('refs/heads/'.length),
+                                })
+                              }
+                            >
+                              {t('sourceControl.unsetUpstream')}
+                            </ContextMenuItem>
                             <ContextMenuSeparator />
                             <ContextMenuItem
                               disabled={!actionPolicy.branch.enabled}
@@ -3344,16 +3536,38 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
           height={resolveSectionHeight('remotes')}
           resizeHandle={renderSectionResizeHandle('remotes', 'branches')}
           actions={
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              disabled={!actionPolicy.menu.fetch}
-              aria-label={t('sourceControl.fetch')}
-              title={t('sourceControl.fetch')}
-              onClick={() => runRemote('fetch')}
-            >
-              <HugeiconsIcon icon={Download04Icon} strokeWidth={2} className="size-3.5" />
-            </Button>
+            <>
+              <SourceControlTooltip
+                content={t('sourceControl.addRemote')}
+                disabled={!actionPolicy.branch.enabled}
+              >
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  disabled={!actionPolicy.branch.enabled}
+                  aria-label={t('sourceControl.addRemote')}
+
+                  onClick={() => setRemoteDialog({ kind: 'add' })}
+                >
+                  <HugeiconsIcon icon={Add01Icon} strokeWidth={2} />
+                </Button>
+              </SourceControlTooltip>
+              <SourceControlTooltip
+                content={t('sourceControl.fetchAll')}
+                disabled={!actionPolicy.menu.fetch}
+              >
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  disabled={!actionPolicy.menu.fetch}
+                  aria-label={t('sourceControl.fetchAll')}
+
+                  onClick={() => void runRemoteInput({ workspaceId, action: 'fetch-all' })}
+                >
+                  <HugeiconsIcon icon={Download04Icon} strokeWidth={2} />
+                </Button>
+              </SourceControlTooltip>
+            </>
           }
         >
           {() => (
@@ -3370,38 +3584,125 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                 ])}
                 className="min-h-32 flex-1"
                 render={(item) => (
-                  <div
-                    className="flex h-full items-center gap-2 px-2 hover:bg-state-hover"
-                    title={
-                      item.branch ? `${item.remote.name}/${item.branch}` : item.remote.fetchUrl
-                    }
-                  >
-                    {item.branch ? (
-                      <>
-                        <span className="w-3" />
-                        <HugeiconsIcon
-                          icon={GitBranchIcon}
-                          className="size-3.5 text-muted-foreground"
-                          strokeWidth={2}
-                        />
-                        <span className="truncate">{item.branch}</span>
-                      </>
-                    ) : (
-                      <>
-                        <HugeiconsIcon icon={CloudIcon} className="size-3.5" strokeWidth={2} />
-                        <span className="truncate font-medium">{item.remote.name}</span>
-                        <span className="ms-auto truncate text-xs text-muted-foreground">
-                          {item.remote.headBranch}
-                        </span>
-                      </>
-                    )}
-                  </div>
+                  <ContextMenu>
+                    <ContextMenuTrigger asChild>
+                      <button
+                        type="button"
+                        aria-haspopup="menu"
+                        aria-label={
+                          item.branch ? `${item.remote.name}/${item.branch}` : item.remote.name
+                        }
+                        className="flex h-full w-full items-center gap-2 rounded-full px-2 text-left hover:bg-state-hover data-[state=open]:bg-state-hover focus-ring-inset"
+                      >
+                        {item.branch ? (
+                          <>
+                            <span className="w-3" />
+                            <HugeiconsIcon
+                              icon={GitBranchIcon}
+                              className="size-3.5 text-muted-foreground"
+                              strokeWidth={2}
+                            />
+                            <span className="truncate">{item.branch}</span>
+                          </>
+                        ) : (
+                          <>
+                            <HugeiconsIcon icon={CloudIcon} className="size-3.5" strokeWidth={2} />
+                            <span className="truncate font-medium">{item.remote.name}</span>
+                            <span className="ms-auto truncate text-xs text-muted-foreground">
+                              {item.remote.headBranch}
+                            </span>
+                          </>
+                        )}
+                      </button>
+                    </ContextMenuTrigger>
+
+                    <ContextMenuContent>
+                      <ContextMenuGroup>
+                        {item.branch ? (
+                          <>
+                            <ContextMenuItem
+                              disabled={!actionPolicy.branch.enabled || item.branch === 'HEAD'}
+                              onSelect={() => openTrackingCheckout(item.remote, item.branch!)}
+                            >
+                              {t('sourceControl.checkoutTracking')}
+                            </ContextMenuItem>
+                            <ContextMenuItem
+                              variant="destructive"
+                              disabled={!actionPolicy.branch.enabled || item.branch === 'HEAD'}
+                              onSelect={() =>
+                                setRemoteDialog({
+                                  kind: 'delete-branch',
+                                  remote: item.remote,
+                                  branch: item.branch!,
+                                })
+                              }
+                            >
+                              {t('sourceControl.deleteRemoteBranch')}
+                            </ContextMenuItem>
+                          </>
+                        ) : (
+                          <>
+                            <ContextMenuItem
+                              disabled={!actionPolicy.menu.fetch}
+                              onSelect={() =>
+                                void runRemoteInput({
+                                  workspaceId,
+                                  action: 'fetch',
+                                  remote: item.remote.name,
+                                })
+                              }
+                            >
+                              {t('sourceControl.fetch')}
+                            </ContextMenuItem>
+                            <ContextMenuItem
+                              disabled={!actionPolicy.branch.enabled}
+                              onSelect={() =>
+                                setRemoteDialog({ kind: 'edit', remote: item.remote })
+                              }
+                            >
+                              {t('sourceControl.editRemote')}
+                            </ContextMenuItem>
+                            <ContextMenuItem
+                              disabled={!actionPolicy.branch.enabled}
+                              onSelect={() =>
+                                setRemoteDialog({ kind: 'rename', remote: item.remote })
+                              }
+                            >
+                              {t('sourceControl.renameRemote')}
+                            </ContextMenuItem>
+                            <ContextMenuItem
+                              variant="destructive"
+                              disabled={!actionPolicy.branch.enabled}
+                              onSelect={() =>
+                                setRemoteDialog({ kind: 'remove', remote: item.remote })
+                              }
+                            >
+                              {t('sourceControl.removeRemote')}
+                            </ContextMenuItem>
+                          </>
+                        )}
+                      </ContextMenuGroup>
+                    </ContextMenuContent>
+                  </ContextMenu>
                 )}
               />
             </>
           )}
         </SourceSection>
       </div>
+
+      {remoteDialog ? (
+        <SourceControlRemoteDialog
+          dialog={remoteDialog}
+          workspaceId={workspaceId}
+          remotes={remotes}
+          busy={busy}
+          validated={snapshot.validated}
+          onClose={() => setRemoteDialog(undefined)}
+          runRemote={runRemoteInput}
+          runBranch={runBranch}
+        />
+      ) : null}
 
       <Dialog open={publishDialogOpen} onOpenChange={(open) => !busy && setPublishDialogOpen(open)}>
         <DialogContent>

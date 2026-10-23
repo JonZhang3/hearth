@@ -2313,7 +2313,8 @@ function registerDesktopHandlers(): void {
     (await requireRuntimeClient()).request(
       'git.remote',
       GitRemoteActionInputSchema.parse(input),
-      130_000,
+      // Each remote command is bounded in Runtime; a batch can exceed a single-command deadline.
+      null,
     ),
   );
   handleDesktopInvoke('hearth:files:list-directory', async (_event, input: unknown) => {

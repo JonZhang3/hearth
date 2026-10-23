@@ -759,6 +759,15 @@ describe('runtime contracts', () => {
       }).origin,
     ).toBe('mutation');
     expect(
+      GitChangedEventSchema.parse({
+        eventId: 'git-repository-change',
+        type: 'git.changed',
+        createdAt: new Date(0).toISOString(),
+        workspaceId: 'workspace-1',
+        origin: 'repository',
+      }).origin,
+    ).toBe('repository');
+    expect(
       GitChangedEventSchema.safeParse({
         eventId: 'git-change-2',
         type: 'git.changed',

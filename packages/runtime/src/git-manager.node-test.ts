@@ -17,6 +17,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 
 import { ProjectIdSchema, WorkspaceIdSchema, type GitChangedEvent } from '@hearth/contracts';
+import { remapGitRemotePreferences } from '../../core/src/git-remote-preferences.ts';
 
 import { GitManager } from './git-manager.ts';
 import { RuntimeStorage } from './storage.ts';
@@ -29,6 +30,98 @@ function git(root: string, ...args: string[]): string {
   return execFileSync('git', ['-C', root, ...args], {
     encoding: 'utf8',
   }).trim();
+}
+
+for (const action of ['rename', 'remove'] as const) {
+  test(`GitManager preserves a disambiguated local comparison when a remote is ${action}d`, async () => {
+    const root = mkdtempSync(join(tmpdir(), 'hearth-git-local-alias-'));
+    const storage = new RuntimeStorage(':memory:');
+    const projectId = ProjectIdSchema.parse('project-local-alias');
+    const workspaceId = WorkspaceIdSchema.parse('workspace-local-alias');
+    let preferences: Parameters<typeof remapGitRemotePreferences>[0] = {
+      viewMode: 'tree',
+      historyViewMode: 'tree',
+      collapsedSections: [],
+      collapsedChangeAreas: [],
+      sectionHeights: { commits: null, branches: null, remotes: null },
+      targetBranch: null,
+      historyFollowComparison: true,
+      historyRefFilter: { mode: 'auto' },
+      collapsedBranchPaths: [],
+    };
+    const manager = new GitManager(storage, undefined, (workspaceIds, changes) => {
+      assert.ok(workspaceIds.includes(workspaceId));
+      preferences = remapGitRemotePreferences(preferences, changes);
+    });
+    try {
+      git(root, 'init', '-b', 'main');
+      git(root, 'config', 'user.name', 'Hearth Test');
+      git(root, 'config', 'user.email', 'hearth@example.invalid');
+      writeFileSync(join(root, 'file'), 'base');
+      git(root, 'add', '.');
+      git(root, 'commit', '-m', 'base');
+      const remoteHead = git(root, 'rev-parse', 'HEAD');
+      git(root, 'remote', 'add', 'team', root);
+      git(root, 'update-ref', 'refs/remotes/team/main', remoteHead);
+      git(root, 'checkout', '-b', 'team/main');
+      writeFileSync(join(root, 'file'), 'local');
+      git(root, 'commit', '-am', 'local only');
+      const localHead = git(root, 'rev-parse', 'HEAD');
+      const now = new Date().toISOString();
+      storage.saveProject({
+        id: projectId,
+        name: 'Local alias',
+        rootPath: root,
+        vcs: 'git',
+        createdAt: now,
+        updatedAt: now,
+      });
+      storage.syncWorkspaces(projectId, [
+        {
+          id: workspaceId,
+          projectId,
+          path: root,
+          branch: 'team/main',
+          head: localHead,
+          isMainWorktree: true,
+          availability: 'available',
+        },
+      ]);
+      const before = await manager.branches(workspaceId);
+      const local = before.find((branch) => branch.fullName === 'refs/heads/team/main')!;
+      assert.equal(local.name, 'heads/team/main');
+      assert.notEqual(localHead, remoteHead);
+      preferences.targetBranch = local.name;
+      preferences.historyRefFilter = {
+        mode: 'custom',
+        refs: [local.fullName, 'refs/remotes/team/main'],
+      };
+      const original = structuredClone(preferences);
+      const result = await manager.remote(
+        action === 'rename'
+          ? { workspaceId, action, remote: 'team', newName: 'backup' }
+          : { workspaceId, action, remote: 'team' },
+      );
+      assert.equal(preferences.targetBranch, local.fullName);
+      assert.deepEqual(remapGitRemotePreferences(original, result.remoteChange!.refs), preferences);
+      assert.deepEqual(preferences.historyRefFilter, {
+        mode: 'custom',
+        refs: action === 'rename' ? [local.fullName, 'refs/remotes/backup/main'] : [local.fullName],
+      });
+      const after = await manager.branches(workspaceId);
+      const selected = after.find(
+        (branch) =>
+          branch.name === preferences.targetBranch || branch.fullName === preferences.targetBranch,
+      );
+      assert.equal(selected?.fullName, local.fullName);
+      assert.equal(selected?.name, 'team/main');
+      assert.equal(selected?.target, localHead);
+    } finally {
+      manager.close();
+      storage.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 }
 
 test('GitManager fences status reads across a concurrent mutation', async () => {
@@ -1460,6 +1553,350 @@ test('GitManager preserves the start and rejection summary of long remote errors
       },
     );
   } finally {
+    storage.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('GitManager manages remotes, tracking, and explicit push targets without retargeting implicitly', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'hearth-git-remotes-'));
+  const storage = new RuntimeStorage(':memory:');
+  const projectId = ProjectIdSchema.parse('project-remotes');
+  const workspaceId = WorkspaceIdSchema.parse('workspace-remotes');
+  const otherId = WorkspaceIdSchema.parse('workspace-linked');
+  const events: GitChangedEvent[] = [];
+  const manager = new GitManager(storage, {
+    publish: (event) => {
+      if (event.type === 'git.changed') events.push(event);
+      return undefined as never;
+    },
+  });
+  try {
+    const repo = join(root, 'repo');
+    const origin = join(root, 'origin.git');
+    const backup = join(root, 'backup.git');
+    const linked = join(root, 'linked');
+    mkdirSync(repo);
+    git(root, 'init', '--bare', origin);
+    git(root, 'init', '--bare', backup);
+    git(repo, 'init', '-b', 'main');
+    git(repo, 'config', 'user.name', 'Test');
+    git(repo, 'config', 'user.email', 'test@example.invalid');
+    writeFileSync(join(repo, 'file'), 'base');
+    git(repo, 'add', '.');
+    git(repo, 'commit', '-m', 'base');
+    const now = new Date().toISOString();
+    storage.saveProject({
+      id: projectId,
+      name: 'Remotes',
+      rootPath: repo,
+      vcs: 'git',
+      createdAt: now,
+      updatedAt: now,
+    });
+    storage.syncWorkspaces(projectId, [
+      {
+        id: workspaceId,
+        projectId,
+        path: repo,
+        branch: 'main',
+        head: git(repo, 'rev-parse', 'HEAD'),
+        isMainWorktree: true,
+        availability: 'available',
+      },
+    ]);
+    await manager.remote({ workspaceId, action: 'add', remote: 'team', url: origin, fetch: true });
+    await manager.remote({
+      workspaceId,
+      action: 'push-to',
+      remote: 'team',
+      branch: 'main',
+      setUpstream: true,
+    });
+    assert.equal((await manager.status(workspaceId)).upstream, 'team/main');
+    await manager.remote({
+      workspaceId,
+      action: 'add',
+      remote: 'backup',
+      url: backup,
+      fetch: false,
+    });
+    await manager.remote({
+      workspaceId,
+      action: 'push-to',
+      remote: 'backup',
+      branch: 'review/different-name',
+      setUpstream: false,
+    });
+    assert.equal(
+      git(backup, 'rev-parse', 'refs/heads/review/different-name'),
+      git(repo, 'rev-parse', 'HEAD'),
+    );
+    assert.equal((await manager.status(workspaceId)).upstream, 'team/main');
+    await manager.remote({
+      workspaceId,
+      action: 'push-to',
+      remote: 'backup',
+      branch: 'review/different-name',
+      setUpstream: true,
+    });
+    assert.equal((await manager.status(workspaceId)).upstream, 'backup/review/different-name');
+    const newer = git(repo, 'commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', 'remote ahead');
+    git(repo, 'push', 'backup', `${newer}:refs/heads/non-fast-forward`);
+    await assert.rejects(
+      manager.remote({
+        workspaceId,
+        action: 'push-to',
+        remote: 'backup',
+        branch: 'non-fast-forward',
+        setUpstream: false,
+      }),
+      /rejected|fetch first|non-fast-forward/,
+    );
+    assert.equal(git(backup, 'rev-parse', 'refs/heads/non-fast-forward'), newer);
+    assert.equal((await manager.status(workspaceId)).upstream, 'backup/review/different-name');
+    git(repo, 'tag', 'main');
+    const ambiguousMain = (await manager.branches(workspaceId)).find(
+      (branch) => branch.fullName === 'refs/heads/main',
+    )!;
+    assert.equal(ambiguousMain.name, 'heads/main');
+    const localMainName = ambiguousMain.fullName.slice('refs/heads/'.length);
+    await manager.branch({
+      workspaceId,
+      action: 'set-upstream',
+      branch: localMainName,
+      upstream: 'refs/remotes/team/main',
+    });
+    assert.equal((await manager.status(workspaceId)).upstream, 'team/main');
+    await manager.branch({ workspaceId, action: 'unset-upstream', branch: localMainName });
+    assert.equal((await manager.status(workspaceId)).upstream, null);
+    git(repo, 'tag', '-d', 'main');
+    await manager.branch({
+      workspaceId,
+      action: 'checkout-tracking',
+      branch: 'tracking',
+      upstream: 'refs/remotes/team/main',
+    });
+    assert.equal((await manager.status(workspaceId)).upstream, 'team/main');
+    await manager.branch({ workspaceId, action: 'switch', branch: 'main' });
+    await manager.branch({
+      workspaceId,
+      action: 'checkout-tracking',
+      branch: 'tracking',
+      upstream: 'refs/remotes/team/main',
+    });
+    assert.equal((await manager.status(workspaceId)).branch, 'tracking');
+    await assert.rejects(
+      manager.branch({
+        workspaceId,
+        action: 'checkout-tracking',
+        branch: 'main',
+        upstream: 'refs/remotes/team/main',
+      }),
+      /already exists/,
+    );
+    git(repo, 'symbolic-ref', 'refs/remotes/team/HEAD', 'refs/remotes/team/main');
+    await assert.rejects(
+      manager.branch({
+        workspaceId,
+        action: 'checkout-tracking',
+        branch: 'symbolic',
+        upstream: 'refs/remotes/team/HEAD',
+      }),
+      /symbolic/,
+    );
+    await manager.remote({ workspaceId, action: 'edit', remote: 'backup', pushUrl: origin });
+    assert.equal(git(repo, 'remote', 'get-url', '--push', 'backup'), origin);
+    assert.equal(git(repo, 'remote', 'get-url', 'backup'), backup);
+    await manager.remote({ workspaceId, action: 'edit', remote: 'backup', pushUrl: null });
+    assert.equal(git(repo, 'remote', 'get-url', '--push', 'backup'), backup);
+    // Omitted URLs must never overwrite a credential-bearing URL with a display placeholder.
+    git(repo, 'remote', 'add', 'secret', 'https://user:password@example.invalid/repo.git');
+    const displayed = (await manager.remotes(workspaceId)).find(
+      (remote) => remote.name === 'secret',
+    )!;
+    assert.ok(!displayed.fetchUrl.includes('password'));
+    await manager.remote({ workspaceId, action: 'edit', remote: 'secret' });
+    assert.equal(
+      git(repo, 'remote', 'get-url', 'secret'),
+      'https://user:password@example.invalid/repo.git',
+    );
+    await manager.remote({ workspaceId, action: 'remove', remote: 'secret' });
+    const partial = await manager.remote({
+      workspaceId,
+      action: 'add',
+      remote: 'broken',
+      url: join(root, 'missing.git'),
+      fetch: true,
+    });
+    assert.ok(partial.remoteResults?.[0]?.error);
+    assert.ok(git(repo, 'remote').includes('broken'));
+    const fetched = await manager.remote({ workspaceId, action: 'fetch-all' });
+    assert.equal(fetched.remoteResults?.filter((result) => !result.error).length, 2);
+    assert.equal(fetched.remoteResults?.filter((result) => result.error).length, 1);
+    await manager.remote({ workspaceId, action: 'fetch', remote: 'backup' });
+    await manager.remote({
+      workspaceId,
+      action: 'delete-branch',
+      remote: 'backup',
+      branch: 'review/different-name',
+    });
+    assert.equal(
+      git(backup, 'for-each-ref', '--format=%(refname)', 'refs/heads/review/different-name'),
+      '',
+    );
+    assert.equal(
+      git(repo, 'for-each-ref', '--format=%(refname)', 'refs/remotes/backup/review/different-name'),
+      '',
+    );
+    await assert.rejects(
+      manager.remote({ workspaceId, action: 'delete-branch', remote: 'team', branch: 'HEAD' }),
+      /HEAD/,
+    );
+    git(origin, 'config', 'receive.denyDeletes', 'true');
+    await assert.rejects(
+      manager.remote({ workspaceId, action: 'delete-branch', remote: 'team', branch: 'main' }),
+    );
+    assert.ok(git(repo, 'show-ref', '--verify', 'refs/remotes/team/main'));
+    git(repo, 'worktree', 'add', '-b', 'linked', linked);
+    storage.syncWorkspaces(projectId, [
+      {
+        id: workspaceId,
+        projectId,
+        path: repo,
+        branch: 'tracking',
+        head: git(repo, 'rev-parse', 'HEAD'),
+        isMainWorktree: true,
+        availability: 'available',
+      },
+      {
+        id: otherId,
+        projectId,
+        path: linked,
+        branch: 'linked',
+        head: git(repo, 'rev-parse', 'HEAD'),
+        isMainWorktree: false,
+        availability: 'available',
+      },
+    ]);
+    await assert.rejects(
+      manager.branch({
+        workspaceId: otherId,
+        action: 'checkout-tracking',
+        branch: 'tracking',
+        upstream: 'refs/remotes/team/main',
+      }),
+      /already used|already checked out/,
+    );
+    // A blocked Fetch in one worktree must reject writes in another immediately, never queue them.
+    const internals = manager as unknown as {
+      git: (
+        root: string,
+        args: string[],
+        ...rest: unknown[]
+      ) => Promise<{ stdout: string; stderr: string }>;
+    };
+    const originalGit = internals.git.bind(manager);
+    let releaseFetch!: () => void;
+    let signalFetch!: () => void;
+    const fetchStarted = new Promise<void>((resolve) => {
+      signalFetch = resolve;
+    });
+    const fetchGate = new Promise<void>((resolve) => {
+      releaseFetch = resolve;
+    });
+    let staged = false;
+    internals.git = async (root, args, ...rest) => {
+      if (args[0] === 'fetch') {
+        signalFetch();
+        await fetchGate;
+      }
+      if (args[0] === 'add') staged = true;
+      return originalGit(root, args, ...rest);
+    };
+    const pendingFetch = manager.remote({ workspaceId, action: 'fetch', remote: 'backup' });
+    await fetchStarted;
+    try {
+      await assert.rejects(
+        manager.change({ workspaceId: otherId, action: 'stage-all' }),
+        /Another Git operation/,
+      );
+      assert.equal(staged, false);
+    } finally {
+      releaseFetch();
+      await pendingFetch;
+      internals.git = originalGit;
+    }
+    assert.equal(staged, false);
+    // Actual ref aliases, not the shared prefix, determine which selectors are migrated.
+    git(repo, 'branch', 'team/topic');
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    events.length = 0;
+    const renamed = await manager.remote({
+      workspaceId,
+      action: 'rename',
+      remote: 'team',
+      newName: 'origin',
+    });
+    assert.ok(
+      renamed.remoteChange?.refs.some(
+        (ref) => ref.from === 'team/main' && ref.to === 'origin/main',
+      ),
+    );
+    assert.ok(!renamed.remoteChange?.refs.some((ref) => ref.from === 'team/topic'));
+    assert.equal(git(repo, 'rev-parse', 'refs/heads/team/topic'), git(repo, 'rev-parse', 'HEAD'));
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    assert.equal(
+      events.filter((event) => event.workspaceId === workspaceId).at(-1)?.origin,
+      'mutation',
+    );
+    assert.equal(
+      events.filter((event) => event.workspaceId === otherId).at(-1)?.origin,
+      'repository',
+    );
+    events.length = 0;
+    // Queue each burst synchronously so slow Git commands cannot move events outside the debounce window.
+    const notifications = manager as unknown as {
+      scheduleChanged(id: typeof workspaceId, origin: GitChangedEvent['origin']): void;
+    };
+    notifications.scheduleChanged(workspaceId, 'mutation');
+    notifications.scheduleChanged(workspaceId, 'repository');
+    notifications.scheduleChanged(workspaceId, 'watch');
+    notifications.scheduleChanged(otherId, 'repository');
+    notifications.scheduleChanged(otherId, 'mutation');
+    notifications.scheduleChanged(otherId, 'watch');
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    assert.equal(events.find((event) => event.workspaceId === workspaceId)?.origin, 'repository');
+    assert.equal(events.find((event) => event.workspaceId === otherId)?.origin, 'repository');
+    await manager.remote({ workspaceId: otherId, action: 'edit', remote: 'backup', url: backup });
+    assert.equal((await manager.status(workspaceId)).upstream, 'origin/main');
+    assert.ok((await manager.remotes(otherId)).some((remote) => remote.name === 'origin'));
+    await manager.remote({ workspaceId, action: 'remove', remote: 'origin' });
+    assert.equal(git(origin, 'rev-parse', 'refs/heads/main'), git(repo, 'rev-parse', 'HEAD'));
+    git(repo, 'switch', '--detach');
+    writeFileSync(join(repo, 'detached'), 'commit');
+    git(repo, 'add', '.');
+    git(repo, 'commit', '-m', 'detached');
+    const detached = git(repo, 'rev-parse', 'HEAD');
+    await assert.rejects(
+      manager.remote({
+        workspaceId,
+        action: 'push-to',
+        remote: 'backup',
+        branch: 'detached',
+        setUpstream: false,
+      }),
+      /local branch/,
+    );
+    await manager.branch({
+      workspaceId,
+      action: 'create',
+      branch: 'from-detached',
+      startPoint: 'HEAD',
+    });
+    assert.equal(git(repo, 'rev-parse', 'from-detached'), detached);
+  } finally {
+    await manager.close();
     storage.close();
     rmSync(root, { recursive: true, force: true });
   }

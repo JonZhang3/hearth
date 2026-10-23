@@ -183,7 +183,9 @@ export class RuntimeHost {
       void this.providerAccountUsage.refreshAfterClaudeTurn(account).catch(() => undefined);
     });
     this.files = new FileManager(this.storage, this.events);
-    this.git = new GitManager(this.storage, this.events);
+    this.git = new GitManager(this.storage, this.events, (workspaceIds, changes) => {
+      this.sessions.remapGitRemote(workspaceIds, changes);
+    });
     this.commitMessageTextGenerator = new CommitMessageTextGenerator(this.internalProcesses);
     this.commitMessages = new CommitMessageGenerator(
       this.providers,

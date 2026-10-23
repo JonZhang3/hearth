@@ -14,7 +14,7 @@ import {
 
 interface PendingRequest {
   readonly method: RuntimeMethod;
-  readonly timeout: ReturnType<typeof setTimeout>;
+  readonly timeout: ReturnType<typeof setTimeout> | undefined;
   readonly resolve: (value: any) => void;
   readonly reject: (error: Error) => void;
 }
@@ -40,15 +40,19 @@ export class RuntimeClient {
   request<M extends RuntimeMethod>(
     method: M,
     params: Extract<RuntimeRequest, { method: M }>['params'],
-    timeoutMs = 30_000,
+    timeoutMs: number | null = 30_000,
     host?: ExecutionHost,
   ): Promise<RuntimeResult<M>> {
     const id = randomUUID();
     return new Promise((resolve, reject) => {
-      const timeout = setTimeout(() => {
-        this.pending.delete(id);
-        reject(new Error(`Runtime request ${method} timed out.`));
-      }, timeoutMs);
+      // Null delegates deadlines to the Runtime operation; disconnects still reject the request.
+      const timeout =
+        timeoutMs === null
+          ? undefined
+          : setTimeout(() => {
+              this.pending.delete(id);
+              reject(new Error(`Runtime request ${method} timed out.`));
+            }, timeoutMs);
       this.pending.set(id, { method, timeout, resolve, reject });
       this.port.postMessage({ kind: 'request', id, method, params, ...(host ? { host } : {}) });
     });

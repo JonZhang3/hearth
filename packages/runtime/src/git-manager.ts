@@ -14,6 +14,8 @@ import {
   type GitBranchDivergence,
   FileRelativePathSchema,
   GitBranchSchema,
+  GitBranchActionInputSchema,
+  GitRemoteActionInputSchema,
   GitCompareResultSchema,
   GitDecorationResultSchema,
   GitDiffResultSchema,
@@ -41,6 +43,7 @@ import {
   type GitHistoryReference,
   type GitHistoryScope,
   type GitHistorySelection,
+  type GitRefChange,
   type GitRemoteActionInput,
   type GitTagCreateInput,
   type WorkspaceId,
@@ -124,20 +127,32 @@ interface GitWatchState {
 
 /** Owns bounded, Workspace-authorized Git reads and serialized mutations. */
 export class GitManager {
-  private readonly mutationTails = new Map<WorkspaceId, Promise<void>>();
+  private readonly mutatingRepositories = new Set<string>();
   private readonly changeTimers = new Map<WorkspaceId, NodeJS.Timeout>();
   private readonly changeOrigins = new Map<WorkspaceId, GitChangedOrigin>();
   private readonly statusReads = new Map<WorkspaceId, Promise<ParsedGitStatus>>();
   private readonly events?: Pick<RuntimeEventBus, 'publish'>;
   private readonly watches = new Map<WorkspaceId, GitWatchState>();
   private readonly storage: RuntimeStorage;
+  private readonly onRemoteRenamed?: (
+    workspaceIds: readonly WorkspaceId[],
+    changes: readonly GitRefChange[],
+  ) => void;
   // Share the four-worker budget across overlapping viewport batches and workspaces.
   private divergenceWorkers = 0;
   private readonly divergenceWaiters: Array<() => void> = [];
 
-  constructor(storage: RuntimeStorage, events?: Pick<RuntimeEventBus, 'publish'>) {
+  constructor(
+    storage: RuntimeStorage,
+    events?: Pick<RuntimeEventBus, 'publish'>,
+    onRemoteRenamed?: (
+      workspaceIds: readonly WorkspaceId[],
+      changes: readonly GitRefChange[],
+    ) => void,
+  ) {
     this.storage = storage;
     this.events = events;
+    this.onRemoteRenamed = onRemoteRenamed;
   }
 
   /** Returns the trusted Runtime-owned path for an available Git Workspace. */
@@ -887,8 +902,58 @@ export class GitManager {
 
   /** Runs one validated local branch operation without force or automatic stash. */
   branch(input: GitBranchActionInput) {
+    input = GitBranchActionInputSchema.parse(input);
     return this.mutate(input.workspaceId, async (root) => {
-      if (input.action === 'switch') await this.git(root, ['switch', '--', input.branch]);
+      if (
+        ['set-upstream', 'unset-upstream', 'checkout-tracking', 'create', 'rename'].includes(
+          input.action,
+        )
+      )
+        await this.git(root, [
+          'check-ref-format',
+          `refs/heads/${input.action === 'rename' ? input.newName : input.branch}`,
+        ]);
+      if (input.action === 'set-upstream' || input.action === 'checkout-tracking') {
+        if (!input.upstream.startsWith('refs/remotes/'))
+          throw new HearthRuntimeError('INVALID_GIT_REF', 'Select a remote tracking branch.');
+        await this.verifyRef(root, input.upstream);
+        if (await this.optionalGit(root, ['symbolic-ref', '-q', input.upstream]))
+          throw new HearthRuntimeError(
+            'INVALID_GIT_REF',
+            'Select a branch, not a symbolic remote HEAD.',
+          );
+        if (input.action === 'set-upstream') {
+          await this.git(root, [
+            'branch',
+            `--set-upstream-to=${input.upstream}`,
+            '--',
+            input.branch,
+          ]);
+        } else {
+          const existing = await this.optionalGit(root, [
+            'show-ref',
+            '--verify',
+            `refs/heads/${input.branch}`,
+          ]);
+          if (existing) {
+            const upstream = (
+              await this.git(root, [
+                'for-each-ref',
+                '--format=%(upstream)',
+                `refs/heads/${input.branch}`,
+              ])
+            ).stdout.trim();
+            if (upstream !== input.upstream)
+              throw new HearthRuntimeError(
+                'GIT_OPERATION_FAILED',
+                'A local branch with this name already exists. Choose another name.',
+              );
+            await this.git(root, ['switch', '--', input.branch]);
+          } else await this.git(root, ['switch', '--track', '-c', input.branch, input.upstream]);
+        }
+      } else if (input.action === 'unset-upstream')
+        await this.git(root, ['branch', '--unset-upstream', '--', input.branch]);
+      else if (input.action === 'switch') await this.git(root, ['switch', '--', input.branch]);
       else if (input.action === 'create')
         await this.git(root, ['switch', '-c', input.branch, input.startPoint]);
       else if (input.action === 'rename')
@@ -918,22 +983,169 @@ export class GitManager {
   }
 
   /** Runs one remote operation with explicit publish and force-with-lease boundaries. */
-  remote(input: GitRemoteActionInput) {
-    return this.mutate(input.workspaceId, async (root) => {
-      const target = input.remote && input.branch ? [input.remote, input.branch] : [];
-      if (input.action === 'fetch')
+  async remote(input: GitRemoteActionInput) {
+    input = GitRemoteActionInputSchema.parse(input);
+    const remoteResults: { remote: string; error?: string }[] = [];
+    let remoteChange:
+      | {
+          workspaceIds: readonly WorkspaceId[];
+          remote: string;
+          newName: string | null;
+          refs: GitRefChange[];
+        }
+      | undefined;
+    const result = await this.mutate(input.workspaceId, async (root, workspaceIds) => {
+      const names = (await this.git(root, ['remote'])).stdout.trim().split(/\r?\n/).filter(Boolean);
+      if (
+        'remote' in input &&
+        input.remote &&
+        input.action !== 'add' &&
+        !names.includes(input.remote)
+      )
+        throw new HearthRuntimeError(
+          'GIT_OPERATION_FAILED',
+          'The selected remote no longer exists. Refresh and try again.',
+        );
+      const fetchOne = async (remote: string) => {
+        try {
+          await this.git(root, ['fetch', '--prune', remote], GIT_REMOTE_TIMEOUT_MS);
+          remoteResults.push({ remote });
+        } catch (error) {
+          remoteResults.push({
+            remote,
+            error: error instanceof Error ? error.message : 'Fetch failed.',
+          });
+        }
+      };
+      // Remote changes can also disambiguate local short names; preserve their full ref identity.
+      const oldRefs =
+        input.action === 'rename' || input.action === 'remove'
+          ? (
+              await this.git(root, [
+                'for-each-ref',
+                '--format=%(refname)%00%(refname:short)',
+                'refs/heads',
+                'refs/remotes',
+              ])
+            ).stdout
+              .trim()
+              .split('\n')
+              .filter(Boolean)
+              .map((line) => line.split('\0') as [string, string])
+          : [];
+      const remapRemote = async (remote: string, newName: string | null) => {
+        const aliases = new Map(
+          (
+            await this.git(root, [
+              'for-each-ref',
+              '--format=%(refname)%00%(refname:short)',
+              'refs/heads',
+              'refs/remotes',
+            ])
+          ).stdout
+            .trim()
+            .split('\n')
+            .filter(Boolean)
+            .map((line) => line.split('\0') as [string, string]),
+        );
+        const refs: GitRefChange[] = oldRefs.flatMap(([fullName, shortName]) => {
+          const prefix = `refs/remotes/${remote}/`;
+          const moved = fullName.startsWith(prefix);
+          const next = moved
+            ? newName === null
+              ? null
+              : `refs/remotes/${newName}/${fullName.slice(prefix.length)}`
+            : fullName;
+          const nextShortName = next === null ? null : (aliases.get(next) ?? next);
+          const changes: GitRefChange[] = [];
+          if (next !== fullName) changes.push({ from: fullName, to: next });
+          if (nextShortName !== shortName) {
+            changes.push({ from: shortName, to: moved ? nextShortName : fullName });
+          }
+          return changes;
+        });
+        this.onRemoteRenamed?.(workspaceIds, refs);
+        remoteChange = { workspaceIds, remote, newName, refs };
+      };
+      if (input.action === 'add') {
+        await this.git(root, ['check-ref-format', `refs/remotes/${input.remote}/branch`]);
+        await this.git(root, ['remote', 'add', input.remote, input.url]);
+        if (input.fetch) await fetchOne(input.remote);
+      } else if (input.action === 'edit') {
+        if (input.url !== undefined)
+          await this.git(root, ['remote', 'set-url', input.remote, input.url]);
+        if (input.pushUrl === null)
+          await this.git(
+            root,
+            ['config', '--unset-all', `remote.${input.remote}.pushurl`],
+            GIT_TIMEOUT_MS,
+            [5],
+          );
+        else if (input.pushUrl !== undefined)
+          await this.git(root, [
+            'config',
+            '--replace-all',
+            `remote.${input.remote}.pushurl`,
+            input.pushUrl,
+          ]);
+      } else if (input.action === 'rename') {
+        await this.git(root, ['check-ref-format', `refs/remotes/${input.newName}/branch`]);
+        await this.git(root, ['remote', 'rename', input.remote, input.newName]);
+        await remapRemote(input.remote, input.newName);
+      } else if (input.action === 'remove') {
+        await this.git(root, ['remote', 'remove', input.remote]);
+        await remapRemote(input.remote, null);
+      } else if (input.action === 'fetch-all') {
+        for (const remote of names) await fetchOne(remote);
+      } else if (input.action === 'delete-branch') {
+        await this.git(root, ['check-ref-format', `refs/heads/${input.branch}`]);
+        if (input.branch === 'HEAD')
+          throw new HearthRuntimeError(
+            'INVALID_GIT_REF',
+            'The symbolic remote HEAD cannot be deleted.',
+          );
         await this.git(
           root,
-          ['fetch', '--prune', ...(input.remote ? [input.remote] : [])],
+          ['push', input.remote, `:refs/heads/${input.branch}`],
           GIT_REMOTE_TIMEOUT_MS,
         );
-      else if (input.action === 'pull') await this.pull(root, target, false);
-      else if (input.action === 'fast-forward') await this.pull(root, target, true);
-      else if (input.action === 'sync') {
-        await this.pull(root, target, false);
-        await this.push(root, input, false);
-      } else if (input.action === 'force-push') await this.push(root, input, true);
-      else await this.push(root, input, false);
+      } else if (input.action === 'push-to') {
+        await this.git(root, ['check-ref-format', `refs/heads/${input.branch}`]);
+        if (!(await this.optionalGit(root, ['symbolic-ref', '-q', 'HEAD'])))
+          throw new HearthRuntimeError(
+            'GIT_OPERATION_FAILED',
+            'Create a local branch before pushing.',
+          );
+        await this.git(
+          root,
+          [
+            'push',
+            ...(input.setUpstream ? ['--set-upstream'] : []),
+            input.remote,
+            `HEAD:refs/heads/${input.branch}`,
+          ],
+          GIT_REMOTE_TIMEOUT_MS,
+        );
+      } else {
+        const target = input.remote && input.branch ? [input.remote, input.branch] : [];
+        if (input.action === 'fetch')
+          await this.git(
+            root,
+            ['fetch', '--prune', ...(input.remote ? [input.remote] : [])],
+            GIT_REMOTE_TIMEOUT_MS,
+          );
+        else if (input.action === 'pull') await this.pull(root, target, false);
+        else if (input.action === 'fast-forward') await this.pull(root, target, true);
+        else if (input.action === 'sync') {
+          await this.pull(root, target, false);
+          await this.push(root, input, false);
+        } else await this.push(root, input, input.action === 'force-push');
+      }
+    });
+    return GitMutationResultSchema.parse({
+      ...result,
+      remoteChange,
+      ...(remoteResults.length ? { remoteResults } : {}),
     });
   }
 
@@ -1133,9 +1345,15 @@ export class GitManager {
     if (!this.events) return;
     const previous = this.changeTimers.get(workspaceId);
     if (previous) clearTimeout(previous);
-    // A nearby metadata sample must not erase the mutation identity needed by Renderer deduplication.
+    // Shared changes must survive coalescing with local mutation echoes, which Renderer may suppress.
     const pendingOrigin = this.changeOrigins.get(workspaceId);
-    this.changeOrigins.set(workspaceId, pendingOrigin === 'mutation' ? pendingOrigin : origin);
+    const combinedOrigin =
+      pendingOrigin === 'repository' || origin === 'repository'
+        ? 'repository'
+        : pendingOrigin === 'mutation'
+          ? pendingOrigin
+          : origin;
+    this.changeOrigins.set(workspaceId, combinedOrigin);
     const timer = setTimeout(() => {
       this.changeTimers.delete(workspaceId);
       const changedOrigin = this.changeOrigins.get(workspaceId) ?? origin;
@@ -1158,18 +1376,46 @@ export class GitManager {
   }
 
   /** Serializes mutations and reads their result behind pre- and post-mutation status barriers. */
-  private async mutate(workspaceId: WorkspaceId, operation: (root: string) => Promise<void>) {
-    const previous = this.mutationTails.get(workspaceId) ?? Promise.resolve();
-    let release!: () => void;
-    const tail = new Promise<void>((resolveTail) => {
-      release = resolveTail;
-    });
-    const queued = previous.then(() => tail);
-    this.mutationTails.set(workspaceId, queued);
-    await previous;
+  private async mutate(
+    workspaceId: WorkspaceId,
+    operation: (root: string, workspaceIds: readonly WorkspaceId[]) => Promise<void>,
+  ) {
+    const root = this.requireRoot(workspaceId);
+    // Configuration and refs are shared by linked worktrees, so all writes share one lock.
+    const commonDir = await realpath(
+      (
+        await this.git(root, ['rev-parse', '--path-format=absolute', '--git-common-dir'])
+      ).stdout.trim(),
+    );
+    // Reject concurrent writes instead of queueing work that might outlive its caller's timeout.
+    if (this.mutatingRepositories.has(commonDir))
+      throw new HearthRuntimeError(
+        'GIT_OPERATION_FAILED',
+        'Another Git operation is running in this repository. Wait for it to finish and try again.',
+      );
+    this.mutatingRepositories.add(commonDir);
+    const related = [workspaceId];
     this.invalidateStatusRead(workspaceId);
     try {
-      await operation(this.requireRoot(workspaceId));
+      const paths = new Set(
+        (await this.git(root, ['worktree', 'list', '--porcelain', '-z'])).stdout
+          .split('\0')
+          .filter((record) => record.startsWith('worktree '))
+          .map((record) => record.slice(9)),
+      );
+      // Match registered worktrees without spawning Git in every unrelated project.
+      for (const project of this.storage.listProjects()) {
+        for (const workspace of project.workspaces) {
+          if (workspace.id === workspaceId || workspace.availability !== 'available') continue;
+          try {
+            if (paths.has(await realpath(this.requireRoot(workspace.id))))
+              related.push(workspace.id);
+          } catch {
+            /* Ignore unavailable or remote workspaces. */
+          }
+        }
+      }
+      await operation(this.requireRoot(workspaceId), related);
       // Reads started during the write may be stale; the next scan is definitively post-mutation.
       this.invalidateStatusRead(workspaceId);
       return GitMutationResultSchema.parse({
@@ -1178,8 +1424,13 @@ export class GitManager {
     } finally {
       this.invalidateStatusRead(workspaceId);
       this.scheduleChanged(workspaceId, 'mutation');
-      release();
-      if (this.mutationTails.get(workspaceId) === queued) this.mutationTails.delete(workspaceId);
+      // Hidden workspaces retain cached data, but must refresh on their next activation.
+      for (const id of related) {
+        if (id === workspaceId) continue;
+        this.invalidateStatusRead(id);
+        this.scheduleChanged(id, 'repository');
+      }
+      this.mutatingRepositories.delete(commonDir);
     }
   }
 
@@ -2202,7 +2453,14 @@ export class GitManager {
     }
   }
 
-  private async push(root: string, input: GitRemoteActionInput, force: boolean): Promise<void> {
+  private async push(
+    root: string,
+    input: Extract<
+      GitRemoteActionInput,
+      { action: 'fetch' | 'pull' | 'fast-forward' | 'push' | 'force-push' | 'sync' | 'publish' }
+    >,
+    force: boolean,
+  ): Promise<void> {
     const args = ['push', ...(force ? ['--force-with-lease'] : [])];
     if (input.remote && input.branch)
       args.push('--set-upstream', input.remote, `HEAD:${input.branch}`);

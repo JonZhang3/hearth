@@ -46,7 +46,7 @@ async function checkSourceControlActions(page) {
   await page.evaluate(() => window.sourceActionsFixture.scenario({ operation: 'merge' }));
   check(
     'Fetch remains available during recovery',
-    await page.getByRole('button', { name: '抓取', exact: true }).isEnabled(),
+    await page.getByRole('button', { name: '抓取全部', exact: true }).isEnabled(),
   );
   check(
     'branch creation is blocked during recovery',

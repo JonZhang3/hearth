@@ -1,6 +1,7 @@
 import {
   ApplicationSessionSchema,
   WorkspaceSessionSchema,
+  type GitRefChange,
   type ApplicationSession,
   type ThreadId,
   type WorkspaceDirtyDraftRef,
@@ -8,6 +9,7 @@ import {
   type WorkspaceSession,
 } from '@hearth/contracts';
 import {
+  remapGitRemotePreferences,
   createApplicationSession,
   createWorkspaceSession,
   normalizeWorkspaceSession,
@@ -55,6 +57,21 @@ export class SessionSnapshotStore {
       this.scheduleFlush();
     }
     return session;
+  }
+
+  /** Rewrites repository-scoped selectors without replacing unrelated session state. */
+  remapGitRemote(workspaceIds: readonly WorkspaceId[], changes: readonly GitRefChange[]): void {
+    for (const workspaceId of workspaceIds) {
+      const session = this.getWorkspace(workspaceId);
+      const preferences = session.sidebar.sourceControl;
+      const next = remapGitRemotePreferences(preferences, changes);
+      if (JSON.stringify(next) === JSON.stringify(preferences)) continue;
+      this.updateWorkspace({
+        ...session,
+        sidebar: { ...session.sidebar, sourceControl: next },
+        updatedAt: new Date().toISOString(),
+      });
+    }
   }
 
   /** Lists current Workspace snapshots while preserving unsaved in-memory Tab changes. */

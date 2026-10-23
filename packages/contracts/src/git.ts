@@ -111,7 +111,8 @@ export const GitCompareResultSchema = z.object({
 });
 export type GitCompareResult = z.infer<typeof GitCompareResultSchema>;
 
-export const GitChangedOriginSchema = z.enum(['watch', 'mutation', 'lifecycle']);
+// Repository notifications include changes from another worktree and must bypass local mutation deduplication.
+export const GitChangedOriginSchema = z.enum(['watch', 'mutation', 'repository', 'lifecycle']);
 export type GitChangedOrigin = z.infer<typeof GitChangedOriginSchema>;
 
 export const GitChangedEventSchema = z.object({
@@ -366,6 +367,23 @@ export const GitTagCreateInputSchema = z.object({
 export type GitTagCreateInput = z.infer<typeof GitTagCreateInputSchema>;
 
 export const GitBranchActionInputSchema = z.discriminatedUnion('action', [
+  z.object({
+    workspaceId: WorkspaceIdSchema,
+    action: z.literal('set-upstream'),
+    branch: GitRefSchema,
+    upstream: GitRefSchema,
+  }),
+  z.object({
+    workspaceId: WorkspaceIdSchema,
+    action: z.literal('unset-upstream'),
+    branch: GitRefSchema,
+  }),
+  z.object({
+    workspaceId: WorkspaceIdSchema,
+    action: z.literal('checkout-tracking'),
+    branch: GitRefSchema,
+    upstream: GitRefSchema,
+  }),
   z.object({ workspaceId: WorkspaceIdSchema, action: z.literal('switch'), branch: GitRefSchema }),
   z.object({
     workspaceId: WorkspaceIdSchema,
@@ -395,15 +413,81 @@ export const GitRecoveryInputSchema = z.object({
 });
 export type GitRecoveryInput = z.infer<typeof GitRecoveryInputSchema>;
 
-export const GitRemoteActionInputSchema = z.object({
-  workspaceId: WorkspaceIdSchema,
-  action: z.enum(['fetch', 'pull', 'fast-forward', 'push', 'force-push', 'sync', 'publish']),
-  remote: GitRemoteNameSchema.optional(),
-  branch: GitRefSchema.optional(),
-});
+/** URLs remain opaque Git addresses; reject option injection and line/control delimiters. */
+export const GitRemoteUrlSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(4096)
+  .refine((value) => !value.startsWith('-') && !/[\x00-\x1f\x7f]/.test(value));
+
+export const GitRemoteActionInputSchema = z.discriminatedUnion('action', [
+  z.object({
+    workspaceId: WorkspaceIdSchema,
+    action: z.enum(['fetch', 'pull', 'fast-forward', 'push', 'force-push', 'sync', 'publish']),
+    remote: GitRemoteNameSchema.optional(),
+    branch: GitRefSchema.optional(),
+  }),
+  z.object({ workspaceId: WorkspaceIdSchema, action: z.literal('fetch-all') }),
+  z.object({
+    workspaceId: WorkspaceIdSchema,
+    action: z.literal('add'),
+    remote: GitRemoteNameSchema,
+    url: GitRemoteUrlSchema,
+    fetch: z.boolean(),
+  }),
+  z.object({
+    workspaceId: WorkspaceIdSchema,
+    action: z.literal('edit'),
+    remote: GitRemoteNameSchema,
+    url: GitRemoteUrlSchema.optional(),
+    pushUrl: GitRemoteUrlSchema.nullable().optional(),
+  }),
+  z.object({
+    workspaceId: WorkspaceIdSchema,
+    action: z.literal('rename'),
+    remote: GitRemoteNameSchema,
+    newName: GitRemoteNameSchema,
+  }),
+  z.object({
+    workspaceId: WorkspaceIdSchema,
+    action: z.literal('remove'),
+    remote: GitRemoteNameSchema,
+  }),
+  z.object({
+    workspaceId: WorkspaceIdSchema,
+    action: z.literal('delete-branch'),
+    remote: GitRemoteNameSchema,
+    branch: GitRefSchema,
+  }),
+  z.object({
+    workspaceId: WorkspaceIdSchema,
+    action: z.literal('push-to'),
+    remote: GitRemoteNameSchema,
+    branch: GitRefSchema,
+    setUpstream: z.boolean(),
+  }),
+]);
 export type GitRemoteActionInput = z.infer<typeof GitRemoteActionInputSchema>;
 
-export const GitMutationResultSchema = z.object({ status: GitStatusResultSchema });
+/** Exact ref aliases captured before a remote rename or removal. */
+export const GitRefChangeSchema = z.object({ from: GitRefSchema, to: GitRefSchema.nullable() });
+export type GitRefChange = z.infer<typeof GitRefChangeSchema>;
+
+export const GitMutationResultSchema = z.object({
+  status: GitStatusResultSchema,
+  remoteChange: z
+    .object({
+      workspaceIds: z.array(WorkspaceIdSchema),
+      remote: GitRemoteNameSchema,
+      newName: GitRemoteNameSchema.nullable(),
+      refs: z.array(GitRefChangeSchema),
+    })
+    .optional(),
+  remoteResults: z
+    .array(z.object({ remote: GitRemoteNameSchema, error: z.string().optional() }))
+    .optional(),
+});
 export type GitMutationResult = z.infer<typeof GitMutationResultSchema>;
 
 /** Historical summaries never include file contents. */

@@ -461,7 +461,10 @@ export function CommitHistoryRow({
   const commitRow = (
     <button
       type="button"
-      className="flex h-full w-full min-w-0 items-center rounded-full text-left hover:bg-state-hover"
+      className={cn(
+        'flex h-full w-full min-w-0 items-center rounded-full text-left hover:bg-state-hover',
+        contextMenuOpen && 'bg-state-hover',
+      )}
       onClick={() => onToggle(row)}
       aria-expanded={expanded}
     >

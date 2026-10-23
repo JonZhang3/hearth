@@ -6,11 +6,18 @@ import {
   WorkspaceIdSchema,
   GitHistoryContextSchema,
   type GitStatusResult,
+  type GitBranch,
+  type GitChangedEvent,
+  type GitChangedOrigin,
 } from '@hearth/contracts';
 import { TooltipProvider } from '@hearth/ui/components/tooltip';
 import { initializeI18n } from '../src/renderer/i18n';
 import { SourceControlPanel } from '../src/renderer/features/source-control/source-control-panel';
-import { getSourceControlData } from '../src/renderer/features/source-control/source-control-data';
+import {
+  getSourceControlData,
+  invalidateSourceControlData,
+  invalidateInactiveSourceControlData,
+} from '../src/renderer/features/source-control/source-control-data';
 import { useAppStore } from '../src/renderer/store/app-store';
 
 const workspaceId = WorkspaceIdSchema.parse('source-actions-workspace');
@@ -24,7 +31,7 @@ const status: GitStatusResult = {
   operation: 'none',
   entries: [],
 };
-const branches = [
+let branches: GitBranch[] = [
   {
     name: 'main',
     fullName: 'refs/heads/main',
@@ -53,9 +60,12 @@ const context = GitHistoryContextSchema.parse({
 });
 let remoteNames = ['team', 'backup'];
 let failBranch = false;
+let failRemote = false;
 let compareFails = false;
+let remotesFail = false;
 let release: (() => void) | undefined;
 const calls: unknown[] = [];
+const gitListeners = new Set<(event: GitChangedEvent) => void>();
 Object.assign(window, {
   hearth: {
     files: { onChanged: () => () => {} },
@@ -63,14 +73,16 @@ Object.assign(window, {
     git: {
       status: async () => ({ ...status }),
       branches: async () => branches,
-      remotes: async () =>
-        remoteNames.map((name) => ({
+      remotes: async () => {
+        if (remotesFail) throw new Error('Git metadata read failed');
+        return remoteNames.map((name) => ({
           name,
           fetchUrl: 'local',
           pushUrl: 'local',
           headBranch: 'main',
-          branches: [],
-        })),
+          branches: ['main'],
+        }));
+      },
       compare: async () => {
         if (compareFails) throw new Error('Comparison unavailable');
         return null;
@@ -79,13 +91,17 @@ Object.assign(window, {
       historyCount: async () => ({ count: 0, snapshotScope: context.scope }),
       history: async () => ({ items: [], nextCursor: null, snapshotScope: context.scope }),
       branchDivergence: async () => [],
-      onChanged: () => () => {},
+      onChanged: (listener: (event: GitChangedEvent) => void) => {
+        gitListeners.add(listener);
+        return () => gitListeners.delete(listener);
+      },
       remote: async (input: unknown) => {
         calls.push(input);
         await new Promise<void>((resolve) => {
           release = resolve;
         });
-        return null;
+        if (failRemote) throw new Error('Remote rejected');
+        return { status: { ...status } };
       },
       branch: async (input: unknown) => {
         calls.push(input);
@@ -101,7 +117,7 @@ session.sidebar.sourceControl.targetBranch = 'main';
 useAppStore.setState({
   workspaceSession: session,
   syncProject: async () => {},
-  setSourceControlPreferences: async (_id, patch) => {
+  setSourceControlPreferences: async (patch) => {
     useAppStore.setState((state) => ({
       workspaceSession: {
         ...state.workspaceSession!,
@@ -122,7 +138,38 @@ const data = getSourceControlData(workspaceId, window.hearth.git);
 Object.assign(window, {
   sourceActionsFixture: {
     calls,
+    sharedFetchCompleted: () => {
+      branches = [
+        ...branches,
+        {
+          ...branches[0]!,
+          name: 'team/new',
+          fullName: 'refs/remotes/team/new',
+          kind: 'remote',
+          current: false,
+        },
+      ];
+      status.upstream = 'team/main';
+      status.behind = 2;
+    },
+    emitGitChanged: (origin: GitChangedOrigin) => {
+      // Match bootstrap invalidation before mounted panels process their own event subscriptions.
+      if (origin === 'mutation') invalidateInactiveSourceControlData(workspaceId, 'full');
+      else invalidateSourceControlData(workspaceId, 'full');
+      const event: GitChangedEvent = {
+        eventId: crypto.randomUUID(),
+        type: 'git.changed',
+        workspaceId,
+        createdAt: new Date().toISOString(),
+        origin,
+      };
+      for (const listener of gitListeners) listener(event);
+    },
+    snapshot: () => data.getSnapshot(),
     release: () => release?.(),
+    failRemote: (value: boolean) => {
+      failRemote = value;
+    },
     failBranch: (value: boolean) => {
       failBranch = value;
     },
@@ -131,10 +178,39 @@ Object.assign(window, {
       upstream?: string | null;
       operation?: GitStatusResult['operation'];
       compareFails?: boolean;
+      remotesFail?: boolean;
+      head?: string | null;
+      branch?: string | null;
+      localBranchAlias?: string;
+      branchIndicators?: { ahead: number; behind: number; inUse: boolean };
     }) => {
+      if ('head' in options) status.head = options.head ?? null;
+      if ('branch' in options) status.branch = options.branch ?? null;
+      if (options.localBranchAlias)
+        branches = branches.map((branch) =>
+          branch.kind === 'local'
+            ? { ...branch, name: options.localBranchAlias!, upstream: status.upstream }
+            : branch,
+        );
+      if (options.branchIndicators) {
+        const { ahead, behind, inUse } = options.branchIndicators;
+        branches = branches.map((branch) =>
+          branch.kind === 'local'
+            ? {
+                ...branch,
+                ahead,
+                behind,
+                upstream: 'team/main',
+                current: !inUse,
+                checkedOutWorkspaceId: inUse ? WorkspaceIdSchema.parse('other-worktree') : null,
+              }
+            : branch,
+        );
+      }
       if (options.remotes) remoteNames = options.remotes;
       if ('upstream' in options) status.upstream = options.upstream ?? null;
       if (options.operation) status.operation = options.operation;
+      if ('remotesFail' in options) remotesFail = options.remotesFail ?? false;
       if ('compareFails' in options) compareFails = options.compareFails ?? false;
       await data.refresh(selection);
     },

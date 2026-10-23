@@ -226,3 +226,49 @@ describe('session snapshot store', () => {
     ).toThrow('cannot be rebound');
   });
 });
+
+test('remote renames update hidden session selectors and removals restore automatic history', () => {
+  const first = createWorkspaceSession(WorkspaceIdSchema.parse('remote-first'));
+  const hidden = createWorkspaceSession(WorkspaceIdSchema.parse('remote-hidden'));
+  for (const session of [first, hidden]) {
+    session.sidebar.sourceControl.targetBranch = 'team/main';
+    session.sidebar.sourceControl.historyRefFilter = {
+      mode: 'custom',
+      refs: ['refs/remotes/team/main'],
+    };
+  }
+  const store = new SessionSnapshotStore({
+    getWorkspaceSession: (id: string) =>
+      [first, hidden].find((session) => session.workspaceId === id),
+    saveWorkspaceSessions: () => undefined,
+  } as never);
+  try {
+    store.remapGitRemote(
+      [first.workspaceId, hidden.workspaceId],
+      [
+        { from: 'team/main', to: 'backup/main' },
+        { from: 'refs/remotes/team/main', to: 'refs/remotes/backup/main' },
+      ],
+    );
+    expect(store.getWorkspace(hidden.workspaceId).sidebar.sourceControl.targetBranch).toBe(
+      'backup/main',
+    );
+    expect(store.getWorkspace(hidden.workspaceId).sidebar.sourceControl.historyRefFilter).toEqual({
+      mode: 'custom',
+      refs: ['refs/remotes/backup/main'],
+    });
+    store.remapGitRemote(
+      [first.workspaceId, hidden.workspaceId],
+      [
+        { from: 'backup/main', to: null },
+        { from: 'refs/remotes/backup/main', to: null },
+      ],
+    );
+    expect(store.getWorkspace(hidden.workspaceId).sidebar.sourceControl.targetBranch).toBeNull();
+    expect(store.getWorkspace(hidden.workspaceId).sidebar.sourceControl.historyRefFilter).toEqual({
+      mode: 'auto',
+    });
+  } finally {
+    store.close();
+  }
+});
