@@ -1,5 +1,10 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import {
+  quickSearchTokens,
+  rankQuickSearchCandidates,
+  scoreQuickSearchCandidate,
+} from '@hearth/core';
 
 const run = promisify(execFile);
 
@@ -95,15 +100,61 @@ export function rankChatPaths(
     for (let index = 1; index < parts.length; index += 1)
       entries.set(parts.slice(0, index).join('/'), 'directory');
   }
-  const needle = query.trim().toLowerCase();
-  const terms = needle.split(/\s+/).filter(Boolean);
-  const rank = (path: string) => {
-    const name = path.split('/').at(-1)!.toLowerCase();
-    return name === needle ? 0 : name.startsWith(needle) ? 1 : name.includes(needle) ? 2 : 3;
-  };
-  return [...entries]
-    .filter(([path]) => terms.every((term) => path.toLowerCase().includes(term)))
-    .sort(([a], [b]) => rank(a) - rank(b) || a.localeCompare(b))
-    .slice(0, 30)
+  // Preserve alphabetical browsing and use that order to break otherwise equal search scores.
+  const candidates = [...entries]
+    .sort(([a], [b]) => a.localeCompare(b))
     .map(([path, kind]) => ({ path, kind }));
+  if (!query.trim()) return candidates.slice(0, 30);
+  const tokens = quickSearchTokens(query);
+  if (tokens.some((token) => token.includes('/'))) {
+    return candidates
+      .flatMap((entry) => {
+        const candidate = {
+          primary: entry.path.slice(entry.path.lastIndexOf('/') + 1),
+          secondary: entry.path,
+        };
+        let score = 0;
+        for (const token of tokens) {
+          const ordinary = scoreQuickSearchCandidate([token], candidate);
+          const pathScore = scorePathPrefixes(entry.path, token);
+          if (ordinary === undefined && pathScore === undefined) return [];
+          score += Math.max(ordinary ?? 0, pathScore ?? 0);
+        }
+        return [{ entry, score }];
+      })
+      .sort(
+        (a, b) =>
+          b.score - a.score ||
+          a.entry.path.length - b.entry.path.length ||
+          a.entry.path.localeCompare(b.entry.path),
+      )
+      .slice(0, 30)
+      .map(({ entry }) => entry);
+  }
+  return rankQuickSearchCandidates(candidates, query, 30, ({ path }) => ({
+    primary: path.slice(path.lastIndexOf('/') + 1),
+    secondary: path,
+  }));
+}
+
+/** Rewards ordered directory prefixes above loose subsequences, below exact or full prefixes. */
+function scorePathPrefixes(path: string, token: string): number | undefined {
+  const prefixes = token.split('/').filter(Boolean);
+  if (prefixes.length < 2) return undefined;
+  const segments = path.toLowerCase().split('/');
+  // Minimize unmatched characters across all alignments; repeated directory names must not
+  // force a greedy, distant match. Reverse updates prevent reusing a segment twice.
+  const costs = Array<number>(prefixes.length + 1).fill(Infinity);
+  costs[0] = 0;
+  for (const segment of segments) {
+    for (let count = prefixes.length; count > 0; count--) {
+      const prefix = prefixes[count - 1]!;
+      if (segment.startsWith(prefix))
+        costs[count] = Math.min(costs[count]!, costs[count - 1]! + segment.length - prefix.length);
+    }
+  }
+  const unmatched = costs[prefixes.length]!;
+  if (!Number.isFinite(unmatched)) return undefined;
+  const skipped = segments.length - prefixes.length;
+  return 600 + 100 / (1 + skipped * 4 + unmatched);
 }
