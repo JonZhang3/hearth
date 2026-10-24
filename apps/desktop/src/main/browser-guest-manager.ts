@@ -1,3 +1,4 @@
+import { isBrowserTabSwitcherNavigation } from './browser-tab-switcher-shortcut';
 import { type BrowserShortcutPolicy } from '@hearth/contracts';
 import {
   matchesBinding,
@@ -67,10 +68,12 @@ export class BrowserGuestManager {
   private readonly lifecycleOperations = new Map<string, Promise<void>>();
   private readonly closedTabIds = new Set<string>();
   private shuttingDown = false;
+  private tabSwitchKeys = new WeakMap<WebContents, { guestId: number; releaseKey?: string }>();
   private shortcutPolicies = new WeakMap<WebContents, BrowserShortcutPolicy>();
   /** Policy is owner-scoped; guest pages never choose privileged commands. */
   setShortcutPolicy(owner: WebContents, policy: BrowserShortcutPolicy): void {
     this.shortcutPolicies.set(owner, policy);
+    if (!policy.tabSwitcherActive) this.tabSwitchKeys.delete(owner);
   }
   suppressHostMenuShortcut(owner: WebContents, input: Electron.Input): boolean {
     const policy = this.shortcutPolicies.get(owner);
@@ -105,25 +108,38 @@ export class BrowserGuestManager {
     input: Electron.Input,
   ): boolean {
     const policy = this.shortcutPolicies.get(owner);
-    if (!policy || input.type !== 'keyDown' || input.isComposing) return false;
-    if (['Control', 'Meta', 'Alt', 'Shift'].includes(input.key)) return false;
-    const matched = policy.bindings.some(
-      (binding) =>
-        binding.guest &&
-        binding.chord.length === 1 &&
-        matchesBinding(
-          { type: 'keyboard', ...binding.chord[0]! } as KeyboardShortcutBinding,
-          this.shortcutInput(input),
-        ),
-    );
-    if (!matched) return false;
+    if (!policy || policy.recording || input.isComposing) return false;
+    const switching = this.tabSwitchKeys.get(owner);
+    const navigation = isBrowserTabSwitcherNavigation(guest.id, switching, input);
+    const matched =
+      input.type === 'keyDown'
+        ? policy.bindings.find(
+            (binding) =>
+              binding.guest &&
+              binding.chord.length === 1 &&
+              matchesBinding(
+                { type: 'keyboard', ...binding.chord[0]! } as KeyboardShortcutBinding,
+                this.shortcutInput(input),
+              ),
+          )
+        : undefined;
+    const startsSwitcher = matched && ['tab.recentNext', 'tab.recentPrevious'].includes(matched.id);
+    if (!navigation && !matched) return false;
     event.preventDefault();
-    if (input.isAutoRepeat) return true;
+    if (startsSwitcher && !switching)
+      this.tabSwitchKeys.set(owner, {
+        guestId: guest.id,
+        releaseKey: input.control ? 'Control' : input.meta ? 'Meta' : input.alt ? 'Alt' : undefined,
+      });
+    if (navigation && (input.type === 'keyUp' || ['Escape', 'Enter'].includes(input.key)))
+      this.tabSwitchKeys.delete(owner);
+    if (input.isAutoRepeat && !startsSwitcher && !navigation) return true;
     if (!owner.isDestroyed())
       owner.send('hearth:browser:shortcut', {
         tabId,
         webContentsId: guest.id,
         input: {
+          type: input.type as 'keyDown' | 'keyUp',
           key: input.key,
           code: input.code,
           altKey: input.alt,

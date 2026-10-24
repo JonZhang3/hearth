@@ -1,4 +1,9 @@
 {
+  "tabSwitcher": {
+    "title": "最近使ったタブ",
+    "window": "別ウィンドウ",
+    "unsaved": "未保存の変更"
+  },
   "windowHeader": {
     "file": "ファイル",
     "edit": "編集",
@@ -1891,6 +1896,8 @@
       "tab_terminal": "ターミナルを作成",
       "tab_browser": "ブラウザーを作成",
       "tab_previous": "前のタブ",
+      "tab_recentNext": "次の最近使ったタブ",
+      "tab_recentPrevious": "前の最近使ったタブ",
       "tab_next": "次のタブ",
       "tab_index": "タブ 1–9 に移動",
       "view_toggleSidebar": "左サイドバーを切り替え",

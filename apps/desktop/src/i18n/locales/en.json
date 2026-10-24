@@ -1,4 +1,9 @@
 {
+  "tabSwitcher": {
+    "title": "Recent tabs",
+    "window": "Separate window",
+    "unsaved": "Unsaved changes"
+  },
   "windowHeader": {
     "file": "File",
     "edit": "Edit",
@@ -1891,6 +1896,8 @@
       "tab_terminal": "New terminal",
       "tab_browser": "New browser",
       "tab_previous": "Previous tab",
+      "tab_recentNext": "Next recent tab",
+      "tab_recentPrevious": "Previous recent tab",
       "tab_next": "Next tab",
       "tab_index": "Jump to tab 1–9",
       "view_toggleSidebar": "Toggle left sidebar",

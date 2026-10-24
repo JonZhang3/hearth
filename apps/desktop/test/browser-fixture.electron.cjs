@@ -5,6 +5,7 @@ const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 
 const fixtures = {
+  'tab-switcher': { prefix: 'TAB_SWITCHER:', timeout: 60_000 },
   'chat-composer-configuration': { prefix: 'CHAT_COMPOSER_CONFIGURATION:', timeout: 60_000 },
   'chat-scroll': { prefix: 'SCROLL_REGRESSION:', timeout: 60_000 },
   'chat-workspace-retention': { prefix: 'CHAT_WORKSPACE_RETENTION:', timeout: 60_000 },

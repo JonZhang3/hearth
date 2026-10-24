@@ -53,6 +53,8 @@ const executionOwners: Record<ShortcutCommandId, string> = {
   'browser.zoomReset': 'BrowserGuestManager.command/updateBrowserTab',
   'file.saveAll': 'saveDirtyWorkingCopies',
   'tab.previous': 'activateTab',
+  'tab.recentNext': 'TabSwitcher',
+  'tab.recentPrevious': 'TabSwitcher',
   'tab.next': 'activateTab',
   'tab.index': 'activateTab',
   'view.toggleRightSidebarAlt': 'setWorkspaceSidebarVisible',

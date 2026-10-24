@@ -111,6 +111,8 @@ export class ShortcutMatcher {
       );
     });
     if (!command) return { consumed: false };
-    return event.repeat ? { consumed: true } : { id: command.id, consumed: true };
+    return event.repeat && !['tab.recentNext', 'tab.recentPrevious'].includes(command.id)
+      ? { consumed: true }
+      : { id: command.id, consumed: true };
   }
 }

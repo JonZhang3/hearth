@@ -22,7 +22,7 @@ Then run one fixture from the repository root:
 bun run test:ui chat-scroll
 ```
 
-Available names: `chat-scroll`, `chat-workspace-retention`, `chat-tool-layout`,
+Available names: `tab-switcher`, `chat-scroll`, `chat-workspace-retention`, `chat-tool-layout`,
 `website-favicon`, `chat-composer-configuration`. They share one launcher and retain their existing behavior
 checks. There is intentionally no default selection or run-all mode.
 
@@ -79,6 +79,15 @@ Use this suite for routine logic changes. Add targeted cases for regressions rat
 than running interactive automation after every change.
 
 ## Explicit native verification (opens windows)
+
+With the fixture Vite server on port 5174, verify Tab switching through native
+Electron input, independent windows and a real Browser guest:
+
+```sh
+HEARTH_RUN_WINDOW_TESTS=1 apps/desktop/node_modules/.bin/electron apps/desktop/test/tab-switcher.electron.cjs
+```
+
+This uses isolated test sessions and does not start real Providers or PTYs.
 
 ```sh
 bun run test:tabs:native

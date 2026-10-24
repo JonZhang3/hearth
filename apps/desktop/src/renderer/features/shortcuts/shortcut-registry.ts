@@ -50,6 +50,8 @@ export const DEFAULT_SHORTCUTS = {
   'file.saveAll': keyboardDefaults(''),
   'tab.previous': sameKeyboard('[', 'alt', 'shift'),
   'tab.next': sameKeyboard(']', 'alt', 'shift'),
+  'tab.recentNext': sameKeyboard('Tab', 'ctrl'),
+  'tab.recentPrevious': sameKeyboard('Tab', 'ctrl', 'shift'),
   'tab.index': {
     darwin: keyboard('Digit', 'meta', 'alt'),
     win32: keyboard('Digit', 'alt'),
@@ -452,7 +454,7 @@ export function shortcutAvoidsTerminal(
 ): boolean {
   return (
     platform !== 'darwin' &&
-    id !== 'view.toggleRightSidebarAlt' &&
+    !['view.toggleRightSidebarAlt', 'tab.recentNext', 'tab.recentPrevious'].includes(id) &&
     ['app', 'workbench'].includes(shortcutDefinition(id).scope) &&
     !!getShortcutChord(id, platform, overrides)?.some((binding) =>
       binding.modifiers.includes('ctrl'),

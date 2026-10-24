@@ -109,6 +109,7 @@ export type BrowserLocalServer = z.infer<typeof BrowserLocalServerSchema>;
 
 /** Bounded keyboard policy published only by the trusted owner Renderer. */
 const BrowserShortcutInputSchema = z.object({
+  type: z.enum(['keyDown', 'keyUp']).optional(),
   key: z.string().min(1).max(32),
   code: z.string().max(64).optional(),
   altKey: z.boolean(),
@@ -119,6 +120,8 @@ const BrowserShortcutInputSchema = z.object({
   isComposing: z.boolean().optional(),
 });
 export const BrowserShortcutPolicySchema = z.object({
+  /** Enables only the bounded navigation/release events of an active Tab switcher. */
+  tabSwitcherActive: z.boolean().optional(),
   recording: z.boolean(),
   bindings: z
     .array(

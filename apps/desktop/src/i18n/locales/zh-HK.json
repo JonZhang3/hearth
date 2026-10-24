@@ -1,4 +1,9 @@
 {
+  "tabSwitcher": {
+    "title": "最近使用的 Tab",
+    "window": "獨立視窗",
+    "unsaved": "未儲存的變更"
+  },
   "windowHeader": {
     "file": "檔案",
     "edit": "編輯",
@@ -1891,6 +1896,8 @@
       "tab_terminal": "新建 Terminal",
       "tab_browser": "新建 Browser",
       "tab_previous": "上一個 Tab",
+      "tab_recentNext": "下一個最近使用的 Tab",
+      "tab_recentPrevious": "上一個最近使用的 Tab",
       "tab_next": "下一個 Tab",
       "tab_index": "跳轉 Tab 1–9",
       "view_toggleSidebar": "切換左側欄",

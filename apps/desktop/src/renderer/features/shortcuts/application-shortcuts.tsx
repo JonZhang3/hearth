@@ -1,3 +1,14 @@
+import { TabSwitcher } from './tab-switcher';
+import {
+  beginTabSwitch,
+  cancelTabSwitch,
+  commitTabSwitch,
+  initializeTabSwitcher,
+  moveTabSwitch,
+  recordSwitcherVisit,
+  useTabSwitcher,
+  tabSwitchNavigationPending,
+} from './tab-switcher-state';
 import { navigateWorkspace } from '../detached-tabs/workspace-navigation';
 import { userErrorMessage } from '../../user-error-message';
 import { toast } from '@hearth/ui/components/sonner';
@@ -199,12 +210,14 @@ export function ApplicationShortcuts({
   const detachedKind = detachedTab?.kind;
   useEffect(() => {
     const detachPreferences = detachedTabId ? () => {} : initializeShortcutPreferences();
+    const detachSwitcher = detachedTabId ? () => {} : initializeTabSwitcher();
     const matcher = new ShortcutMatcher();
     const platform = window.hearth.getPlatform();
     const policy = () => {
       if (detachedTabId) return;
       void window.hearth.browser.setShortcutPolicy({
         recording: shortcutRecording,
+        tabSwitcherActive: useTabSwitcher.getState().session?.owner === domWindow,
         bindings: SHORTCUT_COMMANDS.filter((command) => command.editable).flatMap(({ id }) => {
           const chord = getShortcutChord(id, platform);
           return chord?.length
@@ -224,6 +237,23 @@ export function ApplicationShortcuts({
       });
     };
     const handle = (event: ShortcutKeyboardEvent, context: ShortcutContext): boolean => {
+      const switching = useTabSwitcher.getState().session;
+      if (switching?.owner === domWindow) {
+        if (event.key === 'Escape') cancelTabSwitch();
+        else if (event.key === 'Enter') void commitTabSwitch();
+        else if (event.key === 'ArrowDown' || event.key === 'ArrowRight') moveTabSwitch(1);
+        else if (event.key === 'ArrowUp' || event.key === 'ArrowLeft') moveTabSwitch(-1);
+        else {
+          const match = matcher.match(
+            event,
+            { ...context, allowedCommands: ['tab.recentNext', 'tab.recentPrevious'] },
+            platform,
+          );
+          if (match.id) moveTabSwitch(match.id === 'tab.recentPrevious' ? -1 : 1);
+          else if (event.key === 'Tab') moveTabSwitch(event.shiftKey ? -1 : 1);
+        }
+        return true;
+      }
       if (shortcutRecording) {
         return false;
       }
@@ -258,6 +288,14 @@ export function ApplicationShortcuts({
       context.workbench =
         Boolean(detachedTabId) || useAppStore.getState().activeView === 'workbench';
       const match = matcher.match(event, context, platform);
+      if (match.id === 'tab.recentNext' || match.id === 'tab.recentPrevious')
+        return beginTabSwitch(
+          domWindow,
+          match.id === 'tab.recentPrevious' ? -1 : 1,
+          event,
+          context.tabId,
+          detachedTab,
+        );
       if (detachedTab && match.id) {
         if (runShortcut(match.id, context, event)) return true;
         if (match.id === 'tab.close') {
@@ -316,16 +354,57 @@ export function ApplicationShortcuts({
             }
           });
           if (!currentGuest) return;
+          if (event.input.type === 'keyUp') {
+            const switching = useTabSwitcher.getState().session;
+            if (switching?.owner === domWindow && switching.releaseKey === event.input.key)
+              void commitTabSwitch();
+            return;
+          }
           handle(event.input, {
             scope: 'browser',
             editable: false,
             tabId: event.tabId,
             target: null,
           });
+          if (!useTabSwitcher.getState().session) policy();
         });
+    const keyup = (event: KeyboardEvent) => {
+      const switching = useTabSwitcher.getState().session;
+      if (switching?.owner !== domWindow) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (switching.releaseKey === event.key) void commitTabSwitch();
+    };
+    const focus = () => {
+      if (useTabSwitcher.getState().session || tabSwitchNavigationPending()) return;
+      const session = useAppStore.getState().workspaceSession;
+      const workspaceId = detachedTab?.workspaceId ?? session?.workspaceId;
+      const tabId = detachedTabId ?? session?.activeTabId;
+      if (workspaceId && tabId) recordSwitcherVisit(workspaceId, tabId);
+    };
+    let blurTimer: ReturnType<typeof setTimeout> | undefined;
+    const blur = () => {
+      blurTimer = setTimeout(() => {
+        if (
+          !domWindow.document.hasFocus() &&
+          useTabSwitcher.getState().session?.owner === domWindow
+        )
+          cancelTabSwitch(false);
+      }, 0);
+    };
+    const detachSwitcherPolicy = useTabSwitcher.subscribe((next, previous) => {
+      if (
+        Boolean(next.session?.owner === domWindow) !==
+        Boolean(previous.session?.owner === domWindow)
+      )
+        policy();
+    });
     policy();
     const detachChanges = subscribeShortcuts(policy);
     domWindow.addEventListener('keydown', keydown, true);
+    domWindow.addEventListener('keyup', keyup, true);
+    domWindow.addEventListener('focus', focus);
+    domWindow.addEventListener('blur', blur);
     domWindow.addEventListener('hearth-shortcut-context', policy);
     let lastWorkspace = useAppStore.getState().workspaceSession?.workspaceId;
     let lastView = useAppStore.getState().activeView;
@@ -340,6 +419,13 @@ export function ApplicationShortcuts({
       }
     });
     return () => {
+      detachSwitcher();
+      detachSwitcherPolicy();
+      if (blurTimer) clearTimeout(blurTimer);
+      if (useTabSwitcher.getState().session?.owner === domWindow) cancelTabSwitch(false);
+      domWindow.removeEventListener('keyup', keyup, true);
+      domWindow.removeEventListener('focus', focus);
+      domWindow.removeEventListener('blur', blur);
       detachPreferences();
       detachChanges();
       detachGuest();
@@ -348,5 +434,5 @@ export function ApplicationShortcuts({
       domWindow.removeEventListener('hearth-shortcut-context', policy);
     };
   }, [detachedTabId, detachedKind, detachedTab?.workspaceId, domWindow]);
-  return null;
+  return <TabSwitcher hostWindow={domWindow} />;
 }
