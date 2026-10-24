@@ -686,17 +686,6 @@
   }
 }
 
-@keyframes fast-flash {
-  from {
-    transform: translateX(-100%);
-    opacity: 1;
-  }
-  to {
-    transform: translateX(100%);
-    opacity: 0;
-  }
-}
-
 @keyframes fast-pulse {
   0%,
   100% {
@@ -759,18 +748,11 @@
   width: 32%;
   border-radius: 9999px;
   background-image: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.75));
-  animation: fast-speedline 1.1s var(--easing-standard) infinite;
-}
-
-/* One-shot light sweep played when Fast mode switches on. */
-.fast-flash {
-  background-image: linear-gradient(
-    90deg,
-    transparent,
-    color-mix(in oklab, var(--fast) 30%, rgb(255 255 255 / 0.85)),
-    transparent
-  );
-  animation: fast-flash 520ms var(--easing-emphasized) both;
+  /* Rest off-canvas and invisible so no line ever sits parked at the left edge, and hold the first
+   * keyframe through any delay instead of falling back to that static position. */
+  opacity: 0;
+  transform: translateX(-100%);
+  animation: fast-speedline 1.1s var(--easing-standard) infinite both;
 }
 
 .fast-pulse {
@@ -817,8 +799,7 @@
     animation: none;
   }
 
-  .fast-speedline,
-  .fast-flash {
+  .fast-speedline {
     display: none;
   }
 }

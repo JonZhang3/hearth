@@ -48,12 +48,14 @@ const OUTSIDE_LABEL_GAP = 8;
 /** Clearance kept between an outside label and the next tick mark, in px. */
 const TICK_CLEARANCE = 6;
 
-/** Staggered speed lines drawn through a boosted fill. */
+/** Staggered speed lines drawn through a boosted fill. Negative delays start each line part-way
+ * through its cycle, so the stream is already flowing in from the left edge on the first frame
+ * instead of every line launching from a standstill one after another. */
 const SPEED_LINES = [
-  { top: '28%', duration: '1.05s', delay: '0s' },
-  { top: '52%', duration: '0.85s', delay: '0.35s' },
-  { top: '72%', duration: '1.25s', delay: '0.6s' },
-  { top: '40%', duration: '1.4s', delay: '0.9s' },
+  { top: '28%', duration: '1.05s', delay: '-0.2s' },
+  { top: '52%', duration: '0.85s', delay: '-0.55s' },
+  { top: '72%', duration: '1.25s', delay: '-0.9s' },
+  { top: '40%', duration: '1.4s', delay: '-0.35s' },
 ];
 
 // A cool-to-hot "heat" ramp, defined in OKLCH so lightness stays even and white labels keep their
@@ -258,15 +260,6 @@ function SegmentedSlider({
     );
   }, [liveIndex, reduceMotion, animateKnob, knobScope]);
 
-  // Replays a one-shot flash across the bar each time boost switches on.
-  const [flashKey, setFlashKey] = React.useState<number | null>(null);
-  const prevBoostRef = React.useRef(boost);
-  React.useEffect(() => {
-    if (boost && !prevBoostRef.current && !reduceMotion) setFlashKey(Date.now());
-    if (!boost) setFlashKey(null);
-    prevBoostRef.current = boost;
-  }, [boost, reduceMotion]);
-
   const [pressed, setPressed] = React.useState(false);
 
   const t = lastIndex > 0 ? liveIndex / lastIndex : 1;
@@ -366,14 +359,6 @@ function SegmentedSlider({
             <span
               aria-hidden="true"
               className="auto-breathe pointer-events-none absolute inset-0"
-            />
-          ) : null}
-          {flashKey !== null ? (
-            <span
-              key={flashKey}
-              aria-hidden="true"
-              className="fast-flash pointer-events-none absolute inset-0"
-              onAnimationEnd={() => setFlashKey(null)}
             />
           ) : null}
           {/* Invisible measuring copy — always the current label, never animated. */}
