@@ -57,7 +57,7 @@ describe('commit message generation', () => {
 
     await expect(createGenerator(providers, git).generate(workspaceId)).resolves.toEqual({
       status: 'completed',
-      message: 'Update Provider settings\n\nKeep the configuration consistent.',
+      message: 'Update Provider settings.\n\nKeep the configuration consistent.',
     });
     expect(prompt).toContain('Branch: feature/provider-settings');
     expect(prompt).toContain('Additional user prompt:\nUse a Conventional Commit subject.');
@@ -246,10 +246,38 @@ describe('commit message generation', () => {
 
     await expect(createGenerator(providers, git).generate(workspaceId)).resolves.toEqual({
       status: 'completed',
-      message: 'Improve generation\n\nKeep it isolated.',
+      message: '- Improve generation.\n\nKeep it isolated.',
     });
-    expect(Buffer.byteLength(prompt, 'utf8')).toBeLessThan(202_000);
+    expect(Buffer.byteLength(prompt, 'utf8')).toBeLessThan(204_000);
     expect(prompt).toContain('diff --git a/large-a');
     expect(prompt).toContain('diff --git a/large-b');
+  });
+
+  test.each([
+    `${'a'.repeat(71)}🐛 preserve the complete subject.\n\nBREAKING CHANGE: remove the legacy API.`,
+    '✨ feat(runtime): 支持生成完整的提交说明。\n\n- 保留中文和 emoji。\n\n\nRefs: #123',
+    'Thinking indicators now reflect provider activity.\nKeep this line adjacent.',
+    'Generating commit messages now preserves punctuation.\n\nKeep the original subject.',
+    '1. Update runtime behavior.\n2. Preserve numbered formatting.',
+  ])('preserves generated content without imposing a subject format: %s', async (message) => {
+    const providers = {
+      getApplicationSettings: () => ({ commitMessagePrompt: 'Preserve my chosen format.' }),
+      resolveCommitMessageSelection: () => ({ instanceId: 'pi', model: 'model' }),
+      generateText: async () => `  ${message}  `,
+    } as unknown as ProviderRegistry;
+    const git = {
+      getWorkspacePath: () => '/trusted/workspace',
+      commitMessageContext: async () => ({
+        source: 'working-tree',
+        branch: null,
+        summary: 'M\truntime.ts',
+        patch: 'diff --git a/runtime.ts b/runtime.ts',
+      }),
+    } as unknown as GitManager;
+
+    await expect(createGenerator(providers, git).generate(workspaceId)).resolves.toEqual({
+      status: 'completed',
+      message,
+    });
   });
 });
