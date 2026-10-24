@@ -11,8 +11,14 @@ import {
 } from '@hugeicons/core-free-icons';
 import { cn } from '@hearth/ui/lib/utils';
 import { useAppStore } from '../../store/app-store';
+import { visibleAgentActivity } from '../../store/agent-navigation';
+import { AgentActivityIndicator } from '../shell/agent-activity-indicator';
+import { ProviderIcon } from '../providers/provider-icons';
 import { useDetachedTabs } from '../detached-tabs/detached-tab-state';
-import { terminalSessionDisplayTitle } from '../providers/provider-presentation';
+import {
+  providerDisplayName,
+  terminalSessionDisplayTitle,
+} from '../providers/provider-presentation';
 import { getTabDisplayTitle } from '../workspace/tab-titles';
 import { cancelTabSwitch, commitTabSwitch, useTabSwitcher } from './tab-switcher-state';
 import { switcherTabKey } from './tab-switcher-model';
@@ -26,6 +32,7 @@ export function TabSwitcher({ hostWindow }: { hostWindow: Window }) {
   const summaries = useAppStore((state) => state.workspaceAgentSummaries);
   const terminals = useAppStore((state) => state.terminalSessions);
   const copies = useAppStore((state) => state.fileWorkingCopies);
+  const receipts = useAppStore((state) => state.agentCompletionReadIds);
   const detached = useDetachedTabs((state) => state.states);
   useLayoutEffect(() => {
     if (session) panel.current?.focus({ preventScroll: true });
@@ -48,12 +55,18 @@ export function TabSwitcher({ hostWindow }: { hostWindow: Window }) {
         role="listbox"
         aria-label={t('tabSwitcher.title')}
         aria-activedescendant={`tab-switcher-option-${session.selected}`}
-        className="w-[560px] max-w-[calc(100vw-32px)] rounded-card border border-edge bg-panel p-2 text-[length:var(--ui-font-size)] text-foreground shadow-overlay outline-none"
+        className="flex w-[560px] max-w-[calc(100vw-32px)] flex-col overflow-hidden rounded-card border border-edge bg-panel text-[length:var(--ui-font-size)] text-foreground shadow-overlay outline-none motion-safe:animate-in motion-safe:fade-in-0 motion-safe:zoom-in-98 motion-safe:duration-150 motion-safe:ease-standard"
       >
-        <div className="px-3 py-2 text-muted-foreground">{t('tabSwitcher.title')}</div>
-        <div className="app-scrollbar max-h-[60vh] overflow-y-auto">
+        <div className="flex items-center justify-between px-4 pt-3 pb-1.5 text-[calc(var(--ui-font-size)-1px)] text-muted-foreground">
+          <span className="font-medium">{t('tabSwitcher.title')}</span>
+          <span className="tabular-nums text-faint-foreground">
+            {session.selected + 1} / {session.entries.length}
+          </span>
+        </div>
+        <div className="app-scrollbar flex max-h-[60vh] flex-col gap-0.5 overflow-y-auto px-1.5 pb-1.5">
           {session.entries.map((entry, index) => {
             const tab = entry.tab;
+            const selected = session.selected === index;
             const summary = summaries.find(
               (item) => item.workspaceId === entry.workspaceId && item.tabId === tab.id,
             );
@@ -91,6 +104,8 @@ export function TabSwitcher({ hostWindow }: { hostWindow: Window }) {
             const floating = detached.some(
               (item) => item.workspaceId === entry.workspaceId && item.tabId === tab.id,
             );
+            const activity = summary ? visibleAgentActivity(summary, receipts) : 'idle';
+            const providerKind = summary?.providerKind ?? terminal?.agent?.kind;
             const icon =
               tab.kind === 'chat'
                 ? Chat01Icon
@@ -104,47 +119,66 @@ export function TabSwitcher({ hostWindow }: { hostWindow: Window }) {
                 key={switcherTabKey(entry)}
                 id={`tab-switcher-option-${index}`}
                 role="option"
-                aria-selected={session.selected === index}
+                aria-selected={selected}
                 onPointerDown={(event) => event.preventDefault()}
                 onClick={() => {
                   void commitTabSwitch(index);
                 }}
                 className={cn(
-                  'flex cursor-default items-center gap-3 rounded-full px-3 py-2',
-                  session.selected === index
-                    ? 'bg-primary/15 shadow-raised dark:bg-primary/20'
-                    : 'hover:bg-state-hover',
+                  'flex cursor-default items-center gap-3 rounded-full py-1.5 pr-3 pl-1.5 transition-colors duration-100 ease-standard motion-reduce:transition-none',
+                  selected ? 'bg-state-active' : 'hover:bg-state-hover',
                 )}
               >
-                <HugeiconsIcon
-                  icon={icon}
+                <span
                   className={cn(
-                    'size-5 shrink-0',
-                    session.selected === index ? 'text-foreground' : 'text-muted-foreground',
+                    'grid size-8 shrink-0 place-items-center rounded-full transition-colors duration-100 ease-standard motion-reduce:transition-none',
+                    selected
+                      ? 'bg-raised text-foreground shadow-whisper'
+                      : 'bg-well text-muted-foreground',
                   )}
                   aria-hidden="true"
-                />
+                >
+                  {providerKind && (tab.kind === 'chat' || tab.kind === 'terminal') ? (
+                    <ProviderIcon
+                      kind={providerKind}
+                      displayName={providerDisplayName(providerKind)}
+                      showTitle={false}
+                      className="size-4"
+                    />
+                  ) : (
+                    <HugeiconsIcon icon={icon} className="size-4" />
+                  )}
+                </span>
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-1.5">
                     <span className="truncate">{title}</span>
                     {dirty ? (
-                      <span className="text-muted-foreground" aria-label={t('tabSwitcher.unsaved')}>
-                        ●
-                      </span>
+                      <span
+                        role="img"
+                        className="size-1.5 shrink-0 rounded-full bg-muted-foreground"
+                        aria-label={t('tabSwitcher.unsaved')}
+                      />
                     ) : null}
                   </div>
-                  <div className="truncate text-muted-foreground">
+                  <div className="truncate text-[calc(var(--ui-font-size)-2px)] text-faint-foreground">
                     {entry.projectName} · {entry.workspaceName}
                     {detail ? ` · ${detail}` : ''}
                   </div>
                 </div>
-                {summary ? (
-                  <span className="shrink-0 text-muted-foreground">
-                    {t(`navigation.agentActivity.${summary.activity}`)}
+                {floating ? (
+                  <span className="shrink-0 rounded-full bg-well px-2 py-0.5 text-[calc(var(--ui-font-size)-2px)] text-muted-foreground">
+                    {t('tabSwitcher.window')}
                   </span>
                 ) : null}
-                {floating ? (
-                  <span className="shrink-0 text-faint-foreground">{t('tabSwitcher.window')}</span>
+                {activity !== 'idle' ? (
+                  <span className="flex size-4 shrink-0 items-center justify-center">
+                    <AgentActivityIndicator
+                      activity={activity}
+                      showLabel={false}
+                      tooltip={false}
+                      t={t}
+                    />
+                  </span>
                 ) : null}
               </div>
             );

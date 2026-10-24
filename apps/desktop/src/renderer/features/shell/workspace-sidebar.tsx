@@ -1,4 +1,4 @@
-import { agentActivityColor } from './agent-activity-presentation';
+import { AgentActivityIndicator } from './agent-activity-indicator';
 import { userErrorMessage } from '../../user-error-message';
 import { shortcutIndex } from '../shortcuts/shortcut-registry';
 import { isRemoteOperationOutcomeUnknown } from '../../store/remote-operation-retry';
@@ -42,16 +42,12 @@ import { Checkbox } from '@hearth/ui/components/checkbox';
 import { Input } from '@hearth/ui/components/input';
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@hearth/ui/components/input-group';
 import {
-  Activity01Icon,
   Add01Icon,
   AiBrain03Icon,
-  AlertCircleIcon,
   Archive02Icon,
   ArrowRight01Icon,
-  BubbleChatQuestionIcon,
   Cancel01Icon,
   Chat01Icon,
-  CheckmarkCircle01Icon,
   ComputerTerminal01Icon,
   Delete02Icon,
   Edit02Icon,
@@ -61,8 +57,6 @@ import {
   FolderRemoveIcon,
   GitBranchIcon,
   MoreHorizontalIcon,
-  NoteDoneIcon,
-  PauseCircleIcon,
   PencilEdit01Icon,
   Search01Icon,
   Settings02Icon,
@@ -105,11 +99,6 @@ import {
   SidebarMenuSubButton,
   SidebarMenuSubItem,
 } from '@hearth/ui/components/sidebar';
-import {
-  ActivityIcon as AnimatedActivityIcon,
-  Loading02Icon as AnimatedLoadingIcon,
-} from '@animateicons/react/huge';
-import type { IconHandle } from '@animateicons/react';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@hearth/ui/components/tooltip';
 import { cn } from '@hearth/ui/lib/utils';
 import { motion, useReducedMotion } from 'motion/react';
@@ -284,84 +273,6 @@ function isTerminalAgentActive(
 /** Selects the highest-priority activity for a Workspace summary indicator. */
 function aggregateActivity(activities: readonly AgentActivity[]): AgentActivity | undefined {
   return COLLAPSED_AGENT_ACTIVITY_PRIORITY.find((activity) => activities.includes(activity));
-}
-
-/** Starts native icon motion unless the user requests reduced motion. */
-function RoutineStatusIcon({ activity }: { activity: 'working' | 'connecting' }) {
-  const ref = useRef<IconHandle>(null);
-  useEffect(() => {
-    const preference = window.matchMedia('(prefers-reduced-motion: reduce)');
-    const update = () => {
-      if (preference.matches) ref.current?.stopAnimation();
-      else ref.current?.startAnimation();
-    };
-    update();
-    preference.addEventListener('change', update);
-    return () => preference.removeEventListener('change', update);
-  }, [activity]);
-  const Icon = activity === 'working' ? AnimatedActivityIcon : AnimatedLoadingIcon;
-  return <Icon ref={ref} size={14} isAnimated={false} aria-hidden />;
-}
-
-/** Renders one accessible activity indicator with shared semantic color and motion. */
-function AgentActivityIndicator({
-  activity,
-  compact,
-  showLabel: showLabelOverride,
-  tooltip = true,
-  t,
-}: {
-  activity: AgentActivity;
-  compact?: boolean;
-  showLabel?: boolean;
-  tooltip?: boolean;
-  t: TFunction;
-}) {
-  if (activity === 'idle') return null;
-  const label = agentActivityLabel(activity, t);
-  const color = agentActivityColor[activity];
-  const icon =
-    activity === 'waiting-permission' || activity === 'waiting-input'
-      ? BubbleChatQuestionIcon
-      : activity === 'plan-ready'
-        ? NoteDoneIcon
-        : activity === 'done'
-          ? CheckmarkCircle01Icon
-          : activity === 'failed'
-            ? AlertCircleIcon
-            : activity === 'interrupted'
-              ? PauseCircleIcon
-              : Activity01Icon;
-  const showLabel =
-    showLabelOverride ??
-    (!compact && ['waiting-permission', 'waiting-input', 'plan-ready'].includes(activity));
-
-  const content = (
-    <span
-      role="img"
-      aria-label={label}
-      className={cn(
-        'inline-flex shrink-0 items-center justify-center gap-1 text-[calc(var(--ui-font-size)-2px)]',
-        color,
-      )}
-    >
-      {activity === 'working' || activity === 'connecting' ? (
-        <RoutineStatusIcon activity={activity} />
-      ) : (
-        <HugeiconsIcon icon={icon} className="size-3.5" aria-hidden strokeWidth={2} />
-      )}
-      {showLabel ? <span className="whitespace-nowrap">{label}</span> : null}
-    </span>
-  );
-  if (!tooltip) return content;
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>{content}</TooltipTrigger>
-      <TooltipContent side="right" sideOffset={6}>
-        {label}
-      </TooltipContent>
-    </Tooltip>
-  );
 }
 
 /** Renders the Provider identity without adding nested hover targets. */
@@ -2553,21 +2464,4 @@ export function WorkspaceSidebar({
       </Sidebar>
     </AgentSidebarContext.Provider>
   );
-}
-
-/** Resolves the localized label shared by activity icons and assistive text. */
-function agentActivityLabel(activity: AgentActivity, t: TFunction): string {
-  const keys = {
-    idle: 'navigation.agentActivity.idle',
-    connecting: 'navigation.agentActivity.connecting',
-    working: 'navigation.agentActivity.working',
-    'waiting-permission': 'navigation.agentActivity.waiting-permission',
-    'waiting-input': 'navigation.agentActivity.waiting-input',
-    'plan-ready': 'navigation.agentActivity.plan-ready',
-    done: 'navigation.agentActivity.done',
-    interrupted: 'navigation.agentActivity.interrupted',
-    failed: 'navigation.agentActivity.failed',
-    unknown: 'navigation.agentActivity.unknown',
-  } as const;
-  return t(keys[activity]);
 }
