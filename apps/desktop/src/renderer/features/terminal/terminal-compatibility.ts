@@ -1,6 +1,35 @@
-/** Returns an explicit XTGETTCAP failure so terminal apps do not wait for an unsupported query. */
-export function unsupportedTerminalCapabilityResponse(query: string): string {
-  return `\x1bP0+r${query}\x1b\\`;
+import type { Terminal } from '@xterm/xterm';
+
+/** The view owns color queries and their DA1 barrier; Runtime answers stateful queries. */
+export function suppressTerminalProtocolReplies(
+  terminal: Pick<Terminal, 'parser'>,
+  canReply: () => boolean = () => true,
+): {
+  dispose(): void;
+} {
+  const handlers = [
+    ...[
+      { prefix: '>', final: 'c' },
+      { prefix: '=', final: 'c' },
+      { final: 'n' },
+      { intermediates: '$', final: 'p' },
+      { prefix: '?', intermediates: '$', final: 'p' },
+      { prefix: '?', final: 'u' },
+      { prefix: '>', final: 'q' },
+    ].map((id) => terminal.parser.registerCsiHandler(id, () => true)),
+    // Suppress replay queries at the parser, without blocking keyboard or paste input.
+    terminal.parser.registerCsiHandler({ final: 'c' }, () => !canReply()),
+    terminal.parser.registerCsiHandler(
+      { prefix: '?', final: 'n' },
+      (params) => params[0] !== 996 || !canReply(),
+    ),
+    ...[4, 10, 11, 12].map((id) =>
+      terminal.parser.registerOscHandler(id, (data) => !canReply() && data.split(';').includes('?')),
+    ),
+    terminal.parser.registerDcsHandler({ intermediates: '+', final: 'q' }, () => true),
+    terminal.parser.registerDcsHandler({ intermediates: '$', final: 'q' }, () => true),
+  ];
+  return { dispose: () => handlers.forEach((handler) => handler.dispose()) };
 }
 
 /** Attempts GPU rendering on supported desktop platforms; attachment failure falls back to DOM. */

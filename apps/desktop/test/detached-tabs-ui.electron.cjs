@@ -2,6 +2,7 @@ require('../../../scripts/require-window-tests.cjs')();
 // Requires the desktop Vite server at http://127.0.0.1:5197.
 // Run without concurrent builds or source edits: Fast Refresh intentionally recreates effects.
 const stress = process.argv.includes('--stress');
+const terminalTui = process.argv.includes('--terminal-tui');
 const { app, BrowserWindow, ipcMain } = require('electron');
 const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
@@ -53,6 +54,10 @@ const terminal = contracts.TerminalTabSchema.parse({
   panes: [pane, { ...pane, id: 'pane-second' }],
   createdAt: now,
 });
+if (terminalTui) {
+  terminal.layout = { kind: 'leaf', paneId: pane.id };
+  terminal.panes = [pane];
+}
 const chat = contracts.ChatTabSchema.parse({
   id: 'chat',
   kind: 'chat',
@@ -187,6 +192,14 @@ app
         backgroundThrottling: false,
       },
     });
+    const tuiFixture = terminalTui
+      ? await require('./terminal-tui-fixture.cjs').createTerminalTuiFixture({
+          root: path.resolve(__dirname, '../../..'),
+          directory: dir,
+          window: main,
+          session: pty,
+        })
+      : undefined;
     const manager = new DetachedTabManager({
       main: () => main,
       showMain: () => main,
@@ -361,21 +374,27 @@ app
         agentRecovery: { status: 'none' },
       };
     });
-    handle('hearth:terminal:get-snapshot', (_event, input) => ({
-      sessionId: input.sessionId,
-      ansi: 'restored terminal output\r\n',
-      cols: 80,
-      rows: 24,
-      throughSequence: 0,
-      screen: 'normal',
-      createdAt: now,
-    }));
+    handle('hearth:terminal:get-snapshot', (_event, input) =>
+      tuiFixture && input.sessionId === pty.id
+        ? tuiFixture.snapshot()
+        : {
+            sessionId: input.sessionId,
+            ansi: 'restored terminal output\r\n',
+            cols: 80,
+            rows: 24,
+            throughSequence: 0,
+            screen: 'normal',
+            createdAt: now,
+          },
+    );
     handle('hearth:terminal:write', (_event, input) => {
       writes.push(input.sessionId);
+      if (input.sessionId === pty.id) tuiFixture?.write(input.data);
       return null;
     });
     handle('hearth:terminal:ready', (_event, input) => {
       readySessions.add(input.sessionId);
+      if (input.sessionId === pty.id) tuiFixture?.ready();
       return null;
     });
     handle('hearth:files:external:inspect', (_event, input) =>
@@ -385,8 +404,20 @@ app
       externalOpens.push(input);
       return null;
     });
-    for (const name of ['resize', 'set-visibility', 'ack-data'])
-      handle(`hearth:terminal:${name}`, () => null);
+    for (const [name, method] of [
+      ['resize', 'resize'],
+      ['set-visibility', 'visibility'],
+      ['ack-data', 'acknowledge'],
+    ])
+      handle(`hearth:terminal:${name}`, (_event, input) => {
+        if (input.sessionId === pty.id && tuiFixture) return tuiFixture[method](input) ?? null;
+        return null;
+      });
+    if (tuiFixture)
+      handle('hearth:clipboard:write-text', (_event, text) => {
+        tuiFixture.copies.push(text);
+        return null;
+      });
     handle('hearth:chat:thread-states', () => []);
     handle('hearth:chat:thread-get', (_event, input) => {
       threadReads++;
@@ -462,8 +493,14 @@ app
       main.focus();
       await main.webContents.executeJavaScript(`window.fixture.boot(${JSON.stringify(data)})`);
       // Start migration assertions after initial PTY hydration, so startup recovery is separate.
-      for (let attempt = 0; readySessions.size < 2 && attempt < 500; attempt++) await wait(20);
-      assert.equal(readySessions.size, 2, 'both panes finish initial hydration');
+      const expectedReady = terminalTui ? 1 : 2;
+      for (let attempt = 0; readySessions.size < expectedReady && attempt < 500; attempt++)
+        await wait(20);
+      assert.equal(readySessions.size, expectedReady, 'all panes finish initial hydration');
+      if (tuiFixture) {
+        await tuiFixture.verify();
+        return;
+      }
       const initialAttachments = created;
       const run = (code) => main.webContents.executeJavaScript(code);
       const checkDialogFocus = async (host) => {
@@ -1257,12 +1294,13 @@ app
       );
       if (errors.length) console.log('Renderer warnings:', errors);
     } finally {
+      tuiFixture?.dispose();
       clearTimeout(timeout);
       manager.shutdown();
       main.destroy();
     }
-    app.quit();
   })
+  .then(() => app.quit())
   .catch((error) => {
     console.error(error);
     app.exit(1);

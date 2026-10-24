@@ -71,7 +71,6 @@ import { useTranslation } from 'react-i18next';
 import { ShortcutKbd } from '../shortcuts/shortcut-kbd';
 import { ContentFindBar } from '../shortcuts/content-find-bar';
 import { matchesPointerShortcut } from '../shortcuts/shortcut-registry';
-import { createStableTerminalFitScheduler } from './terminal-fit-scheduler';
 import { terminalExitMarker } from './terminal-exit-marker';
 import { TerminalInputQueue } from './terminal-input';
 import {
@@ -81,14 +80,8 @@ import {
 } from './terminal-clipboard';
 import { TerminalOutputScheduler } from './terminal-output-scheduler';
 import {
-  createTerminalGeometryStability,
-  decideInitialTerminalMeasurement,
-  INITIAL_TERMINAL_GEOMETRY_SETTLE_MS,
   isMeasurableTerminalGeometry,
   isUsableTerminalDimensions,
-  MAX_INITIAL_TERMINAL_MEASURE_RETRY_FRAMES,
-  sampleTerminalGeometry,
-  settledTerminalDimensions,
   type TerminalDimensions,
 } from './terminal-layout';
 import { hasTerminalScrollbarOverflow, resolveTerminalScrollLine } from './terminal-scroll';
@@ -99,7 +92,7 @@ import {
   shouldAttachTerminalWebgl,
   presentTerminalSurface,
   watchTerminalContextLoss,
-  unsupportedTerminalCapabilityResponse,
+  suppressTerminalProtocolReplies,
 } from './terminal-compatibility';
 import {
   createTerminalFileLinkProvider,
@@ -464,6 +457,7 @@ export function TerminalTabView({
     const terminalHost = host;
     let disposed = false;
     let hydrated = false;
+    let replayingSnapshot = false;
     let exit: TerminalExit | undefined;
     let exitRenderedGeneration: number | undefined;
     let processedBytes = 0;
@@ -475,12 +469,9 @@ export function TerminalTabView({
     let reattachTimer: ReturnType<typeof setTimeout> | undefined;
     let fitFrame: number | undefined;
     let webglRefreshFrame: number | undefined;
-    let geometrySettleTimer: ReturnType<typeof setTimeout> | undefined;
     const outputLifecycle = new TerminalOutputLifecycle();
     let fontsReady = false;
     let initialGeometryReady = false;
-    let initialMeasurementRetryFrames = 0;
-    let geometryStability = createTerminalGeometryStability();
     let webglDisabledAfterContextLoss = false;
     let webglAttachFailed = false;
     let lastForwardedSize: { sessionId: TerminalSessionId; cols: number; rows: number } | undefined;
@@ -725,6 +716,8 @@ export function TerminalTabView({
     const bindHost = () => {
       eventWindow = host.ownerDocument.defaultView!;
       terminal.open(host);
+      eventWindow.addEventListener('focus', restoreVisibleSurface);
+      eventWindow.document.addEventListener('visibilitychange', restoreVisibleSurface);
       eventWindow.addEventListener('pointerup', finishScrollbarDrag, true);
       eventWindow.addEventListener('pointercancel', finishScrollbarDrag, true);
       fitTerminalRef.current();
@@ -732,6 +725,10 @@ export function TerminalTabView({
     };
     const unbindHost = () => {
       finishScrollbarDrag();
+      if (fitFrame !== undefined) eventWindow.cancelAnimationFrame(fitFrame);
+      fitFrame = undefined;
+      eventWindow.removeEventListener('focus', restoreVisibleSurface);
+      eventWindow.document.removeEventListener('visibilitychange', restoreVisibleSurface);
       eventWindow.removeEventListener('pointerup', finishScrollbarDrag, true);
       eventWindow.removeEventListener('pointercancel', finishScrollbarDrag, true);
     };
@@ -742,13 +739,7 @@ export function TerminalTabView({
       if (!targetSessionId || !writable) return;
       inputQueue.enqueue(targetSessionId, data);
     };
-    const terminfoHandler = terminal.parser.registerDcsHandler(
-      { intermediates: '+', final: 'q' },
-      (query) => {
-        forwardInput(unsupportedTerminalCapabilityResponse(query));
-        return true;
-      },
-    );
+    const terminfoHandler = suppressTerminalProtocolReplies(terminal, () => !replayingSnapshot);
     terminal.attachCustomKeyEventHandler((event) => {
       if (
         shortcutRecording ||
@@ -867,7 +858,7 @@ export function TerminalTabView({
       exitRenderedGeneration = outputLifecycle.generation;
       outputScheduler.write(terminalExitMarker(exit));
     };
-    /** Releases a deferred Provider only after this visible xterm can return terminal responses. */
+    /** Releases a deferred Provider after its visible terminal has an applied grid. */
     const releaseAgentLaunchIfReady = async (id: TerminalSessionId): Promise<void> => {
       if (
         disposed ||
@@ -909,9 +900,16 @@ export function TerminalTabView({
         if (disposed || sessionId !== id || !outputLifecycle.isCurrent(generation)) return false;
         await waitForTerminalWritesParsed(terminal);
         if (disposed || sessionId !== id || !outputLifecycle.isCurrent(generation)) return false;
-        terminal.reset();
-        terminal.write(snapshot.ansi);
-        await waitForTerminalWritesParsed(terminal);
+        // Earlier live writes have drained; only snapshot parsing suppresses view replies.
+        replayingSnapshot = true;
+        try {
+          terminal.reset();
+          terminal.write(snapshot.ansi);
+          await waitForTerminalWritesParsed(terminal);
+        } finally {
+          replayingSnapshot = false;
+        }
+        if (disposed || sessionId !== id || !outputLifecycle.isCurrent(generation)) return false;
         keyboardModeRef.current.restore(snapshot.keyboardFlags ?? 0, snapshot.screen);
         if (snapshot.keyboardFlags) {
           terminal.write(`\x1b[=${snapshot.keyboardFlags}u`);
@@ -1208,7 +1206,7 @@ export function TerminalTabView({
         if (webglRefreshFrame !== undefined) cancelAnimationFrame(webglRefreshFrame);
         webglRefreshFrame = requestAnimationFrame(() => {
           webglRefreshFrame = undefined;
-          requestStableRuntimeFit();
+          requestTerminalFit();
         });
       } catch {
         webglAttachFailed = true;
@@ -1238,115 +1236,47 @@ export function TerminalTabView({
       return true;
     }
 
-    const runtimeFitScheduler = createStableTerminalFitScheduler({
-      cancelFrame: cancelAnimationFrame,
-      canMeasure: (dimensions) =>
-        !disposed &&
-        initialGeometryReady &&
-        isMeasurableTerminalGeometry(terminalHost.getBoundingClientRect(), dimensions),
-      fit: safeFit,
-      getCurrent: () => ({ cols: terminal.cols, rows: terminal.rows }),
-      measure: proposeDimensions,
-      requestFrame: requestAnimationFrame,
-    });
-
-    /** Coalesces ResizeObserver bursts and performs at most one fit for a stable grid. */
-    function requestStableRuntimeFit() {
-      runtimeFitScheduler.request();
-    }
-
-    const runInitialFit = () => {
-      fitFrame = undefined;
-      if (disposed || initialGeometryReady || !fontsReady) return;
-
-      const proposed = proposeDimensions();
-      const hostBounds = host.getBoundingClientRect();
-      const sampledAt = performance.now();
-      geometryStability = sampleTerminalGeometry(geometryStability, proposed, sampledAt);
-      if (geometrySettleTimer) {
-        clearTimeout(geometrySettleTimer);
-        geometrySettleTimer = undefined;
-      }
-      const measurementDecision = decideInitialTerminalMeasurement(hostBounds, proposed);
-      if (measurementDecision !== 'ready') {
-        if (
-          measurementDecision === 'retry' &&
-          initialMeasurementRetryFrames < MAX_INITIAL_TERMINAL_MEASURE_RETRY_FRAMES
-        ) {
-          // A measurable host can precede xterm character metrics by a few frames.
-          initialMeasurementRetryFrames += 1;
-          scheduleInitialFit();
-        } else if (measurementDecision === 'wait') {
-          // ResizeObserver restarts measurement when a hidden or undersized host becomes usable.
-          initialMeasurementRetryFrames = 0;
-        }
-        return;
-      }
-      initialMeasurementRetryFrames = 0;
-
-      const settled = settledTerminalDimensions(geometryStability, sampledAt);
-      if (settled) {
-        fit.fit();
-        initialGeometryReady = true;
-        // DOM geometry is already authoritative; WebGL refits asynchronously if its metrics differ.
-        resolveGeometryWaiters();
-        attachWebglAfterFit();
-        return;
-      }
-
-      if (geometryStability.consecutiveSamples < 2) {
-        scheduleInitialFit();
-        return;
-      }
-      const elapsed = sampledAt - (geometryStability.changedAt ?? sampledAt);
-      geometrySettleTimer = setTimeout(
-        scheduleInitialFit,
-        Math.max(0, INITIAL_TERMINAL_GEOMETRY_SETTLE_MS - elapsed),
-      );
-    };
-    const scheduleInitialFit = () => {
-      if (fitFrame === undefined) fitFrame = window.requestAnimationFrame(runInitialFit);
-    };
-    /** Wakes pending initialization or repaints an already attached visible surface. */
-    const synchronizeTerminalSurface = () => {
-      if (disposed) return;
+    /** Fits only measurable hosts; xterm owns reflow and the applied grid. */
+    function synchronizeTerminalSurface() {
+      if (disposed || !fontsReady || !safeFit()) return;
       if (!initialGeometryReady) {
-        initialMeasurementRetryFrames = 0;
-        scheduleInitialFit();
-        return;
+        initialGeometryReady = true;
+        resolveGeometryWaiters();
       }
-      runtimeFitScheduler.runSynchronously();
       attachWebglAfterFit();
-      if (activeRef.current && host.getBoundingClientRect().height > 0)
-        presentTerminalSurface(terminal);
-    };
+      if (activeRef.current) presentTerminalSurface(terminal);
+    }
+    function requestTerminalFit() {
+      if (disposed || fitFrame !== undefined) return;
+      fitFrame = eventWindow.requestAnimationFrame(() => {
+        fitFrame = undefined;
+        synchronizeTerminalSurface();
+      });
+    }
+    function restoreVisibleSurface() {
+      if (terminalHost.ownerDocument.visibilityState !== 'visible') return;
+      synchronizeTerminalSurface();
+      requestTerminalFit();
+    }
     fitTerminalRef.current = synchronizeTerminalSurface;
-    /** Keeps Provider startup behind a measured grid so terminal queries see final dimensions. */
+    /** Startup still requires a measured grid, independently of protocol reply ownership. */
     const waitForInitialGeometry = () =>
       new Promise<void>((resolve) => {
-        if (initialGeometryReady) {
-          resolve();
-          return;
+        if (initialGeometryReady) resolve();
+        else {
+          geometryWaiters.push(resolve);
+          requestTerminalFit();
         }
-        geometryWaiters.push(resolve);
-        scheduleInitialFit();
       });
-    const resizeObserver = new ResizeObserver(() => {
-      if (initialGeometryReady) requestStableRuntimeFit();
-      else {
-        initialMeasurementRetryFrames = 0;
-        scheduleInitialFit();
-      }
-    });
+    const resizeObserver = new ResizeObserver(synchronizeTerminalSurface);
     resizeObserver.observe(host);
+    const dimensionsDisposable = terminal.onDimensionsChange(requestTerminalFit);
     const unsubscribeSyncTerminalFit = onSyncTerminalFit(synchronizeTerminalSurface);
     void host.ownerDocument.fonts.ready.then(() => {
       if (disposed) return;
       fontsReady = true;
-      initialMeasurementRetryFrames = 0;
-      scheduleInitialFit();
+      restoreVisibleSurface();
     });
-    if (activeRef.current) synchronizeTerminalSurface();
     const unsubscribeResume = window.hearth.system.onResume(() => {
       webglDisabledAfterContextLoss = false;
       webglAttachFailed = false;
@@ -1457,9 +1387,8 @@ export function TerminalTabView({
       if (attachedSessionId)
         void window.hearth.terminal.setVisibility({ sessionId: attachedSessionId, visible: false });
       if (reattachTimer) clearTimeout(reattachTimer);
-      if (fitFrame !== undefined) cancelAnimationFrame(fitFrame);
+      if (fitFrame !== undefined) eventWindow.cancelAnimationFrame(fitFrame);
       if (webglRefreshFrame !== undefined) cancelAnimationFrame(webglRefreshFrame);
-      if (geometrySettleTimer) clearTimeout(geometrySettleTimer);
       scrollbarActivity.dispose();
       delete host.dataset.scrollbarDragging;
       delete host.dataset.scrollbarOverflow;
@@ -1468,11 +1397,11 @@ export function TerminalTabView({
       releaseHost();
       unbindHost();
       resolveGeometryWaiters();
-      runtimeFitScheduler.cancel();
       unsubscribe();
       unsubscribeResume();
       unsubscribeSyncTerminalFit();
       resizeObserver.disconnect();
+      dimensionsDisposable.dispose();
       outputScheduler.dispose();
       inputQueue.dispose();
       traceParsed?.dispose();

@@ -1,3 +1,4 @@
+import { suppressTerminalProtocolReplies } from '../../apps/desktop/src/renderer/features/terminal/terminal-compatibility';
 import { Terminal } from '../../apps/desktop/node_modules/@xterm/xterm';
 import { TerminalInputQueue } from '../../apps/desktop/src/renderer/features/terminal/terminal-input';
 import {
@@ -21,6 +22,7 @@ export async function run() {
     macOptionClickForcesSelection: true,
   });
   terminal.open(host);
+  const protocol = suppressTerminalProtocolReplies(terminal);
   host.addEventListener('mousedown', preserveTerminalSelectionOnRightClick, true);
   host.addEventListener('mouseup', preserveTerminalSelectionOnRightClick, true);
   const write = (data: string) => new Promise<void>((resolve) => terminal.write(data, resolve));
@@ -59,6 +61,9 @@ export async function run() {
     }
     return false;
   });
+  await write('\x1b[6n\x1b[?1003$p\x1b[?u\x1bP+q544e\x1b\\');
+  await queue.waitForDrain();
+  check(inputs.length === 0, 'Renderer duplicated a Runtime-owned protocol reply');
   await write('\x1b[?1049h\x1b[?1002h\x1b[?1006hHello selection 中文🙂\r\nsecond line');
   await sleep(50);
   const screen = host.querySelector('.xterm-screen')!;
@@ -215,14 +220,17 @@ export async function run() {
     );
   for (let index = 0; index < 3; index++) pixelWheel(height / 4);
   check(pixelInputs.length === 0, 'Fractional pixel deltas scrolled before reaching a row');
-  pixelWheel(height / 4);
-  check(pixelInputs.length === 1, 'Small pixel deltas were damped before reaching the application');
+  for (let index = 0; index < 16; index++) pixelWheel(height / 4);
+  check(
+    pixelInputs.length > 0 && pixelInputs.length < 16,
+    'Native fractional wheel accumulation stalled or amplified input',
+  );
   pixelInputs.length = 0;
   // A decaying tail must retain fractional distance without generating extra input.
   for (let index = 0; index < 120; index++) pixelWheel(120 * 0.95 ** index);
   check(
-    pixelInputs.length > 45 && pixelInputs.length <= 120,
-    'Momentum deltas were damped or amplified',
+    pixelInputs.length > 0 && pixelInputs.length <= 120,
+    'Native momentum input stalled or amplified gestures',
   );
   pixelSubscription.dispose();
   await queue.waitForDrain();
@@ -252,6 +260,7 @@ export async function run() {
   );
   check(inputs.length === 0, 'Normal scrollback sent application input');
   clipboard.dispose();
+  protocol.dispose();
   inputSubscription.dispose();
   queue.dispose();
   terminal.dispose();

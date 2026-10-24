@@ -1486,7 +1486,13 @@ export class TerminalManager {
           throw fallbackError;
         }
       }
-      const model = new HeadlessTerminalModel(input.cols, input.rows);
+      let managed!: ManagedSession;
+      const model = new HeadlessTerminalModel(input.cols, input.rows, {
+        kittyKeyboard: process.platform !== 'win32' || input.target.kind !== 'local',
+        respond: (data) => {
+          if (managed?.session.state === 'running') processHandle.write(data);
+        },
+      });
       // A Provider-native resume redraws its own conversation. Replaying the old
       // terminal ANSI first would duplicate the complete TUI and its transcript.
       if (priorHistory)
@@ -1494,7 +1500,6 @@ export class TerminalManager {
       if (providerLaunchFailureMessage) {
         await model.write(`\x1b[33m${providerLaunchFailureMessage}\x1b[0m\r\n`);
       }
-      let managed!: ManagedSession;
       const flow = new TerminalOutputFlow({
         sessionId,
         publishData: (event) => this.events.publish(event),
@@ -1615,7 +1620,7 @@ export class TerminalManager {
               bytes: reservedBytes,
               elapsedMs: performance.now() - receivedAt,
             });
-            await model.write(data);
+            await model.write(data, { respond: true });
             terminalTrace?.record('runtime-parsed', {
               sessionId: managed.session.id,
               bytes: reservedBytes,

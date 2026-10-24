@@ -141,3 +141,19 @@ live Portal between documents and checks hover dismissal, pointer release/focus,
 and scroll dismissal. It does not show or focus a native window and is kept out of
 the routine unit suite. Run it after changing Tooltip host bindings or the Radix
 Tooltip patch.
+
+## Terminal TUI streaming (visible, opt-in)
+
+With the fixture Vite server on port 5197 and a locally installed Claude CLI:
+
+```sh
+HEARTH_RUN_WINDOW_TESTS=1 apps/desktop/node_modules/.bin/electron apps/desktop/test/detached-tabs-ui.electron.cjs --terminal-tui
+```
+
+This runs the production Terminal tab and Preload against an isolated PTY, headless model,
+operation queue, and flow controller. Main IPC handlers are fixture adapters, not the full
+Runtime supervisor. A local mock API streams 600 lines through the real CLI with an isolated
+configuration and disabled hooks; no paid model request is made. Native mouse events verify
+scrolling and nonempty application selection during output, after completion, after tab
+restoration, and after select-all/clear as a control. Results and a screenshot are saved in
+the printed temporary directory. This does not prove physical trackpad or OS IME behavior.

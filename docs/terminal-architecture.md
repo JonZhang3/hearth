@@ -90,7 +90,8 @@ Each session has a monotonically increasing output sequence.
 
 PTY output is reserved for flow control before asynchronous model work, then applied in one ordered Runtime queue to the headless model, history, and Renderer flow. xterm ACKs only after parsing completes.
 
-Sequence gaps, queue overflow, initial attachment, and visibility restoration trigger `terminal.snapshotRequired`. Renderer discards discontinuous incremental output, applies the authoritative snapshot, ACKs `throughSequence`, and then accepts only later events. Snapshot ACK removes covered pending and in-flight credit.
+Sequence gaps, queue overflow, initial attachment, and visibility restoration trigger `terminal.snapshotRequired`. Renderer discards discontinuous incremental output, applies the authoritative snapshot, ACKs `throughSequence`, and then accepts only later events. Snapshot ACK removes covered pending and in-flight credit. Snapshots preserve mouse encoding
+(SGR or pixel SGR) as well as tracking, so restored application input retains its negotiated format.
 
 `terminal.clear` serializes with PTY output, clears the headless model, output flow, persisted pane history, PTY display, and Renderer through-sequence boundary so a later mount cannot restore pre-clear output.
 
@@ -188,30 +189,38 @@ A failed input batch is never retried automatically, and queued input for that s
 Provider readiness waits for all outstanding input acknowledgments.
 
 Runtime coalesces adjacent output up to 64 KiB without crossing snapshot, clear, resize, or exit
-operations. The pinned headless parser uses a guarded synchronous entry; absence falls back to
-asynchronous parsing, while parser exceptions are never retried on partially applied state.
-Parsing failure marks the session failed. Output drains yield through `setImmediate` after a 4ms
-slice. Flow reservations still cover all pending bytes, and only parsed output enters delivery.
+operations. Headless parsing uses the public asynchronous write callback. Parsing failure marks
+the session failed. Output drains yield through `setImmediate` after a 4ms slice; flow reservations
+cover all pending bytes, and only parsed output enters delivery.
 
-Renderer output shares a MessageChannel scheduler. Visible panes have priority, equal-priority
-panes rotate, and a turn admits at most eight 16 KiB writes or 4ms of scheduling work. Each pane
-has one parser batch in flight. Credits are returned after parsing, not when a batch is queued.
-Snapshot replacement invalidates queued callbacks before waiting for the old parser to settle.
+Renderer submits ordinary writes directly to xterm's ordered parser queue. Runtime owns batching
+and backpressure; there is no second cross-pane scheduler or output splitting layer. Credits are
+returned only after parsing. Snapshot replacement invalidates old callbacks before waiting for
+the parser to settle. Clear and snapshot operations retain their parser barriers and generation checks.
 A visible parser stalled for two seconds triggers one snapshot recovery attempt per mounted view;
-a repeated failure is reported instead of causing an unbounded remount loop.
+a repeated failure is reported rather than starting an unbounded recovery loop.
 
-Pixel trackpad distance maps linearly to terminal rows with fractional carry and immediate direction
-changes. Line/page events retain their declared units; legacy wheelDeltaY is not a device detector.
-Each gesture passes through xterm once for protocol encoding and coordinates; its synchronous
-input report is repeated as a single batch without dispatching a DOM event per row. Normal scrollback and Shift-wheel remain xterm-owned.
+Runtime answers secondary device attributes, cursor/status, mode, keyboard and terminal capability queries
+from live PTY output. Replay never sends replies. The Renderer suppresses those queries while
+continuing to parse mode changes. Color queries (including CSI ? 996 n) remain view-owned to match the displayed theme.
+Primary device attributes (DA1) also remain view-owned: applications use that reply as a query
+barrier, so it must not overtake an earlier color reply from the Renderer;
+OSC 52 writes retain live-view and clipboard-size checks, and clipboard reads are never answered.
+Provider readiness still requires an applied initial grid, independently of query ownership.
 
-Desktop platforms attempt WebGL after geometry settles. Context loss or attachment failure falls
+Mouse input, pixel-delta accumulation, application scrolling and native selection use xterm's
+built-in behavior. There is no Provider-specific wheel budget or synthetic report replay.
+Layout uses FitAddon on measurable hosts, forwarding only changed grids to the PTY. Visibility
+and window focus restoration fit and refresh immediately and once on the next frame; no grid
+stability sampling or quiet-period timer delays ordinary layout changes.
+
+Desktop platforms attempt WebGL after the first measurable fit. Context loss or attachment failure falls
 back to DOM for that mounted view. Visible reveal flushes observer-parked resize work before
 requesting a repaint. Ordinary writes retain xterm's dirty-row rendering and DEC 2026 synchronized
 output handling, including its one-second incomplete-frame safety timeout. Private compatibility
 access is isolated and must be revalidated when updating xterm.
 
-Run `node scripts/test-terminal-rendering.cjs` for an isolated Electron + utilityProcess + PTY
+Run `HEARTH_RUN_WINDOW_TESTS=1 node scripts/test-terminal-rendering.cjs` for an isolated Electron + utilityProcess + PTY
 smoke test. It measures synthetic wheel-to-render-callback latency and Runtime parsing, verifies
 balanced scrolling, hidden resize/reveal, and forced WebGL context-loss fallback. A second stream
 sends 120 pixel gestures at 4ms intervals with 80 rows per gesture, checks intermediate drawing
@@ -219,20 +228,12 @@ and final position, and measures event handling and frame gaps. It writes JSON r
 screenshot to a printed temporary directory. The smoke test does not send Provider
 prompts and does not substitute for long-conversation testing in a Provider TUI.
 
-Claude application-owned mouse scrolling additionally uses an input budget of eight reports per
-8ms and at most sixteen pending reports. Small gestures pass immediately when the input path is
-idle. Excess distance is intentionally coalesced under load instead of preserving an unbounded
-catch-up queue. Pending wheel input expires after 50ms without a gesture and is discarded on
-keyboard/pointer input, direction reversal, visibility loss, hydration, or session changes. It cannot
-queue behind an outstanding input RPC. Other providers and native scrollback retain their existing
-input paths. The policy is selected from the Runtime session's agent identity, not the tab title.
-
-Run `node scripts/test-terminal-provider-scroll.cjs` for a real locally installed Claude CLI test
-with synthetic long history, isolated configuration, disabled hooks, and no model requests. It
-exercises production wheel/input/output helpers and headless parsing through an independent
-Electron utility process, comparing ordinary and burst gestures with and without the input budget.
-Reported timings cover changing terminal rows, not just render callbacks. This fixture does not
-exercise the full React view, Main RPC path, or the user's actual trackpad/conversation.
+Run `HEARTH_RUN_WINDOW_TESTS=1 node scripts/test-terminal-provider-scroll.cjs` for a real locally
+installed Claude CLI test with synthetic long history, isolated configuration, disabled hooks,
+and no model requests. It exercises input/output helpers and headless parsing through an independent
+Electron utility process, comparing ordinary and burst gestures. Reported timings cover changing
+terminal rows, not just render callbacks. This fixture does not exercise the full React view,
+Main RPC path, or the user's actual trackpad/conversation.
 
 Run `node scripts/run-terminal-diagnostics.cjs` to open a separate full development application.
 Its Runtime data, managed worktrees, and Chromium profile are isolated from existing instances;

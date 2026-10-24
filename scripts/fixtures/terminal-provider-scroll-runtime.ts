@@ -14,7 +14,10 @@ const port = (
     };
   }
 ).parentPort;
-const model = new HeadlessTerminalModel(110, 36);
+const model = new HeadlessTerminalModel(110, 36, {
+  kittyKeyboard: true,
+  respond: (data) => child?.write(data),
+});
 const queue = new TerminalOperationQueue();
 let child: any;
 let receivedAt = 0;
@@ -45,7 +48,7 @@ port.on('message', ({ data }) => {
       const bytes = flow.reserve(text);
       queue.enqueueOutput(text, bytes, async (batch, reserved) => {
         try {
-          await model.write(batch);
+          await model.write(batch, { respond: true });
           receivedAt = at;
           flow.commit(batch, reserved);
         } catch (error) {

@@ -98,7 +98,7 @@ if (!process.versions.electron) {
   const helperDirectory = path.join(root, 'apps/desktop/src/renderer/features/terminal');
   fs.writeFileSync(
     path.join(directory, 'renderer.ts'),
-    ['terminal-input', 'terminal-output-scheduler']
+    ['terminal-input', 'terminal-output-scheduler', 'terminal-compatibility']
       .map((file) => `export * from ${JSON.stringify(path.join(helperDirectory, file))};`)
       .join('\n'),
   );
@@ -200,7 +200,7 @@ app
     const style=document.createElement('style');style.textContent=require('fs').readFileSync(${JSON.stringify(root + '/apps/desktop/node_modules/@xterm/xterm/css/xterm.css')},'utf8');document.head.append(style);
     document.body.style.background='#111';
     const host=document.createElement('div');document.body.append(host);
-    const terminal=new Terminal({cols:110,rows:36,fontSize:14});terminal.open(host);terminal.loadAddon(new WebglAddon());
+    const terminal=new Terminal({cols:110,rows:36,fontSize:14});terminal.open(host);helpers.suppressTerminalProtocolReplies(terminal);terminal.loadAddon(new WebglAddon());
     let failure;let bytes=0;let sentReports=0;let runtimeMax=0;let active=false;let samples=[];let started=0;let previousAt=0;let lastMarker;let latestInput=0;let latencies=[];let runtimeSamples=[];let queueSamples=[];
     const input=new helpers.TerminalInputQueue((_id,data)=>{sentReports+=(data.match(/\\x1b\\[<6[45];/g)||[]).length;return ipcRenderer.invoke('test:write',data)},()=>true,error=>{failure=String(error)},4);
     const inputSubscription=terminal.onData(data=>input.enqueue('test',data));
