@@ -225,8 +225,8 @@ describe('Chat Timeline', () => {
 
     expect(buildChatTimeline(value).map(({ type }) => type)).toEqual([
       'working',
-      'thinking',
       'activity',
+      'thinking',
     ]);
     expect(
       buildChatTimeline(value).find(
@@ -801,6 +801,7 @@ describe('Chat Timeline', () => {
       'message',
       'working',
       'activity',
+      'thinking',
     ]);
   });
 
@@ -1010,6 +1011,94 @@ describe('Chat Timeline', () => {
       'working',
       'thinking',
     ]);
+  });
+
+  test('keeps a trailing indicator through response, reasoning and tool transitions', () => {
+    const value = snapshot('running');
+    const at = '2026-09-04T00:00:00.000Z';
+    const response = ChatMessageSchema.parse({
+      id: 'response',
+      threadId,
+      turnId,
+      ordinal: 1,
+      role: 'assistant',
+      content: '',
+      status: 'streaming',
+      createdAt: at,
+      updatedAt: at,
+    });
+    value.messages = [response];
+    const project = createChatTimelineProjector();
+    const thinking = () =>
+      project({ ...value, messages: [...value.messages] }, { turnProgress: true }).filter(
+        (row) => row.type === 'thinking',
+      );
+    expect(thinking()).toHaveLength(1);
+
+    value.messages = [{ ...response, content: 'Checking the project' }];
+    expect(thinking()).toHaveLength(0);
+    value.messages = [{ ...value.messages[0]!, status: 'done' }];
+    expect(thinking()).toHaveLength(1);
+
+    value.messages.push({
+      ...response,
+      id: 'reasoning',
+      ordinal: 2,
+      stream: 'reasoning',
+      content: 'Inspect files',
+    });
+    value.activities = [
+      ChatActivitySchema.parse({
+        id: 'tool',
+        threadId,
+        turnId,
+        ordinal: 3,
+        kind: 'tool',
+        title: 'Read',
+        eventType: 'tool.started',
+        status: 'running',
+        payload: {},
+        createdAt: at,
+        updatedAt: at,
+      }),
+    ];
+    const rows = project({ ...value, messages: [...value.messages] }, { turnProgress: true });
+    expect(rows.at(-1)?.type).toBe('thinking');
+    expect(rows.some((row) => row.type === 'tool-group')).toBe(true);
+    expect(thinking()).toHaveLength(1);
+
+    value.messages.push({
+      ...response,
+      id: 'next-response',
+      ordinal: 4,
+      content: 'Found the entry point',
+    });
+    expect(thinking()).toHaveLength(0);
+    value.messages = value.messages.map((message) => ({ ...message, status: 'done' }));
+    expect(thinking()).toHaveLength(1);
+    value.thread = { ...value.thread, status: 'idle', activeTurnId: null, latestTurn: null };
+    expect(thinking()).toHaveLength(0);
+  });
+
+  test('does not let an earlier physical Turn suppress a continuation indicator', () => {
+    const value = snapshot('running');
+    const at = '2026-09-04T00:00:00.000Z';
+    value.messages = [
+      ChatMessageSchema.parse({
+        id: 'old-response',
+        threadId,
+        turnId,
+        logicalTurnId: turnId,
+        ordinal: 1,
+        role: 'assistant',
+        content: 'Earlier response',
+        status: 'streaming',
+        createdAt: at,
+        updatedAt: at,
+      }),
+    ];
+    value.thread.activeTurnId = TurnIdSchema.parse('continuation');
+    expect(buildChatTimeline(value).at(-1)?.type).toBe('thinking');
   });
 
   test('does not render a tool group when a Turn has no tool activity', () => {

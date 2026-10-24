@@ -642,6 +642,7 @@ export function buildChatTimeline(
       activity.payload.trigger === 'manual' &&
       !activity.turnId,
   );
+  let thinkingRow: Extract<ChatTimelineRow, { type: 'thinking' }> | undefined;
   if (running && !manualCompactionRunning) {
     const lastUserIndex = rows.findLastIndex(
       (row) => row.type === 'message' && row.value.role === 'user',
@@ -670,33 +671,27 @@ export function buildChatTimeline(
         (activity.kind === 'approval' || activity.kind === 'user-input') &&
         (activity.status === 'pending' || activity.status === 'running'),
     );
-    const hasVisibleActivity =
-      hasPendingInteraction ||
-      rows
-        .slice(lastUserIndex + 2)
-        .some(
-          (row) =>
-            (row.type === 'activity' &&
-              (isChatToolActivity(row.value) ||
-                row.value.kind === 'error' ||
-                row.value.kind === 'plan' ||
-                row.value.eventType === 'chat.agent.execution')) ||
-            row.type === 'tool-group' ||
-            row.type === 'turn-fold' ||
-            (row.type === 'activity' &&
-              (row.value.kind === 'approval' || row.value.kind === 'user-input') &&
-              (row.value.status === 'pending' || row.value.status === 'running')) ||
-            (row.type === 'message' &&
-              row.value.role === 'assistant' &&
-              row.value.content.length > 0),
-        );
-    if (!hasVisibleActivity)
-      rows.splice(lastUserIndex + 2, 0, {
+    // Inspect unfurled rows: disclosure state must not change whether a response is streaming.
+    const hasStreamingResponse =
+      !options.optimisticMessage &&
+      ordered.some(
+        (row) =>
+          row.type === 'message' &&
+          row.value.role === 'assistant' &&
+          row.value.stream !== 'reasoning' &&
+          row.value.status === 'streaming' &&
+          Boolean(row.value.content.trim()) &&
+          (row.value.turnId
+            ? row.value.turnId === snapshot.thread.activeTurnId
+            : row.ordinal > (rows[lastUserIndex]?.ordinal ?? -1)),
+      );
+    if (!hasPendingInteraction && !hasStreamingResponse)
+      thinkingRow = {
         id: 'thinking:active-turn',
         type: 'thinking',
         createdAt: startedAt,
-        ordinal: ordinal + 0.01,
-      });
+        ordinal: (ordered.at(-1)?.ordinal ?? ordinal) + 0.01,
+      };
   }
   const settled = snapshot.thread?.latestTurn;
   if (
@@ -747,9 +742,12 @@ export function buildChatTimeline(
       : snapshot.thread?.activeTurnId
     : undefined;
   const projected = toolGroupPreviewActivities(grouped, activeTurnId);
-  return options.turnProgress
+  const result = options.turnProgress
     ? placeTurnProgress(projected, activeChatTaskTurn(snapshot), options.dockActiveTasks)
     : projected;
+  // Append after all grouping and plan placement so the live indicator stays at the tail.
+  if (thinkingRow) result.push(thinkingRow);
+  return result;
 }
 
 function sameToolSummary(left: ChatToolGroupSummary, right: ChatToolGroupSummary): boolean {
