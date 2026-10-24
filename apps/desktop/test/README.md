@@ -130,7 +130,7 @@ settings. The headless tests cover interpolation, cancellation, coordinate
 conversion and exclusion regions. They do not prove Windows native input or
 Linux compositor behavior; Wayland in particular controls window positioning.
 
-## Tooltip cross-document regression (hidden window)
+## Tooltip and HoverCard focus regression (hidden window)
 
 ```sh
 bun run test:tooltip-host
@@ -138,9 +138,12 @@ bun run test:tooltip-host
 
 This uses a hidden Electron window and a same-origin child document. It moves one
 live Portal between documents and checks hover dismissal, pointer release/focus,
-and scroll dismissal. It does not show or focus a native window and is kept out of
-the routine unit suite. Run it after changing Tooltip host bindings or the Radix
-Tooltip patch.
+and scroll dismissal. Controlled and uncontrolled Tooltip/HoverCard cases also
+cover window-blur dismissal, restored child-button focus, pending opens, fresh
+keyboard/pointer interaction, and host isolation. Window focus events are synthetic;
+this does not prove native application switching. It does not show or focus a native
+window and is kept out of the routine unit suite. Run it after changing shared hint
+focus behavior, Tooltip host bindings, or the Radix Tooltip patch.
 
 ## Terminal TUI streaming (visible, opt-in)
 

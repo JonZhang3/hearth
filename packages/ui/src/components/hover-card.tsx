@@ -1,14 +1,28 @@
 import { useHostEnvironment } from '@hearth/ui/lib/host-environment';
+import {
+  preventRestoredOverlayFocus,
+  useTransientOverlay,
+} from '@hearth/ui/hooks/use-transient-overlay';
 import * as React from 'react';
 import * as HoverCardPrimitive from '@radix-ui/react-hover-card';
 import { cn } from '@hearth/ui/lib/utils';
 
 function HoverCard({ ...props }: React.ComponentProps<typeof HoverCardPrimitive.Root>) {
-  return <HoverCardPrimitive.Root data-slot="hover-card" {...props} />;
+  const state = useTransientOverlay(props);
+  return <HoverCardPrimitive.Root data-slot="hover-card" {...props} {...state} />;
 }
 
 function HoverCardTrigger({ ...props }: React.ComponentProps<typeof HoverCardPrimitive.Trigger>) {
-  return <HoverCardPrimitive.Trigger data-slot="hover-card-trigger" {...props} />;
+  return (
+    <HoverCardPrimitive.Trigger
+      data-slot="hover-card-trigger"
+      {...props}
+      onFocus={(event) => {
+        props.onFocus?.(event);
+        preventRestoredOverlayFocus(event);
+      }}
+    />
+  );
 }
 
 function HoverCardContent({

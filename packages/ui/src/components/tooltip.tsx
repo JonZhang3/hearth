@@ -1,4 +1,8 @@
 import { useHostEnvironment } from '@hearth/ui/lib/host-environment';
+import {
+  preventRestoredOverlayFocus,
+  useTransientOverlay,
+} from '@hearth/ui/hooks/use-transient-overlay';
 import * as React from 'react';
 import * as TooltipPrimitive from '@radix-ui/react-tooltip';
 
@@ -19,11 +23,23 @@ function TooltipProvider({
 
 function Tooltip({ ...props }: React.ComponentProps<typeof TooltipPrimitive.Root>) {
   const { document } = useHostEnvironment();
-  return <TooltipPrimitive.Root data-slot="tooltip" {...props} ownerDocument={document} />;
+  const state = useTransientOverlay(props);
+  return (
+    <TooltipPrimitive.Root data-slot="tooltip" {...props} {...state} ownerDocument={document} />
+  );
 }
 
 function TooltipTrigger({ ...props }: React.ComponentProps<typeof TooltipPrimitive.Trigger>) {
-  return <TooltipPrimitive.Trigger data-slot="tooltip-trigger" {...props} />;
+  return (
+    <TooltipPrimitive.Trigger
+      data-slot="tooltip-trigger"
+      {...props}
+      onFocus={(event) => {
+        props.onFocus?.(event);
+        preventRestoredOverlayFocus(event);
+      }}
+    />
+  );
 }
 
 function TooltipContent({
