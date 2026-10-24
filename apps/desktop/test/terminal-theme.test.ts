@@ -10,7 +10,6 @@ import {
   terminalRgbaToHex,
   terminalThemeWithBackground,
 } from '../src/renderer/features/terminal/terminal-theme';
-import { SCROLLBAR_TRACK_SIZE } from '../src/renderer/theme/scrollbar-state';
 
 describe('Terminal appearance', () => {
   test('keeps Chinese fallbacks after monospaced Terminal fonts', () => {
@@ -89,46 +88,6 @@ describe('Terminal appearance', () => {
     // xterm only parses Hex; the palette values themselves belong to the theme.
     expect(css).toMatch(/:root\s*\{[\s\S]*?--background:\s*#[0-9a-f]{6};/i);
     expect(css).toMatch(/\.dark\s*\{[\s\S]*?--background:\s*#[0-9a-f]{6};/i);
-  });
-
-  test('defines readable selection tokens for both color modes', () => {
-    const css = fs.readFileSync(
-      new URL('../../../packages/ui/src/styles/globals.css', import.meta.url),
-      'utf8',
-    );
-    expect(css).toMatch(
-      /:root\s*\{[\s\S]*?--selection:\s*color-mix\(in srgb, var\(--primary\) 40%, transparent\);/,
-    );
-    expect(css).toMatch(
-      /:root\s*\{[\s\S]*?--selection-inactive:\s*color-mix\(in srgb, var\(--primary\) 24%, transparent\);/,
-    );
-    expect(css).toMatch(
-      /\.dark\s*\{[\s\S]*?--selection:\s*color-mix\(in srgb, var\(--primary\) 56%, transparent\);/,
-    );
-    expect(css).toMatch(
-      /\.dark\s*\{[\s\S]*?--selection-inactive:\s*color-mix\(in srgb, var\(--primary\) 32%, transparent\);/,
-    );
-  });
-
-  test('uses the shared xterm scrollbar appearance', () => {
-    const theme = getBuiltinTerminalTheme('hearth-dark');
-    expect(SCROLLBAR_TRACK_SIZE).toBe(12);
-    expect(theme.scrollbarSliderBackground).toBeUndefined();
-    expect(theme.scrollbarSliderHoverBackground).toBeUndefined();
-    expect(theme.scrollbarSliderActiveBackground).toBeUndefined();
-    expect(theme.overviewRulerBorder).toBe('transparent');
-  });
-
-  test('keeps patched and already-mounted beta scrollbars on the shared track size', () => {
-    const css = fs.readFileSync(new URL('../src/renderer/index.css', import.meta.url), 'utf8');
-    expect(css).toMatch(/\.terminal-host \.xterm-viewport\s*\{[\s\S]*?overflow:\s*hidden;/);
-    expect(css).toContain(':is(.xterm-scrollbar.xterm-vertical, .scrollbar.vertical)');
-    expect(css).toContain(':is(.xterm-visible, .visible)');
-    expect(css).toMatch(
-      /\.xterm-scrollable-element[\s\S]*?width:\s*var\(--scrollbar-track-size\) !important;/,
-    );
-    expect(css).toContain('border-radius: var(--scrollbar-thumb-radius);');
-    expect(css).toContain(':is(:active, .xterm-active, .active)');
   });
 
   test('execution identity ignores equivalent persistence clones', () => {

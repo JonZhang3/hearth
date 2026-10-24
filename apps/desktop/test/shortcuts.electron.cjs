@@ -1,3 +1,4 @@
+require('../../../scripts/require-window-tests.cjs')();
 // Start Renderer Vite on 5174. Bundle BrowserGuestManager and application-menu with Bun,
 // then provide their paths in HEARTH_SHORTCUT_TEST_MANAGER and HEARTH_SHORTCUT_TEST_MENU.
 const { app, BrowserWindow, ipcMain, Menu } = require('electron');

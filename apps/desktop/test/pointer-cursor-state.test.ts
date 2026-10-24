@@ -1,4 +1,3 @@
-import fs from 'node:fs';
 import { describe, expect, test } from 'bun:test';
 
 import {
@@ -42,24 +41,5 @@ describe('Renderer pointer cursor preference', () => {
 
     expect(root.dataset.pointerCursor).toBe('disabled');
     expect(storage.values.get(POINTER_CURSOR_STORAGE_KEY)).toBe('false');
-  });
-
-  test('targets enabled semantic controls while preserving specialized cursors', () => {
-    const rendererCss = fs.readFileSync(
-      new URL('../src/renderer/index.css', import.meta.url),
-      'utf8',
-    );
-
-    expect(rendererCss).toContain('@layer base {');
-    expect(rendererCss).toContain('html[data-pointer-cursor="enabled"]');
-    expect(rendererCss).toContain('button:not(:disabled)');
-    expect(rendererCss).toContain('[role="menuitem"]');
-    expect(rendererCss).toContain('[role="treeitem"]');
-    expect(rendererCss).toContain(
-      ':not(:disabled):not([aria-disabled="true"]):not([data-disabled])',
-    );
-    expect(rendererCss).toContain('cursor: pointer;');
-    expect(rendererCss).toContain('cursor: col-resize;');
-    expect(rendererCss).toContain('cursor: row-resize;');
   });
 });

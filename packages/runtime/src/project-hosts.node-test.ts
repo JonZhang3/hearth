@@ -497,7 +497,11 @@ test('remote Script execution carries the local command under the host Project i
       }),
     );
     const forwarded = fixture.requests.find((request) => request.method === 'script.run');
-    assert.deepEqual(forwarded?.params.definition, { ...definition, projectId: 'host-project' });
+    assert.deepEqual(forwarded?.params.definition, {
+      ...definition,
+      projectId: 'host-project',
+      workingDirectory: '.',
+    });
     assert.equal(fixture.storage.getScript(definition.id)?.projectId, projectId);
     assert.equal((result?.result as { run: { projectId: string } }).run.projectId, projectId);
     assert.deepEqual(fixture.gateway.terminals(), []);

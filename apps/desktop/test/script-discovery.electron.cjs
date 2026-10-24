@@ -1,3 +1,4 @@
+require('../../../scripts/require-window-tests.cjs')();
 const { app, BrowserWindow } = require('electron');
 const { mkdtempSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');

@@ -1,3 +1,4 @@
+require('../../../scripts/require-window-tests.cjs')();
 // Start the desktop Vite server on port 5197 before running this fixture.
 const { app, BrowserWindow, webContents, ipcMain } = require('electron');
 const path = require('node:path');

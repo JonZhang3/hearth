@@ -1,3 +1,4 @@
+require('./require-window-tests.cjs')();
 // Exercises terminal mouse, keyboard and clipboard protocols in an isolated Electron window.
 const fs = require('node:fs');
 const os = require('node:os');

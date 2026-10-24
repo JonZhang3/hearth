@@ -88,9 +88,17 @@ bun build apps/desktop/src/preload/index.ts --target=node --format=cjs --externa
 
 Run each entry with the signed development Electron binary under `apps/desktop/.electron-dev` created by the development launcher:
 
+These visible checks require `HEARTH_RUN_WINDOW_TESTS=1`; otherwise they report
+`SKIPPED` before starting. Run them only for explicit performance investigation
+or release verification, not after ordinary UI changes.
+
 - `apps/desktop/test/file-preview.electron.cjs`
 - `apps/desktop/test/performance.electron.cjs`
-- `apps/desktop/test/chat-scroll.electron.cjs`
-- `apps/desktop/test/chat-workspace-retention.electron.cjs`
+
+For scroll and Workspace retention behavior, use the shared hidden-window launcher
+on demand: `bun run test:ui chat-scroll` or
+`bun run test:ui chat-workspace-retention`. These are not part of routine checks;
+see `apps/desktop/test/README.md`. Keep the performance fixture separate so its
+foreground measurement conditions remain unchanged.
 
 The resource-monitor fixture has its additional build commands at the top of `apps/desktop/test/resource-monitor.electron.cjs`. Use isolated fixtures rather than real Provider conversations for repeatable regression checks.

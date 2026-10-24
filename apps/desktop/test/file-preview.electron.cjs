@@ -1,3 +1,4 @@
+require('../../../scripts/require-window-tests.cjs')();
 // Build file-preview.runtime.ts, runtime-client.ts, and preload/index.ts into .vite/resource-test first.
 const { app, BrowserWindow, utilityProcess, MessageChannelMain, ipcMain } = require('electron');
 const { mkdtempSync, writeFileSync, rmSync } = require('node:fs');

@@ -1,4 +1,3 @@
-import fs from 'node:fs';
 import { describe, expect, test } from 'bun:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -75,21 +74,5 @@ describe('Chat Markdown code blocks', () => {
         children: [{ type: 'text', value: 'plain preformatted text' }],
       }),
     ).toBeUndefined();
-  });
-
-  test('isolates the CodeBlock surface from message bubble descendant styles', () => {
-    const chatMarkdownSource = fs.readFileSync(
-      new URL('../src/renderer/features/chat/chat-markdown.tsx', import.meta.url),
-      'utf8',
-    );
-    const codeBlockSource = fs.readFileSync(
-      new URL('../../../packages/ui/src/components/agents/code-block.tsx', import.meta.url),
-      'utf8',
-    );
-
-    expect(chatMarkdownSource).toContain("'not-prose my-4'");
-    expect(codeBlockSource).toContain('data-slot="code-block"');
-    expect(codeBlockSource).toContain('!m-0 !rounded-none !bg-transparent !p-0');
-    expect(codeBlockSource).toContain('!rounded-none !bg-transparent !p-0 !text-[length:inherit]');
   });
 });

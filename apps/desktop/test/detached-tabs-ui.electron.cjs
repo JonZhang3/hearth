@@ -1,12 +1,7 @@
-// Visible window automation is opt-in; use test:tabs for routine headless regression.
-if (process.env.HEARTH_RUN_WINDOW_TESTS !== '1') {
-  console.log(
-    'Skipped visible window tests. Use bun run test:tabs:native, test:tabs:spaces or test:tabs:ui.',
-  );
-  process.exit(0);
-}
+require('../../../scripts/require-window-tests.cjs')();
 // Requires the desktop Vite server at http://127.0.0.1:5197.
 // Run without concurrent builds or source edits: Fast Refresh intentionally recreates effects.
+const stress = process.argv.includes('--stress');
 const { app, BrowserWindow, ipcMain } = require('electron');
 const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
@@ -171,11 +166,15 @@ app
       delayNextDraft = false,
       finishContextSave,
       created = 0,
-      checks = 0;
-    const timeout = setTimeout(() => {
-      console.error('Timed out', errors);
-      app.exit(1);
-    }, 120000);
+      checks = 0,
+      windowCycles = 0;
+    const timeout = setTimeout(
+      () => {
+        console.error('Timed out', errors);
+        app.exit(1);
+      },
+      stress ? 180000 : 120000,
+    );
     const main = new BrowserWindow({
       show: false,
       width: 1000,
@@ -622,7 +621,14 @@ app
       for (const tabId of ['chat', 'terminal']) {
         console.log('Checking shared', tabId);
         const target = { workspaceId, tabId };
-        for (let cycle = 0; cycle < 20; cycle++) {
+        // Named scenarios preserve ordering dependencies without tying behavior to stress counts.
+        const scenarios =
+          tabId === 'chat'
+            ? ['editor', 'undo', 'workspace']
+            : ['baseline', 'menus', 'workspace', 'dialog-return'];
+        const runCycle = async (scenario) => {
+          console.log('Scenario:', tabId, scenario);
+          windowCycles++;
           await run(`window.fixture.open(${JSON.stringify(target)})`);
           await wait(30);
           const child = BrowserWindow.getAllWindows().find((window) => window !== main);
@@ -657,7 +663,7 @@ app
             JSON.stringify(inspect),
           );
           checks++;
-          if (cycle === 0 && tabId === 'chat') {
+          if (scenario === 'editor') {
             if (process.platform === 'win32') {
               child.maximize();
               await wait(250);
@@ -813,7 +819,7 @@ app
               );
             checks++;
           }
-          if (cycle === 3) {
+          if (scenario === 'workspace') {
             await run(`window.fixture.store.setState(state=>{
             const old=state.workspaceSession, id='fixture-other';
             return { projects:state.projects.map(project=>({...project,workspaces:[...project.workspaces,{...project.workspaces[0],id,bindingId:undefined,displayName:'Other workspace'}]})),
@@ -946,7 +952,7 @@ app
               checks += 3;
             }
           }
-          if (tabId === 'chat' && cycle === 0) {
+          if (scenario === 'editor') {
             await run("window.fixture.edit('First draft')");
             await wait(50);
             await run("window.fixture.edit('Second draft')");
@@ -954,7 +960,7 @@ app
             assert.equal(await run('window.fixture.editorText()'), 'Second draft');
             checks++;
           }
-          if (tabId === 'chat' && cycle === 1) {
+          if (scenario === 'undo') {
             assert.equal(await run('window.fixture.editorText()'), 'Second draft');
             checks++;
             await run('window.fixture.undo()');
@@ -962,7 +968,7 @@ app
             assert.equal(await run('window.fixture.editorText()'), 'First draft');
             checks++;
           }
-          if (cycle === 2 && tabId === 'terminal') {
+          if (scenario === 'menus') {
             await checkMenuKeyboardNavigation(child);
             await checkOutsideMenuClick(child);
             await child.webContents.executeJavaScript(
@@ -1065,22 +1071,22 @@ app
             assert.ok(await run("!document.querySelector('[data-sonner-toaster]')"));
             checks++;
           }
-          if (cycle === 1)
+          if (scenario === 'undo' || scenario === 'baseline')
             fs.writeFileSync(
               path.join(require('node:os').tmpdir(), `hearth-shared-${tabId}.png`),
               (await child.webContents.capturePage()).toPNG(),
             );
-          if (tabId === 'terminal' && cycle === 4) await openTerminalTitle(child);
+          if (scenario === 'dialog-return') await openTerminalTitle(child);
           await manager.restore(target, true);
           assert.equal(manager.size, 0);
           checks++;
-          if (tabId === 'terminal' && cycle === 4) {
+          if (scenario === 'dialog-return') {
             await checkModalState(main, true);
             await checkDialogFocus(main);
             await dismissWithEscape(main);
             await checkModalState(main, false);
           }
-          if (tabId === 'terminal' && cycle === 2) {
+          if (scenario === 'menus') {
             await checkMenuKeyboardNavigation(main);
             await checkOutsideMenuClick(main);
             main.focus();
@@ -1097,7 +1103,7 @@ app
             await wait(250);
           }
 
-          if (tabId === 'chat' && cycle === 0) {
+          if (scenario === 'editor') {
             await run(`document.querySelector('button[aria-label="Agent and model"]').click()`);
             await wait(150);
             assert.ok(
@@ -1117,6 +1123,11 @@ app
             ),
           );
           checks++;
+        };
+        for (const scenario of scenarios) await runCycle(scenario);
+        // Repetition checks adoption and restoration only; interactions already ran above.
+        if (stress) {
+          for (let iteration = 0; iteration < 20; iteration++) await runCycle('retention');
         }
       }
       thread.messageCount = 0;
@@ -1242,7 +1253,7 @@ app
       );
       checks++;
       console.log(
-        `Shared Tab UI regression: ${checks} checks passed (${created - initialAttachments} PTY reattaches during 40 native window cycles).`,
+        `Shared Tab UI regression: ${checks} checks passed (${created - initialAttachments} PTY reattaches during ${windowCycles} scenario/stress window cycles).`,
       );
       if (errors.length) console.log('Renderer warnings:', errors);
     } finally {

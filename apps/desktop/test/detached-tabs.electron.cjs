@@ -1,10 +1,4 @@
-// Visible window automation is opt-in; use test:tabs for routine headless regression.
-if (process.env.HEARTH_RUN_WINDOW_TESTS !== '1') {
-  console.log(
-    'Skipped visible window tests. Use bun run test:tabs:native, test:tabs:spaces or test:tabs:ui.',
-  );
-  process.exit(0);
-}
+require('../../../scripts/require-window-tests.cjs')();
 // Native capabilities are issued to the trusted opener; children never receive business state.
 const { app, BrowserWindow } = require('electron');
 const { execFileSync } = require('node:child_process');

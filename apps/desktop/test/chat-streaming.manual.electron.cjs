@@ -1,6 +1,9 @@
-// Run with the desktop Electron binary after starting Vite on port 5174.
+require('../../../scripts/require-window-tests.cjs')();
+// Manual demo only: inspect Replay/Burst/Stop visually; no automatic PASS/FAIL result.
+// Start Vite on port 5174, then use bun run demo:chat-streaming.
 const { app, BrowserWindow } = require('electron');
-app.setName('Hearth Streaming Fixture');
+app.setName('Hearth Streaming Demo');
+console.log('MANUAL DEMO: use Replay/Burst/Stop; close the window when finished.');
 app.whenReady().then(() => {
   const window = new BrowserWindow({
     width: 1100,

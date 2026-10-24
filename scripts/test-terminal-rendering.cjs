@@ -1,3 +1,4 @@
+require('./require-window-tests.cjs')();
 // Runs a real PTY/utilityProcess/rendering smoke test without opening the user's application data.
 const path = require('node:path');
 const os = require('node:os');

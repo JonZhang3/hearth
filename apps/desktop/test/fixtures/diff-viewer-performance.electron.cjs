@@ -1,3 +1,4 @@
+require('../../../../scripts/require-window-tests.cjs')();
 const { app, BrowserWindow } = require('electron');
 // Run against the Vite fixture server. Timing is diagnostic, not a hardware-dependent pass threshold.
 const fs = require('node:fs'),

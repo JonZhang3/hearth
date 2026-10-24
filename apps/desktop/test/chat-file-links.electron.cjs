@@ -1,3 +1,4 @@
+require('../../../scripts/require-window-tests.cjs')();
 // Uses real Renderer, Preload and FileManager transport with isolated fixture directories.
 const { app, BrowserWindow, utilityProcess, MessageChannelMain, ipcMain } = require('electron');
 const { mkdtempSync, writeFileSync, rmSync, realpathSync, renameSync } = require('node:fs');

@@ -1,3 +1,4 @@
+require('../../../scripts/require-window-tests.cjs')();
 // Start Renderer Vite on port 5187, then run from the repo root:
 // apps/desktop/node_modules/.bin/electron apps/desktop/test/scripts-control.electron.cjs
 const { app, BrowserWindow } = require('electron');

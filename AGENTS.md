@@ -36,6 +36,15 @@ TypeScript/Electron desktop coding-agent application.
 - Keep read-only Pierre Diff views mounted and full-width across right Sidebar and Source Control tab switches, preserving file expansion, selection, and scroll state. Recover legacy Diff drafts in ordinary file tabs before removing their write ownership.
 - Keep application shutdown Main-owned: complete Renderer dirty-draft confirmation before Runtime teardown, ignore Runtime `SIGINT`, and reserve Runtime `SIGTERM` for graceful Main-controlled shutdown.
 
+## Testing
+
+- Add tests for meaningful behavior, failure paths, and confirmed regressions, especially persistence, concurrency, lifecycle, and security boundaries. A small feature does not automatically need a new test.
+- Extend the existing domain suite before creating a new test file. Keep distinct runtime environments and independently useful scenarios separate.
+- Do not test copied constants, static configuration, exact copy, Tailwind classes, or source-code spelling without a concrete compatibility contract. Verify visual changes in the rendered UI when needed.
+- Prefer the smallest test layer that proves the behavior; avoid repeating the same scenario across layers unless the integration adds a distinct failure mode. Run relevant existing checks and disclose unverified behavior.
+- Routine changes use focused non-window tests and typecheck; do not launch UI automation after every change. Run only the relevant hidden DOM fixture when needed (`bun run test:ui <fixture>`). Visible window, focus, drag, and Spaces tests are reserved for explicit native verification or release checks; never include them in the default test command. See `apps/desktop/test/README.md`.
+- Visible test entries must use `scripts/require-window-tests.cjs` before side effects. Keep manual demos separate from pass/fail suites, and repeated window stress cycles behind `test:tabs:stress`; ordinary UI regression runs named behavior scenarios only.
+
 ## Visual Tokens
 
 - Build surfaces, edges, state layers, elevation, and focus rings from the Tailwind tokens in `packages/ui/src/styles/globals.css`: `bg-canvas`/`panel`/`well`/`sunken`/`raised`, `border-edge`, `bg-state-hover`/`selected`/`active`, `shadow-whisper`/`raised`/`panel`/`overlay`, and the `focus-ring` utility (`focus-ring-inset` inside clipping rows; width from `--focus-ring-width`).

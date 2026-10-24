@@ -1,0 +1,78 @@
+// Run one DOM fixture on demand; native focus and performance suites stay separate.
+const { app, BrowserWindow } = require('electron');
+const { mkdtempSync, rmSync, writeFileSync } = require('node:fs');
+const { tmpdir } = require('node:os');
+const { join } = require('node:path');
+
+const fixtures = {
+  'chat-scroll': { prefix: 'SCROLL_REGRESSION:', timeout: 60_000 },
+  'chat-workspace-retention': { prefix: 'CHAT_WORKSPACE_RETENTION:', timeout: 60_000 },
+  'chat-tool-layout': { prefix: 'TOOL_LAYOUT:', timeout: 60_000 },
+  'website-favicon': { prefix: 'WEBSITE_FAVICON:', timeout: 30_000 },
+};
+const name = process.argv[2];
+if (!Object.hasOwn(fixtures, name)) {
+  console.error(`Select one fixture: ${Object.keys(fixtures).join(', ')}`);
+  app.exit(1);
+} else {
+  const fixture = fixtures[name];
+  const directory = mkdtempSync(join(tmpdir(), 'hearth-ui-fixture-'));
+  app.setName('Hearth UI Fixture');
+  app.setPath('userData', directory);
+  let window;
+  let finished = false;
+  let handlingResult = false;
+  const timer = setTimeout(() => finish(new Error(`${name} timed out`)), fixture.timeout);
+
+  function finish(error) {
+    if (finished) return;
+    finished = true;
+    clearTimeout(timer);
+    if (error) console.error(error);
+    if (window && !window.isDestroyed()) window.destroy();
+    app.exit(error ? 1 : 0);
+  }
+
+  // Clean up after Electron releases its temporary profile.
+  app.on('quit', () => rmSync(directory, { recursive: true, force: true }));
+  app
+    .whenReady()
+    .then(async () => {
+      const visible = process.env.HEARTH_RUN_WINDOW_TESTS === '1';
+      if (!visible) app.dock?.hide();
+      window = new BrowserWindow({
+        width: name === 'website-favicon' ? 800 : 1100,
+        height: name === 'website-favicon' ? 600 : 800,
+        show: visible,
+        webPreferences: {
+          contextIsolation: true,
+          nodeIntegration: false,
+          backgroundThrottling: false,
+        },
+      });
+      window.on('closed', () => {
+        if (!finished) finish(new Error(`${name} closed before reporting a result`));
+      });
+      window.webContents.on('render-process-gone', (_event, details) => {
+        finish(new Error(`${name} renderer exited: ${details.reason}`));
+      });
+      window.webContents.on('console-message', async (event) => {
+        if (!event.message.startsWith(fixture.prefix) || handlingResult || finished) return;
+        const result = event.message.slice(fixture.prefix.length);
+        if (!/^(PASS|FAIL)(?:\s|$)/.test(result)) return;
+        handlingResult = true;
+        console.log(event.message);
+        try {
+          if (process.env.HEARTH_TEST_SCREENSHOT) {
+            const screenshot = await window.webContents.capturePage();
+            writeFileSync(process.env.HEARTH_TEST_SCREENSHOT, screenshot.toPNG());
+          }
+          finish(result.startsWith('PASS') ? undefined : new Error(event.message));
+        } catch (error) {
+          finish(error);
+        }
+      });
+      await window.loadURL(`http://127.0.0.1:5174/test/${name}.html`);
+    })
+    .catch(finish);
+}

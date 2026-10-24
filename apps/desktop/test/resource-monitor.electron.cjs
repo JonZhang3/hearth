@@ -1,3 +1,4 @@
+require('../../../scripts/require-window-tests.cjs')();
 // From the repo root, with Renderer Vite running on 5174:
 // bun build apps/desktop/test/resource-monitor.runtime.ts --target=node --format=cjs --external node-pty --external @parcel/watcher --outfile apps/desktop/.vite/resource-test/runtime.cjs
 // bun build apps/desktop/src/main/runtime-client.ts --target=node --format=cjs --outfile apps/desktop/.vite/resource-test/client.cjs

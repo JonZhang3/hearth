@@ -1,3 +1,4 @@
+require('../../../scripts/require-window-tests.cjs')();
 // Run while Renderer Vite serves apps/desktop on port 5187. Does not use or restart the user's Hearth.
 const { app, BrowserWindow } = require('electron');
 const { mkdtempSync, mkdirSync, rmSync, writeFileSync } = require('node:fs');

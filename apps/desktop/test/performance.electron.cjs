@@ -1,3 +1,4 @@
+require('../../../scripts/require-window-tests.cjs')();
 // Run with the development Electron binary and Renderer Vite on port 5174.
 const { app, BrowserWindow } = require('electron');
 app.setName('Hearth Performance Verification');

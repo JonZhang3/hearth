@@ -1,6 +1,67 @@
-# Detached Tab tests
+# Desktop tests
 
 Run commands from the repository root.
+
+Use focused non-window tests and typecheck for routine changes. `bun run test`
+does not start Electron or browser UI fixtures. Do not run every UI fixture after
+each feature or style change. Use the affected fixture only when its behavior
+cannot be verified at a lower layer; visible native automation is for explicit
+native verification or release checks.
+
+## On-demand DOM fixtures (hidden window)
+
+Start Vite from `apps/desktop`:
+
+```sh
+bunx vite --config vite.renderer.config.mts --host 127.0.0.1 --port 5174 --strictPort
+```
+
+Then run one fixture from the repository root:
+
+```sh
+bun run test:ui chat-scroll
+```
+
+Available names: `chat-scroll`, `chat-workspace-retention`, `chat-tool-layout`,
+`website-favicon`. They share one launcher and retain their existing behavior
+checks. There is intentionally no default selection or run-all mode.
+
+The launcher uses an isolated temporary profile, a hidden window, and disabled
+background throttling. It never shows or focuses the window by default. Set
+`HEARTH_RUN_WINDOW_TESTS=1` only for visible inspection, or
+`HEARTH_TEST_SCREENSHOT=/absolute/path.png` to capture the result without showing
+the window. Hidden fixtures do not prove OS focus, dragging, or Spaces behavior.
+
+Performance measurements and native interaction suites remain separate because
+window visibility and foreground state can affect their results.
+
+## Visible entry points and manual demos
+
+Every test entry that shows a native window or requests native focus must call
+`scripts/require-window-tests.cjs` before imports with side effects. Without
+`HEARTH_RUN_WINDOW_TESTS=1`, it prints `SKIPPED` and exits before building fixtures
+or launching Electron. A skipped entry is not a passing verification.
+This also applies to the `scripts/test-terminal-*.cjs` launchers and Diff fixtures.
+Hidden DOM fixtures keep their own on-demand commands and do not require this flag.
+
+For a visible entry without a package command, explicitly set the flag when
+running it with Electron; preserve the fixture-specific build and Vite prerequisites:
+
+```sh
+HEARTH_RUN_WINDOW_TESTS=1 apps/desktop/node_modules/.bin/electron apps/desktop/test/scripts-control.electron.cjs
+```
+
+`bun run demo:chat-streaming` opens the **manual** streaming demo (Vite port 5174).
+Use Replay/Burst/Stop and inspect the result, then close the window. Its
+`chat-streaming.manual.electron.cjs` entry and `chat-streaming.demo.tsx` page code
+do not report automated PASS/FAIL and must not be included in regression runs.
+
+## Bundled Node suites (no windows)
+
+`bun run test:chat-queue` and `bun run test:chat-branching` share
+`scripts/test-bundled-node.cjs`. Each command bundles only its named suite into a
+temporary directory, executes it with Node for SQLite support, and removes the
+bundle on success or failure. Both remain part of `bun run test`.
 
 ## Routine regression (no windows)
 
@@ -34,12 +95,26 @@ bun run test:tabs:ui
 
 The UI suite requires the desktop Vite server at `http://127.0.0.1:5197`, or a built
 fixture supplied with `HEARTH_TAB_FIXTURE_FILE`. It checks real DOM adoption,
-editor identity, focus, menus and PTY retention across 40 native window cycles.
+editor identity, focus, menus and PTY retention using seven named scenarios:
+Chat editor, undo and Workspace switching; Terminal baseline, menus, Workspace
+switching and dialog return. The editor/undo order preserves the history check.
+Existing relocation and resource-close checks run afterward.
 Run it when changing cross-document UI or editor/Terminal lifecycle behavior.
 Do not run visible suites concurrently or interact with their windows during a run.
 
-Both Electron scripts exit without launching their tests unless
-`HEARTH_RUN_WINDOW_TESTS=1` is set. The explicit commands above set this flag.
+For release or repeated-adoption investigation only:
+
+```sh
+bun run test:tabs:stress
+```
+
+This runs the same scenarios plus 20 extra detach/restore cycles per tab type
+(47 scenario/stress cycles total, excluding the subsequent relocation checks).
+The extra cycles verify retained identity and restoration without repeating the
+menus, editing, or dialog workflows. Ordinary UI verification does not run them.
+
+These commands set `HEARTH_RUN_WINDOW_TESTS=1` explicitly. Direct Electron entries
+use the shared opt-in guard described above.
 Unit tests cannot prove native Space placement, OS focus or real DOM rendering;
 keep these opt-in suites for those boundaries and release verification.
 

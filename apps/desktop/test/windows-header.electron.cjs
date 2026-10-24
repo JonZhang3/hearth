@@ -1,3 +1,4 @@
+require('../../../scripts/require-window-tests.cjs')();
 // Start Vite on 5197 with vite.renderer.config.mts. Bundle src/main/windows-chrome.ts
 // as CJS to HEARTH_WINDOWS_CHROME and src/main/application-menu.ts to HEARTH_WINDOWS_MENU.
 const { app, BrowserWindow, Menu, ipcMain, desktopCapturer } = require('electron');

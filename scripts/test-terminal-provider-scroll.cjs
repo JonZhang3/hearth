@@ -1,3 +1,4 @@
+require('./require-window-tests.cjs')();
 // Isolated real CLI verification: synthetic history, inert API credentials, no prompts or hooks.
 const fs = require('node:fs');
 const path = require('node:path');

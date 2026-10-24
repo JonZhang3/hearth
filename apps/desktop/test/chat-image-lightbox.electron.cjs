@@ -1,3 +1,4 @@
+require('../../../scripts/require-window-tests.cjs')();
 // Run with the desktop Electron binary after starting Vite on port 5174.
 const { app, BrowserWindow } = require('electron');
 const fs = require('node:fs');
