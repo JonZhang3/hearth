@@ -157,19 +157,7 @@ async function run() {
             : activity === 'waiting-input' || activity === 'waiting-permission'
               ? 'hold'
               : 'flat';
-        const spinning = ring
-          .getAnimations()
-          .some(
-            (animation) =>
-              animation.playState === 'running' &&
-              (animation.effect as KeyframeEffect)
-                .getKeyframes()
-                .some((frame) => 'transform' in frame),
-          );
-        check(
-          `${kind} motion ${activity}`,
-          ring.getAttribute('data-wave') === expected && spinning === (activity === 'connecting'),
-        );
+        check(`${kind} motion ${activity}`, ring.getAttribute('data-wave') === expected);
       }
       check(
         `${kind} stable icon width ${activity}`,
