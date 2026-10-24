@@ -309,6 +309,8 @@
     "newChat": "新しい Chat",
     "contextComment": "コメント（任意）",
     "fastMode": "高速モード",
+    "fastModeHint": "高速モード · より速く応答し、より多くの使用量を消費します",
+    "fastModeShort": "Fast",
     "autoReasoning": "自動",
     "variant": "Variant",
     "defaultVariant": "既定",

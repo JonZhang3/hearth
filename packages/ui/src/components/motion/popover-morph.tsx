@@ -132,8 +132,13 @@ export function MorphPopover({
       close();
     };
     const onPointer = (e: PointerEvent) => {
-      const target = e.target as Node;
-      if (root && !root.contains(target) && !contentRef.current?.contains(target)) close();
+      // Judge "outside" by the event path captured at dispatch, not by the target's current
+      // ancestry: React handlers run before this window listener and may re-render synchronously,
+      // detaching the pressed node (a slider step decoration, say) — `contains()` would then
+      // misread a press inside the panel as an outside press and close it.
+      const path = e.composedPath();
+      const content = contentRef.current;
+      if (root && !path.includes(root) && !(content && path.includes(content))) close();
     };
     hostWindow.addEventListener('keydown', onKey);
     hostWindow.addEventListener('pointerdown', onPointer);

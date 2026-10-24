@@ -17,6 +17,7 @@ import {
 } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { useVirtualizer } from '@tanstack/react-virtual';
+import { AnimatePresence, motion } from 'motion/react';
 import type { ModelSelection, ProviderModel, ProviderSettingsEntry } from '@hearth/contracts';
 import { normalizeModelSelection } from '@hearth/core';
 import { Button } from '@hearth/ui/components/button';
@@ -26,6 +27,7 @@ import {
   MorphPopoverContent,
   MorphPopoverTrigger,
 } from '@hearth/ui/components/motion/popover-morph';
+import { SPRING_SWAP } from '@hearth/ui/lib/ease';
 import { cn } from '@hearth/ui/lib/utils';
 import { useTranslation } from 'react-i18next';
 
@@ -216,13 +218,25 @@ export function ProviderModelTriggerButton({
             <span className="text-muted-foreground"> {effortLabel}</span>
           ) : null}
         </span>
-        {fastModeOn && !compact ? (
-          <HugeiconsIcon
-            icon={ZapIcon}
-            className="size-3 shrink-0 fill-current text-amber-500"
-            aria-hidden="true"
-          />
-        ) : null}
+        <AnimatePresence initial={false}>
+          {fastModeOn && !compact ? (
+            <motion.span
+              key="fast"
+              className="flex shrink-0"
+              initial={{ scale: 0, rotate: -30, opacity: 0 }}
+              animate={{ scale: 1, rotate: 0, opacity: 1 }}
+              exit={{ scale: 0, opacity: 0 }}
+              transition={SPRING_SWAP}
+            >
+              {/* Periodic glint so an active Fast tier stays noticeable without constant motion. */}
+              <HugeiconsIcon
+                icon={ZapIcon}
+                className="fast-glint size-3 fill-current text-fast"
+                aria-hidden="true"
+              />
+            </motion.span>
+          ) : null}
+        </AnimatePresence>
       </span>
       <HugeiconsIcon
         icon={ArrowDown01Icon}

@@ -309,6 +309,8 @@
     "newChat": "New Chat",
     "contextComment": "Comment (optional)",
     "fastMode": "Fast mode",
+    "fastModeHint": "Fast mode · Faster responses, uses more quota",
+    "fastModeShort": "Fast",
     "autoReasoning": "Auto",
     "variant": "Variant",
     "defaultVariant": "Default",

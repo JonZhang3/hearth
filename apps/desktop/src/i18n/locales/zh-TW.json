@@ -309,6 +309,8 @@
     "newChat": "新增 Chat",
     "contextComment": "補充說明（選填）",
     "fastMode": "極速模式",
+    "fastModeHint": "極速模式 · 回應更快，消耗更多額度",
+    "fastModeShort": "Fast",
     "autoReasoning": "自動",
     "variant": "Variant",
     "defaultVariant": "預設",

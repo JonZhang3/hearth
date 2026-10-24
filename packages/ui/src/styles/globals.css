@@ -361,6 +361,13 @@
   );
   --state-selected: color-mix(in oklab, var(--foreground) 7%, transparent);
   --state-active: color-mix(in oklab, var(--foreground) 10%, transparent);
+  /* Fast mode accent: an amber tone, its tinted chip surface, and the glow that marks a boosted control. */
+  --fast: oklch(0.769 0.188 70.08);
+  --fast-surface: color-mix(in oklab, var(--fast) 16%, transparent);
+  --elevation-glow-fast:
+    0 0 0 1px color-mix(in oklab, var(--fast) 55%, transparent),
+    0 0 10px 2px color-mix(in oklab, var(--fast) 55%, transparent);
+  --elevation-thumb-active: 0 2px 6px rgb(0 0 0 / 0.24), 0 0 0 0.5px rgb(0 0 0 / 0.06);
   /* Derive Toggle selection from the active palette, including live theme changes. */
   --toggle-selected: color-mix(in oklab, var(--primary) 16%, var(--background));
   --toggle-selected-hover: color-mix(in oklab, var(--primary) 24%, var(--background));
@@ -450,6 +457,8 @@
   /* Recessed surfaces read darker than the sheet in dark mode. */
   --sunken: color-mix(in oklab, var(--background), black 16%);
   --well: color-mix(in oklab, var(--background), black 12%);
+  --fast: oklch(0.828 0.189 84.429);
+  --fast-surface: color-mix(in oklab, var(--fast) 18%, transparent);
   --elevation-whisper: 0 1px 2px rgb(0 0 0 / 0.2);
   --elevation-raised: 0 1px 2px rgb(0 0 0 / 0.24), 0 2px 8px -3px rgb(0 0 0 / 0.3);
   --elevation-panel: 0 1px 2px rgb(0 0 0 / 0.2), 0 6px 20px -8px rgb(0 0 0 / 0.35);
@@ -496,6 +505,8 @@
   --color-destructive: var(--destructive);
   --color-warning: var(--warning);
   --color-warning-foreground: var(--warning-foreground);
+  --color-fast: var(--fast);
+  --color-fast-surface: var(--fast-surface);
   --color-git-added: var(--git-added);
   --color-git-deleted: var(--git-deleted);
   --color-git-modified: var(--git-modified);
@@ -558,6 +569,8 @@
   --shadow-inset-edge: inset 0 0 0 1px var(--edge);
   --shadow-inset-highlight: var(--primary-highlight);
   --shadow-thumb: 0 1px 2px rgb(0 0 0 / 0.18), 0 0 0 0.5px rgb(0 0 0 / 0.04);
+  --shadow-thumb-active: var(--elevation-thumb-active);
+  --shadow-glow-fast: var(--elevation-glow-fast);
   --radius-card: var(--radius-xl);
   --radius-panel: var(--radius-2xl);
   /* Easing scale, backed by the --easing-* custom properties on :root. */
@@ -642,6 +655,171 @@
   &:active {
     transition-duration: var(--motion-fast);
     transition-timing-function: var(--easing-standard);
+  }
+}
+
+/* Fast mode and reasoning-effort slider effects. Only transform, opacity, and background-position
+ * animate, so every loop stays on the compositor; reduced motion stops all of them. */
+@keyframes fast-streak {
+  from {
+    background-position: 150% 0;
+  }
+  to {
+    background-position: -50% 0;
+  }
+}
+
+@keyframes fast-speedline {
+  0% {
+    transform: translateX(-100%);
+    opacity: 0;
+  }
+  20% {
+    opacity: 1;
+  }
+  80% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(360%);
+    opacity: 0;
+  }
+}
+
+@keyframes fast-flash {
+  from {
+    transform: translateX(-100%);
+    opacity: 1;
+  }
+  to {
+    transform: translateX(100%);
+    opacity: 0;
+  }
+}
+
+@keyframes fast-pulse {
+  0%,
+  100% {
+    opacity: 0.55;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.18);
+  }
+}
+
+@keyframes fast-glint {
+  0%,
+  86%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  92% {
+    opacity: 0.55;
+    transform: scale(1.3) rotate(-8deg);
+  }
+}
+
+@keyframes auto-breathe {
+  from {
+    background-position: -100% 0;
+  }
+  to {
+    background-position: 200% 0;
+  }
+}
+
+@keyframes effort-peak {
+  from {
+    background-position: 0% 0;
+  }
+  to {
+    background-position: 100% 0;
+  }
+}
+
+/* Diagonal metallic highlight sweeping across a boosted fill. */
+.fast-streak {
+  background-image: linear-gradient(
+    105deg,
+    transparent 38%,
+    rgb(255 255 255 / 0.42) 50%,
+    transparent 62%
+  );
+  background-size: 200% 100%;
+  background-repeat: no-repeat;
+  animation: fast-streak 1.8s linear infinite;
+}
+
+/* One speed line; callers stagger `top`, duration, and delay inline. */
+.fast-speedline {
+  height: 1px;
+  width: 32%;
+  border-radius: 9999px;
+  background-image: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.75));
+  animation: fast-speedline 1.1s var(--easing-standard) infinite;
+}
+
+/* One-shot light sweep played when Fast mode switches on. */
+.fast-flash {
+  background-image: linear-gradient(
+    90deg,
+    transparent,
+    color-mix(in oklab, var(--fast) 30%, rgb(255 255 255 / 0.85)),
+    transparent
+  );
+  animation: fast-flash 520ms var(--easing-emphasized) both;
+}
+
+.fast-pulse {
+  animation: fast-pulse 1.4s ease-in-out infinite;
+}
+
+/* Brief periodic glint on the composer trigger's Fast indicator; otherwise still. */
+.fast-glint {
+  animation: fast-glint 4s var(--easing-standard) infinite;
+}
+
+/* Slow light drifting along the track while the model chooses its own reasoning effort. */
+.auto-breathe {
+  background-image: linear-gradient(
+    90deg,
+    transparent,
+    color-mix(in oklab, var(--foreground) 12%, transparent),
+    transparent
+  );
+  background-size: 50% 100%;
+  background-repeat: no-repeat;
+  animation: auto-breathe 2.6s ease-in-out infinite alternate;
+}
+
+/* Slow hue drift layered over the highest reasoning-effort fill. */
+.effort-peak {
+  background-image: linear-gradient(
+    100deg,
+    transparent,
+    oklch(0.72 0.2 350 / 0.4),
+    oklch(0.82 0.15 60 / 0.35),
+    transparent
+  );
+  background-size: 200% 100%;
+  animation: effort-peak 4s ease-in-out infinite alternate;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fast-streak,
+  .fast-pulse,
+  .fast-glint,
+  .auto-breathe,
+  .effort-peak {
+    animation: none;
+  }
+
+  .fast-speedline,
+  .fast-flash {
+    display: none;
   }
 }
 
