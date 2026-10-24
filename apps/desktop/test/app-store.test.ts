@@ -7552,3 +7552,131 @@ for (const update of ['event', 'snapshot'] as const) {
     });
   }
 }
+
+test('new Chat waits for explicit choices across Workspaces and ignores failed or Plan-only edits', async () => {
+  const previous = globalThis.window;
+  const values = new Map<string, string>();
+  const { session } = chatSession();
+  const pending = deferredValue<ChatThreadSnapshot>();
+  const providerId = 'remembered-store-provider' as ProviderInstanceId;
+  let backend = chatSnapshot();
+  backend.thread = {
+    ...backend.thread,
+    providerInstanceId: providerId,
+    modelId: 'chosen',
+    modelOptions: {},
+    autoAcceptPermissions: false,
+  };
+  let calls = 0;
+  let rejectUpdate = false;
+  const creations: Array<Record<string, unknown>> = [];
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    value: {
+      localStorage: {
+        getItem: (key: string) => values.get(key) ?? null,
+        setItem: (key: string, value: string) => values.set(key, value),
+      },
+      hearth: {
+        chat: {
+          updateConfiguration: async (input: Record<string, unknown>) => {
+            if (rejectUpdate) throw new Error('Configuration failed');
+            if (++calls === 1) return pending.promise;
+            backend = {
+              ...backend,
+              snapshotSequence: backend.snapshotSequence + 1,
+              thread: { ...backend.thread, ...input },
+            };
+            return backend;
+          },
+          getThread: async () => backend,
+          createTab: async (input: Record<string, unknown>) => {
+            creations.push(input);
+            return { workspaceSession: withTabs(session, []), snapshot: backend };
+          },
+        },
+      },
+    },
+  });
+  try {
+    useAppStore.setState({
+      workspaceSession: withTabs(
+        { ...session, workspaceId: 'different-workspace' as WorkspaceId },
+        [],
+      ),
+      workspaceProviderEntries: {},
+      providerEntries: [
+        {
+          config: { instanceId: providerId, enabled: true },
+          snapshot: {
+            status: 'ready',
+            models: [
+              {
+                id: 'chosen',
+                name: 'Chosen',
+                availability: 'available',
+                reasoningEfforts: [],
+                serviceTiers: [],
+              },
+            ],
+            runtimeModes: ['codex-default', 'codex-full-access'],
+            defaultRuntimeMode: 'codex-default',
+            supportsAutoAcceptPermissions: true,
+          },
+        } as ProviderSettingsEntry,
+      ],
+      chatThreads: {
+        [CHAT_THREAD_ID]: {
+          snapshot: backend,
+          draft: '',
+          draftDirty: false,
+          draftSaving: false,
+          loading: false,
+          observedSequence: 0,
+        },
+      },
+    });
+    const changing = useAppStore
+      .getState()
+      .configureChatThread(CHAT_THREAD_ID, { field: 'runtimeMode', value: 'codex-full-access' });
+    const creating = useAppStore.getState().createTab('chat');
+    await Promise.resolve();
+    expect(creations).toHaveLength(0);
+    backend = {
+      ...backend,
+      snapshotSequence: 2,
+      thread: { ...backend.thread, runtimeMode: 'codex-full-access' },
+    };
+    pending.resolve(backend);
+    await Promise.all([changing, creating]);
+    expect(creations[0]).toMatchObject({
+      workspaceId: 'different-workspace',
+      providerInstanceId: providerId,
+      modelId: 'chosen',
+      runtimeMode: 'codex-full-access',
+      interactionMode: 'default',
+    });
+    const saved = [...values.entries()];
+    await useAppStore
+      .getState()
+      .configureChatThread(CHAT_THREAD_ID, { field: 'interactionMode', value: 'plan' });
+    expect([...values.entries()]).toEqual(saved);
+    rejectUpdate = true;
+    await useAppStore
+      .getState()
+      .configureChatThread(CHAT_THREAD_ID, { field: 'runtimeMode', value: 'codex-default' });
+    expect([...values.entries()]).toEqual(saved);
+    expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.snapshot?.thread.runtimeMode).toBe(
+      'codex-full-access',
+    );
+    await useAppStore.getState().createTab('chat');
+    expect(creations[1]).toMatchObject({
+      runtimeMode: 'codex-full-access',
+      interactionMode: 'default',
+    });
+    expect([...values.entries()]).toEqual(saved);
+  } finally {
+    if (previous === undefined) delete (globalThis as { window?: Window }).window;
+    else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
+  }
+});

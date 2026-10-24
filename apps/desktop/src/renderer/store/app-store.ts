@@ -1,3 +1,9 @@
+import {
+  beginChatSelection,
+  rememberChatSelection,
+  restoreChatSelection,
+  newChatSelection,
+} from '../features/chat/chat-selection-preferences';
 import type { ScriptCreateManyInput, ScriptCreateManyResult } from '@hearth/contracts';
 import {
   moveTabSurface,
@@ -3166,7 +3172,7 @@ export const useAppStore = create<AppStore>()((rawSet, get, api) => {
       }
     },
 
-    async configureChatThread(threadId, update) {
+    async configureChatThread(threadId, requestedUpdate) {
       const current = get().chatThreads[threadId];
       if (!current?.snapshot || (current.mutation && current.mutation !== 'configuration')) return;
 
@@ -3174,6 +3180,31 @@ export const useAppStore = create<AppStore>()((rawSet, get, api) => {
       const existingDesired = chatDesiredConfigurations.get(threadId);
       const providerInstanceId = existingDesired?.providerInstanceId ?? thread.providerInstanceId;
       const modelId = existingDesired?.modelId ?? thread.modelId;
+      let restoredUpdate = requestedUpdate;
+      const selectionSequence =
+        requestedUpdate.field !== 'interactionMode' && requestedUpdate.field !== 'providerAccount'
+          ? beginChatSelection()
+          : undefined;
+      if (requestedUpdate.field === 'provider' || requestedUpdate.field === 'model') {
+        const entries = get().workspaceProviderEntries[thread.workspaceId] ?? get().providerEntries;
+        const entry = entries.find(
+          ({ config }) => config.instanceId === requestedUpdate.selection.instanceId,
+        );
+        if (entry) {
+          const restored = restoreChatSelection(requestedUpdate.selection, entry);
+          restoredUpdate = {
+            ...requestedUpdate,
+            selection: restored.selection,
+            ...(requestedUpdate.field === 'provider'
+              ? {
+                  runtimeMode: restored.runtimeMode,
+                  autoAcceptPermissions: restored.autoAcceptPermissions,
+                }
+              : {}),
+          };
+        }
+      }
+      const update = restoredUpdate;
       const changesModelSelection =
         update.field === 'provider' ||
         update.field === 'model' ||
@@ -3252,12 +3283,10 @@ export const useAppStore = create<AppStore>()((rawSet, get, api) => {
           const latest = get().chatThreads[threadId]?.snapshot;
           if (!latest) return;
           try {
-            applyChatSnapshot(
-              await window.hearth.chat.updateConfiguration({
-                threadId,
-                ...desired,
-              }),
-            );
+            const snapshot = await window.hearth.chat.updateConfiguration({ threadId, ...desired });
+            applyChatSnapshot(snapshot);
+            if (selectionSequence !== undefined)
+              rememberChatSelection(snapshot.thread, selectionSequence);
           } catch (reason) {
             set((state) => ({
               chatThreads: {
@@ -3365,18 +3394,19 @@ export const useAppStore = create<AppStore>()((rawSet, get, api) => {
 
     /** Serializes context destination creation with other mutations in the same Workspace. */
     async createContextChat(workspaceId) {
+      const pendingSelections = Promise.all([...chatConfigurationQueues.values()]);
       return enqueueWorkspaceMutation(workspaceId, async () => {
         const workspace =
           get().workspaceSessions[workspaceId] ??
           (await window.hearth.getWorkspaceSession(workspaceId));
         const replacedPreviewTab = previewTabForGroup(workspace, workspace.focusedGroupId);
+        await pendingSelections;
         const result = await window.hearth.chat.createTab({
           workspaceId,
           tabId: crypto.randomUUID(),
           targetGroupId: workspace.focusedGroupId,
           openMode: 'preview',
-          runtimeMode: 'provider-default',
-          interactionMode: 'default',
+          ...newChatSelection(get().workspaceProviderEntries[workspaceId] ?? get().providerEntries),
         });
         applyChatSnapshot(result.snapshot);
         cacheWorkspaceSession(result.workspaceSession);
@@ -4860,14 +4890,17 @@ export const useAppStore = create<AppStore>()((rawSet, get, api) => {
       const id = crypto.randomUUID();
       try {
         if (kind === 'chat') {
+          const pendingSelections = Promise.all([...chatConfigurationQueues.values()]);
           await enqueueWorkspaceMutation(session.workspaceId, async () => {
+            await pendingSelections;
             const result = await window.hearth.chat.createTab({
               workspaceId: session.workspaceId,
               tabId: id,
               targetGroupId: groupId,
               openMode: 'preview',
-              runtimeMode: 'provider-default',
-              interactionMode: 'default',
+              ...newChatSelection(
+                get().workspaceProviderEntries[session.workspaceId] ?? get().providerEntries,
+              ),
             });
             applyChatSnapshot(result.snapshot);
             cacheWorkspaceSession(result.workspaceSession);

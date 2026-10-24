@@ -1,4 +1,6 @@
 import '../src/renderer/index.css';
+import { desktopI18n } from '../src/renderer/i18n';
+import { newChatSelection } from '../src/renderer/features/chat/chat-selection-preferences';
 import {
   ChatTurnConfigurationSchema,
   ThreadIdSchema,
@@ -65,9 +67,51 @@ async function mount() {
       state: () => structuredClone(useAppStore.getState().chatThreads[threadId]?.snapshot?.thread),
     },
   });
-  document.querySelector('#report')!.textContent = 'Ready';
+  await waitFor(() =>
+    Boolean(
+      document.querySelector(`button[aria-label="${desktopI18n.t('chat.autoAcceptPermissions')}"]`),
+    ),
+  );
+  const toggle = document.querySelector<HTMLButtonElement>(
+    `button[aria-label="${desktopI18n.t('chat.autoAcceptPermissions')}"]`,
+  )!;
+  toggle.click();
+  await waitFor(() => backend.thread.autoAcceptPermissions === true);
+  const defaults = newChatSelection(useAppStore.getState().providerEntries);
+  if (
+    !('autoAcceptPermissions' in defaults) ||
+    defaults.autoAcceptPermissions !== true ||
+    defaults.interactionMode !== 'default'
+  )
+    throw new Error('Composer permission click did not become the new Chat default');
+  // Restoring or viewing another snapshot must not write application preferences.
+  const before = JSON.stringify(defaults);
+  useAppStore.setState((state) => ({
+    chatThreads: {
+      ...state.chatThreads,
+      [threadId]: {
+        ...state.chatThreads[threadId]!,
+        snapshot: { ...backend, thread: { ...backend.thread, autoAcceptPermissions: false } },
+      },
+    },
+  }));
+  await new Promise((resolve) => requestAnimationFrame(resolve));
+  if (JSON.stringify(newChatSelection(useAppStore.getState().providerEntries)) !== before)
+    throw new Error('Snapshot restoration overwrote explicit preferences');
+  document.querySelector('#report')!.textContent = 'Passed';
+  console.log(
+    'CHAT_COMPOSER_CONFIGURATION:PASS explicit permission selection and snapshot isolation',
+  );
+}
+async function waitFor(predicate: () => boolean) {
+  const deadline = performance.now() + 5000;
+  while (!predicate()) {
+    if (performance.now() > deadline) throw new Error('Composer fixture timed out');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
 }
 void mount().catch((error) => {
   document.querySelector('#report')!.textContent = String(error);
   console.error(error);
+  console.log(`CHAT_COMPOSER_CONFIGURATION:FAIL ${String(error)}`);
 });
