@@ -1,7 +1,7 @@
 import { useHostEnvironment } from '@hearth/ui/lib/host-environment';
 import { useEffect, useRef, type ReactNode } from 'react';
 import { AnimatePresence, motion, useIsPresent, useReducedMotion } from 'motion/react';
-import { EASE_OUT } from '@hearth/ui/lib/ease';
+import { EASE_DISMISS, EASE_OUT, MOTION_MS } from '@hearth/ui/lib/ease';
 
 /** Keys the transition from the surface actually rendered, not from state retained behind it. */
 export function chatComposerSurfaceKey({
@@ -51,10 +51,14 @@ function ComposerSurface({ children }: { children: ReactNode }) {
       ref={root}
       inert={!present}
       aria-hidden={!present || undefined}
-      initial={reduce ? false : { opacity: 0, y: 6 }}
+      initial={reduce ? false : { opacity: 0, y: 12 }}
       animate={{ opacity: 1, y: 0 }}
-      exit={{ opacity: 0, transition: { duration: reduce ? 0 : 0.12 } }}
-      transition={{ duration: reduce ? 0 : 0.18, ease: EASE_OUT }}
+      exit={{
+        opacity: 0,
+        y: reduce ? 0 : 12,
+        transition: { duration: reduce ? 0 : MOTION_MS.base / 1000, ease: EASE_DISMISS },
+      }}
+      transition={{ duration: reduce ? 0 : MOTION_MS.slow / 1000, ease: EASE_OUT }}
       onAnimationComplete={focus}
       className="min-w-0"
       data-composer-surface

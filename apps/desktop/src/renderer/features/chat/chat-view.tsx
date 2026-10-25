@@ -2103,21 +2103,6 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
           <ChatComposerSurface.Shell
             className={cn((showingPlanDecision || sessionAccessPending) && 'before:hidden')}
           >
-            {dockedTasks.length > 0 && (
-              <div
-                data-chat-task-dock
-                className="relative z-0 mx-[var(--chat-composer-inset)] -mb-4"
-              >
-                {dockedTasks.map((activity) => (
-                  <ChatTaskPlan
-                    key={activity.id}
-                    activity={activity}
-                    presentation="docked"
-                    onExpandedChange={() => {}}
-                  />
-                ))}
-              </div>
-            )}
             {sessionAccessPending ? (
               <div className="min-h-32" aria-hidden="true" />
             ) : (
@@ -2159,31 +2144,6 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
                       onStop={() => void interruptChatThread(tab.threadId)}
                     />
                   ) : null}
-                  <ChatComposerBanner.Presence
-                    present={Boolean(snapshot.thread.messageQueue?.items.length)}
-                  >
-                    {snapshot.thread.messageQueue?.items.length ? (
-                      <ChatPendingMessages
-                        queue={snapshot.thread.messageQueue}
-                        busy={Boolean(chatState?.mutation)}
-                        editDisabled={
-                          hasChatDraftContent(draft, chatState?.draftDocument) ||
-                          Boolean(pendingRequest || writerBlocked || showingPlanDecision)
-                        }
-                        onAction={(action, messageId) => {
-                          void useAppStore
-                            .getState()
-                            .manageChatMessageQueue({ threadId: tab.threadId, action, messageId })
-                            .then(() => {
-                              if (action === 'edit')
-                                composerRef.current
-                                  ?.querySelector<HTMLElement>('[contenteditable="true"]')
-                                  ?.focus();
-                            });
-                        }}
-                      />
-                    ) : null}
-                  </ChatComposerBanner.Presence>
                   {!pendingRequest && !writerBlocked ? (
                     <>
                       {showingPlanDecision && visibleActionablePlan ? (
@@ -2220,394 +2180,438 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
                           }
                         />
                       ) : (
-                        <ChatComposerSurface.Host>
-                          <PromptInput
-                            threadId={tab.threadId}
-                            workspaceId={tab.workspaceId}
-                            value={draft}
-                            onValueChange={changeDraft}
-                            onSubmit={() => send()}
-                            loading={running || compactingContext || submitting}
-                            allowQueue
-                            onStop={() => void interruptChatThread(tab.threadId)}
-                            submitDisabled={
-                              !selected ||
-                              Boolean(snapshot.thread.editDraft) ||
-                              chatState?.mutation === 'branch' ||
-                              submitting ||
-                              moving ||
-                              chatState?.mutation === 'compaction' ||
-                              configurationPending ||
-                              accountMissing
-                            }
-                            readOnly={submitting || moving || chatState?.mutation === 'queue'}
-                            placeholder={t('chat.placeholder')}
-                            aria-label={t('chat.placeholder')}
-                            submitLabel={t('chat.send')}
-                            stopLabel={t('chat.stop')}
-                            minRows={2}
-                            maxRows={9}
-                            className="rounded-[22px] border-0 bg-transparent shadow-none"
-                            trailingAction={
-                              snapshot.thread.usage &&
-                              (!snapshot.thread.usage.modelId ||
-                                snapshot.thread.usage.modelId === snapshot.thread.modelId) ? (
-                                <ChatContextMeter
-                                  threadId={tab.threadId}
-                                  usage={snapshot.thread.usage}
-                                  canCompact={snapshot.capabilities?.compact === true}
-                                  compactDisabled={
-                                    running ||
-                                    compactingContext ||
-                                    Boolean(
-                                      snapshot.thread.activeTurnId || snapshot.thread.agentTurn,
-                                    ) ||
-                                    submitting ||
-                                    moving ||
-                                    Boolean(chatState?.mutation)
-                                  }
+                        <>
+                          {dockedTasks.length > 0 && (
+                            <div
+                              data-chat-task-dock
+                              className="relative z-0 mx-[var(--chat-composer-inset)] -mb-4"
+                            >
+                              {dockedTasks.map((activity) => (
+                                <ChatTaskPlan
+                                  key={activity.id}
+                                  activity={activity}
+                                  presentation="docked"
+                                  onExpandedChange={() => {}}
                                 />
-                              ) : null
-                            }
-                            leadingAction={
-                              <div className="flex min-w-0 flex-1 items-center gap-1">
-                                {pendingBrowserReferences.length ? (
-                                  <DropdownMenu>
-                                    <DropdownMenuTrigger asChild>
-                                      <Button
-                                        variant="ghost"
-                                        size="icon-sm"
-                                        disabled={submitting || moving}
-                                        title={t('chatComposer.addContext')}
-                                        aria-label={t('chatComposer.addContext')}
-                                      >
-                                        <HugeiconsIcon
-                                          icon={Attachment01Icon}
-                                          className="size-4"
-                                          aria-hidden="true"
-                                        />
-                                      </Button>
-                                    </DropdownMenuTrigger>
-                                    <DropdownMenuContent align="start" className="w-80">
-                                      <DropdownMenuLabel>
-                                        {t('chatComposer.addContext')}
-                                      </DropdownMenuLabel>
-                                      <DropdownMenuGroup>
-                                        {pendingBrowserReferences.map((reference) => (
-                                          <DropdownMenuItem
-                                            key={reference.id}
-                                            onSelect={() => attachBrowserReference(reference)}
-                                            className="items-start"
-                                          >
-                                            <span className="flex min-w-0 flex-col">
-                                              <span className="truncate font-mono text-xs">
-                                                {reference.selector}
-                                              </span>
-                                              <span className="truncate text-xs text-muted-foreground">
-                                                {reference.url}
-                                              </span>
-                                            </span>
-                                          </DropdownMenuItem>
-                                        ))}
-                                      </DropdownMenuGroup>
-                                    </DropdownMenuContent>
-                                  </DropdownMenu>
-                                ) : null}
-                                <ProviderModelEffortPicker
-                                  entries={
-                                    providerSelectionLocked
-                                      ? providerEntries.filter(
-                                          (entry) =>
-                                            entry.config.instanceId === selected?.instanceId,
-                                        )
-                                      : providerEntries
-                                  }
-                                  value={selected}
-                                  ariaLabel={t('chat.model')}
-                                  disabled={effortPending}
-                                  collisionBoundaryRef={chatViewRef}
-                                  onSelectModel={(value) => void selectModel(value)}
-                                  onSelectEffort={selectEffort}
-                                  onSelectFastMode={selectFastMode}
-                                  onSelectAuto={selectReasoningAuto}
-                                  onSelectVariant={selectVariant}
-                                />
-                                <ChatAccountPicker
-                                  state={providerAccountStates.find(
-                                    ({ providerInstanceId }) =>
-                                      providerInstanceId === selected?.instanceId,
-                                  )}
-                                  value={snapshot.thread.providerAccountId}
-                                  locked={locked}
-                                  accountMissing={accountMissing}
-                                  disabled={running || configurationPending}
-                                  onSelect={(value) =>
-                                    void configureChatThread(tab.threadId, {
-                                      field: 'providerAccount',
-                                      value,
+                              ))}
+                            </div>
+                          )}
+                          <ChatComposerBanner.Presence
+                            present={Boolean(snapshot.thread.messageQueue?.items.length)}
+                          >
+                            {snapshot.thread.messageQueue?.items.length ? (
+                              <ChatPendingMessages
+                                queue={snapshot.thread.messageQueue}
+                                busy={Boolean(chatState?.mutation)}
+                                editDisabled={hasChatDraftContent(draft, chatState?.draftDocument)}
+                                onAction={(action, messageId) => {
+                                  void useAppStore
+                                    .getState()
+                                    .manageChatMessageQueue({
+                                      threadId: tab.threadId,
+                                      action,
+                                      messageId,
                                     })
-                                  }
-                                />
-                                {snapshot.thread.interactionMode === 'plan' ? (
-                                  <BubbleBurst
-                                    animateEnter
-                                    className="text-blue-600 dark:text-blue-400"
-                                    disabled={interactionModePending}
-                                    onBurst={() =>
-                                      configureChatThread(tab.threadId, {
-                                        field: 'interactionMode',
-                                        value: 'default',
+                                    .then(() => {
+                                      if (action === 'edit')
+                                        composerRef.current
+                                          ?.querySelector<HTMLElement>('[contenteditable="true"]')
+                                          ?.focus();
+                                    });
+                                }}
+                              />
+                            ) : null}
+                          </ChatComposerBanner.Presence>
+                          <ChatComposerSurface.Host>
+                            <PromptInput
+                              threadId={tab.threadId}
+                              workspaceId={tab.workspaceId}
+                              value={draft}
+                              onValueChange={changeDraft}
+                              onSubmit={() => send()}
+                              loading={running || compactingContext || submitting}
+                              allowQueue
+                              onStop={() => void interruptChatThread(tab.threadId)}
+                              submitDisabled={
+                                !selected ||
+                                Boolean(snapshot.thread.editDraft) ||
+                                chatState?.mutation === 'branch' ||
+                                submitting ||
+                                moving ||
+                                chatState?.mutation === 'compaction' ||
+                                configurationPending ||
+                                accountMissing
+                              }
+                              readOnly={submitting || moving || chatState?.mutation === 'queue'}
+                              placeholder={t('chat.placeholder')}
+                              aria-label={t('chat.placeholder')}
+                              submitLabel={t('chat.send')}
+                              stopLabel={t('chat.stop')}
+                              minRows={2}
+                              maxRows={9}
+                              className="rounded-[22px] border-0 bg-transparent shadow-none"
+                              trailingAction={
+                                snapshot.thread.usage &&
+                                (!snapshot.thread.usage.modelId ||
+                                  snapshot.thread.usage.modelId === snapshot.thread.modelId) ? (
+                                  <ChatContextMeter
+                                    threadId={tab.threadId}
+                                    usage={snapshot.thread.usage}
+                                    canCompact={snapshot.capabilities?.compact === true}
+                                    compactDisabled={
+                                      running ||
+                                      compactingContext ||
+                                      Boolean(
+                                        snapshot.thread.activeTurnId || snapshot.thread.agentTurn,
+                                      ) ||
+                                      submitting ||
+                                      moving ||
+                                      Boolean(chatState?.mutation)
+                                    }
+                                  />
+                                ) : null
+                              }
+                              leadingAction={
+                                <div className="flex min-w-0 flex-1 items-center gap-1">
+                                  {pendingBrowserReferences.length ? (
+                                    <DropdownMenu>
+                                      <DropdownMenuTrigger asChild>
+                                        <Button
+                                          variant="ghost"
+                                          size="icon-sm"
+                                          disabled={submitting || moving}
+                                          title={t('chatComposer.addContext')}
+                                          aria-label={t('chatComposer.addContext')}
+                                        >
+                                          <HugeiconsIcon
+                                            icon={Attachment01Icon}
+                                            className="size-4"
+                                            aria-hidden="true"
+                                          />
+                                        </Button>
+                                      </DropdownMenuTrigger>
+                                      <DropdownMenuContent align="start" className="w-80">
+                                        <DropdownMenuLabel>
+                                          {t('chatComposer.addContext')}
+                                        </DropdownMenuLabel>
+                                        <DropdownMenuGroup>
+                                          {pendingBrowserReferences.map((reference) => (
+                                            <DropdownMenuItem
+                                              key={reference.id}
+                                              onSelect={() => attachBrowserReference(reference)}
+                                              className="items-start"
+                                            >
+                                              <span className="flex min-w-0 flex-col">
+                                                <span className="truncate font-mono text-xs">
+                                                  {reference.selector}
+                                                </span>
+                                                <span className="truncate text-xs text-muted-foreground">
+                                                  {reference.url}
+                                                </span>
+                                              </span>
+                                            </DropdownMenuItem>
+                                          ))}
+                                        </DropdownMenuGroup>
+                                      </DropdownMenuContent>
+                                    </DropdownMenu>
+                                  ) : null}
+                                  <ProviderModelEffortPicker
+                                    entries={
+                                      providerSelectionLocked
+                                        ? providerEntries.filter(
+                                            (entry) =>
+                                              entry.config.instanceId === selected?.instanceId,
+                                          )
+                                        : providerEntries
+                                    }
+                                    value={selected}
+                                    ariaLabel={t('chat.model')}
+                                    disabled={effortPending}
+                                    collisionBoundaryRef={chatViewRef}
+                                    onSelectModel={(value) => void selectModel(value)}
+                                    onSelectEffort={selectEffort}
+                                    onSelectFastMode={selectFastMode}
+                                    onSelectAuto={selectReasoningAuto}
+                                    onSelectVariant={selectVariant}
+                                  />
+                                  <ChatAccountPicker
+                                    state={providerAccountStates.find(
+                                      ({ providerInstanceId }) =>
+                                        providerInstanceId === selected?.instanceId,
+                                    )}
+                                    value={snapshot.thread.providerAccountId}
+                                    locked={locked}
+                                    accountMissing={accountMissing}
+                                    disabled={running || configurationPending}
+                                    onSelect={(value) =>
+                                      void configureChatThread(tab.threadId, {
+                                        field: 'providerAccount',
+                                        value,
                                       })
                                     }
-                                  >
-                                    {({ burst, bursting }) => (
-                                      <Tooltip>
-                                        <TooltipTrigger asChild>
-                                          <Button
-                                            variant="secondary"
-                                            size="icon-sm"
-                                            className="relative rounded-full bg-muted text-current hover:text-current"
-                                            disabled={interactionModePending || bursting}
-                                            onClick={burst}
-                                            aria-label={t('chatComposer.exitPlanModeLabel')}
-                                            aria-pressed="true"
-                                          >
-                                            <HugeiconsIcon
-                                              icon={Task01Icon}
-                                              className="size-4"
-                                              aria-hidden="true"
-                                            />
-                                            <span
-                                              className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-full bg-background text-foreground opacity-0 transition-opacity duration-150 group-hover/button:opacity-100 group-focus-visible/button:opacity-100 motion-reduce:transition-none"
-                                              style={{ transitionTimingFunction: EASE_OUT_CSS }}
-                                              aria-hidden="true"
-                                            >
-                                              <HugeiconsIcon icon={Cancel01Icon} />
-                                            </span>
-                                          </Button>
-                                        </TooltipTrigger>
-                                        <TooltipContent side="top">
-                                          {t('chatComposer.exitPlanMode')}
-                                        </TooltipContent>
-                                      </Tooltip>
-                                    )}
-                                  </BubbleBurst>
-                                ) : null}
-                                {supportsAutoAcceptPermissions ? (
-                                  <Tooltip>
-                                    <TooltipTrigger asChild>
-                                      <Button
-                                        variant="ghost"
-                                        size="icon-sm"
-                                        className={cn(
-                                          'shrink-0 rounded-full text-muted-foreground',
-                                          snapshot.thread.autoAcceptPermissions &&
-                                            'bg-muted text-emerald-600 hover:text-emerald-600 dark:text-emerald-400 dark:hover:text-emerald-400',
-                                        )}
-                                        disabled={autoAcceptPermissionsPending}
-                                        aria-label={t('chat.autoAcceptPermissions')}
-                                        aria-pressed={snapshot.thread.autoAcceptPermissions}
-                                        onClick={() =>
-                                          void updateModes({
-                                            autoAcceptPermissions:
-                                              !snapshot.thread.autoAcceptPermissions,
-                                          })
-                                        }
-                                      >
-                                        <HugeiconsIcon
-                                          icon={ShieldCheckIcon}
-                                          className="size-4"
-                                          aria-hidden="true"
-                                        />
-                                      </Button>
-                                    </TooltipTrigger>
-                                    <TooltipContent side="top">
-                                      {t('chat.autoAcceptPermissions')}
-                                    </TooltipContent>
-                                  </Tooltip>
-                                ) : null}
-                                {!compactComposer && permissionOptions.length > 0 ? (
-                                  <Select
-                                    value={runtimeMode}
-                                    disabled={!providerKind || runtimeModePending}
-                                    onValueChange={(value) => {
-                                      void updateModes({ runtimeMode: value as RuntimeMode });
-                                    }}
-                                    className="z-20"
-                                  >
-                                    <SelectTrigger
-                                      variant="ghost"
-                                      className={cn(
-                                        'h-8 w-auto max-w-48 select-none px-2.5 py-0 text-[length:var(--ui-font-size)] [&>span:last-child_svg]:size-3.5',
-                                        runtimeMode === 'codex-full-access' ||
-                                          runtimeMode === 'claude-bypass'
-                                          ? 'text-orange-500 hover:bg-orange-500/15 hover:text-orange-500'
-                                          : undefined,
-                                      )}
-                                      aria-label={t('chat.runtimeMode')}
+                                  />
+                                  {snapshot.thread.interactionMode === 'plan' ? (
+                                    <BubbleBurst
+                                      animateEnter
+                                      className="text-blue-600 dark:text-blue-400"
+                                      disabled={interactionModePending}
+                                      onBurst={() =>
+                                        configureChatThread(tab.threadId, {
+                                          field: 'interactionMode',
+                                          value: 'default',
+                                        })
+                                      }
                                     >
-                                      <SelectValue
-                                        placeholder={t('chat.runtimeMode')}
-                                        className={
-                                          runtimeMode === 'codex-full-access' ||
-                                          runtimeMode === 'claude-bypass'
-                                            ? 'text-orange-500'
-                                            : undefined
-                                        }
-                                      />
-                                    </SelectTrigger>
-                                    <SelectContent className="w-[min(360px,calc(100vw-2rem))] select-none">
-                                      {permissionOptions.map((option) => {
-                                        const fullAccess =
-                                          option.value === 'codex-full-access' ||
-                                          option.value === 'claude-bypass';
-                                        return (
-                                          <SelectItem
-                                            key={option.value}
-                                            value={option.value}
-                                            textValue={t(option.labelKey)}
-                                            label={
-                                              <>
-                                                <HugeiconsIcon
-                                                  icon={permissionIcon(option.value)}
-                                                  className="size-3.5 shrink-0"
-                                                  aria-hidden="true"
-                                                />
-                                                <span>{t(option.labelKey)}</span>
-                                              </>
-                                            }
-                                            className={cn(
-                                              'items-start px-3 py-2.5',
-                                              fullAccess && 'text-orange-500 focus:text-orange-500',
-                                            )}
-                                          >
-                                            <span className="flex min-w-0 items-start gap-2.5">
+                                      {({ burst, bursting }) => (
+                                        <Tooltip>
+                                          <TooltipTrigger asChild>
+                                            <Button
+                                              variant="secondary"
+                                              size="icon-sm"
+                                              className="relative rounded-full bg-muted text-current hover:text-current"
+                                              disabled={interactionModePending || bursting}
+                                              onClick={burst}
+                                              aria-label={t('chatComposer.exitPlanModeLabel')}
+                                              aria-pressed="true"
+                                            >
                                               <HugeiconsIcon
-                                                icon={permissionIcon(option.value)}
-                                                className={cn(
-                                                  'mt-0.5 size-4.5 shrink-0',
-                                                  fullAccess && 'text-orange-500',
-                                                )}
+                                                icon={Task01Icon}
+                                                className="size-4"
                                                 aria-hidden="true"
                                               />
-                                              <span className="min-w-0">
-                                                <span
+                                              <span
+                                                className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-full bg-background text-foreground opacity-0 transition-opacity duration-150 group-hover/button:opacity-100 group-focus-visible/button:opacity-100 motion-reduce:transition-none"
+                                                style={{ transitionTimingFunction: EASE_OUT_CSS }}
+                                                aria-hidden="true"
+                                              >
+                                                <HugeiconsIcon icon={Cancel01Icon} />
+                                              </span>
+                                            </Button>
+                                          </TooltipTrigger>
+                                          <TooltipContent side="top">
+                                            {t('chatComposer.exitPlanMode')}
+                                          </TooltipContent>
+                                        </Tooltip>
+                                      )}
+                                    </BubbleBurst>
+                                  ) : null}
+                                  {supportsAutoAcceptPermissions ? (
+                                    <Tooltip>
+                                      <TooltipTrigger asChild>
+                                        <Button
+                                          variant="ghost"
+                                          size="icon-sm"
+                                          className={cn(
+                                            'shrink-0 rounded-full text-muted-foreground',
+                                            snapshot.thread.autoAcceptPermissions &&
+                                              'bg-muted text-emerald-600 hover:text-emerald-600 dark:text-emerald-400 dark:hover:text-emerald-400',
+                                          )}
+                                          disabled={autoAcceptPermissionsPending}
+                                          aria-label={t('chat.autoAcceptPermissions')}
+                                          aria-pressed={snapshot.thread.autoAcceptPermissions}
+                                          onClick={() =>
+                                            void updateModes({
+                                              autoAcceptPermissions:
+                                                !snapshot.thread.autoAcceptPermissions,
+                                            })
+                                          }
+                                        >
+                                          <HugeiconsIcon
+                                            icon={ShieldCheckIcon}
+                                            className="size-4"
+                                            aria-hidden="true"
+                                          />
+                                        </Button>
+                                      </TooltipTrigger>
+                                      <TooltipContent side="top">
+                                        {t('chat.autoAcceptPermissions')}
+                                      </TooltipContent>
+                                    </Tooltip>
+                                  ) : null}
+                                  {!compactComposer && permissionOptions.length > 0 ? (
+                                    <Select
+                                      value={runtimeMode}
+                                      disabled={!providerKind || runtimeModePending}
+                                      onValueChange={(value) => {
+                                        void updateModes({ runtimeMode: value as RuntimeMode });
+                                      }}
+                                      className="z-20"
+                                    >
+                                      <SelectTrigger
+                                        variant="ghost"
+                                        className={cn(
+                                          'h-8 w-auto max-w-48 select-none px-2.5 py-0 text-[length:var(--ui-font-size)] [&>span:last-child_svg]:size-3.5',
+                                          runtimeMode === 'codex-full-access' ||
+                                            runtimeMode === 'claude-bypass'
+                                            ? 'text-orange-500 hover:bg-orange-500/15 hover:text-orange-500'
+                                            : undefined,
+                                        )}
+                                        aria-label={t('chat.runtimeMode')}
+                                      >
+                                        <SelectValue
+                                          placeholder={t('chat.runtimeMode')}
+                                          className={
+                                            runtimeMode === 'codex-full-access' ||
+                                            runtimeMode === 'claude-bypass'
+                                              ? 'text-orange-500'
+                                              : undefined
+                                          }
+                                        />
+                                      </SelectTrigger>
+                                      <SelectContent className="w-[min(360px,calc(100vw-2rem))] select-none">
+                                        {permissionOptions.map((option) => {
+                                          const fullAccess =
+                                            option.value === 'codex-full-access' ||
+                                            option.value === 'claude-bypass';
+                                          return (
+                                            <SelectItem
+                                              key={option.value}
+                                              value={option.value}
+                                              textValue={t(option.labelKey)}
+                                              label={
+                                                <>
+                                                  <HugeiconsIcon
+                                                    icon={permissionIcon(option.value)}
+                                                    className="size-3.5 shrink-0"
+                                                    aria-hidden="true"
+                                                  />
+                                                  <span>{t(option.labelKey)}</span>
+                                                </>
+                                              }
+                                              className={cn(
+                                                'items-start px-3 py-2.5',
+                                                fullAccess &&
+                                                  'text-orange-500 focus:text-orange-500',
+                                              )}
+                                            >
+                                              <span className="flex min-w-0 items-start gap-2.5">
+                                                <HugeiconsIcon
+                                                  icon={permissionIcon(option.value)}
                                                   className={cn(
-                                                    'block text-[length:var(--ui-font-size)] text-foreground',
+                                                    'mt-0.5 size-4.5 shrink-0',
                                                     fullAccess && 'text-orange-500',
                                                   )}
-                                                >
-                                                  {t(option.labelKey)}
-                                                </span>
-                                                <span
-                                                  className={cn(
-                                                    'mt-0.5 block text-[length:var(--ui-font-size)] leading-4 text-muted-foreground',
-                                                    fullAccess && 'text-orange-500/80',
-                                                  )}
-                                                >
-                                                  {t(option.descriptionKey)}
+                                                  aria-hidden="true"
+                                                />
+                                                <span className="min-w-0">
+                                                  <span
+                                                    className={cn(
+                                                      'block text-[length:var(--ui-font-size)] text-foreground',
+                                                      fullAccess && 'text-orange-500',
+                                                    )}
+                                                  >
+                                                    {t(option.labelKey)}
+                                                  </span>
+                                                  <span
+                                                    className={cn(
+                                                      'mt-0.5 block text-[length:var(--ui-font-size)] leading-4 text-muted-foreground',
+                                                      fullAccess && 'text-orange-500/80',
+                                                    )}
+                                                  >
+                                                    {t(option.descriptionKey)}
+                                                  </span>
                                                 </span>
                                               </span>
-                                            </span>
-                                          </SelectItem>
-                                        );
-                                      })}
-                                    </SelectContent>
-                                  </Select>
-                                ) : null}
-                                {compactComposer && permissionOptions.length > 0 ? (
-                                  <MorphPopover
-                                    open={permissionMenuOpen}
-                                    onOpenChange={setPermissionMenuOpen}
-                                    className="shrink-0"
-                                  >
-                                    <MorphPopoverTrigger>
-                                      <Button
-                                        variant="ghost"
-                                        size="icon-sm"
-                                        disabled={!providerKind || runtimeModePending}
-                                        aria-label={t('chat.runtimeMode')}
-                                        title={t(
-                                          permissionOptions.find(
-                                            (option) => option.value === runtimeMode,
-                                          )?.labelKey ?? 'chat.runtimeMode',
-                                        )}
-                                        className={cn(
-                                          (runtimeMode === 'codex-full-access' ||
-                                            runtimeMode === 'claude-bypass') &&
-                                            'text-orange-500 hover:text-orange-500',
-                                        )}
-                                      >
-                                        <HugeiconsIcon
-                                          icon={permissionIcon(runtimeMode)}
-                                          className="size-4"
-                                          aria-hidden="true"
-                                        />
-                                      </Button>
-                                    </MorphPopoverTrigger>
-                                    <MorphPopoverContent
-                                      align="start"
-                                      side="top"
-                                      sideOffset={8}
-                                      radius={16}
-                                      collisionPadding={12}
-                                      collisionBoundaryRef={chatViewRef}
-                                      aria-label={t('chat.runtimeMode')}
-                                      className="w-64 bg-popover p-1.5 text-popover-foreground select-none"
+                                            </SelectItem>
+                                          );
+                                        })}
+                                      </SelectContent>
+                                    </Select>
+                                  ) : null}
+                                  {compactComposer && permissionOptions.length > 0 ? (
+                                    <MorphPopover
+                                      open={permissionMenuOpen}
+                                      onOpenChange={setPermissionMenuOpen}
+                                      className="shrink-0"
                                     >
-                                      <div className="px-2.5 py-2 text-[length:var(--ui-font-size)] text-muted-foreground">
-                                        {t('chat.runtimeMode')}
-                                      </div>
-                                      <div
-                                        role="group"
+                                      <MorphPopoverTrigger>
+                                        <Button
+                                          variant="ghost"
+                                          size="icon-sm"
+                                          disabled={!providerKind || runtimeModePending}
+                                          aria-label={t('chat.runtimeMode')}
+                                          title={t(
+                                            permissionOptions.find(
+                                              (option) => option.value === runtimeMode,
+                                            )?.labelKey ?? 'chat.runtimeMode',
+                                          )}
+                                          className={cn(
+                                            (runtimeMode === 'codex-full-access' ||
+                                              runtimeMode === 'claude-bypass') &&
+                                              'text-orange-500 hover:text-orange-500',
+                                          )}
+                                        >
+                                          <HugeiconsIcon
+                                            icon={permissionIcon(runtimeMode)}
+                                            className="size-4"
+                                            aria-hidden="true"
+                                          />
+                                        </Button>
+                                      </MorphPopoverTrigger>
+                                      <MorphPopoverContent
+                                        align="start"
+                                        side="top"
+                                        sideOffset={8}
+                                        radius={16}
+                                        collisionPadding={12}
+                                        collisionBoundaryRef={chatViewRef}
                                         aria-label={t('chat.runtimeMode')}
-                                        className="flex flex-col gap-0.5"
+                                        className="w-64 bg-popover p-1.5 text-popover-foreground select-none"
                                       >
-                                        {permissionOptions.map((option) => (
-                                          <Button
-                                            key={option.value}
-                                            variant="ghost"
-                                            disabled={!providerKind || runtimeModePending}
-                                            aria-pressed={runtimeMode === option.value}
-                                            className={cn(
-                                              'h-auto w-full justify-start gap-2.5 px-2.5 py-2 text-[length:var(--ui-font-size)] font-normal',
-                                              runtimeMode === option.value && 'bg-state-selected',
-                                              (option.value === 'codex-full-access' ||
-                                                option.value === 'claude-bypass') &&
-                                                'text-orange-500 hover:text-orange-500',
-                                            )}
-                                            onClick={() => {
-                                              setPermissionMenuOpen(false);
-                                              void updateModes({
-                                                runtimeMode: option.value as RuntimeMode,
-                                              });
-                                            }}
-                                          >
-                                            <HugeiconsIcon
-                                              icon={permissionIcon(option.value)}
-                                              className="size-4 shrink-0"
-                                              aria-hidden="true"
-                                            />
-                                            <span className="min-w-0 flex-1 text-left">
-                                              {t(option.labelKey)}
-                                            </span>
-                                            {runtimeMode === option.value ? (
+                                        <div className="px-2.5 py-2 text-[length:var(--ui-font-size)] text-muted-foreground">
+                                          {t('chat.runtimeMode')}
+                                        </div>
+                                        <div
+                                          role="group"
+                                          aria-label={t('chat.runtimeMode')}
+                                          className="flex flex-col gap-0.5"
+                                        >
+                                          {permissionOptions.map((option) => (
+                                            <Button
+                                              key={option.value}
+                                              variant="ghost"
+                                              disabled={!providerKind || runtimeModePending}
+                                              aria-pressed={runtimeMode === option.value}
+                                              className={cn(
+                                                'h-auto w-full justify-start gap-2.5 px-2.5 py-2 text-[length:var(--ui-font-size)] font-normal',
+                                                runtimeMode === option.value && 'bg-state-selected',
+                                                (option.value === 'codex-full-access' ||
+                                                  option.value === 'claude-bypass') &&
+                                                  'text-orange-500 hover:text-orange-500',
+                                              )}
+                                              onClick={() => {
+                                                setPermissionMenuOpen(false);
+                                                void updateModes({
+                                                  runtimeMode: option.value as RuntimeMode,
+                                                });
+                                              }}
+                                            >
                                               <HugeiconsIcon
-                                                icon={Tick02Icon}
+                                                icon={permissionIcon(option.value)}
                                                 className="size-4 shrink-0"
                                                 aria-hidden="true"
                                               />
-                                            ) : null}
-                                          </Button>
-                                        ))}
-                                      </div>
-                                    </MorphPopoverContent>
-                                  </MorphPopover>
-                                ) : null}
-                              </div>
-                            }
-                          />
-                        </ChatComposerSurface.Host>
+                                              <span className="min-w-0 flex-1 text-left">
+                                                {t(option.labelKey)}
+                                              </span>
+                                              {runtimeMode === option.value ? (
+                                                <HugeiconsIcon
+                                                  icon={Tick02Icon}
+                                                  className="size-4 shrink-0"
+                                                  aria-hidden="true"
+                                                />
+                                              ) : null}
+                                            </Button>
+                                          ))}
+                                        </div>
+                                      </MorphPopoverContent>
+                                    </MorphPopover>
+                                  ) : null}
+                                </div>
+                              }
+                            />
+                          </ChatComposerSurface.Host>
+                        </>
                       )}
                     </>
                   ) : null}

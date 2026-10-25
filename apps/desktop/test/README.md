@@ -23,7 +23,7 @@ bun run test:ui chat-scroll
 ```
 
 Available names: `chat-title-settings`, `app-updates`, `tab-switcher`, `chat-scroll`, `chat-workspace-retention`, `chat-tool-layout`,
-`website-favicon`, `chat-composer-configuration`. They share one launcher and retain their existing behavior
+`website-favicon`, `chat-composer-configuration`, `chat-task-list`. They share one launcher and retain their existing behavior
 checks. There is intentionally no default selection or run-all mode.
 
 The launcher uses an isolated temporary profile, a hidden window, and disabled

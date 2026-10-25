@@ -6,6 +6,8 @@ import {
   ChatActivitySchema,
   ChatAgentDescriptorSchema,
   ChatMessageSchema,
+  ChatMessageQueueSchema,
+  type ChatThreadSnapshot,
   ThreadIdSchema,
   TurnIdSchema,
   WorkspaceIdSchema,
@@ -156,7 +158,7 @@ async function mount() {
     if (!value) throw new Error(name);
     checks.push(name);
   };
-  Object.assign(window, {
+  const fixtures = {
     taskListFixture: {
       async run() {
         const dock = () => document.querySelector('[data-chat-task-dock]');
@@ -212,6 +214,174 @@ async function mount() {
               document.querySelector('[data-slot="chat-composer-host"]')!.getBoundingClientRect()
                 .left,
         );
+        // Exercise the production ChatView boundary with both attached panels present.
+        const patchSnapshot = (patch: Partial<ChatThreadSnapshot>) => {
+          flushSync(() =>
+            useAppStore.setState((state) => {
+              const current = state.chatThreads[threadId]!;
+              return {
+                chatThreads: {
+                  ...state.chatThreads,
+                  [threadId]: {
+                    ...current,
+                    snapshot: { ...current.snapshot!, ...patch },
+                  },
+                },
+              };
+            }),
+          );
+        };
+        const queue = ChatMessageQueueSchema.parse({
+          paused: false,
+          items: [
+            {
+              commandId: 'queued-command',
+              messageId: 'queued-message',
+              content: 'Queued follow-up',
+              createdAt: at,
+            },
+          ],
+        });
+        const original = useAppStore.getState().chatThreads[threadId]!.snapshot!;
+        const draft = useAppStore.getState().chatThreads[threadId]!.draft;
+        const ordinaryThread = { ...original.thread, messageQueue: queue };
+        patchSnapshot({ thread: ordinaryThread });
+        await wait();
+        const shell = () => document.querySelector('[data-slot="chat-composer-shell"]')!;
+        const queueView = () => shell().querySelector('[data-slot="chat-composer-banner"]');
+        const composer = () => shell().querySelector('[data-slot="chat-composer-host"]');
+        check(
+          'tasks and queue share the ordinary composer transition',
+          dock()!.closest('[data-composer-surface]') ===
+            composer()!.closest('[data-composer-surface]') &&
+            queueView()!.closest('[data-composer-surface]') ===
+              composer()!.closest('[data-composer-surface]'),
+        );
+        check(
+          'tasks precede queue above composer',
+          dock()!.getBoundingClientRect().top < queueView()!.getBoundingClientRect().top &&
+            queueView()!.getBoundingClientRect().top < composer()!.getBoundingClientRect().top,
+        );
+        const lastTask = card().querySelector('li:last-child')!.getBoundingClientRect();
+        check(
+          'queue does not cover task content',
+          lastTask.bottom <= queueView()!.getBoundingClientRect().top + 1,
+        );
+        check(
+          'composer does not cover queue controls',
+          queueView()!.querySelector('li')!.getBoundingClientRect().bottom <=
+            composer()!.getBoundingClientRect().top + 1,
+        );
+        button().click();
+        await wait();
+        const request = (kind: 'user-input' | 'approval') =>
+          ChatActivitySchema.parse({
+            id: kind,
+            threadId,
+            turnId: 'turn',
+            ordinal: 3,
+            kind,
+            status: 'pending',
+            requestId: kind,
+            eventType: 'fixture.request',
+            title: 'Request',
+            payload: {},
+            interaction:
+              kind === 'approval'
+                ? { description: 'Approve command', options: [{ id: 'accept', label: 'Accept' }] }
+                : {
+                    questions: [
+                      { id: 'q', title: 'Answer question', allowCustom: true, options: [] },
+                    ],
+                  },
+            createdAt: at,
+            updatedAt: at,
+          });
+        const transition = async (patch: Partial<ChatThreadSnapshot>) => {
+          const outgoing = shell().querySelector<HTMLElement>('[data-composer-surface]')!;
+          patchSnapshot(patch);
+          check('outgoing surface immediately stops interaction', outgoing.inert);
+          const until = performance.now() + 450;
+          let slidDown = false;
+          let slidUp = false;
+          let overlapped = false;
+          while (performance.now() < until) {
+            await new Promise(requestAnimationFrame);
+            overlapped ||= shell().querySelectorAll('[data-composer-surface]').length > 1;
+            const incoming = shell().querySelector<HTMLElement>('[data-composer-surface]');
+            if (incoming && incoming !== outgoing) {
+              slidUp ||= new DOMMatrix(getComputedStyle(incoming).transform).m42 > 0;
+            }
+            if (outgoing.isConnected) {
+              slidDown ||= new DOMMatrix(getComputedStyle(outgoing).transform).m42 > 0;
+            }
+          }
+          check('only one surface during replacement', !overlapped);
+          check('outgoing surface slides down', slidDown);
+          check('incoming surface slides up from below', slidUp);
+        };
+        for (const kind of ['user-input', 'approval'] as const) {
+          await transition({ pendingInteractions: [request(kind)] });
+          check(
+            `${kind} replaces the entire ordinary composer`,
+            !dock() && !queueView() && !composer(),
+          );
+          await transition({ pendingInteractions: [] });
+          check(`${kind} restores both panels`, dock() && queueView() && composer());
+          check(
+            `${kind} preserves collapsed tasks`,
+            button().getAttribute('aria-expanded') === 'false',
+          );
+          check(
+            `${kind} preserves composer draft`,
+            useAppStore.getState().chatThreads[threadId]!.draft === draft,
+          );
+          check(`${kind} preserves queue`, queueView()!.textContent?.includes('Queued follow-up'));
+        }
+        const plan = ChatMessageSchema.parse({
+          id: 'plan-decision',
+          threadId,
+          turnId: 'turn',
+          ordinal: 4,
+          role: 'assistant',
+          content: 'Implement the change',
+          proposedPlan: true,
+          status: 'done',
+          createdAt: at,
+          updatedAt: at,
+        });
+        await transition({
+          activePlan: plan,
+          thread: {
+            ...ordinaryThread,
+            status: 'idle',
+            pendingPlanRequest: {
+              id: 'plan-request',
+              messageId: plan.id,
+              turnId: TurnIdSchema.parse('turn'),
+            },
+          },
+        });
+        check(
+          'plan decision replaces both panels and composer',
+          !dock() && !queueView() && !composer(),
+        );
+        await transition({ activePlan: undefined, thread: ordinaryThread });
+        check(
+          'plan dismissal restores panels and disclosure',
+          dock() && queueView() && button().getAttribute('aria-expanded') === 'false',
+        );
+        // Superseding a request during exit must enter only the newest request.
+        patchSnapshot({ pendingInteractions: [request('user-input')] });
+        patchSnapshot({ pendingInteractions: [request('approval')] });
+        await new Promise((resolve) => setTimeout(resolve, 450));
+        check(
+          'rapid replacement enters latest request',
+          shell().textContent?.includes('Approve command') &&
+            !shell().textContent?.includes('Answer question'),
+        );
+        patchSnapshot({ pendingInteractions: [], thread: original.thread });
+        await new Promise((resolve) => setTimeout(resolve, 450));
         // Restore the default disclosure choice before testing completion behavior.
         flushSync(() =>
           useAppStore.setState((state) => ({
@@ -425,8 +595,14 @@ async function mount() {
       },
       update,
     },
-  });
+  };
+  Object.assign(window, fixtures);
+  if (new URLSearchParams(location.search).has('autorun')) {
+    const checks = await fixtures.taskListFixture.run();
+    console.log(`CHAT_TASK_LIST:PASS ${checks.length} checks`);
+  }
 }
 void mount().catch((error) => {
   document.body.dataset.error = String(error);
+  console.error(`CHAT_TASK_LIST:FAIL ${error}`);
 });

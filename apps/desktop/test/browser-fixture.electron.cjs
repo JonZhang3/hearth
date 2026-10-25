@@ -5,6 +5,7 @@ const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 
 const fixtures = {
+  'chat-task-list': { prefix: 'CHAT_TASK_LIST:', timeout: 60_000 },
   'chat-title-settings': { prefix: 'CHAT_TITLE_SETTINGS:', timeout: 30_000 },
   'app-updates': { prefix: 'APP_UPDATES:', timeout: 30_000 },
   'tab-switcher': { prefix: 'TAB_SWITCHER:', timeout: 60_000 },
@@ -76,7 +77,8 @@ if (!Object.hasOwn(fixtures, name)) {
           finish(error);
         }
       });
-      await window.loadURL(`http://127.0.0.1:5174/test/${name}.html`);
+      const query = name === 'chat-task-list' ? '?autorun' : '';
+      await window.loadURL(`http://127.0.0.1:5174/test/${name}.html${query}`);
     })
     .catch(finish);
 }
