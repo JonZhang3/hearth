@@ -6,7 +6,6 @@ import { RuntimeInstanceIdSchema } from '@hearth/contracts';
 import { providerBaseEnvironment } from '../../../packages/runtime/src/provider-base-environment';
 import type { SkillCliResult } from '../../../packages/runtime/src/skill-maintenance';
 import { registerRuntimeSignalHandlers } from './runtime-signals';
-import { resolveRuntimeShellPath } from './runtime-shell-path';
 
 if (!process.parentPort) {
   throw new Error('Hearth runtime must be started as an Electron UtilityProcess.');
@@ -29,8 +28,6 @@ let rpcServer: RuntimeRpcServer | undefined;
 
 /** Initializes storage and accepts the dedicated RPC MessagePort from Main. */
 async function start(): Promise<void> {
-  const shellPath = await resolveRuntimeShellPath();
-  if (shellPath) process.env.PATH = shellPath;
   host = new RuntimeHost(databasePath, historyPath, runtimeInstanceId, workRoot);
   process.parentPort?.on('message', (event) => {
     if (event.data?.type === 'simulator.connect' && event.ports[0] && host)
@@ -116,7 +113,10 @@ async function start(): Promise<void> {
         process.parentPort?.postMessage({ type: 'skills.cli.run', id, args, environment });
       }),
   );
-  await host.start();
+  process.parentPort?.on('message', (event) => {
+    if (event.data?.type === 'workspace.ready') host?.workspaceReady();
+  });
+  await host.start(true);
   process.parentPort?.postMessage(createRuntimeReadyEvent(runtimeInstanceId));
 
   process.parentPort?.on('message', (event) => {

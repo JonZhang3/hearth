@@ -1,11 +1,12 @@
 const { execFileSync } = require('node:child_process');
-const { mkdtempSync, rmSync } = require('node:fs');
+const { mkdtempSync, rmSync, symlinkSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const path = require('node:path');
 
 const suites = {
   'chat-queue': 'chat-message-queue',
   'chat-branching': 'chat-branching',
+  'runtime-startup': 'runtime-startup',
 };
 const name = process.argv[2];
 if (!Object.hasOwn(suites, name)) {
@@ -18,12 +19,26 @@ const root = path.resolve(__dirname, '..');
 const directory = mkdtempSync(path.join(tmpdir(), 'hearth-node-tests-'));
 const bundle = path.join(directory, 'suite.test.mjs');
 try {
+  if (name === 'runtime-startup')
+    symlinkSync(
+      path.join(root, 'packages/runtime/node_modules'),
+      path.join(directory, 'node_modules'),
+      'junction',
+    );
   execFileSync(
     'bun',
     [
       'build',
       `packages/runtime/src/${suites[name]}.node-test.ts`,
       '--target=node',
+      ...(name === 'runtime-startup'
+        ? [
+            '--external=node-pty',
+            '--external=@parcel/watcher',
+            '--external=ssh2',
+            '--external=jsonc-parser',
+          ]
+        : []),
       `--outfile=${bundle}`,
     ],
     { cwd: root, stdio: 'inherit' },

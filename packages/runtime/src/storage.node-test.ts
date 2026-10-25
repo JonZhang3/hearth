@@ -5554,3 +5554,58 @@ test('navigation pages use bounded indexed reads across equal timestamps, archiv
     storage.close();
   }
 });
+
+test('startup candidates exclude settled history and background scans yield and honor cancellation', async () => {
+  const f = planRequestFixture();
+  try {
+    for (let index = 0; index < 130; index++)
+      f.storage.createChatThread({
+        ...f.thread,
+        id: ThreadIdSchema.parse(`settled-${index}`),
+        messageCount: 1,
+      });
+    assert.deepEqual(f.storage.listStartupChatThreads(f.thread.workspaceId), []);
+    f.storage.saveChatThread({
+      ...f.thread,
+      branchSubmission: {
+        sourceThreadId: f.thread.id,
+        messageId: f.plan.id,
+        messageKey: 'edit-1',
+        content: 'edited',
+        dispatched: false,
+      },
+    });
+    assert.deepEqual(
+      f.storage.listStartupChatThreads(f.thread.workspaceId).map((thread) => thread.id),
+      [f.thread.id],
+    );
+    let yielded = false;
+    setImmediate(() => {
+      yielded = true;
+    });
+    await f.storage.collectChatAttachmentReferences(new AbortController().signal);
+    assert.equal(yielded, true);
+    const revision = f.storage.attachmentRevision();
+    f.storage.saveChatThread({ ...f.thread, title: 'Changed' });
+    assert.notEqual(f.storage.attachmentRevision(), revision);
+    const controller = new AbortController();
+    controller.abort();
+    assert.deepEqual(await f.storage.collectChatAttachmentReferences(controller.signal), []);
+    await f.storage.runMaintenance(controller.signal);
+    assert.ok(f.storage.getChatThread(f.thread.id));
+  } finally {
+    f.storage.close();
+    rmSync(f.directory, { recursive: true, force: true });
+  }
+});
+
+test('maintenance checks a file database off-thread and can be cancelled', async () => {
+  const f = planRequestFixture();
+  try {
+    await f.storage.runMaintenance(new AbortController().signal);
+    assert.ok(f.storage.getChatThread(f.thread.id));
+  } finally {
+    f.storage.close();
+    rmSync(f.directory, { recursive: true, force: true });
+  }
+});

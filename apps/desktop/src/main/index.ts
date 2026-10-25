@@ -278,6 +278,7 @@ function handleDesktopInvoke(
 ): void {
   ipcMain.handle(channel, async (event, ...args) => {
     assertTrustedSender(event);
+    if (channel !== 'hearth:system:set-locale') await desktopLocaleReady;
     const result = await listener(event, ...args);
     if (channel === 'hearth:workspace-session:update')
       detachedTabs.observeSession(WorkspaceSessionSchema.parse(result));
@@ -306,6 +307,12 @@ let quitCompleted = false;
 let rendererCloseApproved = false;
 let rendererReady = false;
 let mcpRendererReady = false;
+let workspaceRendererReady = false;
+let updateStart: ReturnType<typeof setTimeout> | undefined;
+function traceStartupPhase(phase: string): void {
+  if (process.env.HEARTH_STARTUP_TRACE === '1')
+    console.info('[startup]', JSON.stringify({ phase, elapsedMs: process.uptime() * 1_000 }));
+}
 let rendererProcessGone = false;
 let closeRequestSequence = 0;
 let pendingCloseRequest:
@@ -313,6 +320,7 @@ let pendingCloseRequest:
 let quitRendererAckTimer: ReturnType<typeof setTimeout> | undefined;
 let activeRuntimeInstanceId: RuntimeInstanceId | undefined;
 let desktopLocale: DesktopLocale = 'en';
+let desktopLocaleReady: Promise<unknown> = Promise.resolve();
 const runtimeWaiters = new Set<(client: RuntimeClient) => void>();
 const fileWatchRegistry = new WorkspaceWatchRegistry();
 const gitWatchRegistry = new WorkspaceWatchRegistry();
@@ -902,6 +910,7 @@ function startRuntime(): void {
       return;
     }
     if (runtimeProcess === child && isRuntimeReadyEvent(message)) {
+      traceStartupPhase('runtime.ready');
       const recovering = runtimeReadyCount > 0;
       runtimeReadyCount += 1;
       terminalLinkAccess.clear();
@@ -909,6 +918,7 @@ function startRuntime(): void {
       const { port1, port2 } = new MessageChannelMain();
       child.postMessage({ type: 'runtime.connect' }, [port1]);
       if (mcpRendererReady) child.postMessage({ type: 'mcp.renderer.ready' });
+      if (workspaceRendererReady) child.postMessage({ type: 'workspace.ready' });
       runtimeClient?.close();
       runtimeClient = new RuntimeClient(port2);
       powerAgents.connect(runtimeClient, message.runtimeInstanceId);
@@ -1264,6 +1274,15 @@ function registerDesktopHandlers(): void {
   handleDesktopInvoke('hearth:notification:open-system-settings', (_event) => {
     return notificationService.openSystemSettings();
   });
+  ipcMain.on('hearth:lifecycle:workspace-ready', (event) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents) return;
+    if (workspaceRendererReady) return;
+    workspaceRendererReady = true;
+    traceStartupPhase('workspace.ready');
+    runtimeProcess?.postMessage({ type: 'workspace.ready' });
+    updateStart = setTimeout(() => appUpdates.start(), 3_000);
+    updateStart.unref();
+  });
   ipcMain.on('hearth:lifecycle:paint-ready', (event) => {
     if (!mainWindow || event.sender !== mainWindow.webContents) return;
     mcpRendererReady = true;
@@ -1271,6 +1290,7 @@ function registerDesktopHandlers(): void {
   });
   ipcMain.on('hearth:lifecycle:ready', (event) => {
     if (!mainWindow || event.sender !== mainWindow.webContents) return;
+    traceStartupPhase('renderer.entry-ready');
     rendererReady = true;
     rendererProcessGone = false;
   });
@@ -1353,7 +1373,9 @@ function registerDesktopHandlers(): void {
   });
   handleDesktopInvoke('hearth:system:set-locale', async (_event, input: unknown) => {
     desktopLocale = DesktopLocaleSchema.parse(input);
-    await changeMainLocale(desktopLocale);
+    const changingLocale = changeMainLocale(desktopLocale);
+    desktopLocaleReady = changingLocale.catch(() => undefined);
+    await changingLocale;
     return null;
   });
   handleDesktopInvoke('hearth:system:set-application-icon-theme', (_event, input: unknown) => {
@@ -3006,6 +3028,8 @@ function createWindow(): void {
   rendererCloseApproved = false;
   rendererReady = false;
   mcpRendererReady = false;
+  workspaceRendererReady = false;
+  clearTimeout(updateStart);
   rendererProcessGone = false;
   clearPendingCloseRequest();
   const windowSizePath = path.join(app.getPath('userData'), WINDOW_SIZE_FILE_NAME);
@@ -3247,13 +3271,7 @@ void app.whenReady().then(async () => {
   registerDesktopHandlers();
   startRuntime();
   createWindow();
-  // Keep updater module loading and network traffic behind the first paint.
-  const updateStart = setTimeout(() => appUpdates.start(), 15_000);
-  updateStart.unref();
-  mainWindow?.once('ready-to-show', () => {
-    clearTimeout(updateStart);
-    appUpdates.start();
-  });
+  mainWindow?.once('ready-to-show', () => traceStartupPhase('window.first-frame'));
   void notificationService.requestInitialPermission();
   hostThermalState = powerMonitor.getCurrentThermalState();
   powerMonitor.on('suspend', () => {
@@ -3292,7 +3310,10 @@ app.on('window-all-closed', () => {
   }
 });
 
-app.on('will-quit', () => appUpdates.dispose());
+app.on('will-quit', () => {
+  clearTimeout(updateStart);
+  appUpdates.dispose();
+});
 
 app.on('activate', () => {
   if (quitting || quitCompleted) return;

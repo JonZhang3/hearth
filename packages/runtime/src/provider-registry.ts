@@ -308,6 +308,7 @@ export class ProviderRegistry {
     );
   }
 
+  /** Loads configuration and cached state; background probes are released separately. */
   initialize(): void {
     for (const config of DEFAULT_PROVIDERS) this.storage.insertProviderIfMissing(config);
     for (const config of this.storage.listProviders()) {
@@ -318,17 +319,47 @@ export class ProviderRegistry {
       this.hydrateCachedSnapshot(adapter);
       this.trackEvents(adapter);
     }
-    void this.refresh()
-      .then(() =>
-        this.getApplicationSettings().checkForUpdates ? this.refreshMaintenance() : undefined,
-      )
-      .catch(() => undefined);
-    this.updateTimer = setInterval(() => {
-      if (this.backgroundPolicy.shouldRefresh()) void this.refreshPeriodic().catch(() => undefined);
-      if (this.getApplicationSettings().checkForUpdates)
-        void this.refreshMaintenance().catch(() => undefined);
-    }, UPDATE_REFRESH_INTERVAL_MS);
-    this.updateTimer.unref();
+  }
+
+  private backgroundStart?: Promise<void>;
+  private backgroundStopped = false;
+
+  /** Serial discovery avoids launching every CLI at the same time during workbench recovery. */
+  startBackground(signal?: AbortSignal): Promise<void> {
+    if (this.backgroundStart) return this.backgroundStart;
+    const stop = () => this.stopBackground();
+    signal?.addEventListener('abort', stop, { once: true });
+    if (signal?.aborted) stop();
+    this.backgroundStart = (async () => {
+      for (const adapter of this.listAdapters()) {
+        if (this.backgroundStopped) break;
+        // Settings or account selection may change while an earlier probe is pending.
+        if (!this.isAuthoritativeProbeAdapter(adapter)) continue;
+        await this.probeAdapter(adapter);
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      }
+      if (!this.backgroundStopped && this.getApplicationSettings().checkForUpdates)
+        await this.refreshMaintenance();
+    })()
+      .catch(() => undefined)
+      .finally(() => signal?.removeEventListener('abort', stop));
+    if (!this.backgroundStopped) {
+      this.updateTimer = setInterval(() => {
+        if (this.backgroundPolicy.shouldRefresh())
+          void this.refreshPeriodic().catch(() => undefined);
+        if (this.getApplicationSettings().checkForUpdates)
+          void this.refreshMaintenance().catch(() => undefined);
+      }, UPDATE_REFRESH_INTERVAL_MS);
+      this.updateTimer.unref();
+    }
+    return this.backgroundStart;
+  }
+
+  /** Prevent late probes from publishing into storage during host shutdown. */
+  stopBackground(): void {
+    this.backgroundStopped = true;
+    clearInterval(this.updateTimer);
+    for (const instanceId of this.adapters.keys()) this.invalidateProbe(instanceId);
   }
 
   list(): ProviderSnapshot[] {
@@ -550,11 +581,20 @@ export class ProviderRegistry {
     cwd: string,
     requestedAccountId?: ProviderAccountId | null,
   ): Promise<ProviderTerminalLaunch> {
+    await this.prepareTerminalProvider(instanceId);
+    return this.resolveTerminalLaunch(instanceId, cwd, requestedAccountId);
+  }
+
+  /** A first-use CLI request can initiate discovery before background initialization starts. */
+  async prepareTerminalProvider(instanceId: ProviderInstanceId): Promise<ProviderInstanceConfig> {
     const pending = this.probeTasks.get(instanceId);
     if (pending) await pending.task;
-    else if (this.snapshots.get(instanceId)?.status === 'checking')
+    else if (
+      !this.snapshots.has(instanceId) ||
+      this.snapshots.get(instanceId)?.status === 'checking'
+    )
       await this.probeAdapter(this.get(instanceId));
-    return this.resolveTerminalLaunch(instanceId, cwd, requestedAccountId);
+    return this.assertTerminalLaunchable(instanceId);
   }
 
   async prepareTerminalMcp(
@@ -917,6 +957,7 @@ export class ProviderRegistry {
   }
 
   async dispose(): Promise<void> {
+    this.stopBackground();
     await this.mcp.close();
     this.skillMaintenance.close();
     if (this.updateTimer) clearInterval(this.updateTimer);
@@ -1014,7 +1055,10 @@ export class ProviderRegistry {
     this.probeControllers.set(adapter.config.instanceId, { generation, controller });
     const timeoutError = new Error('Provider probe timed out.');
     let timeout: ReturnType<typeof setTimeout> | undefined;
+    let onAbort = () => {};
     const deadline = new Promise<never>((_resolve, reject) => {
+      onAbort = () => reject(controller.signal.reason);
+      controller.signal.addEventListener('abort', onAbort, { once: true });
       timeout = setTimeout(() => {
         controller.abort(timeoutError);
         reject(timeoutError);
@@ -1034,6 +1078,7 @@ export class ProviderRegistry {
       };
     } finally {
       if (timeout) clearTimeout(timeout);
+      controller.signal.removeEventListener('abort', onAbort);
       if (this.probeControllers.get(adapter.config.instanceId)?.generation === generation)
         this.probeControllers.delete(adapter.config.instanceId);
     }
@@ -1466,7 +1511,7 @@ export class ProviderRegistry {
         .map(async (config) => {
           const snapshot = this.snapshots.get(config.instanceId);
           await this.maintenance.refresh(config, snapshot?.version ?? null, { force });
-          if (snapshot) this.publishSnapshot(snapshot, config);
+          if (snapshot && !this.backgroundStopped) this.publishSnapshot(snapshot, config);
         }),
     );
   }

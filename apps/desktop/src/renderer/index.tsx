@@ -21,7 +21,6 @@ import {
 import './index.css';
 import { ThemeProvider } from './theme/theme-provider';
 import { ScrollbarProvider } from './theme/scrollbar-provider';
-import { scheduleGpuEffectWarmup } from './gpu-effect-warmup';
 import { desktopI18n, initializeI18n, readPreferredLanguages } from './i18n';
 import { resolveLanguagePreference, useAppStore } from './store/app-store';
 import { useSshWorkspaceState } from './store/ssh-workspace-state';
@@ -422,7 +421,7 @@ async function renderApplication(container: HTMLElement): Promise<void> {
     preferredLanguages,
   );
   await initializeI18n([locale]);
-  await window.hearth.setLocale(locale).catch(() => null);
+  void window.hearth.setLocale(locale).catch(() => null);
   useAppStore.getState().initializeLanguage(preferredLanguages, locale);
 
   createRoot(container).render(
@@ -442,7 +441,7 @@ async function renderApplication(container: HTMLElement): Promise<void> {
   requestAnimationFrame(() =>
     requestAnimationFrame(() => window.hearth.lifecycle.notifyPaintReady()),
   );
-  scheduleGpuEffectWarmup();
+  performance.mark('hearth.react-scheduled');
 }
 
 // Native status events can arrive before React mounts; wait for the saved locale first.

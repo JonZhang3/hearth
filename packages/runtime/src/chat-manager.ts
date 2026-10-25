@@ -907,13 +907,28 @@ export class ChatManager {
     const localWorkspaceIds = new Set(
       localProjects.flatMap((project) => project.workspaces.map((workspace) => workspace.id)),
     );
+    const startupThreads = new Map(
+      localProjects.flatMap((project) =>
+        project.workspaces.map(
+          (workspace) =>
+            [
+              workspace.id,
+              this.storage.listStartupChatThreads?.(workspace.id) ??
+                this.storage.listChatThreads(workspace.id),
+            ] as const,
+        ),
+      ),
+    );
     for (const project of localProjects)
       for (const workspace of project.workspaces)
-        for (const thread of this.storage.listChatThreads(workspace.id))
-          if (thread.messageQueue?.items.length) this.pauseMessageQueue(thread.id, 'restarted');
+        for (const candidate of startupThreads.get(workspace.id) ?? [])
+          if (candidate.messageQueue?.items.length)
+            this.pauseMessageQueue(candidate.id, 'restarted');
     for (const project of localProjects) {
       for (const workspace of project.workspaces) {
-        for (const thread of this.storage.listChatThreads(workspace.id)) {
+        for (const candidate of startupThreads.get(workspace.id) ?? []) {
+          const thread = this.storage.getChatThread(candidate.id);
+          if (!thread) continue;
           for (const submission of this.storage.listComposerSubmissions?.(thread.id) ?? []) {
             if (!['preparing', 'starting'].includes(submission.status)) continue;
             this.storage.updateComposerSubmission(submission.commandId, {
@@ -936,7 +951,9 @@ export class ChatManager {
     }
     for (const project of localProjects)
       for (const workspace of project.workspaces) {
-        for (const thread of this.storage.listChatThreads(workspace.id)) {
+        for (const candidate of startupThreads.get(workspace.id) ?? []) {
+          const thread = this.storage.getChatThread(candidate.id);
+          if (!thread) continue;
           const pending = thread.branchSubmission;
           if (!pending) continue;
           const submitted = this.storage.getChatMessage(pending.messageId);
@@ -960,9 +977,9 @@ export class ChatManager {
           }
         }
       }
-    await this.attachments?.collect(this.storage.listChatAttachmentReferences());
     if (snapshots)
-      for (const thread of this.storage.listArchivedChatThreads(true)) {
+      for (const thread of this.storage.listStartupArchivedChatThreads?.() ??
+        this.storage.listArchivedChatThreads(true)) {
         if (!localWorkspaceIds.has(thread.workspaceId)) continue;
         if (thread.archiveOperation?.nativeDone)
           await this.manage(
@@ -6536,6 +6553,17 @@ export class ChatManager {
       })
       .catch(() => undefined);
     return cleanup;
+  }
+
+  /** Abort reclamation when live writes invalidate its reference snapshot. */
+  async collectAttachments(signal: AbortSignal): Promise<void> {
+    if (!this.attachments || signal.aborted) return;
+    const revision = this.storage.attachmentRevision();
+    const references = await this.storage.collectChatAttachmentReferences(signal);
+    await this.attachments.collect(references, {
+      signal,
+      unchanged: () => this.storage.attachmentRevision() === revision,
+    });
   }
 
   async close(): Promise<void> {

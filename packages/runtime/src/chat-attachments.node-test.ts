@@ -317,3 +317,53 @@ test('branch attachment copies deduplicate across documents and retain independe
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('background collection protects live reads, changed references and cancellation', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'hearth-attachment-gc-'));
+  const threadId = 'gc-thread' as never;
+  const directory = join(root, createHash('sha256').update(threadId).digest('hex'));
+  const id = randomUUID();
+  const path = join(directory, id);
+  try {
+    await mkdir(directory);
+    await writeFile(path, Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+    const old = new Date(Date.now() - 2 * 86_400_000);
+    await utimes(path, old, old);
+    const accessed = new ChatAttachments(root);
+    await accessed.read(threadId, id);
+    await accessed.collect([]);
+    assert.ok(await stat(path));
+    const restarted = new ChatAttachments(root);
+    await restarted.collect([], { unchanged: () => false });
+    assert.ok(await stat(path));
+    const controller = new AbortController();
+    controller.abort();
+    await restarted.collect([], { signal: controller.signal });
+    assert.ok(await stat(path));
+    await restarted.collect([{ threadId, imageIds: [id], fileIds: [] }]);
+    assert.ok(await stat(path));
+    await restarted.collect([]);
+    await assert.rejects(stat(path), { code: 'ENOENT' });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('collection rechecks references at the atomic deletion boundary', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'hearth-attachment-gc-race-'));
+  const directory = join(root, createHash('sha256').update('thread').digest('hex'));
+  const id = randomUUID();
+  const path = join(directory, id);
+  try {
+    await mkdir(directory);
+    await writeFile(path, 'old orphan');
+    const old = new Date(Date.now() - 2 * 86_400_000);
+    await utimes(path, old, old);
+    let checks = 0;
+    await new ChatAttachments(root).collect([], { unchanged: () => ++checks < 3 });
+    assert.ok(checks >= 3);
+    assert.ok(await stat(path));
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

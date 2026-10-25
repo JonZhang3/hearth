@@ -34,7 +34,13 @@ import { ProjectHostBindingIdSchema } from '@hearth/contracts';
 import { RuntimeStorage } from './storage';
 import { TerminalManager } from './terminal-manager.ts';
 import { WorktreeManager } from './worktree-manager';
-import { AgentSessionBridge } from './agent-session-bridge.ts';
+import { StartupTasks, traceStartup } from './startup-tasks.ts';
+import { needsStartupEnvironment } from './startup-environment.ts';
+import {
+  AgentSessionBridge,
+  probeAgentRuntime,
+  type AgentRuntimeProbe,
+} from './agent-session-bridge.ts';
 import { ProviderRegistry } from './provider-registry.ts';
 import { ProviderAccountLoginError, ProviderAccountService } from './provider-account-service.ts';
 import { ProviderAccountUsageService } from './provider-account-usage-service.ts';
@@ -93,6 +99,29 @@ export class RuntimeHost {
   );
   private readonly internalProcesses = new InternalProcessRegistry();
   private readonly startedAt = new Date().toISOString();
+  private environmentReady?: Promise<AgentRuntimeProbe>;
+  private closed = false;
+  private workbenchReady = false;
+  private accountUsageStarted = false;
+  private readonly startupTasks = new StartupTasks([
+    async (signal) => {
+      await this.ensureEnvironment();
+      await this.providers.startBackground(signal);
+    },
+    async () => {
+      await this.ensureAgentBridge();
+    },
+    async () => {
+      this.accountUsageStarted = true;
+      await this.providerAccountUsage.start();
+    },
+    async (signal) => {
+      await this.chat.collectAttachments(signal);
+    },
+    async (signal) => {
+      await this.storage.runMaintenance(signal);
+    },
+  ]);
   private projectRefreshPromise?: Promise<ProjectWithWorkspaces[]>;
   private readonly projectOperations = new KeyedOperationQueue<ProjectId>();
 
@@ -101,8 +130,11 @@ export class RuntimeHost {
     historyPath: string,
     private readonly runtimeInstanceId: RuntimeInstanceId,
     workRoot?: string,
+    private readonly probeEnvironment: () => Promise<AgentRuntimeProbe> = probeAgentRuntime,
   ) {
+    const openingStorage = performance.now();
     this.storage = new RuntimeStorage(databasePath);
+    traceStartup('runtime.storage-ready', openingStorage);
     this.events = new RuntimeEventBus(runtimeInstanceId);
     this.simulators = new SimulatorService(this.storage, undefined, (threadId) => {
       this.events.publish({ type: 'simulator.changed', threadId });
@@ -142,6 +174,7 @@ export class RuntimeHost {
       (instanceId, accountId, sessionId, cwd) =>
         this.providers.get(instanceId, accountId).readNativeTitle?.(sessionId, cwd) ??
         Promise.resolve(undefined),
+      () => this.ensureEnvironment(),
     );
     this.providerAccounts = new ProviderAccountService(
       this.storage,
@@ -212,6 +245,7 @@ export class RuntimeHost {
         this.providers.prepareTerminalLaunch(instanceId, cwd, accountId),
       (instanceId, launch, sessionId, cwd) =>
         this.providers.prepareTerminalMcp(instanceId, launch, sessionId, cwd),
+      () => this.ensureAgentBridge(),
     );
     this.scripts = new ScriptManager(this.storage, this.events, this.sessions, this.terminals);
     this.terminals.setScriptLifecycle(this.scripts);
@@ -234,12 +268,39 @@ export class RuntimeHost {
     );
   }
 
-  async start(): Promise<void> {
+  async start(deferBackground = false): Promise<void> {
+    const started = performance.now();
     this.providers.initialize();
-    this.providerAccountUsage.start();
     await this.chat.start(this.sessions);
     this.navigation.start();
+    traceStartup('runtime.base-ready', started);
+    // Headless relays have no Renderer; their caller explicitly releases background work.
+    if (!deferBackground) this.workspaceReady();
+  }
+
+  /** A workbench paint releases optional work, never basic RPC availability. */
+  workspaceReady(): void {
+    this.workbenchReady = true;
+    this.startupTasks.ready();
+  }
+
+  private ensureEnvironment(): Promise<AgentRuntimeProbe> {
+    if (this.closed) return Promise.reject(new Error('Runtime is closing.'));
+    return (this.environmentReady ??= (async () => {
+      const started = performance.now();
+      const probe = await this.probeEnvironment();
+      if (this.closed) throw new Error('Runtime is closing.');
+      if (probe.path) process.env.PATH = probe.path;
+      traceStartup('runtime.environment-ready', started);
+      return probe;
+    })());
+  }
+
+  private async ensureAgentBridge(): Promise<void> {
+    await this.ensureEnvironment();
+    const started = performance.now();
     await this.agentSessions.start(this.providers.getApplicationSettings().agentStatusHooksEnabled);
+    traceStartup('runtime.bridge-ready', started);
   }
 
   /** Runs one account sign-in and reports cancellation or timeout as a result, not an error. */
@@ -301,13 +362,17 @@ export class RuntimeHost {
   /** Refreshes repository metadata without making it part of Runtime readiness. */
   async refreshProjects(): Promise<ProjectWithWorkspaces[]> {
     if (this.projectRefreshPromise) return this.projectRefreshPromise;
-    const operation = Promise.allSettled(
-      this.storage
-        .listProjects()
-        .map(({ project }) =>
-          this.enqueueProjectOperation(project.id, () => this.worktrees.syncProject(project.id)),
-        ),
-    ).then(() => this.storage.listProjects());
+    const operation = (async () => {
+      await this.ensureEnvironment();
+      for (const { project } of this.storage.listProjects()) {
+        if (this.closed) break;
+        await this.enqueueProjectOperation(project.id, () =>
+          this.worktrees.syncProject(project.id),
+        ).catch(() => undefined);
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      }
+      return this.storage.listProjects();
+    })();
     this.projectRefreshPromise = operation;
     try {
       return await operation;
@@ -317,6 +382,12 @@ export class RuntimeHost {
   }
 
   async handle(request: RuntimeRequest): Promise<unknown> {
+    if (
+      request.host?.kind === 'ssh' ||
+      needsStartupEnvironment(request.method) ||
+      (request.method === 'provider.accounts.usage.list' && this.workbenchReady)
+    )
+      await this.ensureEnvironment();
     if (request.pluginPolicy)
       return this.providers.plugins.run(request.pluginPolicy, () =>
         this.handleLocalRequest(request),
@@ -790,7 +861,7 @@ export class RuntimeHost {
         return this.providers.refreshSettings(request.params.instanceId);
       case 'provider.backgroundActivity.report':
         this.providers.reportBackgroundActivity(request.params);
-        this.providerAccountUsage.reportActivity(request.params);
+        if (this.accountUsageStarted) this.providerAccountUsage.reportActivity(request.params);
         return null;
       case 'provider.hostPower.update':
         this.providers.updateHostPower(request.params);
@@ -798,6 +869,7 @@ export class RuntimeHost {
       case 'provider.applicationSettings.get':
         return this.providers.getApplicationSettings();
       case 'provider.applicationSettings.update': {
+        await this.ensureAgentBridge();
         const before = this.providers.getApplicationSettings().agentStatusHooksEnabled;
         const settings = this.providers.updateApplicationSettings(request.params.patch);
         if (settings.agentStatusHooksEnabled !== before) {
@@ -853,7 +925,7 @@ export class RuntimeHost {
         return state;
       }
       case 'provider.accounts.usage.list':
-        return this.providerAccountUsage.list();
+        return this.providerAccountUsage.list(this.workbenchReady);
       case 'provider.accounts.usage.refresh':
         return this.providerAccountUsage.refresh(request.params);
       case 'provider.accounts.usage.consumeCodexReset':
@@ -1145,7 +1217,9 @@ export class RuntimeHost {
       case 'terminal.create':
         return this.terminals.create(request.params);
       case 'terminal.providerTab.create': {
-        const provider = this.providers.assertTerminalLaunchable(request.params.providerInstanceId);
+        const provider = await this.providers.prepareTerminalProvider(
+          request.params.providerInstanceId,
+        );
         return this.terminals.createProviderTab(
           request.params,
           this.sessions,
@@ -1277,6 +1351,13 @@ export class RuntimeHost {
   }
 
   async close(): Promise<void> {
+    this.closed = true;
+    const stoppingStartup = this.startupTasks.close();
+    this.providers.stopBackground();
+    await this.providerAccountUsage.close();
+    await stoppingStartup;
+    await this.environmentReady?.catch(() => undefined);
+    await this.projectRefreshPromise?.catch(() => undefined);
     await this.simulators.close();
     this.browserProxy.close();
     this.remoteWorkspaces?.close();
@@ -1284,7 +1365,6 @@ export class RuntimeHost {
     this.sshConnections.close();
     await this.resources.close();
     this.navigation.close();
-    await this.providerAccountUsage.close();
     await this.terminals.closeAll();
     await this.chat.close();
     await this.commitMessageTextGenerator.close();

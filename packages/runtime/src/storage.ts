@@ -1,3 +1,4 @@
+import { checkStorageIntegrity } from './storage-maintenance.ts';
 import { visibleFileChangeActivities } from '@hearth/core/file-change-evidence';
 import { TurnDiffStore } from './turn-diff-store.ts';
 import { hasChatDraftContent } from '@hearth/core/chat-draft';
@@ -266,7 +267,10 @@ export class RuntimeStorage {
   readonly navigation: ChatNavigationStorage;
   private readonly agentTimelineBackfilled = new Set<ThreadId>();
 
+  private readonly path: string;
+
   constructor(path: string) {
+    this.path = path;
     this.turnDiffs = new TurnDiffStore(path === ':memory:' ? path : `${path}.turn-diffs.sqlite`);
     if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
     this.database = new DatabaseSync(path);
@@ -293,7 +297,6 @@ export class RuntimeStorage {
         WHERE json_extract(snapshot_json, '$.role') = 'user'
           AND COALESCE(json_extract(snapshot_json, '$.source'), 'user') <> 'agent-notification';
     `);
-    this.pruneClosedEmptyChatThreads();
     this.navigation = new ChatNavigationStorage(this.database);
   }
 
@@ -838,7 +841,7 @@ export class RuntimeStorage {
           INSERT INTO schema_migrations(version, applied_at) VALUES (22, datetime('now'));
         `);
       }
-      if (this.database.prepare('PRAGMA foreign_key_check').all().length > 0)
+      if (appliedVersions.length < 22 && this.database.prepare('PRAGMA foreign_key_check').get())
         throw new Error('Hearth SQLite migration left invalid foreign key references.');
       this.database.exec('COMMIT');
     } catch (error) {
@@ -1889,7 +1892,8 @@ export class RuntimeStorage {
           value.updatedAt,
         );
       }
-      this.pruneClosedEmptyChatThreads();
+      for (const workspaceId of new Set(sessions.map((session) => session.workspaceId)))
+        this.pruneClosedEmptyChatThreads(undefined, workspaceId);
       this.database.exec('COMMIT');
     } catch (error) {
       this.database.exec('ROLLBACK');
@@ -1898,10 +1902,12 @@ export class RuntimeStorage {
   }
 
   /** Removes unused Chat placeholders while preserving open views and every durable message. */
-  private pruneClosedEmptyChatThreads(): void {
-    this.database.exec(`
+  private pruneClosedEmptyChatThreads(threadId?: string, workspaceId?: WorkspaceId): void {
+    this.database
+      .prepare(
+        `
       DELETE FROM chat_threads
-      WHERE json_extract(snapshot_json, '$.messageCount') = 0
+      WHERE ${threadId ? 'thread_id = ? AND' : workspaceId ? 'workspace_id = ? AND' : ''} json_extract(snapshot_json, '$.messageCount') = 0
         AND json_extract(snapshot_json, '$.archivedAt') IS NULL
         AND json_extract(snapshot_json, '$.archiveOperation') IS NULL
         AND json_extract(snapshot_json, '$.activeTurnId') IS NULL
@@ -1916,7 +1922,9 @@ export class RuntimeStorage {
             AND json_extract(tab.value, '$.kind') IN ('chat', 'simulator')
             AND json_extract(tab.value, '$.threadId') = chat_threads.thread_id
         );
-    `);
+    `,
+      )
+      .run(...(threadId ? [threadId] : workspaceId ? [workspaceId] : []));
   }
 
   getApplicationSession(): ApplicationSession | undefined {
@@ -1999,7 +2007,7 @@ export class RuntimeStorage {
           JSON.stringify(sessionValue),
           sessionValue.updatedAt,
         );
-      this.pruneClosedEmptyChatThreads();
+      this.pruneClosedEmptyChatThreads(undefined, sessionValue.workspaceId);
       this.database.exec('COMMIT');
     } catch (error) {
       this.database.exec('ROLLBACK');
@@ -2068,7 +2076,8 @@ export class RuntimeStorage {
         JSON.stringify(targetValue),
         targetValue.updatedAt,
       );
-      this.pruneClosedEmptyChatThreads();
+      this.pruneClosedEmptyChatThreads(undefined, sourceValue.workspaceId);
+      this.pruneClosedEmptyChatThreads(undefined, targetValue.workspaceId);
       this.database.exec('COMMIT');
     } catch (error) {
       this.database.exec('ROLLBACK');
@@ -2482,38 +2491,73 @@ export class RuntimeStorage {
       : undefined;
   }
 
-  /** Enumerates attachment ownership across complete histories and drafts, including archived threads. */
-  listChatAttachmentReferences(): Array<{
-    threadId: ThreadId;
-    imageIds: string[];
-    fileIds: string[];
-  }> {
-    const rows = this.database
-      .prepare(
-        `SELECT thread_id, snapshot_json FROM chat_threads UNION ALL SELECT thread_id, snapshot_json FROM chat_messages
-         UNION ALL SELECT thread_id, original_json AS snapshot_json FROM chat_composer_submissions WHERE original_json IS NOT NULL`,
-      )
-      .all() as Array<{ thread_id: ThreadId; snapshot_json: string }>;
-    return rows.flatMap((row) => {
-      const snapshot = JSON.parse(row.snapshot_json);
-      const documents = [
-        snapshot,
-        snapshot.editDraft ?? {},
-        snapshot.branchSubmission ?? {},
-        snapshot.composerDraft ?? {},
-        ...(snapshot.messageQueue?.items ?? []),
-      ];
-      const owned = documents.map((reference) => ({
-        threadId: row.thread_id,
-        imageIds: (reference.document?.images ?? reference.draftDocument?.images ?? []).map(
-          (image: { id: string }) => image.id,
-        ),
-        fileIds: (reference.document?.files ?? reference.draftDocument?.files ?? []).map(
-          (file: { id: string }) => file.id,
-        ),
-      }));
-      return [...(snapshot.contextAttachmentReferences ?? []), ...owned];
-    });
+  /** Changes invalidate a cleanup snapshot before any filesystem deletion. */
+  attachmentRevision(): number {
+    return (this.database.prepare('SELECT total_changes() AS value').get() as { value: number })
+      .value;
+  }
+
+  /** Enumerates attachment ownership in bounded pages, including histories, drafts and archived Threads. */
+  async collectChatAttachmentReferences(
+    signal: AbortSignal,
+  ): Promise<NonNullable<ChatThread['contextAttachmentReferences']>> {
+    const result: NonNullable<ChatThread['contextAttachmentReferences']> = [];
+    for (const table of ['chat_threads', 'chat_messages', 'chat_composer_submissions']) {
+      const column = table === 'chat_composer_submissions' ? 'original_json' : 'snapshot_json';
+      let cursor = 0;
+      const query = this.database
+        .prepare(`SELECT rowid AS cursor, thread_id, ${column} AS snapshot_json
+        FROM ${table} WHERE rowid > ? ORDER BY rowid LIMIT 64`);
+      while (!signal.aborted) {
+        const rows = query.all(cursor) as Array<{
+          cursor: number;
+          thread_id: ThreadId;
+          snapshot_json: string | null;
+        }>;
+        if (!rows.length) break;
+        for (const row of rows) {
+          cursor = row.cursor;
+          if (!row.snapshot_json) continue;
+          const snapshot = JSON.parse(row.snapshot_json);
+          const documents = [
+            snapshot,
+            snapshot.editDraft,
+            snapshot.branchSubmission,
+            snapshot.composerDraft,
+            ...(snapshot.messageQueue?.items ?? []),
+          ];
+          result.push(...(snapshot.contextAttachmentReferences ?? []));
+          for (const document of documents) {
+            const value = document?.document ?? document?.draftDocument;
+            if (!value?.images?.length && !value?.files?.length) continue;
+            result.push({
+              threadId: row.thread_id,
+              imageIds: (value.images ?? []).map((item: { id: string }) => item.id),
+              fileIds: (value.files ?? []).map((item: { id: string }) => item.id),
+            });
+          }
+        }
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      }
+    }
+    return result;
+  }
+
+  /** Optional maintenance is cancellable and never part of opening storage. */
+  async runMaintenance(signal: AbortSignal): Promise<void> {
+    let cursor = 0;
+    while (!signal.aborted) {
+      const rows = this.database
+        .prepare(
+          'SELECT rowid AS cursor, thread_id FROM chat_threads WHERE rowid > ? ORDER BY rowid LIMIT 64',
+        )
+        .all(cursor) as Array<{ cursor: number; thread_id: string }>;
+      if (!rows.length) break;
+      cursor = rows.at(-1)!.cursor;
+      for (const row of rows) this.pruneClosedEmptyChatThreads(row.thread_id);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    }
+    await checkStorageIntegrity(this.path, signal);
   }
 
   /** Reads the durable prefix independently of Renderer pagination limits. */
@@ -3082,6 +3126,22 @@ export class RuntimeStorage {
   }
 
   /** Lists durable conversations independently from their open views. */
+  /** Returns only Threads with interrupted startup work, not settled history. */
+  listStartupChatThreads(workspaceId: WorkspaceId): ChatThread[] {
+    const rows = this.database
+      .prepare(
+        `SELECT snapshot_json FROM chat_threads t
+      WHERE workspace_id = ? AND (
+        json_array_length(snapshot_json, '$.messageQueue.items') > 0
+        OR json_type(snapshot_json, '$.branchSubmission') = 'object'
+        OR EXISTS (SELECT 1 FROM chat_composer_submissions s WHERE s.thread_id = t.thread_id
+          AND json_extract(s.snapshot_json, '$.status') IN ('preparing', 'starting')))
+      ORDER BY thread_id`,
+      )
+      .all(workspaceId) as Array<{ snapshot_json: string }>;
+    return rows.map((row) => ChatThreadSchema.parse(JSON.parse(row.snapshot_json)));
+  }
+
   listChatThreads(workspaceId: WorkspaceId): ChatThread[] {
     const rows = this.database
       .prepare(
@@ -4567,6 +4627,18 @@ export class RuntimeStorage {
   }
 
   /** Lists durable archive entries and interrupted archive operations without loading messages. */
+  /** Only archive operations whose native phase already committed need startup reconciliation. */
+  listStartupArchivedChatThreads(): ChatThread[] {
+    const rows = this.database
+      .prepare(
+        `SELECT snapshot_json FROM chat_threads
+      WHERE COALESCE(json_extract(snapshot_json, '$.branch.active'), 1) = 1
+        AND json_extract(snapshot_json, '$.archiveOperation.nativeDone') = 1`,
+      )
+      .all() as Array<{ snapshot_json: string }>;
+    return rows.map((row) => ChatThreadSchema.parse(JSON.parse(row.snapshot_json)));
+  }
+
   listArchivedChatThreads(includeOperations = false): ChatThread[] {
     const rows = this.database
       .prepare(
@@ -4885,17 +4957,18 @@ export class RuntimeStorage {
   }
 
   listRecoverableSessions(): ProviderSession[] {
-    return this.listSessions().filter(({ status, threadId }) => {
-      const thread = this.getChatThread(threadId);
-      const dormantImport = this.database
-        .prepare(
-          'SELECT 1 FROM provider_history_imports WHERE thread_id = ? AND activated_at IS NULL',
-        )
-        .get(threadId);
-      return (
-        status !== 'stopped' && !dormantImport && !thread?.archivedAt && !thread?.archiveOperation
-      );
-    });
+    const rows = this.database
+      .prepare(
+        `SELECT s.snapshot_json FROM provider_sessions s
+      LEFT JOIN chat_threads t ON t.thread_id = s.thread_id
+      WHERE json_extract(s.snapshot_json, '$.status') <> 'stopped'
+        AND NOT EXISTS (SELECT 1 FROM provider_history_imports i WHERE i.thread_id = s.thread_id AND i.activated_at IS NULL)
+        AND json_extract(t.snapshot_json, '$.archivedAt') IS NULL
+        AND json_extract(t.snapshot_json, '$.archiveOperation') IS NULL
+      ORDER BY s.updated_at`,
+      )
+      .all() as Array<{ snapshot_json: string }>;
+    return rows.map(({ snapshot_json }) => ProviderSessionSchema.parse(JSON.parse(snapshot_json)));
   }
 
   listSessions(): ProviderSession[] {

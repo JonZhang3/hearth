@@ -1,4 +1,4 @@
-import { constants } from 'node:fs';
+import { constants, renameSync } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import {
   chmod,
@@ -9,7 +9,6 @@ import {
   rename,
   rm,
   stat,
-  unlink,
   writeFile,
 } from 'node:fs/promises';
 import { basename, extname, isAbsolute, join } from 'node:path';
@@ -89,6 +88,7 @@ function safeFileName(path: string): string {
 /** Owns conversation-scoped attachments; caller-provided names never become filesystem paths. */
 export class ChatAttachments {
   private readonly root: string;
+  private readonly accessedDirectories = new Set<string>();
   private readonly chunkQueue = new KeyedOperationQueue<string>();
   private readonly chunkUploads = new Map<
     string,
@@ -169,8 +169,10 @@ export class ChatAttachments {
   }
 
   /** Derives a safe directory even when a persisted Thread identifier is not a UUID. */
-  private directory(threadId: ThreadId): string {
-    return join(this.root, createHash('sha256').update(threadId).digest('hex'));
+  private directory(threadId: ThreadId, protect = true): string {
+    const directory = join(this.root, createHash('sha256').update(threadId).digest('hex'));
+    if (protect) this.accessedDirectories.add(directory);
+    return directory;
   }
 
   private fileDirectory(threadId: ThreadId, id: string): string {
@@ -477,17 +479,35 @@ export class ChatAttachments {
   /** Removes only old unreferenced owned files, allowing a day for unflushed imports to settle. */
   async collect(
     references: Array<{ threadId: ThreadId; imageIds: string[]; fileIds: string[] }>,
+    options: { signal?: AbortSignal; unchanged?: () => boolean } = {},
   ): Promise<void> {
-    const retainedImages = new Set(
-      references.flatMap(({ threadId, imageIds }) =>
-        imageIds.map((id) => join(this.directory(threadId), id)),
-      ),
-    );
-    const retainedFiles = new Set(
-      references.flatMap(({ threadId, fileIds }) =>
-        fileIds.map((id) => this.fileDirectory(threadId, id)),
-      ),
-    );
+    const cutoff = Date.now();
+    const valid = () => !options.signal?.aborted && (options.unchanged?.() ?? true);
+    // Claim a candidate in the same event-loop turn as the last revision/access check.
+    // Only the atomic rename is synchronous; recursive deletion stays off the event loop.
+    const remove = async (path: string, directory: string) => {
+      if (!valid() || this.accessedDirectories.has(directory)) return;
+      const quarantine = join(this.root, `.gc-${randomUUID()}`);
+      try {
+        renameSync(path, quarantine);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+        throw error;
+      }
+      this.clearPendingUpload(path);
+      await rm(quarantine, { recursive: true, force: true });
+    };
+    const retainedImages = new Set<string>();
+    const retainedFiles = new Set<string>();
+    for (let index = 0; index < references.length; index++) {
+      if (!valid()) return;
+      const { threadId, imageIds, fileIds } = references[index]!;
+      const directory = this.directory(threadId, false);
+      for (const id of imageIds) retainedImages.add(join(directory, id));
+      for (const id of fileIds) retainedFiles.add(join(directory, 'files', id));
+      if (index % 64 === 63) await new Promise<void>((resolve) => setImmediate(resolve));
+    }
+    if (!valid()) return;
     const directories = await readdir(this.root, { withFileTypes: true }).catch(
       (error: NodeJS.ErrnoException) => {
         if (error.code === 'ENOENT') return [];
@@ -495,9 +515,17 @@ export class ChatAttachments {
       },
     );
     for (const directory of directories) {
+      if (!valid()) return;
+      if (/^\.gc-[a-f0-9-]{36}$/.test(directory.name)) {
+        await rm(join(this.root, directory.name), { recursive: true, force: true });
+        continue;
+      }
       if (!directory.isDirectory() || !/^[a-f0-9]{64}$/.test(directory.name)) continue;
       const threadDirectory = join(this.root, directory.name);
+      if (this.accessedDirectories.has(threadDirectory)) continue;
+      await new Promise<void>((resolve) => setImmediate(resolve));
       for (const entry of await readdir(threadDirectory, { withFileTypes: true })) {
+        if (!valid()) return;
         if (entry.name === 'uploads' && entry.isDirectory()) {
           for (const upload of await readdir(join(threadDirectory, 'uploads'), {
             withFileTypes: true,
@@ -505,10 +533,16 @@ export class ChatAttachments {
             if (!upload.isDirectory() || !ChatFileSchema.shape.id.safeParse(upload.name).success)
               continue;
             const path = join(threadDirectory, 'uploads', upload.name);
-            const remainingMs = (await stat(path)).mtimeMs + CHAT_FILE_STALE_UPLOAD_MS - Date.now();
+            if (this.chunkUploads.has(path)) continue;
+            const remainingMs = (await stat(path)).mtimeMs + CHAT_FILE_STALE_UPLOAD_MS - cutoff;
+            if (
+              !valid() ||
+              this.accessedDirectories.has(threadDirectory) ||
+              this.chunkUploads.has(path)
+            )
+              continue;
             if (remainingMs <= 0) {
-              this.clearPendingUpload(path);
-              await rm(path, { recursive: true, force: true });
+              await remove(path, threadDirectory);
             } else {
               this.schedulePendingUploadCleanup(path, remainingMs);
             }
@@ -525,15 +559,15 @@ export class ChatAttachments {
             )
               continue;
             const path = join(threadDirectory, 'files', fileDirectory.name);
-            if (!retainedFiles.has(path) && (await stat(path)).mtimeMs < Date.now() - 86_400_000)
-              await rm(path, { recursive: true, force: true });
+            if (!retainedFiles.has(path) && (await stat(path)).mtimeMs < cutoff - 86_400_000)
+              await remove(path, threadDirectory);
           }
           continue;
         }
         if (!entry.isFile() || !ChatImageSchema.shape.id.safeParse(entry.name).success) continue;
         const path = join(threadDirectory, entry.name);
-        if (!retainedImages.has(path) && (await stat(path)).mtimeMs < Date.now() - 86_400_000)
-          await unlink(path);
+        if (!retainedImages.has(path) && (await stat(path)).mtimeMs < cutoff - 86_400_000)
+          await remove(path, threadDirectory);
       }
     }
   }

@@ -1426,3 +1426,50 @@ async function waitFor(predicate: () => boolean): Promise<void> {
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
+
+test('Bridge startup shares discovery and shutdown prevents a late server', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'hearth-bridge-startup-'));
+  let release!: () => void;
+  let calls = 0;
+  const discovery = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const bridge = new AgentSessionBridge({} as RuntimeStorage, directory, undefined, async () => {
+    calls++;
+    await discovery;
+    return { environment: {}, executables: {} };
+  });
+  try {
+    const first = bridge.start(false);
+    const second = bridge.start(false);
+    expect(second).toBe(first);
+    const rejected = Promise.allSettled([first, second]);
+    const closing = bridge.close();
+    release();
+    expect((await rejected).every((result) => result.status === 'rejected')).toBe(true);
+    await closing;
+    expect(calls).toBe(1);
+    expect(existsSync(join(directory, 'endpoint.env'))).toBe(false);
+    await expect(bridge.start()).rejects.toThrow('closed');
+  } finally {
+    await bridge.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('Bridge startup can retry failed discovery', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'hearth-bridge-retry-'));
+  let calls = 0;
+  const bridge = new AgentSessionBridge({} as RuntimeStorage, directory, undefined, async () => {
+    calls++;
+    throw new Error('discovery failed');
+  });
+  try {
+    await expect(bridge.start()).rejects.toThrow('discovery failed');
+    await expect(bridge.start()).rejects.toThrow('discovery failed');
+    expect(calls).toBe(2);
+  } finally {
+    await bridge.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});

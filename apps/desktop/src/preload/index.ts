@@ -840,6 +840,8 @@ export interface HearthDesktopApi {
   readonly lifecycle: {
     notifyReady(): void;
     notifyPaintReady(): void;
+    /** Releases optional Runtime maintenance after workbench recovery and paint. */
+    notifyWorkspaceReady(): void;
     /** Invalidates volatile Renderer caches after Runtime replacement. */
     onRuntimeRestart(listener: () => void): () => void;
     onBeforeClose(
@@ -1573,6 +1575,7 @@ const desktopApi: HearthDesktopApi = {
   lifecycle: {
     notifyReady: () => ipcRenderer.send('hearth:lifecycle:ready'),
     notifyPaintReady: () => ipcRenderer.send('hearth:lifecycle:paint-ready'),
+    notifyWorkspaceReady: () => ipcRenderer.send('hearth:lifecycle:workspace-ready'),
     onRuntimeRestart: (listener) => {
       const handler = (): void => listener();
       ipcRenderer.on('hearth:lifecycle:runtime-restart', handler);

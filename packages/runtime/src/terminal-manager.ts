@@ -243,6 +243,7 @@ export class TerminalManager {
       sessionId: string,
       cwd: string,
     ) => Promise<ProviderTerminalLaunch>,
+    private readonly ensureReady?: () => Promise<void>,
   ) {
     this.history = new TerminalHistoryStore(historyPath);
     for (const adapter of [
@@ -1207,6 +1208,7 @@ export class TerminalManager {
     input: TerminalCreateParams,
     paneKey: string,
   ): Promise<TerminalCreateResult> {
+    await this.ensureReady?.();
     const sessionId = TerminalSessionIdSchema.parse(randomUUID());
     let persistedRecovery =
       input.target.kind === 'local' && !this.recoveryAttemptedPaneKeys.has(paneKey)

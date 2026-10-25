@@ -529,7 +529,9 @@ test('persists pending content, protects its attachments, and pauses when Runtim
       Buffer.from('GIF89a').toString('base64'),
     );
     await f.manager.send(f.submit('', { version: 1, images: [image], contexts: [] }));
-    await f.attachments.collect(f.storage.listChatAttachmentReferences());
+    await f.attachments.collect(
+      await f.storage.collectChatAttachmentReferences(new AbortController().signal),
+    );
     assert.equal((await f.attachments.read(f.threadId, image.id)).mimeType, 'image/gif');
     const reopened = new RuntimeStorage(f.databasePath);
     assert.equal(

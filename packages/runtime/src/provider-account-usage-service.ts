@@ -234,12 +234,16 @@ export class ProviderAccountUsageService {
     private readonly resetAttemptStorage?: ResetAttemptStorage,
   ) {}
 
-  start(): void {
-    void this.refresh({}).catch(() => undefined);
+  start(): Promise<void> {
+    if (this.timer) return Promise.resolve();
+    const refresh = this.refresh({})
+      .then(() => undefined)
+      .catch(() => undefined);
     this.timer = setInterval(() => {
       if (this.active) void this.refresh({}).catch(() => undefined);
     }, REFRESH_INTERVAL_MS);
     this.timer.unref();
+    return refresh;
   }
 
   reportActivity(activity: ProviderBackgroundActivity): void {
@@ -249,7 +253,8 @@ export class ProviderAccountUsageService {
       void this.refreshStale(RESUME_REFRESH_AGE_MS).catch(() => undefined);
   }
 
-  async list(): Promise<ProviderAccountUsageSnapshot[]> {
+  async list(refresh = true): Promise<ProviderAccountUsageSnapshot[]> {
+    if (!refresh) return this.values();
     const targets = await this.targets({});
     const refreshed = this.refreshTargetsIfStale(targets, REFRESH_INTERVAL_MS);
     let timer: NodeJS.Timeout | undefined;

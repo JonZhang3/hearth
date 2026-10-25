@@ -1,5 +1,6 @@
 import { OpenCodeAdapter } from './providers/opencode.ts';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { stat as statAsync } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import {
   copyFileSync,
@@ -113,6 +114,8 @@ interface BridgeBinding {
 export class AgentSessionBridge {
   private readonly bindings = new Map<string, BridgeBinding>();
   private server?: Server;
+  private starting?: Promise<void>;
+  private closed = false;
   private endpoint?: string;
   private readonly providerHookTargets = new Map<
     string,
@@ -145,6 +148,7 @@ export class AgentSessionBridge {
       sessionId: string,
       cwd: string,
     ) => Promise<string | undefined>,
+    private readonly probeRuntime: () => Promise<AgentRuntimeProbe> = probeAgentRuntime,
   ) {
     this.wslRelays = new WslAgentHookRelayManager({
       scriptsDirectory,
@@ -154,10 +158,29 @@ export class AgentSessionBridge {
     });
   }
 
-  async start(hooksEnabled = true): Promise<void> {
-    if (this.server) return;
+  start(hooksEnabled = true): Promise<void> {
+    if (this.closed) return Promise.reject(new Error('Agent bridge is closed.'));
+    if (this.starting) return this.starting;
+    if (this.endpoint) return Promise.resolve();
+    const operation = this.initialize(hooksEnabled)
+      .catch(async (error) => {
+        const server = this.server;
+        this.server = undefined;
+        this.endpoint = undefined;
+        if (server?.listening) await new Promise<void>((resolve) => server.close(() => resolve()));
+        throw error;
+      })
+      .finally(() => {
+        this.starting = undefined;
+      });
+    this.starting = operation;
+    return operation;
+  }
+
+  private async initialize(hooksEnabled: boolean): Promise<void> {
     this.hooksEnabled = hooksEnabled;
-    this.probe = await probeAgentRuntime();
+    this.probe = await this.probeRuntime();
+    if (this.closed) throw new Error('Agent bridge is closed.');
     this.server = createServer((request, response) => void this.handle(request, response));
     await new Promise<void>((resolve, reject) => {
       this.server!.once('error', reject);
@@ -514,6 +537,8 @@ export class AgentSessionBridge {
   }
 
   async close(): Promise<void> {
+    this.closed = true;
+    await this.starting?.catch(() => undefined);
     await Promise.allSettled([...this.titleAdapters.values()].map((adapter) => adapter.dispose()));
     this.titleAdapters.clear();
     this.wslRelays.close();
@@ -1118,42 +1143,68 @@ export function buildAgentResumeArgv(record: TerminalAgentRecoveryRecord): strin
   }
 }
 
-async function probeAgentRuntime(): Promise<AgentRuntimeProbe> {
-  const fallback = probeFromEnvironment(process.env);
-  if (process.platform === 'win32') return fallback;
-  const shell = process.env.SHELL && isAbsolute(process.env.SHELL) ? process.env.SHELL : '/bin/zsh';
+export async function probeAgentRuntime(
+  options: {
+    platform?: NodeJS.Platform;
+    environment?: NodeJS.ProcessEnv;
+    runShell?: (shell: string, args: string[], environment: NodeJS.ProcessEnv) => Promise<string>;
+  } = {},
+): Promise<AgentRuntimeProbe> {
+  const environmentInput = options.environment ?? process.env;
+  const platform = options.platform ?? process.platform;
+  const fallback = () => probeFromEnvironment(environmentInput);
+  if (platform === 'win32') return fallback();
+  const configuredShell = environmentInput.SHELL?.trim();
+  const shell =
+    configuredShell && isAbsolute(configuredShell)
+      ? configuredShell
+      : platform === 'darwin'
+        ? '/bin/zsh'
+        : '/bin/sh';
   const values = ['PATH', ...CONFIG_ENV_KEYS, ...AGENT_KINDS];
+  const marker = '__HEARTH_AGENT_ENV__';
   const script = [
+    `printf '${marker}'`,
     'printf "%s\\0" "$PATH" "${CODEX_HOME-}" "${CLAUDE_CONFIG_DIR-}" "${OPENCODE_CONFIG_DIR-}" "${PI_CODING_AGENT_DIR-}"',
     ...AGENT_KINDS.map((agent) => `printf "%s\\0" "$(command -v ${agent} 2>/dev/null)"`),
   ].join('; ');
+  // The login shell supplies its exported environment; only sh interprets POSIX expansions.
+  // In particular, fish cannot parse ${VAR-} even though it can launch this quoted command.
+  const command = `/bin/sh -c ${quotePosix(script)}`;
   try {
-    const { stdout } = await execFileAsync(shell, ['-lic', script], {
-      timeout: 5_000,
-      maxBuffer: 64 * 1024,
-    });
-    const parts = stdout.split('\0');
-    if (parts.length < values.length) return fallback;
+    const stdout = options.runShell
+      ? await options.runShell(shell, ['-l', '-i', '-c', command], environmentInput)
+      : (
+          await execFileAsync(shell, ['-l', '-i', '-c', command], {
+            timeout: 5_000,
+            maxBuffer: 64 * 1024,
+            env: environmentInput,
+          })
+        ).stdout;
+    const markerIndex = stdout.lastIndexOf(marker);
+    if (markerIndex < 0) return fallback();
+    const parts = stdout.slice(markerIndex + marker.length).split('\0');
+    if (parts.length < values.length) return fallback();
     const environment = readAgentConfigEnvironment(
       Object.fromEntries(CONFIG_ENV_KEYS.map((key, index) => [key, parts[index + 1] ?? ''])),
     );
     const executables: Partial<Record<TerminalAgentKind, string>> = {};
     for (const [index, agent] of AGENT_KINDS.entries()) {
       const executable = parts[CONFIG_ENV_KEYS.length + 1 + index]?.trim();
-      if (executable && isAbsolute(executable) && isExecutable(executable))
+      if (executable && isAbsolute(executable) && (await isExecutable(executable)))
         executables[agent] = executable;
     }
     const path = parts[0] && !/[\u0000-\u001f\u007f]/u.test(parts[0]) ? parts[0] : undefined;
     return { environment, executables, ...(path ? { path } : {}) };
   } catch {
-    return fallback;
+    return fallback();
   }
 }
 
-function probeFromEnvironment(env: NodeJS.ProcessEnv): AgentRuntimeProbe {
+async function probeFromEnvironment(env: NodeJS.ProcessEnv): Promise<AgentRuntimeProbe> {
   const executables: Partial<Record<TerminalAgentKind, string>> = {};
   for (const agent of AGENT_KINDS) {
-    const executable = resolveExecutableInPath(agent, env.PATH);
+    const executable = await resolveExecutableInPath(agent, env.PATH);
     if (executable) executables[agent] = executable;
   }
   return {
@@ -1163,7 +1214,10 @@ function probeFromEnvironment(env: NodeJS.ProcessEnv): AgentRuntimeProbe {
   };
 }
 
-function resolveExecutableInPath(name: string, pathValue: string | undefined): string | undefined {
+async function resolveExecutableInPath(
+  name: string,
+  pathValue: string | undefined,
+): Promise<string | undefined> {
   const extensions =
     process.platform === 'win32'
       ? [
@@ -1177,15 +1231,15 @@ function resolveExecutableInPath(name: string, pathValue: string | undefined): s
     if (!directory) continue;
     for (const extension of extensions) {
       const candidate = join(directory, `${name}${extension}`);
-      if (isExecutable(candidate)) return candidate;
+      if (await isExecutable(candidate)) return candidate;
     }
   }
   return undefined;
 }
 
-function isExecutable(path: string): boolean {
+async function isExecutable(path: string): Promise<boolean> {
   try {
-    const stat = statSync(path);
+    const stat = await statAsync(path);
     return stat.isFile() && (process.platform === 'win32' || (stat.mode & 0o111) !== 0);
   } catch {
     return false;

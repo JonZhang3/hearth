@@ -4,13 +4,21 @@ import { WorkspaceShell } from './features/shell/workspace-shell';
 import { Toaster } from '@hearth/ui/components/sonner';
 import { useTheme } from './theme/theme-provider';
 import { useAppStore } from './store/app-store';
-import { SettingsPage } from './features/settings/settings-page';
 import { SshAuthenticationDialog } from './features/settings/ssh-settings';
 import { ChatContextTargetDialog } from './features/chat/chat-context-target';
 import { cn } from '@hearth/ui/lib/utils';
-import { memo, useCallback, useEffect, useState } from 'react';
-import { GlobalSearchPalette } from './features/search/global-search-palette';
+import { lazy, Suspense, memo, useCallback, useEffect, useRef, useState } from 'react';
+import { scheduleGpuEffectWarmup } from './gpu-effect-warmup';
 import { WindowsHeader } from './features/shell/windows-header';
+
+const SettingsPage = lazy(() =>
+  import('./features/settings/settings-page').then((module) => ({ default: module.SettingsPage })),
+);
+const GlobalSearchPalette = lazy(() =>
+  import('./features/search/global-search-palette').then((module) => ({
+    default: module.GlobalSearchPalette,
+  })),
+);
 
 const RetainedWorkspaceShell = memo(WorkspaceShell);
 const STARTUP_SPLASH_EXIT_MS = 180;
@@ -30,7 +38,12 @@ export function App() {
   const { resolvedTheme } = useTheme();
   const activeView = useAppStore((state) => state.activeView);
   const workspaceLoading = useAppStore((state) => state.workspaceLoading);
+  const warmupScheduled = useRef(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [searchMounted, setSearchMounted] = useState(false);
+  useEffect(() => {
+    if (searchOpen) setSearchMounted(true);
+  }, [searchOpen]);
   useShortcutHandler('navigation.quickOpen', () => {
     setSearchOpen((open) => !open);
     return true;
@@ -38,7 +51,23 @@ export function App() {
   const openSearch = useCallback(() => setSearchOpen(true), []);
 
   useEffect(() => {
-    if (!workspaceLoading) dismissStartupSplash();
+    if (workspaceLoading) return;
+    dismissStartupSplash();
+    let second = 0;
+    const first = requestAnimationFrame(() => {
+      second = requestAnimationFrame(() => {
+        window.hearth.lifecycle.notifyWorkspaceReady();
+        performance.mark('hearth.workspace-ready');
+        if (!warmupScheduled.current) {
+          warmupScheduled.current = true;
+          scheduleGpuEffectWarmup();
+        }
+      });
+    });
+    return () => {
+      cancelAnimationFrame(first);
+      cancelAnimationFrame(second);
+    };
   }, [workspaceLoading]);
 
   return (
@@ -64,7 +93,9 @@ export function App() {
         </div>
         {activeView === 'settings' ? (
           <div className="z-50 col-start-1 row-start-1 h-svh min-h-0" data-app-surface="settings">
-            <SettingsPage />
+            <Suspense fallback={null}>
+              <SettingsPage />
+            </Suspense>
           </div>
         ) : null}
       </div>
@@ -72,7 +103,11 @@ export function App() {
       <Toaster theme={resolvedTheme} richColors closeButton />
       <ChatContextTargetDialog />
       <SshAuthenticationDialog />
-      <GlobalSearchPalette open={searchOpen} onOpenChange={setSearchOpen} />
+      {searchOpen || searchMounted ? (
+        <Suspense fallback={null}>
+          <GlobalSearchPalette open={searchOpen} onOpenChange={setSearchOpen} />
+        </Suspense>
+      ) : null}
     </>
   );
 }

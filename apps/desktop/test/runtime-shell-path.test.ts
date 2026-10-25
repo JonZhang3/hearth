@@ -1,59 +1,105 @@
 import { describe, expect, test } from 'bun:test';
-import { resolveRuntimeShellPath } from '../src/runtime-shell-path';
+import { execFile } from 'node:child_process';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
+import { probeAgentRuntime } from '../../../packages/runtime/src/agent-session-bridge';
 
-describe('Runtime shell PATH', () => {
-  test('keeps the inherited PATH on Windows without starting a shell', async () => {
-    let invoked = false;
-    const path = await resolveRuntimeShellPath({
+describe('shared Runtime shell environment', () => {
+  test('does not launch a shell on Windows', async () => {
+    let calls = 0;
+    const probe = await probeAgentRuntime({
       platform: 'win32',
-      environment: { PATH: 'C:\\Windows\\System32' },
+      environment: { PATH: '' },
       runShell: async () => {
-        invoked = true;
+        calls++;
         return '';
       },
     });
-
-    expect(path).toBe('C:\\Windows\\System32');
-    expect(invoked).toBeFalse();
+    expect(calls).toBe(0);
+    expect(probe.path).toBeUndefined();
   });
-
-  test('extracts PATH after noisy interactive shell startup output', async () => {
-    const calls: Array<{ shell: string; args: string[] }> = [];
-    const path = await resolveRuntimeShellPath({
+  test('reads PATH and config roots in one noisy login-shell invocation', async () => {
+    let calls = 0;
+    const probe = await probeAgentRuntime({
       platform: 'darwin',
-      environment: { PATH: '/usr/bin:/bin', SHELL: '/bin/zsh' },
+      environment: { PATH: '', SHELL: '/bin/zsh' },
       runShell: async (shell, args) => {
-        calls.push({ shell, args });
-        return 'welcome\n__HEARTH_LOGIN_SHELL_PATH__/opt/homebrew/bin:/Users/test/.local/bin:/usr/bin\0';
+        calls++;
+        expect(shell).toBe('/bin/zsh');
+        expect(args.slice(0, 3)).toEqual(['-l', '-i', '-c']);
+        return 'welcome\n__HEARTH_AGENT_ENV__/custom/bin\0/custom/codex\0/custom/claude\0\0\0\0\0\0\0';
       },
     });
-
-    expect(path).toBe('/opt/homebrew/bin:/Users/test/.local/bin:/usr/bin');
-    expect(calls).toEqual([
-      {
-        shell: '/bin/zsh',
-        args: ['-l', '-i', '-c', `/usr/bin/printf '__HEARTH_LOGIN_SHELL_PATH__%s\\0' "$PATH"`],
-      },
-    ]);
+    expect(calls).toBe(1);
+    expect(probe.path).toBe('/custom/bin');
+    expect(probe.environment.CODEX_HOME).toBe('/custom/codex');
+    expect(probe.environment.CLAUDE_CONFIG_DIR).toBe('/custom/claude');
   });
+  const shells = [
+    '/bin/sh',
+    '/bin/bash',
+    '/bin/zsh',
+    process.env.HEARTH_TEST_FISH_PATH ?? '/opt/homebrew/bin/fish',
+  ];
+  for (const shell of shells)
+    test.skipIf(!existsSync(shell))(
+      `reads exported login environment through ${shell}`,
+      async () => {
+        const root = mkdtempSync(join(tmpdir(), 'hearth-shell-probe-'));
+        const binaryDirectory = join(root, "tools with 'quotes'");
+        const executable = join(binaryDirectory, 'codex');
+        const configRoot = join(root, "config with 'quotes'");
+        mkdirSync(binaryDirectory);
+        writeFileSync(executable, '#!/bin/sh\nexit 0\n', { mode: 0o700 });
+        let calls = 0;
+        try {
+          const probe = await probeAgentRuntime({
+            platform: 'darwin',
+            environment: { PATH: '/inherited', SHELL: shell, HOME: root },
+            runShell: async (selected, args, environment) => {
+              calls++;
+              // Isolate user startup files; the login shell still parses the actual probe command.
+              const flags = selected.endsWith('/fish')
+                ? ['--no-config']
+                : selected.endsWith('/zsh')
+                  ? ['-f']
+                  : selected.endsWith('/bash')
+                    ? ['--noprofile', '--norc']
+                    : [];
+              return (
+                await promisify(execFile)(selected, [...flags, ...args], {
+                  env: { ...environment, PATH: binaryDirectory, CODEX_HOME: configRoot },
+                  timeout: 5_000,
+                })
+              ).stdout;
+            },
+          });
+          expect(calls).toBe(1);
+          expect(probe.path?.split(':')).toContain(binaryDirectory);
+          expect(probe.environment.CODEX_HOME).toBe(configRoot);
+          expect(probe.executables.codex).toBe(executable);
+        } finally {
+          rmSync(root, { recursive: true, force: true });
+        }
+      },
+    );
 
-  test('falls back when shell probing fails or returns malformed output', async () => {
-    const environment = { PATH: '/usr/bin:/bin', SHELL: 'relative-shell' };
-    expect(
-      await resolveRuntimeShellPath({
+  test('malformed output and shell failure retain the inherited environment', async () => {
+    for (const runShell of [
+      async () => 'invalid',
+      async () => {
+        throw new Error('timeout');
+      },
+    ]) {
+      const probe = await probeAgentRuntime({
         platform: 'darwin',
-        environment,
-        runShell: async () => 'missing marker',
-      }),
-    ).toBe(environment.PATH);
-    expect(
-      await resolveRuntimeShellPath({
-        platform: 'darwin',
-        environment,
-        runShell: async () => {
-          throw new Error('shell failed');
-        },
-      }),
-    ).toBe(environment.PATH);
+        environment: { PATH: '/inherited', CODEX_HOME: '/home/codex' },
+        runShell,
+      });
+      expect(probe.path).toBe('/inherited');
+      expect(probe.environment.CODEX_HOME).toBe('/home/codex');
+    }
   });
 });

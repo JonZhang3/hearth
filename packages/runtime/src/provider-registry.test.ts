@@ -1408,62 +1408,222 @@ describe('Provider settings registry', () => {
     });
   });
 
-  test('shares one in-flight probe for concurrent refreshes of the same instance', async () => {
-    let resolveProbe!: (value: unknown) => void;
-    let probeCount = 0;
-    const probe = new Promise((resolve) => {
-      resolveProbe = resolve;
+  for (const firstUse of [false, true])
+    test(`shares discovery between refresh and first-use Terminal launch (firstUse: ${firstUse})`, async () => {
+      let resolveProbe!: (value: unknown) => void;
+      let probeCount = 0;
+      const probe = new Promise((resolve) => {
+        resolveProbe = resolve;
+      });
+      const adapter = {
+        kind: 'codex',
+        config: TEXT_GENERATION_CONFIG,
+        capabilities: { provider: 'codex', resume: true, features: [] },
+        probe: () => {
+          probeCount += 1;
+          return probe;
+        },
+      } as unknown as ProviderAdapter;
+      const registry = new ProviderRegistry(
+        {
+          listProviders: () => [TEXT_GENERATION_CONFIG],
+          getProviderApplicationSettings: () => ProviderApplicationSettingsSchema.parse({}),
+          saveProviderApplicationSettings: (settings: unknown) => settings,
+        } as never,
+        { publish: () => undefined } as never,
+      );
+      (registry as unknown as { adapters: Map<ProviderInstanceId, ProviderAdapter> }).adapters.set(
+        TEXT_GENERATION_CONFIG.instanceId,
+        adapter,
+      );
+
+      const first = firstUse
+        ? registry.prepareTerminalProvider(TEXT_GENERATION_CONFIG.instanceId)
+        : registry.refresh(TEXT_GENERATION_CONFIG.instanceId);
+      const second = registry.refresh(TEXT_GENERATION_CONFIG.instanceId);
+      let launched = false;
+      const launch = registry
+        .prepareTerminalLaunch(TEXT_GENERATION_CONFIG.instanceId, '/workspace')
+        .then((value) => {
+          launched = true;
+          return value;
+        });
+      await Promise.resolve();
+      expect(launched).toBeFalse();
+      expect(probeCount).toBe(1);
+      resolveProbe({
+        instanceId: TEXT_GENERATION_CONFIG.instanceId,
+        kind: 'codex',
+        displayName: 'Codex',
+        status: 'ready',
+        installed: true,
+        auth: { status: 'authenticated' },
+        version: '1.0.0',
+        models: [],
+        capabilities: adapter.capabilities,
+        checkedAt: '2026-09-05T00:00:00.000Z',
+      });
+      await Promise.all([first, second]);
+      expect(await launch).toMatchObject({ agent: 'codex', executable: 'codex' });
+      expect(probeCount).toBe(1);
     });
-    const adapter = {
-      kind: 'codex',
-      config: TEXT_GENERATION_CONFIG,
-      capabilities: { provider: 'codex', resume: true, features: [] },
-      probe: () => {
-        probeCount += 1;
-        return probe;
+
+  test('startup probes the active managed account and makes its CLI launchable', async () => {
+    const config = TEXT_GENERATION_CONFIG;
+    const accountId = ProviderAccountIdSchema.parse('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
+    let baseProbes = 0;
+    let managedProbes = 0;
+    const base = {
+      config,
+      probe: async () => {
+        baseProbes++;
+      },
+    } as unknown as ProviderAdapter;
+    const managed = {
+      config,
+      probe: async () => {
+        managedProbes++;
+        return {
+          instanceId: config.instanceId,
+          kind: config.kind,
+          displayName: config.displayName,
+          status: 'ready',
+          installed: true,
+          auth: { status: 'authenticated' },
+          version: '1.0.0',
+          models: [],
+          capabilities: { provider: 'codex', resume: true, features: [] },
+          checkedAt: new Date().toISOString(),
+        };
       },
     } as unknown as ProviderAdapter;
     const registry = new ProviderRegistry(
       {
-        listProviders: () => [TEXT_GENERATION_CONFIG],
-        getProviderApplicationSettings: () => ProviderApplicationSettingsSchema.parse({}),
+        listProviders: () => [config],
+        getProviderApplicationSettings: () =>
+          ProviderApplicationSettingsSchema.parse({ checkForUpdates: false }),
         saveProviderApplicationSettings: (settings: unknown) => settings,
       } as never,
       { publish: () => undefined } as never,
+      undefined,
+      undefined,
+      undefined,
+      { activeAccountId: () => accountId, hasAccount: () => true } as never,
     );
-    (registry as unknown as { adapters: Map<ProviderInstanceId, ProviderAdapter> }).adapters.set(
-      TEXT_GENERATION_CONFIG.instanceId,
-      adapter,
-    );
-
-    const first = registry.refresh(TEXT_GENERATION_CONFIG.instanceId);
-    const second = registry.refresh(TEXT_GENERATION_CONFIG.instanceId);
-    let launched = false;
-    const launch = registry
-      .prepareTerminalLaunch(TEXT_GENERATION_CONFIG.instanceId, '/workspace')
-      .then((value) => {
-        launched = true;
-        return value;
+    const internal = registry as unknown as {
+      adapters: Map<ProviderInstanceId, ProviderAdapter>;
+      accountAdapters: Map<string, ProviderAdapter>;
+      accountAdapterIds: WeakMap<ProviderAdapter, typeof accountId>;
+    };
+    internal.adapters.set(config.instanceId, base);
+    internal.accountAdapters.set(`${config.instanceId}\0${accountId}`, managed);
+    internal.accountAdapterIds.set(managed, accountId);
+    try {
+      await registry.startBackground();
+      expect(managedProbes).toBe(1);
+      expect(baseProbes).toBe(0);
+      expect(registry.listSettings()[0]).toMatchObject({
+        snapshot: { status: 'ready' },
+        terminalLaunchable: true,
       });
-    await Promise.resolve();
-    expect(launched).toBeFalse();
-    expect(probeCount).toBe(1);
-    resolveProbe({
-      instanceId: TEXT_GENERATION_CONFIG.instanceId,
-      kind: 'codex',
-      displayName: 'Codex',
-      status: 'ready',
-      installed: true,
-      auth: { status: 'authenticated' },
-      version: '1.0.0',
-      models: [],
-      capabilities: adapter.capabilities,
-      checkedAt: '2026-09-05T00:00:00.000Z',
-    });
-    await Promise.all([first, second]);
-    expect(await launch).toMatchObject({ agent: 'codex', executable: 'codex' });
-    expect(probeCount).toBe(1);
+      expect(registry.assertTerminalLaunchable(config.instanceId)).toEqual(config);
+    } finally {
+      registry.stopBackground();
+    }
   });
+
+  for (const disabled of [false, true])
+    test(`serial startup skips an adapter changed while another probe is pending (disabled: ${disabled})`, async () => {
+      const configs = ['first', 'later'].map((instanceId) =>
+        ProviderInstanceConfigSchema.parse({ ...TEXT_GENERATION_CONFIG, instanceId }),
+      );
+      const snapshot = (config: (typeof configs)[number]) => ({
+        instanceId: config.instanceId,
+        kind: config.kind,
+        displayName: config.displayName,
+        status: 'ready',
+        installed: true,
+        auth: { status: 'authenticated' },
+        version: '1.0.0',
+        models: [],
+        capabilities: { provider: 'codex', resume: true, features: [] },
+        checkedAt: new Date().toISOString(),
+      });
+      let releaseFirst!: () => void;
+      let releaseReplacement!: () => void;
+      let replacementStarted!: () => void;
+      const started = new Promise<void>((resolve) => {
+        replacementStarted = resolve;
+      });
+      let staleProbes = 0;
+      let disposed = false;
+      const first = {
+        config: configs[0],
+        probe: () =>
+          new Promise((resolve) => {
+            releaseFirst = () => resolve(snapshot(configs[0]!));
+          }),
+      };
+      const later = {
+        config: configs[1],
+        probe: async () => {
+          staleProbes++;
+          return snapshot(configs[1]!);
+        },
+        dispose: async () => {
+          disposed = true;
+        },
+      };
+      const registry = new ProviderRegistry(
+        {
+          listProviders: () => configs,
+          upsertProvider: (next: (typeof configs)[number]) => {
+            configs[1] = next;
+          },
+          getProviderApplicationSettings: () =>
+            ProviderApplicationSettingsSchema.parse({ checkForUpdates: false }),
+          saveProviderApplicationSettings: (settings: unknown) => settings,
+        } as never,
+        { publish: () => undefined } as never,
+      );
+      const internal = registry as any;
+      internal.adapters.set(configs[0]!.instanceId, first);
+      internal.adapters.set(configs[1]!.instanceId, later);
+      internal.trackEvents = () => {};
+      internal.createAdapter = (config: (typeof configs)[number]) => ({
+        config,
+        probe: () =>
+          new Promise((resolve) => {
+            releaseReplacement = () => resolve(snapshot(config));
+            replacementStarted();
+          }),
+      });
+      const background = registry.startBackground();
+      const updating = registry.updateSettings({
+        instanceId: configs[1]!.instanceId,
+        ...(disabled ? { enabled: false } : { binaryPath: 'replacement-codex' }),
+      });
+      try {
+        if (disabled) await updating;
+        else await started;
+        expect(disposed).toBe(true);
+        releaseFirst();
+        await background;
+        releaseReplacement?.();
+        await updating;
+        expect(staleProbes).toBe(0);
+        if (!disabled)
+          expect(registry.assertTerminalLaunchable(configs[1]!.instanceId).binaryPath).toBe(
+            'replacement-codex',
+          );
+        else expect(internal.adapters.has(configs[1]!.instanceId)).toBe(false);
+      } finally {
+        releaseFirst?.();
+        releaseReplacement?.();
+        registry.stopBackground();
+        await Promise.allSettled([background, updating]);
+      }
+    });
 
   test('does not let a stale probe verify a replacement adapter generation', async () => {
     let resolveProbe!: (value: unknown) => void;

@@ -52,7 +52,13 @@ export class ChatNavigationStorage {
   private readonly statements = new Map<string, ReturnType<DatabaseSync['prepare']>>();
   constructor(db: DatabaseSync) {
     this.db = db;
-    db.exec(`
+    db.exec(`CREATE TABLE IF NOT EXISTS chat_navigation_schema (version INTEGER PRIMARY KEY);
+      CREATE TEMP TABLE IF NOT EXISTS chat_navigation_open (thread_id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS temp.chat_navigation_open_workspace ON chat_navigation_open(workspace_id);`);
+    if (!db.prepare('SELECT version FROM chat_navigation_schema WHERE version = 2').get()) {
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        db.exec(`
       CREATE TABLE IF NOT EXISTS chat_navigation (
         thread_id TEXT PRIMARY KEY REFERENCES chat_threads(thread_id) ON DELETE CASCADE,
         workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
@@ -132,32 +138,38 @@ export class ChatNavigationStorage {
         UPDATE chat_navigation_versions SET version = version + 1 WHERE workspace_id = OLD.workspace_id;
       END;
     `);
-    for (const operation of ['INSERT', 'UPDATE', 'DELETE']) {
-      const row = operation === 'DELETE' ? 'OLD' : 'NEW';
-      db.exec(`CREATE TRIGGER IF NOT EXISTS chat_navigation_activity_${operation} AFTER ${operation} ON chat_activities
+        for (const operation of ['INSERT', 'UPDATE', 'DELETE']) {
+          const row = operation === 'DELETE' ? 'OLD' : 'NEW';
+          db.exec(`CREATE TRIGGER IF NOT EXISTS chat_navigation_activity_${operation} AFTER ${operation} ON chat_activities
         WHEN json_extract(${row}.snapshot_json, '$.kind') IN ('approval', 'user-input', 'plan') BEGIN
           UPDATE chat_navigation SET attention = ${attention} WHERE thread_id = ${row}.thread_id;
         END;
         CREATE TRIGGER IF NOT EXISTS chat_navigation_session_${operation} AFTER ${operation} ON provider_sessions BEGIN
           UPDATE chat_navigation SET starting = EXISTS(SELECT 1 FROM provider_sessions s WHERE s.thread_id = chat_navigation.thread_id AND json_extract(s.snapshot_json, '$.status') = 'starting') WHERE thread_id = ${row}.thread_id;
         END;`);
+        }
+        // Response projection is independent of the user-message ordering key.
+        for (const operation of ['INSERT', 'UPDATE'])
+          db.exec(`CREATE TRIGGER IF NOT EXISTS chat_navigation_response_${operation} AFTER ${operation} ON chat_messages
+      WHEN ${assistant.replaceAll('snapshot_json', 'NEW.snapshot_json')} AND ${operation === 'INSERT' ? '1' : "length(trim(COALESCE(json_extract(OLD.snapshot_json, '$.content'), ''))) = 0"}
+      BEGIN UPDATE chat_navigation SET response_at = COALESCE(json_extract(NEW.snapshot_json, '$.lastContentAt'), NEW.created_at) WHERE thread_id = NEW.thread_id; END;`);
+        for (const operation of ['INSERT', 'UPDATE', 'DELETE']) {
+          const row = operation === 'DELETE' ? 'OLD' : 'NEW';
+          db.exec(`CREATE TRIGGER IF NOT EXISTS chat_navigation_user_${operation} AFTER ${operation} ON chat_messages
+        WHEN json_extract(${row}.snapshot_json, '$.role') = 'user' BEGIN
+          UPDATE chat_navigation SET sort_at = ${userSortAt} WHERE thread_id = ${row}.thread_id;
+        END;`);
+        }
+        db.exec('COMMIT');
+      } catch (error) {
+        db.exec('ROLLBACK');
+        throw error;
+      }
     }
     // Repair projections written before cross-Workspace Chat moves synchronized navigation ownership.
     db.exec(`UPDATE chat_navigation
       SET workspace_id = (SELECT workspace_id FROM chat_threads WHERE chat_threads.thread_id = chat_navigation.thread_id)
       WHERE workspace_id IS NOT (SELECT workspace_id FROM chat_threads WHERE chat_threads.thread_id = chat_navigation.thread_id);`);
-    // Response projection is independent of the user-message ordering key.
-    for (const operation of ['INSERT', 'UPDATE'])
-      db.exec(`CREATE TRIGGER IF NOT EXISTS chat_navigation_response_${operation} AFTER ${operation} ON chat_messages
-      WHEN ${assistant.replaceAll('snapshot_json', 'NEW.snapshot_json')} AND ${operation === 'INSERT' ? '1' : "length(trim(COALESCE(json_extract(OLD.snapshot_json, '$.content'), ''))) = 0"}
-      BEGIN UPDATE chat_navigation SET response_at = COALESCE(json_extract(NEW.snapshot_json, '$.lastContentAt'), NEW.created_at) WHERE thread_id = NEW.thread_id; END;`);
-    for (const operation of ['INSERT', 'UPDATE', 'DELETE']) {
-      const row = operation === 'DELETE' ? 'OLD' : 'NEW';
-      db.exec(`CREATE TRIGGER IF NOT EXISTS chat_navigation_user_${operation} AFTER ${operation} ON chat_messages
-        WHEN json_extract(${row}.snapshot_json, '$.role') = 'user' BEGIN
-          UPDATE chat_navigation SET sort_at = ${userSortAt} WHERE thread_id = ${row}.thread_id;
-        END;`);
-    }
     // Bounded batches are also the migration checkpoint: committed rows are never rehydrated.
     const missing = db.prepare(
       'SELECT t.thread_id FROM chat_threads t LEFT JOIN chat_navigation n USING(thread_id) WHERE t.thread_id > ? AND n.thread_id IS NULL ORDER BY t.thread_id LIMIT 250',
@@ -201,6 +213,7 @@ export class ChatNavigationStorage {
         throw error;
       }
     }
+    db.exec('INSERT OR IGNORE INTO chat_navigation_schema VALUES (2)');
   }
 
   /** Updates status membership only on semantic events, not text deltas. */

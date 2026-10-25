@@ -2060,20 +2060,18 @@ test('source-owned native context assets stay reachable after the source Chat is
     f.storage.removeChat(f.source.id, createWorkspaceSession(f.source.workspaceId));
     assert.equal(f.storage.getChatThread(f.source.id), undefined);
     assert.ok(
-      f.storage
-        .listChatAttachmentReferences()
-        .some(
-          (reference) =>
-            reference.threadId === f.source.id &&
-            reference.imageIds.includes(imageId) &&
-            reference.fileIds.includes(fileId),
-        ),
+      (await f.storage.collectChatAttachmentReferences(new AbortController().signal)).some(
+        (reference) =>
+          reference.threadId === f.source.id &&
+          reference.imageIds.includes(imageId) &&
+          reference.fileIds.includes(fileId),
+      ),
     );
     f.storage.removeChat(forkId, createWorkspaceSession(f.source.workspaceId));
     assert.equal(
-      f.storage
-        .listChatAttachmentReferences()
-        .some((reference) => reference.threadId === f.source.id),
+      (await f.storage.collectChatAttachmentReferences(new AbortController().signal)).some(
+        (reference) => reference.threadId === f.source.id,
+      ),
       false,
     );
   } finally {
