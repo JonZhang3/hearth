@@ -1,7 +1,7 @@
 import { OpenCodeAdapter } from './providers/opencode.ts';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { stat as statAsync } from 'node:fs/promises';
-import { execFile } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import {
   copyFileSync,
   existsSync,
@@ -17,7 +17,6 @@ import {
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
-import { promisify } from 'node:util';
 import {
   ProviderInstanceIdSchema,
   TerminalAgentKindSchema,
@@ -56,7 +55,6 @@ const CONFIG_ENV_BY_AGENT: Record<TerminalAgentKind, string> = {
   opencode: 'OPENCODE_CONFIG_DIR',
   pi: 'PI_CODING_AGENT_DIR',
 };
-const execFileAsync = promisify(execFile);
 const ENDPOINT_FILE_NAME = 'endpoint.env';
 
 export interface AgentHookUpdate {
@@ -1143,6 +1141,62 @@ export function buildAgentResumeArgv(record: TerminalAgentRecoveryRecord): strin
   }
 }
 
+/** Isolates interactive shell job control from the terminal that launched Hearth. */
+function runAgentProbeShell(
+  shell: string,
+  args: string[],
+  environment: NodeJS.ProcessEnv,
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    // execFile does not forward detached; spawn must create the separate POSIX session.
+    const child = spawn(shell, args, { env: environment, detached: true, stdio: 'pipe' });
+    const output: Buffer[] = [];
+    let stdoutBytes = 0;
+    let stderrBytes = 0;
+    let settled = false;
+    const stop = (error: Error): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      // Kill the isolated group so startup-file descendants cannot keep pipes or timers alive.
+      if (child.pid) {
+        try {
+          process.kill(-child.pid, 'SIGKILL');
+        } catch {
+          child.kill('SIGKILL');
+        }
+      }
+      reject(error);
+    };
+    const timeout = setTimeout(() => stop(new Error('Agent shell probe timed out.')), 5_000);
+    child.once('error', (error) => {
+      settled = true;
+      clearTimeout(timeout);
+      reject(error);
+    });
+    child.stdin.end();
+    child.stdin.on('error', () => undefined);
+    child.stdout.on('data', (chunk: Buffer) => {
+      if (settled) return;
+      stdoutBytes += chunk.length;
+      if (stdoutBytes > 64 * 1024) stop(new Error('Agent shell probe stdout limit exceeded.'));
+      else output.push(chunk);
+    });
+    child.stderr.on('data', (chunk: Buffer) => {
+      if (settled) return;
+      stderrBytes += chunk.length;
+      if (stderrBytes > 64 * 1024) stop(new Error('Agent shell probe stderr limit exceeded.'));
+    });
+    child.once('close', (code) => {
+      clearTimeout(timeout);
+      if (settled) return;
+      settled = true;
+      if (code === 0) resolve(Buffer.concat(output).toString('utf8'));
+      else reject(new Error('Agent shell probe failed.'));
+    });
+  });
+}
+
 export async function probeAgentRuntime(
   options: {
     platform?: NodeJS.Platform;
@@ -1172,15 +1226,11 @@ export async function probeAgentRuntime(
   // In particular, fish cannot parse ${VAR-} even though it can launch this quoted command.
   const command = `/bin/sh -c ${quotePosix(script)}`;
   try {
-    const stdout = options.runShell
-      ? await options.runShell(shell, ['-l', '-i', '-c', command], environmentInput)
-      : (
-          await execFileAsync(shell, ['-l', '-i', '-c', command], {
-            timeout: 5_000,
-            maxBuffer: 64 * 1024,
-            env: environmentInput,
-          })
-        ).stdout;
+    const stdout = await (options.runShell ?? runAgentProbeShell)(
+      shell,
+      ['-l', '-i', '-c', command],
+      environmentInput,
+    );
     const markerIndex = stdout.lastIndexOf(marker);
     if (markerIndex < 0) return fallback();
     const parts = stdout.slice(markerIndex + marker.length).split('\0');

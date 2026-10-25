@@ -102,4 +102,35 @@ describe('shared Runtime shell environment', () => {
       expect(probe.environment.CODEX_HOME).toBe('/home/codex');
     }
   });
+
+  test.skipIf(process.platform === 'win32')(
+    'real probe failures, output limits and timeout retain the inherited environment',
+    async () => {
+      const root = mkdtempSync(join(tmpdir(), 'hearth-shell-failure-'));
+      const shell = join(root, 'shell');
+      try {
+        for (const script of [
+          'exit 1',
+          '/usr/bin/head -c 70000 /dev/zero',
+          '/usr/bin/head -c 70000 /dev/zero >&2',
+          "trap '' TERM; /bin/sleep 30",
+        ]) {
+          // Emit valid data first so rejected probes cannot accidentally pass via malformed output.
+          writeFileSync(
+            shell,
+            `#!/bin/sh\nprintf '__HEARTH_AGENT_ENV__/discovered\\0/config\\0\\0\\0\\0\\0\\0\\0\\0'\n${script}\n`,
+            { mode: 0o700 },
+          );
+          const probe = await probeAgentRuntime({
+            environment: { PATH: '/inherited', SHELL: shell, CODEX_HOME: '/inherited-config' },
+          });
+          expect(probe.path).toBe('/inherited');
+          expect(probe.environment.CODEX_HOME).toBe('/inherited-config');
+        }
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    },
+    10_000,
+  );
 });

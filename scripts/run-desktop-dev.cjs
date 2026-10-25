@@ -27,6 +27,7 @@ const macSignaturePolicyVersion = 6;
 const electronLoadTimeoutMs = 5_000;
 delete environment.ELECTRON_RUN_AS_NODE;
 delete environment.ELECTRON_OVERRIDE_DIST_PATH;
+delete environment.ELECTRON_EXEC_PATH;
 
 /** Returns the SHA-256 digest of a file that affects the cached application bundle. */
 function digestFile(filePath) {
@@ -274,6 +275,8 @@ if (process.platform === 'darwin') {
   }
   registerMacBundle(targetApp);
   environment.ELECTRON_OVERRIDE_DIST_PATH = cacheRoot;
+  // electron-vite resolves its own executable and does not honor Electron's dist override.
+  environment.ELECTRON_EXEC_PATH = path.join(targetApp, 'Contents', 'MacOS', 'Electron');
 }
 
 const child = spawn('bun', ['run', '--cwd', 'apps/desktop', 'start', ...process.argv.slice(2)], {

@@ -74,7 +74,7 @@ jobs:
       - name: Check types and update behavior
         run: |
           bun run typecheck
-          bun test apps/desktop/test/app-update-service.test.ts apps/desktop/test/app-update-client.test.ts apps/desktop/test/window-close-decision.test.ts apps/desktop/test/release-artifacts.test.ts
+          bun test apps/desktop/test/app-update-service.test.ts apps/desktop/test/app-update-client.test.ts apps/desktop/test/window-close-decision.test.ts apps/desktop/test/release-artifacts.test.ts apps/desktop/test/desktop-build-scripts.test.ts
       - name: Build signed distributables
         shell: bash
         env:

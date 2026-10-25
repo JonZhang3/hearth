@@ -3,7 +3,7 @@ import { execFile } from 'node:child_process';
 import { createRequire } from 'node:module';
 import test from 'node:test';
 import { promisify } from 'node:util';
-import { mkdtemp, rm, symlink, mkdir, realpath } from 'node:fs/promises';
+import { mkdtemp, rm, symlink, mkdir, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -11,6 +11,71 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const runtimeRequire = createRequire(new URL('../package.json', import.meta.url));
 const pty = runtimeRequire('node-pty');
 const execFileAsync = promisify(execFile);
+
+test(
+  'Runtime shell discovery preserves the launching terminal foreground group and Ctrl+C',
+  { skip: process.platform !== 'darwin' },
+  async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'hearth-probe-pty-'));
+    let child;
+    try {
+      const compiled = join(directory, 'agent-bridge.mjs');
+      await execFileAsync('bun', [
+        'build',
+        fileURLToPath(new URL('./agent-session-bridge.ts', import.meta.url)),
+        '--target=node',
+        '--outfile',
+        compiled,
+      ]);
+      await writeFile(join(directory, '.zshrc'), 'export CODEX_HOME=/hearth-probe-found\n');
+      const script = `
+        import assert from 'node:assert/strict';
+        import { execFileSync } from 'node:child_process';
+        import { probeAgentRuntime } from ${JSON.stringify(pathToFileURL(compiled).href)};
+        const foreground = () => execFileSync('/bin/ps', ['-p', String(process.pid), '-o', 'tpgid='], { encoding: 'utf8' }).trim();
+        const before = foreground();
+        process.on('SIGINT', () => { console.log('PROBE_SIGINT'); process.exit(0); });
+        const probe = await probeAgentRuntime();
+        assert.equal(probe.environment.CODEX_HOME, '/hearth-probe-found');
+        assert.equal(foreground(), before, 'Shell discovery changed the foreground process group');
+        console.log('PROBE_READY');
+        setTimeout(() => process.exit(2), 3000);
+      `;
+      child = pty.spawn(process.execPath, ['--input-type=module', '-e', script], {
+        name: 'xterm-256color',
+        cols: 80,
+        rows: 24,
+        cwd: directory,
+        env: { PATH: '/usr/bin:/bin', HOME: directory, ZDOTDIR: directory, SHELL: '/bin/zsh' },
+      });
+      let output = '';
+      let interrupted = false;
+      await new Promise((resolve, reject) => {
+        const timeout = setTimeout(
+          () => reject(new Error(`Probe PTY timed out: ${output}`)),
+          10000,
+        );
+        child.onData((data) => {
+          output += data;
+          if (!interrupted && output.includes('PROBE_READY')) {
+            interrupted = true;
+            child.write('\x03');
+          }
+        });
+        child.onExit(({ exitCode }) => {
+          clearTimeout(timeout);
+          exitCode === 0 ? resolve() : reject(new Error(`Probe exited ${exitCode}: ${output}`));
+        });
+      });
+      assert.match(output, /PROBE_SIGINT/);
+    } finally {
+      try {
+        child?.kill();
+      } catch {}
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);
 
 test(
   'Provider PTY receives instance bindings without inheriting host secrets',

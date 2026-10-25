@@ -3,7 +3,9 @@ const { dirname, join } = require('node:path');
 const { Arch } = require('electron-builder');
 const { notarize } = require('@electron/notarize');
 const root = __dirname;
-const identity = process.env.HEARTH_MAC_SIGN_IDENTITY || '-';
+const identity = process.env.HEARTH_MAC_SIGN_IDENTITY?.trim() || '-';
+// electron-builder chooses the certificate type itself; codesign accepts the full identity.
+const builderIdentity = identity.replace(/^Developer ID Application:\s*/, '');
 const signed = identity !== '-';
 const release = process.env.HEARTH_RELEASE === '1';
 if (release && process.platform === 'darwin' && !signed)
@@ -112,7 +114,7 @@ module.exports = {
     }
   },
   mac: {
-    identity,
+    identity: builderIdentity,
     hardenedRuntime: signed,
     notarize: false,
     icon: 'assets/Hearth.icns',
