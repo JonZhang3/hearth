@@ -1157,6 +1157,224 @@ describe('Chat Timeline', () => {
     }
   });
 
+  test.each([false, true])(
+    'keeps a user stop at the Turn tail across later sends, output=%s',
+    (output) => {
+      const value = snapshot();
+      const at = value.thread.createdAt;
+      value.messages = [
+        ChatMessageSchema.parse({
+          id: 'user',
+          threadId,
+          turnId,
+          role: 'user',
+          content: 'Hello',
+          ordinal: 0,
+          status: 'done',
+          createdAt: at,
+          updatedAt: at,
+        }),
+      ];
+      if (output)
+        value.messages.push(
+          ChatMessageSchema.parse({
+            id: 'partial',
+            threadId,
+            turnId,
+            role: 'assistant',
+            content: 'Partial plan',
+            ordinal: 1,
+            proposedPlan: true,
+            interrupted: true,
+            status: 'done',
+            createdAt: at,
+            updatedAt: at,
+          }),
+        );
+      value.activities = [
+        ChatActivitySchema.parse({
+          id: 'stop',
+          threadId,
+          turnId,
+          ordinal: 2,
+          kind: 'status',
+          eventType: 'chat.turn.stopped',
+          status: 'done',
+          title: 'Stopped by user',
+          payload: { durationMs: 2000 },
+          createdAt: at,
+          updatedAt: at,
+        }),
+        ChatActivitySchema.parse({
+          id: 'tasks',
+          threadId,
+          turnId,
+          ordinal: 1,
+          kind: 'plan',
+          eventType: 'plan.updated',
+          status: 'done',
+          title: 'Tasks',
+          payload: {},
+          steps: [{ id: 'read', title: 'Read', status: 'completed' }],
+          createdAt: at,
+          updatedAt: at,
+        }),
+      ];
+      if (!output) value.activities = value.activities.slice(0, 1);
+      const project = createChatTimelineProjector();
+      const rows = project(value, { turnProgress: true });
+      expect(rows[1]).toMatchObject({ durationMs: 2000 });
+      expect(rows.at(-1)).toMatchObject({ type: 'activity', value: { id: 'stop' } });
+      if (output)
+        expect(rows.find((row) => row.id === 'message:partial')).toMatchObject({
+          suppressInterruption: true,
+        });
+      const continued = {
+        ...value,
+        thread: {
+          ...value.thread,
+          status: 'running' as const,
+          activeTurnId: TurnIdSchema.parse('next'),
+        },
+        messages: [
+          ...value.messages,
+          ChatMessageSchema.parse({
+            id: 'next-user',
+            threadId,
+            turnId: 'next',
+            role: 'user',
+            content: 'Continue',
+            ordinal: 3,
+            status: 'done',
+            createdAt: at,
+            updatedAt: at,
+          }),
+        ],
+      };
+      const nextRows = project(continued, { turnProgress: true });
+      expect(nextRows.findIndex((row) => row.id === 'activity:stop')).toBeLessThan(
+        nextRows.findIndex((row) => row.id === 'message:next-user'),
+      );
+      expect(nextRows.filter((row) => row.id === 'activity:stop')).toHaveLength(1);
+      expect(nextRows[1]).toMatchObject({ durationMs: 2000 });
+    },
+  );
+
+  test('fast stops retain their own header without changing the preceding completed Turn', () => {
+    const value = snapshot();
+    const at = value.thread.createdAt;
+    value.thread.latestTurn = {
+      turnId,
+      state: 'done',
+      requestedAt: at,
+      startedAt: at,
+      completedAt: '2026-09-04T00:00:06.000Z',
+      assistantMessageId: null,
+    };
+    value.messages = [
+      ChatMessageSchema.parse({
+        id: 'old-user',
+        threadId,
+        turnId,
+        role: 'user',
+        content: 'Old',
+        ordinal: 0,
+        status: 'done',
+        createdAt: at,
+        updatedAt: at,
+      }),
+      ChatMessageSchema.parse({
+        id: 'old-answer',
+        threadId,
+        turnId,
+        role: 'assistant',
+        content: 'Answer',
+        ordinal: 1,
+        status: 'done',
+        createdAt: at,
+        updatedAt: at,
+      }),
+      ChatMessageSchema.parse({
+        id: 'fast-user',
+        threadId,
+        role: 'user',
+        content: 'Hello',
+        ordinal: 2,
+        status: 'done',
+        createdAt: at,
+        updatedAt: at,
+      }),
+    ];
+    value.activities = [
+      ChatActivitySchema.parse({
+        id: 'fast-stop',
+        threadId,
+        ordinal: 3,
+        kind: 'status',
+        eventType: 'chat.turn.stopped',
+        status: 'done',
+        title: 'Stopped by user',
+        payload: { durationMs: 1234 },
+        createdAt: at,
+        updatedAt: at,
+      }),
+    ];
+    const rows = buildChatTimeline(value);
+    expect(rows.find((row) => row.type === 'turn-fold')).toMatchObject({
+      turnId,
+      durationMs: 6000,
+    });
+    expect(rows.slice(-3).map((row) => row.type)).toEqual(['message', 'worked', 'activity']);
+    expect(rows.at(-2)).toMatchObject({ durationMs: 1234 });
+    expect(buildChatTimeline(JSON.parse(JSON.stringify(value))).at(-2)).toMatchObject({
+      durationMs: 1234,
+    });
+  });
+
+  test('stopped Turn header uses click time instead of later Provider teardown time', () => {
+    const value = snapshot();
+    const at = value.thread.createdAt;
+    value.thread.latestTurn = {
+      turnId,
+      state: 'interrupted',
+      requestedAt: at,
+      startedAt: at,
+      completedAt: '2026-09-04T00:00:12.000Z',
+      assistantMessageId: null,
+    };
+    value.messages = [
+      ChatMessageSchema.parse({
+        id: 'user',
+        threadId,
+        turnId,
+        role: 'user',
+        content: 'Hello',
+        ordinal: 0,
+        status: 'done',
+        createdAt: at,
+        updatedAt: at,
+      }),
+    ];
+    value.activities = [
+      ChatActivitySchema.parse({
+        id: 'stop',
+        threadId,
+        turnId,
+        ordinal: 1,
+        kind: 'status',
+        eventType: 'chat.turn.stopped',
+        status: 'done',
+        title: 'Stopped by user',
+        payload: { durationMs: 8123 },
+        createdAt: at,
+        updatedAt: at,
+      }),
+    ];
+    const rows = buildChatTimeline(value);
+    expect(rows.map((row) => row.type)).toEqual(['message', 'turn-fold', 'activity']);
+    expect(rows[1]).toMatchObject({ durationMs: 8123 });
+  });
+
   test('does not render a tool group when a Turn has no tool activity', () => {
     const value = snapshot('running');
     value.messages.push(

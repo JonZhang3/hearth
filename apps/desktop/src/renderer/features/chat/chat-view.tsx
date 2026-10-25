@@ -142,6 +142,7 @@ import {
   updateChatToolGroupDisclosure,
   type OrderedTimelineRow,
   formatChatDuration,
+  chatStopDuration,
   formatWorkingDuration,
   workingTimerDelay,
   type ChatToolGroupSummary,
@@ -1842,6 +1843,7 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
                     <ChatMessageRow
                       onPresentationChange={NOOP_PRESENTATION_CHANGE}
                       message={row.value}
+                      suppressInterruption={row.suppressInterruption}
                       messageActions
                       terminal={row.terminal}
                       showTurnChanges={
@@ -1859,6 +1861,13 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
                       row={row}
                       workspaceId={tab.workspaceId}
                       onExpandedChange={setTimelineDisclosureExpanded}
+                    />
+                  ) : row.type === 'worked' ? (
+                    <TurnFoldRow
+                      durationMs={row.durationMs}
+                      expandable={false}
+                      expanded={false}
+                      onExpandedChange={() => {}}
                     />
                   ) : row.type === 'working' ? (
                     <WorkingRow startedAt={row.startedAt} />
@@ -1928,6 +1937,7 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
                     className={cn(
                       'absolute left-5 right-5',
                       row.type === 'working' ||
+                        row.type === 'worked' ||
                         row.type === 'thinking' ||
                         row.type === 'turn-fold' ||
                         row.type === 'tool-group'
@@ -2724,6 +2734,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
   unframedAgentNotifications = false,
   showTurnChanges = true,
   messageActions = false,
+  suppressInterruption = false,
 }: {
   onPresentationChange: (
     messageId: string,
@@ -2741,6 +2752,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
   unframedAgentNotifications?: boolean;
   showTurnChanges?: boolean;
   messageActions?: boolean;
+  suppressInterruption?: boolean;
 }) {
   const { t, i18n } = useTranslation();
   const editDraft = useAppStore((state) =>
@@ -2801,7 +2813,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
   const showFooter = user || Boolean(responseFooter && presentation.settled);
   const supplemental = (
     <>
-      {message.interrupted ? (
+      {message.interrupted && !suppressInterruption ? (
         <p className="text-muted-foreground">{t('chatResponse.interrupted')}</p>
       ) : null}
       {!user && message.document?.images.length ? (
@@ -4049,6 +4061,14 @@ function ChatActivityRow({
 }) {
   const { t } = useTranslation();
   const [expandedItems, setExpandedItems] = useChatDisclosureIds(activity.threadId);
+  if (activity.eventType === 'chat.turn.stopped') {
+    const duration = formatChatDuration(chatStopDuration(activity));
+    return (
+      <p role="status" className="text-muted-foreground tabular-nums">
+        {t('chat.stoppedAfter', { duration })}
+      </p>
+    );
+  }
   if (activity.eventType === 'chat.agent.execution' || activity.eventType === 'chat.agent.summary')
     return <ChatAgentTimelineActivity activity={activity} workspaceId={workspaceId} />;
   if (activity.kind === 'compaction') return <ChatCompactionRow activity={activity} />;
@@ -4234,6 +4254,7 @@ export function ReadOnlyChatTimeline({
               <ChatMessageRow
                 onPresentationChange={NOOP_PRESENTATION_CHANGE}
                 message={row.value}
+                suppressInterruption={row.suppressInterruption}
                 terminal={row.terminal}
                 showTurnChanges={
                   !turnHasProgress(rows, row.value.logicalTurnId ?? row.value.turnId)
@@ -4248,6 +4269,13 @@ export function ReadOnlyChatTimeline({
               />
             ) : row.type === 'turn-progress' ? (
               <ChatTurnProgress row={row} workspaceId={workspaceId} onExpandedChange={() => {}} />
+            ) : row.type === 'worked' ? (
+              <TurnFoldRow
+                durationMs={row.durationMs}
+                expandable={false}
+                expanded={false}
+                onExpandedChange={() => {}}
+              />
             ) : row.type === 'working' ? (
               <WorkingRow startedAt={row.startedAt} />
             ) : row.type === 'thinking' ? (
@@ -4322,6 +4350,7 @@ export function ReadOnlyChatTimeline({
               className={cn(
                 'group/message',
                 row.type === 'working' ||
+                  row.type === 'worked' ||
                   row.type === 'thinking' ||
                   row.type === 'turn-fold' ||
                   row.type === 'tool-group'

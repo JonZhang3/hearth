@@ -60,6 +60,23 @@ test('a new running Turn preserves older response footers', () => {
   const hosts = chatResponseFooterHosts(buildChatTimeline(value), value);
   expect([...hosts.values()].map(({ message }) => message.id)).toEqual(['older-answer']);
 });
+test('response actions remain before the user stop notice', () => {
+  const value = snapshot();
+  value.activities.push(
+    ChatActivitySchema.parse({
+      ...tool('stop', 3, 'turn'),
+      kind: 'status',
+      status: 'done',
+      eventType: 'chat.turn.stopped',
+      payload: { durationMs: 2000 },
+    }),
+  );
+  const rows = buildChatTimeline(value);
+  expect(rows.at(-1)?.id).toBe('activity:stop');
+  const hosts = chatResponseFooterHosts(rows, value);
+  expect(hosts.has('activity:stop')).toBe(false);
+  expect(hosts.has('tool-group:tail')).toBe(true);
+});
 test('unkeyed history uses user boundaries and suppresses only the live segment', () => {
   const value = snapshot(true);
   value.thread.activeTurnId = null;

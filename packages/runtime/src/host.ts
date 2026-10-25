@@ -1015,7 +1015,7 @@ export class RuntimeHost {
       case 'chat.turn.start':
         return this.chat.send(request.params);
       case 'chat.turn.interrupt':
-        return this.chat.interrupt(request.params.threadId);
+        return this.chat.interrupt(request.params.threadId, 'user');
       case 'chat.approval.respond':
         return this.chat.respondApproval(request.params);
       case 'chat.userInput.respond':

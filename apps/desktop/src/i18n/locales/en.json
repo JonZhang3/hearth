@@ -1060,6 +1060,7 @@
     "closeDescription": "Closing this tab will interrupt its active response or pending interaction. The Thread and messages will remain available.",
     "stopAndClose": "Stop and close",
     "thinking": "Thinking…",
+    "stoppedAfter": "You stopped after {{duration}}",
     "waitingForAgents": "Waiting for subagents…",
     "stopping": "Stopping…",
     "processing": "Processing…",

@@ -3,6 +3,7 @@ import {
   ChatMessageSchema,
   ChatThreadSchema,
   ProviderAccountIdSchema,
+  ProviderSessionSchema,
   RuntimeInstanceIdSchema,
   ThreadIdSchema,
   TurnIdSchema,
@@ -10,6 +11,7 @@ import {
   type ChatMessage,
   type ChatThread,
   type ChatUpdatedEvent,
+  type ThreadId,
   type ProviderRuntimeEvent,
 } from '@hearth/contracts';
 import { ChatManager } from './chat-manager';
@@ -26,6 +28,7 @@ function harness(
   respond: (input: unknown) => Promise<void> = async () => {},
   recover: () => Promise<unknown> = async () => ({ status: 'ready' }),
   providerAccountId: ReturnType<typeof ProviderAccountIdSchema.parse> | null = null,
+  resident = false,
 ) {
   let thread = ChatThreadSchema.parse({
     id: threadId,
@@ -93,6 +96,10 @@ function harness(
       thread = value;
       return value;
     },
+    updateChatMessageQueue: (_threadId: ThreadId, update: (value: ChatThread) => ChatThread) => {
+      thread = update(thread);
+      return thread;
+    },
     saveChatMessageProjection: (value: ChatThread, message: ChatMessage, id: string) => {
       durableSequence += 1;
       messageWrites += 1;
@@ -112,8 +119,9 @@ function harness(
   const adapter = {
     kind: 'codex' as const,
     config: { instanceId: 'codex', displayName: 'Codex' },
-    hasSession: () => false,
+    hasSession: () => resident,
     recoverSession: recover,
+    interruptTurn: async () => {},
   };
   const manager = new ChatManager(
     storage as never,
@@ -139,6 +147,7 @@ function harness(
     bus,
   );
   const updates: ChatUpdatedEvent[] = [];
+  if (resident) manager.sessions.adoptFork(ProviderSessionSchema.parse(session));
   bus.on(({ event }) => {
     if (event.type === 'chat.updated') updates.push(event);
   });
@@ -172,6 +181,117 @@ function harness(
     },
   };
 }
+
+test.each([false, true])(
+  'user stop persists one timed Turn marker with output=%s',
+  async (output) => {
+    const h = harness();
+    h.thread().latestTurn = {
+      turnId,
+      state: 'running',
+      requestedAt: createdAt,
+      startedAt: createdAt,
+      completedAt: null,
+      assistantMessageId: null,
+    };
+    h.thread().agentTurn = { logicalTurnId: turnId, phase: 'provider-running' };
+    if (output) h.publish('content.delta', { delta: 'partial', blockId: 'message' });
+    const result = await h.manager.interrupt(threadId, 'user');
+    const markers = result.activities.filter(
+      (activity) => activity.eventType === 'chat.turn.stopped',
+    );
+    expect(markers).toHaveLength(1);
+    expect(markers[0]).toMatchObject({
+      turnId,
+      logicalTurnId: turnId,
+      status: 'done',
+      payload: { durationMs: Date.parse(markers[0]!.createdAt) - Date.parse(createdAt) },
+    });
+    expect(result.thread.status).toBe('interrupted');
+    if (output) expect(result.messages[0]).toMatchObject({ content: 'partial', interrupted: true });
+    await h.manager.interrupt(threadId, 'user');
+    expect(
+      [...h.activities.values()].filter((activity) => activity.eventType === 'chat.turn.stopped'),
+    ).toHaveLength(1);
+    h.close();
+  },
+);
+
+test.each(['default', 'internal', 'shutdown'] as const)(
+  '%s interruption settles partial output without attributing it to the user',
+  async (source) => {
+    const h = harness(undefined, undefined, null, source === 'shutdown');
+    h.thread().latestTurn = {
+      turnId,
+      state: 'running',
+      requestedAt: createdAt,
+      startedAt: createdAt,
+      completedAt: null,
+      assistantMessageId: null,
+    };
+    h.thread().agentTurn = { logicalTurnId: turnId, phase: 'provider-running' };
+    h.publish('content.delta', { delta: 'partial', blockId: 'message' });
+    if (source === 'shutdown') await h.manager.close();
+    else if (source === 'internal') await h.manager.interrupt(threadId, 'internal');
+    else await h.manager.interrupt(threadId);
+    expect(h.thread().status).toBe('interrupted');
+    expect([...h.messages.values()][0]).toMatchObject({ content: 'partial', interrupted: true });
+    expect(
+      [...h.activities.values()].some((activity) => activity.eventType === 'chat.turn.stopped'),
+    ).toBe(false);
+    h.close();
+  },
+);
+
+test('user stop before Provider startup keeps a notice without borrowing the previous Turn', async () => {
+  const h = harness();
+  h.thread().activeTurnId = null;
+  h.thread().latestTurn = {
+    turnId: TurnIdSchema.parse('previous'),
+    state: 'done',
+    requestedAt: createdAt,
+    startedAt: createdAt,
+    completedAt: createdAt,
+    assistantMessageId: null,
+  };
+  h.messages.set(
+    'pending-user',
+    ChatMessageSchema.parse({
+      id: 'pending-user',
+      threadId,
+      role: 'user',
+      content: 'Hello',
+      status: 'done',
+      createdAt,
+      updatedAt: createdAt,
+    }),
+  );
+  const result = await h.manager.interrupt(threadId, 'user');
+  const marker = result.activities.find((activity) => activity.eventType === 'chat.turn.stopped');
+  expect(marker).toBeDefined();
+  expect(marker?.turnId).toBeUndefined();
+  expect(result.thread.latestTurn?.turnId).toBe(TurnIdSchema.parse('previous'));
+  h.close();
+});
+
+test('user stop during continuation belongs to the original logical Turn', async () => {
+  const h = harness();
+  const logicalTurnId = TurnIdSchema.parse('logical');
+  h.thread().agentTurn = { logicalTurnId, phase: 'continuation-running' };
+  h.thread().latestTurn = {
+    turnId: logicalTurnId,
+    state: 'running',
+    requestedAt: createdAt,
+    startedAt: createdAt,
+    completedAt: null,
+    assistantMessageId: null,
+  };
+  const result = await h.manager.interrupt(threadId, 'user');
+  expect(
+    result.activities.find((activity) => activity.eventType === 'chat.turn.stopped'),
+  ).toMatchObject({ turnId: logicalTurnId });
+  h.close();
+});
 
 test('publishes one newer final patch when a failed turn creates an error activity', () => {
   const h = harness();
@@ -461,6 +581,9 @@ test('interrupted turns retain partial content and retire outstanding interactio
   expect([...h.messages.values()][0]).toMatchObject({ content: 'partial', interrupted: true });
   expect(h.manager.get(threadId).pendingInteractions).toEqual([]);
   expect(h.thread().status).toBe('interrupted');
+  expect(
+    [...h.activities.values()].some((activity) => activity.eventType === 'chat.turn.stopped'),
+  ).toBe(false);
   h.close();
 });
 

@@ -29,6 +29,7 @@ export type OrderedTimelineRow =
       ordinal: number;
       value: ChatMessage;
       terminal: boolean;
+      suppressInterruption?: boolean;
     }
   | { id: string; type: 'activity'; createdAt: string; ordinal: number; value: ChatActivity };
 
@@ -71,6 +72,7 @@ export type ChatTimelineRow =
       hidden: ChatFoldedTimelineRow[];
     }
   | { id: string; type: 'working'; createdAt: string; ordinal: number; startedAt: string }
+  | { id: string; type: 'worked'; createdAt: string; ordinal: number; durationMs: number }
   | {
       id: string;
       type: 'thinking';
@@ -104,6 +106,12 @@ export function formatChatDuration(milliseconds: number): string {
   if (duration < 1_000) return `${Math.max(1, Math.round(duration))}ms`;
   if (duration < 10_000) return `${(Math.round(duration / 100) / 10).toFixed(1)}s`;
   return formatWorkingDuration(Math.round(duration / 1_000) * 1_000);
+}
+
+/** Both stopped-Turn labels use the captured send-to-stop duration, excluding teardown. */
+export function chatStopDuration(activity: ChatActivity): number {
+  const duration = Number(activity.payload.durationMs);
+  return Number.isFinite(duration) ? Math.max(0, duration) : 0;
 }
 
 /** Formats a live Turn clock using only fully elapsed whole seconds. */
@@ -162,6 +170,15 @@ function orderedRows(
       (includeAgentNotifications && message.role === 'assistant'),
   );
   const terminalIds = terminalAssistantMessageIds(messages);
+  const stoppedTurns = new Set(
+    snapshot.activities
+      .filter(
+        (activity) =>
+          activity.eventType === 'chat.turn.stopped' &&
+          Boolean(activity.logicalTurnId ?? activity.turnId),
+      )
+      .map((activity) => activity.logicalTurnId ?? activity.turnId),
+  );
   const openCodeTaskTurns = new Set(
     snapshot.activities
       .filter(
@@ -195,6 +212,7 @@ function orderedRows(
       ordinal: value.ordinal ?? 0,
       value,
       terminal: terminalIds.has(value.id),
+      suppressInterruption: stoppedTurns.has(value.logicalTurnId ?? value.turnId),
     })),
     ...visibleFileChangeActivities(snapshot.activities)
       .filter(
@@ -263,6 +281,7 @@ function canFold(row: OrderedTimelineRow): boolean {
   }
   if (
     row.value.eventType === 'chat.agent.summary' ||
+    row.value.eventType === 'chat.turn.stopped' ||
     (row.value.kind === 'plan' && row.value.steps !== undefined)
   )
     return false;
@@ -610,17 +629,20 @@ function placePlansAtTurnEnd(rows: ChatTimelineRow[]): ChatTimelineRow[] {
   const flush = () => {
     const plans: Extract<ChatTimelineRow, { type: 'message' }>[] = [];
     const agents: ChatTimelineRow[] = [];
+    const stops: ChatTimelineRow[] = [];
     const preceding: ChatTimelineRow[] = [];
     for (const row of segment) {
       const plan =
         row.type === 'message' &&
         row.value.role === 'assistant' &&
         (row.value.proposedPlan || Boolean(extractProposedPlan(row.value.content)));
-      if (row.type === 'activity' && row.value.eventType === 'chat.agent.summary') agents.push(row);
+      if (row.type === 'activity' && row.value.eventType === 'chat.turn.stopped') stops.push(row);
+      else if (row.type === 'activity' && row.value.eventType === 'chat.agent.summary')
+        agents.push(row);
       else if (plan && row.type === 'message') plans.push(row);
       else preceding.push(row);
     }
-    result.push(...preceding, ...plans, ...agents);
+    result.push(...preceding, ...plans, ...agents, ...stops);
     segment = [];
   };
   for (const row of rows) {
@@ -757,6 +779,54 @@ export function buildChatTimeline(
       hidden: [],
     });
   }
+  // A user-visible Turn exists before the Provider assigns an ID. Its durable stop
+  // record supplies a header even for fast cancellation and older activity-only history.
+  for (const activity of snapshot.activities) {
+    if (activity.eventType !== 'chat.turn.stopped') continue;
+    const stopIndex = rows.findIndex(
+      (row) => row.type === 'activity' && row.value.id === activity.id,
+    );
+    if (stopIndex < 0) continue;
+    const turnId = activity.logicalTurnId ?? activity.turnId;
+    const durationMs = chatStopDuration(activity);
+    const foldIndex = turnId
+      ? rows.findIndex((row) => row.type === 'turn-fold' && row.turnId === turnId)
+      : -1;
+    if (foldIndex >= 0) {
+      const fold = rows[foldIndex]!;
+      if (fold.type === 'turn-fold')
+        rows[foldIndex] = { ...fold, durationMs, startedAt: undefined };
+      continue;
+    }
+    const userIndex = rows.findLastIndex(
+      (row, index) =>
+        index < stopIndex &&
+        row.type === 'message' &&
+        row.value.role === 'user' &&
+        (!turnId || (row.value.logicalTurnId ?? row.value.turnId) === turnId),
+    );
+    const firstResponseIndex = turnId
+      ? rows.findIndex((row) =>
+          row.type === 'message' || row.type === 'activity'
+            ? (row.value.logicalTurnId ?? row.value.turnId) === turnId
+            : row.type === 'tool-group' &&
+              row.members.some(
+                (member) => (member.value.logicalTurnId ?? member.value.turnId) === turnId,
+              ),
+        )
+      : stopIndex;
+    rows.splice(
+      userIndex >= 0 ? userIndex + 1 : firstResponseIndex >= 0 ? firstResponseIndex : stopIndex,
+      0,
+      {
+        id: `worked:${activity.id}`,
+        type: 'worked',
+        createdAt: activity.createdAt,
+        ordinal: activity.ordinal,
+        durationMs,
+      },
+    );
+  }
   const grouped = placePlansAtTurnEnd(rows);
   const activeTurnId = running
     ? snapshot.thread?.latestTurn?.state === 'running'
@@ -790,7 +860,11 @@ function reconcileTimelineRow(
 ): ChatTimelineRow {
   if (!previous || previous.type !== next.type || previous.id !== next.id) return next;
   if (next.type === 'message' && previous.type === 'message') {
-    return previous.value === next.value && previous.terminal === next.terminal ? previous : next;
+    return previous.value === next.value &&
+      previous.terminal === next.terminal &&
+      previous.suppressInterruption === next.suppressInterruption
+      ? previous
+      : next;
   }
   if (next.type === 'activity' && previous.type === 'activity')
     return previous.value === next.value ? previous : next;
@@ -832,6 +906,8 @@ function reconcileTimelineRow(
   }
   if (next.type === 'working' && previous.type === 'working')
     return previous.startedAt === next.startedAt ? previous : next;
+  if (next.type === 'worked' && previous.type === 'worked')
+    return previous.durationMs === next.durationMs ? previous : next;
   if (next.type === 'thinking' && previous.type === 'thinking') {
     return previous.status === next.status &&
       previous.createdAt === next.createdAt &&
@@ -911,6 +987,7 @@ function placeTurnProgress(
   // Locate the last visible row of each turn, including tool-only and interrupted turns.
   const last = new Map<TurnId, number>();
   rows.forEach((row, index) => {
+    if (row.type === 'activity' && row.value.eventType === 'chat.turn.stopped') return;
     const turnId =
       row.type === 'message' || row.type === 'activity'
         ? (row.value.logicalTurnId ?? row.value.turnId)

@@ -6233,9 +6233,34 @@ export class ChatManager {
     }
   }
 
-  async interrupt(threadId: ThreadId): Promise<ChatThreadSnapshot> {
+  /** Internal cleanup must not attribute an interruption to the user. */
+  async interrupt(
+    threadId: ThreadId,
+    source: 'user' | 'internal' = 'internal',
+  ): Promise<ChatThreadSnapshot> {
     let current = this.storage.getChatThread(threadId);
     if (!current) throw new HearthRuntimeError('CHAT_THREAD_NOT_FOUND', 'Chat not found.');
+    // Capture the user's stop time before asynchronous Provider/child teardown.
+    const stoppedAt = new Date().toISOString();
+    const pendingUserMessage =
+      source === 'user' &&
+      current.status === 'running' &&
+      !current.activeTurnId &&
+      !current.agentTurn &&
+      !this.compactions.has(threadId)
+        ? this.storage
+            .getChatSnapshot(threadId)
+            ?.messages.findLast((message) => message.role === 'user' && !message.turnId)
+        : undefined;
+    const stoppedTurnId =
+      source === 'user' && current.status === 'running' && !this.compactions.has(threadId)
+        ? (current.agentTurn?.logicalTurnId ?? current.activeTurnId)
+        : undefined;
+    const requestedAt =
+      pendingUserMessage?.createdAt ??
+      (current.latestTurn && current.latestTurn.turnId === stoppedTurnId
+        ? current.latestTurn.requestedAt
+        : undefined);
     for (const submission of this.storage.listComposerSubmissions?.(threadId) ?? []) {
       if (
         submission.status === 'preparing' ||
@@ -6325,6 +6350,34 @@ export class ChatManager {
       new Date().toISOString(),
       randomUUID(),
     );
+    if ((stoppedTurnId || pendingUserMessage) && requestedAt) {
+      const id = `user-stop:${threadId}:${stoppedTurnId ?? pendingUserMessage!.id}`;
+      if (!this.storage.getChatActivity(id)) {
+        const settled = this.storage.getChatThread(threadId)!;
+        const assignedMessage = pendingUserMessage
+          ? this.storage.getChatMessage(pendingUserMessage.id)
+          : undefined;
+        const ownerTurnId =
+          stoppedTurnId ?? assignedMessage?.logicalTurnId ?? assignedMessage?.turnId;
+        const activity = ChatActivitySchema.parse({
+          id,
+          threadId,
+          turnId: ownerTurnId,
+          logicalTurnId: ownerTurnId,
+          ordinal: settled.nextOrdinal,
+          kind: 'status',
+          eventType: 'chat.turn.stopped',
+          status: 'done',
+          title: 'Stopped by user',
+          payload: { durationMs: Math.max(0, Date.parse(stoppedAt) - Date.parse(requestedAt)) },
+          createdAt: stoppedAt,
+          updatedAt: stoppedAt,
+        });
+        const next = { ...settled, nextOrdinal: settled.nextOrdinal + 1 };
+        this.storage.saveChatActivityProjection(next, activity, id);
+        this.publish(next, 'immediate', { activities: [activity] });
+      }
+    }
     return this.get(threadId);
   }
 

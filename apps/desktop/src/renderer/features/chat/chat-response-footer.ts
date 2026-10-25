@@ -21,7 +21,8 @@ export function chatResponseFooterHosts(
       segment++;
       continue;
     }
-    if (row.type === 'working' || row.type === 'thinking') continue;
+    if (row.type === 'working' || row.type === 'worked' || row.type === 'thinking') continue;
+    if (row.type === 'activity' && row.value.eventType === 'chat.turn.stopped') continue;
     const value =
       row.type === 'tool-group'
         ? row.members[0]?.value
