@@ -2303,5 +2303,28 @@
     "focus": "顯示視窗",
     "closeWindow": "關閉視窗",
     "minimizeWindow": "最小化視窗"
+  },
+  "appUpdates": {
+    "available": "有可用更新",
+    "title": "Hearth 更新",
+    "currentVersion": "目前版本：{{version}}",
+    "check": "檢查更新",
+    "download": "下載 Hearth {{version}}",
+    "manualDownload": "下載 Hearth {{version}} 安裝程式",
+    "restart": "重新啟動以更新",
+    "retryDownload": "重試下載",
+    "retryInstall": "重試安裝更新",
+    "failed": "更新失敗",
+    "checking": "正在檢查更新…",
+    "downloading": "正在下載更新…",
+    "preparing": "正在準備安裝…",
+    "installing": "正在準備重新啟動…",
+    "idle": "將自動檢查新版本。",
+    "up-to-date": "Hearth 已是最新版本。",
+    "disabled": "請在正式安裝的應用程式中檢查更新。",
+    "releaseNotes": "更新說明",
+    "seeSettings": "可在「設定 → 一般」中查看詳情。",
+    "actionFailed": "無法執行更新操作，請重試。",
+    "restartRequired": "請重新啟動 Hearth 後再嘗試更新。"
   }
 }

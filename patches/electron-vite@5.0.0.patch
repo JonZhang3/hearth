@@ -1,0 +1,30 @@
+diff --git a/dist/chunks/lib-q6ns0vZr.js b/dist/chunks/lib-q6ns0vZr.js
+index fe0d0c62c9a4159f17437d44e8d128db4bea2ae4..41d89ff4301b47999e2960202301b0cf3dc99cc9 100644
+--- a/dist/chunks/lib-q6ns0vZr.js
++++ b/dist/chunks/lib-q6ns0vZr.js
+@@ -1092,6 +1092,7 @@ function transformReporterPlugin(preTransformedCount = 0, shouldLog = true) {
+     };
+ }
+ function writeLine(output) {
++    if (!process.stdout.isTTY) return;
+     clearLine();
+     if (output.length < process.stdout.columns) {
+         process.stdout.write(output);
+@@ -1101,6 +1102,7 @@ function writeLine(output) {
+     }
+ }
+ function clearLine(move = 0) {
++    if (!process.stdout.isTTY) return;
+     if (move < 0) {
+         process.stdout.moveCursor(0, move);
+     }
+diff --git a/dist/index.d.ts b/dist/index.d.ts
+index 80dbb8efade92bcef63de4d8d724335e48ce6f1e..57c2c2dfad73f3629208eb1fcde5b032d204dcd0 100644
+--- a/dist/index.d.ts
++++ b/dist/index.d.ts
+@@ -1,4 +1,4 @@
+-import { Plugin, UserConfig as UserConfig$1, BuildEnvironmentOptions, ConfigEnv, LogLevel, FilterPattern } from 'vite';
++import { Plugin, UserConfig as UserConfig$1, BuildOptions as BuildEnvironmentOptions, ConfigEnv, LogLevel, FilterPattern } from 'vite';
+ export { LogLevel, createLogger, defineConfig as defineViteConfig, mergeConfig } from 'vite';
+ import { TransformConfig } from '@swc/core';
+ 

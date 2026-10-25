@@ -1,3 +1,4 @@
+import { AppUpdateSettings } from '../app-updates/app-update-settings';
 import { PowerSettings } from './power-settings';
 import { type ExternalApplicationId } from '@hearth/contracts';
 import { Input } from '@hearth/ui/components/input';
@@ -188,6 +189,7 @@ export function GeneralSettings() {
           </Select>
         </SettingsRow>
         <PowerSettings />
+        <AppUpdateSettings />
       </SettingsSectionPanel>
     </>
   );

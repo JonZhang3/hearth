@@ -2303,5 +2303,28 @@
     "focus": "Show window",
     "closeWindow": "Close window",
     "minimizeWindow": "Minimize window"
+  },
+  "appUpdates": {
+    "available": "Update available",
+    "title": "Hearth updates",
+    "currentVersion": "Current version: {{version}}",
+    "check": "Check for updates",
+    "download": "Download Hearth {{version}}",
+    "manualDownload": "Download installer for Hearth {{version}}",
+    "restart": "Restart to update",
+    "retryDownload": "Retry download",
+    "retryInstall": "Retry update installation",
+    "failed": "Update failed",
+    "checking": "Checking for updates…",
+    "downloading": "Downloading update…",
+    "preparing": "Preparing update…",
+    "installing": "Preparing to restart…",
+    "idle": "Updates are checked automatically.",
+    "up-to-date": "Hearth is up to date.",
+    "disabled": "Updates are available in the installed application.",
+    "releaseNotes": "Release notes",
+    "seeSettings": "See Settings → General for details.",
+    "actionFailed": "Could not start the update action. Please try again.",
+    "restartRequired": "Restart Hearth before trying the update again."
   }
 }

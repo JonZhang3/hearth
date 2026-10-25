@@ -1,0 +1,141 @@
+name: Build desktop release
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the verified draft (repository must be public)
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: desktop-release
+  cancel-in-progress: false
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-14
+            platform: darwin
+            arch: arm64
+          - os: macos-14
+            platform: darwin
+            arch: x64
+          - os: windows-2022
+            platform: win32
+            arch: x64
+          - os: ubuntu-24.04
+            platform: linux
+            arch: x64
+          - os: ubuntu-24.04-arm
+            platform: linux
+            arch: arm64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.14
+      - name: Install dependencies
+        shell: bash
+        run: bun install --frozen-lockfile --ignore-scripts --os=${{ matrix.platform }} --cpu='*'
+      - name: Configure macOS signing
+        if: matrix.platform == 'darwin'
+        shell: bash
+        env:
+          CERTIFICATE: ${{ secrets.MAC_CERTIFICATE_BASE64 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          test -n "$CERTIFICATE" && test -n "$APPLE_ID" && test -n "$APPLE_TEAM_ID"
+          KEYCHAIN="$RUNNER_TEMP/hearth-signing.keychain-db"
+          CERT_FILE="$RUNNER_TEMP/hearth-signing.p12"
+          KEYCHAIN_PASSWORD="$(openssl rand -hex 24)"
+          echo "$CERTIFICATE" | base64 --decode > "$CERT_FILE"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security import "$CERT_FILE" -P "$CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN"
+          security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security list-keychains -d user -s "$KEYCHAIN" login.keychain-db
+          xcrun notarytool store-credentials hearth-release --apple-id "$APPLE_ID" --password "$APPLE_APP_PASSWORD" --team-id "$APPLE_TEAM_ID" --keychain "$KEYCHAIN"
+          echo "HEARTH_MAC_KEYCHAIN=$KEYCHAIN" >> "$GITHUB_ENV"
+          rm "$CERT_FILE"
+      - name: Linux packaging tools
+        if: matrix.platform == 'linux'
+        run: sudo apt-get update && sudo apt-get install -y rpm libarchive-tools
+      - name: Check types and update behavior
+        run: |
+          bun run typecheck
+          bun test apps/desktop/test/app-update-service.test.ts apps/desktop/test/app-update-client.test.ts apps/desktop/test/window-close-decision.test.ts apps/desktop/test/release-artifacts.test.ts
+      - name: Build signed distributables
+        shell: bash
+        env:
+          HEARTH_RELEASE: '1'
+          HEARTH_MAC_SIGN_IDENTITY: ${{ secrets.MAC_SIGN_IDENTITY }}
+          HEARTH_MAC_NOTARY_KEYCHAIN_PROFILE: hearth-release
+          HEARTH_WIN_PUBLISHER_NAME: ${{ secrets.WIN_PUBLISHER_NAME }}
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+        run: bun run desktop:make --platform=${{ matrix.platform }} --arch=${{ matrix.arch }}
+      - name: Verify macOS application
+        if: matrix.platform == 'darwin'
+        shell: bash
+        run: |
+          APP="apps/desktop/out/make/mac${{ matrix.arch == 'arm64' && '-arm64' || '' }}/Hearth.app"
+          node apps/desktop/scripts/verify-package.cjs "$APP"
+          spctl --assess --type execute --verbose "$APP"
+          xcrun stapler validate "$APP"
+          lipo -archs "$APP/Contents/MacOS/Hearth"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.platform }}-${{ matrix.arch }}
+          path: |
+            apps/desktop/out/make/*.dmg
+            apps/desktop/out/make/*.zip
+            apps/desktop/out/make/*.exe
+            apps/desktop/out/make/*.AppImage
+            apps/desktop/out/make/*.deb
+            apps/desktop/out/make/*.rpm
+            apps/desktop/out/make/*.blockmap
+            apps/desktop/out/make/latest*.yml
+          if-no-files-found: error
+      - name: Remove signing keychain
+        if: always() && matrix.platform == 'darwin'
+        shell: bash
+        run: security delete-keychain "$RUNNER_TEMP/hearth-signing.keychain-db" || true
+  release:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.14
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: apps/desktop/out/release
+      - name: Assemble and publish verified release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLISH: ${{ inputs.publish }}
+        run: |
+          if [ "$PUBLISH" = true ]; then
+            node apps/desktop/scripts/publish-release.cjs --publish
+          else
+            node apps/desktop/scripts/publish-release.cjs
+          fi

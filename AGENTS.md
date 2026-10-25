@@ -73,4 +73,4 @@ TypeScript/Electron desktop coding-agent application.
 | Privileged Renderer bridge     | `apps/desktop/src/preload/index.ts`   |
 | Renderer bootstrap             | `apps/desktop/src/renderer/index.tsx` |
 | UtilityProcess bootstrap       | `apps/desktop/src/runtime.ts`         |
-| Packaging and Electron Fuses   | `apps/desktop/forge.config.ts`        |
+| Packaging and Electron Fuses   | `apps/desktop/electron-builder.config.cjs`        |

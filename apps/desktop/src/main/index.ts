@@ -1,3 +1,6 @@
+import { AppUpdateService } from './app-update-service';
+import { createAppUpdateClient } from './app-update-client';
+import { readLastUpdateCheck, writeLastUpdateCheck } from './app-update-preferences';
 import { PowerPreferencesPatchSchema } from '@hearth/contracts';
 import { PowerService } from './power-service';
 import { PowerAgentObserver } from './power-agent-observer';
@@ -72,7 +75,7 @@ import { mkdtemp, open as openFile, readFile, realpath, rm, stat, rename } from 
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import started from 'electron-squirrel-startup';
+
 import { createApplicationResourceSampler } from './application-resource-sampler';
 
 import {
@@ -237,8 +240,10 @@ import { installNativeTextContextMenu } from './native-text-context-menu';
 import { resolveRuntimeModuleSearchPath } from './runtime-module-search-path';
 import { sanitizeRuntimeEnvironment } from './runtime-environment';
 
-declare const MAIN_WINDOW_VITE_DEV_SERVER_URL: string;
-declare const MAIN_WINDOW_VITE_NAME: string;
+const MAIN_WINDOW_VITE_DEV_SERVER_URL = app.isPackaged
+  ? undefined
+  : process.env.ELECTRON_RENDERER_URL;
+const MAIN_WINDOW_VITE_NAME = 'main_window';
 
 type ApplicationIconTheme = 'light' | 'dark';
 
@@ -368,6 +373,13 @@ function requestRendererClose(isQuitting: boolean): void {
     const pending = pendingCloseRequest;
     if (!pending || pending.requestId !== requestId || pending.acknowledged) return;
     clearPendingCloseRequest();
+    if (updateQuitRequested) {
+      updateQuitRequested = false;
+      appUpdates.abortInstall(
+        new Error('The workbench did not respond. Try again after it recovers.'),
+      );
+      return;
+    }
     rendererCloseApproved = true;
     if (!window.isDestroyed()) window.destroy();
     app.quit();
@@ -666,7 +678,29 @@ const browserGuests = new BrowserGuestManager(path.join(hearthDataRoot, 'browser
 mkdirSync(hearthDataRoot, { recursive: true });
 app.setAppLogsPath();
 
-const primaryInstance = !started && app.requestSingleInstanceLock();
+const updatePreferencesFile = path.join(app.getPath('userData'), 'app-updates.json');
+let updateQuitRequested = false;
+const appUpdates = new AppUpdateService({
+  currentVersion: app.getVersion(),
+  mode: !app.isPackaged
+    ? 'disabled'
+    : process.platform === 'linux' && !process.env.APPIMAGE
+      ? 'manual'
+      : 'automatic',
+  createClient: () => createAppUpdateClient(process.platform),
+  changed: (snapshot) => sendRuntimeEvent('hearth:updates:changed', snapshot),
+  lastCheckedAt: readLastUpdateCheck(updatePreferencesFile),
+  persistLastCheckedAt: (time) => writeLastUpdateCheck(updatePreferencesFile, time),
+  openRelease: (url) => shell.openExternal(url),
+  requestInstall: () => {
+    if (quitting || finalizingDetachedClose)
+      throw new Error('Application shutdown is already in progress.');
+    updateQuitRequested = true;
+    app.quit();
+  },
+});
+
+const primaryInstance = app.requestSingleInstanceLock();
 
 if (!primaryInstance) {
   app.quit();
@@ -1265,7 +1299,11 @@ function registerDesktopHandlers(): void {
       return;
     const isQuitting = pending.isQuitting;
     clearPendingCloseRequest();
-    if (response.proceed !== true) return;
+    if (response.proceed !== true) {
+      updateQuitRequested = false;
+      appUpdates.abortInstall();
+      return;
+    }
     rendererCloseApproved = true;
     if (isQuitting) app.quit();
     else mainWindow.close();
@@ -1323,6 +1361,16 @@ function registerDesktopHandlers(): void {
       throw new Error('Application icon theme is invalid.');
     applyApplicationIconTheme(input);
     return null;
+  });
+  handleDesktopInvoke('hearth:updates:snapshot', () => appUpdates.getSnapshot());
+  handleDesktopInvoke('hearth:updates:check', () => {
+    void appUpdates.check();
+  });
+  handleDesktopInvoke('hearth:updates:download', () => {
+    void appUpdates.download();
+  });
+  handleDesktopInvoke('hearth:updates:install', () => {
+    appUpdates.install();
   });
   handleDesktopInvoke('hearth:system:app-version', () => app.getVersion());
   handleDesktopInvoke('hearth:clipboard:read-text', (_event) => {
@@ -3199,6 +3247,13 @@ void app.whenReady().then(async () => {
   registerDesktopHandlers();
   startRuntime();
   createWindow();
+  // Keep updater module loading and network traffic behind the first paint.
+  const updateStart = setTimeout(() => appUpdates.start(), 15_000);
+  updateStart.unref();
+  mainWindow?.once('ready-to-show', () => {
+    clearTimeout(updateStart);
+    appUpdates.start();
+  });
   void notificationService.requestInitialPermission();
   hostThermalState = powerMonitor.getCurrentThermalState();
   powerMonitor.on('suspend', () => {
@@ -3206,6 +3261,7 @@ void app.whenReady().then(async () => {
     updateProviderHostPower();
   });
   powerMonitor.on('resume', () => {
+    appUpdates.wake();
     powerAgents.refresh();
     powerService?.reconcile();
     hostSuspended = false;
@@ -3236,7 +3292,10 @@ app.on('window-all-closed', () => {
   }
 });
 
+app.on('will-quit', () => appUpdates.dispose());
+
 app.on('activate', () => {
+  if (quitting || quitCompleted) return;
   if (!mainWindow) createWindow();
   mainWindow?.show();
   mainWindow?.focus();
@@ -3251,6 +3310,13 @@ app.on('before-quit', (event) => {
   if (!rendererCloseApproved && mainWindow && !mainWindow.isDestroyed()) {
     event.preventDefault();
     if (!rendererReady || rendererProcessGone || (mainWindow.webContents.isCrashed?.() ?? false)) {
+      if (updateQuitRequested) {
+        updateQuitRequested = false;
+        appUpdates.abortInstall(
+          new Error('The workbench is unavailable. Restart it before installing the update.'),
+        );
+        return;
+      }
       rendererCloseApproved = true;
       app.quit();
       return;
@@ -3269,6 +3335,8 @@ app.on('before-quit', (event) => {
     } catch (error) {
       finalizingDetachedClose = false;
       rendererCloseApproved = false;
+      updateQuitRequested = false;
+      appUpdates.abortInstall(error);
       mainWindow?.show();
       await dialog.showMessageBox({ type: 'error', message: String(error) });
       return;
@@ -3301,7 +3369,21 @@ app.on('before-quit', (event) => {
     runtimeClient = undefined;
     runtimeProcess?.kill();
     runtimeProcess = undefined;
+    // The macOS native updater owns its final quit after staging; process-based installers must launch first.
+    quitCompleted = process.platform === 'darwin';
+    const updateInstalled = await appUpdates.commitInstall(updateQuitRequested);
     quitCompleted = true;
+    if (updateInstalled) {
+      app.quit();
+      return;
+    }
+    if (updateQuitRequested) {
+      await dialog.showMessageBox({
+        type: 'error',
+        message: 'Hearth could not install the update. Restart Hearth and try again.',
+      });
+      app.relaunch();
+    }
     app.quit();
   })();
 });

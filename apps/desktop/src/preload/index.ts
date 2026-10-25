@@ -1,3 +1,4 @@
+import { AppUpdateSnapshotSchema, type AppUpdateSnapshot } from '@hearth/contracts';
 import type { WindowsHeaderAppearance, WindowsMenuRequestId } from '../window-chrome';
 import type {
   ScriptCreateManyInput,
@@ -684,6 +685,13 @@ export interface HearthBrowserApi {
 }
 
 export interface HearthDesktopApi {
+  updates: {
+    getSnapshot(): Promise<AppUpdateSnapshot>;
+    check(): Promise<void>;
+    download(): Promise<void>;
+    install(): Promise<void>;
+    onChanged(listener: (snapshot: AppUpdateSnapshot) => void): () => void;
+  };
   readonly detachedTabs: {
     setHeaderRegions(target: DetachedTabTarget, regions: DetachedHeaderRegions): Promise<null>;
     focusMain(): Promise<null>;
@@ -1381,6 +1389,21 @@ const desktopApi: HearthDesktopApi = {
   getPlatform: () => process.platform,
   getPreferredSystemLanguages: () => ipcRenderer.invoke('hearth:system:preferred-languages'),
   setLocale: (locale) => ipcRenderer.invoke('hearth:system:set-locale', locale),
+  updates: {
+    getSnapshot: async () =>
+      AppUpdateSnapshotSchema.parse(await ipcRenderer.invoke('hearth:updates:snapshot')),
+    check: () => ipcRenderer.invoke('hearth:updates:check'),
+    download: () => ipcRenderer.invoke('hearth:updates:download'),
+    install: () => ipcRenderer.invoke('hearth:updates:install'),
+    onChanged: (listener) => {
+      const handler = (_event: Electron.IpcRendererEvent, value: unknown) => {
+        const parsed = AppUpdateSnapshotSchema.safeParse(value);
+        if (parsed.success) listener(parsed.data);
+      };
+      ipcRenderer.on('hearth:updates:changed', handler);
+      return () => ipcRenderer.removeListener('hearth:updates:changed', handler);
+    },
+  },
   getAppVersion: () => ipcRenderer.invoke('hearth:system:app-version'),
   pickProjectDirectory: () => ipcRenderer.invoke('hearth:project:pick-directory'),
   getDefaultProjectParentDirectory: () =>

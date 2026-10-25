@@ -2303,5 +2303,28 @@
     "focus": "显示窗口",
     "closeWindow": "关闭窗口",
     "minimizeWindow": "最小化窗口"
+  },
+  "appUpdates": {
+    "available": "有可用更新",
+    "title": "Hearth 更新",
+    "currentVersion": "当前版本：{{version}}",
+    "check": "检查更新",
+    "download": "下载 Hearth {{version}}",
+    "manualDownload": "下载 Hearth {{version}} 安装包",
+    "restart": "重启更新",
+    "retryDownload": "重试下载",
+    "retryInstall": "重试安装更新",
+    "failed": "更新失败",
+    "checking": "正在检查更新…",
+    "downloading": "正在下载更新…",
+    "preparing": "正在准备安装…",
+    "installing": "正在准备重启…",
+    "idle": "将自动检查新版本。",
+    "up-to-date": "Hearth 已是最新版本。",
+    "disabled": "请在正式安装的应用中检查更新。",
+    "releaseNotes": "更新说明",
+    "seeSettings": "可在“设置 → 通用”中查看详情。",
+    "actionFailed": "无法执行更新操作，请重试。",
+    "restartRequired": "请重新启动 Hearth 后再尝试更新。"
   }
 }

@@ -1,3 +1,4 @@
+import { SidebarSettingsActions } from '../app-updates/app-update-button';
 import { AgentActivityIndicator } from './agent-activity-indicator';
 import { userErrorMessage } from '../../user-error-message';
 import { shortcutIndex } from '../shortcuts/shortcut-registry';
@@ -59,7 +60,6 @@ import {
   MoreHorizontalIcon,
   PencilEdit01Icon,
   Search01Icon,
-  Settings02Icon,
   Unlink02Icon,
 } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
@@ -2445,18 +2445,12 @@ export function WorkspaceSidebar({
           <ProviderUpdatesNotice />
           <SidebarMenu>
             <SidebarMenuItem>
-              <Button
-                className="w-full justify-start font-normal"
-                variant="ghost"
-                size="default"
-                onClick={() => {
+              <SidebarSettingsActions
+                onOpenSettings={() => {
                   setOpenAgentCardKey(undefined);
                   onOpenSettings();
                 }}
-              >
-                <HugeiconsIcon icon={Settings02Icon} data-icon="inline-start" aria-hidden="true" />
-                <span>{t('navigation.settings')}</span>
-              </Button>
+              />
             </SidebarMenuItem>
           </SidebarMenu>
         </SidebarFooter>

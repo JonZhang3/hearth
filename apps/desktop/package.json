@@ -6,35 +6,26 @@
   "main": ".vite/build/main.js",
   "private": true,
   "scripts": {
-    "start": "electron-forge start",
-    "package": "electron-forge package",
-    "make": "electron-forge make",
-    "publish": "electron-forge publish",
+    "start": "node scripts/prepare-desktop.cjs && electron-vite dev",
+    "package": "bun run build && electron-builder --config electron-builder.config.cjs --dir --publish never",
+    "make": "node scripts/make-desktop.cjs",
+    "publish": "node scripts/publish-release.cjs",
     "typecheck": "tsc --noEmit",
-    "lint": "echo \"No linting configured\""
+    "lint": "echo \"No linting configured\"",
+    "build": "node scripts/prepare-desktop.cjs && electron-vite build && node scripts/stage-desktop.cjs",
+    "verify:package": "node scripts/verify-package.cjs"
   },
   "keywords": [],
   "author": {
     "name": "Jon",
     "email": "jonzhang520s@gmail.com"
   },
-  "license": "MIT",
+  "license": "Apache-2.0",
   "devDependencies": {
-    "@electron-forge/cli": "7.11.2",
-    "@electron-forge/maker-deb": "7.11.2",
-    "@electron-forge/maker-dmg": "7.11.2",
-    "@electron-forge/maker-rpm": "7.11.2",
-    "@electron-forge/maker-squirrel": "7.11.2",
-    "@electron-forge/maker-zip": "7.11.2",
-    "@electron-forge/plugin-auto-unpack-natives": "7.11.2",
-    "@electron-forge/plugin-fuses": "7.11.2",
-    "@electron-forge/plugin-vite": "7.11.2",
-    "@electron-forge/shared-types": "7.11.2",
     "@electron/fuses": "1.8.0",
     "@pierre/vscode-icons": "0.0.9",
     "@tailwindcss/typography": "0.5.19",
     "@tailwindcss/vite": "4.3.3",
-    "@types/electron-squirrel-startup": "1.0.2",
     "@types/node": "26.2.0",
     "@types/react": "19.1.17",
     "@types/react-dom": "19.1.11",
@@ -43,7 +34,12 @@
     "node-api-headers": "^1.9.0",
     "ts-node": "10.9.2",
     "typescript": "7.0.2",
-    "vite": "5.4.21"
+    "vite": "5.4.21",
+    "electron-vite": "5.0.0",
+    "electron-builder": "26.18.0",
+    "@electron/notarize": "3.1.1",
+    "yaml": "2.8.2",
+    "@electron/asar": "3.4.1"
   },
   "dependencies": {
     "@animateicons/react": "0.3.4",
@@ -75,7 +71,6 @@
     "@xterm/xterm": "6.1.0-beta.287",
     "boring-avatars": "2.0.4",
     "dompurify": "^3.4.14",
-    "electron-squirrel-startup": "1.0.1",
     "emoji-picker-react": "4.22.2",
     "font-list": "2.1.0",
     "hast-util-sanitize": "^5.0.2",
@@ -107,6 +102,7 @@
     "skills": "1.7.2",
     "unified": "11.0.5",
     "use-sync-external-store": "^1.6.0",
-    "zustand": "^5.0.15"
+    "zustand": "^5.0.15",
+    "electron-updater": "6.8.11"
   }
 }

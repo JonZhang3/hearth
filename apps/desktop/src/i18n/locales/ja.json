@@ -2303,5 +2303,28 @@
     "focus": "ウィンドウを表示",
     "closeWindow": "ウィンドウを閉じる",
     "minimizeWindow": "ウィンドウを最小化"
+  },
+  "appUpdates": {
+    "available": "更新があります",
+    "title": "Hearth の更新",
+    "currentVersion": "現在のバージョン: {{version}}",
+    "check": "更新を確認",
+    "download": "Hearth {{version}} をダウンロード",
+    "manualDownload": "Hearth {{version}} のインストーラーをダウンロード",
+    "restart": "再起動して更新",
+    "retryDownload": "ダウンロードを再試行",
+    "retryInstall": "更新のインストールを再試行",
+    "failed": "更新に失敗しました",
+    "checking": "更新を確認しています…",
+    "downloading": "更新をダウンロードしています…",
+    "preparing": "更新を準備しています…",
+    "installing": "再起動を準備しています…",
+    "idle": "新しいバージョンを自動的に確認します。",
+    "up-to-date": "Hearth は最新です。",
+    "disabled": "インストール済みのアプリで更新を確認してください。",
+    "releaseNotes": "リリースノート",
+    "seeSettings": "「設定 → 一般」で詳細を確認できます。",
+    "actionFailed": "更新操作を開始できませんでした。もう一度お試しください。",
+    "restartRequired": "Hearth を再起動してから、もう一度更新してください。"
   }
 }

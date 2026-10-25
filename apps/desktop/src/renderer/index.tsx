@@ -1,3 +1,4 @@
+import { initializeAppUpdates } from './features/app-updates/app-update-state';
 import { tabWindows } from './features/detached-tabs/tab-hosts';
 import { initializeDetachedTabs } from './features/detached-tabs/detached-tab-state';
 import { toast } from '@hearth/ui/components/sonner';
@@ -42,6 +43,8 @@ import {
 } from './features/agent-notification';
 import { dispatchConfiguredSystemNotification } from './features/notification-sound';
 
+const disposeAppUpdates = initializeAppUpdates();
+import.meta.hot?.dispose(disposeAppUpdates);
 initializeDetachedTabs();
 useAppStore.getState().initializeTheme();
 useAppStore.getState().initializeTypography();

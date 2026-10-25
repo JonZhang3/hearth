@@ -23,6 +23,13 @@ export function buildSettingsSearchItems(
 ): SettingsSearchItem[] {
   const sectionLabel = (section: SettingsSection) => t(`settings.sections.${section}`);
   const items: SettingsSearchItem[] = [
+    {
+      id: 'general-app-updates',
+      section: 'general',
+      sectionLabel: sectionLabel('general'),
+      label: t('appUpdates.title'),
+      keywords: ['update', 'version', 'download', '更新', '版本', '下载'],
+    },
     ...(platform === 'linux' ? ['prevent-sleep', 'lid-awake'] : ['prevent-sleep']).map((kind) => ({
       id: `general-${kind}`,
       section: 'general' as const,
