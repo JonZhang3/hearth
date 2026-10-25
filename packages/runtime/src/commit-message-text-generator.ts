@@ -69,7 +69,7 @@ export function buildCommitMessageCommand(
   ];
 }
 
-/** Runs commit-message generation as a bounded one-shot child process. */
+/** Runs bounded one-shot text processes; callers may supply a restricted auxiliary command. */
 export class CommitMessageTextGenerator {
   private readonly children = new Set<ChildProcessWithoutNullStreams>();
   private readonly codexHomeOperations = new KeyedOperationQueue<string>();
@@ -81,17 +81,20 @@ export class CommitMessageTextGenerator {
     cwd: string,
     prompt: string,
     signal: AbortSignal,
+    command?: string[],
   ): Promise<string> {
     if (signal.aborted) return Promise.reject(cancelledError(launch.kind));
     const start = () => {
       if (signal.aborted) throw cancelledError(launch.kind);
-      return this.run(launch, cwd, prompt, signal);
+      return this.run(launch, cwd, prompt, signal, command);
     };
     const operation =
       launch.kind === 'codex'
         ? this.codexHomeOperations.enqueue(launch.environment.CODEX_HOME ?? '__system__', start)
         : start();
     operation.catch(() => undefined);
+    // Auxiliary callers clean their temporary directory only after process termination.
+    if (command) return operation;
     let rejectCancellation!: (reason: unknown) => void;
     const cancellation = new Promise<never>((_resolve, reject) => {
       rejectCancellation = reject;
@@ -113,11 +116,12 @@ export class CommitMessageTextGenerator {
     cwd: string,
     prompt: string,
     signal: AbortSignal,
+    command?: string[],
   ): Promise<string> {
     return new Promise((resolve, reject) => {
       let child: ChildProcessWithoutNullStreams;
       try {
-        child = spawn(launch.executable, buildCommitMessageCommand(launch, cwd), {
+        child = spawn(launch.executable, command ?? buildCommitMessageCommand(launch, cwd), {
           cwd,
           env: launch.environment,
           stdio: ['pipe', 'pipe', 'pipe'],
@@ -131,18 +135,20 @@ export class CommitMessageTextGenerator {
       const releasePid = this.processRegistry?.track(child);
       let outputExceeded = false;
       let settled = false;
+      let stopTask: Promise<void> | undefined;
       const finish = (action: () => void): void => {
         if (settled) return;
         settled = true;
         clearTimeout(timeout);
         signal.removeEventListener('abort', onAbort);
-        action();
+        if (command && stopTask) void stopTask.then(action, action);
+        else action();
       };
       let stopped = false;
       const stop = (): void => {
         if (stopped) return;
         stopped = true;
-        void terminateProcessTree(child);
+        stopTask = terminateProcessTree(child);
       };
       const collect = (stream: Readable): Buffer[] => {
         const chunks: Buffer[] = [];
@@ -150,7 +156,7 @@ export class CommitMessageTextGenerator {
         stream.on('data', (chunk: Buffer) => {
           if (outputExceeded) return;
           bytes += chunk.byteLength;
-          if (bytes > COMMIT_MESSAGE_OUTPUT_LIMIT_BYTES) {
+          if (bytes > (command ? 8_192 : COMMIT_MESSAGE_OUTPUT_LIMIT_BYTES)) {
             outputExceeded = true;
             stop();
             return;

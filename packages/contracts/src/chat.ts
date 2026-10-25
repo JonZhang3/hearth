@@ -276,6 +276,10 @@ export const ChatThreadSchema = z.object({
       messageId: ChatMessageIdSchema,
       turnId: TurnIdSchema.optional(),
       consumed: z.boolean(),
+      /** Internal scheduling metadata; never a user-facing Chat status. */
+      status: z.enum(['pending', 'generating', 'completed']).optional(),
+      attempts: z.number().int().min(0).max(2).optional(),
+      lastAttemptTurnId: TurnIdSchema.optional(),
     })
     .optional(),
   nativeTitle: z.boolean().optional(),

@@ -807,6 +807,9 @@ export class ProviderRegistry {
         'The selected default Chat model or effort is unavailable.',
       );
     }
+    if (patch.chatTitleModel && !this.isKnownSelection(patch.chatTitleModel, true)) {
+      throw new HearthRuntimeError('MODEL_NOT_FOUND', 'The selected title model is unavailable.');
+    }
     if (patch.commitMessageModel && !this.isKnownSelection(patch.commitMessageModel, true)) {
       throw new HearthRuntimeError(
         'MODEL_NOT_FOUND',
@@ -824,6 +827,28 @@ export class ProviderRegistry {
     const preferred = this.storage.getProviderApplicationSettings().commitMessageModel;
     if (!preferred) return null;
     return this.resolveOperationalSelection(preferred);
+  }
+
+  /** Title preferences never silently switch to a different Provider. */
+  resolveChatTitleSelection(fallback?: ModelSelection): ModelSelection | null {
+    const preferred = this.storage.getProviderApplicationSettings().chatTitleModel;
+    return preferred || fallback ? this.resolveOperationalSelection(preferred ?? fallback!) : null;
+  }
+
+  /** Resolves credentials once for a bounded background text request. */
+  resolveTitleLaunch(
+    selection: ModelSelection,
+    accountId: ProviderAccountId | null,
+  ): CommitMessageProviderLaunch {
+    const adapter = this.get(selection.instanceId, accountId);
+    const { config, environment } = this.resolveExecutionEnvironment(adapter.config, accountId);
+    return {
+      kind: config.kind,
+      displayName: config.displayName,
+      executable: config.binaryPath,
+      environment,
+      selection,
+    };
   }
 
   /** Resolves the application default for a newly created Chat without rewriting a stale preference. */

@@ -205,6 +205,30 @@ export function ProviderSettings() {
           />
         </SettingsRow>
         <SettingsRow
+          id="provider-chat-title-model"
+          label={t('settings.providers.chatTitleModel')}
+          description={t('settings.providers.chatTitleModelDescription')}
+        >
+          <ProviderModelEffortPicker
+            entries={entries}
+            value={applicationSettings?.chatTitleModel ?? null}
+            ariaLabel={t('settings.providers.chatTitleModel')}
+            disabled={!applicationSettings || applicationSettingsSaving}
+            presentation="settings"
+            defaultOption={{
+              label: t('settings.providers.chatTitleModelDefault'),
+              onSelect: () => void updateApplicationSettings({ chatTitleModel: null }),
+            }}
+            onSelectModel={(chatTitleModel) => void updateApplicationSettings({ chatTitleModel })}
+            onSelectEffort={(chatTitleModel) => void updateApplicationSettings({ chatTitleModel })}
+            onSelectFastMode={(chatTitleModel) =>
+              void updateApplicationSettings({ chatTitleModel })
+            }
+            onSelectAuto={(chatTitleModel) => void updateApplicationSettings({ chatTitleModel })}
+            onSelectVariant={(chatTitleModel) => void updateApplicationSettings({ chatTitleModel })}
+          />
+        </SettingsRow>
+        <SettingsRow
           id="provider-agent-status-hooks"
           label={t('settings.agentStatusHooks.title')}
           description={t('settings.agentStatusHooks.description')}

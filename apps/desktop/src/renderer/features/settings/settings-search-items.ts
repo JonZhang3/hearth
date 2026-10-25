@@ -271,6 +271,14 @@ export function buildSettingsSearchItems(
       keywords: ['agent', 'provider', 'model', 'effort', 'chat'],
     },
     {
+      id: 'provider-chat-title-model',
+      section: 'providers',
+      sectionLabel: sectionLabel('providers'),
+      label: t('settings.providers.chatTitleModel'),
+      description: t('settings.providers.chatTitleModelDescription'),
+      keywords: ['agent', 'provider', 'model', 'chat', 'title', 'automatic'],
+    },
+    {
       id: 'provider-agent-status-hooks',
       section: 'providers',
       sectionLabel: sectionLabel('providers'),

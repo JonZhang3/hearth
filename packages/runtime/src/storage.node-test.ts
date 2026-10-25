@@ -1799,7 +1799,12 @@ test('runtime storage locks Provider identity with the first durable Message', (
   assert.equal(locked.configurationLocked, true);
   assert.equal(locked.messageCount, 1);
   assert.equal(locked.title, 'hello');
-  assert.deepEqual(locked.titleRead, { messageId: message.id, consumed: false });
+  assert.deepEqual(locked.titleRead, {
+    messageId: message.id,
+    consumed: false,
+    status: 'pending',
+    attempts: 0,
+  });
   assert.equal(storage.listChatThreads(workspaceId)[0]?.title, 'hello');
   const runningUpdated = storage.updateChatThreadConfiguration(threadId, {
     providerInstanceId: configured.providerInstanceId,
@@ -3293,6 +3298,7 @@ test('runtime storage persists application-wide Provider settings', () => {
     agentStatusHooksEnabled: true,
     checkForUpdates: true,
     defaultChatModel: null,
+    chatTitleModel: null,
     commitMessageModel: null,
     commitMessagePrompt: DEFAULT_COMMIT_MESSAGE_PROMPT,
     disabledSkillIds: [],
@@ -3301,6 +3307,7 @@ test('runtime storage persists application-wide Provider settings', () => {
     agentStatusHooksEnabled: false,
     checkForUpdates: false,
     defaultChatModel: null,
+    chatTitleModel: null,
     commitMessageModel: {
       instanceId: ProviderInstanceConfigSchema.parse({
         instanceId: 'codex',
@@ -3316,6 +3323,42 @@ test('runtime storage persists application-wide Provider settings', () => {
   });
   assert.deepEqual(storage.getProviderApplicationSettings(), saved);
   storage.close();
+});
+
+test('title model preference survives restart and can return to the Chat default', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'hearth-title-settings-'));
+  const path = join(directory, 'runtime.sqlite');
+  let storage = new RuntimeStorage(path);
+  try {
+    const selection = {
+      instanceId: ProviderInstanceConfigSchema.parse({
+        instanceId: 'codex',
+        kind: 'codex',
+        displayName: 'Codex',
+        enabled: true,
+        binaryPath: 'codex',
+      }).instanceId,
+      model: 'small',
+      options: { reasoningEffort: 'low' },
+    };
+    storage.saveProviderApplicationSettings({
+      ...storage.getProviderApplicationSettings(),
+      chatTitleModel: selection,
+    });
+    storage.close();
+    storage = new RuntimeStorage(path);
+    assert.deepEqual(storage.getProviderApplicationSettings().chatTitleModel, selection);
+    storage.saveProviderApplicationSettings({
+      ...storage.getProviderApplicationSettings(),
+      chatTitleModel: null,
+    });
+    storage.close();
+    storage = new RuntimeStorage(path);
+    assert.equal(storage.getProviderApplicationSettings().chatTitleModel, null);
+  } finally {
+    storage.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
 });
 
 test('runtime storage persists managed Provider accounts and clears them with their instance', () => {
@@ -3387,6 +3430,7 @@ test('runtime storage drops the removed text-generation preference without a SQL
       agentStatusHooksEnabled: true,
       checkForUpdates: false,
       defaultChatModel: null,
+      chatTitleModel: null,
       commitMessageModel: null,
       commitMessagePrompt: DEFAULT_COMMIT_MESSAGE_PROMPT,
       disabledSkillIds: [],

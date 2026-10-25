@@ -208,6 +208,69 @@ function fixture(nativePlugins = false, requiresPluginPolicy = false, snapshots 
   };
 }
 
+test('title generation starts after Provider acceptance while the main turn is still running', async () => {
+  const f = fixture();
+  let accept!: () => void;
+  let finishTitle!: (title: string) => void;
+  let calls = 0;
+  const gate = new Promise<void>((resolve) => {
+    accept = resolve;
+  });
+  try {
+    f.finish();
+    await f.tick();
+    (f.adapter as any).nativeTitleGeneration = 'none';
+    (f.manager as any).titleGenerator = {
+      generate: async (_session: unknown, user: string) => {
+        assert.equal(user, 'Fix login');
+        calls++;
+        return new Promise<string>((resolve) => {
+          finishTitle = resolve;
+        });
+      },
+    };
+    const send = f.manager.sessions.sendTurn;
+    f.manager.sessions.sendTurn = async (input) => {
+      await gate;
+      const session = await f.manager.sessions.ensureReady(input as never);
+      f.storage.saveSession({
+        ...session,
+        resumeCursor: { provider: 'codex', threadId: 'native' },
+      });
+      return send(input);
+    };
+    await f.manager.send(f.submit('Fix login'));
+    await f.tick();
+    assert.equal(calls, 0);
+    assert.equal(f.storage.getChatThread(f.threadId)?.titleRead?.attempts, 0);
+    accept();
+    await f.tick();
+    assert.equal(calls, 1);
+    assert.equal(f.storage.getChatThread(f.threadId)?.status, 'running');
+    assert.equal(f.storage.getChatThread(f.threadId)?.titleRead?.status, 'generating');
+    const reopened = new RuntimeStorage(f.databasePath);
+    try {
+      assert.deepEqual(
+        reopened.getChatThread(f.threadId)?.titleRead,
+        f.storage.getChatThread(f.threadId)?.titleRead,
+      );
+    } finally {
+      reopened.close();
+    }
+    finishTitle('Fix login flow');
+    await f.tick();
+    assert.equal(f.storage.getChatThread(f.threadId)?.title, 'Fix login flow');
+    assert.equal(f.storage.getChatThread(f.threadId)?.status, 'running');
+    f.finish();
+    await f.tick();
+    assert.equal(calls, 1);
+  } finally {
+    accept();
+    finishTitle?.('');
+    await f.cleanup();
+  }
+});
+
 for (const outcome of ['done', 'failed', 'stopped'] as const) {
   test(`manual compaction queues messages and settles as ${outcome} without losing drafts`, async () => {
     const f = fixture();

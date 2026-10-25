@@ -4459,6 +4459,8 @@ export class RuntimeStorage {
                   ? { turnId: input.message.logicalTurnId ?? input.message.turnId }
                   : {}),
                 consumed: false,
+                status: 'pending',
+                attempts: 0,
               },
             }
           : {}),

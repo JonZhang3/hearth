@@ -58,6 +58,8 @@ export interface ProviderModelEffortPickerProps {
   value: ModelSelection | null;
   ariaLabel: string;
   disabled?: boolean;
+  /** Optional application-level default, distinct from model reasoning Auto. */
+  defaultOption?: { label: string; onSelect(): void };
   presentation?: 'settings' | 'composer';
   compact?: boolean;
   collisionBoundaryRef?: MutableRefObject<HTMLElement | null>;
@@ -80,6 +82,7 @@ export function ProviderModelEffortPicker({
   value,
   ariaLabel,
   disabled,
+  defaultOption,
   presentation = 'composer',
   compact = false,
   collisionBoundaryRef,
@@ -95,7 +98,11 @@ export function ProviderModelEffortPicker({
   const triggerRef = useRef<HTMLButtonElement>(null);
   const catalog = useProviderModelCatalog(entries, value);
 
-  const selectedModel = catalog.selected?.model;
+  const selected =
+    defaultOption && catalog.selected?.model.availability === 'unavailable'
+      ? undefined
+      : catalog.selected;
+  const selectedModel = selected?.model;
   const normalized = value && selectedModel ? normalizeModelSelection(value, selectedModel) : value;
   const effort = getReasoningEffort(normalized);
   const hasEffort = Boolean(modelHasReasoningEffort(selectedModel) && effort);
@@ -181,10 +188,17 @@ export function ProviderModelEffortPicker({
       : variant
         ? t(`settings.reasoningEffortLevels.${variant}`, { defaultValue: variant })
         : undefined;
+  const emptyLabel = defaultOption
+    ? value
+      ? t('settings.providers.titleModelUnavailable', { model: value.model })
+      : defaultOption.label
+    : undefined;
+
   const trigger = (
     <ProviderModelTriggerButton
       ref={triggerRef}
-      selected={catalog.selected}
+      selected={selected}
+      emptyLabel={emptyLabel}
       ariaLabel={ariaLabel}
       disabled={disabled}
       presentation={presentation}
@@ -224,23 +238,64 @@ export function ProviderModelEffortPicker({
       >
         <PickerScreenTransition screenKey={screen.kind} depth={SCREEN_DEPTH[screen.kind]}>
           {screen.kind === 'main' ? (
-            <MainScreen
-              selected={catalog.selected}
-              ariaLabel={ariaLabel}
-              hasFastMode={hasFastMode}
-              fastModeOn={Boolean(fastModeTier)}
-              onToggleFastMode={toggleFastMode}
-              hasEffort={hasEffort}
-              effort={effort}
-              selectedModel={selectedModel}
-              onCommitEffort={commitEffort}
-              hasAutoReasoning={hasAutoReasoning}
-              autoOn={autoOn}
-              onToggleAuto={toggleAuto}
-              variant={variant}
-              onCommitVariant={commitVariant}
-              onOpenProviders={openModelPicker}
-            />
+            <>
+              {defaultOption ? (
+                <div className="flex flex-col gap-1 p-2">
+                  <Button
+                    variant="ghost"
+                    className={cn(
+                      'h-9 w-full justify-between rounded-full px-3 font-normal',
+                      !value && 'bg-state-selected shadow-whisper',
+                    )}
+                    aria-pressed={!value}
+                    onClick={() => {
+                      defaultOption.onSelect();
+                      setOpen(false);
+                    }}
+                  >
+                    {defaultOption.label}
+                    {!value ? (
+                      <HugeiconsIcon icon={Tick02Icon} className="size-4" aria-hidden="true" />
+                    ) : null}
+                  </Button>
+                  {!selected ? (
+                    <Button
+                      variant="ghost"
+                      className="h-9 w-full justify-between rounded-full px-3 font-normal"
+                      aria-label={ariaLabel}
+                      onClick={openModelPicker}
+                    >
+                      {t('settings.providers.chooseOtherTitleModel')}
+                      <HugeiconsIcon
+                        icon={ArrowRight01Icon}
+                        className="size-4 text-muted-foreground"
+                        aria-hidden="true"
+                      />
+                    </Button>
+                  ) : null}
+                </div>
+              ) : null}
+              {!defaultOption || selected ? (
+                <MainScreen
+                  emptyLabel={emptyLabel}
+                  selected={selected}
+                  ariaLabel={ariaLabel}
+                  hasFastMode={hasFastMode}
+                  fastModeOn={Boolean(fastModeTier)}
+                  onToggleFastMode={toggleFastMode}
+                  hasEffort={hasEffort}
+                  effort={effort}
+                  selectedModel={selectedModel}
+                  onCommitEffort={commitEffort}
+                  hasAutoReasoning={hasAutoReasoning}
+                  autoOn={autoOn}
+                  onToggleAuto={toggleAuto}
+                  variant={variant}
+                  onCommitVariant={commitVariant}
+                  onOpenProviders={openModelPicker}
+                />
+              ) : null}
+            </>
           ) : screen.kind === 'providers' ? (
             <ProvidersScreen
               entries={catalog.availableEntries}
@@ -330,6 +385,7 @@ function PickerScreenTransition({
 }
 
 interface MainScreenProps {
+  emptyLabel?: string;
   selected: PickerModel | undefined;
   ariaLabel: string;
   hasFastMode: boolean;
@@ -349,6 +405,7 @@ interface MainScreenProps {
 
 /** The popover's default screen: the fast-mode toggle, the model entry point, and the reasoning-effort slider. */
 function MainScreen({
+  emptyLabel,
   selected,
   ariaLabel,
   hasFastMode,
@@ -402,7 +459,7 @@ function MainScreen({
         >
           <span className="flex min-w-0 flex-col items-center gap-0.5">
             <span className="max-w-full truncate text-[length:var(--ui-font-size)] font-medium">
-              {selected?.model.name ?? t('settings.providers.noModels')}
+              {selected?.model.name ?? emptyLabel ?? t('settings.providers.noModels')}
             </span>
             {selected ? (
               <span className="flex max-w-full items-center gap-1 text-muted-foreground">

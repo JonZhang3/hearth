@@ -5,6 +5,7 @@ const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 
 const fixtures = {
+  'chat-title-settings': { prefix: 'CHAT_TITLE_SETTINGS:', timeout: 30_000 },
   'app-updates': { prefix: 'APP_UPDATES:', timeout: 30_000 },
   'tab-switcher': { prefix: 'TAB_SWITCHER:', timeout: 60_000 },
   'chat-composer-configuration': { prefix: 'CHAT_COMPOSER_CONFIGURATION:', timeout: 60_000 },

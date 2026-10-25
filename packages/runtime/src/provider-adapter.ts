@@ -1,5 +1,6 @@
 import type { ChatPlugins } from './chat-plugins.ts';
 import type {
+  ModelSelection,
   ChatActivity,
   ProviderCapabilities,
   ProviderInstanceConfig,
@@ -123,7 +124,19 @@ export interface ForkContextInput {
   position?: 'before' | 'at';
 }
 
+/** Isolated text-only request; implementations must not publish Chat events. */
+export interface TitleGenerationInput {
+  selection: ModelSelection;
+  cwd: string;
+  prompt: string;
+  signal: AbortSignal;
+}
+
 export interface ProviderAdapter {
+  /** Unknown adapters retain a short grace period for native title events. */
+  readonly nativeTitleGeneration?: 'automatic' | 'none';
+  generateTitle?(input: TitleGenerationInput): Promise<string>;
+
   /** Reads only a native display title without acquiring a conversation writer. */
   readSessionTitle?(session: ProviderSession): Promise<string | undefined>;
   /** Updates native metadata without prompting or resuming the conversation. */

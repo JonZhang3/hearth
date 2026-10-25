@@ -256,6 +256,7 @@ describe('runtime contracts', () => {
       agentStatusHooksEnabled: true,
       checkForUpdates: true,
       defaultChatModel: null,
+      chatTitleModel: null,
       commitMessageModel: null,
       commitMessagePrompt: DEFAULT_COMMIT_MESSAGE_PROMPT,
       disabledSkillIds: [],

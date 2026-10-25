@@ -1,3 +1,5 @@
+import { generateCodexTitle } from './title-generation.ts';
+import type { TitleGenerationInput } from '../../provider-adapter.ts';
 import { nativeSessionTitle } from '../../agent-session-title.ts';
 import type { ChatPlugins } from '../../chat-plugins.ts';
 import { allocateSessionMcpAliases } from '../../managed-mcp.ts';
@@ -283,6 +285,7 @@ export class CodexAdapter implements ProviderAdapter {
       'userInput',
     ],
   };
+  readonly nativeTitleGeneration = 'none' as const;
   private readonly queue = makeEventQueue();
   readonly events: AsyncIterable<ProviderRuntimeEvent> = this.queue;
   private readonly sessions = new Map<ThreadId, CodexContext>();
@@ -679,6 +682,11 @@ export class CodexAdapter implements ProviderAdapter {
     } finally {
       if (!active) await client.close();
     }
+  }
+
+  /** A separate connection preserves the active Chat notification handler. */
+  async generateTitle(input: TitleGenerationInput): Promise<string> {
+    return generateCodexTitle(this.createClient(input.cwd), input);
   }
 
   async readSessionTitle(session: ProviderSession): Promise<string | undefined> {

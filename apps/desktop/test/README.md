@@ -22,7 +22,7 @@ Then run one fixture from the repository root:
 bun run test:ui chat-scroll
 ```
 
-Available names: `app-updates`, `tab-switcher`, `chat-scroll`, `chat-workspace-retention`, `chat-tool-layout`,
+Available names: `chat-title-settings`, `app-updates`, `tab-switcher`, `chat-scroll`, `chat-workspace-retention`, `chat-tool-layout`,
 `website-favicon`, `chat-composer-configuration`. They share one launcher and retain their existing behavior
 checks. There is intentionally no default selection or run-all mode.
 

@@ -1832,3 +1832,42 @@ describe('Provider settings registry', () => {
     expect(internal.snapshots.get(config.instanceId)?.models).toEqual([]);
   });
 });
+
+test('title preference is retained when its Provider is deleted, without choosing another Provider', async () => {
+  const preferred = { instanceId: ProviderInstanceIdSchema.parse('custom-codex'), model: 'gpt-5' };
+  const setup = createDeletionRegistry({ chatTitleModel: preferred });
+  await setup.registry.deleteSettings(setup.deletedConfig.instanceId);
+  expect(setup.readSettings().chatTitleModel).toEqual(preferred);
+  expect(
+    setup.registry.resolveChatTitleSelection({
+      instanceId: setup.fallbackConfig.instanceId,
+      model: 'claude-ready',
+    }),
+  ).toBeNull();
+  setup.registry.updateApplicationSettings({ chatTitleModel: null });
+  expect(
+    setup.registry.resolveChatTitleSelection({
+      instanceId: setup.fallbackConfig.instanceId,
+      model: 'claude-ready',
+    })?.model,
+  ).toBe('claude-ready');
+});
+
+test('title preference validates models and preserves explicitly selected effort', () => {
+  const setup = createDeletionRegistry({});
+  const selection = {
+    instanceId: setup.fallbackConfig.instanceId,
+    model: 'claude-ready',
+    options: { reasoningEffort: 'low' },
+  };
+  expect(
+    setup.registry.updateApplicationSettings({ chatTitleModel: selection }).chatTitleModel,
+  ).toEqual(selection);
+  expect(setup.registry.resolveChatTitleSelection()).toEqual(selection);
+  expect(() =>
+    setup.registry.updateApplicationSettings({
+      chatTitleModel: { ...selection, model: 'missing' },
+    }),
+  ).toThrow('unavailable');
+  expect(setup.readSettings().chatTitleModel).toEqual(selection);
+});

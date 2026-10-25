@@ -50,6 +50,7 @@ import { readdir, realpath, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join, isAbsolute } from 'node:path';
 import { CommitMessageGenerator } from './commit-message-generator.ts';
+import { ChatTitleGenerator } from './chat-title-generator.ts';
 import { CommitMessageTextGenerator } from './commit-message-text-generator.ts';
 import { ChatManager } from './chat-manager.ts';
 import { BrowserLocalServerManager } from './browser-local-server-manager.ts';
@@ -232,6 +233,7 @@ export class RuntimeHost {
       new ChatAttachments(join(dirname(databasePath), 'chat-attachments')),
       (workspaceId, path) => this.files.read(workspaceId, path),
       new TurnChangeCapture(this.storage.turnDiffs),
+      new ChatTitleGenerator(this.providers, this.commitMessageTextGenerator),
     );
     this.browserLocalServers = new BrowserLocalServerManager(this.storage, this.internalProcesses);
     this.terminals = new TerminalManager(

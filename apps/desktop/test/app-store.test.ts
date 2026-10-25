@@ -4641,6 +4641,7 @@ describe('Renderer application store', () => {
     expect(hasOperationalCommitMessageModel(state)).toBe(true);
     state.providerApplicationSettings = {
       ...state.providerApplicationSettings!,
+      chatTitleModel: null,
       commitMessageModel: null,
     };
     expect(hasOperationalCommitMessageModel(state)).toBe(false);
@@ -4662,6 +4663,7 @@ describe('Renderer application store', () => {
         applicationSettings: {
           checkForUpdates: true,
           defaultChatModel: null,
+          chatTitleModel: null,
           commitMessageModel: null,
           commitMessagePrompt: 'Write a concise subject.',
         },
@@ -4681,6 +4683,7 @@ describe('Renderer application store', () => {
         applicationSettings: {
           checkForUpdates: true,
           defaultChatModel: null,
+          chatTitleModel: null,
           commitMessageModel: null,
           commitMessagePrompt: 'Write a concise subject.',
         },
@@ -4847,6 +4850,7 @@ describe('Renderer application store', () => {
           agentStatusHooksEnabled: true,
           checkForUpdates: true,
           defaultChatModel: null,
+          chatTitleModel: null,
           commitMessageModel: null,
           commitMessagePrompt: 'Write a concise subject.',
         },
@@ -4898,6 +4902,7 @@ describe('Renderer application store', () => {
       agentStatusHooksEnabled: true,
       checkForUpdates: true,
       defaultChatModel: null,
+      chatTitleModel: null,
       commitMessageModel: null,
       commitMessagePrompt: 'Write a concise subject.',
     };

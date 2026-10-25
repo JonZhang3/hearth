@@ -686,6 +686,7 @@ export const ProviderApplicationSettingsSchema = z.object({
   agentStatusHooksEnabled: z.boolean().default(true),
   checkForUpdates: z.boolean().default(true),
   defaultChatModel: ModelSelectionSchema.nullable().default(null),
+  chatTitleModel: ModelSelectionSchema.nullable().default(null),
   commitMessageModel: ModelSelectionSchema.nullable().default(null),
   commitMessagePrompt: z
     .string()
@@ -700,6 +701,7 @@ export const ProviderApplicationSettingsPatchSchema = z
     agentStatusHooksEnabled: z.boolean().optional(),
     checkForUpdates: z.boolean().optional(),
     defaultChatModel: ModelSelectionSchema.nullable().optional(),
+    chatTitleModel: ModelSelectionSchema.nullable().optional(),
     commitMessageModel: ModelSelectionSchema.nullable().optional(),
     commitMessagePrompt: z.string().max(MAX_COMMIT_MESSAGE_PROMPT_LENGTH).optional(),
     disabledSkillIds: z.array(z.string().min(1)).max(1_000).optional(),

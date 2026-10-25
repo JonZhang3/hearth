@@ -154,6 +154,7 @@ export interface ProviderModelTriggerButtonProps extends Omit<
 > {
   selected: PickerModel | undefined;
   ariaLabel: string;
+  emptyLabel?: string;
   disabled?: boolean;
   presentation?: 'settings' | 'composer';
   compact?: boolean;
@@ -172,6 +173,7 @@ export interface ProviderModelTriggerButtonProps extends Omit<
 export function ProviderModelTriggerButton({
   selected,
   ariaLabel,
+  emptyLabel,
   disabled,
   presentation = 'settings',
   compact = false,
@@ -213,7 +215,7 @@ export function ProviderModelTriggerButton({
             compact && selected && 'sr-only',
           )}
         >
-          {selected?.model.name ?? t('settings.providers.noModels')}
+          {selected?.model.name ?? emptyLabel ?? t('settings.providers.noModels')}
           {effortLabel && !compact ? (
             <span className="text-muted-foreground"> {effortLabel}</span>
           ) : null}
