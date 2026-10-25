@@ -159,6 +159,7 @@ export class McpService {
     managedStore?: ManagedMcpStore,
     changed: (id: string, state: import('@hearth/contracts').McpAuthState) => void = () =>
       undefined,
+    private readonly resourcesChanged: () => void = () => undefined,
   ) {
     if (managedStore) this.managed = new ManagedMcp(managedStore, resolveConfig, changed);
     this.editor = new McpEditor(associations, {
@@ -202,6 +203,7 @@ export class McpService {
     return this.managedEditResult(await this.managed.remove(editId));
   }
   private async managedEditResult(members: McpEditResult['members']): Promise<McpEditResult> {
+    this.resourcesChanged();
     return {
       operationId: randomUUID(),
       complete: true,
@@ -259,6 +261,7 @@ export class McpService {
         config: snapshot.config,
         groupId,
       });
+      this.resourcesChanged();
       return await this.editRead(input);
     } finally {
       this.editRelease({ editId: snapshot.editId });
@@ -317,6 +320,7 @@ export class McpService {
     if (parsed.management === 'hearth') {
       if (!this.managed) throw failure('MCP_INTERFACE_UNAVAILABLE');
       await this.managed.add(parsed);
+      this.resourcesChanged();
       return this.managedProjection(parsed.providerInstanceId);
     }
     return this.run(parsed.providerInstanceId, async (config) => {
@@ -469,6 +473,8 @@ export class McpService {
     config: ProviderInstanceConfig,
     inventory: McpInventory,
   ): Promise<McpInventory> {
+    // Only mutation paths publish here; ordinary inventory reads must retain Composer caches.
+    this.resourcesChanged();
     const native = this.annotate(config, inventory);
     this.nativeInventories.set(config.instanceId, native);
     this.nativeErrors.delete(config.instanceId);
@@ -515,6 +521,7 @@ export class McpService {
     const input = McpSetEnabledInputSchema.parse(raw);
     if (await this.managed?.find(input.providerInstanceId, input.name)) {
       await this.managed!.toggle(input.providerInstanceId, input.name, input.enabled);
+      this.resourcesChanged();
       return this.managedProjection(input.providerInstanceId);
     }
     const result = await this.run(input.providerInstanceId, async (config) => {

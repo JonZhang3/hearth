@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { HugeiconsIcon } from '@hugeicons/react';
@@ -67,6 +67,7 @@ export function ComposerMenu({
   items,
   activeId,
   status,
+  searching = true,
   errorMessage,
   onRetry,
   onDismiss,
@@ -78,6 +79,7 @@ export function ComposerMenu({
   items: ComposerMenuItem[];
   activeId: string;
   status: 'loading' | 'ready' | 'error';
+  searching?: boolean;
   errorMessage?: string;
   onRetry(): void;
   onDismiss(): void;
@@ -85,6 +87,13 @@ export function ComposerMenu({
   onSelect(item: ComposerMenuItem): void;
 }) {
   const { t } = useTranslation();
+  const [showLoading, setShowLoading] = useState(false);
+  useEffect(() => {
+    setShowLoading(false);
+    if (!searching || status !== 'loading') return;
+    const timer = setTimeout(() => setShowLoading(true), 300);
+    return () => clearTimeout(timer);
+  }, [searching, status]);
   const [geometry, setGeometry] = useState<{
     left: number;
     bottom: number;
@@ -93,6 +102,7 @@ export function ComposerMenu({
     overlap: number;
   }>();
   const list = useRef<HTMLDivElement>(null);
+  const scrolledActiveId = useRef<string | undefined>(undefined);
   const pointerActiveId = useRef<string | undefined>(undefined);
   useLayoutEffect(() => {
     const element = anchor.current;
@@ -144,7 +154,11 @@ export function ComposerMenu({
         else input.removeAttribute('aria-activedescendant');
       }
       // Pointer hover should highlight in place; only keyboard/programmatic selection follows the safe viewport.
-      if (selected && pointerActiveId.current !== activeId) {
+      if (
+        selected &&
+        pointerActiveId.current !== activeId &&
+        scrolledActiveId.current !== activeId
+      ) {
         const row = selected.getBoundingClientRect();
         const bounds = viewport.getBoundingClientRect();
         viewport.scrollTop = composerMenuScrollTop({
@@ -157,6 +171,7 @@ export function ComposerMenu({
           bottomOcclusion: geometry?.overlap ?? 0,
         });
       }
+      scrolledActiveId.current = activeId;
       updateScrollFade(viewport, geometry?.overlap ?? 0);
     };
     sync();
@@ -289,7 +304,7 @@ export function ComposerMenu({
           ))}
           {status === 'ready' ? (
             <CommandEmpty>{t('chatComposer.noResults')}</CommandEmpty>
-          ) : (
+          ) : status === 'error' || (searching && showLoading) ? (
             <div
               role="status"
               className="flex items-center gap-2 px-2.5 py-2 text-muted-foreground"
@@ -320,7 +335,7 @@ export function ComposerMenu({
                 </Button>
               ) : null}
             </div>
-          )}
+          ) : null}
         </CommandList>
       </Command>
     </div>,

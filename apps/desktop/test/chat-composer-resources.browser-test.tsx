@@ -1,6 +1,10 @@
 import '../src/renderer/index.css';
 import { ChatMessageSchema, ThreadIdSchema, type ChatResource } from '@hearth/contracts';
-import { mountResponseFixture } from './chat-response.browser-test';
+import {
+  mountResponseFixture,
+  notifyResponseFixturePluginsChanged,
+  notifyResponseFixtureSkillsChanged,
+} from './chat-response.browser-test';
 import { useAppStore } from '../src/renderer/store/app-store';
 import { bundledPluginFiles } from '../../../packages/plugins/code-simplifier/bundled-plugins.generated';
 
@@ -88,6 +92,8 @@ async function mount() {
   };
   let resourceMode: 'ready' | 'partial' | 'rejected' | 'loading' = 'ready';
   let resourceReads = 0;
+  let nativeInit = false;
+  let sessionReady = true;
   let finishLoading: (() => void) | undefined;
   window.hearth.chat.action = async () => {
     resourceReads++;
@@ -98,9 +104,23 @@ async function mount() {
       });
     return resourceMode === 'partial'
       ? { action: 'resources', resources: plugins, providerResourcesUnavailable: true }
-      : { action: 'resources', resources: [...skills, ...commands, ...plugins] };
+      : {
+          action: 'resources',
+          resources: [
+            ...skills,
+            ...(sessionReady ? commands : []),
+            ...plugins,
+            ...(nativeInit ? [{ kind: 'command', name: 'init', description: 'Native init' }] : []),
+          ],
+        };
   };
   const threadId = ThreadIdSchema.parse('fixture-chat');
+  const sentDrafts: string[] = [];
+  useAppStore.setState({
+    sendChatMessage: async (id) => {
+      sentDrafts.push(useAppStore.getState().chatThreads[id]!.draft);
+    },
+  });
   const current = useAppStore.getState().chatThreads[threadId]!;
   useAppStore.setState({
     chatThreads: {
@@ -140,8 +160,38 @@ async function mount() {
       draftDocument: () => useAppStore.getState().chatThreads[threadId]?.draftDocument,
       catalogReads: () => catalogReads,
       resourceReads: () => resourceReads,
-      setResourceMode(mode: typeof resourceMode) {
+      sentDrafts: () => [...sentDrafts],
+      invalidateResources: notifyResponseFixturePluginsChanged,
+      invalidateSkills: notifyResponseFixtureSkillsChanged,
+      setSessionReady(ready: boolean) {
+        sessionReady = ready;
+      },
+      setNativeInit(value: boolean) {
+        nativeInit = value;
+      },
+      setResourceMode(mode: typeof resourceMode, invalidate = true) {
         resourceMode = mode;
+        if (invalidate) {
+          // Model changes invalidate the session catalog without remounting the editor.
+          useAppStore.setState((store) => {
+            const chat = store.chatThreads[threadId]!;
+            return {
+              chatThreads: {
+                ...store.chatThreads,
+                [threadId]: {
+                  ...chat,
+                  snapshot: {
+                    ...chat.snapshot!,
+                    thread: {
+                      ...chat.snapshot!.thread,
+                      modelId: `${chat.snapshot!.thread.modelId}-changed`,
+                    },
+                  },
+                },
+              },
+            };
+          });
+        }
       },
       finishLoading() {
         resourceMode = 'ready';

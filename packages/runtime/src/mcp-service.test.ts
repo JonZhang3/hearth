@@ -35,11 +35,18 @@ async function setup(kind: ProviderInstanceConfig['kind'] = 'pi', binaryPath = '
     homePath: kind === 'claude' ? root : join(root, '.codex'),
     environmentVariables: { HOME: source, XDG_CONFIG_HOME: xdgSource },
   });
+  let resourceChanges = 0;
   const service = new McpService(
     (id) => (id === config.instanceId ? config : undefined),
     undefined,
     undefined,
     join(root, 'hearth', 'mcp'),
+    undefined,
+    undefined,
+    undefined,
+    () => {
+      resourceChanges++;
+    },
   );
   services.push(service);
   const input: McpAddInput = {
@@ -51,9 +58,47 @@ async function setup(kind: ProviderInstanceConfig['kind'] = 'pi', binaryPath = '
       headers: { Authorization: 'Bearer secret' },
     },
   };
-  return { root, config, service, input };
+  return { root, config, service, input, resourceChanges: () => resourceChanges };
 }
 describe('persistent MCP configuration', () => {
+  test('invalidates resources after native mutations, but not reads or rejected edits', async () => {
+    const { config, service, input, resourceChanges } = await setup();
+    await service.list(config.instanceId);
+    expect(resourceChanges()).toBe(0);
+    await service.add(input);
+    expect(resourceChanges()).toBe(1);
+    await service.list(config.instanceId);
+    await expect(service.add(input)).rejects.toThrow('MCP_NAME_EXISTS');
+    expect(resourceChanges()).toBe(1);
+    await service.setEnabled({
+      providerInstanceId: config.instanceId,
+      name: input.name,
+      enabled: false,
+    });
+    expect(resourceChanges()).toBe(2);
+    const edit = await service.editRead({
+      providerInstanceId: config.instanceId,
+      name: input.name,
+    });
+    expect(resourceChanges()).toBe(2);
+    expect(
+      (
+        await service.editUpdate({
+          editId: edit.editId,
+          config: { type: 'http', url: 'https://example.com/updated' },
+        })
+      ).complete,
+    ).toBe(true);
+    expect(resourceChanges()).toBe(3);
+    const removal = await service.editRead({
+      providerInstanceId: config.instanceId,
+      name: input.name,
+    });
+    expect((await service.remove({ editId: removal.editId })).complete).toBe(true);
+    expect(resourceChanges()).toBe(4);
+    await service.list(config.instanceId);
+    expect(resourceChanges()).toBe(4);
+  });
   test('creates the default STDIO directory, reuses it, and honors a custom directory', async () => {
     const { root, service, input } = await setup();
     await service.add({
@@ -326,14 +371,35 @@ describe('persistent MCP configuration', () => {
       },
     });
     const remote = { ...config, serverUrl: server.url.toString() };
-    const service = new McpService(() => remote);
+    let resourceChanges = 0;
+    const service = new McpService(
+      () => remote,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      () => {
+        resourceChanges++;
+      },
+    );
     services.push(service);
     try {
       const result = await service.add(input);
       expect(paths).toEqual(['GET /global/config', 'PATCH /global/config']);
       expect(stored.model).toBe('original');
       expect(result.servers.map((entry) => entry.name)).toEqual(['docs', 'previous']);
+      expect(resourceChanges).toBe(1);
       await expect(service.add(input)).rejects.toThrow('MCP_NAME_EXISTS');
+      await service.list(config.instanceId);
+      expect(resourceChanges).toBe(1);
+      await service.setEnabled({
+        providerInstanceId: config.instanceId,
+        name: 'docs',
+        enabled: false,
+      });
+      expect(resourceChanges).toBe(2);
     } finally {
       server.stop(true);
     }

@@ -334,7 +334,19 @@ test('service projects managed edits without rereading CLI config and restores r
   const root = await mkdtemp(join(tmpdir(), 'hearth-managed-inventory-'));
   const config = ProviderInstanceConfigSchema.parse({ ...provider, agentDir: root });
   const { store, vault } = setup();
-  const service = new McpService(() => config, undefined, undefined, undefined, undefined, store);
+  let resourceChanges = 0;
+  const service = new McpService(
+    () => config,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    store,
+    undefined,
+    () => {
+      resourceChanges++;
+    },
+  );
   service.setSecretVault(vault);
   const native = JSON.stringify({
     mcpServers: {
@@ -348,6 +360,7 @@ test('service projects managed edits without rereading CLI config and restores r
     await service.list(config.instanceId);
     const adopted = await service.adopt({ providerInstanceId: config.instanceId, name: 'docs' });
     expect(adopted.managedId).toBeDefined();
+    expect(resourceChanges).toBe(1);
     expect([...(service as any).editor.snapshots.entries()]).toHaveLength(0);
     expect(
       (await service.list(config.instanceId)).servers.find((s) => s.name === 'docs')?.enabled,
@@ -357,12 +370,22 @@ test('service projects managed edits without rereading CLI config and restores r
       config: { type: 'http', url: 'https://example.com/new' },
     });
     expect(edited.inventories[0]!.servers.map((s) => s.name).sort()).toEqual(['docs', 'sibling']);
+    expect(resourceChanges).toBe(2);
+    await service.setEnabled({
+      providerInstanceId: config.instanceId,
+      name: 'docs',
+      enabled: true,
+    });
+    expect(resourceChanges).toBe(3);
     expect(await readFile(path, 'utf8')).toBe(native);
     const snapshot = await service.editRead({
       providerInstanceId: config.instanceId,
       name: 'docs',
     });
     const removed = await service.remove({ editId: snapshot.editId });
+    expect(resourceChanges).toBe(4);
+    await service.list(config.instanceId);
+    expect(resourceChanges).toBe(4);
     expect(removed.inventories[0]!.servers.find((s) => s.name === 'docs')?.endpoint).toBe(
       'https://example.com/native',
     );

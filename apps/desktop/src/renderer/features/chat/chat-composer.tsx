@@ -3,7 +3,7 @@ import { userErrorMessage } from '../../user-error-message';
 import { hasChatDraftContent } from '@hearth/core/chat-draft';
 import { toast } from '@hearth/ui/components/sonner';
 import { useShortcutHandler } from '../shortcuts/shortcut-dispatch';
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { LexicalComposer } from '@lexical/react/LexicalComposer';
 import { RichTextPlugin } from '@lexical/react/LexicalRichTextPlugin';
 import { ContentEditable } from '@lexical/react/LexicalContentEditable';
@@ -137,7 +137,7 @@ export function ChatComposer(props: ChatComposerProps) {
   );
 }
 
-/** Synchronizes product drafts with Lexical and discovers resources only while a menu is open. */
+/** Synchronizes product drafts with Lexical and retains resources for this Composer session. */
 function ComposerEditor(props: ChatComposerProps) {
   const { t } = useTranslation();
   const reduceMotion = useReducedMotion() ?? false;
@@ -162,14 +162,18 @@ function ComposerEditor(props: ChatComposerProps) {
   const menuRef = useRef<HTMLDivElement>(null);
   const [uploading, setUploading] = useState(false);
   const [resourceRevision, setResourceRevision] = useState(0);
-  useEffect(
-    () =>
-      window.hearth.plugins.onChanged(() => {
-        resourceCache.current = undefined;
-        setResourceRevision((value) => value + 1);
-      }),
-    [],
-  );
+  useEffect(() => {
+    const invalidate = () => {
+      resourceCache.current = undefined;
+      setResourceRevision((value) => value + 1);
+    };
+    const unsubscribePlugins = window.hearth.plugins.onChanged(invalidate);
+    const unsubscribeSkills = window.hearth.providers?.onSkillsChanged?.(invalidate);
+    return () => {
+      unsubscribePlugins();
+      unsubscribeSkills?.();
+    };
+  }, []);
   const [trigger, setTrigger] = useState<ComposerTrigger | null>(null);
   const dismissedTrigger = useRef<string | null>(null);
   const triggerBehindButtonMenu = useRef<ComposerTrigger | null>(null);
@@ -189,7 +193,79 @@ function ComposerEditor(props: ChatComposerProps) {
       }
     | undefined
   >(undefined);
-  const previousSearch = useRef<{ threadId: string; marker: string } | null>(null);
+  const providerConfig = useAppStore((store) => {
+    const entries = store.workspaceProviderEntries[props.workspaceId] ?? store.providerEntries;
+    return JSON.stringify(
+      entries.find(
+        (entry) => entry.config.instanceId === state?.snapshot?.thread.providerInstanceId,
+      )?.config,
+    );
+  });
+  const resourceContext = JSON.stringify([
+    props.threadId,
+    props.workspaceId,
+    state?.snapshot?.thread.providerInstanceId,
+    state?.snapshot?.thread.modelId,
+    state?.snapshot?.thread.providerAccountId,
+    providerConfig,
+  ]);
+  const resourceKey = `${resourceContext}:${resourceRevision}`;
+  const lastResources = useRef<{ context: string; resources: ChatResource[] } | undefined>(
+    undefined,
+  );
+  const currentResourceKey = useRef(resourceKey);
+  currentResourceKey.current = resourceKey;
+  const prefetchedKey = useRef<string | undefined>(undefined);
+  const previousResourceContext = useRef(resourceContext);
+  useEffect(() => {
+    if (previousResourceContext.current === resourceContext) return;
+    previousResourceContext.current = resourceContext;
+    resourceCache.current = undefined;
+    lastResources.current = undefined;
+    prefetchedKey.current = undefined;
+  }, [resourceContext]);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const loadResources = useCallback(() => {
+    prefetchedKey.current = resourceKey;
+    if (resourceCache.current?.key === resourceKey) return resourceCache.current.promise;
+    const cache = {
+      key: resourceKey,
+      promise: window.hearth.chat
+        .action(props.threadId, { action: 'resources' })
+        .then((result): Extract<ChatActionResult, { action: 'resources' }> =>
+          result.action === 'resources' ? result : { action: 'resources', resources: [] },
+        ),
+    };
+    resourceCache.current = cache;
+    void cache.promise.then(
+      (result) => {
+        if (
+          !mounted.current ||
+          currentResourceKey.current !== resourceKey ||
+          resourceCache.current !== cache
+        )
+          return;
+        if (!result.providerResourcesUnavailable) {
+          lastResources.current = { context: resourceContext, resources: result.resources };
+        }
+        // Partial discovery must remain retryable, never a successful empty catalog.
+        resourceCache.current = result.providerResourcesUnavailable
+          ? undefined
+          : { ...cache, resources: result.resources };
+      },
+      () => {
+        if (resourceCache.current === cache) resourceCache.current = undefined;
+      },
+    );
+    return cache.promise;
+  }, [resourceKey, resourceContext, props.threadId]);
+  const previousSearch = useRef<{ context: string; marker: string } | null>(null);
   const keyHandler = useRef<(event: KeyboardEvent) => boolean>(() => false);
   useEffect(
     () =>
@@ -296,29 +372,24 @@ function ComposerEditor(props: ChatComposerProps) {
   useEffect(() => {
     let cancelled = false;
     if (!trigger) {
-      resourceCache.current = undefined;
       previousSearch.current = null;
       return;
     }
-    const thread = useAppStore.getState().chatThreads[props.threadId]?.snapshot?.thread;
-    const resourceKey = `${props.workspaceId}:${thread?.providerInstanceId}`;
+
     // Keep the last slash options visible while filtering resources loaded for this menu opening.
     const sameSlashSearch =
       trigger.marker === '/' &&
-      previousSearch.current?.threadId === props.threadId &&
-      previousSearch.current.marker === '/' &&
-      resourceCache.current?.key === resourceKey &&
-      resourceCache.current?.resources !== undefined;
+      previousSearch.current?.context === resourceContext &&
+      previousSearch.current.marker === '/';
     if (!sameSlashSearch) {
       setActiveId('');
       setItems([]);
       setSearchStatus('loading');
     }
-    previousSearch.current = { threadId: props.threadId, marker: trigger.marker };
-    const buildSlashItems = (
-      resources: ChatResource[],
-      catalogReady: boolean,
-    ): ComposerMenuItem[] => {
+    previousSearch.current = { context: resourceContext, marker: trigger.marker };
+    const cachedResources =
+      lastResources.current?.context === resourceContext ? lastResources.current.resources : [];
+    const buildSlashItems = (resources: ChatResource[]): ComposerMenuItem[] => {
       const snapshot = useAppStore.getState().chatThreads[props.threadId]?.snapshot;
       const thread = snapshot?.thread;
       const providerState = useAppStore.getState();
@@ -392,20 +463,16 @@ function ComposerEditor(props: ChatComposerProps) {
           icon: CpuIcon,
           group: 'primary',
         },
-        ...(catalogReady
-          ? [
-              {
-                id: 'init',
-                label: t('chatComposer.init'),
-                description: t('chatComposer.initDescription'),
-                kind: 'command',
-                icon: FileEditIcon,
-                group: 'primary',
-                nativeCommand: nativeInit?.label,
-                argumentHint: nativeInit?.argumentHint,
-              } satisfies ComposerMenuItem,
-            ]
-          : []),
+        {
+          id: 'init',
+          label: t('chatComposer.init'),
+          description: t('chatComposer.initDescription'),
+          kind: 'command',
+          icon: FileEditIcon,
+          group: 'primary',
+          nativeCommand: nativeInit?.label,
+          argumentHint: nativeInit?.argumentHint,
+        },
         ...(supportsPlan
           ? [
               {
@@ -522,10 +589,21 @@ function ComposerEditor(props: ChatComposerProps) {
             Boolean(item.searchTerms?.some((term) => term.toLowerCase().includes(query)))),
       );
     };
-    if (trigger.marker === '/' && !sameSlashSearch) {
-      const localItems = buildSlashItems([], false);
+    if (trigger.marker === '/') {
+      const localItems = buildSlashItems(cachedResources);
       setItems(localItems);
-      setActiveId(localItems[0] ? composerMenuItemId(localItems[0]) : '');
+      setActiveId((current) =>
+        sameSlashSearch && localItems.some((item) => composerMenuItemId(item) === current)
+          ? current
+          : localItems[0]
+            ? composerMenuItemId(localItems[0])
+            : '',
+      );
+      setSearchStatus(
+        resourceCache.current?.key === resourceKey && resourceCache.current.resources
+          ? 'ready'
+          : 'loading',
+      );
     }
     const load = async (): Promise<{ items: ComposerMenuItem[]; status: 'ready' | 'error' }> => {
       if (trigger.marker === '@') {
@@ -546,31 +624,13 @@ function ComposerEditor(props: ChatComposerProps) {
             : [];
         return { items: entries, status: 'ready' };
       }
-      const thread = useAppStore.getState().chatThreads[props.threadId]?.snapshot?.thread;
-      const key = `${props.workspaceId}:${thread?.providerInstanceId}`;
-      if (!resourceCache.current || resourceCache.current.key !== key) {
-        const cache = {
-          key,
-          promise: window.hearth.chat
-            .action(props.threadId, { action: 'resources' })
-            .then((result): Extract<ChatActionResult, { action: 'resources' }> =>
-              result.action === 'resources' ? result : { action: 'resources', resources: [] },
-            ),
-        };
-        resourceCache.current = cache;
-        void cache.promise.then(
-          (result) => {
-            if (resourceCache.current === cache)
-              resourceCache.current = { ...cache, resources: result.resources };
-          },
-          () => {
-            if (resourceCache.current === cache) resourceCache.current = undefined;
-          },
-        );
-      }
-      const result = await resourceCache.current.promise;
+      const result = await loadResources();
       return {
-        items: buildSlashItems(result.resources, !result.providerResourcesUnavailable),
+        items: buildSlashItems(
+          result.providerResourcesUnavailable && cachedResources.length
+            ? cachedResources
+            : result.resources,
+        ),
         status: result.providerResourcesUnavailable ? ('error' as const) : ('ready' as const),
       };
     };
@@ -580,15 +640,27 @@ function ComposerEditor(props: ChatComposerProps) {
           .then((result) => {
             if (!cancelled) {
               setItems(result.items);
-              setActiveId(result.items[0] ? composerMenuItemId(result.items[0]) : '');
+              setActiveId((current) =>
+                result.items.some((item) => composerMenuItemId(item) === current)
+                  ? current
+                  : result.items[0]
+                    ? composerMenuItemId(result.items[0])
+                    : '',
+              );
               setSearchStatus(result.status);
             }
           })
           .catch(() => {
             if (!cancelled) {
-              const localItems = trigger.marker === '/' ? buildSlashItems([], false) : [];
+              const localItems = trigger.marker === '/' ? buildSlashItems(cachedResources) : [];
               setItems(localItems);
-              setActiveId(localItems[0] ? composerMenuItemId(localItems[0]) : '');
+              setActiveId((current) =>
+                localItems.some((item) => composerMenuItemId(item) === current)
+                  ? current
+                  : localItems[0]
+                    ? composerMenuItemId(localItems[0])
+                    : '',
+              );
               setSearchStatus('error');
             }
           });
@@ -602,7 +674,9 @@ function ComposerEditor(props: ChatComposerProps) {
   }, [
     props.threadId,
     props.workspaceId,
-    resourceRevision,
+    resourceKey,
+    resourceContext,
+    loadResources,
     trigger?.marker,
     trigger?.query,
     state?.snapshot?.thread.providerInstanceId,
@@ -636,8 +710,37 @@ function ComposerEditor(props: ChatComposerProps) {
   };
 
   /** Replaces the active trigger range without disturbing text after the cursor. */
-  const selectItem = (item: (typeof items)[number]) => {
+  const selectItem = (item: (typeof items)[number], resolvedInit = false) => {
     if (!trigger) return;
+    if (
+      item.id === 'init' &&
+      !resolvedInit &&
+      !(resourceCache.current?.key === resourceKey && resourceCache.current.resources)
+    ) {
+      const originalState = editor.getEditorState();
+      dismissedTrigger.current = JSON.stringify(trigger);
+      setTrigger(null);
+      // Wait outside the Lexical transaction; never replace edits made during discovery.
+      void loadResources()
+        .catch(() => null)
+        .then((result) => {
+          if (
+            !mounted.current ||
+            currentResourceKey.current !== resourceKey ||
+            editor.getEditorState() !== originalState ||
+            !editor
+              .getRootElement()
+              ?.contains(editor.getRootElement()?.ownerDocument.activeElement ?? null)
+          )
+            return;
+          const nativeInit = result?.resources.find(
+            (resource) =>
+              resource.kind === 'command' && resource.name.trim().toLowerCase() === 'init',
+          );
+          selectItem({ ...item, nativeCommand: nativeInit?.name }, true);
+        });
+      return;
+    }
     commitComposerSelection(
       editor,
       () => {
@@ -801,7 +904,9 @@ function ComposerEditor(props: ChatComposerProps) {
     if (event.isComposing || editor.isComposing()) return false;
     const menuKey = isComposerMenuKey(event);
     if (trigger?.source === 'button' && !menuKey) setTrigger(null);
-    if (trigger && menuKey) {
+    // A completed empty search has no selection to confirm; use ordinary submission below.
+    const emptySearchEnter = event.key === 'Enter' && searchStatus === 'ready' && !items.length;
+    if (trigger && menuKey && !emptySearchEnter) {
       event.preventDefault();
       // Retry is a focusable control outside the command rows, reached with Tab on failure.
       if (event.key === 'Tab' && searchStatus === 'error') {
@@ -925,6 +1030,11 @@ function ComposerEditor(props: ChatComposerProps) {
         <RichTextPlugin
           contentEditable={
             <ContentEditable
+              onFocus={() => {
+                if (prefetchedKey.current === resourceKey) return;
+                prefetchedKey.current = resourceKey;
+                void loadResources().catch(() => {});
+              }}
               role="combobox"
               // Keep native focus when submission temporarily makes the editor read-only.
               tabIndex={0}
@@ -1020,6 +1130,7 @@ function ComposerEditor(props: ChatComposerProps) {
           items={items}
           activeId={activeId}
           status={searchStatus}
+          searching={trigger.marker === '@' || Boolean(trigger.query.trim())}
           errorMessage={
             trigger.marker === '/' ? t('chatComposer.providerResourcesFailed') : undefined
           }

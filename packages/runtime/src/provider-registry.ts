@@ -267,6 +267,7 @@ export class ProviderRegistry {
           createdAt: new Date().toISOString(),
           payload: { managedId, state, name: this.mcp.managed?.nameFor(managedId) },
         }),
+      () => this.publishSkillsChanged(),
     );
     let fallbackDisabled: string[] = [];
     this.plugins = new PluginRegistry(
@@ -479,11 +480,24 @@ export class ProviderRegistry {
 
   async setSkillEnabled(skillId: string, enabled: boolean): Promise<ProviderSkillInventory> {
     await this.skills.setEnabled(skillId, enabled);
+    this.publishSkillsChanged();
     return this.listSkills();
   }
 
-  createPersonalSkill(name: string) {
-    return this.skills.createPersonal(name);
+  async createPersonalSkill(name: string) {
+    const skill = await this.skills.createPersonal(name);
+    this.publishSkillsChanged();
+    return skill;
+  }
+
+  /** Invalidates Composer catalogs after resource mutations or session-only discovery becomes available. */
+  private publishSkillsChanged(): void {
+    this.eventBus.publish({
+      eventId: randomUUID(),
+      type: 'provider.skills.changed',
+      createdAt: new Date().toISOString(),
+      payload: {},
+    });
   }
 
   async listComposerSkills(
@@ -1537,6 +1551,12 @@ export class ProviderRegistry {
       try {
         this.applySessionEvent(event);
         this.eventBus.publish(event);
+        // Pi exposes native commands only after its session has started, including resume.
+        if (
+          adapter.kind === 'pi' &&
+          (event.type === 'session.started' || event.type === 'pi.resources.updated')
+        )
+          this.publishSkillsChanged();
         if (adapter.kind === 'codex' && event.type === 'codex.rateLimits.updated')
           this.codexRateLimitsListener?.(event, this.accountAdapterIds.get(adapter) ?? null);
       } catch (error) {

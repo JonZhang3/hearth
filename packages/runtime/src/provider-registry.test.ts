@@ -69,6 +69,48 @@ test('routes Codex live limits by adapter ownership instead of the selected or r
   expect(received).toHaveLength(2);
 });
 
+test('invalidates Pi catalogs on session start and resource reload, not ordinary turns', async () => {
+  const adapter = {
+    kind: 'pi',
+    config: TEXT_GENERATION_CONFIG,
+    events: {
+      async *[Symbol.asyncIterator]() {
+        for (const type of [
+          'session.started',
+          'turn.started',
+          'turn.completed',
+          'pi.resources.updated',
+        ])
+          yield {
+            eventId: type,
+            type,
+            provider: 'pi',
+            providerInstanceId: TEXT_GENERATION_CONFIG.instanceId,
+            threadId: ThreadIdSchema.parse('pi-catalog'),
+            createdAt: new Date().toISOString(),
+            payload: {},
+          };
+      },
+    },
+  } as unknown as ProviderAdapter;
+  const registry = createTextGenerationRegistry(adapter);
+  const received: string[] = [];
+  const internal = registry as unknown as {
+    eventBus: { publish(event: { type: string }): void };
+    consumeEvents(adapter: ProviderAdapter): Promise<void>;
+  };
+  internal.eventBus = { publish: (event) => received.push(event.type) };
+  await internal.consumeEvents(adapter);
+  expect(received).toEqual([
+    'session.started',
+    'provider.skills.changed',
+    'turn.started',
+    'turn.completed',
+    'pi.resources.updated',
+    'provider.skills.changed',
+  ]);
+});
+
 function markSnapshotVerified(registry: ProviderRegistry, instanceId: ProviderInstanceId): void {
   const internal = registry as any;
   const generation =
@@ -186,7 +228,9 @@ describe('Provider Skill inventory', () => {
         Date.now,
         '',
       );
+      const resourceEvents: string[] = [];
       const registry = Object.assign(Object.create(ProviderRegistry.prototype), {
+        eventBus: { publish: (event: { type: string }) => resourceEvents.push(event.type) },
         skills,
         listAdapters: () => [],
         skillMaintenance: maintenance,
@@ -205,6 +249,14 @@ describe('Provider Skill inventory', () => {
         expect(inventory.skills[0]!.source).toEqual(original.source);
         expect(inventory.skills[0]!.update).toEqual(original.update);
       }
+      expect(resourceEvents).toEqual(['provider.skills.changed', 'provider.skills.changed']);
+      await expect(registry.setSkillEnabled('missing-skill', false)).rejects.toThrow();
+      expect(resourceEvents).toHaveLength(2);
+      const created = await registry.createPersonalSkill('fresh-skill');
+      expect(created.name).toBe('fresh-skill');
+      expect(resourceEvents).toHaveLength(3);
+      await expect(registry.createPersonalSkill('fresh-skill')).rejects.toThrow();
+      expect(resourceEvents).toHaveLength(3);
       expect(checks).toBe(1);
     } finally {
       rmSync(home, { recursive: true, force: true });

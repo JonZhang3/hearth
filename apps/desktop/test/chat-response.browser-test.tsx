@@ -255,18 +255,45 @@ export function setResponseFixtureScenario(scenario: string): void {
   );
 }
 
+const pluginListeners = new Set<() => void>();
+const skillListeners = new Set<() => void>();
+
+/** Delivers the same invalidation event as an in-app plugin configuration change. */
+export function notifyResponseFixturePluginsChanged(): void {
+  for (const listener of pluginListeners) listener();
+}
+
+/** Delivers Runtime resource invalidation without changing Provider or Model configuration. */
+export function notifyResponseFixtureSkillsChanged(): void {
+  for (const listener of skillListeners) listener();
+}
+
 /** Mounts a real Chat View with isolated state and recorded responses. */
 export async function mountResponseFixture(
   onRender: ProfilerOnRenderCallback = () => {},
 ): Promise<void> {
   await initializeI18n(['zh-CN']);
+  pluginListeners.clear();
+  skillListeners.clear();
   Object.assign(window, {
     hearth: {
       clipboard: { writeText: async () => null },
       openExternal: async () => null,
       files: { resolveReferences: async () => [] },
       git: { turnChanges: async () => [] },
-      plugins: { list: async () => [], onChanged: () => () => {} },
+      providers: {
+        onSkillsChanged: (listener: () => void) => {
+          skillListeners.add(listener);
+          return () => skillListeners.delete(listener);
+        },
+      },
+      plugins: {
+        list: async () => [],
+        onChanged: (listener: () => void) => {
+          pluginListeners.add(listener);
+          return () => pluginListeners.delete(listener);
+        },
+      },
       chat: {
         action: async () => ({ action: 'resources', resources: [] }),
         onUpdated: () => () => {},
