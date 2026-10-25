@@ -15,6 +15,7 @@ import {
 import { ChatManager } from './chat-manager';
 import { RuntimeEventBus } from './event-bus';
 import { projectChatInteraction } from './chat-interaction';
+import { claudeTaskListUpdate } from './providers/claude-task-list';
 
 const threadId = ThreadIdSchema.parse('response-thread');
 const turnId = TurnIdSchema.parse('response-turn');
@@ -775,6 +776,119 @@ test('task list deltas update one durable card, survive turn boundaries, and ret
     { turnId: nextTurn },
   );
   expect(h.activities.get(plans[1]!.id)?.steps).toEqual([]);
+  h.close();
+});
+
+test('Claude task cards isolate turns while retaining native state for later patches', () => {
+  const h = harness();
+  const oldSteps: NonNullable<ChatActivity['steps']> = Array.from({ length: 4 }, (_, index) => ({
+    id: String(index + 1),
+    title: `Old ${index + 1}`,
+    status: 'completed',
+  }));
+  h.publish('claude.todo.updated', { update: { operation: 'replace', steps: oldSteps } });
+  const first = [...h.activities.values()].find((activity) => activity.kind === 'plan')!;
+  h.publish('turn.completed', {});
+  const secondTurn = TurnIdSchema.parse('new-work');
+  h.publish('turn.started', {}, { turnId: secondTurn });
+  h.publish(
+    'claude.todo.updated',
+    {
+      update: { operation: 'replace', steps: oldSteps },
+    },
+    { turnId: secondTurn },
+  );
+  expect(
+    [...h.activities.values()].find((activity) => activity.turnId === secondTurn)?.steps,
+  ).toEqual([]);
+  const newSteps: NonNullable<ChatActivity['steps']> = Array.from({ length: 4 }, (_, index) => ({
+    id: String(index + 5),
+    title: `New ${index + 1}`,
+    status: 'pending',
+  }));
+  for (const step of newSteps) {
+    h.publish(
+      'claude.todo.updated',
+      { update: { operation: 'upsert', step } },
+      { turnId: secondTurn },
+    );
+  }
+  const second = [...h.activities.values()].find((activity) => activity.turnId === secondTurn)!;
+  expect(second.steps).toEqual(newSteps);
+  expect(h.activities.get(first.id)?.steps).toEqual(oldSteps);
+  // TaskList can return the complete session catalog after incremental TaskCreate calls.
+  h.publish(
+    'claude.todo.updated',
+    {
+      update: { operation: 'replace', steps: [...oldSteps, ...newSteps] },
+    },
+    { turnId: secondTurn },
+  );
+  expect(h.activities.get(second.id)?.steps).toEqual(newSteps);
+  expect(h.activities.get(second.id)?.payload.taskListState).toEqual([...oldSteps, ...newSteps]);
+  h.publish('turn.completed', {}, { turnId: secondTurn });
+  const thirdTurn = TurnIdSchema.parse('resume-old-task');
+  h.publish('turn.started', {}, { turnId: thirdTurn });
+  h.publish(
+    'claude.todo.updated',
+    {
+      update: { operation: 'upsert', step: { id: '1', status: 'in-progress' } },
+    },
+    { turnId: thirdTurn },
+  );
+  const third = [...h.activities.values()].find((activity) => activity.turnId === thirdTurn)!;
+  expect(third.steps).toEqual([{ ...oldSteps[0]!, status: 'in-progress' }]);
+  expect(h.activities.get(first.id)?.steps).toEqual(oldSteps);
+  expect(h.activities.get(second.id)?.steps).toEqual(newSteps);
+  h.publish(
+    'claude.todo.updated',
+    {
+      update: { operation: 'remove', id: '1' },
+    },
+    { turnId: thirdTurn },
+  );
+  expect(h.activities.get(third.id)?.steps).toEqual([]);
+  h.close();
+});
+
+test('TodoWrite reasserts unfinished work in a new turn without reintroducing completed history', () => {
+  const h = harness();
+  const todos = [
+    { content: 'Old completed work', status: 'completed' },
+    { content: 'Continue migration', status: 'in_progress' },
+    { content: 'Run tests', status: 'pending' },
+  ];
+  const update = claudeTaskListUpdate('TodoWrite', { todos }, {}, false);
+  h.publish('claude.todo.updated', { update });
+  const first = [...h.activities.values()].find((activity) => activity.kind === 'plan')!;
+  h.publish('turn.interrupted', {});
+  const nextTurn = TurnIdSchema.parse('resume-todos');
+  h.publish('turn.started', {}, { turnId: nextTurn });
+  const tasks = todos.map((todo, index) => ({
+    id: String(index),
+    subject: todo.content,
+    status: todo.status,
+  }));
+  h.publish(
+    'claude.todo.updated',
+    {
+      update: claudeTaskListUpdate('TaskList', {}, { tasks }, false),
+    },
+    { turnId: nextTurn },
+  );
+  const current = [...h.activities.values()].find((activity) => activity.turnId === nextTurn)!;
+  expect(current.steps).toEqual([]);
+  h.publish('claude.todo.updated', { update }, { turnId: nextTurn });
+  expect(h.activities.get(current.id)?.steps).toEqual(first.steps!.slice(1));
+  expect(h.activities.get(first.id)?.steps).toHaveLength(3);
+  h.publish(
+    'claude.todo.updated',
+    {
+      update: claudeTaskListUpdate('TodoWrite', { todos: [] }, {}, false),
+    },
+    { turnId: nextTurn },
+  );
+  expect(h.activities.get(current.id)?.steps).toEqual([]);
   h.close();
 });
 

@@ -44,7 +44,7 @@ import type {
 } from '@hearth/contracts';
 import type { ChatAttachments } from './chat-attachments.ts';
 import { mergeChatUsage, projectChatUsage } from './chat-usage.ts';
-import { projectChatPlan, isChatTaskListEvent } from './chat-plan.ts';
+import { projectChatPlan, projectClaudeTurnTasks, isChatTaskListEvent } from './chat-plan.ts';
 import { invokedSkillNames, parseLeadingSlashCommand, searchChatFiles } from './chat-resources.ts';
 import { formatChatSystemMessage } from './chat-system-message.ts';
 import { collectNamedRecords } from './record-walker.ts';
@@ -7738,11 +7738,6 @@ export class ChatManager {
             .listPendingChatActivities(thread.id)
             .find((activity) => activity.requestId === event.requestId)
         : undefined);
-    const previousSteps =
-      existing?.steps ??
-      (event.type === 'claude.todo.updated'
-        ? this.storage.getLatestChatTaskList?.(thread.id, event.type)?.steps
-        : undefined);
     // SDK replay may repeat a full tool call/result pair after newer updates.
     const sourceToolCallId = event.payload.sourceToolCallId;
     const sourceToolCallIds = Array.isArray(existing?.payload.sourceToolCallIds)
@@ -7750,10 +7745,27 @@ export class ChatManager {
       : [];
     const alreadyProjected =
       typeof sourceToolCallId === 'string' && sourceToolCallIds.includes(sourceToolCallId);
+    const previousTaskList =
+      event.type === 'claude.todo.updated' && !alreadyProjected
+        ? existing?.steps !== undefined
+          ? existing
+          : this.storage.getLatestChatTaskList?.(thread.id, event.type)
+        : undefined;
+    const claudeTasks =
+      event.type === 'claude.todo.updated' && !alreadyProjected
+        ? projectClaudeTurnTasks(
+            event.payload.update,
+            previousTaskList?.payload.taskListState ?? previousTaskList?.steps,
+            existing?.steps,
+          )
+        : undefined;
     const projectedSteps = alreadyProjected
       ? existing?.steps
-      : projectChatPlan(event, previousSteps);
+      : event.type === 'claude.todo.updated'
+        ? claudeTasks?.steps
+        : projectChatPlan(event, existing?.steps);
     const payload = { ...(existing?.payload ?? {}), ...event.payload };
+    if (claudeTasks) payload.taskListState = claudeTasks.state;
     if (taskListEvent && projectedSteps !== undefined && typeof sourceToolCallId === 'string') {
       payload.sourceToolCallIds = [...new Set([...sourceToolCallIds, sourceToolCallId])];
     }

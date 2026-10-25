@@ -40,7 +40,9 @@ export function claudeTaskListUpdate(
       const state = status(item.status);
       return title && state ? { id: String(index), title, status: state } : undefined;
     });
-    return steps.every((step) => step !== undefined) ? { operation: 'replace', steps } : undefined;
+    return steps.every((step) => step !== undefined)
+      ? { operation: 'replace', steps, source: 'write' }
+      : undefined;
   }
   if (toolName === 'TaskCreate') {
     const created = record(result.task);
@@ -66,7 +68,9 @@ export function claudeTaskListUpdate(
   if (toolName === 'TaskList') {
     if (!Array.isArray(result.tasks)) return undefined;
     const steps = result.tasks.map(task);
-    return steps.every((step) => step !== undefined) ? { operation: 'replace', steps } : undefined;
+    return steps.every((step) => step !== undefined)
+      ? { operation: 'replace', steps, source: 'read' }
+      : undefined;
   }
   if (toolName === 'TaskGet') {
     const step = task(result.task);

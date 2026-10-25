@@ -7,7 +7,11 @@ const taskStep = z.object({
   status: z.enum(['pending', 'in-progress', 'completed', 'cancelled']),
 });
 const taskUpdate = z.discriminatedUnion('operation', [
-  z.object({ operation: z.literal('replace'), steps: z.array(taskStep) }),
+  z.object({
+    operation: z.literal('replace'),
+    steps: z.array(taskStep),
+    source: z.enum(['write', 'read']).optional(),
+  }),
   z.object({
     operation: z.literal('upsert'),
     step: taskStep.partial({ title: true, status: true }),
@@ -33,6 +37,38 @@ export function applyChatTaskListUpdate(
   if (index >= 0) next[index] = step.data;
   else next.push(step.data);
   return next;
+}
+
+/** Keeps native session state for patches while displaying only tasks touched in this turn. */
+export function projectClaudeTurnTasks(
+  source: unknown,
+  previousState: unknown,
+  currentSteps: NonNullable<ChatActivity['steps']> = [],
+):
+  | { state: NonNullable<ChatActivity['steps']>; steps: NonNullable<ChatActivity['steps']> }
+  | undefined {
+  const update = taskUpdate.safeParse(source);
+  if (!update.success) return undefined;
+  const previous = z.array(taskStep).safeParse(previousState).data ?? [];
+  const state = applyChatTaskListUpdate(update.data, previous);
+  if (!state) return undefined;
+  const visible = new Set(currentSteps.map((step) => step.id));
+  const prior = new Map(previous.map((step) => [step.id, step]));
+  if (update.data.operation === 'upsert') visible.add(update.data.step.id);
+  return {
+    state,
+    steps: state.filter((step) => {
+      const old = prior.get(step.id);
+      // TodoWrite reasserts unfinished work; TaskList only reads the session catalog.
+      if (
+        update.data.operation === 'replace' &&
+        update.data.source === 'write' &&
+        (step.status === 'pending' || step.status === 'in-progress')
+      )
+        return true;
+      return visible.has(step.id) || !old || old.title !== step.title || old.status !== step.status;
+    }),
+  };
 }
 
 /** Identifies progress snapshots separately from proposed-plan documents and background tasks. */
