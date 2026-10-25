@@ -559,6 +559,15 @@ export class RuntimeHost {
           entries,
         };
       }
+      case 'sidebar.get':
+      case 'sidebar.pin':
+      case 'sidebar.move': {
+        if (request.method === 'sidebar.pin') this.storage.sidebar.pin(request.params);
+        if (request.method === 'sidebar.move') this.storage.sidebar.move(request.params);
+        const state = this.storage.sidebar.read();
+        if (request.method !== 'sidebar.get') this.events.publish({ type: 'sidebar.changed' });
+        return state;
+      }
       case 'project.list':
         return this.storage.listProjects();
       case 'project.refreshAll':

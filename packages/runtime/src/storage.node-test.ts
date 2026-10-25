@@ -6,6 +6,8 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import {
+  SidebarPinInputSchema,
+  SidebarMoveInputSchema,
   ChatCommandIdSchema,
   ChatAgentDescriptorSchema,
   ChatMessageIdSchema,
@@ -1245,7 +1247,7 @@ test('runtime storage creates the current schema from an empty database', () => 
           version: number;
         }>
       ).map(({ version }) => version),
-      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22],
+      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23],
     );
     inspected.close();
   } finally {
@@ -1388,7 +1390,7 @@ test('runtime storage migration preserves commands while removing legacy Script 
           version: number;
         }>
       ).map(({ version }) => version),
-      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22],
+      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23],
     );
     inspected.close();
   } finally {
@@ -1654,7 +1656,7 @@ test('runtime storage rejects unsupported migration versions without rewriting t
     const unsupported = new DatabaseSync(path);
     unsupported.exec(`
       CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL);
-      INSERT INTO schema_migrations VALUES (23, datetime('now'));
+      INSERT INTO schema_migrations VALUES (24, datetime('now'));
     `);
     unsupported.close();
 
@@ -1670,7 +1672,7 @@ test('runtime storage rejects unsupported migration versions without rewriting t
           version: number;
         }>
       ).map(({ version }) => version),
-      [23],
+      [24],
     );
     assert.equal(
       inspected
@@ -5651,5 +5653,202 @@ test('maintenance checks a file database off-thread and can be cancelled', async
   } finally {
     f.storage.close();
     rmSync(f.directory, { recursive: true, force: true });
+  }
+});
+
+test('Sidebar orders and mixed pins persist independently, validate scopes and clean up with their owners', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'hearth-sidebar-'));
+  const path = join(directory, 'runtime.sqlite');
+  let storage = new RuntimeStorage(path);
+  const at = '2026-01-01T00:00:00.000Z';
+  const first = ProjectIdSchema.parse('sidebar-first');
+  const second = ProjectIdSchema.parse('sidebar-second');
+  const main = WorkspaceIdSchema.parse('sidebar-main');
+  const branch = WorkspaceIdSchema.parse('sidebar-branch');
+  const other = WorkspaceIdSchema.parse('sidebar-other');
+  try {
+    for (const id of [first, second])
+      storage.saveProject({
+        id,
+        name: id,
+        rootPath: join(directory, id),
+        vcs: 'git',
+        createdAt: at,
+        updatedAt: at,
+      });
+    for (const [projectId, ids] of [
+      [first, [main, branch]],
+      [second, [other]],
+    ] as const)
+      storage.syncWorkspaces(
+        projectId,
+        ids.map((id, index) => ({
+          id,
+          projectId,
+          path: join(directory, id),
+          branch: id,
+          head: 'abc',
+          isMainWorktree: index === 0,
+          availability: 'available',
+        })),
+      );
+    const thread = storage.createChatThread(
+      ChatThreadSchema.parse({
+        id: 'sidebar-chat',
+        workspaceId: main,
+        title: 'Pinned history',
+        providerInstanceId: null,
+        modelId: null,
+        runtimeMode: 'provider-default',
+        interactionMode: 'default',
+        messageCount: 1,
+        configurationLocked: true,
+        status: 'idle',
+        activeTurnId: null,
+        draft: '',
+        createdAt: at,
+        updatedAt: at,
+      }),
+    );
+    // Exercise a real pre-feature database, preserving its existing navigation order.
+    storage.close();
+    const legacy = new DatabaseSync(path);
+    legacy.exec(`DROP TRIGGER sidebar_project_added; DROP TRIGGER sidebar_workspace_added;
+      DROP TABLE sidebar_pins; DROP TABLE sidebar_project_order; DROP TABLE sidebar_workspace_order;
+      DELETE FROM schema_migrations WHERE version >= 23;`);
+    legacy.close();
+    storage = new RuntimeStorage(path);
+
+    const project = { kind: 'project' as const, id: first };
+    const workspace = { kind: 'workspace' as const, id: main };
+    assert.deepEqual(storage.sidebar.read().projectOrder, [first, second]);
+    assert.deepEqual(storage.sidebar.read().workspaceOrders[first], [main, branch]);
+    assert.equal(
+      SidebarPinInputSchema.safeParse({ target: { kind: 'chat', id: thread.id }, pinned: true })
+        .success,
+      false,
+    );
+    assert.equal(
+      SidebarMoveInputSchema.safeParse({
+        region: 'pins',
+        target: { kind: 'chat', id: thread.id },
+        before: null,
+      }).success,
+      false,
+    );
+    for (const target of [project, workspace]) storage.sidebar.pin({ target, pinned: true });
+    storage.sidebar.pin({ target: project, pinned: true });
+    assert.deepEqual(
+      storage.sidebar.read().pins.map((pin) => pin.target),
+      [workspace, project],
+    );
+    storage.sidebar.move({ region: 'pins', target: project, before: workspace });
+    storage.sidebar.move({
+      region: 'tree',
+      target: { kind: 'project', id: second },
+      before: project,
+    });
+    storage.sidebar.move({ region: 'tree', target: workspace, before: null });
+    const expected = storage.sidebar.read();
+    assert.deepEqual(
+      expected.pins.map((pin) => pin.target),
+      [project, workspace],
+    );
+    assert.deepEqual(expected.projectOrder, [second, first]);
+    assert.deepEqual(expected.workspaceOrders[first], [branch, main]);
+    assert.deepEqual(
+      storage.listProjects().map((entry) => entry.project.id),
+      [first, second],
+    );
+    assert.deepEqual(
+      storage.listWorkspaces(first).map((entry) => entry.id),
+      [main, branch],
+    );
+    assert.throws(() =>
+      storage.sidebar.move({
+        region: 'tree',
+        target: workspace,
+        before: { kind: 'workspace', id: other },
+      }),
+    );
+    assert.throws(() =>
+      storage.sidebar.move({
+        region: 'pins',
+        target: { kind: 'project', id: second },
+        before: project,
+      }),
+    );
+    assert.deepEqual(storage.sidebar.read(), expected);
+    const failure = new DatabaseSync(path);
+    failure.exec(
+      "CREATE TRIGGER sidebar_fail BEFORE UPDATE ON sidebar_workspace_order WHEN NEW.id = 'sidebar-branch' BEGIN SELECT RAISE(ABORT, 'write failed'); END",
+    );
+    assert.throws(() =>
+      storage.sidebar.move({
+        region: 'tree',
+        target: workspace,
+        before: { kind: 'workspace', id: branch },
+      }),
+    );
+    assert.deepEqual(storage.sidebar.read(), expected);
+    failure.exec('DROP TRIGGER sidebar_fail');
+    failure.close();
+    storage.close();
+    storage = new RuntimeStorage(path);
+    assert.deepEqual(storage.sidebar.read(), expected);
+    const addedProject = ProjectIdSchema.parse('sidebar-added-project');
+    storage.saveProject({
+      id: addedProject,
+      name: 'Added',
+      rootPath: join(directory, addedProject),
+      vcs: 'git',
+      createdAt: '2000-01-01T00:00:00.000Z',
+      updatedAt: at,
+    });
+    const addedWorkspace = WorkspaceIdSchema.parse('sidebar-added-workspace');
+    storage.syncWorkspaces(first, [
+      ...storage.listWorkspaces(first),
+      {
+        id: addedWorkspace,
+        projectId: first,
+        path: '/aaa',
+        branch: 'a',
+        head: 'abc',
+        isMainWorktree: false,
+        availability: 'available',
+      },
+    ]);
+    assert.deepEqual(storage.sidebar.read().projectOrder, [second, first, addedProject]);
+    assert.deepEqual(storage.sidebar.read().workspaceOrders[first], [branch, main, addedWorkspace]);
+    storage.deleteWorkspace(addedWorkspace);
+    storage.deleteProject(addedProject);
+    assert.equal(storage.navigation.get(thread.id)?.thread.title, thread.title);
+    storage.saveChatThread({
+      ...thread,
+      title: 'Renamed history',
+      updatedAt: '2026-02-01T00:00:00.000Z',
+    });
+    assert.deepEqual(storage.sidebar.read(), expected);
+    storage.saveChatThread({ ...thread, archivedAt: at });
+    assert.deepEqual(
+      storage.sidebar.read().pins.map((pin) => pin.target),
+      [project, workspace],
+    );
+    storage.saveChatThread({ ...thread, archivedAt: null });
+    assert.deepEqual(
+      storage.sidebar.read().pins.map((pin) => pin.target),
+      [project, workspace],
+    );
+    storage.deleteWorkspace(main);
+    assert.deepEqual(
+      storage.sidebar.read().pins.map((pin) => pin.target),
+      [project],
+    );
+    storage.deleteProject(first);
+    assert.deepEqual(storage.sidebar.read().pins, []);
+    assert.deepEqual(storage.sidebar.read().projectOrder, [second]);
+  } finally {
+    storage.close();
+    rmSync(directory, { recursive: true, force: true });
   }
 });

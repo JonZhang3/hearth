@@ -809,6 +809,15 @@
     }
   },
   "navigation": {
+    "sidebarUpdateFailed": "Could not update the Sidebar. Please try again.",
+    "sortStarted": "Moving {{title}}",
+    "sortEnded": "Drag ended",
+    "sortCanceled": "Drag canceled",
+    "pinned": "Pinned",
+    "pin": "Pin",
+    "unpin": "Unpin",
+    "moveUp": "Move up",
+    "moveDown": "Move down",
     "noAgents": "No conversations",
     "expandAgents": "Show more",
     "collapseAgents": "Collapse",

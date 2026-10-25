@@ -1,3 +1,4 @@
+import { SidebarPinInputSchema, SidebarMoveInputSchema } from '@hearth/contracts';
 import { AppUpdateService } from './app-update-service';
 import { createAppUpdateClient } from './app-update-client';
 import { readLastUpdateCheck, writeLastUpdateCheck } from './app-update-preferences';
@@ -940,6 +941,8 @@ function startRuntime(): void {
           sendRuntimeEvent('hearth:script:runs-changed', event.event);
         if (event.event.type === 'files.changed')
           sendRuntimeEvent('hearth:files:changed', event.event);
+        if (event.event.type === 'sidebar.changed')
+          sendRuntimeEvent('hearth:sidebar:changed', null);
         if (event.event.type === 'simulator.changed')
           sendRuntimeEvent('hearth:simulator:changed', event.event);
         if (event.event.type === 'git.changed') sendRuntimeEvent('hearth:git:changed', event.event);
@@ -1447,6 +1450,15 @@ function registerDesktopHandlers(): void {
     (await requireRuntimeClient()).request('project.sync', {
       projectId: ProjectIdSchema.parse(projectId),
     }),
+  );
+  handleDesktopInvoke('hearth:sidebar:get', async () =>
+    (await requireRuntimeClient()).request('sidebar.get', {}),
+  );
+  handleDesktopInvoke('hearth:sidebar:pin', async (_event, input: unknown) =>
+    (await requireRuntimeClient()).request('sidebar.pin', SidebarPinInputSchema.parse(input)),
+  );
+  handleDesktopInvoke('hearth:sidebar:move', async (_event, input: unknown) =>
+    (await requireRuntimeClient()).request('sidebar.move', SidebarMoveInputSchema.parse(input)),
   );
   handleDesktopInvoke('hearth:project:update', async (_event, input: unknown) =>
     (await requireRuntimeClient()).request('project.update', ProjectUpdateInputSchema.parse(input)),

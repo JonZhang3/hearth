@@ -1,3 +1,4 @@
+import { SidebarStateSchema, SidebarPinInputSchema, SidebarMoveInputSchema } from './sidebar.ts';
 import {
   ChatBranchInputSchema,
   ChatVersionSelectInputSchema,
@@ -337,6 +338,9 @@ export const RuntimeRequestSchema = z.discriminatedUnion('method', [
   request('sshConnection.answer', SshPromptAnswerSchema),
   request('runtime.getStatus', EmptyParamsSchema),
   request('runtime.flush', EmptyParamsSchema),
+  request('sidebar.get', EmptyParamsSchema),
+  request('sidebar.pin', SidebarPinInputSchema),
+  request('sidebar.move', SidebarMoveInputSchema),
   request('project.list', EmptyParamsSchema),
   request('project.refreshAll', EmptyParamsSchema),
   request('project.add', ProjectAddInputSchema),
@@ -713,6 +717,9 @@ export const RuntimeResultSchemas = {
   'project.clone': ProjectWithWorkspacesSchema,
   'project.create': ProjectWithWorkspacesSchema,
   'project.sync': ProjectWithWorkspacesSchema,
+  'sidebar.get': SidebarStateSchema,
+  'sidebar.pin': SidebarStateSchema,
+  'sidebar.move': SidebarStateSchema,
   'project.update': ProjectWithWorkspacesSchema,
   'project.icon.read': ProjectIconImageSchema.nullable(),
   'website.favicon': WebsiteFaviconResultSchema,

@@ -809,6 +809,15 @@
     }
   },
   "navigation": {
+    "sidebarUpdateFailed": "未能更新侧边栏，请重试。",
+    "sortStarted": "正在移动 {{title}}",
+    "sortEnded": "拖动结束",
+    "sortCanceled": "已取消拖动",
+    "pinned": "置顶",
+    "pin": "置顶",
+    "unpin": "取消置顶",
+    "moveUp": "上移",
+    "moveDown": "下移",
     "expandAgents": "展开显示",
     "collapseAgents": "折叠",
     "retryAgents": "重试",

@@ -19,8 +19,12 @@ interface SidebarVirtualListProps<T> {
   rows: readonly T[];
   scrollRef: RefObject<HTMLDivElement | null>;
   getKey(row: T): string;
+  /** Contiguous rows sharing a drag boundary, including offscreen descendants. */
+  getGroupKey?(row: T): string;
   estimateSize(row: T): number;
   renderRow(row: T): ReactNode;
+  /** Explicit navigation to an item that may not be mounted yet. */
+  scrollTarget?: { key: string; nonce: number };
   gap?: number;
   protectedKeys?: readonly string[];
   overscan?: number;
@@ -118,8 +122,10 @@ export function SidebarVirtualList<T>({
   rows,
   scrollRef,
   getKey,
+  getGroupKey,
   estimateSize,
   renderRow,
+  scrollTarget,
   gap = 0,
   protectedKeys = [],
   overscan = 10,
@@ -144,6 +150,14 @@ export function SidebarVirtualList<T>({
   const protectedIndices = [...protectedKeys, ...(focusKey ? [focusKey] : [])]
     .map((key) => keys.indexOf(key))
     .filter((index) => index >= 0);
+  const groups = new Map<string, { first: number; last: number }>();
+  display.forEach((entry, index) => {
+    const key = entry.row !== undefined ? getGroupKey?.(entry.row) : undefined;
+    if (key === undefined) return;
+    const group = groups.get(key);
+    if (group) group.last = index;
+    else groups.set(key, { first: index, last: index });
+  });
   const virtualizer = useVirtualizer({
     count: display.length,
     getScrollElement: () => scrollRef.current,
@@ -161,9 +175,12 @@ export function SidebarVirtualList<T>({
       const scroll = scrollRef.current;
       const distance = overscan * (display[0]?.size ?? 28);
       const outside = scroll && margin > scroll.scrollTop + scroll.clientHeight + distance;
-      return [
-        ...new Set([...(outside ? [] : defaultRangeExtractor(range)), ...protectedIndices]),
-      ].sort((a, b) => a - b);
+      const indices = [...(outside ? [] : defaultRangeExtractor(range)), ...protectedIndices];
+      // Keep the group header registered as a drop target while any descendant is visible.
+      for (const group of groups.values())
+        if (indices.some((index) => index >= group.first && index <= group.last))
+          indices.push(group.first);
+      return [...new Set(indices)].sort((a, b) => a - b);
     },
   });
   const updateMargin = useCallback(() => {
@@ -204,6 +221,18 @@ export function SidebarVirtualList<T>({
         }}
       />
     );
+  const scrolledRequest = useRef<number | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (!scrollTarget || scrolledRequest.current === scrollTarget.nonce) return;
+    const index = keys.indexOf(scrollTarget.key);
+    if (index < 0) return;
+    const frame = requestAnimationFrame(() => {
+      virtualizer.scrollToIndex(index, { align: 'start' });
+      scrolledRequest.current = scrollTarget.nonce;
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [scrollTarget?.nonce, margin]);
+
   const visible = virtualizer.getVirtualItems();
   const rangeKey = visible.map((item) => item.key).join('|');
   useLayoutEffect(() => {
@@ -264,9 +293,23 @@ export function SidebarVirtualList<T>({
       {showEmpty ? empty : null}
       <div
         ref={root}
+        data-sidebar-virtual-list
         role="list"
         style={{ height: virtualizer.getTotalSize(), position: 'relative' }}
       >
+        {[...groups].map(([key, group]) => {
+          const first = virtualizer.measurementsCache[group.first];
+          const last = virtualizer.measurementsCache[group.last];
+          return first && last ? (
+            <div
+              key={key}
+              data-sidebar-group={key}
+              aria-hidden="true"
+              className="pointer-events-none absolute left-0 w-full"
+              style={{ top: first.start - margin, height: last.end - first.start }}
+            />
+          ) : null;
+        })}
         {visible.map((item) => (
           <div
             key={item.key}

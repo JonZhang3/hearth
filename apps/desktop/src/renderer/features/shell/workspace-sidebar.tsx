@@ -1,3 +1,11 @@
+import {
+  SidebarPreferencesProvider,
+  SidebarDragRow,
+  SidebarOrderMenu,
+  useSidebarPreferences,
+  orderByIds,
+} from './sidebar-preferences';
+import { SidebarPins } from './sidebar-pins';
 import { SidebarSettingsActions } from '../app-updates/app-update-button';
 import { AgentActivityIndicator } from './agent-activity-indicator';
 import { userErrorMessage } from '../../user-error-message';
@@ -521,6 +529,7 @@ const AgentSidebarContext = createContext<AgentSidebarContextValue | null>(null)
 /** Keeps Project navigation and independent row actions keyboard-accessible without nesting buttons. */
 function ProjectNavigationRow({
   project,
+  region = 'tree',
   expanded,
   automaticIcon,
   onToggle,
@@ -531,6 +540,7 @@ function ProjectNavigationRow({
   onBindSsh,
 }: {
   project: ProjectWithWorkspaces;
+  region?: 'tree' | 'pins';
   expanded: boolean;
   automaticIcon?: ProjectIconImage | null;
   onToggle(): void;
@@ -555,94 +565,112 @@ function ProjectNavigationRow({
     );
   };
   return (
-    <div className="group/project flex h-8 min-w-0 items-center rounded-full transition-colors duration-150 ease-standard hover:bg-state-hover has-[:focus-visible]:bg-state-hover motion-reduce:transition-none">
-      <SidebarMenuButton
-        className="min-w-0 flex-1 bg-transparent pr-1 hover:bg-transparent"
-        aria-expanded={expanded}
-        onClick={onToggle}
-      >
+    <SidebarDragRow
+      region={region}
+      target={{ kind: 'project', id: project.project.id }}
+      title={project.project.name}
+      icon={
         <ProjectIconView
           preference={project.project.iconPreference}
           automatic={automaticIcon}
           expanded={expanded}
         />
-        <span className="min-w-0 flex-1 truncate text-left">{project.project.name}</span>
-      </SidebarMenuButton>
-      <span
-        className={cn(
-          'pointer-events-none flex w-16 shrink-0 translate-x-1 items-center justify-end gap-0.5 pr-1 opacity-0 transition-[opacity,translate] duration-150 ease-standard group-hover/project:pointer-events-auto group-hover/project:translate-x-0 group-hover/project:opacity-100 group-hover/project:duration-200 group-hover/project:ease-standard group-has-[:focus-visible]/project:pointer-events-auto group-has-[:focus-visible]/project:translate-x-0 group-has-[:focus-visible]/project:opacity-100 group-has-[:focus-visible]/project:duration-200 group-has-[:focus-visible]/project:ease-standard motion-reduce:translate-none motion-reduce:transition-none',
-          projectActionsOpen &&
-            'pointer-events-auto translate-x-0 opacity-100 duration-200 ease-standard',
-        )}
-      >
-        <ContextMenu onOpenChange={setProjectActionsOpen}>
-          <Tooltip delayDuration={300}>
-            <TooltipTrigger asChild>
-              <ContextMenuTrigger asChild>
+      }
+    >
+      <div className="group/project flex h-8 min-w-0 items-center rounded-full transition-colors duration-150 ease-standard hover:bg-state-hover has-[:focus-visible]:bg-state-hover motion-reduce:transition-none">
+        <SidebarMenuButton
+          data-sidebar-drag-surface
+          className="min-w-0 flex-1 bg-transparent pr-1 hover:bg-transparent"
+          aria-expanded={expanded}
+          onClick={onToggle}
+        >
+          <ProjectIconView
+            preference={project.project.iconPreference}
+            automatic={automaticIcon}
+            expanded={expanded}
+          />
+          <span className="min-w-0 flex-1 truncate text-left">{project.project.name}</span>
+        </SidebarMenuButton>
+        <span
+          className={cn(
+            'pointer-events-none flex w-16 shrink-0 translate-x-1 items-center justify-end gap-0.5 pr-1 opacity-0 transition-[opacity,translate] duration-150 ease-standard group-hover/project:pointer-events-auto group-hover/project:translate-x-0 group-hover/project:opacity-100 group-hover/project:duration-200 group-hover/project:ease-standard group-has-[:focus-visible]/project:pointer-events-auto group-has-[:focus-visible]/project:translate-x-0 group-has-[:focus-visible]/project:opacity-100 group-has-[:focus-visible]/project:duration-200 group-has-[:focus-visible]/project:ease-standard motion-reduce:translate-none motion-reduce:transition-none',
+            projectActionsOpen &&
+              'pointer-events-auto translate-x-0 opacity-100 duration-200 ease-standard',
+          )}
+        >
+          <ContextMenu onOpenChange={setProjectActionsOpen}>
+            <Tooltip delayDuration={300}>
+              <TooltipTrigger asChild>
+                <ContextMenuTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={t('navigation.projectActions')}
+                    aria-expanded={projectActionsOpen}
+                    onClick={openProjectActions}
+                  >
+                    <HugeiconsIcon icon={MoreHorizontalIcon} className="size-3.5" />
+                  </Button>
+                </ContextMenuTrigger>
+              </TooltipTrigger>
+              <TooltipContent side="top" sideOffset={6}>
+                {t('navigation.projectActions')}
+              </TooltipContent>
+            </Tooltip>
+            <ContextMenuContent className="w-40">
+              <SidebarOrderMenu
+                target={{ kind: 'project', id: project.project.id }}
+                region={region}
+              />
+              <ContextMenuItem onSelect={onAddCommand}>
+                <HugeiconsIcon icon={Add01Icon} />
+                {t('scripts.add')}
+              </ContextMenuItem>
+              <ContextMenuItem onSelect={onEdit}>
+                <HugeiconsIcon icon={Edit02Icon} />
+                {t('navigation.editProject')}
+              </ContextMenuItem>
+              <ContextMenuItem onSelect={onBindSsh}>
+                <HugeiconsIcon icon={FolderCloudIcon} />
+                {t('ssh.bindProject')}
+              </ContextMenuItem>
+              <ContextMenuSeparator />
+              <ContextMenuItem variant="destructive" onSelect={onRemove}>
+                <HugeiconsIcon icon={FolderRemoveIcon} />
+                {t('navigation.removeProject')}
+              </ContextMenuItem>
+            </ContextMenuContent>
+          </ContextMenu>
+          {project.project.vcs === 'git' ||
+          project.hostBindings?.some((binding) => binding.host.kind === 'local') ? (
+            <Tooltip delayDuration={300}>
+              <TooltipTrigger asChild>
                 <Button
                   variant="ghost"
                   size="icon-sm"
-                  aria-label={t('navigation.projectActions')}
-                  aria-expanded={projectActionsOpen}
-                  onClick={openProjectActions}
+                  className={cn(
+                    'aria-disabled:opacity-50',
+                    projectActionsOpen && 'pointer-events-none translate-x-1 opacity-0',
+                  )}
+                  aria-label={t('navigation.createWorkspace')}
+                  aria-disabled={project.project.vcs !== 'git'}
+                  onClick={() => {
+                    if (project.project.vcs === 'git') onCreateWorkspace();
+                  }}
                 >
-                  <HugeiconsIcon icon={MoreHorizontalIcon} className="size-3.5" />
+                  <HugeiconsIcon icon={Add01Icon} className="size-3.5" />
                 </Button>
-              </ContextMenuTrigger>
-            </TooltipTrigger>
-            <TooltipContent side="top" sideOffset={6}>
-              {t('navigation.projectActions')}
-            </TooltipContent>
-          </Tooltip>
-          <ContextMenuContent className="w-40">
-            <ContextMenuItem onSelect={onAddCommand}>
-              <HugeiconsIcon icon={Add01Icon} />
-              {t('scripts.add')}
-            </ContextMenuItem>
-            <ContextMenuItem onSelect={onEdit}>
-              <HugeiconsIcon icon={Edit02Icon} />
-              {t('navigation.editProject')}
-            </ContextMenuItem>
-            <ContextMenuItem onSelect={onBindSsh}>
-              <HugeiconsIcon icon={FolderCloudIcon} />
-              {t('ssh.bindProject')}
-            </ContextMenuItem>
-            <ContextMenuSeparator />
-            <ContextMenuItem variant="destructive" onSelect={onRemove}>
-              <HugeiconsIcon icon={FolderRemoveIcon} />
-              {t('navigation.removeProject')}
-            </ContextMenuItem>
-          </ContextMenuContent>
-        </ContextMenu>
-        {project.project.vcs === 'git' ||
-        project.hostBindings?.some((binding) => binding.host.kind === 'local') ? (
-          <Tooltip delayDuration={300}>
-            <TooltipTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                className={cn(
-                  'aria-disabled:opacity-50',
-                  projectActionsOpen && 'pointer-events-none translate-x-1 opacity-0',
-                )}
-                aria-label={t('navigation.createWorkspace')}
-                aria-disabled={project.project.vcs !== 'git'}
-                onClick={() => {
-                  if (project.project.vcs === 'git') onCreateWorkspace();
-                }}
-              >
-                <HugeiconsIcon icon={Add01Icon} className="size-3.5" />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent side="top" sideOffset={6}>
-              {project.project.vcs === 'git'
-                ? t('navigation.createWorkspace')
-                : t('navigation.workspaceRequiresGit')}
-            </TooltipContent>
-          </Tooltip>
-        ) : null}
-      </span>
-    </div>
+              </TooltipTrigger>
+              <TooltipContent side="top" sideOffset={6}>
+                {project.project.vcs === 'git'
+                  ? t('navigation.createWorkspace')
+                  : t('navigation.workspaceRequiresGit')}
+              </TooltipContent>
+            </Tooltip>
+          ) : null}
+        </span>
+      </div>
+    </SidebarDragRow>
   );
 }
 
@@ -662,10 +690,12 @@ function WorkspaceAgentSection({
   workspace,
   project,
   workspaceExpanded,
+  region = 'tree',
 }: {
   workspace: Workspace;
   project: ProjectWithWorkspaces['project'];
   workspaceExpanded: boolean;
+  region?: 'tree' | 'pins';
 }) {
   const { t, i18n } = useTranslation();
   const {
@@ -989,199 +1019,220 @@ function WorkspaceAgentSection({
   };
   return (
     <SidebarMenuSubItem
+      data-sidebar-drop-container
       key={workspace.id}
       className={cn(
         'rounded-[18px] border transition-colors duration-150 ease-standard motion-reduce:transition-none',
         workspaceActive ? 'border-edge bg-state-hover/50' : 'border-transparent',
       )}
     >
-      <ContextMenu
-        onOpenChange={(open) => {
-          if (open) setWorkspaceCardOpen(false);
-        }}
+      <SidebarDragRow
+        region={region}
+        target={{ kind: 'workspace', id: workspace.id }}
+        title={workspace.displayName ?? workspace.branch ?? workspace.path}
+        icon={<HugeiconsIcon icon={GitBranchIcon} className="size-3.5" />}
       >
-        <ContextMenuTrigger asChild>
-          <div>
-            <HoverCard
-              open={!contextAgent && workspaceCardOpen}
-              onOpenChange={(open) => {
-                setWorkspaceCardOpen(open);
-                if (open) setOpenAgentCardKey(undefined);
-              }}
-              openDelay={250}
-              closeDelay={100}
-            >
-              <HoverCardTrigger asChild>
-                {/* Match Chat rows by using the complete row as both the hover target and positioning anchor. */}
-                <div className="flex min-w-0 items-center rounded-full pr-1.5 transition-colors duration-150 ease-standard hover:bg-state-hover motion-reduce:transition-none">
-                  <SidebarMenuSubButton
-                    asChild
-                    isActive={workspaceActive}
-                    className={cn(
-                      'min-w-0 flex-1 translate-x-0 bg-transparent pl-3 pr-1.5 font-normal transition-colors duration-150 ease-standard motion-reduce:transition-none hover:bg-transparent data-active:bg-transparent data-active:font-normal data-active:shadow-none data-active:ring-0 data-active:hover:bg-transparent',
-                      workspace.availability === 'unavailable' && 'text-muted-foreground',
-                    )}
-                  >
-                    <button
-                      type="button"
-                      aria-current={workspaceActive ? 'location' : undefined}
-                      aria-expanded={workspaceActive ? workspaceExpanded : undefined}
-                      aria-controls={
-                        workspaceActive ? `workspace-content-${workspace.id}` : undefined
-                      }
-                      onClick={() => {
-                        setWorkspaceCardOpen(false);
-                        setOpenAgentCardKey(undefined);
-                        if (workspaceActive) toggleWorkspace(workspace.id);
-                        else onSelectWorkspace(workspace);
-                      }}
-                    >
-                      <BadgedIcon
-                        badge={sshProfileId ? 'remote' : undefined}
-                        tone={sshBadgeTone(sshStatus)}
-                      >
-                        <HugeiconsIcon
-                          icon={GitBranchIcon}
-                          className="size-3.5"
-                          aria-hidden="true"
-                        />
-                      </BadgedIcon>
-                      {sshProfileId ? (
-                        <span className="sr-only">{`SSH · ${t(`ssh.status.${sshStatus ?? 'disconnected'}`)}`}</span>
-                      ) : null}
-                      <span className="flex min-w-0 flex-1 items-center gap-1 text-left">
-                        <span className="min-w-0 truncate">{workspaceDisplayName}</span>
-                        {showWorkspaceSourceName ? (
-                          <>
-                            <span aria-hidden="true" className="shrink-0 text-muted-foreground">
-                              ·
-                            </span>
-                            <span className="max-w-[45%] truncate text-muted-foreground">
-                              {workspaceSourceName}
-                            </span>
-                          </>
-                        ) : null}
-                        {workspace.isMainWorktree ? (
-                          <Badge
-                            variant="outline"
-                            className="h-4 px-1.5 py-0 text-[calc(var(--ui-font-size)-3px)] font-normal"
-                          >
-                            {t('navigation.mainWorkspace')}
-                          </Badge>
-                        ) : null}
-                      </span>
-                    </button>
-                  </SidebarMenuSubButton>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="size-6 shrink-0 aria-expanded:bg-transparent"
-                    aria-label={t(
-                      workspaceExpanded
-                        ? 'navigation.collapseWorkspace'
-                        : 'navigation.expandWorkspace',
-                    )}
-                    aria-expanded={workspaceExpanded}
-                    aria-controls={`workspace-content-${workspace.id}`}
-                    onClick={() => toggleWorkspace(workspace.id)}
-                  >
-                    <motion.span
-                      initial={false}
-                      animate={{ rotate: workspaceExpanded ? 90 : 0 }}
-                      transition={{ duration: reducedMotion ? 0 : 0.2 }}
-                      className="inline-flex"
-                    >
-                      <HugeiconsIcon icon={ArrowRight01Icon} className="size-3.5" aria-hidden />
-                    </motion.span>
-                  </Button>
-                </div>
-              </HoverCardTrigger>
-              <HoverCardContent
-                side="right"
-                align="start"
-                sideOffset={8}
-                collisionPadding={8}
-                className="flex w-[min(20rem,var(--radix-hover-card-content-available-width))] select-text flex-col gap-2.5"
+        <ContextMenu
+          onOpenChange={(open) => {
+            if (open) setWorkspaceCardOpen(false);
+          }}
+        >
+          <ContextMenuTrigger asChild>
+            <div>
+              <HoverCard
+                open={!contextAgent && workspaceCardOpen}
+                onOpenChange={(open) => {
+                  setWorkspaceCardOpen(open);
+                  if (open) setOpenAgentCardKey(undefined);
+                }}
+                openDelay={250}
+                closeDelay={100}
               >
-                <div className="flex items-start gap-2">
-                  <span className="min-w-0 flex-1 break-words font-normal leading-snug">
-                    {workspaceDisplayName}
-                  </span>
-                  {workspace.isMainWorktree ? (
-                    <Badge variant="outline" className="font-normal">
-                      {t('navigation.mainWorkspace')}
-                    </Badge>
-                  ) : null}
-                </div>
-                <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-1">
-                  {project.vcs === 'git' ? (
-                    <>
-                      <dt
-                        className="flex items-start text-muted-foreground"
-                        title={t('navigation.branchName')}
-                      >
-                        <HugeiconsIcon
-                          icon={GitBranchIcon}
-                          className="mt-0.5 size-3.5"
-                          aria-hidden="true"
-                        />
-                        <span className="sr-only">{t('navigation.branchName')}</span>
-                      </dt>
-                      <dd className="min-w-0 break-all">
-                        {workspace.branch ??
-                          (project.vcs === 'git' ? t('navigation.detachedHead') : '—')}
-                      </dd>
-                    </>
-                  ) : null}
-                  <dt
-                    className="flex items-start text-muted-foreground"
-                    title={t('navigation.workspacePath')}
-                  >
-                    <HugeiconsIcon
-                      icon={Folder01Icon}
-                      className="mt-0.5 size-3.5"
-                      aria-hidden="true"
-                    />
-                    <span className="sr-only">{t('navigation.workspacePath')}</span>
-                  </dt>
-                  <dd className="min-w-0 break-all">{workspace.path}</dd>
-                </dl>
-                {sshProfileId ? (
-                  <div className="flex flex-col gap-1 border-t pt-2.5">
-                    <span
-                      className={cn('font-medium', sshStatus === 'error' && 'text-destructive')}
+                <HoverCardTrigger asChild>
+                  {/* Match Chat rows by using the complete row as both the hover target and positioning anchor. */}
+                  <div className="flex min-w-0 items-center rounded-full pr-1.5 transition-colors duration-150 ease-standard hover:bg-state-hover motion-reduce:transition-none">
+                    <SidebarMenuSubButton
+                      asChild
+                      isActive={workspaceActive}
+                      className={cn(
+                        'min-w-0 flex-1 translate-x-0 bg-transparent pl-3 pr-1.5 font-normal transition-colors duration-150 ease-standard motion-reduce:transition-none hover:bg-transparent data-active:bg-transparent data-active:font-normal data-active:shadow-none data-active:ring-0 data-active:hover:bg-transparent',
+                        workspace.availability === 'unavailable' && 'text-muted-foreground',
+                      )}
                     >
-                      SSH · {t(`ssh.status.${sshStatus ?? 'disconnected'}`)}
+                      <button
+                        type="button"
+                        data-sidebar-drag-surface
+                        aria-current={workspaceActive ? 'location' : undefined}
+                        aria-expanded={workspaceActive ? workspaceExpanded : undefined}
+                        aria-controls={
+                          workspaceActive ? `workspace-content-${workspace.id}` : undefined
+                        }
+                        onClick={() => {
+                          setWorkspaceCardOpen(false);
+                          setOpenAgentCardKey(undefined);
+                          if (workspaceActive) toggleWorkspace(workspace.id);
+                          else onSelectWorkspace(workspace);
+                        }}
+                      >
+                        <BadgedIcon
+                          badge={sshProfileId ? 'remote' : undefined}
+                          tone={sshBadgeTone(sshStatus)}
+                        >
+                          <HugeiconsIcon
+                            icon={GitBranchIcon}
+                            className="size-3.5"
+                            aria-hidden="true"
+                          />
+                        </BadgedIcon>
+                        {sshProfileId ? (
+                          <span className="sr-only">{`SSH · ${t(`ssh.status.${sshStatus ?? 'disconnected'}`)}`}</span>
+                        ) : null}
+                        <span className="flex min-w-0 flex-1 items-center gap-1 text-left">
+                          <span className="min-w-0 truncate">{workspaceDisplayName}</span>
+                          {showWorkspaceSourceName ? (
+                            <>
+                              <span aria-hidden="true" className="shrink-0 text-muted-foreground">
+                                ·
+                              </span>
+                              <span className="max-w-[45%] truncate text-muted-foreground">
+                                {workspaceSourceName}
+                              </span>
+                            </>
+                          ) : null}
+                          {workspace.isMainWorktree ? (
+                            <Badge
+                              variant="outline"
+                              className="h-4 px-1.5 py-0 text-[calc(var(--ui-font-size)-3px)] font-normal"
+                            >
+                              {t('navigation.mainWorkspace')}
+                            </Badge>
+                          ) : null}
+                        </span>
+                        {region === 'pins' ? (
+                          <span
+                            className="max-w-[35%] shrink-0 truncate text-faint-foreground"
+                            title={project.name}
+                          >
+                            {project.name}
+                          </span>
+                        ) : null}
+                      </button>
+                    </SidebarMenuSubButton>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="size-6 shrink-0 aria-expanded:bg-transparent"
+                      aria-label={t(
+                        workspaceExpanded
+                          ? 'navigation.collapseWorkspace'
+                          : 'navigation.expandWorkspace',
+                      )}
+                      aria-expanded={workspaceExpanded}
+                      aria-controls={`workspace-content-${workspace.id}`}
+                      onClick={() => toggleWorkspace(workspace.id)}
+                    >
+                      <motion.span
+                        initial={false}
+                        animate={{ rotate: workspaceExpanded ? 90 : 0 }}
+                        transition={{ duration: reducedMotion ? 0 : 0.2 }}
+                        className="inline-flex"
+                      >
+                        <HugeiconsIcon icon={ArrowRight01Icon} className="size-3.5" aria-hidden />
+                      </motion.span>
+                    </Button>
+                  </div>
+                </HoverCardTrigger>
+                <HoverCardContent
+                  side="right"
+                  align="start"
+                  sideOffset={8}
+                  collisionPadding={8}
+                  className="flex w-[min(20rem,var(--radix-hover-card-content-available-width))] select-text flex-col gap-2.5"
+                >
+                  <div className="flex items-start gap-2">
+                    <span className="min-w-0 flex-1 break-words font-normal leading-snug">
+                      {workspaceDisplayName}
                     </span>
-                    {sshError && sshStatus === 'error' ? (
-                      <>
-                        <p className="whitespace-pre-wrap break-words leading-relaxed">
-                          {userErrorMessage(sshError, 'userErrors.ssh', t)}
-                        </p>
-                      </>
+                    {workspace.isMainWorktree ? (
+                      <Badge variant="outline" className="font-normal">
+                        {t('navigation.mainWorkspace')}
+                      </Badge>
                     ) : null}
                   </div>
-                ) : null}
-              </HoverCardContent>
-            </HoverCard>
-          </div>
-        </ContextMenuTrigger>
-        <ContextMenuContent>
-          <ContextMenuItem onSelect={() => openWorkspaceRename(workspace)}>
-            <HugeiconsIcon icon={PencilEdit01Icon} className="size-3.5" />
-            {t('navigation.renameWorkspace')}
-          </ContextMenuItem>
-          <ContextMenuSeparator />
-          <ContextMenuItem
-            variant="destructive"
-            disabled={workspace.isMainWorktree && !sshProfileId}
-            onSelect={() => openWorkspaceRemove(workspace)}
-          >
-            <HugeiconsIcon icon={sshProfileId ? Unlink02Icon : Delete02Icon} className="size-3.5" />
-            {t(sshProfileId ? 'navigation.detachWorkspace' : 'navigation.removeWorkspace')}
-          </ContextMenuItem>
-        </ContextMenuContent>
-      </ContextMenu>
+                  <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-1">
+                    {project.vcs === 'git' ? (
+                      <>
+                        <dt
+                          className="flex items-start text-muted-foreground"
+                          title={t('navigation.branchName')}
+                        >
+                          <HugeiconsIcon
+                            icon={GitBranchIcon}
+                            className="mt-0.5 size-3.5"
+                            aria-hidden="true"
+                          />
+                          <span className="sr-only">{t('navigation.branchName')}</span>
+                        </dt>
+                        <dd className="min-w-0 break-all">
+                          {workspace.branch ??
+                            (project.vcs === 'git' ? t('navigation.detachedHead') : '—')}
+                        </dd>
+                      </>
+                    ) : null}
+                    <dt
+                      className="flex items-start text-muted-foreground"
+                      title={t('navigation.workspacePath')}
+                    >
+                      <HugeiconsIcon
+                        icon={Folder01Icon}
+                        className="mt-0.5 size-3.5"
+                        aria-hidden="true"
+                      />
+                      <span className="sr-only">{t('navigation.workspacePath')}</span>
+                    </dt>
+                    <dd className="min-w-0 break-all">{workspace.path}</dd>
+                  </dl>
+                  {sshProfileId ? (
+                    <div className="flex flex-col gap-1 border-t pt-2.5">
+                      <span
+                        className={cn('font-medium', sshStatus === 'error' && 'text-destructive')}
+                      >
+                        SSH · {t(`ssh.status.${sshStatus ?? 'disconnected'}`)}
+                      </span>
+                      {sshError && sshStatus === 'error' ? (
+                        <>
+                          <p className="whitespace-pre-wrap break-words leading-relaxed">
+                            {userErrorMessage(sshError, 'userErrors.ssh', t)}
+                          </p>
+                        </>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </HoverCardContent>
+              </HoverCard>
+            </div>
+          </ContextMenuTrigger>
+          <ContextMenuContent>
+            <SidebarOrderMenu target={{ kind: 'workspace', id: workspace.id }} region={region} />
+            <ContextMenuItem onSelect={() => openWorkspaceRename(workspace)}>
+              <HugeiconsIcon icon={PencilEdit01Icon} className="size-3.5" />
+              {t('navigation.renameWorkspace')}
+            </ContextMenuItem>
+            <ContextMenuSeparator />
+            <ContextMenuItem
+              variant="destructive"
+              disabled={workspace.isMainWorktree && !sshProfileId}
+              onSelect={() => openWorkspaceRemove(workspace)}
+            >
+              <HugeiconsIcon
+                icon={sshProfileId ? Unlink02Icon : Delete02Icon}
+                className="size-3.5"
+              />
+              {t(sshProfileId ? 'navigation.detachWorkspace' : 'navigation.removeWorkspace')}
+            </ContextMenuItem>
+          </ContextMenuContent>
+        </ContextMenu>
+      </SidebarDragRow>
       <SidebarDisclosure
         id={`workspace-content-${workspace.id}`}
         expanded={workspaceExpanded || visibleSummaries.length > 0}
@@ -1209,7 +1260,15 @@ function WorkspaceAgentSection({
 }
 
 /** Renders Project, Workspace, and Agent navigation without exposing runtime details. */
-export function WorkspaceSidebar({
+export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
+  return (
+    <SidebarPreferencesProvider projects={props.projects}>
+      <WorkspaceSidebarContent {...props} />
+    </SidebarPreferencesProvider>
+  );
+}
+
+function WorkspaceSidebarContent({
   isMac,
   projects,
   application,
@@ -1223,12 +1282,14 @@ export function WorkspaceSidebar({
   const { t, i18n } = useTranslation();
   const agentSummariesLoading = useAppStore((state) => state.workspaceAgentSummariesLoading);
   const agentSummariesError = useAppStore((state) => state.workspaceAgentSummariesError);
+  const sidebarPreferences = useSidebarPreferences();
   const loadChatSummaries = useAppStore((state) => state.loadWorkspaceAgentSummaries);
   const [collapsedProjects, setCollapsedProjects] = useState(() =>
     readDisclosure(COLLAPSED_PROJECTS_STORAGE_KEY),
   );
   const [closingProjects, setClosingProjects] = useState<Map<string, Set<string>>>(() => new Map());
   const visibleWorkspaceIds = useRef(new Set<string>());
+  const visibleWorkspaceRanges = useRef(new Map<string, string[]>());
   const projectTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   const [collapsedWorkspaces, setCollapsedWorkspaces] = useState(() =>
     readDisclosure(COLLAPSED_WORKSPACES_STORAGE_KEY),
@@ -1577,23 +1638,146 @@ export function WorkspaceSidebar({
 
   const projectRows = useMemo(
     () =>
-      projects.flatMap(({ project, workspaces }) => {
+      orderByIds(
+        projects,
+        sidebarPreferences.state.projectOrder,
+        (entry) => entry.project.id,
+      ).flatMap(({ project, workspaces }) => {
         const expanded = !collapsedProjects.has(project.id);
         return [
           { key: project.id, project, expanded, workspace: undefined as Workspace | undefined },
-          ...workspaces
+          ...orderByIds(
+            workspaces,
+            sidebarPreferences.state.workspaceOrders[project.id] ?? [],
+            (workspace) => workspace.id,
+          )
+            .filter(
+              (workspace) =>
+                !sidebarPreferences.state.pins.some(
+                  (pin) => pin.target.kind === 'workspace' && pin.target.id === workspace.id,
+                ),
+            )
             .filter((workspace) => expanded || closingProjects.get(project.id)?.has(workspace.id))
             .map((workspace) => ({ key: workspace.id, project, expanded, workspace })),
         ];
       }),
-    [projects, collapsedProjects, closingProjects],
+    [projects, collapsedProjects, closingProjects, sidebarPreferences.state],
+  );
+  const pinnedProjectIds = new Set<string>(
+    sidebarPreferences.state.pins
+      .filter((pin) => pin.target.kind === 'project')
+      .map((pin) => pin.target.id),
+  );
+  const renderProjectRows = (rows: typeof projectRows, listId: string, region: 'tree' | 'pins') => (
+    <SidebarVirtualList
+      scrollRef={scrollRef}
+      rows={rows}
+      getKey={(row) => row.key}
+      getGroupKey={(row) => row.project.id}
+      gap={NAVIGATION_ITEM_GAP}
+      overscan={1}
+      onRangeChange={(rows) => {
+        visibleWorkspaceRanges.current.set(
+          listId,
+          rows.flatMap((row) => (row.workspace ? [row.workspace.id] : [])),
+        );
+        for (const key of visibleWorkspaceRanges.current.keys()) {
+          if (key !== 'projects' && !pinnedProjectIds.has(key.slice('pinned:'.length)))
+            visibleWorkspaceRanges.current.delete(key);
+        }
+        visibleWorkspaceIds.current = new Set([...visibleWorkspaceRanges.current.values()].flat());
+      }}
+      protectedKeys={[
+        ...(sidebarPreferences.active ? [sidebarPreferences.active.target.id] : []),
+        renameAgent?.workspaceId,
+        ...(contextAgent
+          ? useAppStore
+              .getState()
+              .workspaceAgentSummaries.filter(
+                (summary) => workspaceAgentSummaryKey(summary) === contextAgent,
+              )
+              .map((summary) => summary.workspaceId)
+          : []),
+      ].filter((id) => id !== undefined)}
+      estimateSize={(row) => {
+        if (!row.workspace) return 32;
+        if (!row.expanded) return 0;
+        const navigation = useAgentNavigation.getState().workspaces[row.workspace.id];
+        if (collapsedWorkspaces.has(row.workspace.id)) return navigation?.active.length ? 68 : 36;
+        const estimatedRows = agentNavigationEstimatedRowCount(
+          navigation ?? EMPTY_AGENT_NAVIGATION,
+        );
+        return 36 + estimatedRows * 28;
+      }}
+      renderRow={(row) =>
+        row.workspace ? (
+          <SidebarDisclosure id={`project-workspace-${row.workspace.id}`} expanded={row.expanded}>
+            <ul
+              className={cn(
+                'ml-1.5 w-[calc(100%-0.375rem)]',
+                region === 'pins' && row === rows.at(-1) ? 'pb-0' : 'pb-2',
+              )}
+            >
+              <WorkspaceAgentSection
+                workspace={row.workspace}
+                project={row.project}
+                workspaceExpanded={!collapsedWorkspaces.has(row.workspace.id)}
+              />
+            </ul>
+          </SidebarDisclosure>
+        ) : (
+          <ProjectNavigationRow
+            region={region}
+            project={projects.find(({ project }) => project.id === row.project.id)!}
+            expanded={row.expanded}
+            automaticIcon={automaticProjectIcons[row.project.id]}
+            onToggle={() => toggleProject(row.project.id)}
+            onEdit={() => {
+              const entry = projects.find(({ project }) => project.id === row.project.id)!;
+              setEditProject(entry);
+              setProjectName(entry.project.name);
+              setProjectIconPreference(entry.project.iconPreference);
+              setManagementError(undefined);
+            }}
+            onAddCommand={() => {
+              setCommandProject(projects.find(({ project }) => project.id === row.project.id)!);
+              setCommandEditor({ mode: 'create' });
+            }}
+            onRemove={() =>
+              void openProjectRemove(projects.find(({ project }) => project.id === row.project.id)!)
+            }
+            onCreateWorkspace={() =>
+              void openWorkspaceCreate(
+                projects.find(({ project }) => project.id === row.project.id)!,
+              )
+            }
+            onBindSsh={() =>
+              setBindSshProject(projects.find(({ project }) => project.id === row.project.id)!)
+            }
+          />
+        )
+      }
+    />
   );
   const navigateWorkspaceShortcut = (
     id: 'workspace.previous' | 'workspace.next' | 'workspace.index',
     key: string,
     code?: string,
   ) => {
-    const entries = projectRows.flatMap((row) => (row.workspace ? [row.workspace] : []));
+    const entries = [
+      ...sidebarPreferences.state.pins.flatMap((pin) =>
+        pin.target.kind === 'workspace'
+          ? projects.flatMap((entry) =>
+              entry.workspaces.filter((workspace) => workspace.id === pin.target.id),
+            )
+          : projectRows.flatMap((row) =>
+              row.project.id === pin.target.id && row.workspace ? [row.workspace] : [],
+            ),
+      ),
+      ...projectRows.flatMap((row) =>
+        !pinnedProjectIds.has(row.project.id) && row.workspace ? [row.workspace] : [],
+      ),
+    ];
     const current = entries.findIndex(
       (workspace) => workspace.id === useAppStore.getState().application?.currentWorkspaceId,
     );
@@ -1683,6 +1867,26 @@ export function WorkspaceSidebar({
           ref={setScrollElement}
           onScrollCapture={() => setOpenAgentCardKey(undefined)}
         >
+          <SidebarPins
+            projects={projects}
+            renderWorkspace={(workspace, entry) => (
+              <ul className="w-full">
+                <WorkspaceAgentSection
+                  workspace={workspace}
+                  project={entry.project}
+                  workspaceExpanded={!collapsedWorkspaces.has(workspace.id)}
+                  region="pins"
+                />
+              </ul>
+            )}
+            renderProject={(entry) =>
+              renderProjectRows(
+                projectRows.filter((row) => row.project.id === entry.project.id),
+                `pinned:${entry.project.id}`,
+                'pins',
+              )
+            }
+          />
           <SidebarGroup>
             <SidebarGroupLabel>{t('navigation.projects')}</SidebarGroupLabel>
             <Button
@@ -1704,93 +1908,11 @@ export function WorkspaceSidebar({
                   {t('navigation.noProjects')}
                 </p>
               ) : (
-                <SidebarVirtualList
-                  scrollRef={scrollRef}
-                  rows={projectRows}
-                  getKey={(row) => row.key}
-                  gap={NAVIGATION_ITEM_GAP}
-                  overscan={1}
-                  onRangeChange={(rows) => {
-                    visibleWorkspaceIds.current = new Set(
-                      rows.flatMap((row) => (row.workspace ? [row.workspace.id] : [])),
-                    );
-                  }}
-                  protectedKeys={[
-                    renameAgent?.workspaceId,
-                    ...(contextAgent
-                      ? useAppStore
-                          .getState()
-                          .workspaceAgentSummaries.filter(
-                            (summary) => workspaceAgentSummaryKey(summary) === contextAgent,
-                          )
-                          .map((summary) => summary.workspaceId)
-                      : []),
-                  ].filter((id): id is Workspace['id'] => Boolean(id))}
-                  estimateSize={(row) => {
-                    if (!row.workspace) return 32;
-                    if (!row.expanded) return 0;
-                    const navigation = useAgentNavigation.getState().workspaces[row.workspace.id];
-                    if (collapsedWorkspaces.has(row.workspace.id))
-                      return navigation?.active.length ? 68 : 36;
-                    const estimatedRows = agentNavigationEstimatedRowCount(
-                      navigation ?? EMPTY_AGENT_NAVIGATION,
-                    );
-                    return 36 + estimatedRows * 28;
-                  }}
-                  renderRow={(row) =>
-                    row.workspace ? (
-                      <SidebarDisclosure
-                        id={`project-workspace-${row.workspace.id}`}
-                        expanded={row.expanded}
-                      >
-                        <ul className="ml-1.5 w-[calc(100%-0.375rem)] pb-2">
-                          <WorkspaceAgentSection
-                            workspace={row.workspace}
-                            project={row.project}
-                            workspaceExpanded={!collapsedWorkspaces.has(row.workspace.id)}
-                          />
-                        </ul>
-                      </SidebarDisclosure>
-                    ) : (
-                      <ProjectNavigationRow
-                        project={projects.find(({ project }) => project.id === row.project.id)!}
-                        expanded={row.expanded}
-                        automaticIcon={automaticProjectIcons[row.project.id]}
-                        onToggle={() => toggleProject(row.project.id)}
-                        onEdit={() => {
-                          const entry = projects.find(
-                            ({ project }) => project.id === row.project.id,
-                          )!;
-                          setEditProject(entry);
-                          setProjectName(entry.project.name);
-                          setProjectIconPreference(entry.project.iconPreference);
-                          setManagementError(undefined);
-                        }}
-                        onAddCommand={() => {
-                          setCommandProject(
-                            projects.find(({ project }) => project.id === row.project.id)!,
-                          );
-                          setCommandEditor({ mode: 'create' });
-                        }}
-                        onRemove={() =>
-                          void openProjectRemove(
-                            projects.find(({ project }) => project.id === row.project.id)!,
-                          )
-                        }
-                        onCreateWorkspace={() =>
-                          void openWorkspaceCreate(
-                            projects.find(({ project }) => project.id === row.project.id)!,
-                          )
-                        }
-                        onBindSsh={() =>
-                          setBindSshProject(
-                            projects.find(({ project }) => project.id === row.project.id)!,
-                          )
-                        }
-                      />
-                    )
-                  }
-                />
+                renderProjectRows(
+                  projectRows.filter((row) => !pinnedProjectIds.has(row.project.id)),
+                  'projects',
+                  'tree',
+                )
               )}
               {agentSummariesError ? (
                 <div className="flex items-center gap-2 px-2 py-1 text-xs text-muted-foreground">

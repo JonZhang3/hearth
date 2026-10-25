@@ -287,6 +287,7 @@ export const ChatAgentUpdatedEventSchema = z.object({
 export type ChatAgentUpdatedEvent = z.infer<typeof ChatAgentUpdatedEventSchema>;
 
 export const RuntimeEventSchema = z.union([
+  z.object({ type: z.literal('sidebar.changed') }),
   SshConnectionEventSchema,
   ChatRemovedEventSchema,
   ProviderRuntimeEventSchema,

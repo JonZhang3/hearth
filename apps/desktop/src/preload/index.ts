@@ -1,3 +1,4 @@
+import type { SidebarState, SidebarPinInput, SidebarMoveInput } from '@hearth/contracts';
 import { AppUpdateSnapshotSchema, type AppUpdateSnapshot } from '@hearth/contracts';
 import type { WindowsHeaderAppearance, WindowsMenuRequestId } from '../window-chrome';
 import type {
@@ -746,6 +747,11 @@ export interface HearthDesktopApi {
   bindProjectHost(input: ProjectHostBindInput): Promise<ProjectWithWorkspaces>;
   syncProjectHost(bindingId: ProjectHostBindingId): Promise<ProjectWithWorkspaces>;
   unbindProjectHost(bindingId: ProjectHostBindingId): Promise<ProjectWithWorkspaces>;
+  /** Reads and changes local Sidebar preferences through the supervised Runtime. */
+  getSidebarState(): Promise<SidebarState>;
+  pinSidebarItem(input: SidebarPinInput): Promise<SidebarState>;
+  moveSidebarItem(input: SidebarMoveInput): Promise<SidebarState>;
+  onSidebarChanged(listener: () => void): () => void;
   updateProject(input: ProjectUpdateInput): Promise<ProjectWithWorkspaces>;
   readProjectIcon(projectId: ProjectId): Promise<ProjectIconImage | null>;
   inspectProjectRemoval(projectId: ProjectId): Promise<ProjectRemoveInspection>;
@@ -1429,6 +1435,14 @@ const desktopApi: HearthDesktopApi = {
   bindProjectHost: (input) => ipcRenderer.invoke('hearth:project:host-bind', input),
   syncProjectHost: (bindingId) => ipcRenderer.invoke('hearth:project:host-sync', bindingId),
   unbindProjectHost: (bindingId) => ipcRenderer.invoke('hearth:project:host-unbind', bindingId),
+  getSidebarState: () => ipcRenderer.invoke('hearth:sidebar:get'),
+  pinSidebarItem: (input) => ipcRenderer.invoke('hearth:sidebar:pin', input),
+  moveSidebarItem: (input) => ipcRenderer.invoke('hearth:sidebar:move', input),
+  onSidebarChanged: (listener) => {
+    const handler = () => listener();
+    ipcRenderer.on('hearth:sidebar:changed', handler);
+    return () => ipcRenderer.removeListener('hearth:sidebar:changed', handler);
+  },
   updateProject: (input) => ipcRenderer.invoke('hearth:project:update', input),
   readProjectIcon: (projectId) => ipcRenderer.invoke('hearth:project:icon-read', { projectId }),
   inspectProjectRemoval: (projectId) =>

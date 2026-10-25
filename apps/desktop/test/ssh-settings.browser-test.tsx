@@ -52,6 +52,10 @@ Object.defineProperty(window, 'hearth', {
   configurable: true,
   value: {
     getPlatform: () => 'darwin',
+    getSidebarState: async () => ({ projectOrder: [], workspaceOrders: {}, pins: [] }),
+    onSidebarChanged: () => () => {},
+    onAgentNavigation: () => () => {},
+    lifecycle: { onRuntimeRestart: () => () => {} },
     sshTargets: {
       passwordlessAuthorizations: async () => [],
       list: async () => [profile],

@@ -809,6 +809,15 @@
     }
   },
   "navigation": {
+    "sidebarUpdateFailed": "サイドバーを更新できませんでした。もう一度お試しください。",
+    "sortStarted": "{{title}} を移動中",
+    "sortEnded": "ドラッグ終了",
+    "sortCanceled": "ドラッグをキャンセルしました",
+    "pinned": "ピン留め",
+    "pin": "ピン留め",
+    "unpin": "ピン留めを解除",
+    "moveUp": "上へ移動",
+    "moveDown": "下へ移動",
     "projectActions": "プロジェクト操作",
     "editProject": "プロジェクトを編集",
     "removeProject": "プロジェクトを削除",

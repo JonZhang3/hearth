@@ -1,3 +1,4 @@
+import { SidebarStorage } from './sidebar-storage.ts';
 import { checkStorageIntegrity } from './storage-maintenance.ts';
 import { visibleFileChangeActivities } from '@hearth/core/file-change-evidence';
 import { TurnDiffStore } from './turn-diff-store.ts';
@@ -265,6 +266,7 @@ export class RuntimeStorage {
   readonly turnDiffs: TurnDiffStore;
   private readonly database: DatabaseSync;
   readonly navigation: ChatNavigationStorage;
+  readonly sidebar: SidebarStorage;
   private readonly agentTimelineBackfilled = new Set<ThreadId>();
 
   private readonly path: string;
@@ -298,6 +300,7 @@ export class RuntimeStorage {
           AND COALESCE(json_extract(snapshot_json, '$.source'), 'user') <> 'agent-notification';
     `);
     this.navigation = new ChatNavigationStorage(this.database);
+    this.sidebar = new SidebarStorage(this.database);
   }
 
   /** Creates the current schema once, without carrying forward any prior version's upgrade path. */
@@ -318,7 +321,7 @@ export class RuntimeStorage {
         .all() as Array<{ version: number }>;
       const unsupportedVersions = appliedVersions
         .map(({ version }) => version)
-        .filter((version) => version < 1 || version > 22);
+        .filter((version) => version < 1 || version > 23);
       if (unsupportedVersions.length > 0) {
         throw new Error(
           `Unsupported Hearth SQLite schema migration version(s): ${unsupportedVersions.join(', ')}.`,
@@ -841,7 +844,30 @@ export class RuntimeStorage {
           INSERT INTO schema_migrations(version, applied_at) VALUES (22, datetime('now'));
         `);
       }
-      if (appliedVersions.length < 22 && this.database.prepare('PRAGMA foreign_key_check').get())
+      if (!appliedVersions.some(({ version }) => version === 23)) {
+        this.database.exec(`
+          CREATE TABLE IF NOT EXISTS sidebar_project_order (id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE, position INTEGER NOT NULL);
+          CREATE TABLE IF NOT EXISTS sidebar_workspace_order (id TEXT PRIMARY KEY REFERENCES workspaces(id) ON DELETE CASCADE, position INTEGER NOT NULL);
+          INSERT OR IGNORE INTO sidebar_project_order(id, position) SELECT id, ROW_NUMBER() OVER (ORDER BY created_at, rowid) FROM projects;
+          INSERT OR IGNORE INTO sidebar_workspace_order(id, position) SELECT id, ROW_NUMBER() OVER (PARTITION BY project_id ORDER BY is_main_worktree DESC, path) FROM workspaces;
+          CREATE TRIGGER IF NOT EXISTS sidebar_project_added AFTER INSERT ON projects BEGIN
+            INSERT INTO sidebar_project_order(id, position) VALUES (NEW.id, (SELECT COALESCE(MAX(position), 0) + 1 FROM sidebar_project_order));
+          END;
+          CREATE TRIGGER IF NOT EXISTS sidebar_workspace_added AFTER INSERT ON workspaces BEGIN
+            INSERT INTO sidebar_workspace_order(id, position) VALUES (NEW.id, (SELECT COALESCE(MAX(position), 0) + 1 FROM sidebar_workspace_order));
+          END;
+          CREATE TABLE IF NOT EXISTS sidebar_pins (
+            kind TEXT NOT NULL, target_id TEXT NOT NULL, position INTEGER NOT NULL,
+            project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
+            workspace_id TEXT REFERENCES workspaces(id) ON DELETE CASCADE,
+            PRIMARY KEY(kind, target_id),
+            CHECK ((kind = 'project' AND project_id = target_id AND workspace_id IS NULL)
+              OR (kind = 'workspace' AND workspace_id = target_id AND project_id IS NULL))
+          );
+          INSERT INTO schema_migrations(version, applied_at) VALUES (23, datetime('now'));
+        `);
+      }
+      if (appliedVersions.length < 23 && this.database.prepare('PRAGMA foreign_key_check').get())
         throw new Error('Hearth SQLite migration left invalid foreign key references.');
       this.database.exec('COMMIT');
     } catch (error) {
