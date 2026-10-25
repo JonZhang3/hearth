@@ -30,23 +30,7 @@ export function updateLabelKey(snapshot: AppUpdateSnapshot) {
 /** Keeps update progress local so the workspace tree never subscribes to download ticks. */
 export function AppUpdateButton() {
   const { t } = useTranslation();
-  const currentSnapshot = useAppUpdates((state) => state.snapshot);
-  // Temporary development preview of download progress without network activity.
-  const preview = import.meta.env.DEV && currentSnapshot?.mode === 'disabled';
-  const snapshot: AppUpdateSnapshot | null = preview
-    ? {
-        ...currentSnapshot,
-        mode: 'automatic',
-        phase: 'downloading',
-        version: currentSnapshot.currentVersion,
-        progress: {
-          percent: 42,
-          transferred: 42_000_000,
-          total: 100_000_000,
-          bytesPerSecond: 2_000_000,
-        },
-      }
-    : currentSnapshot;
+  const snapshot = useAppUpdates((state) => state.snapshot);
   if (
     !snapshot ||
     !snapshot.version ||
