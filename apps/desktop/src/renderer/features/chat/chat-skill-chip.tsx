@@ -11,19 +11,19 @@ export function ChatSkillChip({ invocation }: { invocation: string }) {
       title={`/${invocation}`}
       contentEditable={false}
       spellCheck={false}
-      className="not-prose inline-flex max-w-full select-none items-center gap-1 rounded-md bg-primary px-1.5 py-0.5 align-middle text-[length:var(--ui-font-size)] leading-none text-primary-foreground"
+      className="not-prose inline-flex max-w-full select-none items-baseline gap-1 rounded-md bg-primary px-1.5 py-0.5 align-baseline text-[length:var(--ui-font-size)] leading-none text-primary-foreground"
     >
       {plugin?.icon ? (
         <img
           src={plugin.icon}
           alt=""
           draggable={false}
-          className="m-0 size-[1em] shrink-0 rounded-sm object-cover"
+          className="m-0 size-[1em] shrink-0 self-center rounded-sm object-cover"
         />
       ) : (
         <HugeiconsIcon
           icon={plugin ? PuzzleIcon : BookOpen02Icon}
-          className="size-[1em] shrink-0"
+          className="size-[1em] shrink-0 self-center"
           strokeWidth={2}
           aria-hidden="true"
         />

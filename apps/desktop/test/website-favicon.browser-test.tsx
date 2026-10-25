@@ -8,6 +8,7 @@ import '../src/renderer/index.css';
 
 const root = createRoot(document.getElementById('root')!);
 const calls = new Map<string, number>();
+let resolveTitle: ((result: { title: string } | null) => void) | undefined;
 const icon =
   'data:image/svg+xml;base64,' +
   btoa(
@@ -32,6 +33,10 @@ Object.assign(window, {
             : icon,
       };
     },
+    readWebsiteTitle: () =>
+      new Promise<{ title: string } | null>((resolve) => {
+        resolveTitle = resolve;
+      }),
   },
 });
 const onOpenFile = () => {};
@@ -134,6 +139,45 @@ async function run() {
     'Failed image retried on remount',
   );
   assert(calls.get('https://example.com') === 1, 'Failed image triggered another bridge read');
+  document.getElementById('root')!.style.width = '240px';
+  for (const title of [
+    null,
+    'A long website title that should continue along the surrounding text and wrap naturally',
+  ]) {
+    const url = `https://example.com/long/path/with/many/segments/and-details?query=${title ? 'title' : 'missing'}`;
+    render(`请查看 ${url} 然后继续。`, true);
+    await wait(() => !!document.querySelector('[aria-busy="true"]'));
+    const assertFlow = () => {
+      const link = document.querySelector('.markdown-website-link')!;
+      const paragraph = link.closest('p')!;
+      const range = document.createRange();
+      range.selectNodeContents(paragraph.firstChild!);
+      const before = range.getBoundingClientRect();
+      range.selectNodeContents(link.querySelector('.markdown-inline-link-label')!);
+      const lines = [...range.getClientRects()].filter((rect) => rect.width > 0);
+      assert(Math.abs(lines[0]!.top - before.top) < 1, 'Website label left the current text line');
+      assert(new Set(lines.map((rect) => rect.top)).size > 1, 'Long website label did not wrap');
+      assert(
+        paragraph.scrollWidth <= paragraph.clientWidth,
+        'Website label overflowed the message',
+      );
+      const icon = link.querySelector('.website-link-icon')!.getBoundingClientRect();
+      assert(
+        icon.top < lines[0]!.bottom && icon.bottom > lines[0]!.top,
+        'Website icon left the first line',
+      );
+    };
+    for (const size of [11, 14, 16]) {
+      document.documentElement.style.setProperty('--ui-font-size', `${size}px`);
+      await new Promise(requestAnimationFrame);
+      assertFlow();
+    }
+    resolveTitle!(title ? { title } : null);
+    await wait(() => !document.querySelector('[aria-busy="true"]'));
+    await new Promise(requestAnimationFrame);
+    assertFlow();
+  }
+  document.documentElement.style.removeProperty('--ui-font-size');
   console.log('WEBSITE_FAVICON:PASS ' + JSON.stringify(Object.fromEntries(calls)));
 }
 run().catch((error) => console.log('WEBSITE_FAVICON:FAIL ' + error.stack));

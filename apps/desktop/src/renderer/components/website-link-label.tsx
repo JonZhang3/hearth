@@ -54,7 +54,9 @@ export function WebsiteLinkLabel({
       {title ? (
         <span className="website-link-title">{title}</span>
       ) : (
-        <span className={loading ? 't-shimmer' : undefined} data-text={loading ? text : undefined}>
+        <span
+          className={loading ? 'website-link-url t-shimmer' : url ? 'website-link-url' : undefined}
+        >
           {children}
         </span>
       )}

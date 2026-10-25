@@ -606,9 +606,9 @@ function InlineChatReference({ context }: { context: ChatContext }) {
   return (
     <span
       title={context.label}
-      className="not-prose inline-flex max-w-full items-center gap-1 align-middle font-mono text-[length:var(--ui-font-size)] leading-none text-primary"
+      className="not-prose inline-flex max-w-full items-baseline gap-1 align-baseline font-mono text-[length:var(--ui-font-size)] leading-none text-primary"
     >
-      <HugeiconsIcon icon={Attachment01Icon} className="size-[1em] shrink-0" aria-hidden="true" />
+      <HugeiconsIcon icon={Attachment01Icon} className="size-[1em] shrink-0 self-center" aria-hidden="true" />
       <span className="max-w-[30ch] truncate">{context.label}</span>
     </span>
   );
@@ -771,7 +771,7 @@ function MarkdownFileTag({
               onFocus={() => setPathOpen(true)}
               onBlur={() => setPathOpen(false)}
               className={cn(
-                'markdown-inline-link markdown-file-link not-prose items-center border-0 bg-transparent p-0 align-middle text-[length:var(--ui-font-size)]',
+                'markdown-inline-link markdown-file-link not-prose items-baseline border-0 bg-transparent p-0 align-baseline text-[length:var(--ui-font-size)]',
                 inlineCode && 'font-mono',
               )}
             >
