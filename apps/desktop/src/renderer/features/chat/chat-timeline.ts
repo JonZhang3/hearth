@@ -71,7 +71,13 @@ export type ChatTimelineRow =
       hidden: ChatFoldedTimelineRow[];
     }
   | { id: string; type: 'working'; createdAt: string; ordinal: number; startedAt: string }
-  | { id: string; type: 'thinking'; createdAt: string; ordinal: number };
+  | {
+      id: string;
+      type: 'thinking';
+      status: 'thinking' | 'waitingForAgents' | 'stopping';
+      createdAt: string;
+      ordinal: number;
+    };
 
 export interface ChatTimelineOptions {
   /** Group settled progress below the response; the main Chat can dock active tasks. */
@@ -678,17 +684,33 @@ export function buildChatTimeline(
         (row) =>
           row.type === 'message' &&
           row.value.role === 'assistant' &&
-          row.value.stream !== 'reasoning' &&
           row.value.status === 'streaming' &&
           Boolean(row.value.content.trim()) &&
           (row.value.turnId
             ? row.value.turnId === snapshot.thread.activeTurnId
             : row.ordinal > (rows[lastUserIndex]?.ordinal ?? -1)),
       );
-    if (!hasPendingInteraction && !hasStreamingResponse)
+    const hasRunningCompaction = snapshot.activities.some(
+      (activity) => activity.kind === 'compaction' && activity.status === 'running',
+    );
+    const phase = snapshot.thread.agentTurn?.phase;
+    const status =
+      phase === 'stopping'
+        ? 'stopping'
+        : phase === 'waiting-agents'
+          ? 'waitingForAgents'
+          : 'thinking';
+    // Explicit lifecycle phases remain visible while buffered output or interactions settle.
+    if (
+      status === 'stopping' ||
+      (!hasPendingInteraction &&
+        !hasRunningCompaction &&
+        (status === 'waitingForAgents' || !hasStreamingResponse))
+    )
       thinkingRow = {
         id: 'thinking:active-turn',
         type: 'thinking',
+        status,
         createdAt: startedAt,
         ordinal: (ordered.at(-1)?.ordinal ?? ordinal) + 0.01,
       };
@@ -811,7 +833,9 @@ function reconcileTimelineRow(
   if (next.type === 'working' && previous.type === 'working')
     return previous.startedAt === next.startedAt ? previous : next;
   if (next.type === 'thinking' && previous.type === 'thinking') {
-    return previous.createdAt === next.createdAt && previous.ordinal === next.ordinal
+    return previous.status === next.status &&
+      previous.createdAt === next.createdAt &&
+      previous.ordinal === next.ordinal
       ? previous
       : next;
   }

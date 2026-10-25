@@ -205,35 +205,40 @@ describe('Chat Timeline', () => {
     expect(buildChatTimeline(value)).toEqual([]);
   });
 
-  test('keeps automatic compaction inside its active Turn', () => {
-    const value = snapshot('running');
-    value.activities = [
-      ChatActivitySchema.parse({
-        id: 'automatic-compaction',
-        threadId,
-        turnId,
-        ordinal: 1,
-        kind: 'compaction',
-        eventType: 'context.compaction.started',
-        status: 'running',
-        title: 'Compacting context',
-        payload: { trigger: 'auto' },
-        createdAt: '2026-09-04T00:00:01.000Z',
-        updatedAt: '2026-09-04T00:00:01.000Z',
-      }),
-    ];
+  test.each(['done', 'failed', 'resolved'] as const)(
+    'hides thinking during automatic compaction and restores it after %s',
+    (status) => {
+      const value = snapshot('running');
+      value.activities = [
+        ChatActivitySchema.parse({
+          id: 'automatic-compaction',
+          threadId,
+          turnId,
+          ordinal: 1,
+          kind: 'compaction',
+          eventType: 'context.compaction.started',
+          status: 'running',
+          title: 'Compacting context',
+          payload: { trigger: 'auto' },
+          createdAt: '2026-09-04T00:00:01.000Z',
+          updatedAt: '2026-09-04T00:00:01.000Z',
+        }),
+      ];
 
-    expect(buildChatTimeline(value).map(({ type }) => type)).toEqual([
-      'working',
-      'activity',
-      'thinking',
-    ]);
-    expect(
-      buildChatTimeline(value).find(
-        (row) => row.type === 'activity' && row.value.kind === 'compaction',
-      ),
-    ).toMatchObject({ value: { turnId } });
-  });
+      const project = createChatTimelineProjector();
+      expect(project(value).map(({ type }) => type)).toEqual(['working', 'activity']);
+      expect(
+        buildChatTimeline(value).find(
+          (row) => row.type === 'activity' && row.value.kind === 'compaction',
+        ),
+      ).toMatchObject({ value: { turnId } });
+      const settled = {
+        ...value,
+        activities: value.activities.map((activity) => ({ ...activity, status })),
+      };
+      expect(project(settled).at(-1)?.type).toBe('thinking');
+    },
+  );
 
   test('keeps one stable group identity while adjacent tools append and complete', () => {
     const value = snapshot('running');
@@ -1047,6 +1052,9 @@ describe('Chat Timeline', () => {
       stream: 'reasoning',
       content: 'Inspect files',
     });
+    expect(thinking()).toHaveLength(0);
+    value.messages = value.messages.map((message) => ({ ...message, status: 'done' }));
+    expect(thinking()).toHaveLength(1);
     value.activities = [
       ChatActivitySchema.parse({
         id: 'tool',
@@ -1099,6 +1107,54 @@ describe('Chat Timeline', () => {
     ];
     value.thread.activeTurnId = TurnIdSchema.parse('continuation');
     expect(buildChatTimeline(value).at(-1)?.type).toBe('thinking');
+  });
+
+  test('updates the waiting label when only the logical Turn phase changes', () => {
+    const value = snapshot('running');
+    const project = createChatTimelineProjector();
+    const projectPhase = (
+      phase: 'provider-running' | 'waiting-agents' | 'continuation-running' | 'stopping',
+    ) =>
+      project({
+        ...value,
+        thread: { ...value.thread, agentTurn: { logicalTurnId: turnId, phase } },
+      }).find((row) => row.type === 'thinking');
+
+    const initial = projectPhase('provider-running');
+    expect(initial).toMatchObject({ status: 'thinking' });
+    expect(projectPhase('waiting-agents')).toMatchObject({ status: 'waitingForAgents' });
+    expect(projectPhase('continuation-running')).toMatchObject({ status: 'thinking' });
+    expect(projectPhase('stopping')).toMatchObject({ status: 'stopping' });
+    expect(projectPhase('stopping')).toBe(projectPhase('stopping'));
+    expect(
+      project({ ...value, thread: { ...value.thread, status: 'interrupted' } }).some(
+        (row) => row.type === 'thinking',
+      ),
+    ).toBe(false);
+  });
+
+  test('keeps explicit lifecycle feedback visible while streamed output settles', () => {
+    const value = snapshot('running');
+    value.messages = [
+      ChatMessageSchema.parse({
+        id: 'buffered-response',
+        threadId,
+        turnId,
+        ordinal: 1,
+        role: 'assistant',
+        content: 'Working',
+        status: 'streaming',
+        createdAt: value.thread.createdAt,
+        updatedAt: value.thread.updatedAt,
+      }),
+    ];
+    for (const phase of ['waiting-agents', 'stopping'] as const) {
+      value.thread = { ...value.thread, agentTurn: { logicalTurnId: turnId, phase } };
+      expect(buildChatTimeline(value).at(-1)).toMatchObject({
+        type: 'thinking',
+        status: phase === 'stopping' ? 'stopping' : 'waitingForAgents',
+      });
+    }
   });
 
   test('does not render a tool group when a Turn has no tool activity', () => {

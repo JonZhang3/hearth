@@ -1060,6 +1060,8 @@
     "closeDescription": "關閉此分頁將中斷進行中的回應或待處理互動。Thread 和訊息仍會保留。",
     "stopAndClose": "停止並關閉",
     "thinking": "正在思考…",
+    "waitingForAgents": "等待子智能體完成…",
+    "stopping": "正在停止…",
     "processing": "處理中…",
     "workingFor": "已工作 {{duration}}",
     "worked": "已完成",

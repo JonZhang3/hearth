@@ -13,6 +13,7 @@ function sameTurn(a: ChatThreadSnapshot, b: ChatThreadSnapshot): boolean {
     a.thread.status === b.thread.status &&
     a.thread.activeTurnId === b.thread.activeTurnId &&
     a.thread.agentTurn?.logicalTurnId === b.thread.agentTurn?.logicalTurnId &&
+    a.thread.agentTurn?.phase === b.thread.agentTurn?.phase &&
     (left === right ||
       Boolean(
         left &&

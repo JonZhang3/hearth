@@ -1865,7 +1865,7 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
                   ) : row.type === 'thinking' ? (
                     <div className="flex h-8 items-center text-sm text-muted-foreground">
                       <ThinkingShimmer className="font-normal">
-                        {t('chat.thinking')}
+                        {t(`chat.${row.status}`)}
                       </ThinkingShimmer>
                     </div>
                   ) : row.type === 'turn-fold' ? (
@@ -4252,7 +4252,7 @@ export function ReadOnlyChatTimeline({
               <WorkingRow startedAt={row.startedAt} />
             ) : row.type === 'thinking' ? (
               <div className="flex h-8 items-center text-sm text-muted-foreground">
-                <ThinkingShimmer className="font-normal">{t('chat.thinking')}</ThinkingShimmer>
+                <ThinkingShimmer className="font-normal">{t(`chat.${row.status}`)}</ThinkingShimmer>
               </div>
             ) : row.type === 'turn-fold' ? (
               <>

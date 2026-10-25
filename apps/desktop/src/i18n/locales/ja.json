@@ -1060,6 +1060,8 @@
     "closeDescription": "このタブを閉じると、実行中の応答または保留中の操作が中断されます。Thread とメッセージは保持されます。",
     "stopAndClose": "停止して閉じる",
     "thinking": "考えています…",
+    "waitingForAgents": "サブエージェントの完了を待っています…",
+    "stopping": "停止しています…",
     "processing": "処理中…",
     "workingFor": "{{duration}} 作業中",
     "worked": "作業完了",
