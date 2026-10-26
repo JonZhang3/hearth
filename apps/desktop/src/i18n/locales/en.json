@@ -802,10 +802,10 @@
       "newChat": "New Chat",
       "newTerminal": "New Terminal",
       "newBrowser": "New Browser",
-      "settings": "Open Settings",
+      "settings": "Settings",
       "toggleSidebar": "Toggle Sidebar",
-      "fileExplorer": "Open File Explorer",
-      "sourceControl": "Open Source Control"
+      "fileExplorer": "File Explorer",
+      "sourceControl": "Source Control"
     }
   },
   "navigation": {

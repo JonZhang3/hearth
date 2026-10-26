@@ -802,10 +802,10 @@
       "newChat": "新聊天",
       "newTerminal": "新终端",
       "newBrowser": "新浏览器",
-      "settings": "打开设置",
+      "settings": "设置",
       "toggleSidebar": "切换侧边栏",
-      "fileExplorer": "打开文件资源管理器",
-      "sourceControl": "打开源代码管理"
+      "fileExplorer": "文件资源管理器",
+      "sourceControl": "源代码管理"
     }
   },
   "navigation": {

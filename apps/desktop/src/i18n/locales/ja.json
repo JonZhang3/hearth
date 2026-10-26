@@ -802,10 +802,10 @@
       "newChat": "新しい Chat",
       "newTerminal": "新しい Terminal",
       "newBrowser": "新しい Browser",
-      "settings": "設定を開く",
+      "settings": "設定",
       "toggleSidebar": "サイドバーを切り替える",
-      "fileExplorer": "ファイルエクスプローラーを開く",
-      "sourceControl": "ソース管理を開く"
+      "fileExplorer": "ファイルエクスプローラー",
+      "sourceControl": "ソース管理"
     }
   },
   "navigation": {

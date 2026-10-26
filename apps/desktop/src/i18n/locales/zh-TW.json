@@ -802,10 +802,10 @@
       "newChat": "新增 Chat",
       "newTerminal": "新增 Terminal",
       "newBrowser": "新增 Browser",
-      "settings": "開啟設定",
+      "settings": "設定",
       "toggleSidebar": "切換側邊欄",
-      "fileExplorer": "開啟檔案總管",
-      "sourceControl": "開啟原始碼控制"
+      "fileExplorer": "檔案總管",
+      "sourceControl": "原始碼控制"
     }
   },
   "navigation": {
