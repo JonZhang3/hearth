@@ -314,7 +314,7 @@ function SortableModelRow({
       <div
         ref={setNodeRef}
         className={cn(
-          'flex h-full w-full items-center gap-3 px-1 hover:bg-state-hover',
+          'flex h-full w-full items-center gap-3 rounded-lg px-1 hover:bg-state-hover',
           showDivider && 'border-b border-edge',
           isDragging && 'relative z-10 opacity-30',
         )}
@@ -374,7 +374,7 @@ function HiddenModelRow({
     >
       <div
         className={cn(
-          'flex h-full w-full items-center gap-3 bg-well px-1 text-muted-foreground hover:bg-state-hover',
+          'flex h-full w-full items-center gap-3 rounded-lg bg-well px-1 text-muted-foreground hover:bg-state-hover',
           showDivider && 'border-b border-edge',
         )}
         role="listitem"
@@ -407,7 +407,7 @@ function HiddenModelsSeparator({
       style={{ height: MODEL_ROW_HEIGHT, transform: `translateY(${start}px)` }}
     >
       <Button
-        className="h-full w-full justify-between rounded-none px-1 font-normal text-muted-foreground hover:bg-state-hover"
+        className="h-full w-full justify-between rounded-lg px-1 font-normal text-muted-foreground hover:bg-state-hover"
         variant="ghost"
         aria-expanded={expanded}
         onClick={onToggle}
@@ -528,12 +528,7 @@ function ModelAction({
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label={label}
-          onClick={onClick}
-        >
+        <Button variant="ghost" size="icon-sm" aria-label={label} onClick={onClick}>
           {children}
         </Button>
       </TooltipTrigger>

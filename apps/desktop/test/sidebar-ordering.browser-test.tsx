@@ -452,6 +452,8 @@ async function run() {
   localStorage.removeItem('hearth-sidebar-collapsed-workspaces');
   let selectedChat = '';
   let selectedWorkspace = '';
+  let searchOpens = 0;
+  let settingsOpens = 0;
   root.render(
     <TooltipProvider>
       <SidebarProvider style={{ '--sidebar-width': '300px' } as React.CSSProperties}>
@@ -459,7 +461,7 @@ async function run() {
           isMac
           projects={actualProjects}
           application={application}
-          onOpenSearch={() => {}}
+          onOpenSearch={() => searchOpens++}
           onAddProject={() => {}}
           onSelectWorkspace={(workspace) => {
             navigation++;
@@ -469,13 +471,42 @@ async function run() {
             selectedChat = id;
           }}
           onShowStandaloneChat={() => {}}
-          onOpenSettings={() => {}}
+          onOpenSettings={() => settingsOpens++}
         />
         <Toaster />
       </SidebarProvider>
     </TooltipProvider>,
   );
   await wait(450);
+  // Full-width navigation actions must share list-row geometry even when built with Button.
+  const searchButton = document.querySelector<HTMLButtonElement>('[data-sidebar="header"] button')!;
+  const settingsButton = document.querySelector<HTMLButtonElement>(
+    '[data-sidebar="footer"] button',
+  )!;
+  const navigationRow = row('pins:project:p-0').querySelector<HTMLElement>(
+    '[data-sidebar="menu-button"]',
+  )!;
+  const rowRadius = getComputedStyle(navigationRow).borderRadius;
+  for (const button of [searchButton, settingsButton]) {
+    assert(
+      getComputedStyle(button).borderRadius === rowRadius,
+      'Sidebar navigation actions share the list-row radius',
+    );
+    button.focus();
+    assert(
+      document.activeElement === button,
+      'Sidebar navigation action remains keyboard focusable',
+    );
+    assert(
+      getComputedStyle(button).borderRadius === rowRadius,
+      'Focused navigation action retains the list-row radius',
+    );
+    button.click();
+  }
+  assert(
+    searchOpens === 1 && settingsOpens === 1,
+    'Sidebar Search and Settings retain independent actions',
+  );
   const pinnedGroup = () => row('pins:project:p-0')!.closest('[data-sidebar="group"]')!;
   assert(!row('tree:project:p-0'), 'Pinned Project is absent from Projects');
   assert(

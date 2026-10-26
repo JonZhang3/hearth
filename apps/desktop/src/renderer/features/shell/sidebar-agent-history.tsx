@@ -134,7 +134,7 @@ export function VirtualAgentRows({
               role="group"
               aria-label={t('navigation.expandAgents')}
               tabIndex={-1}
-              className="mr-1.5 ml-4 flex h-7 items-center justify-between rounded-full focus-ring-inset"
+              className="mr-1.5 ml-4 flex h-7 items-center justify-between rounded-lg focus-ring-inset"
             >
               {canExpand || navigation.error ? (
                 <Button

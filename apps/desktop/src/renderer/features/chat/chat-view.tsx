@@ -3340,7 +3340,7 @@ function ToolActivityGroup({
       <div className="chat-tool-tree-header" data-tree-visible={open || undefined}>
         <button
           type="button"
-          className="flex min-h-6 w-full items-center gap-1.5 rounded-md px-0.5 py-0.5 text-left text-muted-foreground transition-colors duration-150 hover:bg-state-hover hover:text-foreground focus-ring-inset"
+          className="flex min-h-6 w-full items-center gap-1.5 rounded-lg px-0.5 py-0.5 text-left text-muted-foreground transition-colors duration-150 hover:bg-state-hover hover:text-foreground focus-ring-inset"
           aria-controls={open ? detailsId : undefined}
           aria-expanded={expanded}
           aria-label={summary.failed ? `${label}, ${t('chatResponse.failed')}` : label}
@@ -3765,7 +3765,7 @@ const ToolActivityRow = memo(function ToolActivityRow({
             : undefined
         }
         className={cn(
-          'flex min-h-7 w-full min-w-0 items-center gap-1.5 rounded-md px-0.5 py-0.5 text-left leading-5',
+          'flex min-h-7 w-full min-w-0 items-center gap-1.5 rounded-lg px-0.5 py-0.5 text-left leading-5',
           expandable && 'cursor-pointer hover:bg-state-hover focus-ring-inset',
         )}
       >
@@ -3972,7 +3972,7 @@ function CommandActivityRows({
                 event.preventDefault();
                 toggleAction(disclosureId);
               }}
-              className="flex min-h-7 w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-0.5 py-0.5 text-left hover:bg-state-hover focus-ring-inset"
+              className="flex min-h-7 w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-lg px-0.5 py-0.5 text-left hover:bg-state-hover focus-ring-inset"
             >
               <span className="flex shrink-0 items-center gap-1.5 rounded-md text-left">
                 <span className="flex size-6 shrink-0 items-center justify-center">

@@ -1494,7 +1494,7 @@ function BrowserEmptyState({
                   type="button"
                   variant="ghost"
                   onClick={() => onOpen(server.url)}
-                  className="h-auto w-full justify-start gap-3 rounded-none px-3 py-3 text-left"
+                  className="h-auto w-full justify-start gap-3 rounded-lg px-3 py-3 text-left"
                 >
                   <HugeiconsIcon
                     icon={Globe02Icon}
@@ -1543,7 +1543,7 @@ function BrowserLinkGroup({
         {entries.map((entry) => (
           <div
             key={entry.url}
-            className="group flex items-center hover:bg-state-hover focus-within:bg-state-hover"
+            className="group flex items-center rounded-lg hover:bg-state-hover focus-within:bg-state-hover"
           >
             <Button
               type="button"

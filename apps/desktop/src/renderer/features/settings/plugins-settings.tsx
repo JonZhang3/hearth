@@ -175,11 +175,11 @@ export function PluginsSettings() {
                       key={plugin.id}
                       id={`plugin-${plugin.id}`}
                       tabIndex={-1}
-                      className="-mx-3 flex min-w-0 scroll-mt-24 items-center gap-3 rounded-2xl px-3 py-3 outline-none hover:bg-state-hover focus-visible:bg-state-hover"
+                      className="-mx-3 flex min-w-0 scroll-mt-24 items-center gap-3 rounded-lg px-3 py-3 outline-none hover:bg-state-hover focus-visible:bg-state-hover"
                     >
                       <button
                         type="button"
-                        className="flex min-w-0 flex-1 items-center gap-3.5 rounded-xl text-left outline-none focus-visible:bg-state-hover"
+                        className="flex min-w-0 flex-1 items-center gap-3.5 rounded-lg text-left outline-none focus-visible:bg-state-hover"
                         aria-label={t('settings.plugins.detailsFor', {
                           name: plugin.displayName ?? plugin.name,
                         })}

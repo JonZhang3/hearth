@@ -214,12 +214,12 @@ export function ScriptsControl({
                   <div
                     key={script.id}
                     data-script-row={script.id}
-                    className="flex items-center gap-1 rounded-full pr-1 hover:bg-state-hover has-[:focus-visible]:bg-state-hover group-hover/scripts-popover:[&:not(:hover)]:bg-transparent"
+                    className="flex items-center gap-1 rounded-lg pr-1 hover:bg-state-hover has-[:focus-visible]:bg-state-hover group-hover/scripts-popover:[&:not(:hover)]:bg-transparent"
                   >
                     <button
                       type="button"
                       data-script-primary
-                      className="focus-ring-inset flex min-h-12 min-w-0 flex-1 items-center gap-2 rounded-full px-2.5 py-1.5 text-left text-sm disabled:pointer-events-none disabled:opacity-50"
+                      className="focus-ring-inset flex min-h-12 min-w-0 flex-1 items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm disabled:pointer-events-none disabled:opacity-50"
                       disabled={busy}
                       aria-busy={busy || undefined}
                       onClick={() => {

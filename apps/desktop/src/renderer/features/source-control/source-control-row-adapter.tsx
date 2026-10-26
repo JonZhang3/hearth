@@ -129,7 +129,7 @@ function renderSourceControlRowSlot(labels: SourceControlRowLabels) {
   return (
     <div
       data-slot="source-control-tree-item"
-      className="group relative flex h-8 w-full min-w-0 items-center gap-1 overflow-hidden whitespace-nowrap rounded-full pe-4 text-sm transition-colors hover:bg-state-hover"
+      className="group relative flex h-8 w-full min-w-0 items-center gap-1 overflow-hidden whitespace-nowrap rounded-lg pe-4 text-sm transition-colors hover:bg-state-hover"
     >
       <span
         data-row-chevron
@@ -158,7 +158,7 @@ function renderSourceControlRowSlot(labels: SourceControlRowLabels) {
       <span data-row-status className="w-4 shrink-0 text-center text-xs font-medium" />
       <span
         data-row-actions
-        className="pointer-events-auto absolute inset-y-0 right-2 flex items-center rounded-r-full bg-state-hover-solid px-1 opacity-100 transition-opacity can-hover:pointer-events-none can-hover:opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100"
+        className="pointer-events-auto absolute inset-y-0 right-2 flex items-center rounded-r-lg bg-state-hover-solid px-1 opacity-100 transition-opacity can-hover:pointer-events-none can-hover:opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100"
       >
         <SourceControlRowAction action="delete" icon={Delete02Icon} label={labels.delete} />
         <SourceControlRowAction action="discard" icon={Undo02Icon} label={labels.discard} />

@@ -340,7 +340,7 @@ export function CommitHistoryRow({
     return (
       <button
         type="button"
-        className="flex h-full w-full min-w-0 items-center rounded-full text-left hover:bg-state-hover"
+        className="flex h-full w-full min-w-0 items-center rounded-lg text-left hover:bg-state-hover"
         onClick={() => onOpenFile(row)}
       >
         <HistoryGraphSvg lanes={row.lanes} metrics={metrics} />
@@ -377,7 +377,7 @@ export function CommitHistoryRow({
     return (
       <button
         type="button"
-        className="flex h-full w-full min-w-0 items-center rounded-full text-left hover:bg-state-hover"
+        className="flex h-full w-full min-w-0 items-center rounded-lg text-left hover:bg-state-hover"
         aria-expanded={row.expanded}
         onClick={() => onToggle(row)}
       >
@@ -436,7 +436,7 @@ export function CommitHistoryRow({
     return (
       <button
         type="button"
-        className="flex h-full w-full min-w-0 items-center rounded-full text-left text-muted-foreground hover:bg-state-hover"
+        className="flex h-full w-full min-w-0 items-center rounded-lg text-left text-muted-foreground hover:bg-state-hover"
         onClick={() => onToggle(row)}
         aria-expanded={expanded}
       >
@@ -462,7 +462,7 @@ export function CommitHistoryRow({
     <button
       type="button"
       className={cn(
-        'flex h-full w-full min-w-0 items-center rounded-full text-left hover:bg-state-hover',
+        'flex h-full w-full min-w-0 items-center rounded-lg text-left hover:bg-state-hover',
         contextMenuOpen && 'bg-state-hover',
       )}
       onClick={() => onToggle(row)}

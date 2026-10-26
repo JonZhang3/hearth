@@ -363,7 +363,7 @@ export function SkillsSettings({ inventory, onInventoryChange }: SkillsSettingsP
                 key={skill.id}
                 id={`skill-${skill.id}`}
                 className={cn(
-                  'scroll-mt-24 block w-full border-t border-edge px-4 py-3.5 text-left outline-none first:border-t-0 hover:bg-state-hover focus-visible:bg-state-hover sm:px-5',
+                  'scroll-mt-24 block w-full rounded-lg border-t border-edge px-4 py-3.5 text-left outline-none first:border-t-0 hover:bg-state-hover focus-visible:bg-state-hover sm:px-5',
                   disabled && 'opacity-60',
                 )}
                 onClick={() => setSelectedSkill(skill)}

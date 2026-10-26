@@ -696,8 +696,8 @@ function SourceSection({
       style={sectionStyle}
     >
       {resizeHandle}
-      <div className="flex h-8 shrink-0 items-center bg-background px-1 transition-colors hover:bg-state-hover">
-        <CollapsibleTrigger className="flex h-full min-w-0 flex-1 items-center gap-1 px-1.5 text-left font-medium focus-ring-inset focus-visible:ring-inset">
+      <div className="flex h-8 shrink-0 items-center rounded-lg bg-background px-1 transition-colors hover:bg-state-hover">
+        <CollapsibleTrigger className="flex h-full min-w-0 flex-1 items-center gap-1 rounded-lg px-1.5 text-left font-medium focus-ring-inset focus-visible:ring-inset">
           <span data-slot="source-control-section-chevron">
             <HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={2} className="size-3.5" />
           </span>
@@ -3300,7 +3300,7 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                   return (
                     <ContextMenu>
                       <ContextMenuTrigger asChild>
-                        <div className="flex h-full items-center gap-2 rounded-full px-2 hover:bg-state-hover data-[state=open]:bg-state-hover">
+                        <div className="flex h-full items-center gap-2 rounded-lg px-2 hover:bg-state-hover data-[state=open]:bg-state-hover">
                           <HugeiconsIcon
                             icon={GitBranchIcon}
                             className="size-3.5"
@@ -3592,7 +3592,7 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                         aria-label={
                           item.branch ? `${item.remote.name}/${item.branch}` : item.remote.name
                         }
-                        className="flex h-full w-full items-center gap-2 rounded-full px-2 text-left hover:bg-state-hover data-[state=open]:bg-state-hover focus-ring-inset"
+                        className="flex h-full w-full items-center gap-2 rounded-lg px-2 text-left hover:bg-state-hover data-[state=open]:bg-state-hover focus-ring-inset"
                       >
                         {item.branch ? (
                           <>

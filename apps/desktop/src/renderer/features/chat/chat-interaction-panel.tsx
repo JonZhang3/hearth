@@ -417,7 +417,7 @@ export function ChatInteractionPanel({
                           htmlFor={optionId}
                           data-selected={selected || undefined}
                           className={cn(
-                            'flex cursor-pointer items-start gap-2 rounded-xl px-2.5 py-1.5 transition-colors hover:bg-state-hover',
+                            'flex cursor-pointer items-start gap-2 rounded-lg px-2.5 py-1.5 transition-colors hover:bg-state-hover',
                             selected && 'bg-state-selected',
                             busy && 'pointer-events-none opacity-50',
                           )}
@@ -465,7 +465,7 @@ export function ChatInteractionPanel({
                         tabIndex={selected || (!answer?.selected.length && index === 0) ? 0 : -1}
                         disabled={busy}
                         className={cn(
-                          'group flex w-full items-start gap-2 rounded-xl px-2.5 py-1.5 text-left transition-colors hover:bg-state-hover focus-visible:bg-state-hover focus-visible:outline-none',
+                          'group flex w-full items-start gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-state-hover focus-visible:bg-state-hover focus-visible:outline-none',
                           selected && 'bg-state-selected',
                         )}
                         onClick={() => {

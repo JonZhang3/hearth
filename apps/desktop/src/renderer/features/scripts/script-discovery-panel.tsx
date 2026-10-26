@@ -542,7 +542,7 @@ export function ScriptDiscoveryPanel({
                                 <Separator className="bg-edge" />
                               </div>
                             )}
-                            <div className="flex items-start gap-3 rounded-full px-3 py-2">
+                            <div className="flex items-start gap-3 rounded-lg px-3 py-2">
                               <Checkbox
                                 id={id}
                                 className="self-center"

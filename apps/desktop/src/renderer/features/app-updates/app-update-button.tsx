@@ -122,11 +122,7 @@ export function AppUpdateButton() {
       </TooltipTrigger>
       <TooltipContent side="top" align="end">
         <p>{snapshot.phase === 'available' ? t('appUpdates.available') : label}</p>
-        {progress ? (
-          <p className="tabular-nums">
-            {Math.round(progress.percent)}%
-          </p>
-        ) : null}
+        {progress ? <p className="tabular-nums">{Math.round(progress.percent)}%</p> : null}
         {snapshot.phase === 'error' ? <p>{t('appUpdates.seeSettings')}</p> : null}
       </TooltipContent>
     </Tooltip>
@@ -140,7 +136,7 @@ export function SidebarSettingsActions({ onOpenSettings }: { onOpenSettings(): v
     <div className="flex items-center gap-1">
       <Button
         type="button"
-        className="min-w-0 flex-1 justify-start font-normal"
+        className="min-w-0 flex-1 justify-start rounded-lg font-normal"
         variant="ghost"
         onClick={onOpenSettings}
       >

@@ -83,7 +83,7 @@ function AgentRow({
   const { t } = useTranslation();
   const active = currentAgent && ACTIVE_STATUSES.has(currentAgent.status);
   return (
-    <div className="group flex min-h-11 items-center rounded-md hover:bg-state-hover">
+    <div className="group flex min-h-11 items-center rounded-lg hover:bg-state-hover">
       <button
         type="button"
         className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1.5 text-left focus-ring-inset"

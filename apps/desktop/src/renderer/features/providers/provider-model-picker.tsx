@@ -496,7 +496,7 @@ export function ProviderModelMenuContent({
                       role="option"
                       aria-selected={selectedRow}
                       className={cn(
-                        'flex min-w-0 flex-1 items-center rounded-md px-2 py-2 text-left outline-none hover:bg-state-hover focus-visible:bg-state-hover',
+                        'flex min-w-0 flex-1 items-center rounded-lg px-2 py-2 text-left outline-none hover:bg-state-hover focus-visible:bg-state-hover',
                         row.index === activeIndex && 'bg-state-selected',
                       )}
                       onClick={() => onChoose(item)}

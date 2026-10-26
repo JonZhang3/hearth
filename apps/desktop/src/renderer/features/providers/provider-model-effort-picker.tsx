@@ -626,12 +626,11 @@ function ScreenHeader({
   );
 }
 
-/** Row skin shared by the provider and model lists: pill rows, with the current choice marked by a
- * raised selected fill and the keyboard cursor by the hover layer. Two-line rows use the card radius. */
-function pickerRowClass(selected: boolean, active: boolean, multiline = false) {
+/** Shared list radius; selected fill marks the choice and the hover layer marks keyboard focus. */
+function pickerRowClass(selected: boolean, active: boolean) {
   return cn(
     'flex w-full items-center gap-2 px-3 py-2.5 text-left outline-none transition-press focus-ring-inset active:scale-[0.99]',
-    multiline ? 'rounded-card' : 'rounded-full',
+    'rounded-lg',
     selected
       ? 'bg-state-selected shadow-whisper'
       : active
@@ -865,11 +864,7 @@ function ModelsScreen({
               role="option"
               aria-selected={isSelected}
               {...nav.optionProps(index)}
-              className={pickerRowClass(
-                isSelected,
-                index === nav.activeIndex,
-                Boolean(description),
-              )}
+              className={pickerRowClass(isSelected, index === nav.activeIndex)}
               onClick={() => onChoose(item)}
             >
               <span

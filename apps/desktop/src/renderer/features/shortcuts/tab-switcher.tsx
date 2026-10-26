@@ -125,7 +125,7 @@ export function TabSwitcher({ hostWindow }: { hostWindow: Window }) {
                   void commitTabSwitch(index);
                 }}
                 className={cn(
-                  'flex cursor-default items-center gap-3 rounded-full py-1.5 pr-3 pl-1.5 transition-colors duration-100 ease-standard motion-reduce:transition-none',
+                  'flex cursor-default items-center gap-3 rounded-lg py-1.5 pr-3 pl-1.5 transition-colors duration-100 ease-standard motion-reduce:transition-none',
                   selected ? 'bg-state-active' : 'hover:bg-state-hover',
                 )}
               >

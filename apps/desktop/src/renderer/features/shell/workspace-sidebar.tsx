@@ -577,7 +577,7 @@ function ProjectNavigationRow({
         />
       }
     >
-      <div className="group/project flex h-8 min-w-0 items-center rounded-full transition-colors duration-150 ease-standard hover:bg-state-hover has-[:focus-visible]:bg-state-hover motion-reduce:transition-none">
+      <div className="group/project flex h-8 min-w-0 items-center rounded-lg transition-colors duration-150 ease-standard hover:bg-state-hover has-[:focus-visible]:bg-state-hover motion-reduce:transition-none">
         <SidebarMenuButton
           data-sidebar-drag-surface
           className="min-w-0 flex-1 bg-transparent pr-1 hover:bg-transparent"
@@ -1050,7 +1050,7 @@ function WorkspaceAgentSection({
               >
                 <HoverCardTrigger asChild>
                   {/* Match Chat rows by using the complete row as both the hover target and positioning anchor. */}
-                  <div className="flex min-w-0 items-center rounded-full pr-1.5 transition-colors duration-150 ease-standard hover:bg-state-hover motion-reduce:transition-none">
+                  <div className="flex min-w-0 items-center rounded-lg pr-1.5 transition-colors duration-150 ease-standard hover:bg-state-hover motion-reduce:transition-none">
                     <SidebarMenuSubButton
                       asChild
                       isActive={workspaceActive}
@@ -1847,10 +1847,9 @@ function WorkspaceSidebarContent({
           />
           <SidebarMenu className="px-2 pb-2">
             <SidebarMenuItem>
-              {/* Shares the Button pill material; list rows below keep SidebarMenuButton. */}
               <Button
                 variant="ghost"
-                className="w-full justify-start gap-2 px-3 font-normal text-sidebar-foreground hover:text-sidebar-accent-foreground aria-expanded:text-sidebar-accent-foreground has-data-[icon=inline-start]:pl-3"
+                className="w-full justify-start gap-2 rounded-lg px-3 font-normal text-sidebar-foreground hover:text-sidebar-accent-foreground aria-expanded:text-sidebar-accent-foreground has-data-[icon=inline-start]:pl-3"
                 onClick={() => {
                   setOpenAgentCardKey(undefined);
                   onOpenSearch();
@@ -2266,7 +2265,7 @@ function WorkspaceSidebarContent({
                       type="button"
                       disabled={reference.checkedOut}
                       className={cn(
-                        'flex w-full items-center justify-between gap-2 rounded px-2 py-1.5 text-left hover:bg-state-hover disabled:opacity-50',
+                        'flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left hover:bg-state-hover disabled:opacity-50',
                         baseRef === reference.fullName && 'bg-state-selected',
                       )}
                       onClick={() => {

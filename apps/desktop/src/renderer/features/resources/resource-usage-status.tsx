@@ -34,7 +34,7 @@ import { useResourceUsage } from './use-resource-usage';
 const rowClass = 'grid grid-cols-[minmax(0,1fr)_7ch_10ch] items-center gap-2';
 // Expansion reveals children; it does not select the row.
 const disclosureClass =
-  'h-auto min-h-8 w-full px-2 py-1 text-left focus-ring-inset aria-expanded:bg-transparent aria-expanded:hover:bg-state-hover [&[data-state=closed]_svg]:-rotate-90';
+  'h-auto min-h-8 w-full rounded-lg px-2 py-1 text-left focus-ring-inset aria-expanded:bg-transparent aria-expanded:hover:bg-state-hover [&[data-state=closed]_svg]:-rotate-90';
 
 function Metrics({ usage }: { usage: ResourceUsage }) {
   return (

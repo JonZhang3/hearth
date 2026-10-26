@@ -126,7 +126,7 @@ export function ChatTurnChanges({
           type="button"
           title={node.file?.path ?? node.path}
           aria-expanded={node.file ? undefined : expanded}
-          className="flex min-h-8 w-full items-center gap-2 rounded-md py-1 pr-2 text-left text-sm hover:bg-state-hover focus-visible:bg-state-hover focus-visible:outline-none"
+          className="flex min-h-8 w-full items-center gap-2 rounded-lg py-1 pr-2 text-left text-sm hover:bg-state-hover focus-visible:bg-state-hover focus-visible:outline-none"
           style={{ paddingInlineStart: 8 + depth * 14 }}
           onClick={() =>
             node.file
