@@ -61,14 +61,39 @@ function mix(background: string, foreground: string, amount: number): string {
   return '#' + channels.join('');
 }
 
-/** Picks the button text with the higher WCAG contrast against the accent. */
-function accentText(color: string): string {
+function luminance(color: string): number {
   const rgb = [1, 3, 5]
     .map((i) => parseInt(color.slice(i, i + 2), 16) / 255)
     .map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
-  const luminance = rgb[0]! * 0.2126 + rgb[1]! * 0.7152 + rgb[2]! * 0.0722;
-  return luminance > 0.179 ? '#000000' : '#ffffff';
+  return rgb[0]! * 0.2126 + rgb[1]! * 0.7152 + rgb[2]! * 0.0722;
 }
+
+function contrast(first: string, second: string): number {
+  const a = luminance(first),
+    b = luminance(second);
+  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+}
+
+/** Move only derived colors toward the user's foreground; never replace their chosen endpoint. */
+function readableColor(
+  start: string,
+  foreground: string,
+  surfaces: string[],
+  minimum: number,
+): string {
+  for (let step = 0; step <= 100; step++) {
+    const candidate = mix(start, foreground, step / 100);
+    if (surfaces.every((surface) => contrast(candidate, surface) >= minimum)) return candidate;
+  }
+  return foreground;
+}
+
+/** Picks the button text with the higher WCAG contrast against the accent. */
+function accentText(color: string): string {
+  return luminance(color) > 0.179 ? '#000000' : '#ffffff';
+}
+
+const LIGHT_DERIVED_TOKENS = ['muted-foreground', 'skill-foreground', 'context-fill'] as const;
 
 export function resolveAppearance(preferences: AppearancePreferences, mode: ColorMode) {
   const theme = getColorTheme(preferences.series);
@@ -84,6 +109,17 @@ export function resolveAppearance(preferences: AppearancePreferences, mode: Colo
     hover = mix(bg, fg, 0.08);
   const border = mix(bg, fg, 0.14),
     secondaryText = mix(bg, fg, 0.6);
+  // The 8% foreground surface conservatively covers recessed surfaces and menu hover layers.
+  // Include the lighter endpoint too so custom foreground/background polarity remains supported.
+  const lightSurfaces = [bg, mix(bg, fg, 0.08), mix(bg, '#ffffff', 0.4)];
+  const lightDerived: Record<string, string> =
+    mode === 'light'
+      ? {
+          'muted-foreground': readableColor(secondaryText, fg, lightSurfaces, 4.5),
+          'skill-foreground': readableColor(accent, fg, [mix(bg, accent, 0.1)], 4.5),
+          'context-fill': readableColor(bg, fg, lightSurfaces, 3),
+        }
+      : {};
   const tokens: Record<string, string> = {
     background: bg,
     foreground: fg,
@@ -117,6 +153,7 @@ export function resolveAppearance(preferences: AppearancePreferences, mode: Colo
     'sidebar-ring': accent,
     selection: mix(bg, accent, mode === 'dark' ? 0.56 : 0.4),
     'selection-inactive': mix(bg, accent, mode === 'dark' ? 0.32 : 0.24),
+    ...lightDerived,
   };
   return { colors, tokens, custom: Object.keys(overrides).length > 0 };
 }
@@ -129,6 +166,7 @@ export function applyAppearance(
 ): void {
   const { tokens, custom } = resolveAppearance(preferences, mode);
   root.style.removeProperty('--primary-hover');
+  for (const key of LIGHT_DERIVED_TOKENS) root.style.removeProperty('--' + key);
   for (const key of Object.keys(tokens)) root.style.removeProperty('--' + key);
   if (preferences.series !== 'hearth' || custom) {
     const overrides = preferences.overrides[preferences.series]?.[mode];
@@ -147,6 +185,9 @@ export function applyAppearance(
     ]);
     for (const [key, value] of Object.entries(tokens))
       if (!accentOnly || accentTokens.has(key)) root.style.setProperty('--' + key, value);
+  }
+  if (mode === 'light') {
+    for (const key of LIGHT_DERIVED_TOKENS) root.style.setProperty('--' + key, tokens[key]!);
   }
 }
 

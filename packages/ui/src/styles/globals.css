@@ -224,6 +224,9 @@
   --source-control-section-expand-duration: var(--motion-slow);
   --source-control-section-collapse-duration: var(--motion-base);
   --source-control-section-ease: var(--easing-standard);
+  --skill-surface: color-mix(in srgb, var(--primary) 10%, var(--background));
+  --skill-foreground: var(--primary);
+  --context-fill: var(--muted-foreground);
   --background: #faf9f5;
   --foreground: oklch(0.1908 0.002 106.5859);
   --card: oklch(0.9818 0.0054 95.0986);
@@ -258,16 +261,31 @@
   --git-modified: oklch(0.55 0.14 75);
   --git-renamed: oklch(0.52 0.16 250);
   --git-conflict: oklch(0.55 0.22 27);
-  --git-graph-current: oklch(0.5 0.135 158);
-  --git-graph-upstream: oklch(0.53 0.18 8);
-  --git-graph-base: oklch(0.47 0.12 112);
-  --git-graph-comparison: oklch(0.47 0.12 112);
+  /* Ref labels need stronger contrast than graph strokes because they carry small text. */
+  --git-ref-shade: 20%;
+  --git-ref-current: color-mix(in oklab, var(--git-graph-current), black var(--git-ref-shade));
+  --git-ref-upstream: color-mix(in oklab, var(--git-graph-upstream), black var(--git-ref-shade));
+  --git-ref-base: color-mix(in oklab, var(--git-graph-base), black var(--git-ref-shade));
+  --git-ref-comparison: color-mix(
+    in oklab,
+    var(--git-graph-comparison),
+    black var(--git-ref-shade)
+  );
+  --git-ref-lane-1: color-mix(in oklab, var(--git-graph-lane-1), black var(--git-ref-shade));
+  --git-ref-lane-2: color-mix(in oklab, var(--git-graph-lane-2), black var(--git-ref-shade));
+  --git-ref-lane-3: color-mix(in oklab, var(--git-graph-lane-3), black var(--git-ref-shade));
+  --git-ref-lane-4: color-mix(in oklab, var(--git-graph-lane-4), black var(--git-ref-shade));
+  --git-ref-lane-5: color-mix(in oklab, var(--git-graph-lane-5), black var(--git-ref-shade));
+  --git-graph-current: oklch(0.6 0.135 158);
+  --git-graph-upstream: oklch(0.6 0.18 8);
+  --git-graph-base: oklch(0.6 0.12 112);
+  --git-graph-comparison: oklch(0.6 0.12 112);
   --git-graph-muted: oklch(0.64 0 0);
-  --git-graph-lane-1: oklch(0.5 0.12 190);
-  --git-graph-lane-2: oklch(0.52 0.16 345);
-  --git-graph-lane-3: oklch(0.5 0.12 85);
-  --git-graph-lane-4: oklch(0.47 0.11 135);
-  --git-graph-lane-5: oklch(0.53 0.16 28);
+  --git-graph-lane-1: oklch(0.6 0.12 190);
+  --git-graph-lane-2: oklch(0.6 0.16 345);
+  --git-graph-lane-3: oklch(0.6 0.12 85);
+  --git-graph-lane-4: oklch(0.6 0.11 135);
+  --git-graph-lane-5: oklch(0.6 0.16 28);
   --border: oklch(0.8847 0.0069 97.3627);
   --input: oklch(0.8847 0.0069 97.3627);
   --ring: oklch(0.708 0 0);
@@ -346,9 +364,9 @@
   --panel: var(--background);
   --well: color-mix(in oklab, var(--background), var(--foreground) 2.5%);
   --sunken: color-mix(in oklab, var(--background), var(--foreground) 4%);
-  --raised: color-mix(in oklab, var(--background), white 75%);
+  --raised: color-mix(in oklab, var(--background), white 30%);
   /* Keeps the palette's tint on hover so cream themes do not jump to pure white. */
-  --raised-hover: color-mix(in oklab, var(--background), white 85%);
+  --raised-hover: color-mix(in oklab, var(--background), white 40%);
   --edge: color-mix(in oklab, var(--foreground) 9%, transparent);
   --edge-strong: color-mix(in oklab, var(--foreground) 13%, transparent);
   --state-hover-amount: 6%;
@@ -374,8 +392,8 @@
   --toggle-foreground: var(--primary);
   --primary-emphasis: var(--primary-hover, color-mix(in oklab, var(--primary), white 7%));
   --primary-press: color-mix(in oklab, var(--primary), black 6%);
-  --secondary-hover: color-mix(in oklab, var(--secondary), var(--foreground) 5%);
-  --secondary-press: color-mix(in oklab, var(--secondary), var(--foreground) 9%);
+  --secondary-hover: color-mix(in oklab, var(--secondary), var(--foreground) 3%);
+  --secondary-press: color-mix(in oklab, var(--secondary), var(--foreground) 6%);
   --elevation-whisper: 0 1px 2px rgb(0 0 0 / 0.04);
   --elevation-raised: 0 1px 2px rgb(0 0 0 / 0.05), 0 2px 8px -3px rgb(0 0 0 / 0.08);
   --elevation-panel: 0 1px 2px rgb(0 0 0 / 0.03), 0 6px 20px -8px rgb(0 0 0 / 0.08);
@@ -397,6 +415,11 @@
 }
 
 .dark {
+  --git-ref-shade: 0%;
+  --skill-surface: var(--primary);
+  --skill-foreground: var(--primary-foreground);
+  --secondary-hover: color-mix(in oklab, var(--secondary), var(--foreground) 5%);
+  --secondary-press: color-mix(in oklab, var(--secondary), var(--foreground) 9%);
   --background: #262624;
   --foreground: oklch(0.9818 0.0054 95.0986);
   --card: oklch(0.2679 0.0036 106.6427);
@@ -542,6 +565,9 @@
   --color-panel: var(--panel);
   --color-well: var(--well);
   --color-sunken: var(--sunken);
+  --color-skill-surface: var(--skill-surface);
+  --color-skill-foreground: var(--skill-foreground);
+  --color-context-fill: var(--context-fill);
   --color-raised: var(--raised);
   --color-raised-hover: var(--raised-hover);
   --color-edge: var(--edge);

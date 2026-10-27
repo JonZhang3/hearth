@@ -101,6 +101,31 @@ describe('color theme preferences', () => {
       }
   });
 
+  test('light derived text stays readable across palettes without replacing user colors', () => {
+    for (const theme of COLOR_THEMES) {
+      const { tokens } = resolveAppearance({ series: theme.id, overrides: {} }, 'light');
+      for (const surface of ['background', 'card', 'muted', 'accent']) {
+        expect(contrastRatio(tokens['muted-foreground']!, tokens[surface]!)).toBeGreaterThanOrEqual(
+          4.5,
+        );
+        expect(contrastRatio(tokens['context-fill']!, tokens[surface]!)).toBeGreaterThanOrEqual(3);
+      }
+    }
+    let preferences = updateAppearanceColor(
+      { series: 'kanagawa', overrides: {} },
+      'light',
+      'background',
+      '#eeeeee',
+    );
+    preferences = updateAppearanceColor(preferences, 'light', 'foreground', '#eeeeee');
+    const { colors, tokens } = resolveAppearance(preferences, 'light');
+    expect(colors.background).toBe('#eeeeee');
+    expect(colors.foreground).toBe('#eeeeee');
+    expect(tokens['muted-foreground']).toBe('#eeeeee');
+    const restored = resolveAppearance(updateAppearanceColor(preferences, 'light'), 'light');
+    expect(restored.colors).toEqual(COLOR_THEMES.find((theme) => theme.id === 'kanagawa')!.light);
+  });
+
   test('normalizes Hex and rejects CSS, transparent colors, and incomplete input', () => {
     expect(normalizeThemeColor(' #AbC ')).toBe('#aabbcc');
     expect(normalizeThemeColor('#ABCDEF')).toBe('#abcdef');
@@ -174,6 +199,11 @@ describe('color theme preferences', () => {
         .tokens['primary-foreground'],
     ).toBe('#ffffff');
     applyAppearance(defaults, 'light', root);
+    expect(variables.has('--background')).toBe(false);
+    expect(contrastRatio(variables.get('--muted-foreground')!, '#faf9f5')).toBeGreaterThanOrEqual(
+      4.5,
+    );
+    applyAppearance(defaults, 'dark', root);
     expect(variables.size).toBe(0);
   });
 });

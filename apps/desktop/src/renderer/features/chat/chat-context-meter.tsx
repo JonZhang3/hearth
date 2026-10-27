@@ -42,12 +42,9 @@ export function ChatUsageDetails({ usage }: { usage: NonNullable<ChatThread['usa
           aria-valuemin={0}
           aria-valuemax={100}
           aria-valuenow={Math.round(bounded)}
-          className="h-1.5 overflow-hidden rounded-full bg-muted"
+          className="h-1.5 overflow-hidden rounded-full bg-sunken dark:bg-muted"
         >
-          <div
-            className="h-full rounded-full bg-muted-foreground"
-            style={{ width: `${bounded}%` }}
-          />
+          <div className="h-full rounded-full bg-context-fill" style={{ width: `${bounded}%` }} />
         </div>
       ) : null}
       {usage.totalProcessedTokens !== undefined ? (

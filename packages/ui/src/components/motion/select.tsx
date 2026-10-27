@@ -673,7 +673,7 @@ export function SelectItem({
           'flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[length:var(--ui-font-size)] outline-none transition-colors',
           selected === true
             ? 'bg-state-selected text-foreground hover:bg-state-active focus-visible:bg-state-active'
-            : 'text-muted-foreground hover:bg-state-hover hover:text-foreground focus-visible:bg-state-hover focus-visible:text-foreground',
+            : 'text-foreground dark:text-muted-foreground hover:bg-state-hover hover:text-foreground dark:hover:text-foreground focus-visible:bg-state-hover focus-visible:text-foreground dark:focus-visible:text-foreground',
           'disabled:pointer-events-none disabled:opacity-50',
           className,
         )}

@@ -11,7 +11,7 @@ export function ChatSkillChip({ invocation }: { invocation: string }) {
       title={`/${invocation}`}
       contentEditable={false}
       spellCheck={false}
-      className="not-prose inline-flex max-w-full select-none items-baseline gap-1 rounded-md bg-primary px-1.5 py-0.5 align-baseline text-[length:var(--ui-font-size)] leading-none text-primary-foreground"
+      className="not-prose inline-flex max-w-full select-none items-baseline gap-1 rounded-md bg-skill-surface px-1.5 py-0.5 align-baseline text-[length:var(--ui-font-size)] leading-none text-skill-foreground"
     >
       {plugin?.icon ? (
         <img

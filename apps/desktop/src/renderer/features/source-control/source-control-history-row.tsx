@@ -487,10 +487,7 @@ export function CommitHistoryRow({
         {visibleRefs.length || hiddenRefCount > 0 ? (
           <span className="history-row-refs flex min-w-0 max-w-[45%] shrink items-center gap-1 overflow-hidden">
             {visibleRefs.map(({ ref }) => {
-              const refColor =
-                GRAPH_COLOR_VARIABLES[
-                  row.graph.referenceColors[ref.fullName] ?? row.graph.nodeColor
-                ];
+              const refColor = `var(--git-ref-${row.graph.referenceColors[ref.fullName] ?? row.graph.nodeColor})`;
               return (
                 <Badge
                   key={ref.fullName}

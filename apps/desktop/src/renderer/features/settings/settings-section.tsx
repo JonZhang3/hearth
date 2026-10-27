@@ -63,7 +63,7 @@ export function SettingsSectionPanel({
     >
       {title || headerAction ? (
         <div className="flex min-h-5 items-center justify-between gap-4 px-1">
-          <h2 className="flex min-w-0 items-center gap-2 font-normal tracking-normal text-faint-foreground">
+          <h2 className="flex min-w-0 items-center gap-2 font-normal tracking-normal text-muted-foreground dark:text-faint-foreground">
             <span className="inline-block h-px w-3 shrink-0 bg-edge-strong" aria-hidden="true" />
             {title}
           </h2>

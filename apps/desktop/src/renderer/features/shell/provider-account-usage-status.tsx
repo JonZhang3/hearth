@@ -43,7 +43,7 @@ const SYSTEM_ACCOUNT = 'system-default';
 const ALL_USAGE_CACHE_MS = 15 * 60_000;
 
 // Keep the healthy quota color quiet, with sufficient contrast in either app theme.
-const AVAILABLE_QUOTA_COLOR = 'light-dark(oklch(0.5 0.1 165), oklch(0.74 0.1 165))';
+const AVAILABLE_QUOTA_COLOR = 'light-dark(oklch(0.6 0.1 165), oklch(0.74 0.1 165))';
 
 function visibleUsage(snapshot: ProviderAccountUsageSnapshot | undefined) {
   return snapshot?.status === 'ok' || snapshot?.status === 'fetching' ? snapshot : undefined;

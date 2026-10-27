@@ -350,7 +350,7 @@ export const COLOR_THEMES: readonly ColorTheme[] = [
       accent: '#268bd2',
       onPrimary: '#001e26',
       background: '#FDF6E3',
-      foreground: '#657B83',
+      foreground: '#536870',
       ansi: {
         black: '#073642',
         red: '#dc322f',
