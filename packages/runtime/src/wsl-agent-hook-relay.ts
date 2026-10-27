@@ -326,7 +326,7 @@ if (action === 'off') { removeAll(); process.exit(0); }
 fs.mkdirSync(root, { recursive: true, mode: 0o700 });
 for (const agent of agents) if (exists(agent)) fs.writeFileSync(scriptPath(agent), hookScript(agent), { mode: 0o700 });
 if (exists('codex')) installCodexHooks(path.join(codexHome, 'hooks.json'));
-if (exists('claude')) installJsonHooks('claude', path.join(claudeHome, 'settings.json'), ['SessionStart', 'UserPromptSubmit', 'PermissionRequest', 'PreToolUse', 'Stop', 'SessionEnd']);
+if (exists('claude')) installJsonHooks('claude', path.join(claudeHome, 'settings.json'), ['SessionStart', 'UserPromptSubmit', 'PermissionRequest', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'SubagentStart', 'SubagentStop', 'Stop', 'StopFailure', 'SessionEnd']);
 if (exists('opencode')) { const file = path.join(openCodeHome, 'plugins', marker + '.js'); fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 }); fs.writeFileSync(file, ${JSON.stringify(openCodePluginSource)}, { mode: 0o600 }); }
 if (exists('pi')) { const file = path.join(piHome, 'extensions', marker + '.ts'); fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 }); fs.writeFileSync(file, ${JSON.stringify(piExtensionSource)}, { mode: 0o600 }); }
 const server = http.createServer((request, response) => {

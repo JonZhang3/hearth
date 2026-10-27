@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import type { PermissionRequest, QuestionRequest } from '@opencode-ai/sdk/v2';
 import {
   ProviderAccountIdSchema,
   ProviderInstanceIdSchema,
@@ -30,6 +31,7 @@ import {
   readAgentShellConfigEnvironment,
   removeManagedAgentHooks,
   type AgentRuntimeProbe,
+  type AgentHookUpdate,
 } from './agent-session-bridge.ts';
 
 test('Provider hook recovery retains instance ownership and excludes unrelated config roots', async () => {
@@ -784,9 +786,9 @@ describe('agent session recovery', () => {
       expect(statSync(join(claudeHome, 'settings.json')).mtimeMs).toBe(firstClaudeModifiedAt);
       expect(statSync(join(codexHome, 'config.toml')).mtimeMs).toBe(firstCodexTrustModifiedAt);
       expect(codexHooks.match(/hearth-agent-session/g)?.length).toBe(5);
-      expect(claudeSettings.match(/hearth-agent-session/g)?.length).toBe(7);
+      expect(claudeSettings.match(/hearth-agent-session/g)?.length).toBe(12);
       expect(codexHooks.match(/"timeout": 10/g)?.length).toBe(5);
-      expect(claudeSettings.match(/"timeout": 10/g)?.length).toBe(6);
+      expect(claudeSettings.match(/"timeout": 10/g)?.length).toBe(11);
       expect(codexHooks).toContain('user-hook');
       expect(claudeSettings).toContain('user-hook');
       expect(JSON.parse(claudeSettings).statusLine).toMatchObject({
@@ -1079,7 +1081,7 @@ describe('agent session recovery', () => {
       expect(
         (
           await post('pi', {
-            eventName: 'agent_end',
+            eventName: 'agent_settled',
             session_id: 'pi-1',
             lastAssistantMessage: 'Pi reply.',
           })
@@ -1472,4 +1474,414 @@ test('Bridge startup can retry failed discovery', async () => {
     await bridge.close();
     rmSync(directory, { recursive: true, force: true });
   }
+});
+
+async function withLiveHookBridge(
+  run: (fixture: {
+    directory: string;
+    env: Record<string, string>;
+    updates: AgentHookUpdate[];
+    replay: () => void;
+    post: (kind: string, payload: Record<string, unknown>) => Promise<number>;
+  }) => Promise<void>,
+): Promise<void> {
+  const directory = mkdtempSync(join(tmpdir(), 'hearth-hook-lifecycle-'));
+  const environment = Object.fromEntries(
+    ['CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'OPENCODE_CONFIG_DIR', 'PI_CODING_AGENT_DIR'].map((key) => [
+      key,
+      join(directory, key),
+    ]),
+  );
+  const bridge = new AgentSessionBridge(
+    {
+      saveTerminalAgentRecovery() {},
+      deleteTerminalAgentRecovery() {},
+    } as unknown as RuntimeStorage,
+    directory,
+    undefined,
+    async () => ({ environment, executables: { claude: '/bin/sh' } }),
+  );
+  const updates: AgentHookUpdate[] = [];
+  try {
+    await bridge.start();
+    bridge.onUpdate((update) => updates.push(update));
+    const registration = bridge.register({
+      workspaceId: 'workspace',
+      tabId: 'tab',
+      paneId: 'pane',
+      cwd: directory,
+      config: {},
+    });
+    await run({
+      directory,
+      env: registration.env,
+      updates,
+      replay: registration.replay,
+      post: async (kind, payload) =>
+        (
+          await fetch(registration.env.HEARTH_AGENT_SESSION_ENDPOINT + '/hook/' + kind, {
+            method: 'POST',
+            headers: { 'x-hearth-agent-session-token': registration.token },
+            body: JSON.stringify(payload),
+          })
+        ).status,
+    });
+  } finally {
+    await bridge.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+describe('CLI hook activity lifecycles', () => {
+  test('replays child lifecycles conservatively without an early parent completion', async () => {
+    await withLiveHookBridge(async ({ env, updates, replay }) => {
+      const spool = env.HEARTH_AGENT_SESSION_SPOOL_FILE!;
+      const write = (events: Record<string, unknown>[]) =>
+        writeFileSync(
+          spool,
+          events
+            .map((payload) =>
+              JSON.stringify({
+                source: 'claude',
+                receivedAt: Date.now(),
+                payload: { session_id: 'main', ...payload },
+              }),
+            )
+            .join('\n') + '\n',
+        );
+      write([
+        { hook_event_name: 'UserPromptSubmit' },
+        { hook_event_name: 'SubagentStart', agent_id: 'child' },
+        { hook_event_name: 'Stop' },
+      ]);
+      replay();
+      expect(updates.every((update) => update.replayed && update.activity === 'unknown')).toBe(
+        true,
+      );
+      write([{ hook_event_name: 'SubagentStop', agent_id: 'child' }]);
+      replay();
+      expect(updates.at(-1)).toMatchObject({ activity: 'done', replayed: true });
+    });
+  });
+
+  test('maps tool work, permission resolution, questions and failures without unknown transitions', async () => {
+    await withLiveHookBridge(async ({ post, updates, directory }) => {
+      const settings = JSON.parse(
+        readFileSync(join(directory, 'CLAUDE_CONFIG_DIR', 'settings.json'), 'utf8'),
+      );
+      const events = [
+        ['UserPromptSubmit', 'working', undefined],
+        ['PreToolUse', 'working', 'Bash'],
+        ['PermissionRequest', 'waiting-permission', 'Bash'],
+        ['PostToolUse', 'working', 'Bash'],
+        ['PreToolUse', 'waiting-input', 'AskUserQuestion'],
+        ['PostToolUse', 'working', 'AskUserQuestion'],
+        ['PostToolUseFailure', 'working', 'Bash'],
+        ['StopFailure', 'failed', undefined],
+      ] as const;
+      for (const [event, activity, tool] of events) {
+        // Verify the installed subscription and the HTTP consumer together.
+        expect(settings.hooks[event!]).toHaveLength(1);
+        expect(
+          await post('claude', { hook_event_name: event, session_id: 'main', tool_name: tool }),
+        ).toBe(204);
+        expect(updates.at(-1)?.activity).toBe(activity);
+      }
+      await post('codex', { hook_event_name: 'UserPromptSubmit', session_id: 'codex' });
+      await post('codex', {
+        hook_event_name: 'PreToolUse',
+        session_id: 'codex',
+        tool_name: 'exec_command',
+      });
+      expect(updates.at(-1)?.activity).toBe('working');
+      const count = updates.length;
+      expect(
+        await post('codex', { hook_event_name: 'FutureBookkeepingEvent', session_id: 'codex' }),
+      ).toBe(202);
+      expect(updates).toHaveLength(count);
+    });
+  });
+
+  test('tracks concurrent Claude children without completing or replacing their parent', async () => {
+    await withLiveHookBridge(async ({ post, updates, directory }) => {
+      const settings = JSON.parse(
+        readFileSync(join(directory, 'CLAUDE_CONFIG_DIR', 'settings.json'), 'utf8'),
+      );
+      expect(settings.hooks.SubagentStart).toHaveLength(1);
+      expect(settings.hooks.SubagentStop).toHaveLength(1);
+      const send = (event: string, extra = {}) =>
+        post('claude', { hook_event_name: event, session_id: 'main', ...extra });
+      await send('UserPromptSubmit');
+      await send('SubagentStart', { agent_id: 'a' });
+      await send('SubagentStart', { agent_id: 'b' });
+      await send('PermissionRequest', { agent_id: 'a', tool_name: 'Bash' });
+      expect(updates.at(-1)?.activity).toBe('waiting-permission');
+      await send('PreToolUse', { agent_id: 'b', tool_name: 'Read' });
+      expect(updates.at(-1)?.activity).toBe('waiting-permission');
+      await send('PostToolUse', { agent_id: 'a', tool_name: 'Bash' });
+      expect(updates.at(-1)?.activity).toBe('working');
+      await send('Stop', { last_assistant_message: 'Parent reply' });
+      expect(updates.at(-1)).toMatchObject({
+        activity: 'working',
+        lastAssistantMessage: 'Parent reply',
+      });
+      await send('SubagentStop', { agent_id: 'a', last_assistant_message: 'Child reply' });
+      expect(updates.at(-1)).toMatchObject({
+        activity: 'working',
+        providerSessionId: 'main',
+        ended: false,
+      });
+      expect(updates.at(-1)?.lastAssistantMessage).toBeUndefined();
+      await send('SubagentStop', { agent_id: 'b' });
+      expect(updates.at(-1)?.activity).toBe('done');
+      const count = updates.length;
+      expect(await send('SubagentStop', { agent_id: 'internal-agent' })).toBe(202);
+      expect(await send('SubagentStop')).toBe(202);
+      expect(updates).toHaveLength(count);
+      await send('SubagentStart', { agent_id: 'b' });
+      expect(updates.at(-1)?.activity).toBe('working');
+      await send('SubagentStop', { agent_id: 'b' });
+      expect(updates.at(-1)?.activity).toBe('done');
+      await send('UserPromptSubmit');
+      await send('SubagentStart', { agent_id: 'background' });
+      await send('UserPromptSubmit');
+      await send('Stop');
+      expect(updates.at(-1)?.activity).toBe('working');
+      await post('claude', { hook_event_name: 'SessionStart', session_id: 'new-main' });
+      expect(await send('SubagentStop', { agent_id: 'background' })).toBe(202);
+      await post('claude', { hook_event_name: 'Stop', session_id: 'new-main' });
+      expect(updates.at(-1)?.activity).toBe('done');
+      await post('claude', { hook_event_name: 'SessionEnd', session_id: 'new-main' });
+      expect(
+        await post('claude', {
+          hook_event_name: 'SubagentStart',
+          session_id: 'new-main',
+          agent_id: 'late',
+        }),
+      ).toBe(202);
+      expect(updates.at(-1)).toMatchObject({ activity: 'unknown', ended: true });
+    });
+  });
+
+  test('accepts Claude child activity after a blocked stop without a new SubagentStart', async () => {
+    await withLiveHookBridge(async ({ post, updates }) => {
+      const send = (event: string, extra = {}) =>
+        post('claude', { hook_event_name: event, session_id: 'main', ...extra });
+      await send('UserPromptSubmit');
+      await send('SubagentStart', { agent_id: 'child' });
+      await send('SubagentStop', { agent_id: 'child', stop_hook_active: false });
+      expect(await send('PreToolUse', { agent_id: 'child', tool_name: 'Read' })).toBe(204);
+      await send('Stop');
+      expect(updates.at(-1)?.activity).toBe('working');
+      await send('SubagentStop', { agent_id: 'child', stop_hook_active: true });
+      expect(updates.at(-1)?.activity).toBe('done');
+      expect(
+        await send('PermissionRequest', {
+          agent_id: 'child',
+          tool_name: 'Bash',
+          tool_input: { command: 'npm test' },
+        }),
+      ).toBe(204);
+      expect(updates.at(-1)).toMatchObject({ activity: 'waiting-permission', toolName: 'Bash' });
+      await send('PostToolUse', { agent_id: 'child', tool_name: 'Bash' });
+      expect(updates.at(-1)?.activity).toBe('working');
+      await send('SubagentStop', { agent_id: 'child' });
+      expect(updates.at(-1)?.activity).toBe('done');
+    });
+  });
+
+  test('retains the active wait context across concurrent child and parent reports', async () => {
+    await withLiveHookBridge(async ({ post, updates }) => {
+      const send = (event: string, extra = {}) =>
+        post('claude', { hook_event_name: event, session_id: 'main', ...extra });
+      await send('UserPromptSubmit');
+      await send('PreToolUse', { tool_name: 'Agent', tool_input: { prompt: 'Review' } });
+      await send('SubagentStart', { agent_id: 'a' });
+      await send('SubagentStart', { agent_id: 'b' });
+      await send('PermissionRequest', {
+        agent_id: 'a',
+        tool_name: 'Bash',
+        tool_input: { command: 'npm test' },
+        question: 'Allow tests?',
+      });
+      const permission = {
+        activity: 'waiting-permission',
+        interactionMessage: 'Allow tests?',
+        toolName: 'Bash',
+      };
+      expect(updates.at(-1)).toMatchObject(permission);
+      expect(updates.at(-1)?.toolInput).toContain('npm test');
+      await send('PreToolUse', {
+        agent_id: 'b',
+        tool_name: 'AskUserQuestion',
+        tool_input: { questions: [{ question: 'Which branch?' }] },
+      });
+      expect(updates.at(-1)).toMatchObject(permission);
+      await send('PreToolUse', { tool_name: 'Read' });
+      expect(updates.at(-1)).toMatchObject(permission);
+      await send('PostToolUse', { agent_id: 'a', tool_name: 'Bash' });
+      expect(updates.at(-1)).toMatchObject({
+        activity: 'waiting-input',
+        interactionMessage: 'Which branch?',
+        toolName: 'AskUserQuestion',
+      });
+      await send('PermissionRequest', { tool_name: 'Write', question: 'Allow parent write?' });
+      await send('SubagentStop', { agent_id: 'b', last_assistant_message: 'Child reply' });
+      expect(updates.at(-1)).toMatchObject({
+        activity: 'waiting-permission',
+        interactionMessage: 'Allow parent write?',
+        toolName: 'Write',
+      });
+      expect(updates.at(-1)?.lastAssistantMessage).toBeUndefined();
+      await send('PostToolUse', { tool_name: 'Write' });
+      expect(updates.at(-1)?.activity).toBe('working');
+      expect(updates.at(-1)?.interactionMessage).toBeUndefined();
+      await send('SubagentStop', { agent_id: 'a', last_assistant_message: 'Another child reply' });
+      expect(updates.at(-1)?.lastAssistantMessage).toBeUndefined();
+    });
+  });
+
+  test('consumes actual Pi extension completion payloads with and without model metadata', async () => {
+    await withLiveHookBridge(async ({ env, updates }) => {
+      const deliveries: Promise<Response>[] = [];
+      const handlers = new Map<string, (event: unknown, context: unknown) => void>();
+      const factory = Function(
+        'fetch',
+        'process',
+        'AbortSignal',
+        'require',
+        buildPiExtensionSource().replace('export default function (pi)', 'return function (pi)'),
+      )(
+        (url: string, init: RequestInit) => {
+          const request = fetch(url, init);
+          deliveries.push(request);
+          return request;
+        },
+        { env },
+        AbortSignal,
+        undefined,
+      );
+      factory({
+        on: (name: string, handler: (event: unknown, context: unknown) => void) =>
+          handlers.set(name, handler),
+      });
+      for (const model of [undefined, { id: 'test-model' }]) {
+        const context = { sessionManager: { getSessionId: () => 'pi-main' }, model };
+        handlers.get('before_agent_start')!({ prompt: 'test' }, context);
+        await Promise.all(deliveries);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(updates.at(-1)?.activity).toBe('working');
+        handlers.get('agent_settled')!({}, context);
+        await Promise.all(deliveries);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(updates.at(-1)).toMatchObject({ activity: 'done' });
+        expect(updates.at(-1)?.metadataOnly).toBeUndefined();
+      }
+    });
+  });
+
+  test('consumes OpenCode plugin parent and nested child events while ignoring bookkeeping', async () => {
+    await withLiveHookBridge(async ({ env, updates }) => {
+      const factory = Function(
+        'fetch',
+        'process',
+        'AbortSignal',
+        buildOpenCodePluginSource()
+          .replace('export const HearthAgentSession =', 'const HearthAgentSession =')
+          .replace('export default HearthAgentSession;', 'return HearthAgentSession;'),
+      )(fetch, { env }, AbortSignal);
+      const plugin = await factory();
+      const send = (type: string, properties: Record<string, unknown>) =>
+        plugin.event({ event: { type, properties } });
+      await send('session.status', { sessionID: 'main', status: { type: 'busy' } });
+      const count = updates.length;
+      await send('message.updated', { sessionID: 'main', info: { id: 'message', role: 'user' } });
+      expect(updates).toHaveLength(count);
+      await send('session.created', { info: { id: 'child', parentID: 'main' } });
+      await send('session.created', { info: { id: 'nested', parentID: 'child' } });
+      await send('session.idle', { sessionID: 'main' });
+      expect(updates.at(-1)).toMatchObject({ activity: 'working', providerSessionId: 'main' });
+      await send('session.idle', { sessionID: 'child' });
+      expect(updates.at(-1)?.activity).toBe('working');
+      await send('permission.asked', {
+        id: 'permission-1',
+        sessionID: 'nested',
+        permission: 'bash',
+        patterns: ['npm test *'],
+        metadata: { command: 'npm test -- --run', secret: 'must-not-leak' },
+        always: [],
+      } satisfies PermissionRequest);
+      expect(updates.at(-1)).toMatchObject({
+        activity: 'waiting-permission',
+        interactionMessage: 'bash: npm test -- --run',
+        toolName: 'bash',
+        toolInput: 'npm test -- --run',
+      });
+      await send('permission.replied', { sessionID: 'nested' });
+      expect(updates.at(-1)?.activity).toBe('working');
+      await send('permission.asked', {
+        id: 'permission-2',
+        sessionID: 'nested',
+        permission: 'external_directory',
+        patterns: ['/workspace/shared/*', '/workspace/docs/*'],
+        metadata: { secret: 'must-not-leak' },
+        always: [],
+      } satisfies PermissionRequest);
+      expect(updates.at(-1)).toMatchObject({
+        activity: 'waiting-permission',
+        toolName: 'external_directory',
+        toolInput: '/workspace/shared/*, /workspace/docs/*',
+        interactionMessage: 'external_directory: /workspace/shared/*, /workspace/docs/*',
+      });
+      expect(JSON.stringify(updates)).not.toContain('must-not-leak');
+      await send('permission.replied', {
+        sessionID: 'nested',
+        requestID: 'permission-2',
+        reply: 'once',
+      });
+      for (const sessionID of ['main', 'nested']) {
+        await send('question.asked', {
+          id: 'question-1',
+          sessionID,
+          questions: [
+            {
+              question: 'Which branch?',
+              header: 'Branch',
+              options: [{ label: 'main', description: 'Main branch' }],
+            },
+            {
+              question: 'Run tests?',
+              header: 'Tests',
+              options: [{ label: 'Yes', description: 'Run tests' }],
+            },
+          ],
+        } satisfies QuestionRequest);
+        expect(updates.at(-1)).toMatchObject({
+          activity: 'waiting-input',
+          providerSessionId: 'main',
+          toolName: 'question',
+          interactionMessage: 'Which branch? Run tests?',
+        });
+        expect(updates.at(-1)?.lastAssistantMessage).toBeUndefined();
+        await send('question.replied', {
+          sessionID,
+          requestID: 'question-1',
+          answers: [['main'], ['Yes']],
+        });
+        expect(updates.at(-1)?.activity).toBe('working');
+      }
+      await send('session.idle', { sessionID: 'main' });
+
+      await send('session.deleted', { info: { id: 'nested' } });
+      expect(updates.at(-1)).toMatchObject({
+        activity: 'done',
+        providerSessionId: 'main',
+        ended: false,
+      });
+      await send('session.status', { sessionID: 'child', status: { type: 'busy' } });
+      expect(updates.at(-1)?.activity).toBe('working');
+      await send('session.error', { sessionID: 'child' });
+      expect(updates.at(-1)?.activity).toBe('done');
+    });
+  });
 });

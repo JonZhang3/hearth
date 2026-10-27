@@ -106,6 +106,15 @@ interface BridgeBinding {
   providerInstanceId?: ProviderInstanceId;
   providerAccountId?: ProviderAccountId | null;
   providerKind?: TerminalAgentKind;
+  hookActivity?: {
+    kind: TerminalAgentKind;
+    sessionId?: string;
+    parent: TerminalAgentActivity;
+    ended?: boolean;
+    children: Map<string, TerminalAgentActivity>;
+    childNotifications: Map<string, HookNotificationDetails>;
+    parentNotification?: HookNotificationDetails;
+  };
 }
 
 /** Receives authenticated, non-secret session identity emitted by supported CLI hooks. */
@@ -204,6 +213,7 @@ export class AgentSessionBridge {
     if (!enabled) {
       for (const binding of this.bindings.values()) {
         if (binding.spoolFile) clearSpoolFile(binding.spoolFile);
+        binding.hookActivity = undefined;
       }
     }
     const wslReconciliation = this.wslRelays.setEnabled(enabled);
@@ -327,6 +337,7 @@ export class AgentSessionBridge {
           record.payload as Record<string, unknown>,
         );
         if (!normalized) continue;
+        if (binding && !reconcileHookActivity(binding, source.data, normalized)) continue;
         if (binding && normalized.sessionFileCandidate)
           binding.sessionFile = normalized.sessionFileCandidate;
         if (binding && normalized.resetTurn) binding.turnSequence += 1;
@@ -584,7 +595,7 @@ export class AgentSessionBridge {
       }
       const receivedAt = new Date().toISOString();
       const normalized = normalizeHookPayload(source, payload);
-      if (!normalized) {
+      if (!normalized || !reconcileHookActivity(binding, source, normalized)) {
         response.writeHead(202).end();
         return;
       }
@@ -788,6 +799,8 @@ interface HookNotificationDetails {
 }
 
 interface NormalizedHookPayload {
+  eventName: string;
+  agentId?: string;
   session?: { key: 'session_id'; id: string; sessionFile?: string };
   sessionFileCandidate?: string;
   activity: TerminalAgentActivity;
@@ -843,7 +856,7 @@ function normalizeHookPayload(
     .replaceAll(/[._-]/gu, '');
   const activity = resolveHookActivity(source, eventName, payload);
   const chatTitle = resolveAgentHookChatTitle(source, eventName, payload);
-  const notification = resolveHookNotificationDetails(activity, payload, properties);
+  const notification = resolveHookNotificationDetails(source, activity, payload, properties);
   const info =
     properties.info && typeof properties.info === 'object'
       ? (properties.info as Record<string, unknown>)
@@ -862,7 +875,7 @@ function normalizeHookPayload(
     ],
     512,
   );
-  const metadataOnly = !activity && Boolean(chatTitle || modelId);
+  const metadataOnly = !activity;
   const eventAt = normalizeEventTimestamp(
     properties.createdAt ??
       properties.created_at ??
@@ -871,8 +884,13 @@ function normalizeHookPayload(
       payload.created_at ??
       payload.timestamp,
   );
-  if (!session && !activity && !chatTitle && !modelId) return undefined;
+  // Identity alone is not a status event. Providers also emit bookkeeping messages.
+  if (!activity && !chatTitle && !modelId) return undefined;
   return {
+    eventName,
+    ...((source === 'claude' || source === 'opencode') && typeof properties.agent_id === 'string'
+      ? { agentId: properties.agent_id }
+      : {}),
     ...(session ? { session } : {}),
     ...(sessionFileCandidate ? { sessionFileCandidate } : {}),
     activity: activity ?? 'unknown',
@@ -887,6 +905,98 @@ function normalizeHookPayload(
     userSubmitted: ['userpromptsubmit', 'beforeagentstart'].includes(eventName),
     ended: ['sessionend', 'sessionshutdown', 'sessiondeleted'].includes(eventName),
   };
+}
+
+/** Keeps child lifetimes separate from the parent's turn and aggregates only live work. */
+function reconcileHookActivity(
+  binding: BridgeBinding,
+  kind: TerminalAgentKind,
+  update: NormalizedHookPayload,
+): boolean {
+  let state = binding.hookActivity;
+  const sessionId = update.session?.id;
+  const child = Boolean(update.agentId);
+  if (['subagentstart', 'subagentstop'].includes(update.eventName) && !child) return false;
+  const newSession = !state || state.kind !== kind || (sessionId && state.sessionId !== sessionId);
+  // A late child report must not switch a pane back to a previous conversation.
+  if (child && newSession && state) return false;
+  if (newSession || (!child && update.eventName === 'sessionstart')) {
+    state = { kind, sessionId, parent: 'idle', children: new Map(), childNotifications: new Map() };
+    binding.hookActivity = state;
+  }
+  if (!state) return false;
+  if (child) {
+    if (update.metadataOnly || state.ended) return false;
+    const previous = state.children.get(update.agentId!);
+    if (
+      ['subagentstop', 'stop', 'stopfailure', 'sessiondeleted', 'sessionend'].includes(
+        update.eventName,
+      )
+    ) {
+      if (!previous || previous === 'done') return false;
+      state.children.set(update.agentId!, 'done');
+    } else {
+      // Claude stop hooks can be blocked; subsequent tool activity proves the child continued.
+      const continued =
+        kind === 'claude' &&
+        ['pretooluse', 'posttooluse', 'posttoolusefailure', 'permissionrequest'].includes(
+          update.eventName,
+        );
+      if (previous === 'done' && update.eventName !== 'subagentstart' && !continued) return false;
+      state.children.set(update.agentId!, update.activity);
+    }
+    if (
+      ['waiting-input', 'waiting-permission'].includes(update.activity) &&
+      state.children.get(update.agentId!) !== 'done'
+    ) {
+      const { interactionMessage, toolName, toolInput } = update.notification;
+      state.childNotifications.set(update.agentId!, { interactionMessage, toolName, toolInput });
+    } else {
+      state.childNotifications.delete(update.agentId!);
+    }
+    // Child replies, titles and transcript paths do not belong to the parent session.
+    update.notification = {};
+    update.chatTitle = undefined;
+    update.modelId = undefined;
+    update.sessionFileCandidate = undefined;
+    update.resetTurn = false;
+    update.userSubmitted = false;
+    update.ended = false;
+  } else if (!update.metadataOnly) {
+    state.parent = update.activity;
+    const { interactionMessage, toolName, toolInput } = update.notification;
+    state.parentNotification = { interactionMessage, toolName, toolInput };
+    state.ended = update.ended;
+    if (update.ended) {
+      state.children.clear();
+      state.childNotifications.clear();
+    }
+  }
+  if (update.metadataOnly) return true;
+  const children = [...state.children.values()].filter((activity) => activity !== 'done');
+  update.activity = state.parent;
+  if (
+    !update.ended &&
+    !['failed', 'interrupted', 'waiting-input', 'waiting-permission'].includes(state.parent)
+  ) {
+    if (children.includes('waiting-permission')) update.activity = 'waiting-permission';
+    else if (children.includes('waiting-input')) update.activity = 'waiting-input';
+    else if (children.length) update.activity = 'working';
+  }
+  if (['waiting-input', 'waiting-permission'].includes(update.activity)) {
+    const waitingChild = [...state.children].find(([, activity]) => activity === update.activity);
+    const notification =
+      state.parent === update.activity
+        ? state.parentNotification
+        : waitingChild
+          ? state.childNotifications.get(waitingChild[0])
+          : undefined;
+    // Publish the context of the wait that wins aggregation, even when another agent reports work.
+    update.notification = { ...update.notification, ...notification };
+  }
+  // Prevent delayed transcript enrichment from overwriting newer lifecycle reports.
+  binding.turnSequence += 1;
+  return true;
 }
 
 /** Normalizes Provider timestamps while leaving missing timestamps absent. */
@@ -906,10 +1016,13 @@ function normalizeEventTimestamp(value: unknown): string | undefined {
 
 /** Extracts bounded, user-visible notification details from known Provider hook fields. */
 function resolveHookNotificationDetails(
+  source: TerminalAgentKind,
   activity: TerminalAgentActivity | undefined,
   payload: Record<string, unknown>,
   properties: Record<string, unknown>,
 ): HookNotificationDetails {
+  const openCodePermission = source === 'opencode' && activity === 'waiting-permission';
+  const openCodeQuestion = source === 'opencode' && activity === 'waiting-input';
   const toolInputValue =
     properties.tool_input ??
     properties.toolInput ??
@@ -924,10 +1037,23 @@ function resolveHookNotificationDetails(
       properties.name,
       payload.tool_name,
       payload.toolName,
+      openCodePermission ? properties.permission : undefined,
+      openCodeQuestion ? 'question' : undefined,
     ],
     128,
   );
-  const toolInput = resolveToolInputPreview(toolInputValue);
+  const patterns =
+    openCodePermission && Array.isArray(properties.patterns)
+      ? properties.patterns
+          .filter((pattern): pattern is string => typeof pattern === 'string')
+          .join(', ')
+      : undefined;
+  // Only preview known input fields; arbitrary metadata may contain internal or sensitive values.
+  const toolInput =
+    resolveToolInputPreview(toolInputValue) ??
+    (openCodePermission
+      ? (resolveToolInputPreview(properties.metadata) ?? firstNotificationText([patterns]))
+      : undefined);
   const lastAssistantMessage = firstNotificationText([
     properties.last_assistant_message,
     properties.lastAssistantMessage,
@@ -946,6 +1072,8 @@ function resolveHookNotificationDetails(
           properties.question,
           payload.question,
           readQuestionText(toolInputValue),
+          openCodeQuestion ? readQuestionText(properties) : undefined,
+          openCodePermission ? [toolName, toolInput].filter(Boolean).join(': ') : undefined,
           activity === 'waiting-input' ? lastAssistantMessage : undefined,
         ])
       : undefined;
@@ -1046,7 +1174,7 @@ function resolveHookActivity(
       ].includes(eventName)
     )
       return 'working';
-    if (eventName === 'agentend') return 'done';
+    if (['agentend', 'agentsettled'].includes(eventName)) return 'done';
   }
   if (source === 'opencode') {
     const statusValue = (payload.properties as Record<string, unknown> | undefined)?.status;
@@ -1056,20 +1184,28 @@ function resolveHookActivity(
     if (
       eventName === 'assistantmessage' ||
       eventName === 'permissionreplied' ||
+      eventName === 'questionreplied' ||
+      eventName === 'questionrejected' ||
+      (eventName === 'sessionstatus' && status === 'retry') ||
       (eventName === 'sessionstatus' && status.includes('busy'))
     )
       return 'working';
     if (eventName === 'sessionidle' || (eventName === 'sessionstatus' && status.includes('idle')))
       return 'done';
-    if (eventName === 'permissionupdated') return 'waiting-permission';
+    if (['permissionupdated', 'permissionasked'].includes(eventName)) return 'waiting-permission';
+    if (eventName === 'questionasked') return 'waiting-input';
+    if (eventName === 'sessionerror') return 'failed';
   }
   if (['userpromptsubmit', 'beforeagentstart'].includes(eventName)) return 'working';
   if (['permissionrequest', 'permissionrequested'].includes(eventName)) return 'waiting-permission';
   if (['askuserquestion', 'question'].includes(eventName)) return 'waiting-input';
   if (eventName === 'stopfailure') return 'failed';
+  if (eventName === 'subagentstop') return 'done';
   if (['stop', 'agentend'].includes(eventName)) return 'done';
+  if (['posttooluse', 'posttoolusefailure'].includes(eventName)) return 'working';
   if (toolName.includes('askuserquestion') || toolName.includes('requestuserinput'))
     return 'waiting-input';
+  if (['pretooluse', 'subagentstart'].includes(eventName)) return 'working';
   return undefined;
 }
 
@@ -1572,7 +1708,12 @@ function installClaudeHook(
     'UserPromptSubmit',
     'PermissionRequest',
     'PreToolUse',
+    'PostToolUse',
+    'PostToolUseFailure',
+    'SubagentStart',
+    'SubagentStop',
     'Stop',
+    'StopFailure',
     'SessionEnd',
   ]) {
     if (hooks[event] !== undefined && !Array.isArray(hooks[event])) return;
@@ -1712,19 +1853,30 @@ export function buildOpenCodePluginSource(): string {
   return `// ${MANAGED_MARKER}
 const messageRoles = new Map();
 const assistantBySession = new Map();
-const childSessions = new Set();
+const childSessions = new Map();
 const remember = (map, key, value, limit = 256) => { if (!key) return; map.set(key, value); if (map.size > limit) map.delete(map.keys().next().value); };
-const rememberChild = (sessionID) => { if (!sessionID) return; childSessions.add(sessionID); if (childSessions.size > 256) childSessions.delete(childSessions.values().next().value); };
+const rootSession = (id) => { const seen = new Set(); while (childSessions.has(id) && !seen.has(id)) { seen.add(id); id = childSessions.get(id); } return id; };
 const post = async (event) => {
   let endpoint = process.env.HEARTH_AGENT_SESSION_ENDPOINT;
   const token = process.env.HEARTH_AGENT_SESSION_TOKEN;
   try { const fs = await import("node:fs"); const file = process.env.HEARTH_AGENT_SESSION_ENDPOINT_FILE; const match = file ? fs.readFileSync(file, "utf8").match(/^HEARTH_AGENT_SESSION_ENDPOINT=(.+)$/m) : null; if (match?.[1]) endpoint = match[1].trim(); } catch {}
   if (!endpoint || !token) return;
-  const properties = event?.properties || {};
+  let properties = event?.properties || {};
   const part = properties.part;
-  const sessionID = properties.sessionID || properties.sessionId || part?.sessionID || properties.info?.sessionID || (["session.created", "session.updated"].includes(event?.type) ? properties.info?.id : undefined);
-  if (event?.type === "session.created" && properties.info?.parentID) { rememberChild(sessionID); return; }
-  if (sessionID && childSessions.has(sessionID)) return;
+  let sessionID = properties.sessionID || properties.sessionId || part?.sessionID || properties.info?.sessionID || (["session.created", "session.updated", "session.deleted"].includes(event?.type) ? properties.info?.id : undefined);
+  if (["session.created", "session.updated"].includes(event?.type) && properties.info?.parentID && sessionID) childSessions.set(sessionID, properties.info.parentID);
+  if (sessionID && childSessions.has(sessionID)) {
+    const childID = sessionID;
+    sessionID = rootSession(childID);
+    const status = typeof properties.status === "string" ? properties.status : properties.status?.type;
+    const type = event?.type;
+    const stopped = type === "session.idle" || type === "session.deleted" || type === "session.error" || (type === "session.status" && status === "idle");
+    const started = type === "session.created" || (type === "session.status" && ["busy", "retry"].includes(status));
+    const waiting = ["permission.asked", "permission.updated", "permission.replied", "question.asked", "question.replied", "question.rejected"].includes(type);
+    if (!stopped && !started && !waiting) return;
+    event = { type: stopped ? "SubagentStop" : started ? "SubagentStart" : type };
+    properties = { ...(waiting ? properties : {}), sessionID, agent_id: childID };
+  }
   if (event?.type === "message.updated" && properties.info?.id) remember(messageRoles, properties.info.id, properties.info.role);
   const role = part?.messageID ? messageRoles.get(part.messageID) : undefined;
   const isText = event?.type === "message.part.updated" && part?.type === "text" && part.synthetic !== true && typeof part.text === "string";
