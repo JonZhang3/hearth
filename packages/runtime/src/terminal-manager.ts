@@ -236,6 +236,7 @@ export class TerminalManager {
       instanceId: ProviderInstanceId,
       cwd: string,
       accountId?: ProviderAccountId | null,
+      purpose?: 'new' | 'resume',
     ) => ProviderTerminalLaunch | Promise<ProviderTerminalLaunch>,
     private readonly prepareProviderMcp?: (
       instanceId: ProviderInstanceId,
@@ -1231,6 +1232,7 @@ export class TerminalManager {
           persistedRecovery.metadata.providerInstanceId,
           persistedRecovery.cwd,
           persistedRecovery.metadata.providerAccountId ?? null,
+          'resume',
         );
         if (recoveredProviderLaunch.agent !== persistedRecovery.agentKind)
           throw new Error('The saved Provider no longer matches the Agent kind.');
@@ -1308,6 +1310,7 @@ export class TerminalManager {
             providerInstanceId,
             cwd,
             recoveryProviderId ? (recovery?.record.metadata?.providerAccountId ?? null) : undefined,
+            recovery ? 'resume' : 'new',
           ));
         if (recovery && providerLaunch.agent !== recovery.record.agentKind)
           throw new Error('The saved Provider no longer matches the Agent kind.');

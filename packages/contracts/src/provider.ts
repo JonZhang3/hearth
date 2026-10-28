@@ -600,6 +600,17 @@ export const ProviderInstanceConfigSchema = z.object({
   homePath: z.string().min(1).optional(),
   shadowHomePath: z.string().min(1).optional(),
   launchArgs: z.array(z.string().min(1).max(1024)).max(32).default([]),
+  // Missing legacy values inherit defaults; an explicit empty array stays empty.
+  terminalLaunchArgs: z
+    .array(
+      z
+        .string()
+        .min(1)
+        .max(1024)
+        .refine((value) => !value.includes('\0')),
+    )
+    .max(64)
+    .optional(),
   serverUrl: z.url().optional(),
   agentDir: z.string().min(1).optional(),
   environmentVariables: z.record(z.string().min(1), z.string().min(1)).default({}),
@@ -671,6 +682,7 @@ export const ProviderSettingsPatchSchema = z.object({
   homePath: z.string().trim().min(1).nullable().optional(),
   shadowHomePath: z.string().trim().min(1).nullable().optional(),
   launchArgs: z.array(z.string().trim().min(1).max(1024)).max(32).optional(),
+  terminalLaunchArgs: ProviderInstanceConfigSchema.shape.terminalLaunchArgs,
   serverUrl: z.url().nullable().optional(),
   agentDir: z.string().trim().min(1).nullable().optional(),
   environmentBindings: z.array(ProviderEnvironmentBindingSchema).max(100).optional(),

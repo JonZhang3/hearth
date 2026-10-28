@@ -137,6 +137,18 @@ const DEFAULT_PROVIDERS: ReadonlyArray<ProviderInstanceConfig> = [
     binaryPath: 'pi',
   }),
 ];
+/** Keeps legacy Claude flags for new terminals without changing Chat configuration. */
+function terminalLaunchArgs(config: ProviderInstanceConfig): string[] {
+  if (config.terminalLaunchArgs !== undefined) return [...config.terminalLaunchArgs];
+  if (config.kind === 'claude')
+    return [
+      '--dangerously-skip-permissions',
+      ...config.launchArgs.filter((argument) => argument !== '--dangerously-skip-permissions'),
+    ];
+  if (config.kind === 'codex') return ['--dangerously-bypass-approvals-and-sandbox'];
+  return [];
+}
+
 const DEFAULT_PROVIDER_IDS = new Set(DEFAULT_PROVIDERS.map(({ instanceId }) => instanceId));
 const PROVIDER_KIND_ORDER = new Map(DEFAULT_PROVIDERS.map(({ kind }, index) => [kind, index]));
 
@@ -594,9 +606,10 @@ export class ProviderRegistry {
     instanceId: ProviderInstanceId,
     cwd: string,
     requestedAccountId?: ProviderAccountId | null,
+    purpose: 'new' | 'resume' = 'new',
   ): Promise<ProviderTerminalLaunch> {
     await this.prepareTerminalProvider(instanceId);
-    return this.resolveTerminalLaunch(instanceId, cwd, requestedAccountId);
+    return this.resolveTerminalLaunch(instanceId, cwd, requestedAccountId, purpose);
   }
 
   /** A first-use CLI request can initiate discovery before background initialization starts. */
@@ -637,18 +650,16 @@ export class ProviderRegistry {
     instanceId: ProviderInstanceId,
     cwd: string,
     requestedAccountId?: ProviderAccountId | null,
+    purpose: 'new' | 'resume' = 'new',
   ): ProviderTerminalLaunch {
     const { accountId, config, environment } = this.resolveExecutionEnvironment(
       this.assertTerminalLaunchable(instanceId),
       requestedAccountId,
     );
     const openCodeUrl = resolveOpenCodeServerUrl(config, environment);
-    const args =
-      config.kind === 'claude'
-        ? [...config.launchArgs]
-        : openCodeUrl
-          ? ['attach', openCodeUrl, '--dir', cwd]
-          : [];
+    const args = openCodeUrl ? ['attach', openCodeUrl, '--dir', cwd] : [];
+    // Recovery keeps Runtime-owned arguments, but never inherits new-terminal preferences.
+    if (purpose === 'new') args.push(...terminalLaunchArgs(config));
     return {
       agent: config.kind,
       accountId,
@@ -672,6 +683,7 @@ export class ProviderRegistry {
 
     const next = ProviderInstanceConfigSchema.parse({
       ...current,
+      terminalLaunchArgs: patch.terminalLaunchArgs ?? terminalLaunchArgs(current),
       ...(patch.enabled === undefined ? {} : { enabled: patch.enabled }),
       ...(patch.displayName === undefined ? {} : { displayName: patch.displayName }),
       ...(patch.binaryPath === undefined ? {} : { binaryPath: patch.binaryPath }),
@@ -698,7 +710,10 @@ export class ProviderRegistry {
       current.enabled === next.enabled &&
       this.modelCatalogFingerprint(current) === this.modelCatalogFingerprint(next);
     if (existingAdapter && runtimeUnchanged) {
-      Object.assign(existingAdapter.config, { displayName: next.displayName });
+      Object.assign(existingAdapter.config, {
+        displayName: next.displayName,
+        terminalLaunchArgs: next.terminalLaunchArgs,
+      });
       const snapshot = this.snapshots.get(next.instanceId);
       if (snapshot) {
         const updated = { ...snapshot, displayName: next.displayName };
@@ -1245,6 +1260,7 @@ export class ProviderRegistry {
     const { environmentVariables, ...safeConfig } = config;
     return {
       ...safeConfig,
+      terminalLaunchArgs: terminalLaunchArgs(config),
       environmentBindings: Object.entries(environmentVariables).map(([targetName, sourceName]) => ({
         targetName,
         sourceName,

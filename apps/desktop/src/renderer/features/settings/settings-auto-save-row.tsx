@@ -13,6 +13,7 @@ export function AutoSaveInputRow({
   value,
   placeholder,
   required,
+  stacked = false,
   validate,
   onCommit,
 }: {
@@ -22,6 +23,7 @@ export function AutoSaveInputRow({
   value: string;
   placeholder?: string;
   required?: boolean;
+  stacked?: boolean;
   validate?(value: string): boolean;
   onCommit(value: string): Promise<void>;
 }) {
@@ -46,8 +48,8 @@ export function AutoSaveInputRow({
     }
   };
   return (
-    <SettingsRow id={id} label={label} description={description}>
-      <Field className="w-full sm:w-72" data-invalid={!valid || undefined}>
+    <SettingsRow id={id} label={label} description={description} stacked={stacked}>
+      <Field className={cn('w-full', !stacked && 'sm:w-72')} data-invalid={!valid || undefined}>
         <FieldLabel className="sr-only" htmlFor={`${id}-input`}>
           {label}
         </FieldLabel>

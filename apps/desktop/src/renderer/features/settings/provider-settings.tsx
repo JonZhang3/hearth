@@ -1,3 +1,4 @@
+import { formatTerminalArguments, parseTerminalArguments } from './terminal-arguments';
 import {
   type ProviderEnvironmentBinding,
   type ProviderSettingsEntry,
@@ -584,6 +585,17 @@ const ProviderEditor = memo(function ProviderEditor({ entry }: { entry: Provider
             value={entry.config.binaryPath}
             required
             onCommit={(binaryPath) => commit({ binaryPath })}
+          />
+          <AutoSaveInputRow
+            id={`provider-${entry.config.instanceId}-terminalLaunchArgs`}
+            label={t('settings.providers.terminalLaunchArgs')}
+            stacked
+            value={formatTerminalArguments(entry.config.terminalLaunchArgs ?? [])}
+            validate={(value) => parseTerminalArguments(value) !== null}
+            onCommit={async (value) => {
+              const args = parseTerminalArguments(value);
+              if (args !== null) await commit({ terminalLaunchArgs: args });
+            }}
           />
           <ProviderSpecificFields entry={entry} commit={commit} />
           <EnvironmentBindingsEditor entry={entry} commit={commit} />

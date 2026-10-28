@@ -104,14 +104,14 @@ test.each([
         },
         unregister() {},
       } as never,
-      async (instance, cwd, account) => {
+      async (instance, cwd, account, purpose) => {
         await new Promise((resolve) => setTimeout(resolve, 10));
-        resolved.push([instance, cwd, account]);
+        resolved.push([instance, cwd, account, purpose]);
         return {
           agent: 'claude',
           accountId,
           executable: '/custom/claude',
-          args: ['--verbose'],
+          args: purpose === 'resume' ? [] : ['--dangerously-skip-permissions'],
           environment: {
             PATH: '/usr/bin',
             HOME: '/instance-home',
@@ -176,7 +176,7 @@ test.each([
         rows: 24,
       });
       sessionId = created.session.id;
-      expect(resolved).toEqual(legacy ? [] : [['claude-instance', directory, accountId]]);
+      expect(resolved).toEqual(legacy ? [] : [['claude-instance', directory, accountId, 'resume']]);
       expect(preparedMcp).toBe(legacy ? 0 : 1);
       if (failLauncher) {
         expect(releasedMcp).toBe(legacy ? 0 : 1);
@@ -207,7 +207,7 @@ test.each([
         executable: '/custom/claude',
         args: legacy
           ? ['--resume', 'session-owned']
-          : ['--verbose', '--mcp-fixture', '--resume', 'session-owned'],
+          : ['--mcp-fixture', '--resume', 'session-owned'],
       });
       const home = legacy ? legacyHome : '/instance-home';
       expect(registeredConfig).toEqual({

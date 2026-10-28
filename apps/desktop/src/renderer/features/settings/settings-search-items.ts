@@ -371,11 +371,17 @@ export function buildSettingsSearchItems(
 }
 
 type ProviderSearchField =
-  'homePath' | 'shadowHomePath' | 'launchArgs' | 'serverUrl' | 'agentDir' | 'environment';
+  | 'terminalLaunchArgs'
+  | 'homePath'
+  | 'shadowHomePath'
+  | 'launchArgs'
+  | 'serverUrl'
+  | 'agentDir'
+  | 'environment';
 
 function providerSearchFields(kind: ProviderKind): ProviderSearchField[] {
-  if (kind === 'codex') return ['homePath', 'shadowHomePath', 'environment'];
-  if (kind === 'claude') return ['homePath', 'launchArgs', 'environment'];
-  if (kind === 'opencode') return ['serverUrl', 'environment'];
-  return ['agentDir', 'environment'];
+  if (kind === 'codex') return ['terminalLaunchArgs', 'homePath', 'shadowHomePath', 'environment'];
+  if (kind === 'claude') return ['terminalLaunchArgs', 'homePath', 'launchArgs', 'environment'];
+  if (kind === 'opencode') return ['terminalLaunchArgs', 'serverUrl', 'environment'];
+  return ['terminalLaunchArgs', 'agentDir', 'environment'];
 }

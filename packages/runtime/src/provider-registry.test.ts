@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -540,7 +540,7 @@ describe('Provider settings registry', () => {
     expect(registry.resolveTerminalLaunch(config.instanceId, '/workspace')).toMatchObject({
       agent: 'codex',
       executable: '/opt/tools/codex',
-      args: [],
+      args: ['--dangerously-bypass-approvals-and-sandbox'],
     });
     (
       registry as unknown as {
@@ -1871,3 +1871,79 @@ test('title preference validates models and preserves explicitly selected effort
   ).toThrow('unavailable');
   expect(setup.readSettings().chatTitleModel).toEqual(selection);
 });
+
+test.each(['claude', 'codex', 'opencode', 'pi'] as const)(
+  '%s terminal preferences survive settings reload and never apply to recovery',
+  async (kind) => {
+    let config = ProviderInstanceConfigSchema.parse({
+      instanceId: kind,
+      kind,
+      displayName: kind,
+      enabled: false,
+      binaryPath: kind,
+      launchArgs: kind === 'claude' ? ['--verbose', '--dangerously-skip-permissions'] : [],
+      ...(kind === 'opencode' ? { serverUrl: 'http://127.0.0.1:4096' } : {}),
+    });
+    const storage = {
+      listProviders: () => [config],
+      upsertProvider: (next: typeof config) => {
+        config = ProviderInstanceConfigSchema.parse(JSON.parse(JSON.stringify(next)));
+      },
+      getProviderApplicationSettings: () => ProviderApplicationSettingsSchema.parse({}),
+    };
+    const create = () => {
+      const registry = new ProviderRegistry(storage as never, { publish() {} } as never);
+      spyOn(registry, 'assertTerminalLaunchable').mockImplementation(() => config);
+      return registry;
+    };
+    const registry = create();
+    const requiredArgs =
+      kind === 'opencode' ? ['attach', 'http://127.0.0.1:4096/', '--dir', '/workspace'] : [];
+    const defaults =
+      kind === 'claude'
+        ? ['--dangerously-skip-permissions', '--verbose']
+        : kind === 'codex'
+          ? ['--dangerously-bypass-approvals-and-sandbox']
+          : [];
+    expect(registry.listSettings()[0]?.config.terminalLaunchArgs).toEqual(defaults);
+    expect(registry.resolveTerminalLaunch(config.instanceId, '/workspace').args).toEqual([
+      ...requiredArgs,
+      ...defaults,
+    ]);
+    expect(
+      registry.resolveTerminalLaunch(config.instanceId, '/workspace', undefined, 'resume').args,
+    ).toEqual(requiredArgs);
+
+    // Saving unrelated settings freezes legacy defaults independently of Chat flags.
+    await registry.updateSettings({ instanceId: config.instanceId, displayName: 'Renamed' });
+    expect(config.terminalLaunchArgs).toEqual(defaults);
+    if (kind === 'claude') {
+      await registry.updateSettings({ instanceId: config.instanceId, launchArgs: ['--debug'] });
+      expect(config.terminalLaunchArgs).toEqual(defaults);
+    }
+    const chatArgs = [...config.launchArgs];
+    const custom = ['--model', 'name with spaces', '$(echo untouched)', '--config=value'];
+    await registry.updateSettings({ instanceId: config.instanceId, terminalLaunchArgs: custom });
+    expect(config.launchArgs).toEqual(chatArgs);
+    const reloaded = create();
+    expect(reloaded.listSettings()[0]?.config.terminalLaunchArgs).toEqual(custom);
+    expect(reloaded.resolveTerminalLaunch(config.instanceId, '/workspace').args).toEqual([
+      ...requiredArgs,
+      ...custom,
+    ]);
+    expect(
+      reloaded.resolveTerminalLaunch(config.instanceId, '/workspace', undefined, 'resume').args,
+    ).toEqual(requiredArgs);
+    await reloaded.updateSettings({ instanceId: config.instanceId, terminalLaunchArgs: [] });
+    expect(create().resolveTerminalLaunch(config.instanceId, '/workspace').args).toEqual(
+      requiredArgs,
+    );
+    expect(create().listSettings()[0]?.config.terminalLaunchArgs).toEqual([]);
+    await expect(
+      reloaded.updateSettings({
+        instanceId: config.instanceId,
+        terminalLaunchArgs: ['bad\0argument'],
+      }),
+    ).rejects.toThrow();
+  },
+);

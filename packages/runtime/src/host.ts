@@ -243,8 +243,8 @@ export class RuntimeHost {
       this.sshTargets,
       historyPath,
       this.agentSessions,
-      (instanceId, cwd, accountId) =>
-        this.providers.prepareTerminalLaunch(instanceId, cwd, accountId),
+      (instanceId, cwd, accountId, purpose) =>
+        this.providers.prepareTerminalLaunch(instanceId, cwd, accountId, purpose),
       (instanceId, launch, sessionId, cwd) =>
         this.providers.prepareTerminalMcp(instanceId, launch, sessionId, cwd),
       () => this.ensureAgentBridge(),
