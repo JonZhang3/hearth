@@ -2,7 +2,7 @@ import { userErrorMessage } from '../user-error-message';
 import { Copy01Icon, Tick02Icon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { Button } from '@hearth/ui/components/button';
-import { toast } from '@hearth/ui/components/sonner';
+import { toast } from '@hearth/ui/components/toast';
 import { cn } from '@hearth/ui/lib/utils';
 import { useEffect, useRef, useState, type ComponentProps } from 'react';
 

@@ -10,7 +10,7 @@ import {
   ContextMenuItem,
   ContextMenuTrigger,
 } from '@hearth/ui/components/context-menu';
-import { toast } from '@hearth/ui/components/sonner';
+import { toast } from '@hearth/ui/components/toast';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { editor, IPosition } from 'monaco-editor';

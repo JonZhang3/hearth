@@ -72,7 +72,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@hearth/ui/components/t
 import { cn } from '@hearth/ui/lib/utils';
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { toast } from '@hearth/ui/components/sonner';
+import { toast } from '@hearth/ui/components/toast';
 import { useAppStore } from '../../store/app-store';
 import { floatingBrowserReturnTabId, useBrowserWorkspaceState } from './browser-workspace-state';
 import { useBrowserRestoredFrame } from './use-browser-restored-frame';

@@ -26,7 +26,7 @@ import {
 import { HugeiconsIcon } from '@hugeicons/react';
 import { PinIcon, ArrowUp01Icon, ArrowDown01Icon } from '@hugeicons/core-free-icons';
 import { ContextMenuItem, ContextMenuSeparator } from '@hearth/ui/components/context-menu';
-import { toast } from '@hearth/ui/components/sonner';
+import { toast } from '@hearth/ui/components/toast';
 import {
   sidebarTargetKey,
   type SidebarState,

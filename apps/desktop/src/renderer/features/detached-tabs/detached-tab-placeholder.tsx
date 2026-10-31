@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import type { WorkspaceId } from '@hearth/contracts';
 import { Button } from '@hearth/ui/components/button';
-import { toast } from '@hearth/ui/components/sonner';
+import { toast } from '@hearth/ui/components/toast';
 import { useTranslation } from 'react-i18next';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { WindowDetachIcon } from '../../components/app-icons';

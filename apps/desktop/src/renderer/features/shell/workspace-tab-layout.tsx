@@ -1,6 +1,6 @@
 import { DetachedTabPlaceholder, DetachedTabIcon } from '../detached-tabs/detached-tab-placeholder';
 import { openDetachedTab } from '../detached-tabs/detached-tab-state';
-import { toast } from '@hearth/ui/components/sonner';
+import { toast } from '@hearth/ui/components/toast';
 import { ShortcutKbd } from '../shortcuts/shortcut-kbd';
 import { HugeiconsIcon } from '@hugeicons/react';
 import {

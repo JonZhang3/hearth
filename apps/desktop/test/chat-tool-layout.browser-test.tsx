@@ -9,7 +9,7 @@ import {
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { ImageViewer } from '../src/renderer/features/files/image-viewer';
-import { toast } from '@hearth/ui/components/sonner';
+import { toastStore } from '@hearth/ui/lib/toast-store';
 
 function ToolFileNavigationProbe({ path }: { path: string }) {
   const { onOpenFile } = useChatToolWorkspace(threadId);
@@ -345,8 +345,8 @@ async function run() {
       ),
     );
     await wait();
-    const errorToast = toast
-      .getHistory()
+    const errorToast = toastStore
+      .getSnapshot()
       .find((entry) => entry.id === 'image-preview:toast-fixture');
     check('image read failures produce a toast', errorToast?.type === 'error');
     check(

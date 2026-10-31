@@ -60,7 +60,7 @@ import {
 import { Input } from '@hearth/ui/components/input';
 import { Kbd, KbdGroup } from '@hearth/ui/components/kbd';
 import { Progress } from '@hearth/ui/components/progress';
-import { toast } from '@hearth/ui/components/sonner';
+import { toast } from '@hearth/ui/components/toast';
 import { useTranslation } from 'react-i18next';
 import {
   errorMessage,

@@ -1,5 +1,5 @@
 import { userErrorMessage } from '../../user-error-message';
-import { toast } from '@hearth/ui/components/sonner';
+import { toast } from '@hearth/ui/components/toast';
 import { FILE_PREVIEW_CHUNK_BYTES, type WorkspaceId } from '@hearth/contracts';
 import {
   openFilePreview,

@@ -14,7 +14,7 @@ import {
   DialogTitle,
   DialogDescription,
 } from '@hearth/ui/components/dialog';
-import { toast } from '@hearth/ui/components/sonner';
+import { toast } from '@hearth/ui/components/toast';
 import { userErrorMessage } from '../../user-error-message';
 import { ChatMarkdown } from '../chat/chat-markdown';
 import { SettingsPageHeader, SettingsSearchInput } from './settings-section';

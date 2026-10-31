@@ -1,6 +1,6 @@
 import { registerHostWindow } from '@hearth/ui/lib/host-environment';
 import { installNativeScrollbarActivity } from '../../theme/scrollbar-activity';
-import { toast } from '@hearth/ui/components/sonner';
+import { toast } from '@hearth/ui/components/toast';
 import { create } from 'zustand';
 import { flushSync } from 'react-dom';
 import {

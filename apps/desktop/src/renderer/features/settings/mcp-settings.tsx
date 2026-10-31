@@ -64,7 +64,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@hearth/ui/components/t
 import { ProviderIcon } from '../providers/provider-icons';
 import { Skeleton } from '@hearth/ui/components/skeleton';
 import { Spinner } from '@hearth/ui/components/spinner';
-import { toast } from '@hearth/ui/components/sonner';
+import { toast } from '@hearth/ui/components/toast';
 import { SettingsPageHeader, SettingsSearchInput, SettingsSectionPanel } from './settings-section';
 
 const ERROR_CODES = [

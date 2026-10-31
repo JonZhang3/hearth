@@ -10,7 +10,7 @@ import { SmartPhone01Icon } from '@hugeicons/core-free-icons';
 import type { ThreadId } from '@hearth/contracts';
 import { useShortcutHandler } from '../shortcuts/shortcut-dispatch';
 import { isSshWorkspaceError } from '../../store/ssh-workspace-state';
-import { toast } from '@hearth/ui/components/sonner';
+import { toast } from '@hearth/ui/components/toast';
 import { workspaceErrorMessage } from '../workspace/workspace-error-message';
 import { ShortcutKbd } from '../shortcuts/shortcut-kbd';
 import {

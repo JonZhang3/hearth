@@ -1,7 +1,7 @@
 import { useHostEnvironment } from '@hearth/ui/lib/host-environment';
 import { userErrorMessage } from '../../user-error-message';
 import { hasChatDraftContent } from '@hearth/core/chat-draft';
-import { toast } from '@hearth/ui/components/sonner';
+import { toast } from '@hearth/ui/components/toast';
 import { useShortcutHandler } from '../shortcuts/shortcut-dispatch';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { LexicalComposer } from '@lexical/react/LexicalComposer';

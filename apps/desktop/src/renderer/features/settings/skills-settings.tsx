@@ -28,7 +28,7 @@ import {
   SelectValue,
 } from '@hearth/ui/components/motion/select';
 import { Skeleton } from '@hearth/ui/components/skeleton';
-import { toast } from '@hearth/ui/components/sonner';
+import { toast } from '@hearth/ui/components/toast';
 import { Switch } from '@hearth/ui/components/switch';
 import { ToggleGroup, ToggleGroupItem } from '@hearth/ui/components/toggle-group';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@hearth/ui/components/tooltip';

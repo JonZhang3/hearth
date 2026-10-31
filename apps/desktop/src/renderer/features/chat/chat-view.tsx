@@ -5,7 +5,7 @@ import { turnHasProgress, activeChatTaskPlans } from './chat-timeline';
 import { ChatTurnChanges } from './chat-turn-changes';
 import { WebSearchTarget } from './chat-tool-details';
 import { userErrorMessage } from '../../user-error-message';
-import { toast } from '@hearth/ui/components/sonner';
+import { toast } from '@hearth/ui/components/toast';
 import { ChatMessageActions, ChatMessageEditor } from './chat-message-actions';
 import { createChatTimelineProjector } from './chat-timeline-projector';
 import { ChatForegroundContext, useChatForeground } from './chat-foreground';

@@ -9,7 +9,7 @@ import { HugeiconsIcon } from '@hugeicons/react';
 import { TerminalTabSchema, type TerminalTab, type WorkspaceId } from '@hearth/contracts';
 import { Button } from '@hearth/ui/components/button';
 import { CopyFeedbackButton } from '../../components/copy-feedback-button';
-import { toast } from '@hearth/ui/components/sonner';
+import { toast } from '@hearth/ui/components/toast';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@hearth/ui/components/tooltip';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';

@@ -10,7 +10,7 @@ import {
   SelectValue,
 } from '@hearth/ui/components/motion/select';
 import { Slider } from '@hearth/ui/components/slider';
-import { toast } from '@hearth/ui/components/sonner';
+import { toast } from '@hearth/ui/components/toast';
 import { Switch } from '@hearth/ui/components/switch';
 import { AlertCircleIcon, InformationCircleIcon, Settings02Icon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';

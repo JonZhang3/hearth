@@ -1,7 +1,7 @@
 import { initializeAppUpdates } from './features/app-updates/app-update-state';
 import { tabWindows } from './features/detached-tabs/tab-hosts';
 import { initializeDetachedTabs } from './features/detached-tabs/detached-tab-state';
-import { toast } from '@hearth/ui/components/sonner';
+import { toast } from '@hearth/ui/components/toast';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { I18nextProvider } from 'react-i18next';

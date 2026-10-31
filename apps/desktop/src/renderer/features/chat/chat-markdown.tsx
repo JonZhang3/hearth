@@ -2,7 +2,7 @@ import { navigateWorkspace } from '../detached-tabs/workspace-navigation';
 import { browserWebsiteUrl, opensInSystemBrowser } from '../browser/browser-link';
 import { MarkdownDiffBlock } from './markdown-diff-block';
 import { userErrorMessage } from '../../user-error-message';
-import { toast } from '@hearth/ui/components/sonner';
+import { toast } from '@hearth/ui/components/toast';
 import { useAppStore } from '../../store/app-store';
 import { FileOpenInActions } from '../files/file-open-in-actions';
 import { resolveFileExplorerOpenInState } from '../files/file-explorer-open-in';

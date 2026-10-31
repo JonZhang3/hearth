@@ -252,6 +252,16 @@ body,
   font-size: var(--ui-font-size);
 }
 
+/* Keep floating feedback below the native controls and each host's custom header. */
+body:has([data-window-header-spacer]),
+body:has([data-detached-window-header]) {
+  --toast-safe-top: 52px;
+}
+
+body:has(.windows-header) {
+  --toast-safe-top: 40px;
+}
+
 .windows-header-safe-area {
   width: var(--windows-header-safe-width, env(titlebar-area-width, calc(100% - 160px)));
   margin-left: var(--windows-header-safe-x, env(titlebar-area-x, 0px));

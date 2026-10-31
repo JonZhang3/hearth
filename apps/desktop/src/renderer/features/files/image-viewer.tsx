@@ -1,6 +1,6 @@
 import { userErrorMessage } from '../../user-error-message';
 import { useTranslation } from 'react-i18next';
-import { toast } from '@hearth/ui/components/sonner';
+import { toast } from '@hearth/ui/components/toast';
 import {
   Cancel01Icon,
   Image01Icon,

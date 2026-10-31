@@ -29,7 +29,7 @@ import {
   EmptyTitle,
   EmptyDescription,
 } from '@hearth/ui/components/empty';
-import { toast } from '@hearth/ui/components/sonner';
+import { toast } from '@hearth/ui/components/toast';
 import { userErrorMessage } from '../../user-error-message';
 import {
   AlertDialog,

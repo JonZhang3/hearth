@@ -253,7 +253,10 @@
   --muted-foreground: oklch(0.6059 0.0075 97.4233);
   --accent: oklch(0.97 0 0);
   --accent-foreground: oklch(0.205 0 0);
+  --success: var(--color-emerald-600);
+  --info: oklch(0.48 0.15 250);
   --destructive: oklch(0.577 0.245 27.325);
+  --danger-foreground: oklch(0.52 0.2 27);
   --warning: oklch(0.646 0.222 41.116);
   --warning-foreground: oklch(0.47 0.157 37.304);
   --git-added: oklch(0.48 0.16 145);
@@ -436,7 +439,10 @@
   --muted-foreground: oklch(0.7713 0.0169 99.0657);
   --accent: oklch(0.213 0.0078 95.4245);
   --accent-foreground: oklch(0.9663 0.008 98.8792);
+  --success: var(--color-emerald-400);
+  --info: oklch(0.78 0.12 250);
   --destructive: oklch(0.6368 0.2078 25.3313);
+  --danger-foreground: oklch(0.78 0.14 25);
   --warning: oklch(0.705 0.213 47.604);
   --warning-foreground: oklch(0.837 0.128 66.29);
   --git-added: oklch(0.72 0.17 145);
@@ -525,7 +531,10 @@
   --color-faint-foreground: var(--faint-foreground);
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
+  --color-success: var(--success);
+  --color-info: var(--info);
   --color-destructive: var(--destructive);
+  --color-danger-foreground: var(--danger-foreground);
   --color-warning: var(--warning);
   --color-warning-foreground: var(--warning-foreground);
   --color-fast: var(--fast);
@@ -830,10 +839,91 @@
   }
 }
 
-/** Sonner injects unlayered styles that outrank Tailwind's layers, so toast elevation is set here,
- * unlayered and with a more specific selector. */
-[data-sonner-toaster] [data-sonner-toast][data-styled="true"].cn-toast {
-  box-shadow: var(--elevation-overlay);
+/* Floating notifications inherit the presenting document's palette and typography. */
+.hearth-toaster {
+  position: fixed;
+  z-index: 100;
+  inset-inline: 16px;
+  top: calc(var(--toast-safe-top, 0px) + env(safe-area-inset-top, 0px) + 8px);
+  pointer-events: none;
+  font-size: var(--ui-font-size);
+  line-height: 1.5;
+  -webkit-app-region: no-drag;
+}
+
+.hearth-toast-stack {
+  position: relative;
+  width: min(560px, 100%);
+  margin: 0 auto;
+  padding: 0;
+  list-style: none;
+}
+
+.hearth-toast {
+  --toast-color: var(--foreground);
+  position: absolute;
+  inset-inline: 0;
+  top: 0;
+  width: max-content;
+  max-width: 100%;
+  margin-inline: auto;
+  border-radius: 999px;
+  transform-origin: top center;
+}
+
+/* Bridge the expansion gap without intercepting input outside the visible stack. */
+.hearth-toast::before {
+  content: "";
+  position: absolute;
+  inset: -4px 0;
+  z-index: -1;
+}
+
+.hearth-toast[data-detailed="true"] {
+  border-radius: var(--radius-card);
+}
+.hearth-toast[data-type="success"] {
+  --toast-color: var(--success);
+}
+.hearth-toast[data-type="error"] {
+  --toast-color: var(--danger-foreground);
+}
+.hearth-toast[data-type="warning"] {
+  --toast-color: var(--warning-foreground);
+}
+.hearth-toast[data-type="info"] {
+  --toast-color: var(--info);
+}
+.hearth-toast-icon,
+.hearth-toast-title {
+  color: var(--toast-color);
+}
+
+.hearth-toast-content {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px 10px 16px;
+  overflow-wrap: anywhere;
+}
+
+/* Keep actions reachable even when an error contains several screens of details. */
+.hearth-toast-message {
+  max-height: calc(100svh - var(--toast-safe-top, 0px) - 96px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.hearth-toaster[data-expanded="true"] .hearth-toast-message {
+  max-height: max(
+    48px,
+    calc((100svh - var(--toast-safe-top, 0px) - 64px) / var(--toast-visible-count) - 48px)
+  );
+}
+
+.hearth-toast-action {
+  max-width: 30%;
 }
 
 /** Code surfaces override UI monospace labels, including nested highlighted code. */

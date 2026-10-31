@@ -1,8 +1,8 @@
 import { ApplicationShortcuts } from './features/shortcuts/application-shortcuts';
 import { useShortcutHandler } from './features/shortcuts/shortcut-dispatch';
 import { WorkspaceShell } from './features/shell/workspace-shell';
-import { Toaster } from '@hearth/ui/components/sonner';
-import { useTheme } from './theme/theme-provider';
+import { Toaster } from '@hearth/ui/components/toast';
+import { useTranslation } from 'react-i18next';
 import { useAppStore } from './store/app-store';
 import { SshAuthenticationDialog } from './features/settings/ssh-settings';
 import { ChatContextTargetDialog } from './features/chat/chat-context-target';
@@ -35,7 +35,7 @@ function dismissStartupSplash(): void {
 }
 
 export function App() {
-  const { resolvedTheme } = useTheme();
+  const { t } = useTranslation();
   const activeView = useAppStore((state) => state.activeView);
   const workspaceLoading = useAppStore((state) => state.workspaceLoading);
   const warmupScheduled = useRef(false);
@@ -100,7 +100,7 @@ export function App() {
         ) : null}
       </div>
       <ApplicationShortcuts />
-      <Toaster theme={resolvedTheme} richColors closeButton />
+      <Toaster label={t('settings.sections.notifications')} closeLabel={t('common.close')} />
       <ChatContextTargetDialog />
       <SshAuthenticationDialog />
       {searchOpen || searchMounted ? (

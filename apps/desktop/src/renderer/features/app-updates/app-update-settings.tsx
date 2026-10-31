@@ -1,6 +1,6 @@
 import { Button } from '@hearth/ui/components/button';
 import { Progress } from '@hearth/ui/components/progress';
-import { toast } from '@hearth/ui/components/sonner';
+import { toast } from '@hearth/ui/components/toast';
 import { useTranslation } from 'react-i18next';
 import { SettingsRow } from '../settings/settings-section';
 import { appUpdateAction, formatUpdateBytes, useAppUpdates } from './app-update-state';

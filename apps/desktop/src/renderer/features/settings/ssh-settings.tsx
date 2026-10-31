@@ -39,7 +39,7 @@ import { runSshPasswordlessOperation } from './ssh-passwordless-operation';
 import { selectSshPasswordlessStatus } from './ssh-passwordless-status';
 import { Checkbox } from '@hearth/ui/components/checkbox';
 import { Button } from '@hearth/ui/components/button';
-import { toast } from '@hearth/ui/components/sonner';
+import { toast } from '@hearth/ui/components/toast';
 import { cn } from '@hearth/ui/lib/utils';
 import { Input } from '@hearth/ui/components/input';
 import { Badge } from '@hearth/ui/components/badge';

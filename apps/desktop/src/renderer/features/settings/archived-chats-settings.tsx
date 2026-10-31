@@ -6,7 +6,7 @@ import { Delete02Icon, Folder01Icon, MoreHorizontalIcon } from '@hugeicons/core-
 import type { ArchivedChat, ArchivedChatListResult, ThreadId } from '@hearth/contracts';
 import { Alert, AlertTitle, AlertDescription, AlertAction } from '@hearth/ui/components/alert';
 import { Button } from '@hearth/ui/components/button';
-import { toast } from '@hearth/ui/components/sonner';
+import { toast } from '@hearth/ui/components/toast';
 import { SettingsPageHeader, SettingsSearchInput } from './settings-section';
 import {
   Select,

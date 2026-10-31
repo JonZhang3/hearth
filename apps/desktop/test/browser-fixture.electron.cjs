@@ -5,6 +5,7 @@ const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 
 const fixtures = {
+  toast: { prefix: 'TOAST:', timeout: 30_000 },
   'provider-arguments': { prefix: 'PROVIDER_ARGUMENTS:', timeout: 30_000 },
   'light-theme': { prefix: 'LIGHT_THEME:', timeout: 120_000 },
   'sidebar-ordering': { prefix: 'SIDEBAR_ORDERING:', timeout: 60_000 },

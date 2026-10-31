@@ -13,7 +13,7 @@ import {
 } from '@hearth/contracts';
 import { createWorkspaceSession } from '@hearth/core';
 import { TooltipProvider } from '@hearth/ui/components/tooltip';
-import { Toaster, toast } from '@hearth/ui/components/sonner';
+import { Toaster, toast } from '@hearth/ui/components/toast';
 import { ChatView } from '../src/renderer/features/chat/chat-view';
 import { useAppStore } from '../src/renderer/store/app-store';
 import { mountResponseFixture, disposeResponseFixture } from './chat-response.browser-test';
@@ -388,7 +388,7 @@ async function run() {
     }),
   );
   await until(
-    () => !!document.querySelector('[data-sonner-toast][data-type="error"]'),
+    () => !!document.querySelector('[data-toast][data-type="error"]'),
     'image limit toast did not appear',
   );
   check(
@@ -492,7 +492,7 @@ async function run() {
   }));
   await until(
     () =>
-      [...document.querySelectorAll('[data-sonner-toast]')].some((item) =>
+      [...document.querySelectorAll('[data-toast]')].some((item) =>
         item.textContent?.includes('Composer operation failed'),
       ),
     'operation error toast did not appear',
@@ -503,7 +503,7 @@ async function run() {
       .querySelector('[data-slot="chat-composer-shell"]')
       ?.textContent?.includes('Composer operation failed'),
   );
-  const errorToast = [...document.querySelectorAll('[data-sonner-toast]')].find((item) =>
+  const errorToast = [...document.querySelectorAll('[data-toast]')].find((item) =>
     item.textContent?.includes('Composer operation failed'),
   )!;
   useAppStore.setState((state) => ({
@@ -515,13 +515,13 @@ async function run() {
   await wait(100);
   check(
     'unrelated updates do not repeat the operation toast',
-    [...document.querySelectorAll('[data-sonner-toast]')].filter((item) =>
+    [...document.querySelectorAll('[data-toast]')].filter((item) =>
       item.textContent?.includes('Composer operation failed'),
     ).length === 1 && errorToast.isConnected,
   );
   toast.dismiss();
   await until(
-    () => !document.querySelector('[data-sonner-toast]'),
+    () => !document.querySelector('[data-toast]'),
     'old notifications did not dismiss',
   );
   const composerInput = host.querySelector<HTMLElement>('[contenteditable="true"]')!;
@@ -537,7 +537,7 @@ async function run() {
     }),
   );
   await until(
-    () => !!document.querySelector('[data-sonner-toast][data-type="error"]'),
+    () => !!document.querySelector('[data-toast][data-type="error"]'),
     'ordinary Composer attachment error toast did not appear',
   );
   check(

@@ -44,7 +44,7 @@ import {
 import { Field, FieldGroup, FieldLabel } from '@hearth/ui/components/field';
 import { Input } from '@hearth/ui/components/input';
 import { Button } from '@hearth/ui/components/button';
-import { toast } from '@hearth/ui/components/sonner';
+import { toast } from '@hearth/ui/components/toast';
 import { HugeiconsIcon } from '@hugeicons/react';
 import {
   Alert02Icon,

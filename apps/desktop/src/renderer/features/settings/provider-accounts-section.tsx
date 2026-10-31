@@ -25,7 +25,7 @@ import {
 } from '@hearth/ui/components/alert-dialog';
 import { Badge } from '@hearth/ui/components/badge';
 import { Button } from '@hearth/ui/components/button';
-import { toast } from '@hearth/ui/components/sonner';
+import { toast } from '@hearth/ui/components/toast';
 import { cn } from '@hearth/ui/lib/utils';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';

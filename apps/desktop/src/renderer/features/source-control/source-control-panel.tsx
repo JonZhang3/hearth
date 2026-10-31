@@ -95,7 +95,7 @@ import { Input } from '@hearth/ui/components/input';
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@hearth/ui/components/empty';
 import { Field, FieldGroup, FieldLabel } from '@hearth/ui/components/field';
 import { Skeleton } from '@hearth/ui/components/skeleton';
-import { toast } from '@hearth/ui/components/sonner';
+import { toast } from '@hearth/ui/components/toast';
 import { Spinner } from '@hearth/ui/components/spinner';
 import { Textarea } from '@hearth/ui/components/textarea';
 import { Toggle } from '@hearth/ui/components/toggle';

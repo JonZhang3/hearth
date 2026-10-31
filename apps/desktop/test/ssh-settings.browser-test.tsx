@@ -2,7 +2,7 @@ import '../src/renderer/index.css';
 import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
 import { TooltipProvider } from '@hearth/ui/components/tooltip';
-import { Toaster, toast } from '@hearth/ui/components/sonner';
+import { Toaster, toast } from '@hearth/ui/components/toast';
 import { initializeI18n } from '../src/renderer/i18n';
 import {
   SshSettings,
@@ -592,7 +592,7 @@ async function run() {
         await wait();
       };
       const errorToast = (message: string) =>
-        [...document.querySelectorAll('[data-sonner-toast][data-type="error"]')].some((element) =>
+        [...document.querySelectorAll('[data-toast][data-type="error"]')].some((element) =>
           element.textContent?.includes(message),
         );
       await deleteLocal();
@@ -747,7 +747,7 @@ async function run() {
         'Sidebar store did not remove the remote workspace',
       );
       assert(
-        document.querySelector('[data-sonner-toast]')?.textContent?.includes('已解绑'),
+        document.querySelector('[data-toast]')?.textContent?.includes('已解绑'),
         'Unlink success feedback missing',
       );
       useAppStore.setState({ projects: [project], application });
@@ -976,7 +976,7 @@ async function run() {
       document.querySelector<HTMLButtonElement>('button[aria-label="连接"]')!.click();
       await wait();
       assert(
-        [...document.querySelectorAll('[data-sonner-toast][data-type="error"]')].some((element) =>
+        [...document.querySelectorAll('[data-toast][data-type="error"]')].some((element) =>
           element.textContent?.includes('OpenSSH connection failed.'),
         ),
         'Connection failure did not show an error toast.',

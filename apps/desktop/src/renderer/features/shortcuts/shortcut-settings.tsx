@@ -21,7 +21,7 @@ import {
   DialogFooter,
 } from '@hearth/ui/components/dialog';
 import { Alert, AlertDescription } from '@hearth/ui/components/alert';
-import { toast } from '@hearth/ui/components/sonner';
+import { toast } from '@hearth/ui/components/toast';
 import {
   SHORTCUT_COMMANDS,
   bindingFromEvent,

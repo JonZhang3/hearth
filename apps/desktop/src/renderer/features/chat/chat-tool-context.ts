@@ -1,7 +1,7 @@
 import { createContext, useContext } from 'react';
 import type { ThreadId, WorkspaceId } from '@hearth/contracts';
 import { useAppStore } from '../../store/app-store';
-import { toast } from '@hearth/ui/components/sonner';
+import { toast } from '@hearth/ui/components/toast';
 import { userErrorMessage } from '../../user-error-message';
 import { resolveChatToolPath } from './chat-tool-presentation';
 

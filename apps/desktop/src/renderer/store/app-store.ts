@@ -125,7 +125,7 @@ import {
   type WorkspaceTabMoveTarget,
 } from '@hearth/core';
 import { create } from 'zustand';
-import { toast } from '@hearth/ui/components/sonner';
+import { toast } from '@hearth/ui/components/toast';
 import {
   agentNavigation,
   useAgentNavigation,

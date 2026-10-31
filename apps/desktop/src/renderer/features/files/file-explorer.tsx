@@ -45,7 +45,7 @@ import {
   ContextMenuTrigger,
 } from '@hearth/ui/components/context-menu';
 import { Input } from '@hearth/ui/components/input';
-import { toast } from '@hearth/ui/components/sonner';
+import { toast } from '@hearth/ui/components/toast';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@hearth/ui/components/tooltip';
 import { cn } from '@hearth/ui/lib/utils';
 import {

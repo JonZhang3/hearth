@@ -10,7 +10,7 @@ import {
   DialogTitle,
 } from '@hearth/ui/components/dialog';
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
-import { toast } from '@hearth/ui/components/sonner';
+import { toast } from '@hearth/ui/components/toast';
 
 import { useAppStore } from '../../store/app-store';
 import { desktopI18n } from '../../i18n';

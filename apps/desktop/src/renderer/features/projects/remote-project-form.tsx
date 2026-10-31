@@ -13,7 +13,7 @@ import { Input } from '@hearth/ui/components/input';
 import { Field, FieldGroup, FieldLabel, FieldError } from '@hearth/ui/components/field';
 import { CommandGroup, CommandItem, CommandList } from '@hearth/ui/components/command';
 import { Progress } from '@hearth/ui/components/progress';
-import { toast } from '@hearth/ui/components/sonner';
+import { toast } from '@hearth/ui/components/toast';
 import { HugeiconsIcon } from '@hugeicons/react';
 import {
   FolderOpenIcon,

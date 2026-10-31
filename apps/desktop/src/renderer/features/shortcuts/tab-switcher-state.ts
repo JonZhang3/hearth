@@ -11,7 +11,7 @@ import {
   type SwitcherTab,
 } from './tab-switcher-model';
 import type { ShortcutKeyboardEvent } from './shortcut-registry';
-import { toast } from '@hearth/ui/components/sonner';
+import { toast } from '@hearth/ui/components/toast';
 import { userErrorMessage } from '../../user-error-message';
 
 interface SwitcherSession {

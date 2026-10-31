@@ -90,7 +90,7 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from '@hearth/ui/components/popover';
 import { Button } from '@hearth/ui/components/button';
 import { Spinner } from '@hearth/ui/components/spinner';
-import { toast } from '@hearth/ui/components/sonner';
+import { toast } from '@hearth/ui/components/toast';
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@hearth/ui/components/hover-card';
 import {
   Sidebar,

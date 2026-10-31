@@ -6,7 +6,7 @@ import {
   ChatContextTargetDialog,
   requestChatContext,
 } from '../../src/renderer/features/chat/chat-context-target';
-import { Toaster, toast } from '@hearth/ui/components/sonner';
+import { Toaster, toast } from '@hearth/ui/components/toast';
 import {
   $getRoot,
   $createParagraphNode,

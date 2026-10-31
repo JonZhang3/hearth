@@ -9,7 +9,7 @@ import { useWindowsHeader } from '../shell/windows-header';
 import type { DetachedTabTarget, WorkspaceTab } from '@hearth/contracts';
 import { Button } from '@hearth/ui/components/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@hearth/ui/components/tooltip';
-import { toast } from '@hearth/ui/components/sonner';
+import { toast } from '@hearth/ui/components/toast';
 import { useAppStore } from '../../store/app-store';
 import { ChatProviderTabIcon, TerminalAgentTabIcon } from '../shell/workspace-agent-tab-icon';
 import { workspaceDisplayName } from '../workspace/workspace-title';

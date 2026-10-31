@@ -30,7 +30,7 @@ import {
   CommandGroup,
   CommandItem,
 } from '@hearth/ui/components/command';
-import { toast } from '@hearth/ui/components/sonner';
+import { toast } from '@hearth/ui/components/toast';
 import { Toggle } from '@hearth/ui/components/toggle';
 import { FileTypeIcon } from '../../components/file-type-icon';
 import { DiffButton, DiffTooltip, type DiffDisplayOptions } from './diff-controls';

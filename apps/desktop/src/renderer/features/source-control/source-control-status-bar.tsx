@@ -18,7 +18,7 @@ import {
 } from '@hearth/ui/components/dialog';
 import { Field, FieldDescription, FieldGroup, FieldLabel } from '@hearth/ui/components/field';
 import { Separator } from '@hearth/ui/components/separator';
-import { toast } from '@hearth/ui/components/sonner';
+import { toast } from '@hearth/ui/components/toast';
 import { Spinner } from '@hearth/ui/components/spinner';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@hearth/ui/components/tooltip';
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';

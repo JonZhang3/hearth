@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import '@hearth/ui/globals.css';
-import { Toaster, toast } from '@hearth/ui/components/sonner';
+import { Toaster, toast } from '@hearth/ui/components/toast';
 import { AddProjectPalette } from '../src/renderer/features/projects/add-project-palette';
 import { initializeI18n } from '../src/renderer/i18n';
 import { useSshWorkspaceState } from '../src/renderer/store/ssh-workspace-state';
@@ -172,7 +172,7 @@ async function run() {
   click('克隆');
   await wait();
   check(
-    document.querySelector('[data-sonner-toast][data-type="error"]'),
+    document.querySelector('[data-toast][data-type="error"]'),
     'Clone failure toast missing',
   );
   check(document.querySelector('[role="dialog"]'), 'Failure discarded form');

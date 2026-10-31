@@ -11,7 +11,7 @@ import {
 } from './tab-switcher-state';
 import { navigateWorkspace } from '../detached-tabs/workspace-navigation';
 import { userErrorMessage } from '../../user-error-message';
-import { toast } from '@hearth/ui/components/sonner';
+import { toast } from '@hearth/ui/components/toast';
 import { shortcutTabTarget, adjacentShortcutGroup } from './shortcut-targets';
 import { useEffect } from 'react';
 import { WorkspaceTabGroupIdSchema, type DetachedTabState } from '@hearth/contracts';

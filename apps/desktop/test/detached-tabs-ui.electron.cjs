@@ -1101,11 +1101,11 @@ app
             await wait(50);
             assert.ok(
               await child.webContents.executeJavaScript(
-                "!!document.querySelector('[data-sonner-toaster]')",
+                "!!document.querySelector('[data-hearth-toaster]')",
               ),
             );
             checks++;
-            assert.ok(await run("!document.querySelector('[data-sonner-toaster]')"));
+            assert.ok(await run("!document.querySelector('[data-hearth-toaster]')"));
             checks++;
           }
           if (scenario === 'undo' || scenario === 'baseline')

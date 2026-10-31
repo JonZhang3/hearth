@@ -2,7 +2,7 @@ import { lazy, Suspense, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ChatActivity } from '@hearth/contracts';
 import { Button } from '@hearth/ui/components/button';
-import { toast } from '@hearth/ui/components/sonner';
+import { toast } from '@hearth/ui/components/toast';
 import { CopyFeedbackButton } from '../../components/copy-feedback-button';
 import { AgentCode, type AgentCodeLanguage } from '@hearth/ui/components/agents/agent-code';
 import { ChatMarkdown, ExternalMarkdownLink } from './chat-markdown';

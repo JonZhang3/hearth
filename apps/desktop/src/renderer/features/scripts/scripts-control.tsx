@@ -22,7 +22,7 @@ import {
   MorphPopoverTrigger,
 } from '@hearth/ui/components/motion/popover-morph';
 import { Separator } from '@hearth/ui/components/separator';
-import { toast } from '@hearth/ui/components/sonner';
+import { toast } from '@hearth/ui/components/toast';
 import { cn } from '@hearth/ui/lib/utils';
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';

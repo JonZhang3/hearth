@@ -1,5 +1,5 @@
 import { userErrorMessage } from '../../user-error-message';
-import { toast } from '@hearth/ui/components/sonner';
+import { toast } from '@hearth/ui/components/toast';
 import { resolveExternalFilePath } from './external-file-path';
 import { openExternalFilePreview, readPreviewBlob } from './file-preview-resource';
 import ReactMarkdown, { type ExtraProps } from 'react-markdown';

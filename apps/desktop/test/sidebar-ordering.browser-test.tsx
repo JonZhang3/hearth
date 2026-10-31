@@ -23,7 +23,7 @@ import {
   ContextMenuContent,
 } from '@hearth/ui/components/context-menu';
 import { TooltipProvider } from '@hearth/ui/components/tooltip';
-import { Toaster } from '@hearth/ui/components/sonner';
+import { Toaster } from '@hearth/ui/components/toast';
 import {
   ProjectWithWorkspacesSchema,
   WorkspaceAgentSummarySchema,
@@ -299,7 +299,7 @@ async function run() {
   failMove = true;
   await drag(row('pins:project:p-0'), row('pins:workspace:w-2'));
   assert(state.pins[0]?.target.kind === 'workspace', 'Failed write keeps original order');
-  assert(document.querySelector('[data-sonner-toast]'), 'Failed write reports toast');
+  assert(document.querySelector('[data-toast]'), 'Failed write reports toast');
   const menuAction = async (key: string, label: string) => {
     const button = row(key).querySelector<HTMLElement>('[data-sidebar-drag-surface]')!;
     button.focus();

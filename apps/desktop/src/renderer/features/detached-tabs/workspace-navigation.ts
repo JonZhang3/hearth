@@ -1,4 +1,4 @@
-import { toast } from '@hearth/ui/components/sonner';
+import { toast } from '@hearth/ui/components/toast';
 import { userErrorMessage } from '../../user-error-message';
 import type { WorkspaceId } from '@hearth/contracts';
 import { useAppStore } from '../../store/app-store';
