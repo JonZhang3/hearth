@@ -22,7 +22,6 @@ import {
   buildMinimapLayout,
   minimapThumbGeometry,
   minimapContentPosition,
-  minimapPointerScrollTop,
   type MinimapLayout,
   type MinimapAnchor,
   type MinimapMeasurement,
@@ -65,7 +64,7 @@ function MarkerPreview({
     timer.current = setTimeout(() => onOpenChange(false), 100);
   };
   const className =
-    'app-scrollbar max-h-64 w-[min(24rem,var(--radix-popper-available-width))] overflow-auto text-[length:var(--ui-font-size)]';
+    'app-scrollbar max-h-64 w-[min(20rem,var(--radix-popper-available-width))] overflow-auto text-[length:var(--ui-font-size)]';
   if (grouped)
     return (
       <Popover open={open} onOpenChange={onOpenChange}>
@@ -81,7 +80,7 @@ function MarkerPreview({
           id={previewId}
           side="right"
           align="center"
-          sideOffset={6}
+          sideOffset={14}
           collisionPadding={8}
           className={className}
           onOpenAutoFocus={(event) => event.preventDefault()}
@@ -104,7 +103,7 @@ function MarkerPreview({
         id={previewId}
         side="right"
         align="center"
-        sideOffset={6}
+        sideOffset={14}
         collisionPadding={8}
         className={className}
       >
@@ -125,7 +124,7 @@ interface TimelineMinimapProps {
   viewportId: string;
   bottomInset: number;
   onInteractionStart: () => void;
-  onSelectRow: (index: number) => void;
+  onSelectRow: (index: number, behavior?: 'auto' | 'smooth') => void;
   onScrollToOffset: (offset: number) => void;
 }
 
@@ -144,8 +143,9 @@ export function TimelineMinimap({
   onScrollToOffset,
 }: TimelineMinimapProps) {
   const hostEnvironment = useHostEnvironment();
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const rootRef = useRef<HTMLDivElement>(null);
+  const railScrollRef = useRef<HTMLDivElement>(null);
   const cleanupRef = useRef<(() => void) | null>(null);
   const highlightCleanupRef = useRef<(() => void) | null>(null);
   const suppressClickRef = useRef(false);
@@ -162,7 +162,12 @@ export function TimelineMinimap({
       }),
     [hostEnvironment.onMove],
   );
-  const [metrics, setMetrics] = useState({ height: 0, scrollHeight: 1, scrollable: false });
+  const [metrics, setMetrics] = useState({
+    height: 0,
+    scrollHeight: 1,
+    scrollable: false,
+    hasRoom: false,
+  });
   const layout = useMemo(
     () => buildMinimapLayout(rows, measurements, metrics.height),
     [rows, measurements, metrics.scrollHeight, metrics.height],
@@ -173,6 +178,11 @@ export function TimelineMinimap({
     const track = trackRef.current;
     if (!viewport || !track) return;
     const height = rootRef.current?.clientHeight ?? 0;
+    const content = contentRef.current;
+    const contentLeft = content
+      ? content.getBoundingClientRect().left + parseFloat(getComputedStyle(content).paddingLeft)
+      : viewport.getBoundingClientRect().left;
+    const hasRoom = contentLeft - viewport.getBoundingClientRect().left >= 48;
     const hidden = rootRef.current?.getClientRects().length === 0;
     // A container query can hide the rail during resizing. Keep the last visible layout so
     // restoring it does not briefly project the thumb through a zero-height track.
@@ -180,12 +190,14 @@ export function TimelineMinimap({
       height,
       scrollHeight: viewport.scrollHeight,
       scrollable: viewport.scrollHeight > viewport.clientHeight + 1,
+      hasRoom,
     };
     setMetrics((old) => {
       const visibleHeight = hidden ? old.height : next.height;
       return old.height === visibleHeight &&
         old.scrollHeight === next.scrollHeight &&
-        old.scrollable === next.scrollable
+        old.scrollable === next.scrollable &&
+        old.hasRoom === next.hasRoom
         ? old
         : { ...next, height: visibleHeight };
     });
@@ -259,25 +271,27 @@ export function TimelineMinimap({
     const capture = rootRef.current;
     const pointerWindow = capture?.ownerDocument.defaultView;
     if (!track || !thumb || !viewport || !capture) return;
-    const trackRect = track.getBoundingClientRect();
-    const thumbRect = thumb.getBoundingClientRect();
     const pointerId = event.pointerId;
     const originX = event.clientX;
     const originY = event.clientY;
-    const insideThumb = originY >= thumbRect.top && originY <= thumbRect.bottom;
-    const grabRatio = insideThumb ? (originY - thumbRect.top) / Math.max(1, thumbRect.height) : 0.5;
     let active = !pendingAnchor;
+    let lastAnchorId: string | undefined;
     suppressClickRef.current = false;
-    const scroll = (y: number) =>
-      onScrollToOffset(
-        minimapPointerScrollTop(
-          trackLayouts.get(track) ?? layout,
-          y - trackRect.top,
-          viewport.scrollHeight,
-          viewport.clientHeight,
-          grabRatio,
-        ),
-      );
+    const scroll = (y: number) => {
+      const rail = railScrollRef.current;
+      if (!rail) return;
+      const bounds = rail.getBoundingClientRect();
+      if (y < bounds.top + 10) rail.scrollTop -= 10;
+      if (y > bounds.bottom - 10) rail.scrollTop += 10;
+      const position = y - track.getBoundingClientRect().top;
+      const group =
+        layout.groups[Math.max(0, Math.min(layout.groups.length - 1, Math.floor(position / 10)))];
+      const anchor = group?.anchors[0];
+      if (!anchor || anchor.row.id === lastAnchorId) return;
+      lastAnchorId = anchor.row.id;
+      setOpenId(group.id);
+      onSelectRow(anchor.index, 'auto');
+    };
     const activate = () => {
       onInteractionStart();
       highlightCleanupRef.current?.();
@@ -326,34 +340,36 @@ export function TimelineMinimap({
     capture.addEventListener('lostpointercapture', finish);
     if (active) {
       activate();
-      // Compressed padding may share a thumb position; grabbing must not reposition it.
-      if (!insideThumb) scroll(originY);
+      scroll(originY);
       event.preventDefault();
     }
     event.stopPropagation();
   };
 
   const preview = (anchor: MinimapAnchor) => {
-    const text = anchor.row.value.content.trim();
-    const summary = Array.from(text.slice(0, 600)).slice(0, 300).join('');
+    const replies: string[] = [];
+    for (let index = anchor.index + 1; index < rows.length; index++) {
+      const row = rows[index]!;
+      if (row.type === 'message' && row.value.role === 'user') break;
+      const messages = row.type === 'turn-fold' && !row.expanded ? row.hidden : [row];
+      for (const message of messages)
+        if (
+          message.type === 'message' &&
+          message.value.role === 'assistant' &&
+          message.value.content.trim()
+        )
+          replies.push(message.value.content.trim());
+    }
     return (
       <>
-        <span className="flex justify-between gap-4 text-muted-foreground">
-          <span>{t('chatTimeline.loadedQuestion', { number: anchor.number })}</span>
-          <time dateTime={anchor.row.createdAt}>
-            {new Date(anchor.row.createdAt).toLocaleString(i18n.language, {
-              month: 'short',
-              day: 'numeric',
-              hour: '2-digit',
-              minute: '2-digit',
-            })}
-          </time>
+        <span className="block truncate font-medium">
+          {anchor.row.value.content.trim() || t('chatTimeline.messageWithoutText')}
         </span>
-        <span className="mt-1 block whitespace-pre-wrap break-words">
-          {summary
-            ? summary + (text.length > summary.length ? '…' : '')
-            : t('chatTimeline.messageWithoutText')}
-        </span>
+        {replies.length > 0 ? (
+          <span className="mt-1 line-clamp-3 whitespace-pre-wrap break-words text-muted-foreground">
+            {replies.join('\n\n').slice(0, 1200)}
+          </span>
+        ) : null}
       </>
     );
   };
@@ -362,140 +378,137 @@ export function TimelineMinimap({
     <div
       ref={rootRef}
       data-chat-minimap=""
+      data-dragging={dragging ? '' : undefined}
       className={cn(
-        'pointer-events-none absolute left-0 top-4 z-10 hidden w-6 opacity-60 transition-opacity hover:opacity-100 focus-within:opacity-100 data-[dragging]:opacity-100 @min-[640px]/chat-view:block',
-        !metrics.scrollable && 'invisible',
+        'pointer-events-none absolute left-0 top-4 z-10 hidden w-9 opacity-60 transition-opacity hover:opacity-100 focus-within:opacity-100 data-[dragging]:opacity-100 @min-[640px]/chat-view:block',
+        (!metrics.scrollable || !metrics.hasRoom || layout.groups.length < 4) && 'invisible',
       )}
       style={{ bottom: bottomInset }}
     >
       <div
-        data-minimap-content=""
-        className="absolute inset-x-0 top-1/2 -translate-y-1/2"
-        style={{ height: layout.height }}
+        ref={railScrollRef}
+        data-minimap-scroll=""
+        className="chat-minimap-scroll pointer-events-auto absolute inset-x-0 top-1/2 -translate-y-1/2 overflow-y-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        style={{ height: Math.min(layout.height, metrics.height), maxHeight: 'min(70vh, 40rem)' }}
       >
-        <div
-          ref={trackRef}
-          role="scrollbar"
-          tabIndex={metrics.scrollable ? 0 : -1}
-          aria-controls={viewportId}
-          aria-label={t('chatTimeline.overview')}
-          aria-orientation="vertical"
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={0}
-          style={{ height: layout.height }}
-          className="pointer-events-auto absolute inset-x-0 top-0 cursor-grab rounded-full touch-none focus-ring-inset [[data-dragging]_&]:cursor-grabbing"
-          onPointerDown={(event) => startDrag(event)}
-          onKeyDown={(event) => {
-            const viewport = viewportRef.current;
-            if (!viewport) return;
-            const top = chatMinimapKeyboardScrollTop(
-              event.key,
-              viewport.scrollTop,
-              viewport.scrollHeight,
-              viewport.clientHeight,
-            );
-            if (top === undefined) return;
-            onInteractionStart();
-            onScrollToOffset(top);
-            event.preventDefault();
-          }}
-        />
-        <div
-          className="pointer-events-none absolute left-1.5 top-0 w-3 rounded-full bg-state-selected shadow-inset-edge"
-          style={{ height: layout.height }}
-          aria-hidden="true"
-        >
-          {layout.bands.map((band) => (
-            <span
-              key={band.position}
-              className={cn(
-                'absolute left-1 h-px w-1 rounded-full',
-                band.kind === 'reply' ? 'bg-muted-foreground/40' : 'bg-muted-foreground/25',
-              )}
-              style={{ top: band.position }}
-            />
-          ))}
+        <div data-minimap-content="" className="relative" style={{ height: layout.height }}>
           <div
-            ref={thumbRef}
-            className="chat-minimap-thumb absolute top-0 rounded-full will-change-transform"
+            ref={trackRef}
+            role="scrollbar"
+            tabIndex={metrics.scrollable ? 0 : -1}
+            aria-controls={viewportId}
+            aria-label={t('chatTimeline.overview')}
+            aria-orientation="vertical"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={0}
+            style={{ height: layout.height }}
+            className="pointer-events-auto absolute inset-x-0 top-0 cursor-grab rounded-full touch-none focus-ring-inset [[data-dragging]_&]:cursor-grabbing"
+            onPointerDown={(event) => startDrag(event)}
+            onKeyDown={(event) => {
+              const viewport = viewportRef.current;
+              if (!viewport) return;
+              const top = chatMinimapKeyboardScrollTop(
+                event.key,
+                viewport.scrollTop,
+                viewport.scrollHeight,
+                viewport.clientHeight,
+              );
+              if (top === undefined) return;
+              onInteractionStart();
+              onScrollToOffset(top);
+              event.preventDefault();
+            }}
           />
-        </div>
-        {layout.groups.map((group) => (
-          <MarkerPreview
-            key={group.id}
-            open={!dragging && openId === group.id}
-            onOpenChange={(open) =>
-              setOpenId((current) => (open ? group.id : current === group.id ? undefined : current))
-            }
-            grouped={group.anchors.length > 1}
-            previewId={`minimap-preview-${viewportId}-${group.id}`}
-            trigger={
-              <button
-                type="button"
-                data-minimap-position={group.position}
-                className="pointer-events-auto absolute left-0 flex h-3 w-6 touch-none items-center justify-center rounded-sm focus-ring-inset"
-                style={{
-                  top: group.hitStart,
-                  height: Math.min(12, layout.height - group.hitStart),
-                }}
-                aria-label={
-                  group.anchors.length === 1
-                    ? t('chatTimeline.loadedQuestion', { number: group.anchors[0]!.number })
-                    : t('chatTimeline.questionGroup', { count: group.anchors.length })
-                }
-                onFocus={() => setOpenId(group.id)}
-                onKeyDown={(event) => {
-                  if (
-                    group.anchors.length > 1 &&
-                    (event.key === 'ArrowDown' || (event.key === 'Tab' && !event.shiftKey))
-                  ) {
-                    const first = document
-                      .getElementById(`minimap-preview-${viewportId}-${group.id}`)
-                      ?.querySelector<HTMLButtonElement>('button');
-                    if (first) {
-                      event.preventDefault();
-                      first.focus();
-                    }
-                  }
-                }}
-                onPointerDown={(event) => startDrag(event, true)}
-                onClick={(event) => {
-                  if (event.detail !== 0 && suppressClickRef.current) {
-                    suppressClickRef.current = false;
-                    return;
-                  }
-                  if (group.anchors.length === 1) selectAnchor(group.anchors[0]!);
-                  else setOpenId(group.id);
-                }}
-              >
-                <span
-                  className="pointer-events-none absolute left-1/2 h-[3px] w-2 -translate-x-1/2 rounded-full bg-primary/60 [[data-in-view]_&]:bg-primary [[data-in-view]_&]:w-3"
-                  style={{ top: Math.max(0, group.position - group.hitStart - 1.5) }}
-                />
-              </button>
-            }
+          <div
+            className="pointer-events-none absolute left-2.5 top-0 w-1"
+            style={{ height: layout.height }}
+            aria-hidden="true"
           >
-            {!dragging && openId === group.id ? (
-              group.anchors.length === 1 ? (
-                preview(group.anchors[0]!)
-              ) : (
-                <div className="flex flex-col gap-1">
-                  {group.anchors.map((anchor) => (
-                    <button
-                      key={anchor.row.id}
-                      type="button"
-                      className="rounded-lg p-2 text-left hover:bg-state-hover focus-visible:bg-state-hover focus-visible:outline-none"
-                      onClick={() => selectAnchor(anchor)}
-                    >
-                      {preview(anchor)}
-                    </button>
-                  ))}
-                </div>
-              )
-            ) : null}
-          </MarkerPreview>
-        ))}
+            <div
+              ref={thumbRef}
+              className="chat-minimap-thumb invisible absolute inset-x-0 top-0 will-change-transform"
+            />
+          </div>
+          {layout.groups.map((group) => (
+            <MarkerPreview
+              key={group.id}
+              open={openId === group.id}
+              onOpenChange={(open) =>
+                setOpenId((current) =>
+                  open ? group.id : current === group.id ? undefined : current,
+                )
+              }
+              grouped={group.anchors.length > 1}
+              previewId={`minimap-preview-${viewportId}-${group.id}`}
+              trigger={
+                <button
+                  type="button"
+                  data-minimap-position={group.position}
+                  data-preview-open={openId === group.id ? '' : undefined}
+                  className="group/minimap-marker pointer-events-auto absolute left-0 flex h-2.5 w-9 touch-none items-center justify-center rounded-lg focus-ring-inset"
+                  style={{
+                    top: group.hitStart,
+                    height: 10,
+                  }}
+                  aria-label={
+                    group.anchors.length === 1
+                      ? t('chatTimeline.loadedQuestion', { number: group.anchors[0]!.number })
+                      : t('chatTimeline.questionGroup', { count: group.anchors.length })
+                  }
+                  onFocus={() => setOpenId(group.id)}
+                  onKeyDown={(event) => {
+                    if (
+                      group.anchors.length > 1 &&
+                      (event.key === 'ArrowDown' || (event.key === 'Tab' && !event.shiftKey))
+                    ) {
+                      const first = document
+                        .getElementById(`minimap-preview-${viewportId}-${group.id}`)
+                        ?.querySelector<HTMLButtonElement>('button');
+                      if (first) {
+                        event.preventDefault();
+                        first.focus();
+                      }
+                    }
+                  }}
+                  onPointerDown={(event) => startDrag(event, true)}
+                  onClick={(event) => {
+                    if (event.detail !== 0 && suppressClickRef.current) {
+                      suppressClickRef.current = false;
+                      return;
+                    }
+                    if (group.anchors.length === 1) selectAnchor(group.anchors[0]!);
+                    else setOpenId(group.id);
+                  }}
+                >
+                  <span
+                    className="chat-minimap-marker pointer-events-none absolute left-2.5 h-0.5 w-[26px] bg-faint-foreground [[data-in-view]_&]:bg-muted-foreground"
+                    style={{ top: Math.max(0, group.position - group.hitStart - 1) }}
+                  />
+                </button>
+              }
+            >
+              {openId === group.id ? (
+                group.anchors.length === 1 ? (
+                  preview(group.anchors[0]!)
+                ) : (
+                  <div className="flex flex-col gap-1">
+                    {group.anchors.map((anchor) => (
+                      <button
+                        key={anchor.row.id}
+                        type="button"
+                        className="rounded-lg p-2 text-left hover:bg-state-hover focus-visible:bg-state-hover focus-visible:outline-none"
+                        onClick={() => selectAnchor(anchor)}
+                      >
+                        {preview(anchor)}
+                      </button>
+                    ))}
+                  </div>
+                )
+              ) : null}
+            </MarkerPreview>
+          ))}
+        </div>
       </div>
     </div>
   );
@@ -532,10 +545,25 @@ export function updateTimelineMinimap(
         viewport.scrollHeight,
       )
     : track.clientHeight;
+  let firstVisible: HTMLElement | undefined;
   for (const marker of track.parentElement?.querySelectorAll<HTMLElement>(
     '[data-minimap-position]',
   ) ?? []) {
     const position = Number(marker.dataset.minimapPosition);
-    marker.toggleAttribute('data-in-view', position >= start && position <= end);
+    const visible = position + 5 > start && position - 5 < end;
+    marker.toggleAttribute('data-in-view', visible);
+    if (visible && !firstVisible) firstVisible = marker;
+  }
+  const rail = track.closest<HTMLElement>('[data-minimap-scroll]');
+  if (
+    rail &&
+    firstVisible &&
+    !rail.closest('[data-dragging]') &&
+    !rail.matches(':hover, :focus-within')
+  ) {
+    const top = firstVisible.offsetTop;
+    if (top < rail.scrollTop) rail.scrollTop = top;
+    else if (top + firstVisible.offsetHeight > rail.scrollTop + rail.clientHeight)
+      rail.scrollTop = top + firstVisible.offsetHeight - rail.clientHeight;
   }
 }

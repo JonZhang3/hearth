@@ -22,69 +22,48 @@ export interface MinimapGroup {
 export interface MinimapLayout {
   height: number;
   groups: MinimapGroup[];
-  bands: Array<{ position: number; kind: 'reply' | 'tool' }>;
   segments: Array<{ start: number; end: number; miniStart: number; miniEnd: number }>;
 }
 
-/** Counts Provider items rather than rendered text height; collapsed work retains its density. */
-function minimapRowUnits(row: ChatTimelineRow): number {
-  if (row.type === 'tool-group') return Math.min(16, Math.max(1, row.values.length));
-  if (row.type === 'turn-fold' && !row.expanded)
-    return Math.min(
-      16,
-      Math.max(
-        1,
-        row.hidden.reduce((sum, item) => sum + minimapRowUnits(item), 0),
-      ),
-    );
-  return 1;
-}
-
-/** Uses natural 12px slots and only compresses when the overview exceeds available space. */
+/** Gives each question an equal slot, independent of reply length or tool activity. */
 export function buildMinimapLayout(
   rows: readonly ChatTimelineRow[],
   measurements: readonly MinimapMeasurement[],
   availableHeight: number,
 ): MinimapLayout {
-  const units = rows.map(minimapRowUnits);
-  const naturalHeight = units.reduce((sum, count) => sum + count * 12, 0);
-  const height = Math.max(0, Math.min(availableHeight, naturalHeight));
-  const scale = height / Math.max(1, naturalHeight);
-  const bands = new Map<number, 'reply' | 'tool'>();
-  const groups: MinimapGroup[] = [];
-  const segments: MinimapLayout['segments'] = [];
-  let number = 0;
-  let slot = 0;
+  const anchors: MinimapAnchor[] = [];
   rows.forEach((row, index) => {
-    const count = units[index]!;
-    const start = slot * 12 * scale;
-    const end = (slot + count) * 12 * scale;
-    const position = (slot * 12 + 6) * scale;
-    const measurement = measurements[index];
-    if (measurement) segments.push({ ...measurement, miniStart: start, miniEnd: end });
-    if (row.type === 'message' && row.value.role === 'user') {
-      const anchor: MinimapAnchor = { row, index, number: ++number, position };
-      const previous = groups.at(-1);
-      const hitStart = Math.floor(position / 12) * 12;
-      if (previous && previous.hitStart === hitStart) {
-        previous.anchors.push(anchor);
-        previous.position = (previous.anchors[0]!.position + position) / 2;
-      } else groups.push({ id: row.id, position, hitStart, anchors: [anchor] });
-    }
-    const kind = row.type === 'message' ? 'reply' : 'tool';
-    for (let unit = 0; unit < count; unit++) {
-      const y = Math.floor((((slot + unit) * 12 + 6) * scale) / 2) * 2;
-      const current = bands.get(y);
-      if (!current || (current === 'tool' && kind === 'reply')) bands.set(y, kind);
-    }
-    slot += count;
+    if (row.type === 'message' && row.value.role === 'user')
+      anchors.push({ row, index, number: anchors.length + 1, position: 0 });
   });
-  return {
-    height,
-    segments,
-    groups,
-    bands: [...bands].map(([position, kind]) => ({ position, kind })),
-  };
+  const height = availableHeight > 0 ? anchors.length * 10 : 0;
+  if (!height || !anchors.length) return { height: 0, groups: [], segments: [] };
+
+  const slotHeight = height / anchors.length;
+  const segments: MinimapLayout['segments'] = [];
+  anchors.forEach((anchor, index) => {
+    anchor.position = (index + 0.5) * slotHeight;
+    const start = index === 0 ? 0 : anchor.index;
+    const end = anchors[index + 1]?.index ?? rows.length;
+    // Keep a monotonic mapping through each turn so track dragging remains reversible.
+    for (let rowIndex = start; rowIndex < end; rowIndex++) {
+      const measurement = measurements[rowIndex];
+      if (measurement)
+        segments.push({
+          ...measurement,
+          miniStart: (index + (rowIndex - start) / (end - start)) * slotHeight,
+          miniEnd: (index + (rowIndex - start + 1) / (end - start)) * slotHeight,
+        });
+    }
+  });
+
+  const groups = anchors.map((anchor) => ({
+    id: anchor.row.id,
+    position: anchor.position,
+    hitStart: anchor.position - slotHeight / 2,
+    anchors: [anchor],
+  }));
+  return { height, segments, groups };
 }
 
 /** Projects real scroll offsets into compact structural slots without expanding long replies. */

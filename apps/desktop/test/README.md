@@ -22,7 +22,7 @@ Then run one fixture from the repository root:
 bun run test:ui chat-scroll
 ```
 
-Available names: `toast` (notification lifetimes, keyboard focus, live announcements, semantic contrast and document relocation), `light-theme` (paired palette controls and rendered contrast), `sidebar-ordering`, `chat-title-settings`, `provider-arguments` (Terminal argument editing and clearing), `app-updates`, `tab-switcher`, `chat-scroll`, `chat-workspace-retention`, `chat-tool-layout`,
+Available names: `toast` (notification lifetimes, keyboard focus, live announcements, semantic contrast and document relocation), `light-theme` (paired palette controls and rendered contrast), `sidebar-ordering`, `chat-title-settings`, `provider-arguments` (Terminal argument editing and clearing), `app-updates`, `tab-switcher`, `chat-scroll`, `chat-workspace-retention`, `chat-details` (responsive workspace controls, nested dialogs and tab context), `chat-tool-layout`,
 `website-favicon`, `chat-composer-configuration`, `chat-task-list`. They share one launcher and retain their existing behavior
 checks. There is intentionally no default selection or run-all mode.
 

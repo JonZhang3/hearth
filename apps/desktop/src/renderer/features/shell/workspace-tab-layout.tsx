@@ -1,3 +1,4 @@
+import { ChatDetailsHeaderSlot } from '../chat/chat-details-header';
 import { DetachedTabPlaceholder, DetachedTabIcon } from '../detached-tabs/detached-tab-placeholder';
 import { openDetachedTab } from '../detached-tabs/detached-tab-state';
 import { toast } from '@hearth/ui/components/toast';
@@ -614,7 +615,14 @@ function TabGroupPanel({
         onExternalInsertionRectChange={handleExternalInsertionRectChange}
         startContent={group.id === firstGroupId ? props.startContent : null}
         tabEndContent={props.createControl(group.id)}
-        endContent={group.id === lastGroupId ? props.endContent : null}
+        endContent={
+          <div className="flex items-center">
+            {activeTab?.kind === 'chat' && activeTab.status === 'ready' ? (
+              <ChatDetailsHeaderSlot workspaceId={props.session.workspaceId} tabId={activeTab.id} />
+            ) : null}
+            {group.id === lastGroupId ? props.endContent : null}
+          </div>
+        }
         emptyContent={props.emptyContent}
         panelProps={{
           'data-workspace-tab-group-body': group.id,

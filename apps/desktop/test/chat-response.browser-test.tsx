@@ -279,7 +279,7 @@ export async function mountResponseFixture(
     hearth: {
       clipboard: { writeText: async () => null },
       openExternal: async () => null,
-      files: { resolveReferences: async () => [] },
+      files: { resolveReferences: async () => [], onChanged: () => () => {} },
       git: { turnChanges: async () => [] },
       providers: {
         onSkillsChanged: (listener: () => void) => {

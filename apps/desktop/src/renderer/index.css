@@ -883,65 +883,63 @@ body[data-sidebar-resizing="right"] .workspace-tools-sidebar {
 [data-chat-foreground="false"] * {
   animation-play-state: paused !important;
 }
-.chat-minimap-thumb {
-  left: -2px;
-  width: calc(100% + 4px);
-  overflow: hidden;
-  isolation: isolate;
-  border: 1px solid color-mix(in srgb, var(--foreground) 14%, transparent);
-  background: linear-gradient(
-    100deg,
-    color-mix(in srgb, var(--background) 28%, transparent),
-    color-mix(in srgb, var(--background) 8%, transparent) 48%,
-    color-mix(in srgb, var(--background) 20%, transparent)
+/* Keep marker geometry stable while the line extends from its left edge. */
+.chat-minimap-marker {
+  transform: scaleX(calc(6 / 26));
+  transform-origin: left center;
+  transition:
+    transform var(--motion-base) var(--ease-spring),
+    background-color var(--motion-base) var(--easing-standard);
+}
+
+[data-minimap-position]:has(+ [data-minimap-position]:hover) > .chat-minimap-marker,
+[data-minimap-position]:hover + [data-minimap-position] > .chat-minimap-marker {
+  transform: scaleX(calc(20 / 26));
+}
+
+[data-minimap-position]:has(+ [data-minimap-position] + [data-minimap-position]:hover)
+  > .chat-minimap-marker,
+[data-minimap-position]:hover
+  + [data-minimap-position]
+  + [data-minimap-position]
+  > .chat-minimap-marker {
+  transform: scaleX(calc(14 / 26));
+}
+
+[data-minimap-position]:has(
+    + [data-minimap-position] + [data-minimap-position] + [data-minimap-position]:hover
+  )
+  > .chat-minimap-marker,
+[data-minimap-position]:hover
+  + [data-minimap-position]
+  + [data-minimap-position]
+  + [data-minimap-position]
+  > .chat-minimap-marker {
+  transform: scaleX(calc(10 / 26));
+}
+
+[data-minimap-position]:is(:hover, :focus-visible, [data-preview-open]) > .chat-minimap-marker {
+  transform: scaleX(1);
+  background: var(--foreground);
+}
+
+[data-dragging] .chat-minimap-marker {
+  transition: none;
+}
+
+.chat-minimap-scroll {
+  mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    black 10px,
+    black calc(100% - 10px),
+    transparent
   );
-  backdrop-filter: blur(2px) saturate(1.65) contrast(1.08);
-  box-shadow:
-    inset 1px 0 1px oklch(0.98 0.006 75 / 0.85),
-    inset -1px 0 1px color-mix(in srgb, var(--foreground) 20%, transparent),
-    inset 0 1px 1px oklch(0.98 0.006 75 / 0.95),
-    inset 0 -1px 1px color-mix(in srgb, var(--foreground) 16%, transparent),
-    0 2px 5px color-mix(in srgb, var(--foreground) 14%, transparent);
-  transition: box-shadow var(--motion-base) var(--easing-standard);
-}
-
-/* Curved highlights suggest a clear lens while leaving the timeline visible beneath it. */
-.chat-minimap-thumb::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  pointer-events: none;
-  background:
-    radial-gradient(ellipse 100% 18px at 30% 0, oklch(0.98 0.006 75 / 0.72), transparent),
-    radial-gradient(ellipse 80% 12px at 75% 100%, oklch(0.98 0.006 75 / 0.35), transparent),
-    linear-gradient(105deg, oklch(0.98 0.006 75 / 0.22), transparent 40%);
-  opacity: 0.75;
-  transition: opacity var(--motion-base) var(--easing-standard);
-}
-
-[data-chat-minimap]:is(:hover, :focus-within, [data-dragging]) .chat-minimap-thumb::before {
-  opacity: 1;
-}
-
-.dark .chat-minimap-thumb {
-  border-color: oklch(0.98 0.006 75 / 0.25);
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .chat-minimap-thumb,
-  .chat-minimap-thumb::before {
+  .chat-minimap-marker {
     transition: none;
-  }
-}
-
-@media (prefers-reduced-transparency: reduce) {
-  .chat-minimap-thumb {
-    background: color-mix(in srgb, var(--background) 88%, var(--foreground));
-    backdrop-filter: none;
-  }
-  .chat-minimap-thumb::before {
-    display: none;
   }
 }
 

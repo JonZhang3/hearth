@@ -601,7 +601,7 @@
     "historyDateFrom": "开始日期",
     "historyDateTo": "结束日期",
     "historyDateInvalid": "开始日期不能晚于结束日期。",
-    "historyWorktreeChanges": "工作区更改",
+    "historyWorktreeChanges": "更改",
     "historyOutgoingChanges": "传出的更改",
     "historyIncomingChanges": "传入的更改",
     "historyHiddenCommits": "已隐藏的提交",
@@ -2344,5 +2344,15 @@
     "seeSettings": "可在“设置 → 通用”中查看详情。",
     "actionFailed": "无法执行更新操作，请重试。",
     "restartRequired": "请重新启动 Hearth 后再尝试更新。"
+  },
+  "chatDetails": {
+    "openRepository": "在 GitHub 上打开仓库",
+    "openTerminal": "在终端中打开",
+    "title": "工作区信息",
+    "local": "本地",
+    "available": "可用",
+    "unavailable": "工作区不可用",
+    "changes": "更改",
+    "running": "运行中 {{count}}"
   }
 }

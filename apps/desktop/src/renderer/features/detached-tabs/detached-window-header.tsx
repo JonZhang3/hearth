@@ -1,3 +1,4 @@
+import { ChatDetailsHeaderSlot } from '../chat/chat-details-header';
 import { observeHeaderRegions } from './observe-header-regions';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -134,6 +135,9 @@ export function DetachedWindowHeader({
             ) : null}
           </div>
         </div>
+        {tab?.kind === 'chat' && tab.status === 'ready' ? (
+          <ChatDetailsHeaderSlot workspaceId={target.workspaceId} tabId={tab.id} />
+        ) : null}
         {windows ? (
           <Tooltip>
             <TooltipTrigger asChild>

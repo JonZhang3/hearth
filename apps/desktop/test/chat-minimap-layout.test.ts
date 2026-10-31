@@ -29,11 +29,11 @@ function message(index: number, role: 'user' | 'assistant' = 'user'): ChatTimeli
   };
 }
 
-test('all loaded history remains navigable and long history alone fills available space', () => {
+test('long history preserves every question in an independently scrollable rail', () => {
   const rows = Array.from({ length: 100 }, (_, i) => message(i));
   const measurements = rows.map((_, i) => ({ start: 100 + i * 100, end: 190 + i * 100 }));
   const layout = buildMinimapLayout(rows, measurements, 550);
-  expect(layout.height).toBe(550);
+  expect(layout.height).toBe(1000);
   expect(layout.groups.flatMap((group) => group.anchors).map((anchor) => anchor.index)).toEqual(
     rows.map((_, i) => i),
   );
@@ -61,25 +61,27 @@ test('a long reply does not inflate the distance between two questions or stretc
     ],
     800,
   );
-  expect(before.height).toBe(36);
-  expect(after.height).toBe(36);
-  expect(before.groups.map((group) => group.position)).toEqual([6, 30]);
-  expect(after.groups.map((group) => group.position)).toEqual([6, 30]);
-  expect(after.bands.length).toBe(3);
+  expect(after.height).toBe(before.height);
+  expect(after.groups.map((group) => group.position)).toEqual(
+    before.groups.map((group) => group.position),
+  );
 });
 
-test('dense anchors use disjoint hit bins without losing individual questions', () => {
+test('short viewports preserve individual question targets and fixed spacing', () => {
   const rows = Array.from({ length: 6 }, (_, i) => message(i));
   const layout = buildMinimapLayout(
     rows,
     rows.map((_, i) => ({ start: i * 5, end: i * 5 + 2 })),
     20,
   );
-  expect(layout.groups.map((group) => group.anchors.length)).toEqual([4, 2]);
-  expect(layout.groups.map((group) => group.hitStart)).toEqual([0, 12]);
+  expect(layout.groups.flatMap((group) => group.anchors).map((anchor) => anchor.index)).toEqual([
+    0, 1, 2, 3, 4, 5,
+  ]);
+  for (let index = 1; index < layout.groups.length; index++)
+    expect(layout.groups[index]!.hitStart - layout.groups[index - 1]!.hitStart).toBe(10);
 });
 
-test('collapsed Provider items retain density without highlighting failures', () => {
+test('tool activity and collapsed replies do not change question spacing', () => {
   const failed = message(0);
   if (failed.type !== 'message') throw new Error('fixture');
   failed.value.status = 'failed';
@@ -116,20 +118,30 @@ test('collapsed Provider items retain density without highlighting failures', ()
     hidden: [tool, failed],
   };
   const layout = buildMinimapLayout([message(1), fold, message(2)], [], 800);
-  expect(layout.height).toBe(72);
-  expect(layout.bands.filter((band) => band.kind === 'tool')).toHaveLength(4);
-  expect(buildMinimapLayout([failed], [], 800).bands[0]?.kind).toBe('reply');
+  const expanded = buildMinimapLayout(
+    [message(1), tool, message(3, 'assistant'), message(2)],
+    [],
+    800,
+  );
+  expect(layout.height).toBe(expanded.height);
+  expect(layout.groups.map((group) => group.position)).toEqual(
+    expanded.groups.map((group) => group.position),
+  );
 });
 
-test('estimated measurements work and aggregation bounds long-history DOM', () => {
-  const rows = Array.from({ length: 1000 }, (_, i) => message(i, 'assistant'));
+test('long history never merges question targets', () => {
+  const rows = Array.from({ length: 1000 }, (_, i) => message(i));
   const layout = buildMinimapLayout(
     rows,
     rows.map((_, i) => ({ start: i * 92, end: (i + 1) * 92 })),
     600,
   );
-  expect(layout.bands.length).toBe(300);
-  expect(buildMinimapLayout([message(0)], [], 800).height).toBe(12);
+  expect(layout.groups).toHaveLength(rows.length);
+  expect(layout.groups.flatMap((group) => group.anchors)).toHaveLength(rows.length);
+  const gap = layout.groups[1]!.position - layout.groups[0]!.position;
+  for (let index = 2; index < layout.groups.length; index++)
+    expect(layout.groups[index]!.position - layout.groups[index - 1]!.position).toBeCloseTo(gap);
+  expect(buildMinimapLayout([message(0, 'assistant')], [], 800).groups).toEqual([]);
 });
 
 test('visible range and dragging use the same nonlinear structural mapping', () => {
@@ -143,10 +155,10 @@ test('visible range and dragging use the same nonlinear structural mapping', () 
     800,
   );
   expect(minimapContentPosition(layout, 20, 9000)).toBe(0);
-  expect(minimapContentPosition(layout, 120, 9000)).toBe(12);
-  expect(minimapContentPosition(layout, 4120, 9000)).toBe(18);
-  expect(minimapContentPosition(layout, 8120, 9000)).toBe(24);
-  expect(minimapContentPosition(layout, 9000, 9000)).toBe(36);
+  expect(minimapContentPosition(layout, 120, 9000)).toBe(5);
+  expect(minimapContentPosition(layout, 4120, 9000)).toBe(7.5);
+  expect(minimapContentPosition(layout, 8120, 9000)).toBe(10);
+  expect(minimapContentPosition(layout, 9000, 9000)).toBe(20);
   for (const offset of [0, 80, 2000, 4000, 7000, 8500]) {
     const geometry = minimapThumbGeometry(layout.height, 9000, 500, offset, layout);
     const pointer = geometry.top + geometry.height / 2;
@@ -162,4 +174,22 @@ test('standard scrollbar fallback preserves the minimum thumb and endpoint mappi
   expect(geometry.top).toBe(576);
   expect(chatMinimapScrollTop(600, 600, geometry.height, 24, 100000, 600)).toBe(99400);
   expect(minimapThumbGeometry(600, 600, 600, 0)).toEqual({ height: 600, top: 0, ratio: 0 });
+});
+
+test('uneven turns produce equal question spacing', () => {
+  const rows = [
+    message(0),
+    message(1, 'assistant'),
+    message(2, 'assistant'),
+    message(3),
+    message(4),
+    message(5, 'assistant'),
+    message(6),
+  ];
+  const layout = buildMinimapLayout(rows, [], 600);
+  const gaps = layout.groups
+    .slice(1)
+    .map((group, index) => group.position - layout.groups[index]!.position);
+  expect(new Set(gaps).size).toBe(1);
+  expect(layout.groups.map((group) => group.anchors[0]!.index)).toEqual([0, 3, 4, 6]);
 });

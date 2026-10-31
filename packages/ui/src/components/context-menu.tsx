@@ -167,6 +167,7 @@ const contextMenuPositionerClasses =
 function ContextMenu({
   children,
   onOpenChange,
+  open: controlledOpen,
   ...props
 }: React.ComponentProps<typeof ContextMenuPrimitive.Root>) {
   const [motionState, setMotionState] = React.useState<
@@ -189,14 +190,16 @@ function ContextMenu({
     [],
   );
   const value = React.useMemo(
-    () => ({ ...motionState, recordOrigin }),
-    [motionState, recordOrigin],
+    // Controlled changes need not invoke onOpenChange; animation must follow the rendered state.
+    () => ({ ...motionState, open: controlledOpen ?? motionState.open, recordOrigin }),
+    [controlledOpen, motionState, recordOrigin],
   );
 
   return (
     <ContextMenuRootMotionContext.Provider value={value}>
       <ContextMenuPrimitive.Root
         data-slot="context-menu"
+        open={controlledOpen}
         onOpenChange={(open) => {
           setMotionState((current) => ({ ...current, open }));
           onOpenChange?.(open);
@@ -440,7 +443,7 @@ function ContextMenuSubTrigger({
       data-slot="context-menu-sub-trigger"
       data-inset={inset}
       className={cn(
-        "ui-font-compact relative z-10 flex items-center gap-2.5 rounded-lg px-2.5 py-2 outline-hidden select-none data-inset:pl-8 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+        "ui-font-compact relative z-10 flex items-center gap-2.5 rounded-lg px-2.5 py-2 outline-hidden select-none data-inset:pl-8 data-disabled:pointer-events-none data-disabled:opacity-40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
         className,
       )}
       onFocus={(event) => {

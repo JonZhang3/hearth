@@ -2343,5 +2343,15 @@
     "seeSettings": "「設定 → 一般」で詳細を確認できます。",
     "actionFailed": "更新操作を開始できませんでした。もう一度お試しください。",
     "restartRequired": "Hearth を再起動してから、もう一度更新してください。"
+  },
+  "chatDetails": {
+    "openRepository": "GitHub でリポジトリを開く",
+    "openTerminal": "ターミナルで開く",
+    "title": "ワークスペース情報",
+    "local": "ローカル",
+    "available": "利用可能",
+    "unavailable": "ワークスペースを利用できません",
+    "changes": "変更",
+    "running": "{{count}} 件実行中"
   }
 }

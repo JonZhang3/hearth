@@ -303,7 +303,12 @@ interface WorkspaceSlice {
   createScripts(input: ScriptCreateManyInput): Promise<ScriptCreateManyResult>;
   updateScript(input: ScriptUpdateInput): Promise<ScriptDefinition>;
   deleteScript(scriptId: ScriptId, projectId: ProjectId): Promise<void>;
-  runScript(scriptId: ScriptId, groupId?: WorkspaceTabGroupId): Promise<void>;
+  /** Explicit Workspace ownership keeps detached Chat actions independent of Main selection. */
+  runScript(
+    scriptId: ScriptId,
+    groupId?: WorkspaceTabGroupId,
+    workspaceId?: WorkspaceId,
+  ): Promise<void>;
   stopScript(scriptId: ScriptId, workspaceId: WorkspaceId): Promise<ScriptStopResult>;
   clearVisibleAgentUnread(): void;
   loadWorkspaceAgentSummaries(): Promise<void>;
@@ -2696,8 +2701,10 @@ export const useAppStore = create<AppStore>()((rawSet, get, api) => {
       }));
     },
 
-    async runScript(scriptId, requestedGroupId) {
-      const session = get().workspaceSession;
+    async runScript(scriptId, requestedGroupId, requestedWorkspaceId) {
+      const session = requestedWorkspaceId
+        ? get().workspaceSessions[requestedWorkspaceId]
+        : get().workspaceSession;
       if (!session) return;
       const groupId = session.tabGroups.some((group) => group.id === requestedGroupId)
         ? requestedGroupId!

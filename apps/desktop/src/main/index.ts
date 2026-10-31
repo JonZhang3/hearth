@@ -1370,6 +1370,7 @@ function registerDesktopHandlers(): void {
       }),
     );
   });
+  handleDesktopInvoke('hearth:system:home-directory', () => homedir());
   handleDesktopInvoke('hearth:system:preferred-languages', () => app.getPreferredSystemLanguages());
   handleDesktopInvoke('hearth:system:window-full-screen', (_event) => {
     return mainWindow?.isFullScreen() ?? false;

@@ -1,3 +1,4 @@
+import { navigateWorkspace } from '../detached-tabs/workspace-navigation';
 import { userErrorMessage } from '../../user-error-message';
 import {
   Add01Icon,
@@ -38,11 +39,13 @@ export function ScriptsControl({
   workspaceId,
   groupId,
   buttonClassName,
+  layout = 'toolbar',
 }: {
   project: Project;
   workspaceId: WorkspaceId;
   groupId: WorkspaceTabGroupId;
   buttonClassName?: string;
+  layout?: 'toolbar' | 'panel';
 }) {
   const { t } = useTranslation();
   const storedScripts = useAppStore((state) => state.scriptsByProject[project.id]);
@@ -122,7 +125,7 @@ export function ScriptsControl({
   const run = async (script: ScriptDefinition): Promise<void> => {
     setBusyId(script.id);
     try {
-      await runScript(script.id, groupId);
+      await runScript(script.id, groupId, workspaceId);
     } catch (reason) {
       toast.error(userErrorMessage(reason, 'userErrors.scripts'));
     } finally {
@@ -151,8 +154,11 @@ export function ScriptsControl({
           <Button
             ref={triggerRef}
             variant="ghost"
-            size="icon-sm"
-            className={buttonClassName}
+            size={layout === 'panel' ? 'default' : 'icon-sm'}
+            className={cn(
+              layout === 'panel' && 'h-9 w-full justify-start gap-2 rounded-lg px-2.5 font-normal',
+              buttonClassName,
+            )}
             aria-label={t('scripts.title')}
             title={t('scripts.title')}
             onPointerDown={() => {
@@ -175,7 +181,21 @@ export function ScriptsControl({
               setMenuOpen(true);
             }}
           >
-            <HugeiconsIcon icon={PlayIcon} />
+            <HugeiconsIcon
+              icon={scripts.length === 0 && layout === 'panel' ? Add01Icon : PlayIcon}
+            />
+            {layout === 'panel' ? (
+              <>
+                <span className="flex-1 text-left">
+                  {t(scripts.length ? 'scripts.title' : 'scripts.add')}
+                </span>
+                <span className="text-muted-foreground tabular-nums">
+                  {runs.length
+                    ? t('chatDetails.running', { count: runs.length })
+                    : scripts.length || ''}
+                </span>
+              </>
+            ) : null}
           </Button>
         </MorphPopoverTrigger>
         <MorphPopoverContent align="end" sideOffset={6} className="w-80 overflow-y-auto p-1">
@@ -224,7 +244,11 @@ export function ScriptsControl({
                       aria-busy={busy || undefined}
                       onClick={() => {
                         closeMenu();
-                        void (active ? activateTab(active.tabId) : run(script));
+                        void (active
+                          ? layout === 'panel'
+                            ? navigateWorkspace(workspaceId, () => activateTab(active.tabId))
+                            : activateTab(active.tabId)
+                          : run(script));
                       }}
                     >
                       <HugeiconsIcon

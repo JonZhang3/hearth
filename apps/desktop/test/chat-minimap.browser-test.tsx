@@ -87,12 +87,13 @@ async function run() {
   check('accessible scroll value tracks the end', track.getAttribute('aria-valuenow') === '100');
   const thumb = rail.querySelector<HTMLElement>('.will-change-transform')!;
   check('thumb has an absolute minimum size', thumb.getBoundingClientRect().height >= 24);
-  const oldHeight = track.clientHeight;
+  const railScroll = rail.querySelector<HTMLElement>('[data-minimap-scroll]')!;
+  const oldHeight = railScroll.clientHeight;
   host.style.maxHeight = '480px';
   await wait();
   check(
-    `track responds to container resize (${oldHeight} -> ${track.clientHeight})`,
-    track.clientHeight < oldHeight,
+    `track responds to container resize (${oldHeight} -> ${railScroll.clientHeight})`,
+    railScroll.clientHeight < oldHeight,
   );
   host.style.maxHeight = '';
   await wait();
@@ -161,6 +162,31 @@ async function run() {
     useAppStore.getState().setChatDraft(threadId, 'Composer line\n'.repeat(8)),
   );
   button('Toggle theme', () => document.documentElement.classList.toggle('dark'));
+  const dense = messages(200).map((value) => ({
+    ...value,
+    role: 'user' as const,
+    content: value.id,
+  }));
+  setMessages(dense);
+  await wait();
+  const markers = [...rail.querySelectorAll<HTMLElement>('[data-minimap-position]')];
+  check('dense history retains one target per question', markers.length === dense.length);
+  check('dense rail scrolls independently', railScroll.scrollHeight > railScroll.clientHeight);
+  check(
+    'node spacing stays fixed in dense history',
+    markers
+      .slice(1)
+      .every(
+        (marker, index) =>
+          Math.abs(
+            Number(marker.dataset.minimapPosition) -
+              Number(markers[index]!.dataset.minimapPosition) -
+              10,
+          ) < 0.01,
+      ),
+  );
+  setMessages(history);
+  await wait();
   report.textContent = `PASS ${checks.length}\n${checks.join('\n')}`;
 }
 void run().catch((error) => {

@@ -598,7 +598,7 @@
     "historyDateFrom": "開始日期",
     "historyDateTo": "結束日期",
     "historyDateInvalid": "開始日期不得晚於結束日期。",
-    "historyWorktreeChanges": "工作區變更",
+    "historyWorktreeChanges": "變更",
     "historyOutgoingChanges": "傳出的變更",
     "historyIncomingChanges": "傳入的變更",
     "historyHiddenCommits": "已隱藏的提交",
@@ -2343,5 +2343,15 @@
     "seeSettings": "可在「設定 → 一般」中查看詳情。",
     "actionFailed": "無法執行更新操作，請重試。",
     "restartRequired": "請重新啟動 Hearth 後再嘗試更新。"
+  },
+  "chatDetails": {
+    "openRepository": "在 GitHub 開啟儲存庫",
+    "openTerminal": "在終端機中開啟",
+    "title": "工作區資訊",
+    "local": "本機",
+    "available": "可用",
+    "unavailable": "工作區無法使用",
+    "changes": "變更",
+    "running": "執行中 {{count}}"
   }
 }

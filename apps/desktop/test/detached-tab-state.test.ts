@@ -33,6 +33,51 @@ afterEach(() => {
     Object.defineProperty(globalThis, 'window', { configurable: true, value: originalWindow });
   else delete (globalThis as { window?: Window }).window;
 });
+test('script launched from an inactive Chat uses its explicit Workspace and group', async () => {
+  const { session, other } = setup();
+  const calls: unknown[] = [];
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    value: {
+      hearth: {
+        scripts: {
+          run: async (input: unknown) => {
+            calls.push(input);
+            return {
+              workspaceSession: session,
+              disposition: 'created',
+              run: { id: 'chat-script-run', workspaceId, tabId: 'terminal' },
+            };
+          },
+        },
+      },
+    },
+  });
+  await useAppStore.getState().runScript('script' as never, session.focusedGroupId, workspaceId);
+  expect(calls).toEqual([
+    { scriptId: 'script', workspaceId, targetGroupId: session.focusedGroupId },
+  ]);
+  expect(useAppStore.getState().workspaceSession).toBe(other);
+  expect(useAppStore.getState().workspaceSessions[workspaceId]).toBe(session);
+});
+
+test('a missing explicit script Workspace never falls back to the selected Workspace', async () => {
+  setup();
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    value: {
+      hearth: {
+        scripts: {
+          run: async () => {
+            throw new Error('Unexpected script launch');
+          },
+        },
+      },
+    },
+  });
+  await useAppStore.getState().runScript('script' as never, undefined, 'removed' as WorkspaceId);
+});
+
 test('inactive Workspace mutations update the canonical session without changing Main selection', async () => {
   const { session, other } = setup();
   const writes: WorkspaceSession[] = [];

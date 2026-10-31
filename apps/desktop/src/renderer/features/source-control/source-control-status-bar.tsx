@@ -3,6 +3,7 @@ import {
   CloudUploadIcon,
   GitBranchIcon,
   GitCommitHorizontalIcon,
+  PlusMinusSquare01Icon,
 } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import type { GitFileChange, WorkspaceId, WorkspaceSession } from '@hearth/contracts';
@@ -21,7 +22,7 @@ import { Separator } from '@hearth/ui/components/separator';
 import { toast } from '@hearth/ui/components/toast';
 import { Spinner } from '@hearth/ui/components/spinner';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@hearth/ui/components/tooltip';
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useId, useMemo, useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { hasOperationalCommitMessageModel, useAppStore } from '../../store/app-store';
@@ -53,6 +54,7 @@ interface SourceControlStatusBarProps {
   workspaceId: WorkspaceId;
   preferences: WorkspaceSession['sidebar']['sourceControl'];
   onOpenSourceControl(): void;
+  layout?: 'status-bar' | 'panel';
 }
 
 function errorMessage(reason: unknown): string {
@@ -74,8 +76,10 @@ export function SourceControlStatusBar({
   workspaceId,
   preferences,
   onOpenSourceControl,
+  layout = 'status-bar',
 }: SourceControlStatusBarProps) {
   const { i18n, t } = useTranslation();
+  const fieldId = useId();
   const locale = i18n.resolvedLanguage || i18n.language;
   const commitMessageModelAvailable = useAppStore(hasOperationalCommitMessageModel);
   const data = useMemo(() => getSourceControlData(workspaceId, window.hearth.git), [workspaceId]);
@@ -240,7 +244,12 @@ export function SourceControlStatusBar({
     ],
   );
 
-  if (!status || !policy) return null;
+  if (!status || !policy)
+    return layout === 'panel' ? (
+      <p role="status" className="px-2.5 py-2 text-muted-foreground">
+        {snapshot.errors.status ? errorMessage(snapshot.errors.status) : t('chat.loading')}
+      </p>
+    ) : null;
 
   const includeWorkingTree = policy.hasUnstaged && includeUnstaged;
   const selectedEntries = includeWorkingTree
@@ -257,15 +266,69 @@ export function SourceControlStatusBar({
     (requiresGeneratedMessage && !commitMessageModelAvailable);
   const commitPushDisabled = commitDisabled || !status.upstream || status.behind > 0;
   const primaryIsPush = policy.primary.action === 'push';
-  const primaryLabel = t('sourceControl.commitOrPush');
+  const primaryLabel =
+    layout === 'panel'
+      ? t(primaryIsPush ? 'sourceControl.push' : 'sourceControl.commit')
+      : t('sourceControl.commitOrPush');
+  const totals = sumLineStats(status.entries);
   const primaryTooltip =
     status.operation !== 'none'
       ? t('sourceControl.operationActive', { operation: status.operation })
       : primaryLabel;
 
+  const primaryButton = (
+    <Button
+      type="button"
+      variant={layout === 'panel' ? 'ghost' : 'outline'}
+      size={layout === 'panel' ? 'default' : 'xs'}
+      className={
+        layout === 'panel'
+          ? 'h-9 w-full justify-start gap-2 rounded-lg px-2.5 font-normal'
+          : undefined
+      }
+      disabled={policy.primary.disabled}
+      aria-busy={busy || composerState.generating}
+      title={layout === 'status-bar' || status.operation !== 'none' ? primaryTooltip : undefined}
+      onClick={() => (primaryIsPush ? push() : setDialogOpen(true))}
+    >
+      {busy || composerState.generating ? (
+        <Spinner data-icon="inline-start" />
+      ) : (
+        <HugeiconsIcon
+          icon={primaryIsPush ? CloudUploadIcon : GitCommitHorizontalIcon}
+          data-icon="inline-start"
+          aria-hidden="true"
+        />
+      )}
+      {primaryLabel}
+    </Button>
+  );
+
   return (
-    <div className="flex h-full min-w-0 items-center justify-end gap-1 px-2">
-      {policy.changeCount > 0 ? (
+    <div
+      className={
+        layout === 'panel'
+          ? 'flex min-w-0 flex-col'
+          : 'flex h-full min-w-0 items-center justify-end gap-1 px-2'
+      }
+    >
+      {layout === 'panel' ? (
+        <Button
+          variant="ghost"
+          className="h-9 w-full justify-start gap-2 rounded-lg px-2.5 font-normal"
+          onClick={onOpenSourceControl}
+        >
+          <HugeiconsIcon icon={GitBranchIcon} className="size-4 shrink-0" />
+          <span className="min-w-0 flex-1 truncate text-left">
+            {status.branch ?? status.head?.slice(0, 8) ?? t('sourceControl.detachedHead')}
+          </span>
+          <span className="shrink-0 text-muted-foreground tabular-nums">
+            {status.ahead > 0 ? `↑${status.ahead}` : ''}{' '}
+            {status.behind > 0 ? `↓${status.behind}` : ''}
+          </span>
+        </Button>
+      ) : null}
+      {layout === 'status-bar' && policy.changeCount > 0 ? (
         <Button
           type="button"
           variant="ghost"
@@ -276,32 +339,40 @@ export function SourceControlStatusBar({
           {t('sourceControl.uncommittedChanges', { count: policy.changeCount })}
         </Button>
       ) : null}
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <Button
-            type="button"
-            variant="outline"
-            size="xs"
-            disabled={policy.primary.disabled}
-            aria-busy={busy || composerState.generating}
-            title={primaryTooltip}
-            onClick={() => (primaryIsPush ? push() : setDialogOpen(true))}
-          >
-            {busy || composerState.generating ? (
-              <Spinner data-icon="inline-start" />
-            ) : (
-              <HugeiconsIcon
-                icon={primaryIsPush ? CloudUploadIcon : GitCommitHorizontalIcon}
-                data-icon="inline-start"
-                aria-hidden="true"
-              />
-            )}
-            {primaryLabel}
-          </Button>
-        </TooltipTrigger>
-        <TooltipContent side="top">{primaryTooltip}</TooltipContent>
-      </Tooltip>
+      {layout === 'panel' ? (
+        primaryButton
+      ) : (
+        <Tooltip>
+          <TooltipTrigger asChild>{primaryButton}</TooltipTrigger>
+          <TooltipContent side="top">{primaryTooltip}</TooltipContent>
+        </Tooltip>
+      )}
 
+      {layout === 'panel' ? (
+        <Button
+          variant="ghost"
+          className="h-9 w-full justify-start gap-2 rounded-lg px-2.5 font-normal"
+          onClick={onOpenSourceControl}
+        >
+          <HugeiconsIcon icon={PlusMinusSquare01Icon} className="size-4 shrink-0" />
+          <span className="min-w-0 flex-1 truncate text-left">
+            {t('chatDetails.changes')}{' '}
+            <span className="text-muted-foreground tabular-nums">{policy.changeCount}</span>
+          </span>
+          {snapshot.errors.status ? (
+            <span className="text-muted-foreground">{t('chatDetails.unavailable')}</span>
+          ) : (
+            <span className="flex gap-1.5 tabular-nums">
+              <span className="text-git-added">
+                +{formatSourceControlNumber(totals.additions, locale)}
+              </span>
+              <span className="text-git-deleted">
+                −{formatSourceControlNumber(totals.deletions, locale)}
+              </span>
+            </span>
+          )}
+        </Button>
+      ) : null}
       <Dialog
         open={dialogOpen}
         onOpenChange={(open) => (open ? setDialogOpen(true) : closeDialog())}
@@ -317,11 +388,11 @@ export function SourceControlStatusBar({
           </div>
           <FieldGroup>
             <Field>
-              <FieldLabel htmlFor="status-bar-commit-message">
+              <FieldLabel htmlFor={`${fieldId}-message`}>
                 {t('sourceControl.commitMessageOptional')}
               </FieldLabel>
               <SourceControlCommitMessageInput
-                id="status-bar-commit-message"
+                id={`${fieldId}-message`}
                 value={message}
                 disabled={busy || composerState.generating}
                 placeholder={t('sourceControl.commitMessageAutoPlaceholder')}
@@ -345,12 +416,12 @@ export function SourceControlStatusBar({
             {policy.hasUnstaged ? (
               <Field orientation="horizontal">
                 <Checkbox
-                  id="status-bar-include-unstaged"
+                  id={`${fieldId}-unstaged`}
                   checked={includeUnstaged}
                   disabled={busy || composerState.generating}
                   onCheckedChange={(checked) => setIncludeUnstaged(checked === true)}
                 />
-                <FieldLabel htmlFor="status-bar-include-unstaged">
+                <FieldLabel htmlFor={`${fieldId}-unstaged`}>
                   {t('sourceControl.includeUnstagedChanges')}
                 </FieldLabel>
               </Field>

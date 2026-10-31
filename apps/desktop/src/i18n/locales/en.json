@@ -2344,5 +2344,15 @@
     "seeSettings": "See Settings → General for details.",
     "actionFailed": "Could not start the update action. Please try again.",
     "restartRequired": "Restart Hearth before trying the update again."
+  },
+  "chatDetails": {
+    "openRepository": "Open repository on GitHub",
+    "openTerminal": "Open in Terminal",
+    "title": "Workspace details",
+    "local": "Local",
+    "available": "Available",
+    "unavailable": "Workspace unavailable",
+    "changes": "Changes",
+    "running": "{{count}} running"
   }
 }

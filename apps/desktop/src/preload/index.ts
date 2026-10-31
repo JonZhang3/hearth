@@ -728,6 +728,8 @@ export interface HearthDesktopApi {
   };
   /** Returns the operating system platform hosting the desktop application. */
   getPlatform(): NodeJS.Platform;
+  /** Returns the local user home directory for display-only path abbreviation. */
+  getHomeDirectory(): Promise<string>;
   /** Returns the operating system languages in the user's preferred order. */
   getPreferredSystemLanguages(): Promise<string[]>;
   /** Synchronizes the active product locale used by native desktop dialogs. */
@@ -1395,6 +1397,7 @@ const desktopApi: HearthDesktopApi = {
     },
   },
   getPlatform: () => process.platform,
+  getHomeDirectory: () => ipcRenderer.invoke('hearth:system:home-directory'),
   getPreferredSystemLanguages: () => ipcRenderer.invoke('hearth:system:preferred-languages'),
   setLocale: (locale) => ipcRenderer.invoke('hearth:system:set-locale', locale),
   updates: {

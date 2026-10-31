@@ -1,0 +1,69 @@
+/* The card sizes the shared track; only content uses the narrower first column. */
+.chat-details-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.chat-details-conversation,
+.chat-timeline-frame {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-row: 1;
+  grid-template-columns: subgrid;
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.chat-timeline-viewport {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-row: 1;
+  grid-template-columns: subgrid;
+  grid-auto-rows: max-content;
+  align-content: start;
+}
+
+.chat-details-inline {
+  grid-column: 2;
+  grid-row: 1;
+  align-self: start;
+  max-height: calc(100% - var(--spacing) * 6);
+}
+
+/* The travel stays within the card's 12px inset from its owning Chat. */
+.chat-details-popup[data-state="open"] {
+  animation: chat-details-enter var(--motion-slow) var(--ease-emphasized) both;
+}
+
+.chat-details-popup[data-state="closed"] {
+  animation: chat-details-exit var(--motion-base) var(--ease-exit) both;
+  pointer-events: none;
+}
+
+@keyframes chat-details-enter {
+  from {
+    opacity: 0;
+    transform: translateX(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes chat-details-exit {
+  from {
+    opacity: 1;
+    transform: translateX(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateX(12px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-details-popup[data-state] {
+    animation: none;
+  }
+}

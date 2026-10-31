@@ -5,6 +5,7 @@ const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 
 const fixtures = {
+  'chat-details': { prefix: 'CHAT_DETAILS:', timeout: 60_000 },
   toast: { prefix: 'TOAST:', timeout: 30_000 },
   'provider-arguments': { prefix: 'PROVIDER_ARGUMENTS:', timeout: 30_000 },
   'light-theme': { prefix: 'LIGHT_THEME:', timeout: 120_000 },
@@ -50,7 +51,7 @@ if (!Object.hasOwn(fixtures, name)) {
       const visible = process.env.HEARTH_RUN_WINDOW_TESTS === '1';
       if (!visible) app.dock?.hide();
       window = new BrowserWindow({
-        width: name === 'website-favicon' ? 800 : 1100,
+        width: name === 'website-favicon' ? 800 : name === 'chat-details' ? 1240 : 1100,
         height: name === 'website-favicon' ? 600 : 800,
         show: visible,
         webPreferences: {

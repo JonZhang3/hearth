@@ -1,3 +1,4 @@
+import { ChatDetailsLayout } from './chat-details-panel';
 import { useHostVisibility } from '@hearth/ui/hooks/use-host-visibility';
 import { navigateWorkspace } from '../detached-tabs/workspace-navigation';
 import { useHostEnvironment } from '@hearth/ui/lib/host-environment';
@@ -1650,19 +1651,21 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
   }
 
   return (
-    <section
+    <ChatDetailsLayout
+      tab={tab}
+      active={foregroundActive}
       ref={chatViewRef}
       data-workspace-tab-anchor={tab.id}
       data-chat-thread={tab.threadId}
       data-chat-foreground={foregroundActive}
       className="@container/chat-view relative flex min-h-0 flex-1 flex-col overflow-hidden bg-background"
     >
-      <div className="relative min-h-0 flex-1">
+      <div className="chat-timeline-frame relative min-h-0 min-w-0">
         <div
           ref={viewportRef}
           id={timelineViewportId}
           data-chat-viewport
-          className="app-scrollbar h-full overflow-auto"
+          className="chat-timeline-viewport app-scrollbar h-full min-w-0 overflow-auto"
           style={{ overflowAnchor: 'none' }}
           onWheel={(event) => {
             if (
@@ -1787,7 +1790,7 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
           onScrollEnd={requestEarlier}
         >
           {showLoadEarlier ? (
-            <div className="flex h-10 items-center justify-center">
+            <div className="col-start-1 flex h-10 items-center justify-center">
               {historyLoadState === 'loading' ? (
                 <span role="status" className="flex items-center gap-1.5 text-muted-foreground">
                   <HugeiconsIcon
@@ -1821,12 +1824,13 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
           {rows.length === 0 ? null : (
             <div
               ref={timelineContentRef}
-              className="mx-auto w-full max-w-3xl px-5"
+              className="col-start-1 mx-auto w-full min-w-0 max-w-3xl px-5"
               style={{
                 height: virtualizer.getTotalSize(),
-                // Keep the anchor's scroll range valid during the commit that removes transient rows.
+                // Use the viewport height, since a grid item's percentage resolves against its content track.
+                // Keep the anchor's scroll range valid when transient rows are removed.
                 minHeight: retainedSendAnchor.current
-                  ? `calc(100% + ${(virtualizer.measurementsCache.find((item) => item.key === `message:${retainedSendAnchor.current}`)?.start ?? 0) - CHAT_ANCHOR_OFFSET - loadEarlierOffset}px)`
+                  ? `${viewportHeight + (virtualizer.measurementsCache.find((item) => item.key === `message:${retainedSendAnchor.current}`)?.start ?? 0) - CHAT_ANCHOR_OFFSET - loadEarlierOffset}px`
                   : undefined,
                 position: 'relative',
               }}
@@ -1994,7 +1998,7 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
           )}
         </div>
         {draftHero ? (
-          <div className="pointer-events-none absolute inset-0 flex items-center justify-center px-5">
+          <div className="pointer-events-none col-start-1 row-start-1 flex min-w-0 items-center justify-center px-5">
             {workspaceOwner && workspace ? (
               <div className="flex -translate-y-12 flex-col items-center gap-6">
                 <img src="./assets/logo-animated.svg" alt="" className="h-auto w-[72px]" />
@@ -2020,7 +2024,7 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
             type="button"
             variant="secondary"
             size="icon-sm"
-            className="absolute bottom-3 left-1/2 z-10 -translate-x-1/2 rounded-full shadow-raised"
+            className="relative col-start-1 row-start-1 z-10 mb-3 self-end justify-self-center rounded-full shadow-raised"
             aria-label={t('chat.scrollToBottom')}
             onClick={() => {
               cancelFollowScroll();
@@ -2081,7 +2085,7 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
               });
               syncScrollButton();
             }}
-            onSelectRow={(index) => {
+            onSelectRow={(index, behavior = 'smooth') => {
               historyPagination.enabled = true;
               // A new explicit destination supersedes the reading position saved by a pending page.
               if (historyPagination.pending && rows[index])
@@ -2094,7 +2098,7 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
                 align: 'start',
                 behavior: matchMedia('(prefers-reduced-motion: reduce)').matches
                   ? 'auto'
-                  : 'smooth',
+                  : behavior,
               });
               const target = virtualizer.getOffsetForIndex(index, 'start')?.[0];
               if (
@@ -2108,7 +2112,7 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
         ) : null}
       </div>
 
-      <div className="pointer-events-none absolute bottom-0 left-0 right-[var(--scrollbar-track-size)] z-20 bg-gradient-to-t from-background via-background/95 to-transparent px-3 pb-4 pt-10 sm:px-5">
+      <div className="chat-composer-lane pointer-events-none relative col-start-1 row-start-1 z-20 min-w-0 self-end bg-gradient-to-t from-background via-background/95 to-transparent px-3 pb-4 pt-10 sm:px-5">
         <div ref={composerRef} className="pointer-events-auto mx-auto w-full max-w-3xl">
           <ChatComposerSurface.Shell
             className={cn((showingPlanDecision || sessionAccessPending) && 'before:hidden')}
@@ -2631,7 +2635,7 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
           </ChatComposerSurface.Shell>
         </div>
       </div>
-    </section>
+    </ChatDetailsLayout>
   );
 }
 

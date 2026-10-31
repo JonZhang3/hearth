@@ -5,6 +5,7 @@ import {
   getAuthorInitials,
   getGitHubAvatarUrl,
   getGitHubCommitUrl,
+  getGitHubRepositoryUrl,
   parseGitHubRemoteUrl,
 } from '../src/renderer/features/source-control/source-control-history-actions';
 
@@ -51,6 +52,19 @@ describe('Source Control history actions', () => {
     expect(
       getGitHubCommitUrl([remote('origin', 'https://github.com/acme/project.git')], '../HEAD'),
     ).toBeUndefined();
+  });
+
+  test('resolves repository links from supported remotes only', () => {
+    expect(getGitHubRepositoryUrl([])).toBeUndefined();
+    expect(
+      getGitHubRepositoryUrl([remote('origin', 'https://gitlab.com/acme/project.git')]),
+    ).toBeUndefined();
+    expect(
+      getGitHubRepositoryUrl([
+        remote('upstream', 'https://github.com/other/project.git'),
+        remote('origin', 'git@github.com:acme/project.git'),
+      ]),
+    ).toBe('https://github.com/acme/project');
   });
 
   test('derives only reliable GitHub noreply avatars and Unicode-safe initials', () => {

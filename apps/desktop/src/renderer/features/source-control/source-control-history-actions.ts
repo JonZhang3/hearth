@@ -44,23 +44,28 @@ export function parseGitHubRemoteUrl(value: string): GitHubRepository | undefine
   return match ? createGitHubRepository(match[1] ?? '', match[2] ?? '') : undefined;
 }
 
-/** Returns a commit URL from the preferred GitHub remote when the hash and repository are valid. */
-export function getGitHubCommitUrl(
-  remotes: readonly GitRemote[],
-  commit: string,
-): string | undefined {
-  if (!GITHUB_COMMIT.test(commit)) return undefined;
+/** Returns a trusted HTTPS repository URL, preferring the origin remote. */
+export function getGitHubRepositoryUrl(remotes: readonly GitRemote[]): string | undefined {
   const candidates = remotes.toSorted(
     (left, right) => Number(right.name === 'origin') - Number(left.name === 'origin'),
   );
   for (const remote of candidates) {
     for (const remoteUrl of [remote.fetchUrl, remote.pushUrl]) {
       const repository = parseGitHubRemoteUrl(remoteUrl);
-      if (repository)
-        return `https://${GITHUB_HOST}/${repository.owner}/${repository.repository}/commit/${commit}`;
+      if (repository) return `https://${GITHUB_HOST}/${repository.owner}/${repository.repository}`;
     }
   }
   return undefined;
+}
+
+/** Returns a commit URL from the preferred GitHub remote when the hash and repository are valid. */
+export function getGitHubCommitUrl(
+  remotes: readonly GitRemote[],
+  commit: string,
+): string | undefined {
+  if (!GITHUB_COMMIT.test(commit)) return undefined;
+  const repository = getGitHubRepositoryUrl(remotes);
+  return repository ? `${repository}/commit/${commit}` : undefined;
 }
 
 /** Derives an avatar URL only when a GitHub noreply address contains a valid username. */
