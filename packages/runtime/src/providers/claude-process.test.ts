@@ -56,48 +56,62 @@ describe('Claude process diagnostics', () => {
     }
   });
 
-  test('enables native task tools in the actual SDK child environment', async () => {
-    const directory = mkdtempSync(join(tmpdir(), 'hearth-claude-task-tools-'));
-    const script = join(directory, 'cli.mjs');
-    const capture = join(directory, 'task-env.json');
-    writeFileSync(
-      script,
-      `import { writeFileSync } from 'node:fs';
+  test.each([undefined, 'sdk-ts', 'sdk-cli', 'custom-client', ''])(
+    'sets Chat identity and native task tools in the SDK child with entrypoint %s',
+    async (entrypoint) => {
+      const directory = mkdtempSync(join(tmpdir(), 'hearth-claude-task-tools-'));
+      const script = join(directory, 'cli.mjs');
+      const capture = join(directory, 'task-env.json');
+      writeFileSync(
+        script,
+        `import { writeFileSync } from 'node:fs';
 writeFileSync(${JSON.stringify(capture)}, JSON.stringify({
   enabled: process.env.CLAUDE_CODE_ENABLE_TODO_TOOLS,
   legacy: process.env.CLAUDE_CODE_ENABLE_TASKS,
+  entrypoint: process.env.CLAUDE_CODE_ENTRYPOINT,
 }));
 process.exitCode = 1;
 `,
-    );
-    const adapter = new ClaudeAdapter(
-      ProviderInstanceConfigSchema.parse({
-        instanceId: 'claude-task-tools',
-        kind: 'claude',
-        displayName: 'Claude',
-        enabled: true,
-        binaryPath: script,
-      }),
-      undefined,
-      undefined,
-      { HOME: directory, CLAUDE_CONFIG_DIR: directory, CLAUDE_CODE_ENABLE_TASKS: '0' },
-    );
-    try {
-      await adapter.startSession({
-        threadId: ThreadIdSchema.parse('task-tools-thread'),
-        providerInstanceId: adapter.config.instanceId,
-        cwd: directory,
-        runtimeMode: 'claude-default',
-      });
-      for await (const event of adapter.events) {
-        if (event.type === 'runtime.error') break;
+      );
+      const adapter = new ClaudeAdapter(
+        ProviderInstanceConfigSchema.parse({
+          instanceId: 'claude-task-tools',
+          kind: 'claude',
+          displayName: 'Claude',
+          enabled: true,
+          binaryPath: script,
+        }),
+        undefined,
+        undefined,
+        {
+          HOME: directory,
+          CLAUDE_CONFIG_DIR: directory,
+          CLAUDE_CODE_ENABLE_TASKS: '0',
+          CLAUDE_CODE_ENTRYPOINT: entrypoint,
+        },
+      );
+      try {
+        await adapter.startSession({
+          threadId: ThreadIdSchema.parse('task-tools-thread'),
+          providerInstanceId: adapter.config.instanceId,
+          cwd: directory,
+          runtimeMode: 'claude-default',
+        });
+        for await (const event of adapter.events) {
+          if (event.type === 'runtime.error') break;
+        }
+        expect(JSON.parse(readFileSync(capture, 'utf8'))).toEqual({
+          enabled: '1',
+          legacy: '0',
+          entrypoint: 'hearth',
+        });
+      } finally {
+        await adapter.dispose();
+        rmSync(directory, { recursive: true, force: true });
       }
-      expect(JSON.parse(readFileSync(capture, 'utf8'))).toEqual({ enabled: '1', legacy: '0' });
-    } finally {
-      await adapter.dispose();
-      rmSync(directory, { recursive: true, force: true });
-    }
-  }, 15000);
+    },
+    15000,
+  );
 
   test('propagates actual SDK startup stderr through model discovery and Chat errors', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'hearth-claude-diagnostics-'));

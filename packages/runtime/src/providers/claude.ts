@@ -882,6 +882,8 @@ export class ClaudeAdapter implements ProviderAdapter {
           pathToClaudeCodeExecutable: this.config.binaryPath,
           env: {
             ...providerEnvironment(this.config, this.environmentOverrides),
+            // Chat owns its client identity; prevent the SDK from assigning its default label.
+            CLAUDE_CODE_ENTRYPOINT: 'hearth',
             // Request authoritative idle after background agents and their parent continuation.
             CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1',
             // Newer CLI/model defaults omit native task tools unless explicitly enabled.

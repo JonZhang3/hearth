@@ -21,7 +21,7 @@ function fixture(respond: boolean) {
     import { appendFileSync } from 'node:fs';
     import { createInterface } from 'node:readline';
     const log = ${JSON.stringify(log)};
-    appendFileSync(log, JSON.stringify({ cwd: process.cwd(), args: process.argv, sessionStateEvents: process.env.CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS }) + '\\n');
+    appendFileSync(log, JSON.stringify({ cwd: process.cwd(), args: process.argv, sessionStateEvents: process.env.CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS, entrypoint: process.env.CLAUDE_CODE_ENTRYPOINT }) + '\\n');
     createInterface({ input: process.stdin }).on('line', line => {
       const message = JSON.parse(line);
       appendFileSync(log, JSON.stringify(message) + '\\n');
@@ -93,6 +93,7 @@ test('discovers Claude Skills with argument hints without a resident session or 
       .map((line) => JSON.parse(line));
     expect(realpathSync(records[0].cwd)).toBe(realpathSync(directory));
     expect(records[0].args).toContain('--no-session-persistence');
+    expect(records[0].entrypoint).toBe('sdk-ts');
     expect(records.slice(1).some((record) => record.type === 'user')).toBeFalse();
   } finally {
     await adapter.dispose();
@@ -113,10 +114,10 @@ test('cancels a stalled Claude command query and releases the discovery child', 
   }
 }, 10000);
 
-test('Claude Chat opts into authoritative session state events through the real SDK', async () => {
+test('Claude Chat preserves its identity and lifecycle options across SDK recovery', async () => {
   const { directory, log, registry, adapter } = fixture(true);
   try {
-    await adapter.startSession({
+    const session = await adapter.startSession({
       threadId: ThreadIdSchema.parse('lifecycle-thread'),
       providerInstanceId: ProviderInstanceIdSchema.parse('claude-resources'),
       cwd: directory,
@@ -154,6 +155,21 @@ test('Claude Chat opts into authoritative session state events through the real 
       .split('\n')
       .map((line) => JSON.parse(line));
     expect(records[0].sessionStateEvents).toBe('1');
+    expect(records[0].entrypoint).toBe('hearth');
+
+    await adapter.stopSession(session.threadId);
+    await adapter.recoverSession({ session });
+    await (adapter as any).sessions.get(session.threadId).queryRuntime.initializationResult();
+    const recovered = readFileSync(log, 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line))
+      .filter((record) => record.args);
+    expect(recovered).toHaveLength(2);
+    expect(recovered[1].entrypoint).toBe('hearth');
+    expect(
+      recovered[1].args.some((argument: string) => argument.startsWith('--resume=')),
+    ).toBeTrue();
   } finally {
     await adapter.dispose();
     await expectClosed(registry);
