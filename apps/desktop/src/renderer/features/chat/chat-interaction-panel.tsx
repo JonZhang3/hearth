@@ -5,7 +5,7 @@ import {
   ArrowLeft01Icon,
   ArrowRight01Icon,
   Edit02Icon,
-  StopIcon,
+  Cancel01Icon,
   Tick02Icon,
 } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
@@ -380,7 +380,7 @@ export function ChatInteractionPanel({
               aria-label={t('chat.stop')}
               onClick={onStop}
             >
-              <HugeiconsIcon icon={StopIcon} />
+              <HugeiconsIcon icon={Cancel01Icon} />
             </Button>
           </InteractionControlTooltip>
         </div>
