@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { canCopyTerminalApplication } from '../src/renderer/features/terminal/terminal-clipboard';
 
 import {
   isTerminalPasteShortcut,
@@ -12,6 +13,40 @@ const event = {
   metaKey: false,
   shiftKey: false,
 };
+
+test('forwards copy only to running supported TUIs with mouse-owned selections', () => {
+  const cases = [
+    ['claude', true, 'drag', true],
+    ['codex', true, 'drag', true],
+    ['claude', false, 'drag', false],
+    ['codex', false, 'drag', false],
+    ['claude', true, 'none', false],
+    ['codex', true, 'none', false],
+    ['opencode', true, 'drag', false],
+    [undefined, true, 'drag', false],
+  ] as const;
+  for (const [agentKind, writable, mouseTrackingMode, supported] of cases) {
+    const applicationCopy = canCopyTerminalApplication(agentKind, writable, mouseTrackingMode);
+    expect(
+      resolveTerminalShortcutAction({ ...event, metaKey: true }, 'darwin', 0, {
+        hasSelection: false,
+        applicationCopy,
+      }),
+    ).toEqual(supported ? { kind: 'input', data: '\x1b[99;6u' } : undefined);
+    expect(
+      resolveTerminalShortcutAction({ ...event, metaKey: true }, 'darwin', 0, {
+        hasSelection: true,
+        applicationCopy,
+      }),
+    ).toEqual({ kind: 'copy' });
+    expect(
+      resolveTerminalShortcutAction({ ...event, ctrlKey: true }, 'linux', 0, {
+        hasSelection: false,
+        applicationCopy,
+      }),
+    ).toBeUndefined();
+  }
+});
 
 test('copies selected Terminal text with the configured platform modifier', () => {
   expect(resolveTerminalShortcutAction({ ...event, metaKey: true }, 'darwin')).toEqual({

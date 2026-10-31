@@ -32,6 +32,11 @@ background throttling. It never shows or focuses the window by default. Set
 `HEARTH_TEST_SCREENSHOT=/absolute/path.png` to capture the result without showing
 the window. Hidden fixtures do not prove OS focus, dragging, or Spaces behavior.
 
+For xterm mouse, context-menu selection, and clipboard protocol regressions, run
+`node scripts/test-terminal-interaction.cjs --hidden`. This isolated Electron fixture
+uses synthetic DOM events and a clipboard stub; it does not verify native menus,
+real Provider sessions, or the operating system clipboard.
+
 Performance measurements and native interaction suites remain separate because
 window visibility and foreground state can affect their results.
 

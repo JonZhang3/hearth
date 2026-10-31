@@ -3,6 +3,7 @@ import { Terminal } from '../../apps/desktop/node_modules/@xterm/xterm';
 import { TerminalInputQueue } from '../../apps/desktop/src/renderer/features/terminal/terminal-input';
 import {
   attachTerminalClipboard,
+  canCopyTerminalApplication,
   preserveTerminalSelectionOnRightClick,
 } from '../../apps/desktop/src/renderer/features/terminal/terminal-clipboard';
 import { resolveTerminalShortcutAction } from '../../apps/desktop/src/renderer/features/terminal/terminal-shortcuts';
@@ -20,6 +21,7 @@ export async function run() {
     rows: 24,
     fontSize: 14,
     macOptionClickForcesSelection: true,
+    rightClickSelectsWord: false,
   });
   terminal.open(host);
   const protocol = suppressTerminalProtocolReplies(terminal);
@@ -52,7 +54,7 @@ export async function run() {
   terminal.attachCustomKeyEventHandler((event) => {
     const action = resolveTerminalShortcutAction(event, 'darwin', 0, {
       hasSelection: terminal.hasSelection(),
-      applicationCopy: terminal.modes.mouseTrackingMode !== 'none',
+      applicationCopy: canCopyTerminalApplication('codex', true, terminal.modes.mouseTrackingMode),
     });
     if (!action) return true;
     if (event.type === 'keydown') {
@@ -70,6 +72,46 @@ export async function run() {
   const rect = screen.getBoundingClientRect();
   const width = rect.width / terminal.cols;
   const height = rect.height / terminal.rows;
+  let contextMenus = 0;
+  host.addEventListener('contextmenu', (event) => {
+    event.preventDefault();
+    contextMenus++;
+  });
+  const rightClick = () => {
+    for (const type of ['mousedown', 'mouseup', 'contextmenu'])
+      screen.dispatchEvent(
+        new MouseEvent(type, {
+          bubbles: true,
+          cancelable: true,
+          button: 2,
+          clientX: rect.x + width * 9,
+          clientY: rect.y + height * 1.5,
+        }),
+      );
+  };
+  // Reproduce the macOS default: application-owned selection leaves xterm free to select a word.
+  terminal.options.rightClickSelectsWord = true;
+  rightClick();
+  check(terminal.getSelection() === 'line', 'Right-click regression setup did not select a word');
+  terminal.options.rightClickSelectsWord = false;
+  terminal.clearSelection();
+  for (const mouseTracking of [false, true]) {
+    await write(mouseTracking ? '\x1b[?1002h' : '\x1b[?1002l');
+    await queue.waitForDrain();
+    const beforeInputs = inputs.length;
+    const beforeMenus = contextMenus;
+    rightClick();
+    check(!terminal.hasSelection(), 'Right-click added a local selection');
+    terminal.select(0, 0, terminal.cols + 6);
+    const selected = terminal.getSelection();
+    check(selected.includes('\n'), 'Regression setup requires a multiline selection');
+    rightClick();
+    check(terminal.getSelection() === selected, 'Right-click outside selection replaced it');
+    check(contextMenus === beforeMenus + 2, 'Right-click did not reach the context menu host');
+    await queue.waitForDrain();
+    check(inputs.length === beforeInputs, 'Right-click sent TUI mouse input');
+    terminal.clearSelection();
+  }
   const drag = (altKey: boolean) => {
     terminal.element!.dispatchEvent(
       new MouseEvent('mousedown', {
@@ -271,6 +313,8 @@ export async function run() {
       'local copy',
       'application copy',
       'right-click selection preservation',
+      'right-click outside multiline selection and without local selection',
+      'right-click context menu propagation in shell and TUI modes',
       'split UTF-8 OSC 52',
       'replay/query suppression',
       'wheel with 80ms RPC',

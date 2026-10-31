@@ -75,6 +75,7 @@ import { terminalExitMarker } from './terminal-exit-marker';
 import { TerminalInputQueue } from './terminal-input';
 import {
   attachTerminalClipboard,
+  canCopyTerminalApplication,
   preserveTerminalSelectionOnRightClick,
   TERMINAL_APPLICATION_COPY,
 } from './terminal-clipboard';
@@ -543,6 +544,8 @@ export function TerminalTabView({
       vtExtensions: { kittyKeyboard: platform !== 'win32' || pane.target.kind !== 'local' },
       cursorBlink: true,
       macOptionClickForcesSelection: true,
+      // TUI selections are not xterm selections; right-click must not select a second word.
+      rightClickSelectsWord: false,
       fontFamily: codeFontFamilyRef.current,
       fontSize: codeFontSizeRef.current,
       fontWeight: '400',
@@ -607,7 +610,7 @@ export function TerminalTabView({
       if (sessionId && writable) inputQueue.enqueue(sessionId, data);
     });
     canCopyApplicationRef.current = () =>
-      agentKind === 'claude' && writable && terminal.modes.mouseTrackingMode !== 'none';
+      canCopyTerminalApplication(agentKind, writable, terminal.modes.mouseTrackingMode);
     applicationCopyRef.current = () => {
       if (!sessionId || !canCopyApplicationRef.current()) return;
       inputQueue.enqueue(sessionId, TERMINAL_APPLICATION_COPY);

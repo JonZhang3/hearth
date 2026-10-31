@@ -4,6 +4,17 @@ import { CLIPBOARD_TEXT_MAX_BYTES, measureClipboardTextBytes } from '../../../cl
 /** Requests application-owned selection copying without treating Ctrl+C as a copy command. */
 export const TERMINAL_APPLICATION_COPY = '\x1b[99;6u';
 
+/** Only supported, running TUIs with mouse-owned selections receive application copy. */
+export function canCopyTerminalApplication(
+  agentKind: string | undefined,
+  writable: boolean,
+  mouseTrackingMode: Terminal['modes']['mouseTrackingMode'],
+): boolean {
+  return (
+    (agentKind === 'claude' || agentKind === 'codex') && writable && mouseTrackingMode !== 'none'
+  );
+}
+
 /** Decodes OSC 52 writes only; clipboard queries never expose local clipboard contents. */
 export function decodeTerminalClipboard(value: string): string | undefined {
   const separator = value.indexOf(';');

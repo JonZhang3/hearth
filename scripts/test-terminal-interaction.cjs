@@ -1,4 +1,5 @@
-require('./require-window-tests.cjs')();
+const hidden = process.argv.includes('--hidden');
+if (!hidden) require('./require-window-tests.cjs')();
 // Exercises terminal mouse, keyboard and clipboard protocols in an isolated Electron window.
 const fs = require('node:fs');
 const os = require('node:os');
@@ -19,7 +20,7 @@ if (!process.versions.electron) {
   delete env.ELECTRON_RUN_AS_NODE;
   const result = cp.spawnSync(
     require(path.join(root, 'apps/desktop/node_modules/electron')),
-    [__filename],
+    [__filename, ...(hidden ? ['--hidden'] : [])],
     { cwd: root, env, stdio: 'inherit' },
   );
   console.log('Artifacts:', directory);
@@ -27,12 +28,13 @@ if (!process.versions.electron) {
 }
 const { app, BrowserWindow } = require('electron');
 const directory = process.env.HEARTH_TEST_OUTPUT;
+app.setPath('userData', path.join(directory, 'profile'));
 const timeout = setTimeout(() => app.exit(1), 30000);
 app
   .whenReady()
   .then(async () => {
     const window = new BrowserWindow({
-      show: true,
+      show: !hidden,
       width: 1000,
       height: 700,
       webPreferences: {
