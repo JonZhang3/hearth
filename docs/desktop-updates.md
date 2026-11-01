@@ -39,8 +39,8 @@ AppImage embeds its blockmap. macOS metadata is merged across architectures into
 and SHA-512 for every manifest entry before uploading. Published releases cannot
 be overwritten by this script. Never modify installer bytes after publishing.
 
-The application identity remains `ai.hearthwork`, and existing user-data paths are
-preserved. The development bundle retains `ai.hearthwork.dev`. Runtime, workers,
+The application identity is `dev.ifhearth`, and existing user-data paths are
+preserved. The development bundle uses `dev.ifhearth.dev`. Runtime, workers,
 and sandboxed Preload paths remain under `.vite/build`. Only electron-updater and
 its transitive dependencies remain external to the application bundle; native
 modules and CLI resources are copied separately. `.packaged-app` is generated.

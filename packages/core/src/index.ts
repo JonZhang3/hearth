@@ -23,3 +23,4 @@ export * from './simulator.ts';
 export * from './simulator-video.ts';
 
 export * from './git-remote-preferences.ts';
+export * from './github-query.ts';

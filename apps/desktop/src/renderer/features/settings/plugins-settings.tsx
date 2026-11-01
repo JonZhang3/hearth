@@ -1,3 +1,5 @@
+import { GitHubConnection } from '../github/github-connection';
+import { useGitHubState } from '../github/github-state';
 import { pluginInvocation } from '@hearth/core';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -43,7 +45,9 @@ function PluginIcon({ plugin }: { plugin: PluginSummary }) {
 /** Bundled plugins update with Hearth; their component state follows the plugin switch. */
 export function PluginsSettings() {
   const { t } = useTranslation();
+  const githubEnabled = useGitHubState((state) => state.connection?.enabled);
   const [plugins, setPlugins] = useState<PluginSummary[]>();
+  const [githubDetail, setGithubDetail] = useState(false);
   const [detail, setDetail] = useState<PluginDetail>();
   const [pending, setPending] = useState<string>();
   const [error, setError] = useState<string>();
@@ -85,9 +89,22 @@ export function PluginsSettings() {
       ? t('chatComposer.simplifyDescription')
       : plugin.description;
   const search = query.trim().toLocaleLowerCase();
+  const showGitHub =
+    (filter === 'all' || githubEnabled) &&
+    (!search ||
+      [
+        'github',
+        t('github.description'),
+        t('github.pluginSummary'),
+        t('settings.plugins.categories.development'),
+      ]
+        .join(' ')
+        .toLocaleLowerCase()
+        .includes(search));
   const groups = PluginCategorySchema.options
     .map((category) => ({
       category,
+      github: category === 'development' && (showGitHub || githubDetail),
       plugins: (plugins ?? []).filter(
         (plugin) =>
           (plugin.category ?? 'other') === category &&
@@ -105,25 +122,31 @@ export function PluginsSettings() {
               .includes(search)),
       ),
     }))
-    .filter((group) => group.plugins.length > 0);
+    .filter((group) => group.plugins.length > 0 || group.github);
   return (
     <div className="@container flex flex-col gap-8">
-      <SettingsPageHeader
-        title={t('settings.sections.plugins')}
-        description={t('settings.plugins.description')}
-        actions={
-          <div className="w-64 max-w-full">
-            <SettingsSearchInput
-              aria-label={t('settings.plugins.search')}
-              placeholder={t('settings.plugins.search')}
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-            />
-          </div>
-        }
-      />
+      {!githubDetail ? (
+        <SettingsPageHeader
+          title={t('settings.sections.plugins')}
+          description={t('settings.plugins.description')}
+          actions={
+            <div className="w-64 max-w-full">
+              <SettingsSearchInput
+                aria-label={t('settings.plugins.search')}
+                placeholder={t('settings.plugins.search')}
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+              />
+            </div>
+          }
+        />
+      ) : null}
       <div id="plugins-overview" tabIndex={-1} className="scroll-mt-24 outline-none">
-        <div role="group" aria-label={t('settings.plugins.filter')} className="mb-8 flex gap-2">
+        <div
+          role="group"
+          aria-label={t('settings.plugins.filter')}
+          className={githubDetail ? 'hidden' : 'mb-8 flex gap-2'}
+        >
           {(['all', 'enabled'] as const).map((value) => (
             <Button
               key={value}
@@ -157,25 +180,44 @@ export function PluginsSettings() {
             {t('settings.plugins.noResults')}
           </p>
         ) : (
-          <div className="space-y-10">
+          <div className={githubDetail ? '' : 'space-y-10'}>
             {groups.map((group) => (
-              <section key={group.category} aria-labelledby={`plugins-${group.category}-title`}>
+              <section
+                hidden={githubDetail && !group.github}
+                key={group.category}
+                aria-labelledby={`plugins-${group.category}-title`}
+              >
                 <h2
                   id={`plugins-${group.category}-title`}
-                  className="mb-4 flex items-center gap-2 font-medium"
+                  className={githubDetail ? 'hidden' : 'mb-4 flex items-center gap-2 font-medium'}
                 >
                   {t(`settings.plugins.categories.${group.category}`)}
                   <span className="font-normal text-muted-foreground tabular-nums">
-                    {group.plugins.length}
+                    {group.plugins.length + (group.github ? 1 : 0)}
                   </span>
                 </h2>
-                <ul className="grid grid-cols-1 gap-x-10 gap-y-2 @2xl:grid-cols-2">
+                <ul
+                  className={
+                    githubDetail
+                      ? 'grid grid-cols-1'
+                      : 'grid grid-cols-1 gap-x-10 gap-y-2 @2xl:grid-cols-2'
+                  }
+                >
+                  {group.github ? (
+                    <li key="native-github" className="min-w-0">
+                      <GitHubConnection details={githubDetail} onDetailsChange={setGithubDetail} />
+                    </li>
+                  ) : null}
                   {group.plugins.map((plugin) => (
                     <li
                       key={plugin.id}
                       id={`plugin-${plugin.id}`}
                       tabIndex={-1}
-                      className="-mx-3 flex min-w-0 scroll-mt-24 items-center gap-3 rounded-lg px-3 py-3 outline-none hover:bg-state-hover focus-visible:bg-state-hover"
+                      className={
+                        githubDetail
+                          ? 'hidden'
+                          : '-mx-3 flex min-w-0 scroll-mt-24 items-center gap-3 rounded-lg px-3 py-3 outline-none hover:bg-state-hover focus-visible:bg-state-hover'
+                      }
                     >
                       <button
                         type="button"

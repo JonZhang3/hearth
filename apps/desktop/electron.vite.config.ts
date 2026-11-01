@@ -4,8 +4,8 @@ import main from './vite.main.config';
 import renderer from './vite.renderer.config.mts';
 
 // Keep worker and preload paths stable across development and packaged builds.
-export default defineConfig({
-  main: mergeConfig(main, {
+export default defineConfig((env) => ({
+  main: mergeConfig(main(env), {
     build: {
       outDir: '.vite/build',
       externalizeDeps: false,
@@ -45,4 +45,4 @@ export default defineConfig({
       rollupOptions: { input: resolve('index.html') },
     },
   }),
-});
+}));

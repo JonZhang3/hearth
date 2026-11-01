@@ -1885,6 +1885,15 @@ function registerDesktopHandlers(): void {
       90_000,
     );
   });
+  handleDesktopInvoke('hearth:github:execute', async (_event, input: unknown) => {
+    const { GitHubCommandSchema } = await import('@hearth/contracts');
+    return (await requireRuntimeClient()).request(
+      'github.execute',
+      GitHubCommandSchema.parse(input),
+      // Runtime bounds individual network and Git operations in this multi-step workflow.
+      null,
+    );
+  });
   handleDesktopInvoke('hearth:plugins:list', async (_event) => {
     return (await requireRuntimeClient()).request('plugins.list', {});
   });

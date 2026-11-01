@@ -1,3 +1,5 @@
+import { github, useGitHubState } from '../github/github-state';
+import { Task01Icon } from '@hugeicons/core-free-icons';
 import {
   SidebarPreferencesProvider,
   SidebarDragRow,
@@ -1325,6 +1327,11 @@ function WorkspaceSidebarContent({
   const [baseRef, setBaseRef] = useState('');
   const [branchName, setBranchName] = useState('');
   const [referenceSearch, setReferenceSearch] = useState('');
+  const githubConnection = useGitHubState((state) => state.connection);
+  const tasksOpen = useGitHubState((state) => state.tasksOpen);
+  useEffect(() => {
+    void github({ action: 'status' }).catch(() => undefined);
+  }, []);
   const [reuseExistingBranch, setReuseExistingBranch] = useState(false);
   const [renameWorkspace, setRenameWorkspace] = useState<Workspace>();
   const [renameWorkspaceName, setRenameWorkspaceName] = useState('');
@@ -1845,7 +1852,7 @@ function WorkspaceSidebarContent({
             data-window-header-spacer
             className={cn('window-drag-region h-13 shrink-0', isMac && 'pl-21')}
           />
-          <SidebarMenu className="px-2 pb-2">
+          <SidebarMenu className="gap-1.5 px-2 pb-2">
             <SidebarMenuItem>
               <SidebarMenuButton
                 className="font-normal text-sidebar-foreground"
@@ -1859,6 +1866,17 @@ function WorkspaceSidebarContent({
                 <ShortcutKbd className="ml-auto shrink-0" commandId="navigation.quickOpen" />
               </SidebarMenuButton>
             </SidebarMenuItem>
+            {githubConnection?.enabled ? (
+              <SidebarMenuItem>
+                <SidebarMenuButton
+                  isActive={tasksOpen}
+                  onClick={() => useGitHubState.getState().setTasksOpen(true)}
+                >
+                  <HugeiconsIcon icon={Task01Icon} aria-hidden="true" />
+                  <span>{t('github.tasks')}</span>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            ) : null}
           </SidebarMenu>
         </SidebarHeader>
         <SidebarContent

@@ -24,6 +24,7 @@ export const WORKSPACE_SURFACE_LAYERS = Object.freeze({
 });
 
 interface WorkspaceSurfacePlaneProps {
+  hidden?: boolean;
   anchorRevision: string;
   floatingTabId?: string;
   floatingClosing?: boolean;
@@ -103,6 +104,7 @@ export function selectWorkspaceSurfaceUpdates(
 
 /** Owns retained surface stacking and placement without scheduling Workspace React renders. */
 function WorkspaceSurfacePlaneComponent({
+  hidden = false,
   anchorRevision,
   floatingTabId,
   floatingClosing,
@@ -239,6 +241,9 @@ function WorkspaceSurfacePlaneComponent({
     <div
       ref={planeRef}
       className="pointer-events-none absolute inset-0"
+      style={hidden ? { opacity: 0 } : undefined}
+      inert={hidden}
+      aria-hidden={hidden}
       data-workspace-surface-plane
     >
       {children}
@@ -250,6 +255,7 @@ function WorkspaceSurfacePlaneComponent({
 export const WorkspaceSurfacePlane = memo(
   WorkspaceSurfacePlaneComponent,
   (previous, next) =>
+    previous.hidden === next.hidden &&
     previous.anchorRevision === next.anchorRevision &&
     previous.floatingTabId === next.floatingTabId &&
     previous.floatingClosing === next.floatingClosing &&

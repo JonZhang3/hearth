@@ -28,3 +28,5 @@ export * from './simulator.ts';
 export * from './detached-tab.ts';
 export * from './app-update.ts';
 export * from './sidebar.ts';
+
+export * from './github.ts';

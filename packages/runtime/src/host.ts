@@ -1,3 +1,6 @@
+import { randomUUID } from 'node:crypto';
+import { GitHubService } from './github-service.ts';
+import { GitRemoteSchema, GitStatusResultSchema } from '@hearth/contracts';
 import { TurnChangeCapture } from './turn-change-capture.ts';
 import { SimulatorService } from './simulator/service.ts';
 import { SshPasswordlessManager } from './ssh-passwordless-manager.ts';
@@ -68,6 +71,7 @@ import { inspectExternalPaths } from './external-path-metadata.ts';
 
 /** Coordinates the first-stage product modules exposed over the runtime seam. */
 export class RuntimeHost {
+  readonly github: GitHubService;
   readonly simulators: SimulatorService;
   readonly storage: RuntimeStorage;
   readonly events: RuntimeEventBus;
@@ -136,6 +140,36 @@ export class RuntimeHost {
     const openingStorage = performance.now();
     this.storage = new RuntimeStorage(databasePath);
     traceStartup('runtime.storage-ready', openingStorage);
+    this.github = new GitHubService({
+      read: () => this.storage.readIntegrationState('github'),
+      save: (value) => this.storage.writeIntegrationState('github', value),
+      exists: (id) => Boolean(this.storage.getWorkspace(id)),
+      identity: (id) => {
+        const workspace = this.storage.getWorkspace(id);
+        if (!workspace) throw new Error('GITHUB_WORKSPACE_MISSING');
+        return `${workspace.projectId}:${workspace.bindingId ?? 'local'}`;
+      },
+      remotes: async (workspaceId) =>
+        GitRemoteSchema.array().parse(
+          await this.handle({
+            kind: 'request',
+            id: randomUUID(),
+            method: 'git.remotes',
+            params: { workspaceId },
+          }),
+        ),
+      status: async (workspaceId) =>
+        GitStatusResultSchema.parse(
+          await this.handle({
+            kind: 'request',
+            id: randomUUID(),
+            method: 'git.status',
+            params: { workspaceId },
+          }),
+        ),
+      remote: (params) =>
+        this.handle({ kind: 'request', id: randomUUID(), method: 'git.remote', params }),
+    });
     this.events = new RuntimeEventBus(runtimeInstanceId);
     this.simulators = new SimulatorService(this.storage, undefined, (threadId) => {
       this.events.publish({ type: 'simulator.changed', threadId });
@@ -398,6 +432,11 @@ export class RuntimeHost {
   }
 
   private async handleLocalRequest(request: RuntimeRequest): Promise<unknown> {
+    if (request.method === 'github.execute') {
+      if (process.env.HEARTH_REMOTE_RELAY === '1' || request.host)
+        throw new Error('GITHUB_LOCAL_ONLY');
+      return this.github.execute(request.params);
+    }
     if (request.method.startsWith('simulator.')) {
       if (request.host?.kind === 'ssh')
         throw new HearthRuntimeError(

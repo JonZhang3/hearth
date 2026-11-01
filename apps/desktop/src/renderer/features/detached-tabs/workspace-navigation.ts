@@ -1,3 +1,4 @@
+import { useGitHubState } from '../github/github-state';
 import { toast } from '@hearth/ui/components/toast';
 import { userErrorMessage } from '../../user-error-message';
 import type { WorkspaceId } from '@hearth/contracts';
@@ -39,6 +40,7 @@ export async function navigateWorkspace(
       selected.selectingWorkspaceId
     )
       return false;
+    useGitHubState.getState().setTasksOpen(false);
     await action();
     return true;
   } catch (error) {

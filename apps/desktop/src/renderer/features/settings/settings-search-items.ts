@@ -24,6 +24,14 @@ export function buildSettingsSearchItems(
   const sectionLabel = (section: SettingsSection) => t(`settings.sections.${section}`);
   const items: SettingsSearchItem[] = [
     {
+      id: 'plugins-github',
+      section: 'plugins',
+      sectionLabel: sectionLabel('plugins'),
+      label: 'GitHub',
+      description: t('github.description'),
+      keywords: ['github', 'issue', 'pr', 'fork', '任务', '授权'],
+    },
+    {
       id: 'general-app-updates',
       section: 'general',
       sectionLabel: sectionLabel('general'),

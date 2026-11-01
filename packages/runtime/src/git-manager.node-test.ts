@@ -1614,6 +1614,51 @@ test('GitManager manages remotes, tracking, and explicit push targets without re
       setUpstream: true,
     });
     assert.equal((await manager.status(workspaceId)).upstream, 'team/main');
+    const reviewedHead = git(repo, 'rev-parse', 'HEAD');
+    const changedHead = git(
+      repo,
+      'commit-tree',
+      'HEAD^{tree}',
+      '-p',
+      'HEAD',
+      '-m',
+      'new local commit',
+    );
+    git(repo, 'update-ref', 'refs/heads/main', changedHead);
+    await assert.rejects(
+      manager.remote({
+        workspaceId,
+        action: 'push-to',
+        remote: 'team',
+        branch: 'reviewed',
+        setUpstream: true,
+        expectedSource: { branch: 'main', head: reviewedHead },
+      }),
+      /source branch or commit changed/,
+    );
+    assert.equal(git(origin, 'rev-parse', 'refs/heads/main'), reviewedHead);
+    await assert.rejects(
+      manager.remote({
+        workspaceId,
+        action: 'push-to',
+        remote: 'team',
+        branch: 'reviewed',
+        setUpstream: true,
+        expectedSource: { branch: 'other', head: changedHead },
+      }),
+      /source branch or commit changed/,
+    );
+    await manager.remote({
+      workspaceId,
+      action: 'push-to',
+      remote: 'team',
+      branch: 'reviewed',
+      setUpstream: true,
+      expectedSource: { branch: 'main', head: changedHead },
+    });
+    assert.equal(git(origin, 'rev-parse', 'refs/heads/reviewed'), changedHead);
+    assert.equal((await manager.status(workspaceId)).upstream, 'team/reviewed');
+    git(repo, 'branch', '--set-upstream-to=team/main', 'main');
     await manager.remote({
       workspaceId,
       action: 'add',

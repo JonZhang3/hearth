@@ -466,6 +466,10 @@ export const GitRemoteActionInputSchema = z.discriminatedUnion('action', [
     remote: GitRemoteNameSchema,
     branch: GitRefSchema,
     setUpstream: z.boolean(),
+    // Pin publishing to the source the user reviewed, even if HEAD changes before Git runs.
+    expectedSource: z
+      .object({ branch: GitRefSchema, head: z.string().regex(/^[a-f0-9]{40,64}$/i) })
+      .optional(),
   }),
 ]);
 export type GitRemoteActionInput = z.infer<typeof GitRemoteActionInputSchema>;

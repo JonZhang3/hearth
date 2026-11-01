@@ -1247,7 +1247,7 @@ test('runtime storage creates the current schema from an empty database', () => 
           version: number;
         }>
       ).map(({ version }) => version),
-      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23],
+      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24],
     );
     inspected.close();
   } finally {
@@ -1390,7 +1390,7 @@ test('runtime storage migration preserves commands while removing legacy Script 
           version: number;
         }>
       ).map(({ version }) => version),
-      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23],
+      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24],
     );
     inspected.close();
   } finally {
@@ -1656,7 +1656,7 @@ test('runtime storage rejects unsupported migration versions without rewriting t
     const unsupported = new DatabaseSync(path);
     unsupported.exec(`
       CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL);
-      INSERT INTO schema_migrations VALUES (24, datetime('now'));
+      INSERT INTO schema_migrations VALUES (25, datetime('now'));
     `);
     unsupported.close();
 
@@ -1672,7 +1672,7 @@ test('runtime storage rejects unsupported migration versions without rewriting t
           version: number;
         }>
       ).map(({ version }) => version),
-      [24],
+      [25],
     );
     assert.equal(
       inspected
@@ -5849,6 +5849,29 @@ test('Sidebar orders and mixed pins persist independently, validate scopes and c
     storage.deleteProject(first);
     assert.deepEqual(storage.sidebar.read().pins, []);
     assert.deepEqual(storage.sidebar.read().projectOrder, [second]);
+  } finally {
+    storage.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('integration migration preserves encrypted connection and Workspace associations after reopen', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'hearth-integration-'));
+  const path = join(directory, 'runtime.sqlite');
+  let storage = new RuntimeStorage(path);
+  try {
+    const value = {
+      enabled: true,
+      token: 'encrypted-envelope',
+      mappings: { binding: { target: 'team/app' } },
+      links: { workspace: [{ repository: 'team/app', number: 7 }] },
+    };
+    storage.writeIntegrationState('github', value);
+    storage.close();
+    storage = new RuntimeStorage(path);
+    assert.deepEqual(storage.readIntegrationState('github'), value);
+    storage.writeIntegrationState('github', { ...value, token: undefined });
+    assert.equal((storage.readIntegrationState('github') as { token?: string }).token, undefined);
   } finally {
     storage.close();
     rmSync(directory, { recursive: true, force: true });

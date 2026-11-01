@@ -1,3 +1,4 @@
+import { useGitHubState } from '../github/github-state';
 import { HeaderToolbarAction } from './header-toolbar';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@hearth/ui/components/tooltip';
 import { HostEnvironmentContext } from '@hearth/ui/lib/host-environment';
@@ -16,6 +17,7 @@ import { toast } from '@hearth/ui/components/toast';
 import { workspaceErrorMessage } from '../workspace/workspace-error-message';
 import { ShortcutKbd } from '../shortcuts/shortcut-kbd';
 import {
+  lazy,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -273,6 +275,10 @@ export function CreateResourceControl({
 }
 
 /** Registers the product-owned Sidebar shortcut against the active Sidebar adapter. */
+const GitHubTasks = lazy(() =>
+  import('../github/github-tasks').then((module) => ({ default: module.GitHubTasks })),
+);
+
 function WorkspaceSidebarShortcut() {
   const { toggleSidebar } = useSidebar();
   const active = useAppStore((state) => state.activeView === 'workbench');
@@ -301,6 +307,7 @@ function ActiveSourceControlPanel({
   workspaceId: WorkspaceId;
   projectId: ProjectId;
 }) {
+  const tasksOpen = useGitHubState((state) => state.tasksOpen);
   const active = useAppStore((state) => {
     const sidebar = state.workspaceSessions[workspaceId]?.sidebar;
     return (
@@ -308,7 +315,13 @@ function ActiveSourceControlPanel({
       Boolean(sidebar?.visible && !sidebar.activeTabId && sidebar.activeTool === 'source-control')
     );
   });
-  return <SourceControlPanel workspaceId={workspaceId} projectId={projectId} active={active} />;
+  return (
+    <SourceControlPanel
+      workspaceId={workspaceId}
+      projectId={projectId}
+      active={active && !tasksOpen}
+    />
+  );
 }
 
 type ActiveRetainedTerminalLayerProps = Omit<
@@ -323,11 +336,12 @@ function ActiveRetainedTerminalLayer({
   layoutVisible,
   ...props
 }: ActiveRetainedTerminalLayerProps) {
+  const tasksOpen = useGitHubState((state) => state.tasksOpen);
   const workbenchActive = useAppStore((state) => state.activeView === 'workbench');
   return (
     <RetainedTerminalLayer
       {...props}
-      foregroundActive={isTerminalForegroundActive(layoutVisible, workbenchActive)}
+      foregroundActive={isTerminalForegroundActive(layoutVisible, workbenchActive && !tasksOpen)}
       workbenchVisible={layoutVisible}
     />
   );
@@ -336,6 +350,12 @@ function ActiveRetainedTerminalLayer({
 /** Composes Project navigation, recoverable placeholder tabs, and Workspace tools. */
 export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
   const { t } = useTranslation();
+  const tasksOpen = useGitHubState((state) => state.tasksOpen);
+  const activeView = useAppStore((state) => state.activeView);
+  const [tasksMounted, setTasksMounted] = useState(tasksOpen);
+  useEffect(() => {
+    if (tasksOpen) setTasksMounted(true);
+  }, [tasksOpen]);
   const shellRootRef = useRef<HTMLDivElement>(null);
   const [shellWidth, setShellWidth] = useState(() => window.innerWidth);
   const sidebarOpen = useAppStore((state) => state.shellSidebarOpen);
@@ -723,7 +743,10 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
         projects={model.projects}
         project={currentProjectEntry}
         workspace={model.currentWorkspace}
-        onSelectWorkspace={(workspace) => void model.selectWorkspace(workspace)}
+        onSelectWorkspace={(workspace) => {
+          useGitHubState.getState().setTasksOpen(false);
+          void model.selectWorkspace(workspace);
+        }}
         onAddProject={() => setAddProjectOpen(true)}
         onCreate={model.createTab}
       />
@@ -970,6 +993,7 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
     >
       {/* Keep guests in one application-level DOM plane; reparenting a webview recreates its guest. */}
       <WorkspaceSurfacePlane
+        hidden={tasksOpen}
         floatingClosing={floatingPreview?.closingId !== undefined}
         layoutRootRef={shellRootRef}
         anchorRevision={JSON.stringify({
@@ -984,7 +1008,7 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
       >
         {retainedContent}
       </WorkspaceSurfacePlane>
-      {!standalone ? browserFloatingOverlay : null}
+      {!standalone && !tasksOpen ? browserFloatingOverlay : null}
       <WorkspaceSidebarShortcut />
       <WorkspaceSidebar
         isMac={isMac}
@@ -992,9 +1016,18 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
         application={model.application}
         onOpenSearch={onOpenSearch}
         onAddProject={() => setAddProjectOpen(true)}
-        onSelectWorkspace={(workspace) => void model.selectWorkspace(workspace)}
-        onSelectChat={(workspace, threadId) => void openChatThread(workspace, threadId)}
-        onShowStandaloneChat={() => void model.showStandaloneChat()}
+        onSelectWorkspace={(workspace) => {
+          useGitHubState.getState().setTasksOpen(false);
+          void model.selectWorkspace(workspace);
+        }}
+        onSelectChat={(workspace, threadId) => {
+          useGitHubState.getState().setTasksOpen(false);
+          void openChatThread(workspace, threadId);
+        }}
+        onShowStandaloneChat={() => {
+          useGitHubState.getState().setTasksOpen(false);
+          void model.showStandaloneChat();
+        }}
         onOpenSettings={() => openSettings()}
       />
       <AddProjectPalette
@@ -1027,73 +1060,96 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
             data-workspace-content-clip
             className="h-full min-h-0 overflow-hidden md:rounded-panel md:shadow-panel"
           >
-            {(!model.currentWorkspace || standalone) && (
-              <div className="window-drag-region pointer-events-none absolute inset-x-0 top-0 z-20 flex h-10 items-center px-1">
-                {!isMac && (
-                  <div className="window-no-drag pointer-events-auto">
-                    <SidebarTrigger aria-label={t('navigation.toggleSidebar')} />
-                  </div>
-                )}
-              </div>
-            )}
-            {model.currentWorkspace && model.workspaceSession ? (
-              <>
-                <div
-                  className={cn('flex min-h-0 min-w-0 flex-1', standalone && 'hidden')}
-                  aria-hidden={standalone}
-                  inert={standalone}
-                >
-                  <WorkspaceTabLayout
-                    session={model.workspaceSession}
-                    mainMinWidth={MIN_WORKSPACE_MAIN_WIDTH}
-                    mainAriaLabel={t('workspace.tabs')}
-                    sidebarAriaLabel={t('workspace.tools')}
-                    sidebarVisible={workspaceSidebarVisible}
-                    sidebarWidth={layoutWidths.workspaceSidebarWidth}
-                    sidebarResizeHandle={workspaceSidebarResizeHandle}
-                    sidebarTools={sidebarTools}
-                    startContent={startContent}
-                    endContent={endContent}
-                    emptyContent={emptyContent}
-                    createControl={createControl}
-                    renderTabContent={renderWorkspaceTabContent}
-                    renderTabIcon={workspaceTabIcon}
-                    getTabTitle={getWorkspaceTabTitle}
-                    onActivateTab={handleActivateTab}
-                    onPinTab={handlePinTab}
-                    onActivateTool={handleActivateTool}
-                    onCloseTool={model.closeSidebarTool}
-                    onCloseTab={handleCloseTab}
-                    onMoveTab={handleMoveTab}
-                    onReorderTabs={handleReorderTabs}
-                    onReorderSidebarTabs={handleReorderSidebarTabs}
-                    onResizeSplit={handleResizeSplit}
-                  />
-                  {workspaceId ? <BrowserAnnotationTray workspaceId={workspaceId} /> : null}
+            <div
+              className={cn(
+                'flex h-full min-h-0 flex-1 flex-col',
+                tasksOpen && 'pointer-events-none opacity-0',
+              )}
+              inert={tasksOpen}
+              aria-hidden={tasksOpen}
+            >
+              {(!model.currentWorkspace || standalone) && (
+                <div className="window-drag-region pointer-events-none absolute inset-x-0 top-0 z-20 flex h-10 items-center px-1">
+                  {!isMac && (
+                    <div className="window-no-drag pointer-events-auto">
+                      <SidebarTrigger aria-label={t('navigation.toggleSidebar')} />
+                    </div>
+                  )}
                 </div>
-                {standalone ? (
-                  <PlaceholderContent
-                    title={t('navigation.standaloneChat')}
-                    description={t('workspace.standaloneDescription')}
-                  />
-                ) : null}
-              </>
-            ) : standalone ? (
-              <PlaceholderContent
-                title={t('navigation.standaloneChat')}
-                description={t('workspace.standaloneDescription')}
-              />
-            ) : model.loading ? (
-              <PlaceholderContent
-                title={t('workspace.loadingTitle')}
-                description={t('workspace.loadingDescription')}
-              />
-            ) : (
-              <WorkspaceEmptyActions
-                onAddProject={() => setAddProjectOpen(true)}
-                onCreate={model.createTab}
-              />
-            )}
+              )}
+              {model.currentWorkspace && model.workspaceSession ? (
+                <>
+                  <div
+                    className={cn('flex min-h-0 min-w-0 flex-1', standalone && 'hidden')}
+                    aria-hidden={standalone}
+                    inert={standalone}
+                  >
+                    <WorkspaceTabLayout
+                      session={model.workspaceSession}
+                      mainMinWidth={MIN_WORKSPACE_MAIN_WIDTH}
+                      mainAriaLabel={t('workspace.tabs')}
+                      sidebarAriaLabel={t('workspace.tools')}
+                      sidebarVisible={workspaceSidebarVisible}
+                      sidebarWidth={layoutWidths.workspaceSidebarWidth}
+                      sidebarResizeHandle={workspaceSidebarResizeHandle}
+                      sidebarTools={sidebarTools}
+                      startContent={startContent}
+                      endContent={endContent}
+                      emptyContent={emptyContent}
+                      createControl={createControl}
+                      renderTabContent={renderWorkspaceTabContent}
+                      renderTabIcon={workspaceTabIcon}
+                      getTabTitle={getWorkspaceTabTitle}
+                      onActivateTab={handleActivateTab}
+                      onPinTab={handlePinTab}
+                      onActivateTool={handleActivateTool}
+                      onCloseTool={model.closeSidebarTool}
+                      onCloseTab={handleCloseTab}
+                      onMoveTab={handleMoveTab}
+                      onReorderTabs={handleReorderTabs}
+                      onReorderSidebarTabs={handleReorderSidebarTabs}
+                      onResizeSplit={handleResizeSplit}
+                    />
+                    {workspaceId ? <BrowserAnnotationTray workspaceId={workspaceId} /> : null}
+                  </div>
+                  {standalone ? (
+                    <PlaceholderContent
+                      title={t('navigation.standaloneChat')}
+                      description={t('workspace.standaloneDescription')}
+                    />
+                  ) : null}
+                </>
+              ) : standalone ? (
+                <PlaceholderContent
+                  title={t('navigation.standaloneChat')}
+                  description={t('workspace.standaloneDescription')}
+                />
+              ) : model.loading ? (
+                <PlaceholderContent
+                  title={t('workspace.loadingTitle')}
+                  description={t('workspace.loadingDescription')}
+                />
+              ) : (
+                <WorkspaceEmptyActions
+                  onAddProject={() => setAddProjectOpen(true)}
+                  onCreate={model.createTab}
+                />
+              )}
+            </div>
+            {tasksOpen || tasksMounted ? (
+              <div
+                className={cn(
+                  'absolute inset-0 overflow-hidden bg-background',
+                  !tasksOpen && 'pointer-events-none opacity-0',
+                )}
+                inert={!tasksOpen}
+                aria-hidden={!tasksOpen}
+              >
+                <Suspense fallback={null}>
+                  <GitHubTasks active={tasksOpen && activeView === 'workbench'} />
+                </Suspense>
+              </div>
+            ) : null}
           </SidebarInset>
         </div>
         <footer

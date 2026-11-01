@@ -1116,16 +1116,43 @@ export class GitManager {
             'GIT_OPERATION_FAILED',
             'Create a local branch before pushing.',
           );
+        if (input.expectedSource) {
+          const sourceBranch = (
+            await this.git(root, ['symbolic-ref', '--short', 'HEAD'])
+          ).stdout.trim();
+          const sourceHead = (await this.git(root, ['rev-parse', 'HEAD'])).stdout.trim();
+          if (
+            sourceBranch !== input.expectedSource.branch ||
+            sourceHead !== input.expectedSource.head
+          )
+            throw new HearthRuntimeError(
+              'GIT_OPERATION_FAILED',
+              'The source branch or commit changed. Reopen the publish form.',
+            );
+        }
         await this.git(
           root,
           [
             'push',
-            ...(input.setUpstream ? ['--set-upstream'] : []),
+            ...(input.setUpstream && !input.expectedSource ? ['--set-upstream'] : []),
             input.remote,
-            `HEAD:refs/heads/${input.branch}`,
+            `${input.expectedSource?.head ?? 'HEAD'}:refs/heads/${input.branch}`,
           ],
           GIT_REMOTE_TIMEOUT_MS,
         );
+        // A SHA refspec cannot set a local branch upstream through git push -u.
+        if (input.setUpstream && input.expectedSource) {
+          await this.git(root, [
+            'config',
+            `branch.${input.expectedSource.branch}.remote`,
+            input.remote,
+          ]);
+          await this.git(root, [
+            'config',
+            `branch.${input.expectedSource.branch}.merge`,
+            `refs/heads/${input.branch}`,
+          ]);
+        }
       } else {
         const target = input.remote && input.branch ? [input.remote, input.branch] : [];
         if (input.action === 'fetch')

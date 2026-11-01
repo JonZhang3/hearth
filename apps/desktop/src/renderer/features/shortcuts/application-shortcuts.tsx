@@ -1,3 +1,4 @@
+import { useGitHubState } from '../github/github-state';
 import { TabSwitcher } from './tab-switcher';
 import {
   beginTabSwitch,
@@ -78,6 +79,13 @@ function perform(
     const themes = ['system', 'light', 'dark'] as const;
     state.setTheme(themes[(themes.indexOf(state.theme) + 1) % 3]!);
     return true;
+  }
+  if (useGitHubState.getState().tasksOpen) {
+    if (id === 'tab.close') {
+      useGitHubState.getState().setTasksOpen(false);
+      return true;
+    }
+    return false;
   }
   if (state.activeView !== 'workbench' || !session) return false;
   if (id === 'file.saveAll') {

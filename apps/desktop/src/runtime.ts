@@ -60,6 +60,13 @@ async function start(): Promise<void> {
       vaultPending.set(id, { resolve, reject, timer });
       process.parentPort?.postMessage({ type: 'mcp.vault.request', id, operation, value });
     });
+  host.github.setVault({
+    encrypt: (value) => vaultRequest('encrypt', value),
+    decrypt: (value) => vaultRequest('decrypt', value),
+    openAuthorization: async (value) => {
+      await vaultRequest('openAuthorization', value);
+    },
+  });
   host.providers.mcp.setSecretVault({
     encrypt: (value) => vaultRequest('encrypt', value),
     decrypt: (value) => vaultRequest('decrypt', value),

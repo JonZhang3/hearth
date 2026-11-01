@@ -18,9 +18,9 @@ const repositoryRoot = path.resolve(__dirname, '..');
 const desktopRoot = path.join(repositoryRoot, 'apps', 'desktop');
 const desktopRequire = createRequire(path.join(desktopRoot, 'package.json'));
 const environment = { ...process.env };
-const macBundleId = 'ai.hearthwork.dev';
+const macBundleId = 'dev.ifhearth.dev';
 // Must match the packaged application; a development bundle with this identity hijacks its TCC grants.
-const macProductionBundleId = 'ai.hearthwork';
+const macProductionBundleId = 'dev.ifhearth';
 const macHelperBundleId = `${macBundleId}.helper`;
 // Bump this value whenever the development bundle signing or validation policy changes.
 const macSignaturePolicyVersion = 6;

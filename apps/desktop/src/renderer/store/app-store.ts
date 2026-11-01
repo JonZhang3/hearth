@@ -1,3 +1,4 @@
+import { useGitHubState } from '../features/github/github-state';
 import {
   beginChatSelection,
   rememberChatSelection,
@@ -4425,6 +4426,7 @@ export const useAppStore = create<AppStore>()((rawSet, get, api) => {
     },
 
     async selectWorkspace(workspace) {
+      useGitHubState.getState().setTasksOpen(false);
       const application = get().application;
       if (!application) return;
       const previousSession = get().workspaceSession;

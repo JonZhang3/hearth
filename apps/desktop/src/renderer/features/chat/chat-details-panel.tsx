@@ -1,3 +1,4 @@
+import { useGitHubState } from '../github/github-state';
 import { HeaderToolbarAction, HeaderToolbarContext } from '../shell/header-toolbar';
 import './chat-details-panel.css';
 import { AnimatePresence, motion, useIsPresent, useReducedMotion } from 'motion/react';
@@ -338,6 +339,7 @@ function ChatDetailsPanel({
           {gitEnabled && session ? (
             <>
               <Separator className="my-1.5" />
+              <GitHubWorkspaceAction workspaceId={workspace.id} />
               <SourceControlStatusBar
                 workspaceId={workspace.id}
                 preferences={session.sidebar.sourceControl}
@@ -540,5 +542,25 @@ function ChatDetailsProjectMenu({
         </ContextMenuGroup>
       </ContextMenuContent>
     </ContextMenu>
+  );
+}
+
+function GitHubWorkspaceAction({
+  workspaceId,
+}: {
+  workspaceId: import('@hearth/contracts').WorkspaceId;
+}) {
+  const { t } = useTranslation();
+  const enabled = useGitHubState((state) => state.connection?.enabled);
+  if (!enabled) return null;
+  return (
+    <Button
+      variant="ghost"
+      className={ROW_CLASS}
+      onClick={() => useGitHubState.setState({ tasksOpen: true, requestedWorkspace: workspaceId })}
+    >
+      <HugeiconsIcon icon={GithubIcon} aria-hidden="true" />
+      <span>{t('github.createPR')}</span>
+    </Button>
   );
 }

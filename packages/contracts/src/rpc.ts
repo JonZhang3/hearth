@@ -1,3 +1,4 @@
+import { GitHubCommandSchema, GitHubResultSchema } from './github.ts';
 import { SidebarStateSchema, SidebarPinInputSchema, SidebarMoveInputSchema } from './sidebar.ts';
 import {
   ChatBranchInputSchema,
@@ -394,6 +395,7 @@ export const RuntimeRequestSchema = z.discriminatedUnion('method', [
     'resources.getSnapshot',
     z.object({ applicationProcesses: z.array(ApplicationResourceProcessSchema).optional() }),
   ),
+  request('github.execute', GitHubCommandSchema),
   request('plugins.list', EmptyParamsSchema),
   request('plugins.read', z.object({ pluginId: z.string().min(1) })),
   request('plugins.setEnabled', PluginSetEnabledSchema),
@@ -772,6 +774,7 @@ export const RuntimeResultSchemas = {
   'sshPasswordless.cancel': z.null(),
   'sshPasswordless.disable': z.null(),
   'sshTarget.list': z.array(SshTargetSchema),
+  'github.execute': GitHubResultSchema,
   'plugins.list': z.array(PluginSummarySchema),
   'plugins.read': PluginDetailSchema,
   'plugins.setEnabled': z.array(PluginSummarySchema),

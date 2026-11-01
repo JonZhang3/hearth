@@ -14,7 +14,7 @@ const DISPLAY_CONFIRMATION_TIMEOUT_MS = 2_500;
 const REFERENCE_RELEASE_TIMEOUT_MS = 5 * 60_000;
 const HELPER_STATUS_TIMEOUT_MS = 6_000;
 const HELPER_REQUEST_TIMEOUT_MS = 305_000;
-const MACOS_BUNDLE_ID = 'ai.hearthwork';
+const MACOS_BUNDLE_ID = 'dev.ifhearth';
 const UNKNOWN_PERMISSION: NotificationPermissionStatus = {
   authorization: 'unknown',
   alert: 'unknown',

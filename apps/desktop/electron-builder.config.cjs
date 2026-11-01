@@ -36,7 +36,7 @@ async function afterPack(context) {
       '--arch',
       arch,
       '--bundle-id',
-      'ai.hearthwork',
+      'dev.ifhearth',
     ]);
     run('codesign', [
       '--force',
@@ -49,7 +49,7 @@ async function afterPack(context) {
 }
 
 module.exports = {
-  appId: 'ai.hearthwork',
+  appId: 'dev.ifhearth',
   forceCodeSigning: release && process.platform !== 'linux',
   productName: 'Hearth',
   directories: { app: '.packaged-app', output: 'out/make', buildResources: 'assets' },

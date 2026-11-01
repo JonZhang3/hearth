@@ -814,6 +814,11 @@ export interface HearthDesktopApi {
       action: SimulatorAction,
     ): Promise<{ accepted?: number; dropped?: number }>;
   };
+  readonly github: {
+    execute(
+      command: import('@hearth/contracts').GitHubCommand,
+    ): Promise<import('@hearth/contracts').GitHubResult>;
+  };
   readonly plugins: {
     list(): Promise<import('@hearth/contracts').PluginSummary[]>;
     read(pluginId: string): Promise<import('@hearth/contracts').PluginDetail>;
@@ -1385,6 +1390,7 @@ const desktopApi: HearthDesktopApi = {
     onFreeze: (listener) => detachedListener('hearth:detached-tabs:freeze', listener),
     onFlush: (listener) => detachedListener('hearth:detached-tabs:flush', listener),
   },
+  github: { execute: (command) => ipcRenderer.invoke('hearth:github:execute', command) },
   plugins: {
     list: () => ipcRenderer.invoke('hearth:plugins:list'),
     read: (pluginId) => ipcRenderer.invoke('hearth:plugins:read', pluginId),

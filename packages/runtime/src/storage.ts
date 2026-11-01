@@ -303,6 +303,22 @@ export class RuntimeStorage {
     this.sidebar = new SidebarStorage(this.database);
   }
 
+  /** Stores local integration state; credentials must be encrypted by Main before persistence. */
+  readIntegrationState(id: string): unknown {
+    const row = this.database
+      .prepare('SELECT value_json FROM integration_state WHERE id = ?')
+      .get(id) as { value_json: string } | undefined;
+    return row ? JSON.parse(row.value_json) : undefined;
+  }
+
+  writeIntegrationState(id: string, value: unknown): void {
+    this.database
+      .prepare(
+        'INSERT INTO integration_state(id,value_json) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET value_json=excluded.value_json',
+      )
+      .run(id, JSON.stringify(value));
+  }
+
   /** Creates the current schema once, without carrying forward any prior version's upgrade path. */
   private migrate(): void {
     // SQLite requires foreign keys disabled before a transaction when rebuilding a referenced table.
@@ -321,7 +337,7 @@ export class RuntimeStorage {
         .all() as Array<{ version: number }>;
       const unsupportedVersions = appliedVersions
         .map(({ version }) => version)
-        .filter((version) => version < 1 || version > 23);
+        .filter((version) => version < 1 || version > 24);
       if (unsupportedVersions.length > 0) {
         throw new Error(
           `Unsupported Hearth SQLite schema migration version(s): ${unsupportedVersions.join(', ')}.`,
@@ -867,7 +883,13 @@ export class RuntimeStorage {
           INSERT INTO schema_migrations(version, applied_at) VALUES (23, datetime('now'));
         `);
       }
-      if (appliedVersions.length < 23 && this.database.prepare('PRAGMA foreign_key_check').get())
+      if (!appliedVersions.some(({ version }) => version === 24)) {
+        this.database.exec(`
+          CREATE TABLE IF NOT EXISTS integration_state (id TEXT PRIMARY KEY, value_json TEXT NOT NULL);
+          INSERT INTO schema_migrations(version, applied_at) VALUES (24, datetime('now'));
+        `);
+      }
+      if (appliedVersions.length < 24 && this.database.prepare('PRAGMA foreign_key_check').get())
         throw new Error('Hearth SQLite migration left invalid foreign key references.');
       this.database.exec('COMMIT');
     } catch (error) {

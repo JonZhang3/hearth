@@ -12,7 +12,7 @@ const readArg = (name) => {
   return index >= 0 ? args[index + 1] : undefined;
 };
 const output = readArg('--output');
-const bundleId = readArg('--bundle-id') || 'ai.hearthwork';
+const bundleId = readArg('--bundle-id') || 'dev.ifhearth';
 const targetArch = readArg('--arch') || process.arch;
 if (!output) throw new Error('--output is required.');
 if (targetArch !== 'arm64' && targetArch !== 'x64')
