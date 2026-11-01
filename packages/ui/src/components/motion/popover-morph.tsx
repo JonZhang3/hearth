@@ -54,6 +54,8 @@ function useMorphContext(component: string) {
 }
 
 export interface MorphPopoverProps {
+  /** Visible anchor used when a launcher is moved into an overflow menu. */
+  anchorElement?: HTMLElement | null;
   children: ReactNode;
   /** Controlled open state. */
   open?: boolean;
@@ -70,6 +72,7 @@ export interface MorphPopoverProps {
  */
 export function MorphPopover({
   children,
+  anchorElement,
   open: controlledOpen,
   defaultOpen = false,
   onOpenChange,
@@ -102,8 +105,8 @@ export function MorphPopover({
   // real trigger registers, and stands in again if that one unmounts. Both are
   // state, so a trigger arriving while the panel is open re-anchors it.
   const anchorRef = useMemo<React.MutableRefObject<HTMLElement | null>>(
-    () => ({ current: trigger ?? root }),
-    [root, trigger],
+    () => ({ current: anchorElement ?? trigger ?? root }),
+    [anchorElement, root, trigger],
   );
 
   // The panel is a `role="dialog"` and goes inert the moment it closes, so
@@ -119,9 +122,9 @@ export function MorphPopover({
     const inPanel = focused !== null && contentRef.current?.contains(focused);
     if (!inPanel) return;
     if (trapFocusRef.current) return;
-    const restore = trigger ?? (root && root.tabIndex >= 0 ? root : null);
+    const restore = anchorElement ?? trigger ?? (root && root.tabIndex >= 0 ? root : null);
     restore?.focus();
-  }, [root, setOpen, trigger, hostDocument]);
+  }, [anchorElement, root, setOpen, trigger, hostDocument]);
 
   useEffect(() => {
     if (!open) return;

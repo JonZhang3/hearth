@@ -1,3 +1,4 @@
+import { HeaderToolbarAction, HeaderToolbarContext } from '../shell/header-toolbar';
 import './chat-details-panel.css';
 import { AnimatePresence, motion, useIsPresent, useReducedMotion } from 'motion/react';
 import { EASE_OUT, EASE_DISMISS, MOTION_MS } from '@hearth/ui/lib/ease';
@@ -81,6 +82,8 @@ export function ChatDetailsLayout({
   const { t } = useTranslation();
   const root = useRef<HTMLDivElement>(null);
   const header = useChatDetailsHeader(tab.workspaceId, tab.id);
+  const overflowAnchor = useRef<HTMLButtonElement | null>(null);
+  const interactedOutside = useRef(false);
   const [wide, setWide] = useState(false);
   const wideRef = useRef(false);
   const [expanded, setExpanded] = useState(true);
@@ -137,22 +140,41 @@ export function ChatDetailsLayout({
             >
               {header && active
                 ? createPortal(
-                    <PopoverTrigger asChild>
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        className="text-muted-foreground"
-                        aria-label={t('chatDetails.title')}
-                        title={t('chatDetails.title')}
-                        aria-expanded={wide ? expanded : popupOpen}
-                        onClick={() => {
+                    <HeaderToolbarContext.Provider value={header.toolbar}>
+                      <HeaderToolbarAction
+                        id="details"
+                        order={0}
+                        label={t('chatDetails.title')}
+                        icon={InformationCircleIcon}
+                        selected={wide ? expanded : popupOpen}
+                        onSelect={() => {
                           if (wide) setExpanded((value) => !value);
+                          else setPopupOpen(true);
                         }}
                       >
-                        <HugeiconsIcon icon={InformationCircleIcon} />
-                      </Button>
-                    </PopoverTrigger>,
-                    header,
+                        {({ anchor }) => {
+                          overflowAnchor.current = anchor;
+                          return (
+                            <PopoverTrigger asChild>
+                              <Button
+                                variant="ghost"
+                                size="icon-sm"
+                                className="rounded-lg text-muted-foreground"
+                                aria-label={t('chatDetails.title')}
+                                title={t('chatDetails.title')}
+                                aria-expanded={wide ? expanded : popupOpen}
+                                onClick={() => {
+                                  if (wide) setExpanded((value) => !value);
+                                }}
+                              >
+                                <HugeiconsIcon icon={InformationCircleIcon} />
+                              </Button>
+                            </PopoverTrigger>
+                          );
+                        }}
+                      </HeaderToolbarAction>
+                    </HeaderToolbarContext.Provider>,
+                    header.element,
                   )
                 : null}
               {/* This zero-height anchor defines a position, not a visible reference.
@@ -165,6 +187,13 @@ export function ChatDetailsLayout({
               </PopoverAnchor>
               <PopoverContent
                 data-chat-details-popup
+                onCloseAutoFocus={(event) => {
+                  if (overflowAnchor.current && !interactedOutside.current) {
+                    event.preventDefault();
+                    overflowAnchor.current.focus();
+                  }
+                  interactedOutside.current = false;
+                }}
                 inert={!popupOpen}
                 align="end"
                 side="bottom"
@@ -178,8 +207,11 @@ export function ChatDetailsLayout({
                   if (
                     target instanceof Element &&
                     target.closest('[role="dialog"], [role="menu"], [data-slot="popover-content"]')
-                  )
+                  ) {
                     event.preventDefault();
+                    return;
+                  }
+                  interactedOutside.current = true;
                 }}
                 className="chat-details-popup app-scrollbar max-h-[var(--radix-popover-content-available-height)] w-[280px] max-w-[var(--radix-popover-trigger-width)] overflow-y-auto p-1.5"
               >

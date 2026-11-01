@@ -54,6 +54,7 @@ export function useWorkspaceModel() {
         resolveDefaultTerminalTitle: state.resolveDefaultTerminalTitle,
         setTerminalTitle: state.setTerminalTitle,
         setSidebarTool: state.setWorkspaceSidebarTool,
+        closeSidebarTool: state.closeWorkspaceSidebarTool,
         setSidebarVisible: state.setWorkspaceSidebarVisible,
         setSidebarWidth: state.setWorkspaceSidebarWidth,
       };

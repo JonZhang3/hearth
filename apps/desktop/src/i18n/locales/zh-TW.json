@@ -397,6 +397,7 @@
     }
   },
   "common": {
+    "moreActions": "更多操作",
     "add": "新增",
     "back": "返回",
     "browse": "瀏覽",
@@ -2262,7 +2263,7 @@
     "deviceStopped": "裝置已關機",
     "setupIos": "請安裝 Xcode 與 iOS 執行環境，並檢查模擬器輔助程式。",
     "setupAndroid": "請安裝 Android SDK platform-tools 與 emulator，並設定虛擬裝置。",
-    "title": "裝置",
+    "title": "模擬器",
     "choose": "選擇裝置",
     "search": "搜尋裝置…",
     "attached": "已連接",

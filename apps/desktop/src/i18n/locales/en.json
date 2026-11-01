@@ -397,6 +397,7 @@
     }
   },
   "common": {
+    "moreActions": "More actions",
     "add": "Add",
     "back": "Back",
     "browse": "Browse",
@@ -2263,7 +2264,7 @@
     "deviceStopped": "Device shut down",
     "setupIos": "Install Xcode and an iOS runtime, and check the simulator helper.",
     "setupAndroid": "Install Android SDK platform-tools and emulator, and configure a virtual device.",
-    "title": "Devices",
+    "title": "Simulator",
     "choose": "Choose a device",
     "search": "Search devices…",
     "attached": "Attached",

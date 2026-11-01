@@ -397,6 +397,7 @@
     }
   },
   "common": {
+    "moreActions": "その他の操作",
     "add": "追加",
     "back": "戻る",
     "browse": "参照",
@@ -2262,7 +2263,7 @@
     "deviceStopped": "デバイスは停止しています",
     "setupIos": "Xcode と iOS ランタイムをインストールし、シミュレーターヘルパーを確認してください。",
     "setupAndroid": "Android SDK platform-tools と emulator をインストールし、仮想デバイスを設定してください。",
-    "title": "デバイス",
+    "title": "シミュレーター",
     "choose": "デバイスを選択",
     "search": "デバイスを検索…",
     "attached": "接続済み",

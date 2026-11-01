@@ -1,3 +1,4 @@
+import { HeaderToolbarAction } from '../shell/header-toolbar';
 import { navigateWorkspace } from '../detached-tabs/workspace-navigation';
 import { userErrorMessage } from '../../user-error-message';
 import {
@@ -23,6 +24,7 @@ import {
   MorphPopoverTrigger,
 } from '@hearth/ui/components/motion/popover-morph';
 import { Separator } from '@hearth/ui/components/separator';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@hearth/ui/components/tooltip';
 import { toast } from '@hearth/ui/components/toast';
 import { cn } from '@hearth/ui/lib/utils';
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
@@ -64,6 +66,7 @@ export function ScriptsControl({
   const [deleting, setDeleting] = useState<ScriptDefinition>();
   const [busyId, setBusyId] = useState<string>();
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const overflowAnchor = useRef<HTMLButtonElement | null>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const openingFocus = useRef<'panel' | 'first' | 'last'>('panel');
   const focusPrimary = useCallback((last = false) => {
@@ -89,7 +92,8 @@ export function ScriptsControl({
     return () => host.cancelAnimationFrame(frame);
   }, [menuOpen, focusPrimary]);
 
-  const restoreFocus = (): void => triggerRef.current?.focus({ preventScroll: true });
+  const restoreFocus = (): void =>
+    (overflowAnchor.current ?? triggerRef.current)?.focus({ preventScroll: true });
   const closeMenu = (): void => {
     setMenuOpen(false);
     // The panel animates out; hand focus to its mounted launcher before opening a dialog.
@@ -149,197 +153,223 @@ export function ScriptsControl({
 
   return (
     <>
-      <MorphPopover open={menuOpen} onOpenChange={setMenuOpen}>
-        <MorphPopoverTrigger>
-          <Button
-            ref={triggerRef}
-            variant="ghost"
-            size={layout === 'panel' ? 'default' : 'icon-sm'}
-            className={cn(
-              layout === 'panel' && 'h-9 w-full justify-start gap-2 rounded-lg px-2.5 font-normal',
-              buttonClassName,
-            )}
-            aria-label={t('scripts.title')}
-            title={t('scripts.title')}
-            onPointerDown={() => {
-              openingFocus.current = 'panel';
-            }}
-            onBlur={(event) => {
-              if (event.relatedTarget && !panelRef.current?.contains(event.relatedTarget))
-                setMenuOpen(false);
-            }}
-            onKeyDown={(event) => {
-              if (!menuOpen && (event.key === 'Enter' || event.key === ' '))
-                openingFocus.current = 'first';
-              if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
-              event.preventDefault();
-              if (menuOpen) {
-                focusPrimary(event.key === 'ArrowUp');
-                return;
-              }
-              openingFocus.current = event.key === 'ArrowUp' ? 'last' : 'first';
-              setMenuOpen(true);
-            }}
-          >
-            <HugeiconsIcon
-              icon={scripts.length === 0 && layout === 'panel' ? Add01Icon : PlayIcon}
-            />
-            {layout === 'panel' ? (
-              <>
-                <span className="flex-1 text-left">
-                  {t(scripts.length ? 'scripts.title' : 'scripts.add')}
-                </span>
-                <span className="text-muted-foreground tabular-nums">
-                  {runs.length
-                    ? t('chatDetails.running', { count: runs.length })
-                    : scripts.length || ''}
-                </span>
-              </>
-            ) : null}
-          </Button>
-        </MorphPopoverTrigger>
-        <MorphPopoverContent align="end" sideOffset={6} className="w-80 overflow-y-auto p-1">
-          <div
-            ref={panelRef}
-            data-scripts-popover
-            tabIndex={-1}
-            className="group/scripts-popover outline-none"
-            onKeyDown={navigateCommands}
-            onBlur={(event) => {
-              if (
-                event.relatedTarget &&
-                event.relatedTarget !== triggerRef.current &&
-                !event.currentTarget.contains(event.relatedTarget)
-              )
-                setMenuOpen(false);
-            }}
-          >
-            <p className="px-2.5 py-1 text-xs font-medium text-muted-foreground">
-              {t('scripts.title')}
-            </p>
-            {scripts.length === 0 ? (
-              <div className="px-2 py-5 text-center">
-                <p className="text-sm font-medium">{t('scripts.emptyTitle')}</p>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  {t('scripts.emptyMenuDescription')}
-                </p>
-              </div>
-            ) : (
-              scripts.map((script) => {
-                const active = runs.find((run) => run.scriptId === script.id);
-                const locked = scriptRuns.some((run) => run.scriptId === script.id);
-                const busy = busyId === script.id || active?.state === 'stopping';
-                // Pointer hover owns the fill without moving the keyboard's focus target.
-                return (
-                  <div
-                    key={script.id}
-                    data-script-row={script.id}
-                    className="flex items-center gap-1 rounded-lg pr-1 hover:bg-state-hover has-[:focus-visible]:bg-state-hover group-hover/scripts-popover:[&:not(:hover)]:bg-transparent"
-                  >
-                    <button
-                      type="button"
-                      data-script-primary
-                      className="focus-ring-inset flex min-h-12 min-w-0 flex-1 items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm disabled:pointer-events-none disabled:opacity-50"
-                      disabled={busy}
-                      aria-busy={busy || undefined}
-                      onClick={() => {
-                        closeMenu();
-                        void (active
-                          ? layout === 'panel'
-                            ? navigateWorkspace(workspaceId, () => activateTab(active.tabId))
-                            : activateTab(active.tabId)
-                          : run(script));
+      <HeaderToolbarAction
+        id="scripts"
+        order={1}
+        label={t('scripts.title')}
+        icon={PlayIcon}
+        selected={menuOpen}
+        onSelect={() => {
+          openingFocus.current = 'first';
+          setMenuOpen(true);
+        }}
+      >
+        {({ anchor }) => {
+          overflowAnchor.current = anchor;
+          return (
+            <MorphPopover open={menuOpen} onOpenChange={setMenuOpen} anchorElement={anchor}>
+              <Tooltip>
+                <MorphPopoverTrigger>
+                  <TooltipTrigger asChild>
+                    <Button
+                      ref={triggerRef}
+                      variant="ghost"
+                      size={layout === 'panel' ? 'default' : 'icon-sm'}
+                      className={cn(
+                        layout === 'panel' &&
+                          'h-9 w-full justify-start gap-2 rounded-lg px-2.5 font-normal',
+                        buttonClassName,
+                      )}
+                      aria-label={t('scripts.title')}
+                      onPointerDown={() => {
+                        openingFocus.current = 'panel';
+                      }}
+                      onBlur={(event) => {
+                        if (event.relatedTarget && !panelRef.current?.contains(event.relatedTarget))
+                          setMenuOpen(false);
+                      }}
+                      onKeyDown={(event) => {
+                        if (!menuOpen && (event.key === 'Enter' || event.key === ' '))
+                          openingFocus.current = 'first';
+                        if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+                        event.preventDefault();
+                        if (menuOpen) {
+                          focusPrimary(event.key === 'ArrowUp');
+                          return;
+                        }
+                        openingFocus.current = event.key === 'ArrowUp' ? 'last' : 'first';
+                        setMenuOpen(true);
                       }}
                     >
                       <HugeiconsIcon
-                        icon={busy ? Loading03Icon : active ? ComputerTerminal01Icon : PlayIcon}
-                        className={cn(
-                          'size-4 shrink-0 text-muted-foreground',
-                          busy && 'animate-spin',
-                        )}
-                        aria-hidden="true"
+                        icon={scripts.length === 0 && layout === 'panel' ? Add01Icon : PlayIcon}
                       />
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate font-medium">{script.name}</span>
-                        <span
-                          className={cn(
-                            'block truncate text-muted-foreground',
-                            active
-                              ? 'text-xs'
-                              : 'font-mono [font-family:var(--code-font-family)] text-[length:var(--code-font-size)] leading-snug',
-                          )}
-                        >
-                          {active ? t(`scripts.state.${active.state}`) : script.command}
-                        </span>
-                      </span>
-                    </button>
-                    <div className="flex shrink-0 items-center gap-0.5">
-                      {active ? (
-                        <Button
-                          variant="ghost"
-                          size="icon-sm"
-                          className={SCRIPT_ACTION_CLASS}
-                          disabled={busy}
-                          aria-busy={busy || undefined}
-                          aria-label={t('scripts.stop', { name: script.name })}
-                          onClick={() => void stop(script)}
-                        >
-                          <HugeiconsIcon
-                            icon={busy ? Loading03Icon : StopIcon}
-                            className={busy ? 'animate-spin' : undefined}
-                          />
-                        </Button>
+                      {layout === 'panel' ? (
+                        <>
+                          <span className="flex-1 text-left">
+                            {t(scripts.length ? 'scripts.title' : 'scripts.add')}
+                          </span>
+                          <span className="text-muted-foreground tabular-nums">
+                            {runs.length
+                              ? t('chatDetails.running', { count: runs.length })
+                              : scripts.length || ''}
+                          </span>
+                        </>
                       ) : null}
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        className={SCRIPT_ACTION_CLASS}
-                        disabled={locked || busy}
-                        aria-label={t('scripts.edit')}
-                        onClick={() => {
-                          closeMenu();
-                          setEditor({ mode: 'edit', script });
-                        }}
-                      >
-                        <HugeiconsIcon icon={Edit02Icon} />
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        className={cn(
-                          SCRIPT_ACTION_CLASS,
-                          'hover:text-destructive focus-visible:text-destructive',
-                        )}
-                        disabled={locked || busy}
-                        aria-label={t('scripts.delete')}
-                        onClick={() => {
-                          closeMenu();
-                          setDeleting(script);
-                        }}
-                      >
-                        <HugeiconsIcon icon={Delete02Icon} />
-                      </Button>
+                    </Button>
+                  </TooltipTrigger>
+                </MorphPopoverTrigger>
+                {layout === 'toolbar' && !menuOpen && (
+                  <TooltipContent>{t('scripts.title')}</TooltipContent>
+                )}
+              </Tooltip>
+              <MorphPopoverContent align="end" sideOffset={6} className="w-80 overflow-y-auto p-1">
+                <div
+                  ref={panelRef}
+                  data-scripts-popover
+                  tabIndex={-1}
+                  className="group/scripts-popover outline-none"
+                  onKeyDown={navigateCommands}
+                  onBlur={(event) => {
+                    if (
+                      event.relatedTarget &&
+                      event.relatedTarget !== triggerRef.current &&
+                      !event.currentTarget.contains(event.relatedTarget)
+                    )
+                      setMenuOpen(false);
+                  }}
+                >
+                  <p className="px-2.5 py-1 text-xs font-medium text-muted-foreground">
+                    {t('scripts.title')}
+                  </p>
+                  {scripts.length === 0 ? (
+                    <div className="px-2 py-5 text-center">
+                      <p className="text-sm font-medium">{t('scripts.emptyTitle')}</p>
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        {t('scripts.emptyMenuDescription')}
+                      </p>
                     </div>
-                  </div>
-                );
-              })
-            )}
-            <Separator className="my-1 h-px bg-edge" />
-            <Button
-              variant="ghost"
-              data-script-primary
-              className="w-full justify-start gap-2 px-2.5 font-normal"
-              onClick={() => {
-                closeMenu();
-                setEditor({ mode: 'create' });
-              }}
-            >
-              <HugeiconsIcon icon={Add01Icon} data-icon="inline-start" />
-              {t('scripts.add')}
-            </Button>
-          </div>
-        </MorphPopoverContent>
-      </MorphPopover>
+                  ) : (
+                    scripts.map((script) => {
+                      const active = runs.find((run) => run.scriptId === script.id);
+                      const locked = scriptRuns.some((run) => run.scriptId === script.id);
+                      const busy = busyId === script.id || active?.state === 'stopping';
+                      // Pointer hover owns the fill without moving the keyboard's focus target.
+                      return (
+                        <div
+                          key={script.id}
+                          data-script-row={script.id}
+                          className="flex items-center gap-1 rounded-lg pr-1 hover:bg-state-hover has-[:focus-visible]:bg-state-hover group-hover/scripts-popover:[&:not(:hover)]:bg-transparent"
+                        >
+                          <button
+                            type="button"
+                            data-script-primary
+                            className="focus-ring-inset flex min-h-12 min-w-0 flex-1 items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm disabled:pointer-events-none disabled:opacity-50"
+                            disabled={busy}
+                            aria-busy={busy || undefined}
+                            onClick={() => {
+                              closeMenu();
+                              void (active
+                                ? layout === 'panel'
+                                  ? navigateWorkspace(workspaceId, () => activateTab(active.tabId))
+                                  : activateTab(active.tabId)
+                                : run(script));
+                            }}
+                          >
+                            <HugeiconsIcon
+                              icon={
+                                busy ? Loading03Icon : active ? ComputerTerminal01Icon : PlayIcon
+                              }
+                              className={cn(
+                                'size-4 shrink-0 text-muted-foreground',
+                                busy && 'animate-spin',
+                              )}
+                              aria-hidden="true"
+                            />
+                            <span className="min-w-0 flex-1">
+                              <span className="block truncate font-medium">{script.name}</span>
+                              <span
+                                className={cn(
+                                  'block truncate text-muted-foreground',
+                                  active
+                                    ? 'text-xs'
+                                    : 'font-mono [font-family:var(--code-font-family)] text-[length:var(--code-font-size)] leading-snug',
+                                )}
+                              >
+                                {active ? t(`scripts.state.${active.state}`) : script.command}
+                              </span>
+                            </span>
+                          </button>
+                          <div className="flex shrink-0 items-center gap-0.5">
+                            {active ? (
+                              <Button
+                                variant="ghost"
+                                size="icon-sm"
+                                className={SCRIPT_ACTION_CLASS}
+                                disabled={busy}
+                                aria-busy={busy || undefined}
+                                aria-label={t('scripts.stop', { name: script.name })}
+                                onClick={() => void stop(script)}
+                              >
+                                <HugeiconsIcon
+                                  icon={busy ? Loading03Icon : StopIcon}
+                                  className={busy ? 'animate-spin' : undefined}
+                                />
+                              </Button>
+                            ) : null}
+                            <Button
+                              variant="ghost"
+                              size="icon-sm"
+                              className={SCRIPT_ACTION_CLASS}
+                              disabled={locked || busy}
+                              aria-label={t('scripts.edit')}
+                              onClick={() => {
+                                closeMenu();
+                                setEditor({ mode: 'edit', script });
+                              }}
+                            >
+                              <HugeiconsIcon icon={Edit02Icon} />
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="icon-sm"
+                              className={cn(
+                                SCRIPT_ACTION_CLASS,
+                                'hover:text-destructive focus-visible:text-destructive',
+                              )}
+                              disabled={locked || busy}
+                              aria-label={t('scripts.delete')}
+                              onClick={() => {
+                                closeMenu();
+                                setDeleting(script);
+                              }}
+                            >
+                              <HugeiconsIcon icon={Delete02Icon} />
+                            </Button>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                  <Separator className="my-1 h-px bg-edge" />
+                  <Button
+                    variant="ghost"
+                    data-script-primary
+                    className="w-full justify-start gap-2 px-2.5 font-normal"
+                    onClick={() => {
+                      closeMenu();
+                      setEditor({ mode: 'create' });
+                    }}
+                  >
+                    <HugeiconsIcon icon={Add01Icon} data-icon="inline-start" />
+                    {t('scripts.add')}
+                  </Button>
+                </div>
+              </MorphPopoverContent>
+            </MorphPopover>
+          );
+        }}
+      </HeaderToolbarAction>
       <ScriptCommandDialogs
         project={project}
         workspaceId={workspaceId}

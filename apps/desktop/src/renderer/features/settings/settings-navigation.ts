@@ -17,11 +17,11 @@ export const SETTINGS_NAVIGATION_GROUPS: readonly SettingsNavigationGroup[] = [
   },
   {
     labelKey: 'settings.groups.workflow',
-    sections: ['git-source-control', 'ssh'],
+    sections: ['git-source-control', 'ssh', 'plugins'],
   },
   {
     labelKey: 'settings.groups.aiCapabilities',
-    sections: ['providers', 'plugins', 'skills', 'mcp'],
+    sections: ['providers', 'skills', 'mcp'],
   },
   { labelKey: 'settings.archive.group', sections: ['archived-chats'] },
 ];

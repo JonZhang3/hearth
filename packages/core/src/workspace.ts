@@ -15,6 +15,7 @@ import {
   type WorkspaceId,
   type WorkspaceSession,
   type WorkspaceSessionInput,
+  type WorkspaceSidebarTool,
 } from '@hearth/contracts';
 
 export const DEFAULT_WORKSPACE_SIDEBAR_WIDTH = 320;
@@ -39,9 +40,10 @@ export function createWorkspaceSession(workspaceId: WorkspaceId): WorkspaceSessi
     focusedGroupId: rootGroupId,
     browser: { pendingReferences: [], recentEntries: [] },
     sidebar: {
-      visible: true,
+      visible: false,
       width: DEFAULT_WORKSPACE_SIDEBAR_WIDTH,
-      activeTool: 'file-explorer',
+      openTools: [],
+      activeTool: null,
       tabIds: [],
       activeTabId: null,
       sourceControl: {
@@ -301,6 +303,9 @@ export function removeWorkspaceTabFromSession(
     if (focusedGroupId === emptyGroup.id) focusedGroupId = groups[0]!.id;
   }
   const sidebarTabIds = session.sidebar.tabIds.filter((id) => id !== tabId);
+  const sidebarOrder = session.sidebar.itemOrder.filter((id) => id !== tabId);
+  const closedIndex = session.sidebar.itemOrder.indexOf(tabId);
+  const neighbor = sidebarOrder[closedIndex] ?? sidebarOrder[closedIndex - 1];
   const activeTabId =
     session.activeTabId === tabId
       ? (groups.find((group) => group.id === focusedGroupId)?.activeTabId ??
@@ -317,9 +322,13 @@ export function removeWorkspaceTabFromSession(
     sidebar: {
       ...session.sidebar,
       tabIds: sidebarTabIds,
+      activeTool:
+        session.sidebar.activeTabId === tabId
+          ? (session.sidebar.openTools.find((id) => id === neighbor) ?? null)
+          : session.sidebar.activeTool,
       activeTabId:
         session.sidebar.activeTabId === tabId
-          ? (sidebarTabIds[0] ?? null)
+          ? (sidebarTabIds.find((id) => id === neighbor) ?? null)
           : session.sidebar.activeTabId,
     },
     updatedAt: new Date().toISOString(),
@@ -429,6 +438,14 @@ export function moveWorkspaceTab(
       ...session.sidebar,
       visible: target.kind === 'sidebar' ? true : session.sidebar.visible,
       tabIds: sidebarTabIds,
+      itemOrder: (() => {
+        const order = session.sidebar.itemOrder.filter((id) => id !== tabId);
+        if (target.kind !== 'sidebar') return order;
+        const following = sidebarTabIds[sidebarTabIds.indexOf(tabId) + 1];
+        const index = following ? order.indexOf(following) : order.length;
+        order.splice(index < 0 ? order.length : index, 0, tabId);
+        return order;
+      })(),
       activeTabId:
         target.kind === 'sidebar'
           ? tabId
@@ -440,22 +457,29 @@ export function moveWorkspaceTab(
   });
 }
 
-/** Reorders Sidebar content in one snapshot while preserving fixed tools and resource identities. */
+/** Reorders Sidebar tools and content together while preserving resource identities. */
 export function reorderWorkspaceSidebarTabs(
   session: WorkspaceSession,
   orderedIds: readonly string[],
 ): WorkspaceSession {
-  const current = session.sidebar.tabIds;
+  const current = WorkspaceSessionSchema.parse(session).sidebar.itemOrder;
+  const contentOnly =
+    orderedIds.length === session.sidebar.tabIds.length &&
+    orderedIds.every((id) => session.sidebar.tabIds.includes(id));
+  const content = [...orderedIds];
+  const order = contentOnly
+    ? current.map((id) => (session.sidebar.tabIds.includes(id) ? content.shift()! : id))
+    : [...orderedIds];
   if (
-    orderedIds.length !== current.length ||
-    new Set(orderedIds).size !== current.length ||
-    orderedIds.some((id) => !current.includes(id)) ||
-    orderedIds.every((id, index) => id === current[index])
+    order.length !== current.length ||
+    new Set(order).size !== current.length ||
+    order.some((id) => !current.includes(id)) ||
+    order.every((id, index) => id === current[index])
   )
     return session;
   return WorkspaceSessionSchema.parse({
     ...session,
-    sidebar: { ...session.sidebar, tabIds: [...orderedIds] },
+    sidebar: { ...session.sidebar, itemOrder: order },
     updatedAt: new Date().toISOString(),
   });
 }
@@ -599,6 +623,53 @@ export function createApplicationSession(): ApplicationSession {
     currentWorkspaceId: null,
     currentView: 'workspace',
     standaloneChatStatus: 'placeholder',
+    updatedAt: new Date().toISOString(),
+  });
+}
+
+/** Opens one singleton tool and reveals its owning Sidebar. */
+export function openWorkspaceSidebarTool(
+  session: WorkspaceSession,
+  tool: WorkspaceSidebarTool,
+): WorkspaceSession {
+  return WorkspaceSessionSchema.parse({
+    ...session,
+    sidebar: {
+      ...session.sidebar,
+      openTools: session.sidebar.openTools.includes(tool)
+        ? session.sidebar.openTools
+        : [...session.sidebar.openTools, tool],
+      activeTool: tool,
+      activeTabId: null,
+      visible: true,
+    },
+    updatedAt: new Date().toISOString(),
+  });
+}
+
+/** Closes a tool, selecting its right neighbor before its left neighbor. */
+export function closeWorkspaceSidebarTool(
+  session: WorkspaceSession,
+  tool: WorkspaceSidebarTool,
+): WorkspaceSession {
+  const index = session.sidebar.itemOrder.indexOf(tool);
+  if (index < 0) return session;
+  const openTools = session.sidebar.openTools.filter((value) => value !== tool);
+  const active = session.sidebar.activeTabId === null && session.sidebar.activeTool === tool;
+  const next = session.sidebar.itemOrder.filter((id) => id !== tool);
+  const neighbor = next[index] ?? next[index - 1];
+  return WorkspaceSessionSchema.parse({
+    ...session,
+    sidebar: {
+      ...session.sidebar,
+      openTools,
+      activeTool: active
+        ? (openTools.find((value) => value === neighbor) ?? null)
+        : session.sidebar.activeTool,
+      activeTabId: active
+        ? (session.sidebar.tabIds.find((value) => value === neighbor) ?? null)
+        : session.sidebar.activeTabId,
+    },
     updatedAt: new Date().toISOString(),
   });
 }

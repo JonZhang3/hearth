@@ -1,5 +1,7 @@
 import '../src/renderer/index.css';
 import { TooltipProvider } from '@hearth/ui/components/tooltip';
+import { MorphingTabs } from '@hearth/ui/components/motion/morphing-tabs';
+import { HeaderToolbar } from '../src/renderer/features/shell/header-toolbar';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import type {
@@ -175,16 +177,62 @@ async function run() {
       'Opening a command dialog must close the popover',
     );
   };
-  const cancelDialog = async (kind: 'dialog' | 'alert-dialog') => {
+  const cancelDialog = async (kind: 'dialog' | 'alert-dialog', returnTarget = trigger()) => {
     [...dialog(kind)!.querySelectorAll<HTMLButtonElement>('button')]
       .find((button) => button.textContent === 'Cancel')!
       .click();
     await until(() => !dialog(kind), 'Command dialog failed to close');
     await until(
-      () => document.activeElement === trigger(),
+      () => document.activeElement === returnTarget,
       'Closing a command dialog must restore focus to the toolbar',
     );
   };
+
+  if (new URLSearchParams(location.search).has('overflow')) {
+    flushSync(() =>
+      root.render(
+        <TooltipProvider>
+          <div style={{ width: 180, height: 600, display: 'flex' }}>
+            <MorphingTabs
+              items={[
+                { id: 'one', label: 'One', content: null },
+                { id: 'two', label: 'Two', content: null },
+              ]}
+              endContent={
+                <HeaderToolbar>
+                  <ScriptsControl project={project} workspaceId={workspaceId} groupId={groupId} />
+                </HeaderToolbar>
+              }
+            />
+          </div>
+        </TooltipProvider>,
+      ),
+    );
+    await until(() => Boolean(trigger().closest('[inert]')), 'Commands did not overflow');
+    const more = document.querySelector<HTMLButtonElement>('[data-header-more]')!;
+    for (const kind of ['add', 'edit', 'delete'] as const) {
+      more.dispatchEvent(
+        new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', button: 0 }),
+      );
+      more.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+      await until(
+        () => Boolean(document.querySelector('[role="menuitemcheckbox"]')),
+        'More did not open',
+      );
+      document.querySelector<HTMLElement>('[role="menuitemcheckbox"]')!.click();
+      await until(
+        () => Boolean(panel()) && document.activeElement === primary(),
+        'Overflow command panel did not open',
+      );
+      if (kind === 'add') add().click();
+      else action(kind === 'edit' ? 'Edit Command' : 'Delete Command').click();
+      const dialogKind = kind === 'delete' ? 'alert-dialog' : 'dialog';
+      await assertDialogFocus(dialogKind);
+      await cancelDialog(dialogKind, more);
+    }
+    console.log('SCRIPTS_CONTROL_UI: PASS overflow dialogs restore focus to More');
+    return;
+  }
 
   trigger().focus();
   trigger().click();

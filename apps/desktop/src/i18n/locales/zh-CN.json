@@ -397,6 +397,7 @@
     }
   },
   "common": {
+    "moreActions": "更多操作",
     "add": "添加",
     "back": "返回",
     "browse": "浏览",
@@ -2263,7 +2264,7 @@
     "deviceStopped": "设备已关机",
     "setupIos": "请安装 Xcode 和 iOS 运行时，并检查模拟器辅助程序。",
     "setupAndroid": "请安装 Android SDK platform-tools 和 emulator，并配置虚拟设备。",
-    "title": "设备",
+    "title": "模拟器",
     "choose": "选择设备",
     "search": "搜索设备…",
     "attached": "已挂载",

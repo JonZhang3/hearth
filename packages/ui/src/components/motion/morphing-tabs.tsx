@@ -14,6 +14,8 @@ import {
   type MotionValue,
 } from 'motion/react';
 import {
+  createContext,
+  useContext,
   useCallback,
   useEffect,
   useId,
@@ -30,6 +32,13 @@ import { EASE_OUT, SPRING_GLIDE, SPRING_PRESS } from '@hearth/ui/lib/ease';
 import { morphingTabsActiveItemWasRemoved } from '@hearth/ui/lib/morphing-tabs-state';
 import { TOUCH_GESTURE_CLASS, capturePointer } from '@hearth/ui/lib/touch';
 import { cn } from '@hearth/ui/lib/utils';
+
+const ToolbarWidthContext = createContext(Number.POSITIVE_INFINITY);
+
+/** Available end-control width after reserving full-width tabs and the create control. */
+export function useMorphingTabsToolbarWidth() {
+  return useContext(ToolbarWidthContext);
+}
 
 export type MorphingTabsItem = {
   /** Keeps fixed navigation items selectable while excluding them from reordering. */
@@ -373,6 +382,8 @@ export function MorphingTabs({
   const controlled = value !== undefined;
   const currentValue = controlled ? (value ?? null) : internalValue;
 
+  const headerRef = useRef<HTMLDivElement>(null);
+  const [toolbarWidth, setToolbarWidth] = useState(Number.POSITIVE_INFINITY);
   const surfaceRef = useRef<HTMLDivElement | null>(null);
   const railRef = useRef<HTMLDivElement | null>(null);
   const tabButtonRefs = useRef<Record<string, HTMLButtonElement | null>>({});
@@ -550,6 +561,27 @@ export function MorphingTabs({
     observer.observe(surface);
     return () => observer.disconnect();
   }, []);
+
+  useLayoutEffect(() => {
+    const header = headerRef.current;
+    const surface = surfaceRef.current;
+    if (!header || !surface) return;
+    const start = surface.previousElementSibling;
+    const measure = () => {
+      const startWidth = start?.getBoundingClientRect().width ?? 0;
+      const reserved =
+        layoutCount * MAX_TAB_WIDTH +
+        Math.max(0, layoutCount - 1) * tabGap +
+        SURFACE_INSET * 2 +
+        (hasTabEndContent ? TAB_END_SLOT_WIDTH + (layoutCount > 0 ? tabGap : 0) : 0);
+      setToolbarWidth(Math.max(0, header.clientWidth - startWidth - reserved));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(header);
+    if (start) observer.observe(start);
+    return () => observer.disconnect();
+  }, [layoutCount, hasTabEndContent, tabGap, startContent]);
 
   const setActive = useCallback(
     (id: string | null) => {
@@ -908,7 +940,7 @@ export function MorphingTabs({
         className,
       )}
     >
-      <div className="relative flex h-9 shrink-0">
+      <div ref={headerRef} className="relative flex h-9 shrink-0">
         {startContent ? (
           <div className="relative z-40 flex shrink-0 items-center">{startContent}</div>
         ) : null}
@@ -1102,7 +1134,9 @@ export function MorphingTabs({
           </div>
         </div>
         {endContent ? (
-          <div className="relative z-40 flex shrink-0 items-center">{endContent}</div>
+          <ToolbarWidthContext.Provider value={toolbarWidth}>
+            <div className="relative z-40 flex shrink-0 items-center">{endContent}</div>
+          </ToolbarWidthContext.Provider>
         ) : null}
       </div>
 

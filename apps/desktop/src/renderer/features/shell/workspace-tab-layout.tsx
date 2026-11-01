@@ -1,3 +1,4 @@
+import { HeaderToolbar } from './header-toolbar';
 import { ChatDetailsHeaderSlot } from '../chat/chat-details-header';
 import { DetachedTabPlaceholder, DetachedTabIcon } from '../detached-tabs/detached-tab-placeholder';
 import { openDetachedTab } from '../detached-tabs/detached-tab-state';
@@ -171,6 +172,7 @@ interface WorkspaceTabLayoutProps {
   onActivateTab: (tabId: string) => void;
   onPinTab: (tabId: string) => void;
   onActivateTool: (tool: WorkspaceSidebarTool) => void;
+  onCloseTool: (tool: WorkspaceSidebarTool) => void;
   onCloseTab: (tabId: string) => void;
   onMoveTab: (tabId: string, target: WorkspaceTabMoveTarget) => void;
   onReorderTabs: (groupId: WorkspaceTabGroupId, orderedIds: string[], movedTabId: string) => void;
@@ -616,12 +618,12 @@ function TabGroupPanel({
         startContent={group.id === firstGroupId ? props.startContent : null}
         tabEndContent={props.createControl(group.id)}
         endContent={
-          <div className="flex items-center">
+          <HeaderToolbar>
             {activeTab?.kind === 'chat' && activeTab.status === 'ready' ? (
               <ChatDetailsHeaderSlot workspaceId={props.session.workspaceId} tabId={activeTab.id} />
             ) : null}
             {group.id === lastGroupId ? props.endContent : null}
-          </div>
+          </HeaderToolbar>
         }
         emptyContent={props.emptyContent}
         panelProps={{
@@ -755,39 +757,64 @@ function WorkspaceTabSidebarComponent({ props }: { props: WorkspaceTabLayoutProp
     props.sidebarTools.find((tool) => tool.id === props.session.sidebar.activeTool) ??
     props.sidebarTools[0];
   const items = useMemo<MorphingTabsItem[]>(
-    () => [
-      ...props.sidebarTools.map((tool) => ({
-        id: tool.id,
-        label: tool.label,
-        icon: tool.icon,
-        content: tool.content,
-        disabled: tool.disabled,
-        closable: false,
-        reorderable: false,
-        tabClassName: 'window-no-drag justify-center px-0 text-center',
-        iconClassName: 'size-5',
-        labelClassName: 'sr-only',
-      })),
-      ...contentTabs.map((tab) => ({
-        id: tab.id,
-        label: props.getTabTitle(tab),
-        icon: (
-          <DetachedTabIcon workspaceId={props.session.workspaceId} tabId={tab.id}>
-            {props.renderTabIcon(tab)}
-          </DetachedTabIcon>
-        ),
-        content: null,
-        contentTransition:
-          tab.kind === 'terminal' || tab.kind === 'browser'
-            ? ('lightweight' as const)
-            : ('standard' as const),
-      })),
+    () =>
+      [
+        ...props.sidebarTools.map((tool) => ({
+          id: tool.id,
+          label: tool.label,
+          icon: tool.icon,
+          content: null,
+          disabled: tool.disabled,
+          closable: true,
+          reorderable: true,
+          tabClassName: 'window-no-drag',
+        })),
+        ...contentTabs.map((tab) => ({
+          id: tab.id,
+          label: props.getTabTitle(tab),
+          icon: (
+            <DetachedTabIcon workspaceId={props.session.workspaceId} tabId={tab.id}>
+              {props.renderTabIcon(tab)}
+            </DetachedTabIcon>
+          ),
+          content: null,
+          contentTransition:
+            tab.kind === 'terminal' || tab.kind === 'browser'
+              ? ('lightweight' as const)
+              : ('standard' as const),
+        })),
+      ].sort(
+        (a, b) =>
+          props.session.sidebar.itemOrder.indexOf(a.id) -
+          props.session.sidebar.itemOrder.indexOf(b.id),
+      ),
+    [
+      contentTabs,
+      props.getTabTitle,
+      props.renderTabIcon,
+      props.sidebarTools,
+      props.session.sidebar.itemOrder,
     ],
-    [contentTabs, props.getTabTitle, props.renderTabIcon, props.sidebarTools],
   );
   const panelOverlay = useMemo(
     () => (
       <>
+        {props.sidebarTools.map((tool) => {
+          const active = !activeContent && activeTool?.id === tool.id;
+          return (
+            <div
+              key={tool.id}
+              className={cn(
+                'absolute inset-0 z-10 flex min-h-0 min-w-0 w-full [&>div]:w-full',
+                !active && 'invisible pointer-events-none',
+              )}
+              aria-hidden={!active}
+              inert={!active}
+            >
+              {tool.content}
+            </div>
+          );
+        })}
         {contentTabs
           .filter(
             (tab) =>
@@ -813,7 +840,7 @@ function WorkspaceTabSidebarComponent({ props }: { props: WorkspaceTabLayoutProp
           ))}
       </>
     ),
-    [activeContent?.id, contentTabs, props.renderTabContent],
+    [activeContent?.id, activeTool?.id, contentTabs, props.renderTabContent, props.sidebarTools],
   );
   return (
     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
@@ -828,7 +855,7 @@ function WorkspaceTabSidebarComponent({ props }: { props: WorkspaceTabLayoutProp
         }}
         items={items}
         value={activeContent?.id ?? activeTool?.id ?? null}
-        onOrderChange={(ids) => props.onReorderSidebarTabs(ids.filter((id) => tabsById.has(id)))}
+        onOrderChange={(ids) => props.onReorderSidebarTabs(ids)}
         onTabDrag={props.onTabDrag}
         externalInsertion={externalInsertion}
         onExternalInsertionRectChange={handleExternalInsertionRectChange}
@@ -874,7 +901,9 @@ function WorkspaceTabSidebarComponent({ props }: { props: WorkspaceTabLayoutProp
           else props.onActivateTab(id);
         }}
         onClose={(id) => {
-          if (tabsById.has(id)) props.onCloseTab(id);
+          const tool = props.sidebarTools.find((tool) => tool.id === id);
+          if (tool) props.onCloseTool(tool.id);
+          else if (tabsById.has(id)) props.onCloseTab(id);
         }}
       />
     </div>
@@ -890,6 +919,8 @@ const WorkspaceTabSidebar = memo(WorkspaceTabSidebarComponent, (previous, next) 
     previous.props.session.focusedGroupId === next.props.session.focusedGroupId &&
     previousSidebar.activeTabId === nextSidebar.activeTabId &&
     previousSidebar.activeTool === nextSidebar.activeTool &&
+    previousSidebar.openTools === nextSidebar.openTools &&
+    previousSidebar.itemOrder === nextSidebar.itemOrder &&
     previousSidebar.tabIds === nextSidebar.tabIds &&
     previous.props.sidebarAriaLabel === next.props.sidebarAriaLabel &&
     previous.props.sidebarTools === next.props.sidebarTools &&
@@ -897,6 +928,7 @@ const WorkspaceTabSidebar = memo(WorkspaceTabSidebarComponent, (previous, next) 
     previous.props.onActivateTab === next.props.onActivateTab &&
     previous.props.onPinTab === next.props.onPinTab &&
     previous.props.onActivateTool === next.props.onActivateTool &&
+    previous.props.onCloseTool === next.props.onCloseTool &&
     previous.props.onCloseTab === next.props.onCloseTab &&
     previous.props.externalInsertionStore === next.props.externalInsertionStore &&
     previous.props.onExternalInsertionRectChange === next.props.onExternalInsertionRectChange &&
@@ -1285,6 +1317,7 @@ function WorkspaceTabLayoutComponent(props: WorkspaceTabLayoutProps) {
   );
   const dragHandlerRef = useRef<(event: MorphingTabDragEvent) => boolean>(() => false);
   dragHandlerRef.current = (event) => {
+    if (props.session.sidebar.openTools.some((tool) => tool === event.id)) return false;
     if (event.phase === 'start') {
       if (pendingInsertionClearRef.current !== null) {
         cancelAnimationFrame(pendingInsertionClearRef.current);
@@ -1342,7 +1375,11 @@ function WorkspaceTabLayoutComponent(props: WorkspaceTabLayoutProps) {
       if (key) {
         const insertionIndex =
           preview.destination === 'sidebar'
-            ? props.sidebarTools.length + preview.index
+            ? props.session.sidebar.tabIds[preview.index]
+              ? props.session.sidebar.itemOrder.indexOf(
+                  props.session.sidebar.tabIds[preview.index]!,
+                )
+              : props.session.sidebar.itemOrder.length
             : preview.index;
         externalInsertionStore.set({
           key,
@@ -1454,6 +1491,8 @@ export const WorkspaceTabLayout = memo(WorkspaceTabLayoutComponent, (previous, n
     previous.session.activeTabId === next.session.activeTabId &&
     previous.session.focusedGroupId === next.session.focusedGroupId &&
     previousSidebar.activeTool === nextSidebar.activeTool &&
+    previousSidebar.openTools === nextSidebar.openTools &&
+    previousSidebar.itemOrder === nextSidebar.itemOrder &&
     previousSidebar.activeTabId === nextSidebar.activeTabId &&
     previousSidebar.tabIds === nextSidebar.tabIds &&
     previous.mainMinWidth === next.mainMinWidth &&
@@ -1473,6 +1512,7 @@ export const WorkspaceTabLayout = memo(WorkspaceTabLayoutComponent, (previous, n
     previous.onActivateTab === next.onActivateTab &&
     previous.onPinTab === next.onPinTab &&
     previous.onActivateTool === next.onActivateTool &&
+    previous.onCloseTool === next.onCloseTool &&
     previous.onCloseTab === next.onCloseTab &&
     previous.onReorderSidebarTabs === next.onReorderSidebarTabs &&
     previous.onMoveTab === next.onMoveTab &&

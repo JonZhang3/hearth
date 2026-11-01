@@ -1,3 +1,5 @@
+import { HeaderToolbarAction } from './header-toolbar';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@hearth/ui/components/tooltip';
 import { HostEnvironmentContext } from '@hearth/ui/lib/host-environment';
 import { tabSurfaces, tabTargetKey } from '../detached-tabs/tab-hosts';
 import { ChatProviderTabIcon, TerminalAgentTabIcon } from './workspace-agent-tab-icon';
@@ -107,7 +109,6 @@ import { BrowserAnnotationTray } from '../browser/browser-annotation-tray';
 import { BrowserFloatingPreview } from '../browser/browser-floating-preview';
 import { useBrowserWorkspaceState } from '../browser/browser-workspace-state';
 import { SourceControlPanel } from '../source-control/source-control-panel';
-import { SourceControlStatusBar } from '../source-control/source-control-status-bar';
 import { ProviderAccountUsageStatus } from './provider-account-usage-status';
 import { ResourceUsageStatus } from '../resources/resource-usage-status';
 import { workspaceNeedsFileWatch, workspaceNeedsGitWatch } from '../files/file-watch-policy';
@@ -151,7 +152,7 @@ const RIGHT_TOOLS = [
 }>;
 
 const TOOLBAR_ICON_BUTTON_CLASS =
-  'text-muted-foreground hover:bg-background hover:text-foreground hover:shadow-whisper aria-expanded:bg-background aria-expanded:text-foreground aria-expanded:shadow-whisper active:bg-background/80 focus-visible:bg-background';
+  'rounded-lg text-muted-foreground hover:bg-background hover:text-foreground hover:shadow-whisper aria-expanded:bg-background aria-expanded:text-foreground aria-expanded:shadow-whisper active:bg-background/80 focus-visible:bg-background';
 
 /** Opens the shared Context Menu below a button for ordinary click and keyboard activation. */
 function openCreateResourceMenu(event: ReactMouseEvent<HTMLButtonElement>): void {
@@ -300,7 +301,13 @@ function ActiveSourceControlPanel({
   workspaceId: WorkspaceId;
   projectId: ProjectId;
 }) {
-  const active = useAppStore((state) => state.activeView === 'workbench');
+  const active = useAppStore((state) => {
+    const sidebar = state.workspaceSessions[workspaceId]?.sidebar;
+    return (
+      state.activeView === 'workbench' &&
+      Boolean(sidebar?.visible && !sidebar.activeTabId && sidebar.activeTool === 'source-control')
+    );
+  });
   return <SourceControlPanel workspaceId={workspaceId} projectId={projectId} active={active} />;
 }
 
@@ -354,13 +361,9 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
   const fileWatchNeeded = workspaceNeedsFileWatch(model.workspaceSession);
   const gitWatchNeeded = workspaceNeedsGitWatch(model.workspaceSession);
   const gitEnabled = model.currentProject?.vcs === 'git';
-  const statusBarGitActive = Boolean(model.workspaceSession && gitEnabled && !standalone);
 
-  useWorkspaceFileWatch(model.workspaceSession?.workspaceId, fileWatchNeeded || statusBarGitActive);
-  useWorkspaceGitWatch(
-    model.workspaceSession?.workspaceId,
-    (gitWatchNeeded && gitEnabled) || statusBarGitActive,
-  );
+  useWorkspaceFileWatch(model.workspaceSession?.workspaceId, fileWatchNeeded);
+  useWorkspaceGitWatch(model.workspaceSession?.workspaceId, gitWatchNeeded && gitEnabled);
 
   useEffect(() => {
     const error = model.error;
@@ -499,7 +502,10 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
     model.workspaceSession?.tabs.some(
       (tab) =>
         tab.kind === 'simulator' &&
-        visibleWorkspaceTabIds(model.workspaceSession!, !standalone, hiddenTabIds).includes(tab.id),
+        ((workspaceSidebarVisible && model.workspaceSession!.sidebar.tabIds.includes(tab.id)) ||
+          visibleWorkspaceTabIds(model.workspaceSession!, !standalone, hiddenTabIds).includes(
+            tab.id,
+          )),
     ) ?? false;
 
   const sourceControlUnavailable = model.currentProject?.vcs === 'none';
@@ -521,41 +527,44 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
 
   const sidebarTools = useMemo(() => {
     if (!workspaceId || !workspacePath || !projectId) return [];
-    return RIGHT_TOOLS.map((tool) => {
-      const unavailable = tool.id === 'source-control' && sourceControlUnavailable;
-      const label = t(tool.labelKey);
-      return {
-        id: tool.id,
-        label,
-        title: unavailable ? t('workspace.sourceControlUnavailableReason') : label,
-        disabled: unavailable,
-        icon: <HugeiconsIcon icon={tool.icon} className="size-4" aria-hidden="true" />,
-        content:
-          tool.id === 'file-explorer' ? (
-            <FileExplorer
-              key={workspaceId}
-              gitEnabled={gitEnabled}
-              rootName={terminalLocationName(workspacePath)}
-              workspacePath={workspacePath}
-              workspaceId={workspaceId}
-              revealRelativePath={fileExplorerRevealPath}
-            />
-          ) : unavailable ? (
-            <PlaceholderContent
-              compact
-              title={t('workspace.sourceControlUnavailable')}
-              description={t('workspace.sourceControlUnavailableDescription')}
-            />
-          ) : (
-            <ActiveSourceControlPanel
-              key={workspaceId}
-              workspaceId={workspaceId}
-              projectId={projectId}
-            />
-          ),
-      };
-    });
+    return (model.workspaceSession?.sidebar.openTools ?? [])
+      .flatMap((id) => RIGHT_TOOLS.find((tool) => tool.id === id) ?? [])
+      .map((tool) => {
+        const unavailable = tool.id === 'source-control' && sourceControlUnavailable;
+        const label = t(tool.labelKey);
+        return {
+          id: tool.id,
+          label,
+          title: unavailable ? t('workspace.sourceControlUnavailableReason') : label,
+          disabled: unavailable,
+          icon: <HugeiconsIcon icon={tool.icon} className="size-4" aria-hidden="true" />,
+          content:
+            tool.id === 'file-explorer' ? (
+              <FileExplorer
+                key={workspaceId}
+                gitEnabled={gitEnabled}
+                rootName={terminalLocationName(workspacePath)}
+                workspacePath={workspacePath}
+                workspaceId={workspaceId}
+                revealRelativePath={fileExplorerRevealPath}
+              />
+            ) : unavailable ? (
+              <PlaceholderContent
+                compact
+                title={t('workspace.sourceControlUnavailable')}
+                description={t('workspace.sourceControlUnavailableDescription')}
+              />
+            ) : (
+              <ActiveSourceControlPanel
+                key={workspaceId}
+                workspaceId={workspaceId}
+                projectId={projectId}
+              />
+            ),
+        };
+      });
   }, [
+    model.workspaceSession?.sidebar.openTools,
     fileExplorerRevealPath,
     gitEnabled,
     projectId,
@@ -580,7 +589,7 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
   );
   const endContent = useMemo(
     () => (
-      <div className="window-no-drag flex items-center px-2">
+      <>
         {model.currentProject && workspaceId && model.workspaceSession ? (
           <ScriptsControl
             project={model.currentProject}
@@ -590,40 +599,114 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
           />
         ) : null}
         {localDevices && (
-          <Button
-            className="text-muted-foreground"
-            aria-label={t('simulator.title')}
-            title={t('simulator.title')}
-            aria-expanded={devicesVisible}
-            variant="toggle"
-            size="icon-sm"
-            onClick={() => void useAppStore.getState().openSimulatorTab(deviceThreadId)}
+          <HeaderToolbarAction
+            id="simulator"
+            order={2}
+            label={t('simulator.title')}
+            icon={SmartPhone01Icon}
+            selected={devicesVisible}
+            onSelect={() => void useAppStore.getState().openSimulatorTab(deviceThreadId)}
           >
-            <HugeiconsIcon icon={SmartPhone01Icon} aria-hidden="true" />
-          </Button>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  className="text-muted-foreground"
+                  aria-label={t('simulator.title')}
+                  aria-expanded={devicesVisible}
+                  variant="toggle"
+                  size="icon-sm"
+                  onClick={() => void useAppStore.getState().openSimulatorTab(deviceThreadId)}
+                >
+                  <HugeiconsIcon icon={SmartPhone01Icon} aria-hidden="true" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>{t('simulator.title')}</TooltipContent>
+            </Tooltip>
+          </HeaderToolbarAction>
         )}
-        <Button
-          className={TOOLBAR_ICON_BUTTON_CLASS}
-          aria-label={
-            model.workspaceSession?.sidebar.visible
-              ? t('workspace.hideTools')
-              : t('workspace.showTools')
+        {RIGHT_TOOLS.map((tool) => (
+          <HeaderToolbarAction
+            key={tool.id}
+            id={tool.id}
+            order={tool.id === 'file-explorer' ? 3 : 4}
+            label={t(tool.labelKey)}
+            icon={tool.icon}
+            disabled={!workspaceId || (tool.id === 'source-control' && sourceControlUnavailable)}
+            selected={
+              workspaceSidebarVisible &&
+              Boolean(model.workspaceSession?.sidebar.openTools.includes(tool.id))
+            }
+            onSelect={() => void model.setSidebarTool(tool.id)}
+          >
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="toggle"
+                  size="icon-sm"
+                  className="text-muted-foreground"
+                  aria-label={t(tool.labelKey)}
+                  disabled={
+                    !workspaceId || (tool.id === 'source-control' && sourceControlUnavailable)
+                  }
+                  aria-pressed={
+                    workspaceSidebarVisible &&
+                    Boolean(model.workspaceSession?.sidebar.openTools.includes(tool.id))
+                  }
+                  onClick={() => void model.setSidebarTool(tool.id)}
+                >
+                  <HugeiconsIcon icon={tool.icon} aria-hidden="true" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>{t(tool.labelKey)}</TooltipContent>
+            </Tooltip>
+          </HeaderToolbarAction>
+        ))}
+        <HeaderToolbarAction
+          id="sidebar"
+          order={5}
+          icon={SidebarRightIcon}
+          label={t(
+            model.workspaceSession?.sidebar.visible ? 'workspace.hideTools' : 'workspace.showTools',
+          )}
+          selected={workspaceSidebarVisible}
+          disabled={
+            !model.workspaceSession ||
+            (model.workspaceSession.sidebar.openTools.length === 0 &&
+              model.workspaceSession.sidebar.tabIds.length === 0)
           }
-          title={
-            model.workspaceSession?.sidebar.visible
-              ? t('workspace.hideTools')
-              : t('workspace.showTools')
-          }
-          variant="ghost"
-          size="icon-sm"
-          onClick={() => void model.setSidebarVisible(!model.workspaceSession?.sidebar.visible)}
+          onSelect={() => void model.setSidebarVisible(!model.workspaceSession?.sidebar.visible)}
         >
-          <HugeiconsIcon icon={SidebarRightIcon} data-icon="inline-start" />
-        </Button>
-      </div>
+          <Button
+            disabled={
+              !model.workspaceSession ||
+              (model.workspaceSession.sidebar.openTools.length === 0 &&
+                model.workspaceSession.sidebar.tabIds.length === 0)
+            }
+            className={TOOLBAR_ICON_BUTTON_CLASS}
+            aria-label={
+              model.workspaceSession?.sidebar.visible
+                ? t('workspace.hideTools')
+                : t('workspace.showTools')
+            }
+            title={
+              model.workspaceSession?.sidebar.visible
+                ? t('workspace.hideTools')
+                : t('workspace.showTools')
+            }
+            variant="ghost"
+            size="icon-sm"
+            onClick={() => void model.setSidebarVisible(!model.workspaceSession?.sidebar.visible)}
+          >
+            <HugeiconsIcon icon={SidebarRightIcon} data-icon="inline-start" />
+          </Button>
+        </HeaderToolbarAction>
+      </>
     ),
     [
       model.currentProject,
+      model.setSidebarTool,
+      sourceControlUnavailable,
+      workspaceSidebarVisible,
       model.setSidebarVisible,
       model.workspaceSession,
       deviceThreadId,
@@ -736,12 +819,6 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
     },
     [model.setSidebarTool],
   );
-  const openSourceControl = useCallback(() => {
-    void (async () => {
-      await model.setSidebarTool('source-control');
-      await model.setSidebarVisible(true);
-    })();
-  }, [model.setSidebarTool, model.setSidebarVisible]);
   const handleCloseTab = useCallback(
     (tabId: string) => {
       if (workspaceId) useBrowserWorkspaceState.getState().removeTab(workspaceId, tabId);
@@ -985,6 +1062,7 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
                     onActivateTab={handleActivateTab}
                     onPinTab={handlePinTab}
                     onActivateTool={handleActivateTool}
+                    onCloseTool={model.closeSidebarTool}
                     onCloseTab={handleCloseTab}
                     onMoveTab={handleMoveTab}
                     onReorderTabs={handleReorderTabs}
@@ -1023,13 +1101,6 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
           data-workbench-status-bar
         >
           <ProviderAccountUsageStatus />
-          {statusBarGitActive && workspaceId && model.workspaceSession ? (
-            <SourceControlStatusBar
-              workspaceId={workspaceId}
-              preferences={model.workspaceSession.sidebar.sourceControl}
-              onOpenSourceControl={openSourceControl}
-            />
-          ) : null}
           <ResourceUsageStatus workspaceId={standalone ? undefined : workspaceId} />
         </footer>
       </div>

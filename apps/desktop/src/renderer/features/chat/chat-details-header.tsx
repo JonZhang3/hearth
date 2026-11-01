@@ -1,4 +1,5 @@
-import { useCallback } from 'react';
+import { HeaderToolbarContext } from '../shell/header-toolbar';
+import { useCallback, useContext } from 'react';
 import { create } from 'zustand';
 import type { WorkspaceId } from '@hearth/contracts';
 import { useHostEnvironment } from '@hearth/ui/lib/host-environment';
@@ -7,6 +8,7 @@ interface HeaderTarget {
   workspaceId: WorkspaceId;
   tabId: string;
   element: HTMLDivElement;
+  toolbar: React.ContextType<typeof HeaderToolbarContext>;
 }
 
 const useHeaderTargets = create<{ targets: HeaderTarget[] }>(() => ({ targets: [] }));
@@ -19,38 +21,32 @@ export function ChatDetailsHeaderSlot({
   workspaceId: WorkspaceId;
   tabId: string;
 }) {
+  const toolbar = useContext(HeaderToolbarContext);
   const attach = useCallback(
     (element: HTMLDivElement | null) => {
       if (!element) return;
       useHeaderTargets.setState(({ targets }) => ({
-        targets: [...targets, { workspaceId, tabId, element }],
+        targets: [...targets, { workspaceId, tabId, element, toolbar }],
       }));
       return () =>
         useHeaderTargets.setState(({ targets }) => ({
           targets: targets.filter((target) => target.element !== element),
         }));
     },
-    [workspaceId, tabId],
+    [workspaceId, tabId, toolbar],
   );
-  return (
-    <div
-      ref={attach}
-      data-chat-details-header={tabId}
-      className="window-no-drag flex shrink-0 items-center"
-    />
-  );
+  return <div ref={attach} data-chat-details-header={tabId} className="window-no-drag contents" />;
 }
 
 /** Matches the presentation document so detached tabs never render controls in Main. */
 export function useChatDetailsHeader(workspaceId: WorkspaceId, tabId: string) {
   const host = useHostEnvironment();
-  return useHeaderTargets(
-    (state) =>
-      state.targets.find(
-        (target) =>
-          target.workspaceId === workspaceId &&
-          target.tabId === tabId &&
-          target.element.ownerDocument === host.document,
-      )?.element,
+  return useHeaderTargets((state) =>
+    state.targets.find(
+      (target) =>
+        target.workspaceId === workspaceId &&
+        target.tabId === tabId &&
+        target.element.ownerDocument === host.document,
+    ),
   );
 }

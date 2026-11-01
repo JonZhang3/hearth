@@ -3494,6 +3494,8 @@ test('runtime storage persists Project, Workspace, and recovery snapshots', () =
           visible: true,
           width: 360,
           activeTool: 'source-control',
+          openTools: ['source-control'],
+          itemOrder: ['source-control'],
           tabIds: [],
           activeTabId: null,
           sourceControl: {

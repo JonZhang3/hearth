@@ -7,6 +7,8 @@ import {
 } from '@hearth/contracts';
 import {
   activateWorkspaceTab,
+  openWorkspaceSidebarTool,
+  closeWorkspaceSidebarTool,
   createTerminalTab,
   createWorkspaceSession,
   insertWorkspacePreviewTab,
@@ -148,9 +150,11 @@ describe('workspace session rules', () => {
     const session = createWorkspaceSession(WorkspaceIdSchema.parse('workspace-1'));
     expect(session.tabs).toEqual([]);
     expect(session.sidebar).toEqual({
-      visible: true,
+      visible: false,
       width: 320,
-      activeTool: 'file-explorer',
+      openTools: [],
+      itemOrder: [],
+      activeTool: null,
       tabIds: [],
       activeTabId: null,
       sourceControl: {
@@ -492,4 +496,90 @@ test('device tabs use ordinary sidebar ordering, main-area moves, and close sema
   session = removeWorkspaceTabFromSession(session, 'device')!;
   expect(session.sidebar.tabIds).toEqual(['other']);
   expect(session.tabs.some((tab) => tab.id === 'device')).toBe(false);
+});
+
+describe('on-demand Sidebar tools', () => {
+  test('migrates fixed tools away while preserving preferences and content', () => {
+    const original = createWorkspaceSession(WORKSPACE_ID);
+    const { openTools, ...legacy } = original.sidebar;
+    const migrated = normalizeWorkspaceSession({
+      ...original,
+      sidebar: { ...legacy, visible: true, activeTool: 'source-control' },
+    });
+    expect(migrated.sidebar.openTools).toEqual([]);
+    expect(migrated.sidebar.activeTool).toBeNull();
+    expect(migrated.sidebar.visible).toBeFalse();
+    expect(migrated.sidebar.sourceControl).toEqual(original.sidebar.sourceControl);
+    const moved = moveWorkspaceTab(
+      insertWorkspaceTab(original, createTerminalTab({ id: 'a', paneId: 'p' })),
+      'a',
+      { kind: 'sidebar' },
+    );
+    const restored = normalizeWorkspaceSession({
+      ...moved,
+      sidebar: { ...legacy, visible: true, activeTool: 'file-explorer', tabIds: ['a'] },
+    });
+    expect(restored.sidebar.activeTabId).toBe('a');
+    expect(restored.sidebar.visible).toBeTrue();
+  });
+  test('deduplicates, reveals, restores and closes singleton tools', () => {
+    let session = openWorkspaceSidebarTool(createWorkspaceSession(WORKSPACE_ID), 'file-explorer');
+    session = openWorkspaceSidebarTool(session, 'source-control');
+    session = openWorkspaceSidebarTool(
+      { ...session, sidebar: { ...session.sidebar, visible: false } },
+      'file-explorer',
+    );
+    expect(session.sidebar.openTools).toEqual(['file-explorer', 'source-control']);
+    expect(session.sidebar.visible).toBeTrue();
+    expect(normalizeWorkspaceSession(JSON.parse(JSON.stringify(session))).sidebar).toEqual(
+      session.sidebar,
+    );
+    session = closeWorkspaceSidebarTool(session, 'file-explorer');
+    expect(session.sidebar.activeTool).toBe('source-control');
+    session = closeWorkspaceSidebarTool(session, 'source-control');
+    expect(session.sidebar.visible).toBeFalse();
+    expect(session.sidebar.activeTool).toBeNull();
+  });
+  test('closing active tools selects content to the right and preserves inactive selection', () => {
+    let session = openWorkspaceSidebarTool(createWorkspaceSession(WORKSPACE_ID), 'file-explorer');
+    session = openWorkspaceSidebarTool(session, 'source-control');
+    session = moveWorkspaceTab(
+      insertWorkspaceTab(session, createTerminalTab({ id: 'a', paneId: 'p' })),
+      'a',
+      { kind: 'sidebar' },
+    );
+    session = closeWorkspaceSidebarTool(session, 'file-explorer');
+    expect(session.sidebar.activeTabId).toBe('a');
+    session = openWorkspaceSidebarTool(session, 'source-control');
+    session = closeWorkspaceSidebarTool(session, 'source-control');
+    expect(session.sidebar.activeTabId).toBe('a');
+    expect(session.sidebar.visible).toBeTrue();
+    session = removeWorkspaceTabFromSession(session, 'a')!;
+    expect(session.sidebar.visible).toBeFalse();
+  });
+});
+
+test('mixed Sidebar order survives restore and selects visual neighbors on close', () => {
+  let session = openWorkspaceSidebarTool(createWorkspaceSession(WORKSPACE_ID), 'file-explorer');
+  session = openWorkspaceSidebarTool(session, 'source-control');
+  session = moveWorkspaceTab(
+    insertWorkspaceTab(session, createTerminalTab({ id: 'a', paneId: 'p' })),
+    'a',
+    { kind: 'sidebar' },
+  );
+  session = reorderWorkspaceSidebarTabs(session, ['source-control', 'a', 'file-explorer']);
+  expect(session.sidebar.itemOrder).toEqual(['source-control', 'a', 'file-explorer']);
+  expect(session.sidebar.activeTabId).toBe('a');
+  expect(session.sidebar.openTools).toEqual(['source-control', 'file-explorer']);
+  session = normalizeWorkspaceSession(JSON.parse(JSON.stringify(session)));
+  expect(session.sidebar.itemOrder).toEqual(['source-control', 'a', 'file-explorer']);
+  expect(reorderWorkspaceSidebarTabs(session, ['a', 'a', 'file-explorer'])).toBe(session);
+  session = removeWorkspaceTabFromSession(session, 'a')!;
+  expect(session.sidebar.activeTabId).toBeNull();
+  expect(session.sidebar.activeTool).toBe('file-explorer');
+  expect(session.sidebar.itemOrder).toEqual(['source-control', 'file-explorer']);
+  session = closeWorkspaceSidebarTool(session, 'file-explorer');
+  expect(session.sidebar.activeTool).toBe('source-control');
+  session = openWorkspaceSidebarTool(session, 'file-explorer');
+  expect(session.sidebar.itemOrder).toEqual(['source-control', 'file-explorer']);
 });

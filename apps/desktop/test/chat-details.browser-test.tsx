@@ -1,3 +1,6 @@
+import { MorphingTabs } from '@hearth/ui/components/motion/morphing-tabs';
+import { HeaderToolbar } from '../src/renderer/features/shell/header-toolbar';
+import { ScriptsControl } from '../src/renderer/features/scripts/scripts-control';
 import { ChatDetailsHeaderSlot } from '../src/renderer/features/chat/chat-details-header';
 import '../src/renderer/index.css';
 import { createRoot } from 'react-dom/client';
@@ -150,6 +153,7 @@ async function run() {
     scriptRuns: [],
   });
   const root = createRoot(document.getElementById('root')!);
+  let headerTabCount = 1;
   const render = (active = true) =>
     flushSync(() =>
       root.render(
@@ -160,7 +164,23 @@ async function run() {
             className="flex flex-col bg-canvas text-foreground"
           >
             <header data-fixture-header className="flex h-10 shrink-0 justify-end">
-              <ChatDetailsHeaderSlot workspaceId={workspaceId} tabId={tab.id} />
+              <MorphingTabs
+                items={Array.from({ length: headerTabCount }, (_, index) => ({
+                  id: String(index),
+                  label: `Chat ${index}`,
+                  content: null,
+                }))}
+                endContent={
+                  <HeaderToolbar>
+                    <ChatDetailsHeaderSlot workspaceId={workspaceId} tabId={tab.id} />
+                    <ScriptsControl
+                      project={project.project}
+                      workspaceId={workspaceId}
+                      groupId={session.focusedGroupId}
+                    />
+                  </HeaderToolbar>
+                }
+              />
             </header>
             <ChatDetailsLayout tab={tab} active={active}>
               <div className="chat-timeline-frame relative min-h-0 min-w-0">
@@ -705,6 +725,101 @@ async function run() {
   render();
   await until(() => document.querySelector('[data-chat-details-panel]'), 'Card did not return');
   await new Promise((resolve) => setTimeout(resolve, 500));
+  // Exercise the actual launchers through the overflow menu without replacing the conversation.
+  headerTabCount = 10;
+  render();
+  const overflow = () => document.querySelector<HTMLButtonElement>('[data-header-more]')!;
+  await until(
+    () => document.querySelector('[data-header-action="details"][data-overflow="true"]'),
+    'Details launcher did not overflow',
+  );
+  const openOverflow = async () => {
+    overflow().dispatchEvent(
+      new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', button: 0 }),
+    );
+    overflow().dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+    await until(
+      () => document.querySelector('[role="menuitemcheckbox"]'),
+      'Overflow menu did not open',
+    );
+  };
+  const overflowItem = (label: string) =>
+    Array.from(document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')).find(
+      (item) => item.textContent === label,
+    );
+  await openOverflow();
+  overflowItem(trigger.getAttribute('aria-label')!)!.click();
+  await until(
+    () => !document.querySelector('[data-chat-details-panel]'),
+    'Overflow did not toggle inline details',
+  );
+  await openOverflow();
+  overflowItem(trigger.getAttribute('aria-label')!)!.click();
+  await until(
+    () => document.querySelector('[data-chat-details-panel]'),
+    'Overflow did not restore inline details',
+  );
+  surface.style.width = '600px';
+  await until(
+    () => !document.querySelector('[data-chat-details-panel]'),
+    'Narrow layout did not hide inline details',
+  );
+  await openOverflow();
+  overflowItem(trigger.getAttribute('aria-label')!)!.click();
+  await until(
+    () => document.querySelector('[data-chat-details-popup]'),
+    'Overflow did not open narrow details',
+  );
+  const popup = document.querySelector<HTMLElement>('[data-chat-details-popup]')!;
+  assert(
+    popup.getBoundingClientRect().right <= surface.getBoundingClientRect().right,
+    'Overflow details escaped Chat bounds',
+  );
+  const outsideInput = document.querySelector<HTMLTextAreaElement>('#draft')!;
+  await new Promise((resolve) => setTimeout(resolve, 250));
+  outsideInput.dispatchEvent(
+    new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', button: 0 }),
+  );
+  outsideInput.focus();
+  outsideInput.click();
+  await until(
+    () => !document.querySelector('[data-chat-details-popup]'),
+    'Outside click did not close overflow details',
+  );
+  await new Promise((resolve) => setTimeout(resolve, 250));
+  assert(document.activeElement === outsideInput, 'Details stole focus from the outside input');
+  await openOverflow();
+  overflowItem(trigger.getAttribute('aria-label')!)!.click();
+  await until(
+    () => document.querySelector('[data-chat-details-popup]'),
+    'Overflow details did not reopen after outside dismissal',
+  );
+  document.querySelector<HTMLElement>('[data-chat-details-popup] button')?.focus();
+  document.activeElement!.dispatchEvent(
+    new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+  );
+  await until(() => document.activeElement === overflow(), 'Details did not restore focus to More');
+  await openOverflow();
+  const scriptsLabel = document
+    .querySelector('[data-header-action="scripts"] button')!
+    .getAttribute('aria-label')!;
+  overflowItem(scriptsLabel)!.click();
+  await until(
+    () => document.querySelector('[data-scripts-popover]'),
+    'Overflow did not open Scripts',
+  );
+  const scriptsPanel = document.querySelector<HTMLElement>('[data-scripts-popover]')!;
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  assert(
+    Math.abs(
+      scriptsPanel.getBoundingClientRect().right - overflow().getBoundingClientRect().right,
+    ) < 8,
+    'Scripts did not anchor to More',
+  );
+  document.activeElement!.dispatchEvent(
+    new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+  );
+  await until(() => document.activeElement === overflow(), 'Scripts did not restore focus to More');
   console.log(
     'CHAT_DETAILS:PASS layout, retention, workspace binding, stats, nested dialog and keyboard focus',
   );

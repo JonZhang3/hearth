@@ -114,6 +114,8 @@ import {
 import { TerminalTabSchema, ThreadIdSchema, WorkspaceSessionSchema } from '@hearth/contracts';
 import {
   activateWorkspaceTab,
+  openWorkspaceSidebarTool,
+  closeWorkspaceSidebarTool,
   createTerminalTab,
   insertWorkspacePreviewTab,
   insertWorkspaceTab,
@@ -418,6 +420,7 @@ interface WorkspaceSlice {
   ): Promise<void>;
   setTerminalTitle(workspaceId: WorkspaceId, tabId: string, title: string): Promise<void>;
   setWorkspaceSidebarTool(activeTool: WorkspaceSidebarTool): Promise<void>;
+  closeWorkspaceSidebarTool(tool: WorkspaceSidebarTool): Promise<void>;
   setWorkspaceSidebarVisible(visible: boolean): Promise<void>;
   openSimulatorTab(threadId?: ThreadId): Promise<void>;
   setWorkspaceSidebarWidth(width: number): Promise<void>;
@@ -6212,12 +6215,20 @@ export const useAppStore = create<AppStore>()((rawSet, get, api) => {
     },
 
     async setWorkspaceSidebarTool(activeTool) {
-      const activeTabId = get().workspaceSession?.sidebar.activeTabId;
-      if (get().workspaceSession?.sidebar.activeTool === activeTool && !activeTabId) return;
-      const update = updateWorkspaceSidebar({ activeTool, activeTabId: null });
-      if (activeTabId && get().autoSaveMode === 'on-focus-change')
-        void get().saveFileTab(activeTabId);
-      await update;
+      const session = get().workspaceSession;
+      if (!session) return;
+      if (session.sidebar.activeTabId && get().autoSaveMode === 'on-focus-change')
+        void get().saveFileTab(session.sidebar.activeTabId);
+      await mutateWorkspace(session.workspaceId, (current) =>
+        openWorkspaceSidebarTool(current, activeTool),
+      );
+    },
+    async closeWorkspaceSidebarTool(tool) {
+      const session = get().workspaceSession;
+      if (!session) return;
+      await mutateWorkspace(session.workspaceId, (current) =>
+        closeWorkspaceSidebarTool(current, tool),
+      );
     },
     async openSimulatorTab(threadId) {
       const session = get().workspaceSession;

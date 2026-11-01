@@ -5,6 +5,9 @@ const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 
 const fixtures = {
+  'scripts-control': { prefix: 'SCRIPTS_CONTROL_UI: ', timeout: 60_000 },
+  'header-toolbar': { prefix: 'HEADER_TOOLBAR:', timeout: 30_000 },
+  'sidebar-tools': { prefix: 'SIDEBAR_TOOLS:', timeout: 30_000 },
   'chat-details': { prefix: 'CHAT_DETAILS:', timeout: 60_000 },
   toast: { prefix: 'TOAST:', timeout: 30_000 },
   'provider-arguments': { prefix: 'PROVIDER_ARGUMENTS:', timeout: 30_000 },
@@ -82,7 +85,8 @@ if (!Object.hasOwn(fixtures, name)) {
           finish(error);
         }
       });
-      const query = name === 'chat-task-list' ? '?autorun' : '';
+      const query =
+        name === 'chat-task-list' ? '?autorun' : name === 'scripts-control' ? '?overflow' : '';
       await window.loadURL(`http://127.0.0.1:5174/test/${name}.html${query}`);
     })
     .catch(finish);

@@ -722,53 +722,78 @@ const WorkspaceBrowserStateSchema = z.preprocess(
   }),
 );
 
-const WorkspaceSidebarStateSchema = z.object({
-  visible: z.boolean(),
-  width: z.number().int().min(240),
-  activeTool: WorkspaceSidebarToolSchema,
-  tabIds: z.array(z.string().min(1)).default([]),
-  activeTabId: z.string().min(1).nullable().default(null),
-  sourceControl: z
-    .object({
-      viewMode: z.enum(['tree', 'list']),
-      historyViewMode: z.enum(['tree', 'list']).default('tree'),
-      collapsedSections: z.array(z.enum(['changes', 'commits', 'branches', 'remotes'])).max(4),
-      collapsedChangeAreas: z
-        .array(z.enum(['conflict', 'committed', 'staged', 'unstaged', 'untracked']))
-        .max(5)
-        .default([]),
-      sectionHeights: z
-        .object({
-          commits: z.number().int().min(160).max(4096).nullable(),
-          branches: z.number().int().min(160).max(4096).nullable(),
-          remotes: z.number().int().min(144).max(4096).nullable(),
-        })
-        .default({ commits: null, branches: null, remotes: null }),
-      targetBranch: z.string().min(1).max(1024).nullable(),
-      historyFollowComparison: z.boolean().default(true),
-      historyRefFilter: z
-        .discriminatedUnion('mode', [
-          z.object({ mode: z.enum(['auto', 'all']) }),
-          z.object({
-            mode: z.literal('custom'),
-            refs: z.array(z.string().min(1).max(1_100)).min(1).max(100),
-          }),
-        ])
-        .default({ mode: 'auto' }),
-      collapsedBranchPaths: z.array(z.string().min(1).max(1024)).max(200).default([]),
-    })
-    .default({
-      viewMode: 'tree',
-      historyViewMode: 'tree',
-      collapsedSections: ['commits', 'branches', 'remotes'],
-      collapsedChangeAreas: [],
-      sectionHeights: { commits: null, branches: null, remotes: null },
-      targetBranch: null,
-      historyFollowComparison: true,
-      historyRefFilter: { mode: 'auto' },
-      collapsedBranchPaths: [],
-    }),
-});
+const WorkspaceSidebarStateSchema = z
+  .object({
+    visible: z.boolean(),
+    width: z.number().int().min(240),
+    openTools: z.array(WorkspaceSidebarToolSchema).max(2).default([]),
+    itemOrder: z.array(z.string().min(1)).default([]),
+    activeTool: WorkspaceSidebarToolSchema.nullable().default(null),
+    tabIds: z.array(z.string().min(1)).default([]),
+    activeTabId: z.string().min(1).nullable().default(null),
+    sourceControl: z
+      .object({
+        viewMode: z.enum(['tree', 'list']),
+        historyViewMode: z.enum(['tree', 'list']).default('tree'),
+        collapsedSections: z.array(z.enum(['changes', 'commits', 'branches', 'remotes'])).max(4),
+        collapsedChangeAreas: z
+          .array(z.enum(['conflict', 'committed', 'staged', 'unstaged', 'untracked']))
+          .max(5)
+          .default([]),
+        sectionHeights: z
+          .object({
+            commits: z.number().int().min(160).max(4096).nullable(),
+            branches: z.number().int().min(160).max(4096).nullable(),
+            remotes: z.number().int().min(144).max(4096).nullable(),
+          })
+          .default({ commits: null, branches: null, remotes: null }),
+        targetBranch: z.string().min(1).max(1024).nullable(),
+        historyFollowComparison: z.boolean().default(true),
+        historyRefFilter: z
+          .discriminatedUnion('mode', [
+            z.object({ mode: z.enum(['auto', 'all']) }),
+            z.object({
+              mode: z.literal('custom'),
+              refs: z.array(z.string().min(1).max(1_100)).min(1).max(100),
+            }),
+          ])
+          .default({ mode: 'auto' }),
+        collapsedBranchPaths: z.array(z.string().min(1).max(1024)).max(200).default([]),
+      })
+      .default({
+        viewMode: 'tree',
+        historyViewMode: 'tree',
+        collapsedSections: ['commits', 'branches', 'remotes'],
+        collapsedChangeAreas: [],
+        sectionHeights: { commits: null, branches: null, remotes: null },
+        targetBranch: null,
+        historyFollowComparison: true,
+        historyRefFilter: { mode: 'auto' },
+        collapsedBranchPaths: [],
+      }),
+  })
+  .transform((sidebar) => {
+    const members = [...sidebar.openTools, ...sidebar.tabIds];
+    const itemOrder = [
+      ...new Set([...sidebar.itemOrder.filter((id) => members.includes(id)), ...members]),
+    ];
+    const openTools = itemOrder.filter((id): id is WorkspaceSidebarTool =>
+      sidebar.openTools.includes(id as WorkspaceSidebarTool),
+    );
+    const activeTool =
+      sidebar.activeTool && openTools.includes(sidebar.activeTool)
+        ? sidebar.activeTool
+        : (openTools[0] ?? null);
+    return {
+      ...sidebar,
+      openTools,
+      itemOrder,
+      tabIds: itemOrder.filter((id) => sidebar.tabIds.includes(id)),
+      activeTool,
+      activeTabId: sidebar.activeTabId ?? (activeTool ? null : (sidebar.tabIds[0] ?? null)),
+      visible: sidebar.visible && (openTools.length > 0 || sidebar.tabIds.length > 0),
+    };
+  });
 
 const WorkspaceSessionBodySchema = z.object({
   workspaceId: WorkspaceIdSchema,
