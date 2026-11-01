@@ -1,20 +1,23 @@
 import { type ProviderSkillInventory } from '@hearth/contracts';
 import { SidebarInset, SidebarProvider } from '@hearth/ui/components/sidebar';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 import { useShallow } from 'zustand/react/shallow';
-import { ShortcutSettings } from '../shortcuts/shortcut-settings';
-import { ArchivedChatsSettings } from './archived-chats-settings';
-import { McpSettings } from './mcp-settings';
 import { SettingsPageHeader } from './settings-section';
-import { SshSettings } from './ssh-settings';
 
 import { useAppStore } from '../../store/app-store';
-import { AppearanceSettings } from './appearance-settings';
-import { GeneralSettings } from './general-settings';
-import { GitSourceControlSettings } from './git-source-control-settings';
-import { NotificationSettings } from './notification-settings';
-import { ProviderSettings } from './provider-settings';
 import { filterSettingsSearchItems, type SettingsSearchItem } from './settings-search';
 import { buildSettingsSearchItems } from './settings-search-items';
 import {
@@ -24,13 +27,89 @@ import {
   writeSettingsSearchQuery,
 } from './settings-session-state';
 import { SettingsSidebar } from './settings-sidebar';
-import { PluginsSettings } from './plugins-settings';
-import { SkillsSettings } from './skills-settings';
+
+import { loadSettingsSkillInventory } from './settings-skill-inventory';
+import { userErrorMessage } from '../../user-error-message';
+
+const ShortcutSettings = lazy(() =>
+  import('../shortcuts/shortcut-settings').then((module) => ({ default: module.ShortcutSettings })),
+);
+const ArchivedChatsSettings = lazy(() =>
+  import('./archived-chats-settings').then((module) => ({ default: module.ArchivedChatsSettings })),
+);
+const McpSettings = lazy(() =>
+  import('./mcp-settings').then((module) => ({ default: module.McpSettings })),
+);
+const SshSettings = lazy(() =>
+  import('./ssh-settings').then((module) => ({ default: module.SshSettings })),
+);
+const AppearanceSettings = lazy(() =>
+  import('./appearance-settings').then((module) => ({ default: module.AppearanceSettings })),
+);
+const GeneralSettings = lazy(() =>
+  import('./general-settings').then((module) => ({ default: module.GeneralSettings })),
+);
+const GitSourceControlSettings = lazy(() =>
+  import('./git-source-control-settings').then((module) => ({
+    default: module.GitSourceControlSettings,
+  })),
+);
+const NotificationSettings = lazy(() =>
+  import('./notification-settings').then((module) => ({ default: module.NotificationSettings })),
+);
+const ProviderSettings = lazy(() =>
+  import('./provider-settings').then((module) => ({ default: module.ProviderSettings })),
+);
+const PluginsSettings = lazy(() =>
+  import('./plugins-settings').then((module) => ({ default: module.PluginsSettings })),
+);
+const SkillsSettings = lazy(() =>
+  import('./skills-settings').then((module) => ({ default: module.SkillsSettings })),
+);
+
+/** Restores scroll and reveals search targets only after the lazy section has committed. */
+function SettingsSectionContent({
+  section,
+  mainRef,
+  reveal,
+  onReady,
+  children,
+}: {
+  section: string;
+  mainRef: RefObject<HTMLElement | null>;
+  reveal: SettingsSearchItem | null;
+  onReady?: () => void;
+  children: ReactNode;
+}) {
+  useLayoutEffect(() => {
+    onReady?.();
+  }, [onReady]);
+  useLayoutEffect(() => {
+    const main = mainRef.current;
+    main?.scrollTo({ top: readSettingsScrollTop(section) });
+    return () => writeSettingsScrollTop(section, main?.scrollTop ?? 0);
+  }, [mainRef, section]);
+  useEffect(() => {
+    if (!reveal || reveal.section !== section) return;
+    window.dispatchEvent(new CustomEvent('hearth:settings:reveal', { detail: reveal.id }));
+    const frame = requestAnimationFrame(() => {
+      const target = document.getElementById(reveal.id);
+      target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      target?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [reveal, section]);
+  return <>{children}</>;
+}
 
 /** Renders Settings with fixed navigation and state-driven section content. */
-export function SettingsPage() {
+export function SettingsPage({ onReady }: { onReady?: () => void }) {
   const { t } = useTranslation();
   const [query, setQueryState] = useState(readSettingsSearchQuery);
+  const deferredQuery = useDeferredValue(query);
+  const searchRequested = Boolean(deferredQuery.trim());
+  const [searchError, setSearchError] = useState<string>();
+  const [reveal, setReveal] = useState<SettingsSearchItem | null>(null);
   const [skillInventory, setSkillInventory] = useState<ProviderSkillInventory>();
   const mainRef = useRef<HTMLElement>(null);
   const setQuery = useCallback((value: string) => {
@@ -49,48 +128,48 @@ export function SettingsPage() {
 
   const searchItems = useMemo(
     () =>
-      buildSettingsSearchItems(
-        t,
-        entries,
-        externalApplications,
-        skillInventory?.skills ?? [],
-        window.hearth.getPlatform(),
-      ),
-    [entries, externalApplications, skillInventory, t],
+      searchRequested
+        ? buildSettingsSearchItems(
+            t,
+            entries,
+            externalApplications,
+            skillInventory?.skills ?? [],
+            window.hearth.getPlatform(),
+          )
+        : [],
+    [entries, externalApplications, skillInventory, t, searchRequested],
   );
   const searchResults = useMemo(
-    () => filterSettingsSearchItems(searchItems, query),
-    [query, searchItems],
+    () => filterSettingsSearchItems(searchItems, deferredQuery),
+    [deferredQuery, searchItems],
   );
   useEffect(() => {
+    if (!searchRequested || skillInventory) return;
     let active = true;
-    void window.hearth.providers
-      .listSkills(false)
-      .then((inventory) => {
-        if (active) setSkillInventory(inventory);
-      })
-      .catch(() => undefined);
+    setSearchError(undefined);
+    // Skill discovery is optional for the first paint and starts only when search is used.
+    const idle = window.requestIdleCallback(
+      () => {
+        void loadSettingsSkillInventory()
+          .then((inventory) => {
+            if (active) setSkillInventory(inventory);
+          })
+          .catch((error) => {
+            if (active) setSearchError(userErrorMessage(error, 'userErrors.settings'));
+          });
+      },
+      { timeout: 1_000 },
+    );
     return () => {
       active = false;
+      window.cancelIdleCallback(idle);
     };
-  }, []);
-  useLayoutEffect(() => {
-    mainRef.current?.scrollTo({ top: readSettingsScrollTop(section) });
-    return () => writeSettingsScrollTop(section, mainRef.current?.scrollTop ?? 0);
-  }, [section]);
+  }, [searchRequested, skillInventory]);
 
-  /** Opens a search result after the destination section has rendered. */
   const openSearchResult = (item: SettingsSearchItem) => {
+    setReveal({ ...item });
     setSection(item.section);
     setQuery('');
-    requestAnimationFrame(() => {
-      window.dispatchEvent(new CustomEvent('hearth:settings:reveal', { detail: item.id }));
-      requestAnimationFrame(() => {
-        const target = document.getElementById(item.id);
-        target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        target?.focus({ preventScroll: true });
-      });
-    });
   };
 
   return (
@@ -104,10 +183,13 @@ export function SettingsPage() {
         activeSection={section}
         query={query}
         results={searchResults}
+        searchLoading={searchRequested && !skillInventory && !searchError}
+        searchError={searchError}
         onBack={closeSettings}
         onQueryChange={setQuery}
         onSectionChange={(nextSection) => {
           setQuery('');
+          setReveal(null);
           setSection(nextSection);
         }}
         onResultSelect={openSearchResult}
@@ -129,19 +211,31 @@ export function SettingsPage() {
               ) ? (
                 <SettingsPageHeader title={t(`settings.sections.${section}`)} />
               ) : null}
-              {section === 'archived-chats' ? <ArchivedChatsSettings /> : null}
-              {section === 'shortcuts' ? <ShortcutSettings /> : null}
-              {section === 'general' ? <GeneralSettings /> : null}
-              {section === 'notifications' ? <NotificationSettings /> : null}
-              {section === 'appearance' ? <AppearanceSettings /> : null}
-              {section === 'git-source-control' ? <GitSourceControlSettings /> : null}
-              {section === 'ssh' ? <SshSettings /> : null}
-              {section === 'providers' ? <ProviderSettings /> : null}
-              {section === 'plugins' ? <PluginsSettings /> : null}
-              {section === 'mcp' ? <McpSettings entries={entries} /> : null}
-              {section === 'skills' ? (
-                <SkillsSettings inventory={skillInventory} onInventoryChange={setSkillInventory} />
-              ) : null}
+              <Suspense key={section} fallback={null}>
+                <SettingsSectionContent
+                  section={section}
+                  mainRef={mainRef}
+                  reveal={reveal}
+                  onReady={onReady}
+                >
+                  {section === 'archived-chats' ? <ArchivedChatsSettings /> : null}
+                  {section === 'shortcuts' ? <ShortcutSettings /> : null}
+                  {section === 'general' ? <GeneralSettings /> : null}
+                  {section === 'notifications' ? <NotificationSettings /> : null}
+                  {section === 'appearance' ? <AppearanceSettings /> : null}
+                  {section === 'git-source-control' ? <GitSourceControlSettings /> : null}
+                  {section === 'ssh' ? <SshSettings /> : null}
+                  {section === 'providers' ? <ProviderSettings /> : null}
+                  {section === 'plugins' ? <PluginsSettings /> : null}
+                  {section === 'mcp' ? <McpSettings entries={entries} /> : null}
+                  {section === 'skills' ? (
+                    <SkillsSettings
+                      inventory={skillInventory}
+                      onInventoryChange={setSkillInventory}
+                    />
+                  ) : null}
+                </SettingsSectionContent>
+              </Suspense>
             </div>
           </main>
         </SidebarInset>

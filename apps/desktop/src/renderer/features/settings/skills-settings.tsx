@@ -1,3 +1,4 @@
+import { loadSettingsSkillInventory } from './settings-skill-inventory';
 import { type DiscoveredProviderSkill, type ProviderSkillInventory } from '@hearth/contracts';
 import { Alert, AlertDescription, AlertTitle } from '@hearth/ui/components/alert';
 import { Button } from '@hearth/ui/components/button';
@@ -107,8 +108,7 @@ export function SkillsSettings({ inventory, onInventoryChange }: SkillsSettingsP
 
   useEffect(() => {
     let active = true;
-    void window.hearth.providers
-      .listSkills()
+    void loadSettingsSkillInventory()
       .then((next) => {
         if (!active) return;
         onInventoryChange(next);

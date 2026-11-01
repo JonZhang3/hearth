@@ -1,4 +1,3 @@
-import { Button } from '@hearth/ui/components/button';
 import {
   Command,
   CommandEmpty,
@@ -60,6 +59,8 @@ interface SettingsSidebarProps {
   activeSection: SettingsSection;
   query: string;
   results: readonly SettingsSearchItem[];
+  searchLoading?: boolean;
+  searchError?: string;
   onBack(): void;
   onQueryChange(query: string): void;
   onSectionChange(section: SettingsSection): void;
@@ -71,6 +72,8 @@ export function SettingsSidebar({
   activeSection,
   query,
   results,
+  searchLoading,
+  searchError,
   onBack,
   onQueryChange,
   onSectionChange,
@@ -83,15 +86,13 @@ export function SettingsSidebar({
       <SidebarHeader className="shrink-0 gap-2 p-0">
         <div data-window-header-spacer className="window-drag-region h-13 shrink-0" />
         <div className="px-2">
-          <Button
-            className="window-no-drag w-full justify-start rounded-lg font-normal text-muted-foreground hover:bg-state-hover"
-            variant="ghost"
-            size="default"
+          <SidebarMenuButton
+            className="window-no-drag gap-2.5 font-normal text-muted-foreground"
             onClick={onBack}
           >
             <HugeiconsIcon icon={ArrowLeft01Icon} data-icon="inline-start" aria-hidden="true" />
-            {t('common.back')}
-          </Button>
+            <span>{t('common.back')}</span>
+          </SidebarMenuButton>
         </div>
         <Command className="h-auto w-full rounded-none bg-transparent p-2" shouldFilter={false}>
           <InputGroup>
@@ -108,7 +109,19 @@ export function SettingsSidebar({
           </InputGroup>
           {query.trim() ? (
             <CommandList className="max-h-80 pt-2">
-              <CommandEmpty>{t('settings.search.noResults')}</CommandEmpty>
+              {searchLoading ? (
+                <p role="status" className="px-2 py-3 text-muted-foreground">
+                  {t('settings.skills.loading')}
+                </p>
+              ) : null}
+              {searchError ? (
+                <p role="status" className="px-2 py-3 text-destructive">
+                  {searchError}
+                </p>
+              ) : null}
+              {!searchLoading && !searchError ? (
+                <CommandEmpty>{t('settings.search.noResults')}</CommandEmpty>
+              ) : null}
               {results.length > 0 ? (
                 <CommandGroup>
                   {results.map((item) => {

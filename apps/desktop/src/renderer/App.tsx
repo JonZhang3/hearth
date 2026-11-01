@@ -6,13 +6,14 @@ import { useTranslation } from 'react-i18next';
 import { useAppStore } from './store/app-store';
 import { SshAuthenticationDialog } from './features/settings/ssh-settings';
 import { ChatContextTargetDialog } from './features/chat/chat-context-target';
-import { cn } from '@hearth/ui/lib/utils';
+import { AppViewSurfaces } from './app-view-surfaces';
 import { lazy, Suspense, memo, useCallback, useEffect, useRef, useState } from 'react';
 import { scheduleGpuEffectWarmup } from './gpu-effect-warmup';
+import { loadSettingsPage, scheduleSettingsPreload } from './features/settings/settings-loader';
 import { WindowsHeader } from './features/shell/windows-header';
 
 const SettingsPage = lazy(() =>
-  import('./features/settings/settings-page').then((module) => ({ default: module.SettingsPage })),
+  loadSettingsPage().then((module) => ({ default: module.SettingsPage })),
 );
 const GlobalSearchPalette = lazy(() =>
   import('./features/search/global-search-palette').then((module) => ({
@@ -70,35 +71,24 @@ export function App() {
     };
   }, [workspaceLoading]);
 
+  useEffect(() => {
+    if (workspaceLoading) return;
+    return scheduleSettingsPreload();
+  }, [workspaceLoading]);
+
   return (
     <>
       {window.hearth.getPlatform() === 'win32' ? <WindowsHeader /> : null}
-      <div
-        className={cn(
-          'grid h-svh min-h-0 overflow-hidden',
-          window.hearth.getPlatform() === 'win32' && 'windows-app-content',
+      <AppViewSurfaces
+        settingsOpen={activeView === 'settings'}
+        className={window.hearth.getPlatform() === 'win32' ? 'windows-app-content' : undefined}
+        workbench={<RetainedWorkspaceShell onOpenSearch={openSearch} />}
+        settings={(onReady) => (
+          <Suspense fallback={null}>
+            <SettingsPage onReady={onReady} />
+          </Suspense>
         )}
-      >
-        {/* Preserve Workbench geometry so retained editors do not observe a zero-size layout while Settings is open. */}
-        <div
-          className={cn(
-            'col-start-1 row-start-1 h-svh min-h-0',
-            activeView !== 'workbench' && 'invisible pointer-events-none',
-          )}
-          aria-hidden={activeView !== 'workbench'}
-          inert={activeView !== 'workbench'}
-          data-app-surface="workbench"
-        >
-          <RetainedWorkspaceShell onOpenSearch={openSearch} />
-        </div>
-        {activeView === 'settings' ? (
-          <div className="z-50 col-start-1 row-start-1 h-svh min-h-0" data-app-surface="settings">
-            <Suspense fallback={null}>
-              <SettingsPage />
-            </Suspense>
-          </div>
-        ) : null}
-      </div>
+      />
       <ApplicationShortcuts />
       <Toaster label={t('settings.sections.notifications')} closeLabel={t('common.close')} />
       <ChatContextTargetDialog />
