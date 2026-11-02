@@ -111,6 +111,13 @@ Object.assign(window, {
     },
   },
 });
+window.hearth.git.remoteWithSummary = async (input) => {
+  try {
+    return { ok: true, result: await window.hearth.git.remote(input) };
+  } catch (error) {
+    return { ok: false, message: String(error) };
+  }
+};
 await initializeI18n(['zh-CN']);
 const session = createWorkspaceSession(workspaceId);
 session.sidebar.sourceControl.targetBranch = 'main';

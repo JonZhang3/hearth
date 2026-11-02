@@ -1,3 +1,5 @@
+import { remoteNotification } from './source-control-remote-notifications';
+import type { GitRemoteNotificationResult, GitRemoteSummary } from '@hearth/contracts';
 import { SourceControlTooltip } from './source-control-tooltip';
 import { remapGitRemotePreferences } from '@hearth/core';
 import { SourceControlRemoteDialog, type RemoteDialogState } from './source-control-remote-dialog';
@@ -2280,25 +2282,23 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
   );
 
   /** Runs one remote action without silently adding stash or reset behavior. */
-  const runRemote = useCallback(
-    (action: 'fetch' | 'pull' | 'fast-forward' | 'push' | 'force-push' | 'sync' | 'publish') => {
-      if (busy || !snapshot.validated || (action !== 'fetch' && status.operation !== 'none'))
-        return;
-      if (action === 'publish' && remotes.length !== 1) {
-        setPublishRemote('');
-        setPublishDialogOpen(true);
-        return;
-      }
-      void mutate(() =>
-        window.hearth.git.remote({
-          workspaceId,
-          action,
-          ...(action === 'publish' ? { remote: remotes[0]!.name } : {}),
-        }),
-      );
-    },
-    [busy, snapshot.validated, status.operation, remotes, mutate, workspaceId],
-  );
+  const runRemote = (
+    action: 'fetch' | 'pull' | 'fast-forward' | 'push' | 'force-push' | 'sync' | 'publish',
+  ) => {
+    if (busy || !snapshot.validated || (action !== 'fetch' && status.operation !== 'none')) return;
+    if (action === 'publish' && remotes.length !== 1) {
+      setPublishRemote('');
+      setPublishDialogOpen(true);
+      return;
+    }
+    const input = {
+      workspaceId,
+      action,
+      ...(action === 'publish' ? { remote: remotes[0]!.name } : {}),
+    };
+    if (['fetch', 'pull', 'fast-forward', 'sync'].includes(action)) void runRemoteInput(input);
+    else void mutate(() => window.hearth.git.remote(input));
+  };
 
   /** Reports per-remote fetch failures while retaining successfully written configuration. */
   const runRemoteInput = async (input: GitRemoteActionInput): Promise<boolean> => {
@@ -2308,6 +2308,39 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
       (!['fetch', 'fetch-all'].includes(input.action) && status.operation !== 'none')
     )
       return false;
+    if (['fetch', 'fetch-all', 'pull', 'fast-forward', 'sync'].includes(input.action)) {
+      let outcome: GitRemoteNotificationResult | undefined;
+      let refreshFailed = false;
+      try {
+        await mutate(async () => {
+          try {
+            outcome = await window.hearth.git.remoteWithSummary(input);
+          } catch (error) {
+            outcome = {
+              ok: false,
+              message: error instanceof Error ? error.message : String(error),
+            };
+          }
+        });
+      } catch {
+        refreshFailed = true;
+      }
+      if (!outcome) return false;
+      const errors = data.getSnapshot().errors;
+      refreshFailed ||= Boolean(errors.status || errors.branches || errors.remotes);
+      const notice = remoteNotification(
+        input.action as GitRemoteSummary['action'],
+        outcome,
+        t,
+        refreshFailed,
+        i18n.language,
+      );
+      toast[notice.type](notice.title, {
+        description: notice.description,
+        duration: notice.duration,
+      });
+      return outcome.ok;
+    }
     return mutate(async () => {
       const result = await window.hearth.git.remote(input);
       const change = result.remoteChange;

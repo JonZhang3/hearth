@@ -1447,6 +1447,7 @@ test('GitManager pulls without a prior Fetch and preserves fast-forward safety',
     assert.equal(git(root, 'rev-parse', 'origin/main'), initialHead);
 
     const result = await manager.remote({ workspaceId, action: 'pull' });
+    assert.equal(result.remoteSummary?.pulled, 1);
     assert.equal(result.status.head, remoteHead);
     assert.equal(result.status.behind, 0);
     assert.equal(git(root, 'rev-parse', 'origin/main'), remoteHead);
@@ -1462,6 +1463,8 @@ test('GitManager pulls without a prior Fetch and preserves fast-forward safety',
     assert.equal(readFileSync(join(root, 'tracked.txt'), 'utf8'), 'fast-forward update\n');
     const unchanged = await manager.remote({ workspaceId, action: 'fast-forward' });
     assert.equal(unchanged.status.head, fastForwardHead);
+    assert.equal(unchanged.remoteSummary?.pulled, 0);
+    assert.equal(unchanged.remoteSummary?.changed, false);
 
     // Diverge with non-conflicting edits so an accidental merge fallback would succeed.
     writeFileSync(join(root, 'local.txt'), 'local commit\n');
@@ -1478,6 +1481,109 @@ test('GitManager pulls without a prior Fetch and preserves fast-forward safety',
     assert.equal(readFileSync(join(root, 'tracked.txt'), 'utf8'), 'fast-forward update\n');
     assert.equal(readFileSync(join(root, 'local.txt'), 'utf8'), 'local commit\n');
     assert.equal(git(root, 'status', '--porcelain'), '');
+    const merged = await manager.remote({ workspaceId, action: 'pull' });
+    assert.equal(merged.remoteSummary?.pulled, 1, 'Do not count the local commit or merge commit');
+    const synced = await manager.remote({ workspaceId, action: 'sync' });
+    assert.equal(synced.remoteSummary?.pulled, 0);
+    assert.equal(synced.remoteSummary?.pushed, 2);
+    const syncedAgain = await manager.remote({ workspaceId, action: 'sync' });
+    assert.equal(syncedAgain.remoteSummary?.pulled, 0);
+    assert.equal(syncedAgain.remoteSummary?.pushed, 0);
+
+    git(peer, 'fetch');
+    git(peer, 'reset', '--hard', 'origin/main');
+    writeFileSync(join(root, 'local.txt'), 'local rebase commit\n');
+    git(root, 'commit', '-am', 'Local before rebase');
+    writeFileSync(join(peer, 'tracked.txt'), 'remote before rebase\n');
+    git(peer, 'commit', '-am', 'Remote before rebase');
+    git(peer, 'push');
+    git(root, 'config', 'pull.rebase', 'true');
+    const rebased = await manager.remote({ workspaceId, action: 'pull' });
+    assert.equal(
+      rebased.remoteSummary?.pulled,
+      1,
+      'Rewritten local commits are not incoming commits',
+    );
+    writeFileSync(join(remote, 'hooks', 'pre-receive'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    await assert.rejects(manager.remote({ workspaceId, action: 'sync' }), (error: any) => {
+      assert.equal(error.code, 'GIT_SYNC_PUSH_FAILED');
+      assert.equal(error.details.remoteSummary.pulled, 0);
+      assert.equal(error.details.remoteSummary.failedPhase, 'push');
+      return true;
+    });
+    unlinkSync(join(remote, 'hooks', 'pre-receive'));
+    await manager.remote({ workspaceId, action: 'sync' });
+    git(peer, 'fetch');
+    git(peer, 'reset', '--hard', 'origin/main');
+    writeFileSync(join(peer, 'tracked.txt'), 'new fetch commit\n');
+    git(peer, 'commit', '-am', 'Fetch stats');
+    git(peer, 'push');
+    git(peer, 'push', 'origin', 'HEAD:refs/heads/shared');
+    git(peer, 'tag', 'stats-tag');
+    git(peer, 'push', '--tags');
+    const fetched = await manager.remote({ workspaceId, action: 'fetch' });
+    assert.equal(fetched.remoteSummary?.newCommits, 1, 'Shared commit is counted once across refs');
+    assert.equal(fetched.remoteSummary?.updatedBranches, 1);
+    assert.equal(fetched.remoteSummary?.addedBranches, 1);
+    assert.equal(fetched.remoteSummary?.changedTags, 1);
+    const fetchedAgain = await manager.remote({ workspaceId, action: 'fetch' });
+    assert.equal(fetchedAgain.remoteSummary?.newCommits, 0);
+    assert.equal(fetchedAgain.remoteSummary?.updatedBranches, 0);
+    git(peer, 'push', 'origin', ':refs/heads/shared');
+    const pruned = await manager.remote({ workspaceId, action: 'fetch' });
+    assert.equal(pruned.remoteSummary?.removedBranches, 1);
+    git(root, 'remote', 'add', 'missing', join(fixture, 'missing.git'));
+    const partial = await manager.remote({ workspaceId, action: 'fetch-all' });
+    assert.equal(partial.remoteSummary?.remotes?.filter((remote) => remote.error).length, 1);
+    git(root, 'remote', 'remove', 'missing');
+    await manager.remote({ workspaceId, action: 'pull' });
+    writeFileSync(join(root, 'tracked.txt'), 'local conflicting edit\n');
+    git(root, 'commit', '-am', 'Local conflict');
+    writeFileSync(join(peer, 'tracked.txt'), 'remote conflicting edit\n');
+    git(peer, 'commit', '-am', 'Remote conflict');
+    git(peer, 'push');
+    await assert.rejects(manager.remote({ workspaceId, action: 'sync' }), (error: any) => {
+      assert.equal(error.details.remoteSummary.failedPhase, 'pull');
+      assert.equal(error.details.remoteSummary.conflicts, 1);
+      return true;
+    });
+    git(root, 'rebase', '--abort');
+    git(peer, 'push', '--force', 'origin', 'HEAD^:refs/heads/main');
+    const forced = await manager.remote({ workspaceId, action: 'fetch' });
+    assert.equal(forced.remoteSummary?.forcedBranches, 1);
+    assert.equal(forced.remoteSummary?.newCommits, 0);
+    const shallow = join(fixture, 'shallow');
+    git(fixture, 'clone', '--depth=1', `file://${remote}`, shallow);
+    const { GitRemoteStatistics } = await import('./git-remote-summary.ts');
+    const statistics = new GitRemoteStatistics(async (args) => git(shallow, ...args));
+    const shallowBefore = await statistics.snapshot();
+    assert.equal((await statistics.fetch(shallowBefore, ['origin'])).newCommits, undefined);
+    const unavailable = new GitRemoteStatistics(async () => {
+      throw new Error('statistics timeout');
+    });
+    assert.equal(await unavailable.snapshot(), undefined);
+    assert.deepEqual(await unavailable.fetch(undefined, ['origin']), {});
+    const realStatus = manager.status.bind(manager);
+    manager.status = async () => {
+      throw new Error('Status refresh failed');
+    };
+    await assert.rejects(manager.remote({ workspaceId, action: 'fetch' }), (error: any) => {
+      assert.equal(error.code, 'GIT_REMOTE_REFRESH_FAILED');
+      assert.equal(error.details.remoteSummary.completed, true);
+      return true;
+    });
+    manager.status = realStatus;
+    git(root, 'remote', 'remove', 'origin');
+    assert.deepEqual(
+      (await manager.remote({ workspaceId, action: 'fetch-all' })).remoteSummary?.remotes,
+      [],
+    );
+    // Git selects the sole remote even without branch tracking or an origin remote.
+    git(root, 'remote', 'add', 'upstream', remote);
+    const soleRemote = await manager.remote({ workspaceId, action: 'fetch' });
+    assert.deepEqual(soleRemote.remoteSummary?.remotes, [{ remote: 'upstream' }]);
+    assert.equal(soleRemote.remoteSummary?.addedBranches, 2);
+    assert.equal(git(root, 'rev-parse', 'upstream/main'), git(remote, 'rev-parse', 'main'));
   } finally {
     await manager.close();
     storage.close();

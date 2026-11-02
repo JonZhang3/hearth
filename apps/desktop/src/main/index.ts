@@ -2401,6 +2401,35 @@ function registerDesktopHandlers(): void {
   handleDesktopInvoke('hearth:git:recover', async (_event, input: unknown) =>
     (await requireRuntimeClient()).request('git.recover', GitRecoveryInputSchema.parse(input)),
   );
+  handleDesktopInvoke(
+    'hearth:git:remote-notification',
+    async (
+      _event,
+      input: unknown,
+    ): Promise<import('@hearth/contracts').GitRemoteNotificationResult> => {
+      const parsed = GitRemoteActionInputSchema.parse(input);
+      if (!['fetch', 'fetch-all', 'pull', 'fast-forward', 'sync'].includes(parsed.action))
+        throw new Error('Unsupported notification operation.');
+      try {
+        return {
+          ok: true,
+          result: await (await requireRuntimeClient()).request('git.remote', parsed, null),
+        };
+      } catch (error) {
+        const { GitRemoteSummarySchema } = await import('@hearth/contracts');
+        const summary = GitRemoteSummarySchema.safeParse(
+          error instanceof RuntimeRequestError
+            ? error.runtimeError.details?.remoteSummary
+            : undefined,
+        );
+        return {
+          ok: false,
+          message: error instanceof Error ? error.message : String(error),
+          ...(summary.success ? { summary: summary.data } : {}),
+        };
+      }
+    },
+  );
   handleDesktopInvoke('hearth:git:remote', async (_event, input: unknown) =>
     (await requireRuntimeClient()).request(
       'git.remote',

@@ -1,3 +1,5 @@
+import { GitRemoteStatistics } from './git-remote-summary.ts';
+import type { GitRemoteSummary } from '@hearth/contracts';
 import { assertLocalWorkspace } from './workspace-execution.ts';
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
@@ -986,6 +988,7 @@ export class GitManager {
   async remote(input: GitRemoteActionInput) {
     input = GitRemoteActionInputSchema.parse(input);
     const remoteResults: { remote: string; error?: string }[] = [];
+    let remoteSummary: GitRemoteSummary | undefined;
     let remoteChange:
       | {
           workspaceIds: readonly WorkspaceId[];
@@ -995,32 +998,77 @@ export class GitManager {
         }
       | undefined;
     const result = await this.mutate(input.workspaceId, async (root, workspaceIds) => {
-      const names = (await this.git(root, ['remote'])).stdout.trim().split(/\r?\n/).filter(Boolean);
-      if (
-        'remote' in input &&
-        input.remote &&
-        input.action !== 'add' &&
-        !names.includes(input.remote)
-      )
-        throw new HearthRuntimeError(
-          'GIT_OPERATION_FAILED',
-          'The selected remote no longer exists. Refresh and try again.',
-        );
-      const fetchOne = async (remote: string) => {
-        try {
-          await this.git(root, ['fetch', '--prune', remote], GIT_REMOTE_TIMEOUT_MS);
-          remoteResults.push({ remote });
-        } catch (error) {
-          remoteResults.push({
-            remote,
-            error: error instanceof Error ? error.message : 'Fetch failed.',
-          });
+      const measured = ['fetch', 'fetch-all', 'pull', 'fast-forward', 'sync'].includes(
+        input.action,
+      );
+      const statistics = new GitRemoteStatistics(
+        async (args) => (await this.git(root, args, 2000, [], { maxBuffer: 128 * 1024 })).stdout,
+      );
+      const before = measured ? await statistics.snapshot() : undefined;
+      if (measured)
+        remoteSummary = {
+          action: input.action as GitRemoteSummary['action'],
+          branch: (await this.optionalGit(root, ['symbolic-ref', '--short', 'HEAD']))?.trim(),
+          upstream: (
+            await this.optionalGit(root, ['rev-parse', '--abbrev-ref', '@{upstream}'])
+          )?.trim(),
+        };
+      let phase: 'fetch' | 'pull' | 'push' =
+        input.action === 'fetch' || input.action === 'fetch-all' ? 'fetch' : 'pull';
+      try {
+        const names = (await this.git(root, ['remote'])).stdout
+          .trim()
+          .split(/\r?\n/)
+          .filter(Boolean);
+        if (
+          remoteSummary &&
+          names.length === 0 &&
+          (input.action === 'fetch' || input.action === 'fetch-all')
+        ) {
+          remoteSummary.remotes = [];
+          remoteSummary.completed = true;
+          return;
         }
-      };
-      // Remote changes can also disambiguate local short names; preserve their full ref identity.
-      const oldRefs =
-        input.action === 'rename' || input.action === 'remove'
-          ? (
+        if (
+          'remote' in input &&
+          input.remote &&
+          input.action !== 'add' &&
+          !names.includes(input.remote)
+        )
+          throw new HearthRuntimeError(
+            'GIT_OPERATION_FAILED',
+            'The selected remote no longer exists. Refresh and try again.',
+          );
+        const fetchOne = async (remote: string) => {
+          try {
+            await this.git(root, ['fetch', '--prune', remote], GIT_REMOTE_TIMEOUT_MS);
+            remoteResults.push({ remote });
+          } catch (error) {
+            remoteResults.push({
+              remote,
+              error: error instanceof Error ? error.message : 'Fetch failed.',
+            });
+          }
+        };
+        // Remote changes can also disambiguate local short names; preserve their full ref identity.
+        const oldRefs =
+          input.action === 'rename' || input.action === 'remove'
+            ? (
+                await this.git(root, [
+                  'for-each-ref',
+                  '--format=%(refname)%00%(refname:short)',
+                  'refs/heads',
+                  'refs/remotes',
+                ])
+              ).stdout
+                .trim()
+                .split('\n')
+                .filter(Boolean)
+                .map((line) => line.split('\0') as [string, string])
+            : [];
+        const remapRemote = async (remote: string, newName: string | null) => {
+          const aliases = new Map(
+            (
               await this.git(root, [
                 'for-each-ref',
                 '--format=%(refname)%00%(refname:short)',
@@ -1031,146 +1079,183 @@ export class GitManager {
               .trim()
               .split('\n')
               .filter(Boolean)
-              .map((line) => line.split('\0') as [string, string])
-          : [];
-      const remapRemote = async (remote: string, newName: string | null) => {
-        const aliases = new Map(
-          (
-            await this.git(root, [
-              'for-each-ref',
-              '--format=%(refname)%00%(refname:short)',
-              'refs/heads',
-              'refs/remotes',
-            ])
-          ).stdout
-            .trim()
-            .split('\n')
-            .filter(Boolean)
-            .map((line) => line.split('\0') as [string, string]),
-        );
-        const refs: GitRefChange[] = oldRefs.flatMap(([fullName, shortName]) => {
-          const prefix = `refs/remotes/${remote}/`;
-          const moved = fullName.startsWith(prefix);
-          const next = moved
-            ? newName === null
-              ? null
-              : `refs/remotes/${newName}/${fullName.slice(prefix.length)}`
-            : fullName;
-          const nextShortName = next === null ? null : (aliases.get(next) ?? next);
-          const changes: GitRefChange[] = [];
-          if (next !== fullName) changes.push({ from: fullName, to: next });
-          if (nextShortName !== shortName) {
-            changes.push({ from: shortName, to: moved ? nextShortName : fullName });
-          }
-          return changes;
-        });
-        this.onRemoteRenamed?.(workspaceIds, refs);
-        remoteChange = { workspaceIds, remote, newName, refs };
-      };
-      if (input.action === 'add') {
-        await this.git(root, ['check-ref-format', `refs/remotes/${input.remote}/branch`]);
-        await this.git(root, ['remote', 'add', input.remote, input.url]);
-        if (input.fetch) await fetchOne(input.remote);
-      } else if (input.action === 'edit') {
-        if (input.url !== undefined)
-          await this.git(root, ['remote', 'set-url', input.remote, input.url]);
-        if (input.pushUrl === null)
-          await this.git(
-            root,
-            ['config', '--unset-all', `remote.${input.remote}.pushurl`],
-            GIT_TIMEOUT_MS,
-            [5],
+              .map((line) => line.split('\0') as [string, string]),
           );
-        else if (input.pushUrl !== undefined)
-          await this.git(root, [
-            'config',
-            '--replace-all',
-            `remote.${input.remote}.pushurl`,
-            input.pushUrl,
-          ]);
-      } else if (input.action === 'rename') {
-        await this.git(root, ['check-ref-format', `refs/remotes/${input.newName}/branch`]);
-        await this.git(root, ['remote', 'rename', input.remote, input.newName]);
-        await remapRemote(input.remote, input.newName);
-      } else if (input.action === 'remove') {
-        await this.git(root, ['remote', 'remove', input.remote]);
-        await remapRemote(input.remote, null);
-      } else if (input.action === 'fetch-all') {
-        for (const remote of names) await fetchOne(remote);
-      } else if (input.action === 'delete-branch') {
-        await this.git(root, ['check-ref-format', `refs/heads/${input.branch}`]);
-        if (input.branch === 'HEAD')
-          throw new HearthRuntimeError(
-            'INVALID_GIT_REF',
-            'The symbolic remote HEAD cannot be deleted.',
-          );
-        await this.git(
-          root,
-          ['push', input.remote, `:refs/heads/${input.branch}`],
-          GIT_REMOTE_TIMEOUT_MS,
-        );
-      } else if (input.action === 'push-to') {
-        await this.git(root, ['check-ref-format', `refs/heads/${input.branch}`]);
-        if (!(await this.optionalGit(root, ['symbolic-ref', '-q', 'HEAD'])))
-          throw new HearthRuntimeError(
-            'GIT_OPERATION_FAILED',
-            'Create a local branch before pushing.',
-          );
-        if (input.expectedSource) {
-          const sourceBranch = (
-            await this.git(root, ['symbolic-ref', '--short', 'HEAD'])
-          ).stdout.trim();
-          const sourceHead = (await this.git(root, ['rev-parse', 'HEAD'])).stdout.trim();
-          if (
-            sourceBranch !== input.expectedSource.branch ||
-            sourceHead !== input.expectedSource.head
-          )
-            throw new HearthRuntimeError(
-              'GIT_OPERATION_FAILED',
-              'The source branch or commit changed. Reopen the publish form.',
+          const refs: GitRefChange[] = oldRefs.flatMap(([fullName, shortName]) => {
+            const prefix = `refs/remotes/${remote}/`;
+            const moved = fullName.startsWith(prefix);
+            const next = moved
+              ? newName === null
+                ? null
+                : `refs/remotes/${newName}/${fullName.slice(prefix.length)}`
+              : fullName;
+            const nextShortName = next === null ? null : (aliases.get(next) ?? next);
+            const changes: GitRefChange[] = [];
+            if (next !== fullName) changes.push({ from: fullName, to: next });
+            if (nextShortName !== shortName) {
+              changes.push({ from: shortName, to: moved ? nextShortName : fullName });
+            }
+            return changes;
+          });
+          this.onRemoteRenamed?.(workspaceIds, refs);
+          remoteChange = { workspaceIds, remote, newName, refs };
+        };
+        if (input.action === 'add') {
+          await this.git(root, ['check-ref-format', `refs/remotes/${input.remote}/branch`]);
+          await this.git(root, ['remote', 'add', input.remote, input.url]);
+          if (input.fetch) await fetchOne(input.remote);
+        } else if (input.action === 'edit') {
+          if (input.url !== undefined)
+            await this.git(root, ['remote', 'set-url', input.remote, input.url]);
+          if (input.pushUrl === null)
+            await this.git(
+              root,
+              ['config', '--unset-all', `remote.${input.remote}.pushurl`],
+              GIT_TIMEOUT_MS,
+              [5],
             );
-        }
-        await this.git(
-          root,
-          [
-            'push',
-            ...(input.setUpstream && !input.expectedSource ? ['--set-upstream'] : []),
-            input.remote,
-            `${input.expectedSource?.head ?? 'HEAD'}:refs/heads/${input.branch}`,
-          ],
-          GIT_REMOTE_TIMEOUT_MS,
-        );
-        // A SHA refspec cannot set a local branch upstream through git push -u.
-        if (input.setUpstream && input.expectedSource) {
-          await this.git(root, [
-            'config',
-            `branch.${input.expectedSource.branch}.remote`,
-            input.remote,
-          ]);
-          await this.git(root, [
-            'config',
-            `branch.${input.expectedSource.branch}.merge`,
-            `refs/heads/${input.branch}`,
-          ]);
-        }
-      } else {
-        const target = input.remote && input.branch ? [input.remote, input.branch] : [];
-        if (input.action === 'fetch')
+          else if (input.pushUrl !== undefined)
+            await this.git(root, [
+              'config',
+              '--replace-all',
+              `remote.${input.remote}.pushurl`,
+              input.pushUrl,
+            ]);
+        } else if (input.action === 'rename') {
+          await this.git(root, ['check-ref-format', `refs/remotes/${input.newName}/branch`]);
+          await this.git(root, ['remote', 'rename', input.remote, input.newName]);
+          await remapRemote(input.remote, input.newName);
+        } else if (input.action === 'remove') {
+          await this.git(root, ['remote', 'remove', input.remote]);
+          await remapRemote(input.remote, null);
+        } else if (input.action === 'fetch-all') {
+          for (const remote of names) await fetchOne(remote);
+        } else if (input.action === 'delete-branch') {
+          await this.git(root, ['check-ref-format', `refs/heads/${input.branch}`]);
+          if (input.branch === 'HEAD')
+            throw new HearthRuntimeError(
+              'INVALID_GIT_REF',
+              'The symbolic remote HEAD cannot be deleted.',
+            );
           await this.git(
             root,
-            ['fetch', '--prune', ...(input.remote ? [input.remote] : [])],
+            ['push', input.remote, `:refs/heads/${input.branch}`],
             GIT_REMOTE_TIMEOUT_MS,
           );
-        else if (input.action === 'pull') await this.pull(root, target, false);
-        else if (input.action === 'fast-forward') await this.pull(root, target, true);
-        else if (input.action === 'sync') {
-          await this.pull(root, target, false);
-          await this.push(root, input, false);
-        } else await this.push(root, input, input.action === 'force-push');
+        } else if (input.action === 'push-to') {
+          await this.git(root, ['check-ref-format', `refs/heads/${input.branch}`]);
+          if (!(await this.optionalGit(root, ['symbolic-ref', '-q', 'HEAD'])))
+            throw new HearthRuntimeError(
+              'GIT_OPERATION_FAILED',
+              'Create a local branch before pushing.',
+            );
+          if (input.expectedSource) {
+            const sourceBranch = (
+              await this.git(root, ['symbolic-ref', '--short', 'HEAD'])
+            ).stdout.trim();
+            const sourceHead = (await this.git(root, ['rev-parse', 'HEAD'])).stdout.trim();
+            if (
+              sourceBranch !== input.expectedSource.branch ||
+              sourceHead !== input.expectedSource.head
+            )
+              throw new HearthRuntimeError(
+                'GIT_OPERATION_FAILED',
+                'The source branch or commit changed. Reopen the publish form.',
+              );
+          }
+          await this.git(
+            root,
+            [
+              'push',
+              ...(input.setUpstream && !input.expectedSource ? ['--set-upstream'] : []),
+              input.remote,
+              `${input.expectedSource?.head ?? 'HEAD'}:refs/heads/${input.branch}`,
+            ],
+            GIT_REMOTE_TIMEOUT_MS,
+          );
+          // A SHA refspec cannot set a local branch upstream through git push -u.
+          if (input.setUpstream && input.expectedSource) {
+            await this.git(root, [
+              'config',
+              `branch.${input.expectedSource.branch}.remote`,
+              input.remote,
+            ]);
+            await this.git(root, [
+              'config',
+              `branch.${input.expectedSource.branch}.merge`,
+              `refs/heads/${input.branch}`,
+            ]);
+          }
+        } else {
+          const target = input.remote && input.branch ? [input.remote, input.branch] : [];
+          if (input.action === 'fetch')
+            await this.git(
+              root,
+              ['fetch', '--prune', ...(input.remote ? [input.remote] : [])],
+              GIT_REMOTE_TIMEOUT_MS,
+            );
+          else if (input.action === 'pull' || input.action === 'fast-forward') {
+            await this.pull(root, target, input.action === 'fast-forward');
+            Object.assign(remoteSummary!, await statistics.pull(before));
+          } else if (input.action === 'sync') {
+            await this.pull(root, target, false);
+            Object.assign(remoteSummary!, await statistics.pull(before));
+            phase = 'push';
+            const pushed = await this.push(root, input, false, true);
+            remoteSummary!.pushed = await statistics.pushed(pushed.stdout);
+          } else await this.push(root, input, input.action === 'force-push');
+        }
+        if (remoteSummary && (input.action === 'fetch' || input.action === 'fetch-all')) {
+          const targets =
+            input.action === 'fetch-all'
+              ? names
+              : input.remote
+                ? [input.remote]
+                : [
+                    (
+                      await this.optionalGit(root, [
+                        'config',
+                        `branch.${remoteSummary.branch}.remote`,
+                      ])
+                    )?.trim() || (names.length === 1 ? names[0]! : 'origin'),
+                  ].filter((name) => names.includes(name));
+          remoteSummary.remotes =
+            input.action === 'fetch-all' ? remoteResults : targets.map((remote) => ({ remote }));
+          Object.assign(remoteSummary, await statistics.fetch(before, targets));
+        }
+        if (remoteSummary) remoteSummary.completed = true;
+      } catch (error) {
+        if (!remoteSummary) throw error;
+        remoteSummary.failedPhase = phase;
+        const conflicts = await this.optionalGit(root, [
+          'diff',
+          '--name-only',
+          '--diff-filter=U',
+          '-z',
+        ]);
+        if (conflicts !== undefined)
+          remoteSummary.conflicts = conflicts.split('\0').filter(Boolean).length;
+        throw new HearthRuntimeError(
+          phase === 'push' ? 'GIT_SYNC_PUSH_FAILED' : 'GIT_REMOTE_OPERATION_FAILED',
+          error instanceof Error ? error.message : String(error),
+          false,
+          undefined,
+          { remoteSummary },
+        );
       }
+    }).catch((error) => {
+      if (!remoteSummary?.completed) throw error;
+      throw new HearthRuntimeError(
+        'GIT_REMOTE_REFRESH_FAILED',
+        error instanceof Error ? error.message : String(error),
+        false,
+        undefined,
+        { remoteSummary },
+      );
     });
     return GitMutationResultSchema.parse({
       ...result,
+      remoteSummary,
       remoteChange,
       ...(remoteResults.length ? { remoteResults } : {}),
     });
@@ -2487,8 +2572,13 @@ export class GitManager {
       { action: 'fetch' | 'pull' | 'fast-forward' | 'push' | 'force-push' | 'sync' | 'publish' }
     >,
     force: boolean,
-  ): Promise<void> {
-    const args = ['push', ...(force ? ['--force-with-lease'] : [])];
+    porcelain = false,
+  ): Promise<GitCommandResult> {
+    const args = [
+      'push',
+      ...(porcelain ? ['--porcelain'] : []),
+      ...(force ? ['--force-with-lease'] : []),
+    ];
     if (input.remote && input.branch)
       args.push('--set-upstream', input.remote, `HEAD:${input.branch}`);
     else if (input.action === 'publish') {
@@ -2504,7 +2594,7 @@ export class GitManager {
         );
       args.push('--set-upstream', remote, 'HEAD');
     }
-    await this.git(root, args, GIT_REMOTE_TIMEOUT_MS);
+    return this.git(root, args, GIT_REMOTE_TIMEOUT_MS);
   }
 }
 

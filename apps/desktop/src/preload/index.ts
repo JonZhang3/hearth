@@ -413,6 +413,9 @@ export interface HearthGitApi {
   branch(input: GitBranchActionInput): Promise<GitMutationResult>;
   recover(input: GitRecoveryInput): Promise<GitMutationResult>;
   remote(input: GitRemoteActionInput): Promise<GitMutationResult>;
+  remoteWithSummary(
+    input: GitRemoteActionInput,
+  ): Promise<import('@hearth/contracts').GitRemoteNotificationResult>;
 }
 
 export interface HearthExternalApplicationsApi {
@@ -1350,6 +1353,7 @@ const git: HearthGitApi = {
   branch: (input) => ipcRenderer.invoke('hearth:git:branch', input),
   recover: (input) => ipcRenderer.invoke('hearth:git:recover', input),
   remote: (input) => ipcRenderer.invoke('hearth:git:remote', input),
+  remoteWithSummary: (input) => ipcRenderer.invoke('hearth:git:remote-notification', input),
 };
 
 const clipboardApi: HearthClipboardApi = {

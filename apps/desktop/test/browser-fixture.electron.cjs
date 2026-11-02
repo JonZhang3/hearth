@@ -5,6 +5,7 @@ const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 
 const fixtures = {
+  'source-control-notifications': { prefix: 'SC_NOTIFICATIONS:', timeout: 60_000 },
   'github-tasks': { prefix: 'GITHUB_TASKS:', timeout: 60_000 },
   'settings-loading': { prefix: 'SETTINGS_LOADING:', timeout: 60_000 },
   'scripts-control': { prefix: 'SCRIPTS_CONTROL_UI: ', timeout: 60_000 },

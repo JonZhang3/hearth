@@ -478,7 +478,29 @@ export type GitRemoteActionInput = z.infer<typeof GitRemoteActionInputSchema>;
 export const GitRefChangeSchema = z.object({ from: GitRefSchema, to: GitRefSchema.nullable() });
 export type GitRefChange = z.infer<typeof GitRefChangeSchema>;
 
+/** Best-effort facts captured inside the Git mutation, never inferred from Renderer caches. */
+export const GitRemoteSummarySchema = z.object({
+  action: z.enum(['fetch', 'fetch-all', 'pull', 'fast-forward', 'sync']),
+  branch: z.string().optional(),
+  upstream: z.string().optional(),
+  pulled: z.number().int().nonnegative().optional(),
+  pushed: z.number().int().nonnegative().optional(),
+  changed: z.boolean().optional(),
+  completed: z.boolean().optional(),
+  newCommits: z.number().int().nonnegative().optional(),
+  updatedBranches: z.number().int().nonnegative().optional(),
+  addedBranches: z.number().int().nonnegative().optional(),
+  removedBranches: z.number().int().nonnegative().optional(),
+  forcedBranches: z.number().int().nonnegative().optional(),
+  changedTags: z.number().int().nonnegative().optional(),
+  remotes: z.array(z.object({ remote: z.string(), error: z.string().optional() })).optional(),
+  failedPhase: z.enum(['fetch', 'pull', 'push']).optional(),
+  conflicts: z.number().int().nonnegative().optional(),
+});
+export type GitRemoteSummary = z.infer<typeof GitRemoteSummarySchema>;
+
 export const GitMutationResultSchema = z.object({
+  remoteSummary: GitRemoteSummarySchema.optional(),
   status: GitStatusResultSchema,
   remoteChange: z
     .object({
@@ -493,6 +515,11 @@ export const GitMutationResultSchema = z.object({
     .optional(),
 });
 export type GitMutationResult = z.infer<typeof GitMutationResultSchema>;
+
+/** IPC envelope preserves partial results while the ordinary remote API continues to reject failures. */
+export type GitRemoteNotificationResult =
+  | { ok: true; result: GitMutationResult }
+  | { ok: false; message: string; summary?: GitRemoteSummary };
 
 /** Historical summaries never include file contents. */
 export const TurnChangesInputSchema = z.object({
