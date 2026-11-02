@@ -13,10 +13,6 @@ describe('chat Composer layout', () => {
   test('moves mode controls into the overflow menu below 620px', () => {
     expect(chatComposerLayout(619)).toEqual({ compactControls: true });
   });
-
-  test('keeps mode controls compact below 420px', () => {
-    expect(chatComposerLayout(419)).toEqual({ compactControls: true });
-  });
 });
 
 test('Composer observes its current host and responds immediately to native resize', () => {

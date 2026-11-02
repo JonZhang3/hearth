@@ -46,9 +46,7 @@ test('submission schema retains Skill spans and user Markdown renders the Compos
     { discrete: true },
   );
   expect(render('/review-agent')).toContain(chip);
-  expect(chip).toContain('bg-primary');
-  expect(chip).toContain('<svg');
-  expect(chip).toContain('>review-agent</span>');
+  expect(chip).toContain('data-chat-skill="review-agent"');
 });
 
 test('restores persisted Skills as atomic nodes alongside ordinary slash text', () => {
@@ -70,9 +68,9 @@ test('restores persisted Skills as atomic nodes alongside ordinary slash text', 
 });
 
 test('does not turn ordinary slash commands or stale metadata into Skills', () => {
-  expect(render('/ordinary')).not.toContain('bg-primary');
+  expect(render('/ordinary')).not.toContain('data-chat-skill="review-agent"');
   expect(render('/review-agent', { version: 1, contexts: [], images: [] })).not.toContain(
-    'bg-primary',
+    'data-chat-skill="review-agent"',
   );
   expect(
     resolveInlineSkills('/review-agent', {
@@ -89,7 +87,7 @@ test('keeps Skill spans aligned when leading draft whitespace is trimmed for sen
     inlineSkills: [{ invocation: 'review-agent', start: 2, end: 15 }],
   })!;
   expect(submitted.inlineSkills).toEqual(document.inlineSkills!);
-  expect(render(text.trim(), submitted)).toContain('bg-primary');
+  expect(render(text.trim(), submitted)).toContain('data-chat-skill="review-agent"');
 });
 
 test('does not render Skill metadata inside code or Markdown links', () => {
@@ -100,6 +98,6 @@ test('does not render Skill metadata inside code or Markdown links', () => {
         ...document,
         inlineSkills: [{ invocation: 'review-agent', start, end: start + 13 }],
       }),
-    ).not.toContain('bg-primary');
+    ).not.toContain('data-chat-skill="review-agent"');
   }
 });

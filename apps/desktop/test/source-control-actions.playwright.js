@@ -12,7 +12,6 @@ async function checkSourceControlActions(page) {
   check('multiple remotes require a selection', await publish.isDisabled());
   await dialog.getByLabel('目标远程仓库', { exact: true }).click();
   await page.getByRole('menuitemradio', { name: 'backup', exact: true }).click();
-  await page.screenshot({ path: 'output/playwright/source-control-publish.png' });
   await publish.click();
   check(
     'publishes to the selected remote',

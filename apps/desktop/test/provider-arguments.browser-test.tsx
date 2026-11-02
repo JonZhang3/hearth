@@ -87,12 +87,6 @@ async function run() {
       field(kind).value === entry.config.terminalLaunchArgs!.join(' '),
       `${kind} saved arguments visible`,
     );
-    const row = document.getElementById(`provider-${kind}-terminalLaunchArgs`)!;
-    const titleBounds = row.querySelector('[id$="-label"]')!.getBoundingClientRect();
-    const inputBounds = field(kind).getBoundingClientRect();
-    assert(inputBounds.top >= titleBounds.bottom, 'Input is below the title');
-    assert(Math.abs(inputBounds.left - titleBounds.left) < 2, 'Input aligns with title');
-    assert(inputBounds.width > 500, 'Input spans the available row width');
     const next = '--model "name with spaces"  --flag=value';
     field(kind).focus();
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(

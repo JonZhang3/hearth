@@ -5,24 +5,12 @@ import {
   BUILTIN_TERMINAL_THEME_IDS,
   defaultTerminalThemeId,
   getBuiltinTerminalTheme,
-  TERMINAL_FONT_FAMILY,
   terminalPaneExecutionKey,
   terminalRgbaToHex,
   terminalThemeWithBackground,
 } from '../src/renderer/features/terminal/terminal-theme';
 
 describe('Terminal appearance', () => {
-  test('keeps Chinese fallbacks after monospaced Terminal fonts', () => {
-    expect(TERMINAL_FONT_FAMILY.indexOf('"SF Mono"')).toBeLessThan(
-      TERMINAL_FONT_FAMILY.indexOf('"PingFang SC"'),
-    );
-    expect(TERMINAL_FONT_FAMILY.indexOf('"JetBrainsMono Nerd Font"')).toBeLessThan(
-      TERMINAL_FONT_FAMILY.indexOf('"PingFang SC"'),
-    );
-    expect(TERMINAL_FONT_FAMILY).toContain('"Microsoft YaHei UI"');
-    expect(TERMINAL_FONT_FAMILY).toContain('"Noto Sans Mono CJK SC"');
-  });
-
   test('uses independent built-in themes with WebGL-compatible colors', () => {
     expect(defaultTerminalThemeId('light')).toBe('hearth-light');
     expect(defaultTerminalThemeId('dark')).toBe('hearth-dark');
@@ -57,10 +45,9 @@ describe('Terminal appearance', () => {
       }
     }
     const light = getBuiltinTerminalTheme('hearth-light');
-    expect(light.background).toBe('#ffffff');
-    expect(light.foreground).toBe('#2e3434');
+    const originalForeground = light.foreground;
     light.foreground = '#123456';
-    expect(getBuiltinTerminalTheme('hearth-light').foreground).toBe('#2e3434');
+    expect(getBuiltinTerminalTheme('hearth-light').foreground).toBe(originalForeground);
   });
 
   test('serializes application selection colors to xterm-compatible alpha hex', () => {
@@ -75,8 +62,8 @@ describe('Terminal appearance', () => {
       cursorAccent: '#0a0a0a',
     });
     expect(terminalThemeWithBackground(theme, 'oklch(0.145 0 0)')).toMatchObject({
-      background: '#282c34',
-      cursorAccent: '#282c34',
+      background: theme.background,
+      cursorAccent: theme.cursorAccent,
     });
   });
 

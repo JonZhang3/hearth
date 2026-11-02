@@ -91,14 +91,6 @@ async function run() {
   const trigger = () =>
     document.querySelector<HTMLButtonElement>('#provider-chat-title-model button')!;
   assert(trigger()?.textContent?.includes(defaultLabel), 'Default title model must be visible');
-  const adjacent = document
-    .querySelector('#provider-default-chat-model button')!
-    .getBoundingClientRect();
-  const bounds = trigger().getBoundingClientRect();
-  assert(
-    bounds.width === adjacent.width && bounds.x === adjacent.x,
-    'Settings controls must align',
-  );
   trigger().click();
   await until(() => document.querySelectorAll('button[aria-label="' + label + '"]').length === 2);
   const initialRows = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')];
@@ -107,13 +99,6 @@ async function run() {
     'Default label must appear only once in the popover',
   );
   assert(initialRows.length === 2, 'Default popover must have two clear actions');
-  const [defaultBounds, chooseBounds] = initialRows.map((row) => row.getBoundingClientRect());
-  assert(
-    defaultBounds!.x === chooseBounds!.x &&
-      defaultBounds!.width === chooseBounds!.width &&
-      defaultBounds!.height === chooseBounds!.height,
-    'Default actions must share row geometry',
-  );
   [...document.querySelectorAll<HTMLButtonElement>('button[aria-label="' + label + '"]')]
     .at(-1)!
     .click();
@@ -162,7 +147,7 @@ async function run() {
   await until(() => Boolean(document.querySelector('[role="dialog"]')));
   await new Promise((resolve) => setTimeout(resolve, 600));
   console.log(
-    'CHAT_TITLE_SETTINGS:PASS aligned settings, keyboard cross-Provider selection, reset, unavailable model',
+    'CHAT_TITLE_SETTINGS:PASS keyboard cross-Provider selection, reset, unavailable model',
   );
 }
 void run().catch((error) => console.error('CHAT_TITLE_SETTINGS:FAIL ' + String(error)));

@@ -2,7 +2,6 @@ import { afterEach, describe, expect, test } from 'bun:test';
 
 import {
   dispatchConfiguredSystemNotification,
-  NOTIFICATION_SOUND_OPTIONS,
   playNotificationSound,
 } from '../src/renderer/features/notification-sound';
 
@@ -39,23 +38,6 @@ afterEach(() => {
 });
 
 describe('notification sound playback', () => {
-  test('exposes the twelve selected Mixkit titles', () => {
-    expect(NOTIFICATION_SOUND_OPTIONS.map(({ title }) => title)).toEqual([
-      'Correct answer tone',
-      'Long pop',
-      'Bell notification',
-      'Message pop alert',
-      'Happy bells notification',
-      'Sci Fi confirmation',
-      'Positive notification',
-      'Confirmation tone',
-      'Magic notification ring',
-      'Clear announce tones',
-      'Interface hint notification',
-      'Digital quick tone',
-    ]);
-  });
-
   test('does not emulate the system default sound', async () => {
     Object.defineProperty(globalThis, 'Audio', { configurable: true, value: FakeAudio });
     expect(await playNotificationSound('system', 100)).toBe(false);

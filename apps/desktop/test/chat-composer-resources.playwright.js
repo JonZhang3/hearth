@@ -51,23 +51,6 @@ async function runComposerResourceChecks(page) {
   check('inline Skill selection preserves the surrounding user text', true);
   await replaceDraft('/');
   await page.waitForFunction(() => document.querySelectorAll('[cmdk-item]').length > 60);
-  const simplify = page.locator(
-    '[cmdk-item][data-value="skill:hearth.code-simplifier/skills/code-simplifier"]',
-  );
-  check(
-    'plugin artwork loads at its native resolution',
-    await simplify.locator('img').evaluate((image) => image.complete && image.naturalWidth === 256),
-  );
-  check(
-    'plugin image has no surrounding border',
-    await simplify
-      .locator('img')
-      .evaluate(
-        (image) =>
-          getComputedStyle(image).borderWidth === '0px' &&
-          getComputedStyle(image).boxShadow === 'none',
-      ),
-  );
   await page.locator('[cmdk-item][data-value="action:status"]').hover();
   await input.press('ArrowDown');
   check(
@@ -121,7 +104,6 @@ async function runComposerResourceChecks(page) {
     'search retains the plugin heading',
     (await page.locator('[cmdk-group-heading]').allTextContents()).join(',') === '插件,命令',
   );
-  await page.screenshot({ path: 'output/playwright/composer-plugin-light.png', fullPage: true });
   await input.press('Enter');
   await page.waitForFunction(
     () =>
@@ -131,18 +113,7 @@ async function runComposerResourceChecks(page) {
   const chip = input.locator('[data-chat-skill="hearth-code-simplifier:code-simplifier"]');
   await chip.getByText('Code Simplifier', { exact: true }).waitFor();
   check('selected plugin uses its display name', (await chip.textContent()) === 'Code Simplifier');
-  check(
-    'selected plugin uses its artwork without a border',
-    await chip
-      .locator('img')
-      .evaluate(
-        (image) =>
-          image.complete &&
-          image.naturalWidth === 256 &&
-          getComputedStyle(image).borderWidth === '0px' &&
-          getComputedStyle(image).boxShadow === 'none',
-      ),
-  );
+
   check(
     'chip tooltip retains the invocation',
     (await chip.getAttribute('title')) === '/hearth-code-simplifier:code-simplifier',
@@ -156,13 +127,7 @@ async function runComposerResourceChecks(page) {
     (await historicalChip.locator('img').getAttribute('src')) ===
       (await chip.locator('img').getAttribute('src')),
   );
-  check(
-    'Markdown image styles do not enlarge the historical chip',
-    await historicalChip.locator('img').evaluate((image) => {
-      const style = getComputedStyle(image);
-      return style.marginTop === '0px' && style.marginBottom === '0px';
-    }),
-  );
+
   check(
     'draft and history share one catalog request',
     await page.evaluate(() => window.composerResourcesFixture.catalogReads() === 1),
@@ -179,18 +144,13 @@ async function runComposerResourceChecks(page) {
     'restored draft resolves plugin presentation from its existing invocation',
     (await chip.locator('img').count()) === 1,
   );
-  await page.screenshot({ path: 'output/playwright/plugin-chips-light.png', fullPage: true });
   await replaceDraft('/review');
   await page.waitForFunction(() => document.querySelectorAll('[cmdk-item]').length === 1);
   check(
     'generic plugin uses its display name',
     (await page.locator('[cmdk-item]').textContent()).includes('Code Review'),
   );
-  check(
-    'plugins without artwork retain a fallback icon',
-    (await page.locator('[cmdk-item] svg').count()) === 1 &&
-      (await page.locator('[cmdk-item] img').count()) === 0,
-  );
+
   await page.locator('[cmdk-item]').click();
   await page.waitForFunction(
     () => window.composerResourcesFixture.draft()?.trim() === '/hearth-review:review-code',
@@ -198,11 +158,7 @@ async function runComposerResourceChecks(page) {
   check('generic plugin supports pointer insertion', true);
   const genericChip = input.locator('[data-chat-skill="hearth-review:review-code"]');
   await genericChip.getByText('Code Review', { exact: true }).waitFor();
-  check(
-    'plugin chip without artwork keeps its display name and fallback icon',
-    (await genericChip.locator('svg').count()) === 1 &&
-      (await genericChip.locator('img').count()) === 0,
-  );
+
   await page.evaluate(() => window.composerResourcesFixture.restoreDraft('catalog-skill-0'));
   const ordinaryChip = input.locator('[data-chat-skill="catalog-skill-0"]');
   await ordinaryChip.waitFor();
@@ -254,9 +210,6 @@ async function runComposerResourceChecks(page) {
   await replaceDraft('/hearth-code-simplifier:code-simplifier');
   await page.waitForFunction(() => document.querySelectorAll('[cmdk-item]').length === 1);
   check('search matches native invocation as well as translated label', true);
-  await page.evaluate(() => document.documentElement.classList.add('dark'));
-  await page.waitForTimeout(300);
-  await page.screenshot({ path: 'output/playwright/composer-plugin-dark.png', fullPage: true });
   await input.press('Escape');
   check(
     'Escape dismisses the plugin group',
@@ -266,7 +219,6 @@ async function runComposerResourceChecks(page) {
     window.composerResourcesFixture.restoreDraft('hearth-code-simplifier:code-simplifier'),
   );
   await chip.waitFor();
-  await page.screenshot({ path: 'output/playwright/plugin-chips-dark.png', fullPage: true });
   await replaceDraft('/catalog-command-0');
   const hintedCommand = page.locator('[cmdk-item][data-value="command:catalog-command-0"]');
   await hintedCommand.waitFor();

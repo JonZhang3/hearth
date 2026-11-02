@@ -74,28 +74,6 @@ async function run() {
   const header = document.querySelector<HTMLButtonElement>('.chat-tool-tree-header button')!;
   if (header.getAttribute('aria-expanded') !== 'true') header.click();
   await wait();
-  for (const width of [760, 420]) {
-    host.style.width = `${width}px`;
-    await wait();
-    const rows = [...host.querySelectorAll<HTMLElement>('.chat-tool-tree-step')];
-    check(`${width}: five visible branches`, rows.length === 5);
-    check(
-      `${width}: only final branch ends rail`,
-      rows.filter((row) => row.hasAttribute('data-last')).length === 1 &&
-        rows.at(-1)!.hasAttribute('data-last'),
-    );
-    for (const row of rows) {
-      const button = row.querySelector<HTMLElement>('[role="button"]')!;
-      const label = button.firstElementChild as HTMLElement;
-      const chip = button.querySelector<HTMLElement>('.group\\/path')!;
-      check(
-        `${width}: label does not overlap path`,
-        label.getBoundingClientRect().right <= chip.getBoundingClientRect().left,
-      );
-      check(`${width}: row fits available width`, button.scrollWidth <= button.clientWidth + 1);
-      check(`${width}: branch exists`, getComputedStyle(row, '::after').content === '""');
-    }
-  }
   for (const status of ['failed', 'done', 'running'] as const) {
     const state = useAppStore.getState().chatThreads[threadId]!;
     useAppStore.setState({

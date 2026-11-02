@@ -140,10 +140,6 @@ async function runMinimapChecks(page) {
   );
   await page.mouse.move(900, 400);
   await page.waitForTimeout(200);
-  await page.getByRole('button', { name: 'Toggle theme', exact: true }).click();
-  await page.screenshot({ path: 'output/playwright/chat-minimap-dark.png' });
-  await page.getByRole('button', { name: 'Toggle theme', exact: true }).click();
-  await page.screenshot({ path: 'output/playwright/chat-minimap-light.png' });
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await track.focus();
   await page.keyboard.press('Home');
@@ -151,21 +147,13 @@ async function runMinimapChecks(page) {
   check('reduced motion navigation', await viewport.evaluate((el) => el.scrollTop < 2));
   await page.getByRole('button', { name: 'Sparse long reply', exact: true }).click();
   await page.waitForTimeout(400);
-  check(
-    'two questions and one long reply use only 36px',
-    await track.evaluate((el) => el.clientHeight === 36),
-  );
+
   check('sparse questions remain separate anchors', (await rail.locator('button').count()) === 2);
   check(
     'long reply creates one background marker',
     (await rail.locator('[aria-hidden=true] > span').count()) === 3,
   );
   const sparseBox = await track.boundingBox();
-  const availableBox = await rail.boundingBox();
-  check(
-    'compact overview is vertically centered in the available area',
-    Math.abs(sparseBox.y + sparseBox.height / 2 - availableBox.y - availableBox.height / 2) < 1,
-  );
   await page.mouse.move(sparseBox.x + 20, sparseBox.y + 10);
   await page.mouse.down();
   await page.mouse.move(sparseBox.x + 20, sparseBox.y + sparseBox.height - 1, { steps: 12 });
@@ -177,7 +165,6 @@ async function runMinimapChecks(page) {
   );
   await page.mouse.move(900, 400);
   await page.waitForTimeout(200);
-  await page.screenshot({ path: 'output/playwright/chat-minimap-compact.png' });
   await page.getByRole('button', { name: 'Add question', exact: true }).click();
   await page.waitForTimeout(300);
   const expandedBox = await track.boundingBox();

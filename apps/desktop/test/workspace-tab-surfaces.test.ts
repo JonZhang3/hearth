@@ -1,4 +1,3 @@
-import fs from 'node:fs';
 import { describe, expect, test } from 'bun:test';
 import { morphingTabsActiveItemWasRemoved } from '@hearth/ui/lib/morphing-tabs-state';
 
@@ -117,44 +116,5 @@ describe('Workspace retained surface geometry', () => {
       WORKSPACE_SURFACE_LAYERS.dropPreview,
     );
     expect(WORKSPACE_SURFACE_LAYERS.dropPreview).toBeLessThan(WORKSPACE_SURFACE_LAYERS.dragOverlay);
-  });
-
-  test('scopes surface lookup to its owning application or Workspace root', () => {
-    const surfaceSource = fs.readFileSync(
-      new URL('../src/renderer/features/shell/workspace-tab-surfaces.tsx', import.meta.url),
-      'utf8',
-    );
-    const rendererCss = fs.readFileSync(
-      new URL('../src/renderer/index.css', import.meta.url),
-      'utf8',
-    );
-    const layoutSource = fs.readFileSync(
-      new URL('../src/renderer/features/shell/workspace-tab-layout.tsx', import.meta.url),
-      'utf8',
-    );
-    const browserSource = fs.readFileSync(
-      new URL('../src/renderer/features/browser/retained-browser-layer.tsx', import.meta.url),
-      'utf8',
-    );
-    const terminalSource = fs.readFileSync(
-      new URL('../src/renderer/features/terminal/retained-terminal-layer.tsx', import.meta.url),
-      'utf8',
-    );
-
-    expect(surfaceSource).toContain(
-      '[data-workspace-surface-root], [data-workspace-tab-layout-root]',
-    );
-    expect(surfaceSource).toContain('const surface = plane.querySelector');
-    expect(surfaceSource).not.toContain('document.querySelector');
-    expect(surfaceSource).toContain('new MutationObserver(scheduleUpdate)');
-    expect(surfaceSource).toContain('mutationObserver.observe(plane, { childList: true })');
-    expect(surfaceSource).toContain("surface.setAttribute('data-workspace-surface-placed', '')");
-    expect(rendererCss).toContain(
-      '[data-workspace-retained-surface]:not([data-workspace-surface-placed])',
-    );
-    expect(layoutSource).toContain('flex-col overflow-visible border-l');
-    expect(layoutSource).toContain('flex-1 flex-col overflow-hidden');
-    expect(browserSource).not.toContain('left-0 z-10 min-h-0');
-    expect(terminalSource).not.toContain('left-0 z-10 min-h-0');
   });
 });

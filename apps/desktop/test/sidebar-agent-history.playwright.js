@@ -120,13 +120,9 @@ async function runSidebarHistoryChecks(page) {
       .getByTestId('history-scroll')
       .evaluate((element) => element.scrollWidth <= element.clientWidth),
   );
-  await page.screenshot({ path: 'output/playwright/sidebar-history-end.png' });
   await collapse.click();
   await expand.click();
   await collapse.scrollIntoViewIfNeeded();
-  await page.screenshot({ path: 'output/playwright/sidebar-history-expanded.png' });
-  await page.evaluate(() => document.documentElement.classList.add('dark'));
-  await page.screenshot({ path: 'output/playwright/sidebar-history-dark.png' });
   await page.reload();
   await expand.waitFor();
   await expand.click();

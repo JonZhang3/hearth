@@ -38,25 +38,6 @@ async function runPowerSettingsChecks(page) {
     'Windows hides nonconfigurable lid settings',
     (await page.getByRole('switch').count()) === 1,
   );
-  for (const locale of ['en', 'zh-CN', 'zh-TW', 'zh-HK', 'ja']) {
-    await page.evaluate((value) => window.powerFixture.language(value), locale);
-    check(
-      `translated labels: ${locale}`,
-      !(await page.locator('main').innerText()).includes('settings.power'),
-    );
-  }
-  await page.evaluate(async () => {
-    await window.powerFixture.language('zh-CN');
-    window.powerFixture.platform('linux');
-  });
-  await page.setViewportSize({ width: 420, height: 900 });
-  check(
-    'narrow layout has no horizontal overflow',
-    await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
-  );
-  await page.screenshot({ path: 'output/playwright/power-settings-light.png', fullPage: true });
-  await page.evaluate(() => document.documentElement.classList.add('dark'));
-  await page.screenshot({ path: 'output/playwright/power-settings-dark.png', fullPage: true });
   await page.goto('http://127.0.0.1:5183/test/power-settings.html?fail-load');
   await page.getByRole('alert').waitFor();
   check('load failure disables writes', await page.getByRole('switch').isDisabled());

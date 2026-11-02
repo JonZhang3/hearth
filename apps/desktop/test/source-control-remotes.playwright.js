@@ -139,7 +139,6 @@ async function checkSourceControlRemotes(page) {
   );
   await page.evaluate(() => window.sourceActionsFixture.failRemote(false));
   await page.setViewportSize({ width: 420, height: 740 });
-  await page.screenshot({ path: 'output/playwright/source-control-push-to.png' });
   check(
     'dialog fits narrow viewport',
     await dialog.evaluate((element) => element.getBoundingClientRect().right <= innerWidth),

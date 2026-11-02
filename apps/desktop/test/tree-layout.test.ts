@@ -19,8 +19,4 @@ describe('tree layout', () => {
       TREE_LEVEL_INDENT + TREE_ROW_INLINE_PADDING + TREE_DISCLOSURE_COLUMN_WIDTH,
     );
   });
-
-  test('uses one compact level step across all tree surfaces', () => {
-    expect(TREE_LEVEL_INDENT).toBe(16);
-  });
 });

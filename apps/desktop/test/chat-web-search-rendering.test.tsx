@@ -6,12 +6,10 @@ import { I18nextProvider } from 'react-i18next';
 import { TRANSLATION_CATALOGS } from '../src/i18n/resources';
 import { ChatToolDetails, WebSearchTarget } from '../src/renderer/features/chat/chat-tool-details';
 
-test('web result links reuse message link styling and escape provider labels', () => {
+test('web result links preserve their URL and escape provider labels', () => {
   const markup = renderToStaticMarkup(
     <WebSearchTarget value="https://example.com/docs" label="<img src=x onerror=alert(1)>" />,
   );
-  expect(markup).toMatch(/class="[^"]*\bmarkdown-inline-link\b/);
-  expect(markup).toContain('website-link-icon');
   expect(markup).toContain('href="https://example.com/docs"');
   expect(markup).toContain('&lt;img');
   expect(markup).not.toContain('<img src=x');

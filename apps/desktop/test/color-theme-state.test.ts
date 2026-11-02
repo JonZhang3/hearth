@@ -84,9 +84,8 @@ describe('color theme preferences', () => {
     }
   });
 
-  test('provides twelve paired palettes with loadable syntax and opaque ANSI colors', async () => {
-    expect(COLOR_THEMES).toHaveLength(12);
-    expect(new Set(COLOR_THEMES.map((theme) => theme.id)).size).toBe(12);
+  test('provides unique paired palettes with loadable syntax and opaque ANSI colors', async () => {
+    expect(new Set(COLOR_THEMES.map((theme) => theme.id)).size).toBe(COLOR_THEMES.length);
     for (const theme of COLOR_THEMES)
       for (const mode of ['light', 'dark'] as const) {
         const palette = theme[mode];

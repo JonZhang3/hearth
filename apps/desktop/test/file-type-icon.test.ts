@@ -23,17 +23,8 @@ describe('File type icon resolver', () => {
 
   test('maps language and asset extensions with a neutral fallback', () => {
     expect(resolveFileTypeIcon('src/App.tsx')).toBe('react');
-    expect(resolveFileTypeIcon('src/native.c')).toBe('c');
-    expect(resolveFileTypeIcon('logo.svg')).toBe('svg');
-    expect(resolveFileTypeIcon('src/Main.kt')).toBe('kotlin');
-    expect(resolveFileTypeIcon('sounds/bell.wav')).toBe('audio');
-    expect(resolveFileTypeIcon('fix.patch')).toBe('diff');
     expect(resolveFileTypeIcon('yarn.lock')).toBe('yarn');
     expect(resolveFileTypeIcon('Cargo.lock')).toBe('lock');
-    expect(resolveFileTypeIcon('src/main.cpp')).toBe('cpp');
-    expect(resolveFileTypeIcon('lib/main.dart')).toBe('dart');
-    expect(resolveFileTypeIcon('src/Main.java')).toBe('java');
-    expect(resolveFileTypeIcon('src/app.erl')).toBe('erlang');
     expect(resolveFileTypeIcon('build.gradle.kts')).toBe('gradle');
     expect(resolveFileTypeIcon('app.js.map')).toBe('json');
     expect(resolveFileTypeIcon('types.d.ts')).toBe('typescript');

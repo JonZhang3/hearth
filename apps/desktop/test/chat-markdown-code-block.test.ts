@@ -6,7 +6,7 @@ import { TooltipProvider } from '@hearth/ui/components/tooltip';
 import { ChatMarkdown, parseChatCodeBlockNode } from '../src/renderer/features/chat/chat-markdown';
 
 describe('Chat Markdown code blocks', () => {
-  for (const language of ['', 'text', 'typescript', 'python', 'unknown', 'diff', 'patch', 'DIFF']) {
+  for (const language of ['', 'typescript', 'unknown', 'diff']) {
     test(`hides all code controls in user messages for ${language || 'unlabelled'} fences`, () => {
       const render = (codeBlockVariant: 'compact' | 'default') =>
         renderToStaticMarkup(

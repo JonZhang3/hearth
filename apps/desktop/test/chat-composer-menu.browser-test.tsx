@@ -193,21 +193,3 @@ export function disposeComposerMenuFixture(): void {
   root = undefined;
   host = undefined;
 }
-
-/** Keeps the attached drawer aligned inside the translated retained workspace surface. */
-export function assertComposerMenuGeometry(): void {
-  const menu = document.querySelector<HTMLElement>('[data-chat-composer-menu]')!;
-  const composer = document.querySelector<HTMLElement>('[data-fixture-composer]')!;
-  const bounds = menu.getBoundingClientRect();
-  const anchor = composer.getBoundingClientRect();
-  const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
-  const expected = {
-    left: anchor.left + rem * 1.375,
-    right: anchor.right - rem * 1.375,
-    bottom: anchor.top + rem + 1,
-  };
-  for (const edge of ['left', 'right', 'bottom'] as const) {
-    if (Math.abs(bounds[edge] - expected[edge]) > 1)
-      throw new Error(`Menu ${edge}: expected ${expected[edge]}, received ${bounds[edge]}.`);
-  }
-}

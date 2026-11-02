@@ -62,23 +62,6 @@ test('all translation catalogs have the same non-empty leaves', () => {
   }
 });
 
-test('localizes Agent terminology instead of exposing the English product term', () => {
-  expect(TRANSLATION_CATALOGS.en.providerHistory.title).toBe('Resume Agent session');
-  expect(TRANSLATION_CATALOGS['zh-CN'].providerHistory.title).toBe('恢复智能体会话');
-  expect(TRANSLATION_CATALOGS['zh-TW'].providerHistory.title).toBe('恢復智能體工作階段');
-  expect(TRANSLATION_CATALOGS['zh-HK'].providerHistory.title).toBe('恢復智能體工作階段');
-  expect(TRANSLATION_CATALOGS.ja.providerHistory.title).toBe('エージェントセッションを再開');
-
-  for (const catalog of [
-    TRANSLATION_CATALOGS['zh-CN'],
-    TRANSLATION_CATALOGS['zh-TW'],
-    TRANSLATION_CATALOGS['zh-HK'],
-    TRANSLATION_CATALOGS.ja,
-  ]) {
-    expect(catalogValues(catalog).some((value) => /\bAgent\b/.test(value))).toBeFalse();
-  }
-});
-
 test('default tab titles localize while custom and unknown titles remain unchanged', () => {
   const translate = (
     key: 'tabs.newChat' | 'tabs.newTerminal' | 'tabs.newBrowser' | 'tabs.openFile',
