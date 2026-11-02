@@ -217,6 +217,29 @@ import { clearProviderSettingsSessionState } from '../features/settings/settings
 import { useSshWorkspaceState } from './ssh-workspace-state';
 import { shareChatText } from '../features/chat/chat-text-sharing';
 
+/** Repairs persisted navigation without treating an offline Workspace as deleted. */
+function reconcileApplicationProjects(
+  application: ApplicationSession,
+  projects: readonly ProjectWithWorkspaces[],
+): ApplicationSession {
+  const missingProject =
+    application.currentProjectId &&
+    !projects.some(({ project }) => project.id === application.currentProjectId);
+  const missingWorkspace =
+    application.currentWorkspaceId &&
+    !projects.some(({ workspaces }) =>
+      workspaces.some(({ id }) => id === application.currentWorkspaceId),
+    );
+  if (!missingProject && !missingWorkspace) return application;
+  return {
+    ...application,
+    currentProjectId: null,
+    currentWorkspaceId: null,
+    currentView: 'standalone-chat',
+    updatedAt: new Date().toISOString(),
+  };
+}
+
 export type TopLevelView = 'workbench' | 'settings';
 export type SettingsSection =
   | 'shortcuts'
@@ -4275,12 +4298,17 @@ export const useAppStore = create<AppStore>()((rawSet, get, api) => {
       if (workspaceLoadPromise) return workspaceLoadPromise;
       workspaceLoadPromise = (async () => {
         try {
-          const [projects, application, scriptRuns] = await Promise.all([
+          const [projects, savedApplication, scriptRuns] = await Promise.all([
             window.hearth.listProjects(),
             window.hearth.getApplicationSession(),
             window.hearth.scripts.listRuns(),
           ]);
+          const application = reconcileApplicationProjects(savedApplication, projects);
           set({ projects, application, scriptRuns });
+          if (application !== savedApplication) {
+            set({ selectedWorkspaceSessionId: undefined });
+            await window.hearth.updateApplicationSession(application);
+          }
           void refreshWorkspaceAgentSummaries();
           if (application.currentWorkspaceId) {
             const workspace = projects
@@ -4377,7 +4405,23 @@ export const useAppStore = create<AppStore>()((rawSet, get, api) => {
 
     applyProjectListMutation(projects, projectId) {
       markProjectMutation(projectId);
-      set({ projects });
+      const application = get().application;
+      const next = application && reconcileApplicationProjects(application, projects);
+      const liveIds = new Set(projects.flatMap(({ workspaces }) => workspaces.map(({ id }) => id)));
+      const selectingWorkspaceId = get().selectingWorkspaceId;
+      const selectionRemoved = selectingWorkspaceId && !liveIds.has(selectingWorkspaceId);
+      if (next !== application || selectionRemoved) ++workspaceMutationGeneration;
+      set((state) => ({
+        projects,
+        application: next,
+        selectingWorkspaceId: selectionRemoved ? undefined : selectingWorkspaceId,
+        workspaceSessions: Object.fromEntries(
+          Object.entries(state.workspaceSessions).filter(([id]) => liveIds.has(id as WorkspaceId)),
+        ),
+        selectedWorkspaceSessionId: liveIds.has(state.selectedWorkspaceSessionId as WorkspaceId)
+          ? state.selectedWorkspaceSessionId
+          : undefined,
+      }));
     },
 
     async loadWorkspaceProviders(workspace) {

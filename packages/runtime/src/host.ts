@@ -713,7 +713,7 @@ export class RuntimeHost {
             );
           const projects = await this.worktrees.removeProject(request.params.projectId);
           await this.files.closeWorkspaceResources(workspaceIds);
-          this.sessions.forgetWorkspaces(workspaceIds);
+          this.sessions.forgetWorkspaces(workspaceIds, request.params.projectId);
           this.navigation.forgetWorkspaces(workspaceIds);
           return projects;
         });

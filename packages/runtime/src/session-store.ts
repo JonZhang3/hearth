@@ -3,6 +3,7 @@ import {
   WorkspaceSessionSchema,
   type GitRefChange,
   type ApplicationSession,
+  type ProjectId,
   type ThreadId,
   type WorkspaceDirtyDraftRef,
   type WorkspaceId,
@@ -146,11 +147,25 @@ export class SessionSnapshotStore {
   }
 
   /** Drops removed Workspace snapshots so a later debounced flush cannot recreate stale state. */
-  forgetWorkspaces(workspaceIds: readonly WorkspaceId[]): void {
+  forgetWorkspaces(workspaceIds: readonly WorkspaceId[], removedProjectId?: ProjectId): void {
     for (const workspaceId of workspaceIds) {
       this.workspaceSessions.delete(workspaceId);
       this.chatThreadsByWorkspace?.delete(workspaceId);
       this.dirtyWorkspaceIds.delete(workspaceId);
+    }
+    const application = this.getApplication();
+    if (
+      (application.currentWorkspaceId && workspaceIds.includes(application.currentWorkspaceId)) ||
+      (removedProjectId && application.currentProjectId === removedProjectId)
+    ) {
+      this.updateApplication({
+        ...application,
+        currentProjectId: null,
+        currentWorkspaceId: null,
+        currentView: 'standalone-chat',
+        updatedAt: new Date().toISOString(),
+      });
+      this.flush();
     }
   }
 

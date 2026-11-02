@@ -1,14 +1,50 @@
 import { describe, expect, test } from 'bun:test';
 import {
   WorkspaceIdSchema,
+  ProjectIdSchema,
   ThreadIdSchema,
   type ApplicationSession,
   type WorkspaceSession,
 } from '@hearth/contracts';
-import { createWorkspaceSession, insertWorkspacePreviewTab } from '@hearth/core';
+import {
+  createApplicationSession,
+  createWorkspaceSession,
+  insertWorkspacePreviewTab,
+} from '@hearth/core';
 import { SessionSnapshotStore } from './session-store';
 
 describe('session snapshot store', () => {
+  test('removal durably clears selected navigation but preserves unrelated selection', () => {
+    const workspaceId = WorkspaceIdSchema.parse('removed');
+    const projectId = ProjectIdSchema.parse('removed-project');
+    let persisted: ApplicationSession = {
+      ...createApplicationSession(),
+      currentProjectId: projectId,
+      currentWorkspaceId: workspaceId,
+    };
+    const store = new SessionSnapshotStore({
+      getApplicationSession: () => persisted,
+      saveApplicationSession: (session: ApplicationSession) => {
+        persisted = session;
+      },
+      saveWorkspaceSessions: () => undefined,
+    } as never);
+    try {
+      store.forgetWorkspaces([WorkspaceIdSchema.parse('unrelated')]);
+      expect(store.getApplication().currentWorkspaceId).toBe(workspaceId);
+      store.forgetWorkspaces([workspaceId], projectId);
+      expect(persisted).toMatchObject({
+        currentProjectId: null,
+        currentWorkspaceId: null,
+        currentView: 'standalone-chat',
+      });
+      store.updateApplication({ ...persisted, currentProjectId: projectId });
+      store.forgetWorkspaces([], projectId);
+      expect(persisted.currentProjectId).toBeNull();
+    } finally {
+      store.close();
+    }
+  });
   test('Chat references seed once and follow unsaved updates, adoption and Workspace removal', () => {
     const firstId = WorkspaceIdSchema.parse('first');
     const secondId = WorkspaceIdSchema.parse('second');
@@ -34,6 +70,7 @@ describe('session snapshot store', () => {
       getWorkspaceSession: (id: typeof firstId) =>
         persisted.find((item) => item.workspaceId === id),
       saveWorkspaceSessions: () => undefined,
+      getApplicationSession: () => undefined,
     } as never);
     try {
       // Seed from the latest memory snapshot even while the durable snapshot still has its tab.
@@ -59,6 +96,7 @@ describe('session snapshot store', () => {
       listWorkspaceSessions: () => [],
       getWorkspaceSession: () => undefined,
       saveWorkspaceSessions: () => undefined,
+      getApplicationSession: () => undefined,
     } as never);
     try {
       expect(store.listOpenChatThreadIds().size).toBe(0);

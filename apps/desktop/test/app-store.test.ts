@@ -5991,6 +5991,75 @@ describe('Renderer application store', () => {
       }
     });
 
+  for (const currentView of ['workspace', 'standalone-chat'] as const)
+    test(`repairs deleted Workspace navigation at startup from ${currentView} without reads or retries`, async () => {
+      const previous = globalThis.window;
+      const project = terminalProject();
+      const workspace = project.workspaces[0]!;
+      let saved: ApplicationSession = {
+        schemaVersion: 1,
+        currentProjectId: project.project.id,
+        currentWorkspaceId: workspace.id,
+        currentView,
+        standaloneChatStatus: 'placeholder',
+        updatedAt: new Date(0).toISOString(),
+      };
+      let reads = 0;
+      let retries = 0;
+      Object.defineProperty(globalThis, 'window', {
+        configurable: true,
+        value: {
+          setTimeout: () => {
+            retries++;
+            return 1;
+          },
+          clearTimeout: () => undefined,
+          hearth: {
+            listProjects: async () => [],
+            refreshProjects: async () => [],
+            getApplicationSession: async () => saved,
+            updateApplicationSession: async (value: ApplicationSession) => (saved = value),
+            getWorkspaceSession: async () => {
+              reads++;
+              throw new Error('WORKSPACE_NOT_FOUND');
+            },
+            getAgentNavigationSnapshot: async () => ({
+              runtimeInstanceId: 'repair',
+              sequence: 0,
+              items: [],
+            }),
+            getAgentHistory: async () => ({ items: [], nextCursor: null }),
+            scripts: { listRuns: async () => [] },
+          },
+        },
+      });
+      try {
+        useAppStore.setState({
+          projects: [project],
+          application: saved,
+          workspaceSession: createWorkspaceSession(workspace.id),
+        });
+        useAppStore.getState().applyProjectListMutation([], project.project.id);
+        expect(useAppStore.getState().application?.currentWorkspaceId).toBeNull();
+        expect(useAppStore.getState().workspaceSession).toBeUndefined();
+        expect(useAppStore.getState().workspaceSessions[workspace.id]).toBeUndefined();
+        await useAppStore.getState().initializeWorkspace();
+        expect(saved).toMatchObject({
+          currentProjectId: null,
+          currentWorkspaceId: null,
+          currentView: 'standalone-chat',
+        });
+        expect(useAppStore.getState().workspaceLoading).toBe(false);
+        expect(useAppStore.getState().workspaceError).toBeUndefined();
+        await useAppStore.getState().initializeWorkspace();
+        expect(reads).toBe(0);
+        expect(retries).toBe(0);
+      } finally {
+        if (previous === undefined) delete (globalThis as { window?: Window }).window;
+        else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
+      }
+    });
+
   test('finishes initial Workspace loading before the background Project refresh', async () => {
     const previous = globalThis.window;
     const initialProject = terminalProject();
