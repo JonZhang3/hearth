@@ -48,8 +48,15 @@ if (!Object.hasOwn(fixtures, name)) {
     app.exit(error ? 1 : 0);
   }
 
-  // Clean up after Electron releases its temporary profile.
-  app.on('quit', () => rmSync(directory, { recursive: true, force: true }));
+  // Windows may still hold profile files during quit. Cleanup must not throw
+  // into Electron's uncaught-exception dialog or replace the fixture result.
+  app.on('quit', () => {
+    try {
+      rmSync(directory, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+    } catch (error) {
+      console.warn(`Could not remove temporary UI fixture profile: ${directory}`, error);
+    }
+  });
   app
     .whenReady()
     .then(async () => {

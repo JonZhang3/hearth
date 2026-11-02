@@ -10,7 +10,7 @@ import { AppViewSurfaces } from './app-view-surfaces';
 import { lazy, Suspense, memo, useCallback, useEffect, useRef, useState } from 'react';
 import { scheduleGpuEffectWarmup } from './gpu-effect-warmup';
 import { loadSettingsPage, scheduleSettingsPreload } from './features/settings/settings-loader';
-import { WindowsHeader } from './features/shell/windows-header';
+import { WindowsHeader, type WindowsHeaderSidebar } from './features/shell/windows-header';
 
 const SettingsPage = lazy(() =>
   loadSettingsPage().then((module) => ({ default: module.SettingsPage })),
@@ -38,6 +38,7 @@ function dismissStartupSplash(): void {
 export function App() {
   const { t } = useTranslation();
   const activeView = useAppStore((state) => state.activeView);
+  const [windowsSidebar, setWindowsSidebar] = useState<WindowsHeaderSidebar>();
   const workspaceLoading = useAppStore((state) => state.workspaceLoading);
   const warmupScheduled = useRef(false);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -78,11 +79,20 @@ export function App() {
 
   return (
     <>
-      {window.hearth.getPlatform() === 'win32' ? <WindowsHeader /> : null}
+      {window.hearth.getPlatform() === 'win32' ? (
+        <WindowsHeader sidebar={activeView === 'workbench' ? windowsSidebar : undefined} />
+      ) : null}
       <AppViewSurfaces
         settingsOpen={activeView === 'settings'}
         className={window.hearth.getPlatform() === 'win32' ? 'windows-app-content' : undefined}
-        workbench={<RetainedWorkspaceShell onOpenSearch={openSearch} />}
+        workbench={
+          <RetainedWorkspaceShell
+            onOpenSearch={openSearch}
+            onSidebarChange={
+              window.hearth.getPlatform() === 'win32' ? setWindowsSidebar : undefined
+            }
+          />
+        }
         settings={(onReady) => (
           <Suspense fallback={null}>
             <SettingsPage onReady={onReady} />

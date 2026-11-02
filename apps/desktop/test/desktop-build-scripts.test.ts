@@ -4,8 +4,80 @@ import { createHash } from 'node:crypto';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runInNewContext } from 'node:vm';
+import { EventEmitter } from 'node:events';
 
 const desktopRoot = fileURLToPath(new URL('../', import.meta.url));
+
+describe('DOM fixture exit cleanup', () => {
+  for (const result of ['PASS', 'FAIL']) {
+    for (const locked of [false, true]) {
+      test(`${result} keeps its exit status when the profile is ${locked ? 'locked' : 'available'}`, async () => {
+        const directory = path.resolve('fixture-temp/hearth-ui-fixture-owned');
+        const removals: string[] = [];
+        const warnings: unknown[][] = [];
+        const exitErrors: unknown[] = [];
+        const exits: number[] = [];
+        const app = Object.assign(new EventEmitter(), {
+          setName() {},
+          setPath() {},
+          whenReady: () => Promise.resolve(),
+          exit(code: number) {
+            exits.push(code);
+            try {
+              app.emit('quit');
+            } catch (error) {
+              exitErrors.push(error);
+              throw error;
+            }
+          },
+        });
+        class Window extends EventEmitter {
+          webContents = new EventEmitter();
+          isDestroyed() {
+            return false;
+          }
+          destroy() {
+            this.emit('closed');
+          }
+          async loadURL() {
+            for (const handler of this.webContents.listeners('console-message'))
+              await handler({ message: `HEADER_TOOLBAR:${result}` });
+          }
+        }
+        runInNewContext(
+          readFileSync(path.join(desktopRoot, 'test/browser-fixture.electron.cjs'), 'utf8'),
+          {
+            process: { argv: ['electron', 'fixture', 'header-toolbar'], env: {} },
+            console: { log() {}, error() {}, warn: (...args: unknown[]) => warnings.push(args) },
+            setTimeout: () => 1,
+            clearTimeout() {},
+            require: (name: string) => {
+              if (name === 'electron') return { app, BrowserWindow: Window };
+              if (name === 'node:path') return path;
+              if (name === 'node:os') return { tmpdir: () => path.dirname(directory) };
+              if (name === 'node:fs')
+                return {
+                  mkdtempSync: () => directory,
+                  rmSync: (target: string) => {
+                    removals.push(target);
+                    if (locked)
+                      throw Object.assign(new Error('Profile is still in use'), { code: 'EPERM' });
+                  },
+                };
+              throw new Error(`Unexpected module: ${name}`);
+            },
+          },
+        );
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        expect(exits).toEqual([result === 'PASS' ? 0 : 1]);
+        expect(exitErrors).toEqual([]);
+        expect(removals).toEqual([directory]);
+        expect(warnings).toHaveLength(locked ? 1 : 0);
+        if (locked) expect(String(warnings[0]![0])).toContain(directory);
+      });
+    }
+  }
+});
 
 describe('macOS signing compatibility', () => {
   for (const [identity, qualifier] of [

@@ -1,8 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from '@hearth/ui/components/toast';
+import { Button } from '@hearth/ui/components/button';
 import { HugeiconsIcon } from '@hugeicons/react';
-import { MoreHorizontalIcon } from '@hugeicons/core-free-icons';
+import {
+  MoreHorizontalIcon,
+  PanelLeftCloseIcon,
+  PanelLeftOpenIcon,
+} from '@hugeicons/core-free-icons';
 import { WINDOWS_MENU_IDS, type WindowsMenuRequestId } from '../../../window-chrome';
 
 /** CSS color tokens may use OKLCH; native chrome needs an sRGB hex color. */
@@ -92,12 +97,15 @@ export function useWindowsHeader(header: RefObject<HTMLElement | null>): void {
   }, [header]);
 }
 
-export function WindowsHeader() {
+export type WindowsHeaderSidebar = { open: boolean; onToggle: () => void };
+
+export function WindowsHeader({ sidebar }: { sidebar?: WindowsHeaderSidebar }) {
   const { t } = useTranslation();
   const header = useRef<HTMLElement>(null);
   const safeArea = useRef<HTMLDivElement>(null);
   const menuBar = useRef<HTMLElement>(null);
   const compactButton = useRef<HTMLButtonElement>(null);
+  const sidebarButton = useRef<HTMLButtonElement>(null);
   const focusAfterLayout = useRef(false);
   const [compact, setCompact] = useState(false);
   const buttons = useRef<Array<HTMLButtonElement | null>>([]);
@@ -113,9 +121,17 @@ export function WindowsHeader() {
     const measure = () => {
       const style = getComputedStyle(area);
       const available =
-        area.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+        area.clientWidth -
+        parseFloat(style.paddingLeft) -
+        parseFloat(style.paddingRight) -
+        (sidebarButton.current
+          ? sidebarButton.current.getBoundingClientRect().width + parseFloat(style.columnGap)
+          : 0);
       const next = nav.getBoundingClientRect().width > available;
-      if (next !== wasCompact && area.contains(document.activeElement))
+      if (
+        next !== wasCompact &&
+        (nav.contains(document.activeElement) || document.activeElement === compactButton.current)
+      )
         focusAfterLayout.current = true;
       wasCompact = next;
       setCompact(next);
@@ -125,7 +141,7 @@ export function WindowsHeader() {
     observer.observe(nav);
     measure();
     return () => observer.disconnect();
-  }, []);
+  }, [Boolean(sidebar)]);
 
   useLayoutEffect(() => {
     if (!focusAfterLayout.current) return;
@@ -152,7 +168,10 @@ export function WindowsHeader() {
   useEffect(() => {
     let altOnly = false;
     const toggleMenuFocus = () => {
-      if (header.current?.contains(document.activeElement)) {
+      if (
+        menuBar.current?.contains(document.activeElement) ||
+        (compactButton.current !== null && document.activeElement === compactButton.current)
+      ) {
         previousFocus.current?.focus();
         return;
       }
@@ -214,6 +233,24 @@ export function WindowsHeader() {
         ref={safeArea}
         className="windows-header-safe-area relative flex h-full items-center gap-1 overflow-hidden px-2"
       >
+        {sidebar ? (
+          <Button
+            ref={sidebarButton}
+            data-slot="sidebar-trigger"
+            variant="ghost"
+            size="icon-sm"
+            className="window-no-drag shrink-0 text-muted-foreground aria-expanded:not-hover:not-active:bg-transparent aria-expanded:not-hover:not-active:text-muted-foreground"
+            aria-label={t('navigation.toggleSidebar')}
+            aria-expanded={sidebar.open}
+            onClick={sidebar.onToggle}
+          >
+            <HugeiconsIcon
+              // Hugeicons' left Open arrow points left (collapse); Close points right (expand).
+              icon={sidebar.open ? PanelLeftOpenIcon : PanelLeftCloseIcon}
+              aria-hidden="true"
+            />
+          </Button>
+        ) : null}
         {compact ? (
           <button
             ref={compactButton}

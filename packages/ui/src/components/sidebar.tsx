@@ -19,7 +19,7 @@ import {
 import { Skeleton } from '@hearth/ui/components/skeleton';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@hearth/ui/components/tooltip';
 import { HugeiconsIcon } from '@hugeicons/react';
-import { SidebarLeftIcon } from '@hugeicons/core-free-icons';
+import { PanelLeftCloseIcon, PanelLeftOpenIcon } from '@hugeicons/core-free-icons';
 
 const SIDEBAR_WIDTH = '16rem';
 const SIDEBAR_WIDTH_MOBILE = '18rem';
@@ -226,7 +226,8 @@ function Sidebar({
 }
 
 function SidebarTrigger({ className, onClick, ...props }: React.ComponentProps<typeof Button>) {
-  const { toggleSidebar } = useSidebar();
+  const { toggleSidebar, isMobile, open, openMobile } = useSidebar();
+  const expanded = isMobile ? openMobile : open;
 
   return (
     <Button
@@ -241,7 +242,11 @@ function SidebarTrigger({ className, onClick, ...props }: React.ComponentProps<t
       }}
       {...props}
     >
-      <HugeiconsIcon icon={SidebarLeftIcon} data-icon="inline-start" />
+      <HugeiconsIcon
+        // Hugeicons' left Open arrow points left (collapse); Close points right (expand).
+        icon={expanded ? PanelLeftOpenIcon : PanelLeftCloseIcon}
+        data-icon="inline-start"
+      />
       <span className="sr-only">Toggle Sidebar</span>
     </Button>
   );

@@ -1,5 +1,6 @@
 import { useGitHubState } from '../github/github-state';
 import { HeaderToolbarAction } from './header-toolbar';
+import type { WindowsHeaderSidebar } from './windows-header';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@hearth/ui/components/tooltip';
 import { HostEnvironmentContext } from '@hearth/ui/lib/host-environment';
 import { tabSurfaces, tabTargetKey } from '../detached-tabs/tab-hosts';
@@ -36,7 +37,8 @@ import {
   Files01Icon,
   GitMergeIcon,
   Globe02Icon,
-  SidebarRightIcon,
+  PanelRightCloseIcon,
+  PanelRightOpenIcon,
 } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import {
@@ -279,9 +281,18 @@ const GitHubTasks = lazy(() =>
   import('../github/github-tasks').then((module) => ({ default: module.GitHubTasks })),
 );
 
-function WorkspaceSidebarShortcut() {
-  const { toggleSidebar } = useSidebar();
+function WorkspaceSidebarShortcut({
+  onSidebarChange,
+}: {
+  onSidebarChange?: (sidebar: WindowsHeaderSidebar) => void;
+}) {
+  const { toggleSidebar, isMobile, open, openMobile } = useSidebar();
   const active = useAppStore((state) => state.activeView === 'workbench');
+
+  // The titlebar sits outside the provider; use the same state and action as its shortcuts.
+  useLayoutEffect(() => {
+    onSidebarChange?.({ open: isMobile ? openMobile : open, onToggle: toggleSidebar });
+  }, [onSidebarChange, isMobile, openMobile, open, toggleSidebar]);
 
   useShortcutHandler('view.toggleSidebar', () => {
     if (!active) return false;
@@ -348,7 +359,13 @@ function ActiveRetainedTerminalLayer({
 }
 
 /** Composes Project navigation, recoverable placeholder tabs, and Workspace tools. */
-export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
+export function WorkspaceShell({
+  onOpenSearch,
+  onSidebarChange,
+}: {
+  onOpenSearch(): void;
+  onSidebarChange?: (sidebar: WindowsHeaderSidebar) => void;
+}) {
   const { t } = useTranslation();
   const tasksOpen = useGitHubState((state) => state.tasksOpen);
   const activeView = useAppStore((state) => state.activeView);
@@ -376,6 +393,7 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
   const model = useWorkspaceModel();
   const [providerHistoryGroupId, setProviderHistoryGroupId] = useState<WorkspaceTabGroupId>();
   const isMac = window.hearth.getPlatform() === 'darwin';
+  const isWindows = window.hearth.getPlatform() === 'win32';
   const [windowFullScreen, setWindowFullScreen] = useState(false);
   const standalone = model.application?.currentView === 'standalone-chat';
   const fileWatchNeeded = workspaceNeedsFileWatch(model.workspaceSession);
@@ -600,12 +618,12 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
         !sidebarOpen ? (
           <div className={macTitlebarStartContentClass(windowFullScreen)} aria-hidden="true" />
         ) : null
-      ) : (
+      ) : isWindows ? null : (
         <div className="window-no-drag px-1">
           <SidebarTrigger aria-label={t('navigation.toggleSidebar')} />
         </div>
       ),
-    [isMac, sidebarOpen, t, windowFullScreen],
+    [isMac, isWindows, sidebarOpen, t, windowFullScreen],
   );
   const endContent = useMemo(
     () => (
@@ -684,7 +702,7 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
         <HeaderToolbarAction
           id="sidebar"
           order={5}
-          icon={SidebarRightIcon}
+          icon={workspaceSidebarVisible ? PanelRightCloseIcon : PanelRightOpenIcon}
           label={t(
             model.workspaceSession?.sidebar.visible ? 'workspace.hideTools' : 'workspace.showTools',
           )}
@@ -717,7 +735,10 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
             size="icon-sm"
             onClick={() => void model.setSidebarVisible(!model.workspaceSession?.sidebar.visible)}
           >
-            <HugeiconsIcon icon={SidebarRightIcon} data-icon="inline-start" />
+            <HugeiconsIcon
+              icon={workspaceSidebarVisible ? PanelRightCloseIcon : PanelRightOpenIcon}
+              data-icon="inline-start"
+            />
           </Button>
         </HeaderToolbarAction>
       </>
@@ -1009,7 +1030,7 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
         {retainedContent}
       </WorkspaceSurfacePlane>
       {!standalone && !tasksOpen ? browserFloatingOverlay : null}
-      <WorkspaceSidebarShortcut />
+      <WorkspaceSidebarShortcut onSidebarChange={onSidebarChange} />
       <WorkspaceSidebar
         isMac={isMac}
         projects={model.projects}
@@ -1070,7 +1091,7 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
             >
               {(!model.currentWorkspace || standalone) && (
                 <div className="window-drag-region pointer-events-none absolute inset-x-0 top-0 z-20 flex h-10 items-center px-1">
-                  {!isMac && (
+                  {!isMac && !isWindows && (
                     <div className="window-no-drag pointer-events-auto">
                       <SidebarTrigger aria-label={t('navigation.toggleSidebar')} />
                     </div>
