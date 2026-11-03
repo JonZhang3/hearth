@@ -181,7 +181,7 @@ export function HeaderToolbar({ children }: { children: ReactNode }) {
                 </Button>
               </TooltipTrigger>
             </ContextMenuTrigger>
-            <TooltipContent>{t('common.moreActions')}</TooltipContent>
+            <TooltipContent side="bottom">{t('common.moreActions')}</TooltipContent>
           </Tooltip>
           <ContextMenuContent
             side="left"

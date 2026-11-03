@@ -220,7 +220,7 @@ export function ScriptsControl({
                   </TooltipTrigger>
                 </MorphPopoverTrigger>
                 {layout === 'toolbar' && !menuOpen && (
-                  <TooltipContent>{t('scripts.title')}</TooltipContent>
+                  <TooltipContent side="bottom">{t('scripts.title')}</TooltipContent>
                 )}
               </Tooltip>
               <MorphPopoverContent align="end" sideOffset={6} className="w-80 overflow-y-auto p-1">

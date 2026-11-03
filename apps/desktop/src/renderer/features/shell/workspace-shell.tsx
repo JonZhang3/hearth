@@ -658,7 +658,7 @@ export function WorkspaceShell({
                   <HugeiconsIcon icon={SmartPhone01Icon} aria-hidden="true" />
                 </Button>
               </TooltipTrigger>
-              <TooltipContent>{t('simulator.title')}</TooltipContent>
+              <TooltipContent side="bottom">{t('simulator.title')}</TooltipContent>
             </Tooltip>
           </HeaderToolbarAction>
         )}
@@ -695,7 +695,7 @@ export function WorkspaceShell({
                   <HugeiconsIcon icon={tool.icon} aria-hidden="true" />
                 </Button>
               </TooltipTrigger>
-              <TooltipContent>{t(tool.labelKey)}</TooltipContent>
+              <TooltipContent side="bottom">{t(tool.labelKey)}</TooltipContent>
             </Tooltip>
           </HeaderToolbarAction>
         ))}
