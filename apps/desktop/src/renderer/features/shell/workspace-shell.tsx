@@ -536,15 +536,34 @@ export function WorkspaceShell({
     currentProjectEntry?.hostBindings?.find(
       (binding) => binding.id === model.currentWorkspace?.bindingId,
     )?.host.kind !== 'ssh';
-  const devicesVisible =
-    model.workspaceSession?.tabs.some(
+  const visibleDeviceTabs =
+    model.workspaceSession?.tabs.filter(
       (tab) =>
         tab.kind === 'simulator' &&
         ((workspaceSidebarVisible && model.workspaceSession!.sidebar.tabIds.includes(tab.id)) ||
           visibleWorkspaceTabIds(model.workspaceSession!, !standalone, hiddenTabIds).includes(
             tab.id,
           )),
-    ) ?? false;
+    ) ?? [];
+  const visibleDeviceTab =
+    visibleDeviceTabs.find(
+      (tab) => tab.kind === 'simulator' && tab.threadId === (deviceThreadId ?? null),
+    ) ??
+    visibleDeviceTabs.find((tab) => tab.id === model.workspaceSession?.activeTabId) ??
+    visibleDeviceTabs[0];
+  const devicesVisible = Boolean(visibleDeviceTab);
+  const toggleSimulator = useCallback(() => {
+    if (visibleDeviceTab) void model.closeTab(visibleDeviceTab.id, false, workspaceId);
+    else void useAppStore.getState().openSimulatorTab(deviceThreadId);
+  }, [visibleDeviceTab, model.closeTab, workspaceId, deviceThreadId]);
+  const toggleSidebarTool = useCallback(
+    (tool: WorkspaceSidebarTool) => {
+      if (workspaceSidebarVisible && model.workspaceSession?.sidebar.openTools.includes(tool))
+        void model.closeSidebarTool(tool);
+      else void model.setSidebarTool(tool);
+    },
+    [workspaceSidebarVisible, model.workspaceSession, model.closeSidebarTool, model.setSidebarTool],
+  );
 
   const sourceControlUnavailable = model.currentProject?.vcs === 'none';
   /** Reveals the active File tab only while File Explorer is the visible Sidebar surface. */
@@ -643,7 +662,7 @@ export function WorkspaceShell({
             label={t('simulator.title')}
             icon={SmartPhone01Icon}
             selected={devicesVisible}
-            onSelect={() => void useAppStore.getState().openSimulatorTab(deviceThreadId)}
+            onSelect={toggleSimulator}
           >
             <Tooltip>
               <TooltipTrigger asChild>
@@ -653,7 +672,7 @@ export function WorkspaceShell({
                   aria-expanded={devicesVisible}
                   variant="toggle"
                   size="icon-sm"
-                  onClick={() => void useAppStore.getState().openSimulatorTab(deviceThreadId)}
+                  onClick={toggleSimulator}
                 >
                   <HugeiconsIcon icon={SmartPhone01Icon} aria-hidden="true" />
                 </Button>
@@ -674,7 +693,7 @@ export function WorkspaceShell({
               workspaceSidebarVisible &&
               Boolean(model.workspaceSession?.sidebar.openTools.includes(tool.id))
             }
-            onSelect={() => void model.setSidebarTool(tool.id)}
+            onSelect={() => toggleSidebarTool(tool.id)}
           >
             <Tooltip>
               <TooltipTrigger asChild>
@@ -690,7 +709,7 @@ export function WorkspaceShell({
                     workspaceSidebarVisible &&
                     Boolean(model.workspaceSession?.sidebar.openTools.includes(tool.id))
                   }
-                  onClick={() => void model.setSidebarTool(tool.id)}
+                  onClick={() => toggleSidebarTool(tool.id)}
                 >
                   <HugeiconsIcon icon={tool.icon} aria-hidden="true" />
                 </Button>
@@ -745,12 +764,12 @@ export function WorkspaceShell({
     ),
     [
       model.currentProject,
-      model.setSidebarTool,
+      toggleSidebarTool,
       sourceControlUnavailable,
       workspaceSidebarVisible,
       model.setSidebarVisible,
       model.workspaceSession,
-      deviceThreadId,
+      toggleSimulator,
       localDevices,
       devicesVisible,
       t,

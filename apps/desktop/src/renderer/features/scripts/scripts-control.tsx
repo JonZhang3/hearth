@@ -161,7 +161,7 @@ export function ScriptsControl({
         selected={menuOpen}
         onSelect={() => {
           openingFocus.current = 'first';
-          setMenuOpen(true);
+          setMenuOpen((value) => !value);
         }}
       >
         {({ anchor }) => {

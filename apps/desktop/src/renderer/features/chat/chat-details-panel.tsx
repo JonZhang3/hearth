@@ -150,7 +150,7 @@ export function ChatDetailsLayout({
                         selected={wide ? expanded : popupOpen}
                         onSelect={() => {
                           if (wide) setExpanded((value) => !value);
-                          else setPopupOpen(true);
+                          else setPopupOpen((value) => !value);
                         }}
                       >
                         {({ anchor }) => {
