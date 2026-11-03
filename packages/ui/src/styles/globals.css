@@ -841,6 +841,38 @@
 
 /* Floating notifications inherit the presenting document's palette and typography. */
 .hearth-toaster {
+  --notification-surface: var(--foreground);
+  --notification-foreground: var(--background);
+  --notification-muted: color-mix(
+    in oklab,
+    var(--notification-foreground) 78%,
+    var(--notification-surface)
+  );
+  --notification-faint: color-mix(
+    in oklab,
+    var(--notification-foreground) 65%,
+    var(--notification-surface)
+  );
+  --notification-hover: color-mix(
+    in oklab,
+    var(--notification-foreground) 10%,
+    var(--notification-surface)
+  );
+  --notification-selected: color-mix(
+    in oklab,
+    var(--notification-foreground) 14%,
+    var(--notification-surface)
+  );
+  --notification-active: color-mix(
+    in oklab,
+    var(--notification-foreground) 18%,
+    var(--notification-surface)
+  );
+  /* Status colors match the inverted surface rather than the surrounding document. */
+  --notification-success: var(--color-emerald-400);
+  --notification-error: oklch(0.78 0.14 25);
+  --notification-warning: oklch(0.837 0.128 66.29);
+  --notification-info: oklch(0.78 0.12 250);
   position: fixed;
   z-index: 100;
   inset-inline: 16px;
@@ -851,23 +883,31 @@
   -webkit-app-region: no-drag;
 }
 
+.dark .hearth-toaster {
+  --notification-success: var(--color-emerald-600);
+  --notification-error: oklch(0.52 0.2 27);
+  --notification-warning: oklch(0.47 0.157 37.304);
+  --notification-info: oklch(0.48 0.15 250);
+}
+
 .hearth-toast-stack {
   position: relative;
-  width: min(560px, 100%);
+  width: min(440px, 100%);
   margin: 0 auto;
   padding: 0;
   list-style: none;
 }
 
 .hearth-toast {
-  --toast-color: var(--foreground);
+  --toast-color: var(--notification-foreground);
+  background: var(--notification-surface);
+  color: var(--notification-foreground);
   position: absolute;
   inset-inline: 0;
   top: 0;
   width: max-content;
   max-width: 100%;
   margin-inline: auto;
-  border-radius: 999px;
   transform-origin: top center;
 }
 
@@ -879,23 +919,19 @@
   z-index: -1;
 }
 
-.hearth-toast[data-detailed="true"] {
-  border-radius: var(--radius-card);
-}
 .hearth-toast[data-type="success"] {
-  --toast-color: var(--success);
+  --toast-color: var(--notification-success);
 }
 .hearth-toast[data-type="error"] {
-  --toast-color: var(--danger-foreground);
+  --toast-color: var(--notification-error);
 }
 .hearth-toast[data-type="warning"] {
-  --toast-color: var(--warning-foreground);
+  --toast-color: var(--notification-warning);
 }
 .hearth-toast[data-type="info"] {
-  --toast-color: var(--info);
+  --toast-color: var(--notification-info);
 }
-.hearth-toast-icon,
-.hearth-toast-title {
+.hearth-toast-icon {
   color: var(--toast-color);
 }
 
@@ -903,9 +939,22 @@
   position: relative;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 10px 12px 10px 16px;
+  gap: 12px;
+  padding: 8px 8px 8px 14px;
   overflow-wrap: anywhere;
+}
+
+.hearth-toast[data-detailed="true"] .hearth-toast-content {
+  align-items: flex-start;
+  padding-block: 12px;
+}
+
+.hearth-toast[data-detailed="true"] .hearth-toast-icon {
+  margin-top: max(0px, calc((1.5em - 16px) / 2));
+}
+
+.hearth-toast[data-detailed="true"] .hearth-toast-close {
+  margin-top: calc((1.5em - 28px) / 2);
 }
 
 /* Keep actions reachable even when an error contains several screens of details. */
@@ -924,6 +973,42 @@
 
 .hearth-toast-action {
   max-width: 30%;
+}
+
+.hearth-toast-description {
+  color: var(--notification-muted);
+}
+
+/* Adapt the shared Button palette to the notification's inverted surface. */
+.hearth-toast [data-slot="button"] {
+  --foreground: var(--notification-foreground);
+  --muted-foreground: var(--notification-faint);
+  --state-hover: var(--notification-hover);
+  --state-active: var(--notification-active);
+  --secondary: var(--notification-selected);
+  --secondary-foreground: var(--notification-foreground);
+  --secondary-hover: var(--notification-hover);
+  --secondary-press: var(--notification-active);
+  --ring: var(--notification-foreground);
+}
+
+.hearth-toast-close {
+  transition-property:
+    color, background-color, border-color, box-shadow, scale, outline-color, opacity;
+}
+
+/* Keep the close target in the tab order and layout while reducing visual noise. */
+@media (hover: hover) and (pointer: fine) {
+  .hearth-toast[data-quiet-close="true"]:not(:hover):not(:focus-within) .hearth-toast-close {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hearth-toast-close {
+    transition: none;
+  }
 }
 
 /** Code surfaces override UI monospace labels, including nested highlighted code. */

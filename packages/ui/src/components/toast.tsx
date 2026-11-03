@@ -20,6 +20,7 @@ import {
 import { activeHostDocument, subscribeActiveHost } from '@hearth/ui/lib/host-environment';
 import { EASE_OUT, MOTION_MS } from '@hearth/ui/lib/ease';
 import { toast, toastStore, type ToastRecord } from '@hearth/ui/lib/toast-store';
+import { Button } from '@hearth/ui/components/button';
 
 export { toast };
 export type { ToastOptions, ToastId, ToastType } from '@hearth/ui/lib/toast-store';
@@ -37,6 +38,32 @@ const icons = {
   warning: Alert02Icon,
   info: InformationCircleIcon,
 };
+
+/** Exiting copies are visual only; the live region announces the latest record separately. */
+function ToastMessage({ record, reduced }: { record: ToastRecord; reduced: boolean }) {
+  const present = useIsPresent();
+  return (
+    <motion.div
+      data-toast-current={present}
+      aria-hidden={!present}
+      inert={!present}
+      style={present ? undefined : { position: 'absolute', inset: 0, pointerEvents: 'none' }}
+      initial={reduced ? false : { opacity: 0, y: 4, filter: 'blur(2px)' }}
+      animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
+      exit={{ opacity: 0, y: reduced ? 0 : -4, filter: reduced ? 'blur(0px)' : 'blur(2px)' }}
+      transition={{ duration: reduced ? 0 : MOTION_MS.base / 1000, ease: EASE_OUT }}
+    >
+      <div data-toast-title="" className="hearth-toast-title font-medium">
+        {record.title}
+      </div>
+      {record.description ? (
+        <div className="hearth-toast-description mt-1 whitespace-pre-wrap">
+          {record.description}
+        </div>
+      ) : null}
+    </motion.div>
+  );
+}
 
 function ToastCard({
   record,
@@ -65,7 +92,9 @@ function ToastCard({
     if (!element) return;
     const measure = () => {
       onSize(record.id, { width: element.offsetWidth, height: element.offsetHeight });
-      const title = element.querySelector<HTMLElement>('[data-toast-title]');
+      const title = element.querySelector<HTMLElement>(
+        '[data-toast-current="true"] [data-toast-title]',
+      );
       if (title)
         setMultiline(
           title.offsetHeight >
@@ -77,9 +106,17 @@ function ToastCard({
     const observer = new host.ResizeObserver(measure);
     observer.observe(element);
     return () => observer.disconnect();
-  }, [record.id, onSize]);
+  }, [record.id, record.revision, onSize]);
 
   const hidden = index > 0 && !expanded;
+  const duration = record.duration ?? 4000;
+  const quietClose =
+    record.type === 'success' &&
+    !record.description &&
+    !record.action &&
+    !multiline &&
+    Number.isFinite(duration) &&
+    duration > 0;
   return (
     <motion.li
       ref={ref}
@@ -89,7 +126,8 @@ function ToastCard({
       data-type={record.type}
       data-toast-id={record.id}
       data-detailed={!!record.description || multiline}
-      className="hearth-toast border border-edge bg-raised text-foreground shadow-overlay"
+      data-quiet-close={quietClose}
+      className="hearth-toast rounded-lg shadow-overlay"
       style={{
         zIndex: 3 - index,
         pointerEvents: hidden ? 'none' : 'auto',
@@ -98,17 +136,17 @@ function ToastCard({
         overflow: hidden ? 'hidden' : undefined,
       }}
       inert={hidden}
-      initial={{ opacity: 0, y: reduced ? 0 : -12, scale: reduced ? 1 : 0.96 }}
+      initial={{ opacity: 0, y: reduced ? 0 : -6, scale: reduced ? 1 : 0.98 }}
       animate={{ opacity: 1, y: offset, scale: reduced || expanded ? 1 : 1 - index * 0.04 }}
       exit={{
         opacity: 0,
-        y: reduced ? offset : offset - 8,
-        transition: { duration: MOTION_MS.fast / 1000 },
+        y: reduced ? offset : offset - 4,
+        transition: { duration: reduced ? 0 : MOTION_MS.fast / 1000 },
       }}
       transition={{
         duration: reduced ? 0 : MOTION_MS.slow / 1000,
         ease: EASE_OUT,
-        opacity: { duration: MOTION_MS.fast / 1000 },
+        opacity: { duration: reduced ? 0 : MOTION_MS.slow / 1000 },
       }}
       onKeyDown={(event) => {
         if (event.key !== 'Escape') return;
@@ -122,33 +160,31 @@ function ToastCard({
         className="hearth-toast-content"
         style={{ visibility: hidden ? 'hidden' : undefined }}
       >
-        <HugeiconsIcon
-          icon={icons[record.type]}
-          strokeWidth={2}
-          className="hearth-toast-icon size-5 shrink-0"
-          aria-hidden="true"
-        />
-        <div className="hearth-toast-message min-w-0 flex-1" data-toast-message="">
-          <motion.div
-            key={record.revision}
-            initial={{ opacity: 0, y: reduced ? 0 : 4 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: MOTION_MS.base / 1000, ease: EASE_OUT }}
-          >
-            <div data-toast-title="" className="hearth-toast-title font-medium">
-              {record.title}
-            </div>
-            {record.description ? (
-              <div className="mt-1 whitespace-pre-wrap text-muted-foreground">
-                {record.description}
-              </div>
-            ) : null}
-          </motion.div>
+        <span className="hearth-toast-icon grid size-4 shrink-0" aria-hidden="true">
+          <AnimatePresence initial={false}>
+            <motion.span
+              key={record.type}
+              className="col-start-1 row-start-1"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: reduced ? 0 : MOTION_MS.base / 1000 }}
+            >
+              <HugeiconsIcon icon={icons[record.type]} className="size-4" />
+            </motion.span>
+          </AnimatePresence>
+        </span>
+        <div className="hearth-toast-message relative min-w-0 flex-1" data-toast-message="">
+          <AnimatePresence initial={false}>
+            <ToastMessage key={record.revision} record={record} reduced={reduced} />
+          </AnimatePresence>
         </div>
         {record.action ? (
-          <button
+          <Button
             type="button"
-            className="hearth-toast-action focus-ring rounded-lg bg-state-selected px-2 py-1 font-medium transition-press hover:bg-state-hover"
+            variant="secondary"
+            size="sm"
+            className="hearth-toast-action h-auto min-h-7 whitespace-normal"
             onClick={() => {
               try {
                 record.action!.onClick();
@@ -158,17 +194,19 @@ function ToastCard({
             }}
           >
             {record.action.label}
-          </button>
+          </Button>
         ) : null}
-        <button
+        <Button
           type="button"
-          className="focus-ring flex size-6 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-press hover:bg-state-hover hover:text-foreground"
+          variant="ghost"
+          size="icon-sm"
+          className="hearth-toast-close text-muted-foreground"
           aria-label={closeLabel}
           aria-keyshortcuts="Escape"
           onClick={() => toast.dismiss(record.id)}
         >
-          <HugeiconsIcon icon={Cancel01Icon} className="size-3.5" aria-hidden="true" />
-        </button>
+          <HugeiconsIcon icon={Cancel01Icon} aria-hidden="true" />
+        </Button>
       </motion.div>
     </motion.li>
   );

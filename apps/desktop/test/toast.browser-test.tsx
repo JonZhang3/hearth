@@ -176,8 +176,40 @@ async function run() {
   await wait(650);
   assert(!card('hover'), 'Leaving resumes the remaining lifetime');
 
-  toast.success('已保存', { id: 'update', duration: Infinity });
+  toast.success('已保存', { id: 'update', duration: 4000 });
   await wait();
+  const updateCard = card('update');
+  const updateWidth = updateCard.offsetWidth;
+  const updateClose = updateCard.querySelector<HTMLButtonElement>('button')!;
+  if (window.matchMedia('(hover: hover) and (pointer: fine)').matches) {
+    assert(
+      getComputedStyle(updateClose).opacity === '0',
+      'Transient success keeps its close control quiet',
+    );
+  }
+  focusControl(updateClose);
+  await wait();
+  assert(getComputedStyle(updateClose).opacity === '1', 'Keyboard focus reveals the close control');
+  assert(card('update').offsetWidth === updateWidth, 'Revealing close does not resize the card');
+  flushSync(() => toast.error('旧错误', { id: 'update', duration: Infinity }));
+  await wait(20);
+  flushSync(() => toast.success('最新结果', { id: 'update', duration: Infinity }));
+  await wait();
+  assert(
+    card('update') === updateCard && document.activeElement === updateClose,
+    'Rapid updates preserve the card, close target and keyboard focus',
+  );
+  assert(
+    card('update').textContent?.includes('最新结果') &&
+      !card('update').textContent?.includes('旧错误'),
+    'Rapid updates settle on the latest content',
+  );
+  focusControl(editor);
+  await wait();
+  assert(
+    getComputedStyle(updateClose).opacity === '1',
+    'Persistent success always exposes dismissal',
+  );
   toast.error('无法保存', {
     id: 'update',
     description: '/workspace/' + 'long-path/'.repeat(30),
@@ -216,20 +248,20 @@ async function run() {
         const background = luminance(getComputedStyle(element).backgroundColor);
         const contrast =
           (Math.max(foreground, background) + 0.05) / (Math.min(foreground, background) + 0.05);
-        if (type === 'success') {
-          // Success follows the existing application palette, including its light-theme contrast.
-          const reference = document.createElement('span');
-          reference.className = 'text-emerald-600 dark:text-emerald-400';
-          document.body.append(reference);
+        assert(
+          contrast >= 4.5,
+          `${type} contrast is readable in ${dark ? 'dark' : 'light'} theme: ${contrast.toFixed(2)}`,
+        );
+        for (const [selector, minimum] of [
+          ['.hearth-toast-description', 4.5],
+          ['.hearth-toast-icon', 3],
+          ['.hearth-toast-close', 3],
+        ] as const) {
+          const color = luminance(getComputedStyle(element.querySelector(selector)!).color);
+          const ratio = (Math.max(color, background) + 0.05) / (Math.min(color, background) + 0.05);
           assert(
-            getComputedStyle(title).color === getComputedStyle(reference).color,
-            'Success matches existing application feedback in both themes',
-          );
-          reference.remove();
-        } else {
-          assert(
-            contrast >= 4.5,
-            `${type} contrast is readable in ${dark ? 'dark' : 'light'} theme: ${contrast.toFixed(2)}`,
+            ratio >= minimum,
+            `${type} ${selector} remains readable on its inverted surface: ${ratio.toFixed(2)}`,
           );
         }
       }

@@ -776,7 +776,7 @@
       "changedTags_other": "Changed {{formattedCount}} tag references",
       "newCommits_one": "Found {{formattedCount}} new commit",
       "newCommits_other": "Found {{formattedCount}} new commits",
-      "networkFailure": "Could not connect to the remote. Check your network and try again.",
+      "networkFailure": "Couldn’t connect to the remote.",
       "authFailure": "Remote authentication failed. Check your credentials and repository permissions.",
       "pushRejected": "The remote rejected the push. Fetch and reconcile remote changes before trying again.",
       "fastForwardFailed": "The branches have diverged and cannot be fast-forwarded.",
