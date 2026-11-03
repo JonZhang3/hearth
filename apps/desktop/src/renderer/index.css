@@ -287,8 +287,9 @@ body:has(.windows-header) {
   display: none;
 }
 
-/* Match the workbench's md:pt-2 after removing the native-titlebar spacer. */
-.windows-app-content .workspace-sidebar-container [data-slot="sidebar-header"] {
+/* Match the main panels' md:pt-2 after removing the native-titlebar spacer. */
+.windows-app-content .workspace-sidebar-container [data-slot="sidebar-header"],
+.windows-app-content [data-app-surface="settings"] [data-slot="sidebar-header"] {
   @apply md:pt-2;
 }
 
@@ -400,6 +401,11 @@ body:has(.windows-header) {
 
 .workspace-shell-with-status-bar .workspace-sidebar-container {
   border-inline-end-width: 0 !important;
+}
+
+/* The shell supplies the canvas; let the panel's shadow show through the sidebar. */
+.workspace-shell-with-status-bar .workspace-sidebar-container > [data-slot="sidebar-inner"] {
+  @apply bg-transparent;
 }
 
 .sidebar-resize-handle {

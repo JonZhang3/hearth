@@ -82,7 +82,7 @@ export function SettingsSidebar({
   const { t } = useTranslation();
 
   return (
-    <Sidebar className="select-none" collapsible="none">
+    <Sidebar className="select-none bg-transparent" collapsible="none">
       <SidebarHeader className="shrink-0 gap-2 p-0">
         <div data-window-header-spacer className="window-drag-region h-13 shrink-0" />
         <div className="px-2">
