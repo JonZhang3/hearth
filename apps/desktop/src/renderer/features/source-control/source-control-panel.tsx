@@ -650,6 +650,14 @@ function SourceSectionResizeHandle({
   );
 }
 
+function SourceControlCommandHint({ children }: { children: string }) {
+  return (
+    <span aria-hidden="true" className="ml-auto shrink-0 pl-4 text-faint-foreground">
+      {children}
+    </span>
+  );
+}
+
 /** Renders one persisted collapsible section using a consistent vertical panel header. */
 /** Defers JSX construction until Collapsible actually mounts its content, including exit presence. */
 function SourceSectionBody({ render }: { render: () => ReactNode }) {
@@ -2908,7 +2916,7 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                         <HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={2} />
                       </Button>
                     </ContextMenuTrigger>
-                    <ContextMenuContent className="w-max max-w-[calc(100vw-1rem)]">
+                    <ContextMenuContent className="w-max max-w-[calc(100vw-1rem)] [&_[data-slot=context-menu-item]]:pr-8">
                       <ContextMenuGroup>
                         <ContextMenuItem
                           disabled={!actionPolicy.menu.commitAll}
@@ -2916,6 +2924,7 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                         >
                           <HugeiconsIcon icon={GitCommitHorizontalIcon} />
                           {t('sourceControl.commitAll')}
+                          <SourceControlCommandHint>add -A + commit</SourceControlCommandHint>
                         </ContextMenuItem>
                         <ContextMenuItem
                           disabled={!actionPolicy.menu.commitPush}
@@ -2923,6 +2932,7 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                         >
                           <HugeiconsIcon icon={CloudUploadIcon} />
                           {t('sourceControl.commitPush')}
+                          <SourceControlCommandHint>commit + push</SourceControlCommandHint>
                         </ContextMenuItem>
                         <ContextMenuItem
                           disabled={!actionPolicy.menu.commitSync}
@@ -2930,6 +2940,7 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                         >
                           <HugeiconsIcon icon={CloudSyncIcon} />
                           {t('sourceControl.commitSync')}
+                          <SourceControlCommandHint>commit + pull + push</SourceControlCommandHint>
                         </ContextMenuItem>
                       </ContextMenuGroup>
                       <ContextMenuSeparator />
@@ -2941,6 +2952,7 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                         >
                           <HugeiconsIcon icon={PencilEdit01Icon} />
                           {t('sourceControl.amend')}
+                          <SourceControlCommandHint>commit --amend</SourceControlCommandHint>
                         </ContextMenuCheckboxItem>
                         <ContextMenuCheckboxItem
                           disabled={!actionPolicy.menu.signoff}
@@ -2949,6 +2961,7 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                         >
                           <HugeiconsIcon icon={SignatureIcon} />
                           {t('sourceControl.signoff')}
+                          <SourceControlCommandHint>commit --signoff</SourceControlCommandHint>
                         </ContextMenuCheckboxItem>
                       </ContextMenuGroup>
                       <ContextMenuSeparator />
@@ -2959,6 +2972,7 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                         >
                           <HugeiconsIcon icon={CloudUploadIcon} />
                           {t('sourceControl.push')}
+                          <SourceControlCommandHint>push</SourceControlCommandHint>
                         </ContextMenuItem>
                         <ContextMenuItem
                           disabled={!actionPolicy.menu.forcePush}
@@ -2966,6 +2980,9 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                         >
                           <HugeiconsIcon icon={ArrowUpDoubleIcon} />
                           {t('sourceControl.forcePush')}
+                          <SourceControlCommandHint>
+                            push --force-with-lease
+                          </SourceControlCommandHint>
                         </ContextMenuItem>
                         <ContextMenuItem disabled>
                           <HugeiconsIcon icon={GitPullRequestCreateIcon} />
@@ -2984,6 +3001,7 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                         >
                           <HugeiconsIcon icon={CloudDownloadIcon} />
                           {t('sourceControl.pull')}
+                          <SourceControlCommandHint>pull</SourceControlCommandHint>
                         </ContextMenuItem>
                         <ContextMenuItem
                           disabled={!actionPolicy.menu.fastForward}
@@ -2991,6 +3009,7 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                         >
                           <HugeiconsIcon icon={GitFastForwardIcon} />
                           {t('sourceControl.fastForward')}
+                          <SourceControlCommandHint>pull --ff-only</SourceControlCommandHint>
                         </ContextMenuItem>
                         <ContextMenuItem
                           disabled={!actionPolicy.menu.sync}
@@ -2998,6 +3017,7 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                         >
                           <HugeiconsIcon icon={CloudSyncIcon} />
                           {t('sourceControl.sync')}
+                          <SourceControlCommandHint>pull + push</SourceControlCommandHint>
                         </ContextMenuItem>
                         <ContextMenuItem
                           disabled={!actionPolicy.menu.rebase}
@@ -3007,6 +3027,7 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                         >
                           <HugeiconsIcon icon={GitRebaseIcon} />
                           {t('sourceControl.rebaseFrom', { branch: target ?? '' })}
+                          <SourceControlCommandHint>rebase</SourceControlCommandHint>
                         </ContextMenuItem>
                         <ContextMenuItem
                           disabled={!actionPolicy.menu.fetch}
@@ -3014,6 +3035,7 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                         >
                           <HugeiconsIcon icon={Download04Icon} />
                           {t('sourceControl.fetch')}
+                          <SourceControlCommandHint>fetch --prune</SourceControlCommandHint>
                         </ContextMenuItem>
                         <ContextMenuItem
                           disabled={
@@ -3035,6 +3057,7 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                         >
                           <HugeiconsIcon icon={CloudUploadIcon} />
                           {t('sourceControl.pushTo')}
+                          <SourceControlCommandHint>push</SourceControlCommandHint>
                         </ContextMenuItem>
                         <ContextMenuItem
                           disabled={!actionPolicy.menu.publish}
@@ -3042,6 +3065,7 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                         >
                           <HugeiconsIcon icon={CloudPublishIcon} />
                           {t('sourceControl.publishBranch')}
+                          <SourceControlCommandHint>push --set-upstream</SourceControlCommandHint>
                         </ContextMenuItem>
                       </ContextMenuGroup>
                     </ContextMenuContent>
