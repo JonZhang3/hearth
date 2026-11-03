@@ -490,7 +490,7 @@
   --fast-surface: color-mix(in oklab, var(--fast) 18%, transparent);
   --elevation-whisper: 0 1px 2px rgb(0 0 0 / 0.2);
   --elevation-raised: 0 1px 2px rgb(0 0 0 / 0.24), 0 2px 8px -3px rgb(0 0 0 / 0.3);
-  --elevation-panel: 0 1px 2px rgb(0 0 0 / 0.2), 0 6px 12px -4px rgb(0 0 0 / 0.35);
+  --elevation-panel: 0 1px 2px rgb(0 0 0 / 0.12), 0 2px 6px -2px rgb(0 0 0 / 0.18);
   --elevation-overlay: 0 4px 12px -2px rgb(0 0 0 / 0.3), 0 16px 32px -8px rgb(0 0 0 / 0.45);
   --primary-highlight: inset 0 1px 0 rgb(255 255 255 / 0.14);
   --elevation-primary:
