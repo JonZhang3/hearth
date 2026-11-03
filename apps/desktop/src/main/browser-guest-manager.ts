@@ -63,6 +63,15 @@ interface PickSession {
 /** Owns privileged guest operations and rejects stale or cross-window webContents identifiers. */
 export class BrowserGuestManager {
   private readonly guests = new Map<string, RegisteredGuest>();
+  /** Resolve only a currently registered guest belonging to this trusted Renderer. */
+  menuTarget(owner: WebContents, guestId: number): WebContents {
+    for (const entry of this.guests.values()) {
+      if (entry.owner === owner && entry.guest.id === guestId && !entry.guest.isDestroyed())
+        return entry.guest;
+    }
+    throw new Error('Browser menu target is unavailable.');
+  }
+
   private readonly previewWindows = new Map<string, BrowserWindow>();
   private readonly pickSessions = new Map<string, PickSession>();
   private readonly lifecycleOperations = new Map<string, Promise<void>>();

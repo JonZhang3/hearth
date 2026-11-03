@@ -5,6 +5,26 @@
     "unsaved": "Unsaved changes"
   },
   "windowHeader": {
+    "commands": {
+      "quit": "Quit",
+      "undo": "Undo",
+      "redo": "Redo",
+      "cut": "Cut",
+      "copy": "Copy",
+      "paste": "Paste",
+      "delete": "Delete",
+      "selectAll": "Select all",
+      "reload": "Reload",
+      "forceReload": "Force reload",
+      "toggleDevTools": "Toggle developer tools",
+      "resetZoom": "Actual size",
+      "zoomIn": "Zoom in",
+      "zoomOut": "Zoom out",
+      "togglefullscreen": "Toggle full screen",
+      "minimize": "Minimize",
+      "zoom": "Maximize / Restore",
+      "close": "Close window"
+    },
     "file": "File",
     "edit": "Edit",
     "view": "View",

@@ -1,3 +1,4 @@
+import { registerMenuEditTarget } from '../../menu-edit-target';
 import { getColorTheme, loadSyntaxTheme, type ColorMode } from '@hearth/ui/lib/color-themes';
 import { loader } from '@monaco-editor/react';
 import { textmateThemeToMonacoTheme } from '@shikijs/monaco';
@@ -24,6 +25,39 @@ import { createMonacoColorTheme } from './monaco-color-theme';
 export const MONACO_LIGHT_THEME = 'github-light';
 export const MONACO_DARK_THEME = 'github-dark';
 export const monaco = monacoRuntime as typeof MonacoApi;
+
+monaco.editor.onDidCreateEditor((instance) => {
+  const node = instance.getContainerDomNode();
+  if (!node) return;
+  const unregister = registerMenuEditTarget(node, () => {
+    if (!instance.hasTextFocus()) return null;
+    const model = instance.getModel();
+    const selections = instance.getSelections();
+    return {
+      restore() {
+        if (!node.isConnected || !model || model.isDisposed() || instance.getModel() !== model)
+          return false;
+        instance.focus();
+        if (selections) instance.setSelections(selections);
+        return true;
+      },
+      execute(command) {
+        if (!['undo', 'redo', 'delete', 'selectAll'].includes(command)) return false;
+        if (command === 'selectAll') {
+          if (model) instance.setSelection(model.getFullModelRange());
+        } else if (!instance.getOption(monaco.editor.EditorOption.readOnly)) {
+          instance.trigger(
+            'application-menu',
+            command === 'delete' ? 'deleteRight' : command,
+            null,
+          );
+        }
+        return true;
+      },
+    };
+  });
+  instance.onDidDispose(unregister);
+});
 
 const TOKENIZE_MAX_LINE_LENGTH = 20_000;
 const TOKENIZE_TIME_LIMIT_MS = 100;

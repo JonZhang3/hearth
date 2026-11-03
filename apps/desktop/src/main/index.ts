@@ -1,3 +1,4 @@
+import { WindowsMenuService } from './windows-menu';
 import { SidebarPinInputSchema, SidebarMoveInputSchema } from '@hearth/contracts';
 import { AppUpdateService } from './app-update-service';
 import { createAppUpdateClient } from './app-update-client';
@@ -232,11 +233,7 @@ import {
   rememberWindowsHeaderAppearance,
   installWindowsChrome,
 } from './windows-chrome';
-import {
-  isWindowsHeaderAppearance,
-  isWindowsMenuRequest,
-  WINDOWS_MENU_IDS,
-} from '../window-chrome';
+import { isWindowsHeaderAppearance } from '../window-chrome';
 import { installNativeTextContextMenu } from './native-text-context-menu';
 import { resolveRuntimeModuleSearchPath } from './runtime-module-search-path';
 import { sanitizeRuntimeEnvironment } from './runtime-environment';
@@ -684,6 +681,13 @@ const listSystemFontFamilies = createNativeFontCatalog(app.isPackaged, process.r
 const hearthDataRoot = resolveHearthDataRoot(homedir(), app.isPackaged, terminalTestRoot);
 const hearthWorkRoot = resolveHearthWorkRoot(homedir(), app.isPackaged, terminalTestRoot);
 const browserGuests = new BrowserGuestManager(path.join(hearthDataRoot, 'browser-artifacts'));
+const windowsMenus = new WindowsMenuService({
+  packaged: app.isPackaged,
+  platform: process.platform,
+  window: () => mainWindow,
+  target: (owner, id) => browserGuests.menuTarget(owner, id),
+  quit: () => app.quit(),
+});
 mkdirSync(hearthDataRoot, { recursive: true });
 app.setAppLogsPath();
 
@@ -1343,33 +1347,14 @@ function registerDesktopHandlers(): void {
   handleDesktopInvoke('hearth:system:windows-detached-maximized', (_event, input: unknown) =>
     detachedTabs.isMaximized(DetachedTabTargetSchema.parse(input)),
   );
-  handleDesktopInvoke('hearth:system:windows-menu', (_event, input: unknown) => {
-    if (
-      process.platform !== 'win32' ||
-      !isWindowsMenuRequest(input) ||
-      !mainWindow ||
-      mainWindow.isDestroyed()
-    )
-      throw new Error('Invalid Windows menu request.');
-    const [width, height] = mainWindow.getContentSize();
-    const zoom = mainWindow.webContents.getZoomFactor();
-    if (input.x * zoom > width || input.y * zoom > height)
-      throw new Error('Menu position is outside the window.');
-    const applicationMenu = Menu.getApplicationMenu();
-    const submenu =
-      input.menu === 'application'
-        ? applicationMenu
-        : applicationMenu?.items[WINDOWS_MENU_IDS.indexOf(input.menu)]?.submenu;
-    if (!submenu) throw new Error('Application menu is unavailable.');
-    return new Promise<null>((resolve) =>
-      submenu.popup({
-        window: mainWindow,
-        x: Math.round(input.x * zoom),
-        y: Math.round(input.y * zoom),
-        callback: () => resolve(null),
-      }),
-    );
-  });
+  handleDesktopInvoke('hearth:system:windows-menu-state', (event, guestId: unknown) =>
+    windowsMenus.begin(event.sender, guestId),
+  );
+  handleDesktopInvoke(
+    'hearth:system:windows-menu-command',
+    (event, sessionId: unknown, command: unknown) =>
+      windowsMenus.execute(event.sender, sessionId, command),
+  );
   handleDesktopInvoke('hearth:system:home-directory', () => homedir());
   handleDesktopInvoke('hearth:system:preferred-languages', () => app.getPreferredSystemLanguages());
   handleDesktopInvoke('hearth:system:window-full-screen', (_event) => {

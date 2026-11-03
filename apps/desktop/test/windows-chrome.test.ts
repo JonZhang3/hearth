@@ -6,7 +6,7 @@ import {
   rememberWindowsHeaderAppearance,
   windowsChromeOptions,
 } from '../src/main/windows-chrome';
-import { isWindowsHeaderAppearance, isWindowsMenuRequest } from '../src/window-chrome';
+import { isWindowsHeaderAppearance } from '../src/window-chrome';
 
 describe('Windows native chrome boundary', () => {
   test.skipIf(process.platform !== 'win32')(
@@ -82,18 +82,5 @@ describe('Windows native chrome boundary', () => {
       { color: '#ffffff', symbolColor: 123 },
     ])
       expect(isWindowsHeaderAppearance(value)).toBe(false);
-  });
-  test('only fixed menu IDs and finite nonnegative positions cross the bridge', () => {
-    expect(isWindowsMenuRequest({ menu: 'edit', x: 16, y: 36 })).toBe(true);
-    expect(isWindowsMenuRequest({ menu: 'application', x: 8, y: 36 })).toBe(true);
-    for (const value of [
-      null,
-      {},
-      { menu: 'quit', x: 0, y: 0 },
-      { menu: 'file', x: -1, y: 0 },
-      { menu: 'view', x: NaN, y: 0 },
-      { menu: 'window', x: 0, y: Infinity },
-    ])
-      expect(isWindowsMenuRequest(value)).toBe(false);
   });
 });

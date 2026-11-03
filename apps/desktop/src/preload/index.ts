@@ -1,6 +1,7 @@
+import type { WindowsMenuCommand, WindowsMenuState } from '../windows-menu';
 import type { SidebarState, SidebarPinInput, SidebarMoveInput } from '@hearth/contracts';
 import { AppUpdateSnapshotSchema, type AppUpdateSnapshot } from '@hearth/contracts';
-import type { WindowsHeaderAppearance, WindowsMenuRequestId } from '../window-chrome';
+import type { WindowsHeaderAppearance } from '../window-chrome';
 import type {
   ScriptCreateManyInput,
   ScriptCreateManyResult,
@@ -842,7 +843,8 @@ export interface HearthDesktopApi {
   readonly system: {
     setWindowsHeaderAppearance(appearance: WindowsHeaderAppearance): Promise<null>;
     getWindowsDetachedMaximized(target: DetachedTabTarget): Promise<boolean>;
-    openWindowsMenu(menu: WindowsMenuRequestId, x: number, y: number): Promise<null>;
+    getWindowsMenuState(guestId?: number): Promise<WindowsMenuState>;
+    executeWindowsMenuCommand(sessionId: string, command: WindowsMenuCommand): Promise<null>;
     /** Lists installed font families on the desktop host without exposing filesystem paths. */
     listFontFamilies(): Promise<string[]>;
     /** Returns whether the native application window currently occupies macOS full screen. */
@@ -1579,8 +1581,10 @@ const desktopApi: HearthDesktopApi = {
       ipcRenderer.invoke('hearth:system:windows-header-appearance', appearance),
     getWindowsDetachedMaximized: (target) =>
       ipcRenderer.invoke('hearth:system:windows-detached-maximized', target),
-    openWindowsMenu: (menu, x, y) =>
-      ipcRenderer.invoke('hearth:system:windows-menu', { menu, x, y }),
+    getWindowsMenuState: (guestId) =>
+      ipcRenderer.invoke('hearth:system:windows-menu-state', guestId),
+    executeWindowsMenuCommand: (sessionId, command) =>
+      ipcRenderer.invoke('hearth:system:windows-menu-command', sessionId, command),
     listFontFamilies: () => ipcRenderer.invoke('hearth:system:font-families'),
     getWindowFullScreen: async () =>
       (await ipcRenderer.invoke('hearth:system:window-full-screen')) === true,

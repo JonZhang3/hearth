@@ -3,7 +3,9 @@ contextBridge.exposeInMainWorld('hearth', {
   getPlatform: () => process.platform,
   system: {
     setWindowsHeaderAppearance: (value) => ipcRenderer.invoke('fixture:appearance', value),
-    openWindowsMenu: (menu, x, y) => ipcRenderer.invoke('fixture:menu', { menu, x, y }),
+    getWindowsMenuState: (guestId) => ipcRenderer.invoke('fixture:menu-state', guestId),
+    executeWindowsMenuCommand: (id, command) =>
+      ipcRenderer.invoke('fixture:menu-command', id, command),
     getWindowsDetachedMaximized: () => ipcRenderer.invoke('fixture:maximized'),
   },
   detachedTabs: {

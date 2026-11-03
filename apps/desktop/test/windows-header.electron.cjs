@@ -1,6 +1,7 @@
 require('../../../scripts/require-window-tests.cjs')();
 // Start Vite on 5197 with vite.renderer.config.mts. Bundle src/main/windows-chrome.ts
-// as CJS to HEARTH_WINDOWS_CHROME and src/main/application-menu.ts to HEARTH_WINDOWS_MENU.
+// as CJS to HEARTH_WINDOWS_CHROME, src/main/application-menu.ts to HEARTH_WINDOWS_MENU,
+// and src/main/windows-menu.ts to HEARTH_WINDOWS_COMMANDS.
 const { app, BrowserWindow, Menu, ipcMain, desktopCapturer } = require('electron');
 const { mkdtempSync, readFileSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
@@ -43,7 +44,7 @@ app
         return update(options);
       };
     };
-    const menus = [];
+
     const controls = [];
     ipcMain.handle('fixture:appearance', (_event, value) => {
       appearanceRequests++;
@@ -75,23 +76,20 @@ app
     });
     observeOverlayUpdates(win);
     installWindowsChrome(win, true);
-    ipcMain.handle('fixture:menu', (_event, value) => {
-      menus.push(value.menu);
-      const submenu =
-        value.menu === 'application'
-          ? Menu.getApplicationMenu()
-          : Menu.getApplicationMenu().items[['file', 'edit', 'view', 'window'].indexOf(value.menu)]
-              .submenu;
-      return new Promise((resolve) => {
-        submenu.popup({
-          window: win,
-          x: Math.round(value.x * win.webContents.getZoomFactor()),
-          y: Math.round(value.y * win.webContents.getZoomFactor()),
-          callback: () => resolve(null),
-        });
-        setTimeout(() => submenu.closePopup(win), 100);
-      });
+    const { WindowsMenuService } = require(process.env.HEARTH_WINDOWS_COMMANDS);
+    const menus = new WindowsMenuService({
+      packaged: false,
+      platform: process.platform,
+      window: () => win,
+      target: () => {
+        throw new Error('No registered guest');
+      },
+      quit: () => app.quit(),
     });
+    ipcMain.handle('fixture:menu-state', (event, guestId) => menus.begin(event.sender, guestId));
+    ipcMain.handle('fixture:menu-command', (event, id, command) =>
+      menus.execute(event.sender, id, command),
+    );
     win.webContents.setWindowOpenHandler(() => ({
       action: 'allow',
       overrideBrowserWindowOptions: {
@@ -263,14 +261,29 @@ app
       );
       await input('F10');
       await input('Down');
-      assert.equal(menus.at(-1), 'edit');
+      assert.equal(
+        await run(
+          'document.querySelector("[data-windows-menu][data-state=open]")?.dataset.windowsMenu',
+        ),
+        'edit',
+      );
       await input('Escape');
-      assert.equal(await run('document.activeElement.tagName'), 'INPUT');
+      assert.equal(await run('document.activeElement.textContent'), 'Edit');
       await input('f', ['alt']);
-      assert.equal(menus.at(-1), 'file');
+      assert.equal(
+        await run(
+          'document.querySelector("[data-windows-menu][data-state=open]")?.dataset.windowsMenu',
+        ),
+        'file',
+      );
       await run('document.querySelectorAll("[role=menuitem]")[1].click()');
       await delay(200);
-      assert.equal(menus.at(-1), 'edit');
+      assert.equal(
+        await run(
+          'document.querySelector("[data-windows-menu][data-state=open]")?.dataset.windowsMenu',
+        ),
+        'edit',
+      );
       assert.equal(win.isMenuBarVisible(), false);
       const originalSize = win.getSize();
       win.setSize(840, 620);
@@ -294,18 +307,29 @@ app
       );
       await input('Down');
       assert.equal(
-        menus.at(-1),
+        await run(
+          'document.querySelector("[data-windows-menu][data-state=open]")?.dataset.windowsMenu',
+        ),
         'application',
         'folded trigger must expose every application submenu',
       );
       await input('Escape');
-      assert.equal(await run('document.activeElement.tagName'), 'INPUT');
+      assert.equal(
+        await run('document.activeElement.hasAttribute("data-windows-menu-overflow")'),
+        true,
+      );
       await input('e', ['alt']);
-      assert.equal(menus.at(-1), 'edit', 'Alt shortcuts must still open individual folded menus');
+      assert.ok(
+        await run('!!document.querySelector("[data-windows-submenu=edit][data-state=open]")'),
+        'Alt shortcuts must still open individual folded menus',
+      );
       await run('document.querySelector("[data-windows-menu-overflow]").click()');
       await delay(200);
-      assert.equal(menus.at(-1), 'application');
-      await input('F10');
+      assert.equal(
+        await run('!!document.querySelector("[data-windows-menu][data-state=open]")'),
+        false,
+        'Repeated click closes compact menu',
+      );
       win.webContents.setZoomFactor(1);
       win.setSize(...originalSize);
       await delay(600);

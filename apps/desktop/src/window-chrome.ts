@@ -13,17 +13,3 @@ export function isWindowsHeaderAppearance(value: unknown): value is WindowsHeade
   const input = value as WindowsHeaderAppearance;
   return /^#[\da-f]{6}$/i.test(input.color) && /^#[\da-f]{6}$/i.test(input.symbolColor);
 }
-
-export function isWindowsMenuRequest(
-  value: unknown,
-): value is { menu: WindowsMenuRequestId; x: number; y: number } {
-  if (!value || typeof value !== 'object') return false;
-  const input = value as { menu: WindowsMenuRequestId; x: number; y: number };
-  return (
-    (input.menu === 'application' || WINDOWS_MENU_IDS.includes(input.menu)) &&
-    Number.isFinite(input.x) &&
-    Number.isFinite(input.y) &&
-    input.x >= 0 &&
-    input.y >= 0
-  );
-}

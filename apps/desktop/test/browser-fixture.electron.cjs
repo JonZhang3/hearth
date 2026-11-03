@@ -5,6 +5,7 @@ const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 
 const fixtures = {
+  'windows-menu': { prefix: 'WINDOWS_MENU:', timeout: 60_000 },
   'source-control-notifications': { prefix: 'SC_NOTIFICATIONS:', timeout: 60_000 },
   'github-tasks': { prefix: 'GITHUB_TASKS:', timeout: 60_000 },
   'settings-loading': { prefix: 'SETTINGS_LOADING:', timeout: 60_000 },
@@ -70,6 +71,8 @@ if (!Object.hasOwn(fixtures, name)) {
           contextIsolation: true,
           nodeIntegration: false,
           backgroundThrottling: false,
+          // Menu focus restoration and responsive geometry require frames in a hidden window.
+          offscreen: name === 'windows-menu' && !visible,
         },
       });
       window.on('closed', () => {
