@@ -356,12 +356,17 @@ export function SourceControlStatusBar({
         >
           <HugeiconsIcon icon={PlusMinusSquare01Icon} className="size-4 shrink-0" />
           <span className="min-w-0 flex-1 truncate text-left">
-            {t('chatDetails.changes')}{' '}
-            <span className="text-muted-foreground tabular-nums">{policy.changeCount}</span>
+            {t('chatDetails.changes')}
+            {policy.changeCount > 0 ? (
+              <>
+                {' '}
+                <span className="text-muted-foreground tabular-nums">{policy.changeCount}</span>
+              </>
+            ) : null}
           </span>
           {snapshot.errors.status ? (
             <span className="text-muted-foreground">{t('chatDetails.unavailable')}</span>
-          ) : (
+          ) : policy.changeCount > 0 ? (
             <span className="flex gap-1.5 tabular-nums">
               <span className="text-git-added">
                 +{formatSourceControlNumber(totals.additions, locale)}
@@ -370,7 +375,7 @@ export function SourceControlStatusBar({
                 −{formatSourceControlNumber(totals.deletions, locale)}
               </span>
             </span>
-          )}
+          ) : null}
         </Button>
       ) : null}
       <Dialog
