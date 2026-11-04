@@ -4,7 +4,7 @@
   "license": "Apache-2.0",
   "scripts": {
     "postinstall": "node scripts/prepare-node-pty.cjs && node scripts/prepare-parcel-watcher.cjs",
-    "desktop:dev": "bun run relay:build && node scripts/run-desktop-dev.cjs",
+    "desktop:dev": "node scripts/run-desktop-dev.cjs",
     "relay:build": "bun scripts/build-remote-relay.ts",
     "desktop:make": "bun run --cwd apps/desktop make",
     "desktop:make:mac-x64": "bun install --frozen-lockfile --ignore-scripts --os=darwin --cpu='*' && node scripts/prepare-node-pty.cjs --platform darwin --arch x64 && node scripts/prepare-parcel-watcher.cjs --platform darwin --arch x64 && bun run --cwd apps/desktop make --platform=darwin --arch=x64",
