@@ -1,11 +1,108 @@
 import { afterEach, beforeEach, expect, mock, test } from 'bun:test';
 import { EventEmitter } from 'node:events';
 import type { NotificationPermissionStatus, SystemNotificationRequest } from '@hearth/contracts';
+import { getWindowsNotificationPermission } from '../src/main/windows-notification-permission';
+import {
+  isLegacyDevelopmentShortcut,
+  isOwnedDevelopmentShortcut,
+  windowsAppIdentity,
+} from '../src/main/windows-app-identity';
+
+test('removes only the generated development launcher for this checkout', () => {
+  const executable = 'C:\\dev\\electron.exe';
+  const appPath = 'C:\\dev\\apps\\desktop';
+  const owned = { target: executable, appUserModelId: 'dev.ifhearth.dev', args: `"${appPath}"` };
+  expect(isOwnedDevelopmentShortcut(owned, executable, appPath)).toBe(true);
+  expect(
+    isOwnedDevelopmentShortcut({ ...owned, args: '"C:/dev/apps/desktop"' }, executable, appPath),
+  ).toBe(true);
+  expect(isOwnedDevelopmentShortcut({ ...owned, args: '"C:\\other"' }, executable, appPath)).toBe(
+    false,
+  );
+  expect(
+    isOwnedDevelopmentShortcut({ ...owned, appUserModelId: 'dev.ifhearth' }, executable, appPath),
+  ).toBe(false);
+  expect(
+    isOwnedDevelopmentShortcut(
+      { ...owned, target: 'C:\\other\\electron.exe' },
+      executable,
+      appPath,
+    ),
+  ).toBe(false);
+});
+
+test('development notification identity is isolated from the installed application', () => {
+  expect(windowsAppIdentity(false).appId).not.toBe(windowsAppIdentity(true).appId);
+});
+
+test('legacy shortcut cleanup preserves other Electron apps and explicit launch arguments', () => {
+  const executable = 'C:\\dev\\electron.exe';
+  const owned = { target: executable, appUserModelId: 'dev.ifhearth', args: '' };
+  expect(isLegacyDevelopmentShortcut(owned, executable)).toBe(true);
+  expect(isLegacyDevelopmentShortcut({ ...owned, appUserModelId: 'other.app' }, executable)).toBe(
+    false,
+  );
+  expect(
+    isLegacyDevelopmentShortcut({ ...owned, target: 'C:\\other\\electron.exe' }, executable),
+  ).toBe(false);
+  expect(isLegacyDevelopmentShortcut({ ...owned, args: 'other-app' }, executable)).toBe(false);
+});
+
+test('maps native Windows notification settings without claiming sound permission', async () => {
+  expect(
+    await getWindowsNotificationPermission('dev.ifhearth.dev', async () => 'Enabled\r\n'),
+  ).toEqual({
+    authorization: 'authorized',
+    alert: 'enabled',
+    sound: 'unknown',
+    authoritative: true,
+  });
+  for (const setting of [
+    'DisabledForApplication',
+    'DisabledForUser',
+    'DisabledByGroupPolicy',
+    'DisabledByManifest',
+  ]) {
+    expect(await getWindowsNotificationPermission('dev.ifhearth.dev', async () => setting)).toEqual(
+      {
+        authorization: 'denied',
+        alert: 'disabled',
+        sound: 'unknown',
+        authoritative: true,
+      },
+    );
+  }
+});
+
+test('keeps failed and unrecognized Windows permission queries unknown', async () => {
+  for (const read of [
+    async () => '',
+    async () => 'FutureValue',
+    async () => {
+      throw new Error('query timed out');
+    },
+  ]) {
+    expect(await getWindowsNotificationPermission('dev.ifhearth.dev', read)).toEqual({
+      authorization: 'unknown',
+      alert: 'unknown',
+      sound: 'unknown',
+      authoritative: false,
+    });
+  }
+});
+
+test('Windows permission requests re-read system settings instead of requesting macOS permission', async () => {
+  Object.defineProperty(process, 'platform', { ...originalPlatform, value: 'win32' });
+  const service = new NotificationService(() => undefined);
+  service.getPermissionStatus = async () => allowed;
+  expect(await service.requestPermission()).toEqual(allowed);
+});
 
 class FakeNotification extends EventEmitter {
   static instances: FakeNotification[] = [];
+  static supported = true;
   static isSupported() {
-    return true;
+    return FakeNotification.supported;
   }
   constructor(readonly options: { id: string }) {
     super();
@@ -17,6 +114,7 @@ class FakeNotification extends EventEmitter {
 }
 let focused = false;
 mock.module('electron', () => ({
+  app: { isPackaged: false },
   Notification: FakeNotification,
   BrowserWindow: { getFocusedWindow: () => (focused ? {} : null) },
   shell: { openExternal: async () => undefined },
@@ -27,6 +125,7 @@ const originalPlatform = Object.getOwnPropertyDescriptor(process, 'platform')!;
 beforeEach(() => {
   Object.defineProperty(process, 'platform', { ...originalPlatform, value: 'darwin' });
   focused = false;
+  FakeNotification.supported = true;
 });
 afterEach(() => {
   for (const notification of FakeNotification.instances) notification.emit('close');
@@ -47,6 +146,18 @@ const request: SystemNotificationRequest = {
   body: 'Input required',
   timing: 'always',
 };
+
+test('does not report Windows permission granted when native notifications are unavailable', async () => {
+  Object.defineProperty(process, 'platform', { ...originalPlatform, value: 'win32' });
+  FakeNotification.supported = false;
+  const service = new NotificationService(() => undefined);
+  expect(await service.getPermissionStatus()).toEqual({
+    authorization: 'unknown',
+    alert: 'unknown',
+    sound: 'unknown',
+    authoritative: false,
+  });
+});
 /** Holds native permission IPC while another request with the same identity arrives. */
 function deferred<T>() {
   let resolve!: (value: T) => void;

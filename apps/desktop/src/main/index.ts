@@ -1,4 +1,10 @@
 import { WindowsMenuService } from './windows-menu';
+import {
+  windowsAppIdentity,
+  prepareWindowsAppIdentity,
+  removeDevelopmentShortcuts,
+  watchDevelopmentShortcuts,
+} from './windows-app-identity';
 import { SidebarPinInputSchema, SidebarMoveInputSchema } from '@hearth/contracts';
 import { AppUpdateService } from './app-update-service';
 import { createAppUpdateClient } from './app-update-client';
@@ -658,6 +664,11 @@ function applyApplicationIconTheme(theme: ApplicationIconTheme): void {
   const iconPath = resolveApplicationIconPath(theme);
   if (process.platform === 'darwin') app.dock?.setIcon(iconPath);
   else mainWindow?.setIcon(iconPath);
+  if (process.platform === 'win32')
+    mainWindow?.setAppDetails({
+      appId: windowsAppIdentity(app.isPackaged).appId,
+      appIconPath: iconPath,
+    });
 }
 
 // Keep the development Electron profile separate from the packaged Hearth profile.
@@ -3290,6 +3301,45 @@ function createWindow(): void {
 
 void app.whenReady().then(async () => {
   if (!primaryInstance) return;
+  if (process.platform === 'win32') {
+    const identity = windowsAppIdentity(app.isPackaged);
+    app.setAppUserModelId(identity.appId);
+    await prepareWindowsAppIdentity(
+      {
+        packaged: app.isPackaged,
+        executable: process.execPath,
+        appPath: app.getAppPath(),
+        appData: app.getPath('appData'),
+        icon: resolveApplicationIconPath(),
+      },
+      shell,
+    ).catch((error) => console.warn('[windows] Application identity setup failed:', error));
+    if (!app.isPackaged) {
+      try {
+        const stopWatching = watchDevelopmentShortcuts(
+          path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs'),
+          process.execPath,
+          app.getAppPath(),
+          shell,
+        );
+        app.once('will-quit', stopWatching);
+      } catch (error) {
+        console.warn('[windows] Could not watch development shortcuts:', error);
+      }
+    }
+    app.on('browser-window-created', (_event, window) => {
+      window.setAppDetails({
+        appId: identity.appId,
+        appIconPath: resolveApplicationIconPath(),
+        ...(app.isPackaged
+          ? {
+              relaunchDisplayName: identity.name,
+              relaunchCommand: `"${process.execPath}"`,
+            }
+          : {}),
+      });
+    });
+  }
   // Use the system appearance until the Renderer sends the persisted application preference.
   applyApplicationIconTheme(nativeTheme.shouldUseDarkColors ? 'dark' : 'light');
   desktopLocale = resolveTerminalLinkLocale(app.getPreferredSystemLanguages());
@@ -3308,7 +3358,16 @@ void app.whenReady().then(async () => {
   startRuntime();
   createWindow();
   mainWindow?.once('ready-to-show', () => traceStartupPhase('window.first-frame'));
-  void notificationService.requestInitialPermission();
+  void notificationService.requestInitialPermission().finally(() => {
+    if (process.platform === 'win32' && !app.isPackaged) {
+      removeDevelopmentShortcuts(
+        path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs'),
+        process.execPath,
+        app.getAppPath(),
+        shell,
+      );
+    }
+  });
   hostThermalState = powerMonitor.getCurrentThermalState();
   powerMonitor.on('suspend', () => {
     hostSuspended = true;

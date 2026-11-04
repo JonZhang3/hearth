@@ -1,6 +1,8 @@
 import { execFile } from 'node:child_process';
 import { dirname, join } from 'node:path';
-import { BrowserWindow, Notification, shell } from 'electron';
+import { app, BrowserWindow, Notification, shell } from 'electron';
+import { windowsAppIdentity } from './windows-app-identity';
+import { getWindowsNotificationPermission } from './windows-notification-permission';
 import {
   NotificationPermissionStatusSchema,
   type NotificationDispatchResult,
@@ -28,14 +30,26 @@ export class NotificationService {
   private readonly active = new Map<string, Notification>();
   private readonly inFlight = new Set<string>();
   private permissionRequest?: Promise<NotificationPermissionStatus>;
+  private windowsPermissionQuery?: Promise<NotificationPermissionStatus>;
 
   constructor(
     private readonly onActivate: (target: NotificationNavigationTarget) => void,
     private readonly resolveApplicationIcon?: () => string,
   ) {}
 
-  /** Reads the authoritative macOS permission when the signed helper is available. */
+  /** Reads native permission without treating an unavailable query as permission granted. */
   getPermissionStatus(): Promise<NotificationPermissionStatus> {
+    if (process.platform === 'win32') {
+      // Electron initializes the toast presenter (including Windows identity registration)
+      // lazily. Do this before asking WinRT about the identity, without showing a toast.
+      if (!Notification.isSupported()) return Promise.resolve(UNKNOWN_PERMISSION);
+      this.windowsPermissionQuery ??= getWindowsNotificationPermission(
+        windowsAppIdentity(app.isPackaged).appId,
+      ).finally(() => {
+        this.windowsPermissionQuery = undefined;
+      });
+      return this.windowsPermissionQuery;
+    }
     return process.platform === 'darwin'
       ? this.runPermissionHelper('status')
       : Promise.resolve(UNKNOWN_PERMISSION);
@@ -43,6 +57,7 @@ export class NotificationService {
 
   /** Coalesces concurrent permission requests and lets macOS suppress repeated denied prompts. */
   requestPermission(): Promise<NotificationPermissionStatus> {
+    if (process.platform === 'win32') return this.getPermissionStatus();
     if (process.platform !== 'darwin') return Promise.resolve(UNKNOWN_PERMISSION);
     if (this.permissionRequest) return this.permissionRequest;
     this.permissionRequest = this.runPermissionHelper('request').finally(() => {
