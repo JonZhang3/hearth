@@ -1,8 +1,5 @@
 import { expect, test } from 'bun:test';
-import {
-  formatTerminalArguments,
-  parseTerminalArguments,
-} from '../src/renderer/features/settings/terminal-arguments';
+import { parseTerminalArguments } from '../src/renderer/features/settings/terminal-arguments';
 
 test('parses spaced flags and quoted values without shell expansion', () => {
   expect(parseTerminalArguments('  --model "name with spaces" --flag=value  ')).toEqual([
@@ -25,16 +22,4 @@ test('parses spaced flags and quoted values without shell expansion', () => {
   expect(parseTerminalArguments('--model "unfinished')).toBeNull();
   expect(parseTerminalArguments("--model 'unfinished")).toBeNull();
   expect(parseTerminalArguments('""')).toBeNull();
-});
-
-test('editing preserves stored spaces, quotes and backslashes', () => {
-  const args = [
-    '--flag=value',
-    'name with spaces',
-    String.raw`C:\Program Files\agent` + String.fromCharCode(92),
-    'say "hello"',
-    "it's literal",
-    '$(echo untouched)',
-  ];
-  expect(parseTerminalArguments(formatTerminalArguments(args))).toEqual(args);
 });

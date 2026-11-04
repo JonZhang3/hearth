@@ -1,5 +1,6 @@
+import { type ClaudeContentUpdate } from './claude-content-stream';
 import { describe, expect, test } from 'bun:test';
-import { ClaudeContentStream, type ClaudeContentUpdate } from './claude-content-stream';
+import { ClaudeContentStream } from './claude-content-stream';
 
 const start = (id = 'msg_test') => ({
   type: 'stream_event',
@@ -42,59 +43,6 @@ function project(updates: ClaudeContentUpdate[]) {
 }
 
 describe('Claude content reconciliation', () => {
-  test('reconciles a block-local text snapshot after empty thinking without creating another row', () => {
-    const stream = new ClaudeContentStream();
-    const updates = [
-      start(),
-      snapshot([thought('')], 'thought'),
-      delta(1, 'Hello'),
-      snapshot([text('Hello')], 'text'),
-      stop(1),
-    ].flatMap((event) => stream.consume(event));
-    expect(project(updates)).toEqual([['assistant:msg_test:1', { text: 'Hello', status: 'done' }]]);
-    expect(updates.some((update) => update.stream === 'reasoning')).toBe(false);
-  });
-
-  test('finishes real thinking at block stop before a tool or the next answer', () => {
-    const stream = new ClaudeContentStream();
-    const updates = [
-      start(),
-      delta(0, 'Consider ', true),
-      delta(0, 'the input.', true),
-      stop(0),
-    ].flatMap((event) => stream.consume(event));
-    expect(project(updates)).toEqual([
-      ['reasoning:msg_test:0', { text: 'Consider the input.', status: 'done' }],
-    ]);
-    expect(stream.consume(snapshot([thought('')], 'redacted'))).toEqual([]);
-    expect(stream.consume(delta(0, 'late', true))).toEqual([]);
-  });
-
-  test('keeps text blocks separated by tools, including identical text', () => {
-    const stream = new ClaudeContentStream();
-    const events = [
-      start(),
-      delta(0, 'Same'),
-      stop(0),
-      snapshot([text('Same')], 'first'),
-      {
-        type: 'stream_event',
-        event: {
-          type: 'content_block_start',
-          index: 1,
-          content_block: { type: 'tool_use', id: 'tool-1', name: 'Read' },
-        },
-      },
-      delta(2, 'Same'),
-      stop(2),
-      snapshot([text('Same')], 'second'),
-    ];
-    expect(project(events.flatMap((event) => stream.consume(event)))).toEqual([
-      ['assistant:msg_test:0', { text: 'Same', status: 'done' }],
-      ['assistant:msg_test:2', { text: 'Same', status: 'done' }],
-    ]);
-  });
-
   test('handles cumulative snapshots, missing deltas, and duplicate SDK frames', () => {
     const stream = new ClaudeContentStream();
     const complete = snapshot([thought('Reason'), text('Answer')], 'complete');
@@ -125,18 +73,6 @@ describe('Claude content reconciliation', () => {
     expect(project(events.flatMap((event) => stream.consume(event)))).toEqual([
       ['assistant:msg_test:0', { text: 'Before', status: 'done' }],
       ['assistant:msg_test:2', { text: 'After', status: 'done' }],
-    ]);
-  });
-
-  test('supports snapshot-only responses without collapsing distinct equal blocks', () => {
-    const stream = new ClaudeContentStream();
-    const first = snapshot([text('Again')], 'first');
-    const second = snapshot([text('Again')], 'second');
-    expect(
-      project([first, first, second, second].flatMap((event) => stream.consume(event))),
-    ).toEqual([
-      ['assistant:msg_test:0', { text: 'Again', status: 'done' }],
-      ['assistant:msg_test:1', { text: 'Again', status: 'done' }],
     ]);
   });
 

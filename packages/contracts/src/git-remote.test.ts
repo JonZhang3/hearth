@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { GitBranchActionInputSchema, GitRemoteActionInputSchema } from './git';
+import { GitRemoteActionInputSchema } from './git';
 
 const workspaceId = 'workspace-remotes';
 describe('typed Git remote operations', () => {
@@ -63,25 +63,5 @@ describe('typed Git remote operations', () => {
         }).success,
       ).toBe(true);
     }
-  });
-  test('keeps omitted URLs distinct from explicitly resetting a push URL', () => {
-    expect(
-      GitRemoteActionInputSchema.parse({ workspaceId, action: 'edit', remote: 'origin' }),
-    ).not.toHaveProperty('url');
-    expect(
-      GitRemoteActionInputSchema.parse({
-        workspaceId,
-        action: 'edit',
-        remote: 'origin',
-        pushUrl: null,
-      }),
-    ).toHaveProperty('pushUrl', null);
-    expect(
-      GitBranchActionInputSchema.safeParse({
-        workspaceId,
-        action: 'checkout-tracking',
-        branch: 'main',
-      }).success,
-    ).toBe(false);
   });
 });

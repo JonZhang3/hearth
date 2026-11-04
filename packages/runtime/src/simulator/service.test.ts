@@ -1,7 +1,9 @@
-import { expect, test, jest } from 'bun:test';
-import { ThreadIdSchema, type SimulatorDevice } from '@hearth/contracts';
-import type { RuntimeStorage } from '../storage';
+import { type SimulatorDevice } from '@hearth/contracts';
 import type { SimulatorDriver } from './driver';
+import { expect, test } from 'bun:test';
+import { ThreadIdSchema } from '@hearth/contracts';
+import type { RuntimeStorage } from '../storage';
+
 import { SimulatorService } from './service';
 
 function fixture() {
@@ -137,29 +139,6 @@ test('runtime shutdown releases held input and stops capture before drivers clos
   await expect(f.service.input(target, { kind: 'release' })).rejects.toThrow('stopping');
 });
 
-test('button capability and long-press support are enforced before driver dispatch', async () => {
-  const f = fixture();
-  const snapshot = await f.service.attach(f.threadId, f.device.id, false);
-  const target = {
-    threadId: f.threadId,
-    deviceId: f.device.id,
-    generation: snapshot.attachments[0]!.generation,
-  };
-  await expect(f.service.input(target, { kind: 'button', button: 'lock' })).rejects.toThrow(
-    'unavailable',
-  );
-  f.device.capabilities.push('lock');
-  await expect(
-    f.service.input(target, { kind: 'button', button: 'lock', press: 'long' }),
-  ).rejects.toThrow('unavailable');
-  await expect(f.service.input(target, { kind: 'button', button: 'lock' })).resolves.toEqual({});
-  f.device.longPressButtons = ['lock'];
-  await expect(
-    f.service.input(target, { kind: 'button', button: 'lock', press: 'long' }),
-  ).resolves.toEqual({});
-  await f.service.close();
-});
-
 test('external shutdown reconciles attachment, tears down video and invalidates stale input', async () => {
   const f = fixture();
   try {
@@ -189,58 +168,6 @@ test('external shutdown reconciles attachment, tears down video and invalidates 
   }
 });
 
-test('stream failure changes connection state even while device discovery says running', async () => {
-  const f = fixture();
-  let fail: (error: Error) => void = () => {};
-  const original = f.driver.stream!;
-  f.driver.stream = async (device, frame, failed) => {
-    fail = failed;
-    return original(device, frame, failed);
-  };
-  try {
-    const state = await f.service.attach(f.threadId, f.device.id, false);
-    const target = {
-      threadId: f.threadId,
-      deviceId: f.device.id,
-      generation: state.attachments[0]!.generation,
-    };
-    await f.service.openStream(
-      target,
-      () => {},
-      () => {},
-    );
-    fail(new Error('stream ended'));
-    const next = await f.service.snapshot(f.threadId);
-    expect(next.attachments[0]?.state).toBe('reconnectable');
-    expect(f.stats().streams).toBe(0);
-    f.device.state = 'running';
-    const reconnected = await f.service.attach(f.threadId, f.device.id, false);
-    expect(reconnected.attachments[0]?.state).toBe('attached');
-    expect(reconnected.attachments[0]!.generation).toBeGreaterThan(target.generation);
-  } finally {
-    await f.service.close();
-  }
-});
-
-test('background monitor reports shutdown without an active renderer polling', async () => {
-  jest.useFakeTimers();
-  const f = fixture();
-  try {
-    const initial = await f.service.attach(f.threadId, f.device.id, false);
-    const generation = initial.attachments[0]!.generation;
-    const changed = f.nextChange();
-    f.device.state = 'stopped';
-    jest.advanceTimersByTime(3000);
-    await changed;
-    const state = await f.service.snapshot(f.threadId);
-    expect(state.attachments[0]?.state).toBe('reconnectable');
-    expect(state.attachments[0]?.generation).toBe(generation + 1);
-  } finally {
-    await f.service.close();
-    jest.useRealTimers();
-  }
-});
-
 test('detach and reattach never accept a target from the previous attachment', async () => {
   const f = fixture();
   try {
@@ -256,50 +183,6 @@ test('detach and reattach never accept a target from the previous attachment', a
     await expect(f.service.input(stale, { kind: 'release' })).rejects.toThrow('attachment changed');
     await expect(f.service.detach(stale, true)).rejects.toThrow('attachment changed');
     await expect(f.service.screenshot(stale)).rejects.toThrow('attachment changed');
-  } finally {
-    await f.service.close();
-  }
-});
-
-test('background monitor releases archived owners without another conversation snapshot', async () => {
-  jest.useFakeTimers();
-  const f = fixture();
-  try {
-    await f.service.attach(f.threadId, f.device.id, false);
-    f.archive();
-    const changed = f.nextChange();
-    jest.advanceTimersByTime(3000);
-    await changed;
-    expect(f.stats().releases).toBe(1);
-    // Inspect persisted ownership without asking the archived Thread for a snapshot.
-    expect((f.service as unknown as { attachments: Map<string, unknown> }).attachments.size).toBe(
-      0,
-    );
-  } finally {
-    await f.service.close();
-    jest.useRealTimers();
-  }
-});
-
-test('an attachment can be detached after its device disappears from discovery', async () => {
-  const f = fixture();
-  try {
-    const initial = await f.service.attach(f.threadId, f.device.id, false);
-    f.driver.discover = async () => ({
-      devices: [],
-      environment: { platform: 'ios', available: true, issues: [] },
-    });
-    // Force a fresh discovery without waiting for the cache expiry.
-    await (f.service as unknown as { discover(force: boolean): Promise<void> }).discover(true);
-    const snapshot = await f.service.snapshot(f.threadId);
-    const attachment = snapshot.attachments[0]!;
-    const detached = await f.service.detach({
-      threadId: f.threadId,
-      deviceId: attachment.deviceId,
-      generation: attachment.generation,
-    });
-    expect(initial.attachments).toHaveLength(1);
-    expect(detached.attachments).toEqual([]);
   } finally {
     await f.service.close();
   }

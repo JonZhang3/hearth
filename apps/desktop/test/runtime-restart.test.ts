@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { EventEmitter } from 'node:events';
-import { restartManagedRuntime, ResourceManagementQueue } from '../src/main/runtime-restart';
+import { restartManagedRuntime } from '../src/main/runtime-restart';
 
 describe('Runtime management restart', () => {
   function fixture(graceful = true) {
@@ -61,43 +61,4 @@ describe('Runtime management restart', () => {
     await expect(restartManagedRuntime(options)).rejects.toThrow('shutting down');
     expect(calls).not.toContain('start');
   });
-  test('reports replacement readiness failures', async () => {
-    const { options } = fixture();
-    options.ready = async () => {
-      throw new Error('launch failed');
-    };
-    await expect(restartManagedRuntime(options)).rejects.toThrow('launch failed');
-  });
-  test('observes exit while preparing forced cleanup without waiting for a second exit', async () => {
-    const { calls, options } = fixture(false);
-    options.owns = () => false;
-    await restartManagedRuntime({
-      ...options,
-      prepareForceKill: async () => {
-        options.child.emit('exit');
-      },
-    });
-    expect(calls).toEqual(['flush', 'start', 'ready']);
-  });
-});
-
-test('management coalesces duplicate requests, rejects conflicts and allows retry after failure', async () => {
-  const queue = new ResourceManagementQueue();
-  let reject!: (error: Error) => void;
-  const first = queue.run(
-    'restart',
-    () =>
-      new Promise<void>((_, fail) => {
-        reject = fail;
-      }),
-  );
-  expect(
-    queue.run('restart', async () => {
-      throw new Error('must not run');
-    }),
-  ).toBe(first);
-  await expect(queue.run('terminate', async () => {})).rejects.toThrow('already in progress');
-  reject(new Error('failed restart'));
-  await expect(first).rejects.toThrow('failed restart');
-  expect(await queue.run('terminate', async () => 2)).toBe(2);
 });

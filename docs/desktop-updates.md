@@ -115,10 +115,7 @@ releases can use in-app updates. Do not republish the existing 0.2.0 tag.
 
 ```sh
 bun run typecheck
-bun run check:ui-tokens
 bun test apps/desktop/test/app-update-service.test.ts apps/desktop/test/app-update-client.test.ts apps/desktop/test/release-artifacts.test.ts apps/desktop/test/window-close-decision.test.ts
 ```
 
-The hidden `app-updates` DOM fixture verifies button hit targets, state transitions,
-download progress, retry, keyboard focusability, and stable geometry. See
-`apps/desktop/test/README.md` for its Vite setup and `bun run test:ui app-updates`.
+Update state, retry, cancellation, and installation ownership are covered by the retained domain suites. Packaging and signed upgrade verification remain required as described above.

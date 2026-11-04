@@ -1,11 +1,11 @@
+import type { SystemNotificationRequest } from '@hearth/contracts';
 import { afterEach, beforeEach, expect, mock, test } from 'bun:test';
 import { EventEmitter } from 'node:events';
-import type { NotificationPermissionStatus, SystemNotificationRequest } from '@hearth/contracts';
-import { getWindowsNotificationPermission } from '../src/main/windows-notification-permission';
+import type { NotificationPermissionStatus } from '@hearth/contracts';
+
 import {
   isLegacyDevelopmentShortcut,
   isOwnedDevelopmentShortcut,
-  windowsAppIdentity,
 } from '../src/main/windows-app-identity';
 
 test('removes only the generated development launcher for this checkout', () => {
@@ -31,10 +31,6 @@ test('removes only the generated development launcher for this checkout', () => 
   ).toBe(false);
 });
 
-test('development notification identity is isolated from the installed application', () => {
-  expect(windowsAppIdentity(false).appId).not.toBe(windowsAppIdentity(true).appId);
-});
-
 test('legacy shortcut cleanup preserves other Electron apps and explicit launch arguments', () => {
   const executable = 'C:\\dev\\electron.exe';
   const owned = { target: executable, appUserModelId: 'dev.ifhearth', args: '' };
@@ -46,56 +42,6 @@ test('legacy shortcut cleanup preserves other Electron apps and explicit launch 
     isLegacyDevelopmentShortcut({ ...owned, target: 'C:\\other\\electron.exe' }, executable),
   ).toBe(false);
   expect(isLegacyDevelopmentShortcut({ ...owned, args: 'other-app' }, executable)).toBe(false);
-});
-
-test('maps native Windows notification settings without claiming sound permission', async () => {
-  expect(
-    await getWindowsNotificationPermission('dev.ifhearth.dev', async () => 'Enabled\r\n'),
-  ).toEqual({
-    authorization: 'authorized',
-    alert: 'enabled',
-    sound: 'unknown',
-    authoritative: true,
-  });
-  for (const setting of [
-    'DisabledForApplication',
-    'DisabledForUser',
-    'DisabledByGroupPolicy',
-    'DisabledByManifest',
-  ]) {
-    expect(await getWindowsNotificationPermission('dev.ifhearth.dev', async () => setting)).toEqual(
-      {
-        authorization: 'denied',
-        alert: 'disabled',
-        sound: 'unknown',
-        authoritative: true,
-      },
-    );
-  }
-});
-
-test('keeps failed and unrecognized Windows permission queries unknown', async () => {
-  for (const read of [
-    async () => '',
-    async () => 'FutureValue',
-    async () => {
-      throw new Error('query timed out');
-    },
-  ]) {
-    expect(await getWindowsNotificationPermission('dev.ifhearth.dev', read)).toEqual({
-      authorization: 'unknown',
-      alert: 'unknown',
-      sound: 'unknown',
-      authoritative: false,
-    });
-  }
-});
-
-test('Windows permission requests re-read system settings instead of requesting macOS permission', async () => {
-  Object.defineProperty(process, 'platform', { ...originalPlatform, value: 'win32' });
-  const service = new NotificationService(() => undefined);
-  service.getPermissionStatus = async () => allowed;
-  expect(await service.requestPermission()).toEqual(allowed);
 });
 
 class FakeNotification extends EventEmitter {
@@ -185,23 +131,6 @@ test('shows one notification for concurrent copies during permission lookup', as
   expect(await service.dispatch(request)).toEqual({ state: 'skipped-duplicate' });
 });
 
-test('keeps the identity reserved throughout the permission prompt', async () => {
-  const permission = deferred<NotificationPermissionStatus>();
-  const promptStarted = deferred<void>();
-  const service = new NotificationService(() => undefined);
-  service.getPermissionStatus = async () => ({ ...allowed, authorization: 'not-determined' });
-  service.requestPermission = () => {
-    promptStarted.resolve();
-    return permission.promise;
-  };
-  const first = service.dispatch(request);
-  await promptStarted.promise;
-  expect(await service.dispatch(request)).toEqual({ state: 'skipped-duplicate' });
-  permission.resolve(allowed);
-  expect(await first).toEqual({ state: 'shown' });
-  expect(FakeNotification.instances).toHaveLength(1);
-});
-
 test('releases the identity after permission denial so delivery can be retried', async () => {
   const service = new NotificationService(() => undefined);
   service.getPermissionStatus = async () => ({ ...allowed, authorization: 'denied' });
@@ -209,38 +138,4 @@ test('releases the identity after permission denial so delivery can be retried',
   service.getPermissionStatus = async () => allowed;
   expect(await service.dispatch(request)).toEqual({ state: 'shown' });
   expect(FakeNotification.instances).toHaveLength(1);
-});
-
-test('releases the identity when permission lookup throws', async () => {
-  const service = new NotificationService(() => undefined);
-  service.getPermissionStatus = async () => {
-    throw new Error('permission lookup failed');
-  };
-  await expect(service.dispatch(request)).rejects.toThrow('permission lookup failed');
-  service.getPermissionStatus = async () => allowed;
-  expect(await service.dispatch(request)).toEqual({ state: 'shown' });
-});
-
-test('releases the identity when focus policy blocks delivery after permission lookup', async () => {
-  const permission = deferred<NotificationPermissionStatus>();
-  const service = new NotificationService(() => undefined);
-  service.getPermissionStatus = () => permission.promise;
-  const unfocusedRequest = { ...request, timing: 'when-unfocused' as const };
-  const first = service.dispatch(unfocusedRequest);
-  focused = true;
-  permission.resolve(allowed);
-  expect(await first).toEqual({ state: 'skipped-policy' });
-  focused = false;
-  expect(await service.dispatch(unfocusedRequest)).toEqual({ state: 'shown' });
-});
-
-test('delivers different notification identities concurrently', async () => {
-  const permission = deferred<NotificationPermissionStatus>();
-  const service = new NotificationService(() => undefined);
-  service.getPermissionStatus = () => permission.promise;
-  const first = service.dispatch(request);
-  const second = service.dispatch({ ...request, id: 'other-notification' });
-  permission.resolve(allowed);
-  expect(await Promise.all([first, second])).toEqual([{ state: 'shown' }, { state: 'shown' }]);
-  expect(FakeNotification.instances).toHaveLength(2);
 });

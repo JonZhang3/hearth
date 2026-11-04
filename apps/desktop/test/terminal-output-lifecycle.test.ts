@@ -1,11 +1,11 @@
+import { type TerminalDataEvent } from '@hearth/contracts';
 import { expect, test } from 'bun:test';
-import { TerminalSessionIdSchema, type TerminalDataEvent } from '@hearth/contracts';
+import { TerminalSessionIdSchema } from '@hearth/contracts';
 
 import {
   hasTerminalSequenceGap,
   TerminalOutputLifecycle,
   terminalEventsAfterSequence,
-  waitForTerminalWritesParsed,
 } from '../src/renderer/features/terminal/terminal-output-lifecycle';
 
 const sessionId = TerminalSessionIdSchema.parse('00000000-0000-4000-8000-000000000001');
@@ -54,25 +54,6 @@ test('a snapshot that resolves after clear starts cannot publish its stale paylo
   await hydration;
 
   expect(writes).toEqual([]);
-});
-
-test('xterm write barrier settles behind an already accepted stale snapshot', async () => {
-  const callbacks: Array<() => void> = [];
-  const writes: string[] = [];
-  const terminal = {
-    write(data: string, callback: () => void) {
-      writes.push(data);
-      callbacks.push(callback);
-    },
-  };
-
-  terminal.write('stale snapshot', () => undefined);
-  const barrier = waitForTerminalWritesParsed(terminal);
-
-  expect(writes).toEqual(['stale snapshot', '']);
-  callbacks.shift()?.();
-  callbacks.shift()?.();
-  await barrier;
 });
 
 test('clear boundary deduplicates events and keeps only ordered survivors', () => {

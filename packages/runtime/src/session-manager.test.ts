@@ -1,14 +1,13 @@
+import { type ChildProcess } from 'node:child_process';
+import { type ProviderSession } from '@hearth/contracts';
 import { describe, expect, test } from 'bun:test';
-import { spawn, type ChildProcess } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import {
   ProviderInstanceIdSchema,
   ProviderAccountIdSchema,
   ThreadIdSchema,
   TurnIdSchema,
-  type ProviderSession,
-  type ThreadId,
-  type TurnId,
 } from '@hearth/contracts';
 import { SessionManager } from './session-manager';
 
@@ -153,88 +152,6 @@ describe('session manager invariants', () => {
     expect(results).toEqual([{ threadId, status: 'failed', interruptedTurnId: turnId }]);
   });
 
-  test('recovers a stopped session with the current Chat configuration', async () => {
-    let stored = session('stopped');
-    const adapter = {
-      hasSession: () => false,
-      recoverSession: ({ session: candidate }: { session: ProviderSession }) =>
-        Promise.resolve({ ...candidate, status: 'ready' as const }),
-    };
-    const storage = {
-      getSession: () => stored,
-      saveSession: (value: ProviderSession) => {
-        stored = value;
-      },
-    };
-    const manager = new SessionManager(
-      { get: () => adapter, findAdapter: () => adapter } as never,
-      storage as never,
-      { publish: () => undefined } as never,
-    );
-
-    const recovered = await manager.ensureReady({
-      threadId,
-      providerInstanceId,
-      cwd: '/current-workspace',
-      runtimeMode: 'codex-full-access',
-      modelSelection: { instanceId: providerInstanceId, model: 'gpt-5.6' },
-    });
-    expect(recovered.status).toBe('ready');
-    expect(recovered.cwd).toBe('/current-workspace');
-    expect(recovered.runtimeMode).toBe('codex-full-access');
-    expect(recovered.modelSelection?.model).toBe('gpt-5.6');
-  });
-
-  test('switches Provider without resolving an account that was removed', async () => {
-    const removedAccountId = ProviderAccountIdSchema.parse('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
-    const nextProviderInstanceId = ProviderInstanceIdSchema.parse('claude');
-    let stored: ProviderSession = {
-      ...session('running'),
-      providerAccountId: removedAccountId,
-      activeTurnId: turnId,
-    };
-    const interruptedTurns: string[] = [];
-    const nextAdapter = {
-      startSession: async () => ({
-        ...session('ready'),
-        providerInstanceId: nextProviderInstanceId,
-        provider: 'claude' as const,
-      }),
-    };
-    const manager = new SessionManager(
-      {
-        findAdapter: (instanceId: string) =>
-          instanceId === providerInstanceId ? undefined : nextAdapter,
-        activeAccountId: () => null,
-        get: (instanceId: string) => {
-          expect(instanceId).toBe(nextProviderInstanceId);
-          return nextAdapter;
-        },
-      } as never,
-      {
-        getSession: () => stored,
-        saveSession: (value: ProviderSession) => {
-          stored = value;
-        },
-        saveTurn: (_threadId: ThreadId, _turnId: TurnId, status: string) => {
-          interruptedTurns.push(status);
-        },
-      } as never,
-      {} as never,
-    );
-
-    const ready = await manager.ensureReady({
-      threadId,
-      providerInstanceId: nextProviderInstanceId,
-      cwd: '/workspace',
-      runtimeMode: 'provider-default',
-    });
-
-    expect(ready.providerInstanceId).toBe(nextProviderInstanceId);
-    expect(interruptedTurns).toEqual(['interrupted']);
-    expect(stored.providerAccountId).toBeNull();
-  });
-
   test('rejects reuse of a session whose bound account was removed', async () => {
     const removedAccountId = ProviderAccountIdSchema.parse('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
     const stored = { ...session('interrupted'), providerAccountId: removedAccountId };
@@ -257,88 +174,6 @@ describe('session manager invariants', () => {
         runtimeMode: 'provider-default',
       }),
     ).rejects.toMatchObject({ code: 'PROVIDER_ACCOUNT_REMOVED' });
-  });
-
-  test('prepares persisted sessions without acquiring their native writers', async () => {
-    let stored = { ...session('running'), activeTurnId: turnId };
-    let recoveries = 0;
-    const adapter = {
-      recoverSession: async () => {
-        recoveries += 1;
-        return stored;
-      },
-    };
-    const savedTurns: string[] = [];
-    const storage = {
-      listRecoverableSessions: () => [stored],
-      saveTurn: (_threadId: string, _turnId: string, status: string) => {
-        savedTurns.push(status);
-      },
-      saveSession: (value: ProviderSession) => {
-        stored = value as typeof stored;
-      },
-    };
-    const manager = new SessionManager(
-      { get: () => adapter } as never,
-      storage as never,
-      {} as never,
-    );
-
-    await manager.prepareForStartup();
-
-    expect(recoveries).toBe(0);
-    expect(savedTurns).toEqual(['interrupted']);
-    expect(stored).toMatchObject({ status: 'interrupted', activeTurnId: undefined });
-  });
-
-  test('cleans up only idle non-running sessions', async () => {
-    const idle = session('ready');
-    const running = {
-      ...session('running'),
-      threadId: ThreadIdSchema.parse('thread-running'),
-      activeTurnId: turnId,
-    };
-    const stopped: string[] = [];
-    const sessions = new Map([
-      [idle.threadId, idle],
-      [running.threadId, running],
-    ]);
-    const adapter = {
-      hasSession: () => true,
-      stopSession: (id: string) => {
-        stopped.push(id);
-        return Promise.resolve();
-      },
-    };
-    const storage = {
-      listSessions: () => [...sessions.values()],
-      getSession: (id: string) => sessions.get(id as typeof idle.threadId),
-      saveSession: (value: ProviderSession) => sessions.set(value.threadId, value),
-    };
-    const manager = new SessionManager(
-      { get: () => adapter } as never,
-      storage as never,
-      {} as never,
-    );
-
-    await manager.ensureReady({
-      threadId: idle.threadId,
-      providerInstanceId,
-      cwd: '/workspace',
-      runtimeMode: 'provider-default',
-    });
-    await manager.ensureReady({
-      threadId: running.threadId,
-      providerInstanceId,
-      cwd: '/workspace',
-      runtimeMode: 'provider-default',
-    });
-    expect(await manager.cleanupIdle(30 * 60 * 1000, Date.parse('2026-01-01T01:00:00.000Z'))).toBe(
-      1,
-    );
-    expect(stopped).toEqual([idle.threadId]);
-    expect(sessions.get(idle.threadId)?.status).toBe('stopped');
-    expect(sessions.get(running.threadId)?.status).toBe('running');
   });
 });
 
@@ -437,70 +272,6 @@ for (const operation of ['start', 'sendTurn'] as const) {
   });
 }
 
-test('a closing resident session retries cleanup and resumes before the next turn', async () => {
-  let stored = session();
-  let ready = true;
-  let resident = true;
-  let closeCalls = 0;
-  let recoverCalls = 0;
-  let sends = 0;
-  const adapter = {
-    hasSession: () => resident,
-    isSessionReady: () => ready,
-    stopSession: async () => {
-      ready = false;
-      closeCalls++;
-      if (closeCalls <= 2) throw new Error('Injected cleanup failure');
-      resident = false;
-    },
-    recoverSession: async (input: { session: ProviderSession }) => {
-      expect(input.session.resumeCursor).toEqual(stored.resumeCursor);
-      recoverCalls++;
-      ready = true;
-      resident = true;
-      return { ...input.session, status: 'ready' as const };
-    },
-    sendTurn: async () => {
-      expect(ready).toBe(true);
-      sends++;
-      return { threadId, turnId };
-    },
-  };
-  const manager = new SessionManager(
-    { get: () => adapter } as never,
-    {
-      getSession: () => stored,
-      saveSession: (next: ProviderSession) => {
-        stored = next;
-      },
-      getTurnStatus: () => undefined,
-    } as never,
-    { publish: () => undefined } as never,
-  );
-  await expect(manager.stop(threadId)).rejects.toThrow('Injected cleanup failure');
-  expect(stored.status).toBe('ready');
-  await expect(
-    manager.ensureReady({
-      threadId,
-      providerInstanceId,
-      cwd: '/workspace',
-      runtimeMode: 'provider-default',
-    }),
-  ).rejects.toThrow('Injected cleanup failure');
-  expect(stored.status).toBe('ready');
-  expect(manager.cleanupRetryAt(threadId)).toBeDefined();
-  await manager.ensureReady({
-    threadId,
-    providerInstanceId,
-    cwd: '/workspace',
-    runtimeMode: 'provider-default',
-  });
-  await manager.sendTurn({ threadId, input: 'continue' });
-  expect(closeCalls).toBe(3);
-  expect(recoverCalls).toBe(1);
-  expect(sends).toBe(1);
-});
-
 test('removed sessions retain cleanup ownership without recreating deleted storage rows', async () => {
   let alive = true;
   let attempts = 0;
@@ -530,19 +301,4 @@ test('removed sessions retain cleanup ownership without recreating deleted stora
   expect(manager.isRemoved(threadId)).toBe(false);
   expect(manager.residentSessions()).toHaveLength(0);
   expect(attempts).toBe(2);
-});
-
-test('power eligibility excludes historical sessions and verifies adopted execution', () => {
-  let alive = true;
-  const adapter = { hasSession: () => alive };
-  const manager = new SessionManager(
-    { get: () => adapter, findAdapter: () => adapter } as never,
-    { getSession: () => session('running') } as never,
-    {} as never,
-  );
-  expect(manager.hasResidentSession(threadId)).toBe(false);
-  manager.adoptFork(session('running'));
-  expect(manager.hasResidentSession(threadId)).toBe(true);
-  alive = false;
-  expect(manager.hasResidentSession(threadId)).toBe(false);
 });

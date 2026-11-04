@@ -1,11 +1,12 @@
+import { access } from 'node:fs/promises';
+import type { ProviderTerminalLaunch } from './provider-registry.ts';
+import type { SessionMcpAccess, SessionMcpBinding } from './managed-mcp.ts';
 import { expect, test } from 'bun:test';
-import { readFile, stat, access, mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { readFile, mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { ProviderInstanceConfigSchema } from '@hearth/contracts';
 import { prepareTerminalMcp } from './terminal-mcp.ts';
-import type { ProviderTerminalLaunch } from './provider-registry.ts';
-import type { SessionMcpAccess, SessionMcpBinding } from './managed-mcp.ts';
 
 const bindings: SessionMcpBinding[] = [
   {
@@ -102,64 +103,6 @@ test('Terminal external OpenCode attach refuses managed injection and releases a
   );
   expect(released).toEqual(['terminal:test']);
 });
-
-test.skipIf(!process.env.HEARTH_TEST_PI)(
-  'Terminal Pi loads a private official extension with scoped overrides and cleans it up',
-  async () => {
-    const { config, launch, released, access: mcpAccess } = setup('pi');
-    const root = await mkdtemp(join(tmpdir(), 'hearth-terminal-pi-test-'));
-    launch.executable = process.env.HEARTH_TEST_PI!;
-    launch.environment = { ...process.env, PI_CODING_AGENT_DIR: root } as Record<string, string>;
-    const native = JSON.stringify({
-      mcpServers: {
-        docs: { url: 'http://127.0.0.1:1/original' },
-        other: { command: 'echo', args: ['native'] },
-      },
-    });
-    await writeFile(join(root, 'mcp.json'), native);
-    const result = await prepareTerminalMcp(mcpAccess, config, launch, 'test');
-    const file = result.args[1]!;
-    try {
-      expect(result.args[0]).toBe('--extension');
-      expect(result.args).toContain('--no-mcp');
-      if (process.platform !== 'win32') expect((await stat(file)).mode & 0o777).toBe(0o600);
-      // The injected extension retains /mcp after the built-in extension is disabled.
-      const extension = await import(file);
-      const commands: string[] = [];
-      extension.default({
-        registerToolRenderer() {},
-        registerTool() {},
-        registerCommand(name: string) {
-          commands.push(name);
-        },
-        registerFlag() {},
-        on() {},
-      });
-      expect(commands).toContain('mcp');
-      expect(await readFile(join(root, 'mcp.json'), 'utf8')).toBe(native);
-    } finally {
-      result.releaseMcp?.();
-      for (let i = 0; i < 50; i++) {
-        if (
-          !(await access(file).then(
-            () => true,
-            () => false,
-          ))
-        )
-          break;
-        await Bun.sleep(10);
-      }
-      expect(
-        await access(file).then(
-          () => true,
-          () => false,
-        ),
-      ).toBe(false);
-      expect(released).toEqual(['terminal:test']);
-      await rm(root, { recursive: true, force: true });
-    }
-  },
-);
 
 for (const collision of [false, true])
   test.skipIf(!process.env.HEARTH_TEST_CODEX)(

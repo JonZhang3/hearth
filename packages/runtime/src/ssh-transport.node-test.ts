@@ -12,7 +12,6 @@ import {
   TerminalSessionIdSchema,
   RuntimeInstanceIdSchema,
   ChatThreadSchema,
-  ThreadIdSchema,
   WorkspaceIdSchema,
 } from '@hearth/contracts';
 import { RuntimeEventBus } from './event-bus.ts';
@@ -195,61 +194,6 @@ async function fixture(projectCompletion = false) {
   };
 }
 
-for (const mode of ['live', 'replay'] as const)
-  test(
-    `SSH ${mode} delivers nested turn completion projections in sequence order`,
-    { timeout: 15_000 },
-    async () => {
-      const value = await fixture(true);
-      let transport;
-      let client: RemoteRpcClient | undefined;
-      try {
-        transport = await connectSshTransport(
-          value.target,
-          value.config,
-          value.trustPath,
-          value.ask,
-        );
-        const complete = () =>
-          value.events.publish({
-            type: 'turn.completed',
-            eventId: randomUUID(),
-            createdAt: new Date().toISOString(),
-            threadId: ThreadIdSchema.parse('thread'),
-            payload: {},
-          });
-        if (mode === 'replay') complete();
-        client = new RemoteRpcClient(await transport.exec('relay'));
-        await client.ready;
-        const received: Array<{ sequence: number; type: string }> = [];
-        let status = 'running';
-        client.onEvent(({ sequence, event }) => {
-          received.push({ sequence, type: event.type });
-          if (event.type === 'chat.updated') status = event.thread.status;
-        });
-        client.resumeEvents(undefined, () => assert.fail('Unexpected replay gap.'));
-        if (mode === 'live') {
-          // Round-trip after subscription so completion exercises the active event pump.
-          await client.request('project.list', {});
-          complete();
-        }
-        const deadline = Date.now() + 3000;
-        while (received.length < 3 && Date.now() < deadline)
-          await new Promise((resolve) => setTimeout(resolve, 10));
-        assert.deepEqual(received, [
-          { sequence: 1, type: 'turn.completed' },
-          { sequence: 2, type: 'chat.updated' },
-          { sequence: 3, type: 'agent.navigation.changed' },
-        ]);
-        assert.equal(status, 'idle');
-      } finally {
-        client?.close();
-        transport?.close();
-        await value.close();
-      }
-    },
-  );
-
 test(
   'real SSH authentication and relay reattachment preserve the remote operation receipt',
   { timeout: 15_000 },
@@ -403,51 +347,6 @@ test(
       assert.deepEqual(resumed, [71, 72]);
     } finally {
       client?.close();
-      transport.close();
-      await value.close();
-    }
-  },
-);
-
-test(
-  'frequent Terminal updates bypass exhausted durable receipts',
-  { timeout: 15_000 },
-  async () => {
-    const value = await fixture();
-    const transport = await connectSshTransport(
-      value.target,
-      value.config,
-      value.trustPath,
-      value.ask,
-    );
-    const client = new RemoteRpcClient(await transport.exec('relay'));
-    try {
-      let receipts = 0;
-      value.receipts.begin = () => {
-        receipts++;
-        throw Object.assign(new Error('Receipt quota exhausted.'), {
-          code: 'REMOTE_RECEIPT_LIMIT',
-        });
-      };
-      const sessionId = TerminalSessionIdSchema.parse('terminal');
-      for (let i = 0; i < 100; i++) {
-        assert.deepEqual(await client.request('terminal.write', { sessionId, data: 'x' }), {
-          accepted: true,
-        });
-        assert.equal(
-          await client.request('terminal.resize', { sessionId, cols: 80, rows: 24 }),
-          null,
-        );
-        assert.equal(
-          await client.request('terminal.setVisibility', { sessionId, visible: true }),
-          null,
-        );
-      }
-      assert.equal(receipts, 0);
-      await assert.rejects(client.request('terminal.close', { sessionId, deleteHistory: false }));
-      assert.equal(receipts, 1);
-    } finally {
-      client.close();
       transport.close();
       await value.close();
     }

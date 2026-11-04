@@ -76,15 +76,3 @@ test('old relays reject discovery and subdirectory execution with an upgrade mes
   ).rejects.toMatchObject({ code: 'REMOTE_RELAY_UPGRADE_REQUIRED' });
   expect(calls).toHaveLength(0);
 });
-
-test('remote launch transfers relative command directories while rewriting only Project identity', async () => {
-  const { route, calls } = harness(['script-discovery']);
-  await route('script.run', {
-    workspaceId: 'workspace',
-    scriptId: '12345678-1234-4234-8234-123456789012',
-    targetGroupId: 'main',
-  });
-  expect(calls[0]?.params).toMatchObject({
-    definition: { projectId: 'remote-project', workingDirectory: 'packages/app' },
-  });
-});

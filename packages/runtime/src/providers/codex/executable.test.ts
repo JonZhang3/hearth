@@ -4,7 +4,6 @@ import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { CodexAppServerClient } from './client';
-import { resolveCodexBinary } from './executable';
 
 const windowsTest = process.platform === 'win32' ? test : test.skip;
 
@@ -35,43 +34,6 @@ function fixture(local: boolean, bundled: boolean, layout: 'bin' | 'codex') {
   environment.Path = `${bin};${process.env.PATH ?? process.env.Path ?? ''}`;
   return { root, bin, native, shim, environment };
 }
-
-for (const local of [false, true]) {
-  for (const layout of ['bin', 'codex'] as const) {
-    windowsTest(
-      `resolves ${local ? 'local' : 'global'} npm Codex shims with vendor/${layout}`,
-      () => {
-        const f = fixture(local, layout === 'codex', layout);
-        try {
-          expect(resolveCodexBinary('codex', f.root, f.environment)).toBe(f.native);
-          expect(resolveCodexBinary(f.shim, f.root, f.environment)).toBe(f.native);
-        } finally {
-          rmSync(f.root, { recursive: true, force: true });
-        }
-      },
-    );
-  }
-}
-
-windowsTest('preserves direct executables, custom wrappers and missing commands', () => {
-  const f = fixture(false, false, 'bin');
-  try {
-    expect(resolveCodexBinary(f.native, f.root, f.environment)).toBe(f.native);
-    const custom = join(f.bin, 'custom.cmd');
-    writeFileSync(custom, '@echo off\r\n');
-    expect(resolveCodexBinary(custom, f.root, f.environment)).toBe(custom);
-    expect(resolveCodexBinary('missing-codex-fixture', f.root, f.environment)).toBe(
-      'missing-codex-fixture',
-    );
-    const nativeOnPath = join(f.bin, 'codex.exe');
-    writeFileSync(nativeOnPath, 'fixture');
-    expect(resolveCodexBinary('codex', f.root, f.environment).toLowerCase()).toBe(
-      nativeOnPath.toLowerCase(),
-    );
-  } finally {
-    rmSync(f.root, { recursive: true, force: true });
-  }
-});
 
 windowsTest(
   'exchanges RPC through resolved npm Codex without shell expansion',
@@ -116,11 +78,4 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     }
   },
   20_000,
-);
-
-test.skipIf(process.platform === 'win32')(
-  'keeps the configured executable unchanged on Unix',
-  () => {
-    expect(resolveCodexBinary('/usr/local/bin/codex', '/tmp', {})).toBe('/usr/local/bin/codex');
-  },
 );

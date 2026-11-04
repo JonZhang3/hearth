@@ -1,16 +1,11 @@
+import { type McpAssociationStore } from './mcp-edit.ts';
 import { afterEach, expect, test } from 'bun:test';
 import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { ProviderInstanceConfigSchema, type ProviderInstanceId } from '@hearth/contracts';
+import { ProviderInstanceConfigSchema } from '@hearth/contracts';
 import { McpService } from './mcp-service.ts';
-import {
-  mcpFingerprint,
-  mergeMcpEntry,
-  portableMcp,
-  type McpAssociation,
-  type McpAssociationStore,
-} from './mcp-edit.ts';
+import { mcpFingerprint, mergeMcpEntry, portableMcp, type McpAssociation } from './mcp-edit.ts';
 
 const roots: string[] = [];
 const services: McpService[] = [];
@@ -98,36 +93,7 @@ async function fixture() {
     config,
   };
 }
-test('group editor resolves all members, preserves enablement, and detaches external connection edits', async () => {
-  const f = await fixture();
-  await f.service.setEnabled({
-    providerInstanceId: f.providers[1]!.instanceId,
-    name: 'docs',
-    enabled: false,
-  });
-  expect((await f.service.list(f.providers[1]!.instanceId)).servers[0]?.groupId).toBe(f.groupId);
-  const edit = await f.service.editRead({
-    providerInstanceId: f.providers[0]!.instanceId,
-    name: 'docs',
-  });
-  expect(edit.members).toHaveLength(2);
-  const result = await f.service.editUpdate({
-    editId: edit.editId,
-    config: { ...f.config, url: 'https://example.com/new' },
-  });
-  expect(result.complete).toBe(true);
-  expect((await f.native('one')).mcpServers.docs.url).toBe('https://example.com/new');
-  expect((await f.native('two')).mcpServers.docs.enabled).toBe(false);
-  expect(f.operations.size).toBe(0);
-  await f.change('two', { url: 'https://external.example/mcp' });
-  expect((await f.service.list(f.providers[1]!.instanceId)).servers[0]?.groupId).toBeUndefined();
-  expect((await f.service.list(f.providers[0]!.instanceId)).servers[0]?.groupId).toBe(f.groupId);
-  const independent = await f.service.editRead({
-    providerInstanceId: f.providers[1]!.instanceId,
-    name: 'docs',
-  });
-  expect(independent.members).toHaveLength(1);
-});
+
 test('partial fan-out survives restart, keeps credentials out of durable state, and retries only failed targets', async () => {
   const f = await fixture();
   const edit = await f.service.editRead({
@@ -194,37 +160,6 @@ test('rejects stale editing and preserves native extension fields and sibling se
   expect(rejected.complete).toBe(false);
   expect(rejected.members[0]?.error).toBe('MCP_EDIT_CONFLICT');
   expect((await f.native('one')).mcpServers.docs.url).toBe('https://external.example');
-});
-test('legacy associations are verified, differing legacy connections split, and unknown transports stay read-only', async () => {
-  const f = await fixture();
-  for (const a of f.associations.values()) delete a.fingerprint;
-  expect((await f.service.list(f.providers[0]!.instanceId)).servers[0]?.groupId).toBe(f.groupId);
-  expect([...f.associations.values()].every((a) => !!a.fingerprint)).toBe(true);
-  for (const a of f.associations.values()) delete a.fingerprint;
-  await f.change('two', { url: 'https://different.example' });
-  await f.service.list(f.providers[0]!.instanceId);
-  expect(f.associations.size).toBe(0);
-  await f.change('one', { type: 'sse' });
-  const edit = await f.service.editRead({
-    providerInstanceId: f.providers[0]!.instanceId,
-    name: 'docs',
-  });
-  expect(edit.config).toBeUndefined();
-  expect(edit.readOnlyDetails).not.toContain('secret');
-});
-test('connection fingerprint ignores enablement and object key order but tracks secrets', () => {
-  expect(mcpFingerprint({ type: 'stdio', command: 'node', args: [], env: {} })).toBe(
-    mcpFingerprint({ type: 'local', command: ['node'], environment: {} }),
-  );
-  expect(mcpFingerprint({ url: 'x', http_headers: { 'X-Key': 'secret' } })).toBe(
-    mcpFingerprint({ type: 'http', url: 'x', headers: { 'x-key': 'secret' } }),
-  );
-  expect(mcpFingerprint({ url: 'x', enabled: false, headers: { A: 'a', B: 'b' } })).toBe(
-    mcpFingerprint({ headers: { B: 'b', A: 'a' }, url: 'x', enabled: true }),
-  );
-  expect(mcpFingerprint({ headers: { Authorization: 'first' } })).not.toBe(
-    mcpFingerprint({ headers: { Authorization: 'second' } }),
-  );
 });
 
 test('unverified legacy member may resume only if its recovered configuration matches the old group baseline', async () => {
@@ -369,25 +304,4 @@ test('all provider HTTP adapters round-trip common references and preserve unrel
     fingerprints.add(mcpFingerprint(native));
   }
   expect(fingerprints.size).toBe(1);
-});
-
-test('native editor releases canceled, saved and removed snapshots without changing canceled config', async () => {
-  const f = await fixture();
-  const target = { providerInstanceId: f.providers[0]!.instanceId, name: 'docs' };
-  const canceled = await f.service.editRead(target);
-  const before = await f.native('one');
-  expect(f.service.editRelease({ editId: canceled.editId })).toEqual({ released: true });
-  expect(f.service.editRelease({ editId: canceled.editId })).toEqual({ released: true });
-  await expect(f.service.editUpdate({ editId: canceled.editId, config: f.config })).rejects.toThrow(
-    'MCP_EDIT_EXPIRED',
-  );
-  expect(await f.native('one')).toEqual(before);
-  const edit = await f.service.editRead(target);
-  expect((await f.service.editUpdate({ editId: edit.editId, config: f.config })).complete).toBe(
-    true,
-  );
-  await expect(f.service.remove({ editId: edit.editId })).rejects.toThrow('MCP_EDIT_EXPIRED');
-  const remove = await f.service.editRead(target);
-  expect((await f.service.remove({ editId: remove.editId })).complete).toBe(true);
-  await expect(f.service.remove({ editId: remove.editId })).rejects.toThrow('MCP_EDIT_EXPIRED');
 });

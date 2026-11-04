@@ -70,35 +70,6 @@ The streaming stress fixture kept the bottom gap at zero and measured about 10 m
 
 No live Codex, Claude, Pi, or OpenCode account was exercised through a 30-minute idle/recovery cycle. Provider process tests use an isolated adapter. A packaged-app soak test and a controlled before/after RSS comparison remain outstanding; cache limits and bundle/query measurements do not establish those results.
 
-## Re-running the Electron fixtures
+## Current verification scope
 
-Start Renderer Vite on port 5174 from `apps/desktop`:
-
-```sh
-bunx vite --config vite.renderer.config.mts --host 127.0.0.1 --port 5174
-```
-
-From the repository root, build the binary fixture dependencies:
-
-```sh
-bun build apps/desktop/test/file-preview.runtime.ts --target=node --format=cjs --external node-pty --external @parcel/watcher --outfile apps/desktop/.vite/resource-test/file-preview-runtime.cjs
-bun build apps/desktop/src/main/runtime-client.ts --target=node --format=cjs --outfile apps/desktop/.vite/resource-test/client.cjs
-bun build apps/desktop/src/preload/index.ts --target=node --format=cjs --external electron --outfile apps/desktop/.vite/resource-test/preload.cjs
-```
-
-Run each entry with the signed development Electron binary under `apps/desktop/.electron-dev` created by the development launcher:
-
-These visible checks require `HEARTH_RUN_WINDOW_TESTS=1`; otherwise they report
-`SKIPPED` before starting. Run them only for explicit performance investigation
-or release verification, not after ordinary UI changes.
-
-- `apps/desktop/test/file-preview.electron.cjs`
-- `apps/desktop/test/performance.electron.cjs`
-
-For scroll and Workspace retention behavior, use the shared hidden-window launcher
-on demand: `bun run test:ui chat-scroll` or
-`bun run test:ui chat-workspace-retention`. These are not part of routine checks;
-see `apps/desktop/test/README.md`. Keep the performance fixture separate so its
-foreground measurement conditions remain unchanged.
-
-The resource-monitor fixture has its additional build commands at the top of `apps/desktop/test/resource-monitor.electron.cjs`. Use isolated fixtures rather than real Provider conversations for repeatable regression checks.
+The measurements above are a historical report. The presentation, scroll, highlighting, binary-preview UI, and resource-monitor fixtures were removed in the 2026-11-04 test audit. They are no longer maintained regression checks. Retained tests focus on persistence, stale-result rejection, resource authorization, and startup/release boundaries; see [the audit](testing-audit.md) and [current commands](../apps/desktop/test/README.md).

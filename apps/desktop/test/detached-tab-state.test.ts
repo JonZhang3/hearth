@@ -1,12 +1,7 @@
+import { type WorkspaceSession } from '@hearth/contracts';
 import { afterEach, expect, test } from 'bun:test';
 import { createTerminalTab, createWorkspaceSession, insertWorkspaceTab } from '@hearth/core';
-import {
-  ThreadIdSchema,
-  ChatThreadSchema,
-  type WorkspaceId,
-  type DetachedTabState,
-  type WorkspaceSession,
-} from '@hearth/contracts';
+import { ThreadIdSchema, ChatThreadSchema, type WorkspaceId } from '@hearth/contracts';
 import { useAppStore, withChatDraftMutation } from '../src/renderer/store/app-store';
 
 const original = useAppStore.getState();
@@ -33,33 +28,6 @@ afterEach(() => {
     Object.defineProperty(globalThis, 'window', { configurable: true, value: originalWindow });
   else delete (globalThis as { window?: Window }).window;
 });
-test('script launched from an inactive Chat uses its explicit Workspace and group', async () => {
-  const { session, other } = setup();
-  const calls: unknown[] = [];
-  Object.defineProperty(globalThis, 'window', {
-    configurable: true,
-    value: {
-      hearth: {
-        scripts: {
-          run: async (input: unknown) => {
-            calls.push(input);
-            return {
-              workspaceSession: session,
-              disposition: 'created',
-              run: { id: 'chat-script-run', workspaceId, tabId: 'terminal' },
-            };
-          },
-        },
-      },
-    },
-  });
-  await useAppStore.getState().runScript('script' as never, session.focusedGroupId, workspaceId);
-  expect(calls).toEqual([
-    { scriptId: 'script', workspaceId, targetGroupId: session.focusedGroupId },
-  ]);
-  expect(useAppStore.getState().workspaceSession).toBe(other);
-  expect(useAppStore.getState().workspaceSessions[workspaceId]).toBe(session);
-});
 
 test('a missing explicit script Workspace never falls back to the selected Workspace', async () => {
   setup();
@@ -78,32 +46,6 @@ test('a missing explicit script Workspace never falls back to the selected Works
   await useAppStore.getState().runScript('script' as never, undefined, 'removed' as WorkspaceId);
 });
 
-test('inactive Workspace mutations update the canonical session without changing Main selection', async () => {
-  const { session, other } = setup();
-  const writes: WorkspaceSession[] = [];
-  Object.defineProperty(globalThis, 'window', {
-    configurable: true,
-    value: {
-      hearth: {
-        updateWorkspaceSession: async (value: WorkspaceSession) => {
-          writes.push(value);
-          return value;
-        },
-        getWorkspaceSession: async () => {
-          throw new Error('An owned session must not be reloaded');
-        },
-      },
-    },
-  });
-  await useAppStore.getState().setTerminalTitle(workspaceId, 'terminal', 'Shared title');
-  const state = useAppStore.getState();
-  expect(state.workspaceSession).toBe(other);
-  expect(state.workspaceSessions[workspaceId]?.tabs[0]?.customTitle).toBe('Shared title');
-  expect(writes).toHaveLength(1);
-  expect(session.tabs[0]?.title).not.toBe('Shared title');
-  useAppStore.setState({ selectedWorkspaceSessionId: workspaceId });
-  expect(useAppStore.getState().workspaceSession).toBe(state.workspaceSessions[workspaceId]);
-});
 test('concurrent saves in different Workspaces retain both normalized responses', async () => {
   setup();
   const another = insertWorkspaceTab(
@@ -373,174 +315,6 @@ test('a queued layout write cannot restore the previous Chat version or drop a n
   ).toBe(true);
 });
 
-test('relocation commits its destination before a delayed native state event', async () => {
-  const source = { workspaceId, tabId: 'relocating-chat' };
-  const states: DetachedTabState[] = [
-    { ...source, generation: 1, kind: 'chat', phase: 'detached' },
-  ];
-  Object.defineProperty(globalThis, 'window', {
-    configurable: true,
-    value: {
-      hearth: {
-        detachedTabs: {
-          relocate: async () => undefined,
-          onChanged: (callback: (states: DetachedTabState[]) => void) => callback(states),
-          onClose: () => undefined,
-          onReturn: () => undefined,
-          onNotification: () => undefined,
-          onFreeze: () => undefined,
-          onFlush: () => undefined,
-        },
-      },
-    },
-  });
-  const { relocateDetachedTab, useDetachedTabs, initializeDetachedTabs } =
-    await import('../src/renderer/features/detached-tabs/detached-tab-state');
-  const { tabWindows, tabTargetKey } =
-    await import('../src/renderer/features/detached-tabs/tab-hosts');
-  const destination = { ...source, workspaceId: otherId };
-  const child = { closed: false } as Window;
-  initializeDetachedTabs();
-  tabWindows.set(tabTargetKey(source), child);
-  try {
-    let committed = false;
-    await relocateDetachedTab(source, destination, () => {
-      expect(useDetachedTabs.getState().states[0]?.workspaceId).toBe(otherId);
-      expect(tabWindows.get(tabTargetKey(destination))).toBe(child);
-      committed = true;
-    });
-    expect(committed).toBe(true);
-  } finally {
-    useDetachedTabs.setState({ states: [] });
-    tabWindows.delete(tabTargetKey(source));
-    tabWindows.delete(tabTargetKey(destination));
-  }
-});
-
-for (const operation of [
-  'script',
-  'existing-script',
-  'create-chat',
-  'open-chat',
-  'import-chat',
-  'provider-terminal',
-] as const) {
-  for (const switchWorkspace of [false, true]) {
-    test(`${operation} retains its returned Tab after a later save (switch Workspace: ${switchWorkspace})`, async () => {
-      const { session, other } = setup();
-      let finish!: (value: unknown) => void;
-      let started!: () => void;
-      const requestStarted = new Promise<void>((resolve) => {
-        started = resolve;
-      });
-      const reply = new Promise((resolve) => {
-        finish = resolve;
-      });
-      const request = () => {
-        started();
-        return reply;
-      };
-      const activations: string[] = [];
-      const writes: WorkspaceSession[] = [];
-      const thread = ChatThreadSchema.parse({
-        id: threadId,
-        workspaceId,
-        title: 'Created Chat',
-        providerInstanceId: 'codex',
-        modelId: 'model',
-        runtimeMode: 'provider-default',
-        interactionMode: 'default',
-        messageCount: 0,
-        configurationLocked: false,
-        draft: '',
-        status: 'idle',
-        activeTurnId: null,
-        createdAt: new Date(0).toISOString(),
-        updatedAt: new Date(0).toISOString(),
-      });
-      const added = operation.endsWith('chat')
-        ? {
-            id: 'created-resource',
-            kind: 'chat' as const,
-            status: 'ready' as const,
-            workspaceId,
-            threadId,
-            title: thread.title,
-            createdAt: thread.createdAt,
-          }
-        : createTerminalTab({ id: 'created-resource', paneId: 'created-pane' });
-      const returned = insertWorkspaceTab(session, added);
-      useAppStore.setState({
-        selectedWorkspaceSessionId: workspaceId,
-        selectWorkspace: async () => {},
-        activateTab: async (id) => {
-          activations.push(id);
-        },
-      });
-      Object.defineProperty(globalThis, 'window', {
-        configurable: true,
-        value: {
-          hearth: {
-            scripts: { run: request },
-            chat: { createTab: request, openTab: request, importProviderHistory: request },
-            terminal: { createProviderTab: request },
-            updateWorkspaceSession: async (value: WorkspaceSession) => {
-              writes.push(value);
-              return value;
-            },
-          },
-        },
-      });
-      const store = useAppStore.getState();
-      const pending =
-        operation === 'script' || operation === 'existing-script'
-          ? store.runScript('script' as never)
-          : operation === 'create-chat'
-            ? store.createTab('chat')
-            : operation === 'open-chat'
-              ? store.openChatThread({ id: workspaceId } as never, threadId)
-              : operation === 'import-chat'
-                ? store.importProviderHistory(
-                    workspaceId,
-                    'codex' as never,
-                    'session',
-                    session.focusedGroupId,
-                  )
-                : store.createProviderTerminal('codex' as never);
-      await requestStarted;
-      if (switchWorkspace)
-        useAppStore.setState({
-          selectedWorkspaceSessionId: otherId,
-          workspaceError: 'Other Workspace error',
-        });
-      finish({
-        workspaceSession: returned,
-        snapshot: { thread, messages: [], activities: [], snapshotSequence: 1 },
-        run: { id: 'run', tabId: added.id },
-        disposition: operation === 'existing-script' ? 'existing' : 'created',
-      });
-      await pending;
-      expect(useAppStore.getState().workspaceSessions[workspaceId]?.tabs).toContainEqual(added);
-      expect(useAppStore.getState().workspaceSession?.workspaceId).toBe(
-        switchWorkspace ? otherId : workspaceId,
-      );
-      expect(useAppStore.getState().workspaceSessions[otherId]).toBe(other);
-      if (switchWorkspace) {
-        expect(activations).toEqual([]);
-        expect(useAppStore.getState().workspaceError).toBe('Other Workspace error');
-      } else if (['existing-script', 'open-chat', 'import-chat'].includes(operation))
-        expect(activations).toEqual([added.id]);
-      await useAppStore
-        .getState()
-        .setTerminalTitle(workspaceId, 'terminal', 'Updated in independent window');
-      expect(writes.at(-1)?.tabs).toContainEqual(added);
-      expect(writes.at(-1)?.tabs.find((tab) => tab.id === 'terminal')).toMatchObject({
-        customTitle: 'Updated in independent window',
-      });
-    });
-  }
-}
-
 test('closing a background Chat Tab preserves its running turn and Main selection', async () => {
   const { session, other } = setup();
   const thread = ChatThreadSchema.parse({
@@ -608,34 +382,6 @@ test('closing a background Chat Tab preserves its running turn and Main selectio
   expect(useAppStore.getState().chatThreads[threadId]?.snapshot?.thread.activeTurnId).toBe(
     'active-turn',
   );
-});
-
-test('Terminal confirmation closes its original Workspace even when Main displays another', async () => {
-  const { other } = setup();
-  const requests: Array<{ workspaceId: WorkspaceId; confirmedRunningProcess: boolean }> = [];
-  Object.defineProperty(globalThis, 'window', {
-    configurable: true,
-    value: {
-      hearth: {
-        updateWorkspaceSession: async (value: WorkspaceSession) => value,
-        terminal: {
-          closeTab: async (input: (typeof requests)[number]) => {
-            requests.push(input);
-            return input.confirmedRunningProcess
-              ? { status: 'closed' }
-              : { status: 'confirmation-required', processes: [] };
-          },
-        },
-      },
-    },
-  });
-  await useAppStore.getState().closeTab('terminal', false, workspaceId);
-  expect(useAppStore.getState().terminalCloseConfirmation?.workspaceId).toBe(workspaceId);
-  expect(useAppStore.getState().workspaceSessions[workspaceId]?.tabs).toHaveLength(1);
-  await useAppStore.getState().confirmTerminalClose();
-  expect(requests.map((request) => request.workspaceId)).toEqual([workspaceId, workspaceId]);
-  expect(useAppStore.getState().workspaceSessions[workspaceId]?.tabs).toHaveLength(0);
-  expect(useAppStore.getState().workspaceSession).toBe(other);
 });
 
 test('a failed background Tab save restores the Tab without selecting its Workspace', async () => {

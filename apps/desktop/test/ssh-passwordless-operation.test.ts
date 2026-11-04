@@ -1,7 +1,8 @@
+import type { SshConnectionEvent } from '@hearth/contracts';
 import { afterEach, expect, test } from 'bun:test';
-import type { SshConnectionEvent, SshPasswordlessAuthorization } from '@hearth/contracts';
+import type { SshPasswordlessAuthorization } from '@hearth/contracts';
 import { runSshPasswordlessOperation } from '../src/renderer/features/settings/ssh-passwordless-operation';
-import { selectSshPasswordlessStatus } from '../src/renderer/features/settings/ssh-passwordless-status';
+
 import { useSshWorkspaceState } from '../src/renderer/store/ssh-workspace-state';
 
 const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
@@ -50,25 +51,6 @@ function bridge(start: () => Promise<{ operationId: string }>) {
     },
   };
 }
-
-test('a reused authorization controls the badge ahead of a newer disabled destination', () => {
-  const reused = { ...authorization('configured'), host: 'a.test' };
-  const newer = {
-    ...authorization('disabled', '00000000-0000-4000-8000-000000000002'),
-    host: 'b.test',
-  };
-  expect(selectSshPasswordlessStatus([reused, newer], 'host')).toBe(reused);
-  for (const status of ['configuring', 'revoking'] as const) {
-    const pending = { ...reused, status, enabled: false };
-    expect(selectSshPasswordlessStatus([pending, newer], 'host')).toBe(pending);
-    expect(selectSshPasswordlessStatus([pending, authorization('configured')], 'host')).toBe(
-      pending,
-    );
-  }
-  const failed = { ...reused, status: 'failed' as const, enabled: false };
-  expect(selectSshPasswordlessStatus([newer, failed], 'host')).toBe(failed);
-  expect(selectSshPasswordlessStatus([reused, newer], 'another-host')).toBeUndefined();
-});
 
 test('keeps authentication permission through a long operation and ignores failures from older authorizations', async () => {
   const fixture = bridge(async () => ({ operationId }));

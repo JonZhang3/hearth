@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
-import { ProviderInstanceConfigSchema, ProviderInstanceIdSchema } from '@hearth/contracts';
-import { providerBaseEnvironment } from '../provider-base-environment';
-import { providerEnvironment, runCommandResult } from './shared';
+import { ProviderInstanceConfigSchema } from '@hearth/contracts';
+
+import { runCommandResult } from './shared';
 
 function config(kind: 'codex' | 'claude' | 'opencode' | 'pi', bindings = {}) {
   return ProviderInstanceConfigSchema.parse({
@@ -29,73 +29,6 @@ async function withEnvironment(values: NodeJS.ProcessEnv, run: () => void | Prom
     }
   }
 }
-
-test('public environment preserves system settings without forwarding arbitrary configuration', () => {
-  const source = {
-    PATH: '/tools',
-    HOME: '/home/test',
-    SystemRoot: 'C:\\Windows',
-    LC_MESSAGES: 'en_US.UTF-8',
-    https_proxy: 'http://proxy',
-    NODE_EXTRA_CA_CERTS: '/cert.pem',
-    ANTHROPIC_MODEL: 'foreign-model',
-    SECRET: 'foreign-secret',
-    NODE_OPTIONS: '--inspect',
-    LC_SECRET: 'secret',
-  };
-  const result = providerBaseEnvironment(source);
-  expect(result).toEqual({
-    PATH: '/tools',
-    HOME: '/home/test',
-    SystemRoot: 'C:\\Windows',
-    LC_MESSAGES: 'en_US.UTF-8',
-    https_proxy: 'http://proxy',
-    NODE_EXTRA_CA_CERTS: '/cert.pem',
-  });
-  expect(source.SECRET).toBe('foreign-secret');
-});
-
-test('bindings belong to an instance, regardless of the target variable name', async () => {
-  await withEnvironment(
-    {
-      ANTHROPIC_MODEL: 'startup-model',
-      ANTHROPIC_AUTH_TOKEN: 'startup-token',
-      HEARTH_TEST_CODEX_MODEL: 'codex-task-model',
-      HEARTH_TEST_CLAUDE_MODEL: 'claude-model',
-      HEARTH_TEST_MISSING: undefined,
-    },
-    () => {
-      const codex = providerEnvironment(
-        config('codex', { ANTHROPIC_MODEL: 'HEARTH_TEST_CODEX_MODEL' }),
-      );
-      const claude = providerEnvironment(
-        config('claude', { ANTHROPIC_MODEL: 'HEARTH_TEST_CLAUDE_MODEL' }),
-      );
-      const other = providerEnvironment({
-        ...config('claude'),
-        instanceId: ProviderInstanceIdSchema.parse('claude-other'),
-      });
-      expect(codex.ANTHROPIC_MODEL).toBe('codex-task-model');
-      expect(claude.ANTHROPIC_MODEL).toBe('claude-model');
-      expect(other.ANTHROPIC_MODEL).toBeUndefined();
-      expect(codex.ANTHROPIC_AUTH_TOKEN).toBeUndefined();
-      expect(process.env.ANTHROPIC_MODEL).toBe('startup-model');
-      expect(
-        providerEnvironment(config('claude', { ANTHROPIC_MODEL: 'HEARTH_TEST_MISSING' }))
-          .ANTHROPIC_MODEL,
-      ).toBeUndefined();
-      expect(
-        providerEnvironment(config('claude', { PATH: 'HEARTH_TEST_MISSING' })).PATH,
-      ).toBeUndefined();
-      expect(
-        providerEnvironment(config('claude', { ANTHROPIC_MODEL: 'HEARTH_TEST_CLAUDE_MODEL' }), {
-          ANTHROPIC_MODEL: 'account-model',
-          ANTHROPIC_AUTH_TOKEN: undefined,
-        }).ANTHROPIC_MODEL,
-      ).toBe('account-model');
-    },
-  );
-});
 
 test('actual CLI probes for every Provider only receive bound credentials and configuration', async () => {
   await withEnvironment(

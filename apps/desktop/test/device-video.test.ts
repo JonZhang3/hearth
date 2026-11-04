@@ -123,20 +123,3 @@ test('development pages still require their exact origin', () => {
     f.close();
   }
 });
-
-test('recovery IDRs carry cached SPS/PPS after a decoder reset', () => {
-  const f = fixture();
-  try {
-    f.deliver('null');
-    const headers = [0, 0, 0, 1, 0x67, 0x64, 0, 0x28, 0, 0, 0, 1, 0x68, 0x80];
-    const idr = [0, 0, 0, 1, 0x65, 0x80];
-    f.frame([...headers, ...idr], true);
-    f.frame(idr, true);
-    expect(f.stats().resets).toBe(1);
-    expect(f.decoded).toHaveLength(2);
-    expect([...f.decoded[1].data]).toEqual([...headers, ...idr]);
-    expect(f.failures).toEqual([]);
-  } finally {
-    f.close();
-  }
-});

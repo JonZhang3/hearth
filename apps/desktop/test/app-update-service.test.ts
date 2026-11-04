@@ -1,11 +1,12 @@
+import { type AppUpdateClient } from '../src/main/app-update-service';
+import type { AppUpdateProgress, AppUpdateSnapshot } from '@hearth/contracts';
 import { describe, expect, test } from 'bun:test';
-import { AppUpdateService, type AppUpdateClient } from '../src/main/app-update-service';
+import { AppUpdateService } from '../src/main/app-update-service';
 import {
   acceptAppUpdate,
   appUpdateAction,
   useAppUpdates,
 } from '../src/renderer/features/app-updates/app-update-state';
-import type { AppUpdateProgress, AppUpdateSnapshot } from '@hearth/contracts';
 
 function deferred<T>() {
   let resolve!: (value: T) => void;

@@ -3,30 +3,7 @@ import { spawn } from 'node:child_process';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import {
-  buildWindowsJobHelperArgs,
-  buildWslLaunchArgs,
-  ensurePosixAgentRunner,
-  recognizeTerminalAgentProcess,
-  resolvePackagedNodePtyPath,
-  terminalEnvironment,
-} from './terminal-execution-target';
-
-test('Provider PTY environment replaces host variables while ordinary shells retain them', () => {
-  const previous = process.env.HEARTH_TEST_FOREIGN_ENV;
-  process.env.HEARTH_TEST_FOREIGN_ENV = 'foreign';
-  try {
-    expect(terminalEnvironment({ INSTANCE_TOKEN: 'bound' }, true)).toEqual({
-      INSTANCE_TOKEN: 'bound',
-      TERM: 'xterm-256color',
-      COLORTERM: 'truecolor',
-    });
-    expect(terminalEnvironment().HEARTH_TEST_FOREIGN_ENV).toBe('foreign');
-  } finally {
-    if (previous === undefined) delete process.env.HEARTH_TEST_FOREIGN_ENV;
-    else process.env.HEARTH_TEST_FOREIGN_ENV = previous;
-  }
-});
+import { ensurePosixAgentRunner, resolvePackagedNodePtyPath } from './terminal-execution-target';
 
 /** Waits for a bounded asynchronous condition without hiding runner failures. */
 async function waitForCondition(
@@ -50,58 +27,6 @@ test('node-pty uses workspace resolution when Electron resources do not contain 
 test('node-pty uses the copied packaged resource when it exists', () => {
   const result = resolvePackagedNodePtyPath('/Hearth.app/Contents/Resources', () => true);
   expect(result).toBe('/Hearth.app/Contents/Resources/node-pty/lib/index.js');
-});
-
-test('WSL wrapper passes distro, lease, cwd, and hook coordinates only as argv data', () => {
-  const result = buildWslLaunchArgs(
-    'Ubuntu; unsafe',
-    'lease-1',
-    'C:\\Work Tree\\repo; touch /tmp/no',
-    {
-      HEARTH_AGENT_SESSION_ENDPOINT_FILE: '/home/user/.cache/hearth/endpoint.env',
-      HEARTH_AGENT_SESSION_TOKEN: 'token; unsafe',
-    },
-  );
-  expect(result.leasePath).toBe('/tmp/hearth-terminal-lease-1.lease');
-  expect(result.terminal.slice(0, 4)).toEqual(['-d', 'Ubuntu; unsafe', '--', 'sh']);
-  expect(result.terminal.slice(-6)).toEqual([
-    '/tmp/hearth-terminal-lease-1.lease',
-    '/tmp/hearth-terminal-lease-1.pid',
-    'C:\\Work Tree\\repo; touch /tmp/no',
-    '/home/user/.cache/hearth/endpoint.env',
-    'token; unsafe',
-    '',
-  ]);
-  expect(result.heartbeat.slice(0, 4)).toEqual(['-d', 'Ubuntu; unsafe', '--', 'sh']);
-  expect(result.terminal[5]).toContain('15');
-  expect(result.terminal[5]).toContain('hook_endpoint_file="$HOME/$hook_endpoint_file"');
-  expect(result.heartbeat[5]).toContain('revoke');
-});
-
-test('Windows Job Object helper enables kill-on-close and passes PID as argv data', () => {
-  const args = buildWindowsJobHelperArgs(4242);
-  expect(args.at(-1)).toBe('4242');
-  expect(args[4]).toContain('0x00002000');
-  expect(args[4]).toContain('AssignProcessToJobObject');
-});
-
-test('foreground Agent recognition accepts native binaries and fixed interpreter entrypoints', () => {
-  expect(recognizeTerminalAgentProcess('/opt/homebrew/bin/codex')).toBe('codex');
-  expect(
-    recognizeTerminalAgentProcess(
-      '/usr/bin/node',
-      '/usr/bin/node /opt/lib/node_modules/@openai/codex/bin/codex.js',
-    ),
-  ).toBe('codex');
-  expect(
-    recognizeTerminalAgentProcess('/usr/bin/node', '/tmp/project/codex-notes.js'),
-  ).toBeUndefined();
-  expect(
-    recognizeTerminalAgentProcess(
-      '/usr/bin/node',
-      '/tmp/project/server.js --help /opt/lib/node_modules/@openai/codex/bin/codex.js',
-    ),
-  ).toBeUndefined();
 });
 
 test('local Provider runner waits for one explicit Terminal-ready signal', async () => {

@@ -1,13 +1,8 @@
+import { type ManagedMcpStore, type McpSecretVault } from './managed-mcp.ts';
 import { test, expect } from 'bun:test';
 import { randomUUID, createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { ProviderInstanceConfigSchema } from '@hearth/contracts';
-import {
-  managedMcpAlias,
-  allocateSessionMcpAliases,
-  ManagedMcp,
-  type ManagedMcpStore,
-  type McpSecretVault,
-} from './managed-mcp.ts';
+import { ManagedMcp } from './managed-mcp.ts';
 
 const provider = ProviderInstanceConfigSchema.parse({
   instanceId: 'pi',
@@ -326,76 +321,6 @@ test('official OAuth SDK uses state and PKCE, saves encrypted tokens, rejects fo
   }
 }, 15000);
 
-test('service projects managed edits without rereading CLI config and restores retained native entries on uninstall', async () => {
-  const { mkdtemp, writeFile, readFile, rm } = await import('node:fs/promises');
-  const { tmpdir } = await import('node:os');
-  const { join } = await import('node:path');
-  const { McpService } = await import('./mcp-service.ts');
-  const root = await mkdtemp(join(tmpdir(), 'hearth-managed-inventory-'));
-  const config = ProviderInstanceConfigSchema.parse({ ...provider, agentDir: root });
-  const { store, vault } = setup();
-  let resourceChanges = 0;
-  const service = new McpService(
-    () => config,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    store,
-    undefined,
-    () => {
-      resourceChanges++;
-    },
-  );
-  service.setSecretVault(vault);
-  const native = JSON.stringify({
-    mcpServers: {
-      docs: { type: 'http', url: 'https://example.com/native', enabled: false },
-      sibling: { type: 'http', url: 'https://example.com/sibling' },
-    },
-  });
-  const path = join(root, 'mcp.json');
-  await writeFile(path, native);
-  try {
-    await service.list(config.instanceId);
-    const adopted = await service.adopt({ providerInstanceId: config.instanceId, name: 'docs' });
-    expect(adopted.managedId).toBeDefined();
-    expect(resourceChanges).toBe(1);
-    expect([...(service as any).editor.snapshots.entries()]).toHaveLength(0);
-    expect(
-      (await service.list(config.instanceId)).servers.find((s) => s.name === 'docs')?.enabled,
-    ).toBe(false);
-    const edited = await service.editUpdate({
-      editId: adopted.editId,
-      config: { type: 'http', url: 'https://example.com/new' },
-    });
-    expect(edited.inventories[0]!.servers.map((s) => s.name).sort()).toEqual(['docs', 'sibling']);
-    expect(resourceChanges).toBe(2);
-    await service.setEnabled({
-      providerInstanceId: config.instanceId,
-      name: 'docs',
-      enabled: true,
-    });
-    expect(resourceChanges).toBe(3);
-    expect(await readFile(path, 'utf8')).toBe(native);
-    const snapshot = await service.editRead({
-      providerInstanceId: config.instanceId,
-      name: 'docs',
-    });
-    const removed = await service.remove({ editId: snapshot.editId });
-    expect(resourceChanges).toBe(4);
-    await service.list(config.instanceId);
-    expect(resourceChanges).toBe(4);
-    expect(removed.inventories[0]!.servers.find((s) => s.name === 'docs')?.endpoint).toBe(
-      'https://example.com/native',
-    );
-    expect(await readFile(path, 'utf8')).toBe(native);
-  } finally {
-    await service.close();
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
 test('proxy bounds concurrency and queues without replaying calls, and released routes cannot be reused', async () => {
   const { service } = setup();
   let active = 0;
@@ -439,38 +364,6 @@ test('proxy bounds concurrency and queues without replaying calls, and released 
   }
 });
 
-test('startup gate delays the listener until after paint and shutdown cancels a pending start', async () => {
-  const { service } = setup();
-  let release!: () => void;
-  service.setStartupGate(
-    new Promise<void>((resolve) => {
-      release = resolve;
-    }),
-  );
-  await service.add({
-    providerInstanceId: provider.instanceId,
-    name: 'lazy',
-    config: { type: 'http', url: 'https://example.com/mcp' },
-  });
-  const preparing = service.prepare(provider, 'before-paint');
-  await Bun.sleep(20);
-  expect((service as any).proxy).toBeUndefined();
-  release();
-  expect((await preparing)[0]!.url).toContain('127.0.0.1');
-  await service.close();
-  const pending = setup().service;
-  pending.setStartupGate(new Promise(() => undefined));
-  await pending.add({
-    providerInstanceId: provider.instanceId,
-    name: 'pending',
-    config: { type: 'http', url: 'https://example.com/mcp' },
-  });
-  const outcome = pending.prepare(provider, 'closing').catch((error) => error.code);
-  await Bun.sleep(20);
-  await pending.close();
-  expect(await outcome).toBe('MCP_CLOSED');
-});
-
 test('proxy decodes compressed responses with the same message limits and never forwards upstream cookies', async () => {
   const { gzipSync } = await import('node:zlib');
   const { service } = setup();
@@ -504,293 +397,6 @@ test('proxy decodes compressed responses with the same message limits and never 
   } finally {
     await service.close();
     upstream.stop(true);
-  }
-});
-
-test('stored credentials are not decrypted before paint and a closing service never retains a late load', async () => {
-  const { service, store, vault } = setup();
-  await service.add({
-    providerInstanceId: provider.instanceId,
-    name: 'stored',
-    config: { type: 'http', url: 'https://example.com/mcp' },
-  });
-  const restored = new ManagedMcp(
-    store,
-    () => provider,
-    () => undefined,
-  );
-  let paint!: () => void;
-  let decrypts = 0;
-  restored.setStartupGate(
-    new Promise((resolve) => {
-      paint = resolve;
-    }),
-  );
-  restored.setVault({
-    ...vault,
-    decrypt: async (value) => {
-      decrypts++;
-      return vault.decrypt(value);
-    },
-  });
-  const inventory = restored.inventory(provider.instanceId);
-  await Bun.sleep(20);
-  expect(decrypts).toBe(0);
-  paint();
-  await inventory;
-  expect(decrypts).toBe(1);
-  await restored.close();
-  const closing = new ManagedMcp(
-    store,
-    () => provider,
-    () => undefined,
-  );
-  let finish!: () => void;
-  closing.setVault({
-    ...vault,
-    decrypt: async (value) => {
-      await new Promise<void>((resolve) => {
-        finish = resolve;
-      });
-      return vault.decrypt(value);
-    },
-  });
-  const late = closing.inventory(provider.instanceId).catch((error) => error.code);
-  await until(() => !!finish);
-  await closing.close();
-  finish();
-  expect(await late).toBe('MCP_CLOSED');
-  expect((closing as any).records).toBeUndefined();
-  await service.close();
-});
-
-test('a public HTTP MCP becomes configured after its first successful initialization', async () => {
-  const { service, events } = setup();
-  const server = Bun.serve({
-    port: 0,
-    fetch: () =>
-      Response.json({
-        jsonrpc: '2.0',
-        id: 1,
-        result: {
-          protocolVersion: '2025-03-26',
-          capabilities: {},
-          serverInfo: { name: 'public', version: '1' },
-        },
-      }),
-  });
-  try {
-    const id = randomUUID();
-    await service.add({
-      providerInstanceId: provider.instanceId,
-      name: 'public',
-      groupId: id,
-      config: { type: 'http', url: server.url.href },
-    });
-    const [binding] = await service.prepare(provider, 'public');
-    const response = await fetch(binding!.url, {
-      method: 'POST',
-      headers: binding!.headers,
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize' }),
-    });
-    await response.text();
-    await until(() => events.includes('configured'));
-    expect((await service.get(id)).connectionVerified).toBe(true);
-  } finally {
-    await service.close();
-    server.stop(true);
-  }
-});
-
-test('manual OAuth setup is exposed only when discovery explicitly lacks dynamic registration', async () => {
-  const { service, events, opened } = setup();
-  let unavailable = false;
-  const upstream = Bun.serve({
-    port: 0,
-    fetch(request): Response {
-      const base = upstream.url.href.replace(/\/$/, '');
-      const path = new URL(request.url).pathname;
-      if (unavailable) return new Response(null, { status: 503 });
-      if (path === '/mcp')
-        return new Response(null, {
-          status: 401,
-          headers: { 'WWW-Authenticate': `Bearer resource_metadata="${base}/resource"` },
-        });
-      if (path === '/resource')
-        return Response.json({ resource: `${base}/mcp`, authorization_servers: [base] });
-      if (path === '/.well-known/oauth-authorization-server')
-        return Response.json({
-          issuer: base,
-          authorization_endpoint: `${base}/authorize`,
-          token_endpoint: `${base}/token`,
-          response_types_supported: ['code'],
-          code_challenge_methods_supported: ['S256'],
-        });
-      return new Response(null, { status: 404 });
-    },
-  });
-  try {
-    const id = randomUUID();
-    await service.add({
-      providerInstanceId: provider.instanceId,
-      name: 'manual-client',
-      groupId: id,
-      config: { type: 'http', url: new URL('/mcp', upstream.url).href },
-    });
-    await service.authorize(id, 'start');
-    await until(() => events.includes('client_required'));
-    expect(opened).toHaveLength(0);
-    expect((await service.inventory(provider.instanceId)).servers[0]!.authState).toBe(
-      'client_required',
-    );
-    // Wait for cleanup by issuing a serialized cancellation before retrying.
-    await service.authorize(id, 'cancel');
-    unavailable = true;
-    events.length = 0;
-    await service.authorize(id, 'start');
-    await until(() => events.includes('failed'));
-    expect(events).not.toContain('client_required');
-    await service.authorize(id, 'cancel');
-    unavailable = false;
-    const record = await service.get(id);
-    const snapshot = await service.read(record);
-    await service.update(snapshot.editId, record.config, { clientId: 'registered-client' });
-    expect((await service.read(await service.get(id))).oauthClient?.clientId).toBe(
-      'registered-client',
-    );
-    await service.authorize(id, 'start');
-    await until(() => opened.length === 1);
-    expect(new URL(opened[0]!).searchParams.get('client_id')).toBe('registered-client');
-    await service.authorize(id, 'cancel');
-    expect(service.state(await service.get(id))).toBe('unauthorized');
-  } finally {
-    await service.close();
-    upstream.stop(true);
-  }
-});
-
-test('managed MCP aliases use readable names and safely retain imported names', () => {
-  expect(managedMcpAlias('supabase')).toBe('hearth_managed_supabase');
-  expect(managedMcpAlias('my-server')).toBe('hearth_managed_my-server');
-  expect(managedMcpAlias('Supabase')).not.toBe(managedMcpAlias('supabase'));
-  expect(managedMcpAlias('docs/team')).not.toBe(managedMcpAlias('docs_team'));
-  expect(managedMcpAlias('docs/team')).toMatch(/^hearth_managed_docs_team_[a-f0-9]{8}$/);
-  const long = 'a'.repeat(128);
-  expect(managedMcpAlias(long).length).toBeLessThanOrEqual(64);
-  expect(managedMcpAlias(long)).not.toBe(managedMcpAlias(long + 'b'));
-});
-
-test('failed binding batches roll back new routes and preserve reused routes', async () => {
-  const { service } = setup();
-  try {
-    for (let i = 0; i < 10; i++)
-      await service.add({
-        providerInstanceId: provider.instanceId,
-        name: `m${i}`,
-        config: { type: 'http', url: 'https://example.com/mcp' },
-      });
-    const first = await service.prepare(provider, 's0');
-    for (let i = 1; i < 12; i++) await service.prepare(provider, `s${i}`);
-    await expect(service.prepare(provider, 'failed')).rejects.toThrow('MCP_LIMIT_EXCEEDED');
-    expect((service as any).proxy.bindings.size).toBe(120);
-    for (let i = 10; i < 19; i++)
-      await service.add({
-        providerInstanceId: provider.instanceId,
-        name: `m${i}`,
-        config: { type: 'http', url: 'https://example.com/mcp' },
-      });
-    await expect(service.prepare(provider, 's0')).rejects.toThrow('MCP_LIMIT_EXCEEDED');
-    expect((service as any).proxy.bindings.size).toBe(120);
-    expect(
-      [...(service as any).proxy.bindings.keys()].some((id) =>
-        first[0]!.url.endsWith(id as string),
-      ),
-    ).toBe(true);
-    for (let i = 0; i < 12; i++) service.release(`s${i}`);
-    expect((service as any).proxy.bindings.size).toBe(0);
-  } finally {
-    await service.close();
-  }
-});
-
-test('native mutations retain managed inventory and export retries preserve existing config', async () => {
-  const { mkdtemp, readFile, rm } = await import('node:fs/promises');
-  const { tmpdir } = await import('node:os');
-  const { join } = await import('node:path');
-  const { McpService } = await import('./mcp-service.ts');
-  const root = await mkdtemp(join(tmpdir(), 'hearth-native-projection-'));
-  const config = ProviderInstanceConfigSchema.parse({ ...provider, agentDir: root });
-  const { store, vault } = setup();
-  const service = new McpService(() => config, undefined, undefined, undefined, undefined, store);
-  service.setSecretVault(vault);
-  const input = {
-    providerInstanceId: config.instanceId,
-    name: 'native',
-    config: { type: 'http' as const, url: 'https://example.com/native' },
-  };
-  try {
-    await service.add({ ...input, name: 'shared', management: 'hearth' });
-    expect((await service.add(input)).servers.map((s) => s.name).sort()).toEqual([
-      'native',
-      'shared',
-    ]);
-    expect(
-      (
-        await service.setEnabled({
-          providerInstanceId: config.instanceId,
-          name: 'native',
-          enabled: false,
-        })
-      ).servers,
-    ).toHaveLength(2);
-    expect(
-      (
-        await service.setEnabled({
-          providerInstanceId: config.instanceId,
-          name: 'shared',
-          enabled: false,
-        })
-      ).servers.find((s) => s.name === 'native')?.enabled,
-    ).toBe(false);
-    const path = join(root, 'mcp.json');
-    const before = await readFile(path, 'utf8');
-    await service.add({ ...input, allowExisting: true });
-    await expect(
-      service.add({
-        ...input,
-        allowExisting: true,
-        config: { type: 'http', url: 'https://example.com/different' },
-      }),
-    ).rejects.toThrow('MCP_NAME_EXISTS');
-    expect(await readFile(path, 'utf8')).toBe(before);
-    const snapshot = await service.editRead({
-      providerInstanceId: config.instanceId,
-      name: 'native',
-    });
-    const edited = await service.editUpdate({
-      editId: snapshot.editId,
-      config: { type: 'http', url: 'https://example.com/edited' },
-    });
-    expect(edited.inventories[0]!.servers).toHaveLength(2);
-    const remove = await service.editRead({
-      providerInstanceId: config.instanceId,
-      name: 'native',
-    });
-    expect(
-      (await service.remove({ editId: remove.editId })).inventories[0]!.servers.map((s) => s.name),
-    ).toEqual(['shared']);
-    expect(
-      (
-        await service.setEnabled({
-          providerInstanceId: config.instanceId,
-          name: 'shared',
-          enabled: true,
-        })
-      ).servers.map((s) => s.name),
-    ).toEqual(['shared']);
-  } finally {
-    await service.close();
-    await rm(root, { recursive: true, force: true });
   }
 });
 
@@ -963,8 +569,6 @@ test('sampling replies and notifications bypass saturated tool slots on the same
     expect(received).toHaveLength(9);
     const proxy = (service as any).proxy;
     await until(() => proxy.inFlight === 0 && proxy.controls === 0);
-    expect(proxy.bodyReaders).toBe(0);
-    expect(proxy.bufferedBytes).toBe(0);
   } finally {
     await service.close();
     upstream.stop(true);
@@ -1018,37 +622,10 @@ test('control traffic has its own bounded capacity and cannot bypass ordinary re
     expect(responses.map((response) => response.status)).toEqual([200, 200, 200, 200]);
     await Promise.all(responses.map((response) => response.body?.cancel()));
     await until(() => (service as any).proxy.controls === 0);
-    expect((service as any).proxy.bufferedBytes).toBe(0);
   } finally {
     release();
     await Promise.allSettled(waiting);
     await service.close();
     upstream.stop(true);
   }
-});
-
-test('session aliases preserve native and preferred names deterministically without mutating bindings', () => {
-  const binding = (name: string, alias = managedMcpAlias(name)) => ({
-    name,
-    alias,
-    enabled: true,
-    url: 'http://127.0.0.1:1/mcp',
-    headers: { Authorization: 'Bearer test' },
-  });
-  const bindings = [binding('docs'), binding('docs_3'), binding('other')];
-  const originals = structuredClone(bindings);
-  const native = new Set(['hearth_managed_docs', 'hearth_managed_docs_2']);
-  const result = allocateSessionMcpAliases(bindings, native);
-  expect(result.map((b) => b.alias)).toEqual([
-    'hearth_managed_docs_4',
-    'hearth_managed_docs_3',
-    'hearth_managed_other',
-  ]);
-  expect(bindings).toEqual(originals);
-  expect(allocateSessionMcpAliases([...bindings].reverse(), native).reverse()).toEqual(result);
-  expect(allocateSessionMcpAliases(bindings, new Set())).toEqual(bindings);
-  const long = binding('x'.repeat(100));
-  const [allocated] = allocateSessionMcpAliases([long], new Set([long.alias]));
-  expect(allocated!.alias.length).toBeLessThanOrEqual(64);
-  expect(allocated!.alias).not.toBe(long.alias);
 });

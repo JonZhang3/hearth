@@ -1,11 +1,8 @@
+import { type ProviderRuntimeEvent } from '@hearth/contracts';
+import { type RuntimeProjectionState } from './reducer';
 import { describe, expect, test } from 'bun:test';
-import {
-  ProviderInstanceIdSchema,
-  ThreadIdSchema,
-  TurnIdSchema,
-  type ProviderRuntimeEvent,
-} from '@hearth/contracts';
-import { applyRuntimeEvent, type RuntimeProjectionState } from './reducer';
+import { ProviderInstanceIdSchema, ThreadIdSchema, TurnIdSchema } from '@hearth/contracts';
+import { applyRuntimeEvent } from './reducer';
 
 const threadId = ThreadIdSchema.parse('thread-1');
 const turnId = TurnIdSchema.parse('turn-1');

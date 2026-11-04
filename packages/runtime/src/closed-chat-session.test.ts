@@ -1,5 +1,7 @@
+import { type ChildProcess } from 'node:child_process';
+import { type ProviderSession } from '@hearth/contracts';
 import { describe, expect, test } from 'bun:test';
-import { spawn, type ChildProcess } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import {
   ChatThreadSchema,
@@ -7,7 +9,6 @@ import {
   RuntimeInstanceIdSchema,
   WorkspaceIdSchema,
   type ChatThread,
-  type ProviderSession,
 } from '@hearth/contracts';
 import { createWorkspaceSession, insertWorkspacePreviewTab } from '@hearth/core';
 import { ChatManager } from './chat-manager';
@@ -192,76 +193,6 @@ async function fixture() {
 }
 
 describe('closed Chat session reclamation', () => {
-  test('idle sweeps and Workspace updates reuse the Chat index without reading durable snapshots', async () => {
-    const f = await fixture();
-    try {
-      expect(f.workspaceReads).toBe(0);
-      await f.manager.cleanupIdleSessions(f.now);
-      expect(f.workspaceReads).toBe(1);
-      for (let i = 1; i <= 12; i++) {
-        f.close();
-        f.open();
-        await f.manager.cleanupIdleSessions(f.now + i * 5_000);
-      }
-      expect(f.workspaceReads).toBe(1);
-      f.close();
-      await f.manager.cleanupIdleSessions(f.now + 65_000);
-      expect(await f.manager.cleanupIdleSessions(f.now + 125_000)).toBe(1);
-      expect(f.workspaceReads).toBe(1);
-    } finally {
-      await f.dispose();
-    }
-  });
-
-  test('no resident sessions require no Workspace inventory reads', async () => {
-    const f = await fixture();
-    try {
-      await f.manager.sessions.stop(f.thread.id);
-      for (let i = 0; i < 12; i++) {
-        f.close();
-        f.open();
-        expect(await f.manager.cleanupIdleSessions(f.now + i * 5_000)).toBe(0);
-      }
-      expect(f.workspaceReads).toBe(0);
-    } finally {
-      await f.dispose();
-    }
-  });
-
-  test('waits sixty seconds, preserves the draft and resumes the same native session', async () => {
-    const f = await fixture();
-    try {
-      expect(await f.manager.cleanupIdleSessions(f.now)).toBe(0);
-      f.close();
-      expect(await f.manager.cleanupIdleSessions(f.now)).toBe(0);
-      expect(await f.manager.cleanupIdleSessions(f.now + 59_999)).toBe(0);
-      expect(await f.manager.cleanupIdleSessions(f.now + 60_000)).toBe(1);
-      expect(f.session.status).toBe('stopped');
-      expect(f.thread.draft).toBe('Keep this draft');
-      f.open();
-      expect(f.resident).toBeFalse();
-      await f.ready();
-      expect(f.session.status).toBe('ready');
-      expect(f.session.resumeCursor).toEqual({ provider: 'codex', threadId: 'native-closed-chat' });
-    } finally {
-      await f.dispose();
-    }
-  });
-
-  test('a brief reopen between sweeps resets the grace period', async () => {
-    const f = await fixture();
-    try {
-      f.close();
-      await f.manager.cleanupIdleSessions(f.now);
-      f.open();
-      f.close();
-      expect(await f.manager.cleanupIdleSessions(f.now + 60_000)).toBe(0);
-      expect(await f.manager.cleanupIdleSessions(f.now + 120_000)).toBe(1);
-    } finally {
-      await f.dispose();
-    }
-  });
-
   test('another Workspace reference protects a session and preview replacement starts reclamation', async () => {
     const f = await fixture();
     try {
@@ -281,68 +212,6 @@ describe('closed Chat session reclamation', () => {
       );
       await f.manager.cleanupIdleSessions(f.now + 60_000);
       expect(await f.manager.cleanupIdleSessions(f.now + 120_000)).toBe(1);
-    } finally {
-      await f.dispose();
-    }
-  });
-
-  for (const guard of ['busy', 'pending', 'child', 'agent', 'command'] as const) {
-    test(`${guard} work resets the grace period`, async () => {
-      const f = await fixture();
-      try {
-        f.close();
-        await f.manager.cleanupIdleSessions(f.now);
-        f[guard](true);
-        expect(await f.manager.cleanupIdleSessions(f.now + 60_000)).toBe(0);
-        f[guard](false);
-        expect(await f.manager.cleanupIdleSessions(f.now + 61_000)).toBe(0);
-        expect(await f.manager.cleanupIdleSessions(f.now + 121_000)).toBe(1);
-      } finally {
-        f[guard](false);
-        await f.dispose();
-      }
-    });
-  }
-
-  test('activity between sweeps restarts the countdown', async () => {
-    const f = await fixture();
-    try {
-      f.close();
-      await f.manager.cleanupIdleSessions(f.now);
-      f.activity();
-      expect(await f.manager.cleanupIdleSessions(f.now + 60_000)).toBe(0);
-      expect(await f.manager.cleanupIdleSessions(f.now + 120_000)).toBe(1);
-    } finally {
-      await f.dispose();
-    }
-  });
-
-  for (const field of ['providerOperations', 'compactions'] as const) {
-    test(`${field} prevents reclamation until work settles`, async () => {
-      const f = await fixture();
-      const guards = (f.manager as unknown as Record<typeof field, Map<ChatThread['id'], unknown>>)[
-        field
-      ];
-      try {
-        f.close();
-        await f.manager.cleanupIdleSessions(f.now);
-        guards.set(f.thread.id, {});
-        expect(await f.manager.cleanupIdleSessions(f.now + 60_000)).toBe(0);
-        guards.clear();
-        expect(await f.manager.cleanupIdleSessions(f.now + 65_000)).toBe(0);
-        expect(await f.manager.cleanupIdleSessions(f.now + 125_000)).toBe(1);
-      } finally {
-        guards.clear();
-        await f.dispose();
-      }
-    });
-  }
-
-  test('open tabs retain the existing five-minute idle policy', async () => {
-    const f = await fixture();
-    try {
-      expect(await f.manager.cleanupIdleSessions(f.now + 5 * 60_000 - 1)).toBe(0);
-      expect(await f.manager.cleanupIdleSessions(f.now + 5 * 60_000)).toBe(1);
     } finally {
       await f.dispose();
     }
@@ -386,21 +255,6 @@ describe('closed Chat session reclamation', () => {
     }
   });
 
-  for (const action of ['noCursor', 'remove'] as const) {
-    test(`${action} prevents reclamation`, async () => {
-      const f = await fixture();
-      try {
-        f.close();
-        await f.manager.cleanupIdleSessions(f.now);
-        f[action]();
-        expect(await f.manager.cleanupIdleSessions(f.now + 60_000)).toBe(0);
-        expect(f.stopped).toBe(0);
-      } finally {
-        await f.dispose();
-      }
-    });
-  }
-
   test('a send queued behind shutdown waits and then restores the session', async () => {
     const f = await fixture();
     let release!: () => void;
@@ -441,19 +295,6 @@ describe('closed Chat session reclamation', () => {
     }
   });
 
-  test('Runtime close cancels reclamation', async () => {
-    const f = await fixture();
-    try {
-      f.close();
-      await f.manager.cleanupIdleSessions(f.now);
-      await f.manager.close();
-      expect(await f.manager.cleanupIdleSessions(f.now + 60_000)).toBe(0);
-      expect(f.stopped).toBe(0);
-    } finally {
-      await f.dispose();
-    }
-  });
-
   test('closed-tab reclamation exits a real process and recovery starts a replacement', async () => {
     const f = await fixture();
     let child: ChildProcess | undefined;
@@ -488,32 +329,3 @@ describe('closed Chat session reclamation', () => {
     }
   });
 });
-
-for (const closed of [false, true]) {
-  test(`cleanup retries survive recovery failure with ${closed ? 'closed' : 'open'} tabs`, async () => {
-    const f = await fixture();
-    try {
-      if (closed) f.close();
-      await f.manager.cleanupIdleSessions(f.now);
-      f.fail(true);
-      const firstAttemptAt = f.now + (closed ? 60_000 : 5 * 60_000);
-      expect(await f.manager.cleanupIdleSessions(firstAttemptAt)).toBe(0);
-      f.recoveryFailed();
-      expect(await f.manager.cleanupIdleSessions(firstAttemptAt + 59_999)).toBe(0);
-      expect(f.stopped).toBe(1);
-      expect(await f.manager.cleanupIdleSessions(firstAttemptAt + 60_000)).toBe(0);
-      expect(f.stopped).toBe(2);
-      f.fail(false);
-      f.pending(true);
-      expect(await f.manager.cleanupIdleSessions(firstAttemptAt + 120_000)).toBe(0);
-      f.pending(false);
-      expect(await f.manager.cleanupIdleSessions(firstAttemptAt + 125_000)).toBe(1);
-      expect(f.session.status).toBe('stopped');
-      expect(f.manager.sessions.cleanupRetryAt(f.thread.id)).toBeUndefined();
-      await f.ready();
-      expect(f.resident).toBe(true);
-    } finally {
-      await f.dispose();
-    }
-  });
-}

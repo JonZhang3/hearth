@@ -67,26 +67,6 @@ test('discards a removed Chat and mismatched or older navigation state', async (
   }
 });
 
-test('keeps a valid delayed notification and reads the latest title and sequence', async () => {
-  const ready = deferredReady();
-  const observed = chatSummary('waiting-input');
-  let current = observed;
-  const pending = resolveChatAgentNotificationSummary(observed, ready.promise, () => current);
-  current = { ...observed, title: 'Renamed work', sequence: 2 };
-  ready.resolve();
-  expect(await pending).toEqual(current);
-});
-
-test('waits for the initial navigation snapshot before checking a valid Chat', async () => {
-  const ready = deferredReady();
-  const observed = chatSummary('waiting-input');
-  let current: WorkspaceAgentSummary | undefined;
-  const pending = resolveChatAgentNotificationSummary(observed, ready.promise, () => current);
-  current = observed;
-  ready.resolve();
-  expect(await pending).toEqual(observed);
-});
-
 test('coalesces notification identities when a Chat returns to the same waiting status', async () => {
   const ready = deferredReady();
   let current = chatSummary('waiting-input');

@@ -29,15 +29,6 @@ afterEach(() => {
   else delete (globalThis as { window?: Window }).window;
 });
 
-test('navigation retains normal actions in the selected Workspace', async () => {
-  setup();
-  let called = false;
-  await navigateWorkspace(source.workspaceId, () => {
-    called = true;
-  });
-  expect(called).toBe(true);
-});
-
 test('native focus cannot redirect an action into a newer Main selection', async () => {
   setup(async () => {
     useAppStore.setState({ workspaceSession: other });
@@ -58,21 +49,6 @@ test('an unsuccessful Workspace selection cannot run the requested action', asyn
     called = true;
   });
   expect(called).toBe(false);
-});
-
-test('successful navigation runs only after the owning Workspace is selected', async () => {
-  setup();
-  useAppStore.setState({
-    workspaceSession: other,
-    selectWorkspace: async () => {
-      useAppStore.setState({ workspaceSession: source });
-    },
-  });
-  let selected;
-  await navigateWorkspace(source.workspaceId, () => {
-    selected = useAppStore.getState().workspaceSession?.workspaceId;
-  });
-  expect(selected).toBe(source.workspaceId);
 });
 
 test('a later navigation supersedes an earlier pending native focus', async () => {

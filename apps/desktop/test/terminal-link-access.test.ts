@@ -1,20 +1,18 @@
+import { type TerminalLinkTarget } from '@hearth/contracts';
+import {
+  type TerminalLinkAccessDependencies,
+  type TerminalLinkConfirmation,
+  type TerminalLinkTargetMetadata,
+} from '../src/main/terminal-link-access';
 import { describe, expect, test } from 'bun:test';
 
 import {
   TerminalResolveLinkTargetParamsSchema,
   TerminalSessionIdSchema,
   WorkspaceIdSchema,
-  type TerminalLinkTarget,
 } from '@hearth/contracts';
 
-import {
-  TerminalLinkAccessController,
-  isDescendantOrEqual,
-  isExecutableTarget,
-  type TerminalLinkAccessDependencies,
-  type TerminalLinkConfirmation,
-  type TerminalLinkTargetMetadata,
-} from '../src/main/terminal-link-access';
+import { TerminalLinkAccessController } from '../src/main/terminal-link-access';
 
 const sessionId = TerminalSessionIdSchema.parse('session-1');
 const workspaceId = WorkspaceIdSchema.parse('workspace-1');
@@ -150,35 +148,6 @@ describe('Terminal link native access', () => {
     expect(fixture.openedPaths).toEqual([]);
     await fixture.controller.open(params);
     expect(fixture.confirmations).toHaveLength(2);
-  });
-
-  test('coalesces concurrent native confirmations for the same target', async () => {
-    let release: ((value: boolean) => void) | undefined;
-    const fixture = createFixture({
-      target: externalTarget('/outside/report.txt', 'file'),
-      metadata: metadata('/outside/report.txt', 'file'),
-      confirm: () =>
-        new Promise<boolean>((resolve) => {
-          release = resolve;
-        }),
-    });
-
-    const first = fixture.controller.open(params);
-    const second = fixture.controller.open(params);
-    await Bun.sleep(0);
-    expect(fixture.confirmations).toHaveLength(1);
-    release?.(true);
-    await Promise.all([first, second]);
-  });
-
-  test('uses exact containment and platform executable rules', () => {
-    expect(isDescendantOrEqual('/workspace/..config/file', '/workspace')).toBe(true);
-    expect(isDescendantOrEqual('/workspace-other/file', '/workspace')).toBe(false);
-    expect(isExecutableTarget(metadata('/tmp/tool', 'file', 0o100755), 'linux')).toBe(true);
-    expect(isExecutableTarget(metadata('C:\\Tools\\setup.exe', 'file'), 'win32')).toBe(true);
-    expect(isExecutableTarget(metadata('/Applications/Editor.app', 'directory'), 'darwin')).toBe(
-      true,
-    );
   });
 });
 

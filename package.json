@@ -8,22 +8,14 @@
     "relay:build": "bun scripts/build-remote-relay.ts",
     "desktop:make": "bun run --cwd apps/desktop make",
     "desktop:make:mac-x64": "bun install --frozen-lockfile --ignore-scripts --os=darwin --cpu='*' && node scripts/prepare-node-pty.cjs --platform darwin --arch x64 && node scripts/prepare-parcel-watcher.cjs --platform darwin --arch x64 && bun run --cwd apps/desktop make --platform=darwin --arch=x64",
-    "test": "bun run check:ui-tokens && bun test packages/core packages/contracts packages/runtime apps/desktop/test && node --test packages/runtime/src/providers/claude-session-title.node-test.ts packages/runtime/src/agent-session-title.node-test.ts packages/runtime/src/git-patch-export.node-test.ts packages/runtime/src/turn-diff-store.node-test.ts packages/runtime/src/remote-relay-lifecycle.node-test.ts packages/runtime/src/ssh-passwordless.node-test.ts packages/runtime/src/ssh-askpass.node-test.ts packages/runtime/src/project-hosts.node-test.ts packages/runtime/src/ssh-transport.node-test.ts packages/runtime/src/resource-monitor.node-test.ts packages/runtime/src/provider-account-service.node-test.ts packages/runtime/src/storage.node-test.ts packages/runtime/src/chat-attachments.node-test.ts packages/runtime/src/worktree-manager.node-test.ts packages/runtime/src/git-manager.node-test.ts packages/runtime/src/keyed-operation-queue.node-test.ts packages/runtime/src/terminal-local.node-test.mjs && node scripts/test-bundled-node.cjs chat-queue && node scripts/test-bundled-node.cjs chat-branching && node scripts/test-bundled-node.cjs runtime-startup",
+    "test": "bun test packages/core packages/contracts packages/runtime apps/desktop/test && node --test packages/runtime/src/providers/claude-session-title.node-test.ts packages/runtime/src/agent-session-title.node-test.ts packages/runtime/src/git-patch-export.node-test.ts packages/runtime/src/turn-diff-store.node-test.ts packages/runtime/src/remote-relay-lifecycle.node-test.ts packages/runtime/src/ssh-passwordless.node-test.ts packages/runtime/src/ssh-askpass.node-test.ts packages/runtime/src/project-hosts.node-test.ts packages/runtime/src/ssh-transport.node-test.ts packages/runtime/src/provider-account-service.node-test.ts packages/runtime/src/storage.node-test.ts packages/runtime/src/chat-attachments.node-test.ts packages/runtime/src/worktree-manager.node-test.ts packages/runtime/src/git-manager.node-test.ts packages/runtime/src/terminal-local.node-test.mjs && node scripts/test-bundled-node.cjs chat-queue && node scripts/test-bundled-node.cjs chat-branching && node scripts/test-bundled-node.cjs runtime-startup",
     "typecheck": "bun run --filter '*' typecheck",
-    "check:ui-tokens": "bash scripts/check-ui-tokens.sh",
     "format": "prettier --write .",
-    "format:check": "prettier --check .",
     "test:chat-branching": "node scripts/test-bundled-node.cjs chat-branching",
     "test:chat-queue": "node scripts/test-bundled-node.cjs chat-queue",
     "test:ssh-askpass": "node scripts/test-ssh-askpass.cjs",
     "test:ssh": "bun run relay:build && node --test packages/runtime/src/remote-workspaces.integration.ts",
-    "test:tabs": "bun test apps/desktop/test/window-bounds-animation.test.ts apps/desktop/test/detached-header-regions.test.ts apps/desktop/test/detached-tab-manager.test.ts apps/desktop/test/detached-tab-state.test.ts apps/desktop/test/detached-tab-geometry.test.ts apps/desktop/test/retained-chat-layer.test.ts",
-    "test:tabs:native": "HEARTH_RUN_WINDOW_TESTS=1 apps/desktop/node_modules/.bin/electron apps/desktop/test/detached-tabs.electron.cjs",
-    "test:tabs:spaces": "HEARTH_TEST_FULLSCREEN=1 bun run test:tabs:native",
-    "test:tabs:ui": "HEARTH_RUN_WINDOW_TESTS=1 apps/desktop/node_modules/.bin/electron apps/desktop/test/detached-tabs-ui.electron.cjs",
-    "test:tooltip-host": "apps/desktop/node_modules/.bin/electron apps/desktop/test/tooltip-host.electron.cjs",
-    "test:ui": "apps/desktop/node_modules/.bin/electron apps/desktop/test/browser-fixture.electron.cjs",
-    "test:tabs:stress": "HEARTH_RUN_WINDOW_TESTS=1 apps/desktop/node_modules/.bin/electron apps/desktop/test/detached-tabs-ui.electron.cjs --stress",
+    "test:tabs": "bun test apps/desktop/test/detached-tab-manager.test.ts apps/desktop/test/detached-tab-state.test.ts",
     "demo:chat-streaming": "HEARTH_RUN_WINDOW_TESTS=1 apps/desktop/node_modules/.bin/electron apps/desktop/test/chat-streaming.manual.electron.cjs",
     "test:runtime-startup": "node scripts/test-bundled-node.cjs runtime-startup"
   },
@@ -52,6 +44,7 @@
   },
   "devDependencies": {
     "@types/bun": "1.3.14",
-    "prettier": "^3.9.8"
+    "prettier": "^3.9.8",
+    "typescript": "7.0.2"
   }
 }

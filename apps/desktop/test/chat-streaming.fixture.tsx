@@ -259,14 +259,8 @@ const pluginListeners = new Set<() => void>();
 const skillListeners = new Set<() => void>();
 
 /** Delivers the same invalidation event as an in-app plugin configuration change. */
-export function notifyResponseFixturePluginsChanged(): void {
-  for (const listener of pluginListeners) listener();
-}
 
 /** Delivers Runtime resource invalidation without changing Provider or Model configuration. */
-export function notifyResponseFixtureSkillsChanged(): void {
-  for (const listener of skillListeners) listener();
-}
 
 /** Mounts a real Chat View with isolated state and recorded responses. */
 export async function mountResponseFixture(
@@ -394,54 +388,7 @@ export async function mountResponseFixture(
 }
 
 /** Returns submitted responses and the untouched ordinary draft for browser assertions. */
-export function responseFixtureState() {
-  const thread = useAppStore.getState().chatThreads[threadId];
-  return { decisions, draft: thread?.draft, draftDocument: thread?.draftDocument };
-}
 
 /** Releases the isolated fixture without affecting any live conversation. */
-export function disposeResponseFixture(): void {
-  root?.unmount();
-  host?.remove();
-  root = undefined;
-  host = undefined;
-}
 
 /** Exercises queue replacement and failed submissions without sending native requests. */
-export function configureResponseFixtureInteraction({
-  queued = false,
-  busy = false,
-  error,
-}: {
-  queued?: boolean;
-  busy?: boolean;
-  error?: string;
-}): void {
-  const current = useAppStore.getState().chatThreads[threadId]!;
-  const snapshot = current.snapshot!;
-  const first = snapshot.pendingInteractions?.[0];
-  const pendingInteractions =
-    queued && first
-      ? [
-          first,
-          {
-            ...first,
-            id: 'next-request',
-            requestId: 'next-request',
-            interaction: { ...first.interaction, description: 'git status --short' },
-          },
-        ]
-      : snapshot.pendingInteractions;
-  flushSync(() =>
-    useAppStore.setState({
-      chatThreads: {
-        [threadId]: {
-          ...current,
-          error,
-          mutation: busy ? 'approval' : undefined,
-          snapshot: { ...snapshot, pendingInteractions },
-        },
-      },
-    }),
-  );
-}

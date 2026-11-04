@@ -4,14 +4,13 @@ TypeScript/Electron desktop coding-agent application.
 
 ## Commands
 
-| Task      | Command                   |
-| --------- | ------------------------- |
-| Install   | `bun install`             |
-| Develop   | `bun run desktop:dev`     |
-| Test      | `bun run test`            |
-| Typecheck | `bun run typecheck`       |
-| UI tokens | `bun run check:ui-tokens` |
-| Package   | `bun run desktop:make`    |
+| Task      | Command                |
+| --------- | ---------------------- |
+| Install   | `bun install`          |
+| Develop   | `bun run desktop:dev`  |
+| Test      | `bun run test`         |
+| Typecheck | `bun run typecheck`    |
+| Package   | `bun run desktop:make` |
 
 ## Structure
 
@@ -38,17 +37,19 @@ TypeScript/Electron desktop coding-agent application.
 
 ## Testing
 
-- Add tests for meaningful behavior, failure paths, and confirmed regressions, especially persistence, concurrency, lifecycle, and security boundaries. A small feature does not automatically need a new test.
+- Keep a test only when it proves a product or domain assumption: breaking that assumption must lose or corrupt user data, execute the wrong action, violate ownership or authorization, misrepresent completion, or break a required lifecycle boundary. State that assumption in the scenario; implementation correctness alone is not sufficient.
+- Keep build, packaging, native dependency, signing, update, and release verification even when it checks a technical compatibility contract. Keep workspace typecheck as the compilation gate.
 - Extend the existing domain suite before creating a new test file. Keep distinct runtime environments and independently useful scenarios separate.
-- Do not test copied constants, static configuration, exact copy, Tailwind classes, or source-code spelling without a concrete compatibility contract. Verify visual changes in the rendered UI when needed.
+- Delete tests of copied constants, static configuration, exact copy, Tailwind classes, source-code spelling, component structure, layout, animation, focus choreography, and helper implementation details. Do not preserve these by renaming them as behavior tests. A mock call count alone does not prove a product assumption.
 - Prefer the smallest test layer that proves the behavior; avoid repeating the same scenario across layers unless the integration adds a distinct failure mode. Run relevant existing checks and disclose unverified behavior.
-- Routine changes use focused non-window tests and typecheck; do not launch UI automation after every change. Run only the relevant hidden DOM fixture when needed (`bun run test:ui <fixture>`). Visible window, focus, drag, and Spaces tests are reserved for explicit native verification or release checks; never include them in the default test command. See `apps/desktop/test/README.md`.
-- Visible test entries must use `scripts/require-window-tests.cjs` before side effects. Keep manual demos separate from pass/fail suites, and repeated window stress cycles behind `test:tabs:stress`; ordinary UI regression runs named behavior scenarios only.
+- Prefer deletion when a scenario has no clear product assumption or repeats an assumption already proved at a smaller layer. Do not add tests merely to restore coverage numbers.
+- Routine changes use relevant retained non-window tests and typecheck. Native packaging and network-boundary checks remain opt-in; never include visible windows in the default test command. See `apps/desktop/test/README.md` and `docs/testing-audit.md`.
+- Visible test entries must use `scripts/require-window-tests.cjs` before side effects. Keep manual demos separate from pass/fail suites.
 
 ## Visual Tokens
 
 - Build surfaces, edges, state layers, elevation, and focus rings from the Tailwind tokens in `packages/ui/src/styles/globals.css`: `bg-canvas`/`panel`/`well`/`sunken`/`raised`, `border-edge`, `bg-state-hover`/`selected`/`active`, `shadow-whisper`/`raised`/`panel`/`overlay`, and the `focus-ring` utility (`focus-ring-inset` inside clipping rows; width from `--focus-ring-width`).
-- Do not reintroduce theme surfaces with ad hoc opacity, Tailwind default shadows, arbitrary box-shadows, or thick focus rings; `bun run check:ui-tokens` enforces this.
+- Do not reintroduce theme surfaces with ad hoc opacity, Tailwind default shadows, arbitrary box-shadows, or thick focus rings.
 - Mark selection with a raised fill rather than a border. Use `rounded-lg` for navigation and list-row state surfaces (hover, selection, expanded, context-active, and keyboard focus), including menu and picker items. Preserve the intrinsic shapes of standalone controls, and keep multi-line fields on `rounded-card`.
 - Use three text tiers: `text-foreground`, `text-muted-foreground`, and `text-faint-foreground`. Add `tabular-nums` to counts, diff stats, token usage, durations, and times.
 - Leave Hugeicons at their default 1.5 stroke, or use `strokeWidth={2}` for small or emphasized glyphs.

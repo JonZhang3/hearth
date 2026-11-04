@@ -45,11 +45,11 @@ Main owns `safeStorage` and browser opening through a Runtime-only bridge. SQLit
 
 ## Verification
 
-Focused tests cover encrypted persistence, migration, retained native configuration, stale edits, revocation races, PKCE/state, concurrent refresh, streaming, compressed responses, session isolation, queue limits, canceled startup, and late credential loads during shutdown. Native integration tests exercise installed Codex, Claude Code, OpenCode, and the bundled Pi SDK without model API requests. The isolated Electron fixture exercises forms, shared groups, authorization events, cancellation, uninstall, keyboard interaction, typography, and fixed footers.
+Retained tests cover encrypted credentials, authentication and session ownership, stale-edit rejection, preservation of user configuration, partial-sync recovery, request limits, and cancellation without replaying side effects. Native integration checks retain installed-provider compatibility without model API requests. Presentation and form fixtures were removed in the 2026-11-04 audit.
 
 ```sh
 bun run typecheck
-bun test packages/contracts/src/mcp.test.ts packages/runtime/src/mcp-service.test.ts packages/runtime/src/mcp-edit.test.ts packages/runtime/src/managed-mcp.test.ts packages/runtime/src/providers/provider-regressions.test.ts
+bun test packages/runtime/src/mcp-service.test.ts packages/runtime/src/mcp-edit.test.ts packages/runtime/src/managed-mcp.test.ts packages/runtime/src/providers/provider-regressions.test.ts
 node --test --test-name-pattern='MCP' packages/runtime/src/storage.node-test.ts
 ```
 

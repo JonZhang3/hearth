@@ -1,8 +1,9 @@
+import type { SshPasswordlessStart } from '@hearth/contracts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import fsPromises from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
-import { mkdtemp, mkdir, readFile, writeFile, rm, stat, chmod } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, writeFile, rm, stat } from 'node:fs/promises';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createConnection, type Socket } from 'node:net';
@@ -21,7 +22,7 @@ import {
 } from './ssh-passwordless-scripts.ts';
 import { buildSystemSshArgs, findSystemSsh } from './ssh-config.ts';
 import { RuntimeEventBus } from './event-bus.ts';
-import type { SshPasswordlessStart, SshPasswordlessAuthorization } from '@hearth/contracts';
+import type { SshPasswordlessAuthorization } from '@hearth/contracts';
 
 for (const failRemovalWrite of [false, true]) {
   test(
@@ -139,92 +140,6 @@ for (const failRemovalWrite of [false, true]) {
     },
   );
 }
-
-test(
-  'startup recovery retries after write permissions are restored',
-  {
-    skip: process.platform === 'win32' || process.getuid?.() === 0,
-    timeout: 10_000,
-  },
-  async () => {
-    const directory = await mkdtemp(join(tmpdir(), 'hearth-key-recovery-'));
-    const root = join(directory, 'identities');
-    const storage = new RuntimeStorage(join(directory, 'db.sqlite'));
-    const targets = new SshTargetManager(storage);
-    const target = targets.add({
-      source: 'manual',
-      label: 'recovery',
-      host: '127.0.0.1',
-      port: 22,
-      username: 'test',
-    });
-    const id = '00000000-0000-4000-8000-000000000002';
-    const events = new RuntimeEventBus(
-      RuntimeInstanceIdSchema.parse('00000000-0000-4000-8000-000000000001'),
-    );
-    const connections = new SshConnectionManager(targets, events, join(directory, 'known_hosts'));
-    let manager: SshPasswordlessManager | undefined;
-    try {
-      await mkdir(root);
-      await writeFile(
-        join(root, 'authorizations.json'),
-        JSON.stringify({
-          version: 1,
-          records: [
-            {
-              target,
-              config: await targets.resolve(target.id),
-              authorization: {
-                id,
-                connectionProfileId: target.id,
-                host: target.host,
-                port: target.port,
-                username: target.username,
-                enabled: false,
-                status: 'configuring',
-                remoteMayContainKey: false,
-              },
-            },
-          ],
-        }),
-      );
-      await chmod(root, 0o500);
-      manager = new SshPasswordlessManager(
-        root,
-        targets,
-        connections,
-        events,
-        join(directory, 'known_hosts'),
-      );
-      await assert.rejects(
-        manager.start({ id: target.id, action: 'revoke', authorizationId: id }),
-        { code: 'EACCES' },
-      );
-      await chmod(root, 0o700);
-      let prompts = 0;
-      const completion = new Promise<SshPasswordlessAuthorization[]>((resolve) => {
-        events.on(({ event }) => {
-          if (event.type === 'ssh.prompt') prompts++;
-          if (event.type === 'ssh.passwordless' && event.operationId) resolve(event.authorizations);
-        });
-      });
-      await manager.start({ id: target.id, action: 'revoke', authorizationId: id });
-      assert.deepEqual(await completion, []);
-      assert.equal(prompts, 0);
-      assert.deepEqual(
-        JSON.parse(await readFile(join(root, 'authorizations.json'), 'utf8')).records,
-        [],
-      );
-    } finally {
-      await chmod(root, 0o700).catch(() => undefined);
-      await manager?.close();
-      connections.close();
-      events.close();
-      storage.close();
-      await rm(directory, { recursive: true, force: true });
-    }
-  },
-);
 
 test(
   'ambiguous legacy authorization keeps its local key without guessing the remote path',

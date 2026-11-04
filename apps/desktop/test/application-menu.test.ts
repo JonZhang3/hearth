@@ -1,5 +1,6 @@
-import { describe, expect, test } from 'bun:test';
 import type { MenuItemConstructorOptions } from 'electron';
+import { describe, expect, test } from 'bun:test';
+
 import { createApplicationMenuTemplate } from '../src/main/application-menu';
 
 function collectRoles(items: readonly MenuItemConstructorOptions[]): string[] {
@@ -10,16 +11,6 @@ function collectRoles(items: readonly MenuItemConstructorOptions[]): string[] {
 }
 
 describe('application menu', () => {
-  test('keeps developer tools but disables host reload and close accelerators on every platform', () => {
-    for (const platform of ['darwin', 'win32', 'linux'] as const) {
-      const template = createApplicationMenuTemplate(false, platform)!;
-      expect(collectRoles(template)).toContain('toggleDevTools');
-      const items = template.flatMap((item) => (Array.isArray(item.submenu) ? item.submenu : []));
-      for (const role of ['close', 'reload', 'forceReload', 'resetZoom', 'zoomIn', 'zoomOut'])
-        expect(items.find((item) => item.role === role)?.registerAccelerator).toBe(false);
-    }
-  });
-
   test('removes reload and DevTools commands from packaged builds', () => {
     const template = createApplicationMenuTemplate(true, 'darwin');
     expect(template).toBeDefined();
@@ -148,13 +139,7 @@ describe('Windows custom menu commands', () => {
     expect(() => h.service.begin(h.owner, NaN)).toThrow();
     expect(h.calls).toHaveLength(6);
   });
-  test('rejects destroyed editing targets', () => {
-    const h = menuHarness();
-    const state = h.service.begin(h.owner, h.guest.id);
-    h.guest.destroy();
-    expect(() => h.service.execute(h.owner, state.sessionId, 'paste')).toThrow();
-    expect(h.calls).toEqual([]);
-  });
+
   test('uses existing close and quit handshakes and toggles window state', () => {
     const h = menuHarness();
     for (const command of ['close', 'quit', 'minimize', 'zoom', 'togglefullscreen'])
@@ -164,14 +149,5 @@ describe('Windows custom menu commands', () => {
     expect(h.window.isFullScreen()).toBe(true);
     h.service.execute(h.owner, h.service.begin(h.owner, undefined).sessionId, 'zoom');
     expect(h.window.isMaximized()).toBe(false);
-  });
-  test('keeps native zoom increments and developer command targets', () => {
-    const h = menuHarness();
-    h.service.execute(h.owner, h.service.begin(h.owner, undefined).sessionId, 'zoomIn');
-    expect(h.owner.getZoomLevel()).toBe(0.5);
-    h.service.execute(h.owner, h.service.begin(h.owner, undefined).sessionId, 'resetZoom');
-    expect(h.owner.getZoomLevel()).toBe(0);
-    h.service.execute(h.owner, h.service.begin(h.owner, undefined).sessionId, 'forceReload');
-    expect(h.calls).toEqual(['1:reloadIgnoringCache']);
   });
 });

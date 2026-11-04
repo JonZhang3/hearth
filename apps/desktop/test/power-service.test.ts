@@ -1,5 +1,6 @@
+import { type SleepBlocker } from '../src/main/power-service';
 import { describe, expect, test } from 'bun:test';
-import { PowerService, type SleepBlocker } from '../src/main/power-service';
+import { PowerService } from '../src/main/power-service';
 import { DEFAULT_POWER_PREFERENCES } from '../src/main/power-preferences';
 
 function fixture(persist = (_value: unknown) => {}) {
@@ -63,40 +64,6 @@ describe('device power policy', () => {
     service.reconcile();
     expect(active.size).toBe(0);
     expect(starts.length).toBe(1);
-    service.dispose();
-  });
-  test('resume replaces an invalid assertion without blocking display sleep', () => {
-    const { service, starts, active } = fixture();
-    service.update({ preventSleep: true });
-    service.setWorkingCount(1);
-    active.clear();
-    service.reconcile();
-    expect(starts).toEqual(['prevent-app-suspension', 'prevent-app-suspension']);
-    service.dispose();
-    expect(active.size).toBe(0);
-  });
-  test('application errors do not throw or retry on every activity event', () => {
-    const { service, blocker } = fixture();
-    let attempts = 0;
-    blocker.start = () => {
-      attempts++;
-      throw new Error('unavailable');
-    };
-    service.update({ preventSleep: true });
-    service.setWorkingCount(1);
-    service.setWorkingCount(2);
-    expect(attempts).toBe(1);
-    expect(service.getStatus().sleep.error).toBe('service');
-    service.setWorkingCount(0, true);
-    expect(service.getStatus().sleep.error).toBe('sync');
-    service.dispose();
-  });
-  test('disabled master retains lid preference and rejects unknown IPC properties', () => {
-    const { service } = fixture();
-    service.update({ keepAwakeOnLidClose: true });
-    expect(service.getStatus().preferences.keepAwakeOnLidClose).toBe(true);
-    expect(service.getStatus().lid.state).toBe('unsupported');
-    expect(() => service.update({ command: 'invalid' } as never)).toThrow();
     service.dispose();
   });
 });

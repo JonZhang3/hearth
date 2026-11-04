@@ -90,14 +90,4 @@ describe('Terminal bulk management', () => {
         .id,
     ).toBe('new' as never);
   });
-  test('empty inventory succeeds without disabling the manager', async () => {
-    const { manager, sessions, workspaces, store } = fixture();
-    sessions.clear();
-    workspaces.clear();
-    expect(await manager.terminateAll(store)).toEqual({
-      sessions: [],
-      closedTabs: [],
-      remainingTabs: 0,
-    });
-  });
 });

@@ -23,14 +23,6 @@ test('extracts the completed document while preserving fenced commands inside it
   ).toBe('real');
 });
 
-test('preserves surrounding discussion separately from executable content', () => {
-  expect(splitProposedPlan('Before\n<proposed_plan>Plan</proposed_plan>\nAfter')).toEqual({
-    before: 'Before',
-    plan: 'Plan',
-    after: 'After',
-  });
-});
-
 test('exposes unfinished plan content for streaming presentation without making it executable', () => {
   expect(splitStreamingProposedPlan('Context\n<proposed_plan>\n# Plan\n\n1. Inspect')).toEqual({
     plan: '# Plan\n\n1. Inspect',

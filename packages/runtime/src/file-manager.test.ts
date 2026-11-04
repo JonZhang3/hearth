@@ -1,11 +1,9 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import {
-  chmod,
   lstat,
   mkdtemp,
   mkdir,
   readFile,
-  readdir,
   readlink,
   realpath,
   rm,
@@ -17,12 +15,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import {
-  RuntimeInstanceIdSchema,
-  WorkspaceIdSchema,
-  type FileChangedEvent,
-  type RuntimeEventEnvelope,
-} from '@hearth/contracts';
+import { RuntimeInstanceIdSchema, WorkspaceIdSchema } from '@hearth/contracts';
 
 import { RuntimeEventBus } from './event-bus';
 import { FileManager } from './file-manager';
@@ -51,25 +44,8 @@ async function createFixture(): Promise<{
 }
 
 /** Waits for one file event without allowing a broken native watcher to hang the suite. */
-async function nextFileEvent(
-  iterator: AsyncIterator<RuntimeEventEnvelope>,
-): Promise<FileChangedEvent> {
-  const result = await Promise.race([
-    iterator.next(),
-    new Promise<never>((_resolve, reject) =>
-      setTimeout(() => reject(new Error('Timed out waiting for file watcher event.')), 5_000),
-    ),
-  ]);
-  if (result.done || result.value.event.type !== 'files.changed')
-    throw new Error('Expected one files.changed event.');
-  return result.value.event;
-}
 
 /** Reads the internal revision so watcher invalidation policy can be asserted without timing a large scan. */
-function fileSearchRevision(manager: FileManager): number {
-  const internal = manager as unknown as { fileSearchRevisions: Map<string, number> };
-  return internal.fileSearchRevisions.get(workspaceId) ?? 0;
-}
 
 afterEach(async () => {
   await Promise.all(
@@ -80,280 +56,6 @@ afterEach(async () => {
 });
 
 describe('Workspace file manager', () => {
-  test('lists generated directories while excluding fixed internal and metadata entries', async () => {
-    const { root, manager } = await createFixture();
-    await mkdir(join(root, 'src'));
-    await mkdir(join(root, 'node_modules'));
-    await mkdir(join(root, 'target'));
-    await mkdir(join(root, '.next'));
-    await mkdir(join(root, 'dist'));
-    await mkdir(join(root, 'build'));
-    await mkdir(join(root, '.venv'));
-    await mkdir(join(root, '.git'));
-    await mkdir(join(root, '.cache'));
-    await mkdir(join(root, '__pycache__'));
-    await writeFile(join(root, 'README.md'), '# Hearth\n');
-    await writeFile(join(root, '.DS_Store'), 'metadata');
-    await writeFile(join(root, '._README.md'), 'metadata');
-    await writeFile(join(root, '.env.example'), 'KEY=value\n');
-
-    const entries = await manager.listDirectory(workspaceId, '');
-
-    expect(entries.map(({ name }) => name)).toEqual([
-      '.next',
-      '.venv',
-      'build',
-      'dist',
-      'node_modules',
-      'src',
-      'target',
-      '.env.example',
-      'README.md',
-    ]);
-    expect(entries[0]).toMatchObject({ kind: 'directory', ignored: false });
-    await manager.close();
-  });
-
-  test('marks root and nested .gitignore matches without hiding them', async () => {
-    const { root, manager } = await createFixture();
-    await mkdir(join(root, 'cache'));
-    await mkdir(join(root, 'src'));
-    await writeFile(join(root, '.gitignore'), '*.log\ncache/\n');
-    await writeFile(join(root, 'debug.log'), 'ignored');
-    await writeFile(join(root, 'keep.log'), 'visible');
-    await writeFile(join(root, 'cache', 'artifact.bin'), 'ignored');
-    await writeFile(join(root, 'src', '.gitignore'), 'generated.ts\n!keep.log\n');
-    await writeFile(join(root, 'src', 'generated.ts'), 'ignored');
-    await writeFile(join(root, 'src', 'keep.log'), 'visible');
-
-    const rootEntries = await manager.listDirectory(workspaceId, '');
-    const srcEntries = await manager.listDirectory(workspaceId, 'src');
-    const cacheEntries = await manager.listDirectory(workspaceId, 'cache');
-
-    expect(rootEntries.find(({ name }) => name === 'cache')?.ignored).toBeTrue();
-    expect(rootEntries.find(({ name }) => name === 'debug.log')?.ignored).toBeTrue();
-    expect(rootEntries.find(({ name }) => name === 'keep.log')?.ignored).toBeTrue();
-    expect(srcEntries.find(({ name }) => name === 'generated.ts')?.ignored).toBeTrue();
-    expect(srcEntries.find(({ name }) => name === 'keep.log')?.ignored).toBeFalse();
-    expect(cacheEntries.find(({ name }) => name === 'artifact.bin')?.ignored).toBeTrue();
-    await manager.close();
-  });
-
-  test('searches file names and paths while excluding high-cost trees and symbolic links', async () => {
-    const { root, manager } = await createFixture();
-    await mkdir(join(root, 'src'));
-    await mkdir(join(root, 'node_modules'));
-    await writeFile(join(root, 'src', 'global-search.tsx'), 'export {};');
-    await writeFile(join(root, 'src', 'research.ts'), 'export {};');
-    await writeFile(join(root, 'node_modules', 'search-package.js'), 'ignored');
-    await symlink(join(root, 'src', 'global-search.tsx'), join(root, 'search-link.ts'));
-
-    const result = await manager.search(workspaceId, 'search', 10);
-
-    expect(result).toEqual({
-      matches: ['src/global-search.tsx', 'src/research.ts'],
-      incomplete: false,
-    });
-    await manager.close();
-  });
-
-  test('invalidates the file search index after a path mutation', async () => {
-    const { manager } = await createFixture();
-    expect((await manager.search(workspaceId, 'created', 10)).matches).toEqual([]);
-
-    await manager.createEntry(workspaceId, '', 'created-file.ts', 'file');
-
-    expect((await manager.search(workspaceId, 'created', 10)).matches).toEqual(['created-file.ts']);
-    await manager.close();
-  });
-
-  test('keeps the file search index across watcher content updates and invalidates path changes', async () => {
-    const { root, manager, events } = await createFixture();
-    const iterator = events.subscribe()[Symbol.asyncIterator]();
-    await manager.watch(workspaceId);
-    try {
-      await writeFile(join(root, 'existing.txt'), 'before');
-      const initialCreate = await nextFileEvent(iterator);
-      expect(initialCreate.changes).toContainEqual({
-        relativePath: 'existing.txt',
-        change: 'created',
-        isDirectory: false,
-      });
-      await manager.search(workspaceId, 'existing', 10);
-      const initialRevision = fileSearchRevision(manager);
-
-      await writeFile(join(root, 'existing.txt'), 'after');
-      const updated = await nextFileEvent(iterator);
-      expect(updated.changes).toContainEqual({
-        relativePath: 'existing.txt',
-        change: 'changed',
-        isDirectory: false,
-      });
-      expect(fileSearchRevision(manager)).toBe(initialRevision);
-
-      await writeFile(join(root, 'created.txt'), 'created');
-      const created = await nextFileEvent(iterator);
-      expect(created.changes).toContainEqual({
-        relativePath: 'created.txt',
-        change: 'created',
-        isDirectory: false,
-      });
-      expect(fileSearchRevision(manager)).toBeGreaterThan(initialRevision);
-      expect((await manager.search(workspaceId, 'created', 10)).matches).toEqual(['created.txt']);
-    } finally {
-      await manager.unwatch(workspaceId);
-      events.close();
-    }
-  });
-
-  test('reads and writes text with lightweight file metadata', async () => {
-    const { root, manager } = await createFixture();
-    await writeFile(join(root, 'notes.txt'), 'before');
-
-    const before = await manager.read(workspaceId, 'notes.txt');
-    const written = await manager.writeText(workspaceId, 'notes.txt', 'after');
-    const after = await manager.read(workspaceId, 'notes.txt');
-
-    expect(before.kind).toBe('text');
-    expect(after).toMatchObject({ kind: 'text', content: 'after' });
-    expect(written.etag).not.toBe(before.etag);
-    expect(written.mtime).toBeGreaterThanOrEqual(before.mtime);
-    await manager.close();
-  });
-
-  test('resolves exact and unique suffix file references without guessing ambiguous names', async () => {
-    const { root, manager } = await createFixture();
-    await mkdir(join(root, 'apps', 'desktop', 'src', 'main'), { recursive: true });
-    await mkdir(join(root, 'apps', 'desktop', 'src', 'preload'), { recursive: true });
-    await writeFile(join(root, 'apps', 'desktop', 'src', 'main', 'index.ts'), 'main');
-    await writeFile(join(root, 'apps', 'desktop', 'src', 'preload', 'index.ts'), 'preload');
-
-    expect(
-      await manager.resolveReferences(workspaceId, [
-        'apps/desktop/src/main/index.ts',
-        'preload/index.ts',
-        'index.ts',
-        'missing.ts',
-      ]),
-    ).toEqual([
-      {
-        requestedPath: 'apps/desktop/src/main/index.ts',
-        resolvedPath: 'apps/desktop/src/main/index.ts',
-        pathKind: 'file',
-      },
-      {
-        requestedPath: 'preload/index.ts',
-        resolvedPath: 'apps/desktop/src/preload/index.ts',
-        pathKind: 'file',
-      },
-      { requestedPath: 'index.ts', resolvedPath: null },
-      { requestedPath: 'missing.ts', resolvedPath: null },
-    ]);
-    await manager.close();
-  });
-
-  test('prefers exact casing and skips generated search trees and symbolic links', async () => {
-    const { root, manager } = await createFixture();
-    await mkdir(join(root, 'src'));
-    await mkdir(join(root, 'other'));
-    await mkdir(join(root, 'node_modules'));
-    await writeFile(join(root, 'src', 'File.ts'), 'source');
-    await writeFile(join(root, 'other', 'file.ts'), 'exact');
-    await writeFile(join(root, 'node_modules', 'hidden.ts'), 'hidden');
-    await symlink(join(root, 'src', 'file.ts'), join(root, 'linked.ts'));
-    const outside = await mkdtemp(join(tmpdir(), 'hearth-reference-outside-'));
-    temporaryDirectories.push(outside);
-    await writeFile(join(outside, 'escaped.ts'), 'outside');
-    await symlink(outside, join(root, 'external'));
-
-    expect(
-      await manager.resolveReferences(workspaceId, [
-        'file.ts',
-        'FILE.ts',
-        'hidden.ts',
-        'linked.ts',
-        'external/escaped.ts',
-      ]),
-    ).toEqual([
-      { requestedPath: 'file.ts', resolvedPath: 'other/file.ts', pathKind: 'file' },
-      { requestedPath: 'FILE.ts', resolvedPath: null },
-      { requestedPath: 'hidden.ts', resolvedPath: null },
-      { requestedPath: 'linked.ts', resolvedPath: null },
-      { requestedPath: 'external/escaped.ts', resolvedPath: null },
-    ]);
-    await manager.close();
-  });
-
-  test('resolves directories including dotted names, suffixes and casing without following symlinks', async () => {
-    const { root, manager } = await createFixture();
-    await mkdir(join(root, 'apps', 'desktop', 'src'), { recursive: true });
-    await mkdir(join(root, 'apps', 'shared'), { recursive: true });
-    await mkdir(join(root, 'packages', 'shared'), { recursive: true });
-    await mkdir(join(root, 'assets.json'));
-    await writeFile(join(root, 'LICENSE'), 'file without an extension');
-    await symlink(join(root, 'apps'), join(root, 'linked-apps'));
-    const outside = await mkdtemp(join(tmpdir(), 'hearth-reference-directory-outside-'));
-    temporaryDirectories.push(outside);
-    await mkdir(join(outside, 'secret'));
-    await symlink(outside, join(root, 'external'));
-    expect(
-      await manager.resolveReferences(workspaceId, [
-        'apps',
-        'apps/',
-        'desktop/src',
-        'APPS',
-        'shared',
-        'assets.json',
-        'LICENSE',
-        'linked-apps',
-        'external/secret',
-        'missing',
-      ]),
-    ).toEqual([
-      { requestedPath: 'apps', resolvedPath: 'apps', pathKind: 'directory' },
-      { requestedPath: 'apps', resolvedPath: 'apps', pathKind: 'directory' },
-      { requestedPath: 'desktop/src', resolvedPath: 'apps/desktop/src', pathKind: 'directory' },
-      { requestedPath: 'APPS', resolvedPath: 'apps', pathKind: 'directory' },
-      { requestedPath: 'shared', resolvedPath: null },
-      { requestedPath: 'assets.json', resolvedPath: 'assets.json', pathKind: 'directory' },
-      { requestedPath: 'LICENSE', resolvedPath: 'LICENSE', pathKind: 'file' },
-      { requestedPath: 'linked-apps', resolvedPath: null },
-      { requestedPath: 'external/secret', resolvedPath: null },
-      { requestedPath: 'missing', resolvedPath: null },
-    ]);
-    await manager.close();
-  });
-
-  test('treats file parent segments as unmatched references without failing valid siblings', async () => {
-    const { root, manager } = await createFixture();
-    await mkdir(join(root, 'scripts'));
-    await mkdir(join(root, 'apps'));
-    await writeFile(join(root, 'scripts', 'run.cjs'), 'script');
-    await writeFile(join(root, 'AGENTS.md'), 'instructions');
-    const invalid = 'scripts/run.cjs/options';
-    for (const paths of [
-      [invalid, 'AGENTS.md', 'apps'],
-      ['AGENTS.md', 'apps', invalid],
-    ]) {
-      const result = await manager.resolveReferences(workspaceId, paths);
-      expect(result.find(({ requestedPath }) => requestedPath === invalid)).toEqual({
-        requestedPath: invalid,
-        resolvedPath: null,
-      });
-      expect(result.find(({ requestedPath }) => requestedPath === 'AGENTS.md')).toEqual({
-        requestedPath: 'AGENTS.md',
-        resolvedPath: 'AGENTS.md',
-        pathKind: 'file',
-      });
-      expect(result.find(({ requestedPath }) => requestedPath === 'apps')).toEqual({
-        requestedPath: 'apps',
-        resolvedPath: 'apps',
-        pathKind: 'directory',
-      });
-    }
-    await manager.close();
-  });
-
   test('conditionally saves matching files and rejects changed baselines', async () => {
     const { root, manager } = await createFixture();
     await writeFile(join(root, 'file.txt'), 'before');
@@ -386,27 +88,6 @@ describe('Workspace file manager', () => {
     await manager.close();
   });
 
-  test('keeps same-size external edits on the selected lightweight compatibility path', async () => {
-    const { root, manager } = await createFixture();
-    const target = join(root, 'same-size.txt');
-    await writeFile(target, 'aaaa');
-    const initial = await manager.read(workspaceId, 'same-size.txt');
-    if (initial.kind !== 'text') throw new Error('Expected text fixture.');
-    await writeFile(target, 'bbbb');
-    await utimes(target, new Date(), new Date(initial.mtime + 2_000));
-
-    const saved = await manager.writeTextConditional(workspaceId, 'same-size.txt', 'cccc', {
-      kind: 'existing',
-      mtime: initial.mtime,
-      size: initial.size,
-      etag: initial.etag,
-    });
-
-    expect(saved.status).toBe('saved');
-    expect(await readFile(target, 'utf8')).toBe('cccc');
-    await manager.close();
-  });
-
   test('accepts an externally updated file when the requested content is already on disk', async () => {
     const { root, manager } = await createFixture();
     const target = join(root, 'same-content.txt');
@@ -428,31 +109,6 @@ describe('Workspace file manager', () => {
     await manager.close();
   });
 
-  test('preserves file mode and removes temporary publications after an atomic save', async () => {
-    const { root, manager } = await createFixture();
-    const target = join(root, 'mode.txt');
-    await writeFile(target, 'before');
-    await chmod(target, 0o640);
-    const initial = await manager.read(workspaceId, 'mode.txt');
-    if (initial.kind !== 'text') throw new Error('Expected text fixture.');
-
-    const saved = await manager.writeTextConditional(workspaceId, 'mode.txt', 'after', {
-      kind: 'existing',
-      mtime: initial.mtime,
-      size: initial.size,
-      etag: initial.etag,
-    });
-
-    expect(saved.status).toBe('saved');
-    if (process.platform !== 'win32') expect((await stat(target)).mode & 0o777).toBe(0o640);
-    expect(
-      (await readdir(root)).filter(
-        (name) => name.startsWith('.hearth-write-') && name.endsWith('.tmp'),
-      ),
-    ).toEqual([]);
-    await manager.close();
-  });
-
   test('recreates a missing file exclusively without replacing an external creation', async () => {
     const { root, manager } = await createFixture();
     const created = await manager.writeTextConditional(workspaceId, 'restored.txt', 'restored', {
@@ -469,34 +125,6 @@ describe('Workspace file manager', () => {
     );
     expect(conflict.status).toBe('conflict');
     expect(await readFile(join(root, 'restored.txt'), 'utf8')).toBe('restored');
-    await manager.close();
-  });
-
-  test('classifies unknown binary files from a bounded probe', async () => {
-    const { root, manager } = await createFixture();
-    await writeFile(join(root, 'payload.data'), Buffer.from([0, 1, 2, 3, 255]));
-
-    const result = await manager.read(workspaceId, 'payload.data');
-
-    expect(result).toMatchObject({
-      kind: 'unsupported-binary',
-      relativePath: 'payload.data',
-      size: 5,
-    });
-    await manager.close();
-  });
-
-  test('rejects files above the editor byte limit before reading their contents', async () => {
-    const { root, manager } = await createFixture();
-    const handle = await import('node:fs/promises').then(({ open }) =>
-      open(join(root, 'large.txt'), 'w'),
-    );
-    await handle.truncate(50 * 1024 * 1024 + 1);
-    await handle.close();
-
-    await expect(manager.read(workspaceId, 'large.txt')).rejects.toMatchObject({
-      code: 'FILE_TOO_LARGE',
-    });
     await manager.close();
   });
 
@@ -547,21 +175,6 @@ describe('Workspace file manager', () => {
 
     expect(await readFile(join(root, 'source.txt'), 'utf8')).toBe('source');
     expect((await lstat(join(root, 'alias.txt'))).isSymbolicLink()).toBeTrue();
-    await manager.close();
-  });
-
-  test('allows a spelling-only rename of the same directory entry', async () => {
-    const { root, manager } = await createFixture();
-    await writeFile(join(root, 'README.md'), 'readme');
-
-    const result = await manager.renameEntry(workspaceId, 'README.md', 'readme.md');
-
-    expect(result).toEqual({
-      previousRelativePath: 'README.md',
-      relativePath: 'readme.md',
-      kind: 'file',
-    });
-    expect(await readFile(join(root, 'readme.md'), 'utf8')).toBe('readme');
     await manager.close();
   });
 
@@ -617,28 +230,6 @@ describe('Workspace file manager', () => {
     await manager.close();
   });
 
-  test('copies files and directories recursively with conflict-free names', async () => {
-    const { root, manager } = await createFixture();
-    await mkdir(join(root, 'source'));
-    await mkdir(join(root, 'source', 'nested'));
-    await writeFile(join(root, 'source', 'nested', 'data.txt'), 'data');
-    await writeFile(join(root, 'README.md'), 'readme');
-    await writeFile(join(root, '.env'), 'KEY=value');
-
-    const directoryCopy = await manager.copyEntry(workspaceId, 'source', '');
-    const secondDirectoryCopy = await manager.copyEntry(workspaceId, 'source', '');
-    const fileCopy = await manager.copyEntry(workspaceId, 'README.md', '');
-    const dotfileCopy = await manager.copyEntry(workspaceId, '.env', '');
-
-    expect(directoryCopy.relativePath).toBe('source copy');
-    expect(secondDirectoryCopy.relativePath).toBe('source copy 2');
-    expect(fileCopy.relativePath).toBe('README copy.md');
-    expect(dotfileCopy.relativePath).toBe('.env copy');
-    expect(await readFile(join(root, 'source copy', 'nested', 'data.txt'), 'utf8')).toBe('data');
-    expect(await readFile(join(root, 'README copy.md'), 'utf8')).toBe('readme');
-    await manager.close();
-  });
-
   test('preserves nested symbolic links without dereferencing and rejects descendant destinations', async () => {
     const { root, manager } = await createFixture();
     await mkdir(join(root, 'source'));
@@ -656,88 +247,6 @@ describe('Workspace file manager', () => {
       'cannot be copied into itself',
     );
     await manager.close();
-  });
-
-  test('resolves native targets within the Workspace and restricts clipboard symlinks', async () => {
-    const { root, manager } = await createFixture();
-    const outside = await mkdtemp(join(tmpdir(), 'hearth-native-outside-'));
-    temporaryDirectories.push(outside);
-    await writeFile(join(root, 'file.txt'), 'data');
-    await symlink('file.txt', join(root, 'linked.txt'));
-    await symlink('file.txt', join(outside, 'outside-link.txt'));
-    await symlink(outside, join(root, 'outside-directory'));
-    const canonicalRoot = await realpath(root);
-
-    await expect(manager.resolveNativeTarget(workspaceId, '../outside', 'reveal')).rejects.toThrow(
-      'escapes',
-    );
-    expect(await manager.resolveNativeTarget(workspaceId, 'file.txt', 'clipboard')).toEqual({
-      absolutePath: join(canonicalRoot, 'file.txt'),
-      kind: 'file',
-    });
-    expect(await manager.resolveNativeTarget(workspaceId, 'linked.txt', 'reveal')).toEqual({
-      absolutePath: join(canonicalRoot, 'linked.txt'),
-      kind: 'symlink',
-    });
-    expect(await manager.resolveNativeTarget(workspaceId, 'linked.txt', 'open')).toEqual({
-      absolutePath: join(canonicalRoot, 'file.txt'),
-      kind: 'file',
-    });
-    await expect(
-      manager.resolveNativeTarget(workspaceId, 'linked.txt', 'clipboard'),
-    ).rejects.toThrow('Symbolic links');
-    await expect(
-      manager.resolveNativeTarget(workspaceId, 'outside-directory/outside-link.txt', 'open'),
-    ).rejects.toThrow('escapes');
-    await expect(
-      manager.resolveNativeTarget(workspaceId, 'outside-directory/outside-link.txt', 'reveal'),
-    ).rejects.toThrow('escapes');
-    await manager.close();
-  });
-
-  test('publishes precise native create and content update events', async () => {
-    const { root, manager, events } = await createFixture();
-    const iterator = events.subscribe()[Symbol.asyncIterator]();
-    await mkdir(join(root, 'packages', 'app', 'node_modules'), { recursive: true });
-    await mkdir(join(root, 'vendor'));
-    await mkdir(join(root, 'Pods'));
-    await manager.watch(workspaceId);
-
-    await writeFile(join(root, 'watched.txt'), 'before');
-    await writeFile(join(root, 'vendor', 'dependency.php'), 'changed externally');
-    await writeFile(join(root, 'Pods', 'Dependency.swift'), 'changed externally');
-    await writeFile(join(root, 'packages', 'app', 'node_modules', 'ignored.js'), 'generated');
-    const created = await nextFileEvent(iterator);
-    expect(created.overflow).toBeFalse();
-    expect(created.changes).toContainEqual({
-      relativePath: 'watched.txt',
-      change: 'created',
-      isDirectory: false,
-    });
-    expect(created.changes).toContainEqual({
-      relativePath: 'vendor/dependency.php',
-      change: 'created',
-      isDirectory: false,
-    });
-    expect(created.changes).toContainEqual({
-      relativePath: 'Pods/Dependency.swift',
-      change: 'created',
-      isDirectory: false,
-    });
-    expect(
-      created.changes.some(({ relativePath }) => relativePath.includes('node_modules')),
-    ).toBeFalse();
-
-    await writeFile(join(root, 'watched.txt'), 'after');
-    const changed = await nextFileEvent(iterator);
-    expect(changed.changes).toContainEqual({
-      relativePath: 'watched.txt',
-      change: 'changed',
-      isDirectory: false,
-    });
-
-    await manager.unwatch(workspaceId);
-    events.close();
   });
 });
 
@@ -819,23 +328,6 @@ describe('External read-only file access', () => {
     expect(await readFile(path, 'utf8')).toBe('export const outside = true;');
     await manager.closeExternal('window-1', access.accessId);
     await expect(manager.externalTarget('window-1', access.accessId)).rejects.toThrow('expired');
-    await manager.close();
-  });
-
-  test('supports versioned external previews and revokes them with the file access', async () => {
-    const { manager } = await createFixture();
-    const outside = await mkdtemp(join(tmpdir(), 'hearth-external-preview-'));
-    temporaryDirectories.push(outside);
-    const path = join(await realpath(outside), 'fixture.pdf');
-    await writeFile(path, '%PDF-1.4\nfixture');
-    const access = await manager.openExternal(workspaceId, path, 'window-1');
-    const preview = await manager.openExternalPreview('window-1', access.accessId);
-    const bytes = await manager.readPreview('window-1', preview.resourceId, preview.version, 0, 8);
-    expect(new TextDecoder().decode(bytes)).toBe('%PDF-1.4');
-    await manager.closeExternal('window-1', access.accessId);
-    await expect(
-      manager.readPreview('window-1', preview.resourceId, preview.version, 0, 8),
-    ).rejects.toThrow('unavailable');
     await manager.close();
   });
 

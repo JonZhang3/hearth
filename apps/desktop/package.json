@@ -11,7 +11,6 @@
     "make": "node scripts/make-desktop.cjs",
     "publish": "node scripts/publish-release.cjs",
     "typecheck": "tsc --noEmit",
-    "lint": "echo \"No linting configured\"",
     "build": "node scripts/prepare-desktop.cjs && electron-vite build && node scripts/stage-desktop.cjs",
     "verify:package": "node scripts/verify-package.cjs"
   },
@@ -33,7 +32,6 @@
     "electron": "43.4.1",
     "node-api-headers": "^1.9.0",
     "ts-node": "10.9.2",
-    "typescript": "7.0.2",
     "vite": "5.4.21",
     "electron-vite": "5.0.0",
     "electron-builder": "26.18.0",

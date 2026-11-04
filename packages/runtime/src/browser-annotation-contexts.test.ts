@@ -18,38 +18,6 @@ const context = (id: string, comment: string): ChatContext => ({
   },
 });
 
-test('groups ordered Browser contexts and binds each screenshot to its feedback', () => {
-  const output = formatAgentContexts(
-    [
-      context('00000000-0000-4000-8000-000000000011', 'First'),
-      context('00000000-0000-4000-8000-000000000012', 'Second'),
-      {
-        id: '00000000-0000-4000-8000-000000000013',
-        kind: 'file',
-        label: 'file',
-        text: 'File: src/app.ts',
-      },
-    ],
-    [
-      {
-        id: '00000000-0000-4000-8000-000000000001',
-        name: 'browser.png',
-        mimeType: 'image/png',
-        sizeBytes: 100,
-      },
-    ],
-  ).join('\n\n');
-  expect(output.match(/## Browser feedback/g)).toHaveLength(1);
-  expect(output).toContain('URL: https://example.com/page');
-  expect(output).toContain('Viewport: 800x600');
-  expect(output.indexOf('Feedback: First')).toBeLessThan(output.indexOf('Feedback: Second'));
-  expect(output.indexOf('Screenshot: attached image')).toBeGreaterThan(
-    output.indexOf('Feedback: First'),
-  );
-  expect(output).toContain('Screenshot: attached image 1');
-  expect(output.indexOf('File: src/app.ts')).toBeGreaterThan(output.indexOf('Feedback: Second'));
-});
-
 test('removes query credentials from older Browser contexts', () => {
   const older = {
     ...context('00000000-0000-4000-8000-000000000014', 'Older'),

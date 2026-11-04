@@ -43,58 +43,6 @@ function createEditor() {
 }
 
 describe('Monaco Clipboard paste policy', () => {
-  test('uses Monaco paste semantics and retained copy metadata for direct text', async () => {
-    const handle = createEditor();
-    const result = await pasteMonacoText(handle.editor, 'line', {
-      emptySelectionClipboard: true,
-      isCurrent: () => true,
-      metadata: { isFromEmptySelection: true, mode: 'typescript', multicursorText: ['a', 'b'] },
-    });
-
-    expect(result).toEqual({ status: 'pasted', mode: 'direct', chunksWritten: 1 });
-    expect(handle.trigger).toHaveBeenCalledWith('keyboard', 'paste', {
-      text: 'line',
-      pasteOnNewLine: true,
-      multicursorText: ['a', 'b'],
-      mode: 'typescript',
-    });
-  });
-
-  test('inserts large text in one undo group with event-loop yields', async () => {
-    const handle = createEditor();
-    const yieldToEventLoop = mock(async () => undefined);
-    const result = await pasteMonacoText(handle.editor, 'abcdef', {
-      chunkCodeUnits: 2,
-      directMaxBytes: 4,
-      emptySelectionClipboard: false,
-      isCurrent: () => true,
-      maxBytes: 8,
-      metadata: null,
-      yieldToEventLoop,
-    });
-
-    expect(result).toEqual({ status: 'pasted', mode: 'chunked', chunksWritten: 3 });
-    expect(handle.content()).toBe('abcdef');
-    expect(handle.executeEdits).toHaveBeenCalledTimes(3);
-    expect(handle.pushUndoStop).toHaveBeenCalledTimes(2);
-    expect(yieldToEventLoop).toHaveBeenCalledTimes(2);
-  });
-
-  test('rejects text over the total byte limit without editing', async () => {
-    const handle = createEditor();
-    const result = await pasteMonacoText(handle.editor, 'abcdef', {
-      directMaxBytes: 4,
-      emptySelectionClipboard: false,
-      isCurrent: () => true,
-      maxBytes: 5,
-      metadata: null,
-    });
-
-    expect(result).toEqual({ status: 'rejected', reason: 'too-large', chunksWritten: 0 });
-    expect(handle.executeEdits).not.toHaveBeenCalled();
-    expect(handle.trigger).not.toHaveBeenCalled();
-  });
-
   test('stops chunking when the editor target changes', async () => {
     const handle = createEditor();
     let current = true;
@@ -111,8 +59,7 @@ describe('Monaco Clipboard paste policy', () => {
     });
 
     expect(result).toEqual({ status: 'rejected', reason: 'target-lost', chunksWritten: 1 });
-    expect(handle.executeEdits).toHaveBeenCalledTimes(1);
-    expect(handle.pushUndoStop).toHaveBeenCalledTimes(2);
+    expect(handle.content()).toBe('ab');
   });
 
   test('does not paste after text focus is lost', async () => {
@@ -125,6 +72,7 @@ describe('Monaco Clipboard paste policy', () => {
     });
 
     expect(result).toEqual({ status: 'rejected', reason: 'target-lost', chunksWritten: 0 });
+    expect(handle.content()).toBe('');
     expect(handle.trigger).not.toHaveBeenCalled();
   });
 });

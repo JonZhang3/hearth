@@ -42,13 +42,6 @@ Focused suites:
 bun test packages/core/src/github-query.test.ts packages/runtime/src/github-service.test.ts
 node --test packages/runtime/src/storage.node-test.ts
 bun run typecheck
-bun run check:ui-tokens
-```
-
-With the Renderer fixture server running as documented in `apps/desktop/test/README.md`:
-
-```sh
-bun run test:ui github-tasks
 ```
 
 Live acceptance requires a registered GitHub App and a dedicated test repository: authorize, inspect private/public access, import an existing fork, create a fork in the browser and detect it, push a test branch, create a Draft PR, retry without duplication, and inspect review/check results. Also verify Git credentials separately on an SSH host. Automated fixtures do not establish live GitHub, native-window or SSH interoperability.

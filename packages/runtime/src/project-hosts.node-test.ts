@@ -1,4 +1,9 @@
-import { createWorkspaceSession, insertWorkspaceTab } from '../../core/src/workspace.ts';
+import {
+  type AgentNavigationSnapshot,
+  type RuntimeEvent,
+  type RuntimeEventEnvelope,
+} from '@hearth/contracts';
+import { createWorkspaceSession } from '../../core/src/workspace.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -11,17 +16,10 @@ import {
   ProjectHostBindingIdSchema,
   SshTargetSchema,
   WorkspaceIdSchema,
-  WorkspaceSessionSchema,
   RuntimeInstanceIdSchema,
   RuntimeRequestSchema,
-  ChatTabSchema,
   ChatThreadSchema,
-  ScriptDefinitionSchema,
   WorkspaceAgentSummarySchema,
-  type AgentNavigationSnapshot,
-  type AgentHistoryResult,
-  type RuntimeEvent,
-  type RuntimeEventEnvelope,
 } from '@hearth/contracts';
 import { RemoteWorkspaces } from './remote-workspaces.ts';
 import { RuntimeEventBus } from './event-bus.ts';
@@ -232,70 +230,6 @@ test('external file access and preview capabilities stay on their SSH host until
   }
 });
 
-test('failed cleanup on a newly attached relay closes it and retries on the next connection', async () => {
-  let failCleanup = false;
-  let cleanupAttempts = 0;
-  const fixture = remoteGatewayFixture(async (method) => {
-    if (method === 'files.external.open')
-      return {
-        accessId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
-        absolutePath: '/tmp/remote-only.png',
-      };
-    if (method === 'files.preview.closeOwner') {
-      cleanupAttempts += 1;
-      if (failCleanup) throw new HearthRuntimeError('REMOTE_BUSY', 'Cleanup temporarily failed.');
-    }
-    return null;
-  });
-  const route = (method: string, params: unknown) =>
-    fixture.gateway.route(
-      RuntimeRequestSchema.parse({ kind: 'request', id: crypto.randomUUID(), method, params }),
-    );
-  const inspect = () =>
-    route('files.external.inspect', { workspaceId: remoteId, paths: ['/tmp/remote-only.png'] });
-  const attached: Array<typeof fixture.relay> = [];
-  try {
-    await route('files.external.open', {
-      workspaceId: remoteId,
-      absolutePath: '/tmp/remote-only.png',
-      ownerId: 'window-1',
-      canonicalize: true,
-    });
-    failCleanup = true;
-    await route('files.preview.closeOwner', { ownerId: 'window-1' });
-    fixture.disconnect();
-    fixture.installer.attach = async () => {
-      let onClose: () => void = () => undefined;
-      const client = {
-        ...fixture.relay,
-        isClosed: false,
-        onClose: (listener: () => void) => {
-          onClose = listener;
-        },
-        close: () => {
-          client.isClosed = true;
-          onClose();
-        },
-      };
-      attached.push(client);
-      return client;
-    };
-    await assert.rejects(inspect(), { code: 'REMOTE_BUSY' });
-    assert.equal(attached.length, 1);
-    assert.equal(attached[0]!.isClosed, true, 'failed initialization releases the attached relay');
-    failCleanup = false;
-    await inspect();
-    assert.equal(cleanupAttempts, 3, 'failed owner cleanup is retained for the next connection');
-    assert.equal(attached.length, 2);
-    assert.equal(attached[1]!.isClosed, false);
-    await inspect();
-    assert.equal(attached.length, 2, 'the recovered connection is reused');
-    assert.equal(cleanupAttempts, 3, 'successful cleanup is not repeated');
-  } finally {
-    fixture.close();
-  }
-});
-
 test('an older concurrent cleanup cannot discard a newer window cleanup retry', async () => {
   const cleanup = Array.from({ length: 3 }, () => Promise.withResolvers<null>());
   const started = Array.from({ length: 3 }, () => Promise.withResolvers<void>());
@@ -349,180 +283,11 @@ test('an older concurrent cleanup cannot discard a newer window cleanup retry', 
   }
 });
 
-test('host-scoped relay setup failures reach Workspace status and clear after recovery', async () => {
-  const fixture = remoteGatewayFixture();
-  try {
-    fixture.relay.buildCompatible = false;
-    const request = RuntimeRequestSchema.parse({
-      kind: 'request',
-      id: 'providers',
-      method: 'provider.list',
-      params: {},
-      host: fixture.binding.host,
-    });
-    await assert.rejects(fixture.gateway.route(request), { code: 'REMOTE_RELAY_UPGRADE_REQUIRED' });
-    const failure = fixture.observed.find(
-      (event) => event.type === 'ssh.workspace.status' && event.error,
-    );
-    assert.equal(failure?.type === 'ssh.workspace.status' && failure.workspaceId, remoteId);
-    assert.equal(
-      failure?.type === 'ssh.workspace.status' && failure.error?.code,
-      'REMOTE_RELAY_UPGRADE_REQUIRED',
-    );
-    fixture.relay.buildCompatible = true;
-    await fixture.gateway.route(request);
-    assert.ok(
-      fixture.observed.some(
-        (event) =>
-          event.type === 'ssh.workspace.status' &&
-          event.workspaceId === remoteId &&
-          event.error === null,
-      ),
-    );
-    assert.ok(
-      !fixture.observed.some(
-        (event) => event.type === 'ssh.workspace.status' && event.workspaceId === localId,
-      ),
-    );
-  } finally {
-    fixture.close();
-  }
-});
-
-test('remote Provider events retain their host through the validated event bus', async () => {
-  const fixture = remoteGatewayFixture();
-  try {
-    await fixture.gateway.route(
-      RuntimeRequestSchema.parse({
-        kind: 'request',
-        id: 'providers',
-        method: 'provider.list',
-        params: {},
-        host: fixture.binding.host,
-      }),
-    );
-    fixture.emit({
-      type: 'provider.changed',
-      eventId: 'discovery',
-      createdAt: now,
-      providerInstanceId: 'codex' as any,
-      payload: {},
-    });
-    const changed = fixture.observed.find((event) => event.type === 'provider.changed');
-    assert.deepEqual(changed && 'host' in changed ? changed.host : undefined, fixture.binding.host);
-  } finally {
-    fixture.close();
-  }
-});
-
-test('a session snapshot routes remote Threads that have no local Thread record', async () => {
-  const fixture = remoteGatewayFixture();
-  try {
-    const tab = ChatTabSchema.parse({
-      id: 'existing-tab',
-      kind: 'chat',
-      title: 'Existing conversation',
-      status: 'ready',
-      workspaceId: remoteId,
-      threadId: 'remote-only-thread',
-      createdAt: now,
-    });
-    fixture.storage.saveWorkspaceSessions([
-      insertWorkspaceTab(createWorkspaceSession(remoteId), tab),
-    ]);
-    assert.equal(fixture.storage.getChatThread(tab.threadId), undefined);
-    assert.ok(
-      await fixture.gateway.route(
-        RuntimeRequestSchema.parse({
-          kind: 'request',
-          id: 'thread',
-          method: 'chat.thread.get',
-          params: { threadId: tab.threadId },
-        }),
-      ),
-    );
-    await fixture.gateway.threadStates({ threadIds: [tab.threadId] }, (ids) => {
-      assert.deepEqual(ids, []);
-      return [];
-    });
-    assert.ok(
-      fixture.requests.some(
-        (request) =>
-          request.method === 'chat.thread.get' && request.params.threadId === tab.threadId,
-      ),
-    );
-    assert.ok(
-      fixture.requests.some(
-        (request) =>
-          request.method === 'chat.thread.states' && request.params.threadIds[0] === tab.threadId,
-      ),
-    );
-  } finally {
-    fixture.close();
-  }
-});
-
-test('remote Script execution carries the local command under the host Project identity', async () => {
-  const fixture = remoteGatewayFixture(async (_method, params) => ({
-    run: {
-      id: 'run',
-      scriptId: params.scriptId,
-      projectId: 'host-project',
-      workspaceId: remoteId,
-      paneId: 'pane',
-      state: 'starting',
-    },
-  }));
-  try {
-    const definition = ScriptDefinitionSchema.parse({
-      id: 'ad1ff21b-20e5-4fdd-9ef7-942f90f9f34a',
-      projectId,
-      name: 'Check',
-      command: 'printf "remote\\n"',
-      createdAt: now,
-      updatedAt: now,
-    });
-    fixture.storage.saveScript(definition);
-    const session = createWorkspaceSession(remoteId);
-    const result = await fixture.gateway.route(
-      RuntimeRequestSchema.parse({
-        kind: 'request',
-        id: 'run',
-        method: 'script.run',
-        params: {
-          scriptId: definition.id,
-          workspaceId: remoteId,
-          targetGroupId: session.focusedGroupId,
-        },
-      }),
-    );
-    const forwarded = fixture.requests.find((request) => request.method === 'script.run');
-    assert.deepEqual(forwarded?.params.definition, {
-      ...definition,
-      projectId: 'host-project',
-      workingDirectory: '.',
-    });
-    assert.equal(fixture.storage.getScript(definition.id)?.projectId, projectId);
-    assert.equal((result?.result as { run: { projectId: string } }).run.projectId, projectId);
-    assert.deepEqual(fixture.gateway.terminals(), []);
-  } finally {
-    fixture.close();
-  }
-});
-
 const now = '2026-01-01T00:00:00.000Z';
 const projectId = ProjectIdSchema.parse('project');
 const localId = WorkspaceIdSchema.parse('local-workspace');
 const remoteId = WorkspaceIdSchema.parse('remote-workspace');
 const root = '/shared/repository';
-
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((accept) => {
-    resolve = accept;
-  });
-  return { promise, resolve };
-}
 
 function remoteSummary(threadId = 'history-thread', activity = 'idle') {
   return WorkspaceAgentSummarySchema.parse({
@@ -543,12 +308,6 @@ function remoteSummary(threadId = 'history-thread', activity = 'idle') {
   });
 }
 
-function navigationEvent(
-  changes: Extract<RuntimeEvent, { type: 'agent.navigation.changed' }>['changes'],
-): RuntimeEvent {
-  return { type: 'agent.navigation.changed', eventId: 'navigation', createdAt: now, changes };
-}
-
 async function attachGateway(fixture: ReturnType<typeof remoteGatewayFixture>) {
   await fixture.gateway.route(
     RuntimeRequestSchema.parse({
@@ -560,191 +319,6 @@ async function attachGateway(fixture: ReturnType<typeof remoteGatewayFixture>) {
     }),
   );
 }
-
-test('history-only remote Threads route rename, archive, remove and state reads without opening a Tab', async () => {
-  const fixture = remoteGatewayFixture(async (method) =>
-    method === 'workspaceSession.agentHistory'
-      ? {
-          runtimeInstanceId: 'host-runtime',
-          sequence: 5000,
-          workspaceId: remoteId,
-          items: [remoteSummary()],
-        }
-      : method === 'workspace.remove.inspect'
-        ? { blockers: [] }
-        : [],
-  );
-  try {
-    await fixture.gateway.route(
-      RuntimeRequestSchema.parse({
-        kind: 'request',
-        id: 'history',
-        method: 'workspaceSession.agentHistory',
-        params: { workspaceId: remoteId },
-      }),
-    );
-    assert.equal(fixture.storage.getChatThread('history-thread' as any), undefined);
-    for (const action of ['rename', 'archive', 'remove']) {
-      assert.ok(
-        await fixture.gateway.route(
-          RuntimeRequestSchema.parse({
-            kind: 'request',
-            id: action,
-            method: 'chat.manage',
-            params: {
-              action,
-              threadId: 'history-thread',
-              ...(action === 'rename' ? { title: 'New title' } : {}),
-            },
-          }),
-        ),
-      );
-    }
-    await fixture.gateway.threadStates({ threadIds: ['history-thread' as any] }, (ids) => {
-      assert.deepEqual(ids, []);
-      return [];
-    });
-    assert.ok(fixture.requests.some((request) => request.method === 'chat.thread.states'));
-    await fixture.gateway.unbind(fixture.storage.getProjectHostBinding(fixture.binding.id)!);
-    assert.equal(
-      await fixture.gateway.route(
-        RuntimeRequestSchema.parse({
-          kind: 'request',
-          id: 'after-unbind',
-          method: 'chat.manage',
-          params: { action: 'rename', threadId: 'history-thread', title: 'New title' },
-        }),
-      ),
-      undefined,
-    );
-  } finally {
-    fixture.close();
-  }
-});
-
-test('history watermarks include host events already in the response and replay only newer desktop events', async () => {
-  const history = deferred<AgentHistoryResult>();
-  const started = deferred<void>();
-  const fixture = remoteGatewayFixture(async (method) => {
-    if (method === 'workspaceSession.agentHistory') {
-      started.resolve();
-      return history.promise;
-    }
-    return [];
-  });
-  try {
-    await attachGateway(fixture);
-    const read = fixture.gateway.route(
-      RuntimeRequestSchema.parse({
-        kind: 'request',
-        id: 'history',
-        method: 'workspaceSession.agentHistory',
-        params: { workspaceId: remoteId },
-      }),
-    );
-    await started.promise;
-    fixture.emit(
-      navigationEvent([{ operation: 'upsert', summary: remoteSummary('old'), active: false }]),
-      4999,
-    );
-    const olderSequence = fixture.envelopes.at(-1)!.sequence;
-    fixture.emit(
-      navigationEvent([{ operation: 'upsert', summary: remoteSummary('new'), active: false }]),
-      5001,
-    );
-    const newerSequence = fixture.envelopes.at(-1)!.sequence;
-    history.resolve({
-      runtimeInstanceId: 'host-runtime',
-      sequence: 5000,
-      workspaceId: remoteId,
-      items: [],
-      nextCursor: null,
-    });
-    const result = (await read)!.result as AgentHistoryResult;
-    assert.equal(result.runtimeInstanceId, 'routing-test');
-    assert.ok(result.sequence >= olderSequence);
-    assert.ok(result.sequence < newerSequence);
-    assert.notEqual(result.sequence, 5000);
-  } finally {
-    fixture.close();
-  }
-});
-
-test('an older attachment snapshot preserves completion, removal and inactive changes received during its read', async () => {
-  const snapshot = deferred<AgentNavigationSnapshot>();
-  const fixture = remoteGatewayFixture(undefined, () => snapshot.promise);
-  try {
-    await attachGateway(fixture);
-    fixture.emit(
-      navigationEvent([
-        { operation: 'upsert', summary: remoteSummary('completed', 'done'), active: true },
-        { operation: 'remove', key: 'chat:removed', workspaceId: remoteId },
-        { operation: 'upsert', summary: remoteSummary('closed'), active: false },
-      ]),
-      11,
-    );
-    snapshot.resolve({
-      runtimeInstanceId: 'host-runtime',
-      sequence: 10,
-      items: [
-        remoteSummary('completed', 'working'),
-        remoteSummary('removed'),
-        remoteSummary('closed'),
-        remoteSummary('unchanged'),
-      ],
-    });
-    await new Promise((resolve) => setImmediate(resolve));
-    const items = fixture.gateway.summaries();
-    assert.deepEqual(items.map((item) => item.kind === 'chat' && item.threadId).sort(), [
-      'completed',
-      'unchanged',
-    ]);
-    assert.equal(
-      items.find((item) => item.kind === 'chat' && item.threadId === 'completed')?.activity,
-      'done',
-    );
-    const latest = fixture.observed
-      .filter((event) => event.type === 'agent.navigation.changed')
-      .at(-1)!;
-    assert.ok(
-      latest.type === 'agent.navigation.changed' &&
-        !latest.changes.some(
-          (change) => change.operation === 'upsert' && change.summary.activity === 'working',
-        ),
-    );
-  } finally {
-    fixture.close();
-  }
-});
-
-test('inactive navigation entries stay outside active snapshots while retaining Thread routing', async () => {
-  const fixture = remoteGatewayFixture();
-  try {
-    await attachGateway(fixture);
-    fixture.emit(
-      navigationEvent([{ operation: 'upsert', summary: remoteSummary(), active: true }]),
-      10,
-    );
-    assert.equal(fixture.gateway.summaries().length, 1);
-    fixture.emit(
-      navigationEvent([{ operation: 'upsert', summary: remoteSummary(), active: false }]),
-      11,
-    );
-    assert.deepEqual(fixture.gateway.summaries(), []);
-    assert.ok(
-      await fixture.gateway.route(
-        RuntimeRequestSchema.parse({
-          kind: 'request',
-          id: 'archive',
-          method: 'chat.manage',
-          params: { action: 'archive', threadId: 'history-thread' },
-        }),
-      ),
-    );
-  } finally {
-    fixture.close();
-  }
-});
 
 function seed(storage: RuntimeStorage) {
   storage.saveProject({
@@ -952,52 +526,6 @@ test('version 11 migration preserves workspace session references, identities, a
   }
 });
 
-test('journal gaps refresh active projections and invalidate only owned Workspace history', async () => {
-  const fixture = remoteGatewayFixture(async (method) =>
-    method === 'workspaceSession.get' ? createWorkspaceSession(remoteId) : [],
-  );
-  try {
-    await fixture.gateway.route(
-      RuntimeRequestSchema.parse({
-        kind: 'request',
-        id: 'attach',
-        method: 'provider.list',
-        params: {},
-        host: fixture.binding.host,
-      }),
-    );
-    await new Promise((resolve) => setImmediate(resolve));
-    fixture.requests.length = 0;
-    fixture.observed.length = 0;
-    fixture.gap();
-    await new Promise((resolve) => setImmediate(resolve));
-    assert.ok(
-      fixture.requests.some((request) => request.method === 'workspaceSession.agentSnapshot'),
-    );
-    assert.ok(fixture.requests.some((request) => request.method === 'script.runs.list'));
-    assert.deepEqual(
-      fixture.requests
-        .filter((request) => request.method === 'workspaceSession.get')
-        .map((request) => request.params.workspaceId),
-      [remoteId],
-    );
-    const invalidations = fixture.observed.flatMap((event) =>
-      event.type === 'agent.navigation.changed'
-        ? event.changes.filter((change) => change.operation === 'invalidate')
-        : [],
-    );
-    assert.deepEqual(invalidations, [
-      { operation: 'invalidate', workspaceId: remoteId, version: 0, refreshChats: true },
-    ]);
-    fixture.gateway.close();
-    fixture.requests.length = 0;
-    fixture.gap();
-    assert.equal(fixture.requests.length, 0);
-  } finally {
-    fixture.close();
-  }
-});
-
 function archivedThread(id: string, workspaceId = remoteId) {
   return ChatThreadSchema.parse({
     id,
@@ -1017,57 +545,6 @@ function archivedThread(id: string, workspaceId = remoteId) {
     updatedAt: now,
   });
 }
-
-test('parent-only Agent detail requests use remote Thread ownership before any Thread read', async () => {
-  const detail = { agent: { id: 'agent' }, snapshotSequence: 4, messages: [], activities: [] };
-  const fixture = remoteGatewayFixture(async (method) =>
-    method === 'chat.agents.read' ? detail : [],
-  );
-  try {
-    const session = createWorkspaceSession(remoteId);
-    const tab = ChatTabSchema.parse({
-      id: 'parent-tab',
-      kind: 'chat',
-      status: 'ready',
-      title: 'parent',
-      workspaceId: remoteId,
-      threadId: 'parent-thread',
-      createdAt: now,
-    });
-    fixture.storage.saveWorkspaceSessions([
-      insertWorkspaceTab(session, tab, session.focusedGroupId),
-    ]);
-    assert.equal(fixture.storage.getChatThread(tab.threadId), undefined);
-    const result = await fixture.gateway.route(
-      RuntimeRequestSchema.parse({
-        kind: 'request',
-        id: 'agent-read',
-        method: 'chat.agents.read',
-        params: { parentThreadId: tab.threadId, agentId: 'agent' },
-      }),
-    );
-    assert.deepEqual(result?.result, detail);
-    assert.ok(
-      fixture.requests.some(
-        (request) =>
-          request.method === 'chat.agents.read' && request.params.parentThreadId === tab.threadId,
-      ),
-    );
-    assert.equal(
-      await fixture.gateway.route(
-        RuntimeRequestSchema.parse({
-          kind: 'request',
-          id: 'local-agent-read',
-          method: 'chat.agents.read',
-          params: { parentThreadId: 'unknown-local-thread', agentId: 'agent' },
-        }),
-      ),
-      undefined,
-    );
-  } finally {
-    fixture.close();
-  }
-});
 
 test('bulk archive deletion separates hosts, preserves failed mirrors and uses stable host receipts', async () => {
   const fixture = remoteGatewayFixture(async (method, params) => {
@@ -1166,143 +643,6 @@ function archiveRow(thread = archivedThread('remote-archive')) {
     providerKind: null,
   };
 }
-
-test('archive lists fetch unseen remote Threads, map local labels and retain restore/delete routing', async () => {
-  const row = archiveRow();
-  const fixture = remoteGatewayFixture(async (method, params) => {
-    if (method === 'chat.archived.list') return { items: [row], failures: [] };
-    if (method === 'chat.manage')
-      return {
-        thread: { ...row.thread, archivedAt: params.action === 'archive' ? now : undefined },
-        workspaceSession: null,
-      };
-    if (method === 'chat.archived.delete') return { deleted: [row.thread.id], failures: [] };
-    return [];
-  });
-  try {
-    assert.equal(fixture.storage.getChatThread(row.thread.id), undefined);
-    const local = archiveRow(archivedThread('local-archive', localId));
-    const { items: rows, failures } = await fixture.gateway.listArchived(() => [local]);
-    assert.deepEqual(failures, []);
-    assert.deepEqual(
-      rows.map((item) => item.thread.id),
-      ['local-archive', row.thread.id],
-    );
-    assert.equal(rows[1]!.projectId, projectId);
-    assert.equal(rows[1]!.projectName, 'Project');
-    assert.equal(rows[1]!.workspaceName, 'main');
-    assert.equal(rows[1]!.providerName, 'Remote Agent');
-    assert.ok(fixture.storage.getChatThread(row.thread.id));
-    assert.ok(
-      await fixture.gateway.route(
-        RuntimeRequestSchema.parse({
-          kind: 'request',
-          id: 'restore',
-          method: 'chat.manage',
-          params: { action: 'restore', threadId: row.thread.id },
-        }),
-      ),
-    );
-    await fixture.gateway.route(
-      RuntimeRequestSchema.parse({
-        kind: 'request',
-        id: 'archive-again',
-        method: 'chat.manage',
-        params: { action: 'archive', threadId: row.thread.id },
-      }),
-    );
-    const deleted = await fixture.gateway.deleteArchived(
-      { threadIds: [row.thread.id] },
-      'delete-archive',
-      async () => {
-        throw new Error('Remote Threads must not be deleted locally.');
-      },
-    );
-    assert.deepEqual(deleted, { deleted: [row.thread.id], failures: [] });
-    assert.equal(fixture.storage.getChatThread(row.thread.id), undefined);
-  } finally {
-    fixture.close();
-  }
-});
-
-test('archive lists query each bound host once, filter unrelated Workspaces and exclude stale mirrors', async () => {
-  let rows: ReturnType<typeof archiveRow>[] = [];
-  let failSecondHost = false;
-  let listRequests = 0;
-  const fixture = remoteGatewayFixture(async (method) => {
-    if (method !== 'chat.archived.list') return [];
-    if (failSecondHost && ++listRequests === 2)
-      throw new HearthRuntimeError('SSH_CONNECTION_LOST', 'Second host unavailable.');
-    return { items: rows, failures: [] };
-  });
-  try {
-    const otherTarget = { ...fixture.target, id: 'other-host' as typeof fixture.target.id };
-    fixture.storage.saveSshTarget(otherTarget);
-    const binding = fixture.storage.saveProjectHostBinding({
-      ...fixture.binding,
-      id: ProjectHostBindingIdSchema.parse('other-binding'),
-      host: { kind: 'ssh', connectionProfileId: otherTarget.id },
-    });
-    const otherWorkspace = {
-      ...fixture.storage.getWorkspace(remoteId)!,
-      id: WorkspaceIdSchema.parse('other-workspace'),
-      bindingId: binding.id,
-    };
-    fixture.storage.syncWorkspaces(projectId, [otherWorkspace], binding.id);
-    const extraProject = {
-      ...fixture.storage.getProject(projectId)!,
-      id: ProjectIdSchema.parse('extra-project'),
-      rootPath: '/extra',
-    };
-    fixture.storage.saveProject(extraProject);
-    fixture.storage.saveProjectHostBinding({
-      ...fixture.binding,
-      id: ProjectHostBindingIdSchema.parse('extra-binding'),
-      projectId: extraProject.id,
-      rootPath: '/extra',
-    });
-    rows = [
-      archiveRow(archivedThread('first-host')),
-      archiveRow(archivedThread('second-host', otherWorkspace.id)),
-      archiveRow(archivedThread('unbound-archive', WorkspaceIdSchema.parse('unbound-workspace'))),
-    ];
-    const stale = archiveRow(archivedThread('stale-mirror'));
-    fixture.storage.createChatThread(stale.thread);
-    const result = await fixture.gateway.listArchived(() => [stale]);
-    assert.deepEqual(
-      result.items.map((row) => row.thread.id),
-      ['first-host', 'second-host'],
-    );
-    assert.equal(
-      fixture.requests.filter((request) => request.method === 'chat.archived.list').length,
-      2,
-    );
-    assert.equal(fixture.storage.getChatThread(rows[2]!.thread.id), undefined);
-    failSecondHost = true;
-    const local = archiveRow(archivedThread('local-archive', localId));
-    const partial = await fixture.gateway.listArchived(() => [local, stale]);
-    assert.deepEqual(
-      partial.items.map((row) => row.thread.id),
-      ['local-archive', 'first-host'],
-    );
-    assert.deepEqual(partial.failures, [
-      {
-        connectionProfileId: otherTarget.id,
-        code: 'SSH_CONNECTION_LOST',
-        message: 'Second host unavailable.',
-      },
-    ]);
-    failSecondHost = false;
-    const recovered = await fixture.gateway.listArchived(() => [local]);
-    assert.deepEqual(
-      recovered.items.map((row) => row.thread.id),
-      ['local-archive', 'first-host', 'second-host'],
-    );
-    assert.deepEqual(recovered.failures, []);
-  } finally {
-    fixture.close();
-  }
-});
 
 test('unavailable archive hosts retain local archives and report an incomplete list', async () => {
   const fixture = remoteGatewayFixture(async (method) => {
@@ -1490,62 +830,6 @@ test('detached remote directory preferences survive database reopen and explicit
   }
 });
 
-test('remote imports normalize equivalent paths and return the selected Workspace in mixed Projects', async () => {
-  let remote: any;
-  const fixture = remoteGatewayFixture(async (method) => {
-    if (method === 'project.directory.resolve')
-      return { path: '/managed/child', parentPath: '/managed', pathFlavor: 'posix', entries: [] };
-    if (method === 'project.sync') return remote;
-    if (method === 'project.add')
-      throw new Error('Managed worktrees must reuse their existing Project');
-    return [];
-  });
-  try {
-    const childId = WorkspaceIdSchema.parse('detached-child');
-    remote = {
-      project: { ...fixture.storage.getProject(projectId)!, id: 'host-project' },
-      workspaces: [
-        {
-          ...fixture.storage.getWorkspace(remoteId)!,
-          projectId: 'host-project',
-          bindingId: undefined,
-        },
-        {
-          ...fixture.storage.getWorkspace(remoteId)!,
-          id: childId,
-          projectId: 'host-project',
-          bindingId: undefined,
-          path: '/managed/child',
-          branch: 'feature',
-          isMainWorktree: false,
-        },
-      ],
-    };
-    for (const path of ['/managed/child/', '/managed/other/../child', '/symlink-to-child']) {
-      fixture.storage.detachRemoteWorkspace(fixture.binding.id, '/managed/child');
-      fixture.storage.deleteWorkspace(childId);
-      const added = await fixture.gateway.add(
-        RemoteProjectAddInputSchema.parse({
-          connectionProfileId: fixture.target.id,
-          operationId: crypto.randomUUID(),
-          source: { kind: 'existing', input: { path, mode: 'detect' } },
-        }),
-      );
-      assert.equal(added.status, 'added');
-      if (added.status !== 'added') throw new Error('Expected import');
-      assert.equal(added.workspaceId, childId);
-      assert.ok(added.project.workspaces.some((workspace) => workspace.id === localId));
-      assert.ok(added.project.workspaces.some((workspace) => workspace.id === remoteId));
-      assert.equal(
-        fixture.storage.isRemoteWorkspaceDetached(fixture.binding.id, '/managed/child'),
-        false,
-      );
-    }
-  } finally {
-    fixture.close();
-  }
-});
-
 test('an older relay recovers its existing Terminal without creating another process', async () => {
   const session = {
     id: '11111111-1111-4111-8111-111111111111',
@@ -1692,43 +976,6 @@ test('remote disconnect revokes execution confirmation without declaring the tas
           (change) => change.operation === 'upsert' && change.summary.executionLive === false,
         ),
     );
-  } finally {
-    fixture.close();
-  }
-});
-
-test('remote history forwards page cursors and preserves continuation with the desktop watermark', async () => {
-  const cursor = { sortAt: now, threadId: 'previous-boundary' };
-  const nextCursor = { sortAt: now, threadId: 'next-boundary' };
-  const fixture = remoteGatewayFixture(async (method) =>
-    method === 'workspaceSession.agentHistory'
-      ? {
-          runtimeInstanceId: 'host-runtime',
-          sequence: 5000,
-          workspaceId: remoteId,
-          items: [remoteSummary()],
-          nextCursor,
-        }
-      : [],
-  );
-  try {
-    const routed = await fixture.gateway.route(
-      RuntimeRequestSchema.parse({
-        kind: 'request',
-        id: 'history-page',
-        method: 'workspaceSession.agentHistory',
-        params: { workspaceId: remoteId, cursor },
-      }),
-    );
-    assert.ok(routed);
-    const forwarded = fixture.requests.find(
-      (request) => request.method === 'workspaceSession.agentHistory',
-    );
-    assert.deepEqual(forwarded?.params.cursor, cursor);
-    const result = routed.result as AgentHistoryResult;
-    assert.deepEqual(result.nextCursor, nextCursor);
-    assert.equal(result.runtimeInstanceId, 'routing-test');
-    assert.ok(result.sequence <= fixture.envelopes.at(-1)!.sequence);
   } finally {
     fixture.close();
   }

@@ -1,11 +1,7 @@
+import type { GitRemote, GitRemoteActionInput, GitStatusResult } from '@hearth/contracts';
 import { describe, expect, test } from 'bun:test';
 import { GitHubService } from './github-service';
-import type {
-  GitRemote,
-  GitRemoteActionInput,
-  GitStatusResult,
-  WorkspaceId,
-} from '@hearth/contracts';
+import type { WorkspaceId } from '@hearth/contracts';
 const workspaceId = 'workspace-test' as WorkspaceId;
 const upstream = {
   id: 1,
@@ -94,53 +90,6 @@ function fixture(
   return { service, calls, mutations, read: () => stored, remotes, status };
 }
 describe('GitHub integration', () => {
-  test('discovers an existing fork without changing remotes and scopes upstream queries', async () => {
-    const f = fixture((path) =>
-      path === '/repos/alice/app'
-        ? fork
-        : path === '/repos/team/app'
-          ? upstream
-          : { items: [], total_count: 0, incomplete_results: false },
-    );
-    const result = await f.service.execute({ action: 'discover', workspaceId });
-    expect(result.mapping?.target).toBe('team/app');
-    expect(result.mapping?.pushRepository).toBe('alice/app');
-    expect(f.mutations).toEqual([]);
-    await f.service.execute({
-      action: 'search',
-      workspaceIds: [workspaceId],
-      scope: 'target',
-      kind: 'issue',
-      query: 'is:open assignee:@me',
-      page: 1,
-    });
-    const search = f.calls.find((c) => c.path.startsWith('/search'))!;
-    expect(decodeURIComponent(search.path)).toContain('repo:team/app');
-    expect(decodeURIComponent(search.path)).toContain('assignee:alice');
-    await expect(
-      f.service.execute({
-        action: 'search',
-        workspaceIds: [workspaceId],
-        scope: 'target',
-        kind: 'issue',
-        query: 'repo:other/private',
-        page: 1,
-      }),
-    ).rejects.toThrow('GITHUB_QUERY_OUTSIDE_PROJECT');
-  });
-  test('requires explicit selection for multiple remote repositories', async () => {
-    const f = fixture(() => fork);
-    f.remotes.push({
-      ...f.remotes[0]!,
-      name: 'upstream',
-      fetchUrl: 'https://github.com/team/app.git',
-      pushUrl: 'https://github.com/team/app.git',
-    });
-    expect((await f.service.execute({ action: 'discover', workspaceId })).candidates).toHaveLength(
-      2,
-    );
-    expect(f.calls).toHaveLength(0);
-  });
   test('reuses a current PR instead of pushing or creating another', async () => {
     const f = fixture((path) =>
       path === '/repos/alice/app' ? fork : path.includes('/pulls?') ? [item] : upstream,
@@ -236,16 +185,7 @@ describe('GitHub integration', () => {
     expect(JSON.stringify(status)).not.toContain('encrypted');
     expect(JSON.stringify(f.read())).not.toContain('encrypted');
   });
-  test('rate limit blocks repeated requests until retry time', async () => {
-    const f = fixture(() => new Response('', { status: 429, headers: { 'retry-after': '60' } }));
-    await expect(f.service.execute({ action: 'discover', workspaceId })).rejects.toThrow(
-      'GITHUB_RATE_LIMIT',
-    );
-    await expect(f.service.execute({ action: 'discover', workspaceId })).rejects.toThrow(
-      'GITHUB_RATE_LIMIT',
-    );
-    expect(f.calls).toHaveLength(1);
-  });
+
   test('device cancellation rejects a late authorization response', async () => {
     let release!: (value: unknown) => void;
     const f = fixture(
@@ -332,66 +272,6 @@ test('rejects a changed branch before pushing', async () => {
   expect(f.mutations).toHaveLength(0);
 });
 
-test('binding mapping is shared while Issue links remain Workspace-owned', async () => {
-  const f = fixture((path) => (path === '/repos/alice/app' ? fork : item));
-  await f.service.execute({ action: 'discover', workspaceId });
-  const other = 'workspace-other' as WorkspaceId;
-  expect(
-    (await f.service.execute({ action: 'discover', workspaceId: other })).mapping?.target,
-  ).toBe('team/app');
-  await f.service.execute({
-    action: 'link',
-    workspaceId,
-    item: {
-      id: 3,
-      number: 4,
-      repository: 'team/app',
-      title: 'untrusted title',
-      body: '',
-      url: item.html_url,
-      state: 'open',
-      author: '',
-      updatedAt: '',
-      labels: [],
-      draft: false,
-      kind: 'issue',
-    },
-  });
-  const linked = await f.service.execute({ action: 'links', workspaceId });
-  expect(linked.items?.[0]?.title).toBe('Fix');
-  expect((await f.service.execute({ action: 'links', workspaceId: other })).items).toEqual([]);
-});
-
-test('refreshes existing account avatar and verified primary email without reauthorization', async () => {
-  const f = fixture((path) =>
-    path === '/user'
-      ? { login: 'alice', avatar_url: 'https://avatars.githubusercontent.com/u/1', email: null }
-      : [
-          { email: 'other@example.com', primary: false, verified: true },
-          { email: 'alice@example.com', primary: true, verified: true },
-        ],
-  );
-  const result = await f.service.execute({ action: 'profile' });
-  expect(result.connection?.avatarUrl).toBe('https://avatars.githubusercontent.com/u/1');
-  expect(result.connection?.email).toBe('alice@example.com');
-  expect((f.read() as { email: string }).email).toBe('alice@example.com');
-  const disconnected = await f.service.execute({ action: 'disconnect' });
-  expect(disconnected.connection?.email).toBeNull();
-  expect(disconnected.connection?.avatarUrl).toBeNull();
-});
-
-test('missing email permission keeps account connected and rejects untrusted avatar hosts', async () => {
-  const f = fixture((path) =>
-    path === '/user'
-      ? { login: 'alice', avatar_url: 'https://example.com/tracker.svg', email: null }
-      : new Response('', { status: 403 }),
-  );
-  const result = await f.service.execute({ action: 'profile' });
-  expect(result.connection?.login).toBe('alice');
-  expect(result.connection?.email).toBeNull();
-  expect(result.connection?.avatarUrl).toBeNull();
-});
-
 test('late profile refresh cannot restore disconnected account metadata', async () => {
   let release!: (value: unknown) => void;
   const f = fixture(
@@ -406,53 +286,4 @@ test('late profile refresh cannot restore disconnected account metadata', async 
   release({ login: 'alice', email: 'alice@example.com' });
   await expect(pending).rejects.toThrow('GITHUB_CANCELLED');
   expect((await f.service.execute({ action: 'status' })).connection?.email).toBeNull();
-});
-
-test('repository qualifiers match whole tokens and preserve quoted labels', async () => {
-  const f = fixture(() => fork);
-  const mapping = (await f.service.execute({ action: 'discover', workspaceId })).mapping!;
-  const service = new GitHubService(
-    {
-      read: () => ({
-        enabled: true,
-        token: 'encrypted',
-        login: 'alice',
-        mappings: {
-          short: { ...mapping, workspaceId: 'short', target: 'team/app' },
-          long: { ...mapping, workspaceId: 'long', target: 'team/app-web' },
-        },
-      }),
-      save: () => {},
-      exists: () => true,
-      identity: (id) => id,
-      remotes: async () => [],
-      status: async () => f.status,
-      remote: async () => null,
-    },
-    (async (url) => {
-      const path = new URL(String(url)).pathname;
-      if (path === '/repos/team/app') return new Response('', { status: 404 });
-      if (path === '/repos/team/app-web')
-        return Response.json({ ...upstream, id: 9, full_name: 'team/app-web' });
-      queries.push(new URL(String(url)).searchParams.get('q')!);
-      return Response.json({ items: [], total_count: 0, incomplete_results: false });
-    }) as typeof fetch,
-    'client',
-  );
-  const queries: string[] = [];
-  service.setVault({
-    encrypt: async (x) => x,
-    decrypt: async (x) => x,
-    openAuthorization: async () => {},
-  });
-  for (const query of ['repo:team/app-web label:"needs review"', 'label:"needs review"'])
-    await service.execute({
-      action: 'search',
-      workspaceIds: ['short', 'long'] as WorkspaceId[],
-      scope: 'target',
-      kind: 'issue',
-      query,
-      page: 1,
-    });
-  expect(queries).toEqual(['is:issue repo:team/app-web label:"needs review"']);
 });

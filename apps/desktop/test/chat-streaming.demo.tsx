@@ -5,7 +5,7 @@ import {
   ThreadIdSchema,
   TurnIdSchema,
 } from '@hearth/contracts';
-import { mountResponseFixture } from './chat-response.browser-test';
+import { mountResponseFixture } from './chat-streaming.fixture';
 import { useAppStore } from '../src/renderer/store/app-store';
 
 const threadId = ThreadIdSchema.parse('fixture-chat');

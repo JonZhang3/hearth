@@ -1,10 +1,10 @@
+import { type WorkspaceId } from '@hearth/contracts';
 import { afterEach, expect, test } from 'bun:test';
 import {
   ApplicationSessionSchema,
   ProjectSchema,
   TerminalLinkResolutionIdSchema,
   WorkspaceSchema,
-  type WorkspaceId,
   type WorkspaceSession,
 } from '@hearth/contracts';
 import { createWorkspaceSession, insertWorkspaceTab } from '@hearth/core';

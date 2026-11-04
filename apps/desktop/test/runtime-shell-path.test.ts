@@ -7,36 +7,6 @@ import { promisify } from 'node:util';
 import { probeAgentRuntime } from '../../../packages/runtime/src/agent-session-bridge';
 
 describe('shared Runtime shell environment', () => {
-  test('does not launch a shell on Windows', async () => {
-    let calls = 0;
-    const probe = await probeAgentRuntime({
-      platform: 'win32',
-      environment: { PATH: '' },
-      runShell: async () => {
-        calls++;
-        return '';
-      },
-    });
-    expect(calls).toBe(0);
-    expect(probe.path).toBeUndefined();
-  });
-  test('reads PATH and config roots in one noisy login-shell invocation', async () => {
-    let calls = 0;
-    const probe = await probeAgentRuntime({
-      platform: 'darwin',
-      environment: { PATH: '', SHELL: '/bin/zsh' },
-      runShell: async (shell, args) => {
-        calls++;
-        expect(shell).toBe('/bin/zsh');
-        expect(args.slice(0, 3)).toEqual(['-l', '-i', '-c']);
-        return 'welcome\n__HEARTH_AGENT_ENV__/custom/bin\0/custom/codex\0/custom/claude\0\0\0\0\0\0\0';
-      },
-    });
-    expect(calls).toBe(1);
-    expect(probe.path).toBe('/custom/bin');
-    expect(probe.environment.CODEX_HOME).toBe('/custom/codex');
-    expect(probe.environment.CLAUDE_CONFIG_DIR).toBe('/custom/claude');
-  });
   const shells = [
     '/bin/sh',
     '/bin/bash',

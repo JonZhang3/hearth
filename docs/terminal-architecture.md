@@ -220,20 +220,7 @@ requesting a repaint. Ordinary writes retain xterm's dirty-row rendering and DEC
 output handling, including its one-second incomplete-frame safety timeout. Private compatibility
 access is isolated and must be revalidated when updating xterm.
 
-Run `HEARTH_RUN_WINDOW_TESTS=1 node scripts/test-terminal-rendering.cjs` for an isolated Electron + utilityProcess + PTY
-smoke test. It measures synthetic wheel-to-render-callback latency and Runtime parsing, verifies
-balanced scrolling, hidden resize/reveal, and forced WebGL context-loss fallback. A second stream
-sends 120 pixel gestures at 4ms intervals with 80 rows per gesture, checks intermediate drawing
-and final position, and measures event handling and frame gaps. It writes JSON results and a
-screenshot to a printed temporary directory. The smoke test does not send Provider
-prompts and does not substitute for long-conversation testing in a Provider TUI.
-
-Run `HEARTH_RUN_WINDOW_TESTS=1 node scripts/test-terminal-provider-scroll.cjs` for a real locally
-installed Claude CLI test with synthetic long history, isolated configuration, disabled hooks,
-and no model requests. It exercises input/output helpers and headless parsing through an independent
-Electron utility process, comparing ordinary and burst gestures. Reported timings cover changing
-terminal rows, not just render callbacks. This fixture does not exercise the full React view,
-Main RPC path, or the user's actual trackpad/conversation.
+The former scrolling, rendering-latency, and UI interaction fixtures were removed in the 2026-11-04 audit. Retained Terminal tests prove input ownership, no unintended submission, durable history, snapshot ordering, shutdown/recovery, and packaged PTY loading. See [the test policy](testing-audit.md).
 
 Run `node scripts/run-terminal-diagnostics.cjs` to open a separate full development application.
 Its Runtime data, managed worktrees, and Chromium profile are isolated from existing instances;

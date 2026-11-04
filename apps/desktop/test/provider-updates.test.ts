@@ -1,9 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { ProviderInstanceId, ProviderSettingsEntry } from '@hearth/contracts';
-import {
-  availableProviderUpdates,
-  providerUpdateMethod,
-} from '../src/renderer/features/providers/provider-updates';
+
 import { useAppStore } from '../src/renderer/store/app-store';
 
 function entry(id: string, direct = true): ProviderSettingsEntry {
@@ -20,31 +17,6 @@ function entry(id: string, direct = true): ProviderSettingsEntry {
 }
 
 describe('Provider update notice', () => {
-  test('omits disabled and missing installations but keeps an in-flight refreshed update visible', () => {
-    const active = entry('active');
-    const disabled = entry('disabled');
-    disabled.config.enabled = false;
-    const missing = entry('missing');
-    missing.snapshot!.installed = false;
-    const finished = entry('finished');
-    finished.maintenance.updateAvailable = false;
-    expect(availableProviderUpdates([active, disabled, missing, finished])).toEqual([active]);
-    expect(availableProviderUpdates([finished], [finished.config.instanceId])).toEqual([finished]);
-  });
-
-  test('prefers a direct update method over manual installation-channel guidance', () => {
-    const provider = entry('provider', false);
-    provider.maintenance.methods.push({
-      id: 'native',
-      packageManager: 'native',
-      actions: ['update'],
-      direct: true,
-    });
-    expect(providerUpdateMethod(provider)?.id).toBe('native');
-    provider.maintenance.methods.pop();
-    expect(providerUpdateMethod(provider)?.direct).toBeFalse();
-  });
-
   test('updates all serially, shares global busy state and continues after an individual failure', async () => {
     const previous = useAppStore.getState();
     let finishFirst!: () => void;

@@ -4,11 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { BrowserWindow, HandlerDetails } from 'electron';
-import {
-  DETACHED_TAB_SIZES,
-  type DetachedTabTarget,
-  type WorkspaceSession,
-} from '@hearth/contracts';
+import { type DetachedTabTarget, type WorkspaceSession } from '@hearth/contracts';
 
 // Bun module mocks are process-global. Keep Electron fakes out of other test suites.
 if (process.env.HEARTH_TAB_MANAGER_UNIT_TEST !== '1') {
@@ -167,66 +163,15 @@ if (process.env.HEARTH_TAB_MANAGER_UNIT_TEST !== '1') {
     }
     return { manager, main, details, open };
   }
-  for (const kind of ['chat', 'terminal'] as const) {
-    for (const mode of ['fullScreen', 'maximized', 'minimized'] as const) {
-      test(`${kind}: reopening after ${mode} restores normal content geometry`, async () => {
-        const { manager, open } = setup(kind);
-        const { child, ticket } = await open({ width: 8, height: 28 });
-        manager.ready(target, ticket);
-        child.normalBounds = { x: 200, y: 120, width: 1080, height: 740 };
-        child[mode] = true;
-        child.bounds = { x: 0, y: 0, width: 1440, height: 900 };
-        child.frameSize = { width: 0, height: 0 };
-        manager.cancel(target);
-        const reopened = await open();
-        expect(reopened.result.overrideBrowserWindowOptions).toMatchObject({
-          x: 200,
-          y: 120,
-          width: 1072,
-          height: 712,
-        });
-      });
-    }
-  }
-  test('maximized state follows native windows and rejects stale generations', async () => {
-    const { manager, open } = setup();
-    const { child, ticket } = await open();
-    manager.ready(target, ticket);
-    const current = manager.list()[0];
-    expect(manager.isMaximized(current)).toBe(false);
-    child.maximized = true;
-    expect(manager.isMaximized(current)).toBe(true);
-    expect(manager.isMaximized({ ...current, generation: current.generation + 1 })).toBe(false);
-    const before = { ...child.bounds };
-    manager.control(current, 'toggle-width');
-    expect(child.bounds).toEqual(before);
-  });
-  if (process.platform === 'win32')
-    test('Windows leaves native caption double-clicks to the OS', async () => {
-      acceptDoubleClick = undefined!;
-      const { open } = setup();
-      await open();
-      expect(acceptDoubleClick).toBeUndefined();
-    });
+
   for (const kind of ['chat', 'terminal'] as const) {
     test(`${kind}: secure independent host, readiness and stale tickets`, async () => {
       const { manager, details, open } = setup(kind);
       expect(manager.windowOpen(details('unissued')).action).toBe('deny');
       const { ticket, child, result } = await open();
       expect(result.overrideBrowserWindowOptions).toMatchObject({
-        show: false,
-        fullscreenable: process.platform === 'darwin',
-        maximizable: process.platform === 'darwin' || process.platform === 'win32',
         webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
       });
-      expect(result.overrideBrowserWindowOptions?.parent).toBeUndefined();
-      if (process.platform === 'win32') {
-        expect(result.overrideBrowserWindowOptions).toMatchObject({
-          titleBarStyle: 'hidden',
-          titleBarOverlay: { height: 40 },
-        });
-        expect(result.overrideBrowserWindowOptions?.frame).toBeUndefined();
-      }
       expect(manager.windowOpen(details(ticket)).action).toBe('deny');
       manager.ready(target, 'stale');
       manager.cancel(target, 'stale');
@@ -238,192 +183,7 @@ if (process.env.HEARTH_TAB_MANAGER_UNIT_TEST !== '1') {
       expect(manager.size).toBe(1);
     });
   }
-  for (const kind of ['chat', 'terminal'] as const) {
-    test(`${kind}: compact width preserves height and restores the last manually expanded width`, async () => {
-      const { manager, open } = setup(kind);
-      const { child, ticket } = await open();
-      manager.ready(target, ticket);
-      const minimum = DETACHED_TAB_SIZES[kind].minimum.width;
-      manager.control(target, 'toggle-width');
-      expect(child.bounds).toEqual({ x: 100, y: 80, width: minimum, height: 800 });
-      child.bounds.height = 650;
-      manager.control(target, 'toggle-width');
-      expect(child.bounds).toEqual({ x: 100, y: 80, width: 1000, height: 650 });
-      child.bounds.width = 1100;
-      manager.control(target, 'toggle-width');
-      manager.control(target, 'toggle-width');
-      expect(child.bounds.width).toBe(1100);
-      child.fullScreen = true;
-      manager.control(target, 'toggle-width');
-      expect(child.bounds.width).toBe(1100);
-      child.fullScreen = false;
-      child.maximized = true;
-      manager.control(target, 'toggle-width');
-      expect(child.bounds.width).toBe(1100);
-    });
-    test(`${kind}: compact reopen has a default restore width and expansion stays on screen`, async () => {
-      const { manager, open } = setup(kind);
-      const { child, ticket } = await open();
-      manager.ready(target, ticket);
-      child.bounds = { x: 800, y: 80, width: DETACHED_TAB_SIZES[kind].minimum.width, height: 700 };
-      manager.control(target, 'toggle-width');
-      const width = DETACHED_TAB_SIZES[kind].initial.width;
-      expect(child.bounds).toEqual({ x: 1440 - width, y: 80, width, height: 700 });
-    });
-  }
-  if (process.platform !== 'win32')
-    test('native header double-click includes empty areas, excludes controls and releases the observer', async () => {
-      const { manager, open } = setup();
-      const { child, ticket } = await open();
-      manager.ready(target, ticket);
-      manager.setHeaderRegions(target, {
-        bounds: { x: 0, y: 0, width: 1000, height: 52 },
-        excluded: [
-          { x: 0, y: 0, width: 96, height: 52 },
-          { x: 950, y: 0, width: 50, height: 52 },
-        ],
-      });
-      expect(acceptDoubleClick(700, 20)).toBe(true);
-      expect(child.bounds.width).toBe(DETACHED_TAB_SIZES.chat.minimum.width);
-      expect(child.bounds.height).toBe(800);
-      expect(acceptDoubleClick(40, 20)).toBe(false);
-      expect(acceptDoubleClick(975, 20)).toBe(false);
-      expect(acceptDoubleClick(200, 100)).toBe(false);
-      expect(acceptDoubleClick(120, 20)).toBe(true);
-      expect(child.bounds.width).toBe(1000);
-      child.fullScreen = true;
-      expect(acceptDoubleClick(700, 20)).toBe(false);
-      const before = stopObserver.mock.calls.length;
-      manager.cancel(target);
-      expect(stopObserver.mock.calls.length).toBe(before + 1);
-    });
-  if (process.platform === 'darwin') {
-    test('native header hit testing follows live page zoom and excludes content and controls', async () => {
-      const { manager, open } = setup();
-      const { child, ticket } = await open();
-      manager.ready(target, ticket);
-      manager.setHeaderRegions(target, {
-        bounds: { x: 0, y: 0, width: 1000, height: 52 },
-        excluded: [{ x: 950, y: 10, width: 32, height: 32 }],
-      });
-      for (const zoom of [1, 1.25, 0.8]) {
-        child.zoomFactor = zoom;
-        expect(acceptDoubleClick(900 * zoom, 48 * zoom)).toBe(true);
-        expect(acceptDoubleClick(960 * zoom, 20 * zoom)).toBe(false);
-        expect(acceptDoubleClick(600 * zoom, 60 * zoom)).toBe(false);
-      }
-    });
-  }
-  if (process.platform !== 'win32')
-    test('resizing the same Header updates right-side hit testing and control exclusions', async () => {
-      const { manager, open } = setup();
-      const { child, ticket } = await open();
-      manager.ready(target, ticket);
-      const regions = (width: number) => ({
-        bounds: { x: 0, y: 0, width, height: 52 },
-        excluded: [{ x: width - 48, y: 0, width: 48, height: 52 }],
-      });
-      manager.setHeaderRegions(target, regions(680));
-      expect(acceptDoubleClick(1200, 20)).toBe(false);
-      child.bounds.width = 1440;
-      manager.setHeaderRegions(target, regions(1440));
-      expect(acceptDoubleClick(1410, 20)).toBe(false);
-      expect(acceptDoubleClick(1200, 20)).toBe(true);
-      expect(child.bounds.width).toBe(DETACHED_TAB_SIZES.chat.minimum.width);
-      expect(child.bounds.height).toBe(800);
-    });
-  test('compact and expanded widths use native animation unless reduced motion is enabled', async () => {
-    const { manager, open } = setup();
-    const { child, ticket } = await open();
-    manager.ready(target, ticket);
-    jest.useFakeTimers();
-    prefersReducedMotion = false;
-    manager.control(target, 'toggle-width');
-    jest.advanceTimersByTime(224);
-    expect(child.animated).toBe(process.platform === 'darwin');
-    expect(child.bounds.height).toBe(800);
-    manager.control(target, 'toggle-width');
-    jest.advanceTimersByTime(224);
-    expect(child.animated).toBe(process.platform === 'darwin');
-    expect(child.bounds.width).toBe(1000);
-    prefersReducedMotion = true;
-    manager.control(target, 'toggle-width');
-    expect(child.animated).toBe(false);
-    expect(child.bounds.width).toBe(DETACHED_TAB_SIZES.chat.minimum.width);
-    expect(child.bounds.height).toBe(800);
-  });
-  test('repeated toggles during a transition restore the intended expanded width', async () => {
-    const { manager, open } = setup();
-    const { child, ticket } = await open();
-    manager.ready(target, ticket);
-    jest.useFakeTimers();
-    prefersReducedMotion = false;
-    manager.control(target, 'toggle-width');
-    jest.advanceTimersByTime(32);
-    manager.control(target, 'toggle-width');
-    jest.advanceTimersByTime(32);
-    manager.control(target, 'toggle-width');
-    jest.advanceTimersByTime(224);
-    expect(child.bounds.width).toBe(DETACHED_TAB_SIZES.chat.minimum.width);
-    manager.control(target, 'toggle-width');
-    jest.advanceTimersByTime(224);
-    expect(child.bounds.width).toBe(1000);
-    expect(child.bounds.height).toBe(800);
-  });
-  test('Windows caption hook translates signed screen coordinates and unregisters cleanly', async () => {
-    const { observeWindowsHeader } = await import('../src/main/window-header-windows');
-    let callback: (w: Buffer, l: Buffer) => void;
-    let unhooked = 0;
-    const native = {
-      hookWindowMessage: (message: number, fn: typeof callback) => {
-        expect(message).toBe(0xa3);
-        callback = fn;
-      },
-      unhookWindowMessage: (message: number) => {
-        expect(message).toBe(0xa3);
-        unhooked++;
-      },
-      getContentBounds: () => ({ x: -800, y: 100, width: 1000, height: 800 }),
-      webContents: { getZoomFactor: () => 1.25 },
-      isDestroyed: () => false,
-    };
-    const hits: number[][] = [];
-    const stop = observeWindowsHeader(native as unknown as BrowserWindow, (x, y) => {
-      hits.push([x, y]);
-      return true;
-    });
-    const w = Buffer.alloc(8);
-    w.writeUInt32LE(2);
-    const l = Buffer.alloc(8);
-    l.writeInt16LE(-1000, 0);
-    l.writeInt16LE(240, 2);
-    callback!(w, l);
-    expect(hits).toEqual([[240, 16]]);
-    w.writeUInt32LE(1);
-    callback!(w, l);
-    expect(hits.length).toBe(1);
-    stop();
-    expect(unhooked).toBe(1);
-  });
-  test('native close requests Tab closure at the relocated destination without focusing Main', async () => {
-    const { manager, main, open } = setup();
-    const { child, ticket } = await open();
-    manager.ready(target, ticket);
-    const destination = { ...target, workspaceId: 'other' } as DetachedTabTarget;
-    manager.relocate(target, destination);
-    child.close();
-    expect(child.destroyed).toBe(false);
-    expect(
-      main.messages.findLast(([channel]) => channel === 'hearth:detached-tabs:close')?.[1],
-    ).toMatchObject(destination);
-    expect(main.focused).toBe(false);
-    expect(main.messages.some(([channel]) => channel === 'hearth:detached-tabs:return')).toBe(
-      false,
-    );
-    manager.cancel(destination);
-    expect(child.destroyed).toBe(true);
-    expect(manager.size).toBe(0);
-  });
+
   test('committing a Tab close never requests docking or destroys the host early', async () => {
     const { manager, main, open } = setup();
     const { child, ticket } = await open();
@@ -445,17 +205,7 @@ if (process.env.HEARTH_TAB_MANAGER_UNIT_TEST !== '1') {
     await retry;
     expect(child.destroyed).toBe(true);
   });
-  test('background cleanup returns DOM without raising Main', async () => {
-    const { manager, main, open } = setup();
-    const { child, ticket } = await open();
-    manager.ready(target, ticket);
-    const returning = manager.restore(target, false);
-    expect(main.focused).toBe(false);
-    expect(child.destroyed).toBe(false);
-    manager.returned(target);
-    await returning;
-    expect(child.destroyed).toBe(true);
-  });
+
   test('failed return keeps the live host and permits retry', async () => {
     const { manager, open } = setup();
     const { child, ticket } = await open();

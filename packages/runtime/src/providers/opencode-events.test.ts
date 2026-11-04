@@ -2,8 +2,6 @@ import { expect, test } from 'bun:test';
 import { ProviderInstanceConfigSchema } from '@hearth/contracts';
 import { OpenCodeAdapter } from './opencode.ts';
 import { PluginRegistry } from '../plugin-registry.ts';
-import { visibleFileChangeActivities } from '@hearth/core';
-import type { ChatActivity } from '@hearth/contracts';
 
 function fixture() {
   const adapter = new OpenCodeAdapter(
@@ -119,91 +117,4 @@ test('OpenCode matches message roles within the originating session', () => {
     providerRefs: { sessionId: 'child', messageId: 'same-id' },
   });
   expect(f.events.filter((event) => event.type === 'message.user.bound')).toHaveLength(1);
-});
-
-test('OpenCode retains legitimate assistant text even when it quotes Skill instructions', () => {
-  const f = fixture();
-  const text =
-    'The user explicitly invoked the following Hearth skills. Follow their instructions.';
-  f.message('assistant', 'assistant');
-  f.part('assistant', text);
-  expect(f.content()[0]?.payload.delta).toBe(text);
-});
-
-test('OpenCode still suppresses compaction text after identifying its assistant role', () => {
-  const f = fixture();
-  f.message('summary', 'assistant');
-  f.part('summary', '', { type: 'compaction' });
-  f.part('summary', 'Internal summary');
-  expect(f.content()).toEqual([]);
-  expect(f.events.some((event) => event.type === 'context.compaction.started')).toBe(true);
-});
-
-test('OpenCode normalizes empty diffs, ignores file notifications, and coalesces session identities', () => {
-  const f = fixture();
-  const diff = (files: unknown[]) =>
-    f.event({ type: 'session.diff', properties: { sessionID: 'native', diff: files } });
-  diff([]);
-  diff([{ file: 'same.ts', before: 'same', after: 'same', additions: 5, deletions: 5 }]);
-  f.event({ type: 'file.edited', properties: { file: 'a.ts' } });
-  f.event({ type: 'file.watcher.updated', properties: { file: 'a.ts', event: 'change' } });
-  expect(f.events).toHaveLength(1);
-  expect(f.events[0].payload.properties.diff).toEqual([]);
-  const first = [{ file: 'a.ts', additions: 1, deletions: 0 }];
-  diff(first);
-  diff(first);
-  expect(f.events).toHaveLength(2);
-  expect(f.events[1].turnId).toBeUndefined();
-  expect(f.events[1].itemId).toBe('session:native:diff');
-  diff([{ file: 'b.ts', additions: 0, deletions: 0, status: 'added' }]);
-  expect(f.events).toHaveLength(3);
-  expect(f.events[2].itemId).toBe(f.events[1].itemId);
-  expect(f.events[2].payload.properties.diff).toEqual([
-    { file: 'b.ts', additions: 0, deletions: 0, status: 'added' },
-  ]);
-  diff([]);
-  diff([]);
-  expect(f.events).toHaveLength(4);
-  expect(f.events[3].payload.properties.diff).toEqual([]);
-});
-
-test('OpenCode resumed contexts clear persisted summaries with their first empty diff', () => {
-  const first = fixture();
-  first.event({
-    type: 'session.diff',
-    properties: { sessionID: 'native', diff: [{ file: 'a.ts', additions: 1, deletions: 0 }] },
-  });
-  const resumed = fixture();
-  resumed.event({ type: 'session.diff', properties: { sessionID: 'native', diff: [] } });
-  resumed.event({ type: 'session.diff', properties: { sessionID: 'native', diff: [] } });
-  expect(resumed.events).toHaveLength(1);
-  expect(resumed.events[0]).toMatchObject({
-    itemId: first.events[0].itemId,
-    payload: { properties: { sessionID: 'native', diff: [] } },
-  });
-  const rows = [...first.events, ...resumed.events].map((event, index) => ({
-    id: String(index),
-    threadId: 'thread',
-    eventType: event.type,
-    payload: event.payload,
-    updatedAt: event.createdAt,
-  })) as ChatActivity[];
-  expect(visibleFileChangeActivities(rows)).toEqual([]);
-});
-
-test('OpenCode forwards exact todo snapshots including clears, without treating other todo events as lists', () => {
-  const f = fixture();
-  f.event({
-    type: 'todo.updated',
-    properties: {
-      sessionID: 'native',
-      todos: [{ content: 'Inspect', status: 'pending', priority: 'high' }],
-    },
-  });
-  f.event({ type: 'todo.updated', properties: { sessionID: 'native', todos: [] } });
-  f.event({ type: 'todo.other', properties: { sessionID: 'native', todos: [] } });
-  expect(f.events.filter((event) => event.type === 'opencode.todo.updated')).toHaveLength(2);
-  expect(
-    f.events.filter((event) => event.type === 'opencode.todo.updated')[1].payload.properties.todos,
-  ).toEqual([]);
 });

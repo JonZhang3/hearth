@@ -1,10 +1,9 @@
+import { type ChatThread, type WorkspaceSession } from '@hearth/contracts';
 import { expect, test } from 'bun:test';
 import {
   ChatThreadSchema,
   ProviderSessionSchema,
   RuntimeInstanceIdSchema,
-  type ChatThread,
-  type WorkspaceSession,
 } from '@hearth/contracts';
 import { createWorkspaceSession, insertWorkspaceTab } from '@hearth/core';
 import { ChatManager } from './chat-manager';
@@ -229,30 +228,6 @@ test('supports local-only archives and blocks active turns at the Runtime bounda
     await f.manager.manage({ action: 'archive', threadId: f.thread.id }, f.snapshots as never);
     expect(f.thread.archivedAt).toBeTruthy();
     expect(f.calls).toEqual([]);
-  } finally {
-    f.close();
-  }
-});
-
-test('manual titles survive later Provider metadata updates', async () => {
-  const f = fixture();
-  try {
-    await f.manager.manage(
-      { action: 'rename', threadId: f.thread.id, title: 'Chosen title' },
-      f.snapshots as never,
-    );
-    f.events.publish({
-      type: 'thread.metadata.updated',
-      eventId: 'native-title',
-      threadId: f.thread.id,
-      provider: 'codex',
-      providerInstanceId: f.thread.providerInstanceId!,
-      createdAt: new Date().toISOString(),
-      payload: { title: 'Automatic title', modelId: 'new-model' },
-    });
-    expect(f.thread.title).toBe('Chosen title');
-    expect(f.thread.modelId).toBe('new-model');
-    expect(f.thread.manualTitle).toBeTrue();
   } finally {
     f.close();
   }

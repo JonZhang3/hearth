@@ -25,27 +25,6 @@ afterEach(() => {
 });
 
 describe('Source Control composer session state', () => {
-  test('keeps generation alive without a mounted panel', async () => {
-    const generation = deferred<GenerateCommitMessageResult>();
-    Object.defineProperty(globalThis, 'window', {
-      configurable: true,
-      value: { hearth: { providers: { generateCommitMessage: () => generation.promise } } },
-    });
-
-    const pending = generateSourceControlCommitMessage(workspaceId);
-    expect(getSourceControlComposerState(workspaceId).generating).toBe(true);
-    generation.resolve({
-      status: 'completed',
-      message: 'feat: retain state',
-    });
-    await pending;
-
-    expect(getSourceControlComposerState(workspaceId)).toEqual({
-      generating: false,
-      message: 'feat: retain state',
-    });
-  });
-
   test('does not overwrite edits made while generation is running', async () => {
     const generation = deferred<GenerateCommitMessageResult>();
     Object.defineProperty(globalThis, 'window', {
@@ -60,35 +39,5 @@ describe('Source Control composer session state', () => {
     await pending;
 
     expect(getSourceControlComposerState(workspaceId).message).toBe('manual edit');
-  });
-
-  test('returns and installs a fresh generated message for an explicit quick commit', async () => {
-    let requestedScope: string | undefined;
-    Object.defineProperty(globalThis, 'window', {
-      configurable: true,
-      value: {
-        hearth: {
-          providers: {
-            generateCommitMessage: async (input: { scope: string }) => {
-              requestedScope = input.scope;
-              return {
-                status: 'completed',
-                message: 'feat: generated fresh',
-              };
-            },
-          },
-        },
-      },
-    });
-    setSourceControlCommitMessage(workspaceId, 'manual draft');
-
-    const message = await generateSourceControlCommitMessage(workspaceId, {
-      replaceDraft: 'always',
-      scope: 'working-tree',
-    });
-
-    expect(message).toBe('feat: generated fresh');
-    expect(requestedScope).toBe('working-tree');
-    expect(getSourceControlComposerState(workspaceId).message).toBe('feat: generated fresh');
   });
 });

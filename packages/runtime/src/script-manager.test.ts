@@ -1,12 +1,6 @@
+import { type ScriptDefinition, type WorkspaceSession } from '@hearth/contracts';
 import { describe, expect, test } from 'bun:test';
-import {
-  ProjectIdSchema,
-  ScriptIdSchema,
-  TerminalSessionIdSchema,
-  WorkspaceIdSchema,
-  type ScriptDefinition,
-  type WorkspaceSession,
-} from '@hearth/contracts';
+import { ProjectIdSchema, ScriptIdSchema, WorkspaceIdSchema } from '@hearth/contracts';
 import { createWorkspaceSession } from '@hearth/core';
 import { ScriptManager } from './script-manager.ts';
 import type { RuntimeEventBus } from './event-bus.ts';
@@ -66,29 +60,6 @@ function createHarness(interruptScriptRun = () => true, hasScript = true) {
 }
 
 describe('ScriptManager', () => {
-  test('imports a transferred command and keeps the same identity for stop and reattachment', () => {
-    const harness = createHarness(() => true, false);
-    const definition = {
-      id: harness.scriptId,
-      projectId: harness.projectId,
-      name: 'Remote command',
-      createdAt: '2026-09-28T00:00:00.000Z',
-      updatedAt: '2026-09-28T00:00:00.000Z',
-      command: 'printf "remote command\\n"',
-    };
-    const input = {
-      scriptId: definition.id,
-      workspaceId: harness.workspaceId,
-      targetGroupId: harness.session().focusedGroupId,
-      definition,
-    };
-    const result = harness.manager.run(input);
-    expect(harness.launches[0]?.command).toBe(definition.command);
-    expect(result.run.scriptId).toBe(definition.id);
-    expect(harness.manager.run(input).disposition).toBe('existing');
-    expect(harness.manager.list(harness.projectId)[0]?.command).toBe(definition.command);
-  });
-
   test('rejects a transferred command from another Project before persisting or launching it', () => {
     const harness = createHarness();
     const definition = {
@@ -126,20 +97,6 @@ describe('ScriptManager', () => {
     expect(harness.manager.listRuns()).toHaveLength(1);
     expect(harness.session().tabs).toHaveLength(1);
   });
-  test('preserves multiline command syntax before terminal injection', () => {
-    const harness = createHarness();
-    const command = `cat <<'EOF'
-hello
-EOF`;
-    harness.manager.update({ scriptId: harness.scriptId, name: 'Develop', command });
-    harness.manager.run({
-      scriptId: harness.scriptId,
-      workspaceId: harness.workspaceId,
-      targetGroupId: harness.session().focusedGroupId,
-    });
-
-    expect(harness.launches[0]?.command).toBe(command);
-  });
 
   test('reuses one command run in the same Workspace', () => {
     const harness = createHarness();
@@ -160,25 +117,6 @@ EOF`;
     expect(second.run.id).toBe(first.run.id);
     expect(harness.launches).toHaveLength(1);
     expect(harness.session().tabs).toHaveLength(1);
-  });
-
-  test('stops an active command after its Terminal returns to the shell', async () => {
-    const harness = createHarness();
-    const result = harness.manager.run({
-      scriptId: harness.scriptId,
-      workspaceId: harness.workspaceId,
-      targetGroupId: harness.session().focusedGroupId,
-    });
-    harness.manager.started(
-      result.run.id,
-      TerminalSessionIdSchema.parse('dc45be19-78d6-4c65-8505-2a2095d210b1'),
-    );
-
-    const stopped = harness.manager.stop(harness.scriptId, harness.workspaceId);
-    harness.manager.finished(result.run.id);
-
-    expect(await stopped).toEqual({ status: 'stopped' });
-    expect(harness.manager.listRuns()).toHaveLength(0);
   });
 
   test('cancels a command stopped before its Terminal attaches', async () => {

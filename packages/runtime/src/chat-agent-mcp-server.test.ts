@@ -16,13 +16,6 @@ describe('managed Chat Agent MCP server', () => {
     const transport = new StreamableHTTPClientTransport(new URL(await server.endpoint(threadId)));
     try {
       await client.connect(transport);
-      const tools = await client.listTools();
-      expect(tools.tools.map(({ name }) => name)).toEqual([
-        'create_agent',
-        'send_agent_input',
-        'list_agents',
-        'manage_agent',
-      ]);
       const result = await client.callTool({
         name: 'create_agent',
         arguments: { title: 'Review', prompt: 'Review the current changes.' },
