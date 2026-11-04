@@ -765,9 +765,9 @@
       "forcedBranches_other": "有 {{formattedCount}} 个远程分支的历史被改写",
       "changedTags_other": "变更了 {{formattedCount}} 个标签引用",
       "newCommits_other": "发现 {{formattedCount}} 条新提交",
-      "networkFailure": "无法连接远程仓库。",
+      "networkFailure": "无法连接远程仓库，请检查网络连接和远程仓库地址后重试。",
       "authFailure": "远程仓库认证失败，请检查凭据和仓库权限。",
-      "pushRejected": "远程仓库拒绝推送，请先抓取并整合远程更改。",
+      "pushRejected": "远程分支有尚未拉取的更改。请先拉取并整合这些更改，再推送。",
       "fastForwardFailed": "分支已分叉，无法仅通过快进完成拉取。",
       "policyRejected": "远程仓库策略拒绝了推送。"
     }

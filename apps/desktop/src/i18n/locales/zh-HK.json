@@ -765,9 +765,9 @@
       "forcedBranches_other": "有 {{formattedCount}} 個遠端分支的歷史遭到改寫",
       "changedTags_other": "變更了 {{formattedCount}} 個標籤參照",
       "newCommits_other": "發現 {{formattedCount}} 筆新提交",
-      "networkFailure": "無法連線至遠端儲存庫。",
+      "networkFailure": "無法連線至遠端儲存庫，請檢查網絡連線及遠端儲存庫位址後重試。",
       "authFailure": "遠端儲存庫驗證失敗，請檢查憑證和儲存庫權限。",
-      "pushRejected": "遠端儲存庫拒絕推送，請先擷取並整合遠端變更。",
+      "pushRejected": "遠端分支有尚未拉取的變更。請先拉取並整合這些變更，再推送。",
       "fastForwardFailed": "分支已分歧，無法僅透過快進完成拉取。",
       "policyRejected": "遠端儲存庫原則拒絕了推送。"
     }

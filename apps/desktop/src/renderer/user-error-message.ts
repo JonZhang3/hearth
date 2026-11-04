@@ -3,6 +3,7 @@ import { desktopI18n } from './i18n';
 import type en from '../i18n/locales/en.json';
 
 type ErrorKey =
+  | `sourceControl.notifications.${keyof typeof en.sourceControl.notifications}`
   | `userErrors.${keyof typeof en.userErrors}`
   | `workspaceErrors.${keyof typeof en.workspaceErrors}`
   | 'editor.saveConflict'
@@ -27,6 +28,30 @@ const simulatorRules: readonly [RegExp, ErrorKey][] = [
   [/\battachment_limit\b/, 'userErrors.simulatorLimit'],
   [/\bunsupported_capability\b/, 'userErrors.simulatorUnsupported'],
   [/\boutcome_unknown\b/, 'userErrors.simulatorOutcomeUnknown'],
+];
+
+// Shared by direct Git actions and multi-step remote notifications.
+const gitRemoteRules: readonly [RegExp, ErrorKey][] = [
+  // Explicit filesystem failures take precedence over diagnostic text from remote commands.
+  [/\b(?:EACCES|EPERM)\b/, 'workspaceErrors.permissionDenied'],
+  [
+    /could not resolve|unable to access.*(?:connect|timed out)|connection (?:refused|reset|timed out)|network is unreachable|ETIMEDOUT|ENOTFOUND/i,
+    'sourceControl.notifications.networkFailure',
+  ],
+  [
+    /authentication failed|could not read (?:Username|Password)|remote:[^\r\n]*(?:permission[^\r\n]*denied|access denied)|permission denied \((?:publickey|password|keyboard-interactive|hostbased|gssapi-with-mic|gssapi-keyex|none)(?:,\s*(?:publickey|password|keyboard-interactive|hostbased|gssapi-with-mic|gssapi-keyex|none))*\)|HTTP[^\r\n]*403/i,
+    'sourceControl.notifications.authFailure',
+  ],
+  [/permission denied|access denied/i, 'workspaceErrors.permissionDenied'],
+  [
+    /protected branch|pre-receive hook declined|repository rule/i,
+    'sourceControl.notifications.policyRejected',
+  ],
+  [
+    /not possible to fast-forward|cannot fast-forward/i,
+    'sourceControl.notifications.fastForwardFailed',
+  ],
+  [/non-fast-forward|fetch first/i, 'sourceControl.notifications.pushRejected'],
 ];
 
 const rules: readonly [RegExp, ErrorKey][] = [
@@ -109,7 +134,9 @@ export function userErrorMessage(
   const code = typeof value?.code === 'string' ? value.code : '';
   const activeRules = fallback.startsWith('userErrors.simulator')
     ? [...simulatorRules, ...rules]
-    : rules;
+    : fallback === 'userErrors.git'
+      ? [...gitRemoteRules, ...rules]
+      : rules;
   // Only explicitly curated messages may pass through, never arbitrary runtime text.
   const safeKeys: ErrorKey[] = [
     fallback,

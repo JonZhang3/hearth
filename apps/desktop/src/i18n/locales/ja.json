@@ -765,9 +765,9 @@
       "forcedBranches_other": "{{formattedCount}} 個のリモートブランチで履歴が書き換えられました",
       "changedTags_other": "{{formattedCount}} 個のタグ参照が変更されました",
       "newCommits_other": "{{formattedCount}} 件の新しいコミットが見つかりました",
-      "networkFailure": "リモートに接続できません。",
+      "networkFailure": "リモートに接続できません。ネットワーク接続とリモートのアドレスを確認してから、再試行してください。",
       "authFailure": "リモートの認証に失敗しました。認証情報とリポジトリの権限を確認してください。",
-      "pushRejected": "リモートにプッシュが拒否されました。リモートの変更をフェッチして統合してください。",
+      "pushRejected": "リモートブランチに未取得の変更があります。先にプルして変更を統合してから、再度プッシュしてください。",
       "fastForwardFailed": "ブランチが分岐しているため、fast-forward できません。",
       "policyRejected": "リモートリポジトリのポリシーによりプッシュが拒否されました。"
     }

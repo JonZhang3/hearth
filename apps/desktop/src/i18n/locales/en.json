@@ -776,9 +776,9 @@
       "changedTags_other": "Changed {{formattedCount}} tag references",
       "newCommits_one": "Found {{formattedCount}} new commit",
       "newCommits_other": "Found {{formattedCount}} new commits",
-      "networkFailure": "Couldn’t connect to the remote.",
+      "networkFailure": "Couldn’t connect to the remote. Check your network connection and remote address, then try again.",
       "authFailure": "Remote authentication failed. Check your credentials and repository permissions.",
-      "pushRejected": "The remote rejected the push. Fetch and reconcile remote changes before trying again.",
+      "pushRejected": "The remote branch has changes you haven’t pulled yet. Pull and integrate them, then push again.",
       "fastForwardFailed": "The branches have diverged and cannot be fast-forwarded.",
       "policyRejected": "The remote repository policy rejected the push."
     }

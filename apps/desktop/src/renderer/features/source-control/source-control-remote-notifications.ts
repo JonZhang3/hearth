@@ -27,23 +27,7 @@ export function remoteNotification(
             formattedCount: new Intl.NumberFormat(language).format(count),
           },
     );
-  const reason = (message: string) => {
-    const rules: [RegExp, string][] = [
-      [
-        /could not resolve|unable to access.*(?:connect|timed out)|connection (?:refused|reset|timed out)|network is unreachable|ETIMEDOUT|ENOTFOUND/i,
-        'networkFailure',
-      ],
-      [
-        /authentication failed|permission denied|could not read (?:Username|Password)|access denied|HTTP.*403/i,
-        'authFailure',
-      ],
-      [/protected branch|pre-receive hook declined|repository rule/i, 'policyRejected'],
-      [/not possible to fast-forward|cannot fast-forward/i, 'fastForwardFailed'],
-      [/non-fast-forward|fetch first/i, 'pushRejected'],
-    ];
-    const match = rules.find(([pattern]) => pattern.test(message));
-    return match ? tr(match[1]) : userErrorMessage(new Error(message), 'userErrors.git', t);
-  };
+  const reason = (message: string) => userErrorMessage(message, 'userErrors.git', t);
   const parts: string[] = [];
   let title = tr(
     action === 'sync'
