@@ -88,8 +88,23 @@ export class TurnChangeCapture {
 function countChanges(
   file: StoredTurnDiff,
 ): Promise<{ additions: number; deletions: number } | undefined> {
+  const original = file.original ?? '';
+  const modified = file.modified ?? '';
+  // Pure additions/deletions need no alignment. Async diff schedules one timer per
+  // edit distance, so even small new files can exhaust its wall-clock timeout.
+  if (!original || !modified) {
+    const lines = (text: string) => {
+      if (!text) return 0;
+      let count = text.endsWith('\n') ? 0 : 1;
+      for (let index = 0; index < text.length; index++) {
+        if (text.charCodeAt(index) === 10) count++;
+      }
+      return count;
+    };
+    return Promise.resolve({ additions: lines(modified), deletions: lines(original) });
+  }
   return new Promise((resolve) => {
-    diffLines(file.original ?? '', file.modified ?? '', {
+    diffLines(original, modified, {
       timeout: 2_000,
       callback: (parts) =>
         resolve(

@@ -66,6 +66,40 @@ async function workspaceFixture(
   }
 }
 
+test('large additions and deletions retain complete statistics without async diff timeouts', async () => {
+  await workspaceFixture(async (root, store, capture) => {
+    const content = 'new line\r\n'.repeat(4374);
+    await writeFile(join(root, 'deleted.txt'), content);
+    await writeFile(join(root, 'emptied.txt'), 'one\ntwo');
+    await capture.begin('w', 't', 'turn', root, false);
+    await unlink(join(root, 'deleted.txt'));
+    await writeFile(join(root, 'added.txt'), content);
+    await writeFile(join(root, 'emptied.txt'), '');
+    await writeFile(join(root, 'empty.txt'), '');
+    await writeFile(join(root, 'unterminated.txt'), 'line\n'.repeat(2263) + 'last');
+    await capture.finish('t', 'turn');
+    const files = await store.list('t', 'turn');
+    for (const [path, additions, deletions] of [
+      ['added.txt', 4374, 0],
+      ['deleted.txt', 0, 4374],
+      ['emptied.txt', 0, 2],
+      ['empty.txt', 0, 0],
+      ['unterminated.txt', 2264, 0],
+    ] as const) {
+      assert.deepEqual(
+        files.find((file) => file.path === path),
+        {
+          path,
+          state: 'text',
+          additions,
+          deletions,
+        },
+      );
+    }
+    assert.deepEqual((await store.metadata('t', 'turn'))?.reasons, []);
+  });
+});
+
 test('storage pressure preserves concurrent live baselines and settled results survive reopening', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'hearth-live-baselines-'));
   const dbPath = join(directory, 'diff.sqlite');
