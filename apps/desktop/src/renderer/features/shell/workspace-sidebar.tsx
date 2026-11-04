@@ -1101,14 +1101,6 @@ function WorkspaceAgentSection({
                               </span>
                             </>
                           ) : null}
-                          {workspace.isMainWorktree ? (
-                            <Badge
-                              variant="outline"
-                              className="h-4 px-1.5 py-0 text-[calc(var(--ui-font-size)-3px)] font-normal"
-                            >
-                              {t('navigation.mainWorkspace')}
-                            </Badge>
-                          ) : null}
                         </span>
                         {region === 'pins' ? (
                           <span
@@ -1155,9 +1147,13 @@ function WorkspaceAgentSection({
                     <span className="min-w-0 flex-1 break-words font-normal leading-snug">
                       {workspaceDisplayName}
                     </span>
-                    {workspace.isMainWorktree ? (
+                    {project.vcs === 'git' ? (
                       <Badge variant="outline" className="font-normal">
-                        {t('navigation.mainWorkspace')}
+                        {t(
+                          workspace.isMainWorktree
+                            ? 'navigation.mainWorktree'
+                            : 'navigation.linkedWorktree',
+                        )}
                       </Badge>
                     ) : null}
                   </div>

@@ -712,11 +712,9 @@ async function run() {
           };
         },
       });
-      const detachRemoteRow = [...sidebarContainer.querySelectorAll<HTMLButtonElement>('button')]
-        .filter(
-          (button) => button.textContent?.includes('main') && button.textContent?.includes('主要'),
-        )
-        .at(-1)!;
+      const detachRemoteRow = sidebarContainer.querySelector<HTMLButtonElement>(
+        '[data-sidebar-row="tree:workspace:remote-ui"] button[data-sidebar-drag-surface]',
+      )!;
       assert(detachRemoteRow, 'Remote main workspace missing');
       detachRemoteRow.dispatchEvent(
         new MouseEvent('contextmenu', { bubbles: true, clientX: 300, clientY: 300 }),

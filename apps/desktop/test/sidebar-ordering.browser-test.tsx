@@ -31,7 +31,7 @@ import {
   type SidebarMoveInput,
   type SidebarTarget,
 } from '@hearth/contracts';
-import { initializeI18n } from '../src/renderer/i18n';
+import { desktopI18n, initializeI18n } from '../src/renderer/i18n';
 import {
   SidebarPreferencesProvider,
   SidebarDragRow,
@@ -454,30 +454,115 @@ async function run() {
   let selectedWorkspace = '';
   let searchOpens = 0;
   let settingsOpens = 0;
-  root.render(
-    <TooltipProvider>
-      <SidebarProvider style={{ '--sidebar-width': '300px' } as React.CSSProperties}>
-        <WorkspaceSidebar
-          isMac
-          projects={actualProjects}
-          application={application}
-          onOpenSearch={() => searchOpens++}
-          onAddProject={() => {}}
-          onSelectWorkspace={(workspace) => {
-            navigation++;
-            selectedWorkspace = workspace.id;
-          }}
-          onSelectChat={(_workspace, id) => {
-            selectedChat = id;
-          }}
-          onShowStandaloneChat={() => {}}
-          onOpenSettings={() => settingsOpens++}
-        />
-        <Toaster />
-      </SidebarProvider>
-    </TooltipProvider>,
-  );
+  const renderSidebar = (entries: typeof actualProjects) =>
+    root.render(
+      <TooltipProvider>
+        <SidebarProvider style={{ '--sidebar-width': '300px' } as React.CSSProperties}>
+          <WorkspaceSidebar
+            isMac
+            projects={entries}
+            application={application}
+            onOpenSearch={() => searchOpens++}
+            onAddProject={() => {}}
+            onSelectWorkspace={(workspace) => {
+              navigation++;
+              selectedWorkspace = workspace.id;
+            }}
+            onSelectChat={(_workspace, id) => {
+              selectedChat = id;
+            }}
+            onShowStandaloneChat={() => {}}
+            onOpenSettings={() => settingsOpens++}
+          />
+          <Toaster />
+        </SidebarProvider>
+      </TooltipProvider>,
+    );
+  renderSidebar(actualProjects);
   await wait(450);
+  // Worktree identity is independent of the branch checked out in that directory.
+  for (const scenario of [
+    { branch: 'master', isMainWorktree: true, vcs: 'git' as const },
+    { branch: 'personal-agent', isMainWorktree: true, vcs: 'git' as const },
+    { branch: 'main', isMainWorktree: false, vcs: 'git' as const },
+    { branch: null, isMainWorktree: true, vcs: 'git' as const },
+    { branch: null, isMainWorktree: true, vcs: 'none' as const },
+  ]) {
+    useAppStore.setState({
+      projects: actualProjects.map((entry, index) =>
+        index === 0
+          ? {
+              ...entry,
+              project: { ...entry.project, vcs: scenario.vcs },
+              workspaces: entry.workspaces.map((workspace) => ({
+                ...workspace,
+                branch: scenario.branch,
+                isMainWorktree: scenario.isMainWorktree,
+              })),
+            }
+          : entry,
+      ),
+    });
+    renderSidebar(useAppStore.getState().projects);
+    await wait();
+    const workspaceRow = row('tree:workspace:w-0');
+    assert(!workspaceRow.querySelector('[data-slot="badge"]'), 'Workspace row has no main badge');
+    const trigger = workspaceRow.querySelector<HTMLElement>('[data-slot="hover-card-trigger"]')!;
+    trigger.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
+    await wait(400);
+    const card = document.querySelector<HTMLElement>('[data-slot="hover-card-content"]');
+    assert(card, 'Workspace hover details open');
+    const details = [...card!.querySelectorAll('dt')];
+    const worktree = card!.querySelector<HTMLElement>('[data-slot="badge"]');
+    const branch = details.find(
+      (term) => term.textContent === desktopI18n.t('navigation.branchName'),
+    );
+    if (scenario.vcs === 'git') {
+      assert(
+        worktree?.textContent ===
+          desktopI18n.t(
+            scenario.isMainWorktree ? 'navigation.mainWorktree' : 'navigation.linkedWorktree',
+          ),
+        'Hover badge describes worktree identity independently of branch name',
+      );
+      const header = card!.firstElementChild!;
+      assert(header.contains(worktree!), 'Worktree badge belongs to the hover card header');
+      const badgeBounds = worktree!.getBoundingClientRect();
+      const titleBounds = header.firstElementChild!.getBoundingClientRect();
+      assert(
+        badgeBounds.left >= titleBounds.right && Math.abs(badgeBounds.top - titleBounds.top) < 1,
+        'Worktree badge sits to the right of the title',
+      );
+      assert(
+        branch?.nextElementSibling?.textContent ===
+          (scenario.branch ?? desktopI18n.t('navigation.detachedHead')),
+        `Hover details show the current branch or detached HEAD separately: ${JSON.stringify({ scenario, terms: details.map((term) => [term.textContent, term.nextElementSibling?.textContent]) })}`,
+      );
+    } else {
+      assert(!worktree && !branch, 'Non-Git folders have no Git worktree or branch details');
+    }
+    for (const term of details) {
+      const icon = term.querySelector('svg')!;
+      const gap =
+        term.nextElementSibling!.getBoundingClientRect().left - icon.getBoundingClientRect().right;
+      const columnGap = Number.parseFloat(getComputedStyle(term.parentElement!).columnGap);
+      assert(
+        Math.abs(gap - columnGap) < 1,
+        'Detail text follows its icon without a stretched label column',
+      );
+    }
+    trigger.dispatchEvent(
+      new PointerEvent('pointerout', {
+        bubbles: true,
+        pointerType: 'mouse',
+        relatedTarget: document.body,
+      }),
+    );
+    await wait(250);
+  }
+  useAppStore.setState({ projects: actualProjects });
+  renderSidebar(actualProjects);
+  await wait();
   // Full-width navigation actions must share list-row geometry even when built with Button.
   const searchButton = document.querySelector<HTMLButtonElement>('[data-sidebar="header"] button')!;
   const settingsButton = document.querySelector<HTMLButtonElement>(
