@@ -283,7 +283,7 @@ export function SourceControlStatusBar({
       size={layout === 'panel' ? 'default' : 'xs'}
       className={
         layout === 'panel'
-          ? 'h-9 w-full justify-start gap-2 rounded-lg px-2.5 font-normal'
+          ? 'h-9 w-full justify-start gap-2.5 rounded-lg px-2.5 font-normal'
           : undefined
       }
       disabled={policy.primary.disabled}
@@ -315,7 +315,7 @@ export function SourceControlStatusBar({
       {layout === 'panel' ? (
         <Button
           variant="ghost"
-          className="h-9 w-full justify-start gap-2 rounded-lg px-2.5 font-normal"
+          className="h-9 w-full justify-start gap-2.5 rounded-lg px-2.5 font-normal"
           onClick={onOpenSourceControl}
         >
           <HugeiconsIcon icon={GitBranchIcon} className="size-4 shrink-0" />
@@ -351,7 +351,7 @@ export function SourceControlStatusBar({
       {layout === 'panel' ? (
         <Button
           variant="ghost"
-          className="h-9 w-full justify-start gap-2 rounded-lg px-2.5 font-normal"
+          className="mt-1 h-10 w-full justify-start gap-2.5 rounded-lg px-2.5 font-normal"
           onClick={onOpenSourceControl}
         >
           <HugeiconsIcon icon={PlusMinusSquare01Icon} className="size-4 shrink-0" />

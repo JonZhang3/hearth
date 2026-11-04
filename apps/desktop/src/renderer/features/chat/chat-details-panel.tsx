@@ -28,6 +28,7 @@ import {
   GithubIcon,
   FolderOpenIcon,
   InformationCircleIcon,
+  MoreHorizontalIcon,
   ServerStack01Icon,
 } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
@@ -67,7 +68,7 @@ import { useWorkspaceSshStatus } from '../workspace/use-workspace-ssh-status';
 import { getSourceControlData } from '../source-control/source-control-data';
 import { getGitHubRepositoryUrl } from '../source-control/source-control-history-actions';
 
-const ROW_CLASS = 'h-9 w-full justify-start gap-2 rounded-lg px-2.5 font-normal';
+const ROW_CLASS = 'h-9 w-full justify-start gap-2.5 rounded-lg px-2.5 font-normal';
 
 /** Keeps the conversation mounted while its workspace controls change placement. */
 export function ChatDetailsLayout({
@@ -214,7 +215,7 @@ export function ChatDetailsLayout({
                   }
                   interactedOutside.current = true;
                 }}
-                className="chat-details-popup app-scrollbar max-h-[var(--radix-popover-content-available-height)] w-[280px] max-w-[var(--radix-popover-trigger-width)] overflow-y-auto p-1.5"
+                className="chat-details-popup app-scrollbar max-h-[var(--radix-popover-content-available-height)] w-[280px] max-w-[var(--radix-popover-trigger-width)] overflow-y-auto rounded-panel p-2.5"
               >
                 {!wide && active ? content : null}
               </PopoverContent>
@@ -256,7 +257,7 @@ function ChatDetailsInline({ label, children }: { label: string; children: React
         opacity: 0,
         transition: { duration: reduced ? 0 : MOTION_MS.base / 1000, ease: EASE_DISMISS },
       }}
-      className="chat-details-inline app-scrollbar relative z-10 m-3 ml-0 min-h-0 w-[280px] overflow-y-auto rounded-card border border-edge bg-panel p-1.5 shadow-whisper"
+      className="chat-details-inline app-scrollbar relative z-10 m-3 ml-0 min-h-0 w-[280px] overflow-y-auto rounded-panel bg-popover p-2.5 text-popover-foreground shadow-panel ring-1 ring-edge"
     >
       {children}
     </motion.aside>
@@ -287,9 +288,17 @@ function ChatDetailsPanel({
     });
   return (
     <div className="text-[length:var(--ui-font-size)]">
+      {!unavailable ? (
+        <ChatDetailsProjectMenu
+          workspace={workspace}
+          projectName={project.project.name}
+          gitEnabled={gitEnabled}
+          local={!profileId}
+        />
+      ) : null}
       <Popover>
         <PopoverTrigger asChild>
-          <Button variant="ghost" className={ROW_CLASS}>
+          <Button variant="ghost" className={cn(ROW_CLASS, 'h-8')}>
             <HugeiconsIcon
               icon={profileId ? ServerStack01Icon : ComputerIcon}
               className="size-4 shrink-0 text-muted-foreground"
@@ -330,15 +339,11 @@ function ChatDetailsPanel({
         </p>
       ) : (
         <>
-          <ChatDetailsProjectMenu
-            workspace={workspace}
-            projectName={project.project.name}
-            gitEnabled={gitEnabled}
-            local={!profileId}
-          />
           {gitEnabled && session ? (
             <>
-              <Separator className="my-1.5" />
+              <div className="px-2.5 py-2">
+                <Separator className="bg-edge" />
+              </div>
               <GitHubWorkspaceAction workspaceId={workspace.id} />
               <SourceControlStatusBar
                 workspaceId={workspace.id}
@@ -453,12 +458,23 @@ function ChatDetailsProjectMenu({
           }}
         >
           <HugeiconsIcon icon={FolderOpenIcon} className="size-4 shrink-0 text-muted-foreground" />
-          <span className="max-w-[40%] shrink-0 truncate">{projectName}</span>
-          <span className="shrink-0 text-muted-foreground">·</span>
-          <span className="flex min-w-0 flex-1 text-muted-foreground">
-            <span className="min-w-0 truncate">{pathPrefix}</span>
-            <span className="max-w-full shrink-0 truncate">{directory}</span>
+          <span className="flex min-w-0 flex-1 items-center gap-2 text-left">
+            <span data-chat-project-name className="max-w-[40%] shrink-0 truncate font-medium">
+              {projectName}
+            </span>
+            <span aria-hidden="true" className="shrink-0 text-faint-foreground">
+              ·
+            </span>
+            <span data-chat-project-path className="flex min-w-0 flex-1 text-faint-foreground">
+              <span className="min-w-0 truncate">{pathPrefix}</span>
+              <span className="max-w-full shrink-0 truncate">{directory}</span>
+            </span>
           </span>
+          <HugeiconsIcon
+            icon={MoreHorizontalIcon}
+            className="size-4 shrink-0 text-faint-foreground"
+            aria-hidden="true"
+          />
         </Button>
       </ContextMenuTrigger>
       <ContextMenuContent side="left" className="w-max max-w-[calc(100vw-1rem)]">

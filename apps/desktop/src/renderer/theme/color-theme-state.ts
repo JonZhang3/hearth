@@ -74,18 +74,18 @@ function contrast(first: string, second: string): number {
   return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
 }
 
-/** Move only derived colors toward the user's foreground; never replace their chosen endpoint. */
+/** Adjusts only a derived color toward an endpoint until all reference colors remain readable. */
 function readableColor(
   start: string,
-  foreground: string,
+  endpoint: string,
   surfaces: string[],
   minimum: number,
 ): string {
   for (let step = 0; step <= 100; step++) {
-    const candidate = mix(start, foreground, step / 100);
+    const candidate = mix(start, endpoint, step / 100);
     if (surfaces.every((surface) => contrast(candidate, surface) >= minimum)) return candidate;
   }
-  return foreground;
+  return endpoint;
 }
 
 /** Picks the button text with the higher WCAG contrast against the accent. */
@@ -109,6 +109,15 @@ export function resolveAppearance(preferences: AppearancePreferences, mode: Colo
     hover = mix(bg, fg, 0.08);
   const border = mix(bg, fg, 0.14),
     secondaryText = mix(bg, fg, 0.6);
+  // Custom colors can reverse a mode's polarity. Keep the lift subordinate to text contrast,
+  // and never reduce an already low-contrast user choice further or replace its endpoints.
+  const lightBackground = luminance(bg) > luminance(fg);
+  const popover = readableColor(
+    mix(bg, lightBackground ? '#ffffff' : fg, lightBackground ? 0.4 : 0.04),
+    bg,
+    [fg],
+    Math.min(4.5, contrast(bg, fg)),
+  );
   // The 8% foreground surface conservatively covers recessed surfaces and menu hover layers.
   // Include the lighter endpoint too so custom foreground/background polarity remains supported.
   const lightSurfaces = [bg, mix(bg, fg, 0.08), mix(bg, '#ffffff', 0.4)];
@@ -125,7 +134,7 @@ export function resolveAppearance(preferences: AppearancePreferences, mode: Colo
     foreground: fg,
     card,
     'card-foreground': fg,
-    popover: card,
+    popover,
     'popover-foreground': fg,
     primary: accent,
     'primary-foreground': primaryForeground,

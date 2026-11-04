@@ -21,12 +21,23 @@ import { ChatDetailsLayout } from '../src/renderer/features/chat/chat-details-pa
 import { useSshWorkspaceState } from '../src/renderer/store/ssh-workspace-state';
 import { useAppStore } from '../src/renderer/store/app-store';
 import { initializeI18n } from '../src/renderer/i18n';
+import { applyAppearance } from '../src/renderer/theme/color-theme-state';
 import {
   clearSourceControlData,
   invalidateSourceControlData,
 } from '../src/renderer/features/source-control/source-control-data';
 
 const wait = () => new Promise((resolve) => setTimeout(resolve, 50));
+function luminance(color: string) {
+  const context = document.createElement('canvas').getContext('2d')!;
+  context.fillStyle = color;
+  context.fillRect(0, 0, 1, 1);
+  const rgb = [...context.getImageData(0, 0, 1, 1).data].slice(0, 3).map((value) => {
+    const channel = value / 255;
+    return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+  });
+  return rgb[0]! * 0.2126 + rgb[1]! * 0.7152 + rgb[2]! * 0.0722;
+}
 function assert(value: unknown, message: string): asserts value {
   if (!value) throw new Error(message);
 }
@@ -210,6 +221,22 @@ async function run() {
     'Git card did not load',
   );
   const card = document.querySelector<HTMLElement>('[data-chat-details-panel]')!;
+  document.documentElement.classList.add('dark');
+  applyAppearance({ series: 'solarized', overrides: {} }, 'dark');
+  await new Promise((resolve) => setTimeout(resolve, 350));
+  for (const label of ['This computer', 'feature/chat-details', 'Commit']) {
+    const action = Array.from(card.querySelectorAll('button')).find((item) =>
+      item.textContent?.includes(label),
+    );
+    assert(action && !action.disabled, `${label} action is available`);
+    const foreground = luminance(getComputedStyle(action).color);
+    const background = luminance(getComputedStyle(card).backgroundColor);
+    const contrast =
+      (Math.max(foreground, background) + 0.05) / (Math.min(foreground, background) + 0.05);
+    assert(contrast >= 4.5, `${label} contrast in Solarized dark is only ${contrast.toFixed(2)}`);
+  }
+  document.documentElement.classList.remove('dark');
+  applyAppearance({ series: 'hearth', overrides: {} }, 'light');
   assert(card.textContent?.includes('Changes 1'), 'Staged and unstaged paths were counted twice');
   assert(
     card.textContent?.includes('↑2') && card.textContent?.includes('↓1'),
@@ -590,6 +617,10 @@ async function run() {
         projects: [
           {
             ...project,
+            project: {
+              ...project.project,
+              name: 'A very long project name that must leave room for its menu',
+            },
             workspaces: [
               {
                 ...project.workspaces[0]!,
@@ -611,14 +642,21 @@ async function run() {
       !projectRow.textContent?.includes('/Users/developer'),
       'Home directory leaked into the displayed path',
     );
-    const path = projectRow.lastElementChild!;
+    const name = projectRow.querySelector<HTMLElement>('[data-chat-project-name]')!;
+    const path = projectRow.querySelector<HTMLElement>('[data-chat-project-path]')!;
+    assert(
+      Math.abs(name.getBoundingClientRect().top - path.getBoundingClientRect().top) < 1 &&
+        name.getBoundingClientRect().right <= path.getBoundingClientRect().left,
+      'Project name and path must share one line without overlapping',
+    );
     const prefix = path.firstElementChild as HTMLElement;
     const directory = path.lastElementChild as HTMLElement;
     assert(prefix.scrollWidth > prefix.clientWidth, 'Long parent path was not truncated');
     assert(directory.scrollWidth <= directory.clientWidth, 'Final directory lost priority');
     assert(
-      directory.getBoundingClientRect().right <= projectRow.getBoundingClientRect().right,
-      'Directory escaped project row',
+      directory.getBoundingClientRect().right <=
+        projectRow.lastElementChild!.getBoundingClientRect().left,
+      'Directory must leave room for the project menu icon',
     );
   }
   flushSync(() =>

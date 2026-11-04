@@ -24,6 +24,42 @@ function contrastRatio(first: string, second: string): number {
 }
 
 describe('color theme preferences', () => {
+  test('popover text stays readable across every palette and mode', () => {
+    for (const theme of COLOR_THEMES) {
+      for (const mode of ['light', 'dark'] as const) {
+        const { tokens } = resolveAppearance({ series: theme.id, overrides: {} }, mode);
+        expect(
+          contrastRatio(tokens.popover!, tokens['popover-foreground']!),
+        ).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  });
+
+  test('popover lift respects custom polarity and preserves low-contrast user endpoints', () => {
+    for (const mode of ['light', 'dark'] as const) {
+      for (const [background, foreground] of [
+        ['#444444', '#ffffff'],
+        ['#eeeeee', '#222222'],
+        ['#777777', '#888888'],
+      ] as const) {
+        let state = updateAppearanceColor(
+          { series: 'hearth', overrides: {} },
+          mode,
+          'background',
+          background,
+        );
+        state = updateAppearanceColor(state, mode, 'foreground', foreground);
+        const { tokens } = resolveAppearance(state, mode);
+        expect(tokens.background).toBe(background);
+        expect(tokens.foreground).toBe(foreground);
+        expect(tokens['popover-foreground']).toBe(foreground);
+        expect(contrastRatio(tokens.popover!, foreground)).toBeGreaterThanOrEqual(
+          Math.min(4.5, contrastRatio(background, foreground)),
+        );
+      }
+    }
+  });
+
   test('applies readable theme-specific primary text in both modes outside Hearth', () => {
     for (const theme of COLOR_THEMES.filter((theme) => theme.id !== 'hearth')) {
       for (const mode of ['light', 'dark'] as const) {
@@ -186,8 +222,13 @@ describe('color theme preferences', () => {
       },
     } as unknown as HTMLElement;
     const defaults = readAppearance({ getItem: () => null });
+    // Earlier palettes wrote a flat card color inline, masking the shared overlay surface.
+    variables.set('--popover', '#303030');
     applyAppearance({ ...defaults, series: 'catppuccin' }, 'dark', root);
     expect(variables.get('--background')).toBe('#1e1e2e');
+    expect(variables.get('--popover')).toBe(
+      resolveAppearance({ ...defaults, series: 'catppuccin' }, 'dark').tokens.popover,
+    );
     const lightAccent = updateAppearanceColor(defaults, 'light', 'accent', '#ffffff');
     expect(resolveAppearance(lightAccent, 'light').tokens['primary-foreground']).toBe('#000000');
     applyAppearance(lightAccent, 'light', root);

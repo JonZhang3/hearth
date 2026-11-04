@@ -231,7 +231,8 @@
   --foreground: oklch(0.1908 0.002 106.5859);
   --card: oklch(0.9818 0.0054 95.0986);
   --card-foreground: oklch(0.1908 0.002 106.5859);
-  --popover: oklch(1 0 0);
+  /* Overlays retain the active palette's tint while lifting above the main sheet. */
+  --popover: color-mix(in oklab, var(--background), white 40%);
   --popover-foreground: oklch(0.2671 0.0196 98.939);
   --primary: oklch(0.553 0.195 38.402);
   --primary-foreground: oklch(0.98 0.016 73.684);
@@ -427,7 +428,7 @@
   --foreground: oklch(0.9818 0.0054 95.0986);
   --card: oklch(0.2679 0.0036 106.6427);
   --card-foreground: oklch(0.9818 0.0054 95.0986);
-  --popover: oklch(0.3085 0.0035 106.6039);
+  --popover: color-mix(in oklab, var(--background), var(--foreground) 4%);
   --popover-foreground: oklch(0.9211 0.004 106.4781);
   --primary: oklch(0.6724 0.1308 38.7559);
   --primary-foreground: oklch(1 0 0);
