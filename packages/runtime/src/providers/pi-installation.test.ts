@@ -3,6 +3,64 @@ import { mkdtemp, mkdir, writeFile, chmod, symlink, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { resolvePiInstallation } from './pi-installation.ts';
+import { resolveProviderLaunch } from '../provider-command.ts';
+import { execFileSync } from 'node:child_process';
+
+test.skipIf(process.platform !== 'win32')(
+  'Windows npm Pi resolves its own modules and launches the CLI directly with literal arguments',
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), 'hearth pi windows '));
+    const installation = join(root, 'node_modules', '@earendil-works', 'pi-coding-agent');
+    try {
+      await mkdir(installation, { recursive: true });
+      await writeFile(join(root, 'pi'), '#!/bin/sh\nexit 1\n');
+      await writeFile(join(root, 'pi.cmd'), '@echo off\r\nexit /b 1\r\n');
+      await writeFile(
+        join(installation, 'package.json'),
+        JSON.stringify({
+          name: '@earendil-works/pi-coding-agent',
+          version: '1.2.0',
+          bin: { pi: 'dist/cli.js' },
+        }),
+      );
+      for (const file of [
+        'dist/cli.js',
+        'dist/index.js',
+        'dist/core/session-manager.js',
+        'dist/core/auth-storage.js',
+        'dist/extensions/mcp/config.js',
+        'dist/extensions/mcp/index.js',
+        'dist/extensions/mcp/oauth.js',
+      ]) {
+        await mkdir(join(installation, file, '..'), { recursive: true });
+        await writeFile(
+          join(installation, file),
+          'console.log(JSON.stringify(process.argv.slice(2)))',
+        );
+      }
+      const env = { ...process.env };
+      const pathKey = Object.keys(env).find((key) => key.toUpperCase() === 'PATH')!;
+      const path = env[pathKey];
+      delete env[pathKey];
+      env.Path = `${root};${path}`;
+      expect(await resolvePiInstallation('pi', env)).toBe(installation);
+      expect(await resolvePiInstallation(join(root, 'pi.cmd'), env)).toBe(installation);
+      const launch = await resolveProviderLaunch('pi', '@earendil-works/pi-coding-agent', env);
+      const args = ['with spaces', '&echo injected', '"quoted"'];
+      expect(
+        JSON.parse(
+          execFileSync(launch.command, [...launch.args, ...args], {
+            env,
+            encoding: 'utf8',
+            windowsHide: true,
+          }),
+        ),
+      ).toEqual(args);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
 
 test('Pi installation resolution follows only the chosen CLI and rechecks upgrades', async () => {
   const root = await mkdtemp(join(tmpdir(), 'hearth-pi-install-'));

@@ -192,7 +192,9 @@ export function ProviderModelEffortPicker({
     ? value
       ? t('settings.providers.titleModelUnavailable', { model: value.model })
       : defaultOption.label
-    : undefined;
+    : catalog.models.some((item) => !item.hidden)
+      ? t('chatComposer.selectModel')
+      : t('settings.providers.noModels');
 
   const trigger = (
     <ProviderModelTriggerButton

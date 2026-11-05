@@ -2,6 +2,41 @@ import { expect, test } from 'bun:test';
 import { ProviderInstanceConfigSchema } from '@hearth/contracts';
 
 import { runCommandResult } from './shared';
+import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+test.skipIf(process.platform !== 'win32')(
+  'installed Windows CLI shims are probed for every Provider without interpreting arguments as commands',
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), 'hearth provider probe '));
+    try {
+      await writeFile(
+        join(root, 'probe.cjs'),
+        'console.log(JSON.stringify(process.argv.slice(2)))',
+      );
+      await writeFile(
+        join(root, 'agent.cmd'),
+        `@echo off\r\n"${process.execPath}" "%~dp0probe.cjs" %*\r\n`,
+      );
+      const args = ['--version', 'with spaces', 'a&echo injected', '(parentheses)', '"quoted"'];
+      for (const kind of ['codex', 'claude', 'opencode', 'pi'] as const) {
+        const result = await runCommandResult(
+          'agent',
+          args,
+          config(kind),
+          AbortSignal.timeout(5000),
+          root,
+          { PATH: root },
+        );
+        expect(result.exitCode).toBe(0);
+        expect(JSON.parse(result.stdout)).toEqual(args);
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
 
 function config(kind: 'codex' | 'claude' | 'opencode' | 'pi', bindings = {}) {
   return ProviderInstanceConfigSchema.parse({

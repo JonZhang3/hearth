@@ -260,6 +260,7 @@ export function ProviderModelPicker({
   collisionBoundaryRef,
   onChange,
 }: ProviderModelPickerProps) {
+  const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const catalog = useProviderModelCatalog(entries, value);
@@ -280,6 +281,11 @@ export function ProviderModelPicker({
     <ProviderModelTriggerButton
       ref={triggerRef}
       selected={catalog.selected}
+      emptyLabel={
+        catalog.models.some((item) => !item.hidden)
+          ? t('chatComposer.selectModel')
+          : t('settings.providers.noModels')
+      }
       ariaLabel={ariaLabel}
       disabled={disabled}
       presentation={presentation}

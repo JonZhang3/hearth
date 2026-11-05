@@ -45,6 +45,24 @@ function session(provider: ProviderSession['provider']): ProviderSession {
 }
 
 describe('provider regression coverage', () => {
+  test('missing Pi offers installation, while an installed Pi with failed discovery remains installed', async () => {
+    const missing = new PiAdapter({
+      ...config('pi'),
+      binaryPath: join(tmpdir(), `missing-pi-${randomUUID()}`),
+    });
+    const absent = await missing.probe(AbortSignal.timeout(5000));
+    expect(absent.installed).toBe(false);
+    expect(absent.status).toBe('unavailable');
+    const broken = new PiAdapter({ ...config('pi'), binaryPath: process.execPath });
+    (broken as any).discoverModels = async () => {
+      throw new Error('bridge unavailable');
+    };
+    const installed = await broken.probe(AbortSignal.timeout(5000));
+    expect(installed.installed).toBe(true);
+    expect(installed.status).toBe('error');
+    expect(installed.version).toBeTruthy();
+    expect(installed.message).toContain('bridge unavailable');
+  });
   for (const failFork of [false, true]) {
     test(`Codex fork ${failFork ? 'failure closes only the child client' : 'keeps one writer per session across independent clients'}`, async () => {
       const adapter = new CodexAdapter(config('codex')) as any;

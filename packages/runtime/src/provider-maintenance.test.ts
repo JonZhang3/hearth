@@ -13,6 +13,48 @@ async function executable(path: string): Promise<string> {
 }
 
 describe('Provider maintenance resolution', () => {
+  test.skipIf(process.platform !== 'win32')(
+    'confirmed installation executes npm.cmd from the selected PATH and reports failures',
+    async () => {
+      const root = await mkdtemp(join(tmpdir(), 'hearth npm install '));
+      const previous = process.env.HEARTH_TEST_NPM_PATH;
+      process.env.HEARTH_TEST_NPM_PATH = root;
+      try {
+        const config = ProviderInstanceConfigSchema.parse({
+          instanceId: 'opencode',
+          kind: 'opencode',
+          displayName: 'OpenCode',
+          enabled: true,
+          binaryPath: 'opencode',
+          environmentVariables: { PATH: 'HEARTH_TEST_NPM_PATH' },
+        });
+        const manager = new ProviderMaintenanceManager(() => config);
+        await writeFile(
+          join(root, 'npm.cmd'),
+          '@echo off\r\necho %~1 %~2 %~3\r\necho %APPDATA%\r\n',
+        );
+        const input = {
+          instanceId: config.instanceId,
+          action: 'install' as const,
+          methodId: 'install-npm-global',
+        };
+        const preview = await manager.prepare(input);
+        expect((await manager.execute(preview.resolutionId)).stdout.trim()).toBe(
+          `install --global opencode-ai\r\n${process.env.APPDATA}`,
+        );
+        await writeFile(
+          join(root, 'npm.cmd'),
+          '@echo off\r\necho installation denied 1>&2\r\nexit /b 7\r\n',
+        );
+        const failed = await manager.prepare(input);
+        await expect(manager.execute(failed.resolutionId)).rejects.toThrow('installation denied');
+      } finally {
+        if (previous === undefined) delete process.env.HEARTH_TEST_NPM_PATH;
+        else process.env.HEARTH_TEST_NPM_PATH = previous;
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
   test('resolves only allowlisted method identifiers into fixed commands', async () => {
     const root = await mkdtemp(join(tmpdir(), 'hearth-codex-standalone-'));
     try {

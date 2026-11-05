@@ -252,14 +252,14 @@ export class PiAdapter implements ProviderAdapter {
 
   async probe(signal: AbortSignal): Promise<ProviderSnapshot> {
     const checkedAt = now();
+    let installed = false;
+    let version: string | null = null;
     try {
       if (signal.aborted) throw signal.reason;
-      const [models, version] = await Promise.all([
-        this.discoverModels(signal),
-        runCommand(this.config.binaryPath, ['--version'], this.config, signal)
-          .then(({ stdout, stderr }) => stdout.trim() || stderr.trim() || null)
-          .catch(() => null),
-      ]);
+      const output = await runCommand(this.config.binaryPath, ['--version'], this.config, signal);
+      installed = true;
+      version = output.stdout.trim() || output.stderr.trim() || null;
+      const models = await this.discoverModels(signal);
       return {
         instanceId: this.config.instanceId,
         kind: 'pi',
@@ -285,10 +285,10 @@ export class PiAdapter implements ProviderAdapter {
         instanceId: this.config.instanceId,
         kind: 'pi',
         displayName: this.config.displayName,
-        status: 'error',
-        installed: true,
+        status: installed ? 'error' : 'unavailable',
+        installed,
         auth: { status: 'not_required' },
-        version: null,
+        version,
         models: [],
         capabilities: this.capabilities,
         supportsPlan: false,

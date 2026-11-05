@@ -224,6 +224,7 @@ export class ProviderRegistry {
   private readonly settledAdapterGenerations = new Map<ProviderInstanceId, number>();
   private readonly verifiedAdapterGenerations = new Map<ProviderInstanceId, number>();
   private readonly maintenance: ProviderMaintenanceManager;
+  private readonly maintainingInstances = new Map<ProviderInstanceId, number>();
   private readonly backgroundPolicy = new ProviderBackgroundPolicy();
   readonly plugins: PluginRegistry;
   private readonly skills: SkillCatalog;
@@ -886,8 +887,36 @@ export class ProviderRegistry {
   }
 
   async executeMaintenance(resolutionId: ProviderMaintenanceResolutionId) {
-    const result = await this.maintenance.execute(resolutionId);
-    await this.refresh(result.instanceId);
+    let maintainingId: ProviderInstanceId | undefined;
+    let snapshots: ProviderSnapshot[] = [];
+    const result = await this.maintenance
+      .execute(resolutionId, (instanceId) => {
+        maintainingId = instanceId;
+        this.maintainingInstances.set(
+          instanceId,
+          (this.maintainingInstances.get(instanceId) ?? 0) + 1,
+        );
+        // Discard probes that started before the installer began replacing CLI files.
+        this.invalidateProbe(instanceId);
+      })
+      .finally(async () => {
+        if (!maintainingId) return;
+        const remaining = (this.maintainingInstances.get(maintainingId) ?? 1) - 1;
+        if (remaining) this.maintainingInstances.set(maintainingId, remaining);
+        else this.maintainingInstances.delete(maintainingId);
+        // Reconcile the final files on both success and failure; never keep a transient probe.
+        snapshots = await this.refresh(maintainingId).catch(() => []);
+      });
+    const snapshot = snapshots.find((entry) => entry.instanceId === result.instanceId);
+    // A full readiness probe can time out after the CLI starts. Only a confirmed
+    // unavailable snapshot establishes that installation did not make it launchable.
+    if (result.action === 'install' && snapshot?.status === 'unavailable' && !snapshot.installed)
+      throw new HearthRuntimeError(
+        'PROVIDER_MAINTENANCE_FAILED',
+        'The installer completed, but the configured Provider executable is still unavailable. Check the installation directory, PATH, and configured executable path.',
+        true,
+        snapshot?.kind,
+      );
     if (this.getApplicationSettings().checkForUpdates)
       await this.refreshMaintenance(result.instanceId);
     return result;
@@ -1084,6 +1113,8 @@ export class ProviderRegistry {
   /** Probes one adapter while converting failures into an isolated status snapshot. */
   private async probeAdapter(adapter: ProviderAdapter): Promise<ProviderSnapshot> {
     const instanceId = adapter.config.instanceId;
+    if (this.maintainingInstances.has(instanceId))
+      return this.snapshots.get(instanceId) ?? this.checkingSnapshot(adapter.config);
     if (!this.adapterGenerations.has(instanceId)) this.advanceAdapterGeneration(instanceId);
     const current = this.probeTasks.get(instanceId);
     if (current?.adapter === adapter) return current.task;

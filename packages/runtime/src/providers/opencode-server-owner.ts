@@ -4,6 +4,7 @@ import type { ProviderInstanceConfig } from '@hearth/contracts';
 import type { InternalProcessRegistry } from '../internal-process-registry.ts';
 import { ProcessSupervisor } from '../process-supervisor.ts';
 import { providerEnvironment } from './shared.ts';
+import { resolveProviderLaunch } from '../provider-command.ts';
 
 export interface OpenCodeServer {
   url: string;
@@ -146,11 +147,14 @@ export class OpenCodeServerOwner {
   private async startOwnedServer(): Promise<OpenCodeServer> {
     const port = await this.reservePort();
     if (this.disposed) throw new Error('OpenCode server owner was disposed during startup.');
+    const env = providerEnvironment(this.config, this.environmentOverrides);
+    const launch = await resolveProviderLaunch(this.config.binaryPath, 'opencode-ai', env);
+    if (this.disposed) throw new Error('OpenCode server owner was disposed during startup.');
     const child = this.supervisor.spawn(
-      this.config.binaryPath,
-      ['serve', '--hostname=127.0.0.1', `--port=${port}`],
+      launch.command,
+      [...launch.args, 'serve', '--hostname=127.0.0.1', `--port=${port}`],
       {
-        env: providerEnvironment(this.config, this.environmentOverrides),
+        env,
         stdio: ['ignore', 'pipe', 'pipe'],
       },
     );

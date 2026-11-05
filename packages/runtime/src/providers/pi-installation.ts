@@ -1,6 +1,6 @@
-import { access, readFile, realpath } from 'node:fs/promises';
-import { constants } from 'node:fs';
-import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
+import { access, readFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { resolveProviderExecutable } from '../provider-command.ts';
 
 /** Resolve only the selected executable's installation. Never search Hearth's dependencies. */
 export async function resolvePiInstallation(
@@ -8,30 +8,12 @@ export async function resolvePiInstallation(
   env: NodeJS.ProcessEnv,
   cwd = process.cwd(),
 ): Promise<string> {
-  const candidates =
-    isAbsolute(binary) || binary.includes('/') || binary.includes('\\')
-      ? [resolve(cwd, binary)]
-      : (env.PATH ?? '')
-          .split(delimiter)
-          .flatMap((directory) =>
-            process.platform === 'win32'
-              ? [resolve(cwd, directory, binary), resolve(cwd, directory, `${binary}.cmd`)]
-              : [resolve(cwd, directory, binary)],
-          );
-  let executable: string | undefined;
-  for (const candidate of candidates) {
-    try {
-      await access(candidate, constants.X_OK);
-      executable = await realpath(candidate);
-      break;
-    } catch {
-      /* Try the next PATH entry. */
-    }
-  }
+  const selected = await resolveProviderExecutable(binary, env, cwd);
+  const executable = selected?.realPath;
   if (!executable) throw new Error(`Pi CLI executable is unavailable: ${binary}`);
   let directory = dirname(executable);
   // npm's Windows shim points to the adjacent installation, without a global fallback.
-  if (executable.endsWith('.cmd'))
+  if (/\.(?:cmd|bat)$/i.test(executable))
     directory = join(directory, 'node_modules', '@earendil-works', 'pi-coding-agent');
   for (;;) {
     const manifest = await readFile(join(directory, 'package.json'), 'utf8')

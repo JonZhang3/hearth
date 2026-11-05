@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { spawn } from 'cross-spawn';
 import { randomUUID } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readlinkSync, symlinkSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -302,7 +302,7 @@ export interface CommandResult {
   exitCode: number;
 }
 
-/** Runs a short CLI probe without invoking a shell and preserves structured output from non-zero exits. */
+/** Runs a short CLI probe with platform shim support and preserves structured output from non-zero exits. */
 export function runCommandResult(
   command: string,
   args: ReadonlyArray<string>,
@@ -316,6 +316,7 @@ export function runCommandResult(
       cwd,
       env: providerEnvironment(config, environmentOverrides),
       stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
       signal,
     });
     let stdout = '';

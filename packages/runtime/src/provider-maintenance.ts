@@ -1,16 +1,20 @@
-import { execFile, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
+import {
+  execProviderCommand,
+  resolveProviderExecutable as resolveExecutable,
+} from './provider-command.ts';
 import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { access, readFile, realpath } from 'node:fs/promises';
+import { access, readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
-import { promisify } from 'node:util';
+import { dirname, join, resolve } from 'node:path';
 
 import {
   ProviderMaintenancePreviewSchema,
   ProviderMaintenanceResolutionIdSchema,
   ProviderMaintenanceResultSchema,
   type ProviderInstanceConfig,
+  type ProviderInstanceId,
   type ProviderMaintenanceAction,
   type ProviderMaintenanceInfo,
   type ProviderMaintenancePrepareInput,
@@ -20,7 +24,6 @@ import {
 import { HearthRuntimeError } from './errors.ts';
 import { expandHome, providerEnvironment } from './providers/shared.ts';
 
-const execFileAsync = promisify(execFile);
 const RESOLUTION_TTL_MS = 60_000;
 const MAINTENANCE_TIMEOUT_MS = 10 * 60_000;
 const MAINTENANCE_OUTPUT_LIMIT = 10 * 1024;
@@ -304,7 +307,10 @@ export class ProviderMaintenanceManager {
   }
 
   /** Revalidates and executes one confirmed maintenance resolution exactly once. */
-  async execute(resolutionId: ProviderMaintenanceResolutionId) {
+  async execute(
+    resolutionId: ProviderMaintenanceResolutionId,
+    onStart?: (instanceId: ProviderInstanceId) => void,
+  ) {
     const resolution = this.resolutions.get(resolutionId);
     this.resolutions.delete(resolutionId);
     if (!resolution || resolution.expiresAt < Date.now())
@@ -328,6 +334,7 @@ export class ProviderMaintenanceManager {
         'PROVIDER_DISABLED',
         'Enable the Provider before running maintenance.',
       );
+    onStart?.(config.instanceId);
     let command = resolution.command;
     if (resolution.input.action === 'update') {
       const currentCommand = await this.resolveUpdateCommand(config);
@@ -343,7 +350,7 @@ export class ProviderMaintenanceManager {
       try {
         return command.scriptUrl
           ? await this.executeInstallerScript(command, config)
-          : await execFileAsync(command.command, [...command.args], {
+          : await execProviderCommand(command.command, [...command.args], {
               env: providerEnvironment(config, command.environment),
               timeout: MAINTENANCE_TIMEOUT_MS,
               maxBuffer: MAINTENANCE_OUTPUT_LIMIT,
@@ -709,35 +716,6 @@ export class ProviderMaintenanceManager {
   }
 }
 
-async function resolveExecutable(
-  command: string,
-  environment: NodeJS.ProcessEnv,
-): Promise<ResolvedExecutable | null> {
-  if (isAbsolute(command)) {
-    const resolvedPath = resolve(command);
-    try {
-      await access(resolvedPath, process.platform === 'win32' ? constants.F_OK : constants.X_OK);
-      return { resolvedPath, realPath: await realpath(resolvedPath) };
-    } catch {
-      return null;
-    }
-  }
-  const extensions =
-    process.platform === 'win32' ? (environment.PATHEXT ?? '.EXE;.CMD;.BAT').split(';') : [''];
-  for (const directory of (environment.PATH ?? '').split(delimiter).filter(Boolean)) {
-    for (const extension of extensions) {
-      const candidate = join(directory, `${command}${extension}`);
-      try {
-        await access(candidate, process.platform === 'win32' ? constants.F_OK : constants.X_OK);
-        return { resolvedPath: resolve(candidate), realPath: await realpath(candidate) };
-      } catch {
-        /* Continue through PATH in launch order. */
-      }
-    }
-  }
-  return null;
-}
-
 function normalizeCommandPath(value: string): string {
   return value.replaceAll('\\', '/').replace(/\/+$/, '').toLowerCase();
 }
@@ -858,7 +836,7 @@ async function probeCommand(
   args: string[],
   config: ProviderInstanceConfig,
 ): Promise<string> {
-  const result = await execFileAsync(command, args, {
+  const result = await execProviderCommand(command, args, {
     env: providerEnvironment(config),
     timeout: DISCOVERY_TIMEOUT_MS,
     maxBuffer: MAINTENANCE_OUTPUT_LIMIT,

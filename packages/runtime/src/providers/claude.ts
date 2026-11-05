@@ -1,3 +1,4 @@
+import { resolveProviderLaunch } from '../provider-command.ts';
 import { claudeTaskListUpdate } from './claude-task-list';
 import { claudeSessionTitle } from './claude-session-title.ts';
 import type { ChatPlugins } from '../chat-plugins.ts';
@@ -588,6 +589,8 @@ export class ClaudeAdapter implements ProviderAdapter {
       ...(autoMode ? (['claude-auto'] as const) : []),
       'claude-bypass',
     ] as const;
+    let installed = false;
+    let version: string | null = null;
     try {
       const output = await runCommand(
         this.config.binaryPath,
@@ -597,6 +600,8 @@ export class ClaudeAdapter implements ProviderAdapter {
         undefined,
         this.environmentOverrides,
       );
+      installed = true;
+      version = output.stdout.trim() || output.stderr.trim() || null;
       const authEvidence = parseClaudeAuthStatus(
         await runCommandResult(
           this.config.binaryPath,
@@ -607,7 +612,6 @@ export class ClaudeAdapter implements ProviderAdapter {
           this.environmentOverrides,
         ),
       );
-      const version = output.stdout.trim() || output.stderr.trim() || null;
       if (authEvidence.status === 'unauthenticated') {
         this.fastModeModelIds.clear();
         return {
@@ -674,10 +678,10 @@ export class ClaudeAdapter implements ProviderAdapter {
         instanceId: this.config.instanceId,
         kind: 'claude',
         displayName: this.config.displayName,
-        status: 'unavailable',
-        installed: false,
+        status: installed ? 'error' : 'unavailable',
+        installed,
         auth: { status: 'unknown' },
-        version: null,
+        version,
         models: [],
         capabilities: this.capabilities,
         supportsPlan: true,
@@ -745,7 +749,14 @@ export class ClaudeAdapter implements ProviderAdapter {
         options: {
           cwd,
           ...(processObserver ? { spawnClaudeCodeProcess: processObserver.spawn } : {}),
-          pathToClaudeCodeExecutable: this.config.binaryPath,
+          pathToClaudeCodeExecutable:
+            (
+              await resolveProviderLaunch(
+                this.config.binaryPath,
+                '@anthropic-ai/claude-code',
+                providerEnvironment(this.config, this.environmentOverrides),
+              )
+            ).args[0] ?? this.config.binaryPath,
           env: providerEnvironment(this.config, this.environmentOverrides),
           settingSources: ['user', 'project', 'local'],
           persistSession: false,
@@ -879,7 +890,14 @@ export class ClaudeAdapter implements ProviderAdapter {
             ? { plugins: pluginPaths.map((path) => ({ type: 'local' as const, path })) }
             : {}),
           ...(processObserver ? { spawnClaudeCodeProcess: processObserver.spawn } : {}),
-          pathToClaudeCodeExecutable: this.config.binaryPath,
+          pathToClaudeCodeExecutable:
+            (
+              await resolveProviderLaunch(
+                this.config.binaryPath,
+                '@anthropic-ai/claude-code',
+                providerEnvironment(this.config, this.environmentOverrides),
+              )
+            ).args[0] ?? this.config.binaryPath,
           env: {
             ...providerEnvironment(this.config, this.environmentOverrides),
             // Chat owns its client identity; prevent the SDK from assigning its default label.

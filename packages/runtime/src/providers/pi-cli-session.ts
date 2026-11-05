@@ -5,6 +5,7 @@ import { providerEnvironment } from './shared.ts';
 import { PiRpcClient } from './pi-rpc.ts';
 import { createPiBridge, PI_BRIDGE_VERSION } from './pi-bridge.ts';
 import { resolvePiInstallation } from './pi-installation.ts';
+import { resolveProviderLaunch } from '../provider-command.ts';
 
 /** CLI-owned session. No Pi code or types are loaded into Hearth. */
 export async function createPiCliSession(options: {
@@ -28,6 +29,12 @@ export async function createPiCliSession(options: {
     PI_SKIP_VERSION_CHECK: '1',
   };
   const installation = await resolvePiInstallation(options.config.binaryPath, env, options.cwd);
+  const launch = await resolveProviderLaunch(
+    options.config.binaryPath,
+    '@earendil-works/pi-coding-agent',
+    env,
+    options.cwd,
+  );
   const bridge = await createPiBridge({
     installation,
     agentDir: options.agentDir,
@@ -36,8 +43,9 @@ export async function createPiCliSession(options: {
     skipStartupHooks: options.query === 'resources',
   });
   const rpc = new PiRpcClient(
-    options.config.binaryPath,
+    launch.command,
     [
+      ...launch.args,
       ...(options.pluginArgs ?? []),
       '--mode',
       'rpc',

@@ -23,6 +23,138 @@ const TEXT_GENERATION_CONFIG = ProviderInstanceConfigSchema.parse({
   binaryPath: 'codex',
 });
 
+test('installation rejects a confirmed missing CLI without treating an inconclusive readiness probe as installation failure', async () => {
+  const registry = createTextGenerationRegistry({
+    config: TEXT_GENERATION_CONFIG,
+  } as ProviderAdapter);
+  const result = {
+    instanceId: TEXT_GENERATION_CONFIG.instanceId,
+    action: 'install' as const,
+    stdout: '',
+    stderr: '',
+  };
+  const execute = spyOn((registry as any).maintenance, 'execute').mockImplementation(
+    async (_resolutionId: string, onStart: (instanceId: ProviderInstanceId) => void) => {
+      onStart(result.instanceId);
+      return result;
+    },
+  );
+  const refresh = spyOn(registry, 'refresh').mockResolvedValue([
+    {
+      instanceId: result.instanceId,
+      kind: 'codex',
+      installed: false,
+      status: 'unavailable',
+    } as any,
+  ]);
+  const settings = spyOn(registry, 'getApplicationSettings').mockReturnValue(
+    ProviderApplicationSettingsSchema.parse({ checkForUpdates: false }),
+  );
+  try {
+    await expect(registry.executeMaintenance('test-resolution' as never)).rejects.toThrow(
+      'configured Provider executable is still unavailable',
+    );
+    refresh.mockResolvedValue([
+      {
+        instanceId: result.instanceId,
+        kind: 'codex',
+        installed: false,
+        status: 'error',
+        message: 'Provider probe timed out.',
+      } as any,
+    ]);
+    await expect(registry.executeMaintenance('test-resolution' as never)).resolves.toEqual(result);
+    refresh.mockResolvedValue([
+      {
+        instanceId: result.instanceId,
+        kind: 'codex',
+        installed: true,
+        status: 'unauthenticated',
+      } as any,
+    ]);
+    await expect(registry.executeMaintenance('test-resolution' as never)).resolves.toEqual(result);
+  } finally {
+    execute.mockRestore();
+    refresh.mockRestore();
+    settings.mockRestore();
+  }
+});
+
+test('maintenance preserves the last installed state during file replacement and reconciles success or failure', async () => {
+  for (const fail of [false, true]) {
+    let finishProbe!: (value: any) => void;
+    const oldProbe = new Promise<any>((resolve) => {
+      finishProbe = resolve;
+    });
+    let finishUpdate!: () => void;
+    const updating = new Promise<void>((resolve) => {
+      finishUpdate = resolve;
+    });
+    let firstProbe = true;
+    let finalSnapshot: any;
+    const adapter = {
+      config: TEXT_GENERATION_CONFIG,
+      kind: 'codex',
+      capabilities: { provider: 'codex', resume: true, features: [] },
+      probe: async () => {
+        if (firstProbe) {
+          firstProbe = false;
+          return oldProbe;
+        }
+        return finalSnapshot;
+      },
+    } as unknown as ProviderAdapter;
+    const registry = createTextGenerationRegistry(adapter);
+    const internal = registry as any;
+    const original = internal.snapshots.get(TEXT_GENERATION_CONFIG.instanceId);
+    finalSnapshot = { ...original, version: fail ? '1.0.0' : '2.0.0' };
+    const published: any[] = [];
+    internal.eventBus = { publish: (event: any) => published.push(event) };
+    internal.storage.getProviderApplicationSettings = () =>
+      ProviderApplicationSettingsSchema.parse({
+        checkForUpdates: false,
+        defaultChatModel: { instanceId: 'codex', model: 'gpt-5' },
+        commitMessageModel: { instanceId: 'codex', model: 'gpt-5' },
+      });
+    const execute = spyOn(internal.maintenance, 'execute').mockImplementation(
+      async (_id: string, onStart: (instanceId: ProviderInstanceId) => void) => {
+        onStart(TEXT_GENERATION_CONFIG.instanceId);
+        await updating;
+        if (fail) throw new Error('update failed');
+        return {
+          instanceId: TEXT_GENERATION_CONFIG.instanceId,
+          action: 'update',
+          stdout: '',
+          stderr: '',
+        };
+      },
+    );
+    try {
+      const stale = registry.refresh(TEXT_GENERATION_CONFIG.instanceId);
+      const maintenance = registry.executeMaintenance('test-resolution' as never);
+      const outcome = maintenance.then(
+        () => 'success',
+        (error: Error) => error.message,
+      );
+      expect((await registry.refresh(TEXT_GENERATION_CONFIG.instanceId))[0]).toEqual(original);
+      finishProbe({ ...original, installed: false, status: 'unavailable', models: [] });
+      await stale;
+      expect(internal.snapshots.get(TEXT_GENERATION_CONFIG.instanceId)).toEqual(original);
+      expect(published).toEqual([]);
+      finishUpdate();
+      expect(await outcome).toBe(fail ? 'update failed' : 'success');
+      expect(internal.snapshots.get(TEXT_GENERATION_CONFIG.instanceId).version).toBe(
+        finalSnapshot.version,
+      );
+      expect(published.some((event) => event.payload.snapshot.installed === false)).toBe(false);
+    } finally {
+      finishProbe(original);
+      finishUpdate();
+      execute.mockRestore();
+    }
+  }
+});
+
 test('routes Codex live limits by adapter ownership instead of the selected or reported account', async () => {
   const accountId = ProviderAccountIdSchema.parse('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
   const event: ProviderRuntimeEvent = {
