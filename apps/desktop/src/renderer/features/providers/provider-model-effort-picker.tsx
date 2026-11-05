@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -15,7 +16,15 @@ import {
   ZapIcon,
 } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
-import { AnimatePresence, motion, useAnimate, useIsPresent, useReducedMotion } from 'motion/react';
+import {
+  AnimatePresence,
+  animate,
+  motion,
+  useAnimate,
+  useIsPresent,
+  useMotionValue,
+  useReducedMotion,
+} from 'motion/react';
 import type { ModelSelection, ProviderSettingsEntry } from '@hearth/contracts';
 import {
   getFastMode,
@@ -350,21 +359,35 @@ function PickerScreenTransition({
   }
   const direction = depthRef.current.direction;
   const innerRef = useRef<HTMLDivElement>(null);
-  const [height, setHeight] = useState<number | 'auto'>('auto');
-  useEffect(() => {
+  const height = useMotionValue<number | string>('auto');
+  const measurement = useRef<{ screenKey: string; height: number } | null>(null);
+  useLayoutEffect(() => {
     const inner = innerRef.current;
     if (!inner) return;
-    const observer = new ResizeObserver(() => setHeight(inner.offsetHeight));
+    let animation: ReturnType<typeof animate> | undefined;
+    const measure = (force = false) => {
+      const nextHeight = inner.offsetHeight;
+      const previous = measurement.current;
+      measurement.current = { screenKey, height: nextHeight };
+      if (!force && previous?.height === nextHeight) return;
+      animation?.stop();
+      if (previous && previous.screenKey !== screenKey && !reduce)
+        animation = animate(height, nextHeight, SPRING_LAYOUT);
+      else
+        // First layout must not interpolate from `auto` while the outer panel is scaling.
+        height.jump(nextHeight);
+    };
+    // Cleanup may have stopped the previous animation before it reached this same target.
+    measure(true);
+    const observer = new ResizeObserver(() => measure());
     observer.observe(inner);
-    return () => observer.disconnect();
-  }, []);
+    return () => {
+      observer.disconnect();
+      animation?.stop();
+    };
+  }, [height, reduce, screenKey]);
   return (
-    <motion.div
-      className="overflow-hidden"
-      initial={false}
-      animate={{ height }}
-      transition={reduce ? { duration: 0 } : SPRING_LAYOUT}
-    >
+    <motion.div className="overflow-hidden" style={{ height }}>
       <div ref={innerRef} className="relative">
         <AnimatePresence mode="popLayout" initial={false} custom={direction}>
           <motion.div
