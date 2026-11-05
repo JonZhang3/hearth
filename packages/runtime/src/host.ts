@@ -788,7 +788,9 @@ export class RuntimeHost {
           );
           const blockers = [
             ...new Set([
-              ...inspection.blockers,
+              ...inspection.blockers.filter(
+                (blocker) => request.params.deleteWorktree || blocker !== 'dirty-files',
+              ),
               ...this.removalBlockers([request.params.workspaceId]),
             ]),
           ];
@@ -803,6 +805,7 @@ export class RuntimeHost {
           const branchResult = await this.worktrees.removeWorkspace(
             request.params.workspaceId,
             request.params.deleteBranch,
+            request.params.deleteWorktree,
           );
           await this.files.closeWorkspaceResources([request.params.workspaceId]);
           this.sessions.forgetWorkspaces([request.params.workspaceId]);

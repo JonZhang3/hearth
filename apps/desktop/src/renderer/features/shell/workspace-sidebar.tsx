@@ -126,7 +126,7 @@ import {
   type RefObject,
   type ReactNode,
 } from 'react';
-import { useTranslation } from 'react-i18next';
+import { Trans, useTranslation } from 'react-i18next';
 import { useShallow } from 'zustand/react/shallow';
 import { useAppStore, workspaceAgentSummaryKey } from '../../store/app-store';
 import { withSshAuthentication } from '../../store/ssh-workspace-state';
@@ -1339,6 +1339,7 @@ function WorkspaceSidebarContent({
     workspace: Workspace;
     inspection?: WorkspaceRemoveInspection;
   }>();
+  const [deleteWorktree, setDeleteWorktree] = useState(false);
   const [deleteBranch, setDeleteBranch] = useState(false);
   const [managementBusy, setManagementBusy] = useState(false);
   const [managementError, setManagementError] = useState<string>();
@@ -1495,6 +1496,8 @@ function WorkspaceSidebarContent({
   /** Loads Git and live Runtime blockers before Workspace removal confirmation. */
   const openWorkspaceRemove = async (workspace: Workspace): Promise<void> => {
     const request = ++workspaceRemovalRequest.current;
+    setDeleteWorktree(false);
+    setDeleteBranch(false);
     setRemoveWorkspaceState({ workspace });
     setManagementError(undefined);
     try {
@@ -1509,7 +1512,6 @@ function WorkspaceSidebarContent({
           : await window.hearth.inspectWorkspaceRemoval(workspace.id);
       if (request !== workspaceRemovalRequest.current) return;
       setRemoveWorkspaceState({ workspace, inspection });
-      setDeleteBranch(inspection.mergeStatus === 'merged');
     } catch (error) {
       if (request === workspaceRemovalRequest.current)
         toast.error(userErrorMessage(error, 'userErrors.project'));
@@ -1814,7 +1816,9 @@ function WorkspaceSidebarContent({
       (binding) =>
         binding.id === removeWorkspaceState?.workspace.bindingId && binding.host.kind === 'ssh',
     );
-  const workspaceRemovalBlockers = removeWorkspaceState?.inspection?.blockers ?? [];
+  const workspaceRemovalBlockers = (removeWorkspaceState?.inspection?.blockers ?? []).filter(
+    (blocker) => remoteRemovalBinding || deleteWorktree || blocker !== 'dirty-files',
+  );
   const projectRemovalBlockers = removeProjectState?.inspection?.blockers ?? [];
 
   return (
@@ -2444,37 +2448,57 @@ function WorkspaceSidebarContent({
                   : t('navigation.removeWorkspace')}
               </AlertDialogTitle>
               <AlertDialogDescription>
-                {remoteRemovalBinding
-                  ? t('navigation.detachWorkspaceDescription')
-                  : removeWorkspaceState?.inspection
-                    ? t('navigation.removeWorkspace')
-                    : t('navigation.inspectingRemoval')}
+                {remoteRemovalBinding ? (
+                  t('navigation.detachWorkspaceDescription')
+                ) : (
+                  <Trans
+                    t={t}
+                    i18nKey={
+                      deleteWorktree
+                        ? 'navigation.removeWorkspaceDeleteDescription'
+                        : 'navigation.removeWorkspaceDescription'
+                    }
+                    components={{
+                      workspaceName: (
+                        <strong className="font-semibold text-foreground">
+                          {removeWorkspaceState
+                            ? (removeWorkspaceState.workspace.displayName ??
+                              resolveWorkspaceSourceName(
+                                removeWorkspaceState.workspace,
+                                t('navigation.folder'),
+                              ))
+                            : ''}
+                        </strong>
+                      ),
+                    }}
+                  />
+                )}
               </AlertDialogDescription>
             </AlertDialogHeader>
-            {remoteRemovalBinding ? (
-              <p className="break-all text-muted-foreground">
-                {remoteRemovalBinding.label} · {removeWorkspaceState?.workspace.path}
+            {!remoteRemovalBinding && !removeWorkspaceState?.inspection ? (
+              <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+                <Spinner className="size-4" />
+                {t('navigation.inspectingRemoval')}
               </p>
-            ) : removeWorkspaceState?.inspection ? (
-              <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-sm">
-                <dt className="text-muted-foreground">{t('navigation.workspacePath')}</dt>
-                <dd className="truncate" title={removeWorkspaceState.inspection.path}>
-                  {removeWorkspaceState.inspection.path}
-                </dd>
-                <dt className="text-muted-foreground">{t('navigation.branchName')}</dt>
-                <dd className="truncate">{removeWorkspaceState.inspection.branch ?? '—'}</dd>
-                <dt className="text-muted-foreground">{t('navigation.defaultBase')}</dt>
-                <dd className="truncate">
-                  {removeWorkspaceState.inspection.defaultBaseRef ?? '—'}
-                </dd>
-                <dt className="text-muted-foreground">{t('navigation.mergeStatus')}</dt>
-                <dd>{removeWorkspaceState.inspection.mergeStatus}</dd>
-              </dl>
+            ) : null}
+            {!remoteRemovalBinding && removeWorkspaceState?.inspection ? (
+              <label className="flex cursor-pointer items-center gap-3 text-sm">
+                <Checkbox
+                  checked={deleteWorktree}
+                  disabled={managementBusy}
+                  onCheckedChange={(checked) => {
+                    setDeleteWorktree(checked === true);
+                    if (checked !== true) setDeleteBranch(false);
+                  }}
+                />
+                <span>{t('navigation.deleteWorktreeDirectory')}</span>
+              </label>
             ) : null}
             {!remoteRemovalBinding && removeWorkspaceState?.inspection?.branch ? (
-              <label className="flex items-center gap-2">
+              <label className="flex items-center gap-3 text-sm">
                 <Checkbox
                   checked={deleteBranch}
+                  disabled={!deleteWorktree || managementBusy}
                   onCheckedChange={(checked) => setDeleteBranch(checked === true)}
                 />
                 <span>{t('navigation.deleteLocalBranch')}</span>
@@ -2529,6 +2553,7 @@ function WorkspaceSidebarContent({
                       : window.hearth.removeWorkspace({
                           workspaceId: removedWorkspace.id,
                           deleteBranch,
+                          deleteWorktree,
                         });
                   void operation
                     .then(async (result) => {

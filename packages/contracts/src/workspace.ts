@@ -408,6 +408,7 @@ export type WorkspaceRemoveInspection = z.infer<typeof WorkspaceRemoveInspection
 export const WorkspaceRemoveInputSchema = z.object({
   workspaceId: WorkspaceIdSchema,
   deleteBranch: z.boolean().default(false),
+  deleteWorktree: z.boolean().default(false),
 });
 export type WorkspaceRemoveInput = z.infer<typeof WorkspaceRemoveInputSchema>;
 

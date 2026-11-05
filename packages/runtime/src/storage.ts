@@ -337,7 +337,7 @@ export class RuntimeStorage {
         .all() as Array<{ version: number }>;
       const unsupportedVersions = appliedVersions
         .map(({ version }) => version)
-        .filter((version) => version < 1 || version > 24);
+        .filter((version) => version < 1 || version > 25);
       if (unsupportedVersions.length > 0) {
         throw new Error(
           `Unsupported Hearth SQLite schema migration version(s): ${unsupportedVersions.join(', ')}.`,
@@ -889,7 +889,16 @@ export class RuntimeStorage {
           INSERT INTO schema_migrations(version, applied_at) VALUES (24, datetime('now'));
         `);
       }
-      if (appliedVersions.length < 24 && this.database.prepare('PRAGMA foreign_key_check').get())
+      if (!appliedVersions.some(({ version }) => version === 25)) {
+        this.database.exec(`
+          CREATE TABLE removed_local_workspaces (
+            project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+            path TEXT NOT NULL, PRIMARY KEY(project_id, path)
+          );
+          INSERT INTO schema_migrations(version, applied_at) VALUES (25, datetime('now'));
+        `);
+      }
+      if (appliedVersions.length < 25 && this.database.prepare('PRAGMA foreign_key_check').get())
         throw new Error('Hearth SQLite migration left invalid foreign key references.');
       this.database.exec('COMMIT');
     } catch (error) {
@@ -1884,6 +1893,32 @@ export class RuntimeStorage {
       this.database
         .prepare('SELECT 1 FROM detached_remote_workspaces WHERE binding_id = ? AND path = ?')
         .get(bindingId, path),
+    );
+  }
+
+  /** Atomically hides retained local worktrees so discovery cannot resurrect removed state. */
+  removeLocalWorkspace(workspaceId: WorkspaceId, retainDirectory: boolean): void {
+    const workspace = this.getWorkspace(workspaceId);
+    if (!workspace) return;
+    this.projectHostTransaction(() => {
+      if (retainDirectory)
+        this.database
+          .prepare('INSERT OR IGNORE INTO removed_local_workspaces(project_id, path) VALUES (?, ?)')
+          .run(workspace.projectId, workspace.path);
+      this.deleteWorkspace(workspaceId);
+    });
+  }
+
+  /** Explicitly opening or recreating a directory restores discovery for that path. */
+  restoreLocalWorkspace(path: string): void {
+    this.database.prepare('DELETE FROM removed_local_workspaces WHERE path = ?').run(path);
+  }
+
+  isLocalWorkspaceRemoved(projectId: ProjectId, path: string): boolean {
+    return Boolean(
+      this.database
+        .prepare('SELECT 1 FROM removed_local_workspaces WHERE project_id = ? AND path = ?')
+        .get(projectId, path),
     );
   }
 

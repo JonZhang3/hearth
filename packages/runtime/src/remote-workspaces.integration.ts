@@ -468,7 +468,11 @@ for (const nodeMode of ['existing', 'bundled'] as const)
           confirmedRunningProcess: true,
           deleteHistory: false,
         });
-        await request('workspace.remove', { workspaceId, deleteBranch: true });
+        await request('workspace.remove', {
+          workspaceId,
+          deleteBranch: true,
+          deleteWorktree: true,
+        });
         assert.equal(storage.getWorkspace(workspaceId), undefined);
         await router.unbind(binding);
         assert.ok(

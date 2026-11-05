@@ -291,8 +291,9 @@ export class WorktreeManager {
         this.gitErrorMessage(error, 'Git could not create the Workspace.'),
       );
     }
-    const synced = await this.syncProject(project.id);
     const createdPath = await realpath(targetPath);
+    this.storage.restoreLocalWorkspace(createdPath);
+    const synced = await this.syncProject(project.id);
     const created = synced.workspaces.find(({ path }) => resolve(path) === resolve(createdPath));
     if (!created)
       throw new HearthRuntimeError(
@@ -357,16 +358,25 @@ export class WorktreeManager {
     };
   }
 
-  /** Removes a non-main worktree and optionally its local branch after safety checks pass. */
+  /** Removes application state; filesystem and branch deletion require explicit choices. */
   async removeWorkspace(
     workspaceId: WorkspaceId,
     deleteBranch: boolean,
+    deleteWorktree = false,
   ): Promise<{
     deletedBranch: string | null;
     preservedBranch: { branchName: string; head: string | null } | null;
   }> {
+    if (deleteBranch && !deleteWorktree)
+      throw new HearthRuntimeError(
+        'WORKSPACE_REMOVE_BLOCKED',
+        'Remove the worktree before deleting its branch.',
+      );
     const inspection = await this.inspectWorkspaceRemoval(workspaceId);
-    if (inspection.blockers.length > 0)
+    const blockers = inspection.blockers.filter(
+      (blocker) => deleteWorktree || blocker !== 'dirty-files',
+    );
+    if (blockers.length > 0)
       throw new HearthRuntimeError(
         'WORKSPACE_REMOVE_BLOCKED',
         'The Workspace cannot be removed until its blocking state is resolved.',
@@ -379,6 +389,7 @@ export class WorktreeManager {
     try {
       const current = await this.inspectGit(project.rootPath);
       if (
+        deleteWorktree &&
         current.status === 'git' &&
         current.worktrees.some(({ path }) => resolve(path) === resolve(workspace.path))
       ) {
@@ -393,7 +404,7 @@ export class WorktreeManager {
         this.gitErrorMessage(error, 'Git could not remove the Workspace.'),
       );
     }
-    this.storage.deleteWorkspace(workspaceId);
+    this.storage.removeLocalWorkspace(workspaceId, !deleteWorktree);
     if (!deleteBranch || !workspace.branch) return { deletedBranch: null, preservedBranch: null };
     try {
       await execFileAsync('git', ['-C', project.rootPath, 'branch', '-D', workspace.branch], {
@@ -428,6 +439,25 @@ export class WorktreeManager {
     }
 
     const selectedPath = await this.resolveDirectory(parsed.data.path);
+    const detected =
+      parsed.data.mode === 'detect' ? await this.inspectGit(selectedPath) : undefined;
+    if (
+      detected?.status === 'git' &&
+      detected.worktrees.slice(1).some(({ path }) => resolve(path) === selectedPath)
+    ) {
+      const rootPath = await this.resolveDirectory(detected.worktrees[0]!.path);
+      const project = this.storage.findProjectByRootPath(rootPath);
+      if (project && this.storage.isLocalWorkspaceRemoved(project.id, selectedPath)) {
+        // Reopening a retained worktree restores its owner, rather than creating a Project
+        // inside the managed directory. Only an exact Git-registered worktree is eligible.
+        await this.requireProjectOutsideWorkRoot(rootPath);
+        this.storage.restoreLocalWorkspace(selectedPath);
+        return {
+          status: 'added',
+          project: await this.saveGitProjectFromWorktrees(detected.worktrees),
+        };
+      }
+    }
     await this.requireProjectOutsideWorkRoot(selectedPath);
     if (parsed.data.mode === 'folder') {
       return { status: 'added', project: await this.saveFolderProject(selectedPath) };
@@ -452,10 +482,11 @@ export class WorktreeManager {
       return { status: 'added', project: await this.saveGitProject(selectedPath) };
     }
 
-    const inspection = await this.inspectGit(selectedPath);
+    const inspection = detected ?? (await this.inspectGit(selectedPath));
     if (inspection.status !== 'git') {
       return { status: 'confirmation-required', path: selectedPath };
     }
+    this.storage.restoreLocalWorkspace(selectedPath);
     return {
       status: 'added',
       project: await this.saveGitProjectFromWorktrees(inspection.worktrees),
@@ -917,6 +948,7 @@ export class WorktreeManager {
       } catch {
         availability = 'unavailable';
       }
+      if (index !== 0 && this.storage.isLocalWorkspaceRemoved(projectId, normalizedPath)) continue;
       const existing = this.storage.findWorkspaceByPath(normalizedPath);
       workspaces.push(
         WorkspaceSchema.parse({

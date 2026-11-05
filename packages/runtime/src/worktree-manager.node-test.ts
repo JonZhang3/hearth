@@ -99,7 +99,7 @@ test('worktree manager creates, labels, inspects, and removes a managed Workspac
     assert.equal(inspection.mergeStatus, 'merged');
     assert.deepEqual(inspection.blockers, []);
 
-    assert.deepEqual(await manager.removeWorkspace(created.workspace.id, true), {
+    assert.deepEqual(await manager.removeWorkspace(created.workspace.id, true, true), {
       deletedBranch: 'Feature-One',
       preservedBranch: null,
     });
@@ -167,7 +167,7 @@ test('worktree manager completes Workspace removal when branch cleanup fails', a
     });
     writeFileSync(join(repository, '.git', 'refs', 'heads', 'Locked-Branch.lock'), 'locked');
 
-    assert.deepEqual(await manager.removeWorkspace(created.workspace.id, true), {
+    assert.deepEqual(await manager.removeWorkspace(created.workspace.id, true, true), {
       deletedBranch: null,
       preservedBranch: { branchName: 'Locked-Branch', head: created.workspace.head },
     });
@@ -358,5 +358,103 @@ test('local repository refresh and worktree choices reject remote-only Projects 
     assert.equal(storage.getLocalProjectBinding(id), undefined);
   } finally {
     storage.close();
+  }
+});
+
+test('removing app state preserves files, worktree and branch unless filesystem deletion is explicit', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'hearth-retain-worktree-'));
+  const repository = join(directory, 'repo');
+  const linked = join(directory, 'feature');
+  const databasePath = join(directory, 'state.sqlite');
+  mkdirSync(repository);
+  git(repository, 'init');
+  git(repository, 'config', 'user.email', 'test@example.com');
+  git(repository, 'config', 'user.name', 'Hearth Test');
+  git(repository, 'commit', '--allow-empty', '-m', 'initial');
+  git(repository, 'worktree', 'add', '-b', 'feature', linked);
+  let storage = new RuntimeStorage(databasePath);
+  try {
+    let manager = new WorktreeManager(storage);
+    const project = await addDetectedProject(manager, repository);
+    const workspace = project.workspaces.find((item) => item.branch === 'feature')!;
+    writeFileSync(join(linked, 'unsaved.txt'), 'keep me');
+    await assert.rejects(manager.removeWorkspace(workspace.id, true), /worktree before deleting/);
+    await assert.rejects(manager.removeWorkspace(workspace.id, false, true));
+    assert.ok(storage.getWorkspace(workspace.id));
+    await manager.removeWorkspace(workspace.id, false);
+    assert.equal(existsSync(join(linked, 'unsaved.txt')), true);
+    assert.equal(storage.getWorkspace(workspace.id), undefined);
+    assert.match(
+      execFileSync('git', ['-C', repository, 'worktree', 'list', '--porcelain'], {
+        encoding: 'utf8',
+      }),
+      /feature/,
+    );
+    storage.close();
+    storage = new RuntimeStorage(databasePath);
+    manager = new WorktreeManager(storage);
+    const synced = await manager.syncProject(project.project.id);
+    assert.equal(
+      synced.workspaces.some((item) => item.path === realpathSync(linked)),
+      false,
+    );
+    assert.equal(existsSync(linked), true);
+    const reopened = await addDetectedProject(manager, linked);
+    assert.equal(
+      reopened.workspaces.some((item) => item.path === realpathSync(linked)),
+      true,
+    );
+  } finally {
+    storage.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('explicitly reopening a retained managed worktree restores access without admitting arbitrary managed directories', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'hearth-restore-managed-'));
+  const repository = join(directory, 'repo');
+  const workRoot = join(directory, 'managed');
+  mkdirSync(repository);
+  git(repository, 'init');
+  git(repository, 'config', 'user.email', 'test@example.com');
+  git(repository, 'config', 'user.name', 'Hearth Test');
+  git(repository, 'commit', '--allow-empty', '-m', 'initial');
+  const storage = new RuntimeStorage(':memory:');
+  const manager = new WorktreeManager(storage, undefined, workRoot);
+  const overlapsWorkRoot = (error: unknown) =>
+    error instanceof Error && 'code' in error && error.code === 'PROJECT_PATH_OVERLAPS_WORK_ROOT';
+  try {
+    const project = await addDetectedProject(manager, repository);
+    const options = await manager.getWorkspaceCreateOptions(project.project.id);
+    const { workspace } = await manager.createWorkspace({
+      projectId: project.project.id,
+      name: 'retained',
+      baseRef: options.defaultBaseRef!,
+      reuseExistingBranch: false,
+    });
+    await manager.removeWorkspace(workspace.id, false);
+    const nested = join(workspace.path, 'nested');
+    mkdirSync(nested);
+    writeFileSync(join(nested, 'draft.txt'), 'preserved');
+    for (const path of [workRoot, nested])
+      await assert.rejects(manager.addProject({ path, mode: 'detect' }), overlapsWorkRoot);
+    await assert.rejects(
+      manager.addProject({ path: workspace.path, mode: 'folder' }),
+      overlapsWorkRoot,
+    );
+    assert.equal(storage.isLocalWorkspaceRemoved(project.project.id, workspace.path), true);
+
+    const restored = await addDetectedProject(manager, workspace.path);
+    assert.equal(restored.project.id, project.project.id);
+    assert.equal(storage.listProjects().length, 1);
+    assert.equal(
+      restored.workspaces.find(({ path }) => path === workspace.path)?.branch,
+      workspace.branch,
+    );
+    assert.equal(existsSync(join(nested, 'draft.txt')), true);
+    assert.equal(storage.isLocalWorkspaceRemoved(project.project.id, workspace.path), false);
+  } finally {
+    storage.close();
+    rmSync(directory, { recursive: true, force: true });
   }
 });

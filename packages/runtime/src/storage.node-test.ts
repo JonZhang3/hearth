@@ -550,7 +550,7 @@ test('runtime storage rejects unsupported migration versions without rewriting t
     const unsupported = new DatabaseSync(path);
     unsupported.exec(`
       CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL);
-      INSERT INTO schema_migrations VALUES (25, datetime('now'));
+      INSERT INTO schema_migrations VALUES (26, datetime('now'));
     `);
     unsupported.close();
 
@@ -566,7 +566,7 @@ test('runtime storage rejects unsupported migration versions without rewriting t
           version: number;
         }>
       ).map(({ version }) => version),
-      [25],
+      [26],
     );
     assert.equal(
       inspected
@@ -2332,7 +2332,7 @@ test('MCP migration upgrades schema 15 without changing existing Provider config
   initial.close();
   const old = new DatabaseSync(path);
   old.exec(
-    'ALTER TABLE project_scripts DROP COLUMN working_directory; DROP TABLE mcp_associations; DROP TABLE mcp_edit_operations; DROP TABLE managed_mcp; DELETE FROM schema_migrations WHERE version>=16',
+    'ALTER TABLE project_scripts DROP COLUMN working_directory; DROP TABLE mcp_associations; DROP TABLE mcp_edit_operations; DROP TABLE managed_mcp; DROP TABLE removed_local_workspaces; DELETE FROM schema_migrations WHERE version>=16',
   );
   old.close();
   const upgraded = new RuntimeStorage(path);
