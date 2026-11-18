@@ -1,0 +1,16 @@
+#!/bin/sh
+set -eu
+
+if ! command -v golangci-lint >/dev/null 2>&1; then
+    printf '%s\n' 'pre-commit: install golangci-lint and add it to PATH before committing.' >&2
+    exit 1
+fi
+
+# Check what Git will commit, including partial staging and git commit -a.
+snapshot=$(mktemp -d "${TMPDIR:-/tmp}/hearth-pre-commit.XXXXXXXX")
+trap 'rm -rf -- "$snapshot"' EXIT
+trap 'exit 1' HUP INT TERM
+git checkout-index --all --prefix="$snapshot/"
+
+cd -P "$snapshot"
+golangci-lint run ./...

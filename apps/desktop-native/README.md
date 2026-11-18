@@ -86,6 +86,15 @@ golangci-lint config verify
 golangci-lint run ./...
 ```
 
+Enable the pre-commit hook from the repository root for the current worktree:
+
+```sh
+git config --worktree core.hooksPath .githooks
+```
+
+The hook runs `golangci-lint run ./...` against the staged snapshot and blocks
+the commit if lint fails or the executable is missing from `PATH`.
+
 Run incremental lint from the physical repository root. If you entered the
 repository through a symlink, golangci-lint can miss diagnostics when matching
 file paths against the Git diff. Use one of these commands:
