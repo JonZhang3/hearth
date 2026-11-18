@@ -383,3 +383,9 @@ type ChatTaskStep struct {
 	Title  string `json:"title"`
 	Status string `json:"status"`
 }
+
+// ChatSessionAccess is a read-only observation of the native writer boundary.
+type ChatSessionAccess struct {
+	Status    string `json:"status"`
+	CheckedAt string `json:"checkedAt"`
+}

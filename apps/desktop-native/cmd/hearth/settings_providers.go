@@ -21,6 +21,7 @@ import (
 )
 
 type providerSettingsView struct {
+	accounts          providerAccountsView
 	settings          *c.ProviderApplicationSettings
 	loading, saving   bool
 	refreshing        *string
@@ -161,6 +162,18 @@ func (d *desktop) providerSettingsPage(ctx *n.Context, width float32) {
 			d.providerSettingsCard(ctx, entry, width)
 		}
 	})
+	n.Column(ctx.Key("provider-accounts-section")).FillWidth().Children(func() {
+		section := n.Box(ctx).FillWidth().MinWidth(0).TabStop(false).Label(tr.SettingsProviderAccountsTitle())
+		if d.settings.reveal == "provider-accounts" {
+			section.Focus().ScrollIntoView(n.ScrollIntoViewOptions{Block: n.ScrollCenter})
+			d.settings.reveal = ""
+		}
+		section.Children(func() {
+			d.providerSettingsSection(ctx, tr.SettingsProviderAccountsTitle(), func() {
+				d.providerAccountsSettings(ctx, entries)
+			})
+		})
+	})
 }
 
 func (d *desktop) providerSettingsSection(ctx *n.Context, title string, content func()) {
@@ -234,7 +247,7 @@ func (d *desktop) providerDefaultModel(ctx *n.Context, title bool) {
 	models := map[string]c.ProviderModel{}
 	selections := map[string]c.ModelSelection{}
 	for _, entry := range d.sidebarProviders.entries {
-		if !entry.Config.Enabled || entry.Config.Kind != "codex" || entry.Snapshot == nil {
+		if !entry.Config.Enabled || entry.Snapshot == nil {
 			continue
 		}
 		for _, model := range orderedProviderModels(entry.Snapshot.Models, d.preferences.Current.ProviderModels[entry.Config.InstanceID], true) {
@@ -350,6 +363,7 @@ func (d *desktop) providerDefaultModel(ctx *n.Context, title bool) {
 
 func (d *desktop) providerSettingsSearchRows() []settingRow {
 	rows := d.providerGeneralRows()
+	rows = append(rows, settingRow{id: "provider-accounts", section: "providers", label: d.tr.SettingsProviderAccountsTitle(), description: d.tr.SettingsProviderAccountsDescription(), searchOnly: true})
 	for _, entry := range d.sidebarProviders.entries {
 		id := "provider-" + entry.Config.InstanceID
 		keywords := []string{entry.Config.DisplayName, entry.Config.Kind}

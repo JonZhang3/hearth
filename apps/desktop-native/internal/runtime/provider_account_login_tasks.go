@@ -21,6 +21,7 @@ type accountLoginTask struct {
 type accountLoginTasks struct {
 	mu          sync.Mutex
 	queue       *KeyedOperationQueue
+	lifetime    context.Context
 	tasks       map[string]*accountLoginTask
 	controllers map[string]context.CancelFunc
 	output      map[string]string
@@ -28,7 +29,7 @@ type accountLoginTasks struct {
 }
 
 func newAccountLoginTasks(queue *KeyedOperationQueue) *accountLoginTasks {
-	return &accountLoginTasks{queue: queue, tasks: map[string]*accountLoginTask{}, controllers: map[string]context.CancelFunc{}, output: map[string]string{}, input: map[string]func(string){}}
+	return &accountLoginTasks{queue: queue, lifetime: context.Background(), tasks: map[string]*accountLoginTask{}, controllers: map[string]context.CancelFunc{}, output: map[string]string{}, input: map[string]func(string){}}
 }
 
 func (l *accountLoginTasks) begin(key, instance string, operation func(context.Context) (*c.ProviderAccountState, error)) func() (*c.ProviderAccountState, error) {
@@ -38,7 +39,7 @@ func (l *accountLoginTasks) begin(key, instance string, operation func(context.C
 		task = &accountLoginTask{done: make(chan struct{})}
 		l.tasks[key] = task
 		run := l.queue.enqueue(instance, func() (any, error) {
-			ctx, cancel := context.WithCancel(context.Background())
+			ctx, cancel := context.WithCancel(l.lifetime)
 			l.mu.Lock()
 			l.controllers[instance] = cancel
 			l.mu.Unlock()

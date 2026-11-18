@@ -14,6 +14,7 @@ type MorphPopoverOptions struct {
 	Radius, CollisionPadding float32
 	TrapFocus                bool
 	Unpadded                 bool
+	Above                    bool
 }
 
 // MorphPopover anchors the shared popup animation to the trigger. MyGo
@@ -50,6 +51,9 @@ func (t *Theme) MorphPopover(c *native.Context, s *MorphPopoverState, anchor nat
 		panel.Key(label).Column().Width(width).MaxWidthPercent(100).Margin(8, 0, 0, 0).Padding(4).Radius(option.Radius).Border(1, t.Tokens.Color("edge")).AttachEdgeMargin(option.CollisionPadding).Background(t.Tokens.Color("popover")).TextColor(t.Tokens.Color("popover-foreground")).FontSize(t.UIFontSize).Role(native.RoleDialog).Label(label).AccessHidden(!*open)
 		if option.Unpadded {
 			panel.Padding(0)
+		}
+		if option.Above {
+			panel.AttachTo(anchor, native.AnchorTopStart, native.AnchorBottomStart).Margin(0, 0, 8, 0)
 		}
 		if option.TrapFocus && *open {
 			t.Modal(panel)

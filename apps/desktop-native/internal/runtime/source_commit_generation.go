@@ -280,12 +280,20 @@ func generateSourceCommitCLI(ctx context.Context, config c.ProviderInstanceConfi
 	default:
 		return "", errors.New("Provider does not support commit-message generation")
 	}
+	text, err := runProviderTextCommand(ctx, config.BinaryPath, cwd, env, args, prompt)
+	if err != nil {
+		return "", sshPromptError("TEXT_GENERATION_FAILED", "The Provider could not generate a commit message.")
+	}
+	return text, nil
+}
+
+func runProviderTextCommand(ctx context.Context, executable, cwd string, env map[string]string, args []string, prompt string) (string, error) {
 	entries := probeEnvironmentEntries(env)
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	const outputLimit = 256 << 10
 	out := &projectCommandOutput{limit: outputLimit, cancel: cancel}
-	err := providers.LaunchProviderProcess(config.BinaryPath, cwd, entries, func(binary string) error {
+	err := providers.LaunchProviderProcess(executable, cwd, entries, func(binary string) error {
 		cmd := exec.CommandContext(ctx, binary, args...)
 		configureProjectGit(cmd)
 		cmd.Dir, cmd.Env = cwd, entries
@@ -294,7 +302,7 @@ func generateSourceCommitCLI(ctx context.Context, config c.ProviderInstanceConfi
 		return cmd.Run()
 	})
 	if err != nil {
-		return "", sshPromptError("TEXT_GENERATION_FAILED", "The Provider could not generate a commit message.")
+		return "", err
 	}
 	return out.String(), nil
 }

@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	c "github.com/JonZhang3/hearth/internal/contracts"
@@ -58,8 +59,14 @@ func (service *ChatService) UpdateConfiguration(input c.ChatThreadConfigurationI
 		if (thread.ConfigurationLocked || thread.MessageCount > 0) && (thread.ProviderInstanceID == nil || *thread.ProviderInstanceID != selection.InstanceID || accountID(thread.ProviderAccountID) != accountID(account)) {
 			return sshPromptError("CHAT_THREAD_CONFIGURATION_LOCKED", "Start a new conversation to change Provider instances or accounts.")
 		}
-		if accountID(account) != "" && accountID(account) != accountID(thread.ProviderAccountID) {
-			return sshPromptError("PROVIDER_ACCOUNT_REMOVED", "The selected Provider account is unavailable.")
+		if id := accountID(account); id != "" && id != accountID(thread.ProviderAccountID) {
+			var ownsAccount bool
+			if err := service.storage.conn.QueryRowContext(context.Background(), `SELECT EXISTS(SELECT 1 FROM provider_accounts WHERE account_id=? AND provider_instance_id=?)`, id, selection.InstanceID).Scan(&ownsAccount); err != nil {
+				return err
+			}
+			if !ownsAccount {
+				return sshPromptError("PROVIDER_ACCOUNT_REMOVED", "The selected Provider account is unavailable.")
+			}
 		}
 		mode := thread.RuntimeMode
 		if input.RuntimeMode != nil {

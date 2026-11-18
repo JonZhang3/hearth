@@ -26,6 +26,7 @@ import (
 )
 
 type desktop struct {
+	providerHistoryDialog           nativeProviderHistoryDialog
 	browser                         browserWorkspace
 	fileClose                       fileCloseState
 	workspaceWrites                 []workspaceWrite
@@ -65,6 +66,7 @@ type desktop struct {
 	sidebarChats                    sidebarChatState
 	quickOpen                       quickOpenState
 	sidebarProviders                sidebarProviderUpdatesState
+	providerUsage                   providerUsageView
 	sidebarChatActions              sidebarChatActions
 	scriptEditor                    *scriptEditorState
 	sidebarState                    *c.SidebarState
@@ -183,12 +185,15 @@ func main() {
 	defer d.chat.stop()
 	defer d.mountSidebarChats()()
 	defer d.mountSidebarProviderUpdates()()
+	defer d.mountProviderUsage()()
 	d.updateSSHAuthenticationScope()
 	defer d.sshAuth.controller.Unmount()
 	defer d.sshAuth.stop()
 	defer client.OnRuntimeRecovered(func() {
 		mygo.RunOnMain(func() {
 			d.runtimeRecoveryPending = true
+			d.providerUsage.loaded, d.providerUsage.lastOpenRefresh, d.providerUsage.values = false, time.Time{}, nil
+			d.settings.providers.accounts.values, d.settings.providers.accounts.err = nil, nil
 			if d.window != nil {
 				d.window.Invalidate()
 			}
@@ -375,7 +380,7 @@ func (d *desktop) render(ctx *n.Context) {
 		workbenchVisible := !d.settings.open
 		n.Box(ctx).Key("retained-workbench").Fill().Hidden(d.settings.open).Children(func() {
 			t.Workbench(ctx, &d.shell, u.WorkbenchOptions{Layout: d.layout, Translate: tr, ToolsVisible: d.explorerVisible(), ToolsWidth: d.explorerWidth(), Mac: true, FullScreen: d.window != nil && d.window.IsFullScreen(), ToggleRequested: toggleSidebar || !d.settings.open && !d.palette && !d.quickOpen.open && ctx.Shortcut(n.Super, n.KeyB)}, u.WorkbenchSlots{
-				Sidebar: func() { d.sidebar(ctx) }, Main: func(widths app.ShellWidths) { d.main(ctx, widths) }, Status: func() { d.sourceStatusBar(ctx) },
+				Sidebar: func() { d.sidebar(ctx) }, Main: func(widths app.ShellWidths) { d.main(ctx, widths) }, Status: func() { d.workbenchStatus(ctx) },
 			})
 			d.dialogs(ctx)
 			d.projectDialogs(ctx)
@@ -389,6 +394,7 @@ func (d *desktop) render(ctx *n.Context) {
 			d.scriptDialog(ctx)
 			d.sshProjectDialog(ctx)
 			d.chatDialogs(ctx)
+			d.renderProviderHistoryDialog(ctx.Key("provider-history"))
 		})
 		n.Box(ctx).Key("retained-settings").Absolute().Fill().Hidden(!d.settings.open).Children(func() {
 			if d.preferences != nil {
@@ -549,6 +555,11 @@ func (d *desktop) createResourceMenu(ctx *n.Context, trigger n.Element, session 
 			items = append(items, u.ContextMenuAction{ID: id, Label: config.DisplayName, RenderIcon: func(ctx *n.Context) {
 				assets.ProviderLogo(ctx, config.Kind, d.theme.Tokens.Dark).Size(16, 16)
 			}})
+		}
+		if d.canBrowseProviderHistory(session) {
+			id := "provider-history:" + groupID
+			commands[id] = func() { d.openProviderHistory(groupID) }
+			items = append(items, u.ContextMenuAction{}, u.ContextMenuAction{ID: id, Label: d.tr.ProviderHistoryOpenMenu(), Icon: "Chat01Icon"})
 		}
 		return items
 	}

@@ -1,0 +1,355 @@
+package runtime
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/JonZhang3/hearth/apps/desktop-native/internal/runtime/providers"
+	"github.com/JonZhang3/hearth/apps/desktop-native/internal/runtime/providers/codex"
+	c "github.com/JonZhang3/hearth/internal/contracts"
+)
+
+const claudeUsageURL = "https://api.anthropic.com/api/oauth/usage"
+const codexResetURL = "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits"
+
+func (s *ProviderUsage) executionEnvironment(execution *ProviderAccountExecution) (map[string]string, error) {
+	owner := s.accounts.executions
+	return BuildProviderEnvironment(execution.Config, owner.environment(), execution.EnvironmentOverrides, owner.home, owner.cwd)
+}
+
+func (s *ProviderUsage) readCodexUsage(ctx context.Context, execution *ProviderAccountExecution, result *c.ProviderAccountUsage) error {
+	config := execution.Config
+	env, err := s.executionEnvironment(execution)
+	if err != nil {
+		return err
+	}
+	home := s.codexHome(env)
+	credentials := readCodexResetCredentials(home)
+	entries := probeEnvironmentEntries(env)
+	cwd := s.accounts.executions.cwd
+	var client *codex.Client
+	err = providers.LaunchProviderProcess(config.BinaryPath, cwd, entries, func(path string) error {
+		var startErr error
+		client, startErr = codex.Start(path, cwd, entries, nil)
+		return startErr
+	})
+	if err != nil {
+		return errProviderUsageUnavailable
+	}
+	stop := context.AfterFunc(ctx, client.Close)
+	defer func() { stop(); client.Close() }()
+	go func() {
+		for range client.Events() {
+		}
+	}()
+	if client.Initialize(ctx) != nil {
+		return errors.New("Codex quota connection failed.")
+	}
+	var limits map[string]any
+	if client.Request(ctx, "account/rateLimits/read", nil, &limits) != nil {
+		return errors.New("Codex quota request failed.")
+	}
+	result.Session, result.Weekly = codexQuotaWindows(accountObject(limits["rateLimits"]))
+	var identity map[string]any
+	if client.Request(ctx, "account/read", struct{}{}, &identity) == nil {
+		result.PlanType = firstAccountString(accountString(identity, "planType"), accountString(accountObject(identity["account"]), "planType"))
+	}
+	credits := parseQuotaCredits(accountObject(limits["rateLimitResetCredits"]), false)
+	current := readCodexResetCredentials(home)
+	if current.identity != credentials.identity {
+		return errors.New("Codex account changed while reading quota.")
+	}
+	if current.identity != "" && (credits == nil || (credits.AvailableCount > 0 && (len(credits.AvailableCredits) < credits.AvailableCount || credits.NextExpiresAt == nil))) {
+		if data, err := s.codexResetRequest(ctx, current, ""); err == nil {
+			credits = parseQuotaCredits(data, true)
+		}
+	}
+	if credits != nil {
+		credits.OfferRevision = current.identity + ":"
+		result.ResetCredits = withQuotaOffer(*credits, result.Session, result.Weekly)
+	}
+	if result.Session == nil && result.Weekly == nil && result.ResetCredits == nil {
+		return errProviderUsageUnavailable
+	}
+	return nil
+}
+
+func codexQuotaWindows(limits map[string]any) (session, weekly *c.ProviderUsageWindow) {
+	for _, key := range []string{"primary", "secondary"} {
+		window := accountObject(limits[key])
+		duration, ok := usageNumber(window["windowDurationMins"])
+		if !ok {
+			continue
+		}
+		switch {
+		case math.Abs(duration-300) <= 1:
+			session = usageWindow(window["usedPercent"], window["resetsAt"], 300)
+		case math.Abs(duration-10080) <= 1:
+			weekly = usageWindow(window["usedPercent"], window["resetsAt"], 10080)
+		}
+	}
+	return session, weekly
+}
+
+func withQuotaOffer(value c.CodexResetCredits, session, weekly *c.ProviderUsageWindow) *c.CodexResetCredits {
+	// A confirm action applies only to the exact offer the user saw.
+	identity, _, bound := strings.Cut(value.OfferRevision, ":")
+	if !bound || identity == "" {
+		value.OfferRevision = ""
+		return &value
+	}
+	value.OfferRevision = ""
+	data, _ := json.Marshal([]any{value, session, weekly})
+	value.OfferRevision = fmt.Sprintf("%s:%x", identity, sha256.Sum256(data))
+	return &value
+}
+
+func (s *ProviderUsage) codexHome(env map[string]string) string {
+	if path := env["CODEX_HOME"]; path != "" {
+		return ExpandProviderHome(path, s.home(env), s.accounts.executions.cwd)
+	}
+	return filepath.Join(s.home(env), ".codex")
+}
+
+func (s *ProviderUsage) home(env map[string]string) string {
+	for _, name := range []string{"HOME", "USERPROFILE"} {
+		if path := env[name]; path != "" {
+			return path
+		}
+	}
+	return s.accounts.executions.home
+}
+
+func (s *ProviderUsage) readClaudeUsage(ctx context.Context, execution *ProviderAccountExecution, result *c.ProviderAccountUsage) error {
+	env, err := s.executionEnvironment(execution)
+	if err != nil {
+		return err
+	}
+	path := env["CLAUDE_CONFIG_DIR"]
+	relocated := filepath.IsAbs(path)
+	if !relocated {
+		path = filepath.Join(s.home(env), ".claude")
+	}
+	credentials := readClaudeStateObject(filepath.Join(path, ".credentials.json"))
+	if credentials == nil {
+		keychain := s.accounts.removal.keychain
+		var scoped *string
+		if relocated {
+			scoped = keychain.ReadManaged(path)
+		} else if keychain.platform == "darwin" {
+			found := keychain.run([]string{"find-generic-password", "-s", legacyClaudeKeychainService, "-a", keychain.username(), "-w"}, nil)
+			if found.status == 0 {
+				scoped = &found.stdout
+			}
+		}
+		if scoped != nil {
+			_ = json.Unmarshal([]byte(*scoped), &credentials)
+		}
+	}
+	oauth := accountObject(credentials["claudeAiOauth"])
+	token := accountString(oauth, "accessToken")
+	if token == nil {
+		return errProviderUsageUnavailable
+	}
+	if expires, ok := usageNumber(oauth["expiresAt"]); ok && float64(time.Now().UnixMilli()) >= expires {
+		return errors.New("Claude Code sign-in has expired.")
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, claudeUsageURL, nil)
+	if err != nil {
+		return err
+	}
+	request.Header.Set("Authorization", "Bearer "+*token)
+	request.Header.Set("anthropic-beta", "oauth-2025-04-20")
+	request.Header.Set("User-Agent", "claude-code/2.1.0")
+	data, err := s.requestQuotaJSON(request)
+	if err != nil {
+		return err
+	}
+	parseWindow := func(name string, duration int) *c.ProviderUsageWindow {
+		window := accountObject(data[name])
+		used := window["utilization"]
+		if used == nil {
+			used = window["used_percentage"]
+		}
+		return usageWindow(used, window["resets_at"], duration)
+	}
+	result.Session, result.Weekly = parseWindow("five_hour", 300), parseWindow("seven_day", 10080)
+	return nil
+}
+
+func usageNumber(value any) (float64, bool) {
+	switch number := value.(type) {
+	case float64:
+		return number, !math.IsNaN(number) && !math.IsInf(number, 0)
+	case string:
+		parsed, err := strconv.ParseFloat(strings.TrimSpace(number), 64)
+		return parsed, err == nil && !math.IsNaN(parsed) && !math.IsInf(parsed, 0)
+	default:
+		return 0, false
+	}
+}
+
+func usageTime(value any) *time.Time {
+	if seconds, ok := usageNumber(value); ok {
+		if math.Abs(seconds) > 10_000_000_000 {
+			parsed := time.UnixMilli(int64(seconds)).UTC()
+			return &parsed
+		}
+		parsed := time.Unix(int64(seconds), 0).UTC()
+		return &parsed
+	}
+	if value, ok := value.(string); ok {
+		if parsed, err := time.Parse(time.RFC3339Nano, value); err == nil {
+			return &parsed
+		}
+	}
+	return nil
+}
+
+func usageWindow(used, reset any, duration int) *c.ProviderUsageWindow {
+	percent, ok := usageNumber(used)
+	if !ok {
+		return nil
+	}
+	return &c.ProviderUsageWindow{UsedPercent: math.Max(0, math.Min(100, percent)), WindowMinutes: duration, ResetsAt: usageTime(reset)}
+}
+
+func parseQuotaCredits(value map[string]any, backend bool) *c.CodexResetCredits {
+	if value == nil {
+		return nil
+	}
+	count, granted, expires := "availableCount", "grantedAt", "expiresAt"
+	if backend {
+		count, granted, expires = "available_count", "granted_at", "expires_at"
+	}
+	available, reported := usageNumber(value[count])
+	if !reported && !backend {
+		return nil
+	}
+	out := &c.CodexResetCredits{NextExpiresAt: usageTime(value["nextExpiresAt"]), AvailableCredits: []c.CodexResetCredit{}}
+	rows, _ := value["credits"].([]any)
+	for _, row := range rows {
+		credit := accountObject(row)
+		if status := accountString(credit, "status"); status == nil || !strings.EqualFold(*status, "available") {
+			continue
+		}
+		out.AvailableCredits = append(out.AvailableCredits, c.CodexResetCredit{GrantedAt: usageTime(credit[granted]), ExpiresAt: usageTime(credit[expires])})
+	}
+	slices.SortStableFunc(out.AvailableCredits, func(a, b c.CodexResetCredit) int {
+		switch {
+		case a.ExpiresAt == nil && b.ExpiresAt == nil:
+			return 0
+		case a.ExpiresAt == nil:
+			return 1
+		case b.ExpiresAt == nil:
+			return -1
+		default:
+			return a.ExpiresAt.Compare(*b.ExpiresAt)
+		}
+	})
+	if out.NextExpiresAt == nil && len(out.AvailableCredits) > 0 {
+		out.NextExpiresAt = out.AvailableCredits[0].ExpiresAt
+	}
+	out.AvailableCount = len(out.AvailableCredits)
+	if reported {
+		out.AvailableCount = int(math.Max(0, math.Min(math.Floor(available), math.MaxInt32)))
+	}
+	return out
+}
+
+type providerQuotaHTTPError int
+
+func (e providerQuotaHTTPError) Error() string {
+	return fmt.Sprintf("Provider quota request returned HTTP %d.", int(e))
+}
+
+func (s *ProviderUsage) requestQuotaJSON(request *http.Request) (map[string]any, error) {
+	response, err := s.http.Do(request)
+	if err != nil {
+		return nil, errors.New("Provider quota connection failed.")
+	}
+	defer func() { _ = response.Body.Close() }()
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		return nil, providerQuotaHTTPError(response.StatusCode)
+	}
+	var data map[string]any
+	if json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&data) != nil || data == nil {
+		return nil, errors.New("Provider returned an invalid quota response.")
+	}
+	return data, nil
+}
+
+type codexResetCredentials struct {
+	token, accountID, identity string
+}
+
+func readCodexResetCredentials(home string) codexResetCredentials {
+	path := filepath.Join(home, "auth.json")
+	info, _ := os.Lstat(path)
+	if info == nil || !info.Mode().IsRegular() || info.Size() > 1<<20 {
+		return codexResetCredentials{}
+	}
+	tokens := accountObject(readClaudeStateObject(path)["tokens"])
+	token := accountString(tokens, "access_token")
+	if token == nil {
+		return codexResetCredentials{}
+	}
+	claims := decodeAccountClaims(token)
+	scoped := accountObject(claims["https://api.openai.com/auth"])
+	user := firstAccountString(accountString(scoped, "chatgpt_user_id"), accountString(claims, "sub"))
+	account := accountString(tokens, "account_id")
+	workspace := firstAccountString(account, accountString(scoped, "chatgpt_account_id"), accountString(claims, "chatgpt_account_id"))
+	// An opaque credential can replay only while the exact credential is still present.
+	binding := []string{"token", *token}
+	if workspace != nil {
+		binding = append(binding, *workspace)
+	}
+	if user != nil && workspace != nil {
+		binding = []string{"account", *user, *workspace}
+	}
+	raw, _ := json.Marshal(binding)
+	digest := sha256.Sum256(raw)
+	credentials := codexResetCredentials{token: *token, identity: fmt.Sprintf("%x", digest[:16])}
+	if account != nil {
+		credentials.accountID = *account
+	}
+	return credentials
+}
+
+func (s *ProviderUsage) codexResetRequest(ctx context.Context, credentials codexResetCredentials, requestID string) (map[string]any, error) {
+	method, url := http.MethodGet, codexResetURL
+	var body io.Reader
+	if requestID != "" {
+		method, url = http.MethodPost, codexResetURL+"/consume"
+		data, _ := json.Marshal(map[string]string{"redeem_request_id": requestID})
+		body = bytes.NewReader(data)
+	}
+	request, err := http.NewRequestWithContext(ctx, method, url, body)
+	if err != nil {
+		return nil, err
+	}
+	request.Header.Set("Authorization", "Bearer "+credentials.token)
+	request.Header.Set("User-Agent", "codex-cli")
+	request.Header.Set("OpenAI-Beta", "codex-1")
+	request.Header.Set("originator", "Hearth")
+	if credentials.accountID != "" {
+		request.Header.Set("ChatGPT-Account-Id", credentials.accountID)
+	}
+	if requestID != "" {
+		request.Header.Set("Content-Type", "application/json")
+	}
+	return s.requestQuotaJSON(request)
+}

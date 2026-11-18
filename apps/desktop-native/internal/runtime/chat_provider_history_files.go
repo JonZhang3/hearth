@@ -1,0 +1,287 @@
+package runtime
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+
+	c "github.com/JonZhang3/hearth/internal/contracts"
+)
+
+var claudeProjectEscape = regexp.MustCompile(`[^a-zA-Z0-9]`)
+
+func fileProviderHistory(config c.ProviderInstanceConfig, env map[string]string, home, cwd string) historyAdapter {
+	claudeHome := home
+	if env["HOME"] != "" {
+		claudeHome = env["HOME"]
+	}
+	directory := nativeHookTarget(config.Kind, env, claudeHome, cwd).Directory
+	root := filepath.Join(directory, "projects", claudeProjectEscape.ReplaceAllString(cwd, "-"))
+	if config.Kind == "pi" {
+		agent := providerPiAgentDir(config, home, cwd)
+		root, _ = providerPiTerminalFiles(agent, home, cwd, config.LaunchArgs)
+		defaultDir := filepath.Join(agent, "sessions")
+		if root == defaultDir {
+			key := strings.NewReplacer("/", "-", "\\", "-", ":", "-").Replace(strings.TrimLeft(cwd, "/\\"))
+			root = filepath.Join(root, "--"+key+"--")
+		}
+	}
+	return historyAdapter{
+		close: func() {},
+		list: func(ctx context.Context) ([]historySession, error) {
+			dir, err := os.ReadDir(root)
+			if errors.Is(err, os.ErrNotExist) {
+				return []historySession{}, nil
+			}
+			if err != nil {
+				return nil, err
+			}
+			var result []historySession
+			var candidates []struct {
+				path string
+				info os.FileInfo
+			}
+			for _, entry := range dir {
+				if !entry.Type().IsRegular() || filepath.Ext(entry.Name()) != ".jsonl" {
+					continue
+				}
+				if stat, err := entry.Info(); err == nil {
+					candidates = append(candidates, struct {
+						path string
+						info os.FileInfo
+					}{filepath.Join(root, entry.Name()), stat})
+				}
+			}
+			slices.SortStableFunc(candidates, func(a, b struct {
+				path string
+				info os.FileInfo
+			}) int {
+				return b.info.ModTime().Compare(a.info.ModTime())
+			})
+			for _, entry := range candidates {
+				if ctx.Err() != nil {
+					return nil, ctx.Err()
+				}
+				if len(result) >= 200 {
+					break
+				}
+				meta, err := scanHistoryFile(ctx, entry.path, cwd, config, true)
+				if err != nil {
+					return result, err
+				}
+				if meta.session.id != "" {
+					result = append(result, meta.session)
+				}
+			}
+			return result, nil
+		},
+		read: func(ctx context.Context, session historySession) (historyTranscript, error) {
+			path := session.cursor
+			if config.Kind == "claude" {
+				if filepath.Base(session.id) != session.id || strings.ContainsAny(session.id, "/\\") {
+					return historyTranscript{}, errors.New("Invalid Claude session identity.")
+				}
+				path = filepath.Join(root, session.id+".jsonl")
+			} else if !filepath.IsAbs(path) || filepath.Ext(path) != ".jsonl" || !sameHistoryPath(filepath.Dir(path), root) {
+				return historyTranscript{}, errors.New("Pi transcript is outside the owning session directory.")
+			}
+			history, err := scanHistoryFile(ctx, path, cwd, config, false)
+			if err != nil {
+				return history, err
+			}
+			if history.session.id != session.id {
+				return history, errors.New("Provider transcript identity changed.")
+			}
+			return history, nil
+		},
+	}
+}
+
+func scanHistoryFile(ctx context.Context, path, cwd string, config c.ProviderInstanceConfig, metadataOnly bool) (historyTranscript, error) {
+	var result historyTranscript
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return result, err
+	}
+	if info.Size() > 128<<20 {
+		if metadataOnly {
+			return result, nil
+		}
+		return result, errors.New("Provider transcript exceeds the supported import size.")
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return result, err
+	}
+	defer func() { _ = file.Close() }()
+	opened, err := file.Stat()
+	if err != nil || !os.SameFile(info, opened) {
+		return result, errors.New("Provider transcript changed during discovery.")
+	}
+	scanner := bufio.NewScanner(io.LimitReader(file, (128<<20)+1))
+	scanner.Buffer(make([]byte, 4096), 8<<20)
+	var records []map[string]any
+	var visible, model, id, title, created string
+	timestamp := info.ModTime().UTC().Format("2006-01-02T15:04:05.000Z")
+	owned := false
+	for scanner.Scan() {
+		if ctx.Err() != nil {
+			return result, ctx.Err()
+		}
+		var row map[string]any
+		if json.Unmarshal(scanner.Bytes(), &row) != nil {
+			continue
+		}
+		kind := chatProviderString(row, "type")
+		stamp := historyTime(row["timestamp"], timestamp)
+		if config.Kind == "pi" && kind == "session" {
+			if row["parentSession"] != nil || row["parentSessionPath"] != nil || !sameHistoryPath(chatProviderString(row, "cwd"), cwd) {
+				return result, nil
+			}
+			id = chatProviderString(row, "id")
+			created, owned = stamp, true
+		}
+		if config.Kind == "claude" {
+			if kind == "custom-title" {
+				title = chatProviderString(row, "customTitle")
+			}
+			if kind != "user" && kind != "assistant" {
+				continue
+			}
+			if row["isSidechain"] == true || chatProviderString(row, "parent_tool_use_id") != "" || !sameHistoryPath(chatProviderString(row, "cwd"), cwd) {
+				continue
+			}
+			sessionID := chatProviderString(row, "sessionId")
+			if sessionID == "" || sessionID != strings.TrimSuffix(filepath.Base(path), ".jsonl") {
+				continue
+			}
+			id, owned = sessionID, true
+			if created == "" {
+				created = stamp
+			}
+		}
+		if kind == "session_info" {
+			title = chatProviderString(row, "name")
+		}
+		message := accountObject(row["message"])
+		role := chatProviderString(message, "role")
+		if visible == "" && role == "user" {
+			visible = historyText(message)
+		}
+		if role == "assistant" {
+			if value := chatProviderString(message, "model"); value != "" {
+				model = value
+				if config.Kind == "pi" {
+					if provider := chatProviderString(message, "provider"); provider != "" {
+						model = provider + "/" + model
+					}
+				}
+			}
+		}
+		if !metadataOnly {
+			records = append(records, row)
+			if len(records) > maxHistoryItems {
+				return result, errors.New("Provider transcript exceeds the supported import size.")
+			}
+		}
+	}
+	if err = scanner.Err(); err != nil {
+		return result, err
+	}
+	if !owned || id == "" {
+		return result, nil
+	}
+	if title == "" {
+		title = visible
+	}
+	result.session = newHistorySession(id, title, config.DisplayName, created, timestamp)
+	result.session.ModelID = model
+	if config.Kind == "pi" {
+		result.session.cursor = path
+	}
+	if metadataOnly {
+		return result, nil
+	}
+	if config.Kind == "pi" {
+		records = piHistoryBranch(records)
+	}
+	planTools := map[string]bool{}
+	if config.Kind == "claude" {
+		for _, row := range records {
+			message := accountObject(row["message"])
+			if chatProviderString(message, "role") != "assistant" {
+				continue
+			}
+			for _, block := range historyBlocks(message["content"]) {
+				if id := chatProviderString(block, "id"); id != "" && claudeHistoryPlan(block) != "" {
+					planTools[id] = true
+				}
+			}
+		}
+	}
+	turn := ""
+	for i, row := range records {
+		kind := chatProviderString(row, "type")
+		message := accountObject(row["message"])
+		item := chatProviderString(row, "id", "uuid")
+		if item == "" {
+			item = historyItemID(row, i)
+		}
+		stamp := historyTime(row["timestamp"], created)
+		if kind == "compaction" {
+			result.activity("compaction", item, turn, stamp, "done", map[string]any{"trigger": "auto"})
+			continue
+		}
+		role := chatProviderString(message, "role")
+		if role == "user" || turn == "" {
+			turn = item
+		}
+		if role == "toolResult" {
+			result.activity("tool_result", item, turn, stamp, "done", map[string]any{"item": message})
+			continue
+		}
+		if role == "assistant" || role == "user" {
+			blocks := historyBlocks(message["content"])
+			if role == "user" && len(planTools) != 0 {
+				blocks = slices.DeleteFunc(blocks, func(block map[string]any) bool {
+					return chatProviderString(block, "type") == "tool_result" && planTools[chatProviderString(block, "tool_use_id")]
+				})
+			}
+			result.appendBlocks(role, blocks, item, turn, stamp)
+		}
+	}
+	return result, nil
+}
+
+// Pi writes branch entries chronologically. Only the ancestry of its active
+// leaf belongs to the conversation that --session will resume.
+func piHistoryBranch(rows []map[string]any) []map[string]any {
+	byID := map[string]map[string]any{}
+	var leaf string
+	for _, row := range rows {
+		id := chatProviderString(row, "id")
+		if id == "" || chatProviderString(row, "type") == "session" {
+			continue
+		}
+		byID[id], leaf = row, id
+	}
+	var branch []map[string]any
+	for leaf != "" {
+		row := byID[leaf]
+		if row == nil {
+			break
+		}
+		delete(byID, leaf)
+		branch = append(branch, row)
+		leaf = chatProviderString(row, "parentId")
+	}
+	slices.Reverse(branch)
+	return branch
+}

@@ -80,16 +80,7 @@ func (s *ProviderAccountRemoval) Remove(instanceID, accountID string) (*c.Provid
 			if err := s.disposeAdapter(instanceID, accountID); err != nil {
 				return err
 			}
-			selected, err := owner.storage.GetProviderAccountSelection(instanceID)
-			if err != nil {
-				return err
-			}
-			if selected != nil && *selected == accountID {
-				if err := owner.storage.SaveProviderAccountSelection(instanceID, nil); err != nil {
-					return err
-				}
-			}
-			_, err = s.storage.DeleteProviderAccount(accountID)
+			_, err := s.storage.DeleteProviderAccount(accountID)
 			return err
 		}()
 		if err != nil {

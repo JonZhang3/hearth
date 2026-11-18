@@ -9,6 +9,7 @@ import (
 // RuntimeEvent covers migrated Sidebar, SSH and Provider changed events. Other original event
 // families must add their complete payload schema before enabling publishers.
 type RuntimeEvent struct {
+	ProviderUsage   *ProviderAccountUsage      `json:"-"`
 	McpChanged      *McpAuthorizationResult    `json:"-"`
 	FilesChanged    *FileChangedEvent          `json:"-"`
 	GitChanged      *GitChangedEvent           `json:"-"`
@@ -21,6 +22,20 @@ type RuntimeEvent struct {
 }
 
 func (e RuntimeEvent) MarshalJSON() ([]byte, error) {
+	if e.Type == "provider.accountUsage.updated" {
+		if e.ProviderUsage == nil {
+			return nil, fmt.Errorf("Provider account usage payload missing")
+		}
+		return json.Marshal(struct {
+			Type     string `json:"type"`
+			Instance string `json:"providerInstanceId"`
+			Payload  struct {
+				Snapshot *ProviderAccountUsage `json:"snapshot"`
+			} `json:"payload"`
+		}{e.Type, e.ProviderUsage.ProviderInstanceID, struct {
+			Snapshot *ProviderAccountUsage `json:"snapshot"`
+		}{e.ProviderUsage}})
+	}
 	if e.Type == "provider.mcp.changed" && e.McpChanged != nil {
 		return json.Marshal(struct {
 			Type    string                  `json:"type"`
@@ -110,6 +125,17 @@ func ParseRuntimeEvent(data []byte) (RuntimeEvent, error) {
 		changed, err := ParseProviderChangedEvent(data)
 		o.accept("event", err)
 		event.ProviderChanged = changed
+	} else if event.Type == "provider.accountUsage.updated" {
+		var payload struct {
+			Snapshot *ProviderAccountUsage `json:"snapshot"`
+		}
+		if json.Unmarshal(o.fields["payload"], &payload) != nil || payload.Snapshot == nil ||
+			payload.Snapshot.ProviderInstanceID != o.text("providerInstanceId", 1, -1) || payload.Snapshot.UpdatedAt.IsZero() ||
+			(payload.Snapshot.Provider != "codex" && payload.Snapshot.Provider != "claude") ||
+			!strings.Contains("|fetching|ok|error|unavailable|", "|"+payload.Snapshot.Status+"|") {
+			o.fail("payload", "invalid Provider account usage")
+		}
+		event.ProviderUsage = payload.Snapshot
 	} else if event.Type == "provider.mcp.changed" {
 		if raw := o.fields["payload"]; len(raw) > 0 {
 			var state McpAuthorizationResult

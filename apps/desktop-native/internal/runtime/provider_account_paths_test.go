@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/runtime/providers"
 	c "github.com/JonZhang3/hearth/internal/contracts"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -521,6 +523,28 @@ func TestClaudeAccountExecutionUsesOwnedCredentialsAndSharedState(t *testing.T) 
 			if err != nil || string(credential) != "managed-credential" {
 				t.Fatal("execution imported system credentials", err)
 			}
+			fixture := `{"claudeAiOauth":{"accessToken":"managed-test-token","expiresAt":4102444800000}}`
+			if err := os.WriteFile(filepath.Join(owned, ".credentials.json"), []byte(fixture), 0600); err != nil {
+				t.Fatal(err)
+			}
+			usage := &ProviderUsage{accounts: &ProviderAccountRuntime{executions: owner}, http: &http.Client{
+				Transport: quotaTestTransport(func(request *http.Request) (*http.Response, error) {
+					if request.Method != http.MethodGet || request.URL.String() != claudeUsageURL || request.Header.Get("Authorization") != "Bearer managed-test-token" {
+						t.Fatal("Claude quota request used the wrong credential scope or endpoint")
+					}
+					return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"five_hour":{"utilization":25},"seven_day":{"utilization":47}}`))}, nil
+				}),
+			}}
+			var quota c.ProviderAccountUsage
+			if err := usage.readClaudeUsage(context.Background(), result, &quota); err != nil || quota.Session == nil || quota.Weekly == nil ||
+				quota.Session.UsedPercent != 25 || quota.Weekly.UsedPercent != 47 {
+				t.Fatal("Claude returned unusable account quota", err)
+			}
+			raw, err = os.ReadFile(filepath.Join(owned, ".credentials.json"))
+			if err != nil || string(raw) != fixture {
+				t.Fatal("quota query rewrote Claude's credential", err)
+			}
+
 		})
 	}
 }
@@ -1356,4 +1380,199 @@ func TestAccountLoginResultPreservesCancellationAndRefreshBoundary(t *testing.T)
 	case <-time.After(time.Second):
 		t.Fatal("completed login omitted all-account refresh")
 	}
+}
+
+// A timed-out redemption already sent to Codex may have succeeded. Retrying
+// after a Runtime restart must replay its ID, including repeated confirmation.
+func TestCodexQuotaResetReplaysUncertainRequestAfterRestart(t *testing.T) {
+	t.Run("system", func(t *testing.T) { checkCodexQuotaResetReplay(t, false) })
+	t.Run("managed", func(t *testing.T) { checkCodexQuotaResetReplay(t, true) })
+}
+
+func checkCodexQuotaResetReplay(t *testing.T, managed bool) {
+	root := t.TempDir()
+	systemHome := filepath.Join(root, ".codex")
+	home := systemHome
+	var account *string
+	if managed {
+		id := "12345678-1234-4234-8234-123456789abc"
+		account = &id
+		home = filepath.Join(root, "accounts", "codex", "codex", id, "auth")
+	}
+	if err := os.MkdirAll(home, 0700); err != nil {
+		t.Fatal(err)
+	}
+	writeToken := func(token string) {
+		t.Helper()
+		raw, _ := json.Marshal(map[string]any{"tokens": map[string]string{"access_token": token, "account_id": "shared-workspace"}})
+		if err := os.WriteFile(filepath.Join(home, "auth.json"), raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeToken("isolated-token")
+	binary := filepath.Join(root, "codex")
+	script := `#!/bin/sh
+[ -f "$CODEX_HOME/auth.json" ] || exit 1
+while IFS= read -r line; do
+	case "$line" in
+		*'"method":"initialize"'*) response='{}';;
+		*'"method":"account/rateLimits/read"'*) response='{"rateLimits":{"primary":{"usedPercent":88,"windowDurationMins":300}},"rateLimitResetCredits":{"availableCount":1,"credits":[{"status":"available","expiresAt":"2030-01-01T00:00:00Z"}]}}';;
+		*'"method":"account/read"'*) response='{"account":{"planType":"fixture"}}';;
+		*) continue;;
+	esac
+	id=${line#*'"id":'}
+	id=${id%%,*}
+	printf '{"id":%s,"result":%s}\n' "$id" "$response"
+done
+`
+	if runtime.GOOS == "windows" {
+		t.Skip("test fixture uses POSIX shell")
+	}
+	if err := os.WriteFile(binary, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	dbPath := filepath.Join(root, "quota.sqlite")
+	ctx := context.Background()
+	unresolvedHome := filepath.Join(root, "unused-home")
+	config := c.ProviderInstanceConfig{InstanceID: "codex", Kind: "codex", DisplayName: "Codex", Enabled: true, BinaryPath: binary, HomePath: &unresolvedHome, LaunchArgs: []string{},
+		EnvironmentVariables: json.RawMessage(`{"CODEX_HOME":"HEARTH_FIXTURE_CODEX_HOME"}`)}
+	var sent []string
+	newRuntime := func() (*ProviderUsage, *SQLiteStorage) {
+		t.Helper()
+		storage, err := OpenSQLiteStorage(dbPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		owner, err := NewProviderAccountRuntime(storage, filepath.Join(root, "accounts"), root, root, func() map[string]string {
+			return map[string]string{"HOME": root, "PATH": "/usr/bin:/bin", "HEARTH_FIXTURE_CODEX_HOME": systemHome}
+		}, ProviderAccountRuntimeEffects{
+			CloseTerminals: func(string, string) error { return nil }, DisposeAdapter: func(string, string) error { return nil }, RefreshProvider: func(string) error { return nil },
+			RefreshAccountUsage: func(string, *string) error { return nil }, RefreshInstanceUsage: func(string) error { return nil }, RefreshAllAccountUsage: func(string) error { return nil }, Warn: func(string, error) {},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		bus, err := NewRuntimeEventBus("reset")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(bus.Close)
+		usage := NewProviderUsage(ctx, storage, owner, bus, NewProviderBackgroundPolicy(nil))
+		usage.http.Transport = quotaTestTransport(func(request *http.Request) (*http.Response, error) {
+			if request.Method != http.MethodPost || request.URL.String() != codexResetURL+"/consume" || request.Header.Get("Authorization") != "Bearer isolated-token" {
+				t.Error("redemption used unexpected provider or credentials")
+				return nil, errors.New("unexpected request")
+			}
+			var payload map[string]string
+			if err := json.NewDecoder(request.Body).Decode(&payload); err != nil {
+				return nil, err
+			}
+			sent = append(sent, payload["redeem_request_id"])
+			if len(sent) == 1 {
+				return nil, errors.New("connection lost after request")
+			}
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"code":"already_redeemed"}`))}, nil
+		})
+		return usage, storage
+	}
+	usage, storage := newRuntime()
+	if err := storage.UpsertProvider(config); err != nil {
+		t.Fatal(err)
+	}
+	if account != nil {
+		if err := os.WriteFile(filepath.Join(home, managedProviderAccountMarker), []byte(config.InstanceID+"\n"+*account+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now().UTC().Format(time.RFC3339Nano)
+		summary := c.ProviderManagedAccountSummary{AccountID: *account, ProviderInstanceID: config.InstanceID, Provider: "codex",
+			Email: "fixture@example.com", AuthStatus: "authenticated", CreatedAt: now, UpdatedAt: now, LastAuthenticatedAt: now}
+		if _, err := storage.SaveProviderAccount(StoredProviderAccount{Summary: summary, AuthPath: home}); err != nil {
+			t.Fatal(err)
+		}
+		if err := storage.SaveProviderAccountSelection(config.InstanceID, account); err != nil {
+			t.Fatal(err)
+		}
+	}
+	values, err := usage.refresh(ctx, c.ProviderUsageRefresh{}, 0)
+	if err != nil || len(values) != 1 || values[0].ResetCredits == nil || values[0].Session.UsedPercent != 88 {
+		t.Fatalf("missing validated account quota: %+v, %v", values, err)
+	}
+	input := c.CodexResetCreditInput{ProviderInstanceID: config.InstanceID, AccountID: account, OfferRevision: values[0].ResetCredits.OfferRevision}
+	if _, err = usage.consume(ctx, input); err == nil {
+		t.Fatal("lost response was reported as successful")
+	}
+	usage.Close()
+	if err := storage.Close(); err != nil {
+		t.Fatal(err)
+	}
+	usage, storage = newRuntime()
+	defer func() { _ = storage.Close() }()
+	defer usage.Close()
+	writeToken("another-user-in-the-same-workspace")
+	value, err := usage.consume(ctx, input)
+	if err != nil || value.(*c.CodexResetCreditResult).Reason != "accountChanged" || len(sent) != 1 {
+		t.Fatalf("uncertain redemption crossed account ownership: %+v, %v", value, err)
+	}
+	values, err = usage.refresh(ctx, c.ProviderUsageRefresh{}, 0)
+	if err != nil || len(values) != 1 || values[0].ResetCredits == nil || values[0].ResetCredits.OfferRevision == input.OfferRevision {
+		t.Fatalf("a new account with identical quota inherited the old confirmation: %+v, %v", values, err)
+	}
+	writeToken("isolated-token")
+	value, err = usage.consume(ctx, input)
+	if err != nil || value.(*c.CodexResetCreditResult).Outcome != "alreadyRedeemed" || len(sent) != 2 || sent[0] == "" || sent[0] != sent[1] {
+		t.Fatalf("uncertain redemption failed to replay the request: %v", err)
+	}
+	if _, err = usage.consume(ctx, input); err != nil || len(sent) != 2 {
+		t.Fatal("duplicate confirmation sent a third redemption", err)
+	}
+}
+
+type quotaTestTransport func(*http.Request) (*http.Response, error)
+
+func TestCodexResetAttemptSurvivesUnrelatedTransactionRollback(t *testing.T) {
+	storage, err := OpenSQLiteStorage(filepath.Join(t.TempDir(), "quota.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = storage.Close() }()
+	key := providerUsageKey{instance: "codex"}
+	if err := storage.UpsertProvider(c.ProviderInstanceConfig{InstanceID: key.instance, Kind: "codex", DisplayName: "Codex", BinaryPath: "codex",
+		LaunchArgs: []string{}, EnvironmentVariables: json.RawMessage("{}")}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	storage.mu.Lock()
+	if _, err := storage.conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+		storage.mu.Unlock()
+		t.Fatal(err)
+	}
+	saved := make(chan error, 1)
+	started := make(chan struct{})
+	go func() {
+		close(started)
+		saved <- storage.saveResetAttempt(ctx, key, "durable-request", "offer")
+	}()
+	<-started
+	var premature bool
+	select {
+	case err = <-saved:
+		premature = true
+	case <-time.After(100 * time.Millisecond):
+	}
+	_, rollbackErr := storage.conn.ExecContext(ctx, "ROLLBACK")
+	storage.mu.Unlock()
+	if !premature {
+		err = <-saved
+	}
+	if rollbackErr != nil || err != nil {
+		t.Fatalf("test transaction did not settle: %v, %v", rollbackErr, err)
+	}
+	request, _, err := storage.readResetAttempt(ctx, key)
+	if premature || err != nil || request != "durable-request" {
+		t.Fatalf("request was not committed independently: %q, %v", request, err)
+	}
+}
+
+func (f quotaTestTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	return f(request)
 }

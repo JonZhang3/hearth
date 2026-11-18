@@ -1,0 +1,526 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"math"
+	"slices"
+	"time"
+
+	"github.com/JonZhang3/hearth/apps/desktop-native/internal/assets"
+	"github.com/JonZhang3/hearth/apps/desktop-native/internal/i18n"
+	u "github.com/JonZhang3/hearth/apps/desktop-native/internal/ui"
+	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/egoist/mygo"
+	intl "github.com/egoist/mygo/i18n"
+	n "github.com/egoist/mygo/ui"
+)
+
+type providerUsageView struct {
+	values                                   []c.ProviderAccountUsage
+	open, refreshing, resetting, confirmOpen bool
+	loaded                                   bool
+	lastOpenRefresh                          time.Time
+	popover                                  u.MorphPopoverState
+	confirm                                  u.DialogState
+	offer                                    *c.CodexResetCreditInput
+}
+
+func (d *desktop) mountProviderUsage() func() {
+	ctx, cancel := context.WithCancel(context.Background())
+	off := d.client.Subscribe(func(envelope c.RuntimeEventEnvelope) {
+		if value := envelope.Event.ProviderUsage; value != nil {
+			mygo.RunOnMain(func() {
+				if ctx.Err() == nil && d.window != nil {
+					d.applyProviderUsage(*value)
+					d.window.Invalidate()
+				}
+			})
+		}
+	})
+	go func() {
+		tick := time.NewTicker(time.Minute)
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+				mygo.RunOnMain(func() {
+					if ctx.Err() == nil && d.window != nil {
+						d.window.Invalidate()
+					}
+				})
+			}
+		}
+	}()
+	return func() { cancel(); off() }
+}
+
+func sameProviderUsageAccount(a, b *string) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return *a == *b
+}
+
+func (d *desktop) applyProviderUsage(value c.ProviderAccountUsage) {
+	view := &d.providerUsage
+	index := slices.IndexFunc(view.values, func(other c.ProviderAccountUsage) bool {
+		return other.ProviderInstanceID == value.ProviderInstanceID && sameProviderUsageAccount(other.AccountID, value.AccountID)
+	})
+	if index < 0 {
+		view.values = append(view.values, value)
+	} else if !value.UpdatedAt.Before(view.values[index].UpdatedAt) {
+		view.values[index] = value
+	}
+}
+
+func (d *desktop) providerUsageFor(instance string, account *string) c.ProviderAccountUsage {
+	for _, value := range d.providerUsage.values {
+		if value.ProviderInstanceID == instance && sameProviderUsageAccount(value.AccountID, account) {
+			return value
+		}
+	}
+	return c.ProviderAccountUsage{}
+}
+
+func (d *desktop) requestProviderUsage(input c.ProviderUsageRefresh, list bool) {
+	view := &d.providerUsage
+	if view.refreshing {
+		return
+	}
+	view.refreshing = true
+	method := "provider.accounts.usage.refresh"
+	var request any = input
+	if list {
+		method, request = "provider.accounts.usage.list", struct{}{}
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Second)
+		defer cancel()
+		var values []c.ProviderAccountUsage
+		err := d.client.Request(ctx, method, request, &values)
+		mygo.RunOnMain(func() {
+			view.refreshing = false
+			view.loaded = view.loaded || err == nil
+			if err != nil && !list {
+				d.toasts.Show(u.ToastError, d.tr.ProviderUsageRefreshFailed(), u.ToastOptions{})
+			}
+			for _, value := range values {
+				d.applyProviderUsage(value)
+			}
+			d.window.Invalidate()
+		})
+	}()
+}
+
+func (d *desktop) workbenchStatus(ctx *n.Context) {
+	n.Row(ctx).FillWidth().MinWidth(0).AlignItems(n.Center).Justify(n.SpaceBetween).Children(func() {
+		d.providerUsageStatus(ctx.Key("provider-usage"))
+		d.sourceStatusBar(ctx.Key("source-status"))
+	})
+}
+
+func (d *desktop) providerUsageStatus(ctx *n.Context) {
+	t, tr, view := d.theme, d.tr, &d.providerUsage
+	entries := slices.DeleteFunc(slices.Clone(d.sidebarProviders.entries), func(entry c.ProviderSettingsEntry) bool {
+		return !entry.Config.Enabled || (entry.Config.Kind != "codex" && entry.Config.Kind != "claude")
+	})
+	if len(entries) == 0 {
+		n.Box(ctx).Grow(1)
+		return
+	}
+	accounts := &d.settings.providers.accounts
+	if accounts.values == nil && accounts.err == nil {
+		d.loadProviderAccounts()
+	}
+	if !view.loaded && !view.refreshing && view.lastOpenRefresh.IsZero() {
+		view.lastOpenRefresh = time.Now().Add(-time.Minute)
+		d.requestProviderUsage(c.ProviderUsageRefresh{}, true)
+	}
+	width, height := ctx.Size()
+	anchor := t.Button(ctx.Key("trigger"), u.ButtonOptions{Label: tr.ProviderUsageTitle(), Variant: u.ButtonGhost, Size: "sm", Expanded: view.open, Popup: n.PopupDialog, Children: func() {
+		n.Row(ctx).MinWidth(0).Gap(12).AlignItems(n.Center).Clip().Children(func() {
+			for _, entry := range entries {
+				id := entry.Config.InstanceID
+				var account *string
+				for _, state := range accounts.values {
+					if state.ProviderInstanceID == id {
+						account = state.ActiveAccountID
+						break
+					}
+				}
+				value := d.providerUsageFor(id, account)
+				n.Row(ctx.Key(id)).Gap(5).AlignItems(n.Center).Shrink(0).Children(func() {
+					if width < 768 {
+						d.providerQuotaRing(ctx, entry.Config.Kind, value)
+						return
+					}
+					assets.ProviderLogo(ctx, entry.Config.Kind, t.Tokens.Dark).Size(16, 16).AccessHidden(true)
+					window := tightestProviderUsageWindow(value)
+					if width >= 1024 && window != nil {
+						d.providerQuotaBar(ctx.Key("summary-bar"), window, tr.ProviderUsageTitle()).Width(48).AccessHidden(true)
+					}
+					if width < 1024 {
+						if window != nil {
+							n.Text(ctx, d.providerUsageWindowLabel(window, "")).SingleLine().FontFeatures("tnum").TextColor(d.providerUsageTone(window))
+						}
+						return
+					}
+					for i, window := range []*c.ProviderUsageWindow{value.Session, value.Weekly} {
+						if window != nil {
+							if i > 0 && value.Session != nil {
+								n.Text(ctx, "·").TextColor(t.Tokens.Color("muted-foreground")).AccessHidden(true)
+							}
+							countdown := providerUsageCountdown(window.ResetsAt, ctx.Now())
+							n.Text(ctx, d.providerUsageWindowLabel(window, countdown)).SingleLine().FontFeatures("tnum").TextColor(d.providerUsageTone(window))
+						}
+					}
+				})
+			}
+		})
+	}}).MinWidth(0).FontWeight(400)
+	if anchor.Clicked() {
+		view.open = !view.open
+		if view.open && time.Since(view.lastOpenRefresh) >= time.Minute {
+			view.lastOpenRefresh = time.Now()
+			d.requestProviderUsage(c.ProviderUsageRefresh{AllAccounts: true}, false)
+		}
+	}
+	t.MorphPopover(ctx, &view.popover, anchor, &view.open, min(448, width-16), tr.ProviderUsageTitle(), func() {
+		n.Column(ctx).FillWidth().Children(func() {
+			n.Row(ctx).FillWidth().Height(44).PaddingX(16).Gap(8).AlignItems(n.Center).Children(func() {
+				n.Text(ctx, tr.ProviderUsageTitle()).Grow(1).MinWidth(0).FontWeight(600)
+				if d.providerRefreshButton(ctx, tr.ProviderUsageRefreshAll(), view.refreshing, view.refreshing) {
+					d.requestProviderUsage(c.ProviderUsageRefresh{AllAccounts: true}, false)
+				}
+			})
+			n.Scroll(ctx).FillWidth().MaxHeight(min(544, max(160, height-112))).Children(func() {
+				for _, entry := range entries {
+					n.Box(ctx.Key(entry.Config.InstanceID + "-separator")).FillWidth().Height(1).Background(t.Tokens.Color("edge")).AccessHidden(true)
+					d.providerQuotaGroup(ctx.Key(entry.Config.InstanceID), entry)
+				}
+			})
+		})
+	}, u.MorphPopoverOptions{Radius: 12, CollisionPadding: 8, Unpadded: true, Above: true})
+	d.providerResetConfirm(ctx.Key("reset-confirm"))
+}
+
+func (d *desktop) providerQuotaGroup(ctx *n.Context, entry c.ProviderSettingsEntry) {
+	view, tr, t := &d.providerUsage, d.tr, d.theme
+	id := entry.Config.InstanceID
+	accounts := &d.settings.providers.accounts
+	index := slices.IndexFunc(accounts.values, func(state c.ProviderAccountState) bool { return state.ProviderInstanceID == id })
+	n.Column(ctx).FillWidth().Padding(12, 16).Gap(8).Children(func() {
+		if index < 0 {
+			n.Text(ctx, tr.ProviderUsageUnavailable()).TextColor(t.Tokens.Color("muted-foreground"))
+			return
+		}
+		state := accounts.values[index]
+		active := state.ActiveAccountID
+		value := d.providerUsageFor(id, active)
+		row := accounts.rows[id]
+		if row == nil {
+			if accounts.rows == nil {
+				accounts.rows = make(map[string]*providerAccountRow)
+			}
+			row = &providerAccountRow{revealed: make(map[string]bool)}
+			accounts.rows[id] = row
+		}
+		n.Row(ctx).FillWidth().MinHeight(28).Gap(8).AlignItems(n.Center).Children(func() {
+			assets.ProviderLogo(ctx, entry.Config.Kind, t.Tokens.Dark).Size(20, 20).Shrink(0).AccessHidden(true)
+			n.Text(ctx, entry.Config.DisplayName).Grow(1).MinWidth(0).SingleLine().FontWeight(600)
+			if credits := value.ResetCredits; credits != nil && credits.AvailableCount > 0 {
+				t.Badge(ctx, u.BadgeOptions{Label: tr.ProviderUsageResetCredits(credits.AvailableCount), Variant: u.ButtonSecondary})
+			}
+		})
+		n.Row(ctx).FillWidth().PaddingStart(20).MinHeight(28).Gap(8).AlignItems(n.Center).Children(func() {
+			d.providerQuotaAccountPicker(ctx.Key("account"), state, row, view.resetting)
+			n.Box(ctx).Grow(1).MinWidth(0)
+			if d.providerRefreshButton(ctx, tr.ProviderUsageRefreshProvider(entry.Config.DisplayName), value.Status == "fetching", view.resetting || view.refreshing || value.Status == "fetching") {
+				d.requestProviderUsage(c.ProviderUsageRefresh{ProviderInstanceID: &id, AccountID: &active}, false)
+			}
+		})
+		d.providerQuotaDetails(ctx, id, active, value, row.busy)
+	})
+}
+
+func (d *desktop) providerQuotaAccountPicker(ctx *n.Context, state c.ProviderAccountState, row *providerAccountRow, resetting bool) {
+	t, tr := d.theme, d.tr
+	const systemAccount = "system"
+	selected := systemAccount
+	if state.ActiveAccountID != nil {
+		selected = *state.ActiveAccountID
+	}
+	option := func(id, label, detail string, account *string) u.SelectOption {
+		window := tightestProviderUsageWindow(d.providerUsageFor(state.ProviderInstanceID, account))
+		return u.SelectOption{Value: id, Label: label, Description: detail, Render: func(ctx *n.Context, item n.Element) {
+			item.Gap(8)
+			n.Column(ctx).Grow(1).MinWidth(0).Children(func() {
+				n.Text(ctx, label).SingleLine()
+				if detail != "" {
+					n.Text(ctx, detail).SingleLine().TextColor(t.Tokens.Color("muted-foreground"))
+				}
+			})
+			if window != nil {
+				n.Text(ctx, fmt.Sprintf("%d%%", int(math.Round(100-window.UsedPercent)))).TextColor(d.providerUsageTone(window)).Shrink(0)
+			}
+		}}
+	}
+	systemDetail := ""
+	if state.SystemDefault.Email != nil {
+		systemDetail = redactProviderAccount(*state.SystemDefault.Email)
+	}
+	options := []u.SelectOption{option(systemAccount, tr.SettingsProviderAccountsSystemDefault(), systemDetail, nil)}
+	for _, account := range state.Accounts {
+		detail := ""
+		if account.WorkspaceName != nil {
+			detail = *account.WorkspaceName
+		} else if account.OrganizationName != nil {
+			detail = *account.OrganizationName
+		}
+		options = append(options, option(account.AccountID, redactProviderAccount(account.Email), detail, &account.AccountID))
+	}
+	t.SelectChoiceWithOptions(ctx, &selected, options, u.SelectChoiceOptions{
+		Label: tr.ProviderUsageAccount(), Ghost: true, Small: true, Inline: true, PanelWidth: 288, ChevronSize: 12,
+		Disabled: row.busy || resetting, Controlled: true, OnValueChange: func(next []string) {
+			if len(next) == 0 || next[0] == selected {
+				return
+			}
+			var account *string
+			if next[0] != systemAccount {
+				account = &next[0]
+			}
+			d.mutateProviderAccount(row, func(ctx context.Context) (*c.ProviderAccountState, error) {
+				result, err := d.client.SelectProviderAccount(ctx, c.ProviderAccountSelectionInput{ProviderInstanceID: state.ProviderInstanceID, AccountID: account})
+				if err != nil {
+					mygo.RunOnMain(func() { d.toasts.Show(u.ToastError, tr.UserError(err, "userErrors.settings"), u.ToastOptions{}) })
+				}
+				return result, err
+			})
+		},
+	})
+}
+
+func (d *desktop) providerQuotaDetails(ctx *n.Context, instance string, account *string, value c.ProviderAccountUsage, selecting bool) {
+	t, tr, view := d.theme, d.tr, &d.providerUsage
+	for i, window := range []*c.ProviderUsageWindow{value.Session, value.Weekly} {
+		if window == nil {
+			continue
+		}
+		name := tr.ProviderUsageSessionLimit()
+		if i == 1 {
+			name = tr.ProviderUsageWeeklyLimit()
+		}
+		n.Column(ctx.Key(i)).FillWidth().MinHeight(36).Gap(5).Children(func() {
+			n.Row(ctx).FillWidth().AlignItems(n.Center).Gap(8).Children(func() {
+				n.Text(ctx, name).Grow(1).MinWidth(0).Wrap()
+				if reset := providerUsageResetAt(tr, window.ResetsAt, ctx.Now()); reset != "" {
+					n.Text(ctx, reset).SingleLine().Shrink(0).FontFeatures("tnum").TextColor(t.Tokens.Color("muted-foreground"))
+				}
+				n.Text(ctx, fmt.Sprintf("%d%%", int(math.Round(100-window.UsedPercent)))).
+					SingleLine().Shrink(0).FontFeatures("tnum").TextColor(d.providerUsageTone(window))
+			})
+			d.providerQuotaBar(ctx, window, name)
+		})
+	}
+	if value.Session == nil && value.Weekly == nil || value.Status == "error" || value.Status == "unavailable" {
+		if value.Status == "fetching" && value.Error == nil {
+			t.Skeleton(ctx.Key("session-loading")).FillWidth().Height(44).AccessHidden(true)
+			t.Skeleton(ctx.Key("weekly-loading")).FillWidth().Height(44).AccessHidden(true)
+		} else {
+			n.Text(ctx, tr.ProviderUsageUnavailable()).Wrap().Role(n.RoleStatus).TextColor(t.Tokens.Color("muted-foreground"))
+		}
+	}
+	if credits := value.ResetCredits; credits != nil && credits.AvailableCount > 0 {
+		t.Separator(ctx.Key("credit-divider"), false, true)
+		n.Row(ctx.Key("credits")).FillWidth().MinWidth(0).AlignItems(n.Start).Gap(16).Children(func() {
+			n.Text(ctx, tr.ProviderUsageResetCreditItem()).MaxWidthPercent(45).Wrap().FontWeight(500)
+			n.Column(ctx).Grow(1).MinWidth(0).Gap(4).Children(func() {
+				if len(credits.AvailableCredits) == 0 {
+					detail := tr.ProviderUsageResetCreditDetailsUnavailable()
+					if expiry := providerUsageCountdown(credits.NextExpiresAt, ctx.Now()); expiry != "" {
+						detail = tr.ProviderUsageResetCreditNextExpiry(expiry)
+					}
+					n.Text(ctx, detail).FillWidth().Wrap().TextAlign(n.End).TextColor(t.Tokens.Color("muted-foreground"))
+				}
+				for i, credit := range credits.AvailableCredits {
+					detail := tr.ProviderUsageResetCreditDateUnavailable()
+					if credit.ExpiresAt != nil {
+						stamp := credit.ExpiresAt.Local()
+						date := "MMMd"
+						if stamp.Year() != ctx.Now().In(stamp.Location()).Year() {
+							date = "yMMMd"
+						}
+						detail = tr.ProviderUsageResetCreditExpiresAt(providerUsageLocalDateTime(tr.Locale, stamp, date))
+					}
+					n.Text(ctx.Key(i), detail).FillWidth().Wrap().TextAlign(n.End).FontFeatures("tnum").TextColor(t.Tokens.Color("muted-foreground"))
+				}
+			})
+		})
+		n.Row(ctx).FillWidth().Justify(n.End).Children(func() {
+			if t.Button(ctx, u.ButtonOptions{Label: tr.ProviderUsageResetCreditUse(), Size: "sm", Disabled: view.resetting || selecting || credits.OfferRevision == ""}).Clicked() {
+				view.offer = &c.CodexResetCreditInput{ProviderInstanceID: instance, AccountID: account, OfferRevision: credits.OfferRevision}
+				view.open, view.confirmOpen = false, true
+			}
+		})
+	}
+}
+
+func (d *desktop) providerResetConfirm(ctx *n.Context) {
+	view, t, tr := &d.providerUsage, d.theme, d.tr
+	options := u.AlertDialogOptions{Title: tr.ProviderUsageResetCreditConfirmTitle(), Description: tr.ProviderUsageResetCreditConfirmDescription(),
+		AllowDismiss: func(u.DialogDismissReason) bool { return !view.resetting }}
+	t.AlertDialogContent(ctx, &view.confirm, &view.confirmOpen, options, func(n.Element) {
+		t.AlertDialogHeader(ctx, options, nil, func() {
+			t.AlertDialogTitle(ctx, options.Title)
+			t.AlertDialogDescription(ctx, options.Description)
+		})
+		t.AlertDialogFooter(ctx, options).Children(func() {
+			t.AlertDialogCancel(ctx, &view.confirmOpen, options, u.ButtonOptions{Label: tr.CommonCancel(), Disabled: view.resetting})
+			label := tr.ProviderUsageResetCreditConfirm()
+			if view.resetting {
+				label = tr.ProviderUsageResetCreditUsing()
+			}
+			if t.AlertDialogAction(ctx, &view.confirmOpen, options, u.ButtonOptions{Label: label, Disabled: view.resetting}, true).Clicked() && view.offer != nil {
+				d.consumeProviderReset(*view.offer)
+			}
+		})
+	})
+}
+
+func (d *desktop) consumeProviderReset(input c.CodexResetCreditInput) {
+	view, tr := &d.providerUsage, d.tr
+	view.resetting = true
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+		defer cancel()
+		var result c.CodexResetCreditResult
+		err := d.client.Request(ctx, "provider.accounts.usage.consumeCodexReset", input, &result)
+		mygo.RunOnMain(func() {
+			view.resetting = false
+			var message string
+			kind := u.ToastError
+			switch {
+			case err != nil:
+				message = tr.ProviderUsageResetCreditRequestFailed()
+			case result.Status == "rejected":
+				message = map[string]string{"accountChanged": tr.ProviderUsageResetCreditRejectedAccountChanged(), "accountMissing": tr.ProviderUsageResetCreditRejectedAccountMissing(), "offerChanged": tr.ProviderUsageResetCreditRejectedOfferChanged(), "offerUnavailable": tr.ProviderUsageResetCreditRejectedOfferUnavailable()}[result.Reason]
+			default:
+				kind = u.ToastSuccess
+				message = map[string]string{"reset": tr.ProviderUsageResetCreditOutcomeReset(), "nothingToReset": tr.ProviderUsageResetCreditOutcomeNothingToReset(), "noCredit": tr.ProviderUsageResetCreditOutcomeNoCredit(), "alreadyRedeemed": tr.ProviderUsageResetCreditOutcomeAlreadyRedeemed()}[result.Outcome]
+			}
+			if result.Snapshot != nil {
+				d.applyProviderUsage(*result.Snapshot)
+			}
+			if err == nil {
+				view.confirmOpen = false
+			}
+			if message != "" {
+				d.toasts.Show(kind, message, u.ToastOptions{})
+			}
+			d.window.Invalidate()
+		})
+	}()
+}
+
+func tightestProviderUsageWindow(value c.ProviderAccountUsage) *c.ProviderUsageWindow {
+	if value.Session == nil || value.Weekly != nil && value.Weekly.UsedPercent > value.Session.UsedPercent {
+		return value.Weekly
+	}
+	return value.Session
+}
+
+func (d *desktop) providerQuotaRing(ctx *n.Context, kind string, value c.ProviderAccountUsage) {
+	t := d.theme
+	window := tightestProviderUsageWindow(value)
+	if window == nil {
+		assets.ProviderLogo(ctx, kind, t.Tokens.Dark).Size(16, 16).AccessHidden(true)
+		return
+	}
+	n.Box(ctx).Size(21, 21).AlignItems(n.Center).Justify(n.Center).AccessHidden(true).Draw(func(p *n.Painter, bounds n.Rect) {
+		path := new(n.Path).Circle(bounds.X+bounds.W/2, bounds.Y+bounds.H/2, 9).Cap(n.RoundCap)
+		p.StrokePath(path, 1.5, t.Tokens.Color("state-selected"))
+		p.StrokePath(path.Trim(0, float32((100-window.UsedPercent)/100)), 1.5, d.providerUsageTone(window))
+	}).Children(func() {
+		assets.ProviderLogo(ctx, kind, t.Tokens.Dark).Size(11, 11)
+	})
+}
+
+func (d *desktop) providerUsageTone(window *c.ProviderUsageWindow) n.Color {
+	token := "muted-foreground"
+	switch {
+	case window.UsedPercent > 90:
+		token = "destructive"
+	case window.UsedPercent > 80:
+		token = "warning-foreground"
+	}
+	return d.theme.Tokens.Color(token)
+}
+
+func (d *desktop) providerQuotaBar(ctx *n.Context, window *c.ProviderUsageWindow, label string) n.Element {
+	t := d.theme
+	remaining := 100 - window.UsedPercent
+	fill := d.providerUsageTone(window)
+	if remaining >= 20 {
+		lightness := float32(.60)
+		if t.Tokens.Dark {
+			lightness = .74
+		}
+		fill = n.Oklch(lightness, .1, 165)
+	}
+	bar := n.Box(ctx).FillWidth().Height(6).Radius(999).Clip().Background(t.Tokens.Color("state-selected")).
+		Role(n.RoleMeter).Label(label).Range(0, 100, remaining)
+	amount := bar.AnimateTo("remaining", float32(remaining), t.Tokens.Animation("motion-emphasis", "easing-standard"))
+	bar.Children(func() { n.Box(ctx).Height(6).WidthPercent(amount).Radius(999).Background(fill).AccessHidden(true) })
+	return bar
+}
+
+func (d *desktop) providerUsageWindowLabel(window *c.ProviderUsageWindow, countdown string) string {
+	label := fmt.Sprintf("%s %d%%", d.tr.ProviderUsageRemaining(), int(math.Round(100-window.UsedPercent)))
+	if countdown != "" {
+		label += " " + countdown
+	}
+	return label
+}
+
+// Match the Electron summary, including silence after a window has expired.
+func providerUsageCountdown(resetsAt *time.Time, now time.Time) string {
+	if resetsAt == nil || !resetsAt.After(now) {
+		return ""
+	}
+	minutes := int(math.Ceil(resetsAt.Sub(now).Minutes()))
+	switch {
+	case minutes >= 24*60:
+		return fmt.Sprintf("%dd %dh", minutes/(24*60), minutes/60%24)
+	case minutes >= 60:
+		return fmt.Sprintf("%dh %dm", minutes/60, minutes%60)
+	default:
+		return fmt.Sprintf("%dm", minutes)
+	}
+}
+
+func providerUsageResetAt(tr i18n.Translator, resetsAt *time.Time, now time.Time) string {
+	if resetsAt == nil {
+		return ""
+	}
+	stamp := resetsAt.In(now.Location())
+	year, month, day := now.Date()
+	today := time.Date(year, month, day, 0, 0, 0, 0, now.Location())
+	skeleton := "yMd"
+	if !stamp.Before(today) && stamp.Before(today.AddDate(0, 0, 1)) {
+		skeleton = ""
+	} else if !stamp.Before(today) && stamp.Before(today.AddDate(0, 0, 7)) {
+		skeleton = "E"
+	}
+	return tr.ProviderUsageResetsAt(providerUsageLocalDateTime(tr.Locale, stamp, skeleton))
+}
+
+func providerUsageLocalDateTime(locale string, stamp time.Time, dateSkeleton string) string {
+	clock := intl.FormatDate(locale, stamp, intl.DateOptions{Skeleton: "Hm"})
+	if dateSkeleton == "" {
+		return clock
+	}
+	return intl.FormatDate(locale, stamp, intl.DateOptions{Skeleton: dateSkeleton}) + " " + clock
+}

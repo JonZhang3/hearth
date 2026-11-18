@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -12,6 +13,8 @@ import (
 // ProviderAccountRuntimeEffects connects account mutations to the actual host
 // lifecycle. No no-op defaults are supplied for process teardown or quota work.
 type ProviderAccountRuntimeEffects struct {
+	Context                context.Context
+	Queue                  *KeyedOperationQueue
 	CloseTerminals         func(string, string) error
 	DisposeAdapter         func(string, string) error
 	RefreshProvider        func(string) error
@@ -56,14 +59,23 @@ func NewProviderAccountRuntime(storage *SQLiteStorage, root, home, cwd string, e
 	snapshots := NewProviderAccountSnapshots(storage, executions, keychain, func(config c.ProviderInstanceConfig) (c.ProviderSystemAccountSummary, error) {
 		return executions.ReadSystemAccount(config, keychain)
 	})
-	queue := &KeyedOperationQueue{}
+	queue := effects.Queue
+	if queue == nil {
+		queue = &KeyedOperationQueue{}
+	}
 	owner := &ProviderAccountRuntime{executions: executions, snapshots: snapshots, queue: queue, logins: newAccountLoginTasks(queue), refreshAllAccountUsage: effects.RefreshAllAccountUsage,
 		selection: NewProviderAccountSelection(executions, snapshots, queue, effects.RefreshProvider, effects.RefreshAccountUsage),
 		removal:   NewProviderAccountRemoval(storage, executions, snapshots, queue, keychain, effects.CloseTerminals, effects.DisposeAdapter, effects.RefreshProvider, effects.RefreshInstanceUsage, effects.Warn)}
+	if effects.Context != nil {
+		owner.logins.lifetime = effects.Context
+	}
 	command := &accountLoginCommand{owner: owner, run: providers.RunAccountCommand}
 	owner.authentication = &accountAuthentication{storage: storage, owner: owner, login: command.login}
 	return owner, nil
 }
+
+// Executions supplies Chat and Terminal with the same account ownership as mutations.
+func (r *ProviderAccountRuntime) Executions() *ProviderAccountExecutions { return r.executions }
 
 // ResolveExecution shares the removal exclusion used by account mutations.
 func (r *ProviderAccountRuntime) ResolveExecution(config c.ProviderInstanceConfig, requested **string) (*ProviderAccountExecution, error) {

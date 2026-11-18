@@ -113,13 +113,21 @@ func (s *SQLiteStorage) SaveProviderAccountSelection(instanceID string, accountI
 func (s *SQLiteStorage) DeleteProviderAccount(accountID string) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, err := s.conn.ExecContext(context.Background(), `DELETE FROM provider_codex_reset_attempts WHERE provider_account_id=?`, accountID); err != nil {
-		return false, err
-	}
-	result, err := s.conn.ExecContext(context.Background(), `DELETE FROM provider_accounts WHERE account_id=?`, accountID)
-	if err != nil {
-		return false, err
-	}
-	count, err := result.RowsAffected()
+	var count int64
+	err := s.transaction(func() error {
+		ctx := context.Background()
+		if _, err := s.conn.ExecContext(ctx, `DELETE FROM provider_codex_reset_attempts WHERE provider_account_id=?`, accountID); err != nil {
+			return err
+		}
+		if _, err := s.conn.ExecContext(ctx, `UPDATE provider_account_selections SET account_id=NULL, updated_at=? WHERE account_id=?`, time.Now().UTC().Format(time.RFC3339Nano), accountID); err != nil {
+			return err
+		}
+		result, err := s.conn.ExecContext(ctx, `DELETE FROM provider_accounts WHERE account_id=?`, accountID)
+		if err != nil {
+			return err
+		}
+		count, err = result.RowsAffected()
+		return err
+	})
 	return count > 0, err
 }

@@ -69,11 +69,30 @@ func (service *ChatService) dismissChatPlan(threadID, requestID string) (*c.Chat
 }
 
 func projectChatTaskSnapshot(thread *c.ChatThread, write *chatWrite, execution *chatExecution, event string, raw, taskState json.RawMessage, now string) {
+	steps := decodeChatTaskSteps(raw)
+	if steps == nil {
+		return
+	}
+	activity := execution.activities["task-list"]
+	if activity == nil {
+		activity = &c.ChatActivity{ID: uuid.NewString(), ThreadID: thread.ID, TurnID: execution.logicalTurn, LogicalTurnID: execution.logicalTurn, Ordinal: thread.NextOrdinal, Kind: "plan", EventType: event, Status: "done", Title: "Tasks", CreatedAt: now, Payload: map[string]any{}}
+		thread.NextOrdinal++
+		execution.activities["task-list"] = activity
+	}
+	activity.Steps, _ = json.Marshal(steps)
+	if event == "claude.todo.updated" && len(taskState) != 0 {
+		activity.Payload["taskState"] = taskState
+	}
+	activity.UpdatedAt = now
+	write.Activities = append(write.Activities, *activity)
+}
+
+func decodeChatTaskSteps(raw json.RawMessage) []c.ChatTaskStep {
 	var values []struct {
 		ID, Step, Content, Status string
 	}
 	if len(raw) == 0 || json.Unmarshal(raw, &values) != nil || values == nil {
-		return
+		return nil
 	}
 	steps := make([]c.ChatTaskStep, 0, len(values))
 	ids := map[string]bool{}
@@ -90,26 +109,15 @@ func projectChatTaskSnapshot(thread *c.ChatThread, write *chatWrite, execution *
 			status = "in-progress"
 		case "pending", "completed", "cancelled":
 		default:
-			return
+			return nil
 		}
 		if strings.TrimSpace(title) == "" || ids[id] {
-			return
+			return nil
 		}
 		ids[id] = true
 		steps = append(steps, c.ChatTaskStep{ID: id, Title: title, Status: status})
 	}
-	activity := execution.activities["task-list"]
-	if activity == nil {
-		activity = &c.ChatActivity{ID: uuid.NewString(), ThreadID: thread.ID, TurnID: execution.logicalTurn, LogicalTurnID: execution.logicalTurn, Ordinal: thread.NextOrdinal, Kind: "plan", EventType: event, Status: "done", Title: "Tasks", CreatedAt: now, Payload: map[string]any{}}
-		thread.NextOrdinal++
-		execution.activities["task-list"] = activity
-	}
-	activity.Steps, _ = json.Marshal(steps)
-	if event == "claude.todo.updated" && len(taskState) != 0 {
-		activity.Payload["taskState"] = taskState
-	}
-	activity.UpdatedAt = now
-	write.Activities = append(write.Activities, *activity)
+	return steps
 }
 
 type chatPlanSource struct {

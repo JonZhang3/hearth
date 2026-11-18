@@ -83,7 +83,7 @@ func (p *chatProviderTurn) runPi(parent context.Context) error {
 				if cursor == "" {
 					cursor = p.resume
 				}
-				if err = p.bind(cursor); err == nil {
+				if err = p.bind(cursor, chatProviderString(data, "sessionId")); err == nil {
 					err = send(map[string]any{"type": "set_model", "id": modelID, "provider": modelProvider, "modelId": model})
 				}
 			} else if id == modelID {

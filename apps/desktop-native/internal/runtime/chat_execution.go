@@ -96,6 +96,9 @@ func (service *ChatService) StartTurn(input c.ChatSendInput) (*c.ChatTurnStartRe
 	if strings.TrimSpace(prompt) == "" && !hasChatDraftContent(input.Content, input.Document) {
 		return nil, errors.New("invalid Chat submission")
 	}
+	if err := service.synchronizeHistoryBeforeSend(input.ThreadID); err != nil {
+		return nil, err
+	}
 	service.mu.Lock()
 	defer service.mu.Unlock()
 	if service.closed {
@@ -197,6 +200,11 @@ func (service *ChatService) StartTurn(input c.ChatSendInput) (*c.ChatTurnStartRe
 					thread.Title = string(title)
 				}
 			}
+			if service.accounts != nil && thread.MessageCount == 0 && !thread.ConfigurationLocked && len(thread.ProviderAccountID) == 0 {
+				if err := service.storage.bindDefaultChatAccount(thread); err != nil {
+					return err
+				}
+			}
 			freezeChatTurnConfiguration(thread)
 			thread.Status = "running"
 			thread.ActiveTurnID = &logical
@@ -212,6 +220,11 @@ func (service *ChatService) StartTurn(input c.ChatSendInput) (*c.ChatTurnStartRe
 			write.Messages = append(write.Messages, c.ChatMessage{ID: input.MessageID, ThreadID: thread.ID, Ordinal: thread.NextOrdinal, VersionKey: versionKey, LogicalTurnID: logical, Role: "user", Source: input.Source, Stream: "assistant", Content: input.Content, Document: input.Document, InteractionMode: thread.InteractionMode, Status: "pending", CreatedAt: input.CreatedAt, UpdatedAt: chatNow()})
 			thread.NextOrdinal++
 			thread.MessageCount++
+		}
+		if !queued {
+			if _, err := service.storage.conn.ExecContext(context.Background(), `UPDATE provider_history_imports SET activated_at=? WHERE thread_id=? AND activated_at IS NULL`, chatNow(), thread.ID); err != nil {
+				return err
+			}
 		}
 		thread.ComposerSubmissions = append(thread.ComposerSubmissions, submission)
 		write.CommandID = input.CommandID
@@ -299,6 +312,9 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 		return
 	}
 
+	usageConfig := *config
+	var usageAccount *string
+	_ = json.Unmarshal(thread.ProviderAccountID, &usageAccount)
 	view, err := service.registry.Capture()
 	if err != nil {
 		finish(err)
@@ -337,8 +353,32 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 		env["PI_CODING_AGENT_DIR"] = providerPiAgentDir(*config, home, workspace.Path)
 	}
 
+	native, err := service.storage.readChatNativeSession(thread.ID)
+	if err != nil {
+		finish(err)
+		return
+	}
+	if native != nil {
+		if native.CWD != workspace.Path || native.ProviderInstanceID != config.InstanceID || native.Provider != config.Kind || !equalChatAccounts(native.ProviderAccountID, thread.ProviderAccountID) {
+			finish(errors.New("Provider session ownership mismatch"))
+			return
+		}
+		access := providerSessionAccess(ctx, *native, *config, env, home)
+		if access == "occupied" {
+			finish(sshPromptError("PROVIDER_SESSION_OCCUPIED", "The Provider session has another writer."))
+			return
+		}
+		if config.Kind == "pi" && native.ResumeCursor != nil && access != "available" {
+			finish(piSessionOwnershipError())
+			return
+		}
+	}
 	if config.Kind != "codex" {
-		finish(service.runOtherChatProvider(ctx, execution, thread, *config, selection, workspace.Path, env))
+		failure := service.runOtherChatProvider(ctx, execution, thread, *config, selection, workspace.Path, env)
+		if config.Kind == "claude" && errors.Is(failure, errChatTurnComplete) {
+			service.usage.refreshAfterClaudeTurn(config.InstanceID, usageAccount)
+		}
+		finish(failure)
 		return
 	}
 	launch, err := service.mcp.prepareLaunch(ctx, *config, workspace.Path, env, nil)
@@ -372,17 +412,8 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 		return
 	}
 
-	native, err := service.storage.readChatNativeSession(thread.ID)
-	if err != nil {
-		finish(err)
-		return
-	}
 	resume := ""
 	if native != nil {
-		if native.ProviderInstanceID != config.InstanceID || native.CWD != workspace.Path || native.Provider != "codex" || !equalChatAccounts(native.ProviderAccountID, thread.ProviderAccountID) {
-			finish(errors.New("Provider session ownership mismatch"))
-			return
-		}
 		if native.ResumeCursor != nil {
 			resume = native.ResumeCursor.ThreadID
 		}
@@ -428,6 +459,9 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 	go func() {
 		defer close(projected)
 		for event := range session.Events() {
+			if event.Method == "account/rateLimits/updated" {
+				service.usage.ingestCodexLimits(usageConfig, usageAccount, event.Params)
+			}
 			if err := service.projectCodex(execution, opened.Thread.ID, event); err != nil {
 				projected <- err
 				if !errors.Is(err, errChatTurnComplete) {
@@ -597,19 +631,25 @@ func (service *ChatService) cancelProviderExecutions(instanceID string) {
 // CloseAccountExecutions stops active Chat turns before their credentials are removed.
 func (service *ChatService) CloseAccountExecutions(instanceID, accountID string) error {
 	service.mu.Lock()
-	var owned []*chatExecution
+	var owned []<-chan struct{}
 	for _, execution := range service.live {
 		if execution.providerInstanceID == instanceID && execution.providerAccountID == accountID {
-			owned = append(owned, execution)
+			owned = append(owned, execution.done)
 			execution.cancel()
+		}
+	}
+	for _, task := range service.titles {
+		if task.provider == instanceID && task.account == accountID {
+			owned = append(owned, task.done)
+			task.cancel()
 		}
 	}
 	service.mu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	for _, execution := range owned {
+	for _, done := range owned {
 		select {
-		case <-execution.done:
+		case <-done:
 		case <-ctx.Done():
 			return ctx.Err()
 		}
@@ -771,4 +811,22 @@ func chatDraftNativeCommand(input c.ChatSendInput) string {
 		return doc.NativeCommand
 	}
 	return ""
+}
+
+// Freeze the currently selected account in the same transaction as the first
+// turn. A legacy thread with existing turns keeps its previously used account.
+func (s *SQLiteStorage) bindDefaultChatAccount(thread *c.ChatThread) error {
+	var id string
+	err := s.conn.QueryRowContext(context.Background(), `SELECT a.account_id FROM provider_account_selections s
+		JOIN provider_accounts a ON a.account_id=s.account_id AND a.provider_instance_id=s.provider_instance_id
+		WHERE s.provider_instance_id=?`, *thread.ProviderInstanceID).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		thread.ProviderAccountID = json.RawMessage("null")
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	thread.ProviderAccountID, err = json.Marshal(id)
+	return err
 }

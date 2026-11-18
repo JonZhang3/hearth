@@ -17,7 +17,6 @@ type sidebarProviderUpdatesState struct {
 	loading, dirty bool
 	err            error
 	expanded       bool
-	disclosure     u.DisclosureState
 	busy           string
 	updating       bool
 }
@@ -108,38 +107,47 @@ func (d *desktop) providerUpdatesNotice(ctx *n.Context) {
 	if len(available) == 0 {
 		return
 	}
-	n.Column(ctx.Key("provider-updates")).FillWidth().Radius(12).Background(t.Tokens.Color("update-accent")).TextColor(t.Tokens.Color("update-accent-foreground")).Children(func() {
-		header := t.Button(ctx, u.ButtonOptions{Label: tr.ProviderUpdatesTitle(), Variant: u.ButtonGhost, Expanded: s.expanded, Children: func() {
-			n.Icon(ctx, icons.Get("UploadCircle01Icon", false)).Size(16, 16)
+	surface := t.Tokens.Color("update-accent")
+	n.Column(ctx.Key("provider-updates")).FillWidth().Radius(12).Background(surface).TextColor(t.Tokens.Color("update-accent-foreground")).Children(func() {
+		header := d.providerUpdateButton(ctx.Key("disclosure"), u.ButtonOptions{Label: tr.ProviderUpdatesTitle(), Children: func() {
+			n.Icon(ctx, icons.Get("UploadCircle01Icon", false)).Size(16, 16).AccessHidden(true)
 			n.Text(ctx, tr.ProviderUpdatesTitle()).Grow(1).MinWidth(0).SingleLine()
-			n.Row(ctx).Gap(-4).Shrink(0).Children(func() {
+			n.Row(ctx).Gap(-4).AlignItems(n.Center).Shrink(0).AccessHidden(true).Children(func() {
 				shown := map[string]bool{}
 				for _, entry := range available {
 					if !shown[entry.Config.Kind] {
 						shown[entry.Config.Kind] = true
-						assets.ProviderLogo(ctx.Key(entry.Config.Kind), entry.Config.Kind, t.Tokens.Dark).Size(16, 16)
+						mark := ctx.Key(entry.Config.Kind)
+						n.Box(mark).Size(16, 16).Shrink(0).Draw(func(p *n.Painter, bounds n.Rect) {
+							p.FillPath(new(n.Path).Circle(bounds.X+bounds.W/2, bounds.Y+bounds.H/2, 10), surface)
+						}).Children(func() {
+							assets.ProviderLogo(mark, entry.Config.Kind, t.Tokens.Dark).Size(16, 16)
+						})
 					}
 				}
 			})
-			chevron := n.Icon(ctx, icons.Get("ArrowDown01Icon", false)).Size(16, 16)
+			chevron := n.Icon(ctx, icons.Get("ArrowDown01Icon", false)).Size(16, 16).AccessHidden(true)
 			angle := float32(0)
 			if s.expanded {
 				angle = 180
 			}
-			chevron.Rotate(chevron.AnimateTo("provider-disclosure", angle, t.Tokens.Animation("motion-base", "easing-standard")))
-		}}).FillWidth().MinHeight(40).Radius(12).FontWeight(400).Padding(8, 10).Justify(n.Start).TextColor(t.Tokens.Color("update-accent-foreground"))
+			if !ctx.Preferences().ReduceMotion {
+				angle = chevron.AnimateTo("provider-disclosure", angle, t.Tokens.Animation("motion-slow", "easing-standard"))
+			}
+			chevron.Rotate(angle)
+		}}).Expanded(s.expanded).FillWidth().Height(40).Radius(12).FontWeight(400).Padding(8, 10).Gap(8).Justify(n.Start)
 		if header.Clicked() {
 			s.expanded = !s.expanded
 		}
-		t.SidebarDisclosure(ctx, &s.disclosure, s.expanded, func() {
+		if s.expanded {
 			n.Row(ctx).FillWidth().Padding(0, 10, 4, 10).Gap(8).AlignItems(n.Center).Children(func() {
-				n.Text(ctx, tr.ProviderUpdatesAvailable(len(available))).Grow(1).MinWidth(0).SingleLine().TextColor(t.Tokens.Color("muted-foreground"))
-				if t.Button(ctx, u.ButtonOptions{Label: tr.ProviderUpdatesUpdateAll(), Variant: u.ButtonGhost, Size: "sm", Disabled: len(direct) == 0 || s.updating, Children: func() {
+				n.Text(ctx, tr.ProviderUpdatesAvailable(len(available))).Grow(1).MinWidth(0).Wrap().FixedLineHeight(t.UIFontSize * 1.5).TextColor(t.Tokens.Color("muted-foreground"))
+				if d.providerUpdateButton(ctx.Key("update-all"), u.ButtonOptions{Label: tr.ProviderUpdatesUpdateAll(), Size: "sm", Disabled: len(direct) == 0 || s.updating, InlineStart: s.updating, Children: func() {
 					if s.updating {
 						t.Spinner(ctx, tr.ProviderUpdatesUpdateAll()).Size(14, 14).AccessHidden(true)
 					}
 					n.Text(ctx, tr.ProviderUpdatesUpdateAll())
-				}}).Clicked() {
+				}}).Shrink(0).Clicked() {
 					d.updateSidebarProviders(direct)
 				}
 			})
@@ -151,8 +159,25 @@ func (d *desktop) providerUpdatesNotice(ctx *n.Context) {
 					}
 				})
 			})
-		})
+		}
 	})
+}
+
+// The notice supplies its own ghost colors so disclosure state does not paint
+// a separate selected surface over the notice.
+func (d *desktop) providerUpdateButton(ctx *n.Context, options u.ButtonOptions) n.Element {
+	t := d.theme
+	options.Variant = u.ButtonGhost
+	button := t.Button(ctx, options)
+	foreground := t.Tokens.Color("update-accent-foreground")
+	fill := n.Transparent
+	if button.Hovered() && !options.Disabled {
+		fill = t.Tokens.Color("update-accent").MixOklab(foreground, .08)
+	}
+	if !ctx.Preferences().ReduceMotion {
+		fill = button.AnimateColor("notice-hover", fill, t.Tokens.Animation("motion-base", "easing-standard"))
+	}
+	return button.Background(fill).TextColor(foreground)
 }
 
 func (d *desktop) providerUpdateRow(ctx *n.Context, entry c.ProviderSettingsEntry) {
@@ -167,31 +192,40 @@ func (d *desktop) providerUpdateRow(ctx *n.Context, entry c.ProviderSettingsEntr
 	case direct:
 		label = tr.ProviderUpdatesUpdate(entry.Config.DisplayName)
 	}
-	n.Row(ctx).Gap(8).FillWidth().Padding(4).AlignItems(n.Center).Children(func() {
+	current, latest := "", ""
+	if entry.Snapshot != nil && entry.Snapshot.Version != nil {
+		current = providerVersionLabel(*entry.Snapshot.Version)
+	}
+	if entry.Maintenance.LatestVersion != nil {
+		latest = providerVersionLabel(*entry.Maintenance.LatestVersion)
+	}
+	n.Row(ctx).Gap(8).FillWidth().MinWidth(0).Padding(4).AlignItems(n.Center).Children(func() {
 		assets.ProviderLogo(ctx, entry.Config.Kind, t.Tokens.Dark).Size(16, 16).Shrink(0)
 		n.Column(ctx).Grow(1).MinWidth(0).TextColor(t.Tokens.Color("foreground")).Children(func() {
-			n.Text(ctx, entry.Config.DisplayName).SingleLine()
-			if entry.Snapshot == nil {
-				n.Text(ctx, tr.SettingsProviderStatusUnavailable()).SingleLine().TextColor(t.Tokens.Color("muted-foreground"))
-			}
-			if entry.Snapshot != nil && entry.Snapshot.Version != nil {
-				n.Row(ctx).Gap(4).AlignItems(n.Center).TextColor(t.Tokens.Color("muted-foreground")).Children(func() {
-					n.Text(ctx, *entry.Snapshot.Version).SingleLine()
-					if entry.Maintenance.LatestVersion != nil && *entry.Maintenance.LatestVersion != *entry.Snapshot.Version {
-						n.Icon(ctx, icons.Get("ArrowRight02Icon", true)).Size(12, 12)
-						n.Text(ctx, *entry.Maintenance.LatestVersion).SingleLine()
+			lineHeight := t.UIFontSize * 1.5
+			n.Text(ctx, entry.Config.DisplayName).SingleLine().FixedLineHeight(lineHeight)
+			if current != "" || latest != "" {
+				n.Row(ctx).MinWidth(0).Gap(4).AlignItems(n.Center).TextColor(t.Tokens.Color("muted-foreground")).Children(func() {
+					if current != "" {
+						n.Text(ctx, current).MinWidth(0).SingleLine().FixedLineHeight(lineHeight).FontFeatures("tnum")
+					}
+					if current != "" && latest != "" && current != latest {
+						n.Icon(ctx, icons.Get("ArrowRight02Icon", true)).Size(12, 12).Shrink(0).AccessHidden(true)
+					}
+					if latest != "" && current != latest {
+						n.Text(ctx, latest).MinWidth(0).SingleLine().FixedLineHeight(lineHeight).FontFeatures("tnum")
 					}
 				})
 			}
 		})
 
-		button := t.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "icon-sm", Disabled: s.updating, Children: func() {
+		button := d.providerUpdateButton(ctx.Key("update"), u.ButtonOptions{Label: label, Size: "icon-sm", Disabled: s.updating, Children: func() {
 			if loading {
-				t.Spinner(ctx, label).Size(14, 14).AccessHidden(true)
+				t.Spinner(ctx, label).Size(16, 16).AccessHidden(true)
 			} else {
-				n.Icon(ctx, icons.Get("UploadCircle01Icon", false)).Size(16, 16)
+				n.Icon(ctx, icons.Get("UploadCircle01Icon", false)).Size(16, 16).AccessHidden(true)
 			}
-		}})
+		}}).Shrink(0)
 		if t.Tooltip(ctx, button, label).Clicked() {
 			if direct {
 				d.updateSidebarProviders([]c.ProviderSettingsEntry{entry})

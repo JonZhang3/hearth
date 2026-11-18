@@ -162,9 +162,6 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 		ListSettings:           registry.ListNativeSettings,
 	})
 	backgroundPolicy := r.NewProviderBackgroundPolicy(nil)
-	background := r.NewProviderBackgroundService(backgroundPolicy, func() bool { return false }, func(c.ProviderBackgroundActivity) error {
-		return errors.New("Provider account-usage owner has not been started")
-	})
 	backgroundScheduler := r.NewProviderBackgroundScheduler(r.ProviderBackgroundRegistry{
 		ListAdapters: registry.BackgroundAdapters, IsAuthoritative: registry.OwnsAdapter,
 		BeginProbe: registry.ProbeTasks().Begin, GetApplicationSettings: storage.GetProviderApplicationSettings,
@@ -193,30 +190,54 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 	}()
 	chats := r.NewChatService(storage, snapshots, events, registry, resources)
 	chats.AttachMcpSettings(mcp)
-	accounts := r.NewProviderAccountExecutions(storage, filepath.Join(options.root, "provider-accounts"), home, home, environment)
-	chats.AttachAccounts(accounts)
-	terminals.AttachAccounts(accounts)
 	defer chats.Close()
+	chats.AttachSkills(skills)
+	queue := &r.KeyedOperationQueue{}
+	terminals.AttachWorkspaceResources(resources, queue)
+	var usage *r.ProviderUsage
+	accounts, err := r.NewProviderAccountRuntime(storage, filepath.Join(options.root, "provider-accounts"), home, home, environment, r.ProviderAccountRuntimeEffects{
+		Context: ctx, Queue: queue, CloseTerminals: terminals.CloseAccountTerminals,
+		DisposeAdapter: func(instance, account string) error {
+			if err := chats.CloseAccountExecutions(instance, account); err != nil {
+				return err
+			}
+			usage.RemoveAccount(instance, account)
+			return nil
+		},
+		RefreshProvider: func(instance string) error {
+			_, err := registry.Refresh(probeContext, instance)
+			return err
+		},
+		RefreshAccountUsage:    func(instance string, account *string) error { return usage.RefreshAccount(instance, account) },
+		RefreshInstanceUsage:   func(instance string) error { return usage.RefreshInstance(instance) },
+		RefreshAllAccountUsage: func(instance string) error { return usage.RefreshAllAccounts(instance) },
+		Warn:                   func(_ string, err error) { log.Print(err) },
+	})
+	if err != nil {
+		return err
+	}
+	usage = r.NewProviderUsage(probeContext, storage, accounts, events, backgroundPolicy)
+	defer usage.Close()
+	background := r.NewProviderBackgroundService(backgroundPolicy, usage.Started, usage.ReportActivity)
+	go func() {
+		select {
+		case <-pathReady:
+			usage.Start()
+		case <-probeContext.Done():
+		}
+	}()
+	chats.AttachAccounts(accounts.Executions())
+	chats.AttachProviderUsage(usage)
+	terminals.AttachAccounts(accounts.Executions())
 	if err = chats.RecoverStartup(); err != nil {
 		return err
 	}
-	chats.AttachSkills(skills)
 	navigation, err := r.NewAgentNavigation(chats)
 	if err != nil {
 		return err
 	}
 	defer navigation.Close()
-	queue := &r.KeyedOperationQueue{}
-	terminals.AttachWorkspaceResources(resources, queue)
-	accountKeychain := r.NewClaudeAccountKeychain()
-	accountSnapshots := r.NewProviderAccountSnapshots(storage, accounts, accountKeychain, func(config c.ProviderInstanceConfig) (c.ProviderSystemAccountSummary, error) {
-		return accounts.ReadSystemAccount(config, accountKeychain)
-	})
-	accountRemoval := r.NewProviderAccountRemoval(storage, accounts, accountSnapshots, queue, accountKeychain, terminals.CloseAccountTerminals, chats.CloseAccountExecutions, func(instance string) error {
-		_, err := registry.Refresh(probeContext, instance)
-		return err
-	}, func(string) error { return nil }, func(_ string, err error) { log.Print(err) })
-	providerConfiguration := r.NativeProviderConfiguration{Storage: storage, Registry: registry, Maintenance: maintenance, Factory: probeFactory, Chats: chats, Terminals: terminals, MCP: mcp, Queue: queue}
+	providerConfiguration := r.NativeProviderConfiguration{Storage: storage, Registry: registry, Maintenance: maintenance, Factory: probeFactory, Chats: chats, Terminals: terminals, MCP: mcp, Queue: queue, Accounts: accounts, Usage: usage}
 	agentHooks, err := r.NewNativeAgentHooks(filepath.Join(options.root, "agent-hooks"))
 	if err != nil {
 		return err
@@ -244,10 +265,6 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 	}()
 	providerSettings := r.NewProviderSettingsService(storage, r.ProviderSettingsEffects{
 		KnownSelection: func(selection c.ModelSelection, validateEffort bool) bool {
-			config, err := registry.Config(selection.InstanceID)
-			if err != nil || config == nil || config.Kind != "codex" {
-				return false
-			}
 			view, err := registry.Capture()
 			return err == nil && view.KnownSelection(selection, validateEffort)
 		},
@@ -304,7 +321,8 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 		pluginSettings:        pluginSettings,
 		websiteMetadata:       websiteMetadata,
 		registry:              registry,
-		accountRemoval:        accountRemoval,
+		accounts:              accounts,
+		usage:                 usage,
 		providerConfiguration: providerConfiguration,
 		providerRefresh:       providerRefresh,
 		maintenance:           maintenance,

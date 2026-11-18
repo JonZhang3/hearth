@@ -35,6 +35,7 @@ type ChatService struct {
 	skills                *SkillCatalog
 	pathSearch            *FileHostRouter
 	accounts              *ProviderAccountExecutions
+	usage                 *ProviderUsage
 	mcp                   *McpSettings
 	versionMu             sync.Mutex
 }
@@ -53,6 +54,9 @@ func (service *ChatService) AttachSkills(skills *SkillCatalog) { service.skills 
 func (service *ChatService) AttachAccounts(accounts *ProviderAccountExecutions) {
 	service.accounts = accounts
 }
+
+// AttachProviderUsage enables account-scoped quotas from live Chat sessions.
+func (service *ChatService) AttachProviderUsage(usage *ProviderUsage) { service.usage = usage }
 
 // AttachPathSearch routes Composer searches to the Workspace's owning host.
 func (service *ChatService) AttachPathSearch(router *FileHostRouter) { service.pathSearch = router }
@@ -172,8 +176,8 @@ func (service *ChatService) CreateTab(input c.ChatTabCreateInput) (*c.ChatTabCre
 		if account == nil || account.Summary.ProviderInstanceID != *thread.ProviderInstanceID {
 			return nil, errors.New("Chat account belongs to another Provider")
 		}
-		thread.ProviderAccountID = input.ProviderAccountID
 	}
+	thread.ProviderAccountID = input.ProviderAccountID
 	thread.AutoAcceptPermissions = input.AutoAcceptPermissions && provider != nil && provider.SupportsAutoAcceptPermissions != nil && *provider.SupportsAutoAcceptPermissions
 	// Serialize against all Workspace snapshot mutations, not just Chat creates.
 	service.sessions.mu.Lock()
@@ -259,6 +263,25 @@ func (service *ChatService) Handle(ctx context.Context, request c.Request) (any,
 			return []c.ChatResource{}, nil
 		}
 		return service.skills.composerResources(ctx, request)
+	case "chat.providerHistory.list", "chat.providerHistory.preview", "chat.providerHistory.import":
+		var input c.ProviderHistoryRequest
+		if err := json.Unmarshal(request.Params, &input); err != nil || input.WorkspaceID == "" {
+			return nil, errors.New("Invalid Provider history request.")
+		}
+		switch request.Method {
+		case "chat.providerHistory.list":
+			return service.listProviderHistory(ctx, input.WorkspaceID)
+		case "chat.providerHistory.preview":
+			return service.previewProviderHistory(ctx, input)
+		default:
+			return service.importProviderHistory(ctx, input)
+		}
+	case "chat.sessionAccess.inspect":
+		var input struct{ ThreadID string }
+		if err := json.Unmarshal(request.Params, &input); err != nil || input.ThreadID == "" {
+			return nil, errors.New("Invalid Chat session identity.")
+		}
+		return service.inspectChatSessionAccess(ctx, input.ThreadID)
 	case "chat.configuration.catalog":
 		if err := c.ParseEmptySessionInput(request.Params); err != nil {
 			return nil, err

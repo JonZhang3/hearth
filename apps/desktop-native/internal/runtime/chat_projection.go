@@ -17,6 +17,12 @@ import (
 var errChatTurnComplete = errors.New("owned Chat Turn completed")
 
 func (service *ChatService) projectCodex(execution *chatExecution, nativeID string, event codex.Message) error {
+	return service.projectProviderTurn(execution, "codex", nativeID, nativeID, event)
+}
+
+// Non-Codex adapters use the Hearth thread ID to route normalized events.
+// Persist native references using the bound Provider cursor instead.
+func (service *ChatService) projectProviderTurn(execution *chatExecution, provider, routingID, sessionID string, event codex.Message) error {
 	execution.projectionMu.Lock()
 	defer execution.projectionMu.Unlock()
 	var params struct {
@@ -39,7 +45,7 @@ func (service *ChatService) projectCodex(execution *chatExecution, nativeID stri
 	if err := json.Unmarshal(event.Params, &params); err != nil {
 		return err
 	}
-	if params.ThreadID != nativeID {
+	if params.ThreadID != routingID {
 		return nil
 	}
 	if execution.messages == nil {
@@ -221,7 +227,7 @@ func (service *ChatService) projectCodex(execution *chatExecution, nativeID stri
 				if strings.Contains(event.Method, "reasoning") {
 					stream = "reasoning"
 				}
-				refs, _ := json.Marshal(map[string]any{"provider": "codex", "sessionId": nativeID, "itemId": params.ItemID, "turnId": params.TurnID})
+				refs, _ := json.Marshal(map[string]any{"provider": provider, "sessionId": sessionID, "itemId": params.ItemID, "turnId": params.TurnID})
 				message = &c.ChatMessage{ID: uuid.NewString(), ThreadID: id, TurnID: execution.logicalTurn, LogicalTurnID: execution.logicalTurn, ItemID: params.ItemID, BlockID: params.ItemID, NativeRefs: refs, Ordinal: thread.NextOrdinal, Role: "assistant", Source: "user", Stream: stream, Status: "streaming", CreatedAt: now, UpdatedAt: now}
 				execution.messages[key] = message
 				thread.NextOrdinal++

@@ -84,7 +84,8 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 			}
 		case "system":
 			if chatProviderString(event, "subtype") == "init" {
-				err = p.bind(chatProviderString(event, "session_id"))
+				sessionID := chatProviderString(event, "session_id")
+				err = p.bind(sessionID, sessionID)
 			}
 		case "stream_event":
 			if event["parent_tool_use_id"] != nil {

@@ -20,6 +20,8 @@ type NativeProviderConfiguration struct {
 	Terminals   *NativeTerminalService
 	MCP         *McpSettings
 	Queue       *KeyedOperationQueue
+	Accounts    *ProviderAccountRuntime
+	Usage       *ProviderUsage
 }
 
 // Update only handles local configuration; SSH has separate instance ownership.
@@ -40,7 +42,7 @@ func (s NativeProviderConfiguration) Update(ctx context.Context, request c.Reque
 	patch := input.(c.ProviderConfigurationUpdateParams).Patch
 	var id string
 	_ = json.Unmarshal(patch["instanceId"], &id)
-	return s.Queue.Run("provider.configuration:"+id, func() (any, error) {
+	return s.Queue.Run(id, func() (any, error) {
 		current, err := s.Registry.Config(id)
 		if err != nil {
 			return nil, err
@@ -79,6 +81,9 @@ func (s NativeProviderConfiguration) Update(ctx context.Context, request c.Reque
 			return nil, err
 		}
 		if switchAdapter {
+			if s.Usage != nil {
+				s.Usage.Invalidate(id)
+			}
 			s.Maintenance.Invalidate(id)
 			s.Chats.cancelProviderExecutions(id)
 			if adapter != nil {
@@ -120,7 +125,7 @@ func (s NativeProviderConfiguration) Delete(request c.Request) (any, error) {
 	if isDefaultProviderInstance(id) {
 		return nil, sshPromptError("PROVIDER_DEFAULT_DELETE", "Default Provider instances cannot be deleted.")
 	}
-	return s.Queue.Run("provider.configuration:"+id, func() (any, error) {
+	return s.Queue.Run(id, func() (any, error) {
 		config, err := s.Registry.Config(id)
 		if err != nil {
 			return nil, err
@@ -129,8 +134,23 @@ func (s NativeProviderConfiguration) Delete(request c.Request) (any, error) {
 			settings, err := s.Storage.GetProviderApplicationSettings()
 			return &c.ProviderConfigurationDeleteResult{Settings: settings}, err
 		}
-		if err := s.Storage.ensureNativeProviderDeletable(id); err != nil {
+		storedAccounts, err := s.Storage.ListProviderAccounts(id)
+		if err != nil {
 			return nil, err
+		}
+		if len(storedAccounts) > 0 && s.Accounts == nil {
+			return nil, sshPromptError("PROVIDER_ACCOUNT_NOT_READY", "This Provider still owns managed accounts.")
+		}
+		for _, account := range storedAccounts {
+			accountID := account.Summary.AccountID
+			s.Accounts.executions.SetRemoving(accountID, true)
+			defer s.Accounts.executions.SetRemoving(accountID, false)
+			if err := s.Terminals.CloseAccountTerminals(id, accountID); err != nil {
+				return nil, err
+			}
+			if err := s.Chats.CloseAccountExecutions(id, accountID); err != nil {
+				return nil, err
+			}
 		}
 		if s.MCP != nil {
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -157,6 +177,12 @@ func (s NativeProviderConfiguration) Delete(request c.Request) (any, error) {
 				}
 			}
 			return nil, err
+		}
+		for _, account := range storedAccounts {
+			s.Accounts.removal.removeManagedPath(*config, account.Summary.AccountID, account.AuthPath)
+		}
+		if s.Usage != nil {
+			s.Usage.Invalidate(id)
 		}
 		s.Terminals.closeProviderTerminals(id)
 		return result, s.Registry.ForgetConfiguration(id)

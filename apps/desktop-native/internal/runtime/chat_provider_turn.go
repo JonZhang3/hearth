@@ -23,6 +23,7 @@ type chatProviderTurn struct {
 	config                      c.ProviderInstanceConfig
 	selection                   *c.ModelSelection
 	workspace, nativeID, resume string
+	boundSessionID              string
 	env                         map[string]string
 	input                       []codex.TurnInput
 	mu                          sync.Mutex
@@ -43,10 +44,10 @@ func (p *chatProviderTurn) emit(method string, fields map[string]any, request st
 	if request != "" {
 		id = json.RawMessage(request)
 	}
-	return p.service.projectCodex(p.execution, p.nativeID, codex.Message{Method: method, Params: data, ID: id})
+	return p.service.projectProviderTurn(p.execution, p.config.Kind, p.nativeID, p.boundSessionID, codex.Message{Method: method, Params: data, ID: id})
 }
 
-func (p *chatProviderTurn) bind(cursor string) error {
+func (p *chatProviderTurn) bind(cursor, sessionID string) error {
 	if cursor == "" {
 		return errors.New("Provider did not return a session identity")
 	}
@@ -56,7 +57,11 @@ func (p *chatProviderTurn) bind(cursor string) error {
 		Provider string `json:"provider"`
 		ThreadID string `json:"threadId"`
 	}{p.config.Kind, cursor}
-	return p.service.storage.writeChatNativeSession(session)
+	if err := p.service.storage.writeChatNativeSession(session); err != nil {
+		return err
+	}
+	p.boundSessionID = sessionID
+	return nil
 }
 
 func (p *chatProviderTurn) started() error {
@@ -82,11 +87,25 @@ func (p *chatProviderTurn) started() error {
 	if err != nil {
 		return err
 	}
-	return p.emit("turn/started", nil, "")
+	if err := p.emit("turn/started", nil, ""); err != nil {
+		return err
+	}
+	p.scheduleTitle(true)
+	return nil
 }
 
 func (p *chatProviderTurn) complete(status string) error {
-	return p.emit("turn/completed", map[string]any{"turn": map[string]string{"id": p.execution.logicalTurn, "status": status}}, "")
+	err := p.emit("turn/completed", map[string]any{"turn": map[string]string{"id": p.execution.logicalTurn, "status": status}}, "")
+	if completed, ok := p.service.navigationCompletions.Load(p.thread.ID); ok && completed == p.execution.logicalTurn && status == "completed" {
+		p.scheduleTitle(false)
+	}
+	return err
+}
+
+func (p *chatProviderTurn) scheduleTitle(accepted bool) {
+	if session, err := p.service.storage.readChatNativeSession(p.thread.ID); err == nil && session != nil {
+		p.service.scheduleNativeChatTitle(*session, p.execution.logicalTurn, accepted)
+	}
 }
 
 func (p *chatProviderTurn) request(kind, providerID string, payload map[string]any, reply chatProviderReply) error {
@@ -197,9 +216,13 @@ func (p *chatProviderTurn) options() providers.ProbeCommandOptions {
 	return providers.ProbeCommandOptions{Cwd: p.workspace, Env: probeEnvironmentEntries(p.env), Kind: p.config.Kind}
 }
 
-func chatProviderString(value map[string]any, key string) string {
-	s, _ := value[key].(string)
-	return s
+func chatProviderString(value map[string]any, keys ...string) string {
+	for _, key := range keys {
+		if text, ok := value[key].(string); ok && text != "" {
+			return text
+		}
+	}
+	return ""
 }
 func chatProviderObject(value map[string]any, key string) map[string]any {
 	o, _ := value[key].(map[string]any)

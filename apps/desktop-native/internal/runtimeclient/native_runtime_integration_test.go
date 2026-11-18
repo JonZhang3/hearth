@@ -3,12 +3,15 @@ package runtimeclient
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -63,6 +66,8 @@ func TestNativeRuntimeOwnsHostPolicyProtocol(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
+	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
 	t.Setenv("PATH", t.TempDir())
 	client, err := Start(executable, "--data-root", data)
 	if err != nil {
@@ -83,6 +88,177 @@ func TestNativeRuntimeOwnsHostPolicyProtocol(t *testing.T) {
 	var snapshot c.AgentNavigationSnapshot
 	if err = client.Request(ctx, "workspaceSession.agentSnapshot", struct{}{}, &snapshot); err != nil {
 		t.Fatal(err)
+	}
+	// The regular workbench account and quota clients must reach their
+	// production owners even when no CLI is installed or authenticated.
+	local := c.ExecutionHost{Kind: "local"}
+	accounts, err := client.ListHostProviderAccounts(ctx, local)
+	if err != nil || len(accounts) != 2 {
+		t.Fatalf("production account inventory: %v (%d supported Providers)", err, len(accounts))
+	}
+	state, err := client.SelectHostProviderAccount(ctx, local, c.ProviderAccountSelectionInput{ProviderInstanceID: accounts[0].ProviderInstanceID})
+	if err != nil || state.ActiveAccountID != nil {
+		t.Fatalf("system account selection: %v", err)
+	}
+	foreign := uuid.NewString()
+	if _, err = client.SelectHostProviderAccount(ctx, local, c.ProviderAccountSelectionInput{ProviderInstanceID: accounts[0].ProviderInstanceID, AccountID: &foreign}); err == nil {
+		t.Fatal("accepted an account with no local ownership")
+	}
+	remote := c.ExecutionHost{Kind: "ssh", ConnectionProfileID: &foreign}
+	if _, err = client.ListHostProviderAccounts(ctx, remote); err == nil {
+		t.Fatal("remote request exposed the local account inventory")
+	}
+	var quotas []c.ProviderAccountUsage
+	if err = client.Request(ctx, "provider.accounts.usage.refresh", c.ProviderUsageRefresh{}, &quotas); err != nil {
+		t.Fatal(err)
+	}
+	if len(quotas) != 2 {
+		t.Fatalf("expected per-provider unavailable quota snapshots, got %d", len(quotas))
+	}
+	for _, quota := range quotas {
+		if quota.Status != "unavailable" || quota.AccountID != nil || quota.Session != nil || quota.Weekly != nil {
+			t.Fatalf("missing credentials produced quota data: %+v", quota)
+		}
+	}
+
+	if runtime.GOOS != "windows" {
+		verifyNativeRuntimeAccountLifecycle(t, ctx, client, data, "codex")
+		verifyNativeRuntimeAccountLifecycle(t, ctx, client, data, "claude")
+	}
+
+}
+
+// All sign-in controls must reach the same Runtime-owned process and store.
+func verifyNativeRuntimeAccountLifecycle(t *testing.T, ctx context.Context, client *Client, data, instance string) {
+	t.Helper()
+	binary := filepath.Join(t.TempDir(), instance)
+	credential := "auth.json"
+	script := `#!/bin/sh
+[ "$1" = login ] || exit 1
+printf 'fixture sign-in ready\n'
+IFS= read -r code || exit 2
+case "$code" in
+ first) printf '{"email":"first@example.com","account_id":"fixture-first"}' > "$CODEX_HOME/auth.json";;
+ second) printf '{"email":"second@example.com","account_id":"fixture-second"}' > "$CODEX_HOME/auth.json";;
+ refresh-first) printf '{"email":"first@example.com","account_id":"fixture-first","refreshed":true}' > "$CODEX_HOME/auth.json";;
+ *) exit 3;;
+esac
+`
+	if instance == "claude" {
+		credential = ".credentials.json"
+		script = `#!/bin/sh
+[ "$1" = auth ] || exit 1
+file="$CLAUDE_CONFIG_DIR/.credentials.json"
+if [ "$2" = status ]; then
+	exec /bin/cat "$file"
+fi
+[ "$2" = login ] || exit 1
+printf 'fixture sign-in ready\n'
+IFS= read -r code || exit 2
+case "$code" in
+ first) printf '{"email":"first@example.com","organizationId":"fixture-first"}' > "$file";;
+ second) printf '{"email":"second@example.com","organizationId":"fixture-second"}' > "$file";;
+ refresh-first) printf '{"email":"first@example.com","organizationId":"fixture-first","refreshed":true}' > "$file";;
+ *) exit 3;;
+esac
+`
+	}
+	if err := os.WriteFile(binary, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	path, _ := json.Marshal(binary)
+	instanceID, _ := json.Marshal(instance)
+	if _, err := client.UpdateProviderSettings(ctx, c.ProviderSettingsPatch{"instanceId": instanceID, "binaryPath": path}); err != nil {
+		t.Fatal(err)
+	}
+	input := c.ProviderAccountMutationInput{ProviderInstanceID: instance}
+	type result struct {
+		login *c.ProviderAccountLoginResult
+		err   error
+	}
+	login := func(account, code string) c.ProviderAccountLoginResult {
+		t.Helper()
+		done := make(chan result, 1)
+		go func() {
+			var value result
+			if account == "" {
+				value.login, value.err = client.AddProviderAccount(ctx, input)
+			} else {
+				value.login, value.err = client.ReauthenticateProviderAccount(ctx, c.ProviderAccountTargetInput{ProviderInstanceID: instance, AccountID: account})
+			}
+			done <- value
+		}()
+		for {
+			progress, err := client.ProviderAccountLoginProgress(ctx, input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if progress.Active && strings.Contains(progress.Text, "fixture sign-in ready") {
+				break
+			}
+			select {
+			case early := <-done:
+				t.Fatalf("login exited before presenting its prompt: %v", early.err)
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			case <-time.After(25 * time.Millisecond):
+			}
+		}
+		if code == "" {
+			cancelled, err := client.CancelProviderAccountLogin(ctx, input)
+			if err != nil || !cancelled.Cancelled {
+				t.Fatalf("login did not cancel: %v", err)
+			}
+		} else if err := client.SendProviderAccountLoginInput(ctx, c.ProviderAccountLoginInput{ProviderInstanceID: instance, Value: code}); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case value := <-done:
+			if value.err != nil {
+				t.Fatal(value.err)
+			}
+			return *value.login
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+			return c.ProviderAccountLoginResult{}
+		}
+	}
+	if cancelled := login("", ""); cancelled.Status != "cancelled" {
+		t.Fatal("cancelled login changed account state", cancelled.Status)
+	}
+	first := login("", "first")
+	if first.Status != "completed" || len(first.State.Accounts) != 1 {
+		t.Fatal("first account not persisted")
+	}
+	firstID := first.State.Accounts[0].AccountID
+	second := login("", "second")
+	if second.Status != "completed" || len(second.State.Accounts) != 2 {
+		t.Fatal("account isolation failed after second login")
+	}
+	index := slices.IndexFunc(second.State.Accounts, func(account c.ProviderManagedAccountSummary) bool { return account.Email == "second@example.com" })
+	if index < 0 {
+		t.Fatal("second account not listed")
+	}
+	secondID := second.State.Accounts[index].AccountID
+	if reauthenticated := login(firstID, "refresh-first"); reauthenticated.Status != "completed" || len(reauthenticated.State.Accounts) != 2 {
+		t.Fatal("reauthentication did not update the same managed account")
+	}
+	for id, expected := range map[string]string{firstID: "fixture-first", secondID: "fixture-second"} {
+		raw, err := os.ReadFile(filepath.Join(data, "provider-accounts", instance, instance, id, "auth", credential))
+		if err != nil || !strings.Contains(string(raw), expected) {
+			t.Fatalf("account credentials were written to the wrong home: %v", err)
+		}
+	}
+	selection, err := client.SelectProviderAccount(ctx, c.ProviderAccountSelectionInput{ProviderInstanceID: instance, AccountID: &firstID})
+	if err != nil || selection.ActiveAccountID == nil || *selection.ActiveAccountID != firstID {
+		t.Fatalf("managed selection: %v", err)
+	}
+	removed, err := client.RemoveProviderAccount(ctx, c.ProviderAccountTargetInput{ProviderInstanceID: instance, AccountID: firstID})
+	if err != nil || len(removed.Accounts) != 1 || removed.Accounts[0].AccountID != secondID || removed.ActiveAccountID != nil {
+		t.Fatalf("removal did not isolate the target or restore the system default: %v", err)
+	}
+	if _, err = os.Stat(filepath.Join(data, "provider-accounts", instance, instance, firstID)); !os.IsNotExist(err) {
+		t.Fatal("removed credentials remain in the account home", err)
 	}
 }
 

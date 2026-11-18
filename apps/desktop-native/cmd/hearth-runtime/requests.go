@@ -29,7 +29,8 @@ type runtimeRequests struct {
 	pluginSettings        *r.PluginSettings
 	websiteMetadata       *r.WebsiteMetadata
 	registry              *r.ProviderRegistryState
-	accountRemoval        *r.ProviderAccountRemoval
+	accounts              *r.ProviderAccountRuntime
+	usage                 *r.ProviderUsage
 	providerConfiguration r.NativeProviderConfiguration
 	providerRefresh       *r.ProviderRefreshService
 	maintenance           *r.NativeProviderMaintenance
@@ -79,6 +80,12 @@ func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any,
 	if strings.HasPrefix(request.Method, "provider.mcp.") {
 		return rpc.mcp.Handle(ctx, request)
 	}
+	if strings.HasPrefix(request.Method, "provider.accounts.usage.") {
+		return rpc.usage.Handle(ctx, request)
+	}
+	if strings.HasPrefix(request.Method, "provider.accounts.") {
+		return rpc.accounts.Handle(request)
+	}
 	switch request.Method {
 	case "provider.skills.list", "provider.skills.read", "provider.skills.resolveNativeTarget", "provider.skills.setEnabled":
 		return rpc.skills.Handle(ctx, request)
@@ -96,12 +103,19 @@ func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any,
 	case "website.title", "website.favicon":
 		return rpc.websiteMetadata.Handle(ctx, request)
 	case "provider.list":
+		if len(request.Host) > 0 {
+			host, err := c.ParseExecutionHost(request.Host)
+			if err != nil {
+				return nil, err
+			}
+			if host.Kind != "local" {
+				return nil, &c.RuntimeError{Code: "PROVIDER_NOT_AVAILABLE", Message: "Remote Provider discovery requires the owning host."}
+			}
+		}
 		if _, err := c.ParseProviderListRequest(request.Params); err != nil {
 			return nil, err
 		}
 		return rpc.registry.ListNativeSettings()
-	case "provider.accounts.remove":
-		return rpc.accountRemoval.Handle(request)
 	case "provider.delete":
 		return rpc.providerConfiguration.Delete(request)
 	case "provider.update":

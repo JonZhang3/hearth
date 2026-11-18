@@ -42,6 +42,8 @@ type chatCloseState struct {
 	failure                 error
 }
 type chatView struct {
+	sessionAccess              string
+	sessionAccessPending       bool
 	workspaceID                string
 	workspaceTitle             workspaceTitleState
 	planBusy                   bool
@@ -139,6 +141,9 @@ func (d *desktop) acceptChat(view *chatView, snapshot *c.ChatThreadSnapshot) {
 		if _, exists := d.notifications.chats.Lookup(snapshot.Thread.ID); !exists {
 			d.notifications.chats.UpdateTranscript(c.ChatUpdatedEvent{ThreadID: snapshot.Thread.ID, WorkspaceID: snapshot.Thread.WorkspaceID, Sequence: snapshot.SnapshotSequence, Thread: snapshot.Thread, Messages: snapshot.Messages, Activities: snapshot.Activities, PendingInteractions: snapshot.PendingInteractions})
 		}
+	}
+	if view.snapshot != nil && view.snapshot.Thread.Status == "running" && snapshot.Thread.Status != "running" {
+		view.sessionAccess = ""
 	}
 	d.restorePlanSourceTab(view.snapshot, snapshot)
 	view.history.retainRolledRows(view.snapshot, snapshot)
@@ -774,8 +779,14 @@ func (d *desktop) chatContent(ctx *n.Context, tab *c.ChatTab) {
 					n.Text(ctx, tr.ChatAgentsReadOnly()).TextColor(t.Tokens.Color("muted-foreground")).Role(n.RoleStatus)
 					return
 				}
+				if view.sessionAccess == "" && !view.sessionAccessPending && view.snapshot.Thread.MessageCount > 0 && view.snapshot.Thread.Status != "running" {
+					d.inspectChatSessionAccess(view)
+				}
+				if view.sessionAccess == "occupied" || view.sessionAccess == "account_missing" {
+					d.chatSessionAccessNotice(ctx.Key("session-access"), view)
+				}
 				active := mainWorkspaceActiveTab(d.data.Session)
-				d.chatComposerSurface(ctx, view, active != nil && *active == tab.ID)
+				d.chatComposerSurface(ctx, view, active != nil && *active == tab.ID && view.sessionAccess != "occupied" && view.sessionAccess != "account_missing")
 			})
 		})
 		d.chatDetailsInline(ctx, view, tab.WorkspaceID, detailsWidth)

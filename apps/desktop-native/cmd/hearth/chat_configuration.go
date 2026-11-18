@@ -258,7 +258,7 @@ func (d *desktop) chooseChatModel(view *chatView, entry c.ChatConfigurationProvi
 	input := chatConfigurationInput(view)
 	selection := core.NormalizeModelSelection(c.ModelSelection{InstanceID: entry.InstanceID, Model: model.ID}, model)
 	if input.ProviderInstanceID != entry.InstanceID {
-		input.ProviderAccountID = []byte("null")
+		input.ProviderAccountID = nil
 		if d.preferences != nil {
 			saved := d.preferences.Current.ChatSelections[entry.InstanceID]
 			mode := saved.RuntimeMode

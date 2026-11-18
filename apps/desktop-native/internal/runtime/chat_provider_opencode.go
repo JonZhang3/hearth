@@ -81,8 +81,18 @@ func openCodeWorkspace(parent context.Context, config c.ProviderInstanceConfig, 
 	client := &http.Client{CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }}
 	request := func(call context.Context, method, path string, input, result any) (*http.Response, error) {
 		address := *endpoint
+		path, extraQuery, _ := strings.Cut(path, "?")
 		address.Path = strings.TrimRight(endpoint.Path, "/") + path
 		q := address.Query()
+		if extraQuery != "" {
+			fields, err := url.ParseQuery(extraQuery)
+			if err != nil {
+				return nil, err
+			}
+			for key, values := range fields {
+				q[key] = values
+			}
+		}
 		if !strings.HasPrefix(path, "/global/") {
 			q.Set("directory", workspace)
 		}
@@ -154,7 +164,7 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) error {
 	if session == "" || strings.ContainsAny(session, "/\\?#%") {
 		return errors.New("Invalid OpenCode session identity")
 	}
-	if err = p.bind(session); err != nil {
+	if err = p.bind(session, session); err != nil {
 		return err
 	}
 	agent := ""

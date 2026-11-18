@@ -1,0 +1,379 @@
+package runtime
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"slices"
+	"time"
+
+	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/JonZhang3/hearth/internal/core"
+	"github.com/google/uuid"
+)
+
+type historyBinding struct {
+	instance, scope, id, threadID string
+	activated                     bool
+}
+
+// Include native cursors saved by ordinary Chat execution, including older
+// Threads that never passed through Provider history import.
+func (s *SQLiteStorage) historyOwners(config c.ProviderInstanceConfig, scope string) (map[string]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rows, err := s.conn.QueryContext(context.Background(), `
+		SELECT native_session_id,thread_id FROM (
+			SELECT native_session_id,thread_id,0 AS priority FROM provider_history_imports
+			WHERE provider_instance_id=? AND provider_account_id=?
+			UNION ALL
+			SELECT json_extract(snapshot_json,'$.resumeCursor.threadId'),thread_id,1 FROM provider_sessions
+			WHERE json_extract(snapshot_json,'$.providerInstanceId')=?
+			  AND json_extract(snapshot_json,'$.resumeCursor.provider')=?
+			  AND (? <> 'codex' OR COALESCE(json_extract(snapshot_json,'$.providerAccountId'),'')=?)
+			  AND COALESCE(json_extract(snapshot_json,'$.resumeCursor.threadId'),'')<>''
+		)
+		ORDER BY priority,thread_id`, config.InstanceID, scope, config.InstanceID, config.Kind, config.Kind, scope)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[string]string{}
+	for rows.Next() {
+		var native, thread string
+		if err = rows.Scan(&native, &thread); err != nil {
+			return nil, err
+		}
+		key := historyOwnerKey(config.Kind, native)
+		if _, exists := out[key]; !exists {
+			out[key] = thread
+		}
+	}
+	return out, rows.Err()
+}
+
+// Pi resumes by transcript path, while imports are indexed by session ID.
+func historyOwnerKey(kind, value string) string {
+	if kind == "pi" && filepath.IsAbs(value) {
+		if canonical, err := filepath.EvalSymlinks(value); err == nil {
+			return canonical
+		}
+		return filepath.Clean(value)
+	}
+	return value
+}
+
+func historyOwner(owners map[string]string, kind string, session historySession) string {
+	if thread := owners[session.id]; thread != "" {
+		return thread
+	}
+	return owners[historyOwnerKey(kind, session.cursor)]
+}
+
+func (s *SQLiteStorage) historyBindingForThread(threadID string) (*historyBinding, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.historyBindingForThreadLocked(threadID)
+}
+
+func (s *SQLiteStorage) historyBindingForThreadLocked(threadID string) (*historyBinding, error) {
+	binding := &historyBinding{threadID: threadID}
+	var activated *string
+	err := s.conn.QueryRowContext(context.Background(), `SELECT provider_instance_id,provider_account_id,native_session_id,activated_at FROM provider_history_imports WHERE thread_id=?`, threadID).Scan(&binding.instance, &binding.scope, &binding.id, &activated)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	binding.activated = activated != nil
+	return binding, err
+}
+
+func (s *ChatService) importProviderHistory(ctx context.Context, input c.ProviderHistoryRequest) (result *c.ChatTabCreateResult, resultErr error) {
+	if input.TabID == "" || input.TargetGroupID == "" {
+		return nil, errors.New("Provider history requires a destination Tab Group.")
+	}
+	history, config, key, err := s.readProviderHistory(ctx, input)
+	if err != nil {
+		return nil, err
+	}
+	workspace, err := s.historyWorkspace(input.WorkspaceID)
+	if err != nil {
+		return nil, err
+	}
+	if workspace.Path != history.workspacePath {
+		return nil, errors.New("Workspace changed while reading Provider history.")
+	}
+	s.sessions.mu.Lock()
+	defer func() {
+		s.sessions.mu.Unlock()
+		s.sessions.drainNotifications()
+		// Event observers can read the accepted Workspace. Dispatch only
+		// after releasing the tab/session owner lock.
+		if resultErr == nil && result != nil {
+			result.Snapshot, resultErr = s.publish(result.Snapshot.Thread.ID)
+		}
+	}()
+	current, err := s.sessions.getWorkspaceLocked(input.WorkspaceID)
+	if err != nil {
+		return nil, err
+	}
+	scope := historyScope(config.Kind, key.Account)
+	owners, err := s.storage.historyOwners(*config, scope)
+	if err != nil {
+		return nil, err
+	}
+	if threadID := historyOwner(owners, config.Kind, history.session); threadID != "" {
+		snapshot, err := s.storage.ReadChatSnapshot(threadID, 25, nil)
+		if err != nil {
+			return nil, err
+		}
+		if snapshot.Thread.WorkspaceID != input.WorkspaceID || snapshot.Thread.ArchivedAt != nil {
+			return nil, errors.New("This Provider history already belongs to another Workspace or an archived Chat.")
+		}
+		if err = s.storage.refreshDormantHistory(threadID, history); err != nil {
+			return nil, err
+		}
+		snapshot, err = s.storage.ReadChatSnapshot(threadID, 25, nil)
+		if err != nil {
+			return nil, err
+		}
+		for _, candidate := range current.Tabs {
+			if tab, ok := candidate.(*c.ChatTab); ok && tab.ThreadID == threadID {
+				next, err := core.ActivateWorkspaceTab(current, tab.ID)
+				if err != nil {
+					return nil, err
+				}
+				next, err = s.sessions.updateLocked(next)
+				if err != nil {
+					return nil, err
+				}
+				return &c.ChatTabCreateResult{WorkspaceSession: next, Snapshot: snapshot}, nil
+			}
+		}
+		return s.openChatSnapshotLocked(c.ChatTabOpenInput{ThreadID: threadID, WorkspaceID: workspace.ID, TabID: input.TabID, TargetGroupID: input.TargetGroupID, OpenMode: "pinned"}, snapshot)
+	}
+	if slices.ContainsFunc(current.Tabs, func(tab c.WorkspaceTab) bool { return tab.TabIdentity().ID == input.TabID }) {
+		return nil, errors.New("Tab identity already exists.")
+	}
+	if !slices.ContainsFunc(current.TabGroups, func(group c.WorkspaceTabGroup) bool { return group.ID == input.TargetGroupID }) {
+		return nil, errors.New("The selected Tab Group is unavailable.")
+	}
+	model, mode, err := s.historyModel(*config, history.session.ModelID)
+	if err != nil {
+		return nil, err
+	}
+	account, _ := json.Marshal(key.Account)
+	now := chatNow()
+	thread := c.ChatThread{ID: uuid.NewString(), WorkspaceID: workspace.ID, CreatedBy: "user", Title: history.session.Title,
+		NativeTitle: true, ProviderInstanceID: &config.InstanceID, ProviderAccountID: account, ModelID: &model.Model, ModelOptions: model.Options,
+		RuntimeMode: mode, InteractionMode: "default", ConfigurationLocked: true, Status: "idle", CreatedAt: history.session.CreatedAt, UpdatedAt: now,
+		MessageCount: len(history.messages), NextOrdinal: history.nextOrdinal}
+	tab := &c.ChatTab{WorkspaceTabBase: c.WorkspaceTabBase{ID: input.TabID, Kind: "chat", Status: "ready", Title: thread.Title, CreatedAt: now}, WorkspaceID: workspace.ID, ThreadID: thread.ID}
+	next, err := core.InsertWorkspaceTab(current, tab, input.TargetGroupID)
+	if err != nil {
+		return nil, err
+	}
+	native := chatNativeSession{ThreadID: thread.ID, Provider: config.Kind, ProviderInstanceID: config.InstanceID, ProviderAccountID: account, CWD: workspace.Path,
+		RuntimeMode: mode, Status: "ready", ModelSelection: &model, CreatedAt: thread.CreatedAt, UpdatedAt: now}
+	native.ResumeCursor = &struct {
+		Provider string `json:"provider"`
+		ThreadID string `json:"threadId"`
+	}{config.Kind, history.session.cursor}
+	err = s.storage.createChatWithSession(thread, next, func() error {
+		raw, err := json.Marshal(native)
+		if err != nil {
+			return err
+		}
+		if _, err = s.storage.conn.ExecContext(ctx, `INSERT INTO provider_sessions(thread_id,snapshot_json,updated_at) VALUES(?,?,?)`, thread.ID, string(raw), now); err != nil {
+			return err
+		}
+		binding := historyBinding{instance: config.InstanceID, scope: scope, id: key.ID, threadID: thread.ID}
+		if _, err = s.storage.conn.ExecContext(ctx, `INSERT INTO provider_history_imports(provider_instance_id,provider_account_id,native_session_id,thread_id,synchronized_at,native_updated_at) VALUES(?,?,?,?,?,?)`,
+			binding.instance, binding.scope, binding.id, binding.threadID, now, history.session.UpdatedAt); err != nil {
+			return err
+		}
+		return s.storage.writeHistoryProjectionsLocked(ctx, binding, history)
+	})
+	if err != nil {
+		return nil, err
+	}
+	s.sessions.cacheLocked(next)
+	s.sessions.clearDirtyLocked(next.WorkspaceID)
+	s.sessions.notifications = append(s.sessions.notifications, next)
+	snapshot, err := s.storage.ReadChatSnapshot(thread.ID, 25, nil)
+	return &c.ChatTabCreateResult{WorkspaceSession: next, Snapshot: snapshot}, err
+}
+
+func (s *ChatService) historyModel(config c.ProviderInstanceConfig, nativeModel string) (c.ModelSelection, string, error) {
+	view, err := s.registry.Capture()
+	if err != nil {
+		return c.ModelSelection{}, "", err
+	}
+	mode := "provider-default"
+	entry := view.find(config.InstanceID)
+	if entry != nil && entry.Snapshot != nil {
+		if entry.Snapshot.DefaultRuntimeMode != nil {
+			mode = *entry.Snapshot.DefaultRuntimeMode
+		}
+		models := entry.Snapshot.Models
+		for _, choose := range []func(c.ProviderModel) bool{
+			func(m c.ProviderModel) bool { return m.ID == nativeModel },
+			func(m c.ProviderModel) bool { return m.IsDefault },
+			func(c.ProviderModel) bool { return true },
+		} {
+			for _, model := range models {
+				if model.Availability != "unavailable" && choose(model) {
+					return core.NormalizeModelSelection(c.ModelSelection{InstanceID: config.InstanceID, Model: model.ID}, model), mode, nil
+				}
+			}
+		}
+	}
+	if nativeModel != "" {
+		return c.ModelSelection{InstanceID: config.InstanceID, Model: nativeModel, Options: map[string]any{}}, mode, nil
+	}
+	return c.ModelSelection{}, "", errors.New("Select an available model for this Provider before importing its history.")
+}
+
+func (s *SQLiteStorage) writeHistoryProjectionsLocked(ctx context.Context, binding historyBinding, history historyTranscript) error {
+	nameSpace, err := uuid.Parse(binding.threadID)
+	if err != nil {
+		return err
+	}
+	write := func(kind, item, turn, created, updated string, value any) error {
+		nativeKey := kind + "\x00" + turn + "\x00" + item
+		id := uuid.NewSHA1(nameSpace, []byte(nativeKey)).String()
+		switch value := value.(type) {
+		case *c.ChatMessage:
+			value.ThreadID, value.ID = binding.threadID, id
+			value.NativeRefs, _ = json.Marshal(map[string]string{"provider": history.session.ProviderKind, "sessionId": binding.id, "turnId": turn, "itemId": item})
+		case *c.ChatActivity:
+			value.ThreadID, value.ID = binding.threadID, id
+		}
+		raw, err := json.Marshal(value)
+		if err != nil {
+			return err
+		}
+		statement := `INSERT INTO chat_messages(message_id,thread_id,snapshot_json,created_at,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(message_id) DO UPDATE SET snapshot_json=excluded.snapshot_json,updated_at=excluded.updated_at WHERE chat_messages.thread_id=excluded.thread_id`
+		if kind == "activity" {
+			statement = `INSERT INTO chat_activities(activity_id,thread_id,snapshot_json,created_at,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(activity_id) DO UPDATE SET snapshot_json=excluded.snapshot_json,updated_at=excluded.updated_at WHERE chat_activities.thread_id=excluded.thread_id`
+		}
+		if _, err = s.conn.ExecContext(ctx, statement, id, binding.threadID, string(raw), created, updated); err != nil {
+			return err
+		}
+		_, err = s.conn.ExecContext(ctx, `INSERT OR IGNORE INTO provider_history_items(provider_instance_id,provider_account_id,native_session_id,native_item_key,projection_kind,projection_id) VALUES(?,?,?,?,?,?)`,
+			binding.instance, binding.scope, binding.id, nativeKey, kind, id)
+		return err
+	}
+	firstUser := true
+	for _, m := range history.messages {
+		if m.Role == "user" && history.session.cursor != "" && history.session.cursor == binding.id && history.session.ProviderKind == "codex" {
+			boundary := chatEditBoundary{Provider: "codex", SourceThreadID: binding.threadID, SessionID: binding.id, Kind: "before-turn", NativeID: m.TurnID}
+			if firstUser {
+				boundary.Kind, boundary.NativeID = "empty", ""
+			}
+			m.EditBoundary, _ = json.Marshal(boundary)
+			firstUser = false
+		}
+		if err := write("message", m.ItemID, m.TurnID, m.CreatedAt, m.UpdatedAt, &m); err != nil {
+			return err
+		}
+	}
+	for _, a := range history.activities {
+		if err := write("activity", a.ItemID, a.TurnID, a.CreatedAt, a.UpdatedAt, &a); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *SQLiteStorage) refreshDormantHistory(id string, history historyTranscript) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.transaction(func() error {
+		binding, err := s.historyBindingForThreadLocked(id)
+		if err != nil || binding == nil || binding.activated {
+			return err
+		}
+		thread, err := s.chatThreadLocked(id)
+		if err != nil {
+			return err
+		}
+		if thread.ArchivedAt != nil || thread.ActiveTurnID != nil {
+			return errors.New("Chat history cannot refresh while the Chat is unavailable.")
+		}
+		ctx := context.Background()
+		for kind, query := range map[string]string{
+			"message":  `DELETE FROM chat_messages WHERE thread_id=? AND message_id IN (SELECT projection_id FROM provider_history_items WHERE provider_instance_id=? AND provider_account_id=? AND native_session_id=? AND projection_kind=?)`,
+			"activity": `DELETE FROM chat_activities WHERE thread_id=? AND activity_id IN (SELECT projection_id FROM provider_history_items WHERE provider_instance_id=? AND provider_account_id=? AND native_session_id=? AND projection_kind=?)`,
+		} {
+			if _, err = s.conn.ExecContext(ctx, query, id, binding.instance, binding.scope, binding.id, kind); err != nil {
+				return err
+			}
+		}
+		if _, err = s.conn.ExecContext(ctx, `DELETE FROM provider_history_items WHERE provider_instance_id=? AND provider_account_id=? AND native_session_id=?`,
+			binding.instance, binding.scope, binding.id); err != nil {
+			return err
+		}
+		if err = s.writeHistoryProjectionsLocked(ctx, *binding, history); err != nil {
+			return err
+		}
+		if !thread.ManualTitle {
+			thread.Title = history.session.Title
+		}
+		thread.MessageCount, thread.NextOrdinal = len(history.messages), history.nextOrdinal
+		thread.UpdatedAt = chatNow()
+		if _, err = s.writeChatThreadLocked(thread, "thread.history-synchronized"); err != nil {
+			return err
+		}
+		_, err = s.conn.ExecContext(ctx, `UPDATE provider_history_imports SET synchronized_at=?,native_updated_at=?,last_sync_error=NULL WHERE thread_id=?`, thread.UpdatedAt, history.session.UpdatedAt, id)
+		return err
+	})
+}
+
+func (s *ChatService) synchronizeHistoryBeforeSend(id string) error {
+	binding, err := s.storage.historyBindingForThread(id)
+	if err != nil || binding == nil || binding.activated {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	access, err := s.inspectChatSessionAccess(ctx, id)
+	if err != nil {
+		return err
+	}
+	switch access.Status {
+	case "occupied":
+		return sshPromptError("PROVIDER_SESSION_OCCUPIED", "The Provider session has another writer.")
+	case "account_missing":
+		return sshPromptError("PROVIDER_ACCOUNT_REMOVED", "The selected Provider account is unavailable.")
+	}
+	snapshot, err := s.storage.ReadChatSnapshot(id, 1, nil)
+	if err != nil {
+		return err
+	}
+	native, err := s.storage.readChatNativeSession(id)
+	if err != nil {
+		return err
+	}
+	if native == nil || snapshot.Thread.ProviderInstanceID == nil || *snapshot.Thread.ProviderInstanceID != binding.instance {
+		return errors.New("Provider history binding is unavailable.")
+	}
+	if native.Provider == "pi" && access.Status != "available" {
+		return piSessionOwnershipError()
+	}
+	var account *string
+	if json.Unmarshal(snapshot.Thread.ProviderAccountID, &account) != nil || historyScope(native.Provider, account) != binding.scope {
+		return errors.New("Provider history account changed.")
+	}
+	history, _, _, err := s.readProviderHistorySelection(ctx, c.ProviderHistoryRequest{WorkspaceID: snapshot.Thread.WorkspaceID,
+		ProviderInstanceID: binding.instance, SessionKey: historyKey{binding.id, account}.encode()}, native)
+	if err != nil {
+		return fmt.Errorf("Could not synchronize Provider history: %w", err)
+	}
+	if history.session.Title == "" {
+		history.session.Title = snapshot.Thread.Title
+	}
+	return s.storage.refreshDormantHistory(id, history)
+}

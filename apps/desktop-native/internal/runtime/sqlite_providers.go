@@ -81,31 +81,11 @@ func (s *SQLiteStorage) DeleteProvider(instanceID string) (bool, error) {
 	return changed > 0, err
 }
 
-func (s *SQLiteStorage) ensureNativeProviderDeletable(id string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.ensureNativeProviderDeletableLocked(id)
-}
-
-func (s *SQLiteStorage) ensureNativeProviderDeletableLocked(id string) error {
-	var ownsAccounts bool
-	if err := s.conn.QueryRowContext(context.Background(), `SELECT EXISTS(SELECT 1 FROM provider_accounts WHERE provider_instance_id=? UNION ALL SELECT 1 FROM provider_account_selections WHERE provider_instance_id=? AND account_id IS NOT NULL)`, id, id).Scan(&ownsAccounts); err != nil {
-		return err
-	}
-	if ownsAccounts {
-		return sshPromptError("PROVIDER_ACCOUNT_NOT_READY", "This Provider still owns managed accounts.")
-	}
-	return nil
-}
-
 func (s *SQLiteStorage) deleteNativeProvider(id string, fallback *c.ModelSelection) (*c.ProviderConfigurationDeleteResult, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := &c.ProviderConfigurationDeleteResult{}
 	err := s.transaction(func() error {
-		if err := s.ensureNativeProviderDeletableLocked(id); err != nil {
-			return err
-		}
 		settings, err := s.getProviderApplicationSettingsLocked()
 		if err != nil {
 			return err

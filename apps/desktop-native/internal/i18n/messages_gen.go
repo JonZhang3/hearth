@@ -3037,6 +3037,9 @@ func (t Translator) ProviderUsageResetCredits(count int) string {
 func (t Translator) ProviderUsageResetCreditsAvailable(count int) string {
 	return catalog.Format(t.Locale, "providerUsage.resetCreditsAvailable", map[string]any{"count": count})
 }
+func (t Translator) ProviderUsageResetsAt(time string) string {
+	return catalog.Format(t.Locale, "providerUsage.resetsAt", map[string]any{"time": time})
+}
 func (t Translator) ProviderUsageResetsInDaysHours(days string, hours string) string {
 	return catalog.Format(t.Locale, "providerUsage.resetsInDaysHours", map[string]any{"days": days, "hours": hours})
 }
@@ -4230,6 +4233,9 @@ func (t Translator) SettingsProviderAccountsDescription() string {
 }
 func (t Translator) SettingsProviderAccountsLastAuthenticated(time string) string {
 	return catalog.Format(t.Locale, "settings.providerAccounts.lastAuthenticated", map[string]any{"time": time})
+}
+func (t Translator) SettingsProviderAccountsLoginInput() string {
+	return catalog.Format(t.Locale, "settings.providerAccounts.loginInput", map[string]any{})
 }
 func (t Translator) SettingsProviderAccountsLoginTimedOut() string {
 	return catalog.Format(t.Locale, "settings.providerAccounts.loginTimedOut", map[string]any{})

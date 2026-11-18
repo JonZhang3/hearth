@@ -3845,3 +3845,52 @@ macOS 通过 Runtime 与 Native Go 测试、相关 race 检查、workspace typec
 - **ND-AC-01 · TEST-ONLY。** 核对公开 [MyGo 补丁分支](https://github.com/JonZhang3/mygo/tree/hearth/patches-main) 指向 `b0e78e89785368762e9946959f4f9b8a3af28107`。Hearth 的 `go.mod` 固定到该提交的 Go 模块版本。重新生成旧依赖作对照，MyGo 以外仅有换行符和上游说明文件差异。从不含 `vendor/` 的源码快照和空 `GOMODCACHE` 跑通 `go mod download`、`go mod verify`、`go build ./...` 和开启生产 Runtime 子进程测试的 `go test ./...`。
 - **ND-AC-02 · TEST-ONLY / NATIVE-ONLY。** `scripts/dev.cjs --build-only` 在 macOS arm64 构建并通过严格签名校验。用 `go version -m` 确认包内 Hearth 二进制引用同一 fork 版本。Linux 和 Windows amd64 Native 命令交叉编译通过，六种 Relay 产物与 manifest 的大小和 SHA-256 一致。隔离进程验证旧 Relay 回执在重连后可读，以及生产 Runtime 数据迁移、退出和恢复。MyGo 的字体、Terminal 链接和 Diff 专项 race 测试，以及 Hearth 生产 Runtime 客户端专项 race 测试通过。此轮未重跑完整 race 套件、真实 SSH 或窗口交互。
 - 迁移后清理了 Hearth 中的历史补丁副本。维护和验证步骤见 [Native README](../apps/desktop-native/README.md)。
+
+
+<a id="native-provider-account-acceptance"></a>
+## Native Provider 与账号验收
+
+Electron 基准为设置中的 `provider-accounts-section.tsx`、全局 `provider-account-usage-status.tsx`、RuntimeHost 的 `provider.accounts.*` 路由与账号额度服务。Native 由正式工作台设置、Composer、Provider Terminal 和全局状态栏调用 Go Runtime。
+
+- V-07-AC-01 沿用智能体设置的账号生命周期条件。隔离安装的 Codex、Claude Code 分别从设置添加帐号、取消登录、重新认证、选择系统或受管账号、确认删除并重启。验证凭据与存量会话按账号隔离，错误和中断保留可恢复状态，账号身份默认脱敏。
+- V-08-AC-01 / O-01～O-05 从正式工作台观察当前账号的会话／周额度与重置倒计时。验证详情、账号切换、逐个及全部刷新、后台节流、延迟响应隔离、无凭据及失败状态，以及窄窗口、键盘、焦点、主题和动画。
+- V-08-AC-02 / O-06 验证 Codex 可用重置次数和到期时间、确认和取消、账号及报价改变、重复提交、响应丢失后的同请求重试和结果回写。真实兑换使用明确可消耗的隔离测试 credit。
+
+### 2026-11-18 — 账号、额度和标题
+
+- **V-07-AC-01 · NATIVE-ONLY / TEST-ONLY。** 工作树签名包在 macOS arm64 使用独立 HOME、SQLite、工作目录和 Codex 协议夹具。从设置启动隔离登录，在安全输入栏提交夹具验证码，界面显示一条受管记录及脱敏控制。切换后受管账号成为默认。生产 Runtime 集成验证系统默认、未知账号拒绝和 SSH 不回退本地；领域回归覆盖应用首次提交绑定所选账号、显式系统账号及已开始会话保留既有身份。真实账号登录／重认证、两种 Provider 的设置全矩阵与实机重启仍未验证。
+- **V-08-AC-01 / O-01～O-05 · NATIVE-ONLY / TEST-ONLY。** 工作台详情中同一 Codex 实例的系统账号显示 76% 会话额度，受管账号显示 28%，两者各有 89% 周额度与重置倒计时。从详情切回系统默认，观察当前标记切换。Escape 关闭弹层并恢复触发按钮焦点。生产 Runtime 验证系统缺凭据时返回两种 Provider 的不可用状态。未验证真实订阅、完整主题／窄窗口／动画矩阵及原版资源区并排布局。
+- **V-08-AC-02 / O-06 · NATIVE-ONLY / TEST-ONLY。** 工作台显示一张可用券与过期时间，进入确认后取消。Go race 回归用隔离 CLI 和受控 HTTP 传输模拟 Codex 已收到兑换但连接中断。重新打开 SQLite 后重试复用第一次请求 ID，读取已兑换结果，重复确认没有发出第三个请求。真实账号未消耗 credit。隔离应用已退出。
+- **V-11-AC-01 · TEST-ONLY。** 自动标题以当前会话账号或所选标题模型的默认账号启动独立辅助请求。Claude Code 使用禁用工具、Hooks 和 MCP 的非持久化命令；Pi 使用无会话、无扩展和工具的文本命令。OpenCode 回环回归确认工具被拒绝、成功和错误均清理辅助会话。真实模型和四种 Provider 的标题 UI／失败／手工改名矩阵待验收。
+
+- **V-07-AC-01 · 生产 Runtime 追加验证。** 使用隔离 Codex／Claude Code CLI 登录夹具，分别通过正式 RPC 取消一次登录、添加两个账号、重认证其中一个、切换并移除活动账号。检查两处私有凭据路径互不覆盖，移除后清除目标路径并回到系统默认，另一账号保留。
+- **C-13 / V-02～V-05 · TEST-ONLY。** Native 在 Composer 显示本地已绑定会话的访问状态，执行前核对 Provider、账号及路径并拒绝占用；OpenCode 使用配置服务的只读状态路径，回环检查覆盖 busy、retry 和同服务其他会话。Codex 使用当前账号的 rollout 文件所有者，Claude Code／Pi 查现有进程的精确会话标识。跨 Provider 分叉及真实外部 CLI 写入竞争尚未验收。
+- **V-07-AC-01、V-08-AC-01～02 · UI 对照与部分实窗验证。** 查阅原应用账号设置、额度弹层的源码，并在 Electron 的隔离工作台打开两处界面。Native 账号设置采用 Provider 图标、当前账号徽章、重新登录和移除图标。Native 额度弹层展示当前账号的额度与重置时间，下拉显示系统及受管账号的摘要。隔离窗口从下拉将会话额度从 76% 切换为 28%，周额度保持 89%。检查关闭额度弹层后焦点回到触发按钮，取消移除后受管账号保留，打开重置确认后用 Escape 取消。未消耗真实 credit，未完成双端同凭据、主题和窄窗验收。
+- **V-08-AC-01～02 / O-06 · 审查回归。** Native 在 `readCodexUsage` 和 `consumeOwned` 使用解析后的 Codex home。隔离凭据和 HTTP 夹具覆盖系统账号及受管槽位换号、相同额度产生不同报价、拒绝旧确认、原身份断线后跨 SQLite 重开复用请求 ID。兑换记录回归验证其他事务回滚后仍可读取独立提交的请求 ID。未进行真实兑换。
+
+<a id="native-provider-history-acceptance"></a>
+
+## Native Provider 原生历史
+
+Electron 基准为主标签组的 `provider-history-dialog.tsx`、`chat-manager.ts` 中的 list / preview / import / synchronize，以及四个 Provider 适配器。Native 以主标签组创建菜单和 Go Chat Runtime 为入口。SSH 执行继续暂缓。
+
+- C-13-AC-01 在指定本地 Workspace 浏览四个 Provider 的顶层、未归档会话。验证 Provider 筛选、搜索、预览、分项失败、取消／重开、键盘焦点和长列表，且另一 Workspace 和账号不得混入结果。
+- C-13-AC-02 从指定标签组导入，核对消息、历史活动、原生游标和账号；重复点击、并发及重启后重试复用同一 Thread。删除或切换原账号后继续核对归属。历史 Plan 仅作展示。
+- C-13-AC-03 导入后原生会话继续变化时，第一次 Hearth 发送前重新读取。确认原生写入者占用时保留草稿，续聊使用同一原生游标和账号。历史读取失败不得启动错误会话。
+
+- **C-13-AC-01 · 部分实窗验证。** Electron 与签名 Native 使用同一 Codex 协议夹具和 1100 × 780 pt 深色窗口，对照创建菜单、筛选栏、折叠列表和行内展开。Native 搜索移除不匹配的行，展开后显示首条提示、最近消息和完整的恢复按钮。相对时间仍沿用 Native 侧栏的简写。完整 Provider 筛选、失败状态、长列表和键盘矩阵尚未走完。
+- **C-13-AC-02～03 · 部分实窗验证／TEST-ONLY。** 从折叠行直接恢复，正确打开 Chat 并显示两条夹具消息。早一版签名包从同一原生游标实际续聊并收到夹具回复。Go race 覆盖不同 Workspace 隔离、历史 Plan 保持只读、重启后重复导入复用 Thread、同步保留草稿、发送前同步和后续原生回复。Claude Code、OpenCode、Pi 的完整历史内容和窗口流程，以及真实外部进程竞争尚未验收。
+
+本轮隔离窗口已关闭。签名开发包构建及严格签名验证、完整 Go race（含正式 Runtime 子进程）、工作区 TypeScript typecheck、目标 Go lint 和 diff 检查通过。
+
+### 2026-11-18 — Provider 追加验收
+
+- **C-13-AC-01 · 会话行高亮留白。** 核对 Electron `provider-history-dialog.tsx` 的行容器和分隔线后，在 Native `providerHistoryRow` 的高亮容器上下各留 4 pt。折叠悬停和展开标题使用相同留白。Chat 与 Provider History 相关 Go 测试通过，实窗视觉待手动确认。
+- **C-13-AC-01 · 部分实窗验证。** 在 840 × 620 pt Native 窗口验证长列表、四种 Provider 筛选、键盘选择、搜索空态和单一 Provider 启动失败时仍能列出其他会话。修复长列表碰到 macOS 窗口控制区的问题，复验浅色最终布局。相对时间简写与 Electron 仍有差异。触控板长列表滚动未取得可靠实窗证据。
+- **C-13-AC-02～03 · 实窗及生产 Runtime 子场景通过。** Claude Code、OpenCode、Pi 使用实际 CLI 和隔离回环模型端点，在 Native 窗口完成预览、恢复和续聊，验证 SQLite 的成功回复及相同原生会话 ID。跨 Runtime 重启复用原 Thread，并通过竞态测试验证并发恢复无重复标签。Claude Code 的共享原生历史复用已绑定的 Thread；系统和受管两种隔离身份均完成续聊。修正非 Codex 回复错误写入 Codex 引用，以及 Pi 续聊文件路径与会话 ID 混用的问题。未验收完整工具、附件与分叉内容。
+- **C-13-AC-03 · OpenCode 通过，Pi 外部占用失败。** 独立真实 OpenCode 服务执行隔离阻塞任务时，正式 Runtime 返回占用，未发起第二次模型请求并恢复草稿。取消外部任务后重新报告可用。实际 Pi RPC 进程恢复同一文件后将 macOS 命令行改写为 `pi`，空闲时不持有 JSONL 文件描述符，Native 因此未识别占用并实际提交了测试消息。Electron 基准同样依据进程命令行识别会话；该真实 CLI 场景保持未通过。
+- **C-13-AC-01～03 · 审查回归。** Native 历史读取沿用解析后的 Codex home、Claude 配置目录及 HOME。退出最近列表的 Codex 会话仍按绑定游标同步与续聊。Claude JSONL 夹具覆盖只读 Plan 和原始工具回执去重。OpenCode 回环响应覆盖独立的 diff、todo 以及任一端点不可用时仍导入正文。Pi 进程存在但游标不可辨认时阻止续聊，进程夹具通过 `StartTurn` 验证拒绝发送和草稿保留。进程检查提供发送前的状态，真实 CLI 和同时启动的外部写入者未实测。
+- **V-08-AC-01～02 · 部分实窗及真实只读验证。** 修复额度弹层在底栏处的放置方向，并按 Electron 额度色值和阈值呈现进度。隔离实窗在 840 × 620 pt 检查浅、深色面板、账号选择、单账号刷新、全部刷新、键盘关闭和重开。使用现有 Codex 系统登录通过正式 Runtime 只读查询，得到周额度和两张可用重置券。App Server 源响应只有 10080 分钟窗口，未返回 300 分钟窗口。当前 Claude Code 系统登录不可用，未进行实际兑换。
+- **V-09 · 确认边界实窗验证。** 真实 CLI 的可用更新从侧栏进入确认，核对 Claude Code 命令预览后取消。全套 Go race 覆盖隔离安装器的执行、版本回读、失败和重新确认路径。未执行全局 CLI 更新。
+
+所有隔离窗口和回环服务已退出。签名开发包及严格签名验证、全套含生产 Runtime 子进程的 Go race、追加并发恢复回归、目标 Go lint 与 diff 检查通过。

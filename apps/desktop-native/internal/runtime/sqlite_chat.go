@@ -120,6 +120,10 @@ func (s *SQLiteStorage) writeChatThreadLocked(thread *c.ChatThread, event string
 // CreateChatWithSession commits both identities together. A failed Tab write
 // cannot leave an orphan conversation or replace an existing resource owner.
 func (s *SQLiteStorage) CreateChatWithSession(thread c.ChatThread, session *c.WorkspaceSession) error {
+	return s.createChatWithSession(thread, session, nil)
+}
+
+func (s *SQLiteStorage) createChatWithSession(thread c.ChatThread, session *c.WorkspaceSession, preserveHistory func() error) error {
 	if session == nil || session.WorkspaceID != thread.WorkspaceID {
 		return errors.New("Chat and Tab Workspace ownership mismatch")
 	}
@@ -152,6 +156,11 @@ func (s *SQLiteStorage) CreateChatWithSession(thread c.ChatThread, session *c.Wo
 		_, err = s.conn.ExecContext(context.Background(), `INSERT INTO workspace_sessions(workspace_id,schema_version,snapshot_json,updated_at) VALUES(?,?,?,?) ON CONFLICT(workspace_id) DO UPDATE SET schema_version=excluded.schema_version,snapshot_json=excluded.snapshot_json,updated_at=excluded.updated_at`, session.WorkspaceID, session.SchemaVersion, string(raw), session.UpdatedAt)
 		if err != nil {
 			return err
+		}
+		if preserveHistory != nil {
+			if err := preserveHistory(); err != nil {
+				return err
+			}
 		}
 		return s.pruneClosedEmptyChatThreads(session.WorkspaceID)
 	})

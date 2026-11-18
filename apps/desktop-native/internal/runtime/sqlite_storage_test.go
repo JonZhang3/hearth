@@ -256,6 +256,82 @@ func TestChatAttachmentRemainsOwnedByImportingThread(t *testing.T) {
 
 // A failed Provider startup cannot lose the submitted draft or duplicate its
 // durable message/receipt on replay. Recovery cannot overwrite a newer draft.
+// An implicit default is bound exactly once at the first submission. Explicit
+// system selection and legacy conversations keep their original account.
+func TestFirstChatTurnFreezesDefaultAccount(t *testing.T) {
+	storage, _ := sqliteFixture(t)
+	seedSQLiteWorkspaces(t, storage, "account-binding")
+	home := t.TempDir()
+	config := c.ProviderInstanceConfig{InstanceID: "codex", Kind: "codex", DisplayName: "Codex", BinaryPath: "codex", LaunchArgs: []string{}, EnvironmentVariables: json.RawMessage("{}")}
+	if err := storage.UpsertProvider(config); err != nil {
+		t.Fatal(err)
+	}
+	account := "12345678-1234-4234-8234-123456789abc"
+	now := chatNow()
+	if _, err := storage.SaveProviderAccount(StoredProviderAccount{AuthPath: home, Summary: c.ProviderManagedAccountSummary{
+		AccountID: account, ProviderInstanceID: config.InstanceID, Provider: config.Kind, Email: "test@example.com",
+		AuthStatus: "authenticated", CreatedAt: now, UpdatedAt: now, LastAuthenticatedAt: now,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := storage.SaveProviderAccountSelection(config.InstanceID, &account); err != nil {
+		t.Fatal(err)
+	}
+	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sessions.Close() }()
+	bus, _ := NewRuntimeEventBus("account-binding-runtime")
+	defer bus.Close()
+	// No registry means this regression exercises the durable admission
+	// boundary without starting a real CLI with the caller’s configuration.
+	service := NewChatService(storage, sessions, bus, nil, NewWorkspaceResources())
+	defer service.Close()
+	service.AttachAccounts(NewProviderAccountExecutions(storage, home, home, home, func() map[string]string { return nil }))
+	workspace, err := sessions.GetWorkspace("account-binding")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, scenario := range []struct {
+		name, initial, expected string
+		hasMessages             bool
+	}{
+		{"default", "", account, false},
+		{"system", "null", "", false},
+		{"existing", "", "", true},
+	} {
+		created, err := service.CreateTab(c.ChatTabCreateInput{WorkspaceID: workspace.WorkspaceID, TabID: scenario.name, TargetGroupID: workspace.FocusedGroupID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		id := created.Snapshot.Thread.ID
+		if err = storage.mutateChat(id, func(thread *c.ChatThread, _ *chatWrite) error {
+			model := "fixture"
+			thread.ProviderInstanceID, thread.ModelID = &config.InstanceID, &model
+			thread.ProviderAccountID = json.RawMessage(scenario.initial)
+			if scenario.hasMessages {
+				thread.ConfigurationLocked, thread.MessageCount = true, 1
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = service.StartTurn(c.ChatSendInput{CommandID: scenario.name + "-command", ThreadID: id, MessageID: scenario.name + "-message", Content: "Fixture input", CreatedAt: now}); err != nil {
+			t.Fatal(err)
+		}
+		snapshot, err := storage.ReadChatSnapshot(id, 5, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var bound string
+		_ = json.Unmarshal(snapshot.Thread.ProviderAccountID, &bound)
+		if bound != scenario.expected {
+			t.Fatalf("%s bound an unexpected account: %q", scenario.name, bound)
+		}
+	}
+}
+
 func TestChatStartupFailureRetainsIdempotentDraftRecovery(t *testing.T) {
 	storage, _ := sqliteFixture(t)
 	seedSQLiteWorkspaces(t, storage, "startup")
@@ -388,6 +464,20 @@ func TestChatProjectionAndRestartPreserveExecutionOwnership(t *testing.T) {
 	snapshot, _ := storage.ReadChatSnapshot(id, 25, nil)
 	if snapshot.Thread.Status != "running" {
 		t.Fatal("child completion released root execution")
+	}
+	// The adapter's event route must never become a persisted native identity.
+	// A restored reply must remain attributable to the Provider that owns it.
+	delta := codex.Message{Method: "item/agentMessage/delta", Params: json.RawMessage(`{"threadId":"local-route","turnId":"root-turn","itemId":"native-reply","delta":"hello"}`)}
+	if err = service.projectProviderTurn(execution, "pi", "local-route", "pi-session", delta); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err = storage.ReadChatSnapshot(id, 25, nil)
+	if err != nil || len(snapshot.Messages) != 1 {
+		t.Fatalf("Provider reply was not persisted: %v", err)
+	}
+	var refs map[string]string
+	if err = json.Unmarshal(snapshot.Messages[0].NativeRefs, &refs); err != nil || refs["provider"] != "pi" || refs["sessionId"] != "pi-session" {
+		t.Fatalf("Provider reply lost its native owner: %v %v", refs, err)
 	}
 	if err = storage.mutateChat(id, func(thread *c.ChatThread, write *chatWrite) error {
 		now := chatNow()
