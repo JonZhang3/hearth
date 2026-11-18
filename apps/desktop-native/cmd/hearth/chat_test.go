@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/app"
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/design"
@@ -12,11 +14,108 @@ import (
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	core "github.com/JonZhang3/hearth/internal/core"
 	n "github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
 	rt "github.com/egoist/mygo/ui/richtext"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 )
+
+func TestEmptyChatMovePublishesBothSessionsBeforeApplyingNavigation(t *testing.T) {
+	for _, superseded := range []bool{false, true} {
+		t.Run(fmt.Sprint(superseded), func(t *testing.T) {
+			tab := &c.ChatTab{WorkspaceTabBase: c.WorkspaceTabBase{ID: "moved"}, ThreadID: "conversation", WorkspaceID: "source"}
+			source := &c.WorkspaceSession{WorkspaceID: "source", Tabs: []c.WorkspaceTab{tab}}
+			target := &c.WorkspaceSession{WorkspaceID: "target"}
+			d := &desktop{data: &app.ActivatedProjects{Session: source}}
+			d.sshAuth.controller = app.NewSSHAuthenticationController(t.Context(), d.client, func(f func()) { f() }, func() {}, d.tr.UserError)
+			d.beginWorkspaceNavigation()
+			d.recordWorkspacePublication("target", target)
+			move := d.beginWorkspaceNavigation()
+			if superseded {
+				d.beginWorkspaceNavigation()
+			}
+			moved := *tab
+			moved.WorkspaceID = "target"
+			result := &c.ChatEmptyTabMoveResult{
+				SourceWorkspaceSession: &c.WorkspaceSession{WorkspaceID: "source"},
+				TargetWorkspaceSession: &c.WorkspaceSession{WorkspaceID: "target", Tabs: []c.WorkspaceTab{&moved}},
+			}
+			d.finishChatMoveNavigation(move, target, result, &app.ActivatedProjects{Session: target})
+			if workspaceHasTab(d.workspacePublications["source"].session, tab.ID) ||
+				!workspaceHasTab(d.workspacePublications["target"].session, tab.ID) {
+				t.Fatal("the committed move did not update both Workspaces")
+			}
+			if superseded {
+				if d.data.Session.WorkspaceID != "source" || !d.sidebarNavigating || workspaceHasTab(d.data.Session, tab.ID) {
+					t.Fatal("the old move changed the newer navigation or left a duplicate")
+				}
+			} else if d.sidebarNavigating || d.data.Session.WorkspaceID != "target" || !workspaceHasTab(d.data.Session, tab.ID) {
+				t.Fatal("the moved Chat disappeared from the selected destination")
+			}
+		})
+	}
+}
+
+func TestMainTabOrderSurvivesSessionReloadAndNewTab(t *testing.T) {
+	session, err := core.CreateWorkspaceSession("workspace")
+	if err != nil {
+		t.Fatal(err)
+	}
+	add := func(id string, sidebar bool) {
+		t.Helper()
+		file := &c.FileTab{
+			WorkspaceTabBase: c.WorkspaceTabBase{ID: id, Kind: "file", Title: id, Status: "ready", CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)},
+			WorkspaceID:      session.WorkspaceID, RelativePath: id + ".txt", ViewMode: "preview",
+		}
+		if sidebar {
+			session, err = core.InsertWorkspaceSidebarTab(session, file)
+		} else {
+			session, err = core.InsertWorkspaceTab(session, file, session.FocusedGroupID)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("a", false)
+	add("b", false)
+	add("sidebar", true)
+	session, err = core.ReorderWorkspaceGroupTabs(session, session.FocusedGroupID, []string{"b", "a"}, "b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err = c.ParseWorkspaceSession(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(want ...string) {
+		t.Helper()
+		var got []string
+		for _, tab := range workspaceMainTabs(session) {
+			got = append(got, tab.TabIdentity().ID)
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("main tabs = %v, want %v", got, want)
+		}
+	}
+	check("b", "a")
+	add("c", false)
+	check("b", "a", "c")
+}
+
+func TestNotificationClickQueuesBehindChatRename(t *testing.T) {
+	d := &desktop{workspaceInFlight: map[string]bool{"owner": true}}
+	d.sidebarChatActions.changing = map[string]bool{"chat:thread": true}
+	d.openNotificationChat(chatNotificationTarget{workspaceID: "owner", threadID: "thread"})
+	if len(d.workspaceWrites) != 1 || d.workspaceWrites[0].workspaceID != "owner" || !d.sidebarNavigating {
+		t.Fatal("notification click was lost while renaming the Chat")
+	}
+}
 
 // A delayed refresh cannot erase a committed final reply or report the completed
 // Turn as running; editing the next draft must not change its ownership either.
@@ -598,7 +697,7 @@ func TestResourceShortcutCannotCreateChatBehindWorkspaceRename(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := &desktop{data: &app.ActivatedProjects{Session: session}, theme: u.NewTheme(false, nil), tr: i18n.Translator{Locale: "en"}}
+	d := &desktop{data: &app.ActivatedProjects{Session: session}, workspaceInFlight: map[string]bool{session.WorkspaceID: true}, theme: u.NewTheme(false, nil), tr: i18n.Translator{Locale: "en"}}
 	d.workspaceRename.open = true
 	// Hold the creation request before Runtime so the test can inspect dispatch.
 	d.chat.pendingConfigurations = 1
@@ -607,12 +706,12 @@ func TestResourceShortcutCannotCreateChatBehindWorkspaceRename(t *testing.T) {
 		d.theme.TransientOverlayProvider(ctx, func() { d.workspaceRenameDialog(ctx) })
 	}, 360, 180, n.TesterOptions{Preferences: n.Preferences{ReduceMotion: true}})
 	d.runResourceShortcut(shortcuts.NewChat)
-	if d.busy || d.chat.createAfterConfiguration != nil {
+	if d.chat.createAfterConfiguration != nil {
 		t.Fatal("resource shortcut initiated Chat creation behind the Workspace rename dialog")
 	}
 	view.Key(0, n.KeyEscape)
 	d.runResourceShortcut(shortcuts.NewChat)
-	if !d.busy || d.chat.createAfterConfiguration == nil {
+	if d.chat.createAfterConfiguration == nil {
 		t.Fatal("resource shortcut did not resume after the Workspace rename dialog closed")
 	}
 }
@@ -642,17 +741,549 @@ func TestDelayedCloseKeepsWorkspaceOwnership(t *testing.T) {
 	}
 	origin = insertChat(origin, "closing")
 	other = insertChat(other, "other-chat")
-	d := &desktop{data: &app.ActivatedProjects{Session: other}, workspaceWriting: true}
+	d := &desktop{data: &app.ActivatedProjects{Session: other}, workspaceInFlight: map[string]bool{"origin": true}}
 	d.removeWorkspaceTab(origin.WorkspaceID, "closing")
 	if len(d.workspaceWrites) != 1 || d.workspaceWrites[0].workspaceID != origin.WorkspaceID {
 		t.Fatal("close was sent to the wrong Workspace")
 	}
 	origin = insertChat(origin, "late-chat")
-	after := d.workspaceWrites[0].transform(origin)
+	after, err := d.workspaceWrites[0].transform(origin)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(after.Tabs) != 1 || after.Tabs[0].TabIdentity().ID != "late-chat" {
 		t.Fatal("close lost a tab created while the write was queued")
 	}
 	if len(other.Tabs) != 1 || other.Tabs[0].TabIdentity().ID != "other-chat" {
 		t.Fatal("close mutated the currently selected Workspace")
+	}
+}
+
+// A long-running operation in one Workspace must not starve another, and a
+// later write must not overtake an earlier write to the same Workspace.
+func TestWorkspaceWriteDoesNotBlockUnrelatedWorkspace(t *testing.T) {
+	first := func(error) {}
+	d := &desktop{
+		workspaceInFlight: map[string]bool{"first": true},
+		workspaceWrites: []workspaceWrite{
+			{workspaceID: "first", settled: first},
+			{workspaceID: "other"},
+			{workspaceID: "first"},
+		},
+	}
+	if write, ok := d.takeWorkspaceWrite(); !ok || write.workspaceID != "other" {
+		t.Fatal("the unrelated Workspace could not proceed during a slow write")
+	}
+	if _, ok := d.takeWorkspaceWrite(); ok {
+		t.Fatal("a write overtook the in-flight operation for the same Workspace")
+	}
+	delete(d.workspaceInFlight, "first")
+	if write, ok := d.takeWorkspaceWrite(); !ok || write.workspaceID != "first" || write.settled == nil {
+		t.Fatal("the later write overtook the first queued operation")
+	}
+}
+
+func TestChatCloseFailureRestoresTabWithoutRevertingNewSelection(t *testing.T) {
+	session, err := core.CreateWorkspaceSession("workspace")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"closing", "destination"} {
+		tab := &c.ChatTab{
+			WorkspaceTabBase: c.WorkspaceTabBase{ID: id, Kind: "chat", Title: id, Status: "ready", CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)},
+			WorkspaceID:      session.WorkspaceID, ThreadID: id + "-thread",
+		}
+		session, err = core.InsertWorkspaceTab(session, tab, session.FocusedGroupID)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	session, err = core.ActivateWorkspaceTab(session, "closing")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &desktop{
+		data:              &app.ActivatedProjects{Session: session},
+		workspaceInFlight: map[string]bool{session.WorkspaceID: true},
+		chat: chatWorkspaceState{views: map[string]*chatView{
+			"closing-thread": {snapshot: &c.ChatThreadSnapshot{Thread: c.ChatThread{Status: "idle"}}},
+		}},
+	}
+	closing := session.Tabs[0].(*c.ChatTab)
+	d.inspectChatClose(closing)
+	d.inspectChatClose(closing)
+	if len(d.workspaceWrites) != 1 || workspaceHasTab(d.presentedWorkspaceSession(), closing.ID) || !workspaceHasTab(d.data.Session, closing.ID) {
+		t.Fatal("close must hide only the intended tab without committing a duplicate")
+	}
+	d.activateChatTab("destination")
+	closeWrite := d.workspaceWrites[0]
+	closeWrite.settled(errors.New("failed to persist close"))
+	visible := d.presentedWorkspaceSession()
+	if !workspaceHasTab(visible, closing.ID) || visible.ActiveTabID == nil || *visible.ActiveTabID != "destination" {
+		t.Fatal("failed close lost the old tab or overrode the newer selection")
+	}
+}
+
+func TestQueuedFileCloseRechecksEditorDraft(t *testing.T) {
+	file := &c.FileTab{WorkspaceTabBase: c.WorkspaceTabBase{ID: "file"}, WorkspaceID: "workspace", RelativePath: "draft.txt"}
+	buffer := editor.NewBuffer("before")
+	view := &fileView{tab: file, code: &editor.State{Buffer: buffer}, codeVersion: buffer.Version(), draftOwner: "owner"}
+	d := &desktop{workspaceInFlight: map[string]bool{file.WorkspaceID: true}}
+	d.explorer.files = map[string]*fileView{file.ID: view}
+	d.closeFileTab(file)
+	d.closeFileTab(file)
+	if !view.code.ReadOnly || len(d.workspaceWrites) != 1 {
+		t.Fatal("queued close left its editor writable or queued a duplicate")
+	}
+	// Simulate input applied by the editor before it observes the read-only frame.
+	buffer.Set("edited while close was queued")
+	dirty := d.fileDraftAtClose(file)
+	t.Cleanup(func() { d.stopFileDraftTimer(file.WorkspaceID) })
+	if dirty == nil || *dirty.DirtyDraftContent != buffer.String() {
+		t.Fatal("the pending close lost an edit not yet published to Runtime")
+	}
+	view.savedDraftRevision = view.draftRevision
+	d.workspaceWrites[0].settled(errors.New("close failed"))
+	if d.fileCloseQueued(file) {
+		t.Fatal("failed close retained its input lock")
+	}
+}
+
+func TestConfirmedDiscardKeepsEditorLockedAndDraftRecoverable(t *testing.T) {
+	content := "unsaved"
+	file := &c.FileTab{WorkspaceTabBase: c.WorkspaceTabBase{ID: "file"}, WorkspaceID: "workspace", RelativePath: "file.txt", DirtyDraftContent: &content}
+	view := &fileView{tab: file, code: &editor.State{Buffer: editor.NewBuffer(content)}}
+	d := &desktop{workspaceInFlight: map[string]bool{file.WorkspaceID: true}}
+	d.explorer.files = map[string]*fileView{file.ID: view}
+	d.confirmDirtyFileClose(file)
+	d.confirmFileClose(false)
+	if !d.fileCloseQueued(file) || !view.code.ReadOnly || d.fileClose.open || len(d.workspaceWrites) != 1 {
+		t.Fatal("confirming discard did not lock only the queued editor")
+	}
+	d.workspaceWrites[0].settled(errors.New("close failed"))
+	if d.fileCloseQueued(file) || view.code.ReadOnly || d.explorer.files[file.ID] != view || view.code.Buffer.String() != content || file.DirtyDraftContent == nil {
+		t.Fatal("failed close discarded the draft or retained the close lock")
+	}
+}
+
+func TestSaveAndCloseExcludesOverlappingExplorerMutations(t *testing.T) {
+	file := &c.FileTab{WorkspaceTabBase: c.WorkspaceTabBase{ID: "file"}, WorkspaceID: "workspace", RelativePath: "folder/file.txt"}
+	d := &desktop{workspaceInFlight: map[string]bool{file.WorkspaceID: true}}
+	d.confirmDirtyFileClose(file)
+	_, rename := d.lockExplorerMutation(file.WorkspaceID, "folder")
+	if rename == nil {
+		t.Fatal("could not start the parent rename")
+	}
+	d.confirmFileClose(true)
+	if len(d.workspaceWrites) != 0 || !d.fileClose.open || d.fileCloseQueued(file) {
+		t.Fatal("save and close started while the parent rename owned the path")
+	}
+	rename()
+	d.confirmFileClose(true)
+	if len(d.workspaceWrites) != 1 || !d.fileCloseQueued(file) {
+		t.Fatal("save and close did not reserve the path while queued")
+	}
+	for _, path := range []string{file.RelativePath, "folder"} {
+		if _, unlock := d.lockExplorerMutation(file.WorkspaceID, path); unlock != nil {
+			unlock()
+			t.Fatalf("rename or trash could mutate %s during save and close", path)
+		}
+	}
+	_, unrelated := d.lockExplorerMutation(file.WorkspaceID, "unrelated.txt")
+	if unrelated == nil {
+		t.Fatal("closing one file blocked an unrelated path")
+	}
+	unrelated()
+	d.workspaceWrites[0].settled(errors.New("save failed"))
+	_, rename = d.lockExplorerMutation(file.WorkspaceID, "folder")
+	if rename == nil || d.fileCloseQueued(file) {
+		t.Fatal("failed save did not release its locks")
+	}
+	rename()
+}
+
+func TestNotificationChatQueuesItsResolvedWorkspace(t *testing.T) {
+	d := &desktop{workspaceInFlight: map[string]bool{"owner": true}}
+	current := d.beginWorkspaceNavigation()
+	snapshot := &c.ChatThreadSnapshot{Thread: c.ChatThread{ID: "thread", WorkspaceID: "owner"}}
+	if !d.queueResolvedNotificationChat(snapshot, "thread", "preview", current) {
+		t.Fatal("valid notification could not open its Chat")
+	}
+	if len(d.workspaceWrites) != 1 || d.workspaceWrites[0].workspaceID != "owner" {
+		t.Fatal("notification queued its open in the wrong Workspace")
+	}
+	if chatWorkspaceMatches(snapshot, "thread", "another") {
+		t.Fatal("scoped navigation accepted a Chat owned by another Workspace")
+	}
+	now := time.Now().Format(time.RFC3339Nano)
+	snapshot.Thread.ArchivedAt = &now
+	if d.queueResolvedNotificationChat(snapshot, "thread", "preview", current) {
+		t.Fatal("notification reopened an archived Chat")
+	}
+}
+
+func TestChatOpenActivatesResolvedBranchVersion(t *testing.T) {
+	session, err := core.CreateWorkspaceSession("workspace")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"active-version", "unrelated"} {
+		tab := &c.ChatTab{
+			WorkspaceTabBase: c.WorkspaceTabBase{ID: id, Kind: "chat", Title: id, Status: "ready", CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)},
+			WorkspaceID:      session.WorkspaceID, ThreadID: id + "-thread",
+		}
+		session, err = core.InsertWorkspaceTab(session, tab, session.FocusedGroupID)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	next, err := activateOpenedChat(&c.ChatTabCreateResult{WorkspaceSession: session, Snapshot: &c.ChatThreadSnapshot{Thread: c.ChatThread{ID: "active-version-thread"}}})
+	if err != nil || next.ActiveTabID == nil || *next.ActiveTabID != "active-version" {
+		t.Fatal("opening an inactive branch version left the previously selected tab in view")
+	}
+}
+
+func TestBackgroundChatCloseConfirmationKeepsOriginalTarget(t *testing.T) {
+	current, err := core.CreateWorkspaceSession("current")
+	if err != nil {
+		t.Fatal(err)
+	}
+	chat := &c.ChatTab{WorkspaceTabBase: c.WorkspaceTabBase{ID: "background-chat", Title: "Background Chat"}, WorkspaceID: "origin", ThreadID: "original-thread"}
+	d := &desktop{
+		data:              &app.ActivatedProjects{Session: current},
+		workspaceInFlight: map[string]bool{"origin": true},
+		theme:             u.NewTheme(false, nil), tr: i18n.Translator{Locale: "en"},
+		chat: chatWorkspaceState{closeQueue: []*chatCloseState{{open: true, tab: chat}}},
+	}
+	tester := n.NewTester(func(ctx *n.Context) {
+		d.theme.Apply(ctx)
+		d.chatDialogs(ctx)
+	}, 650, 420)
+	tester.Advance(250 * time.Millisecond)
+	if err := tester.Click(d.tr.ChatStopAndClose()); err != nil {
+		t.Fatal(err)
+	}
+	if len(d.workspaceWrites) != 1 || d.workspaceWrites[0].workspaceID != chat.WorkspaceID || d.chat.close.tab.ThreadID != chat.ThreadID || d.data.Session != current {
+		t.Fatal("background close lost its original target or switched the visible Workspace")
+	}
+}
+
+func TestQueuedChatCloseChecksVersionBoundAfterEditAndResend(t *testing.T) {
+	session, err := core.CreateWorkspaceSession("workspace")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tab := &c.ChatTab{
+		WorkspaceTabBase: c.WorkspaceTabBase{ID: "chat", Kind: "chat", Title: "Chat", Status: "ready", CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)},
+		WorkspaceID:      session.WorkspaceID, ThreadID: "version-started-by-edit",
+	}
+	session, err = core.InsertWorkspaceTab(session, tab, session.FocusedGroupID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := func(_ context.Context, workspace, thread string) (*c.ChatThreadSnapshot, error) {
+		if workspace != tab.WorkspaceID || thread != tab.ThreadID {
+			t.Fatalf("close inspected a stale binding: %s / %s", workspace, thread)
+		}
+		return &c.ChatThreadSnapshot{Thread: c.ChatThread{ID: thread, Status: "running"}}, nil
+	}
+	flush := func(context.Context, string) error {
+		t.Fatal("running Chat should wait for the user to confirm stop")
+		return nil
+	}
+	next, prompt, err := inspectWorkspaceChatClose(t.Context(), session, tab.ID, read, flush)
+	if err != nil || next != nil || prompt == nil || prompt.unavailable || prompt.tab.ThreadID != tab.ThreadID {
+		t.Fatalf("closing the rebound tab must prompt to stop its running version: %v", err)
+	}
+	next, prompt, err = inspectWorkspaceChatClose(t.Context(), session, tab.ID, func(context.Context, string, string) (*c.ChatThreadSnapshot, error) {
+		return &c.ChatThreadSnapshot{Thread: c.ChatThread{Status: "idle"}}, nil
+	}, func(_ context.Context, thread string) error {
+		if thread != tab.ThreadID {
+			t.Fatalf("close flushed a draft for another Thread: %s", thread)
+		}
+		return nil
+	})
+	if err != nil || next == nil || workspaceHasTab(next, tab.ID) || prompt != nil {
+		t.Fatalf("idle Chat could not close after flushing its current draft: %v", err)
+	}
+}
+
+type delayedWorkspaceChatOpen struct {
+	session  *c.WorkspaceSession
+	snapshot *c.ChatThreadSnapshot
+	onOpen   func()
+}
+
+func (r delayedWorkspaceChatOpen) ReadWorkspaceChat(context.Context, string, string) (*c.ChatThreadSnapshot, error) {
+	return r.snapshot, nil
+}
+
+func (r delayedWorkspaceChatOpen) GetWorkspaceSession(context.Context, string) (*c.WorkspaceSession, error) {
+	return r.session, nil
+}
+
+func (r delayedWorkspaceChatOpen) UpdateWorkspaceSession(context.Context, *c.WorkspaceSession) (*c.WorkspaceSession, error) {
+	return nil, errors.New("a superseded open tried to activate its tab")
+}
+
+func (r delayedWorkspaceChatOpen) OpenChatTab(_ context.Context, input c.ChatTabOpenInput) (*c.ChatTabCreateResult, error) {
+	tab := &c.ChatTab{
+		WorkspaceTabBase: c.WorkspaceTabBase{ID: input.TabID, Kind: "chat", Title: "History", Status: "ready", CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)},
+		WorkspaceID:      input.WorkspaceID, ThreadID: input.ThreadID,
+	}
+	next, err := core.InsertWorkspaceTab(r.session, tab, input.TargetGroupID)
+	r.onOpen()
+	return &c.ChatTabCreateResult{WorkspaceSession: next, Snapshot: r.snapshot}, err
+}
+
+func TestSupersededChatOpenStillPublishesCommittedTab(t *testing.T) {
+	session, err := core.CreateWorkspaceSession("origin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &desktop{data: &app.ActivatedProjects{Session: session}}
+	d.sshAuth.controller = app.NewSSHAuthenticationController(t.Context(), d.client, func(f func()) { f() }, func() {}, d.tr.UserError)
+	opening := d.beginWorkspaceNavigation()
+	var destination func() bool
+	runtime := delayedWorkspaceChatOpen{
+		session:  session,
+		snapshot: &c.ChatThreadSnapshot{Thread: c.ChatThread{ID: "history", WorkspaceID: session.WorkspaceID}},
+		onOpen: func() {
+			destination = d.beginWorkspaceNavigation()
+			// The newer destination failed and fell back to the original
+			// Workspace before the open RPC delivered its committed session.
+			d.sidebarNavigating = false
+			d.applyNavigation(&app.ActivatedProjects{Session: session})
+		},
+	}
+	saved, _, err := openWorkspaceChatTab(t.Context(), runtime, "history", session.WorkspaceID, "preview", opening)
+	d.finishWorkspaceWrite(workspaceWrite{workspaceID: session.WorkspaceID}, nil, saved, err)
+	if err != nil || len(d.data.Session.Tabs) != 1 || d.data.Session.Tabs[0].(*c.ChatTab).ThreadID != "history" || opening() || !destination() {
+		t.Fatal("the new tab disappeared from the fallback Workspace after the open committed")
+	}
+}
+
+func TestRuntimeRecoveryKeepsNewerProjectActivation(t *testing.T) {
+	old := &c.WorkspaceSession{WorkspaceID: "old"}
+	next := &c.WorkspaceSession{WorkspaceID: "new"}
+	d := &desktop{runtimeRecovering: true, data: &app.ActivatedProjects{Session: old}}
+	d.sshAuth.controller = app.NewSSHAuthenticationController(t.Context(), d.client, func(f func()) { f() }, func() {}, d.tr.UserError)
+	if d.projectAddBlocked() {
+		t.Fatal("project activation was blocked by a background refresh")
+	}
+	recovering := d.navigationID.Load()
+	project := d.beginProjectNavigation()
+	d.applyRecoveredWorkspace("old", recovering, 0, old, &app.ActivatedProjects{})
+	d.finishProjectNavigation(project, &app.ActivatedProjects{Session: next}, nil)
+	d.applyRecoveredWorkspace("old", recovering, 0, old, &app.ActivatedProjects{})
+	if d.data.Session != next || !project() {
+		t.Fatal("recovery replaced a newer project selection")
+	}
+}
+
+func TestNavigationFallbackKeepsPublishedTabsAndRejectsRemovedWorkspace(t *testing.T) {
+	d := &desktop{data: &app.ActivatedProjects{Session: &c.WorkspaceSession{WorkspaceID: "origin"}}}
+	d.sshAuth.controller = app.NewSSHAuthenticationController(t.Context(), d.client, func(f func()) { f() }, func() {}, d.tr.UserError)
+	d.beginWorkspaceNavigation()
+	fallback := &app.ActivatedProjects{Session: d.data.Session}
+	committed := &c.WorkspaceSession{WorkspaceID: "origin"}
+	d.publishWorkspaceSession(nil, committed)
+	d.applyNavigation(fallback)
+	if d.data.Session != committed {
+		t.Fatal("navigation fallback undid a tab write completed after the read")
+	}
+	d.beginWorkspaceNavigation()
+	d.recordWorkspacePublication("origin", nil)
+	surviving := &c.WorkspaceSession{WorkspaceID: "surviving"}
+	d.navigationFallback = &app.ActivatedProjects{Session: surviving}
+	d.applyNavigation(&app.ActivatedProjects{Session: committed})
+	if d.data.Session != surviving {
+		t.Fatal("a stale navigation snapshot restored the removed Workspace")
+	}
+}
+
+func TestWorkspaceChoiceSupersedesPreviousNavigationBeforeAutosaveEnds(t *testing.T) {
+	d := &desktop{
+		data:        &app.ActivatedProjects{Session: &c.WorkspaceSession{WorkspaceID: "origin"}},
+		preferences: &app.PreferenceStore{Current: app.Preferences{AutoSaveMode: "on-focus-change"}},
+	}
+	d.explorer.autoSave.busy = true
+	previous := d.beginWorkspaceNavigation()
+	d.selectWorkspace("destination")
+	if previous() || d.explorer.autoSave.nextWorkspace != "destination" {
+		t.Fatal("the older destination could still commit during the newer selection's autosave")
+	}
+}
+
+func TestChatNotificationAcceptsLegacyAndWorkspaceTargets(t *testing.T) {
+	workspace := "22222222-2222-4222-8222-222222222222"
+	thread := "11111111-1111-4111-8111-111111111111"
+	for _, tc := range []struct {
+		id, workspace string
+		valid         bool
+	}{
+		{"chat:" + thread + ":1:done", "", true},
+		{"chat:v2:" + workspace + ":" + thread + ":1:done", workspace, true},
+		{"chat:v2:invalid:" + thread + ":1:done", "", false},
+		{"chat:v2:" + workspace + ":" + thread + ":1:unknown", "", false},
+	} {
+		target, ok := parseChatNotificationTarget(tc.id)
+		if ok != tc.valid || ok && (target.workspaceID != tc.workspace || target.threadID != thread) {
+			t.Errorf("notification %s resolved to %#v, valid=%t", tc.id, target, ok)
+		}
+	}
+}
+
+func TestNotificationMoveUsesOnlyCurrentOpenableOwner(t *testing.T) {
+	archived := "2026-11-19"
+	for _, tc := range []struct {
+		name     string
+		snapshot *c.ChatThreadSnapshot
+		valid    bool
+	}{
+		{"moved", &c.ChatThreadSnapshot{Thread: c.ChatThread{ID: "thread", WorkspaceID: "destination"}}, true},
+		{"archived", &c.ChatThreadSnapshot{Thread: c.ChatThread{ID: "thread", WorkspaceID: "destination", ArchivedAt: &archived}}, false},
+		{"deleted", nil, false},
+		{"unchanged", &c.ChatThreadSnapshot{Thread: c.ChatThread{ID: "thread", WorkspaceID: "origin"}}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			read := func(_ context.Context, id string) (*c.ChatThreadSnapshot, error) {
+				if id != "thread" {
+					t.Fatal("ownership lookup did not use the notification Thread")
+				}
+				return tc.snapshot, nil
+			}
+			if got := readMovedNotificationChat(t.Context(), read, "thread", "origin"); (got != nil) != tc.valid {
+				t.Fatalf("unexpected notification destination: %#v", got)
+			}
+		})
+	}
+}
+
+func TestAcceptedArchiveDeletionConsumesItsConfirmation(t *testing.T) {
+	a := c.ArchivedChat{Thread: c.ChatThread{ID: "first"}}
+	b := c.ArchivedChat{Thread: c.ChatThread{ID: "second"}}
+	s := archivedSettings{}
+	s.requestDelete("first", []c.ArchivedChat{a})
+	if rows := s.beginDelete(); len(rows) != 1 || rows[0].Thread.ID != a.Thread.ID || s.deleteOpen || !s.pending[a.Thread.ID] {
+		t.Fatal("accepted deletion did not close its confirmation and reserve the target")
+	}
+	delete(s.pending, a.Thread.ID)
+	if s.beginDelete() != nil {
+		t.Fatal("completion allowed the accepted confirmation to submit again")
+	}
+	s.requestDelete("second", []c.ArchivedChat{b})
+	if rows := s.beginDelete(); len(rows) != 1 || rows[0].Thread.ID != b.Thread.ID {
+		t.Fatal("a new confirmation lost its distinct deletion target")
+	}
+}
+
+func TestRepeatedSidebarClicksKeepTheActionShownToTheUser(t *testing.T) {
+	session, err := core.CreateWorkspaceSession("workspace")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &desktop{
+		data:              &app.ActivatedProjects{Session: session},
+		workspaceInFlight: map[string]bool{session.WorkspaceID: true},
+	}
+	commit := func() {
+		t.Helper()
+		for _, write := range d.workspaceWrites {
+			d.data.Session, err = write.transform(d.data.Session)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		d.workspaceWrites = nil
+	}
+	d.toggleWorkspaceTool("file-explorer")
+	d.toggleWorkspaceTool("file-explorer")
+	commit()
+	if sidebar := d.data.Session.Sidebar; !sidebar.Visible || !containsTool(sidebar.OpenTools, "file-explorer") {
+		t.Fatal("repeated Open Files clicks closed the tool")
+	}
+	d.setWorkspaceSidebarVisibility(session.WorkspaceID, !d.data.Session.Sidebar.Visible)
+	d.setWorkspaceSidebarVisibility(session.WorkspaceID, !d.data.Session.Sidebar.Visible)
+	commit()
+	if sidebar := d.data.Session.Sidebar; sidebar.Visible || !containsTool(sidebar.OpenTools, "file-explorer") {
+		t.Fatal("repeated Hide Sidebar clicks restored visibility or closed its tools")
+	}
+	d.setWorkspaceSidebarVisibility(session.WorkspaceID, !d.data.Session.Sidebar.Visible)
+	d.setWorkspaceSidebarVisibility(session.WorkspaceID, !d.data.Session.Sidebar.Visible)
+	commit()
+	if !d.data.Session.Sidebar.Visible {
+		t.Fatal("repeated Show Sidebar clicks hid it")
+	}
+	d.toggleWorkspaceTool("file-explorer")
+	d.toggleWorkspaceTool("file-explorer")
+	commit()
+	if sidebar := d.data.Session.Sidebar; sidebar.Visible || containsTool(sidebar.OpenTools, "file-explorer") {
+		t.Fatal("repeated Close Files clicks reopened the tool")
+	}
+}
+
+func TestProjectSubmissionSupersedesInFlightWorkspaceNavigation(t *testing.T) {
+	session, err := core.CreateWorkspaceSession("created")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &desktop{data: &app.ActivatedProjects{}}
+	d.sshAuth.controller = app.NewSSHAuthenticationController(t.Context(), d.client, func(f func()) { f() }, func() {}, d.tr.UserError)
+	earlier := d.beginWorkspaceNavigation()
+	project := d.beginProjectNavigation()
+	if earlier() || !project() {
+		t.Fatal("earlier Workspace read could still commit over the project")
+	}
+	d.finishProjectNavigation(project, &app.ActivatedProjects{Session: session}, nil)
+	d.finishProjectNavigation(earlier, &app.ActivatedProjects{Session: &c.WorkspaceSession{WorkspaceID: "older"}}, nil)
+	if d.sidebarNavigating || d.data.Session.WorkspaceID != "created" {
+		t.Fatal("creation did not preserve its newer selection")
+	}
+}
+
+func TestUnavailableNotificationAppliesRemovalFallback(t *testing.T) {
+	d := &desktop{
+		data:               &app.ActivatedProjects{Session: &c.WorkspaceSession{WorkspaceID: "removed"}},
+		navigationFallback: &app.ActivatedProjects{Session: &c.WorkspaceSession{WorkspaceID: "surviving"}},
+	}
+	d.sshAuth.controller = app.NewSSHAuthenticationController(context.Background(), d.client, func(f func()) { f() }, func() {}, d.tr.UserError)
+	current := d.beginWorkspaceNavigation()
+	d.finishUnresolvedNotificationNavigation(current, nil)
+	if d.data.Session.WorkspaceID != "surviving" || d.sidebarNavigating || d.navigationFallback != nil {
+		t.Fatal("unavailable notification left the removed Workspace visible")
+	}
+}
+
+func TestExplorerReopensFileAfterQueuedClose(t *testing.T) {
+	session, err := core.CreateWorkspaceSession("workspace")
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := &c.FileTab{
+		WorkspaceTabBase: c.WorkspaceTabBase{ID: "existing", Kind: "file", Title: "file.txt", Status: "ready", CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)},
+		WorkspaceID:      session.WorkspaceID, RelativePath: "file.txt", ViewMode: "preview",
+	}
+	session, err = core.InsertWorkspaceTab(session, file, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &desktop{data: &app.ActivatedProjects{Session: session}, workspaceInFlight: map[string]bool{session.WorkspaceID: true}}
+	d.closeFileTab(file)
+	d.openExplorerFile(&explorerView{workspace: session.WorkspaceID}, file.RelativePath)
+	if len(d.workspaceWrites) != 2 || d.workspaceTabSelection[session.WorkspaceID] != nil {
+		t.Fatal("file open reused an ID already queued for removal")
+	}
+	closed, err := core.RemoveWorkspaceTabFromSession(session, file.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := d.workspaceWrites[1].transform(closed)
+	if err != nil || len(reopened.Tabs) != 1 {
+		t.Fatalf("file did not reopen after close committed: %v", err)
+	}
+	got := reopened.Tabs[0].(*c.FileTab)
+	if got.ID == file.ID || got.RelativePath != file.RelativePath || *reopened.ActiveTabID != got.ID {
+		t.Fatal("reopen did not select a fresh tab for the same path")
 	}
 }

@@ -104,7 +104,7 @@ func (d *desktop) createBrowser() {
 }
 
 func (d *desktop) createBrowserAt(address string) {
-	if d.busy || d.browser.engine == nil || d.data == nil || d.data.Session == nil || !validBrowserURL(address) {
+	if d.browser.engine == nil || d.data == nil || d.data.Session == nil || d.workspaceUnavailable(d.data.Session.WorkspaceID) || !validBrowserURL(address) {
 		return
 	}
 	session := d.data.Session
@@ -113,12 +113,9 @@ func (d *desktop) createBrowserAt(address string) {
 		WorkspaceID:      session.WorkspaceID, URL: address, ProfileID: "default",
 		Viewport: c.BrowserViewport{Mode: "fill"}, Zoom: 1, ColorScheme: "system",
 	}
-	next, err := core.InsertWorkspaceSidebarTab(session, tab)
-	if err != nil {
-		d.failure = err.Error()
-		return
-	}
-	d.saveChatWorkspace(next)
+	d.changeWorkspaceSession(session.WorkspaceID, func(current *c.WorkspaceSession) (*c.WorkspaceSession, error) {
+		return core.InsertWorkspaceSidebarTab(current, tab)
+	})
 }
 
 func (d *desktop) browserView(tab *c.BrowserTab) *browserPage {
@@ -323,7 +320,7 @@ func (d *desktop) processBrowserEvents() {
 }
 
 func (d *desktop) browserActive(key browserKey) bool {
-	s := d.data.Session
+	s := d.presentedWorkspaceSession()
 	if d.settings.open || s == nil || s.WorkspaceID != key.workspace {
 		return false
 	}

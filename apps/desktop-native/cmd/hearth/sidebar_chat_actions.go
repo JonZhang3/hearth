@@ -6,16 +6,16 @@ import (
 	"strings"
 	"time"
 
+	"github.com/JonZhang3/hearth/apps/desktop-native/internal/app"
 	u "github.com/JonZhang3/hearth/apps/desktop-native/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
-	"github.com/JonZhang3/hearth/internal/core"
-	"github.com/egoist/mygo"
 	n "github.com/egoist/mygo/ui"
 )
 
 type sidebarChatActions struct {
 	menus              map[string]*u.ContextMenuState
 	pending            map[string]*sidebarChatDeparture
+	changing           map[string]bool
 	rename             c.WorkspaceAgentSummary
 	renameOpen, saving bool
 	title              string
@@ -43,7 +43,7 @@ func (d *desktop) sidebarChatMenu(ctx *n.Context, anchor n.Element, item c.Works
 	if s.menus[key] == nil {
 		s.menus[key] = &u.ContextMenuState{}
 	}
-	busy := d.busy || s.pending[key] != nil
+	busy := d.sidebarAgentActionPending(item)
 	canArchive := item.CanArchive != nil && *item.CanArchive
 	actions := []u.ContextMenuAction{}
 	if !item.ReadOnly {
@@ -71,55 +71,24 @@ func (d *desktop) sidebarChatMenu(ctx *n.Context, anchor n.Element, item c.Works
 			d.closeTerminalTab(item.WorkspaceID, *item.TabID, false)
 			return
 		}
-		view := d.chat.views[item.ThreadID]
-		if d.data.Session != nil && d.data.Session.WorkspaceID == item.WorkspaceID {
-			d.closeChatTab(*item.TabID)
-			return
-		}
-		if view != nil && view.draft != nil {
-			// Closing an inactive tab must preserve its existing draft.
-			d.runSidebarChatClose(item, view)
-		} else {
-			d.runSidebarChatClose(item, nil)
-		}
+		d.inspectChatClose(&c.ChatTab{WorkspaceTabBase: c.WorkspaceTabBase{ID: *item.TabID, Title: item.Title}, WorkspaceID: item.WorkspaceID, ThreadID: item.ThreadID})
 	}
 }
 
-func (d *desktop) runSidebarChatClose(item c.WorkspaceAgentSummary, view *chatView) {
-	if item.TabID == nil || d.busy {
-		return
+func (d *desktop) sidebarAgentActionPending(item c.WorkspaceAgentSummary) bool {
+	if d.workspaceUnavailable(item.WorkspaceID) || d.sidebarChatActions.changing[item.Key()] || d.sidebarChatActions.pending[item.Key()] != nil {
+		return true
 	}
-	d.busy = true
-	go func() {
-		ctx := context.Background()
-		var err error
-		if view != nil {
-			err = view.draft.Flush(ctx)
-		}
-		if err == nil {
-			current, e := d.client.GetWorkspaceSession(ctx, item.WorkspaceID)
-			err = e
-			if err == nil {
-				var next *c.WorkspaceSession
-				next, err = core.RemoveWorkspaceTabFromSession(current, *item.TabID)
-				if next != nil && err == nil {
-					_, err = d.client.UpdateWorkspaceSession(ctx, next)
-				}
-			}
-		}
-		mygo.RunOnMain(func() {
-			d.busy = false
-			if err != nil {
-				d.toasts.Show(u.ToastError, d.tr.UserError(err, "userErrors.chat"), u.ToastOptions{})
-			}
-			d.window.Invalidate()
-		})
-	}()
+	if item.TabID != nil {
+		_, closing := d.closingChats[workspaceTabTarget{item.WorkspaceID, *item.TabID}]
+		return closing || d.chatCloseConfirmationPending(*item.TabID)
+	}
+	return false
 }
 
 func (d *desktop) runSidebarChatAction(item c.WorkspaceAgentSummary, action, title string, bounds n.Rect, reduced bool) {
 	s := &d.sidebarChatActions
-	if d.busy || s.pending[item.Key()] != nil {
+	if d.sidebarAgentActionPending(item) {
 		return
 	}
 	if s.pending == nil {
@@ -133,56 +102,65 @@ func (d *desktop) runSidebarChatAction(item c.WorkspaceAgentSummary, action, tit
 		}
 		s.pending[item.Key()] = fx
 	}
-	view := d.chat.views[item.ThreadID]
-	d.busy = true
-	go func() {
-		ctx := context.Background()
-		var result *c.ChatManageResult
-		var err error
-		if view != nil && view.draft != nil && action != "remove" {
-			err = view.draft.Flush(ctx)
-		}
-		if err == nil {
-			result, err = d.client.ManageChat(ctx, c.ChatManageInput{Action: action, ThreadID: item.ThreadID, Title: title})
-		}
-		mygo.RunOnMain(func() {
-			d.busy, s.saving = false, false
-			if fx != nil {
-				fx.settled, fx.success = time.Now(), err == nil
+	if s.changing == nil {
+		s.changing = make(map[string]bool)
+	}
+	s.changing[item.Key()] = true
+	if action == "rename" {
+		s.saving = true
+	}
+	var draft *app.ChatDraftOwner
+	if view := d.chat.views[item.ThreadID]; view != nil {
+		draft = view.draft
+	}
+	d.enqueueWorkspaceOperation(item.WorkspaceID, func(ctx context.Context) (*c.WorkspaceSession, error) {
+		if draft != nil && action != "remove" {
+			if err := draft.Flush(ctx); err != nil {
+				return nil, err
 			}
-			if err != nil {
-				if action == "rename" {
-					s.err = err
-				} else {
-					d.toasts.Show(u.ToastError, d.tr.UserError(err, "userErrors.chat"), u.ToastOptions{})
-				}
+		}
+		result, err := d.client.ManageChat(ctx, c.ChatManageInput{Action: action, ThreadID: item.ThreadID, Title: title})
+		if err != nil {
+			return nil, err
+		}
+		return result.WorkspaceSession, nil
+	}, func(err error) {
+		delete(s.changing, item.Key())
+		if action == "rename" {
+			s.saving = false
+		}
+		if fx != nil {
+			fx.settled, fx.success = time.Now(), err == nil
+		}
+		if err != nil {
+			if action == "rename" {
+				s.err = err
 			} else {
-				switch action {
-				case "rename":
-					s.renameOpen = false
-				case "archive", "remove":
-					if d.archived.active {
-						d.loadArchivedChats()
-					}
-					delete(d.sidebarChats.active, item.Key())
-					delete(d.notifications.unread, item.ThreadID)
-					if h := d.sidebarChats.workspaces[item.WorkspaceID]; h != nil {
-						h.items = slices.DeleteFunc(h.items, func(i c.WorkspaceAgentSummary) bool { return i.Key() == item.Key() })
-					}
-					d.invalidateSidebarHistory(item.WorkspaceID)
-					if action == "remove" {
-						delete(d.chat.views, item.ThreadID)
-					}
+				d.toasts.Show(u.ToastError, d.tr.UserError(err, "userErrors.chat"), u.ToastOptions{})
+			}
+		} else {
+			switch action {
+			case "rename":
+				s.renameOpen = false
+			case "archive", "remove":
+				if d.archived.active {
+					d.loadArchivedChats()
+				}
+				delete(d.sidebarChats.active, item.Key())
+				delete(d.notifications.unread, item.ThreadID)
+				if h := d.sidebarChats.workspaces[item.WorkspaceID]; h != nil {
+					h.items = slices.DeleteFunc(h.items, func(i c.WorkspaceAgentSummary) bool { return i.Key() == item.Key() })
+				}
+				d.invalidateSidebarHistory(item.WorkspaceID)
+				if action == "remove" {
+					delete(d.chat.views, item.ThreadID)
+				}
+				if !d.sidebarNavigating && d.data.Session != nil && d.data.Session.WorkspaceID == item.WorkspaceID && d.workspaceTabSelection[item.WorkspaceID] == nil {
 					s.focusWorkspace = item.WorkspaceID
 				}
-				if result.WorkspaceSession != nil && d.data.Session != nil && d.data.Session.WorkspaceID == result.WorkspaceSession.WorkspaceID {
-					d.mergeCurrentFileDrafts(result.WorkspaceSession)
-					d.data.Session = result.WorkspaceSession
-				}
 			}
-			d.window.Invalidate()
-		})
-	}()
+		}
+	})
 }
 
 func (d *desktop) sidebarChatDialogs(ctx *n.Context) {
@@ -202,15 +180,14 @@ func (d *desktop) sidebarChatDialogs(ctx *n.Context) {
 		}
 		save := false
 		t.DialogFooter(ctx).Children(func() {
-			save = t.Button(ctx, u.ButtonOptions{Label: tr.NavigationRenameAgent(), Disabled: s.saving || d.busy || strings.TrimSpace(s.title) == ""}).Clicked()
+			save = t.Button(ctx, u.ButtonOptions{Label: tr.NavigationRenameAgent(), Disabled: s.saving || d.sidebarAgentActionPending(s.rename) || strings.TrimSpace(s.title) == ""}).Clicked()
 		})
-		if (save || input.Submitted()) && !d.busy && strings.TrimSpace(s.title) != "" {
+		if (save || input.Submitted()) && !d.sidebarAgentActionPending(s.rename) && strings.TrimSpace(s.title) != "" {
 			if s.rename.Kind == "terminal" {
 				d.renameSidebarTerminal(s.rename, s.title)
 				s.renameOpen = false
 				return
 			}
-			s.saving = true
 			d.runSidebarChatAction(s.rename, "rename", s.title, n.Rect{}, false)
 		}
 	})

@@ -254,7 +254,7 @@ func (d *desktop) workspaceCreateDialog(ctx *n.Context) {
 		}
 		t.DialogFooter(ctx).Children(func() {
 			cancel()
-			save := t.Button(ctx, u.ButtonOptions{Label: tr.NavigationCreateWorkspace(), Disabled: s.busy || s.base == ""}).Clicked()
+			save := t.Button(ctx, u.ButtonOptions{Label: tr.NavigationCreateWorkspace(), Disabled: d.runtimeRecovering || s.busy || s.base == ""}).Clicked()
 			if s.open && !s.busy && s.base != "" && (save || name.Submitted() || branch.Submitted()) {
 				d.commitWorkspaceCreate(s)
 			}
@@ -263,7 +263,7 @@ func (d *desktop) workspaceCreateDialog(ctx *n.Context) {
 }
 
 func (d *desktop) commitWorkspaceCreate(s *sidebarWorkspaceCreate) {
-	if d.busy {
+	if d.runtimeRecovering || s.busy || d.projectMutationPending(s.project) {
 		return
 	}
 	input := c.WorkspaceCreateInput{ProjectID: s.project, BindingID: s.binding, Name: s.name, BranchName: s.branch, BaseRef: s.base, ReuseExistingBranch: s.reuse == n.CheckOn}
@@ -273,33 +273,54 @@ func (d *desktop) commitWorkspaceCreate(s *sidebarWorkspaceCreate) {
 	}
 	input.OperationID = s.operation
 	release := d.authorizeSSH(workspaceCreateHosts(s.bindings, s.binding))
-	d.busy, s.busy, s.err = true, true, nil
+	s.busy, s.err = true, nil
+	current := d.beginWorkspaceCreationNavigation()
 	go func() {
 		var result c.WorkspaceCreateResult
 		err := d.client.Request(context.Background(), "workspace.create", input, &result)
 		mygo.RunOnMain(func() {
 			release()
-			d.busy, s.busy, s.err = false, false, err
-			if err == nil {
-				for i := range d.data.Projects {
-					if d.data.Projects[i].Project.ID == result.Project.Project.ID {
-						d.data.Projects[i] = result.Project
-					}
-				}
-				s.open = false
-				if result.Warning != nil {
-					d.toasts.Show(u.ToastWarning, *result.Warning, u.ToastOptions{})
-				}
-				if d.collapsed[s.project] {
-					d.toggleSidebarDisclosure("project", s.project)
-				}
-				d.selectWorkspace(result.Workspace.ID)
-			} else if !app.IsRemoteOperationOutcomeUnknown(err) {
-				s.signature = ""
-			}
+			d.finishWorkspaceCreate(s, current, result, err)
 			d.window.Invalidate()
 		})
 	}()
+}
+
+func (d *desktop) beginWorkspaceCreationNavigation() func() bool {
+	d.clearDeferredWorkspaceNavigation()
+	// Creation can take longer than an explicit selection or notification.
+	// Reserve its priority without blocking those later navigation requests.
+	d.sidebarNavigating = false
+	return d.newWorkspaceNavigationIntent()
+}
+
+func (d *desktop) finishWorkspaceCreate(s *sidebarWorkspaceCreate, current func() bool, result c.WorkspaceCreateResult, err error) {
+	s.busy, s.err = false, err
+	if err != nil {
+		if !app.IsRemoteOperationOutcomeUnknown(err) {
+			s.signature = ""
+		}
+		if current() {
+			d.applyNavigation(nil)
+		}
+		return
+	}
+	for i := range d.data.Projects {
+		if d.data.Projects[i].Project.ID == result.Project.Project.ID {
+			d.data.Projects[i] = result.Project
+			break
+		}
+	}
+	s.open = false
+	if result.Warning != nil {
+		d.toasts.Show(u.ToastWarning, *result.Warning, u.ToastOptions{})
+	}
+	if d.collapsed[s.project] {
+		d.toggleSidebarDisclosure("project", s.project)
+	}
+	if current() {
+		d.selectWorkspace(result.Workspace.ID)
+	}
 }
 
 func workspaceCreateHosts(bindings []c.ProjectHostBinding, id string) []string {

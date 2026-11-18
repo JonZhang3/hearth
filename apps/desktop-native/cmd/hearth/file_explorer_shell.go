@@ -6,6 +6,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/app"
@@ -76,7 +77,11 @@ func (d *desktop) writeExplorerVisibility(v *explorerView) {
 	}
 }
 func (d *desktop) explorerVisible() bool {
-	return d.data != nil && d.data.Session != nil && d.data.Session.Sidebar.Visible
+	if d.data == nil {
+		return false
+	}
+	session := d.presentedWorkspaceSession()
+	return session != nil && session.Sidebar.Visible
 }
 func (d *desktop) explorerWidth() float32 {
 	if d.explorer.resizing {
@@ -85,27 +90,84 @@ func (d *desktop) explorerWidth() float32 {
 	if d.data.Session == nil {
 		return 320
 	}
+	if width := d.workspaceToolsWidth[d.data.Session.WorkspaceID]; width != nil {
+		return float32(*width)
+	}
 	return float32(d.data.Session.Sidebar.Width)
 }
+func (d *desktop) openWorkspaceTool(workspace, tool string) {
+	if !d.workspaceUnavailable(workspace) {
+		d.changeWorkspaceSession(workspace, func(session *c.WorkspaceSession) (*c.WorkspaceSession, error) {
+			return core.OpenWorkspaceSidebarTool(session, tool)
+		})
+	}
+}
+
+func closeWorkspaceTool(session *c.WorkspaceSession, tool string) (*c.WorkspaceSession, error) {
+	next, err := core.CloseWorkspaceSidebarTool(session, tool)
+	if err == nil && next != session && len(next.Sidebar.ItemOrder) == 0 {
+		next.Sidebar.Visible = false
+	}
+	return next, err
+}
+
 func (d *desktop) toggleWorkspaceTool(tool string) {
-	if d.data.Session == nil || d.busy {
+	session := d.presentedWorkspaceSession()
+	if session == nil || d.workspaceUnavailable(session.WorkspaceID) {
 		return
 	}
-	session := d.data.Session
-	next, err := core.OpenWorkspaceSidebarTool(session, tool)
-	if err != nil {
+	// Capture the action represented by the control at click time. Replaying
+	// a toggle against a newer session could reverse a pending click.
+	closing := session.Sidebar.Visible && session.Sidebar.ActiveTabID == nil && containsTool(session.Sidebar.OpenTools, tool)
+	d.changeWorkspaceSession(session.WorkspaceID, func(current *c.WorkspaceSession) (*c.WorkspaceSession, error) {
+		if closing {
+			return closeWorkspaceTool(current, tool)
+		}
+		if current.Sidebar.Visible && current.Sidebar.ActiveTabID == nil && current.Sidebar.ActiveTool != nil && *current.Sidebar.ActiveTool == tool {
+			return current, nil
+		}
+		return core.OpenWorkspaceSidebarTool(current, tool)
+	})
+}
+
+func (d *desktop) setWorkspaceSidebarVisibility(workspace string, visible bool) {
+	if d.workspaceUnavailable(workspace) {
 		return
 	}
-	if d.explorerVisible() && session.Sidebar.ActiveTabID == nil && containsTool(session.Sidebar.OpenTools, tool) {
-		next, err = core.CloseWorkspaceSidebarTool(session, tool)
-		if err != nil {
-			return
+	d.changeWorkspaceSession(workspace, func(current *c.WorkspaceSession) (*c.WorkspaceSession, error) {
+		if current.Sidebar.Visible == visible {
+			return current, nil
 		}
-		if len(next.Sidebar.ItemOrder) == 0 {
-			next.Sidebar.Visible = false
+		next := *current
+		next.Sidebar.Visible = visible
+		return &next, nil
+	})
+}
+
+// rebaseTabOrder preserves entries added since the drag started and
+// ignores entries removed before the order reached the persistence queue.
+func rebaseTabOrder(current, requested []string) []string {
+	order := slices.Clone(current)
+	existing := make(map[string]bool, len(current))
+	for _, id := range current {
+		existing[id] = true
+	}
+	reordered := make([]string, 0, len(requested))
+	inGesture := make(map[string]bool, len(requested))
+	for _, id := range requested {
+		if existing[id] && !inGesture[id] {
+			reordered = append(reordered, id)
+			inGesture[id] = true
 		}
 	}
-	d.saveChatWorkspace(next)
+	index := 0
+	for i, id := range order {
+		if inGesture[id] {
+			order[i] = reordered[index]
+			index++
+		}
+	}
+	return order
 }
 func containsTool(items []string, s string) bool {
 	for _, i := range items {
@@ -122,8 +184,7 @@ type workspaceToolbarLayout struct {
 }
 
 // The rail budget excludes the tab slots and the new-tab button.
-func (d *desktop) explorerToggle(ctx *n.Context, budget float32) {
-	session := d.data.Session
+func (d *desktop) explorerToggle(ctx *n.Context, budget float32, session *c.WorkspaceSession) {
 	sidebar, t, tr := session.Sidebar, d.theme, d.tr
 	tip := u.TooltipOptions{Side: n.AnchorBottom}
 	detailsTab, detailsView := d.mainChatDetails()
@@ -134,19 +195,19 @@ func (d *desktop) explorerToggle(ctx *n.Context, budget float32) {
 	tool := func(id, label, icon string, disabled bool) toolbarAction {
 		selected := sidebar.Visible && containsTool(sidebar.OpenTools, id)
 		return toolbarAction{
-			ContextMenuAction: u.ContextMenuAction{ID: id, Label: label, Icon: icon, Disabled: disabled || d.busy, Checked: &selected},
+			ContextMenuAction: u.ContextMenuAction{ID: id, Label: label, Icon: icon, Disabled: disabled, Checked: &selected},
 			run:               func() { d.toggleWorkspaceTool(id) },
 		}
 	}
 	actions := []toolbarAction{
 		tool("file-explorer", tr.WorkspaceFiles(), "Files01Icon", false),
 		tool("source-control", tr.WorkspaceSourceControl(), "GitMergeIcon", !d.explorerGitEnabled(session.WorkspaceID)),
-		{ContextMenuAction: u.ContextMenuAction{ID: "new-terminal", Label: tr.TabsNewTerminal(), Icon: "ComputerTerminal01Icon", Disabled: d.busy || !d.canCreateTerminal()}, run: d.createTerminal},
-		{ContextMenuAction: u.ContextMenuAction{ID: "new-browser", Label: tr.TabsNewBrowser(), Icon: "Globe02Icon", Disabled: d.busy || d.browser.engine == nil}, run: d.createBrowser},
+		{ContextMenuAction: u.ContextMenuAction{ID: "new-terminal", Label: tr.TabsNewTerminal(), Icon: "ComputerTerminal01Icon", Disabled: !d.canCreateTerminal()}, run: d.createTerminal},
+		{ContextMenuAction: u.ContextMenuAction{ID: "new-browser", Label: tr.TabsNewBrowser(), Icon: "Globe02Icon", Disabled: d.browser.engine == nil}, run: d.createBrowser},
 	}
 	if project := d.projectForWorkspace(session.WorkspaceID); project != nil {
 		actions = append([]toolbarAction{{
-			ContextMenuAction: u.ContextMenuAction{ID: "project-commands", Label: tr.ScriptsTitle(), Icon: "ComputerTerminal01Icon", Disabled: d.busy},
+			ContextMenuAction: u.ContextMenuAction{ID: "project-commands", Label: tr.ScriptsTitle(), Icon: "ComputerTerminal01Icon"},
 			run:               func() { d.openProjectCommands(*project, session.WorkspaceID) },
 		}}, actions...)
 	}
@@ -258,10 +319,8 @@ func (d *desktop) explorerToggle(ctx *n.Context, budget float32) {
 		} else {
 			button.TextColor(t.Tokens.Color("muted-foreground"))
 		}
-		if t.TooltipWithOptions(ctx.Key("sidebar-visibility"), button, label, tip).Clicked() && !d.busy {
-			next := *session
-			next.Sidebar.Visible = !sidebar.Visible
-			d.saveChatWorkspace(&next)
+		if t.TooltipWithOptions(ctx.Key("sidebar-visibility"), button, label, tip).Clicked() {
+			d.setWorkspaceSidebarVisibility(session.WorkspaceID, !sidebar.Visible)
 		}
 	})
 }
@@ -319,7 +378,8 @@ func (d *desktop) main(ctx *n.Context, widths app.ShellWidths) {
 				if d.explorer.tools == nil {
 					d.explorer.tools = &u.MorphingTabsView{}
 				}
-				sidebar := d.data.Session.Sidebar
+				workspace := d.data.Session.WorkspaceID
+				sidebar := d.presentedWorkspaceSession().Sidebar
 				active := sidebar.ActiveTabID
 				if active == nil {
 					active = sidebar.ActiveTool
@@ -359,24 +419,23 @@ func (d *desktop) main(ctx *n.Context, widths app.ShellWidths) {
 						d.activateChatTab(id)
 						return
 					}
-					if next, err := core.OpenWorkspaceSidebarTool(d.data.Session, id); err == nil {
-						d.saveChatWorkspace(next)
-					}
+					d.openWorkspaceTool(workspace, id)
 				}, OnOrderChange: func(ids []string, _ string) {
-					if next, err := core.ReorderWorkspaceSidebarTabs(d.data.Session, ids); err == nil {
-						d.saveChatWorkspace(next)
+					if !d.workspaceUnavailable(workspace) {
+						requested := slices.Clone(ids)
+						d.changeWorkspaceSession(workspace, func(current *c.WorkspaceSession) (*c.WorkspaceSession, error) {
+							return core.ReorderWorkspaceSidebarTabs(current, rebaseTabOrder(current.Sidebar.ItemOrder, requested))
+						})
 					}
 				}, OnClose: func(id string) {
 					if resources[id] != nil {
 						d.closeChatTab(id)
 						return
 					}
-					next, err := core.CloseWorkspaceSidebarTool(d.data.Session, id)
-					if err == nil {
-						if len(next.Sidebar.ItemOrder) == 0 {
-							next.Sidebar.Visible = false
-						}
-						d.saveChatWorkspace(next)
+					if !d.workspaceUnavailable(workspace) {
+						d.changeWorkspaceSession(workspace, func(current *c.WorkspaceSession) (*c.WorkspaceSession, error) {
+							return closeWorkspaceTool(current, id)
+						})
 					}
 				}}, StyleRoot: func(e n.Element) { e.Radius(0) }})
 			})
@@ -397,14 +456,11 @@ func (d *desktop) resizeExplorer(ctx *n.Context, widths app.ShellWidths, shown f
 		ctx.Invalidate()
 	} else if d.explorer.resizing {
 		d.explorer.resizing = false
-		next := *d.data.Session
-		next.Sidebar.Width = int(max(240, min(d.explorer.width, widths.MaxTools)))
-		d.saveChatWorkspace(&next)
+		d.setWorkspaceToolsWidth(int(max(240, min(d.explorer.width, widths.MaxTools))))
 		ctx.Invalidate()
 	}
 	for _, key := range []n.Key{n.KeyLeft, n.KeyRight, n.KeyHome, n.KeyEnd} {
 		if handle.Shortcut(0, key) {
-			next := *d.data.Session
 			w := widths.Tools
 			switch key {
 			case n.KeyLeft:
@@ -416,11 +472,36 @@ func (d *desktop) resizeExplorer(ctx *n.Context, widths app.ShellWidths, shown f
 			case n.KeyEnd:
 				w = widths.MaxTools
 			}
-			next.Sidebar.Width = int(max(240, min(w, widths.MaxTools)))
-			d.saveChatWorkspace(&next)
+			d.setWorkspaceToolsWidth(int(max(240, min(w, widths.MaxTools))))
 		}
 	}
 }
+func (d *desktop) setWorkspaceToolsWidth(width int) {
+	workspace := d.data.Session.WorkspaceID
+	if d.workspaceUnavailable(workspace) {
+		return
+	}
+	if d.workspaceToolsWidth == nil {
+		d.workspaceToolsWidth = make(map[string]*int)
+	}
+	intent := &width
+	d.workspaceToolsWidth[workspace] = intent
+	d.enqueueWorkspaceOperation(workspace, func(ctx context.Context) (*c.WorkspaceSession, error) {
+		return d.persistWorkspaceChange(ctx, workspace, func(current *c.WorkspaceSession) (*c.WorkspaceSession, error) {
+			next := *current
+			next.Sidebar.Width = width
+			return &next, nil
+		})
+	}, func(err error) {
+		if d.workspaceToolsWidth[workspace] == intent {
+			delete(d.workspaceToolsWidth, workspace)
+		}
+		if err != nil {
+			d.reportWorkspaceError(err, "workspace.errors.generic")
+		}
+	})
+}
+
 func (d *desktop) startExplorerWatch(v *explorerView) {
 	if v.watchStarted {
 		return

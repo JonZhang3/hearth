@@ -30,10 +30,13 @@ func (d *desktop) terminalLinkVisible(view *desktopTerminal, stream *terminalStr
 	if view.window != nil {
 		return true
 	}
-	if d.data == nil || d.data.Session == nil || d.data.Session.WorkspaceID != stream.input.WorkspaceID {
+	if d.settings.open || d.data != nil && d.data.Application != nil && d.data.Application.CurrentView != "workspace" {
 		return false
 	}
-	session := d.data.Session
+	session := d.presentedWorkspaceSession()
+	if session == nil || session.WorkspaceID != stream.input.WorkspaceID {
+		return false
+	}
 	id := stream.input.TabID
 	return session.Sidebar.Visible && session.Sidebar.ActiveTabID != nil && *session.Sidebar.ActiveTabID == id ||
 		slices.ContainsFunc(session.TabGroups, func(group c.WorkspaceTabGroup) bool {
@@ -148,7 +151,7 @@ func (d *desktop) openTerminalLinkTarget(view *desktopTerminal, in c.NativeTermi
 			d.openTerminalExternalFile(view, in, target, generation)
 		} else if d.data != nil && d.data.Session != nil && d.data.Session.WorkspaceID == target.WorkspaceID {
 			d.openTerminalWorkspaceTarget(target)
-		} else if !d.busy && !d.fileClose.open && !d.fileClose.pending {
+		} else if !d.workspaceUnavailable(target.WorkspaceID) && !d.fileClose.open && !d.fileClose.pending {
 			d.terminalLink = &target
 			d.selectWorkspace(target.WorkspaceID)
 		}
@@ -156,70 +159,88 @@ func (d *desktop) openTerminalLinkTarget(view *desktopTerminal, in c.NativeTermi
 }
 
 func (d *desktop) openTerminalExternalFile(view *desktopTerminal, in c.NativeTerminalRequest, target c.NativeTerminalLink, generation uint64) {
-	if d.busy || d.data == nil || d.data.Session == nil || d.data.Session.WorkspaceID != in.WorkspaceID {
+	if d.workspaceUnavailable(in.WorkspaceID) || d.data == nil || d.data.Session == nil || d.data.Session.WorkspaceID != in.WorkspaceID {
 		return
 	}
-	tab := &c.FileTab{
+	stream := view.stream
+	if !d.terminalLinkVisible(view, stream) || generation != d.terminalLinkGeneration {
+		return
+	}
+	candidate := &c.FileTab{
 		WorkspaceTabBase: c.WorkspaceTabBase{ID: uuid.NewString(), Kind: "file", Title: filepath.Base(target.Path), CreatedAt: time.Now().UTC().Format(time.RFC3339Nano), Status: "ready"},
 		WorkspaceID:      in.WorkspaceID, RelativePath: filepath.Base(target.Path), ExternalPath: &target.Path, ViewMode: "preview",
 	}
-	reused := false
-	for _, item := range d.data.Session.Tabs {
-		if file, ok := item.(*c.FileTab); ok && file.ExternalPath != nil && *file.ExternalPath == target.Path {
-			tab = file
-			reused = true
-			break
+	if target.Line > 0 {
+		candidate.ViewMode = "source"
+	}
+	var opened *c.FileTab
+	var grantedNew bool
+	currentLink := func() bool {
+		valid := false
+		mygo.RunOnMain(func() {
+			valid = generation == d.terminalLinkGeneration && d.terminalLinkVisible(view, stream) && !d.workspaceUnavailable(in.WorkspaceID)
+		})
+		return valid
+	}
+	d.enqueueWorkspaceOperation(in.WorkspaceID, func(ctx context.Context) (*c.WorkspaceSession, error) {
+		return d.persistWorkspaceChange(ctx, in.WorkspaceID, func(current *c.WorkspaceSession) (*c.WorkspaceSession, error) {
+			if !currentLink() {
+				return current, nil
+			}
+			// Choose the final Tab ID before requesting file access. A queued
+			// duplicate never creates a second authorization or discards the
+			// editor and scroll state already owned by the existing tab.
+			tab, next, err := openExternalFileTab(current, candidate)
+			if err != nil {
+				return nil, err
+			}
+			request := in
+			request.FileTabID, request.ExpectedPath = tab.ID, target.Path
+			if err = stream.request("link.open", request, nil); err != nil {
+				return nil, err
+			}
+			grantedNew = tab == candidate
+			if !currentLink() {
+				return current, nil
+			}
+			opened = tab
+			return next, nil
+		})
+	}, func(err error) {
+		if grantedNew && (err != nil || opened == nil) {
+			d.releaseTerminalFileAccess(candidate)
+		}
+		if err != nil {
+			if generation == d.terminalLinkGeneration {
+				d.chatLinkError(err)
+			}
+			return
+		}
+		if opened == nil {
+			return
+		}
+		if file := d.explorer.files[opened.ID]; file != nil && file.failure != "" {
+			delete(d.explorer.files, opened.ID)
+		}
+		if target.Line > 0 {
+			file := d.fileView(opened)
+			file.location = &editor.Pos{Line: target.Line - 1, Col: max(0, target.Column-1)}
+			if opened.ViewMode == "preview" && isMarkdownFile(opened.RelativePath) {
+				d.setMarkdownMode(opened, file, "source")
+			}
+		}
+	})
+}
+
+func openExternalFileTab(current *c.WorkspaceSession, candidate *c.FileTab) (*c.FileTab, *c.WorkspaceSession, error) {
+	for _, item := range current.Tabs {
+		if file, ok := item.(*c.FileTab); ok && file.ExternalPath != nil && *file.ExternalPath == *candidate.ExternalPath {
+			next, err := core.ActivateWorkspaceTab(current, file.ID)
+			return file, next, err
 		}
 	}
-	stream := view.stream
-	in.FileTabID, in.ExpectedPath = tab.ID, target.Path
-	go func() {
-		err := stream.request("link.open", in, nil)
-		mygo.RunOnMain(func() {
-			if err != nil {
-				if d.terminalLinkVisible(view, stream) && generation == d.terminalLinkGeneration {
-					d.chatLinkError(err)
-				}
-				return
-			}
-			if !d.terminalLinkVisible(view, stream) || generation != d.terminalLinkGeneration ||
-				d.busy || d.data == nil || d.data.Session == nil || d.data.Session.WorkspaceID != in.WorkspaceID {
-				// A reused tab still owns its access even if a new click superseded this request.
-				if !reused {
-					d.releaseTerminalFileAccess(tab)
-				}
-				return
-			}
-			existing := slices.ContainsFunc(d.data.Session.Tabs, func(item c.WorkspaceTab) bool {
-				return item.TabIdentity().ID == tab.ID
-			})
-			delete(d.explorer.files, tab.ID)
-			if !existing {
-				if target.Line > 0 {
-					tab.ViewMode = "source"
-				}
-				next, err := core.InsertWorkspaceTab(d.data.Session, tab, "")
-				if err != nil {
-					d.releaseTerminalFileAccess(tab)
-					d.chatLinkError(err)
-					return
-				}
-				d.saveChatWorkspaceWithFailure(next, func() {
-					delete(d.explorer.files, tab.ID)
-					d.releaseTerminalFileAccess(tab)
-				})
-			} else {
-				d.activateChatTab(tab.ID)
-			}
-			if target.Line > 0 {
-				file := d.fileView(tab)
-				file.location = &editor.Pos{Line: target.Line - 1, Col: max(0, target.Column-1)}
-				if tab.ViewMode == "preview" && isMarkdownFile(tab.RelativePath) {
-					d.setMarkdownMode(tab, file, "source")
-				}
-			}
-		})
-	}()
+	next, err := core.InsertWorkspaceTab(current, candidate, "")
+	return candidate, next, err
 }
 
 func terminalFileRequest(tab *c.FileTab) c.NativeTerminalRequest {

@@ -23,7 +23,7 @@ func (d *desktop) workspaceTitle(ctx *n.Context) {
 }
 
 func (d *desktop) workspaceTitleSelecting(ctx *n.Context, onSelect func(string)) {
-	d.workspaceTitlePicker(ctx, &d.title, onSelect, d.busy, "")
+	d.workspaceTitlePicker(ctx, &d.title, onSelect, false, "")
 }
 
 func (d *desktop) workspaceTitlePicker(ctx *n.Context, s *workspaceTitleState, onSelect func(string), disabled bool, disabledReason string) {

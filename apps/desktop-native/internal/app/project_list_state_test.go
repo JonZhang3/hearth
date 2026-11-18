@@ -478,3 +478,91 @@ func TestSelectedWorkspaceRemovalUsesAvailableFallback(t *testing.T) {
 		})
 	}
 }
+
+// A removal that started on the old Workspace must not replace a selection
+// committed while that removal was in flight.
+func TestWorkspaceRemovalPreservesConcurrentSelection(t *testing.T) {
+	project := projectListFixture("project", "Project")
+	fallback, selected, removed := "fallback", "selected", "removed"
+	project.Workspaces = []c.Workspace{
+		{ID: fallback, ProjectID: project.Project.ID, Availability: "available", IsMainWorktree: true},
+		{ID: selected, ProjectID: project.Project.ID, Availability: "available"},
+	}
+	runtime := &activationRuntime{
+		projects:    []c.ProjectWithWorkspaces{project},
+		application: &c.ApplicationSession{CurrentView: "workspace", CurrentProjectID: &project.Project.ID, CurrentWorkspaceID: &selected},
+		session:     &c.WorkspaceSession{WorkspaceID: selected},
+	}
+	before := c.ApplicationSession{CurrentView: "workspace", CurrentProjectID: &project.Project.ID, CurrentWorkspaceID: &removed}
+	data, err := NewProjectActivation(runtime).AfterWorkspaceRemoval(t.Context(), removed, before)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if *data.Application.CurrentWorkspaceID != selected || data.Session.WorkspaceID != selected ||
+		*runtime.application.CurrentWorkspaceID != selected {
+		t.Fatal("removal replaced a newer visible or durable Workspace choice")
+	}
+}
+
+func TestSupersededNavigationDoesNotPersistItsDestination(t *testing.T) {
+	project := projectListFixture("project", "Project")
+	selected, stale := "selected", "stale"
+	project.Workspaces = []c.Workspace{{ID: stale, ProjectID: project.Project.ID}}
+	runtime := &activationRuntime{
+		projects:    []c.ProjectWithWorkspaces{project},
+		application: &c.ApplicationSession{CurrentView: "workspace", CurrentWorkspaceID: &selected},
+		session:     &c.WorkspaceSession{WorkspaceID: stale},
+	}
+	checks := 0
+	data, err := NewProjectActivation(runtime).SelectWhileCurrent(t.Context(), stale, func() bool {
+		checks++
+		return checks == 1
+	})
+	if err != nil || data != nil || *runtime.application.CurrentWorkspaceID != selected {
+		t.Fatalf("superseded navigation replaced an existing selection: data=%v err=%v", data, err)
+	}
+}
+
+func TestRecoveryFallbackPersistsOnlyWhileCurrent(t *testing.T) {
+	project := projectListFixture("project", "Project")
+	removed, fallback := "removed", "fallback"
+	project.Workspaces = []c.Workspace{{ID: fallback, ProjectID: project.Project.ID, Availability: "available"}}
+	runtime := &activationRuntime{
+		projects:    []c.ProjectWithWorkspaces{project},
+		application: &c.ApplicationSession{CurrentWorkspaceID: &removed},
+		session:     &c.WorkspaceSession{WorkspaceID: fallback},
+	}
+	owner := NewProjectActivation(runtime)
+	checks := 0
+	data, err := owner.RecoverMissingWorkspace(t.Context(), &project.Project.ID, func() bool {
+		checks++
+		return checks < 3
+	})
+	if err != nil || data != nil || *runtime.application.CurrentWorkspaceID != removed {
+		t.Fatalf("superseded recovery persisted its fallback: data=%v err=%v", data, err)
+	}
+	data, err = owner.RecoverMissingWorkspace(t.Context(), &project.Project.ID, func() bool { return true })
+	if err != nil || data == nil || data.Session.WorkspaceID != fallback || *runtime.application.CurrentWorkspaceID != fallback {
+		t.Fatalf("current recovery did not persist its fallback: data=%v err=%v", data, err)
+	}
+}
+
+func TestSupersededProjectAddKeepsProjectWithoutOverridingSelection(t *testing.T) {
+	project := projectListFixture("created", "Created")
+	project.Workspaces = []c.Workspace{{ID: "created-main", ProjectID: project.Project.ID, IsMainWorktree: true}}
+	other := "selected-later"
+	rt := &activationRuntime{
+		projects:    []c.ProjectWithWorkspaces{project},
+		application: &c.ApplicationSession{CurrentWorkspaceID: &other},
+		session:     &c.WorkspaceSession{WorkspaceID: "created-main"},
+	}
+	owner := NewProjectActivation(rt)
+	checks := 0
+	added, data, err := owner.AddWhileCurrent(t.Context(), c.ProjectAddInput{Path: "/created", Mode: "folder"}, func() bool {
+		checks++
+		return checks == 1
+	})
+	if err != nil || added == nil || added.Status != "added" || data != nil || *rt.application.CurrentWorkspaceID != other {
+		t.Fatalf("superseded add lost its project or changed the durable selection: %v", err)
+	}
+}

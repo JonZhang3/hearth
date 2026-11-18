@@ -282,15 +282,15 @@ func (d *desktop) submitChatPlan(view *chatView, requestID, action string) {
 	}
 	thread := view.snapshot.Thread
 	workspace := d.data.Session
-	if action == "new" && (workspace == nil || workspace.WorkspaceID != thread.WorkspaceID) {
+	if d.workspaceUnavailable(thread.WorkspaceID) || action == "new" && (workspace == nil || workspace.WorkspaceID != thread.WorkspaceID) {
 		return
 	}
 	view.failure, view.planBusy = nil, true
-	go func() {
-		ctx := context.Background()
+	var source, next *c.ChatThreadSnapshot
+	target := thread.ID
+	d.enqueueWorkspaceOperation(thread.WorkspaceID, func(ctx context.Context) (*c.WorkspaceSession, error) {
 		var err error
 		var created *c.ChatTabCreateResult
-		target := thread.ID
 		if action == "new" {
 			created, err = d.client.CreateChatTab(ctx, c.ChatTabCreateInput{WorkspaceID: thread.WorkspaceID, TargetGroupID: workspace.FocusedGroupID, TabID: uuid.NewString(), OpenMode: "pinned", ProviderInstanceID: thread.ProviderInstanceID, ProviderAccountID: thread.ProviderAccountID, ModelID: thread.ModelID, ModelOptions: thread.ModelOptions, RuntimeMode: thread.RuntimeMode, InteractionMode: "default"})
 			if err == nil {
@@ -303,34 +303,31 @@ func (d *desktop) submitChatPlan(view *chatView, requestID, action string) {
 			document, _ := json.Marshal(map[string]any{"version": 1, "contexts": []any{}, "images": []any{}, "sourcePlan": map[string]string{"threadId": thread.ID, "messageId": plan.ID, "requestId": requestID}})
 			_, err = d.client.StartChatTurn(ctx, c.ChatSendInput{ThreadID: target, CommandID: uuid.NewString(), MessageID: uuid.NewString(), Content: "Proceed with the plan above.", CreatedAt: time.Now().UTC().Format(time.RFC3339Nano), Document: document})
 		}
-		source, readErr := d.client.ReadChat(ctx, thread.ID)
-		if readErr != nil {
-			source = nil
-		}
-		var next *c.ChatThreadSnapshot
+		source, _ = d.client.ReadChat(ctx, thread.ID)
 		if created != nil && err == nil {
 			next, err = d.client.ReadChat(ctx, target)
 			if err != nil {
 				next = nil
 			}
 		}
-		mygo.RunOnMain(func() {
-			view.planBusy, view.failure = false, err
-			if source != nil {
-				d.acceptChat(view, source)
+		if next != nil && next.Thread.Status != "failed" && next.Thread.Status != "interrupted" {
+			return created.WorkspaceSession, err
+		}
+		return nil, err
+	}, func(err error) {
+		view.planBusy, view.failure = false, err
+		if source != nil {
+			d.acceptChat(view, source)
+		}
+		if next != nil && err == nil {
+			targetView := d.chat.views[target]
+			if targetView == nil {
+				targetView = &chatView{}
+				d.chat.views[target] = targetView
 			}
-			if created != nil && next != nil && d.data.Session == workspace && next.Thread.Status != "failed" && next.Thread.Status != "interrupted" {
-				targetView := d.chat.views[target]
-				if targetView == nil {
-					targetView = &chatView{}
-					d.chat.views[target] = targetView
-				}
-				d.acceptChat(targetView, next)
-				d.data.Session = created.WorkspaceSession
-			}
-			d.window.Invalidate()
-		})
-	}()
+			d.acceptChat(targetView, next)
+		}
+	})
 }
 
 func chatTaskItems(activity c.ChatActivity) []c.ChatTaskStep {

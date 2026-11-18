@@ -6,7 +6,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/JonZhang3/hearth/apps/desktop-native/internal/app"
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/shortcuts"
 	u "github.com/JonZhang3/hearth/apps/desktop-native/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
@@ -43,17 +42,19 @@ func (d *desktop) updateFileAutoSave() {
 		d.autoSaveFile(s.focused)
 	}
 	s.focused, s.rendered = s.rendered, nil
-	if !s.busy && !d.busy && s.nextSidebarChat != nil {
+	if !s.busy && !d.runtimeRecovering && s.nextSidebarChat != nil {
 		item := s.nextSidebarChat
 		s.nextSidebarChat = nil
+		d.sidebarNavigating = false
 		d.openExistingChat(item.ThreadID, item.WorkspaceID, "pinned")
 	}
-	if !s.busy && !d.busy && s.nextWorkspace != "" {
+	if !s.busy && !d.runtimeRecovering && s.nextWorkspace != "" {
 		id := s.nextWorkspace
 		s.nextWorkspace = ""
+		d.sidebarNavigating = false
 		d.loadSelectedWorkspace(id)
 	}
-	if !s.busy && !d.busy && s.pendingNavigation != nil {
+	if !s.busy && !d.sidebarNavigating && !d.runtimeRecovering && s.pendingNavigation != nil {
 		navigate := s.pendingNavigation
 		s.pendingNavigation = nil
 		navigate()
@@ -83,7 +84,7 @@ func (d *desktop) scheduleFileAutoSave(v *fileView) {
 }
 
 func (d *desktop) autoSaveFile(v *fileView) {
-	if v.tab == nil || d.explorer.files[v.tab.ID] != v || d.fileClose.open || d.fileClose.pending ||
+	if v.tab == nil || d.explorer.files[v.tab.ID] != v || d.fileCloseQueued(v.tab) || d.fileClose.application && (d.fileClose.open || d.fileClose.pending) ||
 		d.explorer.closing || v.saveFailure != "" || v.conflict != nil {
 		return
 	}
@@ -187,7 +188,7 @@ func (d *desktop) advanceFileSaveBatch() {
 			return
 		}
 		s.queue = s.queue[1:]
-		if file.DirtyDraftContent == nil || view.conflict != nil {
+		if d.fileCloseQueued(file) || file.DirtyDraftContent == nil || view.conflict != nil {
 			continue
 		}
 		if !d.saveFile(file, view) {
@@ -218,26 +219,31 @@ func (d *desktop) selectWorkspace(id string) {
 
 func (d *desktop) selectWorkspaceTab(id, tabID string) {
 	s := &d.explorer.autoSave
-	if d.sidebarNavigating {
+	if len(d.movingChatWorkspaces) != 0 {
 		s.pendingNavigation = func() { d.selectWorkspaceTab(id, tabID) }
 		return
 	}
-	if d.busy || d.fileClose.open || d.fileClose.pending {
+	if d.workspaceUnavailable(id) || d.fileClose.open || d.fileClose.pending {
 		return
 	}
 	s.pendingNavigation = nil
 	s.nextWorkspace, s.nextSidebarChat = "", nil
+	d.notifications.pendingChat = chatNotificationTarget{}
 	d.sidebarTerminal = nil
 	if tabID != "" {
 		d.terminalLink = nil
 		if d.data != nil && d.data.Session != nil && d.data.Session.WorkspaceID == id {
-			d.activateSidebarTerminal(tabID)
+			if workspaceHasTab(d.presentedWorkspaceSession(), tabID) {
+				d.keepCurrentSidebarWorkspace(id)
+				d.activateSidebarTerminal(tabID)
+			}
 			return
 		}
 		d.sidebarTerminal = &c.NativeTerminalTarget{WorkspaceID: id, TabID: tabID}
 	}
 	if d.preferences != nil && d.preferences.Current.AutoSaveMode == "on-focus-change" &&
 		d.data != nil && d.data.Session != nil && d.data.Session.WorkspaceID != id {
+		d.beginWorkspaceNavigation()
 		s.nextWorkspace = id
 		d.saveAllFiles()
 		return
@@ -246,19 +252,11 @@ func (d *desktop) selectWorkspaceTab(id, tabID string) {
 }
 
 func (d *desktop) loadSelectedWorkspace(id string) {
-	if d.busy {
+	if d.workspaceUnavailable(id) {
+		d.applyNavigation(nil)
 		return
 	}
-	d.sidebarNavigating = true
-	d.complete(func() (*app.ActivatedProjects, error) {
-		return d.owner.Select(context.Background(), id)
-	})
-}
-
-// The selection request is serialized with other mutations, but navigation
-// keeps its visual state while the Runtime loads the destination.
-func (d *desktop) sidebarMutationBusy() bool {
-	return d.busy && !d.sidebarNavigating
+	d.completeWorkspaceSelection(id)
 }
 
 func (d *desktop) installFileMenu() {
@@ -329,15 +327,16 @@ func (d *desktop) runResourceShortcut(command shortcuts.CommandID) {
 
 func (d *desktop) openSidebarChat(item c.WorkspaceAgentSummary) {
 	s := &d.explorer.autoSave
-	if d.sidebarNavigating {
+	if len(d.movingChatWorkspaces) != 0 {
 		s.pendingNavigation = func() { d.openSidebarChat(item) }
 		return
 	}
-	if d.busy || d.fileClose.open || d.fileClose.pending {
+	if d.workspaceUnavailable(item.WorkspaceID) || d.fileClose.open || d.fileClose.pending {
 		return
 	}
 	s.pendingNavigation = nil
 	s.nextWorkspace, s.nextSidebarChat = "", nil
+	d.notifications.pendingChat = chatNotificationTarget{}
 	if item.Kind == "terminal" {
 		if item.TabID != nil {
 			d.selectWorkspaceTab(item.WorkspaceID, *item.TabID)
@@ -345,11 +344,40 @@ func (d *desktop) openSidebarChat(item c.WorkspaceAgentSummary) {
 		return
 	}
 	d.sidebarTerminal = nil
+	if session := d.presentedWorkspaceSession(); item.TabID != nil && session != nil && session.WorkspaceID == item.WorkspaceID &&
+		sidebarChatIsPinned(session, item) && !d.sidebarChatActions.changing[item.Key()] {
+		d.keepCurrentSidebarWorkspace(item.WorkspaceID)
+		d.activateChatTab(*item.TabID)
+		return
+	}
 	if d.preferences != nil && d.preferences.Current.AutoSaveMode == "on-focus-change" &&
 		d.data != nil && d.data.Session != nil && d.data.Session.WorkspaceID != item.WorkspaceID {
+		d.beginWorkspaceNavigation()
 		s.nextSidebarChat = &item
 		d.saveAllFiles()
 		return
 	}
 	d.openExistingChat(item.ThreadID, item.WorkspaceID, "pinned")
+}
+
+// Reassert the visible Workspace durably when an earlier selection might
+// already have reached Runtime before this click superseded it.
+func (d *desktop) keepCurrentSidebarWorkspace(id string) {
+	if d.sidebarNavigating || d.navigationFallback != nil {
+		d.completeWorkspaceSelection(id)
+	}
+}
+
+func sidebarChatIsPinned(session *c.WorkspaceSession, item c.WorkspaceAgentSummary) bool {
+	for _, group := range session.TabGroups {
+		if group.PreviewTabID != nil && *group.PreviewTabID == *item.TabID {
+			return false
+		}
+	}
+	for _, tab := range session.Tabs {
+		if chat, ok := tab.(*c.ChatTab); ok && chat.ID == *item.TabID && chat.ThreadID == item.ThreadID {
+			return true
+		}
+	}
+	return false
 }

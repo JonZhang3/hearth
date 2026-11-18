@@ -10,7 +10,7 @@ import (
 )
 
 // workspaceRow is shared by the Project tree and pinned Workspace subtree.
-func (d *desktop) workspaceRow(ctx *n.Context, project c.ProjectWithWorkspaces, w c.Workspace, region string) {
+func (d *desktop) workspaceRow(ctx *n.Context, project c.ProjectWithWorkspaces, w c.Workspace, region string, selection sidebarAgentSelection) {
 	t, tr := d.theme, d.tr
 	if d.collapsedWorkspaces == nil {
 		d.collapsedWorkspaces = map[string]bool{}
@@ -83,7 +83,7 @@ func (d *desktop) workspaceRow(ctx *n.Context, project c.ProjectWithWorkspaces, 
 				if region == "pins" {
 					accessibleLabel += " " + project.Project.Name
 				}
-				button := n.ButtonBase(ctx).Label(accessibleLabel).Disabled(d.sidebarMutationBusy()).Grow(1).Width(0).Height(28).Padding(0, 6, 0, 12).Gap(8).Radius(10).FontSize(t.UIFontSize).FontWeight(400).Justify(n.Start).AlignItems(n.Center).Drag(sidebarDragPayload(target, region))
+				button := n.ButtonBase(ctx).Label(accessibleLabel).Disabled(d.workspaceUnavailable(w.ID)).DimDisabled(false).Grow(1).Width(0).Height(28).Padding(0, 6, 0, 12).Gap(8).Radius(10).FontSize(t.UIFontSize).FontWeight(400).Justify(n.Start).AlignItems(n.Center).Drag(sidebarDragPayload(target, region))
 				// The first row meets the disclosure clip. Keep the ring inside the button.
 				button.FocusRingOffset(-2)
 				if selected {
@@ -114,7 +114,7 @@ func (d *desktop) workspaceRow(ctx *n.Context, project c.ProjectWithWorkspaces, 
 				}
 				d.sidebarDragPreview(ctx, button, row, label, icon)
 				d.sidebarDragScroll(ctx, button)
-				if button.Clicked() && !d.sidebarMutationBusy() {
+				if button.Clicked() && !d.workspaceUnavailable(w.ID) {
 					if selected && !d.sidebarNavigating {
 						d.toggleSidebarDisclosure("workspace", w.ID)
 					} else {
@@ -166,10 +166,10 @@ func (d *desktop) workspaceRow(ctx *n.Context, project c.ProjectWithWorkspaces, 
 			d.workspaceHoverDetails(ctx, cardDetails, row, project, w, region)
 			state := n.Local(card, "contents", func() u.DisclosureState { return u.DisclosureState{} })
 			t.SidebarDisclosure(ctx, state, !collapsed, func() {
-				d.workspaceChatRows(ctx, w.ID, true)
+				d.workspaceChatRows(ctx, w.ID, true, selection)
 			})
 			if collapsed {
-				d.workspaceChatRows(ctx, w.ID, false)
+				d.workspaceChatRows(ctx, w.ID, false, selection)
 			}
 			d.sidebarDrop(ctx, card, row, target, region)
 		})
@@ -194,9 +194,9 @@ func (d *desktop) renderWorkspaceOrderMenu(ctx *n.Context, anchor n.Element, w c
 	actions := []u.ContextMenuAction{
 		{IconActions: d.sidebarOrderActions(target, region)},
 		{},
-		{ID: "rename", Label: d.tr.NavigationRenameWorkspace(), Icon: "PencilEdit01Icon", Disabled: d.busy},
+		{ID: "rename", Label: d.tr.NavigationRenameWorkspace(), Icon: "PencilEdit01Icon", Disabled: d.workspaceUnavailable(w.ID)},
 		{},
-		{ID: "remove", Label: label, Icon: icon, Destructive: true, Disabled: d.busy || w.IsMainWorktree && remoteHost == ""},
+		{ID: "remove", Label: label, Icon: icon, Destructive: true, Disabled: d.workspaceUnavailable(w.ID) || w.IsMainWorktree && remoteHost == ""},
 	}
 	action := d.theme.SecondaryContextMenu(ctx, menu, anchor, actions)
 	if action == "remove" {

@@ -32,12 +32,38 @@ type notificationState struct {
 	navigationDirty    bool
 	navigationSequence uint64
 	navigationInstance string
-	pendingThread      string
+	pendingChat        chatNotificationTarget
 	navigationClosed   bool
 	navigationRetry    *time.Timer
 	navigationCancel   context.CancelFunc
 	deliveryContext    context.Context
 	cancelDelivery     context.CancelFunc
+}
+
+type chatNotificationTarget struct{ workspaceID, threadID string }
+
+func parseChatNotificationTarget(id string) (chatNotificationTarget, bool) {
+	parts := strings.Split(id, ":")
+	if len(parts) < 4 || parts[0] != "chat" {
+		return chatNotificationTarget{}, false
+	}
+	var workspace string
+	if len(parts) == 6 && parts[1] == "v2" {
+		workspace = parts[2]
+		if _, err := uuid.Parse(workspace); err != nil {
+			return chatNotificationTarget{}, false
+		}
+		parts = parts[2:]
+	}
+	if len(parts) != 4 {
+		return chatNotificationTarget{}, false
+	}
+	sequence, sequenceErr := strconv.ParseInt(parts[2], 10, 64)
+	if _, err := uuid.Parse(parts[1]); err != nil || sequenceErr != nil || sequence < 0 ||
+		!slices.Contains([]string{"done", "waiting-input", "waiting-permission"}, parts[3]) {
+		return chatNotificationTarget{}, false
+	}
+	return chatNotificationTarget{workspace, parts[1]}, true
 }
 
 func (d *desktop) mountNotifications() {
@@ -47,20 +73,9 @@ func (d *desktop) mountNotifications() {
 	d.notifications = notificationState{chats: app.NewChatNotificationTracker(), inFlight: map[string]bool{}, unread: map[string]string{}}
 	d.notifications.deliveryContext, d.notifications.cancelDelivery = context.WithCancel(context.Background())
 	offClick := mygo.App.OnNotificationClick(func(id string) {
-		parts := strings.Split(id, ":")
-		if len(parts) != 4 || parts[0] != "chat" {
-			return
+		if target, ok := parseChatNotificationTarget(id); ok {
+			d.openNotificationChat(target)
 		}
-		if _, err := uuid.Parse(parts[1]); err != nil {
-			return
-		}
-		if _, err := strconv.ParseInt(parts[2], 10, 64); err != nil {
-			return
-		}
-		if !slices.Contains([]string{"done", "waiting-input", "waiting-permission"}, parts[3]) {
-			return
-		}
-		d.openNotificationChat(parts[1])
 	})
 	offNavigation := d.client.Subscribe(func(envelope c.RuntimeEventEnvelope) {
 		mygo.RunOnMain(func() {
@@ -243,7 +258,7 @@ func (d *desktop) dispatchChatNotification(observed app.ChatNotificationTransiti
 				}
 				d.notifications.inFlight[current.ID] = true
 				title, body := d.chatNotificationCopy(current)
-				notification := mygo.NewNotification(mygo.NotificationOptions{ID: current.ID, Title: title, Body: body, Silent: prefs.Sound != "system", Group: "chat-status"})
+				notification := mygo.NewNotification(mygo.NotificationOptions{ID: "chat:v2:" + current.WorkspaceID + ":" + strings.TrimPrefix(current.ID, "chat:"), Title: title, Body: body, Silent: prefs.Sound != "system", Group: "chat-status"})
 				go func() {
 					ctx, cancel := context.WithTimeout(deliveryContext, 2500*time.Millisecond)
 					defer cancel()
@@ -375,67 +390,180 @@ func (d *desktop) chatNotificationCopy(event app.ChatNotificationTransition) (st
 	return title, ""
 }
 
-func (d *desktop) openNotificationChat(threadID string) {
-	if d.busy {
-		d.notifications.pendingThread = threadID
+func (d *desktop) openNotificationChat(target chatNotificationTarget) {
+	if d.runtimeRecovering || d.sidebarNavigating || d.projectAdding {
+		d.notifications.pendingChat = target
 		if d.window != nil {
 			d.window.Invalidate()
 		}
 		return
 	}
-	d.openExistingChat(threadID, "", "preview")
+	if target.workspaceID == "" || d.workspaceUnavailable(target.workspaceID) {
+		d.openExistingChat(target.threadID, "", "preview")
+		return
+	}
+	d.openChatInWorkspace(target.threadID, target.workspaceID, "preview", d.beginWorkspaceNavigation(), true)
 }
 
-// Read the durable target before navigating. Removed or archived conversations
-// must never create a replacement Thread or navigate to another Workspace.
+// A legacy notification resolves ownership before acquiring a Workspace write slot.
 func (d *desktop) openExistingChat(threadID, workspaceID, openMode string) {
-	d.busy, d.sidebarNavigating = true, true
+	if d.workspaceUnavailable(workspaceID) || workspaceID != "" && d.sidebarChatActions.changing["chat:"+threadID] {
+		d.applyNavigation(nil)
+		return
+	}
+	current := d.beginWorkspaceNavigation()
+	if workspaceID != "" {
+		d.openChatInWorkspace(threadID, workspaceID, openMode, current, false)
+		return
+	}
 	go func() {
-		ctx := context.Background()
-		snapshot, err := d.client.ReadWorkspaceChat(ctx, workspaceID, threadID)
-		var data *app.ActivatedProjects
-		if err == nil && snapshot.Thread.ArchivedAt == nil {
-			var session *c.WorkspaceSession
-			session, err = d.client.GetWorkspaceSession(ctx, snapshot.Thread.WorkspaceID)
-			if err == nil {
-				var opened *c.ChatTabCreateResult
-				opened, err = d.client.OpenChatTab(ctx, c.ChatTabOpenInput{WorkspaceID: snapshot.Thread.WorkspaceID, ThreadID: threadID, TabID: uuid.NewString(), TargetGroupID: session.FocusedGroupID, OpenMode: openMode})
-				if err == nil {
-					snapshot = opened.Snapshot
-					for _, tab := range opened.WorkspaceSession.Tabs {
-						if chat, ok := tab.(*c.ChatTab); ok && chat.ThreadID == snapshot.Thread.ID {
-							var next *c.WorkspaceSession
-							next, err = core.ActivateWorkspaceTab(opened.WorkspaceSession, chat.ID)
-							if err == nil {
-								_, err = d.client.UpdateWorkspaceSession(ctx, next)
-							}
-							break
-						}
-					}
-				}
-			}
-			if err == nil {
-				data, err = d.owner.Select(ctx, snapshot.Thread.WorkspaceID)
-			}
-		}
+		snapshot, err := d.client.ReadChat(context.Background(), threadID)
 		mygo.RunOnMain(func() {
-			d.busy, d.sidebarNavigating = false, false
-			if err != nil {
-				d.failure = d.tr.UserError(err, "userErrors.chat")
-			} else if data != nil {
-				d.data = data
-				d.settings.open = false
-				d.settings.returnFocus = false
-				delete(d.notifications.unread, threadID)
-				d.updateSSHAuthenticationScope()
+			if !current() {
+				return
 			}
+			if err == nil && d.queueResolvedNotificationChat(snapshot, threadID, openMode, current) {
+				return
+			}
+			d.finishUnresolvedNotificationNavigation(current, err)
 			if d.window != nil {
-				d.window.Show()
-				d.window.Focus()
 				d.window.Invalidate()
 			}
 		})
 	}()
+}
+
+func (d *desktop) finishUnresolvedNotificationNavigation(current func() bool, err error) {
+	if !current() {
+		return
+	}
+	d.sidebarNavigating = false
+	d.applyNavigation(nil)
+	if err != nil {
+		d.reportWorkspaceError(err, "userErrors.chat")
+	}
+}
+
+func (d *desktop) queueResolvedNotificationChat(snapshot *c.ChatThreadSnapshot, threadID, openMode string, current func() bool) bool {
+	if !current() || !chatWorkspaceMatches(snapshot, threadID, "") || d.workspaceUnavailable(snapshot.Thread.WorkspaceID) {
+		return false
+	}
+	d.openChatInWorkspace(threadID, snapshot.Thread.WorkspaceID, openMode, current, false)
+	return true
+}
+
+func chatWorkspaceMatches(snapshot *c.ChatThreadSnapshot, threadID, workspaceID string) bool {
+	if snapshot == nil {
+		return false
+	}
+	thread := snapshot.Thread
+	return thread.ID == threadID && thread.ArchivedAt == nil && thread.WorkspaceID != "" &&
+		thread.WorkspaceID != "standalone" && (workspaceID == "" || thread.WorkspaceID == workspaceID)
+}
+
+func activateOpenedChat(opened *c.ChatTabCreateResult) (*c.WorkspaceSession, error) {
+	for _, tab := range opened.WorkspaceSession.Tabs {
+		if chat, ok := tab.(*c.ChatTab); ok && chat.ThreadID == opened.Snapshot.Thread.ID {
+			return core.ActivateWorkspaceTab(opened.WorkspaceSession, chat.ID)
+		}
+	}
+	return opened.WorkspaceSession, nil
+}
+
+func (d *desktop) openChatInWorkspace(threadID, workspaceID, openMode string, current func() bool, resolveMoved bool) {
+	var data *app.ActivatedProjects
+	var openedThreadID string
+	var navigationErr error
+	var moved *c.ChatThreadSnapshot
+	d.enqueueWorkspaceOperation(workspaceID, func(ctx context.Context) (*c.WorkspaceSession, error) {
+		var saved *c.WorkspaceSession
+		saved, openedThreadID, navigationErr = openWorkspaceChatTab(ctx, d.client, threadID, workspaceID, openMode, current)
+		if resolveMoved && saved == nil && current() {
+			moved = readMovedNotificationChat(ctx, d.client.ReadChat, threadID, workspaceID)
+			if moved != nil {
+				return nil, nil
+			}
+		}
+		if current() {
+			if navigationErr == nil && saved != nil {
+				data, navigationErr = d.owner.SelectWhileCurrent(ctx, workspaceID, current)
+			}
+			if navigationErr != nil && data == nil {
+				data, _ = d.owner.Load(ctx)
+			}
+		}
+		// Publish any acknowledged tab write even if navigation failed.
+		return saved, nil
+	}, func(_ error) {
+		if !current() {
+			return
+		}
+		if moved != nil && d.queueResolvedNotificationChat(moved, threadID, openMode, current) {
+			return
+		}
+		d.sidebarNavigating = false
+		if navigationErr != nil {
+			d.reportWorkspaceError(navigationErr, "userErrors.chat")
+		}
+		if d.applyNavigation(data) && navigationErr == nil {
+			d.settings.open = false
+			d.settings.returnFocus = false
+			delete(d.notifications.unread, threadID)
+			delete(d.notifications.unread, openedThreadID)
+			if d.window != nil {
+				d.window.Show()
+				d.window.Focus()
+			}
+		}
+	})
+}
+
+func readMovedNotificationChat(ctx context.Context, read func(context.Context, string) (*c.ChatThreadSnapshot, error), threadID, workspaceID string) *c.ChatThreadSnapshot {
+	snapshot, err := read(ctx, threadID)
+	if err == nil && chatWorkspaceMatches(snapshot, threadID, "") && snapshot.Thread.WorkspaceID != workspaceID {
+		return snapshot
+	}
+	return nil
+}
+
+type workspaceChatOpener interface {
+	ReadWorkspaceChat(context.Context, string, string) (*c.ChatThreadSnapshot, error)
+	GetWorkspaceSession(context.Context, string) (*c.WorkspaceSession, error)
+	OpenChatTab(context.Context, c.ChatTabOpenInput) (*c.ChatTabCreateResult, error)
+	UpdateWorkspaceSession(context.Context, *c.WorkspaceSession) (*c.WorkspaceSession, error)
+}
+
+// Navigation owns the page selection. A committed tab still belongs to its
+// original Workspace after the user chooses another destination.
+func openWorkspaceChatTab(ctx context.Context, runtime workspaceChatOpener, threadID, workspaceID, openMode string, current func() bool) (*c.WorkspaceSession, string, error) {
+	if !current() {
+		return nil, "", nil
+	}
+	snapshot, err := runtime.ReadWorkspaceChat(ctx, workspaceID, threadID)
+	if err != nil || !chatWorkspaceMatches(snapshot, threadID, workspaceID) {
+		return nil, "", err
+	}
+	session, err := runtime.GetWorkspaceSession(ctx, workspaceID)
+	if err != nil || !current() {
+		return nil, "", err
+	}
+	opened, err := runtime.OpenChatTab(ctx, c.ChatTabOpenInput{WorkspaceID: workspaceID, ThreadID: threadID, TabID: uuid.NewString(), TargetGroupID: session.FocusedGroupID, OpenMode: openMode})
+	if err != nil {
+		return nil, "", err
+	}
+	saved, openedThreadID := opened.WorkspaceSession, opened.Snapshot.Thread.ID
+	if !current() {
+		return saved, openedThreadID, nil
+	}
+	next, err := activateOpenedChat(opened)
+	if err != nil || next == saved || !current() {
+		return saved, openedThreadID, err
+	}
+	updated, err := runtime.UpdateWorkspaceSession(ctx, next)
+	if err != nil {
+		return saved, openedThreadID, err
+	}
+	return updated, openedThreadID, nil
 }
 
 func (d *desktop) clearVisibleChatNotifications() {

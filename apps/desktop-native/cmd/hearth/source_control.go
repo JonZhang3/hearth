@@ -239,7 +239,7 @@ func (d *desktop) runSourceAction(s *sourceWorkspace, method string, in c.Source
 
 func (d *desktop) sourceOpenDiff(workspace string, src c.GitDiffSource) {
 	session := d.data.Session
-	if session == nil || session.WorkspaceID != workspace || d.busy {
+	if session == nil || session.WorkspaceID != workspace || d.workspaceUnavailable(workspace) {
 		return
 	}
 	collection := ""
@@ -253,41 +253,6 @@ func (d *desktop) sourceOpenDiff(workspace string, src c.GitDiffSource) {
 		collection = "turn"
 	}
 	focus := uuid.NewString()
-	for _, item := range session.Tabs {
-		tab, ok := item.(*c.GitDiffTab)
-		if !ok || tab.WorkspaceID != workspace || tab.Source.Kind != src.Kind {
-			continue
-		}
-		same := tab.Source.Path == src.Path && tab.Source.Area == src.Area && tab.Source.Target == src.Target
-		if tab.Collection != nil && *tab.Collection == collection {
-			switch collection {
-			case "uncommitted":
-				same = true
-			case "commit":
-				same = tab.Source.Commit == src.Commit
-			case "turn":
-				same = tab.Source.ThreadID == src.ThreadID && tab.Source.TurnID != nil && *tab.Source.TurnID == *src.TurnID
-			}
-		}
-		if !same {
-			continue
-		}
-		next, err := core.ActivateWorkspaceTab(session, tab.ID)
-		if err != nil {
-			d.failure = err.Error()
-			return
-		}
-		for i, it := range next.Tabs {
-			if it.TabIdentity().ID == tab.ID {
-				copy := *tab
-				copy.Source, copy.FocusRequest = src, &focus
-				next.Tabs[i] = &copy
-				break
-			}
-		}
-		d.saveChatWorkspace(next)
-		return
-	}
 	title := path.Base(src.Path)
 	switch collection {
 	case "uncommitted":
@@ -301,12 +266,42 @@ func (d *desktop) sourceOpenDiff(workspace string, src c.GitDiffSource) {
 	if collection != "" {
 		tab.Collection = &collection
 	}
-	next, err := core.InsertWorkspaceTab(session, tab, "")
-	if err != nil {
-		d.failure = err.Error()
-		return
-	}
-	d.saveChatWorkspace(next)
+	d.changeWorkspaceSession(workspace, func(current *c.WorkspaceSession) (*c.WorkspaceSession, error) {
+		for _, item := range current.Tabs {
+			tab, ok := item.(*c.GitDiffTab)
+			if !ok || tab.WorkspaceID != workspace || tab.Source.Kind != src.Kind {
+				continue
+			}
+			same := tab.Source.Path == src.Path && tab.Source.Area == src.Area && tab.Source.Target == src.Target
+			if tab.Collection != nil && *tab.Collection == collection {
+				switch collection {
+				case "uncommitted":
+					same = true
+				case "commit":
+					same = tab.Source.Commit == src.Commit
+				case "turn":
+					same = tab.Source.ThreadID == src.ThreadID && tab.Source.TurnID != nil && src.TurnID != nil && *tab.Source.TurnID == *src.TurnID
+				}
+			}
+			if !same {
+				continue
+			}
+			next, err := core.ActivateWorkspaceTab(current, tab.ID)
+			if err != nil {
+				return nil, err
+			}
+			for i, it := range next.Tabs {
+				if it.TabIdentity().ID == tab.ID {
+					copy := *tab
+					copy.Source, copy.FocusRequest = src, &focus
+					next.Tabs[i] = &copy
+					break
+				}
+			}
+			return next, nil
+		}
+		return core.InsertWorkspaceTab(current, tab, "")
+	})
 }
 
 func sourceDiffEntry(entry c.SourceControlChange) c.GitDiffSource {

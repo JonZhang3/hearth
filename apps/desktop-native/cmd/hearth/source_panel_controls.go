@@ -384,53 +384,49 @@ func (d *desktop) applySourceRemoteChange(change *c.SourceControlRemoteChange) {
 				}
 			}
 		}
-		if d.data.Session == nil || d.data.Session.WorkspaceID != id {
-			continue
-		}
-		next := *d.data.Session
-		p := &next.Sidebar.SourceControl
-		changed := false
-		if p.TargetBranch != nil {
-			if target, ok := remap[*p.TargetBranch]; ok {
-				p.TargetBranch = target
-				changed = true
-			}
-		}
-		if p.HistoryRefFilter.Mode == "custom" {
-			var refs []string
-			for _, ref := range p.HistoryRefFilter.Refs {
-				if target, ok := remap[ref]; ok {
-					changed = true
-					if target != nil {
-						refs = append(refs, *target)
-					}
-				} else {
-					refs = append(refs, ref)
-				}
-			}
-			if len(refs) == 0 {
-				p.HistoryRefFilter.Mode = "auto"
-			}
-			p.HistoryRefFilter.Refs = refs
-		}
-		next.Tabs = slices.Clone(next.Tabs)
-		for i, tab := range next.Tabs {
-			if diff, ok := tab.(*c.GitDiffTab); ok && diff.Source.Kind == "committed" {
-				if target, ok := remap[diff.Source.Target]; ok && target != nil {
-					copy := *diff
-					copy.Source.Target = *target
-					next.Tabs[i] = &copy
-					if view := d.sourceControl.diffs[diff.ID]; view != nil {
-						view.tab = &copy
-						d.reloadSourceDiff(view)
-					}
+		d.changeWorkspaceSession(id, func(current *c.WorkspaceSession) (*c.WorkspaceSession, error) {
+			next := *current
+			p := &next.Sidebar.SourceControl
+			changed := false
+			if p.TargetBranch != nil {
+				if target, ok := remap[*p.TargetBranch]; ok {
+					p.TargetBranch = target
 					changed = true
 				}
 			}
-		}
-		if changed {
-			d.saveChatWorkspace(&next)
-		}
+			if p.HistoryRefFilter.Mode == "custom" {
+				var refs []string
+				for _, ref := range p.HistoryRefFilter.Refs {
+					if target, ok := remap[ref]; ok {
+						changed = true
+						if target != nil {
+							refs = append(refs, *target)
+						}
+					} else {
+						refs = append(refs, ref)
+					}
+				}
+				if len(refs) == 0 {
+					p.HistoryRefFilter.Mode = "auto"
+				}
+				p.HistoryRefFilter.Refs = refs
+			}
+			next.Tabs = slices.Clone(next.Tabs)
+			for i, tab := range next.Tabs {
+				if diff, ok := tab.(*c.GitDiffTab); ok && diff.Source.Kind == "committed" {
+					if target, ok := remap[diff.Source.Target]; ok && target != nil {
+						copy := *diff
+						copy.Source.Target = *target
+						next.Tabs[i] = &copy
+						changed = true
+					}
+				}
+			}
+			if !changed {
+				return current, nil
+			}
+			return &next, nil
+		})
 	}
 }
 

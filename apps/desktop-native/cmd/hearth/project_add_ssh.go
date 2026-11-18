@@ -54,7 +54,7 @@ func (d *desktop) projectAddHost(ctx *n.Context, s *projectAddState) {
 		before := s.remote.host
 		t.SelectChoiceWithOptions(ctx, &s.remote.host, options, u.SelectChoiceOptions{
 			Label:    tr.ProjectAddHost(),
-			Disabled: d.busy || s.picking || d.confirmation,
+			Disabled: d.projectAdding || s.picking || d.confirmation,
 			Inline:   true,
 		}).LabelledBy(label)
 		if before != s.remote.host {
@@ -82,13 +82,13 @@ func (d *desktop) projectAddSSHForm(ctx *n.Context, s *projectAddState) {
 		field := func(label string, value *string) {
 			t.Field(ctx, u.FieldLayoutOptions{}).Children(func() {
 				title := t.FieldLabel(ctx, label, u.LabelOptions{})
-				t.Input(ctx, value, u.FieldOptions{Label: label, Disabled: d.busy}).LabelledBy(title)
+				t.Input(ctx, value, u.FieldOptions{Label: label, Disabled: d.projectAdding}).LabelledBy(title)
 			})
 		}
 		pathField := func(label string, value *string) {
 			t.Field(ctx, u.FieldLayoutOptions{}).Children(func() {
 				title := t.FieldLabel(ctx, label, u.LabelOptions{})
-				t.Textarea(ctx, value, u.FieldOptions{Label: label, Disabled: d.busy}).MinHeight(40).MaxLength(4096).LabelledBy(title)
+				t.Textarea(ctx, value, u.FieldOptions{Label: label, Disabled: d.projectAdding}).MinHeight(40).MaxLength(4096).LabelledBy(title)
 			})
 		}
 		if r.host == "add-host" {
@@ -99,10 +99,10 @@ func (d *desktop) projectAddSSHForm(ctx *n.Context, s *projectAddState) {
 			field(tr.SshIdentity(), &r.identity)
 			failure()
 			t.DialogFooter(ctx).Children(func() {
-				if t.Button(ctx, u.ButtonOptions{Label: tr.SshCancel(), Variant: u.ButtonOutline, Disabled: d.busy}).Clicked() {
+				if t.Button(ctx, u.ButtonOptions{Label: tr.SshCancel(), Variant: u.ButtonOutline, Disabled: d.projectAdding}).Clicked() {
 					r.host, d.failure = "local", ""
 				}
-				if t.Button(ctx, u.ButtonOptions{Label: tr.SshSave(), Disabled: d.busy || trimSSHForm(r.hostname) == "" || trimSSHForm(r.username) == ""}).Clicked() {
+				if t.Button(ctx, u.ButtonOptions{Label: tr.SshSave(), Disabled: d.projectAdding || trimSSHForm(r.hostname) == "" || trimSSHForm(r.username) == ""}).Clicked() {
 					d.addProjectSSHHost(s)
 				}
 			})
@@ -111,18 +111,18 @@ func (d *desktop) projectAddSSHForm(ctx *n.Context, s *projectAddState) {
 			n.Text(ctx, r.confirmation).Wrap()
 			failure()
 			t.DialogFooter(ctx).Children(func() {
-				if t.Button(ctx, u.ButtonOptions{Label: tr.SshCancel(), Variant: u.ButtonOutline, Disabled: d.busy}).Clicked() {
+				if t.Button(ctx, u.ButtonOptions{Label: tr.SshCancel(), Variant: u.ButtonOutline, Disabled: d.projectAdding}).Clicked() {
 					r.confirmation, d.failure = "", ""
 				}
-				if t.Button(ctx, u.ButtonOptions{Label: tr.ProjectAddOpenAsFolder(), Variant: u.ButtonOutline, Disabled: d.busy}).Clicked() {
+				if t.Button(ctx, u.ButtonOptions{Label: tr.ProjectAddOpenAsFolder(), Variant: u.ButtonOutline, Disabled: d.projectAddBlocked()}).Clicked() {
 					d.submitSSHProject(s, "folder")
 				}
-				if t.Button(ctx, u.ButtonOptions{Label: tr.ProjectAddInitialize(), Disabled: d.busy}).Clicked() {
+				if t.Button(ctx, u.ButtonOptions{Label: tr.ProjectAddInitialize(), Disabled: d.projectAddBlocked()}).Clicked() {
 					d.submitSSHProject(s, "initialize-git")
 				}
 			})
 		} else {
-			t.SegmentedChoice(ctx, &r.mode, tr.ProjectAddSources(), d.busy, tr.ProjectAddRemoteOpen(), tr.ProjectAddClone(), tr.ProjectAddCreateProject())
+			t.SegmentedChoice(ctx, &r.mode, tr.ProjectAddSources(), d.projectAdding, tr.ProjectAddRemoteOpen(), tr.ProjectAddClone(), tr.ProjectAddCreateProject())
 			action, description := tr.ProjectAddRemoteOpen(), tr.ProjectAddRemoteOpenDescription()
 			switch r.mode {
 			case 1:
@@ -141,7 +141,7 @@ func (d *desktop) projectAddSSHForm(ctx *n.Context, s *projectAddState) {
 			default:
 				pathField(tr.ProjectAddRemotePath(), &r.path)
 			}
-			if d.busy && r.mode == 1 && r.added == nil {
+			if d.projectAdding && r.mode == 1 && r.added == nil {
 				value := float64(s.percent)
 				progress := fmt.Sprintf("%s %d%%", tr.ClonePhaseLabel(s.phase), s.percent)
 				n.Text(ctx, progress)
@@ -149,13 +149,13 @@ func (d *desktop) projectAddSSHForm(ctx *n.Context, s *projectAddState) {
 			}
 			failure()
 			t.DialogFooter(ctx).Children(func() {
-				if t.Button(ctx, u.ButtonOptions{Label: tr.SshCancel(), Variant: u.ButtonOutline, Disabled: d.busy}).Clicked() {
+				if t.Button(ctx, u.ButtonOptions{Label: tr.SshCancel(), Variant: u.ButtonOutline, Disabled: d.projectAdding}).Clicked() {
 					d.palette = false
 				}
-				if d.busy {
+				if d.projectAdding {
 					action = tr.SshSettingUp()
 				}
-				if t.Button(ctx, u.ButtonOptions{Label: action, Disabled: d.busy}).Clicked() {
+				if t.Button(ctx, u.ButtonOptions{Label: action, Disabled: d.projectAddBlocked()}).Clicked() {
 					d.submitSSHProject(s, "detect")
 				}
 			})
@@ -179,11 +179,11 @@ func (d *desktop) addProjectSSHHost(s *projectAddState) {
 		d.failure = d.tr.ProjectAddRemoteInvalid()
 		return
 	}
-	d.busy, d.failure = true, ""
+	d.projectAdding, d.failure = true, ""
 	go func() {
 		saved, err := d.client.AddSSHTarget(context.Background(), target)
 		mygo.RunOnMain(func() {
-			d.busy = false
+			d.projectAdding = false
 			if err != nil {
 				d.failure = d.tr.UserError(err, "userErrors.ssh")
 			} else {
@@ -196,6 +196,9 @@ func (d *desktop) addProjectSSHHost(s *projectAddState) {
 }
 
 func (d *desktop) submitSSHProject(s *projectAddState, mode string) {
+	if d.projectAddBlocked() || d.projectAdd != s || !d.palette {
+		return
+	}
 	r := &s.remote
 	host := r.host
 	signature := host + "\x00" + strconv.Itoa(r.mode) + "\x00" + r.path + "\x00" + r.url + "\x00" + r.name + "\x00" + r.parent + "\x00" + mode
@@ -219,7 +222,8 @@ func (d *desktop) submitSSHProject(s *projectAddState, mode string) {
 		d.failure = d.tr.ProjectAddRemoteInvalid()
 		return
 	}
-	d.busy, d.failure = true, ""
+	d.projectAdding, d.failure = true, ""
+	current := d.beginProjectNavigation()
 	s.operationID, s.phase, s.percent = input.OperationID, "preparing", 0
 	release := d.authorizeSSH([]string{host})
 	stop := func() {}
@@ -250,27 +254,31 @@ func (d *desktop) submitSSHProject(s *projectAddState, mode string) {
 		if err == nil && result.Status == "added" {
 			added = result
 			if result.WorkspaceID != nil {
-				activated, err = d.owner.Select(ctx, *result.WorkspaceID)
+				activated, err = d.owner.SelectWhileCurrent(ctx, *result.WorkspaceID, current)
 			} else {
-				activated, err = d.owner.ActivateProject(ctx, result.Project.Project.ID)
+				activated, err = d.owner.ActivateProjectWhileCurrent(ctx, result.Project.Project.ID, current)
 			}
 		}
+		activated = d.projectNavigationResult(ctx, current, activated)
 		mygo.RunOnMain(func() {
 			release()
+			var project *c.ProjectWithWorkspaces
+			if added != nil {
+				project = added.Project
+			}
+			d.finishProjectNavigation(current, activated, project)
 			s.operationID = ""
-			d.busy = false
+			d.projectAdding = false
 			r.added = added
 			if err != nil {
 				d.failure = d.tr.UserError(err, "userErrors.ssh")
 				if added == nil && !app.IsRemoteOperationOutcomeUnknown(err) {
 					r.signature = ""
 				}
-			} else if activated == nil {
+			} else if result.Status != "added" {
 				r.confirmation = result.Path
 			} else {
-				d.data = activated
 				d.palette = false
-				d.updateSSHAuthenticationScope()
 			}
 			d.window.Invalidate()
 		})

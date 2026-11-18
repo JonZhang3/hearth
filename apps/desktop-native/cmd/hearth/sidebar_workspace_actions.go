@@ -17,7 +17,7 @@ import (
 
 type workspaceRenameState struct {
 	workspace, name, remoteHost string
-	open                        bool
+	open, saving                bool
 	err                         error
 	dialog                      u.DialogState
 }
@@ -34,15 +34,15 @@ func workspaceSidebarName(w c.Workspace) string {
 
 func (d *desktop) workspaceRenameDialog(ctx *n.Context) {
 	s, t, tr := &d.workspaceRename, d.theme, d.tr
-	t.DialogContent(ctx, &s.dialog, &s.open, u.DialogOptions{Title: tr.NavigationRenameWorkspace(), CloseLabel: tr.CommonClose(), AllowDismiss: func(u.DialogDismissReason) bool { return !d.busy }}, func(n.Element) {
+	t.DialogContent(ctx, &s.dialog, &s.open, u.DialogOptions{Title: tr.NavigationRenameWorkspace(), CloseLabel: tr.CommonClose(), AllowDismiss: func(u.DialogDismissReason) bool { return !s.saving }}, func(n.Element) {
 		t.DialogTitle(ctx, tr.NavigationRenameWorkspace())
-		input := t.Input(ctx, &s.name, u.FieldOptions{Label: tr.NavigationRenameWorkspace(), Disabled: d.busy}).MaxLength(160)
+		input := t.Input(ctx, &s.name, u.FieldOptions{Label: tr.NavigationRenameWorkspace(), Disabled: s.saving}).MaxLength(160)
 		if s.err != nil {
 			t.FieldError(ctx, tr.UserError(s.err, "userErrors.project"))
 		}
 		t.DialogFooter(ctx).Children(func() {
-			save := t.Button(ctx, u.ButtonOptions{Label: tr.WorkspaceSave(), Disabled: d.busy || strings.TrimSpace(s.name) == ""}).Clicked()
-			if !d.busy && (save || input.Submitted()) && strings.TrimSpace(s.name) != "" {
+			save := t.Button(ctx, u.ButtonOptions{Label: tr.WorkspaceSave(), Disabled: s.saving || strings.TrimSpace(s.name) == ""}).Clicked()
+			if !s.saving && (save || input.Submitted()) && strings.TrimSpace(s.name) != "" {
 				d.commitWorkspaceRename()
 			}
 		})
@@ -52,7 +52,7 @@ func (d *desktop) workspaceRenameDialog(ctx *n.Context) {
 func (d *desktop) commitWorkspaceRename() {
 	s := &d.workspaceRename
 	input := c.WorkspaceUpdateInput{WorkspaceID: s.workspace, DisplayName: strings.TrimSpace(s.name)}
-	d.busy, s.err = true, nil
+	s.saving, s.err = true, nil
 	release := func() {}
 	if s.remoteHost != "" {
 		release = d.authorizeSSH([]string{s.remoteHost})
@@ -62,7 +62,7 @@ func (d *desktop) commitWorkspaceRename() {
 		err := d.client.Request(context.Background(), "workspace.update", input, &result)
 		mygo.RunOnMain(func() {
 			release()
-			d.busy, s.err = false, err
+			s.saving, s.err = false, err
 			if err == nil {
 				for i := range d.data.Projects {
 					for j := range d.data.Projects[i].Workspaces {
@@ -151,6 +151,12 @@ type sidebarWorkspaceRemoval struct {
 
 // releaseRemovedWorkspaceViews runs after Runtime has retired the session.
 func (d *desktop) releaseRemovedWorkspaceViews(workspace string) {
+	d.recordWorkspacePublication(workspace, nil)
+	for target := range d.retiredTerminalTabs {
+		if target.workspace == workspace {
+			delete(d.retiredTerminalTabs, target)
+		}
+	}
 	delete(d.tabs, workspace)
 	d.forgetSidebarWorkspaceAgents(workspace)
 	if view := d.explorer.views[workspace]; view != nil {
@@ -315,7 +321,7 @@ func (d *desktop) workspaceRemovalDialog(ctx *n.Context) {
 				d.inspectSidebarWorkspaceRemoval(s)
 			}
 			t.AlertDialogCancel(ctx, &s.open, options, u.ButtonOptions{Label: tr.CommonCancel(), Disabled: s.busy && s.inspection != nil})
-			if t.AlertDialogAction(ctx, &s.open, options, u.ButtonOptions{Label: label, Variant: u.ButtonDestructive, Disabled: s.busy || s.inspection == nil || len(blockers) > 0}, true).Clicked() {
+			if t.AlertDialogAction(ctx, &s.open, options, u.ButtonOptions{Label: label, Variant: u.ButtonDestructive, Disabled: s.busy || s.inspection == nil || len(blockers) > 0 || d.workspaceWritePending(s.workspace.ID)}, true).Clicked() {
 				d.commitSidebarWorkspaceRemoval(s)
 			}
 		})
@@ -323,12 +329,13 @@ func (d *desktop) workspaceRemovalDialog(ctx *n.Context) {
 }
 
 func (d *desktop) commitSidebarWorkspaceRemoval(s *sidebarWorkspaceRemoval) {
-	if d.busy {
+	if s.busy || d.workspaceWritePending(s.workspace.ID) || d.workspaceUnavailable(s.workspace.ID) {
 		return
 	}
-	s.busy, d.busy, s.err = true, true, nil
+	s.busy, s.err = true, nil
 	in := c.WorkspaceRemoveInput{WorkspaceID: s.workspace.ID, DeleteWorktree: s.deleteWorktree == n.CheckOn, DeleteBranch: s.deleteBranch == n.CheckOn, ExpectedBranch: s.inspection.Branch}
 	before := *d.data.Application
+	readVersion := d.workspacePublicationVersion
 	method, release := "workspace.remove", func() {}
 	if s.remoteHost != "" {
 		method, release = "workspace.detach", d.authorizeSSH([]string{s.remoteHost})
@@ -352,13 +359,19 @@ func (d *desktop) commitSidebarWorkspaceRemoval(s *sidebarWorkspaceRemoval) {
 		}
 		mygo.RunOnMain(func() {
 			release()
-			s.busy, d.busy, s.err = false, false, err
+			s.busy, s.err = false, err
 			if result.Projects != nil {
-				if next != nil {
-					d.data = next
+				if next != nil && d.data.Session != nil && d.data.Session.WorkspaceID == s.workspace.ID {
+					next.Session = d.withoutRetiredTerminals(d.workspaceSessionAfterRead(next.Session, readVersion))
+					if d.sidebarNavigating {
+						d.navigationFallback = next
+						d.data.Projects = result.Projects
+					} else {
+						d.data = next
+					}
 				} else {
 					d.data.Projects = result.Projects
-					if before.CurrentWorkspaceID != nil && *before.CurrentWorkspaceID == s.workspace.ID {
+					if !d.sidebarNavigating && d.data.Session != nil && d.data.Session.WorkspaceID == s.workspace.ID {
 						current := *d.data.Application
 						current.CurrentProjectID, current.CurrentWorkspaceID = nil, nil
 						current.CurrentView = "standalone-chat"

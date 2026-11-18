@@ -90,7 +90,11 @@ func (d *desktop) sourceDiffFor(tab *c.GitDiffTab) *sourceDiffView {
 		d.sourceControl.diffs[tab.ID] = v
 		d.reloadSourceDiff(v)
 	}
+	retargeted := v.tab != nil && v.tab.Source.Kind == "committed" && v.tab.Source.Target != tab.Source.Target
 	v.tab = tab
+	if retargeted {
+		d.reloadSourceDiff(v)
+	}
 	request := ""
 	if tab.FocusRequest != nil {
 		request = *tab.FocusRequest

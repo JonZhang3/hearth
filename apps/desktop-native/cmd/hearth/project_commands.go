@@ -104,7 +104,7 @@ func (d *desktop) projectCommandsDialog(ctx *n.Context) {
 			})
 		}
 		t.DialogFooter(ctx).Children(func() {
-			if t.Button(ctx, u.ButtonOptions{Label: tr.ScriptsAdd(), Disabled: d.busy}).Clicked() {
+			if t.Button(ctx, u.ButtonOptions{Label: tr.ScriptsAdd(), Disabled: d.projectMutationPending(view.project.Project.ID)}).Clicked() {
 				view.open = false
 				d.openScriptEditor(view.project)
 				d.scriptEditor.returnToCommands = true

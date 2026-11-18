@@ -165,7 +165,6 @@ func (d *desktop) mountSidebarChats() func() {
 					for key, item := range s.active {
 						if item.WorkspaceID == workspace {
 							s.activeSeq[key] = envelope.Sequence
-							delete(s.active, key)
 						}
 					}
 				}
@@ -341,7 +340,7 @@ func (d *desktop) sidebarHistoryCanLoad(workspace string) bool {
 	return true
 }
 
-func (d *desktop) workspaceChatRows(ctx *n.Context, workspace string, expanded bool) {
+func (d *desktop) workspaceChatRows(ctx *n.Context, workspace string, expanded bool, selection sidebarAgentSelection) {
 	s, t, tr := &d.sidebarChats, d.theme, d.tr
 	canLoad := expanded && d.sidebarHistoryCanLoad(workspace)
 	h := s.workspaces[workspace]
@@ -397,7 +396,7 @@ func (d *desktop) workspaceChatRows(ctx *n.Context, workspace string, expanded b
 		return strings.Compare(b.Key(), a.Key())
 	})
 	if !expanded {
-		d.compactSidebarChats(ctx, rows)
+		d.compactSidebarChats(ctx, rows, selection)
 		return
 	}
 	if !canLoad && !h.loaded && len(rows) == 0 {
@@ -433,7 +432,7 @@ func (d *desktop) workspaceChatRows(ctx *n.Context, workspace string, expanded b
 				n.Text(ctx, label).TextAlign(n.Center)
 			})
 		} else {
-			d.virtualSidebarChatRows(ctx, list, rows, !footer && len(rows) == 1)
+			d.virtualSidebarChatRows(ctx, list, rows, !footer && len(rows) == 1, selection)
 		}
 		if footer {
 			n.Row(ctx).FillWidth().AlignItems(n.Center).Children(func() {
@@ -466,9 +465,8 @@ func (d *desktop) workspaceChatRows(ctx *n.Context, workspace string, expanded b
 	})
 }
 
-func (d *desktop) sidebarChatRow(ctx *n.Context, item c.WorkspaceAgentSummary, compact, keepDepartureSlot bool) {
+func (d *desktop) sidebarChatRow(ctx *n.Context, item c.WorkspaceAgentSummary, compact, keepDepartureSlot, selected bool) {
 	t := d.theme
-	selected := d.sidebarChatSelected(item)
 	row := n.Row(ctx).Key(item.Key()).FillWidth().Height(28).Radius(10).AlignItems(n.Center)
 	if fx := d.sidebarChatActions.pending[item.Key()]; fx != nil {
 		elapsed := float32(time.Since(fx.began).Seconds())
@@ -502,7 +500,7 @@ func (d *desktop) sidebarChatRow(ctx *n.Context, item c.WorkspaceAgentSummary, c
 	row.Children(func() {
 		canArchive := !compact && item.CanArchive != nil && *item.CanArchive
 		showArchive := canArchive && (row.Hovered() || row.FocusWithin())
-		button := t.SidebarMenuButton(ctx, item.Title, selected, d.sidebarMutationBusy(), func() {
+		button := t.SidebarMenuButton(ctx, item.Title, selected, false, func() {
 			d.sidebarChatMark(ctx, item, true)
 			if !compact {
 				n.Text(ctx, item.Title).Grow(1).MinWidth(0).SingleLine()
@@ -522,13 +520,13 @@ func (d *desktop) sidebarChatRow(ctx *n.Context, item c.WorkspaceAgentSummary, c
 					d.sidebarAgentActivity(ctx, d.sidebarVisibleActivity(item), false)
 				})
 			}
-		}).Grow(1).Width(0).Height(28).FontWeight(400).Padding(0, 6, 0, 10)
+		}).Disabled(d.workspaceUnavailable(item.WorkspaceID)).Grow(1).Width(0).Height(28).FontWeight(400).Padding(0, 6, 0, 10)
 		if !selected && !row.Hovered() {
 			button.TextColor(t.Tokens.Color("muted-foreground"))
 		}
 		archive := false
 		if canArchive {
-			archiveButton := t.Button(ctx, u.ButtonOptions{Label: d.tr.NavigationArchiveChat(), Variant: u.ButtonGhost, Size: "icon", Disabled: d.sidebarMutationBusy(), Children: func() {
+			archiveButton := t.Button(ctx, u.ButtonOptions{Label: d.tr.NavigationArchiveChat(), Variant: u.ButtonGhost, Size: "icon", Disabled: d.sidebarAgentActionPending(item), Children: func() {
 				n.Icon(ctx, icons.Get("Archive02Icon", false)).Size(14, 14)
 			}}).Absolute().Right(4).Top(2).Size(24, 24)
 			visible := showArchive || archiveButton.FocusVisible()
@@ -557,7 +555,7 @@ func (d *desktop) sidebarChatRow(ctx *n.Context, item c.WorkspaceAgentSummary, c
 
 // virtualSidebarChatRows shares the main Sidebar viewport; invisible history
 // uses spans so scrolling a Workspace never introduces a nested scroll area.
-func (d *desktop) virtualSidebarChatRows(ctx *n.Context, list n.Element, rows []c.WorkspaceAgentSummary, keepDepartureSlot bool) {
+func (d *desktop) virtualSidebarChatRows(ctx *n.Context, list n.Element, rows []c.WorkspaceAgentSummary, keepDepartureSlot bool, selection sidebarAgentSelection) {
 	s := &d.sidebarChats
 	bounds, view := list.Bounds(), s.viewport
 	prior := n.Local(list, "history-anchor", func() sidebarHistoryAnchor { return sidebarHistoryAnchor{} })
@@ -591,27 +589,39 @@ func (d *desktop) virtualSidebarChatRows(ctx *n.Context, list n.Element, rows []
 			count++
 		} else {
 			flush()
-			d.sidebarChatRow(ctx, item, false, keepDepartureSlot)
+			d.sidebarChatRow(ctx, item, false, keepDepartureSlot, selection.matches(item))
 		}
 		y += pitch
 	}
 	flush()
 }
 
-func (d *desktop) sidebarChatSelected(item c.WorkspaceAgentSummary) bool {
-	session := d.data.Session
+type sidebarAgentSelection struct{ workspace, tab, kind, thread string }
+
+// Resolve the presented resource once so sorting and painting rows can share it.
+func sidebarSelection(session *c.WorkspaceSession) sidebarAgentSelection {
 	active := mainWorkspaceActiveTab(session)
-	if active == nil || session.WorkspaceID != item.WorkspaceID || item.TabID == nil || *active != *item.TabID {
-		return false
+	if active == nil {
+		return sidebarAgentSelection{}
 	}
-	return slices.ContainsFunc(session.Tabs, func(tab c.WorkspaceTab) bool {
-		if item.Kind == "terminal" {
-			terminal, ok := tab.(*c.TerminalTab)
-			return ok && terminal.ID == *item.TabID
+	for _, item := range session.Tabs {
+		if item.TabIdentity().ID != *active {
+			continue
 		}
-		chat, ok := tab.(*c.ChatTab)
-		return ok && chat.ID == *item.TabID && chat.ThreadID == item.ThreadID
-	})
+		switch tab := item.(type) {
+		case *c.TerminalTab:
+			return sidebarAgentSelection{workspace: session.WorkspaceID, tab: tab.ID, kind: "terminal"}
+		case *c.ChatTab:
+			return sidebarAgentSelection{workspace: session.WorkspaceID, tab: tab.ID, kind: "chat", thread: tab.ThreadID}
+		}
+		break
+	}
+	return sidebarAgentSelection{}
+}
+
+func (s sidebarAgentSelection) matches(item c.WorkspaceAgentSummary) bool {
+	return s.kind != "" && s.workspace == item.WorkspaceID && item.TabID != nil && s.tab == *item.TabID &&
+		s.kind == item.Kind && (s.kind == "terminal" || s.thread == item.ThreadID)
 }
 
 func (d *desktop) sidebarChatMark(ctx *n.Context, item c.WorkspaceAgentSummary, showSource bool) {
@@ -642,17 +652,18 @@ type sidebarCompactGroups struct {
 	overflow string
 }
 
-func (d *desktop) compactSidebarChats(ctx *n.Context, rows []c.WorkspaceAgentSummary) {
+func (d *desktop) compactSidebarChats(ctx *n.Context, rows []c.WorkspaceAgentSummary, selection sidebarAgentSelection) {
 	if len(rows) == 0 {
 		return
 	}
 	t := d.theme
 	ordered := slices.Clone(rows)
 	slices.SortStableFunc(ordered, func(a, b c.WorkspaceAgentSummary) int {
-		if d.sidebarChatSelected(a) == d.sidebarChatSelected(b) {
+		selected := selection.matches(a)
+		if selected == selection.matches(b) {
 			return 0
 		}
-		if d.sidebarChatSelected(a) {
+		if selected {
 			return -1
 		}
 		return 1
@@ -706,8 +717,9 @@ func (d *desktop) compactSidebarChats(ctx *n.Context, rows []c.WorkspaceAgentSum
 					d.sidebarAgentActivity(ctx, indicator, false)
 					n.Row(ctx).Gap(-4).AlignItems(n.Center).Children(func() {
 						for _, item := range entries[:min(3, len(entries))] {
-							b := t.SidebarMenuButton(ctx.Key(item.Key()), item.Title, d.sidebarChatSelected(item), false, func() { d.sidebarChatMark(ctx, item, true) }).Size(24, 24).Padding(0).Justify(n.Center).Radius(4)
-							if !d.sidebarChatSelected(item) && !b.Hovered() {
+							selected := selection.matches(item)
+							b := t.SidebarMenuButton(ctx.Key(item.Key()), item.Title, selected, false, func() { d.sidebarChatMark(ctx, item, true) }).Size(24, 24).Padding(0).Justify(n.Center).Radius(4)
+							if !selected && !b.Hovered() {
 								b.Background(t.Tokens.Color("sidebar"))
 							}
 							b.Border(1, t.Tokens.Color("border"))
@@ -731,7 +743,7 @@ func (d *desktop) compactSidebarChats(ctx *n.Context, rows []c.WorkspaceAgentSum
 								n.Scroll(ctx).FillWidth().MaxHeight(308).Children(func() {
 									n.Column(ctx).FillWidth().Gap(2).Children(func() {
 										for _, item := range entries {
-											d.sidebarChatRow(ctx, item, false, false)
+											d.sidebarChatRow(ctx, item, false, false, selection.matches(item))
 										}
 									})
 								})

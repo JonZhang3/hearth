@@ -20,7 +20,8 @@ import (
 type archivedSettings struct {
 	items                    []c.ArchivedChat
 	failures                 []c.ArchivedChatHostFailure
-	active, loading, busy    bool
+	active, loading          bool
+	pending                  map[string]bool
 	generation               uint64
 	query, project, provider string
 	err                      error
@@ -71,9 +72,7 @@ func (d *desktop) archivedSettingsPage(ctx *n.Context, windowWidth float32) {
 		if s.menus == nil {
 			s.menus = map[[2]string]*u.ContextMenuState{}
 		}
-		if !s.busy {
-			d.loadArchivedChats()
-		}
+		d.loadArchivedChats()
 	}
 	n.Column(ctx).FillWidth().MinWidth(0).Gap(32).Children(func() {
 		n.Row(ctx).FillWidth().Wrap().Gap(16).AlignItems(n.Center).Justify(n.SpaceBetween).Children(func() {
@@ -84,7 +83,7 @@ func (d *desktop) archivedSettingsPage(ctx *n.Context, windowWidth float32) {
 				d.settings.reveal = ""
 			}
 			if t.Button(ctx, u.ButtonOptions{Label: tr.SettingsArchiveDeleteAll(), Size: "sm", Variant: u.ButtonDestructive,
-				Disabled: s.busy || s.loading || s.err != nil || len(s.failures) > 0 || len(s.items) == 0, Children: func() {
+				Disabled: s.anyPending(s.items) || s.loading || s.err != nil || len(s.failures) > 0 || len(s.items) == 0, Children: func() {
 					n.Icon(ctx, icons.Get("Delete02Icon", false)).Size(14, 14)
 					n.Text(ctx, tr.SettingsArchiveDeleteAll())
 				}}).Clicked() {
@@ -229,7 +228,7 @@ func (d *desktop) archiveGroupMenu(ctx *n.Context, key [2]string, label string, 
 		menu = &u.ContextMenuState{AlignEnd: true}
 		s.menus[key] = menu
 	}
-	disabled := s.busy || s.loading || s.err != nil || d.archiveProjectIncomplete(key[0])
+	disabled := s.anyPending(rows) || s.err != nil || d.archiveProjectIncomplete(key[0]) || s.loading
 	button := t.Button(ctx.Key(key), u.ButtonOptions{Label: tr.SettingsArchiveActions(), Variant: u.ButtonGhost, Size: "icon-sm", Disabled: disabled, Expanded: menu.Open, Children: func() {
 		n.Icon(ctx, icons.Get("MoreHorizontalIcon", false)).Size(14, 14)
 	}})
@@ -255,33 +254,59 @@ func (d *desktop) archiveChatRow(ctx *n.Context, row c.ArchivedChat) {
 			}
 			n.Text(ctx, row.WorkspaceName+" · "+date).FillWidth().FontSize(t.UIFontSize - 2).FontFeatures("tnum").TextColor(t.Tokens.Color("muted-foreground"))
 		})
-		if t.Button(ctx, u.ButtonOptions{Label: tr.SettingsArchiveDeleteOne(), Variant: u.ButtonGhost, Size: "icon", Disabled: s.busy, Children: func() {
+		if t.Button(ctx, u.ButtonOptions{Label: tr.SettingsArchiveDeleteOne(), Variant: u.ButtonGhost, Size: "icon", Disabled: s.pending[row.Thread.ID], Children: func() {
 			n.Icon(ctx, icons.Get("Delete02Icon", false)).Size(14, 14)
 		}}).Clicked() {
 			s.requestDelete(row.Thread.Title, []c.ArchivedChat{row})
 		}
-		if t.Button(ctx, u.ButtonOptions{Label: tr.SettingsArchiveRestore(), Variant: u.ButtonSecondary, Size: "sm", Disabled: s.busy}).Clicked() {
+		if t.Button(ctx, u.ButtonOptions{Label: tr.SettingsArchiveRestore(), Variant: u.ButtonSecondary, Size: "sm", Disabled: s.pending[row.Thread.ID]}).Clicked() {
 			d.restoreArchivedChat(row)
 		}
 	})
+}
+
+func (s *archivedSettings) anyPending(rows []c.ArchivedChat) bool {
+	return slices.ContainsFunc(rows, func(row c.ArchivedChat) bool { return s.pending[row.Thread.ID] })
+}
+
+func (s *archivedSettings) beginMutation(rows []c.ArchivedChat) bool {
+	if len(rows) == 0 || s.anyPending(rows) {
+		return false
+	}
+	if s.pending == nil {
+		s.pending = make(map[string]bool)
+	}
+	for _, row := range rows {
+		s.pending[row.Thread.ID] = true
+	}
+	return true
 }
 
 func (s *archivedSettings) requestDelete(label string, rows []c.ArchivedChat) {
 	s.deleteLabel, s.deleteRows, s.deleteOpen = label, slices.Clone(rows), true
 }
 
+func (s *archivedSettings) beginDelete() []c.ArchivedChat {
+	rows := s.deleteRows
+	if !s.deleteOpen || !s.beginMutation(rows) {
+		return nil
+	}
+	s.deleteOpen = false
+	return rows
+}
+
 func (d *desktop) archiveDeleteDialog(ctx *n.Context) {
 	s, t, tr := &d.archived, d.theme, d.tr
-	opts := u.AlertDialogOptions{Title: tr.SettingsArchiveDeleteTitle(), Description: tr.SettingsArchiveDeleteDescription(len(s.deleteRows), s.deleteLabel), AllowDismiss: func(u.DialogDismissReason) bool { return !s.busy }}
+	opts := u.AlertDialogOptions{Title: tr.SettingsArchiveDeleteTitle(), Description: tr.SettingsArchiveDeleteDescription(len(s.deleteRows), s.deleteLabel)}
 	t.AlertDialogContent(ctx, &s.dialog, &s.deleteOpen, opts, func(_ n.Element) {
 		t.AlertDialogHeader(ctx, opts, nil, func() {
 			t.AlertDialogTitle(ctx, opts.Title)
 			t.AlertDialogDescription(ctx, opts.Description)
 		})
 		t.AlertDialogFooter(ctx, opts).Children(func() {
-			t.AlertDialogCancel(ctx, &s.deleteOpen, opts, u.ButtonOptions{Label: tr.CommonCancel(), Disabled: s.busy})
-			if t.AlertDialogAction(ctx, &s.deleteOpen, opts, u.ButtonOptions{Label: tr.SettingsArchiveDeleteOne(), Disabled: s.busy}, true).Clicked() && !s.busy && len(s.deleteRows) > 0 {
-				d.deleteArchivedChats(s.deleteRows)
+			t.AlertDialogCancel(ctx, &s.deleteOpen, opts, u.ButtonOptions{Label: tr.CommonCancel()})
+			if t.AlertDialogAction(ctx, &s.deleteOpen, opts, u.ButtonOptions{Label: tr.SettingsArchiveDeleteOne(), Disabled: !s.deleteOpen || s.anyPending(s.deleteRows)}, true).Clicked() {
+				d.deleteArchivedChats()
 			}
 		})
 	})
@@ -299,7 +324,7 @@ func (d *desktop) archiveLoadStatus(ctx *n.Context) {
 				}
 			})
 		}, Action: func() {
-			if t.Button(ctx, u.ButtonOptions{Label: tr.CommonRefresh(), Variant: u.ButtonGhost, Disabled: s.busy || s.loading}).Clicked() {
+			if t.Button(ctx, u.ButtonOptions{Label: tr.CommonRefresh(), Variant: u.ButtonGhost, Disabled: s.loading}).Clicked() {
 				d.loadArchivedChats()
 			}
 		}})
@@ -312,7 +337,7 @@ func (d *desktop) archiveLoadStatus(ctx *n.Context) {
 			}
 		})
 	}
-	if s.loading {
+	if s.loading && len(s.items) == 0 && len(s.failures) == 0 {
 		n.Text(ctx, tr.SettingsArchiveLoading()).TextColor(t.Tokens.Color("muted-foreground")).Role(n.RoleStatus)
 	}
 }
@@ -418,29 +443,38 @@ func (d *desktop) loadArchivedChats() {
 
 func (d *desktop) restoreArchivedChat(item c.ArchivedChat) {
 	s := &d.archived
-	s.busy = true
-	release := d.authorizeArchive([]c.ArchivedChat{item})
-	go func() {
-		_, err := d.client.ManageChat(context.Background(), c.ChatManageInput{Action: "restore", ThreadID: item.Thread.ID})
-		mygo.RunOnMain(func() {
-			release()
-			s.busy = false
-			if err != nil {
-				d.toasts.Show(u.ToastError, d.tr.UserError(err, "userErrors.chat"), u.ToastOptions{})
-			} else {
-				d.invalidateSidebarHistory(item.Thread.WorkspaceID)
-			}
-			if s.active && (err == nil || len(s.items) == 0) {
-				d.loadArchivedChats()
-			}
-			d.window.Invalidate()
-		})
-	}()
+	rows := []c.ArchivedChat{item}
+	if d.workspaceUnavailable(item.Thread.WorkspaceID) || !s.beginMutation(rows) {
+		return
+	}
+	release := d.authorizeArchive(rows)
+	d.enqueueWorkspaceOperation(item.Thread.WorkspaceID, func(ctx context.Context) (*c.WorkspaceSession, error) {
+		result, err := d.client.ManageChat(ctx, c.ChatManageInput{Action: "restore", ThreadID: item.Thread.ID})
+		if err != nil {
+			return nil, err
+		}
+		return result.WorkspaceSession, nil
+	}, func(err error) {
+		release()
+		delete(s.pending, item.Thread.ID)
+		if err != nil {
+			d.toasts.Show(u.ToastError, d.tr.UserError(err, "userErrors.chat"), u.ToastOptions{})
+		} else {
+			s.items = slices.DeleteFunc(s.items, func(row c.ArchivedChat) bool { return row.Thread.ID == item.Thread.ID })
+			d.invalidateSidebarHistory(item.Thread.WorkspaceID)
+		}
+		if s.active && (err == nil || len(s.items) == 0) {
+			d.loadArchivedChats()
+		}
+	})
 }
 
-func (d *desktop) deleteArchivedChats(rows []c.ArchivedChat) {
+func (d *desktop) deleteArchivedChats() {
 	s := &d.archived
-	s.busy = true
+	rows := s.beginDelete()
+	if rows == nil {
+		return
+	}
 	release := d.authorizeArchive(rows)
 	ids := make([]string, 0, len(rows))
 	for _, row := range rows {
@@ -451,10 +485,13 @@ func (d *desktop) deleteArchivedChats(rows []c.ArchivedChat) {
 		err := d.client.Request(context.Background(), "chat.archived.delete", c.ArchivedChatDeleteInput{ThreadIDs: ids}, &result)
 		mygo.RunOnMain(func() {
 			release()
-			s.busy, s.deleteOpen = false, false
+			for _, row := range rows {
+				delete(s.pending, row.Thread.ID)
+			}
 			if err != nil {
 				d.toasts.Show(u.ToastError, d.tr.UserError(err, "userErrors.chat"), u.ToastOptions{})
 			} else {
+				s.items = slices.DeleteFunc(s.items, func(row c.ArchivedChat) bool { return slices.Contains(result.Deleted, row.Thread.ID) })
 				if len(result.Failures) > 0 {
 					var messages []string
 					for _, f := range result.Failures {

@@ -321,23 +321,32 @@ func (d *desktop) explorerMutationLocked(workspace, p string) bool {
 	return false
 }
 
-// A rename or trash must not race an in-flight save to its old path.
-func (d *desktop) lockExplorerMutation(workspace, p string) ([]<-chan struct{}, func()) {
+// reserveExplorerMutation excludes overlapping changes to paths in a Workspace.
+func (d *desktop) reserveExplorerMutation(workspace, p string) func() {
 	if d.explorerMutationLocked(workspace, p) {
-		return nil, nil
+		return nil
 	}
 	if d.explorer.mutations == nil {
 		d.explorer.mutations = make(map[explorerMutation]bool)
 	}
 	key := explorerMutation{workspace, p}
 	d.explorer.mutations[key] = true
+	return func() { delete(d.explorer.mutations, key) }
+}
+
+// A rename or trash must not race an in-flight save to its old path.
+func (d *desktop) lockExplorerMutation(workspace, p string) ([]<-chan struct{}, func()) {
+	unlock := d.reserveExplorerMutation(workspace, p)
+	if unlock == nil {
+		return nil, nil
+	}
 	var waits []<-chan struct{}
 	for _, view := range d.explorer.files {
 		if view.saving && view.saveWorkspace == workspace && explorerPathWithin(view.savePath, p) {
 			waits = append(waits, view.saveDone)
 		}
 	}
-	return waits, func() { delete(d.explorer.mutations, key) }
+	return waits, unlock
 }
 
 func (d *desktop) explorerOpenInActions() []u.ContextMenuAction {

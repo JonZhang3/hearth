@@ -65,7 +65,7 @@ func (d *desktop) flushWorkspaceFileDrafts(workspace string) {
 	}
 }
 func (d *desktop) writeFileDraft(v *fileView) {
-	if d.fileClose.pending || v.persisting || v.draft.Revision == 0 || v.savedDraftRevision >= v.draftRevision {
+	if d.fileClose.pending && d.fileClose.application || d.queuedFileCloses[workspaceTabTarget{v.draft.WorkspaceID, v.draft.TabID}] || v.persisting || v.draft.Revision == 0 || v.savedDraftRevision >= v.draftRevision {
 		return
 	}
 	input := v.draft

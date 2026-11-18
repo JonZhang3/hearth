@@ -20,9 +20,9 @@ func (d *desktop) sidebarOrderActions(target c.SidebarTarget, region string) []u
 	list := app.SidebarSiblings(d.data.Projects, *d.sidebarState, target, region)
 	index := slices.Index(list, target)
 	return []u.ContextMenuAction{
-		{ID: "pin", Label: label, Icon: "PinIcon", Checked: &pinned, Disabled: d.busy},
-		{ID: "up", Label: d.tr.NavigationMoveUp(), Icon: "ArrowUp03Icon", Disabled: d.busy || index <= 0},
-		{ID: "down", Label: d.tr.NavigationMoveDown(), Icon: "ArrowDown03Icon", Disabled: d.busy || index < 0 || index >= len(list)-1},
+		{ID: "pin", Label: label, Icon: "PinIcon", Checked: &pinned, Disabled: d.projectMenu.ordering},
+		{ID: "up", Label: d.tr.NavigationMoveUp(), Icon: "ArrowUp03Icon", Disabled: d.projectMenu.ordering || index <= 0},
+		{ID: "down", Label: d.tr.NavigationMoveDown(), Icon: "ArrowDown03Icon", Disabled: d.projectMenu.ordering || index < 0 || index >= len(list)-1},
 	}
 }
 
@@ -103,7 +103,7 @@ func (d *desktop) sidebarDrop(ctx *n.Context, bounds, header n.Element, target c
 	if drop {
 		dragged = dropped
 	}
-	if d.busy || dragged.region != region || dragged.target == target {
+	if d.projectMenu.ordering || dragged.region != region || dragged.target == target {
 		return
 	}
 	b := bounds.Bounds()

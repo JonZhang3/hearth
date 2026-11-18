@@ -9,7 +9,6 @@ import (
 
 	u "github.com/JonZhang3/hearth/apps/desktop-native/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
-	"github.com/JonZhang3/hearth/internal/core"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/transfer"
@@ -43,11 +42,6 @@ func (d *desktop) openTerminalWorkspaceTarget(target c.NativeTerminalLink) {
 		return
 	}
 	if target.Kind == "directory" || target.Kind == "workspace" {
-		next, err := core.OpenWorkspaceSidebarTool(d.data.Session, "file-explorer")
-		if err != nil {
-			d.chatLinkError(err)
-			return
-		}
 		v := d.explorerView()
 		if target.Kind == "directory" {
 			d.loadExplorerDirectory(v, "", false)
@@ -63,7 +57,7 @@ func (d *desktop) openTerminalWorkspaceTarget(target c.NativeTerminalLink) {
 			}
 			v.dirty = true
 		}
-		d.saveChatWorkspace(next)
+		d.openWorkspaceTool(target.WorkspaceID, "file-explorer")
 	}
 }
 
@@ -101,12 +95,12 @@ func (d *desktop) terminalMenu(ctx *n.Context, trigger n.Element, tab *c.Termina
 			actions = append(actions, u.ContextMenuAction{ID: "openLink", Label: d.tr.TerminalOpenLink(), Icon: "LinkSquare01Icon"})
 		}
 		actions = append(actions,
-			u.ContextMenuAction{ID: "directory", Label: d.tr.ProjectAddSelectDirectory(), Icon: "Folder01Icon", Disabled: !d.canCreateTerminal() || d.busy},
+			u.ContextMenuAction{ID: "directory", Label: d.tr.ProjectAddSelectDirectory(), Icon: "Folder01Icon", Disabled: !d.canCreateTerminal()},
 			u.ContextMenuAction{ID: "interrupt", Label: "Interrupt (SIGINT)", Icon: "StopCircleIcon", Disabled: view.exited},
 		)
 		if view.window == nil {
 			actions = append(actions, u.ContextMenuAction{ID: "detach", Label: d.tr.DetachedOpen(), Icon: "LinkSquare01Icon"},
-				u.ContextMenuAction{ID: "terminateAll", Label: d.tr.ResourcesActionsTerminate(), Icon: "StopCircleIcon", Disabled: d.busy || d.terminalClose.open, Destructive: true})
+				u.ContextMenuAction{ID: "terminateAll", Label: d.tr.ResourcesActionsTerminate(), Icon: "StopCircleIcon", Disabled: d.terminalClose.inventoryBusy || d.terminalClose.open || len(d.terminatingTerminals) != 0, Destructive: true})
 		} else {
 			actions = append(actions, u.ContextMenuAction{ID: "return", Label: d.tr.DetachedReturnToMain(), Icon: "ArrowLeft01Icon"})
 		}
@@ -147,18 +141,21 @@ func (d *desktop) terminalMenu(ctx *n.Context, trigger n.Element, tab *c.Termina
 }
 
 func (d *desktop) confirmTerminalInventory() {
-	d.busy = true
+	if d.terminalClose.inventoryBusy || len(d.terminatingTerminals) != 0 {
+		return
+	}
+	d.terminalClose.inventoryBusy = true
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		var targets []c.NativeTerminalTarget
 		err := d.client.Request(ctx, "nativeTerminal.inventory", struct{}{}, &targets)
 		mygo.RunOnMain(func() {
-			d.busy = false
+			d.terminalClose.inventoryBusy = false
 			if err != nil {
 				d.chatLinkError(err)
 			} else if len(targets) > 0 {
-				d.terminalClose.targets, d.terminalClose.processes, d.terminalClose.open = targets, nil, true
+				d.terminalClose.queue = append(d.terminalClose.queue, terminalCloseRequest{targets: targets})
 			}
 			d.window.Invalidate()
 		})
@@ -166,47 +163,68 @@ func (d *desktop) confirmTerminalInventory() {
 }
 
 func (d *desktop) terminateTerminalInventory(targets []c.NativeTerminalTarget) {
-	d.busy = true
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
-		defer cancel()
+	if len(targets) == 0 || len(d.terminatingTerminals) != 0 {
+		return
+	}
+	byWorkspace := make(map[string][]c.NativeTerminalTarget)
+	d.terminatingTerminals = make(map[workspaceTabTarget]bool)
+	var failed []string
+	for _, target := range targets {
+		if d.workspaceUnavailable(target.WorkspaceID) {
+			failed = append(failed, terminalTerminationName(target))
+			continue
+		}
+		// The Workspace queue lets an earlier single-tab check finish first.
+		// Batch confirmation still covers its target, including running tasks.
+		d.terminatingTerminals[workspaceTabTarget{target.WorkspaceID, target.TabID}] = true
+		byWorkspace[target.WorkspaceID] = append(byWorkspace[target.WorkspaceID], target)
+	}
+	d.terminalClose.queue = slices.DeleteFunc(d.terminalClose.queue, func(request terminalCloseRequest) bool {
+		return d.terminatingTerminals[workspaceTabTarget{request.workspaceID, request.tabID}]
+	})
+	pending, count := len(byWorkspace), 0
+	showResult := func() {
+		if len(failed) > 0 {
+			d.toasts.Show(u.ToastError, d.tr.ResourcesActionsPartial(count, strings.Join(failed, ", ")), u.ToastOptions{})
+		} else {
+			d.toasts.Show(u.ToastSuccess, d.tr.ResourcesActionsTerminated(count), u.ToastOptions{})
+		}
+	}
+	if pending == 0 {
+		showResult()
+	}
+	for workspace, owned := range byWorkspace {
 		var results []c.NativeTerminalTermination
-		err := d.client.Request(ctx, "nativeTerminal.terminate", c.NativeTerminalRequest{Targets: targets}, &results)
-		mygo.RunOnMain(func() {
-			d.busy = false
-			if err != nil {
-				d.chatLinkError(err)
-				return
-			}
-			failed := []string{}
-			var next *c.WorkspaceSession
-			if d.data != nil {
-				next = d.data.Session
-			}
-			for _, result := range results {
-				if result.Error != "" {
-					failed = append(failed, result.Title)
+		d.enqueueWorkspaceOperation(workspace, func(ctx context.Context) (*c.WorkspaceSession, error) {
+			requestCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
+			defer cancel()
+			return nil, d.client.Request(requestCtx, "nativeTerminal.terminate", c.NativeTerminalRequest{Targets: owned}, &results)
+		}, func(error) {
+			var retired []string
+			for _, target := range owned {
+				delete(d.terminatingTerminals, workspaceTabTarget{target.WorkspaceID, target.TabID})
+				i := slices.IndexFunc(results, func(result c.NativeTerminalTermination) bool { return result.TabID == target.TabID })
+				if i < 0 || results[i].Error != "" {
+					failed = append(failed, terminalTerminationName(target))
 					continue
 				}
-				d.releaseTerminalView(result.TabID)
-				if next != nil && next.WorkspaceID == result.WorkspaceID {
-					if changed, _ := core.RemoveWorkspaceTabFromSession(next, result.TabID); changed != nil {
-						next = changed
-					}
-				}
+				retired = append(retired, target.TabID)
+				count++
 			}
-			if d.data != nil && next != nil {
-				d.data.Session = next
+			d.applyTerminalRetirements(workspace, retired)
+			pending--
+			if pending == 0 {
+				showResult()
 			}
-			count := len(results) - len(failed)
-			if len(failed) > 0 {
-				d.toasts.Show(u.ToastError, d.tr.ResourcesActionsPartial(count, strings.Join(failed, ", ")), u.ToastOptions{})
-			} else {
-				d.toasts.Show(u.ToastSuccess, d.tr.ResourcesActionsTerminated(count), u.ToastOptions{})
-			}
-			d.window.Invalidate()
 		})
-	}()
+	}
+}
+
+func terminalTerminationName(target c.NativeTerminalTarget) string {
+	if target.Title != "" {
+		return target.Title
+	}
+	return target.TabID
 }
 
 func (d *desktop) finishTerminalsBeforeClose() bool {

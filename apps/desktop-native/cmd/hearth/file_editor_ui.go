@@ -191,13 +191,19 @@ func (d *desktop) fileSource(ctx *n.Context, tab *c.FileTab, v *fileView) {
 	if input.Focused() && !d.settings.open {
 		d.explorer.autoSave.rendered = v
 	}
-	if v.code.Buffer.Version() != v.codeVersion {
-		v.codeVersion = v.code.Buffer.Version()
-		v.content = v.code.Buffer.String()
-		d.persistFileDraft(tab, v)
-		d.scheduleFileAutoSave(v)
-	}
+	d.captureFileEditorDraft(tab, v)
 	if input.Shortcut(n.Super, n.KeyS) {
 		d.saveFile(tab, v)
 	}
+}
+
+// Capture the editor buffer before deciding whether a file can be closed.
+func (d *desktop) captureFileEditorDraft(tab *c.FileTab, v *fileView) {
+	if v == nil || v.code == nil || tab.ExternalPath != nil || v.code.Buffer.Version() == v.codeVersion {
+		return
+	}
+	v.codeVersion = v.code.Buffer.Version()
+	v.content = v.code.Buffer.String()
+	d.persistFileDraft(tab, v)
+	d.scheduleFileAutoSave(v)
 }

@@ -15,7 +15,6 @@ import (
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/icons"
 	u "github.com/JonZhang3/hearth/apps/desktop-native/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
-	"github.com/JonZhang3/hearth/internal/core"
 	"github.com/egoist/mygo"
 	n "github.com/egoist/mygo/ui"
 )
@@ -431,12 +430,7 @@ func (d *desktop) chatInlineLinkContent(ctx *n.Context, link n.Element, label st
 
 func (d *desktop) openChatRemoteDirectory(relative string) {
 	view := d.explorerView()
-	if view == nil || d.busy {
-		return
-	}
-	next, err := core.OpenWorkspaceSidebarTool(d.data.Session, "file-explorer")
-	if err != nil {
-		d.chatLinkError(err)
+	if view == nil || d.workspaceUnavailable(view.workspace) {
 		return
 	}
 	if relative != "" {
@@ -448,5 +442,5 @@ func (d *desktop) openChatRemoteDirectory(relative string) {
 			}
 		}
 	}
-	d.saveChatWorkspace(next)
+	d.openWorkspaceTool(view.workspace, "file-explorer")
 }

@@ -179,35 +179,30 @@ func (d *desktop) loadProviderHistoryPreview(row c.ProviderHistorySession) {
 
 func (d *desktop) importSelectedProviderHistory(row c.ProviderHistorySession) {
 	state := &d.providerHistoryDialog
-	if state.importing {
+	if state.importing || d.workspaceUnavailable(state.workspace) {
 		return
 	}
 	state.importing, state.importingKey, state.err = true, providerHistoryUIKey(row), nil
 	input := c.ProviderHistoryRequest{WorkspaceID: state.workspace, ProviderInstanceID: row.ProviderInstanceID,
 		SessionKey: row.SessionKey, TargetGroupID: state.group, TabID: uuid.NewString()}
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	var result c.ChatTabCreateResult
+	d.enqueueWorkspaceOperation(state.workspace, func(ctx context.Context) (*c.WorkspaceSession, error) {
+		ctx, cancel := context.WithTimeout(ctx, 40*time.Second)
 		defer cancel()
-		var result c.ChatTabCreateResult
 		err := d.client.Request(ctx, "chat.providerHistory.import", input, &result)
-		mygo.RunOnMain(func() {
-			state.importing, state.importingKey, state.err = false, "", err
-			if err == nil {
-				state.open = false
-				if view := d.chat.views[result.Snapshot.Thread.ID]; view != nil {
-					d.acceptChat(view, result.Snapshot)
-				} else {
-					view = &chatView{}
-					d.chat.views[result.Snapshot.Thread.ID] = view
-					d.acceptChat(view, result.Snapshot)
-				}
-				if d.data != nil && d.data.Session != nil && d.data.Session.WorkspaceID == result.WorkspaceSession.WorkspaceID {
-					d.data.Session = result.WorkspaceSession
-				}
+		return result.WorkspaceSession, err
+	}, func(err error) {
+		state.importing, state.importingKey, state.err = false, "", err
+		if err == nil {
+			state.open = false
+			view := d.chat.views[result.Snapshot.Thread.ID]
+			if view == nil {
+				view = &chatView{}
+				d.chat.views[result.Snapshot.Thread.ID] = view
 			}
-			d.window.Invalidate()
-		})
-	}()
+			d.acceptChat(view, result.Snapshot)
+		}
+	})
 }
 
 func (d *desktop) renderProviderHistoryDialog(ctx *n.Context) {

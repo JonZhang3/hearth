@@ -33,7 +33,7 @@ type quickOpenItem struct {
 
 func (d *desktop) openQuickOpen() {
 	s := &d.quickOpen
-	if s.open || d.palette || d.busy {
+	if s.open || d.palette || d.runtimeRecovering {
 		return
 	}
 	s.open, s.query = true, ""
@@ -285,10 +285,8 @@ func (d *desktop) closeQuickOpenSettings(ctx *n.Context) {
 
 func (d *desktop) quickOpenTool(ctx *n.Context, tool string) {
 	d.closeQuickOpenSettings(ctx)
-	if d.data.Session != nil && !d.busy {
-		if next, err := core.OpenWorkspaceSidebarTool(d.data.Session, tool); err == nil {
-			d.saveChatWorkspace(next)
-		}
+	if d.data.Session != nil {
+		d.openWorkspaceTool(d.data.Session.WorkspaceID, tool)
 	}
 }
 

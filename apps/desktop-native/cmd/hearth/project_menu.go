@@ -14,18 +14,20 @@ import (
 )
 
 type projectMenuState struct {
-	menus        map[string]*u.ContextMenuState
-	id, region   string
-	focusProject string
-	open         bool
-	editOpen     bool
-	editID, name string
-	icon         c.ProjectIconPreference
-	editDialog   u.DialogState
-	iconPicker   u.ProjectIconPickerState
+	menus              map[string]*u.ContextMenuState
+	id, region         string
+	focusProject       string
+	open               bool
+	editOpen, editBusy bool
+	ordering           bool
+	editID, name       string
+	icon               c.ProjectIconPreference
+	editDialog         u.DialogState
+	iconPicker         u.ProjectIconPickerState
 }
 
 func (d *desktop) projectRows(ctx *n.Context) {
+	selection := sidebarSelection(d.presentedWorkspaceSession())
 	pinned := map[string]bool{}
 	for _, pin := range d.sidebarState.Pins {
 		if pin.Target.Kind == "project" {
@@ -43,13 +45,13 @@ func (d *desktop) projectRows(ctx *n.Context) {
 						if previousProject {
 							d.projectDivider(ctx.Key("pins-divider:" + project.Project.ID))
 						}
-						d.projectRow(ctx, project, "pins")
+						d.projectRow(ctx, project, "pins", selection)
 						previousProject = true
 					}
 					if pin.Target.Kind == "workspace" {
 						for _, workspace := range project.Workspaces {
 							if workspace.ID == pin.Target.ID {
-								d.workspaceRow(ctx, project, workspace, "pins")
+								d.workspaceRow(ctx, project, workspace, "pins", selection)
 								previousProject = false
 							}
 						}
@@ -61,7 +63,7 @@ func (d *desktop) projectRows(ctx *n.Context) {
 
 	n.Row(ctx).FillWidth().AlignItems(n.Center).Children(func() {
 		n.Box(ctx).Grow(1).Children(func() { d.theme.SidebarGroupLabel(ctx, d.tr.NavigationProjects()) })
-		if d.theme.Button(ctx, u.ButtonOptions{Label: d.tr.NavigationAddProject(), Variant: u.ButtonGhost, Size: "icon-sm", Disabled: d.sidebarMutationBusy(), Children: func() { n.Icon(ctx, icons.Get("FolderAddIcon", false)).Size(16, 16) }}).Clicked() {
+		if d.theme.Button(ctx, u.ButtonOptions{Label: d.tr.NavigationAddProject(), Variant: u.ButtonGhost, Size: "icon-sm", Disabled: d.projectAddBlocked(), Children: func() { n.Icon(ctx, icons.Get("FolderAddIcon", false)).Size(16, 16) }}).Clicked() {
 			d.openProject()
 		}
 	})
@@ -78,7 +80,7 @@ func (d *desktop) projectRows(ctx *n.Context) {
 		if previousProject {
 			d.projectDivider(ctx.Key("tree-divider:" + p.Project.ID))
 		}
-		d.projectRow(ctx, p, "tree")
+		d.projectRow(ctx, p, "tree", selection)
 		previousProject = true
 	}
 	if d.sidebarChats.snapshotLoading || d.sidebarChats.snapshotErr != nil {
@@ -101,7 +103,7 @@ func (d *desktop) projectDivider(ctx *n.Context) {
 		Background(d.theme.Tokens.Color("edge")).IgnoreInput(true).AccessHidden(true)
 }
 
-func (d *desktop) projectRow(ctx *n.Context, p c.ProjectWithWorkspaces, region string) {
+func (d *desktop) projectRow(ctx *n.Context, p c.ProjectWithWorkspaces, region string, selection sidebarAgentSelection) {
 	t, tr := d.theme, d.tr
 	workspaces := app.OrderByIDs(p.Workspaces, d.sidebarState.WorkspaceOrders[p.Project.ID], func(w c.Workspace) string { return w.ID })
 	workspaces = slices.DeleteFunc(workspaces, func(w c.Workspace) bool {
@@ -149,12 +151,12 @@ func (d *desktop) projectRow(ctx *n.Context, p c.ProjectWithWorkspaces, region s
 					if p.Project.VCS != "git" {
 						label = tr.NavigationWorkspaceRequiresGit()
 					}
-					create = t.Button(ctx, u.ButtonOptions{Label: tr.NavigationCreateWorkspace(), Variant: u.ButtonGhost, Size: "icon-sm", Disabled: d.sidebarMutationBusy(), Children: func() { n.Icon(ctx, icons.Get("Add01Icon", false)).Size(14, 14) }}).FocusRingOffset(-2)
+					create = t.Button(ctx, u.ButtonOptions{Label: tr.NavigationCreateWorkspace(), Variant: u.ButtonGhost, Size: "icon-sm", Children: func() { n.Icon(ctx, icons.Get("Add01Icon", false)).Size(14, 14) }}).FocusRingOffset(-2)
 					if p.Project.VCS != "git" {
 						create.AccessDisabled(true).Opacity(.5)
 					}
 					t.TooltipWithOptions(ctx, create, label, tip)
-					if create.Clicked() && p.Project.VCS == "git" && !d.busy {
+					if create.Clicked() && p.Project.VCS == "git" && !d.projectMutationPending(p.Project.ID) {
 						d.openWorkspaceCreate(p)
 					}
 				}
@@ -196,7 +198,7 @@ func (d *desktop) projectRow(ctx *n.Context, p c.ProjectWithWorkspaces, region s
 			t.SidebarDisclosure(ctx, disclosure, !d.collapsed[p.Project.ID], func() {
 				n.Column(ctx).FillWidth().Padding(0, 0, 0, 6).Gap(2).Children(func() {
 					for _, w := range workspaces {
-						d.workspaceRow(ctx, p, w, "tree")
+						d.workspaceRow(ctx, p, w, "tree", selection)
 					}
 				})
 			})
@@ -219,11 +221,11 @@ func (d *desktop) renderProjectMenu(ctx *n.Context, trigger n.Element, p c.Proje
 	actions := []u.ContextMenuAction{
 		{IconActions: d.sidebarOrderActions(target, region)},
 		{},
-		{ID: "script", Label: tr.ScriptsAdd(), Icon: "Add01Icon", Disabled: d.busy},
-		{ID: "edit", Label: tr.NavigationEditProject(), Icon: "Edit02Icon", Disabled: d.busy},
-		{ID: "ssh", Label: tr.SshBindProject(), Icon: "FolderCloudIcon", Disabled: d.busy},
+		{ID: "script", Label: tr.ScriptsAdd(), Icon: "Add01Icon", Disabled: d.projectMutationPending(p.Project.ID)},
+		{ID: "edit", Label: tr.NavigationEditProject(), Icon: "Edit02Icon", Disabled: d.projectMutationPending(p.Project.ID)},
+		{ID: "ssh", Label: tr.SshBindProject(), Icon: "FolderCloudIcon", Disabled: d.projectMutationPending(p.Project.ID)},
 		{},
-		{ID: "remove", Label: tr.NavigationRemoveProject(), Icon: "Delete02Icon", Destructive: true, Disabled: d.busy},
+		{ID: "remove", Label: tr.NavigationRemoveProject(), Icon: "Delete02Icon", Destructive: true, Disabled: d.projectMutationPending(p.Project.ID)},
 	}
 	action := t.ContextMenu(ctx, menu, trigger, actions)
 	if menu.Open || action != "" || s.id == p.Project.ID && s.region == region {
@@ -251,10 +253,10 @@ func (d *desktop) renderProjectMenu(ctx *n.Context, trigger n.Element, p c.Proje
 	}
 }
 func (d *desktop) mutateSidebar(target c.SidebarTarget, run func() (*c.SidebarState, error)) {
-	if d.busy {
+	if d.projectMenu.ordering {
 		return
 	}
-	d.busy = true
+	d.projectMenu.ordering = true
 	d.failure = ""
 	go func() {
 		state, err := run()
@@ -262,7 +264,7 @@ func (d *desktop) mutateSidebar(target c.SidebarTarget, run func() (*c.SidebarSt
 			state, err = d.client.GetSidebarState(context.Background())
 		}
 		mygo.RunOnMain(func() {
-			d.busy = false
+			d.projectMenu.ordering = false
 			if err != nil {
 				d.failure = err.Error()
 			} else {
@@ -285,12 +287,12 @@ func (d *desktop) projectDialogs(ctx *n.Context) {
 	for _, menu := range s.menus {
 		t.ContextMenuExit(ctx, menu)
 	}
-	t.DialogContent(ctx, &s.editDialog, &s.editOpen, u.DialogOptions{Title: tr.NavigationEditProject(), CloseLabel: tr.CommonClose(), AllowDismiss: func(u.DialogDismissReason) bool { return !d.busy && !s.iconPicker.Open }}, func(n.Element) {
+	t.DialogContent(ctx, &s.editDialog, &s.editOpen, u.DialogOptions{Title: tr.NavigationEditProject(), CloseLabel: tr.CommonClose(), AllowDismiss: func(u.DialogDismissReason) bool { return !s.editBusy && !s.iconPicker.Open }}, func(n.Element) {
 		t.DialogTitle(ctx, tr.NavigationEditProject())
 		var input n.Element
-		t.InputGroup(ctx, u.InputGroupOptions{Label: tr.NavigationProjectName(), Disabled: d.busy}, func(group *u.InputGroupContent) {
+		t.InputGroup(ctx, u.InputGroupOptions{Label: tr.NavigationProjectName(), Disabled: s.editBusy}, func(group *u.InputGroupContent) {
 			group.Addon(u.InlineStart, func() {
-				t.ProjectIconPicker(ctx, &s.iconPicker, &s.icon, tr, d.busy, func() {
+				t.ProjectIconPicker(ctx, &s.iconPicker, &s.icon, tr, s.editBusy, func() {
 					d.projectMark(ctx, s.editID, s.icon, false)
 				})
 			}).PaddingEnd(0)
@@ -301,9 +303,9 @@ func (d *desktop) projectDialogs(ctx *n.Context) {
 		}
 		save := false
 		t.DialogFooter(ctx).Children(func() {
-			save = t.Button(ctx, u.ButtonOptions{Label: tr.WorkspaceSave(), Disabled: d.busy || strings.TrimSpace(s.name) == ""}).Clicked()
+			save = t.Button(ctx, u.ButtonOptions{Label: tr.WorkspaceSave(), Disabled: s.editBusy || strings.TrimSpace(s.name) == ""}).Clicked()
 		})
-		if (save || input.Submitted()) && !d.busy && strings.TrimSpace(s.name) != "" {
+		if (save || input.Submitted()) && !s.editBusy && strings.TrimSpace(s.name) != "" {
 			d.saveProject()
 		}
 	})
@@ -312,12 +314,12 @@ func (d *desktop) saveProject() {
 	s := &d.projectMenu
 	icon := s.icon
 	input := c.ProjectUpdateInput{ProjectID: s.editID, Name: strings.TrimSpace(s.name), IconPreference: &icon}
-	d.busy = true
+	s.editBusy = true
 	d.failure = ""
 	go func() {
 		updated, err := d.client.UpdateProject(context.Background(), input)
 		mygo.RunOnMain(func() {
-			d.busy = false
+			s.editBusy = false
 			if err != nil {
 				d.failure = err.Error()
 			} else {
@@ -332,4 +334,10 @@ func (d *desktop) saveProject() {
 			d.window.Invalidate()
 		})
 	}()
+}
+
+func (d *desktop) projectMutationPending(id string) bool {
+	return d.runtimeRecovering ||
+		d.projectMenu.editBusy && d.projectMenu.editID == id ||
+		d.removal != nil && d.removal.busy && d.removal.project.Project.ID == id
 }

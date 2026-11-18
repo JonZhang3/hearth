@@ -61,13 +61,18 @@ func (a *ProjectActivation) load(ctx context.Context) (*ActivatedProjects, error
 	return result, nil
 }
 func (a *ProjectActivation) Add(ctx context.Context, input c.ProjectAddInput) (*c.ProjectAddResult, *ActivatedProjects, error) {
+	return a.AddWhileCurrent(ctx, input, func() bool { return true })
+}
+
+// AddWhileCurrent keeps the added project even if its activation is superseded.
+func (a *ProjectActivation) AddWhileCurrent(ctx context.Context, input c.ProjectAddInput, current func() bool) (*c.ProjectAddResult, *ActivatedProjects, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	added, err := a.runtime.AddProject(ctx, input)
 	if err != nil {
 		return nil, nil, err
 	}
-	if added.Status != "added" {
+	if added.Status != "added" || !current() {
 		return added, nil, nil
 	}
 	projects, err := a.runtime.ListProjects(ctx)
@@ -94,29 +99,51 @@ func (a *ProjectActivation) Add(ctx context.Context, input c.ProjectAddInput) (*
 	if selected == nil {
 		return added, nil, fmt.Errorf("added project has no workspace")
 	}
-	result, err := a.activate(ctx, projects, *selected)
+	result, err := a.activateWhileCurrent(ctx, projects, *selected, current)
 	return added, result, err
 }
 func (a *ProjectActivation) Select(ctx context.Context, id string) (*ActivatedProjects, error) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
+	return a.SelectWhileCurrent(ctx, id, func() bool { return true })
+}
+
+// SelectWhileCurrent reads the destination before taking the activation lock.
+// Only the current intent can commit the application selection.
+func (a *ProjectActivation) SelectWhileCurrent(ctx context.Context, id string, current func() bool) (*ActivatedProjects, error) {
+	if !current() {
+		return nil, nil
+	}
 	projects, err := a.runtime.ListProjects(ctx)
 	if err != nil {
 		return nil, err
 	}
 	for _, p := range projects {
-		for _, w := range p.Workspaces {
-			if w.ID == id {
-				return a.activate(ctx, projects, w)
+		for _, workspace := range p.Workspaces {
+			if workspace.ID != id {
+				continue
 			}
+			session, err := a.runtime.GetWorkspaceSession(ctx, id)
+			if err != nil {
+				return nil, err
+			}
+			a.mu.Lock()
+			defer a.mu.Unlock()
+			return a.persistActivation(ctx, projects, workspace, session, current)
 		}
 	}
 	return nil, fmt.Errorf("workspace is no longer available")
 }
-func (a *ProjectActivation) activate(ctx context.Context, projects []c.ProjectWithWorkspaces, w c.Workspace) (*ActivatedProjects, error) {
+
+func (a *ProjectActivation) activateWhileCurrent(ctx context.Context, projects []c.ProjectWithWorkspaces, w c.Workspace, current func() bool) (*ActivatedProjects, error) {
 	session, err := a.runtime.GetWorkspaceSession(ctx, w.ID)
 	if err != nil {
 		return nil, err
+	}
+	return a.persistActivation(ctx, projects, w, session, current)
+}
+
+func (a *ProjectActivation) persistActivation(ctx context.Context, projects []c.ProjectWithWorkspaces, w c.Workspace, session *c.WorkspaceSession, current func() bool) (*ActivatedProjects, error) {
+	if !current() {
+		return nil, nil
 	}
 	application, err := a.runtime.GetApplicationSession(ctx)
 	if err != nil {
@@ -127,6 +154,9 @@ func (a *ProjectActivation) activate(ctx context.Context, projects []c.ProjectWi
 	next.CurrentWorkspaceID = &w.ID
 	next.CurrentView = "workspace"
 	next.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+	if !current() {
+		return nil, nil
+	}
 	persisted, err := a.runtime.UpdateApplicationSession(ctx, &next)
 	if err != nil {
 		return nil, err
@@ -142,7 +172,7 @@ func (a *ProjectActivation) AfterProjectRemoval(ctx context.Context, removedProj
 	if before.CurrentProjectID == nil || *before.CurrentProjectID != removedProjectID {
 		return a.load(ctx)
 	}
-	return a.selectRemovalFallback(ctx, before.CurrentProjectID)
+	return a.selectRemovalFallback(ctx, before.CurrentProjectID, func() bool { return true })
 }
 
 // AfterWorkspaceRemoval keeps unrelated navigation and otherwise selects the
@@ -153,13 +183,39 @@ func (a *ProjectActivation) AfterWorkspaceRemoval(ctx context.Context, removedWo
 	if before.CurrentWorkspaceID == nil || *before.CurrentWorkspaceID != removedWorkspaceID {
 		return a.load(ctx)
 	}
-	return a.selectRemovalFallback(ctx, before.CurrentProjectID)
+	return a.selectRemovalFallback(ctx, before.CurrentProjectID, func() bool { return true })
 }
 
-func (a *ProjectActivation) selectRemovalFallback(ctx context.Context, preferredProjectID *string) (*ActivatedProjects, error) {
+// RecoverMissingWorkspace chooses a fallback only while the recovery intent is current.
+func (a *ProjectActivation) RecoverMissingWorkspace(ctx context.Context, preferredProjectID *string, current func() bool) (*ActivatedProjects, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if !current() {
+		return nil, nil
+	}
+	return a.selectRemovalFallback(ctx, preferredProjectID, current)
+}
+
+func (a *ProjectActivation) selectRemovalFallback(ctx context.Context, preferredProjectID *string, current func() bool) (*ActivatedProjects, error) {
+	// Runtime clears the durable selection when it deletes the active owner.
+	// Any selection already present here may have arrived while removal ran.
 	projects, err := a.runtime.ListProjects(ctx)
 	if err != nil {
 		return nil, err
+	}
+	application, err := a.runtime.GetApplicationSession(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if application.CurrentWorkspaceID != nil {
+		for _, project := range projects {
+			for _, workspace := range project.Workspaces {
+				if workspace.ID == *application.CurrentWorkspaceID {
+					session, err := a.runtime.GetWorkspaceSession(ctx, workspace.ID)
+					return &ActivatedProjects{Projects: projects, Application: application, Session: session}, err
+				}
+			}
+		}
 	}
 	var fallback *c.Workspace
 	for _, project := range projects {
@@ -194,17 +250,16 @@ func (a *ProjectActivation) selectRemovalFallback(ctx context.Context, preferred
 		}
 	}
 	if fallback != nil {
-		return a.activate(ctx, projects, *fallback)
-	}
-	application, err := a.runtime.GetApplicationSession(ctx)
-	if err != nil {
-		return nil, err
+		return a.activateWhileCurrent(ctx, projects, *fallback, current)
 	}
 	next := *application
 	next.CurrentProjectID = nil
 	next.CurrentWorkspaceID = nil
 	next.CurrentView = "standalone-chat"
 	next.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+	if !current() {
+		return nil, nil
+	}
 	persisted, err := a.runtime.UpdateApplicationSession(ctx, &next)
 	if err != nil {
 		return nil, err
@@ -215,8 +270,16 @@ func (a *ProjectActivation) selectRemovalFallback(ctx context.Context, preferred
 // ActivateProject selects the persisted main Workspace after clone or creation.
 // Reading the authoritative list keeps registration and navigation ownership separate.
 func (a *ProjectActivation) ActivateProject(ctx context.Context, id string) (*ActivatedProjects, error) {
+	return a.ActivateProjectWhileCurrent(ctx, id, func() bool { return true })
+}
+
+// ActivateProjectWhileCurrent applies the same selection guard as Workspace navigation.
+func (a *ProjectActivation) ActivateProjectWhileCurrent(ctx context.Context, id string, current func() bool) (*ActivatedProjects, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if !current() {
+		return nil, nil
+	}
 	projects, err := a.runtime.ListProjects(ctx)
 	if err != nil {
 		return nil, err
@@ -236,7 +299,7 @@ func (a *ProjectActivation) ActivateProject(ctx context.Context, id string) (*Ac
 			}
 		}
 		if selected != nil {
-			return a.activate(ctx, projects, *selected)
+			return a.activateWhileCurrent(ctx, projects, *selected, current)
 		}
 	}
 	return nil, fmt.Errorf("added project has no workspace")

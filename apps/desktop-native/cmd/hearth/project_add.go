@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/app"
@@ -26,8 +27,12 @@ type projectAddState struct {
 	remote                                          projectAddSSH
 }
 
+func (d *desktop) projectAddBlocked() bool {
+	return d.projectAdding
+}
+
 func (d *desktop) openProject() {
-	if d.busy || d.palette {
+	if d.projectAddBlocked() || d.palette {
 		return
 	}
 	s := &projectAddState{step: "source", remote: projectAddSSH{host: "local", port: "22", parent: "~/hearth"}}
@@ -55,7 +60,7 @@ func (d *desktop) openProject() {
 }
 
 func (d *desktop) projectParent(s *projectAddState) {
-	if d.busy || s.picking {
+	if d.projectAdding || s.picking {
 		return
 	}
 	s.picking = true
@@ -82,8 +87,37 @@ func (d *desktop) projectParent(s *projectAddState) {
 	}()
 }
 
+// A project submission owns a selection intent before its asynchronous work
+// starts. Earlier Workspace reads must not commit over the new project.
+func (d *desktop) beginProjectNavigation() func() bool {
+	d.clearDeferredWorkspaceNavigation()
+	return d.beginWorkspaceNavigation()
+}
+
+func (d *desktop) projectNavigationResult(ctx context.Context, current func() bool, data *app.ActivatedProjects) *app.ActivatedProjects {
+	if data == nil && current() {
+		data, _ = d.owner.Load(ctx)
+	}
+	return data
+}
+
+func (d *desktop) finishProjectNavigation(current func() bool, data *app.ActivatedProjects, project *c.ProjectWithWorkspaces) {
+	if project != nil && d.data != nil {
+		i := slices.IndexFunc(d.data.Projects, func(item c.ProjectWithWorkspaces) bool { return item.Project.ID == project.Project.ID })
+		if i < 0 {
+			d.data.Projects = append(d.data.Projects, *project)
+		} else if current() {
+			d.data.Projects[i] = *project
+		}
+	}
+	if current() {
+		d.sidebarNavigating = false
+		d.applyNavigation(data)
+	}
+}
+
 func (d *desktop) submitProject(s *projectAddState) {
-	if d.busy || s.picking || d.projectAdd != s || !d.palette {
+	if d.projectAddBlocked() || s.picking || d.projectAdd != s || !d.palette {
 		return
 	}
 	cloning := s.step == "clone"
@@ -104,8 +138,9 @@ func (d *desktop) submitProject(s *projectAddState) {
 		d.failure = d.tr.ProjectAddErrorParentPath()
 		return
 	}
-	d.busy = true
+	d.projectAdding = true
 	d.failure = ""
+	current := d.beginProjectNavigation()
 	operationID := uuid.NewString()
 	s.operationID = operationID
 	s.phase = "preparing"
@@ -128,6 +163,7 @@ func (d *desktop) submitProject(s *projectAddState) {
 	}
 	go func() {
 		defer stop()
+		ctx := context.Background()
 		var project *c.ProjectWithWorkspaces
 		var data *app.ActivatedProjects
 		var err error
@@ -137,13 +173,15 @@ func (d *desktop) submitProject(s *projectAddState) {
 			project, err = d.client.CreateProject(context.Background(), c.ProjectCreateInput{Name: first, ParentPath: parent})
 		}
 		if err == nil {
-			data, err = d.owner.ActivateProject(context.Background(), project.Project.ID)
+			data, err = d.owner.ActivateProjectWhileCurrent(ctx, project.Project.ID, current)
 		}
+		data = d.projectNavigationResult(ctx, current, data)
 		mygo.RunOnMain(func() {
+			d.finishProjectNavigation(current, data, project)
 			if d.projectAdd != s {
 				return
 			}
-			d.busy = false
+			d.projectAdding = false
 			s.operationID = ""
 			if err != nil {
 				message := d.tr.UserError(err, "userErrors.project")
@@ -154,8 +192,6 @@ func (d *desktop) submitProject(s *projectAddState) {
 					d.palette = false
 				}
 			} else {
-				d.data = data
-				d.updateSSHAuthenticationScope()
 				d.palette = false
 			}
 			d.window.Invalidate()
@@ -169,9 +205,9 @@ func (d *desktop) projectPalette(ctx *n.Context) {
 	if s == nil {
 		return
 	}
-	t.DialogContent(ctx, &d.paletteState, &d.palette, u.DialogOptions{Title: tr.NavigationAddProject(), Width: 576, HideCloseButton: true, AllowDismiss: func(u.DialogDismissReason) bool { return !d.busy && !d.confirmation }}, func(panel n.Element) {
+	t.DialogContent(ctx, &d.paletteState, &d.palette, u.DialogOptions{Title: tr.NavigationAddProject(), Width: 576, HideCloseButton: true, AllowDismiss: func(u.DialogDismissReason) bool { return !d.projectAdding && !d.confirmation }}, func(panel n.Element) {
 		panel.Padding(0).Gap(0).Clip()
-		if s.remote.host == "local" && d.busy && s.operationID != "" {
+		if s.remote.host == "local" && d.projectAdding && s.operationID != "" {
 			panel.TabStop(false).FocusRing(false).Focus()
 		}
 		host := func() { d.projectAddHost(ctx, s) }
@@ -190,7 +226,7 @@ func (d *desktop) projectPalette(ctx *n.Context) {
 			{tr.ProjectAddGitTitle(), tr.ProjectAddGitDescription(), "FolderGitTwoIcon", "git url clone remote repository"},
 			{tr.ProjectAddSourceCreateTitle(), tr.ProjectAddSourceCreateDescription(), "Add01Icon", "create new project git repository"},
 		} {
-			items = append(items, u.CommandItem{ID: item.icon, Value: item.title + " " + item.description, Keywords: strings.Fields(item.keywords), Group: tr.ProjectAddSources(), Label: item.title, Disabled: d.busy, Content: func() {
+			items = append(items, u.CommandItem{ID: item.icon, Value: item.title + " " + item.description, Keywords: strings.Fields(item.keywords), Group: tr.ProjectAddSources(), Label: item.title, Disabled: d.projectAdding, Content: func() {
 				n.Icon(ctx, icons.Get(item.icon, false)).Size(20, 20).TextColor(t.Tokens.Color("muted-foreground"))
 				n.Column(ctx).MinWidth(0).Children(func() {
 					n.Text(ctx, item.title).FontWeight(500)
@@ -199,8 +235,8 @@ func (d *desktop) projectPalette(ctx *n.Context) {
 			}})
 		}
 		host()
-		chosen := t.Command(ctx, &d.projectCommands, &d.query, items, u.CommandOptions{Label: tr.ProjectAddSearch(), Placeholder: tr.ProjectAddSearch(), Empty: tr.ProjectAddNoMatches(), Disabled: d.busy || d.confirmation, Loop: true, MinHeight: 208, AfterList: func() { d.projectFooter(ctx, s, true) }})
-		if !d.busy && !d.confirmation {
+		chosen := t.Command(ctx, &d.projectCommands, &d.query, items, u.CommandOptions{Label: tr.ProjectAddSearch(), Placeholder: tr.ProjectAddSearch(), Empty: tr.ProjectAddNoMatches(), Disabled: d.projectAddBlocked() || d.confirmation, Loop: true, MinHeight: 208, AfterList: func() { d.projectFooter(ctx, s, true) }})
+		if !d.projectAdding && !d.confirmation {
 			switch chosen {
 			case "Folder01Icon":
 				d.choose()
@@ -221,7 +257,7 @@ func (d *desktop) projectPalette(ctx *n.Context) {
 func (d *desktop) projectForm(ctx *n.Context, s *projectAddState, panel n.Element) {
 	t, tr := d.theme, d.tr
 	cloning := s.step == "clone"
-	busy := d.busy || s.picking
+	busy := d.projectAdding || s.picking
 	title, description, label, placeholder := tr.ProjectAddCreateTitle(), tr.ProjectAddCreateDescription(), tr.ProjectAddName(), "my-project"
 	first, parent := &s.createName, &s.createParent
 	action := tr.ProjectAddCreateProject()
@@ -296,7 +332,7 @@ func (d *desktop) projectFooter(ctx *n.Context, s *projectAddState, source bool)
 	row := n.Row(ctx).AlignSelf(n.Stretch).MinHeight(44).Padding(0, 16).Gap(16).FontSize(t.UIFontSize-2).TextColor(t.Tokens.Color("muted-foreground")).AlignItems(n.Center).BorderWidth(1, 0, 0, 0).BorderColor(t.Tokens.Color("border")).Background(t.Tokens.Color("well"))
 	row.Margin(0, -4, -4, -4)
 	row.Children(func() {
-		if d.busy && s.operationID != "" {
+		if d.projectAdding && s.operationID != "" {
 			if s.step == "clone" {
 				row.MinHeight(56)
 				n.Column(ctx).FillWidth().Gap(8).Padding(8, 0).Children(func() {

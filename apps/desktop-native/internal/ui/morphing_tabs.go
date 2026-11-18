@@ -16,6 +16,7 @@ type MorphingTabsItem struct {
 	Icon, Content                   func(*native.Context)
 	UnsavedDescription              string // Localized state shown in the close slot and announced on the tab.
 	Lightweight                     bool
+	KeepPreviousPanel               bool // Keep the outgoing surface under this item while it fades in.
 	StyleTab, StyleIcon, StyleLabel func(native.Element)
 }
 
@@ -55,6 +56,7 @@ type MorphingTabsView struct {
 	initialized             bool
 	settlingGeneration      uint64
 	settledAt               time.Time
+	underlay                *string
 	insertion               *MorphingTabsInsertionRect
 }
 
@@ -400,7 +402,16 @@ func (v *MorphingTabsView) renderPanels(c *native.Context, items map[string]Morp
 	}
 	_, previousExists := items[v.previousActive]
 	removed := v.previousActive != "" && !previousExists
+	item, exists := items[active]
 	if !v.initialized || active != v.previousActive {
+		if v.underlay != nil && *v.underlay != active && *v.underlay != v.previousActive {
+			delete(v.panels, *v.underlay)
+		}
+		v.underlay = nil
+		if item.KeepPreviousPanel && !removed && v.panels[v.previousActive] != nil {
+			previous := v.previousActive
+			v.underlay = &previous
+		}
 		for id, p := range v.panels {
 			if id != active && p.exitAt.IsZero() {
 				if removed {
@@ -411,7 +422,6 @@ func (v *MorphingTabsView) renderPanels(c *native.Context, items map[string]Morp
 			}
 		}
 	}
-	item, exists := items[active]
 	if !exists {
 		item = MorphingTabsItem{Content: empty}
 	}
@@ -435,7 +445,8 @@ func (v *MorphingTabsView) renderPanels(c *native.Context, items map[string]Morp
 		if p.item.Lightweight || c.Preferences().ReduceMotion {
 			exitDuration = 80 * time.Millisecond
 		}
-		if !p.exitAt.IsZero() && c.Now().Sub(p.exitAt) >= exitDuration {
+		held := v.underlay != nil && *v.underlay == id
+		if !held && !p.exitAt.IsZero() && c.Now().Sub(p.exitAt) >= exitDuration {
 			delete(v.panels, id)
 			continue
 		}
@@ -467,7 +478,10 @@ func (v *MorphingTabsView) renderPanels(c *native.Context, items map[string]Morp
 			e.Jump("y", startY)
 			p.initialized = true
 		}
-		if !p.exitAt.IsZero() {
+		if held {
+			e.Jump("opacity", 1)
+			e.Jump("y", 0)
+		} else if !p.exitAt.IsZero() {
 			opacity = 0
 			motion = native.Animation{Duration: exitDuration, Ease: tabsEase, NonMotion: true}
 			if !p.item.Lightweight && !c.Preferences().ReduceMotion {
@@ -476,6 +490,10 @@ func (v *MorphingTabsView) renderPanels(c *native.Context, items map[string]Morp
 			c.AnimationFrame()
 		}
 		e.Opacity(e.AnimateTo("opacity", opacity, motion)).Translate(0, e.AnimateTo("y", y, motion)).Children(func() { p.item.Content(c) })
+		if id == active && v.underlay != nil && e.Settled("opacity") {
+			v.underlay = nil
+			c.AnimationFrame()
+		}
 	}
 	v.panelOrder = kept
 }

@@ -150,12 +150,12 @@
 
 | 字段 | 当前工作 |
 | --- | --- |
-| 本次请求 | 修复 Provider 额度和历史的八项审查缺陷，并按源码与隔离测试验证。 |
-| 当前编号 | C-13-AC-03 的外部写入归属仍开放。V-08／O-06 与 V-12 保留各自未通过条件。 |
-| 当前结果 | 隔离回归验证实际 Codex 账号与兑换报价绑定、兑换请求 ID 独立提交、历史按绑定游标同步、Claude Plan 与 OpenCode diff／todo 投影。Pi 写入归属无法确认时阻止续聊并保留草稿。 |
-| 下一步 | 真实 Pi 写入竞争场景待手动复验。继续核对历史完整投影、分叉和 Hooks。真实 Claude 额度与重置券兑换证据仍未取得。 |
-| 延后 | 沿用 T-03、T-09、R 系列 SSH、OpenCode 免费额度超时、真实 Browser 标注入口及 W-08-AC-04 的既有暂缓范围。 |
-| 恢复依据 | [Native Provider 与账号验收](native-parity.md#native-provider-account-acceptance)及[原生历史](native-parity.md#native-provider-history-acceptance)。 |
+| 本次请求 | 对齐 Electron 异步交互，修复 Native 常驻区域在后台操作期间闪烁。 |
+| 当前编号 | S-01（工作台）／W-01（导航）／W-07（侧栏）／R-01～R-05（资源生命周期）的专项回归。 |
+| 当前结果 | 已移除常驻界面的全局 busy 联动并按 Workspace 串行写入。专项优化覆盖文件关闭锁、导航回退、Terminal 链接与退役、Runtime 恢复及新旧通知兼容。最新回归覆盖文件路径变更排他、创建工作树与通知的导航优先级，以及侧栏选中状态复用。 |
+| 下一步 | 按仓库验收协议保留两端主窗口手动视觉与交互复验，详见专项证据。 |
+| 延后 | 既有外部验收继续保留，见 [Provider 验收](native-parity.md#native-provider-account-acceptance)。 |
+| 恢复依据 | [Native 异步工作台专项](native-parity.md#native-async-workbench)。 |
 
 
 

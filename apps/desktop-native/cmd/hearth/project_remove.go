@@ -7,6 +7,7 @@ import (
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/egoist/mygo"
 	n "github.com/egoist/mygo/ui"
+	"slices"
 	"strings"
 )
 
@@ -59,20 +60,21 @@ func (d *desktop) projectRemovalDialog(ctx *n.Context) {
 			if t.AlertDialogCancel(ctx, &s.open, options, u.ButtonOptions{Label: tr.CommonCancel(), Disabled: s.busy}).Clicked() {
 				s.open = false
 			}
-			if t.AlertDialogAction(ctx, &s.open, options, u.ButtonOptions{Label: tr.NavigationRemoveProject(), Variant: u.ButtonDestructive, Disabled: s.busy || s.inspection == nil || len(s.inspection.Blockers) > 0}, true).Clicked() {
+			if t.AlertDialogAction(ctx, &s.open, options, u.ButtonOptions{Label: tr.NavigationRemoveProject(), Variant: u.ButtonDestructive, Disabled: d.projectRemovalBlocked(s)}, true).Clicked() {
 				d.removeProject(s)
 			}
 		})
 	})
 }
 func (d *desktop) removeProject(s *projectRemovalState) {
-	if s.busy || s.inspection == nil || len(s.inspection.Blockers) > 0 {
+	if d.projectRemovalBlocked(s) {
 		return
 	}
 	s.busy = true
 	s.failure = ""
 	release := d.authorizeSSH(projectSSHHosts(s.project))
 	before := *d.data.Application
+	readVersion := d.workspacePublicationVersion
 	go func() {
 		next, err := d.client.RemoveProject(context.Background(), s.project.Project.ID)
 		var activated *app.ActivatedProjects
@@ -88,15 +90,19 @@ func (d *desktop) removeProject(s *projectRemovalState) {
 			release()
 			if removed {
 				d.data.Projects = next
-				if activated != nil {
-					d.data = activated
+				if activated != nil && d.data.Application.CurrentProjectID != nil && *d.data.Application.CurrentProjectID == s.project.Project.ID {
+					activated.Session = d.withoutRetiredTerminals(d.workspaceSessionAfterRead(activated.Session, readVersion))
+					if d.sidebarNavigating {
+						d.navigationFallback = activated
+					} else {
+						d.data = activated
+					}
 				}
 				if sidebar != nil {
 					d.sidebarState = sidebar
 				}
 				for _, workspace := range s.project.Workspaces {
-					delete(d.tabs, workspace.ID)
-					d.forgetSidebarWorkspaceAgents(workspace.ID)
+					d.releaseRemovedWorkspaceViews(workspace.ID)
 				}
 				delete(d.collapsed, s.project.Project.ID)
 				delete(d.projectIcons, s.project.Project.ID)
@@ -116,4 +122,11 @@ func (d *desktop) removeProject(s *projectRemovalState) {
 			d.window.Invalidate()
 		})
 	}()
+}
+
+func (d *desktop) projectRemovalBlocked(s *projectRemovalState) bool {
+	return s.busy || s.inspection == nil || len(s.inspection.Blockers) > 0 ||
+		slices.ContainsFunc(s.project.Workspaces, func(workspace c.Workspace) bool {
+			return d.workspaceWritePending(workspace.ID) || d.workspaceUnavailable(workspace.ID)
+		})
 }

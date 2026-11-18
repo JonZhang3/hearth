@@ -21,7 +21,8 @@ type mcpSettingsView struct {
 	failures                                map[string]error
 	query, filter                           string
 	loading, dirty, subscribed, initialized bool
-	toggling                                bool
+	toggling                                map[string]bool
+	inventoryRevision                       uint64
 	err                                     error
 	editor                                  mcpSettingsEditor
 	authStates                              map[string]string
@@ -42,6 +43,10 @@ type mcpProviderResult struct {
 
 func (d *desktop) loadSettingsMcp(force bool) {
 	s := &d.settings.mcp
+	if len(s.toggling) != 0 {
+		s.dirty = s.dirty || force
+		return
+	}
 	if d.client == nil || s.loading || (s.initialized && !force && !s.dirty) {
 		return
 	}
@@ -67,10 +72,7 @@ func (d *desktop) loadSettingsMcp(force bool) {
 		})
 	}
 	s.loading, s.dirty, s.err = true, false, nil
-	if force {
-		s.inventory = nil
-		s.failures = nil
-	}
+	revision := s.inventoryRevision
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 		defer cancel()
@@ -103,8 +105,15 @@ func (d *desktop) loadSettingsMcp(force bool) {
 		}
 		mygo.RunOnMain(func() {
 			s.loading, s.initialized, s.err = false, true, err
-			if err == nil {
+			if err == nil && revision == s.inventoryRevision && len(s.toggling) == 0 {
+				for id := range failures {
+					if cached, ok := s.inventory[id]; ok {
+						inventory[id] = cached
+					}
+				}
 				s.providers, s.inventory, s.failures = providers, inventory, failures
+			} else if err == nil {
+				s.dirty = true
 			}
 			if s.dirty && d.settings.open && d.settings.section == "mcp" {
 				d.loadSettingsMcp(false)
@@ -146,7 +155,7 @@ func (d *desktop) settingsMcpPage(ctx *n.Context) {
 			return strings.Contains(strings.ToLower(strings.Join([]string{m.server.Name, m.server.Endpoint, m.server.Transport, m.provider.DisplayName}, " ")), query)
 		})
 	})
-	busy := s.loading || s.toggling
+	busy := s.loading
 	n.Column(ctx).FillWidth().Gap(32).Children(func() {
 		n.Column(ctx).FillWidth().Gap(8).Children(func() {
 			n.Row(ctx).FillWidth().Gap(12).AlignItems(n.Baseline).Children(func() {
@@ -155,7 +164,7 @@ func (d *desktop) settingsMcpPage(ctx *n.Context) {
 					title.Focus().ScrollIntoView(n.ScrollIntoViewOptions{Block: n.ScrollStart})
 					d.settings.reveal = ""
 				}
-				if !s.loading {
+				if s.initialized {
 					n.Text(ctx, tr.SettingsMcpCount(count)).FontFeatures("tnum").TextColor(t.Tokens.Color("muted-foreground"))
 				}
 			})
@@ -183,7 +192,7 @@ func (d *desktop) settingsMcpPage(ctx *n.Context) {
 						d.mcpProviderLabel(ctx, label, "")
 					},
 				}).MaxWidth(192)
-				if d.mcpButton(ctx, tr.SettingsMcpAdd(), "Add01Icon", u.ButtonDefault, "sm", busy || len(s.providers) == 0, false).Clicked() {
+				if d.mcpButton(ctx, tr.SettingsMcpAdd(), "Add01Icon", u.ButtonDefault, "sm", len(s.providers) == 0, false).Clicked() {
 					d.openMcpAdd(ctx)
 				}
 			})
@@ -211,7 +220,7 @@ func (d *desktop) settingsMcpPage(ctx *n.Context) {
 					if index > 0 {
 						n.Box(ctx.Key(key + "-edge")).FillWidth().Height(1).Background(t.Tokens.Color("edge"))
 					}
-					d.mcpSettingsRow(ctx.Key(key), groups[key], busy)
+					d.mcpSettingsRow(ctx.Key(key), groups[key])
 				}
 			})
 		case s.loading:
@@ -256,7 +265,7 @@ func (d *desktop) mcpProviderLabel(ctx *n.Context, label, kind string) {
 	n.Text(ctx, label).Grow(1).MinWidth(0).SingleLine()
 }
 
-func (d *desktop) mcpSettingsRow(ctx *n.Context, members []mcpRowMember, busy bool) {
+func (d *desktop) mcpSettingsRow(ctx *n.Context, members []mcpRowMember) {
 	t, tr := d.theme, d.tr
 	first := members[0]
 	n.Row(ctx).FillWidth().MinHeight(56).PaddingY(12).Gap(16).AlignItems(n.Center).Children(func() {
@@ -268,7 +277,7 @@ func (d *desktop) mcpSettingsRow(ctx *n.Context, members []mcpRowMember, busy bo
 					n.Row(row).Gap(8).AlignItems(n.Center).Children(func() {
 						d.settingsProviderBadge(row, member.provider.Kind, member.provider.DisplayName, "")
 						if len(members) > 1 {
-							d.mcpToggle(row, member, busy)
+							d.mcpToggle(row, member)
 						}
 					})
 				}
@@ -283,7 +292,7 @@ func (d *desktop) mcpSettingsRow(ctx *n.Context, members []mcpRowMember, busy bo
 			}
 			edit := t.Button(ctx, u.ButtonOptions{
 				Label: tr.SettingsMcpEditLabel(first.server.Name), Variant: u.ButtonGhost,
-				Size: "icon-sm", Disabled: busy, MutedForeground: true,
+				Size: "icon-sm", Disabled: d.settings.mcp.toggling[first.provider.InstanceID], MutedForeground: true,
 				Children: func() {
 					n.Icon(ctx, icons.Get("Edit02Icon", false)).Size(16, 16).Shrink(0).AccessHidden(true)
 				},
@@ -292,13 +301,14 @@ func (d *desktop) mcpSettingsRow(ctx *n.Context, members []mcpRowMember, busy bo
 				d.openMcpEdit(ctx, first)
 			}
 			if len(members) == 1 {
-				d.mcpToggle(ctx, first, busy)
+				d.mcpToggle(ctx, first)
 			}
 		})
 	})
 }
 
-func (d *desktop) mcpToggle(ctx *n.Context, member mcpRowMember, busy bool) {
+func (d *desktop) mcpToggle(ctx *n.Context, member mcpRowMember) {
+	s := &d.settings.mcp
 	id, name := member.provider.InstanceID, member.server.Name
 	enabled := member.server.Enabled
 	tip := d.tr.SettingsMcpNextSession()
@@ -306,20 +316,27 @@ func (d *desktop) mcpToggle(ctx *n.Context, member mcpRowMember, busy bool) {
 	if !canToggle {
 		tip = d.tr.SettingsMcpClaudeToggleUnavailable()
 	}
-	control := d.theme.Switch(ctx, &enabled, u.SwitchOptions{Label: d.tr.SettingsMcpEnable(name + " · " + member.provider.DisplayName), Disabled: busy || !canToggle})
-	if control.Changed() {
-		s := &d.settings.mcp
-		s.toggling = true
+	control := d.theme.Switch(ctx, &enabled, u.SwitchOptions{Label: d.tr.SettingsMcpEnable(name + " · " + member.provider.DisplayName), Disabled: s.toggling[id] || !canToggle})
+	if control.Changed() && !s.toggling[id] {
+		if s.toggling == nil {
+			s.toggling = make(map[string]bool)
+		}
+		s.toggling[id] = true
+		s.inventoryRevision++
 		go func(enabled bool) {
 			var result c.McpInventory
 			err := d.mcpRequest("setEnabled", map[string]any{"providerInstanceId": id, "name": name, "enabled": enabled}, &result)
 			mygo.RunOnMain(func() {
-				s.toggling, s.err = false, err
+				delete(s.toggling, id)
+				s.err = err
 				if err == nil {
 					if s.inventory == nil {
 						s.inventory = map[string]c.McpInventory{}
 					}
 					s.inventory[id] = result
+				}
+				if s.dirty && d.settings.open && d.settings.section == "mcp" {
+					d.loadSettingsMcp(false)
 				}
 				d.window.Invalidate()
 			})

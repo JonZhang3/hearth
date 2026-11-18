@@ -370,9 +370,7 @@ func (d *desktop) sourceStatusBar(ctx *n.Context) {
 	push, disabled := s.statusPrimary(len(paths))
 	n.Row(ctx).PaddingX(8).Gap(4).AlignItems(n.Center).Children(func() {
 		if len(paths) > 0 && t.Button(ctx, u.ButtonOptions{Label: tr.SourceControlUncommittedChanges(len(paths)), Size: "xs", Variant: u.ButtonGhost}).Clicked() {
-			if next, err := core.OpenWorkspaceSidebarTool(d.data.Session, "source-control"); err == nil {
-				d.saveChatWorkspace(next)
-			}
+			d.openWorkspaceTool(s.id, "source-control")
 		}
 		label := tr.SourceControlCommitOrPush()
 		icon := "GitCommitHorizontalIcon"

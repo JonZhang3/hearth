@@ -3,11 +3,34 @@ package main
 import (
 	"testing"
 
+	"github.com/JonZhang3/hearth/apps/desktop-native/internal/app"
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/i18n"
 	u "github.com/JonZhang3/hearth/apps/desktop-native/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	n "github.com/egoist/mygo/ui"
 )
+
+func TestNotificationSupersedesWorkspaceCreationActivation(t *testing.T) {
+	project := c.ProjectWithWorkspaces{Project: c.Project{ID: "project"}, Workspaces: []c.Workspace{{ID: "chat-owner"}}}
+	d := &desktop{
+		data:              &app.ActivatedProjects{Projects: []c.ProjectWithWorkspaces{project}},
+		workspaceInFlight: map[string]bool{"chat-owner": true, "created": true},
+	}
+	create := d.beginWorkspaceCreationNavigation()
+	notification := chatNotificationTarget{workspaceID: "chat-owner", threadID: "chat"}
+	d.openNotificationChat(notification)
+	if create() || len(d.workspaceWrites) != 1 || d.workspaceWrites[0].workspaceID != notification.workspaceID {
+		t.Fatal("a later notification could not navigate while creation was pending")
+	}
+	d.data.Session = &c.WorkspaceSession{WorkspaceID: "chat-owner"}
+	created := c.Workspace{ID: "created", ProjectID: project.Project.ID}
+	project.Workspaces = append(project.Workspaces, created)
+	dialog := &sidebarWorkspaceCreate{busy: true, open: true, project: project.Project.ID}
+	d.finishWorkspaceCreate(dialog, create, c.WorkspaceCreateResult{Project: project, Workspace: created}, nil)
+	if dialog.open || len(d.data.Projects[0].Workspaces) != 2 || len(d.workspaceWrites) != 1 || d.data.Session.WorkspaceID != notification.workspaceID {
+		t.Fatal("creation lost the worktree or replaced the notification selection")
+	}
+}
 
 // Filtering must still let the user opt out of checking out the chosen branch.
 func TestWorkspaceCreateRetainsSelectedBranchAcrossSearch(t *testing.T) {

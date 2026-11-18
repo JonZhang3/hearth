@@ -78,9 +78,11 @@ func (d *desktop) sourcePrefs(s *sourceWorkspace, edit func(*c.WorkspaceSourceCo
 	if d.data.Session == nil || d.data.Session.WorkspaceID != s.id {
 		return
 	}
-	next := *d.data.Session
-	edit(&next.Sidebar.SourceControl)
-	d.saveChatWorkspace(&next)
+	d.changeWorkspaceSession(s.id, func(current *c.WorkspaceSession) (*c.WorkspaceSession, error) {
+		next := *current
+		edit(&next.Sidebar.SourceControl)
+		return &next, nil
+	})
 }
 
 func (d *desktop) sourceSection(ctx *n.Context, s *sourceWorkspace, id, label string, count int, contents func()) {

@@ -16,12 +16,15 @@ import (
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/runtimeclient"
 	u "github.com/JonZhang3/hearth/apps/desktop-native/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/JonZhang3/hearth/internal/core"
 	"github.com/egoist/mygo"
 	n "github.com/egoist/mygo/ui"
 	"log"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"sync/atomic"
 	"time"
 )
 
@@ -29,8 +32,12 @@ type desktop struct {
 	providerHistoryDialog           nativeProviderHistoryDialog
 	browser                         browserWorkspace
 	fileClose                       fileCloseState
+	queuedFileCloses                map[workspaceTabTarget]bool
 	workspaceWrites                 []workspaceWrite
 	workspaceWriting                bool
+	workspaceToolsWidth             map[string]*int
+	workspaceTabSelection           map[string]*string
+	workspaceInFlight               map[string]bool
 	runtimeRecoveryPending          bool
 	explorer                        explorerState
 	sourceControl                   sourceControlState
@@ -63,6 +70,17 @@ type desktop struct {
 	workspaceCreate                 *sidebarWorkspaceCreate
 	sidebarWorkspaceFocus           string
 	sidebarNavigating               bool
+	navigationID                    atomic.Uint64
+	navigationFallback              *app.ActivatedProjects
+	navigationReadVersion           uint64
+	workspacePublicationVersion     uint64
+	workspacePublications           map[string]workspacePublication
+	retiredTerminalTabs             map[workspaceTabTarget]bool
+	closingTerminals                map[workspaceTabTarget]bool
+	terminatingTerminals            map[workspaceTabTarget]bool
+	movingChatWorkspaces            map[string]bool
+	closingChats                    map[workspaceTabTarget]bool
+	runtimeRecovering               bool
 	sidebarChats                    sidebarChatState
 	quickOpen                       quickOpenState
 	sidebarProviders                sidebarProviderUpdatesState
@@ -85,7 +103,8 @@ type desktop struct {
 	tabs                            map[string]*u.MorphingTabsView
 	collapsed                       map[string]bool
 	collapsedWorkspaces             map[string]bool
-	palette, confirmation, busy     bool
+	palette, confirmation           bool
+	projectAdding                   bool
 	paletteState, confirmationState u.DialogState
 	projectCommands                 u.CommandState
 	projectAdd                      *projectAddState
@@ -224,7 +243,7 @@ func main() {
 			}
 		})
 		d.window.OnClose(func(e *mygo.CloseEvent) {
-			if d.busy || d.sidebarProviders.updating || d.workspaceWriting || d.explorer.autoSave.busy || len(d.explorer.mutations) > 0 || d.flushFilesBeforeClose() || d.inspectFilesBeforeClose() || d.flushChatsBeforeClose() {
+			if d.applicationWorkPending() || d.sidebarProviders.updating || d.explorer.autoSave.busy || len(d.explorer.mutations) > 0 || d.flushFilesBeforeClose() || d.inspectFilesBeforeClose() || d.flushChatsBeforeClose() {
 				e.PreventDefault()
 				if !d.chat.closing && d.updates.owner != nil {
 					d.updates.requested = false
@@ -264,62 +283,131 @@ func main() {
 	}
 }
 
-func (d *desktop) complete(fn func() (*app.ActivatedProjects, error)) {
-	if d.busy {
-		return
+// applyNavigation keeps intermediate selections off screen. If the last
+// request fails, the last committed selection is the durable fallback.
+func (d *desktop) applyNavigation(data *app.ActivatedProjects) bool {
+	if data != nil && data.Session != nil {
+		workspace := data.Session.WorkspaceID
+		if latest := d.workspacePublications[workspace]; latest.version > 0 && latest.session == nil {
+			if latest.version > d.navigationReadVersion {
+				data = nil
+			} else {
+				// A fresh successful activation can reopen a previously removed Workspace.
+				delete(d.workspacePublications, workspace)
+			}
+		}
 	}
-	d.busy = true
-	d.failure = ""
-	go func() {
-		data, err := fn()
-		mygo.RunOnMain(func() {
-			selecting := d.sidebarNavigating
-			d.busy, d.sidebarNavigating = false, false
-			if err != nil {
-				if selecting {
-					d.toasts.Show(u.ToastError, d.tr.UserError(err, "userErrors.project"), u.ToastOptions{})
-				} else {
-					d.failure = err.Error()
-				}
-			} else if data != nil {
-				d.data = data
-				d.updateSSHAuthenticationScope()
-			}
-			if target := d.terminalLink; target != nil && selecting {
-				d.terminalLink = nil
-				if err == nil && d.data != nil && d.data.Session != nil && d.data.Session.WorkspaceID == target.WorkspaceID {
-					d.openTerminalWorkspaceTarget(*target)
-				}
-			}
-			if target := d.sidebarTerminal; target != nil && selecting {
-				d.sidebarTerminal = nil
-				if err == nil && d.terminalTab(target.WorkspaceID, target.TabID) != nil &&
-					d.data.Session != nil && d.data.Session.WorkspaceID == target.WorkspaceID {
-					d.activateSidebarTerminal(target.TabID)
-				}
-			}
-			d.window.Invalidate()
-		})
-	}()
+	if data != nil {
+		data.Session = d.withoutRetiredTerminals(d.workspaceSessionAfterRead(data.Session, d.navigationReadVersion))
+		d.navigationFallback = data
+	}
+	nav := &d.explorer.autoSave
+	if nav.pendingNavigation != nil || nav.nextWorkspace != "" || nav.nextSidebarChat != nil || d.navigationFallback == nil {
+		return false
+	}
+	next := d.navigationFallback
+	d.navigationFallback = nil
+	// Selection reads a project list too. Keep the current projection when
+	// it already knows the target, since project edits can finish meanwhile.
+	if d.data != nil && next.Session != nil && d.projectForWorkspace(next.Session.WorkspaceID) != nil {
+		next.Projects = d.data.Projects
+	}
+	d.mergeCurrentFileDrafts(next.Session)
+	d.data = next
+	if next.Session != nil {
+		d.recordWorkspacePublication(next.Session.WorkspaceID, next.Session)
+	}
+	d.updateSSHAuthenticationScope()
+	return data != nil
 }
+
+func (d *desktop) workspaceUnavailable(id string) bool {
+	if d.runtimeRecovering || d.movingChatWorkspaces[id] || d.fileClose.application && (d.fileClose.pending || d.fileClose.finishing || d.fileClose.open) || d.terminalShutdownStarted {
+		return true
+	}
+	if state := d.workspaceRemoval; state != nil && state.busy && state.inspection != nil && state.workspace.ID == id {
+		return true
+	}
+	if state := d.removal; state != nil && state.busy {
+		return slices.ContainsFunc(state.project.Workspaces, func(workspace c.Workspace) bool { return workspace.ID == id })
+	}
+	return false
+}
+
+func (d *desktop) beginWorkspaceNavigation() func() bool {
+	d.sidebarNavigating = true
+	return d.newWorkspaceNavigationIntent()
+}
+
+func (d *desktop) newWorkspaceNavigationIntent() func() bool {
+	d.navigationReadVersion = d.workspacePublicationVersion
+	token := d.navigationID.Add(1)
+	return func() bool { return d.navigationID.Load() == token }
+}
+
+func (d *desktop) clearDeferredWorkspaceNavigation() {
+	nav := &d.explorer.autoSave
+	nav.pendingNavigation, nav.nextWorkspace, nav.nextSidebarChat = nil, "", nil
+	d.terminalLink, d.sidebarTerminal = nil, nil
+	d.notifications.pendingChat = chatNotificationTarget{}
+}
+
+func (d *desktop) completeWorkspaceSelection(id string) {
+	current := d.beginWorkspaceNavigation()
+	link, terminal := d.terminalLink, d.sidebarTerminal
+	d.terminalLink, d.sidebarTerminal = nil, nil
+	var data *app.ActivatedProjects
+	d.enqueueWorkspaceOperation(id, func(ctx context.Context) (*c.WorkspaceSession, error) {
+		var err error
+		data, err = d.owner.SelectWhileCurrent(ctx, id, current)
+		if err != nil && current() {
+			data, _ = d.owner.Load(ctx)
+		}
+		return nil, err
+	}, func(err error) {
+		if !current() {
+			return
+		}
+		d.sidebarNavigating = false
+		if err != nil {
+			d.reportWorkspaceError(err, "userErrors.project")
+		}
+		if !d.applyNavigation(data) || err != nil || d.data.Session == nil {
+			return
+		}
+		if link != nil && d.data.Session.WorkspaceID == link.WorkspaceID {
+			d.openTerminalWorkspaceTarget(*link)
+		}
+		if terminal != nil && d.data.Session.WorkspaceID == terminal.WorkspaceID && d.terminalTab(terminal.WorkspaceID, terminal.TabID) != nil {
+			d.activateSidebarTerminal(terminal.TabID)
+		}
+	})
+}
+
 func (d *desktop) add(path, mode string) {
-	if d.busy {
+	if d.projectAddBlocked() {
 		return
 	}
-	d.busy = true
+	d.projectAdding = true
 	d.failure = ""
+	current := d.beginProjectNavigation()
 	go func() {
-		result, data, err := d.owner.Add(context.Background(), c.ProjectAddInput{Path: path, Mode: mode})
+		ctx := context.Background()
+		result, data, err := d.owner.AddWhileCurrent(ctx, c.ProjectAddInput{Path: path, Mode: mode}, current)
+		data = d.projectNavigationResult(ctx, current, data)
 		mygo.RunOnMain(func() {
-			d.busy = false
+			d.projectAdding = false
+			var project *c.ProjectWithWorkspaces
+			if result != nil {
+				project = result.Project
+			}
+			d.finishProjectNavigation(current, data, project)
 			if err != nil {
 				d.failure = err.Error()
 			} else if result.Status == "confirmation-required" {
 				d.pendingPath = result.Path
 				d.confirmation = true
 			} else {
-				d.data = data
-				d.updateSSHAuthenticationScope()
 				d.palette = false
 				d.confirmation = false
 				d.pendingPath = ""
@@ -329,14 +417,14 @@ func (d *desktop) add(path, mode string) {
 	}()
 }
 func (d *desktop) choose() {
-	if d.busy {
+	if d.projectAddBlocked() {
 		return
 	}
-	d.busy = true
+	d.projectAdding = true
 	go func() {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: d.window, Title: d.tr.ProjectAddSelectDirectory(), Directory: true})
 		mygo.RunOnMain(func() {
-			d.busy = false
+			d.projectAdding = false
 			if err != nil {
 				d.failure = err.Error()
 			} else if len(paths) > 0 {
@@ -357,14 +445,14 @@ func workspaceName(w c.Workspace) string {
 }
 func (d *desktop) render(ctx *n.Context) {
 	d.processBrowserEvents()
-	if d.runtimeRecoveryPending && !d.busy && !d.workspaceWriting && !d.explorer.autoSave.busy {
+	if d.runtimeRecoveryPending && !d.applicationWorkPending() && !d.explorer.autoSave.busy {
 		d.runtimeRecoveryPending = false
 		d.recoverWorkspaceRuntime()
 	}
-	if !d.busy && d.notifications.pendingThread != "" {
-		id := d.notifications.pendingThread
-		d.notifications.pendingThread = ""
-		d.openNotificationChat(id)
+	if !d.runtimeRecovering && !d.sidebarNavigating && !d.projectAdding && d.notifications.pendingChat.threadID != "" {
+		target := d.notifications.pendingChat
+		d.notifications.pendingChat = chatNotificationTarget{}
+		d.openNotificationChat(target)
 	}
 	d.clearVisibleChatNotifications()
 	d.applyPreferences()
@@ -482,8 +570,8 @@ func (d *desktop) workspaceContent(ctx *n.Context) {
 		})
 		return
 	}
-	session := d.data.Session
-	d.mergeCurrentFileDrafts(session)
+	d.mergeCurrentFileDrafts(d.data.Session)
+	session := d.presentedWorkspaceSession()
 	rail := d.tabs[session.WorkspaceID]
 	if rail == nil {
 		rail = &u.MorphingTabsView{}
@@ -492,11 +580,7 @@ func (d *desktop) workspaceContent(ctx *n.Context) {
 	// A new workspace's rail is genuinely empty. Never fabricate resources to
 	// make an unimplemented feature look connected, or overwrite restored tabs.
 	items := make([]u.MorphingTabsItem, 0, len(session.Tabs))
-	for _, tab := range session.Tabs {
-		id := tab.TabIdentity()
-		if containsTool(session.Sidebar.TabIDs, id.ID) {
-			continue
-		}
+	for _, tab := range workspaceMainTabs(session) {
 		item := d.workspaceResourceTab(session.WorkspaceID, tab)
 		if chat, ok := tab.(*c.ChatTab); ok {
 			if view := d.chat.views[chat.ThreadID]; view != nil && view.snapshot != nil {
@@ -507,6 +591,7 @@ func (d *desktop) workspaceContent(ctx *n.Context) {
 			}
 			item.Disabled = false
 			item.Unclosable = false
+			item.KeepPreviousPanel = true
 			item.Content = func(ctx *n.Context) { d.chatContent(ctx, chat) }
 			item.Icon = func(ctx *n.Context) { d.chatTabStatusIcon(ctx, chat) }
 		}
@@ -524,15 +609,35 @@ func (d *desktop) workspaceContent(ctx *n.Context) {
 			n.Box(ctx).Width(width).Height(36).Shrink(0).AccessHidden(true)
 		}
 	}
-	d.theme.MorphingTabs(ctx, rail, u.MorphingTabsOptions{Items: items, Value: mainWorkspaceActiveTab(session), AriaLabel: d.tr.WorkspaceTabs(), StartContent: startContent, EndContent: d.explorerToggle,
-		Callbacks: u.MorphingTabsCallbacks{OnValueChange: func(id string) { d.activateChatTab(id) }, OnClose: func(id string) { d.closeChatTab(id) }},
+	d.theme.MorphingTabs(ctx, rail, u.MorphingTabsOptions{Items: items, Value: mainWorkspaceActiveTab(session), AriaLabel: d.tr.WorkspaceTabs(), StartContent: startContent, EndContent: func(ctx *n.Context, budget float32) {
+		d.explorerToggle(ctx, budget, session)
+	},
+		Callbacks: u.MorphingTabsCallbacks{
+			OnValueChange: d.activateChatTab,
+			OnClose:       d.closeChatTab,
+			OnOrderChange: func(ids []string, moved string) {
+				if d.workspaceUnavailable(session.WorkspaceID) {
+					return
+				}
+				requested := slices.Clone(ids)
+				d.changeWorkspaceSession(session.WorkspaceID, func(current *c.WorkspaceSession) (*c.WorkspaceSession, error) {
+					for _, group := range current.TabGroups {
+						if slices.Contains(group.TabIDs, moved) {
+							order := rebaseTabOrder(group.TabIDs, requested)
+							return core.ReorderWorkspaceGroupTabs(current, group.ID, order, moved)
+						}
+					}
+					return current, nil
+				})
+			},
+		},
 		TabEndContent: func(ctx *n.Context) {
-			trigger := d.theme.Button(ctx, u.ButtonOptions{Label: d.tr.WorkspaceCreateResource(), Variant: u.ButtonGhost, Size: "icon-sm", Disabled: d.busy, Children: func() { n.Icon(ctx, icons.Get("Add01Icon", false)).Size(16, 16) }})
+			trigger := d.theme.Button(ctx, u.ButtonOptions{Label: d.tr.WorkspaceCreateResource(), Variant: u.ButtonGhost, Size: "icon-sm", Children: func() { n.Icon(ctx, icons.Get("Add01Icon", false)).Size(16, 16) }})
 			d.createResourceMenu(ctx, trigger, session)
 		},
 		StyleRoot: func(e n.Element) { e.Radius(18) },
 		EmptyContent: func(ctx *n.Context) {
-			d.theme.WorkspaceEmpty(ctx, &d.logo, u.WorkspaceEmptyOptions{Translate: d.tr, OnAddProject: d.openProject, ShowWorkspaceActions: true, CreateDisabled: d.busy, OnCreateChat: d.createChat, WorkspaceTitle: func() { d.workspaceTitle(ctx) }})
+			d.theme.WorkspaceEmpty(ctx, &d.logo, u.WorkspaceEmptyOptions{Translate: d.tr, OnAddProject: d.openProject, ShowWorkspaceActions: true, OnCreateChat: d.createChat, WorkspaceTitle: func() { d.workspaceTitle(ctx) }})
 		},
 	})
 }
@@ -606,6 +711,23 @@ func mainWorkspaceActiveTab(session *c.WorkspaceSession) *string {
 	return session.ActiveTabID
 }
 
+// Group membership and order are persisted independently of resource storage.
+func workspaceMainTabs(session *c.WorkspaceSession) []c.WorkspaceTab {
+	byID := make(map[string]c.WorkspaceTab, len(session.Tabs))
+	for _, tab := range session.Tabs {
+		byID[tab.TabIdentity().ID] = tab
+	}
+	tabs := make([]c.WorkspaceTab, 0, len(session.Tabs))
+	for _, group := range session.TabGroups {
+		for _, id := range group.TabIDs {
+			if tab := byID[id]; tab != nil {
+				tabs = append(tabs, tab)
+			}
+		}
+	}
+	return tabs
+}
+
 func (d *desktop) workspaceResourceTab(workspace string, tab c.WorkspaceTab) u.MorphingTabsItem {
 	id := tab.TabIdentity()
 	item := u.MorphingTabsItem{MorphingTab: u.MorphingTab{ID: id.ID, Label: id.Title, Disabled: true, Unclosable: true}}
@@ -653,23 +775,34 @@ func (d *desktop) dialogs(ctx *n.Context) {
 	t, tr := d.theme, d.tr
 	d.projectPalette(ctx)
 	t.ContextMenuExit(ctx, &d.explorer.toolbarMenu)
-	t.DialogContent(ctx, &d.confirmationState, &d.confirmation, u.DialogOptions{Title: tr.ProjectAddConfirmTitle(), Width: 448, HideCloseButton: true, AllowDismiss: func(u.DialogDismissReason) bool { return !d.busy }}, func(n.Element) {
+	t.DialogContent(ctx, &d.confirmationState, &d.confirmation, u.DialogOptions{Title: tr.ProjectAddConfirmTitle(), Width: 448, HideCloseButton: true, AllowDismiss: func(u.DialogDismissReason) bool { return !d.projectAdding }}, func(n.Element) {
 		t.DialogTitle(ctx, tr.ProjectAddConfirmTitle())
 		t.DialogDescription(ctx, tr.ProjectAddConfirmDescription())
 		if d.failure != "" {
 			n.Text(ctx, d.failure).TextColor(t.Tokens.Color("destructive"))
 		}
 		t.DialogFooter(ctx).Children(func() {
-			if t.Button(ctx, u.ButtonOptions{Label: tr.CommonCancel(), Variant: u.ButtonOutline, Disabled: d.busy}).Clicked() {
+			if t.Button(ctx, u.ButtonOptions{Label: tr.CommonCancel(), Variant: u.ButtonOutline, Disabled: d.projectAdding}).Clicked() {
 				d.confirmation = false
 				d.failure = ""
 			}
-			if t.Button(ctx, u.ButtonOptions{Label: tr.ProjectAddInitialize(), Variant: u.ButtonSecondary, Disabled: d.busy}).Clicked() {
+			if t.Button(ctx, u.ButtonOptions{Label: tr.ProjectAddInitialize(), Variant: u.ButtonSecondary, Disabled: d.projectAddBlocked()}).Clicked() {
 				d.add(d.pendingPath, "initialize-git")
 			}
-			if t.Button(ctx, u.ButtonOptions{Label: tr.ProjectAddOpenAsFolder(), Disabled: d.busy}).Clicked() {
+			if t.Button(ctx, u.ButtonOptions{Label: tr.ProjectAddOpenAsFolder(), Disabled: d.projectAddBlocked()}).Clicked() {
 				d.add(d.pendingPath, "folder")
 			}
 		})
 	})
+}
+
+// applicationWorkPending protects Runtime ownership during shutdown and recovery.
+func (d *desktop) applicationWorkPending() bool {
+	return d.projectAdding || d.sidebarNavigating || d.runtimeRecovering || d.fileClose.pending ||
+		d.workspaceWriting || len(d.workspaceWrites) != 0 || d.projectMenu.editBusy || d.projectMenu.ordering ||
+		d.workspaceRename.saving || d.terminalClose.inventoryBusy ||
+		d.workspaceCreate != nil && d.workspaceCreate.busy ||
+		d.workspaceRemoval != nil && d.workspaceRemoval.busy ||
+		d.removal != nil && d.removal.busy ||
+		len(d.archived.pending) != 0 || len(d.settings.mcp.toggling) != 0
 }

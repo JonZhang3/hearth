@@ -62,11 +62,11 @@ func (d *desktop) openExplorerFile(v *explorerView, p string) {
 }
 
 func (d *desktop) openExplorerFileAt(v *explorerView, p string, line, column int) {
-	if v == nil || d.busy || d.data.Session == nil || d.data.Session.WorkspaceID != v.workspace {
+	if v == nil || d.workspaceUnavailable(v.workspace) || d.data.Session == nil || d.data.Session.WorkspaceID != v.workspace {
 		return
 	}
 	for _, tab := range d.data.Session.Tabs {
-		if file, ok := tab.(*c.FileTab); ok && file.RelativePath == p && file.ExternalPath == nil {
+		if file, ok := tab.(*c.FileTab); ok && file.RelativePath == p && file.ExternalPath == nil && !d.fileCloseQueued(file) {
 			if line > 0 {
 				view := d.fileView(file)
 				view.location = &editor.Pos{Line: line - 1, Col: max(0, column-1)}
@@ -84,15 +84,33 @@ func (d *desktop) openExplorerFileAt(v *explorerView, p string, line, column int
 	if line > 0 {
 		tab.ViewMode = "source"
 	}
-	next, err := core.InsertWorkspaceTab(d.data.Session, tab, "")
-	if err != nil {
-		d.explorerError(v, err)
-		return
-	}
-	if line > 0 {
-		d.fileView(tab).location = &editor.Pos{Line: line - 1, Col: max(0, column-1)}
-	}
-	d.saveChatWorkspace(next)
+	// Resolve the path again in the queue so two opens share one file tab.
+	var opened *c.FileTab
+	d.workspaceWrites = append(d.workspaceWrites, workspaceWrite{
+		workspaceID: v.workspace,
+		transform: func(current *c.WorkspaceSession) (*c.WorkspaceSession, error) {
+			for _, item := range current.Tabs {
+				if file, ok := item.(*c.FileTab); ok && file.RelativePath == p && file.ExternalPath == nil {
+					opened = file
+					return core.ActivateWorkspaceTab(current, file.ID)
+				}
+			}
+			opened = tab
+			return core.InsertWorkspaceTab(current, tab, "")
+		},
+		settled: func(err error) {
+			if err != nil {
+				d.explorerError(v, err)
+			} else if opened != nil && line > 0 {
+				view := d.fileView(opened)
+				view.location = &editor.Pos{Line: line - 1, Col: max(0, column-1)}
+				if opened.ViewMode == "preview" && isMarkdownFile(opened.RelativePath) {
+					d.setMarkdownMode(opened, view, "source")
+				}
+			}
+		},
+	})
+	d.flushWorkspaceWrites()
 }
 func (d *desktop) fileTabIcon(ctx *n.Context, tab *c.FileTab) {
 	n.Box(ctx).Size(16, 16).Children(func() {
@@ -225,7 +243,7 @@ func (d *desktop) fileContent(ctx *n.Context, tab *c.FileTab) {
 			v.location = nil
 		}
 		v.code.Font = n.Font{Family: t.CodeFont, Size: t.CodeFontSize}
-		v.code.ReadOnly = tab.ExternalPath != nil || d.fileClose.pending
+		v.code.ReadOnly = tab.ExternalPath != nil || d.fileClose.pending && d.fileClose.application || d.fileCloseQueued(tab)
 		v.code.Label = tab.RelativePath
 		appearance := d.fileEditorTheme()
 		if v.code.Theme == nil || *appearance != *v.code.Theme {
@@ -257,7 +275,7 @@ func (d *desktop) saveFile(tab *c.FileTab, v *fileView) bool {
 }
 
 func (d *desktop) writeFile(tab *c.FileTab, v *fileView, baseline c.FileDiskBaseline) bool {
-	if tab.ExternalPath != nil || v.saving || v.loading || v.result == nil || v.result.Kind != "text" || d.fileClose.pending || d.explorerMutationLocked(tab.WorkspaceID, tab.RelativePath) {
+	if tab.ExternalPath != nil || d.fileCloseQueued(tab) || v.saving || v.loading || v.result == nil || v.result.Kind != "text" || d.fileClose.pending && d.fileClose.application || d.explorerMutationLocked(tab.WorkspaceID, tab.RelativePath) {
 		return false
 	}
 	v.saving = true

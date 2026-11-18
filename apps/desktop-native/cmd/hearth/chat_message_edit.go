@@ -155,29 +155,28 @@ func (d *desktop) saveMessageEdit(view *chatView, cancel bool) {
 }
 
 func (d *desktop) changeChatVersion(view *chatView, method string, params any) {
+	workspace := view.snapshot.Thread.WorkspaceID
+	if view.messageEdit.busy || d.workspaceUnavailable(workspace) {
+		return
+	}
 	view.messageEdit.busy = true
-	go func() {
-		var result c.ChatTabCreateResult
-		err := d.client.Request(context.Background(), method, params, &result)
-		mygo.RunOnMain(func() {
-			view.messageEdit.busy = false
-			if err != nil {
-				view.failure = err
-			} else if result.WorkspaceSession != nil {
-				view.messageEdit = messageEditState{}
-				if result.Snapshot != nil {
-					if target := d.chat.views[result.Snapshot.Thread.ID]; target != nil {
-						d.acceptChat(target, result.Snapshot)
-					}
-				}
-				if d.data.Session != nil && d.data.Session.WorkspaceID == result.WorkspaceSession.WorkspaceID {
-					d.mergeCurrentFileDrafts(result.WorkspaceSession)
-					d.data.Session = result.WorkspaceSession
+	var result c.ChatTabCreateResult
+	d.enqueueWorkspaceOperation(workspace, func(ctx context.Context) (*c.WorkspaceSession, error) {
+		err := d.client.Request(ctx, method, params, &result)
+		return result.WorkspaceSession, err
+	}, func(err error) {
+		view.messageEdit.busy = false
+		if err != nil {
+			view.failure = err
+		} else if result.WorkspaceSession != nil {
+			view.messageEdit = messageEditState{}
+			if result.Snapshot != nil {
+				if target := d.chat.views[result.Snapshot.Thread.ID]; target != nil {
+					d.acceptChat(target, result.Snapshot)
 				}
 			}
-			d.window.Invalidate()
-		})
-	}()
+		}
+	})
 }
 
 func (d *desktop) runMessageEdit(view *chatView) {

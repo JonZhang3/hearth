@@ -12,13 +12,12 @@ import (
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/platform"
 	u "github.com/JonZhang3/hearth/apps/desktop-native/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
-	core "github.com/JonZhang3/hearth/internal/core"
 	"github.com/egoist/mygo"
 	n "github.com/egoist/mygo/ui"
 )
 
 func (d *desktop) mainChatDetails() (*c.ChatTab, *chatView) {
-	session := d.data.Session
+	session := d.presentedWorkspaceSession()
 	active := mainWorkspaceActiveTab(session)
 	if active != nil {
 		for _, item := range session.Tabs {
@@ -104,9 +103,7 @@ func (d *desktop) sourceChatDetails(ctx *n.Context, workspace string, popover *b
 		if d.data.Session == nil || d.data.Session.WorkspaceID != workspace {
 			return
 		}
-		if next, err := core.OpenWorkspaceSidebarTool(d.data.Session, "source-control"); err == nil {
-			d.saveChatWorkspace(next)
-		}
+		d.openWorkspaceTool(workspace, "source-control")
 	}
 	branch := tr.SourceControlDetachedHead()
 	if s.status.Branch != nil {

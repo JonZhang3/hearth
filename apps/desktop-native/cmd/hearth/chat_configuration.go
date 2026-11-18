@@ -146,15 +146,18 @@ func (d *desktop) finishChatConfiguration(view *chatView, input *c.ChatThreadCon
 	state.desired = nil
 	d.chat.pendingConfigurations--
 	// Read creation defaults only after every queued selection has settled.
-	if create := d.chat.createAfterConfiguration; d.chat.pendingConfigurations == 0 && create != nil {
+	if d.chat.pendingConfigurations == 0 {
+		creates := d.chat.createAfterConfiguration
 		d.chat.createAfterConfiguration = nil
-		create()
+		for _, create := range creates {
+			create()
+		}
 	}
 }
 
 func (s *chatWorkspaceState) afterConfiguration(create func()) {
 	if s.pendingConfigurations > 0 {
-		s.createAfterConfiguration = create
+		s.createAfterConfiguration = append(s.createAfterConfiguration, create)
 		return
 	}
 	create()
