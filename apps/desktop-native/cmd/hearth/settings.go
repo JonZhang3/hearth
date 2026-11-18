@@ -217,15 +217,17 @@ func (d *desktop) settingsPage(ctx *n.Context) {
 					for _, group := range settingsNavigation {
 						n.Column(ctx.Key(group.destinations[0].id)).FillWidth().Padding(6, 8).Children(func() {
 							t.SidebarGroupLabel(ctx, group.label(tr)).Height(24).FontSize(t.UIFontSize).FontWeight(400)
-							for _, destination := range group.destinations {
-								label := destination.label(tr)
-								if t.SidebarMenuButton(ctx.Key(destination.id), label, state.section == destination.id, false, func() {
-									n.Icon(ctx, icons.Get(destination.icon, false)).Size(16, 16).Shrink(0)
-									n.Text(ctx, label).MinWidth(0).SingleLine()
-								}).FontWeight(400).Gap(10).Clicked() {
-									d.selectSettingsSection(destination.id, "")
+							n.Column(ctx).FillWidth().Gap(4).Children(func() {
+								for _, destination := range group.destinations {
+									label := destination.label(tr)
+									if t.SidebarMenuButton(ctx.Key(destination.id), label, state.section == destination.id, false, func() {
+										n.Icon(ctx, icons.Get(destination.icon, false)).Size(16, 16).Shrink(0)
+										n.Text(ctx, label).MinWidth(0).SingleLine()
+									}).FontWeight(400).Gap(10).Clicked() {
+										d.selectSettingsSection(destination.id, "")
+									}
 								}
-							}
+							})
 						})
 					}
 				})
