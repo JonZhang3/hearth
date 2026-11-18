@@ -143,7 +143,7 @@ func (l *RemoteRelayLink) fail(err error) {
 	l.writes = nil
 	l.queuedBytes = 0
 	l.mu.Unlock()
-	l.channel.Close()
+	_ = l.channel.Close()
 	l.onClose(err)
 }
 func (l *RemoteRelayLink) readLoop() {

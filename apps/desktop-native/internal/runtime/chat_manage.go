@@ -12,10 +12,10 @@ import (
 	"time"
 	"unicode/utf16"
 
-	c "github.com/JonZhang3/hearth/internal/contracts"
-	"github.com/JonZhang3/hearth/internal/core"
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/runtime/providers"
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/runtime/providers/codex"
+	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/JonZhang3/hearth/internal/core"
 )
 
 // Manage commits archive and deletion together with the owning tab state.
@@ -259,7 +259,7 @@ func (s *ChatService) Archived(ctx context.Context) (c.ArchivedChatListResult, e
 	if err != nil {
 		return result, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var item c.ArchivedChat
 		var raw string

@@ -78,6 +78,29 @@ go test -race ./...
 go build ./...
 ```
 
+Install the [golangci-lint v2.15.0 release](https://github.com/golangci/golangci-lint/releases/tag/v2.15.0)
+for your platform and run lint from the repository root:
+
+```sh
+golangci-lint config verify
+golangci-lint run ./...
+```
+
+Run incremental lint from the physical repository root. If you entered the
+repository through a symlink, golangci-lint can miss diagnostics when matching
+file paths against the Git diff. Use one of these commands:
+
+```sh
+# Review working-tree changes.
+cd -P . && golangci-lint run --new-from-rev=HEAD ./...
+
+# Review the branch against the target ref (origin/master in this example).
+cd -P . && golangci-lint run --new-from-merge-base=origin/master ./...
+```
+
+`golangci-lint fmt` applies the configured Go formatting.
+The Go toolchain and target platform determine which platform files are checked.
+
 Regenerate native language catalogs from the original desktop catalogs:
 
 ```sh

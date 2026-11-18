@@ -37,7 +37,7 @@ func main() {
 			if err != nil {
 				return err
 			}
-			if entry.IsDir() || !(strings.HasSuffix(path, ".tsx") || strings.HasSuffix(path, ".ts")) {
+			if entry.IsDir() || (!strings.HasSuffix(path, ".tsx") && !strings.HasSuffix(path, ".ts")) {
 				return nil
 			}
 			source, err := os.ReadFile(path)

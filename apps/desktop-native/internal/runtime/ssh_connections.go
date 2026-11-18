@@ -297,7 +297,7 @@ func probeSSHConnection(ctx context.Context, transport SSHTransport) error {
 	if err != nil {
 		return err
 	}
-	defer channel.Close()
+	defer func() { _ = channel.Close() }()
 	timer := time.NewTimer(180 * time.Second)
 	defer timer.Stop()
 	done := make(chan error, 1)

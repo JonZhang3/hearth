@@ -70,7 +70,6 @@ type explorerView struct {
 	dirty           bool
 	list            n.ListState
 	selected        int
-	menu            u.ContextMenuState
 	toolbarMenu     u.ContextMenuState
 	contextPath     string
 	edit            *explorerEdit

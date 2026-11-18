@@ -22,7 +22,7 @@ func TestOwnershipChild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer lock.Close()
+	defer func() { _ = lock.Close() }()
 	fmt.Println("owned")
 	_, _ = io.Copy(io.Discard, os.Stdin)
 }
@@ -35,11 +35,11 @@ func TestExclusiveOwnershipAndReopen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer first.Close()
+	defer func() { _ = first.Close() }()
 	for _, candidate := range []string{path, filepath.Join(path, ".")} {
 		second, err := Acquire(candidate)
 		if second != nil {
-			second.Close()
+			_ = second.Close()
 		}
 		if !errors.Is(err, ErrInUse) {
 			t.Fatalf("duplicate Runtime accepted: %v", err)
@@ -52,13 +52,13 @@ func TestExclusiveOwnershipAndReopen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer second.Close()
+	defer func() { _ = second.Close() }()
 	if err := first.Close(); err != nil {
 		t.Fatal(err)
 	}
 	third, err := Acquire(path)
 	if third != nil {
-		third.Close()
+		_ = third.Close()
 	}
 	if !errors.Is(err, ErrInUse) {
 		t.Fatal("old owner's repeated Close released new owner", err)
@@ -81,7 +81,7 @@ func TestProcessDeathReleasesOwnership(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer input.Close()
+	defer func() { _ = input.Close() }()
 	output, err := command.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -90,14 +90,14 @@ func TestProcessDeathReleasesOwnership(t *testing.T) {
 	if err := command.Start(); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { command.Process.Kill(); command.Wait() })
+	t.Cleanup(func() { _ = command.Process.Kill(); _ = command.Wait() })
 	line, err := bufio.NewReader(output).ReadString('\n')
 	if err != nil || line != "owned\n" {
 		t.Fatalf("child owner missing: %q %v", line, err)
 	}
 	duplicate, err := Acquire(path)
 	if duplicate != nil {
-		duplicate.Close()
+		_ = duplicate.Close()
 	}
 	if !errors.Is(err, ErrInUse) {
 		t.Fatal("concurrent processes acquired same root", err)
@@ -110,5 +110,5 @@ func TestProcessDeathReleasesOwnership(t *testing.T) {
 	if err != nil {
 		t.Fatal("crash left permanent ownership", err)
 	}
-	defer next.Close()
+	defer func() { _ = next.Close() }()
 }

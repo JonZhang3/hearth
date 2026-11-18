@@ -103,7 +103,7 @@ func TestSSHKnownHostsReadFailuresDoNotBecomeUnknownTrust(t *testing.T) {
 	if err = file.Truncate(8*1024*1024 + 1); err != nil {
 		t.Fatal(err)
 	}
-	file.Close()
+	_ = file.Close()
 	store := NewSSHHostTrustStore(filepath.Join(root, "application"))
 	config := &c.SSHResolvedConfig{Hostname: "host", Port: 22, UserKnownHostsFiles: []string{path}, StrictHostKeyChecking: "ask"}
 	if _, err = store.Inspect(config, sshTrustWire("ssh-ed25519")); err == nil {

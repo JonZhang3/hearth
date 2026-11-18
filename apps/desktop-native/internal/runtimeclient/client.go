@@ -59,7 +59,7 @@ func start(executable string, host func(string, string) (string, error), args ..
 	}
 	output, err := cmd.StdoutPipe()
 	if err != nil {
-		input.Close()
+		_ = input.Close()
 		return nil, err
 	}
 	startChild := cmd.Start
@@ -69,13 +69,13 @@ func start(executable string, host func(string, string) (string, error), args ..
 			if err != nil {
 				return err
 			}
-			defer childIn.Close()
+			defer func() { _ = childIn.Close() }()
 			hostIn, childOut, err := os.Pipe()
 			if err != nil {
 				_ = hostOut.Close()
 				return err
 			}
-			defer childOut.Close()
+			defer func() { _ = childOut.Close() }()
 			if err := attachMcpHost(cmd, childIn, childOut); err != nil {
 				_ = hostIn.Close()
 				_ = hostOut.Close()
@@ -91,8 +91,8 @@ func start(executable string, host func(string, string) (string, error), args ..
 		}
 	}
 	if err = startChild(); err != nil {
-		input.Close()
-		output.Close()
+		_ = input.Close()
+		_ = output.Close()
 		return nil, err
 	}
 	c := &Client{cmd: cmd, input: input, pending: make(map[string]chan reply), done: make(chan struct{}), stopped: make(chan struct{}), writeGate: make(chan struct{}, 1)}

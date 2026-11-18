@@ -49,7 +49,7 @@ func (s *SQLiteStorage) ListProviders() ([]c.ProviderInstanceConfig, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	configs := []c.ProviderInstanceConfig{}
 	for rows.Next() {
 		var raw string

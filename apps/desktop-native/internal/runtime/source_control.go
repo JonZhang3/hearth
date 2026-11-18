@@ -59,7 +59,7 @@ func (s *SourceControlService) Handle(ctx context.Context, req c.Request) (any, 
 	if err != nil {
 		return nil, err
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	dir := root.Name()
 	prefix, err := sourceGit(ctx, dir, "rev-parse", "--show-prefix")
 	if err != nil || strings.TrimSpace(prefix) != "" {
@@ -242,7 +242,7 @@ func readSourceStatus(ctx context.Context, root string) (c.SourceControlStatus, 
 		}
 	}
 	if files, err := os.OpenRoot(root); err == nil {
-		defer files.Close()
+		defer func() { _ = files.Close() }()
 		left := 6_000_000
 		for i := range result.Entries {
 			e := &result.Entries[i]
@@ -286,9 +286,10 @@ func sourceWorktreeLineStats(ctx context.Context, root string, status c.SourceCo
 		if entry.Area != "staged" {
 			continue
 		}
-		if entry.Status == "deleted" {
+		switch entry.Status {
+		case "deleted":
 			removed[entry.Path] = true
-		} else if entry.Status == "renamed" {
+		case "renamed":
 			removed[entry.PreviousPath] = true
 		}
 	}
@@ -354,7 +355,7 @@ func sourceRecreatedLineStats(ctx context.Context, root, base, path string) (c.S
 	if err != nil {
 		return totals, false
 	}
-	defer files.Close()
+	defer func() { _ = files.Close() }()
 	current, err := sourceWorking(files, path)
 	if err != nil || !current.exists || current.tooLarge {
 		return totals, false
@@ -371,14 +372,14 @@ func sourceSnapshotLineStats(ctx context.Context, original, current string) (c.S
 	if err != nil {
 		return totals, false
 	}
-	defer os.RemoveAll(dir)
+	defer func() { _ = os.RemoveAll(dir) }()
 	before, after := filepath.Join(dir, "before"), filepath.Join(dir, "after")
 	if os.WriteFile(before, []byte(original), 0600) != nil || os.WriteFile(after, []byte(current), 0600) != nil {
 		return totals, false
 	}
 	raw, err := sourceGit(ctx, dir, "diff", "--no-index", "--no-ext-diff", "--no-textconv", "--numstat", "-z", "--", before, after)
 	var exit *exec.ExitError
-	if err != nil && !(errors.As(err, &exit) && exit.ExitCode() == 1) {
+	if err != nil && (!errors.As(err, &exit) || exit.ExitCode() != 1) {
 		return totals, false
 	}
 	for _, count := range sourceNumstat(raw) {
@@ -475,7 +476,7 @@ func sourceWorking(root *os.Root, path string) (sourceSnapshot, error) {
 	if err != nil {
 		return sourceSnapshot{}, err
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	info, err = file.Stat()
 	if err != nil {
 		return sourceSnapshot{}, err
@@ -841,7 +842,7 @@ func exportSourcePatch(ctx context.Context, root *os.Root, in c.SourceControlReq
 		}
 		if err != nil {
 			var exit *exec.ExitError
-			if !(slices.Contains(args, "--no-index") && errors.As(err, &exit) && exit.ExitCode() == 1) {
+			if !slices.Contains(args, "--no-index") || !errors.As(err, &exit) || exit.ExitCode() != 1 {
 				return unavailable("failed")
 			}
 		}

@@ -11,9 +11,9 @@ import (
 	"runtime"
 	"strings"
 
-	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/runtime/providers"
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/runtime/providers/codex"
+	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
 const maxSkillBytes = 256 * 1024
@@ -109,7 +109,7 @@ func readSkillFile(path string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	raw, err := io.ReadAll(io.LimitReader(f, maxSkillBytes+1))
 	if len(raw) > maxSkillBytes {
 		return nil, skillError("SKILL_NOT_READABLE", "This Skill cannot be previewed.")

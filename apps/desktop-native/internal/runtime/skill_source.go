@@ -17,7 +17,7 @@ func readSkillRootFile(root *os.Root, name string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	stat, err := f.Stat()
 	if err != nil {
 		return nil, err
@@ -47,7 +47,7 @@ func readSkillSources(home string, env map[string]string) map[string]skillLockEn
 	if err != nil {
 		return nil
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	const limit = 2 * 1024 * 1024
 	raw, err := io.ReadAll(io.LimitReader(f, limit+1))
 	if err != nil || len(raw) > limit {

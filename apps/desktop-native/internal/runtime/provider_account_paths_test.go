@@ -6,8 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/runtime/providers"
+	c "github.com/JonZhang3/hearth/internal/contracts"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -960,7 +960,7 @@ func TestAccountReauthenticationPreservesIdentityAndRollback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer storage.Close()
+	defer func() { _ = storage.Close() }()
 	parsed, err := c.ParseProviderInstanceConfig([]byte(`{"instanceId":"reauth","kind":"codex","displayName":"Reauth","binaryPath":"codex","enabled":false}`))
 	if err != nil {
 		t.Fatal(err)
@@ -1167,7 +1167,7 @@ func TestAccountLoginCommandScopesCredentialsAndPersistsIdentity(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer storage.Close()
+			defer func() { _ = storage.Close() }()
 			raw, _ := json.Marshal(map[string]any{"instanceId": "login", "kind": kind, "displayName": "Login", "binaryPath": "fixture-cli", "enabled": false})
 			config, err := c.ParseProviderInstanceConfig(raw)
 			if err != nil {

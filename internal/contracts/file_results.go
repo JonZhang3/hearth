@@ -70,9 +70,10 @@ func ParseFileResult(method string, raw []byte) (any, error) {
 		o := readSchemaObject(raw)
 		r := fileResultBase(o)
 		r.Kind = o.oneOf("kind", "text", "binary-preview", "unsupported-binary")
-		if r.Kind == "text" {
+		switch r.Kind {
+		case "text":
 			r.Content = o.text("content", 0, -1)
-		} else if r.Kind == "binary-preview" {
+		case "binary-preview":
 			r.MimeType = o.text("mimeType", 1, -1)
 		}
 		return &r, o.err

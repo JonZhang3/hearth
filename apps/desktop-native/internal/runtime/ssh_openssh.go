@@ -85,7 +85,7 @@ func (t *OpenSSHTransport) Close() {
 	t.mu.Unlock()
 	t.secrets.close()
 	for _, ch := range channels {
-		ch.Close()
+		_ = ch.Close()
 	}
 	for _, listener := range listeners {
 		listener()
@@ -129,7 +129,7 @@ type OpenSSHChannel struct {
 func (ch *OpenSSHChannel) Read(p []byte) (int, error) {
 	n, err := ch.stdout.Read(p)
 	if err == io.EOF {
-		ch.stdout.Close()
+		_ = ch.stdout.Close()
 		<-ch.done
 		if ch.err != nil {
 			return n, ch.err
@@ -149,7 +149,7 @@ func (ch *OpenSSHChannel) Read(p []byte) (int, error) {
 func (ch *OpenSSHChannel) Write(p []byte) (int, error) {
 	n, err := ch.stdin.Write(p)
 	if err != nil {
-		ch.Close()
+		_ = ch.Close()
 	}
 	return n, err
 }
@@ -157,13 +157,13 @@ func (ch *OpenSSHChannel) CloseWrite() error { return ch.stdin.Close() }
 func (ch *OpenSSHChannel) Wait() error       { <-ch.done; return ch.err }
 func (ch *OpenSSHChannel) Close() error {
 	ch.closeOnce.Do(func() {
-		ch.stdin.Close()
-		ch.stdout.Close()
+		_ = ch.stdin.Close()
+		_ = ch.stdout.Close()
 		ch.server.Close()
 		if runtime.GOOS == "windows" {
-			ch.command.Process.Kill()
+			_ = ch.command.Process.Kill()
 		} else {
-			ch.command.Process.Signal(syscall.SIGTERM)
+			_ = ch.command.Process.Signal(syscall.SIGTERM)
 		}
 	})
 	return nil
@@ -197,27 +197,27 @@ func (t *OpenSSHTransport) launch(remote string, forwarding []string) (*OpenSSHC
 	}
 	reader, writer, err := os.Pipe()
 	if err != nil {
-		stdin.Close()
+		_ = stdin.Close()
 		server.Close()
 		return nil, err
 	}
 	cmd.Stdout = writer
 	cmd.Stderr = diagnostic
 	if err = cmd.Start(); err != nil {
-		reader.Close()
-		writer.Close()
-		stdin.Close()
+		_ = reader.Close()
+		_ = writer.Close()
+		_ = stdin.Close()
 		server.Close()
 		return nil, err
 	}
-	writer.Close()
+	_ = writer.Close()
 	ch := &OpenSSHChannel{command: cmd, stdin: stdin, stdout: reader, server: server, done: make(chan struct{})}
 	t.children[ch] = true
 	go func() {
 		exitErr := cmd.Wait()
 		authErr := server.AuthenticationError()
 		server.Close()
-		stdin.Close()
+		_ = stdin.Close()
 		t.secrets.childExited(exitErr == nil)
 		if exitErr != nil {
 			if authErr != nil {
@@ -243,7 +243,7 @@ func (t *OpenSSHTransport) launch(remote string, forwarding []string) (*OpenSSHC
 		t.mu.Unlock()
 		close(ch.done)
 		if ch.err != nil {
-			ch.stdout.Close()
+			_ = ch.stdout.Close()
 		}
 	}()
 	return ch, nil

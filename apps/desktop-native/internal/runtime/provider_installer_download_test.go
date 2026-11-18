@@ -34,7 +34,7 @@ func TestInstallerDownloadRejectsIncompleteAndOversizedPayloads(t *testing.T) {
 			w.Header().Set("Content-Length", strconv.Itoa(compressed.Len()))
 			_, _ = w.Write(compressed.Bytes())
 		case "/failure":
-			http.Error(w, "not a script", 503)
+			http.Error(w, "not a script", http.StatusServiceUnavailable)
 		case "/truncated":
 			w.Header().Set("Content-Length", "100")
 			_, _ = w.Write([]byte("partial"))
@@ -108,7 +108,7 @@ func TestNativeInstallerStartsOnlyAfterCompleteDownload(t *testing.T) {
 	payload := []byte("fixture bytes; never interpreted as an installer")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/bad" {
-			http.Error(w, "failed download", 503)
+			http.Error(w, "failed download", http.StatusServiceUnavailable)
 			return
 		}
 		_, _ = w.Write(payload)

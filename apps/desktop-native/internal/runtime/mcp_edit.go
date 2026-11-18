@@ -27,7 +27,7 @@ func (s *McpSettings) operations(ctx context.Context) ([]mcpOperation, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var operations []mcpOperation
 	for rows.Next() {
 		var raw string

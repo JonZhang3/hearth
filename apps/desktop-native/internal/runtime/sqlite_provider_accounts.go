@@ -23,7 +23,7 @@ func (s *SQLiteStorage) ListProviderAccounts(instanceID string) ([]StoredProvide
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	result := []StoredProviderAccount{}
 	for rows.Next() {
 		var raw, path string

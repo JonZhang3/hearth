@@ -73,7 +73,10 @@ func TestRemoteFrameFailurePoisonsChannel(t *testing.T) {
 		}
 	}
 	decoder := NewRemoteFrameDecoder(func(json.RawMessage) error { return errors.New("invalid protocol message") })
-	if decoder.Feed(valid) == nil || decoder.Feed(valid) == nil {
-		t.Fatal("protocol rejection did not invalidate channel")
+	if decoder.Feed(valid) == nil {
+		t.Fatal("protocol rejection was accepted")
+	}
+	if decoder.Feed(valid) == nil {
+		t.Fatal("rejected channel resumed")
 	}
 }

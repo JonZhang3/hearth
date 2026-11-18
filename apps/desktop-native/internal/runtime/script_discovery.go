@@ -49,7 +49,7 @@ func discoverScriptCommands(ctx context.Context, rootPath, platform string) (*c.
 	if err != nil {
 		return nil, err
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	scriptDiscoveryProgram.Do(func() {
 		scriptDiscoveryProgram.program, scriptDiscoveryProgram.err = goja.Compile("hearth-script-discovery", scriptDiscoverySource, false)
 	})
@@ -174,7 +174,7 @@ func discoverScriptCommands(ctx context.Context, rootPath, platform string) (*c.
 			if err != nil {
 				fail(err)
 			}
-			defer dir.Close()
+			defer func() { _ = dir.Close() }()
 			entries, err := dir.ReadDir(-1)
 			if err != nil {
 				fail(err)
@@ -192,11 +192,11 @@ func discoverScriptCommands(ctx context.Context, rootPath, platform string) (*c.
 			}
 			info, err := f.Stat()
 			if err != nil {
-				f.Close()
+				_ = f.Close()
 				fail(err)
 			}
 			if !info.Mode().IsRegular() {
-				f.Close()
+				_ = f.Close()
 				fail(errors.New("discovery reads only regular files"))
 			}
 			nextFile++

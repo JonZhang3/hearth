@@ -14,8 +14,8 @@ import (
 	"sync"
 	"time"
 
-	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/runtime/providers"
+	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
 	"github.com/google/uuid"
@@ -497,7 +497,7 @@ func (s *NativeTerminalService) watchProviderTerminal(key nativeTerminalKey, pan
 		<-pane.term.Done()
 		return
 	}
-	defer os.RemoveAll(pane.providerLaunchDir)
+	defer func() { _ = os.RemoveAll(pane.providerLaunchDir) }()
 	timer := time.NewTicker(75 * time.Millisecond)
 	defer timer.Stop()
 	for {
@@ -621,7 +621,7 @@ func (p *nativeTerminalPane) activityHookToken() string {
 
 func (p *nativeTerminalPane) close() {
 	if p.pasteDirectory != "" {
-		defer os.RemoveAll(p.pasteDirectory)
+		defer func() { _ = os.RemoveAll(p.pasteDirectory) }()
 	}
 	p.releaseHooks()
 	if p.mirror != nil {

@@ -71,9 +71,17 @@ func TestKeyedProjectOperationsIsolateOwners(t *testing.T) {
 	}()
 	<-entered
 	second := make(chan struct{})
-	go queue.Run("project", func() (any, error) { close(second); return nil, nil })
+	go func() {
+		if _, err := queue.Run("project", func() (any, error) { close(second); return nil, nil }); err != nil {
+			t.Error(err)
+		}
+	}()
 	independent := make(chan struct{})
-	go queue.Run("other", func() (any, error) { close(independent); return nil, nil })
+	go func() {
+		if _, err := queue.Run("other", func() (any, error) { close(independent); return nil, nil }); err != nil {
+			t.Error(err)
+		}
+	}()
 	select {
 	case <-independent:
 	case <-time.After(time.Second):

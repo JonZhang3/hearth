@@ -51,8 +51,8 @@ func relayCommand(ctx context.Context, transport SSHTransport, command string, i
 	if err != nil {
 		return nil, err
 	}
-	defer channel.Close()
-	stop := context.AfterFunc(ctx, func() { channel.Close() })
+	defer func() { _ = channel.Close() }()
+	stop := context.AfterFunc(ctx, func() { _ = channel.Close() })
 	defer stop()
 	writeDone := make(chan error, 1)
 	go func() {
@@ -65,7 +65,7 @@ func relayCommand(ctx context.Context, transport SSHTransport, command string, i
 	}()
 	output, err := io.ReadAll(io.LimitReader(channel, 1024*1024+1))
 	if err != nil || len(output) > 1024*1024 {
-		channel.Close()
+		_ = channel.Close()
 		if err == nil {
 			err = errors.New("remote command output exceeded its limit")
 		}

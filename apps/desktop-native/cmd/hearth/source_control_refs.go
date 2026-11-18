@@ -446,7 +446,7 @@ func (d *desktop) sourceRefDialog(ctx *n.Context, s *sourceWorkspace) {
 				confirmLabel = tr.CommonConfirm()
 			}
 			missingPrimary := dialog.label != "" && strings.TrimSpace(dialog.value) == "" &&
-				!(dialog.request.Action == "edit" && (dialog.clearPushURL || strings.TrimSpace(dialog.second) != ""))
+				(dialog.request.Action != "edit" || !dialog.clearPushURL && strings.TrimSpace(dialog.second) == "")
 			missingURL := addingRemote && strings.TrimSpace(dialog.second) == ""
 			disabled := s.busy || dialog.pending || createBlocked || addBlocked || missingRemote || missingPrimary || missingURL || !upstreamValid
 			confirm := t.Button(ctx, u.ButtonOptions{Label: confirmLabel, Variant: variant, Disabled: disabled})

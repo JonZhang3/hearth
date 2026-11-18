@@ -24,9 +24,10 @@ type ProjectAddResult struct {
 func ParseProjectAddResult(raw []byte) (*ProjectAddResult, error) {
 	o := readSchemaObject(raw)
 	v := &ProjectAddResult{Status: o.oneOf("status", "added", "confirmation-required")}
-	if v.Status == "confirmation-required" {
+	switch v.Status {
+	case "confirmation-required":
 		v.Path = o.text("path", 1, -1)
-	} else if v.Status == "added" {
+	case "added":
 		var fields map[string]json.RawMessage
 		if err := json.Unmarshal(raw, &fields); err != nil {
 			return nil, err

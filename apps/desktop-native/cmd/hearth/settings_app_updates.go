@@ -69,9 +69,9 @@ func (d *desktop) mountApplicationUpdates(root string) {
 			if err != nil {
 				return err
 			}
-			defer os.Remove(file.Name())
+			defer func() { _ = os.Remove(file.Name()) }()
 			if _, err = file.Write(raw); err != nil {
-				file.Close()
+				_ = file.Close()
 				return err
 			}
 			if err = file.Close(); err != nil {
@@ -182,7 +182,11 @@ func (d *desktop) applicationUpdateRow() settingRow {
 					}
 				}
 				if state.ReleaseURL != nil && d.settingButton(ctx, u.ButtonOptions{Label: tr.AppUpdatesReleaseNotes(), Variant: u.ButtonLink, Children: func() { n.Text(ctx, tr.AppUpdatesReleaseNotes()).Underline() }}).PaddingX(0).Height(t.UIFontSize+6).FontWeight(400).TextColor(t.Tokens.Color("muted-foreground")).Clicked() {
-					go mygo.Shell.OpenExternal(*state.ReleaseURL)
+					go func(url string) {
+						if err := mygo.Shell.OpenExternal(url); err != nil {
+							log.Printf("Could not open release notes: %v", err)
+						}
+					}(*state.ReleaseURL)
 				}
 			})
 			n.Text(ctx, d.applicationUpdateLabel(state)).FillWidth().TextColor(t.Tokens.Color("muted-foreground")).Role(n.RoleStatus)
@@ -242,9 +246,10 @@ func (d *desktop) applicationUpdateButton(ctx *n.Context) {
 	}})
 	button.Busy(busy)
 	if button.Clicked() {
-		if action == "download" {
+		switch action {
+		case "download":
 			go d.updates.owner.Download()
-		} else if action == "install" {
+		case "install":
 			go d.updates.owner.Install()
 		}
 	}

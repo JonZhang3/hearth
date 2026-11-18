@@ -750,11 +750,12 @@ func importMcpJSON(text, fallback string) (string, c.McpConfig, string) {
 	fields["type"], _ = json.Marshal(transport)
 	raw, _ := json.Marshal(fields)
 	var shape map[string]json.RawMessage
-	if transport == "stdio" {
+	switch transport {
+	case "stdio":
 		shape = map[string]json.RawMessage{"type": nil, "command": nil, "args": nil, "env": nil, "envVars": nil, "cwd": nil}
-	} else if transport == "http" {
+	case "http":
 		shape = map[string]json.RawMessage{"type": nil, "url": nil, "headers": nil, "envHeaders": nil, "bearerTokenEnvVar": nil}
-	} else {
+	default:
 		return "", config, "MCP_IMPORT_FIELDS"
 	}
 	for key, value := range fields {

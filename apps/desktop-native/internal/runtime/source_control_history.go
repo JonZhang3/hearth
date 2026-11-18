@@ -333,7 +333,8 @@ func sourceHistoryReferences(ctx context.Context, root string) ([]c.SourceContro
 	parts := strings.Split(raw, "\x00")
 	for i := 0; i+5 < len(parts); i += 6 {
 		full := strings.TrimPrefix(parts[i], "\n")
-		rev, kind, name := parts[i+1], "", full
+		rev := parts[i+1]
+		var kind, name string
 		switch {
 		case strings.HasPrefix(full, "refs/heads/"):
 			kind, name = "local", strings.TrimPrefix(full, "refs/heads/")

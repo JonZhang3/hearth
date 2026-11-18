@@ -182,9 +182,9 @@ func (s *McpSettings) fetchMcpAuthorization(ctx context.Context, record mcpManag
 	if err != nil {
 		return nil, "failed"
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		if session := resp.Header.Get("Mcp-Session-Id"); session != "" {
 			cleanup, cancel := context.WithTimeout(ctx, 2*time.Second)
 			defer cancel()
@@ -194,7 +194,7 @@ func (s *McpSettings) fetchMcpAuthorization(ctx context.Context, record mcpManag
 				req.Header.Set("Mcp-Session-Id", session)
 				response, err := client.Do(req)
 				if err == nil {
-					response.Body.Close()
+					_ = response.Body.Close()
 				}
 			}
 		}
@@ -203,13 +203,13 @@ func (s *McpSettings) fetchMcpAuthorization(ctx context.Context, record mcpManag
 	if resp.StatusCode != http.StatusUnauthorized && resp.StatusCode != http.StatusForbidden {
 		return nil, "failed"
 	}
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	resp.Body = io.NopCloser(strings.NewReader(""))
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		return nil, "failed"
 	}
-	defer listener.Close()
+	defer func() { _ = listener.Close() }()
 	redirect := "http://" + listener.Addr().String() + "/oauth/" + rand.Text()
 	var credentials *mcpOAuthSession
 	options := &auth.AuthorizationCodeHandlerConfig{
@@ -295,7 +295,7 @@ func (s *McpSettings) mcpAuthorizationCallback(ctx context.Context, listener net
 		result <- &auth.AuthorizationResult{Code: code, State: candidate, Iss: query.Get("iss")}
 	})}
 	go func() { _ = server.Serve(listener) }()
-	defer server.Close()
+	defer func() { _ = server.Close() }()
 	if _, err = s.vault("openAuthorization", authorization); err != nil {
 		return nil, err
 	}

@@ -1,0 +1,21 @@
+version: "2"
+
+run:
+  relative-path-mode: gomod
+  modules-download-mode: readonly
+
+linters:
+  default: standard
+  exclusions:
+    generated: strict
+    rules:
+      # Runtime errors can be shown verbatim as complete user-facing sentences.
+      - linters:
+          - staticcheck
+        text: "^ST1005:"
+
+formatters:
+  enable:
+    - gofmt
+  exclusions:
+    generated: strict

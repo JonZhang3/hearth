@@ -34,7 +34,7 @@ func mcpVaultKey(root, service string, create bool) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer os.Remove(file.Name())
+	defer func() { _ = os.Remove(file.Name()) }()
 	if _, err = file.Write(blob); err == nil {
 		err = file.Sync()
 	}
@@ -70,7 +70,7 @@ func mcpDPAPI(input, entropy []byte, protect bool) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer windows.LocalFree(windows.Handle(unsafe.Pointer(result.Data)))
+	defer func() { _, _ = windows.LocalFree(windows.Handle(unsafe.Pointer(result.Data))) }()
 	value := unsafe.Slice(result.Data, result.Size)
 	out := append([]byte(nil), value...)
 	clear(value)

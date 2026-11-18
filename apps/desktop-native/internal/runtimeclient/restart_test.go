@@ -324,7 +324,7 @@ func TestRuntimeSystemForceKillOwnedProcess(t *testing.T) {
 	if err := child.Start(); err != nil {
 		t.Fatal(err)
 	}
-	defer child.Process.Kill()
+	defer func() { _ = child.Process.Kill() }()
 	var owned atomic.Bool
 	owned.Store(true)
 	exited := make(chan error, 1)

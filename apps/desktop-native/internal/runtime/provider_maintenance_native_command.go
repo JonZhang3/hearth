@@ -10,8 +10,8 @@ import (
 	"sort"
 	"strings"
 
-	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/runtime/providers"
+	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
 // RunNativeProviderMaintenanceCommand binds the actual owned environment and

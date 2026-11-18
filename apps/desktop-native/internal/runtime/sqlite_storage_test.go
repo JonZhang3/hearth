@@ -20,9 +20,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/JonZhang3/hearth/apps/desktop-native/internal/runtime/providers/codex"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/JonZhang3/hearth/internal/core"
-	"github.com/JonZhang3/hearth/apps/desktop-native/internal/runtime/providers/codex"
 )
 
 // A newer application's database must not be rewritten by an older native
@@ -42,14 +42,14 @@ func TestSQLiteRejectsFutureSchemaWithoutRewritingRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	if opened, err := OpenSQLiteStorage(path); err == nil {
-		opened.Close()
+		_ = opened.Close()
 		t.Fatal("future schema was accepted by an older owner")
 	}
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	var content string
 	if err := db.QueryRow("SELECT json_extract(snapshot_json,'$.tabs[0].dirtyDraftContent') FROM workspace_sessions WHERE workspace_id='workspace'").Scan(&content); err != nil {
 		t.Fatal(err)
@@ -181,7 +181,7 @@ func TestChatCreationAndDraftOwnershipSurviveRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer reopened.Close()
+	defer func() { _ = reopened.Close() }()
 	threads, err := reopened.ListChatThreads("chat-workspace")
 	if err != nil {
 		t.Fatal(err)
@@ -206,7 +206,7 @@ func TestChatAttachmentRemainsOwnedByImportingThread(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer sessions.Close()
+	defer func() { _ = sessions.Close() }()
 	bus, _ := NewRuntimeEventBus("attachment-runtime")
 	service := NewChatService(storage, sessions, bus, nil, NewWorkspaceResources())
 	defer service.Close()
@@ -263,7 +263,7 @@ func TestChatStartupFailureRetainsIdempotentDraftRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer sessions.Close()
+	defer func() { _ = sessions.Close() }()
 	bus, _ := NewRuntimeEventBus("failure-runtime")
 	service := NewChatService(storage, sessions, bus, nil, NewWorkspaceResources())
 	defer service.Close()
@@ -357,7 +357,7 @@ func TestChatProjectionAndRestartPreserveExecutionOwnership(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer sessions.Close()
+	defer func() { _ = sessions.Close() }()
 	// This fixture binding contains only the actual fields needed to establish
 	// local execution ownership for startup reconciliation.
 	binding := c.ProjectHostBinding{ID: "binding", ProjectID: "project", Host: c.ExecutionHost{Kind: "local"}, RootPath: "/project", VCS: "git", State: "ready", PathFlavor: "posix", CreatedAt: chatNow(), UpdatedAt: chatNow()}
@@ -426,7 +426,7 @@ func TestChatPlanReservationCannotOutliveRuntime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer sessions.Close()
+	defer func() { _ = sessions.Close() }()
 	bus, _ := NewRuntimeEventBus("plan-restart")
 	service := NewChatService(storage, sessions, bus, nil, NewWorkspaceResources())
 	defer service.Close()
@@ -472,7 +472,7 @@ func TestChatQueueEditPreservesNewerDraft(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer sessions.Close()
+	defer func() { _ = sessions.Close() }()
 	bus, _ := NewRuntimeEventBus("queue-runtime")
 	service := NewChatService(storage, sessions, bus, nil, NewWorkspaceResources())
 	defer service.Close()
@@ -574,7 +574,7 @@ func TestSQLiteSessionRecoverySurvivesReopen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer reopened.Close()
+	defer func() { _ = reopened.Close() }()
 	session, err := reopened.GetWorkspaceSession("workspace")
 	if err != nil {
 		t.Fatal(err)
@@ -779,7 +779,7 @@ func TestSQLiteSidebarPinsPreserveIdentityAndIndependentOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer reopened.Close()
+	defer func() { _ = reopened.Close() }()
 	restored, err := reopened.ReadSidebar()
 	if err != nil || !reflect.DeepEqual(state, restored) {
 		t.Fatal("shortcut preferences did not survive reopen", err)
@@ -981,7 +981,7 @@ func TestSQLiteRemoteCursorRecoveryOwnership(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer reopened.Close()
+	defer func() { _ = reopened.Close() }()
 	cursor, err := reopened.GetRemoteEventCursor(target.ID)
 	if err != nil || cursor == nil || cursor.Incarnation != "new-incarnation" || cursor.Sequence != 2 {
 		t.Fatal("replay cursor lost or incorrectly maximized", cursor, err)
@@ -1019,7 +1019,7 @@ func TestSQLiteRemoteDetachRecoveryOwnership(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer reopened.Close()
+	defer func() { _ = reopened.Close() }()
 	if hidden, err := reopened.IsRemoteWorkspaceDetached("binding", remotePath); err != nil || !hidden {
 		t.Fatal("hidden directory resurrected", err)
 	}
@@ -1301,7 +1301,7 @@ func TestSQLiteProviderSettingsPreserveChoicesAndMigrateOnlyRetiredPrompts(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer reopened.Close()
+	defer func() { _ = reopened.Close() }()
 	got, err := reopened.GetProviderApplicationSettings()
 	if err != nil || !reflect.DeepEqual(got, value) {
 		t.Fatal("settings changed after reopening", got, err)
@@ -1474,7 +1474,7 @@ func TestSQLiteProviderCachesPreserveOwnershipAndRejectInvalidWrites(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer reopened.Close()
+	defer func() { _ = reopened.Close() }()
 	got, err := reopened.GetProviderModelCatalog("one")
 	if err != nil || !reflect.DeepEqual(got, &catalog) {
 		t.Fatal("catalog lost on restart", got, err)
@@ -1646,7 +1646,7 @@ func TestSQLiteProviderConfigDefaultsAndCacheIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer reopened.Close()
+	defer func() { _ = reopened.Close() }()
 	configs, err := reopened.ListProviders()
 	if err != nil || len(configs) != 1 || !reflect.DeepEqual(configs[0], *config) {
 		t.Fatal("default seeding replaced custom configuration", configs, err)
@@ -1753,7 +1753,7 @@ func TestSQLiteProviderAccountRecoveryAndIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer reopened.Close()
+	defer func() { _ = reopened.Close() }()
 	selected, err := reopened.GetProviderAccountSelection("account-provider-a")
 	if err != nil || selected == nil || *selected != first {
 		t.Fatal("account selection lost on restart", err)
@@ -1859,7 +1859,7 @@ func TestProjectAddConfirmationAndDurableWorkspaceOwnership(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer storage.Close()
+	defer func() { _ = storage.Close() }()
 	projects, err = storage.ListProjects()
 	if err != nil || len(projects) != 1 {
 		t.Fatal("reopen lost project", err)
@@ -1893,7 +1893,7 @@ func TestProjectInitializeAndGitSubdirectoryRetainIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer storage.Close()
+	defer func() { _ = storage.Close() }()
 	adder := NewProjectAdder(storage, root, filepath.Join(root, "managed"), nil)
 	initialized, err := adder.Add(context.Background(), c.ProjectAddInput{Path: directory, Mode: "initialize-git"})
 	if err != nil {
@@ -1949,7 +1949,7 @@ func TestSQLiteScriptSelectionIsAtomicAndIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer reopened.Close()
+	defer func() { _ = reopened.Close() }()
 	list, err := reopened.ListScripts("project")
 	if err != nil || len(list) != 1 || list[0] != saved || list[0].Command != "  printf 'kept literal'" || list[0].WorkingDirectory != "packages/app" {
 		t.Fatalf("saved ownership or content changed: %#v %v", list, err)
@@ -1970,7 +1970,7 @@ func TestSQLiteProjectRemovalPreservesCheckout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer storage.Close()
+	defer func() { _ = storage.Close() }()
 	seedSQLiteWorkspaces(t, storage, "remove-workspace", "keep-workspace")
 	var projectID string
 	if err := storage.conn.QueryRowContext(context.Background(), "SELECT project_id FROM workspaces WHERE id='remove-workspace'").Scan(&projectID); err != nil {
@@ -2033,7 +2033,7 @@ func TestProjectRemovalRechecksOwnershipAndRetiresSnapshots(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer snapshots.Close()
+	defer func() { _ = snapshots.Close() }()
 	owners := &removalScenarioOwners{}
 	removal := NewProjectRemoval(storage, snapshots, owners, &KeyedOperationQueue{})
 	params, _ := json.Marshal(map[string]string{"projectId": project})
@@ -2290,7 +2290,7 @@ func TestWorkspaceRemovalInspectionPreservesHostSafety(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer sessions.Close()
+	defer func() { _ = sessions.Close() }()
 	resources := NewWorkspaceResources()
 	inspect := func() *c.WorkspaceRemoveInspection {
 		t.Helper()
@@ -2434,7 +2434,7 @@ func TestChatConfigurationPreservesTurnAndDraftOwnership(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer sessions.Close()
+	defer func() { _ = sessions.Close() }()
 	bus, _ := NewRuntimeEventBus("configuration-runtime")
 	defer bus.Close()
 	service := NewChatService(storage, sessions, bus, registry, NewWorkspaceResources())
@@ -2534,7 +2534,7 @@ func TestChatOpenKeepsThreadAndWorkspaceOwnership(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer sessions.Close()
+	defer func() { _ = sessions.Close() }()
 	bus, _ := NewRuntimeEventBus("open-runtime")
 	service := NewChatService(storage, sessions, bus, nil, NewWorkspaceResources())
 	workspace, err := sessions.GetWorkspace("owner")
@@ -2598,7 +2598,7 @@ func TestChatOpenKeepsSeparateHistoryTabs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer sessions.Close()
+	defer func() { _ = sessions.Close() }()
 	bus, _ := NewRuntimeEventBus("open-history")
 	service := NewChatService(storage, sessions, bus, nil, NewWorkspaceResources())
 	workspace, err := sessions.GetWorkspace("owner")
@@ -2652,7 +2652,7 @@ func TestEmptyChatMovePreservesPreviewAndThreadOwner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer sessions.Close()
+	defer func() { _ = sessions.Close() }()
 	bus, _ := NewRuntimeEventBus("move-preview")
 	chats := NewChatService(storage, sessions, bus, nil, NewWorkspaceResources())
 	create := func(workspace, tab string) *c.ChatTabCreateResult {
@@ -2756,7 +2756,7 @@ func TestChatPendingInteractionsRemainAvailableOutsideTranscriptPage(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer sessions.Close()
+	defer func() { _ = sessions.Close() }()
 	bus, _ := NewRuntimeEventBus("pending-runtime")
 	service := NewChatService(storage, sessions, bus, nil, NewWorkspaceResources())
 	workspace, err := sessions.GetWorkspace("pending-page")
@@ -2844,7 +2844,7 @@ func TestAgentNavigationUsesResidentOwnershipAndPendingAttention(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer sessions.Close()
+	defer func() { _ = sessions.Close() }()
 	bus, _ := NewRuntimeEventBus("navigation-runtime")
 	service := NewChatService(storage, sessions, bus, registry, NewWorkspaceResources())
 	workspace, _ := sessions.GetWorkspace("navigation")
@@ -3187,7 +3187,7 @@ func TestSidebarChatArchiveKeepsDraftAndRemovalDoesNotLeaveTabs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer sessions.Close()
+	defer func() { _ = sessions.Close() }()
 	bus, _ := NewRuntimeEventBus("sidebar-chat")
 	service := NewChatService(storage, sessions, bus, nil, NewWorkspaceResources())
 	navigation, err := NewAgentNavigation(service)
@@ -3321,7 +3321,7 @@ func TestChatVersionSwitchPreservesIndependentDrafts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer sessions.Close()
+	defer func() { _ = sessions.Close() }()
 	bus, _ := NewRuntimeEventBus("version-runtime")
 	defer bus.Close()
 	service := NewChatService(storage, sessions, bus, nil, NewWorkspaceResources())
@@ -3374,7 +3374,7 @@ func TestUserStopPersistsInterruptedTurn(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer sessions.Close()
+			defer func() { _ = sessions.Close() }()
 			bus, _ := NewRuntimeEventBus("stop-runtime")
 			service := NewChatService(storage, sessions, bus, nil, NewWorkspaceResources())
 			defer service.Close()

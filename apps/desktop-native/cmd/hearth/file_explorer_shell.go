@@ -57,7 +57,7 @@ func (d *desktop) writeExplorerVisibility(v *explorerView) {
 		file, err = os.CreateTemp(filepath.Dir(d.explorer.preferencePath), ".file-explorer-visibility-*")
 		if err == nil {
 			temporary := file.Name()
-			defer os.Remove(temporary)
+			defer func() { _ = os.Remove(temporary) }()
 			_, err = file.Write(raw)
 			if err == nil {
 				err = file.Sync()
@@ -269,7 +269,7 @@ func (d *desktop) main(ctx *n.Context, widths app.ShellWidths) {
 	open := d.explorerVisible()
 	var v *explorerView
 	row := n.Row(ctx).Key("workspace-with-tools").Fill().MinWidth(0)
-	shown := widths.Tools
+	var shown float32
 	switch {
 	case d.data == nil || d.data.Session == nil:
 		shown = row.Jump("tools-width", 0)

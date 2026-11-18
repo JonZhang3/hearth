@@ -123,12 +123,12 @@ func (f *FileService) List(ctx context.Context, id, p string) ([]c.DirectoryEntr
 	if err != nil {
 		return nil, err
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	dir, err := root.OpenFile(rootName(p), fileReadFlags(), 0)
 	if err != nil {
 		return nil, err
 	}
-	defer dir.Close()
+	defer func() { _ = dir.Close() }()
 	entries, err := dir.ReadDir(100001)
 	if err != nil && !errors.Is(err, io.EOF) {
 		return nil, err
@@ -189,7 +189,7 @@ func (f *FileService) Target(id, p, purpose string) (*c.NativeFileTarget, error)
 	if err != nil {
 		return nil, err
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	info, err := root.Lstat(rootName(p))
 	if err != nil {
 		return nil, err
@@ -236,7 +236,7 @@ func (f *FileService) Create(id, parent, name, kind string) (*c.FileMutationResu
 	if err != nil {
 		return nil, err
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	rel := path.Join(parent, name)
 	if kind == "directory" {
 		err = root.Mkdir(rel, 0755)
@@ -265,7 +265,7 @@ func (f *FileService) Rename(ctx context.Context, id, p, name string) (*c.FileMu
 		if err != nil {
 			return nil, err
 		}
-		defer root.Close()
+		defer func() { _ = root.Close() }()
 		info, err := root.Lstat(p)
 		if err != nil {
 			return nil, err
@@ -293,7 +293,7 @@ func (f *FileService) Copy(ctx context.Context, id, source, destination string) 
 	if err != nil {
 		return nil, err
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	info, err := root.Lstat(source)
 	if err != nil {
 		return nil, err
@@ -373,7 +373,7 @@ func (f *FileService) copyTree(ctx context.Context, root *os.Root, source, targe
 			return err
 		}
 		entries, err := dir.ReadDir(-1)
-		dir.Close()
+		_ = dir.Close()
 		if err != nil {
 			return err
 		}
@@ -392,7 +392,7 @@ func (f *FileService) copyTree(ctx context.Context, root *os.Root, source, targe
 	if err != nil {
 		return err
 	}
-	defer in.Close()
+	defer func() { _ = in.Close() }()
 	out, err := root.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, info.Mode().Perm())
 	if err != nil {
 		return err
@@ -412,7 +412,7 @@ func (f *FileService) Decorations(ctx context.Context, id string) (*c.GitDecorat
 	if err != nil {
 		return nil, err
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	result := &c.GitDecorationResult{Entries: []c.ExplorerGitDecoration{}}
 	cmd := exec.CommandContext(ctx, "git", "-C", root.Name(), "--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all")
 	stdout, err := cmd.StdoutPipe()
@@ -553,7 +553,7 @@ func (f *FileService) Handle(ctx context.Context, r c.Request) (result any, fail
 		if err != nil {
 			return nil, err
 		}
-		defer root.Close()
+		defer func() { _ = root.Close() }()
 		return searchChatPaths(ctx, root.Name(), p.Query)
 	case "files.search":
 		return f.Search(ctx, p.WorkspaceID, p.Query, p.Limit)

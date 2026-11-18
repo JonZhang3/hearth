@@ -32,11 +32,11 @@ func lockRemoteService(path string) (func(), error) {
 		return nil, err
 	}
 	if err := checkRemotePrivatePath(path, false); err != nil {
-		file.Close()
+		_ = file.Close()
 		return nil, err
 	}
 	if err := unix.Flock(int(file.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
-		file.Close()
+		_ = file.Close()
 		return nil, errors.New("remote service is already running")
 	}
 	return func() { _ = unix.Flock(int(file.Fd()), unix.LOCK_UN); _ = file.Close() }, nil

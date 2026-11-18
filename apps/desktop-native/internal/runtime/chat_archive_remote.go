@@ -324,7 +324,7 @@ func (a *RemoteChatArchive) syncMirror(owner archiveOwner, thread c.ChatThread, 
 		if err != nil {
 			return err
 		}
-		defer rows.Close()
+		defer func() { _ = rows.Close() }()
 		for rows.Next() {
 			var id string
 			if err := rows.Scan(&id); err != nil {

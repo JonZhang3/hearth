@@ -277,7 +277,7 @@ func (d *desktop) dispatchChatNotification(observed app.ChatNotificationTransiti
 	})
 }
 
-var notificationControls = regexp.MustCompile("\\x1b\\[[0-?]*[ -/]*[@-~]")
+var notificationControls = regexp.MustCompile(`\x1b\[[0-?]*[ -/]*[@-~]`)
 var notificationLinks = regexp.MustCompile(`!?\[([^\]]+)\]\([^\s)]+\)`)
 var notificationInlineCode = regexp.MustCompile("`([^`]+)`")
 var notificationBlocks = regexp.MustCompile(`(?m)^\s{0,3}(?:#{1,6}|>|[-+*])\s+`)

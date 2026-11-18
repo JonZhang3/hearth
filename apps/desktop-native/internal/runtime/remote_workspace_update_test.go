@@ -3,7 +3,9 @@ package runtime
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -28,7 +30,7 @@ func TestRemoteWorkspaceRenameThroughRelay(t *testing.T) {
 	raw, _ := json.Marshal(binding)
 	sqliteExec(t, storage, `UPDATE project_host_bindings SET snapshot_json=?,host_key=?,ssh_target_id=? WHERE id='binding'`, string(raw), executionHostKey(binding.Host), target.ID)
 	local, peer := net.Pipe()
-	defer peer.Close()
+	defer func() { _ = peer.Close() }()
 	client := NewRemoteRPCClient(local, NativeRemoteRPCCodec{}, time.Second)
 	defer client.Close()
 	relayTestWrite(t, peer, relayTestHello())
@@ -55,7 +57,9 @@ func TestRemoteWorkspaceRenameThroughRelay(t *testing.T) {
 	failed := make(chan error, 1)
 	go func() { _, err := service.Handle(ctx, request); failed <- err }()
 	var forwarded c.Request
-	json.Unmarshal(relayTestRead(t, peer), &forwarded)
+	if err := json.Unmarshal(relayTestRead(t, peer), &forwarded); err != nil {
+		t.Fatal(err)
+	}
 	policy, policyErr := c.ParsePluginPolicy(forwarded.PluginPolicy)
 	if policyErr != nil || policy.Owner != "desktop-a" || policy.Revision != 7 || len(policy.Disabled) != 1 || policy.Disabled[0] != "private-plugin" {
 		t.Fatal("desktop policy ownership lost", policy, policyErr)
@@ -86,7 +90,9 @@ func TestRemoteWorkspaceRenameThroughRelay(t *testing.T) {
 			result <- workspace
 		}
 	}()
-	json.Unmarshal(relayTestRead(t, peer), &forwarded)
+	if err := json.Unmarshal(relayTestRead(t, peer), &forwarded); err != nil {
+		t.Fatal(err)
+	}
 	name := "New remote name"
 	namePointer := &name
 	remote := *before
@@ -152,14 +158,14 @@ func TestRemoteProjectAddRetainsIdentityAndScansOnOwningHost(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer remoteSessions.Close()
+	defer func() { _ = remoteSessions.Close() }()
 	remoteResources := NewWorkspaceResources()
 	remoteQueue := &KeyedOperationQueue{}
 	receipts, err := OpenRemoteOperationStore(filepath.Join(t.TempDir(), "receipts.sqlite"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer receipts.Close()
+	defer func() { _ = receipts.Close() }()
 	hello := relayTestHello()
 	hello.Capabilities = append(hello.Capabilities, "native-workspace-management")
 	server, err := NewRemoteRelayServer(hello, receipts, func(ctx context.Context, request c.Request) (any, error) {
@@ -205,15 +211,17 @@ func TestRemoteProjectAddRetainsIdentityAndScansOnOwningHost(t *testing.T) {
 	client := NewRemoteRPCClient(local, NativeRemoteRPCCodec{}, 10*time.Second)
 	defer func() {
 		client.Close()
-		peer.Close()
-		<-serverDone
+		_ = peer.Close()
+		if err := <-serverDone; err != nil && !errors.Is(err, io.ErrClosedPipe) {
+			t.Error(err)
+		}
 	}()
 	client.SetBuildCompatible(true)
 	snapshots, err := NewSessionSnapshotStore(desktop, func(err error) { t.Error(err) })
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer snapshots.Close()
+	defer func() { _ = snapshots.Close() }()
 	bindings := NewRemoteProjectBindings(desktop, projectTestRelay{client}, &KeyedOperationQueue{}, snapshots, NewWorkspaceResources())
 	add := func(path, mode, operationID string) *c.ProjectAddResult {
 		t.Helper()

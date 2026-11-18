@@ -17,10 +17,10 @@ import (
 func TestRuntimeIndependentRequestsAndDrain(t *testing.T) {
 	input, send := io.Pipe()
 	output, receive := io.Pipe()
-	defer input.Close()
-	defer send.Close()
-	defer output.Close()
-	defer receive.Close()
+	defer func() { _ = input.Close() }()
+	defer func() { _ = send.Close() }()
+	defer func() { _ = output.Close() }()
+	defer func() { _ = receive.Close() }()
 	slow := make(chan struct{})
 	defer func() {
 		select {
@@ -46,7 +46,7 @@ func TestRuntimeIndependentRequestsAndDrain(t *testing.T) {
 		encoder := json.NewEncoder(send)
 		_ = encoder.Encode(contracts.Request{Kind: "request", ID: "slow"})
 		_ = encoder.Encode(contracts.Request{Kind: "request", ID: "draft-save"})
-		send.Close()
+		_ = send.Close()
 	}()
 	replies := make(chan contracts.Response, 2)
 	go func() {
@@ -68,8 +68,8 @@ func TestRuntimeIndependentRequestsAndDrain(t *testing.T) {
 		t.Fatal("slow request blocked independent save")
 	}
 	select {
-	case <-done:
-		t.Fatal("EOF discarded pending operation")
+	case err := <-done:
+		t.Fatal("EOF discarded pending operation:", err)
 	default:
 	}
 	close(slow)
@@ -95,7 +95,7 @@ func TestRuntimeIndependentRequestsAndDrain(t *testing.T) {
 // open; waiting for another request cannot strand the supervised child.
 func TestRuntimeTerminationCancelsActiveWork(t *testing.T) {
 	input, send := io.Pipe()
-	defer send.Close()
+	defer func() { _ = send.Close() }()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	started := make(chan struct{})
@@ -141,7 +141,7 @@ func (w *stalledOutput) Write(p []byte) (int, error) {
 // Runtime. The worker must release ownership even if Write cannot be interrupted.
 func TestRuntimeTerminationWithStalledOutput(t *testing.T) {
 	input, send := io.Pipe()
-	defer send.Close()
+	defer func() { _ = send.Close() }()
 	output := &stalledOutput{started: make(chan struct{}), release: make(chan struct{})}
 	defer close(output.release)
 	ctx, cancel := context.WithCancel(context.Background())

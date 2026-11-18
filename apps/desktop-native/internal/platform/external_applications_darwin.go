@@ -3,10 +3,12 @@
 package platform
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 func prepareExternalDiscoveryCommand(*exec.Cmd) {}
@@ -45,4 +47,16 @@ func discoverExternalApplications() map[string]string {
 		}
 	}
 	return found
+}
+
+func runExternalDiscovery(command string, args ...string) string {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, command, args...)
+	prepareExternalDiscoveryCommand(cmd)
+	raw, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	return string(raw)
 }

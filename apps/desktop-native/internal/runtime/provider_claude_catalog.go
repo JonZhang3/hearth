@@ -7,9 +7,9 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/JonZhang3/hearth/apps/desktop-native/internal/runtime/providers"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/JonZhang3/hearth/internal/core"
-	"github.com/JonZhang3/hearth/apps/desktop-native/internal/runtime/providers"
 )
 
 type claudeCatalogAccount struct {

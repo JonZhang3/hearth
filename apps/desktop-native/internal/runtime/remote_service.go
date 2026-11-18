@@ -56,25 +56,25 @@ func StartNativeRemoteService(root string, server *RemoteRelayServer) (*NativeRe
 	}
 	token := make([]byte, 32)
 	if _, err := rand.Read(token); err != nil {
-		listener.Close()
+		_ = listener.Close()
 		unlock()
 		return nil, err
 	}
 	service := &NativeRemoteService{listener: listener, endpoint: NativeRelayEndpoint{Address: listener.Addr().String(), Token: hex.EncodeToString(token)}, root: root, server: server, unlock: unlock, connections: map[net.Conn]bool{}}
 	raw, err := json.Marshal(service.endpoint)
 	if err != nil {
-		listener.Close()
+		_ = listener.Close()
 		unlock()
 		return nil, err
 	}
 	temporary, err := os.CreateTemp(root, "endpoint-")
 	if err != nil {
-		listener.Close()
+		_ = listener.Close()
 		unlock()
 		return nil, err
 	}
 	name := temporary.Name()
-	defer os.Remove(name)
+	defer func() { _ = os.Remove(name) }()
 	if err = temporary.Chmod(0600); err == nil {
 		_, err = temporary.Write(raw)
 	}
@@ -89,7 +89,7 @@ func StartNativeRemoteService(root string, server *RemoteRelayServer) (*NativeRe
 		err = os.Rename(name, filepath.Join(root, "endpoint.json"))
 	}
 	if err != nil {
-		listener.Close()
+		_ = listener.Close()
 		unlock()
 		return nil, err
 	}
@@ -107,7 +107,7 @@ func (s *NativeRemoteService) accept() {
 		s.mu.Lock()
 		if s.closed || len(s.connections) >= 64 {
 			s.mu.Unlock()
-			connection.Close()
+			_ = connection.Close()
 			continue
 		}
 		s.connections[connection] = true
@@ -115,7 +115,7 @@ func (s *NativeRemoteService) accept() {
 		s.mu.Unlock()
 		go func() {
 			defer s.workers.Done()
-			defer connection.Close()
+			defer func() { _ = connection.Close() }()
 			defer func() { s.mu.Lock(); delete(s.connections, connection); s.mu.Unlock() }()
 			_ = connection.SetReadDeadline(time.Now().Add(10 * time.Second))
 			header := make([]byte, 4)
@@ -151,7 +151,7 @@ func (s *NativeRemoteService) Close() error {
 	s.closed = true
 	err := s.listener.Close()
 	for connection := range s.connections {
-		connection.Close()
+		_ = connection.Close()
 	}
 	s.mu.Unlock()
 	s.workers.Wait()
@@ -199,14 +199,14 @@ func AttachNativeRemoteService(ctx context.Context, root string) (net.Conn, erro
 	}
 	frame, err := EncodeRemoteFrame(map[string]string{"kind": "relay.attach", "token": endpoint.Token})
 	if err != nil {
-		connection.Close()
+		_ = connection.Close()
 		return nil, err
 	}
 	_ = connection.SetWriteDeadline(time.Now().Add(10 * time.Second))
 	for len(frame) > 0 {
 		written, err := connection.Write(frame)
 		if err != nil || written == 0 {
-			connection.Close()
+			_ = connection.Close()
 			if err == nil {
 				err = io.ErrShortWrite
 			}

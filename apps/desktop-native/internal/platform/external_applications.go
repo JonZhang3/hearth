@@ -5,10 +5,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"strings"
-	"time"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
 )
@@ -27,9 +25,10 @@ func ListExternalApplications() ([]ExternalApplication, error) {
 	applications := []ExternalApplication{}
 	for _, item := range externalApplicationDefinitions {
 		names := item.Commands
-		if runtime.GOOS == "darwin" {
+		switch runtime.GOOS {
+		case "darwin":
 			names = item.MacBundleNames
-		} else if runtime.GOOS == "windows" {
+		case "windows":
 			names = item.WindowsExecutables
 		}
 		installed := ""
@@ -121,75 +120,6 @@ func externalCommand(command string) string {
 			if externalPathExists(candidate, true) {
 				return externalRealPath(candidate)
 			}
-		}
-	}
-	return ""
-}
-func collectExternalFiles(root, extension string, depth int) []string {
-	if depth > 4 {
-		return nil
-	}
-	entries, _ := os.ReadDir(root)
-	result := []string{}
-	for _, entry := range entries {
-		path := filepath.Join(root, entry.Name())
-		if entry.IsDir() {
-			result = append(result, collectExternalFiles(path, extension, depth+1)...)
-		} else if entry.Type().IsRegular() && strings.HasSuffix(strings.ToLower(entry.Name()), extension) {
-			result = append(result, path)
-		}
-		if len(result) >= 5000 {
-			return result[:5000]
-		}
-	}
-	return result
-}
-func runExternalDiscovery(command string, args ...string) string {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, command, args...)
-	prepareExternalDiscoveryCommand(cmd)
-	raw, err := cmd.Output()
-	if err != nil {
-		return ""
-	}
-	return string(raw)
-}
-
-var firstDesktopExecutable = regexp.MustCompile("^\\s*(?:\"((?:\\\\.|[^\"])*)\"|'([^']*)'|(\\S+))")
-var escapedDesktopCharacter = regexp.MustCompile("\\\\([\\\\\"`$])")
-
-func desktopEntryExecutable(contents string) string {
-	values := map[string]string{}
-	inEntry := false
-	for _, raw := range strings.Split(contents, "\n") {
-		line := strings.TrimSpace(raw)
-		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
-			inEntry = line == "[Desktop Entry]"
-			continue
-		}
-		if !inEntry || line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		key, value, ok := strings.Cut(line, "=")
-		if ok {
-			values[key] = value
-		}
-	}
-	if values["Type"] != "Application" || strings.EqualFold(values["Hidden"], "true") {
-		return ""
-	}
-	executable := values["TryExec"]
-	if executable == "" {
-		executable = values["Exec"]
-	}
-	match := firstDesktopExecutable.FindStringSubmatch(executable)
-	if len(match) == 0 {
-		return ""
-	}
-	for _, value := range match[1:] {
-		if value != "" {
-			return escapedDesktopCharacter.ReplaceAllString(value, "$1")
 		}
 	}
 	return ""

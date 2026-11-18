@@ -22,7 +22,7 @@ func (s *SQLiteStorage) ListProjects() ([]c.ProjectWithWorkspaces, error) {
 		var id, name, root, vcs, icon, created, updated string
 		var automatic sql.NullString
 		if err := rows.Scan(&id, &name, &root, &vcs, &icon, &automatic, &created, &updated); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return nil, err
 		}
 		var automaticValue any
@@ -31,12 +31,12 @@ func (s *SQLiteStorage) ListProjects() ([]c.ProjectWithWorkspaces, error) {
 		}
 		raw, err := json.Marshal(map[string]any{"id": id, "name": name, "rootPath": root, "vcs": vcs, "iconPreference": json.RawMessage(icon), "automaticIcon": automaticValue, "createdAt": created, "updatedAt": updated})
 		if err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return nil, err
 		}
 		project, err := c.ParseProject(raw)
 		if err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return nil, err
 		}
 		projects = append(projects, c.ProjectWithWorkspaces{Project: *project})
@@ -68,7 +68,7 @@ func (s *SQLiteStorage) listProjectWorkspacesLocked(projectID string) ([]c.Works
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	workspaces := []c.Workspace{}
 	for rows.Next() {
 		var id, project, path, availability string
@@ -94,7 +94,7 @@ func (s *SQLiteStorage) listProjectHostBindingsLocked(projectID string) ([]c.Pro
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	bindings := []c.ProjectHostBinding{}
 	for rows.Next() {
 		var snapshot string

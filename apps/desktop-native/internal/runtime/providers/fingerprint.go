@@ -59,7 +59,7 @@ func codexFingerprint(selected Executable, cwd string, environmentValues []strin
 			return "", err
 		}
 		contents, readErr := io.ReadAll(io.LimitReader(file, 4*1024*1024+1))
-		file.Close()
+		_ = file.Close()
 		if readErr != nil {
 			return "", readErr
 		}

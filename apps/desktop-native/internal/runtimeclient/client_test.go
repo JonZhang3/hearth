@@ -6,8 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/app"
-	"github.com/JonZhang3/hearth/internal/contracts"
 	hearthruntime "github.com/JonZhang3/hearth/apps/desktop-native/internal/runtime"
+	"github.com/JonZhang3/hearth/internal/contracts"
 	"io"
 	"os"
 	"path/filepath"
@@ -105,7 +105,7 @@ func (p *observedPipe) Write(data []byte) (int, error) {
 // partial JSON frame must invalidate the connection rather than corrupt a retry.
 func TestStalledRuntimeWriteCancellation(t *testing.T) {
 	reader, writer := io.Pipe()
-	defer reader.Close()
+	defer func() { _ = reader.Close() }()
 	input := &observedPipe{PipeWriter: writer, started: make(chan struct{})}
 	c := &Client{input: input, pending: make(map[string]chan reply), stopped: make(chan struct{}), writeGate: make(chan struct{}, 1)}
 	c.writeGate <- struct{}{}

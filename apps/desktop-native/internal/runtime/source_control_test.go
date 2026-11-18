@@ -94,7 +94,7 @@ func sourceTestRepo(t *testing.T) (context.Context, *os.Root, func(...string) st
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { root.Close() })
+	t.Cleanup(func() { _ = root.Close() })
 	git := func(args ...string) string {
 		t.Helper()
 		out, err := sourceGit(ctx, dir, args...)
@@ -626,7 +626,7 @@ func TestSourceTurnStorageReopensSnapshotsWithoutReadingTheWorktree(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer storage.Close()
+	defer func() { _ = storage.Close() }()
 	src := c.GitDiffSource{ThreadID: "thread", TurnID: new("turn"), Path: "tracked.txt"}
 	got, found, err := storage.readStoredTurnEvidence(ctx, "workspace", src, false)
 	if err != nil || !found || len(got) != 1 || got[0].Original != files[0].Original || got[0].Modified != files[0].Modified {

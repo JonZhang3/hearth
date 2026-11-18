@@ -236,7 +236,7 @@ func readSSHKnownHosts(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	info, err := file.Stat()
 	if err != nil {
 		return "", err
@@ -280,7 +280,7 @@ func (s *SSHHostTrustStore) Inspect(config *c.SSHResolvedConfig, wire []byte) (S
 	}
 	return EvaluateSSHHostTrust(key, contents, config.StrictHostKeyChecking)
 }
-func (s *SSHHostTrustStore) Confirm(key SSHHostKey) error {
+func (s *SSHHostTrustStore) Confirm(key SSHHostKey) (err error) {
 	if key.Lookup == "" || strings.ContainsRune(key.Lookup, 0) || strings.ContainsAny(key.Lookup, sshWhitespace) {
 		return errors.New("Invalid SSH host lookup.")
 	}
@@ -298,7 +298,7 @@ func (s *SSHHostTrustStore) Confirm(key SSHHostKey) error {
 	if err != nil {
 		return err
 	}
-	defer file.Close()
+	defer func() { err = errors.Join(err, file.Close()) }()
 	if err = file.Chmod(0600); err != nil {
 		return err
 	}

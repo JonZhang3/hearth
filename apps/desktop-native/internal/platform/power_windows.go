@@ -41,7 +41,7 @@ func (s *SleepAssertion) Start() error {
 	set := powerKernel.NewProc("PowerSetRequest")
 	result, _, err := set.Call(handle, 1)
 	if result == 0 {
-		powerKernel.NewProc("CloseHandle").Call(handle)
+		_, _, _ = powerKernel.NewProc("CloseHandle").Call(handle)
 		return err
 	}
 	s.handle = handle

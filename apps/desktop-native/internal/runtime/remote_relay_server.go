@@ -103,7 +103,7 @@ func (s *RemoteRelayServer) Serve(channel io.ReadWriteCloser) error {
 		}
 		return nil
 	}
-	defer func() { writeMu.Lock(); closed = true; writeMu.Unlock(); channel.Close() }()
+	defer func() { writeMu.Lock(); closed = true; writeMu.Unlock(); _ = channel.Close() }()
 	if err := send(s.hello); err != nil {
 		return err
 	}
@@ -119,18 +119,18 @@ func (s *RemoteRelayServer) Serve(channel io.ReadWriteCloser) error {
 		}
 		events, err := s.receipts.ReadEvents(s.hello.Incarnation, sent, 32-len(outstanding))
 		if err != nil {
-			channel.Close()
+			_ = channel.Close()
 			return
 		}
 		for _, event := range events {
 			if event.Sequence > sent+1 {
 				if err := send(map[string]any{"kind": "relay.gap", "sequence": event.Sequence - 1}); err != nil {
-					channel.Close()
+					_ = channel.Close()
 					return
 				}
 			}
 			if err := send(event); err != nil {
-				channel.Close()
+				_ = channel.Close()
 				return
 			}
 			sent = event.Sequence
@@ -244,12 +244,12 @@ func (s *RemoteRelayServer) Serve(channel io.ReadWriteCloser) error {
 			response := execute()
 			if began {
 				if err := s.receipts.Complete(response); err != nil {
-					channel.Close()
+					_ = channel.Close()
 					return
 				}
 			}
 			if err := send(response); err != nil {
-				channel.Close()
+				_ = channel.Close()
 			}
 		}()
 		return nil

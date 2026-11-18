@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/runtime/providers/codex"
+	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/google/uuid"
 )
 

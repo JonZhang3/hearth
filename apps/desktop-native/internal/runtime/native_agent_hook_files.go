@@ -396,7 +396,7 @@ func writeNativeHookFile(path string, raw []byte) error {
 	if err != nil {
 		return err
 	}
-	defer os.Remove(file.Name())
+	defer func() { _ = os.Remove(file.Name()) }()
 	if err := file.Chmod(mode); err != nil {
 		_ = file.Close()
 		return err

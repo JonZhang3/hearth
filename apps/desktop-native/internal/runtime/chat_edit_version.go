@@ -13,8 +13,8 @@ import (
 	"strings"
 	"time"
 
-	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/runtime/providers/codex"
+	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/google/uuid"
 )
 
@@ -228,13 +228,13 @@ func (service *ChatService) commitEditedVersion(ctx context.Context, source c.Ch
 				e = json.Unmarshal(raw, &item)
 			}
 			if e != nil {
-				rows.Close()
+				_ = rows.Close()
 				return e
 			}
 			prior = append(prior, item)
 		}
 		e = rows.Err()
-		rows.Close()
+		_ = rows.Close()
 		if e != nil {
 			return e
 		}
@@ -266,13 +266,13 @@ func (service *ChatService) commitEditedVersion(ctx context.Context, source c.Ch
 				e = json.Unmarshal(raw, &item)
 			}
 			if e != nil {
-				rows.Close()
+				_ = rows.Close()
 				return e
 			}
 			activities = append(activities, item)
 		}
 		e = rows.Err()
-		rows.Close()
+		_ = rows.Close()
 		if e != nil {
 			return e
 		}
@@ -331,7 +331,7 @@ func (service *ChatService) copyVersionAttachments(from, to string, documents []
 				return err
 			}
 			file, err := openNativeChatAttachment(root, item, c.ChatFileAttachmentLimit)
-			root.Close()
+			_ = root.Close()
 			if err != nil {
 				return err
 			}
@@ -346,7 +346,7 @@ func (service *ChatService) copyVersionAttachments(from, to string, documents []
 					}
 				}
 			}
-			file.Close()
+			_ = file.Close()
 			if err != nil {
 				return err
 			}
@@ -481,7 +481,7 @@ func (s *SQLiteStorage) readChatVersionsLocked(thread c.ChatThread) (json.RawMes
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	groups := map[string][]string{}
 	for rows.Next() {
 		var raw []byte

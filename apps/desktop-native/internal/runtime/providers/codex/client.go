@@ -76,17 +76,17 @@ func Start(binary, cwd string, environment []string, overrides []string) (*Clien
 	// observable even if the server stays alive after closing its output.
 	output, writer, err := os.Pipe()
 	if err != nil {
-		input.Close()
+		_ = input.Close()
 		return nil, err
 	}
 	cmd.Stdout = writer
 	if err := cmd.Start(); err != nil {
-		input.Close()
-		output.Close()
-		writer.Close()
+		_ = input.Close()
+		_ = output.Close()
+		_ = writer.Close()
 		return nil, err
 	}
-	writer.Close()
+	_ = writer.Close()
 	c := &Client{input: input, events: make(chan Message, 256), done: make(chan struct{}), stopped: make(chan struct{}), gate: make(chan struct{}, 1), pending: make(map[string]chan answer), serverRequests: make(map[string]bool)}
 	c.gate <- struct{}{}
 	cleanupDone := make(chan struct{})
@@ -103,7 +103,7 @@ func Start(binary, cwd string, environment []string, overrides []string) (*Clien
 	go func() {
 		defer close(readDone)
 		defer close(c.events)
-		defer output.Close()
+		defer func() { _ = output.Close() }()
 		if err := c.read(output); err != nil {
 			c.fail(err)
 		} else {
@@ -133,7 +133,7 @@ func (c *Client) fail(err error) {
 	}
 	c.failure = err
 	close(c.stopped)
-	c.input.Close()
+	_ = c.input.Close()
 	for id, ch := range c.pending {
 		ch <- answer{err: err}
 		delete(c.pending, id)

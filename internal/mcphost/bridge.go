@@ -76,8 +76,8 @@ func (c *Client) Close() {
 }
 
 func Serve(input io.ReadCloser, output io.WriteCloser, handle func(string, string) (string, error)) {
-	defer input.Close()
-	defer output.Close()
+	defer func() { _ = input.Close() }()
+	defer func() { _ = output.Close() }()
 	scan := bufio.NewScanner(input)
 	scan.Buffer(make([]byte, 4096), maxFrame)
 	writer := json.NewEncoder(output)

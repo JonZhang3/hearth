@@ -24,7 +24,7 @@ func (t *Theme) MorphPopover(c *native.Context, s *MorphPopoverState, anchor nat
 		option = options[0]
 	}
 	if *open && !s.present {
-		s.popupMotion.start(c, false)
+		s.start(c, false)
 	}
 	if !*open && !s.measured {
 		s.present, s.target = false, false
@@ -71,7 +71,7 @@ func (t *Theme) MorphPopover(c *native.Context, s *MorphPopoverState, anchor nat
 			if bounds.Y < a.Y {
 				originY = a.Y
 			}
-			s.popupMotion.measure(c, bounds, a.X+a.W/2, originY)
+			s.measure(c, bounds, a.X+a.W/2, originY)
 		}
 		content()
 	})

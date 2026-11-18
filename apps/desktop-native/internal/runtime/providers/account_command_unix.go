@@ -66,7 +66,7 @@ func runAccountProcess(name, path string, args []string, o AccountCommandOptions
 		if err != nil {
 			return "", err
 		}
-		defer input.Close()
+		defer func() { _ = input.Close() }()
 		writeInput = func(value string) {
 			inputMu.Lock()
 			if inputClosed {

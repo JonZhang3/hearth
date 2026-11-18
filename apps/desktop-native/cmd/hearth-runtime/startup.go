@@ -17,7 +17,7 @@ import (
 	"github.com/google/uuid"
 )
 
-func runRuntime(ctx context.Context, options runtimeOptions) error {
+func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 	storage, closeStorage, err := openRuntimeStorage(options.root)
 	if err != nil {
 		return err
@@ -27,7 +27,7 @@ func runRuntime(ctx context.Context, options runtimeOptions) error {
 	if err != nil {
 		return err
 	}
-	defer snapshots.Close()
+	defer func() { err = errors.Join(err, snapshots.Close()) }()
 	retiredTerminals := &r.RetiredTerminalTabs{}
 	sessions := r.NewSessionService(snapshots, retiredTerminals)
 	terminals := r.NewNativeTerminalService(storage, snapshots, retiredTerminals)

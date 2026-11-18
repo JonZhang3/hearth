@@ -39,7 +39,7 @@ func (d *desktop) fileMarkdownImage(tab *c.FileTab, dest string) (n.ImageSource,
 		if err != nil {
 			return nil, err
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		if resp.StatusCode != http.StatusOK {
 			return nil, errors.New("image request failed")
 		}

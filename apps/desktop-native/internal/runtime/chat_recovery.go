@@ -112,7 +112,7 @@ func (service *ChatService) RecoverStartup() error {
 					if err == nil {
 						err = rows.Err()
 					}
-					rows.Close()
+					_ = rows.Close()
 					if err != nil {
 						return err
 					}
@@ -145,7 +145,7 @@ func (service *ChatService) RecoverStartup() error {
 					if err == nil {
 						err = rows.Err()
 					}
-					rows.Close()
+					_ = rows.Close()
 					return err
 				})
 				if err != nil {

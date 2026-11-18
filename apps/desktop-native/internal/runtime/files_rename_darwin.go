@@ -14,7 +14,7 @@ func renameFileExclusive(root *os.Root, source, target string) error {
 	if err != nil {
 		return err
 	}
-	defer parent.Close()
+	defer func() { _ = parent.Close() }()
 	sourceInfo, sourceError := root.Lstat(source)
 	targetInfo, targetError := root.Lstat(target)
 	if sourceError == nil && targetError == nil && os.SameFile(sourceInfo, targetInfo) {

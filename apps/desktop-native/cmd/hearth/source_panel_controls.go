@@ -222,7 +222,7 @@ func (d *desktop) sourceComposer(ctx *n.Context, s *sourceWorkspace) {
 	}
 	n.Column(ctx).Padding(8).FillWidth().Gap(8).Children(func() {
 		d.sourceCommitMessageInput(ctx, s, &s.message, tr.SourceControlCommitPlaceholder(), tr.SourceControlCommitPlaceholder(), "auto",
-			len(s.status.Entries) == 0 && !(s.amend && s.status.Head != nil),
+			len(s.status.Entries) == 0 && (!s.amend || s.status.Head == nil),
 			!s.busy && staged && !hasMessage && d.canGenerateSourceCommit())
 		t.ButtonGroup(ctx, label, false, func(group *u.ButtonGroupContent) {
 			primary := group.Button(u.ButtonOptions{Label: label, Variant: u.ButtonOutline, Size: "sm", Disabled: disabled, Children: func() {

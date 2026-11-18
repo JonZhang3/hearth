@@ -10,10 +10,10 @@ import (
 	"time"
 	"unicode"
 
-	c "github.com/JonZhang3/hearth/internal/contracts"
-	"github.com/JonZhang3/hearth/internal/core"
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/runtime/providers"
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/runtime/providers/codex"
+	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/JonZhang3/hearth/internal/core"
 )
 
 type nativeChatTitleState struct {
@@ -148,7 +148,7 @@ func generateCodexNativeTitle(ctx context.Context, config c.ProviderInstanceConf
 	if err != nil {
 		return "", err
 	}
-	defer os.RemoveAll(cwd)
+	defer func() { _ = os.RemoveAll(cwd) }()
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", err

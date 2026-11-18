@@ -389,9 +389,10 @@ func (d *desktop) renderChatTurnRow(ctx *n.Context, view *chatView, row chatTurn
 	switch row.kind {
 	case "thinking", "stopping", "waiting":
 		label := tr.ChatThinking()
-		if row.kind == "stopping" {
+		switch row.kind {
+		case "stopping":
 			label = tr.ChatStopping()
-		} else if row.kind == "waiting" {
+		case "waiting":
 			label = tr.ChatWaitingForAgents()
 		}
 		n.Row(ctx).Height(32).AlignItems(n.Center).Children(func() {

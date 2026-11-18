@@ -30,7 +30,7 @@ func NewMcpVault(root string, browser func(string) error) func(string, string) (
 				return "", denied
 			}
 			local := address.Hostname() == "127.0.0.1" || address.Hostname() == "::1" || address.Hostname() == "localhost"
-			if address.Scheme != "https" && !(address.Scheme == "http" && local) {
+			if address.Scheme != "https" && (address.Scheme != "http" || !local) {
 				return "", denied
 			}
 			return "", browser(address.String())

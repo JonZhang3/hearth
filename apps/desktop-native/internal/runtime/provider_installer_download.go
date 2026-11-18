@@ -54,7 +54,7 @@ func downloadProviderInstaller(client *http.Client, scriptURL string, timeout ti
 		}
 		return nil, errors.New("fetch failed")
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return nil, fmt.Errorf("Installer download failed with HTTP %d.", response.StatusCode)
 	}
@@ -73,7 +73,7 @@ func downloadProviderInstaller(client *http.Client, scriptURL string, timeout ti
 		if err != nil {
 			return nil, installerBodyReadError(ctx)
 		}
-		defer decoded.Close()
+		defer func() { _ = decoded.Close() }()
 		reader = decoded
 	default:
 		return nil, fmt.Errorf("unsupported installer response encoding: %s", encoding)

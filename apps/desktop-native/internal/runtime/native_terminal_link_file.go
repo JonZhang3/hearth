@@ -66,7 +66,7 @@ func (s *NativeTerminalService) handleTerminalLinkFile(method string, in c.Nativ
 	if err != nil {
 		return nil, err
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	info, err := file.Stat()
 	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 != 0 || !os.SameFile(info, grant.info) {
 		return nil, errors.New("The Terminal file has changed")

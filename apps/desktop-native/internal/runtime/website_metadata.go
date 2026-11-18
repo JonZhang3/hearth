@@ -194,7 +194,7 @@ func websiteFetch(ctx context.Context, target *url.URL, loopbackOrigin, accept s
 		hostIsDomain := net.ParseIP(host) == nil && strings.Contains(host, ".")
 		for _, ip := range addresses {
 			fakeIP := hostIsDomain && websiteFakeIP.Contains(ip.Unmap())
-			if !publicWebsiteIP(ip) && !fakeIP && !(explicitLoopback && ip.IsLoopback()) {
+			if !publicWebsiteIP(ip) && !fakeIP && (!explicitLoopback || !ip.IsLoopback()) {
 				return nil, errors.New("Non-public website metadata address")
 			}
 		}
@@ -233,7 +233,7 @@ func cleanWebsiteTitle(value string) string {
 
 // websiteHead stops at the end of the real head and skips inert template content.
 func websiteHead(response *http.Response) (title, base string, icons []string) {
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	contentType := response.Header.Get("Content-Type")
 	if response.StatusCode < 200 || response.StatusCode >= 300 || !strings.Contains(strings.ToLower(contentType), "text/html") {
 		return
@@ -318,7 +318,7 @@ func websiteIcons(ctx context.Context, origin *url.URL, discover bool) []website
 		if err != nil {
 			return websiteMetadataIcon{}, false
 		}
-		defer response.Body.Close()
+		defer func() { _ = response.Body.Close() }()
 		kind, _, _ := mime.ParseMediaType(response.Header.Get("Content-Type"))
 		switch kind {
 		case "image/png", "image/jpeg", "image/gif", "image/webp", "image/svg+xml", "image/x-icon", "image/vnd.microsoft.icon", "image/avif":

@@ -123,20 +123,22 @@ func TestTerminalTabTitleFollowsProgramWithoutOverridingUserTitle(t *testing.T) 
 		t.Skip("set MYGO_GHOSTTY_VT to the bundled library")
 	}
 	source, mirror := net.Pipe()
-	defer mirror.Close()
+	defer func() { _ = mirror.Close() }()
 	titles := make(chan string, 2)
 	term, err := terminal.New(terminal.Options{Conn: source, OnTitle: func(title string) { titles <- title }})
 	if err != nil {
-		source.Close()
+		_ = source.Close()
 		t.Fatal(err)
 	}
-	defer term.Close()
+	defer func() { _ = term.Close() }()
 	tab := &c.TerminalTab{WorkspaceTabBase: c.WorkspaceTabBase{ID: "claude", Kind: "terminal", Title: "Claude Code"}}
 	view := &desktopTerminal{}
 	d := &desktop{terminals: map[string]*desktopTerminal{tab.ID: view}}
 	sendTitle := func(sequence, want string) {
 		t.Helper()
-		mirror.SetWriteDeadline(time.Now().Add(time.Second))
+		if err := mirror.SetWriteDeadline(time.Now().Add(time.Second)); err != nil {
+			t.Fatal(err)
+		}
 		if _, err := mirror.Write([]byte(sequence)); err != nil {
 			t.Fatal(err)
 		}

@@ -57,7 +57,7 @@ func TestOpenSSHSecretOwnership(t *testing.T) {
 	started, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(done)
-		cache.ask(ctx, password, func(context.Context, SSHQuestion) (string, error) {
+		_, _ = cache.ask(ctx, password, func(context.Context, SSHQuestion) (string, error) {
 			close(started)
 			<-release
 			return "late credential", nil
@@ -148,8 +148,10 @@ func TestSSHAskpassShutdownClosesPendingSocketsAndCancelsOwner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer socket.Close()
-	io.WriteString(socket, server.Token()+"\n\nPassword:\x00")
+	defer func() { _ = socket.Close() }()
+	if _, err := io.WriteString(socket, server.Token()+"\n\nPassword:\x00"); err != nil {
+		t.Fatal(err)
+	}
 	select {
 	case <-entered:
 	case <-time.After(time.Second):
@@ -161,7 +163,9 @@ func TestSSHAskpassShutdownClosesPendingSocketsAndCancelsOwner(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("authentication owner not canceled")
 	}
-	socket.SetReadDeadline(time.Now().Add(time.Second))
+	if err := socket.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
 	raw, err := io.ReadAll(socket)
 	if err != nil || len(raw) != 0 {
 		t.Fatal("closed child retained socket or secret output")
@@ -175,9 +179,9 @@ func TestOpenSSHChannelEOFAwaitsExit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer reader.Close()
+	defer func() { _ = reader.Close() }()
 	ch := &OpenSSHChannel{stdout: reader, done: make(chan struct{})}
-	writer.Close()
+	_ = writer.Close()
 	result := make(chan error, 1)
 	go func() { _, err := io.ReadAll(ch); result <- err }()
 	select {
@@ -226,7 +230,7 @@ func TestOpenSSHTransportLocalProcessLifecycle(t *testing.T) {
 		if waitErr := ch.Wait(); (waitErr == nil) != success {
 			t.Fatal(waitErr)
 		}
-		ch.Close()
+		_ = ch.Close()
 		transport.mu.Lock()
 		remaining := len(transport.children)
 		transport.mu.Unlock()

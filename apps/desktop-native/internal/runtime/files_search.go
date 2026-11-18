@@ -19,7 +19,7 @@ func (f *FileService) Search(ctx context.Context, id, query string, limit int) (
 	if err != nil {
 		return result, err
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	var paths []string
 	visited, retained := 0, 0
 	err = fs.WalkDir(root.FS(), ".", func(relative string, entry fs.DirEntry, failure error) error {

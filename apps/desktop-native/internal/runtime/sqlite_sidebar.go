@@ -27,18 +27,18 @@ func (s *SQLiteStorage) readSidebarLocked() (*c.SidebarState, error) {
 	for rows.Next() {
 		var id string
 		if err = rows.Scan(&id); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return nil, err
 		}
 		if id == "" {
-			rows.Close()
+			_ = rows.Close()
 			return nil, fmt.Errorf("invalid Sidebar project identity")
 		}
 		state.ProjectOrder = append(state.ProjectOrder, id)
 		state.WorkspaceOrders[id] = []string{}
 	}
 	err = rows.Err()
-	rows.Close()
+	_ = rows.Close()
 	if err != nil {
 		return nil, err
 	}
@@ -49,7 +49,7 @@ func (s *SQLiteStorage) readSidebarLocked() (*c.SidebarState, error) {
 	for rows.Next() {
 		var id, parent string
 		if err = rows.Scan(&id, &parent); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return nil, err
 		}
 		if _, exists := state.WorkspaceOrders[parent]; exists {
@@ -57,7 +57,7 @@ func (s *SQLiteStorage) readSidebarLocked() (*c.SidebarState, error) {
 		}
 	}
 	err = rows.Err()
-	rows.Close()
+	_ = rows.Close()
 	if err != nil {
 		return nil, err
 	}
@@ -68,17 +68,17 @@ func (s *SQLiteStorage) readSidebarLocked() (*c.SidebarState, error) {
 	for rows.Next() {
 		var target c.SidebarTarget
 		if err = rows.Scan(&target.Kind, &target.ID); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return nil, err
 		}
 		if target.ID == "" || !slices.Contains([]string{"project", "workspace"}, target.Kind) {
-			rows.Close()
+			_ = rows.Close()
 			return nil, fmt.Errorf("invalid Sidebar pin identity")
 		}
 		state.Pins = append(state.Pins, c.SidebarPin{Target: target})
 	}
 	err = rows.Err()
-	rows.Close()
+	_ = rows.Close()
 	return state, err
 }
 func (s *SQLiteStorage) validateSidebarTarget(target c.SidebarTarget) (string, error) {

@@ -61,7 +61,7 @@ func (f *FileService) Watch(ctx context.Context, id string, git bool) error {
 		return err
 	}
 	rootPath := root.Name()
-	root.Close()
+	_ = root.Close()
 	paths := []string{rootPath}
 	if git {
 		command := exec.CommandContext(ctx, "git", "-C", rootPath, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir")
@@ -103,7 +103,7 @@ func (f *FileService) Watch(ctx context.Context, id string, git bool) error {
 		if err != nil {
 			cancel()
 			for _, started := range state.watches {
-				started.Close()
+				_ = started.Close()
 			}
 			return err
 		}

@@ -142,9 +142,10 @@ func ParseProjectHostBindInput(raw []byte) (*ProjectHostBindInput, error) {
 	result := &ProjectHostBindInput{ProjectID: o.text("projectId", 1, -1), ConnectionProfileID: o.uuid("connectionProfileId"), OperationID: o.uuid("operationId")}
 	source := readSchemaObject(o.fields["source"])
 	result.Source.Kind = source.oneOf("kind", "existing", "clone")
-	if result.Source.Kind == "existing" {
+	switch result.Source.Kind {
+	case "existing":
 		result.Source.Path = source.text("path", 1, 4096)
-	} else if result.Source.Kind == "clone" {
+	case "clone":
 		value, err := ParseProjectCloneInput(source.fields["input"])
 		source.accept("input", err)
 		result.Source.Input = value

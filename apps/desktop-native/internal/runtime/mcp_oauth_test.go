@@ -72,7 +72,7 @@ func (s *mcpOAuthFixture) openBrowser(authorization string) error {
 		if err != nil {
 			return err
 		}
-		response.Body.Close()
+		_ = response.Body.Close()
 		if state == "forged" && response.StatusCode != 400 || state != "forged" && response.StatusCode != 200 {
 			return errors.New("callback did not validate state")
 		}

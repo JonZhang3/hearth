@@ -54,7 +54,7 @@ func (d *desktop) sourceGitHubAuthorAvatar(email string) n.ImageSource {
 		if err != nil {
 			return
 		}
-		defer response.Body.Close()
+		defer func() { _ = response.Body.Close() }()
 		const limit = 256 << 10
 		if response.StatusCode != http.StatusOK {
 			return

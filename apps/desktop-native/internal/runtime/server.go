@@ -52,10 +52,10 @@ func serveRequestsWithEvents(parent context.Context, input io.Reader, output io.
 			default:
 			}
 			if closer, ok := input.(io.Closer); ok {
-				go closer.Close()
+				go func() { _ = closer.Close() }()
 			}
 			if closer, ok := output.(io.Closer); ok {
-				go closer.Close()
+				go func() { _ = closer.Close() }()
 			}
 		}
 	}()
@@ -101,7 +101,7 @@ func serveRequestsWithEvents(parent context.Context, input io.Reader, output io.
 	// termination even if the inherited descriptor is stuck inside Write.
 	type writeJob struct {
 		response any
-		done     chan error
+		done     chan struct{}
 	}
 	writes := make(chan writeJob, 32)
 	defer close(writes)
@@ -118,11 +118,11 @@ func serveRequestsWithEvents(parent context.Context, input io.Reader, output io.
 					return
 				}
 				err := encoder.Encode(job.response)
-				job.done <- err
 				if err != nil {
 					fail(err)
 					return
 				}
+				close(job.done)
 			}
 		}
 	}()
@@ -138,7 +138,7 @@ func serveRequestsWithEvents(parent context.Context, input io.Reader, output io.
 				if err != nil {
 					return
 				}
-				job := writeJob{response: event, done: make(chan error, 1)}
+				job := writeJob{response: event, done: make(chan struct{})}
 				select {
 				case writes <- job:
 				case <-ctx.Done():
@@ -203,7 +203,7 @@ readLoop:
 					response.Error = &contracts.RuntimeError{Code: "RUNTIME_ERROR", Message: err.Error()}
 				}
 			}
-			job := writeJob{response: response, done: make(chan error, 1)}
+			job := writeJob{response: response, done: make(chan struct{})}
 			select {
 			case writes <- job:
 			case <-ctx.Done():

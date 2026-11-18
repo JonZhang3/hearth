@@ -78,7 +78,7 @@ func (s *McpSettings) readManaged(ctx context.Context) error {
 	if err == nil {
 		err = rows.Err()
 	}
-	rows.Close()
+	_ = rows.Close()
 	s.storage.mu.Unlock()
 	if err != nil {
 		return err

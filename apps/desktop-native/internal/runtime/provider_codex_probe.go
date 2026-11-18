@@ -11,9 +11,9 @@ import (
 	"strings"
 	"time"
 
-	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/runtime/providers"
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/runtime/providers/codex"
+	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
 // NewNativeCodexProbe binds the real CLI/app-server discovery sequence. This is

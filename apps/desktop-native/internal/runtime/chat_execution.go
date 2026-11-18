@@ -16,10 +16,10 @@ import (
 	"time"
 	"unicode"
 
-	c "github.com/JonZhang3/hearth/internal/contracts"
-	"github.com/JonZhang3/hearth/internal/core"
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/runtime/providers"
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/runtime/providers/codex"
+	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/JonZhang3/hearth/internal/core"
 	"github.com/google/uuid"
 )
 
@@ -426,6 +426,7 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 	// RPC response. The projection owner serializes those events independently.
 	projected := make(chan error, 1)
 	go func() {
+		defer close(projected)
 		for event := range session.Events() {
 			if err := service.projectCodex(execution, opened.Thread.ID, event); err != nil {
 				projected <- err
@@ -437,6 +438,12 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 		}
 		projected <- session.Err()
 	}()
+	stopProjection := func() {
+		client.Close()
+		// Drain the projection worker while retaining the caller's error.
+		for range projected {
+		}
+	}
 	prompt, err := chatProviderPrompt(execution.input)
 	if err == nil && service.skills != nil {
 		var skills []string
@@ -448,22 +455,19 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 		prompt, err = service.skills.expandComposerSkills(ctx, *config, workspace.Path, prompt, execution.input.Content, skills...)
 	}
 	if err != nil {
-		client.Close()
-		<-projected
+		stopProjection()
 		finish(err)
 		return
 	}
 	turnInput, err := service.resolveNativeChatAttachments(execution.input, prompt)
 	if err != nil {
-		client.Close()
-		<-projected
+		stopProjection()
 		finish(err)
 		return
 	}
 	result, err := session.Start(ctx, codex.TurnOptions{ThreadID: opened.Thread.ID, RuntimeMode: thread.RuntimeMode, Selection: selection, InteractionMode: thread.InteractionMode, Input: turnInput})
 	if err != nil {
-		client.Close()
-		<-projected
+		stopProjection()
 		finish(err)
 		return
 	}
@@ -505,8 +509,7 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 		return nil
 	})
 	if err != nil {
-		client.Close()
-		<-projected
+		stopProjection()
 		finish(err)
 		return
 	}
@@ -520,8 +523,7 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 		}
 		finish(err)
 	case <-ctx.Done():
-		client.Close()
-		<-projected
+		stopProjection()
 		finish(ctx.Err())
 	}
 }

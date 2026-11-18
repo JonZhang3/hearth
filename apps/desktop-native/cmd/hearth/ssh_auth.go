@@ -146,9 +146,10 @@ func (d *desktop) sshAuthenticationDialog(ctx *n.Context) {
 			} else {
 				n.Scroll(ctx).FillWidth().MaxHeight(192).Children(func() { n.Text(ctx, prompt.Message).FillWidth() })
 				label := tr.SshSecretPassword()
-				if prompt.Kind == "passphrase" {
+				switch prompt.Kind {
+				case "passphrase":
 					label = tr.SshSecretPassphrase()
-				} else if prompt.Kind == "challenge" {
+				case "challenge":
 					label = tr.SshSecretChallenge()
 				}
 				t.Field(ctx, u.FieldLayoutOptions{}).Children(func() {

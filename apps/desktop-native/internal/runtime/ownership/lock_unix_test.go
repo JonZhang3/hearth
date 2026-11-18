@@ -17,14 +17,14 @@ func TestDirectoryAliasSharesOwnership(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer lock.Close()
+	defer func() { _ = lock.Close() }()
 	alias := filepath.Join(parent, "alias")
 	if err := os.Symlink(path, alias); err != nil {
 		t.Fatal(err)
 	}
 	duplicate, err := Acquire(alias)
 	if duplicate != nil {
-		duplicate.Close()
+		_ = duplicate.Close()
 	}
 	if !errors.Is(err, ErrInUse) {
 		t.Fatal("directory alias bypassed ownership", err)

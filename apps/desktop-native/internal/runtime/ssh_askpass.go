@@ -110,7 +110,7 @@ func (s *SSHAskpassServer) accept() {
 		s.mu.Lock()
 		if s.closed {
 			s.mu.Unlock()
-			socket.Close()
+			_ = socket.Close()
 			return
 		}
 		s.sockets[socket] = true
@@ -119,11 +119,13 @@ func (s *SSHAskpassServer) accept() {
 	}
 }
 func (s *SSHAskpassServer) handle(socket net.Conn) {
-	defer func() { socket.Close(); s.mu.Lock(); delete(s.sockets, socket); s.mu.Unlock() }()
+	defer func() { _ = socket.Close(); s.mu.Lock(); delete(s.sockets, socket); s.mu.Unlock() }()
 	input := []byte{}
 	buffer := make([]byte, 4096)
 	for {
-		socket.SetDeadline(time.Now().Add(180 * time.Second))
+		if err := socket.SetDeadline(time.Now().Add(180 * time.Second)); err != nil {
+			return
+		}
 		n, err := socket.Read(buffer)
 		input = append(input, buffer[:n]...)
 		if len(input) > 64*1024 {
@@ -145,10 +147,10 @@ func (s *SSHAskpassServer) handle(socket net.Conn) {
 		s.mu.Lock()
 		s.lastError = err
 		s.mu.Unlock()
-		io.WriteString(socket, "error\n")
+		_, _ = io.WriteString(socket, "error\n")
 		return
 	}
-	io.WriteString(socket, "ok\n"+value+"\n")
+	_, _ = io.WriteString(socket, "ok\n"+value+"\n")
 }
 
 // Close releases the listener and every accepted socket, including partial or
@@ -161,9 +163,9 @@ func (s *SSHAskpassServer) Close() {
 	}
 	s.closed = true
 	s.cancel()
-	s.listener.Close()
+	_ = s.listener.Close()
 	for socket := range s.sockets {
-		socket.Close()
+		_ = socket.Close()
 	}
 	s.mu.Unlock()
 	<-s.done
@@ -180,14 +182,18 @@ func RunSSHAskpassHelper(ctx context.Context, port, token, hint, prompt string, 
 	if err != nil {
 		return err
 	}
-	defer connection.Close()
-	stop := context.AfterFunc(ctx, func() { connection.Close() })
+	defer func() { _ = connection.Close() }()
+	stop := context.AfterFunc(ctx, func() { _ = connection.Close() })
 	defer stop()
-	connection.SetWriteDeadline(time.Now().Add(5 * time.Second))
+	if err = connection.SetWriteDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		return err
+	}
 	if _, err = fmt.Fprintf(connection, "%s\n%s\n%s\x00", token, hint, prompt); err != nil {
 		return err
 	}
-	connection.SetReadDeadline(time.Now().Add(180 * time.Second))
+	if err = connection.SetReadDeadline(time.Now().Add(180 * time.Second)); err != nil {
+		return err
+	}
 	reader := bufio.NewReader(connection)
 	status, err := reader.ReadString('\n')
 	if err != nil {

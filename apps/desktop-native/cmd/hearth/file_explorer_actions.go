@@ -14,9 +14,6 @@ import (
 	"strings"
 )
 
-func splitExplorerPath(p string) []string {
-	return strings.Split(strings.ReplaceAll(p, "\\", "/"), "/")
-}
 func (d *desktop) explorerActions(v *explorerView, entry *c.DirectoryEntry) []u.ContextMenuAction {
 	tr := d.tr
 	root := entry == nil

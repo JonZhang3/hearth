@@ -90,7 +90,7 @@ func (p *ProjectAdder) readProjectIcon(ctx context.Context, id string) (*c.Proje
 	if err != nil {
 		return nil, err
 	}
-	defer os.Remove(tmp.Name())
+	defer func() { _ = os.Remove(tmp.Name()) }()
 	_, writeErr := tmp.Write(icon.Data)
 	closeErr := tmp.Close()
 	if writeErr != nil {
@@ -124,7 +124,7 @@ func readCachedProjectIcon(path string, metadata *c.ProjectAutomaticIcon) *c.Pro
 	if err != nil {
 		return nil
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	raw, err := io.ReadAll(io.LimitReader(f, (512<<10)+1))
 	if err != nil || len(raw) > 512<<10 || projectIconRevision(metadata.MIMEType, raw) != metadata.Revision {
 		return nil
@@ -221,7 +221,7 @@ func readProjectIconFile(path string) *c.ProjectIconImage {
 	if err != nil {
 		return nil
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	info, err := f.Stat()
 	if err != nil || !info.Mode().IsRegular() || info.Size() > maxBytes {
 		return nil
@@ -323,7 +323,7 @@ func readProjectGitHubIcon(ctx context.Context, root string) *c.ProjectIconImage
 			continue
 		}
 		raw, err := io.ReadAll(io.LimitReader(response.Body, (512<<10)+1))
-		response.Body.Close()
+		_ = response.Body.Close()
 		if err != nil || response.StatusCode != http.StatusOK || len(raw) > 512<<10 {
 			continue
 		}

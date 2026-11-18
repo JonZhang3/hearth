@@ -77,11 +77,11 @@ func fileIgnoreContext(ctx context.Context, root *os.Root, relative string) ([]f
 		}
 		info, err := file.Stat()
 		if err != nil || !info.Mode().IsRegular() || info.Size() > 1024*1024 {
-			file.Close()
+			_ = file.Close()
 			continue
 		}
 		raw, err := io.ReadAll(io.LimitReader(file, 1024*1024+1))
-		file.Close()
+		_ = file.Close()
 		if err != nil || len(raw) > 1024*1024 {
 			continue
 		}

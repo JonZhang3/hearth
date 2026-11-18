@@ -226,7 +226,7 @@ func (service *ApplicationUpdates) Check() {
 func (service *ApplicationUpdates) Download() {
 	service.mu.Lock()
 	state := service.state
-	if service.disposed || state.Version == nil || !(state.Phase == "available" || state.Phase == "error" && state.Error != nil && state.Error.RetryAction != nil && *state.Error.RetryAction == "download") {
+	if service.disposed || state.Version == nil || (state.Phase != "available" && (state.Phase != "error" || state.Error == nil || state.Error.RetryAction == nil || *state.Error.RetryAction != "download")) {
 		service.mu.Unlock()
 		return
 	}
@@ -307,7 +307,7 @@ func (service *ApplicationUpdates) Download() {
 func (service *ApplicationUpdates) Install() {
 	service.mu.Lock()
 	state := service.state
-	if service.disposed || !(state.Phase == "ready" || state.Phase == "error" && state.Error != nil && state.Error.RetryAction != nil && *state.Error.RetryAction == "install") {
+	if service.disposed || (state.Phase != "ready" && (state.Phase != "error" || state.Error == nil || state.Error.RetryAction == nil || *state.Error.RetryAction != "install")) {
 		service.mu.Unlock()
 		return
 	}

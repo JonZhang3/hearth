@@ -28,7 +28,7 @@ func main() {
 		os.Exit(1)
 	}
 }
-func run() error {
+func run() (err error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return err
@@ -44,7 +44,7 @@ func run() error {
 		if err != nil {
 			return err
 		}
-		defer channel.Close()
+		defer func() { _ = channel.Close() }()
 		go func() {
 			_, _ = io.Copy(channel, os.Stdin)
 			if writer, ok := channel.(interface{ CloseWrite() error }); ok {
@@ -63,17 +63,17 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	defer storage.Close()
+	defer func() { err = errors.Join(err, storage.Close()) }()
 	receipts, err := r.OpenRemoteOperationStore(filepath.Join(*root, "operations.sqlite"))
 	if err != nil {
 		return err
 	}
-	defer receipts.Close()
+	defer func() { err = errors.Join(err, receipts.Close()) }()
 	snapshots, err := r.NewOwnedSessionSnapshotStore(storage, func(err error) { log.Print(err) })
 	if err != nil {
 		return err
 	}
-	defer snapshots.Close()
+	defer func() { err = errors.Join(err, snapshots.Close()) }()
 	projects := r.NewProjectAdder(storage, home, filepath.Join(*root, "worktrees"), nil)
 	resources := r.NewWorkspaceResources()
 	scripts := r.NewScriptService(storage)
@@ -213,7 +213,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	defer service.Close()
+	defer func() { err = errors.Join(err, service.Close()) }()
 	signal.Ignore(os.Interrupt)
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
 	defer stop()

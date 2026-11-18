@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -57,4 +58,43 @@ func discoverExternalApplications() map[string]string {
 		}
 	}
 	return found
+}
+
+var firstDesktopExecutable = regexp.MustCompile("^\\s*(?:\"((?:\\\\.|[^\"])*)\"|'([^']*)'|(\\S+))")
+var escapedDesktopCharacter = regexp.MustCompile("\\\\([\\\\\"`$])")
+
+func desktopEntryExecutable(contents string) string {
+	values := map[string]string{}
+	inEntry := false
+	for _, raw := range strings.Split(contents, "\n") {
+		line := strings.TrimSpace(raw)
+		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
+			inEntry = line == "[Desktop Entry]"
+			continue
+		}
+		if !inEntry || line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		key, value, ok := strings.Cut(line, "=")
+		if ok {
+			values[key] = value
+		}
+	}
+	if values["Type"] != "Application" || strings.EqualFold(values["Hidden"], "true") {
+		return ""
+	}
+	executable := values["TryExec"]
+	if executable == "" {
+		executable = values["Exec"]
+	}
+	match := firstDesktopExecutable.FindStringSubmatch(executable)
+	if len(match) == 0 {
+		return ""
+	}
+	for _, value := range match[1:] {
+		if value != "" {
+			return escapedDesktopCharacter.ReplaceAllString(value, "$1")
+		}
+	}
+	return ""
 }

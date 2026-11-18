@@ -21,7 +21,9 @@ func relayTestHello() c.RemoteRelayHello {
 }
 func relayTestRead(t *testing.T, peer net.Conn) json.RawMessage {
 	t.Helper()
-	peer.SetReadDeadline(time.Now().Add(time.Second))
+	if err := peer.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
 	var value json.RawMessage
 	decoder := NewRemoteFrameDecoder(func(raw json.RawMessage) error { value = raw; return nil })
 	for value == nil {
@@ -42,7 +44,9 @@ func relayTestWrite(t *testing.T, peer net.Conn, value any) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	peer.SetWriteDeadline(time.Now().Add(time.Second))
+	if err := peer.SetWriteDeadline(time.Now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
 	if _, err = peer.Write(frame); err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +56,7 @@ func relayTestWrite(t *testing.T, peer net.Conn, value any) {
 // workspace restoration, and a timeout must preserve existing remote sessions.
 func TestRemoteRelayHealthOwnership(t *testing.T) {
 	local, peer := net.Pipe()
-	defer peer.Close()
+	defer func() { _ = peer.Close() }()
 	closed := make(chan error, 1)
 	link := NewRemoteRelayLink(local, time.Second, func(json.RawMessage) error { return nil }, func(err error) { closed <- err })
 	defer link.Close()
@@ -72,8 +76,8 @@ func TestRemoteRelayHealthOwnership(t *testing.T) {
 	}
 	relayTestWrite(t, peer, c.RemoteRelayControl{Kind: "relay.pong", ID: uuid.NewString()})
 	select {
-	case <-done:
-		t.Fatal("unrelated pong satisfied probe")
+	case err := <-done:
+		t.Fatal("unrelated pong satisfied probe:", err)
 	default:
 	}
 	relayTestWrite(t, peer, c.RemoteRelayControl{Kind: "relay.pong", ID: ping.ID})
@@ -91,7 +95,10 @@ func TestRemoteRelayHealthOwnership(t *testing.T) {
 	link.Close()
 	requireSSHCode(t, <-done, "SSH_CONNECTION_LOST")
 	select {
-	case <-closed:
+	case err := <-closed:
+		if err == nil {
+			t.Fatal("close callback did not report the lost connection")
+		}
 	case <-ctx.Done():
 		t.Fatal("close callback missing")
 	}
@@ -108,21 +115,26 @@ func TestRemoteRelayHandshakeFailures(t *testing.T) {
 		case "absent", "unresponsive":
 			relayTestWrite(t, peer, c.RemoteRelayControl{Kind: "relay.unavailable", Reason: kind})
 		case "truncated":
-			peer.Write([]byte{0, 0})
-			peer.Close()
+			if _, err := peer.Write([]byte{0, 0}); err != nil {
+				t.Fatal(err)
+			}
+			_ = peer.Close()
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		if _, err := link.Ready(ctx); err == nil {
 			t.Fatal("failed handshake accepted")
 		}
 		select {
-		case <-closed:
+		case err := <-closed:
+			if err == nil {
+				t.Fatal("close callback did not report the lost connection")
+			}
 		case <-ctx.Done():
 			t.Fatal("failed handshake retained channel")
 		}
 		cancel()
 		link.Close()
-		peer.Close()
+		_ = peer.Close()
 	}
 }
 
@@ -130,7 +142,7 @@ func TestRemoteRelayHandshakeFailures(t *testing.T) {
 // queued data must not be silently discarded or permit unbounded allocation.
 func TestRemoteRelayWriteBackpressureBound(t *testing.T) {
 	local, peer := net.Pipe()
-	defer peer.Close()
+	defer func() { _ = peer.Close() }()
 	link := NewRemoteRelayLink(local, time.Second, func(json.RawMessage) error { return nil }, func(error) {})
 	defer link.Close()
 	relayTestWrite(t, peer, relayTestHello())
@@ -169,12 +181,12 @@ func TestNativeRemoteServiceAuthenticationAndReplay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer storage.Close()
+	defer func() { _ = storage.Close() }()
 	receipts, err := OpenRemoteOperationStore(filepath.Join(root, "receipts.sqlite"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer receipts.Close()
+	defer func() { _ = receipts.Close() }()
 	projectRoot := t.TempDir()
 	adder := NewProjectAdder(storage, projectRoot, t.TempDir(), nil)
 	server, err := NewRemoteRelayServer(relayTestHello(), receipts, func(ctx context.Context, request c.Request) (any, error) {
@@ -191,7 +203,7 @@ func TestNativeRemoteServiceAuthenticationAndReplay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer service.Close()
+	defer func() { _ = service.Close() }()
 	intruder, err := net.DialTimeout("tcp4", service.endpoint.Address, time.Second)
 	if err != nil {
 		t.Fatal(err)
@@ -205,13 +217,13 @@ func TestNativeRemoteServiceAuthenticationAndReplay(t *testing.T) {
 	if _, err := intruder.Read(buffer); err == nil {
 		t.Fatal("invalid token gained an RPC channel")
 	}
-	intruder.Close()
+	_ = intruder.Close()
 	projects, err := storage.ListProjects()
 	if err != nil || len(projects) != 0 {
 		t.Fatal("unauthenticated attachment changed host metadata")
 	}
 	if duplicate, err := StartNativeRemoteService(root, server); err == nil {
-		duplicate.Close()
+		_ = duplicate.Close()
 		t.Fatal("second service stole the endpoint")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -289,7 +301,7 @@ func TestRemoteFileFlowsPreserveHostAndResourceOwnership(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer hostSessions.Close()
+	defer func() { _ = hostSessions.Close() }()
 	hostEvents, _ := NewRuntimeEventBus("archive-host")
 	defer hostEvents.Close()
 	hostChats := NewChatService(hostStore, hostSessions, hostEvents, nil, NewWorkspaceResources())
@@ -322,7 +334,7 @@ func TestRemoteFileFlowsPreserveHostAndResourceOwnership(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer receipts.Close()
+	defer func() { _ = receipts.Close() }()
 	hello := relayTestHello()
 	hello.Capabilities = append(hello.Capabilities, "native-chat-archive", "native-chat-history")
 	server, err := NewRemoteRelayServer(hello, receipts, func(ctx context.Context, request c.Request) (any, error) {
@@ -347,7 +359,7 @@ func TestRemoteFileFlowsPreserveHostAndResourceOwnership(t *testing.T) {
 	}
 	defer server.Events.Close()
 	local, peer := net.Pipe()
-	go func() { _ = server.Serve(peer); peer.Close() }()
+	go func() { _ = server.Serve(peer); _ = peer.Close() }()
 	client := NewRemoteRPCClient(local, NativeRemoteRPCCodec{}, time.Second)
 	defer client.Close()
 	if _, err = client.Ready(ctx); err != nil {
@@ -357,7 +369,7 @@ func TestRemoteFileFlowsPreserveHostAndResourceOwnership(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer desktopSessions.Close()
+	defer func() { _ = desktopSessions.Close() }()
 	desktopEvents, _ := NewRuntimeEventBus("archive-desktop")
 	defer desktopEvents.Close()
 	desktopChats := NewChatService(desktopStore, desktopSessions, desktopEvents, nil, NewWorkspaceResources())

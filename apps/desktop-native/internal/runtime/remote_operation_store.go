@@ -33,7 +33,7 @@ func OpenRemoteOperationStore(path string) (*RemoteOperationStore, error) {
  CREATE TABLE IF NOT EXISTS relay_events(sequence INTEGER PRIMARY KEY,envelope_json TEXT NOT NULL,bytes INTEGER NOT NULL);
  CREATE INDEX IF NOT EXISTS relay_event_cursor ON relay_events(json_extract(envelope_json,'$.runtimeInstanceId'),CAST(json_extract(envelope_json,'$.sequence') AS INTEGER));`)
 	if err != nil {
-		db.Close()
+		_ = db.Close()
 		return nil, err
 	}
 	return &RemoteOperationStore{db: db}, nil
@@ -148,7 +148,7 @@ func (s *RemoteOperationStore) ReadEvents(incarnation string, after uint64, limi
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	result := []c.RuntimeEventEnvelope{}
 	for rows.Next() {
 		var raw string

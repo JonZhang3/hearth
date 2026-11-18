@@ -118,7 +118,7 @@ func (s *ProjectRemoval) Handle(ctx context.Context, request c.Request) (any, er
 		if err != nil {
 			return nil, err
 		}
-		inspection, ids, bindings, err := s.inspect(ctx, input.ProjectID, local == nil)
+		inspection, _, bindings, err := s.inspect(ctx, input.ProjectID, local == nil)
 		if err != nil {
 			return nil, err
 		}
@@ -140,7 +140,7 @@ func (s *ProjectRemoval) Handle(ctx context.Context, request c.Request) (any, er
 			}
 		}
 		// Unbinding can change the Workspace projection; recheck live ownership.
-		inspection, ids, _, err = s.inspect(ctx, input.ProjectID, false)
+		inspection, ids, _, err := s.inspect(ctx, input.ProjectID, false)
 		if err != nil {
 			return nil, err
 		}

@@ -32,7 +32,7 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 	if err != nil {
 		return err
 	}
-	defer func() { cancel(); in.Close(); _ = cmd.Wait() }()
+	defer func() { cancel(); _ = in.Close(); _ = cmd.Wait() }()
 	var writeMu sync.Mutex
 	send := func(message map[string]any) error {
 		writeMu.Lock()

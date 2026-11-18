@@ -10,7 +10,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 
@@ -67,7 +66,7 @@ func (r providerVersionReader) fetch(address string) (any, error) {
 		}
 		return nil, errors.New("fetch failed")
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return nil, fmt.Errorf("Version source returned HTTP %d.", response.StatusCode)
 	}
@@ -178,15 +177,9 @@ func (r providerVersionReader) latest(config c.ProviderInstanceConfig, command *
 			return nil, nil
 		}
 		if binary != "" {
-			output, err := RunNativeProviderMaintenanceCommand(ProviderMaintenanceCommand{Command: binary, Args: args}, config, ProviderMaintenanceCommandOptions{Timeout: 4 * time.Second, MaxBuffer: 10 * 1024, WindowsHide: true})
-			if err != nil {
-				return nil, err
-			}
-			match := regexp.MustCompile(`(?im)^[\t\n\f\r ]*` + label + `:[\t\n\f\r ]*(.+)$`).FindStringSubmatch(output.Stdout)
-			if match == nil {
-				return nil, nil
-			}
-			return NormalizeProviderMaintenanceVersion(&match[1]), nil
+			command := ProviderMaintenanceCommand{Command: binary, Args: args}
+			options := ProviderMaintenanceCommandOptions{Timeout: 4 * time.Second, MaxBuffer: 10 * 1024, WindowsHide: true}
+			return readMaintenancePackageVersion(command, config, options, label)
 		}
 	}
 	tag := "latest"

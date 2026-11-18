@@ -185,11 +185,10 @@ func (s *Session) observeRequestResolved(message Message) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	id := string(params.RequestID)
-	if pending := s.userInputs[id]; pending != nil {
+	if pending := s.userInputs[string(params.RequestID)]; pending != nil {
 		pending.resolved = true
 	}
-	if pending := s.approvals[id]; pending != nil {
+	if pending := s.approvals[string(params.RequestID)]; pending != nil {
 		pending.resolved = true
 	}
 	return nil

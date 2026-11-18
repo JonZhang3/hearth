@@ -227,8 +227,8 @@ func TestSSHConnectionRPCWaitsForWorkspaceAttachment(t *testing.T) {
 		t.Fatal("attached wrong host")
 	}
 	select {
-	case <-done:
-		t.Fatal("connect returned before workspace attachment")
+	case err := <-done:
+		t.Fatal("connect returned before workspace attachment:", err)
 	default:
 	}
 	close(release)

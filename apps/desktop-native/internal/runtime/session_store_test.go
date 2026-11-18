@@ -384,7 +384,7 @@ func TestSessionStoreConcurrentAndReentrantNotifications(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	defer func() { _ = store.Close() }()
 	var eventMu sync.Mutex
 	seen := []string{}
 	store.OnWorkspaceChanged(func(value *c.WorkspaceSession) {

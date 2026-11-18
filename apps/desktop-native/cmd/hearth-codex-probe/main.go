@@ -8,9 +8,9 @@ import (
 	"os"
 	"time"
 
-	"github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/runtime/providers"
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/runtime/providers/codex"
+	"github.com/JonZhang3/hearth/internal/contracts"
 )
 
 func main() {
@@ -67,7 +67,7 @@ func main() {
 		if err != nil {
 			panic(err)
 		}
-		defer os.RemoveAll(scratch)
+		defer func() { _ = os.RemoveAll(scratch) }()
 		var selection *contracts.ModelSelection
 		if len(models) > 0 {
 			selection = &contracts.ModelSelection{Model: models[0].ID}

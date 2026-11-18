@@ -105,10 +105,10 @@ func (t *Theme) actionSwap(ctx *n.Context, o ActionSwapOptions, icon bool) n.Ele
 		state.layers = state.layers[len(state.layers)-1:]
 		state.layers[0].initial = true
 	}
-	width, height := float32(16), float32(16)
+	height := float32(16)
 	if !icon {
 		height = font * 1.5
-		width = 0
+		var width float32
 		if cascade {
 			for _, r := range o.Content.Text {
 				w, _ := ctx.MeasureText(100000, n.Span{Text: string(r), Size: font, Font: t.UIFont, Weight: weight})

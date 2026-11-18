@@ -68,18 +68,19 @@ func (s WorkspaceAgentSummary) Validate() error {
 			return errors.New("invalid Agent timestamp")
 		}
 	}
-	if s.Kind == "chat" {
+	switch s.Kind {
+	case "chat":
 		if s.ThreadID == "" || s.Sequence == nil || *s.Sequence < 0 {
 			return errors.New("invalid Chat summary")
 		}
 		if _, err := time.Parse(time.RFC3339Nano, s.SortAt); err != nil {
 			return err
 		}
-	} else if s.Kind == "terminal" {
+	case "terminal":
 		if s.TabID == nil || *s.TabID == "" || s.PaneID == "" || s.StatusSequence == nil || *s.StatusSequence < 0 {
 			return errors.New("invalid Terminal summary")
 		}
-	} else {
+	default:
 		return errors.New("invalid Agent kind")
 	}
 	return nil

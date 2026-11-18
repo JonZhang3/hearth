@@ -35,7 +35,7 @@ func (s *SQLiteStorage) listScriptsLocked(projectID string) ([]c.ScriptDefinitio
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	result := []c.ScriptDefinition{}
 	for rows.Next() {
 		var value c.ScriptDefinition

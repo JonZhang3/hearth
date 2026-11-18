@@ -244,7 +244,7 @@ func (d *desktop) chatWebsiteLink(ctx *n.Context, workspace, href, label string,
 		return false
 	}
 	website := validBrowserURL(href) && href != blankBrowserPage
-	if !website && !(parsed.Scheme == "mailto" && parsed.Opaque != "" || parsed.Scheme == "tel" && parsed.Opaque != "") {
+	if !website && ((parsed.Scheme != "mailto" || parsed.Opaque == "") && (parsed.Scheme != "tel" || parsed.Opaque == "")) {
 		return false
 	}
 	e := n.Text(ctx, "")

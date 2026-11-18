@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/runtime/providers/codex"
+	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
 func mcpFixture(t *testing.T, home string, definitions ...c.ProviderInstanceConfig) *McpSettings {
@@ -142,7 +142,7 @@ func TestManagedMcpProxyEnforcesBindingAndDoesNotReplayTools(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		return resp.StatusCode
 	}
 	a, b := first["service"], second["service"]

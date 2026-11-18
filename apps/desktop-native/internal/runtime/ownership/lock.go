@@ -32,7 +32,7 @@ func Acquire(path string) (*Lock, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	file, err := root.OpenFile(".runtime.lock", os.O_CREATE|os.O_RDWR|lockOpenFlags, 0600)
 	if err != nil {
 		return nil, err
@@ -40,7 +40,7 @@ func Acquire(path string) (*Lock, error) {
 	success := false
 	defer func() {
 		if !success {
-			file.Close()
+			_ = file.Close()
 		}
 	}()
 	info, err := file.Stat()

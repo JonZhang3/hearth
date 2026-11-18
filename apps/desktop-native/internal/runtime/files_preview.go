@@ -31,14 +31,14 @@ func (f *FileService) OpenPreview(id, relative, owner string, download bool) (*c
 	if err != nil {
 		return nil, err
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	handle, err := root.OpenFile(relative, fileReadFlags(), 0)
 	if err != nil {
 		return nil, err
 	}
 	info, err := handle.Stat()
 	if err != nil || !info.Mode().IsRegular() || info.Size() > 50*1024*1024 {
-		handle.Close()
+		_ = handle.Close()
 		return nil, errors.New("Preview file is unavailable or too large")
 	}
 	mimeType := mime.TypeByExtension(path.Ext(relative))
@@ -46,23 +46,23 @@ func (f *FileService) OpenPreview(id, relative, owner string, download bool) (*c
 		mimeType = "application/octet-stream"
 	}
 	if mimeType == "" {
-		handle.Close()
+		_ = handle.Close()
 		return nil, errors.New("This file does not support a binary preview")
 	}
 	target, err := f.Target(id, relative, "open")
 	if err != nil {
-		handle.Close()
+		_ = handle.Close()
 		return nil, err
 	}
 	preview := &filePreview{canonical: target.AbsolutePath, owner: owner, workspace: id, relative: relative, version: uuid.NewString(), file: handle, info: info}
 	if err = f.validPreview(preview); err != nil {
-		handle.Close()
+		_ = handle.Close()
 		return nil, err
 	}
 	f.previewMu.Lock()
 	defer f.previewMu.Unlock()
 	if f.previewsClosed || len(f.previews) >= 128 {
-		handle.Close()
+		_ = handle.Close()
 		return nil, errors.New("Preview resource limit reached")
 	}
 	resource := uuid.NewString()
@@ -87,7 +87,7 @@ func (f *FileService) validPreview(p *filePreview) error {
 	if err != nil {
 		return err
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	target, err := f.Target(p.workspace, p.relative, "open")
 	if err != nil {
 		return err

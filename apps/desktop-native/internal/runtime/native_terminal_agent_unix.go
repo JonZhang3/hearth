@@ -62,7 +62,7 @@ func runNativeTerminalAgent(dir string, launch nativeTerminalAgentLaunch) error 
 	if err := os.WriteFile(filepath.Join(dir, "shell"), nil, 0600); err != nil {
 		return err
 	}
-	fmt.Fprintf(os.Stdout, "\033]133;D;%d\007\r\n\033[2m── agent process ended (%d); starting login shell ──\033[0m\r\n", exitCode, exitCode)
+	_, _ = fmt.Fprintf(os.Stdout, "\033]133;D;%d\007\r\n\033[2m── agent process ended (%d); starting login shell ──\033[0m\r\n", exitCode, exitCode)
 	shell := os.Getenv("SHELL")
 	if shell == "" {
 		shell = "/bin/sh"

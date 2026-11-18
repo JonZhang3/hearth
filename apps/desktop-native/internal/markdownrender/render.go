@@ -42,7 +42,7 @@ func (e *engine) initialize() error {
 	if err != nil {
 		return err
 	}
-	defer reader.Close()
+	defer func() { _ = reader.Close() }()
 	source, err := io.ReadAll(io.LimitReader(reader, 16<<20))
 	if err != nil {
 		return err

@@ -141,7 +141,7 @@ func (p *mcpProxy) deleteUpstream(binding *mcpProxyBinding, sessions map[string]
 		}
 		resp, err := p.client.Do(req)
 		if err == nil {
-			resp.Body.Close()
+			_ = resp.Body.Close()
 		}
 	}
 }
@@ -268,11 +268,10 @@ func (p *mcpProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(body) > 0 {
 		upstream.ContentLength = int64(len(body))
-		body = nil
 	}
 
 	if requestBody != nil {
-		defer upstream.Body.Close()
+		defer func() { _ = upstream.Body.Close() }()
 	}
 	if err = mcpUpstreamHeaders(upstream, binding); err != nil {
 		w.WriteHeader(http.StatusBadGateway)
@@ -301,7 +300,7 @@ func (p *mcpProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadGateway)
 		return
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode >= 300 && response.StatusCode < 400 {
 		w.WriteHeader(http.StatusBadGateway)
 		return

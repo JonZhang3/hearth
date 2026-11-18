@@ -39,7 +39,7 @@ func remoteTestOwner(t *testing.T) (*RemoteRPCRequests, *RemoteRelayLink, net.Co
 	owner = NewRemoteRPCRequests(remoteTestCodec{}, func(ctx context.Context) error { _, err := link.Ready(ctx); return err }, link.Send)
 	close(initialized)
 	relayTestWrite(t, peer, relayTestHello())
-	t.Cleanup(func() { link.Close(); peer.Close() })
+	t.Cleanup(func() { link.Close(); _ = peer.Close() })
 	return owner, link, peer
 }
 func assertRemoteReceipt(t *testing.T, err error, id string) {
@@ -75,7 +75,9 @@ func TestRemoteRPCCancellationPreservesUnknownOutcome(t *testing.T) {
 		t.Fatal(control, err)
 	}
 	relayTestWrite(t, peer, c.Response{Kind: "response", ID: id, OK: true, Result: json.RawMessage(`"late"`)})
-	peer.SetReadDeadline(time.Now().Add(20 * time.Millisecond))
+	if err := peer.SetReadDeadline(time.Now().Add(20 * time.Millisecond)); err != nil {
+		t.Fatal(err)
+	}
 	buffer := make([]byte, 1)
 	if _, err = peer.Read(buffer); err == nil {
 		t.Fatal("operation was replayed")
@@ -96,7 +98,9 @@ func TestRemoteRPCDisconnectAndPreCanceledRequests(t *testing.T) {
 		done <- err
 	}()
 	var request c.Request
-	json.Unmarshal(relayTestRead(t, peer), &request)
+	if err := json.Unmarshal(relayTestRead(t, peer), &request); err != nil {
+		t.Fatal(err)
+	}
 	link.Close()
 	assertRemoteReceipt(t, <-done, request.ID)
 	_, err = owner.Request(context.Background(), "fixture.operation", json.RawMessage(`{}`), RemoteRPCOptions{})
@@ -113,7 +117,9 @@ func TestRemoteRPCResponseContractAndTimeout(t *testing.T) {
 		done <- err
 	}()
 	var request c.Request
-	json.Unmarshal(relayTestRead(t, peer), &request)
+	if err := json.Unmarshal(relayTestRead(t, peer), &request); err != nil {
+		t.Fatal(err)
+	}
 	if owner.Receive(json.RawMessage(`{"kind":"response","id":"` + request.ID + `","ok":false,"error":{"code":"bad"}}`)) {
 		t.Fatal("malformed response accepted")
 	}
@@ -127,7 +133,9 @@ func TestRemoteRPCResponseContractAndTimeout(t *testing.T) {
 		_, err := owner.Request(context.Background(), "fixture.operation", json.RawMessage(`{}`), RemoteRPCOptions{Timeout: &timeout})
 		done <- err
 	}()
-	json.Unmarshal(relayTestRead(t, peer), &request)
+	if err := json.Unmarshal(relayTestRead(t, peer), &request); err != nil {
+		t.Fatal(err)
+	}
 	assertRemoteReceipt(t, <-done, request.ID)
 	control, err := c.ParseRemoteRelayControl(relayTestRead(t, peer))
 	if err != nil || control.Kind != "relay.cancel" {
@@ -191,7 +199,7 @@ func TestRemoteRPCPendingLimitAndInvalidOptions(t *testing.T) {
 // stop routing before any remote request or local fallback can execute.
 func TestRemoteProviderReadsPreserveHostAndReceipt(t *testing.T) {
 	local, peer := net.Pipe()
-	defer peer.Close()
+	defer func() { _ = peer.Close() }()
 	client := NewRemoteRPCClient(local, NativeRemoteRPCCodec{}, time.Second)
 	defer client.Close()
 	relayTestWrite(t, peer, relayTestHello())
@@ -389,7 +397,7 @@ func TestRemoteOperationReceiptsSurviveRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	defer func() { _ = store.Close() }()
 	if _, err := store.Begin(request); err == nil {
 		t.Fatal("pending receipt admitted duplicate clone")
 	} else {

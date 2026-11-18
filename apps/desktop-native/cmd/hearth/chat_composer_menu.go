@@ -438,9 +438,10 @@ func (d *desktop) chatComposerActionDrawer(ctx *n.Context, view *chatView, compo
 				if item.group != group {
 					group = item.group
 					title := tr.ChatComposerGroupSkills()
-					if group == "plugins" {
+					switch group {
+					case "plugins":
 						title = tr.ChatComposerGroupPlugins()
-					} else if group == "commands" {
+					case "commands":
 						title = tr.ChatComposerGroupCommands()
 					}
 					n.Text(ctx, title).Padding(12, 8, 4, 8).FontSize(t.UIFontSize - 2).FontWeight(500).TextColor(t.Tokens.Color("muted-foreground"))

@@ -131,12 +131,13 @@ func (s *Session) observe(message Message) error {
 	if active == nil {
 		return nil
 	}
-	if active.id == "" {
+	switch active.id {
+	case "":
 		if len(active.earlyCompleted) >= 256 {
 			return errors.New("too many uncorrelated Codex completions")
 		}
 		active.earlyCompleted[params.Turn.ID] = true
-	} else if active.id == params.Turn.ID {
+	case params.Turn.ID:
 		active.terminal = true
 		if !active.stopping {
 			s.active = nil

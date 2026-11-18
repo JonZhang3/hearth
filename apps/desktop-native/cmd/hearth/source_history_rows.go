@@ -58,7 +58,7 @@ func (d *desktop) sourceHistoryRows(s *sourceWorkspace, tree bool) []sourceHisto
 				if lane < 0 {
 					continue
 				}
-				if !(len(graph.item.ParentIDs) == 2 && slices.Contains(graph.item.ParentIDs, base)) {
+				if len(graph.item.ParentIDs) != 2 || !slices.Contains(graph.item.ParentIDs, base) {
 					incoming = &sourceGraphRow{output: graph.output, lane: lane, color: color, boundary: true}
 				}
 				break

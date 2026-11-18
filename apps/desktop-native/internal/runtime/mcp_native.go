@@ -12,9 +12,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/runtime/providers"
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/runtime/providers/codex"
+	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
 type mcpEntries map[string]json.RawMessage
@@ -360,7 +360,7 @@ func readMcpDocument(path, key string, jsonc bool) (mcpDocument, error) {
 	if err != nil {
 		return doc, err
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	if info, err := file.Stat(); err != nil || !info.Mode().IsRegular() {
 		return doc, mcpError("MCP_CONFIG_INVALID")
 	}
@@ -414,7 +414,7 @@ func (d mcpDocument) write(name string, next json.RawMessage) error {
 	if err != nil {
 		return err
 	}
-	defer os.Remove(temp.Name())
+	defer func() { _ = os.Remove(temp.Name()) }()
 	if info, statErr := os.Stat(path); statErr == nil {
 		err = temp.Chmod(info.Mode().Perm())
 	}

@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	c "github.com/JonZhang3/hearth/internal/contracts"
-	"github.com/google/uuid"
+	"io"
 	"net"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/google/uuid"
 )
 
 func remoteClientFixture(t *testing.T) (*RemoteRPCClient, net.Conn, c.RemoteRelayHello) {
@@ -17,7 +19,7 @@ func remoteClientFixture(t *testing.T) (*RemoteRPCClient, net.Conn, c.RemoteRela
 	local, peer := net.Pipe()
 	client := NewRemoteRPCClient(local, remoteTestCodec{}, time.Second)
 	hello := relayTestHello()
-	t.Cleanup(func() { client.Close(); peer.Close() })
+	t.Cleanup(func() { client.Close(); _ = peer.Close() })
 	relayTestWrite(t, peer, hello)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
@@ -92,7 +94,9 @@ func TestRemoteRPCWrongIncarnationRejectsPendingWork(t *testing.T) {
 		done <- err
 	}()
 	var request c.Request
-	json.Unmarshal(relayTestRead(t, peer), &request)
+	if err := json.Unmarshal(relayTestRead(t, peer), &request); err != nil {
+		t.Fatal(err)
+	}
 	relayTestWrite(t, peer, c.RuntimeEventEnvelope{Kind: "event", RuntimeInstanceID: uuid.NewString(), Sequence: 1, Event: c.RuntimeEvent{Type: "sidebar.changed"}})
 	select {
 	case err := <-done:
@@ -128,7 +132,9 @@ func TestRemoteRPCComposedResponseAndUnsubscribe(t *testing.T) {
 		}
 	}()
 	var request c.Request
-	json.Unmarshal(relayTestRead(t, peer), &request)
+	if err := json.Unmarshal(relayTestRead(t, peer), &request); err != nil {
+		t.Fatal(err)
+	}
 	relayTestWrite(t, peer, c.Response{Kind: "response", ID: request.ID, OK: true, Result: json.RawMessage(`"confirmed"`)})
 	select {
 	case value := <-done:
@@ -154,16 +160,18 @@ func TestRemoteRPCObserverFailurePreventsAcknowledgement(t *testing.T) {
 	closed := make(chan struct{}, 1)
 	client.OnEventChecked(func(c.RuntimeEventEnvelope) error { return errors.New("cursor storage unavailable") })
 	client.OnClose(func() { closed <- struct{}{} })
+	if err := peer.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
 	relayTestWrite(t, peer, c.RuntimeEventEnvelope{Kind: "event", RuntimeInstanceID: hello.Incarnation, Sequence: 1, Event: c.RuntimeEvent{Type: "sidebar.changed"}})
 	select {
 	case <-closed:
 	case <-time.After(time.Second):
 		t.Fatal("failed observer left replay active")
 	}
-	peer.SetReadDeadline(time.Now().Add(time.Second))
 	var byteBuffer [1]byte
-	if n, _ := peer.Read(byteBuffer[:]); n != 0 {
-		t.Fatal("failed observation was acknowledged")
+	if n, err := peer.Read(byteBuffer[:]); n != 0 || !errors.Is(err, io.EOF) {
+		t.Fatalf("expected the connection to close without an acknowledgement, got %d bytes and %v", n, err)
 	}
 	client.mu.Lock()
 	sequence := client.eventSequence
@@ -190,18 +198,20 @@ func TestRemoteRPCAcknowledgedCursorPersistsForReconnect(t *testing.T) {
 		t.Fatal(ack)
 	}
 	client.Close()
-	storage.Close()
+	if err := storage.Close(); err != nil {
+		t.Fatal(err)
+	}
 	reopened, err := OpenSQLiteStorage(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer reopened.Close()
+	defer func() { _ = reopened.Close() }()
 	cursor, err := reopened.GetRemoteEventCursor(target.ID)
 	if err != nil || cursor == nil {
 		t.Fatal(cursor, err)
 	}
 	local, nextPeer := net.Pipe()
-	defer nextPeer.Close()
+	defer func() { _ = nextPeer.Close() }()
 	next := NewRemoteRPCClient(local, remoteTestCodec{}, time.Second)
 	defer next.Close()
 	relayTestWrite(t, nextPeer, hello)
@@ -222,7 +232,7 @@ func TestRemoteRPCAcknowledgedCursorPersistsForReconnect(t *testing.T) {
 // a valid lifecycle request must still work on the same authenticated channel.
 func TestRemoteRPCFormalCodecRejectsInvalidPolicyBeforeSend(t *testing.T) {
 	local, peer := net.Pipe()
-	defer peer.Close()
+	defer func() { _ = peer.Close() }()
 	client := NewRemoteRPCClient(local, NativeRemoteRPCCodec{}, time.Second)
 	defer client.Close()
 	hello := relayTestHello()
@@ -273,7 +283,7 @@ func TestRemoteRPCFormalCodecRejectsInvalidPolicyBeforeSend(t *testing.T) {
 // the event's claimed host, and use the desktop sequence consumed by UI stores.
 func TestRemoteProviderEventsPreserveDesktopOwnership(t *testing.T) {
 	local, peer := net.Pipe()
-	defer peer.Close()
+	defer func() { _ = peer.Close() }()
 	client := NewRemoteRPCClient(local, NativeRemoteRPCCodec{}, time.Second)
 	defer client.Close()
 	hello := relayTestHello()
@@ -284,7 +294,9 @@ func TestRemoteProviderEventsPreserveDesktopOwnership(t *testing.T) {
 		t.Fatal(err)
 	}
 	desktop, _ := NewRuntimeEventBus("desktop")
-	desktop.Publish(c.RuntimeEvent{Type: "sidebar.changed"})
+	if _, err := desktop.Publish(c.RuntimeEvent{Type: "sidebar.changed"}); err != nil {
+		t.Fatal(err)
+	}
 	owner := NewRemoteProviderEvents(desktop)
 	defer owner.Close()
 	detach, err := owner.Bind("connected-host", client)

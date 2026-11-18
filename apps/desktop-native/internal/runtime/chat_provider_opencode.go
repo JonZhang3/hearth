@@ -13,9 +13,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/JonZhang3/hearth/apps/desktop-native/internal/runtime/providers"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/JonZhang3/hearth/internal/core"
-	"github.com/JonZhang3/hearth/apps/desktop-native/internal/runtime/providers"
 	"github.com/google/uuid"
 )
 
@@ -114,11 +114,11 @@ func openCodeWorkspace(parent context.Context, config c.ProviderInstanceConfig, 
 			return nil, err
 		}
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			resp.Body.Close()
+			_ = resp.Body.Close()
 			return nil, fmt.Errorf("OpenCode request returned HTTP %d", resp.StatusCode)
 		}
 		if path != "/event" {
-			defer resp.Body.Close()
+			defer func() { _ = resp.Body.Close() }()
 			if result != nil {
 				err = json.NewDecoder(io.LimitReader(resp.Body, 16<<20)).Decode(result)
 			}
@@ -177,7 +177,7 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) error {
 	if err != nil {
 		return err
 	}
-	defer stream.Body.Close()
+	defer func() { _ = stream.Body.Close() }()
 	parts := []map[string]string{}
 	for _, part := range p.input {
 		if part.Type == "text" {
@@ -362,9 +362,10 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) error {
 			}
 			err = p.request("provider.approval", id, map[string]any{"command": chatProviderString(props, "permission")}, func(call context.Context, decision string, _ map[string][]string) error {
 				reply := "reject"
-				if decision == "accept" {
+				switch decision {
+				case "accept":
 					reply = "once"
-				} else if decision == "acceptForSession" {
+				case "acceptForSession":
 					reply = "always"
 				}
 				_, err := request(call, "POST", "/permission/"+id+"/reply", map[string]any{"reply": reply}, nil)

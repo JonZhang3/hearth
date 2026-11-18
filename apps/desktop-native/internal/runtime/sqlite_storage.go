@@ -65,16 +65,16 @@ func OpenSQLiteStorage(path string) (*SQLiteStorage, error) {
 	db.SetMaxOpenConns(1)
 	conn, err := db.Conn(context.Background())
 	if err != nil {
-		db.Close()
+		_ = db.Close()
 		return nil, err
 	}
 	s := &SQLiteStorage{db: db, conn: conn, path: path}
 	if _, err = conn.ExecContext(context.Background(), "PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;"); err != nil {
-		s.Close()
+		_ = s.Close()
 		return nil, err
 	}
 	if err = s.initializeSchema(); err != nil {
-		s.Close()
+		_ = s.Close()
 		return nil, err
 	}
 	return s, nil
@@ -121,13 +121,13 @@ func (s *SQLiteStorage) initializeSchema() error {
 			for rows.Next() {
 				var version int
 				if err = rows.Scan(&version); err != nil {
-					rows.Close()
+					_ = rows.Close()
 					return err
 				}
 				versions = append(versions, version)
 			}
 			err = rows.Err()
-			rows.Close()
+			_ = rows.Close()
 			if err != nil {
 				return err
 			}
@@ -184,7 +184,7 @@ func (s *SQLiteStorage) ListWorkspaceSessions() ([]*c.WorkspaceSession, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	result := []*c.WorkspaceSession{}
 	for rows.Next() {
 		var raw string

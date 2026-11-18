@@ -29,7 +29,7 @@ func inspectNativeTerminalProcess(ctx context.Context, pid int) (string, bool) {
 	if err != nil {
 		return "", true
 	}
-	defer windows.CloseHandle(snapshot)
+	defer func() { _ = windows.CloseHandle(snapshot) }()
 	var entry windows.ProcessEntry32
 	entry.Size = uint32(unsafe.Sizeof(entry))
 	var name string

@@ -25,7 +25,8 @@ func AssertOwnedProviderAccountPath(root string, config c.ProviderInstanceConfig
 	}
 	matches := actual == expected
 	if runtime.GOOS == "windows" {
-		matches = strings.ToLower(actual) == strings.ToLower(expected)
+		canonicalExpected := strings.ToLower(expected)
+		matches = strings.ToLower(actual) == canonicalExpected
 	}
 	if !matches {
 		return "", errors.New("Managed Provider account path is outside its owned root.")

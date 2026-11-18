@@ -186,7 +186,7 @@ func PrepareSystemRuntimeForceKill(ctx context.Context, pid int) (func(context.C
 		if err != nil {
 			return err
 		}
-		defer process.Release()
+		defer func() { _ = process.Release() }()
 		err = process.Kill()
 		if errors.Is(err, os.ErrProcessDone) {
 			return syscall.ESRCH

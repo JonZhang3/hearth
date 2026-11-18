@@ -15,8 +15,8 @@ import (
 	"strings"
 	"unicode"
 
-	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/runtime/providers/codex"
+	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/google/uuid"
 )
 
@@ -94,14 +94,14 @@ func (service *ChatService) resolveNativeChatAttachments(input c.ChatSendInput, 
 	if err != nil {
 		return nil, err
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 
 	for _, item := range doc.Files {
 		file, err := openNativeChatAttachment(root, item, c.ChatFileAttachmentLimit)
 		if err != nil {
 			return nil, err
 		}
-		file.Close()
+		_ = file.Close()
 		filePath := filepath.Join(dir, item.ID, item.Name)
 		prompt = strings.TrimSpace(prompt + fmt.Sprintf("\n\nUploaded file: %s\nPath: %s\nMIME: %s\nSize: %d bytes", item.Name, filePath, item.MimeType, item.SizeBytes))
 	}
@@ -130,7 +130,7 @@ func openNativeChatAttachment(root *os.Root, item c.ChatAttachment, limit int64)
 	}
 	info, err := file.Stat()
 	if err != nil || !info.Mode().IsRegular() || info.Size() != int64(item.SizeBytes) {
-		file.Close()
+		_ = file.Close()
 		return nil, errors.New("Chat attachment is unavailable")
 	}
 	return file, nil
@@ -141,7 +141,7 @@ func readNativeChatImage(root *os.Root, item c.ChatAttachment) ([]byte, string, 
 	if err != nil {
 		return nil, "", err
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	data, err := io.ReadAll(io.LimitReader(file, c.ChatImageAttachmentLimit+1))
 	if err != nil {
 		return nil, "", err
@@ -158,7 +158,7 @@ func (service *ChatService) readNativeChatImage(threadID string, item c.ChatAtta
 	if err != nil {
 		return nil, err
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	data, _, err := readNativeChatImage(root, item)
 	return data, err
 }
@@ -178,12 +178,12 @@ func (service *ChatService) readNativeChatImageChunk(ctx context.Context, input 
 	if err != nil {
 		return nil, err
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	file, err := openNativeChatAttachment(root, input.Image, c.ChatImageAttachmentLimit)
 	if err != nil {
 		return nil, err
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	header := make([]byte, min(512, input.Image.SizeBytes))
 	if _, err := file.ReadAt(header, 0); err != nil {
 		return nil, err

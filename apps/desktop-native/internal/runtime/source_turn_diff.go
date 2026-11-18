@@ -176,7 +176,7 @@ func captureSourceTurnBaseline(ctx context.Context, path string) *sourceTurnBase
 	if err != nil {
 		return nil
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	prefix, err := sourceGit(ctx, path, "rev-parse", "--show-prefix")
 	if err != nil || strings.TrimSpace(prefix) != "" {
 		return nil
@@ -225,7 +225,7 @@ func (b *sourceTurnBaseline) settle(patch string) map[string]c.SourceControlDiff
 	if err != nil {
 		return result
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	left := 1200000
 	for _, file := range turnPatchFiles(patch) {
 		if ctx.Err() != nil || left <= 0 {
@@ -267,7 +267,7 @@ func verifyTurnPatch(ctx context.Context, previous string, file c.SourceControlD
 	if err != nil {
 		return false
 	}
-	defer os.RemoveAll(scratch)
+	defer func() { _ = os.RemoveAll(scratch) }()
 	cwd := filepath.Join(scratch, "worktree")
 	if os.Mkdir(cwd, 0700) != nil {
 		return false
@@ -289,7 +289,7 @@ func verifyTurnPatch(ctx context.Context, previous string, file c.SourceControlD
 	if err != nil {
 		return false
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	check, err := sourceWorking(root, file.Path)
 	return err == nil && !check.tooLarge && check.exists == post.exists && check.data == post.data
 }
@@ -322,7 +322,7 @@ func (b *sourceTurnBaseline) captureEnd() []c.SourceControlDiff {
 	if err != nil {
 		return nil
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	status, err := readSourceStatus(ctx, b.root)
 	if err != nil {
 		return nil

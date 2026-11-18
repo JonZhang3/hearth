@@ -18,9 +18,9 @@ import (
 	"testing"
 	"time"
 
-	c "github.com/JonZhang3/hearth/internal/contracts"
 	hearthruntime "github.com/JonZhang3/hearth/apps/desktop-native/internal/runtime"
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/runtime/ownership"
+	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
 // This is a protocol fixture with real storage and process ownership, not an
@@ -304,7 +304,7 @@ func TestSystemForceKillFindsRealReparentedDescendant(t *testing.T) {
 	if err := root.Start(); err != nil {
 		t.Fatal(err)
 	}
-	defer input.Close()
+	defer func() { _ = input.Close() }()
 	defer func() { _ = root.Process.Kill(); _ = root.Wait() }()
 	lines := make(chan string, 2)
 	go func() {

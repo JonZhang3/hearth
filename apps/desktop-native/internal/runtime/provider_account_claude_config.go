@@ -168,7 +168,7 @@ func writeClaudeAccountSharedState(sharedPath, managedPath string) error {
 		return err
 	}
 	temporaryPath := temporary.Name()
-	defer os.Remove(temporaryPath)
+	defer func() { _ = os.Remove(temporaryPath) }()
 	data := bytes.TrimSuffix(content.Bytes(), []byte("\n"))
 	_, writeErr := temporary.Write(data)
 	closeErr := temporary.Close()

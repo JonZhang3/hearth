@@ -72,7 +72,7 @@ func (l *LidInhibitor) Start() {
 	}
 	output, err := cmd.StdoutPipe()
 	if err != nil {
-		input.Close()
+		_ = input.Close()
 		l.failLocked(nil, "service")
 		return
 	}
@@ -81,8 +81,8 @@ func (l *LidInhibitor) Start() {
 	diagnostic := &lidDiagnostic{}
 	cmd.Stderr = diagnostic
 	if err = cmd.Start(); err != nil {
-		input.Close()
-		output.Close()
+		_ = input.Close()
+		_ = output.Close()
 		reason := "service"
 		if errors.Is(err, exec.ErrNotFound) || errors.Is(err, os.ErrNotExist) {
 			reason = "unavailable"

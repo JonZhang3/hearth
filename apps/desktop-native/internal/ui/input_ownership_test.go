@@ -311,6 +311,13 @@ func TestToasterRecoveryActionRemainsReachable(t *testing.T) {
 	}
 }
 
+func requireOwnershipClick(t *testing.T, view *native.Tester, label string) {
+	t.Helper()
+	if err := view.Click(label); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // A controlled action button must request its next value without overriding a
 // configuration owner's veto; disabled/loading states must not execute work.
 func TestMotionActionsRetainControlledAndBusyOwnership(t *testing.T) {
@@ -329,28 +336,28 @@ func TestMotionActionsRetainControlledAndBusyOwnership(t *testing.T) {
 			}
 		})
 	}, 600, 300)
-	view.Click("First")
+	requireOwnershipClick(t, view, "First")
 	if value != "first" || requested != "second" {
 		t.Fatal("action swap bypassed controlled ownership")
 	}
 	requested = ""
 	veto = true
 	view.Frame()
-	view.Click("First")
+	requireOwnershipClick(t, view, "First")
 	if requested != "" {
 		t.Fatal("prevented click still cycled configuration")
 	}
 	disabled = true
 	veto = false
 	view.Frame()
-	view.Click("First")
-	view.Click("Executing")
+	_ = view.Click("First")
+	_ = view.Click("Executing")
 	if requested != "" || runs != 0 {
 		t.Fatal("disabled/busy action executed work")
 	}
 	busy = ButtonIdle
 	view.Frame()
-	view.Click("Execute")
+	requireOwnershipClick(t, view, "Execute")
 	if runs != 1 {
 		t.Fatal("settled action did not execute exactly once")
 	}
@@ -989,11 +996,11 @@ func TestDismissedPopoverReleasesDraftInputOwnership(t *testing.T) {
 			}, MorphPopoverOptions{Radius: 16, CollisionPadding: 12, TrapFocus: true})
 		})
 	}, 500, 400)
-	view.Click("Models")
+	requireOwnershipClick(t, view, "Models")
 	view.Advance(400 * time.Millisecond)
-	view.Click("Choose model")
+	requireOwnershipClick(t, view, "Choose model")
 	view.Frame()
-	view.Click("Next draft")
+	requireOwnershipClick(t, view, "Next draft")
 	view.Type("preserved after model selection")
 	view.Advance(400 * time.Millisecond)
 	if draft != "preserved after model selection" {
@@ -1028,16 +1035,16 @@ func TestAlertConfirmationCannotDefaultToDestructiveAction(t *testing.T) {
 			})
 		})
 	}, 700, 500)
-	view.Click("Remove project")
+	requireOwnershipClick(t, view, "Remove project")
 	view.Advance(150 * time.Millisecond)
 	view.Key(0, native.KeyEnter)
 	view.Advance(150 * time.Millisecond)
 	if open || busy {
 		t.Fatal("initial Enter accepted a destructive action")
 	}
-	view.Click("Remove project")
+	requireOwnershipClick(t, view, "Remove project")
 	view.Advance(150 * time.Millisecond)
-	view.Click("Proceed removal")
+	requireOwnershipClick(t, view, "Proceed removal")
 	view.Key(0, native.KeyEscape)
 	if !open || !busy {
 		t.Fatal("pending removal lost its modal owner")
@@ -1045,7 +1052,7 @@ func TestAlertConfirmationCannotDefaultToDestructiveAction(t *testing.T) {
 	// The owning mutation fails; its project remains and cancellation becomes available.
 	busy = false
 	view.Frame()
-	view.Click("Cancel removal")
+	requireOwnershipClick(t, view, "Cancel removal")
 	view.Advance(150 * time.Millisecond)
 	if open {
 		t.Fatal("failed removal could not be canceled")
@@ -1070,18 +1077,18 @@ func TestInputGroupAddonRetainsDraftAndUndoOwner(t *testing.T) {
 			})
 		})
 	}, 500, 150)
-	view.Click("Draft")
+	requireOwnershipClick(t, view, "Draft")
 	view.Type("keep draft")
-	view.Click("Path addon")
+	requireOwnershipClick(t, view, "Path addon")
 	view.Type(" suffix")
 	if draft != "keep draft suffix" {
 		t.Fatal("addon did not retain the existing text owner", draft)
 	}
-	view.Click("Mark draft")
+	requireOwnershipClick(t, view, "Mark draft")
 	if !marked || draft != "keep draft suffix" {
 		t.Fatal("addon button action was lost or changed draft")
 	}
-	view.Click("Path addon")
+	requireOwnershipClick(t, view, "Path addon")
 	view.Command("undo")
 	if draft != "keep draft" {
 		t.Fatal("addon replaced the draft undo owner", draft)

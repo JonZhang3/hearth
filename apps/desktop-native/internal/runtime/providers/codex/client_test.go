@@ -19,6 +19,11 @@ func TestMain(m *testing.M) {
 func runFixture() {
 	scanner := bufio.NewScanner(os.Stdin)
 	encoder := json.NewEncoder(os.Stdout)
+	send := func(message Message) {
+		if err := encoder.Encode(message); err != nil {
+			os.Exit(3)
+		}
+	}
 	var accountResponse = json.RawMessage(`{}`)
 	var discoveryMode string
 	var pendingModel, pendingAccount *Message
@@ -26,8 +31,8 @@ func runFixture() {
 		if pendingModel == nil || pendingAccount == nil {
 			return
 		}
-		encoder.Encode(Message{ID: pendingModel.ID, Result: json.RawMessage(`{"data":[{"id":"paired-model"}]}`)})
-		encoder.Encode(Message{ID: pendingAccount.ID, Result: accountResponse})
+		send(Message{ID: pendingModel.ID, Result: json.RawMessage(`{"data":[{"id":"paired-model"}]}`)})
+		send(Message{ID: pendingAccount.ID, Result: accountResponse})
 		pendingModel = nil
 		pendingAccount = nil
 	}
@@ -42,12 +47,14 @@ func runFixture() {
 		switch message.Method {
 		case "fixture/account":
 			accountResponse = append(json.RawMessage{}, message.Params...)
-			encoder.Encode(Message{ID: message.ID, Result: json.RawMessage(`{}`)})
+			send(Message{ID: message.ID, Result: json.RawMessage(`{}`)})
 		case "fixture/discovery":
-			json.Unmarshal(message.Params, &discoveryMode)
+			if err := json.Unmarshal(message.Params, &discoveryMode); err != nil {
+				os.Exit(2)
+			}
 			pendingModel = nil
 			pendingAccount = nil
-			encoder.Encode(Message{ID: message.ID, Result: json.RawMessage(`{}`)})
+			send(Message{ID: message.ID, Result: json.RawMessage(`{}`)})
 		case "model/list":
 			switch discoveryMode {
 			case "paired":
@@ -56,9 +63,9 @@ func runFixture() {
 				completePair()
 			case "slow-model", "hang":
 			case "failed-model":
-				encoder.Encode(Message{ID: message.ID, Error: &RPCError{Code: -32000, Message: "catalog unavailable"}})
+				send(Message{ID: message.ID, Error: &RPCError{Code: -32000, Message: "catalog unavailable"}})
 			default:
-				encoder.Encode(Message{ID: message.ID, Result: json.RawMessage(`{"data":[{"id":"live-model"}]}`)})
+				send(Message{ID: message.ID, Result: json.RawMessage(`{"data":[{"id":"live-model"}]}`)})
 			}
 		case "account/read":
 			switch discoveryMode {
@@ -68,11 +75,11 @@ func runFixture() {
 				completePair()
 			case "slow-account", "hang":
 			default:
-				encoder.Encode(Message{ID: message.ID, Result: accountResponse})
+				send(Message{ID: message.ID, Result: accountResponse})
 			}
 
 		case "thread/start", "thread/resume", "turn/start", "turn/interrupt":
-			encoder.Encode(Message{Method: "fixture/request", Params: message.Params})
+			send(Message{Method: "fixture/request", Params: message.Params})
 			result := json.RawMessage(`{}`)
 			switch message.Method {
 			case "thread/start":
@@ -81,7 +88,9 @@ func runFixture() {
 				var params struct {
 					ThreadID string `json:"threadId"`
 				}
-				json.Unmarshal(message.Params, &params)
+				if err := json.Unmarshal(message.Params, &params); err != nil {
+					os.Exit(2)
+				}
 				if params.ThreadID == "wrong-result" {
 					params.ThreadID = "foreign-thread"
 				}
@@ -90,9 +99,11 @@ func runFixture() {
 				var params struct {
 					ThreadID string `json:"threadId"`
 				}
-				json.Unmarshal(message.Params, &params)
+				if err := json.Unmarshal(message.Params, &params); err != nil {
+					os.Exit(2)
+				}
 				if params.ThreadID == "early-complete" {
-					encoder.Encode(Message{Method: "turn/completed", Params: json.RawMessage(`{"threadId":"early-complete","turn":{"id":"owned-turn","status":"completed"}}`)})
+					send(Message{Method: "turn/completed", Params: json.RawMessage(`{"threadId":"early-complete","turn":{"id":"owned-turn","status":"completed"}}`)})
 					copy := message
 					delayedTurn = &copy
 					continue
@@ -101,19 +112,19 @@ func runFixture() {
 					continue
 				}
 				if params.ThreadID == "no-turn-id" {
-					encoder.Encode(Message{ID: message.ID, Result: json.RawMessage(`{"turn":{}}`)})
+					send(Message{ID: message.ID, Result: json.RawMessage(`{"turn":{}}`)})
 					continue
 				}
 				if params.ThreadID == "rejected" {
-					encoder.Encode(Message{ID: message.ID, Error: &RPCError{Code: -32602, Message: "invalid turn"}})
+					send(Message{ID: message.ID, Error: &RPCError{Code: -32602, Message: "invalid turn"}})
 					continue
 				}
 				result = json.RawMessage(`{"turn":{"id":"owned-turn","status":"inProgress"}}`)
 			}
-			encoder.Encode(Message{ID: message.ID, Result: result})
+			send(Message{ID: message.ID, Result: result})
 		case "fixture/release-turn":
 			if delayedTurn != nil {
-				encoder.Encode(Message{ID: delayedTurn.ID, Result: json.RawMessage(`{"turn":{"id":"owned-turn","status":"inProgress"}}`)})
+				send(Message{ID: delayedTurn.ID, Result: json.RawMessage(`{"turn":{"id":"owned-turn","status":"inProgress"}}`)})
 				delayedTurn = nil
 			}
 		case "fixture/approval":
@@ -121,29 +132,29 @@ func runFixture() {
 			if json.Unmarshal(message.Params, &request) != nil {
 				os.Exit(4)
 			}
-			encoder.Encode(request)
-			encoder.Encode(Message{ID: message.ID, Result: json.RawMessage(`{}`)})
+			send(request)
+			send(Message{ID: message.ID, Result: json.RawMessage(`{}`)})
 		case "fixture/complete":
-			encoder.Encode(Message{Method: "turn/completed", Params: message.Params})
-			encoder.Encode(Message{ID: message.ID, Result: json.RawMessage(`{}`)})
+			send(Message{Method: "turn/completed", Params: message.Params})
+			send(Message{ID: message.ID, Result: json.RawMessage(`{}`)})
 		case "initialize":
-			encoder.Encode(Message{ID: message.ID, Result: json.RawMessage(`{}`)})
-			encoder.Encode(Message{Method: "thread/status/changed", Params: json.RawMessage(`{"threadId":"owned"}`)})
-			encoder.Encode(Message{ID: json.RawMessage(`"approval"`), Method: "item/commandExecution/requestApproval", Params: json.RawMessage(`{"threadId":"owned"}`)})
+			send(Message{ID: message.ID, Result: json.RawMessage(`{}`)})
+			send(Message{Method: "thread/status/changed", Params: json.RawMessage(`{"threadId":"owned"}`)})
+			send(Message{ID: json.RawMessage(`"approval"`), Method: "item/commandExecution/requestApproval", Params: json.RawMessage(`{"threadId":"owned"}`)})
 		case "first":
 			copy := message
 			delayed = &copy
-			encoder.Encode(Message{Method: "first/received"})
+			send(Message{Method: "first/received"})
 		case "second":
-			encoder.Encode(Message{ID: message.ID, Result: json.RawMessage(`"second"`)})
+			send(Message{ID: message.ID, Result: json.RawMessage(`"second"`)})
 			if delayed != nil {
-				encoder.Encode(Message{ID: delayed.ID, Result: json.RawMessage(`"first"`)})
+				send(Message{ID: delayed.ID, Result: json.RawMessage(`"first"`)})
 			}
 		case "hold":
-			encoder.Encode(Message{Method: "hold/received"})
+			send(Message{Method: "hold/received"})
 		case "":
 			if len(message.ID) > 0 {
-				encoder.Encode(Message{Method: "approval/received", Params: message.Result})
+				send(Message{Method: "approval/received", Params: message.Result})
 			}
 		}
 	}

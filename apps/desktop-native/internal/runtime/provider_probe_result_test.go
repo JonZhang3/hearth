@@ -764,7 +764,9 @@ func TestMain(m *testing.M) {
 				fmt.Fprint(os.Stderr, "version unavailable")
 				os.Exit(7)
 			}
-			fmt.Fprint(os.Stdout, "codex-cli 0.115.0")
+			if _, err := fmt.Fprint(os.Stdout, "codex-cli 0.115.0"); err != nil {
+				os.Exit(3)
+			}
 			os.Exit(0)
 		case "login":
 			fmt.Fprint(os.Stderr, "Not logged in")
@@ -784,7 +786,9 @@ func TestMain(m *testing.M) {
 					continue
 				}
 				if mode == "incompatible" {
-					encoder.Encode(map[string]any{"id": message.ID, "error": map[string]any{"code": -32601, "message": "unsupported initialization"}})
+					if err := encoder.Encode(map[string]any{"id": message.ID, "error": map[string]any{"code": -32601, "message": "unsupported initialization"}}); err != nil {
+						os.Exit(3)
+					}
 					continue
 				}
 				result := json.RawMessage(`{}`)
@@ -798,7 +802,9 @@ func TestMain(m *testing.M) {
 				case "model/list":
 					result = json.RawMessage(`{"data":[{"id":"fixture-model","displayName":"Fixture"}]}`)
 				}
-				encoder.Encode(map[string]any{"id": message.ID, "result": result})
+				if err := encoder.Encode(map[string]any{"id": message.ID, "result": result}); err != nil {
+					os.Exit(3)
+				}
 			}
 			os.Exit(0)
 		}

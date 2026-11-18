@@ -353,7 +353,7 @@ func readNativeTitleRecords(directory, relative string, limit int64, validateHea
 	if err != nil {
 		return
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	info, err := root.Stat(relative)
 	if err != nil || !info.Mode().IsRegular() {
 		return
@@ -362,7 +362,7 @@ func readNativeTitleRecords(directory, relative string, limit int64, validateHea
 	if err != nil {
 		return
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	if validateHeader != nil {
 		line, err := bufio.NewReaderSize(file, 16<<10).ReadSlice('\n')
 		var record map[string]any

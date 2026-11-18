@@ -35,7 +35,7 @@ func (a *nativeTerminalActivity) consume(kind string, data map[string]any) (read
 	changed := a.kind != kind || id != "" && a.session != id
 	start := event == "sessionstart" || event == "sessioncreated" || kind == "opencode" && event == "tuisessionselect"
 	prompt := event == "userpromptsubmit" || event == "beforeagentstart"
-	if a.ended && !start && !(changed && prompt) {
+	if a.ended && !start && (!changed || !prompt) {
 		return false
 	}
 	if child != "" && a.kind != "" && changed {

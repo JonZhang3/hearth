@@ -148,9 +148,9 @@ func (s *PreferenceStore) Update(edit func(*Preferences)) {
 		if err != nil {
 			return err
 		}
-		defer os.Remove(file.Name())
+		defer func() { _ = os.Remove(file.Name()) }()
 		if _, err = file.Write(raw); err != nil {
-			file.Close()
+			_ = file.Close()
 			return err
 		}
 		if err = file.Close(); err != nil {

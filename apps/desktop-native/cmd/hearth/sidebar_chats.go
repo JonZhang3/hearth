@@ -823,24 +823,3 @@ func (d *desktop) sidebarChatRelativeTime(stamp, now time.Time) string {
 		return d.tr.NavigationAgentTimeDays(minutes / 1440)
 	}
 }
-
-func sidebarCalendarTime(locale string, stamp, now time.Time) string {
-	stamp, now = stamp.Local(), now.Local()
-	sameDay := func(left, right time.Time) bool {
-		return left.Year() == right.Year() && left.YearDay() == right.YearDay()
-	}
-	var day string
-	switch {
-	case sameDay(stamp, now):
-		day = intl.FormatRelativeTime(locale, 0, intl.RelativeDay, intl.RelativeTimeOptions{Auto: true})
-	case sameDay(stamp, now.AddDate(0, 0, -1)):
-		day = intl.FormatRelativeTime(locale, -1, intl.RelativeDay, intl.RelativeTimeOptions{Auto: true})
-	default:
-		skeleton := "MMMd"
-		if stamp.Year() != now.Year() {
-			skeleton = "yMMMd"
-		}
-		day = intl.FormatDate(locale, stamp, intl.DateOptions{Skeleton: skeleton})
-	}
-	return day + " " + intl.FormatDate(locale, stamp, intl.DateOptions{Skeleton: "Hm"})
-}

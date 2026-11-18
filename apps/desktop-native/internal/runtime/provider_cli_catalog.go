@@ -15,9 +15,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/JonZhang3/hearth/apps/desktop-native/internal/runtime/providers"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/JonZhang3/hearth/internal/core"
-	"github.com/JonZhang3/hearth/apps/desktop-native/internal/runtime/providers"
 )
 
 // NewNativeCatalogProbe reads real provider metadata without starting a chat.
@@ -326,7 +326,7 @@ func readOpenCodeCatalog(parent context.Context, config c.ProviderInstanceConfig
 		}
 		return nil, errors.New("Could not connect to the OpenCode server")
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("OpenCode provider catalog returned HTTP %d", response.StatusCode)
 	}

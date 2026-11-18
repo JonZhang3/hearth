@@ -223,7 +223,7 @@ func matchSSHGlobGroups(pattern, name string) bool {
 				result[start+1] = true
 			}
 		case '?', 'c':
-			if start < len(input) && !(start == 0 && input[start] == '.' && (current.kind != 'c' || !current.class.allowsDot())) {
+			if start < len(input) && (start != 0 || input[start] != '.' || current.kind == 'c' && current.class.allowsDot()) {
 				if current.kind == '?' {
 					result[start+1] = true
 				} else if current.class.matchesFolded(input[start], ignoreCase, unicodeMode) {

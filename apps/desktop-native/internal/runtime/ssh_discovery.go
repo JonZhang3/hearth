@@ -158,13 +158,14 @@ func (m *SSHTargetManager) ImportDiscoveredConfig(hosts []c.SSHConfigHostSummary
 	}
 	result := []c.SSHTarget{}
 	for _, host := range hosts {
-		if len(selected) > 0 && !selected[strings.ToLower(host.Alias)] {
+		alias := strings.ToLower(host.Alias)
+		if len(selected) > 0 && !selected[alias] {
 			continue
 		}
 		value := c.SSHTargetFields{Label: host.Alias, Source: "ssh-config", ConfigHost: &host.Alias, Host: host.Hostname, Port: host.Port, Username: host.Username, IdentityFile: host.IdentityFile, ProxyCommand: host.ProxyCommand, ProxyJump: host.ProxyJump}
 		var current *c.SSHTarget
 		for _, target := range existing {
-			if target.Source == "ssh-config" && target.ConfigHost != nil && strings.ToLower(*target.ConfigHost) == strings.ToLower(host.Alias) {
+			if target.Source == "ssh-config" && target.ConfigHost != nil && strings.ToLower(*target.ConfigHost) == alias {
 				copy := target
 				current = &copy
 				break

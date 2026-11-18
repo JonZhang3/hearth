@@ -15,7 +15,7 @@ func (s *SQLiteStorage) ListSSHTargets() ([]c.SSHTarget, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	result := []c.SSHTarget{}
 	for rows.Next() {
 		var raw string

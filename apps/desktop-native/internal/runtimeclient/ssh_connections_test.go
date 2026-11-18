@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	c "github.com/JonZhang3/hearth/internal/contracts"
 	r "github.com/JonZhang3/hearth/apps/desktop-native/internal/runtime"
+	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
 type sshRPCTargets struct{}

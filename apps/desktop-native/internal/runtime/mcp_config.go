@@ -24,7 +24,8 @@ func decodeMcpConfig(raw json.RawMessage, kind string) (c.McpConfig, error) {
 		return config, bad
 	}
 	allowed := map[string]bool{"type": true}
-	if config.Type == "stdio" {
+	switch config.Type {
+	case "stdio":
 		for _, key := range []string{"command", "args", "env", "envVars", "cwd"} {
 			allowed[key] = true
 		}
@@ -66,7 +67,7 @@ func decodeMcpConfig(raw json.RawMessage, kind string) (c.McpConfig, error) {
 		if config.Args == nil {
 			config.Args = []string{}
 		}
-	} else if config.Type == "http" {
+	case "http":
 		for _, key := range []string{"url", "headers", "envHeaders", "bearerTokenEnvVar"} {
 			allowed[key] = true
 		}
@@ -102,7 +103,7 @@ func decodeMcpConfig(raw json.RawMessage, kind string) (c.McpConfig, error) {
 				seen[key] = true
 			}
 		}
-	} else {
+	default:
 		return config, bad
 	}
 	for key, value := range fields {

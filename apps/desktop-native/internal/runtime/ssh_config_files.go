@@ -44,7 +44,7 @@ func ReadExpandedSSHConfig(root, home string, glob SSHIncludeGlob) (string, erro
 		}
 		// Only bytes relevant to the original aggregate bound need allocation.
 		raw, readErr := io.ReadAll(io.LimitReader(file, int64(1024*1024-total+1)))
-		file.Close()
+		_ = file.Close()
 		if readErr != nil {
 			return "", nil
 		}

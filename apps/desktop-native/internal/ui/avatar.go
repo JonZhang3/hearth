@@ -87,9 +87,10 @@ func (t *Theme) AvatarFallback(ctx *n.Context, size AvatarSize, text string) n.E
 }
 func (t *Theme) AvatarBadge(ctx *n.Context, size AvatarSize) n.Element {
 	diameter := float32(10)
-	if size == AvatarSmall {
+	switch size {
+	case AvatarSmall:
 		diameter = 8
-	} else if size == AvatarLarge {
+	case AvatarLarge:
 		diameter = 12
 	}
 	return n.Box(ctx).Absolute().Right(0).Bottom(0).ZIndex(1).Size(diameter, diameter).Radius(999).Background(t.Tokens.Color("primary")).TextColor(t.Tokens.Color("primary-foreground")).Shadow(0, 0, 0, 2, t.Tokens.Color("background")).Center()

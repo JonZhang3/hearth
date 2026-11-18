@@ -48,7 +48,7 @@ func TestProbeTasksRejectReplacedAdapterResults(t *testing.T) {
 	}}
 	owner.ReplaceAuthority("same", old)
 	finished := make(chan struct{})
-	go func() { owner.Probe(context.Background(), old); close(finished) }()
+	go func() { _, _ = owner.Probe(context.Background(), old); close(finished) }()
 	awaitProbeSignal(t, entered)
 	next := &ProviderProbeAdapter{InstanceID: "same", Checking: old.Checking, Probe: func(context.Context) (c.ProviderSnapshot, error) {
 		return c.ProviderSnapshot{DisplayName: "new account", Status: "ready"}, nil

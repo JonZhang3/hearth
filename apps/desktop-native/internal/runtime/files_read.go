@@ -41,12 +41,12 @@ func (f *FileService) Read(id, p string) (*c.FileReadResult, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	file, err := root.OpenFile(p, fileReadFlags(), 0)
 	if err != nil {
 		return nil, err
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	return readFileContent(file, p)
 }
 
@@ -85,7 +85,7 @@ func (f *FileService) WriteConditional(ctx context.Context, id, p, content strin
 		if err != nil {
 			return nil, err
 		}
-		defer root.Close()
+		defer func() { _ = root.Close() }()
 		info, err := root.Lstat(p)
 		missing := errors.Is(err, os.ErrNotExist)
 		if err != nil && !missing {
@@ -122,7 +122,7 @@ func (f *FileService) WriteConditional(ctx context.Context, id, p, content strin
 		if err != nil {
 			return nil, err
 		}
-		defer root.Remove(temporary)
+		defer func() { _ = root.Remove(temporary) }()
 		_, err = io.WriteString(out, content)
 		if err == nil {
 			err = out.Sync()

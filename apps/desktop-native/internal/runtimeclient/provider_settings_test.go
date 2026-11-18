@@ -4,15 +4,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/JonZhang3/hearth/apps/desktop-native/internal/app"
-	c "github.com/JonZhang3/hearth/internal/contracts"
-	r "github.com/JonZhang3/hearth/apps/desktop-native/internal/runtime"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/JonZhang3/hearth/apps/desktop-native/internal/app"
+	r "github.com/JonZhang3/hearth/apps/desktop-native/internal/runtime"
+	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
 func TestProviderSettingsRuntimeChild(t *testing.T) {
@@ -21,6 +23,7 @@ func TestProviderSettingsRuntimeChild(t *testing.T) {
 	}
 	storage, err := r.OpenSQLiteStorage(os.Args[len(os.Args)-2])
 	if err != nil {
+		_, _ = fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
 	}
 	view := r.ProviderSelectionView{{InstanceID: "chosen", Enabled: true, Snapshot: &c.ProviderSnapshot{Models: []c.ProviderModel{{ID: "supported", Availability: "available", ReasoningEfforts: []string{"high"}}}}}}
@@ -57,7 +60,7 @@ func TestProviderSettingsRuntimeChild(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		defer file.Close()
+		defer func() { _ = file.Close() }()
 		_, err = file.WriteString(id + "\n")
 		return err
 	}
@@ -121,7 +124,7 @@ func TestProviderSettingsRuntimeChild(t *testing.T) {
 			return c.ProviderMaintenanceInfo{Methods: []c.ProviderMaintenanceMethod{}}, nil
 		})
 	})
-	storage.Close()
+	_ = storage.Close()
 	if err != nil {
 		os.Exit(2)
 	}
@@ -197,7 +200,7 @@ func TestProviderListRPCPreservesPersistedAccountBoundary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer storage.Close()
+	defer func() { _ = storage.Close() }()
 	t.Setenv("PRIVATE_PROVIDER_KEY", "secret-never-for-ui")
 	for _, raw := range []string{
 		`{"instanceId":"a-custom","kind":"codex","displayName":"Custom","enabled":false,"binaryPath":"codex","environmentVariables":{"API_KEY":"PRIVATE_PROVIDER_KEY"}}`,
@@ -211,7 +214,7 @@ func TestProviderListRPCPreservesPersistedAccountBoundary(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	storage.Close()
+	_ = storage.Close()
 	client, err := Start(executable, "-test.run=^TestProviderSettingsRuntimeChild$", "--", path, "runtime-provider-settings-child")
 	if err != nil {
 		t.Fatal(err)
@@ -266,7 +269,7 @@ func TestProviderMaintenanceRPCConfirmationAndReconciliation(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	storage.Close()
+	_ = storage.Close()
 	client, err := Start(executable, "-test.run=^TestProviderSettingsRuntimeChild$", "--", path, "runtime-provider-settings-child")
 	if err != nil {
 		t.Fatal(err)
@@ -410,15 +413,17 @@ func TestProviderConfigurationRPCPersistenceAndDeleteGuard(t *testing.T) {
 	}
 	client.Close()
 	client = start()
-	// Read the database independently after the child restart; no ordering/UI
-	// adapter is needed to establish that the mutation survived the old process.
+	// Wait for the new child to finish initializing SQLite before independently
+	// opening the same database to verify that the mutation survived restart.
+	if _, err := client.ListProviders(ctx); err != nil {
+		t.Fatal("restarted runtime did not become ready", err)
+	}
 	storage, err = r.OpenSQLiteStorage(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	configs, err := storage.ListProviders()
-	storage.Close()
-	if err != nil || len(configs) != 1 || configs[0].DisplayName != "Changed" || configs[0].BinaryPath != "new-owned" {
+	if err = errors.Join(err, storage.Close()); err != nil || len(configs) != 1 || configs[0].DisplayName != "Changed" || configs[0].BinaryPath != "new-owned" {
 		t.Fatal("mutation lost across restart", configs, err)
 	}
 	result, err := client.DeleteProviderSettings(ctx, "custom")
@@ -755,7 +760,7 @@ func TestDurableAccountRuntimeChild(t *testing.T) {
 		os.Exit(3)
 	}
 	err = r.ServeContext(context.Background(), os.Stdin, os.Stdout, func(_ context.Context, request c.Request) (any, error) { return owner.Handle(request) })
-	storage.Close()
+	_ = storage.Close()
 	if err != nil {
 		os.Exit(4)
 	}
@@ -803,7 +808,7 @@ printf '%s' '{"email":"rpc-login@example.com","account_id":"rpc-workspace"}' > "
 	if _, err := storage.SaveProviderAccount(r.StoredProviderAccount{Summary: c.ProviderManagedAccountSummary{AccountID: id, ProviderInstanceID: config.InstanceID, Provider: "codex", Email: "managed@example.com", AuthStatus: "authenticated", CreatedAt: timestamp, UpdatedAt: timestamp, LastAuthenticatedAt: timestamp}, AuthPath: owned}); err != nil {
 		t.Fatal(err)
 	}
-	storage.Close()
+	_ = storage.Close()
 	executable, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -862,7 +867,7 @@ printf '%s' '{"email":"rpc-login@example.com","account_id":"rpc-workspace"}' > "
 	if err != nil || selected == nil || *selected != id {
 		t.Fatal("RPC selection did not persist", err)
 	}
-	check.Close()
+	_ = check.Close()
 	client = start()
 	defer client.Close()
 	if err := os.WriteFile(filepath.Join(root, "fail-teardown"), []byte("fail"), 0600); err != nil {
@@ -890,7 +895,7 @@ printf '%s' '{"email":"rpc-login@example.com","account_id":"rpc-workspace"}' > "
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer check.Close()
+	defer func() { _ = check.Close() }()
 	account, err := check.GetProviderAccount(id)
 	if err != nil || account != nil {
 		t.Fatal("deleted account returned after restart", err)

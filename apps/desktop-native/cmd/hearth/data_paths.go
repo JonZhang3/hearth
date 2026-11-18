@@ -56,7 +56,7 @@ func migrateNativeDevData(oldRoot, root string) error {
 	if err != nil {
 		return err
 	}
-	defer current.Close()
+	defer func() { _ = current.Close() }()
 	if exists, err := hasCurrentDatabase(); exists || err != nil {
 		return err
 	}
@@ -64,7 +64,7 @@ func migrateNativeDevData(oldRoot, root string) error {
 	if err != nil {
 		return err
 	}
-	defer previous.Close()
+	defer func() { _ = previous.Close() }()
 	if _, err := os.Stat(legacy); errors.Is(err, os.ErrNotExist) {
 		return nil
 	} else if err != nil {

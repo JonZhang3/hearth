@@ -246,7 +246,7 @@ func (s *SkillCatalog) Handle(ctx context.Context, req c.Request) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		defer root.Close()
+		defer func() { _ = root.Close() }()
 		markdown, err := readSkillRootFile(root, filepath.Base(item.path))
 		if err != nil {
 			return nil, err

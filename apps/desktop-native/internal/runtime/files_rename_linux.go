@@ -12,7 +12,7 @@ func renameFileExclusive(root *os.Root, source, target string) error {
 	if err != nil {
 		return err
 	}
-	defer parent.Close()
+	defer func() { _ = parent.Close() }()
 	return unix.Renameat2(int(parent.Fd()), path.Base(source), int(parent.Fd()), path.Base(target), unix.RENAME_NOREPLACE)
 }
 

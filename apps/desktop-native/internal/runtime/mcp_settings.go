@@ -242,7 +242,7 @@ func (s *McpSettings) associations(ctx context.Context, providerID, target strin
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	result := map[string]mcpAssociation{}
 	for rows.Next() {
 		var name string

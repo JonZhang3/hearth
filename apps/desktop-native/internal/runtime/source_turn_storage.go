@@ -58,14 +58,14 @@ func (s *SQLiteStorage) removeChatTurnEvidence(threadID string) {
 	if err != nil {
 		return
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	conn, err := db.Conn(ctx)
 	if err != nil {
 		return
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	if _, err = conn.ExecContext(ctx, "PRAGMA foreign_keys=ON; PRAGMA busy_timeout=1000"); err == nil {
 		_, _ = conn.ExecContext(ctx, "DELETE FROM turns WHERE thread=?", threadID)
 	}
@@ -76,7 +76,7 @@ func (s *SQLiteStorage) writeTurnEvidence(ctx context.Context, workspace, thread
 	if err != nil {
 		return err
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	_, err = db.ExecContext(ctx, `PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=1000;
 	CREATE TABLE IF NOT EXISTS blobs (hash TEXT PRIMARY KEY, bytes BLOB NOT NULL, raw_size INTEGER NOT NULL);
 	CREATE TABLE IF NOT EXISTS turns (workspace TEXT NOT NULL, thread TEXT NOT NULL, turn TEXT NOT NULL, time INTEGER NOT NULL, PRIMARY KEY(thread,turn));
@@ -88,7 +88,7 @@ func (s *SQLiteStorage) writeTurnEvidence(ctx context.Context, workspace, thread
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	if _, err = tx.ExecContext(ctx, `INSERT OR IGNORE INTO turns VALUES(?,?,?,?)`, workspace, thread, turn, time.Now().UnixMilli()); err != nil {
 		return err
 	}
@@ -150,7 +150,7 @@ func (s *SQLiteStorage) readStoredTurnEvidence(ctx context.Context, workspace st
 	if err != nil {
 		return nil, false, err
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	var owner string
 	err = db.QueryRowContext(ctx, `SELECT workspace FROM turns WHERE thread=? AND turn=?`, src.ThreadID, *src.TurnID).Scan(&owner)
 	if errors.Is(err, sql.ErrNoRows) || owner != "" && owner != workspace {
@@ -164,7 +164,7 @@ func (s *SQLiteStorage) readStoredTurnEvidence(ctx context.Context, workspace st
 		if err != nil {
 			return nil, true, err
 		}
-		defer rows.Close()
+		defer func() { _ = rows.Close() }()
 		files := []c.SourceControlDiff{}
 		for rows.Next() {
 			var raw string
@@ -198,7 +198,7 @@ func (s *SQLiteStorage) readStoredTurnEvidence(ctx context.Context, workspace st
 	if err != nil {
 		return nil, true, err
 	}
-	defer reader.Close()
+	defer func() { _ = reader.Close() }()
 	raw, err := io.ReadAll(io.LimitReader(reader, int64(size)+1))
 	if err != nil {
 		return nil, true, err

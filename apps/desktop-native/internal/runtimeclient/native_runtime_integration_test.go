@@ -13,9 +13,9 @@ import (
 	"time"
 
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/app"
+	r "github.com/JonZhang3/hearth/apps/desktop-native/internal/runtime"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/JonZhang3/hearth/internal/core"
-	r "github.com/JonZhang3/hearth/apps/desktop-native/internal/runtime"
 	"github.com/google/uuid"
 )
 
@@ -49,12 +49,12 @@ func TestNativeRuntimeOwnsHostPolicyProtocol(t *testing.T) {
 	}
 	settings, err := storage.GetProviderApplicationSettings()
 	if err != nil {
-		storage.Close()
+		_ = storage.Close()
 		t.Fatal(err)
 	}
 	settings.CheckForUpdates = false
 	if _, err = storage.SaveProviderApplicationSettings(*settings); err != nil {
-		storage.Close()
+		_ = storage.Close()
 		t.Fatal(err)
 	}
 	if err = storage.Close(); err != nil {

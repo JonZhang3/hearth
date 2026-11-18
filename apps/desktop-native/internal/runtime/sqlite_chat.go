@@ -75,7 +75,7 @@ func (s *SQLiteStorage) chatThreadLocked(id string) (*c.ChatThread, error) {
 	if err == nil {
 		err = rows.Err()
 	}
-	rows.Close()
+	_ = rows.Close()
 	if err != nil {
 		return nil, err
 	}
@@ -267,12 +267,12 @@ func (s *SQLiteStorage) readChatSnapshotPage(id string, turnLimit int, before *i
 	lower := int64(0)
 	for rows.Next() {
 		if err = rows.Scan(&lower); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return nil, err
 		}
 	}
 	err = rows.Err()
-	rows.Close()
+	_ = rows.Close()
 	if err != nil {
 		return nil, err
 	}
@@ -316,7 +316,7 @@ func (s *SQLiteStorage) readChatSnapshotPage(id string, turnLimit int, before *i
 	if err == nil {
 		err = pending.Err()
 	}
-	pending.Close()
+	_ = pending.Close()
 	if err != nil {
 		return nil, err
 	}
@@ -379,7 +379,7 @@ func queryChatPageRows(conn *sql.Conn, query string, args []any, accept func(raw
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var raw, created string
 		if err := rows.Scan(&raw, &created); err != nil {
@@ -399,7 +399,7 @@ func (s *SQLiteStorage) ListChatThreads(workspaceID string) ([]c.ChatThread, err
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	values := []c.ChatThread{}
 	for rows.Next() {
 		var raw string

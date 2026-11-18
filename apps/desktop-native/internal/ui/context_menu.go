@@ -271,7 +271,7 @@ func (t *Theme) contextMenu(c *n.Context, s *ContextMenuState, trigger n.Element
 			s.keyboard, s.button = false, true
 			s.originX, s.originY = trigger.LocalToWindow(s.pointerX, s.pointerY)
 		}
-		s.popupMotion.start(c, s.keyboard)
+		s.start(c, s.keyboard)
 		s.highlight = menuHighlight{}
 	}
 	var anchor, shadow n.Element
@@ -301,7 +301,7 @@ func (t *Theme) contextMenu(c *n.Context, s *ContextMenuState, trigger n.Element
 			}
 			panel.AttachTo(anchor, n.AnchorTopLeft, edge)
 		}
-		s.popupMotion.measure(c, panel.Bounds(), s.originX, s.originY)
+		s.measure(c, panel.Bounds(), s.originX, s.originY)
 		s.actions = append(s.actions[:0], actions...)
 		highlight := n.Box(c).Key("context-menu-highlight").Absolute().IgnoreInput(true).AccessHidden(true)
 		t.drawMenuHighlight(highlight, s.highlight)

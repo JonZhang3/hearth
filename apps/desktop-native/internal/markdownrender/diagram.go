@@ -490,7 +490,7 @@ func xmlEscape(s string) string {
 	return b.String()
 }
 
-func xmlEscapeTo(b *bytes.Buffer, s string) { xml.EscapeText(b, []byte(s)) }
+func xmlEscapeTo(b *bytes.Buffer, s string) { _ = xml.EscapeText(b, []byte(s)) }
 
 // cssDecls splits a style attribute into its declarations, name and value.
 func cssDecls(s string) [][2]string {

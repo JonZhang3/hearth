@@ -289,11 +289,12 @@ func (d *desktop) sourceOpenDiff(workspace string, src c.GitDiffSource) {
 		return
 	}
 	title := path.Base(src.Path)
-	if collection == "uncommitted" {
+	switch collection {
+	case "uncommitted":
 		title = d.tr.DiffViewerUncommitted()
-	} else if collection == "commit" {
+	case "commit":
 		title = d.tr.SourceControlDiffToolbarCommitSource(src.Commit[:min(len(src.Commit), 8)])
-	} else if collection == "turn" {
+	case "turn":
 		title = d.tr.DiffViewerTurn()
 	}
 	tab := &c.GitDiffTab{WorkspaceTabBase: c.WorkspaceTabBase{ID: uuid.NewString(), Kind: "git-diff", Title: title, Status: "ready", CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)}, WorkspaceID: workspace, Source: src, FocusRequest: &focus}

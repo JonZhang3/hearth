@@ -360,18 +360,22 @@ func (d *desktop) downloadExplorerFile(v *explorerView, p string) {
 		}
 		owner := "download:" + uuid.NewString()
 		var resource c.FilePreviewResource
-		err = d.client.Request(context.Background(), "files.preview.open", c.FileRequest{WorkspaceID: v.workspace, RelativePath: p, OwnerID: owner, Download: true}, &resource)
+		client := d.client
+		err = client.Request(context.Background(), "files.preview.open", c.FileRequest{WorkspaceID: v.workspace, RelativePath: p, OwnerID: owner, Download: true}, &resource)
 		if err == nil {
-			defer d.client.Request(context.Background(), "files.preview.close", c.FileRequest{OwnerID: owner, ResourceID: resource.ResourceID}, nil)
+			defer func() {
+				// The transfer already owns its success or failure outcome.
+				_ = client.Request(context.Background(), "files.preview.close", c.FileRequest{OwnerID: owner, ResourceID: resource.ResourceID}, nil)
+			}()
 			var out *os.File
 			out, err = os.CreateTemp(filepath.Dir(destination), ".hearth-download-*")
 			if err == nil {
 				temporary := out.Name()
-				defer os.Remove(temporary)
+				defer func() { _ = os.Remove(temporary) }()
 				for offset := int64(0); offset < resource.Size && err == nil; {
 					length := int(min(int64(1024*1024), resource.Size-offset))
 					var bytes []byte
-					err = d.client.Request(context.Background(), "files.preview.read", c.FileRequest{OwnerID: owner, ResourceID: resource.ResourceID, Version: resource.Version, Offset: offset, Length: length}, &bytes)
+					err = client.Request(context.Background(), "files.preview.read", c.FileRequest{OwnerID: owner, ResourceID: resource.ResourceID, Version: resource.Version, Offset: offset, Length: length}, &bytes)
 					if err != nil {
 						break
 					}

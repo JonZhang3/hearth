@@ -49,9 +49,10 @@ func (t *Theme) AlertTitle(ctx *n.Context, text string) n.Element {
 }
 func (t *Theme) AlertDescription(ctx *n.Context, variant AlertVariant, text string) n.Element {
 	color := t.Tokens.Color("muted-foreground")
-	if variant == AlertDestructive {
+	switch variant {
+	case AlertDestructive:
 		color = t.Tokens.Color("destructive").Alpha(.9)
-	} else if variant == AlertWarning {
+	case AlertWarning:
 		color = t.Tokens.Color("warning-foreground").Alpha(.8)
 	}
 	e := n.Text(ctx, text).FillWidth().FontSize(t.UIFontSize).TextColor(color)

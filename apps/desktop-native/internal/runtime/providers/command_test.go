@@ -47,7 +47,9 @@ func TestProviderCommandChild(t *testing.T) {
 		if err := os.WriteFile(os.Args[marker+2], []byte("credential changed"), 0600); err != nil {
 			os.Exit(10)
 		}
-		fmt.Fprint(os.Stdout, "signed in")
+		if _, err := fmt.Fprint(os.Stdout, "signed in"); err != nil {
+			t.Fatal(err)
+		}
 		time.Sleep(5 * time.Second)
 		os.Exit(7)
 	case "timeout":

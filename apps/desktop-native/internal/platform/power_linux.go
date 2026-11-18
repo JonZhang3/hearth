@@ -44,7 +44,7 @@ func (s *SleepAssertion) Start() error {
 	var cookie uint32
 	err = connection.Object("org.freedesktop.ScreenSaver", "/org/freedesktop/ScreenSaver").CallWithContext(ctx, "org.freedesktop.ScreenSaver.Inhibit", 0, "Hearth", "Agent tasks are running").Store(&cookie)
 	if err != nil {
-		connection.Close()
+		_ = connection.Close()
 		return err
 	}
 	s.connection = connection

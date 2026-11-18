@@ -89,9 +89,10 @@ func chatToolActionLabel(tr i18n.Translator, action, status string) string {
 		"tool":      {tr.ChatResponseActionsToolIdle, tr.ChatResponseActionsToolActive, tr.ChatResponseActionsToolComplete},
 	}
 	phase := 0
-	if status == "running" {
+	switch status {
+	case "running":
 		phase = 1
-	} else if status == "done" {
+	case "done":
 		phase = 2
 	}
 	if action == "unknown" {
