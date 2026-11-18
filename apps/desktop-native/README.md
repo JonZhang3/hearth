@@ -130,4 +130,21 @@ bun run desktop:dev
 
 Native uses Go Modules. The root `go.mod` pins Hearth's patched MyGo fork and
 `go.sum` records module checksums. Go downloads missing dependencies as needed.
-See the [MyGo patch notes](patches/README.md) before updating the pin.
+Maintain MyGo changes on the [Hearth fork branch](https://github.com/JonZhang3/mygo/tree/hearth/patches-main).
+
+To update the pin, publish the fork commit and resolve it with
+`go mod download -json github.com/JonZhang3/mygo@<commit>`. Use the reported version
+in the root `go.mod` replacement, then run the checks from the repository root.
+
+```sh
+go mod tidy
+go mod verify
+go test github.com/egoist/mygo/internal/text -run TestHearthLiteralFontSelection
+go test github.com/egoist/mygo
+go test ./...
+go build ./...
+node apps/desktop-native/scripts/dev.cjs --build-only
+```
+
+Run `go test github.com/egoist/mygo/plugins/terminal -run TestTerminalLinks`
+with `MYGO_GHOSTTY_VT` set to the Ghostty library bundled in the development package.
