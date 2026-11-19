@@ -240,19 +240,31 @@ func (d *desktop) finishTerminalsBeforeClose() bool {
 		defer cancel()
 		err := d.client.Request(ctx, "nativeTerminal.shutdown", struct{}{}, nil)
 		mygo.RunOnMain(func() {
-			d.terminalShutdownStarted = false
-			if err != nil {
-				d.chatLinkError(err)
-				return
+			if d.completeTerminalShutdown(err) {
+				d.window.Close()
 			}
-			d.terminalShutdownDone = true
-			for _, view := range d.terminals {
-				view.cancel()
-			}
-			d.window.Close()
 		})
 	}()
 	return false
+}
+
+func (d *desktop) completeTerminalShutdown(err error) (resumeClose bool) {
+	d.terminalShutdownStarted = false
+	if err != nil {
+		if d.browser.quitRequested {
+			d.cancelApplicationClose(err)
+		}
+		d.chatLinkError(err)
+		d.window.Invalidate()
+		return false
+	}
+	d.terminalShutdownDone = true
+	for _, view := range d.terminals {
+		view.cancel()
+	}
+	// The Runtime cannot restart PTYs after this point, so the quit resumes
+	// even if another close guard reset the request meanwhile.
+	return true
 }
 
 func (d *desktop) pasteTerminalImage(stream *terminalStream, data transfer.Data) bool {

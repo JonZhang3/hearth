@@ -2,12 +2,15 @@ package browser
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 
 	"github.com/egoist/mygo"
 	n "github.com/egoist/mygo/ui"
 )
 
 var ErrUnavailable = errors.New("CEF is unavailable")
+var ErrRestartRequired = errors.New("CEF initialization failed and requires an application restart")
 
 type Event struct {
 	Kind    EventKind
@@ -70,4 +73,16 @@ type Engine interface {
 	Shutdown()
 }
 
-func Start(root string) (Engine, error) { return start(root) }
+// Available reports whether the bundled engine is supported without loading it.
+func Available() bool { return available() }
+
+// PrepareDataRoot resolves the CEF cache directory. Run it off the UI thread.
+func PrepareDataRoot(root string) (string, error) {
+	if err := os.MkdirAll(root, 0700); err != nil {
+		return "", err
+	}
+	return filepath.EvalSymlinks(root)
+}
+
+// Start initializes CEF on the AppKit main thread using a prepared cache directory.
+func Start(preparedRoot string) (Engine, error) { return start(preparedRoot) }

@@ -52,6 +52,7 @@ type ResourceMonitor struct {
 	instance, platform     string
 	desktopPID, runtimePID int
 	read                   func(context.Context) ([]processes.Sample, error)
+	beginFootprint         func() func(processes.Sample) *float64
 	projects               func() ([]c.ProjectWithWorkspaces, error)
 	roots                  func() map[int]*workspaceProcess
 	childStart             func(pid, parent int) int64
@@ -73,7 +74,7 @@ func NewResourceMonitor(ctx context.Context, instance string, desktopPID int, st
 		ctx: ctx, cancel: cancel, instance: instance, platform: goruntime.GOOS,
 		desktopPID: desktopPID, runtimePID: os.Getpid(), read: processes.Read,
 		projects: storage.ListProjects, roots: resources.processRoots, now: time.Now,
-		childStart: processes.ChildStartMicros,
+		childStart: processes.ChildStartMicros, beginFootprint: processes.BeginFootprintSweep,
 	}
 }
 
@@ -180,6 +181,10 @@ func (m *ResourceMonitor) collect(renderers []c.BrowserRendererUsage) c.Resource
 		return m.empty(c.ResourceUsageUnsupported)
 	}
 	before := m.roots()
+	var footprint func(processes.Sample) *float64
+	if m.beginFootprint != nil {
+		footprint = m.beginFootprint()
+	}
 	rows, err := m.read(m.ctx)
 	if err != nil || m.ctx.Err() != nil || len(rows) == 0 {
 		return m.failed(renderers)
@@ -189,7 +194,7 @@ func (m *ResourceMonitor) collect(renderers []c.BrowserRendererUsage) c.Resource
 	if err != nil {
 		return m.failed(renderers)
 	}
-	return m.summarize(at, rows, projects, before, m.roots(), renderers)
+	return m.summarize(at, rows, projects, before, m.roots(), renderers, footprint)
 }
 
 type resourceSum struct {
@@ -220,8 +225,11 @@ func (s resourceSum) usage() c.ResourceUsage {
 	return result
 }
 
-func (m *ResourceMonitor) summarize(at time.Time, rows []processes.Sample, projects []c.ProjectWithWorkspaces, before, after map[int]*workspaceProcess, renderers []c.BrowserRendererUsage) c.ResourceUsageSnapshot {
+func (m *ResourceMonitor) summarize(at time.Time, rows []processes.Sample, projects []c.ProjectWithWorkspaces, before, after map[int]*workspaceProcess, renderers []c.BrowserRendererUsage, footprint func(processes.Sample) *float64) c.ResourceUsageSnapshot {
 	snapshot := m.empty(c.ResourceUsageReady)
+	if footprint != nil {
+		snapshot.MemoryMetric = "physical-footprint"
+	}
 	stamp := at.UnixMilli()
 	snapshot.CollectedAt = &stamp
 	workspaces := make(map[string]*resourceSum)
@@ -356,6 +364,9 @@ func (m *ResourceMonitor) summarize(at time.Time, rows []processes.Sample, proje
 			}
 			if effective.count {
 				usage := c.ResourceUsage{Memory: row.Memory}
+				if footprint != nil {
+					usage.Memory = footprint(row)
+				}
 				if previous, ok := m.baseline.rows[identity]; usable && ok && previous.CPUMs != nil && row.CPUMs != nil && *row.CPUMs >= *previous.CPUMs {
 					cpu := (*row.CPUMs - *previous.CPUMs) / (elapsed * 1000) * 100
 					usage.CPU = &cpu

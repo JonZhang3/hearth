@@ -222,7 +222,7 @@ func (d *desktop) quickOpenItems(ctx *n.Context, workspace *c.Workspace, project
 		}{
 			{"chat", tr.QuickSearchCommandsNewChat(), "Chat01Icon", d.createChat, true},
 			{"terminal", tr.QuickSearchCommandsNewTerminal(), "ComputerTerminal01Icon", d.createTerminal, d.canCreateTerminal()},
-			{"browser", tr.QuickSearchCommandsNewBrowser(), "Globe02Icon", d.createBrowser, d.browser.engine != nil},
+			{"browser", tr.QuickSearchCommandsNewBrowser(), "Globe02Icon", d.createBrowser, d.browser.available},
 		} {
 			item := quickOpenItem{id: "command:new-" + resource.id, label: resource.label, context: where, icon: resource.icon, keywords: "new create " + resource.id}
 			if resource.available {

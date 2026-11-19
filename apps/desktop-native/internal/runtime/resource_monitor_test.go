@@ -55,7 +55,7 @@ func TestResourceMonitorKeepsWorkspaceProcessesOutOfSharedTotals(t *testing.T) {
 		resourceSample(99, 1, "unrelated", 0, 99),
 	}
 	roots := owners.processRoots()
-	first := m.summarize(at, rows, projects, roots, roots, nil)
+	first := m.summarize(at, rows, projects, roots, roots, nil, nil)
 	if first.Status != c.ResourceUsageReady || first.Total.CPU != nil || first.MemoryMetric != "rss" {
 		t.Fatalf("bad initial sampling state: %+v", first)
 	}
@@ -79,7 +79,7 @@ func TestResourceMonitorKeepsWorkspaceProcessesOutOfSharedTotals(t *testing.T) {
 	rows[4] = resourceSample(31, 1, "child", 12_500, 31)
 	rows[6].Memory = nil
 	rows = append(rows, resourceSample(32, 31, "detached-child", 0, 32))
-	second := m.summarize(at.Add(5*time.Second), rows, projects, roots, roots, nil)
+	second := m.summarize(at.Add(5*time.Second), rows, projects, roots, roots, nil, nil)
 	requireResourceMetric(t, "measured zero CPU", second.Shared.CPU, 0)
 	requireResourceMetric(t, "detached child CPU", second.Workspaces[0].CPU, 250)
 	requireResourceMetric(t, "total CPU", second.Total.CPU, 250)
@@ -88,7 +88,7 @@ func TestResourceMonitorKeepsWorkspaceProcessesOutOfSharedTotals(t *testing.T) {
 	}
 
 	retire()
-	final := m.summarize(at.Add(10*time.Second), rows, projects, roots, owners.processRoots(), nil)
+	final := m.summarize(at.Add(10*time.Second), rows, projects, roots, owners.processRoots(), nil, nil)
 	requireResourceMetric(t, "detached Workspace descendants", final.Workspaces[0].Memory, 63)
 	requireResourceMetric(t, "shared memory after PTY exit", final.Shared.Memory, 45)
 }
@@ -209,7 +209,7 @@ func TestResourceMonitorMovesBrowserRenderersBetweenWorkspaceAndSharedTotals(t *
 	one := c.BrowserRendererUsage{PID: 30, StartedAtUS: 30_000, WorkspaceID: "one"}
 	two := c.BrowserRendererUsage{PID: 40, StartedAtUS: 40_000, WorkspaceID: "two"}
 	wrongOwner := c.BrowserRendererUsage{PID: 99, StartedAtUS: 99_000, WorkspaceID: "two"}
-	first := m.summarize(at, rows, projects, nil, nil, []c.BrowserRendererUsage{one, one, two, wrongOwner})
+	first := m.summarize(at, rows, projects, nil, nil, []c.BrowserRendererUsage{one, one, two, wrongOwner}, nil)
 	requireResourceMetric(t, "total app memory", first.Total.Memory, 181)
 	requireResourceMetric(t, "first Browser and descendants", first.Workspaces[0].Memory, 61)
 	requireResourceMetric(t, "second Browser", first.Workspaces[1].Memory, 40)
@@ -224,7 +224,7 @@ func TestResourceMonitorMovesBrowserRenderersBetweenWorkspaceAndSharedTotals(t *
 
 	shared := one
 	shared.WorkspaceID = "two"
-	second := m.summarize(at.Add(2*time.Second), rows, projects, nil, nil, []c.BrowserRendererUsage{one, shared, two})
+	second := m.summarize(at.Add(2*time.Second), rows, projects, nil, nil, []c.BrowserRendererUsage{one, shared, two}, nil)
 	requireResourceMetric(t, "shared renderer and its descendants count once", second.SharedGroups[1].Memory, 131)
 	requireResourceMetric(t, "removed exclusive ownership", second.Workspaces[0].Memory, 0)
 	requireResourceMetric(t, "preserved other Workspace Browser", second.Workspaces[1].Memory, 40)
@@ -232,17 +232,17 @@ func TestResourceMonitorMovesBrowserRenderersBetweenWorkspaceAndSharedTotals(t *
 
 	stale := two
 	stale.StartedAtUS--
-	third := m.summarize(at.Add(4*time.Second), rows, projects, nil, nil, []c.BrowserRendererUsage{shared, stale})
+	third := m.summarize(at.Add(4*time.Second), rows, projects, nil, nil, []c.BrowserRendererUsage{shared, stale}, nil)
 	requireResourceMetric(t, "exclusive renderer after tab close", third.Workspaces[1].Memory, 61)
 	requireResourceMetric(t, "stale PID belongs to shared instead of a former Workspace", third.SharedGroups[1].Memory, 110)
-	fourth := m.summarize(at.Add(6*time.Second), rows, projects, nil, nil, nil)
+	fourth := m.summarize(at.Add(6*time.Second), rows, projects, nil, nil, nil, nil)
 	requireResourceMetric(t, "renderer memory after last Browser closes", fourth.Workspaces[1].Memory, 0)
 	requireResourceMetric(t, "unclaimed live CEF remains in the app total", fourth.Total.Memory, 181)
 
 	firstRendererStart++
 	cpu := 500.0
 	rows[2].CPUMs = &cpu
-	reused := m.summarize(at.Add(8*time.Second), rows, projects, nil, nil, []c.BrowserRendererUsage{one})
+	reused := m.summarize(at.Add(8*time.Second), rows, projects, nil, nil, []c.BrowserRendererUsage{one}, nil)
 	requireResourceMetric(t, "a reused PID must not inherit its prior CPU baseline", reused.SharedGroups[1].CPU, 0)
 	requireResourceMetric(t, "a reused PID must not inherit its prior Workspace", reused.Workspaces[0].Memory, 0)
 }
@@ -315,4 +315,36 @@ func TestResourceMonitorRejectsPreSleepCacheWhenMonotonicTimeStalls(t *testing.T
 	if resourceCacheFresh(200*time.Millisecond, -time.Minute) {
 		t.Fatal("a wall-clock rollback could present an older sample as ready")
 	}
+}
+
+func TestResourceMonitorNeverMixesRSSAndFootprint(t *testing.T) {
+	m := &ResourceMonitor{platform: "darwin", desktopPID: 10, runtimePID: 20}
+	rows := []processes.Sample{
+		resourceSample(10, 1, "desktop", 0, 10),
+		resourceSample(20, 10, "runtime", 0, 20),
+		resourceSample(30, 1, "unrelated", 0, 30),
+	}
+	at := time.Now()
+	snapshot := m.summarize(at, rows, nil, nil, nil, nil, func(row processes.Sample) *float64 {
+		switch row.PID {
+		case 10:
+			bytes := float64(100)
+			return &bytes
+		case 20:
+			return nil
+		default:
+			t.Fatalf("requested footprint for an unowned PID %d", row.PID)
+			return nil
+		}
+	})
+	if snapshot.MemoryMetric != "physical-footprint" || snapshot.Total.Memory != nil || snapshot.SharedGroups[1].Memory != nil {
+		t.Fatalf("unreadable footprint was filled with a different metric: %+v", snapshot)
+	}
+	requireResourceMetric(t, "readable main footprint", snapshot.SharedGroups[0].Memory, 100)
+
+	fallback := m.summarize(at.Add(2*time.Second), rows, nil, nil, nil, nil, nil)
+	if fallback.MemoryMetric != "rss" {
+		t.Fatalf("footprint fallback claimed a different metric: %+v", fallback)
+	}
+	requireResourceMetric(t, "entire RSS fallback", fallback.Total.Memory, 30)
 }

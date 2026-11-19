@@ -46,6 +46,32 @@ var localServiceRestartCopy = map[string]struct{ label, title, description, succ
 	"ja":    {"ローカルサービスを再起動", "ローカルサービスを再起動しますか？", "アプリのウィンドウは開いたままです。実行中のターミナルタスクと会話は停止し、プロジェクトとチャット履歴は保持されます。", "ローカルサービスを再起動しました。"},
 }
 
+var browserEngineRestartCopy = map[string]string{
+	"en":    "Restart Hearth to open this page.",
+	"zh-CN": "重启 Hearth 后即可重新打开此页面。",
+	"zh-TW": "重新啟動 Hearth 後即可再次開啟此頁面。",
+	"zh-HK": "重新啟動 Hearth 後即可再次開啟此頁面。",
+	"ja":    "Hearth を再起動して、このページを開き直してください。",
+}
+
+var resourceFootprintCopy = map[string]string{
+	"en":    "Footprint",
+	"zh-CN": "物理内存",
+	"zh-TW": "實體記憶體",
+	"zh-HK": "實體記憶體",
+	"ja":    "物理メモリ",
+}
+
+// Platform memory metric headings for the resource panel: RSS (Linux) and
+// working set (Windows).
+var resourceMemoryMetricCopy = map[string][2]string{
+	"en":    {"RSS", "Working set"},
+	"zh-CN": {"常驻内存", "工作集"},
+	"zh-TW": {"常駐記憶體", "工作集"},
+	"zh-HK": {"常駐記憶體", "工作集"},
+	"ja":    {"常駐メモリ", "ワーキングセット"},
+}
+
 var restartTerminalPendingCopy = map[string]string{
 	"en":    "A terminal is still starting or stopping. Wait for it to start, or retry stopping it before restarting the service.",
 	"zh-CN": "有终端正在启动或尚未停止。请等终端启动完成，或重试终止终端后再重启服务。",
@@ -99,6 +125,10 @@ func main() {
 		native["resources.actions.restartDescription"] = restartCopy.description
 		native["resources.actions.restarted"] = restartCopy.success
 		native["resources.actions.restartTerminalPending"] = restartTerminalPendingCopy[locale]
+		native["resources.memoryFootprint"] = resourceFootprintCopy[locale]
+		native["resources.memoryRss"] = resourceMemoryMetricCopy[locale][0]
+		native["resources.memoryWorkingSet"] = resourceMemoryMetricCopy[locale][1]
+		native["browser.engineRestartRequired"] = browserEngineRestartCopy[locale]
 		for key, message := range native {
 			if _, err := i18n.ParseMessage(message); err != nil {
 				panic(fmt.Sprintf("%s/%s: %v", locale, key, err))

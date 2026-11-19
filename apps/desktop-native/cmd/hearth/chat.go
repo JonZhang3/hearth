@@ -446,6 +446,10 @@ func (d *desktop) closeChatTab(id string) {
 				d.inspectChatClose(chat)
 				return
 			}
+			if browser, ok := tab.(*c.BrowserTab); ok {
+				d.closeBrowserTab(browser)
+				return
+			}
 		}
 	}
 	d.removeWorkspaceTab(d.data.Session.WorkspaceID, id)

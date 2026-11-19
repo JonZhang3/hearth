@@ -14,6 +14,8 @@ import (
 )
 
 type cefEngine struct {
+	initialize     func(string, uintptr) int32
+	callback       uintptr
 	create         func(uint64, uintptr, string, string) uintptr
 	send           func(uintptr, Command, string, float64)
 	close          func(uintptr)
@@ -24,38 +26,52 @@ type cefEngine struct {
 	listeners      map[uint64]func(Event)
 }
 
-func start(root string) (Engine, error) {
+func libraryPath() (string, error) {
 	version, _ := unix.Sysctl("kern.osproductversion")
 	major, _ := strconv.Atoi(strings.Split(version, ".")[0])
 	if major < 13 {
-		return nil, ErrUnavailable
+		return "", ErrUnavailable
 	}
 	exe, err := os.Executable()
 	if err != nil {
+		return "", err
+	}
+	return filepath.Join(filepath.Dir(exe), "..", "Frameworks", "libhearth-cef.dylib"), nil
+}
+
+func available() bool {
+	path, err := libraryPath()
+	if err != nil {
+		return false
+	}
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular()
+}
+
+// CEF initialization and all bridge calls belong to the AppKit main thread.
+var loadedEngine *cefEngine
+
+func loadEngine() (*cefEngine, error) {
+	if loadedEngine != nil {
+		return loadedEngine, nil
+	}
+	path, err := libraryPath()
+	if err != nil {
 		return nil, err
 	}
-	path := filepath.Join(filepath.Dir(exe), "..", "Frameworks", "libhearth-cef.dylib")
 	library, err := purego.Dlopen(path, purego.RTLD_NOW|purego.RTLD_LOCAL)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrUnavailable, err)
 	}
-	if err := os.MkdirAll(root, 0700); err != nil {
-		return nil, err
-	}
-	root, err = filepath.EvalSymlinks(root)
-	if err != nil {
-		return nil, err
-	}
 	e := &cefEngine{listeners: make(map[uint64]func(Event))}
-	var initialize func(string, uintptr) int32
-	purego.RegisterLibFunc(&initialize, library, "hearth_cef_init")
+	purego.RegisterLibFunc(&e.initialize, library, "hearth_cef_init")
 	purego.RegisterLibFunc(&e.create, library, "hearth_cef_create")
 	purego.RegisterLibFunc(&e.send, library, "hearth_cef_command")
 	purego.RegisterLibFunc(&e.close, library, "hearth_cef_close")
 	purego.RegisterLibFunc(&e.releasePrivate, library, "hearth_cef_release_private_profile")
 	purego.RegisterLibFunc(&e.drained, library, "hearth_cef_drained")
 	purego.RegisterLibFunc(&e.shutdown, library, "hearth_cef_shutdown")
-	callback := purego.NewCallback(func(id uint64, kind EventKind, value *byte, a, b, c int32) {
+	e.callback = purego.NewCallback(func(id uint64, kind EventKind, value *byte, a, b, c int32) {
 		notify := e.listeners[id]
 		if notify == nil {
 			return
@@ -66,10 +82,23 @@ func start(root string) (Engine, error) {
 		}
 		notify(Event{Kind: kind, Text: string(unsafe.Slice(value, size)), A: int(a), B: int(b), C: int(c)})
 	})
-	if initialize(root, callback) == 0 {
+	loadedEngine = e
+	return e, nil
+}
+
+func start(root string) (Engine, error) {
+	engine, err := loadEngine()
+	if err != nil {
+		return nil, err
+	}
+	switch engine.initialize(root, engine.callback) {
+	case 1:
+		return engine, nil
+	case -1:
+		return nil, ErrRestartRequired
+	default:
 		return nil, ErrUnavailable
 	}
-	return e, nil
 }
 
 func (e *cefEngine) Open(window *mygo.Window, profile, url string, notify func(Event)) (*Page, error) {

@@ -214,3 +214,22 @@ func TestPendingBrowserOwnershipKeepsIndependentResourceMetrics(t *testing.T) {
 		t.Fatalf("unverified Browser attribution was rendered as measured: %+v", result)
 	}
 }
+
+func TestResourcePollDisplayKeepsVisibleChangesWhenTotalsMatch(t *testing.T) {
+	beforeTime, afterTime := int64(1), int64(2)
+	before := c.ResourceUsageSnapshot{Status: c.ResourceUsageReady, MemoryMetric: "rss", CollectedAt: &beforeTime}
+	after := before
+	after.CollectedAt = &afterTime
+	if !sameResourceDisplay(before, after, true) {
+		t.Fatal("a new timestamp alone changed the displayed snapshot")
+	}
+	after.MemoryMetric = "physical-footprint"
+	if !sameResourceDisplay(before, after, false) || sameResourceDisplay(before, after, true) {
+		t.Fatal("the detail view would miss a change to the memory unit")
+	}
+	after = before
+	after.Workspaces = []c.WorkspaceResourceSummary{{WorkspaceID: "workspace", Sources: []c.ResourceUsageGroup{{ID: "browser"}}}}
+	if !sameResourceDisplay(before, after, false) || sameResourceDisplay(before, after, true) {
+		t.Fatal("the detail view would miss a change in process ownership")
+	}
+}

@@ -62,7 +62,9 @@ func (d *desktop) explorerRowContext(ctx *n.Context, v *explorerView, e n.Elemen
 		menu = &u.ContextMenuState{}
 		v.menus[row.Key] = menu
 	}
-	action := d.theme.SecondaryContextMenu(ctx, menu, e, d.explorerActions(v, &row.Entry))
+	action := d.theme.SecondaryContextMenuDynamic(ctx, menu, e, func(bool) []u.ContextMenuAction {
+		return d.explorerActions(v, &row.Entry)
+	})
 	if menu.Open {
 		v.contextPath = row.Key
 	}

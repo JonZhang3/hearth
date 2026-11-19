@@ -267,7 +267,7 @@ func (d *desktop) chatWebsiteLinkBody(ctx *n.Context, workspace, href, label str
 		d.chatInlineLinkContent(ctx, e, display, favicon, icons.Get("LinkSquare01Icon", false), d.theme.Tokens.Color("muted-foreground"))
 	}
 	d.styleChatInlineLink(ctx, e, title)
-	inApp := website && d.browser.engine != nil
+	inApp := website && d.browser.canOpenLinks()
 	open := func() {
 		if d.data != nil && d.data.Session != nil && d.data.Session.WorkspaceID == workspace {
 			d.createBrowserAt(href)

@@ -85,12 +85,21 @@ func (d *desktop) resourceUsagePanel(ctx *n.Context, height float32) {
 			return
 		}
 
-		d.resourceRow(ctx.Key("columns"), 0, nil, tr.ResourcesProcess(), "", "CPU", tr.ResourcesMemory(), true)
+		memoryHeading := tr.ResourcesMemory()
+		switch snapshot.MemoryMetric {
+		case "physical-footprint":
+			memoryHeading = tr.ResourcesMemoryFootprint()
+		case "rss":
+			memoryHeading = tr.ResourcesMemoryRss()
+		case "working-set":
+			memoryHeading = tr.ResourcesMemoryWorkingSet()
+		}
+		d.resourceRow(ctx.Key("columns"), 0, nil, tr.ResourcesProcess(), "", "CPU", memoryHeading, nil, true)
 		n.Scroll(ctx.Key("resource-list")).FillWidth().MaxHeight(max(64, height)).Children(func() {
 			n.Column(ctx).FillWidth().MinWidth(0).Padding(4, 8, 8, 8).Children(func() {
 				for _, project := range projects {
 					branch := resourceBranch(&v.projects, project.id, true)
-					d.resourceRow(ctx.Key("project-"+project.id), 0, branch, project.name, "", "", "", false)
+					d.resourceRow(ctx.Key("project-"+project.id), 0, branch, project.name, "", "", "", nil, false)
 					t.SidebarDisclosure(ctx.Key("project-body-"+project.id), &branch.motion, branch.open, func() {
 						for _, workspace := range project.workspaces {
 							active := workspace.WorkspaceID == current
@@ -145,10 +154,14 @@ func resourceSourceLabel(tr i18n.Translator, source c.ResourceUsageGroup) string
 }
 
 func (d *desktop) resourceMetricRow(ctx *n.Context, indent float32, branch *resourceDisclosure, name, marker string, usage c.ResourceUsage) {
-	d.resourceRow(ctx, indent, branch, name, marker, formatResourceCPU(usage.CPU), formatResourceMemory(usage.Memory), false)
+	cpu := d.resourceMetricText(usage.CPU, formatResourceCPU)
+	memory := d.resourceMetricText(usage.Memory, formatResourceMemory)
+	d.resourceRow(ctx, indent, branch, name, marker, cpu, memory, &usage, false)
 }
 
-func (d *desktop) resourceRow(ctx *n.Context, indent float32, branch *resourceDisclosure, name, marker, cpu, memory string, header bool) {
+// resourceRow renders measured cells from usage when it is set, and the
+// cpu and memory strings as plain text otherwise (headings and groups).
+func (d *desktop) resourceRow(ctx *n.Context, indent float32, branch *resourceDisclosure, name, marker, cpu, memory string, usage *c.ResourceUsage, header bool) {
 	t := d.theme
 	var row n.Element
 	if branch != nil {
@@ -188,8 +201,22 @@ func (d *desktop) resourceRow(ctx *n.Context, indent float32, branch *resourceDi
 		if marker != "" {
 			n.Text(ctx, marker).SingleLine().Shrink(0).TextColor(t.Tokens.Color("faint-foreground"))
 		}
-		n.Text(ctx, cpu).Width(t.UIFontSize * 4.5).Shrink(0).SingleLine().TextAlign(n.End)
-		n.Text(ctx, memory).Width(t.UIFontSize * 6.2).Shrink(0).SingleLine().TextAlign(n.End)
+		cpuWidth, memoryWidth := t.UIFontSize*4.5, t.UIFontSize*6.2
+		if usage == nil {
+			n.Text(ctx, cpu).Width(cpuWidth).Shrink(0).SingleLine().TextAlign(n.End)
+			n.Text(ctx, memory).Width(memoryWidth).Shrink(0).SingleLine().TextAlign(n.End)
+			return
+		}
+		for _, cell := range []struct {
+			key    string
+			value  *float64
+			format func(*float64) string
+			width  float32
+		}{{"cpu", usage.CPU, formatResourceCPU, cpuWidth}, {"memory", usage.Memory, formatResourceMemory, memoryWidth}} {
+			n.Row(ctx.Key(cell.key)).Width(cell.width).Shrink(0).Justify(n.End).AlignItems(n.Center).Children(func() {
+				d.resourceMetricValue(ctx.Key("value"), cell.value, cell.format, cell.width*.6)
+			})
+		}
 	})
 	if header {
 		row.Background(t.Tokens.Color("popover")).TextColor(t.Tokens.Color("muted-foreground"))

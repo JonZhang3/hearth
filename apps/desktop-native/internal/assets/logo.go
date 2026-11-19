@@ -6,12 +6,14 @@ import (
 	_ "embed"
 	"encoding/xml"
 	"fmt"
-	native "github.com/egoist/mygo/ui"
+	"image"
 	"math"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
+
+	native "github.com/egoist/mygo/ui"
 )
 
 //go:embed logo-animated.svg
@@ -160,35 +162,73 @@ type LogoState struct {
 	started   time.Time
 	lastFrame int64
 	reduced   bool
-	frame     *native.SVG
+	pixels    [2]int
+	frame     *native.Bitmap
+	loop      [logoLoopFrames]*image.RGBA
 }
 
+// The flames move slowly. Sample only their drawing at this cadence so it
+// never drives workbench layout or limits input and other animations.
+const (
+	logoFramesPerSecond = 12
+	logoFrameInterval   = time.Second / logoFramesPerSecond
+	// Both flames return to the same phase every six seconds (three and two).
+	logoLoopFrames = 6 * logoFramesPerSecond
+	logoCacheLimit = 8 << 20
+)
+
 func (s *LogoState) Render(c *native.Context, width float32) {
-	if s.started.IsZero() {
-		s.started = c.Now()
-	}
 	reduced := c.Preferences().ReduceMotion
-	elapsed := c.Now().Sub(s.started)
-	frame := elapsed.Nanoseconds()
-	if reduced {
-		frame = 0
-	}
-	if s.frame == nil || s.lastFrame != frame || s.reduced != reduced {
-		n := sampleNode(logoTree, elapsed.Seconds(), reduced)
-		var buffer bytes.Buffer
-		encoder := xml.NewEncoder(&buffer)
-		if err := encoder.Encode(n); err != nil {
-			panic(err)
+	native.Box(c).Size(width, width*774/615).AccessHidden(true).Draw(func(p *native.Painter, bounds native.Rect) {
+		if s.started.IsZero() {
+			s.started = p.Now()
 		}
-		var err error
-		s.frame, err = native.ParseSVG(buffer.Bytes())
-		if err != nil {
-			panic(fmt.Errorf("original logo frame: %w", err))
+		elapsed := max(0, p.Now().Sub(s.started))
+		frame := int64(elapsed/logoFrameInterval) % logoLoopFrames
+		if reduced {
+			frame = 0
 		}
-		s.lastFrame, s.reduced = frame, reduced
+		pixels := [2]int{max(1, int(math.Round(float64(bounds.W*p.Scale())))), max(1, int(math.Round(float64(bounds.H*p.Scale()))))}
+		if s.frame == nil || s.lastFrame != frame || s.reduced != reduced || s.pixels != pixels {
+			s.updateFrame(frame, reduced, pixels)
+		}
+		p.Image(s.frame, bounds, native.Contain)
+		if !reduced {
+			p.After(logoFrameInterval - elapsed%logoFrameInterval)
+		}
+	})
+}
+
+func (s *LogoState) updateFrame(frame int64, reduced bool, pixels [2]int) {
+	if s.pixels != pixels || s.reduced != reduced {
+		clear(s.loop[:])
 	}
-	native.Image(c, s.frame).Size(width, width*774/615).AccessHidden(true)
-	if !reduced {
-		c.AnimationFrame()
+	raster := s.loop[frame]
+	if raster == nil {
+		raster = renderLogoFrame(frame, reduced, pixels)
+		if !reduced && pixels[0]*pixels[1]*4 <= logoCacheLimit/logoLoopFrames {
+			s.loop[frame] = raster
+		}
 	}
+	// Keep one texture identity as the logo moves, including after the loop
+	// has warmed. A new SVG on every repaint would grow the picture cache.
+	if s.frame == nil {
+		s.frame = native.NewBitmap(raster)
+	} else {
+		s.frame.Update(raster)
+	}
+	s.lastFrame, s.reduced, s.pixels = frame, reduced, pixels
+}
+
+func renderLogoFrame(frame int64, reduced bool, pixels [2]int) *image.RGBA {
+	node := sampleNode(logoTree, (time.Duration(frame) * logoFrameInterval).Seconds(), reduced)
+	var buffer bytes.Buffer
+	if err := xml.NewEncoder(&buffer).Encode(node); err != nil {
+		panic(err)
+	}
+	svg, err := native.ParseSVG(buffer.Bytes())
+	if err != nil {
+		panic(fmt.Errorf("original logo frame: %w", err))
+	}
+	return svg.Image(pixels[0], pixels[1], nil)
 }

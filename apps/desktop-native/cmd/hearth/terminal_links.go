@@ -131,8 +131,9 @@ func (d *desktop) activateTerminalLink(view *desktopTerminal, link, action strin
 func (d *desktop) openTerminalLinkTarget(view *desktopTerminal, in c.NativeTerminalRequest, target c.NativeTerminalLink, action string, generation uint64) {
 	switch target.Kind {
 	case "url":
-		if action != "openSystem" {
-			if d.browser.engine != nil && d.data != nil && d.data.Session != nil && d.data.Session.WorkspaceID == in.WorkspaceID {
+		// Fall back to the system browser when the in-app engine cannot start.
+		if action != "openSystem" && d.browser.canOpenLinks() {
+			if d.data != nil && d.data.Session != nil && d.data.Session.WorkspaceID == in.WorkspaceID {
 				d.createBrowserAt(target.URL)
 			}
 		} else if err := mygo.Shell.OpenExternal(target.URL); err != nil {
@@ -280,7 +281,7 @@ func (d *desktop) terminalLinkActions(target c.NativeTerminalLink) []u.ContextMe
 	switch target.Kind {
 	case "url":
 		return []u.ContextMenuAction{
-			{ID: "openBrowser", Label: d.tr.TerminalLinkInAppBrowser(), Icon: "Globe02Icon", HintKeys: inAppKeys, Disabled: d.browser.engine == nil},
+			{ID: "openBrowser", Label: d.tr.TerminalLinkInAppBrowser(), Icon: "Globe02Icon", HintKeys: inAppKeys, Disabled: !d.browser.canOpenLinks()},
 			{ID: "openSystem", Label: d.tr.TerminalLinkSystemBrowser(), Icon: "LinkSquare01Icon", HintKeys: systemKeys},
 		}
 	case "file":

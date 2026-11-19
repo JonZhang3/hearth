@@ -26,6 +26,7 @@ std::map<std::string, CefRefPtr<CefRequestContext>> profiles;
 std::string profile_root;
 CefScopedLibraryLoader library;
 bool initialized = false;
+bool initialization_failed = false;
 bool handling_event = false;
 bool pumping = false;
 bool pump_again = false;
@@ -407,6 +408,7 @@ extern "C" {
 
 int hearth_cef_init(const char* root, Event callback) {
   if (initialized) return 1;
+  if (initialization_failed) return -1;
   if (!library.LoadInMain()) return 0;
   InstallApplicationProtocol();
   profile_root = root;
@@ -426,7 +428,11 @@ int hearth_cef_init(const char* root, Event callback) {
   settings.persist_session_cookies = true;
   settings.log_severity = LOGSEVERITY_ERROR;
   const char* argv[] = {"hearth"};
-  if (!CefInitialize(CefMainArgs(1, const_cast<char**>(argv)), settings, new App, nullptr)) return 0;
+  if (!CefInitialize(CefMainArgs(1, const_cast<char**>(argv)), settings, new App, nullptr)) {
+    // CEF forbids further framework calls after initialization fails.
+    initialization_failed = true;
+    return -1;
+  }
   emit = callback;
   initialized = true;
   SchedulePump(0);

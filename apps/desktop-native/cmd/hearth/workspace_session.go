@@ -16,6 +16,8 @@ type workspaceWrite struct {
 	finished    func()
 	run         func(context.Context) (*c.WorkspaceSession, error)
 	settled     func(error)
+	// browserSave marks Browser autosave, which quit flushes on its own.
+	browserSave bool
 }
 
 type workspacePublication struct {
@@ -81,6 +83,9 @@ func (d *desktop) takeWorkspaceWrite() (workspaceWrite, bool) {
 		}
 		d.workspaceInFlight[write.workspaceID] = true
 		d.workspaceWriting = true
+		if !write.browserSave {
+			d.otherWorkspaceWritesInFlight++
+		}
 		return write, true
 	}
 	return workspaceWrite{}, false
@@ -89,27 +94,28 @@ func (d *desktop) takeWorkspaceWrite() (workspaceWrite, bool) {
 func (d *desktop) runWorkspaceWrite(write workspaceWrite) {
 	go func() {
 		ctx := context.Background()
-		if write.run != nil {
-			saved, err := write.run(ctx)
-			mygo.RunOnMain(func() { d.finishWorkspaceWrite(write, nil, saved, err) })
-			return
-		}
 		var previous, next, saved *c.WorkspaceSession
 		var err error
-		if write.transform != nil {
+		if write.run != nil {
+			saved, err = write.run(ctx)
+		} else if write.transform != nil {
 			previous, err = d.client.GetWorkspaceSession(ctx, write.workspaceID)
 			if err == nil {
 				next, err = write.transform(previous)
 			}
+			if err == nil && next != nil && next != previous {
+				saved, err = d.client.UpdateWorkspaceSession(ctx, next)
+			}
 		}
-		if err == nil && next != nil && next != previous {
-			saved, err = d.client.UpdateWorkspaceSession(ctx, next)
-		}
-		mygo.RunOnMain(func() { d.finishWorkspaceWrite(write, previous, saved, err) })
+		mygo.RunOnMain(func() {
+			if d.finishWorkspaceWrite(write, previous, saved, err) {
+				d.window.Close()
+			}
+		})
 	}()
 }
 
-func (d *desktop) finishWorkspaceWrite(write workspaceWrite, previous, saved *c.WorkspaceSession, err error) {
+func (d *desktop) finishWorkspaceWrite(write workspaceWrite, previous, saved *c.WorkspaceSession, err error) (resumeClose bool) {
 	if err == nil && saved != nil {
 		d.publishWorkspaceSession(previous, saved)
 	}
@@ -125,11 +131,15 @@ func (d *desktop) finishWorkspaceWrite(write workspaceWrite, previous, saved *c.
 		write.finished()
 	}
 	delete(d.workspaceInFlight, write.workspaceID)
+	if !write.browserSave {
+		d.otherWorkspaceWritesInFlight--
+	}
 	d.workspaceWriting = len(d.workspaceInFlight) != 0
 	d.flushWorkspaceWrites()
 	if d.window != nil {
 		d.window.Invalidate()
 	}
+	return d.browser.quitRequested && !d.workspaceWriting && len(d.workspaceWrites) == 0
 }
 
 // publishWorkspaceSession records committed resources independently of navigation.

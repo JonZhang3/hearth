@@ -58,11 +58,11 @@ func processStartedAfter(child, parent string) bool {
 		b, _ := new(big.Int).SetString(parent, 10)
 		return a.Cmp(b) >= 0
 	}
-	// The Unix sampler emits LC_ALL=C lstart values. Keep local-zone semantics of
-	// Date.parse; ISO forms also support injected, timezone-explicit snapshots.
+	// The Unix sampler runs ps with LC_ALL=C and TZ=UTC, so lstart values are
+	// UTC wall times without DST gaps. ISO forms carry an explicit offset.
 	parse := func(value string) (time.Time, error) {
 		for _, layout := range []string{"Mon Jan 2 15:04:05 2006", time.RFC3339Nano} {
-			if parsed, err := time.ParseInLocation(layout, strings.Join(strings.Fields(value), " "), time.Local); err == nil {
+			if parsed, err := time.ParseInLocation(layout, strings.Join(strings.Fields(value), " "), time.UTC); err == nil {
 				return parsed, nil
 			}
 		}

@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/sha256"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"log"
 	"math"
@@ -66,11 +67,26 @@ type browserEvent struct {
 }
 
 type browserWorkspace struct {
-	engine     b.Engine
-	pages      map[browserKey]*browserPage
-	events     []browserEvent
-	generation uint64
-	closing    bool
+	startupError  error
+	engine        b.Engine
+	root          string
+	available     bool
+	pages         map[browserKey]*browserPage
+	closingTabs   map[browserKey]bool
+	events        []browserEvent
+	generation    uint64
+	preparing     bool
+	quitRequested bool
+	closing       bool
+	redrawPending bool
+}
+
+func (browser *browserWorkspace) canOpenLinks() bool {
+	return browser.available && browser.startupError == nil
+}
+
+func (browser *browserWorkspace) guestStartupBlocked() bool {
+	return browser.quitRequested || browser.closing
 }
 
 type browserPage struct {
@@ -88,16 +104,13 @@ type browserPage struct {
 	findCount, findIndex                        int
 	menu                                        u.ContextMenuState
 	dirty, recordRecent                         bool
+	recordSubmittedAddress                      bool
 	timer                                       *time.Timer
 }
 
 func (d *desktop) mountBrowser(root string) {
-	engine, err := b.Start(root)
-	if err != nil {
-		log.Printf("Browser engine unavailable: %v", err)
-		return
-	}
-	d.browser.engine = engine
+	d.browser.root = root
+	d.browser.available = b.Available()
 	d.browser.pages = make(map[browserKey]*browserPage)
 }
 
@@ -106,7 +119,7 @@ func (d *desktop) createBrowser() {
 }
 
 func (d *desktop) createBrowserAt(address string) {
-	if d.browser.engine == nil || d.data == nil || d.data.Session == nil || d.workspaceUnavailable(d.data.Session.WorkspaceID) || !validBrowserURL(address) {
+	if !d.browser.available || d.data == nil || d.data.Session == nil || d.workspaceUnavailable(d.data.Session.WorkspaceID) || !validBrowserURL(address) {
 		return
 	}
 	session := d.data.Session
@@ -132,14 +145,11 @@ func (d *desktop) browserView(tab *c.BrowserTab) *browserPage {
 		page.address = tab.URL
 	}
 	d.browser.pages[key] = page
-	if tab.URL != blankBrowserPage {
-		d.openBrowserGuest(key, page, tab.URL)
-	}
 	return page
 }
 
 func (d *desktop) openBrowserGuest(key browserKey, page *browserPage, address string) {
-	if d.browser.closing || page.page != nil {
+	if d.browser.guestStartupBlocked() || d.browser.closingTabs[key] || page.page != nil || address == blankBrowserPage || !validBrowserURL(address) {
 		return
 	}
 	profile := page.tab.ProfileID
@@ -153,24 +163,116 @@ func (d *desktop) openBrowserGuest(key browserKey, page *browserPage, address st
 		page.failed = true
 		return
 	}
+	if errors.Is(d.browser.startupError, b.ErrRestartRequired) {
+		d.failBrowserStart(page, address)
+		return
+	}
+	page.loading = true
+	if d.browser.engine == nil {
+		page.pendingAddress = address
+		d.prepareBrowserEngine()
+		return
+	}
 	generation := page.generation
 	guest, err := d.browser.engine.Open(d.window, profile, address, func(event b.Event) {
 		d.browser.events = append(d.browser.events, browserEvent{key, generation, event})
 		// The AppKit pump can dispatch CEF callbacks while waiting for an
 		// event. Post from a goroutine so MyGo also wakes that native wait.
-		go d.window.Invalidate()
+		if !d.browser.redrawPending {
+			d.browser.redrawPending = true
+			go d.window.Invalidate()
+		}
 	})
-	page.failed = err != nil
 	if err != nil {
-		page.loading = false
+		d.failBrowserStart(page, address)
 		log.Printf("Create Browser guest: %v", err)
 		return
 	}
+	page.failed = false
 	page.page = guest
 	if !page.visible {
 		guest.Send(b.Visible, "", 0)
 	}
 	guest.Send(b.Zoom, "", page.tab.Zoom)
+}
+
+func (d *desktop) prepareBrowserEngine() {
+	if d.browser.preparing {
+		return
+	}
+	d.browser.preparing = true
+	root := d.browser.root
+	go func() {
+		preparedRoot, err := b.PrepareDataRoot(root)
+		mygo.RunOnMain(func() {
+			d.finishBrowserPreparation(preparedRoot, err, b.Start)
+			if !d.browser.closing {
+				d.window.Invalidate()
+			}
+		})
+	}()
+}
+
+// Re-read navigation intent and visibility after preparation. A late result
+// must not open a page that was cleared, closed, or switched out of view.
+func (d *desktop) finishBrowserPreparation(root string, err error, start func(string) (b.Engine, error)) {
+	defer func() {
+		d.browser.preparing = false
+		// Pages skipped here have no guest to report progress. Reactivating
+		// the tab requests the guest again and restores the loading state.
+		for _, page := range d.browser.pages {
+			if page.page == nil {
+				page.loading = false
+			}
+		}
+	}()
+	pending := func(key browserKey, page *browserPage) bool {
+		return !d.browser.closingTabs[key] && page.pendingAddress != "" && page.guestAddress() != "" && d.browserActive(key)
+	}
+	if err == nil && !d.browser.guestStartupBlocked() {
+		for key, page := range d.browser.pages {
+			if pending(key, page) {
+				d.browser.engine, err = start(root)
+				break
+			}
+		}
+	}
+	// Only an actual engine startup clears a previous failure. Preparation
+	// can finish successfully after its last eligible tab has gone away.
+	if err != nil || d.browser.engine != nil {
+		d.browser.startupError = err
+	}
+	if d.browser.guestStartupBlocked() {
+		return
+	}
+	if err != nil {
+		log.Printf("Browser engine unavailable: %v", err)
+	}
+	for key, page := range d.browser.pages {
+		if !pending(key, page) {
+			continue
+		}
+		address := page.guestAddress()
+		if err != nil {
+			d.failBrowserStart(page, address)
+		} else {
+			d.openBrowserGuest(key, page, address)
+		}
+	}
+}
+
+func (d *desktop) failBrowserStart(page *browserPage, address string) {
+	page.failed, page.loading = true, false
+	d.saveBrowserAddressWithoutGuest(page, address)
+}
+
+func (d *desktop) saveBrowserAddressWithoutGuest(page *browserPage, address string) {
+	if page.tab.URL != address {
+		page.tab.URL, page.tab.Title, page.tab.FaviconURL = address, "New Browser", nil
+		page.icon = nil
+		page.recordRecent = false
+		d.saveBrowserSoon(page)
+	}
 }
 
 func (d *desktop) closeBrowserGuest(page *browserPage) {
@@ -188,12 +290,35 @@ func privateBrowserProfile(key browserKey) string {
 	return fmt.Sprintf("private-%x", sha256.Sum256([]byte(key.workspace+"\x00"+key.tab)))
 }
 
+func (d *desktop) closeBrowserTab(tab *c.BrowserTab) {
+	key := browserKey{tab.WorkspaceID, tab.ID}
+	if d.browser.closingTabs[key] {
+		return
+	}
+	if d.browser.closingTabs == nil {
+		d.browser.closingTabs = make(map[browserKey]bool)
+	}
+	// Suppress guest startup while the tab still exists in the durable session.
+	d.browser.closingTabs[key] = true
+	d.workspaceWrites = append(d.workspaceWrites, workspaceWrite{
+		workspaceID: key.workspace,
+		transform: func(current *c.WorkspaceSession) (*c.WorkspaceSession, error) {
+			return core.RemoveWorkspaceTabFromSession(current, key.tab)
+		},
+		finished: func() { delete(d.browser.closingTabs, key) },
+	})
+	d.flushWorkspaceWrites()
+}
+
 func (d *desktop) releaseBrowserPage(key browserKey, page *browserPage) {
 	if page.timer != nil {
 		page.timer.Stop()
 	}
 	d.closeBrowserGuest(page)
-	d.browser.engine.ReleasePrivateProfile(privateBrowserProfile(key))
+	// The tab can still own an in-memory context after switching profiles.
+	if d.browser.engine != nil {
+		d.browser.engine.ReleasePrivateProfile(privateBrowserProfile(key))
+	}
 	delete(d.browser.pages, key)
 }
 
@@ -209,16 +334,13 @@ func (d *desktop) releaseClosedBrowsers(before, after *c.WorkspaceSession) {
 }
 
 func (d *desktop) drainBrowser() bool {
-	if d.browser.engine == nil {
-		return true
-	}
 	if !d.browser.closing {
 		d.browser.closing = true
 		for _, page := range d.browser.pages {
 			d.closeBrowserGuest(page)
 		}
 	}
-	if d.browser.engine.Drain() {
+	if d.browser.engine == nil || d.browser.engine.Drain() {
 		return true
 	}
 	d.retryBrowserWindowClose()
@@ -226,6 +348,7 @@ func (d *desktop) drainBrowser() bool {
 }
 
 func (d *desktop) processBrowserEvents() {
+	d.browser.redrawPending = false
 	for key, page := range d.browser.pages {
 		if page.visible && !d.browserActive(key) {
 			page.closeFind()
@@ -253,15 +376,19 @@ func (d *desktop) processBrowserEvents() {
 			}
 		case b.Address:
 			page.pendingAddress = ""
-			if page.tab.URL != event.Text {
+			urlChanged := page.tab.URL != event.Text
+			if urlChanged {
 				page.tab.URL, page.tab.FaviconURL = event.Text, nil
 				if event.Text == blankBrowserPage {
 					page.tab.Title = "New Browser"
 				}
 				page.icon = nil
+			}
+			if urlChanged || page.recordSubmittedAddress {
 				page.recordRecent = true
 				d.saveBrowserSoon(page)
 			}
+			page.recordSubmittedAddress = false
 		case b.Title:
 			if title := strings.TrimSpace(event.Text); title != "" && page.tab.Title != title {
 				page.tab.Title = truncateBrowserText(title, 512)
@@ -426,33 +553,53 @@ func (d *desktop) saveBrowser(page *browserPage) {
 		page.timer = nil
 	}
 	browser := page.tab
-	d.reconcileWorkspaceSession(browser.WorkspaceID, func(previous *c.WorkspaceSession) *c.WorkspaceSession {
-		next := *previous
-		for i, item := range previous.Tabs {
-			if current, ok := item.(*c.BrowserTab); ok && current.ID == browser.ID {
-				copy := *current
-				copy.URL, copy.Title, copy.FaviconURL = browser.URL, browser.Title, browser.FaviconURL
-				copy.Zoom, copy.ProfileID = browser.Zoom, browser.ProfileID
-				next.Tabs = slices.Clone(previous.Tabs)
-				next.Tabs[i] = &copy
-				if recordRecent && browser.URL != blankBrowserPage && validBrowserURL(browser.URL) {
-					recent := c.BrowserRecentEntry{URL: browser.URL, FaviconURL: browser.FaviconURL}
-					if browser.Title != "New Browser" {
-						recent.Title = &browser.Title
-					}
-					entries := []c.BrowserRecentEntry{recent}
-					for _, entry := range previous.Browser.RecentEntries {
-						if entry.URL != recent.URL && len(entries) < 20 {
-							entries = append(entries, entry)
+	d.workspaceWrites = append(d.workspaceWrites, workspaceWrite{
+		workspaceID: browser.WorkspaceID, browserSave: true,
+		transform: func(previous *c.WorkspaceSession) (*c.WorkspaceSession, error) {
+			next := *previous
+			for i, item := range previous.Tabs {
+				if current, ok := item.(*c.BrowserTab); ok && current.ID == browser.ID {
+					copy := *current
+					copy.URL, copy.Title, copy.FaviconURL = browser.URL, browser.Title, browser.FaviconURL
+					copy.Zoom, copy.ProfileID = browser.Zoom, browser.ProfileID
+					next.Tabs = slices.Clone(previous.Tabs)
+					next.Tabs[i] = &copy
+					if recordRecent && browser.URL != blankBrowserPage && validBrowserURL(browser.URL) {
+						recent := c.BrowserRecentEntry{URL: browser.URL, FaviconURL: browser.FaviconURL}
+						if browser.Title != "New Browser" {
+							recent.Title = &browser.Title
 						}
+						entries := []c.BrowserRecentEntry{recent}
+						for _, entry := range previous.Browser.RecentEntries {
+							if entry.URL != recent.URL && len(entries) < 20 {
+								entries = append(entries, entry)
+							}
+						}
+						next.Browser.RecentEntries = entries
 					}
-					next.Browser.RecentEntries = entries
+					return &next, nil
 				}
-				return &next
 			}
-		}
-		return previous
-	}, nil)
+			return previous, nil
+		},
+		settled: func(err error) {
+			if err != nil {
+				d.reportWorkspaceError(err, "workspace.errors.generic")
+				// Terminal shutdown is irreversible in the Runtime. Once it has
+				// started, canceling the quit would leave the window without
+				// Terminals, so a late Browser change is dropped instead.
+				if d.browser.quitRequested && (d.terminalShutdownStarted || d.terminalShutdownDone) {
+					return
+				}
+				page.dirty = true
+				page.recordRecent = page.recordRecent || (recordRecent && page.tab.URL == browser.URL)
+				if d.browser.quitRequested {
+					d.cancelApplicationClose(err)
+				}
+			}
+		},
+	})
+	d.flushWorkspaceWrites()
 }
 
 func (d *desktop) flushBrowserBeforeClose() bool {
@@ -473,12 +620,33 @@ func (d *desktop) navigateBrowser(page *browserPage, address string) {
 		page.failed = true
 		return
 	}
-	if page.page == nil && address != blankBrowserPage {
-		page.loading = true
-		d.openBrowserGuest(browserKey{page.tab.WorkspaceID, page.tab.ID}, page, address)
-	} else if page.page != nil {
+	switch {
+	case page.page != nil:
+		page.recordSubmittedAddress = false
 		page.page.Send(b.Navigate, address, 0)
+	case address == blankBrowserPage:
+		page.pendingAddress = ""
+		page.recordSubmittedAddress = false
+		page.loading, page.back, page.forward = false, false, false
+		d.saveBrowserAddressWithoutGuest(page, address)
+	default:
+		// Save a submission even if the user leaves before CEF starts. Wait
+		// for a guest address event before counting it as a recent visit.
+		if page.tab.URL != address {
+			page.recordSubmittedAddress = true
+			d.saveBrowserAddressWithoutGuest(page, address)
+		}
+		d.openBrowserGuest(browserKey{page.tab.WorkspaceID, page.tab.ID}, page, address)
 	}
+}
+
+func (page *browserPage) guestAddress() string {
+	if page.page == nil && !page.failed {
+		if address := page.displayedAddress(); address != "" && validBrowserURL(address) {
+			return address
+		}
+	}
+	return ""
 }
 
 func (page *browserPage) displayedAddress() string {
@@ -550,12 +718,16 @@ func (d *desktop) browserShortcut(page *browserPage, key int, shift bool) {
 
 func (d *desktop) browserContent(ctx *n.Context, tab *c.BrowserTab) {
 	t, tr := d.theme, d.tr
-	if d.browser.engine == nil || d.browser.closing {
+	if !d.browser.available || d.browser.closing {
 		n.Text(ctx, tr.BrowserNoPreviewDescription()).Padding(16)
 		return
 	}
 	page := d.browserView(tab)
-	active := d.browserActive(browserKey{tab.WorkspaceID, tab.ID})
+	key := browserKey{tab.WorkspaceID, tab.ID}
+	active := d.browserActive(key)
+	if address := page.guestAddress(); active && address != "" {
+		d.openBrowserGuest(key, page, address)
+	}
 	if active && !page.visible {
 		page.visible = true
 		if page.page != nil {
@@ -621,23 +793,32 @@ func (d *desktop) browserContent(ctx *n.Context, tab *c.BrowserTab) {
 		})
 		n.Box(ctx).FillWidth().Height(1).Shrink(0).Background(t.Tokens.Color("edge"))
 		n.Box(ctx).Grow(1).FillWidth().MinHeight(0).MinWidth(0).Children(func() {
+			focusPage := page.focusPage
+			page.focusPage = false
 			switch {
 			case page.failed:
 				n.Column(ctx).Fill().Center().Gap(8).Children(func() {
+					if errors.Is(d.browser.startupError, b.ErrRestartRequired) {
+						n.Text(ctx, tr.BrowserEngineRestartRequired()).Wrap()
+						return
+					}
 					n.Text(ctx, tr.BrowserPageLoadFailed())
 					if t.Button(ctx, u.ButtonOptions{Label: tr.EditorRetryFile(), Variant: u.ButtonOutline, Size: "sm"}).Clicked() {
+						address := page.displayedAddress()
+						if address == "" {
+							address = blankBrowserPage
+						}
 						d.closeBrowserGuest(page)
-						d.navigateBrowser(page, resolveBrowserAddress(page.address))
+						d.navigateBrowser(page, address)
 					}
 				})
 			case page.tab.URL == blankBrowserPage && !page.loading:
 				d.browserRecent(ctx, page)
 			case page.page != nil && active:
 				view := n.WebView(ctx, page.page.Surface).Fill().MinHeight(0).MinWidth(0)
-				if page.focusPage {
+				if focusPage {
 					view.Focus()
 					page.page.Send(b.Focus, "", 0)
-					page.focusPage = false
 				}
 			}
 			if page.find && active {
@@ -662,13 +843,14 @@ func (d *desktop) browserAddressBar(ctx *n.Context, page *browserPage) {
 		page.addressEditing = address.Focused()
 		if address.Submitted() {
 			d.navigateBrowser(page, resolveBrowserAddress(page.address))
-			page.focusPage = true
+			// A guest created on a later frame must leave current input focus alone.
+			page.focusPage = address.Focused() && page.page != nil && !page.failed
 		} else if !address.Focused() {
 			page.address = page.displayedAddress()
 		}
 		if address.Focused() && ctx.Shortcut(0, n.KeyEscape) {
 			page.address = page.displayedAddress()
-			page.focusPage = true
+			page.focusPage = page.page != nil && !page.failed
 		}
 		if display := page.displayedAddress(); !address.Focused() && validBrowserURL(display) {
 			group.Addon(u.InlineEnd, func() {
@@ -726,16 +908,30 @@ func (d *desktop) browserMenu(ctx *n.Context, page *browserPage) {
 	case "zoom-reset":
 		d.browserZoom(page, 1)
 	case "default", "workspace", "private":
-		if page.tab.ProfileID != action {
-			d.closeBrowserGuest(page)
-			page.tab.ProfileID = action
-			page.loading, page.back, page.forward, page.failed = false, false, false, false
-			if page.tab.URL != blankBrowserPage {
-				d.openBrowserGuest(browserKey{page.tab.WorkspaceID, page.tab.ID}, page, page.tab.URL)
-			}
-			d.saveBrowserSoon(page)
-		}
+		d.switchBrowserProfile(page, action)
 	}
+}
+
+func (d *desktop) switchBrowserProfile(page *browserPage, profile string) {
+	if page.tab.ProfileID == profile {
+		return
+	}
+	if page.pendingAddress != "" && !validBrowserURL(page.pendingAddress) {
+		page.pendingAddress = ""
+	}
+	address := page.displayedAddress()
+	d.closeBrowserGuest(page)
+	page.tab.ProfileID = profile
+	page.loading, page.back, page.forward = false, false, false
+	page.failed = address != "" && !validBrowserURL(address)
+	if page.pendingAddress == blankBrowserPage {
+		page.pendingAddress = ""
+		d.saveBrowserAddressWithoutGuest(page, blankBrowserPage)
+	}
+	if !page.failed && address != "" {
+		d.openBrowserGuest(browserKey{page.tab.WorkspaceID, page.tab.ID}, page, address)
+	}
+	d.saveBrowserSoon(page)
 }
 
 func (page *browserPage) closeFind() {
@@ -823,7 +1019,6 @@ func (d *desktop) browserRecent(ctx *n.Context, page *browserPage) {
 				})
 				if group.Input(&page.blankAddress, u.FieldOptions{Label: tr.BrowserAddress(), Placeholder: tr.BrowserAddressEmptyPlaceholder()}).Submitted() {
 					d.navigateBrowser(page, resolveBrowserAddress(page.blankAddress))
-					page.focusPage = true
 				}
 			}).MaxWidth(576).Height(40)
 		})

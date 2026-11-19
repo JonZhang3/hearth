@@ -29,12 +29,12 @@ func (output *limitedOutput) Write(data []byte) (int, error) {
 	}
 	return output.Buffer.Write(data)
 }
-func command(ctx context.Context, name string, args []string, limit int) (string, int, error) {
+func command(ctx context.Context, name string, args []string, limit int, env ...string) (string, int, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, name, args...)
 	configureCommand(cmd)
-	cmd.Env = append(os.Environ(), "LC_ALL=C", "LANG=C")
+	cmd.Env = append(append(cmd.Environ(), "LC_ALL=C", "LANG=C"), env...)
 	output := &limitedOutput{limit: limit, cancel: cancel}
 	cmd.Stdout = output
 	cmd.Stderr = io.Discard
@@ -56,12 +56,14 @@ func Read(ctx context.Context) ([]Sample, error) {
 	if runtime.GOOS == "linux" {
 		return readLinux(ctx)
 	}
-	name, args := "ps", []string{"-axo", "pid=,ppid=,time=,rss=,lstart=,comm="}
+	// UTC lstart values match the kernel start time used by the footprint
+	// sampler and stay unambiguous across DST transitions.
+	name, args, env := "ps", []string{"-axo", "pid=,ppid=,time=,rss=,lstart=,comm="}, []string{"TZ=UTC"}
 	if runtime.GOOS == "windows" {
-		name = "powershell.exe"
+		name, env = "powershell.exe", nil
 		args = []string{"-NoLogo", "-NoProfile", "-NonInteractive", "-Command", windowsScript}
 	}
-	output, samplerPID, err := command(ctx, name, args, 10*1024*1024)
+	output, samplerPID, err := command(ctx, name, args, 10*1024*1024, env...)
 	if err != nil {
 		return nil, err
 	}

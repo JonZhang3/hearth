@@ -1,0 +1,455 @@
+package main
+
+import (
+	"errors"
+	"testing"
+
+	"github.com/JonZhang3/hearth/apps/desktop-native/internal/app"
+	b "github.com/JonZhang3/hearth/apps/desktop-native/internal/browser"
+	"github.com/JonZhang3/hearth/apps/desktop-native/internal/i18n"
+	u "github.com/JonZhang3/hearth/apps/desktop-native/internal/ui"
+	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/JonZhang3/hearth/internal/core"
+	"github.com/egoist/mygo"
+	n "github.com/egoist/mygo/ui"
+)
+
+type testBrowserEngine struct {
+	b.Engine
+	privateStorage map[string]string
+	openedProfile  string
+	openedURL      string
+}
+
+func (e *testBrowserEngine) ReleasePrivateProfile(profile string) {
+	delete(e.privateStorage, profile)
+}
+
+func (e *testBrowserEngine) Open(_ *mygo.Window, profile, address string, _ func(b.Event)) (*b.Page, error) {
+	e.openedProfile, e.openedURL = profile, address
+	return nil, b.ErrUnavailable
+}
+
+func browserStartupFixture(t *testing.T) (*desktop, *browserPage, browserKey) {
+	t.Helper()
+	key := browserKey{workspace: "workspace", tab: "browser"}
+	tab := &c.BrowserTab{
+		WorkspaceTabBase: c.WorkspaceTabBase{
+			ID: key.tab, Kind: "browser", Title: "Saved webpage", Status: "ready", CreatedAt: "2026-11-19T00:00:00Z",
+		},
+		WorkspaceID: key.workspace, ProfileID: "default", URL: "https://old.example",
+		Viewport: c.BrowserViewport{Mode: "fill"}, Zoom: 1, ColorScheme: "system",
+	}
+	session, err := core.CreateWorkspaceSession(key.workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err = core.InsertWorkspaceSidebarTab(session, tab)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &desktop{
+		data:    &app.ActivatedProjects{Session: session},
+		browser: browserWorkspace{pages: make(map[browserKey]*browserPage), preparing: true},
+		// Observe the normal persistence transform without starting a Runtime.
+		workspaceInFlight: map[string]bool{key.workspace: true},
+	}
+	page := d.browserView(tab)
+	t.Cleanup(func() {
+		if page.timer != nil {
+			page.timer.Stop()
+		}
+	})
+	return d, page, key
+}
+
+func TestBrowserCloseReleasesPrivateStorageAfterProfileSwitch(t *testing.T) {
+	for _, profile := range []string{"default", "workspace"} {
+		t.Run(profile, func(t *testing.T) {
+			d, page, key := browserStartupFixture(t)
+			page.tab.ProfileID = profile
+			closed := privateBrowserProfile(key)
+			other := privateBrowserProfile(browserKey{workspace: key.workspace, tab: "other"})
+			engine := &testBrowserEngine{privateStorage: map[string]string{closed: "private site data", other: "keep"}}
+			d.browser.engine = engine
+			before := d.data.Session
+			after := *before
+			after.Tabs = nil
+			d.releaseClosedBrowsers(before, &after)
+			if _, exists := engine.privateStorage[closed]; exists {
+				t.Fatal("closing the switched tab left its private site data accessible")
+			}
+			if engine.privateStorage[other] != "keep" || d.browser.pages[key] != nil {
+				t.Fatal("closing a Browser tab did not isolate private storage cleanup")
+			}
+		})
+	}
+}
+
+func TestBrowserClearingAddressWithoutGuestPersistsBlankAndCancelsStartup(t *testing.T) {
+	d, page, _ := browserStartupFixture(t)
+	page.failed = true
+	page.pendingAddress = page.tab.URL
+	d.navigateBrowser(page, resolveBrowserAddress(""))
+	d.finishBrowserPreparation("/prepared", nil, func(string) (b.Engine, error) {
+		t.Fatal("late preparation started CEF after the address was cleared")
+		return nil, nil
+	})
+	if page.failed || page.loading || page.displayedAddress() != "" || page.guestAddress() != "" {
+		t.Fatal("clearing the address left the old webpage selected for restoration")
+	}
+	d.saveBrowser(page)
+	if len(d.workspaceWrites) != 1 {
+		t.Fatal("the blank destination was not queued for persistence")
+	}
+	saved, err := d.workspaceWrites[0].transform(d.data.Session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tab := saved.Tabs[0].(*c.BrowserTab); tab.URL != blankBrowserPage || tab.FaviconURL != nil {
+		t.Fatalf("the restored tab would still carry the old webpage: %+v", tab)
+	}
+	if len(saved.Browser.RecentEntries) != 0 {
+		t.Fatal("clearing a failed address created a recent webpage entry")
+	}
+}
+
+func TestBrowserPreparationRespectsCurrentNavigationAndVisibility(t *testing.T) {
+	for _, scenario := range []string{"new address", "hidden", "closed", "app quitting"} {
+		t.Run(scenario, func(t *testing.T) {
+			d, page, key := browserStartupFixture(t)
+			d.navigateBrowser(page, "https://first.example")
+			d.navigateBrowser(page, "https://latest.example")
+			switch scenario {
+			case "hidden":
+				d.data.Session.Sidebar.Visible = false
+			case "closed":
+				d.releaseBrowserPage(key, page)
+			case "app quitting":
+				d.drainBrowser()
+			}
+			engine := &testBrowserEngine{}
+			d.finishBrowserPreparation("/prepared", nil, func(string) (b.Engine, error) {
+				if scenario != "new address" {
+					t.Fatalf("late preparation started CEF for a Browser that is %s", scenario)
+				}
+				return engine, nil
+			})
+			d.saveBrowser(page)
+			if scenario == "new address" && engine.openedURL != "https://latest.example" {
+				t.Fatalf("guest was opened for the wrong destination: %q", engine.openedURL)
+			}
+			if scenario == "hidden" && page.guestAddress() != "https://latest.example" {
+				t.Fatal("hiding the tab lost the destination intended for its next activation")
+			}
+		})
+	}
+}
+
+func TestBrowserStartupFailureRoutesChatLinksExternallyUntilRetrySucceeds(t *testing.T) {
+	for _, scenario := range []struct {
+		name       string
+		prepareErr error
+		startErr   error
+	}{
+		{name: "data directory failure", prepareErr: errors.New("cannot create Browser data directory")},
+		{name: "Chromium framework unavailable", startErr: b.ErrUnavailable},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			d, page, _ := browserStartupFixture(t)
+			d.browser.available = true
+			address := page.tab.URL
+			if !d.browser.canOpenLinks() {
+				t.Fatal("Chat could not use the Browser before its first startup")
+			}
+			d.navigateBrowser(page, address)
+			d.finishBrowserPreparation("/prepared", scenario.prepareErr, func(string) (b.Engine, error) {
+				return nil, scenario.startErr
+			})
+			if d.browser.canOpenLinks() || !page.failed || page.displayedAddress() != address {
+				t.Fatal("failed startup did not fall back for Chat while keeping the Browser tab recoverable")
+			}
+			// A finished directory check is insufficient to prove CEF now works.
+			d.finishBrowserPreparation("/prepared", nil, func(string) (b.Engine, error) {
+				t.Fatal("startup was attempted without a retry")
+				return nil, nil
+			})
+			if d.browser.canOpenLinks() {
+				t.Fatal("Chat stopped falling back before the engine started")
+			}
+			d.browser.preparing = true
+			d.navigateBrowser(page, page.displayedAddress())
+			engine := &testBrowserEngine{}
+			d.finishBrowserPreparation("/prepared", nil, func(string) (b.Engine, error) { return engine, nil })
+			if !d.browser.canOpenLinks() || engine.openedURL != address {
+				t.Fatal("retry did not restore the in-app link route after CEF startup")
+			}
+		})
+	}
+}
+
+func TestBrowserFlushPersistsLatestValidSubmissionWithoutStartingHiddenGuest(t *testing.T) {
+	d, page, _ := browserStartupFixture(t)
+	d.navigateBrowser(page, "https://first.example")
+	d.navigateBrowser(page, "https://latest.example")
+	d.navigateBrowser(page, "https://")
+	d.data.Session.Sidebar.Visible = false
+	d.finishBrowserPreparation("/prepared", nil, func(string) (b.Engine, error) {
+		t.Fatal("preparation started CEF for a hidden tab before quit")
+		return nil, nil
+	})
+	if !d.flushBrowserBeforeClose() || len(d.workspaceWrites) != 1 {
+		t.Fatal("quit did not wait for the latest valid navigation to be saved")
+	}
+	saved, err := d.workspaceWrites[0].transform(d.data.Session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if restored := saved.Tabs[0].(*c.BrowserTab).URL; restored != "https://latest.example" {
+		t.Fatalf("reopening the workspace would restore %q", restored)
+	}
+	if len(saved.Browser.RecentEntries) != 0 {
+		t.Fatal("the submitted webpage was recorded as visited without a guest")
+	}
+}
+
+func TestBrowserQuitWaitsForAddressWriteAndBlocksLateStartup(t *testing.T) {
+	for _, scenario := range []string{"saved", "write failed"} {
+		t.Run(scenario, func(t *testing.T) {
+			d, page, key := browserStartupFixture(t)
+			d.fileClose.approved = true
+			const address = "https://new.example"
+			d.navigateBrowser(page, address)
+			d.saveBrowser(page)
+			// Keep the autosave in flight until the quit request has returned.
+			delete(d.workspaceInFlight, key.workspace)
+			write, ok := d.takeWorkspaceWrite()
+			if !ok {
+				t.Fatal("the submitted destination was not queued for persistence")
+			}
+			firstClose := &mygo.CloseEvent{}
+			d.handleApplicationClose(firstClose)
+			if !firstClose.DefaultPrevented() {
+				t.Fatal("quit proceeded before the Browser destination was saved")
+			}
+			d.finishBrowserPreparation("/prepared", nil, func(string) (b.Engine, error) {
+				t.Fatal("quit was waiting on the save, but late preparation could still start CEF")
+				return nil, nil
+			})
+			before := d.data.Session
+			if scenario == "write failed" {
+				if d.finishWorkspaceWrite(write, before, nil, errors.New("session unavailable")) {
+					t.Fatal("quit continued after the Browser destination failed to save")
+				}
+				engine := &testBrowserEngine{}
+				d.finishBrowserPreparation("/prepared", nil, func(string) (b.Engine, error) { return engine, nil })
+				if engine.openedURL != address || !page.dirty {
+					t.Fatal("failed quit discarded the destination or prevented the Browser from opening it")
+				}
+				return
+			}
+			after, err := write.transform(before)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !d.finishWorkspaceWrite(write, before, after, nil) {
+				t.Fatal("the completed save did not resume the accepted quit request")
+			}
+			if saved := d.data.Session.Tabs[0].(*c.BrowserTab).URL; saved != address {
+				t.Fatalf("quit would restore the wrong destination: %q", saved)
+			}
+			d.terminalShutdownStarted = true
+			nextClose := &mygo.CloseEvent{}
+			d.handleApplicationClose(nextClose)
+			if !nextClose.DefaultPrevented() {
+				t.Fatal("quit proceeded while Terminal was still shutting down")
+			}
+			d.finishBrowserPreparation("/prepared", nil, func(string) (b.Engine, error) {
+				t.Fatal("late preparation started CEF during Terminal shutdown")
+				return nil, nil
+			})
+			if !d.completeTerminalShutdown(nil) {
+				t.Fatal("Terminal completion did not resume the pending quit")
+			}
+			lastClose := &mygo.CloseEvent{}
+			d.handleApplicationClose(lastClose)
+			if lastClose.DefaultPrevented() {
+				t.Fatal("quit stayed blocked after Browser and Terminal work completed")
+			}
+		})
+	}
+}
+
+// The Runtime cannot restart PTYs after nativeTerminal.shutdown. A Browser
+// save that fails during that shutdown must not cancel the quit, or the
+// window stays open with dead Terminals and no way to create new ones.
+func TestBrowserSaveFailureDuringTerminalShutdownStillQuits(t *testing.T) {
+	d, page, key := browserStartupFixture(t)
+	delete(d.workspaceInFlight, key.workspace)
+	d.fileClose.approved = true
+	d.terminalShutdownStarted = true
+	closeEvent := &mygo.CloseEvent{}
+	d.handleApplicationClose(closeEvent)
+	if !closeEvent.DefaultPrevented() {
+		t.Fatal("quit did not wait for Terminal shutdown")
+	}
+
+	d.navigateBrowser(page, "https://new.example")
+	d.workspaceInFlight[key.workspace] = true
+	d.saveBrowser(page)
+	delete(d.workspaceInFlight, key.workspace)
+	write, ok := d.takeWorkspaceWrite()
+	if !ok {
+		t.Fatal("the Browser destination was not queued for persistence")
+	}
+	d.finishWorkspaceWrite(write, d.data.Session, nil, errors.New("session unavailable"))
+	if !d.browser.quitRequested {
+		t.Fatal("a late Browser save failure canceled a quit after Terminal shutdown began")
+	}
+	if !d.completeTerminalShutdown(nil) {
+		t.Fatal("Terminal completion did not resume the quit")
+	}
+	lastClose := &mygo.CloseEvent{}
+	d.handleApplicationClose(lastClose)
+	if lastClose.DefaultPrevented() {
+		t.Fatal("quit stayed blocked after Terminals were stopped")
+	}
+}
+
+func TestBrowserRetryRestoresCrashedBlankPageWithoutOpeningGuest(t *testing.T) {
+	d, page, _ := browserStartupFixture(t)
+	d.browser.available = true
+	engine := &testBrowserEngine{}
+	d.browser.engine = engine
+	d.theme, d.tr = u.NewTheme(false, nil), i18n.Translator{Locale: "en"}
+	page.tab.URL, page.failed = blankBrowserPage, true
+	tester := n.NewTester(func(ctx *n.Context) {
+		d.theme.Apply(ctx)
+		d.browserContent(ctx, &page.tab)
+	}, 800, 500)
+	if err := tester.Click(d.tr.EditorRetryFile()); err != nil {
+		t.Fatal(err)
+	}
+	if page.failed || !tester.HasText(d.tr.BrowserNoPreviewTitle()) || engine.openedURL != "" {
+		t.Fatal("retry did not return to the blank Browser state")
+	}
+}
+
+func TestBrowserRecordsVisitWhenGuestConfirmsSavedSubmission(t *testing.T) {
+	d, page, key := browserStartupFixture(t)
+	address := "https://new.example"
+	d.navigateBrowser(page, address)
+	d.saveBrowser(page)
+	d.browser.events = []browserEvent{{key: key, generation: page.generation, event: b.Event{Kind: b.Address, Text: address}}}
+	d.processBrowserEvents()
+	d.saveBrowser(page)
+	if len(d.workspaceWrites) != 2 {
+		t.Fatal("CEF confirmed the address but the visit was not saved")
+	}
+	saved, err := d.workspaceWrites[1].transform(d.data.Session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if recent := saved.Browser.RecentEntries; len(recent) != 1 || recent[0].URL != address {
+		t.Fatalf("unexpected recent visits after navigation: %+v", recent)
+	}
+}
+
+func TestBrowserCloseRequestSuppressesStartupUntilWorkspaceWriteSettles(t *testing.T) {
+	for _, writeFails := range []bool{false, true} {
+		name := "commit"
+		if writeFails {
+			name = "rollback"
+		}
+		t.Run(name, func(t *testing.T) {
+			d, page, key := browserStartupFixture(t)
+			d.navigateBrowser(page, page.tab.URL)
+			d.closeChatTab(key.tab)
+			d.closeChatTab(key.tab)
+			if len(d.workspaceWrites) != 1 {
+				t.Fatal("repeated close requests should share a pending removal")
+			}
+			d.finishBrowserPreparation("/prepared", nil, func(string) (b.Engine, error) {
+				t.Fatal("late preparation opened a tab whose close was already requested")
+				return nil, nil
+			})
+
+			write := d.workspaceWrites[0]
+			d.workspaceWrites = nil
+			before := d.data.Session
+			if !writeFails {
+				after, err := write.transform(before)
+				if err != nil {
+					t.Fatal(err)
+				}
+				d.finishWorkspaceWrite(write, before, after, nil)
+				if workspaceHasTab(d.data.Session, key.tab) || d.browser.pages[key] != nil {
+					t.Fatal("a committed close did not release the Browser")
+				}
+				return
+			}
+			d.finishWorkspaceWrite(write, before, nil, errors.New("workspace write failed"))
+			engine := &testBrowserEngine{}
+			d.finishBrowserPreparation("/prepared", nil, func(string) (b.Engine, error) { return engine, nil })
+			if engine.openedURL != page.tab.URL {
+				t.Fatal("the Browser could not open its pending destination after close failed")
+			}
+		})
+	}
+}
+
+func TestBrowserProfileSwitchRecoversLastValidAddressAndPreservesBlank(t *testing.T) {
+	t.Run("invalid address", func(t *testing.T) {
+		d, page, key := browserStartupFixture(t)
+		want := page.tab.URL
+		d.navigateBrowser(page, "https://")
+		engine := &testBrowserEngine{}
+		d.browser.engine = engine
+		d.switchBrowserProfile(page, "private")
+		if engine.openedURL != want || engine.openedProfile != privateBrowserProfile(key) || page.displayedAddress() != want {
+			t.Fatalf("the private guest did not get the last valid destination: %q", engine.openedURL)
+		}
+	})
+	t.Run("explicit blank", func(t *testing.T) {
+		d, page, _ := browserStartupFixture(t)
+		// A profile can change before CEF acknowledges navigation to blank.
+		page.pendingAddress = blankBrowserPage
+		engine := &testBrowserEngine{}
+		d.browser.engine = engine
+		d.switchBrowserProfile(page, "workspace")
+		if page.tab.URL != blankBrowserPage || page.displayedAddress() != "" || engine.openedURL != "" {
+			t.Fatal("switching profiles restored a webpage the user cleared")
+		}
+	})
+}
+
+func TestBrowserMountAfterDelayedSubmissionPreservesChatInput(t *testing.T) {
+	d, page, _ := browserStartupFixture(t)
+	d.browser.available = true
+	d.theme, d.tr = u.NewTheme(false, nil), i18n.Translator{Locale: "en"}
+	page.focusAddress = true
+	var draft string
+	tester := n.NewTester(func(ctx *n.Context) {
+		d.theme.Apply(ctx)
+		n.Row(ctx).Fill().Children(func() {
+			n.TextInput(ctx.Key("chat"), &draft).Label("Chat").Width(250)
+			n.Column(ctx.Key("sidebar")).Grow(1).Children(func() { d.browserContent(ctx, &page.tab) })
+		})
+	}, 800, 500)
+	tester.Command("selectAll")
+	tester.Type("https://new.example")
+	tester.Key(0, n.KeyEnter)
+	if page.pendingAddress != "https://new.example" || page.page != nil {
+		t.Fatal("the address submission did not enter the delayed startup path")
+	}
+	if err := tester.Click("Chat"); err != nil {
+		t.Fatal(err)
+	}
+	// Mount the Browser in the same frame tree with a headless guest placeholder.
+	page.page = &b.Page{}
+	tester.Frame()
+	tester.Type("keep writing")
+	if draft != "keep writing" {
+		t.Fatalf("mounting the Browser intercepted text meant for Chat: %q", draft)
+	}
+}

@@ -203,7 +203,7 @@ func (d *desktop) explorerToggle(ctx *n.Context, budget float32, session *c.Work
 		tool("file-explorer", tr.WorkspaceFiles(), "Files01Icon", false),
 		tool("source-control", tr.WorkspaceSourceControl(), "GitMergeIcon", !d.explorerGitEnabled(session.WorkspaceID)),
 		{ContextMenuAction: u.ContextMenuAction{ID: "new-terminal", Label: tr.TabsNewTerminal(), Icon: "ComputerTerminal01Icon", Disabled: !d.canCreateTerminal()}, run: d.createTerminal},
-		{ContextMenuAction: u.ContextMenuAction{ID: "new-browser", Label: tr.TabsNewBrowser(), Icon: "Globe02Icon", Disabled: d.browser.engine == nil}, run: d.createBrowser},
+		{ContextMenuAction: u.ContextMenuAction{ID: "new-browser", Label: tr.TabsNewBrowser(), Icon: "Globe02Icon", Disabled: !d.browser.available}, run: d.createBrowser},
 	}
 	if project := d.projectForWorkspace(session.WorkspaceID); project != nil {
 		actions = append([]toolbarAction{{

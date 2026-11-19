@@ -163,6 +163,9 @@ func (t Translator) BrowserElementPickerFailed() string {
 func (t Translator) BrowserElementReady() string {
 	return catalog.Format(t.Locale, "browser.elementReady", map[string]any{})
 }
+func (t Translator) BrowserEngineRestartRequired() string {
+	return catalog.Format(t.Locale, "browser.engineRestartRequired", map[string]any{})
+}
 func (t Translator) BrowserFloatPreview() string {
 	return catalog.Format(t.Locale, "browser.floatPreview", map[string]any{})
 }
@@ -3213,6 +3216,15 @@ func (t Translator) ResourcesLoading() string {
 }
 func (t Translator) ResourcesMemory() string {
 	return catalog.Format(t.Locale, "resources.memory", map[string]any{})
+}
+func (t Translator) ResourcesMemoryFootprint() string {
+	return catalog.Format(t.Locale, "resources.memoryFootprint", map[string]any{})
+}
+func (t Translator) ResourcesMemoryRss() string {
+	return catalog.Format(t.Locale, "resources.memoryRss", map[string]any{})
+}
+func (t Translator) ResourcesMemoryWorkingSet() string {
+	return catalog.Format(t.Locale, "resources.memoryWorkingSet", map[string]any{})
 }
 func (t Translator) ResourcesMetrics(metric string) string {
 	return catalog.Format(t.Locale, "resources.metrics", map[string]any{"metric": metric})

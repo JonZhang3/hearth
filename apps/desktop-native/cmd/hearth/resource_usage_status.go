@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"math"
+	"os"
 	"slices"
 	"time"
 
@@ -19,6 +21,8 @@ const (
 	resourcePollInterval         = 5 * time.Second
 	resourceExpandedPollInterval = 2 * time.Second
 )
+
+var traceResourceFrames = os.Getenv("MYGO_FRAME_STATS") == "all"
 
 var errBrowserRendererPending = errors.New("Browser renderer ownership is pending")
 var errBrowserRendererChanged = errors.New("Browser renderer ownership changed during sampling")
@@ -155,11 +159,17 @@ func (d *desktop) pollResourceUsage() {
 		if !v.visible {
 			return
 		}
+		previous := v.snapshot
 		if !v.acceptSnapshot(generation, snapshot, err) {
 			d.pollResourceUsage()
 			return
 		}
-		d.window.Invalidate()
+		if !sameResourceDisplay(previous, v.snapshot, v.open) {
+			if traceResourceFrames {
+				log.Print("hearth: resource display changed")
+			}
+			d.window.Invalidate()
+		}
 		delay := max(250*time.Millisecond, v.pollInterval()-time.Since(started))
 		if resample {
 			delay = 250 * time.Millisecond
@@ -267,6 +277,37 @@ func (v *resourceUsageView) acceptSnapshot(generation uint64, snapshot c.Resourc
 	return true
 }
 
+// sameResourceDisplay compares what the current surface draws. The most
+// recent timestamp and full snapshot are still retained for expansion and expiry.
+func sameResourceDisplay(a, b c.ResourceUsageSnapshot, expanded bool) bool {
+	if a.Status != b.Status || !sameResourceMetrics(a.Total, b.Total) {
+		return false
+	}
+	if !expanded {
+		return true
+	}
+	if a.MemoryMetric != b.MemoryMetric || (a.CollectedAt == nil) != (b.CollectedAt == nil) ||
+		!sameResourceMetrics(a.Shared, b.Shared) || !slices.EqualFunc(a.SharedGroups, b.SharedGroups, sameResourceGroup) {
+		return false
+	}
+	return slices.EqualFunc(a.Workspaces, b.Workspaces, func(a, b c.WorkspaceResourceSummary) bool {
+		return a.WorkspaceID == b.WorkspaceID && a.WorkspaceName == b.WorkspaceName &&
+			a.ProjectID == b.ProjectID && a.ProjectName == b.ProjectName &&
+			sameResourceMetrics(a.ResourceUsage, b.ResourceUsage) &&
+			slices.EqualFunc(a.Sources, b.Sources, sameResourceGroup)
+	})
+}
+
+func sameResourceGroup(a, b c.ResourceUsageGroup) bool {
+	return a.ID == b.ID && a.Kind == b.Kind && a.Label == b.Label &&
+		sameResourceMetrics(a.ResourceUsage, b.ResourceUsage)
+}
+
+func sameResourceMetrics(a, b c.ResourceUsage) bool {
+	return formatResourceCPU(a.CPU) == formatResourceCPU(b.CPU) &&
+		formatResourceMemory(a.Memory) == formatResourceMemory(b.Memory)
+}
+
 func formatResourceCPU(cpu *float64) string {
 	if cpu == nil {
 		return "—"
@@ -290,20 +331,46 @@ func formatResourceMemory(bytes *float64) string {
 	}
 }
 
+// resourceMetricPending reports whether a missing value is still expected.
+// Unavailable and unsupported sampling explain the gap in their status text,
+// so their missing values stay as a dash instead of a perpetual skeleton.
+func (d *desktop) resourceMetricPending(value *float64) bool {
+	status := d.resourceUsage.snapshot.Status
+	return value == nil && status != c.ResourceUsageUnavailable && status != c.ResourceUsageUnsupported
+}
+
+// resourceMetricText is the accessible text for a value, including pending ones.
+func (d *desktop) resourceMetricText(value *float64, format func(*float64) string) string {
+	if d.resourceMetricPending(value) {
+		return d.tr.ResourcesLoading()
+	}
+	return format(value)
+}
+
+// resourceMetricValue shows a visual value or a text-sized skeleton.
+func (d *desktop) resourceMetricValue(ctx *n.Context, value *float64, format func(*float64) string, width float32) n.Element {
+	t := d.theme
+	if d.resourceMetricPending(value) {
+		return t.Skeleton(ctx).Width(width).Height(t.UIFontSize).Radius(4).Shrink(0)
+	}
+	return n.Text(ctx, format(value)).SingleLine()
+}
+
 func (d *desktop) resourceUsageSummary(ctx *n.Context) n.Element {
 	v := &d.resourceUsage
 	snapshot := v.snapshot
 	t, tr := d.theme, d.tr
-	cpu, memory := formatResourceCPU(snapshot.Total.CPU), formatResourceMemory(snapshot.Total.Memory)
+	cpu := d.resourceMetricText(snapshot.Total.CPU, formatResourceCPU)
+	memory := d.resourceMetricText(snapshot.Total.Memory, formatResourceMemory)
 	status := d.resourceUsageStatus()
 	label := tr.ResourcesTitle() + ", CPU " + cpu + ", " + tr.ResourcesMemory() + " " + memory
 	summary := t.Button(ctx.Key("summary"), u.ButtonOptions{
 		Label: label, Size: "sm", Variant: u.ButtonGhost, MutedForeground: true, Expanded: v.open, Popup: n.PopupDialog,
 		Children: func() {
 			n.Icon(ctx, icons.Get("CpuIcon", false)).Size(14, 14).Shrink(0).AccessHidden(true)
-			n.Text(ctx, cpu).SingleLine().AccessHidden(true)
+			d.resourceMetricValue(ctx.Key("cpu"), snapshot.Total.CPU, formatResourceCPU, t.UIFontSize*2.5).AccessHidden(true)
 			n.Text(ctx, "·").AccessHidden(true)
-			n.Text(ctx, memory).SingleLine().AccessHidden(true)
+			d.resourceMetricValue(ctx.Key("memory"), snapshot.Total.Memory, formatResourceMemory, t.UIFontSize*4).AccessHidden(true)
 			if status != "" && snapshot.Status != "" {
 				n.Text(ctx, tr.ResourcesAttention()).TextColor(t.Tokens.Color("warning-foreground")).AccessHidden(true)
 			}

@@ -38,6 +38,7 @@ type desktop struct {
 	workspaceToolsWidth             map[string]*int
 	workspaceTabSelection           map[string]*string
 	workspaceInFlight               map[string]bool
+	otherWorkspaceWritesInFlight    int
 	runtimeRecoveryPending          bool
 	explorer                        explorerState
 	sourceControl                   sourceControlState
@@ -221,7 +222,7 @@ func main() {
 		})
 	})()
 	mygo.App.WhenReady(func() {
-		d.window = mygo.NewWindow(mygo.WindowOptions{Title: "Hearth", Width: 1100, Height: 780, MinWidth: 840, MinHeight: 620, TitleBarStyle: mygo.TitleBarHiddenInset, TrafficLightPosition: &mygo.Point{X: 16, Y: 19}, Content: n.View(d.render)})
+		d.window = mygo.NewWindow(mygo.WindowOptions{Title: "Hearth", ForceSRGB: runtime.GOOS == "darwin", Width: 1100, Height: 780, MinWidth: 840, MinHeight: 620, TitleBarStyle: mygo.TitleBarHiddenInset, TrafficLightPosition: &mygo.Point{X: 16, Y: 19}, Content: n.View(d.render)})
 		d.mountBrowser(filepath.Join(*root, "browser"))
 		d.mountResourceUsage()
 		d.mountHostActivity(*root)
@@ -245,35 +246,7 @@ func main() {
 				d.refreshNotificationPermission(false)
 			}
 		})
-		d.window.OnClose(func(e *mygo.CloseEvent) {
-			if d.resourceUsage.action.busy || d.applicationWorkPending() || d.sidebarProviders.updating || d.explorer.autoSave.busy || len(d.explorer.mutations) > 0 || d.flushFilesBeforeClose() || d.inspectFilesBeforeClose() || d.flushChatsBeforeClose() {
-				e.PreventDefault()
-				if !d.chat.closing && d.updates.owner != nil {
-					d.updates.requested = false
-					d.updates.owner.AbortInstall(nil)
-				}
-				return
-			}
-			if d.flushBrowserBeforeClose() || !d.finishTerminalsBeforeClose() {
-				e.PreventDefault()
-				if d.workspaceWriting {
-					d.retryBrowserWindowClose()
-				}
-				return
-			}
-			if !d.drainBrowser() {
-				e.PreventDefault()
-				if d.workspaceWriting {
-					d.retryBrowserWindowClose()
-				}
-				return
-			}
-			for _, view := range d.terminals {
-				if view.window != nil {
-					view.window.Close()
-				}
-			}
-		})
+		d.window.OnClose(d.handleApplicationClose)
 	})
 	if err := mygo.App.Run(); err != nil {
 		log.Print(err)
@@ -284,6 +257,38 @@ func main() {
 	// The window close callback only drains guests while AppKit still runs.
 	if d.browser.engine != nil {
 		d.browser.engine.Shutdown()
+	}
+}
+
+func (d *desktop) handleApplicationClose(e *mygo.CloseEvent) {
+	// Session writes from Browser autosave can also be pending before the
+	// close request. Wait for them after the other close guards pass.
+	otherWorkspaceWork := d.otherWorkspaceWritesInFlight > 0 || slices.ContainsFunc(d.workspaceWrites, func(write workspaceWrite) bool { return !write.browserSave })
+	if d.resourceUsage.action.busy || d.nonWorkspaceWorkPending() || otherWorkspaceWork || d.sidebarProviders.updating || d.explorer.autoSave.busy || len(d.explorer.mutations) > 0 || d.flushFilesBeforeClose() || d.inspectFilesBeforeClose() || d.flushChatsBeforeClose() {
+		e.PreventDefault()
+		d.cancelApplicationClose(nil)
+		return
+	}
+	d.browser.quitRequested = true
+	if d.flushBrowserBeforeClose() || !d.finishTerminalsBeforeClose() || !d.drainBrowser() {
+		e.PreventDefault()
+		return
+	}
+	for _, view := range d.terminals {
+		if view.window != nil {
+			view.window.Close()
+		}
+	}
+}
+
+func (d *desktop) cancelApplicationClose(err error) {
+	if d.browser.quitRequested {
+		d.fileClose.approved = false
+	}
+	d.browser.quitRequested = false
+	if !d.chat.closing && d.updates.owner != nil {
+		d.updates.requested = false
+		d.updates.owner.AbortInstall(err)
 	}
 }
 
@@ -803,8 +808,12 @@ func (d *desktop) dialogs(ctx *n.Context) {
 
 // applicationWorkPending protects Runtime ownership during shutdown and recovery.
 func (d *desktop) applicationWorkPending() bool {
+	return d.workspaceWriting || len(d.workspaceWrites) != 0 || d.nonWorkspaceWorkPending()
+}
+
+func (d *desktop) nonWorkspaceWorkPending() bool {
 	return d.projectAdding || d.sidebarNavigating || d.runtimeRecovering || d.fileClose.pending ||
-		d.workspaceWriting || len(d.workspaceWrites) != 0 || d.projectMenu.editBusy || d.projectMenu.ordering ||
+		d.projectMenu.editBusy || d.projectMenu.ordering ||
 		d.workspaceRename.saving || d.terminalClose.inventoryBusy ||
 		d.workspaceCreate != nil && d.workspaceCreate.busy ||
 		d.workspaceRemoval != nil && d.workspaceRemoval.busy ||
