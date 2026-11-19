@@ -2,7 +2,7 @@
 
 执行协议更新：2026-11-10。基准：当前工作树中的 `apps/desktop`、`packages/ui`、`packages/contracts`、`packages/core`、`packages/runtime`；最近实现提交为 `195319ec`。历史全量状态核查基于 `e2f98293`，Electron 参考源码基于 `f1dc12d`；本次规则整理不冒充新一轮全量产品验收。
 
-**这是后续迁移进度的唯一勾选清单。** [迁移方案](native-migration.md) 保留架构和实施约束，[对齐记录](native-parity.md) 保存具体差异、验证过程与证据；不再从历史日志或代码文件数量推算完成度。
+**本清单适用于明确的 Native 迁移或对齐验收任务。** 日常修复按当前代码和相关测试开展。[迁移方案](native-migration.md) 保留架构和实施约束，[对齐记录](native-parity.md) 归档差异和验收证据。
 
 ## 1. 原桌面端有哪些功能
 
@@ -146,16 +146,16 @@
 
 ## 3. 当前优先队列
 
-本节是唯一当前执行位置；各模块只链接这里，不另设冲突队列。用户后续更改范围时更新本节，保留未完成要求；历史 C／E、U 请求及未完成项继续保留，但不能覆盖本节最新用户指示。
+本节保留最近一次迁移或对齐验收的执行记录。后续明确开展此类工作时按用户指定的范围更新，保留未完成项。
 
 | 字段 | 当前工作 |
 | --- | --- |
-| 本次请求 | 修复 Composer 复制多行图片引用定义与 Chat 图片失败后重试。 |
-| 当前编号 | CM-AC-03、CM-AC-04。 |
-| 当前结果 | 多行定义可复制、粘贴并重新解析。失败图片退出可见范围后可重新加载。 |
-| 下一步 | 本轮两项回归已通过自动验证。此前真实窗口和 SSH 复验的边界仍见原记录。 |
+| 本次请求 | 修复 Browser 地址保存和退出竞态、Chat 链接回退、空白页重试。 |
+| 当前编号 | PERF-AC-03 的审查回归。 |
+| 当前结果 | 已修复四项回归。定向验证覆盖写入完成后继续退出、保存失败恢复、禁止迟到启动和空白页重试；Chat 链接回退已核对生产入口。 |
+| 下一步 | 本轮未操作真实窗口。此前 PERF-AC-02 的前台 CPU 尖峰及真实输入和 Provider 流式工作负载待复验。 |
 | 延后 | 旧工具迁移的应用更新安装和重启、底栏 O-07 窗口矩阵、O-10 睡眠／唤醒、O-12 SSH／WSL 终止链仍待验收。 |
-| 恢复依据 | [Composer 多行引用复制与 Chat 图片重试](native-parity.md#native-multiline-image-copy-retry)。此前证据见 [Composer 引用定义与目录忽略规则](native-parity.md#native-composer-definition-directory-globstar)。 |
+| 恢复依据 | [Native Browser 退出和恢复审查回归](native-parity.md#native-browser-quit-review)。前次采样见 [Native 工作台资源优化](native-parity.md#native-workbench-performance)。 |
 
 
 
