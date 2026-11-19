@@ -1,0 +1,130 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/JonZhang3/hearth/apps/desktop-native/internal/icons"
+	u "github.com/JonZhang3/hearth/apps/desktop-native/internal/ui"
+	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/egoist/mygo"
+	n "github.com/egoist/mygo/ui"
+)
+
+func (d *desktop) chatQueueAction(view *chatView, action, id string) {
+	if view.queueBusy || view.sending || view.draft == nil {
+		return
+	}
+	view.queueBusy = true
+	threadID := view.snapshot.Thread.ID
+	go func() {
+		err := view.draft.Flush(context.Background())
+		var snapshot *c.ChatThreadSnapshot
+		if err == nil {
+			draft := view.draft.Snapshot()
+			snapshot, err = d.client.ChatQueueAction(context.Background(), threadID, action, id, &draft.Revision)
+		}
+		mygo.RunOnMain(func() {
+			view.queueBusy = false
+			view.failure = err
+			if err == nil {
+				d.acceptChat(view, snapshot)
+				if active := mainWorkspaceActiveTab(d.data.Session); action == "edit" && active != nil {
+					for _, item := range d.data.Session.Tabs {
+						tab, ok := item.(*c.ChatTab)
+						if ok && tab.ID == *active && tab.ThreadID == threadID {
+							view.focusComposer = true
+							break
+						}
+					}
+				}
+			}
+			d.window.Invalidate()
+		})
+	}()
+}
+func (d *desktop) chatQueue(ctx *n.Context, view *chatView, interactive bool) {
+	slot := n.Column(ctx).Key("queue-banner").FillWidth()
+	state := n.Local(slot, "presence", func() chatQueuePresence { return chatQueuePresence{} })
+	queue := view.snapshot.Thread.MessageQueue
+	present := queue != nil && len(queue.Items) > 0
+	reduce := ctx.Preferences().ReduceMotion
+	if present {
+		if state.queue == nil && state.initialized {
+			slot.Jump("opacity", 0)
+			slot.Jump("offset", 4)
+		}
+		state.queue, state.exitAt = queue, time.Time{}
+	} else if state.queue != nil {
+		if state.exitAt.IsZero() {
+			state.exitAt = ctx.Now().Add(90 * time.Millisecond)
+		}
+		if reduce || !ctx.Now().Before(state.exitAt) {
+			state.queue = nil
+		} else {
+			ctx.After(state.exitAt.Sub(ctx.Now()))
+		}
+	}
+	state.initialized = true
+	if state.queue == nil {
+		return
+	}
+	queue = state.queue
+	if !reduce {
+		target, duration := float32(1), 150*time.Millisecond
+		if !present {
+			target, duration = 0, 90*time.Millisecond
+		}
+		animation := n.Animation{Duration: duration, Ease: n.CubicBezier(.16, 1, .3, 1)}
+		slot.Opacity(slot.AnimateTo("opacity", target, animation)).Translate(0, slot.AnimateTo("offset", 0, animation))
+	}
+	slot.IgnoreInput(!present || !interactive).AccessHidden(!present || !interactive).Children(func() {
+		d.chatQueueBanner(ctx, view, queue, present && interactive)
+	})
+}
+
+type chatQueuePresence struct {
+	queue       *c.ChatMessageQueue
+	exitAt      time.Time
+	initialized bool
+}
+
+func (d *desktop) chatQueueBanner(ctx *n.Context, view *chatView, queue *c.ChatMessageQueue, present bool) {
+	t, tr := d.theme, d.tr
+	banner := n.Column(ctx).FillWidth().Margin(0, 22, -17, 22).Radius(16, 16, 0, 0).
+		Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("raised").Alpha(.96)).Padding(4, 8, 20, 8)
+	t.Tokens.Elevate(banner, "raised")
+	banner.Children(func() {
+		if queue.Paused {
+			reasons := map[string]string{"archived": tr.ChatQueueReasonsArchived(), "blocked": tr.ChatQueueReasonsBlocked(), "failed": tr.ChatQueueReasonsFailed(), "plan": tr.ChatQueueReasonsPlan(), "restarted": tr.ChatQueueReasonsRestarted(), "stopped": tr.ChatQueueReasonsStopped()}
+			n.Text(ctx, reasons[queue.Reason]).FontSize(t.UIFontSize).FontWeight(400).TextColor(t.Tokens.Color("muted-foreground"))
+			if queue.Error != "" {
+				t.FieldError(ctx, tr.UserError(errors.New(queue.Error), "userErrors.chat"))
+			}
+		}
+		_, height := ctx.Size()
+		n.Scroll(ctx).Label(tr.ChatQueueTitle()).FillWidth().MaxHeight(min(3*t.UIFontSize*1.5+36, .3*height)).Children(func() {
+			n.Column(ctx).FillWidth().Children(func() {
+				for index, item := range queue.Items {
+					n.Row(ctx).Key(item.MessageID).FillWidth().MinHeight(30).Gap(8).AlignItems(n.Center).Children(func() {
+						n.Icon(ctx, icons.Get("ListEndIcon", false)).Size(16, 16).Scale(-1, 1).
+							TextColor(t.Tokens.Color("muted-foreground")).AccessHidden(true)
+						n.Text(ctx, strings.Join(strings.Fields(item.Content), " ")).SingleLine().Grow(1).MinWidth(0).FontSize(t.UIFontSize).FontWeight(400)
+						busy := !present || view.queueBusy || view.sending
+						if queue.Paused && index == 0 && t.Button(ctx, u.ButtonOptions{Label: tr.ChatQueueResume(), Variant: u.ButtonGhost, Size: "sm", Disabled: busy}).FontSize(t.UIFontSize).Clicked() {
+							d.chatQueueAction(view, "resume", "")
+						}
+						if t.Button(ctx, u.ButtonOptions{Label: tr.ChatQueueEdit(), Variant: u.ButtonGhost, Size: "icon-xs", Disabled: busy || strings.TrimSpace(view.input) != "", Children: func() { n.Icon(ctx, icons.Get("Edit02Icon", false)).Size(14, 14) }}).Clicked() {
+							d.chatQueueAction(view, "edit", item.MessageID)
+						}
+						if t.Button(ctx, u.ButtonOptions{Label: tr.ChatQueueRemove(), Variant: u.ButtonGhost, Size: "icon-xs", Disabled: busy, Children: func() { n.Icon(ctx, icons.Get("Delete02Icon", false)).Size(14, 14) }}).Clicked() {
+							d.chatQueueAction(view, "remove", item.MessageID)
+						}
+					})
+				}
+			})
+		})
+	})
+}

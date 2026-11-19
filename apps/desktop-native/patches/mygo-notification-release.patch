@@ -1,0 +1,62 @@
+diff --git a/vendor/github.com/egoist/mygo/modules.go b/vendor/github.com/egoist/mygo/modules.go
+index c5862605..52731415 100644
+--- a/vendor/github.com/egoist/mygo/modules.go
++++ b/vendor/github.com/egoist/mygo/modules.go
+@@ -1143,6 +1143,18 @@ func (n *Notification) ShowContext(ctx context.Context) error {
+ 	return err
+ }
+ 
++// Release detaches this object's click callbacks without removing the delivered
++// OS notification. App.OnNotificationClick continues to receive its ID, including
++// after a restart. Releasing an older object never detaches a replacement with
++// the same ID. It is safe to call from any goroutine and more than once.
++func (n *Notification) Release() {
++	notifications.Lock()
++	if notifications.byID[n.id] == n {
++		delete(notifications.byID, n.id)
++	}
++	notifications.Unlock()
++}
++
+ // Close removes the notification.
+ func (n *Notification) Close() {
+ 	notifications.Lock()
+diff --git a/vendor/github.com/egoist/mygo/notification_lifetime_test.go b/vendor/github.com/egoist/mygo/notification_lifetime_test.go
+new file mode 100644
+index 00000000..3af870cc
+--- /dev/null
++++ b/vendor/github.com/egoist/mygo/notification_lifetime_test.go
+@@ -0,0 +1,33 @@
++package mygo
++
++import "testing"
++
++// Retiring a delivered object's callbacks must keep notification-center entries
++// clickable through the application's durable-ID handler, without rebinding a
++// replacement notification that happens to share that ID.
++func TestNotificationReleasePreservesReplacementAndDurableClicks(t *testing.T) {
++	old := NewNotification(NotificationOptions{ID: "notification-target"})
++	replacement := NewNotification(NotificationOptions{ID: old.ID()})
++	notifications.Lock()
++	saved := notifications.byID
++	notifications.byID = map[string]*Notification{old.ID(): replacement}
++	notifications.Unlock()
++	defer func() { notifications.Lock(); notifications.byID = saved; notifications.Unlock() }()
++	clicked := false
++	replacement.OnClick(func() { clicked = true })
++	old.Release()
++	notificationClicked(replacement.ID())
++	if !clicked {
++		t.Fatal("retired object detached its replacement's click target")
++	}
++	replacement.Release()
++	replacement.Release()
++	clicked = false
++	received := ""
++	off := App.OnNotificationClick(func(id string) { received = id })
++	defer off()
++	notificationClicked(replacement.ID())
++	if clicked || received != replacement.ID() {
++		t.Fatal("release removed durable-ID navigation or kept retired callbacks")
++	}
++}

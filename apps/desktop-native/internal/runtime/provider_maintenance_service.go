@@ -1,0 +1,105 @@
+package runtime
+
+import (
+	"context"
+	c "github.com/JonZhang3/hearth/internal/contracts"
+	"sync"
+)
+
+// ProviderMaintenanceLifecycle binds Registry reconciliation, separate from the
+// operation's process runners. Refresh must use the same probe-task owner.
+type ProviderMaintenanceLifecycle struct {
+	Refresh                func(string) ([]c.ProviderSnapshot, error)
+	GetApplicationSettings func() (*c.ProviderApplicationSettings, error)
+	RefreshMaintenance     func(string) error
+}
+
+// ProviderMaintenanceService preserves the Registry wrapper around confirmation
+// execution. Concurrent operations retain a counted maintenance lease per instance.
+type ProviderMaintenanceService struct {
+	mu          sync.Mutex
+	maintaining map[string]int
+	operations  *ProviderMaintenanceOperations
+	probes      *ProviderProbeTasks
+	execution   ProviderMaintenanceExecutionEffects
+	lifecycle   ProviderMaintenanceLifecycle
+}
+
+// NewProviderMaintenanceService requires all Registry reconciliation owners;
+// callers must share this service across maintenance requests for lease counting.
+func NewProviderMaintenanceService(operations *ProviderMaintenanceOperations, probes *ProviderProbeTasks, execution ProviderMaintenanceExecutionEffects, lifecycle ProviderMaintenanceLifecycle) *ProviderMaintenanceService {
+	if operations == nil || probes == nil || execution.RunCommand == nil || execution.RunInstaller == nil || execution.Invalidate == nil || lifecycle.Refresh == nil || lifecycle.GetApplicationSettings == nil || lifecycle.RefreshMaintenance == nil {
+		panic("maintenance service requires execution and Registry lifecycle owners")
+	}
+	return &ProviderMaintenanceService{maintaining: map[string]int{}, operations: operations, probes: probes, execution: execution, lifecycle: lifecycle}
+}
+func (service *ProviderMaintenanceService) begin(id string) error {
+	service.mu.Lock()
+	defer service.mu.Unlock()
+	service.maintaining[id]++
+	service.probes.BeginMaintenance(id)
+	return nil
+}
+func (service *ProviderMaintenanceService) finish(id string) {
+	service.mu.Lock()
+	defer service.mu.Unlock()
+	remaining := service.maintaining[id] - 1
+	if remaining > 0 {
+		service.maintaining[id] = remaining
+	} else {
+		delete(service.maintaining, id)
+	}
+	service.probes.SetMaintaining(id, remaining > 0)
+}
+
+// Execute always reconciles an operation that reached onStart, including failed
+// source revalidation and execution. Refresh failure cannot replace its error.
+func (service *ProviderMaintenanceService) Execute(resolutionID string) (*c.ProviderMaintenanceResult, error) {
+	maintainingID := ""
+	result, err := service.operations.Execute(resolutionID, service.execution, func(id string) error { maintainingID = id; return service.begin(id) })
+	var snapshots []c.ProviderSnapshot
+	if maintainingID != "" {
+		service.finish(maintainingID)
+		snapshots, _ = service.lifecycle.Refresh(maintainingID)
+	}
+	if err != nil {
+		return nil, err
+	}
+	for _, snapshot := range snapshots {
+		if snapshot.InstanceID != result.InstanceID {
+			continue
+		}
+		if result.Action == "install" && snapshot.Status == "unavailable" && !snapshot.Installed {
+			kind := snapshot.Kind
+			return nil, &c.RuntimeError{Code: "PROVIDER_MAINTENANCE_FAILED", Message: "The installer completed, but the configured Provider executable is still unavailable. Check the installation directory, PATH, and configured executable path.", Retryable: true, Provider: &kind}
+		}
+		break
+	}
+	settings, err := service.lifecycle.GetApplicationSettings()
+	if err != nil {
+		return nil, err
+	}
+	if settings.CheckForUpdates {
+		if err = service.lifecycle.RefreshMaintenance(result.InstanceID); err != nil {
+			return nil, err
+		}
+	}
+	return result, nil
+}
+
+// Handle validates the original RPC envelopes; request cancellation does not
+// imply installation cancellation or restore an already-consumed confirmation.
+func (service *ProviderMaintenanceService) Handle(_ context.Context, request c.Request) (any, error) {
+	input, err := c.ParseProviderMaintenanceRequest(request.Method, request.Params)
+	if err != nil {
+		return nil, err
+	}
+	switch value := input.(type) {
+	case c.ProviderMaintenancePrepareParams:
+		return service.operations.Prepare(value.Input)
+	case c.ProviderMaintenanceExecuteParams:
+		return service.Execute(value.ResolutionID)
+	default:
+		panic("validated maintenance request has unknown type")
+	}
+}

@@ -1,0 +1,110 @@
+# Native desktop migration
+
+The simplified native desktop prototype was removed on 2026-11-07 at the user's
+request. Full-fidelity migration is now active: shared semantic tokens and native
+components are being implemented alongside the retained language and supervised
+transport foundations. The production entry is `cmd/hearth`, with a supervised Go
+Runtime. It remains incomplete; `docs/native-todo.md` is the progress checklist,
+and `docs/native-parity.md` contains criterion-linked evidence.
+
+Native executables live under `cmd`. The desktop supervises `hearth-runtime`,
+which uses `hearth-ssh-askpass` locally and deploys `hearth-relay` to SSH hosts.
+Runtime and Relay share their Go implementation under `internal/runtime`.
+
+The authoritative product is `apps/desktop`; shared component behavior and visual
+styles come from `packages/ui`. See `docs/native-migration.md` for the cleanup
+boundary and full-alignment requirements.
+
+See `docs/native-parity.md` for the source-by-source inventory, current native
+counterparts and unresolved verification. During implementation, repeatedly run
+the original Electron scene to check behavior and appearance, then compare the
+native scene with equivalent data and display settings.
+
+Run UI acceptance through the production entry points in the main
+`Hearth Native.app`. Use the same bundle with an isolated data directory when
+the scenario needs disposable data:
+
+```sh
+node apps/desktop-native/scripts/dev.cjs --data-root /absolute/path/to/native-test-data
+```
+
+On macOS the launcher builds `.native/desktop/Hearth Native.app` and opens that
+bundle through Launch Services. Its stable location is required for consistent
+OS notification identity; a temporary-directory bundle was rejected by usernoted
+in actual validation. The launcher uses the sole valid local Apple Development
+identity when available, or `HEARTH_NATIVE_SIGN_IDENTITY` when explicitly set.
+Without either it falls back to ad-hoc signing and reports that limitation in the
+terminal. Keychain approval, when requested, must be completed by the developer.
+Neither this build launcher nor Bun is packaged into the native application.
+Append `--build-only` to build and verify the bundle without opening any window.
+
+The development bundle stores Hearth-owned data in `~/.hearth-native-dev`,
+including `hearth.sqlite3` and its turn-diff sidecar, `agent-hooks/`,
+`project-icons/`, `ssh/known_hosts`, preferences, window state, and Browser
+profiles. These files are created when the corresponding feature uses them.
+New managed checkouts live in `~/hearth-native-dev/work`. Release builds use
+`~/.hearth-native` and `~/hearth-native/work`. Use `--data-root` and
+`--work-root` to override these paths for isolated runs.
+
+Codex and Claude Code keep the hook registration in their own settings and
+run `hearth-agent-session-codex.sh` and `hearth-agent-session-claude.sh` from
+Hearth's `agent-hooks/`, matching the Electron filenames. OpenCode and Pi load the Hearth
+plugin and extension through their respective Provider directories, as in
+Electron. The development bundle imports the previous Native data directory
+when the new directory has no current database. Existing Git worktrees keep
+their checkout paths.
+
+Prepare the opt-in macOS application-update scenario separately:
+
+```sh
+HEARTH_RUN_WINDOW_TESTS=1 node apps/desktop-native/scripts/validate-app-updates.manual.cjs
+```
+
+It builds two complete bundles with a separate validation identifier and prints
+the current bundle and isolated data directory. Open that printed bundle to
+exercise General's real check, download, retry, preparation, restart and recovery
+actions. Its loopback feed deliberately fails the first check and first transfer;
+the archive is signed with an ephemeral key retained only by this server process.
+The scenario suppresses notification permission requests for its separate
+identity. Quit its app before stopping the server. This is a manual production-host
+scenario, not a default test or a published release channel; neither its server
+nor Node.js ships in the application. Existing notification-validation instances
+are not rebuilt or restarted by this scenario.
+
+From the repository root, verify retained Go code without opening windows:
+
+```sh
+go test -race ./...
+go build ./...
+```
+
+Regenerate native language catalogs from the original desktop catalogs:
+
+```sh
+go generate ./apps/desktop-native/internal/i18n
+go generate ./apps/desktop-native/internal/design
+go generate ./apps/desktop-native/internal/icons
+go generate ./apps/desktop-native/internal/runtime
+```
+
+The design generator reads the original CSS and locally installed Tailwind tokens.
+Generated tokens are embedded in the Go binary; no Node.js is needed at runtime.
+
+The plugin generator imports the original Runtime's explicit bundled-plugin selection
+and embeds the ordered resources in the Go binary. Bun is required only to regenerate
+the archive; neither Bun nor Node.js is needed to read or materialize it at runtime.
+After changing the original plugin bundles, regenerate and verify the native archive:
+
+```sh
+bun apps/desktop-native/scripts/generate-plugins.ts --check
+```
+
+Run the existing Electron application for the product reference:
+
+```sh
+bun run desktop:dev
+```
+
+Native uses Go Modules. The root `go.mod` pins Hearth's patched MyGo fork and
+`go.sum` records module checksums. Go downloads missing dependencies as needed.
+See the [MyGo patch notes](patches/README.md) before updating the pin.

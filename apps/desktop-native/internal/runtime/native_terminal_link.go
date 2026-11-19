@@ -1,0 +1,158 @@
+package runtime
+
+import (
+	"context"
+	"errors"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strconv"
+	"strings"
+	"unicode"
+
+	c "github.com/JonZhang3/hearth/internal/contracts"
+)
+
+var terminalLinkScheme = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9+.-]*:`)
+var terminalLinkPosition = regexp.MustCompile(`:([1-9][0-9]*)(?::([1-9][0-9]*))?$`)
+
+func nativeTerminalLocalPath(path string) bool {
+	return !strings.HasPrefix(path, "//") && !strings.HasPrefix(path, `\\`)
+}
+
+func terminalLinkDirectory(ctx context.Context, pane *nativeTerminalPane, value string) string {
+	lower := strings.ToLower(value)
+	if filepath.IsAbs(value) || strings.HasPrefix(value, "~/") || strings.HasPrefix(lower, "http:") ||
+		strings.HasPrefix(lower, "https:") || strings.HasPrefix(lower, "file:") {
+		return pane.cwd
+	}
+	pid := pane.term.ProcessID()
+	if pane.providerLaunchDir != "" {
+		if raw, err := os.ReadFile(filepath.Join(pane.providerLaunchDir, "agent-pid")); err == nil {
+			if child, err := strconv.Atoi(string(raw)); err == nil && child > 0 {
+				pid = child
+			}
+		}
+	}
+	cwd := nativeTerminalProcessDirectory(ctx, pid)
+	if cwd == "" {
+		cwd = pane.term.Dir()
+	}
+	if !filepath.IsAbs(cwd) || !nativeTerminalLocalPath(cwd) {
+		cwd = pane.cwd
+	}
+	return cwd
+}
+
+func (s *NativeTerminalService) resolveTerminalLink(ctx context.Context, value string, pane *nativeTerminalPane) (c.NativeTerminalLink, error) {
+	target, err := parseNativeTerminalLink(value, terminalLinkDirectory(ctx, pane, value))
+	if err != nil || target.Kind == "url" || target.Kind == "reveal" {
+		return target, err
+	}
+	projects, err := s.storage.ListProjects()
+	if err != nil {
+		return target, err
+	}
+	longest := 0
+	for _, project := range projects {
+		for _, workspace := range project.Workspaces {
+			if workspace.Availability != "available" || AssertLocalWorkspace(s.storage, workspace.ID) != nil {
+				continue
+			}
+			root, err := filepath.EvalSymlinks(workspace.Path)
+			if err != nil || len(root) <= longest {
+				continue
+			}
+			rel, err := filepath.Rel(root, target.Path)
+			if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+				continue
+			}
+			longest, target.WorkspaceID, target.RelativePath = len(root), workspace.ID, filepath.ToSlash(rel)
+		}
+	}
+	if target.RelativePath == "." {
+		target.Kind = "workspace"
+	}
+	return target, nil
+}
+
+func parseNativeTerminalLink(value, cwd string) (c.NativeTerminalLink, error) {
+	unavailable := errors.New("The Terminal path is no longer available.")
+	value = strings.TrimSpace(value)
+	if value == "" || len(value) > 8192 || strings.ContainsFunc(value, unicode.IsControl) || !nativeTerminalLocalPath(value) {
+		return c.NativeTerminalLink{}, unavailable
+	}
+	var target c.NativeTerminalLink
+	driveLetter := filepath.VolumeName(value) != ""
+	if !driveLetter && terminalLinkScheme.MatchString(value) {
+		// A bare filename can have a location suffix, such as main.go:42.
+		scheme := strings.ToLower(terminalLinkScheme.FindString(value))
+		if scheme == "http:" || scheme == "https:" || scheme == "file:" {
+			link, err := url.Parse(value)
+			if err != nil || link.User != nil || link.Opaque != "" {
+				return target, unavailable
+			}
+			if scheme != "file:" {
+				if link.Hostname() == "" {
+					return target, unavailable
+				}
+				return c.NativeTerminalLink{Kind: "url", URL: link.String()}, nil
+			}
+			if link.Host != "" && !strings.EqualFold(link.Host, "localhost") || !strings.HasPrefix(link.Path, "/") || !nativeTerminalLocalPath(link.Path) || strings.ContainsFunc(link.Path, unicode.IsControl) {
+				return target, unavailable
+			}
+			value = link.Path
+			if runtime.GOOS == "windows" && len(value) > 2 && value[2] == ':' {
+				value = value[1:]
+			}
+		} else if suffix := terminalLinkPosition.FindStringSubmatchIndex(value); suffix == nil || strings.Contains(value[:suffix[0]], ":") {
+			return target, unavailable
+		}
+	}
+	if value == "~" || strings.HasPrefix(value, "~/") || strings.HasPrefix(value, `~\`) {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return target, unavailable
+		}
+		value = filepath.Join(home, strings.TrimLeft(value[1:], `/\`))
+	}
+	if !filepath.IsAbs(value) {
+		value = filepath.Join(cwd, value)
+	}
+	resolved, err := filepath.EvalSymlinks(value)
+	if err != nil {
+		if suffix := terminalLinkPosition.FindStringSubmatch(value); suffix != nil {
+			resolved, err = filepath.EvalSymlinks(strings.TrimSuffix(value, suffix[0]))
+			target.Line, _ = strconv.Atoi(suffix[1])
+			target.Column, _ = strconv.Atoi(suffix[2])
+		}
+	}
+	if err != nil || !filepath.IsAbs(resolved) || !nativeTerminalLocalPath(resolved) {
+		return target, unavailable
+	}
+	info, err := os.Stat(resolved)
+	if err != nil || !info.IsDir() && !info.Mode().IsRegular() {
+		return target, unavailable
+	}
+	target.Path, target.Kind = resolved, "file"
+	if info.IsDir() {
+		target.Kind = "directory"
+	}
+	for _, path := range []string{value, resolved} {
+		if terminalLinkNeedsReveal(path) || info.Mode().IsRegular() && info.Mode().Perm()&0111 != 0 {
+			target.Kind = "reveal"
+		}
+	}
+	return target, nil
+}
+
+func terminalLinkNeedsReveal(path string) bool {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".app", ".appimage", ".bat", ".cmd", ".command", ".com", ".desktop", ".exe", ".fish", ".hta", ".jar", ".js", ".jse", ".lnk", ".msi", ".pkg", ".pl", ".ps1", ".py", ".rb", ".reg", ".scpt", ".sh", ".url", ".vbs", ".webloc", ".workflow", ".wsf", ".zsh":
+		return true
+	default:
+		return false
+	}
+}

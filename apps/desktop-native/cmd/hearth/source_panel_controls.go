@@ -1,0 +1,448 @@
+package main
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/JonZhang3/hearth/apps/desktop-native/internal/icons"
+	u "github.com/JonZhang3/hearth/apps/desktop-native/internal/ui"
+	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/egoist/mygo/i18n"
+	n "github.com/egoist/mygo/ui"
+)
+
+func (d *desktop) sourceIcon(ctx *n.Context, label, icon string, disabled bool) n.Element {
+	t := d.theme
+	return t.Tooltip(ctx, t.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "icon-sm", Disabled: disabled, Children: func() { n.Icon(ctx, icons.Get(icon, false)).Size(16, 16) }}).FocusRingOffset(-2), label)
+}
+
+func (d *desktop) sourceSummary(ctx *n.Context, s *sourceWorkspace) {
+	t, tr, r := d.theme, d.tr, &s.refs
+	d.loadSourceBranches(s)
+	d.loadSourceRemotes(s)
+	d.loadSourceSettings()
+	if r.comparisonTarget == "" {
+		preferred := d.data.Session.Sidebar.SourceControl.TargetBranch
+		if preferred == nil {
+			for _, remote := range r.remotes {
+				if remote.HeadBranch != nil && (preferred == nil || remote.Name == "origin") {
+					name := remote.Name + "/" + *remote.HeadBranch
+					preferred = &name
+				}
+			}
+		}
+		for _, choice := range r.branches {
+			if (preferred != nil && (choice.Name == *preferred || choice.FullName == *preferred)) ||
+				preferred == nil && s.status.Upstream != nil && choice.Name == *s.status.Upstream {
+				r.comparisonTarget = choice.FullName
+				d.loadSourceComparison(s, choice.FullName)
+				break
+			}
+		}
+	}
+	tokens := t.Tokens
+	branch := tr.SourceControlDetachedHead()
+	if s.status.Branch != nil {
+		branch = *s.status.Branch
+	} else if s.status.Head != nil {
+		branch = (*s.status.Head)[:min(8, len(*s.status.Head))]
+	}
+	row := n.Row(ctx).FillWidth().Height(36).Shrink(0).PaddingX(8).Gap(8).AlignItems(n.Center).
+		BorderWidth(0, 0, 1, 0).BorderColor(tokens.Color("edge"))
+	row.Children(func() {
+		refs := n.Row(ctx).Grow(1).MinWidth(0).FillHeight().Gap(8).AlignItems(n.Center)
+		revealed := refs.Hovered() || refs.FocusWithin() || r.comparisonOpen || !ctx.Preferences().Hover()
+		refs.Children(func() {
+			n.Icon(ctx, icons.Get("GitCompareIcon", false)).Size(16, 16).Shrink(0).TextColor(tokens.Color("muted-foreground"))
+			current := n.Text(ctx, branch).SingleLine().MinWidth(0).Focusable()
+			t.Tooltip(ctx, current, branch)
+			if revealed {
+				current.MaxWidth(max(32, refs.Bounds().W*.4))
+			}
+			target := tr.SourceControlSelectTarget()
+			for _, choice := range r.branches {
+				if choice.FullName == r.comparisonTarget {
+					target = choice.Name
+					break
+				}
+			}
+			if r.comparisonTarget != "" && target == tr.SourceControlSelectTarget() {
+				target = r.comparisonTarget
+			}
+			reveal := n.Row(ctx).Gap(4).MinWidth(0).AlignItems(n.Center).Clip()
+			phase := float32(0)
+			if revealed {
+				phase = 1
+			}
+			duration := 150 * time.Millisecond
+			if revealed {
+				duration = 200 * time.Millisecond
+			}
+			alpha := reveal.AnimateTo("comparison-reveal", phase, n.Animation{Duration: duration, Ease: n.CubicBezier(.2, 0, 0, 1)})
+			reveal.MaxWidth(max(0, refs.Bounds().W-32) * alpha).Opacity(alpha).AccessHidden(!revealed).IgnoreInput(!revealed)
+			reveal.Children(func() {
+				n.Icon(ctx, icons.Get("ArrowRight01Icon", false)).Size(14, 14).Shrink(0).TextColor(tokens.Color("muted-foreground"))
+				trigger := t.Button(ctx, u.ButtonOptions{Label: tr.SourceControlSelectTarget(), Variant: u.ButtonGhost, Size: "sm", Popup: n.PopupDialog, Expanded: r.comparisonOpen, Children: func() {
+					n.Text(ctx, target).SingleLine().MinWidth(0).FontWeight(400)
+					n.Icon(ctx, icons.Get("ArrowDown01Icon", false)).Size(14, 14).Shrink(0).TextColor(tokens.Color("muted-foreground"))
+				}}).PaddingX(6).MinWidth(0)
+				if trigger.Clicked() {
+					r.comparisonOpen = !r.comparisonOpen
+					r.comparisonQuery = ""
+				}
+				t.MorphPopover(ctx, &r.comparisonPopup, trigger, &r.comparisonOpen, 384, tr.SourceControlSelectTarget(), func() {
+					items := make([]u.CommandItem, 0, min(200, len(r.branches)))
+					query := strings.ToLower(strings.TrimSpace(r.comparisonQuery))
+					seen := map[string]bool{}
+					for _, choice := range r.branches {
+						if len(items) == 200 {
+							break
+						}
+						if seen[choice.Name] || !strings.Contains(strings.ToLower(choice.Name+" "+choice.FullName), query) ||
+							choice.Kind == "remote" && strings.HasSuffix(choice.FullName, "/HEAD") {
+							continue
+						}
+						seen[choice.Name] = true
+						group := tr.SourceControlLocalBranches()
+						if choice.Kind == "remote" {
+							group = tr.SourceControlRemoteBranches()
+						}
+						items = append(items, u.CommandItem{ID: choice.FullName, Value: choice.Name, Label: choice.Name, Group: group, Content: func() {
+							n.Text(ctx, choice.Name).Grow(1).MinWidth(0).SingleLine()
+							if choice.FullName == r.comparisonTarget {
+								n.Icon(ctx, icons.Get("Tick02Icon", false)).Size(14, 14).Shrink(0)
+							}
+						}})
+					}
+					label := tr.SourceControlHistoryRefSearch()
+					if next := t.Command(ctx, &r.comparisonCommand, &r.comparisonQuery, items, u.CommandOptions{Label: label, Placeholder: label, Empty: tr.SourceControlHistoryNoRefs(), MaxHeight: 320, Loop: true, NoFilter: true}); next != "" && r.comparisonOpen {
+						d.selectSourceComparison(s, next)
+						r.comparisonOpen = false
+					}
+				})
+			})
+		})
+		if cmp := r.comparison; cmp != nil {
+			type metric struct{ value, color string }
+			var metrics []metric
+			if cmp.Ahead > 0 {
+				metrics = append(metrics, metric{fmt.Sprintf("↑%d", cmp.Ahead), "muted-foreground"})
+			}
+			if cmp.Behind > 0 {
+				metrics = append(metrics, metric{fmt.Sprintf("↓%d", cmp.Behind), "muted-foreground"})
+			}
+			if stats := cmp.LineStats; stats != nil {
+				if stats.Additions > 0 {
+					metrics = append(metrics, metric{fmt.Sprintf("+%d", stats.Additions), "git-added"})
+				}
+				if stats.Deletions > 0 {
+					metrics = append(metrics, metric{fmt.Sprintf("−%d", stats.Deletions), "git-deleted"})
+				}
+			}
+			if len(metrics) > 0 {
+				n.Row(ctx).Shrink(0).Gap(6).AlignItems(n.Center).Children(func() {
+					for _, metric := range metrics {
+						n.Text(ctx, metric.value).SingleLine().FontSize(t.UIFontSize - 2).FontFeatures("tnum").TextColor(tokens.Color(metric.color))
+					}
+				})
+			}
+		}
+	})
+}
+
+func (d *desktop) selectSourceComparison(s *sourceWorkspace, target string) {
+	if target == s.refs.comparisonTarget {
+		return
+	}
+	s.refs.comparisonTarget, s.refs.comparison = target, nil
+	d.sourcePrefs(s, func(p *c.WorkspaceSourceControlState) { p.TargetBranch = &target })
+	d.loadSourceComparison(s, target)
+}
+
+func (d *desktop) sourceChangeMenu(ctx *n.Context, s *sourceWorkspace) {
+	t, tr := d.theme, d.tr
+	p := d.data.Session.Sidebar.SourceControl
+	button := d.sourceIcon(ctx, tr.SourceControlMoreActions(), "MoreHorizontalIcon", false)
+	menu := n.Local(button, "source-change-menu", func() u.ContextMenuState { return u.ContextMenuState{} })
+	switch t.ContextMenu(ctx, menu, button, []u.ContextMenuAction{
+		{ID: "tree", Label: tr.SourceControlTreeView(), Icon: "FolderTreeIcon", Checked: new(p.ViewMode == "tree")},
+		{ID: "list", Label: tr.SourceControlListView(), Icon: "ListIcon", Checked: new(p.ViewMode == "list")},
+		{ID: "refresh", Label: tr.CommonRefresh(), Icon: "Refresh01Icon", Disabled: s.loading || s.busy},
+		{ID: "stage", Label: tr.SourceControlStageAllChanges(), Icon: "Add01Icon", Disabled: s.busy || len(s.status.Entries) == 0},
+		{ID: "unstage", Label: tr.SourceControlUnstageChanges(), Icon: "MinusSignIcon", Disabled: s.busy || !sourceHasArea(s, "staged")},
+		{ID: "discard", Label: tr.SourceControlDiscardAllChanges(), Icon: "Delete02Icon", Disabled: s.busy || !sourceHasArea(s, "unstaged") && !sourceHasArea(s, "untracked"), Destructive: true},
+	}) {
+	case "tree":
+		d.sourcePrefs(s, func(p *c.WorkspaceSourceControlState) { p.ViewMode = "tree" })
+	case "list":
+		d.sourcePrefs(s, func(p *c.WorkspaceSourceControlState) { p.ViewMode = "list" })
+	case "refresh":
+		s.failure = ""
+		clear(s.refs.loaded)
+		d.reloadSourceStatus(s)
+	case "stage":
+		d.sourceAction(s, "git.change", c.SourceControlRequest{Action: "stage-all"})
+	case "unstage":
+		d.sourceAction(s, "git.change", c.SourceControlRequest{Action: "unstage-all"})
+	case "discard":
+		entries := slices.DeleteFunc(slices.Clone(s.status.Entries), func(entry c.SourceControlChange) bool {
+			return entry.Area != "unstaged" && entry.Area != "untracked"
+		})
+		d.openSourceDiscard(s, tr.SourceControlDiscardAllChanges(), entries)
+	}
+}
+
+func sourceHasArea(s *sourceWorkspace, area string) bool {
+	return s.status != nil && slices.ContainsFunc(s.status.Entries, func(e c.SourceControlChange) bool { return e.Area == area })
+}
+
+func (d *desktop) sourceComposer(ctx *n.Context, s *sourceWorkspace) {
+	t, tr := d.theme, d.tr
+	busy := s.busy || s.statusFailure != ""
+	staged := sourceHasArea(s, "staged")
+	upstream := s.status.Upstream != nil
+	canWrite := !busy && s.status.Operation == "none"
+	hasMessage := strings.TrimSpace(s.message) != ""
+	hasRemote := len(s.refs.remotes) > 0
+	stage := !staged && !s.amend && len(s.status.Entries) > 0
+	push := !staged && !s.amend && !stage && upstream && s.status.Ahead > 0
+	publish := !staged && !s.amend && !stage && !upstream && hasRemote && s.status.Branch != nil && s.status.Head != nil
+	label, primaryIcon, disabled := tr.SourceControlCommit(), "GitCommitHorizontalIcon", !canWrite || !staged || !hasMessage
+	switch {
+	case s.amend:
+		label, disabled = tr.SourceControlAmendCommit(), !canWrite || s.status.Head == nil || !hasMessage
+	case stage:
+		label, primaryIcon, disabled = tr.SourceControlStageAll(), "Add01Icon", busy
+	case push:
+		label, primaryIcon, disabled = tr.SourceControlPush(), "CloudUploadIcon", !canWrite || s.status.Behind > 0
+	case publish:
+		label, primaryIcon, disabled = tr.SourceControlPublishBranch(), "CloudPublishIcon", !canWrite
+	}
+	n.Column(ctx).Padding(8).FillWidth().Gap(8).Children(func() {
+		d.sourceCommitMessageInput(ctx, s, &s.message, tr.SourceControlCommitPlaceholder(), tr.SourceControlCommitPlaceholder(), "auto",
+			len(s.status.Entries) == 0 && !(s.amend && s.status.Head != nil),
+			!s.busy && staged && !hasMessage && d.canGenerateSourceCommit())
+		t.ButtonGroup(ctx, label, false, func(group *u.ButtonGroupContent) {
+			primary := group.Button(u.ButtonOptions{Label: label, Variant: u.ButtonOutline, Size: "sm", Disabled: disabled, Children: func() {
+				n.Icon(ctx, icons.Get(primaryIcon, false)).Size(16, 16)
+				n.Text(ctx, label).SingleLine()
+			}}).Grow(1).MinWidth(0)
+			if disabled {
+				primary.TextColor(t.Tokens.Color("muted-foreground"))
+			}
+			if primary.Clicked() {
+				switch {
+				case push:
+					d.sourceAction(s, "git.remote", c.SourceControlRequest{Action: "push"})
+				case stage:
+					d.sourceAction(s, "git.change", c.SourceControlRequest{Action: "stage-all"})
+				case publish:
+					d.openSourcePublish(s)
+				default:
+					d.submitSourceCommit(s, false, "")
+				}
+			}
+			menu := &s.commitActionsMenu
+			menu.AlignEnd, menu.FitContent = true, true
+			button := group.Button(u.ButtonOptions{Label: tr.SourceControlMoreActions(), Variant: u.ButtonOutline, Size: "icon-sm", Popup: n.PopupMenu, Expanded: menu.Open, Children: func() {
+				n.Icon(ctx, icons.Get("ArrowDown01Icon", true)).Size(16, 16)
+			}})
+			t.Tooltip(ctx, button, tr.SourceControlMoreActions())
+			target := s.refs.comparisonTarget
+			hasTrackedChanges := staged || sourceHasArea(s, "unstaged") || sourceHasArea(s, "conflict")
+			hasPushSource := s.status.Branch != nil && s.status.Head != nil && hasRemote
+			action := t.ContextMenu(ctx, menu, button, []u.ContextMenuAction{
+				{ID: "all", Label: tr.SourceControlCommitAll(), Icon: "GitCommitHorizontalIcon", Hint: "add -A + commit", Disabled: !canWrite || !hasMessage || len(s.status.Entries) == 0},
+				{ID: "commit-push", Label: tr.SourceControlCommitPush(), Icon: "CloudUploadIcon", Hint: "commit + push", Disabled: !canWrite || !hasMessage || !staged || !upstream || s.status.Behind > 0},
+				{ID: "commit-sync", Label: tr.SourceControlCommitSync(), Icon: "CloudSyncIcon", Hint: "commit + pull + push", Disabled: !canWrite || !hasMessage || !staged || !upstream},
+				{},
+				{ID: "amend", Label: tr.SourceControlAmend(), Icon: "PencilEdit01Icon", Hint: "commit --amend", Checked: &s.amend, Disabled: !canWrite || s.status.Head == nil},
+				{ID: "signoff", Label: tr.SourceControlSignoff(), Icon: "SignatureIcon", Hint: "commit --signoff", Checked: &s.signoff, Disabled: !canWrite},
+				{},
+				{ID: "push", Label: tr.SourceControlPush(), Icon: "CloudUploadIcon", Hint: "push", Disabled: !canWrite || !upstream || s.status.Ahead == 0 || s.status.Behind > 0},
+				{ID: "force-push", Label: tr.SourceControlForcePush(), Icon: "ArrowUpDoubleIcon", Hint: "push --force-with-lease", Disabled: !canWrite || !upstream || s.status.Ahead == 0 && s.status.Behind == 0},
+				{ID: "create-pr", Label: tr.SourceControlCreatePr(), Icon: "GitPullRequestCreateIcon", Disabled: true},
+				{ID: "push-before-pr", Label: tr.SourceControlPushBeforePr(), Icon: "GitPullRequestCreateArrowIcon", Disabled: true},
+				{},
+				{ID: "pull", Label: tr.SourceControlPull(), Icon: "CloudDownloadIcon", Hint: "pull", Disabled: !canWrite || !upstream},
+				{ID: "fast-forward", Label: tr.SourceControlFastForward(), Icon: "GitFastForwardIcon", Hint: "pull --ff-only", Disabled: !canWrite || !upstream},
+				{ID: "sync", Label: tr.SourceControlSync(), Icon: "CloudSyncIcon", Hint: "pull + push", Disabled: !canWrite || !upstream},
+				{ID: "rebase", Label: tr.SourceControlRebaseFrom(target), Icon: "GitRebaseIcon", Hint: "rebase", Disabled: !canWrite || target == "" || hasTrackedChanges},
+				{ID: "fetch", Label: tr.SourceControlFetch(), Icon: "Download04Icon", Hint: "fetch --prune", Disabled: busy || !hasRemote},
+				{ID: "push-to", Label: tr.SourceControlPushTo(), Icon: "CloudUploadIcon", Hint: "push", Disabled: !canWrite || !hasPushSource},
+				{ID: "publish", Label: tr.SourceControlPublishBranch(), Icon: "CloudPublishIcon", Hint: "push --set-upstream", Disabled: !canWrite || !hasPushSource || upstream},
+			})
+			switch action {
+			case "all":
+				d.submitSourceCommit(s, true, "")
+			case "commit-push":
+				d.submitSourceCommit(s, false, "push")
+			case "commit-sync":
+				d.submitSourceCommit(s, false, "sync")
+			case "amend":
+				s.amend = !s.amend
+				s.generationRevision++
+			case "signoff":
+				s.signoff = !s.signoff
+			case "publish":
+				d.openSourcePublish(s)
+			case "push-to":
+				d.openSourcePushTo(s)
+			case "rebase":
+				d.sourceAction(s, "git.branch", c.SourceControlRequest{Action: action, Branch: target})
+			case "push", "force-push", "pull", "fast-forward", "sync", "fetch":
+				d.sourceAction(s, "git.remote", c.SourceControlRequest{Action: action})
+			}
+		}).FillWidth()
+	})
+}
+
+func (d *desktop) presentSourceRemoteSummary(s *sourceWorkspace, result *c.SourceControlRemoteSummary, fromCommit, refreshFailed bool) {
+	tr := d.tr
+	var title string
+	kind := u.ToastSuccess
+	var details []string
+	number := func(n int) string { return i18n.FormatNumber(tr.Locale, n, i18n.NumberOptions{}) }
+	switch result.Action {
+	case "fetch", "fetch-all":
+		switch {
+		case !result.Completed:
+			kind, title = u.ToastWarning, tr.SourceControlNotificationsFetchPartial()
+		case !result.Changed:
+			kind, title = u.ToastInfo, tr.SourceControlNotificationsFetchUnchanged()
+		default:
+			title = tr.SourceControlNotificationsFetchDone()
+		}
+		if count := result.UpdatedBranches; count > 0 {
+			details = append(details, tr.SourceControlNotificationsUpdatedBranches(count, number(count)))
+		}
+		if count := result.AddedBranches; count > 0 {
+			details = append(details, tr.SourceControlNotificationsAddedBranches(count, number(count)))
+		}
+		if count := result.RemovedBranches; count > 0 {
+			details = append(details, tr.SourceControlNotificationsRemovedBranches(count, number(count)))
+		}
+		if count := result.ChangedTags; count > 0 {
+			details = append(details, tr.SourceControlNotificationsChangedTags(count, number(count)))
+		}
+	case "sync":
+		switch {
+		case result.FailedPhase == "push":
+			kind, title = u.ToastError, tr.SourceControlNotificationsPullDonePushFailed()
+			if fromCommit {
+				title = tr.SourceControlCommitSucceededPushFailed(title)
+			}
+		case !result.Changed:
+			kind, title = u.ToastInfo, tr.SourceControlNotificationsSyncUnchanged()
+		default:
+			title = tr.SourceControlNotificationsSyncDone()
+			details = append(details, tr.SourceControlNotificationsPulled(result.Pulled, number(result.Pulled)))
+			if result.Pushed > 0 {
+				details = append(details, tr.SourceControlNotificationsPushed(result.Pushed, number(result.Pushed)))
+			} else {
+				details = append(details, tr.SourceControlNotificationsNothingToPush())
+			}
+		}
+	case "pull", "fast-forward":
+		if result.Pulled > 0 {
+			title = tr.SourceControlNotificationsPulled(result.Pulled, number(result.Pulled))
+		} else {
+			kind, title = u.ToastInfo, tr.SourceControlNotificationsPullUnchanged()
+		}
+	}
+	if s.failure != "" {
+		details = append(details, s.failure)
+	}
+	if refreshFailed {
+		if kind == u.ToastSuccess || kind == u.ToastInfo {
+			kind = u.ToastWarning
+		}
+		details = append(details, tr.SourceControlNotificationsRefreshFailed())
+	}
+	if title != "" && d.toasts != nil {
+		d.toasts.Show(kind, title, u.ToastOptions{Description: strings.Join(details, " · ")})
+	}
+}
+
+func (d *desktop) applySourceRemoteChange(change *c.SourceControlRemoteChange) {
+	remap := map[string]*string{}
+	for _, entry := range change.Refs {
+		remap[entry.From] = entry.To
+	}
+	for _, id := range change.WorkspaceIDs {
+		if s := d.sourceControl.workspaces[id]; s != nil {
+			clear(s.refs.loaded)
+			s.refs.historySelection = nil
+			if target, ok := remap[s.refs.comparisonTarget]; ok {
+				s.refs.comparison = nil
+				s.refs.comparisonTarget = ""
+				if target != nil {
+					s.refs.comparisonTarget = *target
+					d.loadSourceComparison(s, *target)
+				}
+			}
+		}
+		if d.data.Session == nil || d.data.Session.WorkspaceID != id {
+			continue
+		}
+		next := *d.data.Session
+		p := &next.Sidebar.SourceControl
+		changed := false
+		if p.TargetBranch != nil {
+			if target, ok := remap[*p.TargetBranch]; ok {
+				p.TargetBranch = target
+				changed = true
+			}
+		}
+		if p.HistoryRefFilter.Mode == "custom" {
+			var refs []string
+			for _, ref := range p.HistoryRefFilter.Refs {
+				if target, ok := remap[ref]; ok {
+					changed = true
+					if target != nil {
+						refs = append(refs, *target)
+					}
+				} else {
+					refs = append(refs, ref)
+				}
+			}
+			if len(refs) == 0 {
+				p.HistoryRefFilter.Mode = "auto"
+			}
+			p.HistoryRefFilter.Refs = refs
+		}
+		next.Tabs = slices.Clone(next.Tabs)
+		for i, tab := range next.Tabs {
+			if diff, ok := tab.(*c.GitDiffTab); ok && diff.Source.Kind == "committed" {
+				if target, ok := remap[diff.Source.Target]; ok && target != nil {
+					copy := *diff
+					copy.Source.Target = *target
+					next.Tabs[i] = &copy
+					if view := d.sourceControl.diffs[diff.ID]; view != nil {
+						view.tab = &copy
+						d.reloadSourceDiff(view)
+					}
+					changed = true
+				}
+			}
+		}
+		if changed {
+			d.saveChatWorkspace(&next)
+		}
+	}
+}
+
+func (d *desktop) openSourcePublish(s *sourceWorkspace) {
+	tr := d.tr
+	if len(s.refs.remotes) == 1 {
+		d.sourceAction(s, "git.remote", c.SourceControlRequest{Action: "publish", Remote: s.refs.remotes[0].Name})
+		return
+	}
+	choices := make([]u.SelectOption, 0, len(s.refs.remotes))
+	for _, remote := range s.refs.remotes {
+		choices = append(choices, u.SelectOption{Value: remote.Name, Label: remote.Name})
+	}
+	d.setSourceRefDialog(&s.refs, sourceRefDialog{title: tr.SourceControlPublishRemote(), description: tr.SourceControlPublishRemoteDescription(), label: tr.SourceControlSelectPublishRemote(), choices: choices, method: "git.remote", request: c.SourceControlRequest{Action: "publish"}})
+}

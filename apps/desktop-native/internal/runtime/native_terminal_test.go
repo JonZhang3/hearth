@@ -1,0 +1,536 @@
+package runtime
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"image"
+	"image/png"
+	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"testing"
+	"time"
+
+	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/JonZhang3/hearth/internal/core"
+)
+
+func TestNativeTerminalLinkDoesNotOpenUnsafeTargets(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	target, err := parseNativeTerminalLink("main.go:42:3", dir)
+	if err != nil || target.Kind != "file" || target.Line != 42 || target.Column != 3 {
+		t.Fatalf("local source location lost: %#v, %v", target, err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "run.command"), []byte("#!/bin/sh"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	target, err = parseNativeTerminalLink("./run.command", dir)
+	if err != nil || target.Kind != "reveal" {
+		t.Fatalf("terminal link could execute a script: %#v, %v", target, err)
+	}
+	for _, value := range []string{"file://server/etc/passwd", "javascript:alert(1)", "https://user:secret@example.com"} {
+		if target, err = parseNativeTerminalLink(value, dir); err == nil {
+			t.Fatalf("unsafe target resolved: %#v", target)
+		}
+	}
+}
+
+func TestNativeTerminalExternalFileGrantStaysWithTheExactFileAndTab(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	path, sibling := filepath.Join(dir, "LICENSE"), filepath.Join(dir, "other")
+	for _, file := range []string{path, sibling} {
+		if err := os.WriteFile(file, []byte(filepath.Base(file)), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := &NativeTerminalService{}
+	input := c.NativeTerminalRequest{WorkspaceID: "workspace", FileTabID: "file-tab", ExpectedPath: path}
+	if _, err := s.handleTerminalLinkFile("nativeTerminal.link.read", input); err == nil {
+		t.Fatal("file tab could read a restored path without an explicit Terminal open")
+	}
+	if target, err := parseNativeTerminalLink("LICENSE", dir); err != nil || target.Path != path {
+		t.Fatalf("the extensionless file did not resolve under the current directory: %v, %v", target, err)
+	}
+	if err := s.grantTerminalLinkFile(input.WorkspaceID, input.FileTabID, path); err != nil {
+		t.Fatal(err)
+	}
+	result, err := s.handleTerminalLinkFile("nativeTerminal.link.read", input)
+	if err != nil || result.(*c.FileReadResult).Content != "LICENSE" {
+		t.Fatalf("the authorized tab could not display the file: %v", err)
+	}
+	other := input
+	other.ExpectedPath = sibling
+	if _, err := s.handleTerminalLinkFile("nativeTerminal.link.read", other); err == nil {
+		t.Fatal("a file grant allowed reading a sibling file")
+	}
+	if _, err := s.handleTerminalLinkFile("nativeTerminal.link.close", input); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.handleTerminalLinkFile("nativeTerminal.link.read", input); err == nil {
+		t.Fatal("closing the tab retained file access")
+	}
+	if err := s.grantTerminalLinkFile(input.WorkspaceID, input.FileTabID, path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(sibling, path); err != nil {
+		t.Skipf("symbolic links unavailable: %v", err)
+	}
+	if _, err := s.handleTerminalLinkFile("nativeTerminal.link.read", input); err == nil {
+		t.Fatal("a retargeted symlink redirected the existing file grant")
+	}
+}
+
+func TestNativeTerminalFrameDeliversFinalBytesBeforeExit(t *testing.T) {
+	data := bytes.Repeat([]byte("0123456789\x1b[31m"), 55000)
+	state := NativeTerminalFrameState{pending: c.NativeTerminalFrame{Data: data, Rows: 31, Cols: 90, Exited: true, ExitCode: 7}}
+	var received []byte
+	for len(state.pending.Data) > 0 {
+		next := state.next()
+		received = append(received, next.Data...)
+		if len(received) < len(data) && next.Exited {
+			t.Fatal("desktop would stop reading before final PTY output")
+		}
+		if len(received) == len(data) && (!next.Exited || next.ExitCode != 7) {
+			t.Fatal("the final frame lost the process exit status")
+		}
+	}
+	if !bytes.Equal(received, data) {
+		t.Fatal("framing lost or reordered bytes")
+	}
+}
+
+// Closing or changing the view must preserve running Provider work until
+// confirmed. Application shutdown must wait for both original PTYs to exit.
+func TestNativeTerminalReattachAndShutdownRetainProcessOwnership(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Getenv("MYGO_GHOSTTY_VT") == "" {
+		t.Skip("requires a Unix PTY and MYGO_GHOSTTY_VT pointing to the bundled library")
+	}
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("SHELL", "/bin/sh")
+	t.Setenv("NO_COLOR", "1")
+	t.Setenv("TERM", "dumb")
+	t.Setenv("COLORTERM", "")
+	t.Setenv("TEST_PROVIDER_ENV_SOURCE", "isolated-provider-value")
+	binary := filepath.Join(dir, "provider")
+	if err := os.WriteFile(binary, []byte(`#!/bin/sh
+trap '' HUP
+[ "$1" != --session ] || printf 'resumed:%s\n' "${2##*/}"
+printf '\033[?2004hprovider-ready\n'
+if [ "${2##*/}" = second.jsonl ]; then
+  [ "$TEST_PROVIDER_ONLY" = isolated-provider-value ] || exit 3
+  IFS= read -r line
+  [ "$line" = leave-agent ] || exit 4
+  exit 7
+fi
+exec /bin/sleep 60
+`), 0700); err != nil {
+		t.Fatal(err)
+	}
+	store, dbPath := sqliteFixture(t)
+	seedSQLiteWorkspaces(t, store)
+	sqliteExec(t, store, "DELETE FROM project_host_bindings WHERE id = 'binding'")
+	const created = "2026-01-01T00:00:00.000Z"
+	if _, err := store.SaveProjectHostBinding(c.ProjectHostBinding{
+		ID: "binding", ProjectID: "project", Host: c.ExecutionHost{Kind: "local"},
+		RootPath: dir, VCS: "git", State: "ready", PathFlavor: "posix", CreatedAt: created, UpdatedAt: created,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	sqliteExec(t, store, "INSERT INTO workspaces(id,project_id,binding_id,path,is_main_worktree,availability) VALUES ('terminal-test','project','binding',?,1,'available')", dir)
+	providerID := "test-pi"
+	if err := store.UpsertProvider(c.ProviderInstanceConfig{
+		InstanceID: providerID, Kind: "pi", Enabled: true, BinaryPath: binary, DisplayName: "Pi",
+		LaunchArgs: []string{}, EnvironmentVariables: json.RawMessage(`{"TEST_PROVIDER_ONLY":"TEST_PROVIDER_ENV_SOURCE"}`),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	session, err := core.CreateWorkspaceSession("terminal-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tabs := []string{"first", "second"}
+	for _, id := range tabs {
+		tab := &c.TerminalTab{
+			WorkspaceTabBase: c.WorkspaceTabBase{ID: id, Kind: "terminal", Title: id, Status: "ready", CreatedAt: created},
+			ActivePaneID:     id,
+			Layout:           c.TerminalLayoutNode{Kind: "leaf", PaneID: id},
+			Panes:            []c.TerminalPaneConfig{{ID: id, Target: c.TerminalExecutionTarget{Kind: "local"}, Cwd: c.TerminalCwd{Kind: "workspace"}, ProviderInstanceID: &providerID, CreatedAt: created}},
+		}
+		session, err = core.InsertWorkspaceSidebarTab(session, tab)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.SaveWorkspaceSessions([]*c.WorkspaceSession{session}); err != nil {
+		t.Fatal(err)
+	}
+	snapshots, err := NewSessionSnapshotStore(store, func(err error) { t.Error(err) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := snapshots.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	service := NewNativeTerminalService(store, snapshots, &RetiredTerminalTabs{})
+	hooks, err := NewNativeAgentHooks(filepath.Join(dir, "hooks"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(hooks.Close)
+	if err := hooks.SetEnabled(t.Context(), true); err != nil {
+		t.Fatal(err)
+	}
+	service.AttachAgentHooks(hooks)
+	resources := NewWorkspaceResources()
+	queue := &KeyedOperationQueue{}
+	service.AttachWorkspaceResources(resources, queue)
+	removal := NewProjectRemoval(store, snapshots, resources, queue)
+	t.Cleanup(service.Close)
+	ctx := t.Context()
+	call := func(ctx context.Context, method string, request c.NativeTerminalRequest) (any, error) {
+		t.Helper()
+		params, err := json.Marshal(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return service.Handle(ctx, c.Request{Method: "nativeTerminal." + method, Params: params})
+	}
+	var panes []*nativeTerminalPane
+	for _, id := range tabs {
+		req := c.NativeTerminalRequest{WorkspaceID: session.WorkspaceID, TabID: id, PaneID: id, StreamID: "old"}
+		if _, err = call(ctx, "attach", req); err != nil {
+			t.Fatal(err)
+		}
+		inspection, err := removal.Handle(ctx, c.Request{Method: "project.remove.inspect", Params: json.RawMessage(`{"projectId":"project"}`)})
+		if err != nil || !slices.Contains(inspection.(*c.ProjectRemoveInspection).Blockers, "running-terminal") {
+			t.Fatalf("Project removal did not see the attached PTY: %v %v", inspection, err)
+		}
+		if _, err := removal.Handle(ctx, c.Request{Method: "project.remove", Params: json.RawMessage(`{"projectId":"project"}`)}); err == nil {
+			t.Fatal("Project removal proceeded with a live PTY")
+		}
+		pane := service.panes[nativeTerminalKey{session.WorkspaceID, id, id}]
+		panes = append(panes, pane)
+		deadline := time.Now().Add(5 * time.Second)
+		for !bytes.Contains(pane.term.Snapshot(), []byte("provider-ready")) {
+			if time.Now().After(deadline) {
+				t.Fatal("Provider PTY did not start")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		pid := pane.term.ProcessID()
+		title := "Conversation in " + id
+		sessionFile := filepath.Join(dir, ".pi", "agent", "sessions", id+".jsonl")
+		if err := os.MkdirAll(filepath.Dir(sessionFile), 0700); err != nil {
+			t.Fatal(err)
+		}
+		transcript, err := json.Marshal(map[string]string{"type": "session", "id": id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(sessionFile, transcript, 0600); err != nil {
+			t.Fatal(err)
+		}
+		body, err := json.Marshal(map[string]string{"eventName": "session_start", "session_id": id, "session_title": title, "session_file": sessionFile})
+		if err != nil {
+			t.Fatal(err)
+		}
+		event, err := http.NewRequestWithContext(ctx, http.MethodPost, hooks.endpoint+"/hook/pi", bytes.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		event.Header.Set("X-Hearth-Agent-Session-Token", pane.activityHookToken())
+		response, err := http.DefaultClient.Do(event)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = response.Body.Close()
+		if response.StatusCode != http.StatusNoContent {
+			t.Fatalf("Provider title hook returned %d", response.StatusCode)
+		}
+		if id == tabs[0] {
+			var screenshot bytes.Buffer
+			if err := png.Encode(&screenshot, image.NewRGBA(image.Rect(0, 0, 1, 1))); err != nil {
+				t.Fatal(err)
+			}
+			annotation := req
+			annotation.Annotation = &c.NativeTerminalAnnotation{
+				Prompt: "Review [[SCREENSHOT_1]]", Screenshots: [][]byte{screenshot.Bytes()},
+			}
+			if accepted, err := call(ctx, "stageAnnotation", annotation); err != nil || accepted != true {
+				t.Fatalf("ready Provider rejected Browser feedback: %v, %v", accepted, err)
+			}
+		}
+		closeResult, err := call(ctx, "close", req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if guard := closeResult.(c.NativeTerminalCloseResult); len(guard.Processes) != 1 {
+			t.Fatal("closing a directly launched Provider skipped confirmation")
+		}
+		req.StreamID = "new"
+		if _, err = call(ctx, "attach", req); err != nil {
+			t.Fatal(err)
+		}
+		result, err := call(ctx, "frame", req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		current := service.panes[nativeTerminalKey{session.WorkspaceID, id, id}]
+		frame := result.(c.NativeTerminalFrame)
+		if frame.AgentTitle != title {
+			t.Fatalf("reattachment lost the Provider session title: %q", frame.AgentTitle)
+		}
+		if pid == 0 || current.term.ProcessID() != pid || current.provider != providerID || frame.Exited || frame.ReturnedToShell || !bytes.Contains(frame.Data, []byte("provider-ready")) {
+			t.Fatal("reattachment lost the original Provider process or its screen")
+		}
+		req.StreamID = "old"
+		req.Data = []byte("stale input")
+		if _, err = call(ctx, "input", req); err == nil {
+			t.Fatal("superseded view can still write to the Provider")
+		}
+	}
+	short, cancel := context.WithTimeout(ctx, 25*time.Millisecond)
+	defer cancel()
+	if _, err = call(short, "shutdown", c.NativeTerminalRequest{}); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("shutdown returned before the running processes exited: %v", err)
+	}
+	retry, cancelRetry := context.WithTimeout(ctx, 10*time.Second)
+	defer cancelRetry()
+	if _, err = call(retry, "shutdown", c.NativeTerminalRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, pane := range panes {
+		select {
+		case <-pane.term.Done():
+		default:
+			t.Fatal("shutdown retry returned with a Provider PTY still running")
+		}
+	}
+	req := c.NativeTerminalRequest{WorkspaceID: session.WorkspaceID, TabID: tabs[0], PaneID: tabs[0], StreamID: "late"}
+	if _, err = call(ctx, "attach", req); err == nil {
+		t.Fatal("a late view can restart a PTY during shutdown")
+	}
+	restored, err := snapshots.GetWorkspace(session.WorkspaceID)
+	if err != nil || len(restored.Tabs) != len(tabs) {
+		t.Fatalf("application shutdown removed restorable tabs: %v, %v", restored, err)
+	}
+	if err := snapshots.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := OpenSQLiteStorage(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = reopened.Close() })
+	newSnapshots, err := NewSessionSnapshotStore(reopened, func(err error) { t.Error(err) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = newSnapshots.Close() })
+	service = NewNativeTerminalService(reopened, newSnapshots, &RetiredTerminalTabs{})
+	t.Cleanup(service.Close)
+	if _, err := call(ctx, "attach", req); err != nil {
+		t.Fatal(err)
+	}
+	external, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	external = filepath.Join(external, "LICENSE")
+	if err := os.WriteFile(external, []byte("external license"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	externalRequest := req
+	externalRequest.Link, externalRequest.ExpectedPath, externalRequest.FileTabID = external, external, "external-file-tab"
+	if resolved, err := call(ctx, "link", externalRequest); err != nil || resolved.(c.NativeTerminalLink).WorkspaceID != "" {
+		t.Fatalf("the Terminal did not resolve the external target: %v, %v", resolved, err)
+	}
+	if _, err := call(ctx, "link.open", externalRequest); err != nil {
+		t.Fatal(err)
+	}
+	key := nativeTerminalKey{session.WorkspaceID, tabs[0], tabs[0]}
+	pane := service.panes[key]
+	deadline := time.Now().Add(5 * time.Second)
+	for !bytes.Contains(pane.term.Snapshot(), []byte("resumed:"+tabs[0]+".jsonl")) {
+		if time.Now().After(deadline) {
+			t.Fatal("new Runtime did not resume the pane's original Provider session")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	req.ConfirmedRunningProcess = true
+	if _, err := call(ctx, "close", req); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-pane.term.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("closing the restored terminal left its PTY running")
+	}
+	if record, err := reopened.terminalRecovery(ctx, key); err != nil || record != nil {
+		t.Fatalf("closed Terminal retained recovery: %v %v", record != nil, err)
+	}
+	if result, err := call(ctx, "link.read", externalRequest); err != nil || result.(*c.FileReadResult).Content != "external license" {
+		t.Fatalf("closing the source Terminal invalidated the open file tab: %v", err)
+	}
+	if record, err := reopened.terminalRecovery(ctx, nativeTerminalKey{session.WorkspaceID, tabs[1], tabs[1]}); err != nil || record == nil || record.session != tabs[1] {
+		t.Fatalf("closing one Terminal lost another pane's recovery: %v", err)
+	}
+
+	req = c.NativeTerminalRequest{WorkspaceID: session.WorkspaceID, TabID: tabs[1], PaneID: tabs[1], StreamID: "fallback"}
+	if _, err := call(ctx, "attach", req); err != nil {
+		t.Fatal(err)
+	}
+	key = nativeTerminalKey{session.WorkspaceID, tabs[1], tabs[1]}
+	pane = service.panes[key]
+	waitForOutput := func(pane *nativeTerminalPane, output string) {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for !bytes.Contains(pane.term.Snapshot(), []byte(output)) {
+			if time.Now().After(deadline) {
+				t.Fatalf("PTY never displayed %q", output)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	waitForOutput(pane, "resumed:second.jsonl")
+	staleWorkspace, err := newSnapshots.GetWorkspace(session.WorkspaceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid := pane.term.ProcessID()
+	req.Data = []byte("leave-agent\n")
+	if _, err := call(ctx, "input", req); err != nil {
+		t.Fatal(err)
+	}
+	waitForOutput(pane, "agent process ended (7)")
+	req.Data = []byte("printf '%s:%s:%s:%s\\n' shell-ok \"${TEST_PROVIDER_ONLY-unset}\" \"${NO_COLOR-unset}\" \"$TERM/$COLORTERM\"\n")
+	if _, err := call(ctx, "input", req); err != nil {
+		t.Fatal(err)
+	}
+	waitForOutput(pane, "shell-ok:unset:unset:xterm-256color/truecolor")
+	deadline = time.Now().Add(5 * time.Second)
+	for {
+		record, err := reopened.terminalRecovery(ctx, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if record == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("an exited Provider still had a session to resume")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	result, err := call(ctx, "frame", req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	frame := result.(c.NativeTerminalFrame)
+	if pane.term.ProcessID() != pid || frame.Exited || !frame.ReturnedToShell {
+		t.Fatal("falling back to the login shell replaced or disconnected the PTY")
+	}
+	if _, err := newSnapshots.UpdateWorkspace(staleWorkspace); err != nil {
+		t.Fatal(err)
+	}
+	if err := newSnapshots.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := reopened.GetWorkspaceSession(session.WorkspaceID)
+	if err != nil || saved == nil {
+		t.Fatalf("could not reload the saved Shell tab: %v", err)
+	}
+	shellPersisted := false
+	for _, item := range saved.Tabs {
+		if tab, ok := item.(*c.TerminalTab); ok && tab.ID == req.TabID {
+			shellPersisted = tab.Panes[0].ProviderInstanceID == nil
+		}
+	}
+	if !shellPersisted {
+		t.Fatal("reloading the saved tab would relaunch the Provider after Shell handoff")
+	}
+	result, err = call(ctx, "close", req)
+	if err != nil || len(result.(c.NativeTerminalCloseResult).Processes) != 0 {
+		t.Fatalf("closing the idle login shell required Provider confirmation: %v, %v", result, err)
+	}
+
+	current, err := newSnapshots.GetWorkspace(session.WorkspaceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shell := &c.TerminalTab{
+		WorkspaceTabBase: c.WorkspaceTabBase{ID: "shell", Kind: "terminal", Title: "Shell", Status: "ready", CreatedAt: created},
+		ActivePaneID:     "shell", Layout: c.TerminalLayoutNode{Kind: "leaf", PaneID: "shell"},
+		Panes: []c.TerminalPaneConfig{{ID: "shell", Target: c.TerminalExecutionTarget{Kind: "local"}, Cwd: c.TerminalCwd{Kind: "workspace"}, CreatedAt: created}},
+	}
+	current, err = core.InsertWorkspaceSidebarTab(current, shell)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := newSnapshots.UpdateWorkspace(current); err != nil {
+		t.Fatal(err)
+	}
+	req.TabID, req.PaneID, req.StreamID = "shell", "shell", "ordinary"
+	if _, err := call(ctx, "attach", req); err != nil {
+		t.Fatal(err)
+	}
+	pane = service.panes[nativeTerminalKey{session.WorkspaceID, "shell", "shell"}]
+	req.Data = []byte("printf '%s:%s:%s\\n' manual-agent \"${NO_COLOR-unset}\" \"$TERM/$COLORTERM\"\n")
+	if _, err := call(ctx, "input", req); err != nil {
+		t.Fatal(err)
+	}
+	waitForOutput(pane, "manual-agent:unset:xterm-256color/truecolor")
+}
+
+func TestNativeTerminalResumeUsesExactProviderSession(t *testing.T) {
+	for _, tc := range []struct{ kind, flag string }{
+		{"codex", "resume"}, {"claude", "--resume"}, {"opencode", "--session"},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			record := nativeTerminalRecovery{kind: tc.kind, session: "chosen-session"}
+			args, err := record.resumeArgs("", "")
+			if err != nil || len(args) != 2 || args[0] != tc.flag || args[1] != record.session {
+				t.Fatalf("resume did not target the saved session: %q %v", args, err)
+			}
+			record.session = "--different-session"
+			if _, err := record.resumeArgs("", ""); err == nil {
+				t.Fatal("an option was accepted as a saved session ID")
+			}
+		})
+	}
+	t.Run("pi", func(t *testing.T) {
+		root := t.TempDir()
+		file := filepath.Join(root, "chosen.jsonl")
+		if err := os.WriteFile(file, []byte("{\"type\":\"session\",\"id\":\"chosen-session\"}\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		record := nativeTerminalRecovery{kind: "pi", session: "chosen-session", file: file}
+		args, err := record.resumeArgs(root, "")
+		if err != nil || len(args) != 2 || args[0] != "--session" || args[1] != file {
+			t.Fatalf("resume did not open the chosen Pi transcript: %q %v", args, err)
+		}
+		if _, err := record.resumeArgs(t.TempDir(), ""); err == nil {
+			t.Fatal("Pi recovery accepted a file outside the configured root")
+		}
+		record.session = "another-session"
+		if _, err := record.resumeArgs(root, ""); err == nil {
+			t.Fatal("Pi recovery accepted a transcript from another session")
+		}
+	})
+}

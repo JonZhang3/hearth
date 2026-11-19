@@ -1,0 +1,293 @@
+package runtimeclient
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/JonZhang3/hearth/internal/mcphost"
+	"github.com/google/uuid"
+	"io"
+	"os"
+	"os/exec"
+	"sync"
+	"time"
+)
+
+type reply struct {
+	response contracts.Response
+	err      error
+}
+
+// Client owns one supervised runtime and fails every pending call on disconnect.
+type Client struct {
+	supervisor   *clientSupervisor
+	cmd          *exec.Cmd
+	input        io.WriteCloser
+	writeGate    chan struct{}
+	stopped      chan struct{}
+	mu           sync.Mutex
+	pending      map[string]chan reply
+	closed       error
+	done         chan struct{}
+	closeOnce    sync.Once
+	eventWake    chan struct{}
+	eventQueue   []contracts.RuntimeEventEnvelope
+	listeners    []*eventListener
+	lastSequence uint64
+	hasSequence  bool
+	delivering   bool
+}
+
+func Start(executable string, args ...string) (*Client, error) {
+	return start(executable, nil, args...)
+}
+
+// StartWithMcpHost keeps storage and browser operations on a separate inherited pipe.
+func StartWithMcpHost(executable string, host func(string, string) (string, error), args ...string) (*Client, error) {
+	return start(executable, host, args...)
+}
+
+func start(executable string, host func(string, string) (string, error), args ...string) (*Client, error) {
+	cmd := exec.Command(executable, args...)
+	cmd.Stderr = os.Stderr
+	input, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, err
+	}
+	output, err := cmd.StdoutPipe()
+	if err != nil {
+		input.Close()
+		return nil, err
+	}
+	startChild := cmd.Start
+	if host != nil {
+		startChild = func() error {
+			childIn, hostOut, err := os.Pipe()
+			if err != nil {
+				return err
+			}
+			defer childIn.Close()
+			hostIn, childOut, err := os.Pipe()
+			if err != nil {
+				_ = hostOut.Close()
+				return err
+			}
+			defer childOut.Close()
+			if err := attachMcpHost(cmd, childIn, childOut); err != nil {
+				_ = hostIn.Close()
+				_ = hostOut.Close()
+				return err
+			}
+			if err := cmd.Start(); err != nil {
+				_ = hostIn.Close()
+				_ = hostOut.Close()
+				return err
+			}
+			go mcphost.Serve(hostIn, hostOut, host)
+			return nil
+		}
+	}
+	if err = startChild(); err != nil {
+		input.Close()
+		output.Close()
+		return nil, err
+	}
+	c := &Client{cmd: cmd, input: input, pending: make(map[string]chan reply), done: make(chan struct{}), stopped: make(chan struct{}), writeGate: make(chan struct{}, 1)}
+	c.writeGate <- struct{}{}
+	c.eventWake = make(chan struct{}, 1)
+	go c.dispatchEvents()
+	go func() {
+		err := c.read(output)
+		if err != nil {
+			_ = cmd.Process.Kill()
+		}
+		waitErr := cmd.Wait()
+		if err == nil {
+			err = waitErr
+		}
+		if err == nil {
+			err = io.EOF
+		}
+		c.fail(err)
+		close(c.done)
+	}()
+	return c, nil
+}
+
+func (c *Client) read(output io.Reader) error {
+	s := bufio.NewScanner(output)
+	s.Buffer(make([]byte, 4096), contracts.MaxRPCFrameBytes)
+	for s.Scan() {
+		var response contracts.Response
+		if err := json.Unmarshal(s.Bytes(), &response); err != nil {
+			return err
+		}
+		if response.Kind == "event" {
+			// The original client ignores invalid/unknown event payloads and stale
+			// sequence numbers without breaking otherwise valid response correlation.
+			if event, err := contracts.ParseRuntimeEventEnvelope(s.Bytes()); err == nil {
+				c.enqueueEvent(event)
+			}
+			continue
+		}
+		if response.Kind != "response" || response.ID == "" || (!response.OK && response.Error == nil) {
+			return errors.New("invalid runtime response")
+		}
+		c.mu.Lock()
+		ch := c.pending[response.ID]
+		delete(c.pending, response.ID)
+		c.mu.Unlock()
+		if ch != nil {
+			ch <- reply{response: response}
+		}
+	}
+	return s.Err()
+}
+
+func (c *Client) fail(err error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed != nil {
+		return
+	}
+	c.closed = err
+	c.eventQueue = nil
+	c.listeners = nil
+	close(c.stopped)
+	_ = c.input.Close()
+	for id, ch := range c.pending {
+		ch <- reply{err: err}
+		delete(c.pending, id)
+	}
+}
+
+func (c *Client) Request(ctx context.Context, method string, params any, result any) error {
+	wait, err := c.beginRequest(ctx, method, params)
+	if err != nil {
+		return err
+	}
+	return wait(result)
+}
+
+// beginRequest writes the frame before returning a single-use response waiter.
+// Internal callers must always invoke the waiter, including for fire-and-forget
+// notifications, so pending ownership is released on response or cancellation.
+func (c *Client) beginRequest(ctx context.Context, method string, params any) (func(any) error, error) {
+	return c.beginHostRequest(ctx, method, params, nil)
+}
+
+func (c *Client) beginHostRequest(ctx context.Context, method string, params any, host json.RawMessage) (func(any) error, error) {
+	if c.supervisor != nil {
+		current, err := c.supervisor.connection.Require(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return current.beginHostRequest(ctx, method, params, host)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	payload, err := json.Marshal(params)
+	if err != nil {
+		return nil, err
+	}
+	// IDs also own durable SSH receipts and must remain unique after restart.
+	id := uuid.NewString()
+	ch := make(chan reply, 1)
+	c.mu.Lock()
+	if c.closed != nil {
+		err = c.closed
+		c.mu.Unlock()
+		return nil, err
+	}
+	c.pending[id] = ch
+	c.mu.Unlock()
+
+	if err = c.write(ctx, contracts.Request{Kind: "request", ID: id, Method: method, Params: payload, Host: host}); err != nil {
+		c.mu.Lock()
+		delete(c.pending, id)
+		c.mu.Unlock()
+		return nil, err
+	}
+	return func(result any) error {
+		defer func() { c.mu.Lock(); delete(c.pending, id); c.mu.Unlock() }()
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case answer := <-ch:
+			if answer.err != nil {
+				return answer.err
+			}
+			if !answer.response.OK {
+				return answer.response.Error
+			}
+			if result == nil {
+				return nil
+			}
+			if err := json.Unmarshal(answer.response.Result, result); err != nil {
+				return fmt.Errorf("%s result: %w", method, err)
+			}
+			return nil
+		}
+	}, nil
+}
+
+// write keeps cancellation responsive even when a child stops reading stdin.
+// A partially written frame cannot be retried safely: interrupting that write
+// closes the transport and fails every caller instead of sending corrupt JSONL.
+func (c *Client) write(ctx context.Context, request contracts.Request) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-c.stopped:
+		return errors.New("runtime transport closed")
+	case <-c.writeGate:
+	}
+	if err := ctx.Err(); err != nil {
+		c.writeGate <- struct{}{}
+		return err
+	}
+	done := make(chan error, 1)
+	go func() {
+		err := json.NewEncoder(c.input).Encode(request)
+		c.writeGate <- struct{}{}
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			c.fail(err)
+		}
+		return err
+	case <-ctx.Done():
+		c.fail(fmt.Errorf("runtime write interrupted: %w", ctx.Err()))
+		return ctx.Err()
+	case <-c.stopped:
+		return errors.New("runtime transport closed")
+	}
+}
+
+// Close requests EOF shutdown and bounds teardown if the child stops responding.
+func (c *Client) Close() {
+	if c.supervisor != nil {
+		c.closeOnce.Do(func() {
+			c.supervisor.connection.Close()
+			close(c.stopped)
+			<-c.done
+		})
+		return
+	}
+	c.closeOnce.Do(func() {
+		c.fail(errors.New("runtime client closed"))
+		_ = c.input.Close()
+		select {
+		case <-c.done:
+		case <-time.After(3 * time.Second):
+			_ = c.cmd.Process.Kill()
+			<-c.done
+		}
+	})
+}

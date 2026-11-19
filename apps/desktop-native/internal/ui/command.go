@@ -1,0 +1,292 @@
+package ui
+
+import (
+	"cmp"
+	"slices"
+	"strings"
+	"unicode"
+
+	"github.com/JonZhang3/hearth/apps/desktop-native/internal/icons"
+	n "github.com/egoist/mygo/ui"
+)
+
+// CommandItem carries a stable action ID separately from its searchable text.
+// A selection requests the action; the feature still owns mutation and closure.
+type CommandItem struct {
+	ID, Value, Group, Label, Shortcut string
+	Keywords                          []string
+	Disabled                          bool
+	Content                           func()
+}
+
+type CommandState struct {
+	Selected  string
+	query     string
+	navigated bool
+}
+
+type commandPointer struct {
+	x, y float32
+	over bool
+}
+
+type CommandOptions struct {
+	// Input keeps the caller's retained field (for example Settings' InputGroup)
+	// as the command input rather than replacing it when results appear.
+	Input                              func(*n.Context, *string) n.Element
+	Inline, HideEmpty, PreserveFocus   bool
+	Label, Placeholder, Empty          string
+	Disabled, Loop, NoFilter           bool
+	PreferFirstResult                  bool
+	MinHeight, MaxHeight               float32
+	StartContent                       func()
+	BeforeInput, BeforeList, AfterList func()
+	Filter                             func(value, query string, keywords []string) float64
+}
+
+// Command supplies cmdk's input/list ownership: arrows move the active option
+// while focus, text selection, composition and undo stay with the search input.
+func (t *Theme) Command(ctx *n.Context, state *CommandState, query *string, items []CommandItem, o CommandOptions) string {
+	chosen := ""
+	root := n.Column(ctx).FillWidth().MinWidth(0).Clip().Radius(14).Padding(4).Background(t.Tokens.Color("popover")).TextColor(t.Tokens.Color("popover-foreground")).FontSize(t.UIFontSize).FontWeight(400).FixedLineHeight(t.UIFontSize + 6)
+	if o.Inline {
+		root.Padding(0).Radius(0).Background(n.Transparent)
+	}
+	root.Children(func() {
+		if o.BeforeInput != nil {
+			o.BeforeInput()
+		}
+		var input n.Element
+		if o.Input != nil {
+			input = o.Input(ctx, query)
+		} else {
+			input = t.CommandInput(ctx, query, o.Label, o.Placeholder, o.StartContent)
+		}
+		input.Disabled(o.Disabled).Role(n.RoleComboBox).HasPopup(n.PopupListBox).Expanded(true).AutoComplete(n.AutoCompleteList)
+		if !o.PreserveFocus {
+			input.AutoFocus()
+		}
+		type ranked struct {
+			item  CommandItem
+			score float64
+		}
+		visible := []ranked{}
+		filter := o.Filter
+		if filter == nil {
+			filter = commandScore
+		}
+		for _, item := range items {
+			score := float64(1)
+			if !o.NoFilter && *query != "" {
+				score = filter(item.Value, *query, item.Keywords)
+			}
+			if score > 0 {
+				visible = append(visible, ranked{item, score})
+			}
+		}
+		if !o.NoFilter && *query != "" {
+			slices.SortStableFunc(visible, func(a, b ranked) int { return cmp.Compare(b.score, a.score) })
+		}
+		groups := []string{}
+		for _, row := range visible {
+			if !slices.Contains(groups, row.item.Group) {
+				groups = append(groups, row.item.Group)
+			}
+		}
+		ordered := make([]ranked, 0, len(visible))
+		for _, group := range groups {
+			for _, row := range visible {
+				if row.item.Group == group {
+					ordered = append(ordered, row)
+				}
+			}
+		}
+		visible = ordered
+		active := []string{}
+		for _, row := range visible {
+			if !row.item.Disabled && !o.Disabled {
+				active = append(active, row.item.ID)
+			}
+		}
+		if state.query != *query {
+			state.query, state.Selected, state.navigated = *query, "", false
+		}
+		if !slices.Contains(active, state.Selected) || !state.navigated && o.PreferFirstResult {
+			state.Selected = ""
+			if len(active) > 0 {
+				state.Selected = active[0]
+			}
+		}
+		move := func(delta int) {
+			if len(active) == 0 {
+				return
+			}
+			i := slices.Index(active, state.Selected) + delta
+			if o.Loop {
+				i = (i + len(active)) % len(active)
+			} else {
+				i = max(0, min(len(active)-1, i))
+			}
+			state.Selected = active[i]
+		}
+		navigated := false
+		if !input.Composing() && !o.Disabled {
+			if input.Shortcut(0, n.KeyDown) || input.Shortcut(n.Ctrl, n.KeyN) || input.Shortcut(n.Ctrl, n.KeyJ) {
+				move(1)
+				navigated = true
+			}
+			if input.Shortcut(0, n.KeyUp) || input.Shortcut(n.Ctrl, n.KeyP) || input.Shortcut(n.Ctrl, n.KeyK) {
+				move(-1)
+				navigated = true
+			}
+			if len(active) > 0 && input.Shortcut(0, n.KeyHome) {
+				state.Selected, navigated = active[0], true
+			}
+			if len(active) > 0 && input.Shortcut(0, n.KeyEnd) {
+				state.Selected, navigated = active[len(active)-1], true
+			}
+			if input.Submitted() && slices.Contains(active, state.Selected) {
+				chosen = state.Selected
+			}
+		}
+		state.navigated = state.navigated || navigated
+		if o.BeforeList != nil {
+			o.BeforeList()
+		}
+		list := t.CommandList(ctx, o.Label, o.MinHeight, o.MaxHeight)
+		input.Controls(list)
+		pointer := n.Local(list, "pointer", func() commandPointer { return commandPointer{} })
+		x, y, over := list.PointerPosition()
+		x, y = list.LocalToWindow(x, y)
+		current := commandPointer{x, y, over}
+		// Arrow navigation stays active until the pointer actually moves.
+		pointerMoved := over && current != *pointer
+		*pointer = current
+		list.Children(func() {
+			content := n.Column(ctx.Key("command-results")).FillWidth()
+			content.Children(func() {
+				layer := n.Box(ctx).Key("command-highlight").Absolute().IgnoreInput(true).AccessHidden(true)
+				highlight := n.Local(layer, "highlight", func() menuHighlight { return menuHighlight{} })
+				if len(visible) == 0 {
+					*highlight = menuHighlight{}
+					if !o.HideEmpty {
+						t.CommandEmpty(ctx, o.Empty)
+					}
+					return
+				}
+				var selectedRow n.Element
+				for _, group := range groups {
+					t.CommandGroup(ctx.Key(group), group).Children(func() {
+						for _, row := range visible {
+							item := row.item
+							if item.Group != group {
+								continue
+							}
+							e := t.CommandOption(ctx.Key(item.ID), item, o.Disabled)
+							if pointerMoved && !navigated && !item.Disabled && !o.Disabled && e.Hovered() {
+								state.Selected, state.navigated = item.ID, true
+							}
+							if e.Clicked() {
+								input.Focus()
+								state.Selected, chosen = item.ID, item.ID
+							}
+							if state.Selected == item.ID {
+								selectedRow = e
+							}
+						}
+					})
+				}
+				if selectedRow.Valid() {
+					selectedRow.AccessSelected(true)
+					input.ActiveDescendant(selectedRow)
+					if navigated {
+						selectedRow.ScrollIntoView()
+					}
+					highlight.follow(ctx, content, selectedRow, false)
+					t.drawMenuHighlight(layer, *highlight)
+				} else {
+					*highlight = menuHighlight{}
+				}
+			})
+		})
+		if o.AfterList != nil {
+			o.AfterList()
+		}
+	})
+	return chosen
+}
+
+// CommandDialog provides the shared one-third-height placement; callers may
+// override the returned panel as the add-project palette does in the source.
+func (t *Theme) CommandDialog(ctx *n.Context, state *DialogState, open *bool, options DialogOptions, content func(n.Element)) {
+	t.DialogContent(ctx, state, open, options, func(panel n.Element) {
+		panel.Absolute().LeftPercent(50).TopPercent(100.0/3).TranslatePercent(-50, 0).Padding(0).Gap(0).Clip()
+		content(panel)
+	})
+}
+
+func (t *Theme) CommandInput(ctx *n.Context, value *string, label, placeholder string, start func()) n.Element {
+	var input n.Element
+	n.Row(ctx).FillWidth().Height(44).BorderWidth(0, 0, 1, 0).BorderColor(t.Tokens.Color("border")).AlignItems(n.Center).Children(func() {
+		n.Box(ctx).Absolute().Left(12).TopPercent(50).TranslatePercent(0, -50).Size(16, 16).TextColor(t.Tokens.Color("muted-foreground")).Children(func() {
+			if start != nil {
+				start()
+			} else {
+				n.Icon(ctx, icons.Get("Search01Icon", false)).Size(16, 16)
+			}
+		})
+		input = t.Input(ctx, value, FieldOptions{Label: label, Placeholder: placeholder, Bare: true}).FillWidth().Height(44).Padding(0, 12, 0, 40)
+	})
+	return input
+}
+func (t *Theme) CommandList(ctx *n.Context, label string, minimum, maximum float32) n.Element {
+	if maximum <= 0 {
+		maximum = 288
+	}
+	return n.Scroll(ctx).Column().FillWidth().MinHeight(minimum).MaxHeight(maximum).Role(n.RoleListBox).Label(label)
+}
+func (t *Theme) CommandEmpty(ctx *n.Context, text string) n.Element {
+	return n.Text(ctx, text).FillWidth().PaddingY(32).TextAlign(n.Center).FontSize(t.UIFontSize).TextColor(t.Tokens.Color("muted-foreground"))
+}
+func (t *Theme) CommandGroup(ctx *n.Context, heading string) n.Element {
+	group := n.Column(ctx).FillWidth().Padding(4).Role(n.RoleGroup).Label(heading)
+	if heading != "" {
+		group.Children(func() {
+			n.Text(ctx, heading).Padding(6, 8).FontSize(t.UIFontSize - 2).FixedLineHeight(t.UIFontSize + 2).FontWeight(500).TextColor(t.Tokens.Color("muted-foreground"))
+		})
+	}
+	return group
+}
+func (t *Theme) CommandOption(ctx *n.Context, item CommandItem, disabled bool) n.Element {
+	e := n.Row(ctx).Label(item.Label).Role(n.RoleOption).AccessSelected(false).Disabled(item.Disabled || disabled).DimDisabled(false).FillWidth().Padding(10, 12).Radius(10).Gap(12).AlignItems(n.Center).FontSize(t.UIFontSize)
+	if item.Disabled || disabled {
+		e.Opacity(.5)
+	}
+	e.Children(func() {
+		if item.Content != nil {
+			item.Content()
+		} else {
+			n.Text(ctx, item.Label)
+		}
+		if item.Shortcut != "" {
+			n.Box(ctx).Grow(1)
+			t.CommandShortcut(ctx, item.Shortcut)
+		}
+	})
+	return e
+}
+func (t *Theme) CommandSeparator(ctx *n.Context) n.Element {
+	return t.Separator(ctx, false, true).MarginX(-4)
+}
+func (t *Theme) CommandShortcut(ctx *n.Context, text string) n.Element {
+	return n.Text(ctx, text).FontSize((t.UIFontSize - 2)).LetterSpacing((t.UIFontSize - 2) * .1).TextColor(t.Tokens.Color("muted-foreground"))
+}
+
+func commandNormalize(text string) []rune {
+	return []rune(strings.Map(func(r rune) rune {
+		if r == '-' || unicode.IsSpace(r) {
+			return ' '
+		}
+		return r
+	}, strings.ToLower(text)))
+}

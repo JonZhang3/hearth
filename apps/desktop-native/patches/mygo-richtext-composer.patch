@@ -1,0 +1,523 @@
+diff --git a/vendor/github.com/egoist/mygo/ui/richtext/edit.go b/vendor/github.com/egoist/mygo/ui/richtext/edit.go
+--- a/vendor/github.com/egoist/mygo/ui/richtext/edit.go
++++ b/vendor/github.com/egoist/mygo/ui/richtext/edit.go
+@@ -242,11 +242,7 @@
+ 	}
+ 	if !v.opts.NoMarkdown && a == z && v.caret == pe && !st.CodeBlock {
+ 		if line := v.lineOf(p); strings.HasPrefix(line, "```") && !strings.Contains(line[3:], "`") {
+-			v.edit(func(e *Edit) {
+-				e.ReplaceString(ps, pe, "", Attributes{})
+-				e.FormatParagraphs(ps, ps, func(s *ParagraphStyle) { *s = ParagraphStyle{CodeBlock: true, Indent: s.Indent, ID: s.ID} })
+-				e.Select(ps, ps)
+-			})
++			v.startCodeBlock(ps, pe, strings.TrimSpace(line[3:]))
+ 			return
+ 		}
+ 	}
+@@ -281,6 +277,16 @@
+ 	v.coalesce = false
+ }
+ 
++func (v *view) startCodeBlock(start, end int, language string) {
++	v.edit(func(e *Edit) {
++		e.ReplaceString(start, end, "", Attributes{})
++		e.FormatParagraphs(start, start, func(s *ParagraphStyle) {
++			*s = ParagraphStyle{CodeBlock: true, CodeLanguage: language, Indent: s.Indent, ID: s.ID}
++		})
++		e.Select(start, start)
++	})
++}
++
+ // typed runs the Markdown shortcuts after s was typed at the caret.
+ func (v *view) typed(s string) {
+ 	if v.opts.NoMarkdown || v.opts.ReadOnly || utf8.RuneCountInString(s) != 1 {
+@@ -289,10 +295,24 @@
+ 	p := v.shown.paraAt(v.caret)
+ 	ps := v.shown.paraStart(p)
+ 	if v.para(p).style.CodeBlock {
++		if v.opts.InstantCodeFence && s == "`" && p > 0 && v.para(p-1).style.CodeBlock &&
++			v.caret == ps+3 && v.lineOf(p) == "```" {
++			v.edit(func(e *Edit) {
++				e.ReplaceString(ps, v.caret, "", Attributes{})
++				e.FormatParagraphs(ps, ps, func(style *ParagraphStyle) {
++					style.CodeBlock, style.CodeLanguage = false, ""
++				})
++				e.Select(ps, ps)
++			})
++		}
+ 		return
+ 	}
+ 	before := []rune(v.shown.Slice(ps, v.caret).String())
+ 	if len(before) == 0 {
++		return
++	}
++	if v.opts.InstantCodeFence && string(before) == "```" && v.caret == ps+v.para(p).n {
++		v.startCodeBlock(ps, v.caret, "")
+ 		return
+ 	}
+ 	if s == " " {
+diff --git a/vendor/github.com/egoist/mygo/ui/richtext/ime.go b/vendor/github.com/egoist/mygo/ui/richtext/ime.go
+--- a/vendor/github.com/egoist/mygo/ui/richtext/ime.go
++++ b/vendor/github.com/egoist/mygo/ui/richtext/ime.go
+@@ -134,6 +134,9 @@
+ 	v.composeCaret, v.composeSelected = 0, ui.TextInputRange{}
+ 	v.reveal = true
+ 	v.publish()
++	if v.opts.OnEdit != nil {
++		v.opts.OnEdit()
++	}
+ }
+ 
+ func (v *view) SetMarkedText(r *ui.TextInputRange, s string, selected ui.TextInputRange) {
+@@ -175,12 +178,16 @@
+ }
+ 
+ func (v *view) UnmarkText() {
++	hadMarkedText := v.compose != ""
+ 	transaction := v.composing
+ 	v.commitCompose()
+ 	// GTK and IMM32 can end the composition before committing their
+ 	// replacement, which shares its step of undo.
+ 	v.composing = transaction
+ 	v.publish()
++	if hadMarkedText && v.opts.OnEdit != nil {
++		v.opts.OnEdit()
++	}
+ }
+ 
+ func (v *view) BoundsForRange(r ui.TextInputRange) (ui.Rect, ui.TextInputRange, bool) {
+diff --git a/vendor/github.com/egoist/mygo/ui/richtext/input.go b/vendor/github.com/egoist/mygo/ui/richtext/input.go
+--- a/vendor/github.com/egoist/mygo/ui/richtext/input.go
++++ b/vendor/github.com/egoist/mygo/ui/richtext/input.go
+@@ -14,9 +14,25 @@
+ // the pointer and the wheel.
+ func (v *view) input(ev ui.InputEvent) bool {
+ 	v.sync()
+-	defer v.publish()
++	version := v.doc.Version()
++	defer func() {
++		v.publish()
++		if v.opts.OnEdit != nil && version != v.doc.Version() && v.compose == "" {
++			v.opts.OnEdit()
++		}
++	}()
+ 	switch ev.Kind {
+ 	case ui.InputKeyDown:
++		if v.opts.OnKey != nil && v.compose == "" {
++			v.publish()
++			if v.opts.OnKey(ev.Key, ev.Mods) {
++				v.sync()
++				v.blinkStart = ev.Time
++				return true
++			}
++		} else if v.opts.OnKey != nil && (ev.Key == ui.KeyEnter || ev.Key == ui.KeyEscape || ev.Key == ui.KeyTab) {
++			return true
++		}
+ 		if v.key(ev.Key, ev.Mods) {
+ 			v.blinkStart = ev.Time
+ 			return true
+@@ -483,18 +499,27 @@
+ 	switch name {
+ 	case "copy":
+ 		if a != z {
+-			v.copySelection()
++			if v.opts.OnClipboard == nil || !v.opts.OnClipboard(name) {
++				v.copySelection()
++			}
+ 		}
+ 		return true
+ 	case "cut":
+ 		if a != z && !v.opts.ReadOnly {
+-			v.copySelection()
++			if v.opts.OnClipboard == nil || !v.opts.OnClipboard(name) {
++				v.copySelection()
++			}
+ 			v.deleteRange(a, z, false)
+ 		}
+ 		return true
+ 	case "paste", "pasteAndMatchStyle":
+ 		if !v.opts.ReadOnly {
+-			v.paste(name == "pasteAndMatchStyle")
++			v.publish()
++			if v.opts.OnClipboard == nil || !v.opts.OnClipboard(name) {
++				v.paste(name == "pasteAndMatchStyle")
++			} else {
++				v.sync()
++			}
+ 		}
+ 		return true
+ 	case "selectAll":
+diff --git a/vendor/github.com/egoist/mygo/ui/richtext/markdown.go b/vendor/github.com/egoist/mygo/ui/richtext/markdown.go
+--- a/vendor/github.com/egoist/mygo/ui/richtext/markdown.go
++++ b/vendor/github.com/egoist/mygo/ui/richtext/markdown.go
+@@ -15,6 +15,28 @@
+ // line, so that they stay paragraphs; alignment, fonts and colors have no
+ // Markdown and are left out.
+ func (t Text) Markdown() string {
++	return t.markdown(false)
++}
++
++// ComposerMarkdown preserves the editor's line separators in a message.
++func (t Text) ComposerMarkdown(object func(Attachment) string) string {
++	if object != nil {
++		// An application can export a semantic object as a message token.
++		delta := 0
++		for at, r := range t.Runs(0, t.Len()) {
++			if r.Attributes.Attachment != nil {
++				value := object(*r.Attributes.Attachment)
++				if value != "" {
++					t = t.ReplaceString(at+delta, at+delta+1, value, Attributes{})
++					delta += utf8.RuneCountInString(value) - 1
++				}
++			}
++		}
++	}
++	return strings.ReplaceAll(t.markdown(true), "\u2028", "\n")
++}
++
++func (t Text) markdown(composer bool) string {
+ 	var b strings.Builder
+ 	var paras []Paragraph
+ 	for _, p := range t.Paragraphs() {
+@@ -26,7 +48,7 @@
+ 	for i := 0; i < len(paras); i++ {
+ 		p := paras[i]
+ 		st := p.Style
+-		if i > 0 && !(st.List != NoList && prevList) {
++		if i > 0 && !composer && !(st.List != NoList && prevList) {
+ 			b.WriteString("\n\n")
+ 		} else if i > 0 {
+ 			b.WriteByte('\n')
+@@ -47,7 +69,7 @@
+ 					fence += "`"
+ 				}
+ 			}
+-			b.WriteString(quote + fence + "\n")
++			b.WriteString(quote + fence + st.CodeLanguage + "\n")
+ 			for ; i < len(paras) && paras[i].Style.CodeBlock; i++ {
+ 				b.WriteString(quote + plainOf(paras[i]) + "\n")
+ 			}
+@@ -92,7 +114,11 @@
+ 			b.WriteString(s)
+ 			continue
+ 		}
+-		writeMarkdownRuns(&b, p.Runs)
++		if composer && len(p.Runs) == 1 && p.Runs[0].Attributes == (Attributes{}) {
++			b.WriteString(p.Runs[0].Text)
++		} else {
++			writeMarkdownRuns(&b, p.Runs)
++		}
+ 	}
+ 	return b.String()
+ }
+diff --git a/vendor/github.com/egoist/mygo/ui/richtext/markdown_parse.go b/vendor/github.com/egoist/mygo/ui/richtext/markdown_parse.go
+--- a/vendor/github.com/egoist/mygo/ui/richtext/markdown_parse.go
++++ b/vendor/github.com/egoist/mygo/ui/richtext/markdown_parse.go
+@@ -15,10 +15,60 @@
+ // by tabs, the header's bold. Math, which the editor does not show, stays
+ // as written: \[ is an escaped bracket, as everywhere but in math.
+ func ParseMarkdown(s string) Text {
++	return parseMarkdown(s, false)
++}
++
++// ParseComposerMarkdown retains line breaks inside a paragraph.
++func ParseComposerMarkdown(s string) Text {
++	return parseMarkdown(s, true)
++}
++
++func parseMarkdown(s string, composer bool) Text {
+ 	d := parser.New(parser.GFM | parser.ExtFootnotes)
+ 	d.Set(s)
+-	m := mdReader{d: d}
+-	m.blocks(0, ParagraphStyle{}, -1)
++	m := mdReader{d: d, composer: composer}
++	if composer {
++		end := 0
++		for k := range d.Children(0) {
++			b := d.Block(k)
++			gap := strings.Count(s[end:b.Start], "\n")
++			if end != 0 && s[end-1] != '\n' {
++				gap--
++			}
++			for range max(0, gap) {
++				m.paras = append(m.paras, Paragraph{})
++			}
++			switch b.Kind {
++			case parser.Paragraph, parser.Heading, parser.CodeBlock, parser.Quote, parser.List:
++				m.block(k, ParagraphStyle{}, -1)
++				if b.Kind == parser.Paragraph && len(m.paras) != 0 {
++					source := strings.TrimSuffix(s[b.Start:b.End], "\n")
++					trailing := source[len(strings.TrimRight(source, " \t")):]
++					if trailing != "" {
++						last := &m.paras[len(m.paras)-1]
++						last.Runs = addMDRun(last.Runs, Run{Text: trailing})
++					}
++				}
++			default:
++				m.paras = append(m.paras, Paragraph{Runs: []Run{{Text: strings.TrimSuffix(s[b.Start:b.End], "\n")}}})
++			}
++			end = b.End
++		}
++		tail := s[end:]
++		if end != 0 && s[end-1] == '\n' {
++			tail = "\n" + tail
++		}
++		if tail != "" {
++			if end == 0 {
++				return NewText(tail)
++			}
++			for range strings.Count(tail, "\n") {
++				m.paras = append(m.paras, Paragraph{})
++			}
++		}
++	} else {
++		m.blocks(0, ParagraphStyle{}, -1)
++	}
+ 	if len(m.paras) == 0 {
+ 		return Text{}
+ 	}
+@@ -28,8 +78,9 @@
+ // mdReader reads the blocks and inlines of a Markdown document into
+ // paragraphs.
+ type mdReader struct {
+-	d     *parser.Document
+-	paras []Paragraph
++	d        *parser.Document
++	paras    []Paragraph
++	composer bool
+ 	// html counts the inline HTML tags open, by the attribute they turn
+ 	// on: <u>, <s>, <b> and <i> and their synonyms.
+ 	html [4]int
+@@ -53,6 +104,7 @@
+ 		m.inlinePara(st, m.d.Inlines(i), Attributes{})
+ 	case parser.CodeBlock:
+ 		st.CodeBlock, st.Heading = true, 0
++		st.CodeLanguage = b.Language()
+ 		n := m.d.LineCount(i)
+ 		for k := range n {
+ 			line, _ := m.d.Line(i, k)
+@@ -197,9 +249,17 @@
+ 		case parser.Text:
+ 			add(n.Text, a)
+ 		case parser.SoftBreak:
+-			add(" ", a)
++			if m.composer {
++				add("\u2028", a)
++			} else {
++				add(" ", a)
++			}
+ 		case parser.LineBreak:
+-			add("\n", a)
++			if m.composer {
++				add("\u2028", a)
++			} else {
++				add("\n", a)
++			}
+ 		case parser.Code:
+ 			x.Code = true
+ 			add(n.Text, x)
+diff --git a/vendor/github.com/egoist/mygo/ui/richtext/paint.go b/vendor/github.com/egoist/mygo/ui/richtext/paint.go
+--- a/vendor/github.com/egoist/mygo/ui/richtext/paint.go
++++ b/vendor/github.com/egoist/mygo/ui/richtext/paint.go
+@@ -14,9 +14,12 @@
+ 	v.rect = r
+ 	w, h := max(r.W-2*v.padX, 1), max(r.H-2*v.padY, 1)
+ 	v.layout(w, h)
++	if v.opts.OnHeight != nil {
++		v.opts.OnHeight(float32(v.hs.top(len(v.paras))) + 2*v.padY)
++	}
+ 	ox, oy := r.X+v.padX, r.Y+v.padY
+ 	look := &v.look
+-	if v.shown.Len() == 0 && v.compose == "" && v.opts.Placeholder != "" {
++	if v.shown.Len() == 0 && !v.para(0).style.CodeBlock && v.compose == "" && v.opts.Placeholder != "" {
+ 		pl := ui.ShapeRichTextWith([]ui.Span{{Text: v.opts.Placeholder}}, v.paraFont(v.para(0).style), ui.TextShape{Width: w})
+ 		p.TextLayout(pl, ox, oy, look.Muted)
+ 	}
+@@ -235,6 +238,12 @@
+ 		}
+ 		at := v.shown.AttributesAt(v.global(i, l)).Attachment
+ 		r := ui.Rect{X: x + o.Rect.X, Y: y + o.Rect.Y, W: o.Rect.W, H: o.Rect.H}
++		if at != nil && v.opts.AttachmentStyle != nil {
++			if _, _, draw := v.opts.AttachmentStyle(at.Data); draw != nil {
++				draw(p, r)
++				continue
++			}
++		}
+ 		switch {
+ 		case at == nil:
+ 		case at.Draw != nil:
+diff --git a/vendor/github.com/egoist/mygo/ui/richtext/text.go b/vendor/github.com/egoist/mygo/ui/richtext/text.go
+--- a/vendor/github.com/egoist/mygo/ui/richtext/text.go
++++ b/vendor/github.com/egoist/mygo/ui/richtext/text.go
+@@ -165,6 +165,8 @@
+ 	// the monospaced font, its spaces kept.
+ 	Quote     bool `json:"quote,omitempty"`
+ 	CodeBlock bool `json:"codeBlock,omitempty"`
++	// CodeLanguage is the language named by a fenced code block.
++	CodeLanguage string `json:"codeLanguage,omitempty"`
+ 	// ID is the app's name for the paragraph, the key of what it keeps
+ 	// about it, which the editor does not show. It stays with the
+ 	// paragraph's text as it is edited (see Text.Replace): a paragraph
+diff --git a/vendor/github.com/egoist/mygo/ui/richtext/view.go b/vendor/github.com/egoist/mygo/ui/richtext/view.go
+--- a/vendor/github.com/egoist/mygo/ui/richtext/view.go
++++ b/vendor/github.com/egoist/mygo/ui/richtext/view.go
+@@ -2,6 +2,7 @@
+ 
+ import (
+ 	"slices"
++	"strings"
+ 	"time"
+ 	"unicode/utf16"
+ 	"unicode/utf8"
+@@ -16,6 +17,24 @@
+ 
+ // EditorOptions configure an Editor.
+ type EditorOptions struct {
++	// OnKey handles application shortcuts after the input method has declined them.
++	OnKey func(ui.Key, ui.Modifiers) bool
++	// OnClipboard handles clipboard commands for application-defined objects.
++	OnClipboard func(command string) bool
++	// OnEdit is called after a committed edit and selection have been published.
++	OnEdit func()
++	// AttachmentStyle resolves the current presentation of application objects.
++	AttachmentStyle func(data any) (width, height float32, draw func(*ui.Painter, ui.Rect))
++	// OnHeight receives the document's measured height after layout.
++	OnHeight func(float32)
++	// StyleCode supplies visual spans for a code line without editing its text.
++	StyleCode func(language, line string) []ui.Span
++	// StyleRevision invalidates cached shapes when application style changes.
++	StyleRevision string
++	// InstantCodeFence creates a code block on the third opening backtick.
++	InstantCodeFence bool
++	// InlineCodePadding is the room around an inline code span, in ems.
++	InlineCodePadding [2]float32
+ 	// Label names the editor to assistive technology; "Rich text" when
+ 	// empty.
+ 	Label string
+@@ -190,8 +209,9 @@
+ 	border ui.Color // around an attachment not loaded yet
+ 	// width is the room of the paragraph being laid out, which
+ 	// attachments shrink to.
+-	width    float32
+-	tagStyle func(tag string, s *ui.Span)
++	width             float32
++	tagStyle          func(tag string, s *ui.Span)
++	inlineCodePadding [2]float32
+ }
+ 
+ func build(c *ui.Context, doc *Document, options []EditorOptions, styled bool) ui.Element {
+@@ -270,11 +290,12 @@
+ 	def := defaultTheme(t)
+ 	th := resolve(v.opts.Theme, &def)
+ 	v.look = look{
+-		Theme:    th,
+-		size:     f.Size,
+-		indent:   f.Size * th.Indent,
+-		border:   t.Border,
+-		tagStyle: v.opts.TagStyle,
++		Theme:             th,
++		size:              f.Size,
++		indent:            f.Size * th.Indent,
++		border:            t.Border,
++		tagStyle:          v.opts.TagStyle,
++		inlineCodePadding: v.opts.InlineCodePadding,
+ 	}
+ 	if styled {
+ 		v.padX, v.padY = th.Padding[0], th.Padding[1]
+@@ -404,13 +425,15 @@
+ 
+ // lookKey is what of the look the layouts of paragraphs are made of.
+ type lookKey struct {
+-	base  ui.Font
+-	theme Theme
+-	tags  bool
++	base              ui.Font
++	theme             Theme
++	tags              bool
++	styleRevision     string
++	inlineCodePadding [2]float32
+ }
+ 
+ func (v *view) lookKey() lookKey {
+-	return lookKey{base: v.base, theme: v.look.Theme, tags: v.look.tagStyle != nil}
++	return lookKey{base: v.base, theme: v.look.Theme, tags: v.look.tagStyle != nil, styleRevision: v.opts.StyleRevision, inlineCodePadding: v.look.inlineCodePadding}
+ }
+ 
+ // heading returns the style of headings of level, from 1.
+@@ -503,6 +526,12 @@
+ 		}
+ 		// A pill hugging the code, as Markdown views show it.
+ 		s.Radius = max(3, s.Size/4)
++		s.PaddingX = s.Size * look.inlineCodePadding[0]
++		s.PaddingY = s.Size * look.inlineCodePadding[1]
++		if s.PaddingX > 0 {
++			s.Radius = s.PaddingX
++			s.Weight = max(s.Weight, 500)
++		}
+ 	}
+ 	if a.Link != "" {
+ 		if s.Color.A == 0 {
+@@ -590,7 +619,15 @@
+ 			end += size
+ 		}
+ 		if end > off {
+-			spans = append(spans, v.look.span(line[off:end], a, para.style))
++			if a.Attachment != nil && v.opts.AttachmentStyle != nil {
++				w, h, _ := v.opts.AttachmentStyle(a.Attachment.Data)
++				if w > 0 && h > 0 {
++					at := *a.Attachment
++					at.Width, at.Height = w, h
++					a.Attachment = &at
++				}
++			}
++			spans = append(spans, v.look.span(strings.ReplaceAll(line[off:end], "\u2028", "\n"), a, para.style))
+ 		}
+ 		off = end
+ 	}
+@@ -611,6 +648,11 @@
+ 	}
+ 	if compose != "" {
+ 		spans = append(spans, v.look.span(compose, typing, para.style))
++	}
++	if para.style.CodeBlock && composed == "" && v.opts.StyleCode != nil {
++		if highlighted := v.opts.StyleCode(para.style.CodeLanguage, line); len(highlighted) != 0 {
++			spans = highlighted
++		}
+ 	}
+ 	// The indent is on the side the paragraph starts at, the right of one
+ 	// reading right to left.
+@@ -692,6 +734,25 @@
+ 	pv := v.paraLayout(p)
+ 	l := min(v.local(p, i)+extra, len(pv.units)-1)
+ 	r := pv.layout.CaretAt(ui.TextCaretPosition{Index: pv.units[l], Affinity: affinity})
++	if extra == 0 && l > 0 {
++		// Core Text can return the replacement glyph's leading position
++		// for a caret after a custom object and its trailing space.
++		edge := l - 1
++		for edge > 0 && v.runeAt(v.global(p, edge)) == ' ' {
++			edge--
++		}
++		for _, object := range pv.layout.Objects() {
++			if object.Index == pv.units[edge] && v.opts.AttachmentStyle != nil {
++				// A trailing space can be on the next wrapped line. Its
++				// caret already has the correct x on that line.
++				before := pv.layout.CaretAt(ui.TextCaretPosition{Index: pv.units[edge], Affinity: ui.TextDownstream})
++				if l == len(pv.units)-1 || before.Y == r.Y {
++					r.X = max(r.X, object.Rect.X+object.Rect.W)
++				}
++				break
++			}
++		}
++	}
+ 	ox, oy := v.origin(p)
+ 	return ox + r.X, oy + float64(r.Y), r.H
+ }
+@@ -916,7 +977,7 @@
+ 	if v.opts.ReadOnly {
+ 		n.States |= platform.AccessReadOnly
+ 	}
+-	if v.shown.Len() == 0 {
++	if v.shown.Len() == 0 && !v.para(0).style.CodeBlock {
+ 		n.Placeholder = v.opts.Placeholder
+ 	}
+ 	n.TextRuns = v.accessRuns(n.TextRuns[:0])

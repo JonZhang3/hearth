@@ -1,0 +1,104 @@
+diff --git a/vendor/github.com/egoist/mygo/ui/list.go b/vendor/github.com/egoist/mygo/ui/list.go
+--- a/vendor/github.com/egoist/mygo/ui/list.go
++++ b/vendor/github.com/egoist/mygo/ui/list.go
+@@ -185,11 +185,12 @@
+ 	// The place: the first row in view, and how far the list is scrolled
+ 	// past its top: the row's top is that far above where the content
+ 	// starts, so that the offset is the row's plus inset.
+-	anchor    int
+-	inset     float64
+-	anchorKey any
+-	following bool
+-	started   bool
++	anchor       int
++	inset        float64
++	anchorKey    any
++	following    bool
++	followPaused bool
++	started      bool
+ 	// followLag is how far below its place the end shows as it glides
+ 	// there (FollowAnimation). follow is the list as the last layout of it
+ 	// left it, followWas as the frame before left it, and followBase the
+@@ -274,10 +275,10 @@
+ // at align, as little as shows it (near), to its end, or to offset y
+ // (with row, when hint is set, the row to place from there).
+ type listRequest struct {
+-	set, end, near, offset, hint, anchored bool
+-	row                                    int
+-	align                                  Align
+-	y                                      float64
++	set, end, near, offset, hint, anchored, rowTop bool
++	row                                            int
++	align                                          Align
++	y                                              float64
+ }
+ 
+ type listRowID struct {
+@@ -307,6 +308,7 @@
+ // the list scrolls as the frame is laid out, to where the row is once it
+ // is measured.
+ func (s *ListState) ScrollTo(row int, align Align) {
++	s.followPaused = false
+ 	s.req = listRequest{set: true, row: row, align: align}
+ 	s.scrolled = true
+ }
+@@ -324,6 +326,25 @@
+ 	s.scrolled = true
+ }
+ 
++// PreserveRowTop keeps the row at top DIPs from the viewport top during
++// this layout, within the list's scroll range. It pauses FollowEnd until
++// the list is explicitly scrolled to its end again.
++func (s *ListState) PreserveRowTop(row int, top float64) {
++	s.followPaused = true
++	s.following = false
++	s.req = listRequest{set: true, row: row, rowTop: true, y: top}
++	s.scrolled = true
++}
++
++// ResumeEndFollowing lets input toward the end rearm FollowEnd when the
++// list is already there and the input cannot change its scroll offset.
++func (s *ListState) ResumeEndFollowing() {
++	if s.atEnd && s.FollowEnd && s.followPaused {
++		s.followPaused = false
++		s.following = true
++	}
++}
++
+ // ScrollIntoView scrolls the list as little as shows row whole, as
+ // Element.ScrollIntoView does an element.
+ func (s *ListState) ScrollIntoView(row int) {
+@@ -334,6 +355,7 @@
+ // ScrollToEnd scrolls the list to its end, where FollowEnd follows it
+ // again.
+ func (s *ListState) ScrollToEnd() {
++	s.followPaused = false
+ 	s.req = listRequest{set: true, end: true}
+ 	s.scrolled = true
+ }
+@@ -617,6 +639,7 @@
+ 		y := max(0, min(st.scrollY, top))
+ 		switch d := y - s.wroteY; {
+ 		case top > 0 && y >= top-0.5:
++			s.followPaused = false
+ 			s.req = listRequest{set: true, end: true}
+ 		case d >= -2*float64(st.h) && d <= 2*float64(st.h):
+ 			s.inset += d
+@@ -1425,6 +1448,8 @@
+ 			}
+ 		}
+ 		switch {
++		case req.rowTop:
++			ya = req.y
+ 		case req.anchored:
+ 			ya = start - min(req.y, max(0, size-1))
+ 		case req.near:
+@@ -1698,7 +1723,7 @@
+ 	}
+ 	s.laidOut, s.wroteY, s.req, s.read = true, scroll, listRequest{}, false
+ 	s.first, s.last, s.atEnd = first, last, atEnd
+-	s.following = s.FollowEnd && atEnd
++	s.following = s.FollowEnd && atEnd && !s.followPaused
+ 	s.anchor, s.anchorKey = max(0, first), nil
+ 	if n == 0 {
+ 		s.inset = 0

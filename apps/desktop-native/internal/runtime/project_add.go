@@ -1,0 +1,327 @@
+package runtime
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/google/uuid"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// ProjectAdder implements WorktreeManager.addProject. It owns directory/Git
+// mutations; the UI owns the explicit non-Git choice and subsequent activation.
+type ProjectAdder struct {
+	storage                  *SQLiteStorage
+	home, workRoot, iconRoot string
+	captureIcon              func(context.Context, c.Project) error
+	iconReads                KeyedOperationQueue
+}
+
+func NewProjectAdder(storage *SQLiteStorage, home, workRoot string, captureIcon func(context.Context, c.Project) error) *ProjectAdder {
+	if storage == nil || !filepath.IsAbs(home) || !filepath.IsAbs(workRoot) {
+		panic("project adder requires storage and absolute owned roots")
+	}
+	return &ProjectAdder{storage: storage, home: home, workRoot: workRoot, iconRoot: filepath.Join(filepath.Dir(workRoot), "project-icons"), captureIcon: captureIcon}
+}
+
+// SetProjectIconRoot keeps cached icons under the application data root.
+func (p *ProjectAdder) SetProjectIconRoot(path string) { p.iconRoot = path }
+
+func (p *ProjectAdder) Add(ctx context.Context, input c.ProjectAddInput) (*c.ProjectAddResult, error) {
+	raw, err := json.Marshal(input)
+	if err != nil {
+		return nil, err
+	}
+	parsed, err := c.ParseProjectAddInput(raw)
+	if err != nil {
+		return nil, sshPromptError("INVALID_PROJECT_ADD_INPUT", "The Project directory or add mode is invalid.")
+	}
+	selected, err := p.directory(parsed.Path)
+	if err != nil {
+		return nil, err
+	}
+	var records []projectWorktree
+	if parsed.Mode == "detect" {
+		records = p.inspect(ctx, selected)
+		for _, record := range records[min(1, len(records)):] {
+			absolute, _ := filepath.Abs(record.path)
+			if absolute != selected {
+				continue
+			}
+			root, err := p.directory(records[0].path)
+			if err != nil {
+				return nil, err
+			}
+			existing, err := p.storage.FindLocalProjectByPath(root)
+			if err != nil {
+				return nil, err
+			}
+			if existing != nil {
+				removed, err := p.storage.IsLocalWorkspaceRemoved(existing.ID, selected)
+				if err != nil {
+					return nil, err
+				}
+				if removed {
+					if err = p.outsideWorkRoot(root); err != nil {
+						return nil, err
+					}
+					if err = p.storage.RestoreLocalWorkspace(selected); err != nil {
+						return nil, err
+					}
+					return p.save(ctx, records[0].path, "git", records)
+				}
+			}
+		}
+	}
+	if err = p.outsideWorkRoot(selected); err != nil {
+		return nil, err
+	}
+	if parsed.Mode == "folder" {
+		return p.save(ctx, selected, "none", nil)
+	}
+	if parsed.Mode == "initialize-git" {
+		check, cancel := context.WithTimeout(ctx, 5*time.Second)
+		_, probeErr := projectGit(check, 64*1024, false, "--version")
+		cancel()
+		if errors.Is(probeErr, exec.ErrNotFound) || errors.Is(probeErr, os.ErrNotExist) {
+			return p.save(ctx, selected, "none", nil)
+		}
+		initialize, cancel := context.WithTimeout(ctx, 30*time.Second)
+		_, err = projectGit(initialize, 1024*1024, true, "-C", selected, "init")
+		cancel()
+		if err != nil {
+			return nil, sshPromptError("PROJECT_GIT_INIT_FAILED", "Git could not initialize this folder.")
+		}
+		records = p.inspect(ctx, selected)
+		if len(records) == 0 {
+			return nil, sshPromptError("NOT_GIT_REPOSITORY", "The Project directory is not a Git repository.")
+		}
+		return p.save(ctx, records[0].path, "git", records)
+	}
+	if len(records) == 0 {
+		return &c.ProjectAddResult{Status: "confirmation-required", Path: selected}, nil
+	}
+	if err = p.storage.RestoreLocalWorkspace(selected); err != nil {
+		return nil, err
+	}
+	return p.save(ctx, records[0].path, "git", records)
+}
+
+// ResolveDirectory resolves and validates a directory on this Runtime host.
+func (p *ProjectAdder) ResolveDirectory(path string) (*c.RemoteProjectDirectory, error) {
+	resolved, err := p.directory(path)
+	if err != nil {
+		return nil, err
+	}
+	workspace, err := p.storage.FindLocalWorkspaceByPath(resolved)
+	if err != nil {
+		return nil, err
+	}
+	result := &c.RemoteProjectDirectory{Path: resolved}
+	if workspace != nil {
+		result.ProjectID = &workspace.ProjectID
+	}
+	return result, nil
+}
+
+func (p *ProjectAdder) directory(path string) (string, error) {
+	if path == "~" {
+		path = p.home
+	} else if strings.HasPrefix(path, "~/") {
+		path = filepath.Join(p.home, path[2:])
+	}
+	resolved, err := filepath.EvalSymlinks(path)
+	if err == nil {
+		resolved, err = filepath.Abs(resolved)
+	}
+	if err == nil {
+		var info os.FileInfo
+		info, err = os.Stat(resolved)
+		if err == nil && info.IsDir() {
+			return resolved, nil
+		}
+	}
+	return "", sshPromptError("PROJECT_PATH_UNAVAILABLE", "The selected Project directory cannot be accessed.")
+}
+
+func canonicalProjectPath(path string) string {
+	original, _ := filepath.Abs(path)
+	current := original
+	var missing []string
+	for {
+		if resolved, err := filepath.EvalSymlinks(current); err == nil {
+			for i := len(missing) - 1; i >= 0; i-- {
+				resolved = filepath.Join(resolved, missing[i])
+			}
+			return resolved
+		}
+		parent := filepath.Dir(current)
+		if parent == current {
+			return original
+		}
+		missing = append(missing, filepath.Base(current))
+		current = parent
+	}
+}
+func (p *ProjectAdder) outsideWorkRoot(path string) error {
+	project, work := canonicalProjectPath(path), canonicalProjectPath(p.workRoot)
+	contains := func(a, b string) bool {
+		rel, err := filepath.Rel(a, b)
+		return err == nil && !filepath.IsAbs(rel) && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+	}
+	if contains(project, work) || contains(work, project) {
+		return sshPromptError("PROJECT_PATH_OVERLAPS_WORK_ROOT", "The selected Project overlaps the managed Workspace directory at "+work+". Choose a Project directory outside that path.")
+	}
+	return nil
+}
+
+type projectWorktree struct {
+	path, head string
+	branch     *string
+}
+
+func (p *ProjectAdder) inspect(ctx context.Context, path string) []projectWorktree {
+	output, err := projectGit(ctx, 1024*1024, false, "-C", path, "worktree", "list", "--porcelain")
+	if err != nil {
+		return nil
+	}
+	var records []projectWorktree
+	var current projectWorktree
+	for _, line := range strings.Split(output+"\n", "\n") {
+		switch {
+		case line == "":
+			if current.path != "" && current.head != "" {
+				records = append(records, current)
+			}
+			current = projectWorktree{}
+		case strings.HasPrefix(line, "worktree "):
+			current.path = strings.TrimPrefix(line, "worktree ")
+		case strings.HasPrefix(line, "HEAD "):
+			current.head = strings.TrimPrefix(line, "HEAD ")
+		case strings.HasPrefix(line, "branch "):
+			branch := line[min(len(line), len("branch refs/heads/")):]
+			current.branch = &branch
+		}
+	}
+	return records
+}
+
+func (p *ProjectAdder) save(ctx context.Context, path, vcs string, records []projectWorktree, retained ...*c.Project) (*c.ProjectAddResult, error) {
+	root, err := p.directory(path)
+	if err != nil {
+		return nil, err
+	}
+	if err = p.outsideWorkRoot(root); err != nil {
+		return nil, err
+	}
+	now := time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
+	existing, err := p.storage.FindLocalProjectByPath(root)
+	if err != nil {
+		return nil, err
+	}
+	if len(retained) > 0 {
+		existing = retained[0]
+	}
+	project := c.Project{ID: uuid.NewString(), Name: filepath.Base(root), RootPath: root, VCS: vcs, IconPreference: c.ProjectIconPreference{Kind: "automatic"}, CreatedAt: now, UpdatedAt: now}
+	if existing != nil {
+		project.ID, project.Name, project.CreatedAt = existing.ID, existing.Name, existing.CreatedAt
+	}
+	if err = p.storage.SaveLocalProjectMetadata(project, existing != nil); err != nil {
+		return nil, err
+	}
+	if existing == nil && p.captureIcon != nil {
+		_ = p.captureIcon(ctx, project)
+	}
+	if vcs == "none" {
+		records = []projectWorktree{{path: root}}
+	}
+	workspaces := []c.Workspace{}
+	for index, record := range records {
+		path, availability := record.path, "available"
+		if resolved, err := filepath.EvalSymlinks(path); err == nil {
+			path = resolved
+		} else {
+			availability = "unavailable"
+		}
+		if index != 0 {
+			removed, err := p.storage.IsLocalWorkspaceRemoved(project.ID, path)
+			if err != nil {
+				return nil, err
+			}
+			if removed {
+				continue
+			}
+		}
+		old, err := p.storage.FindLocalWorkspaceByPath(path)
+		if err != nil {
+			return nil, err
+		}
+		id := uuid.NewString()
+		if old != nil {
+			id = old.ID
+		}
+		workspace := c.Workspace{ID: id, ProjectID: project.ID, Path: path, Branch: record.branch, IsMainWorktree: index == 0, Availability: availability}
+		if record.head != "" {
+			head := record.head
+			workspace.Head = &head
+		}
+		workspaces = append(workspaces, workspace)
+	}
+	if err = p.storage.SyncLocalWorkspaces(project.ID, workspaces); err != nil {
+		return nil, err
+	}
+	projects, err := p.storage.ListProjects()
+	if err != nil {
+		return nil, err
+	}
+	for _, value := range projects {
+		if value.Project.ID == project.ID {
+			return &c.ProjectAddResult{Status: "added", Project: &value}, nil
+		}
+	}
+	return nil, sshPromptError("PROJECT_NOT_FOUND", "The Project does not exist.")
+}
+
+var errProjectCommandOutputLimit = errors.New("Git output exceeded maximum buffer")
+
+type projectCommandOutput struct {
+	bytes.Buffer
+	limit    int
+	cancel   context.CancelFunc
+	overflow bool
+}
+
+func (b *projectCommandOutput) Write(data []byte) (int, error) {
+	if b.Len()+len(data) > b.limit {
+		b.overflow = true
+		b.cancel()
+		return 0, errProjectCommandOutputLimit
+	}
+	return b.Buffer.Write(data)
+}
+func projectGit(ctx context.Context, limit int, noninteractive bool, args ...string) (string, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", args...)
+	configureProjectGit(cmd)
+	if noninteractive {
+		cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_SSH_COMMAND=ssh -o BatchMode=yes", "LC_ALL=C")
+	}
+	out, stderr := &projectCommandOutput{limit: limit, cancel: cancel}, &projectCommandOutput{limit: limit, cancel: cancel}
+	cmd.Stdout, cmd.Stderr = out, stderr
+	cmd.WaitDelay = 2 * time.Second
+	err := cmd.Run()
+	if out.overflow || stderr.overflow {
+		err = errProjectCommandOutputLimit
+	}
+	if err != nil {
+		err = &projectGitFailure{cause: err, stderr: stderr.String()}
+	}
+	return out.String(), err
+}

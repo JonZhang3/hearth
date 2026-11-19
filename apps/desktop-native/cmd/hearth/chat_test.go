@@ -1,0 +1,658 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"github.com/JonZhang3/hearth/apps/desktop-native/internal/app"
+	"github.com/JonZhang3/hearth/apps/desktop-native/internal/design"
+	"github.com/JonZhang3/hearth/apps/desktop-native/internal/i18n"
+	"github.com/JonZhang3/hearth/apps/desktop-native/internal/platform"
+	"github.com/JonZhang3/hearth/apps/desktop-native/internal/shortcuts"
+	u "github.com/JonZhang3/hearth/apps/desktop-native/internal/ui"
+	c "github.com/JonZhang3/hearth/internal/contracts"
+	core "github.com/JonZhang3/hearth/internal/core"
+	n "github.com/egoist/mygo/ui"
+	rt "github.com/egoist/mygo/ui/richtext"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+// A delayed refresh cannot erase a committed final reply or report the completed
+// Turn as running; editing the next draft must not change its ownership either.
+func TestChatCompletionSurvivesInflightRefresh(t *testing.T) {
+	d := &desktop{}
+	thread := c.ChatThread{ID: "thread", Status: "running", DraftRevision: 1}
+	view := &chatView{snapshot: &c.ChatThreadSnapshot{Thread: thread, SnapshotSequence: 10}, draft: app.NewChatDraftOwner(nil, thread), loading: true}
+	view.draft.Set("next unsent draft", nil)
+	completed := thread
+	completed.Status = "idle"
+	final := c.ChatMessage{ID: "final", ThreadID: thread.ID, Role: "assistant", Content: "completed reply"}
+	if !d.acceptChatUpdate(view, &c.ChatUpdatedEvent{Thread: completed, Sequence: 12, Messages: []c.ChatMessage{final}}) {
+		t.Fatal("committed completion was discarded during refresh")
+	}
+	if !view.loading {
+		t.Fatal("event stole the in-flight refresh ownership")
+	}
+	d.acceptChat(view, &c.ChatThreadSnapshot{Thread: thread, SnapshotSequence: 11})
+	if view.snapshot.Thread.Status != "idle" || len(view.snapshot.Messages) != 1 || view.snapshot.Messages[0].ID != final.ID {
+		t.Fatal("late refresh replaced committed completion")
+	}
+	if view.input != "next unsent draft" || !view.draft.Snapshot().Dirty {
+		t.Fatal("completion overwrote the next unsent draft")
+	}
+}
+
+// A live turn advancing the recent-history window must not remove a message
+// the user is reading, and overlapping pages must use the current message.
+func TestChatHistoryPreservesReadingAcrossRollingSnapshots(t *testing.T) {
+	cursor := "10"
+	history := chatHistoryState{}
+	previous := &c.ChatThreadSnapshot{
+		Page: &c.ChatPage{HasMore: true, BeforeCursor: &cursor},
+		Messages: []c.ChatMessage{
+			{ID: "reading", Ordinal: 10, Content: "earlier answer"},
+			{ID: "live", Ordinal: 11, Content: "partial"},
+		},
+		Activities: []c.ChatActivity{{ID: "earlier-tool", Ordinal: 10}},
+	}
+	next := &c.ChatThreadSnapshot{
+		Messages: []c.ChatMessage{
+			{ID: "live", Ordinal: 11, Content: "completed"},
+			{ID: "new", Ordinal: 12, Content: "new turn"},
+		},
+	}
+	history.retainRolledRows(previous, next)
+	history.messages = append(history.messages, previous.Messages[1])
+	transcript := history.transcript(next)
+	before, _ := history.nextPage(next)
+	if len(transcript.Messages) != 3 || len(transcript.Activities) != 1 || before == nil || *before != cursor {
+		t.Fatalf("rolling refresh lost or duplicated loaded history: %+v", transcript)
+	}
+	for _, message := range transcript.Messages {
+		if message.ID == "live" && message.Content != "completed" {
+			t.Fatal("an older page overwrote the committed message")
+		}
+	}
+}
+
+// A notification or older page must not supply the message that a user may
+// send again after recalling it into the Composer.
+func TestChatComposerRecallKeepsUserMessageOwnership(t *testing.T) {
+	messages := []c.ChatMessage{
+		{Role: "user", Source: "user", Ordinal: 4, Content: "最新正文\n\r\n"},
+		{Role: "user", Source: "agent-notification", Ordinal: 5, Content: "notification"},
+		{Role: "user", Source: "user", Ordinal: 1, Content: "older history"},
+		{Role: "assistant", Source: "user", Ordinal: 6, Content: "reply"},
+	}
+	if got := latestChatComposerText(messages); got != "最新正文" {
+		t.Fatalf("recalled the wrong message: %q", got)
+	}
+}
+
+// A request outside the loaded transcript still owns interaction. Resolving it
+// must make the old controls inert before the next request can receive input.
+func TestChatComposerDoesNotGiveOutgoingRequestInputOwnership(t *testing.T) {
+	thread := c.ChatThread{ID: "test-thread", Status: "running", Draft: "保留草稿"}
+	approval := c.ChatActivity{ID: "approval", RequestID: "one", Kind: "approval", Status: "pending",
+		Payload: map[string]any{"availableDecisions": []any{"decline"}}}
+	question := c.ChatActivity{ID: "question", RequestID: "two", Kind: "user-input", Status: "pending",
+		Payload: map[string]any{"questions": []map[string]any{{"id": "input", "question": "填写答案", "prefill": "nihao"}}}}
+	d := &desktop{theme: u.NewTheme(false, nil), tr: i18n.Translator{Locale: "zh-CN"}}
+	view := &chatView{snapshot: &c.ChatThreadSnapshot{Thread: thread, PendingInteractions: []c.ChatActivity{approval}},
+		draft: app.NewChatDraftOwner(nil, thread), input: thread.Draft, saving: true}
+	tester := n.NewTester(func(ctx *n.Context) {
+		d.theme.Apply(ctx)
+		d.chatComposerSurface(ctx, view, true)
+	}, 800, 500)
+	if !tester.Focused(d.tr.ChatResponseDecline()) {
+		t.Fatal("pending approval outside the transcript did not take focus")
+	}
+	view.snapshot.PendingInteractions = []c.ChatActivity{question}
+	tester.Frame()
+	tester.Key(0, n.KeyEnter)
+	if view.interactionBusy {
+		t.Fatal("Enter dispatched a response to a withdrawn approval")
+	}
+	tester.Advance(160 * time.Millisecond)
+	tester.Advance(250 * time.Millisecond)
+	if active, _ := tester.TextInputActive(); !active || !tester.HasText("填写答案") {
+		t.Fatalf("new request did not take text input after the previous request exited: %v", tester.Texts())
+	}
+	tester.Command("selectAll")
+	tester.Compose("nihao", 5)
+	tester.Key(0, n.KeyEnter)
+	if view.interactionBusy {
+		t.Fatal("confirming IME marked text submitted a question response")
+	}
+	tester.Type("你好")
+	if answer := view.questions[question.ID].Answers["input"]; answer.Custom != "你好" {
+		t.Fatalf("IME commit did not replace the selected answer: %q", answer.Custom)
+	}
+	view.snapshot.PendingInteractions = []c.ChatActivity{}
+	tester.Frame()
+	tester.Advance(160 * time.Millisecond)
+	tester.Advance(250 * time.Millisecond)
+	if active, _ := tester.TextInputActive(); !active || view.input != thread.Draft {
+		t.Fatal("closing the request did not restore the draft and its focus")
+	}
+	tester.Compose("nihao", 5)
+	tester.Key(0, n.KeyEnter)
+	if view.sending || view.input != thread.Draft {
+		t.Fatal("confirming IME marked text submitted or changed the draft")
+	}
+}
+
+// Copy at a settled response tail must copy that response, even when a trailing
+// tool owns the footer and another Turn is already running.
+func TestResponseFooterKeepsCompletedTurnMessageOwnership(t *testing.T) {
+	active := "next"
+	snapshot := &c.ChatThreadSnapshot{Thread: c.ChatThread{Status: "running", ActiveTurnID: &active}, Messages: []c.ChatMessage{
+		{ID: "question", Role: "user", Ordinal: 1},
+		{ID: "reason", Role: "assistant", Stream: "reasoning", Content: "private reasoning", TurnID: "prior", Ordinal: 2, Status: "done"},
+		{ID: "answer", Role: "assistant", Content: "copy this answer", TurnID: "prior", Ordinal: 3, Status: "done", UpdatedAt: "finished"},
+		{ID: "question-next", Role: "user", Ordinal: 5},
+		{ID: "next-answer", Role: "assistant", Content: "not settled", TurnID: "next", Ordinal: 6, Status: "done"},
+	}, Activities: []c.ChatActivity{{ID: "tool-tail", TurnID: "prior", Ordinal: 4}, {ID: "stopped", TurnID: "prior", Ordinal: 7, EventType: "chat.turn.stopped"}}}
+	footers := chatResponseFooters(snapshot, chatTimelineEntries(snapshot))
+	footer, ok := footers["tool-tail"]
+	if !ok || footer.message.ID != "answer" || footer.message.Content != "copy this answer" || footer.completedAt != "finished" || len(footers) != 1 {
+		t.Fatalf("response metadata changed ownership: %+v", footers)
+	}
+}
+
+// Selecting a Settings search result must reveal its actual control without
+// executing a preference action. Typography updates must retain that editor's undo.
+func TestSettingsSearchRevealsControlWithoutChangingPreferenceOrUndoOwner(t *testing.T) {
+	d := &desktop{theme: u.NewTheme(true, nil), tr: i18n.Translator{Locale: "zh-CN"}, preferences: app.OpenPreferences(filepath.Join(t.TempDir(), "preferences.json"), func(err error) { t.Fatal(err) })}
+	d.preferences.Update(func(p *app.Preferences) {
+		p.Typography.CodeSize = 15
+		p.Typography.UISize = 13
+	})
+	d.settings.section = "general"
+	view := n.NewTester(func(ctx *n.Context) {
+		d.theme.SetTypography(d.preferences.Current.Typography)
+		d.theme.Apply(ctx)
+		d.settingsPage(ctx)
+	}, 1100, 900)
+	clickInput := func(role n.Role, label string) {
+		t.Helper()
+		info, ok := view.AccessByRole(role, label)
+		if !ok {
+			t.Fatalf("missing editable control %q", label)
+		}
+		view.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
+	}
+	clickInput(n.RoleComboBox, d.tr.SettingsSearchPlaceholder())
+	view.Type(d.tr.SettingsCodeFontSizeTitle())
+	view.Key(0, n.KeyEnter)
+	if d.settings.section != "appearance" || d.preferences.Current.Typography.CodeSize != 15 {
+		t.Fatal("search dispatched a preference change or failed to navigate")
+	}
+	clickInput(n.RoleStepper, d.tr.SettingsCodeFontSizeTitle())
+	view.Key(n.Cmd, n.KeyA)
+	view.Type("20")
+	if d.preferences.Current.Typography.CodeSize != 20 || d.preferences.Current.Typography.UISize != 13 {
+		t.Fatal("editing code size changed the wrong preference")
+	}
+	view.Key(n.Cmd, n.KeyZ)
+	if d.preferences.Current.Typography.CodeSize != 15 {
+		t.Fatal("live typography update replaced the editor undo owner")
+	}
+}
+
+// Committing a color must persist only the active family/mode. Invalid drafts
+// and canceled edits must not overwrite a valid preference on a later blur.
+func TestSettingsColorSubmissionKeepsModeOwnership(t *testing.T) {
+	d := &desktop{theme: u.NewTheme(false, nil), tr: i18n.Translator{Locale: "en"}, preferences: app.OpenPreferences(filepath.Join(t.TempDir(), "preferences.json"), func(err error) { t.Fatal(err) })}
+	label := d.tr.SettingsColorsAccent()
+	view := n.NewTester(func(ctx *n.Context) { d.theme.Apply(ctx); d.settingColor(ctx, "accent", label) }, 600, 300)
+	edit := func(value string) {
+		t.Helper()
+		info, ok := view.AccessByRole(n.RoleTextField, label+" HEX")
+		if !ok {
+			t.Fatal("missing color editor")
+		}
+		view.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
+		view.Key(n.Cmd, n.KeyA)
+		view.Type(value)
+	}
+	edit("#123456")
+	view.Key(0, n.KeyEnter)
+	family := d.preferences.Current.Appearance.Series
+	if got := d.preferences.Current.Appearance.Overrides[family][design.Light]["accent"]; got != "#123456" {
+		t.Fatalf("Enter failed to commit color: %q", got)
+	}
+	if d.preferences.Current.Appearance.Overrides[family][design.Dark]["accent"] != "" {
+		t.Fatal("light color replaced dark preference")
+	}
+	edit("invalid")
+	view.Key(0, n.KeyEnter)
+	if d.preferences.Current.Appearance.Overrides[family][design.Light]["accent"] != "#123456" {
+		t.Fatal("invalid draft replaced the saved color")
+	}
+	edit("#abcdef")
+	view.Key(0, n.KeyEscape)
+	view.Key(0, n.KeyTab)
+	if d.preferences.Current.Appearance.Overrides[family][design.Light]["accent"] != "#123456" {
+		t.Fatal("canceled color committed on blur")
+	}
+}
+
+// A color chooser's channel edits and canceled samples must not overwrite an
+// unrelated family or mode, including when a sample finishes after navigation.
+func TestSettingsPickerKeepsColorAndSamplingOwnership(t *testing.T) {
+	preferencePath := filepath.Join(t.TempDir(), "preferences.json")
+	d := &desktop{theme: u.NewTheme(false, nil), tr: i18n.Translator{Locale: "en"}, preferences: app.OpenPreferences(preferencePath, nil)}
+	var sample func(string, error)
+	d.sampleScreenColor = func(done func(string, error)) { sample = done }
+	label := d.tr.SettingsColorsAccent()
+	view := n.NewTester(func(ctx *n.Context) { d.theme.Apply(ctx); d.settingColor(ctx, "accent", label) }, 600, 400)
+	click := func(role n.Role, label string) {
+		t.Helper()
+		info, ok := view.AccessByRole(role, label)
+		if !ok {
+			t.Fatalf("missing %q", label)
+		}
+		view.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
+	}
+	click(n.RoleColorWell, label)
+	click(n.RoleTextField, d.tr.ColorPickerLabel("red"))
+	view.Key(n.Cmd, n.KeyA)
+	view.Type("21")
+	family := d.preferences.Current.Appearance.Series
+	if d.preferences.Current.Appearance.Overrides[family][design.Light]["accent"] != "#153500" {
+		t.Fatal("RGB editor did not publish the selected opaque color")
+	}
+	view.Key(0, n.KeyEscape)
+	if design.ResolveAppearance(d.preferences.Current.Appearance, design.Light).Colors.Accent != "#ca3500" {
+		t.Fatal("Escape failed to restore the color from chooser entry")
+	}
+	click(n.RoleStepper, d.tr.ColorPickerLabel("format"))
+	click(n.RoleStepper, d.tr.ColorPickerLabel("format"))
+	if design.ResolveAppearance(d.preferences.Current.Appearance, design.Light).Colors.Accent != "#ca3500" {
+		t.Fatal("changing display format rounded a saved color")
+	}
+	view.Key(0, n.KeyEscape)
+	click(n.RoleColorWell, label)
+	click(n.RoleButton, d.tr.ColorPickerLabel("eyedropper"))
+	if sample == nil {
+		t.Fatal("screen sampling did not reach its platform boundary")
+	}
+	sample("", nil)
+	if design.ResolveAppearance(d.preferences.Current.Appearance, design.Light).Colors.Accent != "#ca3500" {
+		t.Fatal("canceling the system sampler overwrote a preference")
+	}
+	view.Frame()
+	click(n.RoleButton, d.tr.ColorPickerLabel("eyedropper"))
+	sample("#ffffff", platform.ErrScreenSamplingPermission)
+	view.Frame()
+	if design.ResolveAppearance(d.preferences.Current.Appearance, design.Light).Colors.Accent != "#ca3500" {
+		t.Fatal("a permission failure published an unauthorized color")
+	}
+	click(n.RoleButton, d.tr.ColorPickerLabel("eyedropper"))
+	sample("#323230", nil)
+	view.Frame()
+	click(n.RoleTextField, d.tr.ColorPickerLabel("red"))
+	view.Key(0, n.KeyEnter)
+	view.Frame()
+	if design.ResolveAppearance(app.OpenPreferences(preferencePath, nil).Current.Appearance, design.Light).Colors.Accent != "#323230" {
+		t.Fatal("accepting a screen sample failed to preserve the saved preference")
+	}
+	click(n.RoleColorWell, label)
+	click(n.RoleButton, d.tr.ColorPickerLabel("eyedropper"))
+	d.preferences.Update(func(p *app.Preferences) { p.Appearance.Series = "github" })
+	view.Frame()
+	sample("#123456", nil)
+	if d.preferences.Current.Appearance.Series != "github" || d.preferences.Current.Appearance.Overrides["github"][design.Light]["accent"] != "" || d.preferences.Current.Appearance.Overrides[family][design.Light]["accent"] != "#123456" || d.preferences.Current.Appearance.Overrides[family][design.Dark]["accent"] != "" {
+		t.Fatal("late color sample stole another family or mode's preference ownership")
+	}
+}
+
+// A pointer drag is an uncommitted preference draft. Window redraws and policy
+// changes must not write its intermediate volume or overwrite disabled choices.
+func TestNotificationVolumeCommitsOnlyAfterRelease(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "preferences.json")
+	prefs := app.OpenPreferences(path, func(err error) { t.Fatal(err) })
+	prefs.Update(func(p *app.Preferences) { p.Notifications.Sound = "bell"; p.Notifications.SoundVolume = 80 })
+	d := &desktop{theme: u.NewTheme(false, nil), tr: i18n.Translator{Locale: "en"}, preferences: prefs}
+	d.settings.section = "notifications"
+	d.settings.notificationInitialized = true
+	view := n.NewTester(func(ctx *n.Context) { d.theme.Apply(ctx); d.settingsPage(ctx) }, 1100, 780)
+	slider, ok := view.AccessByRole(n.RoleSlider, d.tr.SettingsNotificationsSoundVolume())
+	if !ok {
+		t.Fatal("notification volume is unavailable")
+	}
+	x, y := slider.Bounds.X+slider.Bounds.W*.4, slider.Bounds.Y+slider.Bounds.H/2
+	view.Press(x, y)
+	view.Move(slider.Bounds.X+slider.Bounds.W*.6, y)
+	if restored := app.OpenPreferences(path, nil); restored.Current.Notifications.SoundVolume != 80 {
+		t.Fatal("pointer draft was persisted before commit")
+	}
+	view.Release(slider.Bounds.X+slider.Bounds.W*.6, y)
+	if restored := app.OpenPreferences(path, nil); restored.Current.Notifications.SoundVolume == 80 || restored.Current.Notifications.SoundVolume != d.settings.notificationVolume {
+		t.Fatal("released pointer draft was not persisted")
+	}
+	before := prefs.Current.Notifications
+	prefs.Update(func(p *app.Preferences) { p.Notifications.Timing = "never" })
+	view.Frame()
+	slider, ok = view.AccessByRole(n.RoleSlider, d.tr.SettingsNotificationsSoundVolume())
+	if !ok {
+		t.Fatal("disabled sound selection was discarded")
+	}
+	view.ClickAt(slider.Bounds.X+slider.Bounds.W*.2, y)
+	after := prefs.Current.Notifications
+	if after.SoundVolume != before.SoundVolume || after.Sound != before.Sound || after.PermissionEnabled != before.PermissionEnabled || after.QuestionEnabled != before.QuestionEnabled {
+		t.Fatal("disabled notification controls changed a preserved preference")
+	}
+}
+
+// A failed preview must be reported without reverting the sound the user chose
+// or corrupting its independent volume/category preferences.
+func TestNotificationPreviewFailureKeepsSelectionAndReportsRecovery(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "preferences.json")
+	prefs := app.OpenPreferences(path, func(err error) { t.Fatal(err) })
+	toasts := u.NewToastStore(func() {})
+	defer toasts.Close()
+	d := &desktop{theme: u.NewTheme(false, nil), tr: i18n.Translator{Locale: "en"}, preferences: prefs, toasts: toasts, notificationAudio: func([]byte, int) error { return fmt.Errorf("audio output unavailable") }}
+	d.settings.section = "notifications"
+	d.settings.notificationInitialized = true
+	before := prefs.Current.Notifications
+	view := n.NewTester(func(ctx *n.Context) {
+		d.theme.Apply(ctx)
+		d.theme.TransientOverlayProvider(ctx, func() { d.settingsPage(ctx) })
+	}, 1100, 780)
+	trigger, ok := view.AccessByRole(n.RolePopUpButton, d.tr.SettingsNotificationsSound())
+	if !ok {
+		t.Fatal("notification sound selector unavailable")
+	}
+	view.ClickAt(trigger.Bounds.X+trigger.Bounds.W/2, trigger.Bounds.Y+trigger.Bounds.H/2)
+	view.Advance(time.Second)
+	if err := view.Click("Bell notification"); err != nil {
+		t.Fatal(err)
+	}
+	after := prefs.Current.Notifications
+	if after.Sound != "bell" || after.SoundVolume != before.SoundVolume || after.PermissionEnabled != before.PermissionEnabled || after.QuestionEnabled != before.QuestionEnabled {
+		t.Fatal("playback failure discarded or changed an independent preference")
+	}
+	records := toasts.Snapshot()
+	if len(records) != 1 || records[0].Type != u.ToastError {
+		t.Fatal("failed notification preview was silently reported as success")
+	}
+	if app.OpenPreferences(path, nil).Current.Notifications.Sound != "bell" {
+		t.Fatal("sound choice did not survive preview failure")
+	}
+}
+
+// Auto Save's stepper changes the persisted interval, rather than a transient
+// display value. An unrelated General preference must survive numeric edits.
+func TestAutoSaveDelayStepperKeepsPersistedPolicy(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "preferences.json")
+	preferences := app.OpenPreferences(path, func(err error) { t.Fatal(err) })
+	preferred := "zed"
+	preferences.Update(func(p *app.Preferences) {
+		p.AutoSaveMode = "after-delay"
+		p.AutoSaveDelay = 1550
+		p.DefaultExternalApplicationID = &preferred
+	})
+	d := &desktop{theme: u.NewTheme(false, nil), tr: i18n.Translator{Locale: "en"}, preferences: preferences}
+	d.settings.section = "general"
+	view := n.NewTester(func(ctx *n.Context) { d.theme.Apply(ctx); d.settingsPage(ctx) }, 1100, 780)
+	input, ok := view.AccessByRole(n.RoleStepper, d.tr.SettingsAutoSaveDelayTitle())
+	if !ok {
+		t.Fatal("configured Auto Save interval has no numeric input")
+	}
+	view.ClickAt(input.Bounds.X+input.Bounds.W/3, input.Bounds.Y+input.Bounds.H/2)
+	view.Key(0, n.KeyUp)
+	restored := app.OpenPreferences(path, nil)
+	if restored.Current.AutoSaveDelay != 1600 || restored.Current.AutoSaveMode != "after-delay" || restored.Current.DefaultExternalApplicationID == nil || *restored.Current.DefaultExternalApplicationID != "zed" {
+		t.Fatal("numeric step changed the wrong interval or erased another preference")
+	}
+	view.Key(0, n.KeyDown)
+	if app.OpenPreferences(path, nil).Current.AutoSaveDelay != 1500 {
+		t.Fatal("descending step did not persist the lower valid interval")
+	}
+	preferences.Update(func(p *app.Preferences) { p.AutoSaveDelay = 100 })
+	view.Frame()
+	view.Key(0, n.KeyDown)
+	if app.OpenPreferences(path, nil).Current.AutoSaveDelay != 100 {
+		t.Fatal("stepper persisted a delay below the supported minimum")
+	}
+}
+
+// A completed process may fold its own tools but cannot hide another turn's
+// tools, its final answer, or an interaction that still needs the user.
+func TestChatTurnGroupingPreservesInteractionAndAnswer(t *testing.T) {
+	now := "2026-11-13T04:00:00Z"
+	completed := "2026-11-13T04:00:08Z"
+	snapshot := &c.ChatThreadSnapshot{
+		Thread: c.ChatThread{Status: "idle", LatestTurn: &c.ChatLatestTurn{TurnID: "one", State: "done", RequestedAt: now, CompletedAt: &completed}},
+		Messages: []c.ChatMessage{
+			{ID: "user", LogicalTurnID: "one", Role: "user", Ordinal: 1},
+			{ID: "reason", LogicalTurnID: "one", Role: "assistant", Stream: "reasoning", Content: "Reasoning", Ordinal: 2},
+			{ID: "commentary", LogicalTurnID: "one", Role: "assistant", Stream: "assistant", Phase: "commentary", Ordinal: 4},
+			{ID: "answer", LogicalTurnID: "one", Role: "assistant", Stream: "assistant", Status: "done", Ordinal: 7},
+		},
+		Activities: []c.ChatActivity{
+			{ID: "read", LogicalTurnID: "one", Kind: "tool", Status: "done", Ordinal: 3},
+			{ID: "search", LogicalTurnID: "one", Kind: "tool", Status: "done", Ordinal: 5},
+			{ID: "pending", LogicalTurnID: "one", Kind: "user-input", Status: "pending", Ordinal: 6},
+			{ID: "other", LogicalTurnID: "two", Kind: "tool", Status: "done", Ordinal: 8},
+		},
+	}
+	rows := projectChatTurnRows(snapshot, chatTimelineEntries(snapshot), false)
+	if len(rows) != 5 || rows[1].kind != "worked" || !rows[1].timed || rows[1].duration != 8*time.Second ||
+		rows[2].id != "activity:pending" || rows[3].id != "message:answer" || rows[4].id != "tools:activity:other" {
+		t.Fatalf("completion misplaced the elapsed row, unresolved interaction, or reply: %+v", rows)
+	}
+	members := rows[1].members
+	if len(members) != 3 || len(members[0].members) != 2 || members[1].id != "message:commentary" || len(members[2].members) != 1 {
+		t.Fatalf("commentary failed to separate the tool groups: %+v", members)
+	}
+}
+
+// Older task rows carry only TurnID. They must follow their own active turn
+// and remain in its history when a different turn starts.
+func TestChatTaskProgressRetainsTurnOwnership(t *testing.T) {
+	active := "current"
+	snapshot := &c.ChatThreadSnapshot{
+		Thread: c.ChatThread{Status: "running", ActiveTurnID: &active, LatestTurn: &c.ChatLatestTurn{TurnID: "previous", State: "done"}},
+		Activities: []c.ChatActivity{
+			{ID: "previous-tasks", TurnID: "previous", Kind: "plan", Status: "done", Ordinal: 1, Steps: []byte(`[{"id":"1","title":"Previous work","status":"completed"}]`)},
+			{ID: "current-tasks", TurnID: "current", Kind: "plan", Status: "done", Ordinal: 2, Steps: []byte(`[{"id":"1","title":"Current work","status":"in-progress"}]`)},
+		},
+	}
+	if turn := activeChatTaskTurn(snapshot.Thread); turn != active {
+		t.Fatalf("task dock followed %q instead of active turn %q", turn, active)
+	}
+	rows := projectChatTurnRows(snapshot, chatTimelineEntries(snapshot), false)
+	hasRow := func(id string) bool {
+		for _, row := range rows {
+			if row.id == id {
+				return true
+			}
+		}
+		return false
+	}
+	if !hasRow("activity:previous-tasks") || hasRow("activity:current-tasks") {
+		t.Fatalf("timeline mixed previous and docked tasks: %+v", rows)
+	}
+	snapshot.Thread.ActiveTurnID = nil
+	snapshot.Thread.Status = "idle"
+	rows = projectChatTurnRows(snapshot, chatTimelineEntries(snapshot), false)
+	if !hasRow("activity:previous-tasks") || !hasRow("activity:current-tasks") {
+		t.Fatalf("settled task progress did not return to its own timeline: %+v", rows)
+	}
+}
+
+// Moving a recovered rich draft through editing must retain the user's literal
+// content and the exact ranges that identify files in the submitted prompt.
+func TestComposerRichDraftRoundTrip(t *testing.T) {
+	first := c.ChatFileContext{ID: "first", Kind: "file", Label: "父/test_name.md", PathKind: "file"}
+	second := c.ChatFileContext{ID: "second", Kind: "file", Label: "other/test_name.md", PathKind: "file"}
+	prefix := "😀 `code` @"
+	body := prefix + first.Label + "\n\nNext @" + second.Label + " "
+	start := core.UTF16Length(prefix) - 1
+	offset := core.UTF16Length(body) - core.UTF16Length(second.Label) - 2
+	draft := core.ChatDocument{
+		Fields:   map[string]json.RawMessage{"sourcePlan": json.RawMessage(`{"threadId":"source","messageId":"plan"}`)},
+		Contexts: []c.ChatFileContext{first, second},
+		Inline: []core.ChatInline{
+			{ContextID: first.ID, Start: start, End: start + 1 + core.UTF16Length(first.Label)},
+			{ContextID: second.ID, Start: offset, End: offset + 1 + core.UTF16Length(second.Label)},
+		},
+	}
+	raw := draft.Encode()
+	text := composerEditorText(body, raw)
+	next, encoded := composerEditorSnapshot(text, body, raw)
+	if next != body {
+		t.Fatalf("rich draft changed content: %q, want %q", next, body)
+	}
+	saved := core.ReadChatDocument(next, encoded)
+	if len(saved.Inline) != 2 || saved.Inline[0] != draft.Inline[0] || saved.Inline[1] != draft.Inline[1] || len(saved.Fields["sourcePlan"]) == 0 {
+		t.Fatalf("submission lost reference identity or plan ownership: %#v", saved)
+	}
+	doc := rt.NewDocument(text)
+	for i, run := range text.Runs(0, text.Len()) {
+		if run.Attributes.Attachment != nil && run.Attributes.Attachment.Name == "@"+first.Label {
+			doc.Edit(func(edit *rt.Edit) { edit.ReplaceString(i, i+1, "", rt.Attributes{}) })
+			break
+		}
+	}
+	deleted, removed := composerEditorSnapshot(doc.Text(), next, encoded)
+	if got := core.ReadChatDocument(deleted, removed); got.Context(first.ID) != nil || got.Context(second.ID) == nil {
+		t.Fatal("deleting one reference changed the wrong context")
+	}
+	doc.Undo()
+	restored, restoredRaw := composerEditorSnapshot(doc.Text(), deleted, removed)
+	if got := core.ReadChatDocument(restored, restoredRaw); restored != body || len(got.Inline) != 2 || got.Context(first.ID) == nil {
+		t.Fatal("undo did not restore the original reference and prompt")
+	}
+}
+
+// A late configuration acknowledgement must not become the default for new
+// Chats, and an unavailable remembered model must not prevent creation.
+func TestNewChatRestoresLatestAvailableSelection(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "preferences.json")
+	d := &desktop{preferences: app.OpenPreferences(path, nil)}
+	codex, claude, oldModel := "codex", "claude", "old"
+	d.rememberChatSelection(c.ChatThread{}, c.ChatThread{
+		ProviderInstanceID: &claude, ModelID: &oldModel, RuntimeMode: "claude-default",
+	}, 2)
+	d.rememberChatSelection(c.ChatThread{}, c.ChatThread{
+		ProviderInstanceID: &codex, ModelID: &oldModel,
+	}, 1)
+
+	d.preferences = app.OpenPreferences(path, nil)
+	d.chat.catalog = []c.ChatConfigurationProvider{{
+		InstanceID: claude, Enabled: true,
+		Snapshot: &c.ProviderSnapshot{Status: "ready", Models: []c.ProviderModel{
+			{ID: oldModel, Availability: "unavailable"},
+			{ID: "replacement", IsDefault: true},
+		}},
+	}}
+	var input c.ChatTabCreateInput
+	applyNewChatSelection(&input, d.chat.catalog, d.preferences.Current.LastChatProvider, d.preferences.Current.ChatSelections[claude])
+	if input.ProviderInstanceID == nil || *input.ProviderInstanceID != claude ||
+		input.ModelID == nil || *input.ModelID != "replacement" || input.RuntimeMode != "claude-default" {
+		t.Fatalf("new Chat lost the last explicit Provider selection: %+v", input)
+	}
+	d.chat.catalog[0].Enabled = false
+	input = c.ChatTabCreateInput{}
+	applyNewChatSelection(&input, d.chat.catalog, d.preferences.Current.LastChatProvider, d.preferences.Current.ChatSelections[claude])
+	if input.ProviderInstanceID != nil || input.ModelID != nil {
+		t.Fatal("disabled Provider must leave selection to Runtime")
+	}
+}
+
+func TestNewChatWaitsForConfigurationBeforeReadingDefaults(t *testing.T) {
+	d := &desktop{preferences: app.OpenPreferences(filepath.Join(t.TempDir(), "preferences.json"), nil)}
+	provider, model := "codex", "model"
+	before := c.ChatThread{ID: "original", ProviderInstanceID: &provider, ModelID: &model, RuntimeMode: "codex-full-access"}
+	d.rememberChatSelection(c.ChatThread{}, before, 1)
+	after := before
+	after.RuntimeMode = "codex-default"
+	selection := &c.ChatThreadConfigurationInput{RuntimeMode: &after.RuntimeMode}
+	unavailable := &c.ChatThreadConfigurationInput{ModelID: "unavailable"}
+	view, other := &chatView{}, &chatView{}
+	view.configuration.desired, other.configuration.desired = selection, unavailable
+	d.chat.pendingConfigurations = 2
+
+	createdWith := ""
+	d.chat.afterConfiguration(func() { createdWith = d.preferences.Current.ChatSelections[provider].RuntimeMode })
+	if createdWith != "" {
+		t.Fatal("new Chat used the old permission mode before Runtime acknowledged the change")
+	}
+	d.finishChatConfiguration(other, unavailable, c.ChatThread{}, 3, nil, fmt.Errorf("model unavailable"))
+	if createdWith != "" {
+		t.Fatal("an unrelated failed update released creation before the permission update finished")
+	}
+	d.finishChatConfiguration(view, selection, before, 2, &c.ChatThreadSnapshot{Thread: after}, nil)
+	if createdWith != after.RuntimeMode {
+		t.Fatalf("new Chat used permission mode %q, want %q", createdWith, after.RuntimeMode)
+	}
+}
+
+func TestResourceShortcutCannotCreateChatBehindWorkspaceRename(t *testing.T) {
+	session, err := core.CreateWorkspaceSession("workspace")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &desktop{data: &app.ActivatedProjects{Session: session}, theme: u.NewTheme(false, nil), tr: i18n.Translator{Locale: "en"}}
+	d.workspaceRename.open = true
+	// Hold the creation request before Runtime so the test can inspect dispatch.
+	d.chat.pendingConfigurations = 1
+	view := n.NewTesterWith(func(ctx *n.Context) {
+		d.theme.Apply(ctx)
+		d.theme.TransientOverlayProvider(ctx, func() { d.workspaceRenameDialog(ctx) })
+	}, 360, 180, n.TesterOptions{Preferences: n.Preferences{ReduceMotion: true}})
+	d.runResourceShortcut(shortcuts.NewChat)
+	if d.busy || d.chat.createAfterConfiguration != nil {
+		t.Fatal("resource shortcut initiated Chat creation behind the Workspace rename dialog")
+	}
+	view.Key(0, n.KeyEscape)
+	d.runResourceShortcut(shortcuts.NewChat)
+	if !d.busy || d.chat.createAfterConfiguration == nil {
+		t.Fatal("resource shortcut did not resume after the Workspace rename dialog closed")
+	}
+}
+
+// A delayed close must mutate the latest snapshot of its origin Workspace,
+// even if the user now has a different Workspace selected.
+func TestDelayedCloseKeepsWorkspaceOwnership(t *testing.T) {
+	origin, err := core.CreateWorkspaceSession("origin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := core.CreateWorkspaceSession("other")
+	if err != nil {
+		t.Fatal(err)
+	}
+	insertChat := func(session *c.WorkspaceSession, id string) *c.WorkspaceSession {
+		t.Helper()
+		next, err := core.InsertWorkspaceTab(session, &c.ChatTab{
+			WorkspaceTabBase: c.WorkspaceTabBase{ID: id, Kind: "chat", Title: id, Status: "ready", CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)},
+			WorkspaceID:      session.WorkspaceID,
+			ThreadID:         id + "-thread",
+		}, session.FocusedGroupID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return next
+	}
+	origin = insertChat(origin, "closing")
+	other = insertChat(other, "other-chat")
+	d := &desktop{data: &app.ActivatedProjects{Session: other}, workspaceWriting: true}
+	d.removeWorkspaceTab(origin.WorkspaceID, "closing")
+	if len(d.workspaceWrites) != 1 || d.workspaceWrites[0].workspaceID != origin.WorkspaceID {
+		t.Fatal("close was sent to the wrong Workspace")
+	}
+	origin = insertChat(origin, "late-chat")
+	after := d.workspaceWrites[0].transform(origin)
+	if len(after.Tabs) != 1 || after.Tabs[0].TabIdentity().ID != "late-chat" {
+		t.Fatal("close lost a tab created while the write was queued")
+	}
+	if len(other.Tabs) != 1 || other.Tabs[0].TabIdentity().ID != "other-chat" {
+		t.Fatal("close mutated the currently selected Workspace")
+	}
+}

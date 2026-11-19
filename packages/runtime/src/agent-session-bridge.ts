@@ -1630,6 +1630,8 @@ export function buildWindowsAgentHookScript(agent: TerminalAgentKind): string {
 
 function managedCommandMatches(value: unknown, agent: TerminalAgentKind): boolean {
   if (typeof value !== 'string') return false;
+  // Native uses the same script basenames and marks its command separately.
+  if (value.endsWith(' # hearth-native-agent-session')) return false;
   const normalized = value.replaceAll('\\', '/');
   return normalized.includes(`${MANAGED_MARKER}-${agent}.`);
 }
@@ -1799,11 +1801,24 @@ function installCodexHook(scriptPath: string, configDirectory?: string): void {
     }
     const cleaned = removeManagedHookDefinitions(current, 'codex');
     const handler = { type: 'command', command, timeout: MANAGED_HOOK_TIMEOUT_SECONDS };
-    hooks[event] = [...cleaned, { hooks: [handler] }];
+    const existingIndex = current.findIndex(
+      (entry) =>
+        isRecord(entry) &&
+        Object.keys(entry).length === 1 &&
+        Array.isArray(entry.hooks) &&
+        entry.hooks.length === 1 &&
+        isRecord(entry.hooks[0]) &&
+        entry.hooks[0].command === command,
+    );
+    // Codex trust is keyed by index. Keep the position of an existing
+    // registration when the only removed definition was its standalone row.
+    const index =
+      existingIndex >= 0 && cleaned.length === current.length - 1 ? existingIndex : cleaned.length;
+    hooks[event] = [...cleaned.slice(0, index), { hooks: [handler] }, ...cleaned.slice(index)];
     hashes.add(codexHookHash(label, handler));
     recognizedHashes.set(label, hashes);
     trustEntries.push({
-      key: `${hooksPath}:${label}:${cleaned.length}:0`,
+      key: `${hooksPath}:${label}:${index}:0`,
       hash: codexHookHash(label, handler),
     });
   }
@@ -2024,7 +2039,12 @@ function reconcileCodexTrust(
       continue;
     }
     let end = index + 1;
-    while (end < lines.length && !/^\s*\[/.test(lines[end] ?? '')) end += 1;
+    while (
+      end < lines.length &&
+      !/^\s*\[/.test(lines[end] ?? '') &&
+      !/^# (?:BEGIN|END) hearth-native-agent-session$/.test(lines[end] ?? '')
+    )
+      end += 1;
     const block = lines.slice(index, end);
     const trustedHash = block
       .map((line) => /^\s*trusted_hash\s*=\s*"([^"]+)"\s*$/.exec(line)?.[1])

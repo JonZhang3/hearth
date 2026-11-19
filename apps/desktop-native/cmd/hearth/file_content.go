@@ -1,0 +1,426 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"github.com/JonZhang3/hearth/apps/desktop-native/internal/app"
+	"github.com/JonZhang3/hearth/apps/desktop-native/internal/editorappearance"
+	"github.com/JonZhang3/hearth/apps/desktop-native/internal/fileicons"
+	u "github.com/JonZhang3/hearth/apps/desktop-native/internal/ui"
+	c "github.com/JonZhang3/hearth/internal/contracts"
+	core "github.com/JonZhang3/hearth/internal/core"
+	"github.com/egoist/mygo"
+	n "github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
+	"github.com/google/uuid"
+	"image"
+	"io"
+	"os"
+	"path"
+	"path/filepath"
+	"strings"
+	"time"
+	"unicode/utf16"
+)
+
+type fileView struct {
+	tab                       *c.FileTab
+	autoSaveTimer             *time.Timer
+	autoSavePending           bool
+	conflict                  *fileConflict
+	diskRead                  uint64
+	diskMissing               bool
+	diskRefreshPending        bool
+	compare                   *editor.DiffState
+	compareOpen               bool
+	compareDialog             u.DialogState
+	saveDone                  chan struct{}
+	saveWorkspace, savePath   string
+	draftOwner                string
+	draft                     c.FileDraftUpdateInput
+	savedDraftRevision        uint64
+	persisting, unbasedDraft  bool
+	draftFailure, saveFailure string
+	loading, saving           bool
+	result                    *c.FileReadResult
+	content, failure          string
+	code                      *editor.State
+	codeVersion               uint64
+	languagePath              string
+	draftRevision             uint64
+	markdown                  fileMarkdownState
+	editorWidth               float32
+	location                  *editor.Pos
+	externalImage             n.ImageSource
+}
+
+func formatExplorerCount(n int) string { return fmt.Sprint(n) }
+func (d *desktop) openExplorerFile(v *explorerView, p string) {
+	d.openExplorerFileAt(v, p, 0, 0)
+}
+
+func (d *desktop) openExplorerFileAt(v *explorerView, p string, line, column int) {
+	if v == nil || d.busy || d.data.Session == nil || d.data.Session.WorkspaceID != v.workspace {
+		return
+	}
+	for _, tab := range d.data.Session.Tabs {
+		if file, ok := tab.(*c.FileTab); ok && file.RelativePath == p && file.ExternalPath == nil {
+			if line > 0 {
+				view := d.fileView(file)
+				view.location = &editor.Pos{Line: line - 1, Col: max(0, column-1)}
+				if file.ViewMode == "preview" && isMarkdownFile(p) {
+					d.activateChatTab(file.ID)
+					d.setMarkdownMode(file, view, "source")
+					return
+				}
+			}
+			d.activateChatTab(file.ID)
+			return
+		}
+	}
+	tab := &c.FileTab{WorkspaceTabBase: c.WorkspaceTabBase{ID: uuid.NewString(), Kind: "file", Title: path.Base(p), CreatedAt: time.Now().UTC().Format(time.RFC3339Nano), Status: "ready"}, WorkspaceID: v.workspace, RelativePath: p, ViewMode: "preview"}
+	if line > 0 {
+		tab.ViewMode = "source"
+	}
+	next, err := core.InsertWorkspaceTab(d.data.Session, tab, "")
+	if err != nil {
+		d.explorerError(v, err)
+		return
+	}
+	if line > 0 {
+		d.fileView(tab).location = &editor.Pos{Line: line - 1, Col: max(0, column-1)}
+	}
+	d.saveChatWorkspace(next)
+}
+func (d *desktop) fileTabIcon(ctx *n.Context, tab *c.FileTab) {
+	n.Box(ctx).Size(16, 16).Children(func() {
+		fileicons.Draw(ctx, tab.RelativePath, d.theme.Tokens.Dark)
+		if tab.DirtyDraftContent != nil {
+			n.Box(ctx).Absolute().Left(-2).Top(-2).Size(6, 6).Radius(999).Background(d.theme.Tokens.Color("primary")).Border(2, d.theme.Tokens.Color("background")).AccessHidden(true).IgnoreInput(true)
+		}
+	})
+}
+func (d *desktop) fileView(tab *c.FileTab) *fileView {
+	if d.explorer.files == nil {
+		d.explorer.files = map[string]*fileView{}
+	}
+	v := d.explorer.files[tab.ID]
+	if v != nil {
+		v.tab = tab
+		return v
+	}
+	v = &fileView{tab: tab, loading: true, draftOwner: uuid.NewString(), unbasedDraft: tab.DirtyDraftContent != nil && tab.DiskBaseline == nil}
+	d.explorer.files[tab.ID] = v
+	if tab.ExternalPath == nil && tab.DirtyDraftContent != nil {
+		v.content = *tab.DirtyDraftContent
+	}
+	readRevision := v.draftRevision
+	go func() {
+		var result *c.FileReadResult
+		var err error
+		var preview n.ImageSource
+		if tab.ExternalPath != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			var external c.FileReadResult
+			err = d.client.Request(ctx, "nativeTerminal.link.read", terminalFileRequest(tab), &external)
+			result = &external
+			if err == nil && external.Kind == "binary-preview" && strings.HasPrefix(external.MimeType, "image/") {
+				var data []byte
+				if err := d.client.Request(ctx, "nativeTerminal.link.preview", terminalFileRequest(tab), &data); err == nil {
+					if size, _, err := image.DecodeConfig(bytes.NewReader(data)); err == nil && int64(size.Width)*int64(size.Height) <= 24_000_000 {
+						preview, _ = n.DecodeBitmap(data)
+					}
+				}
+			}
+		} else {
+			result, err = d.client.ReadFile(context.Background(), tab.WorkspaceID, tab.RelativePath)
+		}
+		mygo.RunOnMain(func() {
+			v.loading = false
+			v.externalImage = preview
+			if err != nil {
+				if tab.ExternalPath == nil && tab.DirtyDraftContent != nil {
+					v.result = &c.FileReadResult{Kind: "text", RelativePath: tab.RelativePath}
+				} else {
+					var runtimeError *c.RuntimeError
+					if tab.ExternalPath != nil && errors.As(err, &runtimeError) && runtimeError.Code == "TERMINAL_LINK_REOPEN" {
+						v.failure = d.tr.TerminalExternalFileReopen()
+					} else {
+						v.failure = d.tr.UserError(err, "userErrors.files")
+					}
+				}
+			} else {
+				if v.result == nil || v.draftRevision == readRevision {
+					v.result = result
+					if v.draftRevision == readRevision {
+						v.content = result.Content
+						if tab.ExternalPath == nil && tab.DirtyDraftContent != nil {
+							v.content = *tab.DirtyDraftContent
+						}
+					}
+				}
+			}
+			d.advanceFileSaveBatch()
+			d.window.Invalidate()
+		})
+	}()
+	return v
+}
+func (d *desktop) fileContent(ctx *n.Context, tab *c.FileTab) {
+	v := d.fileView(tab)
+	t := d.theme
+	n.Column(ctx).Fill().MinWidth(0).Children(func() {
+		if v.loading {
+			t.Skeleton(ctx).FillWidth().Height(24)
+			return
+		}
+		if v.failure != "" {
+			n.Column(ctx).Fill().Center().Gap(8).Children(func() {
+				n.Text(ctx, v.failure).TextColor(t.Tokens.Color("destructive"))
+				if tab.ExternalPath != nil {
+					d.externalFileSystemButton(ctx, tab)
+				}
+				if tab.ExternalPath == nil && t.Button(ctx, u.ButtonOptions{Label: d.tr.EditorRetryFile(), Variant: u.ButtonOutline, Size: "sm"}).Clicked() {
+					d.refreshFileFromDisk(tab, v)
+				}
+			})
+			return
+		}
+		if v.result == nil {
+			return
+		}
+		if v.result.Kind != "text" {
+			d.fileBinaryContent(ctx, tab, v)
+			return
+		}
+		if v.code == nil {
+			buffer := editor.NewBuffer(v.content)
+			buffer.SetLanguage(editorappearance.FileLanguage(tab.RelativePath))
+			v.code = &editor.State{Buffer: buffer}
+			v.codeVersion = buffer.Version()
+			v.languagePath = tab.RelativePath
+		}
+		if v.languagePath != tab.RelativePath {
+			v.languagePath = tab.RelativePath
+			v.code.Buffer.SetLanguage(editorappearance.FileLanguage(tab.RelativePath))
+		}
+		if v.location != nil && (!isMarkdownFile(tab.RelativePath) || tab.ViewMode != "preview" || len(v.content) > markdownPreviewLimit) {
+			position := *v.location
+			if position.Col > 0 && position.Line < v.code.Buffer.LineCount() {
+				remaining := position.Col
+				position.Col = 0
+				for index, r := range v.code.Buffer.Line(position.Line) {
+					width := utf16.RuneLen(r)
+					if remaining < width {
+						break
+					}
+					remaining -= width
+					position.Col = index + len(string(r))
+				}
+			}
+			v.code.GoTo(position)
+			v.location = nil
+		}
+		v.code.Font = n.Font{Family: t.CodeFont, Size: t.CodeFontSize}
+		v.code.ReadOnly = tab.ExternalPath != nil || d.fileClose.pending
+		v.code.Label = tab.RelativePath
+		appearance := d.fileEditorTheme()
+		if v.code.Theme == nil || *appearance != *v.code.Theme {
+			v.code.Theme = appearance
+		}
+		v.code.RenderFindBar = func(c *n.Context, bar n.Element, find *editor.FindBar) {
+			d.fileFindBar(c, bar, find, v.editorWidth)
+		}
+		d.fileEditorToolbar(ctx, tab, v)
+		if v.conflict != nil {
+			d.fileConflictBanner(ctx, tab, v)
+		}
+		d.fileConflictDialog(ctx, tab, v)
+		d.fileEditorBody(ctx, tab, v)
+		if v.saving {
+			n.Text(ctx, d.tr.ChatLoading()).FontSize(t.UIFontSize - 2)
+		}
+	})
+}
+func (d *desktop) saveFile(tab *c.FileTab, v *fileView) bool {
+	if tab.ExternalPath != nil || v.conflict != nil || tab.DirtyDraftContent == nil {
+		return false
+	}
+	if tab.DiskBaseline == nil {
+		d.setFileConflict(v, nil)
+		return false
+	}
+	return d.writeFile(tab, v, *tab.DiskBaseline)
+}
+
+func (d *desktop) writeFile(tab *c.FileTab, v *fileView, baseline c.FileDiskBaseline) bool {
+	if tab.ExternalPath != nil || v.saving || v.loading || v.result == nil || v.result.Kind != "text" || d.fileClose.pending || d.explorerMutationLocked(tab.WorkspaceID, tab.RelativePath) {
+		return false
+	}
+	v.saving = true
+	v.diskRead++
+	v.autoSavePending = false
+	v.saveDone = make(chan struct{})
+	v.saveWorkspace, v.savePath = tab.WorkspaceID, tab.RelativePath
+	v.saveFailure = ""
+	content := v.content
+	id, relative := tab.WorkspaceID, tab.RelativePath
+	go func() {
+		var response struct {
+			Status   string              `json:"status"`
+			Result   *c.FileReadResult   `json:"result"`
+			Baseline *c.FileDiskBaseline `json:"baseline"`
+		}
+		err := d.client.Request(context.Background(), "files.writeTextConditional", c.FileRequest{WorkspaceID: id, RelativePath: relative, Content: content, Baseline: &baseline}, &response)
+		mygo.RunOnMain(func() {
+			done := v.saveDone
+			defer close(done)
+			v.saving = false
+			if err != nil {
+				v.saveFailure = d.tr.UserError(err, "userErrors.files")
+			} else if response.Status == "conflict" {
+				d.setFileConflict(v, response.Baseline)
+			} else if response.Result != nil {
+				v.conflict, v.compareOpen = nil, false
+				saved := *v.result
+				saved.Mtime, saved.Size, saved.ModifiedAt, saved.ETag = response.Result.Mtime, response.Result.Size, response.Result.ModifiedAt, response.Result.ETag
+				saved.Content = content
+				v.result, v.diskMissing, v.unbasedDraft = &saved, false, false
+				if d.data.Session != nil && d.data.Session.WorkspaceID == id {
+					for _, current := range d.data.Session.Tabs {
+						if file, ok := current.(*c.FileTab); ok && file.ID == tab.ID {
+							tab = file
+							break
+						}
+					}
+				}
+				tab.DiskBaseline = &c.FileDiskBaseline{Kind: "existing", Mtime: &response.Result.Mtime, Size: &response.Result.Size, ETag: response.Result.ETag}
+				if v.content == content {
+					tab.DirtyDraftContent = nil
+					tab.DiskBaseline = nil
+					if v.code != nil {
+						v.code.Buffer.MarkSaved()
+					}
+				}
+				d.persistFileDraft(tab, v, true)
+			}
+			if v.diskRefreshPending {
+				v.diskRefreshPending = false
+				if v.saveFailure == "" {
+					d.refreshFileFromDisk(tab, v)
+				}
+			}
+			if v.saveFailure != "" {
+				d.toasts.Show(u.ToastError, v.saveFailure, u.ToastOptions{})
+			}
+			if v.autoSavePending && v.saveFailure == "" {
+				d.autoSaveFile(v)
+			}
+			d.advanceFileSaveBatch()
+			d.window.Invalidate()
+		})
+	}()
+	return true
+}
+func (d *desktop) fileBinaryContent(ctx *n.Context, tab *c.FileTab, v *fileView) {
+	n.Column(ctx).Fill().Center().Gap(8).Children(func() {
+		d.fileTabIcon(ctx, tab)
+		n.Text(ctx, tab.Title)
+		if tab.ExternalPath != nil {
+			if v.externalImage != nil {
+				n.Image(ctx, v.externalImage).Grow(1).FillWidth().MinHeight(0)
+			} else {
+				n.Text(ctx, d.tr.UserErrorsPreview())
+			}
+			d.externalFileSystemButton(ctx, tab)
+			return
+		}
+		if d.theme.Button(ctx, u.ButtonOptions{Label: d.tr.FileExplorerOpenContainingFolder(), Variant: u.ButtonGhost}).Clicked() {
+			d.explorerAction(d.explorerView(), &c.DirectoryEntry{Name: tab.Title, RelativePath: tab.RelativePath, Kind: "file"}, "reveal")
+		}
+	})
+}
+
+func (d *desktop) externalFileSystemButton(ctx *n.Context, tab *c.FileTab) {
+	if d.theme.Button(ctx, u.ButtonOptions{Label: d.tr.TerminalOpenFileWithDefaultApp(), Variant: u.ButtonOutline, Size: "sm"}).Clicked() {
+		d.openExternalTerminalFileInSystem(tab)
+	}
+}
+func (d *desktop) downloadExplorerFile(v *explorerView, p string) {
+	go func() {
+		destination, err := mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: d.window, DefaultPath: path.Base(p), Title: d.tr.SshDownload()})
+		if err != nil || destination == "" {
+			if err != nil {
+				mygo.RunOnMain(func() { d.explorerError(v, err); d.window.Invalidate() })
+			}
+			return
+		}
+		owner := "download:" + uuid.NewString()
+		var resource c.FilePreviewResource
+		err = d.client.Request(context.Background(), "files.preview.open", c.FileRequest{WorkspaceID: v.workspace, RelativePath: p, OwnerID: owner, Download: true}, &resource)
+		if err == nil {
+			defer d.client.Request(context.Background(), "files.preview.close", c.FileRequest{OwnerID: owner, ResourceID: resource.ResourceID}, nil)
+			var out *os.File
+			out, err = os.CreateTemp(filepath.Dir(destination), ".hearth-download-*")
+			if err == nil {
+				temporary := out.Name()
+				defer os.Remove(temporary)
+				for offset := int64(0); offset < resource.Size && err == nil; {
+					length := int(min(int64(1024*1024), resource.Size-offset))
+					var bytes []byte
+					err = d.client.Request(context.Background(), "files.preview.read", c.FileRequest{OwnerID: owner, ResourceID: resource.ResourceID, Version: resource.Version, Offset: offset, Length: length}, &bytes)
+					if err != nil {
+						break
+					}
+					if len(bytes) != length {
+						err = io.ErrUnexpectedEOF
+						break
+					}
+					_, err = out.Write(bytes)
+					offset += int64(len(bytes))
+				}
+				if err == nil {
+					err = out.Sync()
+				}
+				closeErr := out.Close()
+				if err == nil {
+					err = closeErr
+				}
+				if err == nil {
+					err = os.Rename(temporary, destination)
+				}
+			}
+		}
+		mygo.RunOnMain(func() { d.explorerError(v, err); d.window.Invalidate() })
+	}()
+}
+
+func (d *desktop) refreshWatchedFiles(v *explorerView, changes []app.ExplorerWatchChange) {
+	if d.data.Session == nil || d.data.Session.WorkspaceID != v.workspace {
+		return
+	}
+	for _, tab := range d.data.Session.Tabs {
+		file, ok := tab.(*c.FileTab)
+		if !ok || file.ExternalPath != nil {
+			continue
+		}
+		view := d.explorer.files[file.ID]
+		if view == nil || view.loading || file.DirtyDraftContent != nil && !view.saving {
+			continue
+		}
+		for _, change := range changes {
+			if change.Path != file.RelativePath {
+				continue
+			}
+			if view.saving {
+				view.diskRefreshPending = true
+				break
+			}
+			d.refreshFileFromDisk(file, view)
+			break
+		}
+	}
+}

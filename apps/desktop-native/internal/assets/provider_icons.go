@@ -1,0 +1,41 @@
+package assets
+
+import (
+	_ "embed"
+	"encoding/json"
+	"sync"
+
+	n "github.com/egoist/mygo/ui"
+)
+
+//go:embed provider-icons.json
+var providerIconSource []byte
+var providerMarks sync.Map
+
+// ProviderLogo preserves the original SVG fills and lets currentColor inherit the theme.
+func ProviderLogo(ctx *n.Context, kind string, dark bool) n.Element {
+	return n.Image(ctx, providerMark(kind, dark)).AccessHidden(true)
+}
+
+func providerMark(kind string, dark bool) *n.SVG {
+	if kind == "opencode" {
+		if dark {
+			kind += "-dark"
+		} else {
+			kind += "-light"
+		}
+	}
+	if cached, ok := providerMarks.Load(kind); ok {
+		return cached.(*n.SVG)
+	}
+	var sources map[string]string
+	if err := json.Unmarshal(providerIconSource, &sources); err != nil {
+		panic(err)
+	}
+	source, ok := sources[kind]
+	if !ok {
+		panic("unknown Provider mark: " + kind)
+	}
+	mark, _ := providerMarks.LoadOrStore(kind, n.MustParseSVG([]byte(source)))
+	return mark.(*n.SVG)
+}

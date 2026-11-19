@@ -1,0 +1,434 @@
+#import <AppKit/AppKit.h>
+#import <objc/runtime.h>
+
+#include <algorithm>
+#include <cmath>
+#include <map>
+#include <string>
+
+#include "include/cef_app.h"
+#include "include/cef_application_mac.h"
+#include "include/cef_client.h"
+#include "include/cef_request_context.h"
+#include "include/cef_parser.h"
+#include "include/wrapper/cef_library_loader.h"
+
+namespace {
+
+using Event = void (*)(uint64_t, int, const char*, int, int, int);
+Event emit;
+std::map<std::string, CefRefPtr<CefRequestContext>> profiles;
+std::string profile_root;
+CefScopedLibraryLoader library;
+bool initialized = false;
+bool handling_event = false;
+bool pumping = false;
+bool pump_again = false;
+NSUInteger open_browsers = 0;
+NSTimer* pump_timer;
+
+void SchedulePump(int64_t delay);
+bool RouteGuestShortcut(NSEvent* event);
+
+void Pump() {
+  if (!initialized) return;
+  if (pumping) {
+    pump_again = true;
+    return;
+  }
+  pumping = true;
+  CefDoMessageLoopWork();
+  pumping = false;
+  if (pump_again || !pump_timer) {
+    SchedulePump(pump_again ? 0 : 33);
+    pump_again = false;
+  }
+}
+
+void SchedulePump(int64_t delay) {
+  [pump_timer invalidate];
+  pump_timer = nil;
+  if (!initialized) return;
+  pump_timer = [NSTimer timerWithTimeInterval:std::clamp<int64_t>(delay, 0, 33) / 1000.0
+      repeats:NO block:^(NSTimer*) {
+    pump_timer = nil;
+    Pump();
+  }];
+  [[NSRunLoop mainRunLoop] addTimer:pump_timer forMode:NSRunLoopCommonModes];
+}
+
+class App final : public CefApp, public CefBrowserProcessHandler {
+ public:
+  CefRefPtr<CefBrowserProcessHandler> GetBrowserProcessHandler() override { return this; }
+  void OnScheduleMessagePumpWork(int64_t delay) override {
+    CFRunLoopRef loop = CFRunLoopGetMain();
+    CFRunLoopPerformBlock(loop, kCFRunLoopCommonModes, ^{ SchedulePump(delay); });
+    CFRunLoopWakeUp(loop);
+  }
+ private:
+  IMPLEMENT_REFCOUNTING(App);
+};
+
+// MyGo owns NSApplication. Provide the event handling selectors CEF expects
+// while preserving AppKit's original event dispatch.
+void InstallApplicationProtocol() {
+  Class cls = object_getClass(NSApp);
+  class_addMethod(cls, @selector(isHandlingSendEvent),
+                  imp_implementationWithBlock(^BOOL(id) { return handling_event; }), "B@:");
+  class_addMethod(cls, @selector(setHandlingSendEvent:),
+                  imp_implementationWithBlock(^(id, BOOL value) { handling_event = value; }), "v@:B");
+  class_addProtocol(cls, @protocol(CefAppProtocol));
+  IMP original = class_getMethodImplementation(cls, @selector(sendEvent:));
+  IMP wrapped = imp_implementationWithBlock(^(id self, NSEvent* event) {
+    CefScopedSendingEvent scope;
+    if (RouteGuestShortcut(event)) return;
+    reinterpret_cast<void (*)(id, SEL, NSEvent*)>(original)(self, @selector(sendEvent:), event);
+  });
+  class_replaceMethod(cls, @selector(sendEvent:), wrapped, "v@:@");
+}
+
+bool Allowed(const std::string& url) {
+  if (url.size() > 16384) return false;
+  NSURL* parsed = [NSURL URLWithString:[NSString stringWithUTF8String:url.c_str()]];
+  NSString* scheme = parsed.scheme.lowercaseString;
+  return url == "about:blank" || (parsed.host.length != 0 &&
+      ([scheme isEqualToString:@"https"] || [scheme isEqualToString:@"http"]));
+}
+
+class FaviconDownload final : public CefDownloadImageCallback {
+ public:
+  FaviconDownload(uint64_t id, CefRefPtr<CefBrowser> browser, std::string page)
+      : id_(id), browser_(browser), page_(std::move(page)) {}
+  void OnDownloadImageFinished(const CefString& url, int, CefRefPtr<CefImage> image) override {
+    if (!emit || !image || !browser_->IsValid() ||
+        browser_->GetMainFrame()->GetURL().ToString() != page_) return;
+    int width, height;
+    auto data = image->GetAsPNG(1, true, width, height);
+    if (!data || data->GetSize() > 32768 || width > 64 || height > 64) return;
+    std::string bytes(data->GetSize(), '\0');
+    data->GetData(bytes.data(), bytes.size(), 0);
+    auto text = url.ToString() + "\n" + CefBase64Encode(bytes.data(), bytes.size()).ToString();
+    emit(id_, 11, text.c_str(), 0, 0, 0);
+  }
+ private:
+  uint64_t id_;
+  CefRefPtr<CefBrowser> browser_;
+  std::string page_;
+  IMPLEMENT_REFCOUNTING(FaviconDownload);
+};
+
+class Client;
+std::map<NSView*, Client*> views;
+
+class Client final : public CefClient,
+                     public CefDisplayHandler,
+                     public CefLifeSpanHandler,
+                     public CefLoadHandler,
+                     public CefFindHandler,
+                     public CefRequestHandler,
+                     public CefPermissionHandler,
+                     public CefFocusHandler,
+                     public CefKeyboardHandler {
+ public:
+  Client(uint64_t id, NSView* parent) : id_(id), parent_(parent) {}
+  CefRefPtr<CefBrowser> browser;
+  bool closing = false;
+  bool visible = true;
+  double zoom = 1;
+  std::string pending_url;
+
+  CefRefPtr<CefDisplayHandler> GetDisplayHandler() override { return this; }
+  CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
+  CefRefPtr<CefLoadHandler> GetLoadHandler() override { return this; }
+  CefRefPtr<CefFindHandler> GetFindHandler() override { return this; }
+  CefRefPtr<CefRequestHandler> GetRequestHandler() override { return this; }
+  CefRefPtr<CefPermissionHandler> GetPermissionHandler() override { return this; }
+  CefRefPtr<CefFocusHandler> GetFocusHandler() override { return this; }
+  CefRefPtr<CefKeyboardHandler> GetKeyboardHandler() override { return this; }
+
+  void Notify(int kind, const CefString& text = {}, int a = 0, int b = 0, int c = 0) {
+    if (emit) emit(id_, kind, text.ToString().c_str(), a, b, c);
+  }
+
+  void OnAfterCreated(CefRefPtr<CefBrowser> value) override {
+    browser = value;
+    if (closing) {
+      browser->GetHost()->CloseBrowser(true);
+      return;
+    }
+    NSView* view = (__bridge NSView*)browser->GetHost()->GetWindowHandle();
+    view.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    view.frame = parent_.bounds;
+    view.hidden = !visible;
+    views[parent_] = this;
+    browser->GetHost()->SetAccessibilityState(STATE_ENABLED);
+    browser->GetHost()->SetZoomLevel(std::log(zoom) / std::log(1.2));
+    if (!pending_url.empty()) browser->GetMainFrame()->LoadURL(pending_url);
+  }
+  bool DoClose(CefRefPtr<CefBrowser> value) override {
+    // The default Alloy implementation asks the enclosing NSWindow to close.
+    // Tear down just the child view after this callback returns. Its
+    // destruction lets CEF finish closing the guest and invoke OnBeforeClose.
+    NSView* view = (__bridge NSView*)value->GetHost()->GetWindowHandle();
+    CFRunLoopRef loop = CFRunLoopGetMain();
+    CFRunLoopPerformBlock(loop, kCFRunLoopCommonModes, ^{
+      [view removeFromSuperview];
+    });
+    CFRunLoopWakeUp(loop);
+    return true;
+  }
+  void OnBeforeClose(CefRefPtr<CefBrowser>) override {
+    views.erase(parent_);
+    browser = nullptr;
+    --open_browsers;
+    if (!closing) Notify(7);
+  }
+  void OnLoadingStateChange(CefRefPtr<CefBrowser>, bool loading, bool back, bool forward) override {
+    Notify(1, {}, loading, back, forward);
+  }
+  void OnAddressChange(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, const CefString& url) override {
+    if (frame->IsMain() && Allowed(url.ToString())) Notify(2, url);
+  }
+  void OnTitleChange(CefRefPtr<CefBrowser>, const CefString& title) override { Notify(3, title); }
+  void OnFaviconURLChange(CefRefPtr<CefBrowser> browser, const std::vector<CefString>& urls) override {
+    for (const auto& url : urls) {
+      if (Allowed(url.ToString()) && url != "about:blank") {
+        Notify(4, url);
+        browser->GetHost()->DownloadImage(url, true, 32, false,
+            new FaviconDownload(id_, browser, browser->GetMainFrame()->GetURL().ToString()));
+        return;
+      }
+    }
+  }
+  void OnLoadStart(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, TransitionType) override {
+    if (frame->IsMain()) Notify(5);
+  }
+  void OnLoadError(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, ErrorCode code,
+                   const CefString& text, const CefString& url) override {
+    if (frame->IsMain() && code != ERR_ABORTED) Notify(6, url, code);
+  }
+  void OnRenderProcessTerminated(CefRefPtr<CefBrowser>, TerminationStatus, int code,
+                                 const CefString& text) override { Notify(7, text, code); }
+  void OnFindResult(CefRefPtr<CefBrowser>, int, int count, const CefRect&,
+                    int ordinal, bool final_update) override {
+    Notify(8, {}, count, ordinal, final_update);
+  }
+  bool OnBeforeBrowse(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame,
+                      CefRefPtr<CefRequest> request, bool, bool) override {
+    return frame->IsMain() && !Allowed(request->GetURL().ToString());
+  }
+  bool OnRequestMediaAccessPermission(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>,
+      const CefString&, uint32_t, CefRefPtr<CefMediaAccessCallback> callback) override {
+    callback->Cancel();
+    return true;
+  }
+  bool OnShowPermissionPrompt(CefRefPtr<CefBrowser>, uint64_t, const CefString&,
+      uint32_t, CefRefPtr<CefPermissionPromptCallback> callback) override {
+    callback->Continue(CEF_PERMISSION_RESULT_DENY);
+    return true;
+  }
+  bool OnBeforePopup(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, int,
+                     const CefString& url, const CefString&, WindowOpenDisposition,
+                     bool user_gesture, const CefPopupFeatures&, CefWindowInfo&,
+                     CefRefPtr<CefClient>&, CefBrowserSettings&,
+                     CefRefPtr<CefDictionaryValue>&, bool*) override {
+    if (user_gesture && Allowed(url.ToString())) Notify(9, url);
+    return true;
+  }
+  void OnTakeFocus(CefRefPtr<CefBrowser>, bool next) override {
+    Notify(12, {}, !next);
+  }
+  bool OnPreKeyEvent(CefRefPtr<CefBrowser>, const CefKeyEvent& event,
+                     CefEventHandle, bool*) override {
+    if (event.type != KEYEVENT_RAWKEYDOWN && event.type != KEYEVENT_KEYDOWN) return false;
+    if ((event.modifiers & (EVENTFLAG_COMMAND_DOWN | EVENTFLAG_CONTROL_DOWN |
+                            EVENTFLAG_ALT_DOWN | EVENTFLAG_SHIFT_DOWN)) == EVENTFLAG_ALT_DOWN &&
+        (event.windows_key_code == 0x25 || event.windows_key_code == 0x27)) {
+      Notify(10, {}, event.windows_key_code);
+      return true;
+    }
+    if (!(event.modifiers & EVENTFLAG_COMMAND_DOWN) ||
+        (event.modifiers & (EVENTFLAG_CONTROL_DOWN | EVENTFLAG_ALT_DOWN))) return false;
+    bool shift = event.modifiers & EVENTFLAG_SHIFT_DOWN;
+    if (shift && event.windows_key_code != 'R' && event.windows_key_code != 0xBB &&
+        event.windows_key_code != 'A' && event.windows_key_code != 'T' &&
+        event.windows_key_code != 'B') return false;
+    switch (event.windows_key_code) {
+      case 'L': case 'F': case 'R': case 0xBB: case 0xBD: case '0':
+      case 'W':
+        Notify(10, {}, event.windows_key_code, shift);
+        return true;
+      case 'A': case 'T': case 'B':
+        if (shift) Notify(10, {}, event.windows_key_code, shift);
+        return shift;
+    }
+    return false;
+  }
+
+ private:
+  uint64_t id_;
+  NSView* parent_;
+  IMPLEMENT_REFCOUNTING(Client);
+};
+
+// AppKit resolves key equivalents before the Chromium view handles keyDown:.
+// Route Hearth shortcuts while the guest owns the window's first responder.
+bool RouteGuestShortcut(NSEvent* event) {
+  if (event.type != NSEventTypeKeyDown || views.empty()) return false;
+  auto flags = event.modifierFlags;
+  bool alt = flags & NSEventModifierFlagOption;
+  bool shift = flags & NSEventModifierFlagShift;
+  bool command = flags & NSEventModifierFlagCommand;
+  if ((flags & NSEventModifierFlagControl) || command == alt) return false;
+  int key = 0;
+  if (alt && !shift) {
+    if (event.keyCode == 123) key = 0x25;
+    if (event.keyCode == 124) key = 0x27;
+  } else if (command) {
+    NSString* characters = event.charactersIgnoringModifiers.lowercaseString;
+    if (characters.length != 1) return false;
+    switch ([characters characterAtIndex:0]) {
+      case 'l': key = 'L'; break;
+      case 'f': key = 'F'; break;
+      case 'r': key = 'R'; break;
+      case 'w': key = 'W'; break;
+      case '=': case '+': key = 0xBB; break;
+      case '-': key = 0xBD; break;
+      case '0': key = '0'; break;
+      case 'a': case 't': case 'b':
+        if (shift) key = [characters characterAtIndex:0] - 'a' + 'A';
+        break;
+    }
+  }
+  if (!key || (shift && key != 'R' && key != 0xBB &&
+               key != 'A' && key != 'T' && key != 'B')) return false;
+  NSResponder* responder = (event.window ?: NSApp.keyWindow).firstResponder;
+  if (![responder isKindOfClass:NSView.class]) return false;
+  for (NSView* view = (NSView*)responder; view; view = view.superview) {
+    auto entry = views.find(view);
+    if (entry != views.end()) {
+      entry->second->Notify(10, {}, key, shift);
+      return true;
+    }
+  }
+  return false;
+}
+
+}  // namespace
+
+extern "C" {
+
+int hearth_cef_init(const char* root, Event callback) {
+  if (initialized) return 1;
+  if (!library.LoadInMain()) return 0;
+  InstallApplicationProtocol();
+  profile_root = root;
+  CefSettings settings;
+  settings.external_message_pump = true;
+  NSString* helper = [NSBundle.mainBundle.privateFrameworksPath
+      stringByAppendingPathComponent:@"hearth Helper.app/Contents/MacOS/hearth Helper"];
+  CefString(&settings.browser_subprocess_path) = helper.UTF8String;
+  CefString(&settings.root_cache_path) = profile_root;
+  CefString(&settings.cache_path) = profile_root + "/default";
+  CefString(&settings.log_file) = profile_root + "/cef.log";
+  // Keep encrypted cookie keys separate from Chromium and other CEF apps.
+  NSString* identifier = NSBundle.mainBundle.bundleIdentifier;
+  CefString(&settings.keychain_service_name) =
+      [identifier stringByAppendingString:@".browser.safe-storage"].UTF8String;
+  CefString(&settings.keychain_account_name) = "Hearth";
+  settings.persist_session_cookies = true;
+  settings.log_severity = LOGSEVERITY_ERROR;
+  const char* argv[] = {"hearth"};
+  if (!CefInitialize(CefMainArgs(1, const_cast<char**>(argv)), settings, new App, nullptr)) return 0;
+  emit = callback;
+  initialized = true;
+  SchedulePump(0);
+  return 1;
+}
+
+uintptr_t hearth_cef_create(uint64_t id, uintptr_t parent, const char* profile, const char* url) {
+  CefWindowInfo info;
+  info.runtime_style = CEF_RUNTIME_STYLE_ALLOY;
+  NSView* container = (__bridge NSView*)reinterpret_cast<void*>(parent);
+  info.SetAsChild(reinterpret_cast<void*>(parent), CefRect(0, 0, 1, 1));
+  CefBrowserSettings settings;
+  CefString(&settings.standard_font_family) = "Arial";
+  auto& context = profiles[profile];
+  if (!context) {
+    if (std::string(profile) == "default") {
+      context = CefRequestContext::GetGlobalContext();
+    } else {
+      CefRequestContextSettings options;
+      // A request context with no cache path keeps Chromium storage in memory.
+      if (std::string(profile).rfind("private-", 0) != 0) {
+        CefString(&options.cache_path) = profile_root + "/" + profile;
+        options.persist_session_cookies = true;
+      }
+      context = CefRequestContext::CreateContext(options, nullptr);
+    }
+  }
+  CefRefPtr<Client> client = new Client(id, container);
+  if (!CefBrowserHost::CreateBrowser(info, client, Allowed(url) ? url : "about:blank",
+                                     settings, nullptr, context)) return 0;
+  ++open_browsers;
+  client->AddRef();
+  return reinterpret_cast<uintptr_t>(client.get());
+}
+
+void hearth_cef_release_private_profile(const char* profile) {
+  if (std::string(profile).rfind("private-", 0) == 0) profiles.erase(profile);
+}
+
+void hearth_cef_command(uintptr_t value, int command, const char* text, double number) {
+  auto* client = reinterpret_cast<Client*>(value);
+  auto browser = client->browser;
+  if (command == 6) client->zoom = number;
+  if (command == 11) client->visible = number != 0;
+  if (!browser) {
+    if (command == 1 && Allowed(text)) client->pending_url = text;
+    return;
+  }
+  auto host = browser->GetHost();
+  switch (command) {
+    case 1: if (Allowed(text)) browser->GetMainFrame()->LoadURL(text); break;
+    case 2: browser->GoBack(); break;
+    case 3: browser->GoForward(); break;
+    case 4: browser->Reload(); break;
+    case 5: browser->StopLoad(); break;
+    case 6: host->SetZoomLevel(std::log(number) / std::log(1.2)); break;
+    case 7: host->Find(text, number >= 0, false, number != 0); break;
+    case 8: host->StopFinding(true); break;
+    case 9: host->SetFocus(true); break;
+    case 10: browser->ReloadIgnoreCache(); break;
+    case 11: {
+      NSView* view = (__bridge NSView*)host->GetWindowHandle();
+      view.hidden = !client->visible;
+      if (client->visible) {
+        [view setNeedsDisplay:YES];
+        host->NotifyScreenInfoChanged();
+      }
+      break;
+    }
+  }
+}
+
+void hearth_cef_close(uintptr_t value) {
+  auto* client = reinterpret_cast<Client*>(value);
+  client->closing = true;
+  if (client->browser) client->browser->GetHost()->CloseBrowser(true);
+  client->Release();
+}
+
+int hearth_cef_drained() { return open_browsers == 0 && !pumping; }
+
+void hearth_cef_shutdown() {
+  if (!initialized || !hearth_cef_drained()) return;
+  initialized = false;
+  [pump_timer invalidate];
+  pump_timer = nil;
+  emit = nullptr;
+  profiles.clear();
+  CefShutdown();
+}
+
+}  // extern "C"

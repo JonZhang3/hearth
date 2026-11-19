@@ -159,7 +159,7 @@ export function FileEditor({ tab, workspacePath }: { tab: FileTab; workspacePath
     void load();
   }, [load]);
   useEffect(() => {
-    if (!hasSpecialView || tab.viewMode === 'source' || markdownPreviewTooLarge)
+    if (!hasSpecialView || tab.viewMode !== 'preview' || markdownPreviewTooLarge)
       void ensureMonacoLanguage(language).catch(() => undefined);
   }, [hasSpecialView, language, markdownPreviewTooLarge, tab.viewMode]);
   useEffect(

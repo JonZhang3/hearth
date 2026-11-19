@@ -305,6 +305,8 @@ describe('agent session recovery', () => {
     const piHome = join(directory, 'pi');
     mkdirSync(codexHome, { recursive: true });
     mkdirSync(claudeHome, { recursive: true });
+    const nativeCommand = `/bin/sh '${join(directory, 'native', 'agent-hooks', 'hearth-agent-session-codex.sh')}' # hearth-native-agent-session`;
+    const nativeTrust = `# BEGIN hearth-native-agent-session\n[hooks.state."${join(codexHome, 'hooks.json')}:stop:2:0"]\ntrusted_hash = "sha256:native-fixture"\n# END hearth-native-agent-session`;
     writeFileSync(
       join(codexHome, 'hooks.json'),
       JSON.stringify({ hooks: { Stop: [{ hooks: [{ command: 'user-hook' }] }] } }),
@@ -328,6 +330,13 @@ describe('agent session recovery', () => {
     };
     try {
       installManagedAgentHooks(scripts, probe);
+      const configPath = join(codexHome, 'hooks.json');
+      const shared = JSON.parse(readFileSync(configPath, 'utf8'));
+      shared.hooks.Stop.push({ hooks: [{ command: nativeCommand }] });
+      writeFileSync(configPath, JSON.stringify(shared));
+      const trustPath = join(codexHome, 'config.toml');
+      writeFileSync(trustPath, `${readFileSync(trustPath, 'utf8')}\n${nativeTrust}\n`);
+      installManagedAgentHooks(scripts, probe);
       const firstCodexHooks = readFileSync(join(codexHome, 'hooks.json'), 'utf8');
       const firstClaudeSettings = readFileSync(join(claudeHome, 'settings.json'), 'utf8');
       const firstCodexTrust = readFileSync(join(codexHome, 'config.toml'), 'utf8');
@@ -338,16 +347,19 @@ describe('agent session recovery', () => {
       expect(claudeSettings).toBe(firstClaudeSettings);
       expect(readFileSync(join(codexHome, 'config.toml'), 'utf8')).toBe(firstCodexTrust);
       expect(codexHooks).toContain('user-hook');
+      expect(JSON.parse(codexHooks).hooks.Stop[2].hooks[0].command).toBe(nativeCommand);
       expect(claudeSettings).toContain('user-hook');
       expect(firstCodexTrust).toContain('[features]\nhooks = true');
       expect(firstCodexTrust).toContain('[other]\nhooks = true');
+      expect(firstCodexTrust).toContain(nativeTrust);
       expect(firstCodexTrust.split(/\n\s*\[/, 1)[0]).not.toMatch(/^hooks\s*=/m);
 
       removeManagedAgentHooks(scripts, probe);
       expect(readFileSync(join(codexHome, 'hooks.json'), 'utf8')).toContain('user-hook');
-      expect(readFileSync(join(codexHome, 'hooks.json'), 'utf8')).not.toContain(
-        'hearth-agent-session',
-      );
+      expect(JSON.parse(readFileSync(configPath, 'utf8')).hooks.Stop).toEqual([
+        { hooks: [{ command: 'user-hook' }] },
+        { hooks: [{ command: nativeCommand }] },
+      ]);
       expect(readFileSync(join(claudeHome, 'settings.json'), 'utf8')).toContain('user-hook');
       expect(JSON.parse(readFileSync(join(claudeHome, 'settings.json'), 'utf8')).statusLine).toBe(
         undefined,

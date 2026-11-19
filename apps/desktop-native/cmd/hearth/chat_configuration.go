@@ -1,0 +1,1095 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"maps"
+	"reflect"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/JonZhang3/hearth/apps/desktop-native/internal/app"
+	"github.com/JonZhang3/hearth/apps/desktop-native/internal/assets"
+	"github.com/JonZhang3/hearth/apps/desktop-native/internal/icons"
+	u "github.com/JonZhang3/hearth/apps/desktop-native/internal/ui"
+	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/JonZhang3/hearth/internal/core"
+	"github.com/egoist/mygo"
+	n "github.com/egoist/mygo/ui"
+)
+
+type chatConfigurationState struct {
+	planBurst               u.BubbleBurstState
+	planBurstDone           bool
+	motion                  chatPickerMotion
+	permissionOpen          bool
+	permissionPopover       u.MorphPopoverState
+	cursor                  int
+	open                    bool
+	popover                 u.MorphPopoverState
+	screen, instance, query string
+	busy                    bool
+	selectionSequence       uint64
+	desired                 *c.ChatThreadConfigurationInput
+	fast                    u.FastModeState
+	effort                  u.SegmentedSliderState
+	variant                 u.SegmentedSliderState
+	focusList               bool
+	revealModelCursor       bool
+	accountHost             string
+	accountLoaded           time.Time
+	accountLoading          bool
+	accounts                []c.ProviderAccountState
+}
+
+func (d *desktop) loadChatCatalog() {
+	if d.chat.catalogLoading {
+		return
+	}
+	d.chat.catalogLoading = true
+	go func() {
+		entries, err := d.client.ChatConfigurationCatalog(context.Background())
+		mygo.RunOnMain(func() {
+			d.chat.catalogLoading = false
+			d.chat.catalogFailure = err
+			if err == nil {
+				d.chat.catalog = entries
+				for _, entry := range entries {
+					if entry.Enabled && entry.Snapshot != nil && entry.Snapshot.Status == "checking" {
+						time.AfterFunc(500*time.Millisecond, func() {
+							mygo.RunOnMain(func() {
+								if !d.chat.closing {
+									d.loadChatCatalog()
+								}
+							})
+						})
+						break
+					}
+				}
+			}
+			if d.window != nil {
+				d.window.Invalidate()
+			}
+		})
+	}()
+}
+
+func chatConfigurationInput(view *chatView) c.ChatThreadConfigurationInput {
+	if view.configuration.desired != nil {
+		value := *view.configuration.desired
+		value.ModelOptions = maps.Clone(value.ModelOptions)
+		return value
+	}
+	thread := view.snapshot.Thread
+	input := c.ChatThreadConfigurationInput{ThreadID: thread.ID, ProviderAccountID: slices.Clone(thread.ProviderAccountID), RuntimeMode: &thread.RuntimeMode, InteractionMode: &thread.InteractionMode, AutoAcceptPermissions: &thread.AutoAcceptPermissions, ModelOptions: maps.Clone(thread.ModelOptions)}
+	if thread.ProviderInstanceID != nil {
+		input.ProviderInstanceID = *thread.ProviderInstanceID
+	}
+	if thread.ModelID != nil {
+		input.ModelID = *thread.ModelID
+	}
+	return input
+}
+
+// configureChat serializes next-Turn changes and retains the latest intent while
+// an earlier configuration request is in flight. Provider execution remains Runtime-owned.
+func (d *desktop) configureChat(view *chatView, input c.ChatThreadConfigurationInput) {
+	if view.movingWorkspace {
+		return
+	}
+	input.ModelOptions = maps.Clone(input.ModelOptions)
+	if view.configuration.desired == nil {
+		d.chat.pendingConfigurations++
+	}
+	d.chat.selectionSequence++
+	view.configuration.selectionSequence = d.chat.selectionSequence
+	view.configuration.desired = &input
+	d.flushChatConfiguration(view)
+	if d.window != nil {
+		d.window.Invalidate()
+	}
+}
+func (d *desktop) flushChatConfiguration(view *chatView) {
+	state := &view.configuration
+	if state.busy || state.desired == nil {
+		return
+	}
+	input := state.desired
+	sequence := state.selectionSequence
+	before := view.snapshot.Thread
+	state.busy = true
+	go func() {
+		snapshot, err := d.client.ConfigureChat(context.Background(), *input)
+		mygo.RunOnMain(func() {
+			d.finishChatConfiguration(view, input, before, sequence, snapshot, err)
+			if d.window != nil {
+				d.window.Invalidate()
+			}
+		})
+	}()
+}
+
+func (d *desktop) finishChatConfiguration(view *chatView, input *c.ChatThreadConfigurationInput, before c.ChatThread, sequence uint64, snapshot *c.ChatThreadSnapshot, err error) {
+	state := &view.configuration
+	state.busy = false
+	if err != nil {
+		view.failure = err
+	} else {
+		d.acceptChat(view, snapshot)
+		d.rememberChatSelection(before, snapshot.Thread, sequence)
+	}
+	if state.desired != input && !reflect.DeepEqual(state.desired, input) {
+		d.flushChatConfiguration(view)
+		return
+	}
+	state.desired = nil
+	d.chat.pendingConfigurations--
+	// Read creation defaults only after every queued selection has settled.
+	if create := d.chat.createAfterConfiguration; d.chat.pendingConfigurations == 0 && create != nil {
+		d.chat.createAfterConfiguration = nil
+		create()
+	}
+}
+
+func (s *chatWorkspaceState) afterConfiguration(create func()) {
+	if s.pendingConfigurations > 0 {
+		s.createAfterConfiguration = create
+		return
+	}
+	create()
+}
+
+func (d *desktop) rememberChatSelection(before, after c.ChatThread, sequence uint64) {
+	if d.preferences == nil || after.ProviderInstanceID == nil || after.ModelID == nil {
+		return
+	}
+	if before.ProviderInstanceID != nil && before.ModelID != nil &&
+		*before.ProviderInstanceID == *after.ProviderInstanceID && *before.ModelID == *after.ModelID &&
+		reflect.DeepEqual(before.ModelOptions, after.ModelOptions) && before.RuntimeMode == after.RuntimeMode &&
+		before.AutoAcceptPermissions == after.AutoAcceptPermissions {
+		return
+	}
+	instance := *after.ProviderInstanceID
+	if sequence < d.chat.providerSelectionSequence[instance] {
+		return
+	}
+	if d.chat.providerSelectionSequence == nil {
+		d.chat.providerSelectionSequence = map[string]uint64{}
+	}
+	d.chat.providerSelectionSequence[instance] = sequence
+	d.preferences.Update(func(p *app.Preferences) {
+		if p.ChatSelections == nil {
+			p.ChatSelections = map[string]app.ChatSelectionPreference{}
+		}
+		p.ChatSelections[instance] = app.ChatSelectionPreference{
+			ModelID: *after.ModelID, ModelOptions: maps.Clone(after.ModelOptions),
+			RuntimeMode: after.RuntimeMode, AutoAcceptPermissions: after.AutoAcceptPermissions,
+		}
+		if sequence >= d.chat.lastSelectionSequence {
+			p.LastChatProvider = instance
+			d.chat.lastSelectionSequence = sequence
+		}
+	})
+}
+
+func applyNewChatSelection(input *c.ChatTabCreateInput, entries []c.ChatConfigurationProvider, provider string, saved app.ChatSelectionPreference) {
+	for _, entry := range entries {
+		if entry.InstanceID != provider || !entry.Enabled || entry.Snapshot == nil ||
+			(entry.Snapshot.Status != "ready" && (entry.Snapshot.ModelsStale == nil || !*entry.Snapshot.ModelsStale)) {
+			continue
+		}
+		var selected *c.ProviderModel
+		for i := range entry.Snapshot.Models {
+			model := &entry.Snapshot.Models[i]
+			if model.Availability == "unavailable" {
+				continue
+			}
+			if model.ID == saved.ModelID {
+				selected = model
+				break
+			}
+			if selected == nil || model.IsDefault && !selected.IsDefault {
+				selected = model
+			}
+		}
+		if selected == nil {
+			return
+		}
+		var options map[string]any
+		if selected.ID == saved.ModelID {
+			options = saved.ModelOptions
+		}
+		selection := core.NormalizeModelSelection(c.ModelSelection{InstanceID: entry.InstanceID, Model: selected.ID, Options: options}, *selected)
+		input.ProviderInstanceID, input.ModelID, input.ModelOptions = &selection.InstanceID, &selection.Model, selection.Options
+		input.RuntimeMode, input.AutoAcceptPermissions = saved.RuntimeMode, saved.AutoAcceptPermissions
+		return
+	}
+}
+
+func (d *desktop) chatCatalogEntries(view *chatView) []c.ChatConfigurationProvider {
+	result := []c.ChatConfigurationProvider{}
+	thread := view.snapshot.Thread
+	for _, entry := range d.chat.catalog {
+		if !entry.Enabled || entry.Snapshot == nil {
+			continue
+		}
+		if (thread.ConfigurationLocked || thread.MessageCount > 0) && (thread.ProviderInstanceID == nil || *thread.ProviderInstanceID != entry.InstanceID) {
+			continue
+		}
+		result = append(result, entry)
+	}
+	return result
+}
+func selectedChatModel(entries []c.ChatConfigurationProvider, input c.ChatThreadConfigurationInput) (*c.ChatConfigurationProvider, *c.ProviderModel) {
+	for i := range entries {
+		if entries[i].InstanceID != input.ProviderInstanceID {
+			continue
+		}
+		for j := range entries[i].Snapshot.Models {
+			if entries[i].Snapshot.Models[j].ID == input.ModelID {
+				return &entries[i], &entries[i].Snapshot.Models[j]
+			}
+		}
+	}
+	return nil, nil
+}
+func (d *desktop) chooseChatModel(view *chatView, entry c.ChatConfigurationProvider, model c.ProviderModel) {
+	input := chatConfigurationInput(view)
+	selection := core.NormalizeModelSelection(c.ModelSelection{InstanceID: entry.InstanceID, Model: model.ID}, model)
+	if input.ProviderInstanceID != entry.InstanceID {
+		input.ProviderAccountID = []byte("null")
+		if d.preferences != nil {
+			saved := d.preferences.Current.ChatSelections[entry.InstanceID]
+			mode := saved.RuntimeMode
+			if mode == "" {
+				mode = "provider-default"
+			}
+			input.RuntimeMode, input.AutoAcceptPermissions = &mode, &saved.AutoAcceptPermissions
+			if model.ID == saved.ModelID {
+				selection = core.NormalizeModelSelection(c.ModelSelection{InstanceID: entry.InstanceID, Model: model.ID, Options: saved.ModelOptions}, model)
+			}
+		}
+	}
+	input.ProviderInstanceID, input.ModelID, input.ModelOptions = selection.InstanceID, selection.Model, selection.Options
+	d.configureChat(view, input)
+	view.configuration.screen = "main"
+}
+func (d *desktop) changeChatModelOption(view *chatView, entry c.ChatConfigurationProvider, model c.ProviderModel, key string, value any) {
+	input := chatConfigurationInput(view)
+	if input.ModelOptions == nil {
+		input.ModelOptions = map[string]any{}
+	}
+	if value == nil {
+		delete(input.ModelOptions, key)
+	} else {
+		input.ModelOptions[key] = value
+	}
+	selected := core.NormalizeModelSelection(c.ModelSelection{InstanceID: input.ProviderInstanceID, Model: input.ModelID, Options: input.ModelOptions}, model)
+	input.ModelOptions = selected.Options
+	d.configureChat(view, input)
+}
+
+func (d *desktop) chatModelPicker(ctx *n.Context, view *chatView) {
+	t, tr := d.theme, d.tr
+	state := &view.configuration
+	input := chatConfigurationInput(view)
+	entries := d.chatCatalogEntries(view)
+	selected, model := selectedChatModel(entries, input)
+	label := tr.ChatComposerSelectModel()
+	if input.ModelID != "" {
+		label = input.ModelID
+	}
+	if model != nil {
+		label = model.Name
+		if effort := core.GetReasoningEffort(&c.ModelSelection{Options: input.ModelOptions}); effort != "" {
+			label += " " + tr.ReasoningEffortLabel(effort)
+		}
+	}
+	trigger := t.Button(ctx, u.ButtonOptions{Label: tr.ChatModel(), Variant: u.ButtonGhost, Size: "sm", Disabled: view.sending, Expanded: state.open, Popup: n.PopupDialog, Children: func() {
+		if selected != nil {
+			assets.ProviderLogo(ctx, selected.Kind, t.Tokens.Dark).Size(14, 14)
+		}
+		n.Text(ctx, label).SingleLine().FontSize(t.UIFontSize).FontWeight(400)
+		if core.GetFastMode(&c.ModelSelection{Options: input.ModelOptions}) != "" {
+			n.Icon(ctx, icons.Filled("ZapIcon")).Size(12, 12).TextColor(t.Tokens.Color("fast"))
+		}
+		n.Icon(ctx, icons.Get("ArrowDown01Icon", false)).Size(14, 14).TextColor(t.Tokens.Color("muted-foreground"))
+	}})
+	if trigger.Clicked() {
+		state.open = !state.open
+		state.screen = "main"
+		state.motion = chatPickerMotion{}
+		state.query = ""
+		d.loadChatCatalog()
+	}
+	t.MorphPopover(ctx, &state.popover, trigger, &state.open, 340, tr.ChatModel(), func() {
+		if d.chat.catalogFailure != nil {
+			t.FieldError(ctx, tr.UserError(d.chat.catalogFailure, "userErrors.chat"))
+			if t.Button(ctx, u.ButtonOptions{Label: tr.ChatComposerRetrySearch(), Variant: u.ButtonGhost}).FontSize(t.UIFontSize).FontWeight(400).Clicked() {
+				d.loadChatCatalog()
+			}
+			return
+		}
+		draw := func(screen string, inert bool) {
+			if screen == "models" {
+				d.chatModelList(ctx, view, entries, input, inert)
+				return
+			}
+			if screen == "providers" {
+				d.chatProviderList(ctx, view, entries, input)
+				return
+			}
+			lineHeight := t.UIFontSize * 1.5
+			hasFastMode := model != nil && core.ModelHasFastMode(model)
+			n.Column(ctx).Key("model-main-screen").FillWidth().Padding(12).Gap(10).Children(func() {
+				modelRow := n.Row(ctx).FillWidth().AlignItems(n.Center)
+				modelRow.Children(func() {
+					if hasFastMode {
+						on := core.GetFastMode(&c.ModelSelection{Options: input.ModelOptions}) != ""
+						if t.FastModeToggle(ctx, &state.fast, on, tr.ChatComposerFastMode(), tr.ChatComposerFastModeShort(), tr.ChatComposerFastModeHint()).Absolute().Left(0).Top(0).Clicked() {
+							next := core.ToggleFastModeSelection(c.ModelSelection{InstanceID: input.ProviderInstanceID, Model: input.ModelID, Options: input.ModelOptions}, *model)
+							input.ModelOptions = next.Options
+							d.configureChat(view, input)
+						}
+					}
+					n.Box(ctx).Grow(1)
+					var arrow n.Element
+					modelButton := t.Button(ctx, u.ButtonOptions{Label: tr.ChatComposerSelectModel(), Variant: u.ButtonGhost, Children: func() {
+						n.Column(ctx).MinWidth(0).Gap(2).AlignItems(n.Center).Children(func() {
+							name := tr.SettingsProvidersNoModels()
+							if model != nil {
+								name = model.Name
+							}
+							n.Text(ctx, name).SingleLine().MaxWidthPercent(100).FixedLineHeight(lineHeight).FontSize(t.UIFontSize).FontWeight(500)
+							if selected != nil {
+								n.Row(ctx).MinWidth(0).MaxWidthPercent(100).Gap(4).AlignItems(n.Center).Children(func() {
+									assets.ProviderLogo(ctx, selected.Kind, t.Tokens.Dark).Size(14, 14).Shrink(0)
+									n.Text(ctx, selected.DisplayName).MinWidth(0).SingleLine().FixedLineHeight(lineHeight).FontSize(t.UIFontSize).FontWeight(400).TextColor(t.Tokens.Color("muted-foreground"))
+								})
+							}
+						})
+						arrow = n.Icon(ctx, icons.Get("ArrowRight01Icon", false)).Size(14, 14).Shrink(0)
+					}})
+					height, maxWidth := 16+lineHeight, float32(280)
+					if selected != nil {
+						height += 2 + lineHeight
+					}
+					if hasFastMode {
+						width := modelRow.LayoutBounds().W
+						if width <= 0 {
+							width = 340 - 24
+							ctx.AnimationFrame()
+						}
+						maxWidth = max(0, width-136)
+					}
+					modelButton.Height(height).MinWidth(0).MaxWidth(maxWidth).Border(0, n.Transparent).Padding(8, 6, 8, 12).Radius(14)
+					arrowColor := t.Tokens.Color("faint-foreground")
+					var arrowOffset float32
+					if modelButton.Hovered() {
+						arrowColor = t.Tokens.Color("muted-foreground")
+						arrowOffset = 2
+					}
+					arrow.TextColor(arrowColor).Translate(modelButton.AnimateTo("chevron", arrowOffset, t.Tokens.Animation("motion-base", "easing-standard")), 0)
+					if modelButton.Clicked() {
+						state.query = ""
+						state.focusList = true
+						if len(entries) == 1 {
+							state.screen = "models"
+							state.instance = entries[0].InstanceID
+						} else {
+							state.screen = "providers"
+						}
+					}
+					n.Box(ctx).Grow(1)
+				})
+				if model != nil && len(model.ReasoningEfforts) > 0 {
+					n.Column(ctx).FillWidth().Padding(2, 8, 4, 8).Gap(8).Children(func() {
+						n.Row(ctx).FillWidth().AlignItems(n.Center).Children(func() {
+							n.Text(ctx, tr.SettingsReasoningEffort()).Grow(1).FixedLineHeight(lineHeight).FontSize(t.UIFontSize).FontWeight(500)
+							if model.SupportsAutoReasoning {
+								auto := core.GetReasoningAuto(&c.ModelSelection{Options: input.ModelOptions})
+								n.Row(ctx).Gap(6).AlignItems(n.Center).Children(func() {
+									n.Text(ctx, tr.ChatComposerAutoReasoning()).FontSize(t.UIFontSize).FontWeight(400).TextColor(t.Tokens.Color("muted-foreground"))
+									if t.Switch(ctx, &auto, u.SwitchOptions{Label: tr.SettingsReasoningEffort() + " " + tr.ChatComposerAutoReasoning(), Small: true}).Changed() {
+										d.changeChatModelOption(view, *selected, *model, core.ReasoningAutoOptionID, auto)
+									}
+								})
+							}
+						})
+						choices := make([]u.SegmentedSliderStep, len(model.ReasoningEfforts))
+						for i, value := range model.ReasoningEfforts {
+							choices[i] = u.SegmentedSliderStep{Value: value, Label: tr.ReasoningEffortLabel(value)}
+						}
+						value := core.ResolveReasoningEffort(*model, core.GetReasoningEffort(&c.ModelSelection{Options: input.ModelOptions}))
+						if next, changed := t.SegmentedSlider(ctx, &state.effort, choices, value, tr.SettingsReasoningEffort(), core.GetReasoningAuto(&c.ModelSelection{Options: input.ModelOptions}), core.GetFastMode(&c.ModelSelection{Options: input.ModelOptions}) != "", core.ReasoningEffortOff, tr.ChatComposerAutoReasoning()); changed {
+							d.changeChatModelOption(view, *selected, *model, core.ReasoningEffortOptionID, next)
+						}
+					})
+				}
+				if model != nil && len(model.VariantOptions) > 0 {
+					n.Column(ctx).FillWidth().Padding(2, 8, 4, 8).Gap(8).Children(func() {
+						n.Text(ctx, tr.SettingsReasoningEffort()).FixedLineHeight(lineHeight).FontSize(t.UIFontSize).FontWeight(500)
+						choices := []u.SegmentedSliderStep{{Value: "", Label: tr.ChatComposerDefaultVariant()}}
+						for _, value := range model.VariantOptions {
+							choices = append(choices, u.SegmentedSliderStep{Value: value, Label: tr.ReasoningEffortLabel(value)})
+						}
+						if next, changed := t.SegmentedSlider(ctx, &state.variant, choices, core.GetModelVariant(&c.ModelSelection{Options: input.ModelOptions}), tr.SettingsReasoningEffort(), false, core.GetFastMode(&c.ModelSelection{Options: input.ModelOptions}) != "", "", ""); changed {
+							d.changeChatModelOption(view, *selected, *model, core.ModelVariantOptionID, next)
+						}
+					})
+				}
+				if model == nil {
+					text := tr.SettingsProvidersNoModels()
+					if d.chat.catalogLoading {
+						text = tr.ChatLoading()
+					}
+					n.Text(ctx, text).FontSize(t.UIFontSize).FontWeight(400).TextColor(t.Tokens.Color("muted-foreground"))
+				}
+			})
+		}
+		d.chatPickerTransition(ctx, state, draw)
+
+	}, u.MorphPopoverOptions{Radius: 16, CollisionPadding: 12, TrapFocus: true, Unpadded: true})
+}
+
+func (d *desktop) chatPickerHeader(ctx *n.Context, title string, back func()) {
+	t := d.theme
+	n.Row(ctx).FillWidth().Padding(8).Gap(6).AlignItems(n.Center).Children(func() {
+		if t.Button(ctx, u.ButtonOptions{Label: d.tr.CommonBack(), Variant: u.ButtonGhost, Size: "icon-sm", Children: func() { n.Icon(ctx, icons.Get("ArrowLeft01Icon", false)).Size(16, 16) }}).Clicked() {
+			back()
+		}
+		n.Text(ctx, title).FontSize(t.UIFontSize).FontWeight(500)
+	})
+}
+func (d *desktop) chatProviderList(ctx *n.Context, view *chatView, entries []c.ChatConfigurationProvider, input c.ChatThreadConfigurationInput) {
+	state := &view.configuration
+	t, tr := d.theme, d.tr
+	lineHeight := t.UIFontSize * 1.5
+	n.Column(ctx).Key("model-provider-screen").FillWidth().Children(func() {
+		d.chatPickerHeader(ctx, tr.ChatComposerChooseProvider(), func() { state.screen = "main" })
+		n.Scroll(ctx).FillWidth().MaxHeight(310).Label(tr.ChatComposerChooseProvider()).Children(func() {
+			n.Column(ctx).FillWidth().Padding(8).Children(func() {
+				for _, entry := range entries {
+					count := len(orderedProviderModels(entry.Snapshot.Models, d.preferences.Current.ProviderModels[entry.InstanceID], false))
+					row := t.Button(ctx.Key(entry.InstanceID), u.ButtonOptions{Label: entry.DisplayName, Variant: u.ButtonGhost, Children: func() {
+						assets.ProviderLogo(ctx, entry.Kind, t.Tokens.Dark).Size(16, 16).Shrink(0)
+						n.Text(ctx, entry.DisplayName).Grow(1).MinWidth(0).SingleLine().FixedLineHeight(lineHeight)
+						n.Text(ctx, tr.ChatComposerModelCount(count)).Shrink(0).FixedLineHeight(lineHeight).FontFeatures("tnum").TextColor(t.Tokens.Color("muted-foreground"))
+						n.Icon(ctx, icons.Get("ArrowRight01Icon", false)).Size(14, 14).Shrink(0).TextColor(t.Tokens.Color("muted-foreground"))
+					}}).FillWidth().Height(lineHeight+20).Padding(10, 12).Border(0, n.Transparent).Gap(8).Radius(10).FontWeight(400).LetterSpacing(0)
+					if entry.InstanceID == input.ProviderInstanceID {
+						row.Background(t.Tokens.Color("state-selected"))
+					}
+					if row.Clicked() {
+						state.instance = entry.InstanceID
+						state.screen = "models"
+						state.query = ""
+						state.focusList = true
+					}
+				}
+				if len(entries) == 0 {
+					n.Text(ctx, tr.SettingsProvidersNoModels()).Padding(16).TextColor(t.Tokens.Color("muted-foreground"))
+				}
+			})
+		})
+	})
+}
+func (d *desktop) chatModelList(ctx *n.Context, view *chatView, entries []c.ChatConfigurationProvider, input c.ChatThreadConfigurationInput, inert bool) {
+	state := &view.configuration
+	t, tr := d.theme, d.tr
+	var entry *c.ChatConfigurationProvider
+	for i := range entries {
+		if entries[i].InstanceID == state.instance {
+			entry = &entries[i]
+			break
+		}
+	}
+	n.Column(ctx).Key("model-list-screen").FillWidth().MaxHeight(360).Children(func() {
+		d.chatPickerHeader(ctx, tr.ChatComposerSelectModel(), func() {
+			state.screen = "main"
+			if len(entries) > 1 {
+				state.screen = "providers"
+			}
+		})
+		if entry == nil {
+			return
+		}
+		models := orderedProviderModels(entry.Snapshot.Models, d.preferences.Current.ProviderModels[entry.InstanceID], false)
+		var search n.Element
+		if len(models) > 10 {
+			search = t.Input(ctx, &state.query, u.FieldOptions{Label: tr.ChatComposerSearchModels(), Placeholder: tr.ChatComposerSearchModels(), Bare: true}).FillWidth().Padding(8, 12).FontSize(t.UIFontSize).FontWeight(400).FixedLineHeight(t.UIFontSize * 1.5)
+			if !inert && search.Changed() {
+				state.cursor = 0
+				state.revealModelCursor = true
+			}
+		}
+		visible := rankedChatModels(models, state.query, entry.DisplayName)
+		cursor := max(0, min(len(visible)-1, state.cursor))
+		if !inert && state.cursor != cursor {
+			state.cursor = cursor
+			state.revealModelCursor = true
+		}
+		list := n.Scroll(ctx).Key("model-list").FillWidth().MaxHeight(280).Role(n.RoleListBox).Label(tr.ChatComposerSelectModel()).Focusable()
+		if !inert && state.focusList {
+			state.focusList = false
+			state.revealModelCursor = true
+			cursor = 0
+			for i, m := range visible {
+				if entry.InstanceID == input.ProviderInstanceID && m.ID == input.ModelID {
+					cursor = i
+					break
+				}
+			}
+			state.cursor = cursor
+			if len(models) > 10 {
+				search.AutoFocus()
+			} else {
+				list.AutoFocus()
+			}
+		}
+		navigate := func(key n.Key) bool {
+			if inert || len(visible) == 0 {
+				return false
+			}
+			switch key {
+			case n.KeyDown:
+				state.cursor = (state.cursor + 1) % len(visible)
+			case n.KeyUp:
+				state.cursor = (state.cursor - 1 + len(visible)) % len(visible)
+			case n.KeyHome:
+				state.cursor = 0
+			case n.KeyEnd:
+				state.cursor = len(visible) - 1
+			case n.KeyEnter:
+				d.chooseChatModel(view, *entry, visible[state.cursor])
+				return true
+			default:
+				return false
+			}
+			state.revealModelCursor = true
+			return true
+		}
+		if len(models) > 10 {
+			search.OnTextKey(func(key n.TextKey) bool {
+				// TextInput retains IME ownership; ordinary Home/End still edit the query.
+				if key.Mods != 0 || key.Key == n.KeyHome || key.Key == n.KeyEnd {
+					return false
+				}
+				return navigate(key.Key)
+			})
+		}
+		list.HandleInput(func(ev n.InputEvent) bool {
+			return ev.Kind == n.InputKeyDown && ev.Mods == 0 && navigate(ev.Key)
+		})
+		keyboardFocus := !inert && (list.FocusWithin() || len(models) > 10 && search.Focused())
+		// A reveal on every frame would pull the list back during manual scrolling.
+		revealCursor := !inert && state.revealModelCursor
+		if revealCursor {
+			state.revealModelCursor = false
+		}
+		list.Children(func() {
+			n.Column(ctx).FillWidth().Padding(8).Gap(2).Children(func() {
+				lineHeight := t.UIFontSize * 1.5
+				for i, model := range visible {
+					selected := entry.InstanceID == input.ProviderInstanceID && model.ID == input.ModelID
+					row := t.Button(ctx.Key(model.ID), u.ButtonOptions{Label: model.Name, Variant: u.ButtonGhost, Children: func() {
+						n.Text(ctx, model.Name).Grow(1).MinWidth(0).SingleLine().FixedLineHeight(lineHeight)
+						if selected {
+							n.Icon(ctx, icons.Get("Tick02Icon", false)).Size(16, 16).Shrink(0)
+						}
+					}}).Role(n.RoleOption).AccessSelected(selected).TabStop(false).FillWidth().Height(lineHeight+20).Padding(10, 12).Radius(10).FontSize(t.UIFontSize).FontWeight(400).LetterSpacing(0).FocusRingOffset(-2)
+					hovered := !inert && row.Hovered()
+					wasHovered := n.Local(row, "picker-hover", func() bool { return false })
+					if hovered && !*wasHovered && state.cursor != i {
+						// Pointer navigation updates the active option without scrolling it.
+						state.cursor = i
+						ctx.AnimationFrame()
+					}
+					*wasHovered = hovered
+					active := keyboardFocus && cursor == i
+					switch {
+					case selected && (active || hovered):
+						row.Background(t.Tokens.Color("state-active"))
+					case selected:
+						row.Background(t.Tokens.Color("state-selected"))
+					case active:
+						row.Background(t.Tokens.Color("state-hover"))
+					}
+					if cursor == i && keyboardFocus {
+						list.ActiveDescendant(row)
+						if len(models) > 10 {
+							search.ActiveDescendant(row)
+						}
+					}
+					if cursor == i && revealCursor {
+						row.ScrollIntoView()
+					}
+					if row.Clicked() {
+						d.chooseChatModel(view, *entry, model)
+					}
+				}
+				if len(visible) == 0 {
+					label := tr.SettingsProvidersNoModels()
+					if strings.TrimSpace(state.query) != "" {
+						label = tr.ChatComposerNoMatchingModels()
+					}
+					n.Text(ctx, label).Padding(16).FontSize(t.UIFontSize).FontWeight(400).TextColor(t.Tokens.Color("muted-foreground"))
+				}
+			})
+		})
+
+	})
+}
+
+func chatPermissionIcon(mode string) string {
+	switch mode {
+	case "codex-full-access", "claude-bypass":
+		return "ShieldOffIcon"
+	case "codex-auto-review", "claude-auto":
+		return "ShieldCheckIcon"
+	case "claude-accept-edits":
+		return "ShieldPlusIcon"
+	default:
+		return "ShieldQuestionMarkIcon"
+	}
+}
+
+func chatUnrestrictedPermission(mode string) bool {
+	return mode == "codex-full-access" || mode == "claude-bypass"
+}
+
+func (d *desktop) chatAutoAcceptPermissions(ctx *n.Context, view *chatView) {
+	t, tr := d.theme, d.tr
+	input := chatConfigurationInput(view)
+	entry, _ := selectedChatModel(d.chatCatalogEntries(view), input)
+	if entry == nil || entry.Snapshot.SupportsAutoAcceptPermissions == nil || !*entry.Snapshot.SupportsAutoAcceptPermissions {
+		return
+	}
+	enabled := input.AutoAcceptPermissions != nil && *input.AutoAcceptPermissions
+	label := tr.ChatAutoAcceptPermissions()
+	button := t.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "icon-sm", Disabled: view.configuration.busy, Children: func() {
+		n.Icon(ctx, icons.Get("ShieldCheckIcon", false)).Size(16, 16)
+	}}).Role(n.RoleToggleButton).Checked(enabled).TextColor(t.Tokens.Color("muted-foreground"))
+	if enabled {
+		green := n.Oklch(.596, .145, 163.225)
+		if t.Tokens.Dark {
+			green = n.Oklch(.765, .177, 163.223)
+		}
+		button.Background(t.Tokens.Color("muted")).TextColor(green)
+	}
+	t.Tooltip(ctx, button, label)
+	if button.Clicked() {
+		next := !enabled
+		input.AutoAcceptPermissions = &next
+		d.configureChat(view, input)
+	}
+}
+
+func (d *desktop) chatModePicker(ctx *n.Context, view *chatView, compact bool) {
+	t, tr := d.theme, d.tr
+	state := &view.configuration
+	input := chatConfigurationInput(view)
+	entry, _ := selectedChatModel(d.chatCatalogEntries(view), input)
+	if entry == nil {
+		state.permissionOpen = false
+		return
+	}
+	snapshot := entry.Snapshot
+	if snapshot.RuntimeModes == nil || (entry.Kind != "codex" && entry.Kind != "claude") {
+		state.permissionOpen = false
+		return
+	}
+	modes := make([]string, 0, len(*snapshot.RuntimeModes))
+	for _, mode := range *snapshot.RuntimeModes {
+		_, description := tr.ChatPermissionLabel(mode)
+		if description != "" && strings.HasPrefix(mode, entry.Kind+"-") {
+			modes = append(modes, mode)
+		}
+	}
+	if len(modes) == 0 {
+		state.permissionOpen = false
+		return
+	}
+	mode := modes[0]
+	if input.RuntimeMode != nil && slices.Contains(modes, *input.RuntimeMode) {
+		mode = *input.RuntimeMode
+	} else if snapshot.DefaultRuntimeMode != nil && slices.Contains(modes, *snapshot.DefaultRuntimeMode) {
+		mode = *snapshot.DefaultRuntimeMode
+	}
+	name, _ := tr.ChatPermissionLabel(mode)
+	if !compact {
+		// The full-width Composer uses the shared ghost Select. Its icon-only
+		// MorphPopover is reserved for the source's <620px compact layout.
+		state.permissionOpen = false
+		options := make([]u.SelectOption, 0, len(modes))
+		for _, option := range modes {
+			title, description := tr.ChatPermissionLabel(option)
+			options = append(options, u.SelectOption{Value: option, Label: title, Render: func(ctx *n.Context, item n.Element) {
+				item.Padding(10, 12).AlignItems(n.Start)
+				foreground, detail := t.Tokens.Color("foreground"), t.Tokens.Color("muted-foreground")
+				if chatUnrestrictedPermission(option) {
+					foreground = n.Oklch(.705, .213, 47.604)
+					detail = foreground.Alpha(.8)
+				}
+				n.Icon(ctx, icons.Get(chatPermissionIcon(option), false)).Size(18, 18).Margin(2, 0, 0, 0).TextColor(foreground)
+				n.Column(ctx).Grow(1).MinWidth(0).Gap(2).Margin(0, 0, 0, 2).Children(func() {
+					n.Text(ctx, title).FillWidth().FontSize(t.UIFontSize).FontWeight(400).TextColor(foreground)
+					n.Text(ctx, description).FillWidth().FontSize(t.UIFontSize).FontWeight(400).FixedLineHeight(16).TextColor(detail)
+				})
+			}})
+		}
+		before := mode
+		trigger := t.SelectChoiceWithOptions(ctx, &mode, options, u.SelectChoiceOptions{Label: tr.ChatRuntimeMode(), Disabled: state.busy, Ghost: true, Inline: true, PanelWidth: 360, ChevronSize: 14, RenderValue: func(ctx *n.Context, text string) {
+			n.Row(ctx).Grow(1).MinWidth(0).Gap(6).AlignItems(n.Center).Children(func() {
+				n.Icon(ctx, icons.Get(chatPermissionIcon(mode), false)).Size(14, 14)
+				label := n.Text(ctx, text).Grow(1).MinWidth(0).SingleLine().FontSize(t.UIFontSize).FontWeight(400)
+				if chatUnrestrictedPermission(mode) {
+					label.TextColor(n.Oklch(.705, .213, 47.604))
+				}
+			})
+		}})
+		trigger.PaddingX(10)
+		if chatUnrestrictedPermission(before) {
+			orange := n.Oklch(.705, .213, 47.604)
+			trigger.TextColor(orange)
+			if trigger.Hovered() {
+				trigger.Background(orange.Alpha(.15))
+			}
+		}
+		if mode != before {
+			next := mode
+			input.RuntimeMode = &next
+			d.configureChat(view, input)
+		}
+		return
+	}
+	anchor := t.Button(ctx, u.ButtonOptions{Label: tr.ChatRuntimeMode(), Variant: u.ButtonGhost, Size: "icon-sm", Expanded: state.permissionOpen, Popup: n.PopupDialog, Disabled: state.busy, Children: func() { n.Icon(ctx, icons.Get(chatPermissionIcon(mode), false)).Size(16, 16) }}).Description(name)
+	if chatUnrestrictedPermission(mode) {
+		anchor.TextColor(n.Oklch(.705, .213, 47.604))
+	}
+	t.Tooltip(ctx, anchor, name)
+	if anchor.Clicked() {
+		state.permissionOpen = !state.permissionOpen
+	}
+	t.MorphPopover(ctx, &state.permissionPopover, anchor, &state.permissionOpen, 256, tr.ChatRuntimeMode(), func() {
+		n.Column(ctx).FillWidth().Padding(6).Gap(2).Children(func() {
+			n.Text(ctx, tr.ChatRuntimeMode()).Padding(8, 10).FontSize(t.UIFontSize).FontWeight(400).TextColor(t.Tokens.Color("muted-foreground"))
+			for _, option := range modes {
+				title, _ := tr.ChatPermissionLabel(option)
+				row := t.PopoverOption(ctx, option, title, option == mode, state.busy, func() {
+					n.Icon(ctx, icons.Get(chatPermissionIcon(option), false)).Size(16, 16)
+				}).Role(n.RoleToggleButton).Checked(option == mode).Padding(8, 10).Gap(10).FontWeight(400)
+				if option == mode {
+					row.Background(t.Tokens.Color("state-selected"))
+				}
+				if chatUnrestrictedPermission(option) {
+					row.TextColor(n.Oklch(.705, .213, 47.604))
+				}
+				if row.Clicked() {
+					next := option
+					input.RuntimeMode = &next
+					d.configureChat(view, input)
+					state.permissionOpen = false
+				}
+			}
+		})
+	}, u.MorphPopoverOptions{Radius: 16, CollisionPadding: 12, TrapFocus: true, Unpadded: true})
+}
+
+// chatPickerMotion retains the outgoing screen without its input or focus owner.
+// Position/height use the source spring; opacity uses its independent 120ms fade.
+type chatPickerMotion struct {
+	current, previous string
+	changed           time.Time
+	direction         float32
+	height            float32
+}
+
+func (d *desktop) chatPickerTransition(ctx *n.Context, state *chatConfigurationState, draw func(string, bool)) {
+	motion := &state.motion
+	key := state.screen
+	if key == "" {
+		key = "main"
+	}
+	first := motion.current == ""
+	changed := !first && motion.current != key
+	if first {
+		motion.current = key
+	}
+	if changed {
+		depth := func(value string) int {
+			switch value {
+			case "models":
+				return 2
+			case "providers":
+				return 1
+			default:
+				return 0
+			}
+		}
+		motion.direction = 1
+		if depth(key) < depth(motion.current) {
+			motion.direction = -1
+		}
+		motion.previous, motion.current, motion.changed = motion.current, key, ctx.Now()
+	}
+	if ctx.Preferences().ReduceMotion {
+		motion.previous = ""
+	}
+	elapsed := ctx.Now().Sub(motion.changed)
+	fade := float32(1)
+	if motion.previous != "" {
+		fade = min(1, max(0, float32(elapsed)/float32(120*time.Millisecond)))
+		if fade >= 1 {
+			motion.previous = ""
+		} else {
+			ctx.AnimationFrame()
+		}
+	}
+	frame := n.Box(ctx).Key("picker-screen-motion").FillWidth().Clip()
+	spring := n.Animation{Spring: n.SpringOptions{Stiffness: 360, Damping: 32, Mass: .6}}
+	if ctx.Preferences().ReduceMotion {
+		spring = n.Animation{Duration: -1}
+	}
+	if changed {
+		frame.Jump("enter-x", 16*motion.direction)
+		frame.Jump("exit-x", 0)
+	}
+	x := float32(0)
+	if !first {
+		x = frame.AnimateTo("enter-x", 0, spring)
+	}
+	frame.Children(func() {
+		if motion.previous != "" {
+			old := n.Column(ctx).Key("exit:"+motion.previous).Absolute().Left(0).Top(0).FillWidth().IgnoreInput(true).AccessHidden(true).Opacity(1-fade).Translate(frame.AnimateTo("exit-x", -16*motion.direction, spring), 0)
+			old.Children(func() { draw(motion.previous, true) })
+		}
+		current := n.Column(ctx).Key("active:"+key).FillWidth().Shrink(0).Opacity(fade).Translate(x, 0)
+		current.Children(func() { draw(key, false) })
+		if height := current.Bounds().H; height > 0 {
+			if first || motion.height == 0 {
+				frame.Jump("height", height)
+			}
+			motion.height = height
+		} else {
+			ctx.AnimationFrame()
+		}
+	})
+	if motion.height > 0 {
+		frame.Height(frame.AnimateTo("height", motion.height, spring))
+	}
+}
+
+func (d *desktop) toggleChatPlan(view *chatView) bool {
+	if view.configuration.busy || view.sending {
+		return false
+	}
+	input := chatConfigurationInput(view)
+	mode := "plan"
+	if input.InteractionMode != nil && *input.InteractionMode == "plan" {
+		mode = "default"
+	}
+	return d.setChatPlanMode(view, mode)
+}
+func (d *desktop) setChatPlanMode(view *chatView, mode string) bool {
+	input := chatConfigurationInput(view)
+	entry, _ := selectedChatModel(d.chatCatalogEntries(view), input)
+	if entry == nil || entry.Snapshot.SupportsPlan == nil || !*entry.Snapshot.SupportsPlan {
+		return false
+	}
+	input.InteractionMode = &mode
+	d.configureChat(view, input)
+	return true
+}
+func (d *desktop) chatPlanBadge(ctx *n.Context, view *chatView) {
+	state := &view.configuration
+	input := chatConfigurationInput(view)
+	if input.InteractionMode == nil || *input.InteractionMode != "plan" {
+		state.planBurst.Reset()
+		return
+	}
+	if state.planBurst.Active() && !state.busy && state.planBurstDone {
+		state.planBurst.Reset()
+		state.planBurstDone = false
+	}
+	color := n.RGB(96, 165, 250)
+	if !d.theme.Tokens.Dark {
+		color = n.RGB(37, 99, 235)
+	}
+	d.theme.BubbleBurst(ctx, &state.planBurst, color, state.busy, func() { state.planBurstDone = true; d.setChatPlanMode(view, "default") }, func(burst func(), bursting bool) {
+		button := d.theme.Button(ctx, u.ButtonOptions{Label: d.tr.ChatComposerExitPlanModeLabel(), Variant: u.ButtonSecondary, Size: "icon-sm", Disabled: state.busy || bursting, Children: func() { n.Icon(ctx, icons.Get("Task01Icon", false)).Size(16, 16) }}).Role(n.RoleToggleButton).Checked(true).TextColor(color).Background(d.theme.Tokens.Color("muted"))
+		d.theme.Tooltip(ctx, button, d.tr.ChatComposerExitPlanMode())
+		if button.Hovered() || button.FocusVisible() {
+			button.Children(func() {
+				n.Box(ctx).Absolute().Left(0).Top(0).Fill().Radius(999).Background(d.theme.Tokens.Color("background")).Center().IgnoreInput(true).AccessHidden(true).Children(func() {
+					n.Icon(ctx, icons.Get("Cancel01Icon", false)).Size(16, 16).TextColor(d.theme.Tokens.Color("foreground"))
+				})
+			})
+		}
+		if button.Clicked() {
+			burst()
+		}
+	})
+}
+
+// rankedChatModels mirrors the shared picker ranking while retaining catalog order for ties.
+func rankedChatModels(models []c.ProviderModel, query, provider string) []c.ProviderModel {
+	query = strings.ToLower(strings.TrimSpace(query))
+	if query == "" {
+		return slices.Clone(models)
+	}
+	type match struct {
+		model c.ProviderModel
+		score int
+	}
+	matches := []match{}
+	for _, model := range models {
+		score := 1000
+		for i, field := range []string{model.Name, model.ID, provider} {
+			field = strings.ToLower(field)
+			switch {
+			case field == query:
+				score = min(score, i)
+			case strings.HasPrefix(field, query):
+				score = min(score, i+4)
+			case strings.Contains(field, query):
+				score = min(score, i+8)
+			}
+		}
+		if score < 1000 {
+			matches = append(matches, match{model, score})
+		}
+	}
+	slices.SortStableFunc(matches, func(a, b match) int { return a.score - b.score })
+	result := make([]c.ProviderModel, len(matches))
+	for i, item := range matches {
+		result[i] = item.model
+	}
+	return result
+}
+
+// chatAccountPicker uses the account catalog of the workspace's execution host.
+func (d *desktop) chatAccountPicker(ctx *n.Context, view *chatView, interactive bool) {
+	input := chatConfigurationInput(view)
+	if input.ProviderInstanceID == "" || d.data == nil {
+		return
+	}
+	host := c.ExecutionHost{Kind: "local"}
+	for _, project := range d.data.Projects {
+		for _, workspace := range project.Workspaces {
+			if workspace.ID != view.snapshot.Thread.WorkspaceID || workspace.BindingID == nil || project.HostBindings == nil {
+				continue
+			}
+			for _, binding := range *project.HostBindings {
+				if binding.ID == *workspace.BindingID {
+					host = binding.Host
+					break
+				}
+			}
+		}
+	}
+	key := host.Kind
+	if host.ConnectionProfileID != nil {
+		key += ":" + *host.ConnectionProfileID
+	}
+	state := &view.configuration
+	if interactive && !state.accountLoading && (state.accountHost != key || time.Since(state.accountLoaded) > 30*time.Second) {
+		state.accountLoading = true
+		go func() {
+			req, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			accounts, err := d.client.ListHostProviderAccounts(req, host)
+			mygo.RunOnMain(func() {
+				state.accountLoading = false
+				state.accountHost, state.accountLoaded = key, time.Now()
+				if err == nil {
+					state.accounts = accounts
+				} else {
+					state.accounts = nil
+				}
+				d.window.Invalidate()
+			})
+		}()
+	}
+	if state.accountHost != key {
+		return
+	}
+	i := slices.IndexFunc(state.accounts, func(a c.ProviderAccountState) bool {
+		return a.ProviderInstanceID == input.ProviderInstanceID
+	})
+	if i < 0 {
+		return
+	}
+	accounts := state.accounts[i]
+	thread := view.snapshot.Thread
+	locked := thread.ConfigurationLocked || thread.MessageCount > 0
+	const systemDefault = "system"
+	value := systemDefault
+	if len(input.ProviderAccountID) > 0 && string(input.ProviderAccountID) != "null" {
+		_ = json.Unmarshal(input.ProviderAccountID, &value)
+	} else if len(input.ProviderAccountID) == 0 && !locked && accounts.ActiveAccountID != nil {
+		value = *accounts.ActiveAccountID
+	}
+	missing := value != systemDefault && !slices.ContainsFunc(accounts.Accounts, func(a c.ProviderManagedAccountSummary) bool { return a.AccountID == value })
+	if len(accounts.Accounts) == 0 && !missing {
+		return
+	}
+	t, tr := d.theme, d.tr
+	defaultLabel := tr.SettingsProviderAccountsSystemDefault()
+	options := []u.SelectOption{{Value: systemDefault, Label: defaultLabel}}
+	if accounts.SystemDefault.Email != nil {
+		options[0].Description = redactProviderAccount(*accounts.SystemDefault.Email)
+	}
+	label := defaultLabel
+	if value == systemDefault && options[0].Description != "" {
+		label = options[0].Description
+	}
+	for _, account := range accounts.Accounts {
+		mask := redactProviderAccount(account.Email)
+		choice := u.SelectOption{Value: account.AccountID, Label: mask}
+		switch {
+		case account.AuthStatus != "authenticated":
+			choice.Description = tr.ChatComposerAccountNeedsSignIn()
+		case account.WorkspaceName != nil:
+			choice.Description = *account.WorkspaceName
+		case account.OrganizationName != nil:
+			choice.Description = *account.OrganizationName
+		}
+		options = append(options, choice)
+		if value == choice.Value {
+			label = mask
+		}
+	}
+	if missing {
+		label = tr.ChatComposerAccountUnavailable()
+	}
+	render := func(c *n.Context) {
+		n.Icon(c, icons.Get("UserCircleIcon", false)).Size(16, 16).Shrink(0)
+		n.Text(c, label).SingleLine().MinWidth(0).TextColor(t.Tokens.Color("muted-foreground"))
+	}
+	if locked && !missing {
+		button := t.Button(ctx, u.ButtonOptions{Label: tr.ChatComposerAccount(), Disabled: true, Size: "sm", Variant: u.ButtonGhost, Children: func() { render(ctx) }}).MaxWidth(150)
+		t.Tooltip(ctx, button, tr.ChatComposerAccountLocked())
+		return
+	}
+	t.SelectChoiceWithOptions(ctx, &value, options, u.SelectChoiceOptions{
+		Label: tr.ChatComposerAccount(), Ghost: true, Small: true, Inline: true, PanelWidth: 288,
+		Disabled: !interactive || view.sending || state.busy || thread.Status == "running", Controlled: true,
+		RenderValue: func(c *n.Context, _ string) { render(c) },
+		OnValueChange: func(next []string) {
+			if len(next) != 1 {
+				return
+			}
+			input := chatConfigurationInput(view)
+			if input.ProviderInstanceID != accounts.ProviderInstanceID {
+				return
+			}
+			input.ProviderAccountID = json.RawMessage("null")
+			if next[0] != systemDefault {
+				input.ProviderAccountID, _ = json.Marshal(next[0])
+			}
+			d.configureChat(view, input)
+		},
+	}).MaxWidth(150)
+}

@@ -1,0 +1,839 @@
+package main
+
+import (
+	"context"
+	"path"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/JonZhang3/hearth/apps/desktop-native/internal/app"
+	"github.com/JonZhang3/hearth/apps/desktop-native/internal/editorappearance"
+	"github.com/JonZhang3/hearth/apps/desktop-native/internal/fileicons"
+	"github.com/JonZhang3/hearth/apps/desktop-native/internal/icons"
+	u "github.com/JonZhang3/hearth/apps/desktop-native/internal/ui"
+	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/i18n"
+	n "github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
+)
+
+type sourceDiffView struct {
+	prefs     app.DiffTabPreference
+	persist   *time.Timer
+	restoring bool
+
+	tab                                          *c.GitDiffTab
+	files                                        map[string]*sourceDiffFile
+	list                                         n.ListState
+	focusRequest, focused, pendingFocus, failure string
+	findFile, returnFindFocus                    string
+	findInputFocus                               bool
+	settlingFocus                                string
+	focusHeight                                  float32
+	turnRevision                                 string
+	loading, refreshPending, copying             bool
+	entries                                      []c.SourceControlDiffEntry
+	expandAll, wrap, inline, full, words, ignore bool
+	menu                                         u.ContextMenuState
+	jumpPopup                                    u.MorphPopoverState
+	jumpCommand                                  u.CommandState
+	query                                        string
+	jumpOpen                                     bool
+}
+
+type sourceDiffFile struct {
+	state                             editor.DiffState
+	result                            *c.SourceControlDiff
+	open, loading, stale, initialized bool
+	failure                           string
+	disclosure                        u.DisclosureState
+	find                              sourceDiffFindState
+	findInput                         string
+	findSteps                         int
+	reveal                            *editor.DiffLineRange
+	revealPrepared                    bool
+	rawStats                          *c.SourceControlLineStats
+	hunkIndex                         int
+	copiedUntil                       time.Time
+}
+
+func sourceDiffKey(src c.GitDiffSource) string {
+	return src.Kind + "\x00" + src.Area + "\x00" + src.Path
+}
+
+func (d *desktop) sourceDiffFor(tab *c.GitDiffTab) *sourceDiffView {
+	if d.sourceControl.diffs == nil {
+		d.sourceControl.diffs = map[string]*sourceDiffView{}
+	}
+	v := d.sourceControl.diffs[tab.ID]
+	if v == nil {
+		v = &sourceDiffView{tab: tab, files: map[string]*sourceDiffFile{}, focused: sourceDiffKey(tab.Source), words: true, wrap: true}
+		v.prefs.FollowDefaultLayout = true
+		v.expandAll = tab.ExpandAll != nil && *tab.ExpandAll
+		if d.preferences != nil {
+			if prefs, ok := d.preferences.Current.SourceDiffTabs[tab.ID]; ok {
+				v.prefs = prefs
+				v.inline, v.wrap, v.full, v.words, v.ignore, v.expandAll = prefs.Inline, prefs.Wrap, prefs.Full, prefs.Words, prefs.Ignore, prefs.Expand
+				v.focused = prefs.Focus
+				v.findFile = prefs.FindOwner
+				v.restoring = true
+				if tab.FocusRequest != nil {
+					v.focusRequest = *tab.FocusRequest
+				}
+			}
+		}
+		if !v.restoring {
+			v.pendingFocus = v.focused
+		}
+		d.sourceControl.diffs[tab.ID] = v
+		d.reloadSourceDiff(v)
+	}
+	v.tab = tab
+	request := ""
+	if tab.FocusRequest != nil {
+		request = *tab.FocusRequest
+	}
+	if v.focusRequest != request {
+		v.focusRequest = request
+		d.sourceDiffFocus(v, sourceDiffKey(tab.Source))
+	}
+	return v
+}
+
+func (d *desktop) sourceDiffFocus(v *sourceDiffView, key string) {
+	v.restoring = false
+	v.focused = key
+	v.pendingFocus = key
+	v.applyPendingFocus()
+}
+
+func (v *sourceDiffView) applyPendingFocus() {
+	if v.pendingFocus == "" {
+		return
+	}
+	for i, entry := range v.entries {
+		if key := sourceDiffKey(entry.GitDiffSource); key == v.pendingFocus {
+			v.files[key].open = true
+			v.list.ScrollTo(i, n.Start)
+			v.settlingFocus, v.focusHeight = key, 0
+			v.pendingFocus = ""
+			return
+		}
+	}
+}
+
+func (d *desktop) reloadSourceDiff(v *sourceDiffView) {
+	if v.loading {
+		v.refreshPending = true
+		return
+	}
+	v.loading = true
+	tab := v.tab
+	initial := c.SourceControlDiffEntry{GitDiffSource: tab.Source}
+	if workspace := d.sourceControl.workspaces[tab.WorkspaceID]; tab.Source.Kind == "committed" && workspace != nil && workspace.refs.comparison != nil && workspace.refs.comparisonTarget == tab.Source.Target {
+		for _, change := range workspace.refs.comparison.Entries {
+			if change.Path == tab.Source.Path {
+				initial.Additions, initial.Deletions = change.Additions, change.Deletions
+				break
+			}
+		}
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Second)
+		defer cancel()
+		entries := []c.SourceControlDiffEntry{initial}
+		var err error
+		if tab.Collection != nil && *tab.Collection == "uncommitted" {
+			var status c.SourceControlStatus
+			err = d.client.Request(ctx, "git.status", c.SourceControlRequest{WorkspaceID: tab.WorkspaceID}, &status)
+			entries = entries[:0]
+			for _, entry := range status.Entries {
+				if entry.Area != "committed" {
+					entries = append(entries, c.SourceControlDiffEntry{GitDiffSource: sourceDiffEntry(entry), Additions: entry.Additions, Deletions: entry.Deletions})
+				}
+			}
+		} else if tab.Collection != nil && *tab.Collection == "turn" {
+			err = d.client.Request(ctx, "git.turnDiffFiles", c.SourceControlRequest{WorkspaceID: tab.WorkspaceID, Source: tab.Source, Collection: "turn"}, &entries)
+		} else if tab.Collection != nil && *tab.Collection == "commit" {
+			var changes []c.SourceControlChange
+			err = d.client.Request(ctx, "git.commitFiles", c.SourceControlRequest{WorkspaceID: tab.WorkspaceID, Commit: tab.Source.Commit}, &changes)
+			entries = make([]c.SourceControlDiffEntry, 0, len(changes))
+			for _, change := range changes {
+				src := c.GitDiffSource{Kind: "commit", Commit: tab.Source.Commit, Path: change.Path}
+				if change.PreviousPath != "" {
+					src.PreviousPath = &change.PreviousPath
+				}
+				entries = append(entries, c.SourceControlDiffEntry{GitDiffSource: src, Additions: change.Additions, Deletions: change.Deletions})
+			}
+		}
+		mygo.RunOnMain(func() {
+			v.loading = false
+			if d.sourceControl.diffs[tab.ID] != v {
+				return
+			}
+			if err != nil {
+				v.failure = d.tr.UserError(err, "sourceControl.diff.loadFailed.description")
+			} else {
+				v.failure = ""
+				focusPath := ""
+				reopen := false
+				for _, prior := range v.entries {
+					if sourceDiffKey(prior.GitDiffSource) == v.focused {
+						focusPath = prior.Path
+						if file := v.files[v.focused]; file != nil {
+							reopen = file.open
+						}
+						break
+					}
+				}
+				v.entries = entries
+				live := map[string]bool{}
+				for _, src := range entries {
+					key := sourceDiffKey(src.GitDiffSource)
+					live[key] = true
+					f := v.files[key]
+					if f == nil {
+						open := v.expandAll || key == v.focused
+						if prior, ok := v.prefs.Open[key]; ok && v.restoring {
+							open = prior
+						}
+						v.files[key] = &sourceDiffFile{open: open, hunkIndex: -1, findInput: v.prefs.Find[key]}
+					} else {
+						f.stale = true
+					}
+				}
+				if !live[v.focused] && focusPath != "" {
+					for _, next := range entries {
+						if next.Path == focusPath {
+							v.focused = sourceDiffKey(next.GitDiffSource)
+							if reopen {
+								v.files[v.focused].open = true
+							}
+							break
+						}
+					}
+				}
+				if v.restoring {
+					for i, src := range entries {
+						if sourceDiffKey(src.GitDiffSource) == v.prefs.Anchor {
+							v.list.RestoreScrollAnchor(i, v.prefs.Inset)
+							break
+						}
+					}
+					v.restoring = false
+				}
+				v.applyPendingFocus()
+				for key := range v.files {
+					if !live[key] {
+						delete(v.files, key)
+					}
+				}
+				if !live[v.findFile] {
+					v.findFile = ""
+				}
+			}
+			if v.refreshPending {
+				v.refreshPending = false
+				d.reloadSourceDiff(v)
+			}
+			d.window.Invalidate()
+		})
+	}()
+}
+
+func (d *desktop) refreshSourceTurnDiffs(event *c.ChatUpdatedEvent) {
+	for _, v := range d.sourceControl.diffs {
+		src := v.tab.Source
+		if src.Kind != "chat-activity" || src.TurnID == nil || src.ThreadID != event.ThreadID || v.tab.WorkspaceID != event.WorkspaceID {
+			continue
+		}
+		for _, activity := range event.Activities {
+			if activity.EventType != "codex.diff.updated" || activity.LogicalTurnID != *src.TurnID {
+				continue
+			}
+			revision := activity.ID + "\x00" + activity.UpdatedAt
+			if revision != v.turnRevision {
+				v.turnRevision = revision
+				d.reloadSourceDiff(v)
+			}
+			break
+		}
+	}
+}
+
+func (d *desktop) loadSourceDiffFile(v *sourceDiffView, src c.GitDiffSource, f *sourceDiffFile) {
+	if f.loading {
+		return
+	}
+	f.loading, f.stale = true, false
+	workspace := v.tab.WorkspaceID
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Second)
+		defer cancel()
+		var result c.SourceControlDiff
+		err := d.client.Request(ctx, "git.diff", c.SourceControlRequest{WorkspaceID: workspace, Source: src}, &result)
+		mygo.RunOnMain(func() {
+			f.loading = false
+			if err != nil {
+				f.failure = d.tr.UserError(err, "sourceControl.diff.loadFailed.description")
+			} else {
+				f.failure = ""
+				f.rawStats = nil
+				f.hunkIndex = -1
+				if f.result != nil && f.result.State == "patch" && result.State == "text" {
+					f.state = editor.DiffState{}
+				}
+				f.result = &result
+				if result.State == "patch" {
+					patches, err := editor.ParsePatch(result.Patch)
+					if err != nil || len(patches) != 1 {
+						f.failure = d.tr.DiffViewerInvalid()
+					} else {
+						f.state.SetPatch(patches[0])
+						add, del := f.state.Stats()
+						f.rawStats = &c.SourceControlLineStats{Additions: add, Deletions: del}
+					}
+				}
+				if result.State == "text" {
+					if f.state.Old == nil || f.state.New == nil {
+						f.state.Old = editor.NewBuffer(result.Original)
+						f.state.New = editor.NewBuffer(result.Modified)
+					} else {
+						if f.state.Old.String() != result.Original {
+							f.state.Old.Set(result.Original)
+						}
+						if f.state.New.String() != result.Modified {
+							f.state.New.Set(result.Modified)
+						}
+					}
+					if result.Additions != nil && result.Deletions != nil {
+						f.rawStats = &c.SourceControlLineStats{Additions: *result.Additions, Deletions: *result.Deletions}
+					} else {
+						raw := editor.DiffState{Old: f.state.Old, New: f.state.New}
+						add, del := raw.Stats()
+						f.rawStats = &c.SourceControlLineStats{Additions: add, Deletions: del}
+					}
+				}
+				if f.state.Old != nil && f.state.New != nil {
+					lang := editorappearance.FileLanguage(src.Path)
+					f.state.Old.SetLanguage(lang)
+					f.state.New.SetLanguage(lang)
+					if !f.initialized {
+						f.initialized = true
+						key := sourceDiffKey(src)
+						if selected, ok := v.prefs.Selections[key]; ok {
+							side := editor.DiffNew
+							if selected.Old {
+								side = editor.DiffOld
+							}
+							f.state.SetSelectedLines(editor.DiffLineRange{Side: side, Start: selected.Start, End: selected.End}, true)
+						}
+					}
+				}
+			}
+			d.window.Invalidate()
+		})
+	}()
+}
+
+func (d *desktop) copySourcePatch(v *sourceDiffView) {
+	if v.copying {
+		return
+	}
+	v.copying = true
+	tab := v.tab
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Second)
+		defer cancel()
+		var result c.SourceControlPatch
+		in := c.SourceControlRequest{WorkspaceID: tab.WorkspaceID, Source: tab.Source}
+		if tab.Collection != nil {
+			in.Collection = *tab.Collection
+		}
+		err := d.client.Request(ctx, "git.exportPatch", in, &result)
+		mygo.RunOnMain(func() {
+			v.copying = false
+			tr := d.tr
+			var failure string
+			if err != nil {
+				failure = tr.UserError(err, "diffViewer.exportFailed")
+			} else if result.State == "ready" {
+				mygo.Clipboard.WriteText(sourceApplyCommand(result.Patch))
+				if d.toasts != nil {
+					d.toasts.Show(u.ToastSuccess, tr.DiffViewerCopiedCommand(), u.ToastOptions{})
+				}
+			} else {
+				failure = map[string]string{"conflict": tr.DiffViewerExportConflict(), "empty": tr.DiffViewerExportEmpty(), "historical": tr.DiffViewerExportHistorical(), "tooLarge": tr.DiffViewerExportTooLarge()}[result.Reason]
+				if failure == "" {
+					failure = tr.DiffViewerExportFailed()
+				}
+			}
+			if failure != "" && d.toasts != nil {
+				d.toasts.Show(u.ToastError, failure, u.ToastOptions{})
+			}
+			d.window.Invalidate()
+		})
+	}()
+}
+
+func sourceApplyCommand(patch string) string {
+	delimiter := "HEARTH_PATCH"
+	lines := strings.Split(patch, "\n")
+	for slices.Contains(lines, delimiter) {
+		delimiter += "_"
+	}
+	if !strings.HasSuffix(patch, "\n") {
+		patch += "\n"
+	}
+	return "git apply <<'" + delimiter + "'\n" + patch + delimiter
+}
+
+func sourceDiffStats(entry c.SourceControlDiffEntry, file *sourceDiffFile) *c.SourceControlLineStats {
+	if entry.Additions != nil && entry.Deletions != nil {
+		return &c.SourceControlLineStats{Additions: *entry.Additions, Deletions: *entry.Deletions}
+	}
+	return file.rawStats
+}
+
+func (d *desktop) sourceDiffStatsText(ctx *n.Context, stats c.SourceControlLineStats) {
+	tr, t := d.tr, d.theme
+	format := func(value int) string { return i18n.FormatNumber(tr.Locale, value, i18n.NumberOptions{}) }
+	n.Text(ctx, "+"+format(stats.Additions)).FontFeatures("tnum").Shrink(0).TextColor(t.Tokens.Color("git-added"))
+	n.Text(ctx, "−"+format(stats.Deletions)).FontFeatures("tnum").Shrink(0).TextColor(t.Tokens.Color("git-deleted"))
+}
+
+func (d *desktop) sourceDiffSourceLabel(source c.GitDiffSource) string {
+	tr := d.tr
+	if source.Kind == "committed" && source.Target != "" {
+		target := strings.TrimPrefix(strings.TrimPrefix(source.Target, "refs/heads/"), "refs/remotes/")
+		return tr.SourceControlComparisonAgainst(target)
+	}
+	if source.Kind == "chat-activity" {
+		return tr.ChatResponseChangedFiles()
+	}
+	switch source.Area {
+	case "staged":
+		return tr.SourceControlAreaStaged()
+	case "unstaged":
+		return tr.SourceControlAreaUnstaged()
+	case "conflict":
+		return tr.SourceControlAreaConflict()
+	case "untracked":
+		return tr.SourceControlAreaUntracked()
+	}
+	return ""
+}
+
+func (d *desktop) sourceDiffLoading(ctx *n.Context) {
+	n.Column(ctx).FillWidth().Padding(12).Role(n.RoleStatus).Label(d.tr.DiffViewerLoading()).Children(func() {
+		d.theme.Skeleton(ctx).FillWidth().Height(96)
+	})
+}
+
+func (d *desktop) sourceDiffInline(v *sourceDiffView) bool {
+	if v.prefs.FollowDefaultLayout && d.preferences != nil {
+		return d.preferences.Current.DefaultDiffLayout == "inline"
+	}
+	return v.inline
+}
+
+func (d *desktop) sourceDiffToolbar(ctx *n.Context, v *sourceDiffView) {
+	t, tr := d.theme, d.tr
+	allOpen, completeStats := len(v.entries) > 0, len(v.entries) > 0
+	var total c.SourceControlLineStats
+	for _, entry := range v.entries {
+		file := v.files[sourceDiffKey(entry.GitDiffSource)]
+		allOpen = allOpen && file.open
+		if stats := sourceDiffStats(entry, file); stats != nil {
+			total.Additions += stats.Additions
+			total.Deletions += stats.Deletions
+		} else {
+			completeStats = false
+		}
+	}
+	inline := d.sourceDiffInline(v)
+	n.Row(ctx).Padding(6, 12).MinHeight(44).Shrink(0).Gap(4).AlignItems(n.Center).FillWidth().Children(func() {
+		n.Row(ctx).Grow(1).MinWidth(0).Gap(6).AlignItems(n.Center).Children(func() {
+			title := n.Text(ctx, v.tab.Title).SingleLine().MinWidth(0)
+			t.Tooltip(ctx, title, v.tab.Title)
+			n.Text(ctx, i18n.FormatNumber(tr.Locale, len(v.entries), i18n.NumberOptions{})).Shrink(0).FontFeatures("tnum").TextColor(t.Tokens.Color("muted-foreground"))
+			if completeStats {
+				d.sourceDiffStatsText(ctx, total)
+			} else if len(v.entries) > 0 {
+				t.Tooltip(ctx, n.Text(ctx, "—").Shrink(0).TextColor(t.Tokens.Color("muted-foreground")), tr.DiffViewerStatsUnavailable())
+			}
+		})
+		button := d.sourceIcon(ctx, tr.DiffViewerMore(), "MoreHorizontalIcon", false)
+		copyLabel := tr.DiffViewerCopyCommand()
+		if v.copying {
+			copyLabel = tr.DiffViewerCopyingCommand()
+		}
+		action := t.ContextMenu(ctx, &v.menu, button, []u.ContextMenuAction{
+			{ID: "full", Label: tr.DiffViewerFullFile(), Checked: &v.full},
+			{ID: "words", Label: tr.DiffViewerWordDiff(), Checked: &v.words},
+			{ID: "ignore", Label: tr.DiffViewerIgnoreWhitespace(), Checked: &v.ignore},
+			{ID: "copy", Label: copyLabel, Disabled: v.copying || len(v.entries) == 0},
+		})
+		switch action {
+		case "full":
+			v.full = !v.full
+		case "words":
+			v.words = !v.words
+		case "ignore":
+			v.ignore = !v.ignore
+		case "copy":
+			d.copySourcePatch(v)
+		}
+		if action != "" && action != "copy" {
+			d.saveSourceDiff(v)
+		}
+		d.sourceDiffJump(ctx, v)
+		if d.sourceIcon(ctx, tr.DiffViewerRefresh(), "Refresh01Icon", false).Clicked() {
+			d.reloadSourceDiff(v)
+		}
+		wrapLabel := tr.DiffViewerWrapOn()
+		if v.wrap {
+			wrapLabel = tr.DiffViewerWrapOff()
+		}
+		wrap := t.Button(ctx, u.ButtonOptions{Label: wrapLabel, Variant: u.ButtonToggle, Size: "icon-sm", Selected: v.wrap, Children: func() { n.Icon(ctx, icons.Get("TextWrapIcon", false)).Size(16, 16) }})
+		if t.Tooltip(ctx, wrap, wrapLabel).Clicked() {
+			v.wrap = !v.wrap
+			d.saveSourceDiff(v)
+		}
+		expandIcon, expandLabel := "UnfoldMoreIcon", tr.DiffViewerExpandAll()
+		if allOpen {
+			expandIcon, expandLabel = "UnfoldLessIcon", tr.DiffViewerCollapseAll()
+		}
+		if d.sourceIcon(ctx, expandLabel, expandIcon, len(v.entries) == 0).Clicked() {
+			v.expandAll = !allOpen
+			for _, f := range v.files {
+				f.open = v.expandAll
+			}
+			d.saveSourceDiff(v)
+		}
+		layoutLabel, layoutIcon := tr.DiffViewerInline(), "LayoutTwoColumnIcon"
+		if inline {
+			layoutLabel, layoutIcon = tr.DiffViewerSplit(), "LayoutTwoRowIcon"
+		}
+		if d.sourceIcon(ctx, layoutLabel, layoutIcon, false).AccessSelected(!inline).Clicked() {
+			v.prefs.FollowDefaultLayout = false
+			v.inline = !inline
+			d.saveSourceDiff(v)
+		}
+	})
+}
+
+func (d *desktop) sourceDiffJump(ctx *n.Context, v *sourceDiffView) {
+	t, tr := d.theme, d.tr
+	label := tr.DiffViewerJump()
+	trigger := d.sourceIcon(ctx, label, "Search01Icon", len(v.entries) == 0).HasPopup(n.PopupDialog).Expanded(v.jumpOpen)
+	if trigger.Clicked() {
+		v.jumpOpen = !v.jumpOpen
+		v.query = ""
+		v.jumpCommand = u.CommandState{}
+	}
+	width, _ := ctx.Size()
+	t.MorphPopover(ctx, &v.jumpPopup, trigger, &v.jumpOpen, min(480, width-32), label, func() {
+		items := make([]u.CommandItem, 0, len(v.entries))
+		for _, entry := range v.entries {
+			folder, name := path.Split(entry.Path)
+			folder = strings.TrimSuffix(folder, "/")
+			area := d.sourceDiffSourceLabel(entry.GitDiffSource)
+			items = append(items, u.CommandItem{ID: sourceDiffKey(entry.GitDiffSource), Label: strings.TrimSpace(entry.Path + " " + area), Value: entry.Path, Keywords: []string{area}, Content: func() {
+				n.Box(ctx).Size(16, 16).Shrink(0).Children(func() { fileicons.Draw(ctx, entry.Path, t.Tokens.Dark) })
+				n.Text(ctx, name).SingleLine().MinWidth(0)
+				n.Text(ctx, folder).SingleLine().Grow(1).MinWidth(0).TextColor(t.Tokens.Color("muted-foreground"))
+				if area != "" {
+					n.Text(ctx, area).SingleLine().Shrink(0).TextColor(t.Tokens.Color("muted-foreground"))
+				}
+			}})
+		}
+		if key := t.Command(ctx, &v.jumpCommand, &v.query, items, u.CommandOptions{Label: label, Placeholder: label, Empty: tr.DiffViewerNoFiles(), MaxHeight: 320, Loop: true}); key != "" && v.jumpOpen {
+			d.sourceDiffFocus(v, key)
+			v.jumpOpen = false
+			d.saveSourceDiff(v)
+		}
+	})
+}
+
+func (d *desktop) sourceDiff(ctx *n.Context, tab *c.GitDiffTab) {
+	v := d.sourceDiffFor(tab)
+	t, tr := d.theme, d.tr
+	surface := n.Column(ctx).Fill().MinWidth(0)
+	surface.Children(func() {
+		d.sourceDiffToolbar(ctx, v)
+		n.Box(ctx).FillWidth().Height(1).Shrink(0).Background(t.Tokens.Color("edge"))
+		if v.failure != "" {
+			n.Row(ctx).Padding(8).Gap(8).AlignItems(n.Center).Children(func() {
+				n.Text(ctx, v.failure).MinWidth(0).TextColor(t.Tokens.Color("destructive")).Role(n.RoleAlert)
+				if t.Button(ctx, u.ButtonOptions{Label: tr.DiffViewerRetry(), Variant: u.ButtonGhost, Size: "sm", Disabled: v.loading}).Clicked() {
+					d.reloadSourceDiff(v)
+				}
+			})
+		}
+		if v.entries == nil {
+			if v.loading {
+				d.sourceDiffLoading(ctx)
+			}
+			return
+		}
+		if len(v.entries) == 0 {
+			n.Text(ctx, tr.DiffViewerEmpty()).Padding(8)
+			return
+		}
+		if row, inset, ready := v.list.ScrollAnchor(); ready && row < len(v.entries) {
+			key := sourceDiffKey(v.entries[row].GitDiffSource)
+			if key != v.prefs.Anchor || inset != v.prefs.Inset {
+				v.prefs.Anchor, v.prefs.Inset = key, inset
+				d.saveSourceDiff(v)
+			}
+		}
+		theme := d.fileEditorTheme()
+		list := n.List(ctx, &v.list, len(v.entries)).Grow(1).MinHeight(0).ItemKey(func(i int) any { return sourceDiffKey(v.entries[i].GitDiffSource) })
+		list.ObserveInput(func(event n.InputEvent) {
+			if event.Kind == n.InputScroll {
+				v.settlingFocus = ""
+			}
+		})
+		list.Rows(func(item n.ListRow) {
+			ctx, i := item.Context, item.Index
+			entry := v.entries[i]
+			src := entry.GitDiffSource
+			key := sourceDiffKey(src)
+			f := v.files[key]
+			n.Column(ctx).Padding(2, 12, 10).FillWidth().MinWidth(0).Children(func() {
+				card := n.Column(ctx).FillWidth().MinWidth(0).Radius(10).Border(1, t.Tokens.Color("edge")).Clip()
+				card.Children(func() {
+					// An estimated jump mounts the card. Re-anchor after its real
+					// height is known, unless the user starts scrolling first.
+					if v.settlingFocus == key && f.open && (f.result != nil || f.failure != "") {
+						height := card.Bounds().H
+						if height > 42 && height == v.focusHeight {
+							v.list.ScrollTo(i, n.Start)
+							v.settlingFocus = ""
+						} else {
+							v.focusHeight = height
+						}
+						ctx.AnimationFrame()
+					}
+					if card.FocusWithin() {
+						v.focused = key
+					}
+					if !v.jumpOpen && card.Shortcut(sourceDiffFindModifier(), n.KeyF) {
+						d.openSourceDiffFind(v, key)
+						ctx.AnimationFrame()
+					}
+					n.Row(ctx).Height(40).PaddingX(6).AlignItems(n.Center).Gap(2).Background(t.Tokens.Color("background")).FillWidth().MinWidth(0).Children(func() {
+						label := src.Path
+						if src.PreviousPath != nil {
+							label = *src.PreviousPath + " → " + label
+						}
+						header := t.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "sm", Children: func() {
+							icon := "ArrowRight01Icon"
+							if f.open {
+								icon = "ArrowDown01Icon"
+							}
+							n.Icon(ctx, icons.Get(icon, false)).Size(14, 14)
+							n.Box(ctx).Size(15, 15).Children(func() { fileicons.Draw(ctx, src.Path, t.Tokens.Dark) })
+							n.Text(ctx, label).SingleLine().Grow(1).MinWidth(0)
+						}}).Grow(1).MinWidth(0).Justify(n.Start).Expanded(f.open)
+						if v.returnFindFocus == key {
+							header.Focus()
+							v.returnFindFocus = ""
+						}
+						if header.Clicked() {
+							f.open = !f.open
+							v.focused = key
+							if !f.open && v.findFile == key {
+								v.findFile = ""
+							}
+							d.saveSourceDiff(v)
+						}
+						if area := d.sourceDiffSourceLabel(src); area != "" {
+							n.Text(ctx, area).SingleLine().MinWidth(0).TextColor(t.Tokens.Color("muted-foreground"))
+						}
+						if stats := sourceDiffStats(entry, f); stats != nil {
+							d.sourceDiffStatsText(ctx, *stats)
+						}
+						var hunks []editor.DiffHunk
+						if f.failure == "" && f.result != nil && (f.result.State == "text" || f.result.State == "patch") {
+							f.state.IgnoreHorizontalSpace = v.ignore && f.result.State != "patch"
+							hunks = f.state.Hunks()
+						}
+						if d.sourceIcon(ctx, tr.SourceControlDiffToolbarPreviousChange(), "ArrowUp01Icon", len(hunks) == 0).Clicked() {
+							v.moveDiffHunk(key, f, hunks, -1)
+						}
+						if d.sourceIcon(ctx, tr.SourceControlDiffToolbarNextChange(), "ArrowDown01Icon", len(hunks) == 0).Clicked() {
+							v.moveDiffHunk(key, f, hunks, 1)
+						}
+						copyIcon := "Copy01Icon"
+						if ctx.Now().Before(f.copiedUntil) {
+							copyIcon = "Tick02Icon"
+						}
+						if d.sourceIcon(ctx, tr.DiffViewerCopyPath(), copyIcon, false).Clicked() {
+							mygo.Clipboard.WriteText(src.Path)
+							f.copiedUntil = ctx.Now().Add(time.Second)
+							time.AfterFunc(time.Second, d.window.Invalidate)
+						}
+						if d.sourceIcon(ctx, tr.SourceControlDiffToolbarOpenFile(), "File01Icon", false).Clicked() {
+							if view := d.explorerView(); view != nil {
+								d.openExplorerFile(view, src.Path)
+							}
+						}
+					})
+					t.SidebarDisclosure(ctx, &f.disclosure, f.open, func() {
+						if f.open && (f.result == nil && f.failure == "" || f.stale) && !f.loading {
+							d.loadSourceDiffFile(v, src, f)
+						}
+						if f.failure != "" {
+							n.Text(ctx, f.failure).Padding(8)
+							if t.Button(ctx, u.ButtonOptions{Label: tr.DiffViewerRetry(), Variant: u.ButtonGhost, Size: "sm"}).Clicked() {
+								d.loadSourceDiffFile(v, src, f)
+							}
+							return
+						}
+						if f.result == nil {
+							d.sourceDiffLoading(ctx)
+							return
+						}
+						if !slices.Contains([]string{"text", "patch"}, f.result.State) {
+							label := map[string]string{"binary": tr.SourceControlDiffBinaryDescription(), "too-large": tr.SourceControlDiffTooLargeDescription(), "missing": tr.SourceControlDiffMissingDescription()}[f.result.State]
+							n.Text(ctx, label).Padding(8)
+							return
+						}
+						n.Box(ctx).FillWidth().Height(1).Background(t.Tokens.Color("edge"))
+						st := &f.state
+						st.Layout = editor.DiffSplit
+						if d.sourceDiffInline(v) || f.result.ChangeType == "added" || f.result.ChangeType == "deleted" {
+							st.Layout = editor.DiffUnified
+						}
+						st.Inline = editor.DiffInlineNone
+						if v.words {
+							paired := 0
+							for _, hunk := range st.Hunks() {
+								paired += min(hunk.OldEnd-hunk.OldStart, hunk.NewEnd-hunk.NewStart)
+							}
+							if paired <= 320 {
+								st.Inline = editor.DiffInlineWordAlt
+							}
+						}
+						patch := f.result.State == "patch"
+						if patch && (v.full || v.ignore) {
+							n.Text(ctx, tr.DiffViewerPartialOptions()).Padding(8).TextColor(t.Tokens.Color("muted-foreground"))
+						}
+						st.ExpandUnchanged = !patch && (v.full || v.findFile == key && f.findInput != "")
+						st.Wrap, st.LineSelection, st.FitContent = v.wrap, true, true
+						st.IgnoreHorizontalSpace = v.ignore && !patch
+						st.ExpansionLines = 20
+						st.Font = n.Font{Family: t.CodeFont, Size: t.CodeFontSize}
+						st.Theme = theme
+						st.Bindings = sourceDiffBindings
+						if !patch && len(st.Hunks()) == 0 {
+							label := tr.DiffViewerEmpty()
+							if v.ignore {
+								label = tr.DiffViewerFilteredEmpty()
+							}
+							n.Text(ctx, label).Padding(8).TextColor(t.Tokens.Color("muted-foreground"))
+							if !st.ExpandUnchanged {
+								return
+							}
+						}
+						if selected, ok := st.SelectedLines(); ok {
+							value := app.DiffSelection{Old: selected.Side == editor.DiffOld, Start: selected.Start, End: selected.End}
+							if v.prefs.Selections == nil {
+								v.prefs.Selections = map[string]app.DiffSelection{}
+							}
+							if old, exists := v.prefs.Selections[key]; !exists || old != value {
+								v.prefs.Selections[key] = value
+								d.saveSourceDiff(v)
+							}
+						} else if _, exists := v.prefs.Selections[key]; exists {
+							delete(v.prefs.Selections, key)
+							d.saveSourceDiff(v)
+						}
+						view := editor.DiffView(ctx, st).FillWidth().MinWidth(0)
+						if target := f.reveal; target != nil && f.open {
+							if !f.revealPrepared || view.Bounds().H <= 0 {
+								f.revealPrepared = true
+								ctx.AnimationFrame()
+							} else {
+								lineTop := st.LineTop(target.Side, target.Start)
+								v.list.RestoreScrollAnchor(i, max(0, lineTop+float64(view.Bounds().Y-card.Bounds().Y)-60))
+								f.reveal = nil
+								ctx.AnimationFrame()
+							}
+						}
+					})
+				})
+			})
+		})
+		d.sourceDiffFindBar(ctx, v)
+		if !v.jumpOpen && surface.Shortcut(sourceDiffFindModifier(), n.KeyF) {
+			if v.findFile != "" {
+				v.findInputFocus = true
+			} else if v.files[v.focused] != nil {
+				d.openSourceDiffFind(v, v.focused)
+			}
+			ctx.AnimationFrame()
+		}
+
+	})
+}
+
+func (d *desktop) saveSourceDiff(v *sourceDiffView) {
+	if d.preferences == nil {
+		return
+	}
+	if v.persist != nil {
+		v.persist.Stop()
+	}
+	v.persist = time.AfterFunc(180*time.Millisecond, func() {
+		mygo.RunOnMain(func() {
+			if d.sourceControl.diffs[v.tab.ID] != v {
+				return
+			}
+			d.writeSourceDiff(v)
+		})
+	})
+}
+
+func (d *desktop) writeSourceDiff(v *sourceDiffView) {
+	prefs := v.prefs
+	prefs.Inline, prefs.Wrap, prefs.Full, prefs.Words, prefs.Ignore, prefs.Expand = v.inline, v.wrap, v.full, v.words, v.ignore, v.expandAll
+	prefs.Open = map[string]bool{}
+	prefs.Focus = v.focused
+	prefs.FindOwner = v.findFile
+	for key, file := range v.files {
+		prefs.Open[key] = file.open
+	}
+	d.preferences.Update(func(p *app.Preferences) {
+		if p.SourceDiffTabs == nil {
+			p.SourceDiffTabs = map[string]app.DiffTabPreference{}
+		}
+		p.SourceDiffTabs[v.tab.ID] = prefs
+	})
+}
+
+func (d *desktop) releaseClosedDiffs(before, after *c.WorkspaceSession) {
+	for _, tab := range before.Tabs {
+		diff, ok := tab.(*c.GitDiffTab)
+		if ok && !slices.ContainsFunc(after.Tabs, func(tab c.WorkspaceTab) bool {
+			return tab.TabIdentity().ID == diff.ID
+		}) {
+			d.removeSourceDiff(diff.ID)
+		}
+	}
+}
+
+func (d *desktop) removeSourceDiff(id string) {
+	v := d.sourceControl.diffs[id]
+	if v != nil && v.persist != nil {
+		v.persist.Stop()
+	}
+	delete(d.sourceControl.diffs, id)
+	if d.preferences != nil && d.preferences.Current.SourceDiffTabs[id].Open != nil {
+		d.preferences.Update(func(p *app.Preferences) { delete(p.SourceDiffTabs, id) })
+	}
+}

@@ -1,0 +1,447 @@
+package runtime
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/url"
+	"os"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf16"
+
+	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/JonZhang3/hearth/internal/core"
+	"github.com/JonZhang3/hearth/apps/desktop-native/internal/runtime/providers"
+	"github.com/JonZhang3/hearth/apps/desktop-native/internal/runtime/providers/codex"
+)
+
+// Manage commits archive and deletion together with the owning tab state.
+func (s *ChatService) Manage(ctx context.Context, input c.ChatManageInput) (*c.ChatManageResult, error) {
+	return s.manage(ctx, input, false)
+}
+
+// Archived deletion checks the current state under the same lock as restore.
+func (s *ChatService) manage(ctx context.Context, input c.ChatManageInput, archivedOnly bool) (*c.ChatManageResult, error) {
+	if input.ThreadID == "" || !slices.Contains([]string{"rename", "archive", "restore", "remove"}, input.Action) {
+		return nil, errors.New("invalid Chat management input")
+	}
+	title := strings.TrimSpace(input.Title)
+	if input.Action == "rename" && (title == "" || len(utf16.Encode([]rune(title))) > 160) {
+		return nil, errors.New("invalid Chat title")
+	}
+	s.mu.Lock()
+	if input.Action == "archive" || input.Action == "restore" {
+		if err := s.syncChatArchive(ctx, input.ThreadID, input.Action == "archive"); err != nil {
+			s.mu.Unlock()
+			return nil, err
+		}
+	}
+	var removed []string
+	result, err := func() (*c.ChatManageResult, error) {
+		s.sessions.mu.Lock()
+		defer s.sessions.mu.Unlock()
+		snapshot, err := s.storage.ReadChatSnapshot(input.ThreadID, 1, nil)
+		if err != nil {
+			return nil, err
+		}
+		thread := snapshot.Thread
+		if archivedOnly && (thread.ArchivedAt == nil || (len(thread.ArchiveOperation) != 0 && string(thread.ArchiveOperation) != "null")) {
+			return nil, sshPromptError("CHAT_DELETE_NOT_ARCHIVED", "Only settled archived conversations can be deleted.")
+		}
+		if thread.WorkspaceID != "standalone" {
+			if err := AssertLocalWorkspace(s.storage, thread.WorkspaceID); err != nil {
+				return nil, err
+			}
+		}
+		archive := input.Action == "archive"
+		if (archive || input.Action == "restore") && (thread.ArchivedAt != nil) == archive {
+			return &c.ChatManageResult{Thread: thread}, nil
+		}
+		if archive && thread.MessageCount == 0 && thread.ParentThreadID == nil {
+			return nil, sshPromptError("CHAT_ARCHIVE_EMPTY", "An empty conversation cannot be archived.")
+		}
+		if thread.BranchOperationID != "" {
+			return nil, sshPromptError("CHAT_THREAD_BUSY", "Finish changing conversation versions first.")
+		}
+		if input.Action != "rename" && (s.live[thread.ID] != nil || thread.Status == "running" || thread.ActiveTurnID != nil || (archive && slices.ContainsFunc(snapshot.PendingInteractions, func(a c.ChatActivity) bool { return a.Status == "pending" }))) {
+			return nil, sshPromptError("CHAT_ARCHIVE_BUSY", "Finish the active task before changing this conversation.")
+		}
+		if input.Action == "rename" && thread.ArchivedAt != nil {
+			return nil, sshPromptError("CHAT_ARCHIVED", "Restore the Chat before renaming it.")
+		}
+		var branch struct {
+			RootThreadID string `json:"rootThreadId"`
+		}
+		_ = json.Unmarshal(thread.Branch, &branch)
+		members := []c.ChatThread{thread}
+		if branch.RootThreadID != "" {
+			all, err := s.storage.ListChatThreads(thread.WorkspaceID)
+			if err != nil {
+				return nil, err
+			}
+			for _, candidate := range all {
+				if candidate.ID == thread.ID {
+					continue
+				}
+				var other struct {
+					RootThreadID string `json:"rootThreadId"`
+				}
+				_ = json.Unmarshal(candidate.Branch, &other)
+				if candidate.ID == branch.RootThreadID || other.RootThreadID == branch.RootThreadID {
+					if input.Action != "rename" && (s.live[candidate.ID] != nil || candidate.ActiveTurnID != nil || candidate.Status == "running" || candidate.BranchOperationID != "") {
+						return nil, sshPromptError("CHAT_ARCHIVE_BUSY", "Finish the active task before removing this conversation.")
+					}
+					members = append(members, candidate)
+				}
+			}
+		}
+		owners := map[string]bool{}
+		for _, member := range members {
+			owners[member.ID] = true
+		}
+		var next *c.WorkspaceSession
+		if archive || input.Action == "remove" {
+			current, err := s.sessions.getWorkspaceLocked(thread.WorkspaceID)
+			if err != nil {
+				return nil, err
+			}
+			for _, tab := range current.Tabs {
+				match := false
+				switch tab := tab.(type) {
+				case *c.ChatTab:
+					match = owners[tab.ThreadID]
+				case *c.SubagentTab:
+					match = owners[tab.ParentThreadID]
+				}
+				if match {
+					if next == nil {
+						next = current
+					}
+					next, err = core.RemoveWorkspaceTabFromSession(next, tab.TabIdentity().ID)
+					if err != nil {
+						return nil, err
+					}
+				}
+			}
+		}
+		now := chatNow()
+		store := s.storage
+		store.mu.Lock()
+		err = store.transaction(func() error {
+			if archivedOnly {
+				for _, member := range members {
+					current, err := store.chatThreadLocked(member.ID)
+					if err != nil {
+						return err
+					}
+					if current.ArchivedAt == nil || (len(current.ArchiveOperation) > 0 && string(current.ArchiveOperation) != "null") {
+						return sshPromptError("CHAT_DELETE_NOT_ARCHIVED", "Only settled archived conversations can be deleted.")
+					}
+				}
+			}
+			for _, member := range members {
+				switch input.Action {
+				case "rename":
+					member.Title, member.ManualTitle = title, true
+					var automatic nativeChatTitleState
+					if json.Unmarshal(member.TitleRead, &automatic) == nil {
+						automatic.Status, automatic.Consumed = "completed", true
+						member.TitleRead, _ = json.Marshal(automatic)
+					}
+				case "archive":
+					member.ArchivedAt = &now
+					member.ArchiveOperation = nil
+					if member.MessageQueue != nil && len(member.MessageQueue.Items) > 0 {
+						member.MessageQueue.Paused = true
+						member.MessageQueue.Reason = "archived"
+					}
+				case "restore":
+					member.ArchivedAt = nil
+					member.ArchiveOperation = nil
+				case "remove":
+					// Detach children whose records survive the parent removal.
+					if !archivedOnly {
+						if _, err := store.conn.ExecContext(ctx, `UPDATE chat_threads SET snapshot_json=json_set(snapshot_json,'$.parentThreadId',NULL) WHERE json_extract(snapshot_json,'$.parentThreadId')=?`, member.ID); err != nil {
+							return err
+						}
+					}
+					if _, err := store.conn.ExecContext(ctx, `DELETE FROM chat_threads WHERE thread_id=?`, member.ID); err != nil {
+						return err
+					}
+					removed = append(removed, member.ID)
+					continue
+				}
+				if _, err := store.writeChatThreadLocked(&member, "thread."+input.Action); err != nil {
+					return err
+				}
+				if member.ID == thread.ID {
+					thread = member
+				}
+			}
+			if next == nil {
+				return nil
+			}
+			raw, err := json.Marshal(next)
+			if err != nil {
+				return err
+			}
+			_, err = store.conn.ExecContext(ctx, `INSERT INTO workspace_sessions(workspace_id,schema_version,snapshot_json,updated_at) VALUES(?,?,?,?) ON CONFLICT(workspace_id) DO UPDATE SET schema_version=excluded.schema_version,snapshot_json=excluded.snapshot_json,updated_at=excluded.updated_at`, next.WorkspaceID, next.SchemaVersion, string(raw), next.UpdatedAt)
+			return err
+		})
+		store.mu.Unlock()
+		if err != nil {
+			return nil, err
+		}
+		if input.Action != "restore" {
+			for _, member := range members {
+				if task := s.titles[member.ID]; task != nil {
+					task.cancel()
+				}
+			}
+		}
+		if next != nil {
+			s.sessions.cacheLocked(next)
+			s.sessions.clearDirtyLocked(next.WorkspaceID)
+			s.sessions.notifications = append(s.sessions.notifications, next)
+		}
+		return &c.ChatManageResult{Thread: thread, WorkspaceSession: next}, nil
+	}()
+	s.mu.Unlock()
+	s.sessions.drainNotifications()
+	if err != nil {
+		return nil, err
+	}
+	if input.Action == "remove" {
+		for _, id := range removed {
+			s.storage.removeChatTurnEvidence(id)
+			_ = os.RemoveAll(s.chatAttachmentDirectory(id))
+			s.navigationCompletions.Delete(id)
+			if s.navigationRemove != nil {
+				s.navigationRemove(result.Thread.WorkspaceID, id)
+			}
+		}
+	} else {
+		if input.Action == "archive" {
+			s.navigationCompletions.Delete(input.ThreadID)
+		}
+		_, _ = s.publish(input.ThreadID)
+	}
+	return result, nil
+}
+
+func (s *ChatService) Archived(ctx context.Context) (c.ArchivedChatListResult, error) {
+	var result c.ArchivedChatListResult
+	result.Items = []c.ArchivedChat{}
+	result.Failures = []c.ArchivedChatHostFailure{}
+	providers, err := s.storage.ListProviders()
+	if err != nil {
+		return result, err
+	}
+	identities := make(map[string]c.ProviderInstanceConfig, len(providers))
+	for _, provider := range providers {
+		identities[provider.InstanceID] = provider
+	}
+	store := s.storage
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	rows, err := store.conn.QueryContext(ctx, `SELECT thread.snapshot_json, COALESCE(p.id,thread.workspace_id), COALESCE(p.name,''),
+		COALESCE(w.branch,w.path,'')
+		FROM chat_threads thread LEFT JOIN workspaces w ON w.id=thread.workspace_id
+		LEFT JOIN projects p ON p.id=w.project_id
+		LEFT JOIN project_host_bindings b ON b.id=w.binding_id
+		WHERE json_extract(thread.snapshot_json,'$.archivedAt') IS NOT NULL
+		AND COALESCE(json_extract(thread.snapshot_json,'$.branch.active'),1)=1
+		AND b.ssh_target_id IS NULL
+		ORDER BY json_extract(thread.snapshot_json,'$.archivedAt') DESC, thread.thread_id`)
+	if err != nil {
+		return result, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var item c.ArchivedChat
+		var raw string
+		if err = rows.Scan(&raw, &item.ProjectID, &item.ProjectName, &item.WorkspaceName); err != nil {
+			return result, err
+		}
+		if err = json.Unmarshal([]byte(raw), &item.Thread); err != nil {
+			return result, err
+		}
+		if id := item.Thread.ProviderInstanceID; id != nil {
+			item.ProviderName = *id
+			if provider, ok := identities[*id]; ok {
+				item.ProviderName, item.ProviderKind = provider.DisplayName, &provider.Kind
+			}
+		}
+		result.Items = append(result.Items, item)
+	}
+	return result, rows.Err()
+}
+
+// DeleteArchived settles each unique Chat independently and reports retryable failures.
+func (s *ChatService) DeleteArchived(ctx context.Context, input c.ArchivedChatDeleteInput) c.ArchivedChatDeleteResult {
+	result := c.ArchivedChatDeleteResult{Deleted: []string{}, Failures: []c.ArchivedChatDeleteFailure{}}
+	seen := map[string]bool{}
+	for _, id := range input.ThreadIDs {
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		if _, err := s.manage(ctx, c.ChatManageInput{Action: "remove", ThreadID: id}, true); err != nil {
+			result.Failures = append(result.Failures, c.ArchivedChatDeleteFailure{ThreadID: id, Message: err.Error()})
+		} else {
+			result.Deleted = append(result.Deleted, id)
+		}
+	}
+	return result
+}
+
+type chatArchiveOperation struct {
+	Archived   bool `json:"archived"`
+	NativeDone bool `json:"nativeDone"`
+}
+
+// The Chat lock serializes execution against provider archive. Do not hold the
+// workspace lock while talking to the provider; the commit reads its latest tabs.
+func (s *ChatService) syncChatArchive(ctx context.Context, id string, archived bool) error {
+	snapshot, err := s.storage.ReadChatSnapshot(id, 1, nil)
+	if err != nil {
+		return err
+	}
+	thread := snapshot.Thread
+	if thread.WorkspaceID != "standalone" {
+		if err := AssertLocalWorkspace(s.storage, thread.WorkspaceID); err != nil {
+			return err
+		}
+	}
+	if archived && thread.MessageCount == 0 && thread.ParentThreadID == nil {
+		return sshPromptError("CHAT_ARCHIVE_EMPTY", "An empty conversation cannot be archived.")
+	}
+	if s.live[id] != nil || thread.ActiveTurnID != nil || thread.Status == "running" || thread.BranchOperationID != "" ||
+		archived && slices.ContainsFunc(snapshot.PendingInteractions, func(a c.ChatActivity) bool { return a.Status == "pending" }) {
+		return sshPromptError("CHAT_ARCHIVE_BUSY", "Finish the active task before changing this conversation.")
+	}
+	var op chatArchiveOperation
+	pending := len(thread.ArchiveOperation) > 0 && string(thread.ArchiveOperation) != "null"
+	if pending {
+		if err := json.Unmarshal(thread.ArchiveOperation, &op); err != nil {
+			return err
+		}
+		if op.Archived != archived {
+			return sshPromptError("CHAT_ARCHIVE_PENDING", "Retry the pending archive operation first.")
+		}
+		if op.NativeDone {
+			return nil
+		}
+	} else if (thread.ArchivedAt != nil) == archived {
+		return nil
+	}
+	native, err := s.storage.readChatNativeSession(id)
+	if err != nil || native == nil || native.ResumeCursor == nil {
+		return err
+	}
+	if native.Status == "starting" {
+		return sshPromptError("CHAT_ARCHIVE_BUSY", "Finish the active task before changing this conversation.")
+	}
+	// Claude Code and Pi have no provider-side archive operation.
+	if native.Provider != "codex" && native.Provider != "opencode" {
+		return nil
+	}
+	var cfg *c.ProviderInstanceConfig
+	if s.registry != nil {
+		cfg, err = s.registry.Config(native.ProviderInstanceID)
+	} else {
+		var configs []c.ProviderInstanceConfig
+		configs, err = s.storage.ListProviders()
+		for _, config := range configs {
+			if config.InstanceID == native.ProviderInstanceID {
+				cfg = &config
+				break
+			}
+		}
+	}
+	if err != nil {
+		return err
+	}
+	if cfg == nil || cfg.Kind != native.Provider || native.ResumeCursor.Provider != native.Provider || !cfg.Enabled {
+		return sshPromptError("PROVIDER_NOT_READY", "The conversation's Provider is not available.")
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	var overrides map[string]*string
+	if len(native.ProviderAccountID) > 0 && string(native.ProviderAccountID) != "null" {
+		var id *string
+		if s.accounts == nil || json.Unmarshal(native.ProviderAccountID, &id) != nil || id == nil {
+			return sshPromptError("PROVIDER_NOT_READY", "The conversation's Provider account is not available.")
+		}
+		owned, err := s.accounts.Resolve(*cfg, &id)
+		if err != nil {
+			return err
+		}
+		if owned.AccountID == nil || *owned.AccountID != *id {
+			return sshPromptError("PROVIDER_NOT_READY", "The conversation's Provider account is not available.")
+		}
+		cfg, overrides = &owned.Config, owned.EnvironmentOverrides
+	}
+	env, err := BuildProviderEnvironment(*cfg, environmentMap(), overrides, home, native.CWD)
+	if err != nil {
+		return err
+	}
+	write := func(value *chatArchiveOperation) error {
+		raw, err := json.Marshal(value)
+		if err != nil {
+			return err
+		}
+		return s.storage.mutateChat(id, func(t *c.ChatThread, _ *chatWrite) error {
+			t.ArchiveOperation = raw
+			return nil
+		})
+	}
+	op.Archived = archived
+	if !pending {
+		if err := write(&op); err != nil {
+			return err
+		}
+	}
+	method := "thread/unarchive"
+	if archived {
+		method = "thread/archive"
+	}
+	call, cancel := context.WithTimeout(ctx, 25*time.Second)
+	defer cancel()
+	if native.Provider == "opencode" {
+		var request openCodeRequest
+		var closeServer func()
+		request, closeServer, err = openCodeWorkspace(call, *cfg, native.CWD, env)
+		if err == nil {
+			defer closeServer()
+			var stamp int64
+			if archived {
+				stamp = time.Now().UnixMilli()
+			}
+			_, err = request(call, http.MethodPatch, "/session/"+url.PathEscape(native.ResumeCursor.ThreadID), map[string]any{"time": map[string]int64{"archived": stamp}}, nil)
+		}
+	} else {
+		entries := probeEnvironmentEntries(env)
+		err = providers.LaunchProviderProcess(cfg.BinaryPath, native.CWD, entries, func(binary string) error {
+			client, err := codex.Start(binary, native.CWD, entries, nil)
+			if err != nil {
+				return err
+			}
+			defer client.Close()
+			if err = client.Initialize(call); err != nil {
+				return err
+			}
+			return client.Request(call, method, map[string]string{"threadId": native.ResumeCursor.ThreadID}, nil)
+		})
+	}
+	if err != nil {
+		return errors.Join(err, write(nil))
+	}
+	op.NativeDone = true
+	return write(&op)
+}

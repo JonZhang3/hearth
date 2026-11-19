@@ -1,0 +1,385 @@
+package contracts
+
+import "encoding/json"
+
+// ChatThread retains the original persisted conversation, including independent
+// draft revisions and Provider-native history boundaries. Opaque structured
+// documents remain lossless until their owning feature interprets them.
+type ChatThread struct {
+	ID                          string                   `json:"id"`
+	WorkspaceID                 string                   `json:"workspaceId"`
+	ParentThreadID              *string                  `json:"parentThreadId"`
+	CreatedBy                   string                   `json:"createdBy"`
+	Title                       string                   `json:"title"`
+	ManualTitle                 bool                     `json:"manualTitle"`
+	TitleRead                   json.RawMessage          `json:"titleRead,omitempty"`
+	NativeTitle                 bool                     `json:"nativeTitle,omitempty"`
+	ArchivedAt                  *string                  `json:"archivedAt"`
+	ArchiveOperation            json.RawMessage          `json:"archiveOperation"`
+	ProviderInstanceID          *string                  `json:"providerInstanceId"`
+	ProviderAccountID           json.RawMessage          `json:"providerAccountId,omitempty"`
+	ModelID                     *string                  `json:"modelId"`
+	ModelOptions                map[string]any           `json:"modelOptions"`
+	RuntimeMode                 string                   `json:"runtimeMode"`
+	InteractionMode             string                   `json:"interactionMode"`
+	AutoAcceptPermissions       bool                     `json:"autoAcceptPermissions"`
+	MessageCount                int                      `json:"messageCount"`
+	NextOrdinal                 int                      `json:"nextOrdinal"`
+	ConfigurationLocked         bool                     `json:"configurationLocked"`
+	Status                      string                   `json:"status"`
+	ActiveTurnID                *string                  `json:"activeTurnId"`
+	LatestTurn                  *ChatLatestTurn          `json:"latestTurn"`
+	TurnConfiguration           json.RawMessage          `json:"turnConfiguration,omitempty"`
+	AgentTurn                   json.RawMessage          `json:"agentTurn"`
+	ContextAttachmentReferences json.RawMessage          `json:"contextAttachmentReferences,omitempty"`
+	Branch                      json.RawMessage          `json:"branch,omitempty"`
+	EditDraft                   json.RawMessage          `json:"editDraft,omitempty"`
+	BranchOperationID           string                   `json:"branchOperationId,omitempty"`
+	HistoryExcludedMessageKeys  []string                 `json:"historyExcludedMessageKeys,omitempty"`
+	BranchRequestKey            string                   `json:"branchRequestKey,omitempty"`
+	BranchSubmission            json.RawMessage          `json:"branchSubmission,omitempty"`
+	PendingPlanRequest          json.RawMessage          `json:"pendingPlanRequest,omitempty"`
+	PlanExecution               json.RawMessage          `json:"planExecution,omitempty"`
+	ImplementedPlans            json.RawMessage          `json:"implementedPlans,omitempty"`
+	DismissedPlanMessageIDs     []string                 `json:"dismissedPlanMessageIds,omitempty"`
+	Usage                       json.RawMessage          `json:"usage,omitempty"`
+	Draft                       string                   `json:"draft"`
+	DraftDocument               json.RawMessage          `json:"draftDocument,omitempty"`
+	FailedComposerMessageIDs    []string                 `json:"failedComposerMessageIds,omitempty"`
+	ComposerSubmissions         []ChatComposerSubmission `json:"composerSubmissions,omitempty"`
+	DraftRevision               int64                    `json:"draftRevision"`
+	MessageQueue                *ChatMessageQueue        `json:"messageQueue,omitempty"`
+	ComposerBlock               string                   `json:"composerBlock,omitempty"`
+	CreatedAt                   string                   `json:"createdAt"`
+	UpdatedAt                   string                   `json:"updatedAt"`
+}
+
+type ChatLatestTurn struct {
+	TurnID             string  `json:"turnId"`
+	State              string  `json:"state"`
+	RequestedAt        string  `json:"requestedAt"`
+	StartedAt          *string `json:"startedAt"`
+	CompletedAt        *string `json:"completedAt"`
+	AssistantMessageID *string `json:"assistantMessageId"`
+}
+type ChatMessage struct {
+	ID              string          `json:"id"`
+	ThreadID        string          `json:"threadId"`
+	TurnID          string          `json:"turnId,omitempty"`
+	LogicalTurnID   string          `json:"logicalTurnId,omitempty"`
+	ItemID          string          `json:"itemId,omitempty"`
+	NativeRefs      json.RawMessage `json:"nativeRefs,omitempty"`
+	EditBoundary    json.RawMessage `json:"editBoundary,omitempty"`
+	BlockID         string          `json:"blockId,omitempty"`
+	Ordinal         int             `json:"ordinal"`
+	VersionKey      string          `json:"versionKey,omitempty"`
+	TurnTiming      json.RawMessage `json:"turnTiming,omitempty"`
+	Role            string          `json:"role"`
+	Source          string          `json:"source"`
+	Stream          string          `json:"stream"`
+	Content         string          `json:"content"`
+	Document        json.RawMessage `json:"document,omitempty"`
+	InteractionMode string          `json:"interactionMode,omitempty"`
+	Status          string          `json:"status"`
+	Interrupted     bool            `json:"interrupted,omitempty"`
+	Phase           string          `json:"phase,omitempty"`
+	ProposedPlan    bool            `json:"proposedPlan,omitempty"`
+	CreatedAt       string          `json:"createdAt"`
+	UpdatedAt       string          `json:"updatedAt"`
+	LastContentAt   string          `json:"lastContentAt,omitempty"`
+}
+type ChatActivity struct {
+	ID            string          `json:"id"`
+	ThreadID      string          `json:"threadId"`
+	TurnID        string          `json:"turnId,omitempty"`
+	LogicalTurnID string          `json:"logicalTurnId,omitempty"`
+	ItemID        string          `json:"itemId,omitempty"`
+	RequestID     string          `json:"requestId,omitempty"`
+	ToolCallID    string          `json:"toolCallId,omitempty"`
+	Ordinal       int             `json:"ordinal"`
+	Kind          string          `json:"kind"`
+	EventType     string          `json:"eventType"`
+	Status        string          `json:"status"`
+	Title         string          `json:"title"`
+	Detail        string          `json:"detail,omitempty"`
+	Payload       map[string]any  `json:"payload"`
+	Interaction   json.RawMessage `json:"interaction,omitempty"`
+	AnswerDetails json.RawMessage `json:"answerDetails,omitempty"`
+	Steps         json.RawMessage `json:"steps,omitempty"`
+	CreatedAt     string          `json:"createdAt"`
+	UpdatedAt     string          `json:"updatedAt"`
+}
+type ChatComposerSubmission struct {
+	CommandID  string          `json:"commandId"`
+	MessageID  string          `json:"messageId"`
+	ThreadID   string          `json:"threadId"`
+	Status     string          `json:"status"`
+	WasQueued  bool            `json:"wasQueued"`
+	Dispatched bool            `json:"dispatched"`
+	Recovery   string          `json:"recovery,omitempty"`
+	Error      string          `json:"error,omitempty"`
+	CreatedAt  string          `json:"createdAt"`
+	Content    string          `json:"content"`
+	Document   json.RawMessage `json:"document,omitempty"`
+}
+type ChatQueuedMessage struct {
+	CommandID string          `json:"commandId"`
+	MessageID string          `json:"messageId"`
+	Content   string          `json:"content"`
+	Document  json.RawMessage `json:"document,omitempty"`
+	CreatedAt string          `json:"createdAt"`
+}
+type ChatMessageQueue struct {
+	Items  []ChatQueuedMessage `json:"items"`
+	Paused bool                `json:"paused"`
+	Reason string              `json:"reason,omitempty"`
+	Error  string              `json:"error,omitempty"`
+}
+type ChatThreadSnapshot struct {
+	SnapshotSequence    int64             `json:"snapshotSequence"`
+	Thread              ChatThread        `json:"thread"`
+	Messages            []ChatMessage     `json:"messages"`
+	Activities          []ChatActivity    `json:"activities"`
+	Agents              []json.RawMessage `json:"agents"`
+	Versions            json.RawMessage   `json:"versions,omitempty"`
+	ActivePlan          *ChatMessage      `json:"activePlan,omitempty"`
+	PendingInteractions []ChatActivity    `json:"pendingInteractions,omitempty"`
+	Capabilities        map[string]bool   `json:"capabilities,omitempty"`
+	Page                *ChatPage         `json:"page,omitempty"`
+}
+type ChatPage struct {
+	BeforeCursor             *string `json:"beforeCursor"`
+	HasMore                  bool    `json:"hasMore"`
+	BeforeActivityCursor     *string `json:"beforeActivityCursor"`
+	ActivityPageBeforeCursor *string `json:"activityPageBeforeCursor"`
+	ThreadSequence           int64   `json:"threadSequence"`
+}
+type ChatTabCreateInput struct {
+	ProviderAccountID     json.RawMessage `json:"providerAccountId,omitempty"`
+	WorkspaceID           string          `json:"workspaceId"`
+	ProviderInstanceID    *string         `json:"providerInstanceId,omitempty"`
+	ModelID               *string         `json:"modelId,omitempty"`
+	ModelOptions          map[string]any  `json:"modelOptions,omitempty"`
+	RuntimeMode           string          `json:"runtimeMode"`
+	InteractionMode       string          `json:"interactionMode"`
+	AutoAcceptPermissions bool            `json:"autoAcceptPermissions"`
+	TabID                 string          `json:"tabId"`
+	TargetGroupID         string          `json:"targetGroupId"`
+	OpenMode              string          `json:"openMode"`
+}
+type ChatTabCreateResult struct {
+	WorkspaceSession *WorkspaceSession   `json:"workspaceSession"`
+	Snapshot         *ChatThreadSnapshot `json:"snapshot"`
+}
+type ChatEmptyTabMoveInput struct {
+	ThreadID          string `json:"threadId"`
+	TabID             string `json:"tabId"`
+	TargetWorkspaceID string `json:"targetWorkspaceId"`
+	TargetGroupID     string `json:"targetGroupId"`
+}
+type ChatEmptyTabMoveResult struct {
+	SourceWorkspaceSession *WorkspaceSession   `json:"sourceWorkspaceSession"`
+	TargetWorkspaceSession *WorkspaceSession   `json:"targetWorkspaceSession"`
+	Snapshot               *ChatThreadSnapshot `json:"snapshot"`
+	ReplacedTargetTabID    *string             `json:"replacedTargetTabId,omitempty"`
+}
+type ChatDraftUpdateInput struct {
+	ThreadID                 string          `json:"threadId"`
+	Draft                    string          `json:"draft"`
+	Document                 json.RawMessage `json:"document,omitempty"`
+	ExpectedDraftRevision    int64           `json:"expectedDraftRevision"`
+	FailedComposerMessageIDs []string        `json:"failedComposerMessageIds,omitempty"`
+}
+
+// ChatUpdatedEvent uses the original complete replacement fields. Append-delta
+// optimization is deliberately unnecessary for correct sequence reconciliation.
+type ChatUpdatedEvent struct {
+	Type                string         `json:"type"`
+	EventID             string         `json:"eventId"`
+	CreatedAt           string         `json:"createdAt"`
+	WorkspaceID         string         `json:"workspaceId"`
+	ThreadID            string         `json:"threadId"`
+	Sequence            int64          `json:"sequence"`
+	Thread              ChatThread     `json:"thread"`
+	Messages            []ChatMessage  `json:"messages,omitempty"`
+	Activities          []ChatActivity `json:"activities,omitempty"`
+	PendingInteractions []ChatActivity `json:"pendingInteractions"`
+	ActivePlan          *ChatMessage   `json:"activePlan,omitempty"`
+	Invalidate          bool           `json:"invalidate,omitempty"`
+}
+
+type ChatSendInput struct {
+	CommandID             string          `json:"commandId"`
+	ThreadID              string          `json:"threadId"`
+	MessageID             string          `json:"messageId"`
+	Content               string          `json:"content"`
+	Source                string          `json:"source,omitempty"`
+	Document              json.RawMessage `json:"document,omitempty"`
+	CreatedAt             string          `json:"createdAt"`
+	AllowQueue            bool            `json:"allowQueue,omitempty"`
+	ExpectedDraftRevision *int64          `json:"expectedDraftRevision,omitempty"`
+	ComposerDraft         *struct {
+		Text     string          `json:"text"`
+		Document json.RawMessage `json:"document,omitempty"`
+	} `json:"composerDraft,omitempty"`
+}
+type ChatTurnStartResult struct {
+	CommandID   string `json:"commandId"`
+	Sequence    int64  `json:"sequence"`
+	Disposition string `json:"disposition,omitempty"`
+	Error       string `json:"error,omitempty"`
+}
+
+// ChatThreadConfigurationInput uses the original configuration mutation contract.
+// Account omission preserves ownership; explicit null chooses the system account.
+type ChatThreadConfigurationInput struct {
+	ThreadID              string          `json:"threadId"`
+	ProviderInstanceID    string          `json:"providerInstanceId"`
+	ProviderAccountID     json.RawMessage `json:"providerAccountId,omitempty"`
+	ModelID               string          `json:"modelId"`
+	ModelOptions          map[string]any  `json:"modelOptions,omitempty"`
+	RuntimeMode           *string         `json:"runtimeMode,omitempty"`
+	InteractionMode       *string         `json:"interactionMode,omitempty"`
+	AutoAcceptPermissions *bool           `json:"autoAcceptPermissions,omitempty"`
+}
+
+// ParseChatThreadConfigurationInput enforces the original selection and nullable
+// account boundary before a mutation can affect future Provider execution.
+func ParseChatThreadConfigurationInput(data []byte) (*ChatThreadConfigurationInput, error) {
+	o := readSchemaObject(data)
+	value := &ChatThreadConfigurationInput{ThreadID: o.text("threadId", 1, -1), ProviderInstanceID: o.text("providerInstanceId", 1, -1), ModelID: o.text("modelId", 1, -1), RuntimeMode: o.optionalEnum("runtimeMode", providerRuntimeModeValues...), InteractionMode: o.optionalEnum("interactionMode", "default", "plan")}
+	if raw, ok := o.fields["providerAccountId"]; ok {
+		if !o.isNull("providerAccountId") {
+			_ = o.text("providerAccountId", 1, -1)
+		}
+		value.ProviderAccountID = append(json.RawMessage{}, raw...)
+	}
+	if raw, ok := o.fields["autoAcceptPermissions"]; ok && len(raw) > 0 {
+		enabled := o.boolean("autoAcceptPermissions")
+		value.AutoAcceptPermissions = &enabled
+	}
+	if raw, ok := o.fields["modelOptions"]; ok {
+		selectionRaw, _ := json.Marshal(map[string]any{"instanceId": value.ProviderInstanceID, "model": value.ModelID, "options": json.RawMessage(raw)})
+		selection, err := ParseModelSelection(selectionRaw)
+		o.accept("modelOptions", err)
+		if selection != nil {
+			value.ModelOptions = selection.Options
+		}
+	}
+	return value, o.err
+}
+
+// ChatTabOpenInput opens an existing Thread without creating or rebinding it.
+type ChatTabOpenInput struct {
+	WorkspaceID   string `json:"workspaceId"`
+	ThreadID      string `json:"threadId"`
+	TabID         string `json:"tabId"`
+	TargetGroupID string `json:"targetGroupId"`
+	OpenMode      string `json:"openMode"`
+}
+
+// ChatManageInput names a durable conversation rather than its tab.
+type ChatManageInput struct {
+	Action   string `json:"action"`
+	ThreadID string `json:"threadId"`
+	Title    string `json:"title,omitempty"`
+}
+
+type ChatManageResult struct {
+	Thread           ChatThread        `json:"thread"`
+	WorkspaceSession *WorkspaceSession `json:"workspaceSession"`
+}
+
+// ParseArchivedChatRestoreInput permits only the archive action exposed by Relay.
+func ParseArchivedChatRestoreInput(raw []byte) (ChatManageInput, error) {
+	o := readSchemaObject(raw)
+	input := ChatManageInput{ThreadID: o.text("threadId", 1, -1), Action: o.oneOf("action", "restore")}
+	return input, o.err
+}
+
+type ArchivedChat struct {
+	Thread        ChatThread `json:"thread"`
+	ProjectID     string     `json:"projectId"`
+	ProjectName   string     `json:"projectName"`
+	WorkspaceName string     `json:"workspaceName"`
+	ProviderName  string     `json:"providerName"`
+	ProviderKind  *string    `json:"providerKind"`
+}
+type ArchivedChatListResult struct {
+	Items    []ArchivedChat            `json:"items"`
+	Failures []ArchivedChatHostFailure `json:"failures"`
+}
+type ArchivedChatHostFailure struct {
+	ConnectionProfileID string `json:"connectionProfileId"`
+	Code                string `json:"code"`
+	Message             string `json:"message"`
+}
+
+type ArchivedChatDeleteInput struct {
+	ThreadIDs []string `json:"threadIds"`
+}
+
+type ArchivedChatDeleteFailure struct {
+	ThreadID string `json:"threadId"`
+	Message  string `json:"message"`
+}
+
+type ArchivedChatDeleteResult struct {
+	Deleted  []string                    `json:"deleted"`
+	Failures []ArchivedChatDeleteFailure `json:"failures"`
+}
+
+func ParseArchivedChatDeleteInput(raw []byte) (ArchivedChatDeleteInput, error) {
+	o := readSchemaObject(raw)
+	ids := o.stringArray("threadIds", -1, 1, -1)
+	if len(ids) == 0 {
+		o.fail("threadIds", "expected at least one Chat ID")
+	}
+	return ArchivedChatDeleteInput{ThreadIDs: ids}, o.err
+}
+
+// ChatPathMatch is a file or directory found inside the Chat's Workspace.
+type ChatPathMatch struct {
+	Path string `json:"path"`
+	Kind string `json:"kind"`
+}
+
+// ChatFileContext is the document entry for a Workspace path reference.
+type ChatFileContext struct {
+	ID                string                 `json:"id"`
+	Kind              string                 `json:"kind"`
+	Label             string                 `json:"label"`
+	Text              string                 `json:"text"`
+	PathKind          string                 `json:"pathKind,omitempty"`
+	BrowserAnnotation *ChatBrowserAnnotation `json:"browserAnnotation,omitempty"`
+}
+
+// ChatBrowserAnnotation is the portable part of a Browser selection attached to a draft.
+type ChatBrowserAnnotation struct {
+	Comment     string `json:"comment"`
+	TargetLabel string `json:"targetLabel"`
+	BaseText    string `json:"baseText"`
+	ImageID     string `json:"imageId,omitempty"`
+	PageURL     string `json:"pageUrl,omitempty"`
+	PageTitle   string `json:"pageTitle,omitempty"`
+	Viewport    *struct {
+		Width  int `json:"width"`
+		Height int `json:"height"`
+	} `json:"viewport,omitempty"`
+	SourceTabID string          `json:"sourceTabId,omitempty"`
+	Selection   json.RawMessage `json:"selection,omitempty"`
+}
+
+// ChatPlanRequest is the durable authority to act on one completed plan.
+type ChatPlanRequest struct {
+	ID        string `json:"id"`
+	MessageID string `json:"messageId"`
+	TurnID    string `json:"turnId"`
+}
+
+// ChatTaskStep is a Provider task snapshot item scoped to its logical turn.
+type ChatTaskStep struct {
+	ID     string `json:"id"`
+	Title  string `json:"title"`
+	Status string `json:"status"`
+}

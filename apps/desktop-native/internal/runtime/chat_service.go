@@ -1,0 +1,570 @@
+package runtime
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strconv"
+	"sync"
+
+	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/JonZhang3/hearth/internal/core"
+	"github.com/google/uuid"
+)
+
+// ChatService owns conversation mutations; UI widgets never write SQLite or
+// reconstruct a Thread from whichever Workspace happens to be visible.
+type ChatService struct {
+	navigationLive        sync.Map
+	navigationRefresh     func(string) error
+	navigationRemove      func(string, string)
+	navigationCompletions sync.Map
+	storage               *SQLiteStorage
+	sessions              *SessionSnapshotStore
+	events                *RuntimeEventBus
+	registry              *ProviderRegistryState
+	mu                    sync.Mutex
+	live                  map[string]*chatExecution
+	closed                bool
+	titles                map[string]*nativeChatTitleTask
+	titleWork             sync.WaitGroup
+	resources             *WorkspaceResources
+	skills                *SkillCatalog
+	pathSearch            *FileHostRouter
+	accounts              *ProviderAccountExecutions
+	mcp                   *McpSettings
+	versionMu             sync.Mutex
+}
+
+func NewChatService(storage *SQLiteStorage, sessions *SessionSnapshotStore, events *RuntimeEventBus, registry *ProviderRegistryState, resources *WorkspaceResources) *ChatService {
+	if storage == nil || sessions == nil || events == nil || resources == nil {
+		panic("Chat requires persistence, Workspace ownership and events")
+	}
+	return &ChatService{storage: storage, sessions: sessions, events: events, registry: registry, resources: resources, live: map[string]*chatExecution{}, titles: map[string]*nativeChatTitleTask{}}
+}
+
+// AttachSkills connects the desktop's shared Skill catalog before serving RPC.
+func (service *ChatService) AttachSkills(skills *SkillCatalog) { service.skills = skills }
+
+// AttachAccounts connects account-owned credentials to new Chat executions.
+func (service *ChatService) AttachAccounts(accounts *ProviderAccountExecutions) {
+	service.accounts = accounts
+}
+
+// AttachPathSearch routes Composer searches to the Workspace's owning host.
+func (service *ChatService) AttachPathSearch(router *FileHostRouter) { service.pathSearch = router }
+
+func (service *ChatService) publish(id string) (*c.ChatThreadSnapshot, error) {
+	snapshot, err := service.storage.ReadChatSnapshot(id, 25, nil)
+	if err != nil {
+		return nil, err
+	}
+	_, err = service.events.Publish(c.RuntimeEvent{Type: "chat.updated", ChatUpdated: &c.ChatUpdatedEvent{Type: "chat.updated", EventID: uuid.NewString(), CreatedAt: chatNow(), WorkspaceID: snapshot.Thread.WorkspaceID, ThreadID: id, Sequence: snapshot.SnapshotSequence, Thread: snapshot.Thread, Messages: snapshot.Messages, Activities: snapshot.Activities, PendingInteractions: snapshot.PendingInteractions, ActivePlan: snapshot.ActivePlan, Invalidate: true}})
+	return snapshot, err
+}
+
+func (service *ChatService) CreateTab(input c.ChatTabCreateInput) (*c.ChatTabCreateResult, error) {
+	if input.WorkspaceID == "" || input.TabID == "" || input.TargetGroupID == "" {
+		return nil, errors.New("Chat requires Workspace, Tab and group identities")
+	}
+	if (input.ProviderInstanceID == nil) != (input.ModelID == nil) || input.ModelID == nil && len(input.ModelOptions) > 0 {
+		return nil, errors.New("Provider and model must be selected together")
+	}
+	if input.RuntimeMode == "" {
+		input.RuntimeMode = "provider-default"
+	}
+	if input.InteractionMode == "" {
+		input.InteractionMode = "default"
+	}
+	if input.InteractionMode != "default" && input.InteractionMode != "plan" {
+		return nil, errors.New("invalid interaction mode")
+	}
+	if input.OpenMode == "" {
+		input.OpenMode = "pinned"
+	}
+	if input.OpenMode != "pinned" && input.OpenMode != "preview" {
+		return nil, errors.New("invalid Chat open mode")
+	}
+	workspace, err := service.storage.GetWorkspace(input.WorkspaceID)
+	if err != nil {
+		return nil, err
+	}
+	if workspace == nil || workspace.Availability != "available" {
+		return nil, sshPromptError("WORKSPACE_NOT_AVAILABLE", "The selected Workspace is unavailable.")
+	}
+	var selection *c.ModelSelection
+	var provider *c.ProviderSnapshot
+	if service.registry != nil {
+		view, err := service.registry.Capture()
+		if err != nil {
+			return nil, err
+		}
+		if input.ProviderInstanceID != nil {
+			candidate := c.ModelSelection{InstanceID: *input.ProviderInstanceID, Model: *input.ModelID, Options: input.ModelOptions}
+			if !view.KnownSelection(candidate, true) {
+				return nil, sshPromptError("PROVIDER_MODEL_UNAVAILABLE", "The selected model is unavailable.")
+			}
+			for _, entry := range view {
+				if entry.InstanceID == candidate.InstanceID && entry.Snapshot != nil {
+					for _, model := range entry.Snapshot.Models {
+						if model.ID == candidate.Model {
+							normalized := core.NormalizeModelSelection(candidate, model)
+							selection = &normalized
+						}
+					}
+				}
+			}
+		} else {
+			settings, err := service.storage.GetProviderApplicationSettings()
+			if err != nil {
+				return nil, err
+			}
+			if settings.DefaultChatModel != nil {
+				selection = view.ResolveOperationalSelection(*settings.DefaultChatModel)
+			}
+			if selection == nil {
+				selection = view.FirstOperationalSelection(false)
+			}
+		}
+		if selection != nil {
+			for _, entry := range view {
+				if entry.InstanceID == selection.InstanceID {
+					provider = entry.Snapshot
+				}
+			}
+		}
+	} else if input.ProviderInstanceID != nil {
+		return nil, sshPromptError("PROVIDER_NOT_READY", "The Provider is not ready.")
+	}
+	mode := input.RuntimeMode
+	if provider == nil || provider.RuntimeModes == nil || !slices.Contains(*provider.RuntimeModes, mode) || mode == "provider-default" {
+		mode = "provider-default"
+		if provider != nil && provider.DefaultRuntimeMode != nil {
+			mode = *provider.DefaultRuntimeMode
+		}
+	}
+	interaction := input.InteractionMode
+	if provider == nil || provider.SupportsPlan == nil || !*provider.SupportsPlan {
+		interaction = "default"
+	}
+	now := chatNow()
+	thread := c.ChatThread{ID: uuid.NewString(), WorkspaceID: input.WorkspaceID, CreatedBy: "user", Title: "New Chat", ModelOptions: map[string]any{}, RuntimeMode: mode, InteractionMode: interaction, Status: "idle", CreatedAt: now, UpdatedAt: now}
+	if selection != nil {
+		thread.ProviderInstanceID = &selection.InstanceID
+		thread.ModelID = &selection.Model
+		thread.ModelOptions = selection.Options
+		if thread.ModelOptions == nil {
+			thread.ModelOptions = map[string]any{}
+		}
+	}
+	if len(input.ProviderAccountID) > 0 && string(input.ProviderAccountID) != "null" {
+		var accountID string
+		if thread.ProviderInstanceID == nil || json.Unmarshal(input.ProviderAccountID, &accountID) != nil || accountID == "" {
+			return nil, errors.New("Invalid Chat Provider account")
+		}
+		account, err := service.storage.GetProviderAccount(accountID)
+		if err != nil {
+			return nil, err
+		}
+		if account == nil || account.Summary.ProviderInstanceID != *thread.ProviderInstanceID {
+			return nil, errors.New("Chat account belongs to another Provider")
+		}
+		thread.ProviderAccountID = input.ProviderAccountID
+	}
+	thread.AutoAcceptPermissions = input.AutoAcceptPermissions && provider != nil && provider.SupportsAutoAcceptPermissions != nil && *provider.SupportsAutoAcceptPermissions
+	// Serialize against all Workspace snapshot mutations, not just Chat creates.
+	service.sessions.mu.Lock()
+	current, err := service.sessions.getWorkspaceLocked(input.WorkspaceID)
+	var saved *c.WorkspaceSession
+	if err == nil {
+		if slices.ContainsFunc(current.Tabs, func(tab c.WorkspaceTab) bool { return tab.TabIdentity().ID == input.TabID }) {
+			err = sshPromptError("WORKSPACE_TAB_ALREADY_EXISTS", "The Tab already exists.")
+		} else if !slices.ContainsFunc(current.TabGroups, func(group c.WorkspaceTabGroup) bool { return group.ID == input.TargetGroupID }) {
+			err = sshPromptError("WORKSPACE_TAB_GROUP_NOT_FOUND", "The selected Tab Group is unavailable.")
+		} else {
+			tab := &c.ChatTab{WorkspaceTabBase: c.WorkspaceTabBase{ID: input.TabID, Kind: "chat", Title: thread.Title, Status: "ready", CreatedAt: now}, WorkspaceID: thread.WorkspaceID, ThreadID: thread.ID}
+			if input.OpenMode == "preview" {
+				saved, err = core.InsertWorkspacePreviewTab(current, tab, input.TargetGroupID)
+			} else {
+				saved, err = core.InsertWorkspaceTab(current, tab, input.TargetGroupID)
+			}
+			if err == nil {
+				err = service.storage.CreateChatWithSession(thread, saved)
+			}
+			if err == nil {
+				service.sessions.cacheLocked(saved)
+				service.sessions.clearDirtyLocked(saved.WorkspaceID)
+				service.sessions.notifications = append(service.sessions.notifications, saved)
+			}
+		}
+	}
+	service.sessions.mu.Unlock()
+	service.sessions.drainNotifications()
+	if err != nil {
+		return nil, err
+	}
+	snapshot, err := service.publish(thread.ID)
+	return &c.ChatTabCreateResult{WorkspaceSession: saved, Snapshot: snapshot}, err
+}
+
+// Handle exposes migrated Chat RPC methods and the native Composer catalog
+// projection. Unsupported operations fail rather than reporting placeholder success.
+func (service *ChatService) Handle(ctx context.Context, request c.Request) (any, error) {
+	var identity struct {
+		ThreadID             string  `json:"threadId"`
+		WorkspaceID          string  `json:"workspaceId"`
+		TurnLimit            int     `json:"turnLimit"`
+		BeforeCursor         *string `json:"beforeCursor"`
+		BeforeActivityCursor *string `json:"beforeActivityCursor"`
+	}
+	if err := json.Unmarshal(request.Params, &identity); err != nil {
+		return nil, err
+	}
+	switch request.Method {
+	case "chat.files.search":
+		var input struct {
+			Query string `json:"query"`
+		}
+		if err := json.Unmarshal(request.Params, &input); err != nil {
+			return nil, err
+		}
+		return service.searchComposerPaths(ctx, request.ID, identity.ThreadID, input.Query)
+	case "chat.mcp.status":
+		return service.composerMCPStatus(ctx, identity.ThreadID)
+	case "chat.thread.compact":
+		return service.startComposerCompaction(identity.ThreadID)
+	case "chat.attachments.readImage":
+		var input c.ChatImageReadInput
+		if err := json.Unmarshal(request.Params, &input); err != nil {
+			return nil, err
+		}
+		return service.readNativeChatImage(input.ThreadID, input.Image)
+	case "chat.attachments.readImageChunk":
+		var input c.ChatImageChunkInput
+		if err := json.Unmarshal(request.Params, &input); err != nil {
+			return nil, err
+		}
+		return service.readNativeChatImageChunk(ctx, input)
+	case "chat.attachments.importNative":
+		var input c.ChatNativeAttachmentImport
+		if err := json.Unmarshal(request.Params, &input); err != nil {
+			return nil, err
+		}
+		return service.importNativeChatAttachment(input)
+	case "chat.skills.list":
+		if service.skills == nil {
+			return []c.ChatResource{}, nil
+		}
+		return service.skills.composerResources(ctx, request)
+	case "chat.configuration.catalog":
+		if err := c.ParseEmptySessionInput(request.Params); err != nil {
+			return nil, err
+		}
+		return service.ConfigurationCatalog()
+	case "chat.thread.updateConfiguration":
+		input, err := c.ParseChatThreadConfigurationInput(request.Params)
+		if err != nil {
+			return nil, err
+		}
+		return service.UpdateConfiguration(*input)
+	case "chat.approval.respond", "chat.userInput.respond":
+		return service.respondInteraction(ctx, request)
+	case "chat.submission.restore":
+		var input struct {
+			ThreadID              string `json:"threadId"`
+			CommandID             string `json:"commandId"`
+			ExpectedDraftRevision *int64 `json:"expectedDraftRevision"`
+			Retain                bool   `json:"retain"`
+		}
+		if err := json.Unmarshal(request.Params, &input); err != nil {
+			return nil, err
+		}
+		if input.ThreadID == "" || input.CommandID == "" || input.ExpectedDraftRevision == nil {
+			return nil, errors.New("submission identities and revision required")
+		}
+		return service.RestoreSubmission(input.ThreadID, input.CommandID, *input.ExpectedDraftRevision, input.Retain)
+	case "chat.tab.moveEmpty":
+		var input c.ChatEmptyTabMoveInput
+		if err := json.Unmarshal(request.Params, &input); err != nil {
+			return nil, err
+		}
+		return service.MoveEmptyTab(input)
+	case "chat.plan.dismiss":
+		var input struct {
+			RequestID string `json:"requestId"`
+		}
+		if err := json.Unmarshal(request.Params, &input); err != nil {
+			return nil, err
+		}
+		return service.dismissChatPlan(identity.ThreadID, input.RequestID)
+	case "chat.turn.start":
+		var input c.ChatSendInput
+		if err := json.Unmarshal(request.Params, &input); err != nil {
+			return nil, err
+		}
+		return service.StartTurn(input)
+	case "chat.turn.interrupt":
+		if identity.ThreadID == "" {
+			return nil, errors.New("Thread identity required")
+		}
+		return nil, service.Interrupt(ctx, identity.ThreadID)
+	case "chat.queue.action":
+		var input struct {
+			ThreadID              string `json:"threadId"`
+			Action                string `json:"action"`
+			MessageID             string `json:"messageId"`
+			ExpectedDraftRevision *int64 `json:"expectedDraftRevision"`
+		}
+		if err := json.Unmarshal(request.Params, &input); err != nil {
+			return nil, err
+		}
+		return service.queueAction(input.ThreadID, input.Action, input.MessageID, input.ExpectedDraftRevision)
+	case "chat.archived.list":
+		if err := c.ParseEmptySessionInput(request.Params); err != nil {
+			return nil, err
+		}
+		return service.Archived(ctx)
+	case "chat.archived.delete":
+		input, err := c.ParseArchivedChatDeleteInput(request.Params)
+		if err != nil {
+			return nil, err
+		}
+		return service.DeleteArchived(ctx, input), nil
+	case "chat.manage":
+		var input c.ChatManageInput
+		if err := json.Unmarshal(request.Params, &input); err != nil {
+			return nil, err
+		}
+		return service.Manage(ctx, input)
+	case "chat.tab.open":
+		var input c.ChatTabOpenInput
+		if err := json.Unmarshal(request.Params, &input); err != nil {
+			return nil, err
+		}
+		return service.OpenTab(input)
+	case "chat.tab.create":
+		var input c.ChatTabCreateInput
+		if err := json.Unmarshal(request.Params, &input); err != nil {
+			return nil, err
+		}
+		return service.CreateTab(input)
+	case "chat.thread.get":
+		if identity.ThreadID == "" {
+			return nil, errors.New("Thread identity required")
+		}
+		if identity.TurnLimit == 0 {
+			identity.TurnLimit = 25
+		}
+		if identity.TurnLimit < 1 || identity.TurnLimit > 100 {
+			return nil, errors.New("invalid Chat turn limit")
+		}
+		var before *int64
+		if identity.BeforeCursor != nil {
+			value, err := strconv.ParseInt(*identity.BeforeCursor, 10, 64)
+			if err != nil || value < 0 {
+				return nil, errors.New("invalid Chat cursor")
+			}
+			before = &value
+		}
+		var activity *chatActivityCursor
+		if identity.BeforeActivityCursor != nil {
+			var err error
+			activity, err = parseChatActivityCursor(*identity.BeforeActivityCursor)
+			if err != nil {
+				return nil, err
+			}
+		}
+		snapshot, err := service.storage.readChatSnapshotPage(identity.ThreadID, identity.TurnLimit, before, activity)
+		if err == nil && identity.WorkspaceID != "" && snapshot.Thread.WorkspaceID != identity.WorkspaceID {
+			return nil, sshPromptError("WORKSPACE_HOST_MISMATCH", "The selected Workspace does not own this Chat.")
+		}
+		return snapshot, err
+	case "chat.draft.update":
+		var input c.ChatDraftUpdateInput
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(request.Params, &input); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal(request.Params, &fields); err != nil {
+			return nil, err
+		}
+		if _, ok := fields["expectedDraftRevision"]; !ok {
+			return nil, errors.New("draft revision required")
+		}
+		thread, err := service.storage.UpdateChatDraft(input)
+		if err != nil {
+			return nil, err
+		}
+		return service.publish(thread.ID)
+	case "chat.thread.states":
+		var input struct {
+			ThreadIDs []string `json:"threadIds"`
+		}
+		if err := json.Unmarshal(request.Params, &input); err != nil {
+			return nil, err
+		}
+		if len(input.ThreadIDs) > 200 {
+			return nil, errors.New("too many Threads")
+		}
+		values := []c.ChatThread{}
+		for _, id := range input.ThreadIDs {
+			snapshot, err := service.storage.ReadChatSnapshot(id, 1, nil)
+			if err != nil {
+				return nil, err
+			}
+			values = append(values, snapshot.Thread)
+		}
+		return values, nil
+	case "chat.branch.create":
+		var input chatEditVersionInput
+		if err := json.Unmarshal(request.Params, &input); err != nil {
+			return nil, err
+		}
+		return service.branchEditedMessage(ctx, input)
+	case "chat.version.select":
+		var input struct{ ThreadID, MessageKey, VariantThreadID string }
+		if err := json.Unmarshal(request.Params, &input); err != nil {
+			return nil, err
+		}
+		if input.MessageKey == "" || input.ThreadID == input.VariantThreadID {
+			return nil, errors.New("Invalid Chat version")
+		}
+		service.versionMu.Lock()
+		defer service.versionMu.Unlock()
+		snapshot, err := service.storage.ReadChatSnapshot(input.ThreadID, 1, nil)
+		if err != nil {
+			return nil, err
+		}
+		return service.bindChatVersion(ctx, snapshot.Thread.WorkspaceID, "", input.ThreadID, input.VariantThreadID, input.MessageKey)
+	case "chat.editDraft.update":
+		var input struct {
+			ThreadID string `json:"threadId"`
+			Draft    *struct {
+				MessageID string          `json:"messageId"`
+				Content   string          `json:"content"`
+				Document  json.RawMessage `json:"document,omitempty"`
+			} `json:"draft"`
+		}
+		if err := json.Unmarshal(request.Params, &input); err != nil {
+			return nil, err
+		}
+		if input.Draft != nil && (input.Draft.MessageID == "" || len([]rune(input.Draft.Content)) > 256*1024) {
+			return nil, errors.New("edit draft too long")
+		}
+		err := service.storage.mutateChat(input.ThreadID, func(thread *c.ChatThread, write *chatWrite) error {
+			if thread.ArchivedAt != nil {
+				return sshPromptError("CHAT_ARCHIVED", "Restore the Chat before editing it.")
+			}
+			if input.Draft == nil {
+				thread.EditDraft = nil
+			} else {
+				if chatVersionBusy(thread) {
+					return sshPromptError("CHAT_THREAD_BUSY", "Stop the current Turn before editing a message.")
+				}
+				message, err := service.storage.latestEditableMessageLocked(thread, input.Draft.MessageID)
+				if err != nil {
+					return err
+				}
+				if len(message.EditBoundary) == 0 {
+					return sshPromptError("CHAT_EDIT_BOUNDARY_UNAVAILABLE", "The message has no confirmed native edit boundary.")
+				}
+
+				thread.EditDraft, err = json.Marshal(input.Draft)
+				if err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+		return service.publish(input.ThreadID)
+	default:
+		return nil, errors.New("unported Chat operation: " + request.Method)
+	}
+}
+
+type chatWrite struct {
+	Messages   []c.ChatMessage
+	Activities []c.ChatActivity
+	CommandID  string
+	Original   *c.ChatSendInput
+}
+
+// mutateChat keeps event sequencing and all visible projections in one commit.
+func (s *SQLiteStorage) mutateChat(id string, mutate func(*c.ChatThread, *chatWrite) error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.transaction(func() error {
+		thread, err := s.chatThreadLocked(id)
+		if err != nil {
+			return err
+		}
+		write := &chatWrite{}
+		if err = mutate(thread, write); err != nil {
+			return err
+		}
+		for _, message := range write.Messages {
+			if message.ThreadID != id {
+				return errors.New("message Thread ownership mismatch")
+			}
+			raw, err := json.Marshal(message)
+			if err != nil {
+				return err
+			}
+			result, err := s.conn.ExecContext(context.Background(), `INSERT INTO chat_messages(message_id,thread_id,snapshot_json,created_at,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(message_id) DO UPDATE SET snapshot_json=excluded.snapshot_json,updated_at=excluded.updated_at WHERE chat_messages.thread_id=excluded.thread_id`, message.ID, id, string(raw), message.CreatedAt, message.UpdatedAt)
+			if err != nil {
+				return err
+			}
+			if count, err := result.RowsAffected(); err != nil {
+				return err
+			} else if count != 1 {
+				return errors.New("Chat record identity belongs to another Thread")
+			}
+		}
+		for _, activity := range write.Activities {
+			if activity.ThreadID != id {
+				return errors.New("activity Thread ownership mismatch")
+			}
+			raw, err := json.Marshal(activity)
+			if err != nil {
+				return err
+			}
+			result, err := s.conn.ExecContext(context.Background(), `INSERT INTO chat_activities(activity_id,thread_id,snapshot_json,created_at,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(activity_id) DO UPDATE SET snapshot_json=excluded.snapshot_json,updated_at=excluded.updated_at WHERE chat_activities.thread_id=excluded.thread_id`, activity.ID, id, string(raw), activity.CreatedAt, activity.UpdatedAt)
+			if err != nil {
+				return err
+			}
+			if count, err := result.RowsAffected(); err != nil {
+				return err
+			} else if count != 1 {
+				return errors.New("Chat record identity belongs to another Thread")
+			}
+		}
+		thread.UpdatedAt = chatNow()
+		sequence, err := s.writeChatThreadLocked(thread, "thread.updated")
+		if err == nil && write.CommandID != "" {
+			_, err = s.conn.ExecContext(context.Background(), `INSERT INTO chat_command_receipts(command_id,thread_id,result_sequence,accepted_at) VALUES(?,?,?,?)`, write.CommandID, id, sequence, thread.UpdatedAt)
+		}
+		if err == nil && write.Original != nil {
+			raw, marshalErr := json.Marshal(write.Original)
+			if marshalErr != nil {
+				return marshalErr
+			}
+			normalized := *write.Original
+			normalized.ExpectedDraftRevision = nil
+			fingerprintRaw, marshalErr := json.Marshal(normalized)
+			if marshalErr != nil {
+				return marshalErr
+			}
+			_, err = s.conn.ExecContext(context.Background(), `UPDATE chat_composer_submissions SET original_json=?,fingerprint=? WHERE command_id=? AND thread_id=?`, string(raw), fmt.Sprintf("%x", sha256.Sum256(fingerprintRaw)), write.Original.CommandID, id)
+		}
+		return err
+	})
+}
+
+// AttachMcpSettings connects the application-owned MCP session service.
+func (service *ChatService) AttachMcpSettings(settings *McpSettings) { service.mcp = settings }

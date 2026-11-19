@@ -1,0 +1,162 @@
+package runtime
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	c "github.com/JonZhang3/hearth/internal/contracts"
+)
+
+// projectChatInteraction retains the source presentation contract separately
+// from the exact Provider payload used to authorize and answer a live request.
+func projectChatInteraction(activity c.ChatActivity, provider string) json.RawMessage {
+	params := activity.Payload
+	for _, key := range []string{"params", "input", "properties", "request"} {
+		if value, ok := params[key].(map[string]any); ok {
+			params = value
+			break
+		}
+	}
+	output := map[string]any{}
+	if activity.Kind == "approval" {
+		choices, ok := activity.Payload["options"].([]any)
+		if !ok {
+			choices, ok = params["availableDecisions"].([]any)
+		}
+		if !ok {
+			choices = []any{"accept", "decline"}
+			if provider == "codex" {
+				choices = []any{"accept", "acceptForSession", "decline", "cancel"}
+			}
+		}
+		options := []map[string]any{}
+		for index, choice := range choices {
+			if value, ok := choice.(string); ok {
+				options = append(options, map[string]any{"id": value, "label": value})
+				continue
+			}
+			value, _ := choice.(map[string]any)
+			id, ok := value["id"].(string)
+			if !ok {
+				id = fmt.Sprintf("option:%d", index)
+			}
+			label, ok := value["label"].(string)
+			if !ok {
+				label = "accept"
+				if _, ok = value["acceptWithExecpolicyAmendment"]; ok {
+					label = "allowRule"
+				} else if _, ok = value["acceptWithNetworkPolicyAmendment"]; ok {
+					label = "allowNetwork"
+				}
+			}
+			options = append(options, map[string]any{"id": id, "label": label})
+		}
+		output["options"] = options
+		description := []string{}
+		for _, key := range []string{"command", "path", "reason", "message"} {
+			if value, ok := params[key].(string); ok && value != "" {
+				description = append(description, value)
+			}
+		}
+		if len(description) > 0 {
+			output["description"] = strings.Join(description, "\n")
+		}
+		if url, ok := params["url"].(string); ok && (strings.HasPrefix(strings.ToLower(url), "https://") || strings.HasPrefix(strings.ToLower(url), "http://")) {
+			output["url"] = url
+		}
+	} else if activity.Kind == "user-input" {
+		records, ok := params["questions"].([]any)
+		if !ok {
+			records = []any{params}
+		}
+		operation, _ := params["operation"].(string)
+		questions := []map[string]any{}
+		for index, record := range records {
+			question, _ := record.(map[string]any)
+			first := func(keys []string, fallback any) any {
+				for _, key := range keys {
+					if value, ok := question[key]; ok && value != nil {
+						return value
+					}
+				}
+				return fallback
+			}
+			title := fmt.Sprint(first([]string{"question", "title", "message"}, "Response"))
+			id := fmt.Sprint(first([]string{"id", "questionId"}, fmt.Sprintf("question-%d", index+1)))
+			if provider == "claude" {
+				id = fmt.Sprint(first([]string{"id", "questionId", "question"}, fmt.Sprintf("question-%d", index+1)))
+			}
+			result := map[string]any{"id": id, "title": title, "required": provider != "codex", "multiple": question["multiSelect"] == true || question["multiple"] == true, "allowCustom": question["allowCustom"] != false && question["isOther"] != false && operation != "select" && operation != "confirm", "secret": question["isSecret"] == true, "multiline": operation == "editor"}
+			if required, ok := question["required"].(bool); ok {
+				result["required"] = required
+			}
+			if header, ok := question["header"].(string); ok {
+				result["description"] = header
+			}
+			if prefill, ok := question["prefill"].(string); ok && result["secret"] != true {
+				result["prefill"] = prefill
+			}
+			options := []map[string]any{}
+			if values, ok := question["options"].([]any); ok {
+				for _, value := range values {
+					if text, ok := value.(string); ok {
+						options = append(options, map[string]any{"value": text, "label": text})
+						continue
+					}
+					option, _ := value.(map[string]any)
+					label, exists := option["label"]
+					if !exists || label == nil {
+						label = option["value"]
+					}
+					if text, ok := label.(string); ok {
+						value, ok := option["value"].(string)
+						if !ok {
+							value = text
+						}
+						item := map[string]any{"value": value, "label": text}
+						if description, ok := option["description"].(string); ok {
+							item["description"] = description
+						}
+						options = append(options, item)
+					}
+				}
+			} else if operation == "confirm" {
+				options = []map[string]any{{"value": "true", "label": "confirm"}, {"value": "false", "label": "decline"}}
+			}
+			if len(options) > 0 {
+				result["options"] = options
+			}
+			questions = append(questions, result)
+		}
+		output["questions"] = questions
+	} else {
+		return nil
+	}
+	raw, err := json.Marshal(output)
+	if err != nil {
+		return nil
+	}
+	return raw
+}
+
+// Strip private defaults before either the raw payload or its presentation is stored.
+func removeSecretChatQuestionDefaults(payload map[string]any) {
+	if payload["isSecret"] == true {
+		for _, key := range []string{"prefill", "placeholder", "default", "value"} {
+			delete(payload, key)
+		}
+	}
+	for _, key := range []string{"params", "input", "properties", "request"} {
+		if value, ok := payload[key].(map[string]any); ok {
+			removeSecretChatQuestionDefaults(value)
+		}
+	}
+	if questions, ok := payload["questions"].([]any); ok {
+		for _, item := range questions {
+			if question, ok := item.(map[string]any); ok {
+				removeSecretChatQuestionDefaults(question)
+			}
+		}
+	}
+}

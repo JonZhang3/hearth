@@ -1,0 +1,306 @@
+package contracts
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+)
+
+// ParseMigratedRelayRequest enables only complete migrated method contracts.
+// Unknown methods must gain their original schema before production dispatch.
+func ParseMigratedRelayRequest(data []byte) (Request, error) {
+	o := readSchemaObject(data)
+	value := Request{Kind: o.oneOf("kind", "request"), ID: o.text("id", 1, -1), Method: o.text("method", 1, -1)}
+	if raw, exists := o.fields["host"]; exists {
+		host, err := parseExecutionHost(raw)
+		o.accept("host", err)
+		if err == nil {
+			value.Host, _ = json.Marshal(host)
+		}
+	}
+	if raw, exists := o.fields["pluginPolicy"]; exists {
+		policy, err := ParsePluginPolicy(raw)
+		o.accept("pluginPolicy", err)
+		if err == nil {
+			value.PluginPolicy, _ = json.Marshal(policy)
+		}
+	}
+	switch value.Method {
+	case "workspaceSession.agentHistory":
+		var input AgentHistoryRead
+		err := json.Unmarshal(o.fields["params"], &input)
+		o.accept("params", err)
+		if err == nil && !input.Valid() {
+			o.fail("params", "invalid Workspace history cursor")
+		}
+		value.Params, _ = json.Marshal(input)
+	case "chat.thread.get":
+		params := readSchemaObject(o.fields["params"])
+		params.text("workspaceId", 1, -1)
+		params.text("threadId", 1, -1)
+		o.accept("params", params.err)
+		value.Params = o.fields["params"]
+	case "chat.attachments.readImageChunk":
+		var input ChatImageChunkInput
+		err := json.Unmarshal(o.fields["params"], &input)
+		o.accept("params", err)
+		if err == nil && !input.Valid() {
+			o.fail("params", "invalid Chat image chunk")
+		}
+		value.Params, _ = json.Marshal(input)
+	case "chat.archived.list":
+		o.accept("params", ParseEmptySessionInput(o.fields["params"]))
+		value.Params = json.RawMessage(`{}`)
+	case "chat.archived.delete":
+		input, err := ParseArchivedChatDeleteInput(o.fields["params"])
+		o.accept("params", err)
+		value.Params, _ = json.Marshal(input)
+	case "chat.manage":
+		input, err := ParseArchivedChatRestoreInput(o.fields["params"])
+		o.accept("params", err)
+		value.Params, _ = json.Marshal(input)
+	case "project.list":
+		o.accept("params", ParseProjectListInput(o.fields["params"]))
+		value.Params = json.RawMessage(`{}`)
+	case "workspace.remove.inspect":
+		id, err := ParseWorkspaceSessionGetInput(o.fields["params"])
+		o.accept("params", err)
+		if err == nil {
+			value.Params, _ = json.Marshal(map[string]string{"workspaceId": id})
+		}
+
+	case "project.add":
+		input, err := ParseProjectAddInput(o.fields["params"])
+		o.accept("params", err)
+		if err == nil {
+			value.Params, _ = json.Marshal(input)
+		}
+	case "project.directory.resolve":
+		path, err := ParseProjectDirectoryInput(o.fields["params"])
+		o.accept("params", err)
+		value.Params, _ = json.Marshal(map[string]string{"path": path})
+	case "project.create":
+		input, err := ParseProjectCreateInput(o.fields["params"])
+		o.accept("params", err)
+		value.Params, _ = json.Marshal(input)
+	case "script.discover":
+		id, err := ParseWorkspaceSessionGetInput(o.fields["params"])
+		o.accept("params", err)
+		value.Params, _ = json.Marshal(map[string]string{"workspaceId": id})
+	case "project.clone":
+		input, err := ParseProjectCloneInput(o.fields["params"])
+		o.accept("params", err)
+		if err == nil {
+			value.Params, _ = json.Marshal(input)
+		}
+	case "project.sync", "project.remove.inspect":
+		id, err := ParseProjectIdentityInput(o.fields["params"])
+		o.accept("params", err)
+		if err == nil {
+			value.Params, _ = json.Marshal(map[string]string{"projectId": id})
+		}
+
+	case "provider.accounts.add", "provider.accounts.cancelAdd", "provider.accounts.loginProgress":
+		input, err := ParseProviderAccountMutationInput(o.fields["params"])
+		o.accept("params", err)
+		if err == nil {
+			value.Params, _ = json.Marshal(input)
+		}
+	case "provider.accounts.loginInput":
+		input, err := ParseProviderAccountLoginInput(o.fields["params"])
+		o.accept("params", err)
+		if err == nil {
+			value.Params, _ = json.Marshal(input)
+		}
+
+	case "provider.accounts.remove", "provider.accounts.reauthenticate":
+		input, err := ParseProviderAccountTargetInput(o.fields["params"])
+		o.accept("params", err)
+		if err == nil {
+			value.Params, _ = json.Marshal(input)
+		}
+	case "provider.accounts.select":
+		input, err := ParseProviderAccountSelectionInput(o.fields["params"])
+		o.accept("params", err)
+		if err == nil {
+			value.Params, _ = json.Marshal(input)
+		}
+	case "workspace.createOptions", "workspace.references.search", "workspace.create":
+		params := readSchemaObject(o.fields["params"])
+		params.text("projectId", 1, -1)
+		o.accept("params", params.err)
+		value.Params = o.fields["params"]
+	case "workspace.detach.inspect":
+		params := readSchemaObject(o.fields["params"])
+		params.text("workspaceId", 1, -1)
+		o.accept("params", params.err)
+		value.Params = o.fields["params"]
+	case "workspace.update":
+		input, err := ParseWorkspaceUpdateInput(o.fields["params"])
+		o.accept("params", err)
+		if err == nil {
+			value.Params, _ = json.Marshal(input)
+		}
+	case "plugins.sync":
+		policy, err := ParsePluginPolicy(o.fields["params"])
+		o.accept("params", err)
+		if err == nil {
+			value.Params, _ = json.Marshal(policy)
+		}
+	case "provider.list", "provider.accounts.list", "sshRelay.status", "sshRelay.stop", "sshRelay.stopIfIdle":
+		o.accept("params", ParseEmptySessionInput(o.fields["params"]))
+		value.Params = json.RawMessage(`{}`)
+	default:
+		if IsSourceControlMethod(value.Method) {
+			var input SourceControlRequest
+			err := json.Unmarshal(o.fields["params"], &input)
+			o.accept("params", err)
+			if err == nil && input.WorkspaceID != "" {
+				value.Params = o.fields["params"]
+			} else if err == nil {
+				o.fail("params", "missing Workspace")
+			}
+		} else if IsFileRelayMethod(value.Method) {
+			input, err := ParseFileRequest(value.Method, o.fields["params"])
+			o.accept("params", err)
+			if err == nil {
+				if value.Method == "files.searchChatPaths" {
+					// An empty query is meaningful and must survive relay normalization.
+					value.Params = o.fields["params"]
+				} else {
+					value.Params, _ = json.Marshal(input)
+				}
+			}
+		} else {
+			o.fail("method", "unported or invalid Relay method")
+		}
+	}
+	return value, o.err
+}
+
+type RemoteRelayStopResult struct {
+	RemoteRelayStatus
+	Stopped bool `json:"stopped"`
+}
+
+func ParseMigratedRelayResult(method string, data []byte) (any, error) {
+	switch method {
+	case "workspaceSession.agentHistory":
+		var result AgentHistoryResult
+		err := json.Unmarshal(data, &result)
+		return &result, err
+	case "chat.thread.get":
+		var result ChatThreadSnapshot
+		err := json.Unmarshal(data, &result)
+		return &result, err
+	case "chat.attachments.readImageChunk":
+		var result []byte
+		if err := json.Unmarshal(data, &result); err != nil {
+			return nil, err
+		}
+		if len(result) == 0 || len(result) > ChatImageRelayChunkBytes {
+			return nil, errors.New("invalid Chat image chunk size")
+		}
+		return result, nil
+	case "chat.archived.list":
+		var result ArchivedChatListResult
+		err := json.Unmarshal(data, &result)
+		return &result, err
+	case "chat.archived.delete":
+		var result ArchivedChatDeleteResult
+		err := json.Unmarshal(data, &result)
+		return &result, err
+	case "chat.manage":
+		var result ChatManageResult
+		err := json.Unmarshal(data, &result)
+		return &result, err
+	case "project.list":
+		return ParseProjectList(data)
+	case "workspace.remove.inspect":
+		return ParseWorkspaceRemoveInspection(data)
+	case "project.add":
+		return ParseProjectAddResult(data)
+	case "project.directory.resolve":
+		return ParseRemoteProjectDirectory(data)
+	case "script.discover":
+		var result ScriptDiscoverResult
+		err := json.Unmarshal(data, &result)
+		return &result, err
+	case "project.clone", "project.create", "project.sync":
+		return ParseProjectWithWorkspaces(data)
+	case "project.remove.inspect":
+		return ParseProjectRemoveInspection(data)
+
+	case "provider.accounts.add", "provider.accounts.reauthenticate":
+		return ParseProviderAccountLoginResult(data)
+	case "provider.accounts.cancelAdd":
+		return ParseProviderAccountCancelResult(data)
+	case "provider.accounts.loginProgress":
+		return ParseProviderAccountLoginProgress(data)
+
+	case "provider.accounts.select", "provider.accounts.remove":
+		return ParseProviderAccountState(data)
+	case "provider.list":
+		return ParseProviderSettingsList(data)
+	case "provider.accounts.list":
+		return ParseProviderAccountList(data)
+	case "workspace.createOptions":
+		return parseWorkspaceSidebarResponse[WorkspaceCreateOptions](data)
+	case "workspace.references.search":
+		return parseWorkspaceSidebarResponse[WorkspaceReferenceResult](data)
+	case "workspace.create":
+		var result WorkspaceCreateResult
+		if err := json.Unmarshal(data, &result); err != nil {
+			return nil, err
+		}
+		o := readSchemaObject(data)
+		project, err := ParseProjectWithWorkspaces(o.fields["project"])
+		if err != nil {
+			return nil, err
+		}
+		workspace, err := ParseWorkspace(o.fields["workspace"])
+		if err != nil {
+			return nil, err
+		}
+		if workspace.ProjectID != project.Project.ID {
+			return nil, fmt.Errorf("Workspace belongs to another Project")
+		}
+		result.Project, result.Workspace = *project, *workspace
+		return &result, nil
+	case "workspace.detach.inspect":
+		return ParseWorkspaceRemoveInspection(data)
+	case "workspace.update":
+		return ParseWorkspace(data)
+	case "sshRelay.status":
+		return ParseRemoteRelayStatus(data)
+	case "sshRelay.stopIfIdle":
+		o := readSchemaObject(data)
+		status, err := ParseRemoteRelayStatus(data)
+		o.accept("status", err)
+		stopped := o.boolean("stopped")
+		if o.err != nil {
+			return nil, o.err
+		}
+		return &RemoteRelayStopResult{RemoteRelayStatus: *status, Stopped: stopped}, nil
+	case "plugins.sync", "sshRelay.stop", "provider.accounts.loginInput":
+		if !bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+			return nil, fmt.Errorf("invalid %s result", method)
+		}
+		return nil, nil
+	default:
+		if IsSourceControlMethod(method) {
+			return parseSourceControlResult(method, data)
+		}
+		if IsFileRelayMethod(method) {
+			return ParseFileResult(method, data)
+		}
+		return nil, fmt.Errorf("unported or invalid Relay result method %s", method)
+	}
+}
+
+func parseWorkspaceSidebarResponse[T any](data []byte) (*T, error) {
+	var result T
+	err := json.Unmarshal(data, &result)
+	return &result, err
+}

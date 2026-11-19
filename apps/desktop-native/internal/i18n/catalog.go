@@ -1,0 +1,96 @@
+// Package i18n provides typed native messages generated from the product catalogs.
+package i18n
+
+import (
+	"embed"
+	"io/fs"
+
+	native "github.com/egoist/mygo/i18n"
+	_ "github.com/egoist/mygo/locales/ja"
+	_ "github.com/egoist/mygo/locales/zh-Hans"
+	_ "github.com/egoist/mygo/locales/zh-Hant"
+)
+
+//go:generate go run ./cmd/generate
+//go:embed catalogs/*.json
+var files embed.FS
+var catalog = loadCatalog()
+
+func loadCatalog() *native.Catalog {
+	root, err := fs.Sub(files, "catalogs")
+	if err != nil {
+		panic(err)
+	}
+	result, err := native.NewCatalog(root, "en")
+	if err != nil {
+		panic(err)
+	}
+	native.Register(result)
+	return result
+}
+
+// Translator uses the same locale selected for MyGo controls and native menus.
+type Translator struct{ Locale string }
+
+// TerminalExternalFileReopen explains how to renew an external file's access.
+func (t Translator) TerminalExternalFileReopen() string {
+	switch t.Locale {
+	case "zh-CN", "zh-Hans":
+		return "请从终端链接重新打开此文件。"
+	case "zh-TW", "zh-HK", "zh-Hant":
+		return "請從終端連結重新開啟此檔案。"
+	case "ja":
+		return "ターミナルのリンクからこのファイルを開き直してください。"
+	default:
+		return "Open this file again from its Terminal link."
+	}
+}
+
+// ProjectIconName resolves the contract's closed icon catalog using the source key.
+func (t Translator) ProjectIconName(name string) string {
+	return catalog.Format(t.Locale, "navigation.projectIcon.names."+name, nil)
+}
+
+// ProjectIconColor resolves the contract's closed color catalog using the source key.
+func (t Translator) ProjectIconColor(name string) string {
+	return catalog.Format(t.Locale, "navigation.projectIcon.colors."+name, nil)
+}
+
+// ReasoningEffortLabel preserves arbitrary Provider variants when no translated
+// semantic effort key exists, as the original picker does with defaultValue.
+func (t Translator) ReasoningEffortLabel(value string) string {
+	key := "settings.reasoningEffortLevels." + value
+	if _, _, ok := catalog.Message(t.Locale, key); !ok {
+		return value
+	}
+	return catalog.Format(t.Locale, key, nil)
+}
+
+// ChatPermissionLabel uses the original permission vocabulary and descriptions.
+func (t Translator) ChatPermissionLabel(mode string) (string, string) {
+	keys := map[string]string{"codex-default": "codex.default", "codex-auto-review": "codex.autoReview", "codex-full-access": "codex.full", "claude-default": "claude.default", "claude-accept-edits": "claude.acceptEdits", "claude-auto": "claude.auto", "claude-bypass": "claude.bypass"}
+	key, ok := keys[mode]
+	if !ok {
+		return mode, ""
+	}
+	return catalog.Format(t.Locale, "chat.permission."+key, nil), catalog.Format(t.Locale, "chat.permission."+key+"Description", nil)
+}
+
+// ClonePhaseLabel resolves only a validated contract phase from Runtime progress.
+func (t Translator) ClonePhaseLabel(phase string) string {
+	return catalog.Format(t.Locale, "clonePhase."+phase, nil)
+}
+
+// SettingsMcpError resolves allowlisted Runtime errors without displaying raw provider output.
+func (t Translator) SettingsMcpError(code string) string {
+	switch code {
+	case "MCP_ASSOCIATION_FAILED", "MCP_AUTH_REQUIRED", "MCP_CONFIG_INVALID", "MCP_EDIT_CONFLICT",
+		"MCP_EDIT_EXPIRED", "MCP_ENV_MISSING", "MCP_EXECUTABLE_NOT_FOUND", "MCP_FIELDS_UNSUPPORTED",
+		"MCP_FORM_INVALID", "MCP_IMPORT_FIELDS", "MCP_IMPORT_SINGLE", "MCP_INTERFACE_UNAVAILABLE",
+		"MCP_LIMIT_EXCEEDED", "MCP_NAME_EXISTS", "MCP_NAME_RESERVED", "MCP_OPERATION_FAILED",
+		"MCP_PROVIDER_MISSING", "MCP_SECURE_STORAGE_UNAVAILABLE", "MCP_TRANSPORT_IMMUTABLE":
+		return catalog.Format(t.Locale, "settings.mcp.errors."+code, nil)
+	default:
+		return t.SettingsMcpErrorsMCPOPERATIONFAILED()
+	}
+}

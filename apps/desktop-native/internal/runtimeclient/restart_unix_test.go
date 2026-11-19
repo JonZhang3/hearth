@@ -1,0 +1,414 @@
+//go:build darwin || linux
+
+package runtimeclient
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"strconv"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	c "github.com/JonZhang3/hearth/internal/contracts"
+	hearthruntime "github.com/JonZhang3/hearth/apps/desktop-native/internal/runtime"
+	"github.com/JonZhang3/hearth/apps/desktop-native/internal/runtime/ownership"
+)
+
+// This is a protocol fixture with real storage and process ownership, not an
+// application entry. No Terminal, Provider or UI subsystem is represented here.
+func TestManagedRuntimeFixture(t *testing.T) {
+	if len(os.Args) < 3 || os.Args[len(os.Args)-2] != "managed-runtime-fixture" {
+		return
+	}
+	root := os.Args[len(os.Args)-1]
+	lock, err := ownership.Acquire(root)
+	if err != nil {
+		os.Exit(2)
+	}
+	storage, err := hearthruntime.OpenSQLiteStorage(filepath.Join(root, "hearth.sqlite3"))
+	if err != nil {
+		os.Exit(3)
+	}
+	sessions, err := hearthruntime.NewSessionSnapshotStore(storage, func(error) { os.Exit(4) })
+	if err != nil {
+		os.Exit(5)
+	}
+	// Model the original fixture's Main-owned signal boundary without changing
+	// signal handling of the parent test process.
+	interrupt := make(chan os.Signal, 1)
+	signal.Notify(interrupt, os.Interrupt)
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
+	sessionAPI := hearthruntime.NewSessionService(sessions, &hearthruntime.RetiredTerminalTabs{})
+	var hostPower c.ProviderHostPowerState
+	var powerMu sync.Mutex
+	err = hearthruntime.ServeContext(ctx, os.Stdin, os.Stdout, func(_ context.Context, request c.Request) (any, error) {
+		switch request.Method {
+		case "provider.hostPower.update":
+			power, err := c.ParseProviderHostPowerState(request.Params)
+			if err != nil {
+				return nil, err
+			}
+			powerMu.Lock()
+			hostPower = *power
+			powerMu.Unlock()
+			return nil, nil
+		case "fixture.host-power":
+			powerMu.Lock()
+			power := hostPower
+			powerMu.Unlock()
+			return power, nil
+		case "fixture.ready":
+			return strconv.Itoa(os.Getpid()), nil
+		case "project.list":
+			return storage.ListProjects()
+		case "fixture.exit-after-write":
+			if err := os.WriteFile(filepath.Join(root, "accepted-once"), []byte(strconv.Itoa(os.Getpid())), 0600); err != nil {
+				return nil, err
+			}
+			os.Exit(0)
+			return nil, errors.New("fixture did not exit")
+		case "runtime.flush":
+			return nil, sessions.Flush()
+		default:
+			return sessionAPI.Handle(request)
+		}
+	})
+	stop()
+	signal.Stop(interrupt)
+	if err != nil && !errors.Is(err, context.Canceled) {
+		os.Exit(6)
+	}
+	if sessions.Close() != nil || storage.Close() != nil || lock.Close() != nil {
+		os.Exit(7)
+	}
+	os.Exit(0)
+}
+
+// A crash after accepting a mutation must not dispatch that mutation to the
+// next child. The same desktop client still needs to read the durable state.
+func TestSupervisedRuntimeRecoversNavigationWithoutReplayingMutation(t *testing.T) {
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	client, err := startSupervisedClient(func() (*Client, error) {
+		return Start(executable, "-test.run=^TestManagedRuntimeFixture$", "--", "managed-runtime-fixture", root)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	recovered := make(chan struct{}, 1)
+	defer client.OnRuntimeRecovered(func() { recovered <- struct{}{} })()
+	var oldPID string
+	if err := client.Request(ctx, "fixture.ready", struct{}{}, &oldPID); err != nil {
+		t.Fatal(err)
+	}
+	application, err := client.GetApplicationSession(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	application.CurrentView = "standalone-chat"
+	if _, err := client.UpdateApplicationSession(ctx, application); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.Request(ctx, "runtime.flush", struct{}{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	power := c.ProviderHostPowerState{Locked: true, LowPower: true, ThermalState: "fair"}
+	if err := client.UpdateProviderHostPower(ctx, power); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.Request(ctx, "fixture.exit-after-write", struct{}{}, nil); err == nil {
+		t.Fatal("an unacknowledged mutation was reported successful")
+	}
+	select {
+	case <-recovered:
+	case <-ctx.Done():
+		t.Fatal("replacement was never ready")
+	}
+	var newPID string
+	if err := client.Request(ctx, "fixture.ready", struct{}{}, &newPID); err != nil || newPID == oldPID {
+		t.Fatal("request did not reach the replacement", newPID, err)
+	}
+	restored, err := client.GetApplicationSession(ctx)
+	if err != nil || restored.CurrentView != "standalone-chat" {
+		t.Fatal("replacement lost committed navigation", restored, err)
+	}
+	if recorded, err := os.ReadFile(filepath.Join(root, "accepted-once")); err != nil || string(recorded) != oldPID {
+		t.Fatal("mutation was replayed by the replacement", string(recorded), err)
+	}
+	var restoredPower c.ProviderHostPowerState
+	if err := client.Request(ctx, "fixture.host-power", struct{}{}, &restoredPower); err != nil || restoredPower != power {
+		t.Fatal("replacement did not restore the current host power constraints", restoredPower, err)
+	}
+}
+
+// A replacement must acquire the same data-root lock only after the old process
+// exits, and see navigation flushed before shutdown. SIGINT cannot tear down the
+// old Runtime behind Main's unsaved-content confirmation boundary.
+func TestManagedRestartRealProcessPreservesFlushedStorage(t *testing.T) {
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	start := func() (*Client, error) {
+		return Start(executable, "-test.run=^TestManagedRuntimeFixture$", "--", "managed-runtime-fixture", root)
+	}
+	first, err := start()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	var oldID string
+	if err := first.Request(ctx, "fixture.ready", struct{}{}, &oldID); err != nil {
+		t.Fatal(err)
+	}
+	if err := first.cmd.Process.Signal(os.Interrupt); err != nil {
+		t.Fatal(err)
+	}
+	application, err := first.GetApplicationSession(ctx)
+	if err != nil {
+		t.Fatal("SIGINT ended Main-owned Runtime", err)
+	}
+	application.CurrentView = "standalone-chat"
+	if _, err := first.UpdateApplicationSession(ctx, application); err != nil {
+		t.Fatal(err)
+	}
+	captured, err := first.CaptureRestartChild()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var force func(context.Context, func() bool) error
+	var replacement *Client
+	defer func() {
+		if replacement != nil {
+			replacement.Close()
+		}
+	}()
+	result, err := RestartManagedRuntime(ctx, RestartOptions{
+		Child: captured, Owns: func(child *RestartChild) bool { return child == captured }, Quitting: func() bool { return false },
+		PrepareForceKill: func(ctx context.Context) error {
+			var err error
+			force, err = PrepareSystemRuntimeForceKill(ctx, captured.PID)
+			return err
+		},
+		Flush: func(ctx context.Context) error { return first.Request(ctx, "runtime.flush", struct{}{}, nil) },
+		ForceKill: func(ctx context.Context, pid int) error {
+			t.Error("healthy shutdown required force")
+			return force(ctx, func() bool { return pid == captured.PID })
+		},
+		Start: func() error {
+			select {
+			case <-captured.Exited:
+			default:
+				return errors.New("replacement started before reaping old Runtime")
+			}
+			var err error
+			replacement, err = start()
+			return err
+		},
+		Ready: func(ctx context.Context) (string, error) {
+			var id string
+			err := replacement.Request(ctx, "fixture.ready", struct{}{}, &id)
+			return id, err
+		},
+	})
+	if err != nil || result.RuntimeInstanceID == "" || result.RuntimeInstanceID == oldID {
+		t.Fatal("replacement readiness failed", result, err)
+	}
+	restored, err := replacement.GetApplicationSession(ctx)
+	if err != nil || restored == nil || restored.CurrentView != "standalone-chat" {
+		t.Fatal("restart lost flushed navigation", restored, err)
+	}
+}
+
+func TestOwnedRuntimeTreeFixture(t *testing.T) {
+	mode := os.Args[len(os.Args)-1]
+	if mode != "owned-tree-root" && mode != "owned-tree-middle" {
+		return
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		os.Exit(2)
+	}
+	if mode == "owned-tree-middle" {
+		child := exec.Command(executable, "-test.run=^TestRuntimeOwnedSleeper$", "--", "native-owned-sleeper")
+		if child.Start() != nil {
+			os.Exit(3)
+		}
+		fmt.Println(child.Process.Pid)
+		_, _ = io.Copy(io.Discard, os.Stdin)
+		os.Exit(0)
+	}
+	middle := exec.Command(executable, "-test.run=^TestOwnedRuntimeTreeFixture$", "--", "owned-tree-middle")
+	control, err := middle.StdinPipe()
+	if err != nil {
+		os.Exit(4)
+	}
+	output, err := middle.StdoutPipe()
+	if err != nil || middle.Start() != nil {
+		os.Exit(5)
+	}
+	scanner := bufio.NewScanner(output)
+	if !scanner.Scan() {
+		os.Exit(6)
+	}
+	fmt.Println(scanner.Text())
+	commands := bufio.NewScanner(os.Stdin)
+	if !commands.Scan() {
+		os.Exit(7)
+	}
+	_ = control.Close()
+	if middle.Wait() != nil {
+		os.Exit(8)
+	}
+	fmt.Println("detached")
+	for {
+		time.Sleep(time.Hour)
+	}
+}
+
+// A service captured before graceful shutdown may become reparented. The fresh
+// sweep must still remove that exact service lifetime without touching any new
+// process that later reuses its PID.
+func TestSystemForceKillFindsRealReparentedDescendant(t *testing.T) {
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := exec.Command(executable, "-test.run=^TestOwnedRuntimeTreeFixture$", "--", "owned-tree-root")
+	input, err := root.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	output, err := root.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := root.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer input.Close()
+	defer func() { _ = root.Process.Kill(); _ = root.Wait() }()
+	lines := make(chan string, 2)
+	go func() {
+		scanner := bufio.NewScanner(output)
+		for scanner.Scan() {
+			lines <- scanner.Text()
+		}
+		close(lines)
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	next := func() string {
+		t.Helper()
+		select {
+		case value, ok := <-lines:
+			if !ok {
+				t.Fatal("tree fixture exited")
+			}
+			return value
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+			return ""
+		}
+	}
+	servicePID, err := strconv.Atoi(next())
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := ReadProcessIdentities(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var serviceIdentity ProcessIdentity
+	for _, row := range before {
+		if row.PID == servicePID {
+			serviceIdentity = row
+		}
+	}
+	if serviceIdentity.StartedAt == "" {
+		t.Fatal("service not present before capture")
+	}
+	// Cleanup is also identity guarded, including failure paths after reparenting.
+	defer func() {
+		rows, err := ReadProcessIdentities(context.Background())
+		if err != nil {
+			return
+		}
+		for _, row := range rows {
+			if row.PID == servicePID && row.StartedAt == serviceIdentity.StartedAt {
+				process, err := os.FindProcess(servicePID)
+				if err == nil {
+					_ = process.Kill()
+					_ = process.Release()
+				}
+			}
+		}
+	}()
+	stop, err := PrepareSystemRuntimeForceKill(ctx, root.Process.Pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fmt.Fprintln(input, "detach"); err != nil {
+		t.Fatal(err)
+	}
+	if next() != "detached" {
+		t.Fatal("middle process did not exit")
+	}
+	after, err := ReadProcessIdentities(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	detached := false
+	for _, row := range after {
+		if row.PID == servicePID && row.StartedAt == serviceIdentity.StartedAt && row.ParentPID != serviceIdentity.ParentPID {
+			detached = true
+		}
+	}
+	if !detached {
+		t.Fatal("fixture did not actually reparent its service")
+	}
+	if err := stop(ctx, func() bool { return true }); err != nil {
+		t.Fatal(err)
+	}
+	if err := root.Wait(); err == nil {
+		t.Fatal("root did not receive forced termination")
+	}
+	for {
+		rows, err := ReadProcessIdentities(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		alive := false
+		for _, row := range rows {
+			if row.PID == servicePID && row.StartedAt == serviceIdentity.StartedAt {
+				alive = true
+			}
+		}
+		if !alive {
+			break
+		}
+		select {
+		case <-time.After(20 * time.Millisecond):
+		case <-ctx.Done():
+			t.Fatal("reparented service survived force cleanup")
+		}
+	}
+}

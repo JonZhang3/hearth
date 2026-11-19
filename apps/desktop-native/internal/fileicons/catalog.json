@@ -1,0 +1,1214 @@
+{
+  "sources": {
+    "apl": "apl",
+    "arduino": "arduino",
+    "astro": "astro",
+    "audio": "audio",
+    "babel": "babel",
+    "bash": "bash",
+    "biome": "biome",
+    "browserslist": "browserslist",
+    "build": "build",
+    "bun": "bun",
+    "c": "c",
+    "claude": "claude",
+    "clojure": "clojure",
+    "cmake": "cmake",
+    "code": "code",
+    "coffeescript": "coffeescript",
+    "config": "config",
+    "cpp": "cpp",
+    "crystal": "crystal",
+    "csharp": "csharp",
+    "css": "css",
+    "dart": "dart",
+    "database": "database",
+    "default": "file",
+    "delphi": "delphi",
+    "diff": "diff",
+    "docker": "docker",
+    "document": "documentIcon",
+    "dotenv": "dotenv",
+    "elixir": "elixir",
+    "elm": "elm",
+    "emacs": "emacs",
+    "erlang": "erlang",
+    "eslint": "eslint",
+    "font": "font",
+    "fortran": "fortran",
+    "fsharp": "fsharp",
+    "git": "git",
+    "gleam": "gleam",
+    "globe": "globe",
+    "go": "go",
+    "gradle": "gradle",
+    "graphql": "graphql",
+    "groovy": "groovy",
+    "haskell": "haskell",
+    "haxe": "haxe",
+    "html": "html",
+    "image": "image",
+    "java": "java",
+    "javascript": "javascript",
+    "json": "json",
+    "julia": "julia",
+    "key": "key",
+    "kotlin": "kotlin",
+    "license": "license",
+    "lisp": "lisp",
+    "lock": "lock",
+    "lua": "lua",
+    "markdown": "markdown",
+    "matlab": "matlab",
+    "maven": "maven",
+    "mcp": "mcp",
+    "nextjs": "nextjs",
+    "nim": "nim",
+    "nix": "nix",
+    "notebook": "notebook",
+    "npm": "npm",
+    "objectivec": "objectivec",
+    "ocaml": "ocaml",
+    "odin": "odin",
+    "oxc": "oxc",
+    "pdf": "pdf",
+    "perl": "perl",
+    "php": "php",
+    "pnpm": "pnpm",
+    "postcss": "postcss",
+    "powershell": "powershell",
+    "presentation": "presentation",
+    "prettier": "prettier",
+    "prisma": "prisma",
+    "purescript": "purescript",
+    "python": "python",
+    "r": "r",
+    "racket": "racket",
+    "react": "react",
+    "reason": "reason",
+    "rescript": "rescript",
+    "rss": "rss",
+    "ruby": "ruby",
+    "rust": "rust",
+    "sass": "sass",
+    "scala": "scala",
+    "solidity": "solidity",
+    "stylelint": "stylelint",
+    "svelte": "svelte",
+    "svg": "svg",
+    "svgo": "svgo",
+    "swift": "swift",
+    "table": "table",
+    "tailwind": "tailwind",
+    "terraform": "terraform",
+    "tex": "tex",
+    "text": "text",
+    "toml": "toml",
+    "typescript": "typescript",
+    "typst": "typst",
+    "vb": "vb",
+    "video": "video",
+    "vim": "vim",
+    "vite": "vite",
+    "vscode": "vscode",
+    "vue": "vue",
+    "wasm": "wasm",
+    "webpack": "webpack",
+    "yarn": "yarn",
+    "yml": "yml",
+    "zig": "zig",
+    "zip": "zip",
+    "zsh": "zsh"
+  },
+  "colors": {
+    "apl": [
+      "#b89300",
+      "#ffd452"
+    ],
+    "arduino": [
+      "#178d96",
+      "#64d1db"
+    ],
+    "astro": [
+      "#a631be",
+      "#d568ea"
+    ],
+    "audio": [
+      "#a631be",
+      "#d568ea"
+    ],
+    "babel": [
+      "#b89300",
+      "#ffd452"
+    ],
+    "bash": [
+      "#199f43",
+      "#5ecc71"
+    ],
+    "biome": [
+      "#693acf",
+      "#9d6afb"
+    ],
+    "browserslist": [
+      "#d47628",
+      "#ffa359"
+    ],
+    "build": [
+      "#d5512f",
+      "#ff8c5b"
+    ],
+    "bun": [
+      "#594c5b",
+      "#9b899d"
+    ],
+    "c": [
+      "#1a85d4",
+      "#69b1ff"
+    ],
+    "claude": [
+      "#d47628",
+      "#ffa359"
+    ],
+    "clojure": [
+      "#16873a",
+      "#5ecc71"
+    ],
+    "cmake": [
+      "#1a85d4",
+      "#69b1ff"
+    ],
+    "code": [
+      "#d47628",
+      "#ffa359"
+    ],
+    "coffeescript": [
+      "#956b4f",
+      "#c3987b"
+    ],
+    "config": [
+      "#71717a",
+      "#a1a1aa"
+    ],
+    "cpp": [
+      "#1a85d4",
+      "#69b1ff"
+    ],
+    "crystal": [
+      "#3f3f46",
+      "#e4e4e7"
+    ],
+    "csharp": [
+      "#a631be",
+      "#d568ea"
+    ],
+    "css": [
+      "#693acf",
+      "#9d6afb"
+    ],
+    "dart": [
+      "#1ca1c7",
+      "#68cdf2"
+    ],
+    "database": [
+      "#a631be",
+      "#d568ea"
+    ],
+    "default": [
+      "#71717a",
+      "#a1a1aa"
+    ],
+    "delphi": [
+      "#d52c36",
+      "#ff6762"
+    ],
+    "diff": [
+      "#16873a",
+      "#5ecc71"
+    ],
+    "docker": [
+      "#1a85d4",
+      "#69b1ff"
+    ],
+    "document": [
+      "#1a85d4",
+      "#69b1ff"
+    ],
+    "dotenv": [
+      "#b89300",
+      "#ffd452"
+    ],
+    "elixir": [
+      "#a631be",
+      "#d568ea"
+    ],
+    "elm": [
+      "#1ca1c7",
+      "#68cdf2"
+    ],
+    "emacs": [
+      "#a631be",
+      "#d568ea"
+    ],
+    "erlang": [
+      "#d52c36",
+      "#ff6762"
+    ],
+    "eslint": [
+      "#693acf",
+      "#9d6afb"
+    ],
+    "font": [
+      "#a631be",
+      "#d568ea"
+    ],
+    "fortran": [
+      "#a631be",
+      "#d568ea"
+    ],
+    "fsharp": [
+      "#1ca1c7",
+      "#68cdf2"
+    ],
+    "git": [
+      "#d95f32",
+      "#ff8c5b"
+    ],
+    "gleam": [
+      "#d32a61",
+      "#ff678d"
+    ],
+    "globe": [
+      "#1ca1c7",
+      "#68cdf2"
+    ],
+    "go": [
+      "#1ca1c7",
+      "#68cdf2"
+    ],
+    "gradle": [
+      "#178d96",
+      "#64d1db"
+    ],
+    "graphql": [
+      "#d32a61",
+      "#ff678d"
+    ],
+    "groovy": [
+      "#1ca1c7",
+      "#68cdf2"
+    ],
+    "haskell": [
+      "#693acf",
+      "#9d6afb"
+    ],
+    "haxe": [
+      "#d47628",
+      "#ffa359"
+    ],
+    "html": [
+      "#d47628",
+      "#ffa359"
+    ],
+    "image": [
+      "#d32a61",
+      "#ff678d"
+    ],
+    "java": [
+      "#d5512f",
+      "#ff8c5b"
+    ],
+    "javascript": [
+      "#b89300",
+      "#ffd452"
+    ],
+    "json": [
+      "#d47628",
+      "#ffa359"
+    ],
+    "julia": [
+      "#a631be",
+      "#d568ea"
+    ],
+    "key": [
+      "#b89300",
+      "#ffd452"
+    ],
+    "kotlin": [
+      "#693acf",
+      "#9d6afb"
+    ],
+    "license": [
+      "#b89300",
+      "#ffd452"
+    ],
+    "lisp": [
+      "#693acf",
+      "#9d6afb"
+    ],
+    "lock": [
+      "#956b4f",
+      "#c3987b"
+    ],
+    "lua": [
+      "#1a85d4",
+      "#69b1ff"
+    ],
+    "markdown": [
+      "#16873a",
+      "#5ecc71"
+    ],
+    "matlab": [
+      "#d47628",
+      "#ffa359"
+    ],
+    "maven": [
+      "#d5512f",
+      "#ff8c5b"
+    ],
+    "mcp": [
+      "#693acf",
+      "#9d6afb"
+    ],
+    "nextjs": [
+      "#3f3f46",
+      "#e4e4e7"
+    ],
+    "nim": [
+      "#b89300",
+      "#ffd452"
+    ],
+    "nix": [
+      "#1a85d4",
+      "#69b1ff"
+    ],
+    "notebook": [
+      "#d47628",
+      "#ffa359"
+    ],
+    "npm": [
+      "#d52c36",
+      "#ff6762"
+    ],
+    "objectivec": [
+      "#1a85d4",
+      "#69b1ff"
+    ],
+    "ocaml": [
+      "#d47628",
+      "#ffa359"
+    ],
+    "odin": [
+      "#1a85d4",
+      "#69b1ff"
+    ],
+    "oxc": [
+      "#16873a",
+      "#5ecc71"
+    ],
+    "pdf": [
+      "#d52c36",
+      "#ff6762"
+    ],
+    "perl": [
+      "#1a85d4",
+      "#69b1ff"
+    ],
+    "php": [
+      "#693acf",
+      "#9d6afb"
+    ],
+    "pnpm": [
+      "#d47628",
+      "#ffa359"
+    ],
+    "postcss": [
+      "#d52c36",
+      "#ff6762"
+    ],
+    "powershell": [
+      "#1a85d4",
+      "#69b1ff"
+    ],
+    "presentation": [
+      "#d47628",
+      "#ffa359"
+    ],
+    "prettier": [
+      "#178d96",
+      "#64d1db"
+    ],
+    "prisma": [
+      "#3f3f46",
+      "#e4e4e7"
+    ],
+    "purescript": [
+      "#3f3f46",
+      "#e4e4e7"
+    ],
+    "python": [
+      "#1a85d4",
+      "#69b1ff"
+    ],
+    "r": [
+      "#1a85d4",
+      "#69b1ff"
+    ],
+    "racket": [
+      "#d52c36",
+      "#ff6762"
+    ],
+    "react": [
+      "#1ca1c7",
+      "#68cdf2"
+    ],
+    "reason": [
+      "#d52c36",
+      "#ff6762"
+    ],
+    "rescript": [
+      "#d52c36",
+      "#ff6762"
+    ],
+    "rss": [
+      "#d47628",
+      "#ffa359"
+    ],
+    "ruby": [
+      "#d52c36",
+      "#ff6762"
+    ],
+    "rust": [
+      "#d47628",
+      "#ffa359"
+    ],
+    "sass": [
+      "#d32a61",
+      "#ff678d"
+    ],
+    "scala": [
+      "#d52c36",
+      "#ff6762"
+    ],
+    "solidity": [
+      "#71717a",
+      "#a1a1aa"
+    ],
+    "stylelint": [
+      "#1a85d4",
+      "#69b1ff"
+    ],
+    "svelte": [
+      "#d52c36",
+      "#ff6762"
+    ],
+    "svg": [
+      "#d47628",
+      "#ffa359"
+    ],
+    "svgo": [
+      "#16873a",
+      "#5ecc71"
+    ],
+    "swift": [
+      "#d47628",
+      "#ffa359"
+    ],
+    "table": [
+      "#178d96",
+      "#64d1db"
+    ],
+    "tailwind": [
+      "#1ca1c7",
+      "#68cdf2"
+    ],
+    "terraform": [
+      "#693acf",
+      "#9d6afb"
+    ],
+    "tex": [
+      "#178d96",
+      "#64d1db"
+    ],
+    "text": [
+      "#71717a",
+      "#a1a1aa"
+    ],
+    "toml": [
+      "#956b4f",
+      "#c3987b"
+    ],
+    "typescript": [
+      "#1a85d4",
+      "#69b1ff"
+    ],
+    "typst": [
+      "#1ca1c7",
+      "#68cdf2"
+    ],
+    "vb": [
+      "#1a85d4",
+      "#69b1ff"
+    ],
+    "video": [
+      "#d52c36",
+      "#ff6762"
+    ],
+    "vim": [
+      "#16873a",
+      "#5ecc71"
+    ],
+    "vite": [
+      "#a631be",
+      "#d568ea"
+    ],
+    "vscode": [
+      "#1a85d4",
+      "#69b1ff"
+    ],
+    "vue": [
+      "#16873a",
+      "#5ecc71"
+    ],
+    "wasm": [
+      "#693acf",
+      "#9d6afb"
+    ],
+    "webpack": [
+      "#1a85d4",
+      "#69b1ff"
+    ],
+    "yarn": [
+      "#1a85d4",
+      "#69b1ff"
+    ],
+    "yml": [
+      "#d52c36",
+      "#ff6762"
+    ],
+    "zig": [
+      "#d47628",
+      "#ffa359"
+    ],
+    "zip": [
+      "#d47628",
+      "#ffa359"
+    ],
+    "zsh": [
+      "#16873a",
+      "#5ecc71"
+    ]
+  },
+  "names": {
+    "package.json": "npm",
+    "package-lock.json": "npm",
+    "npm-shrinkwrap.json": "npm",
+    ".npmrc": "npm",
+    ".npmignore": "npm",
+    "bun.lock": "bun",
+    "bun.lockb": "bun",
+    "bunfig.toml": "bun",
+    "yarn.lock": "yarn",
+    "pnpm-lock.yaml": "pnpm",
+    "cargo.lock": "lock",
+    "gemfile.lock": "lock",
+    "poetry.lock": "lock",
+    "composer.lock": "lock",
+    "pipfile.lock": "lock",
+    "flake.lock": "nix",
+    "deno.lock": "lock",
+    "uv.lock": "lock",
+    "pnpm-workspace.yaml": "pnpm",
+    "dockerfile": "docker",
+    "containerfile": "docker",
+    ".dockerignore": "docker",
+    "compose.yml": "docker",
+    "compose.yaml": "docker",
+    ".gitignore": "git",
+    ".gitattributes": "git",
+    ".gitmodules": "git",
+    ".gitkeep": "git",
+    ".mailmap": "git",
+    ".git-blame-ignore-revs": "git",
+    ".eslintrc": "eslint",
+    ".eslintignore": "eslint",
+    ".prettierrc": "prettier",
+    ".prettierignore": "prettier",
+    ".browserslistrc": "browserslist",
+    ".babelrc": "babel",
+    ".stylelintrc": "stylelint",
+    ".stylelintignore": "stylelint",
+    ".oxlintrc.json": "oxc",
+    ".oxfmtrc.json": "oxc",
+    ".mcp.json": "mcp",
+    "readme.md": "markdown",
+    "agents.md": "markdown",
+    "claude.md": "claude",
+    "claude.local.md": "claude",
+    "go.mod": "go",
+    "go.sum": "go",
+    "go.work": "go",
+    "cargo.toml": "rust",
+    "rust-toolchain": "rust",
+    "rust-toolchain.toml": "rust",
+    "pyproject.toml": "python",
+    "pipfile": "python",
+    ".python-version": "python",
+    "gemfile": "ruby",
+    "rakefile": "ruby",
+    ".ruby-version": "ruby",
+    "composer.json": "php",
+    "pubspec.yaml": "dart",
+    "mix.exs": "elixir",
+    "build.gradle": "gradle",
+    "build.gradle.kts": "gradle",
+    "settings.gradle": "gradle",
+    "settings.gradle.kts": "gradle",
+    "pom.xml": "maven",
+    "makefile": "build",
+    "gnumakefile": "build",
+    "justfile": "build",
+    "cmakelists.txt": "cmake",
+    "meson.build": "build",
+    "build": "build",
+    "build.bazel": "build",
+    "workspace": "build",
+    "procfile": "config",
+    ".editorconfig": "config",
+    ".nvmrc": "config",
+    ".node-version": "config",
+    ".tool-versions": "config",
+    ".envrc": "key",
+    "license": "license",
+    "licence": "license",
+    "copying": "license",
+    "notice": "license",
+    "unlicense": "license",
+    ".zshrc": "zsh",
+    ".zprofile": "zsh",
+    ".bashrc": "bash",
+    ".bash_profile": "bash",
+    ".profile": "bash",
+    "id_rsa": "key",
+    "id_ed25519": "key",
+    "id_ecdsa": "key",
+    "known_hosts": "key",
+    "authorized_keys": "key",
+    ".yarnrc": "yarn",
+    ".yarnrc.yml": "yarn",
+    ".pnpmfile.cjs": "pnpm",
+    "flake.nix": "nix",
+    "default.nix": "nix",
+    "shell.nix": "nix",
+    "gradlew": "gradle",
+    "gradlew.bat": "gradle",
+    "gradle.properties": "gradle",
+    "mvnw": "maven",
+    "mvnw.cmd": "maven",
+    "cmakepresets.json": "cmake",
+    ".zshenv": "zsh",
+    ".zlogin": "zsh",
+    ".emacs": "emacs",
+    "gleam.toml": "gleam",
+    "shard.yml": "crystal",
+    "rescript.json": "rescript",
+    "bsconfig.json": "rescript",
+    "spago.dhall": "purescript",
+    "spago.yaml": "purescript",
+    "schema.prisma": "prisma",
+    "typst.toml": "typst"
+  },
+  "prefixes": [
+    [
+      "tsconfig",
+      "typescript"
+    ],
+    [
+      "jsconfig",
+      "javascript"
+    ],
+    [
+      "vite.config",
+      "vite"
+    ],
+    [
+      "vitest.config",
+      "vite"
+    ],
+    [
+      "vitest.workspace",
+      "vite"
+    ],
+    [
+      "tailwind.config",
+      "tailwind"
+    ],
+    [
+      "next.config",
+      "nextjs"
+    ],
+    [
+      "webpack.config",
+      "webpack"
+    ],
+    [
+      "eslint.config",
+      "eslint"
+    ],
+    [
+      ".eslintrc",
+      "eslint"
+    ],
+    [
+      "prettier.config",
+      "prettier"
+    ],
+    [
+      ".prettierrc",
+      "prettier"
+    ],
+    [
+      "biome",
+      "biome"
+    ],
+    [
+      "babel.config",
+      "babel"
+    ],
+    [
+      ".babelrc",
+      "babel"
+    ],
+    [
+      "postcss.config",
+      "postcss"
+    ],
+    [
+      "stylelint.config",
+      "stylelint"
+    ],
+    [
+      ".stylelintrc",
+      "stylelint"
+    ],
+    [
+      "svgo.config",
+      "svgo"
+    ],
+    [
+      "astro.config",
+      "astro"
+    ],
+    [
+      "svelte.config",
+      "svelte"
+    ],
+    [
+      "dockerfile",
+      "docker"
+    ],
+    [
+      "containerfile",
+      "docker"
+    ],
+    [
+      "docker-compose",
+      "docker"
+    ],
+    [
+      ".env",
+      "dotenv"
+    ],
+    [
+      "license",
+      "license"
+    ],
+    [
+      "licence",
+      "license"
+    ],
+    [
+      "copying",
+      "license"
+    ],
+    [
+      "requirements",
+      "python"
+    ],
+    [
+      "makefile",
+      "build"
+    ]
+  ],
+  "extensions": {
+    "astro": "astro",
+    "js": "javascript",
+    "cjs": "javascript",
+    "mjs": "javascript",
+    "es6": "javascript",
+    "jsx": "react",
+    "ts": "typescript",
+    "cts": "typescript",
+    "mts": "typescript",
+    "tsx": "react",
+    "vue": "vue",
+    "svelte": "svelte",
+    "html": "html",
+    "htm": "html",
+    "xhtml": "html",
+    "hbs": "html",
+    "handlebars": "html",
+    "mustache": "html",
+    "ejs": "html",
+    "pug": "html",
+    "jade": "html",
+    "njk": "html",
+    "liquid": "html",
+    "twig": "html",
+    "jinja": "html",
+    "jinja2": "html",
+    "j2": "html",
+    "erb": "ruby",
+    "css": "css",
+    "less": "css",
+    "styl": "css",
+    "stylus": "css",
+    "pcss": "postcss",
+    "postcss": "postcss",
+    "scss": "sass",
+    "sass": "sass",
+    "wasm": "wasm",
+    "wat": "wasm",
+    "graphql": "graphql",
+    "graphqls": "graphql",
+    "gql": "graphql",
+    "http": "globe",
+    "rest": "globe",
+    "url": "globe",
+    "webloc": "globe",
+    "bash": "bash",
+    "sh": "bash",
+    "zsh": "zsh",
+    "fish": "bash",
+    "ksh": "bash",
+    "ps1": "powershell",
+    "psm1": "powershell",
+    "psd1": "powershell",
+    "bat": "bash",
+    "cmd": "bash",
+    "command": "bash",
+    "c": "c",
+    "h": "c",
+    "cc": "cpp",
+    "cpp": "cpp",
+    "c++": "cpp",
+    "cxx": "cpp",
+    "hh": "cpp",
+    "hpp": "cpp",
+    "hxx": "cpp",
+    "ino": "arduino",
+    "m": "objectivec",
+    "mm": "objectivec",
+    "cs": "csharp",
+    "csx": "csharp",
+    "csproj": "csharp",
+    "sln": "csharp",
+    "fs": "fsharp",
+    "fsi": "fsharp",
+    "fsx": "fsharp",
+    "fsproj": "fsharp",
+    "vb": "vb",
+    "vbs": "vb",
+    "vbproj": "vb",
+    "go": "go",
+    "rs": "rust",
+    "zig": "zig",
+    "swift": "swift",
+    "java": "java",
+    "class": "java",
+    "jsp": "java",
+    "kt": "kotlin",
+    "kts": "kotlin",
+    "scala": "scala",
+    "sc": "scala",
+    "sbt": "scala",
+    "groovy": "groovy",
+    "gvy": "groovy",
+    "gradle": "gradle",
+    "py": "python",
+    "pyw": "python",
+    "pyi": "python",
+    "pyx": "python",
+    "ipynb": "notebook",
+    "rb": "ruby",
+    "rake": "ruby",
+    "gemspec": "ruby",
+    "php": "php",
+    "phtml": "php",
+    "pl": "perl",
+    "pm": "perl",
+    "pod": "perl",
+    "lua": "lua",
+    "luau": "lua",
+    "r": "r",
+    "rmd": "r",
+    "dart": "dart",
+    "ex": "elixir",
+    "exs": "elixir",
+    "heex": "elixir",
+    "eex": "elixir",
+    "erl": "erlang",
+    "hrl": "erlang",
+    "hs": "haskell",
+    "lhs": "haskell",
+    "cabal": "haskell",
+    "ml": "ocaml",
+    "mli": "ocaml",
+    "clj": "clojure",
+    "cljs": "clojure",
+    "cljc": "clojure",
+    "edn": "clojure",
+    "elm": "elm",
+    "nim": "nim",
+    "nims": "nim",
+    "nimble": "nim",
+    "jl": "julia",
+    "sol": "solidity",
+    "vim": "vim",
+    "vimrc": "vim",
+    "proto": "code",
+    "thrift": "code",
+    "asm": "code",
+    "s": "code",
+    "lisp": "lisp",
+    "el": "emacs",
+    "scm": "code",
+    "rkt": "racket",
+    "cr": "crystal",
+    "d": "code",
+    "v": "code",
+    "sv": "code",
+    "vhd": "code",
+    "nix": "nix",
+    "json": "json",
+    "jsonc": "json",
+    "jsonl": "json",
+    "json5": "json",
+    "ndjson": "json",
+    "geojson": "json",
+    "webmanifest": "json",
+    "map": "json",
+    "har": "json",
+    "yaml": "yml",
+    "yml": "yml",
+    "toml": "toml",
+    "ini": "config",
+    "cfg": "config",
+    "conf": "config",
+    "config": "config",
+    "properties": "config",
+    "plist": "config",
+    "editorconfig": "config",
+    "xml": "code",
+    "xsd": "code",
+    "xsl": "code",
+    "xslt": "code",
+    "rss": "rss",
+    "atom": "rss",
+    "code-workspace": "vscode",
+    "vsix": "vscode",
+    "tf": "terraform",
+    "tfvars": "terraform",
+    "tfstate": "terraform",
+    "hcl": "terraform",
+    "dockerfile": "docker",
+    "db": "database",
+    "sql": "database",
+    "sqlite": "database",
+    "sqlite3": "database",
+    "db3": "database",
+    "prisma": "prisma",
+    "dump": "database",
+    "parquet": "database",
+    "csv": "table",
+    "tsv": "table",
+    "xls": "table",
+    "xlsx": "table",
+    "ods": "table",
+    "numbers": "table",
+    "lock": "lock",
+    "env": "dotenv",
+    "pem": "key",
+    "key": "key",
+    "pub": "key",
+    "crt": "key",
+    "cer": "key",
+    "csr": "key",
+    "der": "key",
+    "p12": "key",
+    "pfx": "key",
+    "jks": "key",
+    "keystore": "key",
+    "gpg": "key",
+    "asc": "key",
+    "sig": "key",
+    "mk": "build",
+    "mak": "build",
+    "cmake": "cmake",
+    "ninja": "build",
+    "bazel": "build",
+    "bzl": "build",
+    "md": "markdown",
+    "mdx": "markdown",
+    "markdown": "markdown",
+    "mdc": "markdown",
+    "txt": "text",
+    "text": "text",
+    "log": "text",
+    "out": "text",
+    "rst": "text",
+    "adoc": "text",
+    "asciidoc": "text",
+    "org": "text",
+    "nfo": "text",
+    "srt": "text",
+    "vtt": "text",
+    "tex": "tex",
+    "ltx": "tex",
+    "sty": "tex",
+    "cls": "tex",
+    "bib": "tex",
+    "pdf": "pdf",
+    "doc": "document",
+    "docx": "document",
+    "odt": "document",
+    "rtf": "document",
+    "pages": "document",
+    "epub": "document",
+    "ppt": "presentation",
+    "pptx": "presentation",
+    "odp": "presentation",
+    "patch": "diff",
+    "diff": "diff",
+    "rej": "diff",
+    "orig": "diff",
+    "png": "image",
+    "jpg": "image",
+    "jpeg": "image",
+    "jfif": "image",
+    "gif": "image",
+    "webp": "image",
+    "avif": "image",
+    "apng": "image",
+    "bmp": "image",
+    "tif": "image",
+    "tiff": "image",
+    "heic": "image",
+    "heif": "image",
+    "ico": "image",
+    "icns": "image",
+    "cur": "image",
+    "psd": "image",
+    "ai": "image",
+    "eps": "image",
+    "sketch": "image",
+    "fig": "image",
+    "xcf": "image",
+    "raw": "image",
+    "dng": "image",
+    "svg": "svg",
+    "mp3": "audio",
+    "wav": "audio",
+    "ogg": "audio",
+    "oga": "audio",
+    "flac": "audio",
+    "aac": "audio",
+    "m4a": "audio",
+    "opus": "audio",
+    "aif": "audio",
+    "aiff": "audio",
+    "wma": "audio",
+    "mid": "audio",
+    "midi": "audio",
+    "caf": "audio",
+    "mp4": "video",
+    "m4v": "video",
+    "mov": "video",
+    "webm": "video",
+    "mkv": "video",
+    "avi": "video",
+    "wmv": "video",
+    "flv": "video",
+    "mpg": "video",
+    "mpeg": "video",
+    "3gp": "video",
+    "ogv": "video",
+    "ttf": "font",
+    "otf": "font",
+    "woff": "font",
+    "woff2": "font",
+    "eot": "font",
+    "ttc": "font",
+    "zip": "zip",
+    "tar": "zip",
+    "gz": "zip",
+    "tgz": "zip",
+    "bz2": "zip",
+    "xz": "zip",
+    "zst": "zip",
+    "lz": "zip",
+    "lzma": "zip",
+    "rar": "zip",
+    "7z": "zip",
+    "jar": "zip",
+    "war": "zip",
+    "ear": "zip",
+    "aar": "zip",
+    "apk": "zip",
+    "ipa": "zip",
+    "dmg": "zip",
+    "iso": "zip",
+    "pkg": "zip",
+    "deb": "zip",
+    "rpm": "zip",
+    "asar": "zip",
+    "crx": "zip",
+    "xpi": "zip",
+    "whl": "zip",
+    "nupkg": "zip",
+    "ipp": "cpp",
+    "tpp": "cpp",
+    "mlx": "matlab",
+    "mat": "matlab",
+    "apl": "apl",
+    "scrbl": "racket",
+    "lsp": "lisp",
+    "cl": "lisp",
+    "asd": "lisp",
+    "elc": "emacs",
+    "coffee": "coffeescript",
+    "cson": "coffeescript",
+    "litcoffee": "coffeescript",
+    "purs": "purescript",
+    "res": "rescript",
+    "resi": "rescript",
+    "re": "reason",
+    "rei": "reason",
+    "gleam": "gleam",
+    "f": "fortran",
+    "for": "fortran",
+    "f77": "fortran",
+    "f90": "fortran",
+    "f95": "fortran",
+    "f03": "fortran",
+    "f08": "fortran",
+    "hx": "haxe",
+    "hxml": "haxe",
+    "odin": "odin",
+    "typ": "typst",
+    "pas": "delphi",
+    "dpr": "delphi",
+    "dpk": "delphi",
+    "lpr": "delphi",
+    "dfm": "delphi"
+  }
+}

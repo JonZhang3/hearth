@@ -1,0 +1,19 @@
+package main
+
+import "strings"
+
+// Only operations that may launch a local executable wait for the shell probe.
+func needsStartupPath(method string) bool {
+	switch method {
+	case "provider.list", "provider.applicationSettings.get", "provider.backgroundActivity.report", "provider.hostPower.update",
+		"provider.cancelCommitMessageGeneration", "git.unwatch":
+		return false
+	case "chat.branch.create", "chat.files.search", "chat.skills.list", "chat.mcp.status", "chat.thread.compact", "chat.turn.start", "chat.queue.action", "chat.manage", "nativeTerminal.attach",
+		"project.add", "project.create", "project.clone", "project.remove", "project.remove.inspect",
+		"project.refresh", "project.host.add", "project.host.bind", "project.host.sync", "project.host.unbind", "workspace.createOptions", "workspace.references.search",
+		"workspace.create", "workspace.remove", "workspace.remove.inspect", "workspace.detach", "workspace.detach.inspect", "workspace.update",
+		"sshConnection.connect", "script.discover", "files.renameEntry", "files.searchChatPaths":
+		return true
+	}
+	return strings.HasPrefix(method, "provider.") || strings.HasPrefix(method, "git.")
+}

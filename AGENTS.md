@@ -2,6 +2,17 @@
 
 TypeScript/Electron desktop coding-agent application.
 
+## Task Execution
+
+- For native migration, read [native-todo.md](docs/native-todo.md) sections 2–3 and the active item's evidence in [native-parity.md](docs/native-parity.md). Follow their execution and acceptance protocol; do not start goal mode.
+- Keep the user's entire requested module as the delivery scope. Internal steps, checkpoints and commits do not reduce that scope or end the task. Continue eligible work without asking the user to say "continue" again.
+- Complete one user flow end to end, including required UI, runtime and persistence dependencies; then verify it and continue within the requested scope. Return from dependency work to the owning acceptance criterion; do not expand into unrelated work or substitute simplified flows.
+- Freeze the active item's source-derived acceptance criteria before implementation. Verify the required behavior in Native against the original implementation. Checkboxes require evidence for the full criterion. Never weaken functional criteria to obtain completion.
+- Before a final response, inspect every remaining criterion in scope. If any non-deferred work can proceed, keep working. Partial progress, a successful build, elapsed effort or a commit is not a stop condition.
+- Stop only when the requested scope passes acceptance, the user pauses/redirects it, or all remaining work requires unavailable external input, permission or environment after reasonable alternatives are exhausted. Record the precise affected criteria, evidence, recovery action and next step; do not label implementation difficulty as an external blocker.
+- A user-authorized deferral applies only to the named criteria. Keep them unchecked and finish independent work; never infer permission from silence or skip dependent work that requires missing approval.
+- Keep one execution cursor in native-todo.md section 3 and criterion-linked evidence in native-parity.md. Resume from it after compaction without restarting completed checks; inspect evidence again when changes or regressions invalidate it. These instructions guide execution; they are not a mechanical guarantee of completion.
+
 ## Commands
 
 | Task      | Command                |

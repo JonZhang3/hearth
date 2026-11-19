@@ -1,0 +1,659 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"io"
+	"path"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/JonZhang3/hearth/apps/desktop-native/internal/icons"
+	"github.com/JonZhang3/hearth/apps/desktop-native/internal/runtimeclient"
+	u "github.com/JonZhang3/hearth/apps/desktop-native/internal/ui"
+	c "github.com/JonZhang3/hearth/internal/contracts"
+	core "github.com/JonZhang3/hearth/internal/core"
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/plugins/terminal"
+	"github.com/egoist/mygo/transfer"
+	n "github.com/egoist/mygo/ui"
+	"github.com/google/uuid"
+)
+
+type desktopTerminal struct {
+	workspaceID              string
+	tab                      *c.TerminalTab
+	term                     *terminal.Terminal
+	stream                   *terminalStream
+	menu                     u.ContextMenuState
+	menuLink                 string
+	linkTarget               c.NativeTerminalLink
+	hoverLink                terminalLinkHover
+	window                   *mygo.Window
+	cancel                   context.CancelFunc
+	font                     string
+	fontSize                 float32
+	appearance               *u.Theme
+	failure                  error
+	exited                   bool
+	exitCode                 int
+	agentKind, agentActivity string
+	agentTitle               string
+	returnedToShell          bool
+	title                    string
+}
+
+var terminalTitleSpinner = regexp.MustCompile(`^((?:π|Pi) )?[\x{2800}-\x{28ff}] *`)
+var claudeTerminalTitleMarker = regexp.MustCompile(`^[✳✴]\x{FE0F}?(?: |$)`)
+
+// updateTitle retains the last usable OSC title for the life of the pane.
+func (view *desktopTerminal) updateTitle(raw string) bool {
+	title := strings.Join(strings.FieldsFunc(raw, func(r rune) bool {
+		return r <= 0x1f || r == 0x7f || unicode.IsSpace(r)
+	}), " ")
+	title = strings.TrimSpace(terminalTitleSpinner.ReplaceAllString(title, "$1"))
+	units := 0
+	for i, r := range title {
+		units++
+		if r > 0xffff {
+			units++
+		}
+		if units > 128 {
+			title = title[:i]
+			break
+		}
+	}
+	if title == "" || title == view.title {
+		return false
+	}
+	view.title = title
+	return true
+}
+
+func (d *desktop) terminalDisplayTitle(tab *c.TerminalTab) string {
+	if tab.CustomTitle != nil {
+		if title := strings.TrimSpace(*tab.CustomTitle); title != "" {
+			return title
+		}
+	}
+	if view := d.terminals[tab.ID]; view != nil {
+		kind := d.terminalProviderKind(tab, view)
+		if kind == "opencode" {
+			// OpenCode also exposes in-TUI selections through its OSC title,
+			// including selections that emit no session event.
+			if current, ok := strings.CutPrefix(view.title, "OC | "); ok && current != "" {
+				prefix, truncated := strings.CutSuffix(current, "…")
+				if current != view.agentTitle && (!truncated || !strings.HasPrefix(view.agentTitle, prefix)) {
+					return current
+				}
+			}
+		}
+		if view.agentTitle != "" {
+			return view.agentTitle
+		}
+		if view.title != "" {
+			if kind == "claude" {
+				title := claudeTerminalTitleMarker.ReplaceAllString(view.title, "")
+				if title == "" {
+					return tab.Title
+				}
+				return title
+			}
+			if kind == "pi" {
+				if suffix, ok := strings.CutPrefix(view.title, "π - "); ok {
+					return "Pi - " + suffix
+				}
+				if view.title == "π" {
+					return "Pi"
+				}
+			}
+			return view.title
+		}
+	}
+	return tab.Title
+}
+
+// terminalStream reads one mirror frame at a time. Its dimensions are applied
+// before the frame enters Ghostty, including after a view changes size.
+type terminalStream struct {
+	client                   *runtimeclient.Client
+	ctx                      context.Context
+	cancel                   context.CancelFunc
+	input                    c.NativeTerminalRequest
+	ready                    chan struct{}
+	term                     *terminal.Terminal
+	frame                    []byte
+	exited                   bool
+	onExit                   func(int)
+	onAgent                  func(string, string, string, bool)
+	agentKind, agentActivity string
+	agentTitle               string
+	returnedToShell          bool
+	onError                  func(error)
+}
+
+func (s *terminalStream) request(method string, input c.NativeTerminalRequest, result any) error {
+	ctx, cancel := context.WithTimeout(s.ctx, 5*time.Second)
+	defer cancel()
+	return s.client.Request(ctx, "nativeTerminal."+method, input, result)
+}
+
+func (s *terminalStream) Read(p []byte) (int, error) {
+	select {
+	case <-s.ready:
+	case <-s.ctx.Done():
+		return 0, io.EOF
+	}
+	for len(s.frame) == 0 {
+		if s.exited || s.ctx.Err() != nil {
+			return 0, io.EOF
+		}
+		var frame c.NativeTerminalFrame
+		if err := s.request("frame", s.input, &frame); err != nil {
+			if s.ctx.Err() == nil {
+				s.onError(err)
+			}
+			return 0, err
+		}
+		s.term.ResizePixels(frame.Cols, frame.Rows, frame.CellWidth, frame.CellHeight)
+		s.frame, s.exited = frame.Data, frame.Exited
+		if s.agentKind != frame.AgentKind || s.agentActivity != frame.AgentActivity || s.agentTitle != frame.AgentTitle ||
+			s.returnedToShell != frame.ReturnedToShell {
+			s.agentKind, s.agentActivity = frame.AgentKind, frame.AgentActivity
+			s.agentTitle = frame.AgentTitle
+			s.returnedToShell = frame.ReturnedToShell
+			s.onAgent(frame.AgentKind, frame.AgentActivity, frame.AgentTitle, frame.ReturnedToShell)
+		}
+		if frame.Exited {
+			s.onExit(frame.ExitCode)
+		}
+		if len(s.frame) == 0 && !frame.Exited {
+			select {
+			case <-s.ctx.Done():
+				return 0, io.EOF
+			case <-time.After(35 * time.Millisecond):
+			}
+		}
+	}
+	count := copy(p, s.frame)
+	s.frame = s.frame[count:]
+	return count, nil
+}
+
+func (s *terminalStream) Write(p []byte) (int, error) {
+	written := 0
+	for len(p) > 0 {
+		size := min(len(p), 64*1024)
+		input := s.input
+		input.Data = p[:size]
+		if err := s.request("input", input, nil); err != nil {
+			return written, err
+		}
+		written += size
+		p = p[size:]
+	}
+	return written, nil
+}
+
+func (s *terminalStream) ResizePixels(cols, rows, cellWidth, cellHeight int) error {
+	input := s.input
+	input.Cols, input.Rows, input.CellWidth, input.CellHeight = cols, rows, cellWidth, cellHeight
+	return s.request("resize", input, nil)
+}
+
+func terminalColors(theme *terminal.Theme) *c.NativeTerminalColors {
+	rgb := func(color n.Color) [3]uint8 { return [3]uint8{color.R, color.G, color.B} }
+	colors := &c.NativeTerminalColors{
+		Background: rgb(theme.Background), Foreground: rgb(theme.Foreground), Cursor: rgb(theme.Cursor),
+	}
+	for i, color := range theme.Palette {
+		colors.Palette[i] = rgb(color)
+	}
+	return colors
+}
+
+func (s *terminalStream) UseTheme(theme *terminal.Theme) error {
+	input := s.input
+	input.Colors = terminalColors(theme)
+	return s.request("theme", input, nil)
+}
+
+func (s *terminalStream) Close() error {
+	s.cancel()
+	return nil
+}
+
+func (d *desktop) canCreateTerminal() bool {
+	return !d.terminalShutdownStarted && !d.terminalShutdownDone && d.terminalWorkspaceAvailable()
+}
+
+func (d *desktop) terminalWorkspaceAvailable() bool {
+	if d.data == nil || d.data.Session == nil {
+		return false
+	}
+	for _, project := range d.data.Projects {
+		for _, workspace := range project.Workspaces {
+			if workspace.ID != d.data.Session.WorkspaceID {
+				continue
+			}
+			if workspace.Availability == "unavailable" {
+				return false
+			}
+			if workspace.BindingID == nil {
+				return true
+			}
+			if project.HostBindings != nil {
+				for _, binding := range *project.HostBindings {
+					if binding.ID == *workspace.BindingID {
+						return binding.Host.Kind == "local"
+					}
+				}
+			}
+		}
+	}
+	return false
+}
+
+func (d *desktop) createTerminal() {
+	d.createTerminalAt(nil, d.tr.TerminalName(), c.TerminalCwd{Kind: "workspace"})
+}
+
+func (d *desktop) createProviderTerminal(instance, title string) {
+	d.createProviderTerminalInGroup(instance, title, "")
+}
+
+func (d *desktop) createProviderTerminalInGroup(instance, title, group string) {
+	d.createTerminalInGroup(&instance, title, c.TerminalCwd{Kind: "workspace"}, group)
+}
+
+func (d *desktop) createTerminalAt(instance *string, title string, cwd c.TerminalCwd) {
+	d.createTerminalInGroup(instance, title, cwd, "")
+}
+
+func (d *desktop) createTerminalInGroup(instance *string, title string, cwd c.TerminalCwd, group string) {
+	if d.busy || !d.canCreateTerminal() {
+		return
+	}
+	session := d.data.Session
+	paneID := uuid.NewString()
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	tab := &c.TerminalTab{
+		WorkspaceTabBase: c.WorkspaceTabBase{ID: uuid.NewString(), Kind: "terminal", Title: title, CreatedAt: now},
+		ActivePaneID:     paneID,
+		Layout:           c.TerminalLayoutNode{Kind: "leaf", PaneID: paneID},
+		Panes:            []c.TerminalPaneConfig{{ID: paneID, ProviderInstanceID: instance, Target: c.TerminalExecutionTarget{Kind: "local"}, Cwd: cwd, CreatedAt: now}},
+	}
+	var next *c.WorkspaceSession
+	var err error
+	if instance == nil {
+		next, err = core.InsertWorkspaceSidebarTab(session, tab)
+	} else {
+		next, err = core.InsertWorkspaceTab(session, tab, group)
+	}
+	if err != nil {
+		d.failure = err.Error()
+		return
+	}
+	d.saveChatWorkspace(next)
+}
+
+func (d *desktop) terminalContent(ctx *n.Context, workspace string, tab *c.TerminalTab) {
+	if len(tab.Panes) != 1 || tab.Layout.Kind != "leaf" {
+		n.Text(ctx, d.tr.WorkspaceErrorsTerminalTargetUnavailable())
+		return
+	}
+	if d.terminals == nil {
+		d.terminals = map[string]*desktopTerminal{}
+	}
+	view := d.terminals[tab.ID]
+	if view == nil {
+		if d.terminalShutdownStarted || d.terminalShutdownDone {
+			return
+		}
+		view = &desktopTerminal{workspaceID: workspace, tab: tab}
+		d.terminals[tab.ID] = view
+		d.attachTerminal(workspace, tab, view)
+	}
+	view.tab = tab
+	switch {
+	case view.failure != nil:
+		n.Column(ctx).Fill().Center().Gap(8).Children(func() {
+			n.Text(ctx, d.tr.UserError(view.failure, "workspaceErrors.terminalStartFailed"))
+			var failure *c.RuntimeError
+			if errors.As(view.failure, &failure) && failure.Code == "TERMINAL_SHELL_PROFILE_UNAVAILABLE" &&
+				d.theme.Button(ctx, u.ButtonOptions{Label: d.tr.CommonConfirm(), Variant: u.ButtonOutline, Size: "sm", Disabled: d.busy}).Clicked() {
+				d.resetTerminalShellProfile(workspace, tab)
+			}
+			if d.theme.Button(ctx, u.ButtonOptions{Label: d.tr.EditorRetryFile(), Variant: u.ButtonOutline, Size: "sm"}).Clicked() {
+				d.releaseTerminalView(tab.ID)
+				d.window.Invalidate()
+			}
+		})
+	case view.term == nil:
+		n.Text(ctx, d.tr.ChatLoading()).Padding(8)
+	case view.window != nil:
+		n.Column(ctx).Fill().Center().Children(func() {
+			if d.theme.Button(ctx, u.ButtonOptions{Label: d.tr.DetachedReturnToMain(), Variant: u.ButtonOutline}).Clicked() {
+				view.window.Close()
+			}
+		})
+	default:
+		font, size := d.theme.TerminalFont, d.theme.CodeFontSize
+		if view.font != font || view.fontSize != size {
+			view.term.SetFont(terminalFont(font, size))
+			view.font, view.fontSize = font, size
+		}
+		d.renderTerminalView(ctx, tab, view)
+	}
+}
+
+func (d *desktop) renderTerminalView(ctx *n.Context, tab *c.TerminalTab, view *desktopTerminal) {
+	n.Column(ctx).Fill().MinWidth(0).MinHeight(0).Children(func() {
+		terminal.ViewWithContextMenu(ctx.Key(tab.ID), view.term, func(trigger n.Element, commands terminal.ContextMenu) {
+			d.terminalMenu(ctx, trigger, tab, view, commands)
+		}).Grow(1).FillWidth().MinWidth(0).MinHeight(0).AutoFocus()
+		if view.exited {
+			n.Text(ctx, d.tr.ChatResponseExitCode()).Padding(4, 8)
+			n.Text(ctx, strconv.Itoa(view.exitCode)).Padding(0, 8, 4, 8)
+		}
+	})
+}
+
+func terminalFont(family string, size float32) terminal.Font {
+	return terminal.Font{Family: family, Size: size, Weight: 400, BoldWeight: 600, LineHeight: 1.05}
+}
+
+// Keep Hearth's terminal-specific ANSI defaults from terminal-theme.ts.
+var hearthTerminalLight = [16]string{
+	"#2e3436", "#cc0000", "#4e9a06", "#8e7700", "#3465a4", "#75507b", "#05727e", "#6a6a6a",
+	"#555753", "#ef2929", "#1b7a1b", "#6d5a00", "#204a87", "#ad7fa8", "#034b50", "#3d3d3d",
+}
+var hearthTerminalDark = [16]string{
+	"#1d1f21", "#cc6666", "#b5bd68", "#f0c674", "#81a2be", "#b294bb", "#8abeb7", "#c5c8c6",
+	"#666666", "#d54e53", "#b9ca4a", "#e7c547", "#7aa6da", "#c397d8", "#70c0b1", "#eaeaea",
+}
+
+func terminalTheme(app *u.Theme) *terminal.Theme {
+	tokens := app.Tokens
+	background := tokens.Color("background")
+	foreground := n.Hex(app.Appearance.Foreground)
+	theme := &terminal.Theme{
+		Background: background, Foreground: foreground,
+		Cursor: foreground, CursorText: background,
+		Selection: tokens.Color("selection"), SelectionInactive: tokens.Color("selection-inactive"),
+	}
+	if app.AppearanceSeries == "hearth" || app.AppearanceSeries == "" {
+		ansi := hearthTerminalLight
+		theme.SelectionText = n.Hex("#2e3434")
+		if tokens.Dark {
+			ansi = hearthTerminalDark
+			theme.SelectionText = n.Hex("#ffffff")
+		}
+		for i, color := range ansi {
+			theme.Palette[i] = n.Hex(color)
+		}
+	} else {
+		keys := [16]string{
+			"black", "red", "green", "yellow", "blue", "magenta", "cyan", "white",
+			"brightBlack", "brightRed", "brightGreen", "brightYellow", "brightBlue", "brightMagenta", "brightCyan", "brightWhite",
+		}
+		for i, key := range keys {
+			theme.Palette[i] = n.Hex(app.Appearance.ANSI[key])
+		}
+	}
+	return theme
+}
+
+func terminalMinimumContrast(theme *u.Theme) float32 {
+	if theme.Tokens.Dark {
+		return 1
+	}
+	return 4.5
+}
+
+func (view *desktopTerminal) applyAppearance(theme *u.Theme) {
+	if view.term != nil && view.appearance != theme {
+		view.term.SetTheme(terminalTheme(theme), nil)
+		view.term.SetMinimumContrast(terminalMinimumContrast(theme))
+		view.appearance = theme
+	}
+}
+
+func (d *desktop) attachTerminal(workspace string, tab *c.TerminalTab, view *desktopTerminal) {
+	ctx, cancel := context.WithCancel(context.Background())
+	view.cancel = cancel
+	input := c.NativeTerminalRequest{WorkspaceID: workspace, TabID: tab.ID, PaneID: tab.ActivePaneID, StreamID: uuid.NewString()}
+	client := d.client
+	s := &terminalStream{client: client, ctx: ctx, cancel: cancel, input: input, ready: make(chan struct{})}
+	view.stream = s
+	s.onError = func(err error) {
+		mygo.RunOnMain(func() {
+			var failure *c.RuntimeError
+			if errors.As(err, &failure) && failure.Code == "TERMINAL_RETIRED" && d.terminals[tab.ID] == view {
+				d.releaseTerminalView(tab.ID)
+				if d.data != nil && d.data.Session != nil && d.data.Session.WorkspaceID == workspace {
+					if next, _ := core.RemoveWorkspaceTabFromSession(d.data.Session, tab.ID); next != nil {
+						d.data.Session = next
+					}
+				}
+				d.window.Invalidate()
+				return
+			}
+			view.failure = err
+			d.window.Invalidate()
+		})
+	}
+	s.onAgent = func(kind, activity, title string, returnedToShell bool) {
+		mygo.RunOnMain(func() {
+			if ctx.Err() != nil || d.terminals[tab.ID] != view {
+				return
+			}
+			view.agentKind, view.agentActivity = kind, activity
+			view.agentTitle = title
+			view.returnedToShell = returnedToShell
+			if view.window != nil {
+				view.window.SetTitle(d.terminalDisplayTitle(view.tab))
+			}
+			d.window.Invalidate()
+		})
+	}
+	s.onExit = func(code int) {
+		mygo.RunOnMain(func() {
+			view.exited, view.exitCode = true, code
+			d.window.Invalidate()
+		})
+	}
+	appearance := d.theme
+	font, size := appearance.TerminalFont, appearance.CodeFontSize
+	theme := terminalTheme(appearance)
+	contrast := terminalMinimumContrast(appearance)
+	go func() {
+		attach := input
+		attach.Colors = terminalColors(theme)
+		err := s.request("attach", attach, nil)
+		if err == nil {
+			s.term, err = terminal.New(terminal.Options{
+				Conn: s, ResizeByConn: true, Theme: theme, MinimumContrast: contrast,
+				Font: terminalFont(font, size), Scrollback: c.NativeTerminalScrollbackBytes,
+				NoClipboardWrite: true, ImageLimit: -1, LegacyShiftEnter: true,
+				LinkAvailable:      func(link string) bool { return d.terminalLinkAvailable(view, link) },
+				OnLinkClick:        func(link string, event n.InputEvent) { d.clickTerminalLink(view, link, event) },
+				LinkClickModifiers: terminalLinkModifiers,
+				OnPaste:            func(data transfer.Data) bool { return d.pasteTerminalImage(s, data) },
+				OnTitle: func(title string) {
+					mygo.RunOnMain(func() {
+						if ctx.Err() != nil || d.terminals[tab.ID] != view || !view.updateTitle(title) {
+							return
+						}
+						if view.window != nil {
+							view.window.SetTitle(d.terminalDisplayTitle(view.tab))
+						}
+						d.window.Invalidate()
+					})
+				},
+				OnClear: func(terminal.Clear) bool {
+					go func() { _ = s.request("clear", input, nil) }()
+					return true
+				},
+			})
+		}
+		mygo.RunOnMain(func() {
+			if d.terminals[tab.ID] != view {
+				cancel()
+				if s.term != nil {
+					_ = s.term.Close()
+				}
+				return
+			}
+			view.term, view.failure = s.term, err
+			view.font, view.fontSize, view.appearance = font, size, appearance
+			if err != nil {
+				cancel()
+			} else {
+				close(s.ready)
+				view.applyAppearance(d.theme)
+			}
+			d.window.Invalidate()
+		})
+	}()
+}
+
+type terminalCloseState struct {
+	workspaceID, tabID string
+	processes          []c.NativeTerminalCloseProcess
+	targets            []c.NativeTerminalTarget
+	open               bool
+	dialog             u.DialogState
+}
+
+func (d *desktop) terminalCloseDialog(ctx *n.Context) {
+	state := &d.terminalClose
+	t, tr := d.theme, d.tr
+	title, description, confirm := tr.TerminalCloseTitle(), tr.TerminalCloseDescription(), tr.TerminalStopAndClose()
+	if len(state.targets) > 0 {
+		title, description, confirm = tr.ResourcesActionsTerminate(), tr.ResourcesActionsTerminateDescription(), tr.ResourcesActionsConfirm()
+	}
+	t.DialogContent(ctx, &state.dialog, &state.open, u.DialogOptions{Title: title, Description: description, CloseLabel: tr.CommonClose()}, func(n.Element) {
+		t.DialogHeader(ctx).Children(func() {
+			t.DialogTitle(ctx, title)
+			t.DialogDescription(ctx, description)
+		})
+		n.Column(ctx).Gap(8).Children(func() {
+			for _, process := range state.processes {
+				name := d.terminalCloseProcessName(state.workspaceID, state.tabID, process.ProcessName)
+				location := path.Base(strings.ReplaceAll(process.Cwd, "\\", "/"))
+				if location == "." || location == "/" {
+					location = process.Cwd
+				}
+				n.Text(ctx, tr.TerminalProcessLocation(name, location)).MinWidth(0).FontSize(t.UIFontSize).FontWeight(500).TextColor(t.Tokens.Color("foreground"))
+			}
+		})
+		t.DialogFooter(ctx).Children(func() {
+			if t.Button(ctx, u.ButtonOptions{Label: tr.CommonCancel(), Variant: u.ButtonOutline}).Clicked() {
+				state.open = false
+			}
+			if t.Button(ctx, u.ButtonOptions{Label: confirm, Variant: u.ButtonDestructive}).Clicked() {
+				state.open = false
+				if len(state.targets) > 0 {
+					d.terminateTerminalInventory(state.targets)
+				} else {
+					d.closeTerminalTab(state.workspaceID, state.tabID, true)
+				}
+			}
+		})
+	})
+}
+
+func (d *desktop) terminalCloseProcessName(workspace, id, name string) string {
+	if tab := d.terminalTab(workspace, id); tab != nil && terminalProviderInstance(tab) != nil {
+		return d.terminalDisplayTitle(tab)
+	}
+	if name == "" {
+		return d.tr.TerminalName()
+	}
+	return name
+}
+
+func (d *desktop) closeTerminalTab(workspaceID, id string, confirmed bool) {
+	if d.busy || d.terminalTab(workspaceID, id) == nil {
+		return
+	}
+	d.busy = true
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		var result c.NativeTerminalCloseResult
+		err := d.client.Request(ctx, "nativeTerminal.close", c.NativeTerminalRequest{WorkspaceID: workspaceID, TabID: id, ConfirmedRunningProcess: confirmed}, &result)
+		mygo.RunOnMain(func() {
+			d.busy = false
+			if err != nil {
+				d.failure = d.tr.UserError(err, "workspaceErrors.terminalUnavailable")
+			} else if len(result.Processes) > 0 {
+				d.terminalClose.targets = nil
+				d.terminalClose.workspaceID, d.terminalClose.tabID = workspaceID, id
+				d.terminalClose.processes, d.terminalClose.open = result.Processes, true
+			} else {
+				d.releaseTerminalView(id)
+				if session := d.data.Session; session != nil && session.WorkspaceID == workspaceID {
+					next, err := core.RemoveWorkspaceTabFromSession(session, id)
+					if err != nil {
+						d.failure = err.Error()
+					}
+					d.saveChatWorkspace(next)
+				}
+			}
+			d.window.Invalidate()
+		})
+	}()
+}
+
+func (d *desktop) terminalTab(workspace, id string) *c.TerminalTab {
+	if d.data != nil && d.data.Session != nil && d.data.Session.WorkspaceID == workspace {
+		for _, resource := range d.data.Session.Tabs {
+			if tab, ok := resource.(*c.TerminalTab); ok && tab.ID == id {
+				return tab
+			}
+		}
+		return nil
+	}
+	if view := d.terminals[id]; view != nil && view.workspaceID == workspace {
+		return view.tab
+	}
+	return nil
+}
+
+func (d *desktop) releaseTerminalView(id string) {
+	if view := d.terminals[id]; view != nil {
+		delete(d.terminals, id)
+		if view.tab != nil {
+			key := c.WorkspaceAgentSummary{Kind: "terminal", WorkspaceID: view.workspaceID, PaneID: view.tab.ActivePaneID}.Key()
+			delete(d.sidebarChatActions.menus, key)
+		}
+		if view.window != nil {
+			view.window.Close()
+		}
+		view.cancel()
+		if view.term != nil {
+			_ = view.term.Close()
+		}
+	}
+}
+
+func (d *desktop) terminalAgentTabIcon(ctx *n.Context, tab *c.TerminalTab) {
+	view := d.terminals[tab.ID]
+	if kind := d.terminalProviderKind(tab, view); kind != "" {
+		activity := ""
+		if view != nil {
+			activity = view.agentActivity
+		}
+		if activity == "" || activity == "unknown" {
+			activity = "idle"
+		}
+		d.agentStatusIcon(ctx.Key("terminal-agent:"+tab.ID), activity, kind, "ComputerTerminal01Icon")
+		return
+	}
+	n.Icon(ctx, icons.Get("ComputerTerminal01Icon", false)).Size(16, 16)
+}

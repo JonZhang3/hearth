@@ -1,0 +1,514 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"image"
+	"math"
+	"os"
+	"path"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/JonZhang3/hearth/apps/desktop-native/internal/fileicons"
+	"github.com/JonZhang3/hearth/apps/desktop-native/internal/icons"
+	u "github.com/JonZhang3/hearth/apps/desktop-native/internal/ui"
+	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/egoist/mygo"
+	n "github.com/egoist/mygo/ui"
+)
+
+type chatAttachmentPreview struct {
+	open              bool
+	dialog            u.DialogState
+	thread            string
+	item              c.ChatAttachment
+	image             n.ImageSource
+	zoom, x, y        float32
+	dragX, dragY      float32
+	dragging, dragged bool
+}
+
+var chatAttachmentExtension = regexp.MustCompile(`(?i)^[a-z0-9]{1,12}$`)
+var chatAttachmentMIMELabels = map[string]string{
+	"application/json": "JSON", "application/pdf": "PDF", "application/xml": "XML", "application/zip": "ZIP",
+	"text/csv": "CSV", "text/html": "HTML", "text/markdown": "MD", "text/plain": "TXT",
+}
+
+func chatAttachmentType(item c.ChatAttachment) string {
+	if ext := path.Ext(item.Name); len(ext) > 1 && len(ext) < len(item.Name) && chatAttachmentExtension.MatchString(ext[1:]) {
+		return strings.ToUpper(ext[1:])
+	}
+	if label := chatAttachmentMIMELabels[strings.ToLower(item.MimeType)]; label != "" {
+		return label
+	}
+	return "FILE"
+}
+
+func (d *desktop) chatAttachments(ctx *n.Context, view *chatView, thread, content string, raw json.RawMessage, draft, editable bool, fallback ...string) {
+	var doc struct {
+		Images, Files []c.ChatAttachment
+		Contexts      []c.ChatFileContext
+	}
+	if len(raw) > 0 {
+		_ = json.Unmarshal(raw, &doc)
+	}
+	{
+		inline := chatInlineContextIDs(content, raw)
+		contexts := doc.Contexts[:0]
+		for _, item := range doc.Contexts {
+			if !inline[item.ID] {
+				contexts = append(contexts, item)
+			}
+		}
+		doc.Contexts = contexts
+	}
+	known := map[string]bool{}
+	annotationImages := map[string]bool{}
+	for _, item := range doc.Contexts {
+		if a := item.BrowserAnnotation; a != nil && a.ImageID != "" {
+			annotationImages[a.ImageID] = true
+		}
+	}
+	for _, item := range doc.Images {
+		known[item.Name] = true
+	}
+	for _, item := range doc.Files {
+		known[item.Name] = true
+	}
+	var names []string
+	for _, name := range fallback {
+		if !known[name] {
+			known[name] = true
+			names = append(names, name)
+		}
+	}
+	if len(doc.Images)+len(doc.Files)+len(doc.Contexts)+len(names) == 0 {
+		return
+	}
+	strip := n.ScrollHorizontal(ctx).Gap(8).MinWidth(0)
+	if draft {
+		strip.FillWidth().Padding(12, 12, 0, 12).AlignItems(n.Start)
+	} else {
+		strip.MaxWidthPercent(82).Padding(0, 0, 2, 0).AlignItems(n.End)
+	}
+	strip.Children(func() {
+		for _, name := range names {
+			t := d.theme
+			n.Row(ctx.Key(name)).Height(48).MaxWidth(256).Radius(10).Padding(0, 10).Gap(8).AlignItems(n.Center).
+				Background(t.Tokens.Color("well")).Border(1, t.Tokens.Color("edge")).Children(func() {
+				fileicons.Draw(ctx, name, t.Tokens.Dark).Size(16, 16).Shrink(0)
+				n.Text(ctx, name).SingleLine()
+			})
+		}
+		for _, item := range doc.Images {
+			if annotationImages[item.ID] {
+				continue
+			}
+			d.chatAttachmentImage(ctx.Key(item.ID), view, thread, item, draft, func(card n.Element) {
+				if editable {
+					d.chatAttachmentRemove(ctx, view, card, "images", item.ID, item.Name)
+				}
+			})
+		}
+		for _, item := range doc.Files {
+			d.chatAttachmentFile(ctx.Key(item.ID), view, item, draft, editable)
+		}
+		for _, item := range doc.Contexts {
+			if item.BrowserAnnotation != nil {
+				d.chatAnnotationAttachment(ctx.Key(item.ID), view, thread, item, doc.Images, draft, editable)
+			} else {
+				d.chatAttachmentContext(ctx.Key(item.ID), view, item, draft, editable)
+			}
+		}
+	})
+}
+
+func (d *desktop) chatAnnotationAttachment(ctx *n.Context, view *chatView, thread string, item c.ChatFileContext, images []c.ChatAttachment, draft, editable bool) {
+	t, tr := d.theme, d.tr
+	a := item.BrowserAnnotation
+	card := n.Row(ctx).Gap(8).Padding(8).AlignItems(n.Center).MaxWidth(364).Radius(10).
+		Background(t.Tokens.Color("well")).Border(1, t.Tokens.Color("edge"))
+	type editorState struct {
+		open    bool
+		comment string
+		dialog  u.DialogState
+	}
+	state := n.Local(card, "annotation-edit", func() editorState { return editorState{} })
+	card.Children(func() {
+		for _, image := range images {
+			if image.ID == a.ImageID {
+				d.chatAttachmentImage(ctx.Key(image.ID), view, thread, image, draft, func(n.Element) {})
+				break
+			}
+		}
+		n.Column(ctx).Gap(2).MinWidth(0).Children(func() {
+			n.Text(ctx, a.TargetLabel).Font(t.UIMonospaceFont).SingleLine()
+			if a.Comment != "" {
+				n.Text(ctx, a.Comment).SingleLine().TextColor(t.Tokens.Color("muted-foreground")).Tooltip(a.Comment)
+			}
+		})
+		if editable {
+			if t.Button(ctx, u.ButtonOptions{Label: tr.ChatComposerEditAnnotation(), Variant: u.ButtonGhost, Size: "icon-xs",
+				Children: func() { n.Icon(ctx, icons.Get("Edit02Icon", false)).Size(14, 14) }}).Clicked() {
+				state.open, state.comment = true, a.Comment
+			}
+			d.chatAttachmentRemove(ctx, view, card, "contexts", item.ID, item.Label)
+		}
+	})
+	editing := view.messageEdit.rendering
+	t.DialogContent(ctx, &state.dialog, &state.open, u.DialogOptions{
+		Title: tr.ChatComposerEditAnnotation(), CloseLabel: tr.ChatComposerCancelAnnotationEdit(),
+	}, func(n.Element) {
+		t.Textarea(ctx.Key("comment"), &state.comment, u.FieldOptions{Label: tr.ChatComposerEditAnnotation()}).
+			FillWidth().Lines(3, 9).MaxLength(16384).AutoFocus()
+		if t.Button(ctx, u.ButtonOptions{Label: tr.ChatComposerSaveAnnotationEdit(), Size: "sm"}).Clicked() {
+			d.updateChatAnnotation(view, editing, item.ID, state.comment)
+			state.open = false
+		}
+	})
+}
+
+func (d *desktop) updateChatAnnotation(view *chatView, editing bool, id, comment string) {
+	raw := view.draft.Snapshot().Document
+	if editing {
+		raw = view.messageEdit.draft.Document
+	}
+	fields := composerAttachmentDocument(raw)
+	var contexts []map[string]json.RawMessage
+	if json.Unmarshal(fields["contexts"], &contexts) != nil {
+		return
+	}
+	for _, item := range contexts {
+		var key string
+		_ = json.Unmarshal(item["id"], &key)
+		var annotation map[string]json.RawMessage
+		if key != id || json.Unmarshal(item["browserAnnotation"], &annotation) != nil || annotation == nil {
+			continue
+		}
+		comment = strings.TrimSpace(strings.Map(func(r rune) rune {
+			if r < 32 && r != '\n' || r == 127 {
+				return -1
+			}
+			return r
+		}, comment))
+		var base string
+		_ = json.Unmarshal(annotation["baseText"], &base)
+		annotation["comment"], _ = json.Marshal(comment)
+		item["browserAnnotation"], _ = json.Marshal(annotation)
+		item["text"], _ = json.Marshal(strings.TrimSuffix("Feedback: "+comment+"\n"+base, "\n"))
+		fields["contexts"], _ = json.Marshal(contexts)
+		raw, _ = json.Marshal(fields)
+		if editing {
+			view.messageEdit.draft.Document = raw
+			d.saveMessageEdit(view, false)
+		} else {
+			d.saveComposerDocument(view, view.input, raw)
+		}
+		return
+	}
+}
+
+func (d *desktop) chatAttachmentFile(ctx *n.Context, view *chatView, item c.ChatAttachment, draft, editable bool) {
+	t := d.theme
+	card := n.Row(ctx).Height(48).MaxWidth(288).Shrink(0).PaddingX(12).Gap(8).AlignItems(n.Center).
+		Radius(10).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("sunken")).Tooltip(item.Name)
+	iconSize := float32(16)
+	if draft {
+		w, _ := ctx.Size()
+		card.Height(64).Width(min(256, max(100, w-64))).Padding(0, 40, 0, 12).Background(t.Tokens.Color("well"))
+		iconSize = 20
+	}
+	card.Children(func() {
+		fileicons.Draw(ctx, item.Name, t.Tokens.Dark).Size(iconSize, iconSize)
+		label := n.Column(ctx).Gap(4).MinWidth(0).FontSize(t.UIFontSize - 2)
+		if draft {
+			label.Grow(1)
+		}
+		label.Children(func() {
+			n.Text(ctx, item.Name).SingleLine()
+			n.Text(ctx, chatAttachmentType(item)).SingleLine().FixedLineHeight(t.UIFontSize - 2).TextColor(t.Tokens.Color("muted-foreground"))
+		})
+		if editable {
+			d.chatAttachmentRemove(ctx, view, card, "files", item.ID, item.Name)
+		}
+	})
+}
+
+func (d *desktop) chatAttachmentContext(ctx *n.Context, view *chatView, item c.ChatFileContext, draft, editable bool) {
+	t := d.theme
+	card := n.Row(ctx).Height(48).MaxWidth(288).Shrink(0).PaddingX(12).Gap(8).AlignItems(n.Center).
+		Radius(10).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("sunken")).Tooltip(item.Label)
+	if draft {
+		card.Height(28).Radius(999).Gap(4).Padding(0, 4, 0, 10)
+	}
+	card.Children(func() {
+		if !draft {
+			switch {
+			case item.Kind == "file" && item.PathKind == "directory":
+				n.Icon(ctx, icons.Get("Folder01Icon", false)).Size(16, 16).Shrink(0)
+			case item.Kind == "file":
+				fileicons.Draw(ctx, item.Label, t.Tokens.Dark)
+			default:
+				n.Icon(ctx, icons.Get("Attachment01Icon", false)).Size(16, 16).Shrink(0)
+			}
+		}
+		n.Text(ctx, item.Label).MinWidth(0).SingleLine().FontSize(t.UIFontSize - 2)
+		if editable {
+			d.chatAttachmentRemove(ctx, view, card, "contexts", item.ID, item.Label)
+		}
+	})
+}
+
+func (d *desktop) chatAttachmentRemove(ctx *n.Context, view *chatView, card n.Element, key, id, name string) {
+	t := d.theme
+	variant := u.ButtonSecondary
+	if key == "contexts" {
+		variant = u.ButtonGhost
+	}
+	button := t.Button(ctx, u.ButtonOptions{Label: d.tr.ChatComposerRemove() + " " + name, Variant: variant, Size: "icon-xs", Children: func() {
+		n.Icon(ctx, icons.Get("Cancel01Icon", false)).Size(12, 12)
+	}}).Radius(999).Shrink(0)
+	if key != "contexts" {
+		target := float32(0)
+		if card.Hovered() || card.FocusWithin() {
+			target = 1
+		}
+		button.Absolute().Top(4).Right(4).HitTest(func(float32, float32, n.Rect) bool { return target > 0 }).
+			Opacity(button.AnimateTo("remove", target, n.Animation{Duration: 150 * time.Millisecond}))
+	}
+	if !button.Clicked() {
+		return
+	}
+	editing := view.messageEdit.draft.MessageID != "" && view.messageEdit.rendering
+	var rawDocument json.RawMessage
+	if editing {
+		rawDocument = view.messageEdit.draft.Document
+	} else {
+		rawDocument = view.draft.Snapshot().Document
+	}
+	doc := composerAttachmentDocument(rawDocument)
+	var entries []json.RawMessage
+	if json.Unmarshal(doc[key], &entries) != nil {
+		return
+	}
+	kept := make([]json.RawMessage, 0, len(entries))
+	annotationImage := ""
+	for _, entry := range entries {
+		var identity struct {
+			ID                string
+			BrowserAnnotation *c.ChatBrowserAnnotation
+		}
+		if json.Unmarshal(entry, &identity) != nil || identity.ID != id {
+			kept = append(kept, entry)
+		} else if key == "contexts" && identity.BrowserAnnotation != nil {
+			annotationImage = identity.BrowserAnnotation.ImageID
+		}
+	}
+	if len(kept) == len(entries) {
+		return
+	}
+	doc[key], _ = json.Marshal(kept)
+	if annotationImage != "" {
+		var contexts []c.ChatFileContext
+		_ = json.Unmarshal(doc["contexts"], &contexts)
+		used := false
+		for _, context := range contexts {
+			used = used || context.BrowserAnnotation != nil && context.BrowserAnnotation.ImageID == annotationImage
+		}
+		if !used {
+			var images []c.ChatAttachment
+			if json.Unmarshal(doc["images"], &images) == nil {
+				images = slices.DeleteFunc(images, func(image c.ChatAttachment) bool { return image.ID == annotationImage })
+				doc["images"], _ = json.Marshal(images)
+			}
+		}
+	}
+	raw, _ := json.Marshal(doc)
+	if editing {
+		view.messageEdit.draft.Document = raw
+		d.saveMessageEdit(view, false)
+		return
+	}
+	view.draft.Set(view.input, raw)
+	view.focusComposer = true
+	d.flushChat(view)
+}
+
+func (d *desktop) readChatAttachmentImage(workspace, thread string, item c.ChatAttachment) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	var data []byte
+	err := d.client.Request(ctx, "chat.attachments.readImage", c.ChatImageReadInput{ThreadID: thread, WorkspaceID: workspace, Image: item}, &data)
+	return data, err
+}
+
+func (d *desktop) chatAttachmentImage(ctx *n.Context, view *chatView, thread string, item c.ChatAttachment, draft bool, decoration func(n.Element)) {
+	t := d.theme
+	card := n.Box(ctx).Key(item.ID).Size(48, 48).Shrink(0)
+	type preview struct {
+		image     n.ImageSource
+		requested bool
+	}
+	state := n.Local(card, "image", func() preview { return preview{} })
+	if !state.requested && d.client != nil {
+		state.requested = true
+		workspace := view.workspaceID
+		go func() {
+			data, err := d.readChatAttachmentImage(workspace, thread, item)
+			if err != nil {
+				return
+			}
+			size, _, err := image.DecodeConfig(bytes.NewReader(data))
+			if err != nil || int64(size.Width)*int64(size.Height) > 24_000_000 {
+				return
+			}
+			bitmap, err := n.DecodeBitmap(data)
+			if err == nil {
+				mygo.RunOnMain(func() { state.image = bitmap; d.window.Invalidate() })
+			}
+		}()
+	}
+	if draft {
+		width := float32(112)
+		if w, h := n.ImageSize(state.image); w > 0 && h > 0 {
+			width = min(width, max(1, w*min(1, 64/h)))
+		}
+		card.Size(width, 64)
+	}
+	card.Children(func() {
+		frame := n.ButtonBase(ctx).Label(item.Name).Tooltip(item.Name).Disabled(state.image == nil).DimDisabled(false).
+			Fill().Center().Radius(10).Clip().Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("well"))
+		frame.Children(func() {
+			if state.image == nil {
+				n.Text(ctx, item.Name).MaxWidthPercent(100).SingleLine().PaddingX(4).FontSize(t.UIFontSize - 2).TextColor(t.Tokens.Color("muted-foreground"))
+			} else {
+				fit := n.Cover
+				if draft {
+					fit = n.ScaleDown
+				}
+				n.Image(ctx, state.image).Fill().Fit(fit).AccessHidden(true)
+			}
+		})
+		if frame.Clicked() && state.image != nil {
+			preview := &view.attachmentPreview
+			preview.open, preview.thread, preview.item, preview.image = true, thread, item, state.image
+			preview.zoom, preview.x, preview.y = 1, 0, 0
+			preview.dragging, preview.dragged = false, false
+		}
+		decoration(card)
+	})
+}
+
+func (d *desktop) chatAttachmentLightbox(ctx *n.Context, view *chatView) {
+	p, t, tr := &view.attachmentPreview, d.theme, d.tr
+	if !p.open {
+		p.image = nil
+		return
+	}
+	windowW, windowH := ctx.Size()
+	w, h := n.ImageSize(p.image)
+	scale := min(1, min(max(1, windowW-32)/max(1, w), max(1, windowH-32)/max(1, h)))
+	w, h = w*scale, h*scale
+	clamp := func() {
+		x, y := max(0, (w*p.zoom-windowW)/2), max(0, (h*p.zoom-windowH)/2)
+		p.x, p.y = max(-x, min(x, p.x)), max(-y, min(y, p.y))
+	}
+	adjust := func(by float32) { p.zoom = max(.25, min(8, p.zoom*by)); clamp() }
+	clamp()
+	t.DialogSurface(ctx, &p.dialog, &p.open, u.DialogOptions{Title: p.item.Name}, nil, func(panel n.Element) {
+		panel.Fill().Clip().Background(n.RGBA(10, 10, 10, .9))
+		stage := n.ButtonBase(ctx.Key("image-stage")).Fill().Center().Label(p.item.Name).FocusRing(false)
+		stage.HandleInput(func(event n.InputEvent) bool {
+			switch event.Kind {
+			case n.InputPointerDown:
+				p.dragged = false
+				if event.Button == 0 && p.zoom > 1 {
+					p.dragX, p.dragY, p.dragging = event.X, event.Y, true
+					return true
+				}
+			case n.InputPointerMove:
+				if p.dragging {
+					dx, dy := event.X-p.dragX, event.Y-p.dragY
+					p.x, p.y = p.x+dx, p.y+dy
+					p.dragX, p.dragY = event.X, event.Y
+					p.dragged = p.dragged || dx != 0 || dy != 0
+					clamp()
+					return true
+				}
+			case n.InputPointerUp:
+				if p.dragging {
+					p.dragging = false
+					if !p.dragged && !event.Canceled {
+						p.open = false
+					}
+					return true
+				}
+			case n.InputZoom:
+				adjust(event.Scale)
+				return true
+			case n.InputScroll:
+				if event.Mods&n.Ctrl != 0 {
+					adjust(float32(math.Exp(-float64(event.DY) * .01)))
+				} else {
+					p.x, p.y = p.x-event.DX, p.y-event.DY
+					clamp()
+				}
+				return true
+			}
+			return false
+		})
+		stage.Children(func() {
+			n.Image(ctx, p.image).Size(w, h).Shrink(0).Radius(10).Translate(p.x, p.y).Scale(p.zoom, p.zoom).AccessHidden(true)
+		})
+		if stage.Clicked() {
+			p.open = false
+		}
+		iconButton := func(label, icon string, disabled bool) n.Element {
+			return t.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "icon", Disabled: disabled, Children: func() {
+				n.Icon(ctx, icons.Get(icon, false)).Size(16, 16)
+			}}).Radius(999).TextColor(n.Hex("#171717"))
+		}
+		n.Row(ctx).Absolute().Top(16).Right(16).Gap(8).Children(func() {
+			if iconButton(tr.ChatImagePreviewDownload(), "Download01Icon", false).Background(n.Hex("#fafafa")).Clicked() {
+				thread, item := p.thread, p.item
+				go d.saveChatAttachmentImage(view.workspaceID, thread, item)
+			}
+			if iconButton(tr.ChatComposerClose(), "Cancel01Icon", false).Background(n.Hex("#fafafa")).Clicked() {
+				p.open = false
+			}
+		})
+		n.Row(ctx).Absolute().Bottom(24).LeftPercent(50).TranslatePercent(-50, 0).Padding(4).Gap(4).Radius(999).Background(n.Hex("#fafafa")).Children(func() {
+			if iconButton(tr.BrowserZoomOut(), "ZoomOutAreaIcon", p.zoom <= .25).Clicked() {
+				adjust(.8)
+			}
+			percentage := fmt.Sprintf("%.0f%%", p.zoom*100)
+			if t.Button(ctx, u.ButtonOptions{Label: tr.BrowserResetZoom() + " " + percentage, Variant: u.ButtonGhost, Children: func() {
+				n.Text(ctx, percentage).FontFeatures("tnum")
+			}}).MinWidth(64).Radius(999).TextColor(n.Hex("#171717")).Clicked() {
+				p.zoom, p.x, p.y = 1, 0, 0
+			}
+			if iconButton(tr.BrowserZoomIn(), "ZoomInAreaIcon", p.zoom >= 8).Clicked() {
+				adjust(1.25)
+			}
+		})
+	})
+}
+
+func (d *desktop) saveChatAttachmentImage(workspace, thread string, item c.ChatAttachment) {
+	data, err := d.readChatAttachmentImage(workspace, thread, item)
+	if err == nil {
+		var destination string
+		destination, err = mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: d.window, DefaultPath: item.Name})
+		if err == nil && destination != "" {
+			err = os.WriteFile(destination, data, 0600)
+		}
+	}
+	if err != nil {
+		mygo.RunOnMain(func() { d.toasts.Show(u.ToastError, d.tr.UserError(err, "userErrors.attachment"), u.ToastOptions{}) })
+	}
+}

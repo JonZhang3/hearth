@@ -1,0 +1,284 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log"
+	"path/filepath"
+	"strings"
+
+	r "github.com/JonZhang3/hearth/apps/desktop-native/internal/runtime"
+	c "github.com/JonZhang3/hearth/internal/contracts"
+)
+
+type runtimeRequests struct {
+	pathReady             <-chan struct{}
+	hooksReady            <-chan struct{}
+	probeContext          context.Context
+	commitGeneration      *r.SourceCommitGeneration
+	sourceControl         *r.SourceControlService
+	remoteHosts           *r.NativeRemoteHosts
+	fileHosts             *r.FileHostRouter
+	terminals             *r.NativeTerminalService
+	archives              *r.RemoteChatArchive
+	chats                 *r.ChatService
+	mcp                   *r.McpSettings
+	skills                *r.SkillCatalog
+	pluginCatalog         *r.BundledPluginCatalog
+	pluginSettings        *r.PluginSettings
+	websiteMetadata       *r.WebsiteMetadata
+	registry              *r.ProviderRegistryState
+	accountRemoval        *r.ProviderAccountRemoval
+	providerConfiguration r.NativeProviderConfiguration
+	providerRefresh       *r.ProviderRefreshService
+	maintenance           *r.NativeProviderMaintenance
+	providerSettings      *r.ProviderSettingsService
+	background            *r.ProviderBackgroundService
+	navigation            *r.AgentNavigation
+	bindings              *r.RemoteProjectBindings
+	projects              *r.ProjectAdder
+	snapshots             *r.SessionSnapshotStore
+	resources             *r.WorkspaceResources
+	storage               *r.SQLiteStorage
+	queue                 *r.KeyedOperationQueue
+	workspaceUpdates      *r.WorkspaceUpdateService
+	connectionService     *r.SSHConnectionService
+	targets               *r.SSHTargetManager
+	connections           *r.SSHConnectionManager
+	sidebar               *r.SidebarService
+	scripts               *r.ScriptService
+	removal               *r.ProjectRemoval
+	home                  string
+	events                *r.RuntimeEventBus
+	sessions              *r.SessionService
+}
+
+func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any, error) {
+	if err := rpc.waitUntilReady(ctx, request.Method); err != nil {
+		return nil, err
+	}
+	if request.Method == "provider.generateCommitMessage" || request.Method == "provider.cancelCommitMessageGeneration" {
+		return rpc.commitGeneration.Handle(ctx, request)
+	}
+	if c.IsSourceControlMethod(request.Method) {
+		return rpc.sourceControl.HandleHost(ctx, request, rpc.remoteHosts.Relay)
+	}
+	if strings.HasPrefix(request.Method, "files.") || (request.Method == "git.decorations" || request.Method == "git.watch" || request.Method == "git.unwatch") {
+		return rpc.fileHosts.Handle(ctx, request)
+	}
+	if strings.HasPrefix(request.Method, "nativeTerminal.") {
+		return rpc.terminals.Handle(ctx, request)
+	}
+	if strings.HasPrefix(request.Method, "chat.") {
+		if result, handled, err := rpc.archives.Handle(ctx, request); handled || err != nil {
+			return result, err
+		}
+		return rpc.chats.Handle(ctx, request)
+	}
+	if strings.HasPrefix(request.Method, "provider.mcp.") {
+		return rpc.mcp.Handle(ctx, request)
+	}
+	switch request.Method {
+	case "provider.skills.list", "provider.skills.read", "provider.skills.resolveNativeTarget", "provider.skills.setEnabled":
+		return rpc.skills.Handle(ctx, request)
+	case "plugins.list":
+		return rpc.pluginCatalog.List(ctx, rpc.pluginSettings.Policy()), nil
+	case "plugins.setEnabled":
+		var input struct {
+			ID      string `json:"pluginId"`
+			Enabled *bool
+		}
+		if json.Unmarshal(request.Params, &input) != nil || input.ID == "" || input.Enabled == nil {
+			return nil, &c.RuntimeError{Code: "INVALID_REQUEST", Message: "Invalid plugin request."}
+		}
+		return rpc.pluginSettings.SetEnabled(ctx, input.ID, *input.Enabled)
+	case "website.title", "website.favicon":
+		return rpc.websiteMetadata.Handle(ctx, request)
+	case "provider.list":
+		if _, err := c.ParseProviderListRequest(request.Params); err != nil {
+			return nil, err
+		}
+		return rpc.registry.ListNativeSettings()
+	case "provider.accounts.remove":
+		return rpc.accountRemoval.Handle(request)
+	case "provider.delete":
+		return rpc.providerConfiguration.Delete(request)
+	case "provider.update":
+		return rpc.providerConfiguration.Update(rpc.probeContext, request)
+	case "provider.refresh":
+		return rpc.providerRefresh.Handle(ctx, request)
+	case "provider.maintenance.prepare", "provider.maintenance.execute":
+		return rpc.maintenance.Handle(ctx, request)
+	case "provider.applicationSettings.get", "provider.applicationSettings.update":
+		return rpc.providerSettings.Handle(ctx, request)
+	case "provider.backgroundActivity.report", "provider.hostPower.update":
+		return rpc.background.Handle(ctx, request)
+	case "workspaceSession.agentHistory":
+		var input c.AgentHistoryRead
+		if err := json.Unmarshal(request.Params, &input); err != nil {
+			return nil, err
+		}
+		return rpc.archives.ReadHistory(ctx, rpc.navigation, input)
+	case "workspaceSession.agentSnapshot":
+		return rpc.navigation.Snapshot()
+	case "workspace.createOptions", "workspace.references.search", "workspace.create":
+		return rpc.bindings.HandleWorkspaceCreation(ctx, request, rpc.projects)
+	case "workspace.detach.inspect", "workspace.detach":
+		var input c.WorkspaceRemoveInput
+		if err := json.Unmarshal(request.Params, &input); err != nil {
+			return nil, err
+		}
+		commit := request.Method == "workspace.detach"
+		result, err := rpc.bindings.HandleWorkspaceDetach(ctx, input.WorkspaceID, commit)
+		if err == nil && commit {
+			rpc.navigation.ForgetWorkspace(input.WorkspaceID)
+		}
+		return result, err
+	case "workspace.remove.inspect", "workspace.remove":
+		var input c.WorkspaceRemoveInput
+		if err := json.Unmarshal(request.Params, &input); err != nil {
+			return nil, err
+		}
+		if request.Method == "workspace.remove.inspect" {
+			return rpc.projects.InspectWorkspaceRemoval(ctx, input.WorkspaceID, rpc.snapshots, rpc.resources)
+		}
+		w, err := rpc.storage.GetWorkspace(input.WorkspaceID)
+		if err != nil {
+			return nil, err
+		}
+		if w == nil {
+			return nil, &c.RuntimeError{Code: "WORKSPACE_NOT_FOUND", Message: "The Workspace does not exist."}
+		}
+		return rpc.queue.Run(w.ProjectID, func() (any, error) {
+			result, err := rpc.projects.RemoveWorkspace(ctx, input, rpc.snapshots, rpc.resources)
+			if err == nil {
+				rpc.navigation.ForgetWorkspace(input.WorkspaceID)
+			}
+			return result, err
+		})
+	case "workspace.update":
+		return rpc.workspaceUpdates.Handle(ctx, request)
+	case "sshConnection.connect":
+		return rpc.connectionService.Handle(ctx, request)
+	case "project.host.add":
+		input, err := c.ParseRemoteProjectAddInput(request.Params)
+		if err != nil {
+			return nil, err
+		}
+		return rpc.bindings.Add(ctx, *input)
+	case "project.host.bind":
+		input, err := c.ParseProjectHostBindInput(request.Params)
+		if err != nil {
+			return nil, err
+		}
+		return rpc.bindings.Bind(ctx, *input)
+	case "project.host.sync", "project.host.unbind":
+		id, err := c.ParseProjectBindingIDInput(request.Params)
+		if err != nil {
+			return nil, err
+		}
+		if request.Method == "project.host.sync" {
+			return rpc.bindings.Sync(ctx, id)
+		}
+		return rpc.bindings.UnbindProject(ctx, id)
+
+	case "sshTarget.add":
+		input, err := c.ParseSSHTargetParams(request.Method, request.Params)
+		if err != nil {
+			return nil, err
+		}
+		return rpc.targets.Add(input.Target)
+	case "sshTarget.list":
+		if err := c.ParseEmptySessionInput(request.Params); err != nil {
+			return nil, err
+		}
+		return rpc.targets.List()
+	case "sshConnection.list":
+		if err := c.ParseEmptySessionInput(request.Params); err != nil {
+			return nil, err
+		}
+		return rpc.connections.List(), nil
+	case "sshConnection.prompts":
+		if err := c.ParseEmptySessionInput(request.Params); err != nil {
+			return nil, err
+		}
+		return rpc.connections.ListPrompts(), nil
+	case "sshConnection.answer":
+		input, err := c.ParseSSHPromptAnswer(request.Params)
+		if err != nil {
+			return nil, err
+		}
+		return nil, rpc.connections.Answer(input)
+	case "sshConnection.disconnect":
+		id, err := c.ParseSSHConnectionID(request.Params)
+		if err != nil {
+			return nil, err
+		}
+		rpc.connections.Disconnect(id)
+		return nil, nil
+
+	case "sidebar.get", "sidebar.pin", "sidebar.move":
+		return rpc.sidebar.Handle(request)
+	case "script.list", "script.create", "script.createMany", "script.discover":
+		return rpc.scripts.Handle(ctx, request)
+	case "project.remove.inspect", "project.remove":
+		return rpc.removal.Handle(ctx, request)
+	case "project.icon.read":
+		var input struct {
+			ProjectID string `json:"projectId"`
+		}
+		if err := json.Unmarshal(request.Params, &input); err != nil {
+			return nil, err
+		}
+		return rpc.projects.ReadProjectIcon(ctx, input.ProjectID)
+	case "project.update":
+		input, err := c.ParseProjectUpdateInput(request.Params)
+		if err != nil {
+			return nil, err
+		}
+		return rpc.storage.UpdateProjectPresentation(*input)
+	case "project.list":
+		return r.HandleProjectList(rpc.storage, request)
+	case "project.refresh":
+		id, err := c.ParseProjectIdentityInput(request.Params)
+		if err != nil {
+			return nil, err
+		}
+		return rpc.queue.Run(id, func() (any, error) {
+			return rpc.projects.RefreshLocal(ctx, id)
+		})
+	case "project.defaultParentDirectory":
+		return filepath.Join(rpc.home, "hearth"), nil
+	case "project.create", "project.add", "project.clone":
+		return rpc.projects.HandleLocalProjectMutation(ctx, request, func(event c.RuntimeEvent) {
+			if _, err := rpc.events.Publish(event); err != nil {
+				log.Printf("clone progress: %v", err)
+			}
+		})
+	case "workspaceSession.get", "workspaceSession.update", "workspaceSession.updateFileDraft", "applicationSession.get", "applicationSession.update", "workspaceSession.listDirtyDrafts":
+		return rpc.sessions.Handle(request)
+	default:
+		return nil, fmt.Errorf("unsupported native method: %s", request.Method)
+	}
+}
+
+// Only requests that depend on startup work wait for its completion. Hook
+// reconciliation must finish before a Terminal prepares hooks or settings change.
+func (rpc *runtimeRequests) waitUntilReady(ctx context.Context, method string) error {
+	if needsStartupPath(method) {
+		select {
+		case <-rpc.pathReady:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	if method == "nativeTerminal.attach" || method == "provider.applicationSettings.update" {
+		select {
+		case <-rpc.hooksReady:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return nil
+}

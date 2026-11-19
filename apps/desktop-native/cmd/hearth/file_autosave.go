@@ -1,0 +1,355 @@
+package main
+
+import (
+	"context"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/JonZhang3/hearth/apps/desktop-native/internal/app"
+	"github.com/JonZhang3/hearth/apps/desktop-native/internal/shortcuts"
+	u "github.com/JonZhang3/hearth/apps/desktop-native/internal/ui"
+	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/egoist/mygo"
+)
+
+type fileAutoSaveState struct {
+	menu              *mygo.MenuItem
+	mode              string
+	delay             int
+	focused, rendered *fileView
+	busy              bool
+	queue             []*c.FileTab
+	current           *fileView
+	nextWorkspace     string
+	nextSidebarChat   *c.WorkspaceAgentSummary
+	pendingNavigation func()
+}
+
+func (d *desktop) updateFileAutoSave() {
+	s := &d.explorer.autoSave
+	if d.preferences == nil {
+		return
+	}
+	p := d.preferences.Current
+	if p.AutoSaveMode != s.mode || p.AutoSaveDelay != s.delay {
+		s.mode, s.delay = p.AutoSaveMode, p.AutoSaveDelay
+		for _, view := range d.explorer.files {
+			view.autoSavePending = false
+			d.scheduleFileAutoSave(view)
+		}
+	}
+	if s.mode == "on-focus-change" && s.focused != nil && s.focused != s.rendered {
+		d.autoSaveFile(s.focused)
+	}
+	s.focused, s.rendered = s.rendered, nil
+	if !s.busy && !d.busy && s.nextSidebarChat != nil {
+		item := s.nextSidebarChat
+		s.nextSidebarChat = nil
+		d.openExistingChat(item.ThreadID, item.WorkspaceID, "pinned")
+	}
+	if !s.busy && !d.busy && s.nextWorkspace != "" {
+		id := s.nextWorkspace
+		s.nextWorkspace = ""
+		d.loadSelectedWorkspace(id)
+	}
+	if !s.busy && !d.busy && s.pendingNavigation != nil {
+		navigate := s.pendingNavigation
+		s.pendingNavigation = nil
+		navigate()
+	}
+}
+
+func (d *desktop) scheduleFileAutoSave(v *fileView) {
+	if v.autoSaveTimer != nil {
+		v.autoSaveTimer.Stop()
+		v.autoSaveTimer = nil
+	}
+	s := &d.explorer.autoSave
+	if s.mode != "after-delay" || v.conflict != nil || v.tab == nil || v.tab.DirtyDraftContent == nil {
+		return
+	}
+	var timer *time.Timer
+	timer = time.AfterFunc(time.Duration(s.delay)*time.Millisecond, func() {
+		mygo.RunOnMain(func() {
+			if v.autoSaveTimer != timer {
+				return
+			}
+			v.autoSaveTimer = nil
+			d.autoSaveFile(v)
+		})
+	})
+	v.autoSaveTimer = timer
+}
+
+func (d *desktop) autoSaveFile(v *fileView) {
+	if v.tab == nil || d.explorer.files[v.tab.ID] != v || d.fileClose.open || d.fileClose.pending ||
+		d.explorer.closing || v.saveFailure != "" || v.conflict != nil {
+		return
+	}
+	if v.saving {
+		v.autoSavePending = true
+		return
+	}
+	d.saveFile(d.latestFileTab(v.tab), v)
+}
+
+func (d *desktop) latestFileTab(tab *c.FileTab) *c.FileTab {
+	if d.data != nil && d.data.Session != nil && d.data.Session.WorkspaceID == tab.WorkspaceID {
+		for _, item := range d.data.Session.Tabs {
+			if file, ok := item.(*c.FileTab); ok && file.ID == tab.ID {
+				return file
+			}
+		}
+	}
+	return tab
+}
+
+// Save All includes durable drafts from Workspaces that have no mounted editor.
+func (d *desktop) saveAllFiles() {
+	s := &d.explorer.autoSave
+	if s.busy || d.fileClose.pending || d.fileClose.open || d.explorer.closing {
+		return
+	}
+	s.busy = true
+	go func() {
+		ctx := context.Background()
+		refs, err := d.client.ListDirtyDrafts(ctx)
+		files := map[string]*c.FileTab{}
+		sessions := map[string]*c.WorkspaceSession{}
+		for _, ref := range refs {
+			if err != nil {
+				break
+			}
+			session := sessions[ref.WorkspaceID]
+			if session == nil {
+				session, err = d.client.GetWorkspaceSession(ctx, ref.WorkspaceID)
+				if err != nil {
+					break
+				}
+				sessions[ref.WorkspaceID] = session
+			}
+			for _, item := range session.Tabs {
+				if file, ok := item.(*c.FileTab); ok && file.ID == ref.TabID && file.DirtyDraftContent != nil {
+					files[file.ID] = file
+					break
+				}
+			}
+		}
+		mygo.RunOnMain(func() {
+			if err != nil {
+				d.toasts.Show(u.ToastError, d.tr.UserError(err, "userErrors.files"), u.ToastOptions{})
+				d.finishFileSaveBatch()
+				return
+			}
+			for id, view := range d.explorer.files {
+				if view.tab == nil {
+					continue
+				}
+				file := d.latestFileTab(view.tab)
+				if file.DirtyDraftContent == nil {
+					delete(files, id)
+				} else {
+					files[id] = file
+				}
+			}
+			for _, file := range files {
+				s.queue = append(s.queue, file)
+			}
+			slices.SortFunc(s.queue, func(a, b *c.FileTab) int {
+				return strings.Compare(a.WorkspaceID+"\x00"+a.RelativePath, b.WorkspaceID+"\x00"+b.RelativePath)
+			})
+			if len(s.queue) == 0 {
+				d.finishFileSaveBatch()
+			} else {
+				d.advanceFileSaveBatch()
+			}
+			d.window.Invalidate()
+		})
+	}()
+}
+
+func (d *desktop) advanceFileSaveBatch() {
+	s := &d.explorer.autoSave
+	if s.current != nil {
+		if s.current.saving {
+			return
+		}
+		if s.current.saveFailure != "" && s.current.conflict == nil {
+			s.queue = s.queue[:0]
+		}
+		s.current = nil
+	}
+	for len(s.queue) > 0 {
+		file := d.latestFileTab(s.queue[0])
+		view := d.fileView(file)
+		if view.loading || view.saving {
+			return
+		}
+		s.queue = s.queue[1:]
+		if file.DirtyDraftContent == nil || view.conflict != nil {
+			continue
+		}
+		if !d.saveFile(file, view) {
+			if view.conflict != nil {
+				continue
+			}
+			s.queue = s.queue[:0]
+			d.toasts.Show(u.ToastError, d.tr.EditorSaveConflict(), u.ToastOptions{})
+			break
+		}
+		s.current = view
+		return
+	}
+	if s.queue != nil {
+		d.finishFileSaveBatch()
+	}
+}
+
+func (d *desktop) finishFileSaveBatch() {
+	s := &d.explorer.autoSave
+	s.queue, s.busy = nil, false
+	d.window.Invalidate()
+}
+
+func (d *desktop) selectWorkspace(id string) {
+	d.selectWorkspaceTab(id, "")
+}
+
+func (d *desktop) selectWorkspaceTab(id, tabID string) {
+	s := &d.explorer.autoSave
+	if d.sidebarNavigating {
+		s.pendingNavigation = func() { d.selectWorkspaceTab(id, tabID) }
+		return
+	}
+	if d.busy || d.fileClose.open || d.fileClose.pending {
+		return
+	}
+	s.pendingNavigation = nil
+	s.nextWorkspace, s.nextSidebarChat = "", nil
+	d.sidebarTerminal = nil
+	if tabID != "" {
+		d.terminalLink = nil
+		if d.data != nil && d.data.Session != nil && d.data.Session.WorkspaceID == id {
+			d.activateSidebarTerminal(tabID)
+			return
+		}
+		d.sidebarTerminal = &c.NativeTerminalTarget{WorkspaceID: id, TabID: tabID}
+	}
+	if d.preferences != nil && d.preferences.Current.AutoSaveMode == "on-focus-change" &&
+		d.data != nil && d.data.Session != nil && d.data.Session.WorkspaceID != id {
+		s.nextWorkspace = id
+		d.saveAllFiles()
+		return
+	}
+	d.loadSelectedWorkspace(id)
+}
+
+func (d *desktop) loadSelectedWorkspace(id string) {
+	if d.busy {
+		return
+	}
+	d.sidebarNavigating = true
+	d.complete(func() (*app.ActivatedProjects, error) {
+		return d.owner.Select(context.Background(), id)
+	})
+}
+
+// The selection request is serialized with other mutations, but navigation
+// keeps its visual state while the Runtime loads the destination.
+func (d *desktop) sidebarMutationBusy() bool {
+	return d.busy && !d.sidebarNavigating
+}
+
+func (d *desktop) installFileMenu() {
+	menu := mygo.App.Menu()
+	items := []*mygo.MenuItem{{Role: mygo.RoleFileMenu}, {Role: mygo.RoleEditMenu}}
+	if menu != nil {
+		items = menu.Items()
+	}
+	for i, item := range items {
+		if item.Role != mygo.RoleFileMenu {
+			continue
+		}
+		d.explorer.autoSave.menu = &mygo.MenuItem{Label: d.tr.ShortcutsCommandsFileSaveAll(), Click: func(*mygo.MenuItem, *mygo.Window) { d.saveAllFiles() }}
+		fileItems := d.resourceMenuShortcuts()
+		fileItems = append(fileItems, mygo.Separator(),
+			d.explorer.autoSave.menu,
+			mygo.Separator(),
+			&mygo.MenuItem{Role: mygo.RoleClose},
+		)
+		items[i] = &mygo.MenuItem{Role: mygo.RoleFileMenu, Submenu: fileItems}
+		mygo.App.SetMenu(mygo.NewMenu(items))
+		break
+	}
+}
+
+func (d *desktop) resourceMenuShortcuts() []*mygo.MenuItem {
+	var items []*mygo.MenuItem
+	for _, command := range shortcuts.Commands() {
+		if command.Scope != shortcuts.Workbench {
+			continue
+		}
+		var label string
+		switch command.ID {
+		case shortcuts.NewChat:
+			label = d.tr.ShortcutsCommandsTabChat()
+		case shortcuts.NewTerminal:
+			label = d.tr.ShortcutsCommandsTabTerminal()
+		case shortcuts.NewBrowser:
+			label = d.tr.ShortcutsCommandsTabBrowser()
+		default:
+			continue
+		}
+		items = append(items, &mygo.MenuItem{
+			ID: string(command.ID), Label: label, Accelerator: command.Accelerator(),
+			Click: func(_ *mygo.MenuItem, window *mygo.Window) {
+				if window == d.window {
+					d.runResourceShortcut(command.ID)
+				}
+			},
+		})
+	}
+	return items
+}
+
+func (d *desktop) runResourceShortcut(command shortcuts.CommandID) {
+	if d.settings.open || d.theme.ModalPresent() {
+		return
+	}
+	switch command {
+	case shortcuts.NewChat:
+		d.createChat()
+	case shortcuts.NewTerminal:
+		d.createTerminal()
+	case shortcuts.NewBrowser:
+		d.createBrowser()
+	}
+}
+
+func (d *desktop) openSidebarChat(item c.WorkspaceAgentSummary) {
+	s := &d.explorer.autoSave
+	if d.sidebarNavigating {
+		s.pendingNavigation = func() { d.openSidebarChat(item) }
+		return
+	}
+	if d.busy || d.fileClose.open || d.fileClose.pending {
+		return
+	}
+	s.pendingNavigation = nil
+	s.nextWorkspace, s.nextSidebarChat = "", nil
+	if item.Kind == "terminal" {
+		if item.TabID != nil {
+			d.selectWorkspaceTab(item.WorkspaceID, *item.TabID)
+		}
+		return
+	}
+	d.sidebarTerminal = nil
+	if d.preferences != nil && d.preferences.Current.AutoSaveMode == "on-focus-change" &&
+		d.data != nil && d.data.Session != nil && d.data.Session.WorkspaceID != item.WorkspaceID {
+		s.nextSidebarChat = &item
+		d.saveAllFiles()
+		return
+	}
+	d.openExistingChat(item.ThreadID, item.WorkspaceID, "pinned")
+}

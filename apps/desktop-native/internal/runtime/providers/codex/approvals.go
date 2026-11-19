@@ -1,0 +1,165 @@
+package codex
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+// Approval describes an exact outstanding app-server request, not permission to
+// run arbitrary work. IDs retain their JSON spelling so numeric/string IDs differ.
+type Approval struct {
+	ID       string   `json:"id"`
+	Kind     string   `json:"kind"`
+	ThreadID string   `json:"threadId"`
+	TurnID   string   `json:"turnId"`
+	ItemID   string   `json:"itemId"`
+	Command  string   `json:"command,omitempty"`
+	CWD      string   `json:"cwd,omitempty"`
+	Reason   string   `json:"reason,omitempty"`
+	Choices  []string `json:"choices"`
+	// Details retains network/filesystem scope and policy proposals for review.
+	// A client must not omit requested scope when presenting an approval.
+	Details json.RawMessage `json:"details"`
+}
+type ApprovalDecision struct {
+	ID       string `json:"id"`
+	TurnID   string `json:"turnId"`
+	Decision string `json:"decision"`
+	Status   string `json:"status"`
+}
+type pendingApproval struct {
+	resolved bool
+	request  Approval
+	response *ApprovalDecision
+}
+
+func (s *Session) observeApproval(message Message) error {
+	kind := ""
+	switch message.Method {
+	case "item/commandExecution/requestApproval":
+		kind = "command"
+	case "item/fileChange/requestApproval":
+		kind = "file-change"
+	default:
+		return nil
+	}
+	if !validID(message.ID) {
+		return errors.New("approval request identity missing")
+	}
+	var params struct {
+		ThreadID  string            `json:"threadId"`
+		TurnID    string            `json:"turnId"`
+		ItemID    string            `json:"itemId"`
+		Command   string            `json:"command"`
+		CWD       string            `json:"cwd"`
+		Reason    string            `json:"reason"`
+		Available []json.RawMessage `json:"availableDecisions"`
+	}
+	if err := json.Unmarshal(message.Params, &params); err != nil {
+		return err
+	}
+	if params.ThreadID != s.threadID {
+		return nil
+	}
+	if params.TurnID == "" || params.ItemID == "" {
+		return errors.New("approval request has incomplete ownership")
+	}
+	choices := []string{"accept", "acceptForSession", "decline", "cancel"}
+	if params.Available != nil {
+		choices = nil
+		for index, raw := range params.Available {
+			var decision string
+			if json.Unmarshal(raw, &decision) == nil && slices.Contains([]string{"accept", "acceptForSession", "acceptAlways", "decline", "cancel"}, decision) && !slices.Contains(choices, decision) {
+				choices = append(choices, decision)
+			} else if json.Valid(raw) {
+				choices = append(choices, "option:"+strconv.Itoa(index))
+			}
+		}
+	}
+	request := Approval{ID: string(message.ID), Kind: kind, ThreadID: params.ThreadID, TurnID: params.TurnID, ItemID: params.ItemID, Command: params.Command, CWD: params.CWD, Reason: params.Reason, Choices: choices, Details: slices.Clone(message.Params)}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.approvals == nil {
+		s.approvals = make(map[string]*pendingApproval)
+	}
+	if _, exists := s.approvals[request.ID]; exists {
+		return errors.New("approval request identity reused")
+	}
+	s.approvals[request.ID] = &pendingApproval{request: request}
+	return nil
+}
+
+// PendingApprovals exposes only the active, acknowledged root turn. Requests can
+// arrive before turn/start replies, but cannot be authorized before correlation.
+func (s *Session) PendingApprovals() []Approval {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	result := []Approval{}
+	if s.failure != nil || s.active == nil || s.active.terminal || s.active.stop != nil || s.active.id == "" {
+		return result
+	}
+	for _, pending := range s.approvals {
+		if pending.resolved || pending.response != nil || pending.request.TurnID != s.active.id {
+			continue
+		}
+		request := pending.request
+		request.Choices = slices.Clone(request.Choices)
+		request.Details = slices.Clone(request.Details)
+		result = append(result, request)
+	}
+	sort.Slice(result, func(i, j int) bool { return result[i].ID < result[j].ID })
+	return result
+}
+
+// DecideApproval sends at most one decision for this process-owned request.
+// Same-decision retries observe its receipt; a failed write remains uncertain and
+// is never resent automatically. Scoped choices retain the exact Provider proposal.
+func (s *Session) DecideApproval(ctx context.Context, id, turnID, decision string) (ApprovalDecision, error) {
+	s.mu.Lock()
+	pending := s.approvals[id]
+	if pending == nil || pending.request.TurnID != turnID {
+		s.mu.Unlock()
+		return ApprovalDecision{}, errors.New("approval request belongs to another turn or session")
+	}
+	if pending.response != nil {
+		result := *pending.response
+		s.mu.Unlock()
+		if result.Decision != decision {
+			return result, errors.New("approval decision already fixed")
+		}
+		return result, nil
+	}
+	if pending.resolved || s.failure != nil || s.active == nil || s.active.terminal || s.active.stop != nil || s.active.id != turnID || !slices.Contains(pending.request.Choices, decision) {
+		s.mu.Unlock()
+		return ApprovalDecision{}, errors.New("approval request is no longer actionable or decision is unavailable")
+	}
+	result := ApprovalDecision{ID: id, TurnID: turnID, Decision: decision, Status: "sending"}
+	pending.response = &result
+	s.mu.Unlock()
+	var wire any = decision
+	if strings.HasPrefix(decision, "option:") {
+		index, err := strconv.Atoi(strings.TrimPrefix(decision, "option:"))
+		var details struct {
+			Available []json.RawMessage `json:"availableDecisions"`
+		}
+		if err != nil || json.Unmarshal(pending.request.Details, &details) != nil || index < 0 || index >= len(details.Available) {
+			return result, errors.New("approval option is unavailable")
+		}
+		wire = details.Available[index]
+	}
+	err := s.client.Respond(ctx, json.RawMessage(id), map[string]any{"decision": wire}, nil)
+	s.mu.Lock()
+	if err == nil {
+		pending.response.Status = "sent"
+	} else {
+		pending.response.Status = "unknown"
+	}
+	result = *pending.response
+	s.mu.Unlock()
+	return result, err
+}

@@ -1,0 +1,383 @@
+package main
+
+import (
+	"context"
+	"github.com/JonZhang3/hearth/apps/desktop-native/internal/app"
+	"github.com/JonZhang3/hearth/apps/desktop-native/internal/icons"
+	"github.com/JonZhang3/hearth/apps/desktop-native/internal/platform"
+	u "github.com/JonZhang3/hearth/apps/desktop-native/internal/ui"
+	c "github.com/JonZhang3/hearth/internal/contracts"
+	core "github.com/JonZhang3/hearth/internal/core"
+	"github.com/egoist/mygo"
+	n "github.com/egoist/mygo/ui"
+	"path"
+	"strings"
+)
+
+func splitExplorerPath(p string) []string {
+	return strings.Split(strings.ReplaceAll(p, "\\", "/"), "/")
+}
+func (d *desktop) explorerActions(v *explorerView, entry *c.DirectoryEntry) []u.ContextMenuAction {
+	tr := d.tr
+	root := entry == nil
+	dir := root || entry.Kind == "directory"
+	mutable := !root && entry.Kind != "symlink"
+	actions := []u.ContextMenuAction{}
+	if root || entry.Kind == "file" {
+		actions = append(actions, d.explorerOpenInActions()...)
+	}
+	if dir {
+		actions = append(actions, u.ContextMenuAction{ID: "new-file", Label: tr.FileExplorerNewFile(), Icon: "FileAddIcon"}, u.ContextMenuAction{ID: "new-directory", Label: tr.FileExplorerNewFolder(), Icon: "FolderAddIcon"}, u.ContextMenuAction{}, u.ContextMenuAction{ID: "expand", Label: tr.FileExplorerExpandAll(), Icon: "UnfoldMoreIcon"}, u.ContextMenuAction{ID: "collapse", Label: tr.FileExplorerCollapseAll(), Icon: "UnfoldLessIcon"}, u.ContextMenuAction{})
+	}
+	if mutable {
+		actions = append(actions, u.ContextMenuAction{ID: "copy", Label: tr.FileExplorerCopy(), Icon: "Copy01Icon"})
+	}
+	if dir {
+		actions = append(actions, u.ContextMenuAction{ID: "paste", Label: tr.FileExplorerPaste(), Icon: "ClipboardPasteIcon", Disabled: v.copied == nil || v.copied.workspace != v.workspace})
+	}
+	if mutable || root {
+		actions = append(actions, u.ContextMenuAction{})
+	}
+	if !dir && entry.Kind == "file" {
+		actions = append(actions, u.ContextMenuAction{ID: "download", Label: tr.SshDownload(), Icon: "Download01Icon"})
+	}
+	if !root {
+		actions = append(actions, u.ContextMenuAction{ID: "path", Label: tr.FileExplorerCopyPath(), Icon: "CopyLinkIcon"})
+	}
+	actions = append(actions, u.ContextMenuAction{ID: "absolute", Label: tr.FileExplorerCopyAbsolutePath(), Icon: "CopyLinkIcon"}, u.ContextMenuAction{ID: "reveal", Label: tr.FileExplorerRevealFinder(), Icon: "FolderViewIcon"})
+	if mutable {
+		actions = append(actions, u.ContextMenuAction{}, u.ContextMenuAction{ID: "rename", Label: tr.FileExplorerRename(), Icon: "PencilEdit01Icon"}, u.ContextMenuAction{ID: "trash", Label: tr.FileExplorerMoveToTrash(), Icon: "Delete02Icon", Destructive: true})
+	}
+	if root {
+		actions = append(actions, u.ContextMenuAction{}, u.ContextMenuAction{ID: "refresh", Label: tr.FileExplorerRefresh(), Icon: "Refresh01Icon"})
+	}
+	return explorerMenuIcons(actions)
+}
+func (d *desktop) explorerRowContext(ctx *n.Context, v *explorerView, e n.Element, row app.ExplorerRow) {
+	if row.Create {
+		return
+	}
+	if v.menus == nil {
+		v.menus = map[string]*u.ContextMenuState{}
+	}
+	menu := v.menus[row.Key]
+	if menu == nil {
+		menu = &u.ContextMenuState{}
+		v.menus[row.Key] = menu
+	}
+	action := d.theme.SecondaryContextMenu(ctx, menu, e, d.explorerActions(v, &row.Entry))
+	if menu.Open {
+		v.contextPath = row.Key
+	}
+	if action != "" {
+		d.explorerAction(v, &row.Entry, action)
+	}
+}
+func (d *desktop) explorerAction(v *explorerView, entry *c.DirectoryEntry, action string) {
+	p := ""
+	if entry != nil {
+		p = entry.RelativePath
+	}
+	switch action {
+	case "download":
+		d.downloadExplorerFile(v, p)
+		return
+	case "new-file":
+		d.startExplorerEdit(v, p, "file", "")
+		return
+	case "new-directory":
+		d.startExplorerEdit(v, p, "directory", "")
+		return
+	case "expand":
+		d.expandExplorer(v, p)
+		return
+	case "collapse":
+		d.collapseExplorer(v, p)
+		return
+	case "refresh":
+		d.refreshExplorer(v)
+		return
+	case "rename":
+		if entry != nil {
+			d.startExplorerEdit(v, app.ExplorerParent(p), entry.Kind, p)
+		}
+		return
+	case "trash":
+		if entry != nil {
+			copy := *entry
+			v.trash = &copy
+			v.trashOpen = true
+		}
+		return
+	case "path":
+		mygo.Clipboard.WriteText(p)
+		v.copied = nil
+		d.toasts.Show(u.ToastSuccess, d.tr.FileExplorerPathCopied(), u.ToastOptions{})
+		return
+	case "paste":
+		source := v.copied
+		if source == nil || source.workspace != v.workspace {
+			return
+		}
+		input := c.FileRequest{WorkspaceID: v.workspace, SourceRelativePath: source.path, DestinationDirectoryRelativePath: p}
+		go func() {
+			_, err := d.client.FileMutation(context.Background(), "files.copyEntry", input)
+			mygo.RunOnMain(func() {
+				d.explorerError(v, err)
+				if err == nil {
+					d.toasts.Show(u.ToastSuccess, d.tr.FileExplorerPasted(), u.ToastOptions{})
+					d.loadExplorerDirectory(v, p, true)
+				}
+				d.window.Invalidate()
+			})
+		}()
+		return
+	}
+	purpose := "open"
+	if action == "copy" {
+		purpose = "clipboard"
+	}
+	if action == "reveal" {
+		purpose = "reveal"
+	}
+	go func() {
+		target, err := d.client.FileTarget(context.Background(), v.workspace, p, purpose)
+		mygo.RunOnMain(func() {
+			if err != nil {
+				d.explorerError(v, err)
+				d.window.Invalidate()
+				return
+			}
+			switch {
+			case action == "copy":
+				err = platform.CopyNativeFile(target.AbsolutePath)
+				if err == nil {
+					v.copied = &explorerCopy{workspace: v.workspace, path: p, kind: target.Kind}
+					d.toasts.Show(u.ToastSuccess, d.tr.FileExplorerCopied(), u.ToastOptions{})
+				}
+			case action == "absolute":
+				mygo.Clipboard.WriteText(target.AbsolutePath)
+				v.copied = nil
+				d.toasts.Show(u.ToastSuccess, d.tr.FileExplorerPathCopied(), u.ToastOptions{})
+			case action == "reveal":
+				mygo.Shell.ShowItemInFolder(target.AbsolutePath)
+			case strings.HasPrefix(action, "open:"):
+				go func() {
+					err := platform.OpenFileWith(context.Background(), target.AbsolutePath, strings.TrimPrefix(action, "open:"))
+					mygo.RunOnMain(func() { d.explorerError(v, err); d.window.Invalidate() })
+				}()
+			}
+			d.explorerError(v, err)
+			d.window.Invalidate()
+		})
+	}()
+}
+func (d *desktop) reconcileExplorerRename(v *explorerView, old, next string, finished func()) {
+	d.purgeExplorerSubtree(v, old)
+	if copied := v.copied; copied != nil && copied.workspace == v.workspace {
+		copied.path = app.RenameExplorerPath(copied.path, old, next)
+	}
+	v.dirty = true
+	d.reconcileWorkspaceSession(v.workspace, func(current *c.WorkspaceSession) *c.WorkspaceSession {
+		if current == nil {
+			return nil
+		}
+		session := *current
+		session.Tabs = append([]c.WorkspaceTab{}, session.Tabs...)
+		changed := false
+		for i, tab := range session.Tabs {
+			switch file := tab.(type) {
+			case *c.FileTab:
+				if file.ExternalPath != nil || file.Status != "ready" {
+					continue
+				}
+				p := app.RenameExplorerPath(file.RelativePath, old, next)
+				if p != file.RelativePath {
+					copy := *file
+					copy.RelativePath = p
+					copy.Title = path.Base(p)
+					session.Tabs[i] = &copy
+					changed = true
+				}
+			case *c.GitDiffTab:
+				p := app.RenameExplorerPath(file.Source.Path, old, next)
+				if p == file.Source.Path || file.Status != "ready" {
+					continue
+				}
+				copy := *file
+				copy.Source.Path, copy.Title = p, path.Base(p)
+				if previous := file.Source.PreviousPath; previous != nil {
+					moved := app.RenameExplorerPath(*previous, old, next)
+					copy.Source.PreviousPath = &moved
+				}
+				session.Tabs[i] = &copy
+				changed = true
+			}
+		}
+		if changed {
+			return &session
+		}
+		return current
+	}, finished)
+}
+func (d *desktop) explorerTrashDialog(ctx *n.Context, v *explorerView) {
+	if v.trash == nil {
+		return
+	}
+	t, tr := d.theme, d.tr
+	entry := v.trash
+	description := tr.FileExplorerTrashDescription()
+	open, dirty := 0, 0
+	if d.data.Session != nil && d.data.Session.WorkspaceID == v.workspace {
+		for _, tab := range d.data.Session.Tabs {
+			if file, ok := tab.(*c.FileTab); ok && file.ExternalPath == nil && (file.RelativePath == entry.RelativePath || strings.HasPrefix(file.RelativePath, entry.RelativePath+"/")) {
+				open++
+				if file.DirtyDraftContent != nil {
+					dirty++
+				}
+			}
+		}
+	}
+	if dirty > 0 {
+		description = tr.FileExplorerTrashDirtyDescription(formatExplorerCount(dirty), formatExplorerCount(open))
+	} else if open > 0 {
+		description = tr.FileExplorerTrashOpenDescription(open)
+	}
+	t.AlertDialogContent(ctx, &v.trashDialog, &v.trashOpen, u.AlertDialogOptions{Title: tr.FileExplorerTrashTitle(entry.Name), Description: description, AllowDismiss: func(u.DialogDismissReason) bool { return !v.trashing }}, func(n.Element) {
+		t.AlertDialogTitle(ctx, tr.FileExplorerTrashTitle(entry.Name))
+		t.AlertDialogDescription(ctx, description)
+		t.DialogFooter(ctx).Children(func() {
+			if t.Button(ctx, u.ButtonOptions{Label: tr.CommonCancel(), Variant: u.ButtonOutline, Disabled: v.trashing}).Clicked() {
+				v.trashOpen = false
+			}
+			if t.Button(ctx, u.ButtonOptions{Label: tr.FileExplorerMoveToTrash(), Variant: u.ButtonDestructive, Disabled: v.trashing}).Clicked() {
+				waits, unlock := d.lockExplorerMutation(v.workspace, entry.RelativePath)
+				if unlock == nil {
+					return
+				}
+				v.trashing = true
+				go func() {
+					for _, done := range waits {
+						<-done
+					}
+					target, err := d.client.FileTarget(context.Background(), v.workspace, entry.RelativePath, "trash")
+					if err == nil {
+						err = mygo.Shell.TrashItem(target.AbsolutePath)
+					}
+					mygo.RunOnMain(func() {
+						v.trashing = false
+						if err != nil {
+							unlock()
+							d.explorerError(v, err)
+						} else {
+							v.trashOpen = false
+							app.CollapseExplorerSubtree(v.expanded, entry.RelativePath)
+							if v.copied != nil && (v.copied.path == entry.RelativePath || strings.HasPrefix(v.copied.path, entry.RelativePath+"/")) {
+								v.copied = nil
+							}
+							d.purgeExplorerSubtree(v, entry.RelativePath)
+							d.toasts.Show(u.ToastSuccess, d.tr.FileExplorerMovedToTrash(), u.ToastOptions{})
+							d.removeExplorerTabs(v, entry.RelativePath, unlock)
+							d.refreshExplorer(v)
+						}
+						d.window.Invalidate()
+					})
+				}()
+			}
+		})
+	})
+}
+func (d *desktop) removeExplorerTabs(v *explorerView, p string, finished func()) {
+	d.reconcileWorkspaceSession(v.workspace, func(current *c.WorkspaceSession) *c.WorkspaceSession {
+		if current == nil {
+			return nil
+		}
+		session := current
+		for _, tab := range current.Tabs {
+			switch file := tab.(type) {
+			case *c.FileTab:
+				if file.Status == "ready" && file.ExternalPath == nil && explorerPathWithin(file.RelativePath, p) {
+					session, _ = core.RemoveWorkspaceTabFromSession(session, file.ID)
+				}
+			case *c.GitDiffTab:
+				if file.Status == "ready" && explorerPathWithin(file.Source.Path, p) {
+					session, _ = core.RemoveWorkspaceTabFromSession(session, file.ID)
+				}
+			}
+		}
+		return session
+	}, finished)
+}
+
+func explorerPathWithin(relative, parent string) bool {
+	return relative == parent || strings.HasPrefix(relative, parent+"/")
+}
+
+type explorerMutation struct{ workspace, path string }
+
+func (d *desktop) explorerMutationLocked(workspace, p string) bool {
+	for mutation := range d.explorer.mutations {
+		if mutation.workspace == workspace && (explorerPathWithin(p, mutation.path) || explorerPathWithin(mutation.path, p)) {
+			return true
+		}
+	}
+	return false
+}
+
+// A rename or trash must not race an in-flight save to its old path.
+func (d *desktop) lockExplorerMutation(workspace, p string) ([]<-chan struct{}, func()) {
+	if d.explorerMutationLocked(workspace, p) {
+		return nil, nil
+	}
+	if d.explorer.mutations == nil {
+		d.explorer.mutations = make(map[explorerMutation]bool)
+	}
+	key := explorerMutation{workspace, p}
+	d.explorer.mutations[key] = true
+	var waits []<-chan struct{}
+	for _, view := range d.explorer.files {
+		if view.saving && view.saveWorkspace == workspace && explorerPathWithin(view.savePath, p) {
+			waits = append(waits, view.saveDone)
+		}
+	}
+	return waits, func() { delete(d.explorer.mutations, key) }
+}
+
+func (d *desktop) explorerOpenInActions() []u.ContextMenuAction {
+	if !d.external.initialized {
+		d.loadExternalApplications()
+	}
+	if d.external.loading || d.external.failed || len(d.external.items) == 0 {
+		return nil
+	}
+	preferred := app.ResolveDefaultExternalApplication(d.preferences.Current.DefaultExternalApplicationID, d.external.items)
+	children := []u.ContextMenuAction{}
+	var defaultAction u.ContextMenuAction
+	for _, application := range d.external.items {
+		application := application
+		action := u.ContextMenuAction{ID: "open:" + application.ID, Label: application.Label, RenderIcon: func(ctx *n.Context) {
+			if image := d.external.icons[application.ID]; image != nil {
+				n.Image(ctx, image).Size(16, 16).Shrink(0)
+			} else {
+				n.Icon(ctx, icons.Get("FolderOpenIcon", false)).Size(16, 16)
+			}
+		}}
+		children = append(children, action)
+		if application.ID == preferred {
+			defaultAction = action
+			defaultAction.Label = d.tr.FileExplorerOpenInApplication(application.Label)
+		}
+	}
+	return []u.ContextMenuAction{defaultAction, {ID: "open-in", Label: d.tr.FileExplorerOpenIn(), Icon: "FolderOpenIcon", Children: children}, {}}
+}
+
+// Explorer menus explicitly emphasize their 14 DIP action glyphs in source.
+func explorerMenuIcons(actions []u.ContextMenuAction) []u.ContextMenuAction {
+	for i := range actions {
+		if actions[i].Icon != "" && actions[i].RenderIcon == nil {
+			name := actions[i].Icon
+			actions[i].RenderIcon = func(ctx *n.Context) { n.Icon(ctx, icons.Get(name, true)).Size(14, 14).Shrink(0) }
+		}
+	}
+	return actions
+}

@@ -1,0 +1,264 @@
+package codex
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"sync"
+)
+
+// Session owns one app-server event stream and one root thread. Runtime must
+// consume Events and durably project them before publishing UI completion.
+// Child-thread events are retained for the Sub Agent adapter, not root completion.
+type Session struct {
+	userInputs map[string]*pendingUserInput
+	approvals  map[string]*pendingApproval
+	client     sessionTransport
+	threadID   string
+	mu         sync.Mutex
+	active     *submission
+	failure    error
+	events     chan Message
+	done       chan struct{}
+}
+
+type sessionTransport interface {
+	Events() <-chan Message
+	Done() <-chan struct{}
+	StartTurn(context.Context, TurnOptions) (TurnResult, error)
+	InterruptTurn(context.Context, string, string) error
+	Respond(context.Context, json.RawMessage, any, *RPCError) error
+	Close()
+}
+
+type stopOperation struct {
+	done chan struct{}
+	err  error
+}
+
+type submission struct {
+	id             string
+	cancel         context.CancelFunc
+	started        chan struct{}
+	earlyCompleted map[string]bool
+	terminal       bool
+	stopping       bool
+	stop           *stopOperation
+}
+
+// NewSession transfers exclusive consumption of Client.Events to this owner.
+func NewSession(client *Client, threadID string) (*Session, error) {
+	if client == nil || threadID == "" {
+		return nil, errors.New("client and Provider thread identity required")
+	}
+	return newSession(client, threadID), nil
+}
+
+func newSession(client sessionTransport, threadID string) *Session {
+	s := &Session{client: client, threadID: threadID, events: make(chan Message, 256), done: make(chan struct{})}
+	go s.pump()
+	return s
+}
+func (s *Session) Events() <-chan Message { return s.events }
+func (s *Session) Done() <-chan struct{}  { return s.done }
+func (s *Session) Err() error             { s.mu.Lock(); defer s.mu.Unlock(); return s.failure }
+
+func terminalStatus(status string) bool {
+	return status == "completed" || status == "failed" || status == "interrupted"
+}
+
+func (s *Session) pump() {
+	defer close(s.done)
+	defer close(s.events)
+	for message := range s.client.Events() {
+		if err := s.observe(message); err != nil {
+			s.fail(err)
+			s.client.Close()
+			return
+		}
+		select {
+		case s.events <- message:
+		default:
+			s.fail(errors.New("Codex session event consumer is not keeping up"))
+			s.client.Close()
+			return
+		}
+	}
+	s.fail(errors.New("Codex session transport closed"))
+}
+func (s *Session) fail(err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.failure == nil {
+		s.failure = err
+	}
+	if s.active != nil {
+		s.active.cancel()
+	}
+}
+func (s *Session) observe(message Message) error {
+	if err := s.observeRequestResolved(message); err != nil {
+		return err
+	}
+	if err := s.observeUserInput(message); err != nil {
+		return err
+	}
+	if err := s.observeApproval(message); err != nil {
+		return err
+	}
+	if message.Method != "turn/completed" {
+		return nil
+	}
+	var params struct {
+		ThreadID string `json:"threadId"`
+		Turn     struct {
+			ID     string `json:"id"`
+			Status string `json:"status"`
+		} `json:"turn"`
+	}
+	if err := json.Unmarshal(message.Params, &params); err != nil {
+		return err
+	}
+	if params.ThreadID != s.threadID {
+		return nil
+	}
+	if params.Turn.ID == "" || !terminalStatus(params.Turn.Status) {
+		return errors.New("invalid Codex turn completion")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	active := s.active
+	if active == nil {
+		return nil
+	}
+	if active.id == "" {
+		if len(active.earlyCompleted) >= 256 {
+			return errors.New("too many uncorrelated Codex completions")
+		}
+		active.earlyCompleted[params.Turn.ID] = true
+	} else if active.id == params.Turn.ID {
+		active.terminal = true
+		if !active.stopping {
+			s.active = nil
+		}
+	}
+	return nil
+}
+
+// Start rejects overlap. A terminal notification can precede the RPC reply; it
+// only releases this submission after the returned turn identity matches it.
+func (s *Session) Start(ctx context.Context, options TurnOptions) (TurnResult, error) {
+	s.mu.Lock()
+	if s.failure != nil {
+		err := s.failure
+		s.mu.Unlock()
+		return TurnResult{}, err
+	}
+	if options.ThreadID != "" && options.ThreadID != s.threadID {
+		s.mu.Unlock()
+		return TurnResult{}, errors.New("turn belongs to another session")
+	}
+	if s.active != nil {
+		s.mu.Unlock()
+		return TurnResult{}, errors.New("Codex session already has an active submission")
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	active := &submission{cancel: cancel, started: make(chan struct{}), earlyCompleted: make(map[string]bool)}
+	s.active = active
+	s.mu.Unlock()
+	defer cancel()
+	options.ThreadID = s.threadID
+	result, err := s.client.StartTurn(ctx, options)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err != nil {
+		select {
+		case <-s.client.Done():
+			if s.failure == nil {
+				s.failure = err
+			}
+		default:
+		}
+		if !active.stopping {
+			s.active = nil
+		}
+		active.terminal = true
+	} else {
+		active.id = result.Turn.ID
+		active.terminal = active.earlyCompleted[active.id] || terminalStatus(result.Turn.Status)
+		if active.terminal && !active.stopping {
+			s.active = nil
+		}
+	}
+	clear(active.earlyCompleted)
+	close(active.started)
+	return result, err
+}
+
+// Stop cannot race a new submission into the old stop operation. Before an
+// acknowledgement it cancels Start (which retires uncertain execution); after
+// acknowledgement it interrupts the exact turn and retains the active slot until completion.
+func (s *Session) Stop(ctx context.Context) error {
+	s.mu.Lock()
+	active := s.active
+	if active == nil {
+		s.mu.Unlock()
+		return nil
+	}
+	if active.stopping {
+		operation := active.stop
+		s.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-operation.done:
+			return operation.err
+		}
+	}
+	active.stopping = true
+	operation := &stopOperation{done: make(chan struct{})}
+	active.stop = operation
+	id := active.id
+	if id == "" {
+		active.cancel()
+	}
+	s.mu.Unlock()
+	var err error
+	if id == "" {
+		select {
+		case <-ctx.Done():
+			err = ctx.Err()
+		case <-active.started:
+			// The response may have won the race with cancellation inside
+			// Client.Request. In that case Start succeeded and still needs an
+			// exact interrupt; canceling its context alone has no effect now.
+			s.mu.Lock()
+			if !active.terminal {
+				id = active.id
+			}
+			s.mu.Unlock()
+		}
+	}
+	if err == nil && id != "" {
+		err = s.client.InterruptTurn(ctx, s.threadID, id)
+	}
+	if err != nil {
+		s.fail(err)
+		s.client.Close()
+	}
+	s.mu.Lock()
+	active.stopping = false
+	operation.err = err
+	if active.terminal && s.active == active {
+		s.active = nil
+	}
+	close(operation.done)
+	s.mu.Unlock()
+	return err
+}
+
+func (s *Session) Close() {
+	s.fail(errors.New("Codex session closed"))
+	s.client.Close()
+	<-s.done
+}

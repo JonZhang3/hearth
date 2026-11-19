@@ -546,7 +546,7 @@ export const BrowserPendingReferenceSchema = z.object({
 });
 export type BrowserPendingReference = z.infer<typeof BrowserPendingReferenceSchema>;
 
-export const FileTabViewModeSchema = z.enum(['source', 'preview']);
+export const FileTabViewModeSchema = z.enum(['source', 'preview', 'split']);
 export type FileTabViewMode = z.infer<typeof FileTabViewModeSchema>;
 
 /** Persists the file identity and only the unsaved content required for crash recovery. */

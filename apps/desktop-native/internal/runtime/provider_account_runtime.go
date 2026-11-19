@@ -1,0 +1,171 @@
+package runtime
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+
+	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/JonZhang3/hearth/apps/desktop-native/internal/runtime/providers"
+)
+
+// ProviderAccountRuntimeEffects connects account mutations to the actual host
+// lifecycle. No no-op defaults are supplied for process teardown or quota work.
+type ProviderAccountRuntimeEffects struct {
+	CloseTerminals         func(string, string) error
+	DisposeAdapter         func(string, string) error
+	RefreshProvider        func(string) error
+	RefreshAccountUsage    func(string, *string) error
+	RefreshInstanceUsage   func(string) error
+	RefreshAllAccountUsage func(string) error
+	Warn                   func(string, error)
+}
+
+// ProviderAccountRuntime composes the migrated account operations with one queue
+// and execution owner. Authentication shares its queue and credential lifecycle;
+// it is not a replacement for the complete RuntimeHost dispatch/lifecycle.
+type ProviderAccountRuntime struct {
+	executions             *ProviderAccountExecutions
+	snapshots              *ProviderAccountSnapshots
+	selection              *ProviderAccountSelection
+	removal                *ProviderAccountRemoval
+	queue                  *KeyedOperationQueue
+	logins                 *accountLoginTasks
+	authentication         *accountAuthentication
+	refreshAllAccountUsage func(string) error
+}
+
+// NewProviderAccountRuntime creates the private account root and requires the
+// host to supply every lifecycle effect before accepting account mutations.
+func NewProviderAccountRuntime(storage *SQLiteStorage, root, home, cwd string, environment func() map[string]string, effects ProviderAccountRuntimeEffects) (*ProviderAccountRuntime, error) {
+	if storage == nil || environment == nil || effects.CloseTerminals == nil || effects.DisposeAdapter == nil || effects.RefreshProvider == nil || effects.RefreshAccountUsage == nil || effects.RefreshInstanceUsage == nil || effects.RefreshAllAccountUsage == nil || effects.Warn == nil {
+		return nil, errors.New("account Runtime requires complete lifecycle dependencies")
+	}
+	root, err := filepath.Abs(root)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(root, 0700); err != nil {
+		return nil, err
+	}
+	if err := os.Chmod(root, 0700); err != nil {
+		return nil, err
+	}
+	executions := NewProviderAccountExecutions(storage, root, home, cwd, environment)
+	keychain := NewClaudeAccountKeychain()
+	snapshots := NewProviderAccountSnapshots(storage, executions, keychain, func(config c.ProviderInstanceConfig) (c.ProviderSystemAccountSummary, error) {
+		return executions.ReadSystemAccount(config, keychain)
+	})
+	queue := &KeyedOperationQueue{}
+	owner := &ProviderAccountRuntime{executions: executions, snapshots: snapshots, queue: queue, logins: newAccountLoginTasks(queue), refreshAllAccountUsage: effects.RefreshAllAccountUsage,
+		selection: NewProviderAccountSelection(executions, snapshots, queue, effects.RefreshProvider, effects.RefreshAccountUsage),
+		removal:   NewProviderAccountRemoval(storage, executions, snapshots, queue, keychain, effects.CloseTerminals, effects.DisposeAdapter, effects.RefreshProvider, effects.RefreshInstanceUsage, effects.Warn)}
+	command := &accountLoginCommand{owner: owner, run: providers.RunAccountCommand}
+	owner.authentication = &accountAuthentication{storage: storage, owner: owner, login: command.login}
+	return owner, nil
+}
+
+// ResolveExecution shares the removal exclusion used by account mutations.
+func (r *ProviderAccountRuntime) ResolveExecution(config c.ProviderInstanceConfig, requested **string) (*ProviderAccountExecution, error) {
+	return r.executions.Resolve(config, requested)
+}
+
+// RemoveAll is the Registry's instance-deletion boundary, not a UI account
+// action. Registry must dispose the instance/account adapters before calling it
+// and delete the Provider configuration only after it succeeds.
+func (r *ProviderAccountRuntime) RemoveAll(instance string) error {
+	_, err := r.queue.Run(instance, func() (any, error) {
+		configs, err := r.snapshots.storage.ListProviders()
+		if err != nil {
+			return nil, err
+		}
+		var config *c.ProviderInstanceConfig
+		for _, candidate := range configs {
+			if candidate.InstanceID == instance {
+				config = &candidate
+				break
+			}
+		}
+		if config == nil || (config.Kind != "codex" && config.Kind != "claude") {
+			return nil, nil
+		}
+		accounts, err := r.snapshots.storage.ListProviderAccounts(instance)
+		if err != nil {
+			return nil, err
+		}
+		for _, account := range accounts {
+			if _, err := r.removal.storage.DeleteProviderAccount(account.Summary.AccountID); err != nil {
+				return nil, err
+			}
+			r.removal.removeManagedPath(*config, account.Summary.AccountID, account.AuthPath)
+		}
+		return nil, r.executions.storage.SaveProviderAccountSelection(instance, nil)
+	})
+	return err
+}
+
+// Handle dispatches local account operations. The host must route SSH requests
+// before calling this owner so remote mutations cannot target local storage.
+func (r *ProviderAccountRuntime) Handle(request c.Request) (any, error) {
+	if len(request.Host) > 0 {
+		host, err := c.ParseExecutionHost(request.Host)
+		if err != nil {
+			return nil, err
+		}
+		if host.Kind != "local" {
+			return nil, errors.New("Remote account request requires host routing.")
+		}
+	}
+	switch request.Method {
+	case "provider.accounts.add", "provider.accounts.cancelAdd", "provider.accounts.loginProgress":
+		input, err := c.ParseProviderAccountMutationInput(request.Params)
+		if err != nil {
+			return nil, err
+		}
+		switch request.Method {
+		case "provider.accounts.add":
+			return r.completeLogin(input.ProviderInstanceID, r.authentication.add(input.ProviderInstanceID))
+		case "provider.accounts.cancelAdd":
+			return &c.ProviderAccountCancelResult{Cancelled: r.logins.cancel(input.ProviderInstanceID)}, nil
+		default:
+			text, active := r.logins.progress(input.ProviderInstanceID)
+			return &c.ProviderAccountLoginProgress{Text: text, Active: active}, nil
+		}
+	case "provider.accounts.loginInput":
+		input, err := c.ParseProviderAccountLoginInput(request.Params)
+		if err != nil {
+			return nil, err
+		}
+		return nil, r.logins.writeInput(input.ProviderInstanceID, input.Value)
+	case "provider.accounts.reauthenticate":
+		input, err := c.ParseProviderAccountTargetInput(request.Params)
+		if err != nil {
+			return nil, err
+		}
+		return r.completeLogin(input.ProviderInstanceID, r.authentication.reauthenticate(input.ProviderInstanceID, input.AccountID))
+	case "provider.accounts.list":
+		return r.snapshots.Handle(request)
+	case "provider.accounts.select":
+		return r.selection.Handle(request)
+	case "provider.accounts.remove":
+		return r.removal.Handle(request)
+	default:
+		return nil, errors.New("unsupported migrated account operation")
+	}
+}
+
+// completeLogin mirrors RuntimeHost: cancellation/timeout are result statuses;
+// ordinary failures propagate, and discovery/quota failure cannot undo login.
+func (r *ProviderAccountRuntime) completeLogin(instance string, wait func() (*c.ProviderAccountState, error)) (*c.ProviderAccountLoginResult, error) {
+	state, err := wait()
+	if err != nil {
+		var loginErr *providers.AccountLoginError
+		if errors.As(err, &loginErr) {
+			return &c.ProviderAccountLoginResult{Status: loginErr.Status}, nil
+		}
+		return nil, err
+	}
+	_ = r.removal.refresh(instance)
+	go func() { _ = r.refreshAllAccountUsage(instance) }()
+	return &c.ProviderAccountLoginResult{Status: "completed", State: state}, nil
+}

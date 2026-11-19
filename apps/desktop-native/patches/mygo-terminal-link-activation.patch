@@ -1,0 +1,337 @@
+diff --git a/vendor/github.com/egoist/mygo/plugins/terminal/links.go b/vendor/github.com/egoist/mygo/plugins/terminal/links.go
+--- a/vendor/github.com/egoist/mygo/plugins/terminal/links.go
++++ b/vendor/github.com/egoist/mygo/plugins/terminal/links.go
+@@ -16,6 +16,53 @@
+ // puts no space around it; a quoted path may hold them.
+ const proseDelimiters = "，。；：！？、（）【】《》「」『』"
+ 
++var barePathPattern = regexp.MustCompile(`(?:\.{1,2}/?|[\p{L}\p{N}_@+-][\p{L}\p{N}_.@+-]*)(?::[0-9]+(?::[0-9]+)?)?`)
++var escapedPathPattern = regexp.MustCompile(`[^\s'"<>\\]+(?:\\[ \t][^\s'"<>\\]+)+`)
++var longListingName = regexp.MustCompile(`^[bcdlpsD-][rwxstST-]{9}[@+.]?\s+\d+\s+\S+\s+\S+\s+\d+\s+(?:\S+\s+\d{1,2}\s+\d[\d:]*(?:\s+[AP]M)?|\d{4}-\d\d-\d\d\s+\d\d:\d\d)\s+(.+)$`)
++
++func listingPathAt(text []rune, cols []int, col int) (string, int, int, bool) {
++	s := strings.TrimRight(string(text), " ")
++	match := longListingName.FindStringSubmatchIndex(s)
++	if match == nil {
++		return "", 0, 0, false
++	}
++	start, end := match[2], match[3]
++	if s[0] == 'l' {
++		if arrow := strings.Index(s[start:end], " -> "); arrow >= 0 {
++			end = start + arrow
++		}
++	}
++	if end-start > 1 && (s[start] == '\'' || s[start] == '"') && s[end-1] == s[start] {
++		start++
++		end--
++	}
++	value, x0, x1 := textLinkAt(s, cols, col, start, end)
++	return unescapeLinkPath(value), x0, x1, true
++}
++
++func matchPathAt(pattern *regexp.Regexp, text []rune, cols []int, col int) (string, int, int) {
++	s := string(text)
++	for _, m := range pattern.FindAllStringIndex(s, -1) {
++		if value, x0, x1 := textLinkAt(s, cols, col, m[0], m[1]); value != "" {
++			return unescapeLinkPath(value), x0, x1
++		}
++	}
++	return "", 0, 0
++}
++
++var linkPathEscapes = strings.NewReplacer("\\ ", " ", "\\\t", "\t")
++
++func unescapeLinkPath(value string) string { return linkPathEscapes.Replace(value) }
++
++func textLinkAt(s string, cols []int, col, a, b int) (string, int, int) {
++	start := utf8.RuneCountInString(s[:a])
++	end := start + utf8.RuneCountInString(s[a:b])
++	if start < end && end <= len(cols) && cols[start] <= col && col <= cols[end-1] {
++		return s[a:b], cols[start], cols[end-1] + 1
++	}
++	return "", 0, 0
++}
++
+ // pathToken finds what may be a file path programs print as text, unquoted:
+ // a run of anything but spaces, quotes and proseDelimiters.
+ var pathToken = regexp.MustCompile(`[^\s"'<>` + "`" + proseDelimiters + `]+`)
+diff --git a/vendor/github.com/egoist/mygo/plugins/terminal/terminal.go b/vendor/github.com/egoist/mygo/plugins/terminal/terminal.go
+--- a/vendor/github.com/egoist/mygo/plugins/terminal/terminal.go
++++ b/vendor/github.com/egoist/mygo/plugins/terminal/terminal.go
+@@ -248,6 +248,14 @@
+ 	// opens with the system (Context.OpenURL), and a path it leaves does
+ 	// nothing.
+ 	OpenLink func(link string) bool
++	// LinkAvailable validates the hovered candidate for an application-managed link.
++	// It must return immediately. The host can invalidate the view after a lookup.
++	LinkAvailable func(link string) bool
++	// OnLinkClick handles a primary click on a candidate after mouse-up.
++	OnLinkClick func(link string, event ui.InputEvent)
++	// LinkClickModifiers accepts the host's shortcuts in addition to a plain
++	// primary click. Without it, the conventional Cmd and Shift+Cmd apply.
++	LinkClickModifiers func(ui.Modifiers) bool
+ 	// LegacyShiftEnter sends Escape followed by Return without Kitty encoding.
+ 	LegacyShiftEnter bool
+ 	// OnPaste sees a paste of the clipboard (ActionPaste's keys, a Paste
+diff --git a/vendor/github.com/egoist/mygo/plugins/terminal/view.go b/vendor/github.com/egoist/mygo/plugins/terminal/view.go
+--- a/vendor/github.com/egoist/mygo/plugins/terminal/view.go
++++ b/vendor/github.com/egoist/mygo/plugins/terminal/view.go
+@@ -234,8 +234,13 @@
+ 	// opening is the link a click asked to open, opened once t.mu is
+ 	// released; openingPath tells it is a file path, which the system
+ 	// does not open.
+-	opening     string
+-	openingPath bool
++	opening        string
++	openingPath    bool
++	linkClick      string
++	linkClickStart [2]float32
++	linkClickMods  ui.Modifiers
++	linkClickOwns  bool
++	activatedLink  string
+ 	// copying is the selection a release ended with Options.CopyOnSelect,
+ 	// and rightClick what a secondary click does, done once t.mu is
+ 	// released, as opening is.
+@@ -661,6 +666,11 @@
+ 		return true
+ 	case ui.InputPointerDown, ui.InputPointerUp, ui.InputPointerMove:
+ 		took := v.pointerEvent(ev)
++		if link := v.activatedLink; link != "" {
++			v.activatedLink = ""
++			v.t.opts.OnLinkClick(link, ev)
++			took = true
++		}
+ 		if link := v.opening; link != "" {
+ 			v.opening = ""
+ 			if open := v.t.opts.OpenLink; (open == nil || !open(link)) && !v.openingPath {
+@@ -1110,7 +1120,13 @@
+ 		return true
+ 	}
+ 	if v.scrollbarEvent(ev) {
++		v.linkClick = ""
+ 		return true
++	}
++	if t.opts.OnLinkClick != nil {
++		if v.trackLinkClick(ev) {
++			return true
++		}
+ 	}
+ 	// Command over a link: a hand, and a click opens it, before a
+ 	// program that takes the mouse sees it.
+@@ -1119,7 +1135,7 @@
+ 		v.hover, v.hoverLink, v.hoverPath = hover, link, path
+ 		v.services.Invalidate()
+ 	}
+-	if link != "" && ev.Kind == ui.InputPointerDown && ev.Button == 0 {
++	if t.opts.OnLinkClick == nil && link != "" && ev.Kind == ui.InputPointerDown && ev.Button == 0 {
+ 		v.opening, v.openingPath, v.linkPress = link, path, true
+ 		return true
+ 	}
+@@ -1212,8 +1228,7 @@
+ 
+ func (s linkSpan) on() bool { return s.x1 > s.x0 }
+ 
+-// HoveredLink returns the link Command (Control elsewhere) is held over
+-// in the view, which a click opens and which shows underlined, as
++// HoveredLink returns the underlined link in the view, as
+ // Options.OpenLink takes it; whether it is a file path; and the rectangle
+ // of its cells in DIPs, relative to the view. It returns "" over no link,
+ // or while no view shows the terminal. An app shows a preview of a link
+@@ -1235,16 +1250,67 @@
+ 	}
+ }
+ 
+-// linkUnder is the link a click with mods at (x, y) opens, whether it is
+-// a file path, and its cells: none without Command, or while the primary
+-// button selects or the program has a press; t.mu is held.
++// linkUnder returns the hover target. Application-owned links can underline
++// without modifiers even when a TUI owns unmodified clicks; t.mu is held.
+ func (v *view) linkUnder(mods ui.Modifiers, x, y float32) (link string, path bool, at linkSpan) {
+-	if mods&ui.Cmd == 0 || v.selecting || v.reporting || v.cellW == 0 || v.overScrollbar(x, y) {
++	if v.selecting || v.reporting || v.cellW == 0 || v.overScrollbar(x, y) {
+ 		return "", false, linkSpan{}
+ 	}
+-	return v.linkAt(v.cellAt(x, y))
++	if v.t.opts.OnLinkClick == nil && mods&ui.Cmd == 0 {
++		return "", false, linkSpan{}
++	}
++	link, path, at = v.linkAt(v.cellAt(x, y))
++	if link != "" && v.t.opts.LinkAvailable != nil && !v.t.opts.LinkAvailable(link) {
++		return "", false, linkSpan{}
++	}
++	return
+ }
+ 
++// A host-owned click requires an unmodified selection gesture or an exact
++// link shortcut; moving beyond the click threshold leaves the gesture alone.
++func (v *view) trackLinkClick(ev ui.InputEvent) bool {
++	dx, dy := ev.X-v.linkClickStart[0], ev.Y-v.linkClickStart[1]
++	if ev.Canceled || dx*dx+dy*dy > 25 {
++		v.linkClick = ""
++	}
++	switch ev.Kind {
++	case ui.InputPointerDown:
++		v.linkClick, v.linkClickOwns = "", false
++		if ev.Button != 0 || v.reporting || v.selecting {
++			return false
++		}
++		if ev.Mods != 0 {
++			accept := ev.Mods == ui.Cmd || ev.Mods == ui.Cmd|ui.Shift
++			if match := v.t.opts.LinkClickModifiers; match != nil {
++				accept = match(ev.Mods)
++			}
++			if !accept {
++				return false
++			}
++		}
++		v.linkClick, _, _ = v.linkAt(v.cellAt(ev.X, ev.Y))
++		v.linkClickStart, v.linkClickMods = [2]float32{ev.X, ev.Y}, ev.Mods
++		if v.t.term.MouseTracking() && v.linkClick != "" {
++			v.linkClickOwns = v.hover.on() && v.hoverLink == v.linkClick ||
++				v.t.opts.LinkAvailable == nil || v.t.opts.LinkAvailable(v.linkClick)
++			if !v.linkClickOwns {
++				v.linkClick = ""
++			}
++		}
++	case ui.InputPointerUp:
++		if v.linkClick != "" && ev.Button == 0 && ev.Mods == v.linkClickMods {
++			if link, _, _ := v.linkAt(v.cellAt(ev.X, ev.Y)); link == v.linkClick {
++				v.activatedLink = link
++			}
++		}
++		v.linkClick = ""
++		owned := v.linkClickOwns
++		v.linkClickOwns = false
++		return owned
++	}
++	return v.linkClickOwns
++}
++
+ // scrollbarStrip is how wide the strip at the right edge is over which the
+ // scroll bar takes the pointer, in DIPs.
+ const scrollbarStrip = 12
+@@ -1327,11 +1393,24 @@
+ 	if url, x0, x1 := urlAt(text, cols, col+offset); url != "" {
+ 		return url, false, linkSpan{row, max(0, x0-offset), min(v.cols, x1-offset)}
+ 	}
+-	if t.opts.OpenLink != nil {
++	if t.opts.OnLinkClick != nil {
++		if p, x0, x1, listing := listingPathAt(text, cols, col+offset); listing {
++			return p, p != "", linkSpan{row, max(0, x0-offset), min(v.cols, x1-offset)}
++		}
++		if p, x0, x1 := matchPathAt(escapedPathPattern, text, cols, col+offset); p != "" {
++			return p, true, linkSpan{row, max(0, x0-offset), min(v.cols, x1-offset)}
++		}
++	}
++	if t.opts.OpenLink != nil || t.opts.OnLinkClick != nil {
+ 		if p, x0, x1 := pathAt(text, cols, col+offset); p != "" {
+ 			return p, true, linkSpan{row, max(0, x0-offset), min(v.cols, x1-offset)}
+ 		}
+ 	}
++	if t.opts.OnLinkClick != nil {
++		if p, x0, x1 := matchPathAt(barePathPattern, text, cols, col+offset); p != "" {
++			return p, true, linkSpan{row, max(0, x0-offset), min(v.cols, x1-offset)}
++		}
++	}
+ 	return "", false, linkSpan{}
+ }
+ 
+diff --git a/vendor/github.com/egoist/mygo/plugins/terminal/wrapped_links_test.go b/vendor/github.com/egoist/mygo/plugins/terminal/wrapped_links_test.go
+--- a/vendor/github.com/egoist/mygo/plugins/terminal/wrapped_links_test.go
++++ b/vendor/github.com/egoist/mygo/plugins/terminal/wrapped_links_test.go
+@@ -6,6 +6,7 @@
+ 	"testing"
+ 
+ 	"github.com/egoist/mygo/plugins/terminal/internal/vt"
++	"github.com/egoist/mygo/ui"
+ )
+ 
+ func TestTerminalLinksPreserveSoftWrappedTargets(t *testing.T) {
+@@ -59,3 +60,87 @@
+ 		})
+ 	}
+ }
++
++func TestTerminalLinksOnListingNamesAndPrimaryClicks(t *testing.T) {
++	if os.Getenv("MYGO_GHOSTTY_VT") == "" {
++		t.Skip("set MYGO_GHOSTTY_VT to the bundled library")
++	}
++	if err := Load(); err != nil {
++		t.Fatal(err)
++	}
++	grid, err := vt.NewTerminal(100, 6, vt.Effects{})
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer grid.Free()
++	v := &view{t: &Terminal{term: grid, opts: Options{
++		OnLinkClick:   func(string, ui.InputEvent) {},
++		LinkAvailable: func(link string) bool { return link != "MISSING" },
++	}}, cols: 100, rows: 6, cellW: 8, cellH: 16, scale: 1}
++	const header = "-rw-r--r--@ 1 user staff 21 Nov 17 13:00 "
++	grid.Write([]byte(header + "LICENSE\r\n" + header + "some file.md\r\n" +
++		"See LICENSE and MISSING\r\n" + "some\\ file.md\r\n" + "./ ../\r\n" +
++		"\x1b]8;;https://example.test/path\x07web\x1b]8;;\x07"))
++	for _, tc := range []struct {
++		col, row int
++		want     string
++	}{
++		{len(header), 0, "LICENSE"},
++		{len(header) + 6, 1, "some file.md"},
++		{5, 1, ""},
++		{4, 2, "LICENSE"},
++		{6, 3, "some file.md"},
++		{0, 4, "./"},
++		{4, 4, "../"},
++		{0, 5, "https://example.test/path"},
++	} {
++		if got, _, _ := v.linkAt(tc.col, tc.row); got != tc.want {
++			t.Fatalf("link at (%d, %d) = %q, want %q", tc.col, tc.row, got, tc.want)
++		}
++	}
++	if got, _, _ := v.linkUnder(0, 4*8+2, 2*16+2); got != "LICENSE" {
++		t.Fatalf("ordinary hover on LICENSE returned %q", got)
++	}
++	if got, _, _ := v.linkUnder(0, 16*8+2, 2*16+2); got != "" {
++		t.Fatalf("unavailable file got hover decoration: %q", got)
++	}
++	press := ui.InputEvent{Kind: ui.InputPointerDown, X: 4*8 + 2, Y: 2*16 + 2}
++	release := press
++	release.Kind = ui.InputPointerUp
++	v.trackLinkClick(press)
++	v.trackLinkClick(release)
++	if v.activatedLink != "LICENSE" {
++		t.Fatalf("primary activation returned %q", v.activatedLink)
++	}
++	v.activatedLink = ""
++	v.trackLinkClick(press)
++	move := press
++	move.Kind, move.X = ui.InputPointerMove, press.X+18
++	v.trackLinkClick(move)
++	v.trackLinkClick(release)
++	if v.activatedLink != "" {
++		t.Fatal("dragging a selection activated the link")
++	}
++	grid.Write([]byte("\x1b[?1000h"))
++	if got, _, span := v.linkUnder(0, 2, 5*16+2); got != "https://example.test/path" || !span.on() {
++		t.Fatalf("TUI mouse tracking hid the URL's unmodified hover underline: %q", got)
++	}
++	for _, tc := range []struct {
++		col, row int
++		want     string
++	}{
++		{4, 2, "LICENSE"},
++		{4, 4, "../"},
++		{0, 5, "https://example.test/path"},
++		{5, 1, ""},
++		{16, 2, ""},
++	} {
++		v.activatedLink = ""
++		press.X, press.Y = float32(tc.col*8+2), float32(tc.row*16+2)
++		release.X, release.Y = press.X, press.Y
++		down, up := v.trackLinkClick(press), v.trackLinkClick(release)
++		if v.activatedLink != tc.want || down != (tc.want != "") || up != down {
++			t.Fatalf("TUI link click at (%d, %d) activated %q, owned %v/%v; want %q", tc.col, tc.row, v.activatedLink, down, up, tc.want)
++		}
++	}
++}

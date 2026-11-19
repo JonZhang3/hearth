@@ -49,3 +49,7 @@ report.[0-9]_.[0-9]_.[0-9]_.[0-9]_.json
 .DS_Store
 
 .packaged-app
+
+# Local Go application build
+/hearth
+/vendor/

@@ -1,0 +1,3522 @@
+package runtime
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"image"
+	"image/png"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"reflect"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/JonZhang3/hearth/internal/core"
+	"github.com/JonZhang3/hearth/apps/desktop-native/internal/runtime/providers/codex"
+)
+
+// A newer application's database must not be rewritten by an older native
+// schema owner; unsupported versions preserve both metadata and recovery text.
+func TestSQLiteRejectsFutureSchemaWithoutRewritingRecovery(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "future.sqlite")
+	storage, err := OpenSQLiteStorage(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedSQLiteWorkspaces(t, storage, "workspace")
+	if err := storage.SaveWorkspaceSessions([]*c.WorkspaceSession{sessionDraft(t, "workspace", "future recovery")}); err != nil {
+		t.Fatal(err)
+	}
+	sqliteExec(t, storage, "INSERT INTO schema_migrations(version,applied_at) VALUES (26,datetime('now'))")
+	if err := storage.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if opened, err := OpenSQLiteStorage(path); err == nil {
+		opened.Close()
+		t.Fatal("future schema was accepted by an older owner")
+	}
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var content string
+	if err := db.QueryRow("SELECT json_extract(snapshot_json,'$.tabs[0].dirtyDraftContent') FROM workspace_sessions WHERE workspace_id='workspace'").Scan(&content); err != nil {
+		t.Fatal(err)
+	}
+	var version int
+	if err := db.QueryRow("SELECT MAX(version) FROM schema_migrations").Scan(&version); err != nil {
+		t.Fatal(err)
+	}
+	if content != "future recovery" || version != 26 {
+		t.Fatal("failed open changed future recovery or migration ownership")
+	}
+}
+
+func sqliteExec(t *testing.T, s *SQLiteStorage, query string, args ...any) {
+	t.Helper()
+	if _, err := s.conn.ExecContext(context.Background(), query, args...); err != nil {
+		t.Fatal(err)
+	}
+}
+func sqliteCount(t *testing.T, s *SQLiteStorage, query string, args ...any) int {
+	t.Helper()
+	var count int
+	if err := s.conn.QueryRowContext(context.Background(), query, args...).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	return count
+}
+func seedSQLiteWorkspaces(t *testing.T, s *SQLiteStorage, ids ...string) {
+	t.Helper()
+	sqliteExec(t, s, `INSERT OR IGNORE INTO projects(id,name,root_path,vcs,created_at,updated_at) VALUES ('project','Project','/project','git','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')`)
+	sqliteExec(t, s, `INSERT OR IGNORE INTO project_host_bindings(id,project_id,host_key,root_path,snapshot_json) VALUES ('binding','project','local','/project','{}')`)
+	for _, id := range ids {
+		sqliteExec(t, s, `INSERT INTO workspaces(id,project_id,binding_id,path,is_main_worktree,availability) VALUES (?,'project','binding',?,0,'available')`, id, "/project/"+id)
+	}
+}
+
+// Composer references must stay in the Chat's Workspace and never suggest ignored
+// content from dependencies or neighboring projects.
+func TestChatReferenceSearchUsesOwningGitWorkspace(t *testing.T) {
+	storage, _ := sqliteFixture(t)
+	seedSQLiteWorkspaces(t, storage, "references", "other")
+	seedSQLiteThread(t, storage, "references", "reference-chat", nil)
+	ctx := context.Background()
+	root := t.TempDir()
+	sqliteExec(t, storage, "UPDATE workspaces SET path=? WHERE id='references'", root)
+	binding, _ := json.Marshal(c.ProjectHostBinding{ID: "binding", ProjectID: "project", Host: c.ExecutionHost{Kind: "local"}, RootPath: root, VCS: "git", State: "ready", PathFlavor: "posix", CreatedAt: "2026-01-01T00:00:00Z", UpdatedAt: "2026-01-01T00:00:00Z"})
+	sqliteExec(t, storage, "UPDATE project_host_bindings SET snapshot_json=?,root_path=? WHERE id='binding'", string(binding), root)
+	git := func(args ...string) {
+		t.Helper()
+		if _, err := projectGit(ctx, 1<<20, true, append([]string{"-C", root}, args...)...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git("init")
+	for name, content := range map[string]string{
+		".gitignore": "ignored/\n", "ignored/secret.txt": "", "ignored/tracked.txt": "",
+		"apps/desktop/src/renderer/chat.tsx": "", "apps/desktop/test/chat.test.tsx": "",
+	} {
+		full := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(full), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git("add", "-f", "ignored/tracked.txt")
+	files := NewFileService(storage, NewWorkspaceResources())
+	service := &ChatService{storage: storage, pathSearch: NewFileHostRouter(storage, files, nil)}
+	find := func(query string) []c.ChatPathMatch {
+		t.Helper()
+		params, _ := json.Marshal(map[string]string{"threadId": "reference-chat", "workspaceId": "other", "query": query})
+		result, err := service.Handle(ctx, c.Request{Method: "chat.files.search", Params: params})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result.([]c.ChatPathMatch)
+	}
+	all := find("")
+	if len(all) != 10 || slices.ContainsFunc(all, func(entry c.ChatPathMatch) bool { return entry.Path == "ignored/secret.txt" }) ||
+		!slices.Contains(all, c.ChatPathMatch{Path: "ignored/tracked.txt", Kind: "file"}) {
+		t.Fatalf("unexpected Git scope: %#v", all)
+	}
+	want := []c.ChatPathMatch{{Path: "apps/desktop/src/renderer", Kind: "directory"}, {Path: "apps/desktop/src/renderer/chat.tsx", Kind: "file"}}
+	if got := find("desk/rend"); !slices.Equal(got, want) {
+		t.Fatalf("directory prefix search = %#v; want %#v", got, want)
+	}
+}
+
+// A durable Chat and its initial Tab are one ownership unit. Stale editors may
+// not overwrite a newer draft, and a failed duplicate Tab create leaves neither
+// an orphan Thread nor an additional navigation entry after reopening SQLite.
+func TestChatCreationAndDraftOwnershipSurviveRestart(t *testing.T) {
+	storage, path := sqliteFixture(t)
+	seedSQLiteWorkspaces(t, storage, "chat-workspace")
+	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	bus, _ := NewRuntimeEventBus("chat-runtime")
+	service := NewChatService(storage, sessions, bus, nil, NewWorkspaceResources())
+	workspace, err := sessions.GetWorkspace("chat-workspace")
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := c.ChatTabCreateInput{WorkspaceID: workspace.WorkspaceID, TabID: "chat-tab", TargetGroupID: workspace.FocusedGroupID}
+	created, err := service.CreateTab(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = service.CreateTab(input); err == nil {
+		t.Fatal("duplicate Tab created another Thread")
+	}
+	document := json.RawMessage(`{"version":1,"contexts":[],"images":[],"interactions":{"request":{"answers":{"question":{"selected":["option"],"custom":"retained"}},"step":0}}}`)
+	saved, err := storage.UpdateChatDraft(c.ChatDraftUpdateInput{ThreadID: created.Snapshot.Thread.ID, Draft: "newer draft", Document: document, ExpectedDraftRevision: 0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = storage.UpdateChatDraft(c.ChatDraftUpdateInput{ThreadID: saved.ID, Draft: "stale window", ExpectedDraftRevision: 0}); err == nil {
+		t.Fatal("stale editor overwrote a newer draft")
+	}
+	if err = sessions.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err = storage.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := OpenSQLiteStorage(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	threads, err := reopened.ListChatThreads("chat-workspace")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(threads) != 1 || threads[0].Draft != "newer draft" || threads[0].DraftRevision != 1 || string(threads[0].DraftDocument) != string(document) {
+		t.Fatal("Chat ownership or draft document lost on restart", threads)
+	}
+	stored, err := reopened.GetWorkspaceSession("chat-workspace")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(stored.Tabs) != 1 || stored.Tabs[0].(*c.ChatTab).ThreadID != saved.ID {
+		t.Fatal("Chat Tab and durable Thread separated")
+	}
+}
+
+// An attachment copied for one Chat must never be read or forwarded by another Chat.
+func TestChatAttachmentRemainsOwnedByImportingThread(t *testing.T) {
+	storage, _ := sqliteFixture(t)
+	seedSQLiteWorkspaces(t, storage, "attachment-workspace")
+	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sessions.Close()
+	bus, _ := NewRuntimeEventBus("attachment-runtime")
+	service := NewChatService(storage, sessions, bus, nil, NewWorkspaceResources())
+	defer service.Close()
+	workspace, err := sessions.GetWorkspace("attachment-workspace")
+	if err != nil {
+		t.Fatal(err)
+	}
+	create := func(tabID string) string {
+		result, err := service.CreateTab(c.ChatTabCreateInput{WorkspaceID: workspace.WorkspaceID, TabID: tabID, TargetGroupID: workspace.FocusedGroupID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result.Snapshot.Thread.ID
+	}
+	owner, other := create("attachment-owner"), create("other-chat")
+	file, err := service.importNativeChatAttachment(c.ChatNativeAttachmentImport{ThreadID: owner, Name: "note.txt", Data: []byte("test attachment")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := json.Marshal(nativeChatAttachments{Files: []c.ChatAttachment{*file}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	input, err := service.resolveNativeChatAttachments(c.ChatSendInput{ThreadID: owner, Document: doc}, "")
+	if err != nil || len(input) != 1 || !strings.Contains(input[0].Text, "Uploaded file: note.txt") {
+		t.Fatalf("owned copy was not resolved: %v, %v", input, err)
+	}
+	if _, err := service.resolveNativeChatAttachments(c.ChatSendInput{ThreadID: other, Document: doc}, ""); err == nil {
+		t.Fatal("forwarded an attachment from a different Chat")
+	}
+	var picture bytes.Buffer
+	if err := png.Encode(&picture, image.NewRGBA(image.Rect(0, 0, 2, 2))); err != nil {
+		t.Fatal(err)
+	}
+	item, err := service.importNativeChatAttachment(c.ChatNativeAttachmentImport{ThreadID: owner, Name: "picture.png", Data: picture.Bytes()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	preview, err := service.readNativeChatImage(owner, *item)
+	if err != nil || !bytes.Equal(preview, picture.Bytes()) {
+		t.Fatalf("owned image could not be previewed: %v", err)
+	}
+	if _, err := service.readNativeChatImage(other, *item); err == nil {
+		t.Fatal("previewed an image from a different Chat")
+	}
+}
+
+// A failed Provider startup cannot lose the submitted draft or duplicate its
+// durable message/receipt on replay. Recovery cannot overwrite a newer draft.
+func TestChatStartupFailureRetainsIdempotentDraftRecovery(t *testing.T) {
+	storage, _ := sqliteFixture(t)
+	seedSQLiteWorkspaces(t, storage, "startup")
+	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sessions.Close()
+	bus, _ := NewRuntimeEventBus("failure-runtime")
+	service := NewChatService(storage, sessions, bus, nil, NewWorkspaceResources())
+	defer service.Close()
+	workspace, err := sessions.GetWorkspace("startup")
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, err := service.CreateTab(c.ChatTabCreateInput{WorkspaceID: "startup", TabID: "failure-tab", TargetGroupID: workspace.FocusedGroupID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := created.Snapshot.Thread.ID
+	if err = storage.mutateChat(id, func(thread *c.ChatThread, _ *chatWrite) error {
+		provider, model := "missing-provider", "missing-model"
+		thread.ProviderInstanceID = &provider
+		thread.ModelID = &model
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	text := "  original draft with whitespace\n"
+	draft, err := storage.UpdateChatDraft(c.ChatDraftUpdateInput{ThreadID: id, Draft: text, ExpectedDraftRevision: 0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := c.ChatSendInput{CommandID: "failed-command", ThreadID: id, MessageID: "failed-user", Content: strings.TrimSpace(text), CreatedAt: chatNow(), ExpectedDraftRevision: &draft.DraftRevision}
+	input.ComposerDraft = &struct {
+		Text     string          `json:"text"`
+		Document json.RawMessage `json:"document,omitempty"`
+	}{Text: text}
+	if _, err = service.StartTurn(input); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	var failed *c.ChatThreadSnapshot
+	for {
+		failed, err = storage.ReadChatSnapshot(id, 25, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if failed.Thread.Status != "running" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("startup failure was never settled")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if failed.Thread.Status != "failed" || failed.Thread.LatestTurn.State != "failed" || failed.Messages[0].Status != "failed" || failed.Messages[0].TurnID != "" {
+		t.Fatal("failed startup misrepresented execution", failed)
+	}
+	if _, err = service.StartTurn(input); err != nil {
+		t.Fatal(err)
+	}
+	if sqliteCount(t, storage, `SELECT count(*) FROM chat_messages WHERE thread_id=?`, id) != 1 || sqliteCount(t, storage, `SELECT count(*) FROM chat_command_receipts WHERE command_id=?`, input.CommandID) != 1 {
+		t.Fatal("replayed submission duplicated user work")
+	}
+	restored, err := service.RestoreSubmission(id, input.CommandID, failed.Thread.DraftRevision, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if restored.Thread.Draft != text || !slices.Contains(restored.Thread.FailedComposerMessageIDs, input.MessageID) {
+		t.Fatal("original editor text was not restored losslessly", restored.Thread)
+	}
+	// A separate pending recovery must retain its transcript when another draft
+	// already owns the Composer; restoring old content must fail atomically.
+	if err = storage.mutateChat(id, func(thread *c.ChatThread, _ *chatWrite) error {
+		thread.ComposerSubmissions[0].Recovery = "pending"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = service.RestoreSubmission(id, input.CommandID, restored.Thread.DraftRevision, false); err == nil {
+		t.Fatal("recovery overwrote an occupied Composer")
+	}
+	retained, err := service.RestoreSubmission(id, input.CommandID, restored.Thread.DraftRevision, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if retained.Thread.Draft != text || len(retained.Messages) != 1 {
+		t.Fatal("retaining a failed submission damaged the newer draft or transcript")
+	}
+}
+
+// The Runtime must not treat a Provider child completion as root completion,
+// nor automatically dispatch durable queued work when recovering after a crash.
+func TestChatProjectionAndRestartPreserveExecutionOwnership(t *testing.T) {
+	storage, _ := sqliteFixture(t)
+	seedSQLiteWorkspaces(t, storage, "projection")
+	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sessions.Close()
+	// This fixture binding contains only the actual fields needed to establish
+	// local execution ownership for startup reconciliation.
+	binding := c.ProjectHostBinding{ID: "binding", ProjectID: "project", Host: c.ExecutionHost{Kind: "local"}, RootPath: "/project", VCS: "git", State: "ready", PathFlavor: "posix", CreatedAt: chatNow(), UpdatedAt: chatNow()}
+	raw, _ := json.Marshal(binding)
+	sqliteExec(t, storage, `UPDATE project_host_bindings SET snapshot_json=? WHERE id='binding'`, string(raw))
+	bus, _ := NewRuntimeEventBus("projection-runtime")
+	service := NewChatService(storage, sessions, bus, nil, NewWorkspaceResources())
+	defer service.Close()
+	workspace, _ := sessions.GetWorkspace("projection")
+	created, err := service.CreateTab(c.ChatTabCreateInput{WorkspaceID: "projection", TabID: "projection-tab", TargetGroupID: workspace.FocusedGroupID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, logical := created.Snapshot.Thread.ID, "root-turn"
+	if err = storage.mutateChat(id, func(thread *c.ChatThread, _ *chatWrite) error {
+		thread.Status = "running"
+		thread.ActiveTurnID = &logical
+		thread.LatestTurn = &c.ChatLatestTurn{TurnID: logical, State: "running", RequestedAt: chatNow()}
+		thread.MessageQueue = &c.ChatMessageQueue{Items: []c.ChatQueuedMessage{{CommandID: "queued", MessageID: "queued-message", Content: "requires explicit resume", CreatedAt: chatNow()}}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	execution := &chatExecution{logicalTurn: logical, input: c.ChatSendInput{ThreadID: id}}
+	if err = service.projectCodex(execution, "native-root", codex.Message{Method: "turn/completed", Params: json.RawMessage(`{"threadId":"native-child","turn":{"id":"child-turn","status":"completed"}}`)}); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, _ := storage.ReadChatSnapshot(id, 25, nil)
+	if snapshot.Thread.Status != "running" {
+		t.Fatal("child completion released root execution")
+	}
+	if err = storage.mutateChat(id, func(thread *c.ChatThread, write *chatWrite) error {
+		now := chatNow()
+		write.Activities = append(write.Activities, c.ChatActivity{ID: "pending-crash-approval", ThreadID: id, LogicalTurnID: logical, RequestID: "42", Kind: "approval", Status: "pending", Payload: map[string]any{"turnId": "native-turn"}, CreatedAt: now, UpdatedAt: now})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err = service.RecoverStartup(); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err = storage.ReadChatSnapshot(id, 25, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Activities) != 1 || snapshot.Activities[0].Status != "resolved" {
+		t.Fatal("crashed approval retained process authority", snapshot.Activities)
+	}
+	if _, err := service.Handle(context.Background(), c.Request{Method: "chat.approval.respond", Params: json.RawMessage(`{"threadId":"` + id + `","requestId":"42","decision":"accept"}`)}); err == nil {
+		t.Fatal("persisted approval authorized a restarted process")
+	}
+	if snapshot.Thread.Status != "interrupted" || snapshot.Thread.ActiveTurnID != nil || snapshot.Thread.LatestTurn.State != "interrupted" || !snapshot.Thread.MessageQueue.Paused || snapshot.Thread.MessageQueue.Reason != "restarted" || len(snapshot.Thread.MessageQueue.Items) != 1 {
+		t.Fatal("restart lost execution uncertainty or authorized queued work", snapshot.Thread)
+	}
+}
+
+// A restart must release an abandoned plan implementation without implementing
+// it again or overwriting the user's independent feedback draft.
+func TestChatPlanReservationCannotOutliveRuntime(t *testing.T) {
+	storage, _ := sqliteFixture(t)
+	seedSQLiteWorkspaces(t, storage, "plan-workspace")
+	binding := c.ProjectHostBinding{ID: "binding", ProjectID: "project", Host: c.ExecutionHost{Kind: "local"}, RootPath: "/project", VCS: "git", State: "ready", PathFlavor: "posix", CreatedAt: chatNow(), UpdatedAt: chatNow()}
+	raw, _ := json.Marshal(binding)
+	sqliteExec(t, storage, `UPDATE project_host_bindings SET snapshot_json=? WHERE id='binding'`, string(raw))
+	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sessions.Close()
+	bus, _ := NewRuntimeEventBus("plan-restart")
+	service := NewChatService(storage, sessions, bus, nil, NewWorkspaceResources())
+	defer service.Close()
+	workspace, _ := sessions.GetWorkspace("plan-workspace")
+	created, err := service.CreateTab(c.ChatTabCreateInput{WorkspaceID: "plan-workspace", TabID: "plan-tab", TargetGroupID: workspace.FocusedGroupID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := created.Snapshot.Thread.ID
+	err = storage.mutateChat(id, func(thread *c.ChatThread, write *chatWrite) error {
+		now := chatNow()
+		thread.Draft = "Keep this feedback"
+		thread.InteractionMode = "default"
+		thread.PendingPlanRequest, _ = json.Marshal(c.ChatPlanRequest{ID: "decision", MessageID: "plan", TurnID: "previous-turn"})
+		thread.PlanExecution, _ = json.Marshal(chatPlanExecution{TargetThreadID: id, TargetMessageID: "attempt"})
+		write.Messages = append(write.Messages, c.ChatMessage{ID: "plan", ThreadID: id, TurnID: "previous-turn", LogicalTurnID: "previous-turn", Role: "assistant", Status: "done", Stream: "assistant", ProposedPlan: true, Content: "Use the approved plan.", CreatedAt: now, UpdatedAt: now})
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.dismissChatPlan(id, "decision"); err == nil {
+		t.Fatal("a reserved plan permitted a competing decision")
+	}
+	if err := service.RecoverStartup(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := storage.ReadChatSnapshot(id, 1, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ActivePlan == nil || got.ActivePlan.ID != "plan" || len(got.Thread.PlanExecution) != 0 || got.Thread.InteractionMode != "plan" || got.Thread.Draft != "Keep this feedback" {
+		t.Fatalf("restart lost the actionable plan or independent draft: %+v", got.Thread)
+	}
+}
+
+// Queue editing transfers a submission only into an empty revision-owned draft;
+// a stale editor cannot consume the queued item or overwrite newer user input.
+func TestChatQueueEditPreservesNewerDraft(t *testing.T) {
+	storage, _ := sqliteFixture(t)
+	seedSQLiteWorkspaces(t, storage, "queue-workspace")
+	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sessions.Close()
+	bus, _ := NewRuntimeEventBus("queue-runtime")
+	service := NewChatService(storage, sessions, bus, nil, NewWorkspaceResources())
+	defer service.Close()
+	workspace, _ := sessions.GetWorkspace("queue-workspace")
+	created, err := service.CreateTab(c.ChatTabCreateInput{WorkspaceID: "queue-workspace", TabID: "queue-tab", TargetGroupID: workspace.FocusedGroupID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := created.Snapshot.Thread.ID
+	doc := json.RawMessage(`{"version":1,"contexts":[],"images":[],"body":{"text":"original"}}`)
+	err = storage.mutateChat(id, func(thread *c.ChatThread, _ *chatWrite) error {
+		thread.Draft = "newer draft"
+		thread.DraftRevision = 3
+		thread.MessageQueue = &c.ChatMessageQueue{Items: []c.ChatQueuedMessage{{CommandID: "queue-command", MessageID: "queue-message", Content: "original", Document: doc, CreatedAt: chatNow()}}, Paused: true, Reason: "stopped"}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	revision := int64(3)
+	if _, err = service.queueAction(id, "edit", "queue-message", &revision); err == nil {
+		t.Fatal("queue edit overwrote a newer draft")
+	}
+	snapshot, _ := storage.ReadChatSnapshot(id, 25, nil)
+	if snapshot.Thread.Draft != "newer draft" || len(snapshot.Thread.MessageQueue.Items) != 1 {
+		t.Fatal("failed edit consumed queue ownership")
+	}
+	if _, err = storage.UpdateChatDraft(c.ChatDraftUpdateInput{ThreadID: id, Draft: "", ExpectedDraftRevision: 3}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = service.queueAction(id, "edit", "queue-message", &revision); err == nil {
+		t.Fatal("stale revision consumed queue")
+	}
+	revision = 4
+	snapshot, err = service.queueAction(id, "edit", "queue-message", &revision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snapshot.Thread.Draft != "original" || string(snapshot.Thread.DraftDocument) != string(doc) || len(snapshot.Thread.MessageQueue.Items) != 0 || snapshot.Thread.DraftRevision != 5 {
+		t.Fatal("queue transfer lost content or document", snapshot.Thread)
+	}
+}
+
+func sqliteFixture(t *testing.T) (*SQLiteStorage, string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "recovery?#中文.sqlite")
+	storage, err := OpenSQLiteStorage(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := storage.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return storage, path
+}
+func seedSQLiteThread(t *testing.T, s *SQLiteStorage, workspace, id string, fields map[string]any) {
+	t.Helper()
+	snapshot := map[string]any{"id": id, "workspaceId": workspace, "messageCount": 0, "status": "idle", "activeTurnId": nil, "createdAt": "2026-01-01T00:00:00Z", "updatedAt": "2026-01-01T00:00:00Z"}
+	for key, value := range fields {
+		snapshot[key] = value
+	}
+	raw, err := json.Marshal(snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqliteExec(t, s, `INSERT INTO chat_threads(thread_id,workspace_id,snapshot_json,updated_at) VALUES (?,?,?,'2026-01-01T00:00:00Z')`, id, workspace, string(raw))
+}
+
+// A successful store close must survive a real database reopen with the exact
+// draft owner/content, including paths that require SQLite URI escaping.
+func TestSQLiteSessionRecoverySurvivesReopen(t *testing.T) {
+	storage, path := sqliteFixture(t)
+	seedSQLiteWorkspaces(t, storage, "workspace")
+	store, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = store.UpdateWorkspace(sessionDraft(t, "workspace", "durable 中文 draft")); err != nil {
+		t.Fatal(err)
+	}
+	app := core.CreateApplicationSession()
+	id := "workspace"
+	app.CurrentWorkspaceID = &id
+	if _, err = store.UpdateApplication(app); err != nil {
+		t.Fatal(err)
+	}
+	if err = store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err = storage.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = os.Stat(path); err != nil {
+		t.Fatal("SQLite did not preserve the requested file identity", err)
+	}
+	reopened, err := OpenSQLiteStorage(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	session, err := reopened.GetWorkspaceSession("workspace")
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := session.Tabs[0].(*c.FileTab)
+	if file.ID != "file" || file.DirtyDraftContent == nil || *file.DirtyDraftContent != "durable 中文 draft" {
+		t.Fatal("restart lost durable draft ownership")
+	}
+	navigation, err := reopened.GetApplicationSession()
+	if err != nil || navigation.CurrentWorkspaceID == nil || *navigation.CurrentWorkspaceID != "workspace" {
+		t.Fatal("navigation did not survive reopen", err)
+	}
+}
+
+// Neither a later batch failure nor pruning failure may leave an earlier draft
+// write committed; cleanup and recovery snapshots belong to one transaction.
+func TestSQLiteSessionBatchAndPruningAreAtomic(t *testing.T) {
+	storage, _ := sqliteFixture(t)
+	seedSQLiteWorkspaces(t, storage, "first", "second")
+	original := sessionDraft(t, "first", "original")
+	if err := storage.SaveWorkspaceSessions([]*c.WorkspaceSession{original}); err != nil {
+		t.Fatal(err)
+	}
+	sqliteExec(t, storage, `CREATE TRIGGER fail_second BEFORE INSERT ON workspace_sessions WHEN NEW.workspace_id = 'second' BEGIN SELECT RAISE(ABORT,'injected batch failure'); END;`)
+	if err := storage.SaveWorkspaceSessions([]*c.WorkspaceSession{sessionDraft(t, "first", "partial"), sessionDraft(t, "second", "partial")}); err == nil {
+		t.Fatal("partial batch reported success")
+	}
+	restored, err := storage.GetWorkspaceSession("first")
+	if err != nil || *restored.Tabs[0].(*c.FileTab).DirtyDraftContent != "original" {
+		t.Fatal("batch failure overwrote earlier draft")
+	}
+	if absent, err := storage.GetWorkspaceSession("second"); err != nil || absent != nil {
+		t.Fatal("failed batch left a partial second snapshot")
+	}
+	sqliteExec(t, storage, `DROP TRIGGER fail_second`)
+	seedSQLiteThread(t, storage, "first", "empty", nil)
+	sqliteExec(t, storage, `CREATE TRIGGER fail_pruning BEFORE DELETE ON chat_threads WHEN OLD.thread_id = 'empty' BEGIN SELECT RAISE(ABORT,'injected prune failure'); END;`)
+	if err := storage.SaveWorkspaceSessions([]*c.WorkspaceSession{sessionDraft(t, "first", "prune partial")}); err == nil {
+		t.Fatal("failed pruning reported transaction success")
+	}
+	restored, err = storage.GetWorkspaceSession("first")
+	if err != nil || *restored.Tabs[0].(*c.FileTab).DirtyDraftContent != "original" || sqliteCount(t, storage, "SELECT count(*) FROM chat_threads WHERE thread_id = 'empty'") != 1 {
+		t.Fatal("pruning failure did not roll back recovery snapshot and thread together")
+	}
+	sqliteExec(t, storage, `DROP TRIGGER fail_pruning`)
+	if err := storage.SaveWorkspaceSessions([]*c.WorkspaceSession{sessionDraft(t, "first", "complete")}); err != nil {
+		t.Fatal(err)
+	}
+	if sqliteCount(t, storage, "SELECT count(*) FROM chat_threads WHERE thread_id = 'empty'") != 0 {
+		t.Fatal("successful retry did not prune closed empty thread")
+	}
+}
+
+// Pruning must preserve messages, child executions, archive/active ownership and
+// open Chat/Simulator views even if a stale messageCount says the thread is empty.
+func TestSQLitePruningPreservesEveryLiveOrDurableOwner(t *testing.T) {
+	storage, _ := sqliteFixture(t)
+	seedSQLiteWorkspaces(t, storage, "workspace", "other")
+	for _, id := range []string{"empty", "open", "simulator", "messages", "child-agent"} {
+		seedSQLiteThread(t, storage, "workspace", id, nil)
+	}
+	seedSQLiteThread(t, storage, "workspace", "archived", map[string]any{"archivedAt": "2026-01-01T00:00:00Z"})
+	seedSQLiteThread(t, storage, "workspace", "archiving", map[string]any{"archiveOperation": map[string]any{"nativeDone": true}})
+	seedSQLiteThread(t, storage, "workspace", "active", map[string]any{"activeTurnId": "turn"})
+	seedSQLiteThread(t, storage, "workspace", "counted", map[string]any{"messageCount": 1})
+	seedSQLiteThread(t, storage, "other", "other-workspace", nil)
+	sqliteExec(t, storage, `INSERT INTO chat_messages(message_id,thread_id,snapshot_json,created_at,updated_at) VALUES ('message','messages','{"role":"user","content":"keep"}','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')`)
+	sqliteExec(t, storage, `INSERT INTO chat_provider_agents(parent_thread_id,agent_id,snapshot_json,created_at,updated_at) VALUES ('child-agent','agent','{}','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')`)
+	sqliteExec(t, storage, `INSERT INTO provider_sessions(thread_id,snapshot_json,updated_at) VALUES ('empty','{"status":"ready"}','2026-01-01T00:00:00Z')`)
+	session := sessionChat(t, "workspace", "open")
+	simulatorThread := "simulator"
+	simulator := &c.SimulatorTab{WorkspaceTabBase: c.WorkspaceTabBase{ID: "simulator-tab", Kind: "simulator", Title: "Simulator", Status: "ready", CreatedAt: "2026-01-01T00:00:00Z"}, WorkspaceID: "workspace", ThreadID: &simulatorThread}
+	session, err := core.InsertWorkspaceTab(session, simulator, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = storage.SaveWorkspaceSessions([]*c.WorkspaceSession{session}); err != nil {
+		t.Fatal(err)
+	}
+	if sqliteCount(t, storage, "SELECT count(*) FROM chat_threads WHERE thread_id = 'empty'") != 0 || sqliteCount(t, storage, "SELECT count(*) FROM provider_sessions WHERE thread_id = 'empty'") != 0 {
+		t.Fatal("empty thread did not cascade cleanup")
+	}
+	for _, id := range []string{"open", "simulator", "messages", "child-agent", "archived", "archiving", "active", "counted", "other-workspace"} {
+		if sqliteCount(t, storage, "SELECT count(*) FROM chat_threads WHERE thread_id = ?", id) != 1 {
+			t.Fatalf("pruning deleted protected owner %s", id)
+		}
+	}
+	sqliteExec(t, storage, "DELETE FROM workspaces WHERE id = 'workspace'")
+	if sqliteCount(t, storage, "SELECT count(*) FROM workspace_sessions WHERE workspace_id = 'workspace'") != 0 || sqliteCount(t, storage, "SELECT count(*) FROM chat_threads WHERE workspace_id = 'workspace'") != 0 || sqliteCount(t, storage, "SELECT count(*) FROM chat_threads WHERE thread_id = 'other-workspace'") != 1 {
+		t.Fatal("workspace removal violated cascade ownership")
+	}
+}
+
+// Corrupt recovery must be reported for explicit reads, not replaced with an
+// empty editable workspace; optional navigation follows the original fallback.
+func TestSQLiteInvalidRecoveryRemainsVisibleAndUnmodified(t *testing.T) {
+	storage, _ := sqliteFixture(t)
+	seedSQLiteWorkspaces(t, storage, "bad", "good")
+	if err := storage.SaveWorkspaceSessions([]*c.WorkspaceSession{sessionDraft(t, "bad", "recover"), sessionDraft(t, "good", "keep")}); err != nil {
+		t.Fatal(err)
+	}
+	sqliteExec(t, storage, `UPDATE workspace_sessions SET snapshot_json='invalid JSON' WHERE workspace_id='bad'`)
+	if _, err := storage.GetWorkspaceSession("bad"); err == nil {
+		t.Fatal("corrupt recovery became an empty workspace")
+	}
+	list, err := storage.ListWorkspaceSessions()
+	if err != nil || len(list) != 1 || list[0].WorkspaceID != "good" {
+		t.Fatal("bounded cleanup did not preserve valid snapshots", err)
+	}
+	sqliteExec(t, storage, `INSERT INTO application_session(singleton_id,schema_version,snapshot_json,updated_at) VALUES (1,1,'invalid JSON','2026-01-01T00:00:00Z')`)
+	app, err := storage.GetApplicationSession()
+	if err != nil || app != nil {
+		t.Fatal("optional invalid navigation did not fall back", err)
+	}
+	if sqliteCount(t, storage, `SELECT count(*) FROM workspace_sessions WHERE workspace_id='bad' AND snapshot_json='invalid JSON'`) != 1 {
+		t.Fatal("read path changed recoverable invalid data")
+	}
+}
+
+// Tree moves are navigation preferences, not resource transfers: they may reorder
+// siblings but must never move a Workspace into another Project or change its role.
+func TestSQLiteSidebarMovePreservesProjectOwnership(t *testing.T) {
+	storage, _ := sqliteFixture(t)
+	seedSQLiteWorkspaces(t, storage, "a", "b", "c")
+	sqliteExec(t, storage, `UPDATE workspaces SET is_main_worktree=1,branch='renamed-main' WHERE id='a'`)
+	sqliteExec(t, storage, `INSERT INTO projects(id,name,root_path,vcs,created_at,updated_at) VALUES ('other','Other','/other','git','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')`)
+	sqliteExec(t, storage, `INSERT INTO project_host_bindings(id,project_id,host_key,root_path,snapshot_json) VALUES ('other-binding','other','local','/other','{}')`)
+	sqliteExec(t, storage, `INSERT INTO workspaces(id,project_id,binding_id,path,is_main_worktree,availability) VALUES ('other-workspace','other','other-binding','/other',1,'available')`)
+	before := c.SidebarTarget{Kind: "workspace", ID: "a"}
+	if err := storage.MoveSidebar(c.SidebarMoveInput{Region: "tree", Target: c.SidebarTarget{Kind: "workspace", ID: "c"}, Before: &before}); err != nil {
+		t.Fatal(err)
+	}
+	state, err := storage.ReadSidebar()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(state.WorkspaceOrders["project"], []string{"c", "a", "b"}) {
+		t.Fatal("sibling move was not reflected in navigation")
+	}
+	destination := c.SidebarTarget{Kind: "workspace", ID: "other-workspace"}
+	if err := storage.MoveSidebar(c.SidebarMoveInput{Region: "tree", Target: before, Before: &destination}); err == nil {
+		t.Fatal("cross-project move was accepted")
+	}
+	after, err := storage.ReadSidebar()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(state, after) || sqliteCount(t, storage, `SELECT count(*) FROM workspaces WHERE id='a' AND project_id='project' AND is_main_worktree=1 AND branch='renamed-main'`) != 1 {
+		t.Fatal("navigation move changed resource ownership or a rejected move changed ordering")
+	}
+	cTarget := c.SidebarTarget{Kind: "workspace", ID: "c"}
+	// A failed sibling update cannot leave the first part of a reorder committed.
+	sqliteExec(t, storage, `CREATE TRIGGER fail_sidebar BEFORE UPDATE ON sidebar_workspace_order WHEN NEW.id='c' BEGIN SELECT RAISE(ABORT,'injected reorder failure'); END;`)
+	if err := storage.MoveSidebar(c.SidebarMoveInput{Region: "tree", Target: c.SidebarTarget{Kind: "workspace", ID: "b"}, Before: &cTarget}); err == nil {
+		t.Fatal("failed reorder reported success")
+	}
+	after, err = storage.ReadSidebar()
+	if err != nil || !reflect.DeepEqual(state, after) {
+		t.Fatal("failed reorder left partial sibling order", err)
+	}
+}
+
+// Project and Workspace IDs can overlap. Pin identity includes kind; repeated
+// requests must not shuffle shortcuts, and pins must not reorder the tree.
+func TestSQLiteSidebarPinsPreserveIdentityAndIndependentOrder(t *testing.T) {
+	storage, path := sqliteFixture(t)
+	seedSQLiteWorkspaces(t, storage, "project", "another")
+	project := c.SidebarTarget{Kind: "project", ID: "project"}
+	workspace := c.SidebarTarget{Kind: "workspace", ID: "project"}
+	another := c.SidebarTarget{Kind: "workspace", ID: "another"}
+	original, err := storage.ReadSidebar()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range []c.SidebarTarget{project, workspace, another, project} {
+		if err := storage.PinSidebar(c.SidebarPinInput{Target: target, Pinned: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	state, err := storage.ReadSidebar()
+	if err != nil {
+		t.Fatal(err)
+	}
+	expected := []c.SidebarPin{{Target: another}, {Target: workspace}, {Target: project}}
+	if !reflect.DeepEqual(state.Pins, expected) {
+		t.Fatal("repeated pin changed position or collided across resource kinds")
+	}
+	if err := storage.MoveSidebar(c.SidebarMoveInput{Region: "pins", Target: project, Before: &workspace}); err != nil {
+		t.Fatal(err)
+	}
+	state, err = storage.ReadSidebar()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(state.ProjectOrder, original.ProjectOrder) || !reflect.DeepEqual(state.WorkspaceOrders, original.WorkspaceOrders) || !reflect.DeepEqual(state.Pins, []c.SidebarPin{{Target: another}, {Target: project}, {Target: workspace}}) {
+		t.Fatal("pin move changed tree ownership or wrong shortcut position")
+	}
+	if err := storage.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := OpenSQLiteStorage(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	restored, err := reopened.ReadSidebar()
+	if err != nil || !reflect.DeepEqual(state, restored) {
+		t.Fatal("shortcut preferences did not survive reopen", err)
+	}
+	sqliteExec(t, reopened, `DELETE FROM workspaces WHERE id='project'`)
+	restored, err = reopened.ReadSidebar()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(restored.Pins, []c.SidebarPin{{Target: another}, {Target: project}}) {
+		t.Fatal("workspace removal removed another kind's shortcut or left stale pin")
+	}
+	if err := reopened.PinSidebar(c.SidebarPinInput{Target: workspace, Pinned: true}); err == nil {
+		t.Fatal("pinning a removed workspace succeeded")
+	}
+	if err := reopened.PinSidebar(c.SidebarPinInput{Target: workspace, Pinned: false}); err != nil {
+		t.Fatal("unpin after removal was not idempotent", err)
+	}
+}
+
+// Sidebar notifications must describe committed, readable preferences. A failed
+// write cannot wake other windows as though the requested pin had succeeded.
+func TestSQLiteSidebarServicePublishesOnlyReadableCommits(t *testing.T) {
+	storage, _ := sqliteFixture(t)
+	seedSQLiteWorkspaces(t, storage, "workspace")
+	bus, _ := NewRuntimeEventBus("sidebar-runtime")
+	defer bus.Close()
+	service := NewSidebarService(storage, bus)
+	var observations []*c.SidebarState
+	dispose := bus.On(func(e c.RuntimeEventEnvelope) {
+		state, err := service.Handle(c.Request{Method: "sidebar.get", Params: json.RawMessage(`{}`)})
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		observations = append(observations, state)
+	})
+	defer dispose()
+	state, err := service.Handle(c.Request{Method: "sidebar.pin", Params: json.RawMessage(`{"target":{"kind":"workspace","id":"workspace"},"pinned":true}`)})
+	if err != nil || len(state.Pins) != 1 || len(observations) != 1 || !reflect.DeepEqual(state, observations[0]) {
+		t.Fatalf("notification preceded readable commit: %v %v", state, err)
+	}
+	_, err = service.Handle(c.Request{Method: "sidebar.pin", Params: json.RawMessage(`{"target":{"kind":"workspace","id":"missing"},"pinned":true}`)})
+	if err == nil {
+		t.Fatal("missing resource pinned")
+	}
+	_, err = service.Handle(c.Request{Method: "sidebar.move", Params: json.RawMessage(`{"region":"pins","target":{"kind":"workspace","id":"workspace"}}`)})
+	if err == nil {
+		t.Fatal("missing append anchor accepted")
+	}
+	if bus.Watermark().Sequence != 1 || len(observations) != 1 {
+		t.Fatal("rejected operation published a success invalidation")
+	}
+	persisted, err := storage.ReadSidebar()
+	if err != nil || !reflect.DeepEqual(state, persisted) {
+		t.Fatal("failed mutation damaged prior pin", err)
+	}
+}
+
+// Project navigation must preserve insertion order and host/worktree identity;
+// a secondary worktree on branch main must not become the primary workspace.
+func TestSQLiteProjectListPreservesHostAndWorktreeOwnership(t *testing.T) {
+	storage, _ := sqliteFixture(t)
+	seedSQLiteWorkspaces(t, storage, "primary", "secondary")
+	binding := c.ProjectHostBinding{ID: "binding", ProjectID: "project", Host: c.ExecutionHost{Kind: "local"}, RootPath: "/project", VCS: "git", State: "ready", PathFlavor: "posix", CreatedAt: "2026-01-01T00:00:00Z", UpdatedAt: "2026-01-01T00:00:00Z"}
+	raw, err := json.Marshal(binding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqliteExec(t, storage, `UPDATE project_host_bindings SET snapshot_json=? WHERE id='binding'`, string(raw))
+	sqliteExec(t, storage, `INSERT INTO projects(id,name,root_path,vcs,created_at,updated_at) VALUES ('aaa','Second','/second','none','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')`)
+	sqliteExec(t, storage, `UPDATE workspaces SET is_main_worktree=1,branch='feature',path='/project/z' WHERE id='primary'`)
+	sqliteExec(t, storage, `UPDATE workspaces SET branch='main',path='/project/a',display_name='  Named  ',availability='unavailable' WHERE id='secondary'`)
+	sqliteExec(t, storage, `INSERT INTO ssh_targets(id,source,config_json,updated_at) VALUES ('server','manual','{}','2026-01-01T00:00:00Z')`)
+	profile := "server"
+	remoteID := "remote-project"
+	remote := binding
+	remote.ID = "remote-binding"
+	remote.Host = c.ExecutionHost{Kind: "ssh", ConnectionProfileID: &profile}
+	remote.RemoteProjectID = &remoteID
+	remote.State = "error"
+	raw, err = json.Marshal(remote)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqliteExec(t, storage, `INSERT INTO project_host_bindings(id,project_id,host_key,ssh_target_id,root_path,snapshot_json) VALUES ('remote-binding','project','ssh:server','server','/project',?)`, string(raw))
+	projects, err := storage.ListProjects()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(projects) != 2 || projects[0].Project.ID != "project" || projects[1].Project.ID != "aaa" {
+		t.Fatal("equal-timestamp projects reordered")
+	}
+	workspaces := projects[0].Workspaces
+	if len(workspaces) != 2 || workspaces[0].ID != "primary" || !workspaces[0].IsMainWorktree || workspaces[1].IsMainWorktree || *workspaces[1].Branch != "main" {
+		t.Fatal("branch replaced worktree identity")
+	}
+	if workspaces[1].DisplayName == nil || *workspaces[1].DisplayName == nil || **workspaces[1].DisplayName != "Named" || workspaces[1].Availability != "unavailable" {
+		t.Fatal("workspace label or availability lost")
+	}
+	bindings := projects[0].HostBindings
+	if bindings == nil || len(*bindings) != 2 || (*bindings)[1].Host.Kind != "ssh" || *(*bindings)[1].Host.ConnectionProfileID != "server" || *(*bindings)[1].RemoteProjectID != "remote-project" || (*bindings)[1].State != "error" {
+		t.Fatal("remote execution ownership was stripped")
+	}
+	sqliteExec(t, storage, `UPDATE project_host_bindings SET snapshot_json='{}' WHERE id='remote-binding'`)
+	if _, err := storage.ListProjects(); err == nil {
+		t.Fatal("corrupt binding became a partial or local-only project")
+	}
+	if sqliteCount(t, storage, `SELECT count(*) FROM project_host_bindings WHERE id='remote-binding' AND snapshot_json='{}'`) != 1 {
+		t.Fatal("failed read rewrote recovery data")
+	}
+}
+
+// Failed profile edits and removal must never corrupt an existing remote
+// workspace's connection identity or silently discard its authentication config.
+func TestSQLiteSSHTargetUpdateAndRemovalPreserveWorkspaceOwnership(t *testing.T) {
+	storage, _ := sqliteFixture(t)
+	seedSQLiteWorkspaces(t, storage, "main")
+	manager := NewSSHTargetManager(storage)
+	manager.now = func() time.Time { return time.Date(2026, 11, 7, 0, 0, 0, 0, time.UTC) }
+	identity := "/keys/existing"
+	no := false
+	target, err := manager.Add(c.SSHTargetFields{Label: "Host", Source: "manual", Host: "example.test", Port: 22, Username: "user", IdentityFile: &identity, IdentitiesOnly: &no})
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := "ssh-config"
+	if _, err = manager.Update(target.ID, c.SSHTargetUpdate{Source: &source}); err == nil {
+		t.Fatal("incomplete imported configuration accepted")
+	}
+	current, err := manager.Require(target.ID)
+	if err != nil || current.Source != "manual" || current.IdentityFile == nil || *current.IdentityFile != identity {
+		t.Fatal("failed update damaged prior profile")
+	}
+	label := "Renamed"
+	manager.now = func() time.Time { return time.Date(2026, 11, 7, 1, 0, 0, 0, time.UTC) }
+	current, err = manager.Update(target.ID, c.SSHTargetUpdate{Label: &label})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current.ID != target.ID || current.CreatedAt != target.CreatedAt || current.UpdatedAt == target.UpdatedAt || current.Label != label || current.IdentitiesOnly == nil || *current.IdentitiesOnly {
+		t.Fatal("partial update changed identity or omitted preferences")
+	}
+	sqliteExec(t, storage, `INSERT INTO project_host_bindings(id,project_id,host_key,ssh_target_id,root_path,snapshot_json) VALUES ('remote','project',?,?, '/remote','{}')`, "ssh:"+target.ID, target.ID)
+	removed, err := manager.Remove(target.ID)
+	requireSSHCode(t, err, "SSH_TARGET_REMOVE_BLOCKED")
+	if removed {
+		t.Fatal("removed a bound target")
+	}
+	if current, err = manager.Require(target.ID); err != nil || current.ID != target.ID {
+		t.Fatal("blocked removal lost target")
+	}
+	sqliteExec(t, storage, `DELETE FROM project_host_bindings WHERE id='remote'`)
+	removed, err = manager.Remove(target.ID)
+	if err != nil || !removed {
+		t.Fatalf("unbound target removal failed: %v", err)
+	}
+	_, err = manager.Require(target.ID)
+	requireSSHCode(t, err, "SSH_TARGET_NOT_FOUND")
+}
+
+func TestSQLiteSSHTargetMalformedSnapshotDoesNotRewriteStoredData(t *testing.T) {
+	storage, _ := sqliteFixture(t)
+	sqliteExec(t, storage, `INSERT INTO ssh_targets(id,source,config_json,updated_at) VALUES ('broken','manual','{"host":"keep"}','2026-01-01T00:00:00Z')`)
+	if _, err := storage.ListSSHTargets(); err == nil {
+		t.Fatal("invalid remote destination silently accepted")
+	}
+	if _, err := storage.GetSSHTarget("broken"); err == nil {
+		t.Fatal("invalid profile returned")
+	}
+	var raw string
+	if err := storage.conn.QueryRowContext(context.Background(), `SELECT config_json FROM ssh_targets WHERE id='broken'`).Scan(&raw); err != nil || raw != "{\"host\":\"keep\"}" {
+		t.Fatal("read failure rewrote recoverable config")
+	}
+}
+
+// Replay state belongs to a durable SSH profile. Restarted services can reset
+// their sequence, while deleting a profile must remove its obsolete cursor.
+func TestSQLiteRemoteCursorRecoveryOwnership(t *testing.T) {
+	storage, path := sqliteFixture(t)
+	manager := NewSSHTargetManager(storage)
+	target, err := manager.Add(c.SSHTargetFields{Label: "Remote", Source: "manual", Host: "test.invalid", Username: "tester", Port: 22})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cursor, err := storage.GetRemoteEventCursor(target.ID); err != nil || cursor != nil {
+		t.Fatal(cursor, err)
+	}
+	if err := storage.SaveRemoteEventCursor(target.ID, "old-incarnation", 99); err != nil {
+		t.Fatal(err)
+	}
+	if err := storage.SaveRemoteEventCursor(target.ID, "new-incarnation", 2); err != nil {
+		t.Fatal(err)
+	}
+	if err := storage.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := OpenSQLiteStorage(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	cursor, err := reopened.GetRemoteEventCursor(target.ID)
+	if err != nil || cursor == nil || cursor.Incarnation != "new-incarnation" || cursor.Sequence != 2 {
+		t.Fatal("replay cursor lost or incorrectly maximized", cursor, err)
+	}
+	if err := reopened.SaveRemoteEventCursor("unknown-host", "x", 1); err == nil {
+		t.Fatal("orphan cursor accepted")
+	}
+	if _, err := reopened.DeleteSSHTarget(target.ID); err != nil {
+		t.Fatal(err)
+	}
+	if cursor, err := reopened.GetRemoteEventCursor(target.ID); err != nil || cursor != nil {
+		t.Fatal("deleted host retained replay ownership", cursor, err)
+	}
+}
+
+// A user-hidden remote directory stays hidden across reopen and resync. Its
+// path is scoped to a binding; another host's identical path remains visible.
+func TestSQLiteRemoteDetachRecoveryOwnership(t *testing.T) {
+	storage, path := sqliteFixture(t)
+	seedSQLiteWorkspaces(t, storage)
+	sqliteExec(t, storage, `INSERT INTO project_host_bindings(id,project_id,host_key,root_path,snapshot_json) VALUES ('other-binding','project','ssh:other','/remote','{}')`)
+	remotePath := `C:\remote\中文\branch`
+	for i := 0; i < 2; i++ {
+		if err := storage.DetachRemoteWorkspace("binding", remotePath); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if hidden, err := storage.IsRemoteWorkspaceDetached("other-binding", remotePath); err != nil || hidden {
+		t.Fatal("hide leaked across binding", err)
+	}
+	if err := storage.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := OpenSQLiteStorage(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	if hidden, err := reopened.IsRemoteWorkspaceDetached("binding", remotePath); err != nil || !hidden {
+		t.Fatal("hidden directory resurrected", err)
+	}
+	if err := reopened.RestoreRemoteWorkspace("binding", remotePath); err != nil {
+		t.Fatal(err)
+	}
+	if hidden, err := reopened.IsRemoteWorkspaceDetached("binding", remotePath); err != nil || hidden {
+		t.Fatal("explicit restore did not clear hide", err)
+	}
+	if err := reopened.DetachRemoteWorkspace("binding", remotePath); err != nil {
+		t.Fatal(err)
+	}
+	sqliteExec(t, reopened, `DELETE FROM project_host_bindings WHERE id='binding'`)
+	if hidden, err := reopened.IsRemoteWorkspaceDetached("binding", remotePath); err != nil || hidden {
+		t.Fatal("deleted binding retained hidden directory", err)
+	}
+}
+
+// Remote ownership remains authoritative while a host is unavailable. Neither
+// metadata edits nor an orphaned/cross-Project binding may redirect work locally.
+func TestSQLiteWorkspaceExecutionOwnership(t *testing.T) {
+	storage, _ := sqliteFixture(t)
+	seedSQLiteWorkspaces(t, storage)
+	sqliteExec(t, storage, `DELETE FROM project_host_bindings WHERE id='binding'`)
+	target, err := NewSSHTargetManager(storage).Add(c.SSHTargetFields{Label: "Host", Source: "manual", Host: "test.invalid", Username: "tester", Port: 22})
+	if err != nil {
+		t.Fatal(err)
+	}
+	local := c.ProjectHostBinding{ID: "local-binding", ProjectID: "project", Host: c.ExecutionHost{Kind: "local"}, RootPath: "/project", VCS: "git", State: "ready", PathFlavor: "posix", CreatedAt: "2026-01-01T00:00:00Z", UpdatedAt: "2026-01-01T00:00:00Z"}
+	if _, err := storage.SaveProjectHostBinding(local); err != nil {
+		t.Fatal(err)
+	}
+	remote := local
+	remote.ID = "remote-binding"
+	remote.Host = c.ExecutionHost{Kind: "ssh", ConnectionProfileID: &target.ID}
+	remote.RootPath = "/remote"
+	if _, err := storage.SaveProjectHostBinding(remote); err != nil {
+		t.Fatal(err)
+	}
+	sqliteExec(t, storage, `INSERT INTO workspaces(id,project_id,binding_id,path,is_main_worktree,availability) VALUES ('remote-workspace','project','remote-binding','/remote',1,'unavailable'),('local-workspace','project','local-binding','/project',1,'available')`)
+	host, err := ResolveWorkspaceHost(storage, "remote-workspace")
+	if err != nil || host.Kind != "ssh" || *host.ConnectionProfileID != target.ID {
+		t.Fatal("unavailable host redirected", host, err)
+	}
+	requireSSHCode(t, AssertLocalWorkspace(storage, "remote-workspace"), "REMOTE_EXECUTION_REQUIRED")
+	if err := AssertLocalWorkspace(storage, "local-workspace"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := storage.DeleteProjectHostBinding(remote.ID); err == nil {
+		t.Fatal("bound workspace lost its owner")
+	}
+	changed := remote
+	changed.Host = local.Host
+	_, err = storage.SaveProjectHostBinding(changed)
+	requireSSHCode(t, err, "PROJECT_HOST_MISMATCH")
+	changed = remote
+	changed.RootPath = "/remote-renamed"
+	if _, err := storage.SaveProjectHostBinding(changed); err != nil {
+		t.Fatal(err)
+	}
+	binding, err := storage.ResolveWorkspaceBinding("remote-workspace")
+	if err != nil || binding.RootPath != "/remote-renamed" || binding.Host.Kind != "ssh" {
+		t.Fatal(binding, err)
+	}
+	sqliteExec(t, storage, `INSERT INTO projects(id,name,root_path,vcs,created_at,updated_at) VALUES ('another','Another','/another','git','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')`)
+	foreign := local
+	foreign.ID = "foreign-binding"
+	foreign.ProjectID = "another"
+	foreign.RootPath = "/another"
+	if _, err := storage.SaveProjectHostBinding(foreign); err != nil {
+		t.Fatal(err)
+	}
+	sqliteExec(t, storage, `UPDATE workspaces SET binding_id='foreign-binding' WHERE id='remote-workspace'`)
+	_, err = storage.ResolveWorkspaceBinding("remote-workspace")
+	requireSSHCode(t, err, "WORKSPACE_HOST_UNRESOLVED")
+	requireSSHCode(t, AssertLocalWorkspace(storage, "missing-workspace"), "WORKSPACE_NOT_FOUND")
+	if deleted, err := storage.DeleteProjectHostBinding(remote.ID); err != nil || !deleted {
+		t.Fatal("unowned binding could not be removed", err)
+	}
+	if deleted, err := storage.DeleteProjectHostBinding(remote.ID); err != nil || deleted {
+		t.Fatal("missing binding reported deleted", err)
+	}
+
+}
+
+// Discovery may return a new ID for an existing checkout. Its durable identity,
+// display name, sessions and other hosts' availability must survive reconciliation.
+func TestSQLiteWorkspaceSyncPreservesOwnersAndDrafts(t *testing.T) {
+	storage, _ := sqliteFixture(t)
+	seedSQLiteWorkspaces(t, storage, "original", "missing")
+	local := c.ProjectHostBinding{ID: "binding", ProjectID: "project", Host: c.ExecutionHost{Kind: "local"}, RootPath: "/project", VCS: "git", State: "ready", PathFlavor: "posix", CreatedAt: "2026-01-01T00:00:00Z", UpdatedAt: "2026-01-01T00:00:00Z"}
+	raw, _ := json.Marshal(local)
+	sqliteExec(t, storage, `UPDATE project_host_bindings SET snapshot_json=? WHERE id='binding'`, string(raw))
+	target, err := NewSSHTargetManager(storage).Add(c.SSHTargetFields{Label: "Host", Source: "manual", Host: "test.invalid", Username: "tester", Port: 22})
+	if err != nil {
+		t.Fatal(err)
+	}
+	remote := local
+	remote.ID = "remote"
+	remote.Host = c.ExecutionHost{Kind: "ssh", ConnectionProfileID: &target.ID}
+	if _, err := storage.SaveProjectHostBinding(remote); err != nil {
+		t.Fatal(err)
+	}
+	sqliteExec(t, storage, `INSERT INTO workspaces(id,project_id,binding_id,path,is_main_worktree,availability) VALUES ('remote-checkout','project','remote','/project/original',0,'available')`)
+	sqliteExec(t, storage, `UPDATE workspaces SET display_name='My checkout' WHERE id='original'`)
+	seedSQLiteThread(t, storage, "original", "retained-chat", map[string]any{"messageCount": 2})
+	branch := "feature/new"
+	input := c.Workspace{ID: "rediscovered-id", ProjectID: "project", Path: "/project/original", Branch: &branch, Availability: "available", IsMainWorktree: true}
+	if err := storage.SyncWorkspaces("project", []c.Workspace{input}, nil); err != nil {
+		t.Fatal(err)
+	}
+	current, err := storage.GetWorkspace("original")
+	if err != nil || current == nil || current.Branch == nil || *current.Branch != branch || !current.IsMainWorktree || current.DisplayName == nil || *current.DisplayName == nil || **current.DisplayName != "My checkout" {
+		t.Fatal("checkout metadata or identity lost", current, err)
+	}
+	if created, err := storage.GetWorkspace(input.ID); err != nil || created != nil {
+		t.Fatal("path reconciliation created second owner", created, err)
+	}
+	if sqliteCount(t, storage, `SELECT COUNT(*) FROM chat_threads WHERE workspace_id='original'`) != 1 {
+		t.Fatal("history lost its owner")
+	}
+	missing, _ := storage.GetWorkspace("missing")
+	other, _ := storage.GetWorkspace("remote-checkout")
+	if missing.Availability != "unavailable" || other.Availability != "available" {
+		t.Fatal("sync affected wrong binding")
+	}
+	found, err := storage.FindWorkspaceByPath(input.Path, nil)
+	if err != nil || found == nil || found.ID != "original" {
+		t.Fatal(found, err)
+	}
+	found, err = storage.FindWorkspaceByPath(input.Path, &remote.Host)
+	if err != nil || found == nil || found.ID != "remote-checkout" {
+		t.Fatal("same remote path selected local owner", found, err)
+	}
+	// A later primary-key collision must undo the earlier insert and the blanket
+	// unavailable update, rather than leave a partially applied discovery result.
+	good := input
+	good.ID = "new-owner"
+	good.Path = "/project/new"
+	collision := input
+	collision.ID = "remote-checkout"
+	collision.Path = "/project/collision"
+	if err := storage.SyncWorkspaces("project", []c.Workspace{good, collision}, nil); err == nil {
+		t.Fatal("cross-host primary key collision accepted")
+	}
+	if inserted, err := storage.GetWorkspace(good.ID); err != nil || inserted != nil {
+		t.Fatal("failed sync left partial insert")
+	}
+	current, _ = storage.GetWorkspace("original")
+	if current.Availability != "available" {
+		t.Fatal("failed sync changed availability")
+	}
+	foreign := input
+	foreign.BindingID = &remote.ID
+	requireSSHCode(t, storage.SyncWorkspaces("project", []c.Workspace{foreign}, nil), "WORKSPACE_HOST_MISMATCH")
+}
+
+// A remote projection preserves desktop-owned labels/icons, filters user-hidden
+// paths, and updates repository facts only from the first host of a remote-only
+// Project. Metadata and Workspace writes must roll back together on failure.
+func TestSQLiteRemoteProjectProjectionOwnership(t *testing.T) {
+	for _, mode := range []string{"first-remote", "secondary-remote", "with-local"} {
+		t.Run(mode, func(t *testing.T) {
+			storage, _ := sqliteFixture(t)
+			seedSQLiteWorkspaces(t, storage)
+			sqliteExec(t, storage, `DELETE FROM project_host_bindings WHERE id='binding'`)
+			base := c.ProjectHostBinding{ID: "local", ProjectID: "project", Host: c.ExecutionHost{Kind: "local"}, RootPath: "/project", VCS: "git", State: "ready", PathFlavor: "posix", CreatedAt: "2026-01-01T00:00:00Z", UpdatedAt: "2026-01-01T00:00:00Z"}
+			if mode == "with-local" {
+				if _, err := storage.SaveProjectHostBinding(base); err != nil {
+					t.Fatal(err)
+				}
+			}
+			target, err := NewSSHTargetManager(storage).Add(c.SSHTargetFields{Label: "Host", Source: "manual", Host: "test.invalid", Username: "tester", Port: 22})
+			if err != nil {
+				t.Fatal(err)
+			}
+			binding := base
+			binding.ID = "remote"
+			binding.Host = c.ExecutionHost{Kind: "ssh", ConnectionProfileID: &target.ID}
+			if mode == "secondary-remote" {
+				first, err := NewSSHTargetManager(storage).Add(c.SSHTargetFields{Label: "First", Source: "manual", Host: "first.invalid", Username: "tester", Port: 22})
+				if err != nil {
+					t.Fatal(err)
+				}
+				earlier := binding
+				earlier.ID = "earlier"
+				earlier.Host.ConnectionProfileID = &first.ID
+				if _, err := storage.SaveProjectHostBinding(earlier); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := storage.SaveProjectHostBinding(binding); err != nil {
+				t.Fatal(err)
+			}
+			if err := storage.DetachRemoteWorkspace(binding.ID, "/remote/hidden"); err != nil {
+				t.Fatal(err)
+			}
+			original, err := storage.GetProject("project")
+			if err != nil {
+				t.Fatal(err)
+			}
+			remoteProject := *original
+			remoteProject.ID = "remote-project"
+			remoteProject.Name = "Host supplied name"
+			remoteProject.RootPath = "/remote"
+			remoteProject.UpdatedAt = "2026-02-01T00:00:00Z"
+			remote := c.ProjectWithWorkspaces{Project: remoteProject, Workspaces: []c.Workspace{{ID: "remote-main", ProjectID: "remote-project", Path: "/remote", Availability: "available", IsMainWorktree: true}, {ID: "hidden-id", ProjectID: "remote-project", Path: "/remote/hidden", Availability: "available"}}}
+			mirrored, err := storage.MirrorRemoteProjectProjection(binding, remote)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if mirrored.Project.Name != original.Name || !reflect.DeepEqual(mirrored.Project.IconPreference, original.IconPreference) {
+				t.Fatal("remote projection replaced user-owned metadata")
+			}
+			expectedRoot := original.RootPath
+			if mode == "first-remote" {
+				expectedRoot = "/remote"
+			}
+			if mirrored.Project.RootPath != expectedRoot {
+				t.Fatal("wrong binding changed Project repository facts")
+			}
+			if len(mirrored.Workspaces) != 1 || mirrored.Workspaces[0].ID != "remote-main" || mirrored.Workspaces[0].ProjectID != "project" || *mirrored.Workspaces[0].BindingID != binding.ID {
+				t.Fatal("hidden path restored or mirror ownership changed", mirrored.Workspaces)
+			}
+			current, err := storage.GetProjectHostBinding(binding.ID)
+			if err != nil || current.RootPath != "/remote" {
+				t.Fatal(current, err)
+			}
+			// The first row succeeds, then the same ID at a different path conflicts.
+			broken := remote
+			broken.Project.RootPath = "/must-rollback"
+			broken.Workspaces = append([]c.Workspace{}, remote.Workspaces[:1]...)
+			broken.Workspaces[0].ID = "partial-insert"
+			broken.Workspaces[0].Path = "/partial"
+			collision := remote.Workspaces[0]
+			collision.Path = "/different-path"
+			broken.Workspaces = append(broken.Workspaces, collision)
+			if _, err := storage.MirrorRemoteProjectProjection(*current, broken); err == nil {
+				t.Fatal("invalid projection succeeded")
+			}
+			after, err := storage.GetProjectHostBinding(binding.ID)
+			if err != nil || after.RootPath != current.RootPath {
+				t.Fatal("binding metadata was not rolled back", err)
+			}
+			project, err := storage.GetProject("project")
+			if err != nil || project.RootPath != expectedRoot {
+				t.Fatal("Project metadata was not rolled back", err)
+			}
+			if partial, err := storage.GetWorkspace("partial-insert"); err != nil || partial != nil {
+				t.Fatal("partial projection survived failure", err)
+			}
+			saved, err := storage.GetWorkspace("remote-main")
+			if err != nil || saved.Availability != "available" {
+				t.Fatal("failed projection changed availability", err)
+			}
+		})
+	}
+}
+
+// Provider choices and custom instructions survive reopening; invalid writes
+// cannot erase them, and only recognized retired defaults may be migrated.
+func TestSQLiteProviderSettingsPreserveChoicesAndMigrateOnlyRetiredPrompts(t *testing.T) {
+	s, path := sqliteFixture(t)
+	value, err := s.GetProviderApplicationSettings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	value.DefaultChatModel = &c.ModelSelection{InstanceID: "chosen-provider", Model: "chosen-model", Options: map[string]any{}}
+	value.CommitMessagePrompt = "Keep my custom instructions"
+	ids := []string{"disabled-plugin"}
+	value.DisabledPluginIDs = &ids
+	if _, err = s.SaveProviderApplicationSettings(*value); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := OpenSQLiteStorage(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	got, err := reopened.GetProviderApplicationSettings()
+	if err != nil || !reflect.DeepEqual(got, value) {
+		t.Fatal("settings changed after reopening", got, err)
+	}
+	invalid := *got
+	invalid.DisabledSkillIDs = []string{""}
+	if _, err = reopened.SaveProviderApplicationSettings(invalid); err == nil {
+		t.Fatal("invalid preferences replaced saved choices")
+	}
+	got, err = reopened.GetProviderApplicationSettings()
+	if err != nil || !reflect.DeepEqual(got, value) {
+		t.Fatal("failed save changed preferences", got, err)
+	}
+	for retired := range retiredCommitMessagePrompts {
+		old := *value
+		old.CommitMessagePrompt = retired
+		if _, err = reopened.SaveProviderApplicationSettings(old); err != nil {
+			t.Fatal(err)
+		}
+		migrated, err := reopened.GetProviderApplicationSettings()
+		if err != nil {
+			t.Fatal(err)
+		}
+		expected := *value
+		expected.CommitMessagePrompt = ""
+		if !reflect.DeepEqual(migrated, &expected) {
+			t.Fatal("migration replaced unrelated choices", migrated)
+		}
+	}
+	// A corrupt record falls back in memory; a mere read must not overwrite it.
+	if _, err = reopened.conn.ExecContext(context.Background(), `UPDATE provider_application_settings SET settings_json='{"checkForUpdates":null}'`); err != nil {
+		t.Fatal(err)
+	}
+	fallback, err := reopened.GetProviderApplicationSettings()
+	if err != nil || !fallback.CheckForUpdates {
+		t.Fatal("corrupt settings fallback failed", err)
+	}
+	var raw string
+	if err = reopened.conn.QueryRowContext(context.Background(), `SELECT settings_json FROM provider_application_settings`).Scan(&raw); err != nil || raw != `{"checkForUpdates":null}` {
+		t.Fatal("read rewrote malformed record", raw, err)
+	}
+}
+
+// Partial settings edits must not reset unrelated model/plugin choices. Explicit
+// null clears only the requested model, and plugin toggles use their own owner.
+func TestProviderSettingsPatchPreservesOmittedChoices(t *testing.T) {
+	s, _ := sqliteFixture(t)
+	current, err := s.GetProviderApplicationSettings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	current.DefaultChatModel = &c.ModelSelection{InstanceID: "chosen", Model: "chat"}
+	current.ChatTitleModel = &c.ModelSelection{InstanceID: "chosen", Model: "title"}
+	ids := []string{"disabled"}
+	current.DisabledPluginIDs = &ids
+	if _, err = s.SaveProviderApplicationSettings(*current); err != nil {
+		t.Fatal(err)
+	}
+	patch, err := c.ParseProviderApplicationSettingsPatch([]byte(`{"defaultChatModel":null,"commitMessagePrompt":"  keep custom rules  ","checkForUpdates":false}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := c.ApplyProviderApplicationSettingsPatch(*current, patch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if next.DefaultChatModel != nil || !reflect.DeepEqual(next.ChatTitleModel, current.ChatTitleModel) || !reflect.DeepEqual(next.DisabledPluginIDs, current.DisabledPluginIDs) || next.CheckForUpdates || next.CommitMessagePrompt != "keep custom rules" {
+		t.Fatal("patch reset unrelated preference", next)
+	}
+	if _, err = s.SaveProviderApplicationSettings(*next); err != nil {
+		t.Fatal(err)
+	}
+	// Public patch values are revalidated after callers mutate them.
+	patch["disabledPluginIds"] = json.RawMessage(`[]`)
+	if _, err = c.ApplyProviderApplicationSettingsPatch(*next, patch); err == nil {
+		t.Fatal("application patch bypassed plugin policy owner")
+	}
+	got, err := s.GetProviderApplicationSettings()
+	if err != nil || !reflect.DeepEqual(got, next) {
+		t.Fatal("invalid patch changed stored choices", got, err)
+	}
+}
+
+// Unavailable model choices cannot overwrite preferences. Agent hook failure
+// after persistence must not falsely report success or suspend Terminal tracking.
+func TestProviderSettingsServicePreservesOriginalMutationBoundary(t *testing.T) {
+	storage, _ := sqliteFixture(t)
+	var order []string
+	hookFailure := true
+	effects := ProviderSettingsEffects{
+		KnownSelection:       ProviderSelectionView{{InstanceID: "chosen", Enabled: true, Snapshot: &ProviderSelectionSnapshot{Models: []c.ProviderModel{{ID: "available", Availability: "available"}}}}}.KnownSelection,
+		KnownCommitSelection: ProviderSelectionView{{InstanceID: "opencode", Enabled: true, Snapshot: &ProviderSelectionSnapshot{Models: []c.ProviderModel{{ID: "open/model", Availability: "available"}}}}}.KnownSelection,
+		RefreshMaintenance:   func() error { return nil },
+		EnsureAgentBridge:    func(context.Context) error { order = append(order, "bridge"); return nil },
+		SetManagedHooksEnabled: func(_ context.Context, enabled bool) error {
+			got, err := storage.GetProviderApplicationSettings()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.AgentStatusHooksEnabled != enabled {
+				t.Fatal("hooks ran before persistence")
+			}
+			order = append(order, "hooks")
+			if hookFailure {
+				return errors.New("hook update failed")
+			}
+			return nil
+		},
+		SuspendAgentStatusUpdates: func() { order = append(order, "suspend") },
+	}
+	service := NewProviderSettingsService(storage, effects, &KeyedOperationQueue{})
+	patch, _ := c.ParseProviderApplicationSettingsPatch([]byte(`{"defaultChatModel":{"instanceId":"chosen","model":"missing"}}`))
+	_, err := service.Update(context.Background(), patch)
+	requireSSHCode(t, err, "MODEL_NOT_FOUND")
+	got, err := storage.GetProviderApplicationSettings()
+	if err != nil || got.DefaultChatModel != nil {
+		t.Fatal("invalid model persisted", err)
+	}
+	patch, _ = c.ParseProviderApplicationSettingsPatch([]byte(`{"commitMessageModel":{"instanceId":"opencode","model":"open/model"}}`))
+	if got, err = service.Update(context.Background(), patch); err != nil || got.CommitMessageModel == nil || got.CommitMessageModel.InstanceID != "opencode" || got.DefaultChatModel != nil {
+		t.Fatal("saving a non-Codex commit model must not change the default Chat model", err)
+	}
+	order = nil
+	patch, _ = c.ParseProviderApplicationSettingsPatch([]byte(`{"agentStatusHooksEnabled":false}`))
+	if _, err = service.Update(context.Background(), patch); err == nil {
+		t.Fatal("failed hooks reported success")
+	}
+	got, err = storage.GetProviderApplicationSettings()
+	if err != nil || got.AgentStatusHooksEnabled || !reflect.DeepEqual(order, []string{"bridge", "hooks"}) {
+		t.Fatal("post-save failure boundary changed", got, order, err)
+	}
+	hookFailure = false
+	patch, _ = c.ParseProviderApplicationSettingsPatch([]byte(`{"agentStatusHooksEnabled":true}`))
+	if _, err = service.Update(context.Background(), patch); err != nil {
+		t.Fatal(err)
+	}
+	order = nil
+	patch, _ = c.ParseProviderApplicationSettingsPatch([]byte(`{"agentStatusHooksEnabled":false}`))
+	if _, err = service.Update(context.Background(), patch); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(order, []string{"bridge", "hooks", "suspend"}) {
+		t.Fatal("terminal suspended before managed hooks", order)
+	}
+}
+
+// Cache entries belong to one configured Provider and must survive restart;
+// malformed updates cannot erase a last-known catalog or leak across instances.
+func TestSQLiteProviderCachesPreserveOwnershipAndRejectInvalidWrites(t *testing.T) {
+	s, path := sqliteFixture(t)
+	for _, id := range []string{"one", "two"} {
+		sqliteExec(t, s, `INSERT INTO provider_instances VALUES (?, 'codex', ?, 1, '{}', '2026-11-07T00:00:00Z')`, id, id)
+	}
+	snapshot, err := c.ParseProviderSnapshot([]byte(`{"instanceId":"one","kind":"codex","displayName":"One","status":"ready","installed":true,"auth":{"status":"unknown"},"version":null,"models":[{"id":"m","name":"Model"}],"capabilities":{"provider":"codex","resume":true,"features":[]},"checkedAt":"2026-11-07T00:00:00Z"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog := c.ProviderModelCatalog{InstanceID: "one", Kind: "codex", ConfigFingerprint: "fingerprint-one", Models: snapshot.Models, DiscoveredAt: snapshot.CheckedAt}
+	cache := c.ProviderSnapshotCache{InstanceID: "one", Kind: "codex", ConfigFingerprint: "fingerprint-one", Snapshot: *snapshot, CheckedAt: snapshot.CheckedAt}
+	if _, err = s.SaveProviderModelCatalog(catalog); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.SaveProviderSnapshotCache(cache); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := OpenSQLiteStorage(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	got, err := reopened.GetProviderModelCatalog("one")
+	if err != nil || !reflect.DeepEqual(got, &catalog) {
+		t.Fatal("catalog lost on restart", got, err)
+	}
+	cached, err := reopened.GetProviderSnapshotCache("one")
+	if err != nil || !reflect.DeepEqual(cached, &cache) {
+		t.Fatal("snapshot lost on restart", cached, err)
+	}
+	if other, err := reopened.GetProviderSnapshotCache("two"); err != nil || other != nil {
+		t.Fatal("cache crossed instance ownership", other, err)
+	}
+	checking := *snapshot
+	checking.DisplayName = "Renamed Provider"
+	checking.Status = "checking"
+	hydrated, err := HydrateProviderSnapshot(reopened, checking, "fingerprint-one")
+	if err != nil || hydrated == nil || hydrated.Status != "checking" || hydrated.DisplayName != checking.DisplayName || hydrated.ModelsStale == nil || !*hydrated.ModelsStale {
+		t.Fatal("cache restored execution readiness or stale config label", hydrated, err)
+	}
+	if mismatch, err := HydrateProviderSnapshot(reopened, checking, "changed-config"); err != nil || mismatch != nil {
+		t.Fatal("old configuration cache reused", mismatch, err)
+	}
+	invalid := catalog
+	invalid.Models = []c.ProviderModel{}
+	if _, err = reopened.SaveProviderModelCatalog(invalid); err == nil {
+		t.Fatal("empty discovery erased last known models")
+	}
+	invalidCache := cache
+	invalidCache.Snapshot.Capabilities.Resume = false
+	if _, err = reopened.SaveProviderSnapshotCache(invalidCache); err == nil {
+		t.Fatal("invalid capabilities replaced usable cache")
+	}
+	cached, err = reopened.GetProviderSnapshotCache("one")
+	if err != nil || !reflect.DeepEqual(cached, &cache) {
+		t.Fatal("failed write changed snapshot", err)
+	}
+	missing := catalog
+	missing.InstanceID = "unknown"
+	if _, err = reopened.SaveProviderModelCatalog(missing); err == nil {
+		t.Fatal("cache escaped configured Provider ownership")
+	}
+	sqliteExec(t, reopened, `UPDATE provider_snapshot_cache SET snapshot_json='invalid' WHERE instance_id='one'`)
+	if corrupted, err := reopened.GetProviderSnapshotCache("one"); err != nil || corrupted != nil {
+		t.Fatal("corrupt cache not ignored", err)
+	}
+	fallback, err := HydrateProviderSnapshot(reopened, checking, "fingerprint-one")
+	if err != nil || fallback == nil || fallback.Status != "checking" || !reflect.DeepEqual(fallback.Models, catalog.Models) || fallback.CheckedAt != catalog.DiscoveredAt {
+		t.Fatal("valid model catalog fallback lost", fallback, err)
+	}
+	var raw string
+	if err = reopened.conn.QueryRowContext(context.Background(), `SELECT snapshot_json FROM provider_snapshot_cache WHERE instance_id='one'`).Scan(&raw); err != nil || raw != "invalid" {
+		t.Fatal("cache read overwrote corruption", raw, err)
+	}
+	sqliteExec(t, reopened, `DELETE FROM provider_instances WHERE instance_id='one'`)
+	if removed, err := reopened.GetProviderModelCatalog("one"); err != nil || removed != nil {
+		t.Fatal("removed Provider left catalog ownership", err)
+	}
+}
+
+// Real probe completion must persist caches before returning publishable state,
+// choose initial defaults in configured order, and retain explicit user choices.
+func TestProviderProbeTasksCommitSQLiteAndPreservePreferences(t *testing.T) {
+	storage, _ := sqliteFixture(t)
+	for _, id := range []string{"earlier", "later"} {
+		sqliteExec(t, storage, `INSERT INTO provider_instances VALUES (?, 'codex', ?, 1, '{}', '2026-11-07T00:00:00Z')`, id, id)
+	}
+	settings, err := storage.GetProviderApplicationSettings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings.CommitMessageModel = &c.ModelSelection{InstanceID: "user-chosen", Model: "keep"}
+	if _, err = storage.SaveProviderApplicationSettings(*settings); err != nil {
+		t.Fatal(err)
+	}
+	view := ProviderSelectionView{{InstanceID: "earlier", Enabled: true}, {InstanceID: "later", Enabled: true}}
+	publications := make(chan *CommittedProviderProbe, 2)
+	tasks := NewProviderProbeTasks(time.Second, func(id string) *c.ProviderSnapshot { return view.find(id).Snapshot }, func(adapter *ProviderProbeAdapter, generation uint64, snapshot c.ProviderSnapshot) (c.ProviderSnapshot, error) {
+		committed, err := CommitProviderProbe(storage, view, ProviderProbeCommitIdentity{InstanceID: adapter.InstanceID, Kind: "codex", ConfigFingerprint: "fingerprint-" + adapter.InstanceID}, generation, snapshot)
+		if err != nil {
+			return snapshot, err
+		}
+		publications <- committed
+		return committed.Snapshot, nil
+	})
+	adapters := map[string]*ProviderProbeAdapter{}
+	for _, id := range []string{"earlier", "later"} {
+		snapshot, err := c.ParseProviderSnapshot([]byte(`{"instanceId":"` + id + `","kind":"codex","displayName":"` + id + `","status":"ready","installed":true,"auth":{"status":"authenticated"},"version":null,"models":[{"id":"model","name":"Model"}],"capabilities":{"provider":"codex","resume":true,"features":[]},"checkedAt":"2026-11-07T00:00:00Z"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		adapter := &ProviderProbeAdapter{InstanceID: id, Checking: func() c.ProviderSnapshot { checking := *snapshot; checking.Status = "checking"; return checking }, Probe: func(context.Context) (c.ProviderSnapshot, error) { return *snapshot, nil }}
+		adapters[id] = adapter
+		generation := tasks.ReplaceAuthority(id, adapter)
+		view.find(id).AdapterGeneration = &generation
+	}
+	if _, err := tasks.Probe(context.Background(), adapters["later"]); err != nil {
+		t.Fatal(err)
+	}
+	later := awaitProbeSignal(t, publications)
+	if later.ApplicationSettings.DefaultChatModel != nil {
+		t.Fatal("faster later probe stole initial selection")
+	}
+	if _, err := tasks.Probe(context.Background(), adapters["earlier"]); err != nil {
+		t.Fatal(err)
+	}
+	earlier := awaitProbeSignal(t, publications)
+	if earlier.ApplicationSettings.DefaultChatModel == nil || earlier.ApplicationSettings.DefaultChatModel.InstanceID != "earlier" || earlier.ApplicationSettings.CommitMessageModel.InstanceID != "user-chosen" || !earlier.TerminalLaunchable {
+		t.Fatal("commit changed user choice or ordering", earlier)
+	}
+	for _, id := range []string{"earlier", "later"} {
+		cache, err := storage.GetProviderSnapshotCache(id)
+		if err != nil || cache == nil || cache.Snapshot.Status != "ready" {
+			t.Fatal("publication preceded durable snapshot", id, err)
+		}
+		catalog, err := storage.GetProviderModelCatalog(id)
+		if err != nil || catalog == nil || catalog.ConfigFingerprint != "fingerprint-"+id {
+			t.Fatal("catalog lost config ownership", id, err)
+		}
+	}
+}
+
+// Original runProbe commits memory after the model catalog but before full-cache
+// persistence. A later write failure must report failure without inventing rollback.
+func TestProviderProbeCommitPreservesSnapshotWriteFailureBoundary(t *testing.T) {
+	storage, _ := sqliteFixture(t)
+	sqliteExec(t, storage, `INSERT INTO provider_instances VALUES ('p', 'codex', 'P', 1, '{}', '2026-11-07T00:00:00Z')`)
+	sqliteExec(t, storage, `CREATE TRIGGER reject_snapshot BEFORE INSERT ON provider_snapshot_cache BEGIN SELECT RAISE(FAIL, 'snapshot write failed'); END`)
+	snapshot, err := c.ParseProviderSnapshot([]byte(`{"instanceId":"p","kind":"codex","displayName":"P","status":"ready","installed":true,"auth":{"status":"unknown"},"version":null,"models":[{"id":"m","name":"M"}],"capabilities":{"provider":"codex","resume":true,"features":[]},"checkedAt":"2026-11-07T00:00:00Z"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	generation := uint64(1)
+	view := ProviderSelectionView{{InstanceID: "p", Enabled: true, AdapterGeneration: &generation}}
+	result, err := CommitProviderProbe(storage, view, ProviderProbeCommitIdentity{InstanceID: "p", Kind: "codex", ConfigFingerprint: "f"}, generation, *snapshot)
+	if err == nil || result != nil {
+		t.Fatal("failed snapshot write reported publishable success")
+	}
+	catalog, err := storage.GetProviderModelCatalog("p")
+	if err != nil || catalog == nil || view[0].Snapshot == nil || view[0].VerifiedGeneration == nil {
+		t.Fatal("failure boundary unexpectedly rolled back prior work", err)
+	}
+	settings, err := storage.GetProviderApplicationSettings()
+	if err != nil || settings.DefaultChatModel != nil {
+		t.Fatal("failed snapshot write continued into preference initialization", err)
+	}
+}
+
+// Startup defaults must never replace user configuration; explicit edits must
+// invalidate old cache reuse by fingerprint without deleting recoverable data.
+func TestSQLiteProviderConfigDefaultsAndCacheIdentity(t *testing.T) {
+	storage, path := sqliteFixture(t)
+	config, err := c.ParseProviderInstanceConfig([]byte(`{"instanceId":"p","kind":"codex","displayName":"Custom","enabled":false,"binaryPath":"custom-provider","terminalLaunchArgs":[],"environmentVariables":{"TOKEN":"MY_TOKEN"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = storage.UpsertProvider(*config); err != nil {
+		t.Fatal(err)
+	}
+	defaults := *config
+	defaults.DisplayName = "Default"
+	defaults.Enabled = true
+	defaults.BinaryPath = "default-provider"
+	if err = storage.InsertProviderIfMissing(defaults); err != nil {
+		t.Fatal(err)
+	}
+	if err = storage.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := OpenSQLiteStorage(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	configs, err := reopened.ListProviders()
+	if err != nil || len(configs) != 1 || !reflect.DeepEqual(configs[0], *config) {
+		t.Fatal("default seeding replaced custom configuration", configs, err)
+	}
+	fingerprint, err := ProviderModelCatalogFingerprint(configs[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	model, err := c.ParseProviderModel([]byte(`{"id":"cached","name":"Cached"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = reopened.SaveProviderModelCatalog(c.ProviderModelCatalog{InstanceID: "p", Kind: "codex", ConfigFingerprint: fingerprint, Models: []c.ProviderModel{*model}, DiscoveredAt: "2026-11-07T00:00:00Z"}); err != nil {
+		t.Fatal(err)
+	}
+	changed := *config
+	changed.BinaryPath = "new-provider"
+	if err = reopened.UpsertProvider(changed); err != nil {
+		t.Fatal(err)
+	}
+	nextFingerprint, err := ProviderModelCatalogFingerprint(changed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored, err := HydrateProviderSnapshot(reopened, c.ProviderSnapshot{InstanceID: "p", Kind: "codex", Status: "checking"}, nextFingerprint)
+	if err != nil || restored != nil {
+		t.Fatal("changed executable reused old model cache", restored, err)
+	}
+	if retained, err := reopened.GetProviderModelCatalog("p"); err != nil || retained == nil {
+		t.Fatal("config edit destroyed recoverable catalog", err)
+	}
+	invalid := changed
+	invalid.BinaryPath = ""
+	if err = reopened.UpsertProvider(invalid); err == nil {
+		t.Fatal("invalid config overwrote user settings")
+	}
+	configs, err = reopened.ListProviders()
+	if err != nil || configs[0].BinaryPath != "new-provider" {
+		t.Fatal("failed edit changed persisted config", err)
+	}
+	removed, err := reopened.DeleteProvider("p")
+	if err != nil || !removed {
+		t.Fatal(removed, err)
+	}
+	removed, err = reopened.DeleteProvider("p")
+	if err != nil || removed {
+		t.Fatal("missing config reported deleted", removed, err)
+	}
+	if retained, err := reopened.GetProviderModelCatalog("p"); err != nil || retained != nil {
+		t.Fatal("deleted config left orphan catalog", err)
+	}
+}
+
+// Corrupt authoritative Provider configuration must be visible as a read error;
+// silently skipping it could make a user's account/Provider choice disappear.
+func TestSQLiteProviderConfigCorruptionRemainsVisible(t *testing.T) {
+	storage, _ := sqliteFixture(t)
+	sqliteExec(t, storage, `INSERT INTO provider_instances VALUES ('broken', 'codex', 'Broken', 1, '{}', '2026-11-07T00:00:00Z')`)
+	if _, err := storage.ListProviders(); err == nil {
+		t.Fatal("corrupt provider was silently skipped")
+	}
+	var raw string
+	if err := storage.conn.QueryRowContext(context.Background(), `SELECT config_json FROM provider_instances WHERE instance_id='broken'`).Scan(&raw); err != nil || raw != "{}" {
+		t.Fatal("read rewrote corrupt config", raw, err)
+	}
+}
+
+// Managed identity, auth-path ownership and selection must survive restart
+// independently for same-kind Provider instances. Corrupt list rows must not
+// hide healthy accounts, while explicitly opening a corrupt identity must fail.
+func TestSQLiteProviderAccountRecoveryAndIsolation(t *testing.T) {
+	storage, path := sqliteFixture(t)
+	for _, id := range []string{"account-provider-a", "account-provider-b"} {
+		raw, _ := json.Marshal(map[string]any{"instanceId": id, "kind": "codex", "displayName": id, "enabled": true, "binaryPath": "codex"})
+		config, err := c.ParseProviderInstanceConfig(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := storage.UpsertProvider(*config); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	first := "12345678-1234-4234-8234-123456789abc"
+	second := "22345678-1234-4234-8234-123456789abc"
+	timestamp := "2026-11-07T00:00:00Z"
+	account := StoredProviderAccount{Summary: c.ProviderManagedAccountSummary{AccountID: first, ProviderInstanceID: "account-provider-a", Provider: "codex", Email: "person@example.com", AuthStatus: "authenticated", CreatedAt: timestamp, UpdatedAt: timestamp, LastAuthenticatedAt: timestamp}, AuthPath: "/isolated/account-a"}
+	if _, err := storage.SaveProviderAccount(account); err != nil {
+		t.Fatal(err)
+	}
+	account.Summary.AccountID = second
+	account.Summary.ProviderInstanceID = "account-provider-b"
+	account.AuthPath = "/isolated/account-b"
+	if _, err := storage.SaveProviderAccount(account); err != nil {
+		t.Fatal(err)
+	}
+	if err := storage.SaveProviderAccountSelection("account-provider-a", &first); err != nil {
+		t.Fatal(err)
+	}
+	if err := storage.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := OpenSQLiteStorage(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	selected, err := reopened.GetProviderAccountSelection("account-provider-a")
+	if err != nil || selected == nil || *selected != first {
+		t.Fatal("account selection lost on restart", err)
+	}
+	other, err := reopened.GetProviderAccountSelection("account-provider-b")
+	if err != nil || other != nil {
+		t.Fatal("selection crossed Provider instance", err)
+	}
+	values, err := reopened.ListProviderAccounts("account-provider-a")
+	if err != nil || len(values) != 1 || values[0].Summary.AccountID != first || values[0].AuthPath != "/isolated/account-a" {
+		t.Fatal("account identity/path ownership lost", values, err)
+	}
+	// Updates preserve original SQL creation time while replacing the snapshot.
+	account.Summary.CreatedAt = "2026-11-08T00:00:00Z"
+	if _, err := reopened.SaveProviderAccount(account); err != nil {
+		t.Fatal(err)
+	}
+	var created string
+	if err := reopened.conn.QueryRowContext(context.Background(), `SELECT created_at FROM provider_accounts WHERE account_id=?`, second).Scan(&created); err != nil || created != timestamp {
+		t.Fatal("account upsert replaced original creation time", err)
+	}
+	sqliteExec(t, reopened, `UPDATE provider_accounts SET snapshot_json='{}' WHERE account_id=?`, second)
+	if _, err := reopened.GetProviderAccount(second); err == nil {
+		t.Fatal("corrupt explicit identity accepted")
+	}
+	corrupt, err := reopened.ListProviderAccounts("account-provider-b")
+	if err != nil || len(corrupt) != 0 {
+		t.Fatal("list did not isolate corrupt row", err)
+	}
+	sqliteExec(t, reopened, `UPDATE provider_account_selections SET account_id='invalid' WHERE provider_instance_id=?`, "account-provider-a")
+	selected, err = reopened.GetProviderAccountSelection("account-provider-a")
+	if err != nil || selected != nil {
+		t.Fatal("malformed selection exposed as an account", err)
+	}
+	sqliteExec(t, reopened, `INSERT INTO provider_codex_reset_attempts(provider_instance_id,provider_account_id,request_id,offer_revision,created_at) VALUES(?,?,?,?,?)`, "account-provider-a", first, "request", "offer", timestamp)
+	removed, err := reopened.DeleteProviderAccount(first)
+	if err != nil || !removed {
+		t.Fatal("account deletion failed", err)
+	}
+	var attempts int
+	if err := reopened.conn.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM provider_codex_reset_attempts WHERE provider_account_id=?`, first).Scan(&attempts); err != nil || attempts != 0 {
+		t.Fatal("deleted account retained reset receipt", err)
+	}
+	if value, err := reopened.GetProviderAccount(first); err != nil || value != nil {
+		t.Fatal("deleted account remains readable", err)
+	}
+}
+
+// Confirmation must not register a directory, and reopening a project must not
+// orphan its workspace sessions or replace user-assigned presentation metadata.
+func TestProjectAddConfirmationAndDurableWorkspaceOwnership(t *testing.T) {
+	root := t.TempDir()
+	directory := filepath.Join(root, "project")
+	if err := os.Mkdir(directory, 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, "hearth.sqlite")
+	storage, err := OpenSQLiteStorage(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	adder := NewProjectAdder(storage, root, filepath.Join(root, "managed"), nil)
+	result, err := adder.Add(context.Background(), c.ProjectAddInput{Path: directory, Mode: "detect"})
+	if err != nil || result.Status != "confirmation-required" {
+		t.Fatalf("confirmation: %v %v", result, err)
+	}
+	projects, err := storage.ListProjects()
+	if err != nil || len(projects) != 0 {
+		t.Fatal("detect mutated project storage", err)
+	}
+	result, err = adder.Add(context.Background(), c.ProjectAddInput{Path: directory, Mode: "folder"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	projectID, workspaceID := result.Project.Project.ID, result.Project.Workspaces[0].ID
+	// Editing presentation must preserve workspace ownership and recovery data.
+	icon := c.ProjectIconPreference{Kind: "icon", Name: "code", Color: "blue"}
+	updated, err := storage.UpdateProjectPresentation(c.ProjectUpdateInput{ProjectID: projectID, Name: "  My project  ", IconPreference: &icon})
+	if err != nil || updated.Project.Name != "My project" || updated.Project.IconPreference != icon || updated.Workspaces[0].ID != workspaceID {
+		t.Fatal("presentation update changed project ownership", err)
+	}
+	if _, err := storage.UpdateProjectPresentation(c.ProjectUpdateInput{ProjectID: projectID, Name: "   "}); err == nil {
+		t.Fatal("blank name replaced the project's identity")
+	}
+	if _, err := storage.UpdateProjectPresentation(c.ProjectUpdateInput{ProjectID: projectID, Name: "My project"}); err != nil {
+		t.Fatal(err)
+	}
+	sqliteExec(t, storage, "UPDATE workspaces SET display_name='My workspace' WHERE id=?", workspaceID)
+	if err := storage.SaveWorkspaceSessions([]*c.WorkspaceSession{sessionDraft(t, workspaceID, "unsaved work")}); err != nil {
+		t.Fatal(err)
+	}
+	result, err = adder.Add(context.Background(), c.ProjectAddInput{Path: directory, Mode: "folder"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Project.Project.ID != projectID || result.Project.Project.Name != "My project" || result.Project.Workspaces[0].ID != workspaceID {
+		t.Fatal("duplicate add changed durable identity")
+	}
+	if err := storage.Close(); err != nil {
+		t.Fatal(err)
+	}
+	storage, err = OpenSQLiteStorage(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer storage.Close()
+	projects, err = storage.ListProjects()
+	if err != nil || len(projects) != 1 {
+		t.Fatal("reopen lost project", err)
+	}
+	if projects[0].Project.IconPreference != icon {
+		t.Fatal("name-only update or restart lost selected icon")
+	}
+	w := projects[0].Workspaces[0]
+	if w.DisplayName == nil || *w.DisplayName == nil || **w.DisplayName != "My workspace" {
+		t.Fatal("duplicate add overwrote workspace presentation")
+	}
+	var draft string
+	if err := storage.conn.QueryRowContext(context.Background(), "SELECT json_extract(snapshot_json,'$.tabs[0].dirtyDraftContent') FROM workspace_sessions WHERE workspace_id=?", workspaceID).Scan(&draft); err != nil || draft != "unsaved work" {
+		t.Fatal("duplicate add lost recovery", err)
+	}
+	adder = NewProjectAdder(storage, root, filepath.Join(root, "managed"), nil)
+	if _, err := adder.Add(context.Background(), c.ProjectAddInput{Path: root, Mode: "folder"}); err == nil {
+		t.Fatal("managed-root ancestor accepted")
+	}
+}
+
+// Initializing Git must create a real repository and retain the same durable
+// workspace when subsequently opened from a child directory.
+func TestProjectInitializeAndGitSubdirectoryRetainIdentity(t *testing.T) {
+	root := t.TempDir()
+	directory := filepath.Join(root, "repository")
+	if err := os.Mkdir(directory, 0700); err != nil {
+		t.Fatal(err)
+	}
+	storage, err := OpenSQLiteStorage(filepath.Join(root, "hearth.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer storage.Close()
+	adder := NewProjectAdder(storage, root, filepath.Join(root, "managed"), nil)
+	initialized, err := adder.Add(context.Background(), c.ProjectAddInput{Path: directory, Mode: "initialize-git"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if initialized.Status != "added" || initialized.Project.Project.VCS != "git" || len(initialized.Project.Workspaces) != 1 {
+		t.Fatal("Git initialization did not produce an actual workspace")
+	}
+	if _, err := os.Stat(filepath.Join(directory, ".git")); err != nil {
+		t.Fatal("Git repository was only represented in metadata", err)
+	}
+	child := filepath.Join(directory, "child")
+	if err := os.Mkdir(child, 0700); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := adder.Add(context.Background(), c.ProjectAddInput{Path: child, Mode: "detect"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reopened.Project.Project.ID != initialized.Project.Project.ID || reopened.Project.Workspaces[0].ID != initialized.Project.Workspaces[0].ID {
+		t.Fatal("opening a Git subdirectory orphaned the original workspace")
+	}
+}
+
+// Discovery retries must not duplicate saved commands, and an invalid selection
+// must not partially persist a command that could later run in the wrong cwd.
+func TestSQLiteScriptSelectionIsAtomicAndIdempotent(t *testing.T) {
+	storage, path := sqliteFixture(t)
+	seedSQLiteWorkspaces(t, storage, "workspace")
+	input := c.ScriptCreateManyInput{ProjectID: "project", Items: []c.ScriptCreateInput{
+		{Name: "Build", Command: "  printf 'kept literal'  ", WorkingDirectory: `packages\app`},
+		{Name: "Same command", Command: "  printf 'kept literal'", WorkingDirectory: "packages/app"},
+	}}
+	result, err := storage.CreateScripts(input)
+	if err != nil || len(result.Created) != 1 || result.Skipped != 1 {
+		t.Fatalf("selection: %#v %v", result, err)
+	}
+	saved := result.Created[0]
+	retry, err := storage.CreateScripts(input)
+	if err != nil || len(retry.Created) != 0 || retry.Skipped != 2 {
+		t.Fatalf("retry duplicated command: %#v %v", retry, err)
+	}
+	invalid := c.ScriptCreateManyInput{ProjectID: "project", Items: []c.ScriptCreateInput{
+		{Name: "First", Command: "echo first"}, {Name: "Outside", Command: "echo outside", WorkingDirectory: "../elsewhere"},
+	}}
+	if _, err := storage.CreateScripts(invalid); err == nil {
+		t.Fatal("outside cwd accepted")
+	}
+	if err := storage.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := OpenSQLiteStorage(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	list, err := reopened.ListScripts("project")
+	if err != nil || len(list) != 1 || list[0] != saved || list[0].Command != "  printf 'kept literal'" || list[0].WorkingDirectory != "packages/app" {
+		t.Fatalf("saved ownership or content changed: %#v %v", list, err)
+	}
+	if _, err := reopened.CreateScript(c.ScriptCreateInput{ProjectID: "missing", Name: "Other", Command: "echo other"}); err == nil {
+		t.Fatal("command saved under a missing Project")
+	}
+}
+
+// Removing Hearth metadata must never delete the user's checkout or another Project.
+func TestSQLiteProjectRemovalPreservesCheckout(t *testing.T) {
+	root := t.TempDir()
+	marker := filepath.Join(root, "unsaved-user-file.txt")
+	if err := os.WriteFile(marker, []byte("keep user content"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	storage, err := OpenSQLiteStorage(filepath.Join(t.TempDir(), "remove.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer storage.Close()
+	seedSQLiteWorkspaces(t, storage, "remove-workspace", "keep-workspace")
+	var projectID string
+	if err := storage.conn.QueryRowContext(context.Background(), "SELECT project_id FROM workspaces WHERE id='remove-workspace'").Scan(&projectID); err != nil {
+		t.Fatal(err)
+	}
+	// The seed shares a Project; add an unrelated owner explicitly before removing it.
+	sqliteExec(t, storage, "INSERT INTO projects(id,name,root_path,vcs,work_root_name,created_at,updated_at) VALUES('unrelated','Unrelated',?,'none','unrelated','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')", root+"/other")
+	sqliteExec(t, storage, "UPDATE projects SET root_path=? WHERE id=?", root, projectID)
+	removed, err := storage.DeleteProject(projectID)
+	if err != nil || !removed {
+		t.Fatalf("remove failed: %v %v", removed, err)
+	}
+	content, err := os.ReadFile(marker)
+	if err != nil || string(content) != "keep user content" {
+		t.Fatal("metadata removal changed checkout content")
+	}
+	if sqliteCount(t, storage, "SELECT count(*) FROM projects WHERE id='unrelated'") != 1 {
+		t.Fatal("removed another Project")
+	}
+	if sqliteCount(t, storage, "SELECT count(*) FROM workspaces WHERE project_id=?", projectID) != 0 {
+		t.Fatal("orphan Workspace metadata retained")
+	}
+}
+
+type removalScenarioOwners struct {
+	blockers          []string
+	failure           error
+	closed, forgotten []string
+}
+
+func (o *removalScenarioOwners) Blockers(context.Context, []string) ([]string, error) {
+	return o.blockers, o.failure
+}
+func (o *removalScenarioOwners) RemoteBlockers(context.Context, c.ProjectHostBinding) ([]string, error) {
+	return nil, errors.New("unexpected remote operation")
+}
+func (o *removalScenarioOwners) Unbind(context.Context, c.ProjectHostBinding) error {
+	return errors.New("unexpected remote operation")
+}
+func (o *removalScenarioOwners) CloseWorkspaceFiles(_ context.Context, ids []string) error {
+	o.closed = append([]string{}, ids...)
+	return nil
+}
+func (o *removalScenarioOwners) ForgetNavigation(ids []string) {
+	o.forgotten = append([]string{}, ids...)
+}
+
+// A previous successful inspection never authorizes deletion past newer live
+// blockers or recoverable drafts; completed removal must retire queued snapshots.
+func TestProjectRemovalRechecksOwnershipAndRetiresSnapshots(t *testing.T) {
+	storage, _ := sqliteFixture(t)
+	root := t.TempDir()
+	added, err := NewProjectAdder(storage, root, t.TempDir(), nil).Add(context.Background(), c.ProjectAddInput{Path: root, Mode: "folder"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	project := added.Project.Project.ID
+	workspace := added.Project.Workspaces[0].ID
+	snapshots, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer snapshots.Close()
+	owners := &removalScenarioOwners{}
+	removal := NewProjectRemoval(storage, snapshots, owners, &KeyedOperationQueue{})
+	params, _ := json.Marshal(map[string]string{"projectId": project})
+	request := c.Request{Method: "project.remove.inspect", Params: params}
+	result, err := removal.Handle(context.Background(), request)
+	if err != nil || len(result.(*c.ProjectRemoveInspection).Blockers) != 0 {
+		t.Fatalf("inspection failed: %v %v", result, err)
+	}
+	request.Method = "project.remove"
+	owners.blockers = []string{"running-agent"}
+	if _, err := removal.Handle(context.Background(), request); err == nil {
+		t.Fatal("inspection bypassed a newly running Agent")
+	}
+	owners.blockers = nil
+	if _, err := snapshots.UpdateWorkspace(sessionDraft(t, workspace, "recover this draft")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := removal.Handle(context.Background(), request); err == nil {
+		t.Fatal("new dirty draft was discarded")
+	}
+	if existing, err := storage.GetProject(project); err != nil || existing == nil {
+		t.Fatal("blocked removal deleted metadata")
+	}
+	clean, err := core.CreateWorkspaceSession(workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := snapshots.UpdateWorkspace(clean); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := removal.Handle(context.Background(), request); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(owners.closed, workspace) || !slices.Contains(owners.forgotten, workspace) {
+		t.Fatal("removed Workspace retained live resource/navigation ownership")
+	}
+	if err := snapshots.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	if sqliteCount(t, storage, "SELECT count(*) FROM workspace_sessions WHERE workspace_id=?", workspace) != 0 {
+		t.Fatal("queued snapshot resurrected deleted Workspace")
+	}
+}
+
+// Runtime's real ledger must retain execution and file ownership until the
+// confirmed exit/close path; a failed close must remain retryable.
+func TestWorkspaceResourcesRetainsLiveOwnership(t *testing.T) {
+	resources := NewWorkspaceResources()
+	release := resources.RegisterExecution("workspace", "pty", "terminal")
+	resources.SetAgentActivity("workspace", "thread", "waiting-input")
+	blockers, err := resources.Blockers(context.Background(), []string{"workspace"})
+	if err != nil || !slices.Contains(blockers, "running-terminal") || !slices.Contains(blockers, "running-agent") {
+		t.Fatalf("live owners omitted: %v %v", blockers, err)
+	}
+	release()
+	release()
+	resources.SetAgentActivity("workspace", "thread", "idle")
+	blockers, err = resources.Blockers(context.Background(), []string{"workspace"})
+	if err != nil || len(blockers) != 0 {
+		t.Fatalf("confirmed termination remained blocked: %v %v", blockers, err)
+	}
+	fail := true
+	closed := false
+	resources.RegisterFile("workspace", "preview", func(context.Context) error {
+		if fail {
+			return errors.New("close failed")
+		}
+		closed = true
+		return nil
+	})
+	if err := resources.CloseWorkspaceFiles(context.Background(), []string{"workspace"}); err == nil {
+		t.Fatal("failed close reported success")
+	}
+	fail = false
+	if err := resources.CloseWorkspaceFiles(context.Background(), []string{"workspace"}); err != nil || !closed {
+		t.Fatal("failed file owner was lost before retry")
+	}
+	resources.ForgetNavigation([]string{"workspace"})
+	if _, err := resources.RemoteBlockers(context.Background(), c.ProjectHostBinding{}); err == nil {
+		t.Fatal("unattached SSH owner treated as safe to remove")
+	}
+}
+
+// A failed SSH bind must not leave a binding or partial Workspace projection;
+// remote IDs must never steal a locally owned Workspace.
+func TestSQLiteRemoteBindingCommitsOwnershipAtomically(t *testing.T) {
+	storage, _ := sqliteFixture(t)
+	root := t.TempDir()
+	added, err := NewProjectAdder(storage, root, t.TempDir(), nil).Add(context.Background(), c.ProjectAddInput{Path: root, Mode: "folder"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, err := NewSSHTargetManager(storage).Add(c.SSHTargetFields{Label: "Isolated host", Source: "manual", Host: "test.invalid", Username: "test", Port: 22})
+	if err != nil {
+		t.Fatal(err)
+	}
+	remoteProject := added.Project.Project
+	remoteProject.ID = "remote-project"
+	remoteProject.RootPath = "/remote"
+	remoteProject.VCS = "git"
+	now := "2026-11-08T00:00:00Z"
+	binding := c.ProjectHostBinding{ID: "new-binding", ProjectID: added.Project.Project.ID, Host: c.ExecutionHost{Kind: "ssh", ConnectionProfileID: &target.ID}, RootPath: "/remote", VCS: "git", State: "ready", PathFlavor: "posix", RemoteProjectID: &remoteProject.ID, CreatedAt: now, UpdatedAt: now}
+	remote := c.ProjectWithWorkspaces{Project: remoteProject, Workspaces: []c.Workspace{{ID: "remote-main", ProjectID: remoteProject.ID, Path: "/remote", IsMainWorktree: true, Availability: "available"}, {ID: "broken", ProjectID: remoteProject.ID, Path: "/remote/other", Availability: "invalid"}}}
+	if _, err := storage.BindRemoteProjectProjection(binding, remote); err == nil {
+		t.Fatal("invalid projection bound")
+	}
+	if stored, err := storage.GetProjectHostBinding(binding.ID); err != nil || stored != nil {
+		t.Fatal("failed projection retained binding", stored, err)
+	}
+	if workspace, err := storage.GetWorkspace("remote-main"); err != nil || workspace != nil {
+		t.Fatal("failed projection retained Workspace", workspace, err)
+	}
+	remote.Workspaces = remote.Workspaces[:1]
+	remote.Workspaces[0].ID = added.Project.Workspaces[0].ID
+	if _, err := storage.BindRemoteProjectProjection(binding, remote); err == nil {
+		t.Fatal("remote binding stole local Workspace identity")
+	}
+	local, err := storage.GetWorkspace(added.Project.Workspaces[0].ID)
+	if err != nil || local == nil || local.Path != "" && local.Path != added.Project.Workspaces[0].Path {
+		t.Fatal("local Workspace changed")
+	}
+	remote.Workspaces[0].ID = "remote-main"
+	result, err := storage.BindRemoteProjectProjection(binding, remote)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Workspaces) != 2 {
+		t.Fatal("binding replaced the local Workspace")
+	}
+	mirrored, err := storage.GetWorkspace("remote-main")
+	if err != nil || mirrored == nil || mirrored.ProjectID != binding.ProjectID || mirrored.BindingID == nil || *mirrored.BindingID != binding.ID {
+		t.Fatal("remote Workspace lost desktop owner", mirrored, err)
+	}
+
+	if err := storage.DetachProjectHostProjection(*added.Project.Workspaces[0].BindingID); err == nil {
+		t.Fatal("unbind admitted local binding")
+	}
+	if err := storage.DetachProjectHostProjection(binding.ID); err != nil {
+		t.Fatal(err)
+	}
+	if workspace, err := storage.GetWorkspace("remote-main"); err != nil || workspace != nil {
+		t.Fatal("unbound remote Workspace retained", workspace, err)
+	}
+	local, err = storage.GetWorkspace(added.Project.Workspaces[0].ID)
+	if err != nil || local == nil {
+		t.Fatal("unbind deleted the local Workspace", err)
+	}
+	if project, err := storage.GetProject(binding.ProjectID); err != nil || project == nil {
+		t.Fatal("unbind deleted the logical Project", err)
+	}
+}
+
+// Remote clone must use the selected parent without overwriting user files;
+// later synchronization must preserve Project/Workspace identity and user labels.
+func TestProjectCloneAndSyncPreserveCheckoutOwnership(t *testing.T) {
+	storage, _ := sqliteFixture(t)
+	origin := filepath.Join(t.TempDir(), "origin.git")
+	if _, err := projectGit(context.Background(), 1024*1024, true, "init", "--bare", origin); err != nil {
+		t.Skip("Git unavailable:", err)
+	}
+	parent := t.TempDir()
+	adder := NewProjectAdder(storage, t.TempDir(), t.TempDir(), nil)
+	progress := []string{}
+	remote := (&url.URL{Scheme: "file", Path: origin}).String()
+	input := c.ProjectCloneInput{OperationID: "3e51a1df-574a-4c5d-8b50-9890391e6221", RemoteURL: remote, ParentPath: parent}
+	cloned, err := adder.Clone(context.Background(), input, func(phase string, _ int) { progress = append(progress, phase) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(progress) < 2 || progress[0] != "preparing" || progress[len(progress)-1] != "finalizing" {
+		t.Fatal("clone completed without its progress lifecycle", progress)
+	}
+	if len(cloned.Workspaces) != 1 || cloned.Project.RootPath != canonicalProjectPath(filepath.Join(parent, "origin")) {
+		t.Fatal("clone used the wrong checkout owner", cloned)
+	}
+	label := "user project label"
+	if _, err := storage.UpdateProjectPresentation(c.ProjectUpdateInput{ProjectID: cloned.Project.ID, Name: label}); err != nil {
+		t.Fatal(err)
+	}
+	synced, err := adder.Sync(context.Background(), cloned.Project.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if synced.Project.ID != cloned.Project.ID || synced.Project.Name != label || synced.Workspaces[0].ID != cloned.Workspaces[0].ID {
+		t.Fatal("sync replaced user identity or presentation")
+	}
+	marker := filepath.Join(parent, "origin", "must-keep.txt")
+	if err := os.WriteFile(marker, []byte("user data"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := adder.Clone(context.Background(), input, nil); err == nil {
+		t.Fatal("clone admitted a non-empty destination")
+	}
+	if content, err := os.ReadFile(marker); err != nil || string(content) != "user data" {
+		t.Fatal("failed clone removed user data")
+	}
+	original := cloned.Project.RootPath
+	relocated := filepath.Join(parent, "temporarily-unmounted")
+	if err := os.Rename(original, relocated); err != nil {
+		t.Fatal(err)
+	}
+	missing, err := adder.RefreshLocal(t.Context(), cloned.Project.ID)
+	if err != nil || len(missing.Workspaces) != 1 || missing.Workspaces[0].ID != cloned.Workspaces[0].ID || missing.Workspaces[0].Availability != "unavailable" {
+		t.Fatal("missing checkout erased its persistent Workspace", missing, err)
+	}
+	if err := os.Rename(relocated, original); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := adder.RefreshLocal(t.Context(), cloned.Project.ID)
+	if err != nil || len(restored.Workspaces) != 1 || restored.Workspaces[0].ID != cloned.Workspaces[0].ID || restored.Workspaces[0].Availability != "available" {
+		t.Fatal("returning checkout did not restore its Workspace", restored, err)
+	}
+
+}
+
+// SSH unbinding must inspect the actual host checkout and retain dirty drafts
+// and active execution blockers even when filesystem-only blockers are ignored.
+func TestWorkspaceRemovalInspectionPreservesHostSafety(t *testing.T) {
+	storage, _ := sqliteFixture(t)
+	root := t.TempDir()
+	git := func(args ...string) {
+		t.Helper()
+		if _, err := projectGit(context.Background(), 1024*1024, true, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git("init", "-b", "main", root)
+	if err := os.WriteFile(filepath.Join(root, "marker"), []byte("initial"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	git("-C", root, "add", ".")
+	git("-C", root, "-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-m", "fixture")
+	adder := NewProjectAdder(storage, t.TempDir(), t.TempDir(), nil)
+	added, err := adder.Add(context.Background(), c.ProjectAddInput{Path: root, Mode: "detect"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	linked := filepath.Join(t.TempDir(), "linked")
+	git("-C", root, "worktree", "add", "-b", "feature", linked)
+	synced, err := adder.Sync(context.Background(), added.Project.Project.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var id string
+	for _, w := range synced.Workspaces {
+		if !w.IsMainWorktree {
+			id = w.ID
+		}
+	}
+	if id == "" {
+		t.Fatal("linked Workspace missing")
+	}
+	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sessions.Close()
+	resources := NewWorkspaceResources()
+	inspect := func() *c.WorkspaceRemoveInspection {
+		t.Helper()
+		value, err := adder.InspectWorkspaceRemoval(context.Background(), id, sessions, resources)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return value
+	}
+	if value := inspect(); value.MergeStatus != "merged" || len(value.Blockers) != 0 {
+		t.Fatal("clean merged checkout misrepresented", value)
+	}
+	// An external branch switch after confirmation must not let a stale
+	// Workspace snapshot remove either checkout or branch.
+	expected := inspect().Branch
+	git("-C", linked, "switch", "-c", "new-feature")
+	if value := inspect(); value.Branch == nil || *value.Branch != "new-feature" {
+		t.Fatal("inspection used the stored branch after a real switch", value)
+	}
+	if _, err := adder.RemoveWorkspace(t.Context(), c.WorkspaceRemoveInput{
+		WorkspaceID: id, DeleteWorktree: true, DeleteBranch: true, ExpectedBranch: expected,
+	}, sessions, resources); err == nil {
+		t.Fatal("removal accepted an obsolete branch confirmation")
+	}
+	if _, err := os.Stat(filepath.Join(linked, "marker")); err != nil {
+		t.Fatal("rejected removal did not preserve the checkout", err)
+	}
+	if err := os.WriteFile(filepath.Join(linked, "untracked"), []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if value := inspect(); !slices.Contains(value.Blockers, "dirty-files") {
+		t.Fatal("untracked files omitted", value)
+	}
+	git("-C", linked, "add", ".")
+	git("-C", linked, "-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-m", "unmerged")
+	release := resources.RegisterExecution(id, "terminal", "terminal")
+	defer release()
+	if _, err := sessions.UpdateWorkspace(sessionDraft(t, id, "unsaved")); err != nil {
+		t.Fatal(err)
+	}
+	value := inspect()
+	if value.MergeStatus != "unmerged" || !slices.Contains(value.Blockers, "running-terminal") || !slices.Contains(value.Blockers, "dirty-draft") {
+		t.Fatal("unbind inspection lost host safety", value)
+	}
+	if data, err := os.ReadFile(filepath.Join(linked, "untracked")); err != nil || string(data) != "keep" {
+		t.Fatal("inspection modified checkout", err)
+	}
+	release()
+	clean, err := core.CreateWorkspaceSession(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sessions.UpdateWorkspace(clean); err != nil {
+		t.Fatal(err)
+	}
+	current := inspect().Branch
+	resourceClosed := false
+	resources.RegisterFile(id, "watch", func(context.Context) error {
+		resourceClosed = true
+		return nil
+	})
+	git("-C", root, "worktree", "lock", linked)
+	if _, err := adder.RemoveWorkspace(t.Context(), c.WorkspaceRemoveInput{
+		WorkspaceID: id, DeleteWorktree: true, DeleteBranch: true, ExpectedBranch: current,
+	}, sessions, resources); err == nil || resourceClosed {
+		t.Fatalf("rejected worktree removal released a live file resource: %v", err)
+	}
+	git("-C", root, "worktree", "unlock", linked)
+	removed, err := adder.RemoveWorkspace(t.Context(), c.WorkspaceRemoveInput{
+		WorkspaceID: id, DeleteWorktree: true, DeleteBranch: true, ExpectedBranch: current,
+	}, sessions, resources)
+	if err != nil || removed.DeletedBranch == nil || *removed.DeletedBranch != "new-feature" {
+		t.Fatal("the confirmed worktree and branch were not removed", removed, err)
+	}
+	if !resourceClosed {
+		t.Fatal("successful removal retained a file resource")
+	}
+	if _, err := os.Stat(linked); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("removed worktree still exists", err)
+	}
+	git("-C", root, "show-ref", "--verify", "refs/heads/feature")
+	shared := filepath.Join(t.TempDir(), "shared")
+	other := filepath.Join(t.TempDir(), "other")
+	git("-C", root, "worktree", "add", shared, "feature")
+	git("-C", root, "worktree", "add", "--force", other, "feature")
+	resynced, err := adder.Sync(t.Context(), added.Project.Project.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sharedID string
+	for _, w := range resynced.Workspaces {
+		if w.Path == canonicalProjectPath(shared) {
+			sharedID = w.ID
+		}
+	}
+	if sharedID == "" {
+		t.Fatal("shared branch fixture was not registered")
+	}
+	branch := "feature"
+	preserved, err := adder.RemoveWorkspace(t.Context(), c.WorkspaceRemoveInput{
+		WorkspaceID: sharedID, DeleteWorktree: true, DeleteBranch: true, ExpectedBranch: &branch,
+	}, sessions, resources)
+	if err != nil || preserved.PreservedBranch == nil || preserved.PreservedBranch.BranchName != branch {
+		t.Fatal("removal failed to report the branch still used by another worktree", preserved, err)
+	}
+	if _, err := os.Stat(other); err != nil {
+		t.Fatal("removal affected the other worktree", err)
+	}
+}
+
+// Composer changes affect only the next Turn. They cannot replace an active
+// Turn's execution choices, change its Provider/account owner or erase a draft.
+func TestChatConfigurationPreservesTurnAndDraftOwnership(t *testing.T) {
+	storage, _ := sqliteFixture(t)
+	seedSQLiteWorkspaces(t, storage, "configuration-workspace")
+	config := c.ProviderInstanceConfig{InstanceID: "codex", Kind: "codex", DisplayName: "Codex", Enabled: true, BinaryPath: "codex", LaunchArgs: []string{}, EnvironmentVariables: json.RawMessage(`{}`)}
+	if err := storage.InsertProviderIfMissing(config); err != nil {
+		t.Fatal(err)
+	}
+	registry, err := NewProviderRegistryState(storage, []c.ProviderInstanceConfig{config}, "en")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ready := codexProbeBase(config)
+	ready.Status = "ready"
+	ready.Installed = true
+	ready.Auth.Status = "authenticated"
+	ready.Models = []c.ProviderModel{
+		{ID: "first", Name: "First", IsDefault: true, Availability: "available", ReasoningEfforts: []string{"low", "high"}, DefaultReasoningEffort: "low", ServiceTiers: []string{}},
+		{ID: "next", Name: "Next", Availability: "available", ReasoningEfforts: []string{"low", "high"}, DefaultReasoningEffort: "low", ServiceTiers: []string{}},
+		{ID: "plain", Name: "Plain", Availability: "available", ReasoningEfforts: []string{}, ServiceTiers: []string{}},
+	}
+	adapter := &ProviderProbeAdapter{InstanceID: config.InstanceID, Checking: func() c.ProviderSnapshot { return codexProbeBase(config) }, Probe: func(context.Context) (c.ProviderSnapshot, error) { return ready, nil }}
+	if err = registry.ReplaceAdapter(config, adapter, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = registry.ProbeTasks().Probe(context.Background(), adapter); err != nil {
+		t.Fatal(err)
+	}
+	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sessions.Close()
+	bus, _ := NewRuntimeEventBus("configuration-runtime")
+	defer bus.Close()
+	service := NewChatService(storage, sessions, bus, registry, NewWorkspaceResources())
+	defer service.Close()
+	workspace, err := sessions.GetWorkspace("configuration-workspace")
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, err := service.CreateTab(c.ChatTabCreateInput{WorkspaceID: workspace.WorkspaceID, TabID: "configuration-tab", TargetGroupID: workspace.FocusedGroupID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := created.Snapshot.Thread.ID
+	if _, err = storage.UpdateChatDraft(c.ChatDraftUpdateInput{ThreadID: id, Draft: "next unsent text", ExpectedDraftRevision: 0}); err != nil {
+		t.Fatal(err)
+	}
+	err = storage.mutateChat(id, func(thread *c.ChatThread, _ *chatWrite) error {
+		thread.Status = "running"
+		thread.MessageCount = 1
+		thread.ConfigurationLocked = true
+		thread.ModelOptions = map[string]any{"reasoningEffort": "low"}
+		turn := "active-turn"
+		thread.ActiveTurnID = &turn
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mode, interaction := "codex-default", "plan"
+	snapshot, err := service.UpdateConfiguration(c.ChatThreadConfigurationInput{ThreadID: id, ProviderInstanceID: "codex", ModelID: "next", ModelOptions: map[string]any{"reasoningEffort": "high"}, RuntimeMode: &mode, InteractionMode: &interaction})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var frozen struct {
+		ModelID string         `json:"modelId"`
+		Options map[string]any `json:"modelOptions"`
+	}
+	if err = json.Unmarshal(snapshot.Thread.TurnConfiguration, &frozen); err != nil {
+		t.Fatal(err)
+	}
+	if frozen.ModelID != "first" || frozen.Options["reasoningEffort"] != "low" || *snapshot.Thread.ModelID != "next" || snapshot.Thread.ModelOptions["reasoningEffort"] != "high" || snapshot.Thread.Draft != "next unsent text" || snapshot.Thread.Status != "running" || snapshot.Thread.ActiveTurnID == nil || *snapshot.Thread.ActiveTurnID != "active-turn" {
+		t.Fatal("next-Turn choice changed active execution or draft ownership", snapshot.Thread, frozen)
+	}
+	denied := c.ChatThreadConfigurationInput{ThreadID: id, ProviderInstanceID: "codex", ModelID: "next", ProviderAccountID: json.RawMessage(`"different-account"`)}
+	if _, err = service.UpdateConfiguration(denied); err == nil {
+		t.Fatal("conversed Thread changed its account owner")
+	}
+	snapshot, err = service.UpdateConfiguration(c.ChatThreadConfigurationInput{ThreadID: id, ProviderInstanceID: "codex", ModelID: "plain", ModelOptions: map[string]any{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Thread.ModelOptions) != 0 || snapshot.Thread.Draft != "next unsent text" {
+		t.Fatal("optionless model retained earlier model choices or lost the draft")
+	}
+	catalog, err := service.ConfigurationCatalog()
+	if err != nil || len(catalog) != 1 || catalog[0].Snapshot == nil {
+		t.Fatal("admitted Composer catalog unavailable", catalog, err)
+	}
+	raw, _ := json.Marshal(catalog)
+	if _, err = c.ParseChatConfigurationCatalog(raw); err != nil {
+		t.Fatal(err)
+	}
+	catalog[0].Snapshot.InstanceID = "another-owner"
+	raw, _ = json.Marshal(catalog)
+	if _, err = c.ParseChatConfigurationCatalog(raw); err == nil {
+		t.Fatal("catalog granted another instance's model ownership")
+	}
+	// Discovery can populate the picker even when native Chat cannot execute
+	// through this adapter. Browsing its models must not grant execution.
+	metadata := *adapter
+	metadata.MetadataOnly = true
+	if err = registry.ReplaceAdapter(config, &metadata, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = registry.ProbeTasks().Probe(context.Background(), &metadata); err != nil {
+		t.Fatal(err)
+	}
+	catalog, err = service.ConfigurationCatalog()
+	if err != nil || len(catalog) != 1 || catalog[0].Snapshot == nil || len(catalog[0].Snapshot.Models) != len(ready.Models) {
+		t.Fatal("model discovery disappeared from the Composer", catalog, err)
+	}
+	view, err := registry.Capture()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view.OperationalSelection(c.ModelSelection{InstanceID: "codex", Model: "first"}) {
+		t.Fatal("metadata-only probe granted Chat execution")
+	}
+}
+
+// Notification and history navigation must reuse the durable conversation and
+// reject stale/cross-Workspace targets without fabricating a replacement Thread.
+func TestChatOpenKeepsThreadAndWorkspaceOwnership(t *testing.T) {
+	storage, _ := sqliteFixture(t)
+	seedSQLiteWorkspaces(t, storage, "owner", "other")
+	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sessions.Close()
+	bus, _ := NewRuntimeEventBus("open-runtime")
+	service := NewChatService(storage, sessions, bus, nil, NewWorkspaceResources())
+	workspace, err := sessions.GetWorkspace("owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, err := service.CreateTab(c.ChatTabCreateInput{WorkspaceID: "owner", TabID: "original", TargetGroupID: workspace.FocusedGroupID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := created.Snapshot.Thread.ID
+	input := c.ChatTabOpenInput{WorkspaceID: "owner", ThreadID: id, TabID: "unused", TargetGroupID: workspace.FocusedGroupID, OpenMode: "preview"}
+	existing, err := service.OpenTab(input)
+	if err != nil || len(existing.WorkspaceSession.Tabs) != 1 || existing.WorkspaceSession.Tabs[0].TabIdentity().ID != "original" {
+		t.Fatal("existing conversation was duplicated", err)
+	}
+	closed, err := core.RemoveWorkspaceTabFromSession(existing.WorkspaceSession, "original")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = sessions.UpdateWorkspace(closed); err != nil {
+		t.Fatal(err)
+	}
+	input.TargetGroupID = "removed-group"
+	if _, err = service.OpenTab(input); err == nil {
+		t.Fatal("missing group reported a successful open")
+	}
+	input.TargetGroupID = closed.FocusedGroupID
+	input.WorkspaceID = "other"
+	if _, err = service.OpenTab(input); err == nil {
+		t.Fatal("cross-Workspace conversation was rebound")
+	}
+	input.WorkspaceID = "owner"
+	opened, err := service.OpenTab(input)
+	if err != nil || opened.Snapshot.Thread.ID != id || len(opened.WorkspaceSession.Tabs) != 1 {
+		t.Fatal("closed conversation was not reopened", err)
+	}
+	if count := sqliteCount(t, storage, "SELECT COUNT(*) FROM chat_threads"); count != 1 {
+		t.Fatal("opening created a replacement conversation")
+	}
+	raw, err := json.Marshal(opened.Snapshot.Thread)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]any
+	_ = json.Unmarshal(raw, &fields)
+	fields["archivedAt"] = "2026-11-10T00:00:00Z"
+	raw, _ = json.Marshal(fields)
+	sqliteExec(t, storage, "UPDATE chat_threads SET snapshot_json=? WHERE thread_id=?", string(raw), id)
+	if _, err = service.OpenTab(input); err == nil {
+		t.Fatal("archived conversation was revived by an old notification")
+	}
+}
+
+// Chats opened from history keep their own tabs, even when one was already
+// open as a preview. Revisiting a Chat must keep its existing tab identity.
+func TestChatOpenKeepsSeparateHistoryTabs(t *testing.T) {
+	storage, _ := sqliteFixture(t)
+	seedSQLiteWorkspaces(t, storage, "owner")
+	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sessions.Close()
+	bus, _ := NewRuntimeEventBus("open-history")
+	service := NewChatService(storage, sessions, bus, nil, NewWorkspaceResources())
+	workspace, err := sessions.GetWorkspace("owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	groupID := workspace.FocusedGroupID
+	first, second := "history-first", "history-second"
+	for _, id := range []string{first, second} {
+		seedSQLiteThread(t, storage, "owner", id, map[string]any{"title": id, "messageCount": 1})
+	}
+	open := func(threadID, tabID, mode string) *c.WorkspaceSession {
+		t.Helper()
+		result, err := service.OpenTab(c.ChatTabOpenInput{
+			WorkspaceID: "owner", ThreadID: threadID, TabID: tabID,
+			TargetGroupID: groupID, OpenMode: mode,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result.WorkspaceSession
+	}
+
+	open(first, "first-tab", "preview")
+	open(first, "duplicate-first", "pinned")
+	open(second, "second-tab", "pinned")
+	current := open(first, "duplicate-first", "pinned")
+	group := current.TabGroups[0]
+	if !slices.Equal(group.TabIDs, []string{"first-tab", "second-tab"}) || group.PreviewTabID != nil {
+		t.Fatalf("history replaced a tab, duplicated a Chat, or left a preview: %+v", group)
+	}
+}
+
+func TestEmptyChatMovePreservesPreviewAndThreadOwner(t *testing.T) {
+	storage, _ := sqliteFixture(t)
+	seedSQLiteWorkspaces(t, storage, "source", "target")
+	binding := c.ProjectHostBinding{ID: "binding", ProjectID: "project", Host: c.ExecutionHost{Kind: "local"}, RootPath: "/project", VCS: "git", State: "ready", PathFlavor: "posix", CreatedAt: "2026-01-01T00:00:00Z", UpdatedAt: "2026-01-01T00:00:00Z"}
+	raw, _ := json.Marshal(binding)
+	sqliteExec(t, storage, `UPDATE project_host_bindings SET snapshot_json=? WHERE id='binding'`, string(raw))
+	remote, err := NewSSHTargetManager(storage).Add(c.SSHTargetFields{Label: "Host", Source: "manual", Host: "test.invalid", Username: "tester", Port: 22})
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding.ID, binding.RootPath = "ssh-binding", "/remote"
+	binding.Host = c.ExecutionHost{Kind: "ssh", ConnectionProfileID: &remote.ID}
+	if _, err := storage.SaveProjectHostBinding(binding); err != nil {
+		t.Fatal(err)
+	}
+	sqliteExec(t, storage, `INSERT INTO workspaces(id,project_id,binding_id,path,is_main_worktree,availability) VALUES ('ssh','project','ssh-binding','/remote',1,'available')`)
+	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sessions.Close()
+	bus, _ := NewRuntimeEventBus("move-preview")
+	chats := NewChatService(storage, sessions, bus, nil, NewWorkspaceResources())
+	create := func(workspace, tab string) *c.ChatTabCreateResult {
+		t.Helper()
+		current, err := sessions.GetWorkspace(workspace)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := chats.CreateTab(c.ChatTabCreateInput{WorkspaceID: workspace, TabID: tab, TargetGroupID: current.FocusedGroupID, OpenMode: "preview"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	source, target := create("source", "source-preview"), create("target", "target-preview")
+	thread := source.Snapshot.Thread.ID
+	move := c.ChatEmptyTabMoveInput{
+		ThreadID: thread, TabID: "source-preview", TargetWorkspaceID: "target", TargetGroupID: target.WorkspaceSession.FocusedGroupID,
+	}
+	draft := c.ChatDraftUpdateInput{
+		ThreadID: thread, Draft: "保留草稿 😀", ExpectedDraftRevision: source.Snapshot.Thread.DraftRevision,
+		Document: json.RawMessage(`{"version":1,"images":[],"contexts":[{"id":"context","kind":"file","label":"README.md","text":"README.md"}]}`),
+	}
+	saved, err := storage.UpdateChatDraft(draft)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var blocked *c.RuntimeError
+	if result, err := chats.MoveEmptyTab(move); result != nil || !errors.As(err, &blocked) || blocked.Code != "CHAT_MOVE_CONTEXT_BOUND" {
+		t.Fatalf("Workspace context could move with the source: result=%+v error=%v", result, err)
+	}
+	draft.Document = nil
+	draft.ExpectedDraftRevision = saved.DraftRevision
+	if _, err := storage.UpdateChatDraft(draft); err != nil {
+		t.Fatal(err)
+	}
+	sshSession, err := sessions.GetWorkspace("ssh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	unsupported := move
+	unsupported.TargetWorkspaceID, unsupported.TargetGroupID = sshSession.WorkspaceID, sshSession.FocusedGroupID
+	if result, err := chats.MoveEmptyTab(unsupported); result != nil || !errors.As(err, &blocked) || blocked.Code != "WORKSPACE_NOT_AVAILABLE" {
+		t.Fatalf("move could strand the draft on the unsupported SSH host: result=%+v error=%v", result, err)
+	}
+	result, err := chats.MoveEmptyTab(move)
+	if err != nil {
+		t.Fatal(err)
+	}
+	group := result.TargetWorkspaceSession.TabGroups[0]
+	if group.PreviewTabID == nil || *group.PreviewTabID != "source-preview" || len(result.SourceWorkspaceSession.Tabs) != 0 ||
+		result.ReplacedTargetTabID == nil || *result.ReplacedTargetTabID != "target-preview" ||
+		result.Snapshot.Thread.ID != thread || result.Snapshot.Thread.WorkspaceID != "target" || result.Snapshot.Thread.Draft != draft.Draft {
+		t.Fatal("move lost preview placement or stable Thread ownership", result)
+	}
+
+	// Keep a dirty file preview when an unrelated Chat moves into its group.
+	source = create("source", "second-source")
+	file := &c.FileTab{
+		WorkspaceTabBase: c.WorkspaceTabBase{ID: "file-preview", Kind: "file", Title: "notes.txt", Status: "ready", CreatedAt: chatNow()},
+		WorkspaceID:      "target", RelativePath: "notes.txt", ViewMode: "source",
+	}
+	withPreview, err := core.InsertWorkspacePreviewTab(result.TargetWorkspaceSession, file, group.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sessions.UpdateWorkspace(withPreview); err != nil {
+		t.Fatal(err)
+	}
+	unsaved := "unsaved notes"
+	if _, err := sessions.UpdateFileDraft(&c.FileDraftUpdateInput{
+		WorkspaceID: "target", TabID: file.ID, OwnerID: "editor", Revision: 1,
+		DirtyDraftContent: &unsaved, DiskBaseline: &c.FileDiskBaseline{Kind: "missing"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	move.ThreadID, move.TabID = source.Snapshot.Thread.ID, "second-source"
+	result, err = chats.MoveEmptyTab(move)
+	if err != nil || result.ReplacedTargetTabID != nil {
+		t.Fatal("move replaced a file preview", err)
+	}
+	durable, err := storage.GetWorkspaceSession("target")
+	if err != nil || durable == nil {
+		t.Fatal("target session was not persisted", err)
+	}
+	for _, tab := range durable.Tabs {
+		if saved, ok := tab.(*c.FileTab); ok && saved.ID == file.ID && saved.DirtyDraftContent != nil && *saved.DirtyDraftContent == unsaved &&
+			durable.TabGroups[0].PreviewTabID != nil && *durable.TabGroups[0].PreviewTabID == move.TabID {
+			return
+		}
+	}
+	t.Fatal("move lost the file's durable recovery draft or the new preview")
+}
+
+// Transcript pagination cannot hide actionable Provider requests: responding to
+// the wrong page or losing a live approval would break execution ownership.
+func TestChatPendingInteractionsRemainAvailableOutsideTranscriptPage(t *testing.T) {
+	storage, _ := sqliteFixture(t)
+	seedSQLiteWorkspaces(t, storage, "pending-page")
+	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sessions.Close()
+	bus, _ := NewRuntimeEventBus("pending-runtime")
+	service := NewChatService(storage, sessions, bus, nil, NewWorkspaceResources())
+	workspace, err := sessions.GetWorkspace("pending-page")
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, err := service.CreateTab(c.ChatTabCreateInput{WorkspaceID: workspace.WorkspaceID, TabID: "pending-tab", TargetGroupID: workspace.FocusedGroupID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := created.Snapshot.Thread.ID
+	activity := c.ChatActivity{ID: "live-question", ThreadID: id, Kind: "user-input", Status: "pending", Ordinal: 10, Payload: map[string]any{"questions": []any{map[string]any{"id": "question", "question": "Choose the deployment target", "isSecret": true}}}, CreatedAt: chatNow(), UpdatedAt: chatNow()}
+	raw, _ := json.Marshal(activity)
+	sqliteExec(t, storage, `INSERT INTO chat_activities(activity_id,thread_id,snapshot_json,created_at,updated_at) VALUES(?,?,?,?,?)`, activity.ID, id, string(raw), activity.CreatedAt, activity.UpdatedAt)
+	before := int64(1)
+	page, err := storage.ReadChatSnapshot(id, 1, &before)
+	if err != nil || len(page.Activities) != 0 || len(page.PendingInteractions) != 1 {
+		t.Fatal("transcript pagination hid the live request", err)
+	}
+	var presentation struct {
+		Questions []struct {
+			ID, Title string
+			Secret    bool
+		}
+	}
+	if err = json.Unmarshal(page.PendingInteractions[0].Interaction, &presentation); err != nil || len(presentation.Questions) != 1 || presentation.Questions[0].ID != "question" || presentation.Questions[0].Title != "Choose the deployment target" || !presentation.Questions[0].Secret {
+		t.Fatal("request presentation lost its identity or secret boundary", err)
+	}
+	activity.Status = "resolved"
+	raw, _ = json.Marshal(activity)
+	sqliteExec(t, storage, `UPDATE chat_activities SET snapshot_json=? WHERE activity_id=?`, string(raw), activity.ID)
+	page, err = storage.ReadChatSnapshot(id, 1, &before)
+	if err != nil || len(page.PendingInteractions) != 0 {
+		t.Fatal("answered request remained actionable", err)
+	}
+	// Activities from one turn can share both the ordinal and timestamp.
+	// The continuation must retain all of them without rereading the last row.
+	for _, activityID := range []string{"first", "second", "third"} {
+		item := activity
+		item.ID = activityID
+		raw, err := json.Marshal(item)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sqliteExec(t, storage, `INSERT INTO chat_activities(activity_id,thread_id,snapshot_json,created_at,updated_at) VALUES(?,?,?,?,?)`, item.ID, id, string(raw), item.CreatedAt, item.UpdatedAt)
+	}
+	var seen []string
+	var cursor *chatActivityCursor
+	for range 2 {
+		page := &c.ChatThreadSnapshot{Thread: c.ChatThread{ID: id}, Page: &c.ChatPage{}}
+		if err := storage.readChatPageRows(page, 0, 11, cursor, 2); err != nil {
+			t.Fatal(err)
+		}
+		for _, item := range page.Activities {
+			seen = append(seen, item.ID)
+		}
+		if page.Page.BeforeActivityCursor == nil {
+			break
+		}
+		cursor, err = parseChatActivityCursor(*page.Page.BeforeActivityCursor)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !slices.Equal(seen, []string{"second", "third", "first", "live-question"}) {
+		t.Fatalf("activity continuation skipped or repeated history: %v", seen)
+	}
+}
+
+// A persisted running flag must never masquerade as a resident execution for
+// power/notification owners. Pending attention supersedes work; a restart must
+// not replay historical completion as a newly finished Agent.
+func TestAgentNavigationUsesResidentOwnershipAndPendingAttention(t *testing.T) {
+	storage, _ := sqliteFixture(t)
+	seedSQLiteWorkspaces(t, storage, "navigation")
+	config := c.ProviderInstanceConfig{InstanceID: "custom-codex", Kind: "codex", DisplayName: "Work Codex", Enabled: true, BinaryPath: "codex", LaunchArgs: []string{}, EnvironmentVariables: json.RawMessage(`{}`)}
+	if err := storage.InsertProviderIfMissing(config); err != nil {
+		t.Fatal(err)
+	}
+	registry, err := NewProviderRegistryState(storage, []c.ProviderInstanceConfig{config}, "en")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sessions.Close()
+	bus, _ := NewRuntimeEventBus("navigation-runtime")
+	service := NewChatService(storage, sessions, bus, registry, NewWorkspaceResources())
+	workspace, _ := sessions.GetWorkspace("navigation")
+	created, err := service.CreateTab(c.ChatTabCreateInput{WorkspaceID: "navigation", TabID: "navigation-tab", TargetGroupID: workspace.FocusedGroupID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := created.Snapshot.Thread.ID
+	if err = storage.mutateChat(id, func(thread *c.ChatThread, _ *chatWrite) error {
+		thread.ProviderInstanceID = &config.InstanceID
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	navigation, err := NewAgentNavigation(service)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer navigation.Close()
+	readSnapshot := func() c.AgentNavigationSnapshot {
+		t.Helper()
+		snapshot, err := navigation.Snapshot()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return snapshot
+	}
+	items := readSnapshot().Items
+	if len(items) != 1 || items[0].ProviderKind == nil || *items[0].ProviderKind != config.Kind {
+		t.Fatalf("startup navigation lost the Chat's configured Provider before probing: %+v", items)
+	}
+	logical := "owned-turn"
+	if err = storage.mutateChat(id, func(thread *c.ChatThread, write *chatWrite) error {
+		thread.Status = "running"
+		thread.ActiveTurnID = &logical
+		thread.LatestTurn = &c.ChatLatestTurn{TurnID: logical, State: "running", RequestedAt: chatNow()}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = service.publish(id); err != nil {
+		t.Fatal(err)
+	}
+	item := readSnapshot().Items[0]
+	if *item.ExecutionLive {
+		t.Fatal("persisted running flag falsely asserted resident ownership")
+	}
+	service.navigationLive.Store(id, true)
+	if _, err = service.publish(id); err != nil {
+		t.Fatal(err)
+	}
+	item = readSnapshot().Items[0]
+	if !*item.ExecutionLive || item.Activity != "connecting" {
+		t.Fatal("resident startup was not projected")
+	}
+	now := chatNow()
+	if err = storage.mutateChat(id, func(thread *c.ChatThread, write *chatWrite) error {
+		thread.LatestTurn.StartedAt = &now
+		write.Activities = append(write.Activities, c.ChatActivity{ID: "approval", ThreadID: id, TurnID: logical, Ordinal: thread.NextOrdinal, Kind: "approval", Status: "pending", Title: "approve", Payload: map[string]any{}, CreatedAt: now, UpdatedAt: now})
+		thread.NextOrdinal++
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = service.publish(id); err != nil {
+		t.Fatal(err)
+	}
+	if item = readSnapshot().Items[0]; item.Activity != "waiting-permission" {
+		t.Fatal("approval wait was misrepresented as work")
+	}
+	// A released provider cannot continue claiming device power ownership even
+	// while the old transcript still carries a running turn and pending request.
+	service.navigationLive.Delete(id)
+	if _, err = service.publish(id); err != nil {
+		t.Fatal(err)
+	}
+	if *readSnapshot().Items[0].ExecutionLive {
+		t.Fatal("released execution retained navigation ownership")
+	}
+	snapshot := readSnapshot()
+	snapshot.Items[0].Title = "caller mutation"
+	if readSnapshot().Items[0].Title == "caller mutation" {
+		t.Fatal("consumer mutated the host's authoritative navigation cache")
+	}
+}
+
+// Creating a Project must not touch user files before Git identity is available,
+// overwrite a nonempty target, or register a repository without its initial commit.
+func TestProjectCreationProtectsFilesAndCommitsBeforeRegistration(t *testing.T) {
+	storage, _ := sqliteFixture(t)
+	adder := NewProjectAdder(storage, t.TempDir(), t.TempDir(), nil)
+	parent := filepath.Join(t.TempDir(), "projects")
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "missing-config"))
+	t.Setenv("GIT_AUTHOR_NAME", "")
+	t.Setenv("GIT_AUTHOR_EMAIL", "")
+	t.Setenv("GIT_COMMITTER_NAME", "")
+	t.Setenv("GIT_COMMITTER_EMAIL", "")
+	input := c.ProjectCreateInput{Name: "new-project", ParentPath: parent}
+	if _, err := adder.Create(context.Background(), input); err == nil || !strings.Contains(err.Error(), "PROJECT_CREATE_GIT_IDENTITY_REQUIRED") {
+		t.Fatal("missing identity did not fail before mutation", err)
+	}
+	if _, err := os.Stat(parent); !os.IsNotExist(err) {
+		t.Fatal("identity preflight created the parent", err)
+	}
+	t.Setenv("GIT_AUTHOR_NAME", "Test")
+	t.Setenv("GIT_AUTHOR_EMAIL", "test@example.test")
+	if _, err := adder.Create(context.Background(), input); err == nil {
+		t.Fatal("missing committer accepted")
+	}
+	if _, err := os.Stat(parent); !os.IsNotExist(err) {
+		t.Fatal("committer preflight created the parent", err)
+	}
+	t.Setenv("GIT_COMMITTER_NAME", "Test")
+	t.Setenv("GIT_COMMITTER_EMAIL", "test@example.test")
+	created, err := adder.Create(context.Background(), input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(created.Workspaces) != 1 || !created.Workspaces[0].IsMainWorktree {
+		t.Fatal("missing main Workspace", created)
+	}
+	output, err := projectGit(context.Background(), 1024*1024, true, "-C", created.Project.RootPath, "rev-list", "--count", "HEAD")
+	if err != nil || strings.TrimSpace(output) != "1" {
+		t.Fatal("registered before initial commit", output, err)
+	}
+	marker := filepath.Join(created.Project.RootPath, "keep.txt")
+	if err = os.WriteFile(marker, []byte("user-owned"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = adder.Create(context.Background(), input); err == nil {
+		t.Fatal("nonempty target accepted")
+	}
+	if data, err := os.ReadFile(marker); err != nil || string(data) != "user-owned" {
+		t.Fatal("failed creation changed user files", err)
+	}
+	projects, err := storage.ListProjects()
+	if err != nil || len(projects) != 1 || projects[0].Project.ID != created.Project.ID {
+		t.Fatal("failed create registered another Project", err)
+	}
+}
+
+// Cancelling a Project clone must stop its HTTP transport, not merely return
+// while an orphan Git child retains the connection or later registers a Project.
+func TestProjectCloneCancellationReleasesTransportAndRegistration(t *testing.T) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skip("Unix process group ownership")
+	}
+	storage, _ := sqliteFixture(t)
+	adder := NewProjectAdder(storage, t.TempDir(), t.TempDir(), nil)
+	t.Setenv("NO_PROXY", "127.0.0.1,localhost")
+	t.Setenv("no_proxy", "127.0.0.1,localhost")
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "missing"))
+	entered, closed := make(chan struct{}), make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(entered)
+		w.Header().Set("Content-Type", "application/x-git-upload-pack-advertisement")
+		w.WriteHeader(200)
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+		close(closed)
+	}))
+	defer server.Close()
+	defer server.CloseClientConnections()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := adder.Clone(ctx, c.ProjectCloneInput{OperationID: "3e51a1df-574a-4c5d-8b50-9890391e6221", RemoteURL: server.URL + "/slow.git", ParentPath: t.TempDir()}, nil)
+		done <- err
+	}()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Git transport did not connect")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("cancelled clone reported completion")
+		}
+	case <-time.After(6 * time.Second):
+		t.Fatal("clone did not stop")
+	}
+	select {
+	case <-closed:
+	case <-time.After(time.Second):
+		t.Fatal("Git HTTP transport outlived clone")
+	}
+	projects, err := storage.ListProjects()
+	if err != nil || len(projects) != 0 {
+		t.Fatal("cancelled clone registered Project", err)
+	}
+}
+
+// File Explorer may never escape its Workspace, overwrite duplicate entries, or
+// lose nested link identity while copying a directory.
+func TestExplorerFileOperationsPreserveWorkspaceOwnershipAndExistingData(t *testing.T) {
+	storage, _ := sqliteFixture(t)
+	root := t.TempDir()
+	ctx := context.Background()
+	added, err := NewProjectAdder(storage, root, t.TempDir(), nil).Add(ctx, c.ProjectAddInput{Path: root, Mode: "folder"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := added.Project.Workspaces[0].ID
+	files := NewFileService(storage, NewWorkspaceResources())
+	if _, err = files.Create(id, "", "folder", "directory"); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(root, "folder", "original.txt"), []byte("preserve"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = files.Create(id, "folder", "original.txt", "file"); !os.IsExist(err) {
+		t.Fatal("duplicate creation did not refuse overwrite", err)
+	}
+	if _, err = files.Create(id, "folder", "occupied.txt", "file"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = files.Rename(ctx, id, "folder/original.txt", "occupied.txt"); err == nil {
+		t.Fatal("rename overwrote another file")
+	}
+	raw, _ := os.ReadFile(filepath.Join(root, "folder", "original.txt"))
+	if string(raw) != "preserve" {
+		t.Fatal("failed rename damaged original")
+	}
+	outside := t.TempDir()
+	if err = os.WriteFile(filepath.Join(outside, "secret"), []byte("private"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Symlink(outside, filepath.Join(root, "escape")); err == nil {
+		if _, err = files.List(ctx, id, "escape"); err == nil {
+			t.Fatal("symlink directory escaped root")
+		}
+		result, searchErr := files.Search(ctx, id, "secret", 40)
+		if searchErr != nil || len(result.Matches) != 0 {
+			t.Fatalf("quick open discovered a path outside its Workspace: %+v, %v", result, searchErr)
+		}
+		if _, err = files.Read(id, "escape/secret"); err == nil {
+			t.Fatal("symlink read escaped root")
+		}
+		if _, err = files.Create(id, "escape", "injected", "file"); err == nil {
+			t.Fatal("symlink write escaped root")
+		}
+		if _, err = files.Target(id, "escape", "open"); err == nil {
+			t.Fatal("native target escaped root")
+		}
+		if _, err = files.Target(id, "escape", "reveal"); err != nil {
+			t.Fatal("revealing the lexical symlink should remain available", err)
+		}
+	}
+	if _, err = files.List(ctx, id, "../"); err == nil {
+		t.Fatal("parent traversal accepted")
+	}
+	if err = os.Symlink("original.txt", filepath.Join(root, "folder", "link")); err == nil {
+		result, err := files.Copy(ctx, id, "folder", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		target, err := os.Readlink(filepath.Join(root, result.RelativePath, "link"))
+		if err != nil || target != "original.txt" {
+			t.Fatal("copy did not preserve nested link", target, err)
+		}
+	}
+	read, err := files.Read(id, "folder/original.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseline := &c.FileDiskBaseline{Kind: "existing", Mtime: &read.Mtime, Size: &read.Size, ETag: read.ETag}
+	if err = os.WriteFile(filepath.Join(root, "folder", "original.txt"), []byte("external"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	result, err := files.WriteConditional(ctx, id, "folder/original.txt", "unsaved", baseline)
+	if err != nil || result.(map[string]any)["status"] != "conflict" {
+		t.Fatal("stale draft overwrote external edit", result, err)
+	}
+	raw, _ = os.ReadFile(filepath.Join(root, "folder", "original.txt"))
+	if string(raw) != "external" {
+		t.Fatal("external content lost")
+	}
+	missing := &c.FileDiskBaseline{Kind: "missing"}
+	result, err = files.WriteConditional(ctx, id, "recovered.txt", "recovered draft", missing)
+	if err != nil || result.(map[string]any)["status"] != "saved" {
+		t.Fatal("missing draft could not be recovered", result, err)
+	}
+	result, err = files.WriteConditional(ctx, id, "recovered.txt", "overwrite", missing)
+	if err != nil || result.(map[string]any)["status"] != "conflict" {
+		t.Fatal("recovery overwrote a newly created file", result, err)
+	}
+	if err = os.Symlink("recovered.txt", filepath.Join(root, "recovery-link")); err == nil {
+		read, err := files.Read(id, "recovery-link")
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err = files.WriteConditional(ctx, id, "recovery-link", "replaced link", &c.FileDiskBaseline{Kind: "existing", Mtime: &read.Mtime, Size: &read.Size, ETag: read.ETag})
+		if err != nil || result.(map[string]any)["status"] != "conflict" {
+			t.Fatal("symbolic link was replaced by conditional save", result, err)
+		}
+		if _, err = os.Readlink(filepath.Join(root, "recovery-link")); err != nil {
+			t.Fatal("link identity was lost", err)
+		}
+	}
+
+	preview, err := files.OpenPreview(id, "recovered.txt", "window-a", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = files.ReadPreview(ctx, "window-b", preview.ResourceID, preview.Version, 0, 4); err == nil {
+		t.Fatal("preview leaked to another owner")
+	}
+	chunk, err := files.ReadPreview(ctx, "window-a", preview.ResourceID, preview.Version, 0, 4)
+	if err != nil || string(chunk) != "reco" {
+		t.Fatal("authorized preview failed", string(chunk), err)
+	}
+	if err = os.Rename(filepath.Join(root, "recovered.txt"), filepath.Join(root, "recovered-original.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(root, "recovered.txt"), []byte("replacement"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = files.ReadPreview(ctx, "window-a", preview.ResourceID, preview.Version, 0, 4); err == nil {
+		t.Fatal("download stitched ranges from a replaced file")
+	}
+	files.Close()
+
+}
+
+func TestSidebarChatArchiveKeepsDraftAndRemovalDoesNotLeaveTabs(t *testing.T) {
+	storage, _ := sqliteFixture(t)
+	seedSQLiteWorkspaces(t, storage, "owner", "other")
+	binding := c.ProjectHostBinding{ID: "binding", ProjectID: "project", Host: c.ExecutionHost{Kind: "local"}, RootPath: "/project", VCS: "git", State: "ready", PathFlavor: "posix", CreatedAt: chatNow(), UpdatedAt: chatNow()}
+	raw, err := json.Marshal(binding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqliteExec(t, storage, `UPDATE project_host_bindings SET snapshot_json=? WHERE id='binding'`, string(raw))
+	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sessions.Close()
+	bus, _ := NewRuntimeEventBus("sidebar-chat")
+	service := NewChatService(storage, sessions, bus, nil, NewWorkspaceResources())
+	navigation, err := NewAgentNavigation(service)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer navigation.Close()
+	workspace, err := sessions.GetWorkspace("owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, err := service.CreateTab(c.ChatTabCreateInput{WorkspaceID: "owner", TabID: "archive-tab", TargetGroupID: workspace.FocusedGroupID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := created.Snapshot.Thread.ID
+	if err := storage.mutateChat(id, func(thread *c.ChatThread, _ *chatWrite) error {
+		thread.MessageCount = 1
+		thread.Draft = "draft to recover after restoring"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	page, err := navigation.History(ctx, c.AgentHistoryRead{WorkspaceID: "owner"})
+	if err != nil || len(page.Items) != 1 || page.Items[0].ThreadID != id {
+		t.Fatalf("owner cannot find the Chat: %+v, %v", page.Items, err)
+	}
+	archived, err := service.Manage(ctx, c.ChatManageInput{ThreadID: id, Action: "archive"})
+	if err != nil || archived.Thread.ArchivedAt == nil || archived.WorkspaceSession == nil || len(archived.WorkspaceSession.Tabs) != 0 {
+		t.Fatalf("archive must close the tab and keep the conversation: %+v, %v", archived, err)
+	}
+	archiveList, err := service.Archived(ctx)
+	if err != nil || len(archiveList.Items) != 1 || archiveList.Items[0].Thread.ID != id {
+		t.Fatalf("archive must be recoverable: %+v, %v", archiveList.Items, err)
+	}
+	page, err = navigation.History(ctx, c.AgentHistoryRead{WorkspaceID: "owner"})
+	if err != nil || len(page.Items) != 0 {
+		t.Fatalf("archived Chat remains in recent history: %+v, %v", page.Items, err)
+	}
+	restored, err := service.Manage(ctx, c.ChatManageInput{ThreadID: id, Action: "restore"})
+	if err != nil || restored.Thread.ArchivedAt != nil || restored.Thread.Draft != "draft to recover after restoring" {
+		t.Fatalf("restore lost the unsent draft: %+v, %v", restored, err)
+	}
+	if restored.WorkspaceSession != nil {
+		t.Fatal("restoring an archive must not open or select its Workspace")
+	}
+	stamp := chatNow()
+	seedSQLiteThread(t, storage, "owner", "archived-delete", map[string]any{"archivedAt": stamp})
+	seedSQLiteThread(t, storage, "other", "archive-pending", map[string]any{
+		"archivedAt": stamp, "archiveOperation": map[string]bool{"archived": true},
+	})
+	seedSQLiteThread(t, storage, "other", "archive-version-root", map[string]any{
+		"archivedAt": stamp, "branch": map[string]any{"active": false, "rootThreadId": "archive-version-root"},
+	})
+	seedSQLiteThread(t, storage, "other", "archive-active-version", map[string]any{
+		"archivedAt": stamp, "branch": map[string]any{"active": true, "rootThreadId": "archive-version-root"},
+	})
+	versions, err := service.Archived(ctx)
+	if err != nil || slices.ContainsFunc(versions.Items, func(row c.ArchivedChat) bool { return row.Thread.ID == "archive-version-root" }) {
+		t.Fatalf("inactive versions must not appear as separate archive entries: %+v, %v", versions, err)
+	}
+	if _, err := service.Manage(ctx, c.ChatManageInput{Action: "restore", ThreadID: "archive-active-version"}); err != nil {
+		t.Fatal(err)
+	}
+	if sqliteCount(t, storage, `SELECT COUNT(*) FROM chat_threads WHERE thread_id IN ('archive-active-version','archive-version-root') AND json_extract(snapshot_json,'$.archivedAt') IS NULL`) != 2 {
+		t.Fatal("restore left a previous version archived")
+	}
+	deleted := service.DeleteArchived(ctx, c.ArchivedChatDeleteInput{ThreadIDs: []string{id, "archived-delete", "archived-delete", "archive-pending"}})
+	if !slices.Equal(deleted.Deleted, []string{"archived-delete"}) || len(deleted.Failures) != 2 ||
+		deleted.Failures[0].ThreadID != id || deleted.Failures[1].ThreadID != "archive-pending" {
+		t.Fatalf("bulk deletion must independently protect restored and unsettled Chats: %+v", deleted)
+	}
+	if sqliteCount(t, storage, `SELECT COUNT(*) FROM chat_threads WHERE thread_id IN (?,?)`, id, "archive-pending") != 2 ||
+		sqliteCount(t, storage, `SELECT COUNT(*) FROM chat_threads WHERE thread_id=?`, "archived-delete") != 0 {
+		t.Fatal("archive deletion affected a protected Chat or left the deleted Chat behind")
+	}
+	if _, err = service.OpenTab(c.ChatTabOpenInput{WorkspaceID: "owner", ThreadID: id, TabID: "reopened", TargetGroupID: workspace.FocusedGroupID, OpenMode: "pinned"}); err != nil {
+		t.Fatal(err)
+	}
+	// A sidebar action must leave a running conversation and its active tab intact.
+	if err = storage.mutateChat(id, func(thread *c.ChatThread, _ *chatWrite) error {
+		thread.Status = "running"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, action := range []string{"archive", "remove"} {
+		if _, err := service.Manage(ctx, c.ChatManageInput{ThreadID: id, Action: action}); err == nil {
+			t.Fatalf("%s succeeded while the conversation was running", action)
+		}
+	}
+	running, err := storage.ReadChatSnapshot(id, 1, nil)
+	if err != nil || running.Thread.Status != "running" || running.Thread.ArchivedAt != nil {
+		t.Fatalf("sidebar action changed the running conversation: %+v, %v", running, err)
+	}
+	if err = storage.mutateChat(id, func(thread *c.ChatThread, _ *chatWrite) error {
+		thread.Status = "idle"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	sqliteExec(t, storage, `CREATE TRIGGER block_chat_removal BEFORE DELETE ON chat_threads BEGIN SELECT RAISE(ABORT,'injected failure'); END`)
+	if _, err = service.Manage(ctx, c.ChatManageInput{ThreadID: id, Action: "remove"}); err == nil {
+		t.Fatal("failed deletion reported success")
+	}
+	failed, err := sessions.GetWorkspace("owner")
+	if err != nil || len(failed.Tabs) != 1 || failed.Tabs[0].TabIdentity().ID != "reopened" {
+		t.Fatalf("failed deletion detached the tab: %+v, %v", failed, err)
+	}
+	sqliteExec(t, storage, `DROP TRIGGER block_chat_removal`)
+	removed, err := service.Manage(ctx, c.ChatManageInput{ThreadID: id, Action: "remove"})
+	if err != nil || removed.WorkspaceSession == nil || len(removed.WorkspaceSession.Tabs) != 0 {
+		t.Fatalf("deletion left a dangling tab: %+v, %v", removed, err)
+	}
+	snapshot, err := navigation.Snapshot()
+	if err != nil || len(snapshot.Items) != 0 {
+		t.Fatalf("deleted Chat remained in active navigation: %+v, %v", snapshot.Items, err)
+	}
+	if _, err = storage.ReadChatSnapshot(id, 1, nil); err == nil {
+		t.Fatal("removed Chat is still durable")
+	}
+}
+
+// Switching a user-message version rebinds the same tab and must never replace
+// either version's unsent Composer draft or allow selecting an unrelated Chat.
+func TestChatVersionSwitchPreservesIndependentDrafts(t *testing.T) {
+	storage, _ := sqliteFixture(t)
+	seedSQLiteWorkspaces(t, storage, "versions")
+	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sessions.Close()
+	bus, _ := NewRuntimeEventBus("version-runtime")
+	defer bus.Close()
+	service := NewChatService(storage, sessions, bus, nil, NewWorkspaceResources())
+	session, err := sessions.GetWorkspace("versions")
+	if err != nil {
+		t.Fatal(err)
+	}
+	original, err := service.CreateTab(c.ChatTabCreateInput{WorkspaceID: "versions", TabID: "versions-tab", TargetGroupID: session.FocusedGroupID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := original.Snapshot.Thread.ID
+	seedSQLiteThread(t, storage, "versions", "child", map[string]any{"draft": "child draft"})
+	seedSQLiteThread(t, storage, "versions", "unrelated", nil)
+	for _, member := range []string{id, "child"} {
+		if err = storage.mutateChat(member, func(thread *c.ChatThread, _ *chatWrite) error {
+			thread.Branch, _ = json.Marshal(chatVersionBranch{Root: id, Path: map[string]string{"user-message": member}, Active: member == id, SelectedAt: chatNow()})
+			if member == id {
+				thread.Draft = "original draft"
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx := context.Background()
+	if _, err = service.bindChatVersion(ctx, "versions", "versions-tab", id, "unrelated", "user-message"); err == nil {
+		t.Fatal("unrelated conversation was accepted as a version")
+	}
+	for _, choice := range [][3]string{{id, "child", "child draft"}, {"child", id, "original draft"}} {
+		result, err := service.bindChatVersion(ctx, "versions", "versions-tab", choice[0], choice[1], "user-message")
+		if err != nil {
+			t.Fatal(err)
+		}
+		tab, ok := result.WorkspaceSession.Tabs[0].(*c.ChatTab)
+		if !ok || tab.ID != "versions-tab" || tab.ThreadID != choice[1] || result.Snapshot.Thread.Draft != choice[2] || len(result.Snapshot.Versions) == 0 {
+			t.Fatalf("incorrect durable version result: %#v", result.Snapshot.Thread)
+		}
+	}
+}
+
+// Stopping a response must preserve partial content and queued work without
+// claiming that the submission failed or letting a queue run on its own.
+func TestUserStopPersistsInterruptedTurn(t *testing.T) {
+	for _, scenario := range []string{"starting", "streaming", "provider failure"} {
+		t.Run(scenario, func(t *testing.T) {
+			storage, _ := sqliteFixture(t)
+			seedSQLiteWorkspaces(t, storage, "stop")
+			sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer sessions.Close()
+			bus, _ := NewRuntimeEventBus("stop-runtime")
+			service := NewChatService(storage, sessions, bus, nil, NewWorkspaceResources())
+			defer service.Close()
+			workspace, _ := sessions.GetWorkspace("stop")
+			created, err := service.CreateTab(c.ChatTabCreateInput{WorkspaceID: "stop", TabID: "stop-tab", TargetGroupID: workspace.FocusedGroupID})
+			if err != nil {
+				t.Fatal(err)
+			}
+			id := created.Snapshot.Thread.ID
+			turn := "logical-turn"
+			now := time.Now()
+			at := now.UTC().Format(time.RFC3339Nano)
+			requested := now.Add(-2 * time.Second).UTC().Format(time.RFC3339Nano)
+			assistant := c.ChatMessage{ID: "partial", ThreadID: id, Role: "assistant", Stream: "assistant", TurnID: turn, Status: "streaming", Content: "Partial response", Ordinal: 1, CreatedAt: requested, UpdatedAt: requested}
+			if err := storage.mutateChat(id, func(thread *c.ChatThread, write *chatWrite) error {
+				thread.Status, thread.ActiveTurnID = "running", &turn
+				thread.LatestTurn = &c.ChatLatestTurn{TurnID: turn, State: "running", RequestedAt: requested}
+				thread.NextOrdinal = 2
+				thread.Draft = "newer draft"
+				thread.MessageQueue = &c.ChatMessageQueue{Items: []c.ChatQueuedMessage{{CommandID: "queue", Content: "queued"}}}
+				thread.ComposerSubmissions = []c.ChatComposerSubmission{{CommandID: "send", MessageID: "user", Dispatched: scenario == "streaming"}}
+				write.Messages = append(write.Messages, c.ChatMessage{ID: "user", ThreadID: id, LogicalTurnID: turn, Role: "user", Status: "pending", Content: "request", CreatedAt: requested, UpdatedAt: requested})
+				if scenario == "streaming" {
+					write.Messages = append(write.Messages, assistant)
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			ex := &chatExecution{logicalTurn: turn, input: c.ChatSendInput{ThreadID: id, CommandID: "send", MessageID: "user", ComposerDraft: &struct {
+				Text     string          `json:"text"`
+				Document json.RawMessage `json:"document,omitempty"`
+			}{Text: "request"}}}
+			if scenario != "provider failure" {
+				ex.stoppedAt, ex.stopDone = now, make(chan struct{})
+				close(ex.stopDone)
+			}
+			if scenario == "streaming" {
+				ex.messages = map[string]*c.ChatMessage{"partial": &assistant}
+				ex.activities = map[string]*c.ChatActivity{}
+				err = service.projectCodex(ex, "native", codex.Message{Method: "turn/completed", Params: json.RawMessage(`{"threadId":"native","turn":{"id":"native-turn","status":"interrupted","error":{"message":"interrupted"}}}`)})
+				if !errors.Is(err, errChatTurnComplete) {
+					t.Fatal(err)
+				}
+			}
+			service.finishExecution(ex, id, context.Canceled)
+			got, err := storage.ReadChatSnapshot(id, 25, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got.Activities) != 1 || !got.Thread.MessageQueue.Paused || len(got.Thread.MessageQueue.Items) != 1 || got.Thread.Draft != "newer draft" {
+				t.Fatalf("settling the turn lost draft, queue, or activity: %+v", got)
+			}
+			if scenario == "provider failure" {
+				if got.Thread.Status != "failed" || got.Activities[0].EventType != "turn.failed" {
+					t.Fatal("failure was misrepresented as user Stop")
+				}
+				return
+			}
+			stop := got.Activities[0]
+			if got.Thread.Status != "interrupted" || got.Thread.ActiveTurnID != nil || stop.EventType != "chat.turn.stopped" || stop.CreatedAt != at || stop.Payload["durationMs"] != float64(2000) || got.Thread.MessageQueue.Reason != "stopped" {
+				t.Fatalf("user Stop was not settled: %+v %+v", got.Thread.LatestTurn, stop)
+			}
+			if scenario == "starting" && (len(got.Messages) != 1 || got.Messages[0].Status != "done" || len(got.Thread.ComposerSubmissions) != 1 || got.Thread.ComposerSubmissions[0].Status != "cancelled") {
+				t.Fatal("startup cancellation was reported as a failed send")
+			}
+			if scenario == "streaming" && !slices.ContainsFunc(got.Messages, func(m c.ChatMessage) bool {
+				return m.ID == "partial" && m.Content == assistant.Content && m.Status == "done" && m.Interrupted
+			}) {
+				t.Fatal("partial response was lost or reported as a failed message")
+			}
+		})
+	}
+}
+
+// Submitting an annotated page must retain the intended screenshot reference
+// and feedback without sending credentials or URL query parameters.
+func TestChatBrowserAnnotationPromptKeepsFeedbackAndRedactsPageURL(t *testing.T) {
+	const imageID = "screenshot"
+	doc := struct {
+		Contexts []c.ChatFileContext
+		Images   []c.ChatAttachment
+	}{
+		Contexts: []c.ChatFileContext{{
+			Kind: "browser",
+			Text: "Feedback: Move this button\nURL: https://name:password@example.test/settings?secret=abc#section\nElement 1: button Save",
+			BrowserAnnotation: &c.ChatBrowserAnnotation{
+				TargetLabel: "Save", ImageID: imageID,
+				PageURL: "https://name:password@example.test/settings?secret=abc#section",
+			},
+		}},
+		Images: []c.ChatAttachment{{ID: imageID}},
+	}
+	raw, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prompt, err := chatProviderPrompt(c.ChatSendInput{Document: raw})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, value := range []string{"https://example.test/settings", "Move this button", "Element 1: button Save", "Screenshot: attached image 1"} {
+		if !strings.Contains(prompt, value) {
+			t.Errorf("missing annotation content %q", value)
+		}
+	}
+	for _, value := range []string{"password", "secret=abc", "#section"} {
+		if strings.Contains(prompt, value) {
+			t.Errorf("annotation leaked %q", value)
+		}
+	}
+}
+
+// Repository branding must recover after a missing icon without changing the
+// user's Project identity or leaving a removed icon visible.
+func TestProjectAutomaticIconFollowsRepositoryChanges(t *testing.T) {
+	storage, _ := sqliteFixture(t)
+	root := t.TempDir()
+	adder := NewProjectAdder(storage, t.TempDir(), filepath.Join(t.TempDir(), "work"), nil)
+	project, err := adder.Add(t.Context(), c.ProjectAddInput{Path: root, Mode: "folder"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := project.Project.Project.ID
+	if icon, err := adder.ReadProjectIcon(t.Context(), id); err != nil || icon != nil {
+		t.Fatal("empty project unexpectedly had a repository icon", icon, err)
+	}
+	path := filepath.Join(root, "favicon.svg")
+	for _, color := range []string{"red", "blue"} {
+		svg := `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="` + color + `"/></svg>`
+		if err := os.WriteFile(path, []byte(svg), 0600); err != nil {
+			t.Fatal(err)
+		}
+		icon, err := adder.ReadProjectIcon(t.Context(), id)
+		if err != nil || icon == nil || string(icon.Data) != svg {
+			t.Fatal("stored icon shadowed the checkout", icon, err)
+		}
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if icon, err := adder.ReadProjectIcon(t.Context(), id); err != nil || icon != nil {
+		t.Fatal("removed icon was still returned", icon, err)
+	}
+}

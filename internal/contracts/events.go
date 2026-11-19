@@ -1,0 +1,156 @@
+package contracts
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+)
+
+// RuntimeEvent covers migrated Sidebar, SSH and Provider changed events. Other original event
+// families must add their complete payload schema before enabling publishers.
+type RuntimeEvent struct {
+	McpChanged      *McpAuthorizationResult    `json:"-"`
+	FilesChanged    *FileChangedEvent          `json:"-"`
+	GitChanged      *GitChangedEvent           `json:"-"`
+	AgentNavigation *AgentNavigationEvent      `json:"-"`
+	ChatUpdated     *ChatUpdatedEvent          `json:"-"`
+	CloneProgress   *ProjectCloneProgressEvent `json:"-"`
+	Type            string                     `json:"type"`
+	SSH             *SSHConnectionEvent        `json:"-"`
+	ProviderChanged *ProviderChangedEvent      `json:"-"`
+}
+
+func (e RuntimeEvent) MarshalJSON() ([]byte, error) {
+	if e.Type == "provider.mcp.changed" && e.McpChanged != nil {
+		return json.Marshal(struct {
+			Type    string                  `json:"type"`
+			Payload *McpAuthorizationResult `json:"payload"`
+		}{e.Type, e.McpChanged})
+	}
+	if e.Type == "files.changed" {
+		if e.FilesChanged == nil || e.FilesChanged.Type != e.Type {
+			return nil, fmt.Errorf("File event payload/type mismatch")
+		}
+		return json.Marshal(e.FilesChanged)
+	}
+	if e.Type == "git.changed" {
+		if e.GitChanged == nil || e.GitChanged.Type != e.Type {
+			return nil, fmt.Errorf("Git event payload/type mismatch")
+		}
+		return json.Marshal(e.GitChanged)
+	}
+	if e.Type == "agent.navigation.changed" {
+		if e.AgentNavigation == nil || e.AgentNavigation.Type != e.Type {
+			return nil, fmt.Errorf("Agent event payload/type mismatch")
+		}
+		return json.Marshal(e.AgentNavigation)
+	}
+	if e.Type == "chat.updated" {
+		if e.ChatUpdated == nil || e.ChatUpdated.Type != e.Type {
+			return nil, fmt.Errorf("Chat event payload/type mismatch")
+		}
+		return json.Marshal(e.ChatUpdated)
+	}
+	if e.Type == "project.clone.progress" {
+		if e.CloneProgress == nil || e.CloneProgress.Type != e.Type {
+			return nil, fmt.Errorf("clone progress payload/type mismatch")
+		}
+		return e.CloneProgress.marshal()
+	}
+
+	if e.Type == "provider.changed" {
+		if e.ProviderChanged == nil || e.ProviderChanged.Type != e.Type {
+			return nil, fmt.Errorf("Provider changed payload/type mismatch")
+		}
+		return json.Marshal(e.ProviderChanged)
+	}
+	if strings.HasPrefix(e.Type, "ssh.") {
+		if e.SSH == nil || e.SSH.Type != e.Type {
+			return nil, fmt.Errorf("SSH event payload/type mismatch")
+		}
+		return json.Marshal(e.SSH)
+	}
+	return json.Marshal(struct {
+		Type string `json:"type"`
+	}{e.Type})
+}
+func ParseRuntimeEvent(data []byte) (RuntimeEvent, error) {
+	o := readSchemaObject(data)
+	event := RuntimeEvent{Type: o.text("type", 1, -1)}
+	if event.Type == "files.changed" {
+		value, err := ParseFileChangedEvent(data)
+		o.accept("event", err)
+		event.FilesChanged = value
+	} else if event.Type == "git.changed" {
+		value, err := ParseGitChangedEvent(data)
+		o.accept("event", err)
+		event.GitChanged = value
+	} else if event.Type == "agent.navigation.changed" {
+		value, err := ParseAgentNavigationEvent(data)
+		o.accept("event", err)
+		event.AgentNavigation = value
+	} else if event.Type == "chat.updated" {
+		var value ChatUpdatedEvent
+		if err := json.Unmarshal(data, &value); err != nil {
+			o.fail("event", err.Error())
+		}
+		if value.ThreadID == "" || value.Thread.ID != value.ThreadID || value.Thread.WorkspaceID != value.WorkspaceID || value.EventID == "" || value.Sequence < 0 {
+			o.fail("event", "invalid Chat event ownership")
+		}
+		event.ChatUpdated = &value
+	} else if event.Type == "project.clone.progress" {
+		progress, err := ParseProjectCloneProgressEvent(data)
+		o.accept("event", err)
+		event.CloneProgress = progress
+	} else if strings.HasPrefix(event.Type, "ssh.") {
+		ssh, err := ParseSSHConnectionEvent(data)
+		o.accept("event", err)
+		event.SSH = &ssh
+	} else if event.Type == "provider.changed" {
+		changed, err := ParseProviderChangedEvent(data)
+		o.accept("event", err)
+		event.ProviderChanged = changed
+	} else if event.Type == "provider.mcp.changed" {
+		if raw := o.fields["payload"]; len(raw) > 0 {
+			var state McpAuthorizationResult
+			if json.Unmarshal(raw, &state) != nil || state.ManagedID == "" ||
+				!strings.Contains("|unauthorized|authorizing|authorized|configured|required|client_required|failed|", "|"+state.State+"|") {
+				o.fail("payload", "invalid MCP state")
+			}
+			event.McpChanged = &state
+		}
+	} else if event.Type != "sidebar.changed" && event.Type != "provider.skills.changed" && event.Type != "plugins.changed" {
+		o.fail("type", "unported or invalid Runtime event")
+	}
+	return event, o.err
+}
+func (e RuntimeEvent) Validate() error {
+	raw, err := json.Marshal(e)
+	if err != nil {
+		return err
+	}
+	_, err = ParseRuntimeEvent(raw)
+	return err
+}
+
+type RuntimeEventEnvelope struct {
+	Kind              string       `json:"kind"`
+	RuntimeInstanceID string       `json:"runtimeInstanceId"`
+	Sequence          uint64       `json:"sequence"`
+	Event             RuntimeEvent `json:"event"`
+}
+
+type RuntimeEventWatermark struct {
+	RuntimeInstanceID string `json:"runtimeInstanceId"`
+	Sequence          uint64 `json:"sequence"`
+}
+
+// ParseRuntimeEventEnvelope validates before a consumer advances its watermark.
+func ParseRuntimeEventEnvelope(data []byte) (RuntimeEventEnvelope, error) {
+	o := readSchemaObject(data)
+	envelope := RuntimeEventEnvelope{Kind: o.oneOf("kind", "event"), RuntimeInstanceID: o.text("runtimeInstanceId", 1, -1), Sequence: uint64(o.number("sequence", 0, 9007199254740991, true))}
+	event, err := ParseRuntimeEvent(o.fields["event"])
+	o.accept("event", err)
+	envelope.Event = event
+	return envelope, o.err
+}

@@ -1,0 +1,448 @@
+package runtime
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+
+	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/JonZhang3/hearth/apps/desktop-native/internal/runtime/providers"
+	"github.com/JonZhang3/hearth/apps/desktop-native/internal/runtime/providers/codex"
+)
+
+type mcpEntries map[string]json.RawMessage
+
+type mcpNativeConfig struct {
+	config c.ProviderInstanceConfig
+	home   string
+	env    map[string]string
+	target string
+}
+
+func (s *McpSettings) native(id string) (mcpNativeConfig, error) {
+	config, err := s.registry.Config(id)
+	if err != nil || config == nil || !config.Enabled {
+		return mcpNativeConfig{}, mcpError("MCP_PROVIDER_MISSING")
+	}
+	userConfig := *config
+	if userConfig.Kind == "codex" {
+		userConfig.ShadowHomePath = nil
+	}
+	env, err := BuildProviderEnvironment(userConfig, s.environment(), nil, s.home, s.home)
+	if err != nil {
+		return mcpNativeConfig{}, mcpError("MCP_ENV_MISSING")
+	}
+	home := env["HOME"]
+	if home == "" {
+		home = s.home
+	}
+	native := mcpNativeConfig{config: *config, home: home, env: env}
+	switch config.Kind {
+	case "codex":
+		path := mcpFirst(env["CODEX_HOME"], filepath.Join(home, ".codex"))
+		if config.HomePath != nil && *config.HomePath != "" {
+			path = *config.HomePath
+		}
+		native.target = filepath.Join(ExpandProviderHome(path, home, home), "config.toml")
+		env["CODEX_HOME"] = filepath.Dir(native.target)
+	case "claude":
+		dir := env["CLAUDE_CONFIG_DIR"]
+		if !filepath.IsAbs(dir) {
+			dir = home
+		}
+		native.target = filepath.Join(dir, ".claude.json")
+	case "pi":
+		dir := filepath.Join(home, ".pi", "agent")
+		if config.AgentDir != nil {
+			dir = ExpandProviderHome(*config.AgentDir, home, home)
+		}
+		native.target = filepath.Join(dir, "mcp.json")
+	case "opencode":
+		if config.ServerURL != nil {
+			native.target = redactMcpURL(*config.ServerURL)
+		} else {
+			env["XDG_CONFIG_HOME"] = mcpFirst(env["XDG_CONFIG_HOME"], filepath.Join(home, ".config"))
+			native.target = filepath.Join(env["XDG_CONFIG_HOME"], "opencode")
+		}
+	default:
+		return mcpNativeConfig{}, mcpError("MCP_INTERFACE_UNAVAILABLE")
+	}
+	return native, nil
+}
+
+func mcpFirst(value, fallback string) string {
+	if value != "" {
+		return value
+	}
+	return fallback
+}
+
+func (n mcpNativeConfig) codex(ctx context.Context, action func(*codex.Client, mcpEntries, string) error) error {
+	env := probeEnvironmentEntries(n.env)
+	var client *codex.Client
+	err := providers.LaunchProviderProcess(n.config.BinaryPath, n.home, env, func(path string) error {
+		var err error
+		client, err = codex.Start(path, n.home, env, nil)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	return actionWithMcpCodex(ctx, client, action)
+}
+
+func actionWithMcpCodex(ctx context.Context, client *codex.Client, action func(*codex.Client, mcpEntries, string) error) error {
+	defer client.Close()
+	stop := context.AfterFunc(ctx, client.Close)
+	defer stop()
+	go func() {
+		for range client.Events() {
+		}
+	}()
+	if err := client.Initialize(ctx); err != nil {
+		return err
+	}
+	var result struct {
+		Layers []struct {
+			Name struct {
+				Type    string
+				Profile string
+			}
+			Config struct {
+				Entries mcpEntries `json:"mcp_servers"`
+			}
+			Version string
+		}
+	}
+	if err := client.Request(ctx, "config/read", map[string]bool{"includeLayers": true}, &result); err != nil {
+		return err
+	}
+	for _, layer := range result.Layers {
+		if layer.Name.Type == "user" && layer.Name.Profile == "" {
+			entries := layer.Config.Entries
+			if entries == nil {
+				entries = mcpEntries{}
+			}
+			return action(client, entries, layer.Version)
+		}
+	}
+	return mcpError("MCP_INTERFACE_UNAVAILABLE")
+}
+
+func (n mcpNativeConfig) claude(ctx context.Context, args ...string) error {
+	env := probeEnvironmentEntries(n.env)
+	return providers.LaunchProviderProcess(n.config.BinaryPath, n.home, env, func(path string) error {
+		cmd := exec.CommandContext(ctx, path, args...)
+		cmd.Dir, cmd.Env = n.home, env
+		return cmd.Run()
+	})
+}
+
+func (n mcpNativeConfig) read(ctx context.Context) (mcpEntries, error) {
+	var entries mcpEntries
+	var err error
+	switch n.config.Kind {
+	case "codex":
+		if _, statErr := os.Stat(filepath.Dir(n.target)); errors.Is(statErr, os.ErrNotExist) {
+			return mcpEntries{}, nil
+		}
+		err = n.codex(ctx, func(_ *codex.Client, values mcpEntries, _ string) error {
+			entries = values
+			return nil
+		})
+	case "opencode":
+		err = n.openCode(ctx, func(_ openCodeRequest, values mcpEntries, _ []mcpDocument) error {
+			entries = values
+			return nil
+		})
+	default:
+		var doc mcpDocument
+		doc, err = readMcpDocument(n.target, "mcpServers", false)
+		entries = doc.entries
+	}
+	return entries, err
+}
+
+// mutate checks the revision against freshly read data before modifying the current owner.
+func (n mcpNativeConfig) mutate(ctx context.Context, name, mode, revision string, transform func(json.RawMessage) (json.RawMessage, error)) (mcpEntries, error) {
+	update := func(entries mcpEntries) (json.RawMessage, error) {
+		current := entries[name]
+		if mode == "add" {
+			if current != nil {
+				return nil, mcpError("MCP_NAME_EXISTS")
+			}
+			if n.config.Kind == "pi" {
+				canonical := strings.ReplaceAll(name, "-", "_")
+				for other := range entries {
+					if canonical == strings.ReplaceAll(other, "-", "_") {
+						return nil, mcpError("MCP_NAME_EXISTS")
+					}
+				}
+			}
+		} else if current == nil && mode != "remove" || current != nil && revision != "" && mcpFingerprint(current) != revision {
+			return nil, mcpError("MCP_EDIT_CONFLICT")
+		}
+		return transform(current)
+	}
+	var result mcpEntries
+	var err error
+	switch n.config.Kind {
+	case "codex":
+		if mode == "add" {
+			if err := os.MkdirAll(filepath.Dir(n.target), 0700); err != nil {
+				return nil, err
+			}
+		}
+		err = n.codex(ctx, func(client *codex.Client, entries mcpEntries, version string) error {
+			next, err := update(entries)
+			if err != nil {
+				return err
+			}
+			params := map[string]any{"reloadUserConfig": false}
+			if version != "" {
+				params["expectedVersion"] = version
+			}
+			if mode == "add" || mode == "toggle" {
+				entries[name] = next
+				params["edits"] = []any{map[string]any{"keyPath": "mcp_servers." + name, "value": next, "mergeStrategy": "replace"}}
+			} else {
+				if next == nil {
+					delete(entries, name)
+				} else {
+					entries[name] = next
+				}
+				params["edits"] = []any{map[string]any{"keyPath": "mcp_servers", "value": entries, "mergeStrategy": "replace"}}
+			}
+			result = entries
+			return client.Request(ctx, "config/batchWrite", params, nil)
+		})
+	case "opencode":
+		err = n.openCode(ctx, func(request openCodeRequest, entries mcpEntries, docs []mcpDocument) error {
+			next, err := update(entries)
+			if err != nil {
+				return err
+			}
+			switch mode {
+			case "add", "toggle":
+				_, err = request(ctx, http.MethodPatch, "/global/config", map[string]any{"mcp": mcpEntries{name: next}}, nil)
+			default:
+				if n.config.ServerURL != nil {
+					return mcpError("MCP_INTERFACE_UNAVAILABLE")
+				}
+				var owners []mcpDocument
+				for _, doc := range docs {
+					if doc.entries[name] != nil {
+						owners = append(owners, doc)
+					}
+				}
+				if len(owners) == 0 && entries[name] != nil || mode == "edit" && len(owners) != 1 {
+					return mcpError("MCP_INTERFACE_UNAVAILABLE")
+				}
+				if mode == "edit" && mcpFingerprint(owners[0].entries[name]) != revision {
+					return mcpError("MCP_EDIT_CONFLICT")
+				}
+				for _, doc := range owners {
+					if err = doc.write(name, next); err != nil {
+						return err
+					}
+				}
+			}
+			if err != nil {
+				return err
+			}
+			if next == nil {
+				delete(entries, name)
+			} else {
+				entries[name] = next
+			}
+			result = entries
+			return nil
+		})
+	default:
+		doc, readErr := readMcpDocument(n.target, "mcpServers", false)
+		if readErr != nil {
+			return nil, readErr
+		}
+		next, updateErr := update(doc.entries)
+		if updateErr != nil {
+			return nil, updateErr
+		}
+		switch {
+		case n.config.Kind == "claude" && mode == "add":
+			err = n.claude(ctx, "mcp", "add-json", "--scope", "user", name, string(next))
+		case n.config.Kind == "claude" && mode == "remove" && doc.entries[name] != nil:
+			err = n.claude(ctx, "mcp", "remove", "--scope", "user", name)
+		case n.config.Kind == "claude" && mode == "toggle":
+			err = mcpError("MCP_INTERFACE_UNAVAILABLE")
+		default:
+			err = doc.write(name, next)
+		}
+		if next == nil {
+			delete(doc.entries, name)
+		} else {
+			doc.entries[name] = next
+		}
+		result = doc.entries
+	}
+	return result, err
+}
+
+func (n mcpNativeConfig) openCode(ctx context.Context, action func(openCodeRequest, mcpEntries, []mcpDocument) error) error {
+	request, close, err := openCodeWorkspace(ctx, n.config, n.home, n.env)
+	if err != nil {
+		return err
+	}
+	defer close()
+	var result struct {
+		MCP mcpEntries `json:"mcp"`
+	}
+	if _, err = request(ctx, http.MethodGet, "/global/config", nil, &result); err != nil {
+		return err
+	}
+	if result.MCP == nil {
+		result.MCP = mcpEntries{}
+	}
+	var docs []mcpDocument
+	if n.config.ServerURL == nil {
+		raw := mcpEntries{}
+		for _, file := range []string{"config.json", "opencode.json", "opencode.jsonc"} {
+			doc, err := readMcpDocument(filepath.Join(n.target, file), "mcp", true)
+			if err != nil {
+				return err
+			}
+			if doc.raw == nil {
+				continue
+			}
+			docs = append(docs, doc)
+			for name, entry := range doc.entries {
+				var before, after mcpEntries
+				if json.Unmarshal(raw[name], &before) == nil && before != nil && json.Unmarshal(entry, &after) == nil && after != nil {
+					for key, value := range after {
+						before[key] = value
+					}
+					entry, _ = json.Marshal(before)
+				}
+				raw[name] = entry
+			}
+		}
+		for name, entry := range raw {
+			result.MCP[name] = entry
+		}
+	}
+	return action(request, result.MCP, docs)
+}
+
+type mcpDocument struct {
+	path, key string
+	raw       []byte
+	entries   mcpEntries
+	jsonc     bool
+}
+
+const maxMcpDocument = 8 << 20
+
+func readMcpDocument(path, key string, jsonc bool) (mcpDocument, error) {
+	doc := mcpDocument{path: path, key: key, entries: mcpEntries{}, jsonc: jsonc}
+	file, err := os.Open(path)
+	if errors.Is(err, os.ErrNotExist) {
+		if _, err := os.Lstat(path); err == nil {
+			return doc, mcpError("MCP_CONFIG_INVALID")
+		}
+		return doc, nil
+	}
+	if err != nil {
+		return doc, err
+	}
+	defer file.Close()
+	if info, err := file.Stat(); err != nil || !info.Mode().IsRegular() {
+		return doc, mcpError("MCP_CONFIG_INVALID")
+	}
+	doc.raw, err = io.ReadAll(io.LimitReader(file, maxMcpDocument+1))
+	if err != nil || len(doc.raw) > maxMcpDocument {
+		return doc, mcpError("MCP_CONFIG_INVALID")
+	}
+	data := doc.raw
+	if jsonc {
+		data = maskMcpJSONC(data)
+	}
+	var fields mcpEntries
+	if json.Unmarshal(data, &fields) != nil || fields == nil {
+		return doc, mcpError("MCP_CONFIG_INVALID")
+	}
+	if fields[key] != nil && (json.Unmarshal(fields[key], &doc.entries) != nil || doc.entries == nil) {
+		return doc, mcpError("MCP_CONFIG_INVALID")
+	}
+	return doc, nil
+}
+
+func (d mcpDocument) write(name string, next json.RawMessage) error {
+	var data []byte
+	var err error
+	if d.raw == nil {
+		if next == nil {
+			return nil
+		}
+		data, err = json.MarshalIndent(map[string]any{d.key: mcpEntries{name: next}}, "", "  ")
+		data = append(data, '\n')
+	} else {
+		data, err = patchMcpDocument(d.raw, d.jsonc, d.key, name, next)
+	}
+	if err != nil {
+		return err
+	}
+	if bytes.Equal(d.raw, data) {
+		return nil
+	}
+	path := d.path
+	if d.raw != nil {
+		path, err = filepath.EvalSymlinks(path)
+		if err != nil {
+			return mcpError("MCP_EDIT_CONFLICT")
+		}
+	}
+	if err = os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return err
+	}
+	temp, err := os.CreateTemp(filepath.Dir(path), ".hearth-mcp-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(temp.Name())
+	if info, statErr := os.Stat(path); statErr == nil {
+		err = temp.Chmod(info.Mode().Perm())
+	}
+	if err == nil {
+		_, err = temp.Write(data)
+	}
+	if err == nil {
+		err = temp.Sync()
+	}
+	if closeErr := temp.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	latest, err := readMcpDocument(d.path, d.key, d.jsonc)
+	if err != nil || !bytes.Equal(latest.raw, d.raw) {
+		return mcpError("MCP_EDIT_CONFLICT")
+	}
+	if d.raw == nil {
+		if err := os.Link(temp.Name(), path); errors.Is(err, os.ErrExist) {
+			return mcpError("MCP_EDIT_CONFLICT")
+		} else {
+			return err
+		}
+	}
+	if resolved, err := filepath.EvalSymlinks(d.path); err != nil || resolved != path {
+		return mcpError("MCP_EDIT_CONFLICT")
+	}
+	return os.Rename(temp.Name(), path)
+}

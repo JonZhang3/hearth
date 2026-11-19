@@ -1,0 +1,516 @@
+package runtime
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/JonZhang3/hearth/apps/desktop-native/internal/runtime/providers/codex"
+	"github.com/google/uuid"
+)
+
+type chatEditBoundary struct {
+	Provider       string `json:"provider"`
+	SourceThreadID string `json:"sourceThreadId"`
+	SessionID      string `json:"sessionId"`
+	Kind           string `json:"kind"`
+	NativeID       string `json:"nativeId,omitempty"`
+}
+type chatVersionBranch struct {
+	Root       string            `json:"rootThreadId"`
+	Path       map[string]string `json:"path"`
+	Active     bool              `json:"active"`
+	SelectedAt string            `json:"selectedAt"`
+}
+type chatVersionChoice struct {
+	MessageKey      string   `json:"messageKey"`
+	CurrentThreadID string   `json:"currentThreadId"`
+	Choices         []string `json:"choices"`
+}
+type chatVersionSubmission struct {
+	SourceThreadID string          `json:"sourceThreadId"`
+	MessageID      string          `json:"messageId"`
+	MessageKey     string          `json:"messageKey"`
+	Content        string          `json:"content"`
+	Document       json.RawMessage `json:"document,omitempty"`
+	Dispatched     bool            `json:"dispatched,omitempty"`
+}
+
+type chatEditVersionInput struct {
+	ThreadID, MessageID, OperationID, TabID string
+	Edit                                    *struct {
+		Content  string
+		Document json.RawMessage
+	}
+}
+
+func versionBranch(t c.ChatThread) chatVersionBranch {
+	var branch chatVersionBranch
+	_ = json.Unmarshal(t.Branch, &branch)
+	if branch.Root == "" {
+		branch.Root = t.ID
+	}
+	if branch.Path == nil {
+		branch.Path = map[string]string{}
+	}
+	return branch
+}
+
+func chatVersionBusy(t *c.ChatThread) bool {
+	return t.Status == "running" || t.ActiveTurnID != nil || t.BranchOperationID != "" || t.ComposerBlock != "" ||
+		t.MessageQueue != nil && len(t.MessageQueue.Items) > 0
+}
+
+func (s *SQLiteStorage) latestEditableMessageLocked(thread *c.ChatThread, id string) (*c.ChatMessage, error) {
+	var raw string
+	err := s.conn.QueryRowContext(context.Background(), `SELECT snapshot_json FROM chat_messages WHERE thread_id=?
+ AND json_extract(snapshot_json,'$.role')='user' AND COALESCE(json_extract(snapshot_json,'$.source'),'user')<>'agent-notification'
+ AND (json_extract(snapshot_json,'$.status')<>'failed' OR json_extract(snapshot_json,'$.turnId') IS NOT NULL)
+ ORDER BY CAST(json_extract(snapshot_json,'$.ordinal') AS INTEGER) DESC LIMIT 1`, thread.ID).Scan(&raw)
+	var message c.ChatMessage
+	if err != nil || json.Unmarshal([]byte(raw), &message) != nil || message.ID != id {
+		return nil, sshPromptError("CHAT_EDIT_STALE", "Only the latest user message can be edited.")
+	}
+	return &message, nil
+}
+
+func (service *ChatService) branchEditedMessage(ctx context.Context, input chatEditVersionInput) (*c.ChatTabCreateResult, error) {
+	operation, uuidErr := uuid.Parse(input.OperationID)
+	if uuidErr != nil || operation.String() != input.OperationID || input.Edit == nil || input.TabID == "" || input.OperationID == input.ThreadID {
+		return nil, errors.New("invalid Chat edit operation")
+	}
+	if len(input.Edit.Content) > 256*1024 || !hasChatDraftContent(input.Edit.Content, input.Edit.Document) {
+		return nil, errors.New("empty or oversized Chat edit")
+	}
+	if _, err := chatProviderPrompt(c.ChatSendInput{Content: input.Edit.Content, Document: input.Edit.Document}); err != nil {
+		return nil, err
+	}
+	service.versionMu.Lock()
+	defer service.versionMu.Unlock()
+	source, err := service.storage.ReadChatSnapshot(input.ThreadID, 2, nil)
+	if err != nil {
+		return nil, err
+	}
+	if existing, err := service.storage.ReadChatSnapshot(input.OperationID, 1, nil); err == nil {
+		if existing.Thread.ParentThreadID == nil || *existing.Thread.ParentThreadID != input.ThreadID ||
+			existing.Thread.BranchRequestKey != input.MessageID {
+			return nil, errors.New("Chat edit identity belongs to an unrelated operation")
+		}
+		var saved chatVersionSubmission
+		if json.Unmarshal(existing.Thread.BranchSubmission, &saved) != nil || saved.Content != input.Edit.Content || !bytes.Equal(saved.Document, input.Edit.Document) {
+			return nil, errors.New("Chat edit operation was already used for different content")
+		}
+		return service.resumeEditedVersion(ctx, existing.Thread, input.TabID)
+	}
+	thread := source.Thread
+	workspaceSession, err := service.sessions.GetWorkspace(thread.WorkspaceID)
+	if err != nil {
+		return nil, err
+	}
+	if !slices.ContainsFunc(workspaceSession.Tabs, func(tab c.WorkspaceTab) bool {
+		chat, ok := tab.(*c.ChatTab)
+		return ok && chat.ID == input.TabID && chat.ThreadID == thread.ID
+	}) {
+		return nil, errors.New("The Chat Tab is unavailable")
+	}
+	if thread.ArchivedAt != nil || chatVersionBusy(&thread) || len(source.PendingInteractions) > 0 {
+		return nil, sshPromptError("CHAT_THREAD_BUSY", "Stop the current Turn before editing a message.")
+	}
+	service.storage.mu.Lock()
+	message, err := service.storage.latestEditableMessageLocked(&thread, input.MessageID)
+	service.storage.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	var boundary chatEditBoundary
+	if json.Unmarshal(message.EditBoundary, &boundary) != nil || boundary.Provider != "codex" ||
+		boundary.SourceThreadID != thread.ID || boundary.SessionID == "" ||
+		boundary.Kind != "empty" && (boundary.Kind != "before-turn" || boundary.NativeID == "") {
+		return nil, sshPromptError("CHAT_EDIT_BOUNDARY_UNAVAILABLE", "The message has no confirmed native edit boundary.")
+	}
+	session, err := service.storage.readChatNativeSession(thread.ID)
+	if err != nil {
+		return nil, err
+	}
+	if thread.ProviderInstanceID == nil || session == nil || session.ResumeCursor == nil ||
+		session.ResumeCursor.ThreadID != boundary.SessionID || session.Provider != "codex" || session.ProviderInstanceID != *thread.ProviderInstanceID {
+		return nil, sshPromptError("CHAT_EDIT_BOUNDARY_UNAVAILABLE", "The edit boundary no longer belongs to this conversation.")
+	}
+	workspace, err := service.storage.GetWorkspace(thread.WorkspaceID)
+	if err != nil {
+		return nil, err
+	}
+	if workspace == nil || workspace.Path != session.CWD {
+		return nil, errors.New("Chat edit Workspace changed")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	client, _, err := service.composerCodexClient(ctx, thread, false, false)
+	if err != nil {
+		return nil, err
+	}
+	defer client.Close()
+	selection := session.ModelSelection
+	if selection == nil {
+		return nil, errors.New("Chat edit model is unavailable")
+	}
+	options := codex.ThreadOptions{CWD: workspace.Path, RuntimeMode: thread.RuntimeMode, Selection: selection}
+	if boundary.Kind == "before-turn" {
+		options.ForkID, options.BeforeTurnID = boundary.SessionID, boundary.NativeID
+	}
+	requestAbort := context.AfterFunc(ctx, client.Close)
+	opened, err := client.OpenThread(ctx, options)
+	requestAbort()
+	if err != nil {
+		return nil, err
+	}
+	if opened.Thread.ID == boundary.SessionID {
+		return nil, errors.New("Provider did not create a separate Chat")
+	}
+	return service.commitEditedVersion(ctx, thread, *message, session, opened.Thread.ID, input)
+}
+
+func (service *ChatService) commitEditedVersion(ctx context.Context, source c.ChatThread, message c.ChatMessage, native *chatNativeSession, forkID string, input chatEditVersionInput) (*c.ChatTabCreateResult, error) {
+	now := chatNow()
+	key := message.VersionKey
+	if key == "" {
+		key = message.ID
+	}
+	branch := versionBranch(source)
+	branch.Active, branch.SelectedAt = false, now
+	branch.Path[key] = input.OperationID
+	child := source
+	child.ID, child.ParentThreadID, child.BranchRequestKey = input.OperationID, &source.ID, message.ID
+	child.CreatedAt, child.UpdatedAt = now, now
+	child.Branch, _ = json.Marshal(branch)
+	child.EditDraft, child.BranchSubmission, child.AgentTurn, child.PendingPlanRequest = nil, nil, nil, nil
+	child.ComposerSubmissions, child.FailedComposerMessageIDs, child.MessageQueue = nil, nil, nil
+	child.ActiveTurnID, child.LatestTurn = nil, nil
+	child.Status, child.Draft, child.DraftDocument, child.DraftRevision = "idle", input.Edit.Content, input.Edit.Document, 0
+	child.NextOrdinal, child.MessageCount = message.Ordinal, 0
+	child.BranchSubmission, _ = json.Marshal(chatVersionSubmission{SourceThreadID: source.ID, MessageID: message.ID, MessageKey: key, Content: child.Draft, Document: child.DraftDocument})
+
+	native.ThreadID, native.ResumeCursor.ThreadID, native.CreatedAt, native.UpdatedAt, native.Status = child.ID, forkID, now, now, "ready"
+	native.ActiveTurnID = ""
+	s := service.storage
+	s.mu.Lock()
+	var documents []json.RawMessage
+	err := s.transaction(func() error {
+		current, e := s.chatThreadLocked(source.ID)
+		if e != nil {
+			return e
+		}
+		if current.ArchivedAt != nil || chatVersionBusy(current) {
+			return errors.New("Chat became unavailable while preparing the edit")
+		}
+		if _, e = s.latestEditableMessageLocked(current, message.ID); e != nil {
+			return e
+		}
+		var rows *sql.Rows
+		rows, e = s.conn.QueryContext(ctx, `SELECT snapshot_json FROM chat_messages WHERE thread_id=? AND json_extract(snapshot_json,'$.ordinal')<? ORDER BY json_extract(snapshot_json,'$.ordinal')`, source.ID, message.Ordinal)
+		if e != nil {
+			return e
+		}
+		var prior []c.ChatMessage
+		for rows.Next() {
+			var raw []byte
+			var item c.ChatMessage
+			if e = rows.Scan(&raw); e == nil {
+				e = json.Unmarshal(raw, &item)
+			}
+			if e != nil {
+				rows.Close()
+				return e
+			}
+			prior = append(prior, item)
+		}
+		e = rows.Err()
+		rows.Close()
+		if e != nil {
+			return e
+		}
+		child.MessageCount = len(prior)
+		raw, _ := json.Marshal(child)
+		if _, e = s.conn.ExecContext(ctx, `INSERT INTO chat_threads(thread_id,workspace_id,snapshot_json,updated_at) VALUES(?,?,?,?)`, child.ID, child.WorkspaceID, raw, now); e != nil {
+			return e
+		}
+		for _, item := range prior {
+			documents = append(documents, item.Document)
+			if item.VersionKey == "" {
+				item.VersionKey = item.ID
+			}
+			item.ID, item.ThreadID = uuid.NewString(), child.ID
+			raw, _ = json.Marshal(item)
+			if _, e = s.conn.ExecContext(ctx, `INSERT INTO chat_messages(message_id,thread_id,snapshot_json,created_at,updated_at) VALUES(?,?,?,?,?)`, item.ID, child.ID, raw, item.CreatedAt, item.UpdatedAt); e != nil {
+				return e
+			}
+		}
+		rows, e = s.conn.QueryContext(ctx, `SELECT snapshot_json FROM chat_activities WHERE thread_id=? AND json_extract(snapshot_json,'$.ordinal')<?`, source.ID, message.Ordinal)
+		if e != nil {
+			return e
+		}
+		var activities []c.ChatActivity
+		for rows.Next() {
+			var raw []byte
+			var item c.ChatActivity
+			if e = rows.Scan(&raw); e == nil {
+				e = json.Unmarshal(raw, &item)
+			}
+			if e != nil {
+				rows.Close()
+				return e
+			}
+			activities = append(activities, item)
+		}
+		e = rows.Err()
+		rows.Close()
+		if e != nil {
+			return e
+		}
+		for _, item := range activities {
+			item.ID, item.ThreadID = uuid.NewString(), child.ID
+			raw, _ = json.Marshal(item)
+			if _, e = s.conn.ExecContext(ctx, `INSERT INTO chat_activities(activity_id,thread_id,snapshot_json,created_at,updated_at) VALUES(?,?,?,?,?)`, item.ID, child.ID, raw, item.CreatedAt, item.UpdatedAt); e != nil {
+				return e
+			}
+		}
+		documents = append(documents, child.DraftDocument)
+		if e = service.copyVersionAttachments(source.ID, child.ID, documents); e != nil {
+			return e
+		}
+		raw, _ = json.Marshal(native)
+		if _, e = s.conn.ExecContext(ctx, `INSERT INTO provider_sessions(thread_id,snapshot_json,updated_at) VALUES(?,?,?)`, child.ID, raw, now); e != nil {
+			return e
+		}
+		original := versionBranch(*current)
+		original.Active = true
+		if _, exists := original.Path[key]; !exists {
+			original.Path[key] = source.ID
+		}
+		current.Branch, _ = json.Marshal(original)
+		message.VersionKey = key
+		raw, _ = json.Marshal(message)
+		if _, e = s.conn.ExecContext(ctx, `UPDATE chat_messages SET snapshot_json=? WHERE message_id=? AND thread_id=?`, raw, message.ID, source.ID); e != nil {
+			return e
+		}
+		if _, e = s.writeChatThreadLocked(current, "thread.updated"); e != nil {
+			return e
+		}
+		_, e = s.writeChatThreadLocked(&child, "thread.created")
+		return e
+	})
+	s.mu.Unlock()
+	if err != nil {
+		_ = os.RemoveAll(service.chatAttachmentDirectory(child.ID))
+		return nil, err
+	}
+	return service.resumeEditedVersion(ctx, child, input.TabID)
+}
+
+func (service *ChatService) copyVersionAttachments(from, to string, documents []json.RawMessage) error {
+	seen := map[string]bool{}
+	for _, raw := range documents {
+		var doc nativeChatAttachments
+		_ = json.Unmarshal(raw, &doc)
+		for _, item := range append(doc.Files, doc.Images...) {
+			if seen[item.ID] {
+				continue
+			}
+			seen[item.ID] = true
+			root, err := os.OpenRoot(service.chatAttachmentDirectory(from))
+			if err != nil {
+				return err
+			}
+			file, err := openNativeChatAttachment(root, item, c.ChatFileAttachmentLimit)
+			root.Close()
+			if err != nil {
+				return err
+			}
+			dir := filepath.Join(service.chatAttachmentDirectory(to), item.ID)
+			if err = os.MkdirAll(dir, 0700); err == nil {
+				var out *os.File
+				out, err = os.OpenFile(filepath.Join(dir, item.Name), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+				if err == nil {
+					_, err = io.Copy(out, io.LimitReader(file, int64(item.SizeBytes)+1))
+					if closeErr := out.Close(); err == nil {
+						err = closeErr
+					}
+				}
+			}
+			file.Close()
+			if err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (service *ChatService) resumeEditedVersion(ctx context.Context, child c.ChatThread, tab string) (*c.ChatTabCreateResult, error) {
+	var saved chatVersionSubmission
+	if child.ParentThreadID == nil || json.Unmarshal(child.BranchSubmission, &saved) != nil || saved.SourceThreadID != *child.ParentThreadID || saved.MessageID == "" {
+		return nil, errors.New("The edited Chat submission is missing")
+	}
+	var namespace = uuid.MustParse(child.ID)
+	command := c.ChatSendInput{ThreadID: child.ID, CommandID: child.ID, MessageID: uuid.NewSHA1(namespace, []byte("edited-user-message")).String(), CreatedAt: child.CreatedAt, Content: saved.Content, Document: saved.Document}
+	command.ComposerDraft = &struct {
+		Text     string          `json:"text"`
+		Document json.RawMessage `json:"document,omitempty"`
+	}{saved.Content, saved.Document}
+
+	next, err := service.bindChatVersion(ctx, child.WorkspaceID, tab, *child.ParentThreadID, child.ID, "")
+	if err != nil {
+		return nil, err
+	}
+	if _, err = service.StartTurn(command); err != nil {
+		// Restore the original navigation so the saved edit can be retried.
+		_, _ = service.bindChatVersion(context.Background(), child.WorkspaceID, tab, child.ID, *child.ParentThreadID, "")
+		return nil, err
+	}
+	saved.Dispatched = true
+	_ = service.storage.mutateChat(child.ID, func(thread *c.ChatThread, _ *chatWrite) error {
+		thread.BranchSubmission, _ = json.Marshal(saved)
+		return nil
+	})
+	_ = service.storage.mutateChat(*child.ParentThreadID, func(thread *c.ChatThread, _ *chatWrite) error {
+		var edit struct{ MessageID string }
+		if json.Unmarshal(thread.EditDraft, &edit) == nil && edit.MessageID == saved.MessageID {
+			thread.EditDraft = nil
+		}
+		return nil
+	})
+	next.Snapshot, err = service.storage.ReadChatSnapshot(child.ID, 25, nil)
+	return next, err
+}
+
+func (service *ChatService) bindChatVersion(ctx context.Context, workspace, tab, from, to, key string) (*c.ChatTabCreateResult, error) {
+	service.sessions.mu.Lock()
+	defer service.sessions.drainNotifications()
+	defer service.sessions.mu.Unlock()
+	session, err := service.sessions.getWorkspaceLocked(workspace)
+	if err != nil {
+		return nil, err
+	}
+	if tab == "" {
+		for _, item := range session.Tabs {
+			if chat, ok := item.(*c.ChatTab); ok && chat.ThreadID == from {
+				tab = chat.ID
+				break
+			}
+		}
+	}
+	index := slices.IndexFunc(session.Tabs, func(item c.WorkspaceTab) bool {
+		chat, ok := item.(*c.ChatTab)
+		return ok && chat.ID == tab && (chat.ThreadID == from || chat.ThreadID == to)
+	})
+	if index < 0 {
+		return nil, errors.New("The Chat Tab is unavailable")
+	}
+	if slices.ContainsFunc(session.Tabs, func(item c.WorkspaceTab) bool {
+		chat, ok := item.(*c.ChatTab)
+		return ok && chat.ID != tab && chat.ThreadID == to
+	}) {
+		return nil, errors.New("The selected Chat version is already open")
+	}
+	sessionCopy := *session
+	sessionCopy.Tabs = slices.Clone(session.Tabs)
+	replacement := *session.Tabs[index].(*c.ChatTab)
+	replacement.ThreadID = to
+	sessionCopy.Tabs[index] = &replacement
+	s := service.storage
+	s.mu.Lock()
+	err = s.transaction(func() error {
+		origin, e := s.chatThreadLocked(from)
+		if e != nil {
+			return e
+		}
+		target, e := s.chatThreadLocked(to)
+		if e != nil {
+			return e
+		}
+		a, b := versionBranch(*origin), versionBranch(*target)
+		if a.Root != b.Root || origin.WorkspaceID != workspace || target.WorkspaceID != workspace ||
+			origin.ArchivedAt != nil || target.ArchivedAt != nil || key != "" && (chatVersionBusy(origin) || chatVersionBusy(target) || len(origin.EditDraft) > 0 && string(origin.EditDraft) != "null" || a.Path[key] == "" || b.Path[key] == "") {
+			return errors.New("The selected version is unavailable")
+		}
+		replacement.Title = target.Title
+		if from != to {
+			a.Active, b.Active, b.SelectedAt = false, true, chatNow()
+			origin.Branch, _ = json.Marshal(a)
+			target.Branch, _ = json.Marshal(b)
+			if _, e = s.writeChatThreadLocked(origin, "thread.updated"); e != nil {
+				return e
+			}
+			if _, e = s.writeChatThreadLocked(target, "thread.updated"); e != nil {
+				return e
+			}
+		}
+		raw, e := json.Marshal(&sessionCopy)
+		if e != nil {
+			return e
+		}
+		_, e = s.conn.ExecContext(ctx, `INSERT INTO workspace_sessions(workspace_id,schema_version,snapshot_json,updated_at) VALUES(?,?,?,?) ON CONFLICT(workspace_id) DO UPDATE SET schema_version=excluded.schema_version,snapshot_json=excluded.snapshot_json,updated_at=excluded.updated_at`, workspace, sessionCopy.SchemaVersion, raw, chatNow())
+		return e
+	})
+	s.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	service.sessions.cacheLocked(&sessionCopy)
+	service.sessions.clearDirtyLocked(workspace)
+	service.sessions.notifications = append(service.sessions.notifications, &sessionCopy)
+	snapshot, err := service.storage.ReadChatSnapshot(to, 25, nil)
+	return &c.ChatTabCreateResult{WorkspaceSession: &sessionCopy, Snapshot: snapshot}, err
+}
+
+func (s *SQLiteStorage) readChatVersionsLocked(thread c.ChatThread) (json.RawMessage, error) {
+	branch := versionBranch(thread)
+	if len(branch.Path) == 0 {
+		return nil, nil
+	}
+	rows, err := s.conn.QueryContext(context.Background(), `SELECT snapshot_json FROM chat_threads WHERE workspace_id=? AND json_extract(snapshot_json,'$.branch.rootThreadId')=? ORDER BY json_extract(snapshot_json,'$.createdAt'),thread_id`, thread.WorkspaceID, branch.Root)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	groups := map[string][]string{}
+	for rows.Next() {
+		var raw []byte
+		var item c.ChatThread
+		if err = rows.Scan(&raw); err != nil {
+			return nil, err
+		}
+		if err = json.Unmarshal(raw, &item); err != nil {
+			return nil, err
+		}
+		if item.ArchivedAt != nil {
+			continue
+		}
+		for key := range versionBranch(item).Path {
+			groups[key] = append(groups[key], item.ID)
+		}
+	}
+	if err = rows.Err(); err != nil {
+		return nil, err
+	}
+	var result []chatVersionChoice
+	for key := range branch.Path {
+		if choices := groups[key]; len(choices) > 1 {
+			result = append(result, chatVersionChoice{key, thread.ID, choices})
+		}
+	}
+	if len(result) == 0 {
+		return nil, nil
+	}
+	slices.SortFunc(result, func(a, b chatVersionChoice) int { return strings.Compare(a.MessageKey, b.MessageKey) })
+	return json.Marshal(result)
+}

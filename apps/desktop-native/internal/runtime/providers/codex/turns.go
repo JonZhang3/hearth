@@ -1,0 +1,212 @@
+package codex
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+
+	"github.com/JonZhang3/hearth/internal/contracts"
+)
+
+// ThreadOptions describe execution choices already resolved by the Runtime.
+// The session owner must validate Workspace ownership before calling this layer.
+type ThreadOptions struct {
+	CWD                  string
+	ResumeID             string
+	ForkID, BeforeTurnID string
+	Ephemeral            bool
+	RuntimeMode          string
+	Selection            *contracts.ModelSelection
+}
+
+type ThreadResult struct {
+	Thread struct {
+		ID   string  `json:"id"`
+		CWD  string  `json:"cwd"`
+		Name *string `json:"name"`
+	} `json:"thread"`
+	Model string `json:"model"`
+}
+
+type TurnResult struct {
+	Turn struct {
+		ID     string `json:"id"`
+		Status string `json:"status"`
+	} `json:"turn"`
+}
+
+// TurnInput preserves native input ordering; images are already resolved into
+// data URLs by the attachment owner. This layer does not read arbitrary paths.
+type TurnInput struct {
+	Type string `json:"type"`
+	Text string `json:"text,omitempty"`
+	URL  string `json:"url,omitempty"`
+	Name string `json:"name,omitempty"`
+	Path string `json:"path,omitempty"`
+}
+
+type TurnOptions struct {
+	ThreadID        string
+	RuntimeMode     string
+	Selection       *contracts.ModelSelection
+	InteractionMode string
+	Input           []TurnInput
+}
+
+func permissionParams(mode string, turn bool) (map[string]any, error) {
+	params := map[string]any{"approvalPolicy": "on-request", "approvalsReviewer": "user"}
+	sandbox := "workspace-write"
+	policy := map[string]any{"type": "workspaceWrite", "writableRoots": []string{}, "networkAccess": false, "excludeTmpdirEnvVar": false, "excludeSlashTmp": false}
+	switch mode {
+	case "provider-default", "codex-default":
+	case "read-only-generation":
+		params["approvalPolicy"] = "never"
+		sandbox = "read-only"
+		policy = map[string]any{"type": "readOnly"}
+	case "codex-auto-review":
+		params["approvalsReviewer"] = "auto_review"
+	case "codex-full-access":
+		params["approvalPolicy"] = "never"
+		sandbox = "danger-full-access"
+		policy = map[string]any{"type": "dangerFullAccess"}
+	default:
+		return nil, errors.New("unsupported Codex permission mode")
+	}
+	if turn {
+		params["sandboxPolicy"] = policy
+	} else {
+		params["sandbox"] = sandbox
+	}
+	return params, nil
+}
+
+func selectionParams(params map[string]any, selection *contracts.ModelSelection) error {
+	if selection == nil {
+		return nil
+	}
+	if selection.Model == "" {
+		return errors.New("Codex model selection has no model")
+	}
+	params["model"] = selection.Model
+	if effort, _ := selection.Options["reasoningEffort"].(string); effort != "" {
+		params["effort"] = effort
+	}
+	if tier, _ := selection.Options["fastMode"].(string); tier != "" {
+		params["serviceTier"] = tier
+	}
+	return nil
+}
+
+// OpenThread creates or resumes a Provider thread without starting model work.
+func (c *Client) OpenThread(ctx context.Context, options ThreadOptions) (ThreadResult, error) {
+	var result ThreadResult
+	if !filepath.IsAbs(options.CWD) {
+		return result, errors.New("absolute Workspace directory required")
+	}
+	if options.ForkID != "" && (options.BeforeTurnID == "" || options.ResumeID != "" || options.Ephemeral) {
+		return result, errors.New("invalid Codex fork boundary")
+	}
+	if options.Ephemeral && options.ResumeID != "" {
+		return result, errors.New("ephemeral threads cannot resume persisted history")
+	}
+	params, err := permissionParams(options.RuntimeMode, false)
+	if err != nil {
+		return result, err
+	}
+	if err := selectionParams(params, options.Selection); err != nil {
+		return result, err
+	}
+	params["cwd"] = options.CWD
+	if options.Ephemeral {
+		params["ephemeral"] = true
+	}
+	config := map[string]any{"tools.update_plan.enabled": true}
+	// ThreadStart/Resume do not accept the turn-level effort field.
+	if effort, ok := params["effort"]; ok {
+		config["model_reasoning_effort"] = effort
+		delete(params, "effort")
+	}
+	params["config"] = config
+	method := "thread/start"
+	if options.ForkID != "" {
+		method = "thread/fork"
+		params["threadId"] = options.ForkID
+		params["beforeTurnId"] = options.BeforeTurnID
+		params["excludeTurns"] = true
+	} else if options.ResumeID != "" {
+		method = "thread/resume"
+		params["threadId"] = options.ResumeID
+		params["excludeTurns"] = true
+	}
+	if err := c.Request(ctx, method, params, &result); err != nil {
+		return result, err
+	}
+	if result.Thread.ID == "" || options.ForkID != "" && result.Thread.ID == options.ForkID || options.ResumeID != "" && result.Thread.ID != options.ResumeID {
+		return ThreadResult{}, errors.New("Codex returned an invalid thread identity")
+	}
+	return result, nil
+}
+
+// StartTurn submits one already-authorized turn. Persistence, queue ownership,
+// notification correlation, and cancellation during submission belong to Runtime.
+func (c *Client) StartTurn(ctx context.Context, options TurnOptions) (TurnResult, error) {
+	var result TurnResult
+	if options.ThreadID == "" || len(options.Input) == 0 {
+		return result, errors.New("thread identity and input required")
+	}
+	for _, input := range options.Input {
+		valid := false
+		switch input.Type {
+		case "text":
+			valid = input.Text != "" && input.URL == "" && input.Name == "" && input.Path == ""
+		case "image":
+			valid = input.URL != "" && input.Text == "" && input.Name == "" && input.Path == ""
+		case "skill":
+			valid = input.Name != "" && input.Path != "" && input.Text == "" && input.URL == ""
+		}
+		if !valid {
+			return result, errors.New("invalid Codex turn input")
+		}
+	}
+	params, err := permissionParams(options.RuntimeMode, true)
+	if err != nil {
+		return result, err
+	}
+	if err := selectionParams(params, options.Selection); err != nil {
+		return result, err
+	}
+	if options.InteractionMode != "" {
+		if options.InteractionMode != "plan" && options.InteractionMode != "default" {
+			return result, errors.New("unsupported Codex interaction mode")
+		}
+		if options.Selection == nil {
+			return result, errors.New("collaboration mode requires the effective model")
+		}
+		params["collaborationMode"] = map[string]any{"mode": options.InteractionMode, "settings": map[string]any{"model": options.Selection.Model, "reasoning_effort": params["effort"], "developer_instructions": nil}}
+	}
+	params["threadId"] = options.ThreadID
+	params["input"] = options.Input
+	if err := c.Request(ctx, "turn/start", params, &result); err != nil {
+		// Cancellation or a malformed/lost response cannot establish whether the
+		// server started work. Retire this owned process before returning; retrying
+		// on the same session could otherwise duplicate an untracked action.
+		var rejected *RPCError
+		if !errors.As(err, &rejected) {
+			c.Close()
+		}
+		return result, err
+	}
+	if result.Turn.ID == "" {
+		c.Close()
+		return TurnResult{}, errors.New("Codex returned no turn identity")
+	}
+	return result, nil
+}
+
+// InterruptTurn targets the exact Provider turn, never the most recently visible Chat.
+func (c *Client) InterruptTurn(ctx context.Context, threadID, turnID string) error {
+	if threadID == "" || turnID == "" {
+		return errors.New("thread and turn identity required")
+	}
+	return c.Request(ctx, "turn/interrupt", map[string]string{"threadId": threadID, "turnId": turnID}, nil)
+}
