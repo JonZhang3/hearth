@@ -1,6 +1,7 @@
 package markdownrender
 
 import (
+	"context"
 	"errors"
 	"regexp"
 	"strconv"
@@ -13,7 +14,12 @@ var mathSize = regexp.MustCompile(`\s(width|height)="[^"]*"`)
 
 // RenderMath resolves MathJax's em-based dimensions to paths and native metrics.
 func RenderMath(source string, display bool) (*Figure, error) {
-	raw, err := mathSVG(source, display)
+	return RenderMathContext(context.Background(), source, display)
+}
+
+// RenderMathContext stops in-flight typesetting when the result has no owner.
+func RenderMathContext(ctx context.Context, source string, display bool) (*Figure, error) {
+	raw, err := mathEngine.svgContext(ctx, source, display)
 	if err != nil {
 		return nil, err
 	}

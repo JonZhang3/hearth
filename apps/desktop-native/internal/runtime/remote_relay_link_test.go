@@ -337,6 +337,9 @@ func TestRemoteFileFlowsPreserveHostAndResourceOwnership(t *testing.T) {
 	defer func() { _ = receipts.Close() }()
 	hello := relayTestHello()
 	hello.Capabilities = append(hello.Capabilities, "native-chat-archive", "native-chat-history")
+	cancelledPreview := make(chan *c.FilePreviewResource, 1)
+	previewClosed := make(chan struct{}, 1)
+	const canceledOwner = "canceled-chat-image"
 	server, err := NewRemoteRelayServer(hello, receipts, func(ctx context.Context, request c.Request) (any, error) {
 		switch request.Method {
 		case "chat.archived.list", "chat.archived.delete", "chat.manage", "chat.thread.get", "chat.attachments.readImageChunk":
@@ -349,6 +352,17 @@ func TestRemoteFileFlowsPreserveHostAndResourceOwnership(t *testing.T) {
 			return hostNavigation.History(ctx, input)
 		}
 		value, err := hostFiles.Handle(ctx, request)
+		if err == nil && (request.Method == c.FilePreviewOpenMethod || request.Method == "files.preview.close") {
+			input, _ := c.ParseFileRequest(request.Method, request.Params)
+			if input.OwnerID == canceledOwner {
+				if request.Method == c.FilePreviewOpenMethod {
+					cancelledPreview <- value.(*c.FilePreviewResource)
+					<-ctx.Done()
+				} else {
+					previewClosed <- struct{}{}
+				}
+			}
+		}
 		if err == nil && request.Method == "files.preview.read" {
 			return RemoteBytes(value.([]byte)), nil
 		}
@@ -567,6 +581,37 @@ func TestRemoteFileFlowsPreserveHostAndResourceOwnership(t *testing.T) {
 	}
 	if _, err = hostFiles.ReadPreview(ctx, "window-a", resource.ResourceID, resource.Version, 0, 4); err == nil {
 		t.Fatal("owner close leaked an accepted host resource")
+	}
+	openCtx, cancelOpen := context.WithCancel(ctx)
+	defer cancelOpen()
+	cancelDone := make(chan error, 1)
+	openParams, _ := json.Marshal(c.FileRequest{WorkspaceID: "workspace", RelativePath: "owned.txt", OwnerID: canceledOwner, Download: true})
+	go func() {
+		_, err := router.Handle(openCtx, c.Request{Kind: "request", ID: "cancel-preview", Method: c.FilePreviewOpenMethod, Params: openParams})
+		cancelDone <- err
+	}()
+	select {
+	case resource = <-cancelledPreview:
+	case <-ctx.Done():
+		t.Fatal("the canceled image never reached its Relay")
+	}
+	cancelOpen()
+	select {
+	case err := <-cancelDone:
+		assertRemoteReceipt(t, err, "cancel-preview")
+	case <-ctx.Done():
+		t.Fatal("canceled image still occupied the host request")
+	}
+	select {
+	case <-previewClosed:
+	case <-ctx.Done():
+		t.Fatal("Relay did not close the descriptor acquired before cancellation")
+	}
+	if _, err = hostFiles.ReadPreview(ctx, canceledOwner, resource.ResourceID, resource.Version, 0, 4); err == nil {
+		t.Fatal("canceled image kept its descriptor alive")
+	}
+	if _, err = call("read-after-cancel", "files.read", c.FileRequest{WorkspaceID: "workspace", RelativePath: "owned.txt"}); err != nil {
+		t.Fatalf("cancelling the image interrupted other Workspace requests: %v", err)
 	}
 	if _, err = call("native-target", "files.resolveNativeTarget", c.FileRequest{WorkspaceID: "workspace", RelativePath: "owned.txt", Purpose: "open"}); err == nil {
 		t.Fatal("remote absolute path became a desktop shell grant")

@@ -5,6 +5,9 @@ import (
 	"unicode/utf16"
 )
 
+// FilePreviewOpenMethod acquires an owner-scoped preview resource.
+const FilePreviewOpenMethod = "files.preview.open"
+
 // DirectoryEntry is the transport-neutral, lazy direct-child representation.
 type DirectoryEntry struct {
 	Name         string `json:"name"`

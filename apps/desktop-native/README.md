@@ -25,7 +25,7 @@ Run UI acceptance through the production entry points in the main
 the scenario needs disposable data:
 
 ```sh
-node apps/desktop-native/scripts/dev.cjs --data-root /absolute/path/to/native-test-data
+go run ./apps/desktop-native/scripts dev --data-root /absolute/path/to/native-test-data
 ```
 
 On macOS the launcher builds `.native/desktop/Hearth Native.app` and opens that
@@ -35,7 +35,8 @@ in actual validation. The launcher uses the sole valid local Apple Development
 identity when available, or `HEARTH_NATIVE_SIGN_IDENTITY` when explicitly set.
 Without either it falls back to ad-hoc signing and reports that limitation in the
 terminal. Keychain approval, when requested, must be completed by the developer.
-Neither this build launcher nor Bun is packaged into the native application.
+The development build uses Go and the checked-in generated assets. On macOS arm64,
+CEF also needs CMake and the platform C++ toolchain.
 Append `--build-only` to build and verify the bundle without opening any window.
 
 The development bundle stores Hearth-owned data in `~/.hearth-native-dev`,
@@ -57,7 +58,7 @@ their checkout paths.
 Prepare the opt-in macOS application-update scenario separately:
 
 ```sh
-HEARTH_RUN_WINDOW_TESTS=1 node apps/desktop-native/scripts/validate-app-updates.manual.cjs
+HEARTH_RUN_WINDOW_TESTS=1 go run ./apps/desktop-native/scripts validate-updates
 ```
 
 It builds two complete bundles with a separate validation identifier and prints
@@ -67,8 +68,7 @@ actions. Its loopback feed deliberately fails the first check and first transfer
 the archive is signed with an ephemeral key retained only by this server process.
 The scenario suppresses notification permission requests for its separate
 identity. Quit its app before stopping the server. This is a manual production-host
-scenario, not a default test or a published release channel; neither its server
-nor Node.js ships in the application. Existing notification-validation instances
+scenario, not a default test or a published release channel. The server runs only during this manual scenario. Existing notification-validation instances
 are not rebuilt or restarted by this scenario.
 
 From the repository root, verify retained Go code without opening windows:
@@ -116,20 +116,28 @@ Regenerate native language catalogs from the original desktop catalogs:
 go generate ./apps/desktop-native/internal/i18n
 go generate ./apps/desktop-native/internal/design
 go generate ./apps/desktop-native/internal/icons
-go generate ./apps/desktop-native/internal/runtime
 ```
 
 The design generator reads the original CSS and locally installed Tailwind tokens.
 Generated tokens are embedded in the Go binary; no Node.js is needed at runtime.
 
-The plugin generator imports the original Runtime's explicit bundled-plugin selection
-and embeds the ordered resources in the Go binary. Bun is required only to regenerate
-the archive; neither Bun nor Node.js is needed to read or materialize it at runtime.
-After changing the original plugin bundles, regenerate and verify the native archive:
+Native Chat parses Markdown directly in Go using Goldmark. Local Runtime and SSH
+Relay discover project commands with the same Go scanner.
 
-```sh
-bun apps/desktop-native/scripts/generate-plugins.ts --check
-```
+Maintain the Native editor's language mappings and syntax palettes in
+[`internal/editorappearance/catalog.json`](internal/editorappearance/catalog.json).
+Go embeds this file directly during the build.
+
+Maintain file type mappings and light and dark colors in
+[`internal/fileicons/catalog.json`](internal/fileicons/catalog.json), with SVGs and
+upstream licenses under [`internal/fileicons/svg/`](internal/fileicons/svg/).
+Go embeds these resources directly.
+
+Maintain bundled plugins in [`packages/plugins/`](../../packages/plugins/).
+Go embeds the selected plugin manifests, icons and Skill files directly.
+
+Run `go run ./apps/desktop-native/scripts relay --all` to build the six SSH Relay
+targets separately from the app.
 
 Run the existing Electron application for the product reference:
 
@@ -152,7 +160,7 @@ go test github.com/egoist/mygo/internal/text -run TestHearthLiteralFontSelection
 go test github.com/egoist/mygo
 go test ./...
 go build ./...
-node apps/desktop-native/scripts/dev.cjs --build-only
+go run ./apps/desktop-native/scripts dev --build-only
 ```
 
 Run `go test github.com/egoist/mygo/plugins/terminal -run TestTerminalLinks`

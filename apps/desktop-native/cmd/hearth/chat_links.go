@@ -238,6 +238,10 @@ func (d *desktop) openChatPath(workspace string, target chatPathTarget) {
 }
 
 func (d *desktop) chatWebsiteLink(ctx *n.Context, workspace, href, label string, streaming, replaceable bool) bool {
+	return d.chatWebsiteLinkBody(ctx, workspace, href, label, streaming, replaceable, nil)
+}
+
+func (d *desktop) chatWebsiteLinkBody(ctx *n.Context, workspace, href, label string, streaming, replaceable bool, body func()) bool {
 	parsed, err := url.Parse(href)
 	if err != nil || parsed.User != nil {
 		return false
@@ -247,15 +251,21 @@ func (d *desktop) chatWebsiteLink(ctx *n.Context, workspace, href, label string,
 		return false
 	}
 	e := n.Text(ctx, "")
-	bounds := e.Bounds()
-	width, height := ctx.Size()
-	visible := bounds.W > 0 && bounds.H > 0 && bounds.X < width && bounds.X+bounds.W > 0 &&
-		bounds.Y < height && bounds.Y+bounds.H > 0
-	if bounds.W == 0 {
-		ctx.AnimationFrame()
+	title := href
+	if body != nil {
+		e.Label(label).Children(body)
+	} else {
+		bounds := e.Bounds()
+		width, height := ctx.Size()
+		visible := bounds.W > 0 && bounds.H > 0 && bounds.X < width && bounds.X+bounds.W > 0 &&
+			bounds.Y < height && bounds.Y+bounds.H > 0
+		if bounds.W == 0 {
+			ctx.AnimationFrame()
+		}
+		display, tooltip, favicon := d.chatWebsitePresentation(href, label, visible, streaming || !replaceable)
+		title = tooltip
+		d.chatInlineLinkContent(ctx, e, display, favicon, icons.Get("LinkSquare01Icon", false), d.theme.Tokens.Color("muted-foreground"))
 	}
-	label, title, favicon := d.chatWebsitePresentation(href, label, visible, streaming || !replaceable)
-	d.chatInlineLinkContent(ctx, e, label, favicon, icons.Get("LinkSquare01Icon", false), d.theme.Tokens.Color("muted-foreground"))
 	d.styleChatInlineLink(ctx, e, title)
 	inApp := website && d.browser.engine != nil
 	open := func() {

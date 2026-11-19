@@ -84,6 +84,43 @@ func TestRemoteRPCCancellationPreservesUnknownOutcome(t *testing.T) {
 	}
 }
 
+func TestCanceledWorkspacePreviewClosesLateRelayGrant(t *testing.T) {
+	local, peer := net.Pipe()
+	defer func() { _ = peer.Close() }()
+	client := NewRemoteRPCClient(local, NativeRemoteRPCCodec{}, time.Second)
+	defer client.Close()
+	relayTestWrite(t, peer, relayTestHello())
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	params, _ := json.Marshal(c.FileRequest{WorkspaceID: "workspace", RelativePath: "a.png", OwnerID: "image-owner"})
+	go func() {
+		_, err := client.Request(ctx, c.FilePreviewOpenMethod, params, RemoteRPCOptions{})
+		done <- err
+	}()
+	var open c.Request
+	if err := json.Unmarshal(relayTestRead(t, peer), &open); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	control, err := c.ParseRemoteRelayControl(relayTestRead(t, peer))
+	if err != nil || control.Kind != "relay.cancel" || control.ID != open.ID {
+		t.Fatalf("Relay did not receive cancellation for the image: %+v, %v", control, err)
+	}
+	assertRemoteReceipt(t, <-done, open.ID)
+	const resourceID = "47319b5c-867e-42a5-8d98-72e83ba80eed"
+	grant, _ := json.Marshal(c.FilePreviewResource{ResourceID: resourceID, Version: "one", MimeType: "image/png", Size: 5})
+	relayTestWrite(t, peer, c.Response{Kind: "response", ID: open.ID, OK: true, Result: grant})
+	closeRequest, err := c.ParseMigratedRelayRequest(relayTestRead(t, peer))
+	if err != nil || closeRequest.Method != "files.preview.close" {
+		t.Fatalf("late Relay grant was not closed: %+v, %v", closeRequest, err)
+	}
+	target, err := c.ParseFileRequest(closeRequest.Method, closeRequest.Params)
+	if err != nil || target.ResourceID != resourceID || target.OwnerID != "image-owner" {
+		t.Fatalf("close lost the original grant and owner: %+v, %v", target, err)
+	}
+}
+
 // Channel loss must reject every admitted operation with its own receipt,
 // independent of the socket error; an unsubmitted canceled call is distinguishable.
 func TestRemoteRPCDisconnectAndPreCanceledRequests(t *testing.T) {

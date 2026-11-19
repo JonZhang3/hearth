@@ -530,7 +530,10 @@ func (f *FileService) Handle(ctx context.Context, r c.Request) (result any, fail
 	case "git.unwatch":
 		f.Unwatch(p.WorkspaceID, true)
 		return nil, nil
-	case "files.preview.open":
+	case c.FilePreviewOpenMethod:
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		return f.OpenPreview(p.WorkspaceID, p.RelativePath, p.OwnerID, p.Download)
 	case "files.preview.read":
 		return f.ReadPreview(ctx, p.OwnerID, p.ResourceID, p.Version, p.Offset, p.Length)

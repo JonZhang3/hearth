@@ -1,6 +1,6 @@
 # Bundled plugins
 
-Hearth owns plugin enablement independently of Provider Skill preferences. The first bundled plugin is `hearth.code-simplifier`, a Hearth-authored workflow for simplifying changed code while preserving behavior. Invocation policy lives in Provider configuration; the Skill instructions describe the work to perform.
+Hearth owns plugin enablement independently of Provider Skill preferences. `hearth.code-simplifier` is a Hearth-authored workflow for simplifying changed code while preserving behavior. Invocation policy lives in Provider configuration; the Skill instructions describe the work to perform.
 
 ## Code Simplifier workflow
 
@@ -12,15 +12,20 @@ These are model-facing workflow instructions, not Runtime-enforced scheduling or
 
 ## Resources and builds
 
-Each plugin is an independent workspace package under `packages/plugins/<name>/`, with its own `package.json`, version, generated resource archive exported directly as its entrypoint. The first is `@hearth/plugin-code-simplifier`. The parent directory is only a grouping directory, not a package.
+Plugin sources live in `packages/plugins/<name>/`. Each plugin owns its
+version in `plugin.json`, and its Skill files live in
+`skills/<invocation>/`. Optional `LICENSE` and `UPSTREAM.md` files are bundled
+and shown in plugin details when present.
 
-Canonical resources live in `packages/plugins/<name>/`: `plugin.json` and `skills/<invocation>/SKILL.md`. A plugin may also supply a manifest `license`, `LICENSE`, or `UPSTREAM.md` when applicable; these fields and files are optional, and supplied notices are bundled and shown in plugin details. Keep the plugin manifest version equal to its package version; generation rejects mismatches. Versions are independent across plugins. Run `bun scripts/bundle-plugins.ts` after editing resources and commit each generated archive alongside its sources. Tests verify byte-for-byte agreement. Desktop development and relay builds regenerate the archives; packaging builds the relay first. Both runtime bundles embed the same content, which also contributes to the relay build ID.
-
-Plugin registration, enablement, and execution remain in `@hearth/runtime`. To ship another plugin, add its package as an explicit Runtime dependency and include its archive in `packages/runtime/src/bundled-plugins.ts`. Adding a directory alone does not enable execution.
+The Go package in `packages/plugins/` embeds the selected plugin directories.
+Native Runtime loads those files directly. Edit the source files and rebuild
+Native to update a plugin. To ship an additional plugin, add its directory to
+the Go embed list. The current Native bundle excludes Code Simplifier while
+its source files remain in the repository.
 
 The plugin catalog groups entries by the optional manifest `category`: `development`, `productivity`, `design`, or `other` (the default). Empty groups are hidden. Search matches display names, identifiers, descriptions, and localized categories; the enabled filter follows the plugin switch.
 
-An optional `icon: "./icon.png"` supplies a plugin-owned illustration. The generator stores PNG bytes as base64 while keeping text resources as UTF-8. Runtime exposes a PNG data URL to the Renderer and decodes the original bytes when materializing native resources, including on SSH hosts. Code Simplifier's 256px icon was generated with the built-in image tool using the concept of ceramic code brackets, neatly aligned mint code bars, and an amber offcut on a forest-green tile.
+An optional `icon: "./icon.png"` supplies a plugin-owned illustration. Native Runtime encodes the embedded PNG as base64 and reads Skill files as UTF-8. Runtime exposes a PNG data URL to the Renderer and decodes the original bytes when materializing native resources, including on SSH hosts. Code Simplifier's 256px icon was generated with the built-in image tool using the concept of ceramic code brackets, neatly aligned mint code bars, and an amber offcut on a forest-green tile.
 
 Only bundled Skill components are executable in v1. External installation, marketplaces, plugin MCP, hooks, and executable UI components are not supported. Add component kinds explicitly to the contracts and Runtime before introducing those features; do not run arbitrary manifest fields.
 

@@ -8,6 +8,7 @@ import (
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/app"
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/design"
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/i18n"
+	md "github.com/JonZhang3/hearth/apps/desktop-native/internal/markdown"
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/platform"
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/shortcuts"
 	u "github.com/JonZhang3/hearth/apps/desktop-native/internal/ui"
@@ -16,8 +17,10 @@ import (
 	n "github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	rt "github.com/egoist/mygo/ui/richtext"
+	"github.com/yuin/goldmark/v2/ast"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -1285,5 +1288,63 @@ func TestExplorerReopensFileAfterQueuedClose(t *testing.T) {
 	got := reopened.Tabs[0].(*c.FileTab)
 	if got.ID == file.ID || got.RelativePath != file.RelativePath || *reopened.ActiveTabID != got.ID {
 		t.Fatal("reopen did not select a fresh tab for the same path")
+	}
+}
+
+func TestChatMarkdownProjectsPersistedUTF16ReferencesOnlyInText(t *testing.T) {
+	const input = "中文😀\n再见 @README.md `@README.md` [@README.md][doc] [second][]\n\n[doc]: /original\n[second]: /second"
+	const token = "@README.md"
+	var ranges []core.ChatInline
+	for cursor := 0; cursor < len(input); {
+		rel := strings.Index(input[cursor:], token)
+		if rel < 0 {
+			break
+		}
+		start := cursor + rel
+		ranges = append(ranges, core.ChatInline{ContextID: "file", Start: core.UTF16Length(input[:start]), End: core.UTF16Length(input[:start+len(token)])})
+		cursor = start + len(token)
+	}
+	document := core.ChatDocument{Contexts: []c.ChatFileContext{{ID: "file", Kind: "file", Label: "README.md", PathKind: "file"}}, Inline: ranges}
+	var parser md.Parser
+	doc, err := parser.ParseDocument(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refs := markdownReferences(input, document.Encode())
+	part := chatMarkdownPart{doc: doc}
+	var linked, code, explicit, collapsed int
+	for node := range doc.Root.FirstChild().Children() {
+		switch node := node.(type) {
+		case *ast.Text:
+			markdownTextParts(part, node, refs, func(value string, ref *chatMarkdownReference) {
+				if ref != nil {
+					if ref.context == nil || ref.context.Label != "README.md" || value != token {
+						t.Fatal("incorrect attachment")
+					}
+					linked++
+				}
+			})
+		case *ast.CodeSpan:
+			if doc.CodeSpan(node) != token {
+				t.Fatal("inline code text changed")
+			}
+			code++
+		case *ast.Link:
+			switch markdownPlain(part, node) {
+			case token:
+				if node.Destination.Value(doc.Bytes) != "/original" {
+					t.Fatal("explicit link target changed")
+				}
+				explicit++
+			case "second":
+				if node.Destination.Value(doc.Bytes) != "/second" {
+					t.Fatal("collapsed reference no longer opens its target")
+				}
+				collapsed++
+			}
+		}
+	}
+	if linked != 1 || code != 1 || explicit != 1 || collapsed != 1 {
+		t.Fatalf("chat references no longer preserve their ownership: %d %d %d %d", linked, code, explicit, collapsed)
 	}
 }

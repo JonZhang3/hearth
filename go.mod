@@ -4,6 +4,7 @@ go 1.27.3
 
 require (
 	github.com/alecthomas/chroma/v2 v2.27.0
+	github.com/bmatcuk/doublestar/v4 v4.9.1
 	github.com/dop251/goja v0.0.0-20261107161106-d6eaa50db8bc
 	github.com/ebitengine/purego v0.11.1
 	github.com/egoist/mygo v0.7.5-0.20261106122632-2f93076a942e
@@ -11,6 +12,9 @@ require (
 	github.com/google/uuid v1.6.0
 	github.com/modelcontextprotocol/go-sdk v1.8.0
 	github.com/nlnwa/whatwg-url v0.6.2
+	github.com/pelletier/go-toml/v2 v2.4.3
+	github.com/yuin/goldmark/v2 v2.1.16
+	go.yaml.in/yaml/v3 v3.0.6
 	golang.org/x/image v0.46.0
 	golang.org/x/net v0.59.0
 	golang.org/x/oauth2 v0.35.0

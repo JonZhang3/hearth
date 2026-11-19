@@ -167,6 +167,10 @@ func prepareSSHGlobNegations(atoms, outer []sshGlobAtom, exclusion, startAllowed
 // positions. Empty alternatives cannot spin in repeated groups; no shell or
 // JavaScript engine participates in matching.
 func matchSSHGlobGroups(pattern, name string) bool {
+	return matchGlobGroups(pattern, name, goruntime.GOOS == "darwin" || goruntime.GOOS == "windows")
+}
+
+func matchGlobGroups(pattern, name string, ignoreCase bool) bool {
 	units := func(value string) []rune {
 		encoded := utf16.Encode([]rune(value))
 		result := make([]rune, len(encoded))
@@ -191,7 +195,6 @@ func matchSSHGlobGroups(pattern, name string) bool {
 		return false
 	}
 	unicodeMode := usesUnicode(atoms)
-	ignoreCase := goruntime.GOOS == "darwin" || goruntime.GOOS == "windows"
 	input := units(name)
 	if unicodeMode {
 		atoms = parseSSHGlobAtoms([]rune(pattern))

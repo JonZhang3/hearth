@@ -279,6 +279,7 @@ if (process.platform === 'darwin') {
   environment.ELECTRON_EXEC_PATH = path.join(targetApp, 'Contents', 'MacOS', 'Electron');
 }
 
+environment.HEARTH_DEV_BUNDLED_PLUGIN_ROOT = path.join(repositoryRoot, 'packages', 'plugins');
 const child = spawn('bun', ['run', '--cwd', 'apps/desktop', 'start', ...process.argv.slice(2)], {
   cwd: repositoryRoot,
   env: environment,

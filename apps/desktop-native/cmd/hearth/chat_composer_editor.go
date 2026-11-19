@@ -39,19 +39,23 @@ type composerEditor struct {
 }
 
 func composerEditorText(body string, raw json.RawMessage) rt.Text {
-	draft := core.ReadChatDocument(body, raw)
-	// Protect line breaks and semantic tokens from the Markdown importer.
-	// In particular, underscores in paths are never Markdown delimiters.
-	marker := "\ue000"
-	for strings.Contains(body, marker) {
-		marker += "\ue000"
+	var draft core.ChatDocument
+	if len(raw) > 0 {
+		draft = core.ReadChatDocument(body, raw)
 	}
-	var spans []composerReference
-	var source strings.Builder
-	last := 0
+	media := composerMediaSpans(body)
+	if len(draft.Inline) == 0 && len(media) == 0 {
+		return rt.ParseComposerMarkdown(body)
+	}
+	// Protect semantic tokens and exact image syntax from the Markdown importer.
+	// In particular, underscores in reference paths are never delimiters.
+	marker := composerMarker(body, "\ue000\ue002")
+	var refs []composerInlineSpan
+	bytesSoFar, unitsSoFar := 0, 0
 	for _, item := range draft.Inline {
-		start := ui.UTF16ByteOffset(body, item.Start)
-		end := ui.UTF16ByteOffset(body, item.End)
+		start := bytesSoFar + ui.UTF16ByteOffset(body[bytesSoFar:], item.Start-unitsSoFar)
+		end := start + ui.UTF16ByteOffset(body[start:], item.End-item.Start)
+		bytesSoFar, unitsSoFar = end, item.End
 		if strings.ContainsAny(body[start:end], "\r\n") {
 			continue
 		}
@@ -59,10 +63,43 @@ func composerEditorText(body string, raw json.RawMessage) rt.Text {
 		if file := draft.Context(item.ContextID); file != nil {
 			ref.file = *file
 		}
-		spans = append(spans, ref)
-		source.WriteString(body[last:start])
+		refs = append(refs, composerInlineSpan{start, end, ref})
+	}
+	var spans []composerInlineSpan
+	for _, object := range media {
+		for len(refs) > 0 && refs[0].end <= object.start {
+			spans = append(spans, refs[0])
+			refs = refs[1:]
+		}
+		count := 0
+		for count < len(refs) && refs[count].start < object.end {
+			count++
+		}
+		if count > 0 {
+			image, ok := object.data.(*composerMarkdownImage)
+			if !ok || refs[0].start < object.start || refs[count-1].end > object.end {
+				continue
+			}
+			// The image is one editor object, but legacy ranges in its label
+			// still round-trip with their original syntax.
+			offset, units := object.start, 0
+			for _, span := range refs[:count] {
+				units += core.UTF16Length(body[offset:span.start])
+				end := units + core.UTF16Length(body[span.start:span.end])
+				image.references = append(image.references, composerImageReference{span.data.(composerReference), units, end})
+				offset, units = span.end, end
+			}
+			refs = refs[count:]
+		}
+		spans = append(spans, object)
+	}
+	spans = append(spans, refs...)
+	var source strings.Builder
+	last := 0
+	for _, span := range spans {
+		source.WriteString(body[last:span.start])
 		source.WriteString(marker)
-		last = end
+		last = span.end
 	}
 	source.WriteString(body[last:])
 	at := 0
@@ -78,10 +115,36 @@ func composerEditorText(body string, raw json.RawMessage) rt.Text {
 				if !found || at >= len(spans) {
 					break
 				}
-				ref := spans[at]
-				p.Runs = append(p.Runs, rt.Run{Text: string(rt.ObjectReplacement), Attributes: rt.Attributes{
-					Attachment: &rt.Attachment{Name: ref.token, Data: ref},
-				}})
+				object := spans[at].data
+				switch value := object.(type) {
+				case composerReferenceDefinition:
+					if value.separated && len(p.Runs) == 0 && len(paragraphs) != 0 {
+						previous := paragraphs[len(paragraphs)-1]
+						if len(previous.Runs) != 0 || previous.Style.QuoteDepth != p.Style.QuoteDepth || previous.Style.Quote != p.Style.Quote {
+							paragraphs = append(paragraphs, rt.Paragraph{Style: rt.ParagraphStyle{Quote: p.Style.Quote, QuoteDepth: p.Style.QuoteDepth}})
+						}
+					}
+					definition := value.source
+					if p.Style.Indent > 0 && p.Style.List == rt.NoList {
+						definition = value.indent + definition
+					}
+					attrs := run.Attributes
+					attrs.Tag = composerDefinitionTag
+					p.Runs = append(p.Runs, rt.Run{Text: composerSourceLineBreaks.Replace(definition), Attributes: attrs})
+				case composerLiteralSource:
+					p.Runs = append(p.Runs, rt.Run{
+						Text:       composerSourceLineBreaks.Replace(string(value)),
+						Attributes: run.Attributes,
+					})
+				case composerReference:
+					p.Runs = append(p.Runs, rt.Run{Text: string(rt.ObjectReplacement), Attributes: rt.Attributes{
+						Attachment: &rt.Attachment{Name: value.token, Data: value},
+					}})
+				case *composerMarkdownImage:
+					p.Runs = append(p.Runs, rt.Run{Text: string(rt.ObjectReplacement), Attributes: rt.Attributes{
+						Attachment: &rt.Attachment{Name: value.label, Data: value},
+					}})
+				}
 				at++
 				run.Text = rest
 			}
@@ -113,7 +176,13 @@ func (e *composerEditor) saved(body string, raw json.RawMessage) {
 }
 
 func composerReferenceIdentity(body string, raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
 	doc := core.ReadChatDocument(body, raw)
+	if len(doc.Inline) == 0 {
+		return ""
+	}
 	refs := make([]c.ChatFileContext, 0, len(doc.Inline))
 	for _, item := range doc.Inline {
 		if ref := doc.Context(item.ContextID); ref != nil {
@@ -128,21 +197,47 @@ func composerReferenceIdentity(body string, raw json.RawMessage) string {
 }
 
 func composerEditorSnapshot(text rt.Text, prior string, raw json.RawMessage) (string, json.RawMessage) {
-	draft := core.ReadChatDocument(prior, raw)
-	marker := "\ue001"
-	for strings.Contains(text.String(), marker) {
-		marker += "\ue001"
+	bodyText := text.String()
+	marker := composerMarker(bodyText, "\ue001\ue002")
+	if strings.Contains(bodyText, "]:") {
+		text = protectComposerDefinitions(text)
 	}
-	var spans []composerReference
+	var math []string
+	var formulaMarker string
+	if strings.Contains(bodyText, "$") {
+		formulaMarker = composerMarker(bodyText, "\ue003\ue002")
+		text, math = protectComposerMath(text, formulaMarker)
+	}
+	var spans []any
 	body := text.ComposerMarkdown(func(a rt.Attachment) string {
-		if ref, ok := a.Data.(composerReference); ok {
-			spans = append(spans, ref)
+		switch a.Data.(type) {
+		case composerReference, *composerMarkdownImage, composerLiteralSource:
+			spans = append(spans, a.Data)
 			return marker
+		default:
+			return ""
 		}
-		return ""
 	})
-	if len(spans) == 0 && len(draft.Inline) == 0 && len(raw) == 0 {
+	if len(math) > 0 {
+		var restored strings.Builder
+		for _, formula := range math {
+			before, rest, found := strings.Cut(body, formulaMarker)
+			if !found {
+				break
+			}
+			restored.WriteString(before)
+			restored.WriteString(formula)
+			body = rest
+		}
+		restored.WriteString(body)
+		body = restored.String()
+	}
+	if len(spans) == 0 && len(raw) == 0 {
 		return body, nil
+	}
+	var draft core.ChatDocument
+	if len(raw) > 0 {
+		draft = core.ReadChatDocument(prior, raw)
 	}
 	// Rebuild reference ranges from the same immutable text that produced the
 	// body. MyGo runes and serialized UTF-16 positions are different.
@@ -156,19 +251,34 @@ func composerEditorSnapshot(text rt.Text, prior string, raw json.RawMessage) (st
 	draft.Inline = nil
 	var out strings.Builder
 	units := 0
-	for _, ref := range spans {
+	addReference := func(ref composerReference, start, end int) {
+		draft.Inline = append(draft.Inline, core.ChatInline{ContextID: ref.file.ID, Invocation: ref.skill, Start: start, End: end})
+		if ref.file.ID != "" && draft.Context(ref.file.ID) == nil {
+			draft.Contexts = append(draft.Contexts, ref.file)
+		}
+	}
+	for _, span := range spans {
 		before, rest, found := strings.Cut(body, marker)
 		if !found {
 			break
 		}
 		out.WriteString(before)
 		units += core.UTF16Length(before)
-		start := units
-		out.WriteString(ref.token)
-		units += core.UTF16Length(ref.token)
-		draft.Inline = append(draft.Inline, core.ChatInline{ContextID: ref.file.ID, Invocation: ref.skill, Start: start, End: units})
-		if ref.file.ID != "" && draft.Context(ref.file.ID) == nil {
-			draft.Contexts = append(draft.Contexts, ref.file)
+		switch value := span.(type) {
+		case composerReference:
+			start := units
+			out.WriteString(value.token)
+			units += core.UTF16Length(value.token)
+			addReference(value, start, units)
+		case *composerMarkdownImage:
+			out.WriteString(value.source)
+			for _, ref := range value.references {
+				addReference(ref.composerReference, units+ref.start, units+ref.end)
+			}
+			units += core.UTF16Length(value.source)
+		case composerLiteralSource:
+			out.WriteString(string(value))
+			units += core.UTF16Length(string(value))
 		}
 		body = rest
 	}
@@ -238,6 +348,14 @@ func (d *desktop) composerEditorOptions(state *composerEditor, label, placeholde
 			}
 		},
 		AttachmentStyle: func(data any) (float32, float32, func(*ui.Painter, ui.Rect)) {
+			if image, ok := data.(*composerMarkdownImage); ok {
+				label := image.label
+				if label == "" {
+					label = d.tr.ChatResponsePreviewImage()
+				}
+				shape := d.composerInlineObject(label, "Image01Icon", nil, t.Tokens.Color("primary"), 300, false)
+				return shape.Width, shape.Height, shape.Draw
+			}
 			ref, ok := data.(composerReference)
 			if !ok {
 				return 0, 0, nil
@@ -301,7 +419,9 @@ func composerEditorClipboard(editor *composerEditor, workspace, command string, 
 		if a == b {
 			return false
 		}
-		body, raw := composerEditorSnapshot(doc.Text().Slice(min(a, b), max(a, b)), "", nil)
+		selection := doc.Text().Slice(min(a, b), max(a, b))
+		body, raw := composerEditorSnapshot(selection, "", nil)
+		body = copyComposerImageDefinitions(body, editor.source, selection)
 		selected := core.ReadChatDocument(body, raw)
 		clip, err := json.Marshal(composerClipboard{body, workspace, selected.Contexts, selected.Inline})
 		if err != nil {

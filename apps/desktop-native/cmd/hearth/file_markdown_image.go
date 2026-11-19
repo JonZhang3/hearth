@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/base64"
 	"errors"
@@ -16,7 +15,7 @@ import (
 	"github.com/google/uuid"
 )
 
-const markdownImageLimit = 12 << 20
+const markdownImageLimit = c.MarkdownImageByteLimit
 
 var markdownImageHTTP = &http.Client{
 	Timeout: 12 * time.Second,
@@ -64,10 +63,18 @@ func (d *desktop) fileMarkdownImage(tab *c.FileTab, dest string) (n.ImageSource,
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
+	data, err := d.readMarkdownWorkspaceImage(ctx, tab.WorkspaceID, target)
+	if err != nil {
+		return nil, err
+	}
+	return n.DecodeImage(data)
+}
+
+func (d *desktop) readMarkdownWorkspaceImage(ctx context.Context, workspace, target string) ([]byte, error) {
 	owner := uuid.NewString()
 	var resource c.FilePreviewResource
-	err = d.client.Request(ctx, "files.preview.open", c.FileRequest{
-		WorkspaceID: tab.WorkspaceID, RelativePath: target, OwnerID: owner,
+	err := d.client.Request(ctx, c.FilePreviewOpenMethod, c.FileRequest{
+		WorkspaceID: workspace, RelativePath: target, OwnerID: owner,
 	}, &resource)
 	if err != nil {
 		return nil, err
@@ -80,7 +87,10 @@ func (d *desktop) fileMarkdownImage(tab *c.FileTab, dest string) (n.ImageSource,
 	if resource.Size <= 0 || resource.Size > markdownImageLimit || !strings.HasPrefix(resource.MimeType, "image/") {
 		return nil, errors.New("invalid image resource")
 	}
-	var data bytes.Buffer
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	data := make([]byte, int(resource.Size))
 	for offset := int64(0); offset < resource.Size; {
 		length := int(min(int64(1<<20), resource.Size-offset))
 		var chunk []byte
@@ -92,10 +102,10 @@ func (d *desktop) fileMarkdownImage(tab *c.FileTab, dest string) (n.ImageSource,
 		if len(chunk) != length {
 			return nil, io.ErrUnexpectedEOF
 		}
-		data.Write(chunk)
+		copy(data[int(offset):], chunk)
 		offset += int64(length)
 	}
-	return decodeMarkdownImage(&data)
+	return data, nil
 }
 
 func decodeMarkdownImage(reader io.Reader) (n.ImageSource, error) {

@@ -1,6 +1,6 @@
 -- Generated from packages/runtime/src/storage.ts and its navigation/sidebar constructors.
 
--- Regenerate: node apps/desktop-native/scripts/export-sqlite-schema.ts
+-- Frozen at schema version 25. Later schema changes belong in Native migrations.
 
 -- Fresh databases only. Existing databases require their actual data migrations.
 

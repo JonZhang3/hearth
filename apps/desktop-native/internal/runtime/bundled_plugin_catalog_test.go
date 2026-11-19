@@ -187,17 +187,16 @@ func TestPluginSnapshotsPreserveSessionsAndRejectModifiedResources(t *testing.T)
 	}
 }
 
-// Shipping without the selected plugin archive would advertise unavailable
-// skills to Providers. Exercise embedded bytes through catalog and host files.
-func TestEmbeddedPluginBundleCanMaterializeAdvertisedSkills(t *testing.T) {
-	catalog, err := NewDefaultBundledPluginCatalog()
+// Providers must receive the same Skill resource the catalog advertises.
+func TestPluginCatalogMaterializesAdvertisedSkills(t *testing.T) {
+	catalog, err := NewBundledPluginCatalog(bundledCatalogFixture())
 	if err != nil {
 		t.Fatal(err)
 	}
 	policy := NewPluginPolicyState(catalog.PluginIDs(), func() []string { return nil }, false)
 	entries := catalog.List(context.Background(), policy)
 	if len(entries) == 0 {
-		t.Fatal("packaged plugin catalog is empty")
+		t.Fatal("fixture plugin catalog is empty")
 	}
 	root, err := catalog.Materialize(t.TempDir())
 	if err != nil {

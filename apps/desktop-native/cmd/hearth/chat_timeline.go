@@ -27,7 +27,13 @@ func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, com
 	anchored := view.sendAnchor != ""
 	view.timeline.FollowEnd = !anchored
 	view.timeline.FollowAnimation = &n.Animation{Duration: 150 * time.Millisecond, Ease: n.CubicBezier(.16, 1, .3, 1)}
-	n.Box(ctx).Key("timeline").Fill().MinHeight(0).Children(func() {
+	frame := ctx.Now()
+	view.markdownFrame = frame
+	n.Box(ctx).Key("timeline").Fill().MinHeight(0).OnUnmount(func() {
+		if view.markdownFrame.Equal(frame) {
+			view.clearChatMarkdown()
+		}
+	}).Children(func() {
 		rowCount := len(rows) + historyRows
 		// The viewport owns the scrollbar; the insets only reserve room for
 		// conversation content beside the Details and above the Composer.
@@ -113,14 +119,17 @@ func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, com
 				surface.Background(color.Alpha(fade))
 			}
 			surface.Children(func() {
+				view.markdownRow = row.Index + 1
 				d.renderChatTurnRow(ctx, view, item, footers, func() {
 					_, rowTop := row.Element().LocalToWindow(0, 0)
 					_, viewportTop := list.LocalToWindow(0, 0)
 					view.timeline.PreserveRowTop(row.Index, float64(rowTop-viewportTop))
 				})
+				view.markdownRow = 0
 			})
 		})
 		first, last := view.timeline.Visible()
+		view.markChatMarkdownViewport(first, last)
 		if historyRows > 0 && first <= 1 && last >= first && !view.history.failed && !view.timeline.AtEnd() {
 			d.loadEarlierChat(view)
 		}

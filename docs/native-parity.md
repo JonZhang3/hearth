@@ -4022,3 +4022,130 @@ Electron 基准为主标签组的 `provider-history-dialog.tsx`、`chat-manager.
 - **W-01。** Electron 创建工作树返回后再发起选择。Native 在提交创建时登记导航意图，通知可在创建等待期间发起更新的选择。创建结果始终写回项目，只有仍有效的意图能自动激活工作树。
 - **S-01／W-07。** 参照 Electron 用已展示资源判断选中，Native 每轮侧栏渲染解析一次选中资源，折叠排序与各行共用选中身份。回归覆盖待提交选择、乐观关闭以及不同 Workspace 和 Thread 的区分。
 - **验证范围。** 全量无缓存 Go 测试、定向竞态检查、Go 构建、增量 lint 和 diff 检查通过。真实窗口及系统通知点击未复验。
+
+<a id="native-go-tooling"></a>
+
+## Native Go 工具迁移
+
+以迁移前 Native 脚本及其生成产物为基准。
+
+- **NT-AC-01**：Go 开发入口保留隔离配置、构建与启动选项、Ghostty 校验、macOS 签名和 CEF 打包。六个平台的 Relay 与 manifest 一致。
+- **NT-AC-02**：继续维护的资源可通过 Go 生成和检查。未使用的历史工具清理后，旧数据库升级和新数据库初始化继续使用各自的既有路径。
+- **NT-AC-03**：保留签名更新的手动验收入口、隔离标识和失败后重试行为。
+- **NT-AC-04**：Go 工具可重建原 Markdown 解析器。评估纯 Go 解析对 GFM、公式、引用、HTML 和流式块身份的影响，记录当前保留的依赖。
+
+- **NT-AC-01 · TEST-ONLY / NATIVE-ONLY**：在 PATH 中无 Node.js 和 Bun 时，macOS arm64 开发包构建和严格签名校验通过。Go 入口保留原开发包路径、签名标识和隔离配置。Ghostty 按锁定的 MyGo manifest 校验，签名前的副本按摘要缓存。包内六种 Relay 的大小和 SHA-256 与 manifest 一致。构建工具通过 Linux、Windows amd64 交叉编译及 Go lint。真实窗口、其他平台的原生打包和远端 SSH 本轮未执行。
+- **NT-AC-02**：Markdown、内置插件、命令发现、编辑器资源及文件图标统一由 Go 命令及 `go generate` 生成，五项均支持 `--check`。编辑器目录与原 JSON 的数据一致，文件图标和插件通过字节检查。命令发现保留原有依赖许可证，并记录 esbuild 另外纳入的 `fast-xml-builder`。SQLite v25 是固定的初始化基线，移除了旧的导出工具，SQL 的可执行语句沿用原产物。`go build ./...` 和含真实 Native Runtime 子进程用例的 `HEARTH_RUN_NATIVE_RUNTIME_TESTS=1 go test ./...` 通过。
+- **NT-AC-03 · TEST-ONLY**：未开启 opt-in 时命令在构建及启动本地服务器之前退出。开启后编译并严格验证两个隔离签名包。实际回环请求验证首次检查和首次下载返回 503，重试取得 manifest 和归档数据。应用内安装和重启由手动验收覆盖，本轮未打开窗口。
+- **NT-AC-04 · TEST-ONLY**：Go/esbuild 重建原 remark 解析器。225 个完整及流式切片输入与先前的 bundle 返回相同的 mdast JSON，涵盖 GFM、换行、公式、引用、原始 HTML、代码和 Unicode 位置。纯 Go 解析可从 Goldmark 的 CommonMark/GFM AST 起步，但需适配现有的 mdast 节点、remark 公式边界及 UTF-16 偏移，后者用于 Composer 引用和流式块身份。本轮保留 Goja 中的 remark 解析器，公式和图表渲染独立于解析器构建。
+
+<a id="native-chat-markdown-go"></a>
+
+## Native Chat Markdown 纯 Go 解析
+
+- **NM-AC-01**：Native Chat 解析 CommonMark、GFM、引用链接、公式和显式换行，保持现有节点显示、链接目标及原文回退行为。
+- **NM-AC-02**：持续追加消息时保留已有块身份。UTF-16 引用位置覆盖中文和 emoji，代码与显式链接保持原有引用边界。
+- **NM-AC-03**：通过 Native Chat 的现有入口使用 Go 解析器。移除专用 remark 产物及生成入口，构建与测试仍通过。
+
+- **NM-AC-01 · TEST-ONLY**：基准为迁移前嵌入的 remark、GFM、math 与 breaks bundle 及 Native 的 Chat 渲染节点。Goldmark 接入现有 `Parser.Parse`，以 Go 适配表格行宽、删除线、SoftBreak、公式、引用式链接和原文显示。543 个完整输入和流式前缀的呈现节点与基准相符，比较保留了渲染使用的块起点。额外解析 6,000 个含 Markdown 标记及 Unicode 的不完整输入均成功返回。
+- **NM-AC-02 · TEST-ONLY**：保留的回归用例验证流式代码块标识、短表格行与多列内容、任务标记到勾选态的转换。Chat 端通过 `markChatReferences` 验证换行后中文与 emoji 消息中的持久化 UTF-16 文件引用，保留行内代码和显式链接的边界，核对普通和折叠引用的目标。
+- **NM-AC-03 · NATIVE-ONLY**：删除 Native Chat 的 `parser.js` 与专用生成入口。全量 Go 测试（含 Native Runtime 子进程）、Markdown 与 Chat 定向 race、lint、Go 构建、macOS arm64 开发包严格签名、Linux/Windows amd64 跨编译及命令发现生成检查通过。公式和图表绘制位于独立的文件预览路径。窗口交互待手动验收。
+
+<a id="native-chat-markdown-direct"></a>
+
+## Native Chat Markdown 直接渲染
+
+- **CM-AC-01**：用户、助手、Plan 与工具正文从 Goldmark AST 直接生成原生 UI。对照当前消息和 Electron 入口，保留文件及 Skill 引用、代码操作、表格和用户消息折叠。
+- **CM-AC-02**：原生显示行内与块级公式及有效的工作区、公开网页图片。读取受所属 Workspace 约束，失败保留可读替代内容。
+- **CM-AC-03**：Composer 及历史编辑中的 Markdown 图片可见，经过复制、保存、恢复和发送时保留 Markdown 及 UTF-16 引用。输入、撤销及 IME 行为继续由 MyGo 编辑器维护。
+- **CM-AC-04**：纯文本流式解析减少 CPU 和分配。缓存与后台媒体任务有界，旧内容的结果无法覆盖新消息。签名开发包及非窗口验证通过，窗口效果和进程数据按同样负载手测。
+
+- **CM-AC-01 · TEST-ONLY**：Native 用户、助手、Plan、工具正文共用按 Goldmark 节点渲染的入口。删除整棵中间 `Node` 树。定向回归覆盖 UTF-16 引用、普通和折叠引用目标、代码保护、流式块位置及命令和媒体回退。保留用户消息的附件处理、折叠及历史编辑入口。
+- **CM-AC-02 · TEST-ONLY**：Headless MyGo 验证行内／块级公式、引用式图片和下载失败的替代文字。公式取消测试验证后续消息仍能使用渲染引擎。工作区资源走文件预览所有权及分块读取，公开图片在 Runtime 校验 DNS 和重定向，按 1 MiB 上限传输，限定原始字节、解码像素、缩放尺寸和并发。隔离 HTTP 行为验证公开重定向和非公开目标拒绝。此机网络把实际测试域名映射到 198.18.x VPN 合成 IP，按公开地址策略回退。真实公网显示和窗口效果待手测。
+- **CM-AC-03 · TEST-ONLY**：Composer 与历史编辑共享可见的图片标记，回归覆盖 Markdown 原文、引用定义、UTF-16 元数据、复制、保存、恢复和撤销。公式源码保持可编辑，导出保留混合段落中的 TeX 转义。真实系统 IME 待手测。
+- **CM-AC-04 · TEST-ONLY / NATIVE-ONLY**：macOS M1 Pro，同输入重复五轮，31 字节流式分片中位数 33.643 ms → 0.735 ms，分配 102,502,427 → 1,101,650 B/op，551,464 → 6,629 allocs/op。128 条独立历史消息解析 0.665 ms → 0.377 ms，2,099,203 → 612,352 B/op。Composer 普通输入单字符编辑并导出快照中位数 23.818 → 18.963 µs，26,158 → 16,120 B/op。富文本快照分配次数 126 → 126。附近 AST 缓存和卸载通过生命周期测试，媒体随可见范围启动，同一键合并并且取消无所有者的任务。全量 Go 测试（含真实 Native Runtime 子进程）、定向 race、增量 lint、Go 构建和 macOS arm64 开发包严格签名通过。上述分配数据来自基准，整机窗口帧耗时、CPU 和进程树 physical footprint 仍待用相同负载手测。
+
+<a id="native-script-discovery-go"></a>
+
+## Native 命令自动发现 Go 迁移
+
+- **X-02-AC-01 · TEST-ONLY**：原应用的入口是 `packages/runtime/src/script-discovery.ts` 和两个生态规则文件。Native 从 `script_editor.go` 经 `script.discover` 进入 `ScriptService`，调用 `internal/runtime/script_discovery.go`。多生态夹具分别以 macOS、Windows 和 Linux 的命令规则比较迁移前 Goja 和迁移后 Go 的候选、ID、工作目录、顺序、来源、提示、参数和诊断。夹具覆盖 Maven 祖先 wrapper、Gradle 模块和版本目录、Cargo 继承的 edition、Xcode Test Plans、Task include、CMake preset 及被忽略的已声明 Workspace。真实 Native Runtime 子进程验证从链接 Workspace 发现、保存工作目录和重复添加去重。
+- **X-02-AC-02 · TEST-ONLY**：Go 回归测试覆盖语法错误、XML 实体、超限、绝对符号链接越界、取消，以及扫描和保存期间不执行项目代码。扫描通过 `os.Root` 约束文件访问并限制扫描条目、深度、读次数、体积和候选数。
+- **X-02-AC-03 · TEST-ONLY / NATIVE-ONLY**：本地 Runtime 与 SSH Relay 使用同一 Go 扫描器。桌面到 Relay 的集成测试验证目标主机上的候选返回。启动打包后的 macOS arm64 Relay，在隔离数据目录通过 loopback RPC 创建项目并扫描，返回子目录及正确命令。删除 `scripts/discovery.go`、JS bundle、manifest 及生成入口。macOS arm64 开发包构建及严格签名通过，六个 macOS、Linux、Windows Relay 目标构建并打包。真实远程 SSH 连接、Windows 和 Linux 原生运行以及窗口交互未执行。
+- **性能 · TEST-ONLY**：Apple M1 Pro 上同一多生态夹具的 Go 微基准，单次扫描 305.74 ms → 4.24 ms，分配 299,618,544 → 350,563 B/op。数据是扫描耗时和累计分配量。含真实 Runtime 子进程的全量 Go 测试、发现／SSH 路由／持久化定向 race 及 Electron 发现相关测试通过。
+
+<a id="native-editor-assets"></a>
+
+## Native 编辑器资源
+
+- **NT-AC-05**：Native 文件编辑器、Diff 及 Chat 使用迁移前的语言识别与主题数据。维护和构建该目录时直接使用 Native 源文件，移除依赖 Electron 语言配置和 Shiki 模块的生成入口。
+- **NT-AC-05 · TEST-ONLY**：迁移前 `generate editor-assets --check` 通过。删除生成器、命令分支及 `go:generate` 后，`internal/editorappearance/catalog.json` 的 SHA-256 相同。已有文件名、扩展名、代码块别名及 22 套语法主题继续直接嵌入 Go。仅复制 Go 模块清单和 Native `editorappearance` 目录至隔离目录，`go generate -x` 无生成调用，`go test` 编译通过。Native 主程序相关测试及 `go build ./...` 通过。
+
+<a id="native-file-icons"></a>
+
+## Native 文件类型图标
+
+- **NT-AC-06**：Native 文件树、文件标签、Diff 和 Chat 文件引用读取自有的文件类型图标资源。保留原文件名／前缀／扩展名匹配、SVG、浅色／深色配色和许可证，移除从 Electron 和 npm 复制资源的生成入口。
+- **NT-AC-06 · TEST-ONLY**：迁移前 `generate file-icons --check` 通过，映射、119 个 SVG 和许可证逐字节保留。移除 `scripts/file_icons.go`、命令分支和 `go:generate`。隔离目录仅含模块清单和 Native `fileicons` 包，验证嵌入的 SVG 可解析并提供常见文件、复合扩展名和未知类型图标的浅色／深色绘制数据。Native 主程序测试、`go build ./...` 及内置插件生成检查通过。
+
+<a id="native-bundled-plugins-direct"></a>
+
+## Native 内置插件直接嵌入
+
+- **NT-AC-07**：启动 Native Runtime 时直接从 Go 嵌入的插件清单、图标和 Skill 原文件建立目录。保留插件身份、调用名、显示资源、执行主机上的文件内容和快照身份，移除 npm 插件包装和 JS／TS 生成链路。
+- **NT-AC-07 · TEST-ONLY**：`packages/plugins/bundled.go` 直接嵌入受选插件目录。Native 加载后四条文件记录与迁移前 JSON 的路径、内容、顺序一致，既有快照哈希一致。保留的测试验证 Go 加载、快照落盘和 Skill 显式展开。含真实 Native Runtime 子进程的全量 Go 测试、Go 构建、旧 Runtime 源码中的 21 个定向插件测试和 TypeScript 检查均通过。旧 Electron 源码仍可从仓库读取插件，安装包分发退出本轮维护范围。
+
+- **NT-AC-08**：暂缓 Native 分发 Code Simplifier，保留源文件及 Go 插件加载入口。Native 构建排除该插件的资源，启动后的插件目录也不提供它。
+- **NT-AC-08 · TEST-ONLY / NATIVE-ONLY**：Go 包的嵌入文件清单为空，插件清单、PNG 和 Skill 源文件无变化。全量 Go 测试及构建通过。macOS arm64 开发包构建与签名校验通过，隔离运行打包 Runtime 的 `plugins.list` 返回空数组。
+
+<a id="native-review-regressions"></a>
+
+## Native 审查回归修复
+
+- **CM-AC-03 · TEST-ONLY**：Composer 保存并重新解析引用式图片时保留定义前的段落边界和列表缩进。覆盖普通引用、嵌套引用、列表及引用内列表。
+- **CM-AC-01、NM-AC-01 · TEST-ONLY**：GFM 表格后的缩进内容独立进入代码块，保留代码内部空行与后续正文。普通段落仍允许缩进续行。离屏测试经真实选择和复制命令验证全文与单个行内公式均可恢复原始 TeX。链接标签覆盖文本和公式混合、纯公式两种输入。
+- **X-02-AC-01 · TEST-ONLY**：UTF-8 BOM 的 `.csproj` 继续返回 `dotnet build`、`dotnet run` 等候选，XML 边界检查继续生效。
+- **验证**：上述定向测试和 race 检查通过。含 Native Runtime 子进程的全量 Go 测试及 `go build ./...` 通过。真实窗口未操作。原 Electron 的审查项依用户指示退出本轮范围。
+
+<a id="second-review-regressions"></a>
+
+## 第二轮审查回归修复
+
+- **CM-AC-02 · TEST-ONLY**：块级公式以可选中的文本对象显示，复制会还原包含分隔符的原始 TeX。附近 Markdown AST 命中时重算公式保留集，离屏滚动释放／恢复后的全文及单个公式选择测试覆盖字面私用区字符。
+- **CM-AC-04 · TEST-ONLY**：结果入缓存前按 32 MiB 检查计费，优先回收无可见所有者的条目。两张同时可见的 2048×2048 图像不会都入缓存，待有可回收空间后重试。
+- **X-02-AC-01 · TEST-ONLY**：原 TypeScript 发现夹具返回 `task 123`、`task test`，并使用先声明的 `Staging` 作为 XcodeGen 的默认调试配置。Go 测试覆盖两个 Taskfile 标量键及 YAML、JSON 中的 XcodeGen 顺序。
+- **开发版插件路径 · TEST-ONLY**：开发启动脚本传入仓库插件目录。隔离 Node 进程验证从模拟的 `.vite/build` 路径加载四个源码插件文件。旧应用安装包分发维持原有范围，未打开真实窗口。
+- **验证**：含 Native Runtime 子进程的全量 Go 测试、媒体及发现定向 race、Go 构建、旧 Runtime TypeScript 检查及 diff 检查通过。
+
+<a id="native-review-live-acceptance"></a>
+
+## Native 真实窗口复验
+
+- **X-02-AC-01 · 手动实测**：macOS arm64 签名开发包，使用隔离数据目录和本地夹具。项目菜单进入自动发现，实际看到 `task 123`、`task test`、带 BOM 的 .NET build/run 和 XcodeGen Simulator 候选。刷新保留三条选择，批量保存后重启可从命令面板读回。隔离 SQLite 确认 Simulator 命令用先声明的 `Staging`。系统文件夹选择器本次选中临时目录后「打开」仍为禁用，夹具改由生产 Runtime 项目接口导入，目录选择器流程未通过。
+- **CM-AC-01／02 · 手动实测**：真实 Chat 对测试回复渲染表格、独立缩进代码、公式链接标签。点击独立代码复制后粘贴得到原代码。正文真实选择／复制／粘贴保留两个公式的原始 TeX（含块级分隔符）及字面私用字符。真实窗口发现 UTF-16 双代码单元对象占位造成行内和块级公式重复绘制，改用单代码单元占位。重新签名打开后两种公式各显示一次，并复验复制结果。滚到历史消息时曾显示原始 TeX，复制结果完整，窗口操作未直接确认附近 AST 缓存命中。
+- **CM-AC-03 · 手动实测**：在真实 Composer 粘贴包含引用块和列表定义的 Markdown，隔离库保存了边界和缩进。重启后界面恢复两个图片标记和原定义。
+- **CM-AC-04 · 手动实测／自动检查**：两份 2048×2048 本地 PNG，放大窗口时看到一张图片和另一张替代文字，较窄时可见两张。32 MiB 上限的精确计费由已有 Go 测试验证。测试仅使用本地夹具，未运行发现的命令或发送模型请求。验收结束后确认测试窗口及 Runtime 已退出。
+
+<a id="native-preview-markdown-discovery-regressions"></a>
+
+## Native 图片取消与 Markdown 回归修复
+
+- **CM-AC-04 · TEST-ONLY**：原文件 Markdown 在打开预览后才接入中止信号。Native 工作区图片的打开请求现在随加载者取消，经 Runtime 转发给原 Workspace 的 Relay。隔离传输测试覆盖请求截止后立即释放等待、Runtime 或 Relay 的晚到句柄由原所有者关闭，以及实际 Relay 处理器在文件描述符已打开后收到取消并完成关闭。取消后同一 Relay 继续读取工作区文件。真实 SSH 主机未操作。
+- **NM-AC-01／CM-AC-02 · TEST-ONLY**：跨行内联 HTML 以完整标签原文呈现。含文字和图片的链接渲染两个内容，保留原链接目标。离屏测试覆盖带引用式图片和强调的混排链接。
+- **X-02-AC-01 · TEST-ONLY**：命令发现保留原忽略匹配器对 UTF-8 BOM 的行为。多平台命令规则夹具均验证带 BOM 的首条根目录规则排除了目录内的脚本。
+- **验证**：全量 Go 测试（含 Native Runtime 子进程）、三轮定向 race、Go 构建和 diff 检查通过。真实窗口未操作。
+
+<a id="native-composer-definition-directory-globstar"></a>
+
+## Composer 引用定义与目录忽略规则
+
+- **CM-AC-03 · TEST-ONLY**：原 Composer 从 Lexical 读取文本作为草稿内容。Native Composer 的保存和发送通过同一个快照入口导出，保护图片引用定义的源语法。测试覆盖定义后紧接链接或加粗文字、引用块内的相邻正文、编辑图片目标，以及导出后重新解析图片。
+- **X-02-AC-01 · TEST-ONLY**：本地命令发现对照原 TypeScript 路径使用的 `ignore` 匹配器。`generated/**/` 排除 `generated` 及其内容，后续否定规则无法重新纳入已忽略目录里的文件。`generated/**` 保留父目录，允许通过否定规则重新纳入指定的直接子文件。Go 发现测试验证实际候选的工作目录。
+
+<a id="native-multiline-image-copy-retry"></a>
+
+## Composer 多行引用复制与 Chat 图片重试
+
+- **CM-AC-03 · TEST-ONLY**：原 Composer 直接复制选区文本。Native 的复制入口为引用式图片补齐独立可解析的多行定义。复制单个图片标记再粘贴和导出，验证普通引用块、嵌套引用块和列表中的目标与标题保持一致。
+- **CM-AC-04 · TEST-ONLY**：原应用的工作区 Markdown 图片资源允许再次请求失败的资源。Native Chat 保留仍可见图片的失败提示，最后一个可见实例离开后释放失败缓存。生命周期测试覆盖共享失败结果、重新可见时可重新调度以及成功结果的缓存复用。
+- **验证**：全量 Go 测试（启用 Native Runtime 子进程测试）、定向 race 检查、Go 构建和 diff 检查通过。真实窗口未操作。

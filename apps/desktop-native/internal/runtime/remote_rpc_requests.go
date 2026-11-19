@@ -19,7 +19,11 @@ type remoteRPCResult struct {
 	raw json.RawMessage
 	err error
 }
-type remoteRPCPending struct{ result chan remoteRPCResult }
+type remoteRPCPending struct {
+	result       chan remoteRPCResult
+	previewOwner string
+	abandoned    bool
+}
 type RemoteRPCOptions struct {
 	ID           *string
 	Timeout      *time.Duration
@@ -48,7 +52,11 @@ func remoteOutcomeUnknown(id, message string) error {
 	return &c.RuntimeError{Code: "REMOTE_OUTCOME_UNKNOWN", Message: message, Details: map[string]any{"operationId": id}}
 }
 func (r *RemoteRPCRequests) Request(ctx context.Context, method string, params json.RawMessage, options RemoteRPCOptions) (any, error) {
-	if err := r.ready(context.Background()); err != nil {
+	readyCtx := context.Background()
+	if method == c.FilePreviewOpenMethod {
+		readyCtx = ctx
+	}
+	if err := r.ready(readyCtx); err != nil {
 		return nil, err
 	}
 	r.mu.Lock()
@@ -86,6 +94,14 @@ func (r *RemoteRPCRequests) Request(ctx context.Context, method string, params j
 		return nil, sshPromptError("REMOTE_REQUEST_INVALID", "Remote request timeout is outside its limits.")
 	}
 	pending := &remoteRPCPending{result: make(chan remoteRPCResult, 1)}
+	if method == c.FilePreviewOpenMethod {
+		input, err := c.ParseFileRequest(method, request.Params)
+		if err != nil {
+			r.mu.Unlock()
+			return nil, err
+		}
+		pending.previewOwner = input.OwnerID
+	}
 	r.pending[id] = pending
 	r.mu.Unlock()
 	timer := time.NewTimer(timeout)
@@ -111,17 +127,42 @@ func (r *RemoteRPCRequests) Request(ctx context.Context, method string, params j
 }
 func (r *RemoteRPCRequests) settle(id string, expected *remoteRPCPending, result remoteRPCResult) bool {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	pending := r.pending[id]
 	if pending == nil || (expected != nil && expected != pending) {
+		r.mu.Unlock()
 		return false
 	}
 	delete(r.pending, id)
-	pending.result <- result
+	abandoned := pending.abandoned
+	if !abandoned {
+		pending.result <- result
+	}
+	r.mu.Unlock()
+	if abandoned && result.err == nil {
+		var preview c.FilePreviewResource
+		if json.Unmarshal(result.raw, &preview) == nil && preview.ResourceID != "" {
+			params, _ := json.Marshal(c.FileRequest{OwnerID: pending.previewOwner, ResourceID: preview.ResourceID})
+			_ = r.send(c.Request{Kind: "request", ID: uuid.NewString(), Method: "files.preview.close", Params: params})
+		}
+	}
 	return true
 }
 func (r *RemoteRPCRequests) cancel(id string, pending *remoteRPCPending, message string) {
-	if r.settle(id, pending, remoteRPCResult{err: remoteOutcomeUnknown(id, message)}) {
+	canceled := remoteRPCResult{err: remoteOutcomeUnknown(id, message)}
+	if pending.previewOwner != "" {
+		r.mu.Lock()
+		active := r.pending[id] == pending
+		if active {
+			// Keep correlation until the Relay confirms cancellation or a
+			// late grant can be closed on the issuing channel.
+			pending.abandoned = true
+			pending.result <- canceled
+		}
+		r.mu.Unlock()
+		if active {
+			_ = r.send(c.RemoteRelayControl{Kind: "relay.cancel", ID: id})
+		}
+	} else if r.settle(id, pending, canceled) {
 		_ = r.send(c.RemoteRelayControl{Kind: "relay.cancel", ID: id})
 	}
 }
@@ -150,7 +191,9 @@ func (r *RemoteRPCRequests) Fail() {
 	}
 	r.closed = true
 	for id, pending := range r.pending {
-		pending.result <- remoteRPCResult{err: remoteOutcomeUnknown(id, "The connection ended before the host confirmed this request.")}
+		if !pending.abandoned {
+			pending.result <- remoteRPCResult{err: remoteOutcomeUnknown(id, "The connection ended before the host confirmed this request.")}
+		}
 	}
 	clear(r.pending)
 }

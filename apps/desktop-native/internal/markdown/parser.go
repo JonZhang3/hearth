@@ -1,84 +1,103 @@
-// Package markdown shares the desktop Chat grammar without a Node.js runtime.
+// Package markdown parses Native Chat messages into presentation nodes.
 package markdown
 
 import (
-	_ "embed"
-	"encoding/json"
+	"bytes"
 	"errors"
-	"github.com/dop251/goja"
-	"sync"
+	"strings"
+
+	"github.com/yuin/goldmark/v2/ast"
+	"github.com/yuin/goldmark/v2/extension"
+	"github.com/yuin/goldmark/v2/parser"
+	"github.com/yuin/goldmark/v2/text"
+	"github.com/yuin/goldmark/v2/util"
 )
 
-//go:embed parser.js
-var source string
-var program = sync.OnceValues(func() (*goja.Program, error) { return goja.Compile("hearth-markdown.js", source, false) })
+// Parser parses a complete message or the current prefix of a streaming message.
+type Parser struct{}
 
-// Node is the original mdast presentation tree. Source positions retain stable
-// block identities as the final streaming block grows.
-type Node struct {
-	Raw        string   `json:"raw,omitempty"`
-	Type       string   `json:"type"`
-	Value      string   `json:"value,omitempty"`
-	URL        string   `json:"url,omitempty"`
-	Title      string   `json:"title,omitempty"`
-	Alt        string   `json:"alt,omitempty"`
-	Lang       string   `json:"lang,omitempty"`
-	Depth      int      `json:"depth,omitempty"`
-	Ordered    bool     `json:"ordered,omitempty"`
-	Start      int      `json:"start,omitempty"`
-	Checked    *bool    `json:"checked,omitempty"`
-	Identifier string   `json:"identifier,omitempty"`
-	Align      []string `json:"align,omitempty"`
-	Children   []Node   `json:"children,omitempty"`
-	Position   struct {
-		Start struct {
-			Offset int `json:"offset"`
-		} `json:"start"`
-		End struct {
-			Offset int `json:"offset"`
-		} `json:"end"`
-	} `json:"position"`
-}
+var chatParser = parser.New(
+	parser.WithExtensions(extension.NewLinkifyParser(), extension.NewTaskListItemParser(), extension.NewFootnoteParser()),
+	parser.WithParagraphTransformers(util.Prioritized[parser.ParagraphTransformer](chatTableParser{}, 200)),
+	parser.WithBlockParsers(
+		util.Prioritized[parser.BlockParser](displayMathParser{}, 700),
+		util.Prioritized[parser.BlockParser](indentedCodeParser{parser.NewCodeBlockParser()}, 499),
+	),
+	parser.WithInlineParsers(
+		util.Prioritized[parser.InlineParser](inlineMathParser{}, 100),
+		util.Prioritized[parser.InlineParser](spannedLinkParser{parser.NewLinkParser()}, 199),
+		util.Prioritized[parser.InlineParser](incompleteTaskParser{}, -1),
+		util.Prioritized[parser.InlineParser](angleLinkParser{}, 450),
+		util.Prioritized[parser.InlineParser](chatStrikeParser{}, 500),
+	),
+)
 
-// Parser serializes the embedded engine; parsed nodes no longer retain JS state.
-type Parser struct {
-	mu    sync.Mutex
-	vm    *goja.Runtime
-	parse goja.Callable
-}
-
-func (p *Parser) Parse(text string) (*Node, error) {
-	if len(text) > 4*1024*1024 {
+// ParseDocument preserves the source without projecting the tree into a second node format.
+func (*Parser) ParseDocument(source string) (*Document, error) {
+	if len(source) > 4*1024*1024 {
 		return nil, errors.New("Markdown content exceeds the message limit")
 	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.vm == nil {
-		compiled, err := program()
-		if err != nil {
-			return nil, err
+	input := strings.TrimPrefix(source, "\ufeff")
+	doc := &Document{Source: input, bom: len(source) - len(input)}
+	if strings.Contains(input, "\r") {
+		var normalized strings.Builder
+		normalized.Grow(len(input))
+		for i := 0; i < len(input); i++ {
+			c := input[i]
+			if c == '\r' && (i+1 == len(input) || input[i+1] != '\n') {
+				c = '\n'
+			}
+			normalized.WriteByte(c)
 		}
-		vm := goja.New()
-		// Debug libraries inspect console even with logging disabled. Keep Provider
-		// text inside this parser; it must never enter process logs.
-		quiet := func(goja.FunctionCall) goja.Value { return goja.Undefined() }
-		_ = vm.Set("console", map[string]any{"log": quiet, "debug": quiet, "info": quiet, "warn": quiet, "error": quiet})
-		if _, err = vm.RunProgram(compiled); err != nil {
-			return nil, err
-		}
-		fn, ok := goja.AssertFunction(vm.Get("hearthParseMarkdown"))
-		if !ok {
-			return nil, errors.New("Markdown parser is unavailable")
-		}
-		p.vm, p.parse = vm, fn
+		input = normalized.String()
 	}
-	value, err := p.parse(goja.Undefined(), p.vm.ToValue(text))
-	if err != nil {
-		return nil, err
+	doc.Bytes = util.StringToReadOnlyBytes(input)
+	ctx := parser.NewContext()
+	doc.Root = chatParser.Parse(doc.Bytes, parser.WithContext(ctx))
+	doc.linkSpans, _ = ctx.Get(linkSpansKey).(map[ast.Node]sourceSpan)
+	return doc, nil
+}
+
+// Goldmark trims whitespace-only trailing code lines. Chat preserves spaces
+// beyond the four-column indentation, since users can copy the code verbatim.
+type indentedCodeParser struct{ parser.BlockParser }
+
+// Indented code can follow a GFM table immediately, even though it cannot
+// interrupt an ordinary paragraph. Let Goldmark own the entire code block.
+func (indentedCodeParser) CanInterruptParagraph() bool { return true }
+
+func (p indentedCodeParser) Open(parent ast.Node, reader text.Reader, ctx parser.Context) (ast.Node, parser.State) {
+	if ctx.BlockIndent() < 4 {
+		return nil, parser.NoChildren
 	}
-	var root Node
-	if err = json.Unmarshal([]byte(value.String()), &root); err != nil {
-		return nil, err
+	if paragraph, ok := ctx.LastOpenedBlock().Node.(*ast.Paragraph); ok &&
+		(paragraph.Parent() != parent || !paragraphContainsTable(paragraph, reader.Source(), ctx)) {
+		return nil, parser.NoChildren
 	}
-	return &root, nil
+	return p.BlockParser.Open(parent, reader, ctx)
+}
+
+func (p indentedCodeParser) Close(node ast.Node, reader text.Reader, ctx parser.Context) {
+	block := node.(*ast.CodeBlock)
+	lines := block.Value.Segments()
+	count := len(lines)
+	for count > 0 && len(bytes.TrimRight(lines[count-1].Bytes(reader.Source()), "\r\n")) == 0 {
+		count--
+	}
+	p.BlockParser.Close(node, reader, ctx)
+	for _, line := range lines[len(block.Value.Segments()):count] {
+		block.Value.AppendSegment(line)
+	}
+}
+
+func (p indentedCodeParser) Continue(node ast.Node, reader text.Reader, ctx parser.Context) parser.State {
+	line, source := reader.PeekLine()
+	indent, _ := util.IndentPositionPadding(line, reader.LineOffset(), source.Padding, 4)
+	state := p.BlockParser.Continue(node, reader, ctx)
+	if state&parser.Continue != 0 && indent < 0 && len(line) > 0 && line[len(line)-1] != '\n' {
+		// A partial, unindented final blank line has no code content at EOF.
+		block := node.(*ast.CodeBlock)
+		block.Value.Truncate(len(block.Value.Segments()) - 1)
+	}
+	return state
 }

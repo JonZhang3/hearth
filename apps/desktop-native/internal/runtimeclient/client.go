@@ -240,10 +240,31 @@ func (c *Client) beginRequestWithReplyContext(ctx, replyCtx context.Context, met
 		c.mu.Unlock()
 		return nil, err
 	}
+	sendCancellation := func() {
+		cancelCtx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		_ = c.write(cancelCtx, contracts.Request{Kind: "cancel", ID: id})
+	}
+	stopCancellation := func() bool { return false }
+	if method == contracts.MarkdownImageOpenMethod || method == contracts.FilePreviewOpenMethod {
+		stopCancellation = context.AfterFunc(ctx, sendCancellation)
+	}
 	return func(result any) error {
-		defer func() { c.mu.Lock(); delete(c.pending, id); c.mu.Unlock() }()
+		defer stopCancellation()
 		select {
 		case <-replyCtx.Done():
+			if stopCancellation() {
+				go sendCancellation()
+			}
+			if method == contracts.FilePreviewOpenMethod {
+				// Keep the reply on this child until the open settles. A grant
+				// already in transit still needs its matching close.
+				go c.closeAbandonedPreview(ch, payload)
+			} else {
+				c.mu.Lock()
+				delete(c.pending, id)
+				c.mu.Unlock()
+			}
 			return replyCtx.Err()
 		case answer := <-ch:
 			if answer.err != nil {
@@ -261,6 +282,21 @@ func (c *Client) beginRequestWithReplyContext(ctx, replyCtx context.Context, met
 			return nil
 		}
 	}, nil
+}
+
+func (c *Client) closeAbandonedPreview(ch <-chan reply, payload []byte) {
+	answer := <-ch
+	if answer.err != nil || !answer.response.OK {
+		return
+	}
+	var resource contracts.FilePreviewResource
+	var input contracts.FileRequest
+	if json.Unmarshal(answer.response.Result, &resource) != nil || resource.ResourceID == "" || json.Unmarshal(payload, &input) != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	_ = c.Request(ctx, "files.preview.close", contracts.FileRequest{OwnerID: input.OwnerID, ResourceID: resource.ResourceID}, nil)
 }
 
 // write keeps cancellation responsive even when a child stops reading stdin.

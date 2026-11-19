@@ -101,10 +101,9 @@ func (r *FileHostRouter) Handle(ctx context.Context, request c.Request) (any, er
 		if resolveErr != nil || current.Host.Kind != "ssh" || current.Host.ConnectionProfileID == nil || *current.Host.ConnectionProfileID != profile {
 			// Dispose newly accepted capabilities on their original host; never
 			// publish them into a Workspace whose binding changed during IO.
-			if request.Method == "files.preview.open" {
+			if request.Method == c.FilePreviewOpenMethod {
 				if resource, ok := value.(*c.FilePreviewResource); ok {
-					params, _ := json.Marshal(c.FileRequest{OwnerID: input.OwnerID, ResourceID: resource.ResourceID})
-					_, _ = client.Request(ctx, "files.preview.close", params, RemoteRPCOptions{})
+					closeRemotePreview(client, input.OwnerID, resource.ResourceID)
 				}
 			}
 			if request.Method == "files.watch" || request.Method == "git.watch" {
@@ -118,10 +117,14 @@ func (r *FileHostRouter) Handle(ctx context.Context, request c.Request) (any, er
 		}
 	}
 	switch request.Method {
-	case "files.preview.open":
+	case c.FilePreviewOpenMethod:
 		resource, ok := value.(*c.FilePreviewResource)
 		if !ok {
 			return nil, errors.New("Invalid remote preview resource")
+		}
+		if err := ctx.Err(); err != nil {
+			closeRemotePreview(client, input.OwnerID, resource.ResourceID)
+			return nil, err
 		}
 		grant := remoteFilePreview{owner: input.OwnerID, workspace: input.WorkspaceID, profile: profile, client: client}
 		r.mu.Lock()
@@ -132,13 +135,12 @@ func (r *FileHostRouter) Handle(ctx context.Context, request c.Request) (any, er
 		}
 		if collision {
 			r.mu.Unlock()
-			params, _ := json.Marshal(c.FileRequest{OwnerID: input.OwnerID, ResourceID: resource.ResourceID})
-			_, _ = client.Request(ctx, "files.preview.close", params, RemoteRPCOptions{})
+			closeRemotePreview(client, input.OwnerID, resource.ResourceID)
 			return nil, errors.New("Duplicate remote preview identity")
 		}
 		r.mu.Unlock()
 		if closed {
-			_ = r.releasePreview(ctx, resource.ResourceID, grant)
+			closeRemotePreview(client, input.OwnerID, resource.ResourceID)
 			return nil, errors.New("File host routing is closed")
 		}
 		if r.local.resources != nil {
@@ -192,6 +194,13 @@ func (r *FileHostRouter) Handle(ctx context.Context, request c.Request) (any, er
 		}
 	}
 	return value, nil
+}
+
+func closeRemotePreview(client *RemoteRPCClient, owner, resource string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	params, _ := json.Marshal(c.FileRequest{OwnerID: owner, ResourceID: resource})
+	_, _ = client.Request(ctx, "files.preview.close", params, RemoteRPCOptions{})
 }
 func (r *FileHostRouter) forgetPreview(id string, grant remoteFilePreview) {
 	r.mu.Lock()

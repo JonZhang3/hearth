@@ -4,43 +4,55 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"html"
 	"math"
-	"path"
 	"strings"
 	"time"
 
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/icons"
-	md "github.com/JonZhang3/hearth/apps/desktop-native/internal/markdown"
 	u "github.com/JonZhang3/hearth/apps/desktop-native/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/transfer"
 	n "github.com/egoist/mygo/ui"
+	"github.com/yuin/goldmark/v2/ast"
+	"github.com/yuin/goldmark/v2/extension"
+	ext "github.com/yuin/goldmark/v2/extension/ast"
 )
 
 type chatMarkdownState struct {
 	compact, streaming       bool
 	scroll                   map[int]*n.ScrollState
 	wanted, parsed           string
-	root                     *md.Node
+	content                  *chatMarkdownContent
 	busy                     bool
 	failure                  error
 	workspace, workspacePath string
 	document, parsedDocument json.RawMessage
-	definitions              map[string]string
+	references               []chatMarkdownReference
+	copyFormulas             map[rune]string
+	reservedFormulaMarkers   map[rune]struct{}
+	nextFormula              rune
+	disposed                 bool
+	media                    *chatMarkdownMedia
+	mediaFrame               uint64
+	width                    float32
+	lastSeen                 time.Time
+	row                      int
+	mediaKeys                map[chatMarkdownMediaKey]struct{}
 	copied                   map[int]time.Time
 	wrap                     map[int]bool
 }
 
 func (d *desktop) chatMarkdown(ctx *n.Context, view *chatView, message c.ChatMessage) {
-	if view.markdown == nil {
-		view.markdown = map[string]*chatMarkdownState{}
+	cacheID := message.ID
+	frame := ctx.Now()
+	state := view.chatMarkdownState(cacheID, frame)
+	if view.markdownMedia == nil {
+		view.markdownMedia = &chatMarkdownMedia{}
 	}
-	state := view.markdown[message.ID]
-	if state == nil {
-		state = &chatMarkdownState{copied: map[int]time.Time{}, wrap: map[int]bool{}, scroll: map[int]*n.ScrollState{}}
-		view.markdown[message.ID] = state
-	}
+	state.media = view.markdownMedia
+
 	state.compact = message.Role == "user"
 	state.streaming = message.Status == "streaming"
 	state.workspace = view.snapshot.Thread.WorkspaceID
@@ -50,261 +62,408 @@ func (d *desktop) chatMarkdown(ctx *n.Context, view *chatView, message c.ChatMes
 	if (state.parsed != state.wanted || !bytes.Equal(state.parsedDocument, state.document)) && !state.busy {
 		d.parseChatMarkdown(state)
 	}
-	if state.root == nil || state.failure != nil {
-		n.Text(ctx, message.Content).FillWidth().FontSize(d.theme.UIFontSize).LineHeight(24 / d.theme.UIFontSize)
-		return
-	}
-	n.Column(ctx).FillWidth().Gap(14).Selectable().CopyData(func(parts []n.SelectedText) transfer.Data {
-		var selected []string
-		for _, part := range parts {
-			runes := []rune(part.Text)
-			start := min(max(part.Start, 0), len(runes))
-			end := min(max(part.End, start), len(runes))
-			selected = append(selected, strings.ReplaceAll(strings.ReplaceAll(string(runes[start:end]), "\uFFFC", ""), "\u2060", ""))
+	surface := n.Column(ctx).FillWidth().Gap(14).Selectable().OnUnmount(func() { view.unmountChatMarkdown(cacheID, state, frame) })
+	state.width = surface.LayoutBounds().W
+	surface.CopyData(state.copyMarkdownSelection).Children(func() {
+		state.resetFormulaCopy()
+		state.mediaFrame++
+		if state.content == nil || state.failure != nil {
+			n.Text(ctx, message.Content).FillWidth().FontSize(d.theme.UIFontSize).LineHeight(24 / d.theme.UIFontSize)
+		} else {
+			state.content.blocks(func(part chatMarkdownPart, node ast.Node) { d.markdownBlock(ctx, state, part, node, false, false) })
 		}
-		return transfer.TextData(strings.Join(selected, "\n"))
-	}).Children(func() { d.markdownBlocks(ctx, state, state.root.Children) })
+		if len(state.mediaKeys) != 0 {
+			state.media.dropInterest(state, false)
+		}
+	})
 }
+
+// MyGo merges inline children into one selectable paragraph. Give each
+// rendered formula one identifiable rune so a selection can recover its exact TeX.
+// A BMP rune keeps each object in one UTF-16 code unit on native text backends.
+const firstFormulaMarker, lastFormulaMarker = '\ue000', '\uf8ff'
+
+func (s *chatMarkdownState) resetFormulaCopy() {
+	clear(s.copyFormulas)
+	s.nextFormula = 0
+}
+
+func (s *chatMarkdownState) formulaMarker(raw string) string {
+	if s.nextFormula == 0 {
+		s.nextFormula = firstFormulaMarker
+		if s.copyFormulas == nil {
+			s.copyFormulas = make(map[rune]string)
+		}
+	}
+	for s.nextFormula <= lastFormulaMarker {
+		marker := s.nextFormula
+		s.nextFormula++
+		if _, reserved := s.reservedFormulaMarkers[marker]; !reserved {
+			s.copyFormulas[marker] = raw
+			return string(marker)
+		}
+	}
+	return ""
+}
+
+func reservedFormulaMarkers(source string) map[rune]struct{} {
+	if !strings.Contains(source, "$") {
+		return nil
+	}
+	if strings.Contains(source, "&#") {
+		source = html.UnescapeString(source)
+	}
+	if strings.IndexByte(source, 0xee) < 0 && strings.IndexByte(source, 0xef) < 0 {
+		return nil
+	}
+	var reserved map[rune]struct{}
+	for _, char := range source {
+		if char >= firstFormulaMarker && char <= lastFormulaMarker {
+			if reserved == nil {
+				reserved = make(map[rune]struct{})
+			}
+			reserved[char] = struct{}{}
+		}
+	}
+	return reserved
+}
+
+func (s *chatMarkdownState) copyMarkdownSelection(parts []n.SelectedText) transfer.Data {
+	var selected strings.Builder
+	for i, part := range parts {
+		if i > 0 {
+			selected.WriteByte('\n')
+		}
+		runes := []rune(part.Text)
+		start := min(max(part.Start, 0), len(runes))
+		end := min(max(part.End, start), len(runes))
+		for _, char := range runes[start:end] {
+			if char >= firstFormulaMarker && char <= lastFormulaMarker {
+				if raw := s.copyFormulas[char]; raw != "" {
+					selected.WriteString(raw)
+					continue
+				}
+			}
+			if char != '\uFFFC' && char != '\u2060' {
+				selected.WriteRune(char)
+			}
+		}
+	}
+	return transfer.TextData(selected.String())
+}
+
 func (d *desktop) parseChatMarkdown(state *chatMarkdownState) {
 	state.busy = true
-	text, document := state.wanted, state.document
+	text, metadata, previous, streaming := state.wanted, state.document, state.content, state.streaming
 	go func() {
-		root, err := d.chat.parser.Parse(text)
-		var definitions map[string]string
-		if err == nil {
-			markChatReferences(root, text, document)
-			definitions = chatMarkdownDefinitions(root)
-		}
+		content, err := parseChatMarkdownContent(&d.chat.parser, text, previous, streaming)
+		references := markdownReferences(text, metadata)
+		reserved := reservedFormulaMarkers(text)
 		mygo.RunOnMain(func() {
 			state.busy = false
-			state.parsed, state.parsedDocument = text, document
-			state.failure = err
-			if err == nil {
-				state.root, state.definitions = root, definitions
+			if state.disposed {
+				return
 			}
-			if state.wanted != text || !bytes.Equal(state.document, document) {
+			if state.wanted != text || !bytes.Equal(state.document, metadata) {
 				d.parseChatMarkdown(state)
+				return
 			}
+			state.parsed, state.parsedDocument = text, metadata
+			state.content, state.failure, state.references = content, err, references
+			state.reservedFormulaMarkers = reserved
 			if d.window != nil {
 				d.window.Invalidate()
 			}
 		})
 	}()
 }
-func (d *desktop) markdownBlocks(ctx *n.Context, state *chatMarkdownState, nodes []md.Node) {
+
+func (d *desktop) markdownBlock(ctx *n.Context, state *chatMarkdownState, part chatMarkdownPart, node ast.Node, openQuote, closeQuote bool) {
 	t := d.theme
-	for _, node := range nodes {
-		node := node
-		switch node.Type {
-		case "paragraph", "heading":
-			text := n.Text(ctx.Key(node.Position.Start.Offset), "").FillWidth().FontSize(t.UIFontSize).LineHeight(24 / t.UIFontSize)
-			if node.Type == "heading" {
-				scale, lineHeight, weight := float32(1), float32(1.4285714), 600
-				switch node.Depth {
-				case 1:
-					scale, lineHeight, weight = 30.0/14, 1.2, 800
-				case 2:
-					scale, lineHeight, weight = 20.0/14, 1.4, 700
-				case 3:
-					scale, lineHeight = 18.0/14, 1.5555556
-				}
-				text.FontSize(t.UIFontSize * scale).LineHeight(lineHeight).FontWeight(weight).Role(n.RoleHeading).Level(node.Depth)
+	key := part.offset + part.doc.Offset(node.Pos())
+	if formula, raw, display, complete, ok := part.doc.Math(node); ok {
+		d.chatMarkdownFormula(ctx.Key(key), state, formula, raw, display, complete)
+		return
+	}
+	switch v := node.(type) {
+	case *ast.Paragraph, *ast.Heading:
+		if paragraph, ok := node.(*ast.Paragraph); ok && paragraph.ChildCount() == 1 {
+			if image, ok := paragraph.FirstChild().(*ast.Image); ok {
+				d.chatMarkdownImage(ctx.Key(key), state, part, image, true)
+				return
 			}
-			text.Children(func() { d.markdownInline(ctx, state, node.Children) })
-		case "code":
-			d.markdownCode(ctx, state, node)
-		case "list":
-			list := n.Column(ctx.Key(node.Position.Start.Offset)).FillWidth().Gap(4).Role(n.RoleList)
-			gap := float32(8)
-			markerWidth := float32(20)
-			if state.compact {
-				// Match the outside markers and hanging indent of the desktop message.
-				list.PaddingStart(t.UIFontSize * (10.0 / 14))
-				gap = t.UIFontSize * (6.0 / 14)
-				markerWidth = t.UIFontSize * (12.0 / 14)
-				if node.Ordered {
-					lastMarker := fmt.Sprintf("%d.", node.Start+len(node.Children)-1)
-					width, _ := ctx.MeasureText(0, n.Span{Text: lastMarker, Font: t.UIFont, Size: t.UIFontSize})
-					markerWidth = max(markerWidth, float32(math.Ceil(float64(width))))
-				}
+		}
+		text := n.Text(ctx.Key(key), "").FillWidth().FontSize(t.UIFontSize).LineHeight(24 / t.UIFontSize)
+		if heading, ok := node.(*ast.Heading); ok {
+			scale, lineHeight, weight := float32(1), float32(1.4285714), 600
+			switch heading.Level {
+			case 1:
+				scale, lineHeight, weight = 30.0/14, 1.2, 800
+			case 2:
+				scale, lineHeight, weight = 20.0/14, 1.4, 700
+			case 3:
+				scale, lineHeight = 18.0/14, 1.5555556
 			}
-			list.Children(func() {
-				for index, item := range node.Children {
-					n.Row(ctx).FillWidth().Gap(gap).Role(n.RoleListItem).Children(func() {
-						marker := "•"
-						if node.Ordered {
-							start := node.Start
-							marker = fmt.Sprintf("%d.", start+index)
+			text.FontSize(t.UIFontSize * scale).LineHeight(lineHeight).FontWeight(weight).Role(n.RoleHeading).Level(heading.Level)
+		}
+		text.Children(func() {
+			if openQuote {
+				n.Text(ctx, "“")
+			}
+			if para, ok := node.(*ast.Paragraph); ok && part.doc.TaskLeadingBreak(para) {
+				n.Text(ctx, "\n")
+			}
+			d.markdownInline(ctx, state, part, node)
+			if closeQuote {
+				n.Text(ctx, "”")
+			}
+		})
+	case *ast.CodeBlock:
+		d.markdownCode(ctx, state, part, v)
+	case *ast.List:
+		d.markdownList(ctx.Key(key), state, part, v)
+	case *ast.Blockquote:
+		n.Row(ctx.Key(key)).FillWidth().Gap(12).Children(func() {
+			n.Box(ctx).Width(3).AlignSelf(n.Stretch).Background(t.Tokens.Color("edge"))
+			n.Column(ctx).Grow(1).MinWidth(0).Gap(8).Italic().FontWeight(500).Children(func() {
+				var first, last ast.Node
+				for child := range v.Children() {
+					if _, ok := child.(*ast.Paragraph); ok {
+						if first == nil {
+							first = child
 						}
-						if item.Checked != nil {
-							if *item.Checked {
-								marker = "☑"
-							} else {
-								marker = "☐"
-							}
-						}
-						label := n.Text(ctx, marker).MinWidth(markerWidth).FontSize(t.UIFontSize).TextColor(t.Tokens.Color("muted-foreground"))
-						if state.compact {
-							label.TextAlign(n.End).LineHeight(24 / t.UIFontSize)
-						}
-						n.Column(ctx).Grow(1).MinWidth(0).Gap(6).Children(func() { d.markdownBlocks(ctx, state, item.Children) })
-					})
+						last = child
+					}
+				}
+				for child := range v.Children() {
+					d.markdownBlock(ctx, state, part, child, child == first, child == last)
 				}
 			})
-		case "blockquote":
-			n.Row(ctx.Key(node.Position.Start.Offset)).FillWidth().Gap(12).Children(func() {
-				n.Box(ctx).Width(3).AlignSelf(n.Stretch).Background(t.Tokens.Color("edge"))
-				n.Column(ctx).Grow(1).MinWidth(0).Gap(8).Italic().FontWeight(500).Children(func() {
-					quoted := append([]md.Node(nil), node.Children...)
-					first, last := -1, -1
-					for i := range quoted {
-						if quoted[i].Type == "paragraph" {
-							if first < 0 {
-								first = i
-							}
-							last = i
-						}
-					}
-					if first >= 0 {
-						quoted[first].Children = append([]md.Node{{Type: "text", Value: "“"}}, quoted[first].Children...)
-						quoted[last].Children = append(append([]md.Node(nil), quoted[last].Children...), md.Node{Type: "text", Value: "”"})
-					}
-					d.markdownBlocks(ctx, state, quoted)
-				})
-			})
-		case "thematicBreak":
-			n.Box(ctx.Key(node.Position.Start.Offset)).FillWidth().Height(1).Background(t.Tokens.Color("edge"))
-		case "table":
-			d.markdownTable(ctx, state, node)
-		case "definition": // Definitions are consumed by the original reference resolver.
-		default:
-			if len(node.Children) > 0 {
-				d.markdownBlocks(ctx, state, node.Children)
-			} else if node.Raw != "" || node.Value != "" {
-				text := node.Raw
-				if text == "" {
-					text = node.Value
-				}
-				n.Text(ctx, text).FillWidth().FontSize(t.UIFontSize)
-			}
+		})
+	case *ast.ThematicBreak:
+		n.Box(ctx.Key(key)).FillWidth().Height(1).Background(t.Tokens.Color("edge"))
+	case *ext.Table:
+		d.markdownTable(ctx.Key(key), state, part, v)
+	case *ast.HTMLBlock:
+		n.Text(ctx.Key(key), part.doc.RawHTML(v)).FillWidth().FontSize(t.UIFontSize)
+	case *ast.LinkReferenceDefinition:
+		// The Goldmark nodes already carry their resolved destinations.
+	default:
+		for child := range v.Children() {
+			d.markdownBlock(ctx, state, part, child, false, false)
 		}
 	}
 }
-func (d *desktop) markdownInline(ctx *n.Context, state *chatMarkdownState, nodes []md.Node) {
+
+func (d *desktop) markdownList(ctx *n.Context, state *chatMarkdownState, part chatMarkdownPart, listNode *ast.List) {
 	t := d.theme
-	for _, node := range nodes {
-		switch node.Type {
-		case "link", "linkReference":
-			href := node.URL
-			if node.Type == "linkReference" {
-				href = state.definitions[strings.ToLower(node.Identifier)]
+	list := n.Column(ctx).FillWidth().Gap(4).Role(n.RoleList)
+	gap, markerWidth := float32(8), float32(20)
+	if state.compact {
+		list.PaddingStart(t.UIFontSize * (10.0 / 14))
+		gap, markerWidth = t.UIFontSize*(6.0/14), t.UIFontSize*(12.0/14)
+		if listNode.IsOrdered() {
+			last := fmt.Sprintf("%d.", listNode.Start+listNode.ChildCount()-1)
+			width, _ := ctx.MeasureText(0, n.Span{Text: last, Font: t.UIFont, Size: t.UIFontSize})
+			markerWidth = max(markerWidth, float32(math.Ceil(float64(width))))
+		}
+	}
+	list.Children(func() {
+		index := 0
+		for item := range listNode.Children() {
+			n.Row(ctx).FillWidth().Gap(gap).Role(n.RoleListItem).Children(func() {
+				marker := "•"
+				if listNode.IsOrdered() {
+					marker = fmt.Sprintf("%d.", listNode.Start+index)
+				}
+				if task, ok := extension.TaskStatusOf(item); ok {
+					marker = "☐"
+					if task == extension.TaskStatusCompleted {
+						marker = "☑"
+					}
+				}
+				label := n.Text(ctx, marker).MinWidth(markerWidth).FontSize(t.UIFontSize).TextColor(t.Tokens.Color("muted-foreground"))
+				if state.compact {
+					label.TextAlign(n.End).LineHeight(24 / t.UIFontSize)
+				}
+				n.Column(ctx).Grow(1).MinWidth(0).Gap(6).Children(func() {
+					for child := range item.Children() {
+						d.markdownBlock(ctx, state, part, child, false, false)
+					}
+				})
+			})
+			index++
+		}
+	})
+}
+
+func (d *desktop) markdownInline(ctx *n.Context, state *chatMarkdownState, part chatMarkdownPart, parent ast.Node) {
+	d.markdownInlineChildren(ctx, state, part, parent, false)
+}
+
+func (d *desktop) markdownInlineChildren(ctx *n.Context, state *chatMarkdownState, part chatMarkdownPart, parent ast.Node, linked bool) {
+	t := d.theme
+	for node := parent.FirstChild(); node != nil; node = node.NextSibling() {
+		if formula, raw, display, complete, ok := part.doc.Math(node); ok {
+			d.chatMarkdownFormula(ctx.Key(part.offset+part.doc.Offset(node.Pos())), state, formula, raw, display, complete)
+			continue
+		}
+		switch v := node.(type) {
+		case *ast.Text:
+			first, last := v, v
+			if !first.Value.IsOwned() {
+				for !last.SoftLineBreak() && !last.HardLineBreak() {
+					adjacent, ok := node.NextSibling().(*ast.Text)
+					if !ok || adjacent.Value.IsOwned() || last.Value.Index().Stop != adjacent.Value.Index().Start {
+						break
+					}
+					node, last = adjacent, adjacent
+				}
 			}
-			label := markdownPlain(node)
-			if label == "" {
-				label = href
+			if first != last {
+				joined := *first
+				joined.Value = joined.Value.WithStop(last.Value.Index().Stop)
+				first = &joined
 			}
-			plainLabel := true
-			for _, child := range node.Children {
-				plainLabel = plainLabel && child.Type == "text"
+			if linked {
+				n.Text(ctx, strings.ReplaceAll(first.Value.Value(part.doc.Bytes), "\x00", "\ufffd"))
+			} else {
+				d.markdownText(ctx, state, part, first)
 			}
-			if d.chatWebsiteLink(ctx, state.workspace, href, label, state.streaming, plainLabel) {
+			if last.SoftLineBreak() || last.HardLineBreak() {
+				n.Text(ctx, "\n")
+			}
+
+		case *ast.Link:
+			plain := true
+			for child := range v.Children() {
+				if _, ok := child.(*ast.Text); !ok {
+					plain = false
+					break
+				}
+			}
+			if !plain && markdownLinkContainsImage(v) {
+				d.markdownMediaLink(ctx, state, part, v)
 				continue
 			}
-			if target, ok := resolveChatPath(href, state.workspacePath, true); ok {
-				d.chatInlineFile(ctx, state.workspace, label, target, false, strings.HasSuffix(href, "/"))
+			d.markdownLink(ctx, state, v.Destination.Value(part.doc.Bytes), markdownPlain(part, v), plain)
+		case *ast.AutoLink:
+			if linked {
+				n.Text(ctx, v.Label.Value(part.doc.Bytes))
 			} else {
-				n.Text(ctx, label)
+				d.markdownLink(ctx, state, v.Destination.Value(part.doc.Bytes), v.Label.Value(part.doc.Bytes), true)
 			}
-			continue
-		case "chatSkill":
-			t := d.theme
-			token := d.composerInlineObject(node.Value, composerSkillIcon(node.Value), nil, t.Tokens.Color("skill-foreground"), 30*t.UIFontSize*.6, true)
-			n.RichText(ctx, n.Span{Text: "\uFFFC", ObjectWidth: token.Width, ObjectHeight: token.Height, ObjectDescent: token.Descent}).
-				Label(node.Value).DrawObjects(func(p *n.Painter, _ int, r n.Rect) { token.Draw(p, r) })
-			continue
-		case "chatContext":
-			n.Text(ctx, node.Value).Font(d.theme.UIMonospaceFont).TextColor(d.theme.Tokens.Color("primary"))
-			continue
-		case "chatFileReference", "inlineCode":
-			semantic := node.Type == "chatFileReference"
-			if semantic || chatInlineLooksLikePath(node.Value, state.workspacePath) {
-				if target, ok := resolveChatPath(node.Value, state.workspacePath, !semantic); ok {
-					label := node.Value
-					if semantic {
-						label = path.Base(label)
-					}
-					if semantic && node.Lang == "directory" {
-						e := n.Text(ctx, "").Font(d.theme.UIMonospaceFont).TextColor(d.theme.Tokens.Color("primary"))
-						d.chatInlineLinkContent(ctx, e, label, nil, icons.Get("Folder01Icon", false), d.theme.Tokens.Color("muted-foreground"))
-					} else {
-						d.chatInlineFile(ctx, state.workspace, label, target, true, strings.HasSuffix(node.Value, "/"))
-					}
+		case *ast.Image:
+			d.chatMarkdownImage(ctx.Key(part.offset+part.doc.Offset(v.Pos())), state, part, v, false)
+		case *ast.CodeSpan:
+			value := part.doc.CodeSpan(v)
+			if !linked && chatInlineLooksLikePath(value, state.workspacePath) {
+				if target, ok := resolveChatPath(value, state.workspacePath, true); ok {
+					d.chatInlineFile(ctx, state.workspace, value, target, true, strings.HasSuffix(value, "/"))
 					continue
 				}
 			}
-		}
-		text := node.Value
-		if node.Type == "break" {
-			text = "\n"
-		}
-		if node.Raw != "" {
-			text = node.Raw
-		}
-		if node.Type == "inlineCode" && state.compact {
-			// Inline text children only pass their span styles to the paragraph.
-			// Use span geometry so padding is included in shaping and wrapping.
-			n.RichText(ctx, n.Span{
-				Text: text, Font: t.CodeFont, Size: t.UIFontSize, Weight: 500,
-				Background: t.Tokens.Color("sunken"), Radius: t.UIFontSize * .375,
-				PaddingX: t.UIFontSize * .375, PaddingY: t.UIFontSize * .125,
-			})
-			continue
-		}
-		e := n.Text(ctx, text)
-		switch node.Type {
-		case "strong":
-			e.FontWeight(600)
-		case "emphasis":
-			e.Italic()
-		case "delete":
-			e.Strikethrough()
-		case "inlineCode":
-			e.Font(t.CodeFont).FontSize(t.UIFontSize).FontWeight(500).Background(t.Tokens.Color("muted")).Radius(t.UIFontSize*.375).Padding(t.UIFontSize*.125, t.UIFontSize*.375)
-		}
-		if len(node.Children) > 0 {
-			e.Children(func() { d.markdownInline(ctx, state, node.Children) })
+			if state.compact {
+				n.RichText(ctx, n.Span{Text: value, Font: t.CodeFont, Size: t.UIFontSize, Weight: 500, Background: t.Tokens.Color("sunken"),
+					Radius: t.UIFontSize * .375, PaddingX: t.UIFontSize * .375, PaddingY: t.UIFontSize * .125})
+			} else {
+				n.Text(ctx, value).Font(t.CodeFont).FontSize(t.UIFontSize).FontWeight(500).Background(t.Tokens.Color("muted")).Radius(t.UIFontSize*.375).Padding(t.UIFontSize*.125, t.UIFontSize*.375)
+			}
+		case *ast.RawHTML:
+			n.Text(ctx, part.doc.RawHTML(v))
+		default:
+			if !node.HasChildren() {
+				continue
+			}
+			span := n.Text(ctx, "")
+			switch node.(type) {
+			case *ast.Strong:
+				span.FontWeight(600)
+			case *ast.Emphasis:
+				span.Italic()
+			case *ext.Strikethrough:
+				span.Strikethrough()
+			}
+			span.Children(func() { d.markdownInlineChildren(ctx, state, part, node, linked) })
 		}
 	}
 }
-func markdownPlain(node md.Node) string {
-	var b strings.Builder
-	b.WriteString(node.Value)
-	for _, child := range node.Children {
-		b.WriteString(markdownPlain(child))
+
+func (d *desktop) markdownLink(ctx *n.Context, state *chatMarkdownState, href, label string, plain bool) {
+	if label == "" {
+		label = href
 	}
+	if d.chatWebsiteLink(ctx, state.workspace, href, label, state.streaming, plain) {
+		return
+	}
+	if target, ok := resolveChatPath(href, state.workspacePath, true); ok {
+		d.chatInlineFile(ctx, state.workspace, label, target, false, strings.HasSuffix(href, "/"))
+	} else {
+		n.Text(ctx, label)
+	}
+}
+
+func markdownPlain(part chatMarkdownPart, node ast.Node) string {
+	var b strings.Builder
+	var visit func(ast.Node)
+	visit = func(node ast.Node) {
+		if formula, _, _, _, ok := part.doc.Math(node); ok {
+			b.WriteString(formula)
+			return
+		}
+		switch v := node.(type) {
+		case *ast.Text:
+			b.WriteString(v.Value.Value(part.doc.Bytes))
+			if v.SoftLineBreak() || v.HardLineBreak() {
+				b.WriteByte('\n')
+			}
+		case *ast.CodeSpan:
+			b.WriteString(part.doc.CodeSpan(v))
+		case *ast.AutoLink:
+			b.WriteString(v.Label.Value(part.doc.Bytes))
+		default:
+			for child := range node.Children() {
+				visit(child)
+			}
+		}
+	}
+	visit(node)
 	return b.String()
 }
-func (d *desktop) markdownTable(ctx *n.Context, state *chatMarkdownState, node md.Node) {
+
+func (d *desktop) markdownTable(ctx *n.Context, state *chatMarkdownState, part chatMarkdownPart, table *ext.Table) {
 	t := d.theme
-	columns := 0
-	for _, row := range node.Children {
-		columns = max(columns, len(row.Children))
-	}
-	widths := make([]float32, columns)
-	for rowIndex, row := range node.Children {
-		for i, cell := range row.Children {
-			weight := 400
-			if rowIndex == 0 {
-				weight = 600
+	var widths []float32
+	rows := func(yield func(ast.Node, bool)) {
+		for child := range table.Children() {
+			if _, body := child.(*ext.TableBody); body {
+				for row := range child.Children() {
+					yield(row, false)
+				}
+			} else {
+				yield(child, true)
 			}
-			w, _ := ctx.MeasureText(math.MaxFloat32, n.Span{Text: markdownPlain(cell), Size: t.UIFontSize, Weight: weight})
-			widths[i] = max(widths[i], w+24)
 		}
 	}
-	scroller := n.ScrollHorizontal(ctx.Key(node.Position.Start.Offset)).FillWidth()
+	rows(func(row ast.Node, header bool) {
+		i := 0
+		for cell := range row.Children() {
+			if i == len(widths) {
+				widths = append(widths, 0)
+			}
+			weight := 400
+			if header {
+				weight = 600
+			}
+			w, _ := ctx.MeasureText(math.MaxFloat32, n.Span{Text: markdownPlain(part, cell), Size: t.UIFontSize, Weight: weight})
+			widths[i] = max(widths[i], w+24)
+			i++
+		}
+	})
+	scroller := n.ScrollHorizontal(ctx).FillWidth()
 	width := float32(0)
-	for _, column := range widths {
-		width += column
+	for _, w := range widths {
+		width += w
 	}
 	viewport := scroller.Bounds().W
 	if viewport <= 0 {
@@ -312,37 +471,38 @@ func (d *desktop) markdownTable(ctx *n.Context, state *chatMarkdownState, node m
 	}
 	scroller.Children(func() {
 		n.Column(ctx).Width(max(width, viewport)).Role(n.RoleTable).Children(func() {
-			for index, row := range node.Children {
+			rows(func(row ast.Node, header bool) {
 				n.Row(ctx).FillWidth().Role(n.RoleRow).Children(func() {
-					for i, cell := range row.Children {
+					i := 0
+					for cell := range row.Children() {
 						e := n.Text(ctx, "").Width(widths[i]).MinWidth(widths[i]).Grow(widths[i]).Shrink(0).Padding(8, 12).FontSize(t.UIFontSize).Role(n.RoleCell)
-						if index == 0 {
+						if header {
 							e.FontWeight(600).Role(n.RoleColumnHeader)
 						}
-						if i < len(node.Align) {
-							switch node.Align[i] {
-							case "center":
-								e.TextAlign(n.Center)
-							case "right":
-								e.TextAlign(n.End)
-							}
+						switch cell.(*ext.TableCell).Alignment {
+						case ext.AlignCenter:
+							e.TextAlign(n.Center)
+						case ext.AlignRight:
+							e.TextAlign(n.End)
 						}
-						e.Children(func() { d.markdownInline(ctx, state, cell.Children) })
+						e.Children(func() { d.markdownInline(ctx, state, part, cell) })
+						i++
 					}
 				})
 				n.Box(ctx).FillWidth().Height(1).Background(t.Tokens.Color("edge"))
-			}
+			})
 		})
 	})
 }
-func (d *desktop) markdownCode(ctx *n.Context, state *chatMarkdownState, node md.Node) {
+func (d *desktop) markdownCode(ctx *n.Context, state *chatMarkdownState, part chatMarkdownPart, node *ast.CodeBlock) {
 	t, tr := d.theme, d.tr
-	key := node.Position.Start.Offset
+	key := part.offset + part.doc.Offset(node.Pos())
+	value, language := part.doc.Code(node)
 	n.Column(ctx.Key(key)).FillWidth().Radius(16).Background(t.Tokens.Color("sunken")).Clip().Children(func() {
 		if !state.compact {
 			n.Row(ctx).FillWidth().Height(48).Padding(0, 20).Gap(8).AlignItems(n.Center).Children(func() {
 				n.Icon(ctx, icons.Get("SourceCodeIcon", false)).Size(16, 16)
-				n.Text(ctx, markdownLanguageLabel(node.Lang)).Grow(1).FontSize(t.UIFontSize).FontWeight(500)
+				n.Text(ctx, markdownLanguageLabel(language)).Grow(1).FontSize(t.UIFontSize).FontWeight(500)
 				wrapLabel := tr.SourceControlDiffToolbarEnableWordWrap()
 				if state.wrap[key] {
 					wrapLabel = tr.SourceControlDiffToolbarDisableWordWrap()
@@ -360,7 +520,7 @@ func (d *desktop) markdownCode(ctx *n.Context, state *chatMarkdownState, node md
 					copyLabel = "Copied"
 				}
 				if t.Button(ctx, u.ButtonOptions{Label: copyLabel, Variant: u.ButtonGhost, Size: "icon-xs", Children: func() { n.Icon(ctx, icons.Get(icon, false)).Size(14, 14) }}).Clicked() {
-					if err := mygo.Clipboard.Write(transfer.TextData(node.Value)); err != nil {
+					if err := mygo.Clipboard.Write(transfer.TextData(value)); err != nil {
 						d.toasts.Show(u.ToastError, tr.UserError(err, "userErrors.copy"), u.ToastOptions{})
 					} else {
 						state.copied[key] = ctx.Now().Add(1600 * time.Millisecond)
@@ -387,7 +547,7 @@ func (d *desktop) markdownCode(ctx *n.Context, state *chatMarkdownState, node md
 			scroller = n.ScrollHorizontal(ctx)
 		}
 		scroller.TrackScroll(scroll).FillWidth().Padding(0, 20, 20, 20).Children(func() {
-			text := n.Text(ctx, node.Value).Font(t.CodeFont).FontSize(t.CodeFontSize).LineHeight((t.CodeFontSize + 8) / t.CodeFontSize).Selectable()
+			text := n.Text(ctx, value).Font(t.CodeFont).FontSize(t.CodeFontSize).LineHeight((t.CodeFontSize + 8) / t.CodeFontSize).Selectable()
 			if state.wrap[key] {
 				text.FillWidth()
 			} else {
@@ -412,4 +572,37 @@ func markdownLanguageLabel(language string) string {
 		return "Diff"
 	}
 	return "Plain Text"
+}
+
+func markdownLinkContainsImage(link *ast.Link) bool {
+	found := false
+	_ = ast.Walk(link, func(node ast.Node, entering bool) (ast.WalkStatus, error) {
+		if _, ok := node.(*ast.Image); entering && ok {
+			found = true
+			return ast.WalkStop, nil
+		}
+		return ast.WalkContinue, nil
+	})
+	return found
+}
+
+func (d *desktop) markdownMediaLink(ctx *n.Context, state *chatMarkdownState, part chatMarkdownPart, link *ast.Link) {
+	href := link.Destination.Value(part.doc.Bytes)
+	label := markdownPlain(part, link)
+	if label == "" {
+		label = href
+	}
+	draw := func() { d.markdownInlineChildren(ctx, state, part, link, true) }
+	if d.chatWebsiteLinkBody(ctx, state.workspace, href, label, state.streaming, false, draw) {
+		return
+	}
+	if target, ok := resolveChatPath(href, state.workspacePath, true); ok {
+		element := n.Text(ctx, "").Label(label).Children(draw)
+		d.styleChatInlineLink(ctx, element, chatLinkLocation(target))
+		if element.Clicked() {
+			d.openChatPath(state.workspace, target)
+		}
+	} else {
+		draw()
+	}
 }

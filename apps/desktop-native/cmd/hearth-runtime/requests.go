@@ -123,6 +123,8 @@ func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any,
 		return rpc.pluginSettings.SetEnabled(ctx, input.ID, *input.Enabled)
 	case "website.title", "website.favicon":
 		return rpc.websiteMetadata.Handle(ctx, request)
+	case c.MarkdownImageOpenMethod, c.MarkdownImageReadMethod, c.MarkdownImageCloseMethod:
+		return rpc.websiteMetadata.HandleMarkdownImage(ctx, request)
 	case "provider.list":
 		if len(request.Host) > 0 {
 			host, err := c.ParseExecutionHost(request.Host)

@@ -88,6 +88,7 @@ func serveRequestsWithEvents(parent context.Context, input io.Reader, output io.
 	slots := make(chan struct{}, 32)
 	var mu sync.Mutex
 	active := map[string]bool{}
+	requestCancels := map[string]context.CancelFunc{}
 	var firstError error
 	fail := func(err error) {
 		mu.Lock()
@@ -171,13 +172,30 @@ readLoop:
 			fail(fmt.Errorf("invalid runtime frame: %w", err))
 			break
 		}
+		if request.Kind == "cancel" && request.ID != "" {
+			mu.Lock()
+			cancelRequest := requestCancels[request.ID]
+			mu.Unlock()
+			if cancelRequest != nil {
+				cancelRequest()
+			}
+			continue
+		}
 		if request.Kind != "request" || request.ID == "" {
 			fail(errors.New("invalid runtime request envelope"))
 			break
 		}
+		requestCtx := ctx
+		var cancelRequest context.CancelFunc
 		mu.Lock()
 		duplicate := active[request.ID]
-		active[request.ID] = true
+		if !duplicate {
+			active[request.ID] = true
+			if request.Method == contracts.MarkdownImageOpenMethod || request.Method == contracts.FilePreviewOpenMethod {
+				requestCtx, cancelRequest = context.WithCancel(ctx)
+				requestCancels[request.ID] = cancelRequest
+			}
+		}
 		mu.Unlock()
 		if duplicate {
 			fail(errors.New("duplicate active runtime request identity"))
@@ -186,13 +204,25 @@ readLoop:
 		select {
 		case slots <- struct{}{}:
 		case <-ctx.Done():
+			if cancelRequest != nil {
+				cancelRequest()
+			}
 			break readLoop
 		}
 		workers.Add(1)
 		go func() {
 			defer workers.Done()
-			defer func() { <-slots; mu.Lock(); delete(active, request.ID); mu.Unlock() }()
-			result, err := handler(ctx, request)
+			defer func() {
+				<-slots
+				if cancelRequest != nil {
+					cancelRequest()
+				}
+				mu.Lock()
+				delete(requestCancels, request.ID)
+				delete(active, request.ID)
+				mu.Unlock()
+			}()
+			result, err := handler(requestCtx, request)
 			response := contracts.Response{Kind: "response", ID: request.ID, OK: err == nil}
 			if err == nil {
 				response.Result, err = json.Marshal(result)

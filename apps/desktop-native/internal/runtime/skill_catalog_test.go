@@ -51,7 +51,7 @@ func TestSkillCatalogSharedOwnershipAndPersistence(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	plugin, err := NewDefaultBundledPluginCatalog()
+	plugin, err := NewBundledPluginCatalog(bundledCatalogFixture())
 	if err != nil {
 		t.Fatal(err)
 	}

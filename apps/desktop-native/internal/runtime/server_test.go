@@ -12,6 +12,51 @@ import (
 	"github.com/JonZhang3/hearth/internal/contracts"
 )
 
+func TestRuntimeCancelsAbandonedMarkdownDownloadWithoutStoppingOtherWork(t *testing.T) {
+	requests := strings.NewReader(
+		"{\"kind\":\"request\",\"id\":\"save\",\"method\":\"chat.draft.update\"}\n" +
+			"{\"kind\":\"request\",\"id\":\"image\",\"method\":\"" + contracts.MarkdownImageOpenMethod + "\"}\n" +
+			"{\"kind\":\"request\",\"id\":\"preview\",\"method\":\"" + contracts.FilePreviewOpenMethod + "\"}\n" +
+			"{\"kind\":\"cancel\",\"id\":\"save\"}\n" +
+			"{\"kind\":\"cancel\",\"id\":\"image\"}\n" +
+			"{\"kind\":\"cancel\",\"id\":\"preview\"}\n",
+	)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	var output bytes.Buffer
+	imageStopped := make(chan struct{})
+	err := serveRequests(ctx, requests, &output, func(requestCtx context.Context, request contracts.Request) (any, error) {
+		switch request.ID {
+		case "image", "preview":
+			<-requestCtx.Done()
+			if request.ID == "image" {
+				close(imageStopped)
+			}
+			return nil, requestCtx.Err()
+		case "save":
+			<-imageStopped
+			return true, requestCtx.Err()
+		default:
+			return nil, nil
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	results := map[string]bool{}
+	decoder := json.NewDecoder(&output)
+	for range 3 {
+		var response contracts.Response
+		if err := decoder.Decode(&response); err != nil {
+			t.Fatal(err)
+		}
+		results[response.ID] = response.OK
+	}
+	if len(results) != 3 || !results["save"] || results["image"] || results["preview"] || ctx.Err() != nil {
+		t.Fatalf("cancellation affected the wrong Runtime request: %+v", results)
+	}
+}
+
 // A slow operation in one Workspace must not prevent another Chat's save, and
 // EOF must drain both accepted operations before Runtime shutdown completes.
 func TestRuntimeIndependentRequestsAndDrain(t *testing.T) {

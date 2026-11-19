@@ -144,6 +144,9 @@ func (s *RemoteRelayServer) Serve(channel io.ReadWriteCloser) error {
 	defer func() { s.mu.Lock(); delete(s.pumps, identity); s.mu.Unlock() }()
 	var channelMu sync.Mutex
 	active := 0
+	channelCtx, closeChannel := context.WithCancel(context.Background())
+	defer closeChannel()
+	previewCancels := map[string]context.CancelFunc{}
 	decoder := NewRemoteFrameDecoder(func(raw json.RawMessage) error {
 		var kind struct {
 			Kind string `json:"kind"`
@@ -158,6 +161,14 @@ func (s *RemoteRelayServer) Serve(channel io.ReadWriteCloser) error {
 			}
 		}
 		switch kind.Kind {
+		case "relay.cancel":
+			channelMu.Lock()
+			cancel := previewCancels[kind.ID]
+			channelMu.Unlock()
+			if cancel != nil {
+				cancel()
+			}
+			return nil
 		case "relay.ping":
 			return send(map[string]string{"kind": "relay.pong", "id": kind.ID})
 		case "relay.resume":
@@ -196,6 +207,11 @@ func (s *RemoteRelayServer) Serve(channel io.ReadWriteCloser) error {
 		}
 		s.mu.Lock()
 		channelMu.Lock()
+		if previewCancels[request.ID] != nil {
+			channelMu.Unlock()
+			s.mu.Unlock()
+			return errors.New("duplicate active relay preview identity")
+		}
 		if s.active >= 128 || active >= 64 {
 			channelMu.Unlock()
 			s.mu.Unlock()
@@ -204,6 +220,12 @@ func (s *RemoteRelayServer) Serve(channel io.ReadWriteCloser) error {
 		active++
 		s.active++
 		s.requests.Add(1)
+		requestCtx := context.Background()
+		var cancelPreview context.CancelFunc
+		if request.Method == c.FilePreviewOpenMethod {
+			requestCtx, cancelPreview = context.WithCancel(channelCtx)
+			previewCancels[request.ID] = cancelPreview
+		}
 		channelMu.Unlock()
 		s.mu.Unlock()
 		go func() {
@@ -214,10 +236,26 @@ func (s *RemoteRelayServer) Serve(channel io.ReadWriteCloser) error {
 				s.mu.Unlock()
 				channelMu.Lock()
 				active--
+				if cancelPreview != nil {
+					cancelPreview()
+					delete(previewCancels, request.ID)
+				}
 				channelMu.Unlock()
 			}()
+			var opened *c.FilePreviewResource
+			closePreview := func() {
+				if opened != nil {
+					input, _ := c.ParseFileRequest(request.Method, request.Params)
+					params, _ := json.Marshal(c.FileRequest{OwnerID: input.OwnerID, ResourceID: opened.ResourceID})
+					_, _ = s.handle(context.Background(), c.Request{Method: "files.preview.close", Params: params})
+					opened = nil
+				}
+			}
 			began := false
 			execute := func() c.Response {
+				if err := requestCtx.Err(); err != nil {
+					return relayFailure(request.ID, err)
+				}
 				if !relayEphemeral(request.Method) {
 					existing, err := s.receipts.Begin(request)
 					if err != nil {
@@ -228,9 +266,16 @@ func (s *RemoteRelayServer) Serve(channel io.ReadWriteCloser) error {
 					}
 					began = true
 				}
-				result, err := s.handle(context.Background(), request)
+				result, err := s.handle(requestCtx, request)
 				if err != nil {
 					return relayFailure(request.ID, err)
+				}
+				if cancelPreview != nil {
+					opened, _ = result.(*c.FilePreviewResource)
+					if err := requestCtx.Err(); err != nil {
+						closePreview()
+						return relayFailure(request.ID, err)
+					}
 				}
 				raw, err := json.Marshal(result)
 				if err != nil {
@@ -244,11 +289,16 @@ func (s *RemoteRelayServer) Serve(channel io.ReadWriteCloser) error {
 			response := execute()
 			if began {
 				if err := s.receipts.Complete(response); err != nil {
+					closePreview()
 					_ = channel.Close()
 					return
 				}
 			}
+			if !response.OK {
+				closePreview()
+			}
 			if err := send(response); err != nil {
+				closePreview()
 				_ = channel.Close()
 			}
 		}()

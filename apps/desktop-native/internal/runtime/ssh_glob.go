@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -130,6 +131,14 @@ func matchSSHGlobSegment(pattern, name string) (bool, error) {
 var sshBraceRange = regexp.MustCompile(`^(-?[0-9]+|[a-zA-Z])\.\.(-?[0-9]+|[a-zA-Z])(?:\.\.(-?[0-9]+))?$`)
 
 func expandSSHGlobBraces(pattern string) []string {
+	return expandGlobBraces(pattern, math.MaxInt)
+}
+
+// expandGlobBraces bounds the number of alternatives considered by a caller.
+func expandGlobBraces(pattern string, limit int) []string {
+	if limit <= 0 {
+		return nil
+	}
 	start := -1
 	depth := 0
 	for index, ch := range pattern {
@@ -210,7 +219,8 @@ func expandSSHGlobBraces(pattern string) []string {
 					}
 				}
 				parts = append(parts, part)
-				if value == to {
+				next := value + step
+				if value == to || len(parts) >= limit || (step > 0 && next <= value) || (step < 0 && next >= value) {
 					break
 				}
 			}
@@ -220,7 +230,10 @@ func expandSSHGlobBraces(pattern string) []string {
 		}
 		result := []string{}
 		for _, part := range parts {
-			result = append(result, expandSSHGlobBraces(pattern[:start]+part+pattern[index+1:])...)
+			result = append(result, expandGlobBraces(pattern[:start]+part+pattern[index+1:], limit-len(result))...)
+			if len(result) >= limit {
+				break
+			}
 		}
 		return result
 	}

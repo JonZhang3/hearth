@@ -76,6 +76,13 @@ func TestNativeRuntimeOwnsHostPolicyProtocol(t *testing.T) {
 	t.Cleanup(client.Close)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
+	var plugins []c.PluginSummary
+	if err = client.Request(ctx, "plugins.list", struct{}{}, &plugins); err != nil {
+		t.Fatal(err)
+	}
+	if slices.ContainsFunc(plugins, func(plugin c.PluginSummary) bool { return plugin.ID == "hearth.code-simplifier" }) {
+		t.Fatal("production Runtime advertised a plugin excluded from the Native bundle")
+	}
 	if err = client.UpdateProviderHostPower(ctx, c.ProviderHostPowerState{Locked: true, ThermalState: "serious"}); err != nil {
 		t.Fatal(err)
 	}
@@ -347,6 +354,42 @@ activated:
 	if err != nil {
 		t.Fatal("create linked Workspace", err)
 	}
+	t.Run("discover and save from the linked Workspace", func(t *testing.T) {
+		directory := filepath.Join(linked.Workspace.Path, "command-fixture")
+		if err := os.Mkdir(directory, 0755); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := os.RemoveAll(directory); err != nil {
+				t.Error(err)
+			}
+		})
+		if err := os.WriteFile(filepath.Join(directory, "package.json"), []byte(`{"scripts":{"check":"touch MUST_NOT_RUN"}}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+		result, err := client.DiscoverScripts(ctx, linked.Workspace.ID)
+		if err != nil || len(result.Candidates) != 1 {
+			t.Fatal("linked Workspace command was not discovered", result, err)
+		}
+		candidate := result.Candidates[0]
+		if candidate.WorkingDirectory != "command-fixture" || candidate.Command != "npm run check" {
+			t.Fatal("discovery returned the wrong launcher or Workspace-relative directory", candidate)
+		}
+		input := c.ScriptCreateManyInput{ProjectID: cloned.Project.ID, Items: []c.ScriptCreateInput{{
+			Name: candidate.Name, Command: candidate.Command, WorkingDirectory: candidate.WorkingDirectory,
+		}}}
+		saved, err := client.CreateScripts(ctx, input)
+		if err != nil || len(saved.Created) != 1 || saved.Created[0].WorkingDirectory != candidate.WorkingDirectory {
+			t.Fatal("selection lost its execution directory during persistence", saved, err)
+		}
+		repeated, err := client.CreateScripts(ctx, input)
+		if err != nil || repeated.Skipped != 1 || len(repeated.Created) != 0 {
+			t.Fatal("re-adding the same discovery candidate created a duplicate", repeated, err)
+		}
+		if _, err := os.Stat(filepath.Join(directory, "MUST_NOT_RUN")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("discovery or save executed project code", err)
+		}
+	})
 	verifyNavigationRetainsResources(t, ctx, client, owner, created.Project.ID, selected, linked.Workspace.ID)
 	linkedSelection, err := owner.Select(ctx, linked.Workspace.ID)
 	if err != nil {

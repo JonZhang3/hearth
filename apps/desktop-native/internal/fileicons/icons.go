@@ -1,13 +1,13 @@
-// Package fileicons embeds the same SVG sources, palette and filename policy as
-// the Electron File Explorer. Generation is build tooling; runtime is Go only.
+// Package fileicons resolves and draws file type icons from Native assets.
 package fileicons
 
 import (
 	"embed"
 	"encoding/json"
-	n "github.com/egoist/mygo/ui"
 	"strings"
 	"sync"
+
+	n "github.com/egoist/mygo/ui"
 )
 
 //go:embed svg/* catalog.json

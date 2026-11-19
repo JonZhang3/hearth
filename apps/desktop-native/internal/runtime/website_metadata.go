@@ -25,10 +25,13 @@ import (
 const websiteMetadataLimit = 256 << 10
 
 type WebsiteMetadata struct {
-	mu      sync.Mutex
-	entries map[string]*websiteMetadataEntry
-	titles  chan struct{}
-	icons   chan struct{}
+	mu          sync.Mutex
+	entries     map[string]*websiteMetadataEntry
+	titles      chan struct{}
+	icons       chan struct{}
+	images      chan struct{}
+	imageBodies map[string]*websiteImage
+	fetchImage  func(context.Context, *url.URL) (*http.Response, error)
 }
 
 type websiteMetadataEntry struct {
@@ -48,7 +51,16 @@ type websiteMetadataIcon struct {
 }
 
 func NewWebsiteMetadata() *WebsiteMetadata {
-	return &WebsiteMetadata{entries: make(map[string]*websiteMetadataEntry), titles: make(chan struct{}, 4), icons: make(chan struct{}, 8)}
+	return &WebsiteMetadata{
+		entries:     make(map[string]*websiteMetadataEntry),
+		titles:      make(chan struct{}, 4),
+		icons:       make(chan struct{}, 8),
+		images:      make(chan struct{}, 3),
+		imageBodies: make(map[string]*websiteImage),
+		fetchImage: func(ctx context.Context, dest *url.URL) (*http.Response, error) {
+			return websiteFetchChecked(ctx, dest, "", "image/*", true)
+		},
+	}
 }
 
 // Handle coalesces metadata lookups without sharing cookies or browser storage.
@@ -173,8 +185,12 @@ func websiteOrigin(u *url.URL) string { return u.Scheme + "://" + u.Host }
 // websiteFetch pins the checked DNS address to the socket on each redirect.
 // Loopback favicon discovery is allowed only for an explicit loopback origin.
 func websiteFetch(ctx context.Context, target *url.URL, loopbackOrigin, accept string) (*http.Response, error) {
+	return websiteFetchChecked(ctx, target, loopbackOrigin, accept, false)
+}
+
+func websiteFetchChecked(ctx context.Context, target *url.URL, loopbackOrigin, accept string, publicOnly bool) (*http.Response, error) {
 	validate := func(u *url.URL) bool {
-		return websiteMetadataURL(u) && (websiteOrigin(u) == loopbackOrigin || websiteMetadataHost(u.Hostname()))
+		return websiteMetadataURL(u) && (!publicOnly && websiteOrigin(u) == loopbackOrigin || websiteMetadataHost(u.Hostname()))
 	}
 	if !validate(target) {
 		return nil, errors.New("Website metadata target is unavailable")
@@ -194,18 +210,13 @@ func websiteFetch(ctx context.Context, target *url.URL, loopbackOrigin, accept s
 		hostIsDomain := net.ParseIP(host) == nil && strings.Contains(host, ".")
 		for _, ip := range addresses {
 			fakeIP := hostIsDomain && websiteFakeIP.Contains(ip.Unmap())
-			if !publicWebsiteIP(ip) && !fakeIP && (!explicitLoopback || !ip.IsLoopback()) {
+			if !publicWebsiteIP(ip) && (publicOnly || !fakeIP && (!explicitLoopback || !ip.IsLoopback())) {
 				return nil, errors.New("Non-public website metadata address")
 			}
 		}
 		return (&net.Dialer{}).DialContext(ctx, network, net.JoinHostPort(addresses[0].String(), port))
 	}
-	client := &http.Client{Transport: transport, CheckRedirect: func(req *http.Request, via []*http.Request) error {
-		if len(via) > 3 || !validate(req.URL) {
-			return errors.New("Invalid website metadata redirect")
-		}
-		return nil
-	}}
+	client := &http.Client{Transport: transport, CheckRedirect: websiteRedirect(validate, publicOnly)}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
 	if err != nil {
 		return nil, err
@@ -213,6 +224,18 @@ func websiteFetch(ctx context.Context, target *url.URL, loopbackOrigin, accept s
 	request.Header.Set("Accept", accept)
 	request.Header.Set("Accept-Encoding", "identity")
 	return client.Do(request)
+}
+
+func websiteRedirect(validate func(*url.URL) bool, publicOnly bool) func(*http.Request, []*http.Request) error {
+	return func(req *http.Request, via []*http.Request) error {
+		if len(via) > 3 || !validate(req.URL) {
+			return errors.New("Invalid website metadata redirect")
+		}
+		if publicOnly {
+			req.Header.Del("Referer")
+		}
+		return nil
+	}
 }
 
 var genericWebsiteTitle = regexp.MustCompile(`(?i)^(sign in|log in|login|登录|登入|access denied|forbidden|not found|404( not found)?|just a moment\.*|attention required!?|checking your browser)(\s*[|–—-].*)?$`)

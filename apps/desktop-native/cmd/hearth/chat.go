@@ -60,6 +60,12 @@ type chatView struct {
 	messageCopied              map[string]time.Time
 	bubbles                    map[string]*u.MessageBubbleState
 	markdown                   map[string]*chatMarkdownState
+	markdownInteraction        map[string]chatMarkdownInteraction
+	markdownMedia              *chatMarkdownMedia
+	markdownNearby             map[string]chatMarkdownNearby
+	markdownWindow             chatMarkdownWindow
+	markdownFrame              time.Time
+	markdownRow                int
 	timeline                   n.ListState
 	minimap                    chatMinimapState
 	sendAnchor                 string

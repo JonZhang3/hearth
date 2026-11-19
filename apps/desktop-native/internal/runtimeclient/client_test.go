@@ -59,6 +59,65 @@ func TestRuntimeWriteKeepsWaitingAfterDispatchDeadline(t *testing.T) {
 	})
 }
 
+func TestCanceledWorkspacePreviewClosesLateRuntimeGrant(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		requests, input := io.Pipe()
+		output, responses := io.Pipe()
+		defer func() {
+			_ = requests.Close()
+			_ = output.Close()
+			_ = responses.Close()
+		}()
+		client := &Client{input: input, pending: make(map[string]chan reply), stopped: make(chan struct{}), writeGate: make(chan struct{}, 1)}
+		client.writeGate <- struct{}{}
+		defer client.fail(io.EOF)
+		go func() { _ = client.read(output) }()
+		decoder, encoder := json.NewDecoder(requests), json.NewEncoder(responses)
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		done := make(chan error, 1)
+		go func() {
+			var preview contracts.FilePreviewResource
+			done <- client.Request(ctx, contracts.FilePreviewOpenMethod, contracts.FileRequest{
+				WorkspaceID: "workspace", RelativePath: "image.png", OwnerID: "image-owner",
+			}, &preview)
+		}()
+		var open, cancelFrame contracts.Request
+		if err := decoder.Decode(&open); err != nil {
+			t.Fatal(err)
+		}
+		<-ctx.Done()
+		synctest.Wait()
+		select {
+		case err := <-done:
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("opening canceled image returned %v", err)
+			}
+		default:
+			t.Fatal("canceled image still occupies the loading slot")
+		}
+		if err := decoder.Decode(&cancelFrame); err != nil || cancelFrame.Kind != "cancel" || cancelFrame.ID != open.ID {
+			t.Fatalf("Runtime did not receive cancellation for this image: %+v, %v", cancelFrame, err)
+		}
+		const resourceID = "47319b5c-867e-42a5-8d98-72e83ba80eed"
+		if err := encoder.Encode(contracts.Response{Kind: "response", ID: open.ID, OK: true,
+			Result: json.RawMessage(`{"resourceId":"` + resourceID + `"}`)}); err != nil {
+			t.Fatal(err)
+		}
+		var closeFrame contracts.Request
+		if err := decoder.Decode(&closeFrame); err != nil {
+			t.Fatal(err)
+		}
+		inputParams, err := contracts.ParseFileRequest(closeFrame.Method, closeFrame.Params)
+		if err != nil || closeFrame.Method != "files.preview.close" || inputParams.ResourceID != resourceID || inputParams.OwnerID != "image-owner" {
+			t.Fatalf("late image grant was not closed by its owner: %+v, %v", closeFrame, err)
+		}
+		if err := encoder.Encode(contracts.Response{Kind: "response", ID: closeFrame.ID, OK: true}); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
 func TestRuntimeChild(t *testing.T) {
 	if os.Args[len(os.Args)-1] != "runtime-child" {
 		return

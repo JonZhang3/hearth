@@ -10,6 +10,8 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 )
 
+// catalogJSON contains the language mappings and syntax palettes maintained by Native.
+//
 //go:embed catalog.json
 var catalogJSON []byte
 
@@ -26,7 +28,7 @@ var catalog = func() (data struct {
 	return
 }()
 
-// LanguageID uses the same filename and extension precedence as the desktop editor.
+// LanguageID checks the exact filename before the case-insensitive extension.
 func LanguageID(filename string) string {
 	base := path.Base(strings.ReplaceAll(filename, "\\", "/"))
 	if id := catalog.Languages["FILENAMES"][base]; id != "" {
@@ -60,7 +62,7 @@ var tokenKinds = map[string]editor.TokenKind{
 	"inserted": editor.TokenInserted, "deleted": editor.TokenDeleted, "invalid": editor.TokenInvalid,
 }
 
-// ApplySyntax uses the selected Shiki palette at MyGo's token granularity.
+// ApplySyntax applies the selected palette at MyGo's token granularity.
 func ApplySyntax(theme *editor.Theme, name string) {
 	for token, kind := range tokenKinds {
 		style := catalog.Themes[name][token]

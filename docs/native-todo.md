@@ -150,12 +150,12 @@
 
 | 字段 | 当前工作 |
 | --- | --- |
-| 本次请求 | 修复本地终端启动、批量终止重试与服务重启的竞态，并按证据调整底栏验收状态。 |
-| 当前编号 | O-07、O-10、O-11、O-12。 |
-| 当前结果 | 等 PTY 启动结果明确后再关闭。重试停止已核验的同会话任务，旧 Runtime 保留待终止记录。底栏 7 项完成，5 项部分对齐。 |
-| 下一步 | 手动验证 O-07 生产窗口矩阵与 O-10 系统睡眠／唤醒；O-12 的 SSH／WSL 进程终止依赖对应远端 Terminal 执行链。 |
-| 延后 | 既有外部验收继续保留，见 [Provider 验收](native-parity.md#native-provider-account-acceptance)。 |
-| 恢复依据 | [底栏资源面板](native-parity.md#native-resource-panel)；[Native 异步工作台专项](native-parity.md#native-async-workbench)。 |
+| 本次请求 | 修复 Composer 复制多行图片引用定义与 Chat 图片失败后重试。 |
+| 当前编号 | CM-AC-03、CM-AC-04。 |
+| 当前结果 | 多行定义可复制、粘贴并重新解析。失败图片退出可见范围后可重新加载。 |
+| 下一步 | 本轮两项回归已通过自动验证。此前真实窗口和 SSH 复验的边界仍见原记录。 |
+| 延后 | 旧工具迁移的应用更新安装和重启、底栏 O-07 窗口矩阵、O-10 睡眠／唤醒、O-12 SSH／WSL 终止链仍待验收。 |
+| 恢复依据 | [Composer 多行引用复制与 Chat 图片重试](native-parity.md#native-multiline-image-copy-retry)。此前证据见 [Composer 引用定义与目录忽略规则](native-parity.md#native-composer-definition-directory-globstar)。 |
 
 
 
@@ -716,6 +716,9 @@ O 系列验收包含 V-08、X-08／X-09 对应服务；服务完成不自动勾�
   - 2026-11-09 核查：命令新建表单与 SQLite 保存已接通；项目命令列表、已有命令完整编辑／删除和运行未齐。
 - [ ] X-02 **部分对齐** — 命令自动发现、搜索、预览、批量添加和去重。
   - 2026-11-09 核查：`script_discovery.go`／`script_editor.go` 已接发现／搜索／预览／添加；完整列表发布、批量及全部 ecosystem 验收未齐。
+  - [x] X-02-AC-01：在任一本地 Workspace 发起扫描时，按原生态规则生成可筛选、可保存的候选，保留 cwd、候选 ID、平台参数、来源、去重和提示。
+  - [x] X-02-AC-02：配置错误、超限、越界和取消有界；工作区配置仅作为数据读取，不执行任务或项目代码。
+  - [x] X-02-AC-03：SSH Workspace 通过 Relay 在目标主机扫描；Native Runtime 与 Relay 使用同一 Go 实现，构建与运行均无需发现功能的 JS 产物。
 - [ ] X-03 **未实现** — 指定 Workspace 执行／停止命令，Terminal 接入、运行状态和并发归属。
   - 2026-11-09 核查：没有本项对应的生产入口与完整运行服务；契约或测试用依赖不算实现。
 - [ ] X-04 **未实现** — GitHub 授权／取消／轮询／断开、启停、身份和连接错误状态。
@@ -1069,6 +1072,8 @@ O 系列验收包含 V-08、X-08／X-09 对应服务；服务完成不自动勾�
   - 2026-11-09 核查：`apps/desktop-native/cmd/hearth/chat_timeline.go`：基础 payload／输出；结构化 ToolResult／Diff 未齐。
 
 ## 6. 完成记录
+
+2026-11-19：Native X-02 的命令发现引擎迁移至 Go。候选对照、本地 Runtime 和 Relay 接线通过验证。证据见 [Native 命令自动发现 Go 迁移](native-parity.md#native-script-discovery-go)。
 
 2026-11-11：修复工作台和设置页面主内容顶部的窗口拖动／系统双击，含8px上沿、无项目状态及折叠侧栏控件避让。对应 [窗口标题区域证据](native-parity.md#native-window-header-2026-11-11)。只记录本次缺陷，不连带勾选 S-01／A-01 整项。
 

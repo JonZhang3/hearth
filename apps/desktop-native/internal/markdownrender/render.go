@@ -4,6 +4,7 @@ package markdownrender
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	_ "embed"
 	"errors"
 	"io"
@@ -68,8 +69,15 @@ func (e *engine) initialize() error {
 }
 
 func (e *engine) svg(args ...any) (string, error) {
+	return e.svgContext(context.Background(), args...)
+}
+
+func (e *engine) svgContext(ctx context.Context, args ...any) (string, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	if e.runtime == nil && e.initErr == nil {
 		e.initErr = e.initialize()
 	}
@@ -80,16 +88,21 @@ func (e *engine) svg(args ...any) (string, error) {
 	for i, arg := range args {
 		values[i] = e.runtime.ToValue(arg)
 	}
+	runCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
 	finished := make(chan struct{})
-	timer := time.AfterFunc(3*time.Second, func() {
-		e.runtime.Interrupt("rendering timed out")
+	stop := context.AfterFunc(runCtx, func() {
+		e.runtime.Interrupt(runCtx.Err())
 		close(finished)
 	})
 	value, err := e.render(goja.Undefined(), values...)
-	if !timer.Stop() {
+	if !stop() {
 		<-finished
 	}
 	e.runtime.ClearInterrupt()
+	if runCtx.Err() != nil {
+		return "", runCtx.Err()
+	}
 	if err != nil {
 		return "", err
 	}
@@ -98,9 +111,4 @@ func (e *engine) svg(args ...any) (string, error) {
 		return "", errors.New("rendered figure exceeds size limit")
 	}
 	return svg, nil
-}
-
-// mathSVG renders TeX in the requested baseline or display style.
-func mathSVG(source string, display bool) (string, error) {
-	return mathEngine.svg(source, display)
 }

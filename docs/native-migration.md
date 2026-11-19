@@ -2265,7 +2265,7 @@ OS credential prompts and real-model question responses remain outstanding.
 
 ### Real application entry and local project flow (2026-11-07)
 
-Use `node apps/desktop-native/scripts/dev.cjs --data-root /absolute/profile` to build
+Use `go run ./apps/desktop-native/scripts dev --data-root /absolute/profile` to build
 and run the native application plus Go Runtime. This entry now owns real project
 mutation, SQLite data and application navigation. The manual component inspector
 remains a separate entry. The launcher stores its explicit development profile in
