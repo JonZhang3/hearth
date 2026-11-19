@@ -3,8 +3,10 @@ package runtime
 import (
 	"context"
 	"errors"
-	c "github.com/JonZhang3/hearth/internal/contracts"
+	"maps"
 	"sync"
+
+	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
 // RemoteProjectRemoval owns remote inspection and unbinding on the SSH host.
@@ -21,7 +23,49 @@ type WorkspaceResources struct {
 	executions map[string]map[string]string
 	files      map[string]map[string]func(context.Context) error
 	navigation map[string]map[string]string
+	processes  map[uint64]*workspaceProcess
+	processSeq uint64
 	remote     RemoteProjectRemoval
+}
+
+type workspaceProcess struct {
+	workspace, kind, label string
+	sequence               uint64
+	pid                    func() int
+}
+
+// observeProcess records a local process until its owner releases it. PTYs can
+// provide their PID once the underlying process starts after attach.
+func (r *WorkspaceResources) observeProcess(workspace, kind, label string, pid func() int) func() {
+	if r == nil || workspace == "" {
+		return func() {}
+	}
+	r.mu.Lock()
+	if r.processes == nil {
+		r.processes = make(map[uint64]*workspaceProcess)
+	}
+	r.processSeq++
+	sequence := r.processSeq
+	r.processes[sequence] = &workspaceProcess{workspace: workspace, kind: kind, label: label, sequence: sequence, pid: pid}
+	r.mu.Unlock()
+	return func() {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		delete(r.processes, sequence)
+	}
+}
+
+func (r *WorkspaceResources) processRoots() map[int]*workspaceProcess {
+	r.mu.Lock()
+	registrations := maps.Clone(r.processes)
+	r.mu.Unlock()
+	roots := make(map[int]*workspaceProcess, len(registrations))
+	for _, owner := range registrations {
+		if pid := owner.pid(); pid > 0 && (roots[pid] == nil || roots[pid].sequence < owner.sequence) {
+			roots[pid] = owner
+		}
+	}
+	return roots
 }
 
 func NewWorkspaceResources() *WorkspaceResources {

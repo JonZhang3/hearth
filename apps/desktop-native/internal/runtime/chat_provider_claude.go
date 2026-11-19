@@ -32,6 +32,7 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 	if err != nil {
 		return err
 	}
+	defer p.service.resources.observeProcess(p.thread.WorkspaceID, "chat", p.thread.Title, func() int { return cmd.Process.Pid })()
 	defer func() { cancel(); _ = in.Close(); _ = cmd.Wait() }()
 	var writeMu sync.Mutex
 	send := func(message map[string]any) error {

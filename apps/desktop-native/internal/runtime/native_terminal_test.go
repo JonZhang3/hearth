@@ -12,12 +12,46 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/JonZhang3/hearth/internal/core"
 )
+
+type terminalLaunchFixture struct {
+	pid  atomic.Int64
+	done chan struct{}
+}
+
+func (f *terminalLaunchFixture) ProcessID() int        { return int(f.pid.Load()) }
+func (f *terminalLaunchFixture) Done() <-chan struct{} { return f.done }
+
+func TestNativeTerminalRetirementWaitsForLaunchOutcome(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		term := &terminalLaunchFixture{done: make(chan struct{})}
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		if pid, err := awaitTerminalLaunch(ctx, term); pid != 0 || !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("unresolved launch was treated as no process: pid=%d err=%v", pid, err)
+		}
+		go func() {
+			time.Sleep(50 * time.Millisecond)
+			term.pid.Store(123)
+			close(term.done)
+		}()
+		if pid, err := awaitTerminalLaunch(t.Context(), term); pid != 123 || err != nil {
+			t.Fatalf("retirement lost a process recorded during launch: pid=%d err=%v", pid, err)
+		}
+		failed := &terminalLaunchFixture{done: make(chan struct{})}
+		close(failed.done)
+		if pid, err := awaitTerminalLaunch(t.Context(), failed); pid != 0 || err != nil {
+			t.Fatalf("failed launch was not confirmed: pid=%d err=%v", pid, err)
+		}
+	})
+}
 
 func TestNativeTerminalLinkDoesNotOpenUnsafeTargets(t *testing.T) {
 	dir := t.TempDir()
@@ -234,6 +268,9 @@ exec /bin/sleep 60
 			time.Sleep(10 * time.Millisecond)
 		}
 		pid := pane.term.ProcessID()
+		if owner := resources.processRoots()[pid]; owner == nil || owner.workspace != session.WorkspaceID {
+			t.Fatalf("PTY started after attach without a Workspace owner for resource usage: pid %d, owner %+v", pid, owner)
+		}
 		title := "Conversation in " + id
 		sessionFile := filepath.Join(dir, ".pi", "agent", "sessions", id+".jsonl")
 		if err := os.MkdirAll(filepath.Dir(sessionFile), 0700); err != nil {
@@ -533,4 +570,113 @@ func TestNativeTerminalResumeUsesExactProviderSession(t *testing.T) {
 			t.Fatal("Pi recovery accepted a transcript from another session")
 		}
 	})
+}
+
+func TestNativeTerminalBatchPersistsOnlyConfirmedRetirements(t *testing.T) {
+	store, _ := sqliteFixture(t)
+	seedSQLiteWorkspaces(t, store, "batch-workspace")
+	const created = "2026-01-01T00:00:00.000Z"
+	project := t.TempDir()
+	binding, err := json.Marshal(c.ProjectHostBinding{
+		ID: "binding", ProjectID: "project", Host: c.ExecutionHost{Kind: "local"},
+		RootPath: project, VCS: "git", State: "ready", PathFlavor: "posix", CreatedAt: created, UpdatedAt: created,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqliteExec(t, store, "UPDATE project_host_bindings SET snapshot_json=?,root_path=? WHERE id='binding'", string(binding), project)
+	session, err := core.CreateWorkspaceSession("batch-workspace")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"local", "wsl", "stopping"} {
+		kind := "local"
+		if id == "wsl" {
+			kind = "wsl"
+		}
+		tab := &c.TerminalTab{
+			WorkspaceTabBase: c.WorkspaceTabBase{ID: id, Kind: "terminal", Title: id, Status: "ready", CreatedAt: created},
+			ActivePaneID:     id, Layout: c.TerminalLayoutNode{Kind: "leaf", PaneID: id},
+			Panes: []c.TerminalPaneConfig{{ID: id, Target: c.TerminalExecutionTarget{Kind: kind, Distro: "Fixture"}, Cwd: c.TerminalCwd{Kind: "workspace"}, CreatedAt: created}},
+		}
+		session, err = core.InsertWorkspaceTab(session, tab, session.FocusedGroupID)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	file := &c.FileTab{
+		WorkspaceTabBase: c.WorkspaceTabBase{ID: "file", Kind: "file", Title: "File", Status: "ready", CreatedAt: created},
+		WorkspaceID:      session.WorkspaceID, RelativePath: "notes.md", ViewMode: "source",
+	}
+	session, err = core.InsertWorkspaceTab(session, file, session.FocusedGroupID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveWorkspaceSessions([]*c.WorkspaceSession{session}); err != nil {
+		t.Fatal(err)
+	}
+	snapshots, err := NewSessionSnapshotStore(store, func(err error) { t.Error(err) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := snapshots.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	service := NewNativeTerminalService(store, snapshots, &RetiredTerminalTabs{})
+	defer service.Close()
+	exit := make(chan struct{})
+	defer func() {
+		select {
+		case <-exit:
+		default:
+			close(exit)
+		}
+	}()
+	waiting := nativeTerminalKey{workspace: session.WorkspaceID, tab: "stopping"}
+	service.stopping = map[nativeTerminalKey]*terminalRetirement{waiting: {exits: []terminalExit{{
+		done: exit, live: true, provider: "codex", account: "managed",
+	}}}}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
+	result, err := service.closeTerminalInventory(ctx)
+	cancel()
+	if err != nil || result.PersistencePending || result.RemainingTabs != 2 || result.ExitedSessions != 0 ||
+		len(result.ClosedTabs) != 1 || result.ClosedTabs[0].TabID != "local" {
+		t.Fatalf("batch reported an unsupported, inactive, or unconfirmed terminal as exited: %+v %v", result, err)
+	}
+	saved, err := store.GetWorkspaceSession(session.WorkspaceID)
+	if err != nil || len(saved.Tabs) != 3 || saved.Tabs[0].TabIdentity().ID != "wsl" || saved.Tabs[1].TabIdentity().ID != "stopping" || saved.Tabs[2].TabIdentity().ID != "file" {
+		t.Fatalf("batch did not preserve the other tab owners: %+v %v", saved, err)
+	}
+	if err := service.attach(t.Context(), nativeTerminalKey{workspace: session.WorkspaceID, tab: "stopping", pane: "stopping"}, "retry", nil); err == nil {
+		t.Fatal("reattach launched another PTY before the previous process stopped")
+	}
+	var blocked *c.RuntimeError
+	if err := service.CheckRestart(); !errors.As(err, &blocked) || blocked.Code != "TERMINAL_RESTART_BLOCKED" {
+		t.Fatalf("restart could discard a live terminal's retirement record: %v", err)
+	}
+	ctx, cancel = context.WithTimeout(t.Context(), 10*time.Millisecond)
+	defer cancel()
+	if err := service.closeAccountTerminals(ctx, "other-provider", "managed"); err != nil {
+		t.Fatal("a pending terminal blocked removal of a different Provider's account", err)
+	}
+	if err := service.closeAccountTerminals(ctx, "codex", "other-account"); err != nil {
+		t.Fatal("a pending terminal blocked removal of another account", err)
+	}
+	if err := service.closeAccountTerminals(ctx, "codex", "managed"); err == nil {
+		t.Fatal("Provider cleanup could proceed while its PTY was still stopping")
+	}
+	close(exit)
+	retry, err := service.terminateAllTerminals(t.Context())
+	if err != nil || retry.RemainingTabs != 1 || retry.ExitedSessions != 1 || len(retry.ClosedTabs) != 1 || retry.ClosedTabs[0].TabID != "stopping" {
+		t.Fatalf("retry lost the pending terminal or attributed the wrong closed tab: %+v %v", retry, err)
+	}
+	if err := service.CheckRestart(); err != nil {
+		t.Fatalf("confirmed retirement should allow restart: %v", err)
+	}
+	retry, err = service.terminateAllTerminals(t.Context())
+	if err != nil || retry.RemainingTabs != 1 || len(retry.ClosedTabs) != 0 {
+		t.Fatalf("retry treated a retired tab as live: %+v %v", retry, err)
+	}
 }

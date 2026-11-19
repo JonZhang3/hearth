@@ -23,6 +23,7 @@ type fileAutoSaveState struct {
 	nextWorkspace     string
 	nextSidebarChat   *c.WorkspaceAgentSummary
 	pendingNavigation func()
+	restartDeferred   bool
 }
 
 func (d *desktop) updateFileAutoSave() {
@@ -42,6 +43,15 @@ func (d *desktop) updateFileAutoSave() {
 		d.autoSaveFile(s.focused)
 	}
 	s.focused, s.rendered = s.rendered, nil
+	if s.restartDeferred && !d.resourceRestartActive() && !d.runtimeRecoveryPending && !d.runtimeRecovering {
+		s.restartDeferred = false
+		for _, view := range d.explorer.files {
+			if view.autoSavePending && !view.saving {
+				view.autoSavePending = false
+				d.autoSaveFile(view)
+			}
+		}
+	}
 	if !s.busy && !d.runtimeRecovering && s.nextSidebarChat != nil {
 		item := s.nextSidebarChat
 		s.nextSidebarChat = nil
@@ -92,6 +102,11 @@ func (d *desktop) autoSaveFile(v *fileView) {
 		v.autoSavePending = true
 		return
 	}
+	if d.resourceRestartActive() {
+		v.autoSavePending = true
+		d.explorer.autoSave.restartDeferred = true
+		return
+	}
 	d.saveFile(d.latestFileTab(v.tab), v)
 }
 
@@ -109,7 +124,7 @@ func (d *desktop) latestFileTab(tab *c.FileTab) *c.FileTab {
 // Save All includes durable drafts from Workspaces that have no mounted editor.
 func (d *desktop) saveAllFiles() {
 	s := &d.explorer.autoSave
-	if s.busy || d.fileClose.pending || d.fileClose.open || d.explorer.closing {
+	if d.resourceRestartActive() || s.busy || d.fileClose.pending || d.fileClose.open || d.explorer.closing {
 		return
 	}
 	s.busy = true

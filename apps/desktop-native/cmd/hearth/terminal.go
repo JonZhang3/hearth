@@ -228,7 +228,7 @@ func (s *terminalStream) Close() error {
 }
 
 func (d *desktop) canCreateTerminal() bool {
-	return !d.terminalShutdownStarted && !d.terminalShutdownDone && d.terminalWorkspaceAvailable()
+	return !d.resourceUsage.action.busy && !d.terminalShutdownStarted && !d.terminalShutdownDone && d.terminalWorkspaceAvailable()
 }
 
 func (d *desktop) terminalWorkspaceAvailable() bool {
@@ -309,7 +309,7 @@ func (d *desktop) terminalContent(ctx *n.Context, workspace string, tab *c.Termi
 	}
 	view := d.terminals[tab.ID]
 	if view == nil {
-		if d.terminalShutdownStarted || d.terminalShutdownDone {
+		if d.terminalShutdownStarted || d.terminalShutdownDone || d.resourceRestartActive() {
 			return
 		}
 		view = &desktopTerminal{workspaceID: workspace, tab: tab}
@@ -537,7 +537,7 @@ func (s *terminalCloseState) awaiting(target workspaceTabTarget) bool {
 
 func (d *desktop) terminalCloseDialog(ctx *n.Context) {
 	state := &d.terminalClose
-	for !d.settings.open && !state.open && len(state.queue) > 0 {
+	for !d.settings.open && !d.resourceUsage.action.open && !state.open && len(state.queue) > 0 {
 		next := state.queue[0]
 		state.queue = slices.Delete(state.queue, 0, 1)
 		if len(next.targets) > 0 || d.terminalTab(next.workspaceID, next.tabID) != nil {

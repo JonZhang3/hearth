@@ -244,7 +244,7 @@ func (d *desktop) updateSidebarProviders(entries []c.ProviderSettingsEntry) {
 
 func (d *desktop) maintainProviders(entries []c.ProviderSettingsEntry, action, methodID string) {
 	s, tr := &d.sidebarProviders, d.tr
-	if s.updating {
+	if s.updating || d.resourceRestartActive() {
 		return
 	}
 	s.updating = true

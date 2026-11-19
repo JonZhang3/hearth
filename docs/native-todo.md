@@ -74,7 +74,7 @@
 | P — 项目管理 | 0 | 12 | 0 | 本地添加、克隆、新建、菜单、图标、命令表单、SSH 绑定及移除已接线；克隆／新建业务条件通过，完整 UI／交互／动画验收仍分项保留。 |
 | W — Workspace | 0 | 8 | 3 | 激活、标题选择、部分恢复可用；创建／移除／详情不完整。 |
 | S — 工作台与标签 | 0 | 6 | 8 | 左侧栏和 Chat 标签可用；右侧工具、分栏和多窗口未接通。 |
-| O — Bottom bar | 0 | 3 | 9 | **Bottom bar 整体未挂载**；仅进程采样／管理有底层实现。 |
+| O — Bottom bar | 0 | 3 | 9 | 历史核查时全局底栏尚未挂载；当前状态见 [O 系列复核](#o-bottom-bar)。 |
 | R — 资源创建与关闭 | 0 | 3 | 2 | 只接通 Chat；其他资源尚无真实创建内容。 |
 | C — Chat | 0 | 14 | 7 | 仅本地 Codex 主链和部分交互；分叉／历史导入／子 Agent／详情等缺失。 |
 | E — Composer | 0 | 5 | 6 | 仍是文本 Composer 加部分配置控件；富编辑／引用／附件／Slash 未实现。 |
@@ -150,12 +150,12 @@
 
 | 字段 | 当前工作 |
 | --- | --- |
-| 本次请求 | 对齐 Electron 异步交互，修复 Native 常驻区域在后台操作期间闪烁。 |
-| 当前编号 | S-01（工作台）／W-01（导航）／W-07（侧栏）／R-01～R-05（资源生命周期）的专项回归。 |
-| 当前结果 | 已移除常驻界面的全局 busy 联动并按 Workspace 串行写入。专项优化覆盖文件关闭锁、导航回退、Terminal 链接与退役、Runtime 恢复及新旧通知兼容。最新回归覆盖文件路径变更排他、创建工作树与通知的导航优先级，以及侧栏选中状态复用。 |
-| 下一步 | 按仓库验收协议保留两端主窗口手动视觉与交互复验，详见专项证据。 |
+| 本次请求 | 修复本地终端启动、批量终止重试与服务重启的竞态，并按证据调整底栏验收状态。 |
+| 当前编号 | O-07、O-10、O-11、O-12。 |
+| 当前结果 | 等 PTY 启动结果明确后再关闭。重试停止已核验的同会话任务，旧 Runtime 保留待终止记录。底栏 7 项完成，5 项部分对齐。 |
+| 下一步 | 手动验证 O-07 生产窗口矩阵与 O-10 系统睡眠／唤醒；O-12 的 SSH／WSL 进程终止依赖对应远端 Terminal 执行链。 |
 | 延后 | 既有外部验收继续保留，见 [Provider 验收](native-parity.md#native-provider-account-acceptance)。 |
-| 恢复依据 | [Native 异步工作台专项](native-parity.md#native-async-workbench)。 |
+| 恢复依据 | [底栏资源面板](native-parity.md#native-resource-panel)；[Native 异步工作台专项](native-parity.md#native-async-workbench)。 |
 
 
 
@@ -286,14 +286,18 @@
 - [ ] S-14 **未实现** — 工作台 ↔ 设置／GitHub Tasks 覆盖层切换：保留底下资源实例、滚动、焦点与恢复状态，不把隐藏层留为可交互。
   - 2026-11-09 核查：生产工作台尚无本项完整入口／对应模块；基础契约、保留的 session 字段或未挂载组件不算实现。
 
+<a id="o-bottom-bar"></a>
+
 ### O — 全局 Bottom bar（独立验收，不藏在“状态栏”总项里）
 
 原实现：[全局 footer](../apps/desktop/src/renderer/features/shell/workspace-shell.tsx)、[账号额度](../apps/desktop/src/renderer/features/shell/provider-account-usage-status.tsx)、[资源监控](../apps/desktop/src/renderer/features/resources/resource-usage-status.tsx)、[资源动作](../apps/desktop/src/renderer/features/resources/resource-management-actions.tsx)、[轮询策略](../apps/desktop/src/renderer/features/resources/use-resource-usage.ts)。
 
-当前全局 footer 实际挂载 `ProviderAccountUsageStatus` 与 `ResourceUsageStatus`。`SourceControlStatusBar` 挂在 Chat 详情面板中，不能因文件名把它算作全局 bottom bar。资源菜单中的 restart 对应 **Runtime 重启**，不是退出并重启整个应用。
+Electron 全局 footer 挂载 `ProviderAccountUsageStatus` 与 `ResourceUsageStatus`；Electron 的 `SourceControlStatusBar` 位于 Chat 详情面板。资源菜单的重启动作为 Runtime 重启。
+
+2026-11-19 更新：9 项完成、3 项部分对齐。见[底栏资源面板证据](native-parity.md#native-resource-panel)。
 
 - [ ] O-01 **部分对齐** — Bottom bar 布局：原 footer 高度／位置、左右伸缩、两块内容顺序、窄窗口溢出、主题／字号／语言与窗口缩放。
-  - 2026-11-18：工作台全局底栏已挂载账号额度，完整双区布局和全尺寸矩阵待验收。
+  - 资源摘要已挂载在底栏最右，Source Control 保留在摘要左侧。额度按底栏实际分配宽度切换，窄时 Source Control 收为图标。完整实窗矩阵待手动核对。
 - [x] O-02 **完成** — 额度摘要：只显示原支持且启用的 Codex／Claude，匹配当前账号；Provider 图标、额度条、剩余百分比、会话／周限制、颜色和倒计时。
   - 底栏按启用的 Codex／Claude 和当前账号读取快照，使用 Provider 图标、进度或紧凑摘要、阈值和重置倒计时。见[额度证据](native-parity.md#native-provider-account-acceptance)。
 - [x] O-03 **完成** — 额度详情弹层：各 Provider／账号详情、圆形／条形额度、账号标识与邮箱遮罩、重置时间、不可用／空数据、滚动和打开／关闭焦点。
@@ -304,18 +308,29 @@
   - 单账号／全部刷新、打开节流、进行中／失败反馈和倒计时已接入；快照按账号与时间隔离，Runtime 拒绝已失去归属的结果。见[额度证据](native-parity.md#native-provider-account-acceptance)。
 - [ ] O-06 **部分对齐** — Codex reset credits：数量、有效期、详情不可用、使用确认／取消、进行中、防重复、拒绝原因、执行结果和额度更新。
   - 兑换结果、请求重放已用隔离传输验证；正式路径在无可重置额度或无券时仍显示成功通知，与原应用的警告语义不同。真实兑换未执行。见[账号额度记录](native-parity.md#native-provider-account-acceptance)。
-- [ ] O-07 **部分对齐** — 资源摘要：应用／共享进程及各 Workspace 的 CPU／内存汇总、单位／精度、缺失值、异常提示和 Tooltip。
-  - 2026-11-09 核查：仅底层：`internal/runtime/processes/` 有 OS 进程身份和 CPU／内存采样；footer Status 回调为空，汇总和 Tooltip 未挂载。
-- [ ] O-08 **未实现** — 资源详情树：Project → Workspace → 资源来源与共享应用进程分组、展开／折叠、当前 Workspace 标记、表头、滚动和数字对齐。
-  - 2026-11-09 核查：Bottom bar 未挂载；没有本项对应的完整采集／刷新服务与生产 UI 接线。仅 DTO／缓存字段不算实现。
-- [ ] O-09 **未实现** — 资源 loading／empty／ready／stale／unavailable 状态；保留旧快照但明确过期，不把采集失败显示成零占用。
-  - 2026-11-09 核查：Bottom bar 未挂载；没有本项对应的完整采集／刷新服务与生产 UI 接线。仅 DTO／缓存字段不算实现。
-- [ ] O-10 **未实现** — 资源刷新生命周期：展开／收起轮询频率、隐藏暂停、恢复／唤醒刷新、去重、过期响应隔离、Runtime 重启后丢弃旧快照。
-  - 2026-11-09 核查：Bottom bar 未挂载；没有本项对应的完整采集／刷新服务与生产 UI 接线。仅 DTO／缓存字段不算实现。
-- [ ] O-11 **部分对齐** — 资源菜单重启 Runtime：确认／取消、flush、进程归属检查、重新 ready、失败恢复、重订阅和界面反馈；不误结束别的实例。
-  - 2026-11-09 核查：仅底层：`runtimeclient/restart.go` 有监督重启、flush、归属和超时检查；生产入口未接重启菜单与替换连接流程。
+- [ ] O-07 **部分对齐** — 资源摘要：应用／共享进程及各 Workspace 的 CPU／内存汇总、单位／精度、缺失值及异常提示。
+  - 正式工作台通过 `resources.getSnapshot` 读取各组及全局汇总，显示 CPU／内存和未知或异常状态。按用户确认移除摘要的说明 Tooltip。见[右侧资源摘要证据](native-parity.md#native-resource-summary)。
+  - O-07-AC-01：在多个 Workspace 启动本地 Terminal／Chat，按实际归属汇总应用、共享及 Workspace 指标。覆盖嵌套进程、重复或复用 PID、脱离父进程、退出、无活动 Workspace 和远端隔离。
+  - O-07-AC-02：验证首次和正常采样、真实零值、缺失值、单位精度、多核 CPU、失败重试与恢复、并发采样、隐藏／唤醒及 Runtime 换代。
+  - O-07-AC-03：生产工作台从受管 Runtime 显示全局摘要，额度和 Source Control 操作仍可用。手动覆盖最小窗口、侧栏拖动、字号、主题和语言。
+  - 已完成隔离 Runtime 的 PTY／Chat 采样与离屏布局验证，O-07-AC-03 的生产窗口矩阵待验证。
+- [x] O-08 **完成** — 资源详情树：Project → Workspace → 资源来源与共享应用进程分组、展开／折叠、当前 Workspace 标记、表头、滚动和数字对齐。
+  - 底栏点开 Project／Workspace／来源和 Hearth 应用分组。支持展开折叠、当前标记及滚动表头。Hearth 只显示主进程和其他，独占 CEF renderer 计入 Workspace 的 Browser 行。
+  - O-08-AC-01：点击底栏打开完整资源树，当前 Workspace 默认展开。项目、Workspace 及应用分组可折叠，来源和共享行显示一致的 CPU／内存列。刷新与切换 Workspace 后折叠状态按原版恢复。
+  - O-08-AC-02：Hearth 显示主进程与其他。CEF renderer 仅归属一个 Workspace 时计入该 Workspace 的 Browser 行；跨 Workspace、无归属及公共 CEF 进程计入其他。覆盖导航换进程、关页、崩溃恢复和 PID 复用，分组变动不重复统计。
+- [x] O-09 **完成** — 资源 loading／empty／ready／stale／unavailable 状态；保留旧快照但明确过期，不把采集失败显示成零占用。
+  - 详情显示加载、空态和不可用提示，陈旧快照保留最后成功的树和数值。
+  - O-09-AC-01：首采样、无数据、成功、失败和恢复期间，面板分别显示适用状态。失败保留最后成功数据并标为陈旧，首次失败显示不可用。
+- [ ] O-10 **部分对齐** — 资源刷新生命周期：展开／收起轮询频率、隐藏暂停、恢复／唤醒刷新、去重、过期响应隔离、Runtime 重启后丢弃旧快照。
+  - 展开按 2 秒轮询，收起按 5 秒轮询；沿用隐藏暂停、唤醒刷新、采样合并和 Runtime 换代隔离。采样缓存同时检查墙钟和单调时钟。
+  - O-10-AC-01：打开 2 秒、关闭 5 秒刷新；隐藏停采、恢复立即刷新，重叠采样合并。Runtime 换代后清空快照并忽略旧响应。
+  - 已验证请求合并、Runtime 换代和过期缓存拒绝。真实系统睡眠与唤醒待验证。
+- [x] O-11 **完成** — 资源菜单重启 Runtime：确认／取消、flush、进程归属检查、重新 ready、失败恢复、重订阅和界面反馈；不误结束别的实例。
+  - 菜单确认后先 flush 恢复草稿和会话，再重启受管 Runtime、等待新连接 ready 并恢复订阅。flush 失败或超时时保留旧进程，可重试。
+  - O-11-AC-01：取消不影响进程，确认后持久化快照并停止受管 Runtime，验证进程归属、等待新实例 ready 和重新订阅，并显示成功或可重试错误。
 - [ ] O-12 **部分对齐** — 资源菜单终止全部终端：确认／取消、进行中、成功／部分失败、剩余数量、更新 closedTabs 和保留其他资源。
-  - 2026-11-09 核查：仅底层：资源管理队列／进程归属及相关请求契约已有实现；没有生产 Terminal 和 Bottom bar 菜单，完整批量终止未接通。
+  - 底栏确认后终止本地 Terminal 的当前库存，报告成功会话数及剩余标签数，按 closedTabs 更新标签并持久化。未确认退出的标签保留并计入剩余，可重试。非本机标签同样计入剩余；SSH 执行链见 T-09。
+  - O-12-AC-01：取消不改变 Terminal，确认后按当时的库存终止，按结果更新已关闭标签及剩余数量。部分失败可重试，保留其他类型的标签与状态。
 
 O 系列验收包含 V-08、X-08／X-09 对应服务；服务完成不自动勾选 Bottom bar，Bottom bar 外观完成也不自动勾选服务。
 
@@ -712,7 +727,7 @@ O 系列验收包含 V-08、X-08／X-09 对应服务；服务完成不自动勾�
 - [ ] X-07 **未实现** — 模拟器标签与 Chat 关联，切换／关闭／恢复后的资源所有权。
   - 2026-11-09 核查：没有本项对应的生产入口与完整运行服务；契约或测试用依赖不算实现。
 - [ ] X-08 **部分对齐** — CPU／内存／进程资源快照、状态栏与详情展示及刷新生命周期。
-  - 2026-11-09 核查：仅底层：进程采样／身份及管理所有权存在；没有挂载 CPU／内存摘要、详情和轮询 UI。
+  - 共享与 Workspace 汇总、来源分组、状态和展开刷新已接通。业务验证见 O-07～O-10。
 - [ ] X-09 **部分对齐** — 资源管理中的终端关闭／终止全部等动作、确认和已终止标签恢复。
   - 2026-11-09 核查：仅底层：资源管理队列／请求和关闭数据保留已有实现；没有生产 Terminal 关闭／批量终止／恢复 UI。
 
@@ -1065,6 +1080,7 @@ O 系列验收包含 V-08、X-08／X-09 对应服务；服务完成不自动勾�
 
 | 编号 | 完成日期 | 原实现与 native 实现 | Native 验证 | 自动检查／证据 | 必需差异 |
 | --- | --- | --- | --- | --- | --- |
+| O-08／O-09／O-11 | 2026-11-19 | 底栏详情树、状态与受管 Runtime 重启 | 离屏交互、本地隔离 Runtime 与受管子进程验证 | [底栏资源面板](native-parity.md#native-resource-panel) | 真实窗口操作待手动核对 |
 | S-08／S-12 | 2026-11-18 | 工具区状态、溢出动作与侧栏更新提醒 | 核对正式入口与跟随焦点代码，沿用既有 Native 操作 | [工具区](native-parity.md#native-sidebar-terminal-browser)及[更新](native-parity.md#native-provider-history-acceptance) | 无已知实现差异 |
 | O-02～O-05／V-07／V-09 | 2026-11-18 | 额度摘要、详情、切换、刷新；账号与安装维护 | 正式接线、隔离 Runtime、账号和安装回归 | [Provider 验收](native-parity.md#native-provider-account-acceptance) | O-06 真实兑换单独保留 |
 | V-01 | 2026-11-18 | Registry、探测、缓存和模型刷新 | 四种 CLI 探测与过期结果守卫 | [智能体设置](native-parity.md#native-agent-settings-parity) | 无已知实现差异 |

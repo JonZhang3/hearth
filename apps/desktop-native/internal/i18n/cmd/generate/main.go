@@ -37,6 +37,23 @@ var sshHostTrustCopy = map[string][2]string{
 	"ja":    {"接続前に、下のフィンガープリントが一致することをサーバー管理者に確認してください。", "ホストのフィンガープリント"},
 }
 
+// Resource restart copy describes the native service and the effect on open work.
+var localServiceRestartCopy = map[string]struct{ label, title, description, success string }{
+	"en":    {"Restart local service", "Restart the local service?", "The app window stays open. Running terminal tasks and conversations will stop. Your projects and chat history are kept.", "Local service restarted."},
+	"zh-CN": {"重启本地服务", "重启本地服务？", "应用窗口会保持打开。正在运行的终端任务和对话会停止，项目和聊天记录会保留。", "本地服务已重启。"},
+	"zh-TW": {"重新啟動本機服務", "要重新啟動本機服務嗎？", "應用程式視窗會保持開啟。正在執行的終端機工作和對話會停止，專案和聊天記錄會保留。", "本機服務已重新啟動。"},
+	"zh-HK": {"重新啟動本機服務", "要重新啟動本機服務嗎？", "應用程式視窗會保持開啟。正在執行的終端機工作和對話會停止，專案和聊天記錄會保留。", "本機服務已重新啟動。"},
+	"ja":    {"ローカルサービスを再起動", "ローカルサービスを再起動しますか？", "アプリのウィンドウは開いたままです。実行中のターミナルタスクと会話は停止し、プロジェクトとチャット履歴は保持されます。", "ローカルサービスを再起動しました。"},
+}
+
+var restartTerminalPendingCopy = map[string]string{
+	"en":    "A terminal is still starting or stopping. Wait for it to start, or retry stopping it before restarting the service.",
+	"zh-CN": "有终端正在启动或尚未停止。请等终端启动完成，或重试终止终端后再重启服务。",
+	"zh-TW": "有終端機正在啟動或尚未停止。請等終端機啟動完成，或重試終止終端機後再重新啟動服務。",
+	"zh-HK": "有終端機正在啟動或尚未停止。請等終端機啟動完成，或重試終止終端機後再重新啟動服務。",
+	"ja":    "起動中または停止が完了していないターミナルがあります。起動が完了するまで待つか、停止をやり直してからサービスを再起動してください。",
+}
+
 func main() {
 	source := flag.String("source", "../../../desktop/src/i18n/locales", "Reference catalogs")
 	output := flag.String("out", "catalogs", "Generated catalogs")
@@ -76,6 +93,12 @@ func main() {
 		trustCopy := sshHostTrustCopy[locale]
 		native["ssh.trustDescription"] = trustCopy[0]
 		native["ssh.hostFingerprint"] = trustCopy[1]
+		restartCopy := localServiceRestartCopy[locale]
+		native["resources.actions.restart"] = restartCopy.label
+		native["resources.actions.restartTitle"] = restartCopy.title
+		native["resources.actions.restartDescription"] = restartCopy.description
+		native["resources.actions.restarted"] = restartCopy.success
+		native["resources.actions.restartTerminalPending"] = restartTerminalPendingCopy[locale]
 		for key, message := range native {
 			if _, err := i18n.ParseMessage(message); err != nil {
 				panic(fmt.Sprintf("%s/%s: %v", locale, key, err))

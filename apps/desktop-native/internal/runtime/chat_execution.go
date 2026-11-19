@@ -401,6 +401,11 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 	execution.client = client
 	execution.mu.Unlock()
 	defer client.Close()
+	releaseProcess := service.resources.observeProcess(thread.WorkspaceID, "chat", thread.Title, client.PID)
+	go func() {
+		<-client.Done()
+		releaseProcess()
+	}()
 	abort := context.AfterFunc(ctx, client.Close)
 	defer abort()
 	if err = client.Initialize(ctx); err != nil {

@@ -41,6 +41,7 @@ type runtimeRequests struct {
 	projects              *r.ProjectAdder
 	snapshots             *r.SessionSnapshotStore
 	resources             *r.WorkspaceResources
+	resourceMonitor       *r.ResourceMonitor
 	storage               *r.SQLiteStorage
 	queue                 *r.KeyedOperationQueue
 	workspaceUpdates      *r.WorkspaceUpdateService
@@ -87,6 +88,26 @@ func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any,
 		return rpc.accounts.Handle(request)
 	}
 	switch request.Method {
+	case "runtime.flush", "runtime.ready", "runtime.restartCheck":
+		if len(request.Host) != 0 {
+			return nil, &c.RuntimeError{Code: "INVALID_REQUEST", Message: "Runtime lifecycle belongs to the local host."}
+		}
+		if request.Method == "runtime.flush" {
+			return nil, rpc.snapshots.Flush()
+		}
+		if request.Method == "runtime.restartCheck" {
+			return nil, rpc.terminals.CheckRestart()
+		}
+		return rpc.events.Watermark(), nil
+	case "resources.getSnapshot":
+		if len(request.Host) != 0 {
+			return nil, &c.RuntimeError{Code: "INVALID_REQUEST", Message: "Resource usage is sampled on the local host."}
+		}
+		var input c.ResourceUsageRequest
+		if err := json.Unmarshal(request.Params, &input); err != nil {
+			return nil, &c.RuntimeError{Code: "INVALID_REQUEST", Message: "Invalid resource usage request."}
+		}
+		return rpc.resourceMonitor.Snapshot(ctx, input)
 	case "provider.skills.list", "provider.skills.read", "provider.skills.resolveNativeTarget", "provider.skills.setEnabled":
 		return rpc.skills.Handle(ctx, request)
 	case "plugins.list":

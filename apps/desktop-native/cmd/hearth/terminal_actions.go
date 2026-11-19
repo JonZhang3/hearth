@@ -100,7 +100,7 @@ func (d *desktop) terminalMenu(ctx *n.Context, trigger n.Element, tab *c.Termina
 		)
 		if view.window == nil {
 			actions = append(actions, u.ContextMenuAction{ID: "detach", Label: d.tr.DetachedOpen(), Icon: "LinkSquare01Icon"},
-				u.ContextMenuAction{ID: "terminateAll", Label: d.tr.ResourcesActionsTerminate(), Icon: "StopCircleIcon", Disabled: d.terminalClose.inventoryBusy || d.terminalClose.open || len(d.terminatingTerminals) != 0, Destructive: true})
+				u.ContextMenuAction{ID: "terminateAll", Label: d.tr.ResourcesActionsTerminate(), Icon: "StopCircleIcon", Disabled: d.resourceUsage.action.busy || d.terminalClose.inventoryBusy || d.terminalClose.open || len(d.terminatingTerminals) != 0, Destructive: true})
 		} else {
 			actions = append(actions, u.ContextMenuAction{ID: "return", Label: d.tr.DetachedReturnToMain(), Icon: "ArrowLeft01Icon"})
 		}
@@ -141,7 +141,7 @@ func (d *desktop) terminalMenu(ctx *n.Context, trigger n.Element, tab *c.Termina
 }
 
 func (d *desktop) confirmTerminalInventory() {
-	if d.terminalClose.inventoryBusy || len(d.terminatingTerminals) != 0 {
+	if d.resourceUsage.action.busy || d.terminalClose.inventoryBusy || len(d.terminatingTerminals) != 0 {
 		return
 	}
 	d.terminalClose.inventoryBusy = true

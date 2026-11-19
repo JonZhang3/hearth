@@ -3,8 +3,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <libproc.h>
 #include <map>
 #include <string>
+#include <unistd.h>
 
 #include "include/cef_app.h"
 #include "include/cef_application_mac.h"
@@ -12,10 +14,13 @@
 #include "include/cef_request_context.h"
 #include "include/cef_parser.h"
 #include "include/wrapper/cef_library_loader.h"
+#include "renderer_usage.h"
 
 namespace {
 
 using Event = void (*)(uint64_t, int, const char*, int, int, int);
+// These values extend the Go browser.EventKind ABI.
+enum RendererUsageEvent { kFrameAttached = 13, kFrameIdentified, kFrameDetached };
 Event emit;
 std::map<std::string, CefRefPtr<CefRequestContext>> profiles;
 std::string profile_root;
@@ -122,6 +127,7 @@ std::map<NSView*, Client*> views;
 
 class Client final : public CefClient,
                      public CefDisplayHandler,
+                     public CefFrameHandler,
                      public CefLifeSpanHandler,
                      public CefLoadHandler,
                      public CefFindHandler,
@@ -138,6 +144,7 @@ class Client final : public CefClient,
   std::string pending_url;
 
   CefRefPtr<CefDisplayHandler> GetDisplayHandler() override { return this; }
+  CefRefPtr<CefFrameHandler> GetFrameHandler() override { return this; }
   CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
   CefRefPtr<CefLoadHandler> GetLoadHandler() override { return this; }
   CefRefPtr<CefFindHandler> GetFindHandler() override { return this; }
@@ -178,6 +185,8 @@ class Client final : public CefClient,
     return true;
   }
   void OnBeforeClose(CefRefPtr<CefBrowser>) override {
+    for (const auto& entry : attached_frames_) Notify(kFrameDetached, entry.first);
+    attached_frames_.clear();
     views.erase(parent_);
     browser = nullptr;
     --open_browsers;
@@ -209,6 +218,78 @@ class Client final : public CefClient,
   }
   void OnRenderProcessTerminated(CefRefPtr<CefBrowser>, TerminationStatus, int code,
                                  const CefString& text) override { Notify(7, text, code); }
+  void OnFrameAttached(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, bool) override {
+    if (closing) return;
+    const auto id = frame->GetIdentifier().ToString();
+    const auto nonce = std::to_string(++renderer_usage_nonce_);
+    attached_frames_[id] = {nonce, true};
+    Notify(kFrameAttached, id);
+    QueryRendererUsage(frame, id, nonce, 3, 250);
+  }
+  void RefreshRendererUsage() {
+    if (closing || !browser) return;
+    for (auto& [id, pending] : attached_frames_) {
+      if (pending.nonce.empty() || pending.querying) continue;
+      auto frame = browser->GetFrameByIdentifier(id);
+      if (!frame || !frame->IsValid()) continue;
+      pending.querying = true;
+      QueryRendererUsage(frame, id, pending.nonce, 3, 250);
+    }
+  }
+  void QueryRendererUsage(CefRefPtr<CefFrame> frame, const std::string& id, const std::string& nonce,
+                          int retries, int delay_ms) {
+    if (closing) return;
+    const auto entry = attached_frames_.find(id);
+    if (entry == attached_frames_.end() || entry->second.nonce != nonce) return;
+    if (!frame->IsValid()) {
+      entry->second.querying = false;
+      return;
+    }
+    entry->second.querying = retries > 0;
+    auto request = CefProcessMessage::Create(kRendererUsageRequest);
+    request->GetArgumentList()->SetString(0, nonce);
+    frame->SendProcessMessage(PID_RENDERER, request);
+    // Keep one bounded burst in flight. A later resource poll can resume an
+    // unanswered attachment without invalidating a reply still on its way.
+    if (retries > 0) {
+      CefRefPtr<Client> self(this);
+      std::string frame_id = id;
+      std::string pending_nonce = nonce;
+      NSTimer* timer = [NSTimer timerWithTimeInterval:delay_ms / 1000.0
+          repeats:NO block:^(NSTimer*) {
+        self->QueryRendererUsage(frame, frame_id, pending_nonce, retries - 1, delay_ms * 2);
+      }];
+      [[NSRunLoop mainRunLoop] addTimer:timer forMode:NSRunLoopCommonModes];
+    }
+  }
+  void OnFrameDetached(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame) override {
+    ForgetRendererFrame(frame);
+  }
+  void OnFrameDestroyed(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame) override {
+    ForgetRendererFrame(frame);
+  }
+  void ForgetRendererFrame(CefRefPtr<CefFrame> frame) {
+    const auto id = frame->GetIdentifier().ToString();
+    if (attached_frames_.erase(id)) Notify(kFrameDetached, id);
+  }
+  bool OnProcessMessageReceived(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame,
+                                CefProcessId source, CefRefPtr<CefProcessMessage> message) override {
+    if (source != PID_RENDERER || message->GetName() != kRendererUsageReply) return false;
+    if (closing) return true;
+    const auto id = frame->GetIdentifier().ToString();
+    auto entry = attached_frames_.find(id);
+    auto args = message->GetArgumentList();
+    if (entry == attached_frames_.end() || args->GetSize() != 2 ||
+        entry->second.nonce.empty() || args->GetString(0).ToString() != entry->second.nonce) return true;
+    const int pid = args->GetInt(1);
+    proc_bsdinfo info{};
+    if (pid <= 0 || proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, sizeof(info)) != sizeof(info) ||
+        info.pbi_ppid != getpid()) return true;
+    const auto started = info.pbi_start_tvsec * 1000000 + info.pbi_start_tvusec;
+    entry->second = {};
+    Notify(kFrameIdentified, id + "\n" + std::to_string(started), pid);
+    return true;
+  }
   void OnFindResult(CefRefPtr<CefBrowser>, int, int count, const CefRect&,
                     int ordinal, bool final_update) override {
     Notify(8, {}, count, ordinal, final_update);
@@ -266,6 +347,12 @@ class Client final : public CefClient,
   }
 
  private:
+  struct RendererQuery {
+    std::string nonce;
+    bool querying = false;
+  };
+  uint64_t renderer_usage_nonce_ = 0;
+  std::map<std::string, RendererQuery> attached_frames_;
   uint64_t id_;
   NSView* parent_;
   IMPLEMENT_REFCOUNTING(Client);
@@ -409,6 +496,7 @@ void hearth_cef_command(uintptr_t value, int command, const char* text, double n
       }
       break;
     }
+    case 12: client->RefreshRendererUsage(); break;
   }
 }
 

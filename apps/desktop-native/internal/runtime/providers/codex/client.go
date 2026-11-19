@@ -41,6 +41,7 @@ type answer struct {
 // overflowing the event buffer fails the transport rather than losing approvals.
 // Production turns must wait for process-tree ownership and lifecycle integration.
 type Client struct {
+	pid            int
 	input          io.WriteCloser
 	events         chan Message
 	done           chan struct{}
@@ -87,7 +88,7 @@ func Start(binary, cwd string, environment []string, overrides []string) (*Clien
 		return nil, err
 	}
 	_ = writer.Close()
-	c := &Client{input: input, events: make(chan Message, 256), done: make(chan struct{}), stopped: make(chan struct{}), gate: make(chan struct{}, 1), pending: make(map[string]chan answer), serverRequests: make(map[string]bool)}
+	c := &Client{pid: cmd.Process.Pid, input: input, events: make(chan Message, 256), done: make(chan struct{}), stopped: make(chan struct{}), gate: make(chan struct{}, 1), pending: make(map[string]chan answer), serverRequests: make(map[string]bool)}
 	c.gate <- struct{}{}
 	cleanupDone := make(chan struct{})
 	exited := make(chan struct{})
@@ -303,6 +304,10 @@ func (c *Client) Initialize(ctx context.Context) error {
 	}
 	return c.Notify(ctx, "initialized", map[string]any{})
 }
+
+// PID identifies the locally owned App Server process.
+func (c *Client) PID() int { return c.pid }
+
 func (c *Client) Close() {
 	c.closeOnce.Do(func() {
 		c.fail(errors.New("Codex client closed"))

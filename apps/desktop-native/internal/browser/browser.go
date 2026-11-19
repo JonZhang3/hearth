@@ -30,6 +30,9 @@ const (
 	Shortcut
 	FaviconImage
 	TabOut
+	RendererFrameAttached
+	RendererFrameIdentified
+	RendererFrameDetached
 )
 
 type Command int32
@@ -46,6 +49,7 @@ const (
 	Focus
 	HardReload
 	Visible
+	RefreshRendererUsage
 )
 
 // Page retains a guest until Close.

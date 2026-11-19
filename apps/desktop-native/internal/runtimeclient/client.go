@@ -172,6 +172,30 @@ func (c *Client) Request(ctx context.Context, method string, params any, result 
 	return wait(result)
 }
 
+// RequestWrite bounds dispatch but keeps ownership until the Runtime replies
+// or the process exits. A local wait timeout cannot confirm a write finished.
+func (c *Client) RequestWrite(ctx context.Context, method string, params any, result any) error {
+	if c.supervisor != nil {
+		child, err := c.supervisor.connection.Require(ctx)
+		if err != nil {
+			return err
+		}
+		return child.RequestWrite(ctx, method, params, result)
+	}
+	wait, err := c.beginRequestWithReplyContext(ctx, context.WithoutCancel(ctx), method, params, nil)
+	if err == nil {
+		err = wait(result)
+	}
+	if err != nil && c.cmd != nil {
+		select {
+		case <-c.stopped:
+			<-c.done
+		default:
+		}
+	}
+	return err
+}
+
 // beginRequest writes the frame before returning a single-use response waiter.
 // Internal callers must always invoke the waiter, including for fire-and-forget
 // notifications, so pending ownership is released on response or cancellation.
@@ -180,12 +204,16 @@ func (c *Client) beginRequest(ctx context.Context, method string, params any) (f
 }
 
 func (c *Client) beginHostRequest(ctx context.Context, method string, params any, host json.RawMessage) (func(any) error, error) {
+	return c.beginRequestWithReplyContext(ctx, ctx, method, params, host)
+}
+
+func (c *Client) beginRequestWithReplyContext(ctx, replyCtx context.Context, method string, params any, host json.RawMessage) (func(any) error, error) {
 	if c.supervisor != nil {
 		current, err := c.supervisor.connection.Require(ctx)
 		if err != nil {
 			return nil, err
 		}
-		return current.beginHostRequest(ctx, method, params, host)
+		return current.beginRequestWithReplyContext(ctx, replyCtx, method, params, host)
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -215,8 +243,8 @@ func (c *Client) beginHostRequest(ctx context.Context, method string, params any
 	return func(result any) error {
 		defer func() { c.mu.Lock(); delete(c.pending, id); c.mu.Unlock() }()
 		select {
-		case <-ctx.Done():
-			return ctx.Err()
+		case <-replyCtx.Done():
+			return replyCtx.Err()
 		case answer := <-ch:
 			if answer.err != nil {
 				return answer.err

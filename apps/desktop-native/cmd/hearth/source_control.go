@@ -22,6 +22,7 @@ type sourceControlState struct {
 	workspaces map[string]*sourceWorkspace
 	diffs      map[string]*sourceDiffView
 	avatars    map[string]*sourceAuthorAvatar
+	writes     int
 }
 
 type sourceWorkspace struct {
@@ -149,12 +150,24 @@ func (d *desktop) sourceActionWithOutcome(s *sourceWorkspace, method string, in 
 	d.runSourceAction(s, method, in, fromCommit, nil)
 }
 
-func (d *desktop) runSourceAction(s *sourceWorkspace, method string, in c.SourceControlRequest, fromCommit bool, done func(error)) {
-	if s.busy {
-		return
+func (d *desktop) beginSourceWrite(s *sourceWorkspace) func() {
+	if s.busy || d.resourceRestartActive() {
+		return nil
+	}
+	s.busy = true
+	// Track requests through result delivery, even if their Workspace view
+	// disappears or a commit callback immediately starts a push.
+	d.sourceControl.writes++
+	return func() { d.sourceControl.writes-- }
+}
+
+func (d *desktop) runSourceAction(s *sourceWorkspace, method string, in c.SourceControlRequest, fromCommit bool, done func(error)) bool {
+	settled := d.beginSourceWrite(s)
+	if settled == nil {
+		return false
 	}
 	in.WorkspaceID = s.id
-	s.busy, s.failure = true, ""
+	s.failure = ""
 	s.statusRevision++
 	// Invalidate before dispatch: Git can change the index or HEAD even when it returns an error.
 	switch method {
@@ -179,7 +192,7 @@ func (d *desktop) runSourceAction(s *sourceWorkspace, method string, in c.Source
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
 		var result c.SourceControlMutation
-		err := d.client.Request(ctx, method, in, &result)
+		err := d.client.RequestWrite(ctx, method, in, &result)
 		mygo.RunOnMain(func() {
 			s.busy = false
 			if err != nil {
@@ -232,9 +245,11 @@ func (d *desktop) runSourceAction(s *sourceWorkspace, method string, in c.Source
 			if done != nil {
 				done(err)
 			}
+			settled()
 			d.window.Invalidate()
 		})
 	}()
+	return true
 }
 
 func (d *desktop) sourceOpenDiff(workspace string, src c.GitDiffSource) {
@@ -425,7 +440,7 @@ func (d *desktop) sourcePanel(ctx *n.Context, workspace string) {
 		})
 		t.DialogFooter(ctx).Children(func() {
 			t.AlertDialogCancel(ctx, &s.discardOpen, discardOptions, u.ButtonOptions{Label: tr.CommonCancel()})
-			if t.AlertDialogAction(ctx, &s.discardOpen, discardOptions, u.ButtonOptions{Label: tr.CommonConfirm(), Variant: u.ButtonDestructive, Disabled: s.busy}, false).Clicked() {
+			if t.AlertDialogAction(ctx, &s.discardOpen, discardOptions, u.ButtonOptions{Label: tr.CommonConfirm(), Variant: u.ButtonDestructive, Disabled: s.busy || d.resourceRestartActive()}, false).Clicked() {
 				d.sourceAction(s, "git.change", c.SourceControlRequest{Action: "discard", DiscardTargets: s.discardTargets})
 			}
 		})

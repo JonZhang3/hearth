@@ -15,6 +15,7 @@ type MorphPopoverOptions struct {
 	TrapFocus                bool
 	Unpadded                 bool
 	Above                    bool
+	AlignEnd                 bool
 }
 
 // MorphPopover anchors the shared popup animation to the trigger. MyGo
@@ -54,6 +55,9 @@ func (t *Theme) MorphPopover(c *native.Context, s *MorphPopoverState, anchor nat
 		}
 		if option.Above {
 			panel.AttachTo(anchor, native.AnchorTopStart, native.AnchorBottomStart).Margin(0, 0, 8, 0)
+			if option.AlignEnd {
+				panel.AttachTo(anchor, native.AnchorTopEnd, native.AnchorBottomEnd)
+			}
 		}
 		if option.TrapFocus && *open {
 			t.Modal(panel)

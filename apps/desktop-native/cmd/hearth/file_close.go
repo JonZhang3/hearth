@@ -33,7 +33,7 @@ func (d *desktop) confirmDirtyFileClose(file *c.FileTab) {
 }
 
 func (d *desktop) closeFileTab(file *c.FileTab) {
-	if d.fileCloseQueued(file) || file.ExternalPath == nil && d.explorerMutationLocked(file.WorkspaceID, file.RelativePath) {
+	if d.resourceRestartActive() || d.fileCloseQueued(file) || file.ExternalPath == nil && d.explorerMutationLocked(file.WorkspaceID, file.RelativePath) {
 		return
 	}
 	d.captureFileEditorDraft(file, d.explorer.files[file.ID])
@@ -260,7 +260,7 @@ func (d *desktop) fileCloseDialog(ctx *n.Context) {
 }
 func (d *desktop) confirmFileClose(save bool) {
 	state := &d.fileClose
-	if state.pending || len(state.files) == 0 {
+	if d.resourceRestartActive() || state.pending || len(state.files) == 0 {
 		return
 	}
 	application := state.application

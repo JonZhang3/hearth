@@ -450,7 +450,7 @@ func (d *desktop) sourceRefDialog(ctx *n.Context, s *sourceWorkspace) {
 			missingPrimary := dialog.label != "" && strings.TrimSpace(dialog.value) == "" &&
 				(dialog.request.Action != "edit" || !dialog.clearPushURL && strings.TrimSpace(dialog.second) == "")
 			missingURL := addingRemote && strings.TrimSpace(dialog.second) == ""
-			disabled := s.busy || dialog.pending || createBlocked || addBlocked || missingRemote || missingPrimary || missingURL || !upstreamValid
+			disabled := s.busy || d.resourceRestartActive() || dialog.pending || createBlocked || addBlocked || missingRemote || missingPrimary || missingURL || !upstreamValid
 			confirm := t.Button(ctx, u.ButtonOptions{Label: confirmLabel, Variant: variant, Disabled: disabled})
 			if !disabled && (confirm.Clicked() || submitted) {
 				in := dialog.request
@@ -488,15 +488,16 @@ func (d *desktop) sourceRefDialog(ctx *n.Context, s *sourceWorkspace) {
 						}
 					}
 				}
-				dialog.pending, dialog.failure = true, ""
-				d.runSourceAction(s, dialog.method, in, false, func(err error) {
+				if d.runSourceAction(s, dialog.method, in, false, func(err error) {
 					dialog.pending = false
 					if err == nil {
 						dialog.open = false
 					} else {
 						dialog.failure = s.failure
 					}
-				})
+				}) {
+					dialog.pending, dialog.failure = true, ""
+				}
 			}
 		})
 	})

@@ -116,19 +116,42 @@ func (d *desktop) requestProviderUsage(input c.ProviderUsageRefresh, list bool) 
 }
 
 func (d *desktop) workbenchStatus(ctx *n.Context) {
-	n.Row(ctx).FillWidth().MinWidth(0).AlignItems(n.Center).Justify(n.SpaceBetween).Children(func() {
-		d.providerUsageStatus(ctx.Key("provider-usage"))
-		d.sourceStatusBar(ctx.Key("source-status"))
+	row := n.Row(ctx).FillWidth().MinWidth(0).AlignItems(n.Center)
+	available := workbenchStatusWidth(ctx, row)
+	resourceWidth := n.Local(row, "resource-width", func() float32 { return 0 })
+	row.Children(func() {
+		entries := slices.DeleteFunc(slices.Clone(d.sidebarProviders.entries), func(entry c.ProviderSettingsEntry) bool {
+			return !entry.Config.Enabled || (entry.Config.Kind != "codex" && entry.Config.Kind != "claude")
+		})
+		left := n.Row(ctx.Key("provider-lane")).Grow(1).MinWidth(0).AlignItems(n.Center)
+		leftWidth := workbenchStatusWidth(ctx, left)
+		left.Children(func() {
+			d.providerUsageStatus(ctx.Key("provider-usage"), entries, leftWidth)
+		})
+		var quotaMinimum float32
+		if len(entries) > 0 {
+			quotaMinimum = 26 + float32(len(entries))*24 + float32(len(entries)-1)*12
+		}
+		d.sourceStatusBar(ctx.Key("source-status"), max(0, available-*resourceWidth-quotaMinimum))
+		*resourceWidth = workbenchStatusWidth(ctx, d.resourceUsageSummary(ctx.Key("resources")))
 	})
 }
 
-func (d *desktop) providerUsageStatus(ctx *n.Context) {
+// LayoutBounds reports the previous frame. Request one more frame when a
+// sibling, a font preference, or the sidebar changes the allocated width.
+func workbenchStatusWidth(ctx *n.Context, element n.Element) float32 {
+	width := element.LayoutBounds().W
+	previous := n.Local(element, "status-width", func() float32 { return -1 })
+	if width != *previous {
+		*previous = width
+		ctx.AnimationFrame()
+	}
+	return width
+}
+
+func (d *desktop) providerUsageStatus(ctx *n.Context, entries []c.ProviderSettingsEntry, available float32) {
 	t, tr, view := d.theme, d.tr, &d.providerUsage
-	entries := slices.DeleteFunc(slices.Clone(d.sidebarProviders.entries), func(entry c.ProviderSettingsEntry) bool {
-		return !entry.Config.Enabled || (entry.Config.Kind != "codex" && entry.Config.Kind != "claude")
-	})
 	if len(entries) == 0 {
-		n.Box(ctx).Grow(1)
 		return
 	}
 	accounts := &d.settings.providers.accounts
@@ -140,42 +163,79 @@ func (d *desktop) providerUsageStatus(ctx *n.Context) {
 		d.requestProviderUsage(c.ProviderUsageRefresh{}, true)
 	}
 	width, height := ctx.Size()
+	type quotaLabel struct {
+		window *c.ProviderUsageWindow
+		text   string
+	}
+	type quotaSummary struct {
+		value c.ProviderAccountUsage
+		tight *c.ProviderUsageWindow
+		short string
+		full  []quotaLabel
+	}
+	summaries := make([]quotaSummary, len(entries))
+	shortWidth := float32(26 + (len(entries)-1)*12)
+	fullWidth := shortWidth
+	measure := func(text string) float32 {
+		size, _ := ctx.MeasureText(0, n.Span{Text: text, Font: t.UIFont, Size: t.UIFontSize - 1.2, Weight: 400})
+		return size
+	}
+	for i, entry := range entries {
+		id := entry.Config.InstanceID
+		var account *string
+		for _, state := range accounts.values {
+			if state.ProviderInstanceID == id {
+				account = state.ActiveAccountID
+				break
+			}
+		}
+		item := &summaries[i]
+		item.value = d.providerUsageFor(id, account)
+		item.tight = tightestProviderUsageWindow(item.value)
+		shortWidth += 16
+		fullWidth += 16
+		if item.tight != nil {
+			item.short = d.providerUsageWindowLabel(item.tight, "")
+			shortWidth += 5 + measure(item.short)
+			fullWidth += 5 + 48
+		}
+		for _, window := range []*c.ProviderUsageWindow{item.value.Session, item.value.Weekly} {
+			if window == nil {
+				continue
+			}
+			if len(item.full) != 0 {
+				fullWidth += 5 + measure("·")
+			}
+			label := d.providerUsageWindowLabel(window, providerUsageCountdown(window.ResetsAt, ctx.Now()))
+			item.full = append(item.full, quotaLabel{window, label})
+			fullWidth += 5 + measure(label)
+		}
+	}
 	anchor := t.Button(ctx.Key("trigger"), u.ButtonOptions{Label: tr.ProviderUsageTitle(), Variant: u.ButtonGhost, Size: "sm", Expanded: view.open, Popup: n.PopupDialog, Children: func() {
 		n.Row(ctx).MinWidth(0).Gap(12).AlignItems(n.Center).Clip().Children(func() {
-			for _, entry := range entries {
+			for i, entry := range entries {
 				id := entry.Config.InstanceID
-				var account *string
-				for _, state := range accounts.values {
-					if state.ProviderInstanceID == id {
-						account = state.ActiveAccountID
-						break
-					}
-				}
-				value := d.providerUsageFor(id, account)
+				item := summaries[i]
 				n.Row(ctx.Key(id)).Gap(5).AlignItems(n.Center).Shrink(0).Children(func() {
-					if width < 768 {
-						d.providerQuotaRing(ctx, entry.Config.Kind, value)
+					if available < shortWidth {
+						d.providerQuotaRing(ctx, entry.Config.Kind, item.value)
 						return
 					}
 					assets.ProviderLogo(ctx, entry.Config.Kind, t.Tokens.Dark).Size(16, 16).AccessHidden(true)
-					window := tightestProviderUsageWindow(value)
-					if width >= 1024 && window != nil {
-						d.providerQuotaBar(ctx.Key("summary-bar"), window, tr.ProviderUsageTitle()).Width(48).AccessHidden(true)
-					}
-					if width < 1024 {
-						if window != nil {
-							n.Text(ctx, d.providerUsageWindowLabel(window, "")).SingleLine().FontFeatures("tnum").TextColor(d.providerUsageTone(window))
+					if available < fullWidth {
+						if item.tight != nil {
+							n.Text(ctx, item.short).SingleLine().FontFeatures("tnum").TextColor(d.providerUsageTone(item.tight))
 						}
 						return
 					}
-					for i, window := range []*c.ProviderUsageWindow{value.Session, value.Weekly} {
-						if window != nil {
-							if i > 0 && value.Session != nil {
-								n.Text(ctx, "·").TextColor(t.Tokens.Color("muted-foreground")).AccessHidden(true)
-							}
-							countdown := providerUsageCountdown(window.ResetsAt, ctx.Now())
-							n.Text(ctx, d.providerUsageWindowLabel(window, countdown)).SingleLine().FontFeatures("tnum").TextColor(d.providerUsageTone(window))
+					if item.tight != nil {
+						d.providerQuotaBar(ctx.Key("summary-bar"), item.tight, tr.ProviderUsageTitle()).Width(48).AccessHidden(true)
+					}
+					for index, label := range item.full {
+						if index > 0 {
+							n.Text(ctx, "·").TextColor(t.Tokens.Color("muted-foreground")).AccessHidden(true)
 						}
+						n.Text(ctx, label.text).SingleLine().FontFeatures("tnum").TextColor(d.providerUsageTone(label.window))
 					}
 				})
 			}

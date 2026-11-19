@@ -22,6 +22,10 @@ import (
 type openCodeRequest func(context.Context, string, string, any, any) (*http.Response, error)
 
 func openCodeWorkspace(parent context.Context, config c.ProviderInstanceConfig, workspace string, env map[string]string) (openCodeRequest, func(), error) {
+	return startOpenCodeWorkspace(parent, config, workspace, env, nil)
+}
+
+func startOpenCodeWorkspace(parent context.Context, config c.ProviderInstanceConfig, workspace string, env map[string]string, register func(int) func()) (openCodeRequest, func(), error) {
 	ctx, cancel := context.WithCancel(parent)
 	ready := false
 	cleanupChild := func() {}
@@ -45,6 +49,14 @@ func openCodeWorkspace(parent context.Context, config c.ProviderInstanceConfig, 
 		_ = in.Close()
 		drained := make(chan struct{})
 		cleanupChild = func() { cancel(); <-drained; _ = cmd.Wait() }
+		if register != nil {
+			release := register(cmd.Process.Pid)
+			closeChild := cleanupChild
+			cleanupChild = func() {
+				defer release()
+				closeChild()
+			}
+		}
 		address := make(chan string, 1)
 		go func() {
 			defer close(drained)
@@ -142,7 +154,9 @@ func openCodeWorkspace(parent context.Context, config c.ProviderInstanceConfig, 
 func (p *chatProviderTurn) runOpenCode(parent context.Context) error {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
-	request, closeWorkspace, err := openCodeWorkspace(ctx, p.config, p.workspace, p.env)
+	request, closeWorkspace, err := startOpenCodeWorkspace(ctx, p.config, p.workspace, p.env, func(pid int) func() {
+		return p.service.resources.observeProcess(p.thread.WorkspaceID, "chat", p.thread.Title, func() int { return pid })
+	})
 	if err != nil {
 		return err
 	}

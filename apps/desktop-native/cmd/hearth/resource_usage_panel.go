@@ -1,0 +1,197 @@
+package main
+
+import (
+	"github.com/JonZhang3/hearth/apps/desktop-native/internal/i18n"
+	"github.com/JonZhang3/hearth/apps/desktop-native/internal/icons"
+	u "github.com/JonZhang3/hearth/apps/desktop-native/internal/ui"
+	c "github.com/JonZhang3/hearth/internal/contracts"
+	n "github.com/egoist/mygo/ui"
+)
+
+type resourceDisclosure struct {
+	open   bool
+	motion u.DisclosureState
+}
+
+func resourceBranch(state *map[string]*resourceDisclosure, id string, initial bool) *resourceDisclosure {
+	if *state == nil {
+		*state = make(map[string]*resourceDisclosure)
+	}
+	branch := (*state)[id]
+	if branch == nil {
+		branch = &resourceDisclosure{open: initial}
+		(*state)[id] = branch
+	}
+	return branch
+}
+
+type resourceProject struct {
+	id, name   string
+	workspaces []c.WorkspaceResourceSummary
+}
+
+func resourceProjects(workspaces []c.WorkspaceResourceSummary) []resourceProject {
+	var projects []resourceProject
+	index := make(map[string]int)
+	for _, workspace := range workspaces {
+		if len(workspace.Sources) == 0 {
+			continue
+		}
+		i, found := index[workspace.ProjectID]
+		if !found {
+			i = len(projects)
+			index[workspace.ProjectID] = i
+			projects = append(projects, resourceProject{id: workspace.ProjectID, name: workspace.ProjectName})
+		}
+		projects[i].workspaces = append(projects[i].workspaces, workspace)
+	}
+	return projects
+}
+
+func (d *desktop) resourceUsagePanel(ctx *n.Context, height float32) {
+	v, t, tr := &d.resourceUsage, d.theme, d.tr
+	current := ""
+	if d.data != nil && d.data.Session != nil {
+		current = d.data.Session.WorkspaceID
+	}
+	if v.workspace != current {
+		v.workspace, v.workspaces = current, nil
+	}
+	snapshot := v.snapshot
+	n.Column(ctx).FillWidth().MinWidth(0).Children(func() {
+		n.Row(ctx.Key("resource-header")).FillWidth().MinHeight(44).PaddingX(12).Gap(4).AlignItems(n.Center).Children(func() {
+			n.Text(ctx, tr.ResourcesTitle()).FontWeight(600).Grow(1).MinWidth(0).SingleLine()
+			d.resourceActionButton(ctx.Key("restart"), resourceRestart)
+			d.resourceActionButton(ctx.Key("terminate"), resourceTerminate)
+		})
+		if message := d.resourceUsageStatus(); message != "" && snapshot.Status != "" {
+			n.Box(ctx.Key("resource-state")).FillWidth().Padding(8, 12).Background(t.Tokens.Color("well")).Children(func() {
+				n.Text(ctx, message).FillWidth().Wrap().Role(n.RoleStatus)
+			})
+		}
+		switch {
+		case snapshot.Status == "":
+			t.Skeleton(ctx.Key("resource-loading")).Height(96).Margin(8, 12, 12, 12).Label(tr.ResourcesLoading())
+			return
+		case snapshot.CollectedAt == nil:
+			return
+		}
+		projects := resourceProjects(snapshot.Workspaces)
+		if len(projects) == 0 && len(snapshot.SharedGroups) == 0 {
+			n.Column(ctx.Key("resource-empty")).FillWidth().Padding(20, 16).Gap(4).Children(func() {
+				n.Text(ctx, tr.ResourcesEmptyTitle()).FontWeight(600)
+				n.Text(ctx, tr.ResourcesEmptyDescription()).FillWidth().Wrap().TextColor(t.Tokens.Color("muted-foreground"))
+			})
+			return
+		}
+
+		d.resourceRow(ctx.Key("columns"), 0, nil, tr.ResourcesProcess(), "", "CPU", tr.ResourcesMemory(), true)
+		n.Scroll(ctx.Key("resource-list")).FillWidth().MaxHeight(max(64, height)).Children(func() {
+			n.Column(ctx).FillWidth().MinWidth(0).Padding(4, 8, 8, 8).Children(func() {
+				for _, project := range projects {
+					branch := resourceBranch(&v.projects, project.id, true)
+					d.resourceRow(ctx.Key("project-"+project.id), 0, branch, project.name, "", "", "", false)
+					t.SidebarDisclosure(ctx.Key("project-body-"+project.id), &branch.motion, branch.open, func() {
+						for _, workspace := range project.workspaces {
+							active := workspace.WorkspaceID == current
+							branch := resourceBranch(&v.workspaces, workspace.WorkspaceID, active)
+							marker := ""
+							if active {
+								marker = tr.ResourcesCurrent()
+							}
+							d.resourceMetricRow(ctx.Key(workspace.WorkspaceID), 12, branch, workspace.WorkspaceName, marker, workspace.ResourceUsage)
+							t.SidebarDisclosure(ctx.Key("workspace-body-"+workspace.WorkspaceID), &branch.motion, branch.open, func() {
+								for _, source := range workspace.Sources {
+									d.resourceMetricRow(ctx.Key(source.ID), 34, nil, resourceSourceLabel(tr, source), "", source.ResourceUsage)
+								}
+							})
+						}
+					})
+				}
+				if len(snapshot.SharedGroups) != 0 {
+					branch := &v.application
+					d.resourceMetricRow(ctx.Key("application"), 0, branch, "Hearth", "", snapshot.Shared)
+					t.SidebarDisclosure(ctx.Key("application-groups"), &branch.motion, branch.open, func() {
+						for _, group := range snapshot.SharedGroups {
+							d.resourceMetricRow(ctx.Key(group.ID), 24, nil, resourceSourceLabel(tr, group), "", group.ResourceUsage)
+						}
+					})
+				}
+			})
+		})
+	})
+}
+
+func resourceSourceLabel(tr i18n.Translator, source c.ResourceUsageGroup) string {
+	if source.Label != "" {
+		return source.Label
+	}
+	switch source.Kind {
+	case "main":
+		return tr.ResourcesKindsMain()
+	case "browser":
+		return tr.WorkspaceBrowser()
+	case "chat":
+		return tr.ResourcesKindsChat()
+	case "agent":
+		return tr.ResourcesKindsAgent()
+	case "script":
+		return tr.ResourcesKindsScript()
+	case "terminal":
+		return tr.ResourcesKindsTerminal()
+	default:
+		return tr.ResourcesKindsOther()
+	}
+}
+
+func (d *desktop) resourceMetricRow(ctx *n.Context, indent float32, branch *resourceDisclosure, name, marker string, usage c.ResourceUsage) {
+	d.resourceRow(ctx, indent, branch, name, marker, formatResourceCPU(usage.CPU), formatResourceMemory(usage.Memory), false)
+}
+
+func (d *desktop) resourceRow(ctx *n.Context, indent float32, branch *resourceDisclosure, name, marker, cpu, memory string, header bool) {
+	t := d.theme
+	var row n.Element
+	if branch != nil {
+		row = n.ButtonBase(ctx).FillWidth().MinWidth(0).Label(name).Expanded(branch.open).Radius(8)
+		if memory != "" {
+			description := "CPU " + cpu + ", " + d.tr.ResourcesMemory() + " " + memory
+			if marker != "" {
+				description = marker + ", " + description
+			}
+			row.Description(description)
+		}
+		row.FocusRingColor(t.Tokens.Color("ring")).FocusRingOffset(-2).FocusRing(row.FocusVisible())
+		if row.Hovered() {
+			row.Background(t.Tokens.Color("state-hover"))
+		}
+		if row.Clicked() {
+			branch.open = !branch.open
+		}
+	} else {
+		row = n.Row(ctx).FillWidth().MinWidth(0)
+	}
+	padding := float32(8)
+	if header {
+		padding += 8
+	}
+	row.Row().MinHeight(30).Padding(3, padding, 3, padding+indent).Gap(8).AlignItems(n.Center).
+		Font(t.UIFont).FontSize(t.UIFontSize).FontFeatures("tnum").Children(func() {
+		if branch != nil {
+			angle := float32(-90)
+			if branch.open {
+				angle = 0
+			}
+			icon := n.Icon(ctx, icons.Get("ArrowDown01Icon", false)).Size(12, 12).Shrink(0).AccessHidden(true)
+			icon.Rotate(icon.AnimateTo("angle", angle, t.Tokens.Animation("motion-base", "easing-standard")))
+		}
+		n.Text(ctx, name).Grow(1).MinWidth(0).SingleLine()
+		if marker != "" {
+			n.Text(ctx, marker).SingleLine().Shrink(0).TextColor(t.Tokens.Color("faint-foreground"))
+		}
+		n.Text(ctx, cpu).Width(t.UIFontSize * 4.5).Shrink(0).SingleLine().TextAlign(n.End)
+		n.Text(ctx, memory).Width(t.UIFontSize * 6.2).Shrink(0).SingleLine().TextAlign(n.End)
+	})
+	if header {
+		row.Background(t.Tokens.Color("popover")).TextColor(t.Tokens.Color("muted-foreground"))
+	}
+}

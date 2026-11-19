@@ -275,7 +275,7 @@ func (d *desktop) saveFile(tab *c.FileTab, v *fileView) bool {
 }
 
 func (d *desktop) writeFile(tab *c.FileTab, v *fileView, baseline c.FileDiskBaseline) bool {
-	if tab.ExternalPath != nil || d.fileCloseQueued(tab) || v.saving || v.loading || v.result == nil || v.result.Kind != "text" || d.fileClose.pending && d.fileClose.application || d.explorerMutationLocked(tab.WorkspaceID, tab.RelativePath) {
+	if d.resourceRestartActive() || tab.ExternalPath != nil || d.fileCloseQueued(tab) || v.saving || v.loading || v.result == nil || v.result.Kind != "text" || d.fileClose.pending && d.fileClose.application || d.explorerMutationLocked(tab.WorkspaceID, tab.RelativePath) {
 		return false
 	}
 	v.saving = true

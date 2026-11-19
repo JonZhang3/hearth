@@ -3,6 +3,7 @@ package runtimeclient
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 )
 
@@ -20,6 +21,7 @@ type RestartOptions struct {
 	Flush                         func(context.Context) error
 	Owns                          func(*RestartChild) bool
 	PrepareForceKill              func(context.Context) error
+	BeforeStop                    func() error
 	ForceKill                     func(context.Context, int) error
 	Quitting                      func() bool
 	Start                         func() error
@@ -32,7 +34,7 @@ type RestartResult struct {
 }
 
 // RestartManagedRuntime follows main/runtime-restart.ts: capture descendants,
-// attempt bounded flush, stop the owned child, confirm exit (forcing if needed),
+// confirm a bounded flush, stop the owned child, confirm exit (forcing if needed),
 // then launch and await the replacement. It must never overlap two DB owners.
 func RestartManagedRuntime(ctx context.Context, options RestartOptions) (RestartResult, error) {
 	return restartManagedRuntime(ctx, options, 3*time.Second)
@@ -54,9 +56,19 @@ func restartManagedRuntime(ctx context.Context, o RestartOptions, flushTimeout t
 				return RestartResult{}, err
 			}
 		}
-		// A failed or timed-out flush does not skip shutdown, matching the source.
-		// The callback gets a bounded context, but may finish later; never replay it.
-		_ = boundedRestartWork(ctx, flushTimeout, o.Flush)
+		// Keep the only owner of dirty snapshots available after a failed or
+		// timed-out flush. A late reply cannot authorize stopping that child.
+		if err := boundedRestartWork(ctx, flushTimeout, o.Flush); err != nil {
+			return RestartResult{}, fmt.Errorf("flush before Runtime restart: %w", err)
+		}
+		if err := ctx.Err(); err != nil {
+			return RestartResult{}, err
+		}
+		if o.Owns(child) && o.BeforeStop != nil {
+			if err := o.BeforeStop(); err != nil {
+				return RestartResult{}, err
+			}
+		}
 		if err := ctx.Err(); err != nil {
 			return RestartResult{}, err
 		}

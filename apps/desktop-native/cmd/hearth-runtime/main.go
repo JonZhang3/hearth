@@ -16,6 +16,7 @@ import (
 
 type runtimeOptions struct {
 	root, workRoot, relayAssets, mcpHostPipe string
+	desktopPID                               int
 }
 
 func main() {
@@ -33,6 +34,7 @@ func run() error {
 	flag.StringVar(&options.workRoot, "work-root", "", "absolute managed Workspace directory")
 	flag.StringVar(&options.relayAssets, "relay-assets", "", "packaged native relay assets directory")
 	flag.StringVar(&options.mcpHostPipe, "mcp-host", "", "inherited MCP host pipe handles")
+	flag.IntVar(&options.desktopPID, "desktop-pid", 0, "PID of the supervising desktop")
 	flag.Parse()
 	if !filepath.IsAbs(options.root) {
 		return errors.New("absolute --data-root is required")

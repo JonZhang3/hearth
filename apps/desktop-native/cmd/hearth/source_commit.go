@@ -354,7 +354,7 @@ func (s *sourceWorkspace) openCommitDialog() {
 	s.commitOpen = true
 }
 
-func (d *desktop) sourceStatusBar(ctx *n.Context) {
+func (d *desktop) sourceStatusBar(ctx *n.Context, available float32) {
 	if d.data == nil || d.data.Session == nil || !d.explorerGitEnabled(d.data.Session.WorkspaceID) {
 		return
 	}
@@ -368,22 +368,47 @@ func (d *desktop) sourceStatusBar(ctx *n.Context) {
 		paths[entry.Path] = true
 	}
 	push, disabled := s.statusPrimary(len(paths))
-	n.Row(ctx).PaddingX(8).Gap(4).AlignItems(n.Center).Children(func() {
-		if len(paths) > 0 && t.Button(ctx, u.ButtonOptions{Label: tr.SourceControlUncommittedChanges(len(paths)), Size: "xs", Variant: u.ButtonGhost}).Clicked() {
-			d.openWorkspaceTool(s.id, "source-control")
-		}
-		label := tr.SourceControlCommitOrPush()
-		icon := "GitCommitHorizontalIcon"
-		if push {
-			icon = "CloudUploadIcon"
+	label, icon := tr.SourceControlCommitOrPush(), "GitCommitHorizontalIcon"
+	if push {
+		icon = "CloudUploadIcon"
+	}
+	measure := func(label string) float32 {
+		width, _ := ctx.MeasureText(0, n.Span{Text: label, Font: t.UIFont, Size: t.UIFontSize - 2, Weight: 500})
+		return width
+	}
+	fullWidth := 16 + 22 + 14 + 4 + measure(label)
+	changes := tr.SourceControlUncommittedChanges(len(paths))
+	if len(paths) > 0 {
+		fullWidth += 4 + 22 + measure(changes)
+	}
+	compact := available < fullWidth
+	size := "xs"
+	if compact {
+		size = "icon-xs"
+	}
+	n.Row(ctx).Shrink(0).PaddingX(8).Gap(4).AlignItems(n.Center).Children(func() {
+		if len(paths) > 0 {
+			options := u.ButtonOptions{Label: changes, Size: size, Variant: u.ButtonGhost}
+			if compact {
+				options.Children = func() { n.Icon(ctx, icons.Get("GitBranchIcon", false)).Size(14, 14).AccessHidden(true) }
+			}
+			changed := t.Button(ctx.Key("changes"), options)
+			if compact {
+				t.Tooltip(ctx, changed, changes)
+			}
+			if changed.Clicked() {
+				d.openWorkspaceTool(s.id, "source-control")
+			}
 		}
 		tooltip := label
 		if s.status.Operation != "none" {
 			tooltip = tr.SourceControlOperationActive(s.status.Operation)
 		}
-		button := t.Button(ctx, u.ButtonOptions{Label: label, Size: "xs", Variant: u.ButtonOutline, Disabled: disabled, Children: func() {
-			n.Icon(ctx, icons.Get(icon, false)).Size(14, 14)
-			n.Text(ctx, label)
+		button := t.Button(ctx.Key("primary"), u.ButtonOptions{Label: label, Size: size, Variant: u.ButtonOutline, Disabled: disabled, Children: func() {
+			n.Icon(ctx, icons.Get(icon, false)).Size(14, 14).AccessHidden(true)
+			if !compact {
+				n.Text(ctx, label)
+			}
 		}})
 		if t.Tooltip(ctx, button, tooltip).Clicked() {
 			if push {
@@ -422,7 +447,7 @@ func (d *desktop) sourceStatusBar(ctx *n.Context) {
 		count, added, deleted := sourceChangeTotals(&c.SourceControlStatus{Entries: stats})
 		modelAvailable := d.canGenerateSourceCommit()
 		empty := strings.TrimSpace(s.commitDialogMessage) == ""
-		busy := s.busy || s.generating
+		busy := s.busy || s.generating || d.resourceRestartActive()
 		n.Column(ctx).FillWidth().Gap(14).Children(func() {
 			n.Column(ctx).FillWidth().Gap(8).Children(func() {
 				label := tr.SourceControlCommitMessageOptional()
@@ -495,6 +520,9 @@ func (d *desktop) submitSourceCommit(s *sourceWorkspace, all bool, followup stri
 }
 
 func (d *desktop) submitSourceDialogCommit(s *sourceWorkspace, scope, followup string) {
+	if d.resourceRestartActive() {
+		return
+	}
 	commit := func(message string) {
 		message = strings.TrimSpace(message)
 		if !s.commitOpen || message == "" {

@@ -74,6 +74,8 @@ type NativeTerminalService struct {
 	resources    *WorkspaceResources
 	projectQueue *KeyedOperationQueue
 	panes        map[nativeTerminalKey]*nativeTerminalPane
+	batch        *nativeTerminalBatch
+	stopping     map[nativeTerminalKey]*terminalRetirement
 	linkFiles    map[nativeTerminalFileKey]nativeTerminalFile
 	shutdownDone chan struct{}
 }
@@ -108,6 +110,8 @@ func (s *NativeTerminalService) Handle(ctx context.Context, request c.Request) (
 			return s.terminalInventory()
 		case "nativeTerminal.terminate":
 			return s.terminateTerminalTargets(ctx, in.Targets)
+		case "nativeTerminal.terminateAll":
+			return s.terminateAllTerminals(ctx)
 		case "nativeTerminal.shutdown":
 			return nil, s.shutdown(ctx)
 		case "nativeTerminal.link.read", "nativeTerminal.link.close", "nativeTerminal.link.system", "nativeTerminal.link.preview":
@@ -262,6 +266,12 @@ func (s *NativeTerminalService) attach(ctx context.Context, key nativeTerminalKe
 	if s.shutdownDone != nil {
 		return errors.New("Terminal is shutting down")
 	}
+	if s.batch != nil {
+		return errors.New("Terminal termination is in progress")
+	}
+	if s.stopping[nativeTerminalKey{workspace: key.workspace, tab: key.tab}] != nil {
+		return errors.New("terminal process has not stopped")
+	}
 	if key.pane == "" || stream == "" || s.retired.Contains(key.workspace, key.tab) {
 		return errors.New("terminal pane is unavailable")
 	}
@@ -332,8 +342,21 @@ func (s *NativeTerminalService) attach(ctx context.Context, key nativeTerminalKe
 		}
 		if s.resources != nil {
 			release := s.resources.RegisterExecution(key.workspace, "native-pty:"+uuid.NewString(), "terminal")
+			kind := "terminal"
+			if config.ProviderInstanceID != nil {
+				kind = "agent"
+			}
+			releaseProcess := s.resources.observeProcess(key.workspace, kind, tab.Title, func() int {
+				select {
+				case <-pane.term.Done():
+					return 0
+				default:
+					return pane.term.ProcessID()
+				}
+			})
 			go func() {
 				<-pane.term.Done()
+				releaseProcess()
 				release()
 			}()
 		}
@@ -635,6 +658,26 @@ func (s *NativeTerminalService) Close() {
 	_ = s.shutdown(context.Background())
 }
 
+// CheckRestart preserves pending retirement records until the user can retry.
+func (s *NativeTerminalService) CheckRestart() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.batch != nil || len(s.stopping) != 0 || s.shutdownDone != nil {
+		return &c.RuntimeError{Code: "TERMINAL_RESTART_BLOCKED", Message: "Terminal termination is still pending."}
+	}
+	for _, pane := range s.panes {
+		if pane.term.ProcessID() > 0 {
+			continue
+		}
+		select {
+		case <-pane.term.Done():
+		default:
+			return &c.RuntimeError{Code: "TERMINAL_RESTART_BLOCKED", Message: "A terminal is still starting."}
+		}
+	}
+	return nil
+}
+
 func (s *NativeTerminalService) shutdown(ctx context.Context) error {
 	s.mu.Lock()
 	if s.shutdownDone == nil {
@@ -652,6 +695,7 @@ func (s *NativeTerminalService) shutdown(ctx context.Context) error {
 		s.shutdownDone = make(chan struct{})
 		clear(s.linkFiles)
 		panes, done := s.panes, s.shutdownDone
+		stopping := maps.Clone(s.stopping)
 		s.panes = make(map[nativeTerminalKey]*nativeTerminalPane)
 		// A timed-out caller must be able to wait for the same PTYs on retry.
 		go func() {
@@ -660,6 +704,11 @@ func (s *NativeTerminalService) shutdown(ctx context.Context) error {
 			}
 			for _, pane := range panes {
 				<-pane.term.Done()
+			}
+			for _, pending := range stopping {
+				for _, exit := range pending.exits {
+					<-exit.done
+				}
 			}
 			close(done)
 		}()

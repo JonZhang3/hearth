@@ -3148,6 +3148,12 @@ func (t Translator) ResourcesActionsRestart() string {
 func (t Translator) ResourcesActionsRestartDescription() string {
 	return catalog.Format(t.Locale, "resources.actions.restartDescription", map[string]any{})
 }
+func (t Translator) ResourcesActionsRestartTerminalPending() string {
+	return catalog.Format(t.Locale, "resources.actions.restartTerminalPending", map[string]any{})
+}
+func (t Translator) ResourcesActionsRestartTitle() string {
+	return catalog.Format(t.Locale, "resources.actions.restartTitle", map[string]any{})
+}
 func (t Translator) ResourcesActionsRestarted() string {
 	return catalog.Format(t.Locale, "resources.actions.restarted", map[string]any{})
 }

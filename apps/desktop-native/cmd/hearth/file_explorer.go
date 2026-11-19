@@ -24,6 +24,7 @@ import (
 type explorerState struct {
 	autoSave        fileAutoSaveState
 	mutations       map[explorerMutation]bool
+	entryWrites     int
 	closing         bool
 	draftTimers     map[string]*time.Timer
 	activeWorkspace string
@@ -484,7 +485,7 @@ func (d *desktop) startExplorerEdit(v *explorerView, parent, kind, original stri
 }
 func (d *desktop) submitExplorerEdit(v *explorerView) {
 	e := v.edit
-	if e == nil || e.pending {
+	if e == nil || e.pending || d.resourceRestartActive() {
 		return
 	}
 	name := strings.TrimSpace(e.value)
@@ -510,6 +511,8 @@ func (d *desktop) submitExplorerEdit(v *explorerView) {
 			e.pending = false
 			return
 		}
+	} else {
+		d.explorer.entryWrites++
 	}
 	input := c.FileRequest{WorkspaceID: v.workspace, ParentRelativePath: e.parent, RelativePath: e.original, Name: name, Kind: e.kind}
 	go func() {
@@ -518,12 +521,12 @@ func (d *desktop) submitExplorerEdit(v *explorerView) {
 		}
 		result, err := d.client.FileMutation(context.Background(), method, input)
 		mygo.RunOnMain(func() {
-			if unlock != nil {
-				if err == nil && result.PreviousRelativePath != "" {
-					d.reconcileExplorerRename(v, result.PreviousRelativePath, result.RelativePath, unlock)
-				} else {
-					unlock()
-				}
+			if unlock == nil {
+				d.explorer.entryWrites--
+			} else if err == nil && result.PreviousRelativePath != "" {
+				d.reconcileExplorerRename(v, result.PreviousRelativePath, result.RelativePath, unlock)
+			} else {
+				unlock()
 			}
 			e.pending = false
 			if v.edit != e {

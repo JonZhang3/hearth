@@ -68,6 +68,13 @@ func TestManagedRuntimeFixture(t *testing.T) {
 			return power, nil
 		case "fixture.ready":
 			return strconv.Itoa(os.Getpid()), nil
+		case "runtime.ready":
+			return RestartResult{RuntimeInstanceID: strconv.Itoa(os.Getpid())}, nil
+		case "runtime.restartCheck":
+			if _, err := os.Stat(filepath.Join(root, "terminal-pending")); err == nil {
+				return nil, &c.RuntimeError{Code: "TERMINAL_RESTART_BLOCKED", Message: "Terminal termination is still pending."}
+			}
+			return nil, nil
 		case "project.list":
 			return storage.ListProjects()
 		case "fixture.exit-after-write":
@@ -77,6 +84,9 @@ func TestManagedRuntimeFixture(t *testing.T) {
 			os.Exit(0)
 			return nil, errors.New("fixture did not exit")
 		case "runtime.flush":
+			if _, err := os.Stat(filepath.Join(root, "fail-flush")); err == nil {
+				return nil, errors.New("injected Runtime persistence failure")
+			}
 			return nil, sessions.Flush()
 		default:
 			return sessionAPI.Handle(request)
@@ -91,6 +101,86 @@ func TestManagedRuntimeFixture(t *testing.T) {
 		os.Exit(7)
 	}
 	os.Exit(0)
+}
+
+func TestSupervisedResourceRestartReplacesOnlyItsOwnedRuntime(t *testing.T) {
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := func(root string) (*Client, error) {
+		return Start(executable, "-test.run=^TestManagedRuntimeFixture$", "--", "managed-runtime-fixture", root)
+	}
+	unrelated, err := start(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unrelated.Close()
+	root := t.TempDir()
+	client, err := startSupervisedClient(func() (*Client, error) { return start(root) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	notified := make(chan struct{}, 1)
+	defer client.OnRuntimeRecovered(func() { notified <- struct{}{} })()
+	var before RestartResult
+	if err := client.Request(ctx, "runtime.ready", struct{}{}, &before); err != nil {
+		t.Fatal(err)
+	}
+	application, err := client.GetApplicationSession(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	application.CurrentView = "standalone-chat"
+	if _, err = client.UpdateApplicationSession(ctx, application); err != nil {
+		t.Fatal(err)
+	}
+	failure := filepath.Join(root, "fail-flush")
+	if err := os.WriteFile(failure, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.RestartRuntime(ctx, nil); err == nil {
+		t.Fatal("a failed Runtime flush was reported as a successful restart")
+	}
+	var stillRunning RestartResult
+	if err := client.Request(ctx, "runtime.ready", struct{}{}, &stillRunning); err != nil || stillRunning != before {
+		t.Fatalf("a failed flush stopped the original Runtime: old=%+v current=%+v err=%v", before, stillRunning, err)
+	}
+	if err := os.Remove(failure); err != nil {
+		t.Fatal(err)
+	}
+	pending := filepath.Join(root, "terminal-pending")
+	if err := os.WriteFile(pending, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	var blocked *c.RuntimeError
+	if _, err := client.RestartRuntime(ctx, nil); !errors.As(err, &blocked) || blocked.Code != "TERMINAL_RESTART_BLOCKED" {
+		t.Fatalf("restart did not reject the pending terminal: %v", err)
+	}
+	if err := client.Request(ctx, "runtime.ready", struct{}{}, &stillRunning); err != nil || stillRunning != before {
+		t.Fatalf("a pending terminal lost its Runtime: old=%+v current=%+v err=%v", before, stillRunning, err)
+	}
+	if err := os.Remove(pending); err != nil {
+		t.Fatal(err)
+	}
+	after, err := client.RestartRuntime(ctx, nil)
+	if err != nil || after.RuntimeInstanceID == before.RuntimeInstanceID || after.RuntimeInstanceID == "" {
+		t.Fatalf("restart left the old Runtime running: %+v, %v", after, err)
+	}
+	select {
+	case <-notified:
+	case <-ctx.Done():
+		t.Fatal("desktop recovery subscriptions were not notified")
+	}
+	if state, err := client.GetApplicationSession(ctx); err != nil || state.CurrentView != "standalone-chat" {
+		t.Fatalf("replacement lost unflushed navigation: %+v, %v", state, err)
+	}
+	if err := unrelated.Request(ctx, "runtime.ready", struct{}{}, &before); err != nil {
+		t.Fatalf("restart disturbed another Runtime: %v", err)
+	}
 }
 
 // A crash after accepting a mutation must not dispatch that mutation to the

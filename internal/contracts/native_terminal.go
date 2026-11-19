@@ -44,6 +44,15 @@ type NativeTerminalTermination struct {
 	Error string `json:"error,omitempty"`
 }
 
+// NativeTerminalBatchResult lists the committed tab retirements and the live
+// sessions that have exited. Remaining tabs are eligible for a later retry.
+type NativeTerminalBatchResult struct {
+	ClosedTabs         []NativeTerminalTarget `json:"closedTabs"`
+	ExitedSessions     int                    `json:"exitedSessions"`
+	RemainingTabs      int                    `json:"remainingTabs"`
+	PersistencePending bool                   `json:"persistencePending,omitempty"`
+}
+
 // NativeTerminalLink is a checked local target for a user-activated link.
 type NativeTerminalLink struct {
 	Kind         string `json:"kind"`

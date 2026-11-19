@@ -107,6 +107,10 @@ func (owner *Connection) Disconnect(expected *Client) {
 func (owner *Connection) Require(ctx context.Context) (*Client, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
+	return owner.requireReplacement(ctx, nil)
+}
+
+func (owner *Connection) requireReplacement(ctx context.Context, previous *Client) (*Client, error) {
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -118,7 +122,7 @@ func (owner *Connection) Require(ctx context.Context) (*Client, error) {
 		}
 		client, changed := owner.client, owner.changed
 		owner.mu.Unlock()
-		if client != nil {
+		if client != nil && client != previous {
 			return client, nil
 		}
 		select {

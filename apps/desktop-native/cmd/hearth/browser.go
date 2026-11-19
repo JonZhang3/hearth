@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -73,6 +74,7 @@ type browserWorkspace struct {
 }
 
 type browserPage struct {
+	rendererFrames                              map[string]c.BrowserRendererUsage
 	visible                                     bool
 	icon                                        n.ImageSource
 	tab                                         c.BrowserTab
@@ -174,6 +176,7 @@ func (d *desktop) openBrowserGuest(key browserKey, page *browserPage, address st
 func (d *desktop) closeBrowserGuest(page *browserPage) {
 	d.browser.generation++
 	page.generation = d.browser.generation
+	page.rendererFrames = nil
 	if page.page != nil {
 		page.page.Close()
 		page.page = nil
@@ -241,6 +244,8 @@ func (d *desktop) processBrowserEvents() {
 		}
 		event := item.event
 		switch event.Kind {
+		case b.RendererFrameAttached, b.RendererFrameIdentified, b.RendererFrameDetached:
+			page.trackRendererFrame(item.key.workspace, event)
 		case b.Loading:
 			page.loading, page.back, page.forward = event.A != 0, event.B != 0, event.C != 0
 			if !page.loading && !page.failed {
@@ -315,6 +320,59 @@ func (d *desktop) processBrowserEvents() {
 			if d.browserActive(item.key) {
 				d.browserShortcut(page, event.A, event.B != 0)
 			}
+		}
+	}
+}
+
+func (p *browserPage) trackRendererFrame(workspace string, event b.Event) {
+	switch event.Kind {
+	case b.RendererFrameAttached:
+		if p.rendererFrames == nil {
+			p.rendererFrames = make(map[string]c.BrowserRendererUsage)
+		}
+		p.rendererFrames[event.Text] = c.BrowserRendererUsage{}
+	case b.RendererFrameIdentified:
+		frame, started, ok := strings.Cut(event.Text, "\n")
+		value, err := strconv.ParseInt(started, 10, 64)
+		if _, attached := p.rendererFrames[frame]; ok && attached && err == nil && value > 0 && event.A > 0 {
+			p.rendererFrames[frame] = c.BrowserRendererUsage{PID: event.A, StartedAtUS: value, WorkspaceID: workspace}
+		}
+	case b.RendererFrameDetached:
+		delete(p.rendererFrames, event.Text)
+	}
+}
+
+// Capture all open guests, including hidden pages from other Workspaces.
+// An in-flight frame handshake may reveal another owner of an existing PID.
+func (d *desktop) browserRendererUsage() ([]c.BrowserRendererUsage, bool) {
+	for _, pending := range d.browser.events {
+		switch pending.event.Kind {
+		case b.RendererFrameAttached, b.RendererFrameIdentified, b.RendererFrameDetached:
+			return nil, false
+		}
+	}
+	var result []c.BrowserRendererUsage
+	for _, page := range d.browser.pages {
+		if page.page == nil {
+			continue
+		}
+		if len(page.rendererFrames) == 0 && !page.failed {
+			return nil, false
+		}
+		for _, renderer := range page.rendererFrames {
+			if renderer.PID == 0 {
+				return nil, false
+			}
+			result = append(result, renderer)
+		}
+	}
+	return c.CanonicalBrowserRendererUsage(result), true
+}
+
+func (d *desktop) refreshBrowserRendererUsage() {
+	for _, page := range d.browser.pages {
+		if page.page != nil {
+			page.page.Send(b.RefreshRendererUsage, "", 0)
 		}
 	}
 }

@@ -113,13 +113,15 @@ func (d *desktop) explorerAction(v *explorerView, entry *c.DirectoryEntry, actio
 		return
 	case "paste":
 		source := v.copied
-		if source == nil || source.workspace != v.workspace {
+		if source == nil || source.workspace != v.workspace || d.resourceRestartActive() {
 			return
 		}
+		d.explorer.entryWrites++
 		input := c.FileRequest{WorkspaceID: v.workspace, SourceRelativePath: source.path, DestinationDirectoryRelativePath: p}
 		go func() {
 			_, err := d.client.FileMutation(context.Background(), "files.copyEntry", input)
 			mygo.RunOnMain(func() {
+				d.explorer.entryWrites--
 				d.explorerError(v, err)
 				if err == nil {
 					d.toasts.Show(u.ToastSuccess, d.tr.FileExplorerPasted(), u.ToastOptions{})
@@ -323,7 +325,7 @@ func (d *desktop) explorerMutationLocked(workspace, p string) bool {
 
 // reserveExplorerMutation excludes overlapping changes to paths in a Workspace.
 func (d *desktop) reserveExplorerMutation(workspace, p string) func() {
-	if d.explorerMutationLocked(workspace, p) {
+	if d.resourceRestartActive() || d.explorerMutationLocked(workspace, p) {
 		return nil
 	}
 	if d.explorer.mutations == nil {

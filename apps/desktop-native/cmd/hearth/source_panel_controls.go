@@ -200,7 +200,7 @@ func sourceHasArea(s *sourceWorkspace, area string) bool {
 
 func (d *desktop) sourceComposer(ctx *n.Context, s *sourceWorkspace) {
 	t, tr := d.theme, d.tr
-	busy := s.busy || s.statusFailure != ""
+	busy := s.busy || d.resourceRestartActive() || s.statusFailure != ""
 	staged := sourceHasArea(s, "staged")
 	upstream := s.status.Upstream != nil
 	canWrite := !busy && s.status.Operation == "none"

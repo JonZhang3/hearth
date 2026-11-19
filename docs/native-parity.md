@@ -3868,6 +3868,67 @@ Electron 基准为设置中的 `provider-accounts-section.tsx`、全局 `provide
 - **V-07-AC-01、V-08-AC-01～02 · UI 对照与部分实窗验证。** 查阅原应用账号设置、额度弹层的源码，并在 Electron 的隔离工作台打开两处界面。Native 账号设置采用 Provider 图标、当前账号徽章、重新登录和移除图标。Native 额度弹层展示当前账号的额度与重置时间，下拉显示系统及受管账号的摘要。隔离窗口从下拉将会话额度从 76% 切换为 28%，周额度保持 89%。检查关闭额度弹层后焦点回到触发按钮，取消移除后受管账号保留，打开重置确认后用 Escape 取消。未消耗真实 credit，未完成双端同凭据、主题和窄窗验收。
 - **V-08-AC-01～02 / O-06 · 审查回归。** Native 在 `readCodexUsage` 和 `consumeOwned` 使用解析后的 Codex home。隔离凭据和 HTTP 夹具覆盖系统账号及受管槽位换号、相同额度产生不同报价、拒绝旧确认、原身份断线后跨 SQLite 重开复用请求 ID。兑换记录回归验证其他事务回滚后仍可读取独立提交的请求 ID。未进行真实兑换。
 
+<a id="native-bottom-bar-audit"></a>
+
+## 全局 Bottom bar 复核（2026-11-19）
+
+基于 `6b4c48ff` 的源码与已有验收记录。复核范围为 [O-01～O-12](native-todo.md#o-bottom-bar)，本轮未操作真实窗口。
+
+- **O-01 · 源码核对。** Electron 的 `workspace-shell.tsx` 挂载额度与资源两区。Native 的 `cmd/hearth/main.go` 经 `workbenchStatus` 挂载额度与条件显示的 Source Control 状态。资源区缺失，额度摘要仍按窗口宽度切换。补齐两区后需验证底栏可用宽度、布局及显示偏好。
+- **O-02～O-05 · 源码核对及既有证据。** `provider_usage_status.go` 仍接入生产工作台，复用账号与额度 RPC，按 Provider／账号读取快照并按更新时间应用结果。沿用 [Provider 账号与额度验证](#native-provider-account-acceptance)及[窄窗口额度和只读验证](#native-provider-history-acceptance)，保留四项勾选。
+- **O-06 · 源码核对，反馈差异仍在。** Electron `provider-account-usage-status.tsx` 在没有可重置额度或没有券时显示警告；Native `consumeProviderReset` 对这两个结果使用成功提示。既有隔离回归覆盖请求重放。需对齐提示语义，真实兑换未运行。
+- **O-07～O-10 · 源码核对及 TEST-ONLY。** Electron `resource-usage-status.tsx` 和 `use-resource-usage.ts` 提供摘要、详情树、快照状态及轮询。Native `internal/runtime/processes/` 有采样，生产底栏尚无资源快照接线。下一步是接通采集、聚合和展示，再验证失败、可见性、唤醒及换代。
+- **O-11 · 源码核对。** Electron 从 `resource-management-actions.tsx` 发起主动重启。Native `runtimeclient/restart.go` 的 `RestartManagedRuntime` 只有测试调用方；`cmd/hearth/workspace_recovery.go` 处理运行时失联恢复。仍需底栏确认入口及主动重启后的连接、重订阅和反馈。
+- **O-12 · 源码核对及[既有回归](#native-async-workbench)。** Electron 从资源菜单发起全局终止，按返回的 `closedTabs` 更新标签并报告剩余数量。Native `terminal_actions.go` 从 Terminal 右键菜单起步，经 `terminalCloseDialog` 调用 `nativeTerminal.inventory`／`nativeTerminal.terminate` 并同步已退役标签。当前 Runtime 库存限于本地标签；部分失败提示使用标签名称。仍需接入底栏资源菜单，并核对全局库存、并发创建及结果反馈。
+- **本轮自动检查。** `go test -count=1 ./apps/desktop-native/internal/runtime/processes` 通过，覆盖采样解析和未知指标。额度、重启及终端的定向复跑在测试启动前遇到 Go 模块缓存目录写入限制；相关行为使用上面链接的既有回归证据。
+
+<a id="native-resource-summary"></a>
+
+## Native 底栏右侧资源摘要（2026-11-19）
+
+Electron 基准为 `workspace-shell.tsx`、`resource-usage-status.tsx`、`use-resource-usage.ts` 及 Runtime 的 `resource-monitor.ts`／`resource-inventory.ts`。Native 本轮工作区通过 `workbenchStatus` 和 `resource_usage_status.go` 接通 `resources.getSnapshot`，由受管 Runtime 的 `resource_monitor.go` 读取系统采样和实时进程归属，按 Workspace 与共享进程汇总。
+
+- **O-07-AC-01 · 隔离 Runtime 与回归。** macOS arm64 的临时数据目录使用正式 Runtime RPC，创建两个 Workspace 并运行真实本地 PTY。两组在运行时均有内存，稳定采样后有 CPU 数据，共享及 Workspace 汇总等于全局值。关闭 PTY 后两组内存归零。隔离 Codex App Server 在活动 Chat turn 中验证 Workspace 归属。采样夹具覆盖嵌套根、重复及复用 PID、重挂父进程后归属、未知指标和远端 PID 隔离。
+- **O-07-AC-02 · 隔离 Runtime 与回归。** 从空工作台启动时检出共享 RSS，首次 CPU 未知，随后取得有效读数。RPC 拒绝远端 Host，Runtime 替换后实例 ID 改变且 CPU 基线重新建立。自动化覆盖真实零值的表示、单核百分比、内存单位边界、失败保留旧值、重新采样、取消等待及并发合并。离开或恢复工作台时的迟到响应守卫与过期判断有桌面状态回归。真实系统睡眠和最小化操作留待手动验收。
+- **O-07-AC-03／O-01 · 源码核对与离屏。** 生产底栏依次挂载额度、现有 Source Control 和资源摘要。按底栏分配宽度决定额度形态，必要时 Source Control 收为图标。MyGo 离屏以 540、840、1100 DIP 可用宽度、英语／简体中文、浅深色及 14／16 UI 字号核对 CPU／内存与 Source Control 的排列和右边界。未操作真实窗口，手动矩阵仍包含主题、语言、字号、侧栏拖动及 Tooltip 的鼠标／键盘操作。
+- **自动检查。** `go test -count=1 ./...`、最终 `go test -race -count=1 ./...`、`go build ./...`、`golangci-lint run ./...` 和 `git diff --check` 通过。全量 Go 测试启用了本地 Ghostty VT，隔离 Runtime 验证在退出后等待了两个 Runtime 实例结束。
+- **范围。** 常驻状态与刷新分别为 O-09、O-10 提供局部证据。进程详情树、展开后的轮询与资源菜单使用各自验收项。Linux 与 Windows 本轮未做实机采样。
+- **后续调整。** 用户确认移除资源摘要的指标说明 Tooltip。摘要保留数值、异常标识和辅助技术可读的状态说明，说明弹层及其独立键盘焦点已移除。
+
+<a id="native-resource-panel"></a>
+
+## Native 底栏资源面板（2026-11-19）
+
+沿用 Electron 的 `resource-usage-status.tsx`、`use-resource-usage.ts` 和 `resource-management-actions.tsx`。Native 工作台从资源摘要打开面板，按用户此前确认保留无说明 Tooltip 的摘要。
+
+- **O-08-AC-01。** 生产采样核对两个活动 PTY 的 Project／Workspace／Terminal 来源与 Hearth 共享分组。MyGo 离屏调整项目及 Workspace 的展开状态，验证当前 Workspace 默认展开、其他 Workspace 可展开、Hearth 显示和项目折叠。
+- **O-08-AC-02。** 按用户确定的 Native 分组，Hearth 仅显示主进程与其他。CEF 原生 frame 回调携带 renderer PID 和创建时间；桌面以 Browser 标签归属生成资源快照请求，Runtime 核对采样中的父子关系与内核创建标识。签名的 macOS arm64 隐藏 CEF 夹具使用两个私有 Browser context 和隔离 Runtime，验证两个 Workspace 各有实际 Browser 内存且各组之和与全局相等、跨站导航换 PID、renderer 退出后重载登记新 PID。回归覆盖两个 Workspace 共用 renderer 时仅计入其他、同 Workspace 多 frame 合计、关页后丢弃迟到回复及 PID 复用不会继承归属或 CPU 基线。隐藏窗口的 CEF 关停未完成，未改动的基线 bridge 在同类夹具中也未完成；生产工作台实窗操作留待手动复验。
+- **O-09-AC-01。** 离屏从加载切换到不可用、空态和陈旧状态，陈旧状态保留已有树。采样回归覆盖真实数值和失败恢复，未测得的占用保留为空值。
+- **O-10-AC-01。** 生产窗口使用展开 2 秒、收起 5 秒的刷新节奏。沿用隐藏暂停、唤醒立即刷新及请求代次守卫。采样测试覆盖重叠请求合并；隔离 Runtime 验证换代后实例 ID 更新，桌面回归验证旧响应无法覆盖重置状态。真实系统唤醒留待手动验收。
+- **O-11-AC-01。** 离屏验证取消确认。临时数据目录中通过监督客户端对正式 Runtime 执行主动重启，确认新实例 ready 且恢复会话。受管进程回归验证重启回调、未刷新的导航状态和独立 Runtime 未被停止。工作台调用既有的文件／Chat 恢复及订阅链，重启失败保留确认以供重试。强制终止使用既有 PID 与创建标识校验。
+- **O-12-AC-01。** 离屏验证 Escape 取消。正式 Runtime 测试创建两个本地 PTY 和一个不可由本机终止的 WSL 标签，确认动作后报告两个已退出会话、两个已关闭标签和一个剩余标签。文件标签保留，换代后持久化结果一致，重试未重复报告已关闭标签。当前 SSH／WSL 运行中会话缺少对应的 Native 终止链，保留该范围未勾选。
+- **验证环境。** macOS arm64、隔离数据目录及本地 Ghostty VT。离屏检查未打开实际工作台窗口。Windows／Linux 的实机交互和进程终止未运行。
+- **自动检查。** 全量 Go 测试、资源与 Runtime 生命周期定向竞态检查、本机构建、全量 lint 和差异检查通过。
+
+### 资源面板审查回归
+
+- **O-08-AC-02。** CEF 对同一次 frame 附着最多重试三次，使用相同请求标识。收到有效回复、frame 脱离或浏览器关闭后取消后续发送。签名的 macOS arm64 隐藏夹具丢弃两个 renderer 的首个回复，实测两者均在重试后登记 PID 和创建时间。
+- **O-10-AC-01。** Electron 的 `use-resource-usage.ts` 用墙钟判断快照是否过期。Native 的一秒采样缓存同时检查单调时钟和墙钟。回归覆盖单调时钟仅前进 200 毫秒而墙钟已前进八小时，以及墙钟回拨。实际系统睡眠与唤醒待手动验证。
+- **O-11-AC-01。** Electron 的 `runtime-restart.ts` 在 flush 失败后仍会重启。Native 为保留未持久化的草稿和会话，只有确认 flush 成功才停止旧 Runtime。受管进程回归通过 RPC 注入 flush 错误，验证旧实例 ID 与 PID 保持、恢复后可重试。定向回归覆盖 flush 超时。
+- **O-12-AC-01。** Electron 的 `terminal-manager.ts` 等待关闭结果再更新 `closedTabs`。Native 等待 PTY 确认退出后再移除标签。回归模拟退出超时，验证未确认退出的标签保留并计入剩余数量、阻止重新启动 PTY、原 PTY 退出后重试可关闭该标签。
+
+- **O-12-AC-01／V-07。** Electron 的 `provider-account-service.ts` 等待终端清理回调，之后才移除账号记录与认证目录。Native 的 `CloseAccountTerminals` 同时检查活动 PTY 和批量终止留下的待退出记录。回归覆盖批量终止超时后，所属账号的清理仍会被阻止，其他实例或账号的清理可继续。
+- **O-08-AC-02／O-09-AC-01。** Electron 的 `application-resource-sampler.ts` 从 Electron 进程指标读取 renderer 分类，无 CEF frame 握手。Native 资源轮询可继续查询已耗尽上一轮重试的 frame。归属未确认时沿用陈旧／不可用状态，避免显示临时归入 Hearth「其他」的资源树。macOS arm64 隐藏 CEF 夹具让两个 renderer 均忽略首轮的四次身份请求，验证后续刷新均能登记实际 PID 和创建时间。未操作工作台实窗。
+- **O-11-AC-01。** Electron 的 `resource-management-actions.tsx` 直接发起重启，Main 在停止进程前请求 Runtime flush。Native 的 `resource_actions.go` 将单文件保存、Save All 及路径变更纳入门禁，草稿 flush 后再次检查，重启期间暂缓新文件操作和自动保存。回归验证进行中的文件操作会阻止确认重启，以及重启开始后不能启动新的保存、Save All 或路径变更。未操作工作台实窗。
+- **O-08-AC-02／O-10-AC-01。** Electron 的 `resource-monitor.ts` 共用正在运行的采样和一秒缓存。Native 在桌面接收快照时核对 PID、创建时间和 Workspace 的归属集合，变化时保留陈旧状态并重新采样。Runtime 仅对相同归属集合合并请求或复用缓存。回归覆盖在途采样期间归属从独占变为跨 Workspace 共享、关页清除归属，以及等价请求顺序不同或含重复项。未重跑 CEF 实窗。
+- **O-11-AC-01。** 资源面板采用「重启本地服务」，确认说明区分停止的任务和保留的记录。Native 的 `runSourceAction` 在桌面处理完 Git 写操作的结果前保持重启门禁，提交衔接推送时门禁持续生效。实际重启前复查，重启期间拒绝发起新的 Git 写操作。Go 回归覆盖结果未交付、提交后推送、操作结束和新操作被拒绝。未操作工作台实窗。
+- **O-11-AC-01。** Electron 的 `resources:restart` 入口共用资源动作队列。Native 进一步复用窗口关闭的 Provider 维护状态，确认重启、草稿 flush 后和向旧 Runtime 发出停止信号前均检查，重启中阻止开始安装或更新。Git 写操作的桌面超时只限制请求派发，派发后等待该 Runtime 的回执或进程退出。回归验证停止前复查可保留旧 Runtime，以及派发期限已过时仍能接收写操作回执。
+- **O-12-AC-01。** Electron 在 `closeTab` 完成后更新批量终止结果。Native 在 macOS 和 Linux 检查 PTY 所属 Unix 会话的各个进程组。同一会话仍有任务，或进程检查失败时，标签保留为待退出。macOS 进程夹具覆盖会话首进程已退出、不同进程组仍存活、任务退出后重新确认。
+- **O-07-AC-02／O-08-AC-02。** Electron 从应用进程指标采样，资源刷新无需等待 frame。Native 在 CEF 握手未完成或归属在 RPC 期间更新时仍执行独立采样，继续更新总体、主进程及 Terminal／Chat 等来源。Browser 及依赖其归属的汇总显示未知，确认后恢复按 Workspace 归类。回归覆盖首个独立快照保留非 Browser 指标，未操作真实窗口。
+- **O-12-AC-01。** Electron 在 `closeManaged` 内等待进程退出，并在挂断后逐级发送信号。Native 在关闭 PTY 前等待 MyGo 公布 PID 或报告启动失败；超过等待窗口时将标签计入剩余。首次关闭前登记已核验的 Unix 会话成员。再次确认时，重新检查会话 ID 与进程创建标识后才停止已登记的任务，以进程检查和 PTY 退出确认作为关闭依据。回归覆盖启动未完成、迟到 PID、明确启动失败，以及 macOS 实际进程组的身份不符与重试退出。
+- **O-11-AC-01。** 在停止原 Runtime 前新增本地 RPC 检查，发现正在启动的 PTY 或待终止记录时拒绝重启。工作台显示等待或重试终止的提示。受管子进程回归证明检查失败后进程实例保持，清除阻塞后可以重启。
+- **O-07／O-10。** 两项保留部分对齐。隔离采样、离屏布局、请求合并、换代与缓存过期回归仍有效。O-07-AC-03 的生产窗口矩阵和 O-10 的真实系统睡眠／唤醒待验收。
+
 <a id="native-provider-history-acceptance"></a>
 
 ## Native Provider 原生历史

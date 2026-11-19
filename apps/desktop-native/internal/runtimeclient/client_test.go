@@ -13,12 +13,51 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
 // The production binding supplies the complete controller API, including restart.
 var _ app.SidebarPreferencesAPI = (*Connection)(nil)
 var _ app.WorkspaceRestoreAPI = (*Connection)(nil)
+
+func TestRuntimeWriteKeepsWaitingAfterDispatchDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		requests, input := io.Pipe()
+		output, responses := io.Pipe()
+		defer func() {
+			_ = requests.Close()
+			_ = input.Close()
+			_ = output.Close()
+			_ = responses.Close()
+		}()
+		client := &Client{input: input, pending: make(map[string]chan reply), stopped: make(chan struct{}), writeGate: make(chan struct{}, 1)}
+		client.writeGate <- struct{}{}
+		defer client.fail(io.EOF)
+		go func() { _ = client.read(output) }()
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		result := make(chan error, 1)
+		go func() { result <- client.RequestWrite(ctx, "git.commit", struct{}{}, nil) }()
+		var request contracts.Request
+		if err := json.NewDecoder(requests).Decode(&request); err != nil {
+			t.Fatal(err)
+		}
+		<-ctx.Done()
+		synctest.Wait()
+		select {
+		case err := <-result:
+			t.Fatalf("the desktop got a completion before the Runtime replied: %v", err)
+		default:
+		}
+		if err := json.NewEncoder(responses).Encode(contracts.Response{Kind: "response", ID: request.ID, OK: true}); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-result; err != nil {
+			t.Fatal(err)
+		}
+	})
+}
 
 func TestRuntimeChild(t *testing.T) {
 	if os.Args[len(os.Args)-1] != "runtime-child" {

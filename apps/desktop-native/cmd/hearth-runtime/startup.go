@@ -72,6 +72,8 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 	sidebar := r.NewSidebarService(storage, events)
 	scripts := r.NewScriptService(storage)
 	resources := r.NewWorkspaceResources()
+	resourceMonitor := r.NewResourceMonitor(ctx, events.Watermark().RuntimeInstanceID, options.desktopPID, storage, resources)
+	defer resourceMonitor.Close()
 	// Seed the same default identities without overwriting saved configuration.
 	for _, provider := range []struct{ ID, Name string }{{"codex", "Codex"}, {"claude", "Claude Code"}, {"opencode", "OpenCode"}, {"pi", "Pi"}} {
 		if err = storage.InsertProviderIfMissing(c.ProviderInstanceConfig{InstanceID: provider.ID, Kind: provider.ID, DisplayName: provider.Name, Enabled: true, BinaryPath: provider.ID, LaunchArgs: []string{}, EnvironmentVariables: json.RawMessage(`{}`)}); err != nil {
@@ -333,6 +335,7 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 		projects:              projects,
 		snapshots:             snapshots,
 		resources:             resources,
+		resourceMonitor:       resourceMonitor,
 		storage:               storage,
 		queue:                 queue,
 		workspaceUpdates:      workspaceUpdates,

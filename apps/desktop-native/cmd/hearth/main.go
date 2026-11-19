@@ -85,6 +85,7 @@ type desktop struct {
 	quickOpen                       quickOpenState
 	sidebarProviders                sidebarProviderUpdatesState
 	providerUsage                   providerUsageView
+	resourceUsage                   resourceUsageView
 	sidebarChatActions              sidebarChatActions
 	scriptEditor                    *scriptEditorState
 	sidebarState                    *c.SidebarState
@@ -152,7 +153,7 @@ func main() {
 		}
 		*runtimePath = filepath.Join(filepath.Dir(exe), "hearth-runtime")
 	}
-	client, err := runtimeclient.StartSupervisedWithMcpHost(*runtimePath, platform.NewMcpVault(*root, mygo.Shell.OpenExternal), "--data-root", *root, "--work-root", *workRoot)
+	client, err := runtimeclient.StartSupervisedWithMcpHost(*runtimePath, platform.NewMcpVault(*root, mygo.Shell.OpenExternal), "--data-root", *root, "--work-root", *workRoot, "--desktop-pid", fmt.Sprint(os.Getpid()))
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -211,6 +212,7 @@ func main() {
 	defer client.OnRuntimeRecovered(func() {
 		mygo.RunOnMain(func() {
 			d.runtimeRecoveryPending = true
+			d.resetResourceUsage()
 			d.providerUsage.loaded, d.providerUsage.lastOpenRefresh, d.providerUsage.values = false, time.Time{}, nil
 			d.settings.providers.accounts.values, d.settings.providers.accounts.err = nil, nil
 			if d.window != nil {
@@ -221,6 +223,7 @@ func main() {
 	mygo.App.WhenReady(func() {
 		d.window = mygo.NewWindow(mygo.WindowOptions{Title: "Hearth", Width: 1100, Height: 780, MinWidth: 840, MinHeight: 620, TitleBarStyle: mygo.TitleBarHiddenInset, TrafficLightPosition: &mygo.Point{X: 16, Y: 19}, Content: n.View(d.render)})
 		d.mountBrowser(filepath.Join(*root, "browser"))
+		d.mountResourceUsage()
 		d.mountHostActivity(*root)
 		d.mountApplicationUpdates(*root)
 		d.applyPreferences()
@@ -243,7 +246,7 @@ func main() {
 			}
 		})
 		d.window.OnClose(func(e *mygo.CloseEvent) {
-			if d.applicationWorkPending() || d.sidebarProviders.updating || d.explorer.autoSave.busy || len(d.explorer.mutations) > 0 || d.flushFilesBeforeClose() || d.inspectFilesBeforeClose() || d.flushChatsBeforeClose() {
+			if d.resourceUsage.action.busy || d.applicationWorkPending() || d.sidebarProviders.updating || d.explorer.autoSave.busy || len(d.explorer.mutations) > 0 || d.flushFilesBeforeClose() || d.inspectFilesBeforeClose() || d.flushChatsBeforeClose() {
 				e.PreventDefault()
 				if !d.chat.closing && d.updates.owner != nil {
 					d.updates.requested = false
@@ -275,6 +278,7 @@ func main() {
 	if err := mygo.App.Run(); err != nil {
 		log.Print(err)
 	}
+	d.stopResourceUsage()
 	client.Close()
 	// CEF tears down process-wide resources on its initialization thread.
 	// The window close callback only drains guests while AppKit still runs.
@@ -456,6 +460,7 @@ func (d *desktop) render(ctx *n.Context) {
 	}
 	d.clearVisibleChatNotifications()
 	d.applyPreferences()
+	d.updateResourceUsageVisibility()
 	t, tr := d.theme, d.tr
 	t.Apply(ctx)
 	t.InputObserver = d.power.observeActivity

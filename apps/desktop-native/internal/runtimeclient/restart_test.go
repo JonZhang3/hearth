@@ -14,14 +14,15 @@ import (
 )
 
 // Starting a second Runtime before the first exits risks concurrent SQLite and
-// Provider ownership. Flush failure must still attempt orderly shutdown first.
+// Provider ownership. A failed flush leaves the current owner available for retry.
 func TestManagedRestartWaitsForOwnedChildBeforeReplacement(t *testing.T) {
 	exited := make(chan struct{})
 	trace := []string{}
+	saveError := errors.New("write failed")
 	child := &RestartChild{PID: 42, Exited: exited, Stop: func() error { trace = append(trace, "stop"); close(exited); return nil }}
 	options := RestartOptions{Child: child,
 		PrepareForceKill: func(context.Context) error { trace = append(trace, "capture"); return nil },
-		Flush:            func(context.Context) error { trace = append(trace, "flush"); return errors.New("write failed") },
+		Flush:            func(context.Context) error { trace = append(trace, "flush"); return saveError },
 		Owns:             func(c *RestartChild) bool { return c == child },
 		ForceKill:        func(context.Context, int) error { t.Error("forced healthy exit"); return nil },
 		Quitting:         func() bool { return false },
@@ -36,6 +37,21 @@ func TestManagedRestartWaitsForOwnedChildBeforeReplacement(t *testing.T) {
 		},
 		Ready: func(context.Context) (string, error) { trace = append(trace, "ready"); return "replacement", nil },
 	}
+	if _, err := RestartManagedRuntime(context.Background(), options); !errors.Is(err, saveError) {
+		t.Fatalf("restart did not return the persistence failure: %v", err)
+	}
+	if !slices.Equal(trace, []string{"capture", "flush"}) {
+		t.Fatalf("restart stopped the only owner of unflushed state: %v", trace)
+	}
+	trace, saveError = nil, nil
+	busy := errors.New("provider maintenance in progress")
+	options.BeforeStop = func() error { trace = append(trace, "check"); return busy }
+	if _, err := RestartManagedRuntime(context.Background(), options); !errors.Is(err, busy) ||
+		!slices.Equal(trace, []string{"capture", "flush", "check"}) {
+		t.Fatalf("restart stopped the child despite the final maintenance check: %v, %v", trace, err)
+	}
+	trace = nil
+	options.BeforeStop = nil
 	result, err := RestartManagedRuntime(context.Background(), options)
 	if err != nil || result.RuntimeInstanceID != "replacement" {
 		t.Fatal(result, err)
@@ -122,8 +138,13 @@ func TestManagedRestartBoundsHungFlush(t *testing.T) {
 	child := &RestartChild{PID: 7, Exited: exited, Stop: func() error { close(exited); return nil }}
 	options := RestartOptions{Child: child, Flush: func(context.Context) error { defer close(finished); <-release; return nil }, Owns: func(*RestartChild) bool { return true }, ForceKill: func(context.Context, int) error { return errors.New("unexpected force") }, Quitting: func() bool { return false }, Start: func() error { return nil }, Ready: func(context.Context) (string, error) { return "recovered", nil }}
 	result, err := restartManagedRuntime(context.Background(), options, time.Millisecond)
-	if err != nil || result.RuntimeInstanceID != "recovered" {
+	if !errors.Is(err, context.DeadlineExceeded) || result.RuntimeInstanceID != "" {
 		t.Fatal(result, err)
+	}
+	select {
+	case <-exited:
+		t.Fatal("timed-out flush stopped a Runtime with unconfirmed persistence")
+	default:
 	}
 	// The work is intentionally still pending; test cleanup releases it.
 	select {

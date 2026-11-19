@@ -157,6 +157,8 @@ while IFS= read -r line; do
 	printf '{"id":%s,"result":%s}\n' "$id" "$value"
 	case "$line" in
 		*'"method":"turn/start"'*)
+			printf ready > "$CODEX_HOME/turn-started"
+			while [ ! -f "$CODEX_HOME/finish-turn" ]; do /bin/sleep 0.01; done
 			printf '%s\n' '{"method":"item/completed","params":{"threadId":"native-owned","turnId":"continued-turn","item":{"id":"answer","type":"agentMessage","text":"Resumed answer"}}}'
 			printf '%s\n' '{"method":"turn/completed","params":{"threadId":"native-owned","turn":{"id":"continued-turn","status":"completed"}}}';;
 	esac
@@ -326,6 +328,28 @@ done
 	// The browse window can advance independently of the saved resume cursor.
 	write("list.json", map[string]any{"data": []any{foreign}})
 	if _, err = service.StartTurn(c.ChatSendInput{ThreadID: id, CommandID: "first-send", MessageID: "first-native-message", CreatedAt: ts, Content: "Continue from the imported transcript."}); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		if _, err := os.Stat(filepath.Join(root, "turn-started")); err == nil {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("the isolated Codex turn did not start", ctx.Err())
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	roots := service.resources.processRoots()
+	if len(roots) != 1 {
+		t.Fatalf("the running Chat App Server had no unambiguous resource owner: %+v", roots)
+	}
+	for _, owner := range roots {
+		if owner.workspace != input.WorkspaceID {
+			t.Fatalf("the Chat App Server was attributed to %q, want %q", owner.workspace, input.WorkspaceID)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, "finish-turn"), nil, 0600); err != nil {
 		t.Fatal(err)
 	}
 	for {
