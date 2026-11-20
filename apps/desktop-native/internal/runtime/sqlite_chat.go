@@ -169,7 +169,7 @@ func (s *SQLiteStorage) createChatWithSession(thread c.ChatThread, session *c.Wo
 // UpdateChatDraft uses the original compare-and-swap revision boundary. A stale
 // window must never overwrite a newer draft, including interaction documents.
 func (s *SQLiteStorage) UpdateChatDraft(input c.ChatDraftUpdateInput) (*c.ChatThread, error) {
-	if input.ThreadID == "" || len([]rune(input.Draft)) > 256*1024 || input.ExpectedDraftRevision < 0 {
+	if input.ThreadID == "" || input.ExpectedDraftRevision < 0 {
 		return nil, errors.New("invalid Chat draft input")
 	}
 	if len(input.Document) > 0 && !json.Valid(input.Document) {

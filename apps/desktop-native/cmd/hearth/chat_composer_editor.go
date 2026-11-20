@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"path"
@@ -34,7 +35,7 @@ type composerEditor struct {
 	doc        *rt.Document
 	source     string
 	references string
-	metadata   string
+	metadata   json.RawMessage
 	height     float32
 }
 
@@ -159,20 +160,21 @@ func composerEditorText(body string, raw json.RawMessage) rt.Text {
 }
 
 func (e *composerEditor) load(body string, raw json.RawMessage) {
-	if e.doc != nil && body == e.source && string(raw) == e.metadata {
+	if e.doc != nil && body == e.source && bytes.Equal(raw, e.metadata) {
+		e.metadata = raw
 		return
 	}
 	references := composerReferenceIdentity(body, raw)
 	if e.doc != nil && body == e.source && references == e.references {
-		e.metadata = string(raw)
+		e.metadata = raw
 		return
 	}
 	e.doc = rt.NewDocument(composerEditorText(body, raw))
-	e.source, e.references, e.metadata = body, references, string(raw)
+	e.source, e.references, e.metadata = body, references, raw
 }
 
 func (e *composerEditor) saved(body string, raw json.RawMessage) {
-	e.source, e.references, e.metadata = body, composerReferenceIdentity(body, raw), string(raw)
+	e.source, e.references, e.metadata = body, composerReferenceIdentity(body, raw), raw
 }
 
 func composerReferenceIdentity(body string, raw json.RawMessage) string {
@@ -364,7 +366,9 @@ func (d *desktop) composerEditorOptions(state *composerEditor, label, placeholde
 			var artwork *ui.SVG
 			if ref.file.ID != "" {
 				label, icon, color = path.Base(ref.file.Label), "", t.Tokens.Color("primary")
-				if ref.file.PathKind == "directory" {
+				if ref.file.Kind == "browser" {
+					label, icon = ref.file.Label, "Globe02Icon"
+				} else if ref.file.PathKind == "directory" {
 					icon = "Folder01Icon"
 				} else {
 					artwork, color = fileicons.Artwork(ref.file.Label, t.Tokens.Dark)
@@ -408,10 +412,10 @@ func (d *desktop) richComposerClipboard(view *chatView, editor *composerEditor, 
 			}
 		}
 	}
-	return composerEditorClipboard(editor, view.snapshot.Thread.WorkspaceID, command, writable)
+	return composerEditorClipboard(editor, view.snapshot.Thread.WorkspaceID, command, writable, func(text string) { d.addComposerPaste(view, editor, text) })
 }
 
-func composerEditorClipboard(editor *composerEditor, workspace, command string, writable bool) bool {
+func composerEditorClipboard(editor *composerEditor, workspace, command string, writable bool, fold func(string)) bool {
 	doc := editor.doc
 	switch command {
 	case "copy", "cut":
@@ -437,71 +441,84 @@ func composerEditorClipboard(editor *composerEditor, workspace, command string, 
 		if err != nil {
 			return true
 		}
-		plain, err := data.Read(transfer.Text)
-		if err != nil || !utf8.Valid(plain) || len(plain) == 0 {
-			return true
-		}
-		body := strings.ReplaceAll(strings.ReplaceAll(string(plain), "\r\n", "\n"), "\r", "\n")
-		a, b := doc.Selection()
-		current := doc.Text()
-		if current.ParagraphStyleAt(a).CodeBlock && current.ParagraphStyleAt(b).CodeBlock &&
-			(a == b || min(a, b) != 0 || max(a, b) != current.Len()) {
-			doc.InsertText(body)
-			return true
-		}
-		if command == "pasteAndMatchStyle" {
-			doc.InsertText(body)
-			return true
-		}
-		var metadata json.RawMessage
-		if raw, _ := data.Read(composerClipboardFormat); len(raw) > 0 && len(raw) <= 512*1024 {
-			var clip composerClipboard
-			if json.Unmarshal(raw, &clip) == nil && clip.Text == body && clip.Workspace == workspace && len(clip.Contexts) <= 100 && len(clip.Inline) <= 100 {
-				refs := core.ReadChatDocument(body, core.ChatDocument{Contexts: clip.Contexts, Inline: clip.Inline}.Encode())
-				for i := range refs.Contexts {
-					ref := &refs.Contexts[i]
-					if ref.Kind != "file" || !c.ValidFileRelativePath(ref.Label) || core.UTF16Length(ref.Label) > 512 || ref.PathKind != "file" && ref.PathKind != "directory" {
-						continue
-					}
-					old := ref.ID
-					ref.ID = uuid.NewString()
-					ref.Text = "File: " + ref.Label
-					if ref.PathKind == "directory" {
-						ref.Text = "Directory: " + ref.Label
-					}
-					for j := range refs.Inline {
-						if refs.Inline[j].ContextID == old {
-							refs.Inline[j].ContextID = ref.ID
-						}
-					}
-				}
-				refs.Inline = slices.DeleteFunc(refs.Inline, func(span core.ChatInline) bool {
-					if span.ContextID == "" {
-						return span.Invocation == "" || core.UTF16Length(span.Invocation) > 256
-					}
-					ref := refs.Context(span.ContextID)
-					return ref == nil || ref.Kind != "file" || !c.ValidFileRelativePath(ref.Label) ||
-						core.UTF16Length(ref.Label) > 512 || ref.PathKind != "file" && ref.PathKind != "directory"
-				})
-				metadata = refs.Encode()
-			}
-		}
-		insert := composerEditorText(body, metadata)
-		if insert.Len() == 0 && insert.ParagraphStyleAt(0).CodeBlock {
-			start, end := min(a, b), max(a, b)
-			if start == 0 && end == current.Len() {
-				doc.Edit(func(edit *rt.Edit) {
-					edit.ReplaceString(start, end, "", rt.Attributes{})
-					edit.FormatParagraphs(0, 0, func(style *rt.ParagraphStyle) {
-						*style = insert.ParagraphStyleAt(0)
-					})
-					edit.Select(0, 0)
-				})
-				return true
-			}
-		}
-		doc.Insert(insert)
+		pasteComposerText(doc, data, workspace, command, fold)
 		return true
 	}
 	return false
+}
+
+func pasteComposerText(doc *rt.Document, data transfer.Data, workspace, command string, fold func(string)) {
+	plain, err := data.Read(transfer.Text)
+	if err != nil || !utf8.Valid(plain) || len(plain) == 0 {
+		return
+	}
+	body := strings.ReplaceAll(strings.ReplaceAll(string(plain), "\r\n", "\n"), "\r", "\n")
+	a, b := doc.Selection()
+	current := doc.Text()
+	if current.ParagraphStyleAt(a).CodeBlock && current.ParagraphStyleAt(b).CodeBlock &&
+		(a == b || min(a, b) != 0 || max(a, b) != current.Len()) {
+		doc.InsertText(body)
+		return
+	}
+	rich, _ := data.Read(composerClipboardFormat)
+	if fold != nil && len(body) > 1000 && utf8.RuneCountInString(body) > 1000 {
+		// Preserve semantic reference tokens when copying between Hearth editors.
+		var clip composerClipboard
+		if command == "pasteAndMatchStyle" || len(rich) == 0 || json.Unmarshal(rich, &clip) != nil || clip.Workspace != workspace || len(clip.Inline) == 0 && len(clip.Contexts) == 0 {
+			fold(body)
+			return
+		}
+	}
+	if command == "pasteAndMatchStyle" {
+		doc.InsertText(body)
+		return
+	}
+	var metadata json.RawMessage
+	if raw := rich; len(raw) > 0 && len(raw) <= 512*1024 {
+		var clip composerClipboard
+		if json.Unmarshal(raw, &clip) == nil && clip.Text == body && clip.Workspace == workspace && len(clip.Contexts) <= 100 && len(clip.Inline) <= 100 {
+			refs := core.ReadChatDocument(body, core.ChatDocument{Contexts: clip.Contexts, Inline: clip.Inline}.Encode())
+			for i := range refs.Contexts {
+				ref := &refs.Contexts[i]
+				if ref.Kind != "file" || !c.ValidFileRelativePath(ref.Label) || core.UTF16Length(ref.Label) > 512 || ref.PathKind != "file" && ref.PathKind != "directory" {
+					continue
+				}
+				old := ref.ID
+				ref.ID = uuid.NewString()
+				ref.Text = "File: " + ref.Label
+				if ref.PathKind == "directory" {
+					ref.Text = "Directory: " + ref.Label
+				}
+				for j := range refs.Inline {
+					if refs.Inline[j].ContextID == old {
+						refs.Inline[j].ContextID = ref.ID
+					}
+				}
+			}
+			refs.Inline = slices.DeleteFunc(refs.Inline, func(span core.ChatInline) bool {
+				if span.ContextID == "" {
+					return span.Invocation == "" || core.UTF16Length(span.Invocation) > 256
+				}
+				ref := refs.Context(span.ContextID)
+				return ref == nil || ref.Kind != "file" || !c.ValidFileRelativePath(ref.Label) ||
+					core.UTF16Length(ref.Label) > 512 || ref.PathKind != "file" && ref.PathKind != "directory"
+			})
+			metadata = refs.Encode()
+		}
+	}
+	insert := composerEditorText(body, metadata)
+	if insert.Len() == 0 && insert.ParagraphStyleAt(0).CodeBlock {
+		start, end := min(a, b), max(a, b)
+		if start == 0 && end == current.Len() {
+			doc.Edit(func(edit *rt.Edit) {
+				edit.ReplaceString(start, end, "", rt.Attributes{})
+				edit.FormatParagraphs(0, 0, func(style *rt.ParagraphStyle) {
+					*style = insert.ParagraphStyleAt(0)
+				})
+				edit.Select(0, 0)
+			})
+			return
+		}
+	}
+	doc.Insert(insert)
 }

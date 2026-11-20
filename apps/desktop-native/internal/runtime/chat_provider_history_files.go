@@ -210,7 +210,7 @@ func scanHistoryFile(ctx context.Context, path, cwd string, config c.ProviderIns
 		return result, nil
 	}
 	if config.Kind == "pi" {
-		records = piHistoryBranch(records)
+		records = piHistoryBranch(records, "")
 	}
 	planTools := map[string]bool{}
 	if config.Kind == "claude" {
@@ -226,6 +226,7 @@ func scanHistoryFile(ctx context.Context, path, cwd string, config c.ProviderIns
 			}
 		}
 	}
+	assistantIDs := map[string]bool{}
 	turn := ""
 	for i, row := range records {
 		kind := chatProviderString(row, "type")
@@ -254,7 +255,24 @@ func scanHistoryFile(ctx context.Context, path, cwd string, config c.ProviderIns
 					return chatProviderString(block, "type") == "tool_result" && planTools[chatProviderString(block, "tool_use_id")]
 				})
 			}
+			before := len(result.messages)
 			result.appendBlocks(role, blocks, item, turn, stamp)
+			if config.Kind == "pi" && role == "user" && chatProviderString(row, "id") != "" {
+				result.setEditBoundary(before, "pi", "before-entry", item)
+			}
+			if config.Kind == "claude" {
+				result.lastClaudeAssistant = ""
+				if role == "assistant" {
+					if id := chatProviderString(row, "uuid"); id != "" {
+						assistantIDs[id] = true
+						result.lastClaudeAssistant = id
+					}
+				} else if parent := chatProviderString(row, "parentUuid"); assistantIDs[parent] {
+					result.setEditBoundary(before, "claude", "through-message", parent)
+				} else if i == 0 && row["parentUuid"] == nil {
+					result.setEditBoundary(before, "claude", "empty", "")
+				}
+			}
 		}
 	}
 	return result, nil
@@ -262,7 +280,7 @@ func scanHistoryFile(ctx context.Context, path, cwd string, config c.ProviderIns
 
 // Pi writes branch entries chronologically. Only the ancestry of its active
 // leaf belongs to the conversation that --session will resume.
-func piHistoryBranch(rows []map[string]any) []map[string]any {
+func piHistoryBranch(rows []map[string]any, selectedLeaf string) []map[string]any {
 	byID := map[string]map[string]any{}
 	var leaf string
 	for _, row := range rows {
@@ -271,6 +289,9 @@ func piHistoryBranch(rows []map[string]any) []map[string]any {
 			continue
 		}
 		byID[id], leaf = row, id
+	}
+	if selectedLeaf != "" {
+		leaf = selectedLeaf
 	}
 	var branch []map[string]any
 	for leaf != "" {

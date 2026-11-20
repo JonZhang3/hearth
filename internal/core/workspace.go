@@ -141,7 +141,7 @@ func activationHistory(group c.WorkspaceTabGroup, ids []string, active *string) 
 	return result
 }
 func CanPlaceWorkspaceTabInSidebar(tab c.WorkspaceTab) bool {
-	return slices.Contains([]string{"terminal", "browser", "file", "git-diff", "subagent", "simulator"}, tab.TabIdentity().Kind)
+	return c.SupportsWorkspaceSidebar(tab)
 }
 func CanPreviewWorkspaceTab(tab c.WorkspaceTab) bool {
 	b := tab.TabIdentity()

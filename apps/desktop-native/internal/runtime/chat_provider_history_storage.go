@@ -175,7 +175,7 @@ func (s *ChatService) importProviderHistory(ctx context.Context, input c.Provide
 	if err != nil {
 		return nil, err
 	}
-	native := chatNativeSession{ThreadID: thread.ID, Provider: config.Kind, ProviderInstanceID: config.InstanceID, ProviderAccountID: account, CWD: workspace.Path,
+	native := chatNativeSession{NativeSessionID: key.ID, LastAssistantUUID: history.lastClaudeAssistant, ThreadID: thread.ID, Provider: config.Kind, ProviderInstanceID: config.InstanceID, ProviderAccountID: account, CWD: workspace.Path,
 		RuntimeMode: mode, Status: "ready", ModelSelection: &model, CreatedAt: thread.CreatedAt, UpdatedAt: now}
 	native.ResumeCursor = &struct {
 		Provider string `json:"provider"`
@@ -279,6 +279,15 @@ func (s *SQLiteStorage) writeHistoryProjectionsLocked(ctx context.Context, bindi
 			m.EditBoundary, _ = json.Marshal(boundary)
 			firstUser = false
 		}
+		if len(m.EditBoundary) > 0 {
+			var boundary chatEditBoundary
+			if json.Unmarshal(m.EditBoundary, &boundary) == nil && boundary.SessionID == binding.id && boundary.Provider == history.session.ProviderKind {
+				boundary.SourceThreadID = binding.threadID
+				m.EditBoundary, _ = json.Marshal(boundary)
+			} else {
+				m.EditBoundary = nil
+			}
+		}
 		if err := write("message", m.ItemID, m.TurnID, m.CreatedAt, m.UpdatedAt, &m); err != nil {
 			return err
 		}
@@ -321,6 +330,11 @@ func (s *SQLiteStorage) refreshDormantHistory(id string, history historyTranscri
 		}
 		if err = s.writeHistoryProjectionsLocked(ctx, *binding, history); err != nil {
 			return err
+		}
+		if history.session.id == binding.id {
+			if _, err = s.conn.ExecContext(ctx, `UPDATE provider_sessions SET snapshot_json=json_set(snapshot_json,'$.nativeSessionId',?,'$.lastAssistantUuid',?) WHERE thread_id=?`, binding.id, history.lastClaudeAssistant, id); err != nil {
+				return err
+			}
 		}
 		if !thread.ManualTitle {
 			thread.Title = history.session.Title

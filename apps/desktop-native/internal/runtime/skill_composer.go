@@ -3,22 +3,24 @@ package runtime
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/JonZhang3/hearth/apps/desktop-native/internal/runtime/providers"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/JonZhang3/hearth/internal/core"
 )
 
 // composerSkills resolves discovery against a local workspace and its selected
 // Provider. Settings never calls this workspace-scoped path.
-func (s *SkillCatalog) composerSkills(parent context.Context, cfg c.ProviderInstanceConfig, cwd string) ([]discoveredSkill, error) {
+func (s *SkillCatalog) composerSkills(parent context.Context, cfg c.ProviderInstanceConfig, cwd string, env map[string]string) ([]discoveredSkill, error) {
 	ctx, cancel := context.WithTimeout(parent, 20*time.Second)
 	defer cancel()
-	found, err := discoverProviderSkills(ctx, cfg, s.home, cwd, s.environment(), true, true)
+	found, err := discoverSkillsInEnvironment(ctx, cfg, s.home, cwd, s.environment(), env, true, true)
 	if cfg.Kind == "pi" {
 		return found, err
 	}
@@ -37,8 +39,8 @@ func (s *SkillCatalog) composerSkills(parent context.Context, cfg c.ProviderInst
 	return append(fallback, found...), err
 }
 
-func (s *SkillCatalog) composerResources(ctx context.Context, request c.Request) ([]c.ChatResource, error) {
-	var input struct{ WorkspaceID, ProviderInstanceID string }
+func (s *SkillCatalog) composerResources(ctx context.Context, request c.Request, accounts *ProviderAccountExecutions) ([]c.ChatResource, error) {
+	var input struct{ WorkspaceID, ProviderInstanceID, ThreadID string }
 	if json.Unmarshal(request.Params, &input) != nil || input.WorkspaceID == "" || input.ProviderInstanceID == "" {
 		return nil, skillError("INVALID_REQUEST", "Workspace and Provider are required.")
 	}
@@ -62,7 +64,44 @@ func (s *SkillCatalog) composerResources(ctx context.Context, request c.Request)
 	if i < 0 {
 		return resources, nil
 	}
-	discovered, err := s.composerSkills(ctx, configs[i], workspace.Path)
+	cfg := configs[i]
+	var requested **string
+	if input.ThreadID != "" {
+		snap, err := s.storage.ReadChatSnapshot(input.ThreadID, 1, nil)
+		if err != nil {
+			return nil, err
+		}
+		if snap.Thread.WorkspaceID != workspace.ID || snap.Thread.ProviderInstanceID == nil || *snap.Thread.ProviderInstanceID != cfg.InstanceID {
+			return nil, errors.New("Composer resource owner changed")
+		}
+		if len(snap.Thread.ProviderAccountID) > 0 {
+			var id *string
+			if err := json.Unmarshal(snap.Thread.ProviderAccountID, &id); err != nil {
+				return nil, err
+			}
+			requested = &id
+		}
+	}
+	var overrides map[string]*string
+	if accounts != nil {
+		owned, err := accounts.Resolve(cfg, requested)
+		if err != nil {
+			return nil, err
+		}
+		cfg, overrides = owned.Config, owned.EnvironmentOverrides
+	}
+	env, err := BuildProviderEnvironment(cfg, s.environment(), overrides, s.home, workspace.Path)
+	if err != nil {
+		return nil, err
+	}
+	return s.composerResourcesFor(ctx, cfg, workspace.Path, env, nil)
+}
+
+type composerSkillSource struct{ template, path string }
+
+func (s *SkillCatalog) composerResourcesFor(ctx context.Context, cfg c.ProviderInstanceConfig, cwd string, env map[string]string, sources map[string]composerSkillSource) ([]c.ChatResource, error) {
+	resources := []c.ChatResource{}
+	discovered, err := s.composerSkills(ctx, cfg, cwd, env)
 	if err != nil {
 		return nil, err
 	}
@@ -71,28 +110,31 @@ func (s *SkillCatalog) composerResources(ctx context.Context, request c.Request)
 		return nil, err
 	}
 	names := map[string]bool{}
-	if configs[i].Kind == "opencode" {
-		catalogCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		defer cancel()
-		env, err := BuildProviderEnvironment(configs[i], s.environment(), nil, s.home, workspace.Path)
-		if err == nil {
-			request, closeWorkspace, err := openCodeWorkspace(catalogCtx, configs[i], workspace.Path, env)
-			if err == nil {
-				defer closeWorkspace()
-				var catalog []struct{ Name, Description, Source string }
-				if _, err := request(catalogCtx, "GET", "/command", nil, &catalog); err == nil {
-					for _, item := range catalog {
-						name := strings.ToLower(item.Name)
-						if item.Source == "skill" || name == "" || names[name] || core.UTF16Length(name) > 256 || strings.ContainsAny(name, " \t\r\n/") {
-							continue
-						}
-						names[name] = true
-						resources = append(resources, c.ChatResource{Kind: "command", Name: item.Name, Description: item.Description})
-					}
-				}
-			}
+	// A disabled file-backed Skill must not reappear under a native invocation of the same name.
+	disabled := map[string]bool{}
+	for _, skill := range discovered {
+		path := skillPath(skill.path)
+		if !skill.enabled || path != "" && slices.Contains(settings.DisabledSkillIDs, skillID("path\x00"+path)) {
+			disabled[strings.ToLower(skill.name)] = true
 		}
 	}
+	if cfg.Kind == "claude" || cfg.Kind == "opencode" {
+		live, err := s.nativeComposerResources(ctx, cfg, cwd, env, sources)
+		if err != nil {
+			return nil, err
+		}
+		for _, item := range live {
+			name := strings.ToLower(item.Name)
+			if item.Kind != "agent" {
+				if names[name] || name == "" || core.UTF16Length(name) > 256 || strings.ContainsAny(name, " \t\r\n/") || item.Kind == "skill" && disabled[name] {
+					continue
+				}
+				names[name] = true
+			}
+			resources = append(resources, item)
+		}
+	}
+
 	for _, skill := range discovered {
 		name := strings.ToLower(strings.TrimSpace(skill.name))
 		path := skillPath(skill.path)
@@ -111,6 +153,9 @@ func (s *SkillCatalog) composerResources(ctx context.Context, request c.Request)
 		resource := c.ChatResource{Kind: "skill", Name: skill.name, Description: skill.description, Scope: &scope, Execution: "file", Invocation: skill.name}
 		if skill.native {
 			resource.Execution, resource.Invocation = "native", skill.invocation
+			if cfg.Kind == "pi" && sources != nil {
+				sources[skill.invocation] = composerSkillSource{path: path}
+			}
 		}
 		resources = append(resources, resource)
 		names[name] = true
@@ -121,9 +166,172 @@ func (s *SkillCatalog) composerResources(ctx context.Context, request c.Request)
 	return resources, nil
 }
 
+func (s *SkillCatalog) nativeComposerResources(parent context.Context, cfg c.ProviderInstanceConfig, cwd string, env map[string]string, sources map[string]composerSkillSource) ([]c.ChatResource, error) {
+	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
+	defer cancel()
+	var resources []c.ChatResource
+	if cfg.Kind == "claude" {
+		init, err := readClaudeInitialization(ctx, cfg, providers.ProbeCommandOptions{Cwd: cwd, Kind: cfg.Kind, Env: probeEnvironmentEntries(env)})
+		if err != nil {
+			return nil, err
+		}
+		for _, cmd := range init.Commands {
+			item := c.ChatResource{Kind: "skill", Execution: "native", Invocation: cmd.Name, Name: cmd.Name, Description: cmd.Description}
+			if cmd.ArgumentHint != "" {
+				item.ArgumentHint = &cmd.ArgumentHint
+			}
+			if len(cmd.Aliases) > 0 {
+				item.Aliases = &cmd.Aliases
+			}
+			resources = append(resources, item)
+		}
+		return resources, nil
+	}
+	call, closeWorkspace, err := openCodeWorkspace(ctx, cfg, cwd, env)
+	if err != nil {
+		return nil, err
+	}
+	defer closeWorkspace()
+	var catalog []struct {
+		Name, Description, Source, Template string
+		Hints                               []string
+	}
+	if _, err := call(ctx, "GET", "/command", nil, &catalog); err != nil {
+		return nil, err
+	}
+	for _, cmd := range catalog {
+		item := c.ChatResource{Kind: "command", Name: cmd.Name, Description: cmd.Description}
+		if hint := strings.TrimSpace(strings.Join(cmd.Hints, " ")); hint != "" {
+			item.ArgumentHint = &hint
+		}
+		if cmd.Source == "skill" {
+			if sources != nil {
+				sources[cmd.Name] = composerSkillSource{template: cmd.Template}
+			}
+			item.Kind, item.Execution, item.Invocation = "skill", "native", cmd.Name
+		}
+		resources = append(resources, item)
+	}
+	var agents []struct{ Name string }
+	if _, err := call(ctx, "GET", "/agent", nil, &agents); err != nil {
+		return nil, err
+	}
+	for _, agent := range agents {
+		resources = append(resources, c.ChatResource{Kind: "agent", Name: agent.Name})
+	}
+	return resources, nil
+}
+
+// Resolve typed and selected invocations against the catalog belonging to this turn.
+func (s *SkillCatalog) resolveComposerInvocation(ctx context.Context, cfg c.ProviderInstanceConfig, cwd string, env map[string]string, input c.ChatSendInput, prompt string) (string, string, error) {
+	marker := chatDraftNativeCommand(input)
+	names := InvokedSkillNames(input.Content)
+	var selected []string
+	for _, span := range core.ReadChatDocument(input.Content, input.Document).Inline {
+		if span.Invocation != "" {
+			selected = append(selected, span.Invocation)
+			if !slices.Contains(names, span.Invocation) {
+				names = append(names, span.Invocation)
+			}
+		}
+	}
+	if len(names) == 0 {
+		return prompt, "", nil
+	}
+	sources := map[string]composerSkillSource{}
+	resources, err := s.composerResourcesFor(ctx, cfg, cwd, env, sources)
+	if err != nil {
+		return "", "", err
+	}
+	leading := ""
+	if text := strings.Fields(input.Content); len(text) > 0 && strings.HasPrefix(input.Content, "/") {
+		leading = strings.TrimPrefix(text[0], "/")
+	}
+	if s.plugins != nil {
+		if err := s.plugins.AssertAvailable(ctx, s.policy, input.Content); err != nil {
+			return "", "", err
+		}
+	}
+	var native []string
+	command := ""
+	for _, item := range resources {
+		if item.PluginOwner != nil || s.plugins != nil && len(s.plugins.Calls("/"+item.Name)) != 0 {
+			continue
+		}
+		switch {
+		case item.Kind == "command" && item.Name == leading:
+			command = item.Name
+		case item.Kind == "skill" && item.Execution == "native" && slices.Contains(names, item.Invocation):
+			native = append(native, item.Invocation)
+		}
+	}
+	if marker != "" && marker != command && !slices.Contains(native, marker) {
+		return "", "", errors.New("The selected Provider command is unavailable")
+	}
+	if cfg.Kind == "pi" && strings.HasPrefix(leading, "skill:") && !slices.Contains(native, leading) {
+		return "", "", errors.New("The selected Pi skill is unavailable")
+	}
+	if cfg.Kind == "pi" {
+		for _, name := range selected {
+			if strings.HasPrefix(name, "skill:") && !slices.Contains(native, name) {
+				return "", "", errors.New("The selected Pi skill is unavailable")
+			}
+		}
+
+	}
+	if command != "" && len(native) > 0 && (cfg.Kind == "opencode" || cfg.Kind == "pi") {
+		return "", "", errors.New("Send the Provider command separately from other Skills")
+	}
+	expanded, err := s.expandComposerSkills(ctx, cfg, env, cwd, prompt, input.Content, native, selected...)
+	if err != nil {
+		return "", "", err
+	}
+	if command == "" && len(native) == 1 && native[0] == leading && expanded == prompt {
+		command = leading
+	}
+	if command != "" {
+		if expanded != prompt {
+			return "", "", errors.New("Send the Provider command separately from other Skills")
+		}
+		return prompt, command, nil
+	}
+	var instructions []string
+	for _, name := range native {
+		switch cfg.Kind {
+		case "pi":
+			path := sources[name].path
+			if path == "" {
+				return "", "", errors.New("The selected Pi skill must be invoked at the start of a separate message")
+			}
+			root, err := os.OpenRoot(filepath.Dir(path))
+			if err != nil {
+				return "", "", err
+			}
+			body, err := readSkillRootFile(root, filepath.Base(path))
+			_ = root.Close()
+			if err != nil {
+				return "", "", err
+			}
+			instructions = append(instructions, "## /"+name+" ("+path+")\n\n"+strings.TrimSpace(string(body)))
+		case "claude":
+			instructions = append(instructions, "Invoke the requested Claude Skill with the Skill tool: "+name)
+		case "opencode":
+			body := strings.TrimSpace(sources[name].template)
+			if body == "" {
+				return "", "", errors.New("OpenCode Skill instructions are unavailable")
+			}
+			instructions = append(instructions, "## /"+name+"\n\n"+body)
+		}
+	}
+	if len(instructions) > 0 {
+		expanded = strings.Join(instructions, "\n\n") + "\n\n---\n\n" + expanded
+	}
+	return expanded, "", nil
+}
+
 // Expand only explicitly invoked, enabled Skills. Resolve again at send time
 // so cached suggestions cannot use a Skill disabled in Settings.
-func (s *SkillCatalog) expandComposerSkills(ctx context.Context, cfg c.ProviderInstanceConfig, cwd, prompt, invocation string, selectedSkills ...string) (string, error) {
+func (s *SkillCatalog) expandComposerSkills(ctx context.Context, cfg c.ProviderInstanceConfig, env map[string]string, cwd, prompt, invocation string, nativeNames []string, selectedSkills ...string) (string, error) {
 	names := InvokedSkillNames(invocation)
 	for _, name := range selectedSkills {
 		if !slices.Contains(names, name) {
@@ -141,7 +349,8 @@ func (s *SkillCatalog) expandComposerSkills(ctx context.Context, cfg c.ProviderI
 		}
 	}
 	if cfg.Kind != "pi" {
-		items, err := s.composerSkills(ctx, cfg, cwd)
+
+		items, err := s.composerSkills(ctx, cfg, cwd, env)
 		if err != nil && (ctx.Err() != nil || len(selectedSkills) > 0 && len(items) == 0) {
 			return "", err
 		}
@@ -151,6 +360,9 @@ func (s *SkillCatalog) expandComposerSkills(ctx context.Context, cfg c.ProviderI
 		}
 		var bodies []string
 		for _, name := range names {
+			if slices.Contains(nativeNames, name) {
+				continue
+			}
 			if s.plugins != nil && len(s.plugins.Calls("/"+name)) > 0 {
 				continue
 			}

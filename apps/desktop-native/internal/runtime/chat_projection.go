@@ -85,7 +85,11 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 
 	terminal := false
 	err = service.storage.mutateChat(id, func(thread *c.ChatThread, write *chatWrite) error {
-		if thread.LatestTurn == nil || thread.LatestTurn.TurnID != execution.logicalTurn {
+		if execution.actionQuestions {
+			if event.Method != "provider.question" && event.Method != "serverRequest/resolved" {
+				return errors.New("Unexpected Provider event during Composer action")
+			}
+		} else if thread.LatestTurn == nil || thread.LatestTurn.TurnID != execution.logicalTurn {
 			return errors.New("Provider event no longer belongs to the current Chat Turn")
 		}
 		switch event.Method {
@@ -323,6 +327,10 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 			if tokenUsage, ok := usage["tokenUsage"].(map[string]any); ok {
 				if last, ok := tokenUsage["last"].(map[string]any); ok {
 					value := map[string]any{"usedTokens": last["totalTokens"]}
+					var frozen struct{ ModelID string }
+					if json.Unmarshal(thread.TurnConfiguration, &frozen) == nil && frozen.ModelID != "" {
+						value["modelId"] = frozen.ModelID
+					}
 					if maxTokens, ok := tokenUsage["modelContextWindow"].(float64); ok && maxTokens > 0 {
 						value["maxTokens"] = maxTokens
 					}

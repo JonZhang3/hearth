@@ -66,7 +66,12 @@ func (service *ChatService) respondInteraction(ctx context.Context, request c.Re
 			return nil, errors.New("request is not an approval")
 		}
 		if reply != nil {
-			if input.Decision != "accept" && input.Decision != "decline" && input.Decision != "cancel" {
+			allowed := input.Decision == "accept" || input.Decision == "decline" || input.Decision == "cancel"
+			if activity.Payload["provider"] == "opencode" {
+				choices, _ := activity.Payload["availableDecisions"].([]any)
+				allowed = slices.Contains(choices, any(input.Decision))
+			}
+			if !allowed {
 				return nil, errors.New("Approval decision is not available for this request")
 			}
 			if err = reply(ctx, input.RequestID, input.Decision, nil); err != nil {

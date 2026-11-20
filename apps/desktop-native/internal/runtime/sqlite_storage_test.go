@@ -246,6 +246,150 @@ func TestChatReferenceSearchUsesOwningGitWorkspace(t *testing.T) {
 	if got := find("desk/rend"); !slices.Equal(got, want) {
 		t.Fatalf("directory prefix search = %#v; want %#v", got, want)
 	}
+	for i := 0; i < 35; i++ {
+		if err := os.WriteFile(filepath.Join(root, fmt.Sprintf("candidate-%02d", i)), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := find("candidate-"); len(got) != 30 || got[0].Path != "candidate-00" || got[29].Path != "candidate-29" {
+		t.Fatalf("ambiguous search changed the available selection: %v", got)
+	}
+
+}
+
+// A permission choice applies only to this turn's session. Failed automatic
+// replies must leave the request available for an explicit user decision.
+func TestOpenCodeComposerPermissionOwnership(t *testing.T) {
+	if os.Getenv("HEARTH_RUN_NATIVE_RUNTIME_TESTS") != "1" {
+		t.Skip("opt-in loopback Provider protocol check")
+	}
+	for _, tc := range []struct {
+		name, decision, want string
+		auto, fail           bool
+	}{
+		{name: "allow once", decision: "accept", want: "once"},
+		{name: "allow matching", decision: "acceptAlways", want: "always"},
+		{name: "reject", decision: "decline", want: "reject"},
+		{name: "automatic", auto: true},
+		{name: "failed automatic reply", decision: "accept", want: "once", auto: true, fail: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db, _ := sqliteFixture(t)
+			seedSQLiteWorkspaces(t, db, "permission-ws")
+			seedSQLiteThread(t, db, "permission-ws", "thread", map[string]any{"status": "running", "activeTurnId": "turn", "latestTurn": map[string]string{"turnId": "turn", "state": "running"}})
+			bus, _ := NewRuntimeEventBus("permission-test")
+			service := &ChatService{storage: db, events: bus, resources: NewWorkspaceResources()}
+			submitted := make(chan struct{})
+			replies := make(chan string, 4)
+			failNext := tc.fail
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/command":
+					_, _ = fmt.Fprint(w, `[{"name":"init"},{"source":"skill","name":"review","template":"owned template"}]`)
+				case "/agent":
+					_, _ = fmt.Fprint(w, "[]")
+				case "/session/owned/command":
+					var input struct{ Command, Arguments string }
+					if err := json.NewDecoder(r.Body).Decode(&input); err != nil || input.Command != "init" || input.Arguments != "repo\n\nFile: README.md" {
+						t.Errorf("wrong native invocation: %+v %v", input, err)
+					}
+					close(submitted)
+					<-r.Context().Done()
+				case "/event":
+					w.Header().Set("Content-Type", "text/event-stream")
+					w.WriteHeader(200)
+					w.(http.Flusher).Flush()
+					select {
+					case <-submitted:
+					case <-r.Context().Done():
+						return
+					}
+					for _, owner := range []string{"other", "owned"} {
+						_, _ = fmt.Fprintf(w, "data: {\"type\":\"permission.asked\",\"properties\":{\"sessionID\":%q,\"id\":%q,\"permission\":\"read\",\"patterns\":[\"notes/today.txt\"],\"always\":[\"notes/*\"]}}\n\n", owner, owner)
+					}
+				case "/permission/owned/reply", "/permission/other/reply":
+					var reply struct{ Reply string }
+					if err := json.NewDecoder(r.Body).Decode(&reply); err != nil {
+						t.Error(err)
+					}
+					replies <- r.URL.Path + " " + reply.Reply
+					if failNext {
+						failNext = false
+						http.Error(w, "unavailable", http.StatusServiceUnavailable)
+					}
+				default:
+					t.Errorf("unexpected endpoint %s", r.URL.Path)
+					http.NotFound(w, r)
+				}
+			}))
+			defer server.Close()
+			p := chatProviderTurn{service: service, execution: &chatExecution{logicalTurn: "turn", input: c.ChatSendInput{ThreadID: "thread", MessageID: "user", Content: "/init repo", Document: json.RawMessage(`{"nativeCommand":"init"}`)}}, nativeID: "route", thread: c.ChatThread{ID: "thread", AutoAcceptPermissions: tc.auto}, config: c.ProviderInstanceConfig{Kind: "opencode", InstanceID: "provider", ServerURL: &server.URL}, selection: &c.ModelSelection{Model: "owner/model"}, resume: "owned", replies: map[string]chatProviderReply{}, requestIDs: map[string]string{}}
+			root := t.TempDir()
+			env := map[string]string{"HOME": root}
+			catalog := NewSkillCatalog(db, root, func() map[string]string { return env }, nil, nil, nil)
+			_, command, err := catalog.resolveComposerInvocation(t.Context(), p.config, root, env, p.execution.input, p.execution.input.Content)
+			if err != nil || command != "init" {
+				t.Fatalf("native init selection: %s %v", command, err)
+			}
+			p.command = command
+			p.input = []codex.TurnInput{{Type: "text", Text: "/init repo\n\nFile: README.md"}}
+			body := "please /review this change"
+			expanded, command, err := catalog.resolveComposerInvocation(t.Context(), p.config, root, env, c.ChatSendInput{Content: body}, body)
+			if err != nil || command != "" || !strings.Contains(expanded, "owned template") || !strings.Contains(expanded, body) {
+				t.Fatalf("inline Skill lost its instructions or arguments: %s %s %v", expanded, command, err)
+			}
+			mixed := c.ChatSendInput{Content: "/init /review repo"}
+			if _, _, err := catalog.resolveComposerInvocation(t.Context(), p.config, root, env, mixed, mixed.Content); err == nil {
+				t.Fatal("command silently discarded the selected native Skill")
+			}
+			err = p.runOpenCode(t.Context())
+			if err == nil || !strings.Contains(err.Error(), "disconnected") {
+				t.Fatalf("fixture did not reach permission handling: %v", err)
+			}
+			if tc.auto {
+				select {
+				case got := <-replies:
+					if got != "/permission/owned/reply once" {
+						t.Fatal("permission escaped the selected session", got)
+					}
+				default:
+					t.Fatal("missing one-time reply")
+				}
+			}
+			if len(replies) != 0 {
+				t.Fatal("replied to an unowned permission")
+			}
+			if (p.requestIDs["owned"] != "") != (!tc.auto || tc.fail) || p.requestIDs["other"] != "" {
+				t.Fatal("incorrect pending approval owner", p.requestIDs)
+			}
+			if tc.decision != "" {
+				id := p.requestIDs["owned"]
+				activity := p.execution.activities["request:"+id]
+				if activity == nil || activity.Payload["path"] != "notes/today.txt" || activity.Payload["alwaysPatterns"] != "notes/*" {
+					t.Fatalf("approval lost the current or future access scope: %+v", activity)
+				}
+				service.live = map[string]*chatExecution{"thread": p.execution}
+				p.execution.providerReply = p.reply
+				respond := func(decision string) error {
+					params, _ := json.Marshal(map[string]string{"threadId": "thread", "requestId": id, "decision": decision})
+					_, err := service.respondInteraction(t.Context(), c.Request{Method: "chat.approval.respond", Params: params})
+					return err
+				}
+				if respond("acceptForSession") == nil || len(replies) != 0 {
+					t.Fatal("a session-only choice must not grant broader matching permissions")
+				}
+				if err := respond(tc.decision); err != nil {
+					t.Fatal(err)
+				}
+				if len(replies) != 1 {
+					t.Fatalf("expected one approval reply, got %d", len(replies))
+				}
+				if got := <-replies; got != "/permission/owned/reply "+tc.want {
+					t.Fatal("wrong approval scope", got)
+				}
+			}
+		})
+	}
 }
 
 // A durable Chat and its initial Tab are one ownership unit. Stale editors may
@@ -273,7 +417,9 @@ func TestChatCreationAndDraftOwnershipSurviveRestart(t *testing.T) {
 		t.Fatal("duplicate Tab created another Thread")
 	}
 	document := json.RawMessage(`{"version":1,"contexts":[],"images":[],"interactions":{"request":{"answers":{"question":{"selected":["option"],"custom":"retained"}},"step":0}}}`)
-	saved, err := storage.UpdateChatDraft(c.ChatDraftUpdateInput{ThreadID: created.Snapshot.Thread.ID, Draft: "newer draft", Document: document, ExpectedDraftRevision: 0})
+	// A draft that cannot yet be sent still belongs to the user after restart.
+	oversized := strings.Repeat("界", core.MaxChatMessageChars) + "🙂"
+	saved, err := storage.UpdateChatDraft(c.ChatDraftUpdateInput{ThreadID: created.Snapshot.Thread.ID, Draft: oversized, Document: document, ExpectedDraftRevision: 0})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -295,8 +441,8 @@ func TestChatCreationAndDraftOwnershipSurviveRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(threads) != 1 || threads[0].Draft != "newer draft" || threads[0].DraftRevision != 1 || string(threads[0].DraftDocument) != string(document) {
-		t.Fatal("Chat ownership or draft document lost on restart", threads)
+	if len(threads) != 1 || threads[0].Draft != oversized || threads[0].DraftRevision != 1 || string(threads[0].DraftDocument) != string(document) {
+		t.Fatal("Chat ownership or draft document lost on restart")
 	}
 	stored, err := reopened.GetWorkspaceSession("chat-workspace")
 	if err != nil {
@@ -361,6 +507,59 @@ func TestChatAttachmentRemainsOwnedByImportingThread(t *testing.T) {
 	if _, err := service.readNativeChatImage(other, *item); err == nil {
 		t.Fatal("previewed an image from a different Chat")
 	}
+	var orphan string
+	for _, commit := range []bool{false, true} {
+		batch := c.ChatAttachmentBatch{ThreadID: owner, BatchID: "138073b9-84cd-477c-a2fe-e3584321b09d", Commit: commit}
+		pending, err := service.importNativeChatAttachment(c.ChatNativeAttachmentImport{ThreadID: owner, BatchID: batch.BatchID, Name: "batch.png", Data: picture.Bytes()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := service.readNativeChatImage(owner, *pending); err == nil {
+			t.Fatal("unaccepted selection exposed its image")
+		}
+		if err := service.finishAttachmentBatch(batch); err != nil {
+			t.Fatal(err)
+		}
+		if commit {
+			orphan = filepath.Join(service.chatAttachmentDirectory(owner), pending.ID)
+		}
+		_, err = service.readNativeChatImage(owner, *pending)
+		if (err == nil) != commit {
+			t.Fatalf("cancelled or published image has incorrect ownership: commit=%v err=%v", commit, err)
+		}
+		if _, err = os.Stat(filepath.Join(service.chatAttachmentDirectory(owner), ".batch-"+batch.BatchID)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("attachment staging survived completion", err)
+		}
+	}
+
+	// Import a second batch whose image reached a durable message before restart.
+	batch := c.ChatAttachmentBatch{ThreadID: other, BatchID: "924188f4-5348-4912-aa98-fdfa7ba8b619", Commit: true}
+	durable, err := service.importNativeChatAttachment(c.ChatNativeAttachmentImport{ThreadID: other, BatchID: batch.BatchID, Name: "sent.png", Data: picture.Bytes()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Keep one more member in staging to simulate termination during publication.
+	partial, err := service.importNativeChatAttachment(c.ChatNativeAttachmentImport{ThreadID: other, BatchID: batch.BatchID, Name: "unused.png", Data: picture.Bytes()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = service.finishAttachmentBatch(batch); err != nil {
+		t.Fatal(err)
+	}
+	stage := filepath.Join(service.chatAttachmentDirectory(other), ".batch-"+batch.BatchID)
+	if err = os.Mkdir(stage, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Rename(filepath.Join(service.chatAttachmentDirectory(other), partial.ID), filepath.Join(stage, partial.ID)); err != nil {
+		t.Fatal(err)
+	}
+	sentDoc, _ := json.Marshal(nativeChatAttachments{Images: []c.ChatAttachment{*durable}})
+	if err = storage.mutateChat(other, func(thread *c.ChatThread, w *chatWrite) error {
+		w.Messages = append(w.Messages, c.ChatMessage{ID: "sent-attachment", ThreadID: other, Role: "user", Document: sentDoc, CreatedAt: chatNow(), UpdatedAt: chatNow()})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 	staged := filepath.Join(service.chatAttachmentDirectory(owner), ".pending-00000000-0000-4000-8000-000000000000")
 	if err := os.Mkdir(staged, 0700); err != nil {
 		t.Fatal(err)
@@ -370,6 +569,12 @@ func TestChatAttachmentRemainsOwnedByImportingThread(t *testing.T) {
 	}
 	if err := storage.RecoverChatAttachments(); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := os.Stat(orphan); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("unclaimed batch member survived recovery: %v", err)
+	}
+	if _, err := service.readNativeChatImage(other, *durable); err != nil {
+		t.Fatalf("recovery removed a sent image: %v", err)
 	}
 	if _, err := os.Stat(staged); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("staged write survived restart cleanup: %v", err)
@@ -556,8 +761,12 @@ func TestChatStartupFailureRetainsIdempotentDraftRecovery(t *testing.T) {
 		Text     string          `json:"text"`
 		Document json.RawMessage `json:"document,omitempty"`
 	}{Text: text}
-	if _, err = service.StartTurn(input); err != nil {
+	ack, err := service.StartTurn(input)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if ack.Snapshot == nil || ack.Snapshot.Thread.Draft != "" || len(ack.Snapshot.Messages) != 1 || ack.Snapshot.Messages[0].ID != input.MessageID {
+		t.Fatal("accepted send did not transfer the draft to its original timeline message")
 	}
 	deadline := time.Now().Add(2 * time.Second)
 	var failed *c.ChatThreadSnapshot
@@ -1013,6 +1222,40 @@ func TestChatQueueEditPreservesNewerDraft(t *testing.T) {
 	}
 }
 
+// A new submission must stay behind a paused queue, even with no active turn.
+func TestChatComposerSendRespectsPausedQueue(t *testing.T) {
+	storage, _ := sqliteFixture(t)
+	seedSQLiteWorkspaces(t, storage, "queue-workspace")
+	first := c.ChatQueuedMessage{CommandID: "first", MessageID: "first-message", Content: "first", CreatedAt: chatNow()}
+	seedSQLiteThread(t, storage, "queue-workspace", "thread", map[string]any{
+		"providerInstanceId": "provider", "modelId": "model", "messageQueue": c.ChatMessageQueue{Paused: true, Items: []c.ChatQueuedMessage{first}},
+	})
+	bus, _ := NewRuntimeEventBus("queue-runtime")
+	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sessions.Close() }()
+	service := NewChatService(storage, sessions, bus, nil, NewWorkspaceResources())
+	defer service.Close()
+	input := c.ChatSendInput{ThreadID: "thread", MessageID: "second-message", CommandID: "second", Content: "second", CreatedAt: chatNow(), AllowQueue: true}
+	input.ComposerDraft = &struct {
+		Text     string          `json:"text"`
+		Document json.RawMessage `json:"document,omitempty"`
+	}{Text: input.Content}
+	ack, err := service.StartTurn(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ack.Disposition != "queued" || ack.Snapshot == nil || len(ack.Snapshot.Messages) != 0 {
+		t.Fatal("queued submission was presented as an executed message")
+	}
+	queue := ack.Snapshot.Thread.MessageQueue
+	if queue == nil || !queue.Paused || len(queue.Items) != 2 || queue.Items[0].MessageID != first.MessageID || queue.Items[1].MessageID != input.MessageID {
+		t.Fatal("sending changed the order or resumed the paused queue")
+	}
+}
+
 func sqliteFixture(t *testing.T) (*SQLiteStorage, string) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "recovery?#中文.sqlite")
@@ -1136,6 +1379,8 @@ func TestSQLitePruningPreservesEveryLiveOrDurableOwner(t *testing.T) {
 	seedSQLiteThread(t, storage, "workspace", "archived", map[string]any{"archivedAt": "2026-01-01T00:00:00Z"})
 	seedSQLiteThread(t, storage, "workspace", "archiving", map[string]any{"archiveOperation": map[string]any{"nativeDone": true}})
 	seedSQLiteThread(t, storage, "workspace", "active", map[string]any{"activeTurnId": "turn"})
+	seedSQLiteThread(t, storage, "workspace", "paste-only", map[string]any{"draftDocument": map[string]any{"pastedTexts": []map[string]string{{"id": "block", "text": "unsent"}}}})
+	seedSQLiteThread(t, storage, "workspace", "draft", map[string]any{"draft": "unsent text"})
 	seedSQLiteThread(t, storage, "workspace", "counted", map[string]any{"messageCount": 1})
 	seedSQLiteThread(t, storage, "other", "other-workspace", nil)
 	sqliteExec(t, storage, `INSERT INTO chat_messages(message_id,thread_id,snapshot_json,created_at,updated_at) VALUES ('message','messages','{"role":"user","content":"keep"}','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')`)
@@ -1154,7 +1399,7 @@ func TestSQLitePruningPreservesEveryLiveOrDurableOwner(t *testing.T) {
 	if sqliteCount(t, storage, "SELECT count(*) FROM chat_threads WHERE thread_id = 'empty'") != 0 || sqliteCount(t, storage, "SELECT count(*) FROM provider_sessions WHERE thread_id = 'empty'") != 0 {
 		t.Fatal("empty thread did not cascade cleanup")
 	}
-	for _, id := range []string{"open", "simulator", "messages", "child-agent", "archived", "archiving", "active", "counted", "other-workspace"} {
+	for _, id := range []string{"open", "simulator", "messages", "child-agent", "archived", "archiving", "active", "draft", "paste-only", "counted", "other-workspace"} {
 		if sqliteCount(t, storage, "SELECT count(*) FROM chat_threads WHERE thread_id = ?", id) != 1 {
 			t.Fatalf("pruning deleted protected owner %s", id)
 		}
@@ -3165,7 +3410,15 @@ func TestEmptyChatMovePreservesPreviewAndThreadOwner(t *testing.T) {
 	if result, err := chats.MoveEmptyTab(move); result != nil || !errors.As(err, &blocked) || blocked.Code != "CHAT_MOVE_CONTEXT_BOUND" {
 		t.Fatalf("Workspace context could move with the source: result=%+v error=%v", result, err)
 	}
-	draft.Document = nil
+	draft.Document = json.RawMessage(`{"pastedTexts":[{"id":"paste","text":"move this draft"}]}`)
+	paste := &c.PastedTextTab{WorkspaceTabBase: c.WorkspaceTabBase{ID: "paste-editor", Kind: "pasted-text", Title: "Paste", Status: "ready", CreatedAt: chatNow()}, WorkspaceID: "source", ThreadID: thread, PasteID: "paste"}
+	withEditor, err := core.InsertWorkspaceTab(source.WorkspaceSession, paste, source.WorkspaceSession.FocusedGroupID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = sessions.UpdateWorkspace(withEditor); err != nil {
+		t.Fatal(err)
+	}
 	draft.ExpectedDraftRevision = saved.DraftRevision
 	if _, err := storage.UpdateChatDraft(draft); err != nil {
 		t.Fatal(err)
@@ -3186,7 +3439,7 @@ func TestEmptyChatMovePreservesPreviewAndThreadOwner(t *testing.T) {
 	group := result.TargetWorkspaceSession.TabGroups[0]
 	if group.PreviewTabID == nil || *group.PreviewTabID != "source-preview" || len(result.SourceWorkspaceSession.Tabs) != 0 ||
 		result.ReplacedTargetTabID == nil || *result.ReplacedTargetTabID != "target-preview" ||
-		result.Snapshot.Thread.ID != thread || result.Snapshot.Thread.WorkspaceID != "target" || result.Snapshot.Thread.Draft != draft.Draft {
+		result.Snapshot.Thread.ID != thread || result.Snapshot.Thread.WorkspaceID != "target" || result.Snapshot.Thread.Draft != draft.Draft || !bytes.Equal(result.Snapshot.Thread.DraftDocument, draft.Document) {
 		t.Fatal("move lost preview placement or stable Thread ownership", result)
 	}
 
@@ -3828,12 +4081,21 @@ func TestChatVersionSwitchPreservesIndependentDrafts(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	ctx := context.Background()
+	// A pending interactive fork in another family must not block navigation.
+	release, err := service.lockChatVersion(t.Context(), "unrelated")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
 	if _, err = service.bindChatVersion(ctx, "versions", "versions-tab", id, "unrelated", "user-message"); err == nil {
 		t.Fatal("unrelated conversation was accepted as a version")
 	}
 	for _, choice := range [][3]string{{id, "child", "child draft"}, {"child", id, "original draft"}} {
-		result, err := service.bindChatVersion(ctx, "versions", "versions-tab", choice[0], choice[1], "user-message")
+		params, _ := json.Marshal(map[string]string{"threadId": choice[0], "variantThreadId": choice[1], "messageKey": "user-message"})
+		value, err := service.Handle(ctx, c.Request{Method: "chat.version.select", Params: params})
+		result, _ := value.(*c.ChatTabCreateResult)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -3946,6 +4208,9 @@ func TestChatBrowserAnnotationPromptKeepsFeedbackAndRedactsPageURL(t *testing.T)
 				TargetLabel: "Save", ImageID: imageID,
 				PageURL: "https://name:password@example.test/settings?secret=abc#section",
 			},
+		}, {
+			Kind: "browser", Label: "#heading",
+			Text: "Browser element:\nURL: https://name:password@example.test/page?secret=abc#section\nSelector: #heading\nText: Page title",
 		}},
 		Images: []c.ChatAttachment{{ID: imageID}},
 	}
@@ -3957,7 +4222,7 @@ func TestChatBrowserAnnotationPromptKeepsFeedbackAndRedactsPageURL(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, value := range []string{"https://example.test/settings", "Move this button", "Element 1: button Save", "Screenshot: attached image 1"} {
+	for _, value := range []string{"https://example.test/settings", "Move this button", "Element 1: button Save", "Screenshot: attached image 1", "URL: https://example.test/page\nSelector: #heading\nText: Page title"} {
 		if !strings.Contains(prompt, value) {
 			t.Errorf("missing annotation content %q", value)
 		}
@@ -3999,5 +4264,60 @@ func TestProjectAutomaticIconFollowsRepositoryChanges(t *testing.T) {
 	}
 	if icon, err := adder.ReadProjectIcon(t.Context(), id); err != nil || icon != nil {
 		t.Fatal("removed icon was still returned", icon, err)
+	}
+}
+
+// A Pi session file must be removed on rollback and retained for retry once
+// SQLite owns it, even if navigating to the new version subsequently fails.
+func TestPiEditSessionOwnershipAtCommit(t *testing.T) {
+	db, _ := sqliteFixture(t)
+	seedSQLiteWorkspaces(t, db, "workspace")
+	seedSQLiteThread(t, db, "workspace", "source", nil)
+	sessions, err := NewSessionSnapshotStore(db, func(err error) { t.Error(err) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sessions.Close() }()
+	service := &ChatService{storage: db, sessions: sessions}
+	source := c.ChatThread{ID: "source", WorkspaceID: "workspace"}
+	message := c.ChatMessage{ID: "edit", ThreadID: "source", Role: "user", Status: "done", Ordinal: 1}
+	raw, _ := json.Marshal(message)
+	sqliteExec(t, db, `INSERT INTO chat_messages(message_id,thread_id,snapshot_json,created_at,updated_at) VALUES('edit','source',?,'now','now')`, string(raw))
+	input := chatEditVersionInput{ThreadID: "source", MessageID: "edit", OperationID: "bd8621b3-131a-4057-84c1-35edd42d3390", TabID: "missing"}
+	input.Edit = &struct {
+		Content  string
+		Document json.RawMessage
+	}{Content: "edited"}
+	file := filepath.Join(t.TempDir(), "child.jsonl")
+	commit := func() error {
+		t.Helper()
+		if err := os.WriteFile(file, []byte("confirmed child"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		native := chatNativeSession{Provider: "pi", NativeSessionID: "child"}
+		native.ResumeCursor = &struct {
+			Provider string `json:"provider"`
+			ThreadID string `json:"threadId"`
+		}{Provider: "pi", ThreadID: "source.jsonl"}
+		_, err := service.commitEditedVersion(t.Context(), source, message, &native, file, input)
+		return err
+	}
+	sqliteExec(t, db, `CREATE TEMP TRIGGER reject_child BEFORE INSERT ON provider_sessions BEGIN SELECT RAISE(ABORT,'reject child'); END`)
+	if err := commit(); err == nil || !strings.Contains(err.Error(), "reject child") {
+		t.Fatalf("expected rollback: %v", err)
+	}
+	if _, err := os.Stat(file); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("rolled-back fork remains: %v", err)
+	}
+	sqliteExec(t, db, `DROP TRIGGER reject_child`)
+	if err := commit(); err == nil || !strings.Contains(err.Error(), "Tab is unavailable") {
+		t.Fatalf("expected post-commit navigation failure: %v", err)
+	}
+	native, err := db.readChatNativeSession(input.OperationID)
+	if err != nil || native == nil || native.ResumeCursor.ThreadID != file {
+		t.Fatalf("missing retry session: %+v %v", native, err)
+	}
+	if _, err := os.Stat(file); err != nil {
+		t.Fatalf("committed Pi fork lost: %v", err)
 	}
 }

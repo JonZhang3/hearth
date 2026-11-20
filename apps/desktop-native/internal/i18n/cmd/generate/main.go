@@ -80,6 +80,46 @@ var restartTerminalPendingCopy = map[string]string{
 	"ja":    "起動中または停止が完了していないターミナルがあります。起動が完了するまで待つか、停止をやり直してからサービスを再起動してください。",
 }
 
+var openCodePermissionCopy = map[string]struct{ toggle, description, once, scope, rules string }{
+	"en":    {"Auto-approve requests", "Automatically allow each permission request in this chat.", "Allow once", "Allow always can approve matching requests in other sessions of this project.", "Matching rules"},
+	"zh-CN": {"自动批准请求", "自动允许此对话中的每次权限请求。", "仅允许这次", "「始终允许」也可放行此项目其他会话中的匹配请求。", "匹配规则"},
+	"zh-HK": {"自動批准請求", "自動允許此對話中的每個權限請求。", "只允許這次", "「永遠允許」亦可允許此項目其他對話中符合規則的請求。", "符合條件的規則"},
+	"zh-TW": {"自動核准請求", "自動允許這段對話中的每個權限請求。", "僅允許這次", "「永遠允許」也可放行此專案其他對話中符合規則的請求。", "比對規則"},
+	"ja":    {"リクエストを自動承認", "このチャットの権限リクエストを毎回自動で許可します。", "今回のみ許可", "常に許可すると、このプロジェクトの別のセッションでもルールに一致するリクエストが許可されることがあります。", "対象のルール"},
+}
+
+var codexPermissionCopy = map[string]struct{ ask, askDescription, auto, autoDescription, full, fullDescription string }{
+	"en":    {"Ask for approval", "Always ask to edit external files and use the internet", "Approve for me", "Only ask for actions detected as potentially unsafe", "Full access", "Unrestricted access to the internet and any file on your computer"},
+	"zh-CN": {"请求批准", "修改工作区外的文件或联网前，先询问你。", "替我审批", "仅在操作可能不安全时询问你。", "完全访问权限", "可自由访问互联网和电脑上的任何文件。"},
+	"zh-TW": {"請求核准", "修改工作區外的檔案或連上網際網路前，先詢問你。", "替我審核", "僅在操作可能不安全時詢問你。", "完整存取權限", "可自由存取網際網路和電腦上的任何檔案。"},
+	"zh-HK": {"請求批准", "修改工作區外的檔案或連接互聯網前，先詢問你。", "替我審批", "只在操作可能不安全時詢問你。", "完全存取權限", "可自由存取互聯網和電腦上的任何檔案。"},
+	"ja":    {"承認を求める", "ワークスペース外のファイルを編集する前や、インターネットに接続する前に確認します。", "承認を任せる", "安全でない可能性がある操作だけ確認します。", "フルアクセス", "インターネットとコンピューター上のすべてのファイルに制限なくアクセスできます。"},
+}
+
+var claudePermissionCopy = map[string]struct{ manual, manualDescription, edits, editsDescription, auto, autoDescription, plan, planDescription, bypass, bypassDescription string }{
+	"en":    {"Manual", "Always ask before making changes", "Accept edits", "Automatically accept all file edits", "Auto", "Claude handles permission decisions", "Plan", "Create a plan before making changes", "Bypass permissions", "Claude can modify or delete files without asking"},
+	"zh-CN": {"手动", "更改前始终询问", "接受编辑", "自动接受所有文件编辑", "自动", "由 Claude 处理权限决策", "计划", "在进行更改前制定计划", "跳过权限确认", "Claude 可以在不询问的情况下修改或删除文件"},
+	"zh-TW": {"手動", "變更前一律詢問", "接受編輯", "自動接受所有檔案編輯", "自動", "由 Claude 處理權限決策", "計畫", "變更前先擬定計畫", "略過權限確認", "Claude 可以不經詢問就修改或刪除檔案"},
+	"zh-HK": {"手動", "更改前一律詢問", "接受編輯", "自動接受所有檔案編輯", "自動", "由 Claude 處理權限決策", "計劃", "更改前先制定計劃", "略過權限確認", "Claude 可以不經詢問便修改或刪除檔案"},
+	"ja":    {"手動", "変更前に常に確認する", "編集を受け入れる", "すべてのファイル編集を自動的に承認", "自動", "Claude が権限の決定を処理します", "プラン", "変更を加える前に計画を作成", "権限をバイパス", "Claude は確認なしにファイルを変更または削除できます"},
+}
+
+var chatMessageTooLongCopy = map[string]string{
+	"en":    "Message too long. Shorten it to send.",
+	"zh-CN": "消息太长了，请缩短后发送。",
+	"zh-TW": "訊息太長了，請縮短後傳送。",
+	"zh-HK": "訊息太長了，請縮短後傳送。",
+	"ja":    "メッセージが長すぎます。短くして送信してください。",
+}
+
+var chatFileLimitCopy = map[string]string{
+	"en":    "Attach up to 100 files per message.",
+	"zh-CN": "每条消息最多添加 100 个文件。",
+	"zh-TW": "每則訊息最多加入 100 個檔案。",
+	"zh-HK": "每則訊息最多加入 100 個檔案。",
+	"ja":    "1 件のメッセージに添付できるファイルは 100 個までです。",
+}
+
 var chatAttachmentUnavailableCopy = map[string]string{
 	"en":    "A Chat attachment is unavailable. Remove it and attach the file again.",
 	"zh-CN": "有一个聊天附件无法读取。请移除该附件后重新添加。",
@@ -137,6 +177,34 @@ func main() {
 		native["resources.memoryRss"] = resourceMemoryMetricCopy[locale][0]
 		native["resources.memoryWorkingSet"] = resourceMemoryMetricCopy[locale][1]
 		native["browser.engineRestartRequired"] = browserEngineRestartCopy[locale]
+		native["chatComposer.pastedText"] = map[string]string{"en": "Pasted text", "zh-CN": "粘贴的文本", "zh-TW": "貼上的文字", "zh-HK": "貼上的文字", "ja": "貼り付けたテキスト"}[locale]
+		native["chatComposer.mcpStatus.unknown"] = map[string]string{"en": "Status unknown", "zh-CN": "状态未知", "zh-TW": "狀態未知", "zh-HK": "狀態未知", "ja": "状態不明"}[locale]
+		native["chatComposer.messageTooLong"] = chatMessageTooLongCopy[locale]
+		oc := openCodePermissionCopy[locale]
+		native["chat.autoAcceptPermissions"] = oc.toggle
+		native["chat.permission.openCode.description"] = oc.description
+		native["chat.permission.openCode.once"] = oc.once
+		native["chat.permission.openCode.scope"] = oc.scope
+		native["chat.permission.openCode.rules"] = oc.rules
+		claude := claudePermissionCopy[locale]
+		native["chat.permission.claude.default"] = claude.manual
+		native["chat.permission.claude.defaultDescription"] = claude.manualDescription
+		native["chat.permission.claude.acceptEdits"] = claude.edits
+		native["chat.permission.claude.acceptEditsDescription"] = claude.editsDescription
+		native["chat.permission.claude.auto"] = claude.auto
+		native["chat.permission.claude.autoDescription"] = claude.autoDescription
+		native["chat.permission.claude.plan"] = claude.plan
+		native["chat.permission.claude.planDescription"] = claude.planDescription
+		native["chat.permission.claude.bypass"] = claude.bypass
+		native["chat.permission.claude.bypassDescription"] = claude.bypassDescription
+		permission := codexPermissionCopy[locale]
+		native["chat.permission.codex.default"] = permission.ask
+		native["chat.permission.codex.defaultDescription"] = permission.askDescription
+		native["chat.permission.codex.autoReview"] = permission.auto
+		native["chat.permission.codex.autoReviewDescription"] = permission.autoDescription
+		native["chat.permission.codex.full"] = permission.full
+		native["chat.permission.codex.fullDescription"] = permission.fullDescription
+		native["chatComposer.fileLimit"] = chatFileLimitCopy[locale]
 		native["userErrors.attachmentUnavailable"] = chatAttachmentUnavailableCopy[locale]
 		for key, message := range native {
 			if _, err := i18n.ParseMessage(message); err != nil {

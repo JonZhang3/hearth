@@ -1,13 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"fmt"
-	core "github.com/JonZhang3/hearth/internal/core"
 	"strings"
 	"time"
 
 	u "github.com/JonZhang3/hearth/apps/desktop-native/internal/ui"
+	"github.com/JonZhang3/hearth/internal/core"
 	"github.com/egoist/mygo"
 	n "github.com/egoist/mygo/ui"
 	rt "github.com/egoist/mygo/ui/richtext"
@@ -40,17 +41,30 @@ func (d *desktop) chatComposer(ctx *n.Context, view *chatView, interactive, focu
 			Background(t.Tokens.Color("raised"))
 		t.Tokens.Elevate(surface, "raised")
 		readOnly := !interactive || view.sending || view.queueBusy || view.movingWorkspace
-		draft := view.draft.Snapshot()
+		presentation := view.presentedDraft()
+		if view.sending {
+			presentation = composerDraftPresentation{}
+		}
+		draft := presentation.snapshot
+		if !readOnly && presentation.foldText {
+			pastes := []composerPaste{newComposerPaste(draft.Text)}
+			draft.Document = withComposerPastes(draft.Document, pastes)
+			draft.Text = ""
+			d.saveComposerDocument(view, "", draft.Document)
+			d.showMessageTooLong()
+			presentation = view.presentedDraft()
+			draft = presentation.snapshot
+		}
 		editor := &view.composerRich.editor
-		editor.load(draft.Text, draft.Document)
+		editor.load(draft.Text, presentation.editorDocument)
 		doc := editor.doc
-		d.chatAttachments(ctx.Key("draft-attachments"), view, view.snapshot.Thread.ID, draft.Text, draft.Document, true, !readOnly)
+		d.renderChatAttachments(ctx.Key("draft-attachments"), view, view.snapshot.Thread.ID, presentation.strip, true, !readOnly)
 		if menu := &view.composerMenu; menu.importing && menu.importTotal > 0 {
 			n.Row(ctx.Key("attachment-progress")).FillWidth().Padding(8, 12, 0, 12).Gap(8).AlignItems(n.Center).Children(func() {
 				n.Text(ctx, tr.ChatComposerUploadAttachment()).TextColor(t.Tokens.Color("muted-foreground"))
 				n.Text(ctx, fmt.Sprintf("%d / %d", menu.importCompleted, menu.importTotal)).FontFeatures("tnum").Role(n.RoleStatus)
 				n.Box(ctx).Grow(1)
-				if t.Button(ctx, u.ButtonOptions{Label: tr.CommonCancel(), Size: "sm", Variant: u.ButtonGhost, Disabled: readOnly}).Clicked() && menu.importCancel != nil {
+				if t.Button(ctx, u.ButtonOptions{Label: tr.CommonCancel(), Size: "sm", Variant: u.ButtonGhost, Disabled: readOnly || menu.importCancel == nil}).Clicked() && menu.importCancel != nil {
 					menu.importCancel()
 				}
 			})
@@ -69,6 +83,10 @@ func (d *desktop) chatComposer(ctx *n.Context, view *chatView, interactive, focu
 				return true
 			}
 			menu := &view.composerMenu
+			if !readOnly && menu.opened && menu.trigger != 0 {
+				anchor, caret := doc.Selection()
+				d.updateComposerTrigger(view, anchor, caret)
+			}
 			items := d.composerActions(view)
 			menu.syncSelection(items)
 			if menu.opened {
@@ -90,6 +108,11 @@ func (d *desktop) chatComposer(ctx *n.Context, view *chatView, interactive, focu
 					d.window.Invalidate()
 					return true
 				case mods == 0 && (key == n.KeyEnter || key == n.KeyTab):
+					if key == n.KeyTab && (menu.failed || menu.resourcesFailed) {
+						menu.focusRetry = true
+						d.window.Invalidate()
+						return true
+					}
 					if !readOnly && menu.cursor < len(items) {
 						items[menu.cursor].selectItem()
 						return true
@@ -113,7 +136,7 @@ func (d *desktop) chatComposer(ctx *n.Context, view *chatView, interactive, focu
 			if key == n.KeyTab && mods == n.Shift {
 				return d.toggleChatPlan(view)
 			}
-			if key == n.KeyEscape && mods == 0 && (view.snapshot.Thread.Status == "running" || composerCompacting(view)) {
+			if key == n.KeyEscape && mods == 0 && !view.sending && (view.snapshot.Thread.Status == "running" || composerCompacting(view)) {
 				d.stopChatFromComposer(view)
 				return true
 			}
@@ -133,7 +156,7 @@ func (d *desktop) chatComposer(ctx *n.Context, view *chatView, interactive, focu
 			if block.CodeBlock || block.List != rt.NoList || block.Quote {
 				return false
 			}
-			if mods == 0 {
+			if mods&n.Shift == 0 {
 				d.captureRichComposerDraft(view)
 				d.sendChat(view)
 				return true
@@ -166,14 +189,16 @@ func (d *desktop) chatComposer(ctx *n.Context, view *chatView, interactive, focu
 			if interactive {
 				d.chatComposerActionTrigger(ctx, view, input, readOnly)
 			}
+			d.chatBrowserReferencePicker(ctx.Key("browser-references"), view, readOnly)
 			d.chatModelPicker(ctx, view)
 			d.chatAccountPicker(ctx.Key("composer-account"), view, !readOnly)
 			d.chatPlanBadge(ctx, view)
 			d.chatAutoAcceptPermissions(ctx, view)
 			d.chatModePicker(ctx, view, width > 0 && width < 620)
 			n.Box(ctx).Grow(1)
-			hasText := strings.TrimSpace(view.input) != "" || hasComposerContext(view) || hasComposerAttachments(view.draft.Snapshot().Document)
-			stop := composerCompacting(view) || view.snapshot.Thread.Status == "running" && !hasText
+			d.chatContextMeter(ctx.Key("context-usage"), view, interactive)
+			hasText := !view.sending && (strings.TrimSpace(draft.Text) != "" || presentation.strip.hasContext || presentation.strip.hasAttachments)
+			stop := !view.sending && (composerCompacting(view) || view.snapshot.Thread.Status == "running" && !hasText)
 			label := tr.ChatSend()
 			if stop {
 				label = tr.ChatStop()
@@ -199,7 +224,7 @@ func (d *desktop) chatComposer(ctx *n.Context, view *chatView, interactive, focu
 
 func composerSubmitBlocked(view *chatView) bool {
 	thread := view.snapshot.Thread
-	return view.sending || view.queueBusy || view.movingWorkspace || view.configuration.busy ||
+	return view.composerMenu.importing || view.sending || view.queueBusy || view.movingWorkspace || (view.configuration.busy && (view.configuration.saved == nil || view.configuration.inFlight != view.configuration.desired)) ||
 		view.messageEdit.draft.MessageID != "" || thread.BranchOperationID != "" ||
 		thread.ComposerBlock != "" || thread.ArchivedAt != nil ||
 		thread.ProviderInstanceID == nil || thread.ModelID == nil || composerCompacting(view)
@@ -214,12 +239,20 @@ func (d *desktop) captureChatComposerDraft(view *chatView) {
 
 func (d *desktop) captureRichComposerDraft(view *chatView) {
 	editor := &view.composerRich.editor
-	draft := view.draft.Snapshot()
+	presentation := view.presentedDraft()
+	draft := presentation.snapshot
 	if editor.source != draft.Text {
 		return
 	}
-	body, raw := composerEditorSnapshot(editor.doc.Text(), draft.Text, draft.Document)
+	body, raw := composerEditorSnapshot(editor.doc.Text(), draft.Text, presentation.editorDocument)
 	editor.saved(body, raw)
+	if len(presentation.strip.PastedTexts) > 0 {
+		if bytes.Equal(raw, presentation.editorDocument) {
+			raw = draft.Document
+		} else {
+			raw = withComposerPastes(raw, presentation.strip.PastedTexts)
+		}
+	}
 	d.saveComposerDocument(view, body, raw)
 }
 

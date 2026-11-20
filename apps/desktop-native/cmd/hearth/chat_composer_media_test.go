@@ -10,6 +10,7 @@ import (
 	u "github.com/JonZhang3/hearth/apps/desktop-native/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	core "github.com/JonZhang3/hearth/internal/core"
+	"github.com/egoist/mygo/transfer"
 	rt "github.com/egoist/mygo/ui/richtext"
 	"github.com/yuin/goldmark/v2/ast"
 )
@@ -227,5 +228,21 @@ func TestComposerReferenceImageDefinitionBeforeFormattedText(t *testing.T) {
 	exported, _ := composerEditorSnapshot(editor.doc.Text(), original, nil)
 	if want := strings.Replace(original, "a.png", "b.png", 1); exported != want {
 		t.Errorf("editing the target did not update the outgoing Markdown: got %q, want %q", exported, want)
+	}
+}
+
+func TestLongPastePreservesSelectedCodePosition(t *testing.T) {
+	const original = "```go\nleftXright\n```"
+	body := strings.Repeat("x", 1001)
+	data := transfer.New(transfer.NewItem(transfer.Bytes(transfer.Text, []byte(body))))
+	for _, command := range []string{"paste", "pasteAndMatchStyle"} {
+		var editor composerEditor
+		editor.load(original, nil)
+		editor.doc.SetSelection(4, 5)
+		pasteComposerText(editor.doc, data, "", command, func(string) { t.Fatal("code became a separate attachment") })
+		got, _ := composerEditorSnapshot(editor.doc.Text(), original, nil)
+		if got != strings.Replace(original, "X", body, 1) {
+			t.Fatalf("%s changed the submitted code block", command)
+		}
 	}
 }

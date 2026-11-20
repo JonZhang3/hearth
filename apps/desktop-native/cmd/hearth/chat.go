@@ -68,10 +68,12 @@ type chatView struct {
 	markdownRow                int
 	timeline                   n.ListState
 	minimap                    chatMinimapState
+	pendingMessage             *c.ChatMessage
 	sendAnchor                 string
 	sendPositioned             bool
 	history                    chatHistoryState
 	snapshot                   *c.ChatThreadSnapshot
+	presentation               composerDraftPresentation
 	draft                      *app.ChatDraftOwner
 	input                      string
 	failure                    error
@@ -86,6 +88,7 @@ type chatView struct {
 	stopping                   bool
 	queueBusy                  bool
 	focusComposer              bool
+	consumingBrowserReference  bool
 	composing                  bool
 	expanded                   map[string]bool
 	interactionBusy            bool
@@ -96,6 +99,24 @@ func (d *desktop) mountChat() {
 	d.chat.views = map[string]*chatView{}
 	d.loadChatCatalog()
 	d.chat.stop = d.client.Subscribe(func(envelope c.RuntimeEventEnvelope) {
+		switch envelope.Event.Type {
+		case "provider.skills.changed", "plugins.changed", "provider.changed":
+			mygo.RunOnMain(func() {
+				changed := false
+				for _, view := range d.chat.views {
+					if event := envelope.Event.ProviderChanged; event != nil && event.ProviderInstanceID != view.composerMenu.skillProvider {
+						continue
+					}
+					if view.composerMenu.opened && view.composerMenu.trigger != '@' {
+						d.loadComposerSkills(view)
+						changed = true
+					}
+				}
+				if changed && d.window != nil {
+					d.window.Invalidate()
+				}
+			})
+		}
 		event := envelope.Event.ChatUpdated
 		if event == nil {
 			return
@@ -156,6 +177,17 @@ func (d *desktop) acceptChat(view *chatView, snapshot *c.ChatThreadSnapshot) {
 	d.restorePlanSourceTab(view.snapshot, snapshot)
 	view.history.retainRolledRows(view.snapshot, snapshot)
 	view.snapshot = snapshot
+	if pending := view.pendingMessage; pending != nil {
+		for _, submission := range snapshot.Thread.ComposerSubmissions {
+			if submission.MessageID == pending.ID {
+				view.pendingMessage = nil
+				if submission.WasQueued && view.sendAnchor == pending.ID {
+					view.sendAnchor = ""
+				}
+				break
+			}
+		}
+	}
 	view.workspaceID = snapshot.Thread.WorkspaceID
 	if snapshot.Capabilities["remoteHistory"] {
 		return
@@ -169,7 +201,7 @@ func (d *desktop) acceptChat(view *chatView, snapshot *c.ChatThreadSnapshot) {
 		view.draft.Accept(snapshot.Thread)
 	}
 	if !view.sending && !view.composing {
-		view.input = view.draft.Snapshot().Text
+		view.input = view.presentedDraft().snapshot.Text
 	}
 	if !view.sending && !view.recovering {
 		for _, submission := range snapshot.Thread.ComposerSubmissions {
@@ -184,7 +216,7 @@ func (d *desktop) acceptChat(view *chatView, snapshot *c.ChatThreadSnapshot) {
 func (d *desktop) recoverChatSubmission(view *chatView, submission c.ChatComposerSubmission) {
 	view.recovering = true
 	draft := view.draft.Snapshot()
-	retain := draft.Dirty || strings.TrimSpace(draft.Text) != ""
+	retain := draft.Dirty || strings.TrimSpace(draft.Text) != "" || hasComposerAttachments(draft.Document)
 	d.runCloseWork(func() {
 		snapshot, err := d.client.RestoreChatSubmission(context.Background(), submission.ThreadID, submission.CommandID, draft.Revision, retain)
 		mygo.RunOnMain(func() {
@@ -196,10 +228,28 @@ func (d *desktop) recoverChatSubmission(view *chatView, submission c.ChatCompose
 					view.failure = nil
 				}
 				d.acceptChat(view, snapshot)
+				if !retain {
+					d.focusRecoveredChat(view)
+				}
 			}
 			d.window.Invalidate()
 		})
 	})
+}
+func (d *desktop) focusRecoveredChat(view *chatView) {
+	if d.data == nil || d.data.Session == nil {
+		return
+	}
+	session := d.presentedWorkspaceSession()
+	if session == nil || session.ActiveTabID == nil {
+		return
+	}
+	for _, tab := range session.Tabs {
+		if chat, ok := tab.(*c.ChatTab); ok && chat.ID == *session.ActiveTabID && chat.ThreadID == view.snapshot.Thread.ID {
+			view.focusComposer = true
+			return
+		}
+	}
 }
 func (d *desktop) loadChat(id string, view *chatView) {
 	if view.loading {
@@ -313,7 +363,7 @@ func (d *desktop) chatMoveBusy(view *chatView) bool {
 
 func (d *desktop) moveEmptyChat(tab *c.ChatTab, view *chatView, id string) {
 	if id == tab.WorkspaceID || d.chatMoveBusy(view) || d.workspaceUnavailable(id) || d.workspaceWritePending(id) || !canMoveEmptyChat(view) ||
-		view.snapshot.Thread.WorkspaceID != tab.WorkspaceID || core.ChatDraftWorkspaceBound(view.draft.Snapshot().Document) {
+		view.snapshot.Thread.WorkspaceID != tab.WorkspaceID || view.presentedDraft().workspaceBound {
 		return
 	}
 	if view.saveTimer != nil {
@@ -662,25 +712,51 @@ func (d *desktop) flushChat(view *chatView) {
 	})
 }
 func (d *desktop) sendChat(view *chatView) {
-	if view.draft == nil || composerSubmitBlocked(view) || strings.TrimSpace(view.input) == "" && !hasComposerContext(view) && !hasComposerAttachments(view.draft.Snapshot().Document) {
+	if view.draft == nil || composerSubmitBlocked(view) {
 		return
 	}
-	view.draft.Set(view.input, view.draft.Snapshot().Document)
+	draft := view.draft.Snapshot()
+	body, document := composerSubmissionText(view.input, draft.Document)
+	if core.ChatMessageTooLong(body) {
+		d.showMessageTooLong()
+		return
+	}
+	if strings.TrimSpace(body) == "" && !hasComposerContext(view) && !hasComposerAttachments(document) {
+		return
+	}
+	view.draft.Set(view.input, draft.Document)
 	view.sending = true
 	messageID := uuid.NewString()
-	if view.snapshot.Thread.Status != "running" {
+	thread := view.snapshot.Thread
+	commandID := uuid.NewString()
+	createdAt := time.Now().UTC().Format(time.RFC3339Nano)
+	if thread.Status != "running" && thread.ActiveTurnID == nil && (thread.MessageQueue == nil || len(thread.MessageQueue.Items) == 0) {
+		mode := thread.InteractionMode
+		if cfg := view.configuration.inFlight; cfg != nil && cfg.InteractionMode != nil {
+			mode = *cfg.InteractionMode
+		}
+		view.pendingMessage = &c.ChatMessage{ID: messageID, ThreadID: thread.ID, Ordinal: thread.NextOrdinal, Role: "user", Source: "user", Stream: "assistant", Content: body, Document: document, InteractionMode: mode, Status: "pending", CreatedAt: createdAt, UpdatedAt: createdAt}
 		view.sendAnchor, view.sendPositioned = messageID, false
 	}
 	view.failure = nil
+	// A submit immediately after a configuration change belongs to that configuration.
+	configurationSaved := view.configuration.saved
 	generation := view.draft.HoldSubmission()
-	threadID := view.snapshot.Thread.ID
+	threadID := thread.ID
+	d.window.Invalidate()
 	d.runCloseWork(func() {
-		err := view.draft.Flush(context.Background())
+		var err error
+		if configurationSaved != nil {
+			err = <-configurationSaved
+		}
+		if err == nil {
+			err = view.draft.Flush(context.Background())
+		}
 		var accepted bool
 		var fresh *c.ChatThreadSnapshot
 		if err == nil {
 			draft := view.draft.Snapshot()
-			input := c.ChatSendInput{CommandID: uuid.NewString(), ThreadID: threadID, MessageID: messageID, Content: draft.Text, Document: draft.Document, CreatedAt: time.Now().UTC().Format(time.RFC3339Nano), AllowQueue: true, ExpectedDraftRevision: &draft.Revision}
+			input := c.ChatSendInput{CommandID: commandID, ThreadID: threadID, MessageID: messageID, Content: body, Document: document, CreatedAt: createdAt, AllowQueue: true, ExpectedDraftRevision: &draft.Revision}
 			input.ComposerDraft = &struct {
 				Text     string          `json:"text"`
 				Document json.RawMessage `json:"document,omitempty"`
@@ -688,9 +764,31 @@ func (d *desktop) sendChat(view *chatView) {
 			result, sendErr := d.client.StartChatTurn(context.Background(), input)
 			err = sendErr
 			accepted = err == nil && result.Disposition != "rejected"
-			fresh, _ = d.client.ReadChat(context.Background(), input.ThreadID)
+			if accepted {
+				fresh = result.Snapshot
+			}
+			if fresh == nil {
+				if snapshot, readErr := d.client.ReadChat(context.Background(), threadID); readErr == nil {
+					fresh = snapshot
+				}
+			}
 		}
 		mygo.RunOnMain(func() {
+			if current := view.snapshot; current != nil && (fresh == nil || current.SnapshotSequence > fresh.SnapshotSequence) {
+				fresh = current
+			}
+			if fresh != nil {
+				for _, submission := range fresh.Thread.ComposerSubmissions {
+					if submission.CommandID == commandID {
+						accepted = true
+						err = nil
+						if submission.WasQueued && view.sendAnchor == messageID {
+							view.sendAnchor = ""
+						}
+						break
+					}
+				}
+			}
 			var thread *c.ChatThread
 			if fresh != nil {
 				thread = &fresh.Thread
@@ -699,13 +797,19 @@ func (d *desktop) sendChat(view *chatView) {
 				view.sendAnchor = ""
 			}
 			view.draft.FinishSubmission(generation, thread, accepted)
+			view.pendingMessage = nil
 			view.sending = false
-			view.input = view.draft.Snapshot().Text
+			view.input = view.presentedDraft().snapshot.Text
 			if fresh != nil {
 				d.acceptChat(view, fresh)
 			}
-			if err != nil {
-				view.failure = err
+			d.flushChatConfiguration(view)
+			if !accepted {
+				d.focusRecoveredChat(view)
+				if err == nil {
+					err = errors.New("Chat submission rejected")
+				}
+				d.reportWorkspaceError(err, "userErrors.chat")
 			}
 			if d.window != nil {
 				d.window.Invalidate()
@@ -783,7 +887,7 @@ func (d *desktop) chatContent(ctx *n.Context, tab *c.ChatTab) {
 		detailsWidth := d.chatDetailsInlineWidth(frame, view, tab.WorkspaceID)
 		composerHeight := n.Local(frame, "composer-height", func() float32 { return 0 })
 		readOnly := view.snapshot.Capabilities["remoteHistory"]
-		if !readOnly && len(view.snapshot.Messages) == 0 && view.snapshot.Thread.Status != "running" {
+		if !readOnly && view.sessionAccess != "occupied" && view.pendingMessage == nil && len(view.snapshot.Messages) == 0 && view.snapshot.Thread.Status != "running" {
 			n.Column(ctx).Absolute().Top(0).Left(0).Right(detailsWidth).Bottom(*composerHeight).
 				MinHeight(0).Center().Gap(24).Children(func() {
 				d.logo.Render(ctx, 72)
@@ -791,7 +895,7 @@ func (d *desktop) chatContent(ctx *n.Context, tab *c.ChatTab) {
 				var reason string
 				if canMoveEmptyChat(view) {
 					selectWorkspace = func(id string) { d.moveEmptyChat(tab, view, id) }
-					if core.ChatDraftWorkspaceBound(view.draft.Snapshot().Document) {
+					if view.presentedDraft().workspaceBound {
 						reason = d.tr.ChatWorkspaceMoveBlocked()
 					}
 				}
@@ -826,11 +930,15 @@ func (d *desktop) chatContent(ctx *n.Context, tab *c.ChatTab) {
 				if view.sessionAccess == "" && !view.sessionAccessPending && view.snapshot.Thread.MessageCount > 0 && view.snapshot.Thread.Status != "running" {
 					d.inspectChatSessionAccess(view)
 				}
-				if view.sessionAccess == "occupied" || view.sessionAccess == "account_missing" {
-					d.chatSessionAccessNotice(ctx.Key("session-access"), view)
+				if view.sessionAccess == "occupied" {
+					d.chatWriterNotice(ctx.Key("writer-notice"), view)
+					return
 				}
-				active := mainWorkspaceActiveTab(d.data.Session)
-				d.chatComposerSurface(ctx, view, active != nil && *active == tab.ID && view.sessionAccess != "occupied" && view.sessionAccess != "account_missing")
+				if view.sessionAccess == "account_missing" {
+					d.chatMissingAccountNotice(ctx.Key("session-access"), view)
+				}
+				active := mainWorkspaceActiveTab(d.presentedWorkspaceSession())
+				d.chatComposerSurface(ctx, view, active != nil && *active == tab.ID && view.sessionAccess != "account_missing")
 			})
 		})
 		d.chatDetailsInline(ctx, view, tab.WorkspaceID, detailsWidth)

@@ -10,13 +10,15 @@ import (
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/runtime/providers"
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/runtime/providers/codex"
 	c "github.com/JonZhang3/hearth/internal/contracts"
-	"github.com/JonZhang3/hearth/internal/core"
 	"github.com/google/uuid"
 )
 
 type chatProviderReply func(context.Context, string, map[string][]string) error
 
 type chatProviderTurn struct {
+	command                     string
+	priorAssistant              string
+	claudeFork                  *chatEditBoundary
 	service                     *ChatService
 	execution                   *chatExecution
 	thread                      c.ChatThread
@@ -47,12 +49,33 @@ func (p *chatProviderTurn) emit(method string, fields map[string]any, request st
 	return p.service.projectProviderTurn(p.execution, p.config.Kind, p.nativeID, p.boundSessionID, codex.Message{Method: method, Params: data, ID: id})
 }
 
+// Providers report some counters separately and may omit usage altogether.
+func contextTokenCount(values ...any) float64 {
+	sum := -1.0
+	for _, value := range values {
+		if n, ok := value.(float64); ok && n >= 0 {
+			if sum < 0 {
+				sum = 0
+			}
+			sum += n
+		}
+	}
+	return sum
+}
+
+func (p *chatProviderTurn) reportUsage(used float64, window any) error {
+	if used < 0 {
+		return nil
+	}
+	return p.emit("thread/tokenUsage/updated", map[string]any{"tokenUsage": map[string]any{"last": map[string]any{"totalTokens": used}, "modelContextWindow": window}}, "")
+}
+
 func (p *chatProviderTurn) bind(cursor, sessionID string) error {
 	if cursor == "" {
 		return errors.New("Provider did not return a session identity")
 	}
 	now := chatNow()
-	session := &chatNativeSession{ThreadID: p.thread.ID, Provider: p.config.Kind, ProviderInstanceID: p.config.InstanceID, ProviderAccountID: p.thread.ProviderAccountID, CWD: p.workspace, RuntimeMode: p.thread.RuntimeMode, ModelSelection: p.selection, Status: "ready", CreatedAt: now, UpdatedAt: now}
+	session := &chatNativeSession{NativeSessionID: sessionID, ThreadID: p.thread.ID, Provider: p.config.Kind, ProviderInstanceID: p.config.InstanceID, ProviderAccountID: p.thread.ProviderAccountID, CWD: p.workspace, RuntimeMode: p.thread.RuntimeMode, ModelSelection: p.selection, Status: "ready", CreatedAt: now, UpdatedAt: now}
 	session.ResumeCursor = &struct {
 		Provider string `json:"provider"`
 		ThreadID string `json:"threadId"`
@@ -61,7 +84,33 @@ func (p *chatProviderTurn) bind(cursor, sessionID string) error {
 		return err
 	}
 	p.boundSessionID = sessionID
+	if p.config.Kind == "claude" && p.priorAssistant != "" && p.resume == cursor {
+		return p.recordEditBoundary(sessionID, "through-message", p.priorAssistant)
+	}
+	if p.resume == "" && sessionID != "" {
+		return p.recordEditBoundary(sessionID, "empty", "")
+	}
 	return nil
+}
+
+// Bind edits to the actual Provider session and the accepted user message.
+func (p *chatProviderTurn) recordEditBoundary(cursor, kind, nativeID string) error {
+	return p.service.storage.mutateChat(p.thread.ID, func(thread *c.ChatThread, write *chatWrite) error {
+		message, err := p.service.storage.chatMessageLocked(p.execution.input.MessageID)
+		if err != nil || message == nil || message.ThreadID != thread.ID || message.Source == "agent-notification" || len(message.EditBoundary) > 0 {
+			return err
+		}
+		if kind == "empty" {
+			var earlier bool
+			err := p.service.storage.conn.QueryRowContext(context.Background(), `SELECT EXISTS(SELECT 1 FROM chat_messages WHERE thread_id=? AND json_extract(snapshot_json,'$.role')='user' AND COALESCE(json_extract(snapshot_json,'$.source'),'user')<>'agent-notification' AND json_extract(snapshot_json,'$.ordinal')<?)`, thread.ID, message.Ordinal).Scan(&earlier)
+			if err != nil || earlier {
+				return err
+			}
+		}
+		message.EditBoundary, _ = json.Marshal(chatEditBoundary{Provider: p.config.Kind, SourceThreadID: thread.ID, SessionID: cursor, Kind: kind, NativeID: nativeID})
+		write.Messages = append(write.Messages, *message)
+		return nil
+	})
 }
 
 func (p *chatProviderTurn) started() error {
@@ -161,14 +210,9 @@ func (service *ChatService) runOtherChatProvider(ctx context.Context, execution 
 		}
 	}
 	prompt, err := chatProviderPrompt(execution.input)
-	if err == nil && service.skills != nil && chatDraftNativeCommand(execution.input) == "" {
-		var selectedSkills []string
-		for _, span := range core.ReadChatDocument(execution.input.Content, execution.input.Document).Inline {
-			if span.Invocation != "" {
-				selectedSkills = append(selectedSkills, span.Invocation)
-			}
-		}
-		prompt, err = service.skills.expandComposerSkills(ctx, config, workspace, prompt, execution.input.Content, selectedSkills...)
+	command := chatDraftNativeCommand(execution.input)
+	if err == nil && service.skills != nil {
+		prompt, command, err = service.skills.resolveComposerInvocation(ctx, config, workspace, env, execution.input, prompt)
 	}
 	if err != nil {
 		return err
@@ -184,7 +228,11 @@ func (service *ChatService) runOtherChatProvider(ctx context.Context, execution 
 	defer launch.cleanup()
 	config.LaunchArgs = launch.arguments
 
-	p := &chatProviderTurn{service: service, execution: execution, thread: thread, config: config, selection: selection, workspace: workspace, nativeID: thread.ID, resume: resume, env: env, input: input, replies: map[string]chatProviderReply{}, requestIDs: map[string]string{}}
+	p := &chatProviderTurn{command: command, service: service, execution: execution, thread: thread, config: config, selection: selection, workspace: workspace, nativeID: thread.ID, resume: resume, env: env, input: input, replies: map[string]chatProviderReply{}, requestIDs: map[string]string{}}
+	if native != nil {
+		p.priorAssistant = native.LastAssistantUUID
+		p.claudeFork = native.ClaudeFork
+	}
 	execution.mu.Lock()
 	execution.providerReply = p.reply
 	execution.mu.Unlock()

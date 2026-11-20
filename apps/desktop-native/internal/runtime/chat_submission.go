@@ -9,7 +9,16 @@ import (
 	"strings"
 )
 
+// Folded text belongs to an unsent draft; the desktop expands it before dispatch.
 func hasChatDraftContent(text string, raw json.RawMessage) bool {
+	if hasChatSubmissionContent(text, raw) {
+		return true
+	}
+	var doc struct{ PastedTexts []json.RawMessage }
+	return json.Unmarshal(raw, &doc) == nil && len(doc.PastedTexts) > 0
+}
+
+func hasChatSubmissionContent(text string, raw json.RawMessage) bool {
 	if strings.TrimSpace(text) != "" {
 		return true
 	}

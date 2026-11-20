@@ -3,8 +3,9 @@ package main
 import (
 	"context"
 	"encoding/base64"
-	"encoding/json"
+
 	"path"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -39,6 +40,8 @@ type chatComposerMenuState struct {
 	reveal              bool
 	pointerX, pointerY  float32
 	pointerSeen         bool
+	usageOpen           bool
+	usagePopup          u.HoverCardState
 	statusOpen          bool
 	mcpOpen, mcpLoading bool
 	mcpDialog           u.DialogState
@@ -49,6 +52,7 @@ type chatComposerMenuState struct {
 	statusDialog                      u.DialogState
 	closingItems                      []chatComposerAction
 	resourcesLoading, resourcesFailed bool
+	pendingInit                       func()
 	caret, selectionEnd               int
 	importing                         bool
 	importCancel                      context.CancelFunc
@@ -60,8 +64,8 @@ type chatComposerMenuState struct {
 	cancel                            context.CancelFunc
 	files                             []c.ChatPathMatch
 	skills                            []c.ChatResource
-	skillProvider                     string
-	loading, failed                   bool
+	skillProvider, skillAccount       string
+	loading, failed, focusRetry       bool
 	cursor                            int
 	dismissed                         string
 }
@@ -78,15 +82,20 @@ func (s *chatComposerMenuState) close() {
 		s.cancel()
 		s.cancel = nil
 	}
+	s.pendingInit = nil
 	s.opened, s.trigger = false, 0
 	s.files, s.query, s.workspace, s.thread = nil, "", "", ""
-	s.pointerSeen = false
-	s.skills, s.skillProvider = nil, ""
+	s.pointerSeen, s.focusRetry = false, false
+	s.skills, s.skillProvider, s.skillAccount = nil, "", ""
 	s.loading, s.failed, s.resourcesLoading, s.resourcesFailed = false, false, false, false
 }
 
 func (d *desktop) updateComposerTrigger(view *chatView, anchor, caret int) {
 	state := &view.composerMenu
+	selection := chatConfigurationInput(view)
+	if state.opened && state.trigger != '@' && (state.skillProvider != selection.ProviderInstanceID || state.skillAccount != string(selection.ProviderAccountID)) {
+		d.loadComposerSkills(view)
+	}
 	if state.opened && state.trigger == 0 {
 		return
 	}
@@ -144,6 +153,8 @@ func (d *desktop) loadComposerPaths(state *chatComposerMenuState) {
 		state.cancel()
 	}
 	ctx, cancel := context.WithCancel(context.Background())
+	state.files = nil
+	state.resetSelection()
 	state.cancel, state.loading, state.failed = cancel, true, false
 	thread, query := state.thread, state.query
 	go func() {
@@ -172,19 +183,31 @@ func (d *desktop) loadComposerPaths(state *chatComposerMenuState) {
 
 func (d *desktop) loadComposerSkills(view *chatView) {
 	state := &view.composerMenu
-	provider := chatConfigurationInput(view).ProviderInstanceID
+	selection := chatConfigurationInput(view)
+	provider, account := selection.ProviderInstanceID, string(selection.ProviderAccountID)
+	if state.cancel != nil {
+		state.cancel()
+	}
+	state.pendingInit = nil
+	state.skills = nil
+	state.skillProvider, state.skillAccount = provider, account
+	state.resourcesLoading, state.resourcesFailed = false, false
 	if provider == "" || d.client == nil {
 		return
 	}
+	if view.configuration.desired != nil {
+		state.resourcesLoading = true
+		return
+	}
 	ctx, cancel := context.WithCancel(context.Background())
-	state.cancel, state.skillProvider = cancel, provider
+	state.cancel = cancel
 	state.resourcesLoading, state.resourcesFailed = true, false
-	workspace := state.workspace
+	workspace, thread := state.workspace, view.snapshot.Thread.ID
 	go func() {
 		var skills []c.ChatResource
-		err := d.client.Request(ctx, "chat.skills.list", map[string]string{"workspaceId": workspace, "providerInstanceId": provider}, &skills)
+		err := d.client.Request(ctx, "chat.skills.list", map[string]string{"workspaceId": workspace, "providerInstanceId": provider, "threadId": thread}, &skills)
 		mygo.RunOnMain(func() {
-			if ctx.Err() != nil || !state.opened || state.trigger == '@' || chatConfigurationInput(view).ProviderInstanceID != provider {
+			if ctx.Err() != nil || !state.opened || state.trigger == '@' || view.snapshot.Thread.ID != thread || view.snapshot.Thread.WorkspaceID != workspace || state.skillProvider != provider || state.skillAccount != account {
 				return
 			}
 			state.resourcesLoading, state.resourcesFailed = false, err != nil
@@ -239,6 +262,9 @@ func (d *desktop) composerActions(view *chatView) []chatComposerAction {
 	query := strings.ToLower(strings.TrimSpace(state.query))
 	var items []chatComposerAction
 	add := func(item chatComposerAction, terms string) {
+		if state.trigger == '/' && state.start > 0 && item.group != "skills" && item.group != "plugins" {
+			return
+		}
 		if query == "" || strings.Contains(strings.ToLower(item.label+" "+item.detail+" "+item.hint+" "+terms), query) {
 			items = append(items, item)
 		}
@@ -254,13 +280,53 @@ func (d *desktop) composerActions(view *chatView) []chatComposerAction {
 		d.chooseComposerAttachments(view)
 	}}, "attachment upload image file")
 	add(chatComposerAction{id: "model", label: tr.ChatModel(), detail: tr.ChatComposerSelectModel(), icon: "CpuIcon", selectItem: modelMenu}, "model")
-	add(chatComposerAction{id: "init", label: tr.ChatComposerInit(), detail: tr.ChatComposerInitDescription(), icon: "FileEditIcon", selectItem: func() { finish(chatInitPrompt) }}, "init")
 	selection := chatConfigurationInput(view)
 	entry, model := selectedChatModel(d.chatCatalogEntries(view), selection)
-	if entry != nil && entry.Snapshot.SupportsPlan != nil && *entry.Snapshot.SupportsPlan {
-		add(chatComposerAction{id: "plan", label: tr.ChatPlanMode(), detail: tr.ChatComposerPlanModeDescription(), icon: "Task01Icon", selectItem: func() { finish(""); d.toggleChatPlan(view) }}, "plan")
+	isNativeInit := func(resource c.ChatResource) bool {
+		return resource.PluginOwner == nil && strings.EqualFold(resource.Name, "init") &&
+			(resource.Kind == "command" || entry != nil && entry.Kind == "claude" && resource.Execution == "native" && resource.Invocation == "init")
 	}
-	if d.composerUsesLocalCodex(view, entry) && view.snapshot.Thread.MessageCount > 0 && view.snapshot.Thread.Status != "running" && !composerCompacting(view) {
+	nativeInit := ""
+	for _, resource := range state.skills {
+		if isNativeInit(resource) {
+			nativeInit = resource.Name
+			break
+		}
+	}
+	add(chatComposerAction{id: "init", label: tr.ChatComposerInit(), detail: tr.ChatComposerInitDescription(), icon: "FileEditIcon", selectItem: func() {
+		if state.resourcesLoading {
+			doc := view.composerRich.editor.doc
+			version := doc.Version()
+			anchor, caret := doc.Selection()
+			state.pendingInit = func() {
+				a, b := doc.Selection()
+				if doc != view.composerRich.editor.doc || version != doc.Version() || anchor != a || caret != b {
+					return
+				}
+				for _, action := range d.composerActions(view) {
+					if action.id == "init" {
+						action.selectItem()
+						return
+					}
+				}
+			}
+			return
+		}
+		if nativeInit != "" {
+			d.replaceComposerSuggestion(view, "/"+nativeInit+" ", nil, "", nativeInit)
+			return
+		}
+		finish(chatInitPrompt)
+	}}, "init")
+	if entry != nil && entry.Snapshot.SupportsPlan != nil && *entry.Snapshot.SupportsPlan && (entry.Kind != "opencode" || slices.ContainsFunc(state.skills, func(r c.ChatResource) bool { return r.Kind == "agent" && strings.EqualFold(r.Name, "plan") })) {
+		label, detail := tr.ChatPlanMode(), tr.ChatComposerPlanModeDescription()
+		if entry.Kind == "claude" {
+			label, detail = tr.ChatPermissionClaudePlan(), tr.ChatPermissionClaudePlanDescription()
+		}
+		add(chatComposerAction{id: "plan", label: label, detail: detail, icon: "Task01Icon", selectItem: func() { finish(""); d.toggleChatPlan(view) }}, "plan")
+	}
+	canCompact := d.composerCanCompact(view, entry)
+	if canCompact && view.snapshot.Thread.MessageCount > 0 && view.snapshot.Thread.Status != "running" && !composerCompacting(view) {
 		add(chatComposerAction{id: "compact", label: tr.ChatComposerCompact(), detail: tr.ChatComposerCompactDescription(), icon: "ShrinkIcon", selectItem: func() { finish(""); d.compactComposerChat(view) }}, "compact")
 	}
 
@@ -275,7 +341,7 @@ func (d *desktop) composerActions(view *chatView) []chatComposerAction {
 	if model != nil && len(model.ReasoningEfforts) > 0 {
 		add(chatComposerAction{id: "reasoning", label: tr.SettingsReasoningEffort(), detail: tr.ChatComposerReasoningEffortDescription(), icon: "Brain01Icon", selectItem: modelMenu}, "reasoning effort")
 	}
-	if d.composerUsesLocalCodex(view, entry) {
+	if d.composerCanShowMCP(view, entry) {
 		add(chatComposerAction{id: "mcp", label: tr.ChatComposerMcp(), detail: tr.ChatComposerMcpDescription(), icon: "PlugIcon", selectItem: func() { finish(""); view.focusComposer = false; d.openComposerMCP(view) }}, "mcp")
 	}
 
@@ -283,8 +349,22 @@ func (d *desktop) composerActions(view *chatView) []chatComposerAction {
 
 	for _, group := range []string{"plugins", "commands", "skills"} {
 		for _, skill := range state.skills {
+			if isNativeInit(skill) {
+				continue
+			}
 			if skill.Kind == "command" && group == "commands" {
-				add(chatComposerAction{id: "command:" + skill.Name, label: skill.Name, detail: skill.Description, icon: "SourceCodeIcon", group: group, selectItem: func() { d.replaceComposerSuggestion(view, "/"+skill.Name+" ", nil, "", skill.Name) }}, skill.Name)
+				if canCompact && strings.EqualFold(skill.Name, "compact") {
+					continue
+				}
+				terms := skill.Name
+				if skill.Aliases != nil {
+					terms += " " + strings.Join(*skill.Aliases, " ")
+				}
+				hint := ""
+				if skill.ArgumentHint != nil {
+					hint = *skill.ArgumentHint
+				}
+				add(chatComposerAction{hint: hint, id: "command:" + skill.Name, label: skill.Name, detail: skill.Description, icon: "SourceCodeIcon", group: group, selectItem: func() { d.replaceComposerSuggestion(view, "/"+skill.Name+" ", nil, "", skill.Name) }}, terms)
 				continue
 			}
 			if group == "commands" || skill.Kind != "skill" || (skill.PluginOwner != nil) != (group == "plugins") {
@@ -345,7 +425,7 @@ func (d *desktop) chatComposerActionTrigger(ctx *n.Context, view *chatView, inpu
 			a, b := view.composerRich.editor.doc.Selection()
 			state.caret, state.selectionEnd = min(a, b), max(a, b)
 			state.opened = true
-			state.workspace = view.snapshot.Thread.WorkspaceID
+			state.workspace, state.thread = view.snapshot.Thread.WorkspaceID, view.snapshot.Thread.ID
 			state.resetSelection()
 			d.loadComposerSkills(view)
 		}
@@ -359,6 +439,12 @@ func (d *desktop) chatComposerActionDrawer(ctx *n.Context, view *chatView, compo
 	if state.opened && (!interactive || composer.PressedOutside() || !composer.FocusWithin() && !input.Focused()) {
 		state.dismissed = view.composerRich.editor.doc.Text().String()
 		state.close()
+	}
+	if state.opened && state.pendingInit != nil && !state.resourcesLoading {
+		apply := state.pendingInit
+		state.pendingInit = nil
+		apply()
+		ctx.AnimationFrame()
 	}
 	open := state.opened
 	items := state.closingItems
@@ -511,7 +597,12 @@ func (d *desktop) chatComposerActionDrawer(ctx *n.Context, view *chatView, compo
 			if open && (state.failed || state.resourcesFailed) {
 				n.Row(ctx).FillWidth().Padding(6, 8).Gap(8).AlignItems(n.Center).Children(func() {
 					n.Text(ctx, tr.ChatComposerSearchFailed()).Grow(1).TextColor(t.Tokens.Color("muted-foreground")).Role(n.RoleStatus)
-					if t.Button(ctx, u.ButtonOptions{Label: tr.ChatComposerRetrySearch(), Variant: u.ButtonGhost, Size: "sm"}).KeepFocus().Clicked() {
+					retry := t.Button(ctx, u.ButtonOptions{Label: tr.ChatComposerRetrySearch(), Variant: u.ButtonGhost, Size: "sm"})
+					if state.focusRetry {
+						state.focusRetry = false
+						retry.Focus()
+					}
+					if retry.Clicked() {
 						if state.cancel != nil {
 							state.cancel()
 						}
@@ -524,11 +615,11 @@ func (d *desktop) chatComposerActionDrawer(ctx *n.Context, view *chatView, compo
 					}
 				})
 			} else if open && len(items) == 0 {
-				label := tr.ChatComposerNoResults()
 				if state.loading || state.resourcesLoading {
-					label = tr.ChatComposerSearching()
+					n.Text(ctx, tr.ChatComposerSearching()).Padding(8, 10).TextColor(t.Tokens.Color("muted-foreground")).Role(n.RoleStatus)
+				} else {
+					t.CommandEmpty(ctx, tr.ChatComposerNoResults()).Role(n.RoleStatus)
 				}
-				n.Text(ctx, label).Padding(8, 10).TextColor(t.Tokens.Color("muted-foreground")).Role(n.RoleStatus)
 			}
 		})
 	})
@@ -554,12 +645,5 @@ func (s *chatComposerMenuState) pluginImage(data string) n.ImageSource {
 }
 
 func hasComposerContext(view *chatView) bool {
-	var doc struct{ Contexts []c.ChatFileContext }
-	_ = json.Unmarshal(view.draft.Snapshot().Document, &doc)
-	for _, item := range doc.Contexts {
-		if item.Kind == "file" || item.Kind == "browser" && item.BrowserAnnotation != nil {
-			return true
-		}
-	}
-	return false
+	return view.presentedDraft().strip.hasContext
 }

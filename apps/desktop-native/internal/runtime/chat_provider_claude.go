@@ -25,7 +25,9 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 	p.env["CLAUDE_CODE_ENABLE_TODO_TOOLS"] = "1"
 	p.env["CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS"] = "1"
 	args := append(append([]string{}, p.config.LaunchArgs...), "--print", "--verbose", "--input-format", "stream-json", "--output-format", "stream-json", "--include-partial-messages", "--permission-prompt-tool", "stdio", "--permission-mode", mode, "--model", p.selection.Model)
-	if p.resume != "" {
+	if p.claudeFork != nil {
+		args = append(args, "--resume", p.claudeFork.SessionID, "--resume-session-at", p.claudeFork.NativeID, "--fork-session", "--session-id", p.resume)
+	} else if p.resume != "" {
 		args = append(args, "--resume", p.resume)
 	}
 	cmd, in, out, err := startCatalogCommand(ctx, p.config.BinaryPath, args, p.options())
@@ -61,6 +63,8 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 		}
 	}
 	messageID := ""
+	lastAssistant := ""
+	lastUsage := -1.0
 	toolCalls := map[string]map[string]any{}
 	tasks := p.previousTaskSnapshot()
 	visibleTasks := map[string]bool{}
@@ -79,13 +83,36 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 			if chatProviderString(response, "subtype") != "success" {
 				return errors.New("Claude CLI initialization failed")
 			}
+			if command := p.command; command != "" {
+				catalog := chatProviderObject(response, "response")
+				rows, _ := catalog["commands"].([]any)
+				valid := false
+				for _, row := range rows {
+					item, _ := row.(map[string]any)
+					if item["name"] == command {
+						valid = true
+						break
+					}
+				}
+				if !valid {
+					return errors.New("The Claude command is unavailable in this Workspace")
+				}
+			}
 			err = send(map[string]any{"type": "user", "session_id": p.resume, "parent_tool_use_id": nil, "message": map[string]any{"role": "user", "content": blocks}})
 			if err == nil {
 				err = p.started()
 			}
-		case "system":
+		case "commands_changed", "system":
+			if event["type"] == "commands_changed" || event["subtype"] == "commands_changed" {
+				if catalog := p.service.skills; catalog != nil && catalog.changed != nil {
+					catalog.changed()
+				}
+			}
 			if chatProviderString(event, "subtype") == "init" {
 				sessionID := chatProviderString(event, "session_id")
+				if p.resume != "" && sessionID != p.resume {
+					return errors.New("Claude returned an unrelated session")
+				}
 				err = p.bind(sessionID, sessionID)
 			}
 		case "stream_event":
@@ -110,7 +137,16 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 			if event["parent_tool_use_id"] != nil {
 				continue
 			}
+			if id := chatProviderString(event, "uuid"); id != "" {
+				lastAssistant = id
+			}
 			msg := chatProviderObject(event, "message")
+			if u := chatProviderObject(msg, "usage"); u != nil {
+				lastUsage = contextTokenCount(u["input_tokens"], u["cache_read_input_tokens"], u["cache_creation_input_tokens"], u["output_tokens"])
+				if err = p.reportUsage(lastUsage, nil); err != nil {
+					return err
+				}
+			}
 			content, _ := msg["content"].([]any)
 			for i, value := range content {
 				item, _ := value.(map[string]any)
@@ -136,6 +172,12 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 				continue
 			}
 			msg := chatProviderObject(event, "message")
+			if u := chatProviderObject(msg, "usage"); u != nil {
+				lastUsage = contextTokenCount(u["input_tokens"], u["cache_read_input_tokens"], u["cache_creation_input_tokens"], u["output_tokens"])
+				if err = p.reportUsage(lastUsage, nil); err != nil {
+					return err
+				}
+			}
 			content, _ := msg["content"].([]any)
 			for _, value := range content {
 				item, _ := value.(map[string]any)
@@ -199,6 +241,24 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 		case "result":
 			if event["is_error"] == true || chatProviderString(event, "subtype") != "success" {
 				return errors.New("Claude Code could not complete the response")
+			}
+			if u := chatProviderObject(chatProviderObject(event, "modelUsage"), p.selection.Model); u != nil && lastUsage >= 0 {
+				if err = p.reportUsage(lastUsage, u["contextWindow"]); err != nil {
+					return err
+				}
+			}
+			if lastAssistant != "" && p.boundSessionID != "" {
+				session, err := p.service.storage.readChatNativeSession(p.thread.ID)
+				if err != nil {
+					return err
+				}
+				if session == nil || session.ResumeCursor == nil || session.ResumeCursor.ThreadID != p.boundSessionID {
+					return errors.New("Claude session changed before completion")
+				}
+				session.LastAssistantUUID = lastAssistant
+				if err := p.service.storage.writeChatNativeSession(session); err != nil {
+					return err
+				}
 			}
 			return p.complete("completed")
 		}

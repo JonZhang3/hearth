@@ -83,19 +83,59 @@ func (s *SQLiteStorage) latestEditableMessageLocked(thread *c.ChatThread, id str
 	return &message, nil
 }
 
+// Serialize edits and navigation across versions sharing the same original Chat.
+// Provider dialogs can hold this reservation while other families continue.
+func (service *ChatService) lockChatVersion(ctx context.Context, threadID string) (func(), error) {
+	s := service.storage
+	s.mu.Lock()
+	thread, err := s.chatThreadLocked(threadID)
+	s.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	root := versionBranch(*thread).Root
+	for {
+		service.mu.Lock()
+		done := service.versionOperations[root]
+		if done == nil {
+			if service.versionOperations == nil {
+				service.versionOperations = make(map[string]chan struct{})
+			}
+			done = make(chan struct{})
+			service.versionOperations[root] = done
+			service.mu.Unlock()
+			return func() {
+				service.mu.Lock()
+				delete(service.versionOperations, root)
+				close(done)
+				service.mu.Unlock()
+			}, nil
+		}
+		service.mu.Unlock()
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+}
+
 func (service *ChatService) branchEditedMessage(ctx context.Context, input chatEditVersionInput) (*c.ChatTabCreateResult, error) {
 	operation, uuidErr := uuid.Parse(input.OperationID)
 	if uuidErr != nil || operation.String() != input.OperationID || input.Edit == nil || input.TabID == "" || input.OperationID == input.ThreadID {
 		return nil, errors.New("invalid Chat edit operation")
 	}
-	if len(input.Edit.Content) > 256*1024 || !hasChatDraftContent(input.Edit.Content, input.Edit.Document) {
+	if len(input.Edit.Content) > 256*1024 || !hasChatSubmissionContent(input.Edit.Content, input.Edit.Document) {
 		return nil, errors.New("empty or oversized Chat edit")
 	}
 	if _, err := chatProviderPrompt(c.ChatSendInput{Content: input.Edit.Content, Document: input.Edit.Document}); err != nil {
 		return nil, err
 	}
-	service.versionMu.Lock()
-	defer service.versionMu.Unlock()
+	release, err := service.lockChatVersion(ctx, input.ThreadID)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	source, err := service.storage.ReadChatSnapshot(input.ThreadID, 2, nil)
 	if err != nil {
 		return nil, err
@@ -132,9 +172,12 @@ func (service *ChatService) branchEditedMessage(ctx context.Context, input chatE
 		return nil, err
 	}
 	var boundary chatEditBoundary
-	if json.Unmarshal(message.EditBoundary, &boundary) != nil || boundary.Provider != "codex" ||
-		boundary.SourceThreadID != thread.ID || boundary.SessionID == "" ||
-		boundary.Kind != "empty" && (boundary.Kind != "before-turn" || boundary.NativeID == "") {
+	if err := json.Unmarshal(message.EditBoundary, &boundary); err != nil {
+		return nil, sshPromptError("CHAT_EDIT_BOUNDARY_UNAVAILABLE", "The message has no confirmed native edit boundary.")
+	}
+	kinds := map[string]string{"codex": "before-turn", "opencode": "before-message", "claude": "through-message", "pi": "before-entry"}
+	expected, known := kinds[boundary.Provider]
+	if !known || boundary.SourceThreadID != thread.ID || boundary.SessionID == "" || boundary.Kind != "empty" && (boundary.Kind != expected || boundary.NativeID == "") {
 		return nil, sshPromptError("CHAT_EDIT_BOUNDARY_UNAVAILABLE", "The message has no confirmed native edit boundary.")
 	}
 	session, err := service.storage.readChatNativeSession(thread.ID)
@@ -142,18 +185,76 @@ func (service *ChatService) branchEditedMessage(ctx context.Context, input chatE
 		return nil, err
 	}
 	if thread.ProviderInstanceID == nil || session == nil || session.ResumeCursor == nil ||
-		session.ResumeCursor.ThreadID != boundary.SessionID || session.Provider != "codex" || session.ProviderInstanceID != *thread.ProviderInstanceID {
+		(session.NativeSessionID != boundary.SessionID && (session.NativeSessionID != "" || session.ResumeCursor.ThreadID != boundary.SessionID)) || session.Provider != boundary.Provider || session.ResumeCursor.Provider != session.Provider || !equalChatAccounts(session.ProviderAccountID, thread.ProviderAccountID) || session.ProviderInstanceID != *thread.ProviderInstanceID {
 		return nil, sshPromptError("CHAT_EDIT_BOUNDARY_UNAVAILABLE", "The edit boundary no longer belongs to this conversation.")
 	}
-	workspace, err := service.storage.GetWorkspace(thread.WorkspaceID)
+	workspace, err := service.historyWorkspace(thread.WorkspaceID)
 	if err != nil {
 		return nil, err
 	}
 	if workspace == nil || workspace.Path != session.CWD {
 		return nil, errors.New("Chat edit Workspace changed")
 	}
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	timeout := 30 * time.Second
+	if boundary.Provider == "pi" {
+		timeout = 5 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	if boundary.Provider != "codex" {
+		if boundary.Kind == "empty" {
+			// The edited first message starts a new conversation without inheriting the source cursor.
+			return service.commitEditedVersion(ctx, thread, *message, nil, "", input)
+		}
+		if boundary.Provider == "claude" {
+			session.ClaudeFork = &boundary
+			session.LastAssistantUUID = boundary.NativeID
+			return service.commitEditedVersion(ctx, thread, *message, session, uuid.NewString(), input)
+		}
+		if strings.ContainsAny(boundary.SessionID, "/\\?#%") {
+			return nil, errors.New("Invalid OpenCode session identity")
+		}
+		if service.registry == nil {
+			return nil, errors.New("Provider Registry unavailable")
+		}
+		config, err := service.registry.Config(session.ProviderInstanceID)
+		if err != nil {
+			return nil, err
+		}
+		if config == nil || !config.Enabled || config.Kind != boundary.Provider {
+			return nil, errors.New("Chat fork owner is unavailable")
+		}
+		owned, env, home, err := service.chatLaunchEnvironment(thread, *config, workspace.Path)
+		if err != nil {
+			return nil, err
+		}
+		config = &owned
+		if config.Kind == "pi" {
+			if providerSessionAccess(ctx, *session, *config, env, home) != "available" {
+				return nil, piSessionOwnershipError()
+			}
+			child, id, err := service.forkPiVersion(ctx, thread, *config, workspace.Path, env, *session, boundary, input.OperationID)
+			if err != nil {
+				return nil, err
+			}
+			session.NativeSessionID = id
+			return service.commitEditedVersion(ctx, thread, *message, session, child, input)
+		}
+		request, closeClient, err := openCodeWorkspace(ctx, *config, workspace.Path, env)
+		if err != nil {
+			return nil, err
+		}
+		defer closeClient()
+		var child struct{ ID, ParentID, Directory string }
+		_, err = request(ctx, "POST", "/session/"+boundary.SessionID+"/fork", map[string]string{"messageID": boundary.NativeID}, &child)
+		if err != nil {
+			return nil, err
+		}
+		if child.ID == "" || child.ID == boundary.SessionID || strings.ContainsAny(child.ID, "/\\?#%") || (child.ParentID != "" && child.ParentID != boundary.SessionID) || !sameHistoryPath(child.Directory, workspace.Path) {
+			return nil, errors.New("OpenCode returned an unrelated fork")
+		}
+		return service.commitEditedVersion(ctx, thread, *message, session, child.ID, input)
+	}
 	client, _, err := service.composerCodexClient(ctx, thread, false, false)
 	if err != nil {
 		return nil, err
@@ -179,6 +280,26 @@ func (service *ChatService) branchEditedMessage(ctx context.Context, input chatE
 	return service.commitEditedVersion(ctx, thread, *message, session, opened.Thread.ID, input)
 }
 
+// Route extension dialogs to the source while Pi prepares the independent child.
+func (service *ChatService) forkPiVersion(ctx context.Context, thread c.ChatThread, cfg c.ProviderInstanceConfig, cwd string, env map[string]string, session chatNativeSession, boundary chatEditBoundary, operation string) (string, string, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	execution := &chatExecution{actionQuestions: true, cancel: cancel, done: make(chan struct{}), input: c.ChatSendInput{ThreadID: thread.ID}, logicalTurn: operation, workspaceID: thread.WorkspaceID, providerInstanceID: cfg.InstanceID}
+	questions := service.piActionQuestions(execution, thread, cfg)
+	_ = json.Unmarshal(thread.ProviderAccountID, &execution.providerAccountID)
+	service.mu.Lock()
+	if service.closed || service.live[thread.ID] != nil {
+		service.mu.Unlock()
+		return "", "", errors.New("Chat is busy")
+	}
+	service.live[thread.ID] = execution
+	service.mu.Unlock()
+	defer close(execution.done)
+	defer service.releaseExecution(thread.ID, execution)
+	defer questions.expirePiQuestions()
+	return forkPiChat(ctx, cfg, cwd, env, session.ResumeCursor.ThreadID, boundary.SessionID, boundary.NativeID, questions)
+}
+
 func (service *ChatService) commitEditedVersion(ctx context.Context, source c.ChatThread, message c.ChatMessage, native *chatNativeSession, forkID string, input chatEditVersionInput) (*c.ChatTabCreateResult, error) {
 	now := chatNow()
 	key := message.VersionKey
@@ -199,11 +320,17 @@ func (service *ChatService) commitEditedVersion(ctx context.Context, source c.Ch
 	child.NextOrdinal, child.MessageCount = message.Ordinal, 0
 	child.BranchSubmission, _ = json.Marshal(chatVersionSubmission{SourceThreadID: source.ID, MessageID: message.ID, MessageKey: key, Content: child.Draft, Document: child.DraftDocument})
 
-	native.ThreadID, native.ResumeCursor.ThreadID, native.CreatedAt, native.UpdatedAt, native.Status = child.ID, forkID, now, now, "ready"
-	native.ActiveTurnID = ""
+	if native != nil {
+		native.ThreadID, native.ResumeCursor.ThreadID, native.CreatedAt, native.UpdatedAt, native.Status = child.ID, forkID, now, now, "ready"
+		native.ActiveTurnID = ""
+		if native.Provider != "pi" {
+			native.NativeSessionID = forkID
+		}
+	}
 	s := service.storage
 	s.mu.Lock()
 	var documents []json.RawMessage
+	var copyingAttachments bool
 	err := s.transaction(func() error {
 		current, e := s.chatThreadLocked(source.ID)
 		if e != nil {
@@ -212,8 +339,12 @@ func (service *ChatService) commitEditedVersion(ctx context.Context, source c.Ch
 		if current.ArchivedAt != nil || chatVersionBusy(current) {
 			return errors.New("Chat became unavailable while preparing the edit")
 		}
-		if _, e = s.latestEditableMessageLocked(current, message.ID); e != nil {
+		latest, e := s.latestEditableMessageLocked(current, message.ID)
+		if e != nil {
 			return e
+		}
+		if versionBranch(*current).Root != branch.Root || !bytes.Equal(latest.EditBoundary, message.EditBoundary) {
+			return errors.New("The Chat version or its edit boundary changed while preparing the edit")
 		}
 		var rows *sql.Rows
 		rows, e = s.conn.QueryContext(ctx, `SELECT snapshot_json FROM chat_messages WHERE thread_id=? AND json_extract(snapshot_json,'$.ordinal')<? ORDER BY json_extract(snapshot_json,'$.ordinal')`, source.ID, message.Ordinal)
@@ -295,12 +426,15 @@ func (service *ChatService) commitEditedVersion(ctx context.Context, source c.Ch
 			}
 		}
 		documents = append(documents, child.DraftDocument)
+		copyingAttachments = true
 		if e = service.copyVersionAttachments(source.ID, child.ID, documents); e != nil {
 			return e
 		}
-		raw, _ = json.Marshal(native)
-		if _, e = s.conn.ExecContext(ctx, `INSERT INTO provider_sessions(thread_id,snapshot_json,updated_at) VALUES(?,?,?)`, child.ID, raw, now); e != nil {
-			return e
+		if native != nil {
+			raw, _ = json.Marshal(native)
+			if _, e = s.conn.ExecContext(ctx, `INSERT INTO provider_sessions(thread_id,snapshot_json,updated_at) VALUES(?,?,?)`, child.ID, raw, now); e != nil {
+				return e
+			}
 		}
 		original := versionBranch(*current)
 		original.Active = true
@@ -319,9 +453,15 @@ func (service *ChatService) commitEditedVersion(ctx context.Context, source c.Ch
 		_, e = s.writeChatThreadLocked(&child, "thread.created")
 		return e
 	})
+	if err != nil && copyingAttachments {
+		err = errors.Join(err, os.RemoveAll(service.chatAttachmentDirectory(child.ID)))
+	}
 	s.mu.Unlock()
 	if err != nil {
-		_ = os.RemoveAll(service.chatAttachmentDirectory(child.ID))
+		// The published Pi session belongs to the new branch only after commit.
+		if native != nil && native.Provider == "pi" {
+			err = errors.Join(err, os.Remove(forkID))
+		}
 		return nil, err
 	}
 	return service.resumeEditedVersion(ctx, child, input.TabID)

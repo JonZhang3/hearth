@@ -27,6 +27,15 @@ type ChatTab struct {
 	WorkspaceID string `json:"workspaceId"`
 	ThreadID    string `json:"threadId"`
 }
+
+// PastedTextTab edits one block of its owning Chat draft.
+type PastedTextTab struct {
+	WorkspaceTabBase
+	WorkspaceID string `json:"workspaceId"`
+	ThreadID    string `json:"threadId"`
+	PasteID     string `json:"pasteId"`
+}
+
 type SubagentTab struct {
 	WorkspaceTabBase
 	WorkspaceID    string `json:"workspaceId"`

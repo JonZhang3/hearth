@@ -224,10 +224,11 @@ type ChatSendInput struct {
 	} `json:"composerDraft,omitempty"`
 }
 type ChatTurnStartResult struct {
-	CommandID   string `json:"commandId"`
-	Sequence    int64  `json:"sequence"`
-	Disposition string `json:"disposition,omitempty"`
-	Error       string `json:"error,omitempty"`
+	Snapshot    *ChatThreadSnapshot `json:"snapshot,omitempty"`
+	CommandID   string              `json:"commandId"`
+	Sequence    int64               `json:"sequence"`
+	Disposition string              `json:"disposition,omitempty"`
+	Error       string              `json:"error,omitempty"`
 }
 
 // ChatThreadConfigurationInput uses the original configuration mutation contract.

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -46,7 +47,7 @@ func (d *desktop) chatQueueAction(view *chatView, action, id string) {
 	}()
 }
 func (d *desktop) chatQueue(ctx *n.Context, view *chatView, interactive bool) {
-	slot := n.Column(ctx).Key("queue-banner").FillWidth()
+	slot := n.Column(ctx).Key("queue-banner").FillWidth().Padding(0, 22, 0, 22)
 	state := n.Local(slot, "presence", func() chatQueuePresence { return chatQueuePresence{} })
 	queue := view.snapshot.Thread.MessageQueue
 	present := queue != nil && len(queue.Items) > 0
@@ -93,7 +94,7 @@ type chatQueuePresence struct {
 
 func (d *desktop) chatQueueBanner(ctx *n.Context, view *chatView, queue *c.ChatMessageQueue, present bool) {
 	t, tr := d.theme, d.tr
-	banner := n.Column(ctx).FillWidth().Margin(0, 22, -17, 22).Radius(16, 16, 0, 0).
+	banner := n.Column(ctx).FillWidth().Margin(0, 0, -17, 0).Radius(16, 16, 0, 0).
 		Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("raised").Alpha(.96)).Padding(4, 8, 20, 8)
 	t.Tokens.Elevate(banner, "raised")
 	banner.Children(func() {
@@ -111,12 +112,27 @@ func (d *desktop) chatQueueBanner(ctx *n.Context, view *chatView, queue *c.ChatM
 					n.Row(ctx).Key(item.MessageID).FillWidth().MinHeight(30).Gap(8).AlignItems(n.Center).Children(func() {
 						n.Icon(ctx, icons.Get("ListEndIcon", false)).Size(16, 16).Scale(-1, 1).
 							TextColor(t.Tokens.Color("muted-foreground")).AccessHidden(true)
-						n.Text(ctx, strings.Join(strings.Fields(item.Content), " ")).SingleLine().Grow(1).MinWidth(0).FontSize(t.UIFontSize).FontWeight(400)
+						preview := strings.Join(strings.Fields(item.Content), " ")
+						if preview == "" {
+							preview = tr.ChatQueueAttachmentsOnly()
+						}
+						details := []string{preview}
+						var doc struct{ Images, Files, Contexts []json.RawMessage }
+						if json.Unmarshal(item.Document, &doc) == nil {
+							if count := len(doc.Images) + len(doc.Files); count > 0 {
+								details = append(details, tr.ChatQueueAttachments(count))
+							}
+							if len(doc.Contexts) > 0 {
+								details = append(details, tr.ChatQueueContexts(len(doc.Contexts)))
+							}
+						}
+						summary := strings.Join(details, "\n")
+						t.Tooltip(ctx, n.Text(ctx, preview).SingleLine().Grow(1).MinWidth(0).FontSize(t.UIFontSize).Label(summary), summary).FontWeight(400)
 						busy := !present || view.queueBusy || view.sending
 						if queue.Paused && index == 0 && t.Button(ctx, u.ButtonOptions{Label: tr.ChatQueueResume(), Variant: u.ButtonGhost, Size: "sm", Disabled: busy}).FontSize(t.UIFontSize).Clicked() {
 							d.chatQueueAction(view, "resume", "")
 						}
-						if t.Button(ctx, u.ButtonOptions{Label: tr.ChatQueueEdit(), Variant: u.ButtonGhost, Size: "icon-xs", Disabled: busy || strings.TrimSpace(view.input) != "", Children: func() { n.Icon(ctx, icons.Get("Edit02Icon", false)).Size(14, 14) }}).Clicked() {
+						if t.Button(ctx, u.ButtonOptions{Label: tr.ChatQueueEdit(), Variant: u.ButtonGhost, Size: "icon-xs", Disabled: busy || view.draft == nil || view.composerMenu.importing || strings.TrimSpace(view.input) != "" || hasComposerContext(view) || view.presentedDraft().strip.hasAttachments, Children: func() { n.Icon(ctx, icons.Get("Edit02Icon", false)).Size(14, 14) }}).Clicked() {
 							d.chatQueueAction(view, "edit", item.MessageID)
 						}
 						if t.Button(ctx, u.ButtonOptions{Label: tr.ChatQueueRemove(), Variant: u.ButtonGhost, Size: "icon-xs", Disabled: busy, Children: func() { n.Icon(ctx, icons.Get("Delete02Icon", false)).Size(14, 14) }}).Clicked() {

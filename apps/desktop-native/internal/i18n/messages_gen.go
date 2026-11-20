@@ -527,6 +527,12 @@ func (t Translator) ChatPermissionClaudeDefault() string {
 func (t Translator) ChatPermissionClaudeDefaultDescription() string {
 	return catalog.Format(t.Locale, "chat.permission.claude.defaultDescription", map[string]any{})
 }
+func (t Translator) ChatPermissionClaudePlan() string {
+	return catalog.Format(t.Locale, "chat.permission.claude.plan", map[string]any{})
+}
+func (t Translator) ChatPermissionClaudePlanDescription() string {
+	return catalog.Format(t.Locale, "chat.permission.claude.planDescription", map[string]any{})
+}
 func (t Translator) ChatPermissionCodexAutoReview() string {
 	return catalog.Format(t.Locale, "chat.permission.codex.autoReview", map[string]any{})
 }
@@ -544,6 +550,18 @@ func (t Translator) ChatPermissionCodexFull() string {
 }
 func (t Translator) ChatPermissionCodexFullDescription() string {
 	return catalog.Format(t.Locale, "chat.permission.codex.fullDescription", map[string]any{})
+}
+func (t Translator) ChatPermissionOpenCodeDescription() string {
+	return catalog.Format(t.Locale, "chat.permission.openCode.description", map[string]any{})
+}
+func (t Translator) ChatPermissionOpenCodeOnce() string {
+	return catalog.Format(t.Locale, "chat.permission.openCode.once", map[string]any{})
+}
+func (t Translator) ChatPermissionOpenCodeRules() string {
+	return catalog.Format(t.Locale, "chat.permission.openCode.rules", map[string]any{})
+}
+func (t Translator) ChatPermissionOpenCodeScope() string {
+	return catalog.Format(t.Locale, "chat.permission.openCode.scope", map[string]any{})
 }
 func (t Translator) ChatPermissionOpencodeAsk() string {
 	return catalog.Format(t.Locale, "chat.permission.opencode.ask", map[string]any{})
@@ -721,6 +739,9 @@ func (t Translator) ChatComposerFastModeHint() string {
 func (t Translator) ChatComposerFastModeShort() string {
 	return catalog.Format(t.Locale, "chatComposer.fastModeShort", map[string]any{})
 }
+func (t Translator) ChatComposerFileLimit() string {
+	return catalog.Format(t.Locale, "chatComposer.fileLimit", map[string]any{})
+}
 func (t Translator) ChatComposerGroupCommands() string {
 	return catalog.Format(t.Locale, "chatComposer.groupCommands", map[string]any{})
 }
@@ -766,6 +787,12 @@ func (t Translator) ChatComposerMcpStatusDisconnected() string {
 func (t Translator) ChatComposerMcpStatusError() string {
 	return catalog.Format(t.Locale, "chatComposer.mcpStatus.error", map[string]any{})
 }
+func (t Translator) ChatComposerMcpStatusUnknown() string {
+	return catalog.Format(t.Locale, "chatComposer.mcpStatus.unknown", map[string]any{})
+}
+func (t Translator) ChatComposerMessageTooLong() string {
+	return catalog.Format(t.Locale, "chatComposer.messageTooLong", map[string]any{})
+}
 func (t Translator) ChatComposerModelCount(count int) string {
 	return catalog.Format(t.Locale, "chatComposer.modelCount", map[string]any{"count": count})
 }
@@ -780,6 +807,9 @@ func (t Translator) ChatComposerNoResults() string {
 }
 func (t Translator) ChatComposerOpenActions() string {
 	return catalog.Format(t.Locale, "chatComposer.openActions", map[string]any{})
+}
+func (t Translator) ChatComposerPastedText() string {
+	return catalog.Format(t.Locale, "chatComposer.pastedText", map[string]any{})
 }
 func (t Translator) ChatComposerPending() string {
 	return catalog.Format(t.Locale, "chatComposer.pending", map[string]any{})

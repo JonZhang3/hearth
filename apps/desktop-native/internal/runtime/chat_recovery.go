@@ -45,7 +45,7 @@ func (service *ChatService) RecoverStartup() error {
 						break
 					}
 				}
-				if len(stored.PlanExecution) == 0 && stored.Status != "running" && !pending && !compacting && (stored.MessageQueue == nil || len(stored.MessageQueue.Items) == 0) {
+				if len(stored.PlanExecution) == 0 && stored.Status != "running" && !pending && !compacting && len(snapshot.PendingInteractions) == 0 && (stored.MessageQueue == nil || len(stored.MessageQueue.Items) == 0) {
 					continue
 				}
 				err = service.storage.mutateChat(stored.ID, func(thread *c.ChatThread, write *chatWrite) error {
@@ -70,6 +70,16 @@ func (service *ChatService) RecoverStartup() error {
 						}
 					}
 					if thread.Status != "running" {
+						// Standalone Pi dialogs also lose their owning process on restart.
+						for _, activity := range snapshot.PendingInteractions {
+							activity.Status = "resolved"
+							if activity.Payload == nil {
+								activity.Payload = map[string]any{}
+							}
+							activity.Payload["interrupted"] = true
+							activity.UpdatedAt = chatNow()
+							write.Activities = append(write.Activities, activity)
+						}
 						for _, activity := range snapshot.Activities {
 							if activity.Kind == "compaction" && activity.Status == "running" {
 								activity.Status, activity.EventType = "interrupted", "context.compaction.cancelled"

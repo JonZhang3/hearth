@@ -73,6 +73,15 @@ func (service *ChatService) MoveEmptyTab(input c.ChatEmptyTabMoveInput) (*c.Chat
 		sourceWasPreview := slices.ContainsFunc(source.TabGroups, func(group c.WorkspaceTabGroup) bool {
 			return group.PreviewTabID != nil && *group.PreviewTabID == input.TabID
 		})
+		// Paste tabs edit the Chat-owned draft and can be reopened from its cards.
+		for _, tab := range source.Tabs {
+			if paste, ok := tab.(*c.PastedTextTab); ok && paste.ThreadID == thread.ID {
+				source, err = core.RemoveWorkspaceTabFromSession(source, paste.ID)
+				if err != nil {
+					return nil, err
+				}
+			}
+		}
 		source, err = core.RemoveWorkspaceTabFromSession(source, input.TabID)
 		if err != nil {
 			return nil, err

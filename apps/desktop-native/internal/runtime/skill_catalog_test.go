@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -108,7 +109,11 @@ func TestSkillCatalogSharedOwnershipAndPersistence(t *testing.T) {
 	}) {
 		t.Fatal("provider-specific Skills leaked across instances")
 	}
-	if _, err = catalog.expandComposerSkills(context.Background(), claude, home, "/shared", "/shared"); err == nil {
+	env, err := BuildProviderEnvironment(claude, catalog.environment(), nil, home, home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = catalog.expandComposerSkills(context.Background(), claude, env, home, "/shared", "/shared", nil); err == nil {
 		t.Fatal("a stale Composer invocation could still use the disabled shared Skill")
 	}
 	if err = storage.Close(); err != nil {
@@ -130,5 +135,43 @@ func TestSkillCatalogSharedOwnershipAndPersistence(t *testing.T) {
 	}
 	if _, err = rpc("read", map[string]string{"skillId": "../../unowned"}); err == nil {
 		t.Fatal("read unowned path")
+	}
+}
+
+// The selected Pi installation must own both discovery and every invoked Skill.
+func TestPiComposerUsesSelectedWorkspaceSkills(t *testing.T) {
+	if os.Getenv("HEARTH_RUN_NATIVE_RUNTIME_TESTS") != "1" {
+		t.Skip("opt-in isolated Pi CLI check")
+	}
+	binary, err := exec.LookPath("pi")
+	if err != nil {
+		t.Skip("Pi CLI unavailable")
+	}
+	home, workspace := t.TempDir(), t.TempDir()
+	relative := "selected-agent"
+	for _, name := range []string{"first", "second"} {
+		dir := filepath.Join(workspace, relative, "skills", name)
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		body := "---\nname: " + name + "\ndescription: Fixture skill\n---\nInstruction owned by " + name
+		if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	env := map[string]string{"HOME": home, "PATH": os.Getenv("PATH"), "PI_CODING_AGENT_DIR": filepath.Join(workspace, relative)}
+	db, _ := sqliteFixture(t)
+	catalog := NewSkillCatalog(db, home, func() map[string]string { return env }, nil, nil, nil)
+	cfg := c.ProviderInstanceConfig{Kind: "pi", InstanceID: "selected", BinaryPath: binary, AgentDir: &relative}
+	for _, tc := range []struct{ body, command string }{
+		{"/skill:first do this", "skill:first"}, {"use /skill:first and /skill:second", ""},
+	} {
+		prompt, command, err := catalog.resolveComposerInvocation(t.Context(), cfg, workspace, env, c.ChatSendInput{Content: tc.body}, tc.body)
+		if err != nil || command != tc.command || command == "" && (!strings.Contains(prompt, "Instruction owned by first") || !strings.Contains(prompt, "Instruction owned by second")) {
+			t.Fatalf("wrong skill dispatch: %q %q %v", prompt, command, err)
+		}
+	}
+	if env["PI_CODING_AGENT_DIR"] != filepath.Join(workspace, relative) || env["PI_SKIP_VERSION_CHECK"] != "" {
+		t.Fatal("discovery changed the launch environment")
 	}
 }

@@ -93,10 +93,114 @@ func (service *ChatService) importNativeChatAttachment(input c.ChatNativeAttachm
 		return nil, err
 	}
 	defer func() { _ = dir.Close() }()
-	if err := writeChatAttachment(data, dir, item, input.Data, syncStorageDirectory); err != nil {
+	destination := dir
+	if input.BatchID != "" {
+		stage, err := chatImportStage(input.BatchID)
+		if err != nil {
+			return nil, err
+		}
+		if err := dir.Mkdir(stage, 0700); err != nil && !errors.Is(err, os.ErrExist) {
+			return nil, err
+		}
+		info, err := dir.Lstat(stage)
+		if err != nil || !info.IsDir() {
+			return nil, errors.New("invalid attachment stage")
+		}
+		destination, err = dir.OpenRoot(stage)
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = destination.Close() }()
+	}
+	if err := writeChatAttachment(data, destination, item, input.Data, syncStorageDirectory); err != nil {
 		return nil, err
 	}
 	return item, nil
+}
+
+func chatImportStage(batch string) (string, error) {
+	id, err := uuid.Parse(batch)
+	if err != nil || id.String() != batch {
+		return "", errors.New("invalid attachment batch")
+	}
+	return ".batch-" + batch, nil
+}
+
+// Only unpublished files in this thread's staging directory are eligible for rollback.
+func (service *ChatService) finishAttachmentBatch(input c.ChatAttachmentBatch) error {
+	stage, err := chatImportStage(input.BatchID)
+	if err != nil {
+		return err
+	}
+	dir, err := service.openChatAttachmentDirectory(input.ThreadID)
+	if !input.Commit && errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer func() { _ = dir.Close() }()
+	if !input.Commit {
+		return dir.RemoveAll(stage)
+	}
+	info, err := dir.Lstat(stage)
+	if err != nil || !info.IsDir() {
+		return errors.New("attachment batch is unavailable")
+	}
+	entries, err := fs.ReadDir(dir.FS(), stage)
+	if err != nil {
+		return err
+	}
+	ids := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		name := entry.Name()
+		id, parseErr := uuid.Parse(name)
+		if parseErr != nil || id.String() != name || !entry.IsDir() {
+			return errors.New("invalid staged attachment")
+		}
+		if _, err := dir.Lstat(name); !errors.Is(err, os.ErrNotExist) {
+			return errors.New("attachment destination already exists")
+		}
+		ids = append(ids, name)
+	}
+	// Make the complete list durable before the first rename. The receipt
+	// outlives this RPC because the desktop saves the draft independently.
+	receipt := ".receipt-" + input.BatchID
+	tmp := filepath.Join(stage, "receipt")
+	f, err := dir.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	err = json.NewEncoder(f).Encode(attachmentPublication{input.ThreadID, ids})
+	if err == nil {
+		err = f.Sync()
+	}
+	if err = errors.Join(err, f.Close()); err != nil {
+		return err
+	}
+	if err = dir.Link(tmp, receipt); err != nil {
+		return err
+	}
+	if err = syncStorageDirectory(dir, "."); err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if err = dir.Rename(filepath.Join(stage, id), id); err != nil {
+			// A restart can repeat cleanup if this rollback is interrupted.
+			var rollback error
+			for _, published := range ids {
+				if published == id {
+					break
+				}
+				rollback = errors.Join(rollback, dir.RemoveAll(published))
+			}
+			return errors.Join(err, rollback, dir.RemoveAll(stage))
+		}
+	}
+	if err = syncStorageDirectory(dir, "."); err != nil {
+		return err
+	}
+	return dir.RemoveAll(stage)
 }
 
 func writeChatAttachment(data, dir *os.Root, item *c.ChatAttachment, contents []byte, syncDir func(*os.Root, string) error) (err error) {
@@ -153,6 +257,76 @@ func openOwnedAttachmentDirectory(root *os.Root, relative string) (*os.Root, err
 	return root.OpenRoot(relative)
 }
 
+type attachmentPublication struct {
+	ThreadID string
+	IDs      []string
+}
+
+func (s *SQLiteStorage) retainedChatAttachments(threadID string) (map[string]bool, error) {
+	// Drafts, queued sends, submitted messages and recovery submissions can
+	// all retain attachment IDs after the original Composer has been cleared.
+	rows, err := s.conn.QueryContext(context.Background(), `WITH documents(doc) AS (
+		SELECT snapshot_json FROM chat_threads WHERE thread_id=?
+		UNION ALL SELECT snapshot_json FROM chat_messages WHERE thread_id=?
+		UNION ALL SELECT snapshot_json FROM chat_composer_submissions WHERE thread_id=?
+	) SELECT DISTINCT j.atom FROM documents, json_tree(doc) j
+	WHERE lower(j.key)='id' AND j.type='text' AND
+	(lower(j.fullkey) GLOB '*.images[[]*].id' OR lower(j.fullkey) GLOB '*.files[[]*].id')`, threadID, threadID, threadID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	owned := map[string]bool{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		owned[id] = true
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return owned, nil
+}
+
+// A crash can happen on either side of the draft save. Only delete files
+// recorded by this publication and still unreferenced by the owning Chat.
+func (s *SQLiteStorage) recoverAttachmentPublication(dir *os.Root, threadDir, receipt string, retained *map[string]bool) error {
+	raw, err := dir.ReadFile(receipt)
+	if err != nil {
+		return err
+	}
+	var publication attachmentPublication
+	if json.Unmarshal(raw, &publication) != nil || filepath.Base(chatAttachmentPath(publication.ThreadID)) != threadDir {
+		return errors.New("invalid attachment publication")
+	}
+	for _, id := range publication.IDs {
+		parsed, err := uuid.Parse(id)
+		if err != nil || parsed.String() != id {
+			return errors.New("invalid published attachment identity")
+		}
+	}
+	if *retained == nil {
+		ids, err := s.retainedChatAttachments(publication.ThreadID)
+		if err != nil {
+			return err
+		}
+		*retained = ids
+	}
+	for _, id := range publication.IDs {
+		if !(*retained)[id] {
+			if err := dir.RemoveAll(id); err != nil {
+				return err
+			}
+		}
+	}
+	if err := syncStorageDirectory(dir, "."); err != nil {
+		return err
+	}
+	return dir.Remove(receipt)
+}
+
 // RecoverChatAttachments removes staging directories left by an interrupted import.
 // The Runtime must hold the exclusive data-root lock. Scan failures are reported
 // together so one unreadable Thread cannot prevent cleanup for others.
@@ -182,24 +356,41 @@ func (s *SQLiteStorage) RecoverChatAttachments() error {
 		if _, err := hex.DecodeString(thread.Name()); !thread.IsDir() || len(thread.Name()) != sha256.Size*2 || err != nil {
 			continue
 		}
-		dir, err := root.Open(thread.Name())
+		dir, err := root.OpenRoot(thread.Name())
+		if err == nil {
+			err = errors.Join(s.recoverThreadAttachments(dir, thread.Name()), dir.Close())
+		}
 		if err != nil {
 			failures = append(failures, err)
+		}
+	}
+	return errors.Join(failures...)
+}
+
+func (s *SQLiteStorage) recoverThreadAttachments(dir *os.Root, threadDir string) error {
+	items, err := fs.ReadDir(dir.FS(), ".")
+	if err != nil {
+		return err
+	}
+	var retained map[string]bool
+	var failures []error
+	for _, item := range items {
+		prefix, id, ok := strings.Cut(item.Name(), "-")
+		if !ok {
 			continue
 		}
-		items, err := dir.ReadDir(-1)
-		if err = errors.Join(err, dir.Close()); err != nil {
+		parsed, err := uuid.Parse(id)
+		if err != nil || parsed.String() != id {
+			continue
+		}
+		switch {
+		case prefix == ".receipt" && item.Type().IsRegular():
+			err = s.recoverAttachmentPublication(dir, threadDir, item.Name(), &retained)
+		case (prefix == ".pending" || prefix == ".batch") && item.IsDir():
+			err = dir.RemoveAll(item.Name())
+		}
+		if err != nil {
 			failures = append(failures, err)
-			continue
-		}
-		for _, item := range items {
-			id, staged := strings.CutPrefix(item.Name(), ".pending-")
-			parsed, err := uuid.Parse(id)
-			if staged && item.IsDir() && err == nil && parsed.String() == id {
-				if err := root.RemoveAll(filepath.Join(thread.Name(), item.Name())); err != nil {
-					failures = append(failures, err)
-				}
-			}
 		}
 	}
 	return errors.Join(failures...)

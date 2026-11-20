@@ -231,7 +231,7 @@ func (d *desktop) chatUserMessageEditor(ctx *n.Context, view *chatView) {
 			}
 		}
 		options.OnClipboard = func(command string) bool {
-			return composerEditorClipboard(&state.editor, view.snapshot.Thread.WorkspaceID, command, !state.busy)
+			return composerEditorClipboard(&state.editor, view.snapshot.Thread.WorkspaceID, command, !state.busy, nil)
 		}
 		options.OnKey = func(key n.Key, mods n.Modifiers) bool {
 			if state.busy || state.editor.doc != doc {
@@ -267,10 +267,15 @@ func (d *desktop) chatUserMessageEditor(ctx *n.Context, view *chatView) {
 				d.attachToMessageEdit(view)
 			}
 			n.Box(ctx).Grow(1)
-			if t.Button(ctx, u.ButtonOptions{Label: tr.ChatBranchingCancel(), Variant: u.ButtonOutline, Size: "sm", Disabled: state.busy}).Clicked() {
+			if t.Button(ctx, u.ButtonOptions{Label: tr.ChatBranchingCancel(), Variant: u.ButtonOutline, Size: "sm", Disabled: state.busy}).Radius(12).Background(n.Transparent).NoShadow().Clicked() {
 				d.saveMessageEdit(view, true)
 			}
-			if t.Button(ctx, u.ButtonOptions{Label: tr.ChatBranchingRun(), Size: "sm", Disabled: state.busy || !hasMessageEditContent(state.draft)}).Clicked() {
+			run := t.Button(ctx, u.ButtonOptions{Label: tr.ChatBranchingRun(), Size: "sm", Disabled: state.busy || !hasMessageEditContent(state.draft)}).Radius(12).TextColor(t.Tokens.Color("background"))
+			fill := t.Tokens.Color("foreground")
+			if run.Hovered() {
+				fill = fill.Alpha(.9)
+			}
+			if run.Background(fill).Clicked() {
 				d.runMessageEdit(view)
 			}
 		})

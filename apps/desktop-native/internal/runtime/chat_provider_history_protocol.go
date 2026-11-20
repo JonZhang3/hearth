@@ -41,6 +41,13 @@ func (t *historyTranscript) message(role, stream, text, item, turn, stamp string
 	t.nextOrdinal++
 }
 
+// Multiple visible parts of one native prompt cannot be edited independently.
+func (t *historyTranscript) setEditBoundary(before int, provider, kind, id string) {
+	if len(t.messages) == before+1 && t.messages[before].Role == "user" {
+		t.messages[before].EditBoundary, _ = json.Marshal(chatEditBoundary{Provider: provider, Kind: kind, NativeID: id, SessionID: t.session.id})
+	}
+}
+
 func (t *historyTranscript) activity(kind, item, turn, stamp, status string, payload map[string]any) {
 	t.activities = append(t.activities, c.ChatActivity{Kind: kind, ItemID: item, TurnID: turn, LogicalTurnID: turn,
 		Ordinal: t.nextOrdinal, Status: status, Title: kind, EventType: "item.completed", CreatedAt: stamp, UpdatedAt: stamp, Payload: payload})
@@ -316,7 +323,11 @@ func openOpenCodeHistory(ctx context.Context, config c.ProviderInstanceConfig, e
 					}
 				}
 				stamp := historyTime(accountObject(row.Info["time"])["created"], owned.CreatedAt)
+				before := len(result.messages)
 				result.appendBlocks(role, row.Parts, id, turn, stamp)
+				if role == "user" && chatProviderString(row.Info, "id") != "" {
+					result.setEditBoundary(before, "opencode", "before-message", id)
+				}
 				if result.nextOrdinal > maxHistoryItems {
 					return result, errors.New("Provider transcript exceeds the supported import size.")
 				}

@@ -8,22 +8,22 @@ import (
 
 // HoverCardState retains timers and the outgoing panel without taking modal focus.
 type HoverCardState struct {
-	presence          DialogState
+	motion            popupMotion
 	open, panelInside bool
 	dismissed         bool
 	enter, leave      time.Time
 }
 
 type HoverCardOptions struct {
-	Label                 string
-	OpenDelay, CloseDelay time.Duration
-	Width, SideOffset     float32
-	Side                  SheetSide
-	AlignStart            bool
-	KeepAnchorFocus       bool // Keeps a keyboard preview open while its trigger has visible focus.
-	KeepOpen              bool // Treats a controlled preview's active gesture as pointer presence.
-	Suppressed            bool // Closes the card while a competing row overlay is open.
-	OnOpenChange          func(bool)
+	Label                     string
+	OpenDelay, CloseDelay     time.Duration
+	Width, SideOffset, Radius float32
+	Side                      SheetSide
+	AlignStart                bool
+	KeepAnchorFocus           bool // Keeps a keyboard preview open while its trigger has visible focus.
+	KeepOpen                  bool // Treats a controlled preview's active gesture as pointer presence.
+	Suppressed                bool // Closes the card while a competing row overlay is open.
+	OnOpenChange              func(bool)
 }
 
 // HoverCard opens on pointer hover. Once open, it can keep focus or a text
@@ -67,7 +67,7 @@ func (t *Theme) HoverCard(ctx *n.Context, state *HoverCardState, anchor n.Elemen
 		if ctx.Now().Sub(state.enter) >= openDelay {
 			change(true)
 		} else if !*open {
-			ctx.AnimationFrame()
+			ctx.After(state.enter.Add(openDelay).Sub(ctx.Now()))
 		}
 	} else {
 		state.enter = time.Time{}
@@ -77,33 +77,31 @@ func (t *Theme) HoverCard(ctx *n.Context, state *HoverCardState, anchor n.Elemen
 		if ctx.Now().Sub(state.leave) >= closeDelay {
 			change(false)
 		} else if *open {
-			ctx.AnimationFrame()
+			ctx.After(state.leave.Add(closeDelay).Sub(ctx.Now()))
 		}
 	}
-	if !state.presence.updateDuration(ctx, *open, true, 100*time.Millisecond) {
+	motion := &state.motion
+	if *open && !motion.present {
+		motion.start(ctx, false)
+	}
+	if !*open && !motion.measured {
+		motion.present = false
+	}
+	t.advancePopupMotion(ctx, motion, *open)
+	if !motion.present {
 		state.panelInside = false
 		return
 	}
 	n.Overlay(ctx, func() {
+		shadow := n.Box(ctx.Key(&motion.collapsed)).Absolute().Size(0, 0).IgnoreInput(true).AccessHidden(true)
 		panel := t.HoverCardContent(ctx, anchor, o).Key(state).IgnoreInput(!*open).AccessHidden(!*open)
 		t.observeTransientInput(panel)
-		p := state.presence.progress
-		panel.Opacity(p).Scale(.95+.05*p, .95+.05*p)
-		if !ctx.Preferences().ReduceMotion {
-			distance := 8 * (1 - p)
-			from, _ := panel.AttachedAnchors()
-			switch from {
-			case n.AnchorTop:
-				panel.Translate(0, distance)
-			case n.AnchorBottom:
-				panel.Translate(0, -distance)
-			case n.AnchorLeft, n.AnchorTopLeft, n.AnchorBottomLeft:
-				panel.Translate(distance, 0)
-			case n.AnchorRight, n.AnchorTopRight, n.AnchorBottomRight:
-				panel.Translate(-distance, 0)
-			}
-		}
 		panel.Children(func() { content(panel) })
+		if *open {
+			trigger := anchor.Bounds()
+			motion.measure(ctx, panel.Bounds(), trigger.X+trigger.W/2, trigger.Y+trigger.H/2)
+		}
+		t.paintPopupMotion(ctx, panel, shadow, motion, o.radius(), "context-menu")
 		panelInside := *open && (ctx.Preferences().Hover() && panel.Hovered() || panel.FocusWithin() || panel.Pressed())
 		if panelInside != state.panelInside {
 			state.panelInside = panelInside
@@ -117,6 +115,13 @@ func (t *Theme) HoverCard(ctx *n.Context, state *HoverCardState, anchor n.Elemen
 	})
 }
 
+func (o HoverCardOptions) radius() float32 {
+	if o.Radius > 0 {
+		return o.Radius
+	}
+	return 14
+}
+
 // HoverCardContent creates the nonmodal portal surface and collision attachment.
 func (t *Theme) HoverCardContent(ctx *n.Context, anchor n.Element, o HoverCardOptions) n.Element {
 	width, offset := o.Width, o.SideOffset
@@ -126,7 +131,7 @@ func (t *Theme) HoverCardContent(ctx *n.Context, anchor n.Element, o HoverCardOp
 	if offset == 0 {
 		offset = 4
 	}
-	panel := n.Column(ctx).Absolute().Width(width).Padding(10).Radius(14).Background(t.Tokens.Color("popover")).TextColor(t.Tokens.Color("popover-foreground")).FontSize(t.UIFontSize).Border(1, t.Tokens.Color("edge")).Role(n.RoleGroup).Label(o.Label)
+	panel := n.Column(ctx).Absolute().Width(width).Padding(10).Radius(o.radius()).Background(t.Tokens.Color("popover")).TextColor(t.Tokens.Color("popover-foreground")).FontSize(t.UIFontSize).Border(1, t.Tokens.Color("edge")).Role(n.RoleGroup).Label(o.Label)
 	switch o.Side {
 	case SheetLeft:
 		panel.AttachTo(anchor, n.AnchorLeft, n.AnchorRight).MarginEnd(offset)
@@ -141,6 +146,5 @@ func (t *Theme) HoverCardContent(ctx *n.Context, anchor n.Element, o HoverCardOp
 	default:
 		panel.AttachTo(anchor, n.AnchorBottom, n.AnchorTop).Margin(offset, 0, 0, 0)
 	}
-	t.Tokens.Elevate(panel, "overlay")
 	return panel
 }

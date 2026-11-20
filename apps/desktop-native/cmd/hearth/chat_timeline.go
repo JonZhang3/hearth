@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	core "github.com/JonZhang3/hearth/internal/core"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf16"
@@ -17,6 +18,11 @@ import (
 func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, composerHeight float32) {
 	t, tr := d.theme, d.tr
 	transcript := view.history.transcript(view.snapshot)
+	if pending := view.pendingMessage; pending != nil && !slices.ContainsFunc(transcript.Messages, func(m c.ChatMessage) bool { return m.ID == pending.ID }) {
+		display := *transcript
+		display.Messages = append(slices.Clip(display.Messages), *pending)
+		transcript = &display
+	}
 	entries := chatTimelineEntries(transcript)
 	footers := chatResponseFooters(transcript, entries)
 	rows := projectChatTurnRows(transcript, entries, view.stopping)
@@ -310,6 +316,10 @@ func (d *desktop) chatActivity(ctx *n.Context, view *chatView, activity c.ChatAc
 					if text, ok := activity.Payload[key].(string); ok && text != "" {
 						n.Text(ctx, text).FillWidth().Font(t.CodeFont).FontSize(t.CodeFontSize)
 					}
+				}
+				if rules, _ := activity.Payload["alwaysPatterns"].(string); rules != "" {
+					n.Text(ctx, tr.ChatPermissionOpenCodeRules()).FontSize(t.UIFontSize)
+					n.Text(ctx, rules).FillWidth().Font(t.CodeFont).FontSize(t.CodeFontSize)
 				}
 				if value, ok := activity.Payload["decision"].(string); ok {
 					labels := map[string]string{"accept": tr.ChatResponseAccept(), "acceptForSession": tr.ChatResponseAcceptForSession(), "acceptAlways": tr.ChatResponseAcceptAlways(), "decline": tr.ChatResponseDecline(), "cancel": tr.ChatResponseCancel()}

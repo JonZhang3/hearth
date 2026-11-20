@@ -37,7 +37,7 @@ type ChatService struct {
 	accounts              *ProviderAccountExecutions
 	usage                 *ProviderUsage
 	mcp                   *McpSettings
-	versionMu             sync.Mutex
+	versionOperations     map[string]chan struct{} // Protected by mu, keyed by version family.
 }
 
 func NewChatService(storage *SQLiteStorage, sessions *SessionSnapshotStore, events *RuntimeEventBus, registry *ProviderRegistryState, resources *WorkspaceResources) *ChatService {
@@ -252,6 +252,12 @@ func (service *ChatService) Handle(ctx context.Context, request c.Request) (any,
 			return nil, err
 		}
 		return service.readNativeChatImageChunk(ctx, input)
+	case "chat.attachments.finishBatch":
+		var input c.ChatAttachmentBatch
+		if err := json.Unmarshal(request.Params, &input); err != nil {
+			return nil, err
+		}
+		return nil, service.finishAttachmentBatch(input)
 	case "chat.attachments.importNative":
 		var input c.ChatNativeAttachmentImport
 		if err := json.Unmarshal(request.Params, &input); err != nil {
@@ -262,7 +268,7 @@ func (service *ChatService) Handle(ctx context.Context, request c.Request) (any,
 		if service.skills == nil {
 			return []c.ChatResource{}, nil
 		}
-		return service.skills.composerResources(ctx, request)
+		return service.skills.composerResources(ctx, request, service.accounts)
 	case "chat.providerHistory.list", "chat.providerHistory.preview", "chat.providerHistory.import":
 		var input c.ProviderHistoryRequest
 		if err := json.Unmarshal(request.Params, &input); err != nil || input.WorkspaceID == "" {
@@ -455,8 +461,11 @@ func (service *ChatService) Handle(ctx context.Context, request c.Request) (any,
 		if input.MessageKey == "" || input.ThreadID == input.VariantThreadID {
 			return nil, errors.New("Invalid Chat version")
 		}
-		service.versionMu.Lock()
-		defer service.versionMu.Unlock()
+		release, err := service.lockChatVersion(ctx, input.ThreadID)
+		if err != nil {
+			return nil, err
+		}
+		defer release()
 		snapshot, err := service.storage.ReadChatSnapshot(input.ThreadID, 1, nil)
 		if err != nil {
 			return nil, err

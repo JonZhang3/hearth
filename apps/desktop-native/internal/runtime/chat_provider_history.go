@@ -21,11 +21,12 @@ type historySession struct {
 }
 
 type historyTranscript struct {
-	workspacePath string
-	session       historySession
-	messages      []c.ChatMessage
-	activities    []c.ChatActivity
-	nextOrdinal   int
+	workspacePath       string
+	session             historySession
+	messages            []c.ChatMessage
+	activities          []c.ChatActivity
+	nextOrdinal         int
+	lastClaudeAssistant string
 }
 
 type historyAdapter struct {

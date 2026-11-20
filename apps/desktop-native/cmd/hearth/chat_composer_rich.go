@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"strings"
 
@@ -18,8 +19,8 @@ type chatComposerRich struct {
 }
 
 func (d *desktop) saveComposerDocument(view *chatView, text string, raw json.RawMessage) {
-	prior := view.draft.Snapshot()
-	if prior.Text == text && string(prior.Document) == string(raw) {
+	prior := view.draft.ViewSnapshot()
+	if prior.Text == text && bytes.Equal(prior.Document, raw) {
 		return
 	}
 	view.input = text

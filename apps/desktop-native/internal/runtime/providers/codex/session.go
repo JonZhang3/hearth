@@ -59,6 +59,10 @@ func newSession(client sessionTransport, threadID string) *Session {
 	go s.pump()
 	return s
 }
+
+// ThreadID identifies the provider thread that owns this live session.
+func (s *Session) ThreadID() string { return s.threadID }
+
 func (s *Session) Events() <-chan Message { return s.events }
 func (s *Session) Done() <-chan struct{}  { return s.done }
 func (s *Session) Err() error             { s.mu.Lock(); defer s.mu.Unlock(); return s.failure }

@@ -92,7 +92,7 @@ func (t Translator) UserError(reason error, fallback string) string {
 		message = typed.Message
 		code = typed.Code
 	}
-	safe := []string{fallback, "editor.saveConflict", "planUi.implementationFailed", "chatComposer.draftBusy", "chatFileLink.notFound", "browser.annotationScreenshotRequired", "browser.annotationNoActiveAgent", "browser.annotationSendFailed"}
+	safe := []string{fallback, "editor.saveConflict", "planUi.implementationFailed", "chatComposer.draftBusy", "chatComposer.imageLimit", "chatComposer.fileLimit", "chatFileLink.notFound", "browser.annotationScreenshotRequired", "browser.annotationNoActiveAgent", "browser.annotationSendFailed"}
 	for _, rule := range rules {
 		safe = append(safe, rule.key)
 	}

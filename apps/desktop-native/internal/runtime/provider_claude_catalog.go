@@ -40,50 +40,85 @@ func readClaudeCatalog(parent context.Context, config c.ProviderInstanceConfig, 
 	if evidence.LoggedIn != nil {
 		auth = claudeCatalogAuth(evidence.Account, evidence.claudeCatalogAccount)
 	}
-	ctx, cancel := context.WithCancel(parent)
-	args := []string{"--output-format", "stream-json", "--verbose", "--input-format", "stream-json", "--no-session-persistence", "--setting-sources", "user,project,local", "--allowedTools", ""}
-	cmd, input, output, err := startCatalogCommand(ctx, config.BinaryPath, append(args, config.LaunchArgs...), options)
+	init, err := readClaudeInitialization(parent, config, options)
 	if err != nil {
-		cancel()
 		return auth, nil, err
 	}
-	defer func() { cancel(); _ = input.Close(); _ = cmd.Wait() }()
-	const id = "hearth-provider-catalog"
-	request := map[string]any{"type": "control_request", "request_id": id, "request": map[string]string{"subtype": "initialize"}}
-	if err := json.NewEncoder(input).Encode(request); err != nil {
-		return auth, nil, err
+	if evidence.LoggedIn != nil {
+		auth = claudeCatalogAuth(init.Account, evidence.Account, evidence.claudeCatalogAccount)
 	}
-	for output.Scan() {
-		var message struct {
-			Type     string
-			Response struct {
-				RequestID string `json:"request_id"`
-				Subtype   string
-				Response  struct {
-					Account claudeCatalogAccount
-					Models  []claudeCatalogModel
+	models := mapClaudeCatalog(init.Models)
+	if len(models) == 0 {
+		return auth, nil, errors.New("Claude returned no models")
+	}
+	return auth, models, nil
+}
+
+type claudeSlashCommand struct {
+	Name, Description, ArgumentHint string
+	Aliases                         []string
+}
+type claudeInitialization struct {
+	Account  claudeCatalogAccount
+	Models   []claudeCatalogModel
+	Commands []claudeSlashCommand
+}
+
+func readClaudeInitialization(parent context.Context, config c.ProviderInstanceConfig, options providers.ProbeCommandOptions) (claudeInitialization, error) {
+	var init claudeInitialization
+	err := readClaudeControl(parent, config, options, "initialize", &init)
+	return init, err
+}
+
+func readClaudeControl(parent context.Context, config c.ProviderInstanceConfig, options providers.ProbeCommandOptions, subtype string, result any) error {
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
+	args := []string{"--output-format", "stream-json", "--verbose", "--input-format", "stream-json", "--no-session-persistence", "--setting-sources", "user,project,local", "--allowedTools", ""}
+	cmd, in, out, err := startCatalogCommand(ctx, config.BinaryPath, append(args, config.LaunchArgs...), options)
+	if err != nil {
+		return err
+	}
+	defer func() { cancel(); _ = in.Close(); _ = cmd.Wait() }()
+	encoder := json.NewEncoder(in)
+	request := func(kind string, dest any) error {
+		id := "hearth-provider-" + kind
+		if err := encoder.Encode(map[string]any{"type": "control_request", "request_id": id, "request": map[string]string{"subtype": kind}}); err != nil {
+			return err
+		}
+		for out.Scan() {
+			var msg struct {
+				Type     string
+				Response struct {
+					RequestID string `json:"request_id"`
+					Subtype   string
+					Response  json.RawMessage
 				}
 			}
+			if json.Unmarshal(out.Bytes(), &msg) != nil || msg.Type != "control_response" || msg.Response.RequestID != id {
+				continue
+			}
+			if msg.Response.Subtype != "success" {
+				return errors.New("Claude rejected the metadata request")
+			}
+			if dest != nil {
+				return json.Unmarshal(msg.Response.Response, dest)
+			}
+			return nil
 		}
-		if json.Unmarshal(output.Bytes(), &message) != nil || message.Type != "control_response" || message.Response.RequestID != id {
-			continue
+		if ctx.Err() != nil {
+			return ctx.Err()
 		}
-		if message.Response.Subtype != "success" {
-			return auth, nil, errors.New("Claude could not initialize its model catalog")
+		if out.Err() != nil {
+			return out.Err()
 		}
-		if evidence.LoggedIn != nil {
-			auth = claudeCatalogAuth(message.Response.Response.Account, evidence.Account, evidence.claudeCatalogAccount)
-		}
-		models := mapClaudeCatalog(message.Response.Response.Models)
-		if len(models) == 0 {
-			return auth, nil, errors.New("Claude returned no models")
-		}
-		return auth, models, nil
+		return errors.New("Claude closed its metadata stream")
 	}
-	if ctx.Err() != nil {
-		return auth, nil, ctx.Err()
+	if subtype != "initialize" {
+		if err := request("initialize", nil); err != nil {
+			return err
+		}
 	}
-	return auth, nil, errors.New("Claude closed its metadata stream")
+	return request(subtype, result)
 }
 
 func claudeCatalogAuth(accounts ...claudeCatalogAccount) c.ProviderAuth {

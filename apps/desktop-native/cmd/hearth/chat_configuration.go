@@ -30,6 +30,8 @@ type chatConfigurationState struct {
 	popover                 u.MorphPopoverState
 	screen, instance, query string
 	busy                    bool
+	inFlight                *c.ChatThreadConfigurationInput
+	saved                   chan error
 	selectionSequence       uint64
 	desired                 *c.ChatThreadConfigurationInput
 	fast                    u.FastModeState
@@ -112,13 +114,17 @@ func (d *desktop) configureChat(view *chatView, input c.ChatThreadConfigurationI
 }
 func (d *desktop) flushChatConfiguration(view *chatView) {
 	state := &view.configuration
-	if state.busy || state.desired == nil {
+	if view.sending || state.busy || state.desired == nil {
 		return
 	}
 	input := state.desired
 	sequence := state.selectionSequence
 	before := view.snapshot.Thread
 	state.busy = true
+	state.inFlight = input
+	if input.InteractionMode != nil && *input.InteractionMode != before.InteractionMode {
+		state.saved = make(chan error, 1)
+	}
 	go func() {
 		snapshot, err := d.client.ConfigureChat(context.Background(), *input)
 		mygo.RunOnMain(func() {
@@ -133,6 +139,10 @@ func (d *desktop) flushChatConfiguration(view *chatView) {
 func (d *desktop) finishChatConfiguration(view *chatView, input *c.ChatThreadConfigurationInput, before c.ChatThread, sequence uint64, snapshot *c.ChatThreadSnapshot, err error) {
 	state := &view.configuration
 	state.busy = false
+	if state.saved != nil {
+		state.saved <- err
+	}
+	state.inFlight, state.saved = nil, nil
 	if err != nil {
 		view.failure = err
 	} else {
@@ -144,6 +154,9 @@ func (d *desktop) finishChatConfiguration(view *chatView, input *c.ChatThreadCon
 		return
 	}
 	state.desired = nil
+	if view.composerMenu.opened && view.composerMenu.trigger != '@' {
+		d.loadComposerSkills(view)
+	}
 	d.chat.pendingConfigurations--
 	// Read creation defaults only after every queued selection has settled.
 	if d.chat.pendingConfigurations == 0 {
@@ -237,7 +250,7 @@ func (d *desktop) chatCatalogEntries(view *chatView) []c.ChatConfigurationProvid
 		if !entry.Enabled || entry.Snapshot == nil {
 			continue
 		}
-		if (thread.ConfigurationLocked || thread.MessageCount > 0) && (thread.ProviderInstanceID == nil || *thread.ProviderInstanceID != entry.InstanceID) {
+		if (view.sending || thread.ConfigurationLocked || thread.MessageCount > 0) && (thread.ProviderInstanceID == nil || *thread.ProviderInstanceID != entry.InstanceID) {
 			continue
 		}
 		result = append(result, entry)
@@ -309,7 +322,10 @@ func (d *desktop) chatModelPicker(ctx *n.Context, view *chatView) {
 			label += " " + tr.ReasoningEffortLabel(effort)
 		}
 	}
-	trigger := t.Button(ctx, u.ButtonOptions{Label: tr.ChatModel(), Variant: u.ButtonGhost, Size: "sm", Disabled: view.sending, Expanded: state.open, Popup: n.PopupDialog, Children: func() {
+	thread := view.snapshot.Thread
+	modelChangePending := state.desired != nil && (thread.ProviderInstanceID == nil || *thread.ProviderInstanceID != input.ProviderInstanceID ||
+		thread.ModelID == nil || *thread.ModelID != input.ModelID || !reflect.DeepEqual(thread.ModelOptions, input.ModelOptions))
+	trigger := t.Button(ctx, u.ButtonOptions{Label: tr.ChatModel(), Variant: u.ButtonGhost, Size: "sm", Disabled: modelChangePending, Expanded: state.open, Popup: n.PopupDialog, Children: func() {
 		if selected != nil {
 			assets.ProviderLogo(ctx, selected.Kind, t.Tokens.Dark).Size(14, 14)
 		}
@@ -681,7 +697,7 @@ func (d *desktop) chatAutoAcceptPermissions(ctx *n.Context, view *chatView) {
 		}
 		button.Background(t.Tokens.Color("muted")).TextColor(green)
 	}
-	t.Tooltip(ctx, button, label)
+	t.Tooltip(ctx, button, label+"\n"+tr.ChatPermissionOpenCodeDescription())
 	if button.Clicked() {
 		next := !enabled
 		input.AutoAcceptPermissions = &next
@@ -728,13 +744,13 @@ func (d *desktop) chatModePicker(ctx *n.Context, view *chatView, compact bool) {
 		options := make([]u.SelectOption, 0, len(modes))
 		for _, option := range modes {
 			title, description := tr.ChatPermissionLabel(option)
-			options = append(options, u.SelectOption{Value: option, Label: title, Render: func(ctx *n.Context, item n.Element) {
+			foreground, detail := t.Tokens.Color("foreground"), t.Tokens.Color("muted-foreground")
+			if chatUnrestrictedPermission(option) {
+				foreground = n.Oklch(.705, .213, 47.604)
+				detail = foreground.Alpha(.8)
+			}
+			options = append(options, u.SelectOption{Value: option, Label: title, Foreground: foreground, Render: func(ctx *n.Context, item n.Element) {
 				item.Padding(10, 12).AlignItems(n.Start)
-				foreground, detail := t.Tokens.Color("foreground"), t.Tokens.Color("muted-foreground")
-				if chatUnrestrictedPermission(option) {
-					foreground = n.Oklch(.705, .213, 47.604)
-					detail = foreground.Alpha(.8)
-				}
 				n.Icon(ctx, icons.Get(chatPermissionIcon(option), false)).Size(18, 18).Margin(2, 0, 0, 0).TextColor(foreground)
 				n.Column(ctx).Grow(1).MinWidth(0).Gap(2).Margin(0, 0, 0, 2).Children(func() {
 					n.Text(ctx, title).FillWidth().FontSize(t.UIFontSize).FontWeight(400).TextColor(foreground)
@@ -743,7 +759,11 @@ func (d *desktop) chatModePicker(ctx *n.Context, view *chatView, compact bool) {
 			}})
 		}
 		before := mode
-		trigger := t.SelectChoiceWithOptions(ctx, &mode, options, u.SelectChoiceOptions{Label: tr.ChatRuntimeMode(), Disabled: state.busy, Ghost: true, Inline: true, PanelWidth: 360, ChevronSize: 14, RenderValue: func(ctx *n.Context, text string) {
+		hoverFill := n.Transparent
+		if chatUnrestrictedPermission(mode) {
+			hoverFill = n.Oklch(.705, .213, 47.604).Alpha(.15)
+		}
+		trigger := t.SelectChoiceWithOptions(ctx, &mode, options, u.SelectChoiceOptions{Label: tr.ChatRuntimeMode(), Disabled: state.busy, Ghost: true, HoverFill: hoverFill, Inline: true, PanelWidth: 360, ChevronSize: 14, RenderValue: func(ctx *n.Context, text string) {
 			n.Row(ctx).Grow(1).MinWidth(0).Gap(6).AlignItems(n.Center).Children(func() {
 				n.Icon(ctx, icons.Get(chatPermissionIcon(mode), false)).Size(14, 14)
 				label := n.Text(ctx, text).Grow(1).MinWidth(0).SingleLine().FontSize(t.UIFontSize).FontWeight(400)
@@ -756,9 +776,6 @@ func (d *desktop) chatModePicker(ctx *n.Context, view *chatView, compact bool) {
 		if chatUnrestrictedPermission(before) {
 			orange := n.Oklch(.705, .213, 47.604)
 			trigger.TextColor(orange)
-			if trigger.Hovered() {
-				trigger.Background(orange.Alpha(.15))
-			}
 		}
 		if mode != before {
 			next := mode
@@ -885,7 +902,7 @@ func (d *desktop) chatPickerTransition(ctx *n.Context, state *chatConfigurationS
 }
 
 func (d *desktop) toggleChatPlan(view *chatView) bool {
-	if view.configuration.busy || view.sending {
+	if view.configuration.busy {
 		return false
 	}
 	input := chatConfigurationInput(view)

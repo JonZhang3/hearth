@@ -335,6 +335,10 @@ url = "http://127.0.0.1:9/no-native-connection"
 			seen.Add(1)
 			result = map[string]any{"tools": []any{map[string]any{"name": "hello", "inputSchema": map[string]string{"type": "object"}}}}
 		default:
+			if len(message.ID) != 0 {
+				_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": message.ID, "error": map[string]any{"code": -32601, "message": "Method not found"}})
+				return
+			}
 			w.WriteHeader(http.StatusAccepted)
 			return
 		}
@@ -383,6 +387,23 @@ url = "http://127.0.0.1:9/no-native-connection"
 		if row.Name == managedMcpAlias(name) && row.Tools["hello"] != nil {
 			found = true
 		}
+	}
+	opened, err := client.OpenThread(ctx, codex.ThreadOptions{CWD: home, RuntimeMode: "codex-default", Ephemeral: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	servers, err := listCodexComposerMCP(ctx, client, opened.Thread.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	connected := false
+	for _, server := range servers {
+		if server.Name == managedMcpAlias(name) && server.Status == "connected" {
+			connected = true
+		}
+	}
+	if !connected {
+		t.Fatalf("Composer lost the running MCP connection: %+v", servers)
 	}
 	saved, err := os.ReadFile(path)
 	if err != nil || !found || seen.Load() == 0 || string(saved) != config {

@@ -24,6 +24,7 @@ import (
 )
 
 type chatExecution struct {
+	actionQuestions                       bool // A standalone Composer action routes its dialogs through the owning Chat.
 	mu                                    sync.Mutex
 	projectionMu                          sync.Mutex
 	client                                *codex.Client
@@ -47,6 +48,10 @@ type chatExecution struct {
 }
 
 type chatNativeSession struct {
+	// Claude forks materialize on the child CLI's first launch. Clear the source only after its independent cursor is confirmed.
+	ClaudeFork            *chatEditBoundary `json:"claudeFork,omitempty"`
+	LastAssistantUUID     string            `json:"lastAssistantUuid,omitempty"`
+	NativeSessionID       string            `json:"nativeSessionId,omitempty"`
 	ThreadID              string            `json:"threadId"`
 	ProviderInstanceID    string            `json:"providerInstanceId"`
 	ProviderAccountID     json.RawMessage   `json:"providerAccountId,omitempty"`
@@ -72,7 +77,7 @@ func (service *ChatService) StartTurn(input c.ChatSendInput) (*c.ChatTurnStartRe
 	trimmed := strings.TrimSpace(input.Content)
 	input.Document = core.TrimChatDocument(input.Content, trimmed, input.Document)
 	input.Content = trimmed
-	if input.CommandID == "" || len(input.CommandID) > 256 || input.ThreadID == "" || input.MessageID == "" || len([]rune(input.Content)) > 256*1024 {
+	if input.CommandID == "" || len(input.CommandID) > 256 || input.ThreadID == "" || input.MessageID == "" || core.ChatMessageTooLong(input.Content) {
 		return nil, errors.New("invalid Chat submission")
 	}
 	if _, err := time.Parse(time.RFC3339Nano, input.CreatedAt); err != nil {
@@ -93,7 +98,7 @@ func (service *ChatService) StartTurn(input c.ChatSendInput) (*c.ChatTurnStartRe
 	if err != nil {
 		return nil, err
 	}
-	if strings.TrimSpace(prompt) == "" && !hasChatDraftContent(input.Content, input.Document) {
+	if strings.TrimSpace(prompt) == "" && !hasChatSubmissionContent(input.Content, input.Document) {
 		return nil, errors.New("invalid Chat submission")
 	}
 	if err := service.synchronizeHistoryBeforeSend(input.ThreadID); err != nil {
@@ -164,11 +169,11 @@ func (service *ChatService) StartTurn(input c.ChatSendInput) (*c.ChatTurnStartRe
 				return err
 			}
 			var config c.ProviderInstanceConfig
-			if json.Unmarshal(stored, &config) != nil || !config.Enabled || config.Kind != "opencode" && config.Kind != "pi" {
+			if json.Unmarshal(stored, &config) != nil || !config.Enabled || config.Kind != "opencode" && config.Kind != "pi" && config.Kind != "claude" {
 				return sshPromptError("CHAT_COMMAND_UNSUPPORTED", "This Provider cannot run the selected command in Native Chat.")
 			}
 		}
-		queued = service.live[thread.ID] != nil || thread.Status == "running"
+		queued = service.live[thread.ID] != nil || thread.Status == "running" || thread.MessageQueue != nil && len(thread.MessageQueue.Items) > 0
 		if queued && (!input.AllowQueue || sourcePlan != nil) {
 			return sshPromptError("CHAT_TURN_RUNNING", "The Chat already has an active Turn.")
 		}
@@ -269,7 +274,11 @@ func (service *ChatService) StartTurn(input c.ChatSendInput) (*c.ChatTurnStartRe
 		service.publishPlanOwner(input)
 		go service.runTurn(ctx, execution, snapshot.Thread)
 	}
-	return &c.ChatTurnStartResult{CommandID: input.CommandID, Sequence: snapshot.SnapshotSequence, Disposition: disposition}, nil
+	result := &c.ChatTurnStartResult{CommandID: input.CommandID, Sequence: snapshot.SnapshotSequence, Disposition: disposition}
+	if input.ComposerDraft != nil {
+		result.Snapshot = snapshot
+	}
+	return result, nil
 }
 
 func environmentMap() map[string]string {
@@ -280,6 +289,35 @@ func environmentMap() map[string]string {
 		}
 	}
 	return result
+}
+
+// Resolve the frozen Chat account for every Provider operation, including resumed sessions.
+func (service *ChatService) chatLaunchEnvironment(thread c.ChatThread, config c.ProviderInstanceConfig, cwd string) (c.ProviderInstanceConfig, map[string]string, string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return config, nil, "", err
+	}
+	var overrides map[string]*string
+	if len(thread.ProviderAccountID) > 0 && string(thread.ProviderAccountID) != "null" {
+		var id *string
+		if service.accounts == nil || json.Unmarshal(thread.ProviderAccountID, &id) != nil || id == nil {
+			return config, nil, "", errors.New("The Chat Provider account is not available")
+		}
+		owned, err := service.accounts.Resolve(config, &id)
+		if err != nil || owned.AccountID == nil || *owned.AccountID != *id {
+			return config, nil, "", errors.New("The Chat Provider account is not available")
+		}
+		config, overrides = owned.Config, owned.EnvironmentOverrides
+	}
+	env, err := BuildProviderEnvironment(config, environmentMap(), overrides, home, cwd)
+	if err != nil {
+		return config, nil, "", err
+	}
+	if config.Kind == "pi" {
+		env["PI_CODING_AGENT_DIR"] = providerPiAgentDir(config, home, cwd)
+	}
+
+	return config, env, home, nil
 }
 
 func (service *ChatService) runTurn(ctx context.Context, execution *chatExecution, thread c.ChatThread) {
@@ -328,33 +366,12 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 		finish(sshPromptError("PROVIDER_MODEL_UNAVAILABLE", "The selected Provider or model is not ready."))
 		return
 	}
-	home, err := os.UserHomeDir()
+	resolved, env, home, err := service.chatLaunchEnvironment(thread, *config, workspace.Path)
 	if err != nil {
 		finish(err)
 		return
 	}
-	var overrides map[string]*string
-	if len(thread.ProviderAccountID) > 0 && string(thread.ProviderAccountID) != "null" {
-		var id *string
-		if service.accounts == nil || json.Unmarshal(thread.ProviderAccountID, &id) != nil || id == nil {
-			finish(errors.New("The Chat Provider account is not available"))
-			return
-		}
-		owned, err := service.accounts.Resolve(*config, &id)
-		if err != nil || owned.AccountID == nil || *owned.AccountID != *id {
-			finish(errors.New("The Chat Provider account is not available"))
-			return
-		}
-		config, overrides = &owned.Config, owned.EnvironmentOverrides
-	}
-	env, err := BuildProviderEnvironment(*config, environmentMap(), overrides, home, workspace.Path)
-	if err != nil {
-		finish(err)
-		return
-	}
-	if config.Kind == "pi" {
-		env["PI_CODING_AGENT_DIR"] = providerPiAgentDir(*config, home, workspace.Path)
-	}
+	config = &resolved
 
 	native, err := service.storage.readChatNativeSession(thread.ID)
 	if err != nil {
@@ -494,7 +511,7 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 				skills = append(skills, span.Invocation)
 			}
 		}
-		prompt, err = service.skills.expandComposerSkills(ctx, *config, workspace.Path, prompt, execution.input.Content, skills...)
+		prompt, err = service.skills.expandComposerSkills(ctx, *config, env, workspace.Path, prompt, execution.input.Content, nil, skills...)
 	}
 	if err != nil {
 		stopProjection()
@@ -740,6 +757,16 @@ func chatProviderPrompt(input c.ChatSendInput) (string, error) {
 				return "", errors.New("invalid Browser annotation")
 			}
 			parts = append(parts, browserAnnotationPrompt(reference, document.Images))
+			continue
+		}
+		if reference.Kind == "browser" {
+			body, element := strings.CutPrefix(reference.Text, "Browser element:\nURL: ")
+			page, rest, ok := strings.Cut(body, "\n")
+			selector, _, _ := strings.Cut(rest, "\n")
+			if !ok || !element || reference.Label == "" || core.UTF16Length(reference.Label) > 4096 || selector != "Selector: "+reference.Label || core.UTF16Length(reference.Text) > 24*1024 {
+				return "", errors.New("invalid Browser element reference")
+			}
+			parts = append(parts, "Browser element:\nURL: "+safeChatAnnotationURL(page)+"\n"+rest)
 			continue
 		}
 		if reference.Kind != "file" || reference.Label == "" || len([]rune(reference.Label)) > 512 || !safeFileRelative(reference.Label) ||

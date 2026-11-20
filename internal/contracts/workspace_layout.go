@@ -104,9 +104,14 @@ func ValidateWorkspaceLayout(s *WorkspaceSession) error {
 		return fmt.Errorf("active sidebar tab must belong to the sidebar")
 	}
 	for _, id := range s.Sidebar.TabIDs {
-		if !slices.Contains([]string{"terminal", "browser", "file", "git-diff", "subagent", "simulator"}, tabs[id].TabIdentity().Kind) {
+		if !SupportsWorkspaceSidebar(tabs[id]) {
 			return fmt.Errorf("unsupported sidebar tab kind")
 		}
 	}
 	return nil
+}
+
+// SupportsWorkspaceSidebar identifies resources the right pane can render and restore.
+func SupportsWorkspaceSidebar(tab WorkspaceTab) bool {
+	return slices.Contains([]string{"terminal", "browser", "file", "pasted-text", "git-diff", "subagent", "simulator"}, tab.TabIdentity().Kind)
 }

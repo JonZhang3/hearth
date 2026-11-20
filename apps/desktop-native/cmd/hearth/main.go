@@ -264,7 +264,7 @@ func main() {
 		})
 	})()
 	mygo.App.WhenReady(func() {
-		d.window = mygo.NewWindow(mygo.WindowOptions{Title: "Hearth", ForceSRGB: runtime.GOOS == "darwin", Width: 1100, Height: 780, MinWidth: 840, MinHeight: 620, TitleBarStyle: mygo.TitleBarHiddenInset, TrafficLightPosition: &mygo.Point{X: 16, Y: 19}, Content: n.View(d.render)})
+		d.window = mygo.NewWindow(mygo.WindowOptions{Title: "Hearth", ForceSRGB: runtime.GOOS == "darwin", Width: 1100, Height: 780, Maximized: true, MinWidth: 840, MinHeight: 620, TitleBarStyle: mygo.TitleBarHiddenInset, TrafficLightPosition: &mygo.Point{X: 16, Y: 19}, Content: n.View(d.render)})
 		d.mountBrowser(filepath.Join(*root, "browser"))
 		d.mountResourceUsage()
 		d.mountHostActivity(*root)
@@ -850,6 +850,11 @@ func workspaceMainTabs(session *c.WorkspaceSession) []c.WorkspaceTab {
 func (d *desktop) workspaceResourceTab(workspace string, tab c.WorkspaceTab) u.MorphingTabsItem {
 	id := tab.TabIdentity()
 	item := u.MorphingTabsItem{MorphingTab: u.MorphingTab{ID: id.ID, Label: id.Title, Disabled: true, Unclosable: true}}
+	if paste, ok := tab.(*c.PastedTextTab); ok {
+		item.Disabled, item.Unclosable = false, false
+		item.Content = func(ctx *n.Context) { d.pastedTextEditor(ctx, paste) }
+		item.Icon = func(ctx *n.Context) { fileicons.Draw(ctx, "text.txt", d.theme.Tokens.Dark) }
+	}
 	if file, ok := tab.(*c.FileTab); ok {
 		item.Disabled = false
 		item.Unclosable = false

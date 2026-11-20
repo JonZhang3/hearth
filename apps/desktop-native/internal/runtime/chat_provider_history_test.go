@@ -1,18 +1,23 @@
 package runtime
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/JonZhang3/hearth/apps/desktop-native/internal/runtime/providers/codex"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
@@ -455,5 +460,329 @@ func TestProviderHistoryOwnersRespectAccountAndResumeCursor(t *testing.T) {
 	pi, err := db.historyOwners(c.ProviderInstanceConfig{InstanceID: "pi", Kind: "pi"}, "")
 	if err != nil || historyOwner(pi, "pi", historySession{id: "pi-session-id", cursor: piPath}) != "pi-chat" {
 		t.Fatalf("Pi history did not resolve its file resume cursor: %v %v", pi, err)
+	}
+}
+
+// A resumed turn must settle and bind its edit to this user even after the journal exceeds the RPC frame limit.
+func TestPiResumedTurnBindsUserInLargeHistory(t *testing.T) {
+	if os.Getenv("HEARTH_RUN_NATIVE_RUNTIME_TESTS") != "1" {
+		t.Skip("opt-in isolated Pi protocol check")
+	}
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("Python fixture unavailable")
+	}
+	root := t.TempDir()
+	journal := filepath.Join(root, "session.jsonl")
+	if err := os.WriteFile(journal, []byte(`{"id":"old","message":{"text":"`+strings.Repeat("x", 17<<20)+`"}}`+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	fixture := filepath.Join(root, "fixture")
+	script := "#!" + python + "\n" + `import json,sys
+path=sys.argv[sys.argv.index('--session')+1]
+def emit(value):
+    print(json.dumps(value),flush=True)
+for line in sys.stdin:
+    req=json.loads(line)
+    kind=req['type']
+    data={}
+    if kind=='get_state':
+        data={'sessionFile':path,'sessionId':'owned'}
+    elif kind=='prompt':
+        message={'role':'user','timestamp':123}
+        with open(path,'a') as f:
+            for id,parent in [('abandoned','old'),('current','old')]:
+                f.write(json.dumps({'type':'message','id':id,'parentId':parent,'message':message})+'\n')
+        emit({'type':'message_end','message':message})
+        emit({'type':'agent_end'})
+    elif kind=='get_session_stats':
+        continue  # An optional statistics request must never hold the completed turn.
+    elif kind!='set_model':
+        sys.exit(2)
+    emit({'type':'response','success':True,'id':req['id'],'data':data})
+`
+	if err := os.WriteFile(fixture, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	db, _ := sqliteFixture(t)
+	seedSQLiteWorkspaces(t, db, "ws")
+	seedSQLiteThread(t, db, "ws", "chat", map[string]any{"status": "running", "latestTurn": map[string]string{"turnId": "turn", "state": "running"}, "activeTurnId": "turn"})
+	if err := db.mutateChat("chat", func(thread *c.ChatThread, write *chatWrite) error {
+		write.Messages = append(write.Messages, c.ChatMessage{ID: "user", ThreadID: thread.ID, Role: "user", Status: "pending", Content: "request", CreatedAt: chatNow(), UpdatedAt: chatNow()})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	bus, _ := NewRuntimeEventBus("fixture")
+	service := &ChatService{storage: db, events: bus, resources: NewWorkspaceResources()}
+	p := chatProviderTurn{service: service, execution: &chatExecution{logicalTurn: "turn", input: c.ChatSendInput{ThreadID: "chat", MessageID: "user", Content: "request"}}, thread: c.ChatThread{ID: "chat"}, config: c.ProviderInstanceConfig{InstanceID: "pi", Kind: "pi", BinaryPath: fixture}, workspace: root, env: map[string]string{"PATH": os.Getenv("PATH")}, selection: &c.ModelSelection{Model: "provider/model"}, resume: journal, input: []codex.TurnInput{{Type: "text", Text: "request"}}}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if err := p.runPi(ctx); err != nil && !errors.Is(err, errChatTurnComplete) {
+		t.Fatal(err)
+	}
+	snap, err := db.ReadChatSnapshot("chat", 10, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var boundary chatEditBoundary
+	if len(snap.Messages) == 0 || json.Unmarshal(snap.Messages[0].EditBoundary, &boundary) != nil || boundary.SessionID != "owned" || boundary.NativeID != "current" || snap.Thread.Status == "running" {
+		t.Fatalf("wrong resumed turn outcome: %s %+v", snap.Thread.Status, boundary)
+	}
+}
+
+// A Pi edit must fork before the selected user entry and preserve the source transcript.
+func TestPiComposerForkKeepsSourceTranscript(t *testing.T) {
+	if os.Getenv("HEARTH_RUN_NATIVE_RUNTIME_TESTS") != "1" {
+		t.Skip("opt-in isolated Pi CLI check")
+	}
+	binary, err := exec.LookPath("pi")
+	if err != nil {
+		t.Skip("Pi CLI unavailable")
+	}
+	root := t.TempDir()
+	cwd := t.TempDir()
+	id := "f594e382-cad7-444e-9144-e407b4d6477b"
+	path := filepath.Join(root, id+".jsonl")
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	header := map[string]any{"type": "session", "version": 3, "id": id, "timestamp": "2026-11-19T00:00:00Z", "cwd": cwd}
+	if err := enc.Encode(header); err != nil {
+		t.Fatal(err)
+	}
+	for i, body := range []string{"first", "answer", "replace this"} {
+		role := "user"
+		if i == 1 {
+			role = "assistant"
+		}
+		var parent any
+		if i > 0 {
+			parent = fmt.Sprintf("entry%d", i-1)
+		}
+		if err := enc.Encode(map[string]any{"type": "message", "id": fmt.Sprintf("entry%d", i), "parentId": parent, "timestamp": "2026-11-19T00:00:00Z", "message": map[string]any{"role": role, "timestamp": i + 1, "content": []any{map[string]string{"type": "text", "text": body}}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(path, buf.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	env := map[string]string{"HOME": root, "PATH": os.Getenv("PATH"), "PI_CODING_AGENT_DIR": filepath.Join(root, "agent"), "PI_SKIP_VERSION_CHECK": "1"}
+	child, _, err := forkPiChat(ctx, c.ProviderInstanceConfig{BinaryPath: binary, LaunchArgs: []string{"--no-extensions", "--no-skills", "--no-prompt-templates"}}, cwd, env, path, id, "entry2", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	copied, err := os.ReadFile(child)
+	if err != nil || !bytes.Contains(copied, []byte("answer")) || bytes.Contains(copied, []byte("replace this")) {
+		t.Fatalf("fork contains the wrong conversation prefix: %v", err)
+	}
+	var parent struct{ ParentSession string }
+	if json.Unmarshal(bytes.SplitN(copied, []byte("\n"), 2)[0], &parent) != nil || parent.ParentSession != path {
+		t.Fatalf("fork points to the wrong parent: %q", parent.ParentSession)
+	}
+	assertOnlyConfirmedFork := func() {
+		t.Helper()
+		files, err := filepath.Glob(filepath.Join(root, "*.jsonl"))
+		staging, stageErr := filepath.Glob(filepath.Join(root, ".hearth-fork-*"))
+		if err != nil || stageErr != nil || len(files) != 2 || len(staging) != 0 {
+			t.Fatalf("unexpected Pi history after fork: files=%v staging=%v", files, staging)
+		}
+	}
+	assertOnlyConfirmedFork()
+	original, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(original, buf.Bytes()) {
+		t.Fatalf("fork modified its source: %v", err)
+	}
+	// Extensions can require an explicit decision before committing the child.
+	extension := filepath.Join(root, "fork-confirm.ts")
+	if err := os.WriteFile(extension, []byte(`export default function(pi) { pi.on("session_before_fork", async (_,ctx) => ({cancel: !await ctx.ui.confirm("Fork", "Continue?")})); }`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	db, _ := sqliteFixture(t)
+	seedSQLiteWorkspaces(t, db, "fork-ws")
+	seedSQLiteThread(t, db, "fork-ws", "source", nil)
+	bus, _ := NewRuntimeEventBus("fork-test")
+	service := &ChatService{storage: db, events: bus, resources: NewWorkspaceResources(), live: map[string]*chatExecution{}}
+	cfg := c.ProviderInstanceConfig{InstanceID: "fixture", Kind: "pi", BinaryPath: binary, LaunchArgs: []string{"--no-extensions", "--no-skills", "--no-prompt-templates", "--extension", extension}}
+	native := chatNativeSession{}
+	native.ResumeCursor = &struct {
+		Provider string `json:"provider"`
+		ThreadID string `json:"threadId"`
+	}{"pi", path}
+	outcome := make(chan error, 1)
+	go func() {
+		_, _, err := service.forkPiVersion(ctx, c.ChatThread{ID: "source", WorkspaceID: "fork-ws"}, cfg, cwd, env, native, chatEditBoundary{SessionID: id, NativeID: "entry2"}, "fork-operation")
+		outcome <- err
+	}()
+	for {
+		snap, err := db.ReadChatSnapshot("source", 1, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(snap.PendingInteractions) > 0 {
+			activity := snap.PendingInteractions[0]
+			var prompt struct{ Questions []c.ChatQuestion }
+			if json.Unmarshal(activity.Interaction, &prompt) != nil || len(prompt.Questions) != 1 {
+				t.Fatalf("unusable fork question: %s", activity.Interaction)
+			}
+			raw, _ := json.Marshal(map[string]any{"threadId": "source", "requestId": activity.RequestID, "answers": map[string][]string{prompt.Questions[0].ID: {"false"}}})
+			if _, err = service.Handle(ctx, c.Request{Method: "chat.userInput.respond", Params: raw}); err != nil {
+				t.Fatal(err)
+			}
+			if err = <-outcome; err == nil || !strings.Contains(err.Error(), "cancelled") {
+				t.Fatalf("explicit decline did not cancel fork: %v", err)
+			}
+			break
+		}
+		select {
+		case err := <-outcome:
+			t.Fatalf("fork settled without its extension decision: %v", err)
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		case <-time.After(25 * time.Millisecond):
+		}
+	}
+	assertOnlyConfirmedFork()
+
+}
+
+// A Claude edit must resume only the selected prefix under the child's identity,
+// with the permission mode belonging to the new turn.
+func TestClaudeComposerForkUsesChildAndSelectedPermissions(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix protocol fixture")
+	}
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("Python fixture unavailable")
+	}
+	root := t.TempDir()
+	fixture := filepath.Join(root, "fixture")
+	script := "#!" + python + "\n" + `import json, sys
+args = sys.argv[1:]
+assert args[args.index('--session-id')+1] == 'child'
+assert args[args.index('--resume')+1] == 'parent' and '--fork-session' in args
+assert args[args.index('--resume-session-at')+1] == 'previous-assistant'
+assert args[args.index('--permission-mode')+1] == 'acceptEdits'
+init = json.loads(input())
+print(json.dumps({'type':'control_response','response':{'request_id':init['request_id'],'subtype':'success','response':{'commands':[{'name':'fix'}]}}}),flush=True)
+user = json.loads(input())
+assert user['session_id']=='child' and user['message']['content'][0]['text']=='/fix repo'
+print(json.dumps({'type':'system','subtype':'init','session_id':'child'}),flush=True)
+print(json.dumps({'type':'assistant','uuid':'new-assistant','message':{'id':'reply','content':[]}}),flush=True)
+print(json.dumps({'type':'result','subtype':'success'}),flush=True)
+`
+	if err := os.WriteFile(fixture, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	db, _ := sqliteFixture(t)
+	seedSQLiteWorkspaces(t, db, "ws")
+	seedSQLiteThread(t, db, "ws", "child-chat", map[string]any{"status": "running", "latestTurn": map[string]string{"turnId": "turn", "state": "running"}, "activeTurnId": "turn"})
+	bus, _ := NewRuntimeEventBus("fixture")
+	service := &ChatService{storage: db, events: bus, resources: NewWorkspaceResources()}
+	p := chatProviderTurn{command: "fix", service: service, execution: &chatExecution{logicalTurn: "turn", input: c.ChatSendInput{ThreadID: "child-chat", MessageID: "user", Content: "/fix repo", Document: json.RawMessage(`{"nativeCommand":"fix"}`)}}, thread: c.ChatThread{ID: "child-chat", RuntimeMode: "claude-accept-edits"}, nativeID: "child-chat", config: c.ProviderInstanceConfig{Kind: "claude", InstanceID: "claude", BinaryPath: fixture}, workspace: root, env: map[string]string{"PATH": os.Getenv("PATH")}, selection: &c.ModelSelection{Model: "fixture"}, input: []codex.TurnInput{{Type: "text", Text: "/fix repo"}}, resume: "child", priorAssistant: "previous-assistant", claudeFork: &chatEditBoundary{SessionID: "parent", NativeID: "previous-assistant"}}
+	if err := p.runClaude(t.Context()); err != nil && !errors.Is(err, errChatTurnComplete) {
+		t.Fatal(err)
+	}
+	saved, err := db.readChatNativeSession("child-chat")
+	if err != nil || saved == nil || saved.ResumeCursor.ThreadID != "child" || saved.ClaudeFork != nil || saved.LastAssistantUUID != "new-assistant" {
+		t.Fatalf("child did not retain its own continuation: %+v %v", saved, err)
+	}
+}
+
+// An unrelated session's compaction event must not settle this Chat's activity.
+func TestOpenCodeComposerCompactionRequiresOwnedCompletion(t *testing.T) {
+	if os.Getenv("HEARTH_RUN_NATIVE_RUNTIME_TESTS") != "1" {
+		t.Skip("opt-in loopback Provider protocol check")
+	}
+	for _, confirmed := range []bool{false, true} {
+		sent := make(chan struct{})
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/session/status":
+				_, _ = fmt.Fprint(w, "{}")
+			case "/event":
+				w.Header().Set("Content-Type", "text/event-stream")
+				w.WriteHeader(200)
+				w.(http.Flusher).Flush()
+				select {
+				case <-sent:
+				case <-r.Context().Done():
+					return
+				}
+				_, _ = fmt.Fprint(w, "data: {\"type\":\"session.compacted\",\"properties\":{\"sessionID\":\"other\"}}\n\n")
+				if confirmed {
+					_, _ = fmt.Fprint(w, "data: {\"type\":\"session.compacted\",\"properties\":{\"sessionID\":\"owned\"}}\n\n")
+				}
+			case "/session/owned/summarize":
+				var data map[string]string
+				if err := json.NewDecoder(r.Body).Decode(&data); err != nil || data["providerID"] != "fixture" || data["modelID"] != "model" {
+					t.Errorf("wrong compaction model: %v %v", data, err)
+				}
+				close(sent)
+			default:
+				t.Errorf("unexpected endpoint %s", r.URL.Path)
+			}
+		}))
+		model := "fixture/model"
+		session := chatNativeSession{}
+		session.ResumeCursor = &struct {
+			Provider string `json:"provider"`
+			ThreadID string `json:"threadId"`
+		}{"opencode", "owned"}
+		err := compactProviderSession(t.Context(), c.ProviderInstanceConfig{Kind: "opencode", ServerURL: &server.URL}, nil, session, c.ChatThread{ModelID: &model}, nil)
+		server.Close()
+		if (err == nil) != confirmed {
+			t.Fatalf("confirmation %v settled with %v", confirmed, err)
+		}
+	}
+}
+
+// A status read may inspect managed servers but must never submit a Chat turn.
+// Compaction, on the other hand, must wait for the resumed session's own boundary.
+func TestClaudeComposerMetadataAndCompactionOwnership(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix protocol fixture")
+	}
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("Python unavailable")
+	}
+	dir := t.TempDir()
+	fixture := filepath.Join(dir, "provider")
+	body := "#!" + python + "\n" + `import json,sys
+def emit(data): print(json.dumps(data),flush=True)
+msg=json.loads(input())
+if '--no-session-persistence' in sys.argv:
+ for kind in ('initialize','mcp_status'):
+  if kind!='initialize': msg=json.loads(input())
+  assert msg['type']=='control_request' and msg['request']['subtype']==kind
+  emit({'type':'control_response','response':{'request_id':msg['request_id'],'subtype':'success','response':{'mcpServers':[{'name':'test','status':'connected'}]}}})
+else:
+ assert '--resume' in sys.argv and sys.argv[sys.argv.index('--resume')+1]=='owned'
+ assert msg['message']['content'][0]['text']=='/compact'
+ emit({'type':'system','subtype':'compact_boundary','session_id':sys.argv[1]})
+`
+	if err := os.WriteFile(fixture, []byte(body), 0700); err != nil {
+		t.Fatal(err)
+	}
+	cfg := c.ProviderInstanceConfig{Kind: "claude", BinaryPath: fixture}
+	env := map[string]string{"PATH": os.Getenv("PATH"), "HOME": dir}
+	rows, err := composerProviderMCPStatus(t.Context(), cfg, env, dir)
+	if err != nil || len(rows) != 1 || rows[0].Name != "test" || rows[0].Status != "connected" {
+		t.Fatalf("metadata %+v %v", rows, err)
+	}
+	session := chatNativeSession{CWD: dir}
+	session.ResumeCursor = &struct {
+		Provider string `json:"provider"`
+		ThreadID string `json:"threadId"`
+	}{"claude", "owned"}
+	for _, id := range []string{"other", "owned"} {
+		cfg.LaunchArgs = []string{id}
+		err := compactProviderSession(t.Context(), cfg, env, session, c.ChatThread{}, nil)
+		if (id == "owned") != (err == nil) {
+			t.Fatalf("boundary %s: %v", id, err)
+		}
 	}
 }

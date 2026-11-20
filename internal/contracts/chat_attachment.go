@@ -8,7 +8,15 @@ const (
 	ChatImageRelayChunkBytes = 4 * 1024 * 1024
 )
 
+// Staged imports become readable only after the desktop accepts the whole selection.
+type ChatAttachmentBatch struct {
+	ThreadID string `json:"threadId"`
+	BatchID  string `json:"batchId"`
+	Commit   bool   `json:"commit"`
+}
+
 type ChatNativeAttachmentImport struct {
+	BatchID  string `json:"batchId,omitempty"`
 	ThreadID string `json:"threadId"`
 	Name     string `json:"name"`
 	Data     []byte `json:"data"`

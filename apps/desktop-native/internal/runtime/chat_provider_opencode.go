@@ -216,7 +216,10 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) error {
 	if !ok {
 		return errors.New("OpenCode model identity has no Provider")
 	}
-	payload := map[string]any{"parts": parts, "model": map[string]string{"providerID": owner, "modelID": model}}
+	// OpenCode forks compare message IDs in timestamp order. Match its 48-bit
+	// millisecond/counter prefix so our messages sort alongside Provider entries.
+	outboundID := fmt.Sprintf("msg_%012x%s", (time.Now().UnixMilli()<<12|1)&0xffffffffffff, strings.ReplaceAll(uuid.NewString(), "-", "")[:14])
+	payload := map[string]any{"messageID": outboundID, "parts": parts, "model": map[string]string{"providerID": owner, "modelID": model}}
 	if agent != "" {
 		payload["agent"] = agent
 	}
@@ -224,7 +227,7 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) error {
 		payload["variant"] = variant
 	}
 	path := "/session/" + session + "/prompt_async"
-	if command := chatDraftNativeCommand(p.execution.input); command != "" {
+	if command := p.command; command != "" {
 		var catalog []struct{ Name string }
 		if err := call("GET", "/command", nil, &catalog); err != nil {
 			return err
@@ -248,14 +251,39 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) error {
 		}
 		payload["parts"] = images
 		payload["command"] = command
-		payload["arguments"] = strings.TrimSpace(strings.TrimPrefix(p.execution.input.Content, "/"+command))
+		payload["arguments"] = strings.TrimSpace(strings.TrimPrefix(p.text(), "/"+command))
 		payload["model"] = p.selection.Model
 	}
-	if err = call("POST", path, payload, nil); err != nil {
-		return err
+	started := false
+	markStarted := func() error {
+		if started {
+			return nil
+		}
+		started = true
+		return p.started()
 	}
-	if err = p.started(); err != nil {
-		return err
+	if strings.HasSuffix(path, "/command") {
+		// Commands can wait for a permission reply before returning their HTTP response.
+		// Keep reading this session's event stream while the request is in flight.
+		var stopRequest context.CancelCauseFunc
+		ctx, stopRequest = context.WithCancelCause(ctx)
+		defer stopRequest(nil)
+		done := make(chan struct{})
+		defer func() { stopRequest(nil); <-done }()
+		go func() {
+			defer close(done)
+			if _, err := request(ctx, "POST", path, payload, nil); err != nil {
+				stopRequest(err)
+				_ = stream.Body.Close()
+			}
+		}()
+	} else {
+		if err = call("POST", path, payload, nil); err != nil {
+			return err
+		}
+		if err = markStarted(); err != nil {
+			return err
+		}
 	}
 	// Stop the exact remote session even when this local SSE reader is canceled.
 	abortDone := make(chan struct{})
@@ -306,7 +334,13 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) error {
 		if eventSession != session {
 			continue
 		}
-		switch chatProviderString(event, "type") {
+		kind := chatProviderString(event, "type")
+		if kind == "message.updated" || kind == "permission.asked" || kind == "question.asked" || kind == "session.status" && chatProviderString(chatProviderObject(props, "status"), "type") == "busy" {
+			if err = markStarted(); err != nil {
+				return err
+			}
+		}
+		switch kind {
 		case "session.idle":
 			if active {
 				return p.complete("completed")
@@ -321,7 +355,21 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) error {
 		case "message.updated":
 			id, role := chatProviderString(message, "id"), chatProviderString(message, "role")
 			roles[id] = role
-			if role == "user" {
+			if role == "assistant" {
+				tokens := chatProviderObject(message, "tokens")
+				cache := chatProviderObject(tokens, "cache")
+				used := contextTokenCount(tokens["input"], tokens["output"], tokens["reasoning"], cache["read"], cache["write"])
+				if used < 0 {
+					used = contextTokenCount(tokens["total"])
+				}
+				if err = p.reportUsage(used, nil); err != nil {
+					return err
+				}
+			}
+			if role == "user" && id == outboundID {
+				if err = p.recordEditBoundary(session, "before-message", id); err != nil {
+					return err
+				}
 				userMessageID = id
 				active = true
 			}
@@ -384,13 +432,23 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) error {
 			if id == "" || strings.ContainsAny(id, "/\\?#%") {
 				continue
 			}
-			err = p.request("provider.approval", id, map[string]any{"command": chatProviderString(props, "permission")}, func(call context.Context, decision string, _ map[string][]string) error {
-				reply := "reject"
+			if p.thread.AutoAcceptPermissions {
+				// Match the per-turn preference without granting future requests.
+				if err := call("POST", "/permission/"+id+"/reply", map[string]string{"reply": "once"}, nil); err == nil {
+					continue
+				}
+			}
+			err = p.request("provider.approval", id, openCodeApprovalPayload(props), func(call context.Context, decision string, _ map[string][]string) error {
+				var reply string
 				switch decision {
 				case "accept":
 					reply = "once"
-				case "acceptForSession":
+				case "acceptAlways":
 					reply = "always"
+				case "decline":
+					reply = "reject"
+				default:
+					return errors.New("unsupported OpenCode approval decision")
 				}
 				_, err := request(call, "POST", "/permission/"+id+"/reply", map[string]any{"reply": reply}, nil)
 				return err
@@ -400,6 +458,9 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) error {
 			return err
 		}
 	}
+	if cause := context.Cause(ctx); cause != nil {
+		return cause
+	}
 	if err = out.Err(); err != nil {
 		return err
 	}
@@ -407,4 +468,28 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) error {
 		return err
 	}
 	return errors.New("OpenCode disconnected before the turn settled")
+}
+
+func openCodeApprovalPayload(props map[string]any) map[string]any {
+	// The current request and the rule proposed for future requests can differ.
+	lines := func(key string) string {
+		values, _ := props[key].([]any)
+		var lines []string
+		for _, value := range values {
+			if text, ok := value.(string); ok && text != "" {
+				lines = append(lines, text)
+			}
+		}
+		return strings.Join(lines, "\n")
+	}
+	payload := map[string]any{
+		"command":            chatProviderString(props, "permission"),
+		"path":               lines("patterns"),
+		"alwaysPatterns":     lines("always"),
+		"availableDecisions": []string{"accept", "acceptAlways", "decline"},
+	}
+	if command := chatProviderString(chatProviderObject(props, "metadata"), "command"); command != "" && command != payload["path"] {
+		payload["message"] = command
+	}
+	return payload
 }

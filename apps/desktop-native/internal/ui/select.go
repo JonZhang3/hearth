@@ -11,6 +11,7 @@ import (
 type SelectOption struct {
 	Value, Label string
 	Icon         string
+	Foreground   n.Color
 	Disabled     bool
 	Description  string
 	// Render replaces the option body while retaining its action and semantics.
@@ -26,16 +27,17 @@ type SelectChoiceOptions struct {
 	AlignEnd                  bool
 	PanelWidth                float32
 	ChevronSize               float32
+	HoverFill                 n.Color
 	RenderValue               func(*n.Context, string)
 	Placeholder               string
 	Controlled                bool
 	OnValueChange             func([]string)
 }
 type selectMotion struct {
-	open, previous, present, top   bool
-	changed                        time.Time
-	bounds                         n.Rect
-	height, contentHeight          float32
+	popupMotion
+	open, top                      bool
+	contentHeight                  float32
+	scroll                         n.ScrollState
 	options                        []SelectOption
 	selected                       []string
 	focusValue, query, pendingText string
@@ -129,7 +131,7 @@ func (t *Theme) selectChoice(c *n.Context, values []string, options []SelectOpti
 			}
 			state.query, state.pendingText = "", ""
 		}
-		trigger = trigger.Label(o.Label).Disabled(o.Disabled).DimDisabled(false).Height(32).FillWidth().MinWidth(0).Padding(0, 10, 0, 14).Radius(16).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("raised")).TextColor(t.Tokens.Color("foreground")).FontSize(t.UIFontSize).Gap(8)
+		trigger = trigger.Label(o.Label).Disabled(o.Disabled).DimDisabled(false).Height(32).FillWidth().MinWidth(0).Padding(0, 10, 0, 14).Radius(16).Border(1, n.Transparent).TextColor(t.Tokens.Color("foreground")).FontSize(t.UIFontSize).Gap(8)
 		if o.Inline {
 			trigger.NaturalWidth().MaxWidth(192).Shrink(0)
 		}
@@ -144,35 +146,35 @@ func (t *Theme) selectChoice(c *n.Context, values []string, options []SelectOpti
 		if o.Ghost {
 			trigger.NoShadow()
 		}
-		edge, fill := t.Tokens.Color("edge"), t.Tokens.Color("raised")
-		if trigger.Hovered() || state.open {
-			edge = t.Tokens.Color("edge-strong")
+		radius := float32(16)
+		if o.Small {
+			radius = 14
 		}
-		if trigger.Hovered() {
-			fill = t.Tokens.Color("raised-hover")
+		rest := selectColors{fill: t.Tokens.Color("raised"), edge: t.Tokens.Color("edge")}
+		hover := selectColors{fill: t.Tokens.Color("raised-hover"), edge: t.Tokens.Color("edge-strong")}
+		if state.open {
+			rest.edge = hover.edge
 		}
 		if o.Ghost {
-			edge, fill = n.Transparent, n.Transparent
-			if trigger.Hovered() {
-				fill = t.Tokens.Color("state-hover")
-			}
+			rest, hover = selectColors{}, selectColors{fill: t.Tokens.Color("state-hover")}
 			if state.open {
-				fill = t.Tokens.Color("state-selected")
+				rest.fill = t.Tokens.Color("state-selected")
+				hover.fill = rest.fill
 			}
 		}
-		trigger.BorderColor(t.color(trigger, "edge", edge, false)).Background(t.color(trigger, "fill", fill, false)).TextColor(t.color(trigger, "text", t.Tokens.Color("foreground"), false))
+		if o.HoverFill != n.Transparent {
+			hover.fill = o.HoverFill
+		}
+		t.selectHover(c, trigger, rest, hover, false, func(p *n.Painter, r n.Rect, colors selectColors) {
+			p.Fill(r, colors.fill, radius)
+			if colors.edge.A != 0 {
+				p.Stroke(r, colors.edge, radius, 1)
+			}
+		})
 		if o.Disabled {
 			state.open = false
 			trigger.Opacity(.5).NoShadow()
 		}
-		if state.open != state.previous {
-			state.previous = state.open
-			state.changed = c.Now()
-			if state.open {
-				state.present = true
-			}
-		}
-		elapsed := c.Now().Sub(state.changed)
 		labels := make([]string, 0, len(values))
 		for _, value := range values {
 			label := value
@@ -220,39 +222,31 @@ func (t *Theme) selectChoice(c *n.Context, values []string, options []SelectOpti
 			}
 			icon.Rotate(trigger.AnimateTo("chevron", angle, n.Animation{Spring: n.SpringOptions{Duration: 400 * time.Millisecond, Bounce: .3}}))
 		})
-		// Keep animation channels mounted on the trigger, including while the popup exits.
-		heightTarget, opacityTarget, gapTarget := float32(0), float32(0), float32(0)
-		if state.open {
-			heightTarget = state.height
-			opacityTarget = 1
-			gapTarget = 8
+		if state.open && !state.present {
+			state.start(c, false)
+			state.scroll = n.ScrollState{}
 		}
-		heightAnimation := n.Animation{Duration: 260 * time.Millisecond, Delay: 140 * time.Millisecond, Ease: n.CubicBezier(.16, 1, .3, 1)}
-		opacityAnimation := n.Animation{Duration: 160 * time.Millisecond, Delay: 120 * time.Millisecond, NonMotion: true}
-		gapAnimation := n.Animation{Spring: n.SpringOptions{Duration: 300 * time.Millisecond, Bounce: .1}}
-		if state.open {
-			heightAnimation = n.Animation{Spring: n.SpringOptions{Duration: 420 * time.Millisecond, Bounce: .14}}
-			opacityAnimation = n.Animation{Duration: 180 * time.Millisecond, NonMotion: true}
-			gapAnimation = n.Animation{Spring: n.SpringOptions{Duration: 600 * time.Millisecond, Bounce: .5}, Delay: 120 * time.Millisecond}
+		if !state.open && !state.measured {
+			state.present = false
 		}
-		if c.Preferences().ReduceMotion {
-			heightAnimation = n.Animation{Duration: 120 * time.Millisecond, NonMotion: true}
-			opacityAnimation = n.Animation{Duration: 120 * time.Millisecond, NonMotion: true}
-			gapTarget = 8
+		t.advancePopupMotion(c, &state.popupMotion, state.open)
+		if !state.present {
+			return
 		}
-		height := trigger.AnimateTo("panel-height", heightTarget, heightAnimation)
-		opacity := trigger.AnimateTo("panel-opacity", opacityTarget, opacityAnimation)
-		gap := trigger.AnimateTo("panel-gap", gapTarget, gapAnimation)
+		var shadow n.Element
+		n.Overlay(c, func() {
+			shadow = n.Box(c).Key(&state.collapsed).Absolute().Size(0, 0).IgnoreInput(true).AccessHidden(true)
+		})
+		const gap = 8
 		style := func(panel n.Element) {
 			viewportWidth, _ := c.Size()
-			panel.Column().NaturalWidth().MinWidth(128).MaxWidth(max(float32(0), viewportWidth-32)).Height(max(0, height)).Radius(14).Clip().Padding(4).Gap(4).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("popover")).TextColor(t.Tokens.Color("popover-foreground")).Opacity(opacity)
+			panel.Column().NaturalWidth().MinWidth(128).MaxWidth(max(float32(0), viewportWidth-32)).Radius(14).Clip().Padding(4).Gap(4).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("popover")).TextColor(t.Tokens.Color("popover-foreground"))
 			if o.MatchTriggerWidth {
 				panel.MinWidth(0).Width(trigger.Bounds().W)
 			} else if o.PanelWidth > 0 {
 				viewport, _ := c.Size()
 				panel.MinWidth(min(float32(128), o.PanelWidth)).Width(min(o.PanelWidth, max(0, viewport-32)))
 			}
-			t.Tokens.Elevate(panel, "overlay")
 		}
 		attach := func(panel n.Element) {
 			if o.AlignEnd {
@@ -267,7 +261,23 @@ func (t *Theme) selectChoice(c *n.Context, values []string, options []SelectOpti
 				panel.AttachTo(trigger, n.AnchorBottomLeft, n.AnchorTopLeft).Margin(gap, 0, 0, 0)
 			}
 		}
-		n.PopoverBase(c, trigger, &state.open, func(panel n.Element) {
+		if !state.open {
+			n.Overlay(c, func() {
+				b := state.bounds
+				panel := n.Column(c).Key(state).Absolute().Left(b.X).Top(b.Y).IgnoreInput(true).AccessHidden(true)
+				style(panel)
+				panel.Size(b.W, b.H).Children(func() {
+					n.Scroll(c).Column().FillWidth().FillHeight().TrackScroll(&state.scroll).Gap(4).Children(func() {
+						for _, option := range state.options {
+							t.selectOption(c, n.Row(c), option, slices.Contains(state.selected, option.Value))
+						}
+					})
+				})
+				t.paintPopupMotion(c, panel, shadow, &state.popupMotion, 14, "context-menu")
+			})
+			return
+		}
+		panel := n.PopoverBase(c, trigger, &state.open, func(panel n.Element) {
 			t.observeTransientInput(panel)
 			panel.Role(n.RoleListBox).Label(o.Label).Multiselectable(multiple)
 			style(panel)
@@ -285,9 +295,8 @@ func (t *Theme) selectChoice(c *n.Context, values []string, options []SelectOpti
 			}
 			attach(panel)
 			panel.MaxHeight(max(float32(0), available))
-			// Measure the uncompressed list, not the animated panel. Clipping only
-			// children preserves the panel's own shadow as CSS overflow:hidden does.
-			n.Scroll(c).Column().FillWidth().Shrink(0).MaxHeight(max(float32(0), available-8)).Gap(4).Children(func() {
+			// Keep row layout and scrolling at their final size throughout the reveal.
+			n.Scroll(c).Column().TrackScroll(&state.scroll).FillWidth().Shrink(0).MaxHeight(max(float32(0), available-8)).Gap(4).Children(func() {
 				enabled := []n.Element{}
 				enabledValues := []string{}
 				active := -1
@@ -342,18 +351,6 @@ func (t *Theme) selectChoice(c *n.Context, values []string, options []SelectOpti
 							trigger.Focus()
 						}
 					}
-					if !c.Preferences().ReduceMotion {
-						delay := time.Duration(50+i*35) * time.Millisecond
-						progress := float32(0)
-						if elapsed > delay {
-							progress = min(float32(1), float32(elapsed-delay)/float32(300*time.Millisecond))
-							progress = float32(n.CubicBezier(.25, .1, .25, 1)(progress))
-						}
-						item.Opacity(progress).Translate(0, -6*(1-progress)).Blur(3 * (1 - progress))
-						if progress < 1 {
-							c.AnimationFrame()
-						}
-					}
 				}
 				if contentHeight > 10 && state.contentHeight != contentHeight {
 					state.contentHeight = contentHeight
@@ -399,35 +396,18 @@ func (t *Theme) selectChoice(c *n.Context, values []string, options []SelectOpti
 					trigger.Focus()
 				}
 			})
-			targetHeight := min(state.contentHeight, max(float32(0), available))
-			if state.height != targetHeight {
-				state.height = targetHeight
-				c.AnimationFrame()
+			b := panel.Bounds()
+			originY := anchor.Y + anchor.H
+			if b.Y < anchor.Y {
+				originY = anchor.Y
 			}
-			state.bounds = panel.Bounds()
+			state.measure(c, b, anchor.X+anchor.W/2, originY)
 			state.options = append(state.options[:0], options...)
 			state.selected = slices.Clone(values)
 		})
-		if !state.open && state.present {
-			duration := 420 * time.Millisecond
-			if c.Preferences().ReduceMotion {
-				duration = 120 * time.Millisecond
-			}
-			if elapsed >= duration && !state.previous {
-				state.present = false
-			} else {
-				n.Overlay(c, func() {
-					panel := n.Column(c).Key(state).Absolute().Width(state.bounds.W).IgnoreInput(true).AccessHidden(true)
-					attach(panel)
-					style(panel)
-					panel.Children(func() {
-						for _, option := range state.options {
-							t.selectOption(c, n.Row(c), option, slices.Contains(state.selected, option.Value))
-						}
-					})
-				})
-				c.AnimationFrame()
-			}
+		t.paintPopupMotion(c, panel, shadow, &state.popupMotion, 14, "context-menu")
+		if !state.open {
+			c.AnimationFrame()
 		}
 	})
 	trigger.Expanded(state.open)
@@ -435,22 +415,26 @@ func (t *Theme) selectChoice(c *n.Context, values []string, options []SelectOpti
 }
 func (t *Theme) selectOption(c *n.Context, item n.Element, option SelectOption, selected bool) {
 	item.Label(option.Label).Disabled(option.Disabled).FocusRing(false).Shrink(0).FillWidth().Padding(6, 10).Radius(10).Gap(8).Row().AlignItems(n.Center).FontSize(t.UIFontSize).LineHeight(1.5)
-	foreground := t.Tokens.Color("foreground")
-	fill := n.Transparent
-	if t.Tokens.Dark && !selected {
-		foreground = t.Tokens.Color("muted-foreground")
-	}
+	rest := selectColors{}
+	hover := selectColors{fill: t.Tokens.Color("state-hover")}
 	if selected {
-		fill = t.Tokens.Color("state-selected")
+		rest.fill, hover.fill = t.Tokens.Color("state-selected"), t.Tokens.Color("state-active")
 	}
-	if item.Focused() || item.Hovered() {
+	foreground := option.Foreground
+	if foreground == n.Transparent {
 		foreground = t.Tokens.Color("foreground")
-		fill = t.Tokens.Color("state-hover")
-		if selected {
-			fill = t.Tokens.Color("state-active")
+		if t.Tokens.Dark && !selected {
+			if !item.Focused() && !item.Hovered() {
+				foreground = t.Tokens.Color("muted-foreground")
+			}
+			// Custom children inherit this color through the native text tree.
+			foreground = t.color(item, "option-text", foreground, false)
 		}
 	}
-	item.Background(t.color(item, "option-fill", fill, false)).TextColor(t.color(item, "option-text", foreground, false))
+	item.TextColor(foreground)
+	t.selectHover(c, item, rest, hover, item.Focused(), func(p *n.Painter, r n.Rect, colors selectColors) {
+		p.Fill(r, colors.fill, 10)
+	})
 	item.Children(func() {
 		if option.Render != nil {
 			option.Render(c, item)
@@ -471,4 +455,49 @@ func (t *Theme) selectOption(c *n.Context, item n.Element, option SelectOption, 
 			n.Icon(c, icons.Get("Tick02Icon", false)).Size(14, 14)
 		}
 	})
+}
+
+type selectColors struct{ fill, edge n.Color }
+
+// selectHover interpolates the retained control's paint while its layout and
+// accessibility tree stay stable. Reversals start at the last displayed colors.
+func (t *Theme) selectHover(c *n.Context, e n.Element, rest, active selectColors, focused bool, draw func(*n.Painter, n.Rect, selectColors)) {
+	type motion struct {
+		from, shown, target selectColors
+		started             time.Time
+	}
+	m := n.Local(e, "select-colors", func() motion { return motion{} })
+	duration, ease := t.Tokens.Duration("motion-base"), t.Tokens.Easing("easing-standard")
+	instant := c.Instant() || c.Preferences().ReduceMotion
+	e.Draw(func(p *n.Painter, r n.Rect) {
+		target := rest
+		if e.Hovered() || focused {
+			target = active
+		}
+		now := p.Now()
+		if m.started.IsZero() || instant {
+			m.shown, m.target, m.started = target, target, now
+		} else if m.target != target {
+			m.from, m.target, m.started = m.shown, target, now
+		}
+		if elapsed := now.Sub(m.started); m.shown != target && elapsed < duration {
+			k := ease(float32(elapsed) / float32(duration))
+			m.shown = selectColors{mixSelectColor(m.from.fill, target.fill, k), mixSelectColor(m.from.edge, target.edge, k)}
+			p.AnimationFrameRate(60)
+		} else {
+			m.shown = target
+		}
+		draw(p, r, m.shown)
+	})
+}
+
+// Weight RGB by opacity so a translucent fill fades without darkening.
+func mixSelectColor(from, to n.Color, k float32) n.Color {
+	a, b := float32(from.A)*(1-k), float32(to.A)*k
+	if a+b == 0 {
+		return n.Transparent
+	}
+	result := from.Mix(to, b/(a+b))
+	result.A = uint8(a + b + .5)
+	return result
 }

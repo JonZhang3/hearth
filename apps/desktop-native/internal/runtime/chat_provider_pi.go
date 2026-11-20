@@ -1,13 +1,20 @@
 package runtime
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
+	"github.com/JonZhang3/hearth/apps/desktop-native/internal/runtime/providers"
+	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/google/uuid"
 )
 
@@ -35,7 +42,7 @@ func (p *chatProviderTurn) runPi(parent context.Context) error {
 		return json.NewEncoder(in).Encode(message)
 	}
 	stateID, modelID, promptID, commandID := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
-	command := chatDraftNativeCommand(p.execution.input)
+	command := p.command
 	if err = send(map[string]any{"type": "get_state", "id": stateID}); err != nil {
 		return err
 	}
@@ -45,6 +52,14 @@ func (p *chatProviderTurn) runPi(parent context.Context) error {
 	}
 	block := 0
 	status := "completed"
+	var sessionFile string
+	var journal *os.File
+	defer func() {
+		if journal != nil {
+			_ = journal.Close()
+		}
+	}()
+	var userTimestamp float64
 	promptSent, promptAccepted, settled := false, false, false
 	startPrompt := func() error {
 		images := []map[string]string{}
@@ -58,11 +73,64 @@ func (p *chatProviderTurn) runPi(parent context.Context) error {
 			}
 			images = append(images, map[string]string{"type": "image", "data": data, "mimeType": strings.TrimSuffix(strings.TrimPrefix(meta, "data:"), ";base64")})
 		}
-		if err := send(map[string]any{"type": "prompt", "id": promptID, "message": p.text(), "images": images}); err != nil {
+		// Only this turn's appended entries can own its edit boundary.
+		if p.resume != "" && sameHistoryPath(sessionFile, p.resume) {
+			if f, err := os.Open(sessionFile); err == nil {
+				if _, err = f.Seek(0, io.SeekEnd); err == nil {
+					journal = f
+				} else {
+					_ = f.Close()
+				}
+			}
+		}
+		text := p.text()
+		// Pi separates a Skill name from its arguments at the first ASCII space.
+		if token := "/" + command; strings.HasPrefix(command, "skill:") && strings.HasPrefix(text, token) && len(text) > len(token) && text[len(token)] != ' ' {
+			text = token + " " + strings.TrimLeft(text[len(token):], "\t\r\n")
+		}
+		if err := send(map[string]any{"type": "prompt", "id": promptID, "message": text, "images": images}); err != nil {
 			return err
 		}
 		promptSent = true
 		return p.started()
+	}
+	completeWithUsage := func() error {
+		result := p.complete(status)
+		if result != nil && !errors.Is(result, errChatTurnComplete) {
+			return result
+		}
+		// The turn is already durable. Allow one short local RPC round trip
+		// before releasing this process to the next queued turn.
+		type stats struct{ Tokens, ContextWindow any }
+		done := make(chan stats, 1)
+		go func() {
+			var usage stats
+			defer func() { done <- usage }()
+			statsID := uuid.NewString()
+			if send(map[string]any{"type": "get_session_stats", "id": statsID}) != nil {
+				return
+			}
+			for out.Scan() {
+				var response struct {
+					ID      string
+					Success bool
+					Data    struct{ ContextUsage stats }
+				}
+				if json.Unmarshal(out.Bytes(), &response) == nil && response.ID == statsID {
+					if response.Success {
+						usage = response.Data.ContextUsage
+					}
+					return
+				}
+			}
+		}()
+		select {
+		case usage := <-done:
+			_ = p.reportUsage(contextTokenCount(usage.Tokens), usage.ContextWindow)
+		case <-time.After(250 * time.Millisecond):
+		case <-ctx.Done():
+		}
+		return result
 	}
 	for out.Scan() {
 		var event map[string]any
@@ -84,6 +152,7 @@ func (p *chatProviderTurn) runPi(parent context.Context) error {
 				if cursor == "" {
 					cursor = p.resume
 				}
+				sessionFile = cursor
 				if err = p.bind(cursor, chatProviderString(data, "sessionId")); err == nil {
 					err = send(map[string]any{"type": "set_model", "id": modelID, "provider": modelProvider, "modelId": model})
 				}
@@ -109,8 +178,11 @@ func (p *chatProviderTurn) runPi(parent context.Context) error {
 				err = startPrompt()
 			} else {
 				promptAccepted = true
+				if chatProviderObject(event, "data")["disposition"] == "handled" {
+					return p.complete("completed")
+				}
 				if settled {
-					return p.complete(status)
+					return completeWithUsage()
 				}
 			}
 		case "message_start":
@@ -135,6 +207,13 @@ func (p *chatProviderTurn) runPi(parent context.Context) error {
 			}
 		case "message_end":
 			msg := chatProviderObject(event, "message")
+			if promptSent && p.resume != "" && msg["role"] == "user" {
+				if userTimestamp == 0 {
+					userTimestamp, _ = msg["timestamp"].(float64)
+				} else {
+					userTimestamp = -1
+				}
+			}
 			switch chatProviderString(msg, "stopReason") {
 			case "error":
 				status = "failed"
@@ -142,41 +221,21 @@ func (p *chatProviderTurn) runPi(parent context.Context) error {
 				status = "interrupted"
 			}
 		case "extension_ui_request":
-			operation, id := chatProviderString(event, "method"), chatProviderString(event, "id")
-			if !promptSent || id == "" {
-				continue
+			if promptSent {
+				err = p.handlePiQuestion(event, send)
 			}
-			switch operation {
-			case "select", "confirm", "input", "editor":
-			default:
-				continue
-			}
-			event["operation"] = operation
-			if prefill := chatProviderString(event, "prefill"); prefill == "" {
-				event["prefill"] = chatProviderString(event, "placeholder")
-			}
-			err = p.request("provider.question", id, event, func(_ context.Context, _ string, answers map[string][]string) error {
-				reply := map[string]any{"type": "extension_ui_response", "id": id}
-				for _, values := range answers {
-					if len(values) == 0 {
-						continue
-					}
-					if operation == "confirm" {
-						reply["confirmed"] = values[0] == "true"
-					} else {
-						reply["value"] = values[0]
-					}
-				}
-				if len(reply) == 2 {
-					reply["cancelled"] = true
-				}
-				return send(reply)
-			})
 		case "agent_end", "agent_settled":
 			if promptSent {
+				if !settled && journal != nil && userTimestamp > 0 {
+					if id := piTurnUserEntry(journal, userTimestamp); id != "" {
+						if err = p.recordEditBoundary(p.boundSessionID, "before-entry", id); err != nil {
+							return err
+						}
+					}
+				}
 				settled = true
 				if promptAccepted {
-					return p.complete(status)
+					return completeWithUsage()
 				}
 			}
 		}
@@ -191,4 +250,212 @@ func (p *chatProviderTurn) runPi(parent context.Context) error {
 		return err
 	}
 	return errors.New("Pi disconnected before the turn settled")
+}
+
+// Ambiguous or unreadable entries leave editing unavailable for this turn.
+func piTurnUserEntry(journal io.Reader, timestamp float64) string {
+	scan := bufio.NewScanner(journal)
+	scan.Buffer(make([]byte, 4096), 16<<20)
+	// Inherit the boundary only along the active branch, as Pi does for forks.
+	type boundary struct {
+		target    string
+		ambiguous bool
+	}
+	byID := map[string]boundary{}
+	var current boundary
+	for scan.Scan() {
+		var entry struct {
+			Type, ID, ParentID string
+			Message            struct {
+				Role      string
+				Timestamp float64
+			}
+		}
+		if json.Unmarshal(scan.Bytes(), &entry) != nil || entry.ID == "" {
+			return ""
+		}
+		current = byID[entry.ParentID]
+		if entry.Type == "message" && entry.Message.Role == "user" && entry.Message.Timestamp == timestamp {
+			current.ambiguous = current.target != ""
+			current.target = entry.ID
+		}
+		byID[entry.ID] = current
+	}
+	if scan.Err() != nil || current.ambiguous {
+		return ""
+	}
+	return current.target
+}
+
+func (service *ChatService) piActionQuestions(execution *chatExecution, thread c.ChatThread, cfg c.ProviderInstanceConfig) *chatProviderTurn {
+	p := &chatProviderTurn{service: service, execution: execution, thread: thread, config: cfg, nativeID: thread.ID, replies: map[string]chatProviderReply{}, requestIDs: map[string]string{}}
+	execution.mu.Lock()
+	execution.providerReply = p.reply
+	execution.mu.Unlock()
+	return p
+}
+func (p *chatProviderTurn) expirePiQuestions() {
+	for providerID := range p.requestIDs {
+		_ = p.expire(providerID)
+	}
+}
+
+func (p *chatProviderTurn) handlePiQuestion(event map[string]any, send func(map[string]any) error) error {
+	operation, id := chatProviderString(event, "method"), chatProviderString(event, "id")
+	if id == "" {
+		return nil
+	}
+	switch operation {
+	case "select", "confirm", "input", "editor":
+	default:
+		return nil
+	}
+	event["operation"] = operation
+	if prefill := chatProviderString(event, "prefill"); prefill == "" {
+		event["prefill"] = chatProviderString(event, "placeholder")
+	}
+	return p.request("provider.question", id, event, func(_ context.Context, _ string, answers map[string][]string) error {
+		reply := map[string]any{"type": "extension_ui_response", "id": id}
+		for _, values := range answers {
+			if len(values) == 0 {
+				continue
+			}
+			if operation == "confirm" {
+				reply["confirmed"] = values[0] == "true"
+			} else {
+				reply["value"] = values[0]
+			}
+		}
+		if len(reply) == 2 {
+			reply["cancelled"] = true
+		}
+		return send(reply)
+	})
+}
+
+// Ask Pi to fork before the exact user entry, then confirm the new session file before binding the Chat.
+func forkPiChat(ctx context.Context, cfg c.ProviderInstanceConfig, workspace string, env map[string]string, source, sessionID, entry string, questions *chatProviderTurn) (string, string, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	f, err := os.Open(source)
+	if err != nil {
+		return "", "", err
+	}
+	var header struct{ Type, ID, CWD string }
+	line, readErr := bufio.NewReader(io.LimitReader(f, 65536)).ReadBytes('\n')
+	_ = f.Close()
+	if readErr != nil || json.Unmarshal(line, &header) != nil || header.Type != "session" || header.ID != sessionID || !sameHistoryPath(header.CWD, workspace) {
+		return "", "", errors.New("Pi fork source changed")
+	}
+	// Opening the original with --session allows startup events to append to it.
+	stage, err := os.MkdirTemp(filepath.Dir(source), ".hearth-fork-")
+	if err != nil {
+		return "", "", err
+	}
+	defer func() { _ = os.RemoveAll(stage) }()
+	args := append(append([]string{}, cfg.LaunchArgs...), "--mode", "rpc", "--session-dir", stage, "--fork", source)
+	cmd, in, out, err := startCatalogCommand(ctx, cfg.BinaryPath, args, providers.ProbeCommandOptions{Cwd: workspace, Env: probeEnvironmentEntries(env), Kind: "pi"})
+	if err != nil {
+		return "", "", err
+	}
+	defer func() { cancel(); _ = in.Close(); _ = cmd.Wait() }()
+	var writeMu sync.Mutex
+	send := func(msg map[string]any) error {
+		writeMu.Lock()
+		defer writeMu.Unlock()
+		return json.NewEncoder(in).Encode(msg)
+	}
+	call := func(kind string) (map[string]any, error) {
+		id := uuid.NewString()
+		req := map[string]any{"type": kind, "id": id}
+		if kind == "fork" {
+			req["entryId"], req["position"] = entry, "before"
+		}
+		if err := send(req); err != nil {
+			return nil, err
+		}
+		for out.Scan() {
+			var ev map[string]any
+			if err := json.Unmarshal(out.Bytes(), &ev); err != nil {
+				return nil, err
+			}
+			if ev["type"] == "extension_ui_request" {
+				if questions != nil {
+					if err := questions.handlePiQuestion(ev, send); err != nil {
+						return nil, err
+					}
+				} else if id := chatProviderString(ev, "id"); id != "" {
+					if err := send(map[string]any{"type": "extension_ui_response", "id": id, "cancelled": true}); err != nil {
+						return nil, err
+					}
+				}
+				continue
+			}
+			if ev["type"] != "response" || ev["id"] != id {
+				continue
+			}
+			if ev["success"] != true {
+				return nil, errors.New("Pi could not confirm the session fork")
+			}
+			return chatProviderObject(ev, "data"), nil
+		}
+		if err := out.Err(); err != nil {
+			return nil, err
+		}
+		return nil, errors.New("Pi exited before confirming the fork")
+	}
+	state, err := call("get_state")
+	if err != nil {
+		return "", "", err
+	}
+	clone := chatProviderString(state, "sessionFile")
+	cloneID := chatProviderString(state, "sessionId")
+	if cloneID == "" || cloneID == sessionID || clone == "" || sameHistoryPath(clone, source) || !sameHistoryPath(filepath.Dir(clone), stage) {
+		return "", "", errors.New("Pi fork source changed")
+	}
+	result, err := call("fork")
+	if err != nil {
+		return "", "", err
+	}
+	if result["cancelled"] != false {
+		return "", "", errors.New("Pi cancelled the fork")
+	}
+	state, err = call("get_state")
+	if err != nil {
+		return "", "", err
+	}
+	child, id := chatProviderString(state, "sessionFile"), chatProviderString(state, "sessionId")
+	if id == "" || id == cloneID || id == sessionID || sameHistoryPath(child, clone) || !filepath.IsAbs(child) || filepath.Ext(child) != ".jsonl" || sameHistoryPath(child, source) || !sameHistoryPath(filepath.Dir(child), stage) {
+		return "", "", errors.New("Pi returned an unrelated session file")
+	}
+	// Publish only the confirmed child, with its durable parent in the header.
+	f, err = os.Open(child)
+	if err != nil {
+		return "", "", err
+	}
+	defer func() { _ = f.Close() }()
+	reader := bufio.NewReader(f)
+	line, err = reader.ReadBytes('\n')
+	var childHeader map[string]json.RawMessage
+	if err != nil || json.Unmarshal(line, &childHeader) != nil || json.Unmarshal(line, &header) != nil || header.ID != id || header.Type != "session" || !sameHistoryPath(header.CWD, workspace) {
+		return "", "", errors.New("Pi fork header changed")
+	}
+	childHeader["parentSession"], _ = json.Marshal(source)
+	tmp, err := os.CreateTemp(stage, "publish-")
+	if err != nil {
+		return "", "", err
+	}
+	err = json.NewEncoder(tmp).Encode(childHeader)
+	if err == nil {
+		_, err = io.Copy(tmp, reader)
+	}
+	closeErr := tmp.Close()
+	if err = errors.Join(err, closeErr); err != nil {
+		return "", "", err
+	}
+	published := filepath.Join(filepath.Dir(source), filepath.Base(child))
+	if err = os.Link(tmp.Name(), published); err != nil {
+		return "", "", err
+	}
+	return published, id, nil
 }

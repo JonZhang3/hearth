@@ -180,6 +180,26 @@ func TestChatHistoryPreservesReadingAcrossRollingSnapshots(t *testing.T) {
 
 // A notification or older page must not supply the message that a user may
 // send again after recalling it into the Composer.
+// Sending while the selected attachments are staging would split one user message in two.
+func TestComposerImportRetainsWholeDraft(t *testing.T) {
+	provider, model := "fixture", "model"
+	thread := c.ChatThread{ID: "thread", WorkspaceID: "ws", ProviderInstanceID: &provider, ModelID: &model, Draft: "send these together"}
+	view := &chatView{snapshot: &c.ChatThreadSnapshot{Thread: thread}, draft: app.NewChatDraftOwner(nil, thread), input: thread.Draft}
+	view.composerMenu.importing = true
+	d := &desktop{}
+	d.sendChat(view)
+	if view.sending || d.closeOperations != 0 || view.draft.Snapshot().Text != thread.Draft {
+		t.Fatal("sent the text before its attachment was ready")
+	}
+	if !mergeComposerAttachments(view, []c.ChatAttachment{{ID: "image", Name: "image.png", MimeType: "image/png"}}) {
+		t.Fatal("staged attachment could not join its draft")
+	}
+	view.composerMenu.importing = false
+	if composerSubmitBlocked(view) || !hasComposerAttachments(view.draft.Snapshot().Document) {
+		t.Fatal("completed import lost the attachment or left the draft blocked")
+	}
+}
+
 func TestChatComposerRecallKeepsUserMessageOwnership(t *testing.T) {
 	messages := []c.ChatMessage{
 		{Role: "user", Source: "user", Ordinal: 4, Content: "最新正文\n\r\n"},
@@ -210,6 +230,8 @@ func TestChatComposerDoesNotGiveOutgoingRequestInputOwnership(t *testing.T) {
 	if !tester.Focused(d.tr.ChatResponseDecline()) {
 		t.Fatal("pending approval outside the transcript did not take focus")
 	}
+	// A standalone Pi action can ask for input after the turn has finished.
+	view.snapshot.Thread.Status = "idle"
 	view.snapshot.PendingInteractions = []c.ChatActivity{question}
 	tester.Frame()
 	tester.Key(0, n.KeyEnter)
@@ -604,13 +626,19 @@ func TestComposerRichDraftRoundTrip(t *testing.T) {
 			{ContextID: second.ID, Start: offset, End: offset + 1 + core.UTF16Length(second.Label)},
 		},
 	}
-	raw := draft.Encode()
+	// The editable paste must occur once, after the typed references, in the actual submission.
+	pasted := composerPaste{ID: "block", Text: "中文\nEdited content"}
+	raw := withComposerPastes(draft.Encode(), []composerPaste{pasted})
 	text := composerEditorText(body, raw)
 	next, encoded := composerEditorSnapshot(text, body, raw)
 	if next != body {
 		t.Fatalf("rich draft changed content: %q, want %q", next, body)
 	}
-	saved := core.ReadChatDocument(next, encoded)
+	submitted, document := composerSubmissionText(next, encoded)
+	if submitted != next+"\n\n"+pasted.Text || len(readComposerPastes(document)) != 0 || len(readComposerPastes(encoded)) != 1 {
+		t.Fatal("submission lost or duplicated a pasted block, or changed the recoverable draft")
+	}
+	saved := core.ReadChatDocument(submitted, document)
 	if len(saved.Inline) != 2 || saved.Inline[0] != draft.Inline[0] || saved.Inline[1] != draft.Inline[1] || len(saved.Fields["sourcePlan"]) == 0 {
 		t.Fatalf("submission lost reference identity or plan ownership: %#v", saved)
 	}
@@ -1346,5 +1374,31 @@ func TestChatMarkdownProjectsPersistedUTF16ReferencesOnlyInText(t *testing.T) {
 	}
 	if linked != 1 || code != 1 || explicit != 1 || collapsed != 1 {
 		t.Fatalf("chat references no longer preserve their ownership: %d %d %d %d", linked, code, explicit, collapsed)
+	}
+}
+
+// Choosing Initialize must dispatch Claude's native command when its catalog advertises it as a Skill.
+func TestClaudeComposerInitializeUsesProviderCommand(t *testing.T) {
+	instance, model := "claude-selected", "model"
+	thread := c.ChatThread{ID: "chat", ProviderInstanceID: &instance, ModelID: &model}
+	view := &chatView{snapshot: &c.ChatThreadSnapshot{Thread: thread}, draft: app.NewChatDraftOwner(nil, thread)}
+	d := &desktop{}
+	d.chat.catalog = []c.ChatConfigurationProvider{{InstanceID: instance, Kind: "claude", Enabled: true, Snapshot: &c.ProviderSnapshot{Models: []c.ProviderModel{{ID: model}}}}}
+	view.composerMenu.opened = true
+	view.composerMenu.skills = []c.ChatResource{{Kind: "skill", Execution: "native", Name: "init", Invocation: "init"}}
+	view.composerRich.editor.load("", nil)
+	for _, action := range d.composerActions(view) {
+		if action.id == "init" {
+			action.selectItem()
+			break
+		}
+	}
+	if view.saveTimer != nil {
+		view.saveTimer.Stop()
+	}
+	draft := view.draft.Snapshot()
+	var metadata struct{ NativeCommand string }
+	if strings.TrimSpace(draft.Text) != "/init" || json.Unmarshal(draft.Document, &metadata) != nil || metadata.NativeCommand != "init" {
+		t.Fatalf("Initialize lost Claude's command: %q %s", draft.Text, draft.Document)
 	}
 }

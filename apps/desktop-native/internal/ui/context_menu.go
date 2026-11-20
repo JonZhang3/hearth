@@ -28,7 +28,6 @@ type ContextMenuState struct {
 	livePopup           n.Element
 	originX, originY    float32
 	actions             []ContextMenuAction
-	highlight           menuHighlight
 	keyboard, button    bool
 	keyboardInvocation  bool
 	closeOnTriggerClick bool
@@ -111,6 +110,13 @@ func (t *Theme) contextItem(c *n.Context, item n.Element, action ContextMenuActi
 	}
 	if action.Destructive {
 		item.TextColor(t.Tokens.Color("destructive"))
+	}
+	if !action.Disabled && item.Highlighted() {
+		fill := t.Tokens.Color("state-hover")
+		if action.Destructive {
+			fill = t.Tokens.Color("destructive").Alpha(.1)
+		}
+		item.Background(fill)
 	}
 	item.Children(func() {
 		if action.Checked != nil {
@@ -206,7 +212,7 @@ func (t *Theme) contextIconActions(c *n.Context, menu *n.MenuParts, actions []Co
 
 // ContextMenu binds secondary-click and keyboard invocation to the real trigger.
 // MyGo supplies menu navigation/typeahead and dismissal, while Hearth paints all
-// surfaces, moving highlights and the retained pointer-invocation clip animation.
+// surfaces, item highlights and the retained pointer-invocation clip animation.
 func (t *Theme) ContextMenu(c *n.Context, s *ContextMenuState, trigger n.Element, actions []ContextMenuAction) string {
 	return t.contextMenu(c, s, trigger, func(bool) []ContextMenuAction { return actions }, true, nil)
 }
@@ -272,7 +278,6 @@ func (t *Theme) contextMenu(c *n.Context, s *ContextMenuState, trigger n.Element
 			s.originX, s.originY = trigger.LocalToWindow(s.pointerX, s.pointerY)
 		}
 		s.start(c, s.keyboard)
-		s.highlight = menuHighlight{}
 	}
 	var anchor, shadow n.Element
 	if s.Open && (s.button || !s.keyboard) {
@@ -303,8 +308,6 @@ func (t *Theme) contextMenu(c *n.Context, s *ContextMenuState, trigger n.Element
 		}
 		s.measure(c, panel.Bounds(), s.originX, s.originY)
 		s.actions = append(s.actions[:0], actions...)
-		highlight := n.Box(c).Key("context-menu-highlight").Absolute().IgnoreInput(true).AccessHidden(true)
-		t.drawMenuHighlight(highlight, s.highlight)
 		if header != nil {
 			header()
 			t.contextSeparator(c)
@@ -345,22 +348,13 @@ func (t *Theme) contextMenu(c *n.Context, s *ContextMenuState, trigger n.Element
 			if len(action.Children) > 0 {
 				item := m.SubmenuItem()
 				t.contextItem(c, item, action)
-				if !action.Disabled && item.Highlighted() {
-					s.highlight.follow(c, panel, item, action.Destructive)
-				}
 				item.Children(func() { n.Icon(c, icons.Get("ArrowRight01Icon", false)).Size(14, 14) })
 				m.Submenu(item, func(panel n.Element) {
 					panel.Width(224).Padding(6).Radius(14).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("popover")).TextColor(t.Tokens.Color("popover-foreground"))
 					t.Tokens.Elevate(panel, "context-menu")
-					layer := n.Box(c).Key(action.ID).Absolute().IgnoreInput(true).AccessHidden(true)
-					highlight := n.Local(layer, "context-menu-highlight", func() menuHighlight { return menuHighlight{} })
-					t.drawMenuHighlight(layer, *highlight)
 					for _, child := range action.Children {
 						entry := m.Item()
 						t.contextItem(c, entry, child)
-						if !child.Disabled && entry.Highlighted() {
-							highlight.follow(c, panel, entry, child.Destructive)
-						}
 						if entry.Clicked() {
 							chosen = child.ID
 						}
@@ -370,9 +364,6 @@ func (t *Theme) contextMenu(c *n.Context, s *ContextMenuState, trigger n.Element
 			}
 			item := m.Item()
 			t.contextItem(c, item, action)
-			if !action.Disabled && item.Highlighted() {
-				s.highlight.follow(c, panel, item, action.Destructive)
-			}
 			if item.Clicked() {
 				chosen = action.ID
 			}

@@ -395,6 +395,8 @@ func (s *SQLiteStorage) SaveWorkspaceSessions(sessions []*c.WorkspaceSession) er
 func (s *SQLiteStorage) pruneClosedEmptyChatThreads(workspaceID string) error {
 	_, err := s.conn.ExecContext(context.Background(), `DELETE FROM chat_threads
  WHERE workspace_id = ? AND json_extract(snapshot_json, '$.messageCount') = 0
+ AND COALESCE(json_extract(snapshot_json, '$.draft'), '') = ''
+ AND COALESCE(json_array_length(snapshot_json, '$.draftDocument.pastedTexts'), 0) = 0
  AND json_extract(snapshot_json, '$.archivedAt') IS NULL
  AND json_extract(snapshot_json, '$.archiveOperation') IS NULL
  AND json_extract(snapshot_json, '$.activeTurnId') IS NULL

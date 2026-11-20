@@ -40,6 +40,8 @@ func ParseWorkspaceTab(data []byte) (WorkspaceTab, error) {
 		return ParseGitDiffTab(data)
 	case "chat":
 		tab = &ChatTab{WorkspaceTabBase: o.tabBase("chat", true), WorkspaceID: o.text("workspaceId", 1, -1), ThreadID: o.text("threadId", 1, -1)}
+	case "pasted-text":
+		tab = &PastedTextTab{WorkspaceTabBase: o.tabBase("pasted-text", true), WorkspaceID: o.text("workspaceId", 1, -1), ThreadID: o.text("threadId", 1, -1), PasteID: o.text("pasteId", 1, -1)}
 	case "subagent":
 		tab = &SubagentTab{WorkspaceTabBase: o.tabBase("subagent", true), WorkspaceID: o.text("workspaceId", 1, -1), ParentThreadID: o.text("parentThreadId", 1, -1), AgentID: o.text("agentId", 1, -1)}
 	case "simulator":

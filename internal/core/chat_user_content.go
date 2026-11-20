@@ -5,7 +5,16 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
+
+// MaxChatMessageChars limits a submitted body, measured in Unicode code points.
+const MaxChatMessageChars = 256 * 1024
+
+// ChatMessageTooLong counts the submitted body, excluding surrounding whitespace.
+func ChatMessageTooLong(body string) bool {
+	return len(body) > MaxChatMessageChars && utf8.RuneCountInString(strings.TrimSpace(body)) > MaxChatMessageChars
+}
 
 var userAttachmentEntry = regexp.MustCompile(`^## ([^\n]+): (/[^\n]+)(?:\nImage attachment: (true|false))?$`)
 var userAttachmentSeparator = regexp.MustCompile(`\n\n## `)

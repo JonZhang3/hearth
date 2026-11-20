@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -122,6 +123,10 @@ func discoverProviderSkills(ctx context.Context, cfg c.ProviderInstanceConfig, h
 	if err != nil {
 		return nil, err
 	}
+	return discoverSkillsInEnvironment(ctx, cfg, home, cwd, source, env, force, project)
+}
+
+func discoverSkillsInEnvironment(ctx context.Context, cfg c.ProviderInstanceConfig, home, cwd string, source, env map[string]string, force, project bool) ([]discoveredSkill, error) {
 	userHome := env["HOME"]
 	if userHome == "" {
 		userHome = home
@@ -132,13 +137,8 @@ func discoverProviderSkills(ctx context.Context, cfg c.ProviderInstanceConfig, h
 	case "codex":
 		return discoverCodexSkills(ctx, cfg, cwd, env, force, project)
 	case "pi":
-		agentDir := env["PI_CODING_AGENT_DIR"]
-		if cfg.AgentDir != nil && *cfg.AgentDir != "" {
-			agentDir = ExpandProviderHome(*cfg.AgentDir, home, home)
-		}
-		if agentDir != "" {
-			env["PI_CODING_AGENT_DIR"] = agentDir
-		}
+		env = maps.Clone(env)
+		env["PI_CODING_AGENT_DIR"] = providerPiAgentDir(cfg, home, cwd)
 		return discoverPiSkills(ctx, cfg, cwd, env, project)
 	case "claude":
 		dir := env["CLAUDE_CONFIG_DIR"]

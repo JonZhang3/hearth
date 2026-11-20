@@ -14,10 +14,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/JonZhang3/hearth/apps/desktop-native/internal/app"
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/fileicons"
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/icons"
 	u "github.com/JonZhang3/hearth/apps/desktop-native/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/JonZhang3/hearth/internal/core"
 	"github.com/egoist/mygo"
 	n "github.com/egoist/mygo/ui"
 )
@@ -49,24 +51,74 @@ func chatAttachmentType(item c.ChatAttachment) string {
 	return "FILE"
 }
 
-func (d *desktop) chatAttachments(ctx *n.Context, view *chatView, thread, content string, raw json.RawMessage, draft, editable bool, fallback ...string) {
-	var doc struct {
-		Images, Files []c.ChatAttachment
-		Contexts      []c.ChatFileContext
+type composerAttachmentStrip struct {
+	Images, Files              []c.ChatAttachment
+	PastedTexts                []composerPaste
+	Contexts                   []c.ChatFileContext
+	hasContext, hasAttachments bool
+}
+
+func parseAttachmentStrip(content string, raw json.RawMessage) composerAttachmentStrip {
+	var doc composerAttachmentStrip
+	if len(raw) == 0 {
+		return doc
 	}
-	if len(raw) > 0 {
-		_ = json.Unmarshal(raw, &doc)
+	_ = json.Unmarshal(raw, &doc)
+	doc.hasContext = slices.ContainsFunc(doc.Contexts, func(item c.ChatFileContext) bool { return item.Kind == "file" || item.Kind == "browser" })
+	doc.hasAttachments = len(doc.Images)+len(doc.Files) > 0
+	for i, paste := range doc.PastedTexts {
+		doc.PastedTexts[i].preview = pastePreview(paste.Text)
+		doc.hasAttachments = doc.hasAttachments || strings.TrimSpace(paste.Text) != ""
 	}
-	{
+	if len(doc.Contexts) > 0 {
 		inline := chatInlineContextIDs(content, raw)
-		contexts := doc.Contexts[:0]
-		for _, item := range doc.Contexts {
-			if !inline[item.ID] {
-				contexts = append(contexts, item)
+		doc.Contexts = slices.DeleteFunc(doc.Contexts, func(item c.ChatFileContext) bool { return inline[item.ID] })
+	}
+	return doc
+}
+
+// Keep decoded paste bodies and card previews across unrelated window rebuilds.
+type composerDraftPresentation struct {
+	owner                    *app.ChatDraftOwner
+	snapshot                 app.ChatDraftSnapshot
+	strip                    composerAttachmentStrip
+	workspaceBound, foldText bool
+	editorDocument           json.RawMessage
+}
+
+func (view *chatView) presentedDraft() composerDraftPresentation {
+	snapshot := view.draft.ViewSnapshot()
+	p := &view.presentation
+	changed := p.owner != view.draft || p.snapshot.DocumentGeneration != snapshot.DocumentGeneration
+	if changed {
+		p.owner = view.draft
+		p.strip = parseAttachmentStrip(snapshot.Text, snapshot.Document)
+		p.editorDocument = snapshot.Document
+		if len(p.strip.PastedTexts) != 0 {
+			p.editorDocument = withComposerPastes(snapshot.Document, nil)
+			if len(p.strip.Contexts) == 0 && !p.strip.hasContext {
+				// Compare against the same representation the rich editor exports,
+				// including on the first keystroke after a long paste.
+				p.editorDocument = core.ReadChatDocument(snapshot.Text, p.editorDocument).Encode()
 			}
 		}
-		doc.Contexts = contexts
+		p.workspaceBound = core.ChatDraftWorkspaceBound(p.editorDocument)
+	} else if p.strip.hasContext && p.snapshot.Text != snapshot.Text {
+		// Inline ranges (including legacy inferred ranges) depend on the text.
+		p.strip.Contexts = parseAttachmentStrip(snapshot.Text, p.editorDocument).Contexts
 	}
+	if changed || p.snapshot.Text != snapshot.Text {
+		p.foldText = core.ChatMessageTooLong(snapshot.Text) && len(p.strip.PastedTexts) == 0 && len(core.ReadChatDocument(snapshot.Text, p.editorDocument).Inline) == 0
+	}
+	p.snapshot = snapshot
+	return view.presentation
+}
+
+func (d *desktop) chatAttachments(ctx *n.Context, view *chatView, thread, content string, raw json.RawMessage, draft, editable bool, fallback ...string) {
+	d.renderChatAttachments(ctx, view, thread, parseAttachmentStrip(content, raw), draft, editable, fallback...)
+}
+
+func (d *desktop) renderChatAttachments(ctx *n.Context, view *chatView, thread string, doc composerAttachmentStrip, draft, editable bool, fallback ...string) {
 	known := map[string]bool{}
 	annotationImages := map[string]bool{}
 	for _, item := range doc.Contexts {
@@ -87,7 +139,7 @@ func (d *desktop) chatAttachments(ctx *n.Context, view *chatView, thread, conten
 			names = append(names, name)
 		}
 	}
-	if len(doc.Images)+len(doc.Files)+len(doc.Contexts)+len(names) == 0 {
+	if len(doc.Images)+len(doc.Files)+len(doc.Contexts)+len(names)+len(doc.PastedTexts) == 0 {
 		return
 	}
 	strip := n.ScrollHorizontal(ctx).Gap(8).MinWidth(0)
@@ -97,6 +149,9 @@ func (d *desktop) chatAttachments(ctx *n.Context, view *chatView, thread, conten
 		strip.MaxWidthPercent(82).Padding(0, 0, 2, 0).AlignItems(n.End)
 	}
 	strip.Children(func() {
+		for _, paste := range doc.PastedTexts {
+			d.composerPasteCard(ctx.Key(paste.ID), view, paste, draft && editable)
+		}
 		for _, name := range names {
 			t := d.theme
 			n.Row(ctx.Key(name)).Height(48).MaxWidth(256).Radius(10).Padding(0, 10).Gap(8).AlignItems(n.Center).
