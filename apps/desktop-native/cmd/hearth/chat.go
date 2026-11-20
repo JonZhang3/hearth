@@ -185,7 +185,7 @@ func (d *desktop) recoverChatSubmission(view *chatView, submission c.ChatCompose
 	view.recovering = true
 	draft := view.draft.Snapshot()
 	retain := draft.Dirty || strings.TrimSpace(draft.Text) != ""
-	go func() {
+	d.runCloseWork(func() {
 		snapshot, err := d.client.RestoreChatSubmission(context.Background(), submission.ThreadID, submission.CommandID, draft.Revision, retain)
 		mygo.RunOnMain(func() {
 			view.recovering = false
@@ -199,7 +199,7 @@ func (d *desktop) recoverChatSubmission(view *chatView, submission c.ChatCompose
 			}
 			d.window.Invalidate()
 		})
-	}()
+	})
 }
 func (d *desktop) loadChat(id string, view *chatView) {
 	if view.loading {
@@ -325,7 +325,7 @@ func (d *desktop) moveEmptyChat(tab *c.ChatTab, view *chatView, id string) {
 	d.movingChatWorkspaces = map[string]bool{tab.WorkspaceID: true, id: true}
 	current := d.beginWorkspaceNavigation()
 	view.movingWorkspace = true
-	go func() {
+	d.runCloseWork(func() {
 		ctx := context.Background()
 		err := view.draft.Flush(ctx)
 		var result *c.ChatEmptyTabMoveResult
@@ -355,7 +355,7 @@ func (d *desktop) moveEmptyChat(tab *c.ChatTab, view *chatView, id string) {
 			}
 			d.window.Invalidate()
 		})
-	}()
+	})
 }
 
 func (d *desktop) finishChatMoveNavigation(current func() bool, previousTarget *c.WorkspaceSession, result *c.ChatEmptyTabMoveResult, data *app.ActivatedProjects) {
@@ -646,16 +646,20 @@ func (d *desktop) flushChat(view *chatView) {
 		return
 	}
 	view.saving = true
-	go func() {
+	d.runCloseWork(func() {
 		err := view.draft.Flush(context.Background())
 		mygo.RunOnMain(func() {
 			view.saving = false
 			view.failure = err
+			if err != nil && d.quitRequest != nil {
+				d.cancelApplicationClose(err)
+				d.failure = d.tr.UserError(err, "userErrors.chat")
+			}
 			if d.window != nil {
 				d.window.Invalidate()
 			}
 		})
-	}()
+	})
 }
 func (d *desktop) sendChat(view *chatView) {
 	if view.draft == nil || composerSubmitBlocked(view) || strings.TrimSpace(view.input) == "" && !hasComposerContext(view) && !hasComposerAttachments(view.draft.Snapshot().Document) {
@@ -670,7 +674,7 @@ func (d *desktop) sendChat(view *chatView) {
 	view.failure = nil
 	generation := view.draft.HoldSubmission()
 	threadID := view.snapshot.Thread.ID
-	go func() {
+	d.runCloseWork(func() {
 		err := view.draft.Flush(context.Background())
 		var accepted bool
 		var fresh *c.ChatThreadSnapshot
@@ -707,7 +711,7 @@ func (d *desktop) sendChat(view *chatView) {
 				d.window.Invalidate()
 			}
 		})
-	}()
+	})
 }
 
 func (d *desktop) flushChatsBeforeClose() bool {
@@ -716,9 +720,6 @@ func (d *desktop) flushChatsBeforeClose() bool {
 	}
 	owners := []*app.ChatDraftOwner{}
 	for _, view := range d.chat.views {
-		if view.sending {
-			return true
-		}
 		if view.saveTimer != nil {
 			view.saveTimer.Stop()
 		}
@@ -738,15 +739,12 @@ func (d *desktop) flushChatsBeforeClose() bool {
 		mygo.RunOnMain(func() {
 			d.chat.closing = false
 			if failure != nil {
-				if d.updates.owner != nil {
-					d.updates.requested = false
-					d.updates.owner.AbortInstall(failure)
-				}
+				d.cancelApplicationClose(failure)
 				d.failure = d.tr.UserError(failure, "userErrors.chat")
 				d.window.Invalidate()
 				return
 			}
-			d.window.Close()
+			d.resumeApplicationClose()
 		})
 	}()
 	return true

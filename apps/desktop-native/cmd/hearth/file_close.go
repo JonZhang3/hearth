@@ -179,6 +179,7 @@ func (d *desktop) inspectFilesBeforeClose() bool {
 			ids = append(ids, workspace.ID)
 		}
 	}
+	request := d.quitRequest
 	s.pending, s.application = true, true
 	go func() {
 		refs := []*c.FileTab{}
@@ -197,20 +198,27 @@ func (d *desktop) inspectFilesBeforeClose() bool {
 		}
 		mygo.RunOnMain(func() {
 			s.pending = false
+			if d.quitRequest != request {
+				d.resumeApplicationClose()
+				return
+			}
 			if failure != nil {
+				d.cancelApplicationClose(failure)
 				d.failure = d.tr.UserError(failure, "userErrors.files")
 			} else if len(refs) == 0 {
 				s.approved = true
-				d.window.Close()
+				d.resumeApplicationClose()
 			} else {
 				s.files, s.open = refs, true
+				d.window.Show()
+				d.window.Focus()
 			}
 			d.window.Invalidate()
 		})
 	}()
 	return true
 }
-func (d *desktop) fileCloseDialog(ctx *n.Context) {
+func (d *desktop) advanceFileClose() {
 	s := &d.fileClose
 	if s.waiting {
 		ready := true
@@ -228,21 +236,40 @@ func (d *desktop) fileCloseDialog(ctx *n.Context) {
 	}
 	if s.finishing && !d.workspaceWriting && len(d.workspaceWrites) == 0 && !d.pendingFileDrafts() {
 		s.finishing = false
-		if s.application {
+		if s.application && d.quitRequest != nil {
 			s.approved = true
-			d.window.Close()
+			d.resumeApplicationClose()
 		}
 	}
+}
+
+func (d *desktop) fileCloseDialog(ctx *n.Context) {
+	s := &d.fileClose
 	t, tr := d.theme, d.tr
 	description := tr.WorkspaceUnsavedTabDescription()
 	if s.application {
 		description = tr.WorkspaceUnsavedApplicationDescription()
 	}
-	t.DialogContent(ctx, &s.dialog, &s.open, u.DialogOptions{Title: tr.WorkspaceUnsavedTitle(), Description: description, CloseLabel: tr.CommonClose(), AllowDismiss: func(u.DialogDismissReason) bool { return !s.pending }}, func(n.Element) {
+	t.DialogContent(ctx, &s.dialog, &s.open, u.DialogOptions{Title: tr.WorkspaceUnsavedTitle(), Description: description, CloseLabel: tr.CommonClose(), AllowDismiss: func(u.DialogDismissReason) bool {
+		if s.pending {
+			return false
+		}
+		if s.application {
+			d.cancelApplicationClose(nil)
+		} else {
+			d.resumeApplicationClose()
+		}
+		return true
+	}}, func(n.Element) {
 		t.DialogHeader(ctx).Children(func() { t.DialogTitle(ctx, tr.WorkspaceUnsavedTitle()); t.DialogDescription(ctx, description) })
 		t.DialogFooter(ctx).Children(func() {
 			if t.Button(ctx, u.ButtonOptions{Label: tr.CommonCancel(), Variant: u.ButtonOutline, Disabled: s.pending}).Clicked() {
 				s.open = false
+				if s.application {
+					d.cancelApplicationClose(nil)
+				} else {
+					d.resumeApplicationClose()
+				}
 			}
 			if t.Button(ctx, u.ButtonOptions{Label: tr.WorkspaceDiscard(), Variant: u.ButtonDestructive, Disabled: s.pending}).Clicked() {
 				d.confirmFileClose(false)
@@ -292,6 +319,9 @@ func (d *desktop) confirmFileClose(save bool) {
 				d.unlockFileClose(target)
 			}
 			state.open = false
+			if application {
+				d.cancelApplicationClose(fmt.Errorf("file changed on disk"))
+			}
 			d.toasts.Show(u.ToastError, d.tr.EditorSaveConflict(), u.ToastOptions{})
 			return
 		}
@@ -317,6 +347,7 @@ func (d *desktop) confirmFileClose(save bool) {
 	}
 	if len(refs) == 0 {
 		state.open, state.finishing = false, true
+		defer d.advanceFileClose()
 		for _, file := range state.files {
 			d.flushWorkspaceFileDrafts(file.WorkspaceID)
 		}
@@ -404,6 +435,7 @@ func (d *desktop) confirmFileClose(save bool) {
 				}
 			}
 			if failure != nil {
+				d.cancelApplicationClose(failure)
 				d.failure = d.tr.UserError(failure, "userErrors.files")
 				if conflictFile != nil {
 					d.failure = d.tr.EditorSaveConflict()
@@ -421,6 +453,7 @@ func (d *desktop) confirmFileClose(save bool) {
 				return
 			}
 			state.open, state.finishing = false, true
+			defer d.advanceFileClose()
 			drafts := make(map[string]map[string]bool)
 			for _, file := range refs {
 				if drafts[file.WorkspaceID] == nil {

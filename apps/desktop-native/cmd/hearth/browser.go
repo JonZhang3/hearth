@@ -149,7 +149,7 @@ func (d *desktop) browserView(tab *c.BrowserTab) *browserPage {
 }
 
 func (d *desktop) openBrowserGuest(key browserKey, page *browserPage, address string) {
-	if d.browser.guestStartupBlocked() || d.browser.closingTabs[key] || page.page != nil || address == blankBrowserPage || !validBrowserURL(address) {
+	if d.quitRequest != nil || d.browser.guestStartupBlocked() || d.browser.closingTabs[key] || page.page != nil || address == blankBrowserPage || !validBrowserURL(address) {
 		return
 	}
 	profile := page.tab.ProfileID
@@ -229,7 +229,7 @@ func (d *desktop) finishBrowserPreparation(root string, err error, start func(st
 	pending := func(key browserKey, page *browserPage) bool {
 		return !d.browser.closingTabs[key] && page.pendingAddress != "" && page.guestAddress() != "" && d.browserActive(key)
 	}
-	if err == nil && !d.browser.guestStartupBlocked() {
+	if err == nil && d.quitRequest == nil && !d.browser.guestStartupBlocked() {
 		for key, page := range d.browser.pages {
 			if pending(key, page) {
 				d.browser.engine, err = start(root)
@@ -242,7 +242,7 @@ func (d *desktop) finishBrowserPreparation(root string, err error, start func(st
 	if err != nil || d.browser.engine != nil {
 		d.browser.startupError = err
 	}
-	if d.browser.guestStartupBlocked() {
+	if d.quitRequest != nil || d.browser.guestStartupBlocked() {
 		return
 	}
 	if err != nil {
@@ -340,11 +340,7 @@ func (d *desktop) drainBrowser() bool {
 			d.closeBrowserGuest(page)
 		}
 	}
-	if d.browser.engine == nil || d.browser.engine.Drain() {
-		return true
-	}
-	d.retryBrowserWindowClose()
-	return false
+	return d.browser.engine == nil || d.browser.engine.Drain(d.resumeApplicationClose)
 }
 
 func (d *desktop) processBrowserEvents() {
@@ -1063,8 +1059,4 @@ func (d *desktop) browserRecent(ctx *n.Context, page *browserPage) {
 			})
 		})
 	})
-}
-
-func (d *desktop) retryBrowserWindowClose() {
-	time.AfterFunc(30*time.Millisecond, func() { mygo.RunOnMain(func() { d.window.Close() }) })
 }

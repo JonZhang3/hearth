@@ -13,7 +13,7 @@ import (
 
 // Refresh in the background so Git or an unmounted project does not delay startup.
 func (d *desktop) refreshProjects() {
-	if d.projectRefreshing {
+	if d.quitRequest != nil || d.projectRefreshing {
 		return
 	}
 	d.projectRefreshing = true

@@ -73,7 +73,7 @@ func (d *desktop) saveProviderSetting(key string, value any) {
 		return
 	}
 	s.saving, s.err = true, nil
-	go func() {
+	d.runCloseWork(func() {
 		saved, err := d.client.UpdateProviderApplicationSettings(context.Background(), c.ProviderApplicationSettingsPatch{key: payload})
 		mygo.RunOnMain(func() {
 			s.saving, s.err = false, err
@@ -82,7 +82,7 @@ func (d *desktop) saveProviderSetting(key string, value any) {
 			}
 			d.window.Invalidate()
 		})
-	}()
+	})
 }
 
 func (d *desktop) refreshProviderSettings(id string) {

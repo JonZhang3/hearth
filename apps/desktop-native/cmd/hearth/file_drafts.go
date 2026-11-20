@@ -71,7 +71,7 @@ func (d *desktop) writeFileDraft(v *fileView) {
 	input := v.draft
 	v.persisting = true
 	v.draftFailure = ""
-	go func() {
+	d.runCloseWork(func() {
 		ack, err := d.client.UpdateFileDraft(context.Background(), input)
 		mygo.RunOnMain(func() {
 			v.persisting = false
@@ -81,9 +81,9 @@ func (d *desktop) writeFileDraft(v *fileView) {
 			if err != nil {
 				v.draftFailure = d.tr.UserError(err, "userErrors.files")
 				d.toasts.Show(u.ToastError, v.draftFailure, u.ToastOptions{})
-				if d.explorer.closing {
+				if d.quitRequest != nil || d.explorer.closing {
 					d.explorer.closing = false
-					d.fileClose.approved = false
+					d.cancelApplicationClose(err)
 				}
 			} else {
 				v.savedDraftRevision = max(v.savedDraftRevision, uint64(ack.Revision))
@@ -93,11 +93,11 @@ func (d *desktop) writeFileDraft(v *fileView) {
 			}
 			if d.explorer.closing && !d.pendingFileDrafts() {
 				d.explorer.closing = false
-				d.window.Close()
+				d.resumeApplicationClose()
 			}
 			d.window.Invalidate()
 		})
-	}()
+	})
 }
 func (d *desktop) pendingFileDrafts() bool {
 	for _, v := range d.explorer.files {

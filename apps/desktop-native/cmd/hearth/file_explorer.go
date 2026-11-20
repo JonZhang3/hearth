@@ -515,7 +515,7 @@ func (d *desktop) submitExplorerEdit(v *explorerView) {
 		d.explorer.entryWrites++
 	}
 	input := c.FileRequest{WorkspaceID: v.workspace, ParentRelativePath: e.parent, RelativePath: e.original, Name: name, Kind: e.kind}
-	go func() {
+	d.runCloseWork(func() {
 		for _, done := range waits {
 			<-done
 		}
@@ -555,7 +555,7 @@ func (d *desktop) submitExplorerEdit(v *explorerView) {
 			}
 			d.window.Invalidate()
 		})
-	}()
+	})
 }
 func (d *desktop) renderFileExplorer(ctx *n.Context, v *explorerView) {
 	t, tr := d.theme, d.tr

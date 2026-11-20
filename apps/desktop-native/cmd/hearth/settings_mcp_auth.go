@@ -93,7 +93,7 @@ func (d *desktop) applyMcpAuthorization(id, action string) {
 	}
 	s.authPending[id] = true
 	before := s.authStates[id]
-	go func() {
+	d.runCloseWork(func() {
 		var result c.McpAuthorizationResult
 		err := d.mcpRequest("authorize", map[string]string{"managedId": id, "action": action}, &result)
 		mygo.RunOnMain(func() {
@@ -105,7 +105,7 @@ func (d *desktop) applyMcpAuthorization(id, action string) {
 			}
 			d.window.Invalidate()
 		})
-	}()
+	})
 }
 
 func (d *desktop) adoptMcp(e *mcpSettingsEditor) {
@@ -114,7 +114,7 @@ func (d *desktop) adoptMcp(e *mcpSettingsEditor) {
 	}
 	version, target := e.version, e.edit.Members[0]
 	e.saving, e.err = true, ""
-	go func() {
+	d.runCloseWork(func() {
 		var snapshot c.McpEditSnapshot
 		err := d.mcpRequest("adopt", map[string]string{"providerInstanceId": target.ProviderID, "name": target.Name}, &snapshot)
 		mygo.RunOnMain(func() {
@@ -132,7 +132,7 @@ func (d *desktop) adoptMcp(e *mcpSettingsEditor) {
 			}
 			d.window.Invalidate()
 		})
-	}()
+	})
 }
 
 func (d *desktop) exportMcp(e *mcpSettingsEditor) {
@@ -149,7 +149,7 @@ func (d *desktop) exportMcp(e *mcpSettingsEditor) {
 		results[id] = recorded
 	}
 	e.saving, e.err = true, ""
-	go func() {
+	d.runCloseWork(func() {
 		errText := ""
 		for _, member := range members {
 			if results[member.ProviderID] {
@@ -173,7 +173,7 @@ func (d *desktop) exportMcp(e *mcpSettingsEditor) {
 			}
 			d.window.Invalidate()
 		})
-	}()
+	})
 }
 
 func (e *mcpSettingsEditor) loadSnapshot(snapshot c.McpEditSnapshot) {

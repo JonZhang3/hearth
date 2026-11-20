@@ -453,3 +453,53 @@ func TestBrowserMountAfterDelayedSubmissionPreservesChatInput(t *testing.T) {
 		t.Fatalf("mounting the Browser intercepted text meant for Chat: %q", draft)
 	}
 }
+
+// An accepted quit waits for all acknowledged writes, including a write started
+// by another completion. A canceled attempt must not take over the next quit.
+func TestApplicationQuitWaitsForDependentWritesAndHonorsCancellation(t *testing.T) {
+	d := &desktop{}
+	first, second := d.beginCloseWork(), d.beginCloseWork()
+	request := func() {
+		t.Helper()
+		event := &mygo.CloseEvent{}
+		d.handleApplicationClose(event)
+		if !event.DefaultPrevented() {
+			t.Fatal("closed while a write was pending")
+		}
+	}
+	request()
+	original := d.quitRequest
+	request()
+	if original != d.quitRequest {
+		t.Fatal("repeated quit replaced the pending request")
+	}
+	first()
+	followup := d.beginCloseWork()
+	second()
+	exits := 0
+	finish := func() { exits++ }
+	if d.nextCloseAttempt(finish) != nil {
+		t.Fatal("quit skipped a dependent write")
+	}
+	followup()
+	stale := d.nextCloseAttempt(finish)
+	if stale == nil || d.nextCloseAttempt(finish) != nil {
+		t.Fatal("completion did not coalesce quit requests")
+	}
+	d.cancelApplicationClose(errors.New("draft could not be saved"))
+	retry := d.beginCloseWork()
+	request()
+	stale()
+	if exits != 0 {
+		t.Fatal("canceled quit closed a later session")
+	}
+	retry()
+	next := d.nextCloseAttempt(finish)
+	if next == nil {
+		t.Fatal("explicit retry stayed blocked")
+	}
+	next()
+	if exits != 1 {
+		t.Fatal("retry failed to resume the quit")
+	}
+}

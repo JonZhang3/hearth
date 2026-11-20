@@ -29,6 +29,8 @@ import (
 )
 
 type desktop struct {
+	quitRequest                     *desktopQuitRequest
+	closeOperations                 int
 	providerHistoryDialog           nativeProviderHistoryDialog
 	browser                         browserWorkspace
 	fileClose                       fileCloseState
@@ -261,12 +263,20 @@ func main() {
 }
 
 func (d *desktop) handleApplicationClose(e *mygo.CloseEvent) {
-	// Session writes from Browser autosave can also be pending before the
-	// close request. Wait for them after the other close guards pass.
-	otherWorkspaceWork := d.otherWorkspaceWritesInFlight > 0 || slices.ContainsFunc(d.workspaceWrites, func(write workspaceWrite) bool { return !write.browserSave })
-	if d.resourceUsage.action.busy || d.nonWorkspaceWorkPending() || otherWorkspaceWork || d.sidebarProviders.updating || d.explorer.autoSave.busy || len(d.explorer.mutations) > 0 || d.flushFilesBeforeClose() || d.inspectFilesBeforeClose() || d.flushChatsBeforeClose() {
+	if d.quitRequest == nil {
+		d.quitRequest = &desktopQuitRequest{}
+		if d.window != nil {
+			d.window.Invalidate()
+		}
+	}
+	if d.closeOperations > 0 || d.sourceControl.writes > 0 || d.resourceUsage.action.busy || d.explorer.autoSave.busy ||
+		d.otherWorkspaceWritesInFlight > 0 || slices.ContainsFunc(d.workspaceWrites, func(write workspaceWrite) bool { return !write.browserSave }) ||
+		len(d.explorer.mutations) > 0 || d.fileClose.open || d.fileClose.pending || d.fileClose.finishing || d.chat.closing || d.explorer.closing {
 		e.PreventDefault()
-		d.cancelApplicationClose(nil)
+		return
+	}
+	if d.flushFilesBeforeClose() || d.inspectFilesBeforeClose() || d.flushChatsBeforeClose() {
+		e.PreventDefault()
 		return
 	}
 	d.browser.quitRequested = true
@@ -279,12 +289,64 @@ func (d *desktop) handleApplicationClose(e *mygo.CloseEvent) {
 			view.window.Close()
 		}
 	}
+	d.quitRequest.approved = true
+}
+
+// A request is also the identity of any continuation posted to the UI thread.
+type desktopQuitRequest struct{ scheduled, approved bool }
+
+// Register before launching work. RunOnMain returns after the result and any
+// dependent writes have been applied, even when the window is hidden.
+func (d *desktop) runCloseWork(work func()) {
+	settled := d.beginCloseWork()
+	go func() {
+		defer mygo.RunOnMain(settled)
+		work()
+	}()
+}
+
+func (d *desktop) beginCloseWork() func() {
+	d.closeOperations++
+	return func() {
+		d.closeOperations--
+		d.advanceFileClose()
+		d.resumeApplicationClose()
+	}
+}
+
+func (d *desktop) resumeApplicationClose() {
+	if d.window == nil {
+		return
+	}
+	if next := d.nextCloseAttempt(d.window.Close); next != nil {
+		go mygo.RunOnMain(next)
+	}
+}
+
+// A canceled request cannot close a later window or take over a new request.
+func (d *desktop) nextCloseAttempt(closeWindow func()) func() {
+	request := d.quitRequest
+	if request == nil || request.scheduled || request.approved || d.closeOperations != 0 {
+		return nil
+	}
+	request.scheduled = true
+	return func() {
+		if d.quitRequest != request {
+			return
+		}
+		request.scheduled = false
+		if !request.approved && d.closeOperations == 0 {
+			closeWindow()
+		}
+	}
 }
 
 func (d *desktop) cancelApplicationClose(err error) {
-	if d.browser.quitRequested {
-		d.fileClose.approved = false
+	d.quitRequest = nil
+	if d.window != nil {
+		d.window.Invalidate()
 	}
+	d.fileClose.approved = false
 	d.browser.quitRequested = false
 	if !d.chat.closing && d.updates.owner != nil {
 		d.updates.requested = false
@@ -400,7 +462,7 @@ func (d *desktop) add(path, mode string) {
 	d.projectAdding = true
 	d.failure = ""
 	current := d.beginProjectNavigation()
-	go func() {
+	d.runCloseWork(func() {
 		ctx := context.Background()
 		result, data, err := d.owner.AddWhileCurrent(ctx, c.ProjectAddInput{Path: path, Mode: mode}, current)
 		data = d.projectNavigationResult(ctx, current, data)
@@ -423,14 +485,14 @@ func (d *desktop) add(path, mode string) {
 			}
 			d.window.Invalidate()
 		})
-	}()
+	})
 }
 func (d *desktop) choose() {
 	if d.projectAddBlocked() {
 		return
 	}
 	d.projectAdding = true
-	go func() {
+	d.runCloseWork(func() {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: d.window, Title: d.tr.ProjectAddSelectDirectory(), Directory: true})
 		mygo.RunOnMain(func() {
 			d.projectAdding = false
@@ -441,7 +503,7 @@ func (d *desktop) choose() {
 			}
 			d.window.Invalidate()
 		})
-	}()
+	})
 }
 func workspaceName(w c.Workspace) string {
 	if w.DisplayName != nil && *w.DisplayName != nil {
@@ -458,7 +520,7 @@ func (d *desktop) render(ctx *n.Context) {
 		d.runtimeRecoveryPending = false
 		d.recoverWorkspaceRuntime()
 	}
-	if !d.runtimeRecovering && !d.sidebarNavigating && !d.projectAdding && d.notifications.pendingChat.threadID != "" {
+	if d.quitRequest == nil && !d.runtimeRecovering && !d.sidebarNavigating && !d.projectAdding && d.notifications.pendingChat.threadID != "" {
 		target := d.notifications.pendingChat
 		d.notifications.pendingChat = chatNotificationTarget{}
 		d.openNotificationChat(target)
@@ -470,7 +532,7 @@ func (d *desktop) render(ctx *n.Context) {
 	t.Apply(ctx)
 	t.InputObserver = d.power.observeActivity
 	t.TransientOverlayProvider(ctx, func() {
-		if !d.quickOpen.open && !d.palette && ctx.Shortcut(n.Super, n.KeyP) {
+		if d.quitRequest == nil && !d.quickOpen.open && !d.palette && ctx.Shortcut(n.Super, n.KeyP) {
 			d.openQuickOpen()
 		}
 		toggleSidebar := d.quickOpen.toggleSidebar
@@ -500,6 +562,13 @@ func (d *desktop) render(ctx *n.Context) {
 			}
 		})
 		d.explorerDialogs(ctx)
+		if d.quitRequest != nil && !d.fileClose.open {
+			n.Overlay(ctx, func() {
+				t.Modal(n.Box(ctx).Absolute().Fill().Center()).Children(func() {
+					n.Text(ctx, tr.CommonPleaseWait())
+				})
+			})
+		}
 		d.fileCloseDialog(ctx)
 		d.terminalCloseDialog(ctx)
 		d.sshAuthenticationDialog(ctx)

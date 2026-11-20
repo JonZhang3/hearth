@@ -480,7 +480,7 @@ func (d *desktop) deleteArchivedChats() {
 	for _, row := range rows {
 		ids = append(ids, row.Thread.ID)
 	}
-	go func() {
+	d.runCloseWork(func() {
 		var result c.ArchivedChatDeleteResult
 		err := d.client.Request(context.Background(), "chat.archived.delete", c.ArchivedChatDeleteInput{ThreadIDs: ids}, &result)
 		mygo.RunOnMain(func() {
@@ -510,5 +510,5 @@ func (d *desktop) deleteArchivedChats() {
 			}
 			d.window.Invalidate()
 		})
-	}()
+	})
 }

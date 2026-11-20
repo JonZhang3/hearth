@@ -69,7 +69,8 @@ func (p *Page) Close()                                         { p.close() }
 type Engine interface {
 	Open(window *mygo.Window, profile, url string, notify func(Event)) (*Page, error)
 	ReleasePrivateProfile(profile string)
-	Drain() bool
+	// Drain returns true when idle, or delivers ready once after the last guest closes.
+	Drain(ready func()) bool
 	Shutdown()
 }
 

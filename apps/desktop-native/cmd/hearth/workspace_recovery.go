@@ -23,7 +23,7 @@ func (d *desktop) recoverWorkspaceRuntime() {
 	}
 	preferred := d.data.Application.CurrentProjectID
 	projectBaseline, sidebarBaseline := slices.Clone(d.data.Projects), d.sidebarState
-	go func() {
+	d.runCloseWork(func() {
 		ctx := context.Background()
 		projects, projectErr := d.client.ListProjects(ctx)
 		var session *c.WorkspaceSession
@@ -93,7 +93,7 @@ func (d *desktop) recoverWorkspaceRuntime() {
 			d.refreshProjects()
 			d.window.Invalidate()
 		})
-	}()
+	})
 }
 
 func (d *desktop) applyRecoveredWorkspace(workspace string, selection, readVersion uint64, session *c.WorkspaceSession, fallback *app.ActivatedProjects) {

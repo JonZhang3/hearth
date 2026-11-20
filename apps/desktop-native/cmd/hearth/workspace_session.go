@@ -109,13 +109,17 @@ func (d *desktop) runWorkspaceWrite(write workspaceWrite) {
 		}
 		mygo.RunOnMain(func() {
 			if d.finishWorkspaceWrite(write, previous, saved, err) {
-				d.window.Close()
+				d.resumeApplicationClose()
 			}
 		})
 	}()
 }
 
 func (d *desktop) finishWorkspaceWrite(write workspaceWrite, previous, saved *c.WorkspaceSession, err error) (resumeClose bool) {
+	// A failed write can leave a draft owned by the window.
+	if err != nil && d.quitRequest != nil && !d.terminalShutdownDone && !d.terminalShutdownStarted {
+		d.cancelApplicationClose(err)
+	}
 	if err == nil && saved != nil {
 		d.publishWorkspaceSession(previous, saved)
 	}
@@ -136,10 +140,11 @@ func (d *desktop) finishWorkspaceWrite(write workspaceWrite, previous, saved *c.
 	}
 	d.workspaceWriting = len(d.workspaceInFlight) != 0
 	d.flushWorkspaceWrites()
+	d.advanceFileClose()
 	if d.window != nil {
 		d.window.Invalidate()
 	}
-	return d.browser.quitRequested && !d.workspaceWriting && len(d.workspaceWrites) == 0
+	return d.quitRequest != nil && !d.workspaceWriting && len(d.workspaceWrites) == 0
 }
 
 // publishWorkspaceSession records committed resources independently of navigation.

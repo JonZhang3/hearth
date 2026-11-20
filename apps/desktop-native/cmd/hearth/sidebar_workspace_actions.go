@@ -57,7 +57,7 @@ func (d *desktop) commitWorkspaceRename() {
 	if s.remoteHost != "" {
 		release = d.authorizeSSH([]string{s.remoteHost})
 	}
-	go func() {
+	d.runCloseWork(func() {
 		var result c.Workspace
 		err := d.client.Request(context.Background(), "workspace.update", input, &result)
 		mygo.RunOnMain(func() {
@@ -76,7 +76,7 @@ func (d *desktop) commitWorkspaceRename() {
 			}
 			d.window.Invalidate()
 		})
-	}()
+	})
 }
 
 func (d *desktop) workspaceHoverDetails(ctx *n.Context, state *u.HoverCardState, anchor n.Element, project c.ProjectWithWorkspaces, workspace c.Workspace, region string) {
@@ -340,7 +340,7 @@ func (d *desktop) commitSidebarWorkspaceRemoval(s *sidebarWorkspaceRemoval) {
 	if s.remoteHost != "" {
 		method, release = "workspace.detach", d.authorizeSSH([]string{s.remoteHost})
 	}
-	go func() {
+	d.runCloseWork(func() {
 		ctx := context.Background()
 		var result c.WorkspaceRemoveResult
 		err := d.client.Request(ctx, method, in, &result)
@@ -399,5 +399,5 @@ func (d *desktop) commitSidebarWorkspaceRemoval(s *sidebarWorkspaceRemoval) {
 			}
 			d.window.Invalidate()
 		})
-	}()
+	})
 }

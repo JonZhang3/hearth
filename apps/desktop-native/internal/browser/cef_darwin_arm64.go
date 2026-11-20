@@ -20,7 +20,8 @@ type cefEngine struct {
 	send           func(uintptr, Command, string, float64)
 	close          func(uintptr)
 	releasePrivate func(string)
-	drained        func() int32
+	awaitDrain     func() int32
+	onDrained      func()
 	shutdown       func()
 	next           uint64
 	listeners      map[uint64]func(Event)
@@ -69,9 +70,18 @@ func loadEngine() (*cefEngine, error) {
 	purego.RegisterLibFunc(&e.send, library, "hearth_cef_command")
 	purego.RegisterLibFunc(&e.close, library, "hearth_cef_close")
 	purego.RegisterLibFunc(&e.releasePrivate, library, "hearth_cef_release_private_profile")
-	purego.RegisterLibFunc(&e.drained, library, "hearth_cef_drained")
+	purego.RegisterLibFunc(&e.awaitDrain, library, "hearth_cef_await_drain")
 	purego.RegisterLibFunc(&e.shutdown, library, "hearth_cef_shutdown")
 	e.callback = purego.NewCallback(func(id uint64, kind EventKind, value *byte, a, b, c int32) {
+		// Page IDs start at one. Zero identifies the engine drain notification.
+		if id == 0 {
+			ready := e.onDrained
+			e.onDrained = nil
+			if ready != nil {
+				ready()
+			}
+			return
+		}
 		notify := e.listeners[id]
 		if notify == nil {
 			return
@@ -145,8 +155,13 @@ func (e *cefEngine) Open(window *mygo.Window, profile, url string, notify func(E
 	}, nil
 }
 
-func (e *cefEngine) Drain() bool {
-	return e.drained() != 0
+func (e *cefEngine) Drain(ready func()) bool {
+	if e.awaitDrain() != 0 {
+		e.onDrained = nil
+		return true
+	}
+	e.onDrained = ready
+	return false
 }
 
 func (e *cefEngine) ReleasePrivateProfile(profile string) {

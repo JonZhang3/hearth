@@ -241,7 +241,7 @@ func (d *desktop) finishTerminalsBeforeClose() bool {
 		err := d.client.Request(ctx, "nativeTerminal.shutdown", struct{}{}, nil)
 		mygo.RunOnMain(func() {
 			if d.completeTerminalShutdown(err) {
-				d.window.Close()
+				d.resumeApplicationClose()
 			}
 		})
 	}()

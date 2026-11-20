@@ -34,7 +34,7 @@ func (d *desktop) applyNextProviderConfig(id string, card *providerSettingsCard)
 	patch := card.pending[0]
 	card.pending = card.pending[1:]
 	card.saving, card.err = true, nil
-	go func() {
+	d.runCloseWork(func() {
 		entry, err := d.client.UpdateProviderSettings(context.Background(), patch)
 		mygo.RunOnMain(func() {
 			card.saving, card.err = false, err
@@ -52,7 +52,7 @@ func (d *desktop) applyNextProviderConfig(id string, card *providerSettingsCard)
 			d.applyNextProviderConfig(id, card)
 			d.window.Invalidate()
 		})
-	}()
+	})
 }
 
 type providerConfigField struct {
@@ -317,7 +317,7 @@ func (d *desktop) providerDeleteControl(ctx *n.Context, entry c.ProviderSettings
 			t.AlertDialogCancel(ctx, &card.deleteOpen, options, u.ButtonOptions{Label: tr.CommonCancel(), Disabled: card.deleting})
 			if t.AlertDialogAction(ctx, &card.deleteOpen, options, u.ButtonOptions{Label: tr.CommonDelete(), Variant: u.ButtonDestructive, Disabled: card.deleting || card.saving}, true).Clicked() {
 				card.deleting = true
-				go func() {
+				d.runCloseWork(func() {
 					result, err := d.client.DeleteProviderSettings(context.Background(), entry.Config.InstanceID)
 					mygo.RunOnMain(func() {
 						card.deleting, card.err = false, err
@@ -328,7 +328,7 @@ func (d *desktop) providerDeleteControl(ctx *n.Context, entry c.ProviderSettings
 						}
 						d.window.Invalidate()
 					})
-				}()
+				})
 			}
 		})
 	})

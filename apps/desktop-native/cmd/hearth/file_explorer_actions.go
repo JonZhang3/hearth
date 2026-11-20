@@ -120,7 +120,7 @@ func (d *desktop) explorerAction(v *explorerView, entry *c.DirectoryEntry, actio
 		}
 		d.explorer.entryWrites++
 		input := c.FileRequest{WorkspaceID: v.workspace, SourceRelativePath: source.path, DestinationDirectoryRelativePath: p}
-		go func() {
+		d.runCloseWork(func() {
 			_, err := d.client.FileMutation(context.Background(), "files.copyEntry", input)
 			mygo.RunOnMain(func() {
 				d.explorer.entryWrites--
@@ -131,7 +131,7 @@ func (d *desktop) explorerAction(v *explorerView, entry *c.DirectoryEntry, actio
 				}
 				d.window.Invalidate()
 			})
-		}()
+		})
 		return
 	}
 	purpose := "open"
@@ -257,7 +257,7 @@ func (d *desktop) explorerTrashDialog(ctx *n.Context, v *explorerView) {
 					return
 				}
 				v.trashing = true
-				go func() {
+				d.runCloseWork(func() {
 					for _, done := range waits {
 						<-done
 					}
@@ -283,7 +283,7 @@ func (d *desktop) explorerTrashDialog(ctx *n.Context, v *explorerView) {
 						}
 						d.window.Invalidate()
 					})
-				}()
+				})
 			}
 		})
 	})
@@ -335,7 +335,7 @@ func (d *desktop) reserveExplorerMutation(workspace, p string) func() {
 	}
 	key := explorerMutation{workspace, p}
 	d.explorer.mutations[key] = true
-	return func() { delete(d.explorer.mutations, key) }
+	return func() { delete(d.explorer.mutations, key); d.resumeApplicationClose() }
 }
 
 // A rename or trash must not race an in-flight save to its old path.

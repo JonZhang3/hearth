@@ -32,6 +32,14 @@ bool pumping = false;
 bool pump_again = false;
 NSUInteger open_browsers = 0;
 NSTimer* pump_timer;
+bool awaiting_drain = false;
+
+void NotifyDrained() {
+  if (awaiting_drain && open_browsers == 0 && !pumping) {
+    awaiting_drain = false;
+    emit(0, 0, "", 0, 0, 0);
+  }
+}
 
 void SchedulePump(int64_t delay);
 bool RouteGuestShortcut(NSEvent* event);
@@ -49,6 +57,7 @@ void Pump() {
     SchedulePump(pump_again ? 0 : 33);
     pump_again = false;
   }
+  NotifyDrained();
 }
 
 void SchedulePump(int64_t delay) {
@@ -192,6 +201,7 @@ class Client final : public CefClient,
     browser = nullptr;
     --open_browsers;
     if (!closing) Notify(7);
+    NotifyDrained();
   }
   void OnLoadingStateChange(CefRefPtr<CefBrowser>, bool loading, bool back, bool forward) override {
     Notify(1, {}, loading, back, forward);
@@ -513,10 +523,13 @@ void hearth_cef_close(uintptr_t value) {
   client->Release();
 }
 
-int hearth_cef_drained() { return open_browsers == 0 && !pumping; }
+int hearth_cef_await_drain() {
+  awaiting_drain = open_browsers != 0 || pumping;
+  return !awaiting_drain;
+}
 
 void hearth_cef_shutdown() {
-  if (!initialized || !hearth_cef_drained()) return;
+  if (!initialized || open_browsers != 0 || pumping) return;
   initialized = false;
   [pump_timer invalidate];
   pump_timer = nil;

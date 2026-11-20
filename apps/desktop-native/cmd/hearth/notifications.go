@@ -391,6 +391,9 @@ func (d *desktop) chatNotificationCopy(event app.ChatNotificationTransition) (st
 }
 
 func (d *desktop) openNotificationChat(target chatNotificationTarget) {
+	if d.quitRequest != nil {
+		return
+	}
 	if d.runtimeRecovering || d.sidebarNavigating || d.projectAdding {
 		d.notifications.pendingChat = target
 		if d.window != nil {
@@ -416,7 +419,7 @@ func (d *desktop) openExistingChat(threadID, workspaceID, openMode string) {
 		d.openChatInWorkspace(threadID, workspaceID, openMode, current, false)
 		return
 	}
-	go func() {
+	d.runCloseWork(func() {
 		snapshot, err := d.client.ReadChat(context.Background(), threadID)
 		mygo.RunOnMain(func() {
 			if !current() {
@@ -430,7 +433,7 @@ func (d *desktop) openExistingChat(threadID, workspaceID, openMode string) {
 				d.window.Invalidate()
 			}
 		})
-	}()
+	})
 }
 
 func (d *desktop) finishUnresolvedNotificationNavigation(current func() bool, err error) {

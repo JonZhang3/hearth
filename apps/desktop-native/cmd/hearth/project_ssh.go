@@ -166,7 +166,7 @@ func (d *desktop) bindSSHProject(s *sshProjectState) {
 	s.busy = true
 	s.failure = ""
 	release := d.authorizeSSH([]string{s.target})
-	go func() {
+	d.runCloseWork(func() {
 		project, err := d.client.BindProjectHost(context.Background(), input)
 		mygo.RunOnMain(func() {
 			release()
@@ -184,7 +184,7 @@ func (d *desktop) bindSSHProject(s *sshProjectState) {
 			}
 			d.window.Invalidate()
 		})
-	}()
+	})
 }
 func (d *desktop) sshBindingOperation(s *sshProjectState, binding c.ProjectHostBinding, unbind bool) {
 	if s.busy || binding.Host.ConnectionProfileID == nil {
@@ -193,7 +193,7 @@ func (d *desktop) sshBindingOperation(s *sshProjectState, binding c.ProjectHostB
 	s.busy = true
 	s.failure = ""
 	release := d.authorizeSSH([]string{*binding.Host.ConnectionProfileID})
-	go func() {
+	d.runCloseWork(func() {
 		var project *c.ProjectWithWorkspaces
 		var err error
 		if unbind {
@@ -211,7 +211,7 @@ func (d *desktop) sshBindingOperation(s *sshProjectState, binding c.ProjectHostB
 			}
 			d.window.Invalidate()
 		})
-	}()
+	})
 }
 func (d *desktop) replaceSSHProject(s *sshProjectState, project c.ProjectWithWorkspaces) {
 	s.project = project

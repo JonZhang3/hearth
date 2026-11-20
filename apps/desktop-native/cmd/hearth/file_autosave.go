@@ -52,6 +52,14 @@ func (d *desktop) updateFileAutoSave() {
 			}
 		}
 	}
+	d.resumeDeferredNavigation()
+}
+
+func (d *desktop) resumeDeferredNavigation() {
+	s := &d.explorer.autoSave
+	if len(d.movingChatWorkspaces) != 0 {
+		return
+	}
 	if !s.busy && !d.runtimeRecovering && s.nextSidebarChat != nil {
 		item := s.nextSidebarChat
 		s.nextSidebarChat = nil
@@ -225,6 +233,8 @@ func (d *desktop) advanceFileSaveBatch() {
 func (d *desktop) finishFileSaveBatch() {
 	s := &d.explorer.autoSave
 	s.queue, s.busy = nil, false
+	d.resumeDeferredNavigation()
+	d.resumeApplicationClose()
 	d.window.Invalidate()
 }
 
@@ -284,7 +294,11 @@ func (d *desktop) installFileMenu() {
 		if item.Role != mygo.RoleFileMenu {
 			continue
 		}
-		d.explorer.autoSave.menu = &mygo.MenuItem{Label: d.tr.ShortcutsCommandsFileSaveAll(), Click: func(*mygo.MenuItem, *mygo.Window) { d.saveAllFiles() }}
+		d.explorer.autoSave.menu = &mygo.MenuItem{Label: d.tr.ShortcutsCommandsFileSaveAll(), Click: func(*mygo.MenuItem, *mygo.Window) {
+			if d.quitRequest == nil {
+				d.saveAllFiles()
+			}
+		}}
 		fileItems := d.resourceMenuShortcuts()
 		fileItems = append(fileItems, mygo.Separator(),
 			d.explorer.autoSave.menu,
@@ -317,7 +331,7 @@ func (d *desktop) resourceMenuShortcuts() []*mygo.MenuItem {
 		items = append(items, &mygo.MenuItem{
 			ID: string(command.ID), Label: label, Accelerator: command.Accelerator(),
 			Click: func(_ *mygo.MenuItem, window *mygo.Window) {
-				if window == d.window {
+				if d.quitRequest == nil && window == d.window {
 					d.runResourceShortcut(command.ID)
 				}
 			},

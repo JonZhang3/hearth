@@ -275,7 +275,7 @@ func (d *desktop) commitWorkspaceCreate(s *sidebarWorkspaceCreate) {
 	release := d.authorizeSSH(workspaceCreateHosts(s.bindings, s.binding))
 	s.busy, s.err = true, nil
 	current := d.beginWorkspaceCreationNavigation()
-	go func() {
+	d.runCloseWork(func() {
 		var result c.WorkspaceCreateResult
 		err := d.client.Request(context.Background(), "workspace.create", input, &result)
 		mygo.RunOnMain(func() {
@@ -283,7 +283,7 @@ func (d *desktop) commitWorkspaceCreate(s *sidebarWorkspaceCreate) {
 			d.finishWorkspaceCreate(s, current, result, err)
 			d.window.Invalidate()
 		})
-	}()
+	})
 }
 
 func (d *desktop) beginWorkspaceCreationNavigation() func() bool {

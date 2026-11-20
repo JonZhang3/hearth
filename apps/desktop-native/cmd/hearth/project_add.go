@@ -161,7 +161,7 @@ func (d *desktop) submitProject(s *projectAddState) {
 			})
 		})
 	}
-	go func() {
+	d.runCloseWork(func() {
 		defer stop()
 		ctx := context.Background()
 		var project *c.ProjectWithWorkspaces
@@ -196,7 +196,7 @@ func (d *desktop) submitProject(s *projectAddState) {
 			}
 			d.window.Invalidate()
 		})
-	}()
+	})
 }
 
 func (d *desktop) projectPalette(ctx *n.Context) {

@@ -258,7 +258,7 @@ func (d *desktop) mutateSidebar(target c.SidebarTarget, run func() (*c.SidebarSt
 	}
 	d.projectMenu.ordering = true
 	d.failure = ""
-	go func() {
+	d.runCloseWork(func() {
 		state, err := run()
 		if err == nil {
 			state, err = d.client.GetSidebarState(context.Background())
@@ -277,7 +277,7 @@ func (d *desktop) mutateSidebar(target c.SidebarTarget, run func() (*c.SidebarSt
 			}
 			d.window.Invalidate()
 		})
-	}()
+	})
 }
 func (d *desktop) projectDialogs(ctx *n.Context) {
 	s, t, tr := &d.projectMenu, d.theme, d.tr
@@ -316,7 +316,7 @@ func (d *desktop) saveProject() {
 	input := c.ProjectUpdateInput{ProjectID: s.editID, Name: strings.TrimSpace(s.name), IconPreference: &icon}
 	s.editBusy = true
 	d.failure = ""
-	go func() {
+	d.runCloseWork(func() {
 		updated, err := d.client.UpdateProject(context.Background(), input)
 		mygo.RunOnMain(func() {
 			s.editBusy = false
@@ -333,7 +333,7 @@ func (d *desktop) saveProject() {
 			}
 			d.window.Invalidate()
 		})
-	}()
+	})
 }
 
 func (d *desktop) projectMutationPending(id string) bool {

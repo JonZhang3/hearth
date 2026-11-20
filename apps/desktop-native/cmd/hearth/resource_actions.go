@@ -227,6 +227,7 @@ func (d *desktop) terminateResourceTerminals() {
 func (d *desktop) finishResourceAction(err error, tone u.ToastType, message string) {
 	a := &d.resourceUsage.action
 	a.busy = false
+	defer d.resumeApplicationClose()
 	if err != nil {
 		label := d.tr.ResourcesActionsFailed()
 		var failure *c.RuntimeError

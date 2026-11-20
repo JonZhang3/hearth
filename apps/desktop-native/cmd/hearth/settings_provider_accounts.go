@@ -216,14 +216,14 @@ func (d *desktop) providerAccountChoice(ctx *n.Context, row *providerAccountRow,
 
 func (d *desktop) mutateProviderAccount(row *providerAccountRow, action func(context.Context) (*c.ProviderAccountState, error)) {
 	row.busy, row.err = true, nil
-	go func() {
+	d.runCloseWork(func() {
 		state, err := action(context.Background())
 		mygo.RunOnMain(func() {
 			row.busy, row.err = false, err
 			d.applyProviderAccount(state)
 			d.window.Invalidate()
 		})
-	}()
+	})
 }
 
 type providerAccountLoginTimeout struct{}

@@ -158,7 +158,7 @@ func (d *desktop) beginSourceWrite(s *sourceWorkspace) func() {
 	// Track requests through result delivery, even if their Workspace view
 	// disappears or a commit callback immediately starts a push.
 	d.sourceControl.writes++
-	return func() { d.sourceControl.writes-- }
+	return func() { d.sourceControl.writes--; d.resumeApplicationClose() }
 }
 
 func (d *desktop) runSourceAction(s *sourceWorkspace, method string, in c.SourceControlRequest, fromCommit bool, done func(error)) bool {

@@ -75,7 +75,7 @@ func (d *desktop) removeProject(s *projectRemovalState) {
 	release := d.authorizeSSH(projectSSHHosts(s.project))
 	before := *d.data.Application
 	readVersion := d.workspacePublicationVersion
-	go func() {
+	d.runCloseWork(func() {
 		next, err := d.client.RemoveProject(context.Background(), s.project.Project.ID)
 		var activated *app.ActivatedProjects
 		var sidebar *c.SidebarState
@@ -121,7 +121,7 @@ func (d *desktop) removeProject(s *projectRemovalState) {
 			}
 			d.window.Invalidate()
 		})
-	}()
+	})
 }
 
 func (d *desktop) projectRemovalBlocked(s *projectRemovalState) bool {

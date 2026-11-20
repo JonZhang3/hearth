@@ -323,7 +323,7 @@ func (d *desktop) mcpToggle(ctx *n.Context, member mcpRowMember) {
 		}
 		s.toggling[id] = true
 		s.inventoryRevision++
-		go func(enabled bool) {
+		d.runCloseWork(func() {
 			var result c.McpInventory
 			err := d.mcpRequest("setEnabled", map[string]any{"providerInstanceId": id, "name": name, "enabled": enabled}, &result)
 			mygo.RunOnMain(func() {
@@ -340,7 +340,7 @@ func (d *desktop) mcpToggle(ctx *n.Context, member mcpRowMember) {
 				}
 				d.window.Invalidate()
 			})
-		}(enabled)
+		})
 	}
 	d.theme.Tooltip(ctx, control, tip)
 }

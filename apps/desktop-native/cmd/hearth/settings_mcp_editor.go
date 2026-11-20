@@ -565,7 +565,7 @@ func (d *desktop) submitMcpEditor(ctx *n.Context, remove bool) {
 				input["oauthClient"] = c.McpOAuthClient{ClientID: e.clientID, ClientSecret: e.clientSecret, Scope: e.scope}
 			}
 		}
-		go func() {
+		d.runCloseWork(func() {
 			var result c.McpEditResult
 			err := d.mcpRequest(method, input, &result)
 			mygo.RunOnMain(func() {
@@ -593,7 +593,7 @@ func (d *desktop) submitMcpEditor(ctx *n.Context, remove bool) {
 				}
 				d.window.Invalidate()
 			})
-		}()
+		})
 		return
 	}
 	name, config, code := e.configuration()
@@ -624,7 +624,7 @@ func (d *desktop) submitMcpEditor(ctx *n.Context, remove bool) {
 	for id, value := range e.result {
 		previous[id] = value
 	}
-	go func() {
+	d.runCloseWork(func() {
 		results := map[string]string{}
 		complete := true
 		for _, id := range selected {
@@ -666,7 +666,7 @@ func (d *desktop) submitMcpEditor(ctx *n.Context, remove bool) {
 			}
 			d.window.Invalidate()
 		})
-	}()
+	})
 }
 
 func (e *mcpSettingsEditor) configuration() (string, c.McpConfig, string) {

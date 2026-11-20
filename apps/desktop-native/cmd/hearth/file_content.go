@@ -286,7 +286,7 @@ func (d *desktop) writeFile(tab *c.FileTab, v *fileView, baseline c.FileDiskBase
 	v.saveFailure = ""
 	content := v.content
 	id, relative := tab.WorkspaceID, tab.RelativePath
-	go func() {
+	d.runCloseWork(func() {
 		var response struct {
 			Status   string              `json:"status"`
 			Result   *c.FileReadResult   `json:"result"`
@@ -331,6 +331,9 @@ func (d *desktop) writeFile(tab *c.FileTab, v *fileView, baseline c.FileDiskBase
 					d.refreshFileFromDisk(tab, v)
 				}
 			}
+			if d.quitRequest != nil && (err != nil || response.Status == "conflict") {
+				d.cancelApplicationClose(err)
+			}
 			if v.saveFailure != "" {
 				d.toasts.Show(u.ToastError, v.saveFailure, u.ToastOptions{})
 			}
@@ -340,7 +343,7 @@ func (d *desktop) writeFile(tab *c.FileTab, v *fileView, baseline c.FileDiskBase
 			d.advanceFileSaveBatch()
 			d.window.Invalidate()
 		})
-	}()
+	})
 	return true
 }
 func (d *desktop) fileBinaryContent(ctx *n.Context, tab *c.FileTab, v *fileView) {

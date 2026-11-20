@@ -180,7 +180,7 @@ func (d *desktop) addProjectSSHHost(s *projectAddState) {
 		return
 	}
 	d.projectAdding, d.failure = true, ""
-	go func() {
+	d.runCloseWork(func() {
 		saved, err := d.client.AddSSHTarget(context.Background(), target)
 		mygo.RunOnMain(func() {
 			d.projectAdding = false
@@ -192,7 +192,7 @@ func (d *desktop) addProjectSSHHost(s *projectAddState) {
 			}
 			d.window.Invalidate()
 		})
-	}()
+	})
 }
 
 func (d *desktop) submitSSHProject(s *projectAddState, mode string) {
@@ -242,7 +242,7 @@ func (d *desktop) submitSSHProject(s *projectAddState, mode string) {
 			})
 		})
 	}
-	go func() {
+	d.runCloseWork(func() {
 		defer stop()
 		ctx := context.Background()
 		result := added
@@ -282,5 +282,5 @@ func (d *desktop) submitSSHProject(s *projectAddState, mode string) {
 			}
 			d.window.Invalidate()
 		})
-	}()
+	})
 }

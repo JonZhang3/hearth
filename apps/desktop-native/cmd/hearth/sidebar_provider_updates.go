@@ -248,7 +248,7 @@ func (d *desktop) maintainProviders(entries []c.ProviderSettingsEntry, action, m
 		return
 	}
 	s.updating = true
-	go func() {
+	d.runCloseWork(func() {
 		ctx := context.Background()
 		for _, entry := range entries {
 			method := preferredProviderMaintenanceMethod(entry, action)
@@ -312,5 +312,5 @@ func (d *desktop) maintainProviders(entries []c.ProviderSettingsEntry, action, m
 			d.loadSidebarProviderUpdates(context.Background())
 			d.window.Invalidate()
 		})
-	}()
+	})
 }
