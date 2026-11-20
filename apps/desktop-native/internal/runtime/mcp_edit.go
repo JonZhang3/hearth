@@ -34,7 +34,7 @@ func (s *McpSettings) operations(ctx context.Context) ([]mcpOperation, error) {
 		if err = rows.Scan(&raw); err != nil {
 			return nil, err
 		}
-		// Legacy state uses another shape; preserve it without interpreting or overwriting it.
+		// Only complete, decodable records can participate in operation recovery.
 		var operation mcpOperation
 		if json.Unmarshal([]byte(raw), &operation) == nil && operation.After != nil {
 			operations = append(operations, operation)

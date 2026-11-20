@@ -6340,6 +6340,9 @@ func (t Translator) UserErrorsArchiveBusy() string {
 func (t Translator) UserErrorsAttachment() string {
 	return catalog.Format(t.Locale, "userErrors.attachment", map[string]any{})
 }
+func (t Translator) UserErrorsAttachmentUnavailable() string {
+	return catalog.Format(t.Locale, "userErrors.attachmentUnavailable", map[string]any{})
+}
 func (t Translator) UserErrorsAuth() string {
 	return catalog.Format(t.Locale, "userErrors.auth", map[string]any{})
 }

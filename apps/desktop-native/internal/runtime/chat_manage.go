@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -216,8 +217,10 @@ func (s *ChatService) manage(ctx context.Context, input c.ChatManageInput, archi
 	}
 	if input.Action == "remove" {
 		for _, id := range removed {
-			s.storage.removeChatTurnEvidence(id)
-			_ = os.RemoveAll(s.chatAttachmentDirectory(id))
+			if data, openErr := os.OpenRoot(filepath.Dir(s.storage.path)); openErr == nil {
+				_ = data.RemoveAll(chatAttachmentPath(id))
+				_ = data.Close()
+			}
 			s.navigationCompletions.Delete(id)
 			if s.navigationRemove != nil {
 				s.navigationRemove(result.Thread.WorkspaceID, id)

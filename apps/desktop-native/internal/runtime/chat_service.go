@@ -512,10 +512,12 @@ func (service *ChatService) Handle(ctx context.Context, request c.Request) (any,
 }
 
 type chatWrite struct {
-	Messages   []c.ChatMessage
-	Activities []c.ChatActivity
-	CommandID  string
-	Original   *c.ChatSendInput
+	Messages       []c.ChatMessage
+	Activities     []c.ChatActivity
+	CommandID      string
+	Original       *c.ChatSendInput
+	EvidenceTurnID string
+	Evidence       []storedTurnEvidence
 }
 
 // mutateChat keeps event sequencing and all visible projections in one commit.
@@ -530,6 +532,11 @@ func (s *SQLiteStorage) mutateChat(id string, mutate func(*c.ChatThread, *chatWr
 		write := &chatWrite{}
 		if err = mutate(thread, write); err != nil {
 			return err
+		}
+		if write.EvidenceTurnID != "" {
+			if err := s.replaceTurnEvidenceLocked(id, write.EvidenceTurnID, write.Evidence); err != nil {
+				return err
+			}
 		}
 		for _, message := range write.Messages {
 			if message.ThreadID != id {
@@ -553,7 +560,7 @@ func (s *SQLiteStorage) mutateChat(id string, mutate func(*c.ChatThread, *chatWr
 			if activity.ThreadID != id {
 				return errors.New("activity Thread ownership mismatch")
 			}
-			raw, err := json.Marshal(activity)
+			raw, err := marshalChatActivity(activity)
 			if err != nil {
 				return err
 			}

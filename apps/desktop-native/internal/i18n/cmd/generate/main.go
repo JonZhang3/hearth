@@ -80,6 +80,14 @@ var restartTerminalPendingCopy = map[string]string{
 	"ja":    "起動中または停止が完了していないターミナルがあります。起動が完了するまで待つか、停止をやり直してからサービスを再起動してください。",
 }
 
+var chatAttachmentUnavailableCopy = map[string]string{
+	"en":    "A Chat attachment is unavailable. Remove it and attach the file again.",
+	"zh-CN": "有一个聊天附件无法读取。请移除该附件后重新添加。",
+	"zh-TW": "有一個聊天附件無法讀取。請移除該附件後重新加入。",
+	"zh-HK": "有一個聊天附件無法讀取。請移除該附件後重新加入。",
+	"ja":    "チャットの添付ファイルを読み込めません。添付を削除して、もう一度追加してください。",
+}
+
 func main() {
 	source := flag.String("source", "../../../desktop/src/i18n/locales", "Reference catalogs")
 	output := flag.String("out", "catalogs", "Generated catalogs")
@@ -129,6 +137,7 @@ func main() {
 		native["resources.memoryRss"] = resourceMemoryMetricCopy[locale][0]
 		native["resources.memoryWorkingSet"] = resourceMemoryMetricCopy[locale][1]
 		native["browser.engineRestartRequired"] = browserEngineRestartCopy[locale]
+		native["userErrors.attachmentUnavailable"] = chatAttachmentUnavailableCopy[locale]
 		for key, message := range native {
 			if _, err := i18n.ParseMessage(message); err != nil {
 				panic(fmt.Sprintf("%s/%s: %v", locale, key, err))

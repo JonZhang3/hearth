@@ -1,13 +1,6 @@
--- Generated from packages/runtime/src/storage.ts and its navigation/sidebar constructors.
-
--- Frozen at schema version 25. Later schema changes belong in Native migrations.
-
--- Fresh databases only. Existing databases require their actual data migrations.
-
-CREATE TABLE schema_migrations (
-          version INTEGER PRIMARY KEY,
-          applied_at TEXT NOT NULL
-        );
+-- Initial Hearth Native application schema.
+PRAGMA application_id = 0x48525448;
+PRAGMA user_version = 1;
 
 CREATE TABLE provider_instances (
             instance_id TEXT PRIMARY KEY,
@@ -560,57 +553,25 @@ CREATE TRIGGER chat_navigation_user_DELETE AFTER DELETE ON chat_messages
           UPDATE chat_navigation SET sort_at = COALESCE((SELECT MAX(created_at) FROM chat_messages WHERE thread_id = chat_navigation.thread_id AND json_extract(snapshot_json, '$.role') = 'user'), (SELECT COALESCE(json_extract(snapshot_json, '$.updatedAt'), json_extract(snapshot_json, '$.createdAt')) FROM chat_threads WHERE thread_id = chat_navigation.thread_id)) WHERE thread_id = OLD.thread_id;
         END;
 
-INSERT INTO schema_migrations(version, applied_at) VALUES (1, datetime('now'));
-
-INSERT INTO schema_migrations(version, applied_at) VALUES (2, datetime('now'));
-
-INSERT INTO schema_migrations(version, applied_at) VALUES (3, datetime('now'));
-
-INSERT INTO schema_migrations(version, applied_at) VALUES (4, datetime('now'));
-
-INSERT INTO schema_migrations(version, applied_at) VALUES (5, datetime('now'));
-
-INSERT INTO schema_migrations(version, applied_at) VALUES (6, datetime('now'));
-
-INSERT INTO schema_migrations(version, applied_at) VALUES (7, datetime('now'));
-
-INSERT INTO schema_migrations(version, applied_at) VALUES (8, datetime('now'));
-
-INSERT INTO schema_migrations(version, applied_at) VALUES (9, datetime('now'));
-
-INSERT INTO schema_migrations(version, applied_at) VALUES (10, datetime('now'));
-
-INSERT INTO schema_migrations(version, applied_at) VALUES (11, datetime('now'));
-
-INSERT INTO schema_migrations(version, applied_at) VALUES (12, datetime('now'));
-
-INSERT INTO schema_migrations(version, applied_at) VALUES (13, datetime('now'));
-
-INSERT INTO schema_migrations(version, applied_at) VALUES (14, datetime('now'));
-
-INSERT INTO schema_migrations(version, applied_at) VALUES (15, datetime('now'));
-
-INSERT INTO schema_migrations(version, applied_at) VALUES (16, datetime('now'));
-
-INSERT INTO schema_migrations(version, applied_at) VALUES (17, datetime('now'));
-
-INSERT INTO schema_migrations(version, applied_at) VALUES (18, datetime('now'));
-
-INSERT INTO schema_migrations(version, applied_at) VALUES (19, datetime('now'));
-
-INSERT INTO schema_migrations(version, applied_at) VALUES (20, datetime('now'));
-
-INSERT INTO schema_migrations(version, applied_at) VALUES (21, datetime('now'));
-
-INSERT INTO schema_migrations(version, applied_at) VALUES (22, datetime('now'));
-
-INSERT INTO schema_migrations(version, applied_at) VALUES (23, datetime('now'));
-
-INSERT INTO schema_migrations(version, applied_at) VALUES (24, datetime('now'));
-
-INSERT INTO schema_migrations(version, applied_at) VALUES (25, datetime('now'));
-
-INSERT INTO chat_navigation_schema(version) VALUES (1);
-
 INSERT INTO chat_navigation_schema(version) VALUES (2);
 
+-- Native commits historical Diff evidence with the Chat projection that describes it.
+CREATE TABLE chat_turn_evidence_blobs (
+  hash TEXT PRIMARY KEY,
+  bytes BLOB NOT NULL,
+  raw_size INTEGER NOT NULL
+);
+CREATE TABLE chat_turn_evidence (
+  thread_id TEXT NOT NULL REFERENCES chat_threads(thread_id) ON DELETE CASCADE,
+  turn_id TEXT NOT NULL,
+  path TEXT NOT NULL,
+  hash TEXT NOT NULL REFERENCES chat_turn_evidence_blobs(hash),
+  summary TEXT NOT NULL,
+  PRIMARY KEY (thread_id, turn_id, path)
+);
+CREATE INDEX chat_turn_evidence_hash ON chat_turn_evidence(hash);
+CREATE TRIGGER chat_turn_evidence_collect AFTER DELETE ON chat_turn_evidence
+WHEN NOT EXISTS (SELECT 1 FROM chat_turn_evidence WHERE hash = OLD.hash)
+BEGIN
+  DELETE FROM chat_turn_evidence_blobs WHERE hash = OLD.hash;
+END;

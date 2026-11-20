@@ -2121,6 +2121,7 @@
   "toolDetails.waitingForWebDetails": "操作の詳細を待っています…",
   "userErrors.archiveBusy": "この会話には実行中のタスクがあります。タスクを完了してからアーカイブしてください。",
   "userErrors.attachment": "添付ファイルを追加できませんでした。ファイルにアクセスできるか確認してから、もう一度お試しください。",
+  "userErrors.attachmentUnavailable": "チャットの添付ファイルを読み込めません。添付を削除して、もう一度追加してください。",
   "userErrors.auth": "認証に失敗しました。設定でログイン状態や認証情報を確認してください。",
   "userErrors.busy": "別の操作が実行中です。完了してから、もう一度お試しください。",
   "userErrors.cancelled": "操作はキャンセルされました。準備ができたら再度開始できます。",

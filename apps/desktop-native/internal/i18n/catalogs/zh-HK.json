@@ -2121,6 +2121,7 @@
   "toolDetails.waitingForWebDetails": "等待操作詳情…",
   "userErrors.archiveBusy": "此對話仍有任務未結束，請完成目前任務後再封存。",
   "userErrors.attachment": "未能新增附件，請確認檔案仍可存取後重試。",
+  "userErrors.attachmentUnavailable": "有一個聊天附件無法讀取。請移除該附件後重新加入。",
   "userErrors.auth": "身分驗證未通過，請在設定中檢查登入狀態或憑證。",
   "userErrors.busy": "另一項操作仍在進行，請等待完成後重試。",
   "userErrors.cancelled": "操作已取消，準備好後可以重新開始。",

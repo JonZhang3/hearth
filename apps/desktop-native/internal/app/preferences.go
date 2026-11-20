@@ -88,14 +88,12 @@ func OpenPreferences(path string, report func(error)) *PreferenceStore {
 				_ = json.Unmarshal(fields[key], target)
 			}
 			value.Appearance = design.ReadAppearance(fields["appearance"])
-			// Merge independent notification fields onto defaults so older files
-			// and a corrupt sibling never silently disable another category.
+			// Restore each notification setting independently of malformed siblings.
 			var notifications map[string]json.RawMessage
 			if json.Unmarshal(fields["notifications"], &notifications) == nil {
-				for key, target := range map[string]any{"timing": &value.Notifications.Timing, "permissionEnabled": &value.Notifications.PermissionEnabled, "questionEnabled": &value.Notifications.QuestionEnabled, "sound": &value.Notifications.Sound} {
+				for key, target := range map[string]any{"timing": &value.Notifications.Timing, "permissionEnabled": &value.Notifications.PermissionEnabled, "questionEnabled": &value.Notifications.QuestionEnabled, "sound": &value.Notifications.Sound, "soundVolume": &value.Notifications.SoundVolume} {
 					_ = json.Unmarshal(notifications[key], target)
 				}
-				value.Notifications.SoundVolume = readNotificationSoundVolume(notifications["soundVolume"])
 			}
 		}
 	}

@@ -107,6 +107,12 @@ func start(executable string, host func(string, string) (string, error), args ..
 		waitErr := cmd.Wait()
 		if err == nil {
 			err = waitErr
+			var exited *exec.ExitError
+			if errors.As(waitErr, &exited) {
+				if storageErr := contracts.RuntimeStorageStartupError(exited.ExitCode()); storageErr != nil {
+					err = storageErr
+				}
+			}
 		}
 		if err == nil {
 			err = io.EOF
@@ -338,6 +344,7 @@ func (c *Client) write(ctx context.Context, request contracts.Request) error {
 func (c *Client) Close() {
 	if c.supervisor != nil {
 		c.closeOnce.Do(func() {
+			c.supervisor.cancel()
 			c.supervisor.connection.Close()
 			close(c.stopped)
 			<-c.done

@@ -278,9 +278,20 @@ func (service *ChatService) commitEditedVersion(ctx context.Context, source c.Ch
 		}
 		for _, item := range activities {
 			item.ID, item.ThreadID = uuid.NewString(), child.ID
-			raw, _ = json.Marshal(item)
+			raw, e = marshalChatActivity(item)
+			if e != nil {
+				return e
+			}
 			if _, e = s.conn.ExecContext(ctx, `INSERT INTO chat_activities(activity_id,thread_id,snapshot_json,created_at,updated_at) VALUES(?,?,?,?,?)`, item.ID, child.ID, raw, item.CreatedAt, item.UpdatedAt); e != nil {
 				return e
+			}
+			if item.EventType == "codex.diff.updated" && item.LogicalTurnID != "" {
+				// The new version owns a reference to the same immutable evidence.
+				if _, e = s.conn.ExecContext(ctx, `INSERT INTO chat_turn_evidence
+					SELECT ?,turn_id,path,hash,summary FROM chat_turn_evidence
+					WHERE thread_id=? AND turn_id=? ON CONFLICT DO NOTHING`, child.ID, source.ID, item.LogicalTurnID); e != nil {
+					return e
+				}
 			}
 		}
 		documents = append(documents, child.DraftDocument)

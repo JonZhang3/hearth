@@ -160,3 +160,46 @@ func removeSecretChatQuestionDefaults(payload map[string]any) {
 		}
 	}
 }
+
+// Marshal the private storage projection without changing the live Provider payload.
+func marshalChatActivity(activity c.ChatActivity) ([]byte, error) {
+	payload := privateChatPayload(activity.Payload)
+	if output, ok := payload["aggregatedOutput"].(string); ok && output == activity.Detail {
+		delete(payload, "aggregatedOutput")
+	}
+	removeSecretChatQuestionDefaults(payload)
+	activity.Payload = payload
+	return json.Marshal(activity)
+}
+
+var chatCredentialKey = strings.NewReplacer("_", "", "-", "")
+
+func privateChatPayload(payload map[string]any) map[string]any {
+	if payload == nil {
+		return nil
+	}
+	safe := make(map[string]any, len(payload))
+	for key, value := range payload {
+		switch strings.ToLower(chatCredentialKey.Replace(key)) {
+		case "authorization", "proxyauthorization", "cookie", "setcookie", "apikey", "xaccesstoken", "xapikey", "accesstoken", "refreshtoken", "idtoken", "clientsecret", "password", "privatekey":
+			continue
+		}
+		safe[key] = privateChatValue(value)
+	}
+	return safe
+}
+
+func privateChatValue(value any) any {
+	switch value := value.(type) {
+	case map[string]any:
+		return privateChatPayload(value)
+	case []any:
+		safe := make([]any, len(value))
+		for i, item := range value {
+			safe[i] = privateChatValue(item)
+		}
+		return safe
+	default:
+		return value
+	}
+}

@@ -3,16 +3,24 @@ package runtimeclient
 import (
 	"context"
 	"errors"
+	"fmt"
 	"runtime"
 	"time"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
+// Recovery can exceed an ordinary RPC deadline on larger databases.
+const runtimeReadinessTimeout = time.Minute
+
+// Allow shutdown and reconnect backoff in addition to the replacement's full readiness window.
+const manualRestartTimeout = 35*time.Second + runtimeReadinessTimeout
+
 type clientSupervisor struct {
 	connection *Connection
 	forwarding *Client // guarded by the parent Client's mutex
 	management ResourceManagementQueue
+	cancel     context.CancelFunc
 }
 
 // RestartRuntime shuts down only the currently supervised child and lets the
@@ -22,7 +30,7 @@ func (c *Client) RestartRuntime(ctx context.Context, beforeStop func() error) (R
 		return RestartResult{}, errors.New("Runtime is not supervised")
 	}
 	result, err := c.supervisor.management.Run(ctx, ResourceRestart, func() (any, error) {
-		timeout, cancel := context.WithTimeout(context.Background(), 35*time.Second)
+		timeout, cancel := context.WithTimeout(context.Background(), manualRestartTimeout)
 		defer cancel()
 		return c.restartRuntime(timeout, beforeStop)
 	})
@@ -110,17 +118,59 @@ func (c *Client) restartRuntime(ctx context.Context, beforeStop func() error) (R
 // StartSupervisedWithMcpHost keeps the desktop transport and subscriptions
 // available across child exits. It never resends a request accepted by a child.
 func StartSupervisedWithMcpHost(executable string, host func(string, string) (string, error), args ...string) (*Client, error) {
-	return startSupervisedClient(func() (*Client, error) { return StartWithMcpHost(executable, host, args...) })
+	return startSupervisedClient(func() (*Client, error) {
+		return StartWithMcpHost(executable, host, args...)
+	}, runtimeReadinessTimeout)
 }
 
-func startSupervisedClient(start func() (*Client, error)) (*Client, error) {
+// Give initialization its own deadline so a stalled child cannot block recovery.
+func waitRuntimeReady(ctx context.Context, child *Client, timeout time.Duration) error {
+	deadline, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	var ready RestartResult
+	if err := child.Request(deadline, "runtime.ready", struct{}{}, &ready); err != nil {
+		child.Close()
+		// A closed stdin can reject the write before the process exit arrives.
+		if failure := c.RuntimeStorageStartupError(child.cmd.ProcessState.ExitCode()); failure != nil {
+			return failure
+		}
+		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+			return &c.RuntimeError{Code: "RUNTIME_STARTUP_TIMEOUT", Message: fmt.Sprintf("The local Runtime did not become ready within %s. Launch Hearth again to retry.", timeout), Retryable: true}
+		}
+		return err
+	}
+	if ready.RuntimeInstanceID == "" {
+		child.Close()
+		return errors.New("Runtime readiness response has no instance identity")
+	}
+	return nil
+}
+
+func runtimeStorageStartupFailure(err error) *c.RuntimeError {
+	var failure *c.RuntimeError
+	if !errors.As(err, &failure) || failure == nil {
+		return nil
+	}
+	switch failure.Code {
+	case "STORAGE_VERSION", "STORAGE_CORRUPT", "STORAGE_UNAVAILABLE":
+		return failure
+	default:
+		return nil
+	}
+}
+
+func startSupervisedClient(start func() (*Client, error), readinessTimeout time.Duration) (*Client, error) {
 	child, err := start()
 	if err != nil {
 		return nil, err
 	}
+	if err := waitRuntimeReady(context.Background(), child, readinessTimeout); err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithCancel(context.Background())
 	connection := NewConnection()
 	client := &Client{
-		supervisor: &clientSupervisor{connection: connection},
+		supervisor: &clientSupervisor{connection: connection, cancel: cancel},
 		stopped:    make(chan struct{}), done: make(chan struct{}), eventWake: make(chan struct{}, 1),
 	}
 	go client.dispatchEvents()
@@ -136,6 +186,15 @@ func startSupervisedClient(start func() (*Client, error)) (*Client, error) {
 	detach, _ := bind(child)
 	go func() {
 		defer close(client.done)
+		retryDelay := time.Second
+		reportFailure := func(err error) bool {
+			failure := runtimeStorageStartupFailure(err)
+			if failure == nil {
+				return false
+			}
+			connection.rejectStartup(failure)
+			return !failure.Retryable
+		}
 		for {
 			select {
 			case <-client.stopped:
@@ -145,24 +204,27 @@ func startSupervisedClient(start func() (*Client, error)) (*Client, error) {
 			case <-child.done:
 				detach()
 				connection.Disconnect(child)
+				if failure := c.RuntimeStorageStartupError(child.cmd.ProcessState.ExitCode()); failure != nil && reportFailure(failure) {
+					return
+				}
 			}
 			for {
-				timer := time.NewTimer(time.Second)
+				timer := time.NewTimer(retryDelay)
 				select {
-				case <-client.stopped:
+				case <-ctx.Done():
 					timer.Stop()
 					return
 				case <-timer.C:
 				}
 				replacement, err := start()
-				if err != nil {
-					continue
+				if err == nil {
+					err = waitRuntimeReady(ctx, replacement, readinessTimeout)
 				}
-				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-				_, err = replacement.ListProjects(ctx)
-				cancel()
 				if err != nil {
-					replacement.Close()
+					if reportFailure(err) {
+						return
+					}
+					retryDelay = min(retryDelay*2, 30*time.Second)
 					continue
 				}
 				detach, err = bind(replacement)
@@ -172,6 +234,7 @@ func startSupervisedClient(start func() (*Client, error)) (*Client, error) {
 					continue
 				}
 				child = replacement
+				retryDelay = time.Second
 				break
 			}
 		}

@@ -31,6 +31,7 @@ var gitRemoteRules = []userErrorRule{
 	{regexp.MustCompile(`(?i)non-fast-forward|fetch first`), "sourceControl.notifications.pushRejected"},
 }
 var userErrorRules = []userErrorRule{
+	{regexp.MustCompile(`\bCHAT_ATTACHMENT_UNAVAILABLE\b`), "userErrors.attachmentUnavailable"},
 	{regexp.MustCompile(`\bCHAT_MOVE_CONTEXT_BOUND\b`), "chat.workspaceMoveBlocked"},
 	{regexp.MustCompile(`\bCHAT_PLAN_UNAVAILABLE\b|This plan is no longer available`), "userErrors.planUnavailable"},
 	{regexp.MustCompile(`\bPLUGIN_DISABLED\b|Enable its plugin in Settings`), "userErrors.pluginDisabled"},
@@ -53,8 +54,8 @@ var userErrorRules = []userErrorRule{
 	{regexp.MustCompile(`\b(?:SSH_AUTHENTICATION_CANCELED|SSH_PASSWORDLESS_CANCELED|REMOTE_REQUEST_CANCELED|CHAT_SUBMISSION_CANCELLED)\b`), "userErrors.cancelled"},
 	{regexp.MustCompile(`(?i)\b(?:SSH_AUTHENTICATION_[A-Z_]+|AUTHENTICATION_FAILED|UNAUTHORIZED)\b|invalid[_ ]api[_ ]key|authentication failed|HTTP\s+401\b`), "userErrors.auth"},
 	{regexp.MustCompile(`(?i)\b(?:RATE_LIMIT[A-Z_]*|RESOURCE_EXHAUSTED)\b|rate limit|too many requests|HTTP\s+429\b`), "userErrors.rateLimit"},
-	{regexp.MustCompile(`\b(?:EACCES|EPERM)\b`), "workspaceErrors.permissionDenied"},
-	{regexp.MustCompile(`\bENOSPC\b`), "workspaceErrors.diskFull"},
+	{regexp.MustCompile(`\b(?:EACCES|EPERM|SQLITE_PERM|SQLITE_READONLY)\b`), "workspaceErrors.permissionDenied"},
+	{regexp.MustCompile(`\b(?:ENOSPC|SQLITE_FULL)\b`), "workspaceErrors.diskFull"},
 	{regexp.MustCompile(`\b(?:CHAT_(?:BRANCH_BUSY|DRAFT_BUSY|PLAN_BUSY|REQUEST_PENDING|WRITER_CONFLICT)|TERMINAL_SERVICE_BUSY|REMOTE_BUSY|SSH_PASSWORDLESS_BUSY)\b`), "userErrors.busy"},
 	{regexp.MustCompile(`\b(?:GIT_CHANGE_STALE|GIT_OPERATION_CHANGED|CHAT_EDIT_STALE|CHAT_THREAD_CHANGED|CHAT_VERSION_CHANGED)\b`), "userErrors.stale"},
 	{regexp.MustCompile(`\bGIT_CHANGE_PARTIAL\b`), "userErrors.gitChangePartial"},

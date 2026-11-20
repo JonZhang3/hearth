@@ -9,13 +9,7 @@ import (
 	"time"
 )
 
-var retiredCommitMessagePrompts = map[string]bool{
-	"Return one JSON object with exactly two string fields: \"subject\" and \"body\".\nThe subject must be imperative, specific, at most 72 characters, and have no trailing period.\nThe body may be empty. When present, explain why the change was made instead of repeating the patch. Do not include Git trailers. Do not wrap the JSON in Markdown.": true,
-	"Write a concise Git commit message that accurately describes the supplied changes.\nExplain the reason for the changes when useful, without repeating the patch or adding Git trailers.":                                                                                                                                                              true,
-}
-
-// GetProviderApplicationSettings falls back for malformed documents, not database
-// failures. Retired built-in prompts migrate without replacing custom instructions.
+// GetProviderApplicationSettings falls back to defaults for malformed documents.
 func (s *SQLiteStorage) GetProviderApplicationSettings() (*c.ProviderApplicationSettings, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -34,13 +28,6 @@ func (s *SQLiteStorage) getProviderApplicationSettingsLocked() (*c.ProviderAppli
 	value, err := c.ParseProviderApplicationSettings([]byte(raw))
 	if err != nil {
 		return c.ParseProviderApplicationSettings([]byte(`{}`))
-	}
-	if retiredCommitMessagePrompts[value.CommitMessagePrompt] {
-		value.CommitMessagePrompt = ""
-		// Original read-time migration remains usable even on a read-only database.
-		if saved, err := s.saveProviderApplicationSettingsLocked(*value); err == nil {
-			return saved, nil
-		}
 	}
 	return value, nil
 }

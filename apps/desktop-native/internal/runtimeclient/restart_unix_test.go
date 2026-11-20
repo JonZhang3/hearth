@@ -30,6 +30,19 @@ func TestManagedRuntimeFixture(t *testing.T) {
 		return
 	}
 	root := os.Args[len(os.Args)-1]
+	if _, err := os.Stat(filepath.Join(root, "storage-unavailable")); err == nil {
+		os.Exit(c.RuntimeExitStorageUnavailable)
+	}
+	gate := filepath.Join(root, "startup-gate")
+	if _, err := os.Stat(gate); err == nil {
+		if err := os.WriteFile(filepath.Join(root, "startup-pid"), []byte(strconv.Itoa(os.Getpid())), 0600); err != nil {
+			t.Fatal(err)
+		}
+		for err == nil {
+			time.Sleep(10 * time.Millisecond)
+			_, err = os.Stat(gate)
+		}
+	}
 	lock, err := ownership.Acquire(root)
 	if err != nil {
 		os.Exit(2)
@@ -117,7 +130,7 @@ func TestSupervisedResourceRestartReplacesOnlyItsOwnedRuntime(t *testing.T) {
 	}
 	defer unrelated.Close()
 	root := t.TempDir()
-	client, err := startSupervisedClient(func() (*Client, error) { return start(root) })
+	client, err := startSupervisedClient(func() (*Client, error) { return start(root) }, runtimeReadinessTimeout)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,7 +206,7 @@ func TestSupervisedRuntimeRecoversNavigationWithoutReplayingMutation(t *testing.
 	root := t.TempDir()
 	client, err := startSupervisedClient(func() (*Client, error) {
 		return Start(executable, "-test.run=^TestManagedRuntimeFixture$", "--", "managed-runtime-fixture", root)
-	})
+	}, runtimeReadinessTimeout)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -243,6 +256,172 @@ func TestSupervisedRuntimeRecoversNavigationWithoutReplayingMutation(t *testing.
 	var restoredPower c.ProviderHostPowerState
 	if err := client.Request(ctx, "fixture.host-power", struct{}{}, &restoredPower); err != nil || restoredPower != power {
 		t.Fatal("replacement did not restore the current host power constraints", restoredPower, err)
+	}
+}
+
+// A slow startup may take longer than an ordinary RPC wait without losing the
+// process or requiring a second start.
+func TestSupervisedRuntimeWaitsForSlowStartup(t *testing.T) {
+	root := t.TempDir()
+	gate := filepath.Join(root, "startup-gate")
+	if err := os.WriteFile(gate, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Remove(gate) }()
+	type result struct {
+		client *Client
+		err    error
+	}
+	started := make(chan result)
+	testDone := make(chan struct{})
+	defer close(testDone)
+	go func() {
+		client, err := StartSupervisedWithMcpHost(os.Args[0], nil, "-test.run=^TestManagedRuntimeFixture$", "--", "managed-runtime-fixture", root)
+		select {
+		case started <- result{client, err}:
+		case <-testDone:
+			if client != nil {
+				client.Close()
+			}
+		}
+	}()
+	pidPath := filepath.Join(root, "startup-pid")
+	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
+	defer cancel()
+	var pid []byte
+	for len(pid) == 0 {
+		pid, _ = os.ReadFile(pidPath)
+		select {
+		case run := <-started:
+			if run.client != nil {
+				run.client.Close()
+			}
+			t.Fatalf("startup returned before the fixture could respond: %v", run.err)
+		case <-ctx.Done():
+			t.Fatal("Runtime did not reach the startup gate")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	select {
+	case run := <-started:
+		if run.client != nil {
+			run.client.Close()
+		}
+		t.Fatalf("supervisor stopped waiting for a healthy child: %v", run.err)
+	case <-time.After(11 * time.Second):
+	}
+	if err := os.Remove(gate); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case run := <-started:
+		if run.err != nil {
+			t.Fatal(run.err)
+		}
+		defer run.client.Close()
+		var ready RestartResult
+		if err := run.client.Request(ctx, "runtime.ready", struct{}{}, &ready); err != nil || ready.RuntimeInstanceID != string(pid) {
+			t.Fatalf("slow startup did not preserve the original child: %v, %v", ready, err)
+		}
+	case <-ctx.Done():
+		t.Fatal("the original child did not become ready")
+	}
+}
+
+// A child that never acknowledges readiness must be reaped, and the
+// supervisor should still be able to start a usable replacement.
+func TestSupervisedRuntimeReapsUnresponsiveReplacementAndRetries(t *testing.T) {
+	root := t.TempDir()
+	gate := filepath.Join(root, "startup-gate")
+	children := make(chan *Client, 4)
+	attempt := 0
+	client, err := startSupervisedClient(func() (*Client, error) {
+		attempt++
+		switch attempt {
+		case 2:
+			if err := os.WriteFile(gate, nil, 0600); err != nil {
+				return nil, err
+			}
+		case 3:
+			if err := os.Remove(gate); err != nil {
+				return nil, err
+			}
+		}
+		child, err := Start(os.Args[0], "-test.run=^TestManagedRuntimeFixture$", "--", "managed-runtime-fixture", root)
+		if err == nil && attempt <= 3 {
+			children <- child
+		}
+		return child, err
+	}, 2*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	defer func() { _ = os.Remove(gate) }()
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	old := <-children
+	if err := old.cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	replacement, err := client.supervisor.connection.requireReplacement(ctx, old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stalled, restarted := <-children, <-children
+	if replacement != restarted || stalled == replacement {
+		t.Fatal("supervisor published an unready process")
+	}
+	select {
+	case <-stalled.done:
+	default:
+		t.Fatal("the stalled process was still running after recovery")
+	}
+}
+
+// A failed replacement may report temporary storage failure, but repairing the
+// directory must bring the same desktop client back without restarting it.
+func TestSupervisedRuntimeRetriesTemporaryStorageFailure(t *testing.T) {
+	root := t.TempDir()
+	client, err := StartSupervisedWithMcpHost(os.Args[0], nil, "-test.run=^TestManagedRuntimeFixture$", "--", "managed-runtime-fixture", root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	old, err := client.supervisor.connection.Require(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recovered := make(chan struct{}, 1)
+	defer client.OnRuntimeRecovered(func() { recovered <- struct{}{} })()
+	block := filepath.Join(root, "storage-unavailable")
+	if err := os.WriteFile(block, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := old.cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.supervisor.connection.requireReplacement(ctx, old); err == nil {
+		t.Fatal("unavailable storage was reported ready")
+	} else {
+		var failure *c.RuntimeError
+		if !errors.As(err, &failure) || failure.Code != "STORAGE_UNAVAILABLE" || !failure.Retryable {
+			t.Fatalf("temporary startup failure was lost: %v", err)
+		}
+	}
+	if err := os.Remove(block); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-recovered:
+	case <-ctx.Done():
+		t.Fatal("desktop did not reconnect after repairing storage")
+	}
+	var ready RestartResult
+	if err := client.Request(ctx, "runtime.ready", struct{}{}, &ready); err != nil || ready.RuntimeInstanceID == strconv.Itoa(old.cmd.Process.Pid) {
+		t.Fatalf("the repaired child never accepted desktop requests: %v, %v", ready, err)
 	}
 }
 
@@ -500,5 +679,32 @@ func TestSystemForceKillFindsRealReparentedDescendant(t *testing.T) {
 		case <-ctx.Done():
 			t.Fatal("reparented service survived force cleanup")
 		}
+	}
+}
+
+// A manual restart must report the identity of a healthy slow replacement.
+func TestManualRestartWaitsForSlowRecovery(t *testing.T) {
+	if os.Getenv("HEARTH_RUN_NATIVE_RUNTIME_TESTS") != "1" {
+		t.Skip("requires a 40-second Runtime recovery")
+	}
+	root := t.TempDir()
+	client, err := StartSupervisedWithMcpHost(os.Args[0], nil, "-test.run=^TestManagedRuntimeFixture$", "--", "managed-runtime-fixture", root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	gate := filepath.Join(root, "startup-gate")
+	if err := os.WriteFile(gate, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	timer := time.AfterFunc(40*time.Second, func() { _ = os.Remove(gate) })
+	defer timer.Stop()
+	ready, err := client.RestartRuntime(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := os.ReadFile(filepath.Join(root, "startup-pid"))
+	if err != nil || ready.RuntimeInstanceID != string(pid) {
+		t.Fatalf("restart did not confirm the gated replacement: %+v, %v", ready, err)
 	}
 }

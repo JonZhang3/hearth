@@ -18,18 +18,13 @@ func TestModelSelectionNormalizesCapabilitiesWithoutChangingOwnership(t *testing
 	if selection.Options[FastModeOptionID] != "retired" || selection.Options[ReasoningEffortOptionID] != "retired" {
 		t.Fatal("normalization rewrote persisted preferences")
 	}
-	selection.Options[FastModeOptionID] = "fast"
-	got = NormalizeModelSelection(selection, model)
+	got = ToggleFastModeSelection(got, model)
 	if GetFastMode(&got) != "priority" {
-		t.Fatal("legacy fast label did not preserve supported intent", got)
+		t.Fatal("toggle did not enable offered tier", got)
 	}
 	got = ToggleFastModeSelection(got, model)
 	if GetFastMode(&got) != "" {
 		t.Fatal("toggle did not disable priority tier", got)
-	}
-	got = ToggleFastModeSelection(got, model)
-	if GetFastMode(&got) != "priority" {
-		t.Fatal("toggle did not enable offered tier", got)
 	}
 	model = c.ProviderModel{}
 	got = NormalizeModelSelection(selection, model)

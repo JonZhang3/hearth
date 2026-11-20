@@ -2122,6 +2122,7 @@
   "toolDetails.waitingForWebDetails": "Waiting for details…",
   "userErrors.archiveBusy": "This conversation still has an active task. Finish the task before archiving.",
   "userErrors.attachment": "Could not add the attachment. Check that the file is still available and try again.",
+  "userErrors.attachmentUnavailable": "A Chat attachment is unavailable. Remove it and attach the file again.",
   "userErrors.auth": "Authentication failed. Check your sign-in status or credentials in Settings.",
   "userErrors.busy": "Another operation is still running. Wait for it to finish, then try again.",
   "userErrors.cancelled": "The operation was cancelled. You can start it again when ready.",

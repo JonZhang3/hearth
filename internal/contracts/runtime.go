@@ -33,3 +33,24 @@ type Response struct {
 
 // MaxRPCFrameBytes admits the source 50 MiB file limit after worst-case JSON escaping.
 const MaxRPCFrameBytes = 320 * 1024 * 1024
+
+// Runtime startup exit statuses identify storage failures before RPC is available.
+const (
+	RuntimeExitStorageVersion     = 70
+	RuntimeExitStorageCorrupt     = 71
+	RuntimeExitStorageUnavailable = 72
+)
+
+// RuntimeStorageStartupError translates storage startup status for desktop callers.
+func RuntimeStorageStartupError(status int) *RuntimeError {
+	switch status {
+	case RuntimeExitStorageVersion:
+		return &RuntimeError{Code: "STORAGE_VERSION", Message: "The database version is unsupported. Choose a new Native data directory or reopen it with the matching app version."}
+	case RuntimeExitStorageCorrupt:
+		return &RuntimeError{Code: "STORAGE_CORRUPT", Message: "The database is damaged. Its files were preserved."}
+	case RuntimeExitStorageUnavailable:
+		return &RuntimeError{Code: "STORAGE_UNAVAILABLE", Retryable: true, Message: "The application data directory or database could not be opened. Check its permissions and available disk space."}
+	default:
+		return nil
+	}
+}

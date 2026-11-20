@@ -3,6 +3,9 @@ package runtimeclient
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/url"
@@ -46,7 +49,7 @@ func TestNativeRuntimeOwnsHostPolicyProtocol(t *testing.T) {
 		t.Fatalf("production Runtime build: %v\n%s", err, output)
 	}
 	data := t.TempDir()
-	storage, err := r.OpenSQLiteStorage(filepath.Join(data, "hearth.sqlite"))
+	storage, err := r.OpenSQLiteStorage(filepath.Join(data, "hearth.sqlite3"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,6 +136,242 @@ func TestNativeRuntimeOwnsHostPolicyProtocol(t *testing.T) {
 		verifyNativeRuntimeAccountLifecycle(t, ctx, client, data, "claude")
 	}
 
+}
+
+// The real Runtime must accept committed Chat data across a forced exit and
+// report permanent storage startup failures before binding a desktop transport.
+func TestNativeRuntimeRecoversCommittedChatAndRejectsInvalidStorage(t *testing.T) {
+	if os.Getenv("HEARTH_RUN_NATIVE_RUNTIME_TESTS") != "1" {
+		t.Skip("opt-in production Runtime build/process check")
+	}
+	executable := filepath.Join(t.TempDir(), "hearth-runtime")
+	if runtime.GOOS == "windows" {
+		executable += ".exe"
+	}
+	build := exec.Command("go", "build", "-o", executable, "./apps/desktop-native/cmd/hearth-runtime")
+	build.Dir = "../../../.."
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("production Runtime build: %v\n%s", err, output)
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
+	t.Setenv("SHELL", "/bin/sh")
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+
+	data := t.TempDir()
+	database := filepath.Join(data, "hearth.sqlite3")
+	storage, err := r.OpenSQLiteStorage(database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings, err := storage.GetProviderApplicationSettings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings.CheckForUpdates = false
+	if _, err = storage.SaveProviderApplicationSettings(*settings); err != nil {
+		t.Fatal(err)
+	}
+	if err = storage.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(database)
+		if err != nil || info.Mode().Perm() != 0600 {
+			t.Fatalf("fresh database is not private: %v", err)
+		}
+	}
+	client, err := StartSupervisedWithMcpHost(executable, nil, "--data-root", data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(client.Close)
+	project, err := client.CreateProject(ctx, c.ProjectCreateInput{Name: "storage", ParentPath: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	active, err := app.NewProjectActivation(client).ActivateProject(ctx, project.Project.ID)
+	if err != nil || active == nil || active.Session == nil {
+		t.Fatalf("Workspace activation failed: %v", err)
+	}
+	chat, err := client.CreateChatTab(ctx, c.ChatTabCreateInput{WorkspaceID: active.Session.WorkspaceID, TabID: uuid.NewString(), TargetGroupID: active.Session.FocusedGroupID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := chat.Snapshot.Thread.ID
+	draft, err := client.SaveChatDraft(ctx, c.ChatDraftUpdateInput{ThreadID: id, Draft: "committed draft after Runtime crash"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	threadHash := sha256.Sum256([]byte(id))
+	staged := filepath.Join(data, "chat-attachments", hex.EncodeToString(threadHash[:]), ".pending-"+uuid.NewString())
+	if err := os.MkdirAll(staged, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(staged, "incomplete.txt"), []byte("interrupted attachment write"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var unreadable, unreadableStaged string
+	if runtime.GOOS != "windows" && os.Geteuid() != 0 {
+		blockedHash := sha256.Sum256([]byte("unreadable-thread"))
+		unreadable = filepath.Join(data, "chat-attachments", hex.EncodeToString(blockedHash[:]))
+		unreadableStaged = filepath.Join(unreadable, ".pending-"+uuid.NewString())
+		if err := os.MkdirAll(unreadableStaged, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(unreadable, 0); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(unreadable, 0700) })
+	}
+	old, err := client.supervisor.connection.Require(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := old.cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.supervisor.connection.requireReplacement(ctx, old); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := client.ReadChat(ctx, id)
+	if err != nil || restored.Thread.Draft != draft.Thread.Draft || restored.Thread.DraftRevision != draft.Thread.DraftRevision {
+		t.Fatalf("forced Runtime exit lost the acknowledged draft: %v", err)
+	}
+
+	if _, err := os.Stat(staged); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("production restart left an incomplete attachment published: %v", err)
+	}
+
+	if unreadable != "" {
+		if err := os.Chmod(unreadable, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(unreadableStaged); err != nil {
+			t.Fatalf("cleanup altered the inaccessible attachment: %v", err)
+		}
+	}
+
+	for _, scenario := range []struct {
+		name, file, contents, code string
+	}{
+		{"corrupt", "hearth.sqlite3", "intentionally invalid database", "STORAGE_CORRUPT"},
+		{"missing-main", "hearth.sqlite3-wal", "remaining journal", "STORAGE_CORRUPT"},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			root := t.TempDir()
+			filename := filepath.Join(root, scenario.file)
+			if err := os.WriteFile(filename, []byte(scenario.contents), 0600); err != nil {
+				t.Fatal(err)
+			}
+			child, err := StartSupervisedWithMcpHost(executable, nil, "--data-root", root)
+			if child != nil {
+				child.Close()
+			}
+			var failure *c.RuntimeError
+			if child != nil || !errors.As(err, &failure) || failure.Code != scenario.code {
+				t.Fatalf("desktop got the wrong startup failure: %v", err)
+			}
+			bytes, err := os.ReadFile(filename)
+			if err != nil || string(bytes) != scenario.contents {
+				t.Fatalf("failed open replaced or changed the source: %v", err)
+			}
+			if scenario.file != "hearth.sqlite3" {
+				if _, err := os.Stat(filepath.Join(root, "hearth.sqlite3")); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("startup created an empty replacement database: %v", err)
+				}
+			}
+		})
+	}
+	for name, damage := range map[string]string{
+		"missing evidence summary":   "ALTER TABLE chat_turn_evidence DROP COLUMN summary",
+		"missing evidence size":      "ALTER TABLE chat_turn_evidence_blobs DROP COLUMN raw_size",
+		"missing navigation table":   "DROP TABLE chat_navigation_schema",
+		"missing navigation version": "ALTER TABLE chat_navigation_schema RENAME COLUMN version TO old_version",
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			path := filepath.Join(root, "hearth.sqlite3")
+			store, err := r.OpenSQLiteStorage(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := store.Close(); err != nil {
+				t.Fatal(err)
+			}
+			db, err := sql.Open("sqlite", path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = db.Exec(damage)
+			if err := errors.Join(err, db.Close()); err != nil {
+				t.Fatal(err)
+			}
+			child, err := StartSupervisedWithMcpHost(executable, nil, "--data-root", root)
+			if child != nil {
+				child.Close()
+			}
+			var failure *c.RuntimeError
+			if child != nil || !errors.As(err, &failure) || failure.Code != "STORAGE_CORRUPT" || failure.Retryable {
+				t.Fatalf("schema damage must stop recovery with a corruption diagnostic: %v", err)
+			}
+		})
+	}
+	t.Run("older database at current path", func(t *testing.T) {
+		root := t.TempDir()
+		path := filepath.Join(root, "hearth.sqlite3")
+		db, err := sql.Open("sqlite", path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = db.Exec(`CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY);
+			INSERT INTO schema_migrations VALUES (25);
+			CREATE TABLE previous_drafts(content TEXT);
+			INSERT INTO previous_drafts VALUES ('preserved older draft')`)
+		if err := errors.Join(err, db.Close()); err != nil {
+			t.Fatal(err)
+		}
+		child, err := StartSupervisedWithMcpHost(executable, nil, "--data-root", root)
+		if child != nil {
+			child.Close()
+		}
+		var failure *c.RuntimeError
+		if child != nil || !errors.As(err, &failure) || failure.Code != "STORAGE_VERSION" {
+			t.Fatalf("the desktop did not receive an older database diagnosis: %v", err)
+		}
+		db, err = sql.Open("sqlite", path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = db.Close() }()
+		var draft string
+		if err := db.QueryRow("SELECT content FROM previous_drafts").Scan(&draft); err != nil || draft != "preserved older draft" {
+			t.Fatalf("failed startup changed the older database: %v", err)
+		}
+	})
+
+	if runtime.GOOS != "windows" && os.Geteuid() != 0 {
+		t.Run("permissions", func(t *testing.T) {
+			root := t.TempDir()
+			filename := filepath.Join(root, "hearth.sqlite3")
+			if err := os.WriteFile(filename, []byte("private test file"), 0000); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(filename, 0600) })
+			child, err := StartSupervisedWithMcpHost(executable, nil, "--data-root", root)
+			if child != nil {
+				child.Close()
+			}
+			var failure *c.RuntimeError
+			if child != nil || !errors.As(err, &failure) || failure.Code != "STORAGE_UNAVAILABLE" {
+				t.Fatalf("desktop got the wrong permissions failure: %v", err)
+			}
+		})
+	}
 }
 
 // All sign-in controls must reach the same Runtime-owned process and store.

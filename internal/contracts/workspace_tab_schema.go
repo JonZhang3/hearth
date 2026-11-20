@@ -97,21 +97,6 @@ func (o *schemaObject) faviconURL() *string {
 
 func parseWorkspaceBrowser(data []byte) (WorkspaceBrowserState, error) {
 	o := readSchemaObject(data)
-	if _, exists := o.fields["recentEntries"]; !exists {
-		var legacy []json.RawMessage
-		if json.Unmarshal(o.fields["recentUrls"], &legacy) == nil && legacy != nil {
-			entries := []map[string]string{}
-			for _, raw := range legacy {
-				var value any
-				if json.Unmarshal(raw, &value) == nil {
-					if url, ok := value.(string); ok {
-						entries = append(entries, map[string]string{"url": url})
-					}
-				}
-			}
-			o.fields["recentEntries"], _ = json.Marshal(entries)
-		}
-	}
 	o.defaultValue("recentEntries", `[]`)
 	b := WorkspaceBrowserState{PendingReferences: []BrowserPendingReference{}, RecentEntries: []BrowserRecentEntry{}}
 	for i, raw := range o.array("pendingReferences", 0, 20) {

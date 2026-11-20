@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	r "github.com/JonZhang3/hearth/apps/desktop-native/internal/runtime"
+	"github.com/JonZhang3/hearth/apps/desktop-native/internal/runtime/ownership"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/JonZhang3/hearth/internal/mcphost"
 	"github.com/google/uuid"
@@ -20,9 +21,15 @@ import (
 func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 	storage, closeStorage, err := openRuntimeStorage(options.root)
 	if err != nil {
-		return err
+		if errors.Is(err, ownership.ErrInUse) {
+			return err
+		}
+		return runtimeStorageFailure(err)
 	}
 	defer closeStorage()
+	if cleanupErr := storage.RecoverChatAttachments(); cleanupErr != nil {
+		log.Printf("Incomplete Chat attachment cleanup: %v", cleanupErr)
+	}
 	snapshots, err := r.NewOwnedSessionSnapshotStore(storage, func(err error) { log.Print(err) })
 	if err != nil {
 		return err
@@ -232,7 +239,7 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 	chats.AttachProviderUsage(usage)
 	terminals.AttachAccounts(accounts.Executions())
 	if err = chats.RecoverStartup(); err != nil {
-		return err
+		return runtimeStorageFailure(err)
 	}
 	navigation, err := r.NewAgentNavigation(chats)
 	if err != nil {

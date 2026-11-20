@@ -61,7 +61,7 @@ func (o *schemaObject) stringArray(key string, maxItems, minText, maxText int, a
 }
 
 // ParseWorkspaceSession applies the complete persisted session schema, defaults,
-// browser/sidebar compatibility transforms and unique-placement refinement.
+// browser and sidebar parsing and unique-placement validation.
 // It deliberately does not perform core resource recovery or launch resources.
 func ParseWorkspaceSession(data []byte) (*WorkspaceSession, error) {
 	o := readSchemaObject(data)
@@ -123,17 +123,9 @@ func parseWorkspaceSidebar(data []byte) (WorkspaceSidebarState, error) {
 	for _, key := range []string{"activeTool", "activeTabId"} {
 		o.defaultValue(key, `null`)
 	}
-	s := WorkspaceSidebarState{Visible: o.boolean("visible"), Width: int(o.number("width", 240, 9007199254740991, true)), OpenTools: o.stringArray("openTools", 2, 1, -1, "simulator", "file-explorer", "source-control"), ItemOrder: o.stringArray("itemOrder", -1, 1, -1), TabIDs: o.stringArray("tabIds", -1, 1, -1), ActiveTabID: o.nullableText("activeTabId", 1, -1)}
-	for i, tool := range s.OpenTools {
-		if tool == "simulator" {
-			s.OpenTools[i] = "file-explorer"
-		}
-	}
+	s := WorkspaceSidebarState{Visible: o.boolean("visible"), Width: int(o.number("width", 240, 9007199254740991, true)), OpenTools: o.stringArray("openTools", 2, 1, -1, "file-explorer", "source-control"), ItemOrder: o.stringArray("itemOrder", -1, 1, -1), TabIDs: o.stringArray("tabIds", -1, 1, -1), ActiveTabID: o.nullableText("activeTabId", 1, -1)}
 	if !o.isNull("activeTool") {
-		tool := o.oneOf("activeTool", "simulator", "file-explorer", "source-control")
-		if tool == "simulator" {
-			tool = "file-explorer"
-		}
+		tool := o.oneOf("activeTool", "file-explorer", "source-control")
 		s.ActiveTool = &tool
 	}
 	o.defaultValue("sourceControl", `{"viewMode":"tree","historyViewMode":"tree","collapsedSections":["commits","branches","remotes"],"collapsedChangeAreas":[],"sectionHeights":{"commits":null,"branches":null,"remotes":null},"targetBranch":null,"historyFollowComparison":true,"historyRefFilter":{"mode":"auto"},"collapsedBranchPaths":[]}`)

@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/app"
@@ -116,6 +117,41 @@ type desktop struct {
 	external                        externalApplicationState
 }
 
+// Show an application-level notice when there is no main window yet.
+func showStartupNotice(title, message, detail string) {
+	log.Print(message)
+	mygo.App.WhenReady(func() {
+		go func() {
+			if _, err := mygo.Dialog.Message(mygo.MessageOptions{
+				Type: mygo.MessageWarning, Title: title, Message: message, Detail: detail,
+			}); err != nil {
+				log.Print(err)
+			}
+			mygo.RunOnMain(mygo.App.Quit)
+		}()
+	})
+	if err := mygo.App.Run(); err != nil {
+		log.Print(err)
+	}
+}
+
+func runtimeStartupNotice(err error) (title, message string) {
+	var failure *c.RuntimeError
+	if !errors.As(err, &failure) || failure == nil {
+		return "", ""
+	}
+	switch failure.Code {
+	case "STORAGE_VERSION":
+		return "Hearth could not open its data directory", "This database uses an unsupported version. Hearth kept the original files. Use --data-root with a new directory to start fresh."
+	case "STORAGE_CORRUPT", "STORAGE_UNAVAILABLE":
+		return "Hearth could not open its data directory", failure.Message
+	case "RUNTIME_STARTUP_TIMEOUT":
+		return "Hearth could not start its local Runtime", failure.Message
+	default:
+		return "", ""
+	}
+}
+
 func main() {
 
 	root := flag.String("data-root", "", "absolute native data directory")
@@ -158,6 +194,10 @@ func main() {
 	}
 	client, err := runtimeclient.StartSupervisedWithMcpHost(*runtimePath, platform.NewMcpVault(*root, mygo.Shell.OpenExternal), "--data-root", *root, "--work-root", *workRoot, "--desktop-pid", fmt.Sprint(os.Getpid()))
 	if err != nil {
+		if title, message := runtimeStartupNotice(err); title != "" {
+			showStartupNotice(title, message, *root)
+			return
+		}
 		log.Fatal(err)
 	}
 	defer client.Close()

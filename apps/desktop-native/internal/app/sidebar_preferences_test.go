@@ -387,14 +387,7 @@ func TestNotificationPreferencesPreserveIndependentChoices(t *testing.T) {
 	if repaired.PermissionEnabled || repaired.QuestionEnabled || repaired.Sound != "bell" {
 		t.Fatal("corrupt sibling erased independent user preferences")
 	}
-	for _, raw := range []string{`{"notifications":{"soundVolume":12.7}}`, `{"notifications":{"soundVolume":"12.7"}}`} {
-		if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
-			t.Fatal(err)
-		}
-		if restored := OpenPreferences(path, nil); restored.Current.Notifications.SoundVolume != 13 {
-			t.Fatal("legacy quiet volume was reset to full volume")
-		}
-	}
+
 }
 
 // A late permission query must not notify for an interaction already answered,

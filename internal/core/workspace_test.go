@@ -281,9 +281,9 @@ func TestWorkspacePlaceholderRoundTripPreservesRecovery(t *testing.T) {
 }
 
 // Whole-session restoration must retain unknown future resource payloads and
-// usable legacy browser history, rather than dropping the workspace on upgrade.
+// usable browser history, rather than dropping the workspace on upgrade.
 func TestWorkspaceRestorePreservesFutureResourcesAndBrowserHistory(t *testing.T) {
-	raw := []byte(`{"schemaVersion":1,"workspaceId":"workspace","updatedAt":"2026-01-01T00:00:00Z","tabs":[{"id":"future","kind":"future-view","title":"Recovered","status":"placeholder","createdAt":"2026-01-01T00:00:00Z","recovery":{"content":"unsaved","owner":"account"}}],"activeTabId":"future","focusedGroupId":"root","tabGroups":[{"id":"root","tabIds":["future"],"activeTabId":"future"}],"mainLayout":{"kind":"leaf","groupId":"root"},"browser":{"pendingReferences":[],"recentUrls":[" https://example.com/document ",null,123,"about:blank"]},"sidebar":{"visible":true,"width":320,"openTools":["simulator"],"activeTool":"simulator"}}`)
+	raw := []byte(`{"schemaVersion":1,"workspaceId":"workspace","updatedAt":"2026-01-01T00:00:00Z","tabs":[{"id":"future","kind":"future-view","title":"Recovered","status":"placeholder","createdAt":"2026-01-01T00:00:00Z","recovery":{"content":"unsaved","owner":"account"}}],"activeTabId":"future","focusedGroupId":"root","tabGroups":[{"id":"root","tabIds":["future"],"activeTabId":"future"}],"mainLayout":{"kind":"leaf","groupId":"root"},"browser":{"pendingReferences":[],"recentEntries":[{"url":"https://example.com/document"},{"url":"about:blank"}]},"sidebar":{"visible":true,"width":320,"openTools":["file-explorer"],"activeTool":"file-explorer"}}`)
 	s, err := NormalizeWorkspaceSession(raw)
 	if err != nil {
 		t.Fatal(err)
@@ -303,10 +303,10 @@ func TestWorkspaceRestorePreservesFutureResourcesAndBrowserHistory(t *testing.T)
 		t.Fatal("future resource lost its recovery owner or draft")
 	}
 	if len(s.Browser.RecentEntries) != 2 || s.Browser.RecentEntries[0].URL != "https://example.com/document" || s.Browser.RecentEntries[1].URL != "about:blank" {
-		t.Fatal("legacy browser navigation history was lost")
+		t.Fatal("browser navigation history was lost")
 	}
 	if !s.Sidebar.Visible || stringValue(s.Sidebar.ActiveTool) != "file-explorer" {
-		t.Fatal("legacy tool preference left the restored sidebar inaccessible")
+		t.Fatal("restoration lost the selected sidebar tool")
 	}
 	encoded, err := json.Marshal(s)
 	if err != nil {
@@ -321,7 +321,7 @@ func TestWorkspaceRestorePreservesFutureResourcesAndBrowserHistory(t *testing.T)
 		t.Fatal(err)
 	}
 	if string(encoded) != string(again) {
-		t.Fatal("a second restore changed already-migrated durable state")
+		t.Fatal("a second restore changed restored durable state")
 	}
 }
 

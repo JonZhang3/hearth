@@ -615,7 +615,16 @@ func TestSourceTurnStorageReopensSnapshotsWithoutReadingTheWorktree(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = storage.writeTurnEvidence(ctx, "workspace", "thread", "turn", files); err != nil {
+	seedSQLiteWorkspaces(t, storage, "workspace")
+	seedSQLiteThread(t, storage, "workspace", "thread", nil)
+	evidence, err := prepareTurnEvidence(files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = storage.mutateChat("thread", func(_ *c.ChatThread, write *chatWrite) error {
+		write.EvidenceTurnID, write.Evidence = "turn", evidence
+		return nil
+	}); err != nil {
 		t.Fatal(err)
 	}
 	if err = storage.Close(); err != nil {
@@ -638,6 +647,64 @@ func TestSourceTurnStorageReopensSnapshotsWithoutReadingTheWorktree(t *testing.T
 	}
 	if _, found, err = storage.readStoredTurnEvidence(ctx, "other workspace", src, false); err != nil || found {
 		t.Fatalf("evidence escaped Workspace ownership: %v, %v", found, err)
+	}
+	sqliteExec(t, storage, `UPDATE chat_turn_evidence_blobs SET bytes=x'00'`)
+	if _, _, err = storage.readStoredTurnEvidence(ctx, "workspace", src, false); err == nil {
+		t.Fatal("corrupt Diff bytes were returned as historical evidence")
+	}
+
+}
+
+// A small net-patch update must keep unchanged large-file evidence readable
+// without rewriting it inside the Chat transaction.
+func TestSourceTurnEvidencePreservesUnchangedAndSharedBlobs(t *testing.T) {
+	ctx := t.Context()
+	store, _ := sqliteFixture(t)
+	seedSQLiteWorkspaces(t, store, "workspace")
+	seedSQLiteThread(t, store, "workspace", "thread", nil)
+	stable := c.SourceControlDiff{Path: "stable.txt", State: "text", Modified: strings.Repeat("unchanged\n", 2048)}
+	changed := c.SourceControlDiff{Path: "changed.txt", State: "text", Modified: "previous"}
+	removed := c.SourceControlDiff{Path: "removed.txt", State: "text", Modified: "removed"}
+	save := func(turn string, files ...c.SourceControlDiff) {
+		t.Helper()
+		evidence, err := prepareTurnEvidence(files)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.mutateChat("thread", func(_ *c.ChatThread, write *chatWrite) error {
+			write.EvidenceTurnID, write.Evidence = turn, evidence
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save("turn", stable, changed, removed)
+	save("shared-turn", changed)
+	sqliteExec(t, store, `CREATE TEMP TRIGGER preserve_stable_evidence BEFORE DELETE ON chat_turn_evidence
+		WHEN OLD.path='stable.txt' BEGIN SELECT RAISE(ABORT,'unchanged evidence was removed'); END;
+		CREATE TEMP TRIGGER preserve_stable_update BEFORE UPDATE ON chat_turn_evidence
+		WHEN OLD.path='stable.txt' BEGIN SELECT RAISE(ABORT,'unchanged evidence was overwritten'); END`)
+	updated := changed
+	updated.Modified = "updated"
+	save("turn", stable, updated)
+	for _, want := range []struct {
+		turn string
+		file c.SourceControlDiff
+	}{{"turn", stable}, {"turn", updated}, {"shared-turn", changed}} {
+		src := c.GitDiffSource{ThreadID: "thread", TurnID: &want.turn, Path: want.file.Path}
+		files, found, err := store.readStoredTurnEvidence(ctx, "workspace", src, false)
+		if err != nil || !found || len(files) != 1 || files[0].Modified != want.file.Modified {
+			t.Fatalf("Diff body at %s/%s became unavailable: %v", want.turn, want.file.Path, err)
+		}
+	}
+	src := c.GitDiffSource{ThreadID: "thread", TurnID: new("turn"), Path: removed.Path}
+	if files, _, err := store.readStoredTurnEvidence(ctx, "workspace", src, false); err != nil || len(files) != 0 {
+		t.Fatalf("removed path remained in the latest evidence: %v, %v", files, err)
+	}
+	save("shared-turn", updated)
+	if count := sqliteCount(t, store, `SELECT count(*) FROM chat_turn_evidence_blobs
+		WHERE NOT EXISTS(SELECT 1 FROM chat_turn_evidence WHERE chat_turn_evidence.hash=chat_turn_evidence_blobs.hash)`); count != 0 {
+		t.Fatal("removed evidence left unreferenced bodies on disk")
 	}
 }
 

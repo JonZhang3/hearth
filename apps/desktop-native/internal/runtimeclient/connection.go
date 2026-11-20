@@ -19,6 +19,7 @@ type Connection struct {
 	client            *Client
 	hostPower         *c.ProviderHostPowerState
 	everReady, closed bool
+	startupError      error
 	changed           chan struct{}
 	done              chan struct{}
 	detach            func()
@@ -65,6 +66,7 @@ func (owner *Connection) Ready(client *Client) error {
 	}
 	recovering := owner.everReady
 	owner.client = client
+	owner.startupError = nil
 	owner.everReady = true
 	detachSidebar := client.OnSidebarChanged(func() { owner.notify(false, client) })
 	detachSSH := client.OnSSHConnectionEvent(func(event c.SSHConnectionEvent) { owner.notifySSH(client, event) })
@@ -102,6 +104,18 @@ func (owner *Connection) Disconnect(expected *Client) {
 	owner.client = nil
 }
 
+// rejectStartup reports the latest startup failure until a child becomes ready.
+func (owner *Connection) rejectStartup(err error) {
+	owner.mu.Lock()
+	defer owner.mu.Unlock()
+	if owner.closed {
+		return
+	}
+	owner.startupError = err
+	close(owner.changed)
+	owner.changed = make(chan struct{})
+}
+
 // Require mirrors requireRuntimeClient's ten-second availability deadline. A
 // canceled caller abandons only its wait and cannot affect other waiting views.
 func (owner *Connection) Require(ctx context.Context) (*Client, error) {
@@ -120,10 +134,13 @@ func (owner *Connection) requireReplacement(ctx context.Context, previous *Clien
 			owner.mu.Unlock()
 			return nil, errors.New("Runtime connection owner is closed")
 		}
-		client, changed := owner.client, owner.changed
+		client, changed, startupError := owner.client, owner.changed, owner.startupError
 		owner.mu.Unlock()
 		if client != nil && client != previous {
 			return client, nil
+		}
+		if startupError != nil {
+			return nil, startupError
 		}
 		select {
 		case <-changed:

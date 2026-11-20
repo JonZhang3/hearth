@@ -75,14 +75,7 @@ func (h *NativeAgentHooks) Discover(storage *SQLiteStorage, home string) {
 	}
 	// Include prior launch locations even when a Provider has been renamed,
 	// disabled or removed since the last run.
-	for _, path := range []string{
-		filepath.Join(h.root, "targets.json"),
-		filepath.Join(filepath.Dir(h.root), "native-agent-hooks", "targets.json"),
-	} {
-		raw, err := os.ReadFile(path)
-		if err != nil {
-			continue
-		}
+	if raw, err := os.ReadFile(filepath.Join(h.root, "targets.json")); err == nil {
 		var targets []nativeAgentHookTarget
 		if json.Unmarshal(raw, &targets) == nil {
 			for _, target := range targets {
@@ -174,8 +167,6 @@ func (h *NativeAgentHooks) reconcileCommandHook(target nativeAgentHookTarget, en
 	}
 	filename := "hearth-agent-session-" + target.Kind + ".sh"
 	script := filepath.Join(h.root, filename)
-	legacyFilename := nativeHookMarker + "-" + target.Kind + ".sh"
-	legacyScript := filepath.Join(target.Directory, "native-agent-hooks", legacyFilename)
 	command := nativeHookCommand(script) + nativeHookCommandTag
 	marker := "#!/bin/sh\n# " + nativeHookMarker + "\n"
 	if enabled {
@@ -192,7 +183,7 @@ func (h *NativeAgentHooks) reconcileCommandHook(target nativeAgentHookTarget, en
 	}
 	changed := false
 	positions := map[string]int{}
-	legacyHashes := map[string]map[string]bool{}
+	removedHashes := map[string]map[string]bool{}
 	for _, event := range events {
 		var entries []json.RawMessage
 		if value := hooks[event]; value != nil && json.Unmarshal(value, &entries) != nil {
@@ -210,15 +201,15 @@ func (h *NativeAgentHooks) reconcileCommandHook(target nativeAgentHookTarget, en
 			remaining := make([]json.RawMessage, 0, len(commands))
 			for _, candidate := range commands {
 				var row struct{ Command string }
-				if json.Unmarshal(candidate, &row) == nil && (row.Command == command || isNativeHookCommand(row.Command, legacyFilename, filename)) {
+				if json.Unmarshal(candidate, &row) == nil && (row.Command == command || isNativeHookCommand(row.Command, filename)) {
 					if target.Kind == "codex" && (!enabled || row.Command != command) {
 						for _, codexEvent := range nativeCodexEvents {
 							if codexEvent[0] == event {
 								label := codexEvent[1]
-								if legacyHashes[label] == nil {
-									legacyHashes[label] = map[string]bool{}
+								if removedHashes[label] == nil {
+									removedHashes[label] = map[string]bool{}
 								}
-								legacyHashes[label][nativeCodexTrustHash(label, row.Command)] = true
+								removedHashes[label][nativeCodexTrustHash(label, row.Command)] = true
 								break
 							}
 						}
@@ -265,7 +256,7 @@ func (h *NativeAgentHooks) reconcileCommandHook(target nativeAgentHookTarget, en
 		changed = true
 	}
 	if target.Kind == "codex" {
-		if err := reconcileNativeCodexTrust(filepath.Join(target.Directory, "config.toml"), path, command, positions, legacyHashes); err != nil {
+		if err := reconcileNativeCodexTrust(filepath.Join(target.Directory, "config.toml"), path, command, positions, removedHashes); err != nil {
 			return err
 		}
 	}
@@ -282,7 +273,7 @@ func (h *NativeAgentHooks) reconcileCommandHook(target nativeAgentHookTarget, en
 			}
 		}
 	}
-	return reconcileNativeHookAsset(legacyScript, marker, nil, false)
+	return nil
 }
 
 func commandHook(command string) json.RawMessage {
@@ -294,10 +285,12 @@ func nativeHookCommand(path string) string {
 	return "/bin/sh '" + strings.ReplaceAll(path, "'", "'\"'\"'") + "'"
 }
 
-// Recognize both the shared script and the exact command format from older
-// installations, including entries whose former installation was removed.
-func isNativeHookCommand(command, legacyFilename, filename string) bool {
+// Recognize current tagged registrations in another Native data root.
+func isNativeHookCommand(command, filename string) bool {
 	command, tagged := strings.CutSuffix(command, nativeHookCommandTag)
+	if !tagged {
+		return false
+	}
 	path, ok := strings.CutPrefix(command, "/bin/sh '")
 	if !ok || !strings.HasSuffix(path, "'") {
 		return false
@@ -307,10 +300,7 @@ func isNativeHookCommand(command, legacyFilename, filename string) bool {
 	if !filepath.IsAbs(path) || nativeHookCommand(path) != command {
 		return false
 	}
-	if tagged {
-		return dir == "agent-hooks" && filepath.Base(path) == filename
-	}
-	return (dir == "agent-hooks" || dir == "native-agent-hooks") && filepath.Base(path) == legacyFilename
+	return dir == "agent-hooks" && filepath.Base(path) == filename
 }
 
 func nativeCommandScript(kind string) string {
@@ -340,13 +330,13 @@ func nativeCodexTrustHash(event, command string) string {
 
 // Only replace this runtime's delimited trust blocks. Other TOML is retained
 // including user trust records. The Codex feature flag follows the source.
-func reconcileNativeCodexTrust(path, hooksPath, command string, positions map[string]int, legacyHashes map[string]map[string]bool) error {
+func reconcileNativeCodexTrust(path, hooksPath, command string, positions map[string]int, removedHashes map[string]map[string]bool) error {
 	raw, err := os.ReadFile(path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	content := stripNativeCodexTrustBlocks(string(raw))
-	content = removeNativeCodexLegacyTrust(content, hooksPath, legacyHashes)
+	content = removeNativeCodexCommandTrust(content, hooksPath, removedHashes)
 	if len(positions) > 0 {
 		content = enableNativeCodexHooksFeature(content)
 		var block strings.Builder

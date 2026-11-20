@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
-	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -25,50 +24,6 @@ import (
 type mcpOAuthSession struct {
 	Client oauth2.Config `json:"client"`
 	Token  *oauth2.Token `json:"token"`
-}
-
-// UnmarshalJSON also restores tokens held in an Electron-owned decrypted v10
-// record. Discovery and redirect metadata remain private to the Runtime.
-func (session *mcpOAuthSession) UnmarshalJSON(raw []byte) error {
-	type own mcpOAuthSession
-	var parsed struct {
-		own
-		Tokens       *oauth2.Token `json:"tokens"`
-		ExpiresAt    int64         `json:"expiresAt"`
-		LegacyClient struct {
-			ID         string `json:"client_id"`
-			Secret     string `json:"client_secret"`
-			AuthMethod string `json:"token_endpoint_auth_method"`
-		} `json:"-"`
-		Discovery struct {
-			Metadata struct {
-				TokenEndpoint string `json:"token_endpoint"`
-			} `json:"authorizationServerMetadata"`
-		} `json:"discovery"`
-	}
-	if err := json.Unmarshal(raw, &parsed); err != nil {
-		return err
-	}
-	*session = mcpOAuthSession(parsed.own)
-	if session.Token != nil || parsed.Tokens == nil {
-		return nil
-	}
-	var fields map[string]json.RawMessage
-	_ = json.Unmarshal(raw, &fields)
-	_ = json.Unmarshal(fields["client"], &parsed.LegacyClient)
-	session.Token = parsed.Tokens
-	if parsed.ExpiresAt > 0 {
-		session.Token.Expiry = time.UnixMilli(parsed.ExpiresAt)
-	}
-	session.Client.ClientID, session.Client.ClientSecret = parsed.LegacyClient.ID, parsed.LegacyClient.Secret
-	session.Client.Endpoint.TokenURL = parsed.Discovery.Metadata.TokenEndpoint
-	switch parsed.LegacyClient.AuthMethod {
-	case "client_secret_basic":
-		session.Client.Endpoint.AuthStyle = oauth2.AuthStyleInHeader
-	case "none", "client_secret_post":
-		session.Client.Endpoint.AuthStyle = oauth2.AuthStyleInParams
-	}
-	return nil
 }
 
 func (s *McpSettings) cancelMcpAuth(id string) {

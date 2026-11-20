@@ -152,6 +152,9 @@ func (service *ChatService) StartTurn(input c.ChatSendInput) (*c.ChatTurnStartRe
 		if input.ExpectedDraftRevision != nil && *input.ExpectedDraftRevision != thread.DraftRevision {
 			return sshPromptError("CHAT_DRAFT_REVISION_CONFLICT", "The draft changed before it could be sent.")
 		}
+		if err := service.validateChatAttachments(input); err != nil {
+			return err
+		}
 		if thread.ProviderInstanceID == nil || thread.ModelID == nil {
 			return sshPromptError("PROVIDER_MODEL_UNAVAILABLE", "Select an available Provider and model before sending.")
 		}

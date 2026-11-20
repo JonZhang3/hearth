@@ -63,9 +63,6 @@ func ResolveFastModeTier(model c.ProviderModel, requested string) string {
 	if requested != "" && slices.Contains(model.ServiceTiers, requested) {
 		return requested
 	}
-	if requested == "fast" && slices.Contains(model.ServiceTiers, "priority") {
-		return "priority"
-	}
 	return ""
 }
 

@@ -12,6 +12,7 @@ import (
 	"syscall"
 
 	r "github.com/JonZhang3/hearth/apps/desktop-native/internal/runtime"
+	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
 type runtimeOptions struct {
@@ -21,7 +22,32 @@ type runtimeOptions struct {
 
 func main() {
 	if err := run(); err != nil {
+		if classified := r.ClassifyStorageError(err); errors.Is(classified, r.ErrStorageCorrupt) {
+			err = runtimeStorageFailure(classified)
+		}
+		var storage *storageStartupFailure
+		if errors.As(err, &storage) {
+			log.Print(storage)
+			os.Exit(storage.status)
+		}
 		log.Fatal(err)
+	}
+}
+
+type storageStartupFailure struct{ status int }
+
+func (e *storageStartupFailure) Error() string {
+	return c.RuntimeStorageStartupError(e.status).Error()
+}
+
+func runtimeStorageFailure(err error) error {
+	switch err = r.ClassifyStorageError(err); {
+	case errors.Is(err, r.ErrStorageVersion):
+		return &storageStartupFailure{c.RuntimeExitStorageVersion}
+	case errors.Is(err, r.ErrStorageCorrupt):
+		return &storageStartupFailure{c.RuntimeExitStorageCorrupt}
+	default:
+		return &storageStartupFailure{c.RuntimeExitStorageUnavailable}
 	}
 }
 

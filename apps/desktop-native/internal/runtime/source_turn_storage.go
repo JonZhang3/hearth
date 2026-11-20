@@ -10,157 +10,119 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"net/url"
-	"os"
-	"path/filepath"
-	"strings"
-	"time"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
-// Open the same sidecar format as Electron; native snapshots and previously
-// recorded evidence can coexist. It is separate from the transcript so large
-// historical text is never repeated in every Chat event.
-func (s *SQLiteStorage) turnEvidenceDB(readOnly bool) (*sql.DB, error) {
-	if s.path == "" || s.path == ":memory:" {
-		return nil, os.ErrNotExist
-	}
-	path := s.path + ".turn-diffs.sqlite"
-	if readOnly {
-		if _, err := os.Stat(path); err != nil {
-			return nil, err
-		}
-	}
-	path = filepath.ToSlash(path)
-	if !strings.HasPrefix(path, "/") {
-		path = "/" + path
-	}
-	location := url.URL{Scheme: "file", Path: path}
-	if readOnly {
-		location.RawQuery = "mode=ro"
-	}
-	db, err := sql.Open("sqlite", location.String())
-	if err == nil {
-		db.SetMaxOpenConns(1)
-	}
-	return db, err
+const maxTurnEvidenceBytes = 12_000_000
+
+type storedTurnEvidence struct {
+	path, hash, summary string
+	zip                 []byte
+	size                int
 }
 
-func (s *SQLiteStorage) removeChatTurnEvidence(threadID string) {
-	if s.path == "" || s.path == ":memory:" {
-		return
+// Prepare the compressed evidence before entering the Chat write transaction.
+func prepareTurnEvidence(files []c.SourceControlDiff) ([]storedTurnEvidence, error) {
+	if len(files) == 0 {
+		return nil, nil
 	}
-	if _, err := os.Stat(s.path + ".turn-diffs.sqlite"); err != nil {
-		return
-	}
-	db, err := s.turnEvidenceDB(false)
-	if err != nil {
-		return
-	}
-	defer func() { _ = db.Close() }()
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	conn, err := db.Conn(ctx)
-	if err != nil {
-		return
-	}
-	defer func() { _ = conn.Close() }()
-	if _, err = conn.ExecContext(ctx, "PRAGMA foreign_keys=ON; PRAGMA busy_timeout=1000"); err == nil {
-		_, _ = conn.ExecContext(ctx, "DELETE FROM turns WHERE thread=?", threadID)
-	}
-}
-
-func (s *SQLiteStorage) writeTurnEvidence(ctx context.Context, workspace, thread, turn string, files []c.SourceControlDiff) error {
-	db, err := s.turnEvidenceDB(false)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = db.Close() }()
-	_, err = db.ExecContext(ctx, `PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=1000;
-	CREATE TABLE IF NOT EXISTS blobs (hash TEXT PRIMARY KEY, bytes BLOB NOT NULL, raw_size INTEGER NOT NULL);
-	CREATE TABLE IF NOT EXISTS turns (workspace TEXT NOT NULL, thread TEXT NOT NULL, turn TEXT NOT NULL, time INTEGER NOT NULL, PRIMARY KEY(thread,turn));
-	CREATE TABLE IF NOT EXISTS files (thread TEXT NOT NULL, turn TEXT NOT NULL, path TEXT NOT NULL, hash TEXT NOT NULL, summary TEXT NOT NULL, PRIMARY KEY(thread,turn,path), FOREIGN KEY(thread,turn) REFERENCES turns(thread,turn) ON DELETE CASCADE);`)
-	if err != nil {
-		return err
-	}
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	if _, err = tx.ExecContext(ctx, `INSERT OR IGNORE INTO turns VALUES(?,?,?,?)`, workspace, thread, turn, time.Now().UnixMilli()); err != nil {
-		return err
-	}
-	var owner string
-	if err = tx.QueryRowContext(ctx, `SELECT workspace FROM turns WHERE thread=? AND turn=?`, thread, turn).Scan(&owner); err != nil {
-		return err
-	}
-	if owner != workspace {
-		return errors.New("Turn evidence belongs to another Workspace")
-	}
-	if _, err = tx.ExecContext(ctx, `DELETE FROM files WHERE thread=? AND turn=?`, thread, turn); err != nil {
-		return err
-	}
+	items := make([]storedTurnEvidence, 0, len(files))
+	paths := make(map[string]int, len(files))
 	for _, file := range files {
 		raw, err := json.Marshal(file)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		if len(raw) > 12_000_000 {
+		if len(raw) > maxTurnEvidenceBytes {
 			file = c.SourceControlDiff{Path: file.Path, State: "missing"}
 			raw, _ = json.Marshal(file)
 		}
 		digest := sha256.Sum256(raw)
-		hash := hex.EncodeToString(digest[:])
 		var zipped bytes.Buffer
 		writer, _ := gzip.NewWriterLevel(&zipped, gzip.BestSpeed)
 		_, err = writer.Write(raw)
-		if closeErr := writer.Close(); err != nil || closeErr != nil {
-			return errors.Join(err, closeErr)
-		}
-		if _, err = tx.ExecContext(ctx, `INSERT OR IGNORE INTO blobs VALUES(?,?,?)`, hash, zipped.Bytes(), len(raw)); err != nil {
-			return err
+		if err = errors.Join(err, writer.Close()); err != nil {
+			return nil, err
 		}
 		summary, _ := json.Marshal(c.SourceControlDiff{Path: file.Path, State: file.State, PreviousPath: file.PreviousPath, Additions: file.Additions, Deletions: file.Deletions})
-		if _, err = tx.ExecContext(ctx, `INSERT INTO files VALUES(?,?,?,?,?) ON CONFLICT(thread,turn,path) DO UPDATE SET hash=excluded.hash,summary=excluded.summary`, thread, turn, file.Path, hash, string(summary)); err != nil {
+		item := storedTurnEvidence{file.Path, hex.EncodeToString(digest[:]), string(summary), zipped.Bytes(), len(raw)}
+		if index, exists := paths[file.Path]; exists {
+			items[index] = item
+		} else {
+			paths[file.Path] = len(items)
+			items = append(items, item)
+		}
+	}
+	return items, nil
+}
+
+// replaceTurnEvidenceLocked shares the owning Chat transaction.
+func (s *SQLiteStorage) replaceTurnEvidenceLocked(thread, turn string, items []storedTurnEvidence) error {
+	ctx := context.Background()
+	rows, err := s.conn.QueryContext(ctx, `SELECT path,hash FROM chat_turn_evidence WHERE thread_id=? AND turn_id=?`, thread, turn)
+	if err != nil {
+		return err
+	}
+	current := make(map[string]string)
+	for rows.Next() {
+		var path, hash string
+		if err := rows.Scan(&path, &hash); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		current[path] = hash
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return err
+	}
+	var replaced []string
+	for _, item := range items {
+		previous := current[item.path]
+		delete(current, item.path)
+		if previous == item.hash {
+			continue
+		}
+		if _, err := s.conn.ExecContext(ctx, `INSERT INTO chat_turn_evidence_blobs VALUES(?,?,?) ON CONFLICT(hash) DO NOTHING`, item.hash, item.zip, item.size); err != nil {
+			return err
+		}
+		if _, err := s.conn.ExecContext(ctx, `INSERT INTO chat_turn_evidence VALUES(?,?,?,?,?)
+			ON CONFLICT(thread_id,turn_id,path) DO UPDATE SET hash=excluded.hash,summary=excluded.summary`, thread, turn, item.path, item.hash, item.summary); err != nil {
+			return err
+		}
+		if previous != "" {
+			replaced = append(replaced, previous)
+		}
+	}
+	for path := range current {
+		if _, err := s.conn.ExecContext(ctx, `DELETE FROM chat_turn_evidence WHERE thread_id=? AND turn_id=? AND path=?`, thread, turn, path); err != nil {
 			return err
 		}
 	}
-	// Preserve baseline blobs owned by Electron's collector if that table exists.
-	var baselineTable int
-	if err = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='baselines'`).Scan(&baselineTable); err != nil {
-		return err
+	// Updates do not fire the delete trigger. Collect their old blobs once all
+	// new references have been added, keeping evidence shared by other Chats.
+	for _, hash := range replaced {
+		if _, err := s.conn.ExecContext(ctx, `DELETE FROM chat_turn_evidence_blobs
+			WHERE hash=? AND NOT EXISTS (SELECT 1 FROM chat_turn_evidence WHERE hash=?)`, hash, hash); err != nil {
+			return err
+		}
 	}
-	gc := `DELETE FROM blobs WHERE hash NOT IN (SELECT hash FROM files)`
-	if baselineTable > 0 {
-		gc += ` AND hash NOT IN (SELECT hash FROM baselines)`
-	}
-	if _, err = tx.ExecContext(ctx, gc); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return nil
 }
 
 func (s *SQLiteStorage) readStoredTurnEvidence(ctx context.Context, workspace string, src c.GitDiffSource, list bool) ([]c.SourceControlDiff, bool, error) {
-	db, err := s.turnEvidenceDB(true)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, false, nil
-	}
-	if err != nil {
-		return nil, false, err
-	}
-	defer func() { _ = db.Close() }()
-	var owner string
-	err = db.QueryRowContext(ctx, `SELECT workspace FROM turns WHERE thread=? AND turn=?`, src.ThreadID, *src.TurnID).Scan(&owner)
-	if errors.Is(err, sql.ErrNoRows) || owner != "" && owner != workspace {
-		return nil, false, nil
-	}
-	if err != nil {
+	s.mu.Lock()
+	var owned bool
+	err := s.conn.QueryRowContext(ctx, `SELECT EXISTS(
+		SELECT 1 FROM chat_turn_evidence e JOIN chat_threads t ON t.thread_id=e.thread_id
+		WHERE e.thread_id=? AND e.turn_id=? AND t.workspace_id=?)`, src.ThreadID, *src.TurnID, workspace).Scan(&owned)
+	if err != nil || !owned {
+		s.mu.Unlock()
 		return nil, false, err
 	}
 	if list {
-		rows, err := db.QueryContext(ctx, `SELECT summary FROM files WHERE thread=? AND turn=? ORDER BY path`, src.ThreadID, *src.TurnID)
+		defer s.mu.Unlock()
+		rows, err := s.conn.QueryContext(ctx, `SELECT summary FROM chat_turn_evidence WHERE thread_id=? AND turn_id=? ORDER BY path`, src.ThreadID, *src.TurnID)
 		if err != nil {
 			return nil, true, err
 		}
@@ -184,14 +146,16 @@ func (s *SQLiteStorage) readStoredTurnEvidence(ctx context.Context, workspace st
 	var zipped []byte
 	var hash string
 	var size int
-	err = db.QueryRowContext(ctx, `SELECT b.bytes,b.hash,b.raw_size FROM files f JOIN blobs b ON b.hash=f.hash WHERE f.thread=? AND f.turn=? AND f.path=?`, src.ThreadID, *src.TurnID, src.Path).Scan(&zipped, &hash, &size)
+	err = s.conn.QueryRowContext(ctx, `SELECT b.bytes,b.hash,b.raw_size FROM chat_turn_evidence f JOIN chat_turn_evidence_blobs b ON b.hash=f.hash WHERE f.thread_id=? AND f.turn_id=? AND f.path=?`, src.ThreadID, *src.TurnID, src.Path).Scan(&zipped, &hash, &size)
+	// Scan copies the blob into zipped. Decoding it no longer needs the connection.
+	s.mu.Unlock()
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, true, nil
 	}
 	if err != nil {
 		return nil, true, err
 	}
-	if size < 0 || size > 12_000_000 || len(zipped) > 12_000_000 {
+	if size < 0 || size > maxTurnEvidenceBytes || len(zipped) > maxTurnEvidenceBytes+64*1024 {
 		return nil, true, errors.New("Turn evidence exceeds the storage limit")
 	}
 	reader, err := gzip.NewReader(bytes.NewReader(zipped))

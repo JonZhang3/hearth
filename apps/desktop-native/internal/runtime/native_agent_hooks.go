@@ -9,7 +9,6 @@ import (
 	"log"
 	"net"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -266,52 +265,13 @@ func (h *NativeAgentHooks) SetEnabled(ctx context.Context, enabled bool) error {
 		}
 		result = errors.Join(result, h.reconcile(target, enabled))
 	}
-	if result == nil {
-		legacyRoot := filepath.Join(filepath.Dir(h.root), "native-agent-hooks")
+	if result == nil && !enabled {
 		for _, kind := range []string{"claude", "codex"} {
-			marker := "#!/bin/sh\n# " + nativeHookMarker + "\n"
-			legacyFilename := nativeHookMarker + "-" + kind + ".sh"
-			if legacyRoot != h.root {
-				result = errors.Join(result, reconcileNativeHookAsset(filepath.Join(legacyRoot, legacyFilename), marker, nil, false))
-			}
-			result = errors.Join(result, reconcileNativeHookAsset(filepath.Join(h.root, legacyFilename), marker, nil, false))
-			if !enabled {
-				filename := "hearth-agent-session-" + kind + ".sh"
-				result = errors.Join(result, reconcileNativeHookAsset(filepath.Join(h.root, filename), marker, nil, false))
-			}
-		}
-		if result == nil && legacyRoot != h.root {
-			result = h.cleanLegacyTargets(legacyRoot)
+			filename := "hearth-agent-session-" + kind + ".sh"
+			result = errors.Join(result, reconcileNativeHookAsset(filepath.Join(h.root, filename), "#!/bin/sh\n# "+nativeHookMarker+"\n", nil, false))
 		}
 	}
 	return result
-}
-
-func (h *NativeAgentHooks) cleanLegacyTargets(root string) error {
-	path := filepath.Join(root, "targets.json")
-	raw, err := os.ReadFile(path)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	if err == nil {
-		var targets []nativeAgentHookTarget
-		if json.Unmarshal(raw, &targets) != nil {
-			return nil
-		}
-		for _, target := range targets {
-			if !h.targets[target] {
-				return nil
-			}
-		}
-		if err := os.Remove(path); err != nil {
-			return err
-		}
-	}
-	// A legacy directory can contain files outside Hearth's ownership.
-	if entries, err := os.ReadDir(root); err == nil && len(entries) == 0 {
-		return os.Remove(root)
-	}
-	return nil
 }
 
 func (h *NativeAgentHooks) prepare(kind string, env map[string]string, home, cwd string) error {

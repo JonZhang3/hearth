@@ -36,7 +36,7 @@ func NewMcpVault(root string, browser func(string) error) func(string, string) (
 			return "", browser(address.String())
 		}
 		if operation == "decrypt" && !strings.HasPrefix(value, envelope) {
-			return decryptLegacyMcpVault(value)
+			return "", denied
 		}
 		if operation != "encrypt" && operation != "decrypt" {
 			return "", denied

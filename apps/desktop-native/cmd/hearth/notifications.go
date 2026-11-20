@@ -44,26 +44,19 @@ type chatNotificationTarget struct{ workspaceID, threadID string }
 
 func parseChatNotificationTarget(id string) (chatNotificationTarget, bool) {
 	parts := strings.Split(id, ":")
-	if len(parts) < 4 || parts[0] != "chat" {
+	if len(parts) != 6 || parts[0] != "chat" || parts[1] != "v2" {
 		return chatNotificationTarget{}, false
 	}
-	var workspace string
-	if len(parts) == 6 && parts[1] == "v2" {
-		workspace = parts[2]
-		if _, err := uuid.Parse(workspace); err != nil {
-			return chatNotificationTarget{}, false
-		}
-		parts = parts[2:]
-	}
-	if len(parts) != 4 {
+	workspace, thread := parts[2], parts[3]
+	if _, err := uuid.Parse(workspace); err != nil {
 		return chatNotificationTarget{}, false
 	}
-	sequence, sequenceErr := strconv.ParseInt(parts[2], 10, 64)
-	if _, err := uuid.Parse(parts[1]); err != nil || sequenceErr != nil || sequence < 0 ||
-		!slices.Contains([]string{"done", "waiting-input", "waiting-permission"}, parts[3]) {
+	sequence, sequenceErr := strconv.ParseInt(parts[4], 10, 64)
+	if _, err := uuid.Parse(thread); err != nil || sequenceErr != nil || sequence < 0 ||
+		!slices.Contains([]string{"done", "waiting-input", "waiting-permission"}, parts[5]) {
 		return chatNotificationTarget{}, false
 	}
-	return chatNotificationTarget{workspace, parts[1]}, true
+	return chatNotificationTarget{workspace, thread}, true
 }
 
 func (d *desktop) mountNotifications() {
@@ -401,14 +394,14 @@ func (d *desktop) openNotificationChat(target chatNotificationTarget) {
 		}
 		return
 	}
-	if target.workspaceID == "" || d.workspaceUnavailable(target.workspaceID) {
+	if d.workspaceUnavailable(target.workspaceID) {
 		d.openExistingChat(target.threadID, "", "preview")
 		return
 	}
 	d.openChatInWorkspace(target.threadID, target.workspaceID, "preview", d.beginWorkspaceNavigation(), true)
 }
 
-// A legacy notification resolves ownership before acquiring a Workspace write slot.
+// Recheck ownership when the target Workspace is unavailable or unknown.
 func (d *desktop) openExistingChat(threadID, workspaceID, openMode string) {
 	if d.workspaceUnavailable(workspaceID) || workspaceID != "" && d.sidebarChatActions.changing["chat:"+threadID] {
 		d.applyNavigation(nil)

@@ -40,7 +40,7 @@ CEF also needs CMake and the platform C++ toolchain.
 Append `--build-only` to build and verify the bundle without opening any window.
 
 The development bundle stores Hearth-owned data in `~/.hearth-native-dev`,
-including `hearth.sqlite3` and its turn-diff sidecar, `agent-hooks/`,
+including `hearth.sqlite3` with Chat and historical Diff records, `agent-hooks/`,
 `project-icons/`, `ssh/known_hosts`, preferences, window state, and Browser
 profiles. These files are created when the corresponding feature uses them.
 New managed checkouts live in `~/hearth-native-dev/work`. Release builds use
@@ -51,8 +51,11 @@ Codex and Claude Code keep the hook registration in their own settings and
 run `hearth-agent-session-codex.sh` and `hearth-agent-session-claude.sh` from
 Hearth's `agent-hooks/`, matching the Electron filenames. OpenCode and Pi load the Hearth
 plugin and extension through their respective Provider directories, as in
-Electron. The development bundle imports the previous Native data directory
-when the new directory has no current database. Existing Git worktrees keep
+Electron. The desktop Runtime and SSH Relay share the Native v1 database
+schema. The Relay keeps its own `hearth.sqlite` and `operations.sqlite` under
+`~/.hearth/remote/native` on the target host. For pre-release test data from an
+earlier build, set the old data directory aside or use a fresh data root.
+Managed Git worktrees use a separate root and keep
 their checkout paths.
 
 Prepare the opt-in macOS application-update scenario separately:

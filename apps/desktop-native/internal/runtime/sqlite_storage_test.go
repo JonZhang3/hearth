@@ -1,17 +1,22 @@
 package runtime
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"image"
 	"image/png"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
@@ -23,6 +28,8 @@ import (
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/runtime/providers/codex"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/JonZhang3/hearth/internal/core"
+	"modernc.org/sqlite"
+	sqlitelib "modernc.org/sqlite/lib"
 )
 
 // A newer application's database must not be rewritten by an older native
@@ -37,7 +44,7 @@ func TestSQLiteRejectsFutureSchemaWithoutRewritingRecovery(t *testing.T) {
 	if err := storage.SaveWorkspaceSessions([]*c.WorkspaceSession{sessionDraft(t, "workspace", "future recovery")}); err != nil {
 		t.Fatal(err)
 	}
-	sqliteExec(t, storage, "INSERT INTO schema_migrations(version,applied_at) VALUES (26,datetime('now'))")
+	sqliteExec(t, storage, "PRAGMA user_version = 2")
 	if err := storage.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -55,10 +62,10 @@ func TestSQLiteRejectsFutureSchemaWithoutRewritingRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	var version int
-	if err := db.QueryRow("SELECT MAX(version) FROM schema_migrations").Scan(&version); err != nil {
+	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if content != "future recovery" || version != 26 {
+	if content != "future recovery" || version != 2 {
 		t.Fatal("failed open changed future recovery or migration ownership")
 	}
 }
@@ -77,6 +84,108 @@ func sqliteCount(t *testing.T, s *SQLiteStorage, query string, args ...any) int 
 	}
 	return count
 }
+
+// An interrupted first launch must never leave an empty database at the
+// application path or prevent the next process from publishing a complete one.
+func TestSQLiteInitializationCanRetryAfterProcessExit(t *testing.T) {
+	const fixture = "HEARTH_SQLITE_INIT_FIXTURE"
+	if path := os.Getenv(fixture); path != "" {
+		if err := sqlite.RegisterScalarFunction("hold_sqlite_init", 0, func(*sqlite.FunctionContext, []driver.Value) (driver.Value, error) {
+			fmt.Println("initializing")
+			_, _ = io.Copy(io.Discard, os.Stdin)
+			return nil, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := createSQLiteDatabase(path, sqliteSchemaV1+"SELECT hold_sqlite_init();"); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	path := filepath.Join(t.TempDir(), "hearth.sqlite3")
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	child := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestSQLiteInitializationCanRetryAfterProcessExit$")
+	child.Env = append(os.Environ(), fixture+"="+path)
+	input, err := child.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = input.Close() }()
+	output, err := child.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	child.Stderr = os.Stderr
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	marker, err := bufio.NewReader(output).ReadString('\n')
+	_, pathErr := os.Lstat(path)
+	killErr := child.Process.Kill()
+	_ = child.Wait()
+	if marker != "initializing\n" || err != nil || killErr != nil || !errors.Is(pathErr, os.ErrNotExist) {
+		t.Fatalf("first launch published an unfinished database: %q, %v, %v, %v", marker, err, killErr, pathErr)
+	}
+	storage, err := OpenSQLiteStorage(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = storage.Close() }()
+	if got := sqliteCount(t, storage, "PRAGMA application_id"); got != nativeSQLiteApplicationID {
+		t.Fatalf("new database has the wrong application identity: %#x", got)
+	}
+	if got := sqliteCount(t, storage, "PRAGMA user_version"); got != 1 {
+		t.Fatalf("new Native database has version %d", got)
+	}
+	if got := sqliteCount(t, storage, "SELECT count(*) FROM sqlite_schema WHERE type='table' AND name='chat_turn_evidence'"); got != 1 {
+		t.Fatal("fresh Native database did not publish its historical Diff schema")
+	}
+}
+
+// A creator racing another opener must not overwrite its acknowledged data.
+func TestSQLitePublishKeepsAnExistingDatabase(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hearth.sqlite3")
+	storage, err := OpenSQLiteStorage(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedSQLiteWorkspaces(t, storage, "published")
+	draft := sessionDraft(t, "published", "already committed")
+	if err := storage.SaveWorkspaceSessions([]*c.WorkspaceSession{draft}); err != nil {
+		t.Fatal(err)
+	}
+	// Resume an opener that observed a missing main before this writer published it.
+	if _, err := os.Stat(path + "-wal"); err != nil {
+		t.Fatal(err)
+	}
+	if err := initializeMissingSQLiteDatabase(path); err != nil {
+		t.Fatalf("competing opener rejected the committed database with an active WAL: %v", err)
+	}
+	if err := storage.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := createSQLiteDatabase(path, sqliteSchemaV1); !errors.Is(err, os.ErrExist) {
+		t.Fatalf("a competing publisher did not reject the existing database: %v", err)
+	}
+	staged := filepath.Join(filepath.Dir(path), "competing.sqlite")
+	if err := createSQLiteDatabase(staged, sqliteSchemaV1); err != nil {
+		t.Fatal(err)
+	}
+	if err := publishSQLiteDatabaseWithLock(staged, path); !errors.Is(err, os.ErrExist) {
+		t.Fatalf("the locked publisher did not preserve the existing database: %v", err)
+	}
+	storage, err = OpenSQLiteStorage(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = storage.Close() }()
+	saved, err := storage.GetWorkspaceSession("published")
+	if err != nil || !reflect.DeepEqual(saved, draft) {
+		t.Fatalf("the competing publisher lost acknowledged data: %v", err)
+	}
+}
+
 func seedSQLiteWorkspaces(t *testing.T, s *SQLiteStorage, ids ...string) {
 	t.Helper()
 	sqliteExec(t, s, `INSERT OR IGNORE INTO projects(id,name,root_path,vcs,created_at,updated_at) VALUES ('project','Project','/project','git','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')`)
@@ -251,6 +360,83 @@ func TestChatAttachmentRemainsOwnedByImportingThread(t *testing.T) {
 	}
 	if _, err := service.readNativeChatImage(other, *item); err == nil {
 		t.Fatal("previewed an image from a different Chat")
+	}
+	staged := filepath.Join(service.chatAttachmentDirectory(owner), ".pending-00000000-0000-4000-8000-000000000000")
+	if err := os.Mkdir(staged, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(staged, "half.txt"), []byte("unfinished"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := storage.RecoverChatAttachments(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(staged); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("staged write survived restart cleanup: %v", err)
+	}
+	published := filepath.Join(service.chatAttachmentDirectory(owner), file.ID, file.Name)
+	if _, err := os.Stat(published); err != nil {
+		t.Fatalf("cleanup removed published data: %v", err)
+	}
+	doc, err = json.Marshal(nativeChatAttachments{Files: []c.ChatAttachment{*file}, Images: []c.ChatAttachment{*item}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := storage.UpdateChatDraft(c.ChatDraftUpdateInput{ThreadID: owner, Draft: "keep my draft", Document: doc, ExpectedDraftRevision: 0}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(published); err != nil {
+		t.Fatal(err)
+	}
+	send := c.ChatSendInput{ThreadID: owner, CommandID: "missing-attachment", MessageID: "missing-message", Content: "keep my draft", Document: doc, CreatedAt: chatNow()}
+	var missing *c.RuntimeError
+	if _, err := service.StartTurn(send); !errors.As(err, &missing) || missing.Code != "CHAT_ATTACHMENT_UNAVAILABLE" {
+		t.Fatalf("missing attachment did not provide a recovery action: %v", err)
+	}
+	snapshot, err := storage.ReadChatSnapshot(owner, 25, nil)
+	if err != nil || snapshot.Thread.Draft != send.Content || len(snapshot.Messages) != 0 {
+		t.Fatalf("failed send consumed the draft: %v", err)
+	}
+	if err := os.WriteFile(published, []byte("test attachment"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	imagePath := filepath.Join(service.chatAttachmentDirectory(owner), item.ID, item.Name)
+	if err := os.WriteFile(imagePath, make([]byte, item.SizeBytes), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.StartTurn(send); !errors.As(err, &missing) || missing.Code != "CHAT_ATTACHMENT_UNAVAILABLE" {
+		t.Fatalf("accepted same-size image with a damaged header: %v", err)
+	}
+	snapshot, err = storage.ReadChatSnapshot(owner, 25, nil)
+	if err != nil || snapshot.Thread.Draft != send.Content || !bytes.Equal(snapshot.Thread.DraftDocument, doc) || len(snapshot.Messages) != 0 {
+		t.Fatalf("rejected image submission changed the saved draft: %v", err)
+	}
+}
+
+// A failed import must not leave a published copy that the caller cannot reference.
+func TestChatAttachmentSyncFailureRemovesUnclaimedCopy(t *testing.T) {
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	item := &c.ChatAttachment{ID: "00000000-0000-4000-8000-000000000001", Name: "note.txt"}
+	failure := errors.New("directory sync failed")
+	err = writeChatAttachment(root, root, item, []byte("attachment"), func(dir *os.Root, name string) error {
+		if name == "." {
+			if _, err := dir.Stat(filepath.Join(item.ID, item.Name)); err != nil {
+				t.Fatal(err)
+			}
+			return failure
+		}
+		return nil
+	})
+	if !errors.Is(err, failure) {
+		t.Fatal("import did not report the failed sync", err)
+	}
+	entries, err := os.ReadDir(root.Name())
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("failed import retained attachment copies: %v, %v", entries, err)
 	}
 }
 
@@ -502,6 +688,227 @@ func TestChatProjectionAndRestartPreserveExecutionOwnership(t *testing.T) {
 	if snapshot.Thread.Status != "interrupted" || snapshot.Thread.ActiveTurnID != nil || snapshot.Thread.LatestTurn.State != "interrupted" || !snapshot.Thread.MessageQueue.Paused || snapshot.Thread.MessageQueue.Reason != "restarted" || len(snapshot.Thread.MessageQueue.Items) != 1 {
 		t.Fatal("restart lost execution uncertainty or authorized queued work", snapshot.Thread)
 	}
+}
+
+// Killing the writer on either side of COMMIT must retain only complete Chat
+// mutations. The child uses the production Chat write transaction and driver.
+func TestChatEvidenceSurvivesProcessExitAtCommitBoundary(t *testing.T) {
+	const fixture = "HEARTH_CHAT_STORAGE_CRASH_FIXTURE"
+	if mode := os.Getenv(fixture); mode != "" {
+		hold := func() {
+			fmt.Println("at-boundary")
+			_, _ = io.Copy(io.Discard, os.Stdin)
+		}
+		if err := sqlite.RegisterScalarFunction("hold_chat_commit", 0, func(*sqlite.FunctionContext, []driver.Value) (driver.Value, error) {
+			hold()
+			return nil, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		store, err := OpenSQLiteStorage(os.Getenv(fixture + "_PATH"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = store.Close() }()
+		if mode == "before" {
+			sqliteExec(t, store, `CREATE TEMP TRIGGER hold_before_commit AFTER INSERT ON chat_events BEGIN SELECT hold_chat_commit(); END`)
+		}
+		if err := writeCrashEvidence(store); err != nil {
+			t.Fatal(err)
+		}
+		if mode == "after" {
+			hold()
+		}
+		return
+	}
+	for _, mode := range []string{"before", "after"} {
+		t.Run(mode, func(t *testing.T) {
+			store, path := sqliteFixture(t)
+			seedSQLiteWorkspaces(t, store, "crash-workspace")
+			seedSQLiteThread(t, store, "crash-workspace", "crash-thread", nil)
+			if _, err := store.UpdateChatDraft(c.ChatDraftUpdateInput{ThreadID: "crash-thread", Draft: "already saved"}); err != nil {
+				t.Fatal(err)
+			}
+			if err := store.Close(); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			child := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestChatEvidenceSurvivesProcessExitAtCommitBoundary$")
+			child.Env = append(os.Environ(), fixture+"="+mode, fixture+"_PATH="+path)
+			input, err := child.StdinPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = input.Close() }()
+			output, err := child.StdoutPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			child.Stderr = os.Stderr
+			if err := child.Start(); err != nil {
+				t.Fatal(err)
+			}
+			reader := bufio.NewReader(output)
+			marker, err := reader.ReadString('\n')
+			killErr := child.Process.Kill()
+			_ = child.Wait()
+			if marker != "at-boundary\n" || err != nil || killErr != nil {
+				t.Fatalf("writer did not reach %s commit: %q %v %v", mode, marker, err, killErr)
+			}
+			store, err = OpenSQLiteStorage(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = store.Close() }()
+			want := 0
+			if mode == "after" {
+				want = 1
+			}
+			for _, query := range []string{
+				`SELECT count(*) FROM chat_messages WHERE message_id='crash-message'`,
+				`SELECT count(*) FROM chat_activities WHERE activity_id='crash-activity'`,
+				`SELECT count(*) FROM chat_turn_evidence WHERE thread_id='crash-thread'`,
+				`SELECT count(*) FROM chat_turn_evidence_blobs`,
+			} {
+				if got := sqliteCount(t, store, query); got != want {
+					t.Fatalf("split recovery after %s commit: got %d want %d for %s", mode, got, want, query)
+				}
+			}
+			snapshot, err := store.ReadChatSnapshot("crash-thread", 25, nil)
+			if err != nil || snapshot.Thread.Draft != "already saved" {
+				t.Fatalf("interrupted transaction discarded the earlier draft: %v", err)
+			}
+		})
+	}
+}
+
+func writeCrashEvidence(store *SQLiteStorage) error {
+	evidence, err := prepareTurnEvidence([]c.SourceControlDiff{{Path: "file.txt", State: "text", Original: "first", Modified: "second"}})
+	if err != nil {
+		return err
+	}
+	return store.mutateChat("crash-thread", func(thread *c.ChatThread, write *chatWrite) error {
+		now := chatNow()
+		write.EvidenceTurnID, write.Evidence = "crash-turn", evidence
+		write.Messages = []c.ChatMessage{{ID: "crash-message", ThreadID: thread.ID, Ordinal: 1, Role: "assistant", Source: "user", Stream: "assistant", Content: "durable reply", Status: "done", CreatedAt: now, UpdatedAt: now}}
+		write.Activities = []c.ChatActivity{{ID: "crash-activity", ThreadID: thread.ID, LogicalTurnID: "crash-turn", Ordinal: 2, Kind: "tool", EventType: "codex.diff.updated", Status: "done", CreatedAt: now, UpdatedAt: now}}
+		return nil
+	})
+}
+
+// SQLite reporting a full disk must not confirm or partially save a Chat write.
+func TestChatStorageFullLeavesPreviousDraftAndDiffIntact(t *testing.T) {
+	store, _ := sqliteFixture(t)
+	seedSQLiteWorkspaces(t, store, "crash-workspace")
+	seedSQLiteThread(t, store, "crash-workspace", "crash-thread", nil)
+	if _, err := store.UpdateChatDraft(c.ChatDraftUpdateInput{ThreadID: "crash-thread", Draft: "already saved"}); err != nil {
+		t.Fatal(err)
+	}
+	pages := sqliteCount(t, store, "PRAGMA page_count")
+	sqliteExec(t, store, fmt.Sprintf("PRAGMA max_page_count=%d", pages))
+	err := store.mutateChat("crash-thread", func(thread *c.ChatThread, write *chatWrite) error {
+		thread.Draft = strings.Repeat("uncommitted", 220_000)
+		write.EvidenceTurnID = "full-turn"
+		write.Evidence = []storedTurnEvidence{{path: "file.txt", hash: "fixture", summary: "{}", zip: make([]byte, 2<<20), size: 2 << 20}}
+		return nil
+	})
+	var sqliteErr *sqlite.Error
+	if !errors.As(err, &sqliteErr) || sqliteErr.Code()&0xff != sqlitelib.SQLITE_FULL {
+		t.Fatalf("failed to exercise SQLite full condition: %v", err)
+	}
+	assertWireError := func(writeErr error, code string) {
+		t.Helper()
+		var output bytes.Buffer
+		request := strings.NewReader(`{"kind":"request","id":"save","method":"chat.draft.update"}` + "\n")
+		err := ServeContext(t.Context(), request, &output, func(context.Context, c.Request) (any, error) { return nil, writeErr })
+		var response c.Response
+		if err != nil || json.Unmarshal(output.Bytes(), &response) != nil || response.OK || response.Error == nil || response.Error.Code != code {
+			t.Fatalf("expected %s response, got %s (%v)", code, output.String(), err)
+		}
+	}
+	assertWireError(err, "SQLITE_FULL")
+	sqliteExec(t, store, "PRAGMA query_only = ON")
+	_, err = store.UpdateChatDraft(c.ChatDraftUpdateInput{ThreadID: "crash-thread", Draft: "unsaved", ExpectedDraftRevision: 1})
+	assertWireError(err, "SQLITE_READONLY")
+	snapshot, err := store.ReadChatSnapshot("crash-thread", 25, nil)
+	if err != nil || snapshot.Thread.Draft != "already saved" || sqliteCount(t, store, "SELECT count(*) FROM chat_turn_evidence_blobs") != 0 {
+		t.Fatalf("failed write changed saved data: %v", err)
+	}
+}
+
+// Tool output must survive a reopen in full, while structured credentials and
+// duplicate output must not reach the main database or its journal.
+func TestChatToolStoragePreservesOutputWithoutPersistingCredentials(t *testing.T) {
+	storage, path := sqliteFixture(t)
+	seedSQLiteWorkspaces(t, storage, "tool-storage")
+	seedSQLiteThread(t, storage, "tool-storage", "thread", nil)
+	bus, _ := NewRuntimeEventBus("tool-storage")
+	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := NewChatService(storage, sessions, bus, nil, NewWorkspaceResources())
+	defer service.Close()
+	logical := "turn"
+	if err := storage.mutateChat("thread", func(thread *c.ChatThread, _ *chatWrite) error {
+		thread.Status, thread.ActiveTurnID = "running", &logical
+		thread.LatestTurn = &c.ChatLatestTurn{TurnID: logical, State: "running", RequestedAt: chatNow()}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	output := strings.Repeat("complete command output\n", 18_000)
+	item := map[string]any{
+		"id": "tool", "type": "commandExecution", "command": "fixture",
+		"aggregatedOutput": output,
+		"headers":          map[string]any{"Authorization": "synthetic-token-fixture", "Content-Type": "text/plain"},
+		"credentials":      []any{map[string]any{"api_key": "synthetic-key-fixture"}},
+	}
+	payload, _ := json.Marshal(map[string]any{"threadId": "native", "turnId": "native-turn", "item": item})
+	execution := &chatExecution{logicalTurn: logical, input: c.ChatSendInput{ThreadID: "thread"}}
+	if err := service.projectCodex(execution, "native", codex.Message{Method: "item/completed", Params: payload}); err != nil {
+		t.Fatal(err)
+	}
+	question := json.RawMessage(`{"threadId":"native","turnId":"native-turn","itemId":"question","questions":[{"id":"secret","header":"Password","question":"Enter the password","isSecret":true,"default":"synthetic-default-fixture","prefill":"synthetic-prefill-fixture"}]}`)
+	if err := service.projectCodex(execution, "native", codex.Message{ID: json.RawMessage(`"question-id"`), Method: "item/tool/requestUserInput", Params: question}); err != nil {
+		t.Fatal(err)
+	}
+	for _, candidate := range []string{path, path + "-wal"} {
+		data, err := os.ReadFile(candidate)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, secret := range []string{"synthetic-token-fixture", "synthetic-key-fixture", "synthetic-default-fixture", "synthetic-prefill-fixture"} {
+			if bytes.Contains(data, []byte(secret)) {
+				t.Fatalf("structured credential was written to %s", filepath.Base(candidate))
+			}
+		}
+	}
+	if err := sessions.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := storage.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := OpenSQLiteStorage(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = reopened.Close() }()
+	snapshot, err := reopened.ReadChatSnapshot("thread", 25, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, activity := range snapshot.Activities {
+		if activity.EventType == "item.completed" {
+			if activity.Detail != output || activity.Payload["aggregatedOutput"] != nil {
+				t.Fatal("reopened command lost output or kept a duplicate")
+			}
+			return
+		}
+	}
+	t.Fatal("reopened Chat lost the completed command")
 }
 
 // A restart must release an abandoned plan implementation without implementing
@@ -1370,8 +1777,8 @@ func TestSQLiteRemoteProjectProjectionOwnership(t *testing.T) {
 }
 
 // Provider choices and custom instructions survive reopening; invalid writes
-// cannot erase them, and only recognized retired defaults may be migrated.
-func TestSQLiteProviderSettingsPreserveChoicesAndMigrateOnlyRetiredPrompts(t *testing.T) {
+// cannot erase them.
+func TestSQLiteProviderSettingsPreserveChoices(t *testing.T) {
 	s, path := sqliteFixture(t)
 	value, err := s.GetProviderApplicationSettings()
 	if err != nil {
@@ -1404,22 +1811,6 @@ func TestSQLiteProviderSettingsPreserveChoicesAndMigrateOnlyRetiredPrompts(t *te
 	got, err = reopened.GetProviderApplicationSettings()
 	if err != nil || !reflect.DeepEqual(got, value) {
 		t.Fatal("failed save changed preferences", got, err)
-	}
-	for retired := range retiredCommitMessagePrompts {
-		old := *value
-		old.CommitMessagePrompt = retired
-		if _, err = reopened.SaveProviderApplicationSettings(old); err != nil {
-			t.Fatal(err)
-		}
-		migrated, err := reopened.GetProviderApplicationSettings()
-		if err != nil {
-			t.Fatal(err)
-		}
-		expected := *value
-		expected.CommitMessagePrompt = ""
-		if !reflect.DeepEqual(migrated, &expected) {
-			t.Fatal("migration replaced unrelated choices", migrated)
-		}
 	}
 	// A corrupt record falls back in memory; a mere read must not overwrite it.
 	if _, err = reopened.conn.ExecContext(context.Background(), `UPDATE provider_application_settings SET settings_json='{"checkForUpdates":null}'`); err != nil {

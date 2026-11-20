@@ -1,7 +1,6 @@
 package runtime
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -76,8 +75,16 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 		}
 	}
 
+	if event.Method == "turn/diff/updated" {
+		settledFiles = turnPatchFiles(params.Diff)
+	}
+	evidence, err := prepareTurnEvidence(settledFiles)
+	if err != nil {
+		return err
+	}
+
 	terminal := false
-	err := service.storage.mutateChat(id, func(thread *c.ChatThread, write *chatWrite) error {
+	err = service.storage.mutateChat(id, func(thread *c.ChatThread, write *chatWrite) error {
 		if thread.LatestTurn == nil || thread.LatestTurn.TurnID != execution.logicalTurn {
 			return errors.New("Provider event no longer belongs to the current Chat Turn")
 		}
@@ -93,7 +100,7 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 			// append intermediate patches or rebuild it from the current disk.
 			key := "turn-diff:" + execution.logicalTurn
 			activity := execution.activities[key]
-			files := turnPatchFiles(params.Diff)
+			files := settledFiles
 			if activity == nil {
 				if len(files) == 0 {
 					return nil
@@ -110,12 +117,7 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 			if len(files) > 0 {
 				activity.Payload["firstPath"] = files[0].Path
 			}
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			stored := service.storage.writeTurnEvidence(ctx, thread.WorkspaceID, id, execution.logicalTurn, files)
-			cancel()
-			if stored != nil && len(execution.turnPatch) <= 128*1024 {
-				activity.Payload["patch"] = execution.turnPatch
-			}
+			write.EvidenceTurnID, write.Evidence = execution.logicalTurn, evidence
 			activity.UpdatedAt = now
 			write.Activities = append(write.Activities, *activity)
 		case "turn/started":
@@ -187,20 +189,16 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 				activity.UpdatedAt = now
 				write.Activities = append(write.Activities, *activity)
 			}
-			if len(settledFiles) > 0 {
-				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-				stored := service.storage.writeTurnEvidence(ctx, thread.WorkspaceID, id, execution.logicalTurn, settledFiles)
-				cancel()
-				if stored == nil {
-					activity := execution.activities[diffKey]
-					if activity == nil {
-						activity = &c.ChatActivity{ID: uuid.NewString(), ThreadID: id, TurnID: execution.logicalTurn, LogicalTurnID: execution.logicalTurn, Ordinal: thread.NextOrdinal, Kind: "tool", EventType: "codex.diff.updated", Status: "done", Title: "Diff", CreatedAt: now}
-						thread.NextOrdinal++
-					}
-					activity.Payload = map[string]any{"fileCount": len(settledFiles), "firstPath": settledFiles[0].Path}
-					activity.UpdatedAt = now
-					write.Activities = append(write.Activities, *activity)
+			if len(evidence) > 0 {
+				write.EvidenceTurnID, write.Evidence = execution.logicalTurn, evidence
+				activity := execution.activities[diffKey]
+				if activity == nil {
+					activity = &c.ChatActivity{ID: uuid.NewString(), ThreadID: id, TurnID: execution.logicalTurn, LogicalTurnID: execution.logicalTurn, Ordinal: thread.NextOrdinal, Kind: "tool", EventType: "codex.diff.updated", Status: "done", Title: "Diff", CreatedAt: now}
+					thread.NextOrdinal++
 				}
+				activity.Payload = map[string]any{"fileCount": len(settledFiles), "firstPath": settledFiles[0].Path}
+				activity.UpdatedAt = now
+				write.Activities = append(write.Activities, *activity)
 			}
 			if state == "interrupted" {
 				execution.mu.Lock()

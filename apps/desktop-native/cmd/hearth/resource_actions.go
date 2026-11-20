@@ -184,9 +184,8 @@ func (d *desktop) restartAfterChatDrafts() {
 		return
 	}
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 38*time.Second)
-		defer cancel()
-		_, err := d.client.RestartRuntime(ctx, func() error {
+		// The shared restart operation owns the shutdown and recovery deadline.
+		_, err := d.client.RestartRuntime(context.Background(), func() error {
 			blocked := true
 			mygo.RunOnMain(func() { blocked = d.runtimeRestartWritesPending() || d.pendingFileDrafts() })
 			if blocked {

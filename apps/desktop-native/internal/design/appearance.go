@@ -104,7 +104,7 @@ func DefaultAppearance() AppearancePreferences {
 	return AppearancePreferences{Series: "hearth", Overrides: map[string]map[ColorMode]ColorOverrides{}}
 }
 
-// ReadAppearance imports legacy JSON, discarding invalid fields independently so
+// ReadAppearance reads saved preferences, discarding invalid fields independently so
 // one malformed value does not erase unrelated customized palettes.
 func ReadAppearance(data []byte) AppearancePreferences {
 	result := DefaultAppearance()

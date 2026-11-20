@@ -398,17 +398,11 @@ func pendingChatInteraction(view *chatView) (*c.ChatActivity, int) {
 func chatActivityQuestions(activity c.ChatActivity) []chatQuestion {
 	var normalized struct{ Questions []c.ChatQuestion }
 	_ = json.Unmarshal(activity.Interaction, &normalized)
-	if len(normalized.Questions) > 0 {
-		items := make([]chatQuestion, 0, len(normalized.Questions))
-		for _, q := range normalized.Questions {
-			items = append(items, chatQuestion{ID: q.ID, Question: q.Title, Header: q.Description, Options: q.Options, AllowCustom: &q.AllowCustom, IsSecret: q.Secret, Multiple: q.Multiple, Required: q.Required, Prefill: q.Prefill, Multiline: q.Multiline})
-		}
-		return items
+	items := make([]chatQuestion, 0, len(normalized.Questions))
+	for _, q := range normalized.Questions {
+		items = append(items, chatQuestion{ID: q.ID, Question: q.Title, Header: q.Description, Options: q.Options, AllowCustom: &q.AllowCustom, IsSecret: q.Secret, Multiple: q.Multiple, Required: q.Required, Prefill: q.Prefill, Multiline: q.Multiline})
 	}
-	var legacy struct{ Questions []chatQuestion }
-	raw, _ := json.Marshal(activity.Payload)
-	_ = json.Unmarshal(raw, &legacy)
-	return legacy.Questions
+	return items
 }
 
 func chatQuestionOptionLabel(d *desktop, label string) string {

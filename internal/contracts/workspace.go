@@ -168,22 +168,8 @@ type WorkspaceTabGroup struct {
 	ID                string   `json:"id"`
 	TabIDs            []string `json:"tabIds"`
 	ActiveTabID       *string  `json:"activeTabId"`
-	ActivationHistory []string `json:"activationHistory,omitempty"`
+	ActivationHistory []string `json:"activationHistory,omitzero"`
 	PreviewTabID      *string  `json:"previewTabId"`
-}
-
-// MarshalJSON distinguishes legacy snapshots without activationHistory from
-// snapshots whose history was explicitly emptied after closing their last tab.
-func (g WorkspaceTabGroup) MarshalJSON() ([]byte, error) {
-	type group WorkspaceTabGroup
-	var history *[]string
-	if g.ActivationHistory != nil {
-		history = &g.ActivationHistory
-	}
-	return json.Marshal(struct {
-		group
-		ActivationHistory *[]string `json:"activationHistory,omitempty"`
-	}{group(g), history})
 }
 
 type WorkspaceTabGroupLayoutNode struct {

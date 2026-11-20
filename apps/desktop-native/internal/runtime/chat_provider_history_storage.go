@@ -244,14 +244,17 @@ func (s *SQLiteStorage) writeHistoryProjectionsLocked(ctx context.Context, bindi
 	write := func(kind, item, turn, created, updated string, value any) error {
 		nativeKey := kind + "\x00" + turn + "\x00" + item
 		id := uuid.NewSHA1(nameSpace, []byte(nativeKey)).String()
+		var raw []byte
+		var err error
 		switch value := value.(type) {
 		case *c.ChatMessage:
 			value.ThreadID, value.ID = binding.threadID, id
 			value.NativeRefs, _ = json.Marshal(map[string]string{"provider": history.session.ProviderKind, "sessionId": binding.id, "turnId": turn, "itemId": item})
+			raw, err = json.Marshal(value)
 		case *c.ChatActivity:
 			value.ThreadID, value.ID = binding.threadID, id
+			raw, err = marshalChatActivity(*value)
 		}
-		raw, err := json.Marshal(value)
 		if err != nil {
 			return err
 		}

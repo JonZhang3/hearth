@@ -297,24 +297,20 @@ func TestNativeAgentHooksReplaceDuplicateInstallationEntries(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			root := t.TempDir()
 			target := nativeAgentHookTarget{kind, filepath.Join(root, "provider's config")}
-			filename := nativeHookMarker + "-" + kind + ".sh"
-			legacyCommand := func(installation string) string {
-				return nativeHookCommand(filepath.Join(root, installation, "native-agent-hooks", filename))
+			filename := "hearth-agent-session-" + kind + ".sh"
+			priorCommand := func(installation string) string {
+				return nativeHookCommand(filepath.Join(root, installation, "agent-hooks", filename)) + nativeHookCommandTag
 			}
 			path := filepath.Join(target.Directory, configName)
 			electronCommand := nativeHookCommand(filepath.Join(root, "electron", "hearth-agent-session-"+kind+".sh"))
-			raw := fmt.Appendf(nil, `{"hooks":{"Stop":[{"matcher":"user-matcher","hooks":[{"type":"command","command":"user-owned"},{"type":"command","command":%q},{"type":"command","command":%q}]},{"hooks":[{"type":"command","command":%q}]}]}}`, electronCommand, legacyCommand("older"), legacyCommand("older's second copy"))
+			raw := fmt.Appendf(nil, `{"hooks":{"Stop":[{"matcher":"user-matcher","hooks":[{"type":"command","command":"user-owned"},{"type":"command","command":%q},{"type":"command","command":%q}]},{"hooks":[{"type":"command","command":%q}]}]}}`, electronCommand, priorCommand("older"), priorCommand("older's second copy"))
 			if err := writeNativeHookFile(path, raw); err != nil {
 				t.Fatal(err)
 			}
-			legacyScript := filepath.Join(target.Directory, "native-agent-hooks", filename)
-			if err := writeNativeHookFile(legacyScript, []byte(nativeCommandScript(kind))); err != nil {
-				t.Fatal(err)
-			}
 			trustPath := filepath.Join(target.Directory, "config.toml")
-			legacyHash := nativeCodexTrustHash("stop", legacyCommand("older"))
+			removedHash := nativeCodexTrustHash("stop", priorCommand("older"))
 			if kind == "codex" {
-				trust := fmt.Sprintf("[hooks.state.%q]\ntrusted_hash = %q\n\n[hooks.state.%q]\ntrusted_hash = \"sha256:user\"\n", path+":stop:1:0", legacyHash, path+":stop:0:0")
+				trust := fmt.Sprintf("[hooks.state.%q]\ntrusted_hash = %q\n\n[hooks.state.%q]\ntrusted_hash = \"sha256:user\"\n", path+":stop:1:0", removedHash, path+":stop:0:0")
 				if err := writeNativeHookFile(trustPath, []byte(trust)); err != nil {
 					t.Fatal(err)
 				}
@@ -373,12 +369,9 @@ func TestNativeAgentHooksReplaceDuplicateInstallationEntries(t *testing.T) {
 			}
 			if kind == "codex" {
 				trust, err := os.ReadFile(trustPath)
-				if err != nil || strings.Contains(string(trust), legacyHash) || !strings.Contains(string(trust), "sha256:user") || !strings.Contains(string(trust), nativeCodexTrustHash("stop", newCommand)) {
+				if err != nil || strings.Contains(string(trust), removedHash) || !strings.Contains(string(trust), "sha256:user") || !strings.Contains(string(trust), nativeCodexTrustHash("stop", newCommand)) {
 					t.Fatalf("Codex trust did not migrate with the owned command: %v", err)
 				}
-			}
-			if _, err := os.Stat(legacyScript); !os.IsNotExist(err) {
-				t.Fatalf("legacy provider script still present or inaccessible: %v", err)
 			}
 			if err := hooks.SetEnabled(context.Background(), false); err != nil {
 				t.Fatal(err)

@@ -51,7 +51,7 @@ func stripNativeCodexTrustBlocks(content string) string {
 
 // Codex can rewrite managed trust entries without their original comments.
 // Match the old command's hash and event before removing such an entry.
-func removeNativeCodexLegacyTrust(content, hooksPath string, hashes map[string]map[string]bool) string {
+func removeNativeCodexCommandTrust(content, hooksPath string, hashes map[string]map[string]bool) string {
 	if len(hashes) == 0 {
 		return content
 	}

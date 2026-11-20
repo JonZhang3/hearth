@@ -143,6 +143,9 @@ func (s *SourceControlService) readTurnDiff(ctx context.Context, in c.SourceCont
 	}
 	files := turnPatchFiles(patch)
 	if list {
+		if count, _ := activity.Payload["fileCount"].(float64); count > 0 && len(files) == 0 {
+			return nil, errors.New("Stored turn evidence is unavailable")
+		}
 		return sourceTurnEntries(src, files), nil
 	}
 	for _, file := range files {

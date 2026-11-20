@@ -199,7 +199,7 @@ func TestChatComposerDoesNotGiveOutgoingRequestInputOwnership(t *testing.T) {
 	approval := c.ChatActivity{ID: "approval", RequestID: "one", Kind: "approval", Status: "pending",
 		Payload: map[string]any{"availableDecisions": []any{"decline"}}}
 	question := c.ChatActivity{ID: "question", RequestID: "two", Kind: "user-input", Status: "pending",
-		Payload: map[string]any{"questions": []map[string]any{{"id": "input", "question": "填写答案", "prefill": "nihao"}}}}
+		Interaction: json.RawMessage(`{"questions":[{"id":"input","title":"填写答案","allowCustom":true,"prefill":"nihao"}]}`)}
 	d := &desktop{theme: u.NewTheme(false, nil), tr: i18n.Translator{Locale: "zh-CN"}}
 	view := &chatView{snapshot: &c.ChatThreadSnapshot{Thread: thread, PendingInteractions: []c.ChatActivity{approval}},
 		draft: app.NewChatDraftOwner(nil, thread), input: thread.Draft, saving: true}
@@ -1118,14 +1118,14 @@ func TestWorkspaceChoiceSupersedesPreviousNavigationBeforeAutosaveEnds(t *testin
 	}
 }
 
-func TestChatNotificationAcceptsLegacyAndWorkspaceTargets(t *testing.T) {
+func TestChatNotificationRequiresWorkspaceTarget(t *testing.T) {
 	workspace := "22222222-2222-4222-8222-222222222222"
 	thread := "11111111-1111-4111-8111-111111111111"
 	for _, tc := range []struct {
 		id, workspace string
 		valid         bool
 	}{
-		{"chat:" + thread + ":1:done", "", true},
+		{"chat:" + thread + ":1:done", "", false},
 		{"chat:v2:" + workspace + ":" + thread + ":1:done", workspace, true},
 		{"chat:v2:invalid:" + thread + ":1:done", "", false},
 		{"chat:v2:" + workspace + ":" + thread + ":1:unknown", "", false},

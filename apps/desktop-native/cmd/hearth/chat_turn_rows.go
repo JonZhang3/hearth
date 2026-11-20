@@ -47,7 +47,6 @@ func (e chatTimelineEntry) reasoning() bool {
 // projectChatTurnRows preserves prose and interaction boundaries while grouping
 // consecutive process rows and folding completed work behind the elapsed time.
 func projectChatTurnRows(snapshot *c.ChatThreadSnapshot, entries []chatTimelineEntry, stopping bool) []chatTurnRow {
-	entries = legacyInterruptedTurn(entries, snapshot.Thread.LatestTurn)
 	stops := map[string]time.Duration{}
 	for _, entry := range entries {
 		if entry.activity != nil && entry.activity.EventType == "chat.turn.stopped" {
@@ -300,37 +299,6 @@ func chatStoppedDuration(activity c.ChatActivity) time.Duration {
 	default:
 		return 0
 	}
-}
-
-// Older Native versions stored context cancellation as a failure even when
-// the owning Turn had already been marked interrupted. Keep genuine failures.
-func legacyInterruptedTurn(entries []chatTimelineEntry, latest *c.ChatLatestTurn) []chatTimelineEntry {
-	if latest == nil || latest.State != "interrupted" || latest.CompletedAt == nil {
-		return entries
-	}
-	for i, entry := range entries {
-		a := entry.activity
-		if a == nil || a.Kind != "error" || a.EventType != "turn.failed" ||
-			a.Title != "context canceled" || a.CreatedAt != *latest.CompletedAt || entry.turnID() != latest.TurnID {
-			continue
-		}
-		result := slices.Clone(entries)
-		stop := *a
-		timer := chatCompletedTurnRow(latest.TurnID, latest.RequestedAt, a.CreatedAt)
-		stop.Kind, stop.EventType, stop.Status = "status", "chat.turn.stopped", "done"
-		stop.Payload = map[string]any{"durationMs": timer.duration.Milliseconds()}
-		result[i].activity = &stop
-		for j, e := range result {
-			if e.message != nil && e.turnID() == latest.TurnID && e.message.Status == "failed" &&
-				(e.message.Role == "user" || e.message.Interrupted) {
-				m := *e.message
-				m.Status = "done"
-				result[j].message = &m
-			}
-		}
-		return result
-	}
-	return entries
 }
 
 func chatToolStatusRank(status string) int {

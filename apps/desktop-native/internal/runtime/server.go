@@ -230,7 +230,7 @@ readLoop:
 			if err != nil {
 				response.OK = false
 				if !errors.As(err, &response.Error) {
-					response.Error = &contracts.RuntimeError{Code: "RUNTIME_ERROR", Message: err.Error()}
+					response.Error = &contracts.RuntimeError{Code: sqliteWriteErrorCode(err), Message: err.Error()}
 				}
 			}
 			job := writeJob{response: response, done: make(chan struct{})}
