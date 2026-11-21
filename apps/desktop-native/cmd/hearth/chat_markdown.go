@@ -47,6 +47,10 @@ type chatMarkdownState struct {
 func (d *desktop) chatMarkdown(ctx *n.Context, view *chatView, message c.ChatMessage) {
 	cacheID := message.ID
 	frame := ctx.Now()
+	// History can replace a message while its old presentation is offscreen.
+	if cached, ok := view.markdownNearby[cacheID]; ok && (cached.content.source != message.Content || !bytes.Equal(cached.document, message.Document)) {
+		delete(view.markdownNearby, cacheID)
+	}
 	state := view.chatMarkdownState(cacheID, frame)
 	if view.markdownMedia == nil {
 		view.markdownMedia = &chatMarkdownMedia{}
@@ -64,13 +68,36 @@ func (d *desktop) chatMarkdown(ctx *n.Context, view *chatView, message c.ChatMes
 	}
 	surface := n.Column(ctx).FillWidth().Gap(14).Selectable().OnUnmount(func() { view.unmountChatMarkdown(cacheID, state, frame) })
 	state.width = surface.LayoutBounds().W
+	isReview := message.Role == "assistant" && strings.Contains(message.Content, reviewPrefix) && (view.snapshot.Thread.ProviderInstanceID != nil && *view.snapshot.Thread.ProviderInstanceID == "codex" || d.notificationProviderKind(view.snapshot.Thread) == "codex")
 	surface.CopyData(state.copyMarkdownSelection).Children(func() {
 		state.resetFormulaCopy()
 		state.mediaFrame++
 		if state.content == nil || state.failure != nil {
+			if isReview && state.failure == nil {
+				return
+			}
 			n.Text(ctx, message.Content).FillWidth().FontSize(d.theme.UIFontSize).LineHeight(24 / d.theme.UIFontSize)
 		} else {
-			state.content.blocks(func(part chatMarkdownPart, node ast.Node) { d.markdownBlock(ctx, state, part, node, false, false) })
+			for _, part := range state.content.parts {
+				if fragment := part.html[part.doc.Root]; fragment != nil {
+					d.chatHTML(ctx, state, part, fragment, false)
+					continue
+				}
+				for node := part.first; node != nil && node != part.stop; node = node.NextSibling() {
+					if isReview {
+						if comments, ok := part.reviews[node]; ok {
+							if len(comments) > 0 {
+								d.chatReviewGroup(ctx.Key(part.offset+node.Pos()), state, comments)
+							}
+							continue
+						}
+						if state.streaming && node == part.unfinishedReview {
+							continue
+						}
+					}
+					d.markdownBlock(ctx, state, part, node, false, false)
+				}
+			}
 		}
 		if len(state.mediaKeys) != 0 {
 			state.media.dropInterest(state, false)
@@ -257,21 +284,23 @@ func (d *desktop) markdownBlock(ctx *n.Context, state *chatMarkdownState, part c
 
 func (d *desktop) markdownList(ctx *n.Context, state *chatMarkdownState, part chatMarkdownPart, listNode *ast.List) {
 	t := d.theme
-	list := n.Column(ctx).FillWidth().Gap(4).Role(n.RoleList)
-	gap, markerWidth := float32(8), float32(20)
-	if state.compact {
-		list.PaddingStart(t.UIFontSize * (10.0 / 14))
-		gap, markerWidth = t.UIFontSize*(6.0/14), t.UIFontSize*(12.0/14)
-		if listNode.IsOrdered() {
-			last := fmt.Sprintf("%d.", listNode.Start+listNode.ChildCount()-1)
-			width, _ := ctx.MeasureText(0, n.Span{Text: last, Font: t.UIFont, Size: t.UIFontSize})
-			markerWidth = max(markerWidth, float32(math.Ceil(float64(width))))
-		}
+	// The prose-sm list and item indents together put body text two ems in.
+	unit := t.UIFontSize / 14
+	markerWidth, gap := 18*unit, 10*unit
+	if listNode.IsOrdered() {
+		last := fmt.Sprintf("%d.", listNode.Start+listNode.ChildCount()-1)
+		width, _ := ctx.MeasureText(0, n.Span{Text: last, Font: t.UIFont, Size: t.UIFontSize})
+		markerWidth = max(markerWidth, float32(math.Ceil(float64(width))))
 	}
+	itemGap := 4 * unit
+	if !listNode.IsTight {
+		itemGap = 8 * unit
+	}
+	list := n.Column(ctx).FillWidth().Gap(itemGap).Role(n.RoleList)
 	list.Children(func() {
 		index := 0
 		for item := range listNode.Children() {
-			n.Row(ctx).FillWidth().Gap(gap).Role(n.RoleListItem).Children(func() {
+			n.Row(ctx).FillWidth().AlignItems(n.Start).Gap(gap).Role(n.RoleListItem).Children(func() {
 				marker := "•"
 				if listNode.IsOrdered() {
 					marker = fmt.Sprintf("%d.", listNode.Start+index)
@@ -282,11 +311,8 @@ func (d *desktop) markdownList(ctx *n.Context, state *chatMarkdownState, part ch
 						marker = "☑"
 					}
 				}
-				label := n.Text(ctx, marker).MinWidth(markerWidth).FontSize(t.UIFontSize).TextColor(t.Tokens.Color("muted-foreground"))
-				if state.compact {
-					label.TextAlign(n.End).LineHeight(24 / t.UIFontSize)
-				}
-				n.Column(ctx).Grow(1).MinWidth(0).Gap(6).Children(func() {
+				n.Text(ctx, marker).Width(markerWidth).TextAlign(n.End).FontSize(t.UIFontSize).LineHeight(24 / t.UIFontSize).TextColor(t.Tokens.Color("muted-foreground"))
+				n.Column(ctx).Grow(1).MinWidth(0).Gap(8 * unit).Children(func() {
 					for child := range item.Children() {
 						d.markdownBlock(ctx, state, part, child, false, false)
 					}
@@ -302,8 +328,16 @@ func (d *desktop) markdownInline(ctx *n.Context, state *chatMarkdownState, part 
 }
 
 func (d *desktop) markdownInlineChildren(ctx *n.Context, state *chatMarkdownState, part chatMarkdownPart, parent ast.Node, linked bool) {
+	if fragment := part.html[parent]; fragment != nil {
+		d.chatHTML(ctx, state, part, fragment, true)
+		return
+	}
+	d.markdownInlineRange(ctx, state, part, parent.FirstChild(), nil, linked)
+}
+
+func (d *desktop) markdownInlineRange(ctx *n.Context, state *chatMarkdownState, part chatMarkdownPart, first, stop ast.Node, linked bool) {
 	t := d.theme
-	for node := parent.FirstChild(); node != nil; node = node.NextSibling() {
+	for node := first; node != nil && node != stop; node = node.NextSibling() {
 		if formula, raw, display, complete, ok := part.doc.Math(node); ok {
 			d.chatMarkdownFormula(ctx.Key(part.offset+part.doc.Offset(node.Pos())), state, formula, raw, display, complete)
 			continue
@@ -314,7 +348,7 @@ func (d *desktop) markdownInlineChildren(ctx *n.Context, state *chatMarkdownStat
 			if !first.Value.IsOwned() {
 				for !last.SoftLineBreak() && !last.HardLineBreak() {
 					adjacent, ok := node.NextSibling().(*ast.Text)
-					if !ok || adjacent.Value.IsOwned() || last.Value.Index().Stop != adjacent.Value.Index().Start {
+					if !ok || adjacent == stop || adjacent.Value.IsOwned() || last.Value.Index().Stop != adjacent.Value.Index().Start {
 						break
 					}
 					node, last = adjacent, adjacent
@@ -363,12 +397,20 @@ func (d *desktop) markdownInlineChildren(ctx *n.Context, state *chatMarkdownStat
 					continue
 				}
 			}
-			if state.compact {
-				n.RichText(ctx, n.Span{Text: value, Font: t.CodeFont, Size: t.UIFontSize, Weight: 500, Background: t.Tokens.Color("sunken"),
-					Radius: t.UIFontSize * .375, PaddingX: t.UIFontSize * .375, PaddingY: t.UIFontSize * .125})
-			} else {
-				n.Text(ctx, value).Font(t.CodeFont).FontSize(t.UIFontSize).FontWeight(500).Background(t.Tokens.Color("muted")).Radius(t.UIFontSize*.375).Padding(t.UIFontSize*.125, t.UIFontSize*.375)
+			e := n.Text(ctx, "")
+			if !linked && chatDirectoryCandidate.MatchString(value) {
+				if target, ok := resolveChatPath(value, state.workspacePath, true); ok && d.chatPathKind(ctx, e, state.workspace, target) == "directory" {
+					d.chatInlineFileLabel(ctx, e, state.workspace, value, target, true, true, "directory")
+					continue
+				}
 			}
+			e.Children(func() {
+				n.RichText(ctx, n.Span{
+					Text: value, Font: t.UIMonospaceFont, Size: t.UIFontSize, Weight: 500,
+					Background: t.Tokens.Color("muted"), Radius: t.UIFontSize * .375,
+					PaddingX: t.UIFontSize * .375, PaddingY: t.UIFontSize * .125,
+				})
+			})
 		case *ast.RawHTML:
 			n.Text(ctx, part.doc.RawHTML(v))
 		default:
@@ -456,26 +498,28 @@ func (d *desktop) markdownTable(ctx *n.Context, state *chatMarkdownState, part c
 				weight = 600
 			}
 			w, _ := ctx.MeasureText(math.MaxFloat32, n.Span{Text: markdownPlain(part, cell), Size: t.UIFontSize, Weight: weight})
-			widths[i] = max(widths[i], w+24)
+			widths[i] = max(widths[i], min(w, 36*t.UIFontSize)+24)
 			i++
 		}
 	})
 	scroller := n.ScrollHorizontal(ctx).FillWidth()
-	width := float32(0)
+	// Keep short columns compact and allow long prose to wrap before scrolling.
+	minColumn := 5*t.UIFontSize + 24
+	minTable := float32(0)
 	for _, w := range widths {
-		width += w
+		minTable += min(w, minColumn)
 	}
 	viewport := scroller.Bounds().W
 	if viewport <= 0 {
 		ctx.AnimationFrame()
 	}
 	scroller.Children(func() {
-		n.Column(ctx).Width(max(width, viewport)).Role(n.RoleTable).Children(func() {
+		n.Column(ctx).Width(max(minTable, viewport)).Role(n.RoleTable).Children(func() {
 			rows(func(row ast.Node, header bool) {
-				n.Row(ctx).FillWidth().Role(n.RoleRow).Children(func() {
+				n.Row(ctx).FillWidth().AlignItems(n.Start).Role(n.RoleRow).Children(func() {
 					i := 0
 					for cell := range row.Children() {
-						e := n.Text(ctx, "").Width(widths[i]).MinWidth(widths[i]).Grow(widths[i]).Shrink(0).Padding(8, 12).FontSize(t.UIFontSize).Role(n.RoleCell)
+						e := n.Text(ctx, "").Width(widths[i]).MinWidth(min(widths[i], minColumn)).Grow(widths[i]).Shrink(1).Wrap().Padding(8, 12).FontSize(t.UIFontSize).LineHeight(24 / t.UIFontSize).Role(n.RoleCell)
 						if header {
 							e.FontWeight(600).Role(n.RoleColumnHeader)
 						}
@@ -498,7 +542,11 @@ func (d *desktop) markdownCode(ctx *n.Context, state *chatMarkdownState, part ch
 	t, tr := d.theme, d.tr
 	key := part.offset + part.doc.Offset(node.Pos())
 	value, language := part.doc.Code(node)
-	n.Column(ctx.Key(key)).FillWidth().Radius(16).Background(t.Tokens.Color("sunken")).Clip().Children(func() {
+	radius, inset, top, bottom := float32(16), float32(20), float32(8), float32(20)
+	if state.compact {
+		radius, inset, bottom = 12, 12, 8
+	}
+	n.Column(ctx.Key(key)).FillWidth().Radius(radius).Background(t.Tokens.Color("sunken")).Clip().Children(func() {
 		if !state.compact {
 			n.Row(ctx).FillWidth().Height(48).Padding(0, 20).Gap(8).AlignItems(n.Center).Children(func() {
 				n.Icon(ctx, icons.Get("SourceCodeIcon", false)).Size(16, 16)
@@ -546,7 +594,7 @@ func (d *desktop) markdownCode(ctx *n.Context, state *chatMarkdownState, part ch
 		} else {
 			scroller = n.ScrollHorizontal(ctx)
 		}
-		scroller.TrackScroll(scroll).FillWidth().Padding(0, 20, 20, 20).Children(func() {
+		scroller.TrackScroll(scroll).FillWidth().Padding(top, inset, bottom, inset).Children(func() {
 			text := n.Text(ctx, value).Font(t.CodeFont).FontSize(t.CodeFontSize).LineHeight((t.CodeFontSize + 8) / t.CodeFontSize).Selectable()
 			if state.wrap[key] {
 				text.FillWidth()

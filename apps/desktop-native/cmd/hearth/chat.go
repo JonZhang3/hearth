@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -19,6 +20,8 @@ import (
 )
 
 type chatWorkspaceState struct {
+	contextPicker                            *chatContextPicker
+	agentPanes                               map[string]*agentPane
 	selectionSequence, lastSelectionSequence uint64
 	providerSelectionSequence                map[string]uint64
 	pendingConfigurations                    int
@@ -29,6 +32,7 @@ type chatWorkspaceState struct {
 	catalogFailure  error
 	parser          md.Parser
 	websites        map[string]*chatWebsiteResource
+	externalFolders map[string][]string
 	linkDirectories map[[2]string]*chatDirectoryInfo
 	views           map[string]*chatView
 	stop            func()
@@ -44,8 +48,12 @@ type chatCloseState struct {
 	failure                 error
 }
 type chatView struct {
+	projection                 chatTimelineProjection
+	turnChanges                map[string]*chatTurnChangesState
+	agentsList                 n.ListState
 	sessionAccess              string
 	sessionAccessPending       bool
+	sessionAccessGeneration    uint64
 	workspaceID                string
 	workspaceTitle             workspaceTitleState
 	planBusy                   bool
@@ -64,19 +72,21 @@ type chatView struct {
 	markdownMedia              *chatMarkdownMedia
 	markdownNearby             map[string]chatMarkdownNearby
 	markdownWindow             chatMarkdownWindow
+	markdownPreparing          bool
 	markdownFrame              time.Time
 	markdownRow                int
 	timeline                   n.ListState
 	minimap                    chatMinimapState
-	pendingMessage             *c.ChatMessage
+	pendingSendID              string
+	beforeSend                 *c.ChatThreadSnapshot
 	sendAnchor                 string
-	sendPositioned             bool
+	sendScroll                 chatSendScroll
 	history                    chatHistoryState
 	snapshot                   *c.ChatThreadSnapshot
 	presentation               composerDraftPresentation
 	draft                      *app.ChatDraftOwner
 	input                      string
-	failure                    error
+	loadFailed                 bool
 	loading, sending, saving   bool
 	movingWorkspace            bool
 	saveTimer                  *time.Timer
@@ -104,9 +114,10 @@ func (d *desktop) mountChat() {
 			mygo.RunOnMain(func() {
 				changed := false
 				for _, view := range d.chat.views {
-					if event := envelope.Event.ProviderChanged; event != nil && event.ProviderInstanceID != view.composerMenu.skillProvider {
+					if event := envelope.Event.ProviderChanged; event != nil && event.ProviderInstanceID != view.composerMenu.resourceKey.provider {
 						continue
 					}
+					view.composerMenu.invalidateResources()
 					if view.composerMenu.opened && view.composerMenu.trigger != '@' {
 						d.loadComposerSkills(view)
 						changed = true
@@ -117,11 +128,26 @@ func (d *desktop) mountChat() {
 				}
 			})
 		}
+		if event := envelope.Event.ChatAgentUpdated; event != nil {
+			mygo.RunOnMain(func() {
+				for _, p := range d.chat.agentPanes {
+					if p.subscription == event.SubscriptionID && p.tab.AgentID == event.AgentID && p.tab.ParentThreadID == event.ThreadID {
+						d.refreshAgentPane(p)
+					}
+				}
+			})
+			return
+		}
 		event := envelope.Event.ChatUpdated
 		if event == nil {
 			return
 		}
 		mygo.RunOnMain(func() {
+			if parent := event.Thread.ParentThreadID; event.Thread.CreatedBy == "agent" && parent != nil {
+				if view := d.chat.views[*parent]; view != nil {
+					d.loadChat(*parent, view)
+				}
+			}
 			d.refreshSourceTurnDiffs(event)
 			view := d.chat.views[event.ThreadID]
 			if view == nil {
@@ -145,12 +171,15 @@ func (d *desktop) mountChat() {
 // matching the original Store. An in-flight older refresh cannot restore a
 // completed Turn to running or erase its final message.
 func (d *desktop) acceptChatUpdate(view *chatView, event *c.ChatUpdatedEvent) bool {
-	if view.snapshot != nil && view.snapshot.SnapshotSequence > event.Sequence {
+	if view.snapshot != nil && (view.snapshot.Thread.ID != event.Thread.ID || view.snapshot.SnapshotSequence > event.Sequence || event.Sequence > 0 && view.snapshot.SnapshotSequence == event.Sequence) {
 		return false
 	}
 	next := c.ChatThreadSnapshot{}
 	if view.snapshot != nil {
 		next = *view.snapshot
+	}
+	if event.Agents != nil {
+		next.Agents = event.Agents
 	}
 	next.Thread = event.Thread
 	next.Messages = event.Messages
@@ -163,7 +192,7 @@ func (d *desktop) acceptChatUpdate(view *chatView, event *c.ChatUpdatedEvent) bo
 }
 
 func (d *desktop) acceptChat(view *chatView, snapshot *c.ChatThreadSnapshot) {
-	if snapshot == nil || view.snapshot != nil && snapshot.SnapshotSequence < view.snapshot.SnapshotSequence {
+	if snapshot == nil || view.snapshot != nil && (snapshot.Thread.ID != view.snapshot.Thread.ID || snapshot.SnapshotSequence < view.snapshot.SnapshotSequence) {
 		return
 	}
 	if d.notifications.chats != nil {
@@ -172,28 +201,62 @@ func (d *desktop) acceptChat(view *chatView, snapshot *c.ChatThreadSnapshot) {
 		}
 	}
 	if view.snapshot != nil && view.snapshot.Thread.Status == "running" && snapshot.Thread.Status != "running" {
-		view.sessionAccess = ""
+		view.invalidateSessionAccess()
 	}
-	d.restorePlanSourceTab(view.snapshot, snapshot)
-	view.history.retainRolledRows(view.snapshot, snapshot)
-	view.snapshot = snapshot
-	if pending := view.pendingMessage; pending != nil {
-		for _, submission := range snapshot.Thread.ComposerSubmissions {
-			if submission.MessageID == pending.ID {
-				view.pendingMessage = nil
-				if submission.WasQueued && view.sendAnchor == pending.ID {
-					view.sendAnchor = ""
+	// Plans without a timeline error still report failure at their action surface.
+	if view.snapshot != nil && view.snapshot.Thread.Status == "running" && snapshot.Thread.Status == "failed" && d.toasts != nil {
+		if turn := snapshot.Thread.LatestTurn; turn != nil && !slices.ContainsFunc(snapshot.Activities, func(a c.ChatActivity) bool {
+			return a.EventType == "turn.failed" && (chatTimelineEntry{activity: &a}).turnID() == turn.TurnID
+		}) {
+			for _, message := range snapshot.Messages {
+				var doc struct{ SourcePlan *c.ChatPlanRequest }
+				if message.Role == "user" && (chatTimelineEntry{message: &message}).turnID() == turn.TurnID && json.Unmarshal(message.Document, &doc) == nil && doc.SourcePlan != nil {
+					d.toasts.Show(u.ToastError, d.tr.PlanUiImplementationFailed(), u.ToastOptions{})
+					break
 				}
-				break
 			}
 		}
 	}
+	d.restorePlanSourceTab(view.snapshot, snapshot)
+	// A queued submission gets its own entrance only when it joins the transcript.
+	if previous := view.snapshot; previous != nil && previous.Thread.MessageQueue != nil && len(previous.Thread.MessageQueue.Items) != 0 {
+		var dispatched *c.ChatMessage
+		for i := range snapshot.Messages {
+			msg := &snapshot.Messages[i]
+			if msg.Role == "user" && msg.Source == "user" && (dispatched == nil || msg.Ordinal > dispatched.Ordinal) &&
+				slices.ContainsFunc(previous.Thread.MessageQueue.Items, func(item c.ChatQueuedMessage) bool { return item.MessageID == msg.ID }) &&
+				!slices.ContainsFunc(previous.Messages, func(old c.ChatMessage) bool { return old.ID == msg.ID }) {
+				dispatched = msg
+			}
+		}
+		if dispatched != nil {
+			view.beginSendScroll(dispatched.ID)
+		}
+	}
+	view.history.retainRolledRows(view.snapshot, snapshot)
+	view.snapshot = snapshot
+	view.projection = chatTimelineProjection{}
+	if len(view.questions) > 0 {
+		pending := snapshot.PendingInteractions
+		if pending == nil && snapshot.Thread.Status == "running" {
+			pending = snapshot.Activities
+		}
+		for id := range view.questions {
+			if !slices.ContainsFunc(pending, func(a c.ChatActivity) bool { return a.ID == id && a.Kind == "user-input" && a.Status == "pending" }) {
+				delete(view.questions, id)
+			}
+		}
+	}
+	view.settleSendTimeline(snapshot)
 	view.workspaceID = snapshot.Thread.WorkspaceID
 	if snapshot.Capabilities["remoteHistory"] {
 		return
 	}
-	if !view.messageEdit.saving && !view.messageEdit.busy && view.messageEdit.draft.MessageID == "" {
-		_ = json.Unmarshal(snapshot.Thread.EditDraft, &view.messageEdit.draft)
+	if edit := &view.messageEdit; !edit.saving && !edit.busy && edit.saveError == nil && !bytes.Equal(edit.base, snapshot.Thread.EditDraft) {
+		var restored c.ChatMessageEditDraft
+		if len(snapshot.Thread.EditDraft) == 0 || json.Unmarshal(snapshot.Thread.EditDraft, &restored) == nil {
+			edit.base, edit.draft = snapshot.Thread.EditDraft, restored
+		}
 	}
 	if view.draft == nil {
 		view.draft = app.NewChatDraftOwner(d.client, snapshot.Thread)
@@ -222,13 +285,17 @@ func (d *desktop) recoverChatSubmission(view *chatView, submission c.ChatCompose
 		mygo.RunOnMain(func() {
 			view.recovering = false
 			if err != nil {
-				view.failure = err
+				d.showChatError(err)
 			} else {
-				if view.snapshot == nil {
-					view.failure = nil
-				}
 				d.acceptChat(view, snapshot)
 				if !retain {
+					if submission.Status == "failed" && d.toasts != nil {
+						label := d.tr.ChatFailureSend()
+						if archivedChatFailure(submission.Error) {
+							label = d.tr.ChatFailureArchived()
+						}
+						d.toasts.Show(u.ToastError, label, u.ToastOptions{ID: submission.CommandID, Description: d.tr.ChatFailureRestored()})
+					}
 					d.focusRecoveredChat(view)
 				}
 			}
@@ -251,6 +318,12 @@ func (d *desktop) focusRecoveredChat(view *chatView) {
 		}
 	}
 }
+func (d *desktop) showChatError(err error) {
+	if err != nil && d.toasts != nil {
+		d.toasts.Show(u.ToastError, d.tr.UserError(err, "userErrors.chat"), u.ToastOptions{})
+	}
+}
+
 func (d *desktop) loadChat(id string, view *chatView) {
 	if view.loading {
 		return
@@ -264,8 +337,9 @@ func (d *desktop) loadChat(id string, view *chatView) {
 				return
 			}
 			view.loading = false
+			view.loadFailed = err != nil
 			if err != nil {
-				view.failure = err
+				d.showChatError(err)
 			} else {
 				d.acceptChat(view, snapshot)
 				if snapshot.SnapshotSequence < view.wantedSequence {
@@ -282,7 +356,9 @@ func (d *desktop) createChat() {
 	d.createChatInGroup("")
 }
 
-func (d *desktop) createChatInGroup(group string) {
+func (d *desktop) createChatInGroup(group string) { d.createChatInGroupWithResult(group, nil) }
+
+func (d *desktop) createChatInGroupWithResult(group string, created func(*c.ChatTabCreateResult, error)) {
 	if d.data.Session == nil || d.workspaceUnavailable(d.data.Session.WorkspaceID) {
 		return
 	}
@@ -335,12 +411,22 @@ func (d *desktop) createChatInGroup(group string) {
 		return result.WorkspaceSession, nil
 	}, func(err error) {
 		if err != nil {
-			d.reportWorkspaceError(err, "userErrors.chat")
+			if created != nil {
+				created(nil, err)
+			} else {
+				d.reportWorkspaceError(err, "userErrors.chat")
+			}
 			return
 		}
-		view := &chatView{}
+		view := d.chat.views[result.Snapshot.Thread.ID]
+		if view == nil {
+			view = &chatView{}
+		}
 		d.chat.views[result.Snapshot.Thread.ID] = view
 		d.acceptChat(view, result.Snapshot)
+		if created != nil {
+			created(result, nil)
+		}
 	})
 }
 
@@ -371,7 +457,6 @@ func (d *desktop) moveEmptyChat(tab *c.ChatTab, view *chatView, id string) {
 		view.saveTimer = nil
 	}
 	view.composerMenu.close()
-	view.failure = nil
 	d.movingChatWorkspaces = map[string]bool{tab.WorkspaceID: true, id: true}
 	current := d.beginWorkspaceNavigation()
 	view.movingWorkspace = true
@@ -396,7 +481,7 @@ func (d *desktop) moveEmptyChat(tab *c.ChatTab, view *chatView, id string) {
 			d.finishChatMoveNavigation(current, target, result, data)
 			view.focusComposer = true
 			if result == nil {
-				view.failure = err
+				d.showChatError(err)
 			} else {
 				d.acceptChat(view, result.Snapshot)
 				if err != nil && current() {
@@ -560,18 +645,7 @@ func (d *desktop) inspectChatClose(tab *c.ChatTab) {
 		if err != nil {
 			return nil, err
 		}
-		next, prompt, err := inspectWorkspaceChatClose(ctx, session, target.tab, d.client.ReadWorkspaceChat, func(ctx context.Context, threadID string) error {
-			var draft *app.ChatDraftOwner
-			mygo.RunOnMain(func() {
-				if view := d.chat.views[threadID]; view != nil {
-					draft = view.draft
-				}
-			})
-			if draft != nil {
-				return draft.Flush(ctx)
-			}
-			return nil
-		})
+		next, prompt, err := inspectWorkspaceChatClose(ctx, session, target.tab, d.client.ReadWorkspaceChat, d.flushChatTabDrafts)
 		confirmation = prompt
 		if err != nil || next == nil {
 			return nil, err
@@ -585,6 +659,41 @@ func (d *desktop) inspectChatClose(tab *c.ChatTab) {
 			d.reportWorkspaceError(err, "userErrors.chat")
 		}
 	})
+}
+
+// Workspace operations run off the UI thread. An edit acknowledgement may start
+// another save for text typed while the previous request was in flight.
+func (d *desktop) flushChatTabDrafts(ctx context.Context, threadID string) error {
+	var owner *app.ChatDraftOwner
+	for {
+		var done chan struct{}
+		var err error
+		mygo.RunOnMain(func() {
+			if view := d.chat.views[threadID]; view != nil {
+				owner = view.draft
+				done, err = view.messageEdit.writeDone, view.messageEdit.saveError
+			}
+		})
+		if err != nil {
+			return err
+		}
+		if done == nil {
+			break
+		}
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	if owner != nil {
+		err := owner.Flush(ctx)
+		if err != nil {
+			mygo.RunOnMain(func() { d.chatDraftSaveFailed(d.chat.views[threadID], err) })
+		}
+		return err
+	}
+	return nil
 }
 
 // A queued edit can bind the same tab to a new Thread. Resolve the committed
@@ -602,11 +711,11 @@ func inspectWorkspaceChatClose(ctx context.Context, session *c.WorkspaceSession,
 		if err == nil && snapshot.Thread.Status == "running" && !snapshot.Capabilities["remoteHistory"] {
 			return nil, &chatCloseState{open: true, tab: tab}, nil
 		}
-		if err == nil {
-			err = flushDraft(ctx, tab.ThreadID)
-		}
 		if err != nil {
 			return nil, &chatCloseState{open: true, unavailable: true, tab: tab}, err
+		}
+		if err := flushDraft(ctx, tab.ThreadID); err != nil {
+			return nil, nil, err
 		}
 		next, err := core.RemoveWorkspaceTabFromSession(session, tab.ID)
 		return next, nil, err
@@ -659,10 +768,7 @@ func (d *desktop) chatDialogs(ctx *n.Context) {
 			}
 			if t.Button(ctx, u.ButtonOptions{Label: action, Variant: u.ButtonDestructive, Disabled: s.busy}).Clicked() {
 				s.busy = true
-				var draft *app.ChatDraftOwner
-				if view := d.chat.views[s.tab.ThreadID]; view != nil {
-					draft = view.draft
-				}
+
 				d.enqueueWorkspaceOperation(s.tab.WorkspaceID, func(ctx context.Context) (*c.WorkspaceSession, error) {
 					return d.persistWorkspaceChange(ctx, s.tab.WorkspaceID, func(current *c.WorkspaceSession) (*c.WorkspaceSession, error) {
 						if !slices.ContainsFunc(current.Tabs, func(item c.WorkspaceTab) bool {
@@ -674,10 +780,8 @@ func (d *desktop) chatDialogs(ctx *n.Context) {
 						if err := d.client.InterruptChat(ctx, s.tab.ThreadID); err != nil {
 							return nil, err
 						}
-						if draft != nil {
-							if err := draft.Flush(ctx); err != nil {
-								return nil, err
-							}
+						if err := d.flushChatTabDrafts(ctx, s.tab.ThreadID); err != nil {
+							return nil, err
 						}
 						return core.RemoveWorkspaceTabFromSession(current, s.tab.ID)
 					})
@@ -691,6 +795,16 @@ func (d *desktop) chatDialogs(ctx *n.Context) {
 		})
 	})
 }
+func (d *desktop) chatDraftSaveFailed(view *chatView, err error) {
+	if view == nil {
+		return
+	}
+	d.showChatError(err)
+	if chatDraftConflict(err) {
+		d.loadChat(view.snapshot.Thread.ID, view)
+	}
+}
+
 func (d *desktop) flushChat(view *chatView) {
 	if view.saving || view.sending || view.movingWorkspace || view.draft == nil {
 		return
@@ -700,10 +814,12 @@ func (d *desktop) flushChat(view *chatView) {
 		err := view.draft.Flush(context.Background())
 		mygo.RunOnMain(func() {
 			view.saving = false
-			view.failure = err
-			if err != nil && d.quitRequest != nil {
-				d.cancelApplicationClose(err)
-				d.failure = d.tr.UserError(err, "userErrors.chat")
+			if err != nil {
+				d.chatDraftSaveFailed(view, err)
+				if d.quitRequest != nil {
+					d.cancelApplicationClose(err)
+					d.failure = d.tr.UserError(err, "userErrors.chat")
+				}
 			}
 			if d.window != nil {
 				d.window.Invalidate()
@@ -731,14 +847,8 @@ func (d *desktop) sendChat(view *chatView) {
 	commandID := uuid.NewString()
 	createdAt := time.Now().UTC().Format(time.RFC3339Nano)
 	if thread.Status != "running" && thread.ActiveTurnID == nil && (thread.MessageQueue == nil || len(thread.MessageQueue.Items) == 0) {
-		mode := thread.InteractionMode
-		if cfg := view.configuration.inFlight; cfg != nil && cfg.InteractionMode != nil {
-			mode = *cfg.InteractionMode
-		}
-		view.pendingMessage = &c.ChatMessage{ID: messageID, ThreadID: thread.ID, Ordinal: thread.NextOrdinal, Role: "user", Source: "user", Stream: "assistant", Content: body, Document: document, InteractionMode: mode, Status: "pending", CreatedAt: createdAt, UpdatedAt: createdAt}
-		view.sendAnchor, view.sendPositioned = messageID, false
+		view.pendingSendID, view.beforeSend = messageID, view.snapshot
 	}
-	view.failure = nil
 	// A submit immediately after a configuration change belongs to that configuration.
 	configurationSaved := view.configuration.saved
 	generation := view.draft.HoldSubmission()
@@ -797,7 +907,9 @@ func (d *desktop) sendChat(view *chatView) {
 				view.sendAnchor = ""
 			}
 			view.draft.FinishSubmission(generation, thread, accepted)
-			view.pendingMessage = nil
+			if !accepted {
+				view.beforeSend, view.pendingSendID = nil, ""
+			}
 			view.sending = false
 			view.input = view.presentedDraft().snapshot.Text
 			if fresh != nil {
@@ -809,7 +921,13 @@ func (d *desktop) sendChat(view *chatView) {
 				if err == nil {
 					err = errors.New("Chat submission rejected")
 				}
-				d.reportWorkspaceError(err, "userErrors.chat")
+				var failure *c.RuntimeError
+				if errors.As(err, &failure) && failure.Code == "PROVIDER_SESSION_OCCUPIED" {
+					view.invalidateSessionAccess()
+					view.sessionAccess = "occupied"
+				} else {
+					d.showChatError(err)
+				}
 			}
 			if d.window != nil {
 				d.window.Invalidate()
@@ -822,13 +940,21 @@ func (d *desktop) flushChatsBeforeClose() bool {
 	if d.chat.closing {
 		return true
 	}
-	owners := []*app.ChatDraftOwner{}
+	owners := map[*app.ChatDraftOwner]*chatView{}
 	for _, view := range d.chat.views {
+		if view.messageEdit.saveError != nil {
+			if chatDraftConflict(view.messageEdit.saveError) {
+				d.cancelApplicationClose(view.messageEdit.saveError)
+			} else {
+				d.saveMessageEdit(view, view.messageEdit.failedCancel)
+			}
+			return true
+		}
 		if view.saveTimer != nil {
 			view.saveTimer.Stop()
 		}
-		if view.draft != nil && view.draft.Snapshot().Dirty {
-			owners = append(owners, view.draft)
+		if view.draft != nil && view.draft.ViewSnapshot().Dirty {
+			owners[view.draft] = view
 		}
 	}
 	if len(owners) == 0 {
@@ -837,8 +963,11 @@ func (d *desktop) flushChatsBeforeClose() bool {
 	d.chat.closing = true
 	go func() {
 		var failure error
-		for _, owner := range owners {
-			failure = errors.Join(failure, owner.Flush(context.Background()))
+		for owner, view := range owners {
+			if err := owner.Flush(context.Background()); err != nil {
+				failure = errors.Join(failure, err)
+				mygo.RunOnMain(func() { d.chatDraftSaveFailed(view, err) })
+			}
 		}
 		mygo.RunOnMain(func() {
 			d.chat.closing = false
@@ -864,12 +993,11 @@ func (d *desktop) chatContent(ctx *n.Context, tab *c.ChatTab) {
 	t, tr := d.theme, d.tr
 	if view.snapshot == nil {
 		n.Column(ctx).Fill().Center().Gap(8).Children(func() {
-			if view.failure == nil || view.loading {
+			if !view.loadFailed || view.loading {
 				t.Spinner(ctx, tr.ChatLoading())
 				n.Text(ctx, tr.ChatLoading()).TextColor(t.Tokens.Color("muted-foreground")).Role(n.RoleStatus)
 				return
 			}
-			t.FieldError(ctx, tr.UserError(view.failure, "userErrors.chat"))
 			if t.Button(ctx, u.ButtonOptions{Label: tr.ChatRetryEarlier(), Variant: u.ButtonGhost}).Clicked() {
 				d.loadChat(tab.ThreadID, view)
 			}
@@ -884,10 +1012,15 @@ func (d *desktop) chatContent(ctx *n.Context, tab *c.ChatTab) {
 		ctx.AnimationFrame()
 	}
 	frame.Children(func() {
-		detailsWidth := d.chatDetailsInlineWidth(frame, view, tab.WorkspaceID)
+		detailsPresence := d.chatDetailsPresence(ctx, frame, view, tab.WorkspaceID)
+		// Keep the conversation track stable while the details card exits.
+		var detailsWidth float32
+		if detailsPresence > 0 || (view.detailsWide && !view.detailsHidden && d.projectForWorkspace(tab.WorkspaceID) != nil) {
+			detailsWidth = chatDetailsCardWidth + chatDetailsInset
+		}
 		composerHeight := n.Local(frame, "composer-height", func() float32 { return 0 })
 		readOnly := view.snapshot.Capabilities["remoteHistory"]
-		if !readOnly && view.sessionAccess != "occupied" && view.pendingMessage == nil && len(view.snapshot.Messages) == 0 && view.snapshot.Thread.Status != "running" {
+		if !readOnly && view.sessionAccess != "occupied" && view.emptyTimeline() {
 			n.Column(ctx).Absolute().Top(0).Left(0).Right(detailsWidth).Bottom(*composerHeight).
 				MinHeight(0).Center().Gap(24).Children(func() {
 				d.logo.Render(ctx, 72)
@@ -920,17 +1053,23 @@ func (d *desktop) chatContent(ctx *n.Context, tab *c.ChatTab) {
 		})
 		lane.Children(func() {
 			n.Column(ctx).FillWidth().MaxWidth(768).Children(func() {
-				if view.failure != nil {
-					t.FieldError(ctx, tr.UserError(view.failure, "userErrors.chat"))
+				if view.draft != nil {
+					draft := view.draft.ViewSnapshot()
+					if chatDraftConflict(draft.Error) && view.snapshot.Thread.DraftRevision > draft.Revision &&
+						t.Button(ctx, u.ButtonOptions{Label: tr.EditorReloadFromDisk(), Variant: u.ButtonOutline}).Clicked() &&
+						view.draft.RestoreConflict(view.snapshot.Thread) {
+						view.input = view.draft.ViewSnapshot().Text
+						d.window.Invalidate()
+					}
 				}
 				if readOnly {
 					n.Text(ctx, tr.ChatAgentsReadOnly()).TextColor(t.Tokens.Color("muted-foreground")).Role(n.RoleStatus)
 					return
 				}
-				if view.sessionAccess == "" && !view.sessionAccessPending && view.snapshot.Thread.MessageCount > 0 && view.snapshot.Thread.Status != "running" {
+				if view.snapshot.Thread.ComposerBlock != "active-writer" && view.sessionAccess == "" && (view.snapshot.Thread.MessageCount > 0 || len(view.snapshot.Activities) > 0) && view.snapshot.Thread.Status != "running" {
 					d.inspectChatSessionAccess(view)
 				}
-				if view.sessionAccess == "occupied" {
+				if view.sessionAccess == "occupied" || view.snapshot.Thread.ComposerBlock == "active-writer" {
 					d.chatWriterNotice(ctx.Key("writer-notice"), view)
 					return
 				}
@@ -938,10 +1077,10 @@ func (d *desktop) chatContent(ctx *n.Context, tab *c.ChatTab) {
 					d.chatMissingAccountNotice(ctx.Key("session-access"), view)
 				}
 				active := mainWorkspaceActiveTab(d.presentedWorkspaceSession())
-				d.chatComposerSurface(ctx, view, active != nil && *active == tab.ID && view.sessionAccess != "account_missing")
+				d.chatComposerSurface(ctx.Key("chat-composer"), view, active != nil && *active == tab.ID && view.sessionAccess != "account_missing")
 			})
 		})
-		d.chatDetailsInline(ctx, view, tab.WorkspaceID, detailsWidth)
+		d.chatDetailsInline(ctx, view, tab.WorkspaceID, detailsPresence)
 		d.chatAttachmentLightbox(ctx, view)
 	})
 }

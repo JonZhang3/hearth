@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -8,6 +9,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
@@ -18,6 +20,9 @@ import (
 // ChatService owns conversation mutations; UI widgets never write SQLite or
 // reconstruct a Thread from whichever Workspace happens to be visible.
 type ChatService struct {
+	watchMu               sync.Mutex
+	watches               map[string]agentWatch
+	agentMu               sync.Mutex
 	navigationLive        sync.Map
 	navigationRefresh     func(string) error
 	navigationRemove      func(string, string)
@@ -66,7 +71,10 @@ func (service *ChatService) publish(id string) (*c.ChatThreadSnapshot, error) {
 	if err != nil {
 		return nil, err
 	}
-	_, err = service.events.Publish(c.RuntimeEvent{Type: "chat.updated", ChatUpdated: &c.ChatUpdatedEvent{Type: "chat.updated", EventID: uuid.NewString(), CreatedAt: chatNow(), WorkspaceID: snapshot.Thread.WorkspaceID, ThreadID: id, Sequence: snapshot.SnapshotSequence, Thread: snapshot.Thread, Messages: snapshot.Messages, Activities: snapshot.Activities, PendingInteractions: snapshot.PendingInteractions, ActivePlan: snapshot.ActivePlan, Invalidate: true}})
+	_, err = service.events.Publish(c.RuntimeEvent{Type: "chat.updated", ChatUpdated: &c.ChatUpdatedEvent{Type: "chat.updated", EventID: uuid.NewString(), CreatedAt: chatNow(), WorkspaceID: snapshot.Thread.WorkspaceID, ThreadID: id, Sequence: snapshot.SnapshotSequence, Thread: snapshot.Thread, Messages: snapshot.Messages, Activities: snapshot.Activities, Agents: snapshot.Agents, PendingInteractions: snapshot.PendingInteractions, ActivePlan: snapshot.ActivePlan, Invalidate: true}})
+	if err == nil {
+		service.publishAgentWatches(snapshot)
+	}
 	return snapshot, err
 }
 
@@ -227,6 +235,9 @@ func (service *ChatService) Handle(ctx context.Context, request c.Request) (any,
 	if err := json.Unmarshal(request.Params, &identity); err != nil {
 		return nil, err
 	}
+	if strings.HasPrefix(request.Method, "chat.agents.") {
+		return service.handleAgent(ctx, request)
+	}
 	switch request.Method {
 	case "chat.files.search":
 		var input struct {
@@ -282,10 +293,13 @@ func (service *ChatService) Handle(ctx context.Context, request c.Request) (any,
 		default:
 			return service.importProviderHistory(ctx, input)
 		}
-	case "chat.sessionAccess.inspect":
+	case "chat.sessionAccess.inspect", "chat.session.retry":
 		var input struct{ ThreadID string }
 		if err := json.Unmarshal(request.Params, &input); err != nil || input.ThreadID == "" {
 			return nil, errors.New("Invalid Chat session identity.")
+		}
+		if request.Method == "chat.session.retry" {
+			return service.retryChatWriter(ctx, input.ThreadID)
 		}
 		return service.inspectChatSessionAccess(ctx, input.ThreadID)
 	case "chat.configuration.catalog":
@@ -472,14 +486,7 @@ func (service *ChatService) Handle(ctx context.Context, request c.Request) (any,
 		}
 		return service.bindChatVersion(ctx, snapshot.Thread.WorkspaceID, "", input.ThreadID, input.VariantThreadID, input.MessageKey)
 	case "chat.editDraft.update":
-		var input struct {
-			ThreadID string `json:"threadId"`
-			Draft    *struct {
-				MessageID string          `json:"messageId"`
-				Content   string          `json:"content"`
-				Document  json.RawMessage `json:"document,omitempty"`
-			} `json:"draft"`
-		}
+		var input c.ChatEditDraftUpdateInput
 		if err := json.Unmarshal(request.Params, &input); err != nil {
 			return nil, err
 		}
@@ -489,6 +496,15 @@ func (service *ChatService) Handle(ctx context.Context, request c.Request) (any,
 		err := service.storage.mutateChat(input.ThreadID, func(thread *c.ChatThread, write *chatWrite) error {
 			if thread.ArchivedAt != nil {
 				return sshPromptError("CHAT_ARCHIVED", "Restore the Chat before editing it.")
+			}
+			// Older clients omit the precondition. A present null means the
+			// editor started before any edit draft existed.
+			current, err := json.Marshal(thread.EditDraft)
+			if err != nil {
+				return err
+			}
+			if input.ExpectedDraft != nil && !bytes.Equal(input.ExpectedDraft, current) {
+				return sshPromptError("CHAT_DRAFT_REVISION_CONFLICT", "The edit draft changed before it could be saved.")
 			}
 			if input.Draft == nil {
 				thread.EditDraft = nil
@@ -521,6 +537,7 @@ func (service *ChatService) Handle(ctx context.Context, request c.Request) (any,
 }
 
 type chatWrite struct {
+	recovering     bool
 	Messages       []c.ChatMessage
 	Activities     []c.ChatActivity
 	CommandID      string
@@ -538,6 +555,7 @@ func (s *SQLiteStorage) mutateChat(id string, mutate func(*c.ChatThread, *chatWr
 		if err != nil {
 			return err
 		}
+		wasRunning := thread.LatestTurn != nil && thread.LatestTurn.State == "running"
 		write := &chatWrite{}
 		if err = mutate(thread, write); err != nil {
 			return err
@@ -581,6 +599,11 @@ func (s *SQLiteStorage) mutateChat(id string, mutate func(*c.ChatThread, *chatWr
 				return err
 			} else if count != 1 {
 				return errors.New("Chat record identity belongs to another Thread")
+			}
+		}
+		if wasRunning && thread.CreatedBy == "agent" && thread.LatestTurn != nil && thread.LatestTurn.State != "running" {
+			if err := s.enqueueAgentResultLocked(thread, write.recovering); err != nil {
+				return err
 			}
 		}
 		thread.UpdatedAt = chatNow()

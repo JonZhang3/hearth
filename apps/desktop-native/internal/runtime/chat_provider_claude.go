@@ -62,6 +62,7 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 			blocks = append(blocks, map[string]any{"type": "image", "source": map[string]string{"type": "base64", "media_type": strings.TrimSuffix(strings.TrimPrefix(meta, "data:"), ";base64"), "data": data}})
 		}
 	}
+	promptSent, accepted := false, false
 	messageID := ""
 	lastAssistant := ""
 	lastUsage := -1.0
@@ -69,9 +70,28 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 	tasks := p.previousTaskSnapshot()
 	visibleTasks := map[string]bool{}
 	projectedTools := map[string]bool{}
+	agentAliases := map[string]string{}
 	for out.Scan() {
 		var event map[string]any
 		if err = json.Unmarshal(out.Bytes(), &event); err != nil {
+			return err
+		}
+		kind := chatProviderString(event, "type")
+		// Initialization identifies the session. A root turn event confirms that
+		// Claude actually accepted the prompt in that session.
+		turnEvent := kind == "assistant" && event["error"] == nil || kind == "stream_event" && chatProviderObject(event, "event")["type"] == "message_start" ||
+			kind == "control_request" && chatProviderObject(event, "request")["subtype"] == "can_use_tool" ||
+			kind == "result" && event["subtype"] == "success" && event["is_error"] != true
+		if !accepted && event["parent_tool_use_id"] == nil && turnEvent {
+			if !promptSent || p.boundSessionID == "" || (event["session_id"] != nil && event["session_id"] != p.boundSessionID) {
+				return errors.New("Claude did not confirm the selected session")
+			}
+			if err = p.started(); err != nil {
+				return err
+			}
+			accepted = true
+		}
+		if err = p.claudeAgent(event, agentAliases); err != nil {
 			return err
 		}
 		switch chatProviderString(event, "type") {
@@ -99,9 +119,7 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 				}
 			}
 			err = send(map[string]any{"type": "user", "session_id": p.resume, "parent_tool_use_id": nil, "message": map[string]any{"role": "user", "content": blocks}})
-			if err == nil {
-				err = p.started()
-			}
+			promptSent = err == nil
 		case "commands_changed", "system":
 			if event["type"] == "commands_changed" || event["subtype"] == "commands_changed" {
 				if catalog := p.service.skills; catalog != nil && catalog.changed != nil {

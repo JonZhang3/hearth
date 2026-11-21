@@ -9,6 +9,7 @@ import (
 type AgentDisclosureState struct {
 	measured float32
 	initial  bool
+	opened   bool
 }
 
 type AgentDisclosureFrame struct{ Height, Opacity, Y float32 }
@@ -19,6 +20,8 @@ type AgentDisclosureOptions struct {
 	OpenHeight *float32
 	Transition *n.Animation
 	OnUpdate   func(AgentDisclosureFrame)
+	// LazyMount defers building hidden detail until first opened, then retains it across closes.
+	LazyMount bool
 }
 
 // AgentDisclosure keeps height, opacity and movement on the same native frame clock.
@@ -49,7 +52,7 @@ func (t *Theme) AgentDisclosureWithOptions(ctx *n.Context, state *AgentDisclosur
 		root.Jump("height", height)
 		root.Jump("opacity", opacity)
 		root.Jump("y", y)
-		if state.measured > 0 {
+		if state.measured > 0 || o.LazyMount && !open {
 			state.initial = true
 		}
 	}
@@ -61,6 +64,14 @@ func (t *Theme) AgentDisclosureWithOptions(ctx *n.Context, state *AgentDisclosur
 	}
 	if o.OnUpdate != nil {
 		o.OnUpdate(frame)
+	}
+	if open {
+		state.opened = true
+	}
+	// A folded turn may contain hundreds of tool outputs. Only measure them
+	// once the user opens it, while retaining mounted state across reversals.
+	if o.LazyMount && !state.opened {
+		return root
 	}
 	root.Children(func() {
 		inner := n.Column(ctx).FillWidth().Shrink(0)

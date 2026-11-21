@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"errors"
 	"testing"
 	"time"
 
@@ -57,7 +56,7 @@ func TestChatDraftTypingDuringSavePreservesNewestInput(t *testing.T) {
 // owned by the editor, while a revision conflict retains the complete draft.
 func TestChatDraftSubmissionAndConflictRetainNewInput(t *testing.T) {
 	sink := draftRuntimeFunc(func(_ context.Context, input c.ChatDraftUpdateInput) (*c.ChatThreadSnapshot, error) {
-		return nil, errors.New("revision conflict")
+		return nil, &c.RuntimeError{Code: "CHAT_DRAFT_REVISION_CONFLICT"}
 	})
 	owner := NewChatDraftOwner(sink, c.ChatThread{ID: "thread", Draft: "sent", DraftRevision: 4})
 	generation := owner.HoldSubmission()
@@ -72,4 +71,10 @@ func TestChatDraftSubmissionAndConflictRetainNewInput(t *testing.T) {
 	if snapshot.Text != "typed while sending" || !snapshot.Dirty || snapshot.Revision != 5 || snapshot.Error == nil {
 		t.Fatal("send response or conflict erased the newer draft", snapshot)
 	}
+	newer := c.ChatThread{ID: "thread", Draft: "other writer", DraftRevision: 6}
+	owner.Accept(newer)
+	if owner.Snapshot().Text != "typed while sending" || !owner.RestoreConflict(newer) || owner.Snapshot().Dirty || owner.Snapshot().Text != newer.Draft {
+		t.Fatal("the newer saved version must replace local text only on explicit reload")
+	}
+
 }

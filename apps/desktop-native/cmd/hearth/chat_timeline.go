@@ -1,10 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
-	"errors"
 	core "github.com/JonZhang3/hearth/internal/core"
+	"math"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 	"unicode/utf16"
@@ -15,29 +17,187 @@ import (
 	n "github.com/egoist/mygo/ui"
 )
 
+type chatTimelineProjection struct {
+	snapshot    *c.ChatThreadSnapshot
+	page        *c.ChatPage
+	stopping    bool
+	rows        []chatTurnRow
+	footers     map[string]chatResponseFooter
+	anchors     []chatMinimapAnchor
+	historyRows int
+	anchorID    string
+	anchorIndex int
+}
+
+// Keep the existing reading position while the provider decides whether to
+// start the turn. A restored draft never acquires a row or a scroll spacer.
+func (view *chatView) settleSendTimeline(snapshot *c.ChatThreadSnapshot) {
+	if view.beforeSend == nil {
+		return
+	}
+	id := view.pendingSendID
+	for _, sub := range snapshot.Thread.ComposerSubmissions {
+		if sub.MessageID == id && sub.WasQueued {
+			view.beforeSend, view.pendingSendID = nil, ""
+			return
+		}
+	}
+	if !bytes.Equal(view.beforeSend.Thread.Branch, snapshot.Thread.Branch) || slices.Contains(snapshot.Thread.FailedComposerMessageIDs, id) {
+		view.beforeSend, view.pendingSendID = nil, ""
+		return
+	}
+	for _, m := range snapshot.Messages {
+		if m.ID != id {
+			continue
+		}
+		if m.TurnID == "" {
+			if m.Status != "failed" || slices.ContainsFunc(snapshot.Thread.ComposerSubmissions, func(s c.ChatComposerSubmission) bool { return s.MessageID == id && s.Recovery == "pending" }) {
+				return
+			}
+		}
+		view.beforeSend, view.pendingSendID = nil, ""
+		view.beginSendScroll(id)
+		return
+	}
+}
+
+func (view *chatView) timelineSnapshot() *c.ChatThreadSnapshot {
+	if view.beforeSend != nil {
+		return view.beforeSend
+	}
+	return view.snapshot
+}
+
+func (view *chatView) emptyTimeline() bool {
+	s := view.timelineSnapshot()
+	if s.Thread.Status == "running" {
+		return false
+	}
+	for _, msg := range s.Messages {
+		if !slices.Contains(s.Thread.FailedComposerMessageIDs, msg.ID) {
+			return false
+		}
+	}
+	return len(view.history.messages) == 0 && len(view.history.activities) == 0
+}
+
+// Snapshots and completed pages are replaced on the main thread. Scrolling only
+// changes the viewport, so the visible list and its minimap share one projection.
+func (view *chatView) timelineProjection() *chatTimelineProjection {
+	p := &view.projection
+	snapshot := view.timelineSnapshot()
+	if p.snapshot == snapshot && p.page == view.history.page && p.stopping == view.stopping {
+		return p
+	}
+	*p = chatTimelineProjection{snapshot: snapshot, page: view.history.page, stopping: view.stopping}
+	transcript := view.history.transcript(snapshot)
+	entries := chatTimelineEntries(transcript)
+	p.footers = chatResponseFooters(transcript, entries)
+	p.rows = projectChatTurnRows(transcript, entries, view.stopping)
+	if before, activity := view.history.nextPage(snapshot); before != nil || activity != nil {
+		p.historyRows = 1
+	}
+	return p
+}
+
+var chatFollowAnimation = n.Animation{Duration: 150 * time.Millisecond, Ease: n.CubicBezier(.16, 1, .3, 1)}
+
+type chatSendScroll struct {
+	start                   time.Time
+	distance                float64
+	positioned, interrupted bool
+	handedOff               bool
+	followFrame             time.Time
+}
+
+func (v *chatView) beginSendScroll(id string) {
+	v.sendAnchor = id
+	v.sendScroll = chatSendScroll{}
+	v.minimap.jumpID = ""
+}
+
+// Position the submitted row itself: changing tool and reply heights below it
+// must not move it while the trailing spacer still fills the viewport.
+func (v *chatView) positionSend(ctx *n.Context, index, end int, height, padding float32) {
+	m, list := &v.sendScroll, &v.timeline
+	if m.interrupted {
+		return
+	}
+	now := ctx.Now()
+	if m.positioned {
+		if padding > 0 {
+			m.handedOff = false
+			m.followFrame = time.Time{}
+			list.ScrollTo(index, n.Start)
+		} else if !m.handedOff {
+			// A final measurement can use up the spacer before MyGo considers
+			// the list at its end. Catch up from the current reading offset.
+			row, inset, _ := list.ScrollAnchor()
+			gap := list.RowsHeight(row, end) - inset - float64(height)
+			if gap <= 1 || ctx.Preferences().ReduceMotion {
+				list.ScrollToEnd()
+				m.handedOff = true
+				return
+			}
+			elapsed := now.Sub(m.followFrame)
+			if m.followFrame.IsZero() {
+				elapsed = time.Second / 60
+			}
+			m.followFrame = now
+			step := max(1, gap*-math.Expm1(-float64(elapsed)/float64(70*time.Millisecond)))
+			scrollChatOffset(list, end, list.RowsHeight(0, row)+inset+step)
+			ctx.AnimationFrame()
+		}
+		return
+	}
+	if m.start.IsZero() {
+		row, inset, ready := list.ScrollAnchor()
+		m.start = now
+		if ready {
+			m.distance = max(0, list.RowsHeight(row, index)-inset)
+		}
+	}
+	progress := float64(now.Sub(m.start)) / float64(300*time.Millisecond)
+	if progress >= 1 || m.distance < .5 || ctx.Preferences().ReduceMotion {
+		m.positioned = true
+		list.ScrollTo(index, n.Start)
+		if padding == 0 {
+			ctx.AnimationFrame()
+		}
+		return
+	}
+	left := 1 - progress
+	offset := m.distance * left * left * left
+	if offset <= float64(height) {
+		list.PreserveRowTop(index, offset)
+	} else {
+		// A send from deep history must still build only the visible rows.
+		target := max(0, list.RowsHeight(0, index)-offset)
+		scrollChatOffset(list, index, target)
+	}
+	ctx.AnimationFrame()
+}
+
+func scrollChatOffset(list *n.ListState, end int, target float64) {
+	row := sort.Search(end, func(i int) bool { return list.RowsHeight(0, i+1) > target })
+	list.RestoreScrollAnchor(row, target-list.RowsHeight(0, row))
+}
+
 func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, composerHeight float32) {
 	t, tr := d.theme, d.tr
-	transcript := view.history.transcript(view.snapshot)
-	if pending := view.pendingMessage; pending != nil && !slices.ContainsFunc(transcript.Messages, func(m c.ChatMessage) bool { return m.ID == pending.ID }) {
-		display := *transcript
-		display.Messages = append(slices.Clip(display.Messages), *pending)
-		transcript = &display
-	}
-	entries := chatTimelineEntries(transcript)
-	footers := chatResponseFooters(transcript, entries)
-	rows := projectChatTurnRows(transcript, entries, view.stopping)
-	historyRows := 0
-	if before, activity := view.history.nextPage(view.snapshot); before != nil || activity != nil {
-		historyRows = 1
-	}
+	projection := view.timelineProjection()
+	rows, footers, historyRows := projection.rows, projection.footers, projection.historyRows
 	anchored := view.sendAnchor != ""
-	view.timeline.FollowEnd = !anchored
-	view.timeline.FollowAnimation = &n.Animation{Duration: 150 * time.Millisecond, Ease: n.CubicBezier(.16, 1, .3, 1)}
+	// The spacer positions a short turn; the list owns following and manual scrolling.
+	view.timeline.FollowEnd = true
+	view.timeline.FollowAnimation = &chatFollowAnimation
 	frame := ctx.Now()
 	view.markdownFrame = frame
 	n.Box(ctx).Key("timeline").Fill().MinHeight(0).OnUnmount(func() {
 		if view.markdownFrame.Equal(frame) {
 			view.clearChatMarkdown()
+			view.timeline.Key = nil // Release the row slice captured by ItemKey.
+			view.projection = chatTimelineProjection{}
 		}
 	}).Children(func() {
 		rowCount := len(rows) + historyRows
@@ -56,23 +216,23 @@ func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, com
 		height := max(0, list.LayoutBounds().H-composerHeight)
 		anchorIndex := -1
 		if anchored {
-			for i, row := range rows {
-				if row.id == "message:"+view.sendAnchor {
-					anchorIndex = i + historyRows
-					break
-				}
+			// MyGo handles scrollbar presses before dispatching list input.
+			if list.PressedInside() {
+				view.sendScroll.interrupted = true
+			}
+			if projection.anchorID != view.sendAnchor {
+				projection.anchorID = view.sendAnchor
+				key := "message:" + view.sendAnchor
+				projection.anchorIndex = slices.IndexFunc(rows, func(row chatTurnRow) bool { return row.id == key })
+			}
+			if projection.anchorIndex >= 0 {
+				anchorIndex = projection.anchorIndex + historyRows
 			}
 		}
 		padding := float32(0)
 		if anchorIndex >= 0 && height > 0 {
 			padding = max(0, height-float32(view.timeline.RowsHeight(anchorIndex, rowCount)))
-			if !view.sendPositioned {
-				view.timeline.ScrollTo(anchorIndex, n.Start)
-				view.sendPositioned = true
-			}
-			if padding == 0 && view.timeline.AtEnd() {
-				view.timeline.FollowEnd = true
-			}
+			view.positionSend(ctx, anchorIndex, rowCount, height, padding)
 		} else if anchorIndex >= 0 || anchored && view.sending {
 			ctx.AnimationFrame()
 		} else if anchored {
@@ -82,13 +242,10 @@ func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, com
 		list.HandleInput(func(event n.InputEvent) bool {
 			wheel := event.Kind == n.InputScroll && event.Mods&n.Shift == 0
 			key := event.Kind == n.InputKeyDown
-			if wheel || key || event.Kind == n.InputPointerDown {
+			navigation := key && (event.Key == n.KeyUp || event.Key == n.KeyDown || event.Key == n.KeyPageUp || event.Key == n.KeyPageDown || event.Key == n.KeyHome || event.Key == n.KeyEnd || event.Key == n.KeySpace)
+			if wheel || navigation || event.Kind == n.InputPointerDown {
+				view.sendScroll.interrupted = true
 				view.minimap.jumpID = ""
-			}
-			up := wheel && event.DY < 0 || key && (event.Key == n.KeyUp || event.Key == n.KeyPageUp || event.Key == n.KeyHome)
-			if up && view.sendAnchor != "" {
-				view.sendAnchor = ""
-				d.window.Invalidate()
 			}
 			down := wheel && event.DY > 0 && !event.Momentum ||
 				key && (event.Key == n.KeyDown || event.Key == n.KeyPageDown || event.Key == n.KeyEnd)
@@ -109,10 +266,8 @@ func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, com
 			}
 			index := row.Index - historyRows
 			item := rows[index]
-			top, bottom := float32(0), float32(8)
-			if index == 0 || item.id == "message:"+view.sendAnchor {
-				top = 24
-			}
+			top := float32(chatRowTopPadding(index, item.id, view.sendAnchor))
+			bottom := float32(8)
 			if item.kind == "" && item.entry.message != nil && !item.entry.reasoning() {
 				bottom = 16
 			}
@@ -120,13 +275,11 @@ func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, com
 				bottom = 24
 			}
 			surface := n.Column(ctx).FillWidth().MaxWidth(768).AlignSelf(n.Center).Padding(top, 20, bottom, 20)
-			if fade := view.minimap.highlight(ctx, item.id, row.Index, &view.timeline); fade > 0 {
-				color := t.Tokens.Color("accent")
-				surface.Background(color.Alpha(fade))
-			}
+			view.minimap.highlight(ctx, surface, item.id, row.Index, &view.timeline, t.Tokens.Color("accent"))
 			surface.Children(func() {
 				view.markdownRow = row.Index + 1
 				d.renderChatTurnRow(ctx, view, item, footers, func() {
+					view.sendScroll.interrupted = true
 					_, rowTop := row.Element().LocalToWindow(0, 0)
 					_, viewportTop := list.LocalToWindow(0, 0)
 					view.timeline.PreserveRowTop(row.Index, float64(rowTop-viewportTop))
@@ -135,12 +288,20 @@ func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, com
 			})
 		})
 		first, last := view.timeline.Visible()
+		previousWindow := view.markdownWindow
 		view.markChatMarkdownViewport(first, last)
-		if historyRows > 0 && first <= 1 && last >= first && !view.history.failed && !view.timeline.AtEnd() {
+		if view.markdownWindow != previousWindow {
+			d.prepareNearbyReplies(view, rows, historyRows)
+		}
+		// Visible reflects the previous layout until the prepended rows are measured.
+		if view.history.restoring {
+			view.history.restoring = false
+			ctx.AnimationFrame()
+		} else if (!anchored || view.sendScroll.interrupted) && historyRows > 0 && first <= 1 && last >= first && !view.history.failed && !view.timeline.AtEnd() {
 			d.loadEarlierChat(view)
 		}
-		d.chatTimelineMinimap(ctx, view, rows, historyRows, list.LayoutBounds().W, height, detailsWidth)
-		if first > last || view.timeline.AtEnd() || anchored && last >= rowCount-1 {
+		d.chatTimelineMinimap(ctx, view, projection, list.LayoutBounds().W, height, detailsWidth)
+		if first > last || view.timeline.AtEnd() || anchored && !view.sendScroll.positioned && !view.sendScroll.interrupted {
 			return
 		}
 		n.Box(ctx).Absolute().Bottom(composerHeight + 12).Left(0).Right(detailsWidth).Center().PassThrough().Children(func() {
@@ -155,6 +316,13 @@ func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, com
 			}
 		})
 	})
+}
+
+func chatRowTopPadding(index int, id, sendAnchor string) float64 {
+	if index == 0 || id == "message:"+sendAnchor {
+		return 24
+	}
+	return 0
 }
 
 func (d *desktop) chatEarlierRow(ctx *n.Context, view *chatView) {
@@ -172,7 +340,7 @@ func (d *desktop) chatEarlierRow(ctx *n.Context, view *chatView) {
 	})
 }
 
-func (d *desktop) chatMessage(ctx *n.Context, view *chatView, message c.ChatMessage, footer *chatResponseFooter) {
+func (d *desktop) chatMessage(ctx *n.Context, view *chatView, message c.ChatMessage, footer *chatResponseFooter, changes func()) {
 	t, tr := d.theme, d.tr
 	t.Message(ctx.Key(message.ID), u.MessageOptions{From: u.MessageFrom(message.Role), Label: message.Role + " message"}, func(root n.Element, scope u.MessageContext) {
 		t.MessageContent(ctx, scope).Children(func() {
@@ -181,6 +349,8 @@ func (d *desktop) chatMessage(ctx *n.Context, view *chatView, message c.ChatMess
 				d.chatUserMessageActions(ctx, view, message)
 				return
 			}
+			original := message
+			hasAssistantImage := d.chatAssistantImages(ctx, view, message)
 			if message.Role == "user" {
 				body, names, wrapped := core.ChatUserContent(message.Content)
 				d.chatAttachments(ctx.Key("message-attachments"), view, message.ThreadID, message.Content, message.Document, false, false, names...)
@@ -189,13 +359,13 @@ func (d *desktop) chatMessage(ctx *n.Context, view *chatView, message c.ChatMess
 					message.Document = nil
 				}
 			}
-			if message.Role != "user" || strings.TrimSpace(message.Content) != "" {
+			if (message.Role != "user" && !hasAssistantImage) || strings.TrimSpace(message.Content) != "" {
 				t.MessageBubble(ctx, scope, "").Children(func() {
 					variant := u.BubbleGhost
 					if message.Role == "user" && message.Source != "agent-notification" {
 						variant = u.BubbleSoft
 					}
-					surface := t.MessageBubbleContent(ctx, scope, u.MessageBubbleOptions{Variant: variant}, func() {
+					t.MessageBubbleContent(ctx, scope, u.MessageBubbleOptions{Variant: variant}, func() {
 						body := func() { d.chatMarkdown(ctx, view, message) }
 						if message.Role == "user" && (len(utf16.Encode([]rune(message.Content))) > 420 || strings.Count(message.Content, "\n") > 5) {
 							if view.bubbles == nil {
@@ -211,34 +381,50 @@ func (d *desktop) chatMessage(ctx *n.Context, view *chatView, message c.ChatMess
 							body()
 						}
 					})
-					if message.Status == "failed" {
-						surface.TextColor(t.Tokens.Color("destructive"))
-					}
 				})
 			}
+			changes()
 			if message.Role == "user" {
-				d.chatMessageFooter(ctx, view, root, message, message.CreatedAt)
+				d.chatMessageFooter(ctx, view, root, original, message.CreatedAt)
 			} else if footer != nil {
-				d.chatMessageFooter(ctx, view, root, footer.message, footer.completedAt)
+				d.chatMessageFooter(ctx, view, root, *footer.message, footer.completedAt)
 			}
 		})
 	})
 }
 
-func (d *desktop) chatActivity(ctx *n.Context, view *chatView, activity c.ChatActivity) {
+func (d *desktop) chatActivity(ctx *n.Context, view *chatView, activity c.ChatActivity, sendFailed bool) {
 	t, tr := d.theme, d.tr
+	if activity.EventType == "chat.agent.execution" || activity.EventType == "chat.agent.summary" {
+		var payload struct {
+			Agent      c.ChatAgent
+			Continued  bool
+			Executions []struct {
+				Agent     c.ChatAgent
+				Continued bool
+			}
+		}
+		raw, _ := json.Marshal(activity.Payload)
+		if json.Unmarshal(raw, &payload) == nil {
+			render := func(a c.ChatAgent, continued bool) {
+				label := a.Title
+				if continued {
+					label = tr.ChatAgentsContinued() + " · " + label
+				}
+				if a.ID != "" && t.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonOutline}).Clicked() {
+					d.openChatAgent(view.snapshot.Thread.WorkspaceID, a)
+				}
+			}
+			render(payload.Agent, payload.Continued)
+			for _, e := range payload.Executions {
+				render(e.Agent, e.Continued)
+			}
+		}
+		return
+	}
 	if activity.EventType == "chat.turn.stopped" {
 		n.Text(ctx, tr.ChatStoppedAfter(chatTurnDuration(chatStoppedDuration(activity), false))).
 			FillWidth().FontSize(t.UIFontSize).TextColor(t.Tokens.Color("muted-foreground")).Role(n.RoleStatus)
-		return
-	}
-	if activity.EventType == "codex.diff.updated" {
-		path, _ := activity.Payload["firstPath"].(string)
-		count, _ := activity.Payload["fileCount"].(float64)
-		if path != "" && count > 0 && t.Button(ctx, u.ButtonOptions{Label: tr.DiffViewerTurnFiles(int(count)), Variant: u.ButtonOutline, Size: "sm"}).Clicked() {
-			turn := activity.LogicalTurnID
-			d.sourceOpenDiff(view.snapshot.Thread.WorkspaceID, c.GitDiffSource{Kind: "chat-activity", ThreadID: activity.ThreadID, ActivityID: activity.ID, TurnID: &turn, Path: path})
-		}
 		return
 	}
 	if view.expanded == nil {
@@ -266,24 +452,35 @@ func (d *desktop) chatActivity(ctx *n.Context, view *chatView, activity c.ChatAc
 		return
 	}
 	if activity.Kind == "compaction" {
-		label := tr.ChatComposerContextCompacted()
+		running := activity.Status == "running"
+		label, glyph := tr.ChatComposerContextCompacted(), "ShrinkIcon"
+		muted := t.Tokens.Color("muted-foreground")
+		tone := muted
 		switch activity.Status {
 		case "running":
 			label = tr.ChatComposerCompactingContext()
-		case "interrupted":
+		case "resolved", "interrupted":
 			label = tr.ChatComposerContextCompactionStopped()
 		case "failed":
-			label = tr.ChatComposerContextCompactionFailed()
+			label, glyph, tone = tr.ChatComposerContextCompactionFailed(), "AlertCircleIcon", t.Tokens.Color("destructive")
 		}
-		n.Row(ctx).FillWidth().Gap(8).AlignItems(n.Center).Children(func() {
-			if activity.Status == "running" {
-				t.Spinner(ctx, label)
+		n.Row(ctx).FillWidth().MinHeight(32).Padding(4, 4, 4, 2).Border(1, n.Transparent).Gap(6).AlignItems(n.Center).Role(n.RoleStatus).Label(label).Children(func() {
+			n.Box(ctx).Size(24, 24).Shrink(0).Center().Children(func() {
+				icon := n.Icon(ctx, icons.Get(glyph, false)).Size(16, 16).TextColor(tone).AccessHidden(true)
+				if running && !ctx.Preferences().ReduceMotion {
+					start := n.Local(icon, "pulse", func() time.Time { return ctx.Now() })
+					icon.Opacity(float32(.75 + .25*math.Cos(math.Pi*ctx.Now().Sub(*start).Seconds())))
+				}
+			})
+			if running {
+				t.ThinkingShimmer(ctx, label).FontWeight(400)
+			} else {
+				n.Text(ctx, label).FontSize(t.UIFontSize).TextColor(tone).Shrink(0)
 			}
-			n.Text(ctx, label).TextColor(t.Tokens.Color("muted-foreground")).Role(n.RoleStatus)
+			if activity.Status == "failed" && activity.Detail != "" {
+				n.Text(ctx, activity.Detail).SingleLine().MinWidth(0).TextColor(muted).FontSize(t.UIFontSize)
+			}
 		})
-		if activity.Status == "failed" && activity.Detail != "" {
-			n.Text(ctx, tr.UserError(errors.New(activity.Detail), "userErrors.chat")).TextColor(t.Tokens.Color("muted-foreground"))
-		}
 		return
 	}
 
@@ -296,6 +493,30 @@ func (d *desktop) chatActivity(ctx *n.Context, view *chatView, activity c.ChatAc
 		if detail == "" {
 			detail = activity.Title
 		}
+		if activity.EventType == "turn.failed" {
+			label := tr.ChatFailureReply()
+			if sendFailed {
+				label = tr.ChatFailureSend()
+			}
+			if archivedChatFailure(detail) {
+				label += " · " + tr.ChatFailureArchived()
+			}
+			n.Row(ctx).FillWidth().Gap(6).AlignItems(n.Center).Children(func() {
+				n.Icon(ctx, icons.Get("AlertCircleIcon", false)).Size(14, 14).Shrink(0).TextColor(t.Tokens.Color("destructive")).AccessHidden(true)
+				n.Text(ctx, label).FontSize(t.UIFontSize).TextColor(t.Tokens.Color("muted-foreground")).Role(n.RoleStatus)
+				if detail != "" {
+					button := t.Button(ctx, u.ButtonOptions{Label: tr.ChatResponseDetails(), Variant: u.ButtonGhost, Size: "sm"})
+					button.Expanded(view.expanded[activity.ID])
+					if button.Clicked() {
+						view.expanded[activity.ID] = !view.expanded[activity.ID]
+					}
+				}
+			})
+			if view.expanded[activity.ID] {
+				n.Text(ctx, detail).FillWidth().FontSize(t.UIFontSize).TextColor(t.Tokens.Color("muted-foreground")).Selectable()
+			}
+			return
+		}
 		n.Text(ctx, detail).FillWidth().FontSize(t.UIFontSize).TextColor(t.Tokens.Color("destructive")).Role(n.RoleAlert)
 		return
 	}
@@ -303,34 +524,10 @@ func (d *desktop) chatActivity(ctx *n.Context, view *chatView, activity c.ChatAc
 	row := n.Column(ctx).Key(activity.ID).FillWidth().Gap(6)
 	disclosure := n.Local(row, "agent-disclosure", func() u.AgentDisclosureState { return u.AgentDisclosureState{} })
 	row.Children(func() {
-		label := activity.Title
-		if activity.Kind == "approval" {
-			label = tr.ChatResponseApproval()
-		}
-		if t.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost}).Clicked() {
+		if t.Button(ctx, u.ButtonOptions{Label: activity.Title, Variant: u.ButtonGhost}).Clicked() {
 			view.expanded[activity.ID] = !view.expanded[activity.ID]
 		}
-		t.AgentDisclosure(ctx, disclosure, view.expanded[activity.ID], func() {
-			if activity.Kind == "approval" {
-				for _, key := range []string{"command", "path", "reason", "message"} {
-					if text, ok := activity.Payload[key].(string); ok && text != "" {
-						n.Text(ctx, text).FillWidth().Font(t.CodeFont).FontSize(t.CodeFontSize)
-					}
-				}
-				if rules, _ := activity.Payload["alwaysPatterns"].(string); rules != "" {
-					n.Text(ctx, tr.ChatPermissionOpenCodeRules()).FontSize(t.UIFontSize)
-					n.Text(ctx, rules).FillWidth().Font(t.CodeFont).FontSize(t.CodeFontSize)
-				}
-				if value, ok := activity.Payload["decision"].(string); ok {
-					labels := map[string]string{"accept": tr.ChatResponseAccept(), "acceptForSession": tr.ChatResponseAcceptForSession(), "acceptAlways": tr.ChatResponseAcceptAlways(), "decline": tr.ChatResponseDecline(), "cancel": tr.ChatResponseCancel()}
-					text := labels[value]
-					if text == "" {
-						text = tr.ChatResponseAnswered()
-					}
-					n.Text(ctx, text).FontSize(t.UIFontSize)
-				}
-				return
-			}
+		t.AgentDisclosureWithOptions(ctx, disclosure, view.expanded[activity.ID], u.AgentDisclosureOptions{LazyMount: true}, func() {
 			detail := activity.Detail
 			if detail == "" {
 				raw, _ := json.MarshalIndent(activity.Payload, "", "  ")
@@ -339,4 +536,8 @@ func (d *desktop) chatActivity(ctx *n.Context, view *chatView, activity c.ChatAc
 			n.Text(ctx, detail).FillWidth().Font(t.CodeFont).FontSize(t.CodeFontSize)
 		})
 	})
+}
+
+func archivedChatFailure(detail string) bool {
+	return strings.Contains(strings.ToLower(detail), " is archived")
 }

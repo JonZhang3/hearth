@@ -7,7 +7,6 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/JonZhang3/hearth/apps/desktop-native/internal/icons"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	core "github.com/JonZhang3/hearth/internal/core"
 	n "github.com/egoist/mygo/ui"
@@ -113,12 +112,7 @@ func (d *desktop) markdownText(ctx *n.Context, state *chatMarkdownState, part ch
 			if file.Kind == "file" {
 				if target, ok := resolveChatPath(file.Label, state.workspacePath, false); ok {
 					label := path.Base(file.Label)
-					if file.PathKind == "directory" {
-						e := n.Text(ctx, "").Font(d.theme.UIMonospaceFont).TextColor(d.theme.Tokens.Color("primary"))
-						d.chatInlineLinkContent(ctx, e, label, nil, icons.Get("Folder01Icon", false), d.theme.Tokens.Color("muted-foreground"))
-					} else {
-						d.chatInlineFile(ctx, state.workspace, label, target, true, strings.HasSuffix(file.Label, "/"))
-					}
+					d.chatInlineFile(ctx, state.workspace, label, target, true, file.PathKind == "directory" || strings.HasSuffix(file.Label, "/"))
 					return
 				}
 			}

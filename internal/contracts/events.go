@@ -9,16 +9,17 @@ import (
 // RuntimeEvent covers migrated Sidebar, SSH and Provider changed events. Other original event
 // families must add their complete payload schema before enabling publishers.
 type RuntimeEvent struct {
-	ProviderUsage   *ProviderAccountUsage      `json:"-"`
-	McpChanged      *McpAuthorizationResult    `json:"-"`
-	FilesChanged    *FileChangedEvent          `json:"-"`
-	GitChanged      *GitChangedEvent           `json:"-"`
-	AgentNavigation *AgentNavigationEvent      `json:"-"`
-	ChatUpdated     *ChatUpdatedEvent          `json:"-"`
-	CloneProgress   *ProjectCloneProgressEvent `json:"-"`
-	Type            string                     `json:"type"`
-	SSH             *SSHConnectionEvent        `json:"-"`
-	ProviderChanged *ProviderChangedEvent      `json:"-"`
+	ChatAgentUpdated *ChatAgentUpdatedEvent     `json:"-"`
+	ProviderUsage    *ProviderAccountUsage      `json:"-"`
+	McpChanged       *McpAuthorizationResult    `json:"-"`
+	FilesChanged     *FileChangedEvent          `json:"-"`
+	GitChanged       *GitChangedEvent           `json:"-"`
+	AgentNavigation  *AgentNavigationEvent      `json:"-"`
+	ChatUpdated      *ChatUpdatedEvent          `json:"-"`
+	CloneProgress    *ProjectCloneProgressEvent `json:"-"`
+	Type             string                     `json:"type"`
+	SSH              *SSHConnectionEvent        `json:"-"`
+	ProviderChanged  *ProviderChangedEvent      `json:"-"`
 }
 
 func (e RuntimeEvent) MarshalJSON() ([]byte, error) {
@@ -59,6 +60,9 @@ func (e RuntimeEvent) MarshalJSON() ([]byte, error) {
 			return nil, fmt.Errorf("Agent event payload/type mismatch")
 		}
 		return json.Marshal(e.AgentNavigation)
+	}
+	if e.Type == "chat.agent.updated" && e.ChatAgentUpdated != nil {
+		return json.Marshal(e.ChatAgentUpdated)
 	}
 	if e.Type == "chat.updated" {
 		if e.ChatUpdated == nil || e.ChatUpdated.Type != e.Type {
@@ -104,6 +108,15 @@ func ParseRuntimeEvent(data []byte) (RuntimeEvent, error) {
 		value, err := ParseAgentNavigationEvent(data)
 		o.accept("event", err)
 		event.AgentNavigation = value
+	} else if event.Type == "chat.agent.updated" {
+		var v ChatAgentUpdatedEvent
+		if err := json.Unmarshal(data, &v); err != nil {
+			o.fail("event", err.Error())
+		}
+		if v.SubscriptionID == "" || v.AgentID == "" || v.AgentID != v.Agent.ID || v.ThreadID != v.Agent.ParentThreadID || v.Sequence < v.BaseSequence {
+			o.fail("event", "invalid agent event ownership")
+		}
+		event.ChatAgentUpdated = &v
 	} else if event.Type == "chat.updated" {
 		var value ChatUpdatedEvent
 		if err := json.Unmarshal(data, &value); err != nil {

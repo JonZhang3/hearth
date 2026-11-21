@@ -680,3 +680,68 @@ func TestNativeTerminalBatchPersistsOnlyConfirmedRetirements(t *testing.T) {
 		t.Fatalf("retry treated a retired tab as live: %+v %v", retry, err)
 	}
 }
+
+// A confirmed Chat link authorizes the inspected file, never a replacement
+// installed under the same name while the user is deciding.
+func TestChatExternalFileGrantRequiresUnchangedFile(t *testing.T) {
+	store, _ := sqliteFixture(t)
+	seedSQLiteWorkspaces(t, store)
+	sqliteExec(t, store, "DELETE FROM project_host_bindings WHERE id='binding'")
+	if _, err := store.SaveProjectHostBinding(c.ProjectHostBinding{ID: "binding", ProjectID: "project", Host: c.ExecutionHost{Kind: "local"}, RootPath: "/project", VCS: "git", State: "ready", PathFlavor: "posix", CreatedAt: "2026-01-01T00:00:00Z", UpdatedAt: "2026-01-01T00:00:00Z"}); err != nil {
+		t.Fatal(err)
+	}
+
+	sqliteExec(t, store, "INSERT INTO workspaces(id,project_id,binding_id,path,is_main_worktree,availability) VALUES ('workspace','project','binding','/project',1,'available')")
+	service := &NativeTerminalService{storage: store}
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "sample.txt")
+	if err := os.WriteFile(path, []byte("first"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	in := c.ExternalChatFileRequest{WorkspaceID: "workspace", Path: path, FileTabID: "file"}
+	request := func(method string) (any, error) {
+		params, err := json.Marshal(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return service.HandleExternalChatFile(c.Request{Method: "files.external." + method, Params: params})
+	}
+	prepare := func() {
+		result, err := request("prepare")
+		if err != nil {
+			t.Fatal(err)
+		}
+		in.Ticket = result.(c.ExternalChatFileCandidate).Ticket
+	}
+	prepare()
+	if err := os.Rename(path, path+".old"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("second"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := request("confirm"); err == nil {
+		t.Fatal("replacement inherited the original file's approval")
+	}
+	read := c.NativeTerminalRequest{WorkspaceID: in.WorkspaceID, FileTabID: in.FileTabID, ExpectedPath: path}
+	if _, err := service.handleTerminalLinkFile("nativeTerminal.link.read", read); err == nil {
+		t.Fatal("unconfirmed replacement was readable")
+	}
+	prepare()
+	if _, err := request("cancel"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := request("confirm"); err == nil {
+		t.Fatal("canceled approval could be replayed")
+	}
+	prepare()
+	if _, err := request("confirm"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.handleTerminalLinkFile("nativeTerminal.link.read", read); err != nil {
+		t.Fatal(err)
+	}
+}

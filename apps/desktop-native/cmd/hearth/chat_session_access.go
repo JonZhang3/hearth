@@ -11,20 +11,55 @@ import (
 	n "github.com/egoist/mygo/ui"
 )
 
+func (view *chatView) invalidateSessionAccess() {
+	view.sessionAccessGeneration++
+	view.sessionAccessPending = false
+	view.sessionAccess = ""
+}
+
 func (d *desktop) inspectChatSessionAccess(view *chatView) {
+	if view.sessionAccessPending {
+		return
+	}
+	generation := view.sessionAccessGeneration
+	retry := view.snapshot.Thread.ComposerBlock == "active-writer"
 	id := view.snapshot.Thread.ID
 	view.sessionAccessPending = true
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		var access c.ChatSessionAccess
-		err := d.client.Request(ctx, "chat.sessionAccess.inspect", map[string]string{"threadId": id}, &access)
+		var snapshot *c.ChatThreadSnapshot
+		var err error
+		if retry {
+			snapshot = &c.ChatThreadSnapshot{}
+			err = d.client.Request(ctx, "chat.session.retry", map[string]string{"threadId": id}, snapshot)
+		} else {
+			err = d.client.Request(ctx, "chat.sessionAccess.inspect", map[string]string{"threadId": id}, &access)
+		}
 		mygo.RunOnMain(func() {
+			if d.chat.views[id] != view || generation != view.sessionAccessGeneration {
+				return
+			}
 			view.sessionAccessPending = false
-			if err == nil {
-				view.sessionAccess = access.Status
-			} else if view.sessionAccess != "occupied" {
-				view.sessionAccess = "unknown"
+			if retry && err == nil {
+				d.acceptChat(view, snapshot)
+				if view.snapshot.Thread.ComposerBlock == "" {
+					view.sessionAccess = "available"
+					d.focusRecoveredChat(view)
+				}
+			} else if err == nil {
+				if view.sessionAccess == "occupied" && access.Status == "unknown" {
+					d.toasts.Show(u.ToastWarning, d.tr.ChatResponseWriterRetryFailed(), u.ToastOptions{})
+				} else {
+					view.sessionAccess = access.Status
+				}
+			} else {
+				if retry || view.sessionAccess == "occupied" || view.sessionAccess == "account_missing" {
+					d.toasts.Show(u.ToastError, d.tr.ChatResponseWriterRetryFailed(), u.ToastOptions{})
+				} else {
+					view.sessionAccess = "unknown"
+				}
 			}
 			d.window.Invalidate()
 		})

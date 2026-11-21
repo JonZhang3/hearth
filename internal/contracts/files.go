@@ -162,3 +162,15 @@ type FilePreviewResource struct {
 	MimeType   string `json:"mimeType"`
 	Size       int64  `json:"size"`
 }
+
+// ExternalChatFileRequest binds a desktop-confirmed local preview to a Workspace and file tab.
+type ExternalChatFileRequest struct {
+	WorkspaceID string `json:"workspaceId"`
+	Path        string `json:"path"`
+	Ticket      string `json:"ticket,omitempty"`
+	FileTabID   string `json:"fileTabId,omitempty"`
+}
+type ExternalChatFileCandidate struct {
+	Path   string `json:"path"`
+	Ticket string `json:"ticket"`
+}

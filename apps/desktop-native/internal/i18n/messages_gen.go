@@ -469,11 +469,38 @@ func (t Translator) ChatCloseTitle() string {
 func (t Translator) ChatCopyMessage() string {
 	return catalog.Format(t.Locale, "chat.copyMessage", map[string]any{})
 }
+func (t Translator) ChatElapsedHours(count int) string {
+	return catalog.Format(t.Locale, "chat.elapsed.hours", map[string]any{"count": count})
+}
+func (t Translator) ChatElapsedLabel(duration string) string {
+	return catalog.Format(t.Locale, "chat.elapsed.label", map[string]any{"duration": duration})
+}
+func (t Translator) ChatElapsedMinutes(count int) string {
+	return catalog.Format(t.Locale, "chat.elapsed.minutes", map[string]any{"count": count})
+}
+func (t Translator) ChatElapsedPair(major string, minor string) string {
+	return catalog.Format(t.Locale, "chat.elapsed.pair", map[string]any{"major": major, "minor": minor})
+}
+func (t Translator) ChatElapsedSeconds(count int) string {
+	return catalog.Format(t.Locale, "chat.elapsed.seconds", map[string]any{"count": count})
+}
 func (t Translator) ChatEmptyDescription() string {
 	return catalog.Format(t.Locale, "chat.emptyDescription", map[string]any{})
 }
 func (t Translator) ChatEmptyTitle() string {
 	return catalog.Format(t.Locale, "chat.emptyTitle", map[string]any{})
+}
+func (t Translator) ChatFailureArchived() string {
+	return catalog.Format(t.Locale, "chat.failure.archived", map[string]any{})
+}
+func (t Translator) ChatFailureReply() string {
+	return catalog.Format(t.Locale, "chat.failure.reply", map[string]any{})
+}
+func (t Translator) ChatFailureRestored() string {
+	return catalog.Format(t.Locale, "chat.failure.restored", map[string]any{})
+}
+func (t Translator) ChatFailureSend() string {
+	return catalog.Format(t.Locale, "chat.failure.send", map[string]any{})
 }
 func (t Translator) ChatFullAccess() string {
 	return catalog.Format(t.Locale, "chat.fullAccess", map[string]any{})
@@ -604,6 +631,15 @@ func (t Translator) ChatProcessing() string {
 }
 func (t Translator) ChatRetryEarlier() string {
 	return catalog.Format(t.Locale, "chat.retryEarlier", map[string]any{})
+}
+func (t Translator) ChatReviewCount(count int) string {
+	return catalog.Format(t.Locale, "chat.review.count", map[string]any{"count": count})
+}
+func (t Translator) ChatReviewLess() string {
+	return catalog.Format(t.Locale, "chat.review.less", map[string]any{})
+}
+func (t Translator) ChatReviewMore(count int) string {
+	return catalog.Format(t.Locale, "chat.review.more", map[string]any{"count": count})
 }
 func (t Translator) ChatRuntimeMode() string {
 	return catalog.Format(t.Locale, "chat.runtimeMode", map[string]any{})
@@ -967,6 +1003,9 @@ func (t Translator) ChatQueueEdit() string {
 func (t Translator) ChatQueueEditUnavailable() string {
 	return catalog.Format(t.Locale, "chatQueue.editUnavailable", map[string]any{})
 }
+func (t Translator) ChatQueuePause() string {
+	return catalog.Format(t.Locale, "chatQueue.pause", map[string]any{})
+}
 func (t Translator) ChatQueueReasonsArchived() string {
 	return catalog.Format(t.Locale, "chatQueue.reasons.archived", map[string]any{})
 }
@@ -1113,6 +1152,9 @@ func (t Translator) ChatResponseCustomResponse() string {
 }
 func (t Translator) ChatResponseDecline() string {
 	return catalog.Format(t.Locale, "chatResponse.decline", map[string]any{})
+}
+func (t Translator) ChatResponseDenyNetwork() string {
+	return catalog.Format(t.Locale, "chatResponse.denyNetwork", map[string]any{})
 }
 func (t Translator) ChatResponseDetails() string {
 	return catalog.Format(t.Locale, "chatResponse.details", map[string]any{})

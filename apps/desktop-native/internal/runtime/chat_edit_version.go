@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -46,11 +47,22 @@ type chatVersionSubmission struct {
 }
 
 type chatEditVersionInput struct {
-	ThreadID, MessageID, OperationID, TabID string
-	Edit                                    *struct {
+	ThreadID, MessageID, OperationID, TabID, TargetGroupID string
+	sourceCursor                                           string
+	replyPrefix                                            []c.ChatMessage
+	Edit                                                   *struct {
 		Content  string
 		Document json.RawMessage
 	}
+}
+
+// Retries may pass through different JSON encoders or a storage round trip.
+func sameEditDocument(a, b json.RawMessage) bool {
+	if bytes.Equal(a, b) {
+		return true
+	}
+	var left, right map[string]any
+	return (len(a) == 0 || json.Unmarshal(a, &left) == nil) && (len(b) == 0 || json.Unmarshal(b, &right) == nil) && reflect.DeepEqual(left, right)
 }
 
 func versionBranch(t c.ChatThread) chatVersionBranch {
@@ -122,14 +134,16 @@ func (service *ChatService) lockChatVersion(ctx context.Context, threadID string
 
 func (service *ChatService) branchEditedMessage(ctx context.Context, input chatEditVersionInput) (*c.ChatTabCreateResult, error) {
 	operation, uuidErr := uuid.Parse(input.OperationID)
-	if uuidErr != nil || operation.String() != input.OperationID || input.Edit == nil || input.TabID == "" || input.OperationID == input.ThreadID {
+	if uuidErr != nil || operation.String() != input.OperationID || input.TabID == "" || input.OperationID == input.ThreadID {
 		return nil, errors.New("invalid Chat edit operation")
 	}
-	if len(input.Edit.Content) > 256*1024 || !hasChatSubmissionContent(input.Edit.Content, input.Edit.Document) {
-		return nil, errors.New("empty or oversized Chat edit")
-	}
-	if _, err := chatProviderPrompt(c.ChatSendInput{Content: input.Edit.Content, Document: input.Edit.Document}); err != nil {
-		return nil, err
+	if input.Edit != nil {
+		if len(input.Edit.Content) > 256*1024 || !hasChatSubmissionContent(input.Edit.Content, input.Edit.Document) {
+			return nil, errors.New("empty or oversized Chat edit")
+		}
+		if _, err := chatProviderPrompt(c.ChatSendInput{Content: input.Edit.Content, Document: input.Edit.Document}); err != nil {
+			return nil, err
+		}
 	}
 	release, err := service.lockChatVersion(ctx, input.ThreadID)
 	if err != nil {
@@ -145,8 +159,14 @@ func (service *ChatService) branchEditedMessage(ctx context.Context, input chatE
 			existing.Thread.BranchRequestKey != input.MessageID {
 			return nil, errors.New("Chat edit identity belongs to an unrelated operation")
 		}
+		if input.Edit == nil && len(existing.Thread.Branch) == 0 {
+			return service.openReplyFork(existing.Thread, input)
+		}
+		if input.Edit == nil {
+			return nil, errors.New("Chat fork identity already in use")
+		}
 		var saved chatVersionSubmission
-		if json.Unmarshal(existing.Thread.BranchSubmission, &saved) != nil || saved.Content != input.Edit.Content || !bytes.Equal(saved.Document, input.Edit.Document) {
+		if json.Unmarshal(existing.Thread.BranchSubmission, &saved) != nil || saved.Content != input.Edit.Content || !sameEditDocument(saved.Document, input.Edit.Document) {
 			return nil, errors.New("Chat edit operation was already used for different content")
 		}
 		return service.resumeEditedVersion(ctx, existing.Thread, input.TabID)
@@ -156,7 +176,11 @@ func (service *ChatService) branchEditedMessage(ctx context.Context, input chatE
 	if err != nil {
 		return nil, err
 	}
-	if !slices.ContainsFunc(workspaceSession.Tabs, func(tab c.WorkspaceTab) bool {
+	if input.Edit == nil {
+		if !slices.ContainsFunc(workspaceSession.TabGroups, func(group c.WorkspaceTabGroup) bool { return group.ID == input.TargetGroupID }) || slices.ContainsFunc(workspaceSession.Tabs, func(tab c.WorkspaceTab) bool { return tab.TabIdentity().ID == input.TabID }) {
+			return nil, errors.New("The target Tab Group or Tab is unavailable")
+		}
+	} else if !slices.ContainsFunc(workspaceSession.Tabs, func(tab c.WorkspaceTab) bool {
 		chat, ok := tab.(*c.ChatTab)
 		return ok && chat.ID == input.TabID && chat.ThreadID == thread.ID
 	}) {
@@ -166,28 +190,41 @@ func (service *ChatService) branchEditedMessage(ctx context.Context, input chatE
 		return nil, sshPromptError("CHAT_THREAD_BUSY", "Stop the current Turn before editing a message.")
 	}
 	service.storage.mu.Lock()
-	message, err := service.storage.latestEditableMessageLocked(&thread, input.MessageID)
+	var message *c.ChatMessage
+	if input.Edit == nil {
+		message, err = service.storage.forkReplyLocked(thread, input.MessageID)
+	} else {
+		message, err = service.storage.latestEditableMessageLocked(&thread, input.MessageID)
+	}
 	service.storage.mu.Unlock()
 	if err != nil {
 		return nil, err
-	}
-	var boundary chatEditBoundary
-	if err := json.Unmarshal(message.EditBoundary, &boundary); err != nil {
-		return nil, sshPromptError("CHAT_EDIT_BOUNDARY_UNAVAILABLE", "The message has no confirmed native edit boundary.")
-	}
-	kinds := map[string]string{"codex": "before-turn", "opencode": "before-message", "claude": "through-message", "pi": "before-entry"}
-	expected, known := kinds[boundary.Provider]
-	if !known || boundary.SourceThreadID != thread.ID || boundary.SessionID == "" || boundary.Kind != "empty" && (boundary.Kind != expected || boundary.NativeID == "") {
-		return nil, sshPromptError("CHAT_EDIT_BOUNDARY_UNAVAILABLE", "The message has no confirmed native edit boundary.")
 	}
 	session, err := service.storage.readChatNativeSession(thread.ID)
 	if err != nil {
 		return nil, err
 	}
+	var boundary chatEditBoundary
+	if input.Edit == nil {
+		boundary, input.replyPrefix, err = service.replyForkBoundary(ctx, thread, *message, session)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		if err := json.Unmarshal(message.EditBoundary, &boundary); err != nil {
+			return nil, sshPromptError("CHAT_EDIT_BOUNDARY_UNAVAILABLE", "The message has no confirmed native edit boundary.")
+		}
+		kinds := map[string]string{"codex": "before-turn", "opencode": "before-message", "claude": "through-message", "pi": "before-entry"}
+		expected, known := kinds[boundary.Provider]
+		if !known || boundary.SourceThreadID != thread.ID || boundary.SessionID == "" || boundary.Kind != "empty" && (boundary.Kind != expected || boundary.NativeID == "") {
+			return nil, sshPromptError("CHAT_EDIT_BOUNDARY_UNAVAILABLE", "The message has no confirmed native edit boundary.")
+		}
+	}
 	if thread.ProviderInstanceID == nil || session == nil || session.ResumeCursor == nil ||
 		(session.NativeSessionID != boundary.SessionID && (session.NativeSessionID != "" || session.ResumeCursor.ThreadID != boundary.SessionID)) || session.Provider != boundary.Provider || session.ResumeCursor.Provider != session.Provider || !equalChatAccounts(session.ProviderAccountID, thread.ProviderAccountID) || session.ProviderInstanceID != *thread.ProviderInstanceID {
 		return nil, sshPromptError("CHAT_EDIT_BOUNDARY_UNAVAILABLE", "The edit boundary no longer belongs to this conversation.")
 	}
+	input.sourceCursor = session.ResumeCursor.ThreadID
 	workspace, err := service.historyWorkspace(thread.WorkspaceID)
 	if err != nil {
 		return nil, err
@@ -246,7 +283,11 @@ func (service *ChatService) branchEditedMessage(ctx context.Context, input chatE
 		}
 		defer closeClient()
 		var child struct{ ID, ParentID, Directory string }
-		_, err = request(ctx, "POST", "/session/"+boundary.SessionID+"/fork", map[string]string{"messageID": boundary.NativeID}, &child)
+		payload := map[string]string{}
+		if boundary.NativeID != "" {
+			payload["messageID"] = boundary.NativeID
+		}
+		_, err = request(ctx, "POST", "/session/"+boundary.SessionID+"/fork", payload, &child)
 		if err != nil {
 			return nil, err
 		}
@@ -259,18 +300,22 @@ func (service *ChatService) branchEditedMessage(ctx context.Context, input chatE
 	if err != nil {
 		return nil, err
 	}
-	defer client.Close()
 	selection := session.ModelSelection
 	if selection == nil {
+		client.Close()
 		return nil, errors.New("Chat edit model is unavailable")
 	}
 	options := codex.ThreadOptions{CWD: workspace.Path, RuntimeMode: thread.RuntimeMode, Selection: selection}
 	if boundary.Kind == "before-turn" {
 		options.ForkID, options.BeforeTurnID = boundary.SessionID, boundary.NativeID
 	}
+	if boundary.Kind == "through-turn" {
+		options.ForkID, options.LastTurnID = boundary.SessionID, boundary.NativeID
+	}
 	requestAbort := context.AfterFunc(ctx, client.Close)
 	opened, err := client.OpenThread(ctx, options)
 	requestAbort()
+	client.Close()
 	if err != nil {
 		return nil, err
 	}
@@ -297,7 +342,11 @@ func (service *ChatService) forkPiVersion(ctx context.Context, thread c.ChatThre
 	defer close(execution.done)
 	defer service.releaseExecution(thread.ID, execution)
 	defer questions.expirePiQuestions()
-	return forkPiChat(ctx, cfg, cwd, env, session.ResumeCursor.ThreadID, boundary.SessionID, boundary.NativeID, questions)
+	operationKind := "fork"
+	if boundary.Kind == "clone" {
+		operationKind = "clone"
+	}
+	return forkPiChat(ctx, cfg, cwd, env, session.ResumeCursor.ThreadID, boundary.SessionID, boundary.NativeID, operationKind, questions)
 }
 
 func (service *ChatService) commitEditedVersion(ctx context.Context, source c.ChatThread, message c.ChatMessage, native *chatNativeSession, forkID string, input chatEditVersionInput) (*c.ChatTabCreateResult, error) {
@@ -310,21 +359,43 @@ func (service *ChatService) commitEditedVersion(ctx context.Context, source c.Ch
 	branch.Active, branch.SelectedAt = false, now
 	branch.Path[key] = input.OperationID
 	child := source
+	child.CreatedBy = "user"
 	child.ID, child.ParentThreadID, child.BranchRequestKey = input.OperationID, &source.ID, message.ID
 	child.CreatedAt, child.UpdatedAt = now, now
 	child.Branch, _ = json.Marshal(branch)
 	child.EditDraft, child.BranchSubmission, child.AgentTurn, child.PendingPlanRequest = nil, nil, nil, nil
 	child.ComposerSubmissions, child.FailedComposerMessageIDs, child.MessageQueue = nil, nil, nil
 	child.ActiveTurnID, child.LatestTurn = nil, nil
-	child.Status, child.Draft, child.DraftDocument, child.DraftRevision = "idle", input.Edit.Content, input.Edit.Document, 0
+	child.TitleRead, child.TurnConfiguration, child.Usage = nil, nil, nil
+	child.PlanExecution, child.PendingPlanRequest = nil, nil
+	child.Status, child.Draft, child.DraftDocument, child.DraftRevision = "idle", "", nil, 0
 	child.NextOrdinal, child.MessageCount = message.Ordinal, 0
-	child.BranchSubmission, _ = json.Marshal(chatVersionSubmission{SourceThreadID: source.ID, MessageID: message.ID, MessageKey: key, Content: child.Draft, Document: child.DraftDocument})
+	cutoff := message.Ordinal
+	if input.Edit == nil {
+		cutoff++
+		child.NextOrdinal = cutoff
+		child.Branch = nil
+		child.Title = limitHistoryText(source.Title, 145) + " (fork)"
+	} else {
+		child.BranchSubmission, _ = json.Marshal(chatVersionSubmission{SourceThreadID: source.ID, MessageID: message.ID, MessageKey: key, Content: input.Edit.Content, Document: input.Edit.Document})
+	}
 
 	if native != nil {
 		native.ThreadID, native.ResumeCursor.ThreadID, native.CreatedAt, native.UpdatedAt, native.Status = child.ID, forkID, now, now, "ready"
 		native.ActiveTurnID = ""
 		if native.Provider != "pi" {
 			native.NativeSessionID = forkID
+		}
+	}
+	var boundaries map[string]chatEditBoundary
+	if input.Edit == nil && native != nil && native.Provider != "claude" {
+		var err error
+		boundaries, err = service.verifyReplyFork(ctx, source, *native, input.replyPrefix)
+		if err != nil {
+			if native.Provider == "pi" {
+				err = errors.Join(err, os.Remove(forkID))
+			}
+			return nil, err
 		}
 	}
 	s := service.storage
@@ -339,7 +410,21 @@ func (service *ChatService) commitEditedVersion(ctx context.Context, source c.Ch
 		if current.ArchivedAt != nil || chatVersionBusy(current) {
 			return errors.New("Chat became unavailable while preparing the edit")
 		}
-		latest, e := s.latestEditableMessageLocked(current, message.ID)
+		if input.sourceCursor != "" {
+			owner, err := s.readChatNativeSessionLocked(source.ID)
+			if err != nil {
+				return err
+			}
+			if owner == nil || owner.ResumeCursor == nil || owner.ResumeCursor.ThreadID != input.sourceCursor || current.ProviderInstanceID == nil || owner.ProviderInstanceID != *current.ProviderInstanceID || !equalChatAccounts(owner.ProviderAccountID, current.ProviderAccountID) {
+				return errors.New("The source Provider session changed during the fork")
+			}
+		}
+		var latest *c.ChatMessage
+		if input.Edit == nil {
+			latest, e = s.forkReplyLocked(*current, message.ID)
+		} else {
+			latest, e = s.latestEditableMessageLocked(current, message.ID)
+		}
 		if e != nil {
 			return e
 		}
@@ -347,7 +432,7 @@ func (service *ChatService) commitEditedVersion(ctx context.Context, source c.Ch
 			return errors.New("The Chat version or its edit boundary changed while preparing the edit")
 		}
 		var rows *sql.Rows
-		rows, e = s.conn.QueryContext(ctx, `SELECT snapshot_json FROM chat_messages WHERE thread_id=? AND json_extract(snapshot_json,'$.ordinal')<? ORDER BY json_extract(snapshot_json,'$.ordinal')`, source.ID, message.Ordinal)
+		rows, e = s.conn.QueryContext(ctx, `SELECT snapshot_json FROM chat_messages WHERE thread_id=? AND json_extract(snapshot_json,'$.ordinal')<? ORDER BY json_extract(snapshot_json,'$.ordinal')`, source.ID, cutoff)
 		if e != nil {
 			return e
 		}
@@ -362,7 +447,9 @@ func (service *ChatService) commitEditedVersion(ctx context.Context, source c.Ch
 				_ = rows.Close()
 				return e
 			}
-			prior = append(prior, item)
+			if !slices.Contains(current.FailedComposerMessageIDs, item.ID) {
+				prior = append(prior, item)
+			}
 		}
 		e = rows.Err()
 		_ = rows.Close()
@@ -376,6 +463,14 @@ func (service *ChatService) commitEditedVersion(ctx context.Context, source c.Ch
 		}
 		for _, item := range prior {
 			documents = append(documents, item.Document)
+			if input.Edit == nil && item.Role == "user" {
+				var old chatEditBoundary
+				_ = json.Unmarshal(item.EditBoundary, &old)
+				item.EditBoundary = nil
+				if next, ok := boundaries[old.Kind+old.NativeID]; ok {
+					item.EditBoundary, _ = json.Marshal(next)
+				}
+			}
 			if item.VersionKey == "" {
 				item.VersionKey = item.ID
 			}
@@ -385,7 +480,7 @@ func (service *ChatService) commitEditedVersion(ctx context.Context, source c.Ch
 				return e
 			}
 		}
-		rows, e = s.conn.QueryContext(ctx, `SELECT snapshot_json FROM chat_activities WHERE thread_id=? AND json_extract(snapshot_json,'$.ordinal')<?`, source.ID, message.Ordinal)
+		rows, e = s.conn.QueryContext(ctx, `SELECT snapshot_json FROM chat_activities WHERE thread_id=? AND json_extract(snapshot_json,'$.ordinal')<?`, source.ID, cutoff)
 		if e != nil {
 			return e
 		}
@@ -425,7 +520,9 @@ func (service *ChatService) commitEditedVersion(ctx context.Context, source c.Ch
 				}
 			}
 		}
-		documents = append(documents, child.DraftDocument)
+		if input.Edit != nil {
+			documents = append(documents, input.Edit.Document)
+		}
 		copyingAttachments = true
 		if e = service.copyVersionAttachments(source.ID, child.ID, documents); e != nil {
 			return e
@@ -435,6 +532,10 @@ func (service *ChatService) commitEditedVersion(ctx context.Context, source c.Ch
 			if _, e = s.conn.ExecContext(ctx, `INSERT INTO provider_sessions(thread_id,snapshot_json,updated_at) VALUES(?,?,?)`, child.ID, raw, now); e != nil {
 				return e
 			}
+		}
+		if input.Edit == nil {
+			_, e = s.writeChatThreadLocked(&child, "thread.created")
+			return e
 		}
 		original := versionBranch(*current)
 		original.Active = true
@@ -463,6 +564,9 @@ func (service *ChatService) commitEditedVersion(ctx context.Context, source c.Ch
 			err = errors.Join(err, os.Remove(forkID))
 		}
 		return nil, err
+	}
+	if input.Edit == nil {
+		return service.openReplyFork(child, input)
 	}
 	return service.resumeEditedVersion(ctx, child, input.TabID)
 }
@@ -513,34 +617,52 @@ func (service *ChatService) resumeEditedVersion(ctx context.Context, child c.Cha
 	}
 	var namespace = uuid.MustParse(child.ID)
 	command := c.ChatSendInput{ThreadID: child.ID, CommandID: child.ID, MessageID: uuid.NewSHA1(namespace, []byte("edited-user-message")).String(), CreatedAt: child.CreatedAt, Content: saved.Content, Document: saved.Document}
-	command.ComposerDraft = &struct {
-		Text     string          `json:"text"`
-		Document json.RawMessage `json:"document,omitempty"`
-	}{saved.Content, saved.Document}
-
-	next, err := service.bindChatVersion(ctx, child.WorkspaceID, tab, *child.ParentThreadID, child.ID, "")
+	// Keep the source editor mounted until the Provider accepts the revised message.
+	// A local command receipt alone cannot distinguish a fork that failed to start.
+	workspace, err := service.sessions.GetWorkspace(child.WorkspaceID)
 	if err != nil {
 		return nil, err
 	}
-	if _, err = service.StartTurn(command); err != nil {
-		// Restore the original navigation so the saved edit can be retried.
-		_, _ = service.bindChatVersion(context.Background(), child.WorkspaceID, tab, child.ID, *child.ParentThreadID, "")
+	if !slices.ContainsFunc(workspace.Tabs, func(item c.WorkspaceTab) bool {
+		current, ok := item.(*c.ChatTab)
+		return ok && current.ID == tab && (current.ThreadID == saved.SourceThreadID || current.ThreadID == child.ID)
+	}) {
+		return nil, errors.New("The Chat Tab is unavailable")
+	}
+	// A previous Runtime may already have accepted the same operation using an
+	// older Composer payload. Its durable message owns the original dispatch.
+	service.storage.mu.Lock()
+	existing, err := service.storage.chatMessageLocked(command.MessageID)
+	service.storage.mu.Unlock()
+	if err != nil {
 		return nil, err
 	}
-	saved.Dispatched = true
-	_ = service.storage.mutateChat(child.ID, func(thread *c.ChatThread, _ *chatWrite) error {
-		thread.BranchSubmission, _ = json.Marshal(saved)
-		return nil
-	})
-	_ = service.storage.mutateChat(*child.ParentThreadID, func(thread *c.ChatThread, _ *chatWrite) error {
-		var edit struct{ MessageID string }
-		if json.Unmarshal(thread.EditDraft, &edit) == nil && edit.MessageID == saved.MessageID {
-			thread.EditDraft = nil
+	if existing == nil {
+		if _, err := service.StartTurn(command); err != nil {
+			return nil, err
 		}
-		return nil
-	})
-	next.Snapshot, err = service.storage.ReadChatSnapshot(child.ID, 25, nil)
-	return next, err
+	}
+	service.mu.Lock()
+	execution := service.live[child.ID]
+	service.mu.Unlock()
+	if execution != nil && execution.input.CommandID == command.CommandID {
+		select {
+		case <-execution.started:
+		case <-execution.done:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	service.storage.mu.Lock()
+	message, err := service.storage.chatMessageLocked(command.MessageID)
+	service.storage.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	if message == nil || message.ThreadID != child.ID || message.TurnID == "" {
+		return nil, sshPromptError("CHAT_EDIT_START_FAILED", "The revised message could not start. The original conversation and edit are retained.")
+	}
+	return service.bindChatVersion(ctx, child.WorkspaceID, tab, *child.ParentThreadID, child.ID, "")
 }
 
 func (service *ChatService) bindChatVersion(ctx context.Context, workspace, tab, from, to, key string) (*c.ChatTabCreateResult, error) {
@@ -595,6 +717,18 @@ func (service *ChatService) bindChatVersion(ctx context.Context, workspace, tab,
 		}
 		replacement.Title = target.Title
 		if from != to {
+			if key == "" {
+				var submitted chatVersionSubmission
+				if json.Unmarshal(target.BranchSubmission, &submitted) != nil || submitted.SourceThreadID != origin.ID {
+					return errors.New("The edited Chat submission changed")
+				}
+				submitted.Dispatched = true
+				target.BranchSubmission, _ = json.Marshal(submitted)
+				var edit c.ChatMessageEditDraft
+				if json.Unmarshal(origin.EditDraft, &edit) == nil && edit.MessageID == submitted.MessageID && edit.Content == submitted.Content && sameEditDocument(edit.Document, submitted.Document) {
+					origin.EditDraft = nil
+				}
+			}
 			a.Active, b.Active, b.SelectedAt = false, true, chatNow()
 			origin.Branch, _ = json.Marshal(a)
 			target.Branch, _ = json.Marshal(b)

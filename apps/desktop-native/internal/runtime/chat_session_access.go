@@ -2,20 +2,136 @@ package runtime
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
+	"regexp"
 	goruntime "runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/JonZhang3/hearth/apps/desktop-native/internal/runtime/ownership"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
+// Providers can report an exclusive writer in an RPC error or a terminal event.
+var activeWriterMessage = regexp.MustCompile(`(?i)\balready has an active writer\b`)
+
+func chatWriterConflict(err error) bool {
+	if err == nil {
+		return false
+	}
+	var failure *c.RuntimeError
+	return errors.As(err, &failure) && failure.Code == "PROVIDER_SESSION_OCCUPIED" || activeWriterMessage.MatchString(err.Error())
+}
+
+// Independent local Runtimes can resume the same Provider cursor from different
+// data roots. Hold the OS lock through the turn, including Provider teardown.
+func acquireChatWriter(session chatNativeSession, config c.ProviderInstanceConfig) (*ownership.Lock, error) {
+	if session.ResumeCursor == nil || session.ResumeCursor.ThreadID == "" {
+		return nil, nil
+	}
+	return acquireChatCursorWriter(session.ResumeCursor.ThreadID, config)
+}
+
+func acquireChatCursorWriter(cursor string, config c.ProviderInstanceConfig) (*ownership.Lock, error) {
+	root, err := os.UserConfigDir()
+	if err != nil {
+		return nil, err
+	}
+	endpoint := ""
+	if config.Kind == "opencode" && config.ServerURL != nil {
+		endpoint = strings.TrimRight(*config.ServerURL, "/")
+	}
+	key := sha256.Sum256([]byte(config.Kind + "\x00" + endpoint + "\x00" + cursor))
+	path := filepath.Join(root, "Hearth", "chat-writers", fmt.Sprintf("%x", key))
+	lease, err := ownership.Acquire(path)
+	// Concurrent first opens on macOS can transiently observe a missing lock file.
+	if errors.Is(err, os.ErrNotExist) {
+		lease, err = ownership.Acquire(path)
+	}
+	if errors.Is(err, ownership.ErrInUse) {
+		return nil, sshPromptError("PROVIDER_SESSION_OCCUPIED", "The Provider session has another writer.")
+	}
+	return lease, err
+}
+
+func (s *ChatService) retryChatWriter(ctx context.Context, id string) (*c.ChatThreadSnapshot, error) {
+	snapshot, err := s.storage.ReadChatSnapshot(id, 25, nil)
+	if err != nil {
+		return nil, err
+	}
+	thread := snapshot.Thread
+	if thread.ComposerBlock != "active-writer" || thread.Status == "running" || thread.ArchivedAt != nil {
+		return nil, errors.New("Chat is not waiting for writer access")
+	}
+	access, err := s.checkChatSessionAccess(ctx, id, true)
+	if err != nil {
+		return nil, err
+	}
+	if access.Status == "occupied" {
+		return snapshot, nil
+	}
+	native, err := s.storage.readChatNativeSession(id)
+	if err != nil {
+		return nil, err
+	}
+	if native == nil || native.ResumeCursor == nil || access.Status == "account_missing" {
+		return nil, errors.New("Provider session unavailable")
+	}
+	if native.Provider == "codex" {
+		lease, err := acquireChatWriter(*native, c.ProviderInstanceConfig{Kind: "codex"})
+		if chatWriterConflict(err) {
+			return snapshot, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		if lease != nil {
+			defer func() { _ = lease.Close() }()
+		}
+		client, resumed, err := s.composerCodexClient(ctx, thread, true, true)
+		if chatWriterConflict(err) {
+			return snapshot, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		client.Close()
+		if resumed != native.ResumeCursor.ThreadID {
+			return nil, errors.New("Provider resumed a different Chat session")
+		}
+	} else if access.Status != "available" {
+		return nil, errors.New("Provider writer access could not be confirmed")
+	}
+
+	// A late retry must not clear a subsequent turn's writer conflict.
+	err = s.storage.mutateChat(id, func(current *c.ChatThread, _ *chatWrite) error {
+		if current.ComposerBlock != "active-writer" || current.Status == "running" || current.ArchivedAt != nil ||
+			!reflect.DeepEqual(current.LatestTurn, thread.LatestTurn) {
+			return nil
+		}
+		current.ComposerBlock, current.Status = "", "idle"
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return s.publish(id)
+}
+
 func (s *ChatService) inspectChatSessionAccess(ctx context.Context, id string) (c.ChatSessionAccess, error) {
+	return s.checkChatSessionAccess(ctx, id, false)
+}
+
+func (s *ChatService) checkChatSessionAccess(ctx context.Context, id string, retry bool) (c.ChatSessionAccess, error) {
 	result := c.ChatSessionAccess{Status: "available", CheckedAt: chatNow()}
 	snapshot, err := s.storage.ReadChatSnapshot(id, 1, nil)
 	if err != nil {
@@ -79,6 +195,30 @@ func (s *ChatService) inspectChatSessionAccess(ctx context.Context, id string) (
 		result.Status = "unknown"
 		return result, nil
 	}
+	lease, err := acquireChatWriter(*native, *config)
+	if chatWriterConflict(err) {
+		result.Status = "occupied"
+		return result, nil
+	}
+	if err != nil {
+		result.Status = "unknown"
+		return result, err
+	}
+	if lease != nil {
+		defer func() { _ = lease.Close() }()
+	}
+	if retry && config.Kind == "opencode" && config.ServerURL == nil && native.ResumeCursor.Provider == config.Kind {
+		// Only an explicit retry starts a temporary server. No prompt is sent.
+		probe, cancel := context.WithTimeout(ctx, 20*time.Second)
+		defer cancel()
+		call, closeServer, err := openCodeWorkspace(probe, *config, native.CWD, env)
+		if err != nil {
+			return result, err
+		}
+		defer closeServer()
+		result.Status, err = openCodeWriterAccess(probe, call, native.ResumeCursor.ThreadID, native.CWD)
+		return result, err
+	}
 	result.Status = providerSessionAccess(ctx, *native, *config, env, home)
 	return result, nil
 }
@@ -121,26 +261,7 @@ func providerSessionAccess(parent context.Context, session chatNativeSession, co
 		}
 		return inspectNativeCodexRollout(ctx, rollout)
 	case "claude", "pi":
-		if goruntime.GOOS != "darwin" && goruntime.GOOS != "linux" {
-			return "unknown"
-		}
-		output, err := exec.CommandContext(ctx, "/bin/ps", "-ww", "-axo", "pid=,comm=,args=").Output()
-		if err != nil {
-			return "unknown"
-		}
-		names := []string{config.Kind}
-		if config.Kind == "pi" {
-			names = append(names, "pi-coding-agent")
-		}
-		if providerSessionProcessMatch(string(output), names, id) {
-			return "occupied"
-		}
-		if config.Kind == "pi" {
-			if providerSessionProcessMatch(string(output), names, "") {
-				return "unknown"
-			}
-			return "available"
-		}
+		return fileSessionAccess(ctx, config.Kind, id, 0)
 	case "opencode":
 		if config.ServerURL == nil {
 			return "unknown"
@@ -150,16 +271,85 @@ func providerSessionAccess(parent context.Context, session chatNativeSession, co
 			return "unknown"
 		}
 		defer closeClient()
-		var statuses map[string]struct{ Type string }
-		if _, err = call(ctx, "GET", "/session/status", nil, &statuses); err != nil || statuses == nil {
-			return "unknown"
-		}
-		if status := statuses[id].Type; status == "busy" || status == "retry" {
-			return "occupied"
-		}
-		return "available"
+		status, _ := openCodeWriterAccess(ctx, call, id, "")
+		return status
 	}
 	return "unknown"
+}
+
+// A newly launched local server has its own status map. Verify it can read
+// the exact persisted session in this workspace before interpreting an idle status.
+func openCodeWriterAccess(ctx context.Context, call openCodeRequest, id, verifyDirectory string) (string, error) {
+	if verifyDirectory != "" {
+		if id == "" || strings.ContainsAny(id, "/\\?#%") || id == "." || id == ".." {
+			return "unknown", errors.New("Invalid OpenCode session identity")
+		}
+		var session struct{ ID, Directory string }
+		if _, err := call(ctx, "GET", "/session/"+id, nil, &session); err != nil {
+			return "unknown", err
+		}
+		if session.ID != id || !sameHistoryPath(session.Directory, verifyDirectory) {
+			return "unknown", errors.New("OpenCode returned an unrelated session")
+		}
+	}
+	var statuses map[string]struct{ Type string }
+	if _, err := call(ctx, "GET", "/session/status", nil, &statuses); err != nil || statuses == nil {
+		return "unknown", err
+	}
+	switch statuses[id].Type {
+	case "busy", "retry":
+		return "occupied", nil
+	case "", "idle":
+		return "available", nil
+	default:
+		return "unknown", nil
+	}
+}
+
+func fileSessionAccess(ctx context.Context, kind, id string, ownedPID int) string {
+	if goruntime.GOOS != "darwin" && goruntime.GOOS != "linux" {
+		return "unknown"
+	}
+	output, err := exec.CommandContext(ctx, "/bin/ps", "-ww", "-axo", "ppid=,pid=,comm=,args=").Output()
+	if err != nil {
+		return "unknown"
+	}
+	// Pi launchers may retain a shell or node wrapper. Exclude only the RPC
+	// process owned by this turn and its descendants from the writer check.
+	lines := strings.Split(string(output), "\n")
+	parents := map[string]string{}
+	for i, line := range lines {
+		parent, rest, _ := strings.Cut(strings.TrimSpace(line), " ")
+		rest = strings.TrimSpace(rest)
+		pid, _, _ := strings.Cut(rest, " ")
+		parents[pid] = parent
+		lines[i] = rest
+	}
+	if ownedPID != 0 {
+		owned := strconv.Itoa(ownedPID)
+		for i, line := range lines {
+			pid, _, _ := strings.Cut(line, " ")
+			for pid != "" && pid != "0" {
+				if pid == owned {
+					lines[i] = ""
+					break
+				}
+				pid = parents[pid]
+			}
+		}
+	}
+	processes := strings.Join(lines, "\n")
+	names := []string{kind}
+	if kind == "pi" {
+		names = append(names, "pi-coding-agent")
+	}
+	if providerSessionProcessMatch(processes, names, id) {
+		return "occupied"
+	}
+	if kind == "pi" && providerSessionProcessMatch(processes, names, "") {
+		return "unknown"
+	}
+	return "available"
 }
 
 func providerSessionProcessMatch(output string, names []string, identity string) bool {

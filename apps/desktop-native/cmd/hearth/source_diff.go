@@ -101,6 +101,12 @@ func (d *desktop) sourceDiffFor(tab *c.GitDiffTab) *sourceDiffView {
 	}
 	if v.focusRequest != request {
 		v.focusRequest = request
+		if tab.ExpandAll != nil && *tab.ExpandAll {
+			v.expandAll = true
+			for _, file := range v.files {
+				file.open = true
+			}
+		}
 		d.sourceDiffFocus(v, sourceDiffKey(tab.Source))
 	}
 	return v

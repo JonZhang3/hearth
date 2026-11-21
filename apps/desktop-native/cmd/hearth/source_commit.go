@@ -445,6 +445,7 @@ func (d *desktop) sourceStatusBar(ctx *n.Context, available float32) {
 			stats = slices.DeleteFunc(slices.Clone(stats), func(e c.SourceControlChange) bool { return e.Area != "staged" })
 		}
 		count, added, deleted := sourceChangeTotals(&c.SourceControlStatus{Entries: stats})
+		d.loadSourceSettings()
 		modelAvailable := d.canGenerateSourceCommit()
 		empty := strings.TrimSpace(s.commitDialogMessage) == ""
 		busy := s.busy || s.generating || d.resourceRestartActive()

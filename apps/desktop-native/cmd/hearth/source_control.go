@@ -253,6 +253,10 @@ func (d *desktop) runSourceAction(s *sourceWorkspace, method string, in c.Source
 }
 
 func (d *desktop) sourceOpenDiff(workspace string, src c.GitDiffSource) {
+	d.sourceOpenDiffWithExpansion(workspace, src, false)
+}
+
+func (d *desktop) sourceOpenDiffWithExpansion(workspace string, src c.GitDiffSource, expandAll bool) {
 	session := d.data.Session
 	if session == nil || session.WorkspaceID != workspace || d.workspaceUnavailable(workspace) {
 		return
@@ -278,6 +282,9 @@ func (d *desktop) sourceOpenDiff(workspace string, src c.GitDiffSource) {
 		title = d.tr.DiffViewerTurn()
 	}
 	tab := &c.GitDiffTab{WorkspaceTabBase: c.WorkspaceTabBase{ID: uuid.NewString(), Kind: "git-diff", Title: title, Status: "ready", CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)}, WorkspaceID: workspace, Source: src, FocusRequest: &focus}
+	if expandAll {
+		tab.ExpandAll = &expandAll
+	}
 	if collection != "" {
 		tab.Collection = &collection
 	}
@@ -309,6 +316,10 @@ func (d *desktop) sourceOpenDiff(workspace string, src c.GitDiffSource) {
 				if it.TabIdentity().ID == tab.ID {
 					copy := *tab
 					copy.Source, copy.FocusRequest = src, &focus
+					copy.ExpandAll = nil
+					if expandAll {
+						copy.ExpandAll = &expandAll
+					}
 					next.Tabs[i] = &copy
 					break
 				}

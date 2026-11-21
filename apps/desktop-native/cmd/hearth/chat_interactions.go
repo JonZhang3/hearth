@@ -40,9 +40,33 @@ type chatQuestion struct {
 	Prefill     string              `json:"prefill"`
 }
 
+func (d *desktop) chatApprovalLabel(value string) string {
+	tr := d.tr
+	switch value {
+	case "accept":
+		return tr.ChatResponseAccept()
+	case "decline":
+		return tr.ChatResponseDecline()
+	case "cancel":
+		return tr.ChatResponseCancel()
+	case "acceptAlways":
+		return tr.ChatResponseAcceptAlways()
+	case "acceptForSession":
+		return tr.ChatResponseAcceptForSession()
+	case "allowRule":
+		return tr.ChatResponseAllowRule()
+	case "denyNetwork":
+		return tr.ChatResponseDenyNetwork()
+	case "allowNetwork":
+		return tr.ChatResponseAllowNetwork()
+	default:
+		return value
+	}
+}
+
 func (d *desktop) respondInteraction(view *chatView, activity c.ChatActivity, decision string, state *chatQuestionState) {
 	current, _ := pendingChatInteraction(view)
-	if view.interactionBusy || current == nil || current.ID != activity.ID || current.RequestID != activity.RequestID {
+	if activity.RequestID == "" || view.interactionBusy || current == nil || current.ID != activity.ID || current.RequestID != activity.RequestID {
 		return
 	}
 	view.interactionBusy = true
@@ -71,7 +95,7 @@ func (d *desktop) respondInteraction(view *chatView, activity c.ChatActivity, de
 		}
 		mygo.RunOnMain(func() {
 			view.interactionBusy = false
-			view.failure = err
+			d.showChatError(err)
 			if err == nil {
 				delete(view.questions, activity.ID)
 				d.acceptChat(view, snapshot)
@@ -121,75 +145,8 @@ func (d *desktop) chatInteraction(ctx *n.Context, view *chatView, activity *c.Ch
 	t.Tokens.Elevate(panel, "raised")
 	panel.Children(func() {
 		if activity.Kind == "approval" {
-			title := tr.ChatResponseApproval()
-			if count > 1 {
-				title += fmt.Sprintf(" · 1 / %d", count)
-			}
-			n.Text(ctx, title).FontSize(t.UIFontSize).FontWeight(500).FixedLineHeight(20)
-			description := []string{}
-			for _, key := range []string{"command", "path", "reason", "message"} {
-				if text, ok := activity.Payload[key].(string); ok && text != "" {
-					description = append(description, text)
-				}
-			}
-			if rules, _ := activity.Payload["alwaysPatterns"].(string); rules != "" {
-				description = append(description, tr.ChatPermissionOpenCodeRules(), rules)
-			}
-			n.Scroll(ctx).FillWidth().MaxHeight(192).Children(func() {
-				n.Text(ctx, strings.Join(description, "\n")).FillWidth().Font(t.CodeFont).FontSize(t.CodeFontSize).FontWeight(400)
-			})
-			if activity.Payload["provider"] == "opencode" {
-				n.Text(ctx, tr.ChatPermissionOpenCodeScope()).FillWidth().FontSize(t.UIFontSize).TextColor(t.Tokens.Color("muted-foreground"))
-			}
-			choices, ok := activity.Payload["availableDecisions"].([]any)
-			if !ok {
-				choices = []any{"accept", "acceptForSession", "decline", "cancel"}
-			}
-			n.Row(ctx).FillWidth().Gap(8).Children(func() {
-				for index, choice := range choices {
-					id, label := fmt.Sprintf("option:%d", index), tr.ChatResponseAccept()
-					if value, ok := choice.(string); ok {
-						id = value
-						label = value
-					} else if value, ok := choice.(map[string]any); ok {
-						if text, ok := value["label"].(string); ok {
-							label = text
-						}
-						if _, ok := value["acceptWithExecpolicyAmendment"]; ok {
-							label = tr.ChatResponseAllowRule()
-						}
-						if _, ok := value["applyNetworkPolicyAmendment"]; ok {
-							label = tr.ChatResponseAllowNetwork()
-						}
-						if _, ok := value["acceptWithNetworkPolicyAmendment"]; ok {
-							label = tr.ChatResponseAllowNetwork()
-						}
-					}
-					switch id {
-					case "accept":
-						label = tr.ChatResponseAccept()
-						if activity.Payload["provider"] == "opencode" {
-							label = tr.ChatPermissionOpenCodeOnce()
-						}
-					case "acceptForSession":
-						label = tr.ChatResponseAcceptForSession()
-					case "acceptAlways":
-						label = tr.ChatResponseAcceptAlways()
-					case "decline":
-						label = tr.ChatResponseDecline()
-					case "cancel":
-						label = tr.ChatResponseCancel()
-					}
-					variant := u.ButtonOutline
-					if id == "accept" {
-						variant = u.ButtonDefault
-					}
-					button := t.Button(ctx, u.ButtonOptions{Label: label, Variant: variant, Size: "sm", Disabled: busy})
-					focusButton(button, busy)
-					if button.Clicked() {
-						d.respondInteraction(view, *activity, id, nil)
-					}
-				}
+			d.chatApprovalCard(ctx, panel, *activity, count, view.interactionBusy, busy || activity.RequestID == "", focus, func(id string) {
+				d.respondInteraction(view, *activity, id, nil)
 			})
 			return
 		}
@@ -213,7 +170,11 @@ func (d *desktop) chatInteraction(ctx *n.Context, view *chatView, activity *c.Ch
 			}
 			for _, q := range questions {
 				answer, exists := state.Answers[q.ID]
-				if !exists {
+				if q.IsSecret {
+					// A private answer belongs only to this live question.
+					answer = chatAnswer{}
+					state.Answers[q.ID] = answer
+				} else if !exists {
 					answer.Custom = q.Prefill
 					state.Answers[q.ID] = answer
 				}
@@ -370,14 +331,19 @@ func (d *desktop) chatInteraction(ctx *n.Context, view *chatView, activity *c.Ch
 						n.Icon(ctx, icons.Get("Edit02Icon", false)).Size(14, 14).TextColor(t.Tokens.Color("muted-foreground"))
 					})
 					custom := state.custom[q.ID]
-					editor := t.Textarea(ctx.Key(q.ID), custom, u.FieldOptions{Label: tr.ChatResponseCustomAnswer(), Placeholder: tr.ChatResponseCustomAnswer(), Bare: true, ReadOnly: busy}).Width(0).Grow(1).MinWidth(0).MinHeight(32).MaxHeight(192).Padding(6, 4).FontSize(t.UIFontSize).FontWeight(400).FixedLineHeight(t.UIFontSize + 6)
-					if q.Multiline {
-						editor.MinHeight(72)
-					}
-					focusButton(editor, busy)
+					field := u.FieldOptions{Label: tr.ChatResponseCustomAnswer(), Placeholder: tr.ChatResponseCustomAnswer(), Bare: true, ReadOnly: busy}
+					var editor n.Element
 					if q.IsSecret {
-						editor.Password()
+						// MyGo masks only single-line text inputs.
+						editor = t.Input(ctx.Key(q.ID), custom, field).Password()
+					} else {
+						editor = t.Textarea(ctx.Key(q.ID), custom, field).MinHeight(32).MaxHeight(192)
+						if q.Multiline {
+							editor.MinHeight(72)
+						}
 					}
+					editor.Width(0).Grow(1).MinWidth(0).Padding(6, 4).FontSize(t.UIFontSize).FontWeight(400).FixedLineHeight(t.UIFontSize + 6)
+					focusButton(editor, busy)
 					updateCustom := func(text string) {
 						if text == state.Answers[q.ID].Custom {
 							return
@@ -513,6 +479,9 @@ func (d *desktop) chatQuestionHistory(ctx *n.Context, view *chatView, activity c
 							return
 						}
 						values := answers[q.ID]
+						if custom := details[q.ID].Custom; strings.TrimSpace(custom) != "" {
+							values = []string{custom}
+						}
 						if len(values) == 0 {
 							values = []string{tr.ChatResponseNoAnswerProvided()}
 						}

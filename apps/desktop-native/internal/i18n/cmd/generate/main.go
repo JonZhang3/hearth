@@ -28,6 +28,34 @@ var terminalBrowserDestinations = map[string][2]string{
 	"ja":    {"アプリ内ブラウザー", "システムブラウザー"},
 }
 
+var elapsedCopy = map[string]struct{ label, pair, seconds, minutes, hours string }{
+	"en":    {"Elapsed: {duration}", "{major} {minor}", "{count, plural, one {1 second} other {# seconds}}", "{count, plural, one {1 minute} other {# minutes}}", "{count, plural, one {1 hour} other {# hours}}"},
+	"zh-CN": {"用时 {duration}", "{major} {minor}", "{count}秒", "{count}分钟", "{count}小时"},
+	"zh-TW": {"用時 {duration}", "{major} {minor}", "{count}秒", "{count}分鐘", "{count}小時"},
+	"zh-HK": {"用時 {duration}", "{major} {minor}", "{count}秒", "{count}分鐘", "{count}小時"},
+	"ja":    {"所要時間 {duration}", "{major}{minor}", "{count}秒", "{count}分", "{count}時間"},
+}
+
+var reviewCopy = map[string][3]string{
+	"en":    {"{count, plural, one {1 comment} other {# comments}}", "{count, plural, one {Show 1 more comment} other {Show # more comments}}", "Show fewer comments"},
+	"zh-CN": {"{count} 条评论", "再显示 {count} 条评论", "收起评论"},
+	"zh-TW": {"{count} 則評論", "再顯示 {count} 則評論", "收合評論"},
+	"zh-HK": {"{count} 則評論", "再顯示 {count} 則評論", "收起評論"},
+	"ja":    {"コメント {count} 件", "さらに {count} 件表示", "コメントを折りたたむ"},
+}
+
+var pauseQueueCopy = map[string]string{
+	"en": "Pause queue", "zh-CN": "暂停队列", "zh-HK": "暫停佇列", "zh-TW": "暫停佇列", "ja": "キューを一時停止",
+}
+
+var chatFailureCopy = map[string]struct{ send, interrupted, archived, restored string }{
+	"en":    {"Message could not be sent", "Reply interrupted", "Session archived", "Message restored to the composer"},
+	"zh-CN": {"发送失败", "回复中断", "会话已归档", "消息已恢复到输入框"},
+	"zh-TW": {"傳送失敗", "回覆中斷", "工作階段已封存", "訊息已恢復至輸入框"},
+	"zh-HK": {"傳送失敗", "回覆中斷", "工作階段已封存", "訊息已還原至輸入框"},
+	"ja":    {"送信できませんでした", "応答が中断されました", "セッションはアーカイブ済みです", "メッセージを入力欄に戻しました"},
+}
+
 // Host trust uses concise product copy while preserving the fingerprint for verification.
 var sshHostTrustCopy = map[string][2]string{
 	"en":    {"Check with the server administrator that this fingerprint matches before you connect.", "Host fingerprint"},
@@ -161,6 +189,18 @@ func main() {
 				}
 			}
 		}
+		elapsed := elapsedCopy[locale]
+		native["chat.elapsed.label"], native["chat.elapsed.pair"] = elapsed.label, elapsed.pair
+		native["chat.elapsed.seconds"], native["chat.elapsed.minutes"], native["chat.elapsed.hours"] = elapsed.seconds, elapsed.minutes, elapsed.hours
+		review := reviewCopy[locale]
+		native["chat.review.count"], native["chat.review.more"], native["chat.review.less"] = review[0], review[1], review[2]
+		native["chatResponse.denyNetwork"] = map[string]string{"en": "Deny network access", "zh-CN": "拒绝网络访问", "zh-HK": "拒絕網路存取", "zh-TW": "拒絕網路存取", "ja": "ネットワークアクセスを拒否"}[locale]
+		native["chatQueue.pause"] = pauseQueueCopy[locale]
+		failure := chatFailureCopy[locale]
+		native["chat.failure.send"] = failure.send
+		native["chat.failure.reply"] = failure.interrupted
+		native["chat.failure.archived"] = failure.archived
+		native["chat.failure.restored"] = failure.restored
 		browserLabels := terminalBrowserDestinations[locale]
 		native["terminal.linkInAppBrowser"] = browserLabels[0]
 		native["terminal.linkSystemBrowser"] = browserLabels[1]

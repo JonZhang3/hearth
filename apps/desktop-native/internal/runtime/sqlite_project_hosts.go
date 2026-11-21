@@ -139,6 +139,10 @@ func (s *SQLiteStorage) getWorkspaceLocked(id string) (*c.Workspace, error) {
 func (s *SQLiteStorage) ResolveWorkspaceBinding(id string) (*c.ProjectHostBinding, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.resolveWorkspaceBindingLocked(id)
+}
+
+func (s *SQLiteStorage) resolveWorkspaceBindingLocked(id string) (*c.ProjectHostBinding, error) {
 	workspace, err := s.getWorkspaceLocked(id)
 	if err != nil {
 		return nil, err

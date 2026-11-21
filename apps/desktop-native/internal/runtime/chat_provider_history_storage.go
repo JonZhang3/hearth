@@ -270,7 +270,13 @@ func (s *SQLiteStorage) writeHistoryProjectionsLocked(ctx context.Context, bindi
 		return err
 	}
 	firstUser := true
-	for _, m := range history.messages {
+	for index, m := range history.messages {
+		if images := history.images[index]; len(images) > 0 && len(m.Document) == 0 {
+			m.Document, err = s.historyImageDocument(binding.threadID, images)
+			if err != nil {
+				return err
+			}
+		}
 		if m.Role == "user" && history.session.cursor != "" && history.session.cursor == binding.id && history.session.ProviderKind == "codex" {
 			boundary := chatEditBoundary{Provider: "codex", SourceThreadID: binding.threadID, SessionID: binding.id, Kind: "before-turn", NativeID: m.TurnID}
 			if firstUser {
@@ -316,6 +322,24 @@ func (s *SQLiteStorage) refreshDormantHistory(id string, history historyTranscri
 			return errors.New("Chat history cannot refresh while the Chat is unavailable.")
 		}
 		ctx := context.Background()
+		// The source file may have moved since the first import. Keep the
+		// owned copy whenever this native message is projected again.
+		namespace, err := uuid.Parse(binding.threadID)
+		if err != nil {
+			return err
+		}
+		for index := range history.images {
+			m := &history.messages[index]
+			id := uuid.NewSHA1(namespace, []byte("message\x00"+m.TurnID+"\x00"+m.ItemID)).String()
+			var prior *string
+			err := s.conn.QueryRowContext(ctx, `SELECT json_extract(snapshot_json,'$.document') FROM chat_messages WHERE thread_id=? AND message_id=?`, binding.threadID, id).Scan(&prior)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			if prior != nil {
+				m.Document = json.RawMessage(*prior)
+			}
+		}
 		for kind, query := range map[string]string{
 			"message":  `DELETE FROM chat_messages WHERE thread_id=? AND message_id IN (SELECT projection_id FROM provider_history_items WHERE provider_instance_id=? AND provider_account_id=? AND native_session_id=? AND projection_kind=?)`,
 			"activity": `DELETE FROM chat_activities WHERE thread_id=? AND activity_id IN (SELECT projection_id FROM provider_history_items WHERE provider_instance_id=? AND provider_account_id=? AND native_session_id=? AND projection_kind=?)`,

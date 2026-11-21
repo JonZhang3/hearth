@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
-	"time"
 
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/app"
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/icons"
@@ -29,46 +28,38 @@ func (d *desktop) mainChatDetails() (*c.ChatTab, *chatView) {
 	return nil, nil
 }
 
-func (d *desktop) chatDetailsToggle(ctx *n.Context, tab *c.ChatTab, view *chatView) {
-	t, tr := d.theme, d.tr
-	selected := view.detailsOpen
-	if view.detailsWide {
-		selected = !view.detailsHidden
-	}
-	button := t.Button(ctx, u.ButtonOptions{Label: tr.ChatDetailsTitle(), Variant: u.ButtonToggle, Selected: selected, Size: "icon-sm", Children: func() { n.Icon(ctx, icons.Get("InformationCircleIcon", false)).Size(16, 16) }})
-	if t.Tooltip(ctx, button, tr.ChatDetailsTitle()).Clicked() {
-		if view.detailsWide {
-			view.detailsHidden = !view.detailsHidden
-		} else {
-			view.detailsOpen = !view.detailsOpen
-		}
-	}
+func (d *desktop) chatDetailsPopup(ctx *n.Context, tab *c.ChatTab, view *chatView, anchor n.Element) {
 	if !view.detailsWide {
-		t.MorphPopover(ctx, &view.detailsPopover, button, &view.detailsOpen, 280, tr.ChatDetailsTitle(), func() { d.sourceChatDetails(ctx, tab.WorkspaceID, &view.detailsOpen) }, u.MorphPopoverOptions{Radius: 12, CollisionPadding: 12})
+		d.theme.MorphPopover(ctx, &view.detailsPopover, anchor, &view.detailsOpen, 280, d.tr.ChatDetailsTitle(), func() { d.sourceChatDetails(ctx, tab.WorkspaceID, &view.detailsOpen) }, u.MorphPopoverOptions{Radius: 12, CollisionPadding: 12})
 	}
 }
 
 const chatDetailsCardWidth float32 = 280
 const chatDetailsInset float32 = 12
 
-func (d *desktop) chatDetailsInlineWidth(frame n.Element, view *chatView, workspace string) float32 {
+func (d *desktop) chatDetailsPresence(ctx *n.Context, frame n.Element, view *chatView, workspace string) float32 {
 	if !view.detailsWide || d.projectForWorkspace(workspace) == nil {
 		return 0
 	}
-	target := chatDetailsCardWidth + chatDetailsInset
+	target := float32(1)
+	duration, easing := "motion-slow", "easing-emphasized"
 	if view.detailsHidden {
-		target = 0
+		target, duration, easing = 0, "motion-base", "easing-exit"
 	}
-	return frame.AnimateTo("chat-details-width", target, n.Animation{Duration: 200 * time.Millisecond, Ease: n.CubicBezier(.16, 1, .3, 1)})
+	if ctx.Preferences().ReduceMotion {
+		frame.Jump("chat-details", target)
+		return target
+	}
+	return frame.AnimateTo("chat-details", target, d.theme.Tokens.Animation(duration, easing))
 }
 
-func (d *desktop) chatDetailsInline(ctx *n.Context, view *chatView, workspace string, width float32) {
-	if width <= 0 {
+func (d *desktop) chatDetailsInline(ctx *n.Context, view *chatView, workspace string, presence float32) {
+	if presence <= 0 {
 		return
 	}
 	t := d.theme
-	n.Box(ctx).Key("chat-details").Absolute().Top(0).Right(0).Bottom(0).Width(width).Clip().PassThrough().Children(func() {
-		panel := n.Column(ctx).Width(chatDetailsCardWidth).Margin(chatDetailsInset, chatDetailsInset, 0, 0).Padding(8).Gap(4).Radius(12).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("popover")).IgnoreInput(view.detailsHidden).AccessHidden(view.detailsHidden).Role(n.RoleGroup).Label(d.tr.ChatDetailsTitle())
+	n.Box(ctx).Key("chat-details").Absolute().Top(0).Right(0).Bottom(0).Width(chatDetailsCardWidth + chatDetailsInset).Clip().PassThrough().Children(func() {
+		panel := n.Column(ctx).Width(chatDetailsCardWidth).Margin(chatDetailsInset, chatDetailsInset, 0, 0).Padding(10).Gap(4).Opacity(presence).Translate(chatDetailsInset*(1-presence), 0).Radius(12).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("popover")).IgnoreInput(view.detailsHidden).AccessHidden(view.detailsHidden).Role(n.RoleGroup).Label(d.tr.ChatDetailsTitle())
 		t.Tokens.Elevate(panel, "panel")
 		panel.Children(func() { d.sourceChatDetails(ctx, workspace, nil) })
 	})
@@ -87,16 +78,73 @@ func (d *desktop) sourceChatDetails(ctx *n.Context, workspace string, popover *b
 			break
 		}
 	}
+	host, icon := tr.ProjectAddLocalHost(), "ComputerIcon"
+	binding := workspaceBinding(*project, selected)
+	remote := binding != nil && binding.Host.ConnectionProfileID != nil
+	var connection c.SSHConnectionState
+	if remote {
+		host, icon = *binding.Host.ConnectionProfileID, "ServerStack01Icon"
+		if binding.Label != nil {
+			host = *binding.Label
+		}
+		connection = d.sshAuth.connections[*binding.Host.ConnectionProfileID]
+	}
+	n.Row(ctx).FillWidth().Height(32).PaddingX(10).Gap(10).AlignItems(n.Center).Children(func() {
+		n.Icon(ctx, icons.Get(icon, false)).Size(16, 16).Shrink(0).TextColor(t.Tokens.Color("muted-foreground")).AccessHidden(true)
+		n.Text(ctx, host).Grow(1).MinWidth(0).SingleLine()
+		if remote {
+			n.Text(ctx, d.workspaceSSHStatusLabel(connection.Status)).Shrink(0).Role(n.RoleStatus).TextColor(t.Tokens.Color("muted-foreground"))
+		}
+	})
+	if connection.Error != nil {
+		t.FieldError(ctx, connection.Error.Message)
+	}
+	if selected.Availability != "available" || remote && connection.Status != "connected" {
+		n.Text(ctx, project.Project.Name).FontWeight(500).Wrap()
+		n.Text(ctx, selected.Path).Wrap().TextColor(t.Tokens.Color("muted-foreground"))
+		n.Text(ctx, tr.ChatDetailsUnavailable()).Wrap().Role(n.RoleStatus)
+		if t.Button(ctx, u.ButtonOptions{Label: tr.FileExplorerCopyPath(), Variant: u.ButtonGhost}).Clicked() {
+			mygo.Clipboard.WriteText(selected.Path)
+		}
+		return
+	}
 	var s *sourceWorkspace
-	if selected.Availability == "available" && d.explorerGitEnabled(workspace) {
+	if d.explorerGitEnabled(workspace) {
 		s = d.sourceWorkspaceFor(workspace)
 	}
-	d.chatDetailsProjectMenu(ctx, *project, selected, s)
+	d.chatDetailsProjectMenu(ctx, *project, selected, s, remote)
+	if tab, view := d.mainChatDetails(); !remote && tab != nil && view != nil && view.snapshot != nil {
+		if thread := view.snapshot.Thread; thread.CreatedBy == "agent" && thread.ParentThreadID != nil {
+			if t.Button(ctx, u.ButtonOptions{Label: tr.ChatAgentsBackToParent(), Variant: u.ButtonGhost}).Clicked() {
+				d.openExistingChat(*thread.ParentThreadID, "", "pinned")
+			}
+		}
+		agents := view.snapshot.Agents
+		if len(agents) > 0 {
+			n.Text(ctx, tr.ChatAgentsTitle()).PaddingX(10).TextColor(t.Tokens.Color("muted-foreground"))
+			row := func(ctx *n.Context, a c.ChatAgent) {
+				if t.Button(ctx.Key(a.ID), u.ButtonOptions{Label: a.Title, Variant: u.ButtonGhost}).FillWidth().Justify(n.Start).Clicked() {
+					d.openChatAgent(tab.WorkspaceID, a)
+				}
+			}
+			if len(agents) > 4 {
+				n.List(ctx, &view.agentsList, len(agents)).Height(144).ItemKey(func(i int) any { return agents[i].ID }).Rows(func(r n.ListRow) { row(r.Context, agents[r.Index]) })
+			} else {
+				for _, a := range agents {
+					row(ctx, a)
+				}
+			}
+		}
+	}
 	if s == nil {
 		return
 	}
 	if s.status == nil {
-		n.Text(ctx, tr.ChatLoading()).Padding(8)
+		message := tr.ChatLoading()
+		if s.statusFailure != "" {
+			message = s.statusFailure
+		}
+		n.Text(ctx, message).Padding(8).Role(n.RoleStatus)
 		return
 	}
 	open := func() {
@@ -111,20 +159,36 @@ func (d *desktop) sourceChatDetails(ctx *n.Context, workspace string, popover *b
 	} else if s.status.Head != nil {
 		branch = (*s.status.Head)[:min(8, len(*s.status.Head))]
 	}
-	row := func(label, icon string, disabled bool, children func(), action func()) {
-		if t.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Disabled: disabled, Children: func() {
-			n.Icon(ctx, icons.Get(icon, false)).Size(16, 16)
+	row := func(label, accessible, icon, help string, disabled, busy bool, children func(), action func()) {
+		button := t.Button(ctx, u.ButtonOptions{Label: accessible, Variant: u.ButtonGhost, Disabled: disabled, Children: func() {
+			if busy {
+				t.Spinner(ctx, label).Size(16, 16)
+			} else {
+				n.Icon(ctx, icons.Get(icon, false)).Size(16, 16)
+			}
 			n.Text(ctx, label).SingleLine().Grow(1).MinWidth(0)
 			if children != nil {
 				children()
 			}
-		}}).FillWidth().Justify(n.Start).FontWeight(400).Clicked() {
+		}}).FillWidth().Justify(n.Start).FontWeight(400)
+		if help != "" {
+			t.Tooltip(ctx, button, help)
+		}
+		if button.Clicked() {
 			action()
 		}
 	}
-	row(branch, "GitBranchIcon", false, func() {
-		if s.status.Ahead > 0 || s.status.Behind > 0 {
-			n.Text(ctx, fmt.Sprintf("↑%d ↓%d", s.status.Ahead, s.status.Behind)).FontFeatures("tnum").TextColor(t.Tokens.Color("muted-foreground"))
+	var divergence []string
+	if s.status.Ahead > 0 {
+		divergence = append(divergence, fmt.Sprintf("↑%d", s.status.Ahead))
+	}
+	if s.status.Behind > 0 {
+		divergence = append(divergence, fmt.Sprintf("↓%d", s.status.Behind))
+	}
+	counts := strings.Join(divergence, " ")
+	row(branch, strings.TrimSpace(branch+" "+counts), "GitBranchIcon", "", false, false, func() {
+		if counts != "" {
+			n.Text(ctx, counts).FontFeatures("tnum").TextColor(t.Tokens.Color("muted-foreground"))
 		}
 	}, open)
 	count, added, deleted := sourceChangeTotals(s.status)
@@ -143,12 +207,20 @@ func (d *desktop) sourceChatDetails(ctx *n.Context, workspace string, popover *b
 			s.openCommitDialog()
 		}
 	}
-	row(label, icon, disabled, nil, button)
+	help := ""
+	if s.status.Operation != "none" {
+		help = tr.SourceControlOperationActive(s.status.Operation)
+	}
+	row(label, label, icon, help, disabled, s.busy || s.generating, nil, button)
 	label = tr.ChatDetailsChanges()
 	if count > 0 {
 		label += fmt.Sprintf(" %d", count)
 	}
-	row(label, "PlusMinusSquare01Icon", false, func() {
+	accessible := label
+	if count > 0 {
+		accessible += fmt.Sprintf(" +%d −%d", added, deleted)
+	}
+	row(label, accessible, "PlusMinusSquare01Icon", "", false, false, func() {
 		if count > 0 {
 			n.Text(ctx, fmt.Sprintf("+%d", added)).FontFeatures("tnum").TextColor(t.Tokens.Color("git-added"))
 			n.Text(ctx, fmt.Sprintf("−%d", deleted)).FontFeatures("tnum").TextColor(t.Tokens.Color("git-deleted"))
@@ -156,42 +228,30 @@ func (d *desktop) sourceChatDetails(ctx *n.Context, workspace string, popover *b
 	}, open)
 }
 
-func (d *desktop) chatDetailsProjectMenu(ctx *n.Context, project c.ProjectWithWorkspaces, w c.Workspace, source *sourceWorkspace) {
+func (d *desktop) chatDetailsProjectMenu(ctx *n.Context, project c.ProjectWithWorkspaces, w c.Workspace, source *sourceWorkspace, remote bool) {
 	t, tr := d.theme, d.tr
-	host := tr.ChatDetailsLocal()
-	remote := false
-	if binding := workspaceBinding(project, w); binding != nil && binding.Host.ConnectionProfileID != nil {
-		remote = true
-		host = tr.SshStatusDisconnected()
-		switch d.sshAuth.connections[*binding.Host.ConnectionProfileID].Status {
-		case "connected":
-			host = tr.SshStatusConnected()
-		case "connecting":
-			host = tr.SshStatusConnecting()
-		case "error":
-			host = tr.SshStatusError()
-		}
-		if binding.Label != nil {
-			host = *binding.Label + " · " + host
-		}
-	}
-	n.Text(ctx, host).FillWidth().SingleLine().PaddingX(8).TextColor(t.Tokens.Color("muted-foreground"))
-	if w.Availability != "available" {
-		n.Text(ctx, tr.ChatDetailsUnavailable()).Wrap().PaddingX(8).Role(n.RoleStatus)
-	}
 	var repository string
 	if source != nil {
 		d.loadSourceRemotes(source)
 		repository = sourceGitHubRepositoryURL(source.refs.remotes)
 	}
-	trigger := t.Button(ctx, u.ButtonOptions{Label: project.Project.Name, Variant: u.ButtonGhost, Children: func() {
+	displayPath := strings.TrimRight(w.Path, `/\`)
+	if displayPath == "" {
+		displayPath = w.Path
+	}
+	split := strings.LastIndexAny(displayPath, `/\`) + 1
+	trigger := t.Button(ctx, u.ButtonOptions{Label: project.Project.Name + " · " + w.Path, Variant: u.ButtonGhost, Children: func() {
 		n.Icon(ctx, icons.Get("FolderOpenIcon", false)).Size(16, 16).Shrink(0)
 		n.Text(ctx, project.Project.Name).MaxWidthPercent(40).Shrink(0).SingleLine()
-		n.Text(ctx, w.Path).Grow(1).MinWidth(0).SingleLine().TextColor(t.Tokens.Color("muted-foreground"))
+		n.Row(ctx).Grow(1).MinWidth(0).Justify(n.End).AlignItems(n.Center).Children(func() {
+			tone := t.Tokens.Color("faint-foreground")
+			n.Text(ctx, displayPath[:split]).MinWidth(0).SingleLine().TextColor(tone)
+			n.Text(ctx, displayPath[split:]).MaxWidthPercent(100).Shrink(0).SingleLine().TextColor(tone)
+		})
 	}}).FillWidth().Justify(n.Start)
 	state := n.Local(trigger, "chat-project-menu", func() u.ContextMenuState { return u.ContextMenuState{FitContent: true} })
 	actions := []u.ContextMenuAction{}
-	if !remote && w.Availability == "available" {
+	if !remote {
 		actions = d.explorerOpenInActions()
 	}
 	actions = append(actions,

@@ -64,20 +64,21 @@ func (s *NativeTerminalFrameState) next() c.NativeTerminalFrame {
 // NativeTerminalService owns PTYs and their authoritative screens. Desktop
 // views attach to a pane and cannot start arbitrary commands through the RPC.
 type NativeTerminalService struct {
-	mu           sync.Mutex
-	storage      *SQLiteStorage
-	sessions     *SessionSnapshotStore
-	retired      *RetiredTerminalTabs
-	hooks        *NativeAgentHooks
-	mcp          *McpSettings
-	accounts     *ProviderAccountExecutions
-	resources    *WorkspaceResources
-	projectQueue *KeyedOperationQueue
-	panes        map[nativeTerminalKey]*nativeTerminalPane
-	batch        *nativeTerminalBatch
-	stopping     map[nativeTerminalKey]*terminalRetirement
-	linkFiles    map[nativeTerminalFileKey]nativeTerminalFile
-	shutdownDone chan struct{}
+	mu              sync.Mutex
+	storage         *SQLiteStorage
+	sessions        *SessionSnapshotStore
+	retired         *RetiredTerminalTabs
+	hooks           *NativeAgentHooks
+	mcp             *McpSettings
+	accounts        *ProviderAccountExecutions
+	resources       *WorkspaceResources
+	projectQueue    *KeyedOperationQueue
+	panes           map[nativeTerminalKey]*nativeTerminalPane
+	batch           *nativeTerminalBatch
+	stopping        map[nativeTerminalKey]*terminalRetirement
+	linkFiles       map[nativeTerminalFileKey]nativeTerminalFile
+	chatFileTickets map[string]chatFileTicket
+	shutdownDone    chan struct{}
 }
 
 func NewNativeTerminalService(storage *SQLiteStorage, sessions *SessionSnapshotStore, retired *RetiredTerminalTabs) *NativeTerminalService {

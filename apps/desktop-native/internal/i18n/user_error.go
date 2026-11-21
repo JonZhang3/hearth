@@ -57,7 +57,7 @@ var userErrorRules = []userErrorRule{
 	{regexp.MustCompile(`\b(?:EACCES|EPERM|SQLITE_PERM|SQLITE_READONLY)\b`), "workspaceErrors.permissionDenied"},
 	{regexp.MustCompile(`\b(?:ENOSPC|SQLITE_FULL)\b`), "workspaceErrors.diskFull"},
 	{regexp.MustCompile(`\b(?:CHAT_(?:BRANCH_BUSY|DRAFT_BUSY|PLAN_BUSY|REQUEST_PENDING|WRITER_CONFLICT)|TERMINAL_SERVICE_BUSY|REMOTE_BUSY|SSH_PASSWORDLESS_BUSY)\b`), "userErrors.busy"},
-	{regexp.MustCompile(`\b(?:GIT_CHANGE_STALE|GIT_OPERATION_CHANGED|CHAT_EDIT_STALE|CHAT_THREAD_CHANGED|CHAT_VERSION_CHANGED)\b`), "userErrors.stale"},
+	{regexp.MustCompile(`\b(?:GIT_CHANGE_STALE|GIT_OPERATION_CHANGED|CHAT_EDIT_STALE|CHAT_DRAFT_REVISION_CONFLICT|CHAT_THREAD_CHANGED|CHAT_VERSION_CHANGED)\b`), "userErrors.stale"},
 	{regexp.MustCompile(`\bGIT_CHANGE_PARTIAL\b`), "userErrors.gitChangePartial"},
 	{regexp.MustCompile(`(?i)Author identity unknown|unable to auto-detect email address`), "userErrors.gitIdentity"},
 	{regexp.MustCompile(`(?i)\bCONFLICT\b|unmerged files|resolve your current index`), "userErrors.gitConflict"},

@@ -27,6 +27,8 @@ type historyTranscript struct {
 	activities          []c.ChatActivity
 	nextOrdinal         int
 	lastClaudeAssistant string
+	images              map[int][]historyImage
+	toolCalls           map[[2]string]int
 }
 
 type historyAdapter struct {

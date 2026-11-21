@@ -14,13 +14,14 @@ import (
 )
 
 type chatTurnRow struct {
-	id, kind string
-	entry    *chatTimelineEntry
-	members  []chatTurnRow
-	start    time.Time
-	duration time.Duration
-	timed    bool
-	preview  bool
+	id, kind                     string
+	changesTurn, changesRevision string
+	entry                        *chatTimelineEntry
+	members                      []chatTurnRow
+	start                        time.Time
+	duration                     time.Duration
+	timed                        bool
+	preview, progress            bool
 }
 
 func (e chatTimelineEntry) turnID() string {
@@ -37,7 +38,11 @@ func (e chatTimelineEntry) turnID() string {
 }
 
 func (e chatTimelineEntry) tool() bool {
-	return e.activity != nil && e.activity.Kind == "tool" && e.activity.EventType != "codex.diff.updated"
+	a := e.activity
+	if a == nil {
+		return false
+	}
+	return a.Kind == "tool" && a.EventType != "codex.diff.updated" || a.Kind == "diff" && (a.Title == "fileChange" || a.EventType == "codex.fileChange.updated" || a.Payload["type"] == "fileChange")
 }
 
 func (e chatTimelineEntry) reasoning() bool {
@@ -99,13 +104,18 @@ func projectChatTurnRows(snapshot *c.ChatThreadSnapshot, entries []chatTimelineE
 	activeTaskTurn := activeChatTaskTurn(snapshot.Thread)
 	for i := range entries {
 		entry := &entries[i]
-		if entry.activity != nil && entry.activity.Kind == "plan" && (len(chatTaskItems(*entry.activity)) == 0 || activeTaskTurn != "" && entry.turnID() == activeTaskTurn) {
-			continue
+		progress := entry.activity != nil && entry.activity.EventType == "chat.agent.summary"
+		if a := entry.activity; a != nil && a.Kind == "plan" {
+			steps := chatTaskItems(*a)
+			progress = len(steps) > 0
+			if len(steps) == 0 && (steps != nil || strings.TrimSpace(a.Detail) == "" || a.EventType == "claude.todo.updated") || len(steps) > 0 && activeTaskTurn != "" && entry.turnID() == activeTaskTurn {
+				continue
+			}
 		}
 		if entry.reasoning() && strings.TrimSpace(entry.message.Content) == "" {
 			continue
 		}
-		row := chatTurnRow{id: entry.key(), entry: entry}
+		row := chatTurnRow{id: entry.key(), entry: entry, progress: progress}
 		if entry.reasoning() || entry.tool() {
 			if len(process) > 0 && process[0].entry.turnID() != entry.turnID() {
 				flush()
@@ -120,10 +130,16 @@ func projectChatTurnRows(snapshot *c.ChatThreadSnapshot, entries []chatTimelineE
 	thread := snapshot.Thread
 	latest := thread.LatestTurn
 	running := thread.Status == "running"
-	lastUser := -1
+	headerIndex := len(grouped)
 	terminals := map[string]int{}
 	users := map[string]string{}
 	for i, row := range grouped {
+		if latest != nil && row.entry.turnID() == latest.TurnID && headerIndex == len(grouped) {
+			headerIndex = i
+			if msg := row.entry.message; msg != nil && msg.Role == "user" {
+				headerIndex++
+			}
+		}
 		message := row.entry.message
 		if message == nil {
 			continue
@@ -132,7 +148,6 @@ func projectChatTurnRows(snapshot *c.ChatThreadSnapshot, entries []chatTimelineE
 			continue
 		}
 		if message.Role == "user" {
-			lastUser = i
 			users[row.entry.turnID()] = message.CreatedAt
 		} else if message.Role == "assistant" && (message.Stream == "assistant" || message.Stream == "") && message.Phase != "commentary" && !message.ProposedPlan && row.entry.turnID() != "" {
 			terminals[row.entry.turnID()] = i
@@ -146,6 +161,14 @@ func projectChatTurnRows(snapshot *c.ChatThreadSnapshot, entries []chatTimelineE
 	hidden := map[int]bool{}
 	first := map[string]int{}
 	work := map[string][]int{}
+	awaiting := map[string]bool{}
+	for _, activities := range [][]c.ChatActivity{snapshot.PendingInteractions, snapshot.Activities} {
+		for _, a := range activities {
+			if chatPendingTimelineRequest(a) {
+				awaiting[(chatTimelineEntry{activity: &a}).turnID()] = true
+			}
+		}
+	}
 	for i, row := range grouped {
 		entry := row.entry
 		turn := entry.turnID()
@@ -165,16 +188,16 @@ func projectChatTurnRows(snapshot *c.ChatThreadSnapshot, entries []chatTimelineE
 		if i == terminalIndex {
 			continue
 		}
-		if a := entry.activity; row.kind == "" && a != nil && (a.Kind == "error" || a.Kind == "warning" || a.Kind == "plan" || a.EventType == "codex.diff.updated" || a.EventType == "chat.turn.stopped" || a.Status == "pending" || a.Status == "running") {
+		if a := entry.activity; row.kind == "" && a != nil && (a.EventType == "chat.agent.summary" || a.Kind == "error" || a.Kind == "warning" || a.Kind == "plan" || a.EventType == "chat.turn.stopped" || a.Status == "pending" || a.Status == "running") {
 			continue
 		}
 		if row.kind == "" && entry.message != nil && entry.message.ProposedPlan {
 			continue
 		}
-		if row.kind == "tools" && slices.ContainsFunc(row.members, func(member chatTurnRow) bool {
+		if row.kind == "tools" && (awaiting[""] || awaiting[turn] || slices.ContainsFunc(row.members, func(member chatTurnRow) bool {
 			a := member.entry.activity
-			return a != nil && (a.Status == "pending" || a.Status == "running" || a.Status == "streaming")
-		}) {
+			return member.entry.message != nil && member.entry.message.Status == "streaming" || a != nil && (a.Status == "pending" || a.Status == "running" || a.Status == "streaming")
+		})) {
 			continue
 		}
 		work[turn] = append(work[turn], i)
@@ -182,7 +205,10 @@ func projectChatTurnRows(snapshot *c.ChatThreadSnapshot, entries []chatTimelineE
 	for turn, index := range first {
 		message := grouped[terminals[turn]].entry.message
 		start, end := users[turn], message.UpdatedAt
-		var timing struct{ StartedAt, CompletedAt string }
+		var timing struct {
+			StartedAt, CompletedAt string
+			DurationMs             *int64
+		}
 		_ = json.Unmarshal(message.TurnTiming, &timing)
 		if timing.StartedAt != "" {
 			start = timing.StartedAt
@@ -199,10 +225,10 @@ func projectChatTurnRows(snapshot *c.ChatThreadSnapshot, entries []chatTimelineE
 				end = *latest.CompletedAt
 			}
 		}
-		if start == "" {
-			start = message.CreatedAt
-		}
 		fold := chatCompletedTurnRow(turn, start, end)
+		if timing.DurationMs != nil && *timing.DurationMs >= 0 && *timing.DurationMs <= int64((1<<63-1)/time.Millisecond) {
+			fold.duration, fold.timed = time.Duration(*timing.DurationMs)*time.Millisecond, true
+		}
 		if duration, stopped := stops[turn]; stopped {
 			fold.duration, fold.timed = duration, true
 		}
@@ -230,6 +256,14 @@ func projectChatTurnRows(snapshot *c.ChatThreadSnapshot, entries []chatTimelineE
 		}
 		folds[index] = chatTurnRow{id: "turn:" + turn, kind: "worked", timed: true, duration: stops[turn]}
 	}
+	// One settled row owns the summary, even when the final response precedes later tool events.
+	revisions := map[string]string{}
+	for _, a := range snapshot.Activities {
+		if a.EventType == "codex.diff.updated" || a.Kind == "diff" || a.Kind == "tool" && (a.Payload["action"] == "edit" || a.Payload["itemType"] == "file-change") {
+			turn := (chatTimelineEntry{activity: &a}).turnID()
+			revisions[turn] = max(revisions[turn], a.UpdatedAt)
+		}
+	}
 	var result []chatTurnRow
 	latestHeader := chatTurnRow{}
 	if latest != nil {
@@ -240,16 +274,16 @@ func projectChatTurnRows(snapshot *c.ChatThreadSnapshot, entries []chatTimelineE
 		if running {
 			at, _ := time.Parse(time.RFC3339Nano, start)
 			latestHeader = chatTurnRow{id: "turn:" + active, kind: "working", start: at}
-		} else if _, exists := first[active]; !exists && latest.CompletedAt != nil {
+		} else if _, exists := first[active]; !exists && latest.CompletedAt != nil && (latest.State != "failed" || latest.StartedAt != nil) {
 			if _, stopped := stops[active]; !stopped {
 				latestHeader = chatCompletedTurnRow(active, start, *latest.CompletedAt)
 			}
 		}
 	}
-	if lastUser < 0 && latestHeader.kind != "" {
-		result = append(result, latestHeader)
-	}
 	for i, row := range grouped {
+		if i == headerIndex && latestHeader.kind != "" {
+			result = append(result, latestHeader)
+		}
 		if row.kind == "tools" && running && row.entry.turnID() == active {
 			row.preview = true
 		}
@@ -259,9 +293,9 @@ func projectChatTurnRows(snapshot *c.ChatThreadSnapshot, entries []chatTimelineE
 		if !hidden[i] {
 			result = append(result, row)
 		}
-		if i == lastUser && latestHeader.kind != "" {
-			result = append(result, latestHeader)
-		}
+	}
+	if headerIndex == len(grouped) && latestHeader.kind != "" {
+		result = append(result, latestHeader)
 	}
 	if running {
 		pending := slices.ContainsFunc(snapshot.PendingInteractions, chatPendingTimelineRequest) ||
@@ -285,6 +319,68 @@ func projectChatTurnRows(snapshot *c.ChatThreadSnapshot, entries []chatTimelineE
 				kind = "waiting"
 			}
 			result = append(result, chatTurnRow{id: "thinking:" + active, kind: kind})
+		}
+	}
+	return placeChatTurnProgress(result, activeTaskTurn, revisions)
+}
+
+// Keep each settled turn's tasks and agents together after its last visible row.
+// A stop marker stays below the summary, including turns with no final message.
+func placeChatTurnProgress(rows []chatTurnRow, active string, revisions map[string]string) []chatTurnRow {
+	progress := map[string][]chatTurnRow{}
+	last := map[string]int{}
+	owners := map[string]int{}
+	turnFor := func(row chatTurnRow) string {
+		if row.entry != nil {
+			return row.entry.turnID()
+		}
+		if row.kind == "worked" {
+			return strings.TrimPrefix(row.id, "turn:")
+		}
+		return ""
+	}
+	for i, row := range rows {
+		turn := turnFor(row)
+		if turn == "" || turn == active {
+			continue
+		}
+		if row.entry != nil && row.entry.activity != nil && row.entry.activity.EventType == "chat.turn.stopped" {
+			continue
+		}
+		last[turn] = i
+		if row.progress {
+			progress[turn] = append(progress[turn], row)
+		}
+		if row.kind == "worked" {
+			owners[turn] = i
+		}
+		if row.entry != nil && row.entry.message != nil {
+			m := row.entry.message
+			if m.Role == "assistant" && (m.Stream == "" || m.Stream == "assistant") && m.Phase != "commentary" && m.Status == "done" {
+				owners[turn] = i
+			}
+		}
+	}
+	for turn := range revisions {
+		if i, exists := last[turn]; exists {
+			if _, assigned := owners[turn]; !assigned {
+				owners[turn] = i
+			}
+		}
+	}
+	result := make([]chatTurnRow, 0, len(rows))
+	for i, row := range rows {
+		turn := turnFor(row)
+		group := progress[turn]
+		if len(group) == 0 || !row.progress {
+			if owner, ok := owners[turn]; ok && owner == i && len(group) == 0 {
+				row.changesTurn, row.changesRevision = turn, revisions[turn]
+			}
+			result = append(result, row)
+		}
+		if len(group) > 0 && last[turn] == i {
+			group[len(group)-1].changesTurn, group[len(group)-1].changesRevision = turn, revisions[turn]
+			result = append(result, group...)
 		}
 	}
 	return result
@@ -322,7 +418,7 @@ func chatPendingTimelineRequest(activity c.ChatActivity) bool {
 func chatCompletedTurnRow(id, start, end string) chatTurnRow {
 	from, startErr := time.Parse(time.RFC3339Nano, start)
 	to, endErr := time.Parse(time.RFC3339Nano, end)
-	return chatTurnRow{id: "turn:" + id, kind: "worked", duration: to.Sub(from), timed: startErr == nil && endErr == nil && !to.Before(from)}
+	return chatTurnRow{id: "turn:" + id, kind: "worked", duration: to.Sub(from), timed: startErr == nil && endErr == nil && to.After(from)}
 }
 
 func chatTurnDuration(elapsed time.Duration, live bool) string {
@@ -354,6 +450,11 @@ func chatTurnDuration(elapsed time.Duration, live bool) string {
 
 func (d *desktop) renderChatTurnRow(ctx *n.Context, view *chatView, row chatTurnRow, footers map[string]chatResponseFooter, preserveScroll func()) {
 	t, tr := d.theme, d.tr
+	changes := func() {
+		if row.changesTurn != "" {
+			d.chatTurnChanges(ctx, view, row.changesTurn, row.changesRevision)
+		}
+	}
 	switch row.kind {
 	case "thinking", "stopping", "waiting":
 		label := tr.ChatThinking()
@@ -370,18 +471,30 @@ func (d *desktop) renderChatTurnRow(ctx *n.Context, view *chatView, row chatTurn
 		d.chatToolGroup(ctx, view, row, preserveScroll)
 	case "working", "worked":
 		label := tr.ChatWorked()
+		elapsed := row.duration
 		if row.kind == "working" {
-			elapsed := time.Duration(0)
 			if !row.start.IsZero() {
 				elapsed = max(0, time.Since(row.start))
 			}
-			label = tr.ChatWorkingFor(chatTurnDuration(elapsed, true))
-			ctx.After(time.Second - elapsed%time.Second)
-
-		} else if row.timed {
-			label = tr.ChatWorkedFor(chatTurnDuration(row.duration, false))
+			tick := time.Second
+			if elapsed >= time.Hour {
+				tick = time.Minute
+			}
+			if !row.start.IsZero() {
+				ctx.After(tick - elapsed%tick)
+			}
 		}
-		d.chatProcessDisclosure(ctx, view, row.id, label, row.kind != "tools", len(row.members) > 0, preserveScroll, func() {
+		if row.kind == "working" || row.timed {
+			label = tr.TurnElapsed(elapsed)
+			if label == "" {
+				if len(row.members) == 0 {
+					changes()
+					return
+				}
+				label = tr.ChatResponseDetails()
+			}
+		}
+		d.chatProcessDisclosure(ctx, view, row.id, label, true, len(row.members) > 0, preserveScroll, func() {
 			for _, member := range row.members {
 				n.Column(ctx.Key(member.id)).FillWidth().Padding(2, 0).Children(func() { d.renderChatTurnRow(ctx, view, member, nil, preserveScroll) })
 			}
@@ -392,7 +505,8 @@ func (d *desktop) renderChatTurnRow(ctx *n.Context, view *chatView, row chatTurn
 		if entry.reasoning() {
 			message := entry.message
 			label := tr.ChatResponseThought()
-			if message.Status == "streaming" && view.snapshot.Thread.Status == "running" {
+			thread := view.snapshot.Thread
+			if message.Status == "streaming" && thread.Status == "running" && thread.LatestTurn != nil && entry.turnID() == thread.LatestTurn.TurnID {
 				label = tr.ChatThinking()
 			}
 			d.chatProcessDisclosure(ctx, view, row.id, label, false, true, preserveScroll, func() { d.chatMarkdown(ctx, view, *message) })
@@ -402,7 +516,8 @@ func (d *desktop) renderChatTurnRow(ctx *n.Context, view *chatView, row chatTurn
 				tail = &footer
 			}
 			if !d.chatPlanMessage(ctx, view, *entry.message, preserveScroll) {
-				d.chatMessage(ctx, view, *entry.message, tail)
+				d.chatMessage(ctx, view, *entry.message, tail, changes)
+				return
 			}
 		} else {
 			root := n.Column(ctx).Key(entry.activity.ID).FillWidth()
@@ -412,19 +527,24 @@ func (d *desktop) renderChatTurnRow(ctx *n.Context, view *chatView, row chatTurn
 				} else {
 					if entry.activity.Kind == "plan" && len(chatTaskItems(*entry.activity)) > 0 {
 						d.chatTaskList(ctx, view, *entry.activity, false, preserveScroll)
+					} else if a := entry.activity; a.Kind == "plan" && strings.TrimSpace(a.Detail) != "" {
+						d.chatPlanMessage(ctx, view, c.ChatMessage{ID: a.ID, ThreadID: a.ThreadID, Role: "assistant", Status: a.Status, ProposedPlan: true, Content: a.Detail}, preserveScroll)
 					} else {
-						d.chatActivity(ctx, view, *entry.activity)
+						d.chatActivity(ctx, view, *entry.activity, entry.sendFailed)
 					}
 				}
+				changes()
 				if footer, ok := footers[entry.activity.ID]; ok {
-					d.chatMessageFooter(ctx, view, root, footer.message, footer.completedAt)
+					d.chatMessageFooter(ctx, view, root, *footer.message, footer.completedAt)
 				}
 			})
+			return
 		}
 	}
+	changes()
 }
 
-func (d *desktop) chatProcessDisclosure(ctx *n.Context, view *chatView, id, label string, divider, expandable bool, preserveScroll, content func()) {
+func (d *desktop) chatProcessDisclosure(ctx *n.Context, view *chatView, id, label string, elapsed, expandable bool, preserveScroll, content func()) {
 	t := d.theme
 	if view.expanded == nil {
 		view.expanded = map[string]bool{}
@@ -434,32 +554,38 @@ func (d *desktop) chatProcessDisclosure(ctx *n.Context, view *chatView, id, labe
 	state := n.Local(root, "process-disclosure", func() u.AgentDisclosureState { return u.AgentDisclosureState{} })
 	root.Children(func() {
 		n.Row(ctx).Height(32).FillWidth().Gap(12).AlignItems(n.Center).Children(func() {
-			if divider {
-				n.Box(ctx).Grow(1).Height(1).Background(t.Tokens.Color("edge"))
+
+			tone := t.Tokens.Color("muted-foreground")
+			if elapsed {
+				tone = t.Tokens.Color("faint-foreground")
 			}
 			if expandable {
 				trigger := t.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "sm", Children: func() {
-					n.Text(ctx, label).FontSize(t.UIFontSize).FontWeight(400)
+					n.Text(ctx, label).FontSize(t.UIFontSize).FontWeight(400).FontFeatures("tnum")
 					icon := "ArrowRight01Icon"
 					if open {
 						icon = "ArrowDown01Icon"
 					}
 					n.Icon(ctx, icons.Get(icon, false)).Size(14, 14)
-				}}).Expanded(open).TextColor(t.Tokens.Color("muted-foreground"))
+				}}).Expanded(open).TextColor(tone)
+				if elapsed {
+					trigger.PaddingX(8).MarginStart(-8).Border(0, n.Transparent).Gap(4)
+					if trigger.Hovered() || trigger.FocusVisible() {
+						trigger.TextColor(t.Tokens.Color("foreground"))
+					}
+				}
 				if trigger.Clicked() {
 					preserveScroll()
 					view.expanded[id] = !open
 					ctx.AnimationFrame()
 				}
 			} else {
-				n.Text(ctx, label).FontSize(t.UIFontSize).TextColor(t.Tokens.Color("muted-foreground"))
+				n.Text(ctx, label).FontSize(t.UIFontSize).TextColor(tone).FontFeatures("tnum")
 			}
-			if divider {
-				n.Box(ctx).Grow(1).Height(1).Background(t.Tokens.Color("edge"))
-			}
+
 		})
 		if expandable {
-			t.AgentDisclosure(ctx, state, open, content)
+			t.AgentDisclosureWithOptions(ctx, state, open, u.AgentDisclosureOptions{LazyMount: true}, content)
 		}
 	})
 }

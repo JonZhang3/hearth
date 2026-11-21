@@ -65,7 +65,7 @@ func (d *desktop) applyProviderAccount(state *c.ProviderAccountState) {
 	}
 	for _, chat := range d.chat.views {
 		chat.configuration.accountLoaded = time.Time{}
-		chat.sessionAccess = ""
+		chat.invalidateSessionAccess()
 	}
 }
 

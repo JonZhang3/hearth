@@ -42,14 +42,12 @@ type chatComposerMenuState struct {
 	pointerSeen         bool
 	usageOpen           bool
 	usagePopup          u.HoverCardState
-	statusOpen          bool
 	mcpOpen, mcpLoading bool
 	mcpDialog           u.DialogState
 	mcpServers          []c.ChatComposerMCPServer
 	mcpError            error
 	artwork             map[string]n.ImageSource
 
-	statusDialog                      u.DialogState
 	closingItems                      []chatComposerAction
 	resourcesLoading, resourcesFailed bool
 	pendingInit                       func()
@@ -64,10 +62,41 @@ type chatComposerMenuState struct {
 	cancel                            context.CancelFunc
 	files                             []c.ChatPathMatch
 	skills                            []c.ChatResource
-	skillProvider, skillAccount       string
+	resourceKey                       composerResourceKey
+	resourcesRequested                bool
+	cancelResources                   context.CancelFunc
 	loading, failed, focusRetry       bool
 	cursor                            int
 	dismissed                         string
+}
+
+type composerResourceKey struct {
+	thread, workspace, provider, account, model string
+}
+
+func (view *chatView) composerResourceKey() composerResourceKey {
+	thread := &view.snapshot.Thread
+	key := composerResourceKey{thread: thread.ID, workspace: thread.WorkspaceID, account: string(thread.ProviderAccountID)}
+	if desired := view.configuration.desired; desired != nil {
+		key.provider, key.account, key.model = desired.ProviderInstanceID, string(desired.ProviderAccountID), desired.ModelID
+		return key
+	}
+	if thread.ProviderInstanceID != nil {
+		key.provider = *thread.ProviderInstanceID
+	}
+	if thread.ModelID != nil {
+		key.model = *thread.ModelID
+	}
+	return key
+}
+
+// Keep the last successful inventory available while refreshing the same owner.
+func (s *chatComposerMenuState) invalidateResources() {
+	if s.cancelResources != nil {
+		s.cancelResources()
+		s.cancelResources = nil
+	}
+	s.resourcesRequested, s.resourcesLoading, s.resourcesFailed = false, false, false
 }
 
 type chatComposerAction struct {
@@ -75,6 +104,13 @@ type chatComposerAction struct {
 	reference                   c.ChatPathMatch
 	selectItem                  func()
 	id, group, hint, badge, art string
+}
+
+func (s *chatComposerMenuState) searchStatus() (loading, failed bool) {
+	if s.trigger == '@' {
+		return s.loading, s.failed
+	}
+	return s.resourcesLoading, s.resourcesFailed
 }
 
 func (s *chatComposerMenuState) close() {
@@ -86,14 +122,15 @@ func (s *chatComposerMenuState) close() {
 	s.opened, s.trigger = false, 0
 	s.files, s.query, s.workspace, s.thread = nil, "", "", ""
 	s.pointerSeen, s.focusRetry = false, false
-	s.skills, s.skillProvider, s.skillAccount = nil, "", ""
-	s.loading, s.failed, s.resourcesLoading, s.resourcesFailed = false, false, false, false
+	if s.resourcesFailed {
+		s.invalidateResources()
+	}
+	s.loading, s.failed = false, false
 }
 
 func (d *desktop) updateComposerTrigger(view *chatView, anchor, caret int) {
 	state := &view.composerMenu
-	selection := chatConfigurationInput(view)
-	if state.opened && state.trigger != '@' && (state.skillProvider != selection.ProviderInstanceID || state.skillAccount != string(selection.ProviderAccountID)) {
+	if state.opened && state.trigger != '@' {
 		d.loadComposerSkills(view)
 	}
 	if state.opened && state.trigger == 0 {
@@ -126,7 +163,7 @@ func (d *desktop) updateComposerTrigger(view *chatView, anchor, caret int) {
 		return
 	}
 	if state.opened && state.trigger == '/' && text[start] == '/' && state.start == start &&
-		state.workspace == view.snapshot.Thread.WorkspaceID && state.thread == view.snapshot.Thread.ID && state.skillProvider == chatConfigurationInput(view).ProviderInstanceID {
+		state.workspace == view.snapshot.Thread.WorkspaceID && state.thread == view.snapshot.Thread.ID {
 		state.query, state.end, state.cursor = query, caret, 0
 		state.selected, state.reveal = "", true
 		return
@@ -183,38 +220,40 @@ func (d *desktop) loadComposerPaths(state *chatComposerMenuState) {
 
 func (d *desktop) loadComposerSkills(view *chatView) {
 	state := &view.composerMenu
-	selection := chatConfigurationInput(view)
-	provider, account := selection.ProviderInstanceID, string(selection.ProviderAccountID)
-	if state.cancel != nil {
-		state.cancel()
+	key := view.composerResourceKey()
+	if key != state.resourceKey {
+		state.invalidateResources()
+		state.resourceKey, state.skills, state.pendingInit = key, nil, nil
 	}
-	state.pendingInit = nil
-	state.skills = nil
-	state.skillProvider, state.skillAccount = provider, account
-	state.resourcesLoading, state.resourcesFailed = false, false
-	if provider == "" || d.client == nil {
+	if state.resourcesRequested || key.provider == "" || key.thread == "" || key.workspace == "" || d.client == nil {
 		return
 	}
+	state.resourcesLoading = true
 	if view.configuration.desired != nil {
-		state.resourcesLoading = true
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	state.cancel = cancel
-	state.resourcesLoading, state.resourcesFailed = true, false
-	workspace, thread := state.workspace, view.snapshot.Thread.ID
+	state.resourcesRequested, state.cancelResources = true, cancel
 	go func() {
 		var skills []c.ChatResource
-		err := d.client.Request(ctx, "chat.skills.list", map[string]string{"workspaceId": workspace, "providerInstanceId": provider, "threadId": thread}, &skills)
+		err := d.client.Request(ctx, "chat.skills.list", map[string]string{"workspaceId": key.workspace, "providerInstanceId": key.provider, "threadId": key.thread}, &skills)
 		mygo.RunOnMain(func() {
-			if ctx.Err() != nil || !state.opened || state.trigger == '@' || view.snapshot.Thread.ID != thread || view.snapshot.Thread.WorkspaceID != workspace || state.skillProvider != provider || state.skillAccount != account {
+			defer cancel()
+			if ctx.Err() != nil || d.chat.views[key.thread] != view {
 				return
 			}
+			if view.composerResourceKey() != key {
+				state.invalidateResources()
+				return
+			}
+			state.cancelResources = nil
 			state.resourcesLoading, state.resourcesFailed = false, err != nil
 			if err == nil {
 				state.skills = skills
 			}
-			d.window.Invalidate()
+			if state.opened && state.trigger != '@' {
+				d.window.Invalidate()
+			}
 		})
 	}()
 }
@@ -345,8 +384,6 @@ func (d *desktop) composerActions(view *chatView) []chatComposerAction {
 		add(chatComposerAction{id: "mcp", label: tr.ChatComposerMcp(), detail: tr.ChatComposerMcpDescription(), icon: "PlugIcon", selectItem: func() { finish(""); view.focusComposer = false; d.openComposerMCP(view) }}, "mcp")
 	}
 
-	add(chatComposerAction{id: "status", label: tr.ChatComposerStatus(), detail: tr.ChatComposerStatusDescription(), icon: "ChartHistogramIcon", selectItem: func() { finish(""); view.focusComposer = false; state.statusOpen = true }}, "status")
-
 	for _, group := range []string{"plugins", "commands", "skills"} {
 		for _, skill := range state.skills {
 			if isNativeInit(skill) {
@@ -474,6 +511,7 @@ func (d *desktop) chatComposerActionDrawer(ctx *n.Context, view *chatView, compo
 	panel := n.Column(ctx.Key("action-drawer")).Absolute().Left(22).Right(22).BottomPercent(100).
 		Margin(0, 0, -overlap, 0).ZIndex(-2).MinWidth(0).Radius(17, 17, 0, 0).BorderWidth(1, 1, 0, 1).
 		BorderColor(t.Tokens.Color("edge")).Clip().
+		Transition(n.ElementTransition{Height: true, Position: true, Duration: 200 * time.Millisecond, Ease: n.EaseOut}).
 		IgnoreInput(!open).AccessHidden(!open).Opacity(pose).Translate(0, 8*(1-pose))
 	t.Tokens.Elevate(panel, "overlay")
 	// Keyboard navigation keeps ownership until the pointer actually moves again.
@@ -594,7 +632,8 @@ func (d *desktop) chatComposerActionDrawer(ctx *n.Context, view *chatView, compo
 				state.cursor, state.selected, state.reveal = hoveredIndex, items[hoveredIndex].id, false
 				ctx.AnimationFrame()
 			}
-			if open && (state.failed || state.resourcesFailed) {
+			loading, failed := state.searchStatus()
+			if open && failed {
 				n.Row(ctx).FillWidth().Padding(6, 8).Gap(8).AlignItems(n.Center).Children(func() {
 					n.Text(ctx, tr.ChatComposerSearchFailed()).Grow(1).TextColor(t.Tokens.Color("muted-foreground")).Role(n.RoleStatus)
 					retry := t.Button(ctx, u.ButtonOptions{Label: tr.ChatComposerRetrySearch(), Variant: u.ButtonGhost, Size: "sm"})
@@ -603,19 +642,17 @@ func (d *desktop) chatComposerActionDrawer(ctx *n.Context, view *chatView, compo
 						retry.Focus()
 					}
 					if retry.Clicked() {
-						if state.cancel != nil {
-							state.cancel()
-						}
 						if state.trigger == '@' {
 							d.loadComposerPaths(state)
 						} else {
+							state.invalidateResources()
 							d.loadComposerSkills(view)
 						}
 						input.Focus()
 					}
 				})
 			} else if open && len(items) == 0 {
-				if state.loading || state.resourcesLoading {
+				if loading {
 					n.Text(ctx, tr.ChatComposerSearching()).Padding(8, 10).TextColor(t.Tokens.Color("muted-foreground")).Role(n.RoleStatus)
 				} else {
 					t.CommandEmpty(ctx, tr.ChatComposerNoResults()).Role(n.RoleStatus)

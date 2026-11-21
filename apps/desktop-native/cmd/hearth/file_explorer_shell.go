@@ -211,17 +211,36 @@ func (d *desktop) explorerToggle(ctx *n.Context, budget float32, session *c.Work
 			run:               func() { d.openProjectCommands(*project, session.WorkspaceID) },
 		}}, actions...)
 	}
-	const padding, gap, buttonWidth = 8, 6, 28
-	pinned := 1 // Sidebar toggle
 	if detailsView != nil {
-		pinned++
+		selected := detailsView.detailsOpen
+		if detailsView.detailsWide {
+			selected = !detailsView.detailsHidden
+		}
+		actions = append([]toolbarAction{{
+			ContextMenuAction: u.ContextMenuAction{ID: "details", Label: tr.ChatDetailsTitle(), Icon: "InformationCircleIcon", Checked: &selected},
+			run: func() {
+				if detailsView.detailsWide {
+					detailsView.detailsHidden = !detailsView.detailsHidden
+				} else {
+					detailsView.detailsOpen = !detailsView.detailsOpen
+				}
+			},
+		}}, actions...)
 	}
-	// Reserve a slot for More before the first action moves, so every step
-	// releases one full button width including the first.
-	fixedWidth := 2*padding + pinned*buttonWidth + (pinned-1)*gap
+	label, icon := tr.WorkspaceShowTools(), "PanelRightOpenIcon"
+	if sidebar.Visible {
+		label, icon = tr.WorkspaceHideTools(), "PanelRightCloseIcon"
+	}
+	actions = append(actions, toolbarAction{
+		ContextMenuAction: u.ContextMenuAction{ID: "sidebar-visibility", Label: label, Icon: icon, Disabled: len(sidebar.OpenTools) == 0 && len(sidebar.TabIDs) == 0},
+		run:               func() { d.setWorkspaceSidebarVisibility(session.WorkspaceID, !sidebar.Visible) },
+	})
+	const padding, gap, buttonWidth = 8, 6, 28
 	visible := len(actions)
-	for visible > 0 && float32(fixedWidth+(visible+1)*(buttonWidth+gap)) > budget {
-		visible--
+	if float32(2*padding+visible*buttonWidth+(visible-1)*gap) > budget {
+		for visible > 0 && float32(2*padding+buttonWidth+visible*(buttonWidth+gap)) > budget {
+			visible--
+		}
 	}
 
 	menu := &d.explorer.toolbarMenu
@@ -240,16 +259,13 @@ func (d *desktop) explorerToggle(ctx *n.Context, budget float32, session *c.Work
 			if menuWasOpen || state.focused == "more" {
 				focus = "more"
 				if visible == len(actions) {
-					focus = actions[state.visible].ID
+					focus = actions[0].ID
 				}
 			}
 		}
 	}
 	state.workspace, state.visible, state.focused = session.WorkspaceID, visible, ""
 	row.Children(func() {
-		if detailsView != nil {
-			d.chatDetailsToggle(ctx.Key("chat-details"), detailsTab, detailsView)
-		}
 		for _, action := range actions[:visible] {
 			control := ctx.Key(action.ID)
 			variant, selected := u.ButtonGhost, false
@@ -263,6 +279,18 @@ func (d *desktop) explorerToggle(ctx *n.Context, budget float32, session *c.Work
 			if action.Checked == nil {
 				button.Radius(10)
 			}
+			if action.ID == "details" {
+				button.Expanded(selected)
+			}
+			if action.ID == "sidebar-visibility" {
+				button.Expanded(sidebar.Visible)
+				if !action.Disabled && (button.Hovered() || button.FocusVisible()) {
+					button.Background(t.Tokens.Color("background"))
+					t.Tokens.Elevate(button, "whisper")
+				} else {
+					button.TextColor(t.Tokens.Color("muted-foreground"))
+				}
+			}
 			if focus == action.ID {
 				button.Focus()
 			}
@@ -270,7 +298,13 @@ func (d *desktop) explorerToggle(ctx *n.Context, budget float32, session *c.Work
 				state.focused = action.ID
 			}
 			if t.TooltipWithOptions(control, button, action.Label, tip).Clicked() {
+				if action.ID == "details" && detailsView.detailsWide {
+					button.Focus()
+				}
 				action.run()
+			}
+			if action.ID == "details" {
+				d.chatDetailsPopup(control, detailsTab, detailsView, button)
 			}
 		}
 		if visible < len(actions) {
@@ -302,26 +336,11 @@ func (d *desktop) explorerToggle(ctx *n.Context, budget float32, session *c.Work
 					}
 				}
 			}
+			if visible == 0 && detailsView != nil {
+				d.chatDetailsPopup(control, detailsTab, detailsView, button)
+			}
 		}
 
-		label, icon := tr.WorkspaceShowTools(), "PanelRightOpenIcon"
-		if sidebar.Visible {
-			label, icon = tr.WorkspaceHideTools(), "PanelRightCloseIcon"
-		}
-		disabled := len(sidebar.OpenTools) == 0 && len(sidebar.TabIDs) == 0
-		button := t.Button(ctx.Key("sidebar-visibility"), u.ButtonOptions{
-			Label: label, Variant: u.ButtonGhost, Size: "icon-sm", Disabled: disabled,
-			Children: func() { n.Icon(ctx, icons.Get(icon, false)).Size(16, 16) },
-		}).Radius(10).Expanded(sidebar.Visible)
-		if !disabled && (button.Hovered() || button.FocusVisible()) {
-			button.Background(t.Tokens.Color("background"))
-			t.Tokens.Elevate(button, "whisper")
-		} else {
-			button.TextColor(t.Tokens.Color("muted-foreground"))
-		}
-		if t.TooltipWithOptions(ctx.Key("sidebar-visibility"), button, label, tip).Clicked() {
-			d.setWorkspaceSidebarVisibility(session.WorkspaceID, !sidebar.Visible)
-		}
 	})
 }
 func (d *desktop) main(ctx *n.Context, widths app.ShellWidths) {
@@ -446,7 +465,9 @@ func (d *desktop) main(ctx *n.Context, widths app.ShellWidths) {
 	}
 }
 func (d *desktop) resizeExplorer(ctx *n.Context, widths app.ShellWidths, shown float32) {
-	handle := n.Box(ctx).Key("workspace-tools-resize").Absolute().Right(shown-4).Top(0).Bottom(0).Width(8).ZIndex(50).Role(n.RoleSeparator).Label(d.tr.WorkspaceResizeTools()).Orientation(n.Vertical).Range(240, float64(widths.MaxTools), float64(widths.Tools)).Focusable().Cursor(n.CursorResizeColumn)
+	// Keep the hit target inside the tools pane so the adjacent scrollbar can be dragged.
+	const handleWidth = 8
+	handle := n.Box(ctx).Key("workspace-tools-resize").Absolute().Right(shown-handleWidth).Top(0).Bottom(0).Width(handleWidth).ZIndex(50).Role(n.RoleSeparator).Label(d.tr.WorkspaceResizeTools()).Orientation(n.Vertical).Range(240, float64(widths.MaxTools), float64(widths.Tools)).Focusable().Cursor(n.CursorResizeColumn)
 	if dx, _, down := handle.Dragged(); down {
 		if !d.explorer.resizing {
 			d.explorer.width = max(240, min(shown, widths.MaxTools))

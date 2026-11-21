@@ -235,3 +235,31 @@ func TestChatMarkdownMediaAdmissionHonorsVisibleBudget(t *testing.T) {
 		t.Fatal("the cache did not reclaim an offscreen image for the visible image")
 	}
 }
+
+// Hidden HTML must not publish actionable links into the visible conversation.
+func TestChatHTMLOnlyExposesLinksInExpandedContent(t *testing.T) {
+	var parser md.Parser
+	content, err := parseChatMarkdownContent(&parser, "<details><summary>More</summary>\n\n[Contact](mailto:hello@example.org)\n\n</details>\n\n<script>hidden content</script>", nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &desktop{theme: u.NewTheme(false, nil)}
+	state := &chatMarkdownState{}
+	part := content.parts[0]
+	view := n.NewTester(func(ctx *n.Context) {
+		d.theme.Apply(ctx)
+		d.chatHTML(ctx, state, part, part.html[part.doc.Root], false)
+	}, 500, 240)
+	view.Frame()
+	if _, ok := view.AccessByRole(n.RoleLink, "Contact"); ok || view.HasText("hidden content") {
+		t.Fatal("hidden content was exposed")
+	}
+	toggle, ok := view.AccessByRole(n.RoleButton, "More")
+	if !ok {
+		t.Fatal("missing disclosure")
+	}
+	view.ClickAt(toggle.Bounds.X+toggle.Bounds.W/2, toggle.Bounds.Y+toggle.Bounds.H/2)
+	if _, ok := view.AccessByRole(n.RoleLink, "Contact"); !ok {
+		t.Fatal("expanded message lost its link")
+	}
+}

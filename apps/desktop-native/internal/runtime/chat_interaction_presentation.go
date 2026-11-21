@@ -46,19 +46,87 @@ func projectChatInteraction(activity c.ChatActivity, provider string) json.RawMe
 				label = "accept"
 				if _, ok = value["acceptWithExecpolicyAmendment"]; ok {
 					label = "allowRule"
-				} else if _, ok = value["acceptWithNetworkPolicyAmendment"]; ok {
+				} else if value["acceptWithNetworkPolicyAmendment"] != nil {
 					label = "allowNetwork"
 				}
 			}
-			options = append(options, map[string]any{"id": id, "label": label})
+			option := map[string]any{"id": id, "label": label}
+			for _, key := range []string{"applyNetworkPolicyAmendment", "acceptWithNetworkPolicyAmendment"} {
+				if value[key] == nil {
+					continue
+				}
+				rule := accountObject(value[key])
+				if nested := accountObject(rule["network_policy_amendment"]); nested != nil {
+					rule = nested
+				}
+				action := chatProviderString(rule, "action")
+				switch action {
+				case "allow":
+					option["label"] = "allowNetwork"
+				case "deny":
+					option["label"] = "denyNetwork"
+				default:
+					if key == "applyNetworkPolicyAmendment" || action != "" {
+						option = nil
+					}
+				}
+				if option != nil {
+					option["host"] = chatProviderString(rule, "host")
+				}
+				break
+			}
+			if option == nil {
+				continue
+			}
+			for _, key := range []string{"acceptWithExecpolicyAmendment", "acceptWithNetworkPolicyAmendment", "applyNetworkPolicyAmendment"} {
+				if scope := value[key]; scope != nil {
+					if raw, err := json.Marshal(scope); err == nil {
+						option["scope"] = string(raw)
+					}
+				}
+			}
+			options = append(options, option)
 		}
 		output["options"] = options
 		description := []string{}
+		var request, details []string
 		for _, key := range []string{"command", "path", "reason", "message"} {
 			if value, ok := params[key].(string); ok && value != "" {
 				description = append(description, value)
+				if key == "reason" || key == "message" {
+					request = append(request, value)
+				} else {
+					details = append(details, value)
+				}
 			}
 		}
+		// Show the exact scope of persisted rules and extra grants before consent.
+		for _, key := range []string{"grantRoot", "additionalPermissions", "networkApprovalContext"} {
+			if value := params[key]; value != nil {
+				raw, err := json.Marshal(value)
+				if err == nil {
+					description = append(description, key+": "+string(raw))
+					details = append(details, key+": "+string(raw))
+				}
+			}
+		}
+		for _, choice := range choices {
+			proposal, ok := choice.(map[string]any)
+			if !ok {
+				continue
+			}
+			for _, key := range []string{"acceptWithExecpolicyAmendment", "acceptWithNetworkPolicyAmendment", "applyNetworkPolicyAmendment"} {
+				if v, ok := proposal[key]; ok {
+					raw, err := json.Marshal(v)
+					if err == nil {
+						description = append(description, key+": "+string(raw))
+						details = append(details, key+": "+string(raw))
+					}
+				}
+			}
+		}
+		output["request"] = strings.Join(request, "\n")
+		output["details"] = strings.Join(details, "\n")
 		if len(description) > 0 {
 			output["description"] = strings.Join(description, "\n")
 		}
@@ -88,6 +156,9 @@ func projectChatInteraction(activity c.ChatActivity, provider string) json.RawMe
 				id = fmt.Sprint(first([]string{"id", "questionId", "question"}, fmt.Sprintf("question-%d", index+1)))
 			}
 			result := map[string]any{"id": id, "title": title, "required": provider != "codex", "multiple": question["multiSelect"] == true || question["multiple"] == true, "allowCustom": question["allowCustom"] != false && question["isOther"] != false && operation != "select" && operation != "confirm", "secret": question["isSecret"] == true, "multiline": operation == "editor"}
+			if provider == "opencode" && question["custom"] == false {
+				result["allowCustom"] = false
+			}
 			if required, ok := question["required"].(bool); ok {
 				result["required"] = required
 			}

@@ -11,12 +11,12 @@ import (
 // ThreadOptions describe execution choices already resolved by the Runtime.
 // The session owner must validate Workspace ownership before calling this layer.
 type ThreadOptions struct {
-	CWD                  string
-	ResumeID             string
-	ForkID, BeforeTurnID string
-	Ephemeral            bool
-	RuntimeMode          string
-	Selection            *contracts.ModelSelection
+	CWD                              string
+	ResumeID                         string
+	ForkID, BeforeTurnID, LastTurnID string
+	Ephemeral                        bool
+	RuntimeMode                      string
+	Selection                        *contracts.ModelSelection
 }
 
 type ThreadResult struct {
@@ -103,7 +103,7 @@ func (c *Client) OpenThread(ctx context.Context, options ThreadOptions) (ThreadR
 	if !filepath.IsAbs(options.CWD) {
 		return result, errors.New("absolute Workspace directory required")
 	}
-	if options.ForkID != "" && (options.BeforeTurnID == "" || options.ResumeID != "" || options.Ephemeral) {
+	if options.ForkID != "" && ((options.BeforeTurnID == "") == (options.LastTurnID == "") || options.ResumeID != "" || options.Ephemeral) {
 		return result, errors.New("invalid Codex fork boundary")
 	}
 	if options.Ephemeral && options.ResumeID != "" {
@@ -131,7 +131,11 @@ func (c *Client) OpenThread(ctx context.Context, options ThreadOptions) (ThreadR
 	if options.ForkID != "" {
 		method = "thread/fork"
 		params["threadId"] = options.ForkID
-		params["beforeTurnId"] = options.BeforeTurnID
+		if options.LastTurnID != "" {
+			params["lastTurnId"] = options.LastTurnID
+		} else {
+			params["beforeTurnId"] = options.BeforeTurnID
+		}
 		params["excludeTurns"] = true
 	} else if options.ResumeID != "" {
 		method = "thread/resume"

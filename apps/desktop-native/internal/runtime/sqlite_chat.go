@@ -247,7 +247,13 @@ func (s *SQLiteStorage) readChatSnapshotPage(id string, turnLimit int, before *i
 	if err != nil {
 		return nil, err
 	}
-	result := &c.ChatThreadSnapshot{Thread: *thread, Messages: []c.ChatMessage{}, Activities: []c.ChatActivity{}, Agents: []json.RawMessage{}}
+	result := &c.ChatThreadSnapshot{Thread: *thread, Messages: []c.ChatMessage{}, Activities: []c.ChatActivity{}, Agents: []c.ChatAgent{}}
+	if thread.ArchivedAt == nil {
+		result.Agents, err = s.chatAgentsLocked(id)
+		if err != nil {
+			return nil, err
+		}
+	}
 	var planRequest c.ChatPlanRequest
 	if json.Unmarshal(thread.PendingPlanRequest, &planRequest) == nil && planRequest.MessageID != "" {
 		message, err := s.chatMessageLocked(planRequest.MessageID)

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -126,11 +127,15 @@ func openCodexHistory(ctx context.Context, config c.ProviderInstanceConfig, env 
 				return nil, err
 			}
 			rows := make([]historySession, 0, len(reply.Data))
+			// Codex can list several rollout records with the same resumable thread ID.
+			// The list is newest first, so keep the first matching workspace record.
+			seen := make(map[string]bool, len(reply.Data))
 			for _, row := range reply.Data {
 				id := chatProviderString(row, "id")
-				if id == "" || !sameHistoryPath(chatProviderString(row, "cwd"), cwd) {
+				if id == "" || seen[id] || !sameHistoryPath(chatProviderString(row, "cwd"), cwd) {
 					continue
 				}
+				seen[id] = true
 				created := historyTime(row["createdAt"], historyEpoch)
 				title := chatProviderString(row, "name", "title", "preview")
 				session := newHistorySession(id, title, config.DisplayName, created, historyTime(row["updatedAt"], created))
@@ -157,6 +162,21 @@ func openCodexHistory(ctx context.Context, config c.ProviderInstanceConfig, env 
 				turn := accountObject(rawTurn)
 				turnID := historyItemID(turn, i)
 				stamp := historyTime(turn["startedAt"], value.session.CreatedAt)
+				// Item timestamps can all fall back to the same turn start on import.
+				// Retain the provider's independent completion time and elapsed duration.
+				timing := map[string]any{}
+				for _, field := range []string{"startedAt", "completedAt"} {
+					if at := historyTime(turn[field], ""); at != "" {
+						timing[field] = at
+					}
+				}
+				if ms, ok := turn["durationMs"].(float64); ok && ms >= 0 {
+					timing["durationMs"] = int64(ms)
+				}
+				var turnTiming json.RawMessage
+				if len(timing) > 0 {
+					turnTiming, _ = json.Marshal(timing)
+				}
 				for j, rawItem := range historyRows(turn["items"]) {
 					item := accountObject(rawItem)
 					kind := chatProviderString(item, "type")
@@ -164,9 +184,15 @@ func openCodexHistory(ctx context.Context, config c.ProviderInstanceConfig, env 
 					at := historyTime(item["createdAt"], stamp)
 					switch kind {
 					case "userMessage":
+						before := len(value.messages)
 						value.message("user", "assistant", historyText(item), key, turnID, at, false)
+						value.collectImages("user", historyBlocks(item["content"]), before, key, turnID, at)
 					case "agentMessage", "plan":
+						before := len(value.messages)
 						value.message("assistant", "assistant", historyText(item), key, turnID, at, kind == "plan")
+						if len(value.messages) > before {
+							value.messages[before].TurnTiming = turnTiming
+						}
 					case "reasoning":
 						value.message("assistant", "reasoning", historyText(item), key, turnID, at, false)
 					case "enteredReviewMode", "exitedReviewMode", "":
@@ -253,7 +279,7 @@ func openOpenCodeHistory(ctx context.Context, config c.ProviderInstanceConfig, e
 			}
 			result := []historySession{}
 			for _, row := range reply {
-				if session, ok := openCodeHistorySession(row, cwd, config.DisplayName); ok {
+				if session, ok := openCodeHistorySession(row, cwd, config.DisplayName); ok && row["parentID"] == nil {
 					result = append(result, session)
 				}
 			}
@@ -341,7 +367,7 @@ func openOpenCodeHistory(ctx context.Context, config c.ProviderInstanceConfig, e
 func openCodeHistorySession(row map[string]any, cwd, fallback string) (historySession, bool) {
 	id := chatProviderString(row, "id")
 	stamp := accountObject(row["time"])
-	if id == "" || row["parentID"] != nil || stamp["archived"] != nil || !sameHistoryPath(chatProviderString(row, "directory"), cwd) {
+	if id == "" || stamp["archived"] != nil || !sameHistoryPath(chatProviderString(row, "directory"), cwd) {
 		return historySession{}, false
 	}
 	created := historyTime(stamp["created"], historyEpoch)
@@ -389,6 +415,7 @@ func (t *historyTranscript) appendBlocks(role string, parts []map[string]any, id
 	if role != "assistant" && role != "user" {
 		return
 	}
+	before := len(t.messages)
 	for i, part := range parts {
 		item := id + "/" + historyItemID(part, i)
 		kind := chatProviderString(part, "type")
@@ -401,10 +428,116 @@ func (t *historyTranscript) appendBlocks(role string, parts []map[string]any, id
 			t.message(role, "assistant", historyText(part), item, turn, stamp, false)
 		case "reasoning", "thinking":
 			t.message("assistant", "reasoning", historyText(part), item, turn, stamp, false)
-		case "tool", "toolCall", "tool_use", "tool_result", "file", "compaction", "patch", "image":
-			t.activity(kind, item, turn, stamp, "done", map[string]any{"item": part})
+		case "tool", "toolCall", "tool_use", "tool_result", "patch":
+			t.historyTool(part, item, turn, stamp)
+		case "compaction", "retry", "system", "branch_summary":
+			t.activity("status", item, turn, stamp, "resolved", map[string]any{"type": kind})
+			a := &t.activities[len(t.activities)-1]
+			a.Title, a.Detail = kind, historyText(part)
+		case "file":
+			if !strings.HasPrefix(chatProviderString(part, "mime"), "image/") {
+				t.activity("file", item, turn, stamp, "done", map[string]any{"filename": part["filename"], "mime": part["mime"]})
+			}
 		}
 	}
+	t.collectImages(role, parts, before, id, turn, stamp)
+}
+
+var historyToolPresentation = []struct {
+	pattern          *regexp.Regexp
+	action, itemType string
+}{
+	{regexp.MustCompile("edit|write|patch|apply|filechange"), "edit", "file-change"},
+	{regexp.MustCompile("bash|shell|exec|command|run"), "run", "command"},
+	{regexp.MustCompile("web[_-]?search"), "search", "web-search"},
+	{regexp.MustCompile("grep|find|search|glob"), "search", "search"},
+	{regexp.MustCompile("read|view|list|^ls$"), "read", "file-read"},
+}
+
+func (t *historyTranscript) historyTool(part map[string]any, item, turn, stamp string) {
+	state := accountObject(part["state"])
+	status := "done"
+	if part["is_error"] == true || part["isError"] == true || state["status"] == "error" || state["status"] == "failed" || part["status"] == "failed" {
+		status = "failed"
+	}
+	call := chatProviderString(part, "toolCallId", "tool_use_id", "callID", "id")
+	name := chatProviderString(part, "name", "toolName", "tool", "type")
+	payload := map[string]any{"toolName": name, "toolCallId": call}
+	input := part["input"]
+	if input == nil {
+		input = part["arguments"]
+	}
+	if input == nil {
+		input = part["args"]
+	}
+	if input == nil {
+		input = state["input"]
+	}
+	if input != nil {
+		payload["input"] = input
+		action, itemType := "tool", "tool"
+		lower := strings.ToLower(name)
+		for _, rule := range historyToolPresentation {
+			if rule.pattern.MatchString(lower) {
+				action, itemType = rule.action, rule.itemType
+				break
+			}
+		}
+		target := chatProviderString(accountObject(input), "path", "filePath", "file_path", "target", "directory", "query", "pattern")
+		if action == "run" {
+			target = chatProviderString(accountObject(input), "command", "cmd", "script")
+		}
+		payload["action"], payload["itemType"] = action, itemType
+		if target != "" {
+			payload["target"] = target
+		}
+	}
+	out := state["output"]
+	if out == nil {
+		out = state["error"]
+	}
+	if out == nil {
+		out = part["output"]
+	}
+	if out == nil {
+		out = part["result"]
+	}
+	if out == nil {
+		out = part["content"]
+	}
+	if out != nil {
+		payload["result"] = map[string]any{"structured": out}
+	}
+	kind := "tool"
+	if part["type"] == "patch" {
+		kind = "diff"
+		payload["itemType"] = "file-change"
+		payload["changedFiles"] = part["files"]
+		payload["type"] = "fileChange"
+		payload["action"] = "edit"
+	}
+	key := [2]string{turn, call}
+	if i, ok := t.toolCalls[key]; call != "" && ok {
+		a := &t.activities[i]
+		a.Status, a.UpdatedAt = status, stamp
+		if out != nil {
+			a.Payload["result"] = payload["result"]
+			a.Detail = historyText(out)
+		}
+		if input != nil {
+			a.Payload["input"] = input
+		}
+		return
+	}
+	if call != "" {
+		if t.toolCalls == nil {
+			t.toolCalls = make(map[[2]string]int)
+		}
+		t.toolCalls[key] = len(t.activities)
+	}
+	t.activity(kind, item, turn, stamp, status, payload)
+	a := &t.activities[len(t.activities)-1]
+	a.Title, a.ToolCallID, a.Detail = name, call, historyText(out)
 }
 
 func claudeHistoryPlan(block map[string]any) string {

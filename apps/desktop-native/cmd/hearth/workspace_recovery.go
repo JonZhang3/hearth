@@ -81,6 +81,7 @@ func (d *desktop) recoverWorkspaceRuntime() {
 				d.releaseTerminalView(id)
 			}
 			for id, view := range d.chat.views {
+				view.invalidateSessionAccess()
 				d.loadChat(id, view)
 			}
 			clear(d.sidebarChats.active)

@@ -164,6 +164,9 @@ func (s *ChatService) manage(ctx context.Context, input c.ChatManageInput, archi
 					member.ArchiveOperation = nil
 				case "remove":
 					// Detach children whose records survive the parent removal.
+					if _, err := store.conn.ExecContext(ctx, `UPDATE chat_threads SET snapshot_json=json_set(snapshot_json,'$.parentThreadId',NULL,'$.createdBy','user') WHERE json_extract(snapshot_json,'$.createdBy')='agent' AND json_extract(snapshot_json,'$.parentThreadId')=?`, member.ID); err != nil {
+						return err
+					}
 					if !archivedOnly {
 						if _, err := store.conn.ExecContext(ctx, `UPDATE chat_threads SET snapshot_json=json_set(snapshot_json,'$.parentThreadId',NULL) WHERE json_extract(snapshot_json,'$.parentThreadId')=?`, member.ID); err != nil {
 							return err

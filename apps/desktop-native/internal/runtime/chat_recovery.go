@@ -28,6 +28,15 @@ func (service *ChatService) RecoverStartup() error {
 				return err
 			}
 			for _, stored := range threads {
+				// Repair terminal turns saved by versions that delivered only at teardown.
+				if stored.CreatedBy == "agent" && stored.LatestTurn != nil && stored.LatestTurn.State != "running" {
+					service.storage.mu.Lock()
+					err = service.storage.transaction(func() error { return service.storage.enqueueAgentResultLocked(&stored, true) })
+					service.storage.mu.Unlock()
+					if err != nil {
+						return err
+					}
+				}
 				snapshot, err := service.storage.ReadChatSnapshot(stored.ID, 25, nil)
 				if err != nil {
 					return err
@@ -49,6 +58,7 @@ func (service *ChatService) RecoverStartup() error {
 					continue
 				}
 				err = service.storage.mutateChat(stored.ID, func(thread *c.ChatThread, write *chatWrite) error {
+					write.recovering = true
 					// A reservation cannot survive its process. Keep the source plan actionable.
 					var plan chatPlanExecution
 					if json.Unmarshal(thread.PlanExecution, &plan) == nil && plan.TargetThreadID == thread.ID {

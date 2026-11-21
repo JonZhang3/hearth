@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/JonZhang3/hearth/apps/desktop-native/internal/editorappearance"
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/fileicons"
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/i18n"
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/icons"
@@ -13,6 +14,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/transfer"
 	n "github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
 )
 
 type chatCommandAction struct {
@@ -31,6 +33,12 @@ func chatToolPayload(activity c.ChatActivity) map[string]any {
 	params, _ := data["params"].(map[string]any)
 	if item, ok := params["item"].(map[string]any); ok {
 		return item
+	}
+	if params != nil {
+		return params
+	}
+	if params, ok := payload["params"].(map[string]any); ok {
+		return params
 	}
 	return payload
 }
@@ -106,13 +114,8 @@ func (d *desktop) chatToolRows(ctx *n.Context, view *chatView, activity c.ChatAc
 	item := chatToolPayload(activity)
 	actions := chatCommandActions(item)
 	compound := len(actions) > 1
-	output := activity.Detail
-	if output == "" {
-		output, _ = item["aggregatedOutput"].(string)
-	}
-	if output == "" {
-		output, _ = activity.Payload["detail"].(string)
-	}
+	p := activity.Payload
+	output := toolText(p["detail"], activity.Detail, item["aggregatedOutput"], p["outputDelta"])
 	var count string
 	if output != "" {
 		lines := strings.Count(strings.TrimSuffix(output, "\n"), "\n") + 1
@@ -123,8 +126,14 @@ func (d *desktop) chatToolRows(ctx *n.Context, view *chatView, activity c.ChatAc
 		}
 	}
 	command, _ := item["command"].(string)
+	if command == "" && p["itemType"] == "command" {
+		command = toolText(p["target"])
+	}
 	detail := output
 	exitCode, hasExitCode := item["exitCode"].(float64)
+	if !hasExitCode {
+		exitCode, hasExitCode = p["exitCode"].(float64)
+	}
 	var exitLabel string
 	if hasExitCode && exitCode != 0 {
 		exitLabel = fmt.Sprintf("%s: %d", tr.ChatResponseExitCode(), int(exitCode))
@@ -167,24 +176,64 @@ func (d *desktop) chatToolRows(ctx *n.Context, view *chatView, activity c.ChatAc
 		}
 		target, _ := activity.Payload["target"].(string)
 		if target == "" {
-			target = command
+			target = toolText(command, activity.Detail)
 		}
-		label := activity.Title
+		label := toolText(p["title"], item["tool"], p["toolName"], activity.Title)
+		changes := chatToolChanges(activity)
+		if len(changes) > 0 {
+			action = "edit"
+			target = tr.ChatResponseChangedFileCount(len(changes))
+			if len(changes) == 1 {
+				target = changes[0].path
+			}
+		}
+
 		switch action {
 		case "read", "edit", "run", "search":
 			label = chatToolActionLabel(tr, action, status)
 		default:
 			action = "tool"
 		}
-		if detail == "" && command == "" && len(item) != 0 {
-			raw, _ := json.MarshalIndent(item, "", "  ")
-			detail = string(raw)
+		if web := chatToolWebSearch(activity); web != nil {
+			op := toolText(web["operation"], web["type"])
+			labels := map[string][3]func() string{
+				"search":     {tr.ChatResponseWebActionsSearchIdle, tr.ChatResponseWebActionsSearchActive, tr.ChatResponseWebActionsSearchComplete},
+				"openPage":   {tr.ChatResponseWebActionsOpenPageIdle, tr.ChatResponseWebActionsOpenPageActive, tr.ChatResponseWebActionsOpenPageComplete},
+				"findInPage": {tr.ChatResponseWebActionsFindInPageIdle, tr.ChatResponseWebActionsFindInPageActive, tr.ChatResponseWebActionsFindInPageComplete},
+			}
+			phases, ok := labels[op]
+			if !ok {
+				phases = [3]func() string{tr.ChatResponseWebActionsUnknownIdle, tr.ChatResponseWebActionsUnknownActive, tr.ChatResponseWebActionsUnknownComplete}
+			}
+			phase := 0
+			switch status {
+			case "running":
+				phase = 1
+			case "done":
+				phase = 2
+			}
+			label = phases[phase]()
+			var queries []string
+			values, _ := web["queries"].([]any)
+			for _, v := range values {
+				if q := toolText(v); q != "" {
+					queries = append(queries, q)
+				}
+			}
+			target = toolText(web["url"], web["pattern"], strings.Join(queries, " · "), web["query"], target)
 		}
 		filePath, _ := item["path"].(string)
+		if len(changes) == 1 {
+			filePath = changes[0].path
+		}
 		if filePath == "" && action == "read" {
 			filePath = target
 		}
-		d.chatToolActionRow(ctx, view, activity.ID, activity.ID, 0, label, target, command, detail, count, exitLabel, action, status, hasExitCode, tree, last, after, filePath)
+		var extra func(*n.Context)
+		if len(changes) > 0 || action != "run" || p["itemType"] != "command" && kind != "commandExecution" {
+			extra = func(ctx *n.Context) { d.chatNonCommandDetails(ctx, view, activity, changes, detail) }
+		}
+		d.chatToolActionRow(ctx, view, activity.ID, activity.ID, 0, label, target, command, detail, count, exitLabel, action, status, hasExitCode, tree, last, after, filePath, extra)
 		return
 	}
 	for i, action := range actions {
@@ -212,7 +261,7 @@ func (d *desktop) chatToolRows(ctx *n.Context, view *chatView, activity c.ChatAc
 		if final {
 			spacing = after
 		}
-		d.chatToolActionRow(ctx, view, id, activity.ID, len(actions), chatToolActionLabel(tr, action.Type, status), target, command, detail, count, exitLabel, action.Type, status, hasExitCode, tree, last && final, spacing, chatActionPath(action))
+		d.chatToolActionRow(ctx, view, id, activity.ID, len(actions), chatToolActionLabel(tr, action.Type, status), target, command, detail, count, exitLabel, action.Type, status, hasExitCode, tree, last && final, spacing, chatActionPath(action), nil)
 	}
 }
 
@@ -240,7 +289,7 @@ func nonemptyToolParts(a, b string) []string {
 	return parts
 }
 
-func (d *desktop) chatToolActionRow(ctx *n.Context, view *chatView, id, activityID string, actions int, label, target, command, detail, count, exitLabel, action, status string, hasExitCode, tree, last bool, after float32, filePath string) {
+func (d *desktop) chatToolActionRow(ctx *n.Context, view *chatView, id, activityID string, actions int, label, target, command, detail, count, exitLabel, action, status string, hasExitCode, tree, last bool, after float32, filePath string, extra func(*n.Context)) {
 	t, tr := d.theme, d.tr
 	muted := t.Tokens.Color("muted-foreground")
 	open := view.expanded[id]
@@ -323,8 +372,12 @@ func (d *desktop) chatToolActionRow(ctx *n.Context, view *chatView, id, activity
 				tail()
 			})
 		}
-		t.AgentDisclosure(ctx, disclosure, open, func() {
+		t.AgentDisclosureWithOptions(ctx, disclosure, open, u.AgentDisclosureOptions{LazyMount: true}, func() {
 			n.Column(ctx).FillWidth().MinWidth(0).Gap(12).Padding(8, 0, 4, 28).Children(func() {
+				if extra != nil {
+					extra(ctx)
+					return
+				}
 				if command != "" {
 					d.chatToolCodeSection(ctx.Key("command"), tr.ToolDetailsCommand(), command, "", "")
 				}
@@ -373,8 +426,33 @@ func (d *desktop) chatToolCodeSection(ctx *n.Context, title, code, exitLabel, co
 				}
 			}
 		})
-		n.Scroll(ctx).MaxHeight(384).FillWidth().Padding(10, 12).Background(t.Tokens.Color("sunken")).Radius(8).Border(1, t.Tokens.Color("edge")).Children(func() {
-			n.Text(ctx, code).FillWidth().Font(t.CodeFont).FontSize(t.CodeFontSize).Selectable()
+		surface := t.Tokens.Color("sunken")
+		n.Scroll(ctx).MaxHeight(384).FillWidth().Padding(10, 12).Background(surface).Radius(8).Border(1, t.Tokens.Color("edge")).Children(func() {
+			filename := ""
+			switch {
+			case title == d.tr.ToolDetailsCommand():
+				filename = "command.sh"
+			case title == d.tr.ToolDetailsInput() || title == d.tr.ToolDetailsResult() || json.Valid([]byte(code)):
+				filename = "result.json"
+			}
+			if filename == "" {
+				n.Text(ctx, code).FillWidth().Font(t.CodeFont).FontSize(t.CodeFontSize).Selectable()
+				return
+			}
+			box := n.Box(ctx).FillWidth().MinWidth(0)
+			st := n.Local(box, "source", func() editor.State {
+				return editor.State{ReadOnly: true, FitContent: true, LineNumbers: editor.LineNumbersOff, NoFolding: true, NoActiveLine: true}
+			})
+			if st.Buffer == nil {
+				st.Buffer = editor.NewBuffer(code)
+				st.Buffer.SetLanguage(editorappearance.FileLanguage(filename))
+			} else if st.Buffer.String() != code {
+				st.Buffer.Set(code)
+				st.Buffer.SetLanguage(editorappearance.FileLanguage(filename))
+			}
+			st.Font, st.Theme, st.Label = n.Font{Family: t.CodeFont, Size: t.CodeFontSize}, d.fileEditorTheme(), title
+			st.Theme.Background = surface
+			box.Children(func() { editor.View(ctx, st).FillWidth().MinWidth(0) })
 		})
 	})
 }
@@ -434,7 +512,7 @@ func (d *desktop) chatToolGroup(ctx *n.Context, view *chatView, row chatTurnRow,
 		if !visible {
 			members = row.members
 		}
-		t.AgentDisclosure(ctx, disclosure, visible, func() {
+		t.AgentDisclosureWithOptions(ctx, disclosure, visible, u.AgentDisclosureOptions{LazyMount: true}, func() {
 			_, height := ctx.Size()
 			n.Scroll(ctx).MaxHeight(min(384, .4*height)).FillWidth().Children(func() {
 				for i, member := range members {
@@ -467,7 +545,7 @@ func (d *desktop) chatPathChip(ctx *n.Context, workspace, value string, director
 	display := chatPathDisplay(target)
 	group := n.Row(ctx).MinWidth(0).Gap(2).AlignItems(n.Center)
 	group.Children(func() {
-		chip := t.Button(ctx, u.ButtonOptions{Label: tr.ChatResponseOpenFilePath(display), Variant: u.ButtonGhost, Children: func() {
+		chip := t.Button(ctx, u.ButtonOptions{Label: tr.ChatResponseOpenFilePath(display), Disabled: directory, Variant: u.ButtonGhost, Children: func() {
 			n.Box(ctx).Size(16, 16).Shrink(0).Children(func() {
 				if directory {
 					n.Icon(ctx, icons.Get("Folder01Icon", false)).Size(16, 16)
@@ -478,7 +556,7 @@ func (d *desktop) chatPathChip(ctx *n.Context, workspace, value string, director
 			n.Text(ctx, display).SingleLine().MinWidth(0).Font(t.CodeFont).FontSize(t.UIFontSize)
 		}}).Height(24).MinWidth(0).Gap(4).Padding(2, 6).Radius(6).Justify(n.Start).Background(t.Tokens.Color("sunken"))
 		t.Tooltip(ctx, chip, target.full)
-		if chip.Clicked() {
+		if !directory && chip.Clicked() {
 			d.openChatPath(workspace, target)
 		}
 		copy := t.Button(ctx, u.ButtonOptions{Label: tr.ChatResponseCopyFilePath(target.full), Variant: u.ButtonGhost, Size: "icon-xs", Children: func() {

@@ -2,9 +2,12 @@ package runtime
 
 import (
 	"context"
+	"database/sql"
+	"encoding/json"
 	"errors"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/google/uuid"
+	"log"
 	"slices"
 )
 
@@ -21,57 +24,107 @@ func (service *ChatService) releaseExecution(id string, execution *chatExecution
 	}
 	service.resources.SetAgentActivity(execution.workspaceID, id, "idle")
 	if !service.closed {
-		service.dispatchQueuedLocked(id)
+		execution.mu.Lock()
+		stopped := !execution.stoppedAt.IsZero()
+		execution.mu.Unlock()
+		if execution.managedChild {
+			if err := service.notifyAgentParent(id, execution.logicalTurn); err != nil {
+				log.Printf("Chat agent completion: %v", err)
+			}
+		}
+		service.dispatchQueuedLocked(id, stopped)
 	}
 }
 
-func (service *ChatService) dispatchQueuedLocked(id string) {
+func (service *ChatService) dispatchQueuedLocked(id string, stopped bool) {
 	if service.live[id] != nil || service.closed {
 		return
 	}
 	var next *c.ChatSendInput
+	var paused bool
 	logical := uuid.NewString()
 	err := service.storage.mutateChat(id, func(thread *c.ChatThread, write *chatWrite) error {
 		queue := thread.MessageQueue
+		// A child can finish after its parent stops, even if nothing is queued yet.
+		if stopped && (queue == nil || !queue.Paused) {
+			if queue == nil {
+				queue = &c.ChatMessageQueue{Items: []c.ChatQueuedMessage{}}
+				thread.MessageQueue = queue
+			}
+			queue.Reason, queue.Paused, paused = "stopped", true, true
+			return nil
+		}
 		if queue == nil || queue.Paused || len(queue.Items) == 0 || thread.Status == "running" || thread.ArchivedAt != nil {
 			return nil
 		}
-		if thread.ProviderInstanceID == nil || thread.ModelID == nil {
-			queue.Paused = true
-			queue.Reason = "failed"
-			return nil
+		// A Provider can report success while its stop request is in flight.
+		reason := ""
+		switch {
+		case thread.ComposerBlock == "active-writer":
+			reason = "blocked"
+		case thread.ProviderInstanceID == nil || thread.ModelID == nil:
+			reason = "failed"
+		case thread.PendingPlanRequest != nil:
+			reason = "plan"
+		default:
+			binding, err := service.storage.resolveWorkspaceBindingLocked(thread.WorkspaceID)
+			if err != nil || binding.Host.Kind != "local" {
+				reason = "blocked"
+			}
 		}
-		if thread.PendingPlanRequest != nil {
-			queue.Paused = true
-			queue.Reason = "plan"
+		if reason != "" {
+			queue.Reason = reason
+			queue.Paused, paused = true, true
 			return nil
 		}
 		queued := queue.Items[0]
 		queue.Items = slices.Delete(queue.Items, 0, 1)
 		next = &c.ChatSendInput{ThreadID: id, CommandID: queued.CommandID, MessageID: queued.MessageID, Content: queued.Content, Document: queued.Document, CreatedAt: queued.CreatedAt, Source: "user"}
+		if queued.Source == "agent-notification" {
+			next.Source = queued.Source
+		}
+		// Older queues have only the item. Registered Composer submissions also
+		// own the untrimmed editor draft needed if Provider startup fails.
+		var raw []byte
+		err := service.storage.conn.QueryRowContext(context.Background(), `SELECT original_json FROM chat_composer_submissions WHERE thread_id=? AND command_id=? AND message_id=?`, id, queued.CommandID, queued.MessageID).Scan(&raw)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if len(raw) > 0 {
+			var original c.ChatSendInput
+			if err := json.Unmarshal(raw, &original); err != nil {
+				return err
+			}
+			next.ComposerDraft = original.ComposerDraft
+			if original.Source != "" {
+				next.Source = original.Source
+			}
+		}
 		for i := range thread.ComposerSubmissions {
 			if thread.ComposerSubmissions[i].CommandID == queued.CommandID {
 				thread.ComposerSubmissions[i].Status = "preparing"
 			}
 		}
+		thread.ConfigurationLocked = true
 		freezeChatTurnConfiguration(thread)
 		thread.Status = "running"
 		thread.ActiveTurnID = &logical
 		thread.LatestTurn = &c.ChatLatestTurn{TurnID: logical, State: "running", RequestedAt: chatNow()}
-		write.Messages = append(write.Messages, c.ChatMessage{ID: queued.MessageID, ThreadID: id, Ordinal: thread.NextOrdinal, Role: "user", Source: "user", Stream: "assistant", Content: queued.Content, Document: queued.Document, InteractionMode: thread.InteractionMode, Status: "pending", CreatedAt: queued.CreatedAt, UpdatedAt: chatNow()})
+		write.Messages = append(write.Messages, c.ChatMessage{ID: queued.MessageID, ThreadID: id, Ordinal: thread.NextOrdinal, LogicalTurnID: logical, Role: "user", Source: next.Source, Stream: "assistant", Content: queued.Content, Document: queued.Document, InteractionMode: thread.InteractionMode, Status: "pending", CreatedAt: queued.CreatedAt, UpdatedAt: chatNow()})
 		thread.NextOrdinal++
 		thread.MessageCount++
 		return nil
 	})
-	if err != nil || next == nil {
+	if err != nil || (next == nil && !paused) {
 		return
 	}
 	snapshot, err := service.publish(id)
-	if err != nil {
+	if err != nil || next == nil {
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	execution := &chatExecution{cancel: cancel, done: make(chan struct{}), logicalTurn: logical, input: *next, workspaceID: snapshot.Thread.WorkspaceID, providerInstanceID: *snapshot.Thread.ProviderInstanceID}
+	execution := &chatExecution{managedChild: snapshot.Thread.CreatedBy == "agent", cancel: cancel, done: make(chan struct{}), logicalTurn: logical, input: *next, workspaceID: snapshot.Thread.WorkspaceID, providerInstanceID: *snapshot.Thread.ProviderInstanceID}
+	_ = json.Unmarshal(snapshot.Thread.ProviderAccountID, &execution.providerAccountID)
 	service.live[id] = execution
 	service.navigationCompletions.Delete(id)
 	service.navigationLive.Store(id, true)
@@ -83,19 +136,20 @@ func (service *ChatService) dispatchQueuedLocked(id string) {
 }
 
 func (service *ChatService) queueAction(id, action, messageID string, revision *int64) (*c.ChatThreadSnapshot, error) {
-	if id == "" || action != "remove" && action != "edit" && action != "resume" {
+	queueControl := action == "pause" || action == "resume"
+	if id == "" || !queueControl && action != "remove" && action != "edit" {
 		return nil, errors.New("invalid Chat queue action")
 	}
-	if action != "resume" && messageID == "" || action == "edit" && revision == nil {
+	if !queueControl && messageID == "" || action == "edit" && revision == nil {
 		return nil, errors.New("queue message and draft revision required")
 	}
 	service.mu.Lock()
 	defer service.mu.Unlock()
 	err := service.storage.mutateChat(id, func(thread *c.ChatThread, write *chatWrite) error {
 		queue := thread.MessageQueue
-		if action == "resume" {
-			if queue != nil {
-				queue.Paused = false
+		if queueControl {
+			if queue != nil && len(queue.Items) > 0 && queue.Paused != (action == "pause") {
+				queue.Paused = action == "pause"
 				queue.Reason = ""
 				queue.Error = ""
 			}
@@ -110,7 +164,7 @@ func (service *ChatService) queueAction(id, action, messageID string, revision *
 		}
 		item := queue.Items[index]
 		if action == "edit" {
-			if thread.DraftRevision != *revision || hasChatDraftContent(thread.Draft, thread.DraftDocument) {
+			if thread.ComposerBlock != "" || thread.DraftRevision != *revision || hasChatDraftContent(thread.Draft, thread.DraftDocument) {
 				return sshPromptError("CHAT_DRAFT_BUSY", "Send or clear the current draft before editing a queued message.")
 			}
 			thread.Draft = item.Content
@@ -130,7 +184,7 @@ func (service *ChatService) queueAction(id, action, messageID string, revision *
 		return nil, err
 	}
 	if action == "resume" {
-		service.dispatchQueuedLocked(id)
+		service.dispatchQueuedLocked(id, false)
 	}
 	return service.publish(id)
 }

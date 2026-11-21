@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/JonZhang3/hearth/apps/desktop-native/internal/runtime/ownership"
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/runtime/providers"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/JonZhang3/hearth/internal/core"
@@ -160,7 +161,13 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) error {
 	if err != nil {
 		return err
 	}
-	defer closeWorkspace()
+	var firstWriter *ownership.Lock
+	defer func() {
+		closeWorkspace()
+		if firstWriter != nil {
+			_ = firstWriter.Close()
+		}
+	}()
 	call := func(method, path string, input, result any) error {
 		requestCtx, stop := context.WithTimeout(ctx, 20*time.Second)
 		defer stop()
@@ -177,6 +184,14 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) error {
 	}
 	if session == "" || strings.ContainsAny(session, "/\\?#%") {
 		return errors.New("Invalid OpenCode session identity")
+	}
+	// Resumed sessions are already locked by runTurn. Claim a newly created
+	// cursor before publishing it or sending anything to the Provider.
+	if p.resume == "" {
+		firstWriter, err = acquireChatCursorWriter(session, p.config)
+		if err != nil {
+			return err
+		}
 	}
 	if err = p.bind(session, session); err != nil {
 		return err
@@ -303,6 +318,7 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) error {
 	contentByPart := map[string]string{}
 	kindByPart := map[string]string{}
 	roles := map[string]string{}
+	childRoles := map[[2]string]string{}
 	userMessageID := ""
 	active := false
 	var data []string
@@ -330,6 +346,9 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) error {
 		}
 		if eventSession == "" {
 			eventSession = chatProviderString(message, "sessionID")
+		}
+		if err = p.openCodeAgent(session, eventSession, chatProviderString(event, "type"), props, message, part, childRoles); err != nil {
+			return err
 		}
 		if eventSession != session {
 			continue
@@ -407,7 +426,7 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) error {
 		case "todo.updated":
 			err = p.emit("opencode.todo.updated", map[string]any{"plan": props["todos"]}, "")
 		case "question.asked":
-			id := chatProviderString(props, "id")
+			id := chatProviderString(props, "id", "requestID")
 			rows, _ := props["questions"].([]any)
 			if id == "" || strings.ContainsAny(id, "/\\?#%") || len(rows) == 0 {
 				continue
@@ -416,7 +435,7 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) error {
 				results := make([][]string, 0, len(rows))
 				for i, row := range rows {
 					item, _ := row.(map[string]any)
-					key := chatProviderString(item, "id")
+					key := chatProviderString(item, "id", "questionId")
 					if key == "" {
 						key = fmt.Sprintf("question-%d", i+1)
 					}
@@ -425,6 +444,8 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) error {
 				_, err := request(call, "POST", "/question/"+id+"/reply", map[string]any{"answers": results}, nil)
 				return err
 			})
+		case "question.replied":
+			err = p.resolveRequest(chatProviderString(props, "requestID"), props["answers"])
 		case "question.rejected", "permission.replied":
 			err = p.expire(chatProviderString(props, "requestID"))
 		case "permission.asked":

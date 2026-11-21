@@ -1,0 +1,168 @@
+package runtime
+
+import (
+	"context"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"time"
+
+	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/google/uuid"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+type agentTool struct {
+	Name        string         `json:"name"`
+	Description string         `json:"description"`
+	Schema      map[string]any `json:"parameters"`
+	method      string
+}
+
+func agentTools() []agentTool {
+	var tools []agentTool
+	add := func(name, method, description string, fields ...string) {
+		props := map[string]any{}
+		for _, f := range fields {
+			props[f] = map[string]any{"type": "string", "minLength": 1}
+		}
+		schema := map[string]any{"type": "object", "additionalProperties": false, "properties": props}
+		if len(fields) > 0 {
+			schema["required"] = fields
+		}
+		tools = append(tools, agentTool{name, description, schema, method})
+	}
+	add("create_agent", "create", "Create an independent child agent for a focused task.", "title", "prompt")
+	add("send_agent_input", "prompt", "Send another task to a managed child agent.", "agent_id", "prompt")
+	add("list_agents", "list", "List this conversation's agents and their status.")
+	add("manage_agent", "action", "Cancel, detach or archive a managed child agent.", "agent_id", "action")
+	return tools
+}
+
+// Each listener belongs to one Chat execution. The provider cannot select the
+// parent, workspace, account or permissions by supplying tool arguments.
+func (s *ChatService) prepareAgentLaunch(ctx context.Context, cfg c.ProviderInstanceConfig, cwd string, env map[string]string, args []string, parent string) (mcpLaunch, error) {
+	launch, err := s.mcp.prepareLaunch(ctx, cfg, cwd, env, args)
+	if err != nil {
+		return launch, err
+	}
+	// An externally managed OpenCode server cannot inherit process-local tools.
+	if cfg.Kind == "opencode" && cfg.ServerURL != nil {
+		return launch, nil
+	}
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		launch.cleanup()
+		return launch, err
+	}
+	secret := uuid.NewString()
+	url := "http://" + listener.Addr().String() + "/mcp"
+	server := mcp.NewServer(&mcp.Implementation{Name: "hearth-agents", Version: "1"}, nil)
+	tools := agentTools()
+	for _, t := range tools {
+		server.AddTool(&mcp.Tool{Name: t.Name, Description: t.Description, InputSchema: t.Schema}, func(callCtx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			var fields struct {
+				Title, Prompt, Action string
+				AgentID               string `json:"agent_id"`
+			}
+			if err := json.Unmarshal(req.Params.Arguments, &fields); err != nil {
+				return nil, err
+			}
+			q, _ := json.Marshal(chatAgentRequest{ParentThreadID: parent, Title: fields.Title, Prompt: fields.Prompt, ThreadID: fields.AgentID, Action: fields.Action})
+			result, err := s.handleAgent(callCtx, c.Request{ID: uuid.NewString(), Method: "chat.agents." + t.method, Params: q})
+			if err != nil {
+				return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: err.Error()}}}, nil
+			}
+			data, err := json.Marshal(result)
+			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(data)}}}, err
+		})
+	}
+	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
+	h := &http.Server{ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 30 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/mcp" || r.Header.Get("Origin") != "" || subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+secret)) != 1 {
+			http.Error(w, "Unauthorized", http.StatusUnauthorized)
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+		handler.ServeHTTP(w, r)
+	})}
+	old := launch.cleanup
+	var dir string
+	launch.cleanup = func() {
+		if err := h.Close(); err != nil {
+			log.Printf("Close agent tool server: %v", err)
+		}
+		if err := listener.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+			log.Printf("Close agent tool listener: %v", err)
+		}
+		old()
+		if dir != "" {
+			if err := os.RemoveAll(dir); err != nil {
+				log.Printf("Remove agent tool directory: %v", err)
+			}
+		}
+	}
+	auth := map[string]string{"Authorization": "Bearer " + secret}
+	name := "hearth_agents_" + uuid.NewString()[:8]
+	switch cfg.Kind {
+	case "codex":
+		launch.codex = append(launch.codex, "mcp_servers."+name+"={url="+mcpJSON(url)+",http_headers={Authorization="+mcpJSON(auth["Authorization"])+"}}")
+	case "claude":
+		launch.arguments = append(launch.arguments, "--mcp-config", mcpJSON(map[string]any{"mcpServers": map[string]any{name: map[string]any{"type": "http", "url": url, "headers": auth}}}))
+	case "opencode":
+		config := map[string]any{}
+		if raw := env["OPENCODE_CONFIG_CONTENT"]; raw != "" {
+			err = json.Unmarshal([]byte(raw), &config)
+		}
+		if err == nil && config != nil {
+			servers, ok := config["mcp"].(map[string]any)
+			if !ok && config["mcp"] != nil {
+				err = errors.New("Invalid OpenCode MCP configuration")
+			} else {
+				if servers == nil {
+					servers = map[string]any{}
+				}
+				servers[name] = map[string]any{"type": "remote", "url": url, "headers": auth, "oauth": false, "enabled": true}
+				config["mcp"] = servers
+				env["OPENCODE_CONFIG_CONTENT"] = mcpJSON(config)
+			}
+		} else if err == nil {
+			err = errors.New("Invalid OpenCode configuration")
+		}
+	case "pi":
+		dir, err = os.MkdirTemp("", "hearth-chat-agents-*")
+		if err == nil {
+			path := filepath.Join(dir, "agents.mjs")
+			script := "const tools=" + mcpJSON(tools) + ";const url=" + mcpJSON(url) + ";const auth=" + mcpJSON(auth) + ";" + `
+export default function(pi) {
+ for (const tool of tools) pi.registerTool({...tool, label:tool.name,
+  async execute(id,args,signal) {
+   const res=await fetch(url,{method:"POST",signal,headers:{...auth,"Content-Type":"application/json","Accept":"application/json, text/event-stream"},body:JSON.stringify({jsonrpc:"2.0",id,method:"tools/call",params:{name:tool.name,arguments:args}})});
+   if (!res.ok) throw new Error("Agent request failed ("+res.status+")");
+   const msg=await res.json(); if(msg.error)throw new Error(msg.error.message);
+   if(msg.result.isError)throw new Error(msg.result.content[0].text);
+   return {content:msg.result.content,details:{}};
+  }});
+}`
+			err = os.WriteFile(path, []byte(script), 0600)
+			launch.arguments = append(launch.arguments, "--extension", path)
+		}
+	default:
+		err = errors.New("Unsupported Chat Provider")
+	}
+	if err != nil {
+		launch.cleanup()
+		return launch, err
+	}
+	go func() {
+		if err := h.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) && !errors.Is(err, net.ErrClosed) {
+			log.Printf("Serve agent tools: %v", err)
+		}
+	}()
+	return launch, nil
+}

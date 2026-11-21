@@ -7,6 +7,7 @@ import (
 
 	md "github.com/JonZhang3/hearth/apps/desktop-native/internal/markdown"
 	"github.com/JonZhang3/hearth/internal/core"
+	"github.com/egoist/mygo"
 	n "github.com/egoist/mygo/ui"
 	"github.com/yuin/goldmark/v2/ast"
 )
@@ -22,10 +23,13 @@ const (
 // chatMarkdownPart shares an immutable Goldmark document with later snapshots.
 // stop is exclusive because the last block of an older snapshot may be stale.
 type chatMarkdownPart struct {
-	doc         *md.Document
-	first, stop ast.Node
-	offset      int
-	utf16Offset int
+	doc              *md.Document
+	first, stop      ast.Node
+	offset           int
+	utf16Offset      int
+	html             map[ast.Node]*chatHTMLFragment
+	reviews          map[ast.Node][]chatReviewComment
+	unfinishedReview ast.Node
 }
 
 type chatMarkdownContent struct {
@@ -46,7 +50,7 @@ func parseChatMarkdownContent(parser *md.Parser, source string, prior *chatMarkd
 	if prior != nil && prior.source == source {
 		return prior, nil
 	}
-	if streaming && prior != nil && prior.safeAppend && len(source) <= 4*1024*1024 &&
+	if streaming && !strings.Contains(source, reviewPrefix) && prior != nil && prior.safeAppend && len(source) <= 4*1024*1024 &&
 		len(prior.parts) > 0 && len(prior.parts) < chatMarkdownPartLimit &&
 		strings.HasPrefix(source, prior.source) && safeMarkdownAppend(source[len(prior.source):]) {
 		tail := prior.parts[len(prior.parts)-1]
@@ -69,10 +73,12 @@ func parseChatMarkdownContent(parser *md.Parser, source string, prior *chatMarkd
 				tail.stop = stop
 				parts = append(parts, tail)
 			}
-			parts = append(parts, chatMarkdownPart{
+			next := chatMarkdownPart{
 				doc: doc, first: doc.Root.FirstChild(), offset: offset,
 				utf16Offset: tail.utf16Offset + core.UTF16Length(tail.doc.Source[:cut]),
-			})
+			}
+			next.prepareHTML()
+			parts = append(parts, next)
 			return &chatMarkdownContent{source: source, parts: parts, safeAppend: true}, nil
 		}
 	}
@@ -80,14 +86,16 @@ func parseChatMarkdownContent(parser *md.Parser, source string, prior *chatMarkd
 	if err != nil {
 		return nil, err
 	}
-	return &chatMarkdownContent{source: source, safeAppend: safeMarkdownAppend(source),
-		parts: []chatMarkdownPart{{doc: doc, first: doc.Root.FirstChild()}}}, nil
+	part := chatMarkdownPart{doc: doc, first: doc.Root.FirstChild()}
+	part.prepareHTML()
+	part.prepareReviews()
+	return &chatMarkdownContent{source: source, safeAppend: safeMarkdownAppend(source), parts: []chatMarkdownPart{part}}, nil
 }
 
 func safeMarkdownAppend(source string) bool {
 	// A definition can resolve arbitrarily earlier links or footnotes. A BOM
 	// or CR also requires the complete document's original source coordinates.
-	return strings.IndexByte(source, '[') < 0 && strings.IndexByte(source, '\r') < 0 &&
+	return strings.IndexByte(source, '<') < 0 && strings.IndexByte(source, '[') < 0 && strings.IndexByte(source, '\r') < 0 &&
 		!strings.Contains(source, "\ufeff")
 }
 
@@ -154,6 +162,61 @@ func (view *chatView) markChatMarkdownViewport(first, last int) {
 	}
 }
 
+// Prepare nearby completed replies before the list asks to measure them. The
+// visible renderer still owns streaming, media, selection and pending parses.
+func (d *desktop) prepareNearbyReplies(view *chatView, rows []chatTurnRow, historyRows int) {
+	w := view.markdownWindow
+	if view.markdownPreparing || !w.valid {
+		return
+	}
+	type reply struct {
+		id, text string
+		chatMarkdownNearby
+	}
+	var pending []reply
+	for distance := 1; distance <= chatMarkdownNearbyRows; distance++ {
+		for _, row := range [...]int{w.first - distance, w.last + distance} {
+			index := row - 1 - historyRows
+			if index < 0 || index >= len(rows) || rows[index].kind != "" {
+				continue
+			}
+			msg := rows[index].entry.message
+			if msg == nil || msg.Role != "assistant" || msg.ProposedPlan || msg.Stream == "reasoning" || msg.Status != "done" || msg.Content == "" ||
+				len(msg.Content)+len(msg.Document) > chatMarkdownNearbyBytes/chatMarkdownNearbyLimit || view.markdown[msg.ID] != nil || view.markdownNearby[msg.ID].content != nil {
+				continue
+			}
+			pending = append(pending, reply{msg.ID, msg.Content, chatMarkdownNearby{row: row, document: msg.Document}})
+		}
+	}
+	if len(pending) == 0 {
+		return
+	}
+	view.markdownPreparing = true
+	snapshot, page := view.snapshot, view.history.page
+	go func() {
+		for i := range pending {
+			r := &pending[i]
+			if content, err := parseChatMarkdownContent(&d.chat.parser, r.text, nil, false); err == nil {
+				r.content = content
+				r.references = markdownReferences(r.text, r.document)
+			}
+		}
+		mygo.RunOnMain(func() {
+			view.markdownPreparing = false
+			if view.snapshot != snapshot || view.history.page != page {
+				return
+			}
+			now := time.Now()
+			for _, r := range pending {
+				if r.content != nil && view.markdownWindow.near(r.row) && view.markdown[r.id] == nil && view.markdownNearby[r.id].content == nil {
+					r.seen = now
+					view.rememberNearbyMarkdown(r.id, r.chatMarkdownNearby)
+				}
+			}
+		})
+	}()
+}
+
 func (view *chatView) chatMarkdownState(id string, now time.Time) *chatMarkdownState {
 	if view.markdown == nil {
 		view.markdown = make(map[string]*chatMarkdownState)
@@ -198,7 +261,9 @@ func (view *chatView) releaseChatMarkdown(id string, state *chatMarkdownState) {
 	}
 	delete(view.markdown, id)
 	if state.content != nil && state.failure == nil && view.markdownWindow.near(state.row) {
-		view.rememberNearbyMarkdown(id, state)
+		view.rememberNearbyMarkdown(id, chatMarkdownNearby{
+			content: state.content, document: state.parsedDocument, references: state.references, row: state.row, seen: state.lastSeen,
+		})
 	}
 	state.disposed, state.content = true, nil
 	if state.media != nil {
@@ -242,9 +307,9 @@ func (view *chatView) unmountChatMarkdown(id string, state *chatMarkdownState, f
 	}
 }
 
-func (view *chatView) rememberNearbyMarkdown(id string, state *chatMarkdownState) {
-	weight := len(state.content.source) + cap(state.parsedDocument)
-	for _, part := range state.content.parts {
+func (view *chatView) rememberNearbyMarkdown(id string, entry chatMarkdownNearby) {
+	weight := len(entry.content.source) + cap(entry.document)
+	for _, part := range entry.content.parts {
 		// A saved part may still hold an older speculative suffix, plus
 		// Goldmark's normalized bytes. Charge both retained backings.
 		weight += len(part.doc.Source) + cap(part.doc.Bytes)
@@ -270,10 +335,8 @@ func (view *chatView) rememberNearbyMarkdown(id string, state *chatMarkdownState
 		cost -= oldest.weight
 		delete(view.markdownNearby, oldestID)
 	}
-	view.markdownNearby[id] = chatMarkdownNearby{
-		content: state.content, document: state.parsedDocument, references: state.references,
-		seen: state.lastSeen, row: state.row, weight: weight,
-	}
+	entry.weight = weight
+	view.markdownNearby[id] = entry
 }
 
 func (view *chatView) clearChatMarkdown() {

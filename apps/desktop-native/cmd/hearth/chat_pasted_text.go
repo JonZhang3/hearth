@@ -147,8 +147,10 @@ func (d *desktop) pastedTextEditor(ctx *n.Context, tab *c.PastedTextTab) {
 		d.loadChat(tab.ThreadID, view)
 	}
 	if view.snapshot == nil {
-		if view.failure != nil {
-			d.theme.FieldError(ctx, d.tr.UserError(view.failure, "userErrors.chat"))
+		if view.loadFailed && !view.loading {
+			if d.theme.Button(ctx, u.ButtonOptions{Label: d.tr.ChatRetryEarlier(), Variant: u.ButtonGhost}).Clicked() {
+				d.loadChat(tab.ThreadID, view)
+			}
 		} else {
 			d.theme.Spinner(ctx, d.tr.ChatLoading())
 		}

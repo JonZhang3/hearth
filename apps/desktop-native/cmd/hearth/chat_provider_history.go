@@ -27,6 +27,7 @@ type nativeProviderHistoryDialog struct {
 	preview                              *c.ProviderHistoryPreview
 	err, previewErr                      error
 	cancelList, cancelPreview            context.CancelFunc
+	listRequest, previewRequest          context.Context
 }
 
 func (d *desktop) canBrowseProviderHistory(session *c.WorkspaceSession) bool {
@@ -49,13 +50,12 @@ func (d *desktop) openProviderHistory(group string) {
 		return
 	}
 	state := &d.providerHistoryDialog
-	d.cancelProviderHistoryReads()
 	state.open, state.loading, state.previewing = true, false, false
 	state.workspace, state.group = d.data.Session.WorkspaceID, group
 	state.query, state.filter = "", "all"
 	state.focusSearch = true
-	state.previews = make(map[string]c.ProviderHistoryPreview)
-	state.list, state.preview, state.selected = c.ProviderHistoryList{}, nil, nil
+	d.loadChatCatalog()
+	state.list = c.ProviderHistoryList{}
 	state.err, state.previewErr = nil, nil
 	d.loadProviderHistoryList()
 }
@@ -64,28 +64,32 @@ func (d *desktop) cancelProviderHistoryReads() {
 	state := &d.providerHistoryDialog
 	if state.cancelList != nil {
 		state.cancelList()
-		state.cancelList = nil
+		state.cancelList, state.listRequest = nil, nil
 	}
 	if state.cancelPreview != nil {
 		state.cancelPreview()
-		state.cancelPreview = nil
+		state.cancelPreview, state.previewRequest = nil, nil
 	}
 }
 
 func (d *desktop) loadProviderHistoryList() {
 	state := &d.providerHistoryDialog
+	d.cancelProviderHistoryReads()
+	state.selected, state.preview, state.previewErr, state.previewing = nil, nil, nil, false
+	state.previews = make(map[string]c.ProviderHistoryPreview)
 	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
-	state.cancelList = cancel
+	state.cancelList, state.listRequest = cancel, ctx
 	state.loading, state.err = true, nil
 	input := c.ProviderHistoryRequest{WorkspaceID: state.workspace}
 	go func() {
 		var result c.ProviderHistoryList
 		err := d.client.Request(ctx, "chat.providerHistory.list", input, &result)
 		mygo.RunOnMain(func() {
-			if ctx.Err() == context.Canceled {
+			if state.listRequest != ctx || !state.open {
 				return
 			}
 			cancel()
+			state.cancelList, state.listRequest = nil, nil
 			state.loading, state.err = false, err
 			if err == nil {
 				result.Sessions = slices.DeleteFunc(result.Sessions, func(row c.ProviderHistorySession) bool {
@@ -96,27 +100,7 @@ func (d *desktop) loadProviderHistoryList() {
 				}) {
 					state.filter = "all"
 				}
-				state.previews = make(map[string]c.ProviderHistoryPreview)
 				state.list = result
-				if state.selected != nil {
-					var current *c.ProviderHistorySession
-					for _, row := range result.Sessions {
-						if row.SessionKey == state.selected.SessionKey && row.ProviderInstanceID == state.selected.ProviderInstanceID {
-							current = &row
-							break
-						}
-					}
-					state.selected = current
-					if current == nil {
-						if state.cancelPreview != nil {
-							state.cancelPreview()
-							state.cancelPreview = nil
-						}
-						state.preview, state.previewErr, state.previewing = nil, nil, false
-					} else {
-						d.loadProviderHistoryPreview(*current)
-					}
-				}
 			}
 			d.window.Invalidate()
 		})
@@ -133,6 +117,7 @@ func (d *desktop) toggleProviderHistoryPreview(row c.ProviderHistorySession) {
 	if state.selected != nil && providerHistoryUIKey(*state.selected) == key {
 		if state.cancelPreview != nil {
 			state.cancelPreview()
+			state.cancelPreview, state.previewRequest = nil, nil
 		}
 		state.selected, state.preview, state.previewErr = nil, nil, nil
 		state.previewing = false
@@ -141,6 +126,7 @@ func (d *desktop) toggleProviderHistoryPreview(row c.ProviderHistorySession) {
 	if cached, ok := state.previews[key]; ok {
 		if state.cancelPreview != nil {
 			state.cancelPreview()
+			state.cancelPreview, state.previewRequest = nil, nil
 		}
 		state.selected, state.preview, state.previewErr = &row, &cached, nil
 		state.previewing = false
@@ -155,7 +141,7 @@ func (d *desktop) loadProviderHistoryPreview(row c.ProviderHistorySession) {
 		state.cancelPreview()
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	state.cancelPreview = cancel
+	state.cancelPreview, state.previewRequest = cancel, ctx
 	state.selected, state.preview = &row, nil
 	state.previewing, state.previewErr = true, nil
 	input := c.ProviderHistoryRequest{WorkspaceID: state.workspace, ProviderInstanceID: row.ProviderInstanceID, SessionKey: row.SessionKey}
@@ -163,10 +149,11 @@ func (d *desktop) loadProviderHistoryPreview(row c.ProviderHistorySession) {
 		var result c.ProviderHistoryPreview
 		err := d.client.Request(ctx, "chat.providerHistory.preview", input, &result)
 		mygo.RunOnMain(func() {
-			if ctx.Err() == context.Canceled {
+			if state.previewRequest != ctx || !state.open {
 				return
 			}
 			cancel()
+			state.cancelPreview, state.previewRequest = nil, nil
 			state.previewing, state.previewErr = false, err
 			if err == nil {
 				state.preview = &result
@@ -281,13 +268,24 @@ func (d *desktop) providerHistoryRows(ctx *n.Context, state *nativeProviderHisto
 			if state.filter != "all" && row.ProviderInstanceID != state.filter {
 				continue
 			}
-			if query != "" && !strings.Contains(strings.ToLower(row.Title+" "+row.ProviderName+" "+row.ModelID), query) {
+			modelID := row.ModelID
+			if preview := state.previews[providerHistoryUIKey(row)]; preview.ModelID != "" {
+				modelID = preview.ModelID
+			}
+			modelName := modelID
+			if modelID != "" {
+				_, model := selectedChatModel(d.chat.catalog, c.ChatThreadConfigurationInput{ProviderInstanceID: row.ProviderInstanceID, ModelID: modelID})
+				if model != nil && model.Name != "" {
+					modelName = model.Name
+				}
+			}
+			if query != "" && !strings.Contains(strings.ToLower(row.Title+" "+row.ProviderName+" "+modelName+" "+modelID), query) {
 				continue
 			}
 			if count > 0 {
 				n.Box(ctx.Key(providerHistoryUIKey(row) + "-separator")).FillWidth().Height(1).Background(t.Tokens.Color("edge")).AccessHidden(true)
 			}
-			d.providerHistoryRow(ctx.Key(providerHistoryUIKey(row)), state, row)
+			d.providerHistoryRow(ctx.Key(providerHistoryUIKey(row)), state, row, modelName, modelID)
 			count++
 		}
 		if count == 0 {
@@ -323,16 +321,13 @@ func (d *desktop) providerHistoryListStatus(ctx *n.Context, label string, loadin
 	})
 }
 
-func (d *desktop) providerHistoryRow(ctx *n.Context, state *nativeProviderHistoryDialog, row c.ProviderHistorySession) {
+func (d *desktop) providerHistoryRow(ctx *n.Context, state *nativeProviderHistoryDialog, row c.ProviderHistorySession, modelName, modelID string) {
 	t, tr := d.theme, d.tr
 	key := providerHistoryUIKey(row)
 	expanded := state.selected != nil && providerHistoryUIKey(*state.selected) == key
-	count, model := row.MessageCount, row.ModelID
+	count := row.MessageCount
 	if preview, ok := state.previews[key]; ok {
 		count = &preview.MessageCount
-		if preview.ModelID != "" {
-			model = preview.ModelID
-		}
 	}
 	n.Column(ctx).FillWidth().MinWidth(0).Children(func() {
 		frame := n.Row(ctx).FillWidth().MinWidth(0).Margin(4, 0).AlignItems(n.Center).Radius(8)
@@ -360,9 +355,9 @@ func (d *desktop) providerHistoryRow(ctx *n.Context, state *nativeProviderHistor
 							detail("·").AccessHidden(true)
 							t.Tooltip(ctx, detail(d.sidebarChatRelativeTime(stamp, ctx.Now())).Shrink(0), stamp.Local().Format("2006-01-02 15:04:05"))
 						}
-						if model != "" {
+						if modelID != "" {
 							detail("·").AccessHidden(true)
-							t.Tooltip(ctx, detail(model), model)
+							t.Tooltip(ctx, detail(modelName), modelID)
 						}
 					})
 				})

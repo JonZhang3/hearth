@@ -18,26 +18,10 @@ import (
 	u "github.com/JonZhang3/hearth/apps/desktop-native/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/i18n"
 	n "github.com/egoist/mygo/ui"
 	"github.com/google/uuid"
 )
-
-func (d *desktop) chatComposerStatusDialog(ctx *n.Context, view *chatView) {
-	state, t, tr := &view.composerMenu, d.theme, d.tr
-	t.DialogContent(ctx, &state.statusDialog, &state.statusOpen, u.DialogOptions{
-		Title: tr.ChatComposerStatus(), CloseLabel: tr.ChatComposerClose(),
-	}, func(n.Element) {
-		t.DialogTitle(ctx, tr.ChatComposerStatus())
-		n.Row(ctx).FillWidth().Gap(12).Children(func() {
-			n.Text(ctx, tr.ChatComposerThreadId()).Grow(1).TextColor(t.Tokens.Color("muted-foreground"))
-			n.Text(ctx, view.snapshot.Thread.ID).SingleLine().MaxWidthPercent(60).Font(t.UIMonospaceFont).FontSize(t.UIFontSize - 2).Selectable()
-		})
-		var usage composerUsage
-		if json.Unmarshal(view.snapshot.Thread.Usage, &usage) == nil {
-			d.chatUsageDetails(ctx, usage)
-		}
-	})
-}
 
 type composerUsage struct {
 	ModelID                                     string
@@ -72,14 +56,22 @@ func (d *desktop) chatUsageDetails(ctx *n.Context, usage composerUsage) {
 		})
 	}
 	value := formatChatTokens(*usage.UsedTokens)
-	if usage.MaxTokens != nil && *usage.MaxTokens > 0 {
-		value += fmt.Sprintf(" / %s · %.0f%%", formatChatTokens(*usage.MaxTokens), 100*float64(*usage.UsedTokens)/float64(*usage.MaxTokens))
+	hasLimit := usage.MaxTokens != nil && *usage.MaxTokens > 0
+	var percentage float64
+	if hasLimit {
+		percentage = float64(*usage.UsedTokens) / float64(*usage.MaxTokens) * 100
+		value += fmt.Sprintf(" / %s · %.0f%%", formatChatTokens(*usage.MaxTokens), math.Round(percentage))
 	}
 	row(tr.ChatResponseContextWindow(), value)
-	if usage.MaxTokens != nil && *usage.MaxTokens > 0 {
-		width := min(100, max(0, 100*float32(*usage.UsedTokens)/float32(*usage.MaxTokens)))
-		n.Box(ctx).FillWidth().Height(6).Radius(999).Clip().Background(t.Tokens.Color("sunken")).Children(func() {
-			n.Box(ctx).WidthPercent(width).FillHeight().Radius(999).Background(t.Tokens.Color("context-fill"))
+	if hasLimit {
+		bounded := min(100, max(0, percentage))
+		track := "sunken"
+		if t.Tokens.Dark {
+			track = "muted"
+		}
+		n.Box(ctx).Role(n.RoleProgress).Label(tr.ChatComposerContext()).Range(0, 100, math.Round(bounded)).
+			FillWidth().Height(6).Radius(999).Clip().Background(t.Tokens.Color(track)).Children(func() {
+			n.Box(ctx).WidthPercent(float32(bounded)).FillHeight().Radius(999).Background(t.Tokens.Color("context-fill"))
 		})
 	}
 	if usage.TotalProcessedTokens != nil {
@@ -93,13 +85,9 @@ func (d *desktop) chatContextMeter(ctx *n.Context, view *chatView, interactive b
 	if json.Unmarshal(thread.Usage, &usage) != nil || usage.UsedTokens == nil || usage.ModelID != "" && (thread.ModelID == nil || *thread.ModelID != usage.ModelID) {
 		return
 	}
-	entry, model := selectedChatModel(d.chatCatalogEntries(view), chatConfigurationInput(view))
-	if usage.MaxTokens == nil && model != nil && model.ContextWindowTokens != nil && *model.ContextWindowTokens > 0 {
-		maxTokens := int64(*model.ContextWindowTokens)
-		usage.MaxTokens = &maxTokens
-	}
+	entry, _ := selectedChatModel(d.chatCatalogEntries(view), chatConfigurationInput(view))
 	t, tr := d.theme, d.tr
-	label := fmt.Sprintf("%s: %d", tr.ChatComposerContext(), *usage.UsedTokens)
+	label := tr.ChatComposerContext() + ": " + i18n.FormatNumber(tr.Locale, *usage.UsedTokens, i18n.NumberOptions{})
 	fraction := float32(0)
 	if usage.MaxTokens != nil && *usage.MaxTokens > 0 {
 		fraction = max(0, min(1, float32(*usage.UsedTokens)/float32(*usage.MaxTokens)))
@@ -239,12 +227,12 @@ func (d *desktop) finishComposerImport(view *chatView, thread c.ChatThread, comm
 	}
 	defer d.window.Invalidate()
 	if err != nil {
-		view.failure = err
+		d.showChatError(err)
 		return
 	}
 	if commit {
 		if !mergeComposerAttachments(view, imported) {
-			view.failure = errors.New(d.tr.ChatComposerImageLimit())
+			d.toasts.Show(u.ToastWarning, d.tr.ChatComposerImageLimit(), u.ToastOptions{})
 			return
 		}
 		d.flushChat(view)
@@ -360,7 +348,7 @@ func (d *desktop) compactComposerChat(view *chatView) {
 			if err == nil {
 				d.acceptChat(view, &snapshot)
 			} else {
-				view.failure = err
+				d.showChatError(err)
 			}
 			d.window.Invalidate()
 		})

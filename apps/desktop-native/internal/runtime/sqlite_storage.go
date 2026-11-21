@@ -121,6 +121,11 @@ func OpenSQLiteStorage(path string) (_ *SQLiteStorage, openErr error) {
 		err = s.installSchema(sqliteSchemaV1)
 	}
 	if err == nil {
+		// Earlier user forks of managed threads inherited their source's owner.
+		_, err = s.conn.ExecContext(ctx, `UPDATE chat_threads SET snapshot_json=json_set(snapshot_json,'$.createdBy','user')
+			WHERE json_extract(snapshot_json,'$.createdBy')='agent' AND length(json_extract(snapshot_json,'$.branchRequestKey'))>0`)
+	}
+	if err == nil {
 		// Open-tab filtering remains connection-local.
 		_, err = s.conn.ExecContext(ctx, "CREATE TEMP TABLE IF NOT EXISTS chat_navigation_open (thread_id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL); CREATE INDEX IF NOT EXISTS temp.chat_navigation_open_workspace ON chat_navigation_open(workspace_id);")
 	}
@@ -395,6 +400,8 @@ func (s *SQLiteStorage) SaveWorkspaceSessions(sessions []*c.WorkspaceSession) er
 func (s *SQLiteStorage) pruneClosedEmptyChatThreads(workspaceID string) error {
 	_, err := s.conn.ExecContext(context.Background(), `DELETE FROM chat_threads
  WHERE workspace_id = ? AND json_extract(snapshot_json, '$.messageCount') = 0
+ AND COALESCE(json_extract(snapshot_json, '$.createdBy'), 'user') <> 'agent'
+ AND NOT EXISTS (SELECT 1 FROM chat_threads child WHERE json_extract(child.snapshot_json,'$.parentThreadId')=chat_threads.thread_id AND json_extract(child.snapshot_json,'$.createdBy')='agent')
  AND COALESCE(json_extract(snapshot_json, '$.draft'), '') = ''
  AND COALESCE(json_array_length(snapshot_json, '$.draftDocument.pastedTexts'), 0) = 0
  AND json_extract(snapshot_json, '$.archivedAt') IS NULL

@@ -126,8 +126,12 @@ func scanHistoryFile(ctx context.Context, path, cwd string, config c.ProviderIns
 		return result, errors.New("Provider transcript changed during discovery.")
 	}
 	scanner := bufio.NewScanner(io.LimitReader(file, (128<<20)+1))
-	scanner.Buffer(make([]byte, 4096), 8<<20)
+	// A valid image can occupy over 13 MiB after base64 encoding.
+	scanner.Buffer(make([]byte, 4096), 128<<20)
 	var records []map[string]any
+	claudeParents := map[string]string{}
+	claudeChildren := map[string]string{}
+	claudeForked := false
 	var visible, model, id, title, created string
 	timestamp := info.ModTime().UTC().Format("2006-01-02T15:04:05.000Z")
 	owned := false
@@ -142,7 +146,7 @@ func scanHistoryFile(ctx context.Context, path, cwd string, config c.ProviderIns
 		kind := chatProviderString(row, "type")
 		stamp := historyTime(row["timestamp"], timestamp)
 		if config.Kind == "pi" && kind == "session" {
-			if row["parentSession"] != nil || row["parentSessionPath"] != nil || !sameHistoryPath(chatProviderString(row, "cwd"), cwd) {
+			if metadataOnly && (row["parentSession"] != nil || row["parentSessionPath"] != nil) || !sameHistoryPath(chatProviderString(row, "cwd"), cwd) {
 				return result, nil
 			}
 			id = chatProviderString(row, "id")
@@ -151,6 +155,19 @@ func scanHistoryFile(ctx context.Context, path, cwd string, config c.ProviderIns
 		if config.Kind == "claude" {
 			if kind == "custom-title" {
 				title = chatProviderString(row, "customTitle")
+			}
+			// Progress entries can connect two visible messages on the selected branch.
+			if !metadataOnly && row["isSidechain"] != true && chatProviderString(row, "sessionId") == strings.TrimSuffix(filepath.Base(path), ".jsonl") {
+				if uuid := chatProviderString(row, "uuid"); uuid != "" {
+					parent := chatProviderString(row, "parentUuid")
+					claudeParents[uuid] = parent
+					if parent != "" {
+						if child := claudeChildren[parent]; child != "" && child != uuid {
+							claudeForked = true
+						}
+						claudeChildren[parent] = uuid
+					}
+				}
 			}
 			if kind != "user" && kind != "assistant" {
 				continue
@@ -210,7 +227,21 @@ func scanHistoryFile(ctx context.Context, path, cwd string, config c.ProviderIns
 		return result, nil
 	}
 	if config.Kind == "pi" {
-		records = piHistoryBranch(records, "")
+		records = piHistoryBranch(records)
+		result.session.ModelID = ""
+	} else if claudeForked && len(records) > 0 {
+		leaf := chatProviderString(records[len(records)-1], "uuid")
+		active := map[string]bool{}
+		for leaf != "" {
+			parent, known := claudeParents[leaf]
+			if active[leaf] || !known {
+				return result, errors.New("Claude history branch is incomplete.")
+			}
+			active[leaf] = true
+			leaf = parent
+		}
+		records = slices.DeleteFunc(records, func(row map[string]any) bool { return !active[chatProviderString(row, "uuid")] })
+		result.session.ModelID = ""
 	}
 	planTools := map[string]bool{}
 	if config.Kind == "claude" {
@@ -236,16 +267,37 @@ func scanHistoryFile(ctx context.Context, path, cwd string, config c.ProviderIns
 			item = historyItemID(row, i)
 		}
 		stamp := historyTime(row["timestamp"], created)
+		if config.Kind == "pi" && kind == "model_change" {
+			if provider, model := chatProviderString(row, "provider"), chatProviderString(row, "modelId"); provider != "" && model != "" {
+				result.session.ModelID = provider + "/" + model
+			}
+			continue
+		}
+		if kind == "branch_summary" {
+			result.activity("status", item, turn, stamp, "resolved", map[string]any{"type": kind})
+			a := &result.activities[len(result.activities)-1]
+			a.Title, a.Detail = "Branch summary", historyText(row)
+			continue
+		}
 		if kind == "compaction" {
 			result.activity("compaction", item, turn, stamp, "done", map[string]any{"trigger": "auto"})
+			result.activities[len(result.activities)-1].Detail = historyText(row)
 			continue
 		}
 		role := chatProviderString(message, "role")
-		if role == "user" || turn == "" {
+		if role == "assistant" {
+			if model := chatProviderString(message, "model"); model != "" {
+				if provider := chatProviderString(message, "provider"); config.Kind == "pi" && provider != "" {
+					model = provider + "/" + model
+				}
+				result.session.ModelID = model
+			}
+		}
+		if turn == "" || role == "user" && !claudeToolResultOnly(message["content"]) {
 			turn = item
 		}
 		if role == "toolResult" {
-			result.activity("tool_result", item, turn, stamp, "done", map[string]any{"item": message})
+			result.historyTool(message, item, turn, stamp)
 			continue
 		}
 		if role == "assistant" || role == "user" {
@@ -280,7 +332,7 @@ func scanHistoryFile(ctx context.Context, path, cwd string, config c.ProviderIns
 
 // Pi writes branch entries chronologically. Only the ancestry of its active
 // leaf belongs to the conversation that --session will resume.
-func piHistoryBranch(rows []map[string]any, selectedLeaf string) []map[string]any {
+func piHistoryBranch(rows []map[string]any) []map[string]any {
 	byID := map[string]map[string]any{}
 	var leaf string
 	for _, row := range rows {
@@ -289,9 +341,6 @@ func piHistoryBranch(rows []map[string]any, selectedLeaf string) []map[string]an
 			continue
 		}
 		byID[id], leaf = row, id
-	}
-	if selectedLeaf != "" {
-		leaf = selectedLeaf
 	}
 	var branch []map[string]any
 	for leaf != "" {
@@ -305,4 +354,10 @@ func piHistoryBranch(rows []map[string]any, selectedLeaf string) []map[string]an
 	}
 	slices.Reverse(branch)
 	return branch
+}
+
+// Claude wraps tool receipts in user envelopes even though the same turn continues.
+func claudeToolResultOnly(content any) bool {
+	parts := historyBlocks(content)
+	return len(parts) > 0 && !slices.ContainsFunc(parts, func(p map[string]any) bool { return p["type"] != "tool_result" })
 }

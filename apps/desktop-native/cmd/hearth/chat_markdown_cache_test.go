@@ -187,3 +187,26 @@ func BenchmarkChatMarkdownHistory(b *testing.B) {
 		}
 	}
 }
+
+// Only a standalone finding may offer file navigation. Quoted examples and
+// ambiguous destinations must remain part of the message text.
+func TestChatReviewNavigationKeepsTheReportedLocation(t *testing.T) {
+	const finding = `::code-comment{title="[P1] Keep the location" body="Read the \"source\"." file="dir/a b.go" start=88 end=90 priority=1}`
+	source := strings.Join([]string{finding, finding, "", "```", finding, "```", "", strings.Replace(finding, "start=88", "start=88 start=99", 1)}, "\n")
+	var parser md.Parser
+	content, err := parseChatMarkdownContent(&parser, source, nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	part := content.parts[0]
+	group := part.reviews[part.first]
+	if len(part.reviews) != 1 || len(group) != 2 {
+		t.Fatalf("unexpected navigable findings: %+v", part.reviews)
+	}
+	want := chatReviewComment{title: "Keep the location", body: `Read the "source".`, file: "dir/a b.go", start: 88, end: 90, priority: "P1"}
+	for _, c := range group {
+		if c != want {
+			t.Fatalf("navigation or text changed: %+v", c)
+		}
+	}
+}

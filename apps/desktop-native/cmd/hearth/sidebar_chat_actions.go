@@ -153,6 +153,9 @@ func (d *desktop) runSidebarChatAction(item c.WorkspaceAgentSummary, action, tit
 				}
 				d.invalidateSidebarHistory(item.WorkspaceID)
 				if action == "remove" {
+					if view := d.chat.views[item.ThreadID]; view != nil {
+						view.composerMenu.invalidateResources()
+					}
 					delete(d.chat.views, item.ThreadID)
 				}
 				if !d.sidebarNavigating && d.data.Session != nil && d.data.Session.WorkspaceID == item.WorkspaceID && d.workspaceTabSelection[item.WorkspaceID] == nil {

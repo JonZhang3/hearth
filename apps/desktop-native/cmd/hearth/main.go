@@ -273,6 +273,11 @@ func main() {
 		d.installFileMenu()
 		d.installSettingsValidationMenu()
 		d.window.OnBlur(func() {
+			for _, view := range d.chat.views {
+				if view.draft != nil && view.draft.ViewSnapshot().Dirty {
+					d.flushChat(view)
+				}
+			}
 			if d.preferences.Current.AutoSaveMode == "on-window-change" {
 				d.saveAllFiles()
 			}
@@ -595,6 +600,7 @@ func (d *desktop) render(ctx *n.Context) {
 			d.sshProjectDialog(ctx)
 			d.chatDialogs(ctx)
 			d.renderProviderHistoryDialog(ctx.Key("provider-history"))
+			d.chatContextDialog(ctx.Key("chat-context"))
 		})
 		n.Box(ctx).Key("retained-settings").Absolute().Fill().Hidden(!d.settings.open).Children(func() {
 			if d.preferences != nil {
@@ -850,6 +856,10 @@ func workspaceMainTabs(session *c.WorkspaceSession) []c.WorkspaceTab {
 func (d *desktop) workspaceResourceTab(workspace string, tab c.WorkspaceTab) u.MorphingTabsItem {
 	id := tab.TabIdentity()
 	item := u.MorphingTabsItem{MorphingTab: u.MorphingTab{ID: id.ID, Label: id.Title, Disabled: true, Unclosable: true}}
+	if agent, ok := tab.(*c.SubagentTab); ok {
+		item.Disabled, item.Unclosable = false, false
+		item.Content = func(ctx *n.Context) { d.agentContent(ctx, agent) }
+	}
 	if paste, ok := tab.(*c.PastedTextTab); ok {
 		item.Disabled, item.Unclosable = false, false
 		item.Content = func(ctx *n.Context) { d.pastedTextEditor(ctx, paste) }

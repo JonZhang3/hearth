@@ -123,6 +123,7 @@ type ChatComposerSubmission struct {
 	Document   json.RawMessage `json:"document,omitempty"`
 }
 type ChatQueuedMessage struct {
+	Source    string          `json:"source,omitempty"`
 	CommandID string          `json:"commandId"`
 	MessageID string          `json:"messageId"`
 	Content   string          `json:"content"`
@@ -136,16 +137,16 @@ type ChatMessageQueue struct {
 	Error  string              `json:"error,omitempty"`
 }
 type ChatThreadSnapshot struct {
-	SnapshotSequence    int64             `json:"snapshotSequence"`
-	Thread              ChatThread        `json:"thread"`
-	Messages            []ChatMessage     `json:"messages"`
-	Activities          []ChatActivity    `json:"activities"`
-	Agents              []json.RawMessage `json:"agents"`
-	Versions            json.RawMessage   `json:"versions,omitempty"`
-	ActivePlan          *ChatMessage      `json:"activePlan,omitempty"`
-	PendingInteractions []ChatActivity    `json:"pendingInteractions,omitempty"`
-	Capabilities        map[string]bool   `json:"capabilities,omitempty"`
-	Page                *ChatPage         `json:"page,omitempty"`
+	SnapshotSequence    int64           `json:"snapshotSequence"`
+	Thread              ChatThread      `json:"thread"`
+	Messages            []ChatMessage   `json:"messages"`
+	Activities          []ChatActivity  `json:"activities"`
+	Agents              []ChatAgent     `json:"agents"`
+	Versions            json.RawMessage `json:"versions,omitempty"`
+	ActivePlan          *ChatMessage    `json:"activePlan,omitempty"`
+	PendingInteractions []ChatActivity  `json:"pendingInteractions,omitempty"`
+	Capabilities        map[string]bool `json:"capabilities,omitempty"`
+	Page                *ChatPage       `json:"page,omitempty"`
 }
 type ChatPage struct {
 	BeforeCursor             *string `json:"beforeCursor"`
@@ -183,6 +184,20 @@ type ChatEmptyTabMoveResult struct {
 	Snapshot               *ChatThreadSnapshot `json:"snapshot"`
 	ReplacedTargetTabID    *string             `json:"replacedTargetTabId,omitempty"`
 }
+type ChatMessageEditDraft struct {
+	MessageID string          `json:"messageId"`
+	Content   string          `json:"content"`
+	Document  json.RawMessage `json:"document,omitempty"`
+}
+
+// ExpectedDraft holds the previously persisted edit, or JSON null for a new edit.
+// Older callers that omit it retain their original unconditional update behavior.
+type ChatEditDraftUpdateInput struct {
+	ThreadID      string                `json:"threadId"`
+	Draft         *ChatMessageEditDraft `json:"draft"`
+	ExpectedDraft json.RawMessage       `json:"expectedDraft"`
+}
+
 type ChatDraftUpdateInput struct {
 	ThreadID                 string          `json:"threadId"`
 	Draft                    string          `json:"draft"`
@@ -194,6 +209,7 @@ type ChatDraftUpdateInput struct {
 // ChatUpdatedEvent uses the original complete replacement fields. Append-delta
 // optimization is deliberately unnecessary for correct sequence reconciliation.
 type ChatUpdatedEvent struct {
+	Agents              []ChatAgent    `json:"agents,omitempty"`
 	Type                string         `json:"type"`
 	EventID             string         `json:"eventId"`
 	CreatedAt           string         `json:"createdAt"`

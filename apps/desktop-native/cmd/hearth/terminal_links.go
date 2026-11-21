@@ -167,9 +167,17 @@ func (d *desktop) openTerminalExternalFile(view *desktopTerminal, in c.NativeTer
 	if !d.terminalLinkVisible(view, stream) || generation != d.terminalLinkGeneration {
 		return
 	}
+	d.openLinkedFile(in.WorkspaceID, target, func() bool { return generation == d.terminalLinkGeneration && d.terminalLinkVisible(view, stream) }, func(ctx context.Context, id string) error {
+		request := in
+		request.FileTabID, request.ExpectedPath = id, target.Path
+		return stream.request("link.open", request, nil)
+	})
+}
+
+func (d *desktop) openLinkedFile(workspace string, target c.NativeTerminalLink, visible func() bool, grant func(context.Context, string) error) {
 	candidate := &c.FileTab{
 		WorkspaceTabBase: c.WorkspaceTabBase{ID: uuid.NewString(), Kind: "file", Title: filepath.Base(target.Path), CreatedAt: time.Now().UTC().Format(time.RFC3339Nano), Status: "ready"},
-		WorkspaceID:      in.WorkspaceID, RelativePath: filepath.Base(target.Path), ExternalPath: &target.Path, ViewMode: "preview",
+		WorkspaceID:      workspace, RelativePath: filepath.Base(target.Path), ExternalPath: &target.Path, ViewMode: "preview",
 	}
 	if target.Line > 0 {
 		candidate.ViewMode = "source"
@@ -179,12 +187,12 @@ func (d *desktop) openTerminalExternalFile(view *desktopTerminal, in c.NativeTer
 	currentLink := func() bool {
 		valid := false
 		mygo.RunOnMain(func() {
-			valid = generation == d.terminalLinkGeneration && d.terminalLinkVisible(view, stream) && !d.workspaceUnavailable(in.WorkspaceID)
+			valid = visible() && !d.workspaceUnavailable(workspace)
 		})
 		return valid
 	}
-	d.enqueueWorkspaceOperation(in.WorkspaceID, func(ctx context.Context) (*c.WorkspaceSession, error) {
-		return d.persistWorkspaceChange(ctx, in.WorkspaceID, func(current *c.WorkspaceSession) (*c.WorkspaceSession, error) {
+	d.enqueueWorkspaceOperation(workspace, func(ctx context.Context) (*c.WorkspaceSession, error) {
+		return d.persistWorkspaceChange(ctx, workspace, func(current *c.WorkspaceSession) (*c.WorkspaceSession, error) {
 			if !currentLink() {
 				return current, nil
 			}
@@ -195,9 +203,7 @@ func (d *desktop) openTerminalExternalFile(view *desktopTerminal, in c.NativeTer
 			if err != nil {
 				return nil, err
 			}
-			request := in
-			request.FileTabID, request.ExpectedPath = tab.ID, target.Path
-			if err = stream.request("link.open", request, nil); err != nil {
+			if err = grant(ctx, tab.ID); err != nil {
 				return nil, err
 			}
 			grantedNew = tab == candidate
@@ -212,7 +218,7 @@ func (d *desktop) openTerminalExternalFile(view *desktopTerminal, in c.NativeTer
 			d.releaseTerminalFileAccess(candidate)
 		}
 		if err != nil {
-			if generation == d.terminalLinkGeneration {
+			if visible() {
 				d.chatLinkError(err)
 			}
 			return

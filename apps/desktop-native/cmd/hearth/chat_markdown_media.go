@@ -302,7 +302,9 @@ func (d *desktop) chatMarkdownImage(ctx *n.Context, state *chatMarkdownState, pa
 	if alt == "" {
 		alt = part.doc.ImageSource(node)
 	}
-	href := node.Destination.Value(part.doc.Bytes)
+	d.chatMarkdownImageURL(ctx, state, node.Destination.Value(part.doc.Bytes), alt, block)
+}
+func (d *desktop) chatMarkdownImageURL(ctx *n.Context, state *chatMarkdownState, href, alt string, block bool) {
 	fallback := func() { n.Text(ctx, alt).TextColor(d.theme.Tokens.Color("muted-foreground")) }
 	if state.media == nil || href == "" || len(href) > 8192 {
 		fallback()

@@ -88,11 +88,19 @@ func (p *chatProviderTurn) runPi(parent context.Context) error {
 		if token := "/" + command; strings.HasPrefix(command, "skill:") && strings.HasPrefix(text, token) && len(text) > len(token) && text[len(token)] != ' ' {
 			text = token + " " + strings.TrimLeft(text[len(token):], "\t\r\n")
 		}
+		if p.resume != "" {
+			check, cancelCheck := context.WithTimeout(ctx, 3*time.Second)
+			access := fileSessionAccess(check, "pi", p.resume, cmd.Process.Pid)
+			cancelCheck()
+			if access != "available" {
+				return piSessionOwnershipError()
+			}
+		}
 		if err := send(map[string]any{"type": "prompt", "id": promptID, "message": text, "images": images}); err != nil {
 			return err
 		}
 		promptSent = true
-		return p.started()
+		return nil
 	}
 	completeWithUsage := func() error {
 		result := p.complete(status)
@@ -110,6 +118,7 @@ func (p *chatProviderTurn) runPi(parent context.Context) error {
 			if send(map[string]any{"type": "get_session_stats", "id": statsID}) != nil {
 				return
 			}
+
 			for out.Scan() {
 				var response struct {
 					ID      string
@@ -132,9 +141,16 @@ func (p *chatProviderTurn) runPi(parent context.Context) error {
 		}
 		return result
 	}
+	stopFiles, filesDone := make(chan struct{}), make(chan struct{})
+	go p.followPiAgents(stopFiles, filesDone)
+	defer func() { close(stopFiles); <-filesDone }()
+	agentAliases := map[string]string{}
 	for out.Scan() {
 		var event map[string]any
 		if err = json.Unmarshal(out.Bytes(), &event); err != nil {
+			return err
+		}
+		if err = p.piAgent(event, agentAliases); err != nil {
 			return err
 		}
 		switch chatProviderString(event, "type") {
@@ -149,8 +165,8 @@ func (p *chatProviderTurn) runPi(parent context.Context) error {
 			if id == stateID {
 				data := chatProviderObject(event, "data")
 				cursor := chatProviderString(data, "sessionFile")
-				if cursor == "" {
-					cursor = p.resume
+				if p.resume != "" && !sameHistoryPath(cursor, p.resume) {
+					return errors.New("Pi did not resume the selected session file")
 				}
 				sessionFile = cursor
 				if err = p.bind(cursor, chatProviderString(data, "sessionId")); err == nil {
@@ -177,6 +193,12 @@ func (p *chatProviderTurn) runPi(parent context.Context) error {
 				}
 				err = startPrompt()
 			} else {
+				if !promptSent || promptAccepted {
+					continue
+				}
+				if err = p.started(); err != nil {
+					return err
+				}
 				promptAccepted = true
 				if chatProviderObject(event, "data")["disposition"] == "handled" {
 					return p.complete("completed")
@@ -311,9 +333,6 @@ func (p *chatProviderTurn) handlePiQuestion(event map[string]any, send func(map[
 		return nil
 	}
 	event["operation"] = operation
-	if prefill := chatProviderString(event, "prefill"); prefill == "" {
-		event["prefill"] = chatProviderString(event, "placeholder")
-	}
 	return p.request("provider.question", id, event, func(_ context.Context, _ string, answers map[string][]string) error {
 		reply := map[string]any{"type": "extension_ui_response", "id": id}
 		for _, values := range answers {
@@ -334,7 +353,7 @@ func (p *chatProviderTurn) handlePiQuestion(event map[string]any, send func(map[
 }
 
 // Ask Pi to fork before the exact user entry, then confirm the new session file before binding the Chat.
-func forkPiChat(ctx context.Context, cfg c.ProviderInstanceConfig, workspace string, env map[string]string, source, sessionID, entry string, questions *chatProviderTurn) (string, string, error) {
+func forkPiChat(ctx context.Context, cfg c.ProviderInstanceConfig, workspace string, env map[string]string, source, sessionID, entry, operation string, questions *chatProviderTurn) (string, string, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	f, err := os.Open(source)
@@ -413,7 +432,7 @@ func forkPiChat(ctx context.Context, cfg c.ProviderInstanceConfig, workspace str
 	if cloneID == "" || cloneID == sessionID || clone == "" || sameHistoryPath(clone, source) || !sameHistoryPath(filepath.Dir(clone), stage) {
 		return "", "", errors.New("Pi fork source changed")
 	}
-	result, err := call("fork")
+	result, err := call(operation)
 	if err != nil {
 		return "", "", err
 	}

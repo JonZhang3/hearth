@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"path"
 	"slices"
 	"strings"
@@ -11,6 +10,7 @@ import (
 
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/editorappearance"
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/fileicons"
+	u "github.com/JonZhang3/hearth/apps/desktop-native/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	core "github.com/JonZhang3/hearth/internal/core"
 	"github.com/alecthomas/chroma/v2"
@@ -403,7 +403,7 @@ func (d *desktop) richComposerClipboard(view *chatView, editor *composerEditor, 
 			}
 			if image, _ := data.Read(transfer.PNG); len(image) != 0 {
 				if len(image) > c.ChatFileAttachmentLimit {
-					view.failure = fmt.Errorf("%s", d.tr.UserErrorsFileSize())
+					d.toasts.Show(u.ToastWarning, d.tr.UserErrorsFileSize(), u.ToastOptions{})
 					d.window.Invalidate()
 				} else {
 					d.importComposerAttachments(view, nil, image, false)

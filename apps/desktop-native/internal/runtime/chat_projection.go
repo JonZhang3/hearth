@@ -44,6 +44,14 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 	if err := json.Unmarshal(event.Params, &params); err != nil {
 		return err
 	}
+	if provider == "codex" {
+		if params.ItemID == "" {
+			params.ItemID = chatProviderString(params.Item, "id")
+		}
+		if err := service.codexAgents(execution, routingID, params.ThreadID, event.Method, params.ItemID, params.Delta, params.Turn.Status, params.Item); err != nil {
+			return err
+		}
+	}
 	if params.ThreadID != routingID {
 		return nil
 	}
@@ -174,8 +182,15 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 					thread.MessageQueue.Reason = "stopped"
 				}
 			}
-			if state == "failed" && params.Turn.Error != nil {
-				write.Activities = append(write.Activities, c.ChatActivity{ID: uuid.NewString(), ThreadID: id, TurnID: execution.logicalTurn, LogicalTurnID: execution.logicalTurn, Ordinal: thread.NextOrdinal, Kind: "error", EventType: "turn.failed", Status: "failed", Title: params.Turn.Error.Message, Payload: map[string]any{}, CreatedAt: now, UpdatedAt: now})
+			if state == "failed" {
+				detail := ""
+				if params.Turn.Error != nil {
+					detail = params.Turn.Error.Message
+				}
+				if activeWriterMessage.MatchString(detail) {
+					thread.ComposerBlock = "active-writer"
+				}
+				write.Activities = append(write.Activities, c.ChatActivity{ID: uuid.NewString(), ThreadID: id, TurnID: execution.logicalTurn, LogicalTurnID: execution.logicalTurn, Ordinal: thread.NextOrdinal, Kind: "error", EventType: "turn.failed", Status: "failed", Title: detail, Payload: map[string]any{}, CreatedAt: now, UpdatedAt: now})
 				thread.NextOrdinal++
 			}
 			for _, activity := range execution.activities {
@@ -366,18 +381,32 @@ func (service *ChatService) projectProviderTurn(execution *chatExecution, provid
 			write.Activities = append(write.Activities, activity)
 		case "serverRequest/resolved":
 			var request struct {
-				RequestID json.RawMessage `json:"requestId"`
-				Cancelled bool            `json:"cancelled"`
+				RequestID       json.RawMessage `json:"requestId"`
+				Cancelled       bool            `json:"cancelled"`
+				ProviderAnswers json.RawMessage `json:"providerAnswers"`
 			}
 			if err := json.Unmarshal(event.Params, &request); err != nil {
 				return err
 			}
 			key := string(request.RequestID)
-			if request.Cancelled {
+			if provider != "codex" {
 				_ = json.Unmarshal(request.RequestID, &key)
 			}
 			if activity := execution.activities["request:"+key]; activity != nil && activity.Status == "pending" {
 				activity.Status = "resolved"
+				if activity.Kind == "user-input" && request.ProviderAnswers != nil {
+					var info struct{ Questions []c.ChatQuestion }
+					var ordered [][]string
+					if json.Unmarshal(request.ProviderAnswers, &ordered) == nil && len(ordered) > 0 && json.Unmarshal(activity.Interaction, &info) == nil && len(info.Questions) == len(ordered) {
+						safe := map[string][]string{}
+						for i, q := range info.Questions {
+							if !q.Secret {
+								safe[q.ID] = ordered[i]
+							}
+						}
+						activity.Payload["answers"] = safe
+					}
+				}
 				if request.Cancelled {
 					activity.Payload["cancelled"] = true
 				}
@@ -450,6 +479,9 @@ func (service *ChatService) finishExecution(execution *chatExecution, id string,
 		if stopped {
 			status = "interrupted"
 		}
+		if !stopped && chatWriterConflict(failure) {
+			thread.ComposerBlock = "active-writer"
+		}
 		thread.Status = status
 		thread.ActiveTurnID = nil
 		thread.LatestTurn.State = status
@@ -475,7 +507,7 @@ func (service *ChatService) finishExecution(execution *chatExecution, id string,
 				}
 				submission.Status = "failed"
 				submission.Recovery = "pending"
-				if execution.input.ComposerDraft == nil {
+				if execution.input.ComposerDraft == nil || submission.Dispatched {
 					submission.Recovery = "retained"
 				}
 				if stopped {

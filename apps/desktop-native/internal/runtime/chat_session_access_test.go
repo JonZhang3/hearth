@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/google/uuid"
@@ -98,4 +99,136 @@ func TestOpenCodeSessionAccessUsesExactConversationOwnership(t *testing.T) {
 			t.Fatalf("%s ownership = %s, want %s", id, status, expected)
 		}
 	}
+}
+
+// Retrying a local server must verify its persisted session and keep the draft intact.
+func TestLocalOpenCodeRetryAfterWriterReleases(t *testing.T) {
+	if os.Getenv("HEARTH_RUN_NATIVE_RUNTIME_TESTS") != "1" || runtime.GOOS == "windows" {
+		t.Skip("opt-in local CLI and loopback check")
+	}
+	root := t.TempDir()
+	id := uuid.NewString()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "GET" || r.URL.Query().Get("directory") != root {
+			http.Error(w, "unexpected workspace request", 400)
+			return
+		}
+		switch r.URL.Path {
+		case "/session/" + id:
+			_ = json.NewEncoder(w).Encode(map[string]string{"id": id, "directory": root})
+		case "/session/status":
+			_, _ = w.Write([]byte("{}"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	binary := filepath.Join(root, "opencode")
+	if err := os.WriteFile(binary, []byte("#!/bin/sh\necho 'opencode server listening "+server.URL+"'\nexec /bin/sleep 30\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	db, _ := sqliteFixture(t)
+	seedSQLiteWorkspaces(t, db, "ws")
+	sqliteExec(t, db, "UPDATE workspaces SET path=? WHERE id='ws'", root)
+	cfg := c.ProviderInstanceConfig{InstanceID: "opencode", Kind: "opencode", Enabled: true, BinaryPath: binary, DisplayName: "OpenCode", LaunchArgs: []string{}, EnvironmentVariables: json.RawMessage("{}")}
+	if err := db.UpsertProvider(cfg); err != nil {
+		t.Fatal(err)
+	}
+	registry, err := NewProviderRegistryState(db, []c.ProviderInstanceConfig{cfg}, "en")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedSQLiteThread(t, db, "ws", "chat", map[string]any{"providerInstanceId": "opencode", "composerBlock": "active-writer", "draft": "retry me"})
+	session := chatNativeSession{ThreadID: "chat", Provider: "opencode", ProviderInstanceID: "opencode", CWD: root, UpdatedAt: chatNow()}
+	session.ResumeCursor = &struct {
+		Provider string `json:"provider"`
+		ThreadID string `json:"threadId"`
+	}{"opencode", id}
+	if err := db.writeChatNativeSession(&session); err != nil {
+		t.Fatal(err)
+	}
+	bus, _ := NewRuntimeEventBus("local-writer")
+	s := &ChatService{storage: db, registry: registry, events: bus}
+	lease, err := acquireChatWriter(session, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blocked, err := s.retryChatWriter(t.Context(), "chat")
+	closeErr := lease.Close()
+	if err != nil || closeErr != nil || blocked.Thread.ComposerBlock != "active-writer" {
+		t.Fatal("retry bypassed current writer", err, closeErr)
+	}
+	ready, err := s.retryChatWriter(t.Context(), "chat")
+	if err != nil || ready.Thread.ComposerBlock != "" || ready.Thread.Draft != "retry me" || len(ready.Messages) != 0 {
+		t.Fatal("retry did not recover original draft", err)
+	}
+}
+
+// A second runtime must not write a newly discoverable session during its first prompt.
+func TestFirstLocalOpenCodeTurnOwnsPublishedCursor(t *testing.T) {
+	if os.Getenv("HEARTH_RUN_NATIVE_RUNTIME_TESTS") != "1" || runtime.GOOS == "windows" {
+		t.Skip("opt-in local OpenCode protocol fixture")
+	}
+	root, id := t.TempDir(), uuid.NewString()
+	atPrompt, release := make(chan struct{}), make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/session":
+			_ = json.NewEncoder(w).Encode(map[string]string{"id": id})
+		case "/event":
+			w.WriteHeader(200)
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+		case "/session/" + id + "/prompt_async":
+			close(atPrompt)
+			select {
+			case <-release:
+			case <-r.Context().Done():
+			}
+			http.Error(w, "end fixture", http.StatusServiceUnavailable)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	binary := filepath.Join(root, "opencode")
+	if err := os.WriteFile(binary, []byte("#!/bin/sh\necho 'opencode server listening "+server.URL+"'\nexec /bin/sleep 30\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	db, _ := sqliteFixture(t)
+	seedSQLiteWorkspaces(t, db, "ws")
+	seedSQLiteThread(t, db, "ws", "root", nil)
+	cfg := c.ProviderInstanceConfig{InstanceID: "opencode", Kind: "opencode", BinaryPath: binary}
+	p := chatProviderTurn{service: &ChatService{storage: db, resources: NewWorkspaceResources()}, execution: &chatExecution{}, thread: c.ChatThread{ID: "root", WorkspaceID: "ws"}, config: cfg, workspace: root, env: environmentMap(), selection: &c.ModelSelection{Model: "test/model"}}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- p.runOpenCode(ctx) }()
+	select {
+	case <-atPrompt:
+	case err := <-done:
+		t.Fatalf("did not dispatch: %v", err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	session, err := db.readChatNativeSession("root")
+	if err != nil || session == nil || session.ResumeCursor.ThreadID != id {
+		t.Fatal("cursor not published", err)
+	}
+	other, err := acquireChatWriter(*session, cfg)
+	if other != nil {
+		_ = other.Close()
+	}
+	if !chatWriterConflict(err) {
+		t.Error("another writer entered the first turn", err)
+	}
+	close(release)
+	if err := <-done; err == nil {
+		t.Fatal("fixture did not reject prompt")
+	}
+	other, err = acquireChatWriter(*session, cfg)
+	if err != nil {
+		t.Fatal("writer leaked after teardown", err)
+	}
+	_ = other.Close()
 }

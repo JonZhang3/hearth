@@ -6,10 +6,14 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf16"
+
+	"golang.org/x/text/unicode/norm"
 
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/icons"
 	u "github.com/JonZhang3/hearth/apps/desktop-native/internal/ui"
@@ -21,7 +25,49 @@ import (
 	"github.com/google/uuid"
 )
 
-var chatPlanHeading = regexp.MustCompile(`(?m)^#{1,6}[ \t]+([^\r\n]+)`)
+var chatPlanHeading = regexp.MustCompile(`(?m)^[ \t]{0,3}#{1,6}[ \t]+([^\r\n]+)`)
+
+// Match the portable Markdown filename offered by the desktop Plan card.
+func chatPlanFilename(title string) string {
+	var name strings.Builder
+	units := 0
+	for _, r := range norm.NFKC.String(title) {
+		if unicode.IsSpace(r) || r < 32 || strings.ContainsRune(`/\:*?"<>|-`, r) {
+			r = '-'
+			if name.Len() == 0 || strings.HasSuffix(name.String(), "-") {
+				continue
+			}
+		}
+		units += utf16.RuneLen(r)
+		if units > 80 {
+			break
+		}
+		name.WriteRune(r)
+	}
+	base := strings.TrimRight(name.String(), "-")
+	if base == "" {
+		base = "plan"
+	}
+	return base + ".md"
+}
+
+// Stage the export beside its destination so a failed write preserves an existing file.
+func writeChatPlan(path, document string) error {
+	f, err := os.CreateTemp(filepath.Dir(path), ".hearth-plan-*")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(f.Name()) }()
+	_, err = f.WriteString(document)
+	closeErr := f.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	return os.Rename(f.Name(), path)
+}
 
 func activeChatPlan(view *chatView) (c.ChatPlanRequest, *c.ChatMessage) {
 	var request c.ChatPlanRequest
@@ -41,7 +87,8 @@ func (d *desktop) chatPlanMessage(ctx *n.Context, view *chatView, message c.Chat
 	if message.ProposedPlan {
 		before, body, after, complete = "", strings.TrimSpace(message.Content), "", true
 	}
-	streaming := message.Status == "streaming"
+	streaming := message.Status == "streaming" || message.Status == "running"
+	exportable := message.Status == "done" && !message.Interrupted
 	if body == "" || (!complete && !streaming) {
 		return false
 	}
@@ -70,6 +117,7 @@ func (d *desktop) chatPlanMessage(ctx *n.Context, view *chatView, message c.Chat
 		}
 	}
 	t := d.theme
+	d.chatAssistantImages(ctx, view, message)
 	markdown("before", before)
 	card := n.Column(ctx.Key(message.ID)).FillWidth().Radius(24).Border(1, t.Tokens.Color("edge-strong")).Background(t.Tokens.Color("raised")).Padding(16).Gap(12)
 	card.Children(func() {
@@ -89,28 +137,30 @@ func (d *desktop) chatPlanMessage(ctx *n.Context, view *chatView, message c.Chat
 			}
 			document := strings.TrimSpace(full) + "\n"
 			label := d.tr.ChatResponseDownload()
-			if t.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "icon-xs", Disabled: streaming, Children: func() { n.Icon(ctx, icons.Get("Download01Icon", false)).Size(16, 16) }}).Clicked() {
-				name := title
-				if name == "" {
-					name = d.tr.ChatResponsePlan()
-				}
-				filename := strings.Map(func(r rune) rune {
-					if strings.ContainsRune("/\\:*?\"<>|", r) || r < 32 {
-						return '-'
+			if t.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "icon-xs", Disabled: !exportable, Children: func() { n.Icon(ctx, icons.Get("Download01Icon", false)).Size(16, 16) }}).Clicked() {
+				options := mygo.SaveDialogOptions{Parent: d.window, DefaultPath: chatPlanFilename(title), Title: label, CreateDirectories: true}
+				d.runCloseWork(func() {
+					if home, err := os.UserHomeDir(); err == nil {
+						dir := filepath.Join(home, "Downloads")
+						if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+							dir = home
+						}
+						options.DefaultPath = filepath.Join(dir, options.DefaultPath)
 					}
-					return r
-				}, name)
-				path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: d.window, DefaultPath: filename + ".md", Title: label})
-				if err == nil && path != "" {
-					err = os.WriteFile(path, []byte(document), 0600)
-				}
-				if err != nil {
-					view.failure = err
-				}
+					path, err := mygo.Dialog.Save(options)
+					if err == nil && path != "" {
+						err = writeChatPlan(path, document)
+					}
+					if err != nil {
+						mygo.RunOnMain(func() {
+							d.toasts.Show(u.ToastError, label, u.ToastOptions{Description: d.tr.UserError(err, "userErrors.files")})
+						})
+					}
+				})
 			}
-			if t.Button(ctx, u.ButtonOptions{Label: d.tr.ChatResponseCopy(), Variant: u.ButtonGhost, Size: "icon-xs", Disabled: streaming, Children: func() { n.Icon(ctx, icons.Get("Copy01Icon", false)).Size(16, 16) }}).Clicked() {
+			if t.Button(ctx, u.ButtonOptions{Label: d.tr.ChatResponseCopy(), Variant: u.ButtonGhost, Size: "icon-xs", Disabled: !exportable, Children: func() { n.Icon(ctx, icons.Get("Copy01Icon", false)).Size(16, 16) }}).Clicked() {
 				if err := mygo.Clipboard.Write(transfer.TextData(document)); err != nil {
-					view.failure = err
+					d.showChatError(err)
 				}
 			}
 			if long {
@@ -250,22 +300,26 @@ func (d *desktop) restorePlanSourceTab(previous, current *c.ChatThreadSnapshot) 
 	if previous == nil || current.ActivePlan == nil || len(current.Thread.PlanExecution) != 0 || d.data == nil {
 		return
 	}
-	workspace := d.data.Session
-	if workspace == nil || workspace.ActiveTabID == nil || workspace.WorkspaceID != current.Thread.WorkspaceID {
-		return
-	}
 	var attempt struct{ TargetThreadID string }
 	if json.Unmarshal(previous.Thread.PlanExecution, &attempt) != nil || attempt.TargetThreadID == "" || attempt.TargetThreadID == current.Thread.ID {
+		return
+	}
+	d.focusFailedPlanSource(current.Thread, attempt.TargetThreadID)
+}
+
+func (d *desktop) focusFailedPlanSource(source c.ChatThread, target string) {
+	workspace := d.presentedWorkspaceSession()
+	if workspace == nil || workspace.ActiveTabID == nil || workspace.WorkspaceID != source.WorkspaceID {
 		return
 	}
 	var sourceTab string
 	var targetActive bool
 	for _, item := range workspace.Tabs {
 		if tab, ok := item.(*c.ChatTab); ok {
-			if tab.ThreadID == current.Thread.ID {
+			if tab.ThreadID == source.ID {
 				sourceTab = tab.ID
 			}
-			if tab.ThreadID == attempt.TargetThreadID && tab.ID == *workspace.ActiveTabID {
+			if tab.ThreadID == target && tab.ID == *workspace.ActiveTabID {
 				targetActive = true
 			}
 		}
@@ -285,23 +339,43 @@ func (d *desktop) submitChatPlan(view *chatView, requestID, action string) {
 	if d.workspaceUnavailable(thread.WorkspaceID) || action == "new" && (workspace == nil || workspace.WorkspaceID != thread.WorkspaceID) {
 		return
 	}
-	view.failure, view.planBusy = nil, true
+	view.planBusy = true
 	var source, next *c.ChatThreadSnapshot
+	var dispatchErr error
 	target := thread.ID
 	d.enqueueWorkspaceOperation(thread.WorkspaceID, func(ctx context.Context) (*c.WorkspaceSession, error) {
 		var err error
+		var saved *c.WorkspaceSession
+		if action != "dismiss" {
+			saved, err = d.persistWorkspaceChange(ctx, thread.WorkspaceID, func(current *c.WorkspaceSession) (*c.WorkspaceSession, error) {
+				for _, item := range current.Tabs {
+					if tab, ok := item.(*c.ChatTab); ok && tab.ThreadID == thread.ID {
+						return core.PinWorkspaceTab(current, tab.ID)
+					}
+				}
+				return current, nil
+			})
+			if err != nil {
+				return nil, err
+			}
+		}
 		var created *c.ChatTabCreateResult
 		if action == "new" {
 			created, err = d.client.CreateChatTab(ctx, c.ChatTabCreateInput{WorkspaceID: thread.WorkspaceID, TargetGroupID: workspace.FocusedGroupID, TabID: uuid.NewString(), OpenMode: "pinned", ProviderInstanceID: thread.ProviderInstanceID, ProviderAccountID: thread.ProviderAccountID, ModelID: thread.ModelID, ModelOptions: thread.ModelOptions, RuntimeMode: thread.RuntimeMode, InteractionMode: "default"})
 			if err == nil {
 				target = created.Snapshot.Thread.ID
+				saved = created.WorkspaceSession
 			}
 		}
 		if err == nil && action == "dismiss" {
 			err = d.client.Request(ctx, "chat.plan.dismiss", map[string]string{"threadId": thread.ID, "requestId": requestID}, nil)
 		} else if err == nil {
 			document, _ := json.Marshal(map[string]any{"version": 1, "contexts": []any{}, "images": []any{}, "sourcePlan": map[string]string{"threadId": thread.ID, "messageId": plan.ID, "requestId": requestID}})
-			_, err = d.client.StartChatTurn(ctx, c.ChatSendInput{ThreadID: target, CommandID: uuid.NewString(), MessageID: uuid.NewString(), Content: "Proceed with the plan above.", CreatedAt: time.Now().UTC().Format(time.RFC3339Nano), Document: document})
+			var result *c.ChatTurnStartResult
+			result, err = d.client.StartChatTurn(ctx, c.ChatSendInput{ThreadID: target, CommandID: uuid.NewString(), MessageID: uuid.NewString(), Content: "Proceed with the plan above.", CreatedAt: time.Now().UTC().Format(time.RFC3339Nano), Document: document})
+			if err == nil && result.Disposition == "rejected" {
+				err = fmt.Errorf("plan implementation rejected: %s", result.Error)
+			}
 		}
 		source, _ = d.client.ReadChat(ctx, thread.ID)
 		if created != nil && err == nil {
@@ -310,12 +384,20 @@ func (d *desktop) submitChatPlan(view *chatView, requestID, action string) {
 				next = nil
 			}
 		}
-		if next != nil && next.Thread.Status != "failed" && next.Thread.Status != "interrupted" {
-			return created.WorkspaceSession, err
-		}
-		return nil, err
+		// A created tab is already durable, even if starting its turn failed.
+		dispatchErr = err
+		return saved, nil
 	}, func(err error) {
-		view.planBusy, view.failure = false, err
+		if err == nil {
+			err = dispatchErr
+		}
+		view.planBusy = false
+		if err != nil {
+			d.toasts.Show(u.ToastError, d.tr.PlanUiImplementationFailed(), u.ToastOptions{})
+		}
+		if target != thread.ID && (err != nil || next != nil && (next.Thread.Status == "failed" || next.Thread.Status == "interrupted")) {
+			d.focusFailedPlanSource(thread, target)
+		}
 		if source != nil {
 			d.acceptChat(view, source)
 		}
@@ -397,22 +479,35 @@ func (d *desktop) chatTaskList(ctx *n.Context, view *chatView, activity c.ChatAc
 	panel := n.Local(list, "tasks", func() u.AgentDisclosureState { return u.AgentDisclosureState{} })
 	list.Children(func() {
 		label := fmt.Sprintf("%s · %s: %d/%d", tr.ChatResponseTasks(), tr.ChatResponseDone(), completed, len(steps))
-		if t.Button(key, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Children: func() {
+		header := n.ButtonBase(key).Label(label).Expanded(open).FillWidth().MinHeight(40).
+			Padding(8, 16).Gap(12).AlignItems(n.Center).Radius(12).
+			FocusRing(true).FocusRingOffset(-2).FocusRingColor(t.Tokens.Color("ring"))
+		ink := t.Tokens.Color("muted-foreground")
+		if header.Hovered() || header.FocusVisible() {
+			ink = t.Tokens.Color("foreground")
+		}
+		header.TextColor(ink).Children(func() {
 			n.Text(ctx, tr.ChatResponseTasks()).Grow(1).FontSize(t.UIFontSize).FontWeight(500)
-			n.Text(ctx, fmt.Sprintf("%d/%d", completed, len(steps))).FontSize(t.UIFontSize).FontFeatures("tnum")
+			n.Text(ctx, fmt.Sprintf("%d/%d", completed, len(steps))).FontSize(t.UIFontSize).FontFeatures("tnum").TextColor(t.Tokens.Color("muted-foreground"))
 			chevron := n.Icon(ctx, icons.Get("ArrowDown01Icon", false)).Size(16, 16)
 			angle := float32(0)
 			if open {
 				angle = 180
 			}
-			chevron.Rotate(chevron.AnimateTo("rotate", angle, n.Animation{Duration: 200 * time.Millisecond}))
-		}}).FillWidth().MinHeight(40).Padding(8, 16).Gap(12).TextColor(t.Tokens.Color("muted-foreground")).Expanded(open).Clicked() {
+			chevron.Rotate(chevron.AnimateTo("rotate", angle, t.Tokens.Animation("motion-slow", "easing-standard")))
+		})
+		if header.Clicked() {
 			if preserve != nil {
 				preserve()
 			}
 			view.taskOpen[activity.ID] = !open
 		}
-		t.AgentDisclosure(ctx, panel, open, func() {
+		motion := "motion-slow"
+		if open {
+			motion = "motion-emphasis"
+		}
+		transition := t.Tokens.Animation(motion, "easing-standard")
+		t.AgentDisclosureWithOptions(ctx, panel, open, u.AgentDisclosureOptions{Transition: &transition}, func() {
 			n.Column(ctx).FillWidth().Padding(0, 8, 8, 8).Gap(2).Role(n.RoleList).Children(func() {
 				for _, step := range steps {
 					color := t.Tokens.Color("foreground")
@@ -457,14 +552,14 @@ func (d *desktop) chatTaskStatusIcon(ctx *n.Context, status string, running bool
 				angle := float64(i) * math.Pi / 4
 				opacity := float32(1)
 				if animate {
-					phase := (p.Now().UnixMilli()/800*800 - p.Now().UnixMilli() + int64(i*100) + 800) % 800
+					phase := (p.Now().UnixMilli() + 800 - int64(i*100)) % 800
 					opacity = 1 - .8*float32(phase)/800
 				}
 				x, y := r.X+r.W/2+float32(math.Sin(angle))*r.W*.375, r.Y+r.H/2-float32(math.Cos(angle))*r.H*.375
 				p.FillPath(new(n.Path).Circle(x, y, r.W/12), t.Tokens.Color("foreground").Alpha(opacity))
 			}
 			if animate {
-				p.AnimationFrame()
+				p.AnimationFrameRate(30)
 			}
 		})
 	case "completed":

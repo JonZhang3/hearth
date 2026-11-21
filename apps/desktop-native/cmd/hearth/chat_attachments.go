@@ -25,14 +25,14 @@ import (
 )
 
 type chatAttachmentPreview struct {
-	open              bool
-	dialog            u.DialogState
-	thread            string
-	item              c.ChatAttachment
-	image             n.ImageSource
-	zoom, x, y        float32
-	dragX, dragY      float32
-	dragging, dragged bool
+	open                    bool
+	dialog                  u.DialogState
+	thread                  string
+	item                    c.ChatAttachment
+	image                   n.ImageSource
+	zoom, x, y              float32
+	dragX, dragY            float32
+	dragging, backdropPress bool
 }
 
 var chatAttachmentExtension = regexp.MustCompile(`(?i)^[a-z0-9]{1,12}$`)
@@ -116,6 +116,19 @@ func (view *chatView) presentedDraft() composerDraftPresentation {
 
 func (d *desktop) chatAttachments(ctx *n.Context, view *chatView, thread, content string, raw json.RawMessage, draft, editable bool, fallback ...string) {
 	d.renderChatAttachments(ctx, view, thread, parseAttachmentStrip(content, raw), draft, editable, fallback...)
+}
+
+// Imported assistant replies may consist entirely of owned image attachments.
+func (d *desktop) chatAssistantImages(ctx *n.Context, view *chatView, message c.ChatMessage) bool {
+	if message.Role != "assistant" || len(message.Document) == 0 {
+		return false
+	}
+	doc := parseAttachmentStrip("", message.Document)
+	if len(doc.Images) == 0 {
+		return false
+	}
+	d.renderChatAttachments(ctx.Key("message-attachments"), view, message.ThreadID, composerAttachmentStrip{Images: doc.Images}, false, false)
+	return true
 }
 
 func (d *desktop) renderChatAttachments(ctx *n.Context, view *chatView, thread string, doc composerAttachmentStrip, draft, editable bool, fallback ...string) {
@@ -453,7 +466,7 @@ func (d *desktop) chatAttachmentImage(ctx *n.Context, view *chatView, thread str
 			preview := &view.attachmentPreview
 			preview.open, preview.thread, preview.item, preview.image = true, thread, item, state.image
 			preview.zoom, preview.x, preview.y = 1, 0, 0
-			preview.dragging, preview.dragged = false, false
+			preview.dragging, preview.backdropPress = false, false
 		}
 		decoration(card)
 	})
@@ -467,48 +480,60 @@ func (d *desktop) chatAttachmentLightbox(ctx *n.Context, view *chatView) {
 	}
 	windowW, windowH := ctx.Size()
 	w, h := n.ImageSize(p.image)
-	scale := min(1, min(max(1, windowW-32)/max(1, w), max(1, windowH-32)/max(1, h)))
+	stageW, stageH := max(1, windowW-96), max(1, windowH-160)
+	scale := min(1, min(stageW/max(1, w), stageH/max(1, h)))
 	w, h = w*scale, h*scale
 	clamp := func() {
-		x, y := max(0, (w*p.zoom-windowW)/2), max(0, (h*p.zoom-windowH)/2)
+		x, y := max(0, (w*p.zoom-stageW)/2), max(0, (h*p.zoom-stageH)/2)
 		p.x, p.y = max(-x, min(x, p.x)), max(-y, min(y, p.y))
 	}
-	adjust := func(by float32) { p.zoom = max(.25, min(8, p.zoom*by)); clamp() }
+	adjust := func(by, anchorX, anchorY float32) {
+		zoom := max(.25, min(8, p.zoom*by))
+		ratio := zoom / p.zoom
+		p.x = anchorX - (anchorX-p.x)*ratio
+		p.y = anchorY - (anchorY-p.y)*ratio
+		p.zoom = zoom
+		clamp()
+	}
 	clamp()
 	t.DialogSurface(ctx, &p.dialog, &p.open, u.DialogOptions{Title: p.item.Name}, nil, func(panel n.Element) {
 		panel.Fill().Clip().Background(n.RGBA(10, 10, 10, .9))
-		stage := n.ButtonBase(ctx.Key("image-stage")).Fill().Center().Label(p.item.Name).FocusRing(false)
+		stage := n.Box(ctx.Key("image-stage")).Fill().Center()
 		stage.HandleInput(func(event n.InputEvent) bool {
+			x, y := event.X-windowW/2, event.Y-windowH/2
+			onImage := x >= p.x-w*p.zoom/2 && x <= p.x+w*p.zoom/2 && y >= p.y-h*p.zoom/2 && y <= p.y+h*p.zoom/2
 			switch event.Kind {
 			case n.InputPointerDown:
-				p.dragged = false
-				if event.Button == 0 && p.zoom > 1 {
-					p.dragX, p.dragY, p.dragging = event.X, event.Y, true
-					return true
+				if event.Button != 0 {
+					return false
 				}
+				p.backdropPress = !onImage
+				if onImage && p.zoom > 1 {
+					p.dragX, p.dragY, p.dragging = event.X, event.Y, true
+				}
+				return true
 			case n.InputPointerMove:
 				if p.dragging {
 					dx, dy := event.X-p.dragX, event.Y-p.dragY
 					p.x, p.y = p.x+dx, p.y+dy
 					p.dragX, p.dragY = event.X, event.Y
-					p.dragged = p.dragged || dx != 0 || dy != 0
 					clamp()
 					return true
 				}
 			case n.InputPointerUp:
-				if p.dragging {
-					p.dragging = false
-					if !p.dragged && !event.Canceled {
+				if event.Button == 0 {
+					if p.backdropPress && !onImage && !event.Canceled {
 						p.open = false
 					}
+					p.dragging, p.backdropPress = false, false
 					return true
 				}
 			case n.InputZoom:
-				adjust(event.Scale)
+				adjust(event.Scale, x, y)
 				return true
 			case n.InputScroll:
 				if event.Mods&n.Ctrl != 0 {
-					adjust(float32(math.Exp(-float64(event.DY) * .01)))
+					adjust(float32(math.Exp(-float64(event.DY)*.01)), x, y)
 				} else {
 					p.x, p.y = p.x-event.DX, p.y-event.DY
 					clamp()
@@ -520,9 +545,6 @@ func (d *desktop) chatAttachmentLightbox(ctx *n.Context, view *chatView) {
 		stage.Children(func() {
 			n.Image(ctx, p.image).Size(w, h).Shrink(0).Radius(10).Translate(p.x, p.y).Scale(p.zoom, p.zoom).AccessHidden(true)
 		})
-		if stage.Clicked() {
-			p.open = false
-		}
 		iconButton := func(label, icon string, disabled bool) n.Element {
 			return t.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "icon", Disabled: disabled, Children: func() {
 				n.Icon(ctx, icons.Get(icon, false)).Size(16, 16)
@@ -539,16 +561,16 @@ func (d *desktop) chatAttachmentLightbox(ctx *n.Context, view *chatView) {
 		})
 		n.Row(ctx).Absolute().Bottom(24).LeftPercent(50).TranslatePercent(-50, 0).Padding(4).Gap(4).Radius(999).Background(n.Hex("#fafafa")).Children(func() {
 			if iconButton(tr.BrowserZoomOut(), "ZoomOutAreaIcon", p.zoom <= .25).Clicked() {
-				adjust(.8)
+				adjust(.8, 0, 0)
 			}
-			percentage := fmt.Sprintf("%.0f%%", p.zoom*100)
+			percentage := fmt.Sprintf("%.0f%%", math.Round(float64(p.zoom)*100))
 			if t.Button(ctx, u.ButtonOptions{Label: tr.BrowserResetZoom() + " " + percentage, Variant: u.ButtonGhost, Children: func() {
 				n.Text(ctx, percentage).FontFeatures("tnum")
 			}}).MinWidth(64).Radius(999).TextColor(n.Hex("#171717")).Clicked() {
 				p.zoom, p.x, p.y = 1, 0, 0
 			}
 			if iconButton(tr.BrowserZoomIn(), "ZoomInAreaIcon", p.zoom >= 8).Clicked() {
-				adjust(1.25)
+				adjust(1.25, 0, 0)
 			}
 		})
 	})

@@ -171,6 +171,14 @@ func TestPiComposerUsesSelectedWorkspaceSkills(t *testing.T) {
 			t.Fatalf("wrong skill dispatch: %q %q %v", prompt, command, err)
 		}
 	}
+	// A draft may outlive its Skill. Re-discovery must not execute the removed instruction.
+	if err := os.Remove(filepath.Join(workspace, relative, "skills", "first", "SKILL.md")); err != nil {
+		t.Fatal(err)
+	}
+	body := "/skill:first run"
+	if _, _, err := catalog.resolveComposerInvocation(t.Context(), cfg, workspace, env, c.ChatSendInput{Content: body}, body); err == nil {
+		t.Fatal("a removed Skill was still executable")
+	}
 	if env["PI_CODING_AGENT_DIR"] != filepath.Join(workspace, relative) || env["PI_SKIP_VERSION_CHECK"] != "" {
 		t.Fatal("discovery changed the launch environment")
 	}

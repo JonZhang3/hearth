@@ -31,7 +31,9 @@ type chatHistoryState struct {
 	activities      []c.ChatActivity
 	page            *c.ChatPage
 	loading, failed bool
+	restoring       bool
 	generation      uint64
+	loaded          map[[2]string]bool
 }
 
 func (h *chatHistoryState) nextPage(snapshot *c.ChatThreadSnapshot) (before, activity *string) {
@@ -55,7 +57,7 @@ func (h *chatHistoryState) retainRolledRows(previous, next *c.ChatThreadSnapshot
 	if previous == nil {
 		return
 	}
-	if !bytes.Equal(previous.Thread.Branch, next.Thread.Branch) ||
+	if previous.Thread.ID != next.Thread.ID || !bytes.Equal(previous.Thread.Branch, next.Thread.Branch) ||
 		!slices.Equal(previous.Thread.HistoryExcludedMessageKeys, next.Thread.HistoryExcludedMessageKeys) {
 		*h = chatHistoryState{generation: h.generation + 1}
 		return
@@ -128,29 +130,43 @@ func (d *desktop) loadEarlierChat(view *chatView) {
 			history.failed = err != nil || result == nil || result.Thread.ID != threadID || result.Page == nil
 			if !history.failed {
 				nextBefore, nextActivity := (&chatHistoryState{page: result.Page}).nextPage(view.snapshot)
+				nextKey := chatPageKey(nextBefore, nextActivity)
 				history.failed = result.Page.HasMore && result.Page.BeforeCursor == nil ||
-					(nextBefore != nil || nextActivity != nil) && sameChatCursor(nextBefore, before) && sameChatCursor(nextActivity, activity)
+					(nextBefore != nil || nextActivity != nil) && (nextKey == chatPageKey(before, activity) || history.loaded[nextKey])
 			}
 			if !history.failed {
-				// MyGo preserves an existing keyed row during prepend. The
-				// loading header also has a key, so keep the first transcript
-				// row instead when the header is the current anchor.
-				var firstEntry string
-				if row, _, ready := view.timeline.ScrollAnchor(); ready && row == 0 && !view.timeline.AtEnd() {
-					if entries := view.projectedChatRows(); len(entries) > 0 {
-						firstEntry = entries[0].id
+				// Capture the current reading position on arrival: the reader may have
+				// moved since the request started. Row zero is the pagination header.
+				var anchor string
+				var top float64
+				if row, inset, ready := view.timeline.ScrollAnchor(); ready && !view.timeline.AtEnd() {
+					rows := view.timelineProjection().rows
+					index := max(0, row-1)
+					if index < len(rows) {
+						anchor = rows[index].id
+						top = -inset
+						if row == 0 {
+							top += view.timeline.RowsHeight(0, 1)
+						}
+						top += chatRowTopPadding(index, anchor, view.sendAnchor)
 					}
 				}
-				history.messages = slices.Concat(result.Messages, history.messages)
-				history.activities = slices.Concat(result.Activities, history.activities)
+				if history.loaded == nil {
+					history.loaded = make(map[[2]string]bool)
+				}
+				history.loaded[chatPageKey(before, activity)] = true
+				history.messages = mergeChatHistory(result.Messages, history.messages, func(item c.ChatMessage) string { return item.ID })
+				history.activities = mergeChatHistory(result.Activities, history.activities, func(item c.ChatActivity) string { return item.ID })
 				history.page = result.Page
-				if firstEntry != "" {
-					entries := view.projectedChatRows()
-					if index := slices.IndexFunc(entries, func(entry chatTurnRow) bool { return entry.id == firstEntry }); index >= 0 {
-						if before, activity := history.nextPage(view.snapshot); before != nil || activity != nil {
+				if anchor != "" {
+					rows := view.timelineProjection().rows
+					if index := slices.IndexFunc(rows, func(row chatTurnRow) bool { return row.id == anchor }); index >= 0 {
+						top -= chatRowTopPadding(index, anchor, view.sendAnchor)
+						if b, a := history.nextPage(view.snapshot); b != nil || a != nil {
 							index++
 						}
-						view.timeline.RestoreScrollAnchor(index, 0)
+						view.timeline.PreserveRowTop(index, top)
+						history.restoring = true
 					}
 				}
 			}
@@ -159,11 +175,12 @@ func (d *desktop) loadEarlierChat(view *chatView) {
 	}()
 }
 
-func sameChatCursor(a, b *string) bool {
-	return a == b || a != nil && b != nil && *a == *b
-}
-
-func (view *chatView) projectedChatRows() []chatTurnRow {
-	transcript := view.history.transcript(view.snapshot)
-	return projectChatTurnRows(transcript, chatTimelineEntries(transcript), view.stopping)
+func chatPageKey(before, activity *string) (key [2]string) {
+	if before != nil {
+		key[0] = *before
+	}
+	if activity != nil {
+		key[1] = *activity
+	}
+	return key
 }

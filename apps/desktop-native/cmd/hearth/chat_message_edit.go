@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -18,14 +19,12 @@ import (
 	"github.com/google/uuid"
 )
 
-type nativeMessageEdit struct {
-	MessageID string          `json:"messageId"`
-	Content   string          `json:"content"`
-	Document  json.RawMessage `json:"document,omitempty"`
-}
-
 type messageEditState struct {
-	draft                          nativeMessageEdit
+	draft                          c.ChatMessageEditDraft
+	base                           json.RawMessage
+	writeDone                      chan struct{}
+	saveError                      error
+	failedCancel                   bool
 	focus, busy, saving, rendering bool
 	pendingCancel, pendingRun      bool
 	operation, signature           string
@@ -59,12 +58,9 @@ func (d *desktop) chatUserMessageActions(ctx *n.Context, view *chatView, msg c.C
 		}
 		if t.Tooltip(ctx, t.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "icon-xs", Disabled: busy || len(msg.EditBoundary) == 0,
 			Children: func() { n.Icon(ctx, icons.Get("PencilEdit01Icon", false)).Size(14, 14) }}), label).Clicked() {
-			body, _, wrapped := core.ChatUserContent(msg.Content)
+			body, _, _ := core.ChatUserContent(msg.Content)
 			raw := msg.Document
-			if wrapped {
-				raw = nil
-			}
-			view.messageEdit = messageEditState{draft: nativeMessageEdit{msg.ID, body, raw}, focus: true}
+			view.messageEdit = messageEditState{draft: c.ChatMessageEditDraft{MessageID: msg.ID, Content: body, Document: raw}, focus: true}
 			d.saveMessageEdit(view, false)
 		}
 	}
@@ -103,6 +99,11 @@ func (d *desktop) chatUserMessageActions(ctx *n.Context, view *chatView, msg c.C
 	}
 }
 
+func chatDraftConflict(err error) bool {
+	var conflict *c.RuntimeError
+	return errors.As(err, &conflict) && conflict.Code == "CHAT_DRAFT_REVISION_CONFLICT"
+}
+
 func (d *desktop) saveMessageEdit(view *chatView, cancel bool) {
 	state := &view.messageEdit
 	if state.busy {
@@ -114,25 +115,39 @@ func (d *desktop) saveMessageEdit(view *chatView, cancel bool) {
 		}
 		return
 	}
+	if cancel && chatDraftConflict(state.saveError) {
+		// Discard only this editor's stale copy. The newer durable draft belongs to its writer.
+		*state = messageEditState{}
+		d.loadChat(view.snapshot.Thread.ID, view)
+		return
+	}
 	state.saving = true
+	state.saveError = nil
+	done := make(chan struct{})
+	state.writeDone = done
+	expected := state.base
 	draft := state.draft
-	var value *nativeMessageEdit
+	var value *c.ChatMessageEditDraft
 	if !cancel {
 		value = &draft
 	}
 	thread := view.snapshot.Thread.ID
-	go func() {
+	d.runCloseWork(func() {
 		var result c.ChatThreadSnapshot
-		err := d.client.Request(context.Background(), "chat.editDraft.update", map[string]any{"threadId": thread, "draft": value}, &result)
+		err := d.client.Request(context.Background(), "chat.editDraft.update", c.ChatEditDraftUpdateInput{ThreadID: thread, Draft: value, ExpectedDraft: expected}, &result)
 		mygo.RunOnMain(func() {
-			state.saving = false
+			defer close(done)
+			state.writeDone, state.saveError = nil, err
 			if err != nil {
-				view.failure = err
-				if state.draft.MessageID == draft.MessageID && state.focus {
-					state.draft = nativeMessageEdit{}
+				state.saving, state.failedCancel = false, cancel
+				d.showChatError(err)
+				if d.quitRequest != nil {
+					d.cancelApplicationClose(err)
 				}
 			} else {
+				state.base, _ = json.Marshal(value)
 				d.acceptChat(view, &result)
+				state.saving = false
 				if cancel {
 					*state = messageEditState{}
 				}
@@ -151,7 +166,7 @@ func (d *desktop) saveMessageEdit(view *chatView, cancel bool) {
 			}
 			d.window.Invalidate()
 		})
-	}()
+	})
 }
 
 func (d *desktop) changeChatVersion(view *chatView, method string, params any) {
@@ -167,7 +182,11 @@ func (d *desktop) changeChatVersion(view *chatView, method string, params any) {
 	}, func(err error) {
 		view.messageEdit.busy = false
 		if err != nil {
-			view.failure = err
+			var rejected *c.RuntimeError
+			if errors.As(err, &rejected) && rejected.Code == "CHAT_EDIT_START_FAILED" {
+				view.messageEdit.operation = ""
+			}
+			d.showChatError(err)
 		} else if result.WorkspaceSession != nil {
 			view.messageEdit = messageEditState{}
 			if result.Snapshot != nil {
@@ -181,6 +200,13 @@ func (d *desktop) changeChatVersion(view *chatView, method string, params any) {
 
 func (d *desktop) runMessageEdit(view *chatView) {
 	state := &view.messageEdit
+	if state.saveError != nil {
+		if !chatDraftConflict(state.saveError) && !state.failedCancel {
+			state.pendingRun = true
+			d.saveMessageEdit(view, false)
+		}
+		return
+	}
 	if state.saving {
 		state.pendingRun = true
 		return
@@ -206,7 +232,7 @@ func (d *desktop) runMessageEdit(view *chatView) {
 		"operationId": state.operation, "tabId": tab, "edit": state.draft})
 }
 
-func hasMessageEditContent(draft nativeMessageEdit) bool {
+func hasMessageEditContent(draft c.ChatMessageEditDraft) bool {
 	return strings.TrimSpace(draft.Content) != "" || hasComposerAttachments(draft.Document) ||
 		len(core.ReadChatDocument(draft.Content, draft.Document).Contexts) > 0
 }
@@ -310,7 +336,7 @@ func (d *desktop) attachToMessageEdit(view *chatView) {
 			}
 			state.busy = false
 			if err != nil {
-				view.failure = err
+				d.showChatError(err)
 			}
 			fields := composerAttachmentDocument(state.draft.Document)
 			for _, item := range imported {

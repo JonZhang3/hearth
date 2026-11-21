@@ -22,6 +22,10 @@ var (
 func (d *desktop) chatComposer(ctx *n.Context, view *chatView, interactive, focus bool) {
 	t, tr := d.theme, d.tr
 	composer := n.Column(ctx).Key("composer").FillWidth().MinWidth(0).Radius(22)
+	// Keep the editor footprint while its submitted draft may still return.
+	if view.beforeSend != nil {
+		composer.MinHeight(composer.LayoutBounds().H)
+	}
 	border := t.Tokens.Color("edge")
 	if composer.FocusWithin() {
 		border = t.Tokens.Color("edge-strong")
@@ -90,6 +94,7 @@ func (d *desktop) chatComposer(ctx *n.Context, view *chatView, interactive, focu
 			items := d.composerActions(view)
 			menu.syncSelection(items)
 			if menu.opened {
+				loading, failed := menu.searchStatus()
 				switch {
 				case key == n.KeyEscape && mods == 0:
 					menu.dismissed = doc.Text().String()
@@ -108,7 +113,7 @@ func (d *desktop) chatComposer(ctx *n.Context, view *chatView, interactive, focu
 					d.window.Invalidate()
 					return true
 				case mods == 0 && (key == n.KeyEnter || key == n.KeyTab):
-					if key == n.KeyTab && (menu.failed || menu.resourcesFailed) {
+					if key == n.KeyTab && failed {
 						menu.focusRetry = true
 						d.window.Invalidate()
 						return true
@@ -117,7 +122,7 @@ func (d *desktop) chatComposer(ctx *n.Context, view *chatView, interactive, focu
 						items[menu.cursor].selectItem()
 						return true
 					}
-					if key == n.KeyTab || menu.loading || menu.resourcesLoading || menu.failed || menu.resourcesFailed {
+					if key == n.KeyTab || loading || failed {
 						return true
 					}
 				default:
@@ -166,11 +171,15 @@ func (d *desktop) chatComposer(ctx *n.Context, view *chatView, interactive, focu
 		n.Column(ctx.Key("composer-input-region")).FillWidth().Padding(12, 12, 0, 12).Children(func() {
 			input := rt.EditorBase(ctx.Key("composer-input"), doc, options).
 				FillWidth().Height(max(3*t.UIFontSize, min(editor.height, 256))).FocusRing(false)
+			if input.FocusLeft() && draft.Dirty {
+				d.flushChat(view)
+			}
 			if interactive && (focus || view.focusComposer) {
 				view.focusComposer = false
 				input.Focus()
 			}
 			if interactive && !readOnly && input.Focused() {
+				d.loadComposerSkills(view)
 				anchor, caret := editor.doc.Selection()
 				d.updateComposerTrigger(view, anchor, caret)
 			}
@@ -217,14 +226,13 @@ func (d *desktop) chatComposer(ctx *n.Context, view *chatView, interactive, focu
 			}
 		})
 		d.chatComposerActionDrawer(ctx, view, composer, input, interactive && !readOnly)
-		d.chatComposerStatusDialog(ctx, view)
 		d.chatComposerMCPDialog(ctx, view)
 	})
 }
 
 func composerSubmitBlocked(view *chatView) bool {
 	thread := view.snapshot.Thread
-	return view.composerMenu.importing || view.sending || view.queueBusy || view.movingWorkspace || (view.configuration.busy && (view.configuration.saved == nil || view.configuration.inFlight != view.configuration.desired)) ||
+	return view.sessionAccessPending || view.sessionAccess == "occupied" || view.sessionAccess == "account_missing" || view.composerMenu.importing || view.sending || view.queueBusy || view.movingWorkspace || (view.configuration.busy && (view.configuration.saved == nil || view.configuration.inFlight != view.configuration.desired)) ||
 		view.messageEdit.draft.MessageID != "" || thread.BranchOperationID != "" ||
 		thread.ComposerBlock != "" || thread.ArchivedAt != nil ||
 		thread.ProviderInstanceID == nil || thread.ModelID == nil || composerCompacting(view)
@@ -274,7 +282,7 @@ func (d *desktop) stopChatFromComposer(view *chatView) {
 		mygo.RunOnMain(func() {
 			view.stopping = false
 			if err != nil {
-				view.failure = err
+				d.showChatError(err)
 			}
 			d.window.Invalidate()
 		})

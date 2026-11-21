@@ -28,6 +28,7 @@ import (
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/runtime/providers/codex"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/JonZhang3/hearth/internal/core"
+	"github.com/google/uuid"
 	"modernc.org/sqlite"
 	sqlitelib "modernc.org/sqlite/lib"
 )
@@ -189,7 +190,12 @@ func TestSQLitePublishKeepsAnExistingDatabase(t *testing.T) {
 func seedSQLiteWorkspaces(t *testing.T, s *SQLiteStorage, ids ...string) {
 	t.Helper()
 	sqliteExec(t, s, `INSERT OR IGNORE INTO projects(id,name,root_path,vcs,created_at,updated_at) VALUES ('project','Project','/project','git','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')`)
-	sqliteExec(t, s, `INSERT OR IGNORE INTO project_host_bindings(id,project_id,host_key,root_path,snapshot_json) VALUES ('binding','project','local','/project','{}')`)
+	binding := c.ProjectHostBinding{ID: "binding", ProjectID: "project", Host: c.ExecutionHost{Kind: "local"}, RootPath: "/project", VCS: "git", State: "ready", PathFlavor: "posix", CreatedAt: chatNow(), UpdatedAt: chatNow()}
+	raw, err := json.Marshal(binding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqliteExec(t, s, `INSERT OR IGNORE INTO project_host_bindings(id,project_id,host_key,root_path,snapshot_json) VALUES ('binding','project','local','/project',?)`, string(raw))
 	for _, id := range ids {
 		sqliteExec(t, s, `INSERT INTO workspaces(id,project_id,binding_id,path,is_main_worktree,availability) VALUES (?,'project','binding',?,0,'available')`, id, "/project/"+id)
 	}
@@ -724,6 +730,13 @@ func TestFirstChatTurnFreezesDefaultAccount(t *testing.T) {
 }
 
 func TestChatStartupFailureRetainsIdempotentDraftRecovery(t *testing.T) {
+	for _, queued := range []bool{false, true} {
+		t.Run(fmt.Sprintf("queued=%t", queued), func(t *testing.T) { verifyChatStartupFailureRecovery(t, queued) })
+	}
+}
+
+func verifyChatStartupFailureRecovery(t *testing.T, queued bool) {
+	t.Helper()
 	storage, _ := sqliteFixture(t)
 	seedSQLiteWorkspaces(t, storage, "startup")
 	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
@@ -745,6 +758,9 @@ func TestChatStartupFailureRetainsIdempotentDraftRecovery(t *testing.T) {
 	id := created.Snapshot.Thread.ID
 	if err = storage.mutateChat(id, func(thread *c.ChatThread, _ *chatWrite) error {
 		provider, model := "missing-provider", "missing-model"
+		if queued {
+			thread.Status = "running"
+		}
 		thread.ProviderInstanceID = &provider
 		thread.ModelID = &model
 		return nil
@@ -757,6 +773,7 @@ func TestChatStartupFailureRetainsIdempotentDraftRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	input := c.ChatSendInput{CommandID: "failed-command", ThreadID: id, MessageID: "failed-user", Content: strings.TrimSpace(text), CreatedAt: chatNow(), ExpectedDraftRevision: &draft.DraftRevision}
+	input.AllowQueue = queued
 	input.ComposerDraft = &struct {
 		Text     string          `json:"text"`
 		Document json.RawMessage `json:"document,omitempty"`
@@ -765,7 +782,21 @@ func TestChatStartupFailureRetainsIdempotentDraftRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ack.Snapshot == nil || ack.Snapshot.Thread.Draft != "" || len(ack.Snapshot.Messages) != 1 || ack.Snapshot.Messages[0].ID != input.MessageID {
+	if queued {
+		if ack.Disposition != "queued" || len(ack.Snapshot.Messages) != 0 {
+			t.Fatal("queued draft entered history before dispatch")
+		}
+		err = storage.mutateChat(id, func(thread *c.ChatThread, _ *chatWrite) error {
+			thread.Status = "idle"
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = service.queueAction(id, "resume", "", nil); err != nil {
+			t.Fatal(err)
+		}
+	} else if ack.Snapshot == nil || ack.Snapshot.Thread.Draft != "" || len(ack.Snapshot.Messages) != 1 || ack.Snapshot.Messages[0].ID != input.MessageID {
 		t.Fatal("accepted send did not transfer the draft to its original timeline message")
 	}
 	deadline := time.Now().Add(2 * time.Second)
@@ -783,7 +814,7 @@ func TestChatStartupFailureRetainsIdempotentDraftRecovery(t *testing.T) {
 		}
 		time.Sleep(time.Millisecond)
 	}
-	if failed.Thread.Status != "failed" || failed.Thread.LatestTurn.State != "failed" || failed.Messages[0].Status != "failed" || failed.Messages[0].TurnID != "" {
+	if failed.Thread.Status != "failed" || failed.Thread.LatestTurn.State != "failed" || failed.Messages[0].Status != "failed" || failed.Messages[0].TurnID != "" || failed.Messages[0].LogicalTurnID != failed.Thread.LatestTurn.TurnID {
 		t.Fatal("failed startup misrepresented execution", failed)
 	}
 	if _, err = service.StartTurn(input); err != nil {
@@ -1228,7 +1259,7 @@ func TestChatComposerSendRespectsPausedQueue(t *testing.T) {
 	seedSQLiteWorkspaces(t, storage, "queue-workspace")
 	first := c.ChatQueuedMessage{CommandID: "first", MessageID: "first-message", Content: "first", CreatedAt: chatNow()}
 	seedSQLiteThread(t, storage, "queue-workspace", "thread", map[string]any{
-		"providerInstanceId": "provider", "modelId": "model", "messageQueue": c.ChatMessageQueue{Paused: true, Items: []c.ChatQueuedMessage{first}},
+		"providerInstanceId": "provider", "modelId": "model", "messageQueue": c.ChatMessageQueue{Items: []c.ChatQueuedMessage{first}},
 	})
 	bus, _ := NewRuntimeEventBus("queue-runtime")
 	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
@@ -1238,6 +1269,10 @@ func TestChatComposerSendRespectsPausedQueue(t *testing.T) {
 	defer func() { _ = sessions.Close() }()
 	service := NewChatService(storage, sessions, bus, nil, NewWorkspaceResources())
 	defer service.Close()
+	if _, err := service.queueAction("thread", "pause", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	service.dispatchQueuedLocked("thread", false)
 	input := c.ChatSendInput{ThreadID: "thread", MessageID: "second-message", CommandID: "second", Content: "second", CreatedAt: chatNow(), AllowQueue: true}
 	input.ComposerDraft = &struct {
 		Text     string          `json:"text"`
@@ -1253,6 +1288,154 @@ func TestChatComposerSendRespectsPausedQueue(t *testing.T) {
 	queue := ack.Snapshot.Thread.MessageQueue
 	if queue == nil || !queue.Paused || len(queue.Items) != 2 || queue.Items[0].MessageID != first.MessageID || queue.Items[1].MessageID != input.MessageID {
 		t.Fatal("sending changed the order or resumed the paused queue")
+	}
+}
+
+// A successful Provider terminal event racing Stop cannot authorize the next queued command.
+func TestChatStopRacingCompletionPreservesQueue(t *testing.T) {
+	storage, _ := sqliteFixture(t)
+	seedSQLiteWorkspaces(t, storage, "workspace")
+	seedSQLiteThread(t, storage, "workspace", "thread", map[string]any{
+		"status": "idle", "providerInstanceId": "provider", "modelId": "model",
+		"messageQueue": c.ChatMessageQueue{Items: []c.ChatQueuedMessage{{CommandID: "queued", MessageID: "next", Content: "pending", CreatedAt: chatNow()}}},
+	})
+	bus, _ := NewRuntimeEventBus("queue-runtime")
+	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sessions.Close() }()
+	service := NewChatService(storage, sessions, bus, nil, NewWorkspaceResources())
+	defer service.Close()
+	turn := &chatExecution{stoppedAt: time.Now(), workspaceID: "workspace"}
+	service.live["thread"] = turn
+	service.releaseExecution("thread", turn)
+	snapshot, err := storage.ReadChatSnapshot("thread", 25, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	queue := snapshot.Thread.MessageQueue
+	if len(snapshot.Messages) != 0 || queue == nil || !queue.Paused || queue.Reason != "stopped" || len(queue.Items) != 1 || queue.Items[0].MessageID != "next" {
+		t.Fatal("late completion dispatched or lost the queued message")
+	}
+	// With no queued work at stop time, a later child result must still wait.
+	seedSQLiteThread(t, storage, "workspace", "parent", nil)
+	seedSQLiteThread(t, storage, "workspace", "child", map[string]any{
+		"createdBy": "agent", "parentThreadId": "parent", "latestTurn": c.ChatLatestTurn{TurnID: "child-turn", State: "running"},
+	})
+	service.live["parent"] = turn
+	service.releaseExecution("parent", turn)
+	if err := storage.mutateChat("child", func(t *c.ChatThread, w *chatWrite) error { t.LatestTurn.State = "done"; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.notifyAgentParent("child", "child-turn"); err != nil {
+		t.Fatal(err)
+	}
+	parent, err := storage.ReadChatSnapshot("parent", 25, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := parent.Thread.MessageQueue
+	if len(parent.Messages) != 0 || q == nil || !q.Paused || q.Reason != "stopped" || len(q.Items) != 1 || q.Items[0].Source != "agent-notification" {
+		t.Fatal("late child result escaped the stopped parent's queue", q)
+	}
+}
+
+// A storage failure cannot commit a child completion without its parent result.
+// Restart must also recover an older terminal turn exactly once.
+func TestChatAgentCompletionSurvivesRestart(t *testing.T) {
+	db, _ := sqliteFixture(t)
+	seedSQLiteWorkspaces(t, db, "ws")
+	seedSQLiteThread(t, db, "ws", "parent", nil)
+	seed := func(id, state string) {
+		seedSQLiteThread(t, db, "ws", id, map[string]any{
+			"createdBy": "agent", "parentThreadId": "parent", "latestTurn": c.ChatLatestTurn{TurnID: "turn", State: state},
+		})
+	}
+	seed("child", "running")
+	complete := func() error {
+		return db.mutateChat("child", func(thread *c.ChatThread, w *chatWrite) error {
+			thread.LatestTurn.State = "done"
+			w.Messages = append(w.Messages, c.ChatMessage{ID: "answer", ThreadID: "child", LogicalTurnID: "turn", Role: "assistant", Stream: "assistant", Content: "final answer", CreatedAt: chatNow(), UpdatedAt: chatNow()})
+			return nil
+		})
+	}
+	sqliteExec(t, db, `CREATE TEMP TRIGGER fail_child BEFORE UPDATE ON chat_threads WHEN NEW.thread_id='child' BEGIN SELECT RAISE(ABORT,'failed child write'); END`)
+	if err := complete(); err == nil {
+		t.Fatal("expected child write failure")
+	}
+	snapshot := func(id string) *c.ChatThreadSnapshot {
+		t.Helper()
+		v, err := db.ReadChatSnapshot(id, 25, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	if q := snapshot("parent").Thread.MessageQueue; q != nil && len(q.Items) != 0 {
+		t.Fatal("rolled-back child result reached parent", q)
+	}
+	if snapshot("child").Thread.LatestTurn.State != "running" {
+		t.Fatal("child completion escaped rollback")
+	}
+	sqliteExec(t, db, `DROP TRIGGER fail_child`)
+	if err := complete(); err != nil {
+		t.Fatal(err)
+	}
+	q := snapshot("parent").Thread.MessageQueue
+	if q == nil || len(q.Items) != 1 || !strings.HasSuffix(q.Items[0].Content, "\nfinal answer") {
+		t.Fatal("committed result missing before process teardown", q)
+	}
+	seed("older-child", "done")
+	service := &ChatService{storage: db}
+	for range 2 {
+		if err := service.RecoverStartup(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	q = snapshot("parent").Thread.MessageQueue
+	if q == nil || len(q.Items) != 2 || !q.Paused || q.Reason != "restarted" || q.Items[1].CommandID != "child:older-child:turn" {
+		t.Fatal("restart lost, duplicated, or authorized a child result", q)
+	}
+}
+
+// A detached child's historical card grants access only to the parent's saved summary.
+func TestChatHistoricalAgentStopsWatch(t *testing.T) {
+	db, _ := sqliteFixture(t)
+	seedSQLiteWorkspaces(t, db, "ws")
+	seedSQLiteThread(t, db, "ws", "parent", nil)
+	seedSQLiteThread(t, db, "ws", "other", nil)
+	child := "detached"
+	agent := c.ChatAgent{ID: child, ParentThreadID: "parent", ThreadID: &child, Kind: "managed", UpdatedAt: chatNow()}
+	if err := db.mutateChat("parent", func(thread *c.ChatThread, w *chatWrite) error {
+		recordAgentActivity(thread, w, agent, "run")
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s := &ChatService{storage: db}
+	q := chatAgentRequest{ParentThreadID: "parent", AgentID: child, SubscriptionID: "sub"}
+	if err := s.watchAgent(q, agent, false); err != nil {
+		t.Fatal(err)
+	}
+	request := func(method string) (any, error) {
+		raw, _ := json.Marshal(q)
+		return s.handleAgent(t.Context(), c.Request{Method: "chat.agents." + method, Params: raw})
+	}
+	if v, err := request("watch"); err != nil || v != false || len(s.watches) != 0 {
+		t.Fatalf("historical card retained live access: %v %v", v, err)
+	}
+	v, err := request("read")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := v.(*c.ChatAgentDetail)
+	if d.Agent.ThreadID != nil || len(d.Messages) != 0 || d.Agent.DetailMode != "provider-summary" {
+		t.Fatal("historical card exposed live detail", d)
+	}
+	q.ParentThreadID = "other"
+	if _, err := request("watch"); err == nil {
+		t.Fatal("unrelated parent accessed a detached agent")
 	}
 }
 
@@ -1807,6 +1990,13 @@ func TestSQLiteWorkspaceExecutionOwnership(t *testing.T) {
 		t.Fatal("unavailable host redirected", host, err)
 	}
 	requireSSHCode(t, AssertLocalWorkspace(storage, "remote-workspace"), "REMOTE_EXECUTION_REQUIRED")
+	seedSQLiteThread(t, storage, "remote-workspace", "remote-chat", map[string]any{"draft": "keep remote draft"})
+	_, err = (&ChatService{storage: storage}).StartTurn(c.ChatSendInput{ThreadID: "remote-chat", CommandID: "cmd", MessageID: "msg", Content: "keep remote draft", CreatedAt: chatNow()})
+	requireSSHCode(t, err, "REMOTE_EXECUTION_REQUIRED")
+	snapshot, err := storage.ReadChatSnapshot("remote-chat", 1, nil)
+	if err != nil || snapshot.Thread.Draft != "keep remote draft" || len(snapshot.Messages) != 0 || len(snapshot.Thread.ComposerSubmissions) != 0 {
+		t.Fatal("local Runtime consumed a draft owned by the disconnected host", err)
+	}
 	if err := AssertLocalWorkspace(storage, "local-workspace"); err != nil {
 		t.Fatal(err)
 	}
@@ -4046,6 +4236,101 @@ func TestSidebarChatArchiveKeepsDraftAndRemovalDoesNotLeaveTabs(t *testing.T) {
 	}
 }
 
+// A delayed editor save or cancellation must not erase another writer's newer edit or the ordinary Composer draft.
+func TestChatEditDraftStaleWriterPreservesBothDrafts(t *testing.T) {
+	storage, _ := sqliteFixture(t)
+	seedSQLiteWorkspaces(t, storage, "workspace")
+	latest := json.RawMessage(`{"messageId":"message","content":"newer edit"}`)
+	seedSQLiteThread(t, storage, "workspace", "thread", map[string]any{"editDraft": latest, "draft": "ordinary"})
+	service := &ChatService{storage: storage}
+	for _, replacement := range []json.RawMessage{nil, json.RawMessage(`{"messageId":"message","content":"old edit"}`)} {
+		params, err := json.Marshal(map[string]any{"threadId": "thread", "expectedDraft": nil, "draft": replacement})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = service.Handle(t.Context(), c.Request{Method: "chat.editDraft.update", Params: params})
+		var conflict *c.RuntimeError
+		if !errors.As(err, &conflict) || conflict.Code != "CHAT_DRAFT_REVISION_CONFLICT" {
+			t.Fatalf("stale edit: %v", err)
+		}
+	}
+	snapshot, err := storage.ReadChatSnapshot("thread", 1, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(snapshot.Thread.EditDraft, latest) || snapshot.Thread.Draft != "ordinary" {
+		t.Fatal("another writer's draft was changed", snapshot.Thread)
+	}
+}
+
+// Replaying an edit after losing the response must respect the Provider's
+// durable acknowledgement and must not send again or clear an unrelated draft.
+func TestChatEditReplayUsesProviderAcknowledgement(t *testing.T) {
+	storage, _ := sqliteFixture(t)
+	seedSQLiteWorkspaces(t, storage, "versions")
+	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := sessions.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	bus, err := NewRuntimeEventBus("version-replay")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer bus.Close()
+	service := NewChatService(storage, sessions, bus, nil, NewWorkspaceResources())
+	ws, err := sessions.GetWorkspace("versions")
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner, err := service.CreateTab(c.ChatTabCreateInput{WorkspaceID: "versions", TabID: "source-tab", TargetGroupID: ws.FocusedGroupID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := owner.Snapshot.Thread.ID
+	edit := c.ChatMessageEditDraft{MessageID: "origin", Content: "revision", Document: json.RawMessage(`{"images":[],"version":1}`)}
+	err = storage.mutateChat(source, func(thread *c.ChatThread, _ *chatWrite) error {
+		thread.Draft = "protected"
+		thread.EditDraft, _ = json.Marshal(edit)
+		thread.Branch, _ = json.Marshal(chatVersionBranch{Root: source, Active: true, Path: map[string]string{"origin": source}})
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, dispatched := range []bool{false, true} {
+		id := uuid.New()
+		seedSQLiteThread(t, storage, "versions", id.String(), map[string]any{"parentThreadId": source, "branchRequestKey": "origin", "branch": chatVersionBranch{Root: source, Path: map[string]string{"origin": id.String()}}, "branchSubmission": chatVersionSubmission{SourceThreadID: source, MessageID: "origin", Content: edit.Content, Document: edit.Document}})
+		message := c.ChatMessage{ID: uuid.NewSHA1(id, []byte("edited-user-message")).String(), ThreadID: id.String(), Role: "user", Status: "failed", Content: edit.Content}
+		if dispatched {
+			message.Status, message.TurnID = "done", "confirmed"
+		}
+		raw, _ := json.Marshal(message)
+		sqliteExec(t, storage, `INSERT INTO chat_messages(message_id,thread_id,snapshot_json,created_at,updated_at) VALUES(?,?,?,'now','now')`, message.ID, id.String(), raw)
+		request := chatEditVersionInput{ThreadID: source, MessageID: "origin", OperationID: id.String(), TabID: "source-tab"}
+		request.Edit = &struct {
+			Content  string
+			Document json.RawMessage
+		}{edit.Content, json.RawMessage(`{ "version":1, "images":[] }`)}
+		result, err := service.branchEditedMessage(t.Context(), request)
+		if dispatched {
+			if err != nil || result.Snapshot.Thread.ID != id.String() {
+				t.Fatalf("confirmed edit did not reopen: %v", err)
+			}
+		} else {
+			requireSSHCode(t, err, "CHAT_EDIT_START_FAILED")
+		}
+		original, err := storage.ReadChatSnapshot(source, 1, nil)
+		if err != nil || original.Thread.Draft != "protected" || (len(original.Thread.EditDraft) > 0) == dispatched {
+			t.Fatalf("wrong drafts after replay: %+v %v", original, err)
+		}
+	}
+}
+
 // Switching a user-message version rebinds the same tab and must never replace
 // either version's unsent Composer draft or allow selecting an unrelated Chat.
 func TestChatVersionSwitchPreservesIndependentDrafts(t *testing.T) {
@@ -4279,7 +4564,7 @@ func TestPiEditSessionOwnershipAtCommit(t *testing.T) {
 	}
 	defer func() { _ = sessions.Close() }()
 	service := &ChatService{storage: db, sessions: sessions}
-	source := c.ChatThread{ID: "source", WorkspaceID: "workspace"}
+	source := c.ChatThread{ID: "source", WorkspaceID: "workspace", CreatedBy: "agent"}
 	message := c.ChatMessage{ID: "edit", ThreadID: "source", Role: "user", Status: "done", Ordinal: 1}
 	raw, _ := json.Marshal(message)
 	sqliteExec(t, db, `INSERT INTO chat_messages(message_id,thread_id,snapshot_json,created_at,updated_at) VALUES('edit','source',?,'now','now')`, string(raw))
@@ -4313,11 +4598,263 @@ func TestPiEditSessionOwnershipAtCommit(t *testing.T) {
 	if err := commit(); err == nil || !strings.Contains(err.Error(), "Tab is unavailable") {
 		t.Fatalf("expected post-commit navigation failure: %v", err)
 	}
+	fork, err := db.ReadChatSnapshot(input.OperationID, 1, nil)
+	if err != nil || fork.Thread.CreatedBy != "user" || fork.Thread.ParentThreadID == nil || *fork.Thread.ParentThreadID != source.ID {
+		t.Fatalf("user fork lost ownership or provenance: %v %v", fork, err)
+	}
 	native, err := db.readChatNativeSession(input.OperationID)
 	if err != nil || native == nil || native.ResumeCursor.ThreadID != file {
 		t.Fatalf("missing retry session: %+v %v", native, err)
 	}
 	if _, err := os.Stat(file); err != nil {
 		t.Fatalf("committed Pi fork lost: %v", err)
+	}
+}
+
+// A reply in another client closes local authority and never copies private answers to history.
+func TestExternalQuestionReplyRetiresLocalAnswer(t *testing.T) {
+	db, _ := sqliteFixture(t)
+	seedSQLiteWorkspaces(t, db, "ws")
+	seedSQLiteThread(t, db, "ws", "thread", map[string]any{"status": "running", "activeTurnId": "turn", "latestTurn": map[string]string{"turnId": "turn", "state": "running"}})
+	bus, _ := NewRuntimeEventBus("question")
+	p := chatProviderTurn{service: &ChatService{storage: db, events: bus}, thread: c.ChatThread{ID: "thread"}, execution: &chatExecution{logicalTurn: "turn", input: c.ChatSendInput{ThreadID: "thread"}}, config: c.ProviderInstanceConfig{Kind: "opencode"}, nativeID: "owned", requestIDs: map[string]string{}, replies: map[string]chatProviderReply{}}
+	rows := []any{map[string]any{"questionId": "public", "question": "Which options?", "multiple": true}, map[string]any{"id": "private", "question": "Private input", "isSecret": true, "prefill": "private-default"}}
+	if err := p.request("provider.question", "original", map[string]any{"questions": rows}, func(context.Context, string, map[string][]string) error {
+		t.Fatal("expired answer reached provider")
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.resolveRequest("original", [][]string{{"A", "B"}, {"private-value"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.reply(t.Context(), p.requestIDs["original"], "", nil); err == nil {
+		t.Fatal("accepted expired question")
+	}
+	snap, err := db.ReadChatSnapshot("thread", 25, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snap.PendingInteractions) != 0 || len(snap.Activities) != 1 || snap.Activities[0].Status != "resolved" {
+		t.Fatalf("request still pending: %+v", snap.PendingInteractions)
+	}
+	data, _ := json.Marshal(snap.Activities[0])
+	answers, _ := json.Marshal(snap.Activities[0].Payload["answers"])
+	if string(answers) != `{"public":["A","B"]}` || bytes.Contains(data, []byte("private-value")) || bytes.Contains(data, []byte("private-default")) {
+		t.Fatal("public selections lost or private field retained")
+	}
+}
+
+// Reused Provider child IDs cannot disclose or modify another Chat's transcript.
+func TestProviderAgentIdentityIsScopedToAnnouncingParent(t *testing.T) {
+	storage, _ := sqliteFixture(t)
+	seedSQLiteWorkspaces(t, storage, "ws")
+	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := sessions.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	bus, _ := NewRuntimeEventBus("agent-test")
+	s := NewChatService(storage, sessions, bus, nil, NewWorkspaceResources())
+	request := func(method string, q chatAgentRequest) (any, error) {
+		raw, _ := json.Marshal(q)
+		return s.handleAgent(t.Context(), c.Request{Method: "chat.agents." + method, Params: raw})
+	}
+	for _, root := range []string{"root-A", "root-B"} {
+		seedSQLiteThread(t, storage, "ws", root, map[string]any{"status": "running", "latestTurn": map[string]any{"turnId": "turn", "state": "running", "requestedAt": chatNow()}})
+		e := &chatExecution{logicalTurn: "turn", input: c.ChatSendInput{ThreadID: root}}
+		if err := s.projectAgent(e, "codex", providerAgentUpdate{id: "unrelated", messageID: "m", body: "private"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.projectAgent(e, "codex", providerAgentUpdate{id: "same-native-id", announce: true, title: root, messageID: "m", body: root}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, root := range []string{"root-A", "root-B"} {
+		q := chatAgentRequest{ParentThreadID: root, AgentID: "same-native-id", ThreadID: "same-native-id", Action: "detach"}
+		data, err := request("read", q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := data.(*c.ChatAgentDetail)
+		if len(d.Messages) != 1 || d.Messages[0].Content != root {
+			t.Fatalf("crossed transcript boundary: %+v", d)
+		}
+		if _, err = request("action", q); err == nil {
+			t.Fatal("read-only provider child accepted a managed action")
+		}
+		q.AgentID = "unrelated"
+		if _, err = request("read", q); err == nil {
+			t.Fatal("unannounced child exposed")
+		}
+	}
+}
+
+// A reported Pi output may contain records for another child or be replaced
+// with a link. Neither may put unrelated text into the visible transcript.
+func TestPiAgentTranscriptRequiresMatchingOwner(t *testing.T) {
+	storage, _ := sqliteFixture(t)
+	seedSQLiteWorkspaces(t, storage, "ws")
+	seedSQLiteThread(t, storage, "ws", "root", map[string]any{"status": "running", "latestTurn": map[string]any{"turnId": "turn", "state": "running", "requestedAt": chatNow()}})
+	bus, _ := NewRuntimeEventBus("pi-child")
+	p := chatProviderTurn{service: &ChatService{storage: storage, events: bus}, execution: &chatExecution{logicalTurn: "turn", input: c.ChatSendInput{ThreadID: "root"}}}
+	dir := t.TempDir()
+	file := filepath.Join(dir, "job.output")
+	line := func(owner, text string) string {
+		raw, _ := json.Marshal(map[string]any{"isSidechain": true, "type": "assistant", "agentId": owner, "message": map[string]any{"role": "assistant", "content": []map[string]string{{"type": "text", "text": text}}}})
+		return string(raw) + "\n"
+	}
+	if err := os.WriteFile(file, []byte(line("other", "private")+line("native", "visible")), 0600); err != nil {
+		t.Fatal(err)
+	}
+	aliases := map[string]string{}
+	err := p.piAgent(map[string]any{"type": "tool_execution_end", "toolCallId": "call", "toolName": "Agent", "result": map[string]any{"details": map[string]any{"agentId": "native", "status": "completed", "transcriptPath": file}}}, aliases)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.pollPiAgentFiles()
+	p.pollPiAgentFiles()
+	snap, err := storage.ReadChatSnapshot("root", 1, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snap.Messages) != 0 || len(snap.Agents) != 1 {
+		t.Fatal("child text merged into its parent")
+	}
+	detail, err := p.service.agentDetail(t.Context(), snap.Agents[0], snap.Agents, chatAgentRequest{})
+	if err != nil || len(detail.Messages) != 1 || detail.Messages[0].Content != "visible" {
+		t.Fatalf("unexpected child transcript: %v %v", detail, err)
+	}
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(dir, "other"), file); err != nil {
+		t.Skip("symlinks unavailable")
+	}
+	if p.readPiAgentFile(p.piFiles.files["call"]) {
+		t.Fatal("continued following a replaced file")
+	}
+}
+
+func TestReopenRestoresUserOwnershipOnlyForForks(t *testing.T) {
+	store, path := sqliteFixture(t)
+	seedSQLiteWorkspaces(t, store, "workspace")
+	seedSQLiteThread(t, store, "workspace", "agent", map[string]any{"createdBy": "agent", "parentThreadId": "parent"})
+	seedSQLiteThread(t, store, "workspace", "fork", map[string]any{"createdBy": "agent", "parentThreadId": "agent", "branchRequestKey": "source-message"})
+	reopened, err := OpenSQLiteStorage(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := reopened.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	children, err := reopened.chatAgentsLocked("parent")
+	if err != nil || len(children) != 1 || children[0].ID != "agent" {
+		t.Fatalf("managed descendants after reopen: %+v %v", children, err)
+	}
+	fork, err := reopened.ReadChatSnapshot("fork", 1, nil)
+	if err != nil || fork.Thread.CreatedBy != "user" || fork.Thread.ParentThreadID == nil || *fork.Thread.ParentThreadID != "agent" {
+		t.Fatal("lost fork ownership or provenance", fork, err)
+	}
+}
+
+func TestOpenCodeChildDetailAccumulatesAndCorrectsStream(t *testing.T) {
+	db, _ := sqliteFixture(t)
+	seedSQLiteWorkspaces(t, db, "ws")
+	seedSQLiteThread(t, db, "ws", "root", map[string]any{"status": "running", "latestTurn": c.ChatLatestTurn{TurnID: "turn", State: "running"}})
+	bus, _ := NewRuntimeEventBus("child-stream")
+	p := chatProviderTurn{service: &ChatService{storage: db, events: bus}, execution: &chatExecution{logicalTurn: "turn", input: c.ChatSendInput{ThreadID: "root"}}}
+	roles := map[[2]string]string{}
+	event := func(kind string, props, info, part map[string]any) {
+		t.Helper()
+		if err := p.openCodeAgent("root", "child", kind, props, info, part, roles); err != nil {
+			t.Fatal(err)
+		}
+	}
+	event("session.created", nil, map[string]any{"parentID": "root", "id": "child"}, nil)
+	event("message.updated", nil, map[string]any{"id": "msg", "role": "assistant"}, nil)
+	part := map[string]any{"id": "part", "messageID": "msg", "type": "reasoning", "text": ""}
+	event("message.part.updated", nil, nil, part)
+	for _, value := range []string{"one", " two"} {
+		event("message.part.delta", map[string]any{"partID": "part", "field": "text", "delta": value}, nil, nil)
+	}
+	check := func(want string) {
+		t.Helper()
+		raw, _ := json.Marshal(chatAgentRequest{ParentThreadID: "root", AgentID: "child"})
+		d, err := p.service.handleAgent(t.Context(), c.Request{Method: "chat.agents.read", Params: raw})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ms := d.(*c.ChatAgentDetail).Messages
+		if len(ms) != 1 || ms[0].Stream != "reasoning" || ms[0].Content != want {
+			t.Fatalf("unexpected child transcript: %+v", ms)
+		}
+	}
+	check("one two")
+	part["text"] = "corrected"
+	event("message.part.updated", nil, nil, part)
+	check("corrected")
+}
+
+func TestCodexNetworkRuleChoicesRetainActionHostAndDecisionIndex(t *testing.T) {
+	rule := func(action, host string) any {
+		return map[string]any{"applyNetworkPolicyAmendment": map[string]any{"network_policy_amendment": map[string]any{"action": action, "host": host}}}
+	}
+	raw := projectChatInteraction(c.ChatActivity{Kind: "approval", Payload: map[string]any{"availableDecisions": []any{rule("allow", "alpha.example"), rule("unknown", "beta.example"), rule("deny", "alpha.example")}}}, "codex")
+	var got struct {
+		Options []struct{ ID, Label, Host string }
+	}
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Options) != 2 || got.Options[0].ID != "option:0" || got.Options[0].Label != "allowNetwork" || got.Options[0].Host != "alpha.example" || got.Options[1].ID != "option:2" || got.Options[1].Label != "denyNetwork" || got.Options[1].Host != "alpha.example" {
+		t.Fatalf("scope or decision changed: %s", raw)
+	}
+}
+
+func TestCodexContinuedAgentRetainsBothTurnAnchors(t *testing.T) {
+	db, _ := sqliteFixture(t)
+	seedSQLiteWorkspaces(t, db, "ws")
+	seedSQLiteThread(t, db, "ws", "root", map[string]any{"status": "running", "latestTurn": c.ChatLatestTurn{TurnID: "first", State: "running"}})
+	bus, _ := NewRuntimeEventBus("continuation")
+	s := ChatService{storage: db, events: bus}
+	e := chatExecution{logicalTurn: "first", input: c.ChatSendInput{ThreadID: "root"}}
+	send := func(tool, run string) {
+		t.Helper()
+		item := map[string]any{"type": "collabAgentToolCall", "tool": tool, "receiverThreadIds": []any{"child"}}
+		for _, method := range []string{"item/started", "item/completed", "item/completed"} {
+			if err := s.codexAgents(&e, "root", "root", method, run, "", "", item); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	send("spawnAgent", "spawn")
+	e.logicalTurn = "second"
+	if err := db.mutateChat("root", func(t *c.ChatThread, _ *chatWrite) error { t.LatestTurn.TurnID = "second"; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	send("sendInput", "continue")
+	if err := s.projectAgent(&e, "codex", providerAgentUpdate{id: "child", status: "completed"}); err != nil {
+		t.Fatal(err)
+	}
+	send("spawnAgent", "spawn")
+	snap, err := db.ReadChatSnapshot("root", 25, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cards []c.ChatActivity
+	for _, a := range snap.Activities {
+		if a.EventType == "chat.agent.execution" {
+			cards = append(cards, a)
+		}
+	}
+	if len(cards) != 2 || cards[0].LogicalTurnID != "first" || cards[0].Payload["continued"] != false || cards[1].LogicalTurnID != "second" || cards[1].Payload["continued"] != true || cards[1].Payload["runId"] != "continue" || cards[1].Status != "done" || cards[1].Ordinal <= cards[0].Ordinal {
+		t.Fatalf("replay or continuation corrupted the execution cards: %+v", cards)
 	}
 }

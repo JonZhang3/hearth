@@ -93,6 +93,21 @@ func (owner *ChatDraftOwner) Accept(thread c.ChatThread) {
 	}
 }
 
+// RestoreConflict replaces a conflicted draft only after the user chooses the newer saved version.
+func (owner *ChatDraftOwner) RestoreConflict(thread c.ChatThread) bool {
+	owner.mu.Lock()
+	defer owner.mu.Unlock()
+	var conflict *c.RuntimeError
+	if thread.ID != owner.threadID || thread.DraftRevision <= owner.revision || !errors.As(owner.failure, &conflict) || conflict.Code != "CHAT_DRAFT_REVISION_CONFLICT" {
+		return false
+	}
+	owner.text, owner.revision = thread.Draft, thread.DraftRevision
+	owner.replaceDocument(thread.DraftDocument)
+	owner.generation++
+	owner.dirty, owner.failure = false, nil
+	return true
+}
+
 func (owner *ChatDraftOwner) Flush(ctx context.Context) error {
 	owner.writes.Lock()
 	defer owner.writes.Unlock()

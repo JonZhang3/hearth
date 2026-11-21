@@ -144,7 +144,7 @@ func (d *desktop) finishChatConfiguration(view *chatView, input *c.ChatThreadCon
 	}
 	state.inFlight, state.saved = nil, nil
 	if err != nil {
-		view.failure = err
+		d.showChatError(err)
 	} else {
 		d.acceptChat(view, snapshot)
 		d.rememberChatSelection(before, snapshot.Thread, sequence)
@@ -259,7 +259,7 @@ func (d *desktop) chatCatalogEntries(view *chatView) []c.ChatConfigurationProvid
 }
 func selectedChatModel(entries []c.ChatConfigurationProvider, input c.ChatThreadConfigurationInput) (*c.ChatConfigurationProvider, *c.ProviderModel) {
 	for i := range entries {
-		if entries[i].InstanceID != input.ProviderInstanceID {
+		if entries[i].InstanceID != input.ProviderInstanceID || entries[i].Snapshot == nil {
 			continue
 		}
 		for j := range entries[i].Snapshot.Models {

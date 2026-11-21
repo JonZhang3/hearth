@@ -181,6 +181,17 @@ func (d *desktop) fileFindBar(ctx *n.Context, bar n.Element, f *editor.FindBar, 
 }
 
 func (d *desktop) fileSource(ctx *n.Context, tab *c.FileTab, v *fileView) {
+	if tab.ExternalPath == nil {
+		v.code.ContextMenu = func(menu *n.Menu) {
+			menu.Separator()
+			if menu.Item(d.tr.ChatComposerAddContext()).Chosen() {
+				sel := v.code.Selection()
+				b := v.code.Buffer
+				line := b.Pos(sel.Start()).Line + 1
+				d.requestChatContext(tab.WorkspaceID, c.ChatFileContext{Kind: "file", Label: fmt.Sprintf("%s:%d", tab.RelativePath, line), Text: fmt.Sprintf("File: %s:%d-%d\n\n%s", tab.RelativePath, line, b.Pos(sel.End()).Line+1, b.Slice(sel.Start(), sel.End()))})
+			}
+		}
+	}
 	input := editor.View(ctx.Key(tab.ID), v.code).Fill().MinWidth(0).MinHeight(0)
 	if bounds := input.Bounds(); bounds.W > 0 {
 		v.editorWidth = bounds.W

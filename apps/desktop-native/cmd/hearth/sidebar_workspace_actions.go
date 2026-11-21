@@ -185,9 +185,11 @@ func (d *desktop) releaseRemovedWorkspaceViews(workspace string) {
 			if view.saveTimer != nil {
 				view.saveTimer.Stop()
 			}
+			view.composerMenu.invalidateResources()
 			delete(d.chat.views, id)
 		}
 	}
+	delete(d.chat.externalFolders, workspace)
 	for key := range d.chat.linkDirectories {
 		if key[0] == workspace {
 			delete(d.chat.linkDirectories, key)

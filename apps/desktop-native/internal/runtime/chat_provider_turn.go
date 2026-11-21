@@ -16,6 +16,7 @@ import (
 type chatProviderReply func(context.Context, string, map[string][]string) error
 
 type chatProviderTurn struct {
+	piFiles                     piAgentFiles
 	command                     string
 	priorAssistant              string
 	claudeFork                  *chatEditBoundary
@@ -136,6 +137,7 @@ func (p *chatProviderTurn) started() error {
 	if err != nil {
 		return err
 	}
+	p.execution.confirmVersionStart()
 	if err := p.emit("turn/started", nil, ""); err != nil {
 		return err
 	}
@@ -172,6 +174,11 @@ func (p *chatProviderTurn) request(kind, providerID string, payload map[string]a
 }
 
 func (p *chatProviderTurn) expire(providerID string) error {
+	return p.resolveRequest(providerID, nil)
+}
+
+// A reply from another OpenCode client retires local authority and supplies ordered history.
+func (p *chatProviderTurn) resolveRequest(providerID string, answers any) error {
 	p.mu.Lock()
 	id := p.requestIDs[providerID]
 	active := p.replies[id] != nil
@@ -181,7 +188,7 @@ func (p *chatProviderTurn) expire(providerID string) error {
 	if !active {
 		return nil
 	}
-	return p.emit("serverRequest/resolved", map[string]any{"requestId": id, "cancelled": true}, "")
+	return p.emit("serverRequest/resolved", map[string]any{"requestId": id, "cancelled": answers == nil, "providerAnswers": answers}, "")
 }
 
 func (p *chatProviderTurn) reply(ctx context.Context, id, decision string, answers map[string][]string) error {
@@ -221,7 +228,7 @@ func (service *ChatService) runOtherChatProvider(ctx context.Context, execution 
 	if err != nil {
 		return err
 	}
-	launch, err := service.mcp.prepareLaunch(ctx, config, workspace, env, config.LaunchArgs)
+	launch, err := service.prepareAgentLaunch(ctx, config, workspace, env, config.LaunchArgs, thread.ID)
 	if err != nil {
 		return err
 	}

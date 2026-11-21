@@ -4,6 +4,7 @@ package i18n
 import (
 	"embed"
 	"io/fs"
+	"time"
 
 	native "github.com/egoist/mygo/i18n"
 	_ "github.com/egoist/mygo/locales/ja"
@@ -31,6 +32,33 @@ func loadCatalog() *native.Catalog {
 
 // Translator uses the same locale selected for MyGo controls and native menus.
 type Translator struct{ Locale string }
+
+// TurnElapsed reports completed units, omitting subsecond durations and seconds after an hour.
+func (t Translator) TurnElapsed(d time.Duration) string {
+	if d < time.Second {
+		return ""
+	}
+	seconds := int(d / time.Second)
+	var major, minor string
+	switch {
+	case d >= time.Hour:
+		major = t.ChatElapsedHours(seconds / 3600)
+		if m := seconds / 60 % 60; m != 0 {
+			minor = t.ChatElapsedMinutes(m)
+		}
+	case d >= time.Minute:
+		major = t.ChatElapsedMinutes(seconds / 60)
+		if sec := seconds % 60; sec != 0 {
+			minor = t.ChatElapsedSeconds(sec)
+		}
+	default:
+		major = t.ChatElapsedSeconds(seconds)
+	}
+	if minor != "" {
+		major = t.ChatElapsedPair(major, minor)
+	}
+	return t.ChatElapsedLabel(major)
+}
 
 // TerminalExternalFileReopen explains how to renew an external file's access.
 func (t Translator) TerminalExternalFileReopen() string {

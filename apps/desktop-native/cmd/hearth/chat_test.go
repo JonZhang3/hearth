@@ -133,6 +133,15 @@ func TestChatCompletionSurvivesInflightRefresh(t *testing.T) {
 	if !d.acceptChatUpdate(view, &c.ChatUpdatedEvent{Thread: completed, Sequence: 12, Messages: []c.ChatMessage{final}}) {
 		t.Fatal("committed completion was discarded during refresh")
 	}
+	if d.acceptChatUpdate(view, &c.ChatUpdatedEvent{Thread: thread, Sequence: 12}) {
+		t.Fatal("a replay replaced the committed reply")
+	}
+	other := thread
+	other.ID = "other"
+	d.acceptChat(view, &c.ChatThreadSnapshot{Thread: other, SnapshotSequence: 30})
+	if view.snapshot.Thread.ID != thread.ID {
+		t.Fatal("another chat's snapshot took ownership during recovery")
+	}
 	if !view.loading {
 		t.Fatal("event stole the in-flight refresh ownership")
 	}
@@ -176,6 +185,60 @@ func TestChatHistoryPreservesReadingAcrossRollingSnapshots(t *testing.T) {
 			t.Fatal("an older page overwrote the committed message")
 		}
 	}
+	// A version switch while a previous page is in flight must retire its
+	// generation along with the cached transcript and continuation.
+	generation := history.generation
+	history.loading = true
+	version := *next
+	version.Thread.Branch = []byte(`{"rootThreadId":"original","active":true}`)
+	history.retainRolledRows(next, &version)
+	if history.generation == generation || history.loading || history.transcript(&version) != &version || history.page != nil {
+		t.Fatal("a page from the previous version could leak into the selected version")
+	}
+}
+
+// A provider-confirmed send appears exactly once, and changing versions must drop
+// earlier-page replies and their copy actions together.
+func TestTimelineKeepsPendingMessageAndHistoryOwnership(t *testing.T) {
+	answer := c.ChatMessage{ID: "answer", TurnID: "first", Role: "assistant", Status: "done", Content: "first answer"}
+	current := &c.ChatThreadSnapshot{Messages: []c.ChatMessage{answer}}
+	view := &chatView{snapshot: current}
+	messageCount := func(id string) int {
+		count := 0
+		for _, row := range view.timelineProjection().rows {
+			if row.entry != nil && row.entry.message != nil && row.entry.message.ID == id {
+				count++
+			}
+		}
+		return count
+	}
+	if messageCount("answer") != 1 {
+		t.Fatal("missing initial reply")
+	}
+	pending := c.ChatMessage{ID: "pending", TurnID: "second", Role: "user", Status: "pending", Content: "question", Ordinal: 2}
+	view.beforeSend, view.pendingSendID = current, pending.ID
+	if messageCount(pending.ID) != 0 {
+		t.Fatal("unconfirmed submission displaced history")
+	}
+	committed := *current
+	committed.Messages = []c.ChatMessage{answer, pending}
+	view.snapshot = &committed
+	view.settleSendTimeline(&committed)
+	if messageCount(pending.ID) != 1 {
+		t.Fatal("commit duplicated the optimistic send")
+	}
+	earlier := c.ChatMessage{ID: "earlier", TurnID: "previous", Role: "assistant", Status: "done", Content: "older answer", Ordinal: -1}
+	view.history.messages = []c.ChatMessage{earlier}
+	view.history.page = &c.ChatPage{}
+	if messageCount(earlier.ID) != 1 || view.timelineProjection().footers[earlier.ID].message == nil {
+		t.Fatal("loaded page lost its reply or copy action")
+	}
+	other := &c.ChatThreadSnapshot{Thread: c.ChatThread{Branch: []byte(`{"active":true}`)}}
+	view.history.retainRolledRows(view.snapshot, other)
+	view.snapshot = other
+	if len(view.timelineProjection().footers) != 0 || messageCount(earlier.ID) != 0 || messageCount(pending.ID) != 0 {
+		t.Fatal("another version retained the previous transcript or copy target")
+	}
 }
 
 // A notification or older page must not supply the message that a user may
@@ -217,7 +280,7 @@ func TestChatComposerRecallKeepsUserMessageOwnership(t *testing.T) {
 func TestChatComposerDoesNotGiveOutgoingRequestInputOwnership(t *testing.T) {
 	thread := c.ChatThread{ID: "test-thread", Status: "running", Draft: "保留草稿"}
 	approval := c.ChatActivity{ID: "approval", RequestID: "one", Kind: "approval", Status: "pending",
-		Payload: map[string]any{"availableDecisions": []any{"decline"}}}
+		Interaction: json.RawMessage(`{"options":[{"id":"decline","label":"decline"}]}`)}
 	question := c.ChatActivity{ID: "question", RequestID: "two", Kind: "user-input", Status: "pending",
 		Interaction: json.RawMessage(`{"questions":[{"id":"input","title":"填写答案","allowCustom":true,"prefill":"nihao"}]}`)}
 	d := &desktop{theme: u.NewTheme(false, nil), tr: i18n.Translator{Locale: "zh-CN"}}
@@ -277,7 +340,7 @@ func TestResponseFooterKeepsCompletedTurnMessageOwnership(t *testing.T) {
 		{ID: "answer", Role: "assistant", Content: "copy this answer", TurnID: "prior", Ordinal: 3, Status: "done", UpdatedAt: "finished"},
 		{ID: "question-next", Role: "user", Ordinal: 5},
 		{ID: "next-answer", Role: "assistant", Content: "not settled", TurnID: "next", Ordinal: 6, Status: "done"},
-	}, Activities: []c.ChatActivity{{ID: "tool-tail", TurnID: "prior", Ordinal: 4}, {ID: "stopped", TurnID: "prior", Ordinal: 7, EventType: "chat.turn.stopped"}}}
+	}, Activities: []c.ChatActivity{{ID: "tool-tail", TurnID: "prior", Ordinal: 4}, {ID: "stopped", TurnID: "prior", Ordinal: 7, EventType: "chat.turn.stopped"}, {ID: "diff", TurnID: "prior", Ordinal: 8, EventType: "codex.diff.updated"}}}
 	footers := chatResponseFooters(snapshot, chatTimelineEntries(snapshot))
 	footer, ok := footers["tool-tail"]
 	if !ok || footer.message.ID != "answer" || footer.message.Content != "copy this answer" || footer.completedAt != "finished" || len(footers) != 1 {
@@ -565,13 +628,50 @@ func TestChatTurnGroupingPreservesInteractionAndAnswer(t *testing.T) {
 		},
 	}
 	rows := projectChatTurnRows(snapshot, chatTimelineEntries(snapshot), false)
-	if len(rows) != 5 || rows[1].kind != "worked" || !rows[1].timed || rows[1].duration != 8*time.Second ||
-		rows[2].id != "activity:pending" || rows[3].id != "message:answer" || rows[4].id != "tools:activity:other" {
-		t.Fatalf("completion misplaced the elapsed row, unresolved interaction, or reply: %+v", rows)
+	if len(rows) != 7 || rows[1].kind != "worked" || !rows[1].timed || rows[1].duration != 8*time.Second ||
+		rows[2].id != "tools:message:reason" || len(rows[2].members) != 2 || rows[3].id != "tools:activity:search" ||
+		rows[4].id != "activity:pending" || rows[5].id != "message:answer" || rows[6].id != "tools:activity:other" {
+		t.Fatalf("completion hid the context of an unresolved interaction or misplaced its reply: %+v", rows)
 	}
+	snapshot.Activities[2].Status = "resolved"
+	rows = projectChatTurnRows(snapshot, chatTimelineEntries(snapshot), false)
 	members := rows[1].members
-	if len(members) != 3 || len(members[0].members) != 2 || members[1].id != "message:commentary" || len(members[2].members) != 1 {
-		t.Fatalf("commentary failed to separate the tool groups: %+v", members)
+	if len(members) != 4 || len(members[0].members) != 2 || members[1].id != "message:commentary" || len(members[2].members) != 1 || members[3].id != "activity:pending" {
+		t.Fatalf("resolved work lost its group boundaries: %+v", members)
+	}
+}
+
+// Recovering a rejected send must not attach its error or elapsed time to the
+// preceding answer. If newer input prevents recovery, the rejection stays visible.
+func TestRejectedChatSubmissionPreservesPreviousTurn(t *testing.T) {
+	end := "2026-11-21T09:29:54Z"
+	s := &c.ChatThreadSnapshot{
+		Thread: c.ChatThread{Status: "failed", LatestTurn: &c.ChatLatestTurn{TurnID: "attempt", State: "failed", CompletedAt: &end}},
+		Messages: []c.ChatMessage{
+			{ID: "prompt", Role: "user", TurnID: "previous", Ordinal: 1},
+			{ID: "reply", Role: "assistant", TurnID: "previous", Status: "done", Ordinal: 2},
+			{ID: "retry", Role: "user", LogicalTurnID: "attempt", Status: "failed", Ordinal: 3},
+		},
+		Activities: []c.ChatActivity{{ID: "rejection", LogicalTurnID: "attempt", EventType: "turn.failed", Kind: "error", Ordinal: 4}},
+	}
+	for _, recovery := range []string{"pending", "retained", "restored"} {
+		s.Thread.ComposerSubmissions = []c.ChatComposerSubmission{{MessageID: "retry", Status: "failed", Recovery: recovery}}
+		want := []string{"message:prompt", "turn:previous", "message:reply"}
+		switch recovery {
+		case "pending":
+			want = append(want, "message:retry")
+		case "restored":
+			s.Thread.FailedComposerMessageIDs = []string{"retry"}
+		case "retained":
+			want = append(want, "message:retry", "activity:rejection")
+		}
+		var got []string
+		for _, row := range projectChatTurnRows(s, chatTimelineEntries(s), false) {
+			got = append(got, row.id)
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("recovery=%s: got %v, want %v", recovery, got, want)
+		}
 	}
 }
 
@@ -606,6 +706,11 @@ func TestChatTaskProgressRetainsTurnOwnership(t *testing.T) {
 	rows = projectChatTurnRows(snapshot, chatTimelineEntries(snapshot), false)
 	if !hasRow("activity:previous-tasks") || !hasRow("activity:current-tasks") {
 		t.Fatalf("settled task progress did not return to its own timeline: %+v", rows)
+	}
+	for _, row := range rows {
+		if row.entry != nil && row.entry.activity != nil && row.entry.activity.Kind == "plan" && row.changesTurn != row.entry.turnID() {
+			t.Fatalf("settled task opens another turn's changes: %+v", row)
+		}
 	}
 }
 
@@ -1400,5 +1505,153 @@ func TestClaudeComposerInitializeUsesProviderCommand(t *testing.T) {
 	var metadata struct{ NativeCommand string }
 	if strings.TrimSpace(draft.Text) != "/init" || json.Unmarshal(draft.Document, &metadata) != nil || metadata.NativeCommand != "init" {
 		t.Fatalf("Initialize lost Claude's command: %q %s", draft.Text, draft.Document)
+	}
+}
+
+// Only the live reply may expose a private answer, including when a provider requests an editor.
+func TestPrivateQuestionKeepsTypedAnswerOutOfClipboardAndDraft(t *testing.T) {
+	thread := c.ChatThread{ID: "thread", Status: "running"}
+	question := c.ChatActivity{ID: "question", RequestID: "request", Kind: "user-input", Status: "pending", Interaction: json.RawMessage(`{"questions":[{"id":"private","title":"Private answer","allowCustom":true,"secret":true,"multiline":true}]}`)}
+	d := &desktop{theme: u.NewTheme(false, nil), tr: i18n.Translator{Locale: "en"}}
+	view := &chatView{snapshot: &c.ChatThreadSnapshot{Thread: thread, PendingInteractions: []c.ChatActivity{question}}, draft: app.NewChatDraftOwner(nil, thread), saving: true}
+	tester := n.NewTester(func(ctx *n.Context) { d.theme.Apply(ctx); d.chatInteraction(ctx, view, &question, 1, true, true) }, 640, 300)
+	value := "private fixture"
+	tester.Type(value)
+	field, ok := tester.AccessByRole(n.RoleTextField, d.tr.ChatResponseCustomAnswer())
+	if !ok || !field.Password || field.Value != "" {
+		t.Fatal("private answer exposed by the editor")
+	}
+	tester.Command("selectAll")
+	tester.Command("copy")
+	if tester.Clipboard() == value || strings.Contains(string(view.draft.Snapshot().Document), value) {
+		t.Fatal("private answer escaped its live request")
+	}
+	if view.questions[question.ID].Answers["private"].Custom != value {
+		t.Fatal("masking discarded the live reply")
+	}
+}
+
+// A partial plan remains readable, but exporting it would present incomplete work as final.
+func TestChatPlanExportsOnlyCompletedDocuments(t *testing.T) {
+	d := &desktop{theme: u.NewTheme(false, nil), tr: i18n.Translator{Locale: "en"}}
+	v := &chatView{}
+	message := c.ChatMessage{ID: "p", Role: "assistant", ProposedPlan: true, Content: "# Proposal"}
+	tester := n.NewTester(func(ctx *n.Context) { d.theme.Apply(ctx); d.chatPlanMessage(ctx, v, message, func() {}) }, 600, 250)
+	for _, tc := range []struct {
+		status                  string
+		interrupted, exportable bool
+	}{{"streaming", false, false}, {"failed", false, false}, {"done", true, false}, {"done", false, true}} {
+		message.Status, message.Interrupted = tc.status, tc.interrupted
+		tester.Frame()
+		for _, label := range []string{d.tr.ChatResponseDownload(), d.tr.ChatResponseCopy()} {
+			b, ok := tester.AccessByRole(n.RoleButton, label)
+			if !ok || b.Disabled == tc.exportable {
+				t.Fatalf("plan export availability incorrect for %s interrupted=%v", tc.status, tc.interrupted)
+			}
+		}
+	}
+}
+
+// Reopening a failed plan must not report the historical failure as a new one.
+func TestChatPlanFailureToastBelongsToTheFailedTurn(t *testing.T) {
+	d := &desktop{tr: i18n.Translator{Locale: "en"}, toasts: u.NewToastStore(nil)}
+	defer d.toasts.Close()
+	thread := c.ChatThread{ID: "target", Status: "running", LatestTurn: &c.ChatLatestTurn{TurnID: "implementation"}}
+	view := &chatView{snapshot: &c.ChatThreadSnapshot{Thread: thread}}
+	thread.Status = "failed"
+	snapshot := &c.ChatThreadSnapshot{Thread: thread, Messages: []c.ChatMessage{
+		{Role: "user", LogicalTurnID: "implementation", Document: json.RawMessage(`{"sourcePlan":{"messageId":"proposal"}}`)},
+	}}
+	d.acceptChat(view, snapshot)
+	d.acceptChat(view, snapshot)
+	d.acceptChat(&chatView{}, snapshot)
+	records := d.toasts.Snapshot()
+	if len(records) != 1 || records[0].Title != d.tr.PlanUiImplementationFailed() {
+		t.Fatal("expected one live plan failure notification")
+	}
+}
+
+// Dismissing the scope menu must not answer the provider. Keyboard approval
+// grants one request only; broader permissions require an explicit selection.
+func TestApprovalKeyboardPreservesDecisionScope(t *testing.T) {
+	d := desktop{theme: u.NewTheme(false, nil), tr: i18n.Translator{Locale: "zh-CN"}}
+	activity := c.ChatActivity{ID: "one", RequestID: "request", Interaction: json.RawMessage(`{"options":[{"id":"acceptForSession","label":"acceptForSession"},{"id":"option:2","label":"allowRule","scope":"printf"},{"id":"decline","label":"decline"},{"id":"accept","label":"accept"}]}`)}
+	var decisions []string
+	focus := true
+	w := n.NewTester(func(ctx *n.Context) {
+		d.theme.Apply(ctx)
+		panel := n.Column(ctx).FillWidth()
+		panel.Children(func() {
+			d.chatApprovalCard(ctx, panel, activity, 1, false, false, focus, func(id string) { decisions = append(decisions, id) })
+		})
+		focus = false
+	}, 640, 400)
+	w.Key(0, n.KeyEnter)
+	w.Key(0, n.KeyEscape)
+	if !slices.Equal(decisions, []string{"accept", "decline"}) {
+		t.Fatal("wrong keyboard decision", decisions)
+	}
+	if err := w.Click(d.tr.CommonMoreActions()); err != nil {
+		t.Fatal(err)
+	}
+	w.Key(0, n.KeyEscape)
+	if len(decisions) != 2 {
+		t.Fatal("closing scope menu answered approval", decisions)
+	}
+	if err := w.Click(d.tr.CommonMoreActions()); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Click(d.tr.ChatResponseAllowRule()); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(decisions, []string{"accept", "decline", "option:2"}) {
+		t.Fatal("wrong provider rule", decisions)
+	}
+}
+
+func TestAgentDetailBurstKeepsMissingHistoryReachable(t *testing.T) {
+	page := func(from, to int, older bool) (*c.ChatAgentDetail, []agentRow) {
+		start, end := fmt.Sprint(from), fmt.Sprint(to)
+		d := &c.ChatAgentDetail{Page: c.ChatAgentPage{StartCursor: &start, EndCursor: &end, HasOlder: older}}
+		var rows []agentRow
+		for i := from; i <= to; i++ {
+			rows = append(rows, agentRow{id: fmt.Sprint(i), ordinal: i})
+		}
+		return d, rows
+	}
+	var pane agentPane
+	initial, rows := page(1, 100, false)
+	pane.applyPage(initial, rows, false)
+	tail, rows := page(151, 250, true)
+	pane.applyPage(tail, rows, false)
+	if !pane.detail.Page.HasOlder || *pane.detail.Page.StartCursor != "151" {
+		t.Fatal("refresh hid the missing page")
+	}
+	middle, rows := page(51, 150, true)
+	pane.applyPage(middle, rows, true)
+	first, rows := page(1, 50, false)
+	pane.applyPage(first, rows, true)
+	if len(pane.rows) != 250 || *pane.detail.Page.EndCursor != "250" {
+		t.Fatal("loading earlier pages lost the tail")
+	}
+	for i, row := range pane.rows {
+		if row.ordinal != i+1 {
+			t.Fatal("noncontiguous history", i, row)
+		}
+	}
+}
+
+// Imported image-only assistant messages must expose the attachment in the transcript.
+func TestAssistantImageOnlyReplyExposesAttachment(t *testing.T) {
+	d := desktop{theme: u.NewTheme(false, nil)}
+	view := chatView{}
+	message := c.ChatMessage{ID: "reply", ThreadID: "chat", Role: "assistant", Stream: "assistant", Status: "done", Document: json.RawMessage(`{"images":[{"id":"plot","name":"plot.png","mimeType":"image/png"}]}`)}
+	tester := n.NewTester(func(ctx *n.Context) {
+		d.theme.Apply(ctx)
+		d.chatMessage(ctx, &view, message, nil, func() {})
+	}, 640, 300)
+	tester.Frame()
+	if _, ok := tester.AccessByRole(n.RoleButton, "plot.png"); !ok {
+		t.Fatal("image-only assistant reply has no attachment preview control")
 	}
 }

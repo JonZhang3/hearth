@@ -24,6 +24,8 @@ import (
 )
 
 type chatExecution struct {
+	managedChild                          bool
+	providerAgents                        map[string]bool
 	actionQuestions                       bool // A standalone Composer action routes its dialogs through the owning Chat.
 	mu                                    sync.Mutex
 	projectionMu                          sync.Mutex
@@ -32,6 +34,8 @@ type chatExecution struct {
 	providerReply                         func(context.Context, string, string, map[string][]string) error
 	cancel                                context.CancelFunc
 	done                                  chan struct{}
+	started                               chan struct{} // Closed once the Provider accepts this edited turn.
+	startedOnce                           sync.Once
 	logicalTurn                           string
 	input                                 c.ChatSendInput
 	stoppedAt                             time.Time
@@ -45,6 +49,12 @@ type chatExecution struct {
 	turnBaseline                          *sourceTurnBaseline
 	turnPatch                             string
 	turnCaptureActive, turnCaptureOverlap atomic.Bool
+}
+
+func (e *chatExecution) confirmVersionStart() {
+	if e.started != nil {
+		e.startedOnce.Do(func() { close(e.started) })
+	}
 }
 
 type chatNativeSession struct {
@@ -154,6 +164,16 @@ func (service *ChatService) StartTurn(input c.ChatSendInput) (*c.ChatTurnStartRe
 		if thread.ArchivedAt != nil || thread.ArchiveOperation != nil && string(thread.ArchiveOperation) != "null" {
 			return sshPromptError("CHAT_ARCHIVED", "Restore the Chat before sending a message.")
 		}
+		binding, err := service.storage.resolveWorkspaceBindingLocked(thread.WorkspaceID)
+		if err != nil {
+			return err
+		}
+		if binding.Host.Kind != "local" {
+			return sshPromptError("REMOTE_EXECUTION_REQUIRED", "This Chat must run on its Workspace host.")
+		}
+		if thread.ComposerBlock == "active-writer" {
+			return sshPromptError("PROVIDER_SESSION_OCCUPIED", "The Provider session has another writer.")
+		}
 		if input.ExpectedDraftRevision != nil && *input.ExpectedDraftRevision != thread.DraftRevision {
 			return sshPromptError("CHAT_DRAFT_REVISION_CONFLICT", "The draft changed before it could be sent.")
 		}
@@ -198,6 +218,9 @@ func (service *ChatService) StartTurn(input c.ChatSendInput) (*c.ChatTurnStartRe
 			}
 			thread.MessageQueue.Items = append(thread.MessageQueue.Items, c.ChatQueuedMessage{CommandID: input.CommandID, MessageID: input.MessageID, Content: input.Content, Document: input.Document, CreatedAt: input.CreatedAt})
 		} else {
+			if input.Source == "user" && thread.MessageQueue != nil && len(thread.MessageQueue.Items) == 0 {
+				thread.MessageQueue = nil
+			}
 			if thread.MessageCount == 0 && !thread.ManualTitle && thread.Title == "New Chat" {
 				thread.TitleRead, _ = json.Marshal(nativeChatTitleState{MessageID: input.MessageID, TurnID: logical, Status: "pending"})
 				title := []rune(strings.Join(strings.FieldsFunc(input.Content, func(r rune) bool { return unicode.IsSpace(r) || r == '\ufeff' }), " "))
@@ -263,7 +286,10 @@ func (service *ChatService) StartTurn(input c.ChatSendInput) (*c.ChatTurnStartRe
 	}
 	if !queued && !replayed {
 		ctx, cancel := context.WithCancel(context.Background())
-		execution := &chatExecution{cancel: cancel, done: make(chan struct{}), logicalTurn: logical, input: input, workspaceID: snapshot.Thread.WorkspaceID, providerInstanceID: *snapshot.Thread.ProviderInstanceID}
+		execution := &chatExecution{managedChild: snapshot.Thread.CreatedBy == "agent", cancel: cancel, done: make(chan struct{}), logicalTurn: logical, input: input, workspaceID: snapshot.Thread.WorkspaceID, providerInstanceID: *snapshot.Thread.ProviderInstanceID}
+		if input.CommandID == input.ThreadID && len(snapshot.Thread.BranchSubmission) > 0 {
+			execution.started = make(chan struct{})
+		}
 		_ = json.Unmarshal(snapshot.Thread.ProviderAccountID, &execution.providerAccountID)
 		service.live[input.ThreadID] = execution
 		service.navigationCompletions.Delete(input.ThreadID)
@@ -383,6 +409,14 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 			finish(errors.New("Provider session ownership mismatch"))
 			return
 		}
+		lease, err := acquireChatWriter(*native, *config)
+		if err != nil {
+			finish(err)
+			return
+		}
+		if lease != nil {
+			defer func() { _ = lease.Close() }()
+		}
 		access := providerSessionAccess(ctx, *native, *config, env, home)
 		if access == "occupied" {
 			finish(sshPromptError("PROVIDER_SESSION_OCCUPIED", "The Provider session has another writer."))
@@ -401,7 +435,7 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 		finish(failure)
 		return
 	}
-	launch, err := service.mcp.prepareLaunch(ctx, *config, workspace.Path, env, nil)
+	launch, err := service.prepareAgentLaunch(ctx, *config, workspace.Path, env, nil, thread.ID)
 	if err != nil {
 		finish(err)
 		return
@@ -572,6 +606,7 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 		finish(err)
 		return
 	}
+	execution.confirmVersionStart()
 	_, _ = service.publish(thread.ID)
 	service.scheduleNativeChatTitle(*native, execution.logicalTurn, true)
 	_ = result
@@ -685,8 +720,8 @@ func (service *ChatService) CloseAccountExecutions(instanceID, accountID string)
 func (service *ChatService) Interrupt(ctx context.Context, id string) error {
 	service.mu.Lock()
 	execution := service.live[id]
-	service.mu.Unlock()
 	if execution == nil {
+		service.mu.Unlock()
 		return nil
 	}
 	execution.mu.Lock()
@@ -697,6 +732,7 @@ func (service *ChatService) Interrupt(ctx context.Context, id string) error {
 	}
 	stopDone, session := execution.stopDone, execution.session
 	execution.mu.Unlock()
+	service.mu.Unlock()
 	if first {
 		var err error
 		if session == nil {
