@@ -371,6 +371,103 @@ macOS 隔离窗口挂载 Native 的 Chat 时间线，窗口 1080 × 720，加载
 - <a id="native-skills-settings-parity"></a>[Skills 设置](native-parity-archive.md#native-skills-settings-parity)
 - <a id="native-settings-mcp"></a>[MCP 设置](native-parity-archive.md#native-settings-mcp)
 
+<a id="provider-audit-20261122"></a>
+
+### V — Provider 与账号复核（2026-11-22）
+
+- **V-02 完成。** 从 Native Runtime 的 `chat_execution.go` 到 Codex App Server，既有本地 CLI 记录覆盖首发、重启续聊和计划实施。工作台与隔离 Runtime 分别验证了[工具事件](#chat-tool-cards-20261120)、[审批](#chat-approvals-20261121)、[问答](#chat-questions-20261121)、[计划](#chat-plan-20261121)、[历史导入](#chat-provider-history-20261121)和[按所选回复分叉](#chat-versions-20261121)。分叉实窗使用可控协议程序。本次重跑 Codex 历史导入、同步及恢复同一会话的回归通过。[子 Agent 委派](#chat-agents-20261121)仍按 C-14 单列。
+- **V-01、V-07、V-09** 沿用四种 CLI 的 [Registry 探测](#native-agent-settings-parity)、[账号隔离](#native-provider-account-acceptance)和[安装维护](#native-provider-history-acceptance)验收。
+- **V-03～V-05** 的历史和分叉已有 C-11、C-13 证据。Claude 的 `runClaude` 在 Chat 启动路径追加环境和权限参数，三条启动路径仍需完整交叉验证。OpenCode 的 `startOpenCodeWorkspace` 仅为受管服务登记子进程清理，`runOpenCode` 在未结算的事件流断开时返回错误。Pi 的托管子 Agent 已验证创建、追加和恢复，第三方扩展在父进程退出后的输出仍缺跟踪。见[子 Agent](#chat-agents-20261121)和[会话占用与重连](#chat-writer-20261121)。
+- **V-06、V-08、V-10** 分别保留生产设置缺新建实例入口、`consumeProviderReset` 对无券／无需重置显示成功、SSH 远端派发与恢复三项缺口。本地 `mountHostActivity` 已从主窗口上报焦点、可见性、锁屏、休眠和电源约束，由 Runtime 的 `ProviderBackgroundPolicy` 控制周期探测。
+- **V-11、V-12** 的设置和 Runtime 入口已接通。`scheduleNativeChatTitle` 在异步写回时重查会话绑定和手工标题，失败后允许后续成功轮次再试一次。模型不可用、用户改名与重启恢复的组合流程仍缺验收。[钩子既有验证](#native-agent-settings-parity)覆盖本地注册和 Codex CLI 自动发报，积压恢复、其他三个 CLI 自动发报及 Windows／WSL 仍待验证。
+- **本次验证。** 11 个 Runtime 定向 Go 顶层测试在 `-race -count=1` 下通过，覆盖 Codex／Claude／OpenCode 历史、Claude 分叉和权限配置、OpenCode 独立标题会话、Terminal 会话归属及后台策略。OpenCode 的两项回环测试显式启用了 `HEARTH_RUN_NATIVE_RUNTIME_TESTS=1`。本轮未启动窗口、调用线上模型或消耗额度。
+
+<a id="provider-live-20261122"></a>
+
+### Provider 双端实机验收（2026-11-22）
+
+在 macOS 上分别启动 Electron 与签名 Native 开发包，使用独立 HOME 和数据库。两端实际打开智能体设置、核对 Claude 的 Chat／Terminal 参数及环境绑定、关闭并重新开启状态钩子。随后在两端工作台使用相同的模型偏好发起新对话。下表区分窗口操作、生产 Runtime 和回环协议验收。
+
+| 编号 | 本轮实测与结果 | 剩余范围 |
+| --- | --- | --- |
+| V-03 | Native 启动真实 Claude Code，观测 Chat、真实 PTY 和元数据探测的进程环境。仅 Chat 得到三项 Chat 专用变量。通过正常审批委派给独立子 Agent、收到回复、追加指令；重启后恢复相同子 Agent，错误父会话读取被拒绝。模型响应由本机服务提供。 | 另在 Electron 正式 UtilityProcess 完成同一真实 CLI 委派、追加、重启和错误归属拒绝。三条启动路径的环境采样来自 Native。 |
+| V-04 | 真实 OpenCode 1.19.6 无游标断线恢复、两端会话工具及服务所有权已验通。 | 见[本轮实机记录](#opencode-live-20261122)。 |
+| V-05 | Runtime 在父回合结束后继续读取已绑定的 Pi 子会话文件，保留原回合，归属回归覆盖另一子会话、后续父回合、先通知文件后宣告归属及文件替换。两端正式 Runtime 均用真实 Pi CLI 加隔离 Agent 扩展，分别在 Native 父回合 idle、Electron 父回复完成后追加记录，子会话可读取迟到内容。 | 已用两种发布版扩展补验，见[Pi 实机记录](#pi-live-20261122)。 |
+| V-06 | Electron 与 Native 设置均管理已有实例，新增操作针对账号。按用户确认移除新建实例要求。Native 既有实窗覆盖改名自动保存，本轮在实窗隐藏 v-chat 并恢复，确认排在 v-title 之后；另通过实例修改、删除及账号隔离回归。 | 两端均验键盘移动、隐藏／恢复及无效 URL 的错误与清除。两端指针拖拽及应用重启复验均通过，见[模型排序实测](#provider-model-drag-20261122)。 |
+| V-08 | Native 将无券、无需重置、拒绝或过期的确认显示为警告。系统及受管账号回归验证重启重放与失效确认；两端工作台已通过[隔离兑换实测](#codex-reset-isolated-20261122)。 | 真实兑换按用户要求待验，本轮只消耗模拟券。 |
+| V-10 | 两端通过回环 SSH 读取 Host 目录、账号并保存远端 Pi 模型选择。Native 离线拒绝改用本地 Provider。见[Host 验收](#provider-host-20261122)。 | 跨机 Chat 执行与恢复待 R-01-AC-03。 |
+| V-11 | 两端工作台使用真实 Pi CLI 和本机模型服务，正文显示 `V11 workbench reply`，标题显示 `V11 verified title`。Native 经设置 RPC 保存并重启后创建 Chat，修正默认模型未继承；标题模型返回 HTTP 400 或从目录移除时保留回退标题，生成期间用户改名后迟到结果未覆盖。Electron 标题及模型偏好 8 项回归通过。 | 双端窗口覆盖正常发送；异常分支经 Native Runtime 验证。 |
+| V-12 | 两端安装的钩子在真实 Pi、OpenCode 和 Claude Code 执行本地模型请求时分别向隔离接收端自动发报。Pi 报告 session_start／agent_settled，OpenCode 报告 session.status／session.idle，Claude 报告 SessionStart、UserPromptSubmit、Stop 和 SessionEnd。 | macOS 两端已通过[Terminal 积压恢复实测](#agent-hook-replay-20261122)。Windows／WSL 待验。 |
+
+<a id="agent-hook-replay-20261122"></a>
+
+### V-12 · Terminal 钩子积压恢复（2026-11-22）
+
+在 macOS 使用独立 HOME 和数据库启动两端工作台。真实 shell pane 调用各自安装的 Claude 命令钩子，临时将该次投递指向拒绝连接的回环端口。重启应用时保留 Workspace、Tab 和 pane 的身份。
+
+| 场景 | 实测结果 |
+| --- | --- |
+| 积压与重放 | 两端均写出积压，重新创建 PTY 后均消费队列。Electron 渲染进程收到依次标记为重放的 `idle`、`unknown`、`waiting-permission`；后续在线事件为 `idle`、`done`。Electron 的临时 preload 观察器只记录 Terminal 事件。 |
+| Native 展示和接续 | 重启工作台后，标签和侧栏显示待审批标记；正式 Runtime 的 Terminal 帧报告 `claude / waiting-permission`，随后在同一 PTY 投递在线 `Stop`，下一帧报告 `done`。归属回归覆盖另一 pane、另一账号、过期或损坏的记录、关闭再开启及历史状态不能授权向 PTY 写入。 |
+| CLI 自动积压 | 真实 Pi 和 OpenCode 使用两端安装的扩展及隔离模型服务完成请求。投递失败时，两端都捕获到 Pi 的 `session_start`、`agent_settled` 及 OpenCode 的 `session.created`、`session.status`。上述 Claude 重放场景直接调用已安装脚本；Claude 和 Codex 的 CLI 自动发报沿用先前实测。 |
+| 平台范围 | Native 的 Windows Codex／Claude 命令钩子使用 PowerShell。Windows amd64 Runtime 和回归测试二进制交叉编译通过。Windows 安装、信任、执行及重放尚缺实机。Native Terminal 目前只接受本地 target，WSL 来宾钩子的安装与转发仍待接入。 |
+
+<a id="provider-host-20261122"></a>
+
+### V-10 · SSH Workspace 的 Provider 归属（2026-11-22）
+
+macOS 上分别启动 Electron 和 Native 工作台。通过临时密钥连接只监听回环地址的 SSH 服务，各端部署自己的 Relay。本地和 SSH Host 分别配置仅一侧存在的 Provider，只有 SSH Host 的 Pi CLI 提供两个测试模型。
+
+| 场景 | 实测结果 |
+| --- | --- |
+| Host 目录与账号 | 两端的本地 RPC 读到 `desktop-only`；指定 SSH Host 的 Provider 与账号 RPC 均读到 `relay-only`，未出现 `desktop-only`。不存在的 Host 返回错误。Electron 的「SSH 主机 → 主机智能体与账号」窗口也显示了 Relay 的实例。 |
+| Workspace 模型 | Electron 经工作台的 Chat 接口创建对话并把模型改为 `relay/host-alternate`。Native 在 SSH Workspace 新建空白 Chat，拒绝选择仅本地存在的实例；从工作台模型选择器切换两个远端 Pi 模型，重启后仍能读取选中的模型和草稿。 |
+| SSH 中断 | 停止 SSH 服务后，Electron 的 Host 查询报告连接被拒绝；Native 模型选择器提示检查 SSH 并提供重试。Native 重启后修改模型仍失败，原草稿和模型可读。恢复同一 SSH 目标后，再次查询命中 Relay 目录，原草稿可以重新选择模型。Native 的远端发送请求在写入消息前返回 `REMOTE_EXECUTION_REQUIRED`。 |
+| 后台活动与电源 | 两端正式 Runtime 接受可见、聚焦与后台活动报告，以及受限和恢复后的电源报告。两端策略分别验证了租约到期、锁屏、挂起、低功耗、严重热状态及恢复。电源状态由测试输入提供。 |
+
+跨机发送、远端回合中断后继续执行及恢复属于暂缓的 R-01-AC-03，V-10 保留部分对齐。
+
+<a id="codex-reset-isolated-20261122"></a>
+
+### Codex 重置券隔离兑换（2026-11-22）
+
+macOS 分别启动 Electron 和 Native 完整工作台，两端使用不同的临时 HOME、数据库和模拟 Codex 账号。测试构建将兑换地址指向本机回环 HTTP 服务，由模拟 Codex App Server 提供额度。Electron 通过 Playwright、Native 通过 MyGo 窗口测试接口操作状态栏的「账户额度」。正式服务地址及用户账号配置保持原样。
+
+| 操作 | 两端观察结果 |
+| --- | --- |
+| 查看并取消 | 5 小时额度剩余 12%，有 1 张券。确认框说明会消耗当前账号的一张券。取消后返回额度面板，服务收到 0 次 POST。Native 修复了取消时额度面板随确认框收起的问题。 |
+| 确认后服务返回 HTTP 503 | 两端均显示「未能重置 Codex 额度」，保留可重试的确认框，模拟券余额仍为 1。 |
+| 退出应用，使用原数据库重启并重新确认 | 每端的两次 POST 使用同一个 `redeem_request_id`。每个账号只扣 1 张模拟券，5 小时额度刷新为 100%，面板中的用券入口消失。 |
+
+本轮通过隔离兑换。使用真实账号在正式服务消费重置券仍待验。
+
+<a id="provider-model-drag-20261122"></a>
+
+### Provider 模型拖拽排序（2026-11-22）
+
+macOS 上的两个工作台各用独立数据目录。在「设置 → 智能体 → Pi」中，两端初始顺序都是 `v-chat`、`v-title`。从第一行的排序手柄按下指针，移动到第二行并释放，两端均显示 `v-title` 第一、`v-chat` 第二。
+
+- Electron 通过 Playwright 向实际窗口发送鼠标按下、移动与释放事件。退出并重新打开设置后顺序保留；退出 Electron 再启动，设置页仍显示相同顺序。
+- Native 使用临时启用 MyGo 窗口测试接口的完整应用，向可见手柄发送指针事件。重新启动 Native，再次打开 Pi 设置，模型行仍分别为第 1、2 项。测试接口仅加入临时验收构建。
+
+<a id="pi-live-20261122"></a>
+
+### Pi 子 Agent（2026-11-22）
+
+- **独立后台进程。** macOS 的 Electron UtilityProcess 和 Native Runtime 分别使用本机 Pi 1.5.2、隔离配置及 npm 发布的 `pi-subagents@0.89.2`。通过 Chat 发起异步 `delegate`，父模型先回复，子模型延迟约八秒返回。扩展随后在运行目录中发布子会话文件和终态，两端均从原子 Agent 读到 `V05 child verified`。
+- **父 CLI 内的后台任务。** 两端另用 `@gotgenes/pi-subagents@25.0.5` 的 `run_in_background` 发起任务。父会话日志收到带子 Agent ID、输出路径及结果预览的完成通知。Native 通过该扩展的会话服务等待子任务结束，读取其声明的 Pi 日志；两端均保存完成状态和独立子会话正文。
+- **恢复与工作台。** 两种扩展均在任务完成后退出、重启各自的正式 Runtime，再按原父会话和子 Agent ID 读取正文。另用第一种扩展的持久化记录分别启动两个完整工作台。Native 从工作区信息中的 `delegate`、Electron 从父回复下的「子智能体」打开详情，两端均显示「已完成」和相同的子任务回复。模型输出来自本机兼容服务。未测试在子任务运行中强制结束整个 Runtime 后接管仍在执行的任务。
+- **资源与分叉。** 在隔离的 Pi 目录中添加、移除再恢复一个 Skill。Native 当前 Chat 的命令目录和 Electron 的 Provider Skill 目录刷新后都依次出现、消失、再出现该项。历史导入续聊、分叉和失效指令拒绝派发沿用既有验收。扩展由外部 Pi CLI 执行，Native 开发包未引入 Node.js。
+
+<a id="opencode-live-20261122"></a>
+
+### OpenCode 服务与会话（2026-11-22）
+
+- **工作台。** macOS 分别启动 Electron 与 Native，在各自隔离数据库的 Chat 点击发送。两个工作台都经独立运行的 OpenCode 1.19.6 调用 Hearth Agent 工具，并在时间线显示 `RESULT TURN-UI`。模型响应由本机兼容服务提供。
+- **共享服务。** 两端分别让两个 Chat 同时在同一个外部服务运行。模型收到的两套工具名互不相交。A 调用 `create_agent` 创建独立子 Agent，B 调用 `list_agents` 返回空列表；通过 Runtime 按父会话查询，再次核对该子 Agent 只属于 A。Native 同时核对 MCP 调用、正在运行的工具记录、原会话及用户消息，回归覆盖错误回合、同名调用歧义、重放及解绑后调用。外部服务需要能回连桌面的回环监听地址才能使用这些本地工具；跨机网络未验。
+- **断线。** 故障代理只切断 Native 的事件订阅。真实服务在断线期间完成回复，重新订阅没有 SSE 游标可供回放。Native 从原会话历史按原始用户消息恢复正文及终态。单回合单独验证时服务只收到一次提示。另在 `permission.asked` 尚未送达时断线，从待办接口找回请求，在正常审批接口允许一次后，原回合完成。
+- **退出。** 本轮记录了受管 OpenCode 的实际进程 PID，回合与探测结束后确认均已退出。两端分别退出正式 Runtime 后，独立启动的外部服务仍通过健康检查。历史导入、分叉和占用解除后重试沿用既有验收。
+
 ## Runtime、工具与跨模块复验
 
 - <a id="native-runtime-consolidation"></a>[Runtime 架构整理](native-parity-archive.md#native-runtime-consolidation)

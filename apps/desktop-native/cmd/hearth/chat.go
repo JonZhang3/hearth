@@ -375,7 +375,7 @@ func (d *desktop) createChatInGroupWithResult(group string, created func(*c.Chat
 	ready := make(chan selection, 1)
 	d.chat.afterConfiguration(func() {
 		pick := selection{catalog: d.chat.catalog}
-		if d.preferences != nil {
+		if d.preferences != nil && d.chatWorkspaceIsLocal(session.WorkspaceID) {
 			pick.provider = d.preferences.Current.LastChatProvider
 			pick.saved = d.preferences.Current.ChatSelections[pick.provider]
 		}
@@ -1003,6 +1003,10 @@ func (d *desktop) chatContent(ctx *n.Context, tab *c.ChatTab) {
 			}
 		})
 		return
+	}
+	if host, ok := d.chatWorkspaceHost(view.snapshot.Thread.WorkspaceID); ok && host.Kind == "ssh" && host.ConnectionProfileID != nil &&
+		view.configuration.remoteCatalogHost != *host.ConnectionProfileID && !view.snapshot.Capabilities["remoteHistory"] {
+		d.loadWorkspaceChatCatalog(view, host)
 	}
 	frame := n.Box(ctx).Key(tab.ThreadID).Fill().MinWidth(0).MinHeight(0).Background(t.Tokens.Color("background"))
 	wide := frame.LayoutBounds().W >= 800

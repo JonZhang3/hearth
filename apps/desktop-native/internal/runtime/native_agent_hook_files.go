@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/runtime/providers"
@@ -23,6 +24,27 @@ var nativeOpenCodePlugin []byte
 
 //go:embed assets/native-agent-pi.ts
 var nativePiExtension []byte
+
+//go:embed assets/native-agent-spool.js
+var nativeHookSpoolWriter []byte
+
+//go:embed assets/native-agent-hook.ps1
+var nativeWindowsHook string
+
+func nativeCommandFilename(kind string) string {
+	suffix := ".sh"
+	if runtime.GOOS == "windows" {
+		suffix = ".ps1"
+	}
+	return "hearth-agent-session-" + kind + suffix
+}
+
+func nativeCommandMarker(filename string) string {
+	if filepath.Ext(filename) == ".ps1" {
+		return "# " + nativeHookMarker + "\n"
+	}
+	return "#!/bin/sh\n# " + nativeHookMarker + "\n"
+}
 
 func nativeHookTarget(kind string, env map[string]string, home, cwd string) nativeAgentHookTarget {
 	var key, fallback string
@@ -102,9 +124,9 @@ func (h *NativeAgentHooks) saveTargets() error {
 func (h *NativeAgentHooks) reconcile(target nativeAgentHookTarget, enabled bool) error {
 	switch target.Kind {
 	case "opencode":
-		return reconcileNativeHookAsset(filepath.Join(target.Directory, "plugins", nativeHookMarker+".js"), "// "+nativeHookMarker+"\n", nativeOpenCodePlugin, enabled)
+		return reconcileNativeHookAsset(filepath.Join(target.Directory, "plugins", nativeHookMarker+".js"), "// "+nativeHookMarker+"\n", bytes.Join([][]byte{nativeOpenCodePlugin, nativeHookSpoolWriter}, []byte("\n")), enabled)
 	case "pi":
-		return reconcileNativeHookAsset(filepath.Join(target.Directory, "extensions", nativeHookMarker+".ts"), "// "+nativeHookMarker+"\n", nativePiExtension, enabled)
+		return reconcileNativeHookAsset(filepath.Join(target.Directory, "extensions", nativeHookMarker+".ts"), "// "+nativeHookMarker+"\n", bytes.Join([][]byte{nativePiExtension, nativeHookSpoolWriter}, []byte("\n")), enabled)
 	case "claude", "codex":
 		return h.reconcileCommandHook(target, enabled)
 	}
@@ -165,10 +187,10 @@ func (h *NativeAgentHooks) reconcileCommandHook(target nativeAgentHookTarget, en
 	if field := config["hooks"]; field != nil && (json.Unmarshal(field, &hooks) != nil || hooks == nil) {
 		return fmt.Errorf("Invalid agent hooks map: %s", path)
 	}
-	filename := "hearth-agent-session-" + target.Kind + ".sh"
+	filename := nativeCommandFilename(target.Kind)
 	script := filepath.Join(h.root, filename)
 	command := nativeHookCommand(script) + nativeHookCommandTag
-	marker := "#!/bin/sh\n# " + nativeHookMarker + "\n"
+	marker := nativeCommandMarker(filename)
 	if enabled {
 		if err := reconcileNativeHookAsset(script, marker, []byte(nativeCommandScript(target.Kind)), true); err != nil {
 			return err
@@ -201,7 +223,7 @@ func (h *NativeAgentHooks) reconcileCommandHook(target nativeAgentHookTarget, en
 			remaining := make([]json.RawMessage, 0, len(commands))
 			for _, candidate := range commands {
 				var row struct{ Command string }
-				if json.Unmarshal(candidate, &row) == nil && (row.Command == command || isNativeHookCommand(row.Command, filename)) {
+				if json.Unmarshal(candidate, &row) == nil && (row.Command == command || isNativeHookCommand(row.Command, filename) || isNativeHookCommand(row.Command, "hearth-agent-session-"+target.Kind+".sh")) {
 					if target.Kind == "codex" && (!enabled || row.Command != command) {
 						for _, codexEvent := range nativeCodexEvents {
 							if codexEvent[0] == event {
@@ -281,7 +303,18 @@ func commandHook(command string) json.RawMessage {
 	return raw
 }
 
+func nativePowerShellPrefix() string {
+	root := os.Getenv("SystemRoot")
+	if root == "" {
+		root = `C:\Windows`
+	}
+	return `"` + filepath.Join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe") + `" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "`
+}
+
 func nativeHookCommand(path string) string {
+	if filepath.Ext(path) == ".ps1" {
+		return nativePowerShellPrefix() + path + `"`
+	}
 	return "/bin/sh '" + strings.ReplaceAll(path, "'", "'\"'\"'") + "'"
 }
 
@@ -291,11 +324,18 @@ func isNativeHookCommand(command, filename string) bool {
 	if !tagged {
 		return false
 	}
-	path, ok := strings.CutPrefix(command, "/bin/sh '")
-	if !ok || !strings.HasSuffix(path, "'") {
+	prefix, suffix := "/bin/sh '", "'"
+	if filepath.Ext(filename) == ".ps1" {
+		prefix, suffix = nativePowerShellPrefix(), `"`
+	}
+	path, ok := strings.CutPrefix(command, prefix)
+	if !ok || !strings.HasSuffix(path, suffix) {
 		return false
 	}
-	path = strings.ReplaceAll(strings.TrimSuffix(path, "'"), "'\"'\"'", "'")
+	path = strings.TrimSuffix(path, suffix)
+	if suffix == "'" {
+		path = strings.ReplaceAll(path, "'\"'\"'", "'")
+	}
 	dir := filepath.Base(filepath.Dir(path))
 	if !filepath.IsAbs(path) || nativeHookCommand(path) != command {
 		return false
@@ -304,6 +344,13 @@ func isNativeHookCommand(command, filename string) bool {
 }
 
 func nativeCommandScript(kind string) string {
+	if runtime.GOOS == "windows" {
+		reply := ""
+		if kind == "claude" {
+			reply = "[Console]::Out.WriteLine('{}')"
+		}
+		return strings.NewReplacer("__AGENT__", kind, "__REPLY__", reply).Replace(nativeWindowsHook)
+	}
 	reply := ""
 	if kind == "claude" {
 		reply = "printf '{}\\n'\n"
@@ -311,7 +358,23 @@ func nativeCommandScript(kind string) string {
 	return "#!/bin/sh\n# " + nativeHookMarker + "\n" + reply +
 		`[ -n "$HEARTH_NATIVE_AGENT_SESSION_TOKEN" ] || exit 0
 [ -n "$HEARTH_NATIVE_AGENT_SESSION_ENDPOINT" ] || exit 0
-command -p curl -q -fsS --noproxy '*' --connect-timeout 0.25 --max-time 1 -X POST "$HEARTH_NATIVE_AGENT_SESSION_ENDPOINT/hook/` + kind + `" -H 'Content-Type: application/json' -H "X-Hearth-Agent-Session-Token: $HEARTH_NATIVE_AGENT_SESSION_TOKEN" --data-binary @- >/dev/null 2>&1 || true
+LC_ALL=C
+export LC_ALL
+payload=$(command -p head -c 131073)
+[ "${#payload}" -le 131072 ] || exit 0
+status=$(printf '%s' "$payload" | command -p curl -q -sS -o /dev/null -w '%{http_code}' --noproxy '*' --connect-timeout 0.25 --max-time 1 -X POST "$HEARTH_NATIVE_AGENT_SESSION_ENDPOINT/hook/` + kind + `" -H 'Content-Type: application/json' -H "X-Hearth-Agent-Session-Token: $HEARTH_NATIVE_AGENT_SESSION_TOKEN" --data-binary @- 2>/dev/null)
+case "$status" in 000|408|429|5??) ;; *) exit 0 ;; esac
+dir=$HEARTH_NATIVE_AGENT_SESSION_SPOOL_DIR
+[ -n "$dir" ] && [ -d "$dir" ] || exit 0
+set -- "$dir"/*
+[ "$#" -lt 1024 ] || exit 0
+size=$(command -p du -sk "$dir" 2>/dev/null) || exit 0
+[ "${size%%[[:space:]]*}" -le 4992 ] || exit 0
+umask 077
+tmp=$(command -p mktemp "$dir/.pending-XXXXXXXX") || exit 0
+trap 'command -p rm -f "$tmp"' EXIT
+printf '%s' "$payload" > "$tmp" && command -p mv "$tmp" "$dir/` + kind + `-${tmp##*-}"
+exit 0
 `
 }
 

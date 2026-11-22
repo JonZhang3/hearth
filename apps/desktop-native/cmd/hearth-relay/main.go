@@ -89,7 +89,7 @@ func run() (err error) {
 		return err
 	}
 	defer navigation.Close()
-	chats.AttachAccounts(r.NewProviderAccountExecutions(storage, filepath.Join(*root, "provider-accounts"), home, home, func() map[string]string {
+	environment := func() map[string]string {
 		env := map[string]string{}
 		for _, entry := range os.Environ() {
 			if key, value, ok := strings.Cut(entry, "="); ok {
@@ -97,7 +97,18 @@ func run() (err error) {
 			}
 		}
 		return env
-	}))
+	}
+	probeContext, stopProbes := context.WithCancel(context.Background())
+	defer stopProbes()
+	providers, err := r.OpenHostProviders(probeContext, storage, archiveEvents, home, environment)
+	if err != nil {
+		return err
+	}
+	defer providers.Maintenance.Close()
+	defer providers.Registry.StopBackground()
+	executions := r.NewProviderAccountExecutions(storage, filepath.Join(*root, "provider-accounts"), home, home, environment)
+	chats.AttachAccounts(executions)
+	accounts := r.NewNativeProviderAccountSnapshots(storage, executions)
 	files := r.NewFileService(storage, resources)
 	sourceControl := r.NewSourceControlService(files)
 	defer files.Close()
@@ -114,6 +125,13 @@ func run() (err error) {
 	var server *r.RemoteRelayServer
 	server, err = r.NewRemoteRelayServer(c.RemoteRelayHello{Kind: "relay.hello", ProtocolVersion: 1, BuildID: buildID, Incarnation: uuid.NewString(), Platform: platform, Arch: arch, HomePath: home, Capabilities: []string{"native-projects", "native-files", "native-source-control", "native-workspace-management", "native-chat-archive", "native-chat-history"}}, receipts, func(ctx context.Context, request c.Request) (any, error) {
 		switch request.Method {
+		case "provider.list":
+			if _, err := c.ParseProviderListRequest(request.Params); err != nil {
+				return nil, err
+			}
+			return providers.ListOnDemand(ctx)
+		case "provider.accounts.list":
+			return accounts.Handle(request)
 		case "chat.archived.list", "chat.archived.delete", "chat.manage", "chat.thread.get", "chat.attachments.readImageChunk":
 			return chats.Handle(ctx, request)
 		case "workspaceSession.agentHistory":

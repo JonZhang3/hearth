@@ -326,7 +326,7 @@ func (s *NativeTerminalService) attach(ctx context.Context, key nativeTerminalKe
 		if config.ProviderInstanceID == nil {
 			if s.hooks != nil {
 				var hookEnv []string
-				pane.hookToken, hookEnv, err = s.hooks.register("")
+				pane.hookToken, hookEnv, err = s.hooks.registerPane("", key, "", nil)
 				if err != nil {
 					return err
 				}
@@ -364,6 +364,9 @@ func (s *NativeTerminalService) attach(ctx context.Context, key nativeTerminalKe
 		s.panes[key] = pane
 	} else {
 		pane.term.UseTheme(theme)
+	}
+	if pane.hooks != nil {
+		pane.hooks.replay(pane.activityHookToken())
 	}
 	mirror, err := pane.term.NewMirror()
 	if err != nil {
@@ -460,7 +463,7 @@ func (s *NativeTerminalService) launchProviderTerminal(ctx context.Context, key 
 			return err
 		}
 		var hookEnv []string
-		pane.hookToken, hookEnv, err = s.hooks.register(config.Kind)
+		pane.hookToken, hookEnv, err = s.hooks.registerPane(config.Kind, key, id, pane.account)
 		if err != nil {
 			return err
 		}
@@ -486,7 +489,7 @@ func (s *NativeTerminalService) launchProviderTerminal(ctx context.Context, key 
 				pane.openCodeRouteToken = pane.hookToken
 			}
 			var hookEnv []string
-			pane.hookToken, hookEnv, err = s.hooks.register("")
+			pane.hookToken, hookEnv, err = s.hooks.registerPane("", key, "", nil)
 			if err != nil {
 				return err
 			}

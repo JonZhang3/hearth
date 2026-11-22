@@ -6,21 +6,93 @@ import (
 	"errors"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/JonZhang3/hearth/internal/core"
+	"github.com/google/uuid"
 	"reflect"
 	"slices"
 )
 
+// AttachRemoteProviders uses the same SSH connection owner as Workspace operations.
+func (service *ChatService) AttachRemoteProviders(router *RemoteProviderRouter) {
+	service.remoteProviders = router
+}
+
+func (service *ChatService) chatHostProviders(ctx context.Context, host c.ExecutionHost, account json.RawMessage) (ProviderSelectionView, []c.ProviderAccountState, error) {
+	if host.Kind == "local" {
+		view, err := service.registry.Capture()
+		return view, nil, err
+	}
+	if service.remoteProviders == nil {
+		return nil, nil, sshPromptError("REMOTE_EXECUTION_REQUIRED", "The Workspace Provider catalog requires its SSH host.")
+	}
+	raw, err := json.Marshal(host)
+	if err != nil {
+		return nil, nil, err
+	}
+	read := func(method string) (any, error) {
+		value, _, err := service.remoteProviders.Route(ctx, c.Request{Kind: "request", ID: uuid.NewString(), Method: method, Host: raw, Params: json.RawMessage(`{}`)})
+		return value, err
+	}
+	value, err := read("provider.list")
+	if err != nil {
+		return nil, nil, err
+	}
+	entries := value.([]c.ProviderSettingsEntry)
+	view := make(ProviderSelectionView, 0, len(entries))
+	for _, entry := range entries {
+		view = append(view, ProviderSelectionEntry{InstanceID: entry.Config.InstanceID, Enabled: entry.Config.Enabled, Snapshot: entry.Snapshot})
+	}
+	if len(account) == 0 || string(account) == "null" {
+		return view, nil, nil
+	}
+	value, err = read("provider.accounts.list")
+	if err != nil {
+		return nil, nil, err
+	}
+	return view, value.([]c.ProviderAccountState), nil
+}
+
+func hostOwnsChatAccount(accounts []c.ProviderAccountState, instance, id string) bool {
+	for _, state := range accounts {
+		if state.ProviderInstanceID == instance {
+			return slices.ContainsFunc(state.Accounts, func(a c.ProviderManagedAccountSummary) bool { return a.AccountID == id })
+		}
+	}
+	return false
+}
+
 // UpdateConfiguration preserves the active Turn's immutable settings while
 // allowing the next Turn to use new model, effort and mode settings.
 func (service *ChatService) UpdateConfiguration(input c.ChatThreadConfigurationInput) (*c.ChatThreadSnapshot, error) {
+	return service.updateConfiguration(context.Background(), input)
+}
+
+func (service *ChatService) updateConfiguration(ctx context.Context, input c.ChatThreadConfigurationInput) (*c.ChatThreadSnapshot, error) {
 	if input.ThreadID == "" || input.ProviderInstanceID == "" || input.ModelID == "" || service.registry == nil {
 		return nil, errors.New("Provider, model and Thread are required")
 	}
-	view, err := service.registry.Capture()
+	workspace, err := service.storage.chatThreadWorkspace(ctx, input.ThreadID)
+	if err != nil {
+		return nil, err
+	}
+	if workspace == "" {
+		return nil, sshPromptError("CHAT_THREAD_NOT_FOUND", "The Chat is unavailable.")
+	}
+	host, err := ResolveWorkspaceHost(service.storage, workspace)
+	if err != nil {
+		return nil, err
+	}
+	view, accounts, err := service.chatHostProviders(ctx, host, input.ProviderAccountID)
 	if err != nil {
 		return nil, err
 	}
 	err = service.storage.mutateChat(input.ThreadID, func(thread *c.ChatThread, write *chatWrite) error {
+		binding, err := service.storage.resolveWorkspaceBindingLocked(thread.WorkspaceID)
+		if err != nil {
+			return err
+		}
+		if !reflect.DeepEqual(binding.Host, host) {
+			return sshPromptError("REMOTE_EXECUTION_REQUIRED", "This Chat must be configured on its Workspace host.")
+		}
 		if thread.ArchivedAt != nil {
 			return sshPromptError("CHAT_ARCHIVED", "Restore the Chat before changing its configuration.")
 		}
@@ -30,7 +102,7 @@ func (service *ChatService) UpdateConfiguration(input c.ChatThreadConfigurationI
 		}
 		selection := c.ModelSelection{InstanceID: input.ProviderInstanceID, Model: input.ModelID, Options: requested}
 		same := thread.ProviderInstanceID != nil && *thread.ProviderInstanceID == input.ProviderInstanceID && thread.ModelID != nil && *thread.ModelID == input.ModelID && reflect.DeepEqual(requested, thread.ModelOptions)
-		if !same && !view.KnownSelection(selection, true) {
+		if (!same || host.Kind == "ssh") && !view.KnownSelection(selection, true) {
 			return sshPromptError("PROVIDER_MODEL_UNAVAILABLE", "The selected model is unavailable.")
 		}
 		var provider *c.ProviderSnapshot
@@ -59,9 +131,11 @@ func (service *ChatService) UpdateConfiguration(input c.ChatThreadConfigurationI
 		if (thread.ConfigurationLocked || thread.MessageCount > 0) && (thread.ProviderInstanceID == nil || *thread.ProviderInstanceID != selection.InstanceID || accountID(thread.ProviderAccountID) != accountID(account)) {
 			return sshPromptError("CHAT_THREAD_CONFIGURATION_LOCKED", "Start a new conversation to change Provider instances or accounts.")
 		}
-		if id := accountID(account); id != "" && id != accountID(thread.ProviderAccountID) {
+		if id := accountID(account); id != "" && (id != accountID(thread.ProviderAccountID) || host.Kind == "ssh" && input.ProviderAccountID != nil) {
 			var ownsAccount bool
-			if err := service.storage.conn.QueryRowContext(context.Background(), `SELECT EXISTS(SELECT 1 FROM provider_accounts WHERE account_id=? AND provider_instance_id=?)`, id, selection.InstanceID).Scan(&ownsAccount); err != nil {
+			if host.Kind == "ssh" {
+				ownsAccount = hostOwnsChatAccount(accounts, selection.InstanceID, id)
+			} else if err := service.storage.conn.QueryRowContext(context.Background(), `SELECT EXISTS(SELECT 1 FROM provider_accounts WHERE account_id=? AND provider_instance_id=?)`, id, selection.InstanceID).Scan(&ownsAccount); err != nil {
 				return err
 			}
 			if !ownsAccount {

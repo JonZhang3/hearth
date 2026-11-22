@@ -150,11 +150,11 @@
 
 | 字段 | 当前工作 |
 | --- | --- |
-| 本次请求 | 继续对齐 E — Chat Composer；保留 B-09 及其关联入口的暂缓决定。 |
-| 当前编号 | E-02～E-11，2026-11-20 实施与验证。 |
-| 当前结果 | 10／11 项完成。E-06 已在两端复验提交失败后的草稿、焦点和再次发送。E-09 已接入待添加 Browser 引用选择器。 |
-| 延后 | E-08 的真实 Browser 圈选、截图和评论入口随 B-09 暂缓。 |
-| 恢复依据 | [Composer 实施与验证](native-parity.md#composer-alignment-20261120)。前次 PERF 工作见 [Browser 退出和恢复](native-parity.md#native-browser-quit-review)及[工作台资源优化](native-parity.md#native-workbench-performance)。 |
+| 本次请求 | 对齐 V — Provider 与账号，在 macOS 启动 Electron 与 Native 并核验未完成项。 |
+| 当前编号 | V-12，2026-11-22 验收 Terminal 钩子的离线积压与恢复。 |
+| 当前结果 | macOS 两端工作台已验证同一 pane 的积压恢复与实时状态接续。Windows 命令钩子已接 PowerShell，Windows／WSL 实机仍待验。 |
+| 依赖 | V-08 仅做隔离兑换。V-10 跨机执行与恢复依赖暂缓的 R-01-AC-03；V-12 缺 Windows／WSL 测试机。 |
+| 验收记录 | [Terminal 钩子积压恢复](native-parity.md#agent-hook-replay-20261122)、[SSH Provider 归属](native-parity.md#provider-host-20261122)、[隔离兑换](native-parity.md#codex-reset-isolated-20261122)、[模型拖拽排序](native-parity.md#provider-model-drag-20261122)、[OpenCode 专项实机验收](native-parity.md#opencode-live-20261122)、[Provider 双端验收](native-parity.md#provider-live-20261122)；上轮见 [Composer](native-parity.md#composer-alignment-20261120)。 |
 
 
 
@@ -306,7 +306,7 @@ Electron 全局 footer 挂载 `ProviderAccountUsageStatus` 与 `ResourceUsageSta
 - [x] O-05 **完成** — 单 Provider 刷新、全部账号刷新、打开时缓存节流、刷新中／失败反馈与倒计时更新；旧结果不能覆盖新账号。
   - 单账号／全部刷新、打开节流、进行中／失败反馈和倒计时已接入；快照按账号与时间隔离，Runtime 拒绝已失去归属的结果。见[额度证据](native-parity.md#native-provider-account-acceptance)。
 - [ ] O-06 **部分对齐** — Codex reset credits：数量、有效期、详情不可用、使用确认／取消、进行中、防重复、拒绝原因、执行结果和额度更新。
-  - 兑换结果、请求重放已用隔离传输验证；正式路径在无可重置额度或无券时仍显示成功通知，与原应用的警告语义不同。真实兑换未执行。见[账号额度记录](native-parity.md#native-provider-account-acceptance)。
+  - 兑换结果、请求重放已用隔离传输验证；正式路径在无可重置额度、无券或确认失效时显示警告。真实兑换未执行。见[账号额度记录](native-parity.md#native-provider-account-acceptance)。
 - [ ] O-07 **部分对齐** — 资源摘要：应用／共享进程及各 Workspace 的 CPU／内存汇总、单位／精度、缺失值及异常提示。
   - 正式工作台通过 `resources.getSnapshot` 读取各组及全局汇总，显示 CPU／内存和未知或异常状态。按用户确认移除摘要的说明 Tooltip。见[右侧资源摘要证据](native-parity.md#native-resource-summary)。
   - O-07-AC-01：在多个 Workspace 启动本地 Terminal／Chat，按实际归属汇总应用、共享及 Workspace 指标。覆盖嵌套进程、重复或复用 PID、脱离父进程、退出、无活动 Workspace 和远端隔离。
@@ -427,7 +427,7 @@ O 系列验收包含 V-08、X-08／X-09 对应服务；服务完成不自动勾�
 - [ ] C-14 **部分对齐** — 子 Agent 的创建、追加任务、列表与详情、订阅、管理动作、独立会话与父子关系恢复。
   - [x] 本地托管子 Agent 可从父 Chat 的 Provider 工具创建、追加任务并回传结果。已验证分离、取消排队任务、归档、重启恢复，以及拒绝跨父会话管理。
   - [x] Electron 与 Native 实窗均可打开右侧只读子会话并读取独立正文。Native Runtime 已验证订阅与取消订阅、前后翻页，以及不同父 Chat 复用同一 Provider 子 ID 时的隔离。
-  - [ ] Codex、Claude Code 尚缺完整委派回合的实机证据。外部 OpenCode Server 的会话专属工具，以及 Pi 第三方扩展在父回合结束后继续输出的跟踪仍待对齐。见[子 Agent 验收](native-parity.md#chat-agents-20261121)。
+  - [ ] Codex 尚缺完整委派回合的实机证据。Claude Code 已在两端完成委派与恢复。外部 OpenCode Server 的会话专属工具已验证；Pi 的两种第三方扩展已完成[后台委派和恢复验收](native-parity.md#pi-live-20261122)。见[子 Agent 验收](native-parity.md#chat-agents-20261121)。
 - [x] C-15 **已完成（macOS 本地 Workspace）** — Chat 详情、上下文／Token、模型／账号、任务计划、轮次进度和变更摘要。
   - [x] C-15-AC-01 — 双端验证 Codex、Claude Code、OpenCode 的任务停靠、更新、切换和结束归位；重开保留所属轮次的任务，Pi 普通回复不显示任务卡。Native 验过运行指示器和减弱动态效果。
   - [x] 双端核对 Workspace 详情、模型与上下文用量、系统账号额度，以及从回复下方的文件摘要打开本轮 Diff。测试数据与真实 CLI 的覆盖范围见[轮次进度验收](native-parity.md#chat-turn-progress-20261121)。
@@ -502,31 +502,33 @@ O 系列验收包含 V-08、X-08／X-09 对应服务；服务完成不自动勾�
 
 原实现：`features/providers/`、`features/settings/provider*.tsx`、`packages/runtime/src/providers/`、`packages/contracts/src/provider.ts`。
 
+2026-11-22 复核：12 项中 9 项完成，余下 V-08、V-10、V-12。[双端实测及剩余条件](native-parity.md#provider-live-20261122)。
+
 - [x] V-01 **完成** — Registry → 配置加载、缓存、探测、模型／能力刷新、不可用状态和旧结果丢弃。
   - 四种 CLI 已接正式 Registry、设置刷新和模型目录；探测所有权测试覆盖配置替换、迟到结果拒绝和快照恢复。见[智能体设置证据](native-parity.md#native-agent-settings-parity)。
-- [ ] V-02 **部分对齐** — Codex：真实会话、事件、工具、审批、问题、计划、历史、分叉与恢复。
-  - 2026-11-09 核查：本地 Codex 执行、续聊、模型配置、审批／提问后端已接通；历史导入／分叉／子 Agent、完整 Plan 和全部 UI 未齐。
-- [ ] V-03 **部分对齐** — Claude：真实会话和原支持的能力；保持 Chat、Terminal、元数据探测的环境边界。
-  - 2026-11-18 核查：本地 Claude Code 已验证实际 CLI 首发和受管账号。历史导入、权限／工具全流程和完整环境边界尚待验收。
-- [ ] V-04 **部分对齐** — OpenCode：服务所有权、真实会话和原支持能力、重连与关闭。
-  - 2026-11-18 核查：实际 OpenCode CLI 及本地服务首轮已通过。配置共享服务新增只读会话占用检测，原生历史、重连与完整运行状态仍待验收。
-- [ ] V-05 **部分对齐** — Pi：真实会话和原支持能力；专用扩展补齐历史分叉、资源重载、子 Agent，不默认给应用打包 Node.js。
-  - 2026-11-18 核查：本地 Pi RPC 首轮和 Terminal 恢复已通过。原生历史、分叉、资源重载和全部专用扩展仍待验收。
-- [ ] V-06 **部分对齐** — Provider 新建／编辑／删除、模型列表与偏好、配置校验和安全保存。
-  - 已接生产编辑、模型管理和非默认实例删除。删除串行化账号清理。生产设置仍缺新建实例入口。
+- [x] V-02 **完成** — Codex：真实会话、事件、工具、审批、问题、计划、历史、分叉与恢复。
+  - 本地 Codex 的会话、工具、审批、问答、Plan、历史导入、分叉和恢复均有生产入口与验收记录。子 Agent 委派仍由 C-14 跟踪。
+- [x] V-03 **完成** — Claude：真实会话和原支持的能力；保持 Chat、Terminal、元数据探测的环境边界。
+  - 本地 CLI 首发、受管账号、工具事件、问答、历史导入和分叉已有证据。本轮用真实 Claude CLI 验证了 Chat 专用变量、独立 PTY 与元数据探测，完成子 Agent 委派、追加和重启恢复。
+- [x] V-04 **完成** — OpenCode：服务所有权、真实会话和原支持能力、重连与关闭。
+  - 两端工作台连接独立 OpenCode 1.19.6 完成工具回合。共享服务并发 Chat 的工具和子 Agent 按会话隔离；Native 另验无游标断流后的回复、审批恢复，以及受管服务退出和外部服务保留。见[OpenCode 实机记录](native-parity.md#opencode-live-20261122)。
+- [x] V-05 **已对齐** — Pi：真实会话和原支持能力；专用扩展补齐历史分叉、资源重载、子 Agent，不默认给应用打包 Node.js。
+  - 本机 Pi CLI 已验历史导入续聊、分叉、Skill 失效检查及托管子 Agent。已接父回合结束后的有界文件跟踪，按原回合和子 Agent 归属投影迟到内容。两端使用真实 Pi CLI 和两个第三方扩展验证后台完成、迟到正文与重启恢复，双端工作台均能打开已完成的子会话。见[Pi 实机记录](native-parity.md#pi-live-20261122)。
+- [x] V-06 **完成** — Provider 实例编辑／删除、模型列表与偏好、配置校验和安全保存。
+  - 已接生产编辑、模型管理和非默认实例删除。删除串行化账号清理。两端设置均无新建实例入口，已按用户确认调整口径。两端已验键盘排序、隐藏与恢复、无效 URL 更正，以及[指针拖放与重启恢复](native-parity.md#provider-model-drag-20261122)。
 - [x] V-07 **完成** — 多账号添加／登录输入／取消／重新认证／选择／删除及凭据隔离。
   - 正式 Runtime 隔离验证 Codex／Claude Code 的取消、添加、切换、重认证、移除和凭据隔离，覆盖已有 Chat 绑定与系统默认回退。见[账号验收](native-parity.md#native-provider-account-acceptance)。
 - [ ] V-08 **部分对齐** — 额度列表／刷新／状态栏／重置额度操作及错误反馈。
-  - 摘要、详情、账号切换及刷新已完成。重置额度的结果反馈差异见 O-06，真实兑换未执行。
+  - 摘要、详情、账号切换及刷新已完成。两端[隔离兑换](native-parity.md#codex-reset-isolated-20261122)已通过，覆盖取消不扣券、HTTP 503 错误提示、重启后复用同一兑换请求、扣一张券和刷新额度。按用户要求保留真实兑换待验。
 - [x] V-09 **完成** — 安装／更新检查、预览、确认、执行、进度／失败恢复和更新通知。
   - 公开维护入口已接检查、命令预览、确认、执行、失败重试、版本回读和侧栏提醒。隔离安装器和一次性确认测试通过；真实全局 CLI 更新未执行。见[Provider 更新证据](native-parity.md#native-provider-history-acceptance)。
 - [ ] V-10 **部分对齐** — Host／Workspace 对 Provider 的选择、后台活动和电源策略；远端能力不可冒充本地能力。
-  - 2026-11-09 核查：仅底层／局部：host／background policy、远端 provider router 和事件有实现；生产 Chat 不支持 SSH 执行，电源与全部 Provider 后台策略未接通。
+  - 两端通过隔离回环 SSH 验证 Host 目录、账号与模型选择。Native 支持在 SSH Workspace 保存草稿和模型，断线后保留两者并拒绝本地执行。活动租约及电源限制回归通过。真实跨机发送和恢复仍依赖暂缓的 R-01-AC-03。见[双端实测](native-parity.md#provider-host-20261122)。
 
-- [ ] V-11 **部分对齐** — 默认 Chat 模型与自动标题模型配置；自动生成标题及保留用户改名、模型不可用／失败回退。
-  - 2026-11-18：默认和标题模型设置接入四种本地 Provider，已添加隔离标题请求，仍需真实模型和设置恢复实机验收。
-- [ ] V-12 **部分实现** — 本地设置、安装／移除、Terminal 活动同步与 Codex CLI 自动发报已实测。事件恢复、Claude Code／OpenCode／Pi 自动发报及 Windows／WSL 尚待完整验收。
-  - 2026-11-09 核查：没有 hooks 设置／安装／Terminal Agent 活动完整链路。
+- [x] V-11 **完成** — 默认 Chat 模型与自动标题模型配置；自动生成标题及保留用户改名、模型不可用／失败回退。
+  - 四种本地 Provider 已接独立标题请求，有模型配置持久化、手工标题保护及失败重试逻辑。两端工作台已从实际发送生成标题。Native Runtime 另验设置重启恢复、新 Chat 继承配置、标题模型不可用／请求失败保留回退标题、迟到结果保留用户改名。
+- [ ] V-12 **部分实现** — 本地设置、安装／移除、Terminal 活动同步和 CLI 自动发报。
+  - macOS 已验双端设置开关、四种 CLI 自动发报及同一 pane 的积压重放。断线期间的工作状态恢复为未知，待审批状态可恢复，在线完成事件可接续。Windows 命令钩子已接 PowerShell，尚缺实机；WSL Terminal 和来宾钩子转发尚未接通。见[实测记录](native-parity.md#agent-hook-replay-20261122)。
 
 ### F — 文件、编辑器与预览
 
@@ -1096,6 +1098,14 @@ O 系列验收包含 V-08、X-08／X-09 对应服务；服务完成不自动勾�
 | O-08／O-09／O-11 | 2026-11-19 | 底栏详情树、状态与受管 Runtime 重启 | 离屏交互、本地隔离 Runtime 与受管子进程验证 | [底栏资源面板](native-parity.md#native-resource-panel) | 真实窗口操作待手动核对 |
 | S-08／S-12 | 2026-11-18 | 工具区状态、溢出动作与侧栏更新提醒 | 核对正式入口与跟随焦点代码，沿用既有 Native 操作 | [工具区](native-parity.md#native-sidebar-terminal-browser)及[更新](native-parity.md#native-provider-history-acceptance) | 无已知实现差异 |
 | O-02～O-05／V-07／V-09 | 2026-11-18 | 额度摘要、详情、切换、刷新；账号与安装维护 | 正式接线、隔离 Runtime、账号和安装回归 | [Provider 验收](native-parity.md#native-provider-account-acceptance) | O-06 真实兑换单独保留 |
+| V-12 | 2026-11-22 | Terminal 状态钩子断线积压、同 pane 重放与在线接续 | macOS 两端工作台和真实 PTY、隔离模型服务、Pi 与 OpenCode CLI | [钩子恢复实测](native-parity.md#agent-hook-replay-20261122) | Windows／WSL 待验 |
+| V-10 | 2026-11-22 | SSH Host 目录、账号、模型选择和断线隔离 | 两端 macOS 工作台、OpenSSH 回环、各自的 Relay、真实 Pi CLI | [SSH Provider 归属](native-parity.md#provider-host-20261122) | 跨机执行及恢复待 R-01-AC-03 |
+| V-08 | 2026-11-22 | Codex 隔离兑换与重启重试 | macOS 两端完整工作台、本地模拟账号与券服务 | [隔离兑换](native-parity.md#codex-reset-isolated-20261122) | 真实兑换待验 |
+| V-06 | 2026-11-22 | Pi 模型拖拽排序与持久化 | macOS 两端设置窗口、独立数据库、应用重启 | [模型排序实测](native-parity.md#provider-model-drag-20261122) | 已通过 |
+| V-05 | 2026-11-22 | Pi 子 Agent 通知、后台输出、重启后读取 | 两端正式 Runtime、macOS 工作台、Pi 1.5.2 和两个发布版扩展 | [Pi 实机记录](native-parity.md#pi-live-20261122) | 模型端使用本机兼容服务 |
+| V-04 | 2026-11-22 | OpenCode 服务所有权、会话工具隔离和断线恢复 | 两端工作台、真实 CLI／Server、可控模型和断流代理 | [OpenCode 实机记录](native-parity.md#opencode-live-20261122) | 跨机 SSH 见 V-10 |
+| V-03／V-11 | 2026-11-22 | Claude 三条启动路径与委派；默认模型和自动标题 | Claude CLI／PTY、Pi CLI、两端工作台与隔离模型服务 | [实测结果](native-parity.md#provider-live-20261122) | 异常标题分支在 Native Runtime 验收 |
+| V-02 | 2026-11-22 | Codex App Server、Chat 执行、原生历史与分叉 | 本地 CLI、工作台实窗、隔离 Runtime 和历史恢复回归 | [Provider 复核](native-parity.md#provider-audit-20261122) | 子 Agent 委派另见 C-14 |
 | V-01 | 2026-11-18 | Registry、探测、缓存和模型刷新 | 四种 CLI 探测与过期结果守卫 | [智能体设置](native-parity.md#native-agent-settings-parity) | 无已知实现差异 |
 | F-12／F-13 | 2026-11-18 | 只读 Diff 及侧栏切换保活 | 既有生产运行和 Diff 归属回归 | [Source Control 验收](native-parity.md#native-source-control-parity) | 无已知实现差异 |
 | B-01／B-02 | 2026-11-18 | Browser 生命周期与导航 | 沿用 CEF 正式运行及渲染进程故障后重试 | [Browser 验收](native-parity.md#native-cef-browser-basics) | 无已知实现差异 |

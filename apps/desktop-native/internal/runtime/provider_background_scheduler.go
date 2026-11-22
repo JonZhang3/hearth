@@ -8,6 +8,8 @@ import (
 	"time"
 )
 
+const providerRefreshInterval = 5 * time.Minute
+
 // ProviderBackgroundAdapter carries the immutable adapter identity used by
 // Registry authority checks. Kind controls the original periodic OpenCode skip.
 type ProviderBackgroundAdapter struct {
@@ -115,7 +117,7 @@ func (s *ProviderBackgroundScheduler) startup() {
 	}
 }
 func (s *ProviderBackgroundScheduler) periodic() {
-	ticker := time.NewTicker(5 * time.Minute)
+	ticker := time.NewTicker(providerRefreshInterval)
 	defer ticker.Stop()
 	for {
 		select {

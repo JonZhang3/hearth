@@ -187,6 +187,7 @@ func (d *desktop) settingsProviderModels(ctx *n.Context, entry c.ProviderSetting
 							card.sortModel = ""
 						} else {
 							card.sortModel = model.ID
+							handle.Focus()
 						}
 					}
 					t.Tooltip(ctx, handle, label)

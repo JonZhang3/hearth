@@ -31,11 +31,14 @@ type ChatService struct {
 	sessions              *SessionSnapshotStore
 	events                *RuntimeEventBus
 	registry              *ProviderRegistryState
+	remoteProviders       *RemoteProviderRouter
 	mu                    sync.Mutex
 	live                  map[string]*chatExecution
 	closed                bool
 	titles                map[string]*nativeChatTitleTask
 	titleWork             sync.WaitGroup
+	piTranscriptReaders   map[*chatExecution]context.CancelFunc
+	piTranscriptWork      sync.WaitGroup
 	resources             *WorkspaceResources
 	skills                *SkillCatalog
 	pathSearch            *FileHostRouter
@@ -79,6 +82,10 @@ func (service *ChatService) publish(id string) (*c.ChatThreadSnapshot, error) {
 }
 
 func (service *ChatService) CreateTab(input c.ChatTabCreateInput) (*c.ChatTabCreateResult, error) {
+	return service.createTab(context.Background(), input)
+}
+
+func (service *ChatService) createTab(ctx context.Context, input c.ChatTabCreateInput) (*c.ChatTabCreateResult, error) {
 	if input.WorkspaceID == "" || input.TabID == "" || input.TargetGroupID == "" {
 		return nil, errors.New("Chat requires Workspace, Tab and group identities")
 	}
@@ -107,10 +114,16 @@ func (service *ChatService) CreateTab(input c.ChatTabCreateInput) (*c.ChatTabCre
 	if workspace == nil || workspace.Availability != "available" {
 		return nil, sshPromptError("WORKSPACE_NOT_AVAILABLE", "The selected Workspace is unavailable.")
 	}
+	host, err := ResolveWorkspaceHost(service.storage, input.WorkspaceID)
+	if err != nil {
+		return nil, err
+	}
 	var selection *c.ModelSelection
 	var provider *c.ProviderSnapshot
-	if service.registry != nil {
-		view, err := service.registry.Capture()
+	var accounts []c.ProviderAccountState
+	if (host.Kind == "local" && service.registry != nil) || (host.Kind == "ssh" && input.ProviderInstanceID != nil) {
+		var view ProviderSelectionView
+		view, accounts, err = service.chatHostProviders(ctx, host, input.ProviderAccountID)
 		if err != nil {
 			return nil, err
 		}
@@ -135,7 +148,11 @@ func (service *ChatService) CreateTab(input c.ChatTabCreateInput) (*c.ChatTabCre
 				return nil, err
 			}
 			if settings.DefaultChatModel != nil {
-				selection = view.ResolveOperationalSelection(*settings.DefaultChatModel)
+				preferred := *settings.DefaultChatModel
+				if entry := view.find(preferred.InstanceID); entry != nil && entry.Snapshot != nil {
+					// Match explicit Chat selection for adapters that verify execution at launch.
+					selection = view.resolveNativeChatLaunch(preferred, entry.Snapshot.Kind)
+				}
 			}
 			if selection == nil {
 				selection = view.FirstOperationalSelection(false)
@@ -177,12 +194,18 @@ func (service *ChatService) CreateTab(input c.ChatTabCreateInput) (*c.ChatTabCre
 		if thread.ProviderInstanceID == nil || json.Unmarshal(input.ProviderAccountID, &accountID) != nil || accountID == "" {
 			return nil, errors.New("Invalid Chat Provider account")
 		}
-		account, err := service.storage.GetProviderAccount(accountID)
-		if err != nil {
-			return nil, err
-		}
-		if account == nil || account.Summary.ProviderInstanceID != *thread.ProviderInstanceID {
-			return nil, errors.New("Chat account belongs to another Provider")
+		if host.Kind == "ssh" {
+			if !hostOwnsChatAccount(accounts, *thread.ProviderInstanceID, accountID) {
+				return nil, sshPromptError("PROVIDER_ACCOUNT_REMOVED", "The selected Provider account is unavailable.")
+			}
+		} else {
+			account, err := service.storage.GetProviderAccount(accountID)
+			if err != nil {
+				return nil, err
+			}
+			if account == nil || account.Summary.ProviderInstanceID != *thread.ProviderInstanceID {
+				return nil, errors.New("Chat account belongs to another Provider")
+			}
 		}
 	}
 	thread.ProviderAccountID = input.ProviderAccountID
@@ -312,7 +335,7 @@ func (service *ChatService) Handle(ctx context.Context, request c.Request) (any,
 		if err != nil {
 			return nil, err
 		}
-		return service.UpdateConfiguration(*input)
+		return service.updateConfiguration(ctx, *input)
 	case "chat.approval.respond", "chat.userInput.respond":
 		return service.respondInteraction(ctx, request)
 	case "chat.submission.restore":
@@ -393,7 +416,7 @@ func (service *ChatService) Handle(ctx context.Context, request c.Request) (any,
 		if err := json.Unmarshal(request.Params, &input); err != nil {
 			return nil, err
 		}
-		return service.CreateTab(input)
+		return service.createTab(ctx, input)
 	case "chat.thread.get":
 		if identity.ThreadID == "" {
 			return nil, errors.New("Thread identity required")

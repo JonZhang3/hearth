@@ -18,7 +18,7 @@ import (
 	"github.com/google/uuid"
 )
 
-func (p *chatProviderTurn) runPi(parent context.Context) error {
+func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 	if p.thread.InteractionMode == "plan" {
 		return errors.New("Pi does not support Plan mode")
 	}
@@ -143,8 +143,15 @@ func (p *chatProviderTurn) runPi(parent context.Context) error {
 	}
 	stopFiles, filesDone := make(chan struct{}), make(chan struct{})
 	go p.followPiAgents(stopFiles, filesDone)
-	defer func() { close(stopFiles); <-filesDone }()
+	defer func() {
+		close(stopFiles)
+		<-filesDone
+		if status == "completed" && (result == nil || errors.Is(result, errChatTurnComplete)) && parent.Err() == nil {
+			p.followDetachedPiTranscripts(parent)
+		}
+	}()
 	agentAliases := map[string]string{}
+	awaitChildSettlement := false
 	for out.Scan() {
 		var event map[string]any
 		if err = json.Unmarshal(out.Bytes(), &event); err != nil {
@@ -169,6 +176,10 @@ func (p *chatProviderTurn) runPi(parent context.Context) error {
 					return errors.New("Pi did not resume the selected session file")
 				}
 				sessionFile = cursor
+				p.piFiles.Lock()
+				p.piFiles.parentSession = cursor
+				p.piFiles.parentID = chatProviderString(data, "sessionId")
+				p.piFiles.Unlock()
 				if err = p.bind(cursor, chatProviderString(data, "sessionId")); err == nil {
 					err = send(map[string]any{"type": "set_model", "id": modelID, "provider": modelProvider, "modelId": model})
 				}
@@ -243,10 +254,18 @@ func (p *chatProviderTurn) runPi(parent context.Context) error {
 				status = "interrupted"
 			}
 		case "extension_ui_request":
+			if event["method"] == "notify" && event["message"] == "HEARTH_CHILD_DRAIN" {
+				awaitChildSettlement = true
+				continue
+			}
 			if promptSent {
 				err = p.handlePiQuestion(event, send)
 			}
 		case "agent_end", "agent_settled":
+			// In-process children can enqueue a follow-up between end and settlement.
+			if event["type"] == "agent_end" && awaitChildSettlement {
+				continue
+			}
 			if promptSent {
 				if !settled && journal != nil && userTimestamp > 0 {
 					if id := piTurnUserEntry(journal, userTimestamp); id != "" {

@@ -25,10 +25,11 @@ import (
 )
 
 type mcpLaunch struct {
-	arguments []string
-	codex     []string
-	cleanup   func()
-	expected  map[string]mcpLaunchEndpoint
+	openCodeAgent *openCodeAgentBinding
+	arguments     []string
+	codex         []string
+	cleanup       func()
+	expected      map[string]mcpLaunchEndpoint
 }
 
 type mcpLaunchEndpoint struct {

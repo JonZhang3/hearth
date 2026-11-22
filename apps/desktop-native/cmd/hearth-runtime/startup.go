@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"log"
 	"os"
@@ -81,23 +80,6 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 	resources := r.NewWorkspaceResources()
 	resourceMonitor := r.NewResourceMonitor(ctx, events.Watermark().RuntimeInstanceID, options.desktopPID, storage, resources)
 	defer resourceMonitor.Close()
-	// Seed the same default identities without overwriting saved configuration.
-	for _, provider := range []struct{ ID, Name string }{{"codex", "Codex"}, {"claude", "Claude Code"}, {"opencode", "OpenCode"}, {"pi", "Pi"}} {
-		if err = storage.InsertProviderIfMissing(c.ProviderInstanceConfig{InstanceID: provider.ID, Kind: provider.ID, DisplayName: provider.Name, Enabled: true, BinaryPath: provider.ID, LaunchArgs: []string{}, EnvironmentVariables: json.RawMessage(`{}`)}); err != nil {
-			return err
-		}
-	}
-	configs, err := storage.ListProviders()
-	if err != nil {
-		return err
-	}
-	var maintenance *r.NativeProviderMaintenance
-	registry, err := r.NewPublishingProviderRegistryState(storage, configs, "zh-CN", events, func(config c.ProviderInstanceConfig, version *string) (*c.ProviderMaintenanceInfo, error) {
-		return maintenance.Info(config, version)
-	})
-	if err != nil {
-		return err
-	}
 	probeContext, stopProbes := context.WithCancel(ctx)
 	defer stopProbes()
 	environment := func() map[string]string {
@@ -109,6 +91,11 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 		}
 		return env
 	}
+	hostProviders, err := r.OpenHostProviders(probeContext, storage, events, home, environment)
+	if err != nil {
+		return err
+	}
+	registry, maintenance := hostProviders.Registry, hostProviders.Maintenance
 	pluginCatalog, err := r.NewDefaultBundledPluginCatalog()
 	if err != nil {
 		return err
@@ -134,30 +121,6 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 	defer mcp.Close()
 	terminals.AttachMcpSettings(mcp)
 
-	probeFactory := func(config c.ProviderInstanceConfig) (*r.ProviderProbeAdapter, error) {
-		if config.Kind == "codex" {
-			return r.NewNativeCodexProbe(config, home, home, environment, nil)
-		}
-		return r.NewNativeCatalogProbe(config, home, home, environment)
-	}
-	for _, config := range configs {
-		if !config.Enabled {
-			continue
-		}
-		adapter, err := probeFactory(config)
-		if err != nil {
-			return err
-		}
-		if err = registry.ReplaceAdapter(config, adapter, nil); err != nil {
-			return err
-		}
-	}
-	maintenance = r.NewNativeProviderMaintenance(r.ProviderMaintenanceRegistry{
-		GetConfig: registry.Config, ListConfigs: storage.ListProviders, Snapshot: registry.Snapshot,
-		BackgroundStopped: registry.BackgroundStopped, PublishSnapshot: registry.PublishMaintenance,
-		Refresh:                func(id string) ([]c.ProviderSnapshot, error) { return registry.Refresh(probeContext, id) },
-		GetApplicationSettings: storage.GetProviderApplicationSettings,
-	}, registry.ProbeTasks(), nil)
 	providerRefresh := r.NewProviderRefreshService(r.ProviderRefreshRegistry{
 		Refresh: func(id *string) ([]c.ProviderSnapshot, error) {
 			instance := ""
@@ -246,7 +209,7 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 		return err
 	}
 	defer navigation.Close()
-	providerConfiguration := r.NativeProviderConfiguration{Storage: storage, Registry: registry, Maintenance: maintenance, Factory: probeFactory, Chats: chats, Terminals: terminals, MCP: mcp, Queue: queue, Accounts: accounts, Usage: usage}
+	providerConfiguration := r.NativeProviderConfiguration{Storage: storage, Registry: registry, Maintenance: maintenance, Factory: hostProviders.NewProbe, Chats: chats, Terminals: terminals, MCP: mcp, Queue: queue, Accounts: accounts, Usage: usage}
 	agentHooks, err := r.NewNativeAgentHooks(filepath.Join(options.root, "agent-hooks"))
 	if err != nil {
 		return err
@@ -293,6 +256,8 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 		}
 	}
 	remoteHosts := r.NewNativeRemoteHosts(connections, r.NewNativeRelayInstaller(options.relayAssets), storage, events)
+	remoteProviders := r.NewRemoteProviderRouter(remoteHosts.Relay)
+	chats.AttachRemoteProviders(remoteProviders)
 	archives := r.NewRemoteChatArchive(chats, remoteHosts.Relay)
 	defer remoteHosts.Close()
 	bindings := r.NewRemoteProjectBindings(storage, remoteHosts, queue, snapshots, resources)
@@ -320,6 +285,7 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 		commitGeneration:      commitGeneration,
 		sourceControl:         sourceControl,
 		remoteHosts:           remoteHosts,
+		remoteProviders:       remoteProviders,
 		fileHosts:             fileHosts,
 		terminals:             terminals,
 		archives:              archives,

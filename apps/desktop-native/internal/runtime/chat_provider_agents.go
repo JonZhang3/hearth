@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
+	"time"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/google/uuid"
@@ -19,7 +21,7 @@ type providerAgentUpdate struct {
 	toolPayload                                           map[string]any
 	id, parent, title, description, status, progress, run string
 	messageID, role, body, stream                         string
-	delta, announce                                       bool
+	delta, announce, transcript                           bool
 }
 
 func (s *ChatService) projectAgent(e *chatExecution, provider string, u providerAgentUpdate) error {
@@ -33,8 +35,9 @@ func (s *ChatService) projectAgent(e *chatExecution, provider string, u provider
 	if !u.announce && !e.providerAgents[u.id] {
 		return nil
 	}
+	var status string
 	err := s.storage.mutateChat(root, func(t *c.ChatThread, write *chatWrite) error {
-		if t.LatestTurn == nil || t.LatestTurn.TurnID != e.logicalTurn {
+		if !u.transcript && (t.LatestTurn == nil || t.LatestTurn.TurnID != e.logicalTurn) {
 			return errors.New("Child event belongs to an inactive turn")
 		}
 		ctx := context.Background()
@@ -51,6 +54,26 @@ func (s *ChatService) projectAgent(e *chatExecution, provider string, u provider
 			a = c.ChatAgent{ID: u.id, Kind: "provider", ParentThreadID: root, WorkspaceID: t.WorkspaceID, OriginTurnID: &e.logicalTurn, Title: "Agent", Status: "running", DetailMode: "provider-timeline", ProviderKind: &provider, ProviderInstanceID: t.ProviderInstanceID, ModelID: t.ModelID, CreatedAt: now}
 		} else {
 			return err
+		}
+		if u.transcript {
+			// A group's first step can arrive after its parent turn ends. Only its
+			// persisted parent can authorize creating that step on an old turn.
+			if newAgent {
+				if !u.announce || u.parent == "" {
+					return errors.New("Pi transcript has no announced child")
+				}
+				var parentTurn string
+				err = s.storage.conn.QueryRowContext(ctx, `SELECT json_extract(snapshot_json,'$.originTurnId')
+					FROM chat_provider_agents WHERE parent_thread_id=? AND agent_id=?
+					AND json_extract(snapshot_json,'$.providerKind')='pi'`, root, u.parent).Scan(&parentTurn)
+				if err != nil || parentTurn != e.logicalTurn {
+					return errors.New("Pi step no longer belongs to its parent run")
+				}
+			}
+			if t.ArchivedAt != nil || a.Kind != "provider" || a.ProviderKind == nil || *a.ProviderKind != provider ||
+				a.OriginTurnID == nil || *a.OriginTurnID != e.logicalTurn {
+				return errors.New("Pi transcript no longer belongs to this child run")
+			}
 		}
 		previous := a
 		if u.parent != "" {
@@ -70,7 +93,7 @@ func (s *ChatService) projectAgent(e *chatExecution, provider string, u provider
 			a.AgentRunID = u.run
 			a.Status = "running"
 		}
-		if u.status != "" {
+		if u.status != "" && (provider != "pi" || !piTerminalStatus(a.Status)) {
 			a.Status = u.status
 		}
 		a.UpdatedAt = now
@@ -113,6 +136,7 @@ func (s *ChatService) projectAgent(e *chatExecution, provider string, u provider
 			}
 			write.Activities = append(write.Activities, card)
 		}
+		status = a.Status
 		raw, err = json.Marshal(a)
 		if err != nil {
 			return err
@@ -167,6 +191,16 @@ func (s *ChatService) projectAgent(e *chatExecution, provider string, u provider
 		return err
 	}
 	e.providerAgents[u.id] = true
+	if provider == "pi" && status != "" {
+		if !piTerminalStatus(status) {
+			delete(e.piTerminalAt, u.id)
+		} else if e.piTerminalAt[u.id].IsZero() {
+			if e.piTerminalAt == nil {
+				e.piTerminalAt = make(map[string]time.Time)
+			}
+			e.piTerminalAt[u.id] = time.Now()
+		}
+	}
 	_, err = s.publish(root)
 	return err
 }
@@ -425,8 +459,31 @@ func (p *chatProviderTurn) piAgent(event map[string]any, aliases map[string]stri
 	typ := chatProviderString(event, "type")
 	id := chatProviderString(event, "toolCallId")
 	tool := chatProviderString(event, "toolName")
+	if typ == "extension_ui_request" && event["method"] == "notify" {
+		raw, ok := strings.CutPrefix(chatProviderString(event, "message"), "HEARTH_CHILD_SESSION ")
+		var detail struct{ AgentID, File, Status string }
+		if ok && json.Unmarshal([]byte(raw), &detail) == nil && detail.AgentID != "" && filepath.IsAbs(detail.File) {
+			owner := aliases[detail.AgentID]
+			if owner != "" || len(p.piFiles.pendingPaths) < 256 {
+				if p.piFiles.pendingPaths == nil {
+					p.piFiles.pendingPaths = make(map[string]string)
+				}
+				p.piFiles.pendingPaths[detail.AgentID] = detail.File
+			}
+			if owner != "" {
+				p.piFiles.bind(owner, detail.AgentID, detail.File)
+				if state := piAgentStatus(detail.Status); state != "" {
+					return p.service.projectAgent(p.execution, "pi", providerAgentUpdate{id: owner, status: state})
+				}
+			}
+		}
+		return nil
+	}
 	if typ == "message_end" {
 		m := chatProviderObject(event, "message")
+		if m["customType"] == "subagent-notify" {
+			return p.piRunNotification(m, aliases)
+		}
 		if m["customType"] != "subagent-notification" && m["customType"] != "subagent-update" {
 			return nil
 		}
@@ -437,21 +494,24 @@ func (p *chatProviderTurn) piAgent(event map[string]any, aliases map[string]stri
 			owner := aliases[chatProviderString(row, "id")]
 			if owner != "" {
 				p.piFiles.bind(owner, chatProviderString(row, "id"), chatProviderString(row, "outputFile"))
-				if err := p.service.projectAgent(p.execution, "pi", providerAgentUpdate{id: owner, status: agentStatus(chatProviderString(row, "status")), progress: chatProviderString(row, "resultPreview")}); err != nil {
+				if err := p.service.projectAgent(p.execution, "pi", providerAgentUpdate{id: owner, status: piAgentStatus(chatProviderString(row, "status")), progress: chatProviderString(row, "resultPreview", "message")}); err != nil {
 					return err
 				}
 			}
 		}
 		return nil
 	}
-	if id == "" || tool != "Agent" && tool != "subagent" {
+	if id == "" || tool != "Agent" && tool != "subagent" && tool != "bg_wait" && tool != "get_subagent_result" {
 		return nil
 	}
 	u := providerAgentUpdate{id: id}
 	switch typ {
 	case "tool_execution_start":
 		args := chatProviderObject(event, "args")
-		u.title = chatProviderString(args, "agent", "subagent_type")
+		if tool != "Agent" && tool != "subagent" {
+			return nil
+		}
+		u.title = chatProviderString(args, "agent", "subagent_type", "subagentType")
 		if u.title == "" {
 			return nil
 		}
@@ -463,56 +523,29 @@ func (p *chatProviderTurn) piAgent(event map[string]any, aliases map[string]stri
 			result = chatProviderObject(event, "partialResult")
 		}
 		details := chatProviderObject(result, "details")
-		if results, ok := details["results"].([]any); ok {
-			group := len(results) > 1 || details["mode"] == "parallel" || details["mode"] == "chain"
-			if group {
-				if err := p.service.projectAgent(p.execution, "pi", providerAgentUpdate{id: id, announce: true, title: "Agent"}); err != nil {
-					return err
-				}
-			}
-			for i, value := range results {
-				row, _ := value.(map[string]any)
-				title := chatProviderString(row, "agent")
-				if title == "" {
-					continue
-				}
-				child := providerAgentUpdate{id: id, announce: true, title: title, description: chatProviderString(row, "task"), progress: chatProviderString(row, "finalOutput"), status: agentStatus(chatProviderString(row, "status"))}
-				if group {
-					index := i
-					if v, ok := row["index"].(float64); ok {
-						index = int(v)
-					}
-					child.id = fmt.Sprintf("%s:%d", id, index)
-					child.parent = id
-				}
-				if code, ok := row["exitCode"].(float64); ok {
-					child.status = "completed"
-					if code != 0 {
-						child.status = "failed"
-					}
-				} else if success, ok := row["success"].(bool); ok {
-					child.status = "completed"
-					if !success {
-						child.status = "failed"
-					}
-				}
-				if child.progress != "" {
-					child.body = child.progress
-					child.messageID = child.id + ":result"
-				}
-				if err := p.service.projectAgent(p.execution, "pi", child); err != nil {
-					return err
-				}
+		mode := chatProviderString(details, "mode")
+		_, hasRows := details["results"].([]any)
+		if hasRows || mode == "single" || mode == "parallel" || mode == "chain" || mode == "management" {
+			if err := p.piRunResult(id, mode, details, aliases); err != nil {
+				return err
 			}
 		}
 		if native := chatProviderString(details, "agentId"); native != "" {
+			if tool == "bg_wait" || tool == "get_subagent_result" {
+				id = aliases[native]
+				if id == "" {
+					return nil
+				}
+				u.id = id
+			}
 			aliases[native] = id
-			p.piFiles.bind(id, native, chatProviderString(details, "sessionFile", "transcriptPath", "outputFile"))
+			path := chatProviderString(details, "sessionFile", "transcriptPath", "outputFile")
+			p.piFiles.bind(id, native, path)
 			u.announce = true
 		}
 		u.progress = chatProviderString(details, "preview")
 		u.title = chatProviderString(details, "subagentType", "displayName")
-		u.status = agentStatus(chatProviderString(details, "status"))
+		u.status = piAgentStatus(chatProviderString(details, "status"))
 		if event["isError"] == true {
 			u.status = "failed"
 		}

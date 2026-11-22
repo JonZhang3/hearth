@@ -2,7 +2,7 @@ package runtime
 
 import "strings"
 
-func (a *nativeTerminalActivity) consume(kind string, data map[string]any) (readTitle bool) {
+func (a *nativeTerminalActivity) consume(kind string, data map[string]any, replayed bool) (readTitle bool) {
 	props, ok := data["properties"].(map[string]any)
 	if !ok {
 		props = data
@@ -29,6 +29,10 @@ func (a *nativeTerminalActivity) consume(kind string, data map[string]any) (read
 		return false
 	}
 	status := nativeHookActivity(kind, event, props)
+	// Historical work is not proof that the restored PTY is busy.
+	if replayed && status == "working" {
+		status = "unknown"
+	}
 	if status == "" || child == "" && (event == "subagentstart" || event == "subagentstop") {
 		return false
 	}
@@ -71,6 +75,7 @@ func (a *nativeTerminalActivity) consume(kind string, data map[string]any) (read
 			a.sessionFile = file
 		}
 	}
+	a.liveParent = !replayed
 	a.parent = status
 	a.ended = event == "sessionend" || event == "sessionshutdown" || event == "sessiondeleted"
 	if a.ended || event == "userpromptsubmit" || event == "beforeagentstart" {

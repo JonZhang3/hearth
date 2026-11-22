@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
@@ -51,9 +52,8 @@ func (s *ChatService) prepareAgentLaunch(ctx context.Context, cfg c.ProviderInst
 	if err != nil {
 		return launch, err
 	}
-	// An externally managed OpenCode server cannot inherit process-local tools.
 	if cfg.Kind == "opencode" && cfg.ServerURL != nil {
-		return launch, nil
+		launch.openCodeAgent = &openCodeAgentBinding{}
 	}
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
@@ -66,6 +66,11 @@ func (s *ChatService) prepareAgentLaunch(ctx context.Context, cfg c.ProviderInst
 	tools := agentTools()
 	for _, t := range tools {
 		server.AddTool(&mcp.Tool{Name: t.Name, Description: t.Description, InputSchema: t.Schema}, func(callCtx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			if binding := launch.openCodeAgent; binding != nil {
+				if err := binding.claim(callCtx, t.Name, req.Params.Arguments); err != nil {
+					return nil, err
+				}
+			}
 			var fields struct {
 				Title, Prompt, Action string
 				AgentID               string `json:"agent_id"`
@@ -87,6 +92,9 @@ func (s *ChatService) prepareAgentLaunch(ctx context.Context, cfg c.ProviderInst
 		if r.URL.Path != "/mcp" || r.Header.Get("Origin") != "" || subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+secret)) != 1 {
 			http.Error(w, "Unauthorized", http.StatusUnauthorized)
 			return
+		}
+		if binding := launch.openCodeAgent; binding != nil && r.Method == http.MethodPost {
+			binding.reached.Store(true)
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 		handler.ServeHTTP(w, r)
@@ -115,6 +123,11 @@ func (s *ChatService) prepareAgentLaunch(ctx context.Context, cfg c.ProviderInst
 	case "claude":
 		launch.arguments = append(launch.arguments, "--mcp-config", mcpJSON(map[string]any{"mcpServers": map[string]any{name: map[string]any{"type": "http", "url": url, "headers": auth}}}))
 	case "opencode":
+		if binding := launch.openCodeAgent; binding != nil {
+			binding.name = "hearth_agents_" + strings.ReplaceAll(uuid.NewSHA1(uuid.NameSpaceOID, []byte(parent)).String(), "-", "")
+			binding.config = map[string]any{"type": "remote", "url": url, "headers": auth, "oauth": false, "enabled": true}
+			break
+		}
 		config := map[string]any{}
 		if raw := env["OPENCODE_CONFIG_CONTENT"]; raw != "" {
 			err = json.Unmarshal([]byte(raw), &config)
@@ -140,6 +153,32 @@ func (s *ChatService) prepareAgentLaunch(ctx context.Context, cfg c.ProviderInst
 			path := filepath.Join(dir, "agents.mjs")
 			script := "const tools=" + mcpJSON(tools) + ";const url=" + mcpJSON(url) + ";const auth=" + mcpJSON(auth) + ";" + `
 export default function(pi) {
+ // The in-process extension's children share the parent CLI lifetime. Drain
+ // them before Pi settles, and report transcript paths from its own registry.
+ let service;
+ const reported = new Map();
+ function children(ctx) {
+  const records = service?.listAgents() ?? [];
+  for (const child of records) {
+   const detail = JSON.stringify({agentId:child.id,file:child.outputFile,status:child.status});
+   if (child.outputFile && reported.get(child.id) !== detail) {
+    reported.set(child.id, detail);
+    ctx.ui.notify("HEARTH_CHILD_SESSION " + detail, "info");
+   }
+  }
+  return records;
+ }
+ pi.on("session_start", () => { service = globalThis[Symbol.for("@gotgenes/pi-subagents:service")]; });
+ pi.on("tool_result", (event, ctx) => {
+  if (service && event.details?.status === "background") ctx.ui.notify("HEARTH_CHILD_DRAIN", "info");
+  children(ctx);
+ });
+ pi.on("agent_end", async (_event, ctx) => {
+  // A child can ask its parent for input. Let queued follow-ups run.
+  while (children(ctx).some(child => child.isBackground && ["queued","running"].includes(child.status)) && !ctx.hasPendingMessages()) {
+   await new Promise(resolve => setTimeout(resolve, 250));
+  }
+ });
  for (const tool of tools) pi.registerTool({...tool, label:tool.name,
   async execute(id,args,signal) {
    const res=await fetch(url,{method:"POST",signal,headers:{...auth,"Content-Type":"application/json","Accept":"application/json, text/event-stream"},body:JSON.stringify({jsonrpc:"2.0",id,method:"tools/call",params:{name:tool.name,arguments:args}})});

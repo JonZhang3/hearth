@@ -313,6 +313,7 @@ func TestOpenCodeComposerPermissionOwnership(t *testing.T) {
 					for _, owner := range []string{"other", "owned"} {
 						_, _ = fmt.Fprintf(w, "data: {\"type\":\"permission.asked\",\"properties\":{\"sessionID\":%q,\"id\":%q,\"permission\":\"read\",\"patterns\":[\"notes/today.txt\"],\"always\":[\"notes/*\"]}}\n\n", owner, owner)
 					}
+					_, _ = fmt.Fprint(w, "data: {\"type\":\"session.error\",\"properties\":{\"sessionID\":\"owned\"}}\n\n")
 				case "/permission/owned/reply", "/permission/other/reply":
 					var reply struct{ Reply string }
 					if err := json.NewDecoder(r.Body).Decode(&reply); err != nil {
@@ -349,7 +350,7 @@ func TestOpenCodeComposerPermissionOwnership(t *testing.T) {
 				t.Fatal("command silently discarded the selected native Skill")
 			}
 			err = p.runOpenCode(t.Context())
-			if err == nil || !strings.Contains(err.Error(), "disconnected") {
+			if err == nil || !strings.Contains(err.Error(), "could not complete the response") {
 				t.Fatalf("fixture did not reach permission handling: %v", err)
 			}
 			if tc.auto {
@@ -1997,6 +1998,18 @@ func TestSQLiteWorkspaceExecutionOwnership(t *testing.T) {
 	if err != nil || snapshot.Thread.Draft != "keep remote draft" || len(snapshot.Messages) != 0 || len(snapshot.Thread.ComposerSubmissions) != 0 {
 		t.Fatal("local Runtime consumed a draft owned by the disconnected host", err)
 	}
+	// Reachability does not grant the desktop's Provider registry ownership.
+	sqliteExec(t, storage, `UPDATE workspaces SET availability='available' WHERE id='remote-workspace'`)
+	registry, err := NewProviderRegistryState(storage, nil, "en")
+	if err != nil {
+		t.Fatal(err)
+	}
+	chat := &ChatService{storage: storage, registry: registry}
+	instance, model := "codex", "local-model"
+	_, err = chat.CreateTab(c.ChatTabCreateInput{WorkspaceID: "remote-workspace", TabID: "tab", TargetGroupID: "group", ProviderInstanceID: &instance, ModelID: &model})
+	requireSSHCode(t, err, "REMOTE_EXECUTION_REQUIRED")
+	_, err = chat.UpdateConfiguration(c.ChatThreadConfigurationInput{ThreadID: "remote-chat", ProviderInstanceID: "codex", ModelID: "local-model"})
+	requireSSHCode(t, err, "REMOTE_EXECUTION_REQUIRED")
 	if err := AssertLocalWorkspace(storage, "local-workspace"); err != nil {
 		t.Fatal(err)
 	}
@@ -4712,7 +4725,11 @@ func TestPiAgentTranscriptRequiresMatchingOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 	aliases := map[string]string{}
-	err := p.piAgent(map[string]any{"type": "tool_execution_end", "toolCallId": "call", "toolName": "Agent", "result": map[string]any{"details": map[string]any{"agentId": "native", "status": "completed", "transcriptPath": file}}}, aliases)
+	detailJSON, _ := json.Marshal(map[string]string{"agentId": "native", "file": file})
+	if err := p.piAgent(map[string]any{"type": "extension_ui_request", "method": "notify", "message": "HEARTH_CHILD_SESSION " + string(detailJSON)}, aliases); err != nil {
+		t.Fatal(err)
+	}
+	err := p.piAgent(map[string]any{"type": "tool_execution_end", "toolCallId": "call", "toolName": "Agent", "result": map[string]any{"details": map[string]any{"agentId": "native", "status": "completed"}}}, aliases)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -4729,14 +4746,188 @@ func TestPiAgentTranscriptRequiresMatchingOwner(t *testing.T) {
 	if err != nil || len(detail.Messages) != 1 || detail.Messages[0].Content != "visible" {
 		t.Fatalf("unexpected child transcript: %v %v", detail, err)
 	}
+	// The next parent turn may start while the previous child's output is still arriving.
+	if err := storage.mutateChat("root", func(thread *c.ChatThread, _ *chatWrite) error {
+		thread.LatestTurn.TurnID = "next-turn"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile(file, os.O_APPEND|os.O_WRONLY, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.WriteString(line("native", "after parent completion"))
+	if closeErr := f.Close(); err != nil || closeErr != nil {
+		t.Fatal(err, closeErr)
+	}
+	p.pollPiAgentFiles()
+	detail, err = p.service.agentDetail(t.Context(), snap.Agents[0], snap.Agents, chatAgentRequest{})
+	if err != nil || len(detail.Messages) != 2 || detail.Messages[1].Content != "after parent completion" || detail.Messages[1].TurnID != "turn" {
+		t.Fatal("lost original owner of late child output", detail, err)
+	}
+	cursor := p.piFiles.files["call"]
+	p.pollPiAgentFilesAt(time.Now().Add(piTranscriptTailGrace + time.Second))
+	if len(p.piFiles.files) != 0 {
+		t.Fatal("finished child retained a transcript reader after its last write")
+	}
 	if err := os.Remove(file); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(filepath.Join(dir, "other"), file); err != nil {
 		t.Skip("symlinks unavailable")
 	}
-	if p.readPiAgentFile(p.piFiles.files["call"]) {
+	if p.readPiAgentFile(cursor) {
 		t.Fatal("continued following a replaced file")
+	}
+}
+
+// A registered child can have its own worktree. Its journal must still
+// belong to the announced parent, even when two parents use the same cwd.
+func TestPiChildWorktreeJournalRequiresParent(t *testing.T) {
+	storage, _ := sqliteFixture(t)
+	seedSQLiteWorkspaces(t, storage, "ws")
+	seedSQLiteThread(t, storage, "ws", "root", map[string]any{"status": "running", "latestTurn": map[string]any{"turnId": "turn", "state": "running", "requestedAt": chatNow()}})
+	_, root, git, _ := sourceTestRepo(t)
+	bus, _ := NewRuntimeEventBus("pi-worktree")
+	p := chatProviderTurn{service: &ChatService{storage: storage, events: bus}, execution: &chatExecution{logicalTurn: "turn", input: c.ChatSendInput{ThreadID: "root"}}, workspace: root.Name()}
+	dir := t.TempDir()
+	p.piFiles.parentID = "parent"
+	p.piFiles.parentSession = filepath.Join(dir, "parent.jsonl")
+	tasks := filepath.Join(dir, "parent", "tasks")
+	if err := os.MkdirAll(tasks, 0700); err != nil {
+		t.Fatal(err)
+	}
+	cwd := filepath.Join(t.TempDir(), "worktree")
+	git("worktree", "add", "--detach", cwd)
+	aliases := map[string]string{}
+	for _, parent := range []string{"foreign", "parent"} {
+		child := "journal-" + parent
+		path := filepath.Join(tasks, "timestamp_"+child+".jsonl")
+		header, _ := json.Marshal(map[string]string{"type": "session", "id": child, "parentSession": parent, "cwd": cwd})
+		data := string(header) + "\n" + `{"type":"message","id":"m","message":{"role":"assistant","content":"child output"}}` + "\n"
+		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := p.service.projectAgent(p.execution, "pi", providerAgentUpdate{id: parent, announce: true}); err != nil {
+			t.Fatal(err)
+		}
+		native := "agent-" + parent
+		aliases[native] = parent
+		p.piFiles.bind(parent, native, path)
+		p.pollPiAgentFiles()
+		receipt, _ := json.Marshal(map[string]string{"agentId": native, "file": path})
+		if err := p.piAgent(map[string]any{"type": "extension_ui_request", "method": "notify", "message": "HEARTH_CHILD_SESSION " + string(receipt)}, aliases); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p.pollPiAgentFiles()
+	snap, err := storage.ReadChatSnapshot("root", 1, nil)
+	if err != nil || len(snap.Agents) != 2 {
+		t.Fatal(snap, err)
+	}
+	for _, a := range snap.Agents {
+		d, err := p.service.agentDetail(t.Context(), a, snap.Agents, chatAgentRequest{})
+		if err != nil || a.ID == "foreign" && len(d.Messages) != 0 || a.ID == "parent" && (len(d.Messages) != 1 || d.Messages[0].Content != "child output") {
+			t.Fatal("wrong child journal", d, err)
+		}
+	}
+}
+
+// A running group must preserve each step's independent outcome. A different
+// run's status file cannot complete it, even after the parent starts a new turn.
+func TestPiAsyncGroupSettlesOnlyFromOwnedRun(t *testing.T) {
+	storage, _ := sqliteFixture(t)
+	seedSQLiteWorkspaces(t, storage, "ws")
+	seedSQLiteThread(t, storage, "ws", "root", map[string]any{"status": "running", "latestTurn": map[string]any{"turnId": "turn", "state": "running", "requestedAt": chatNow()}})
+	bus, _ := NewRuntimeEventBus("pi-group")
+	p := chatProviderTurn{service: &ChatService{storage: storage, events: bus}, execution: &chatExecution{logicalTurn: "turn", input: c.ChatSendInput{ThreadID: "root"}}}
+	dir := t.TempDir()
+	err := p.piRunResult("call", "parallel", map[string]any{"runId": "run", "asyncDir": dir}, map[string]string{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = storage.mutateChat("root", func(thread *c.ChatThread, _ *chatWrite) error { thread.LatestTurn.TurnID = "next"; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	check := func(run, state string, want int, wantState string) {
+		t.Helper()
+		data, _ := json.Marshal(map[string]any{"runId": run, "state": state, "steps": []any{
+			map[string]any{"agent": "first", "status": "complete", "index": 3},
+			map[string]any{"agent": "second", "exitCode": 1, "index": 4},
+			map[string]any{"agent": "third", "status": "queued", "success": false, "index": 5},
+		}})
+		if err := os.WriteFile(filepath.Join(dir, "status.json"), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		p.pollPiAgentFiles()
+		snap, err := storage.ReadChatSnapshot("root", 1, nil)
+		if err != nil || len(snap.Agents) != want {
+			t.Fatal("unexpected children", snap, err)
+		}
+		for _, a := range snap.Agents {
+			expected := wantState
+			switch a.ID {
+			case "call:3":
+				expected = "completed"
+			case "call:4":
+				expected = "failed"
+			case "call:5":
+				expected = "pending"
+			}
+			if a.Status != expected || a.OriginTurnID == nil || *a.OriginTurnID != "turn" {
+				t.Fatal("wrong state or turn", a)
+			}
+			if a.ID != "call" && ((a.ID != "call:3" && a.ID != "call:4" && a.ID != "call:5") || a.ParentAgentID == nil || *a.ParentAgentID != "call") {
+				t.Fatal("step lost its parent", a)
+			}
+		}
+	}
+	check("foreign", "complete", 1, "running")
+	check("run", "running", 4, "running")
+	check("run", "failed", 4, "failed")
+}
+
+// Mixed completion receipts and detached status files belong to individual
+// runs; a shared headline cannot settle siblings or keep finished runs alive.
+func TestPiBackgroundRunOutcomes(t *testing.T) {
+	storage, _ := sqliteFixture(t)
+	seedSQLiteWorkspaces(t, storage, "ws")
+	seedSQLiteThread(t, storage, "ws", "root", map[string]any{"status": "running", "latestTurn": map[string]any{"turnId": "turn", "state": "running", "requestedAt": chatNow()}})
+	bus, _ := NewRuntimeEventBus("background")
+	p := chatProviderTurn{service: &ChatService{storage: storage, events: bus}, execution: &chatExecution{logicalTurn: "turn", input: c.ChatSendInput{ThreadID: "root"}}}
+	aliases := map[string]string{}
+	want := map[string]string{"good": "completed", "bad": "failed", "partial": "failed", "paused": "interrupted", "rejected": "failed"}
+	for call := range want {
+		dir := t.TempDir()
+		run := "run-" + call
+		if err := p.piRunResult(call, "single", map[string]any{"runId": run, "asyncDir": dir}, aliases); err != nil {
+			t.Fatal(err)
+		}
+		if call == "good" || call == "bad" {
+			continue
+		}
+		data, _ := json.Marshal(map[string]any{"runId": run, "state": call})
+		if err := os.WriteFile(filepath.Join(dir, "status.json"), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	err := p.piAgent(map[string]any{"type": "message_end", "message": map[string]any{
+		"customType": "subagent-notify", "content": "Background tasks completed (2)",
+		"details": map[string]any{"runs": []any{map[string]any{"runId": "run-good", "status": "completed"}, map[string]any{"runId": "run-bad", "status": "failed"}}},
+	}}, aliases)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.pollPiAgentFilesAt(time.Now().Add(piTranscriptTailGrace + time.Second))
+	snap, err := storage.ReadChatSnapshot("root", 1, nil)
+	if err != nil || len(snap.Agents) != len(want) || len(p.piFiles.runs) != 0 {
+		t.Fatal("background runs did not settle", snap, err)
+	}
+	for _, a := range snap.Agents {
+		if a.Status != want[a.ID] {
+			t.Fatalf("%s: got %s, want %s", a.ID, a.Status, want[a.ID])
+		}
 	}
 }
 

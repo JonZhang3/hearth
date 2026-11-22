@@ -26,6 +26,7 @@ import (
 type chatExecution struct {
 	managedChild                          bool
 	providerAgents                        map[string]bool
+	piTerminalAt                          map[string]time.Time
 	actionQuestions                       bool // A standalone Composer action routes its dialogs through the owning Chat.
 	mu                                    sync.Mutex
 	projectionMu                          sync.Mutex
@@ -657,6 +658,9 @@ func (s *SQLiteStorage) writeChatNativeSession(value *chatNativeSession) error {
 func (service *ChatService) Close() {
 	service.mu.Lock()
 	service.closed = true
+	for _, cancel := range service.piTranscriptReaders {
+		cancel()
+	}
 	for _, task := range service.titles {
 		task.cancel()
 	}
@@ -670,6 +674,7 @@ func (service *ChatService) Close() {
 		<-execution.done
 	}
 	service.titleWork.Wait()
+	service.piTranscriptWork.Wait()
 }
 
 // Revoked configurations must not keep previously launched processes running.
@@ -679,6 +684,11 @@ func (service *ChatService) cancelProviderExecutions(instanceID string) {
 	for _, execution := range service.live {
 		if execution.providerInstanceID == instanceID {
 			execution.cancel()
+		}
+	}
+	for e, cancel := range service.piTranscriptReaders {
+		if e.providerInstanceID == instanceID {
+			cancel()
 		}
 	}
 	for _, task := range service.titles {

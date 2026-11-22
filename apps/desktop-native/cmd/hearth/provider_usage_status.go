@@ -241,6 +241,11 @@ func (d *desktop) providerUsageStatus(ctx *n.Context, entries []c.ProviderSettin
 			}
 		})
 	}}).MinWidth(0).FontWeight(400)
+	// Return to the same quota panel after canceling or resolving its confirmation.
+	if view.offer != nil && !view.confirmOpen && !view.resetting {
+		view.offer = nil
+		view.open = true
+	}
 	if anchor.Clicked() {
 		view.open = !view.open
 		if view.open && time.Since(view.lastOpenRefresh) >= time.Minute {
@@ -466,9 +471,13 @@ func (d *desktop) consumeProviderReset(input c.CodexResetCreditInput) {
 			case err != nil:
 				message = tr.ProviderUsageResetCreditRequestFailed()
 			case result.Status == "rejected":
+				kind = u.ToastWarning
 				message = map[string]string{"accountChanged": tr.ProviderUsageResetCreditRejectedAccountChanged(), "accountMissing": tr.ProviderUsageResetCreditRejectedAccountMissing(), "offerChanged": tr.ProviderUsageResetCreditRejectedOfferChanged(), "offerUnavailable": tr.ProviderUsageResetCreditRejectedOfferUnavailable()}[result.Reason]
 			default:
-				kind = u.ToastSuccess
+				kind = u.ToastWarning
+				if result.Outcome == "reset" || result.Outcome == "alreadyRedeemed" {
+					kind = u.ToastSuccess
+				}
 				message = map[string]string{"reset": tr.ProviderUsageResetCreditOutcomeReset(), "nothingToReset": tr.ProviderUsageResetCreditOutcomeNothingToReset(), "noCredit": tr.ProviderUsageResetCreditOutcomeNoCredit(), "alreadyRedeemed": tr.ProviderUsageResetCreditOutcomeAlreadyRedeemed()}[result.Outcome]
 			}
 			if result.Snapshot != nil {

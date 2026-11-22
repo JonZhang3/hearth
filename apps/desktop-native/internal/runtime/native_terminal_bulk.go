@@ -391,6 +391,11 @@ func (s *NativeTerminalService) finishTerminalRetirement(key nativeTerminalKey) 
 		if err := s.storage.deleteTerminalRecovery(key); err != nil {
 			return err
 		}
+		if s.hooks != nil {
+			if err := os.RemoveAll(s.hooks.tabSpool(key)); err != nil {
+				return err
+			}
+		}
 		s.retired.Record(key.workspace, key.tab)
 	}
 	if err := s.retired.PersistWorkspace(s.sessions, key.workspace); err != nil {

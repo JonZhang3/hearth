@@ -19,6 +19,7 @@ type runtimeRequests struct {
 	commitGeneration      *r.SourceCommitGeneration
 	sourceControl         *r.SourceControlService
 	remoteHosts           *r.NativeRemoteHosts
+	remoteProviders       *r.RemoteProviderRouter
 	fileHosts             *r.FileHostRouter
 	terminals             *r.NativeTerminalService
 	archives              *r.RemoteChatArchive
@@ -59,6 +60,21 @@ type runtimeRequests struct {
 func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any, error) {
 	if err := rpc.waitUntilReady(ctx, request.Method); err != nil {
 		return nil, err
+	}
+	if strings.HasPrefix(request.Method, "provider.") && len(request.Host) > 0 {
+		host, err := c.ParseExecutionHost(request.Host)
+		if err != nil {
+			return nil, err
+		}
+		if host.Kind == "ssh" {
+			switch request.Method {
+			case "provider.list", "provider.accounts.list":
+				value, _, err := rpc.remoteProviders.Route(ctx, request)
+				return value, err
+			default:
+				return nil, &c.RuntimeError{Code: "REMOTE_EXECUTION_REQUIRED", Message: "This Provider operation must run on its SSH host."}
+			}
+		}
 	}
 	if request.Method == "provider.generateCommitMessage" || request.Method == "provider.cancelCommitMessageGeneration" {
 		return rpc.commitGeneration.Handle(ctx, request)
@@ -129,15 +145,6 @@ func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any,
 	case c.MarkdownImageOpenMethod, c.MarkdownImageReadMethod, c.MarkdownImageCloseMethod:
 		return rpc.websiteMetadata.HandleMarkdownImage(ctx, request)
 	case "provider.list":
-		if len(request.Host) > 0 {
-			host, err := c.ParseExecutionHost(request.Host)
-			if err != nil {
-				return nil, err
-			}
-			if host.Kind != "local" {
-				return nil, &c.RuntimeError{Code: "PROVIDER_NOT_AVAILABLE", Message: "Remote Provider discovery requires the owning host."}
-			}
-		}
 		if _, err := c.ParseProviderListRequest(request.Params); err != nil {
 			return nil, err
 		}

@@ -50,25 +50,28 @@ func (d *desktop) chatWorkspacePath(workspace string) string {
 
 // Only a local Workspace may hand an absolute path to the desktop shell.
 func (d *desktop) chatWorkspaceIsLocal(workspace string) bool {
-	for _, project := range d.data.Projects {
-		for _, candidate := range project.Workspaces {
-			if candidate.ID != workspace {
-				continue
-			}
-			if candidate.BindingID == nil {
-				return true
-			}
-			if project.HostBindings != nil {
-				for _, binding := range *project.HostBindings {
-					if binding.ID == *candidate.BindingID {
-						return binding.Host.Kind == "local"
-					}
+	host, ok := d.chatWorkspaceHost(workspace)
+	return ok && host.Kind == "local"
+}
+
+func (d *desktop) chatWorkspaceHost(workspace string) (c.ExecutionHost, bool) {
+	if d.data != nil {
+		for _, project := range d.data.Projects {
+			for _, candidate := range project.Workspaces {
+				if candidate.ID != workspace {
+					continue
 				}
+				if candidate.BindingID == nil {
+					return c.ExecutionHost{Kind: "local"}, true
+				}
+				if binding := workspaceBinding(project, candidate); binding != nil {
+					return binding.Host, true
+				}
+				return c.ExecutionHost{}, false
 			}
-			return false
 		}
 	}
-	return false
+	return c.ExecutionHost{}, false
 }
 
 // resolveChatPath interprets explicit Markdown destinations and trusted path

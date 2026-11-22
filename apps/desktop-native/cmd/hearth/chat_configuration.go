@@ -39,6 +39,11 @@ type chatConfigurationState struct {
 	variant                 u.SegmentedSliderState
 	focusList               bool
 	revealModelCursor       bool
+	remoteCatalogRequest    uint64
+	remoteCatalogHost       string
+	remoteCatalog           []c.ChatConfigurationProvider
+	remoteCatalogLoading    bool
+	remoteCatalogError      error
 	accountHost             string
 	accountLoaded           time.Time
 	accountLoading          bool
@@ -147,7 +152,9 @@ func (d *desktop) finishChatConfiguration(view *chatView, input *c.ChatThreadCon
 		d.showChatError(err)
 	} else {
 		d.acceptChat(view, snapshot)
-		d.rememberChatSelection(before, snapshot.Thread, sequence)
+		if d.chatWorkspaceIsLocal(snapshot.Thread.WorkspaceID) {
+			d.rememberChatSelection(before, snapshot.Thread, sequence)
+		}
 	}
 	if state.desired != input && !reflect.DeepEqual(state.desired, input) {
 		d.flushChatConfiguration(view)
@@ -243,10 +250,62 @@ func applyNewChatSelection(input *c.ChatTabCreateInput, entries []c.ChatConfigur
 	}
 }
 
+func (d *desktop) loadWorkspaceChatCatalog(view *chatView, host c.ExecutionHost) {
+	if host.Kind == "local" {
+		d.loadChatCatalog()
+		return
+	}
+	state := &view.configuration
+	if host.ConnectionProfileID == nil {
+		return
+	}
+	id := *host.ConnectionProfileID
+	if state.remoteCatalogHost == id && state.remoteCatalogLoading {
+		return
+	}
+	if state.remoteCatalogHost != id {
+		state.remoteCatalog = nil
+	}
+	state.remoteCatalogHost, state.remoteCatalogLoading, state.remoteCatalogError = id, true, nil
+	state.remoteCatalogRequest++
+	request := state.remoteCatalogRequest
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+		defer cancel()
+		entries, err := d.client.ListHostProviders(ctx, host)
+		catalog := make([]c.ChatConfigurationProvider, 0, len(entries))
+		for _, entry := range entries {
+			cfg := entry.Config
+			catalog = append(catalog, c.ChatConfigurationProvider{InstanceID: cfg.InstanceID, Kind: cfg.Kind, DisplayName: cfg.DisplayName, Enabled: cfg.Enabled, Snapshot: entry.Snapshot})
+		}
+		mygo.RunOnMain(func() {
+			if state.remoteCatalogRequest != request {
+				return
+			}
+			if err == nil {
+				state.remoteCatalog = catalog
+			}
+			state.remoteCatalogError, state.remoteCatalogLoading = err, false
+			d.window.Invalidate()
+		})
+	}()
+}
+
 func (d *desktop) chatCatalogEntries(view *chatView) []c.ChatConfigurationProvider {
 	result := []c.ChatConfigurationProvider{}
 	thread := view.snapshot.Thread
-	for _, entry := range d.chat.catalog {
+	host, ok := d.chatWorkspaceHost(thread.WorkspaceID)
+	if !ok {
+		return result
+	}
+	catalog := d.chat.catalog
+	if host.Kind == "ssh" {
+		if host.ConnectionProfileID == nil || view.configuration.remoteCatalogHost != *host.ConnectionProfileID {
+			return result
+		}
+		catalog = view.configuration.remoteCatalog
+	}
+	for _, entry := range catalog {
 		if !entry.Enabled || entry.Snapshot == nil {
 			continue
 		}
@@ -275,16 +334,17 @@ func (d *desktop) chooseChatModel(view *chatView, entry c.ChatConfigurationProvi
 	selection := core.NormalizeModelSelection(c.ModelSelection{InstanceID: entry.InstanceID, Model: model.ID}, model)
 	if input.ProviderInstanceID != entry.InstanceID {
 		input.ProviderAccountID = nil
-		if d.preferences != nil {
-			saved := d.preferences.Current.ChatSelections[entry.InstanceID]
-			mode := saved.RuntimeMode
-			if mode == "" {
-				mode = "provider-default"
-			}
-			input.RuntimeMode, input.AutoAcceptPermissions = &mode, &saved.AutoAcceptPermissions
-			if model.ID == saved.ModelID {
-				selection = core.NormalizeModelSelection(c.ModelSelection{InstanceID: entry.InstanceID, Model: model.ID, Options: saved.ModelOptions}, model)
-			}
+		saved := app.ChatSelectionPreference{}
+		if d.preferences != nil && d.chatWorkspaceIsLocal(view.snapshot.Thread.WorkspaceID) {
+			saved = d.preferences.Current.ChatSelections[entry.InstanceID]
+		}
+		mode := saved.RuntimeMode
+		if mode == "" {
+			mode = "provider-default"
+		}
+		input.RuntimeMode, input.AutoAcceptPermissions = &mode, &saved.AutoAcceptPermissions
+		if model.ID == saved.ModelID {
+			selection = core.NormalizeModelSelection(c.ModelSelection{InstanceID: entry.InstanceID, Model: model.ID, Options: saved.ModelOptions}, model)
 		}
 	}
 	input.ProviderInstanceID, input.ModelID, input.ModelOptions = selection.InstanceID, selection.Model, selection.Options
@@ -325,7 +385,12 @@ func (d *desktop) chatModelPicker(ctx *n.Context, view *chatView) {
 	thread := view.snapshot.Thread
 	modelChangePending := state.desired != nil && (thread.ProviderInstanceID == nil || *thread.ProviderInstanceID != input.ProviderInstanceID ||
 		thread.ModelID == nil || *thread.ModelID != input.ModelID || !reflect.DeepEqual(thread.ModelOptions, input.ModelOptions))
-	trigger := t.Button(ctx, u.ButtonOptions{Label: tr.ChatModel(), Variant: u.ButtonGhost, Size: "sm", Disabled: modelChangePending, Expanded: state.open, Popup: n.PopupDialog, Children: func() {
+	host, resolved := d.chatWorkspaceHost(thread.WorkspaceID)
+	catalogError, catalogLoading := d.chat.catalogFailure, d.chat.catalogLoading
+	if host.Kind == "ssh" {
+		catalogError, catalogLoading = state.remoteCatalogError, state.remoteCatalogLoading
+	}
+	trigger := t.Button(ctx, u.ButtonOptions{Label: tr.ChatModel(), Variant: u.ButtonGhost, Size: "sm", Disabled: modelChangePending || !resolved, Expanded: state.open, Popup: n.PopupDialog, Children: func() {
 		if selected != nil {
 			assets.ProviderLogo(ctx, selected.Kind, t.Tokens.Dark).Size(14, 14)
 		}
@@ -340,13 +405,13 @@ func (d *desktop) chatModelPicker(ctx *n.Context, view *chatView) {
 		state.screen = "main"
 		state.motion = chatPickerMotion{}
 		state.query = ""
-		d.loadChatCatalog()
+		d.loadWorkspaceChatCatalog(view, host)
 	}
 	t.MorphPopover(ctx, &state.popover, trigger, &state.open, 340, tr.ChatModel(), func() {
-		if d.chat.catalogFailure != nil {
-			t.FieldError(ctx, tr.UserError(d.chat.catalogFailure, "userErrors.chat"))
+		if catalogError != nil {
+			t.FieldError(ctx, tr.UserError(catalogError, "userErrors.chat"))
 			if t.Button(ctx, u.ButtonOptions{Label: tr.ChatComposerRetrySearch(), Variant: u.ButtonGhost}).FontSize(t.UIFontSize).FontWeight(400).Clicked() {
-				d.loadChatCatalog()
+				d.loadWorkspaceChatCatalog(view, host)
 			}
 			return
 		}
@@ -460,7 +525,7 @@ func (d *desktop) chatModelPicker(ctx *n.Context, view *chatView) {
 				}
 				if model == nil {
 					text := tr.SettingsProvidersNoModels()
-					if d.chat.catalogLoading {
+					if catalogLoading {
 						text = tr.ChatLoading()
 					}
 					n.Text(ctx, text).FontSize(t.UIFontSize).FontWeight(400).TextColor(t.Tokens.Color("muted-foreground"))
@@ -914,9 +979,11 @@ func (d *desktop) toggleChatPlan(view *chatView) bool {
 }
 func (d *desktop) setChatPlanMode(view *chatView, mode string) bool {
 	input := chatConfigurationInput(view)
-	entry, _ := selectedChatModel(d.chatCatalogEntries(view), input)
-	if entry == nil || entry.Snapshot.SupportsPlan == nil || !*entry.Snapshot.SupportsPlan {
-		return false
+	if mode == "plan" {
+		entry, _ := selectedChatModel(d.chatCatalogEntries(view), input)
+		if entry == nil || entry.Snapshot.SupportsPlan == nil || !*entry.Snapshot.SupportsPlan {
+			return false
+		}
 	}
 	input.InteractionMode = &mode
 	d.configureChat(view, input)
@@ -995,19 +1062,9 @@ func (d *desktop) chatAccountPicker(ctx *n.Context, view *chatView, interactive 
 	if input.ProviderInstanceID == "" || d.data == nil {
 		return
 	}
-	host := c.ExecutionHost{Kind: "local"}
-	for _, project := range d.data.Projects {
-		for _, workspace := range project.Workspaces {
-			if workspace.ID != view.snapshot.Thread.WorkspaceID || workspace.BindingID == nil || project.HostBindings == nil {
-				continue
-			}
-			for _, binding := range *project.HostBindings {
-				if binding.ID == *workspace.BindingID {
-					host = binding.Host
-					break
-				}
-			}
-		}
+	host, ok := d.chatWorkspaceHost(view.snapshot.Thread.WorkspaceID)
+	if !ok {
+		return
 	}
 	key := host.Kind
 	if host.ConnectionProfileID != nil {
@@ -1017,7 +1074,7 @@ func (d *desktop) chatAccountPicker(ctx *n.Context, view *chatView, interactive 
 	if interactive && !state.accountLoading && (state.accountHost != key || time.Since(state.accountLoaded) > 30*time.Second) {
 		state.accountLoading = true
 		go func() {
-			req, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			req, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 			defer cancel()
 			accounts, err := d.client.ListHostProviderAccounts(req, host)
 			mygo.RunOnMain(func() {

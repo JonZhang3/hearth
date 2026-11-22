@@ -4,12 +4,16 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"iter"
+	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -111,7 +115,8 @@ func startOpenCodeWorkspace(parent context.Context, config c.ProviderInstanceCon
 		}
 		address.RawQuery = q.Encode()
 		var body io.Reader
-		if input != nil {
+		lastEventID, resumeStream := input.(openCodeEventCursor)
+		if input != nil && !resumeStream {
 			raw, err := json.Marshal(input)
 			if err != nil {
 				return nil, err
@@ -122,7 +127,14 @@ func startOpenCodeWorkspace(parent context.Context, config c.ProviderInstanceCon
 		if err != nil {
 			return nil, err
 		}
-		if input != nil {
+		if resumeStream {
+			if path != "/event" || method != http.MethodGet {
+				return nil, errors.New("Invalid OpenCode event subscription")
+			}
+			if lastEventID != "" {
+				req.Header.Set("Last-Event-ID", string(lastEventID))
+			}
+		} else if input != nil {
 			req.Header.Set("Content-Type", "application/json")
 		}
 		if password := env["OPENCODE_SERVER_PASSWORD"]; password != "" {
@@ -150,6 +162,86 @@ func startOpenCodeWorkspace(parent context.Context, config c.ProviderInstanceCon
 	}
 	ready = true
 	return request, func() { cancel(); cleanupChild(); client.CloseIdleConnections() }, nil
+}
+
+type openCodeEventCursor string
+
+// Subscribe again only to the original service. A lost event stream never
+// authorizes a second prompt, session creation, or provider launch.
+func openCodeEvents(ctx context.Context, initial *http.Response, request openCodeRequest, onReconnect func() error) iter.Seq2[string, error] {
+	return func(yield func(string, error) bool) {
+		stream := initial
+		defer func() { _ = stream.Body.Close() }()
+		var cursor openCodeEventCursor
+		var lastPayload [sha256.Size]byte
+		attempt := 0
+		for {
+			scan := bufio.NewScanner(stream.Body)
+			scan.Buffer(make([]byte, 4096), 16<<20)
+			var data []string
+			var eventID string
+			first := true
+			for scan.Scan() {
+				line := scan.Text()
+				switch {
+				case strings.HasPrefix(line, "id:"):
+					eventID = strings.TrimSpace(strings.TrimPrefix(line, "id:"))
+				case strings.HasPrefix(line, "data:"):
+					data = append(data, strings.TrimSpace(strings.TrimPrefix(line, "data:")))
+				case line == "":
+					if len(data) > 0 {
+						payload := strings.Join(data, "\n")
+						digest := sha256.Sum256([]byte(payload))
+						replay := attempt > 0 && first && eventID != "" && string(cursor) == eventID && digest == lastPayload
+						if !replay && !yield(payload, nil) {
+							return
+						}
+						first = false
+						lastPayload = digest
+					}
+					if eventID != "" {
+						cursor = openCodeEventCursor(eventID)
+					}
+					eventID = ""
+					data = data[:0]
+				}
+			}
+			if ctx.Err() != nil {
+				yield("", context.Cause(ctx))
+				return
+			}
+			_ = stream.Body.Close()
+			var next *http.Response
+			var err error
+			for attempt < 3 {
+				select {
+				case <-ctx.Done():
+					yield("", context.Cause(ctx))
+					return
+				case <-time.After(time.Second << attempt):
+				}
+				attempt++
+				next, err = request(ctx, http.MethodGet, "/event", cursor, nil)
+				if err == nil {
+					break
+				}
+			}
+			if next == nil {
+				if err == nil {
+					err = errors.New("OpenCode disconnected before the turn settled")
+				}
+				yield("", err)
+				return
+			}
+			stream = next
+			if onReconnect != nil {
+				if err := onReconnect(); err != nil {
+					yield("", err)
+					return
+				}
+			}
+		}
+	}
 }
 
 func (p *chatProviderTurn) runOpenCode(parent context.Context) error {
@@ -235,6 +327,38 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) error {
 	// millisecond/counter prefix so our messages sort alongside Provider entries.
 	outboundID := fmt.Sprintf("msg_%012x%s", (time.Now().UnixMilli()<<12|1)&0xffffffffffff, strings.ReplaceAll(uuid.NewString(), "-", "")[:14])
 	payload := map[string]any{"messageID": outboundID, "parts": parts, "model": map[string]string{"providerID": owner, "modelID": model}}
+	if binding := p.sharedAgent; binding != nil {
+		defer func() {
+			binding.revoke()
+			cleanupCtx, stop := context.WithTimeout(context.Background(), 3*time.Second)
+			defer stop()
+			_, _ = request(cleanupCtx, "POST", "/mcp/"+binding.name+"/disconnect", nil, nil)
+		}()
+		var statuses map[string]struct{ Status string }
+		// Dynamic MCP registration is optional on shared servers. A gateway
+		// may reject it, or the handshake may time out independently of Chat.
+		regErr := call("POST", "/mcp", map[string]any{"name": binding.name, "config": binding.config}, &statuses)
+		connected := regErr == nil && statuses[binding.name].Status == "connected" && binding.reached.Load()
+		if connected {
+			connected = call("GET", "/mcp", nil, &statuses) == nil
+		}
+		if ctx.Err() != nil {
+			return context.Cause(ctx)
+		}
+		if !connected && statuses[binding.name].Status == "connected" {
+			// A registered but unusable endpoint should not be advertised to
+			// the model. The listener stays unbound even if disconnect fails.
+			stopCtx, stop := context.WithTimeout(ctx, 3*time.Second)
+			_, _ = request(stopCtx, "POST", "/mcp/"+binding.name+"/disconnect", nil, nil)
+			stop()
+		}
+		if err := binding.scopeSession(ctx, request, session, connected, slices.Sorted(maps.Keys(statuses))); err != nil {
+			return err
+		}
+		if connected {
+			binding.bind(request, session, outboundID)
+		}
+	}
 	if agent != "" {
 		payload["agent"] = agent
 	}
@@ -313,27 +437,68 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) error {
 			<-abortDone
 		}
 	}()
-	out := bufio.NewScanner(stream.Body)
-	out.Buffer(make([]byte, 4096), 16<<20)
 	contentByPart := map[string]string{}
 	kindByPart := map[string]string{}
 	roles := map[string]string{}
 	childRoles := map[[2]string]string{}
 	userMessageID := ""
 	active := false
-	var data []string
-	for out.Scan() {
-		line := out.Text()
-		if strings.HasPrefix(line, "data:") {
-			data = append(data, strings.TrimSpace(strings.TrimPrefix(line, "data:")))
-			continue
+	recovering := false
+	recoveredParts := make(map[string][sha256.Size]byte)
+	recoverTurn := func() (bool, error) {
+		readCtx, stop := context.WithTimeout(ctx, 20*time.Second)
+		defer stop()
+		settled, err := p.recoverOpenCodeMessages(readCtx, request, session, outboundID, recoveredParts, markStarted)
+		if err != nil || settled {
+			return settled, err
 		}
-		if line != "" || len(data) == 0 {
-			continue
+		live := map[string]bool{}
+		for _, kind := range []string{"permission", "question"} {
+			var pending []map[string]any
+			if _, err := request(readCtx, http.MethodGet, "/"+kind, nil, &pending); err != nil {
+				return false, err
+			}
+			for _, props := range pending {
+				if props["sessionID"] == session {
+					live[chatProviderString(props, "id", "requestID")] = true
+					if err := p.openCodeInteraction(readCtx, request, kind+".asked", props); err != nil {
+						return false, err
+					}
+				}
+			}
+		}
+		p.mu.Lock()
+		var expired []string
+		for providerID, id := range p.requestIDs {
+			if !live[providerID] && p.replies[id] != nil {
+				expired = append(expired, providerID)
+			}
+		}
+		p.mu.Unlock()
+		for _, id := range expired {
+			if err := p.expire(id); err != nil {
+				return false, err
+			}
+		}
+		return false, nil
+	}
+	resubscribe := func() error {
+		recovering = true
+		settled, err := recoverTurn()
+		if err != nil {
+			return err
+		}
+		if settled {
+			return errChatTurnComplete
+		}
+		return nil
+	}
+	for raw, readErr := range openCodeEvents(ctx, stream, request, resubscribe) {
+		if readErr != nil {
+			return readErr
 		}
 		var event map[string]any
-		err = json.Unmarshal([]byte(strings.Join(data, "\n")), &event)
-		data = data[:0]
+		err = json.Unmarshal([]byte(raw), &event)
 		if err != nil {
 			return err
 		}
@@ -349,6 +514,13 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) error {
 		}
 		if err = p.openCodeAgent(session, eventSession, chatProviderString(event, "type"), props, message, part, childRoles); err != nil {
 			return err
+		}
+		if recovering && (event["type"] == "server.heartbeat" || eventSession == session && (event["type"] == "session.idle" || event["type"] == "session.status" && chatProviderString(chatProviderObject(props, "status"), "type") == "idle")) {
+			settled, recoverErr := recoverTurn()
+			if recoverErr != nil || settled {
+				return recoverErr
+			}
+			continue
 		}
 		if eventSession != session {
 			continue
@@ -395,6 +567,9 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) error {
 		case "session.error":
 			return errors.New("OpenCode could not complete the response")
 		case "message.part.updated":
+			if recovering {
+				continue
+			}
 			id, kind := chatProviderString(part, "id"), chatProviderString(part, "type")
 			messageID := chatProviderString(part, "messageID")
 			if roles[messageID] != "assistant" || (userMessageID != "" && messageID == userMessageID) || id == "" || kind != "text" && kind != "reasoning" {
@@ -412,6 +587,10 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) error {
 			}
 			err = p.emit("provider.content.snapshot", map[string]any{"item": map[string]string{"id": id, "type": name, "text": text}}, "")
 		case "message.part.delta":
+			// In recovery, absolute snapshots supersede queued pre-snapshot deltas.
+			if recovering {
+				continue
+			}
 			id, delta := chatProviderString(props, "partID"), chatProviderString(props, "delta")
 			kind := kindByPart[id]
 			if id == "" || delta == "" || kind == "" || chatProviderString(props, "field") != "text" {
@@ -425,55 +604,13 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) error {
 			err = p.emit(method, map[string]any{"itemId": id, "delta": delta}, "")
 		case "todo.updated":
 			err = p.emit("opencode.todo.updated", map[string]any{"plan": props["todos"]}, "")
-		case "question.asked":
-			id := chatProviderString(props, "id", "requestID")
-			rows, _ := props["questions"].([]any)
-			if id == "" || strings.ContainsAny(id, "/\\?#%") || len(rows) == 0 {
-				continue
-			}
-			err = p.request("provider.question", id, props, func(call context.Context, _ string, answers map[string][]string) error {
-				results := make([][]string, 0, len(rows))
-				for i, row := range rows {
-					item, _ := row.(map[string]any)
-					key := chatProviderString(item, "id", "questionId")
-					if key == "" {
-						key = fmt.Sprintf("question-%d", i+1)
-					}
-					results = append(results, append([]string{}, answers[key]...))
-				}
-				_, err := request(call, "POST", "/question/"+id+"/reply", map[string]any{"answers": results}, nil)
-				return err
-			})
+		case "question.asked", "permission.asked":
+			err = p.openCodeInteraction(ctx, request, kind, props)
 		case "question.replied":
 			err = p.resolveRequest(chatProviderString(props, "requestID"), props["answers"])
 		case "question.rejected", "permission.replied":
 			err = p.expire(chatProviderString(props, "requestID"))
-		case "permission.asked":
-			id := chatProviderString(props, "id")
-			if id == "" || strings.ContainsAny(id, "/\\?#%") {
-				continue
-			}
-			if p.thread.AutoAcceptPermissions {
-				// Match the per-turn preference without granting future requests.
-				if err := call("POST", "/permission/"+id+"/reply", map[string]string{"reply": "once"}, nil); err == nil {
-					continue
-				}
-			}
-			err = p.request("provider.approval", id, openCodeApprovalPayload(props), func(call context.Context, decision string, _ map[string][]string) error {
-				var reply string
-				switch decision {
-				case "accept":
-					reply = "once"
-				case "acceptAlways":
-					reply = "always"
-				case "decline":
-					reply = "reject"
-				default:
-					return errors.New("unsupported OpenCode approval decision")
-				}
-				_, err := request(call, "POST", "/permission/"+id+"/reply", map[string]any{"reply": reply}, nil)
-				return err
-			})
+
 		}
 		if err != nil {
 			return err
@@ -482,13 +619,171 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) error {
 	if cause := context.Cause(ctx); cause != nil {
 		return cause
 	}
-	if err = out.Err(); err != nil {
-		return err
-	}
 	if err = ctx.Err(); err != nil {
 		return err
 	}
 	return errors.New("OpenCode disconnected before the turn settled")
+}
+
+func (p *chatProviderTurn) openCodeInteraction(ctx context.Context, request openCodeRequest, kind string, props map[string]any) error {
+	switch kind {
+	case "question.asked":
+		id := chatProviderString(props, "id", "requestID")
+		rows, _ := props["questions"].([]any)
+		if id == "" || strings.ContainsAny(id, "/\\?#%") || len(rows) == 0 {
+			return nil
+		}
+		return p.request("provider.question", id, props, func(call context.Context, _ string, answers map[string][]string) error {
+			results := make([][]string, 0, len(rows))
+			for i, row := range rows {
+				item, _ := row.(map[string]any)
+				key := chatProviderString(item, "id", "questionId")
+				if key == "" {
+					key = fmt.Sprintf("question-%d", i+1)
+				}
+				results = append(results, append([]string{}, answers[key]...))
+			}
+			_, err := request(call, "POST", "/question/"+id+"/reply", map[string]any{"answers": results}, nil)
+			return err
+		})
+	case "permission.asked":
+		id := chatProviderString(props, "id")
+		if id == "" || strings.ContainsAny(id, "/\\?#%") {
+			return nil
+		}
+		if p.thread.AutoAcceptPermissions {
+			// Match the per-turn preference without granting future requests.
+			if _, err := request(ctx, "POST", "/permission/"+id+"/reply", map[string]string{"reply": "once"}, nil); err == nil {
+				return nil
+			}
+		}
+		return p.request("provider.approval", id, openCodeApprovalPayload(props), func(call context.Context, decision string, _ map[string][]string) error {
+			var reply string
+			switch decision {
+			case "accept":
+				reply = "once"
+			case "acceptAlways":
+				reply = "always"
+			case "decline":
+				reply = "reject"
+			default:
+				return errors.New("unsupported OpenCode approval decision")
+			}
+			_, err := request(call, "POST", "/permission/"+id+"/reply", map[string]any{"reply": reply}, nil)
+			return err
+		})
+	}
+	return nil
+}
+
+// Recover only responses to our outbound message. A shared service can finish
+// other turns while disconnected, and tool-call steps are not terminal replies.
+func (p *chatProviderTurn) recoverOpenCodeMessages(ctx context.Context, request openCodeRequest, session, outbound string, recovered map[string][sha256.Size]byte, markStarted func() error) (bool, error) {
+	type message struct {
+		Info  map[string]any
+		Parts []map[string]any
+	}
+	var pages [][]message
+	seen := map[string]bool{}
+	cursor := ""
+	for {
+		query := url.Values{"limit": {"64"}}
+		if cursor != "" {
+			query.Set("before", cursor)
+		}
+		var page []message
+		resp, err := request(ctx, http.MethodGet, "/session/"+session+"/message?"+query.Encode(), nil, &page)
+		if err != nil {
+			return false, err
+		}
+		found := slices.ContainsFunc(page, func(row message) bool { return row.Info["sessionID"] == session && row.Info["id"] == outbound })
+		owned := slices.DeleteFunc(page, func(row message) bool {
+			return row.Info["sessionID"] != session || (row.Info["id"] != outbound && row.Info["parentID"] != outbound)
+		})
+		pages = append(pages, owned)
+		cursor = resp.Header.Get("X-Next-Cursor")
+		if found || cursor == "" {
+			break
+		}
+		if seen[cursor] || len(pages)*64 >= maxHistoryItems {
+			return false, errors.New("OpenCode turn history exceeds the recovery limit")
+		}
+		seen[cursor] = true
+	}
+	slices.Reverse(pages)
+	rows := slices.Concat(pages...)
+	// The stream can disconnect before delivering its first dispatch event.
+	// A persisted outbound message or its assistant reply confirms acceptance.
+	if slices.ContainsFunc(rows, func(row message) bool {
+		return row.Info["role"] == "user" && row.Info["id"] == outbound ||
+			row.Info["role"] == "assistant" && row.Info["parentID"] == outbound
+	}) {
+		if err := markStarted(); err != nil {
+			return false, err
+		}
+	}
+	settled := false
+	for _, row := range rows {
+		info := row.Info
+		if info["sessionID"] == session && info["role"] == "user" && info["id"] == outbound {
+			if err := p.recordEditBoundary(session, "before-message", outbound); err != nil {
+				return false, err
+			}
+		}
+		messageID := chatProviderString(info, "id")
+		if messageID == "" || info["sessionID"] != session || info["role"] != "assistant" || info["parentID"] != outbound {
+			continue
+		}
+		if info["error"] != nil {
+			return false, errors.New("OpenCode could not complete the response")
+		}
+		for _, part := range row.Parts {
+			id := chatProviderString(part, "id")
+			if id == "" || part["sessionID"] != session || part["messageID"] != messageID {
+				continue
+			}
+			raw, err := json.Marshal(part)
+			if err != nil {
+				return false, err
+			}
+			fingerprint := sha256.Sum256(raw)
+			if recovered[id] == fingerprint {
+				continue
+			}
+			recovered[id] = fingerprint
+			name := "agentMessage"
+			switch part["type"] {
+			case "reasoning":
+				name = "reasoning"
+			case "text":
+			case "tool":
+				state := chatProviderObject(part, "state")
+				status := chatProviderString(state, "status")
+				method := "item/started"
+				if status == "completed" || status == "error" {
+					method = "item/completed"
+				}
+				if status == "error" {
+					status = "failed"
+				}
+				if err := p.emit(method, map[string]any{"item": map[string]any{"id": id, "type": "tool", "command": part["tool"], "status": status, "input": state["input"], "aggregatedOutput": state["output"], "error": state["error"]}}, ""); err != nil {
+					return false, err
+				}
+				continue
+			default:
+				continue
+			}
+			if err := p.emit("provider.content.snapshot", map[string]any{"item": map[string]string{"id": id, "type": name, "text": chatProviderString(part, "text")}}, ""); err != nil {
+				return false, err
+			}
+		}
+		finish := chatProviderString(info, "finish")
+		settled = chatProviderObject(info, "time")["completed"] != nil && (finish == "stop" || finish == "length" || finish == "content-filter" || finish == "other")
+	}
+	if settled {
+		return true, p.complete("completed")
+	}
+	return false, nil
 }
 
 func openCodeApprovalPayload(props map[string]any) map[string]any {

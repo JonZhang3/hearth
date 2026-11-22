@@ -55,8 +55,8 @@ func (p *nativeTerminalPane) stageAnnotation(ctx context.Context, input *c.Nativ
 	if p.hooks == nil || p.provider == "" {
 		return false, unavailable
 	}
-	kind, activity, _ := p.hooks.status(p.activityHookToken())
-	if kind == "" || activity != "idle" && activity != "done" {
+	kind, activity := p.hooks.annotationAgent(p.activityHookToken())
+	if kind == "" {
 		return false, unavailable
 	}
 	if input == nil || len(input.Prompt) == 0 || len(input.Prompt) > 60_000 ||
@@ -94,7 +94,7 @@ func (p *nativeTerminalPane) stageAnnotation(ctx context.Context, input *c.Nativ
 		paths = append(paths, path)
 		prompt = strings.Replace(prompt, matches[i][0], path, 1)
 	}
-	currentKind, currentActivity, _ := p.hooks.status(p.activityHookToken())
+	currentKind, currentActivity := p.hooks.annotationAgent(p.activityHookToken())
 	if kind != currentKind || activity != currentActivity || ctx.Err() != nil {
 		return false, unavailable
 	}

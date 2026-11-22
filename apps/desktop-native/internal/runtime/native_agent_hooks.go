@@ -9,6 +9,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -26,12 +27,14 @@ type nativeTerminalActivity struct {
 	kind, session, parent string
 	children              map[string]string
 	ended                 bool
+	liveParent            bool
 	title                 nativeAgentTitle
 	sessionFile           string
 }
 
 type nativeHookBinding struct {
 	kind         string
+	spool        string
 	activity     nativeTerminalActivity
 	lookup       nativeTerminalTitleReader
 	job          *nativeTerminalTitleJob
@@ -109,6 +112,20 @@ func (h *NativeAgentHooks) status(token string) (kind, activity, title string) {
 	return b.activity.kind, b.activity.status(), title
 }
 
+// annotationAgent requires live foreground evidence before writing into a PTY.
+func (h *NativeAgentHooks) annotationAgent(token string) (kind, activity string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	b := h.bindings[token]
+	if !h.enabled || b == nil || !b.activity.liveParent {
+		return "", ""
+	}
+	if state := b.activity.status(); state == "idle" || state == "done" {
+		return b.activity.kind, state
+	}
+	return "", ""
+}
+
 // Suspend clears previous reports without disconnecting panes. After reenable,
 // a new hook from an existing process can report using its original token.
 func (h *NativeAgentHooks) Suspend() {
@@ -147,30 +164,34 @@ func (h *NativeAgentHooks) handle(w http.ResponseWriter, r *http.Request) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if binding := h.bindings[token]; h.enabled && generation == h.generation && binding != nil {
-		if kind == "opencode" && binding.routeKnown {
-			props, _ := data["properties"].(map[string]any)
-			id := hookText(props, "session_id", "sessionID", "sessionId")
-			if id == "" {
-				id = hookText(data, "session_id", "sessionID", "sessionId")
-			}
-			if id == "" || id != binding.routeSession {
-				w.WriteHeader(http.StatusNoContent)
-				return
-			}
-		}
-		priorKind, priorSession, priorFile := binding.activity.kind, binding.activity.session, binding.activity.sessionFile
-		priorTitle := binding.activity.title
-		readTitle := binding.activity.consume(kind, data)
-		if priorKind != binding.activity.kind || priorSession != binding.activity.session || priorFile != binding.activity.sessionFile ||
-			binding.activity.ended || priorTitle != binding.activity.title && (priorTitle.native || binding.activity.title.native) {
-			binding.stopTitleRead()
-		}
-		if readTitle {
-			h.readTerminalTitle(binding)
-		}
-		binding.captureRecovery()
+		h.replayLocked(binding)
+		h.consumeLocked(binding, kind, data, false)
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *NativeAgentHooks) consumeLocked(binding *nativeHookBinding, kind string, data map[string]any, replayed bool) {
+	if kind == "opencode" && binding.routeKnown {
+		props, _ := data["properties"].(map[string]any)
+		id := hookText(props, "session_id", "sessionID", "sessionId")
+		if id == "" {
+			id = hookText(data, "session_id", "sessionID", "sessionId")
+		}
+		if id == "" || id != binding.routeSession {
+			return
+		}
+	}
+	priorKind, priorSession, priorFile := binding.activity.kind, binding.activity.session, binding.activity.sessionFile
+	priorTitle := binding.activity.title
+	readTitle := binding.activity.consume(kind, data, replayed)
+	if priorKind != binding.activity.kind || priorSession != binding.activity.session || priorFile != binding.activity.sessionFile ||
+		binding.activity.ended || priorTitle != binding.activity.title && (priorTitle.native || binding.activity.title.native) {
+		binding.stopTitleRead()
+	}
+	if readTitle && !replayed {
+		h.readTerminalTitle(binding)
+	}
+	binding.captureRecovery()
 }
 
 func (h *NativeAgentHooks) updateOpenCodeTerminalRoute(token, id string) {
@@ -201,7 +222,7 @@ func (h *NativeAgentHooks) updateOpenCodeTerminalRoute(token, id string) {
 		}
 		return
 	}
-	if b.activity.consume("opencode", map[string]any{"type": "tui.session.select", "sessionID": id}) {
+	if b.activity.consume("opencode", map[string]any{"type": "tui.session.select", "sessionID": id}, false) {
 		h.readTerminalTitle(b)
 	}
 	b.captureRecovery()
@@ -249,6 +270,16 @@ func (h *NativeAgentHooks) SetEnabled(ctx context.Context, enabled bool) error {
 		h.generation++
 	}
 	h.enabled = enabled
+	var spoolErr error
+	if !enabled {
+		spoolErr = os.RemoveAll(filepath.Join(h.root, "spool"))
+	} else {
+		for _, b := range h.bindings {
+			if b.spool != "" {
+				spoolErr = errors.Join(spoolErr, os.MkdirAll(b.spool, 0700))
+			}
+		}
+	}
 	h.mu.Unlock()
 	if !enabled {
 		h.Suspend()
@@ -258,7 +289,7 @@ func (h *NativeAgentHooks) SetEnabled(ctx context.Context, enabled bool) error {
 			h.targets[target] = true
 		}
 	}
-	result := h.saveTargets()
+	result := errors.Join(spoolErr, h.saveTargets())
 	for target := range h.targets {
 		if err := ctx.Err(); err != nil {
 			return errors.Join(result, err)
@@ -267,8 +298,10 @@ func (h *NativeAgentHooks) SetEnabled(ctx context.Context, enabled bool) error {
 	}
 	if result == nil && !enabled {
 		for _, kind := range []string{"claude", "codex"} {
-			filename := "hearth-agent-session-" + kind + ".sh"
-			result = errors.Join(result, reconcileNativeHookAsset(filepath.Join(h.root, filename), "#!/bin/sh\n# "+nativeHookMarker+"\n", nil, false))
+			for _, ext := range []string{".sh", ".ps1"} {
+				filename := "hearth-agent-session-" + kind + ext
+				result = errors.Join(result, reconcileNativeHookAsset(filepath.Join(h.root, filename), nativeCommandMarker(filename), nil, false))
+			}
 		}
 	}
 	return result

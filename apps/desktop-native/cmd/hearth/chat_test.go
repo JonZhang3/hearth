@@ -800,10 +800,46 @@ func TestNewChatRestoresLatestAvailableSelection(t *testing.T) {
 	}
 }
 
+// An existing Plan can return to ordinary Chat while its host catalog loads.
+func TestChatCanLeavePlanBeforeCatalogArrives(t *testing.T) {
+	d := &desktop{}
+	view := &chatView{snapshot: &c.ChatThreadSnapshot{Thread: c.ChatThread{WorkspaceID: "ssh", InteractionMode: "plan"}}, configuration: chatConfigurationState{busy: true}}
+	if !d.setChatPlanMode(view, "default") || *view.configuration.desired.InteractionMode != "default" {
+		t.Fatal("restored Plan cannot return to ordinary Chat")
+	}
+	if d.setChatPlanMode(view, "plan") {
+		t.Fatal("enabled Plan without provider capabilities")
+	}
+}
+
+// Selecting an identically named SSH provider must not grant local permissions.
+func TestChatModelSelectionKeepsPermissionsOnTheirHost(t *testing.T) {
+	binding := "remote"
+	d := desktop{preferences: app.OpenPreferences(filepath.Join(t.TempDir(), "preferences.json"), nil)}
+	d.data = &app.ActivatedProjects{Projects: []c.ProjectWithWorkspaces{{
+		Workspaces:   []c.Workspace{{ID: "local"}, {ID: "ssh", BindingID: &binding}},
+		HostBindings: &[]c.ProjectHostBinding{{ID: binding, Host: c.ExecutionHost{Kind: "ssh"}}},
+	}}}
+	d.preferences.Current.ChatSelections = map[string]app.ChatSelectionPreference{"codex": {RuntimeMode: "codex-full-access", AutoAcceptPermissions: true}}
+	for _, host := range []string{"local", "ssh"} {
+		view := &chatView{snapshot: &c.ChatThreadSnapshot{Thread: c.ChatThread{WorkspaceID: host}}, configuration: chatConfigurationState{busy: true}}
+		d.chooseChatModel(view, c.ChatConfigurationProvider{InstanceID: "codex"}, c.ProviderModel{ID: "model"})
+		input := view.configuration.desired
+		mode := "provider-default"
+		if host == "local" {
+			mode = "codex-full-access"
+		}
+		if *input.RuntimeMode != mode || *input.AutoAcceptPermissions != (host == "local") {
+			t.Fatalf("%s selection received mode %s and automatic approval %t", host, *input.RuntimeMode, *input.AutoAcceptPermissions)
+		}
+	}
+}
+
 func TestNewChatWaitsForConfigurationBeforeReadingDefaults(t *testing.T) {
 	d := &desktop{preferences: app.OpenPreferences(filepath.Join(t.TempDir(), "preferences.json"), nil)}
+	d.data = &app.ActivatedProjects{Projects: []c.ProjectWithWorkspaces{{Workspaces: []c.Workspace{{ID: "workspace"}}}}}
 	provider, model := "codex", "model"
-	before := c.ChatThread{ID: "original", ProviderInstanceID: &provider, ModelID: &model, RuntimeMode: "codex-full-access"}
+	before := c.ChatThread{ID: "original", WorkspaceID: "workspace", ProviderInstanceID: &provider, ModelID: &model, RuntimeMode: "codex-full-access"}
 	d.rememberChatSelection(c.ChatThread{}, before, 1)
 	after := before
 	after.RuntimeMode = "codex-default"
@@ -1485,9 +1521,10 @@ func TestChatMarkdownProjectsPersistedUTF16ReferencesOnlyInText(t *testing.T) {
 // Choosing Initialize must dispatch Claude's native command when its catalog advertises it as a Skill.
 func TestClaudeComposerInitializeUsesProviderCommand(t *testing.T) {
 	instance, model := "claude-selected", "model"
-	thread := c.ChatThread{ID: "chat", ProviderInstanceID: &instance, ModelID: &model}
+	thread := c.ChatThread{ID: "chat", WorkspaceID: "workspace", ProviderInstanceID: &instance, ModelID: &model}
 	view := &chatView{snapshot: &c.ChatThreadSnapshot{Thread: thread}, draft: app.NewChatDraftOwner(nil, thread)}
 	d := &desktop{}
+	d.data = &app.ActivatedProjects{Projects: []c.ProjectWithWorkspaces{{Workspaces: []c.Workspace{{ID: "workspace"}}}}}
 	d.chat.catalog = []c.ChatConfigurationProvider{{InstanceID: instance, Kind: "claude", Enabled: true, Snapshot: &c.ProviderSnapshot{Models: []c.ProviderModel{{ID: model}}}}}
 	view.composerMenu.opened = true
 	view.composerMenu.skills = []c.ChatResource{{Kind: "skill", Execution: "native", Name: "init", Invocation: "init"}}

@@ -297,7 +297,7 @@ func TestNativeAgentHooksReplaceDuplicateInstallationEntries(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			root := t.TempDir()
 			target := nativeAgentHookTarget{kind, filepath.Join(root, "provider's config")}
-			filename := "hearth-agent-session-" + kind + ".sh"
+			filename := nativeCommandFilename(kind)
 			priorCommand := func(installation string) string {
 				return nativeHookCommand(filepath.Join(root, installation, "agent-hooks", filename)) + nativeHookCommandTag
 			}
@@ -345,7 +345,7 @@ func TestNativeAgentHooksReplaceDuplicateInstallationEntries(t *testing.T) {
 				}
 			}
 			hooks := &NativeAgentHooks{root: filepath.Join(root, "dev", "agent-hooks"), targets: map[nativeAgentHookTarget]bool{target: true}}
-			script := filepath.Join(hooks.root, "hearth-agent-session-"+kind+".sh")
+			script := filepath.Join(hooks.root, nativeCommandFilename(kind))
 			newCommand := nativeHookCommand(script) + nativeHookCommandTag
 			wantEnabled := []string{"user-owned", electronCommand, newCommand}
 			knownModTime := time.Unix(1700000000, 0)
@@ -509,5 +509,92 @@ func TestNativeTerminalOpenCodeRoutePersistsTheSelectedSession(t *testing.T) {
 	pane.syncOpenCodeRoute()
 	if saved, err := store.terminalRecovery(t.Context(), key); err != nil || saved != nil {
 		t.Fatalf("returning to the OpenCode home retained a previous session: %v, %v", saved, err)
+	}
+}
+
+// Offline reports belong to the original pane and account. Recovered activity
+// may be displayed, but cannot authorize input or claim historical work is live.
+func TestNativeHookReplayRetainsOwnerWithoutAuthorizingInput(t *testing.T) {
+	root := t.TempDir()
+	open := func() *NativeAgentHooks {
+		h, err := NewNativeAgentHooks(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(h.Close)
+		if err = h.SetEnabled(t.Context(), true); err != nil {
+			t.Fatal(err)
+		}
+		return h
+	}
+	h := open()
+	key := nativeTerminalKey{"workspace", "tab", "pane"}
+	register := func(h *NativeAgentHooks, key nativeTerminalKey, account string) (string, string) {
+		token, _, err := h.registerPane("claude", key, "instance", &account)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return token, h.bindings[token].spool
+	}
+	childToken, dir := register(h, key, "account")
+	put := func(name, payload string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(payload), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put("claude-child", `{"hook_event_name":"SubagentStop","session_id":"session","agent_id":"child"}`)
+	h.replay(childToken)
+	if kind, activity, _ := h.status(childToken); kind != "claude" || activity != "idle" {
+		t.Fatal("child completion was not replayed", kind, activity)
+	}
+	if kind, _ := h.annotationAgent(childToken); kind != "" {
+		t.Fatal("child completion alone authorized foreground input")
+	}
+	put("claude-1", `{"hook_event_name":"UserPromptSubmit","session_id":"session"}`)
+	h.Close()
+	h = open()
+	otherPane := key
+	otherPane.pane = "second"
+	for _, owner := range []struct {
+		k nativeTerminalKey
+		a string
+	}{{otherPane, "account"}, {key, "different-account"}} {
+		token, _ := register(h, owner.k, owner.a)
+		h.replay(token)
+		if k, _, _ := h.status(token); k != "" {
+			t.Fatal("offline report escaped its owner")
+		}
+	}
+	token, _ := register(h, key, "account")
+	h.replay(token)
+	if _, activity, _ := h.status(token); activity != "unknown" {
+		t.Fatalf("historical work reported as %q", activity)
+	}
+	put("claude-bad", "{")
+	put("claude-expired", `{"hook_event_name":"SessionEnd","session_id":"session"}`)
+	old := time.Now().Add(-8 * 24 * time.Hour)
+	if err := os.Chtimes(filepath.Join(dir, "claude-expired"), old, old); err != nil {
+		t.Fatal(err)
+	}
+	put("claude-stop", `{"hook_event_name":"Stop","session_id":"session"}`)
+	h.replay(token)
+	foreground, _ := h.annotationAgent(token)
+	if _, activity, _ := h.status(token); activity != "done" || foreground != "" {
+		t.Fatal("replayed completion authorized foreground input or was lost")
+	}
+	if left, err := os.ReadDir(dir); err != nil || len(left) != 0 {
+		t.Fatal("consumed or invalid records retained", err)
+	}
+	put("claude-disabled", `{"hook_event_name":"Stop","session_id":"session"}`)
+	if err := h.SetEnabled(t.Context(), false); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.SetEnabled(t.Context(), true); err != nil {
+		t.Fatal(err)
+	}
+	h.replay(token)
+	if kind, _, _ := h.status(token); kind != "" {
+		t.Fatal("disabled activity returned after reenable")
 	}
 }
