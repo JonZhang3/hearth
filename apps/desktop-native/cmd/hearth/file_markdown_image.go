@@ -71,6 +71,10 @@ func (d *desktop) fileMarkdownImage(tab *c.FileTab, dest string) (n.ImageSource,
 }
 
 func (d *desktop) readMarkdownWorkspaceImage(ctx context.Context, workspace, target string) ([]byte, error) {
+	return d.readWorkspacePreview(ctx, workspace, target, "image/", markdownImageLimit)
+}
+
+func (d *desktop) readWorkspacePreview(ctx context.Context, workspace, target, mimePrefix string, limit int64) ([]byte, error) {
 	owner := uuid.NewString()
 	var resource c.FilePreviewResource
 	err := d.client.Request(ctx, c.FilePreviewOpenMethod, c.FileRequest{
@@ -84,8 +88,8 @@ func (d *desktop) readMarkdownWorkspaceImage(ctx context.Context, workspace, tar
 		defer cancel()
 		_ = d.client.Request(closeCtx, "files.preview.close", c.FileRequest{OwnerID: owner, ResourceID: resource.ResourceID}, nil)
 	}()
-	if resource.Size <= 0 || resource.Size > markdownImageLimit || !strings.HasPrefix(resource.MimeType, "image/") {
-		return nil, errors.New("invalid image resource")
+	if resource.Size <= 0 || resource.Size > limit || !strings.HasPrefix(resource.MimeType, mimePrefix) {
+		return nil, errors.New("invalid preview resource")
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err

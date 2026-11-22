@@ -37,7 +37,7 @@ func (d *desktop) closeFileTab(file *c.FileTab) {
 		return
 	}
 	d.captureFileEditorDraft(file, d.explorer.files[file.ID])
-	if file.DirtyDraftContent != nil {
+	if d.fileHasDraft(file) {
 		d.confirmDirtyFileClose(file)
 		return
 	}
@@ -223,7 +223,7 @@ func (d *desktop) advanceFileClose() {
 	if s.waiting {
 		ready := true
 		for _, file := range s.files {
-			if view := d.explorer.files[file.ID]; view != nil && view.saving {
+			if view := d.explorer.files[file.ID]; view != nil && (view.saving || view.notebook.dirty) {
 				ready = false
 				break
 			}
@@ -306,7 +306,7 @@ func (d *desktop) confirmFileClose(save bool) {
 		if view == nil {
 			continue
 		}
-		if view.saving {
+		if d.awaitNotebookDraft(view, nil) || view.saving {
 			state.waiting, state.pending, state.saveChoice = true, true, save
 			return
 		}

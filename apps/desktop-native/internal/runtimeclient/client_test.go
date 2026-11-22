@@ -644,3 +644,57 @@ func TestPowerObserverReconcilesActivityGapsAndFailedSnapshots(t *testing.T) {
 	stop()
 	await(0, false)
 }
+
+// Even with all execution slots occupied, cancelling a queued cell must prevent
+// its code from starting. Exercise the desktop-to-Runtime cancellation frame.
+func TestNotebookRPCAbandonsQueuedExecution(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		requests, input := io.Pipe()
+		output, responses := io.Pipe()
+		defer func() { _ = input.Close(); _ = responses.Close() }()
+		client := &Client{input: input, pending: make(map[string]chan reply), stopped: make(chan struct{}), writeGate: make(chan struct{}, 1)}
+		client.writeGate <- struct{}{}
+		defer client.fail(io.EOF)
+		go func() { _ = client.read(output) }()
+		release := make(chan struct{})
+		started := make(chan struct{}, 32)
+		ran := make(chan struct{}, 1)
+		done := make(chan error, 1)
+		go func() {
+			done <- hearthruntime.ServeContext(t.Context(), requests, responses, func(ctx context.Context, r contracts.Request) (any, error) {
+				if r.Method == contracts.FileRunNotebookCell {
+					ran <- struct{}{}
+					return nil, nil
+				}
+				started <- struct{}{}
+				<-release
+				return nil, nil
+			})
+		}()
+		for range 32 {
+			go func() { _ = client.Request(t.Context(), "block", nil, nil) }()
+			<-started
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		reply, err := client.beginRequest(ctx, contracts.FileRunNotebookCell, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		cancel()
+		if err := reply(nil); !errors.Is(err, context.Canceled) {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		close(release)
+		_ = input.Close()
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-ran:
+			t.Fatal("cancelled queued cell ran")
+		default:
+		}
+	})
+}

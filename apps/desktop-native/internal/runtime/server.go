@@ -189,10 +189,15 @@ readLoop:
 		var cancelRequest context.CancelFunc
 		mu.Lock()
 		duplicate := active[request.ID]
-		if !duplicate {
+		overloaded := len(active) >= 2*cap(slots)
+		if !duplicate && !overloaded {
 			active[request.ID] = true
-			if request.Method == contracts.MarkdownImageOpenMethod || request.Method == contracts.FilePreviewOpenMethod {
-				requestCtx, cancelRequest = context.WithCancel(ctx)
+			if contracts.RuntimeCancelable(request.Method) {
+				if request.Method == contracts.FileRunNotebookCell {
+					requestCtx, cancelRequest = context.WithTimeout(ctx, contracts.NotebookRunTimeout)
+				} else {
+					requestCtx, cancelRequest = context.WithCancel(ctx)
+				}
 				requestCancels[request.ID] = cancelRequest
 			}
 		}
@@ -201,19 +206,19 @@ readLoop:
 			fail(errors.New("duplicate active runtime request identity"))
 			break
 		}
-		select {
-		case slots <- struct{}{}:
-		case <-ctx.Done():
-			if cancelRequest != nil {
-				cancelRequest()
+		if overloaded {
+			response := contracts.Response{Kind: "response", ID: request.ID, Error: &contracts.RuntimeError{Code: "RUNTIME_BUSY", Message: "Runtime request queue is full", Retryable: true}}
+			select {
+			case writes <- writeJob{response: response, done: make(chan struct{})}:
+			case <-ctx.Done():
+				break readLoop
 			}
-			break readLoop
+			continue
 		}
 		workers.Add(1)
 		go func() {
 			defer workers.Done()
 			defer func() {
-				<-slots
 				if cancelRequest != nil {
 					cancelRequest()
 				}
@@ -222,7 +227,20 @@ readLoop:
 				delete(active, request.ID)
 				mu.Unlock()
 			}()
-			result, err := handler(requestCtx, request)
+			// Keep reading cancellation frames even when every execution slot is busy.
+			var result any
+			var err error
+			select {
+			case slots <- struct{}{}:
+				defer func() { <-slots }()
+				if requestCtx.Err() != nil {
+					err = requestCtx.Err()
+				} else {
+					result, err = handler(requestCtx, request)
+				}
+			case <-requestCtx.Done():
+				err = requestCtx.Err()
+			}
 			response := contracts.Response{Kind: "response", ID: request.ID, OK: err == nil}
 			if err == nil {
 				response.Result, err = json.Marshal(result)

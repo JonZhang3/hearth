@@ -227,12 +227,15 @@ func (d *desktop) openLinkedFile(workspace string, target c.NativeTerminalLink, 
 			return
 		}
 		if file := d.explorer.files[opened.ID]; file != nil && file.failure != "" {
+			file.closeFilePDF()
+			file.picture.closeView()
 			delete(d.explorer.files, opened.ID)
+			d.window.Invalidate()
 		}
 		if target.Line > 0 {
 			file := d.fileView(opened)
 			file.location = &editor.Pos{Line: target.Line - 1, Col: max(0, target.Column-1)}
-			if opened.ViewMode == "preview" && isMarkdownFile(opened.RelativePath) {
+			if opened.ViewMode == "preview" && hasFilePreview(opened.RelativePath) {
 				d.setMarkdownMode(opened, file, "source")
 			}
 		}

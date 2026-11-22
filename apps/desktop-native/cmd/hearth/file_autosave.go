@@ -20,6 +20,7 @@ type fileAutoSaveState struct {
 	busy              bool
 	queue             []*c.FileTab
 	current           *fileView
+	waitRevision      uint64
 	nextWorkspace     string
 	nextSidebarChat   *c.WorkspaceAgentSummary
 	pendingNavigation func()
@@ -171,7 +172,7 @@ func (d *desktop) saveAllFiles() {
 					continue
 				}
 				file := d.latestFileTab(view.tab)
-				if file.DirtyDraftContent == nil {
+				if !d.fileHasDraft(file) {
 					delete(files, id)
 				} else {
 					files[id] = file
@@ -210,11 +211,22 @@ func (d *desktop) advanceFileSaveBatch() {
 		if view.loading || view.saving {
 			return
 		}
+		// Save the revision requested by this batch even if more typing follows.
+		if view.notebook.dirty {
+			if s.waitRevision == 0 {
+				s.waitRevision = view.notebook.revision
+			}
+			if view.notebook.encodedRevision < s.waitRevision {
+				d.awaitNotebookDraft(view, nil)
+				return
+			}
+		}
+		s.waitRevision = 0
 		s.queue = s.queue[1:]
 		if d.fileCloseQueued(file) || file.DirtyDraftContent == nil || view.conflict != nil {
 			continue
 		}
-		if !d.saveFile(file, view) {
+		if !d.saveEncodedFile(file, view) {
 			if view.conflict != nil {
 				continue
 			}

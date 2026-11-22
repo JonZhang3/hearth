@@ -503,6 +503,9 @@ func (f *FileService) Decorations(ctx context.Context, id string) (*c.GitDecorat
 // Handle validates paths independently of UI and routes only file-owned methods.
 func (f *FileService) Handle(ctx context.Context, r c.Request) (result any, failure error) {
 	defer func() {
+		if errors.Is(failure, os.ErrPermission) {
+			failure = &c.RuntimeError{Code: "EACCES", Message: "File access denied."}
+		}
 		if errors.Is(failure, os.ErrExist) {
 			failure = &c.RuntimeError{Code: "FILE_ENTRY_EXISTS", Message: "An entry with this name already exists."}
 		}
@@ -520,6 +523,8 @@ func (f *FileService) Handle(ctx context.Context, r c.Request) (result any, fail
 		return nil, errors.New("Workspace is required")
 	}
 	switch r.Method {
+	case c.FileRunNotebookCell:
+		return f.runNotebookCell(ctx, p)
 	case "files.watch":
 		return nil, f.Watch(ctx, p.WorkspaceID, false)
 	case "git.watch":
@@ -544,7 +549,7 @@ func (f *FileService) Handle(ctx context.Context, r c.Request) (result any, fail
 		f.ClosePreviewOwner(p.OwnerID)
 		return nil, nil
 	case "files.read":
-		result, err := f.Read(p.WorkspaceID, p.RelativePath)
+		result, err := f.read(p.WorkspaceID, p.RelativePath, p.RecoverText)
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, &c.RuntimeError{Code: "FILE_NOT_FOUND", Message: err.Error()}
 		}

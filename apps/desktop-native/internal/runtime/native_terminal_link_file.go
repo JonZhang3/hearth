@@ -82,17 +82,17 @@ func (s *NativeTerminalService) handleTerminalLinkFile(method string, in c.Nativ
 		return grant.path, nil
 	}
 	if method == "nativeTerminal.link.preview" {
-		const limit = 10 << 20
+		const limit = 50 << 20
 		if info.Size() > limit {
-			return nil, errors.New("The image is too large to preview")
+			return nil, errors.New("The file is too large to preview")
 		}
 		data, err := io.ReadAll(io.LimitReader(file, limit+1))
-		if len(data) > limit {
-			return nil, errors.New("The image is too large to preview")
+		if int64(len(data)) > limit {
+			return nil, errors.New("The file is too large to preview")
 		}
 		return data, err
 	}
-	return readFileContent(file, filepath.Base(grant.path))
+	return readFileContent(file, filepath.Base(grant.path), false)
 }
 
 type chatFileTicket struct {

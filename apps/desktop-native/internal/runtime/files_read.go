@@ -17,15 +17,15 @@ import (
 	"unicode/utf8"
 )
 
-func fileResult(p string, info os.FileInfo, raw []byte) c.FileReadResult {
+func fileResult(p string, info os.FileInfo, raw []byte, recoverText bool) c.FileReadResult {
 	sum := sha256.Sum256(raw)
-	mimeType := mime.TypeByExtension(path.Ext(p))
+	mimeType := mime.TypeByExtension(strings.ToLower(path.Ext(p)))
 	kind := "text"
-	if bytes.Contains(raw, []byte{0}) || !utf8.Valid(raw) {
+	binary := bytes.IndexByte(raw, 0) >= 0 || !utf8.Valid(raw)
+	if (strings.HasPrefix(mimeType, "image/") || mimeType == "application/pdf") && (!recoverText || binary) {
+		kind = "binary-preview"
+	} else if binary {
 		kind = "unsupported-binary"
-		if strings.HasPrefix(mimeType, "image/") || mimeType == "application/pdf" {
-			kind = "binary-preview"
-		}
 	}
 	result := c.FileReadResult{Kind: kind, RelativePath: p, Size: info.Size(), Mtime: float64(info.ModTime().UnixNano()) / 1e6, ModifiedAt: info.ModTime().UTC().Format(time.RFC3339Nano), ETag: hex.EncodeToString(sum[:]), MimeType: mimeType}
 	if kind == "text" {
@@ -34,6 +34,11 @@ func fileResult(p string, info os.FileInfo, raw []byte) c.FileReadResult {
 	return result
 }
 func (f *FileService) Read(id, p string) (*c.FileReadResult, error) {
+	return f.read(id, p, false)
+}
+
+// A restored text draft needs the actual disk text for conflict comparison even if the extension now has a viewer.
+func (f *FileService) read(id, p string, recoverText bool) (*c.FileReadResult, error) {
 	if p == "" || !safeFileRelative(p) {
 		return nil, errors.New("Invalid file path")
 	}
@@ -47,10 +52,10 @@ func (f *FileService) Read(id, p string) (*c.FileReadResult, error) {
 		return nil, err
 	}
 	defer func() { _ = file.Close() }()
-	return readFileContent(file, p)
+	return readFileContent(file, p, recoverText)
 }
 
-func readFileContent(file *os.File, p string) (*c.FileReadResult, error) {
+func readFileContent(file *os.File, p string, recoverText bool) (*c.FileReadResult, error) {
 	info, err := file.Stat()
 	if err != nil {
 		return nil, err
@@ -65,7 +70,7 @@ func readFileContent(file *os.File, p string) (*c.FileReadResult, error) {
 	if len(raw) > 50*1024*1024 {
 		return nil, errors.New("File is too large")
 	}
-	result := fileResult(p, info, raw)
+	result := fileResult(p, info, raw, recoverText)
 	return &result, nil
 }
 

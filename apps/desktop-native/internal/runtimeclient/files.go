@@ -31,8 +31,13 @@ func (client *Client) ExplorerDecorations(ctx context.Context, workspace string)
 	return result.Entries, err
 }
 func (client *Client) ReadFile(ctx context.Context, workspace, path string) (*c.FileReadResult, error) {
+	return client.ReadEditorFile(ctx, workspace, path, false)
+}
+
+// ReadEditorFile can request the disk text for a recovered draft before switching to a preview.
+func (client *Client) ReadEditorFile(ctx context.Context, workspace, path string, recoverText bool) (*c.FileReadResult, error) {
 	var result c.FileReadResult
-	err := client.Request(ctx, "files.read", c.FileRequest{WorkspaceID: workspace, RelativePath: path}, &result)
+	err := client.Request(ctx, "files.read", c.FileRequest{WorkspaceID: workspace, RelativePath: path, RecoverText: recoverText}, &result)
 	return &result, err
 }
 

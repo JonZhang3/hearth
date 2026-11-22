@@ -171,6 +171,8 @@ func (d *desktop) releaseRemovedWorkspaceViews(workspace string) {
 	}
 	for id, file := range d.explorer.files {
 		if file.tab != nil && file.tab.WorkspaceID == workspace {
+			file.closeFilePDF()
+			file.picture.closeView()
 			if file.markdown.cancel != nil {
 				file.markdown.cancel()
 			}

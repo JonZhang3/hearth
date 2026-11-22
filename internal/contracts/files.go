@@ -2,6 +2,7 @@ package contracts
 
 import (
 	"strings"
+	"time"
 	"unicode/utf16"
 )
 
@@ -16,16 +17,37 @@ type DirectoryEntry struct {
 	Ignored      bool   `json:"ignored"`
 }
 
+// FileRunNotebookCell runs a confirmed cell from a saved workspace file.
+const FileRunNotebookCell = "files.runNotebookCell"
+
+// NotebookRunTimeout bounds queueing and execution of a confirmed cell.
+const NotebookRunTimeout = time.Minute
+
+// RuntimeCancelable identifies operations whose ownership ends with the requesting client.
+func RuntimeCancelable(method string) bool {
+	return method == FileRunNotebookCell || method == MarkdownImageOpenMethod || method == FilePreviewOpenMethod
+}
+
+type NotebookRunResult struct {
+	TimedOut bool   `json:"timedOut,omitempty"`
+	Stdout   string `json:"stdout"`
+	Stderr   string `json:"stderr"`
+	ExitCode int    `json:"exitCode"`
+}
+
 // FileRequest keeps file operations scoped to an existing Workspace identity.
 type FileRequest struct {
-	OwnerID    string            `json:"ownerId"`
-	ResourceID string            `json:"resourceId"`
-	Version    string            `json:"version"`
-	Offset     int64             `json:"offset"`
-	Length     int               `json:"length"`
-	Download   bool              `json:"download"`
-	Content    string            `json:"content"`
-	Baseline   *FileDiskBaseline `json:"baseline"`
+	RecoverText bool              `json:"recoverText,omitempty"`
+	CellID      string            `json:"cellId,omitempty"`
+	ETag        string            `json:"etag,omitempty"`
+	OwnerID     string            `json:"ownerId"`
+	ResourceID  string            `json:"resourceId"`
+	Version     string            `json:"version"`
+	Offset      int64             `json:"offset"`
+	Length      int               `json:"length"`
+	Download    bool              `json:"download"`
+	Content     string            `json:"content"`
+	Baseline    *FileDiskBaseline `json:"baseline"`
 
 	WorkspaceID                      string `json:"workspaceId"`
 	RelativePath                     string `json:"relativePath"`
@@ -100,6 +122,10 @@ func ParseFileRequest(method string, raw []byte) (*FileRequest, error) {
 		return s
 	}
 	switch method {
+	case FileRunNotebookCell:
+		p.RelativePath = rel("relativePath")
+		p.CellID = o.text("cellId", 1, 128)
+		p.ETag = o.text("etag", 64, 64)
 	case "files.preview.open":
 		p.RelativePath = rel("relativePath")
 		if _, ok := o.fields["download"]; ok {
@@ -126,6 +152,11 @@ func ParseFileRequest(method string, raw []byte) (*FileRequest, error) {
 		}
 	case "files.listDirectory", "files.read", "files.resolveNativeTarget":
 		p.RelativePath = rel("relativePath")
+		if method == "files.read" {
+			if _, ok := o.fields["recoverText"]; ok {
+				p.RecoverText = o.boolean("recoverText")
+			}
+		}
 		if method == "files.resolveNativeTarget" {
 			p.Purpose = o.oneOf("purpose", "open", "clipboard", "trash", "reveal")
 		}

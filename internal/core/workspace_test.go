@@ -431,3 +431,49 @@ func TestChatUserAttachmentEnvelopeNeverExposesImportedPaths(t *testing.T) {
 		t.Fatalf("ordinary Markdown was reinterpreted: %q %#v", body, files)
 	}
 }
+
+// Adding a cell to a legacy notebook must leave every saved cell addressable by Jupyter.
+func TestLegacyNotebookUpgradePreservesCellIdentities(t *testing.T) {
+	doc, err := ParseNotebook(`{"nbformat":4,"nbformat_minor":4,"cells":[{"id":"keep","source":"first"},{"id":"keep","source":"second"},{"source":"third"},{}]}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc.SetCellID(3, "new-cell")
+	saved, err := ParseNotebook(doc.Encode())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(saved.root["nbformat_minor"]) != "5" || saved.Cells[0].Text("id") != "keep" || saved.Cells[3].Text("id") != "new-cell" {
+		t.Fatal(saved.Encode())
+	}
+	for i, cell := range saved.Cells {
+		if saved.UniqueCell(cell.Text("id")) != i {
+			t.Fatal(saved.Encode())
+		}
+	}
+}
+
+// A worker saving an earlier draft must not change ownership or content of a later cell edit.
+func TestNotebookDraftSnapshotPreservesEditedCell(t *testing.T) {
+	doc, err := ParseNotebook(`{"cells":[{"id":"same","source":"a"},{"id":"same","source":"b"}]}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := doc.Snapshot()
+	doc.Cells[1].Set("source", "edited")
+	doc.Cells[0], doc.Cells[1] = doc.Cells[1], doc.Cells[0]
+	read := func(d *Notebook) (string, string) {
+		t.Helper()
+		saved, err := ParseNotebook(d.Encode())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return saved.Cells[0].Text("source"), saved.Cells[1].Text("source")
+	}
+	if a, b := read(before); a != "a" || b != "b" {
+		t.Fatalf("earlier draft contained later edit: %q %q", a, b)
+	}
+	if a, b := read(doc); a != "edited" || b != "a" {
+		t.Fatalf("latest edit lost or attached to wrong cell: %q %q", a, b)
+	}
+}

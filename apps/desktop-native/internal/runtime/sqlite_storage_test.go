@@ -5049,3 +5049,194 @@ func TestCodexContinuedAgentRetainsBothTurnAnchors(t *testing.T) {
 		t.Fatalf("replay or continuation corrupted the execution cards: %+v", cards)
 	}
 }
+
+// A user confirms a specific saved cell. Replacing its source before launch must
+// never execute the replacement under the earlier confirmation.
+func TestNotebookChangedAfterConfirmationCannotRun(t *testing.T) {
+	storage, _ := sqliteFixture(t)
+	root := t.TempDir()
+	ctx := context.Background()
+	project, err := NewProjectAdder(storage, root, t.TempDir(), nil).Add(ctx, c.ProjectAddInput{Path: root, Mode: "folder"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := NewFileService(storage, NewWorkspaceResources())
+	input := c.FileRequest{WorkspaceID: project.Project.Workspaces[0].ID, RelativePath: "analysis.ipynb", CellID: "selected"}
+	filename := filepath.Join(root, input.RelativePath)
+	write := func(source string) {
+		t.Helper()
+		doc, err := json.Marshal(map[string]any{"cells": []map[string]string{{"cell_type": "code", "id": input.CellID, "source": source}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filename, doc, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("print(42)")
+	read, err := files.Read(input.WorkspaceID, input.RelativePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input.ETag = read.ETag
+	write("open('unconfirmed', 'w').close()")
+	if _, err := files.runNotebookCell(ctx, input); err == nil {
+		t.Fatal("ran an unconfirmed revision")
+	}
+	if _, err := os.Stat(filepath.Join(root, "unconfirmed")); !os.IsNotExist(err) {
+		t.Fatal("unconfirmed source changed workspace", err)
+	}
+}
+
+// Reopening an SVG draft needs the disk text for comparison and must still protect external edits.
+func TestRestoredSVGProtectsExternalEdits(t *testing.T) {
+	storage, _ := sqliteFixture(t)
+	root := t.TempDir()
+	ctx := context.Background()
+	project, err := NewProjectAdder(storage, root, t.TempDir(), nil).Add(ctx, c.ProjectAddInput{Path: root, Mode: "folder"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := NewFileService(storage, NewWorkspaceResources())
+	id, name := project.Project.Workspaces[0].ID, "draft.svg"
+	write := func(content string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(root, name), []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("<svg/>")
+	preview, err := files.Read(id, name)
+	if err != nil || preview.Kind != "binary-preview" {
+		t.Fatal(preview, err)
+	}
+	disk, err := files.read(id, name, true)
+	if err != nil || disk.Content != "<svg/>" || disk.Kind != "text" || disk.ETag != preview.ETag {
+		t.Fatal(disk, err)
+	}
+	baseline := &c.FileDiskBaseline{Kind: "existing", ETag: disk.ETag, Size: &disk.Size, Mtime: &disk.Mtime}
+	write("<svg>external</svg>")
+	response, err := files.WriteConditional(ctx, id, name, "", baseline)
+	if err != nil || response.(map[string]any)["status"] != "conflict" {
+		t.Fatal(response, err)
+	}
+	data, err := os.ReadFile(filepath.Join(root, name))
+	if err != nil || string(data) != "<svg>external</svg>" {
+		t.Fatal(string(data), err)
+	}
+}
+
+// Output that exactly fills the capture limit is complete until another byte arrives.
+func TestNotebookOutputReportsLostBytes(t *testing.T) {
+	var out notebookOutput
+	full := strings.Repeat("x", 1<<20)
+	_, _ = io.WriteString(&out, full)
+	if out.String() != full {
+		t.Fatal("complete output reported as truncated")
+	}
+	_, _ = io.WriteString(&out, "tail")
+	_, _ = io.WriteString(&out, "more")
+	if out.String() != full+"\n[output truncated]\n" {
+		t.Fatal("discarded output must be marked once")
+	}
+}
+
+// Cancelling a cell must also stop a child that would otherwise write after cancellation.
+func TestNotebookCancellationStopsChildWrites(t *testing.T) {
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		python, err = exec.LookPath("python")
+	}
+	if err != nil {
+		t.Skip("Python is required for notebook execution")
+	}
+	t.Setenv("HEARTH_NOTEBOOK_PYTHON", python)
+	storage, _ := sqliteFixture(t)
+	root := t.TempDir()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	project, err := NewProjectAdder(storage, root, t.TempDir(), nil).Add(ctx, c.ProjectAddInput{Path: root, Mode: "folder"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := NewFileService(storage, NewWorkspaceResources())
+	child := "import pathlib, time; pathlib.Path('ready').touch(); time.sleep(1.5); pathlib.Path('late').touch()"
+	code := fmt.Sprintf("import subprocess, sys, time\nsubprocess.Popen([sys.executable, '-c', %q])\ntime.sleep(20)", child)
+	book, err := json.Marshal(map[string]any{"cells": []map[string]string{{"id": "cell", "cell_type": "code", "source": code}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := c.FileRequest{WorkspaceID: project.Project.Workspaces[0].ID, RelativePath: "cancel.ipynb", CellID: "cell"}
+	if err = os.WriteFile(filepath.Join(root, input.RelativePath), book, 0600); err != nil {
+		t.Fatal(err)
+	}
+	disk, err := files.Read(input.WorkspaceID, input.RelativePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input.ETag = disk.ETag
+	done := make(chan error, 1)
+	go func() { _, err := files.runNotebookCell(ctx, input); done <- err }()
+	for {
+		if _, err := os.Stat(filepath.Join(root, "ready")); err == nil {
+			break
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("cell ended before child was ready: %v", err)
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	cancel()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled cell returned %v", err)
+	}
+	time.Sleep(1600 * time.Millisecond)
+	if _, err := os.Stat(filepath.Join(root, "late")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("child continued after cancellation: %v", err)
+	}
+}
+
+// A timed-out cell must replace its previous output with the data captured from this run.
+func TestNotebookTimeoutRetainsBothStreamsAndTruncation(t *testing.T) {
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		python, err = exec.LookPath("python")
+	}
+	if err != nil {
+		t.Skip("Python is required for notebook execution")
+	}
+	t.Setenv("HEARTH_NOTEBOOK_PYTHON", python)
+	storage, _ := sqliteFixture(t)
+	root := t.TempDir()
+	project, err := NewProjectAdder(storage, root, t.TempDir(), nil).Add(t.Context(), c.ProjectAddInput{Path: root, Mode: "folder"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := NewFileService(storage, NewWorkspaceResources())
+	source := "import sys, time\nsys.stdout.write('x' * (2**20 + 1))\nprint('before timeout', file=sys.stderr)\ntime.sleep(30)"
+	raw, err := json.Marshal(map[string]any{"cells": []map[string]string{{"cell_type": "code", "id": "cell", "source": source}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := c.FileRequest{WorkspaceID: project.Project.Workspaces[0].ID, RelativePath: "timed.ipynb", CellID: "cell"}
+	if err = os.WriteFile(filepath.Join(root, input.RelativePath), raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	file, err := files.Read(input.WorkspaceID, input.RelativePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input.ETag = file.ETag
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	result, err := files.runNotebookCell(ctx, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.TimedOut || result.ExitCode == 0 || !strings.HasSuffix(result.Stdout, "[output truncated]\n") || strings.TrimSpace(result.Stderr) != "before timeout" {
+		t.Fatalf("timeout lost the captured output: timedOut=%t exit=%d stdout bytes=%d stderr=%q", result.TimedOut, result.ExitCode, len(result.Stdout), result.Stderr)
+	}
+}

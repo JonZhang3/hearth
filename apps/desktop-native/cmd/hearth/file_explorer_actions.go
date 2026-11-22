@@ -233,7 +233,7 @@ func (d *desktop) explorerTrashDialog(ctx *n.Context, v *explorerView) {
 		for _, tab := range d.data.Session.Tabs {
 			if file, ok := tab.(*c.FileTab); ok && file.ExternalPath == nil && (file.RelativePath == entry.RelativePath || strings.HasPrefix(file.RelativePath, entry.RelativePath+"/")) {
 				open++
-				if file.DirtyDraftContent != nil {
+				if d.fileHasDraft(file) {
 					dirty++
 				}
 			}

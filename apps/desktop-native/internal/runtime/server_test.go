@@ -19,22 +19,23 @@ func TestRuntimeCancelsAbandonedMarkdownDownloadWithoutStoppingOtherWork(t *test
 			"{\"kind\":\"request\",\"id\":\"preview\",\"method\":\"" + contracts.FilePreviewOpenMethod + "\"}\n" +
 			"{\"kind\":\"cancel\",\"id\":\"save\"}\n" +
 			"{\"kind\":\"cancel\",\"id\":\"image\"}\n" +
-			"{\"kind\":\"cancel\",\"id\":\"preview\"}\n",
+			"{\"kind\":\"cancel\",\"id\":\"preview\"}\n" +
+			"{\"kind\":\"request\",\"id\":\"after-cancel\",\"method\":\"runtime.health\"}\n",
 	)
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
 	var output bytes.Buffer
-	imageStopped := make(chan struct{})
+	afterCancel := make(chan struct{})
 	err := serveRequests(ctx, requests, &output, func(requestCtx context.Context, request contracts.Request) (any, error) {
 		switch request.ID {
 		case "image", "preview":
 			<-requestCtx.Done()
-			if request.ID == "image" {
-				close(imageStopped)
-			}
 			return nil, requestCtx.Err()
+		case "after-cancel":
+			close(afterCancel)
+			return true, nil
 		case "save":
-			<-imageStopped
+			<-afterCancel
 			return true, requestCtx.Err()
 		default:
 			return nil, nil
@@ -45,14 +46,14 @@ func TestRuntimeCancelsAbandonedMarkdownDownloadWithoutStoppingOtherWork(t *test
 	}
 	results := map[string]bool{}
 	decoder := json.NewDecoder(&output)
-	for range 3 {
+	for range 4 {
 		var response contracts.Response
 		if err := decoder.Decode(&response); err != nil {
 			t.Fatal(err)
 		}
 		results[response.ID] = response.OK
 	}
-	if len(results) != 3 || !results["save"] || results["image"] || results["preview"] || ctx.Err() != nil {
+	if len(results) != 4 || !results["after-cancel"] || !results["save"] || results["image"] || results["preview"] || ctx.Err() != nil {
 		t.Fatalf("cancellation affected the wrong Runtime request: %+v", results)
 	}
 }

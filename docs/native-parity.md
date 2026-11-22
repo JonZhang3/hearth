@@ -359,6 +359,52 @@ macOS 隔离窗口挂载 Native 的 Chat 时间线，窗口 1080 × 720，加载
 - <a id="native-browser-startup-review"></a>[Browser 延迟启动回归](native-parity-archive.md#native-browser-startup-review)
 - <a id="native-browser-quit-review"></a>[Browser 退出和恢复回归](native-parity-archive.md#native-browser-quit-review)
 
+<a id="file-audit-20261122"></a>
+
+### F — 文件、编辑器与预览复核（2026-11-22）
+
+下表记录实施前的复核。后续实现与验收见[同日双端实机记录](#file-live-20261122)。
+
+| 编号 | 生产入口与验证结果 |
+| --- | --- |
+| F-01、F-03 | 对照 Electron 的文件树与 `app-store.ts`。Native 的 `file_explorer.go` 按 Workspace 保留展开与加载状态，`file_explorer_actions.go` 在操作成功后刷新目录并协调文件标签、Diff 路径和复制来源。既有双端实测覆盖 2,000 个文件、键盘展开与重命名、隐藏规则、复制、重名重试及带草稿移入回收站。Native 另验证长文件名横向滚动。本次重跑目录读取、数据归属、重名保护与关闭期间的变更互斥回归。[文件树实测](#native-file-explorer-2026-11-11) |
+| F-02 | `quick_open.go` 调用 Runtime 的 `files.search`，展示失败／空结果并打开选中文件。Chat 与 Terminal 各自解析引用，编辑器将 UTF-16 列转换为缓冲区位置。失效的 Chat 目标禁用打开，读文件失败显示错误。已有双端搜索、Native 回车打开和引用定位实测，本次 Runtime 回归验证搜索排除越界路径。[快速打开](#native-sidebar-stability-and-quick-open) · [Chat 引用](#chat-message-rendering-20261120) · [Terminal 链接](#native-local-terminal-2026-11-11) |
+| F-04 | `file_content.go` 按标签复用含 MyGo `editor.State` 的视图，保留缓冲区、选区及滚动位置。`file_editor_ui.go` 挂载编辑器与查找替换。既有实窗验证多语言高亮、替换与一次撤销。本次在项目锁定的 MyGo 上运行组合输入、选词 Enter 和查找测试。系统输入法候选窗未重测。[编辑器实测](#native-file-editor-2026-11-11) |
+| F-14 | 从文件树菜单追踪至 Runtime 的 `FileTarget`、系统定位与 `platform.OpenFileWith`。后者执行前重新发现已安装应用，应用消失返回 `os.ErrNotExist`，桌面菜单呈现错误。已重跑不可用默认应用偏好及文件目标边界回归。[文件菜单实测](#native-file-explorer-2026-11-11) |
+| F-05、F-06 | `file_autosave.go`、`file_conflict.go` 与 watcher 已接线。已有本地自动保存、冲突比较／覆盖／还原、切换后保留草稿及退出保存记录。本次草稿归属、关闭与文件操作竞态、Relay 文件归属回归通过。真实 SSH 写入失败、恢复后的非活动 Workspace 批量保存，以及外部改名／删除脏文件后的标签和基线仍缺完整证据。[保存与冲突](#native-file-saving-2026-11-11) |
+| F-07、F-08 | 对照 Electron 的 `external-file-editor.tsx` 和 `markdown-preview.tsx`。Native 的 Chat／Terminal 授权只读打开、标签关闭释放与基础图片显示已接通。工作区 Markdown 已实测预览、公式、Mermaid、图片和相对链接。外部 Markdown 的 `fileMarkdownLink` 对相对路径直接返回，尚缺原版的目标授权流程。外部专用格式查看器亦未齐。[外部文件授权](#chat-message-rendering-20261120) · [Markdown 实测](#native-file-editor-2026-11-11) |
+| F-09～F-11、F-15～F-17 | 对照 Electron 文件编辑器的图片、PDF、CSV 和 Notebook 分支。Native 的 `fileBinaryContent` 仅为已授权的外部图片显示位图，工作区图片和 PDF 没有阅读视图。`fileEditorToolbar` 只对 Markdown 提供模式切换；CSV 与 Notebook 仍走源码编辑路径。对应工具栏、状态恢复及单元格执行均缺生产入口。 |
+| F-12、F-13 | 沿用已验收的只读 Diff 和侧栏切换保活记录。[Source Control 验收](#native-source-control-parity) |
+
+本轮执行定向 Go race 回归及 MyGo 编辑器测试。窗口行为引用既有实测，本轮未启动窗口或连接真实 SSH。
+
+<a id="file-live-20261122"></a>
+
+### 文件、编辑器与预览双端实机验收（2026-11-22）
+
+在同一台 macOS 上启动 Electron 工作台和 MyGo 工作台，分别使用独立的数据目录、Runtime 和工作区会话。文件操作经过桌面入口，另以磁盘内容、SQLite 中的草稿与基线、窗口可访问性树和实际窗口画面核对结果。
+
+| 验收项 | 触发、操作与可观察结果 |
+| --- | --- |
+| F-05-AC-01 | 从持久化会话恢复两个 Workspace，保持待保存文件所在的 Workspace 非活动。在两端执行“全部保存”，分别读回该工作区文件，内容与各自的恢复草稿一致。 |
+| F-05-AC-02 | 两端桌面通过本机回环 SSH 分别连接原版 Relay 和 Native Relay。编辑并保存远端文件，检查远端内容及本地同名对照文件。随后移除远端写权限，两端编辑器保留草稿，远端内容保持上次成功保存值，本地同名文件始终未变。恢复权限后从桌面重试并读回。 |
+| F-06-AC-01 | 在两端编辑打开的文本，再从磁盘改名或删除。保存触发冲突，旧文件未被重新创建。核对改名后的原文、编辑器内容、持久化草稿及原有磁盘基线。 |
+| F-07-AC-01、F-08-AC-01 | 打开恢复的外部 Markdown 标签，在系统授权弹窗中确认测试目录。点击指向另一目录的相对链接，两端均再次显示目标目录，确认后打开只读 CSV 并显示目标行。外部图片、PDF 和 Notebook 分别进入对应查看器。标签与文件身份的授权释放另由 Runtime 回归覆盖。 |
+| F-09-AC-01、F-15-AC-01 | 两端打开 192 × 96 PNG，操作缩放、重置、展开和返回。放大后滚动并切换标签，返回后保留位置。截断 PNG 后两端均显示加载失败。Native 另验证 GIF 通过系统图像解码器进入内联与展开视图。 |
+| F-10-AC-01 | 两端打开含 12,000 行数据及带引号逗号字段的 CSV，滚动至最后一行，切换源码再返回。分别设置界面字号 16、代码字号 22。Electron 实测表格与源码为 16px／22px，Native 核对设置值及 MyGo 表格和编辑器的字号接线。 |
+| F-16-AC-01 | 在真实窗口打开两页 PDF，通过文档内链接跳到第二页，查找第二页独有的词并核对高亮，操作缩放、适配和关闭标签。Native 的 PDF 页面在隔离 WebView 中渲染，实际窗口确认页面文字、选中高亮及缩放比例。 |
+| F-11-AC-01、F-17-AC-01 | 两端运行测试 Notebook，确认后真实 Python 返回 42；运行抛出异常的代码，界面展示 ValueError 回溯。操作单元格增删及移动，从持久化快照重启，两端均恢复各自修改后的单元格。Native 实测类型切换、Markdown 编辑保存和富输出，外部 Notebook 在两端均禁用运行、删除、排序和新增。 |
+
+Native 使用 MyGo 虚拟表格和标签持有的滚动状态。PDF.js 和 Worker 随应用打包，PDF 无需联网即可查找和跳页。Notebook 每次运行均需确认，Runtime 按工作区、文件版本和单元格 ID 读取已保存的代码。替换已确认版本后不得执行新内容的场景有独立回归。CSV 表格预览限制为 4,096 列、200 万个字段，超过上限时仍可查看源码。实机范围为 macOS，SSH 通过本机独立服务端验证。
+
+本轮修复后在 macOS Native 实窗恢复旧 SVG 文本草稿，保存后读回磁盘内容并确认标签回到图片预览。在同一 Notebook 标签内，将焦点从已修改的单元格移到“添加”按钮，读回磁盘确认失焦保存生效。打开 3,361,012 字节的 PDF，从实际窗口画面核对第一页独有文字。Windows amd64 桌面交叉编译通过，WebView2 实机验收仍待补充。通过本机回环 SSH 打开远端 Notebook，窗口显示本地运行限制且执行按钮禁用。编辑单元格并保存后，从远端目录读回新源码，本地同名路径未生成文件。另在 Native 打开含 40 个不同 1800 × 1800 PNG 输出的 Notebook，从首个单元格滚至第 40 个再返回。
+
+Notebook 审查回归（macOS Native）。在两个单元格使用相同 ID 的文件中，修改第二格并立即保存，读回磁盘确认第一格保留原文。运行确认期间从磁盘替换前置代码，通过工作区测试文件核对，只有再次发起并确认运行后才执行新代码。另在含 12 MiB 输出的 Notebook 中连续编辑 15 次再立即保存，读回最后一次输入及完整输出。Runtime 回归覆盖恰好达到输出上限和随后超限的情况，并通过子进程延迟写文件验证取消执行。Windows 使用系统 taskkill 回收进程树，通过 amd64 交叉编译，尚待 Windows 实机验证。
+
+后续审查的七项回归。通过真实 Client 和 Runtime 帧协议占满 32 个执行槽，取消排队的 Notebook 请求后释放槽位，处理器没有启动该单元格。在 macOS Native 实窗运行 Python 至超时，从磁盘读回本次 stdout、stderr 和 TimeoutError。对带有 6 MiB 附加数据的 Notebook 连续输入 45 次，输入期间从 SQLite 读到多个递增版本的恢复草稿。冲突比较的右侧文本及覆盖后的磁盘文件均包含刚输入的单元格内容；立即切源码和关闭时选择保存也保留了最后一次输入。离开单元格再返回，Cmd+Z 撤回了离开前的输入。3.36 MB PDF 加载期间放大按钮禁用，阅读器就绪后启用，点击后实窗倍率由 132% 变为 166%。
+
+最终工作树通过 `go test -race ./...`、`go build ./...`、`golangci-lint run ./...`（0 项）和 `git diff --check`。
+
 ## 设置、Provider 与公共 UI
 
 - <a id="a-03-acceptance-record-2026-11-10"></a>[A-03 外观验收](native-parity-archive.md#a-03-acceptance-record-2026-11-10)

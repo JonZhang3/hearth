@@ -870,7 +870,7 @@ func (d *desktop) workspaceResourceTab(workspace string, tab c.WorkspaceTab) u.M
 		item.Unclosable = false
 		item.Content = func(ctx *n.Context) { d.fileContent(ctx, file) }
 		item.Icon = func(ctx *n.Context) { fileicons.Draw(ctx, file.RelativePath, d.theme.Tokens.Dark) }
-		if file.DirtyDraftContent != nil {
+		if d.fileHasDraft(file) {
 			item.UnsavedDescription = d.tr.TabSwitcherUnsaved()
 		}
 	}

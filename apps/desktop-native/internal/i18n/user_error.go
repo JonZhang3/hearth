@@ -20,6 +20,7 @@ var simulatorRules = []userErrorRule{
 	{regexp.MustCompile(`\bunsupported_capability\b`), "userErrors.simulatorUnsupported"},
 	{regexp.MustCompile(`\boutcome_unknown\b`), "userErrors.simulatorOutcomeUnknown"},
 }
+var filePermissionRule = userErrorRule{regexp.MustCompile(`(?i): (?:permission denied|access is denied)\.?$`), "workspaceErrors.permissionDenied"}
 var gitRemoteRules = []userErrorRule{
 	{regexp.MustCompile(`\bGIT_TRACKING_BRANCH_NAME_EXISTS\b`), "sourceControl.trackingBranchNameExists"},
 	{regexp.MustCompile(`\b(?:EACCES|EPERM)\b`), "workspaceErrors.permissionDenied"},
@@ -80,6 +81,8 @@ func (t Translator) UserError(reason error, fallback string) string {
 	rules := userErrorRules
 	if strings.HasPrefix(fallback, "userErrors.simulator") {
 		rules = append(append([]userErrorRule{}, simulatorRules...), rules...)
+	} else if fallback == "userErrors.files" {
+		rules = append([]userErrorRule{filePermissionRule}, rules...)
 	} else if fallback == "userErrors.git" {
 		rules = append(append([]userErrorRule{}, gitRemoteRules...), rules...)
 	}

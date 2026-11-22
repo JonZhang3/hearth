@@ -6,6 +6,8 @@ import (
 	"math"
 	"net/url"
 	"path"
+	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 
@@ -93,10 +95,10 @@ func (d *desktop) fileEditorToolbar(ctx *n.Context, tab *c.FileTab, v *fileView)
 			n.Text(ctx, tr.ChatFileLinkReadOnly()).FontSize(t.UIFontSize - 2).
 				TextColor(t.Tokens.Color("muted-foreground")).NoWrap()
 		}
-		if !isMarkdownFile(tab.RelativePath) {
+		if !hasFilePreview(tab.RelativePath) {
 			return
 		}
-		overLimit := len(v.content) > markdownPreviewLimit
+		overLimit := isMarkdownFile(tab.RelativePath) && len(v.content) > markdownPreviewLimit
 		if overLimit {
 			n.Text(ctx, tr.EditorPreviewTooLarge()).FontSize(t.UIFontSize - 2).
 				TextColor(t.Tokens.Color("muted-foreground")).NoWrap().Ellipsis("…")
@@ -110,6 +112,9 @@ func (d *desktop) fileEditorToolbar(ctx *n.Context, tab *c.FileTab, v *fileView)
 			{"preview", tr.EditorPreviewView(), "ViewIcon"},
 			{"split", tr.EditorSplitView(), ""},
 		} {
+			if item.value == "split" && !isMarkdownFile(tab.RelativePath) {
+				continue
+			}
 			opt := u.ButtonOptions{Label: item.label, Size: "icon-sm", Variant: u.ButtonToggle, Selected: mode == item.value,
 				Disabled: v.markdown.editingMode || overLimit && item.value != "source",
 				Children: func() {
@@ -147,7 +152,7 @@ func (d *desktop) setMarkdownMode(tab *c.FileTab, v *fileView, mode string) {
 			return nil
 		}
 		for i, item := range latest.Tabs {
-			if file, ok := item.(*c.FileTab); ok && file.ID == id && isMarkdownFile(file.RelativePath) {
+			if file, ok := item.(*c.FileTab); ok && file.ID == id && hasFilePreview(file.RelativePath) {
 				next := *latest
 				next.Tabs = append([]c.WorkspaceTab(nil), latest.Tabs...)
 				copy := *file
@@ -161,6 +166,21 @@ func (d *desktop) setMarkdownMode(tab *c.FileTab, v *fileView, mode string) {
 }
 
 func (d *desktop) fileEditorBody(ctx *n.Context, tab *c.FileTab, v *fileView) {
+	if isNotebook(tab.RelativePath) && tab.ViewMode != "source" {
+		d.fileNotebook(ctx, tab, v)
+		return
+	}
+	if isNotebook(tab.RelativePath) {
+		v.notebook.confirm = false
+		if !d.syncNotebookSource(v) {
+			d.theme.Skeleton(ctx).FillWidth().Height(24)
+			return
+		}
+	}
+	if isDelimitedFile(tab.RelativePath) && tab.ViewMode != "source" {
+		d.fileTablePreview(ctx, tab, v)
+		return
+	}
 	m := &v.markdown
 	mode := tab.ViewMode
 	if !isMarkdownFile(tab.RelativePath) || len(v.content) > markdownPreviewLimit {
@@ -447,6 +467,33 @@ func (d *desktop) fileMarkdownLink(tab *c.FileTab, m *fileMarkdownState, dest st
 	}
 	// The grant covers this file only. A local reference needs its own grant.
 	if tab.ExternalPath != nil {
+		if d.data == nil || d.data.Session == nil || d.data.Session.WorkspaceID != tab.WorkspaceID || !d.chatWorkspaceIsLocal(tab.WorkspaceID) {
+			return
+		}
+		base := filepath.ToSlash(*tab.ExternalPath)
+		if !strings.HasPrefix(base, "/") {
+			base = "/" + base
+		}
+		href := strings.ReplaceAll(dest, "\\", "/")
+		if runtime.GOOS == "windows" && filepath.IsAbs(dest) && filepath.VolumeName(dest) != "" && !strings.HasPrefix(href, "//") {
+			href = "file:///" + href
+		}
+		ref, err := url.Parse(href)
+		if err != nil {
+			return
+		}
+		resolved := (&url.URL{Scheme: "file", Path: base}).ResolveReference(ref)
+		if resolved.Scheme != "file" || resolved.User != nil || resolved.Host != "" && !strings.EqualFold(resolved.Host, "localhost") || strings.ContainsRune(resolved.Path, 0) {
+			return
+		}
+		name := resolved.Path
+		if runtime.GOOS == "windows" {
+			name = strings.TrimPrefix(name, "/")
+		}
+		target := filepath.FromSlash(name)
+		if filepath.IsAbs(target) {
+			d.openExternalChatFile(tab.WorkspaceID, chatPathTarget{full: target}, "")
+		}
 		return
 	}
 	target, err := markdownRelative(tab.RelativePath, dest)

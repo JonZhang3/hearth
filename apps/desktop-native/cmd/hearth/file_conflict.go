@@ -42,7 +42,7 @@ func (d *desktop) refreshFileFromDisk(tab *c.FileTab, v *fileView) {
 		read, err := d.client.ReadFile(context.Background(), workspace, relative)
 		mygo.RunOnMain(func() {
 			tab := d.latestFileTab(v.tab)
-			if d.explorer.files[id] != v || v.diskRead != generation || tab.RelativePath != relative || v.saving || tab.DirtyDraftContent != nil {
+			if d.explorer.files[id] != v || v.diskRead != generation || tab.RelativePath != relative || v.saving || v.notebook.dirty || tab.DirtyDraftContent != nil {
 				return
 			}
 			if err != nil {
@@ -58,6 +58,13 @@ func (d *desktop) refreshFileFromDisk(tab *c.FileTab, v *fileView) {
 
 // A reload is one undoable edit of the original buffer.
 func (d *desktop) replaceFileFromDisk(v *fileView, read *c.FileReadResult) {
+	if v.picture.result != read {
+		v.picture.closeView()
+	}
+	if v.pdf.result != nil && v.pdf.result != read {
+		v.closeFilePDF()
+	}
+	v.notebook.sourceStale = false
 	v.result, v.content, v.diskMissing = read, read.Content, false
 	if v.code != nil && read.Kind == "text" {
 		if v.code.Buffer.String() != read.Content {
@@ -77,7 +84,7 @@ func (d *desktop) readFileConflict(tab *c.FileTab, v *fileView, revert bool) {
 	revision := v.draftRevision
 	workspace, relative, id := tab.WorkspaceID, tab.RelativePath, tab.ID
 	go func() {
-		disk, err := d.client.ReadFile(context.Background(), workspace, relative)
+		disk, err := d.client.ReadEditorFile(context.Background(), workspace, relative, !revert)
 		mygo.RunOnMain(func() {
 			conflict.reading = false
 			defer d.window.Invalidate()
@@ -85,7 +92,7 @@ func (d *desktop) readFileConflict(tab *c.FileTab, v *fileView, revert bool) {
 			if d.explorer.files[id] != v || v.conflict != conflict || tab.RelativePath != relative || v.saving {
 				return
 			}
-			if revert && v.draftRevision != revision {
+			if revert && (v.draftRevision != revision || v.notebook.dirty) {
 				return
 			}
 			var fileError *c.RuntimeError
@@ -103,23 +110,44 @@ func (d *desktop) readFileConflict(tab *c.FileTab, v *fileView, revert bool) {
 			if revert {
 				v.conflict, v.compareOpen, v.saveFailure, v.unbasedDraft = nil, false, "", false
 				d.replaceFileFromDisk(v, disk)
+				tab.DirtyDraftContent, tab.DiskBaseline = nil, nil
+				v.restoredDraft = false
 				v.diskMissing = missing
 				d.persistFileDraft(tab, v, true)
 				return
 			}
-			language := v.code.Buffer.Language()
-			old, draft := editor.NewBuffer(disk.Content), editor.NewBuffer(v.content)
-			old.SetLanguage(language)
-			draft.SetLanguage(language)
-			v.compare = &editor.DiffState{Old: old, New: draft}
-			v.compareOpen = true
+			show := func() {
+				if v.conflict != conflict || v.tab.RelativePath != relative || d.explorer.files[id] != v {
+					return
+				}
+				language := v.code.Buffer.Language()
+				old, draft := editor.NewBuffer(disk.Content), editor.NewBuffer(v.content)
+				old.SetLanguage(language)
+				draft.SetLanguage(language)
+				v.compare = &editor.DiffState{Old: old, New: draft}
+				v.compareOpen = true
+				d.window.Invalidate()
+			}
+			if !d.awaitNotebookDraft(v, show) {
+				show()
+			}
 		})
 	}()
 }
 
 func (d *desktop) overwriteFileConflict(tab *c.FileTab, v *fileView) {
 	if conflict := v.conflict; conflict != nil && conflict.baseline != nil && !conflict.reading {
-		d.writeFile(tab, v, *conflict.baseline)
+		baseline := *conflict.baseline
+		path := tab.RelativePath
+		write := func() {
+			current := d.latestFileTab(tab)
+			if v.conflict == conflict && current.RelativePath == path {
+				d.writeFile(current, v, baseline)
+			}
+		}
+		if !d.awaitNotebookDraft(v, write) {
+			write()
+		}
 	}
 }
 

@@ -15,7 +15,7 @@ func (d *desktop) persistFileDraft(tab *c.FileTab, v *fileView, immediate ...boo
 	d.fileClose.approved = false
 	v.tab = tab
 	content := v.content
-	if v.result != nil && content == v.result.Content {
+	if v.result != nil && (v.result.Kind == "text" || tab.DirtyDraftContent == nil) && content == v.result.Content {
 		tab.DirtyDraftContent, tab.DiskBaseline = nil, nil
 	} else {
 		tab.DirtyDraftContent = &content
@@ -101,13 +101,16 @@ func (d *desktop) writeFileDraft(v *fileView) {
 }
 func (d *desktop) pendingFileDrafts() bool {
 	for _, v := range d.explorer.files {
-		if v.persisting || v.draftRevision > v.savedDraftRevision {
+		if v.notebook.dirty || v.persisting || v.draftRevision > v.savedDraftRevision {
 			return true
 		}
 	}
 	return false
 }
 func (d *desktop) flushFilesBeforeClose() bool {
+	for _, v := range d.explorer.files {
+		d.awaitNotebookDraft(v, nil)
+	}
 	if !d.pendingFileDrafts() {
 		return false
 	}
@@ -140,6 +143,8 @@ func (d *desktop) releaseClosedFileViews(previous, next *c.WorkspaceSession) {
 				d.releaseTerminalFileAccess(file)
 			}
 			if v := d.explorer.files[file.ID]; v != nil {
+				v.closeFilePDF()
+				v.picture.closeView()
 				if v.markdown.cancel != nil {
 					v.markdown.cancel()
 				}

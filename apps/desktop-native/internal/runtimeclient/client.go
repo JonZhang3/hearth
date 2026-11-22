@@ -252,7 +252,7 @@ func (c *Client) beginRequestWithReplyContext(ctx, replyCtx context.Context, met
 		_ = c.write(cancelCtx, contracts.Request{Kind: "cancel", ID: id})
 	}
 	stopCancellation := func() bool { return false }
-	if method == contracts.MarkdownImageOpenMethod || method == contracts.FilePreviewOpenMethod {
+	if contracts.RuntimeCancelable(method) {
 		stopCancellation = context.AfterFunc(ctx, sendCancellation)
 	}
 	return func(result any) error {
