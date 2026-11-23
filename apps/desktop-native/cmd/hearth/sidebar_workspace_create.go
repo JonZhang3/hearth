@@ -198,13 +198,13 @@ func (d *desktop) workspaceCreateDialog(ctx *n.Context) {
 				})
 			})
 		}
-		n.Scroll(ctx).FillWidth().MaxHeight(160).Radius(8).Border(1, t.Tokens.Color("edge")).Padding(4).Children(func() {
+		n.Scroll(ctx).FillWidth().MaxHeight(160).Radius(u.RadiusMD).Border(1, t.Tokens.Color("edge")).Padding(4).Children(func() {
 			n.Column(ctx).FillWidth().Children(func() {
 				for _, ref := range s.refs {
 					selected := ref.FullName == s.base
 					row := t.SidebarMenuButton(ctx.Key(ref.FullName), ref.Name, selected, s.busy || ref.CheckedOut, func() {
 						n.Text(ctx, ref.Name).Grow(1).MinWidth(0).SingleLine()
-						n.Text(ctx, ref.Kind).FontSize(t.UIFontSize - 2).TextColor(t.Tokens.Color("muted-foreground"))
+						n.Text(ctx, ref.Kind).FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
 						n.Box(ctx).Size(14, 14).Shrink(0).Center().AccessHidden(true).Children(func() {
 							if selected {
 								n.Icon(ctx, icons.Get("Tick02Icon", false)).Size(14, 14)

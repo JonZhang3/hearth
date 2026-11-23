@@ -218,7 +218,7 @@ func (d *desktop) settingsSkillsPage(ctx *n.Context, width float32) {
 			for _, f := range s.inventory.Failures {
 				names = append(names, f.DisplayName)
 			}
-			n.Column(ctx).FillWidth().Gap(4).Padding(12).Radius(12).Border(1, t.Tokens.Color("edge")).Role(n.RoleStatus).Children(func() {
+			n.Column(ctx).FillWidth().Gap(4).Padding(12).Radius(u.RadiusXL).Border(1, t.Tokens.Color("edge")).Role(n.RoleStatus).Children(func() {
 				n.Text(ctx, tr.SettingsSkillsPartialFailureTitle()).FontWeight(500)
 				n.Text(ctx, tr.SettingsSkillsPartialFailureDescription(strings.Join(names, ", ")))
 			})
@@ -227,7 +227,7 @@ func (d *desktop) settingsSkillsPage(ctx *n.Context, width float32) {
 	if s.loading && s.inventory == nil {
 		n.Column(ctx).FillWidth().Gap(12).Role(n.RoleStatus).Label(tr.SettingsSkillsLoading()).Children(func() {
 			for range 3 {
-				n.Box(ctx).FillWidth().Height(80).Radius(14).Background(t.Tokens.Color("well"))
+				n.Box(ctx).FillWidth().Height(80).Radius(u.RadiusXL).Background(t.Tokens.Color("well"))
 			}
 		})
 	} else if s.inventory != nil && len(groups) == 0 {
@@ -235,7 +235,7 @@ func (d *desktop) settingsSkillsPage(ctx *n.Context, width float32) {
 		if len(skills) == 0 {
 			label = tr.SettingsSkillsEmpty()
 		}
-		n.Text(ctx, label).FillWidth().Padding(20).Radius(14).Border(1, t.Tokens.Color("edge")).TextColor(t.Tokens.Color("muted-foreground")).Role(n.RoleStatus)
+		n.Text(ctx, label).FillWidth().Padding(20).Radius(u.RadiusXL).Border(1, t.Tokens.Color("edge")).TextColor(t.Tokens.Color("muted-foreground")).Role(n.RoleStatus)
 	}
 	for i, scope := range scopes {
 		list := groups[scope]
@@ -251,7 +251,7 @@ func (d *desktop) settingsSkillsPage(ctx *n.Context, width float32) {
 				n.Box(ctx).Width(12).Height(1).Shrink(0).Background(t.Tokens.Color("edge-strong")).AccessHidden(true)
 				n.Text(ctx, groupLabels[i](len(list))).FontWeight(400).FontFeatures("tnum").TextColor(titleColor).Role(n.RoleHeading).Level(2)
 			})
-			card := n.Column(ctx).FillWidth().Radius(14).Clip().Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("card"))
+			card := n.Column(ctx).FillWidth().Radius(u.RadiusXL).Clip().Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("card"))
 			t.Tokens.Elevate(card, "whisper")
 			card.Children(func() {
 				for j, skill := range list {
@@ -274,14 +274,14 @@ func (d *desktop) settingsSkillsPage(ctx *n.Context, width float32) {
 							n.Row(ctx).Grow(1).MinWidth(0).Gap(8).AlignItems(n.Center).Children(func() {
 								n.Text(ctx, skill.Name).MinWidth(0).FontWeight(400).FixedLineHeight(t.UIFontSize * 1.5).SingleLine().Role(n.RoleHeading).Level(3)
 								if !skill.Enabled {
-									n.Text(ctx, tr.SettingsSkillsDisabled()).Shrink(0).Padding(1, 8).Radius(12).Border(1, t.Tokens.Color("edge")).FontSize(t.UIFontSize * .75)
+									n.Text(ctx, tr.SettingsSkillsDisabled()).Shrink(0).Padding(1, 8).Radius(u.RadiusXL).Border(1, t.Tokens.Color("edge")).FontSize(t.UIFontSize * .75)
 								}
 							})
 							n.Text(ctx, d.skillSourceLabel(skill)).MaxWidthPercent(45).Shrink(0).TextAlign(n.End).
 								TextColor(t.Tokens.Color("muted-foreground")).SingleLine()
 						})
 						if skill.Description != "" {
-							n.Text(ctx, skill.Description).FillWidth().MaxLines(2).FontSize(t.UIFontSize - 2).FixedLineHeight(20).TextColor(t.Tokens.Color("muted-foreground"))
+							n.Text(ctx, skill.Description).FillWidth().MaxLines(2).FontSize(t.CaptionFontSize()).FixedLineHeight(20).TextColor(t.Tokens.Color("muted-foreground"))
 						}
 						d.skillProviderBadges(ctx, skill)
 					})
@@ -345,7 +345,7 @@ func (d *desktop) skillDialogs(ctx *n.Context, skills []c.DiscoveredSkill) {
 			panel.Height(max(0, min(768, height-48))).Padding(0).Gap(0).Clip()
 			n.Column(ctx).FillWidth().Shrink(0).Padding(24).Gap(20).Children(func() {
 				n.Row(ctx).FillWidth().Gap(16).AlignItems(n.Start).Children(func() {
-					n.Box(ctx).Size(44, 44).Shrink(0).Radius(12).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("sunken")).Center().Children(func() {
+					n.Box(ctx).Size(44, 44).Shrink(0).Radius(u.RadiusXL).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("sunken")).Center().Children(func() {
 						n.Icon(ctx, icons.Get("BookOpen02Icon", false)).Size(20, 20)
 					})
 					n.Column(ctx).Grow(1).MinWidth(0).Gap(8).Children(func() {

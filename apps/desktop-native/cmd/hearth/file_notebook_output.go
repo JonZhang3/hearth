@@ -170,7 +170,7 @@ func (d *desktop) notebookOutputs(ctx *n.Context, cell core.NotebookCell) {
 					if output.diagnostic {
 						color = t.Tokens.Color("destructive")
 					}
-					n.Text(ctx, output.label).Font(t.CodeFont).FontSize(t.UIFontSize - 2).TextColor(color).SingleLine().MaxWidth(140)
+					n.Text(ctx, output.label).Font(t.CodeFont).FontSize(t.CaptionFontSize()).TextColor(color).SingleLine().MaxWidth(140)
 				}
 				n.Column(ctx).Grow(1).MinWidth(0).Children(func() {
 					if output.image != nil {

@@ -207,7 +207,7 @@ func (d *desktop) explorerToggle(ctx *n.Context, budget float32, session *c.Work
 	}
 	if project := d.projectForWorkspace(session.WorkspaceID); project != nil {
 		actions = append([]toolbarAction{{
-			ContextMenuAction: u.ContextMenuAction{ID: "project-commands", Label: tr.ScriptsTitle(), Icon: "ComputerTerminal01Icon"},
+			ContextMenuAction: u.ContextMenuAction{ID: "project-commands", Label: tr.ScriptsTitle(), Icon: "PlayIcon"},
 			run:               func() { d.openProjectCommands(*project, session.WorkspaceID) },
 		}}, actions...)
 	}
@@ -277,7 +277,7 @@ func (d *desktop) explorerToggle(ctx *n.Context, budget float32, session *c.Work
 				Children: func() { n.Icon(control, icons.Get(action.Icon, false)).Size(16, 16).AccessHidden(true) },
 			}).Width(buttonWidth)
 			if action.Checked == nil {
-				button.Radius(10)
+				button.Radius(u.RadiusLG)
 			}
 			if action.ID == "details" {
 				button.Expanded(selected)
@@ -313,7 +313,7 @@ func (d *desktop) explorerToggle(ctx *n.Context, budget float32, session *c.Work
 			button := t.Button(control, u.ButtonOptions{
 				Label: label, Variant: u.ButtonGhost, Size: "icon-sm", Popup: n.PopupMenu, Expanded: menu.Open,
 				Children: func() { n.Icon(control, icons.Get("MoreHorizontalIcon", false)).Size(16, 16).AccessHidden(true) },
-			}).Width(buttonWidth).Radius(8)
+			}).Width(buttonWidth).Radius(u.RadiusLG)
 			if focus == "more" {
 				button.Focus()
 			}

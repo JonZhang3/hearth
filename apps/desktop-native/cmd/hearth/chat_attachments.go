@@ -167,7 +167,7 @@ func (d *desktop) renderChatAttachments(ctx *n.Context, view *chatView, thread s
 		}
 		for _, name := range names {
 			t := d.theme
-			n.Row(ctx.Key(name)).Height(48).MaxWidth(256).Radius(10).Padding(0, 10).Gap(8).AlignItems(n.Center).
+			n.Row(ctx.Key(name)).Height(48).MaxWidth(256).Radius(u.RadiusLG).Padding(0, 10).Gap(8).AlignItems(n.Center).
 				Background(t.Tokens.Color("well")).Border(1, t.Tokens.Color("edge")).Children(func() {
 				fileicons.Draw(ctx, name, t.Tokens.Dark).Size(16, 16).Shrink(0)
 				n.Text(ctx, name).SingleLine()
@@ -199,7 +199,7 @@ func (d *desktop) renderChatAttachments(ctx *n.Context, view *chatView, thread s
 func (d *desktop) chatAnnotationAttachment(ctx *n.Context, view *chatView, thread string, item c.ChatFileContext, images []c.ChatAttachment, draft, editable bool) {
 	t, tr := d.theme, d.tr
 	a := item.BrowserAnnotation
-	card := n.Row(ctx).Gap(8).Padding(8).AlignItems(n.Center).MaxWidth(364).Radius(10).
+	card := n.Row(ctx).Gap(8).Padding(8).AlignItems(n.Center).MaxWidth(364).Radius(u.RadiusLG).
 		Background(t.Tokens.Color("well")).Border(1, t.Tokens.Color("edge"))
 	type editorState struct {
 		open    bool
@@ -217,7 +217,8 @@ func (d *desktop) chatAnnotationAttachment(ctx *n.Context, view *chatView, threa
 		n.Column(ctx).Gap(2).MinWidth(0).Children(func() {
 			n.Text(ctx, a.TargetLabel).Font(t.UIMonospaceFont).SingleLine()
 			if a.Comment != "" {
-				n.Text(ctx, a.Comment).SingleLine().TextColor(t.Tokens.Color("muted-foreground")).Tooltip(a.Comment)
+				comment := n.Text(ctx, a.Comment).SingleLine().TextColor(t.Tokens.Color("muted-foreground"))
+				t.TooltipIfTruncated(ctx, comment, comment, a.Comment)
 			}
 		})
 		if editable {
@@ -284,7 +285,7 @@ func (d *desktop) updateChatAnnotation(view *chatView, editing bool, id, comment
 func (d *desktop) chatAttachmentFile(ctx *n.Context, view *chatView, item c.ChatAttachment, draft, editable bool) {
 	t := d.theme
 	card := n.Row(ctx).Height(48).MaxWidth(288).Shrink(0).PaddingX(12).Gap(8).AlignItems(n.Center).
-		Radius(10).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("sunken")).Tooltip(item.Name)
+		Radius(u.RadiusLG).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("sunken"))
 	iconSize := float32(16)
 	if draft {
 		w, _ := ctx.Size()
@@ -293,12 +294,13 @@ func (d *desktop) chatAttachmentFile(ctx *n.Context, view *chatView, item c.Chat
 	}
 	card.Children(func() {
 		fileicons.Draw(ctx, item.Name, t.Tokens.Dark).Size(iconSize, iconSize)
-		label := n.Column(ctx).Gap(4).MinWidth(0).FontSize(t.UIFontSize - 2)
+		label := n.Column(ctx).Gap(4).MinWidth(0).FontSize(t.CaptionFontSize())
 		if draft {
 			label.Grow(1)
 		}
 		label.Children(func() {
-			n.Text(ctx, item.Name).SingleLine()
+			// Name the file in a tooltip only while the card cuts it off.
+			t.TooltipIfTruncated(ctx, card, n.Text(ctx, item.Name).SingleLine(), item.Name)
 			n.Text(ctx, chatAttachmentType(item)).SingleLine().FixedLineHeight(t.UIFontSize - 2).TextColor(t.Tokens.Color("muted-foreground"))
 		})
 		if editable {
@@ -310,9 +312,9 @@ func (d *desktop) chatAttachmentFile(ctx *n.Context, view *chatView, item c.Chat
 func (d *desktop) chatAttachmentContext(ctx *n.Context, view *chatView, item c.ChatFileContext, draft, editable bool) {
 	t := d.theme
 	card := n.Row(ctx).Height(48).MaxWidth(288).Shrink(0).PaddingX(12).Gap(8).AlignItems(n.Center).
-		Radius(10).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("sunken")).Tooltip(item.Label)
+		Radius(u.RadiusLG).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("sunken"))
 	if draft {
-		card.Height(28).Radius(999).Gap(4).Padding(0, 4, 0, 10)
+		card.Height(28).Radius(u.RadiusFull).Gap(4).Padding(0, 4, 0, 10)
 	}
 	card.Children(func() {
 		if !draft {
@@ -325,7 +327,7 @@ func (d *desktop) chatAttachmentContext(ctx *n.Context, view *chatView, item c.C
 				n.Icon(ctx, icons.Get("Attachment01Icon", false)).Size(16, 16).Shrink(0)
 			}
 		}
-		n.Text(ctx, item.Label).MinWidth(0).SingleLine().FontSize(t.UIFontSize - 2)
+		t.TooltipIfTruncated(ctx, card, n.Text(ctx, item.Label).MinWidth(0).SingleLine().FontSize(t.CaptionFontSize()), item.Label)
 		if editable {
 			d.chatAttachmentRemove(ctx, view, card, "contexts", item.ID, item.Label)
 		}
@@ -340,7 +342,7 @@ func (d *desktop) chatAttachmentRemove(ctx *n.Context, view *chatView, card n.El
 	}
 	button := t.Button(ctx, u.ButtonOptions{Label: d.tr.ChatComposerRemove() + " " + name, Variant: variant, Size: "icon-xs", Children: func() {
 		n.Icon(ctx, icons.Get("Cancel01Icon", false)).Size(12, 12)
-	}}).Radius(999).Shrink(0)
+	}}).Radius(u.RadiusFull).Shrink(0)
 	if key != "contexts" {
 		target := float32(0)
 		if card.Hovered() || card.FocusWithin() {
@@ -449,11 +451,11 @@ func (d *desktop) chatAttachmentImage(ctx *n.Context, view *chatView, thread str
 		card.Size(width, 64)
 	}
 	card.Children(func() {
-		frame := t.ButtonBase(ctx, state.image == nil).Label(item.Name).Tooltip(item.Name).DimDisabled(false).
-			Fill().Center().Radius(10).Clip().Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("well"))
+		frame := t.ButtonBase(ctx, state.image == nil).Label(item.Name).DimDisabled(false).
+			Fill().Center().Radius(u.RadiusLG).Clip().Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("well"))
 		frame.Children(func() {
 			if state.image == nil {
-				n.Text(ctx, item.Name).MaxWidthPercent(100).SingleLine().PaddingX(4).FontSize(t.UIFontSize - 2).TextColor(t.Tokens.Color("muted-foreground"))
+				n.Text(ctx, item.Name).MaxWidthPercent(100).SingleLine().PaddingX(4).FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
 			} else {
 				fit := n.Cover
 				if draft {
@@ -462,6 +464,11 @@ func (d *desktop) chatAttachmentImage(ctx *n.Context, view *chatView, thread str
 				n.Image(ctx, state.image).Fill().Fit(fit).AccessHidden(true)
 			}
 		})
+		// Until the image loads the frame shows the name itself; only the
+		// picture needs a tooltip to name it.
+		if state.image != nil {
+			t.Tooltip(ctx, frame, item.Name)
+		}
 		if frame.Clicked() && state.image != nil {
 			preview := &view.attachmentPreview
 			preview.open, preview.thread, preview.item, preview.image = true, thread, item, state.image
@@ -543,12 +550,12 @@ func (d *desktop) chatAttachmentLightbox(ctx *n.Context, view *chatView) {
 			return false
 		})
 		stage.Children(func() {
-			n.Image(ctx, p.image).Size(w, h).Shrink(0).Radius(10).Translate(p.x, p.y).Scale(p.zoom, p.zoom).AccessHidden(true)
+			n.Image(ctx, p.image).Size(w, h).Shrink(0).Radius(u.RadiusLG).Translate(p.x, p.y).Scale(p.zoom, p.zoom).AccessHidden(true)
 		})
 		iconButton := func(label, icon string, disabled bool) n.Element {
 			return t.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "icon", Disabled: disabled, Children: func() {
 				n.Icon(ctx, icons.Get(icon, false)).Size(16, 16)
-			}}).Radius(999).TextColor(n.Hex("#171717"))
+			}}).Radius(u.RadiusFull).TextColor(n.Hex("#171717"))
 		}
 		n.Row(ctx).Absolute().Top(16).Right(16).Gap(8).Children(func() {
 			if iconButton(tr.ChatImagePreviewDownload(), "Download01Icon", false).Background(n.Hex("#fafafa")).Clicked() {
@@ -559,14 +566,14 @@ func (d *desktop) chatAttachmentLightbox(ctx *n.Context, view *chatView) {
 				p.open = false
 			}
 		})
-		n.Row(ctx).Absolute().Bottom(24).LeftPercent(50).TranslatePercent(-50, 0).Padding(4).Gap(4).Radius(999).Background(n.Hex("#fafafa")).Children(func() {
+		n.Row(ctx).Absolute().Bottom(24).LeftPercent(50).TranslatePercent(-50, 0).Padding(4).Gap(4).Radius(u.RadiusFull).Background(n.Hex("#fafafa")).Children(func() {
 			if iconButton(tr.BrowserZoomOut(), "ZoomOutAreaIcon", p.zoom <= .25).Clicked() {
 				adjust(.8, 0, 0)
 			}
 			percentage := fmt.Sprintf("%.0f%%", math.Round(float64(p.zoom)*100))
 			if t.Button(ctx, u.ButtonOptions{Label: tr.BrowserResetZoom() + " " + percentage, Variant: u.ButtonGhost, Children: func() {
 				n.Text(ctx, percentage).FontFeatures("tnum")
-			}}).MinWidth(64).Radius(999).TextColor(n.Hex("#171717")).Clicked() {
+			}}).MinWidth(64).Radius(u.RadiusFull).TextColor(n.Hex("#171717")).Clicked() {
 				p.zoom, p.x, p.y = 1, 0, 0
 			}
 			if iconButton(tr.BrowserZoomIn(), "ZoomInAreaIcon", p.zoom >= 8).Clicked() {

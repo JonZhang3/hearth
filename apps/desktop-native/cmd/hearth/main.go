@@ -665,7 +665,7 @@ func (d *desktop) sidebar(ctx *n.Context) {
 				if t.Button(ctx, u.ButtonOptions{Label: tr.NavigationSettings(), Variant: u.ButtonGhost, Children: func() {
 					n.Icon(ctx, icons.Get("Settings02Icon", false)).Size(16, 16)
 					n.Text(ctx, tr.NavigationSettings())
-				}}).Grow(1).MinWidth(0).Radius(8).FontWeight(400).Justify(n.Start).Clicked() {
+				}}).Grow(1).MinWidth(0).Radius(u.RadiusMD).FontWeight(400).Justify(n.Start).Clicked() {
 					d.showSettings(ctx)
 				}
 				d.applicationUpdateButton(ctx)
@@ -760,7 +760,7 @@ func (d *desktop) workspaceContent(ctx *n.Context) {
 			trigger := d.theme.Button(ctx, u.ButtonOptions{Label: d.tr.WorkspaceCreateResource(), Variant: u.ButtonGhost, Size: "icon-sm", Children: func() { n.Icon(ctx, icons.Get("Add01Icon", false)).Size(16, 16) }})
 			d.createResourceMenu(ctx, trigger, session)
 		},
-		StyleRoot: func(e n.Element) { e.Radius(18) },
+		StyleRoot: func(e n.Element) { e.Radius(u.Radius2XL) },
 		EmptyContent: func(ctx *n.Context) {
 			d.theme.WorkspaceEmpty(ctx, &d.logo, u.WorkspaceEmptyOptions{Translate: d.tr, OnAddProject: d.openProject, ShowWorkspaceActions: true, OnCreateChat: d.createChat, WorkspaceTitle: func() { d.workspaceTitle(ctx) }})
 		},
@@ -890,7 +890,7 @@ func (d *desktop) workspaceResourceTab(workspace string, tab c.WorkspaceTab) u.M
 		item.Content = func(ctx *n.Context) { d.browserContent(ctx, browser) }
 		item.Icon = func(ctx *n.Context) {
 			if page := d.browser.pages[browserKey{browser.WorkspaceID, browser.ID}]; page != nil && page.icon != nil {
-				n.Image(ctx, page.icon).Size(16, 16).Radius(4)
+				n.Image(ctx, page.icon).Size(16, 16).Radius(u.RadiusXS)
 			} else {
 				n.Icon(ctx, icons.Get("Globe02Icon", false)).Size(16, 16)
 			}

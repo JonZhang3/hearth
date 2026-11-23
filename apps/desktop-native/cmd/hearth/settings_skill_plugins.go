@@ -62,7 +62,7 @@ func (d *desktop) settingsSkillPluginsPage(ctx *n.Context) {
 		if entry.DisplayName != nil {
 			name = *entry.DisplayName
 		}
-		row := n.Row(ctx.Key(entry.ID)).FillWidth().Padding(14, 20).Gap(12).Radius(14).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("card")).Label(name)
+		row := n.Row(ctx.Key(entry.ID)).FillWidth().Padding(14, 20).Gap(12).Radius(u.RadiusXL).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("card")).Label(name)
 		if d.settings.reveal == "plugin-"+entry.ID {
 			row.Focus().ScrollIntoView(n.ScrollIntoViewOptions{Block: n.ScrollCenter})
 			d.settings.reveal = ""

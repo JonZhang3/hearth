@@ -613,7 +613,7 @@ func (d *desktop) renderFileExplorer(ctx *n.Context, v *explorerView) {
 					}
 				}
 			}
-			n.Text(ctx, name).Grow(1).MinWidth(0).SingleLine().FontSize(t.UIFontSize - 2).FontWeight(500)
+			n.Text(ctx, name).Grow(1).MinWidth(0).SingleLine().FontSize(t.CaptionFontSize()).FontWeight(500)
 			for _, action := range []struct{ id, label, icon string }{{"file", tr.FileExplorerNewFile(), "FileAddIcon"}, {"directory", tr.FileExplorerNewFolder(), "FolderAddIcon"}, {"collapse", tr.FileExplorerCollapseAll(), "UnfoldLessIcon"}} {
 				if t.Button(ctx, u.ButtonOptions{Label: action.label, Variant: u.ButtonGhost, Size: "icon-sm", Children: func() { n.Icon(ctx, icons.Get(action.icon, false)).Size(16, 16) }}).Clicked() {
 					if action.id == "collapse" {
@@ -674,7 +674,7 @@ func (d *desktop) renderFileExplorer(ctx *n.Context, v *explorerView) {
 			if row.Entry.Kind == "directory" || row.Create && v.edit != nil && v.edit.kind == "directory" {
 				padding = 10
 			}
-			e := n.Row(rc).Key(row.Key).Height(32).FillWidth().Padding(4, 10, 4, padding).Gap(4).Radius(10).AlignItems(n.Center)
+			e := n.Row(rc).Key(row.Key).Height(32).FillWidth().Padding(4, 10, 4, padding).Gap(4).Radius(u.RadiusLG).AlignItems(n.Center)
 
 			fill := t.Tokens.Color("background")
 			if e.Hovered() || v.selected == r.Index {
@@ -734,7 +734,7 @@ func (d *desktop) renderFileExplorer(ctx *n.Context, v *explorerView) {
 						if dec.Area == "untracked" {
 							label = "U"
 						}
-						n.Text(rc, label).Width(16).SingleLine().TextColor(color).FontSize(t.UIFontSize - 2).FontFeatures("tnum")
+						n.Text(rc, label).Width(16).SingleLine().TextColor(color).FontSize(t.CaptionFontSize()).FontFeatures("tnum")
 					}
 				}
 			})

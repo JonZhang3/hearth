@@ -75,13 +75,13 @@ func (d *desktop) sshSettingsPage(ctx *n.Context) {
 				s.profile.edit(c.SSHTarget{SSHTargetFields: c.SSHTargetFields{Port: 22}})
 			}
 		})
-		panel := n.Column(ctx).FillWidth().Radius(14).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("card"))
+		panel := n.Column(ctx).FillWidth().Radius(u.RadiusXL).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("card"))
 		t.Tokens.Elevate(panel, "whisper")
 		panel.Children(func() {
 			if len(s.targets) == 0 && !s.busy {
 				n.Column(ctx).Padding(14, 20).Gap(4).Children(func() {
 					n.Text(ctx, tr.SshEmpty()).Role(n.RoleHeading).Level(3)
-					n.Text(ctx, tr.SshEmptyDescription()).Wrap().FontSize(t.UIFontSize - 2).FixedLineHeight(20).TextColor(t.Tokens.Color("muted-foreground"))
+					n.Text(ctx, tr.SshEmptyDescription()).Wrap().FontSize(t.CaptionFontSize()).FixedLineHeight(20).TextColor(t.Tokens.Color("muted-foreground"))
 				})
 			}
 			for i, target := range s.targets {
@@ -163,7 +163,7 @@ func (d *desktop) sshSettingsRow(ctx *n.Context, target c.SSHTarget) {
 			if state.Error != nil {
 				desc = tr.UserError(&c.RuntimeError{Code: state.Error.Code, Message: state.Error.Message}, "userErrors.ssh")
 			}
-			n.Text(ctx, desc).Wrap().FontSize(t.UIFontSize - 2).FixedLineHeight(20).TextColor(t.Tokens.Color("muted-foreground"))
+			n.Text(ctx, desc).Wrap().FontSize(t.CaptionFontSize()).FixedLineHeight(20).TextColor(t.Tokens.Color("muted-foreground"))
 		})
 		n.Row(ctx).Wrap().Shrink(0).Gap(4).Justify(n.End).AlignItems(n.Center).Children(func() {
 			color := map[string]string{"connected": "success", "connecting": "warning-foreground", "error": "destructive"}[state.Status]

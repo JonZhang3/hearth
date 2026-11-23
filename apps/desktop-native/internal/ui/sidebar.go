@@ -6,7 +6,7 @@ import native "github.com/egoist/mygo/ui"
 // rectangular selection surface rather than the standalone Button capsule.
 func (t *Theme) SidebarMenuButton(c *native.Context, label string, selected, disabled bool, children func()) native.Element {
 	e := t.ButtonBase(c, disabled).Label(label).DimDisabled(false).
-		FillWidth().Height(32).Padding(8).Gap(8).Radius(10).FontSize(t.UIFontSize).
+		FillWidth().Height(32).Padding(8).Gap(8).Radius(RadiusLG).FontSize(t.UIFontSize).
 		FontWeight(400).AlignItems(native.Center).Justify(native.Start)
 	background, foreground := native.Transparent, t.Tokens.Color("sidebar-foreground")
 	if e.Hovered() && !disabled {
@@ -32,6 +32,6 @@ func (t *Theme) SidebarMenuButton(c *native.Context, label string, selected, dis
 
 func (t *Theme) SidebarGroupLabel(c *native.Context, label string) native.Element {
 	return native.Row(c).FillWidth().Height(32).PaddingX(8).AlignItems(native.Center).
-		FontSize(t.UIFontSize - 2).FontWeight(500).TextColor(t.Tokens.Color("faint-foreground")).
+		FontSize(t.CaptionFontSize()).FontWeight(500).TextColor(t.Tokens.Color("faint-foreground")).
 		Children(func() { native.Text(c, label) })
 }

@@ -100,7 +100,7 @@ func (d *desktop) sourceHistorySearch(ctx *n.Context, s *sourceWorkspace) {
 						if slices.Contains(r.historyAuthors, author.Email) {
 							n.Icon(ctx, icons.Get("Tick02Icon", false)).Size(14, 14)
 						} else {
-							n.Box(ctx).Size(14, 14).Radius(3).Border(1, t.Tokens.Color("edge"))
+							n.Box(ctx).Size(14, 14).Radius(u.RadiusXS).Border(1, t.Tokens.Color("edge"))
 						}
 						n.Text(ctx, author.Name).Grow(1).MinWidth(0).SingleLine()
 						n.Text(ctx, author.Email).MaxWidth(144).SingleLine().TextColor(t.Tokens.Color("muted-foreground"))

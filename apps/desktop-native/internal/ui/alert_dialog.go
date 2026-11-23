@@ -66,7 +66,7 @@ func (t *Theme) AlertDialogHeader(ctx *n.Context, o AlertDialogOptions, media fu
 	return root
 }
 func (t *Theme) AlertDialogMedia(ctx *n.Context) n.Element {
-	return n.Box(ctx).Size(40, 40).Shrink(0).Radius(10).Margin(0, 0, 8, 0).Background(t.Tokens.Color("sunken")).Center()
+	return n.Box(ctx).Size(40, 40).Shrink(0).Radius(RadiusLG).Margin(0, 0, 8, 0).Background(t.Tokens.Color("sunken")).Center()
 }
 func (t *Theme) AlertDialogTitle(ctx *n.Context, text string) n.Element {
 	return t.DialogTitle(ctx, text).FillWidth().FixedLineHeight(t.UIFontSize + 10)

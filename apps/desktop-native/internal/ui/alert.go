@@ -28,7 +28,7 @@ func (t *Theme) Alert(ctx *n.Context, o AlertOptions) n.Element {
 		edge = t.Tokens.Color("warning").Alpha(.4)
 		foreground = t.Tokens.Color("warning-foreground")
 	}
-	root := n.Row(ctx).FillWidth().MinWidth(0).Padding(8, 10).Gap(8).AlignItems(n.Start).Radius(14).Border(1, edge).Background(fill).TextColor(foreground).FontSize(t.UIFontSize).FixedLineHeight(t.UIFontSize + 6).Role(n.RoleAlert)
+	root := n.Row(ctx).FillWidth().MinWidth(0).Padding(8, 10).Gap(8).AlignItems(n.Start).Radius(RadiusXL).Border(1, edge).Background(fill).TextColor(foreground).FontSize(t.UIFontSize).FixedLineHeight(t.UIFontSize + 6).Role(n.RoleAlert)
 	root.Children(func() {
 		if o.Icon != nil {
 			n.Box(ctx).Size(16, 16).Shrink(0).Translate(0, 2).Children(o.Icon)

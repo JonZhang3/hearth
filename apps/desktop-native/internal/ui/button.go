@@ -207,15 +207,37 @@ func (t *Theme) Button(c *native.Context, o ButtonOptions) native.Element {
 	if variant == ButtonDestructive || variant == ButtonDestructiveGhost {
 		e.FocusRingColor(p.Color("destructive").Alpha(.45))
 	}
+	var label native.Element
 	e.Children(func() {
 		if o.Children != nil {
 			o.Children()
 			return
 		}
-		label := native.Text(c, o.Label).MaxLines(1)
+		label = native.Text(c, o.Label).MaxLines(1)
 		if variant == ButtonLink && hover {
 			label.Underline().UnderlineOffset(4)
 		}
 	})
+	// Children may draw anything; a compound button names its visible text
+	// with ShowsLabel. Reset each build so an icon-only frame forgets it.
+	t.ShowsLabel(e, label, o.Label)
 	return e
+}
+
+// visibleLabel is the text a control shows in this build, so a tooltip
+// that would only repeat it can be left out.
+type visibleLabel struct {
+	text    string
+	element native.Element
+}
+
+// ShowsLabel tells the control's tooltips that text, drawn by element, is
+// visible on it. A Tooltip whose label is that text then shows only while
+// element is cut short. Call it every build, after the control's children.
+func (t *Theme) ShowsLabel(control, element native.Element, text string) {
+	v := native.Local(control, "visible-label", func() visibleLabel { return visibleLabel{} })
+	if element == (native.Element{}) {
+		text = ""
+	}
+	*v = visibleLabel{text: text, element: element}
 }

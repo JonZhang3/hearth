@@ -16,7 +16,7 @@ type FieldOptions struct {
 // Input is the native counterpart of the single-line text Input. Its bound value
 // and stable element position preserve IME composition, selection and undo state.
 func (t *Theme) Input(c *native.Context, value *string, o FieldOptions) native.Element {
-	e := native.TextInputBase(c, value).Height(32).WidthPercent(100).MinWidth(0).Padding(4, 12).Radius(999)
+	e := native.TextInputBase(c, value).Height(32).WidthPercent(100).MinWidth(0).Padding(4, 12).Radius(RadiusFull)
 	t.field(c, e, o, 999)
 	return e
 }
@@ -25,7 +25,7 @@ func (t *Theme) Input(c *native.Context, value *string, o FieldOptions) native.E
 func (t *Theme) Textarea(c *native.Context, value *string, o FieldOptions) native.Element {
 	// MyGo treats a zero maximum as unwrapped paragraph height. Use its largest
 	// bound so field-sizing:content also grows for soft-wrapped paragraphs.
-	e := native.TextAreaBase(c, value).MinHeight(64).WidthPercent(100).Padding(8, 12).Radius(14).Lines(1, math.MaxInt)
+	e := native.TextAreaBase(c, value).MinHeight(64).WidthPercent(100).Padding(8, 12).Radius(RadiusXL).Lines(1, math.MaxInt)
 	t.field(c, e, o, 14)
 	return e
 }
@@ -109,7 +109,7 @@ func (t *Theme) Separator(c *native.Context, vertical, decorative bool) native.E
 // Progress retains an absent value as indeterminate accessibility state. The source
 // draws that state with an empty fill, rather than inventing a looping animation.
 func (t *Theme) Progress(c *native.Context, value *float64, label string) native.Element {
-	e := native.Box(c).Height(6).WidthPercent(100).Radius(999).Clip().Background(t.Tokens.Color("state-selected")).Role(native.RoleProgress).Label(label)
+	e := native.Box(c).Height(6).WidthPercent(100).Radius(RadiusFull).Clip().Background(t.Tokens.Color("state-selected")).Role(native.RoleProgress).Label(label)
 	amount := float32(0)
 	if value != nil {
 		amount = float32(*value)

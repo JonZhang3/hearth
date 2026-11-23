@@ -39,7 +39,7 @@ func (d *desktop) fileFindBar(ctx *n.Context, bar n.Element, f *editor.FindBar, 
 	const actionsWidth = 180
 	wide := width >= 360
 	inlineOptions := width >= 220
-	bar.Width(width).Padding(6).Background(t.Tokens.Color("popover")).Border(1, t.Tokens.Color("edge")).Radius(10)
+	bar.Width(width).Padding(6).Background(t.Tokens.Color("popover")).Border(1, t.Tokens.Color("edge")).Radius(u.RadiusLG)
 	t.Tokens.Elevate(bar, "overlay")
 	button := func(key, label, glyph, icon string, checked *bool, disabled bool) bool {
 		opt := u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "icon-xs", Disabled: disabled, Children: func() {
@@ -75,7 +75,7 @@ func (d *desktop) fileFindBar(ctx *n.Context, bar n.Element, f *editor.FindBar, 
 	}
 	statusText := func() n.Element {
 		return n.Text(ctx.Key("status"), status).MinWidth(0).MaxLines(1).Ellipsis("…").
-			FontSize(t.UIFontSize - 1).FontFeatures("tnum").
+			FontSize(t.SmallFontSize()).FontFeatures("tnum").
 			TextColor(t.Tokens.Color("muted-foreground")).Role(n.RoleStatus)
 	}
 	preserveCase := func() {

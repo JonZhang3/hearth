@@ -204,7 +204,7 @@ func (d *desktop) archiveProject(ctx *n.Context, group []c.ArchivedChat) {
 		for _, rows := range archiveGroups(group, archiveProviderKey) {
 			identity := rows[0]
 			key := archiveProviderKey(identity)
-			n.Column(ctx.Key(key)).FillWidth().PaddingX(16).Radius(10).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("card")).Children(func() {
+			n.Column(ctx.Key(key)).FillWidth().PaddingX(16).Radius(u.RadiusLG).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("card")).Children(func() {
 				n.Row(ctx).FillWidth().PaddingY(8).Gap(8).AlignItems(n.Center).Children(func() {
 					d.archiveProviderIcon(ctx, identity.ProviderKind)
 					n.Text(ctx, d.archiveProviderName(identity)).Grow(1).MinWidth(0).SingleLine().Role(n.RoleHeading).Level(3).TextColor(t.Tokens.Color("muted-foreground"))
@@ -252,7 +252,7 @@ func (d *desktop) archiveChatRow(ctx *n.Context, row c.ArchivedChat) {
 						intl.FormatDate(tr.Locale, stamp.Local(), intl.DateOptions{Skeleton: "jms"})
 				}
 			}
-			n.Text(ctx, row.WorkspaceName+" · "+date).FillWidth().FontSize(t.UIFontSize - 2).FontFeatures("tnum").TextColor(t.Tokens.Color("muted-foreground"))
+			n.Text(ctx, row.WorkspaceName+" · "+date).FillWidth().FontSize(t.CaptionFontSize()).FontFeatures("tnum").TextColor(t.Tokens.Color("muted-foreground"))
 		})
 		if t.Button(ctx, u.ButtonOptions{Label: tr.SettingsArchiveDeleteOne(), Variant: u.ButtonGhost, Size: "icon", Disabled: s.pending[row.Thread.ID], Children: func() {
 			n.Icon(ctx, icons.Get("Delete02Icon", false)).Size(14, 14)

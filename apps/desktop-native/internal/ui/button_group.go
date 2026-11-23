@@ -28,7 +28,7 @@ func (t *Theme) buttonGroup(ctx *n.Context, label string, vertical, split bool, 
 		root.Column()
 	}
 	if split {
-		root.Radius(10)
+		root.Radius(RadiusLG)
 	}
 	root.Children(func() {
 		group := &ButtonGroupContent{ctx: ctx, theme: t, vertical: vertical, split: split}
@@ -89,7 +89,7 @@ func (g *ButtonGroupContent) Button(o ButtonOptions) n.Element {
 	return g.Item(g.theme.Button(g.ctx, o), o.Expanded, radius)
 }
 func (t *Theme) ButtonGroupText(ctx *n.Context, text string) n.Element {
-	return n.Row(ctx).Gap(8).PaddingX(10).Radius(10).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("muted")).FontSize(t.UIFontSize).FontWeight(500).AlignItems(n.Center).Children(func() { n.Text(ctx, text) })
+	return n.Row(ctx).Gap(8).PaddingX(10).Radius(RadiusLG).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("muted")).FontSize(t.UIFontSize).FontWeight(500).AlignItems(n.Center).Children(func() { n.Text(ctx, text) })
 }
 func (t *Theme) ButtonGroupSeparator(ctx *n.Context, vertical bool) n.Element {
 	e := t.Separator(ctx, vertical, true).Background(t.Tokens.Color("input"))
@@ -107,7 +107,7 @@ func (t *Theme) SplitButtonGroup(ctx *n.Context, label string, content func(*But
 }
 func (t *Theme) SplitButton(ctx *n.Context, o ButtonOptions) n.Element {
 	o.Variant = ButtonGhost
-	e := t.Button(ctx, o).Radius(10).FocusRingOffset(-2)
+	e := t.Button(ctx, o).Radius(RadiusLG).FocusRingOffset(-2)
 	if e.FocusVisible() || o.Expanded {
 		e.Background(t.Tokens.Color("state-hover"))
 	}

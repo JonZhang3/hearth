@@ -220,14 +220,14 @@ func (t *Theme) SegmentedSlider(ctx *n.Context, state *SegmentedSliderState, ste
 		})
 		if boost && !auto {
 			p := sliderSweep(now.Sub(state.started).Seconds(), .7, reduce)
-			glow := n.Box(ctx).Absolute().Left(center-thumbRadius).Top(0).Size(thumbSize, thumbSize).Radius(999).
+			glow := n.Box(ctx).Absolute().Left(center-thumbRadius).Top(0).Size(thumbSize, thumbSize).Radius(RadiusFull).
 				IgnoreInput(true).AccessHidden(true).Opacity(.55+.45*p).Scale(1+.18*p, 1+.18*p)
 			t.Tokens.Elevate(glow, "glow-fast")
 			if !reduce {
 				ctx.AnimationFrame()
 			}
 		}
-		knob := n.Box(ctx).Absolute().Left(center-thumbRadius).Top(0).Size(thumbSize, thumbSize).Radius(999).
+		knob := n.Box(ctx).Absolute().Left(center-thumbRadius).Top(0).Size(thumbSize, thumbSize).Radius(RadiusFull).
 			Background(white).IgnoreInput(true).AccessHidden(true).AlignItems(n.Center).Justify(n.Center)
 		knob.FocusRing(slider.FocusVisible()).FocusRingOffset(2).FocusRingColor(t.Tokens.Color("ring").Alpha(.7))
 		if auto {

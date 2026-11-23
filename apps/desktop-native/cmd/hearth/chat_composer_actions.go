@@ -70,8 +70,8 @@ func (d *desktop) chatUsageDetails(ctx *n.Context, usage composerUsage) {
 			track = "muted"
 		}
 		n.Box(ctx).Role(n.RoleProgress).Label(tr.ChatComposerContext()).Range(0, 100, math.Round(bounded)).
-			FillWidth().Height(6).Radius(999).Clip().Background(t.Tokens.Color(track)).Children(func() {
-			n.Box(ctx).WidthPercent(float32(bounded)).FillHeight().Radius(999).Background(t.Tokens.Color("context-fill"))
+			FillWidth().Height(6).Radius(u.RadiusFull).Clip().Background(t.Tokens.Color(track)).Children(func() {
+			n.Box(ctx).WidthPercent(float32(bounded)).FillHeight().Radius(u.RadiusFull).Background(t.Tokens.Color("context-fill"))
 		})
 	}
 	if usage.TotalProcessedTokens != nil {
@@ -109,13 +109,13 @@ func (d *desktop) chatContextMeter(ctx *n.Context, view *chatView, interactive b
 	if trigger.Clicked() {
 		state.usageOpen = !state.usageOpen
 	}
-	t.HoverCard(ctx, &state.usagePopup, trigger, &state.usageOpen, u.HoverCardOptions{Width: 320, Radius: 16, Side: u.SheetTop, KeepAnchorFocus: true, OpenDelay: time.Nanosecond, CloseDelay: 150 * time.Millisecond, Label: tr.ChatComposerContext(), Suppressed: !interactive}, func(panel n.Element) {
+	t.HoverCard(ctx, &state.usagePopup, trigger, &state.usageOpen, u.HoverCardOptions{Width: 320, Radius: u.Radius2XL, Side: u.SheetTop, KeepAnchorFocus: true, OpenDelay: time.Nanosecond, CloseDelay: 150 * time.Millisecond, Label: tr.ChatComposerContext(), Suppressed: !interactive}, func(panel n.Element) {
 		panel.Padding(16).AttachTo(trigger, n.AnchorTopEnd, n.AnchorBottomEnd).AttachEdgeMargin(8)
 		n.Column(ctx).FillWidth().Gap(12).Children(func() {
 			d.chatUsageDetails(ctx, usage)
 			if d.composerCanCompact(view, entry) {
 				disabled := thread.Status == "running" || thread.ActiveTurnID != nil || thread.MessageCount == 0 || view.configuration.busy || composerSubmitBlocked(view)
-				if t.Button(ctx, u.ButtonOptions{Label: tr.ChatComposerCompactContext(), Variant: u.ButtonSecondary, Disabled: disabled}).FillWidth().Height(36).Radius(12).Clicked() {
+				if t.Button(ctx, u.ButtonOptions{Label: tr.ChatComposerCompactContext(), Variant: u.ButtonSecondary, Disabled: disabled}).FillWidth().Height(36).Radius(u.RadiusXL).Clicked() {
 					state.usageOpen = false
 					d.compactComposerChat(view)
 				}
@@ -406,7 +406,7 @@ func (d *desktop) chatComposerMCPDialog(ctx *n.Context, view *chatView) {
 					status = tr.ChatComposerMcpStatusError()
 					color = t.Tokens.Color("destructive")
 				}
-				n.Row(ctx).FillWidth().Gap(12).Padding(6, 10).Radius(6).Border(1, t.Tokens.Color("edge")).Children(func() {
+				n.Row(ctx).FillWidth().Gap(12).Padding(6, 10).Radius(u.RadiusSM).Border(1, t.Tokens.Color("edge")).Children(func() {
 					n.Text(ctx, row.Name).SingleLine().Grow(1).MinWidth(0)
 					n.Text(ctx, status).Shrink(0).TextColor(color)
 				})

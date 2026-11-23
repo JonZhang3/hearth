@@ -141,7 +141,7 @@ func (d *desktop) chatInteraction(ctx *n.Context, view *chatView, activity *c.Ch
 		}
 	}
 	t, tr := d.theme, d.tr
-	panel := n.Column(ctx).Key(activity.ID).FillWidth().Gap(8).Padding(12).Radius(22).Border(1, t.Tokens.Color("edge-strong")).Background(t.Tokens.Color("card"))
+	panel := n.Column(ctx).Key(activity.ID).FillWidth().Gap(8).Padding(12).Radius(u.Radius3XL).Border(1, t.Tokens.Color("edge-strong")).Background(t.Tokens.Color("card"))
 	t.Tokens.Elevate(panel, "raised")
 	panel.Children(func() {
 		if activity.Kind == "approval" {
@@ -207,7 +207,7 @@ func (d *desktop) chatInteraction(ctx *n.Context, view *chatView, activity *c.Ch
 				state.Step--
 				d.saveQuestions(view, *activity, state, questions)
 			}
-			n.Text(ctx, fmt.Sprintf("%d / %d", state.Step+1, len(questions))).FontSize(t.UIFontSize - 2).FontWeight(400).FontFeatures("tnum")
+			n.Text(ctx, fmt.Sprintf("%d / %d", state.Step+1, len(questions))).FontSize(t.CaptionFontSize()).FontWeight(400).FontFeatures("tnum")
 			if t.Button(ctx, u.ButtonOptions{Label: tr.ChatResponseNext(), Variant: u.ButtonGhost, Size: "icon-xs", Children: func() { n.Icon(ctx, icons.Get("ArrowRight01Icon", false)).Size(14, 14) }, Disabled: busy || state.Step == len(questions)-1}).Clicked() {
 				state.Step++
 				d.saveQuestions(view, *activity, state, questions)
@@ -268,7 +268,7 @@ func (d *desktop) chatInteraction(ctx *n.Context, view *chatView, activity *c.Ch
 					}
 					selected := slices.Contains(answer.Selected, value)
 					label := chatQuestionOptionLabel(d, option.Label)
-					button := d.theme.ButtonBase(ctx.Key(value), busy).Label(label).Description(option.Description).Role(n.RoleRadio).Checked(selected).Row().FillWidth().Shrink(0).AlignItems(n.Start).Gap(8).Padding(6, 10).Radius(8)
+					button := d.theme.ButtonBase(ctx.Key(value), busy).Label(label).Description(option.Description).Role(n.RoleRadio).Checked(selected).Row().FillWidth().Shrink(0).AlignItems(n.Start).Gap(8).Padding(6, 10).Radius(u.RadiusMD)
 					multiple := q.Multiple || q.MultiSelect
 					if multiple {
 						button.Role(n.RoleCheckBox)
@@ -281,9 +281,9 @@ func (d *desktop) chatInteraction(ctx *n.Context, view *chatView, activity *c.Ch
 						}
 					})
 					button.Children(func() {
-						badge := n.Box(ctx).Size(24, 24).Shrink(0).Radius(999).Center().AccessHidden(true).Border(1, t.Tokens.Color("border")).Background(t.Tokens.Color("background"))
+						badge := n.Box(ctx).Size(24, 24).Shrink(0).Radius(u.RadiusFull).Center().AccessHidden(true).Border(1, t.Tokens.Color("border")).Background(t.Tokens.Color("background"))
 						if multiple {
-							badge.Size(18, 18).Radius(4)
+							badge.Size(18, 18).Radius(u.RadiusXS)
 						}
 						if selected {
 							badge.Background(t.Tokens.Color("primary"))
@@ -292,7 +292,7 @@ func (d *desktop) chatInteraction(ctx *n.Context, view *chatView, activity *c.Ch
 							if selected {
 								n.Icon(ctx, icons.Get("Tick02Icon", false)).Size(14, 14).TextColor(t.Tokens.Color("primary-foreground"))
 							} else if !multiple {
-								n.Text(ctx, fmt.Sprint(index+1)).FontSize(t.UIFontSize - 2).FontFeatures("tnum").TextColor(t.Tokens.Color("muted-foreground"))
+								n.Text(ctx, fmt.Sprint(index+1)).FontSize(t.CaptionFontSize()).FontFeatures("tnum").TextColor(t.Tokens.Color("muted-foreground"))
 							}
 						})
 						n.Column(ctx).Grow(1).MinWidth(0).Children(func() {
@@ -326,8 +326,8 @@ func (d *desktop) chatInteraction(ctx *n.Context, view *chatView, activity *c.Ch
 				}
 			})
 			if allowCustom {
-				n.Row(ctx).FillWidth().MinWidth(0).AlignItems(n.End).Gap(8).Padding(6, 10).Radius(12).Background(t.Tokens.Color("sunken")).Children(func() {
-					n.Box(ctx).Size(24, 24).Shrink(0).AlignSelf(n.Start).Margin(4, 0, 0, 0).Center().Radius(999).Border(1, t.Tokens.Color("border")).Background(t.Tokens.Color("background")).AccessHidden(true).Children(func() {
+				n.Row(ctx).FillWidth().MinWidth(0).AlignItems(n.End).Gap(8).Padding(6, 10).Radius(u.RadiusXL).Background(t.Tokens.Color("sunken")).Children(func() {
+					n.Box(ctx).Size(24, 24).Shrink(0).AlignSelf(n.Start).Margin(4, 0, 0, 0).Center().Radius(u.RadiusFull).Border(1, t.Tokens.Color("border")).Background(t.Tokens.Color("background")).AccessHidden(true).Children(func() {
 						n.Icon(ctx, icons.Get("Edit02Icon", false)).Size(14, 14).TextColor(t.Tokens.Color("muted-foreground"))
 					})
 					custom := state.custom[q.ID]

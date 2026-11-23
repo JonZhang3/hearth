@@ -87,12 +87,12 @@ func (d *desktop) fileEditorToolbar(ctx *n.Context, tab *c.FileTab, v *fileView)
 			location = strings.TrimRight(root, "/") + "/" + location
 		}
 		n.Box(ctx).Grow(1).MinWidth(0).Clip().Children(func() {
-			text := n.Text(ctx, location).FillWidth().MinWidth(0).NoWrap().Ellipsis("…").
-				FontSize(t.UIFontSize - 2).TextColor(t.Tokens.Color("muted-foreground"))
-			t.Tooltip(ctx, text, location)
+			text := n.Text(ctx, location).FillWidth().MinWidth(0).SingleLine().Ellipsis("…").
+				FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
+			t.TooltipIfTruncated(ctx, text, text, location)
 		})
 		if tab.ExternalPath != nil {
-			n.Text(ctx, tr.ChatFileLinkReadOnly()).FontSize(t.UIFontSize - 2).
+			n.Text(ctx, tr.ChatFileLinkReadOnly()).FontSize(t.CaptionFontSize()).
 				TextColor(t.Tokens.Color("muted-foreground")).NoWrap()
 		}
 		if !hasFilePreview(tab.RelativePath) {
@@ -100,7 +100,7 @@ func (d *desktop) fileEditorToolbar(ctx *n.Context, tab *c.FileTab, v *fileView)
 		}
 		overLimit := isMarkdownFile(tab.RelativePath) && len(v.content) > markdownPreviewLimit
 		if overLimit {
-			n.Text(ctx, tr.EditorPreviewTooLarge()).FontSize(t.UIFontSize - 2).
+			n.Text(ctx, tr.EditorPreviewTooLarge()).FontSize(t.CaptionFontSize()).
 				TextColor(t.Tokens.Color("muted-foreground")).NoWrap().Ellipsis("…")
 		}
 		mode := tab.ViewMode
@@ -121,7 +121,7 @@ func (d *desktop) fileEditorToolbar(ctx *n.Context, tab *c.FileTab, v *fileView)
 					if item.icon != "" {
 						n.Icon(ctx, icons.Get(item.icon, true)).Size(16, 16)
 					} else {
-						n.Box(ctx).Size(15, 13).Radius(3).Border(1, t.Tokens.Color("foreground")).Children(func() {
+						n.Box(ctx).Size(15, 13).Radius(u.RadiusXS).Border(1, t.Tokens.Color("foreground")).Children(func() {
 							n.Box(ctx).Absolute().Top(0).Bottom(0).Left(6).Width(1).Background(t.Tokens.Color("foreground"))
 						})
 					}
@@ -309,7 +309,7 @@ func (d *desktop) fileMarkdownPreview(ctx *n.Context, tab *c.FileTab, v *fileVie
 			Draw: func(p *n.Painter, r n.Rect) { f.Draw(p, r, color) }}, true
 	}
 	opts.CodeBlock = func(c *n.Context, b *md.CodeBlockView) {
-		n.Column(c).FillWidth().Radius(4).Background(p.Color("well")).Children(func() { b.Body(c) })
+		n.Column(c).FillWidth().Radius(u.RadiusXS).Background(p.Color("well")).Children(func() { b.Body(c) })
 	}
 	opts.Code = map[string]func(*n.Context, *md.CodeBlockView){
 		"mermaid": func(c *n.Context, b *md.CodeBlockView) {

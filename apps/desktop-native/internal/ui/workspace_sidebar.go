@@ -52,7 +52,7 @@ func (t *Theme) WorkspaceSidebar(c *native.Context, o WorkspaceSidebarOptions) {
 					}
 				})
 				if o.ProjectCount == 0 {
-					native.Text(c, o.Translate.NavigationNoProjects()).Padding(4, 8).FontSize(t.UIFontSize - 2).TextColor(t.Tokens.Color("muted-foreground"))
+					native.Text(c, o.Translate.NavigationNoProjects()).Padding(4, 8).FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
 				} else {
 					o.ProjectRows()
 				}

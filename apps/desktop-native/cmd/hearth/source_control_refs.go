@@ -124,7 +124,7 @@ func (d *desktop) sourceSection(ctx *n.Context, s *sourceWorkspace, id, label st
 		if id != "changes" {
 			n.Box(ctx).FillWidth().Height(1).Background(t.Tokens.Color("edge"))
 		}
-		header := n.Row(ctx).AlignItems(n.Center).FillWidth().Height(32).Shrink(0).PaddingX(4).Radius(10)
+		header := n.Row(ctx).AlignItems(n.Center).FillWidth().Height(32).Shrink(0).PaddingX(4).Radius(u.RadiusLG)
 		fill := n.Transparent
 		if header.Hovered() {
 			fill = t.Tokens.Color("state-hover")
@@ -136,7 +136,7 @@ func (d *desktop) sourceSection(ctx *n.Context, s *sourceWorkspace, id, label st
 				countText = "…"
 			}
 			trigger := t.ButtonBase(ctx, false).Grow(1).MinWidth(0).FillHeight().Justify(n.Start).AlignItems(n.Center).
-				Gap(4).PaddingX(6).Radius(10).Label(label + " " + countText).Expanded(!collapsed).
+				Gap(4).PaddingX(6).Radius(u.RadiusLG).Label(label + " " + countText).Expanded(!collapsed).
 				TextColor(t.Tokens.Color("foreground")).FocusRingOffset(-2)
 			trigger.Children(func() {
 				chevron := n.Icon(ctx, icons.Get("ArrowDown01Icon", false)).Size(14, 14).Shrink(0)
@@ -146,7 +146,7 @@ func (d *desktop) sourceSection(ctx *n.Context, s *sourceWorkspace, id, label st
 				}
 				chevron.Rotate(chevron.AnimateTo("fold", angle, t.Tokens.Animation("motion-base", "easing-standard")))
 				n.Text(ctx, label).SingleLine().MinWidth(0).FontWeight(500)
-				n.Text(ctx, countText).FontSize(t.UIFontSize - 2).FontFeatures("tnum").TextColor(t.Tokens.Color("muted-foreground"))
+				n.Text(ctx, countText).FontSize(t.CaptionFontSize()).FontFeatures("tnum").TextColor(t.Tokens.Color("muted-foreground"))
 			})
 			if trigger.Clicked() {
 				d.sourcePrefs(s, func(p *c.WorkspaceSourceControlState) {
@@ -162,10 +162,10 @@ func (d *desktop) sourceSection(ctx *n.Context, s *sourceWorkspace, id, label st
 					summary := n.Row(ctx).Gap(6).Shrink(0).AlignItems(n.Center)
 					summary.Children(func() {
 						if stats.Additions > 0 {
-							n.Text(ctx, fmt.Sprintf("+%d", stats.Additions)).FontSize(t.UIFontSize - 2).FontFeatures("tnum").TextColor(t.Tokens.Color("git-added"))
+							n.Text(ctx, "+"+d.formatCount(stats.Additions)).FontSize(t.CaptionFontSize()).FontFeatures("tnum").TextColor(t.Tokens.Color("git-added"))
 						}
 						if stats.Deletions > 0 {
-							n.Text(ctx, fmt.Sprintf("−%d", stats.Deletions)).FontSize(t.UIFontSize - 2).FontFeatures("tnum").TextColor(t.Tokens.Color("git-deleted"))
+							n.Text(ctx, "−"+d.formatCount(stats.Deletions)).FontSize(t.CaptionFontSize()).FontFeatures("tnum").TextColor(t.Tokens.Color("git-deleted"))
 						}
 					})
 					t.Tooltip(ctx, summary, d.tr.SourceControlHistoryWorktreeChanges())
@@ -545,7 +545,7 @@ func (d *desktop) sourceBranchesPanel(ctx *n.Context, s *sourceWorkspace) {
 					name.FontWeight(500).TextColor(t.Tokens.Color("primary"))
 				}
 				d.sourceBranchStatus(ctx, b)
-			}}).FillWidth().MinWidth(0).Height(32).Radius(10).Gap(8).PaddingX(8).Justify(n.Start).FocusRingOffset(-2)
+			}}).FillWidth().MinWidth(0).Height(32).Radius(u.RadiusLG).Gap(8).PaddingX(8).Justify(n.Start).FocusRingOffset(-2)
 			menu := n.Local(button, "source-branch-menu", func() u.ContextMenuState { return u.ContextMenuState{} })
 			button.Expanded(menu.Open)
 			if menu.Open {
@@ -620,7 +620,7 @@ func (d *desktop) sourceBranchStatus(ctx *n.Context, branch c.SourceControlBranc
 	t, tr := d.theme, d.tr
 	if branch.Upstream != nil {
 		if branch.Ahead == nil {
-			n.Text(ctx, "—").FontSize(t.UIFontSize - 2).TextColor(t.Tokens.Color("muted-foreground")).Label(tr.SourceControlUnavailable())
+			n.Text(ctx, "—").FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground")).Label(tr.SourceControlUnavailable())
 		}
 		for _, item := range []struct {
 			count       *int
@@ -635,17 +635,17 @@ func (d *desktop) sourceBranchStatus(ctx *n.Context, branch c.SourceControlBranc
 			}
 			count := fmt.Sprint(*item.count)
 			label := item.label(*item.count, count, *branch.Upstream)
-			badge := n.Row(ctx).Shrink(0).Gap(4).AlignItems(n.Center).Padding(2, 6).Radius(999).Background(t.Tokens.Color("well")).TextColor(t.Tokens.Color(item.color)).Role(n.RoleImage).Label(label).Focusable()
+			badge := n.Row(ctx).Shrink(0).Gap(4).AlignItems(n.Center).Padding(2, 6).Radius(u.RadiusFull).Background(t.Tokens.Color("well")).TextColor(t.Tokens.Color(item.color)).Role(n.RoleImage).Label(label).Focusable()
 			badge.Children(func() {
 				n.Icon(ctx, icons.Get(item.icon, false)).Size(14, 14)
-				n.Text(ctx, count).FontSize(t.UIFontSize - 2).FontFeatures("tnum")
+				n.Text(ctx, count).FontSize(t.CaptionFontSize()).FontFeatures("tnum")
 			})
 			t.Tooltip(ctx, badge, label)
 		}
 	}
 	if branch.Occupied && !branch.Current {
 		label := tr.SourceControlBranchInUseDescription()
-		badge := n.Box(ctx).Size(24, 24).Shrink(0).Center().Radius(999).Background(t.Tokens.Color("well")).TextColor(t.Tokens.Color("muted-foreground")).Role(n.RoleImage).Label(label).Focusable()
+		badge := n.Box(ctx).Size(24, 24).Shrink(0).Center().Radius(u.RadiusFull).Background(t.Tokens.Color("well")).TextColor(t.Tokens.Color("muted-foreground")).Role(n.RoleImage).Label(label).Focusable()
 		badge.Children(func() { n.Icon(ctx, icons.Get("FolderLockIcon", false)).Size(14, 14) })
 		t.Tooltip(ctx, badge, label)
 	}
@@ -717,9 +717,9 @@ func (d *desktop) sourceRemotesPanel(ctx *n.Context, s *sourceWorkspace) {
 			n.Icon(ctx, icons.Get("CloudIcon", false)).Size(14, 14).Shrink(0)
 			n.Text(ctx, remote.Name).SingleLine().Grow(1).MinWidth(0).FontWeight(500)
 			if remote.HeadBranch != nil {
-				n.Text(ctx, *remote.HeadBranch).SingleLine().FontSize(t.UIFontSize - 2).TextColor(t.Tokens.Color("muted-foreground"))
+				n.Text(ctx, *remote.HeadBranch).SingleLine().FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
 			}
-		}}).FillWidth().MinWidth(0).Height(30).Radius(10).PaddingX(8).Gap(8).Justify(n.Start).FocusRingOffset(-2)
+		}}).FillWidth().MinWidth(0).Height(30).Radius(u.RadiusLG).PaddingX(8).Gap(8).Justify(n.Start).FocusRingOffset(-2)
 		menu := n.Local(button, "source-remote-menu", func() u.ContextMenuState { return u.ContextMenuState{} })
 		button.Expanded(menu.Open)
 		if menu.Open {

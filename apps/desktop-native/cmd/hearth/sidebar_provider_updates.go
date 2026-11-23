@@ -108,7 +108,7 @@ func (d *desktop) providerUpdatesNotice(ctx *n.Context) {
 		return
 	}
 	surface := t.Tokens.Color("update-accent")
-	n.Column(ctx.Key("provider-updates")).FillWidth().Radius(12).Background(surface).TextColor(t.Tokens.Color("update-accent-foreground")).Children(func() {
+	n.Column(ctx.Key("provider-updates")).FillWidth().Radius(u.RadiusXL).Background(surface).TextColor(t.Tokens.Color("update-accent-foreground")).Children(func() {
 		header := d.providerUpdateButton(ctx.Key("disclosure"), u.ButtonOptions{Label: tr.ProviderUpdatesTitle(), Children: func() {
 			n.Icon(ctx, icons.Get("UploadCircle01Icon", false)).Size(16, 16).AccessHidden(true)
 			n.Text(ctx, tr.ProviderUpdatesTitle()).Grow(1).MinWidth(0).SingleLine()
@@ -135,7 +135,7 @@ func (d *desktop) providerUpdatesNotice(ctx *n.Context) {
 				angle = chevron.AnimateTo("provider-disclosure", angle, t.Tokens.Animation("motion-slow", "easing-standard"))
 			}
 			chevron.Rotate(angle)
-		}}).Expanded(s.expanded).FillWidth().Height(40).Radius(12).FontWeight(400).Padding(8, 10).Gap(8).Justify(n.Start)
+		}}).Expanded(s.expanded).FillWidth().Height(40).Radius(u.RadiusXL).FontWeight(400).Padding(8, 10).Gap(8).Justify(n.Start)
 		if header.Clicked() {
 			s.expanded = !s.expanded
 		}

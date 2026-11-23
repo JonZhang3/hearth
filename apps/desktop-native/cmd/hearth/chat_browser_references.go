@@ -52,7 +52,7 @@ func (d *desktop) chatBrowserReferencePicker(ctx *n.Context, view *chatView, dis
 					}
 				}
 			})
-		}, u.MorphPopoverOptions{Above: true, Radius: 12, CollisionPadding: 8, TrapFocus: true})
+		}, u.MorphPopoverOptions{Above: true, Radius: u.RadiusXL, CollisionPadding: 8, TrapFocus: true})
 	})
 }
 

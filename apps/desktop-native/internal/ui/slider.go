@@ -65,7 +65,7 @@ func (t *Theme) Slider(c *n.Context, values *[]float64, o SliderOptions) n.Eleme
 		}
 	})
 	for _, thumb := range p.Thumbs {
-		thumb.Radius(999).Background(t.Tokens.Color("background")).Border(1, t.Tokens.Color("primary")).TextColor(t.Tokens.Color("foreground")).FocusRing(false)
+		thumb.Radius(RadiusFull).Background(t.Tokens.Color("background")).Border(1, t.Tokens.Color("primary")).TextColor(t.Tokens.Color("foreground")).FocusRing(false)
 		// shadow-thumb: the semantic token is intentionally separate from the
 		// raised surface shadow used by buttons and selected rows.
 		t.Tokens.Elevate(thumb, "thumb")

@@ -123,7 +123,7 @@ func (d *desktop) fileTabIcon(ctx *n.Context, tab *c.FileTab) {
 	n.Box(ctx).Size(16, 16).Children(func() {
 		fileicons.Draw(ctx, tab.RelativePath, d.theme.Tokens.Dark)
 		if d.fileHasDraft(tab) {
-			n.Box(ctx).Absolute().Left(-2).Top(-2).Size(6, 6).Radius(999).Background(d.theme.Tokens.Color("primary")).Border(2, d.theme.Tokens.Color("background")).AccessHidden(true).IgnoreInput(true)
+			n.Box(ctx).Absolute().Left(-2).Top(-2).Size(6, 6).Radius(u.RadiusFull).Background(d.theme.Tokens.Color("primary")).Border(2, d.theme.Tokens.Color("background")).AccessHidden(true).IgnoreInput(true)
 		}
 	})
 }
@@ -264,7 +264,7 @@ func (d *desktop) fileContent(ctx *n.Context, tab *c.FileTab) {
 		d.fileConflictDialog(ctx, tab, v)
 		d.fileEditorBody(ctx, tab, v)
 		if v.saving {
-			n.Text(ctx, d.tr.ChatLoading()).FontSize(t.UIFontSize - 2)
+			n.Text(ctx, d.tr.ChatLoading()).FontSize(t.CaptionFontSize())
 		}
 	})
 }

@@ -292,7 +292,7 @@ func (d *desktop) providerHistoryRows(ctx *n.Context, state *nativeProviderHisto
 			d.providerHistoryListStatus(ctx, tr.ProviderHistoryEmpty(), false)
 		}
 		if state.err != nil || len(state.list.Failures) > 0 {
-			n.Column(ctx).FillWidth().Margin(8, 12, 0, 12).Padding(8, 12).Gap(4).Radius(8).
+			n.Column(ctx).FillWidth().Margin(8, 12, 0, 12).Padding(8, 12).Gap(4).Radius(u.RadiusMD).
 				Border(1, t.Tokens.Color("destructive").Alpha(.3)).Background(t.Tokens.Color("destructive").Alpha(.05)).Role(n.RoleStatus).Children(func() {
 				if state.err != nil {
 					n.Text(ctx, tr.UserError(state.err, "userErrors.chat")).Wrap().TextColor(t.Tokens.Color("destructive"))
@@ -330,7 +330,7 @@ func (d *desktop) providerHistoryRow(ctx *n.Context, state *nativeProviderHistor
 		count = &preview.MessageCount
 	}
 	n.Column(ctx).FillWidth().MinWidth(0).Children(func() {
-		frame := n.Row(ctx).FillWidth().MinWidth(0).Margin(4, 0).AlignItems(n.Center).Radius(8)
+		frame := n.Row(ctx).FillWidth().MinWidth(0).Margin(4, 0).AlignItems(n.Center).Radius(u.RadiusMD)
 		if expanded {
 			frame.Background(t.Tokens.Color("state-selected"))
 		} else if frame.Hovered() {
@@ -344,7 +344,7 @@ func (d *desktop) providerHistoryRow(ctx *n.Context, state *nativeProviderHistor
 					n.Row(ctx).FillWidth().MinWidth(0).Gap(6).AlignItems(n.Center).Children(func() {
 						tone := t.Tokens.Color("muted-foreground")
 						detail := func(value string) n.Element {
-							return n.Text(ctx, value).MinWidth(0).SingleLine().FontWeight(400).FontSize(t.UIFontSize - 2).TextColor(tone)
+							return n.Text(ctx, value).MinWidth(0).SingleLine().FontWeight(400).FontSize(t.CaptionFontSize()).TextColor(tone)
 						}
 						detail(row.ProviderName).Shrink(0)
 						if count != nil {
@@ -367,7 +367,7 @@ func (d *desktop) providerHistoryRow(ctx *n.Context, state *nativeProviderHistor
 				}
 				arrow := n.Icon(ctx, icons.Get("ArrowRight01Icon", false)).Size(16, 16).Shrink(0).TextColor(t.Tokens.Color("muted-foreground")).AccessHidden(true)
 				arrow.Rotate(arrow.AnimateTo("disclosure", angle, t.Tokens.Animation("motion-fast", "easing-standard")))
-			}}).Expanded(expanded).Grow(1).MinWidth(0).Height(t.UIFontSize*2 + 34).Padding(12).Gap(12).Radius(8).Justify(n.Start).Background(n.Transparent)
+			}}).Expanded(expanded).Grow(1).MinWidth(0).Height(t.UIFontSize*2 + 34).Padding(12).Gap(12).Radius(u.RadiusMD).Justify(n.Start).Background(n.Transparent)
 			if toggle.Clicked() {
 				d.toggleProviderHistoryPreview(row)
 			}
@@ -419,7 +419,7 @@ func (d *desktop) providerHistoryPreview(ctx *n.Context, state *nativeProviderHi
 		case state.previewing || state.preview == nil:
 			n.Row(ctx).FillWidth().MinHeight(80).Center().Gap(8).Role(n.RoleStatus).Children(func() {
 				t.Spinner(ctx, tr.ProviderHistoryPreviewLoading()).Size(14, 14).AccessHidden(true)
-				n.Text(ctx, tr.ProviderHistoryPreviewLoading()).FontSize(t.UIFontSize - 2).TextColor(t.Tokens.Color("muted-foreground"))
+				n.Text(ctx, tr.ProviderHistoryPreviewLoading()).FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
 			})
 		default:
 			preview := state.preview
@@ -429,7 +429,7 @@ func (d *desktop) providerHistoryPreview(ctx *n.Context, state *nativeProviderHi
 			if len(preview.RecentMessages) > 0 {
 				d.providerHistoryPreviewSection(ctx.Key("recent"), tr.ProviderHistoryRecentMessages(), preview.RecentMessages)
 			} else {
-				n.Text(ctx, tr.ProviderHistoryNoPreview()).FontSize(t.UIFontSize - 2).TextColor(t.Tokens.Color("muted-foreground"))
+				n.Text(ctx, tr.ProviderHistoryNoPreview()).FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
 			}
 			n.Row(ctx).FillWidth().Justify(n.End).Children(func() { d.providerHistoryRestoreButton(ctx.Key("restore"), state, row, false) })
 		}
@@ -439,7 +439,7 @@ func (d *desktop) providerHistoryPreview(ctx *n.Context, state *nativeProviderHi
 func (d *desktop) providerHistoryPreviewSection(ctx *n.Context, label string, messages []c.ProviderHistoryPreviewMessage) {
 	t, tr := d.theme, d.tr
 	n.Column(ctx).FillWidth().MinWidth(0).Gap(4).Children(func() {
-		n.Text(ctx, label).FontWeight(500).FontSize(t.UIFontSize - 2).TextColor(t.Tokens.Color("muted-foreground"))
+		n.Text(ctx, label).FontWeight(500).FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
 		for i, message := range messages {
 			if i > 0 {
 				n.Box(ctx).FillWidth().Height(1).Background(t.Tokens.Color("edge")).AccessHidden(true)
@@ -457,7 +457,7 @@ func (d *desktop) providerHistoryPreviewSection(ctx *n.Context, label string, me
 			}
 			n.Column(ctx.Key(i)).FillWidth().Gap(2).Padding(top, 0, bottom, 0).Children(func() {
 				n.Text(ctx, role).FontWeight(500).FontSize(t.UIFontSize - 3).TextColor(t.Tokens.Color("muted-foreground"))
-				n.Text(ctx, message.Content).FillWidth().MinWidth(0).FontSize(t.UIFontSize - 2).FixedLineHeight(t.UIFontSize + 4).Wrap().MaxLines(4)
+				n.Text(ctx, message.Content).FillWidth().MinWidth(0).FontSize(t.CaptionFontSize()).FixedLineHeight(t.UIFontSize + 4).Wrap().MaxLines(4)
 			})
 		}
 	})

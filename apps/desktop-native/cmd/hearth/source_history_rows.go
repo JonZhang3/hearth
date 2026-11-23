@@ -121,7 +121,7 @@ func (d *desktop) sourceHistoryPanel(ctx *n.Context, s *sourceWorkspace) {
 				if r.historyLoading && r.history.Scope == nil {
 					t.Spinner(ctx, tr.SourceControlRefreshing())
 				} else {
-					n.Text(ctx.Key("no-matching-commits"), tr.SourceControlHistoryNoResults()).FontSize(t.UIFontSize - 2).TextColor(t.Tokens.Color("muted-foreground"))
+					n.Text(ctx.Key("no-matching-commits"), tr.SourceControlHistoryNoResults()).FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
 				}
 			})
 		}
@@ -196,7 +196,7 @@ func (d *desktop) sourceHistoryPanel(ctx *n.Context, s *sourceWorkspace) {
 }
 
 func (d *desktop) sourceHistoryRowStyle(line n.Element, highlighted bool) {
-	line.Row().FillWidth().MinWidth(0).Height(32).PaddingEnd(8).Gap(4).AlignItems(n.Center).Justify(n.Start).Radius(10).FontSize(d.theme.UIFontSize).FontWeight(400)
+	line.Row().FillWidth().MinWidth(0).Height(32).PaddingEnd(8).Gap(4).AlignItems(n.Center).Justify(n.Start).Radius(u.RadiusLG).FontSize(d.theme.UIFontSize).FontWeight(400)
 	if highlighted {
 		line.Background(d.theme.Tokens.Color("state-hover"))
 	}
@@ -363,8 +363,8 @@ func (d *desktop) sourceHistoryRefBadges(ctx *n.Context, graph sourceGraphRow, r
 			case item.ref.Kind == "tag":
 				icon = "Tag01Icon"
 			}
-			n.Row(ctx).MaxWidth(112).MinWidth(0).Shrink(1).Height(20).PaddingX(6).Gap(4).AlignItems(n.Center).Radius(10).
-				Background(t.Tokens.Color("git-ref-" + item.color)).TextColor(t.Tokens.Color("background")).FontSize(t.UIFontSize - 2).FontWeight(500).Children(func() {
+			n.Row(ctx).MaxWidth(112).MinWidth(0).Shrink(1).Height(20).PaddingX(6).Gap(4).AlignItems(n.Center).Radius(u.RadiusLG).
+				Background(t.Tokens.Color("git-ref-" + item.color)).TextColor(t.Tokens.Color("background")).FontSize(t.CaptionFontSize()).FontWeight(500).Children(func() {
 				n.Icon(ctx, icons.Get(icon, true)).Size(12, 12).Shrink(0).AccessHidden(true)
 				n.Text(ctx, item.ref.Name).SingleLine().MinWidth(0)
 			})

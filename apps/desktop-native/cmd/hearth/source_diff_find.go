@@ -77,7 +77,7 @@ func (d *desktop) sourceDiffFindBar(ctx *n.Context, v *sourceDiffView) {
 	key := v.findFile
 	width, _ := ctx.Size()
 	n.Row(ctx.Key(key)).Absolute().Top(52).Right(16).ZIndex(3).Width(min(360, max(152, width-40))).MaxWidthPercent(95).
-		Padding(4).Gap(4).AlignItems(n.Center).Radius(12).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("popover")).Role(n.RoleSearch).Label(tr.EditorFind()).Children(func() {
+		Padding(4).Gap(4).AlignItems(n.Center).Radius(u.RadiusXL).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("popover")).Role(n.RoleSearch).Label(tr.EditorFind()).Children(func() {
 		input := t.Input(ctx, &f.findInput, u.FieldOptions{Label: tr.EditorFind(), Placeholder: tr.EditorFind()}).Grow(1).Width(0).AutoFocus().OnTextKey(func(key n.TextKey) bool {
 			if key.Key != n.KeyEnter || key.Mods != 0 && key.Mods != n.Shift {
 				return false

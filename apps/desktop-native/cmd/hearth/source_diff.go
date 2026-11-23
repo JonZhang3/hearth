@@ -467,7 +467,7 @@ func (d *desktop) sourceDiffToolbar(ctx *n.Context, v *sourceDiffView) {
 	n.Row(ctx).Padding(6, 12).MinHeight(44).Shrink(0).Gap(4).AlignItems(n.Center).FillWidth().Children(func() {
 		n.Row(ctx).Grow(1).MinWidth(0).Gap(6).AlignItems(n.Center).Children(func() {
 			title := n.Text(ctx, v.tab.Title).SingleLine().MinWidth(0)
-			t.Tooltip(ctx, title, v.tab.Title)
+			t.TooltipIfTruncated(ctx, title, title, v.tab.Title)
 			n.Text(ctx, i18n.FormatNumber(tr.Locale, len(v.entries), i18n.NumberOptions{})).Shrink(0).FontFeatures("tnum").TextColor(t.Tokens.Color("muted-foreground"))
 			if completeStats {
 				d.sourceDiffStatsText(ctx, total)
@@ -614,7 +614,7 @@ func (d *desktop) sourceDiff(ctx *n.Context, tab *c.GitDiffTab) {
 			key := sourceDiffKey(src)
 			f := v.files[key]
 			n.Column(ctx).Padding(2, 12, 10).FillWidth().MinWidth(0).Children(func() {
-				card := n.Column(ctx).FillWidth().MinWidth(0).Radius(10).Border(1, t.Tokens.Color("edge")).Clip()
+				card := n.Column(ctx).FillWidth().MinWidth(0).Radius(u.RadiusLG).Border(1, t.Tokens.Color("edge")).Clip()
 				card.Children(func() {
 					// An estimated jump mounts the card. Re-anchor after its real
 					// height is known, unless the user starts scrolling first.

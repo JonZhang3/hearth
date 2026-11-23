@@ -109,7 +109,7 @@ func (t *Theme) SheetFooter(ctx *n.Context) n.Element {
 	return n.Column(ctx).Padding(16).Gap(8).Grow(1).Justify(n.End)
 }
 func (t *Theme) SheetTitle(ctx *n.Context, text string) n.Element {
-	return n.Text(ctx, text).FontSize(t.UIFontSize + 2).FixedLineHeight(t.UIFontSize + 10).FontWeight(500).TextColor(t.Tokens.Color("foreground")).Role(n.RoleHeading).Level(2)
+	return n.Text(ctx, text).FontSize(t.TitleFontSize()).FixedLineHeight(t.UIFontSize + 10).FontWeight(500).TextColor(t.Tokens.Color("foreground")).Role(n.RoleHeading).Level(2)
 }
 func (t *Theme) SheetDescription(ctx *n.Context, text string) n.Element {
 	return n.Text(ctx, text).FontSize(t.UIFontSize).TextColor(t.Tokens.Color("muted-foreground"))

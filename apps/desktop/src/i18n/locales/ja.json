@@ -866,8 +866,8 @@
       "tabs": "現在の Workspace の Tab",
       "files": "現在の Workspace のファイル",
       "commands": "コマンド",
-      "workspaces": "Workspaces",
-      "projects": "Projects"
+      "workspaces": "Workspace",
+      "projects": "Project"
     },
     "commands": {
       "newChat": "新しい Chat",
@@ -1094,7 +1094,7 @@
     "chooseWorkspace": "この Chat の Workspace を選択",
     "workspaceMoveBlocked": "Project または Workspace を変更する前に、追加済みの Workspace コンテキストを削除してください。",
     "emptyDescription": "エージェントとモデルを選び、タスクを入力してください。最初のメッセージ送信後はエージェントとモデルが固定されます。",
-    "placeholder": "世界を変えよう。 / でコマンド、 @ で参照を追加",
+    "placeholder": "世界を変えよう。/ でコマンド、@ で参照を追加",
     "model": "エージェントとモデル",
     "attachmentsDeferred": "添付ファイルはまだ利用できません",
     "moreControls": "その他のコントロール",

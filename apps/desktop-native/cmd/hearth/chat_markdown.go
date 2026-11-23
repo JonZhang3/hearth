@@ -405,11 +405,7 @@ func (d *desktop) markdownInlineRange(ctx *n.Context, state *chatMarkdownState, 
 				}
 			}
 			e.Children(func() {
-				n.RichText(ctx, n.Span{
-					Text: value, Font: t.UIMonospaceFont, Size: t.UIFontSize, Weight: 500,
-					Background: t.Tokens.Color("muted"), Radius: t.UIFontSize * .375,
-					PaddingX: t.UIFontSize * .375, PaddingY: t.UIFontSize * .125,
-				})
+				n.RichText(ctx, t.InlineCodeSpan(value))
 			})
 		case *ast.RawHTML:
 			n.Text(ctx, part.doc.RawHTML(v))

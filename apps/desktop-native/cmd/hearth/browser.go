@@ -954,7 +954,7 @@ func (d *desktop) openBrowserExternal(address string) {
 func (d *desktop) browserFindBar(ctx *n.Context, page *browserPage) {
 	t, tr := d.theme, d.tr
 	panel := n.Row(ctx.Key("browser-find")).Absolute().Top(8).Right(8).Width(448).MaxWidthPercent(98).ZIndex(30).
-		Padding(6).Gap(4).AlignItems(n.Center).Radius(10).Border(1, t.Tokens.Color("edge")).
+		Padding(6).Gap(4).AlignItems(n.Center).Radius(u.RadiusLG).Border(1, t.Tokens.Color("edge")).
 		Background(t.Tokens.Color("popover")).TextColor(t.Tokens.Color("popover-foreground")).Label(tr.EditorFind())
 	t.Tokens.Elevate(panel, "overlay")
 	panel.Children(func() {
@@ -981,7 +981,7 @@ func (d *desktop) browserFindBar(ctx *n.Context, page *browserPage) {
 		if page.query != "" {
 			count = fmt.Sprintf("%d/%d", page.findIndex, page.findCount)
 		}
-		n.Text(ctx, count).Width(56).TextAlign(n.Center).FontFeatures("tnum").FontSize(t.UIFontSize - 2).TextColor(t.Tokens.Color("muted-foreground"))
+		n.Text(ctx, count).Width(56).TextAlign(n.Center).FontFeatures("tnum").FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
 		disabled := page.page == nil || page.query == "" || page.findCount == 0
 		previous := input.Focused() && ctx.Shortcut(n.Shift, n.KeyEnter)
 		if (d.browserButton(ctx, tr.EditorPreviousMatch(), "ArrowUp01Icon", disabled) || previous) && !disabled {
@@ -1004,10 +1004,10 @@ func (d *desktop) browserRecent(ctx *n.Context, page *browserPage) {
 	entries := d.data.Session.Browser.RecentEntries
 	if len(entries) == 0 {
 		n.Column(ctx).Fill().MinWidth(0).Center().Padding(24).Gap(12).Children(func() {
-			n.Row(ctx).Size(40, 40).Center().Radius(10).Background(t.Tokens.Color("well")).Children(func() {
+			n.Row(ctx).Size(40, 40).Center().Radius(u.RadiusLG).Background(t.Tokens.Color("well")).Children(func() {
 				n.Icon(ctx, icons.Get("Globe02Icon", false)).Size(24, 24)
 			})
-			n.Text(ctx, tr.BrowserNoPreviewTitle()).FontSize(t.UIFontSize + 2).FontWeight(600)
+			n.Text(ctx, tr.BrowserNoPreviewTitle()).FontSize(t.TitleFontSize()).FontWeight(600)
 			n.Text(ctx, tr.BrowserNoPreviewDescription()).TextAlign(n.Center).TextColor(t.Tokens.Color("muted-foreground"))
 			t.InputGroup(ctx.Key("blank-address"), u.InputGroupOptions{Label: tr.BrowserAddress()}, func(group *u.InputGroupContent) {
 				group.Addon(u.InlineStart, func() {
@@ -1027,7 +1027,7 @@ func (d *desktop) browserRecent(ctx *n.Context, page *browserPage) {
 					n.Icon(ctx, icons.Get("Globe02Icon", false)).Size(16, 16)
 					n.Text(ctx, tr.BrowserRecentlyUsed()).FontWeight(500)
 				})
-				n.Column(ctx).FillWidth().Radius(12).Border(1, t.Tokens.Color("edge")).Children(func() {
+				n.Column(ctx).FillWidth().Radius(u.RadiusXL).Border(1, t.Tokens.Color("edge")).Children(func() {
 					for i, entry := range entries[:min(8, len(entries))] {
 						if i > 0 {
 							n.Box(ctx).FillWidth().Height(1).Background(t.Tokens.Color("edge"))
@@ -1041,7 +1041,7 @@ func (d *desktop) browserRecent(ctx *n.Context, page *browserPage) {
 								n.Icon(ctx, icons.Get("Globe02Icon", false)).Size(20, 20).TextColor(t.Tokens.Color("muted-foreground"))
 								n.Column(ctx).MinWidth(0).AlignItems(n.Start).Children(func() {
 									n.Text(ctx, label).SingleLine().FontWeight(500)
-									n.Text(ctx, entry.URL).SingleLine().FontSize(t.UIFontSize - 2).TextColor(t.Tokens.Color("muted-foreground"))
+									n.Text(ctx, entry.URL).SingleLine().FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
 								})
 							}}).Grow(1).MinWidth(0).Height(52).Justify(n.Start).Clicked() {
 								d.navigateBrowser(page, entry.URL)

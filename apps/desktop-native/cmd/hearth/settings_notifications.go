@@ -34,15 +34,11 @@ func (d *desktop) notificationRows() []settingRow {
 	tr := d.tr
 	prefs := d.preferences.Current.Notifications
 	disabled := prefs.Timing == "never"
-	choice := func(ctx *n.Context, value, label string, width float32, disabled bool, options []u.SelectOption, change func(string)) {
-		n.Box(ctx).Width(width).MaxWidthPercent(100).Children(func() {
-			before := value
-			d.theme.SelectChoiceWithOptions(ctx, &value, options, u.SelectChoiceOptions{Label: label, Disabled: disabled, PanelWidth: width, MatchTriggerWidth: true})
-			if before != value {
-				change(value)
-				ctx.Invalidate()
-			}
-		})
+	choice := func(ctx *n.Context, value, label string, disabled bool, options []u.SelectOption, change func(string)) {
+		if d.settingSelect(ctx, &value, options, u.SelectChoiceOptions{Label: label, Disabled: disabled}) {
+			change(value)
+			ctx.Invalidate()
+		}
 	}
 	soundKeywords := []string{"notification", "sound", "audio", "volume", tr.SettingsNotificationsSoundVolume()}
 	for _, sound := range app.NotificationSounds {
@@ -51,14 +47,14 @@ func (d *desktop) notificationRows() []settingRow {
 	rows := []settingRow{
 		{id: "notifications-system-permission", section: "notifications", label: tr.NotificationsSystemPermission(), description: tr.NotificationsSystemPermissionDescription(), keywords: []string{"notification", "system", "permission"}, searchOnly: true},
 		{id: "notifications-timing", keywords: []string{"notification", "focus", tr.SettingsNotificationsWhenUnfocused()}, section: "notifications", label: tr.SettingsNotificationsTiming(), description: tr.SettingsNotificationsTimingDescription(), control: func(ctx *n.Context) {
-			choice(ctx, prefs.Timing, tr.SettingsNotificationsTiming(), 192, false, []u.SelectOption{{Value: "never", Label: tr.SettingsNotificationsNever()}, {Value: "when-unfocused", Label: tr.SettingsNotificationsWhenUnfocused()}, {Value: "always", Label: tr.SettingsNotificationsAlways()}}, func(value string) { d.preferences.Update(func(p *app.Preferences) { p.Notifications.Timing = value }) })
+			choice(ctx, prefs.Timing, tr.SettingsNotificationsTiming(), false, []u.SelectOption{{Value: "never", Label: tr.SettingsNotificationsNever()}, {Value: "when-unfocused", Label: tr.SettingsNotificationsWhenUnfocused()}, {Value: "always", Label: tr.SettingsNotificationsAlways()}}, func(value string) { d.preferences.Update(func(p *app.Preferences) { p.Notifications.Timing = value }) })
 		}},
 		{id: "notifications-sound", keywords: soundKeywords, section: "notifications", label: tr.SettingsNotificationsSound(), description: tr.SettingsNotificationsSoundDescription(), control: func(ctx *n.Context) {
 			options := []u.SelectOption{{Value: "system", Label: tr.SettingsNotificationsSystemSound()}}
 			for _, sound := range app.NotificationSounds {
 				options = append(options, u.SelectOption{Value: sound.ID, Label: sound.Title})
 			}
-			choice(ctx, prefs.Sound, tr.SettingsNotificationsSound(), 288, disabled, options, func(value string) {
+			choice(ctx, prefs.Sound, tr.SettingsNotificationsSound(), disabled, options, func(value string) {
 				d.preferences.Update(func(p *app.Preferences) { p.Notifications.Sound = value })
 				for _, sound := range app.NotificationSounds {
 					if sound.ID == value {
@@ -162,7 +158,7 @@ func (d *desktop) notificationPermissionNotice(ctx *n.Context) {
 		edge = t.Tokens.Color("warning").Alpha(.4)
 		foreground = t.Tokens.Color("warning-foreground")
 	}
-	root := n.Column(ctx).FillWidth().Padding(14, 16).Gap(8).Radius(16).Border(1, edge).Background(fill).TextColor(foreground).Role(n.RoleAlert)
+	root := n.Column(ctx).FillWidth().Padding(14, 16).Gap(8).Radius(u.Radius2XL).Border(1, edge).Background(fill).TextColor(foreground).Role(n.RoleAlert)
 	if width >= 640 {
 		root.MinHeight(80)
 	}

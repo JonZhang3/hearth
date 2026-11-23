@@ -75,7 +75,7 @@ func (d *desktop) quickOpenDialog(ctx *n.Context) {
 			AfterList: func() {
 				if status != "" {
 					n.Row(ctx).Role(n.RoleStatus).Label(status).FillWidth().Gap(8).Padding(8, 12).AlignItems(n.Center).
-						FontSize(t.UIFontSize - 2).TextColor(t.Tokens.Color("muted-foreground")).Children(func() {
+						FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground")).Children(func() {
 						if s.loading {
 							t.Spinner(ctx, status).Size(14, 14).AccessHidden(true)
 						}
@@ -137,12 +137,12 @@ func (d *desktop) quickOpenItems(ctx *n.Context, workspace *c.Workspace, project
 				n.Column(ctx).Grow(1).MinWidth(0).Children(func() {
 					n.Text(ctx, candidate.label).SingleLine()
 					if candidate.detail != "" && candidate.detail != candidate.label {
-						n.Text(ctx, candidate.detail).SingleLine().FontSize(t.UIFontSize - 2).TextColor(t.Tokens.Color("muted-foreground"))
+						n.Text(ctx, candidate.detail).SingleLine().FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
 					}
 				})
 				width, _ := ctx.Size()
 				if candidate.context != "" && width >= 640 {
-					n.Text(ctx, candidate.context).SingleLine().MaxWidth(224).Shrink(0).FontSize(t.UIFontSize - 2).TextColor(t.Tokens.Color("muted-foreground"))
+					n.Text(ctx, candidate.context).SingleLine().MaxWidth(224).Shrink(0).FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
 				}
 			}})
 			actions[candidate.id] = candidate.run
@@ -157,7 +157,7 @@ func (d *desktop) quickOpenItems(ctx *n.Context, workspace *c.Workspace, project
 			if d.fileClose.pending && d.fileClose.tabID == identity.ID {
 				continue
 			}
-			item := quickOpenItem{id: "tab:" + identity.ID, label: identity.Title, detail: identity.Kind, icon: "Files01Icon",
+			item := quickOpenItem{id: "tab:" + identity.ID, label: identity.Title, icon: "Files01Icon",
 				run: func() { d.closeQuickOpenSettings(ctx); d.activateChatTab(identity.ID) }}
 			switch tab := tab.(type) {
 			case *c.FileTab:
@@ -179,13 +179,16 @@ func (d *desktop) quickOpenItems(ctx *n.Context, workspace *c.Workspace, project
 					item.label = tr.TabsNewBrowser()
 				}
 			case *c.TerminalTab:
-				item.icon = "ComputerTerminal01Icon"
+				// Chat and terminal tabs have no path or URL to show. Their kind
+				// stays searchable but is not shown: the icon already names it,
+				// and an untranslated "terminal" subtitle reads as debug output.
+				item.icon, item.keywords = "ComputerTerminal01Icon", identity.Kind
 				item.label = d.terminalDisplayTitle(tab)
 				if item.label == "Terminal" {
 					item.label = tr.TabsNewTerminal()
 				}
 			case *c.ChatTab:
-				item.icon = "Chat01Icon"
+				item.icon, item.keywords = "Chat01Icon", identity.Kind
 				if view := d.chat.views[tab.ThreadID]; view != nil && view.snapshot != nil {
 					item.label = view.snapshot.Thread.Title
 				}

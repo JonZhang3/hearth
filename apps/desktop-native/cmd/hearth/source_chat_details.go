@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"os"
 	"strings"
 
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/app"
@@ -30,7 +31,7 @@ func (d *desktop) mainChatDetails() (*c.ChatTab, *chatView) {
 
 func (d *desktop) chatDetailsPopup(ctx *n.Context, tab *c.ChatTab, view *chatView, anchor n.Element) {
 	if !view.detailsWide {
-		d.theme.MorphPopover(ctx, &view.detailsPopover, anchor, &view.detailsOpen, 280, d.tr.ChatDetailsTitle(), func() { d.sourceChatDetails(ctx, tab.WorkspaceID, &view.detailsOpen) }, u.MorphPopoverOptions{Radius: 12, CollisionPadding: 12})
+		d.theme.MorphPopover(ctx, &view.detailsPopover, anchor, &view.detailsOpen, 280, d.tr.ChatDetailsTitle(), func() { d.sourceChatDetails(ctx, tab.WorkspaceID, &view.detailsOpen) }, u.MorphPopoverOptions{Radius: u.RadiusXL, CollisionPadding: 12})
 	}
 }
 
@@ -59,7 +60,7 @@ func (d *desktop) chatDetailsInline(ctx *n.Context, view *chatView, workspace st
 	}
 	t := d.theme
 	n.Box(ctx).Key("chat-details").Absolute().Top(0).Right(0).Bottom(0).Width(chatDetailsCardWidth + chatDetailsInset).Clip().PassThrough().Children(func() {
-		panel := n.Column(ctx).Width(chatDetailsCardWidth).Margin(chatDetailsInset, chatDetailsInset, 0, 0).Padding(10).Gap(4).Opacity(presence).Translate(chatDetailsInset*(1-presence), 0).Radius(12).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("popover")).IgnoreInput(view.detailsHidden).AccessHidden(view.detailsHidden).Role(n.RoleGroup).Label(d.tr.ChatDetailsTitle())
+		panel := n.Column(ctx).Width(chatDetailsCardWidth).Margin(chatDetailsInset, chatDetailsInset, 0, 0).Padding(10).Gap(4).Opacity(presence).Translate(chatDetailsInset*(1-presence), 0).Radius(u.RadiusXL).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("popover")).IgnoreInput(view.detailsHidden).AccessHidden(view.detailsHidden).Role(n.RoleGroup).Label(d.tr.ChatDetailsTitle())
 		t.Tokens.Elevate(panel, "panel")
 		panel.Children(func() { d.sourceChatDetails(ctx, workspace, nil) })
 	})
@@ -89,7 +90,8 @@ func (d *desktop) sourceChatDetails(ctx *n.Context, workspace string, popover *b
 		}
 		connection = d.sshAuth.connections[*binding.Host.ConnectionProfileID]
 	}
-	n.Row(ctx).FillWidth().Height(32).PaddingX(10).Gap(10).AlignItems(n.Center).Children(func() {
+	// Match the ghost-button rows below (14 padding, 6 gap) so icons share one column.
+	n.Row(ctx).FillWidth().Height(32).PaddingX(14).Gap(6).AlignItems(n.Center).Children(func() {
 		n.Icon(ctx, icons.Get(icon, false)).Size(16, 16).Shrink(0).TextColor(t.Tokens.Color("muted-foreground")).AccessHidden(true)
 		n.Text(ctx, host).Grow(1).MinWidth(0).SingleLine()
 		if remote {
@@ -121,7 +123,7 @@ func (d *desktop) sourceChatDetails(ctx *n.Context, workspace string, popover *b
 		}
 		agents := view.snapshot.Agents
 		if len(agents) > 0 {
-			n.Text(ctx, tr.ChatAgentsTitle()).PaddingX(10).TextColor(t.Tokens.Color("muted-foreground"))
+			n.Text(ctx, tr.ChatAgentsTitle()).PaddingX(14).TextColor(t.Tokens.Color("muted-foreground"))
 			row := func(ctx *n.Context, a c.ChatAgent) {
 				if t.Button(ctx.Key(a.ID), u.ButtonOptions{Label: a.Title, Variant: u.ButtonGhost}).FillWidth().Justify(n.Start).Clicked() {
 					d.openChatAgent(tab.WorkspaceID, a)
@@ -180,10 +182,10 @@ func (d *desktop) sourceChatDetails(ctx *n.Context, workspace string, popover *b
 	}
 	var divergence []string
 	if s.status.Ahead > 0 {
-		divergence = append(divergence, fmt.Sprintf("↑%d", s.status.Ahead))
+		divergence = append(divergence, "↑"+d.formatCount(s.status.Ahead))
 	}
 	if s.status.Behind > 0 {
-		divergence = append(divergence, fmt.Sprintf("↓%d", s.status.Behind))
+		divergence = append(divergence, "↓"+d.formatCount(s.status.Behind))
 	}
 	counts := strings.Join(divergence, " ")
 	row(branch, strings.TrimSpace(branch+" "+counts), "GitBranchIcon", "", false, false, func() {
@@ -222,8 +224,8 @@ func (d *desktop) sourceChatDetails(ctx *n.Context, workspace string, popover *b
 	}
 	row(label, accessible, "PlusMinusSquare01Icon", "", false, false, func() {
 		if count > 0 {
-			n.Text(ctx, fmt.Sprintf("+%d", added)).FontFeatures("tnum").TextColor(t.Tokens.Color("git-added"))
-			n.Text(ctx, fmt.Sprintf("−%d", deleted)).FontFeatures("tnum").TextColor(t.Tokens.Color("git-deleted"))
+			n.Text(ctx, "+"+d.formatCount(added)).FontFeatures("tnum").TextColor(t.Tokens.Color("git-added"))
+			n.Text(ctx, "−"+d.formatCount(deleted)).FontFeatures("tnum").TextColor(t.Tokens.Color("git-deleted"))
 		}
 	}, open)
 }
@@ -239,7 +241,15 @@ func (d *desktop) chatDetailsProjectMenu(ctx *n.Context, project c.ProjectWithWo
 	if displayPath == "" {
 		displayPath = w.Path
 	}
-	split := strings.LastIndexAny(displayPath, `/\`) + 1
+	// A remote path belongs to another machine's home, so only local paths shorten.
+	if !remote {
+		if home, err := os.UserHomeDir(); err == nil && (displayPath == home || strings.HasPrefix(displayPath, home+string(os.PathSeparator))) {
+			displayPath = "~" + displayPath[len(home):]
+		}
+	}
+	// Keep the separator with the leaf, so truncating the parent reads
+	// "~/.codex/wor…/hearth" rather than "…cod… hearth".
+	split := max(0, strings.LastIndexAny(displayPath, `/\`))
 	trigger := t.Button(ctx, u.ButtonOptions{Label: project.Project.Name + " · " + w.Path, Variant: u.ButtonGhost, Children: func() {
 		n.Icon(ctx, icons.Get("FolderOpenIcon", false)).Size(16, 16).Shrink(0)
 		n.Text(ctx, project.Project.Name).MaxWidthPercent(40).Shrink(0).SingleLine()

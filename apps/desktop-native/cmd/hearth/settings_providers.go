@@ -182,7 +182,7 @@ func (d *desktop) providerSettingsSection(ctx *n.Context, title string, content 
 			n.Box(ctx).Size(12, 1).Background(d.theme.Tokens.Color("edge")).AccessHidden(true)
 			n.Text(ctx, title).TextColor(d.theme.Tokens.Color("muted-foreground")).Role(n.RoleHeading).Level(2)
 		})
-		panel := n.Column(ctx).FillWidth().Radius(14).Border(1, d.theme.Tokens.Color("edge"))
+		panel := n.Column(ctx).FillWidth().Radius(u.RadiusXL).Border(1, d.theme.Tokens.Color("edge"))
 		d.theme.Tokens.Elevate(panel, "whisper")
 		panel.Children(content)
 	})
@@ -417,12 +417,12 @@ func (d *desktop) providerSettingsCard(ctx *n.Context, entry c.ProviderSettingsE
 		}
 		header.Children(func() {
 			n.Box(ctx).Size(12, 20).AlignSelf(n.Start).Shrink(0).AlignItems(n.Center).Justify(n.Center).Children(func() {
-				n.Box(ctx).Size(8, 8).Radius(4).Background(dot).AccessHidden(true)
+				n.Box(ctx).Size(8, 8).Radius(u.RadiusXS).Background(dot).AccessHidden(true)
 			})
 			assets.ProviderLogo(ctx, entry.Config.Kind, t.Tokens.Dark).Size(16, 16).Margin(2, 0, 0, 0).AlignSelf(n.Start).Shrink(0)
 			n.Column(ctx).Grow(1).MinWidth(0).Gap(4).Children(func() {
 				n.Row(ctx).FillWidth().MinWidth(0).AlignItems(n.Center).Gap(6).Children(func() {
-					if d.settingButton(ctx.Key("name"), u.ButtonOptions{Label: entry.Config.DisplayName, Variant: u.ButtonGhost, Size: "xs", Expanded: card.expanded}).MinWidth(0).Height(20).Padding(0).Radius(4).Background(n.Transparent).Expanded(card.expanded).Clicked() {
+					if d.settingButton(ctx.Key("name"), u.ButtonOptions{Label: entry.Config.DisplayName, Variant: u.ButtonGhost, Size: "xs", Expanded: card.expanded}).MinWidth(0).Height(20).Padding(0).Radius(u.RadiusXS).Background(n.Transparent).Expanded(card.expanded).Clicked() {
 						card.expanded = !card.expanded
 					}
 					if entry.Snapshot != nil && entry.Snapshot.Version != nil {
@@ -440,7 +440,7 @@ func (d *desktop) providerSettingsCard(ctx *n.Context, entry c.ProviderSettingsE
 					n.Icon(ctx, icons.Get(glyph, false)).Size(14, 14).TextColor(color).Shrink(0).AccessHidden(true)
 					n.Text(ctx, status).SingleLine().TextColor(color).Role(n.RoleStatus)
 					if detail != "" {
-						n.Text(ctx, detail).MinWidth(0).Wrap().TextColor(t.Tokens.Color("muted-foreground"))
+						d.settingInlineCodeText(ctx, detail).MinWidth(0).Wrap().TextColor(t.Tokens.Color("muted-foreground"))
 					}
 					if entry.Snapshot != nil && entry.Config.Enabled && entry.Snapshot.Status != "checking" {
 						d.providerAccountStatus(ctx, card, entry.Snapshot.Auth)
@@ -480,7 +480,7 @@ func (d *desktop) providerSettingsCard(ctx *n.Context, entry c.ProviderSettingsE
 			t.FieldError(ctx, tr.UserError(card.err, "userErrors.settings"))
 		}
 		t.Disclosure(ctx, &card.disclosure, card.expanded, func() {
-			n.Column(ctx).FillWidth().Background(t.Tokens.Color("sunken")).Radius(10).Children(func() {
+			n.Column(ctx).FillWidth().Background(t.Tokens.Color("sunken")).Radius(u.RadiusLG).Children(func() {
 				for i, field := range d.providerConfigFields(entry.Config) {
 					if i > 0 {
 						d.providerSettingsDivider(ctx.Key(field.key + "-edge"))
@@ -563,7 +563,7 @@ func (d *desktop) providerMaintenanceControl(ctx *n.Context, entry c.ProviderSet
 			} else if button.Hovered() {
 				foreground = n.RGB(0, 122, 85)
 			}
-			button.Size(20, 20).Radius(4).TextColor(foreground)
+			button.Size(20, 20).Radius(u.RadiusXS).TextColor(foreground)
 			if elapsed := ctx.Now().Sub(*started); !ctx.Preferences().ReduceMotion && elapsed < 2700*time.Millisecond {
 				phase := float32(elapsed%(900*time.Millisecond)) / float32(900*time.Millisecond)
 				if phase < .45 {
@@ -611,7 +611,7 @@ func (d *desktop) providerAccountStatus(ctx *n.Context, card *providerSettingsCa
 			label, value = tr.SettingsProviderStatusHideAccount(), auth.Account
 		}
 		button := d.theme.ButtonBase(ctx, false).Label(label).Role(n.RoleToggleButton).Checked(card.revealAccount).
-			MinWidth(0).Radius(4).FontSize(t.UIFontSize).FontWeight(400)
+			MinWidth(0).Radius(u.RadiusXS).FontSize(t.UIFontSize).FontWeight(400)
 		button.FocusRingColor(t.Tokens.Color("ring")).FocusRingOffset(2).FocusRing(button.FocusVisible())
 		color := t.Tokens.Color("muted-foreground")
 		if button.Hovered() {
@@ -658,6 +658,39 @@ func redactProviderAccount(value string) string {
 		masked.WriteByte(alphabet[index%int64(len(alphabet))])
 	}
 	return masked.String()
+}
+
+// settingInlineCodeText renders `command` runs in catalog messages as inline
+// code, matching chat Markdown, instead of showing the literal backticks.
+func (d *desktop) settingInlineCodeText(ctx *n.Context, text string) n.Element {
+	parts := strings.Split(text, "`")
+	if len(parts) < 3 {
+		return n.Text(ctx, text)
+	}
+	t := d.theme
+	// An odd number of backticks leaves the last run unclosed; it stays
+	// plain text with its backtick, as written.
+	unclosed := len(parts)%2 == 0
+	e := n.Text(ctx, "")
+	e.Children(func() {
+		for i, part := range parts {
+			if unclosed && i == len(parts)-1 {
+				n.RichText(ctx, n.Span{Text: "`" + part})
+				continue
+			}
+			if part == "" {
+				continue
+			}
+			if i%2 == 0 {
+				n.RichText(ctx, n.Span{Text: part})
+				continue
+			}
+			code := t.InlineCodeSpan(part)
+			code.Color = t.Tokens.Color("foreground")
+			n.RichText(ctx, code)
+		}
+	})
+	return e
 }
 
 func (d *desktop) providerSettingsStatus(entry c.ProviderSettingsEntry) (label, glyph, detail string) {

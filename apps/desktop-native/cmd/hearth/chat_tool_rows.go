@@ -338,12 +338,13 @@ func (d *desktop) chatToolActionRow(ctx *n.Context, view *chatView, id, activity
 		}
 		details := tr.ChatResponseToggleToolDetails(label)
 		if filePath == "" {
+			var targetText n.Element
 			trigger := t.Button(ctx, u.ButtonOptions{Label: details, Variant: u.ButtonGhost, Children: func() {
 				lead()
-				n.Text(ctx, target).SingleLine().MinWidth(0).Grow(1).FontWeight(400)
+				targetText = n.Text(ctx, target).SingleLine().MinWidth(0).Grow(1).FontWeight(400)
 				tail()
-			}}).FillWidth().MinWidth(0).Height(28).Padding(2, 4, 2, 2).Gap(6).Radius(8).Justify(n.Start).FontSize(t.UIFontSize).FontWeight(400).TextColor(muted).Expanded(open)
-			t.Tooltip(ctx, trigger, target)
+			}}).FillWidth().MinWidth(0).Height(28).Padding(2, 4, 2, 2).Gap(6).Radius(u.RadiusMD).Justify(n.Start).FontSize(t.UIFontSize).FontWeight(400).TextColor(muted).Expanded(open)
+			t.TooltipIfTruncated(ctx, trigger, targetText, target)
 			if trigger.Clicked() {
 				toggle()
 			}
@@ -352,7 +353,7 @@ func (d *desktop) chatToolActionRow(ctx *n.Context, view *chatView, id, activity
 				// Keep the row and path actions as sibling focus stops. The row
 				// trigger is behind the path actions so clicks never invoke both.
 				trigger := d.theme.ButtonBase(ctx, false).Role(n.RoleButton).Label(details).Expanded(open).
-					Absolute().Left(0).Right(0).Top(0).Bottom(0).Radius(8)
+					Absolute().Left(0).Right(0).Top(0).Bottom(0).Radius(u.RadiusMD)
 				if trigger.Hovered() {
 					trigger.Background(t.Tokens.Color("state-hover"))
 				}
@@ -414,7 +415,7 @@ func (d *desktop) chatToolCodeSection(ctx *n.Context, title, code, exitLabel, co
 		n.Row(ctx).FillWidth().Height(24).PaddingX(2).Gap(4).AlignItems(n.Center).Children(func() {
 			n.Text(ctx, title).Grow(1).FontSize(t.UIFontSize).FontWeight(500).TextColor(t.Tokens.Color("muted-foreground"))
 			if exitLabel != "" {
-				n.Text(ctx, exitLabel).Padding(2, 6).Radius(6).Background(t.Tokens.Color("destructive").Alpha(.10)).
+				n.Text(ctx, exitLabel).Padding(2, 6).Radius(u.RadiusSM).Background(t.Tokens.Color("destructive").Alpha(.10)).
 					TextColor(t.Tokens.Color("destructive")).Font(t.CodeFont).FontSize(t.CodeFontSize)
 			}
 			if copyText != "" {
@@ -427,7 +428,7 @@ func (d *desktop) chatToolCodeSection(ctx *n.Context, title, code, exitLabel, co
 			}
 		})
 		surface := t.Tokens.Color("sunken")
-		n.Scroll(ctx).MaxHeight(384).FillWidth().Padding(10, 12).Background(surface).Radius(8).Border(1, t.Tokens.Color("edge")).Children(func() {
+		n.Scroll(ctx).MaxHeight(384).FillWidth().Padding(10, 12).Background(surface).Radius(u.RadiusMD).Border(1, t.Tokens.Color("edge")).Children(func() {
 			filename := ""
 			switch {
 			case title == d.tr.ToolDetailsCommand():
@@ -493,7 +494,7 @@ func (d *desktop) chatToolGroup(ctx *n.Context, view *chatView, row chatTurnRow,
 				n.Icon(ctx, icons.Get("CancelCircleIcon", false)).Size(14, 14).Shrink(0).TextColor(t.Tokens.Color("destructive"))
 			}
 			d.chatToolChevron(ctx, open)
-		}}).Height(28).FillWidth().MinWidth(0).Justify(n.Start).Padding(2, 4, 2, 2).Radius(8).Gap(6).FontSize(t.UIFontSize).TextColor(t.Tokens.Color("muted-foreground")).Expanded(open)
+		}}).Height(28).FillWidth().MinWidth(0).Justify(n.Start).Padding(2, 4, 2, 2).Radius(u.RadiusMD).Gap(6).FontSize(t.UIFontSize).TextColor(t.Tokens.Color("muted-foreground")).Expanded(open)
 		if visible {
 			trigger.Draw(func(p *n.Painter, r n.Rect) {
 				p.Line(r.X+14, r.Y+24, r.X+14, r.Y+r.H, 1, t.Tokens.Color("foreground").Alpha(.16))
@@ -545,6 +546,7 @@ func (d *desktop) chatPathChip(ctx *n.Context, workspace, value string, director
 	display := chatPathDisplay(target)
 	group := n.Row(ctx).MinWidth(0).Gap(2).AlignItems(n.Center)
 	group.Children(func() {
+		var displayText n.Element
 		chip := t.Button(ctx, u.ButtonOptions{Label: tr.ChatResponseOpenFilePath(display), Disabled: directory, Variant: u.ButtonGhost, Children: func() {
 			n.Box(ctx).Size(16, 16).Shrink(0).Children(func() {
 				if directory {
@@ -553,9 +555,10 @@ func (d *desktop) chatPathChip(ctx *n.Context, workspace, value string, director
 					fileicons.Draw(ctx, value, t.Tokens.Dark)
 				}
 			})
-			n.Text(ctx, display).SingleLine().MinWidth(0).Font(t.CodeFont).FontSize(t.UIFontSize)
-		}}).Height(24).MinWidth(0).Gap(4).Padding(2, 6).Radius(6).Justify(n.Start).Background(t.Tokens.Color("sunken"))
-		t.Tooltip(ctx, chip, target.full)
+			displayText = n.Text(ctx, display).SingleLine().MinWidth(0).Font(t.CodeFont).FontSize(t.UIFontSize)
+		}}).Height(24).MinWidth(0).Gap(4).Padding(2, 6).Radius(u.RadiusSM).Justify(n.Start).Background(t.Tokens.Color("sunken"))
+		// The full path adds information only when the chip shows less of it.
+		t.TooltipWithOptions(ctx, chip, target.full, u.TooltipOptions{Hidden: target.full == display && !displayText.Truncated()})
 		if !directory && chip.Clicked() {
 			d.openChatPath(workspace, target)
 		}

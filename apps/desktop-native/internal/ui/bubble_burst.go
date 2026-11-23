@@ -67,7 +67,7 @@ func (t *Theme) BubbleBurst(ctx *n.Context, s *BubbleBurstState, color n.Color, 
 		ring := func(size, delay, duration float32, scale, opacity []float32, border float32) {
 			p := max(0, min(1, (elapsed-delay)/duration))
 			e := float32(n.CubicBezier(.16, 1, .3, 1)(p))
-			n.Box(ctx).Absolute().Left(14-size/2).Top(14-size/2).Size(size, size).Radius(999).Border(border, color).Scale(burstInterpolate(e, []float32{0, .5, 1}, scale), burstInterpolate(e, []float32{0, .5, 1}, scale)).Opacity(burstInterpolate(e, []float32{0, .5, 1}, opacity)).IgnoreInput(true).AccessHidden(true)
+			n.Box(ctx).Absolute().Left(14-size/2).Top(14-size/2).Size(size, size).Radius(RadiusFull).Border(border, color).Scale(burstInterpolate(e, []float32{0, .5, 1}, scale), burstInterpolate(e, []float32{0, .5, 1}, scale)).Opacity(burstInterpolate(e, []float32{0, .5, 1}, opacity)).IgnoreInput(true).AccessHidden(true)
 		}
 		ring(28, 0, .28, []float32{.45, 1.3, 1.75}, []float32{.8, .45, 0}, 1.5)
 		ring(36, .02, .3, []float32{.35, 1.15, 1.55}, []float32{.55, .28, 0}, 1)
@@ -78,7 +78,7 @@ func (t *Theme) BubbleBurst(ctx *n.Context, s *BubbleBurstState, color n.Color, 
 			angle := float64(particle.angle) * math.Pi / 180
 			opacity := burstInterpolate(e, []float32{0, .18, .65, 1}, []float32{0, .95, .8, 0})
 			scale := burstInterpolate(e, []float32{0, .18, .65, 1}, []float32{.35, 1.15, .9, .15})
-			n.Box(ctx).Absolute().Left(14-particle.size/2).Top(14-particle.size/2).Size(particle.size, particle.size).Radius(999).Background(color).Translate(float32(math.Cos(angle))*particle.distance*e, float32(math.Sin(angle))*particle.distance*e).Scale(scale, scale).Opacity(opacity).IgnoreInput(true).AccessHidden(true)
+			n.Box(ctx).Absolute().Left(14-particle.size/2).Top(14-particle.size/2).Size(particle.size, particle.size).Radius(RadiusFull).Background(color).Translate(float32(math.Cos(angle))*particle.distance*e, float32(math.Sin(angle))*particle.distance*e).Scale(scale, scale).Opacity(opacity).IgnoreInput(true).AccessHidden(true)
 		}
 		if elapsed < .32 {
 			ctx.AnimationFrame()

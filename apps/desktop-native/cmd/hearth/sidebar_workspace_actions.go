@@ -91,7 +91,7 @@ func (d *desktop) workspaceHoverDetails(ctx *n.Context, state *u.HoverCardState,
 					if workspace.IsMainWorktree {
 						label = tr.NavigationMainWorktree()
 					}
-					n.Text(ctx, label).Padding(2, 8).Radius(999).Border(1, t.Tokens.Color("edge")).FontSize(t.UIFontSize - 2)
+					n.Text(ctx, label).Padding(2, 8).Radius(u.RadiusFull).Border(1, t.Tokens.Color("edge")).FontSize(t.CaptionFontSize())
 				}
 			})
 			if project.Project.VCS == "git" {

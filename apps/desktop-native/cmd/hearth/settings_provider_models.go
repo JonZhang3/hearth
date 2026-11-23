@@ -125,7 +125,7 @@ func (d *desktop) settingsProviderModels(ctx *n.Context, entry c.ProviderSetting
 				}
 			}).Rows(func(item n.ListRow) {
 			i := item.Index
-			row := n.Row(ctx).FillWidth().Height(rowHeight).MinWidth(0).PaddingX(4).Gap(6).AlignItems(n.Center).Radius(8)
+			row := n.Row(ctx).FillWidth().Height(rowHeight).MinWidth(0).PaddingX(4).Gap(6).AlignItems(n.Center).Radius(u.RadiusMD)
 			if i == len(visible) {
 				row.Children(func() {
 					label := tr.ProviderModelsHidden(len(hidden))

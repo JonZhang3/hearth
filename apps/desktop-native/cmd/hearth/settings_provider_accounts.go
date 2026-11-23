@@ -156,7 +156,7 @@ func (d *desktop) providerAccountsGroup(ctx *n.Context, config c.ProviderSetting
 
 func (d *desktop) providerAccountChoice(ctx *n.Context, row *providerAccountRow, instance, key, title string, email *string, detail string, active bool, managed *c.ProviderManagedAccountSummary) {
 	tr, t := d.tr, d.theme
-	n.Row(ctx).FillWidth().MinWidth(0).Padding(10, 12).Radius(8).Border(1, t.Tokens.Color("edge")).AlignItems(n.Center).Gap(4).Children(func() {
+	n.Row(ctx).FillWidth().MinWidth(0).Padding(10, 12).Radius(u.RadiusMD).Border(1, t.Tokens.Color("edge")).AlignItems(n.Center).Gap(4).Children(func() {
 		reveal := func() {
 			name, shown := tr.SettingsProviderStatusRevealAccount(), redactProviderAccount(*email)
 			if row.revealed[key] {

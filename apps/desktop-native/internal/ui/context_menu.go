@@ -72,11 +72,11 @@ func (t *Theme) drawMenuHighlight(layer n.Element, h menuHighlight) {
 	if h.destructive {
 		fill = t.Tokens.Color("destructive").Alpha(.1)
 	}
-	layer.Left(x).Top(y).Size(h.bounds.W, h.bounds.H).Radius(10).Background(fill)
+	layer.Left(x).Top(y).Size(h.bounds.W, h.bounds.H).Radius(RadiusLG).Background(fill)
 }
 
 func (t *Theme) contextSurface(panel n.Element, s *ContextMenuState) {
-	panel.Width(max(224, s.Width)).Padding(6).Radius(14).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("popover")).TextColor(t.Tokens.Color("popover-foreground")).FontSize(t.UIFontSize - 1).FontWeight(400).AttachEdgeMargin(8)
+	panel.Width(max(224, s.Width)).Padding(6).Radius(RadiusXL).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("popover")).TextColor(t.Tokens.Color("popover-foreground")).FontSize(t.SmallFontSize()).FontWeight(400).AttachEdgeMargin(8)
 }
 
 func (t *Theme) contextMenuContentWidth(c *n.Context, actions []ContextMenuAction) float32 {
@@ -101,7 +101,7 @@ func (t *Theme) contextMenuContentWidth(c *n.Context, actions []ContextMenuActio
 }
 
 func (t *Theme) contextItem(c *n.Context, item n.Element, action ContextMenuAction) {
-	item.Cursor(t.ActionCursor(action.Disabled)).Label(action.Label).FillWidth().MinHeight(0).Padding(8, 10).Gap(10).Radius(10).Row().AlignItems(n.Center).Justify(n.Start).FontSize(t.UIFontSize - 1).LineHeight(1.5).FontWeight(400).Disabled(action.Disabled).DimDisabled(false)
+	item.Cursor(t.ActionCursor(action.Disabled)).Label(action.Label).FillWidth().MinHeight(0).Padding(8, 10).Gap(10).Radius(RadiusLG).Row().AlignItems(n.Center).Justify(n.Start).FontSize(t.SmallFontSize()).LineHeight(1.5).FontWeight(400).Disabled(action.Disabled).DimDisabled(false)
 	if action.Hint != "" {
 		item.Padding(8, 32, 8, 10)
 	}
@@ -140,7 +140,7 @@ func (t *Theme) contextItem(c *n.Context, item n.Element, action ContextMenuActi
 		} else if action.Checked == nil {
 			n.Box(c).Size(16, 16).Shrink(0)
 		}
-		n.Text(c, action.Label).Grow(1).MinWidth(0).SingleLine().FontSize(t.UIFontSize - 1).FontWeight(400)
+		n.Text(c, action.Label).Grow(1).MinWidth(0).SingleLine().FontSize(t.SmallFontSize()).FontWeight(400)
 		if len(action.HintKeys) > 0 {
 			KbdGroup(c, func() {
 				for _, key := range action.HintKeys {
@@ -174,7 +174,7 @@ func (t *Theme) contextIconActions(c *n.Context, menu *n.MenuParts, actions []Co
 				} else {
 					item = n.Box(c)
 				}
-				item.Fill().Center().Radius(10)
+				item.Fill().Center().Radius(RadiusLG)
 				highlighted := menu != nil && !action.Disabled && item.Highlighted()
 				fill, foreground := t.toggleButtonColors(action.Checked != nil && *action.Checked, highlighted)
 				if action.Destructive {
@@ -350,7 +350,7 @@ func (t *Theme) contextMenu(c *n.Context, s *ContextMenuState, trigger n.Element
 				t.contextItem(c, item, action)
 				item.Children(func() { n.Icon(c, icons.Get("ArrowRight01Icon", false)).Size(14, 14) })
 				m.Submenu(item, func(panel n.Element) {
-					panel.Width(224).Padding(6).Radius(14).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("popover")).TextColor(t.Tokens.Color("popover-foreground"))
+					panel.Width(224).Padding(6).Radius(RadiusXL).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("popover")).TextColor(t.Tokens.Color("popover-foreground"))
 					t.Tokens.Elevate(panel, "context-menu")
 					for _, child := range action.Children {
 						entry := m.Item()

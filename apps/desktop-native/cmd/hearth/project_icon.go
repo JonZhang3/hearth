@@ -8,6 +8,7 @@ import (
 	_ "image/jpeg"
 	_ "image/png"
 
+	u "github.com/JonZhang3/hearth/apps/desktop-native/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/egoist/mygo"
 	n "github.com/egoist/mygo/ui"
@@ -69,7 +70,7 @@ func (d *desktop) projectMark(ctx *n.Context, projectID string, preference c.Pro
 		// Image preserves the SVG's fills, strokes, and gradients.
 		mark := n.Image(ctx, icon.source).Size(16, 16).AccessHidden(true)
 		if _, bitmap := icon.source.(*n.Bitmap); bitmap {
-			mark.Radius(3)
+			mark.Radius(u.RadiusXS)
 		}
 		return
 	}

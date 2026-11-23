@@ -230,7 +230,7 @@ func (d *desktop) projectPalette(ctx *n.Context) {
 				n.Icon(ctx, icons.Get(item.icon, false)).Size(20, 20).TextColor(t.Tokens.Color("muted-foreground"))
 				n.Column(ctx).MinWidth(0).Children(func() {
 					n.Text(ctx, item.title).FontWeight(500)
-					n.Text(ctx, item.description).FontSize(t.UIFontSize - 2).FixedLineHeight(t.UIFontSize + 2).TextColor(t.Tokens.Color("muted-foreground"))
+					n.Text(ctx, item.description).FontSize(t.CaptionFontSize()).FixedLineHeight(t.UIFontSize + 2).TextColor(t.Tokens.Color("muted-foreground"))
 				})
 			}})
 		}
@@ -286,7 +286,7 @@ func (d *desktop) projectForm(ctx *n.Context, s *projectAddState, panel n.Elemen
 		back = t.Button(ctx, u.ButtonOptions{Label: tr.CommonBack(), Variant: u.ButtonGhost, Size: "icon", Disabled: busy, Children: func() { n.Icon(ctx, icons.Get("ArrowLeft01Icon", false)).Size(16, 16) }}).Clicked()
 		n.Column(ctx).MinWidth(0).Gap(2).Children(func() {
 			n.Text(ctx, title).FontWeight(500)
-			n.Text(ctx, description).FontSize(t.UIFontSize - 2).FixedLineHeight(t.UIFontSize + 2).TextColor(t.Tokens.Color("muted-foreground"))
+			n.Text(ctx, description).FontSize(t.CaptionFontSize()).FixedLineHeight(t.UIFontSize + 2).TextColor(t.Tokens.Color("muted-foreground"))
 		})
 	})
 	submitted, editing := false, false
@@ -315,8 +315,7 @@ func (d *desktop) projectForm(ctx *n.Context, s *projectAddState, panel n.Elemen
 		}
 		if name != "" && strings.TrimSpace(*parent) != "" {
 			preview := strings.TrimRight(strings.TrimSpace(*parent), `/\`) + string(filepath.Separator) + name
-			previewText := n.Text(ctx, preview).FillWidth().MinWidth(0).Ellipsis("…").Padding(8, 12).Radius(10).BorderWidth(1).BorderColor(t.Tokens.Color("border")).Background(t.Tokens.Color("well")).Font(t.CodeFont).FontSize(t.UIFontSize - 2).FixedLineHeight(t.UIFontSize + 2).TextColor(t.Tokens.Color("muted-foreground"))
-			t.Tooltip(ctx, previewText, preview)
+			n.Text(ctx, preview).FillWidth().MinWidth(0).Ellipsis("…").Padding(8, 12).Radius(u.RadiusLG).BorderWidth(1).BorderColor(t.Tokens.Color("border")).Background(t.Tokens.Color("well")).Font(t.CodeFont).FontSize(t.CaptionFontSize()).FixedLineHeight(t.UIFontSize + 2).TextColor(t.Tokens.Color("muted-foreground"))
 		}
 		if d.failure != "" {
 			t.FieldError(ctx, d.failure)
@@ -337,7 +336,7 @@ func (d *desktop) projectForm(ctx *n.Context, s *projectAddState, panel n.Elemen
 
 func (d *desktop) projectFooter(ctx *n.Context, s *projectAddState, source bool) {
 	t, tr := d.theme, d.tr
-	row := n.Row(ctx).AlignSelf(n.Stretch).MinHeight(44).Padding(0, 16).Gap(16).FontSize(t.UIFontSize-2).TextColor(t.Tokens.Color("muted-foreground")).AlignItems(n.Center).BorderWidth(1, 0, 0, 0).BorderColor(t.Tokens.Color("border")).Background(t.Tokens.Color("well"))
+	row := n.Row(ctx).AlignSelf(n.Stretch).MinHeight(44).Padding(0, 16).Gap(16).FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground")).AlignItems(n.Center).BorderWidth(1, 0, 0, 0).BorderColor(t.Tokens.Color("border")).Background(t.Tokens.Color("well"))
 	row.Margin(0, -4, -4, -4)
 	row.Children(func() {
 		if d.projectAdding && s.operationID != "" {

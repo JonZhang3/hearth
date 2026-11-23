@@ -33,7 +33,7 @@ func (t *Theme) Switch(c *native.Context, value *bool, o SwitchOptions) native.E
 			border = border.Alpha(.5)
 		}
 	}
-	e.Size(width, height).Padding(0).Radius(999).Border(1, border).Background(t.color(e, "fill", fill, false))
+	e.Size(width, height).Padding(0).Radius(RadiusFull).Border(1, border).Background(t.color(e, "fill", fill, false))
 	if o.Disabled {
 		e.Opacity(.5)
 	}
@@ -46,7 +46,7 @@ func (t *Theme) Switch(c *native.Context, value *bool, o SwitchOptions) native.E
 	// transition-transform inherits Tailwind's default 150ms cubic-bezier(.4,0,.2,1).
 	position = e.AnimateTo("thumb", position, native.Animation{Duration: p.Duration("motion-base"), Ease: native.CubicBezier(.4, 0, .2, 1)})
 	e.Children(func() {
-		knob := native.Box(c).Size(thumb, thumb).Radius(999).Background(thumbColor).Translate(position, 0)
+		knob := native.Box(c).Size(thumb, thumb).Radius(RadiusFull).Background(thumbColor).Translate(position, 0)
 		p.Elevate(knob, "thumb")
 		t.expandToggleTarget(c, e, o.Label, width, height)
 	})

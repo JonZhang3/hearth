@@ -866,8 +866,8 @@
       "tabs": "目前 Workspace 的 Tab",
       "files": "目前 Workspace 的檔案",
       "commands": "命令",
-      "workspaces": "Workspaces",
-      "projects": "Projects"
+      "workspaces": "Workspace",
+      "projects": "Project"
     },
     "commands": {
       "newChat": "新增 Chat",
@@ -1094,7 +1094,7 @@
     "chooseWorkspace": "為此 Chat 選擇 Workspace",
     "workspaceMoveBlocked": "移除已加入的 Workspace 上下文後才能更改項目或 Workspace。",
     "emptyDescription": "選擇智能體和模型，然後描述任務。傳送第一則訊息後智能體和模型將被鎖定。",
-    "placeholder": "來改變這個世界吧。 / 使用命令， @ 加入引用",
+    "placeholder": "來改變這個世界吧。輸入 / 使用命令，@ 加入引用",
     "model": "智能體和模型",
     "attachmentsDeferred": "附件功能暫時未能使用",
     "moreControls": "更多控制",

@@ -103,7 +103,7 @@ func (d *desktop) sshProvidersBody(ctx *n.Context, v *sshProviderDialog) {
 			for _, entry := range v.entries {
 				conf := entry.Config
 				id := conf.InstanceID
-				n.Column(ctx.Key(id)).FillWidth().Radius(8).Padding(12).Border(1, t.Tokens.Color("edge")).Gap(8).Children(func() {
+				n.Column(ctx.Key(id)).FillWidth().Radius(u.RadiusMD).Padding(12).Border(1, t.Tokens.Color("edge")).Gap(8).Children(func() {
 					n.Row(ctx).FillWidth().AlignItems(n.Center).Gap(8).Children(func() {
 						n.Text(ctx, conf.DisplayName).Grow(1)
 						if t.Button(ctx, u.ButtonOptions{Label: tr.SshSync(), Variant: u.ButtonOutline, Size: "sm", Disabled: s.busy}).Clicked() {

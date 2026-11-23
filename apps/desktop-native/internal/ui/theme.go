@@ -89,7 +89,7 @@ func (t *Theme) Apply(c *native.Context) {
 		AccentText: p.Color("primary-foreground"), InactiveAccent: p.Color("primary"),
 		Danger: p.Color("destructive"), Warning: p.Color("warning"), Success: p.Color("success"),
 		Selection: p.Color("selection"), Focus: p.Color("ring").Alpha(.7), FocusRingWidth: 1.5, FocusRingOffset: 2,
-		Scrollbar: p.Color("scrollbar-thumb"), ScrollbarWidth: 6, Radius: 10, Spacing: 4,
+		Scrollbar: p.Color("scrollbar-thumb"), ScrollbarWidth: 6, Radius: RadiusLG, Spacing: 4,
 		FontSize: t.UIFontSize, Font: t.UIFont,
 		TooltipDelay: -1,
 	}

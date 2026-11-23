@@ -424,12 +424,14 @@ func (d *desktop) workspaceChatRows(ctx *n.Context, workspace string, expanded b
 				label = tr.NavigationLoadingAgents()
 			}
 			n.Row(ctx.Key("empty-history")).Role(n.RoleStatus).FillWidth().MinHeight(32).MarginX(16).Padding(8, 12).
-				Gap(8).Justify(n.Center).AlignItems(n.Center).FontSize(t.UIFontSize - 2).
+				Gap(8).Justify(n.Start).AlignItems(n.Center).FontSize(t.CaptionFontSize()).
 				TextColor(t.Tokens.Color("muted-foreground")).Children(func() {
 				if loading {
 					t.Spinner(ctx, label).Size(14, 14).Shrink(0).AccessHidden(true)
 				}
-				n.Text(ctx, label).TextAlign(n.Center)
+				// Start-aligned with the chat rows it stands in for, not centered
+				// under a left-aligned tree.
+				n.Text(ctx, label)
 			})
 		} else {
 			d.virtualSidebarChatRows(ctx, list, rows, !footer && len(rows) == 1, selection)
@@ -467,7 +469,7 @@ func (d *desktop) workspaceChatRows(ctx *n.Context, workspace string, expanded b
 
 func (d *desktop) sidebarChatRow(ctx *n.Context, item c.WorkspaceAgentSummary, compact, keepDepartureSlot, selected bool) {
 	t := d.theme
-	row := n.Row(ctx).Key(item.Key()).FillWidth().Height(28).Radius(10).AlignItems(n.Center)
+	row := n.Row(ctx).Key(item.Key()).FillWidth().Height(28).Radius(u.RadiusLG).AlignItems(n.Center)
 	if fx := d.sidebarChatActions.pending[item.Key()]; fx != nil {
 		elapsed := float32(time.Since(fx.began).Seconds())
 		failed := !fx.settled.IsZero() && !fx.success
@@ -514,7 +516,7 @@ func (d *desktop) sidebarChatRow(ctx *n.Context, item c.WorkspaceAgentSummary, c
 				meta.Opacity(meta.AnimateTo("chat-meta", opacity, t.Tokens.Animation("motion-base", "easing-standard"))).Children(func() {
 					if item.LastResponseAt != nil {
 						if stamp, err := time.Parse(time.RFC3339Nano, *item.LastResponseAt); err == nil {
-							n.Text(ctx, d.sidebarChatRelativeTime(stamp, ctx.Now())).FontSize(t.UIFontSize - 2).TextColor(t.Tokens.Color("muted-foreground"))
+							n.Text(ctx, d.sidebarChatRelativeTime(stamp, ctx.Now())).FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
 						}
 					}
 					d.sidebarAgentActivity(ctx, d.sidebarVisibleActivity(item), false)
@@ -713,12 +715,12 @@ func (d *desktop) compactSidebarChats(ctx *n.Context, rows []c.WorkspaceAgentSum
 						break
 					}
 				}
-				n.Row(ctx.Key(activity)).Radius(6).Gap(6).Background(t.Tokens.Color("sidebar-accent").Alpha(.3)).Padding(2, 4).AlignItems(n.Center).Children(func() {
+				n.Row(ctx.Key(activity)).Radius(u.RadiusSM).Gap(6).Background(t.Tokens.Color("sidebar-accent").Alpha(.3)).Padding(2, 4).AlignItems(n.Center).Children(func() {
 					d.sidebarAgentActivity(ctx, indicator, false)
 					n.Row(ctx).Gap(-4).AlignItems(n.Center).Children(func() {
 						for _, item := range entries[:min(3, len(entries))] {
 							selected := selection.matches(item)
-							b := t.SidebarMenuButton(ctx.Key(item.Key()), item.Title, selected, false, func() { d.sidebarChatMark(ctx, item, true) }).Size(24, 24).Padding(0).Justify(n.Center).Radius(4)
+							b := t.SidebarMenuButton(ctx.Key(item.Key()), item.Title, selected, false, func() { d.sidebarChatMark(ctx, item, true) }).Size(24, 24).Padding(0).Justify(n.Center).Radius(u.RadiusXS)
 							if !selected && !b.Hovered() {
 								b.Background(t.Tokens.Color("sidebar"))
 							}
@@ -739,7 +741,7 @@ func (d *desktop) compactSidebarChats(ctx *n.Context, rows []c.WorkspaceAgentSum
 						}
 						button.Expanded(open).HasPopup(n.PopupDialog)
 						n.PopoverBase(ctx, button, &open, func(panel n.Element) {
-							panel.AttachTo(button, n.AnchorTopRight, n.AnchorTopLeft).MarginStart(4).Width(288).MaxHeight(320).Radius(10).Padding(4).Background(t.Tokens.Color("popover")).Border(1, t.Tokens.Color("edge")).Children(func() {
+							panel.AttachTo(button, n.AnchorTopRight, n.AnchorTopLeft).MarginStart(4).Width(288).MaxHeight(320).Radius(u.RadiusLG).Padding(4).Background(t.Tokens.Color("popover")).Border(1, t.Tokens.Color("edge")).Children(func() {
 								n.Scroll(ctx).FillWidth().MaxHeight(308).Children(func() {
 									n.Column(ctx).FillWidth().Gap(2).Children(func() {
 										for _, item := range entries {
@@ -812,7 +814,7 @@ func (d *desktop) sidebarChatDetails(ctx *n.Context, state *u.HoverCardState, an
 					n.Box(ctx).Grow(1)
 					if item.LastResponseAt != nil {
 						if stamp, err := time.Parse(time.RFC3339Nano, *item.LastResponseAt); err == nil {
-							text := n.Text(ctx, intl.FormatDate(tr.Locale, stamp.Local(), intl.DateOptions{Date: intl.MediumStyle})).FontSize(t.UIFontSize - 2).TextColor(t.Tokens.Color("muted-foreground"))
+							text := n.Text(ctx, intl.FormatDate(tr.Locale, stamp.Local(), intl.DateOptions{Date: intl.MediumStyle})).FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
 							t.Tooltip(ctx, text, intl.FormatDate(tr.Locale, stamp.Local(), intl.DateOptions{Date: intl.MediumStyle, Time: intl.MediumStyle}))
 						}
 					}

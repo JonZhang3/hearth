@@ -130,7 +130,7 @@ func chatChangeTreeData(diffs []c.SourceControlDiff) ([]*c.SourceControlChange, 
 
 func (d *desktop) renderChatTurnChanges(ctx *n.Context, state *chatTurnChangesState, open func(string, bool)) {
 	t, tr := d.theme, d.tr
-	n.Column(ctx).FillWidth().Margin(12, 0).Clip().Radius(16).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("background")).Role(n.RoleRegion).Label(tr.DiffViewerTurn()).Children(func() {
+	n.Column(ctx).FillWidth().Margin(12, 0).Clip().Radius(u.Radius2XL).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("background")).Role(n.RoleRegion).Label(tr.DiffViewerTurn()).Children(func() {
 		n.Row(ctx).FillWidth().MinHeight(40).Wrap().AlignItems(n.Center).Justify(n.SpaceBetween).Gap(4).Padding(6, 12).Background(t.Tokens.Color("sunken")).Children(func() {
 			toggle := d.theme.ButtonBase(ctx, false).Label(tr.DiffViewerTurn()).Expanded(!state.closed).Grow(1).MinWidth(0).MinHeight(28).Wrap().AlignContent(n.Center).Gap(12).AlignItems(n.Center).Justify(n.Start).FocusRing(true).FocusRingColor(t.Tokens.Color("ring"))
 			toggle.Children(func() {
@@ -138,7 +138,7 @@ func (d *desktop) renderChatTurnChanges(ctx *n.Context, state *chatTurnChangesSt
 				n.Text(ctx, tr.DiffViewerTurnFiles(len(state.files))).FontWeight(500).FontFeatures("tnum")
 				d.chatChangeStats(ctx, state.total)
 				if state.partial {
-					n.Text(ctx, tr.DiffViewerPartialTurn()).FontSize(t.UIFontSize - 2).TextColor(t.Tokens.Color("muted-foreground"))
+					n.Text(ctx, tr.DiffViewerPartialTurn()).FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
 				}
 			})
 			if toggle.Clicked() {
@@ -188,7 +188,7 @@ func (d *desktop) renderChatTurnChanges(ctx *n.Context, state *chatTurnChangesSt
 					stats := state.directoryStats[row.path]
 					if file := row.file; file != nil {
 						if file.Status == "missing" {
-							n.Text(rc, tr.DiffViewerUnavailable()).SingleLine().FontSize(t.UIFontSize - 2).TextColor(t.Tokens.Color("muted-foreground"))
+							n.Text(rc, tr.DiffViewerUnavailable()).SingleLine().FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
 							return
 						}
 						if file.Additions != nil {
@@ -199,7 +199,7 @@ func (d *desktop) renderChatTurnChanges(ctx *n.Context, state *chatTurnChangesSt
 						}
 					}
 					d.chatChangeStats(rc, stats)
-				}}).FillWidth().Height(32).Radius(8).Gap(8).Padding(4, 8).PaddingStart(float32(8 + (row.depth-1)*14)).Justify(n.Start)
+				}}).FillWidth().Height(32).Radius(u.RadiusMD).Gap(8).Padding(4, 8).PaddingStart(float32(8 + (row.depth-1)*14)).Justify(n.Start)
 				if row.file == nil {
 					button.Expanded(row.expanded)
 				}
@@ -227,10 +227,10 @@ func (d *desktop) chatChangeStats(ctx *n.Context, stats c.SourceControlLineStats
 	t := d.theme
 	n.Row(ctx).AlignItems(n.Center).Gap(8).Shrink(0).Children(func() {
 		if stats.Additions > 0 {
-			n.Text(ctx, "+"+strconv.Itoa(stats.Additions)).FontSize(t.UIFontSize - 2).FontWeight(400).FontFeatures("tnum").TextColor(t.Tokens.Color("git-added"))
+			n.Text(ctx, "+"+strconv.Itoa(stats.Additions)).FontSize(t.CaptionFontSize()).FontWeight(400).FontFeatures("tnum").TextColor(t.Tokens.Color("git-added"))
 		}
 		if stats.Deletions > 0 {
-			n.Text(ctx, "−"+strconv.Itoa(stats.Deletions)).FontSize(t.UIFontSize - 2).FontWeight(400).FontFeatures("tnum").TextColor(t.Tokens.Color("git-deleted"))
+			n.Text(ctx, "−"+strconv.Itoa(stats.Deletions)).FontSize(t.CaptionFontSize()).FontWeight(400).FontFeatures("tnum").TextColor(t.Tokens.Color("git-deleted"))
 		}
 	})
 }

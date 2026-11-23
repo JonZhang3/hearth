@@ -26,7 +26,7 @@ func (d *desktop) sidebarAgentActivity(ctx *n.Context, activity string, showLabe
 	}
 	label, color := d.agentActivityLabel(activity), d.agentActivityColor(activity)
 	n.Row(ctx.Key(activity)).Shrink(0).Gap(4).AlignItems(n.Center).Role(n.RoleImage).Label(label).TextColor(color).
-		FontSize(d.theme.UIFontSize - 2).Children(func() {
+		FontSize(d.theme.CaptionFontSize()).Children(func() {
 		switch activity {
 		case "working", "connecting":
 			sidebarRoutineActivity(ctx, activity, color)

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -57,7 +56,7 @@ func (d *desktop) sourceSummary(ctx *n.Context, s *sourceWorkspace) {
 		refs.Children(func() {
 			n.Icon(ctx, icons.Get("GitCompareIcon", false)).Size(16, 16).Shrink(0).TextColor(tokens.Color("muted-foreground"))
 			current := n.Text(ctx, branch).SingleLine().MinWidth(0).Focusable()
-			t.Tooltip(ctx, current, branch)
+			t.TooltipIfTruncated(ctx, current, current, branch)
 			if revealed {
 				current.MaxWidth(max(32, refs.Bounds().W*.4))
 			}
@@ -128,23 +127,23 @@ func (d *desktop) sourceSummary(ctx *n.Context, s *sourceWorkspace) {
 			type metric struct{ value, color string }
 			var metrics []metric
 			if cmp.Ahead > 0 {
-				metrics = append(metrics, metric{fmt.Sprintf("↑%d", cmp.Ahead), "muted-foreground"})
+				metrics = append(metrics, metric{"↑" + d.formatCount(cmp.Ahead), "muted-foreground"})
 			}
 			if cmp.Behind > 0 {
-				metrics = append(metrics, metric{fmt.Sprintf("↓%d", cmp.Behind), "muted-foreground"})
+				metrics = append(metrics, metric{"↓" + d.formatCount(cmp.Behind), "muted-foreground"})
 			}
 			if stats := cmp.LineStats; stats != nil {
 				if stats.Additions > 0 {
-					metrics = append(metrics, metric{fmt.Sprintf("+%d", stats.Additions), "git-added"})
+					metrics = append(metrics, metric{"+" + d.formatCount(stats.Additions), "git-added"})
 				}
 				if stats.Deletions > 0 {
-					metrics = append(metrics, metric{fmt.Sprintf("−%d", stats.Deletions), "git-deleted"})
+					metrics = append(metrics, metric{"−" + d.formatCount(stats.Deletions), "git-deleted"})
 				}
 			}
 			if len(metrics) > 0 {
 				n.Row(ctx).Shrink(0).Gap(6).AlignItems(n.Center).Children(func() {
 					for _, metric := range metrics {
-						n.Text(ctx, metric.value).SingleLine().FontSize(t.UIFontSize - 2).FontFeatures("tnum").TextColor(tokens.Color(metric.color))
+						n.Text(ctx, metric.value).SingleLine().FontSize(t.CaptionFontSize()).FontFeatures("tnum").TextColor(tokens.Color(metric.color))
 					}
 				})
 			}
@@ -441,4 +440,10 @@ func (d *desktop) openSourcePublish(s *sourceWorkspace) {
 		choices = append(choices, u.SelectOption{Value: remote.Name, Label: remote.Name})
 	}
 	d.setSourceRefDialog(&s.refs, sourceRefDialog{title: tr.SourceControlPublishRemote(), description: tr.SourceControlPublishRemoteDescription(), label: tr.SourceControlSelectPublishRemote(), choices: choices, method: "git.remote", request: c.SourceControlRequest{Action: "publish"}})
+}
+
+// formatCount groups digits for the UI locale, so large diff stats such as
+// +209,764 stay scannable and match the other source-control counts.
+func (d *desktop) formatCount(value int) string {
+	return i18n.FormatNumber(d.tr.Locale, value, i18n.NumberOptions{})
 }

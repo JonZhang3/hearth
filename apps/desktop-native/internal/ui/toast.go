@@ -120,7 +120,7 @@ func (t *Theme) Toaster(ctx *n.Context, store *ToastStore, state *ToasterState, 
 						y = offset
 					}
 					offset += max(48, card.size.H) + 8
-					root := n.Column(ctx.Key(id)).Absolute().Top(0).LeftPercent(50).TranslatePercent(-50, 0).MaxWidthPercent(100).Radius(10).Background(t.Tokens.Color("foreground")).TextColor(t.Tokens.Color("background")).Role(n.RoleListItem).IgnoreInput(hidden || leaving).AccessHidden(hidden || leaving).ZIndex(3-index).TransformOrigin(.5, 0)
+					root := n.Column(ctx.Key(id)).Absolute().Top(0).LeftPercent(50).TranslatePercent(-50, 0).MaxWidthPercent(100).Radius(RadiusLG).Background(t.Tokens.Color("foreground")).TextColor(t.Tokens.Color("background")).Role(n.RoleListItem).IgnoreInput(hidden || leaving).AccessHidden(hidden || leaving).ZIndex(3-index).TransformOrigin(.5, 0)
 					if hidden && front.W > 0 {
 						root.Width(front.W).Height(front.H).Clip()
 					}

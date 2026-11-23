@@ -68,13 +68,13 @@ func (t *Theme) toggleGroup(c *n.Context, values []string, items []ToggleGroupIt
 		segmented = *o.Segmented
 	}
 	orientation := n.Horizontal
-	root := n.Row(c).AlignItems(n.Center).AlignSelf(n.Start).Role(n.RoleGroup).Label(o.Label).Gap(spacing * 4).Radius(999)
+	root := n.Row(c).AlignItems(n.Center).AlignSelf(n.Start).Role(n.RoleGroup).Label(o.Label).Gap(spacing * 4).Radius(RadiusFull)
 	if o.Wrap {
 		root.Wrap()
 	}
 	if o.Vertical {
 		orientation = n.Vertical
-		root.Column().AlignItems(n.Stretch).Radius(14)
+		root.Column().AlignItems(n.Stretch).Radius(RadiusXL)
 	}
 	if multiple {
 		root.Role(n.RoleToolbar)
@@ -89,7 +89,7 @@ func (t *Theme) toggleGroup(c *n.Context, values []string, items []ToggleGroupIt
 		}
 		root.Padding(2).Gap(2).Background(fill)
 		if !o.Vertical {
-			root.Wrap().MaxWidthPercent(100).Radius(18)
+			root.Wrap().MaxWidthPercent(100).Radius(Radius2XL)
 		}
 	}
 	root.Children(func() {

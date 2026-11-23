@@ -35,7 +35,7 @@ func (t *Theme) MotionInput(ctx *n.Context, value *string, o MotionInputOptions)
 		if o.Label != "" {
 			label = n.Text(ctx.Key("label"), o.Label).PaddingX(4).FontSize(t.UIFontSize).FixedLineHeight(t.UIFontSize + 6).FontWeight(500).TextColor(t.Tokens.Color("foreground"))
 		}
-		field := n.Box(ctx.Key("field")).FillWidth().Height(44).Radius(999).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("raised"))
+		field := n.Box(ctx.Key("field")).FillWidth().Height(44).Radius(RadiusFull).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("raised"))
 		t.Tokens.Elevate(field, "whisper")
 		if o.Disabled {
 			field.Opacity(.6)
@@ -56,7 +56,7 @@ func (t *Theme) MotionInput(ctx *n.Context, value *string, o MotionInputOptions)
 			if o.RightIcon != nil || o.Success {
 				right = 40
 			}
-			input = t.Input(ctx.Key("input"), value, FieldOptions{Label: o.Label, Placeholder: o.Placeholder, Disabled: o.Disabled, ReadOnly: o.ReadOnly, Bare: true}).Fill().Padding(0, right, 0, left).Invalid(hasError).FontSize(t.UIFontSize + 2).FixedLineHeight(24).PlaceholderColor(t.Tokens.Color("faint-foreground")).Opacity(1)
+			input = t.Input(ctx.Key("input"), value, FieldOptions{Label: o.Label, Placeholder: o.Placeholder, Disabled: o.Disabled, ReadOnly: o.ReadOnly, Bare: true}).Fill().Padding(0, right, 0, left).Invalid(hasError).FontSize(t.TitleFontSize()).FixedLineHeight(24).PlaceholderColor(t.Tokens.Color("faint-foreground")).Opacity(1)
 			if label.Valid() {
 				input.LabelledBy(label)
 			}
@@ -103,7 +103,7 @@ func (t *Theme) MotionInput(ctx *n.Context, value *string, o MotionInputOptions)
 		if present || o.ReserveErrorLine {
 			n.Column(ctx.Key("error-space")).FillWidth().Children(func() {
 				if present {
-					message := n.Text(ctx.Key("error"), state.message).PaddingX(4).FontSize(t.UIFontSize - 2).FixedLineHeight(t.UIFontSize + 2).TextColor(t.Tokens.Color("destructive")).Role(n.RoleAlert).Opacity(state.presence.progress)
+					message := n.Text(ctx.Key("error"), state.message).PaddingX(4).FontSize(t.CaptionFontSize()).FixedLineHeight(t.UIFontSize + 2).TextColor(t.Tokens.Color("destructive")).Role(n.RoleAlert).Opacity(state.presence.progress)
 					if !ctx.Preferences().ReduceMotion {
 						message.Translate(0, -4*(1-state.presence.progress)).Blur(4 * (1 - state.presence.progress))
 					}

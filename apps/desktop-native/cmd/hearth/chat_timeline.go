@@ -307,7 +307,7 @@ func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, com
 		n.Box(ctx).Absolute().Bottom(composerHeight + 12).Left(0).Right(detailsWidth).Center().PassThrough().Children(func() {
 			button := t.Button(ctx, u.ButtonOptions{Label: tr.ChatScrollToBottom(), Variant: u.ButtonSecondary, Size: "icon-sm", Children: func() {
 				n.Icon(ctx, icons.Get("ArrowDown01Icon", false)).Size(16, 16)
-			}}).Radius(999)
+			}}).Radius(u.RadiusFull)
 			t.Tokens.Elevate(button, "raised")
 			if button.Clicked() {
 				view.sendAnchor = ""

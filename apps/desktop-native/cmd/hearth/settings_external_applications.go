@@ -74,7 +74,7 @@ func (d *desktop) externalApplicationRow() settingRow {
 		options := make([]u.SelectOption, 0, len(d.external.items))
 		render := func(application c.AvailableExternalApplication) {
 			if icon := d.external.icons[application.ID]; icon != nil {
-				n.Image(ctx, icon).Size(16, 16).Radius(3).Shrink(0)
+				n.Image(ctx, icon).Size(16, 16).Radius(u.RadiusXS).Shrink(0)
 			} else {
 				n.Box(ctx).Size(16, 16).Shrink(0)
 			}
@@ -87,17 +87,15 @@ func (d *desktop) externalApplicationRow() settingRow {
 		if d.external.loading {
 			placeholder = tr.SettingsDefaultOpenApplicationLoading()
 		}
-		n.Box(ctx).Width(224).MaxWidthPercent(100).Children(func() {
-			d.theme.SelectChoiceWithOptions(ctx, &value, options, u.SelectChoiceOptions{Label: tr.SettingsDefaultOpenApplicationLabel(), Placeholder: placeholder, Disabled: d.external.loading || len(options) == 0, PanelWidth: 224, MatchTriggerWidth: true, RenderValue: func(_ *n.Context, text string) {
-				for _, item := range d.external.items {
-					if item.ID == value {
-						render(item)
-						return
-					}
+		d.settingSelect(ctx, &value, options, u.SelectChoiceOptions{Label: tr.SettingsDefaultOpenApplicationLabel(), Placeholder: placeholder, Disabled: d.external.loading || len(options) == 0, RenderValue: func(_ *n.Context, text string) {
+			for _, item := range d.external.items {
+				if item.ID == value {
+					render(item)
+					return
 				}
-				n.Text(ctx, text).MinWidth(0).SingleLine()
-			}})
-		})
+			}
+			n.Text(ctx, text).MinWidth(0).SingleLine()
+		}})
 		if value != before {
 			selected := value
 			d.preferences.Update(func(p *app.Preferences) { p.DefaultExternalApplicationID = &selected })

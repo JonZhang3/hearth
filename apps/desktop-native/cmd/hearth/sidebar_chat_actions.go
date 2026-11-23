@@ -245,7 +245,7 @@ func (d *desktop) sidebarChatDepartureLayer(ctx *n.Context) {
 			if fx.kind == "remove" && !fx.reduced {
 				ghost := d.sidebarChatGhost(ctx.Key(key), fx, r.X, r.Y, r.W, 1, 1, 0, false)
 				if fx.selected {
-					ghost.Background(t.Tokens.Color("raised")).Radius(10)
+					ghost.Background(t.Tokens.Color("raised")).Radius(u.RadiusLG)
 				}
 				ghost.Effect(sidebarDissolveEffect{progress: phase, seed: uint32(fx.began.UnixNano()), ash: t.Tokens.Color("muted-foreground")})
 				continue
@@ -288,7 +288,7 @@ func (d *desktop) sidebarChatGhost(ctx *n.Context, fx *sidebarChatDeparture, x, 
 	row := n.Row(ctx).Absolute().Left(x).Top(y).Width(w).Height(fx.rect.H).Padding(0, 8).Gap(8).
 		AlignItems(n.Center).Clip().IgnoreInput(true).AccessHidden(true).Opacity(opacity).Scale(scale, scale).Rotate(rotation)
 	if capsule {
-		row.Radius(999).Background(t.Tokens.Color("secondary"))
+		row.Radius(u.RadiusFull).Background(t.Tokens.Color("secondary"))
 	}
 	row.Children(func() {
 		d.sidebarChatMark(ctx, fx.item, true)
@@ -309,7 +309,7 @@ func (d *desktop) sidebarArchiveBin(ctx *n.Context, x, y, opacity, lid float32, 
 	piece(14, 55, 36, 4).Radius(3).Background(t.Tokens.Color("foreground").Alpha(.12))
 	piece(6, 20, 52, 36).Radius(7).Background(color)
 	piece(8, 22, 48, 10).Radius(3).Background(t.Tokens.Color("foreground").Alpha(.33 * lid))
-	piece(6, 20, 52, 12).Radius(4).Background(color).Border(1, edge).TransformOrigin(0, .5).
+	piece(6, 20, 52, 12).Radius(u.RadiusXS).Background(color).Border(1, edge).TransformOrigin(0, .5).
 		Rotate(-42*lid).Scale(1-.45*lid, 1).Translate(0, -7*lid)
 	if inside != nil {
 		inside()

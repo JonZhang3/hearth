@@ -155,7 +155,7 @@ func (d *desktop) fileConflictBanner(ctx *n.Context, tab *c.FileTab, v *fileView
 	t, tr := d.theme, d.tr
 	n.Row(ctx).FillWidth().Shrink(0).MinWidth(0).Padding(4, 8).Gap(6).AlignItems(n.Center).
 		Background(t.Tokens.Color("muted")).BorderWidth(0, 0, 1, 0).BorderColor(t.Tokens.Color("edge")).Children(func() {
-		n.Text(ctx, tr.EditorSaveConflict()).MinWidth(0).Grow(1).Wrap().FontSize(t.UIFontSize - 1)
+		n.Text(ctx, tr.EditorSaveConflict()).MinWidth(0).Grow(1).Wrap().FontSize(t.SmallFontSize())
 		if t.Button(ctx, u.ButtonOptions{Label: tr.EditorCompareConflict(), Variant: u.ButtonOutline, Size: "sm", Disabled: v.conflict.reading || v.saving}).Clicked() {
 			d.readFileConflict(tab, v, false)
 		}

@@ -61,7 +61,7 @@ func (d *desktop) sshProjectDialog(ctx *n.Context) {
 						continue
 					}
 					binding := binding
-					n.Row(ctx).Key(binding.ID).FillWidth().Padding(12).Radius(6).Border(1, t.Tokens.Color("border")).Gap(8).AlignItems(n.Center).Children(func() {
+					n.Row(ctx).Key(binding.ID).FillWidth().Padding(12).Radius(u.RadiusSM).Border(1, t.Tokens.Color("border")).Gap(8).AlignItems(n.Center).Children(func() {
 						n.Column(ctx).Grow(1).Width(0).Children(func() {
 							label := ""
 							if binding.Label != nil {

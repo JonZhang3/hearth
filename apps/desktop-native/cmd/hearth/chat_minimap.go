@@ -252,7 +252,7 @@ func (d *desktop) chatTimelineMinimap(ctx *n.Context, view *chatView, projection
 		track.Children(func() {
 			if rail.FocusVisible() {
 				n.Box(ctx).Absolute().Top(0).Left(0).Width(railWidth).Height(fullHeight).
-					Radius(8).Border(1, t.Tokens.Color("ring")).PassThrough()
+					Radius(u.RadiusMD).Border(1, t.Tokens.Color("ring")).PassThrough()
 			}
 			var hover = -1
 			if ctx.Preferences().Hover() {
@@ -270,7 +270,7 @@ func (d *desktop) chatTimelineMinimap(ctx *n.Context, view *chatView, projection
 			markerAt := func(index int) {
 				anchor := anchors[index]
 				marker := n.ButtonBase(ctx.Key(anchor.id)).Absolute().Top(float32(index * minimapSlot)).
-					Left(0).Width(railWidth).Height(minimapSlot).Radius(8).
+					Left(0).Width(railWidth).Height(minimapSlot).Radius(u.RadiusMD).
 					Label(tr.ChatTimelineLoadedQuestion(strconv.Itoa(index + 1)))
 				if m.dragging {
 					marker.Cursor(n.CursorGrabbing)

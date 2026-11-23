@@ -128,12 +128,12 @@ func (t *Theme) selectChoice(c *n.Context, values []string, options []SelectOpti
 			}
 			state.query, state.pendingText = "", ""
 		}
-		trigger = trigger.Label(o.Label).DimDisabled(false).Height(32).FillWidth().MinWidth(0).Padding(0, 10, 0, 14).Radius(16).Border(1, n.Transparent).TextColor(t.Tokens.Color("foreground")).FontSize(t.UIFontSize).Gap(8)
+		trigger = trigger.Label(o.Label).DimDisabled(false).Height(32).FillWidth().MinWidth(0).Padding(0, 10, 0, 14).Radius(RadiusFull).Border(1, n.Transparent).TextColor(t.Tokens.Color("foreground")).FontSize(t.UIFontSize).Gap(8)
 		if o.Inline {
 			trigger.NaturalWidth().MaxWidth(192).Shrink(0)
 		}
 		if o.Small {
-			trigger.Height(28).Padding(0, 8, 0, 12).Radius(14)
+			trigger.Height(28).Padding(0, 8, 0, 12).Radius(RadiusXL)
 		}
 		if trigger.Clicked() {
 			trigger.Focus()
@@ -237,7 +237,7 @@ func (t *Theme) selectChoice(c *n.Context, values []string, options []SelectOpti
 		const gap = 8
 		style := func(panel n.Element) {
 			viewportWidth, _ := c.Size()
-			panel.Column().NaturalWidth().MinWidth(128).MaxWidth(max(float32(0), viewportWidth-32)).Radius(14).Clip().Padding(4).Gap(4).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("popover")).TextColor(t.Tokens.Color("popover-foreground"))
+			panel.Column().NaturalWidth().MinWidth(128).MaxWidth(max(float32(0), viewportWidth-32)).Radius(RadiusXL).Clip().Padding(4).Gap(4).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("popover")).TextColor(t.Tokens.Color("popover-foreground"))
 			if o.MatchTriggerWidth {
 				panel.MinWidth(0).Width(trigger.Bounds().W)
 			} else if o.PanelWidth > 0 {
@@ -411,7 +411,7 @@ func (t *Theme) selectChoice(c *n.Context, values []string, options []SelectOpti
 	return trigger
 }
 func (t *Theme) selectOption(c *n.Context, item n.Element, option SelectOption, selected bool) {
-	item.Label(option.Label).FocusRing(false).Shrink(0).FillWidth().Padding(6, 10).Radius(10).Gap(8).Row().AlignItems(n.Center).FontSize(t.UIFontSize).LineHeight(1.5)
+	item.Label(option.Label).FocusRing(false).Shrink(0).FillWidth().Padding(6, 10).Radius(RadiusLG).Gap(8).Row().AlignItems(n.Center).FontSize(t.UIFontSize).LineHeight(1.5)
 	rest := selectColors{}
 	hover := selectColors{fill: t.Tokens.Color("state-hover")}
 	if selected {
@@ -444,7 +444,7 @@ func (t *Theme) selectOption(c *n.Context, item n.Element, option SelectOption, 
 			} else {
 				n.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 					n.Text(c, option.Label).FillWidth()
-					n.Text(c, option.Description).FillWidth().FontSize(t.UIFontSize - 2).TextColor(t.Tokens.Color("muted-foreground"))
+					n.Text(c, option.Description).FillWidth().FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
 				})
 			}
 		}

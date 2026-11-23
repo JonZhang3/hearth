@@ -21,7 +21,7 @@ type MorphPopoverOptions struct {
 // MorphPopover anchors the shared popup animation to the trigger. MyGo
 // supplies collision placement and outside-press dismissal.
 func (t *Theme) MorphPopover(c *native.Context, s *MorphPopoverState, anchor native.Element, open *bool, width float32, label string, content func(), options ...MorphPopoverOptions) {
-	option := MorphPopoverOptions{Radius: 12, CollisionPadding: 8}
+	option := MorphPopoverOptions{Radius: RadiusXL, CollisionPadding: 8}
 	if len(options) > 0 {
 		option = options[0]
 	}
@@ -101,7 +101,7 @@ func (t *Theme) PopoverOption(c *native.Context, id, label string, selected, dis
 }
 
 func (t *Theme) popoverOption(c *native.Context, id, label string, selected, disabled, highlight bool, icon func()) native.Element {
-	e := t.ButtonBase(c, disabled).Key(id).Label(label).Role(native.RoleOption).AccessSelected(selected).DimDisabled(false).FillWidth().Padding(6, 10).Radius(10).Row().Gap(8).Justify(native.Start).AlignItems(native.Center).FontSize(t.UIFontSize)
+	e := t.ButtonBase(c, disabled).Key(id).Label(label).Role(native.RoleOption).AccessSelected(selected).DimDisabled(false).FillWidth().Padding(6, 10).Radius(RadiusLG).Row().Gap(8).Justify(native.Start).AlignItems(native.Center).FontSize(t.UIFontSize)
 	if highlight && (e.Hovered() || e.Focused() || selected) {
 		e.Background(t.Tokens.Color("state-hover"))
 	}

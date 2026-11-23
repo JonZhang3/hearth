@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -244,7 +243,7 @@ func (d *desktop) sourceGenerationSettingsRows() []settingRow {
 			trigger := t.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonOutline, Size: "sm", Disabled: len(models) == 0, Children: func() {
 				n.Text(ctx, display).SingleLine().Grow(1).MinWidth(0)
 				n.Icon(ctx, icons.Get("ArrowDown01Icon", false)).Size(14, 14)
-			}}).Width(240).MinWidth(0).Radius(99)
+			}}).Width(240).MinWidth(0).Radius(u.RadiusFull)
 			if trigger.Clicked() {
 				s.modelOpen = !s.modelOpen
 			}
@@ -404,12 +403,14 @@ func (d *desktop) sourceStatusBar(ctx *n.Context, available float32) {
 		if s.status.Operation != "none" {
 			tooltip = tr.SourceControlOperationActive(s.status.Operation)
 		}
+		var labelText n.Element
 		button := t.Button(ctx.Key("primary"), u.ButtonOptions{Label: label, Size: size, Variant: u.ButtonOutline, Disabled: disabled, Children: func() {
 			n.Icon(ctx, icons.Get(icon, false)).Size(14, 14).AccessHidden(true)
 			if !compact {
-				n.Text(ctx, label)
+				labelText = n.Text(ctx, label).MaxLines(1)
 			}
 		}})
+		t.ShowsLabel(button, labelText, label)
 		if t.Tooltip(ctx, button, tooltip).Clicked() {
 			if push {
 				d.sourceAction(s, "git.remote", c.SourceControlRequest{Action: "push"})
@@ -470,8 +471,8 @@ func (d *desktop) sourceStatusBar(ctx *n.Context, available float32) {
 		t.Separator(ctx, false, true)
 		n.Row(ctx).Gap(8).AlignItems(n.Center).Children(func() {
 			n.Text(ctx, tr.SourceControlSelectedChanges(count)).Grow(1).MinWidth(0)
-			n.Text(ctx, fmt.Sprintf("+%d", added)).Font(t.CodeFont).FontSize(t.UIFontSize).FontFeatures("tnum").TextColor(t.Tokens.Color("git-added"))
-			n.Text(ctx, fmt.Sprintf("−%d", deleted)).Font(t.CodeFont).FontSize(t.UIFontSize).FontFeatures("tnum").TextColor(t.Tokens.Color("git-deleted"))
+			n.Text(ctx, "+"+d.formatCount(added)).Font(t.CodeFont).FontSize(t.UIFontSize).FontFeatures("tnum").TextColor(t.Tokens.Color("git-added"))
+			n.Text(ctx, "−"+d.formatCount(deleted)).Font(t.CodeFont).FontSize(t.UIFontSize).FontFeatures("tnum").TextColor(t.Tokens.Color("git-deleted"))
 		})
 		if s.failure != "" {
 			t.FieldError(ctx, s.failure)

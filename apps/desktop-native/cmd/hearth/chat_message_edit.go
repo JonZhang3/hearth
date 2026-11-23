@@ -83,7 +83,7 @@ func (d *desktop) chatUserMessageActions(ctx *n.Context, view *chatView, msg c.C
 		}
 		for _, delta := range []int{-1, 1} {
 			if delta == 1 {
-				n.Text(ctx, fmt.Sprintf("%d / %d", at+1, len(v.Choices))).FontFeatures("tnum").FontSize(t.UIFontSize - 2)
+				n.Text(ctx, fmt.Sprintf("%d / %d", at+1, len(v.Choices))).FontFeatures("tnum").FontSize(t.CaptionFontSize())
 			}
 			label, glyph := tr.ChatBranchingPrevious(), "ArrowLeft01Icon"
 			if delta == 1 {
@@ -239,7 +239,7 @@ func hasMessageEditContent(draft c.ChatMessageEditDraft) bool {
 
 func (d *desktop) chatUserMessageEditor(ctx *n.Context, view *chatView) {
 	state, t, tr := &view.messageEdit, d.theme, d.tr
-	n.Column(ctx.Key("message-editor")).FillWidth().MinHeight(112).Padding(12).Gap(12).Radius(22).Background(t.Tokens.Color("state-active")).Children(func() {
+	n.Column(ctx.Key("message-editor")).FillWidth().MinHeight(112).Padding(12).Gap(12).Radius(u.Radius3XL).Background(t.Tokens.Color("state-active")).Children(func() {
 		state.rendering = true
 		d.chatAttachments(ctx.Key("edit-attachments"), view, view.snapshot.Thread.ID, state.draft.Content, state.draft.Document, false, !state.busy)
 		state.rendering = false
@@ -293,10 +293,10 @@ func (d *desktop) chatUserMessageEditor(ctx *n.Context, view *chatView) {
 				d.attachToMessageEdit(view)
 			}
 			n.Box(ctx).Grow(1)
-			if t.Button(ctx, u.ButtonOptions{Label: tr.ChatBranchingCancel(), Variant: u.ButtonOutline, Size: "sm", Disabled: state.busy}).Radius(12).Background(n.Transparent).NoShadow().Clicked() {
+			if t.Button(ctx, u.ButtonOptions{Label: tr.ChatBranchingCancel(), Variant: u.ButtonOutline, Size: "sm", Disabled: state.busy}).Radius(u.RadiusXL).Background(n.Transparent).NoShadow().Clicked() {
 				d.saveMessageEdit(view, true)
 			}
-			run := t.Button(ctx, u.ButtonOptions{Label: tr.ChatBranchingRun(), Size: "sm", Disabled: state.busy || !hasMessageEditContent(state.draft)}).Radius(12).TextColor(t.Tokens.Color("background"))
+			run := t.Button(ctx, u.ButtonOptions{Label: tr.ChatBranchingRun(), Size: "sm", Disabled: state.busy || !hasMessageEditContent(state.draft)}).Radius(u.RadiusXL).TextColor(t.Tokens.Color("background"))
 			fill := t.Tokens.Color("foreground")
 			if run.Hovered() {
 				fill = fill.Alpha(.9)

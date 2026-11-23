@@ -180,7 +180,7 @@ func (t *Theme) MorphingTabs(c *native.Context, v *MorphingTabsView, o MorphingT
 									if isDragging {
 										fill = t.Tokens.Color("background")
 									}
-									layer := native.Box(c.Key("hover")).Absolute().Fill().Radius(10).PassThrough().AccessHidden(true)
+									layer := native.Box(c.Key("hover")).Absolute().Fill().Radius(RadiusLG).PassThrough().AccessHidden(true)
 									layer.Background(layer.AnimateColor("fill", fill, t.Tokens.Animation("motion-slow", "easing-standard")))
 									if isDragging {
 										t.Tokens.Elevate(layer, "raised")
@@ -202,13 +202,6 @@ func (t *Theme) MorphingTabs(c *native.Context, v *MorphingTabsView, o MorphingT
 								}
 								button.TextColor(t.color(button, "foreground", foreground, false))
 								styleTabs(button, o.StyleTab, item.StyleTab)
-								title := item.Title
-								if item.UnsavedDescription != "" {
-									title = item.UnsavedDescription
-								}
-								if title != "" {
-									t.Tooltip(c, button, title)
-								}
 								if button.FocusVisible() {
 									button.DrawOver(func(p *native.Painter, r native.Rect) {
 										p.Stroke(native.Rect{X: r.X + 4, Y: r.Y + 4, W: max(0, r.W-8), H: max(0, r.H-8)}, t.Tokens.Color("ring").Alpha(.7), 6, 1.5)
@@ -264,17 +257,29 @@ func (t *Theme) MorphingTabs(c *native.Context, v *MorphingTabsView, o MorphingT
 									}
 									return false
 								})
+								var labelText native.Element
 								button.Children(func() {
 									if item.Icon != nil {
 										icon := native.Box(c.Key("icon")).Size(20, 20).Shrink(0).Center().AccessHidden(true)
 										styleTabs(icon, o.StyleIcon, item.StyleIcon)
 										icon.Children(func() { item.Icon(c) })
 									}
-									text := native.Text(c.Key("label"), item.Label).MinWidth(0).MaxLines(1).PaddingEnd(2).FontSize(t.UIFontSize - 2).FontWeight(400).LineHeight(1.25)
-									styleTabs(text, o.StyleLabel, item.StyleLabel)
+									labelText = native.Text(c.Key("label"), item.Label).MinWidth(0).MaxLines(1).PaddingEnd(2).FontSize(t.CaptionFontSize()).FontWeight(400).LineHeight(1.25)
+									styleTabs(labelText, o.StyleLabel, item.StyleLabel)
 								})
+								// Only add a tooltip that says something the tab does not:
+								// unsaved state, a distinct title, or a label cut off by width.
+								// It stays mounted while hidden so an open one can exit.
+								title, hidden := item.UnsavedDescription, false
+								if title == "" && item.Title != "" && item.Title != item.Label {
+									title = item.Title
+								}
+								if title == "" {
+									title, hidden = item.Label, !labelText.Truncated()
+								}
+								t.TooltipWithOptions(c, button, title, TooltipOptions{Hidden: hidden})
 								if o.Callbacks.OnClose != nil && !item.Unclosable {
-									close := t.ButtonBase(c.Key("close"), false).Absolute().Right(6).Top(6).Size(24, 24).Radius(999).Center().Label("Close " + item.Label).ZIndex(20)
+									close := t.ButtonBase(c.Key("close"), false).Absolute().Right(6).Top(6).Size(24, 24).Radius(RadiusFull).Center().Label("Close " + item.Label).ZIndex(20)
 									fg, bg := t.Tokens.Color("muted-foreground"), native.Transparent
 									if close.Hovered() {
 										fg, bg = t.Tokens.Color("foreground"), t.Tokens.Color("state-hover")
@@ -291,7 +296,7 @@ func (t *Theme) MorphingTabs(c *native.Context, v *MorphingTabsView, o MorphingT
 									styleTabs(close, o.StyleClose)
 									close.Children(func() {
 										if showUnsaved {
-											native.Box(c).Size(8, 8).Radius(4).Background(t.Tokens.Color("warning")).AccessHidden(true)
+											native.Box(c).Size(8, 8).Radius(RadiusXS).Background(t.Tokens.Color("warning")).AccessHidden(true)
 										} else {
 											native.Icon(c, icons.Get("Cancel01Icon", false)).Size(14, 14).AccessHidden(true)
 										}

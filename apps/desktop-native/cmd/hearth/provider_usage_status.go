@@ -268,7 +268,7 @@ func (d *desktop) providerUsageStatus(ctx *n.Context, entries []c.ProviderSettin
 				}
 			})
 		})
-	}, u.MorphPopoverOptions{Radius: 12, CollisionPadding: 8, Unpadded: true, Above: true})
+	}, u.MorphPopoverOptions{Radius: u.RadiusXL, CollisionPadding: 8, Unpadded: true, Above: true})
 	d.providerResetConfirm(ctx.Key("reset-confirm"))
 }
 
@@ -539,10 +539,12 @@ func (d *desktop) providerQuotaBar(ctx *n.Context, window *c.ProviderUsageWindow
 		}
 		fill = n.Oklch(lightness, .1, 165)
 	}
-	bar := n.Box(ctx).FillWidth().Height(6).Radius(999).Clip().Background(t.Tokens.Color("state-selected")).
+	bar := n.Box(ctx).FillWidth().Height(6).Radius(u.RadiusFull).Clip().Background(t.Tokens.Color("state-selected")).
 		Role(n.RoleMeter).Label(label).Range(0, 100, remaining)
 	amount := bar.AnimateTo("remaining", float32(remaining), t.Tokens.Animation("motion-emphasis", "easing-standard"))
-	bar.Children(func() { n.Box(ctx).Height(6).WidthPercent(amount).Radius(999).Background(fill).AccessHidden(true) })
+	bar.Children(func() {
+		n.Box(ctx).Height(6).WidthPercent(amount).Radius(u.RadiusFull).Background(fill).AccessHidden(true)
+	})
 	return bar
 }
 

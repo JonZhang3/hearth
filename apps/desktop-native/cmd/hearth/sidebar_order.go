@@ -132,7 +132,7 @@ func (d *desktop) sidebarDrop(ctx *n.Context, bounds, header n.Element, target c
 		n.Overlay(ctx, func() {
 			n.Box(ctx).Key("sidebar-insertion").Absolute().Left(b.X+4).Top(edge-1).Size(max(0, b.W-8), 2).
 				Background(primary).IgnoreInput(true).AccessHidden(true).Children(func() {
-				n.Box(ctx).Absolute().Left(-4).Top(-3).Size(8, 8).Radius(4).Border(2, primary).
+				n.Box(ctx).Absolute().Left(-4).Top(-3).Size(8, 8).Radius(u.RadiusXS).Border(2, primary).
 					Background(d.theme.Tokens.Color("panel"))
 			})
 		})
@@ -174,7 +174,7 @@ func (d *desktop) sidebarDragPreview(ctx *n.Context, source, row n.Element, titl
 	t := d.theme
 	n.Overlay(ctx, func() {
 		preview := n.Row(ctx.Key("sidebar-drag-preview")).Absolute().Left(x+12).Top(y+12).ZIndex(1).
-			MaxWidth(240).Height(32).PaddingX(12).Gap(8).Radius(12).AlignItems(n.Center).
+			MaxWidth(240).Height(32).PaddingX(12).Gap(8).Radius(u.RadiusXL).AlignItems(n.Center).
 			Background(t.Tokens.Color("raised")).Border(1, t.Tokens.Color("edge")).
 			TextColor(t.Tokens.Color("foreground")).FontSize(t.UIFontSize).IgnoreInput(true).AccessHidden(true)
 		t.Tokens.Elevate(preview, "overlay")

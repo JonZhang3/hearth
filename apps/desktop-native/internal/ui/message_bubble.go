@@ -68,7 +68,7 @@ func (t *Theme) MessageBubbleCollapsible(ctx *n.Context, state *MessageBubbleSta
 				swap = n.Animation{}
 			}
 			n.Icon(ctx, icons.Get("ArrowDown01Icon", false)).Size(14, 14).Rotate(frame.AnimateTo("arrow", angle, swap))
-		}}).Height(16).Padding(0, 8).Gap(4).Radius(999).Margin(8, 0, 0, 0).AlignSelf(n.Start).Controls(frame).Expanded(state.Open)
+		}}).Height(16).Padding(0, 8).Gap(4).Radius(RadiusFull).Margin(8, 0, 0, 0).AlignSelf(n.Start).Controls(frame).Expanded(state.Open)
 		if button.Clicked() {
 			state.Open = !state.Open
 		}

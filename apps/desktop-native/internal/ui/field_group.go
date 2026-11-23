@@ -63,11 +63,11 @@ func (t *Theme) FieldLabel(c *native.Context, text string, o LabelOptions) nativ
 // FieldDescription uses the original relative text-xs scale and normal leading.
 // Associate it with a control using DescribedBy when the original caller does so.
 func (t *Theme) FieldDescription(c *native.Context, text string) native.Element {
-	return native.Text(c, text).FontSize(t.UIFontSize - 2).LineHeight(1.5).TextColor(t.Tokens.Color("muted-foreground"))
+	return native.Text(c, text).FontSize(t.CaptionFontSize()).LineHeight(1.5).TextColor(t.Tokens.Color("muted-foreground"))
 }
 
 // FieldError announces errors through the native alert role. Its presence does not
 // implicitly disable a field or change the caller's validation/submit policy.
 func (t *Theme) FieldError(c *native.Context, text string) native.Element {
-	return native.Text(c, text).FontSize(t.UIFontSize - 2).LineHeight(1.5).TextColor(t.Tokens.Color("destructive")).Role(native.RoleAlert)
+	return native.Text(c, text).FontSize(t.CaptionFontSize()).LineHeight(1.5).TextColor(t.Tokens.Color("destructive")).Role(native.RoleAlert)
 }

@@ -313,7 +313,7 @@ func (t *Theme) ActionSwapButton(ctx *n.Context, state *ActionSwapButtonState, o
 	if variant == "" {
 		variant = "secondary"
 	}
-	e := t.ButtonBase(ctx, o.Disabled).Label(label).DimDisabled(false).Radius(999).FontWeight(500).Clip()
+	e := t.ButtonBase(ctx, o.Disabled).Label(label).DimDisabled(false).Radius(RadiusFull).FontWeight(500).Clip()
 	height, padding, gap, font := float32(40), float32(16), float32(8), t.UIFontSize
 	switch o.Size {
 	case "sm":

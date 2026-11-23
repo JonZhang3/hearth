@@ -21,7 +21,7 @@ import (
 
 func (d *desktop) settingsProviderBadge(ctx *n.Context, kind, name, disabledDescription string) {
 	t := d.theme
-	badge := n.Row(ctx).Gap(4).AlignItems(n.Center).Padding(2, 6).Radius(999).
+	badge := n.Row(ctx).Gap(4).AlignItems(n.Center).Padding(2, 6).Radius(u.RadiusFull).
 		Border(1, t.Tokens.Color("edge")).FontSize(t.UIFontSize * 6 / 7).
 		LineHeight(1.5).TextColor(t.Tokens.Color("muted-foreground"))
 	if disabledDescription != "" {
@@ -246,7 +246,7 @@ func (d *desktop) settingsPage(ctx *n.Context) {
 		spacing.Children(func() {
 			panel := n.Column(ctx).Fill().MinWidth(0).Background(t.Tokens.Color("background")).Clip()
 			if width >= 768 {
-				panel.Radius(18)
+				panel.Radius(u.Radius2XL)
 				t.Tokens.Elevate(panel, "panel")
 			}
 			panel.Children(func() {
@@ -322,7 +322,7 @@ func (d *desktop) settingsPage(ctx *n.Context) {
 									if state.section == "notifications" {
 										d.notificationPermissionNotice(ctx)
 									}
-									card := n.Column(ctx).FillWidth().Radius(14).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("card"))
+									card := n.Column(ctx).FillWidth().Radius(u.RadiusXL).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("card"))
 									t.Tokens.Elevate(card, "whisper")
 									card.Children(func() {
 										first := true
@@ -361,7 +361,7 @@ func (d *desktop) settingsPage(ctx *n.Context) {
 func (d *desktop) generalAutoSaveRows() []settingRow {
 	tr := d.tr
 	rows := []settingRow{{id: "general-auto-save", section: "general", label: tr.SettingsAutoSaveTitle(), description: tr.SettingsAutoSaveDescription(), keywords: []string{"auto save", "autosave", "editor", "diff"}, control: func(ctx *n.Context) {
-		d.preferenceChoice(ctx, d.preferences.Current.AutoSaveMode, tr.SettingsAutoSaveTitle(), 208, []u.SelectOption{{Value: "off", Label: tr.SettingsAutoSaveOff()}, {Value: "after-delay", Label: tr.SettingsAutoSaveAfterDelay()}, {Value: "on-focus-change", Label: tr.SettingsAutoSaveOnFocusChange()}, {Value: "on-window-change", Label: tr.SettingsAutoSaveOnWindowChange()}}, func(p *app.Preferences, value string) { p.AutoSaveMode = value })
+		d.preferenceChoice(ctx, d.preferences.Current.AutoSaveMode, tr.SettingsAutoSaveTitle(), []u.SelectOption{{Value: "off", Label: tr.SettingsAutoSaveOff()}, {Value: "after-delay", Label: tr.SettingsAutoSaveAfterDelay()}, {Value: "on-focus-change", Label: tr.SettingsAutoSaveOnFocusChange()}, {Value: "on-window-change", Label: tr.SettingsAutoSaveOnWindowChange()}}, func(p *app.Preferences, value string) { p.AutoSaveMode = value })
 	}}}
 	if d.preferences.Current.AutoSaveMode == "after-delay" {
 		rows = append(rows, settingRow{id: "general-auto-save-delay", section: "general", label: tr.SettingsAutoSaveDelayTitle(), description: tr.SettingsAutoSaveDelayDescription(), keywords: []string{"delay", "milliseconds", "ms"}, control: func(ctx *n.Context) {
@@ -400,7 +400,10 @@ func (d *desktop) settingAccentPresets(ctx *n.Context, value string, custom bool
 	}
 	for index, preset := range presets {
 		options = append(options, u.SelectOption{Value: preset, Label: names[index], Render: func(ctx *n.Context, item n.Element) {
-			n.Row(ctx).Grow(1).MinWidth(0).Gap(8).AlignItems(n.Center).Children(func() { n.Box(ctx).Size(12, 12).Radius(999).Background(n.Hex(preset)); n.Text(ctx, names[index]) })
+			n.Row(ctx).Grow(1).MinWidth(0).Gap(8).AlignItems(n.Center).Children(func() {
+				n.Box(ctx).Size(12, 12).Radius(u.RadiusFull).Background(n.Hex(preset))
+				n.Text(ctx, names[index])
+			})
 		}})
 		if custom && value == preset {
 			selected = preset
@@ -535,10 +538,10 @@ func (d *desktop) settingRow(ctx *n.Context, row settingRow, width float32) {
 		text.Children(func() {
 			n.Text(ctx, row.label).FillWidth().FontWeight(400).Role(n.RoleHeading).Level(3)
 			if row.description != "" {
-				description = n.Text(ctx, row.description).FillWidth().FontSize(t.UIFontSize - 2).FixedLineHeight(20).TextColor(t.Tokens.Color("muted-foreground"))
+				description = n.Text(ctx, row.description).FillWidth().FontSize(t.CaptionFontSize()).FixedLineHeight(20).TextColor(t.Tokens.Color("muted-foreground"))
 			}
 			if row.error != "" {
-				n.Text(ctx, row.error).FillWidth().FontSize(t.UIFontSize - 2).FixedLineHeight(20).TextColor(t.Tokens.Color("destructive")).Role(n.RoleAlert)
+				n.Text(ctx, row.error).FillWidth().FontSize(t.CaptionFontSize()).FixedLineHeight(20).TextColor(t.Tokens.Color("destructive")).Role(n.RoleAlert)
 			}
 		})
 		controls := n.Row(ctx).MinWidth(0).Shrink(0).AlignItems(n.Center)
@@ -582,25 +585,35 @@ func (d *desktop) settingButton(ctx *n.Context, options u.ButtonOptions) n.Eleme
 	return d.theme.Button(ctx, options).FontSize(d.theme.UIFontSize).LetterSpacing(-.006 * d.theme.UIFontSize)
 }
 
-func (d *desktop) preferenceChoice(ctx *n.Context, value, label string, width float32, options []u.SelectOption, change func(*app.Preferences, string)) {
-	owner := n.Box(ctx).Width(width)
+// settingsControlWidth keeps single-value setting controls on one right-aligned
+// column, so their leading edges line up across rows and pages.
+const settingsControlWidth float32 = 224
+
+// settingSelect is the select of a setting row: settingsControlWidth wide,
+// filling the row on a narrow window, with a panel as wide as its trigger.
+// It reports whether the user chose another value.
+func (d *desktop) settingSelect(ctx *n.Context, value *string, options []u.SelectOption, o u.SelectChoiceOptions) bool {
+	owner := n.Box(ctx).Width(settingsControlWidth).MaxWidthPercent(100)
 	if viewport, _ := ctx.Size(); viewport < 640 {
 		owner.FillWidth()
 	}
-	owner.Children(func() {
-		before := value
-		d.theme.SelectChoiceWithOptions(ctx, &value, options, u.SelectChoiceOptions{Label: label, PanelWidth: width, MatchTriggerWidth: true})
-		if before != value {
-			d.preferences.Update(func(p *app.Preferences) { change(p, value) })
-			ctx.Invalidate()
-		}
-	})
+	before := *value
+	o.MatchTriggerWidth = true
+	owner.Children(func() { d.theme.SelectChoiceWithOptions(ctx, value, options, o) })
+	return *value != before
+}
+
+func (d *desktop) preferenceChoice(ctx *n.Context, value, label string, options []u.SelectOption, change func(*app.Preferences, string)) {
+	if d.settingSelect(ctx, &value, options, u.SelectChoiceOptions{Label: label}) {
+		d.preferences.Update(func(p *app.Preferences) { change(p, value) })
+		ctx.Invalidate()
+	}
 }
 
 func (d *desktop) settingRows() []settingRow {
 	tr := d.tr
 	rows := []settingRow{{id: "general-language", section: "general", label: tr.SettingsLanguageTitle(), description: tr.SettingsLanguageDescription(), keywords: []string{"English", "日本語", "简体中文", "繁體中文", "System"}, control: func(ctx *n.Context) {
-		d.preferenceChoice(ctx, d.preferences.Current.Language, tr.SettingsLanguageLabel(), 192, []u.SelectOption{{Value: "system", Label: tr.SettingsThemeSystem()}, {Value: "en", Label: "English"}, {Value: "ja", Label: "日本語"}, {Value: "zh-CN", Label: "简体中文"}, {Value: "zh-TW", Label: "繁體中文（台灣）"}, {Value: "zh-HK", Label: "繁體中文（香港）"}}, func(p *app.Preferences, value string) { p.Language = value })
+		d.preferenceChoice(ctx, d.preferences.Current.Language, tr.SettingsLanguageLabel(), []u.SelectOption{{Value: "system", Label: tr.SettingsThemeSystem()}, {Value: "en", Label: "English"}, {Value: "ja", Label: "日本語"}, {Value: "zh-CN", Label: "简体中文"}, {Value: "zh-TW", Label: "繁體中文（台灣）"}, {Value: "zh-HK", Label: "繁體中文（香港）"}}, func(p *app.Preferences, value string) { p.Language = value })
 	}}}
 	rows = append(rows, d.generalAutoSaveRows()...)
 	rows = append(rows, d.externalApplicationRow())
@@ -608,11 +621,11 @@ func (d *desktop) settingRows() []settingRow {
 	rows = append(rows, d.applicationUpdateRow())
 	rows = append(rows, d.notificationRows()...)
 	rows = append(rows, settingRow{id: "git-default-diff-layout", section: "git", label: tr.SettingsGitSourceControlDefaultDiffLayoutTitle(), description: tr.SettingsGitSourceControlDefaultDiffLayoutDescription(), control: func(ctx *n.Context) {
-		d.preferenceChoice(ctx, d.preferences.Current.DefaultDiffLayout, tr.SettingsGitSourceControlDefaultDiffLayoutTitle(), 160, []u.SelectOption{{Value: "side-by-side", Label: tr.SettingsGitSourceControlSideBySide(), Icon: "LayoutTwoColumnIcon"}, {Value: "inline", Label: tr.SettingsGitSourceControlInline(), Icon: "LayoutTwoRowIcon"}}, func(p *app.Preferences, value string) { p.DefaultDiffLayout = value })
+		d.preferenceChoice(ctx, d.preferences.Current.DefaultDiffLayout, tr.SettingsGitSourceControlDefaultDiffLayoutTitle(), []u.SelectOption{{Value: "side-by-side", Label: tr.SettingsGitSourceControlSideBySide(), Icon: "LayoutTwoColumnIcon"}, {Value: "inline", Label: tr.SettingsGitSourceControlInline(), Icon: "LayoutTwoRowIcon"}}, func(p *app.Preferences, value string) { p.DefaultDiffLayout = value })
 	}})
 	rows = append(rows, d.sourceGenerationSettingsRows()...)
 	themeRows := []settingRow{{id: "appearance-theme", label: tr.SettingsThemeTitle(), description: tr.SettingsThemeDescription(), control: func(ctx *n.Context) {
-		d.preferenceChoice(ctx, d.preferences.Current.Theme, tr.SettingsThemeTitle(), 160, []u.SelectOption{{Value: "system", Label: tr.SettingsThemeSystem()}, {Value: "light", Label: tr.SettingsThemeLight()}, {Value: "dark", Label: tr.SettingsThemeDark()}}, func(p *app.Preferences, value string) { p.Theme = value })
+		d.preferenceChoice(ctx, d.preferences.Current.Theme, tr.SettingsThemeTitle(), []u.SelectOption{{Value: "system", Label: tr.SettingsThemeSystem()}, {Value: "light", Label: tr.SettingsThemeLight()}, {Value: "dark", Label: tr.SettingsThemeDark()}}, func(p *app.Preferences, value string) { p.Theme = value })
 	}},
 		{id: "appearance-color-theme", label: tr.SettingsColorsTheme(), description: tr.SettingsColorsThemeDescription(), control: func(ctx *n.Context) {
 			d.settingThemeFamily(ctx)
@@ -748,11 +761,11 @@ func (d *desktop) settingColor(ctx *n.Context, field, label string) {
 			d.settingAccentPresets(ctx, value, appearance.Overrides[appearance.Series][mode][field] != "", label, apply)
 		}
 		n.Row(ctx).Gap(4).AlignItems(n.Center).Children(func() {
-			n.Box(ctx).Width(160).Children(func() {
+			n.Box(ctx).Width(settingsControlWidth).Children(func() {
 				d.theme.InputGroup(ctx, u.InputGroupOptions{Label: label}, func(g *u.InputGroupContent) {
 					g.Addon(u.InlineStart, func() {
 						color := n.Hex(value)
-						anchor := d.theme.ButtonBase(ctx, false).Size(20, 20).Shrink(0).Radius(999).Background(color).Border(0, n.Transparent).Role(n.RoleColorWell).Label(label).Description(value)
+						anchor := d.theme.ButtonBase(ctx, false).Size(20, 20).Shrink(0).Radius(u.RadiusFull).Background(color).Border(0, n.Transparent).Role(n.RoleColorWell).Label(label).Description(value)
 						focus := n.Local(anchor, "focus", func() n.Handle { return n.Handle{} })
 						anchor.Bind(focus)
 						open := n.Local(anchor, "open", func() bool { return false })
@@ -806,7 +819,7 @@ func (d *desktop) settingThemeFamily(ctx *n.Context) {
 			palette = family.Dark
 		}
 		n.Row(ctx).Grow(1).MinWidth(0).Gap(8).AlignItems(n.Center).Children(func() {
-			n.Box(ctx).Size(24, 24).Radius(999).Shrink(0).Background(n.Hex(palette.Background)).TextColor(n.Hex(palette.Accent)).Border(1, n.Hex(palette.Foreground).Alpha(48.0/255)).Center().Children(func() { n.Text(ctx, "Aa").FontWeight(500) })
+			n.Box(ctx).Size(24, 24).Radius(u.RadiusFull).Shrink(0).Background(n.Hex(palette.Background)).TextColor(n.Hex(palette.Accent)).Border(1, n.Hex(palette.Foreground).Alpha(48.0/255)).Center().Children(func() { n.Text(ctx, "Aa").FontWeight(500) })
 			n.Text(ctx, family.Name).MinWidth(0).SingleLine()
 		})
 	}
@@ -814,17 +827,9 @@ func (d *desktop) settingThemeFamily(ctx *n.Context) {
 	for _, family := range design.ThemeFamilies() {
 		options = append(options, u.SelectOption{Value: family.ID, Label: family.Name, Render: func(ctx *n.Context, item n.Element) { draw(ctx, family) }})
 	}
-	owner := n.Box(ctx).Width(224)
-	if viewport, _ := ctx.Size(); viewport < 640 {
-		owner.FillWidth()
+	value := d.preferences.Current.Appearance.Series
+	if d.settingSelect(ctx, &value, options, u.SelectChoiceOptions{Label: tr.SettingsColorsTheme(), RenderValue: func(ctx *n.Context, text string) { draw(ctx, design.GetColorTheme(value)) }}) {
+		d.preferences.Update(func(p *app.Preferences) { p.Appearance.Series = value })
+		ctx.Invalidate()
 	}
-	owner.Children(func() {
-		value := d.preferences.Current.Appearance.Series
-		before := value
-		t.SelectChoiceWithOptions(ctx, &value, options, u.SelectChoiceOptions{Label: tr.SettingsColorsTheme(), PanelWidth: 224, MatchTriggerWidth: true, RenderValue: func(ctx *n.Context, text string) { draw(ctx, design.GetColorTheme(value)) }})
-		if value != before {
-			d.preferences.Update(func(p *app.Preferences) { p.Appearance.Series = value })
-			ctx.Invalidate()
-		}
-	})
 }

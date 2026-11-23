@@ -48,7 +48,7 @@ type CommandOptions struct {
 // while focus, text selection, composition and undo stay with the search input.
 func (t *Theme) Command(ctx *n.Context, state *CommandState, query *string, items []CommandItem, o CommandOptions) string {
 	chosen := ""
-	root := n.Column(ctx).FillWidth().MinWidth(0).Clip().Radius(14).Padding(4).Background(t.Tokens.Color("popover")).TextColor(t.Tokens.Color("popover-foreground")).FontSize(t.UIFontSize).FontWeight(400).FixedLineHeight(t.UIFontSize + 6)
+	root := n.Column(ctx).FillWidth().MinWidth(0).Clip().Radius(RadiusXL).Padding(4).Background(t.Tokens.Color("popover")).TextColor(t.Tokens.Color("popover-foreground")).FontSize(t.UIFontSize).FontWeight(400).FixedLineHeight(t.UIFontSize + 6)
 	if o.Inline {
 		root.Padding(0).Radius(0).Background(n.Transparent)
 	}
@@ -252,13 +252,13 @@ func (t *Theme) CommandGroup(ctx *n.Context, heading string) n.Element {
 	group := n.Column(ctx).FillWidth().Padding(4).Role(n.RoleGroup).Label(heading)
 	if heading != "" {
 		group.Children(func() {
-			n.Text(ctx, heading).Padding(6, 8).FontSize(t.UIFontSize - 2).FixedLineHeight(t.UIFontSize + 2).FontWeight(500).TextColor(t.Tokens.Color("muted-foreground"))
+			n.Text(ctx, heading).Padding(6, 8).FontSize(t.CaptionFontSize()).FixedLineHeight(t.UIFontSize + 2).FontWeight(500).TextColor(t.Tokens.Color("muted-foreground"))
 		})
 	}
 	return group
 }
 func (t *Theme) CommandOption(ctx *n.Context, item CommandItem, disabled bool) n.Element {
-	e := n.Row(ctx).Label(item.Label).Role(n.RoleOption).AccessSelected(false).Disabled(item.Disabled || disabled).Cursor(t.ActionCursor(item.Disabled || disabled)).DimDisabled(false).FillWidth().Padding(10, 12).Radius(10).Gap(12).AlignItems(n.Center).FontSize(t.UIFontSize)
+	e := n.Row(ctx).Label(item.Label).Role(n.RoleOption).AccessSelected(false).Disabled(item.Disabled || disabled).Cursor(t.ActionCursor(item.Disabled || disabled)).DimDisabled(false).FillWidth().Padding(10, 12).Radius(RadiusLG).Gap(12).AlignItems(n.Center).FontSize(t.UIFontSize)
 	if item.Disabled || disabled {
 		e.Opacity(.5)
 	}

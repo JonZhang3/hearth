@@ -3842,7 +3842,7 @@ macOS 通过 Runtime 与 Native Go 测试、相关 race 检查、workspace typec
 - **ND-AC-01**：在空 Go 模块缓存中从 GitHub 解析、校验锁定的 MyGo 提交。Hearth 的构建和 Go 测试使用该提交，其他依赖按 Go Modules 解析。工作树中无需 Git 跟踪的 `vendor/`。
 - **ND-AC-02**：生产开发包从同一 MyGo 模块读取 Terminal manifest，并保留 Ghostty 库的 SHA-256 校验。macOS 开发包可签名，六种 Relay 产物可构建并与 manifest 一致。相关依赖兼容测试通过。
 
-- **ND-AC-01 · TEST-ONLY。** 核对公开 [MyGo 补丁分支](https://github.com/JonZhang3/mygo/tree/hearth/patches-main) 指向 `b0e78e89785368762e9946959f4f9b8a3af28107`。Hearth 的 `go.mod` 固定到该提交的 Go 模块版本。重新生成旧依赖作对照，MyGo 以外仅有换行符和上游说明文件差异。从不含 `vendor/` 的源码快照和空 `GOMODCACHE` 跑通 `go mod download`、`go mod verify`、`go build ./...` 和开启生产 Runtime 子进程测试的 `go test ./...`。
+- **ND-AC-01 · TEST-ONLY。** 核对公开 MyGo 补丁分支（当时为 `hearth/patches-main`，现已并入 [`patches/hearth`](https://github.com/JonZhang3/mygo/tree/patches/hearth)）指向 [`b0e78e89785368762e9946959f4f9b8a3af28107`](https://github.com/JonZhang3/mygo/commit/b0e78e89785368762e9946959f4f9b8a3af28107)。Hearth 的 `go.mod` 固定到该提交的 Go 模块版本。重新生成旧依赖作对照，MyGo 以外仅有换行符和上游说明文件差异。从不含 `vendor/` 的源码快照和空 `GOMODCACHE` 跑通 `go mod download`、`go mod verify`、`go build ./...` 和开启生产 Runtime 子进程测试的 `go test ./...`。
 - **ND-AC-02 · TEST-ONLY / NATIVE-ONLY。** `scripts/dev.cjs --build-only` 在 macOS arm64 构建并通过严格签名校验。用 `go version -m` 确认包内 Hearth 二进制引用同一 fork 版本。Linux 和 Windows amd64 Native 命令交叉编译通过，六种 Relay 产物与 manifest 的大小和 SHA-256 一致。隔离进程验证旧 Relay 回执在重连后可读，以及生产 Runtime 数据迁移、退出和恢复。MyGo 的字体、Terminal 链接和 Diff 专项 race 测试，以及 Hearth 生产 Runtime 客户端专项 race 测试通过。此轮未重跑完整 race 套件、真实 SSH 或窗口交互。
 - 迁移后清理了 Hearth 中的历史补丁副本。维护和验证步骤见 [Native README](../apps/desktop-native/README.md)。
 

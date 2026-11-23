@@ -351,7 +351,7 @@ func (d *desktop) resourceMetricText(value *float64, format func(*float64) strin
 func (d *desktop) resourceMetricValue(ctx *n.Context, value *float64, format func(*float64) string, width float32) n.Element {
 	t := d.theme
 	if d.resourceMetricPending(value) {
-		return t.Skeleton(ctx).Width(width).Height(t.UIFontSize).Radius(4).Shrink(0)
+		return t.Skeleton(ctx).Width(width).Height(t.UIFontSize).Radius(u.RadiusXS).Shrink(0)
 	}
 	return n.Text(ctx, format(value)).SingleLine()
 }
@@ -387,7 +387,7 @@ func (d *desktop) resourceUsageSummary(ctx *n.Context) n.Element {
 	width, height := ctx.Size()
 	t.MorphPopover(ctx.Key("popover"), &v.popover, summary, &v.open, min(480, width-24), tr.ResourcesTitle(), func() {
 		d.resourceUsagePanel(ctx.Key("panel"), min(560, height*.6))
-	}, u.MorphPopoverOptions{Radius: 12, CollisionPadding: 8, Above: true, AlignEnd: true, Unpadded: true})
+	}, u.MorphPopoverOptions{Radius: u.RadiusXL, CollisionPadding: 8, Above: true, AlignEnd: true, Unpadded: true})
 	if wasOpen != v.open {
 		d.refreshResourceUsage()
 	}

@@ -123,7 +123,7 @@ func (part *chatMarkdownPart) prepareReviews() {
 
 func (d *desktop) chatReviewGroup(ctx *n.Context, s *chatMarkdownState, comments []chatReviewComment) {
 	t := d.theme
-	group := n.Column(ctx).FillWidth().Radius(12).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("card"))
+	group := n.Column(ctx).FillWidth().Radius(u.RadiusXL).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("card"))
 	expanded := n.Local(group, "expanded", func() bool { return false })
 	group.Children(func() {
 		n.Row(ctx).Padding(10, 14).AlignItems(n.Center).Gap(8).Children(func() {
@@ -170,11 +170,11 @@ func (d *desktop) chatReviewRow(ctx *n.Context, s *chatMarkdownState, c chatRevi
 	}
 	badge := func() {
 		if c.priority != "" {
-			n.Text(ctx, c.priority).SingleLine().Shrink(0).Padding(1, 5).Radius(4).Border(1, t.Tokens.Color("edge")).TextColor(t.Tokens.Color("muted-foreground")).FontFeatures("tnum")
+			n.Text(ctx, c.priority).SingleLine().Shrink(0).Padding(1, 5).Radius(u.RadiusXS).Border(1, t.Tokens.Color("edge")).TextColor(t.Tokens.Color("muted-foreground")).FontFeatures("tnum")
 		}
 	}
 	windowWidth, _ := ctx.Size()
-	row := t.ButtonBase(ctx, false).FillWidth().MinWidth(0).MinHeight(32).Radius(6).Padding(4, 10).Justify(n.Start).AlignItems(n.Center).Gap(8).Label(c.title).Description(location).FocusRing(true)
+	row := t.ButtonBase(ctx, false).FillWidth().MinWidth(0).MinHeight(32).Radius(u.RadiusSM).Padding(4, 10).Justify(n.Start).AlignItems(n.Center).Gap(8).Label(c.title).Description(location).FocusRing(true)
 	if row.Hovered() {
 		row.Background(t.Tokens.Color("state-hover"))
 	}
@@ -186,7 +186,7 @@ func (d *desktop) chatReviewRow(ctx *n.Context, s *chatMarkdownState, c chatRevi
 	hover := n.Local(row, "details", func() u.HoverCardState { return u.HoverCardState{} })
 	t.HoverCard(ctx, hover, row, nil, u.HoverCardOptions{Label: c.title, Width: min(640, windowWidth-24, max(200, s.width-12)), Side: u.SheetTop, KeepAnchorFocus: true, OpenDelay: 220 * time.Millisecond, CloseDelay: 150 * time.Millisecond}, func(panel n.Element) {
 		panel.Gap(6).Selectable()
-		n.Row(ctx).FillWidth().AlignItems(n.Center).Gap(8).Children(func() { badge(); n.Text(ctx, location).MinWidth(0).Grow(1).Wrap().FontSize(t.UIFontSize - 1) })
+		n.Row(ctx).FillWidth().AlignItems(n.Center).Gap(8).Children(func() { badge(); n.Text(ctx, location).MinWidth(0).Grow(1).Wrap().FontSize(t.SmallFontSize()) })
 		n.Box(ctx).FillWidth().Height(1).Background(t.Tokens.Color("edge"))
 		n.Text(ctx, c.title).Wrap().FillWidth().FontWeight(600)
 		n.Scroll(ctx).FillWidth().MaxHeight(240).Children(func() { n.Text(ctx, c.body).Wrap().FillWidth().Selectable() })

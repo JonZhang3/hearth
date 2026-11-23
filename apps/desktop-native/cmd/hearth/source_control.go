@@ -408,7 +408,7 @@ func (d *desktop) sourcePanel(ctx *n.Context, workspace string) {
 		}
 		if s.status.Operation != "none" {
 			n.Row(ctx).Padding(8).Gap(8).AlignItems(n.Center).Background(t.Tokens.Color("destructive").Alpha(0.05)).Children(func() {
-				n.Text(ctx, tr.SourceControlOperationActive(s.status.Operation)).Grow(1).MinWidth(0).FontSize(t.UIFontSize - 2)
+				n.Text(ctx, tr.SourceControlOperationActive(s.status.Operation)).Grow(1).MinWidth(0).FontSize(t.CaptionFontSize())
 				if s.status.Operation == "unknown" {
 					return
 				}
@@ -469,7 +469,7 @@ func (d *desktop) sourceChanges(ctx *n.Context, s *sourceWorkspace) {
 	rows = motion.layout(ctx, &s.list, rows, timing, ease)
 	if len(rows) == 0 {
 		n.Row(ctx).FillWidth().Padding(16, 8).Justify(n.Center).Children(func() {
-			n.Text(ctx, tr.SourceControlClean()).FontSize(t.UIFontSize - 2).TextColor(t.Tokens.Color("muted-foreground"))
+			n.Text(ctx, tr.SourceControlClean()).FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
 		})
 		return
 	}

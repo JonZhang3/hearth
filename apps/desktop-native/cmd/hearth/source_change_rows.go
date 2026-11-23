@@ -13,7 +13,7 @@ import (
 
 func (d *desktop) sourceChangeRowStyle(ctx *n.Context, line n.Element, selected, spaced bool) {
 	t := d.theme
-	line.FillWidth().MinWidth(0).Height(32).AlignItems(n.Center).Radius(10)
+	line.FillWidth().MinWidth(0).Height(32).AlignItems(n.Center).Radius(u.RadiusLG)
 	if spaced {
 		line.Height(30).Margin(2, 0, 0, 0)
 	}
@@ -51,7 +51,7 @@ func (d *desktop) sourceChangeGroupRow(ctx *n.Context, s *sourceWorkspace, row s
 				n.Icon(ctx, icons.Get(icon, false)).Size(16, 16).Shrink(0).TextColor(t.Tokens.Color("muted-foreground"))
 			}
 			name := n.Text(ctx, row.label).SingleLine().MinWidth(0).FontWeight(400)
-			n.Text(ctx, fmt.Sprint(len(row.children))).FontFeatures("tnum").FontSize(t.UIFontSize - 2).
+			n.Text(ctx, fmt.Sprint(len(row.children))).FontFeatures("tnum").FontSize(t.CaptionFontSize()).
 				TextColor(t.Tokens.Color("muted-foreground")).Shrink(0)
 			if group {
 				name.TextColor(t.Tokens.Color("muted-foreground"))
@@ -105,10 +105,10 @@ func (d *desktop) sourceChangeGroupRow(ctx *n.Context, s *sourceWorkspace, row s
 func (d *desktop) sourceChangeStats(ctx *n.Context, e c.SourceControlChange) {
 	t := d.theme
 	if e.Additions != nil && *e.Additions > 0 {
-		n.Text(ctx, fmt.Sprintf("+%d", *e.Additions)).FontSize(t.UIFontSize - 2).FontFeatures("tnum").TextColor(t.Tokens.Color("git-added"))
+		n.Text(ctx, "+"+d.formatCount(*e.Additions)).FontSize(t.CaptionFontSize()).FontFeatures("tnum").TextColor(t.Tokens.Color("git-added"))
 	}
 	if e.Deletions != nil && *e.Deletions > 0 {
-		n.Text(ctx, fmt.Sprintf("-%d", *e.Deletions)).FontSize(t.UIFontSize - 2).FontFeatures("tnum").TextColor(t.Tokens.Color("git-deleted"))
+		n.Text(ctx, "−"+d.formatCount(*e.Deletions)).FontSize(t.CaptionFontSize()).FontFeatures("tnum").TextColor(t.Tokens.Color("git-deleted"))
 	}
 	badge, color := "?", "muted-foreground"
 	switch e.Status {
@@ -128,7 +128,7 @@ func (d *desktop) sourceChangeStats(ctx *n.Context, e c.SourceControlChange) {
 		badge, color = "T", "git-modified"
 	}
 	n.Row(ctx).Width(16).Shrink(0).Justify(n.Center).Children(func() {
-		n.Text(ctx, badge).FontSize(t.UIFontSize - 2).FontWeight(500).TextColor(t.Tokens.Color(color))
+		n.Text(ctx, badge).FontSize(t.CaptionFontSize()).FontWeight(500).TextColor(t.Tokens.Color(color))
 	})
 }
 
@@ -137,7 +137,7 @@ func (d *desktop) sourceChangeActions(ctx *n.Context, s *sourceWorkspace, line n
 		return
 	}
 	t, tr := d.theme, d.tr
-	overlay := n.Row(ctx).Absolute().Right(8).Top(0).Bottom(0).PaddingX(4).Radius(10).AlignItems(n.Center)
+	overlay := n.Row(ctx).Absolute().Right(8).Top(0).Bottom(0).PaddingX(4).Radius(u.RadiusLG).AlignItems(n.Center)
 	visible := !ctx.Preferences().Hover() || line.Hovered() || overlay.FocusWithin()
 	opacity := float32(0)
 	if visible {

@@ -29,12 +29,12 @@ func (d *desktop) chatApprovalCard(ctx *n.Context, panel n.Element, activity c.C
 	}
 	n.Row(ctx).FillWidth().AlignItems(n.Center).Gap(6).TextColor(t.Tokens.Color("muted-foreground")).Children(func() {
 		n.Icon(ctx, icons.Get(icon, false)).Size(16, 16).AccessHidden(true)
-		n.Text(ctx, header).FontSize(t.UIFontSize - 1).Grow(1)
+		n.Text(ctx, header).FontSize(t.SmallFontSize()).Grow(1)
 		if submitting {
 			t.Spinner(ctx, tr.ChatResponseSubmitting())
 		}
 		if count > 1 {
-			n.Text(ctx, fmt.Sprintf("1 / %d", count)).FontSize(t.UIFontSize - 1).FontFeatures("tnum")
+			n.Text(ctx, fmt.Sprintf("1 / %d", count)).FontSize(t.SmallFontSize()).FontFeatures("tnum")
 		}
 	})
 	request, details := approval.Request, approval.Details
@@ -90,7 +90,7 @@ func (d *desktop) chatApprovalCard(ctx *n.Context, panel n.Element, activity c.C
 		}
 	}
 	if activity.Payload["provider"] == "opencode" {
-		n.Text(ctx, tr.ChatPermissionOpenCodeScope()).FillWidth().Wrap().FontSize(t.UIFontSize - 1).TextColor(t.Tokens.Color("muted-foreground"))
+		n.Text(ctx, tr.ChatPermissionOpenCodeScope()).FillWidth().Wrap().FontSize(t.SmallFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
 	}
 
 	var allow, deny chatApprovalOption

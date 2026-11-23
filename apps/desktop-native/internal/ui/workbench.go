@@ -106,7 +106,7 @@ func (t *Theme) Workbench(c *native.Context, state *WorkbenchState, o WorkbenchO
 				spacing.Padding(0)
 			}
 			spacing.Children(func() {
-				panel := native.Column(c).Key("workspace-content").Fill().MinWidth(0).MinHeight(0).Radius(18).
+				panel := native.Column(c).Key("workspace-content").Fill().MinWidth(0).MinHeight(0).Radius(Radius2XL).
 					Background(t.Tokens.Color("background")).Clip()
 				t.Tokens.Elevate(panel, "panel")
 				if mobile {
@@ -195,7 +195,7 @@ func (t *Theme) shellResize(c *native.Context, state *WorkbenchState, o Workbenc
 		opacity, alpha = 1, 1
 	}
 	opacity = e.AnimateTo("highlight", opacity, t.Tokens.Animation("motion-base", "easing-standard"))
-	native.Box(c).Absolute().Left(shown - 1).TopPercent(5).HeightPercent(90).Width(2).Radius(999).PassThrough().
+	native.Box(c).Absolute().Left(shown - 1).TopPercent(5).HeightPercent(90).Width(2).Radius(RadiusFull).PassThrough().
 		Opacity(opacity).LinearGradient(native.LinearGradient{Angle: 180, Stops: []native.GradientStop{
 		{Color: native.Transparent, At: 0}, {Color: t.Tokens.Color("primary").Alpha(alpha), At: .5}, {Color: native.Transparent, At: 1},
 	}})

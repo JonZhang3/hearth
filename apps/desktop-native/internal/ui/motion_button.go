@@ -31,9 +31,9 @@ func (t *Theme) MotionButton(ctx *n.Context, o MotionButtonOptions) n.Element {
 	case "lg":
 		height, padding, gap, font = 48, 24, 10, (t.UIFontSize + 2)
 	}
-	e.Height(height).PaddingX(padding).Gap(gap).FontSize(font).Radius(999)
+	e.Height(height).PaddingX(padding).Gap(gap).FontSize(font).Radius(RadiusFull)
 	if o.Size == "icon" {
-		e.Size(32, 32).Padding(0).Radius(10)
+		e.Size(32, 32).Padding(0).Radius(RadiusLG)
 	}
 	fill, foreground, edge, shadow := n.Transparent, t.Tokens.Color("foreground"), n.Transparent, ""
 	hover := e.Hovered() && !o.Disabled
@@ -114,7 +114,7 @@ func (t *Theme) MotionButton(ctx *n.Context, o MotionButtonOptions) n.Element {
 			live = append(live, ripple)
 			p := n.CubicBezier(.16, 1, .3, 1)(float32(elapsed) / float32(1600*time.Millisecond))
 			scale := .05 + .95*p
-			n.Box(ctx).Absolute().Left(ripple.x-ripple.size/2).Top(ripple.y-ripple.size/2).Size(ripple.size, ripple.size).Radius(999).Background(foreground).Opacity(.3*(1-p)).Scale(scale, scale).IgnoreInput(true).AccessHidden(true)
+			n.Box(ctx).Absolute().Left(ripple.x-ripple.size/2).Top(ripple.y-ripple.size/2).Size(ripple.size, ripple.size).Radius(RadiusFull).Background(foreground).Opacity(.3*(1-p)).Scale(scale, scale).IgnoreInput(true).AccessHidden(true)
 			ctx.AnimationFrame()
 		}
 		*ripples = live

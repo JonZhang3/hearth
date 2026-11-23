@@ -97,7 +97,7 @@ func (d *desktop) projectCommandsDialog(ctx *n.Context) {
 			n.Text(ctx, tr.ScriptsEmptyMenuDescription()).Wrap().TextColor(t.Tokens.Color("muted-foreground"))
 		}
 		for _, item := range view.items {
-			n.Column(ctx.Key(item.ID)).FillWidth().Padding(10, 12).Gap(4).Radius(10).Background(t.Tokens.Color("well")).Children(func() {
+			n.Column(ctx.Key(item.ID)).FillWidth().Padding(10, 12).Gap(4).Radius(u.RadiusLG).Background(t.Tokens.Color("well")).Children(func() {
 				n.Text(ctx, item.Name).FontWeight(500).Wrap()
 				n.Text(ctx, item.Command).Font(t.CodeFont).FontSize(t.CodeFontSize).Wrap()
 				n.Text(ctx, item.WorkingDirectory).TextColor(t.Tokens.Color("muted-foreground")).Wrap()

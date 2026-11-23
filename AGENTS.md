@@ -35,6 +35,7 @@ Native desktop coding workspace built with Go and MyGo.
 
 ## Native MyGo
 
+- Patch MyGo only on the `patches/hearth` branch of the [Hearth fork](https://github.com/JonZhang3/mygo/tree/patches/hearth). Push the commit, then point the `go.mod` replacement at it as the [Native README](apps/desktop-native/README.md) describes.
 - Check APIs against the MyGo version pinned in `go.mod`. `Window.Invalidate`, `Context.Invalidate`, and `Window.Update` schedule a rebuild of the target window's root view, including the helpers it calls.
 - Do I/O and expensive preparation off the UI thread. Apply UI-owned state on `mygo.RunOnMain`, compare the values the current view presents, including accessibility state, and invalidate once when they change. Keep the latest model even if its rendered values match. Batch bursty UI updates while preserving event order, errors, and completion. [Resource polling](apps/desktop-native/cmd/hearth/resource_usage_status.go)
 - Use `Element.Draw` with `Painter.After` for discrete paint changes or `Painter.AnimationFrameRate` for continuous paint-only motion. Read current paint state in the callback and keep it free of business actions. Use native controls and normal view updates for text, layout, focus, and accessibility changes. Reserve `Context.AnimationFrame` for animation that needs view reconstruction. [Workspace logo](apps/desktop-native/internal/assets/logo.go)

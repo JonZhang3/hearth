@@ -165,7 +165,7 @@ func (d *desktop) resourceRow(ctx *n.Context, indent float32, branch *resourceDi
 	t := d.theme
 	var row n.Element
 	if branch != nil {
-		row = t.ButtonBase(ctx, false).FillWidth().MinWidth(0).Label(name).Expanded(branch.open).Radius(8)
+		row = t.ButtonBase(ctx, false).FillWidth().MinWidth(0).Label(name).Expanded(branch.open).Radius(u.RadiusMD)
 		if memory != "" {
 			description := "CPU " + cpu + ", " + d.tr.ResourcesMemory() + " " + memory
 			if marker != "" {

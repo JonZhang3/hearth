@@ -134,10 +134,10 @@ func (t *Theme) TodoList(ctx *n.Context, state *TodoListState, items []TodoItem,
 	state.order = order
 	countChanged := state.count != len(items)
 	state.count = len(items)
-	root := n.Column(ctx.Key(state)).FillWidth().MinWidth(0).Clip().Radius(16).Border(1, t.Tokens.Color("edge")).Role(n.RoleRegion).Label(o.Label)
+	root := n.Column(ctx.Key(state)).FillWidth().MinWidth(0).Clip().Radius(Radius2XL).Border(1, t.Tokens.Color("edge")).Role(n.RoleRegion).Label(o.Label)
 	root.Children(func() {
 		var disclosure n.Element
-		header := t.ButtonBase(ctx, false).FillWidth().Height(44).PaddingX(14).Gap(10).Radius(16).Label(fmt.Sprintf("%s %d of %d tasks completed", o.Title, complete, len(items))).Expanded(open)
+		header := t.ButtonBase(ctx, false).FillWidth().Height(44).PaddingX(14).Gap(10).Radius(Radius2XL).Label(fmt.Sprintf("%s %d of %d tasks completed", o.Title, complete, len(items))).Expanded(open)
 		t.focus(header, false)
 		header.Children(func() {
 			t.todoHeaderIcon(ctx, all)
@@ -155,7 +155,7 @@ func (t *Theme) TodoList(ctx *n.Context, state *TodoListState, items []TodoItem,
 					color = t.Tokens.Color("emerald-400")
 				}
 			}
-			n.Row(ctx).Shrink(0).FontFeatures("tnum").FontSize(t.UIFontSize - 2).FontWeight(500).TextColor(color).Label(fmt.Sprintf("%d of %d tasks completed", complete, len(items))).Children(func() {
+			n.Row(ctx).Shrink(0).FontFeatures("tnum").FontSize(t.CaptionFontSize()).FontWeight(500).TextColor(color).Label(fmt.Sprintf("%d of %d tasks completed", complete, len(items))).Children(func() {
 				t.ActionSwapTextContent(ctx.Key("count"), ActionSwapOptions{Value: fmt.Sprint(complete), Content: SwapContent{Text: fmt.Sprint(complete)}, Animation: SwapRoll, FontSize: t.UIFontSize - 2})
 				n.Text(ctx, fmt.Sprintf("/%d", len(items))).AccessHidden(true)
 			})
@@ -200,7 +200,7 @@ func (t *Theme) todoRow(ctx *n.Context, state *todoRowState, o TodoListOptions) 
 		labels[status] = label
 	}
 	leaving := !state.exiting.IsZero()
-	row := n.Row(ctx).FillWidth().MinHeight(36).Gap(10).Padding(4, 6).Radius(14).AlignItems(n.Center).Role(n.RoleListItem).Label(labels[status] + ": " + item.Title)
+	row := n.Row(ctx).FillWidth().MinHeight(36).Gap(10).Padding(4, 6).Radius(RadiusXL).AlignItems(n.Center).Role(n.RoleListItem).Label(labels[status] + ": " + item.Title)
 	if leaving {
 		row.Absolute().Top(state.lastY).Left(0).Right(0).IgnoreInput(true).AccessHidden(true)
 	}

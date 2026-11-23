@@ -449,7 +449,7 @@ func (d *desktop) chatComposerActionTrigger(ctx *n.Context, view *chatView, inpu
 	open := state.opened && state.trigger == 0
 	trigger := t.Button(ctx, u.ButtonOptions{Label: tr.ChatComposerOpenActions(), Variant: u.ButtonGhost, Size: "icon-sm", Disabled: disabled, Expanded: open, Popup: n.PopupListBox, Children: func() {
 		n.Icon(ctx, icons.Get("Add01Icon", false)).Size(16, 16)
-	}}).Radius(999).KeepFocus()
+	}}).Radius(u.RadiusFull).KeepFocus()
 	if open {
 		trigger.Background(t.Tokens.Color("state-selected"))
 	} else {
@@ -568,10 +568,10 @@ func (d *desktop) chatComposerActionDrawer(ctx *n.Context, view *chatView, compo
 					case "commands":
 						title = tr.ChatComposerGroupCommands()
 					}
-					n.Text(ctx, title).Padding(12, 8, 4, 8).FontSize(t.UIFontSize - 2).FontWeight(500).TextColor(t.Tokens.Color("muted-foreground"))
+					n.Text(ctx, title).Padding(12, 8, 4, 8).FontSize(t.CaptionFontSize()).FontWeight(500).TextColor(t.Tokens.Color("muted-foreground"))
 				}
 				row := d.theme.ButtonBase(ctx.Key(item.id), false).KeepFocus().Role(n.RoleOption).
-					Label(strings.TrimSpace(item.label+" "+item.detail)).Row().FillWidth().Height(32).Radius(10).
+					Label(strings.TrimSpace(item.label+" "+item.detail)).Row().FillWidth().Height(32).Radius(u.RadiusLG).
 					Padding(0, 10).Gap(8).AlignItems(n.Center).FontWeight(400).FontSize(t.UIFontSize)
 				if row.Hovered() && pointerMoved {
 					hoveredIndex = i
@@ -620,7 +620,7 @@ func (d *desktop) chatComposerActionDrawer(ctx *n.Context, view *chatView, compo
 					}
 					n.Text(ctx, item.detail).SingleLine().Grow(1).MinWidth(0).TextColor(t.Tokens.Color("muted-foreground"))
 					if item.badge != "" {
-						n.Text(ctx, item.badge).SingleLine().Shrink(0).Padding(2, 8).Radius(999).Border(1, t.Tokens.Color("edge")).FontSize(t.UIFontSize * .78).TextColor(t.Tokens.Color("muted-foreground"))
+						n.Text(ctx, item.badge).SingleLine().Shrink(0).Padding(2, 8).Radius(u.RadiusFull).Border(1, t.Tokens.Color("edge")).FontSize(t.UIFontSize * .78).TextColor(t.Tokens.Color("muted-foreground"))
 					}
 				})
 				if open && row.Clicked() {

@@ -173,7 +173,7 @@ func (d *desktop) settingColorPicker(ctx *n.Context, value string, change func(s
 					}
 				})
 			}
-			n.Box(ctx).Size(32, 32).Radius(999).Background(state.color).Border(1, t.Tokens.Color("edge"))
+			n.Box(ctx).Size(32, 32).Radius(u.RadiusFull).Background(state.color).Border(1, t.Tokens.Color("edge"))
 			hue := n.Box(ctx).Width(130).Height(32).Focusable().Role(n.RoleSlider).Label(tr.ColorPickerLabel("hueSlider")).Range(0, 359, state.hue)
 			hue.Dragged()
 			if hue.Pressed() {
@@ -202,7 +202,7 @@ func (d *desktop) settingColorPicker(ctx *n.Context, value string, change func(s
 		if state.needsPermission {
 			root.NaturalHeight()
 			n.Column(ctx).FillWidth().Padding(12).Gap(8).Role(n.RoleAlert).Children(func() {
-				n.Text(ctx, tr.ColorPickerLabel("permissionDescription")).FillWidth().FontSize(t.UIFontSize - 2)
+				n.Text(ctx, tr.ColorPickerLabel("permissionDescription")).FillWidth().FontSize(t.CaptionFontSize())
 				n.Row(ctx).FillWidth().Wrap().Gap(8).Children(func() {
 					if d.settingButton(ctx, u.ButtonOptions{Label: tr.ColorPickerLabel("requestPermission"), Variant: u.ButtonOutline, Size: "sm"}).Clicked() {
 						state.needsPermission = !platform.RequestScreenSamplingAccess()

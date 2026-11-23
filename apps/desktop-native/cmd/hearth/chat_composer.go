@@ -21,7 +21,7 @@ var (
 
 func (d *desktop) chatComposer(ctx *n.Context, view *chatView, interactive, focus bool) {
 	t, tr := d.theme, d.tr
-	composer := n.Column(ctx).Key("composer").FillWidth().MinWidth(0).Radius(22)
+	composer := n.Column(ctx).Key("composer").FillWidth().MinWidth(0).Radius(u.Radius3XL)
 	// Keep the editor footprint while its submitted draft may still return.
 	if view.beforeSend != nil {
 		composer.MinHeight(composer.LayoutBounds().H)
@@ -41,7 +41,7 @@ func (d *desktop) chatComposer(ctx *n.Context, view *chatView, interactive, focu
 	}
 	composer.Children(func() {
 		surface := n.Box(ctx).Key("composer-face").Absolute().Top(-1).Right(-1).Bottom(-1).Left(-1).
-			ZIndex(-1).PassThrough().AccessHidden(true).Radius(22).Border(1, border).
+			ZIndex(-1).PassThrough().AccessHidden(true).Radius(u.Radius3XL).Border(1, border).
 			Background(t.Tokens.Color("raised"))
 		t.Tokens.Elevate(surface, "raised")
 		readOnly := !interactive || view.sending || view.queueBusy || view.movingWorkspace
@@ -215,7 +215,7 @@ func (d *desktop) chatComposer(ctx *n.Context, view *chatView, interactive, focu
 			action := t.MotionButton(ctx, u.MotionButtonOptions{
 				Label: label, Size: "icon", Disabled: !stop && (!hasText || readOnly || composerSubmitBlocked(view)),
 				Children: func() { chatComposerActionGlyph(ctx, stop) },
-			}).Radius(999).Shrink(0)
+			}).Radius(u.RadiusFull).Shrink(0)
 			if interactive && action.Clicked() {
 				if stop {
 					d.stopChatFromComposer(view)

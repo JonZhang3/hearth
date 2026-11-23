@@ -212,7 +212,7 @@ func (d *desktop) sshAuthenticationDialog(ctx *n.Context) {
 }
 func (d *desktop) sshAlert(ctx *n.Context, message string) {
 	t := d.theme
-	n.Column(ctx).FillWidth().Padding(8, 10).Gap(2).Radius(14).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("card")).Role(n.RoleAlert).Children(func() {
+	n.Column(ctx).FillWidth().Padding(8, 10).Gap(2).Radius(u.RadiusXL).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("card")).Role(n.RoleAlert).Children(func() {
 		n.Text(ctx, message).FontSize(t.UIFontSize).LineHeight(20 / t.UIFontSize).TextColor(t.Tokens.Color("destructive").Alpha(.9)).Balance()
 	})
 }

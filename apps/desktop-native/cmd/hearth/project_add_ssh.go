@@ -106,7 +106,7 @@ func (d *desktop) projectAddSSHForm(ctx *n.Context, s *projectAddState) {
 						n.Icon(ctx, icons.Get(option.icon, false)).Size(20, 20).AccessHidden(true)
 						n.Column(ctx).MinWidth(0).Children(func() {
 							n.Text(ctx, option.label)
-							n.Text(ctx, option.description).FontSize(t.UIFontSize - 2).TextColor(t.Tokens.Color("muted-foreground"))
+							n.Text(ctx, option.description).FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
 						})
 					}}, d.projectAdding).Focusable()
 					if row.Clicked() || row.Focused() && row.Shortcut(0, n.KeyEnter) {

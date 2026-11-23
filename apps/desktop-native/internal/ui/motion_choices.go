@@ -21,7 +21,7 @@ func (t *Theme) MotionCheckbox(ctx *n.Context, checked *bool, o MotionCheckboxOp
 		if label == "" {
 			label = o.Label
 		}
-		control = t.ButtonBase(ctx, o.Disabled).Size(20, 20).Radius(6).Center().Role(n.RoleCheckBox).Checked(*checked).Label(label).DimDisabled(false)
+		control = t.ButtonBase(ctx, o.Disabled).Size(20, 20).Radius(RadiusSM).Center().Role(n.RoleCheckBox).Checked(*checked).Label(label).DimDisabled(false)
 		if o.Indeterminate {
 			control.Mixed()
 		}
@@ -118,7 +118,7 @@ func (t *Theme) MotionRadioGroup(ctx *n.Context, value *string, items []MotionRa
 	root.Children(func() {
 		for _, item := range items {
 			n.Row(ctx.Key(item.Value)).AlignItems(n.Center).Gap(12).Children(func() {
-				control := t.ButtonBase(ctx, item.Disabled).Size(20, 20).Radius(999).Center().Role(n.RoleRadio).Checked(*value == item.Value).Label(item.Label).DimDisabled(false).Background(t.Tokens.Color("raised"))
+				control := t.ButtonBase(ctx, item.Disabled).Size(20, 20).Radius(RadiusFull).Center().Role(n.RoleRadio).Checked(*value == item.Value).Label(item.Label).DimDisabled(false).Background(t.Tokens.Color("raised"))
 				edge := t.Tokens.Color("foreground").Alpha(.2)
 				if control.Hovered() {
 					edge = t.Tokens.Color("foreground").Alpha(.3)
@@ -164,7 +164,7 @@ func (t *Theme) MotionRadioGroup(ctx *n.Context, value *string, items []MotionRa
 					state.initialized = true
 				}
 				animation := n.Animation{Spring: n.SpringOptions{Stiffness: 360, Damping: 32, Mass: .6}}
-				n.Box(ctx).Absolute().Left(root.AnimateTo("dot-x", x, animation)).Top(root.AnimateTo("dot-y", y, animation)).Size(12, 12).Radius(999).Background(t.Tokens.Color("primary")).IgnoreInput(true).AccessHidden(true)
+				n.Box(ctx).Absolute().Left(root.AnimateTo("dot-x", x, animation)).Top(root.AnimateTo("dot-y", y, animation)).Size(12, 12).Radius(RadiusFull).Background(t.Tokens.Color("primary")).IgnoreInput(true).AccessHidden(true)
 			} else {
 				ctx.AnimationFrame()
 			}

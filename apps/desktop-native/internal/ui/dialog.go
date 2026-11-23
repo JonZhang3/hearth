@@ -162,7 +162,7 @@ func (t *Theme) dialogSurface(c *native.Context, s *DialogState, open *bool, o D
 			panel.ZIndex(1).Role(native.RoleDialog).Label(o.Title).Description(o.Description)
 			t.observeTransientInput(panel)
 			if styled {
-				panel.Width(max(0, width)).MinWidth(0).Gap(gap).Padding(padding).Radius(18).FontSize(t.UIFontSize).FixedLineHeight(t.UIFontSize + 6).TextColor(t.Tokens.Color("popover-foreground")).Background(t.Tokens.Color("popover"))
+				panel.Width(max(0, width)).MinWidth(0).Gap(gap).Padding(padding).Radius(Radius2XL).FontSize(t.UIFontSize).FixedLineHeight(t.UIFontSize + 6).TextColor(t.Tokens.Color("popover-foreground")).Background(t.Tokens.Color("popover"))
 				t.Tokens.Elevate(panel, "overlay")
 				panel.Shadow(0, 0, 0, 1, t.Tokens.Color("edge"))
 				panel.Opacity(s.progress).Scale(.95+.05*s.progress, .95+.05*s.progress)
@@ -240,7 +240,7 @@ func (t *Theme) DialogHeader(c *native.Context) native.Element {
 
 // DialogTitle retains heading semantics and the original text-base/leading-none.
 func (t *Theme) DialogTitle(c *native.Context, text string) native.Element {
-	return native.Text(c, text).MinWidth(0).FontSize(t.UIFontSize + 2).FixedLineHeight(t.UIFontSize + 2).FontWeight(500).Role(native.RoleHeading).Level(2)
+	return native.Text(c, text).MinWidth(0).FontSize(t.TitleFontSize()).FixedLineHeight(t.UIFontSize + 2).FontWeight(500).Role(native.RoleHeading).Level(2)
 }
 
 // DialogDescription is separate from the title and uses the muted text tier.

@@ -84,7 +84,7 @@ func (t *Theme) EnterDetails(c *n.Context, e n.Element) {
 
 // Skeleton uses the source pulse's two-second ease-in-out opacity cycle.
 func (t *Theme) Skeleton(c *n.Context) n.Element {
-	e := n.Box(c).Radius(10).Background(t.Tokens.Color("state-selected")).AccessHidden(true)
+	e := n.Box(c).Radius(RadiusLG).Background(t.Tokens.Color("state-selected")).AccessHidden(true)
 	if c.Preferences().ReduceMotion {
 		return e
 	}

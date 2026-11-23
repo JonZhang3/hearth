@@ -131,7 +131,7 @@ func (d *desktop) scriptDiscoveryPanel(ctx *n.Context, s *scriptEditorState) {
 							if dir == "." {
 								title = tr.ScriptsRootDirectory()
 							}
-							n.Text(ctx, title).FillWidth().Padding(8, 12).FontSize(t.UIFontSize - 2).LineHeight((t.UIFontSize + 2) / (t.UIFontSize - 2)).FontWeight(500).TextColor(t.Tokens.Color("muted-foreground")).Background(t.Tokens.Color("popover")).Sticky().Top(0).ZIndex(1).SingleLine()
+							n.Text(ctx, title).FillWidth().Padding(8, 12).FontSize(t.CaptionFontSize()).LineHeight((t.UIFontSize + 2) / (t.UIFontSize - 2)).FontWeight(500).TextColor(t.Tokens.Color("muted-foreground")).Background(t.Tokens.Color("popover")).Sticky().Top(0).ZIndex(1).SingleLine()
 							for index, original := range groups[dir] {
 								d.scriptCandidate(ctx, s, original, index > 0)
 							}
@@ -167,7 +167,7 @@ func (d *desktop) scriptFilters(ctx *n.Context, s *scriptEditorState) {
 	t, tr, scan := d.theme, d.tr, &s.discovery
 	statuses := []u.SelectOption{{Value: "all", Label: tr.ScriptsAdditionStatusAll()}, {Value: "notAdded", Label: tr.ScriptsAdditionStatusNotAdded()}, {Value: "added", Label: tr.ScriptsAdditionStatusAdded()}, {Value: "selected", Label: tr.ScriptsAdditionStatusSelected()}}
 	t.Disclosure(ctx, &s.filterMotion, s.filters, func() {
-		n.Row(ctx).FillWidth().Gap(12).Padding(12).Radius(14).Background(t.Tokens.Color("well")).Children(func() {
+		n.Row(ctx).FillWidth().Gap(12).Padding(12).Radius(u.RadiusXL).Background(t.Tokens.Color("well")).Children(func() {
 			n.Column(ctx).Grow(1).Width(0).Gap(8).Children(func() {
 				t.FieldLabel(ctx, tr.ScriptsFilterEcosystem(), u.LabelOptions{})
 				values := []string{}
@@ -227,7 +227,7 @@ func (d *desktop) scriptCandidate(ctx *n.Context, s *scriptEditorState, original
 		if separator {
 			t.Separator(ctx, false, true).Margin(0, 12, 0, 40)
 		}
-		n.Row(ctx).FillWidth().Padding(8, 12).Gap(12).Radius(10).AlignItems(n.Start).Children(func() {
+		n.Row(ctx).FillWidth().Padding(8, 12).Gap(12).Radius(u.RadiusLG).AlignItems(n.Start).Children(func() {
 			state := checked(scan.Selected[candidate.ID] && valid && !added)
 			before := state
 			control := t.Checkbox(ctx, &state, u.CheckboxOptions{Label: candidate.Name, Disabled: s.busy || added || !valid}).AlignSelf(n.Center)
@@ -239,9 +239,9 @@ func (d *desktop) scriptCandidate(ctx *n.Context, s *scriptEditorState, original
 				control.LabelledBy(label)
 				n.Text(ctx, candidate.Command).AlignSelf(n.Start).MaxWidthPercent(100).SingleLine().Font(t.UIMonospaceFont).FontSize(t.UIFontSize).FontWeight(500).Padding(t.UIFontSize*.125, t.UIFontSize*.375).Radius(t.UIFontSize * .375).Background(t.Tokens.Color("muted"))
 				n.Row(ctx).FillWidth().Gap(8).AlignItems(n.Center).Children(func() {
-					n.Text(ctx, candidate.Ecosystem).FontSize(t.UIFontSize - 2).LineHeight((t.UIFontSize + 2) / (t.UIFontSize - 2)).TextColor(t.Tokens.Color("muted-foreground"))
+					n.Text(ctx, candidate.Ecosystem).FontSize(t.CaptionFontSize()).LineHeight((t.UIFontSize + 2) / (t.UIFontSize - 2)).TextColor(t.Tokens.Color("muted-foreground"))
 					n.Box(ctx).Size(1, 12).Background(t.Tokens.Color("edge"))
-					n.Text(ctx, strings.Join(candidate.Sources, ", ")).MinWidth(0).SingleLine().FontSize(t.UIFontSize - 2).LineHeight((t.UIFontSize + 2) / (t.UIFontSize - 2)).TextColor(t.Tokens.Color("faint-foreground"))
+					n.Text(ctx, strings.Join(candidate.Sources, ", ")).MinWidth(0).SingleLine().FontSize(t.CaptionFontSize()).LineHeight((t.UIFontSize + 2) / (t.UIFontSize - 2)).TextColor(t.Tokens.Color("faint-foreground"))
 				})
 			})
 			label := tr.ScriptsSuggestedCommand()
@@ -283,7 +283,7 @@ func (d *desktop) scriptCandidateDetails(ctx *n.Context, s *scriptEditorState, d
 	if t.Tokens.Dark {
 		background = t.Tokens.Color("panel")
 	}
-	details := n.Column(ctx).FillWidth().Margin(0, 12, 8, 40).Padding(8, 12).Radius(10).BorderWidth(1, 0, 1, 0).BorderColor(t.Tokens.Color("edge")).Background(background)
+	details := n.Column(ctx).FillWidth().Margin(0, 12, 8, 40).Padding(8, 12).Radius(u.RadiusLG).BorderWidth(1, 0, 1, 0).BorderColor(t.Tokens.Color("edge")).Background(background)
 	t.EnterDetails(ctx, details)
 	details.Children(func() {
 		for _, note := range candidate.Notes {

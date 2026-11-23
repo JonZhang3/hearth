@@ -24,7 +24,7 @@ func (t *Theme) Kbd(c *native.Context, keys string, inTooltip bool) native.Eleme
 		}
 		fill, foreground, border = p.Color("background").Alpha(amount), p.Color("background"), native.Transparent
 	}
-	e := native.Row(c).Height(20).MinWidth(20).Shrink(0).Center().Gap(4).PaddingX(4).Radius(8).Border(1, border).Background(fill).TextColor(foreground).FontSize(t.UIFontSize - 2).FontWeight(500).PassThrough()
+	e := native.Row(c).Height(20).MinWidth(20).Shrink(0).Center().Gap(4).PaddingX(4).Radius(RadiusMD).Border(1, border).Background(fill).TextColor(foreground).FontSize(t.CaptionFontSize()).FontWeight(500).PassThrough()
 	if !inTooltip {
 		p.Elevate(e, "whisper")
 	}

@@ -84,7 +84,7 @@ func (d *desktop) projectRows(ctx *n.Context) {
 		previousProject = true
 	}
 	if d.sidebarChats.snapshotLoading || d.sidebarChats.snapshotErr != nil {
-		n.Row(ctx.Key("agent-navigation-status")).Gap(8).Padding(4, 8).AlignItems(n.Center).FillWidth().TextColor(d.theme.Tokens.Color("muted-foreground")).FontSize(d.theme.UIFontSize - 2).Children(func() {
+		n.Row(ctx.Key("agent-navigation-status")).Gap(8).Padding(4, 8).AlignItems(n.Center).FillWidth().TextColor(d.theme.Tokens.Color("muted-foreground")).FontSize(d.theme.CaptionFontSize()).Children(func() {
 			if d.sidebarChats.snapshotLoading {
 				d.theme.Spinner(ctx, d.tr.NavigationLoadingAgents()).Size(12, 12).AccessHidden(true)
 				n.Text(ctx, d.tr.NavigationLoadingAgents())
@@ -117,15 +117,20 @@ func (d *desktop) projectRow(ctx *n.Context, p c.ProjectWithWorkspaces, region s
 	}
 	d.sidebarBlock(ctx, outer, region+":project:"+p.Project.ID, 32, keep, func() {
 		restoringFocus := d.projectMenu.focusProject == p.Project.ID
-		row := n.Row(ctx).FillWidth().Height(32).Radius(10).AlignItems(n.Center)
+		row := n.Row(ctx).FillWidth().Height(32).Radius(u.RadiusLG).AlignItems(n.Center)
 		row.Children(func() {
 			icon := func() {
 				d.projectMark(ctx, p.Project.ID, p.Project.IconPreference, !d.collapsed[p.Project.ID])
 			}
 			nameButton := t.SidebarMenuButton(ctx, p.Project.Name, false, false, func() {
 				icon()
-				n.Text(ctx, p.Project.Name).Grow(1).MinWidth(0).SingleLine()
+				n.Text(ctx, p.Project.Name).Grow(1).MinWidth(0).SingleLine().FontWeight(500)
 			}).Grow(1).Width(0).PaddingEnd(4).Background(n.Transparent).Expanded(!d.collapsed[p.Project.ID]).Drag(sidebarDragPayload(target, region))
+			// The project heads its Workspace rows, so at rest it must not read
+			// lighter than them; hover and press keep the menu button's accent.
+			if !nameButton.Hovered() && !nameButton.Pressed() {
+				nameButton.TextColor(t.Tokens.Color("foreground"))
+			}
 			d.sidebarDragPreview(ctx, nameButton, row, p.Project.Name, icon)
 			d.sidebarDragScroll(ctx, nameButton)
 			if nameButton.Clicked() {

@@ -37,10 +37,10 @@ type AvatarOptions struct {
 // Avatar clips only the image/fallback; its status badge remains outside that clip.
 func (t *Theme) Avatar(ctx *n.Context, o AvatarOptions) n.Element {
 	size := avatarSize(o.Size)
-	root := n.Box(ctx).Size(size, size).Shrink(0).Radius(999).Unselectable()
+	root := n.Box(ctx).Size(size, size).Shrink(0).Radius(RadiusFull).Unselectable()
 	born := n.Local(root, "fallback-origin", func() time.Time { return ctx.Now() })
 	root.Children(func() {
-		image := n.Box(ctx).Fill().Radius(999).Clip()
+		image := n.Box(ctx).Fill().Radius(RadiusFull).Clip()
 		image.Children(func() {
 			if o.Image != nil {
 				t.AvatarImage(ctx, o.Image, o.Alt)
@@ -60,7 +60,7 @@ func (t *Theme) Avatar(ctx *n.Context, o AvatarOptions) n.Element {
 				ctx.AnimationFrame()
 			}
 		})
-		n.Box(ctx).Absolute().Fill().Radius(999).Border(1, t.Tokens.Color("edge")).IgnoreInput(true).AccessHidden(true)
+		n.Box(ctx).Absolute().Fill().Radius(RadiusFull).Border(1, t.Tokens.Color("edge")).IgnoreInput(true).AccessHidden(true)
 		if o.Badge != nil {
 			t.AvatarBadge(ctx, o.Size).Children(func() {
 				if o.Size != AvatarSmall {
@@ -72,14 +72,14 @@ func (t *Theme) Avatar(ctx *n.Context, o AvatarOptions) n.Element {
 	return root
 }
 func (t *Theme) AvatarImage(ctx *n.Context, source n.ImageSource, alt string) n.Element {
-	return n.Image(ctx, source).Fill().Radius(999).Fit(n.Cover).Role(n.RoleImage).Label(alt)
+	return n.Image(ctx, source).Fill().Radius(RadiusFull).Fit(n.Cover).Role(n.RoleImage).Label(alt)
 }
 func (t *Theme) AvatarFallback(ctx *n.Context, size AvatarSize, text string) n.Element {
 	font := t.UIFontSize
 	if size == AvatarSmall {
 		font -= 2
 	}
-	return n.Box(ctx).Fill().Radius(999).Background(t.Tokens.Color("sunken")).TextColor(t.Tokens.Color("muted-foreground")).FontSize(font).Center().Children(func() {
+	return n.Box(ctx).Fill().Radius(RadiusFull).Background(t.Tokens.Color("sunken")).TextColor(t.Tokens.Color("muted-foreground")).FontSize(font).Center().Children(func() {
 		if text != "" {
 			n.Text(ctx, text)
 		}
@@ -93,7 +93,7 @@ func (t *Theme) AvatarBadge(ctx *n.Context, size AvatarSize) n.Element {
 	case AvatarLarge:
 		diameter = 12
 	}
-	return n.Box(ctx).Absolute().Right(0).Bottom(0).ZIndex(1).Size(diameter, diameter).Radius(999).Background(t.Tokens.Color("primary")).TextColor(t.Tokens.Color("primary-foreground")).Shadow(0, 0, 0, 2, t.Tokens.Color("background")).Center()
+	return n.Box(ctx).Absolute().Right(0).Bottom(0).ZIndex(1).Size(diameter, diameter).Radius(RadiusFull).Background(t.Tokens.Color("primary")).TextColor(t.Tokens.Color("primary-foreground")).Shadow(0, 0, 0, 2, t.Tokens.Color("background")).Center()
 }
 
 type AvatarGroupContent struct {
@@ -142,5 +142,5 @@ func (g *AvatarGroupContent) Count(text string) n.Element {
 	return e
 }
 func (t *Theme) AvatarGroupCount(ctx *n.Context, text string, size AvatarSize) n.Element {
-	return n.Box(ctx).Size(avatarSize(size), avatarSize(size)).Shrink(0).Radius(999).Background(t.Tokens.Color("sunken")).TextColor(t.Tokens.Color("muted-foreground")).FontSize(t.UIFontSize).Shadow(0, 0, 0, 2, t.Tokens.Color("background")).Center().Children(func() { n.Text(ctx, text) })
+	return n.Box(ctx).Size(avatarSize(size), avatarSize(size)).Shrink(0).Radius(RadiusFull).Background(t.Tokens.Color("sunken")).TextColor(t.Tokens.Color("muted-foreground")).FontSize(t.UIFontSize).Shadow(0, 0, 0, 2, t.Tokens.Color("background")).Center().Children(func() { n.Text(ctx, text) })
 }

@@ -36,12 +36,12 @@ type InputGroupContent struct {
 
 // InputGroup draws the source shared shell once; input undo and IME remain MyGo-owned.
 func (t *Theme) InputGroup(ctx *n.Context, o InputGroupOptions, content func(*InputGroupContent)) n.Element {
-	root := n.Row(ctx).FillWidth().MinWidth(0).MinHeight(32).Radius(999).AlignItems(n.Center).Role(n.RoleGroup).Label(o.Label).TextColor(t.Tokens.Color("foreground"))
+	root := n.Row(ctx).FillWidth().MinWidth(0).MinHeight(32).Radius(RadiusFull).AlignItems(n.Center).Role(n.RoleGroup).Label(o.Label).TextColor(t.Tokens.Color("foreground"))
 	if o.Block {
 		root.Column().AlignItems(n.Stretch)
 	}
 	if o.Block || o.Multiline {
-		root.Radius(14)
+		root.Radius(RadiusXL)
 	} else {
 		root.Height(32)
 	}
@@ -51,7 +51,7 @@ func (t *Theme) InputGroup(ctx *n.Context, o InputGroupOptions, content func(*In
 		for _, addon := range g.addons {
 			if addon.align == BlockStart || addon.align == BlockEnd {
 				o.Block = true
-				root.Column().AlignItems(n.Stretch).Radius(14).NaturalHeight()
+				root.Column().AlignItems(n.Stretch).Radius(RadiusXL).NaturalHeight()
 				g.control.FillWidth().Grow(0)
 			}
 		}

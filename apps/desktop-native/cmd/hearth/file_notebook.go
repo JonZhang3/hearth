@@ -211,7 +211,7 @@ func (d *desktop) fileNotebook(ctx *n.Context, tab *c.FileTab, v *fileView) {
 		} else if len(doc.Cells) == 1 {
 			count = "1 cell"
 		}
-		n.Text(ctx, count+"  ·  "+s.description).SingleLine().MinWidth(0).Grow(1).FontFeatures("tnum").FontSize(t.UIFontSize - 1).TextColor(t.Tokens.Color("muted-foreground"))
+		n.Text(ctx, count+"  ·  "+s.description).SingleLine().MinWidth(0).Grow(1).FontFeatures("tnum").FontSize(t.SmallFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
 		if !local && !readonly {
 			hint := "Python runs in local workspaces only"
 			if strings.HasPrefix(d.tr.Locale, "zh") {
@@ -244,7 +244,7 @@ func (d *desktop) fileNotebook(ctx *n.Context, tab *c.FileTab, v *fileView) {
 		key := s.key(i)
 		rc := r.Context
 		r.Element().Padding(6, 12).Children(func() {
-			n.Column(rc.Key(key)).FillWidth().MinWidth(0).Border(1, t.Tokens.Color("edge")).Radius(8).Clip().Background(t.Tokens.Color("sunken")).Children(func() {
+			n.Column(rc.Key(key)).FillWidth().MinWidth(0).Border(1, t.Tokens.Color("edge")).Radius(u.RadiusMD).Clip().Background(t.Tokens.Color("sunken")).Children(func() {
 				kind := cell.Text("cell_type")
 				var structure func()
 				n.Row(rc).FillWidth().AlignItems(n.Center).Gap(2).Padding(2, 6).Background(t.Tokens.Color("muted")).Children(func() {
@@ -286,7 +286,7 @@ func (d *desktop) fileNotebook(ctx *n.Context, tab *c.FileTab, v *fileView) {
 						d.commitNotebook(tab, v)
 					}})
 					if count := string(cell["execution_count"]); kind == "code" && count != "" && count != "null" {
-						n.Text(rc, "["+count+"]").Font(t.CodeFont).FontSize(t.UIFontSize - 2).FontFeatures("tnum").TextColor(t.Tokens.Color("muted-foreground"))
+						n.Text(rc, "["+count+"]").Font(t.CodeFont).FontSize(t.CaptionFontSize()).FontFeatures("tnum").TextColor(t.Tokens.Color("muted-foreground"))
 					}
 					n.Box(rc).Grow(1)
 					if d.notebookButton(rc, d.tr.NavigationMoveUp(), "ArrowUp01Icon", readonly || i == 0) {

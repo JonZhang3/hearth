@@ -27,7 +27,7 @@ func (d *desktop) workspaceRow(ctx *n.Context, project c.ProjectWithWorkspaces, 
 	}
 	d.sidebarBlock(ctx, container, region+":workspace:"+w.ID, 30+bottom, keep, func() {
 		target := c.SidebarTarget{Kind: "workspace", ID: w.ID}
-		card := n.Column(ctx).FillWidth().Radius(18).Border(1, n.Transparent).Clip()
+		card := n.Column(ctx).FillWidth().Radius(u.Radius2XL).Border(1, n.Transparent).Clip()
 		collapsed := d.collapsedWorkspaces[w.ID]
 		selected := d.data.Application.CurrentView == "workspace" && d.data.Application.CurrentWorkspaceID != nil && *d.data.Application.CurrentWorkspaceID == w.ID
 		fill := n.Transparent
@@ -39,7 +39,7 @@ func (d *desktop) workspaceRow(ctx *n.Context, project c.ProjectWithWorkspaces, 
 			fill = card.AnimateColor("workspace-selection", fill, t.Tokens.Animation("motion-base", "easing-standard"))
 		}
 		card.Background(fill).Children(func() {
-			row := n.Row(ctx).FillWidth().PaddingEnd(6).Radius(10).AlignItems(n.Center)
+			row := n.Row(ctx).FillWidth().PaddingEnd(6).Radius(u.RadiusLG).AlignItems(n.Center)
 			row.Children(func() {
 				source := w.Path
 				parts := strings.FieldsFunc(strings.TrimRight(source, "/\\"), func(r rune) bool { return r == '/' || r == '\\' })
@@ -83,7 +83,7 @@ func (d *desktop) workspaceRow(ctx *n.Context, project c.ProjectWithWorkspaces, 
 				if region == "pins" {
 					accessibleLabel += " " + project.Project.Name
 				}
-				button := d.theme.ButtonBase(ctx, d.workspaceUnavailable(w.ID)).Label(accessibleLabel).DimDisabled(false).Grow(1).Width(0).Height(28).Padding(0, 6, 0, 12).Gap(8).Radius(10).FontSize(t.UIFontSize).FontWeight(400).Justify(n.Start).AlignItems(n.Center).Drag(sidebarDragPayload(target, region))
+				button := d.theme.ButtonBase(ctx, d.workspaceUnavailable(w.ID)).Label(accessibleLabel).DimDisabled(false).Grow(1).Width(0).Height(28).Padding(0, 6, 0, 12).Gap(8).Radius(u.RadiusLG).FontSize(t.UIFontSize).FontWeight(400).Justify(n.Start).AlignItems(n.Center).Drag(sidebarDragPayload(target, region))
 				// The first row meets the disclosure clip. Keep the ring inside the button.
 				button.FocusRingOffset(-2)
 				if selected {

@@ -153,7 +153,7 @@ func (d *desktop) chatHTML(ctx *n.Context, state *chatMarkdownState, part chatMa
 			if summary != nil && strings.TrimSpace(plain(summary)) != "" {
 				label = strings.TrimSpace(plain(summary))
 			}
-			root := n.Column(ctx).FillWidth().MinWidth(0).Border(1, d.theme.Tokens.Color("edge")).Radius(8).Padding(4, 12)
+			root := n.Column(ctx).FillWidth().MinWidth(0).Border(1, d.theme.Tokens.Color("edge")).Radius(u.RadiusMD).Padding(4, 12)
 			open := n.Local(root, "expanded", func() bool {
 				for _, attr := range item.Attr {
 					if attr.Key == "open" {

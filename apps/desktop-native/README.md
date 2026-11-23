@@ -150,7 +150,7 @@ bun run desktop:dev
 
 Native uses Go Modules. The root `go.mod` pins Hearth's patched MyGo fork and
 `go.sum` records module checksums. Go downloads missing dependencies as needed.
-Maintain MyGo changes on the [Hearth fork branch](https://github.com/JonZhang3/mygo/tree/hearth/patches-main).
+Maintain MyGo changes on the [Hearth fork branch](https://github.com/JonZhang3/mygo/tree/patches/hearth).
 
 To update the pin, publish the fork commit and resolve it with
 `go mod download -json github.com/JonZhang3/mygo@<commit>`. Use the reported version

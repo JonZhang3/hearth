@@ -69,7 +69,7 @@ func (t *Theme) WorkspaceEmpty(c *native.Context, logo *assets.LogoState, o Work
 }
 
 func (t *Theme) workspaceAction(c *native.Context, id, label, icon string) native.Element {
-	e := t.ButtonBase(c, false).Key(id).Label(label).Column().Grow(1).Basis(0).MinWidth(0).MinHeight(96).Padding(16).Radius(14).AlignItems(native.Start).Justify(native.SpaceBetween)
+	e := t.ButtonBase(c, false).Key(id).Label(label).Column().Grow(1).Basis(0).MinWidth(0).MinHeight(96).Padding(16).Radius(RadiusXL).AlignItems(native.Start).Justify(native.SpaceBetween)
 	background, border, shadow := t.Tokens.Color("raised"), t.Tokens.Color("edge"), "whisper"
 	foreground := t.Tokens.Color("muted-foreground")
 	if e.Hovered() {

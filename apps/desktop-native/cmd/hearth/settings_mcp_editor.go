@@ -348,7 +348,7 @@ func (d *desktop) mcpEditorFields(ctx *n.Context, e *mcpSettingsEditor) {
 		}
 	}
 	if effective == "http" {
-		n.Column(ctx).FillWidth().Padding(16).Radius(8).Gap(8).Background(t.Tokens.Color("sunken")).Children(func() {
+		n.Column(ctx).FillWidth().Padding(16).Radius(u.RadiusMD).Gap(8).Background(t.Tokens.Color("sunken")).Children(func() {
 			n.Text(ctx, tr.SettingsMcpManagement()).FontWeight(500)
 			if e.edit == nil {
 				t.ToggleGroupSingle(ctx, &e.management, []u.ToggleGroupItem{{Value: "hearth", Label: tr.SettingsMcpManaged()}, {Value: "native", Label: tr.SettingsMcpNative()}}, u.ToggleGroupOptions{Label: tr.SettingsMcpManagement()})
@@ -392,13 +392,13 @@ func (d *desktop) mcpEditorFields(ctx *n.Context, e *mcpSettingsEditor) {
 		n.Column(ctx.Key("name")).FillWidth().Gap(8).Children(func() {
 			n.Text(ctx, tr.SettingsMcpName()).FontWeight(500)
 			t.Input(ctx, &e.name, u.FieldOptions{Label: tr.SettingsMcpName(), Placeholder: "my-server", Disabled: e.saving})
-			n.Text(ctx, tr.SettingsMcpNameHint()).FillWidth().FontSize(t.UIFontSize - 2).TextColor(t.Tokens.Color("muted-foreground"))
+			n.Text(ctx, tr.SettingsMcpNameHint()).FillWidth().FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
 		})
 	}
 	if e.mode == "json" {
 		n.Text(ctx, tr.SettingsMcpJson()).FontWeight(500)
 		t.Textarea(ctx.Key("json"), &e.jsonText, u.FieldOptions{Label: tr.SettingsMcpJson(), Disabled: e.saving}).MinHeight(180).FontSize(t.CodeFontSize)
-		n.Text(ctx, tr.SettingsMcpJsonHint()).FillWidth().FontSize(t.UIFontSize - 2).TextColor(t.Tokens.Color("muted-foreground"))
+		n.Text(ctx, tr.SettingsMcpJsonHint()).FillWidth().FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
 	} else {
 		if e.edit != nil {
 			n.Row(ctx).FillWidth().Justify(n.SpaceBetween).AlignItems(n.Center).Children(func() {
@@ -422,7 +422,7 @@ func (d *desktop) mcpEditorFields(ctx *n.Context, e *mcpSettingsEditor) {
 			d.mcpEditorList(ctx.Key("args"), e, &e.args, tr.SettingsMcpArgs(), tr.SettingsMcpAddArgument(), false)
 			d.mcpEditorList(ctx.Key("env"), e, &e.env, tr.SettingsMcpEnv(), tr.SettingsMcpAddEntry(), true)
 			d.mcpEditorList(ctx.Key("envVars"), e, &e.envVars, tr.SettingsMcpEnvVars(), tr.SettingsMcpAddVariable(), false)
-			n.Text(ctx, tr.SettingsMcpEnvVarsHint()).FillWidth().FontSize(t.UIFontSize - 2).TextColor(t.Tokens.Color("muted-foreground"))
+			n.Text(ctx, tr.SettingsMcpEnvVarsHint()).FillWidth().FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
 			d.mcpLabeledInput(ctx.Key("cwd"), tr.SettingsMcpCwd(), tr.SettingsMcpCwdHint(), &e.cwd, e.saving)
 		} else {
 			d.mcpLabeledInput(ctx.Key("url"), tr.SettingsMcpEndpoint(), "", &e.url, e.saving)

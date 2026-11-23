@@ -69,15 +69,17 @@ func (d *desktop) settingFontFamily(ctx *n.Context, code bool, label string) {
 		})
 		ctx.Invalidate()
 	}
-	root := n.Row(ctx).Width(320).MinHeight(36).MinWidth(0).Padding(4).Gap(4).AlignItems(n.Start).Radius(10).Border(1, t.Tokens.Color("border")).Background(t.Tokens.Color("background"))
+	root := n.Row(ctx).Width(320).MinHeight(36).MinWidth(0).Padding(4).Gap(4).AlignItems(n.Start).Radius(u.RadiusLG).Border(1, t.Tokens.Color("border")).Background(t.Tokens.Color("background"))
 	state := n.Local(root, "picker", func() fontPickerState { return fontPickerState{} })
 	root.Children(func() {
 		n.Row(ctx).Wrap().AlignContent(n.Center).Grow(1).MinWidth(0).Gap(4).MinHeight(28).Role(n.RoleList).Label(label).Children(func() {
 			if len(families) == 0 {
-				n.Text(ctx, fallback).MinWidth(0).Grow(1).SingleLine().PaddingX(8).TextColor(t.Tokens.Color("muted-foreground")).Description(fallback)
+				// Name the empty state instead of printing the raw CSS fallback stack;
+				// the stack stays available to assistive technology.
+				n.Text(ctx, tr.SettingsFontFamiliesDefault()).MinWidth(0).Grow(1).SingleLine().PaddingX(8).TextColor(t.Tokens.Color("muted-foreground")).Description(fallback)
 			}
 			for index, family := range families {
-				chip := n.Row(ctx.Key(family)).MinWidth(0).MaxWidth(268).Gap(2).Padding(2, 4).Radius(8).Background(t.Tokens.Color("well")).Role(n.RoleListItem).Label(family)
+				chip := n.Row(ctx.Key(family)).MinWidth(0).MaxWidth(268).Gap(2).Padding(2, 4).Radius(u.RadiusMD).Background(t.Tokens.Color("well")).Role(n.RoleListItem).Label(family)
 				if drag, ok := n.Drop[fontDrag](chip); ok && drag.Code == code {
 					if from := slices.Index(families, drag.Name); from >= 0 && from != index {
 						change(moveFont(families, from, index))
@@ -130,7 +132,7 @@ func (d *desktop) settingFontFamily(ctx *n.Context, code bool, label string) {
 		}
 		n.PopoverBase(ctx, anchor, &state.open, func(panel n.Element) {
 			width, _ := ctx.Size()
-			panel.Width(min(float32(320), width-32)).Padding(0).Radius(14).Background(t.Tokens.Color("popover")).Border(1, t.Tokens.Color("edge"))
+			panel.Width(min(float32(320), width-32)).Padding(0).Radius(u.RadiusXL).Background(t.Tokens.Color("popover")).Border(1, t.Tokens.Color("edge"))
 			t.Tokens.Elevate(panel, "overlay")
 			selected := map[string]bool{}
 			for _, name := range families {

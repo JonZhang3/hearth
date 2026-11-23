@@ -13,12 +13,32 @@ type TooltipOptions struct {
 	SideOffset float32
 	HoverDelay time.Duration
 	MaxWidth   float32
+	// Hidden keeps the tooltip closed, as when its label would only repeat
+	// visible text. Keep calling the tooltip so an open one still exits.
+	Hidden bool
 }
 
 type tooltipState struct {
 	DialogState
 	focused, hovered, focusAllowed bool
 	hoverSince                     time.Time
+}
+
+// TooltipIfTruncated shows text on anchor only while measured, the
+// SingleLine or MaxLines element displaying it, was cut short in the last
+// frame: a tooltip must add information, never repeat a visible label.
+func (t *Theme) TooltipIfTruncated(ctx *n.Context, anchor, measured n.Element, text string) {
+	t.TooltipWithOptions(ctx, anchor, text, TooltipOptions{Hidden: !measured.Truncated()})
+}
+
+// InlineCodeSpan styles a run of code inside prose, as chat Markdown and
+// catalog messages with `command` text show it.
+func (t *Theme) InlineCodeSpan(text string) n.Span {
+	return n.Span{
+		Text: text, Font: t.UIMonospaceFont, Size: t.UIFontSize, Weight: 500,
+		Background: t.Tokens.Color("muted"), Radius: t.UIFontSize * .375,
+		PaddingX: t.UIFontSize * .375, PaddingY: t.UIFontSize * .125,
+	}
 }
 
 // Tooltip describes an existing control without adding a second input owner.
@@ -38,7 +58,13 @@ func (t *Theme) TooltipContent(ctx *n.Context, anchor n.Element, description str
 	if description == "" {
 		return anchor
 	}
-	const arrowSpace, radius = float32(6), float32(10)
+	// A tooltip adds information; one repeating a label the control fully
+	// shows stays closed (ShowsLabel), but keeps its state so it can exit.
+	hidden := options.Hidden
+	if v := n.Local(anchor, "visible-label", func() visibleLabel { return visibleLabel{} }); v.text == description && !v.element.Truncated() {
+		hidden = true
+	}
+	const arrowSpace, radius = float32(6), RadiusLG
 	side, edge := n.AnchorTop, n.AnchorBottom
 	switch options.Side {
 	case n.AnchorBottom:
@@ -50,13 +76,15 @@ func (t *Theme) TooltipContent(ctx *n.Context, anchor n.Element, description str
 	}
 	horizontal := side == n.AnchorLeft || side == n.AnchorRight
 	gap := 4 + max(0, options.SideOffset)
-	anchor.Description(description)
+	if !hidden {
+		anchor.Description(description)
+	}
 	maxWidth := options.MaxWidth
 	if maxWidth <= 0 {
 		maxWidth = 320
 	}
 	state := n.Local(anchor, "product-tooltip", func() tooltipState { return tooltipState{} })
-	blocked := t.transientBlocked(ctx)
+	blocked := hidden || t.transientBlocked(ctx)
 	focused := anchor.FocusVisible()
 	hovered := ctx.Preferences().Hover() && anchor.Hovered()
 	if blocked || !hovered {
@@ -103,7 +131,7 @@ func (t *Theme) TooltipContent(ctx *n.Context, anchor n.Element, description str
 		tip.Opacity(p).Scale(.95+.05*p, .95+.05*p)
 		tip.Children(func() {
 			body := n.Box(ctx).MaxWidth(maxWidth).Padding(6, 12).Radius(radius).
-				Background(fill).TextColor(t.Tokens.Color("background")).FontSize(t.UIFontSize - 2).FixedLineHeight(t.UIFontSize + 2)
+				Background(fill).TextColor(t.Tokens.Color("background")).FontSize(t.CaptionFontSize()).FixedLineHeight(t.UIFontSize + 2)
 			t.Tokens.Elevate(body, "raised")
 			body.Children(content)
 		})
