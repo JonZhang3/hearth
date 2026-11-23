@@ -211,9 +211,9 @@ func (d *desktop) chatMessageFooter(ctx *n.Context, view *chatView, root n.Eleme
 	footer.AnimatePose(n.Pose{Fade: 1 - alpha}, n.Animation{Duration: 150 * time.Millisecond, NonMotion: true})
 	footer.Children(func() {
 		defer func() {
-			if message.Role == "user" && !view.snapshot.Capabilities["remoteHistory"] {
+			if message.Role == "user" && view.snapshot.Execution != c.ChatExecutionHostHistory {
 				d.chatUserMessageActions(ctx, view, message)
-			} else if message.Role == "assistant" && message.Status == "done" && !message.Interrupted && !view.snapshot.Capabilities["remoteHistory"] && d.data.Session != nil {
+			} else if message.Role == "assistant" && message.Status == "done" && !message.Interrupted && view.snapshot.Execution != c.ChatExecutionHostHistory && d.data.Session != nil {
 				label := tr.ChatBranchingFork()
 				if t.Tooltip(ctx, t.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "icon-sm", Disabled: d.chatMessageEditBusy(view) || view.messageEdit.draft.MessageID != "", Children: func() { n.Icon(ctx, icons.Get("GitBranchIcon", false)).Size(14, 14) }}), label).Clicked() {
 					if view.messageEdit.signature != message.ID || view.messageEdit.operation == "" {

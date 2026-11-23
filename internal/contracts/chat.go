@@ -50,8 +50,12 @@ type ChatThread struct {
 	DraftRevision               int64                    `json:"draftRevision"`
 	MessageQueue                *ChatMessageQueue        `json:"messageQueue,omitempty"`
 	ComposerBlock               string                   `json:"composerBlock,omitempty"`
-	CreatedAt                   string                   `json:"createdAt"`
-	UpdatedAt                   string                   `json:"updatedAt"`
+	// PlacedElsewhere marks a Chat whose Tab placement belongs to another
+	// Runtime: the desktop that handed it to this SSH host. Version operations
+	// change only the Threads; that desktop places their Tabs.
+	PlacedElsewhere bool   `json:"placedElsewhere,omitempty"`
+	CreatedAt       string `json:"createdAt"`
+	UpdatedAt       string `json:"updatedAt"`
 }
 
 type ChatLatestTurn struct {
@@ -146,8 +150,21 @@ type ChatThreadSnapshot struct {
 	ActivePlan          *ChatMessage    `json:"activePlan,omitempty"`
 	PendingInteractions []ChatActivity  `json:"pendingInteractions,omitempty"`
 	Capabilities        map[string]bool `json:"capabilities,omitempty"`
-	Page                *ChatPage       `json:"page,omitempty"`
+	// Execution says where the Chat runs; empty means this Runtime runs it.
+	Execution ChatExecution `json:"execution,omitempty"`
+	Page      *ChatPage     `json:"page,omitempty"`
 }
+
+// ChatExecution places a Chat the desktop does not hold.
+type ChatExecution string
+
+const (
+	// ChatExecutionHostHistory is a read-only transcript from an SSH host.
+	ChatExecutionHostHistory ChatExecution = "host-history"
+	// ChatExecutionHostRun is a Chat its SSH host runs on the desktop's behalf.
+	ChatExecutionHostRun ChatExecution = "host-run"
+)
+
 type ChatPage struct {
 	BeforeCursor             *string `json:"beforeCursor"`
 	HasMore                  bool    `json:"hasMore"`
@@ -305,6 +322,17 @@ type ChatManageInput struct {
 type ChatManageResult struct {
 	Thread           ChatThread        `json:"thread"`
 	WorkspaceSession *WorkspaceSession `json:"workspaceSession"`
+}
+
+// ParseChatManageInput accepts the Chat management actions a Relay serves for
+// the Chats it runs or archives.
+func ParseChatManageInput(raw []byte) (ChatManageInput, error) {
+	o := readSchemaObject(raw)
+	input := ChatManageInput{ThreadID: o.text("threadId", 1, -1), Action: o.oneOf("action", "rename", "archive", "restore", "remove")}
+	if input.Action == "rename" {
+		input.Title = o.text("title", 1, -1)
+	}
+	return input, o.err
 }
 
 // ParseArchivedChatRestoreInput permits only the archive action exposed by Relay.

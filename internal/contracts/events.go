@@ -20,6 +20,9 @@ type RuntimeEvent struct {
 	Type             string                     `json:"type"`
 	SSH              *SSHConnectionEvent        `json:"-"`
 	ProviderChanged  *ProviderChangedEvent      `json:"-"`
+	// Origin names the SSH host whose Relay published the event, for observers
+	// inside the desktop Runtime. It is not part of the wire format.
+	Origin string `json:"-"`
 }
 
 func (e RuntimeEvent) MarshalJSON() ([]byte, error) {

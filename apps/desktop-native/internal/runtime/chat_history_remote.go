@@ -31,14 +31,20 @@ func (a *RemoteChatArchive) requestHistory(ctx context.Context, owner archiveOwn
 	if err != nil {
 		return nil, err
 	}
+	return value, a.confirmOwner(owner)
+}
+
+// confirmOwner rejects a Relay reply when the Workspace changed hosts while the
+// request was in flight.
+func (a *RemoteChatArchive) confirmOwner(owner archiveOwner) error {
 	current, err := a.historyOwner(owner.workspace)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if current != owner {
-		return nil, sshPromptError("WORKSPACE_HOST_MISMATCH", "The selected host no longer owns this Workspace.")
+		return sshPromptError("WORKSPACE_HOST_MISMATCH", "The selected host no longer owns this Workspace.")
 	}
-	return value, nil
+	return nil
 }
 
 // ReadHistory keeps remote cursors opaque and checks that every row belongs to
@@ -68,12 +74,14 @@ func (a *RemoteChatArchive) ReadHistory(ctx context.Context, navigation *AgentNa
 	if err != nil {
 		return c.AgentHistoryResult{}, err
 	}
+	client, err := a.relay(ctx, owner.host)
+	hostRun := err == nil && relaySupports(client, RemoteChatExecutionCapability)
 	for i := range result.Items {
 		item := &result.Items[i]
 		if item.WorkspaceID != owner.workspace || item.Kind != "chat" || item.ThreadID == "" {
 			return c.AgentHistoryResult{}, errors.New("SSH Relay returned a Chat belonging to another Workspace")
 		}
-		projectRemoteHistoryChat(item, session)
+		projectRemoteHistoryChat(item, session, hostRun)
 	}
 	navigation.mu.Lock()
 	result.RuntimeInstanceID = navigation.chats.events.Watermark().RuntimeInstanceID
@@ -82,10 +90,14 @@ func (a *RemoteChatArchive) ReadHistory(ctx context.Context, navigation *AgentNa
 	return *result, nil
 }
 
-// The Relay owns transcript history. The desktop owns tab placement.
-func projectRemoteHistoryChat(item *c.WorkspaceAgentSummary, session *c.WorkspaceSession) {
-	item.CanArchive = nil
-	item.ReadOnly = true
+// The Relay owns transcript history. The desktop owns tab placement. A Relay
+// that runs Chats keeps its archive and edit actions; older Relays only serve
+// read-only history.
+func projectRemoteHistoryChat(item *c.WorkspaceAgentSummary, session *c.WorkspaceSession, hostRun bool) {
+	if !hostRun {
+		item.CanArchive = nil
+		item.ReadOnly = true
+	}
 	item.TabID = nil
 	for _, tab := range session.Tabs {
 		if chat, ok := tab.(*c.ChatTab); ok && chat.ThreadID == item.ThreadID {
@@ -110,6 +122,10 @@ func (a *RemoteChatArchive) historyThreadOwner(ctx context.Context, workspace, t
 			return archiveOwner{}, sshPromptError("WORKSPACE_HOST_MISMATCH", "The selected Workspace does not own this Chat.")
 		}
 		return archiveOwner{}, nil
+	}
+	if workspace == "" {
+		// A read without a Workspace finds a host-run Chat by its Tab placement.
+		return a.threadOwner(thread, "")
 	}
 	return a.historyOwner(workspace)
 }
@@ -140,10 +156,13 @@ func (a *RemoteChatArchive) handleHistoryChat(ctx context.Context, request c.Req
 	if snapshot.Thread.WorkspaceID != owner.workspace || snapshot.Thread.ID != input.ThreadID || snapshot.Thread.ArchivedAt != nil {
 		return nil, true, sshPromptError("CHAT_THREAD_NOT_FOUND", "The Chat is unavailable in this Workspace.")
 	}
-	if snapshot.Capabilities == nil {
-		snapshot.Capabilities = map[string]bool{}
+	if client, err := a.relay(ctx, owner.host); err == nil && relaySupports(client, RemoteChatExecutionCapability) {
+		// The host runs this Chat; it is not a read-only transcript.
+		snapshot.Execution = c.ChatExecutionHostRun
+		a.remember(input.ThreadID, owner)
+	} else {
+		snapshot.Execution = c.ChatExecutionHostHistory
 	}
-	snapshot.Capabilities["remoteHistory"] = true
 	if request.Method == "chat.thread.get" {
 		return snapshot, true, nil
 	}

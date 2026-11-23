@@ -342,7 +342,11 @@ O 系列验收包含 V-08、X-08／X-09 对应服务；服务完成不自动勾�
 - [ ] R-01 **本地已验收，SSH 暂缓** — 新 Chat → 正确 Workspace／分组、真实 thread、默认配置、Composer 可发送、刷新／重启可恢复。
   - [x] R-01-AC-01：本地工作台创建真实 Thread 和标签，Composer 经真实 Codex 首次发送及续聊，切换与重启保留草稿和历史。
   - [x] R-01-AC-02：实际 Codex、Claude Code、OpenCode、Pi CLI 经正式 Runtime 完成首次发送，另验 Codex／Claude Code 受管账号。主窗口验证新 Chat 及应用重启后继承模型、参数及权限偏好。保留固定新 Chat 标签保护并行草稿。
-  - [ ] R-01-AC-03（暂缓）：SSH Chat 创建和远端执行。
+  - [ ] R-01-AC-03：SSH Chat 创建和远端执行。
+    - [x] 首次发送把未发送的桌面 Chat 交给主机，由 Relay 执行并推送更新，重启后从主机读回；重试不重复执行。正式 Runtime、打包 Relay 和回环 SSH 已验证，见 [Runtime 层实测](native-parity.md#ssh-chat-execution-20261123)。
+    - [x] Native 隔离窗口：选择主机模型、发送并显示主机回答、主机审批请求与批准、运行中 Stop、重启后从主机读回。见 [窗口与 Linux 实测](native-parity.md#ssh-chat-window-20261123)。
+    - [x] 附件（分块上传到主机）、回复分叉、版本切换、编辑草稿、轮次变更读取和子 Agent 已按主机归属转发；Linux arm64 主机已走通发送、附件和重启读回。
+    - [ ] 与 Electron 的双端对照；窗口内的附件选择、回复分叉和编辑消息实机操作；真实 Provider 账号；Windows 远端。
 - [ ] R-02 **本地已验收，SSH 暂缓** — 新 Terminal → 真实 PTY、正确 cwd／执行主机、可输入输出、标签状态、关闭检查及会话恢复。
   - [x] R-02-AC-01：本地 Shell 和四种 Provider 接入真实 PTY；已验证 cwd、输入输出、失败重试、Workspace 切换后的同一 PTY，以及运行中取消／确认关闭。沿用 Ghostty 与 Runtime 的实现。
   - [x] R-02-AC-02：实际 Codex、Claude Code、OpenCode、Pi TUI 在签名 Native 主窗口创建会话并重启恢复；逐个读取原问答，持久化标签、会话和账号标识一致。

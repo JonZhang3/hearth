@@ -124,11 +124,7 @@ func (service *ChatService) MoveEmptyTab(input c.ChatEmptyTabMoveInput) (*c.Chat
 				return err
 			}
 			for _, session := range []*c.WorkspaceSession{source, target} {
-				raw, err := json.Marshal(session)
-				if err != nil {
-					return err
-				}
-				if _, err = service.storage.conn.ExecContext(context.Background(), `INSERT INTO workspace_sessions(workspace_id,schema_version,snapshot_json,updated_at) VALUES(?,?,?,?) ON CONFLICT(workspace_id) DO UPDATE SET schema_version=excluded.schema_version,snapshot_json=excluded.snapshot_json,updated_at=excluded.updated_at`, session.WorkspaceID, session.SchemaVersion, string(raw), session.UpdatedAt); err != nil {
+				if err := service.storage.writeWorkspaceSessionLocked(context.Background(), session, session.UpdatedAt); err != nil {
 					return err
 				}
 			}
@@ -139,9 +135,7 @@ func (service *ChatService) MoveEmptyTab(input c.ChatEmptyTabMoveInput) (*c.Chat
 			return nil, err
 		}
 		for _, session := range []*c.WorkspaceSession{source, target} {
-			service.sessions.cacheLocked(session)
-			service.sessions.clearDirtyLocked(session.WorkspaceID)
-			service.sessions.notifications = append(service.sessions.notifications, session)
+			service.sessions.commitPersistedLocked(session)
 		}
 		return &c.ChatEmptyTabMoveResult{SourceWorkspaceSession: source, TargetWorkspaceSession: target, ReplacedTargetTabID: replaced}, nil
 	}()

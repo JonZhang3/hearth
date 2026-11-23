@@ -199,9 +199,7 @@ func (s *ChatService) importProviderHistory(ctx context.Context, input c.Provide
 	if err != nil {
 		return nil, err
 	}
-	s.sessions.cacheLocked(next)
-	s.sessions.clearDirtyLocked(next.WorkspaceID)
-	s.sessions.notifications = append(s.sessions.notifications, next)
+	s.sessions.commitPersistedLocked(next)
 	snapshot, err := s.storage.ReadChatSnapshot(thread.ID, 25, nil)
 	return &c.ChatTabCreateResult{WorkspaceSession: next, Snapshot: snapshot}, err
 }

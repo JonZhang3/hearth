@@ -447,7 +447,7 @@ func TestRemoteFileFlowsPreserveHostAndResourceOwnership(t *testing.T) {
 	}
 	openedChat := chatResult.(*c.ChatTabCreateResult)
 	if len(openedChat.WorkspaceSession.Tabs) != 1 || openedChat.WorkspaceSession.Tabs[0].TabIdentity().ID != "desktop-history" ||
-		!openedChat.Snapshot.Capabilities["remoteHistory"] || sqliteCount(t, desktopStore, `SELECT COUNT(*) FROM chat_threads WHERE thread_id LIKE 'remote-history-%'`) != 0 {
+		openedChat.Snapshot.Execution != c.ChatExecutionHostHistory || sqliteCount(t, desktopStore, `SELECT COUNT(*) FROM chat_threads WHERE thread_id LIKE 'remote-history-%'`) != 0 {
 		t.Fatalf("opening remote history leaked transcript ownership into the desktop: %+v", openedChat)
 	}
 	_, _, err = archives.Handle(ctx, c.Request{Method: "chat.thread.get", Params: json.RawMessage(`{"workspaceId":"workspace","threadId":"unowned-archive"}`)})
@@ -727,5 +727,368 @@ func TestNativeRemoteServiceUpgradePreservesDirtyWork(t *testing.T) {
 	}
 	if _, err := client.Request(ctx, "project.list", json.RawMessage(`{}`), RemoteRPCOptions{}); err == nil {
 		t.Fatal("retired incarnation admitted new work")
+	}
+}
+
+// An SSH Workspace Chat must run its Provider turn on its host. The first send
+// hands the unsent desktop Chat to that host, so the desktop keeps no copy it
+// could run; a retried send cannot duplicate the Chat or its message, and the
+// desktop accepts host updates only for Chats that host owns.
+func TestSSHChatRunsOnItsHostAfterFirstSend(t *testing.T) {
+	if os.Getenv("GOOS") == "windows" || filepath.Separator != '/' {
+		t.Skip("Fixture app server uses a POSIX shell.")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	desktopStore, _ := sqliteFixture(t)
+	hostStore, _ := sqliteFixture(t)
+	seedSQLiteWorkspaces(t, desktopStore, "workspace")
+	seedSQLiteWorkspaces(t, hostStore, "workspace")
+	hostRoot := t.TempDir()
+	const ts = "2026-11-23T12:00:00.000Z"
+	sqliteExec(t, hostStore, `UPDATE workspaces SET path=? WHERE id='workspace'`, hostRoot)
+	hostBinding, _ := json.Marshal(c.ProjectHostBinding{ID: "binding", ProjectID: "project", Host: c.ExecutionHost{Kind: "local"}, RootPath: hostRoot, VCS: "git", State: "ready", PathFlavor: "posix", CreatedAt: ts, UpdatedAt: ts})
+	sqliteExec(t, hostStore, `UPDATE project_host_bindings SET snapshot_json=?,root_path=? WHERE id='binding'`, string(hostBinding), hostRoot)
+	target, err := NewSSHTargetManager(desktopStore).Add(c.SSHTargetFields{Label: "Host", Source: "manual", Host: "host.invalid", Username: "tester", Port: 22})
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding := c.ProjectHostBinding{ID: "binding", ProjectID: "project", Host: c.ExecutionHost{Kind: "ssh", ConnectionProfileID: &target.ID}, RootPath: hostRoot, VCS: "git", State: "ready", PathFlavor: "posix", CreatedAt: ts, UpdatedAt: ts}
+	raw, _ := json.Marshal(binding)
+	sqliteExec(t, desktopStore, `UPDATE project_host_bindings SET snapshot_json=?,host_key=?,ssh_target_id=? WHERE id='binding'`, string(raw), executionHostKey(binding.Host), target.ID)
+
+	// The host's Codex answers one turn; a second turn/start would be recorded.
+	codex := filepath.Join(t.TempDir(), "codex")
+	turns := filepath.Join(t.TempDir(), "turns")
+	fixture := `#!/bin/sh
+while IFS= read -r line; do
+	case "$line" in *'"id":'*) ;; *) continue;; esac
+	case "$line" in
+		*'"method":"thread/start"'*) value='{"thread":{"id":"codex-remote"}}';;
+		*'"method":"thread/fork"'*) value='{"thread":{"id":"codex-fork"}}';;
+		*'"method":"thread/read"'*) tid=${line#*'"threadId":"'}; tid=${tid%%'"'*}; value='{"thread":{"id":"'$tid'","cwd":"` + hostRoot + `","turns":[{"id":"turn-1","items":[{"id":"prompt","type":"userMessage","content":[{"type":"text","text":"Run on the host"}]},{"id":"answer","type":"agentMessage","text":"Answer from the host"}]}]}}';;
+		*'"method":"turn/start"'*) value='{"turn":{"id":"turn-1"}}'; printf x >> "` + turns + `";;
+		*) value='{}';;
+	esac
+	id=${line#*'"id":'}
+	id=${id%%[,\}]*}
+	printf '{"id":%s,"result":%s}\n' "$id" "$value"
+	case "$line" in
+		*'"method":"turn/start"'*)
+			printf '%s\n' '{"method":"item/completed","params":{"threadId":"codex-remote","turnId":"turn-1","item":{"id":"answer","type":"agentMessage","text":"Answer from the host"}}}'
+			printf '%s\n' '{"method":"turn/completed","params":{"threadId":"codex-remote","turn":{"id":"turn-1","status":"completed"}}}';;
+	esac
+done
+`
+	if err := os.WriteFile(codex, []byte(fixture), 0700); err != nil {
+		t.Fatal(err)
+	}
+	home := t.TempDir()
+	config := c.ProviderInstanceConfig{InstanceID: "codex", Kind: "codex", DisplayName: "Codex", Enabled: true, BinaryPath: codex, HomePath: &home, EnvironmentVariables: json.RawMessage(`{}`), LaunchArgs: []string{}}
+	if err := hostStore.UpsertProvider(config); err != nil {
+		t.Fatal(err)
+	}
+	registry, err := NewProviderRegistryState(hostStore, []c.ProviderInstanceConfig{config}, "en")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ready := codexProbeBase(config)
+	ready.Status, ready.Installed, ready.Auth.Status = "ready", true, "authenticated"
+	ready.Models = []c.ProviderModel{{ID: "fixture", Name: "Fixture", IsDefault: true, Availability: "available", ReasoningEfforts: []string{}, ServiceTiers: []string{}}}
+	adapter := &ProviderProbeAdapter{InstanceID: "codex", Checking: func() c.ProviderSnapshot { return codexProbeBase(config) }, Probe: func(context.Context) (c.ProviderSnapshot, error) { return ready, nil }}
+	if err = registry.ReplaceAdapter(config, adapter, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = registry.ProbeTasks().Probe(ctx, adapter); err != nil {
+		t.Fatal(err)
+	}
+
+	hostSessions, err := NewSessionSnapshotStore(hostStore, func(err error) { t.Error(err) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = hostSessions.Close() }()
+	hostEvents, _ := NewRuntimeEventBus("chat-host")
+	defer hostEvents.Close()
+	hostChats := NewChatService(hostStore, hostSessions, hostEvents, registry, NewWorkspaceResources())
+	defer hostChats.Close()
+	receipts, err := OpenRemoteOperationStore(filepath.Join(t.TempDir(), "receipts.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = receipts.Close() }()
+	hello := relayTestHello()
+	hello.Capabilities = append(hello.Capabilities, "native-chat-archive", "native-chat-history", RemoteChatExecutionCapability)
+	server, err := NewRemoteRelayServer(hello, receipts, hostChats.HandleHosted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Events.Close()
+	hostEvents.On(func(envelope c.RuntimeEventEnvelope) {
+		if envelope.Event.ChatUpdated != nil {
+			_, _ = server.Events.Publish(envelope.Event)
+		}
+	})
+	local, peer := net.Pipe()
+	go func() { _ = server.Serve(peer); _ = peer.Close() }()
+	client := NewRemoteRPCClient(local, NativeRemoteRPCCodec{}, time.Second)
+	defer client.Close()
+	if _, err = client.Ready(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	desktopSessions, err := NewSessionSnapshotStore(desktopStore, func(err error) { t.Error(err) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = desktopSessions.Close() }()
+	desktopEvents, _ := NewRuntimeEventBus("chat-desktop")
+	defer desktopEvents.Close()
+	desktopChats := NewChatService(desktopStore, desktopSessions, desktopEvents, nil, NewWorkspaceResources())
+	defer desktopChats.Close()
+	relay := func(_ context.Context, id string) (*RemoteRPCClient, error) {
+		if id != target.ID {
+			return nil, errors.New("wrong Chat host")
+		}
+		return client, nil
+	}
+	archives := NewRemoteChatArchive(desktopChats, relay)
+	execution := NewRemoteChatExecution(desktopChats, archives, relay)
+	answers := make(chan c.ChatUpdatedEvent, 64)
+	desktopEvents.On(func(envelope c.RuntimeEventEnvelope) {
+		if event := envelope.Event.ChatUpdated; event != nil {
+			answers <- *event
+		}
+	})
+	client.OnEventChecked(func(envelope c.RuntimeEventEnvelope) error {
+		if event := envelope.Event.ChatUpdated; event != nil && execution.AcceptHostChatEvent(target.ID, event) {
+			_, err := desktopEvents.Publish(envelope.Event)
+			return err
+		}
+		return nil
+	})
+	if err := client.ResumeEvents(nil, func() {}); err != nil {
+		t.Fatal(err)
+	}
+
+	// The desktop creates the Chat and keeps its draft while unsent.
+	session, err := desktopSessions.GetWorkspace("workspace")
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, err := desktopChats.CreateTab(c.ChatTabCreateInput{WorkspaceID: "workspace", TabID: "chat-tab", TargetGroupID: session.FocusedGroupID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	thread := created.Snapshot.Thread.ID
+	sqliteExec(t, desktopStore, `UPDATE chat_threads SET snapshot_json=json_set(snapshot_json,'$.providerInstanceId','codex','$.modelId','fixture') WHERE thread_id=?`, thread)
+	handle := func(method string, params any) (any, error) {
+		raw, _ := json.Marshal(params)
+		request := c.Request{Kind: "request", ID: uuid.NewString(), Method: method, Params: raw}
+		value, handled, err := execution.Handle(ctx, request)
+		if !handled && err == nil {
+			value, err = desktopChats.Handle(ctx, request)
+		}
+		return value, err
+	}
+	drafted, err := handle("chat.draft.update", c.ChatDraftUpdateInput{ThreadID: thread, Draft: "Run on the host", ExpectedDraftRevision: 0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	revision := drafted.(*c.ChatThreadSnapshot).Thread.DraftRevision
+	shownSequence := drafted.(*c.ChatThreadSnapshot).SnapshotSequence
+
+	// A file attached to the SSH Chat lands on its host intact, even when it
+	// spans several Relay frames; attaching hands the Chat to the host.
+	payload := bytes.Repeat([]byte("hearth ssh attachment\n"), c.ChatImageRelayChunkBytes/22+4096)
+	value, err := handle("chat.attachments.importNative", c.ChatNativeAttachmentImport{ThreadID: thread, Name: "notes.txt", Data: payload})
+	if err != nil {
+		t.Fatal(err)
+	}
+	attached := value.(*c.ChatAttachment)
+	document, _ := json.Marshal(map[string]any{"files": []c.ChatAttachment{*attached}})
+	if attached.SizeBytes != len(payload) || hostChats.validateChatAttachments(c.ChatSendInput{ThreadID: thread, Document: document}) != nil {
+		t.Fatal("the host does not hold the attached file", attached)
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(desktopStore.path), chatAttachmentPath(thread))); !os.IsNotExist(err) {
+		t.Fatal("the attachment was kept on the desktop")
+	}
+	send := c.ChatSendInput{CommandID: uuid.NewString(), ThreadID: thread, MessageID: uuid.NewString(), Content: "Run on the host", Document: document, CreatedAt: chatNow(), ExpectedDraftRevision: &revision}
+	value, err = handle("chat.turn.start", send)
+	if err != nil {
+		t.Fatal(err)
+	}
+	started := value.(*c.ChatTurnStartResult)
+	if started.Snapshot != nil && (started.Snapshot.Execution != c.ChatExecutionHostRun || started.Snapshot.SnapshotSequence <= shownSequence) {
+		t.Fatalf("host snapshot would be ignored or read-only: %+v", started.Snapshot)
+	}
+	if workspace, err := desktopStore.chatThreadWorkspace(ctx, thread); err != nil || workspace != "" {
+		t.Fatal("desktop kept a copy of the Chat it handed to its host", workspace, err)
+	}
+	if hosted, err := hostStore.ReadChatSnapshot(thread, 1, nil); err != nil || hosted.Thread.WorkspaceID != "workspace" {
+		t.Fatal("host did not adopt the Chat", err)
+	}
+	answered := false
+	for !answered {
+		select {
+		case event := <-answers:
+			for _, message := range event.Messages {
+				answered = answered || event.ThreadID == thread && message.Role == "assistant" && strings.Contains(message.Content, "Answer from the host")
+			}
+		case <-ctx.Done():
+			t.Fatal("the host's answer did not reach the desktop")
+		}
+	}
+	// A restart re-reads the Chat by its Tab, without a Workspace hint.
+	read, handled, err := archives.Handle(ctx, c.Request{Kind: "request", ID: uuid.NewString(), Method: "chat.thread.get", Params: json.RawMessage(`{"threadId":"` + thread + `"}`)})
+	if err != nil || !handled || read.(*c.ChatThreadSnapshot).Execution != c.ChatExecutionHostRun {
+		t.Fatal("desktop could not read the host's Chat", err)
+	}
+
+	// A send whose reply was lost is retried with the same identities.
+	if _, err = handle("chat.turn.start", send); err != nil {
+		t.Fatal(err)
+	}
+	hosted, err := hostStore.ReadChatSnapshot(thread, 25, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	users := 0
+	for _, message := range hosted.Messages {
+		if message.Role == "user" {
+			users++
+		}
+	}
+	started2, _ := os.ReadFile(turns)
+	if users != 1 || len(started2) != 1 {
+		t.Fatalf("retried send duplicated work: %d user messages, %d Provider turns", users, len(started2))
+	}
+
+	// Forking the host's reply creates the branch there; the desktop places its Tab.
+	var reply c.ChatMessage
+	for _, message := range hosted.Messages {
+		if message.Role == "assistant" {
+			reply = message
+		}
+	}
+	forkTab := uuid.NewString()
+	value, err = handle("chat.branch.create", map[string]string{"threadId": thread, "messageId": reply.ID, "operationId": uuid.NewString(), "tabId": forkTab, "targetGroupId": session.FocusedGroupID})
+	if err != nil {
+		t.Fatal("reply fork on the host:", err)
+	}
+	forked := value.(*c.ChatTabCreateResult)
+	if forked.Snapshot.Thread.ID == thread || !slices.ContainsFunc(forked.WorkspaceSession.Tabs, func(item c.WorkspaceTab) bool {
+		chat, ok := item.(*c.ChatTab)
+		return ok && chat.ID == forkTab && chat.ThreadID == forked.Snapshot.Thread.ID
+	}) {
+		t.Fatal("the desktop did not place the forked Chat", forked.Snapshot.Thread.ID)
+	}
+	if _, err := hostStore.ReadChatSnapshot(forked.Snapshot.Thread.ID, 1, nil); err != nil {
+		t.Fatal("the fork was not created on the host", err)
+	}
+	if workspace, _ := desktopStore.chatThreadWorkspace(ctx, forked.Snapshot.Thread.ID); workspace != "" {
+		t.Fatal("the desktop holds a copy of the fork")
+	}
+
+	// A child agent the host's Provider starts belongs to the host; the desktop
+	// reads it through the parent Chat.
+	raw, _ = json.Marshal(map[string]any{"parentThreadId": thread, "title": "Check", "prompt": "Inspect the host"})
+	created2, err := hostChats.Handle(ctx, c.Request{Kind: "request", ID: uuid.NewString(), Method: "chat.agents.create", Params: raw})
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := created2.(c.ChatAgent)
+	value, err = handle("chat.agents.read", map[string]string{"parentThreadId": thread, "agentId": child.ID})
+	if err != nil || value.(*c.ChatAgentDetail).Agent.ID != child.ID {
+		t.Fatal("desktop could not read the host's child agent", err)
+	}
+	if execution.AcceptHostAgentEvent("another-host", &c.ChatAgentUpdatedEvent{WorkspaceID: "workspace", ThreadID: thread, AgentID: child.ID}) {
+		t.Fatal("another host updated this Chat's agent")
+	}
+
+	// An unsent SSH Chat holding only an attachment survives the host's
+	// cleanup of Tab-less empty Chats.
+	empty, err := desktopChats.CreateTab(c.ChatTabCreateInput{WorkspaceID: "workspace", TabID: uuid.NewString(), TargetGroupID: session.FocusedGroupID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = handle("chat.attachments.importNative", c.ChatNativeAttachmentImport{ThreadID: empty.Snapshot.Thread.ID, Name: "only.txt", Data: []byte("attachment only")}); err != nil {
+		t.Fatal(err)
+	}
+	hostSession, err := hostSessions.GetWorkspace("workspace")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = hostSessions.UpdateWorkspace(hostSession); err != nil {
+		t.Fatal(err)
+	}
+	if err = hostSessions.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := hostStore.ReadChatSnapshot(empty.Snapshot.Thread.ID, 1, nil); err != nil {
+		t.Fatal("the host discarded an unsent Chat that holds an attachment", err)
+	}
+
+	// A fork the desktop cannot place is refused before the host creates it.
+	badFork := uuid.NewString()
+	if _, err = handle("chat.branch.create", map[string]string{"threadId": thread, "messageId": reply.ID, "operationId": badFork, "tabId": uuid.NewString(), "targetGroupId": "missing-group"}); err == nil || !strings.Contains(err.Error(), "Tab Group or Tab is unavailable") {
+		t.Fatal("a fork into a missing Tab group was not refused on the desktop", err)
+	}
+	if _, err := hostStore.ReadChatSnapshot(badFork, 1, nil); err == nil {
+		t.Fatal("the host created a fork the desktop could not place")
+	}
+	// Switching a Tab to a Chat another Tab already shows is refused locally,
+	// so the host's active version never diverges from what the desktop shows.
+	if _, err = handle("chat.version.select", map[string]string{"threadId": thread, "messageKey": reply.ID, "variantThreadId": forked.Snapshot.Thread.ID}); err == nil || !strings.Contains(err.Error(), "already open") {
+		t.Fatal("a version switch to an open Chat was not refused on the desktop", err)
+	}
+
+	// Renaming and archiving a host-run Chat act on the host; archiving also
+	// closes the desktop Tab that shows it.
+	if _, err = handle("chat.manage", c.ChatManageInput{Action: "rename", ThreadID: thread, Title: "Host chat"}); err != nil {
+		t.Fatal(err)
+	}
+	if renamed, err := hostStore.ReadChatSnapshot(thread, 1, nil); err != nil || renamed.Thread.Title != "Host chat" {
+		t.Fatal("rename did not reach the host", err)
+	}
+	fork := forked.Snapshot.Thread.ID
+	if _, err = handle("chat.manage", c.ChatManageInput{Action: "archive", ThreadID: fork}); err != nil {
+		t.Fatal(err)
+	}
+	if archived, err := hostStore.ReadChatSnapshot(fork, 1, nil); err != nil || archived.Thread.ArchivedAt == nil {
+		t.Fatal("archive did not reach the host", err)
+	}
+	if placed, _ := desktopSessions.GetWorkspace("workspace"); chatTabForThread(placed, fork) != nil {
+		t.Fatal("the archived Chat's desktop Tab stayed open")
+	}
+
+	foreign := c.ChatUpdatedEvent{ThreadID: thread, WorkspaceID: "workspace", Thread: c.ChatThread{ID: thread, WorkspaceID: "workspace"}}
+	if execution.AcceptHostChatEvent("another-host", &foreign) {
+		t.Fatal("another host updated this Chat")
+	}
+	seedSQLiteThread(t, desktopStore, "workspace", "desktop-held", nil)
+	held := c.ChatUpdatedEvent{ThreadID: "desktop-held", WorkspaceID: "workspace", Thread: c.ChatThread{ID: "desktop-held", WorkspaceID: "workspace"}}
+	if execution.AcceptHostChatEvent(target.ID, &held) {
+		t.Fatal("host overwrote a Chat the desktop holds")
+	}
+
+	// Once the Workspace is bound to another host, nothing reaches the old host
+	// through its cached ownership.
+	other, err := NewSSHTargetManager(desktopStore).Add(c.SSHTargetFields{Label: "Other", Source: "manual", Host: "other.invalid", Username: "tester", Port: 22})
+	if err != nil {
+		t.Fatal(err)
+	}
+	moved := binding
+	moved.Host.ConnectionProfileID = &other.ID
+	raw, _ = json.Marshal(moved)
+	sqliteExec(t, desktopStore, `UPDATE project_host_bindings SET snapshot_json=?,host_key=?,ssh_target_id=? WHERE id='binding'`, string(raw), executionHostKey(moved.Host), other.ID)
+	before, err := hostStore.ReadChatSnapshot(thread, 1, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = handle("chat.draft.update", c.ChatDraftUpdateInput{ThreadID: thread, Draft: "stale owner", ExpectedDraftRevision: before.Thread.DraftRevision})
+	requireSSHCode(t, err, "WORKSPACE_HOST_MISMATCH")
+	if after, _ := hostStore.ReadChatSnapshot(thread, 1, nil); after.Thread.Draft != before.Thread.Draft {
+		t.Fatal("a cached owner sent a draft to the host that no longer owns the Workspace")
 	}
 }

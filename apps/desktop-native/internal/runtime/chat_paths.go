@@ -16,26 +16,32 @@ import (
 )
 
 func (service *ChatService) searchComposerPaths(ctx context.Context, requestID, threadID, query string) (any, error) {
-	if core.UTF16Length(query) > 512 {
-		return nil, sshPromptError("INVALID_REQUEST", "The reference query is too long.")
-	}
-	if service.pathSearch == nil {
-		return nil, sshPromptError("WORKSPACE_NOT_AVAILABLE", "The selected Workspace is unavailable.")
-	}
 	service.storage.mu.Lock()
 	thread, err := service.storage.chatThreadLocked(threadID)
 	service.storage.mu.Unlock()
 	if err != nil {
 		return nil, err
 	}
-	workspace, err := service.storage.GetWorkspace(thread.WorkspaceID)
+	return service.searchWorkspacePaths(ctx, requestID, thread.WorkspaceID, query)
+}
+
+// searchWorkspacePaths searches the Workspace's owning host, including SSH
+// Workspaces whose Chat lives on the Relay rather than the desktop.
+func (service *ChatService) searchWorkspacePaths(ctx context.Context, requestID, workspaceID, query string) (any, error) {
+	if core.UTF16Length(query) > 512 {
+		return nil, sshPromptError("INVALID_REQUEST", "The reference query is too long.")
+	}
+	if service.pathSearch == nil {
+		return nil, sshPromptError("WORKSPACE_NOT_AVAILABLE", "The selected Workspace is unavailable.")
+	}
+	workspace, err := service.storage.GetWorkspace(workspaceID)
 	if err != nil {
 		return nil, err
 	}
 	if workspace == nil || workspace.Availability != "available" {
 		return nil, sshPromptError("WORKSPACE_NOT_AVAILABLE", "The selected Workspace is unavailable.")
 	}
-	params, err := json.Marshal(map[string]string{"workspaceId": thread.WorkspaceID, "query": query})
+	params, err := json.Marshal(map[string]string{"workspaceId": workspaceID, "query": query})
 	if err != nil {
 		return nil, err
 	}

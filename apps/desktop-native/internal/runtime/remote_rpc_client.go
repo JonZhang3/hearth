@@ -134,6 +134,8 @@ func (NativeRemoteRPCCodec) checkRelayMethod(method string, params json.RawMessa
 		capability = "native-workspace-management"
 	case method == "workspaceSession.agentSnapshot":
 		capability = "native-agent-navigation"
+	case c.IsRemoteChatExecutionMethod(method):
+		capability = RemoteChatExecutionCapability
 	case method == "chat.thread.get" || method == "chat.attachments.readImageChunk" || method == "workspaceSession.agentHistory":
 		capability = "native-chat-history"
 	case strings.HasPrefix(method, "chat."):

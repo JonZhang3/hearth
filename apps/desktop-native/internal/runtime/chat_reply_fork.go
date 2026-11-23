@@ -10,6 +10,11 @@ import (
 )
 
 func (service *ChatService) openReplyFork(child c.ChatThread, input chatEditVersionInput) (*c.ChatTabCreateResult, error) {
+	if child.PlacedElsewhere {
+		// The desktop that placed the source Chat places the fork.
+		snapshot, err := service.storage.ReadChatSnapshot(child.ID, 25, nil)
+		return &c.ChatTabCreateResult{Snapshot: snapshot}, err
+	}
 	return service.OpenTab(c.ChatTabOpenInput{WorkspaceID: child.WorkspaceID, ThreadID: child.ID, TabID: input.TabID, TargetGroupID: input.TargetGroupID, OpenMode: "pinned"})
 }
 

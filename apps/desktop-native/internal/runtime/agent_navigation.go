@@ -37,7 +37,9 @@ func NewHostAgentNavigation(chats *ChatService, events *RuntimeEventBus) (*Agent
 	chats.navigationRefresh = n.refreshThread
 	chats.navigationRemove = n.removeThread
 	n.detach = append(n.detach, chats.events.On(func(e c.RuntimeEventEnvelope) {
-		if e.Event.ChatUpdated != nil {
+		// A Chat run by an SSH host has no local row; that host's navigation
+		// events describe it.
+		if e.Event.ChatUpdated != nil && e.Event.Origin == "" {
 			_ = n.refreshThread(e.Event.ChatUpdated.ThreadID)
 		}
 	}))

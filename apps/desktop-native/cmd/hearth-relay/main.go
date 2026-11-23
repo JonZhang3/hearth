@@ -82,8 +82,6 @@ func run() (err error) {
 		return err
 	}
 	defer archiveEvents.Close()
-	chats := r.NewChatService(storage, snapshots, archiveEvents, nil, resources)
-	defer chats.Close()
 	var navigation *r.AgentNavigation
 	environment := func() map[string]string {
 		env := map[string]string{}
@@ -100,6 +98,9 @@ func run() (err error) {
 	if err != nil {
 		return err
 	}
+	// Chats adopted from the desktop run here, so they use this host's Providers.
+	chats := r.NewChatService(storage, snapshots, archiveEvents, providers.Registry, resources)
+	defer chats.Close()
 	defer providers.Maintenance.Close()
 	defer providers.Registry.StopBackground()
 	queue := &r.KeyedOperationQueue{}
@@ -150,9 +151,12 @@ func run() (err error) {
 		arch = "x64"
 	}
 	var server *r.RemoteRelayServer
-	server, err = r.NewRemoteRelayServer(c.RemoteRelayHello{Kind: "relay.hello", ProtocolVersion: 1, BuildID: buildID, Incarnation: uuid.NewString(), Platform: platform, Arch: arch, HomePath: home, Capabilities: []string{"native-shell", "native-shell-reattach", "turn-diffs", "diff-patch-export", "native-providers", "script-discovery", "native-projects", "native-files", "native-source-control", "native-workspace-management", "native-chat-archive", "native-chat-history", "native-agent-navigation"}}, receipts, func(ctx context.Context, request c.Request) (any, error) {
+	server, err = r.NewRemoteRelayServer(c.RemoteRelayHello{Kind: "relay.hello", ProtocolVersion: 1, BuildID: buildID, Incarnation: uuid.NewString(), Platform: platform, Arch: arch, HomePath: home, Capabilities: []string{"native-shell", "native-shell-reattach", "turn-diffs", "diff-patch-export", "native-providers", "script-discovery", "native-projects", "native-files", "native-source-control", "native-workspace-management", "native-chat-archive", "native-chat-history", "native-agent-navigation", r.RemoteChatExecutionCapability}}, receipts, func(ctx context.Context, request c.Request) (any, error) {
 		if c.IsRemoteTerminalMethod(request.Method) {
 			return terminals.HandleRelayShell(ctx, request)
+		}
+		if c.IsRemoteChatExecutionMethod(request.Method) {
+			return chats.HandleHosted(ctx, request)
 		}
 		switch request.Method {
 		case "provider.list":
@@ -266,6 +270,16 @@ func run() (err error) {
 	}
 	defer navigation.Close()
 	files.AttachFileEvents(server.Events)
+	// Chat updates reach the desktop on the Relay event stream so its
+	// windows follow turns that run here.
+	stopChatEvents := archiveEvents.On(func(envelope c.RuntimeEventEnvelope) {
+		if envelope.Event.ChatUpdated != nil || envelope.Event.ChatAgentUpdated != nil {
+			if _, err := server.Events.Publish(envelope.Event); err != nil {
+				log.Print(err)
+			}
+		}
+	})
+	defer stopChatEvents()
 	stopped := server.EnableLifecycle(func() ([]string, error) {
 		projects, err := storage.ListProjects()
 		if err != nil {

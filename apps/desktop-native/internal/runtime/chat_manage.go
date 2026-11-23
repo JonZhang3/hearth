@@ -188,12 +188,7 @@ func (s *ChatService) manage(ctx context.Context, input c.ChatManageInput, archi
 			if next == nil {
 				return nil
 			}
-			raw, err := json.Marshal(next)
-			if err != nil {
-				return err
-			}
-			_, err = store.conn.ExecContext(ctx, `INSERT INTO workspace_sessions(workspace_id,schema_version,snapshot_json,updated_at) VALUES(?,?,?,?) ON CONFLICT(workspace_id) DO UPDATE SET schema_version=excluded.schema_version,snapshot_json=excluded.snapshot_json,updated_at=excluded.updated_at`, next.WorkspaceID, next.SchemaVersion, string(raw), next.UpdatedAt)
-			return err
+			return store.writeWorkspaceSessionLocked(ctx, next, next.UpdatedAt)
 		})
 		store.mu.Unlock()
 		if err != nil {
@@ -207,9 +202,7 @@ func (s *ChatService) manage(ctx context.Context, input c.ChatManageInput, archi
 			}
 		}
 		if next != nil {
-			s.sessions.cacheLocked(next)
-			s.sessions.clearDirtyLocked(next.WorkspaceID)
-			s.sessions.notifications = append(s.sessions.notifications, next)
+			s.sessions.commitPersistedLocked(next)
 		}
 		return &c.ChatManageResult{Thread: thread, WorkspaceSession: next}, nil
 	}()

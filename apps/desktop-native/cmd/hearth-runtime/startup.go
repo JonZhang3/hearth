@@ -263,6 +263,8 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 	remoteProviders := r.NewRemoteProviderRouter(remoteHosts.Relay)
 	chats.AttachRemoteProviders(remoteProviders)
 	archives := r.NewRemoteChatArchive(chats, remoteHosts.Relay)
+	remoteChats := r.NewRemoteChatExecution(chats, archives, remoteHosts.Relay)
+	remoteHosts.AttachChatExecution(remoteChats)
 	defer remoteHosts.Close()
 	bindings := r.NewRemoteProjectBindings(storage, remoteHosts, queue, snapshots, resources)
 	remoteHosts.AttachBindings(bindings)
@@ -293,6 +295,7 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 		fileHosts:             fileHosts,
 		terminals:             terminals,
 		archives:              archives,
+		remoteChats:           remoteChats,
 		chats:                 chats,
 		mcp:                   mcp,
 		skills:                skills,

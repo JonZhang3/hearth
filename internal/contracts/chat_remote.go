@@ -1,0 +1,213 @@
+package contracts
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+)
+
+// ChatRemoteAdoptMethod hands a desktop-held, unsent SSH Chat to the Relay that
+// executes it. Thread keeps its identity, configuration and draft revision;
+// Sequence is the desktop's latest snapshot sequence for that Thread, so the
+// Relay's snapshots continue from it instead of appearing stale. The desktop
+// keeps placing the Chat's Tab.
+const ChatRemoteAdoptMethod = "chat.thread.adopt"
+
+type ChatRemoteAdoptInput struct {
+	Thread   ChatThread `json:"thread"`
+	Sequence int64      `json:"sequence"`
+}
+
+// Valid accepts only an unsent, unarchived Thread whose execution state has not started.
+func (input ChatRemoteAdoptInput) Valid() error {
+	t := input.Thread
+	switch {
+	case t.ID == "" || t.WorkspaceID == "" || t.WorkspaceID == "standalone":
+		return errors.New("Chat identity and SSH Workspace required")
+	case input.Sequence < 0:
+		return errors.New("invalid Chat sequence")
+	case t.MessageCount != 0 || t.LatestTurn != nil || t.ActiveTurnID != nil || t.ConfigurationLocked:
+		return errors.New("only an unsent Chat can move to its SSH host")
+	case t.ArchivedAt != nil || len(t.ArchiveOperation) > 0 && string(t.ArchiveOperation) != "null":
+		return errors.New("an archived Chat cannot move to its SSH host")
+	case t.ParentThreadID != nil || t.CreatedBy == "agent":
+		return errors.New("only a user Chat can move to its SSH host")
+	case (t.ProviderInstanceID == nil) != (t.ModelID == nil):
+		return errors.New("Provider and model must be selected together")
+	}
+	return nil
+}
+
+// Attachments reach the host in chunks below the Relay frame limit, then the
+// host imports the assembled file exactly as a desktop import would.
+const (
+	ChatAttachmentUploadChunkMethod  = "chat.attachments.uploadChunk"
+	ChatAttachmentUploadCommitMethod = "chat.attachments.commitUpload"
+)
+
+type ChatAttachmentUploadChunk struct {
+	ThreadID string `json:"threadId"`
+	UploadID string `json:"uploadId"`
+	Offset   int    `json:"offset"`
+	Size     int    `json:"size"`
+	Data     []byte `json:"data"`
+}
+
+// Valid bounds each chunk and the whole file to the desktop import limits.
+func (input ChatAttachmentUploadChunk) Valid() bool {
+	return input.ThreadID != "" && input.UploadID != "" && input.Size > 0 && input.Size <= ChatFileAttachmentLimit &&
+		input.Offset >= 0 && input.Offset%ChatImageRelayChunkBytes == 0 && len(input.Data) > 0 &&
+		len(input.Data) == min(ChatImageRelayChunkBytes, input.Size-input.Offset)
+}
+
+type ChatAttachmentUploadCommit struct {
+	ThreadID string `json:"threadId"`
+	UploadID string `json:"uploadId"`
+	BatchID  string `json:"batchId,omitempty"`
+	Name     string `json:"name"`
+	Size     int    `json:"size"`
+}
+
+// IsRemoteChatExecutionMethod lists the Chat operations that run on the Relay
+// owning an SSH Workspace Chat after it has been adopted there.
+func IsRemoteChatExecutionMethod(method string) bool {
+	switch method {
+	case ChatRemoteAdoptMethod, "chat.turn.start", "chat.turn.interrupt", "chat.queue.action",
+		"chat.approval.respond", "chat.userInput.respond", "chat.draft.update",
+		"chat.thread.updateConfiguration", "chat.submission.restore", "chat.plan.dismiss",
+		"chat.sessionAccess.inspect", "chat.session.retry", "chat.thread.states",
+		ChatAttachmentUploadChunkMethod, ChatAttachmentUploadCommitMethod, "chat.attachments.finishBatch",
+		"chat.branch.create", "chat.version.select", "chat.editDraft.update":
+		return true
+	}
+	return IsRemoteChatAgentMethod(method)
+}
+
+// IsRemoteChatAgentMethod lists child-agent views of a host-run Chat. They are
+// identified by their parent Chat.
+func IsRemoteChatAgentMethod(method string) bool {
+	switch method {
+	case "chat.agents.read", "chat.agents.watch", "chat.agents.unwatch", "chat.agents.action":
+		return true
+	}
+	return false
+}
+
+func parseRemoteChatExecutionRequest(method string, raw json.RawMessage) (json.RawMessage, error) {
+	switch method {
+	case ChatRemoteAdoptMethod:
+		var input ChatRemoteAdoptInput
+		if err := json.Unmarshal(raw, &input); err != nil {
+			return nil, err
+		}
+		if err := input.Valid(); err != nil {
+			return nil, err
+		}
+		return json.Marshal(input)
+	case ChatAttachmentUploadChunkMethod:
+		var input ChatAttachmentUploadChunk
+		if err := json.Unmarshal(raw, &input); err != nil {
+			return nil, err
+		}
+		if !input.Valid() {
+			return nil, errors.New("invalid Chat attachment chunk")
+		}
+		return json.Marshal(input)
+	case ChatAttachmentUploadCommitMethod:
+		var input ChatAttachmentUploadCommit
+		if err := json.Unmarshal(raw, &input); err != nil {
+			return nil, err
+		}
+		if input.ThreadID == "" || input.UploadID == "" || input.Name == "" || input.Size <= 0 || input.Size > ChatFileAttachmentLimit {
+			return nil, errors.New("invalid Chat attachment upload")
+		}
+		return json.Marshal(input)
+	case "chat.thread.states":
+		var input struct {
+			ThreadIDs []string `json:"threadIds"`
+		}
+		if err := json.Unmarshal(raw, &input); err != nil {
+			return nil, err
+		}
+		if len(input.ThreadIDs) == 0 || len(input.ThreadIDs) > 200 {
+			return nil, errors.New("invalid Chat state request")
+		}
+		for _, id := range input.ThreadIDs {
+			if id == "" {
+				return nil, errors.New("invalid Chat state request")
+			}
+		}
+		return json.Marshal(input)
+	}
+	// Child-agent views are identified by their parent Chat.
+	key := "threadId"
+	if IsRemoteChatAgentMethod(method) {
+		key = "parentThreadId"
+	}
+	params := readSchemaObject(raw)
+	params.text(key, 1, -1)
+	if params.err != nil {
+		return nil, params.err
+	}
+	return raw, nil
+}
+
+func parseRemoteChatExecutionResult(method string, data []byte) (any, error) {
+	switch method {
+	case "chat.turn.start":
+		var result ChatTurnStartResult
+		err := json.Unmarshal(data, &result)
+		if err == nil && result.CommandID == "" {
+			err = errors.New("missing Chat command acknowledgement")
+		}
+		return &result, err
+	case ChatAttachmentUploadCommitMethod:
+		var result ChatAttachment
+		err := json.Unmarshal(data, &result)
+		if err == nil && (result.ID == "" || result.SizeBytes <= 0) {
+			err = errors.New("invalid Chat attachment acknowledgement")
+		}
+		return &result, err
+	case "chat.turn.interrupt", ChatAttachmentUploadChunkMethod, "chat.attachments.finishBatch", "chat.agents.unwatch":
+		if !bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+			return nil, fmt.Errorf("invalid %s result", method)
+		}
+		return nil, nil
+	case "chat.branch.create", "chat.version.select":
+		var result ChatTabCreateResult
+		err := json.Unmarshal(data, &result)
+		if err == nil && (result.Snapshot == nil || result.Snapshot.Thread.ID == "") {
+			err = fmt.Errorf("invalid %s result", method)
+		}
+		return &result, err
+	case "chat.agents.read":
+		var result ChatAgentDetail
+		err := json.Unmarshal(data, &result)
+		return &result, err
+	case "chat.agents.watch":
+		var result bool
+		err := json.Unmarshal(data, &result)
+		return result, err
+	case "chat.agents.action":
+		var result ChatAgent
+		err := json.Unmarshal(data, &result)
+		return &result, err
+	case "chat.sessionAccess.inspect":
+		var result ChatSessionAccess
+		err := json.Unmarshal(data, &result)
+		return result, err
+	case "chat.thread.states":
+		var result []ChatThread
+		err := json.Unmarshal(data, &result)
+		return result, err
+	}
+	var result ChatThreadSnapshot
+	if err := json.Unmarshal(data, &result); err != nil {
+		return nil, err
+	}
+	if result.Thread.ID == "" {
+		return nil, fmt.Errorf("invalid %s result", method)
+	}
+	return &result, nil
+}

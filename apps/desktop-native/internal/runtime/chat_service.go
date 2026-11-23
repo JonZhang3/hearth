@@ -46,6 +46,7 @@ type ChatService struct {
 	usage                 *ProviderUsage
 	mcp                   *McpSettings
 	versionOperations     map[string]chan struct{} // Protected by mu, keyed by version family.
+	uploads               remoteAttachmentUploads
 }
 
 func NewChatService(storage *SQLiteStorage, sessions *SessionSnapshotStore, events *RuntimeEventBus, registry *ProviderRegistryState, resources *WorkspaceResources) *ChatService {
@@ -230,9 +231,7 @@ func (service *ChatService) createTab(ctx context.Context, input c.ChatTabCreate
 				err = service.storage.CreateChatWithSession(thread, saved)
 			}
 			if err == nil {
-				service.sessions.cacheLocked(saved)
-				service.sessions.clearDirtyLocked(saved.WorkspaceID)
-				service.sessions.notifications = append(service.sessions.notifications, saved)
+				service.sessions.commitPersistedLocked(saved)
 			}
 		}
 	}
@@ -286,6 +285,18 @@ func (service *ChatService) Handle(ctx context.Context, request c.Request) (any,
 			return nil, err
 		}
 		return service.readNativeChatImageChunk(ctx, input)
+	case c.ChatAttachmentUploadChunkMethod:
+		var input c.ChatAttachmentUploadChunk
+		if err := json.Unmarshal(request.Params, &input); err != nil {
+			return nil, err
+		}
+		return nil, service.uploadAttachmentChunk(input)
+	case c.ChatAttachmentUploadCommitMethod:
+		var input c.ChatAttachmentUploadCommit
+		if err := json.Unmarshal(request.Params, &input); err != nil {
+			return nil, err
+		}
+		return service.commitAttachmentUpload(input)
 	case "chat.attachments.finishBatch":
 		var input c.ChatAttachmentBatch
 		if err := json.Unmarshal(request.Params, &input); err != nil {

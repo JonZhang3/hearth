@@ -139,6 +139,15 @@ func (s *SessionSnapshotStore) markDirtyLocked(id string) {
 	}
 	s.dirty[id] = true
 }
+
+// commitPersistedLocked adopts a session that a Runtime transaction already
+// wrote, so the queued snapshot cannot overwrite it, and notifies observers.
+func (s *SessionSnapshotStore) commitPersistedLocked(session *c.WorkspaceSession) {
+	s.cacheLocked(session)
+	s.clearDirtyLocked(session.WorkspaceID)
+	s.notifications = append(s.notifications, session)
+}
+
 func (s *SessionSnapshotStore) clearDirtyLocked(id string) {
 	delete(s.dirty, id)
 	s.dirtyOrder = removeSessionID(s.dirtyOrder, id)

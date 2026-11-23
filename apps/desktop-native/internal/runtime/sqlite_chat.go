@@ -35,6 +35,11 @@ func (s *SQLiteStorage) chatMessageLocked(id string) (*c.ChatMessage, error) {
 func (s *SQLiteStorage) chatThreadWorkspace(ctx context.Context, id string) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.chatThreadWorkspaceLocked(ctx, id)
+}
+
+// chatThreadWorkspaceLocked returns "" when no Thread has the identity.
+func (s *SQLiteStorage) chatThreadWorkspaceLocked(ctx context.Context, id string) (string, error) {
 	var workspace string
 	err := s.conn.QueryRowContext(ctx, `SELECT workspace_id FROM chat_threads WHERE thread_id=?`, id).Scan(&workspace)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -153,8 +158,7 @@ func (s *SQLiteStorage) createChatWithSession(thread c.ChatThread, session *c.Wo
 		if _, err = s.writeChatThreadLocked(&thread, "thread.created"); err != nil {
 			return err
 		}
-		_, err = s.conn.ExecContext(context.Background(), `INSERT INTO workspace_sessions(workspace_id,schema_version,snapshot_json,updated_at) VALUES(?,?,?,?) ON CONFLICT(workspace_id) DO UPDATE SET schema_version=excluded.schema_version,snapshot_json=excluded.snapshot_json,updated_at=excluded.updated_at`, session.WorkspaceID, session.SchemaVersion, string(raw), session.UpdatedAt)
-		if err != nil {
+		if err = s.writeWorkspaceSessionLocked(context.Background(), session, session.UpdatedAt); err != nil {
 			return err
 		}
 		if preserveHistory != nil {

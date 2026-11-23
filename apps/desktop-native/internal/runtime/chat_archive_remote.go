@@ -11,13 +11,54 @@ import (
 	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
-// RemoteChatArchive routes archive and history operations. Relay results are accepted
+// RemoteChatArchive routes archive and history operations and resolves which
+// SSH host owns a Chat the desktop does not hold. Relay results are accepted
 // only for Workspaces that the local project bindings assign to that host.
 type RemoteChatArchive struct {
 	local  *ChatService
 	relay  func(context.Context, string) (*RemoteRPCClient, error)
 	mu     sync.RWMutex
 	owners map[string]archiveOwner
+}
+
+// remember records the host owning a Chat; replies are still checked against
+// the current binding with confirmOwner.
+func (a *RemoteChatArchive) remember(thread string, owner archiveOwner) {
+	a.mu.Lock()
+	a.owners[thread] = owner
+	a.mu.Unlock()
+}
+
+// threadOwner finds the SSH host of a Chat the desktop does not hold. Without
+// a Workspace, the desktop's Tab placement names it. A cached owner is not
+// re-resolved; callers confirm it with confirmOwner before acting on it.
+func (a *RemoteChatArchive) threadOwner(thread, workspace string) (archiveOwner, error) {
+	a.mu.RLock()
+	known, exists := a.owners[thread]
+	a.mu.RUnlock()
+	if exists {
+		if workspace != "" && workspace != known.workspace {
+			return archiveOwner{}, sshPromptError("WORKSPACE_HOST_MISMATCH", "The selected host no longer owns this Chat.")
+		}
+		return known, nil
+	}
+	if workspace == "" {
+		sessions, err := a.local.sessions.ListWorkspaces()
+		if err != nil {
+			return archiveOwner{}, err
+		}
+		for _, session := range sessions {
+			if chatTabForThread(session, thread) != nil {
+				workspace = session.WorkspaceID
+				break
+			}
+		}
+	}
+	owner, err := a.historyOwner(workspace)
+	if err == nil && owner.host != "" {
+		a.remember(thread, owner)
+	}
+	return owner, err
 }
 
 type archiveOwner struct{ host, workspace string }

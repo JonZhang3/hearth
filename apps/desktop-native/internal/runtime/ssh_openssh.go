@@ -142,26 +142,12 @@ func (t *OpenSSHTransport) Start(ctx context.Context) error {
 		return err
 	}
 	master.server = server
-	t.mu.Lock()
-	if t.closed || t.master != nil {
-		t.mu.Unlock()
-		server.Close()
-		_ = os.RemoveAll(dir)
-		return sshPromptError("SSH_CONNECTION_LOST", "SSH is disconnected.")
-	}
-	cmd := exec.Command(executable, OpenSSHMasterArgs(t.target, t.config, t.trustPath, master.socket)...)
-	configureSSHCommand(cmd)
-	cmd.Env = t.askpassEnvironment(server)
-	cmd.Stderr = diagnostic
-	if err = cmd.Start(); err != nil {
-		t.mu.Unlock()
+	if err := t.launchMaster(executable, master, diagnostic); err != nil {
 		server.Close()
 		_ = os.RemoveAll(dir)
 		return err
 	}
-	master.command = cmd
-	t.master = master
-	t.mu.Unlock()
+	cmd := master.command
 	go func() {
 		// A master never exits successfully while it is still wanted.
 		_ = cmd.Wait()
@@ -190,6 +176,25 @@ func (t *OpenSSHTransport) Start(ctx context.Context) error {
 		case <-ticker.C:
 		}
 	}
+}
+
+// launchMaster starts the master process and publishes it on the transport.
+func (t *OpenSSHTransport) launchMaster(executable string, master *openSSHMaster, diagnostic *sshDiagnosticTail) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.closed || t.master != nil {
+		return sshPromptError("SSH_CONNECTION_LOST", "SSH is disconnected.")
+	}
+	cmd := exec.Command(executable, OpenSSHMasterArgs(t.target, t.config, t.trustPath, master.socket)...)
+	configureSSHCommand(cmd)
+	cmd.Env = t.askpassEnvironment(master.server)
+	cmd.Stderr = diagnostic
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	master.command = cmd
+	t.master = master
+	return nil
 }
 
 // Unix socket paths are limited to about 104 bytes; prefer the private user

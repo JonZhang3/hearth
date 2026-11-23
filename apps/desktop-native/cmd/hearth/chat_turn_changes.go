@@ -32,7 +32,8 @@ func (s *chatTurnChangesState) project() {
 // Load the durable turn, including evidence outside the current transcript page.
 func (d *desktop) chatTurnChanges(ctx *n.Context, view *chatView, turn, revision string) {
 	thread := view.snapshot.Thread
-	if view.snapshot.Capabilities["remoteHistory"] {
+	// A host-run Chat reads its turn evidence through the Workspace's Relay.
+	if view.snapshot.Execution == c.ChatExecutionHostHistory {
 		return
 	}
 	if view.turnChanges == nil {

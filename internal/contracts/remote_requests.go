@@ -26,6 +26,12 @@ func ParseMigratedRelayRequest(data []byte) (Request, error) {
 			value.PluginPolicy, _ = json.Marshal(policy)
 		}
 	}
+	if IsRemoteChatExecutionMethod(value.Method) {
+		params, err := parseRemoteChatExecutionRequest(value.Method, o.fields["params"])
+		o.accept("params", err)
+		value.Params = params
+		return value, o.err
+	}
 	if IsRemoteTerminalMethod(value.Method) {
 		in, err := parseRemoteTerminalInput(value.Method, o.fields["params"])
 		o.accept("params", err)
@@ -63,7 +69,7 @@ func ParseMigratedRelayRequest(data []byte) (Request, error) {
 		o.accept("params", err)
 		value.Params, _ = json.Marshal(input)
 	case "chat.manage":
-		input, err := ParseArchivedChatRestoreInput(o.fields["params"])
+		input, err := ParseChatManageInput(o.fields["params"])
 		o.accept("params", err)
 		value.Params, _ = json.Marshal(input)
 	case "project.list":
@@ -199,6 +205,9 @@ type RemoteRelayStopResult struct {
 }
 
 func ParseMigratedRelayResult(method string, data []byte) (any, error) {
+	if IsRemoteChatExecutionMethod(method) {
+		return parseRemoteChatExecutionResult(method, data)
+	}
 	switch method {
 	case "nativeTerminal.frame":
 		var frame NativeTerminalFrame

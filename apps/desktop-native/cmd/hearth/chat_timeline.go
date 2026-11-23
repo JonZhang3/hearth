@@ -344,7 +344,7 @@ func (d *desktop) chatMessage(ctx *n.Context, view *chatView, message c.ChatMess
 	t, tr := d.theme, d.tr
 	t.Message(ctx.Key(message.ID), u.MessageOptions{From: u.MessageFrom(message.Role), Label: message.Role + " message"}, func(root n.Element, scope u.MessageContext) {
 		t.MessageContent(ctx, scope).Children(func() {
-			if message.Role == "user" && !view.snapshot.Capabilities["remoteHistory"] && chatMessageEditing(view, message.ID) {
+			if message.Role == "user" && view.snapshot.Execution != c.ChatExecutionHostHistory && chatMessageEditing(view, message.ID) {
 				d.chatUserMessageEditor(ctx, view)
 				d.chatUserMessageActions(ctx, view, message)
 				return

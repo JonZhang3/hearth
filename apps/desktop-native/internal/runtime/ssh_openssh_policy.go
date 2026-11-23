@@ -36,7 +36,8 @@ func OpenSSHMuxArgs(socket, command string, forwarding []string) []string {
 	return args
 }
 
-// OpenSSH expands % and ~ in ControlPath and splits unquoted whitespace.
+// OpenSSH expands % tokens in ControlPath and UserKnownHostsFile and splits
+// unquoted whitespace, so file paths are quoted with % escaped.
 func quoteSSHOptionPath(path string) string {
 	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, "%", "%%").Replace(path) + `"`
 }
@@ -49,7 +50,7 @@ func openSSHArgs(control []string, target SSHExecutionTarget, config c.SSHResolv
 			continue
 		}
 		seen[path] = true
-		paths = append(paths, `"`+strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(path)+`"`)
+		paths = append(paths, quoteSSHOptionPath(path))
 	}
 	strict := "ask"
 	if value := strings.ToLower(config.StrictHostKeyChecking); value == "yes" || value == "true" {

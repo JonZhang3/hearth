@@ -18,6 +18,9 @@ type nativeHostAttachment struct {
 	done             chan struct{}
 	client           *RemoteRPCClient
 	err              error
+	// hostRun is set once the Relay is attached: it runs Chats rather than
+	// only serving read-only history. Protected by NativeRemoteHosts.mu.
+	hostRun bool
 }
 
 // NativeRemoteHosts owns one shared attachment per SSH connection. Caller
@@ -37,6 +40,15 @@ type NativeRemoteHosts struct {
 	navigation  *AgentNavigation
 	agentMu     sync.Mutex
 	remoteRows  map[string]map[string]c.WorkspaceAgentSummary
+	chats       *RemoteChatExecution
+}
+
+// AttachChatExecution admits Relay Chat updates only for Chats that host owns.
+// Without it, Relay Chat updates are dropped.
+func (h *NativeRemoteHosts) AttachChatExecution(execution *RemoteChatExecution) {
+	h.mu.Lock()
+	h.chats = execution
+	h.mu.Unlock()
 }
 
 func (h *NativeRemoteHosts) AttachAgentNavigation(navigation *AgentNavigation) {
@@ -48,6 +60,8 @@ func (h *NativeRemoteHosts) AttachAgentNavigation(navigation *AgentNavigation) {
 func (h *NativeRemoteHosts) projectAgentEvent(host string, event *c.AgentNavigationEvent) error {
 	h.mu.Lock()
 	navigation := h.navigation
+	attachment := h.attachments[host]
+	hostRun := attachment != nil && attachment.hostRun
 	h.mu.Unlock()
 	if navigation == nil {
 		return nil
@@ -77,7 +91,7 @@ func (h *NativeRemoteHosts) projectAgentEvent(host string, event *c.AgentNavigat
 					return err
 				}
 				summary := *change.Summary
-				projectRemoteHistoryChat(&summary, session)
+				projectRemoteHistoryChat(&summary, session, hostRun)
 				change.Summary = &summary
 			}
 			filtered.Changes = append(filtered.Changes, change)
@@ -164,6 +178,9 @@ func (h *NativeRemoteHosts) attach(id string, attachment *nativeHostAttachment, 
 			return err
 		}
 		h.mu.Lock()
+		attachment.hostRun = relaySupports(client, RemoteChatExecutionCapability)
+		h.mu.Unlock()
+		h.mu.Lock()
 		closed := h.closed
 		h.mu.Unlock()
 		if closed {
@@ -202,6 +219,18 @@ func (h *NativeRemoteHosts) attach(id string, attachment *nativeHostAttachment, 
 			if event.AgentNavigation != nil {
 				if err := h.receiveAgentEvent(id, attachment, envelope); err != nil {
 					return err
+				}
+			} else if event.ChatUpdated != nil || event.ChatAgentUpdated != nil {
+				h.mu.Lock()
+				chats := h.chats
+				h.mu.Unlock()
+				admit := chats != nil && (event.ChatUpdated != nil && chats.AcceptHostChatEvent(id, event.ChatUpdated) ||
+					event.ChatAgentUpdated != nil && chats.AcceptHostAgentEvent(id, event.ChatAgentUpdated))
+				if admit {
+					event.Origin = id
+					if _, err := h.events.Publish(event); err != nil {
+						return err
+					}
 				}
 			} else {
 				if _, err := h.events.Publish(event); err != nil {

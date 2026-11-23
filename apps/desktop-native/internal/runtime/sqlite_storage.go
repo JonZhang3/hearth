@@ -378,11 +378,7 @@ func (s *SQLiteStorage) SaveWorkspaceSessions(sessions []*c.WorkspaceSession) er
 			if err != nil {
 				return err
 			}
-			raw, err = json.Marshal(value)
-			if err != nil {
-				return err
-			}
-			if _, err = s.conn.ExecContext(context.Background(), `INSERT INTO workspace_sessions(workspace_id, schema_version, snapshot_json, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(workspace_id) DO UPDATE SET schema_version=excluded.schema_version, snapshot_json=excluded.snapshot_json, updated_at=excluded.updated_at`, value.WorkspaceID, value.SchemaVersion, string(raw), value.UpdatedAt); err != nil {
+			if err = s.writeWorkspaceSessionLocked(context.Background(), value, value.UpdatedAt); err != nil {
 				return err
 			}
 			if !slices.Contains(workspaces, value.WorkspaceID) {
@@ -397,10 +393,24 @@ func (s *SQLiteStorage) SaveWorkspaceSessions(sessions []*c.WorkspaceSession) er
 		return nil
 	})
 }
+
+// writeWorkspaceSessionLocked upserts one Workspace session inside the caller's
+// transaction. Runtime-owned changes, such as Chat Tab rebinding that ordinary
+// session updates reject, use it directly; updatedAt is the row timestamp.
+func (s *SQLiteStorage) writeWorkspaceSessionLocked(ctx context.Context, session *c.WorkspaceSession, updatedAt string) error {
+	raw, err := json.Marshal(session)
+	if err != nil {
+		return err
+	}
+	_, err = s.conn.ExecContext(ctx, `INSERT INTO workspace_sessions(workspace_id,schema_version,snapshot_json,updated_at) VALUES(?,?,?,?) ON CONFLICT(workspace_id) DO UPDATE SET schema_version=excluded.schema_version,snapshot_json=excluded.snapshot_json,updated_at=excluded.updated_at`, session.WorkspaceID, session.SchemaVersion, string(raw), updatedAt)
+	return err
+}
+
 func (s *SQLiteStorage) pruneClosedEmptyChatThreads(workspaceID string) error {
 	_, err := s.conn.ExecContext(context.Background(), `DELETE FROM chat_threads
  WHERE workspace_id = ? AND json_extract(snapshot_json, '$.messageCount') = 0
  AND COALESCE(json_extract(snapshot_json, '$.createdBy'), 'user') <> 'agent'
+ AND COALESCE(json_extract(snapshot_json, '$.placedElsewhere'), 0) = 0
  AND NOT EXISTS (SELECT 1 FROM chat_threads child WHERE json_extract(child.snapshot_json,'$.parentThreadId')=chat_threads.thread_id AND json_extract(child.snapshot_json,'$.createdBy')='agent')
  AND COALESCE(json_extract(snapshot_json, '$.draft'), '') = ''
  AND COALESCE(json_array_length(snapshot_json, '$.draftDocument.pastedTexts'), 0) = 0

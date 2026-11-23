@@ -57,6 +57,7 @@ func (b *RuntimeEventBus) Publish(event c.RuntimeEvent) (c.RuntimeEventEnvelope,
 // queue reserves event order without calling listeners. The elected caller must
 // drain after releasing its domain lock; other publishers join the same queue.
 func (b *RuntimeEventBus) queue(event c.RuntimeEvent) (c.RuntimeEventEnvelope, func(), error) {
+	origin := event.Origin
 	raw, err := json.Marshal(event)
 	if err != nil {
 		return c.RuntimeEventEnvelope{}, nil, err
@@ -65,6 +66,7 @@ func (b *RuntimeEventBus) queue(event c.RuntimeEvent) (c.RuntimeEventEnvelope, f
 	if err != nil {
 		return c.RuntimeEventEnvelope{}, nil, err
 	}
+	event.Origin = origin
 	b.mu.Lock()
 	b.sequence++
 	envelope := c.RuntimeEventEnvelope{Kind: "event", RuntimeInstanceID: b.instance, Sequence: b.sequence, Event: event}

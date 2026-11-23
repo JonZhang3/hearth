@@ -249,7 +249,7 @@ func (d *desktop) acceptChat(view *chatView, snapshot *c.ChatThreadSnapshot) {
 	}
 	view.settleSendTimeline(snapshot)
 	view.workspaceID = snapshot.Thread.WorkspaceID
-	if snapshot.Capabilities["remoteHistory"] {
+	if snapshot.Execution == c.ChatExecutionHostHistory {
 		return
 	}
 	if edit := &view.messageEdit; !edit.saving && !edit.busy && edit.saveError == nil && !bytes.Equal(edit.base, snapshot.Thread.EditDraft) {
@@ -431,7 +431,7 @@ func (d *desktop) createChatInGroupWithResult(group string, created func(*c.Chat
 }
 
 func canMoveEmptyChat(view *chatView) bool {
-	if view.snapshot == nil || view.draft == nil || view.snapshot.Capabilities["remoteHistory"] {
+	if view.snapshot == nil || view.draft == nil || chatOnHost(view.snapshot) {
 		return false
 	}
 	s := view.snapshot
@@ -708,7 +708,7 @@ func inspectWorkspaceChatClose(ctx context.Context, session *c.WorkspaceSession,
 			continue
 		}
 		snapshot, err := read(ctx, tab.WorkspaceID, tab.ThreadID)
-		if err == nil && snapshot.Thread.Status == "running" && !snapshot.Capabilities["remoteHistory"] {
+		if err == nil && snapshot.Thread.Status == "running" && snapshot.Execution != c.ChatExecutionHostHistory {
 			return nil, &chatCloseState{open: true, tab: tab}, nil
 		}
 		if err != nil {
@@ -1005,7 +1005,7 @@ func (d *desktop) chatContent(ctx *n.Context, tab *c.ChatTab) {
 		return
 	}
 	if host, ok := d.chatWorkspaceHost(view.snapshot.Thread.WorkspaceID); ok && host.Kind == "ssh" && host.ConnectionProfileID != nil &&
-		view.configuration.remoteCatalogHost != *host.ConnectionProfileID && !view.snapshot.Capabilities["remoteHistory"] {
+		view.configuration.remoteCatalogHost != *host.ConnectionProfileID && view.snapshot.Execution != c.ChatExecutionHostHistory {
 		d.loadWorkspaceChatCatalog(view, host)
 	}
 	frame := n.Box(ctx).Key(tab.ThreadID).Fill().MinWidth(0).MinHeight(0).Background(t.Tokens.Color("background"))
@@ -1023,7 +1023,7 @@ func (d *desktop) chatContent(ctx *n.Context, tab *c.ChatTab) {
 			detailsWidth = chatDetailsCardWidth + chatDetailsInset
 		}
 		composerHeight := n.Local(frame, "composer-height", func() float32 { return 0 })
-		readOnly := view.snapshot.Capabilities["remoteHistory"]
+		readOnly := view.snapshot.Execution == c.ChatExecutionHostHistory
 		if !readOnly && view.sessionAccess != "occupied" && view.emptyTimeline() {
 			n.Column(ctx).Absolute().Top(0).Left(0).Right(detailsWidth).Bottom(*composerHeight).
 				MinHeight(0).Center().Gap(24).Children(func() {
@@ -1087,4 +1087,11 @@ func (d *desktop) chatContent(ctx *n.Context, tab *c.ChatTab) {
 		d.chatDetailsInline(ctx, view, tab.WorkspaceID, detailsPresence)
 		d.chatAttachmentLightbox(ctx, view)
 	})
+}
+
+// chatOnHost reports a Chat whose transcript belongs to its SSH host, either
+// read-only history or a Chat the host runs. Such a Chat cannot move to
+// another Workspace.
+func chatOnHost(snapshot *c.ChatThreadSnapshot) bool {
+	return snapshot != nil && snapshot.Execution != ""
 }

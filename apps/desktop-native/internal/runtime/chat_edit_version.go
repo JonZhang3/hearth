@@ -172,19 +172,21 @@ func (service *ChatService) branchEditedMessage(ctx context.Context, input chatE
 		return service.resumeEditedVersion(ctx, existing.Thread, input.TabID)
 	}
 	thread := source.Thread
-	workspaceSession, err := service.sessions.GetWorkspace(thread.WorkspaceID)
-	if err != nil {
-		return nil, err
-	}
-	if input.Edit == nil {
-		if !slices.ContainsFunc(workspaceSession.TabGroups, func(group c.WorkspaceTabGroup) bool { return group.ID == input.TargetGroupID }) || slices.ContainsFunc(workspaceSession.Tabs, func(tab c.WorkspaceTab) bool { return tab.TabIdentity().ID == input.TabID }) {
-			return nil, errors.New("The target Tab Group or Tab is unavailable")
+	if !thread.PlacedElsewhere {
+		workspaceSession, err := service.sessions.GetWorkspace(thread.WorkspaceID)
+		if err != nil {
+			return nil, err
 		}
-	} else if !slices.ContainsFunc(workspaceSession.Tabs, func(tab c.WorkspaceTab) bool {
-		chat, ok := tab.(*c.ChatTab)
-		return ok && chat.ID == input.TabID && chat.ThreadID == thread.ID
-	}) {
-		return nil, errors.New("The Chat Tab is unavailable")
+		if input.Edit == nil {
+			if !slices.ContainsFunc(workspaceSession.TabGroups, func(group c.WorkspaceTabGroup) bool { return group.ID == input.TargetGroupID }) || slices.ContainsFunc(workspaceSession.Tabs, func(tab c.WorkspaceTab) bool { return tab.TabIdentity().ID == input.TabID }) {
+				return nil, errors.New("The target Tab Group or Tab is unavailable")
+			}
+		} else if !slices.ContainsFunc(workspaceSession.Tabs, func(tab c.WorkspaceTab) bool {
+			chat, ok := tab.(*c.ChatTab)
+			return ok && chat.ID == input.TabID && chat.ThreadID == thread.ID
+		}) {
+			return nil, errors.New("The Chat Tab is unavailable")
+		}
 	}
 	if thread.ArchivedAt != nil || chatVersionBusy(&thread) || len(source.PendingInteractions) > 0 {
 		return nil, sshPromptError("CHAT_THREAD_BUSY", "Stop the current Turn before editing a message.")
@@ -619,15 +621,17 @@ func (service *ChatService) resumeEditedVersion(ctx context.Context, child c.Cha
 	command := c.ChatSendInput{ThreadID: child.ID, CommandID: child.ID, MessageID: uuid.NewSHA1(namespace, []byte("edited-user-message")).String(), CreatedAt: child.CreatedAt, Content: saved.Content, Document: saved.Document}
 	// Keep the source editor mounted until the Provider accepts the revised message.
 	// A local command receipt alone cannot distinguish a fork that failed to start.
-	workspace, err := service.sessions.GetWorkspace(child.WorkspaceID)
-	if err != nil {
-		return nil, err
-	}
-	if !slices.ContainsFunc(workspace.Tabs, func(item c.WorkspaceTab) bool {
-		current, ok := item.(*c.ChatTab)
-		return ok && current.ID == tab && (current.ThreadID == saved.SourceThreadID || current.ThreadID == child.ID)
-	}) {
-		return nil, errors.New("The Chat Tab is unavailable")
+	if !child.PlacedElsewhere {
+		workspace, err := service.sessions.GetWorkspace(child.WorkspaceID)
+		if err != nil {
+			return nil, err
+		}
+		if !slices.ContainsFunc(workspace.Tabs, func(item c.WorkspaceTab) bool {
+			current, ok := item.(*c.ChatTab)
+			return ok && current.ID == tab && (current.ThreadID == saved.SourceThreadID || current.ThreadID == child.ID)
+		}) {
+			return nil, errors.New("The Chat Tab is unavailable")
+		}
 	}
 	// A previous Runtime may already have accepted the same operation using an
 	// older Composer payload. Its durable message owns the original dispatch.
@@ -669,37 +673,25 @@ func (service *ChatService) bindChatVersion(ctx context.Context, workspace, tab,
 	service.sessions.mu.Lock()
 	defer service.sessions.drainNotifications()
 	defer service.sessions.mu.Unlock()
-	session, err := service.sessions.getWorkspaceLocked(workspace)
+	s := service.storage
+	s.mu.Lock()
+	source, err := s.chatThreadLocked(from)
+	s.mu.Unlock()
 	if err != nil {
 		return nil, err
 	}
-	if tab == "" {
-		for _, item := range session.Tabs {
-			if chat, ok := item.(*c.ChatTab); ok && chat.ThreadID == from {
-				tab = chat.ID
-				break
-			}
+	// A Chat placed elsewhere changes only its Threads; its Tab owner rebinds.
+	var sessionCopy *c.WorkspaceSession
+	var replacement *c.ChatTab
+	if !source.PlacedElsewhere {
+		session, err := service.sessions.getWorkspaceLocked(workspace)
+		if err != nil {
+			return nil, err
+		}
+		if sessionCopy, replacement, err = rebindChatTab(session, tab, from, to); err != nil {
+			return nil, err
 		}
 	}
-	index := slices.IndexFunc(session.Tabs, func(item c.WorkspaceTab) bool {
-		chat, ok := item.(*c.ChatTab)
-		return ok && chat.ID == tab && (chat.ThreadID == from || chat.ThreadID == to)
-	})
-	if index < 0 {
-		return nil, errors.New("The Chat Tab is unavailable")
-	}
-	if slices.ContainsFunc(session.Tabs, func(item c.WorkspaceTab) bool {
-		chat, ok := item.(*c.ChatTab)
-		return ok && chat.ID != tab && chat.ThreadID == to
-	}) {
-		return nil, errors.New("The selected Chat version is already open")
-	}
-	sessionCopy := *session
-	sessionCopy.Tabs = slices.Clone(session.Tabs)
-	replacement := *session.Tabs[index].(*c.ChatTab)
-	replacement.ThreadID = to
-	sessionCopy.Tabs[index] = &replacement
-	s := service.storage
 	s.mu.Lock()
 	err = s.transaction(func() error {
 		origin, e := s.chatThreadLocked(from)
@@ -715,7 +707,9 @@ func (service *ChatService) bindChatVersion(ctx context.Context, workspace, tab,
 			origin.ArchivedAt != nil || target.ArchivedAt != nil || key != "" && (chatVersionBusy(origin) || chatVersionBusy(target) || len(origin.EditDraft) > 0 && string(origin.EditDraft) != "null" || a.Path[key] == "" || b.Path[key] == "") {
 			return errors.New("The selected version is unavailable")
 		}
-		replacement.Title = target.Title
+		if replacement != nil {
+			replacement.Title = target.Title
+		}
 		if from != to {
 			if key == "" {
 				var submitted chatVersionSubmission
@@ -739,22 +733,51 @@ func (service *ChatService) bindChatVersion(ctx context.Context, workspace, tab,
 				return e
 			}
 		}
-		raw, e := json.Marshal(&sessionCopy)
-		if e != nil {
-			return e
+		if sessionCopy == nil {
+			return nil
 		}
-		_, e = s.conn.ExecContext(ctx, `INSERT INTO workspace_sessions(workspace_id,schema_version,snapshot_json,updated_at) VALUES(?,?,?,?) ON CONFLICT(workspace_id) DO UPDATE SET schema_version=excluded.schema_version,snapshot_json=excluded.snapshot_json,updated_at=excluded.updated_at`, workspace, sessionCopy.SchemaVersion, raw, chatNow())
-		return e
+		return s.writeWorkspaceSessionLocked(ctx, sessionCopy, chatNow())
 	})
 	s.mu.Unlock()
 	if err != nil {
 		return nil, err
 	}
-	service.sessions.cacheLocked(&sessionCopy)
-	service.sessions.clearDirtyLocked(workspace)
-	service.sessions.notifications = append(service.sessions.notifications, &sessionCopy)
+	if sessionCopy != nil {
+		service.sessions.commitPersistedLocked(sessionCopy)
+	}
 	snapshot, err := service.storage.ReadChatSnapshot(to, 25, nil)
-	return &c.ChatTabCreateResult{WorkspaceSession: &sessionCopy, Snapshot: snapshot}, err
+	return &c.ChatTabCreateResult{WorkspaceSession: sessionCopy, Snapshot: snapshot}, err
+}
+
+// rebindChatTab returns a copy of session in which a Chat Tab shows Thread to
+// instead of from. tab names the Tab; when empty, the Tab showing from is used.
+// The returned Tab belongs to the copy so the caller can update its title. A
+// Thread may be shown by only one Tab.
+func rebindChatTab(session *c.WorkspaceSession, tab, from, to string) (*c.WorkspaceSession, *c.ChatTab, error) {
+	if tab == "" {
+		if source := chatTabForThread(session, from); source != nil {
+			tab = source.ID
+		}
+	}
+	index := slices.IndexFunc(session.Tabs, func(item c.WorkspaceTab) bool {
+		chat, ok := item.(*c.ChatTab)
+		return ok && chat.ID == tab && (chat.ThreadID == from || chat.ThreadID == to)
+	})
+	if index < 0 {
+		return nil, nil, errors.New("The Chat Tab is unavailable")
+	}
+	if slices.ContainsFunc(session.Tabs, func(item c.WorkspaceTab) bool {
+		chat, ok := item.(*c.ChatTab)
+		return ok && chat.ID != tab && chat.ThreadID == to
+	}) {
+		return nil, nil, errors.New("The selected Chat version is already open")
+	}
+	next := *session
+	next.Tabs = slices.Clone(session.Tabs)
+	replacement := *session.Tabs[index].(*c.ChatTab)
+	replacement.ThreadID = to
+	next.Tabs[index] = &replacement
+	return &next, &replacement, nil
 }
 
 func (s *SQLiteStorage) readChatVersionsLocked(thread c.ChatThread) (json.RawMessage, error) {

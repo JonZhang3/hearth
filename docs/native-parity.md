@@ -634,3 +634,53 @@ Native 保留两处交互改进。Electron 重导入会把手动改过的显示�
 | 关闭归属 | 有前台命令时提示“停止正在运行的命令？”，确认后 Shell 和 sleep 均退出。 | 同一关闭提示。取消时两个 PID 继续运行，确认后两个 PID 均消失。 |
 
 Native 由 Relay 持有 MyGo PTY 和终端屏幕，桌面按保存的 Workspace／主机／Pane 重新附加。带真实 PTY 的回归验证重新附加后 Shell 变量和 PID 保留，并拒绝旧输入流。Linux、Windows 远端没有实机验证。已保存项目脚本、Provider Terminal 和 SSH Chat 另行跟踪。
+
+<a id="ssh-chat-execution-20261123"></a>
+
+### R-01-AC-03 · SSH Chat 远端执行（2026-11-23，macOS arm64，Runtime 层）
+
+归属模型与原版一致：SSH Workspace 的 Chat 由 Relay 拥有记录和执行，桌面只保留标签位置。Native 保留一项改进：未发送的 Chat 先留在桌面，主机离线时也能保存草稿和模型；首次发送时由 `chat.thread.adopt` 交给主机，桌面删除本地副本，再把这一轮转发过去。生产入口为 `cmd/hearth-runtime/requests.go` → `RemoteChatExecution`（`internal/runtime/chat_remote_execution.go`）和 `cmd/hearth-relay/main.go`。Relay 用自己的 Provider Registry 执行，并在事件流上转发 `chat.updated`；桌面只接受该主机拥有、且本地没有同 ID 的 Chat 的更新。
+
+使用正式构建的 `hearth-runtime`、`hearth-ssh-askpass` 和打包 Relay，连接回环 sshd。sshd 用 `ForceCommand` 把远端 HOME 指向隔离目录，PATH 上的 `codex` 是脚本化 app-server，因此没有向真实模型发送消息。请求顺序与窗口一致：
+
+| 步骤 | 结果 |
+| --- | --- |
+| 连接、添加远端仓库、新建 Chat，从主机目录选择 `codex/fixture`，保存草稿 | Chat 在桌面创建，配置来自主机目录 |
+| `chat.turn.start` | 主机接收这一轮（`preparing`），返回的序号 5 大于窗口已显示的 3，窗口不会丢弃主机快照 |
+| Provider 进程 | cwd 为远端 checkout，HOME 为远端账号目录 |
+| 事件 | 主机的回答 “Answer from the SSH host” 通过 Relay 事件流到达桌面 |
+| 重启 Runtime 后按标签读取（不带 Workspace） | 从主机读回 `idle`、用户消息和回答，标记为主机执行而非只读历史 |
+| SSH 登录 | 两次 Runtime 启动共 2 次（ControlMaster 复用） |
+
+`TestSSHChatRunsOnItsHostAfterFirstSend` 用进程内 Relay 和同类 Codex 夹具验证：首次发送后桌面不保留副本；在主机完成回答；回复丢失后用相同标识重试，不会产生第二条用户消息或第二次 Provider 调用；其他主机的更新、以及对桌面持有 Chat 的更新都会被拒绝。去掉首次发送的转交后，该测试以 `REMOTE_EXECUTION_REQUIRED` 失败。
+
+尚未覆盖：
+
+- 窗口层：从 Composer 发送、流式显示、Stop、审批和提问回答，以及与 Electron 的双端对照。中断、审批、提问、队列、草稿、配置和会话重试已按 Thread 归属转发到主机，但没有实机运行。
+- 发送后主机离线时的草稿保存；离线期间 `chat.draft.update` 会失败。
+- SSH Chat 暂不支持附件；Composer 隐藏了附件入口，转交前也会拒绝带附件的草稿。消息编辑、分支、轮次变更、Provider 历史导入和子 Agent 在 SSH Chat 中不可用。
+- Linux、Windows 远端，以及真实 Provider 账号。
+
+<a id="ssh-chat-window-20261123"></a>
+
+### R-01-AC-03 · SSH Chat 窗口与 Linux 实测（2026-11-23）
+
+**Native 窗口（macOS arm64）**。用 `--data-root` 构建隔离开发包，正式 Runtime 预置回环 SSH 主机和远端仓库后，通过 computer-use 操作窗口。远端 PATH 上的 `codex` 是脚本化 app-server，按提示词立即回答、发起命令审批或持续运行，未向真实模型发送消息。
+
+| 操作 | 结果 |
+| --- | --- |
+| 新建 Chat，从 Provider 列表选择主机的 Codex → Fixture | 列表来自主机目录 |
+| 输入并发送 | 标签和侧栏改为消息标题，显示用户消息和 “Answer from the SSH host (cwd …/remote-home/repo)” |
+| 权限模式改为“请求批准”后发送 | 窗口显示主机的审批卡（`touch approved.txt`）；点击“允许本次”后主机收到 `accept`，回答 “Host ran the approved command: accept” |
+| 长时间运行时点击 Stop | 主机收到 `turn/interrupt`，窗口显示“你在 5.4s 后停止了” |
+| 退出并重新打开应用 | 三轮对话、审批结果和停止标记都从主机读回；桌面数据库只保留另一个未发送的 Chat |
+
+**Linux arm64 主机**。在 OrbStack 临时 Ubuntu 机器上用正式 Runtime 和打包 Relay 实测：发送后主机回答（cwd `/home/jon/repo`），5 MiB 附件分两块上传到主机，重启 Runtime 后读回 2 条消息。此前 Relay 在非 macOS 平台启动即退出（“native Provider collation is not implemented on this platform”），现改用 `golang.org/x/text/collate`；Provider 排序测试改为全平台运行，并在 Linux 上通过。实测结束后已删除该机器。
+
+**本轮新增的主机转发**：附件按 4 MiB 分块上传，由主机按原导入逻辑落盘；添加附件时即把 Chat 交给主机。回复分叉、版本切换和编辑草稿在主机执行，桌面同步调整自己的标签；子 Agent 的读取、订阅、操作及 `chat.agent.updated` 事件按父 Chat 的主机归属转发；SSH Chat 恢复轮次变更读取（经 Relay 的 `git.turnChanges`）。交接时主机把该 Chat 标记为 `placedElsewhere`：主机不为它保存标签，版本操作只改 Thread，由桌面放置标签；主机清理“无标签空 Chat”时也会跳过它，否则只带附件、草稿文字为空的未发送 Chat 会被删除。`TestSSHChatRunsOnItsHostAfterFirstSend` 覆盖跨帧附件、回复分叉、子 Agent 读取和这一清理场景；去掉清理豁免后，测试在清理断言处失败。
+
+**草稿离线行为**：Chat 交给主机后，主机离线时草稿保存失败会显示错误，退出流程也会拦下并提示，不会静默丢失。这与原版由 Relay 拥有草稿的行为一致，本轮不再增加离线缓存。
+
+**窗口观察**：模型菜单在未选择 Provider 时，标题显示“没有可用模型”，需要点开才看到主机的 Provider 列表。本地 Workspace 也是同样的交互，不属于 SSH 问题。
+
+尚未覆盖：与 Electron 的双端对照；窗口内的附件选择器、回复分叉和编辑消息实机操作（Runtime 层已测）；真实 Provider 账号；Windows 远端。
