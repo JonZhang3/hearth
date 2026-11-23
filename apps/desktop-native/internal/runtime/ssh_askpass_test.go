@@ -9,6 +9,10 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"os/user"
+	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -269,5 +273,147 @@ func TestOpenSSHRetryReplacesRejectedAnswer(t *testing.T) {
 	next = "correct"
 	if v, _ := child(context.Background(), q); v != "correct" {
 		t.Fatal("resent rejected password")
+	}
+}
+
+// One sign-in must serve every channel of a connection, so a host that asks for
+// a one-time code asks once. Losing that sign-in must end the connection rather
+// than let a later channel sign in again on its own.
+func TestOpenSSHChannelsShareOneSignIn(t *testing.T) {
+	if os.Getenv("HEARTH_RUN_NATIVE_RUNTIME_TESTS") != "1" || runtime.GOOS == "windows" {
+		t.Skip("set HEARTH_RUN_NATIVE_RUNTIME_TESTS=1 to run against a loopback sshd")
+	}
+	sshd, keygen := "/usr/sbin/sshd", "ssh-keygen"
+	if _, err := os.Stat(sshd); err != nil || FindSystemSSH() == "" {
+		t.Skip("system OpenSSH server or client unavailable")
+	}
+	dir := t.TempDir()
+	for _, name := range []string{"host", "client"} {
+		if output, err := exec.Command(keygen, "-q", "-t", "ed25519", "-N", "", "-f", filepath.Join(dir, name)).CombinedOutput(); err != nil {
+			t.Fatal(string(output), err)
+		}
+	}
+	read := func(name string) string {
+		data, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(string(data))
+	}
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := listener.Addr().(*net.TCPAddr).Port
+	_ = listener.Close()
+	logPath := filepath.Join(dir, "sshd.log")
+	config := strings.Join([]string{
+		"Port " + strconv.Itoa(port), "ListenAddress 127.0.0.1", "HostKey " + filepath.Join(dir, "host"),
+		"PidFile " + filepath.Join(dir, "sshd.pid"), "AuthorizedKeysFile " + filepath.Join(dir, "client.pub"),
+		"StrictModes no", "UsePAM no", "PasswordAuthentication no", "KbdInteractiveAuthentication no",
+		"PubkeyAuthentication yes", "AllowTcpForwarding yes", "LogLevel VERBOSE",
+	}, "\n") + "\n"
+	if err = os.WriteFile(filepath.Join(dir, "sshd_config"), []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	server := exec.Command(sshd, "-D", "-f", filepath.Join(dir, "sshd_config"), "-E", logPath)
+	if err = server.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = server.Process.Kill(); _ = server.Wait() }()
+	for deadline := time.Now().Add(5 * time.Second); ; {
+		if conn, err := net.Dial("tcp4", "127.0.0.1:"+strconv.Itoa(port)); err == nil {
+			_ = conn.Close()
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("sshd did not start: " + read("sshd.log"))
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	signIns := func() int { return strings.Count(read("sshd.log"), "Accepted publickey") }
+
+	trust := filepath.Join(dir, "known_hosts")
+	if err = os.WriteFile(trust, []byte("[127.0.0.1]:"+strconv.Itoa(port)+" "+read("host.pub")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	account, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity, agent := filepath.Join(dir, "client"), "none"
+	target := SSHExecutionTarget{Target: c.SSHTarget{SSHTargetFields: c.SSHTargetFields{Source: "manual", Host: "127.0.0.1", Port: port, Username: account.Username, IdentityFile: &identity, IdentityAgent: &agent}}}
+	transport, err := NewOpenSSHTransport(target, c.SSHResolvedConfig{}, trust, "/unused-native-askpass", func(context.Context, SSHQuestion) (string, error) {
+		t.Error("a trusted key login asked a question")
+		return "", errors.New("unexpected question")
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer transport.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err = transport.Start(ctx); err != nil {
+		t.Fatal(err, read("sshd.log"))
+	}
+
+	for i := 0; i < 3; i++ {
+		output, err := relayCommand(ctx, transport, "echo hearth-"+strconv.Itoa(i), nil)
+		if err != nil || strings.TrimSpace(string(output)) != "hearth-"+strconv.Itoa(i) {
+			t.Fatalf("exec channel %d: %q %v", i, output, err)
+		}
+	}
+	echo, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = echo.Close() }()
+	go func() {
+		for {
+			conn, err := echo.Accept()
+			if err != nil {
+				return
+			}
+			go func() { defer func() { _ = conn.Close() }(); _, _ = io.Copy(conn, conn) }()
+		}
+	}()
+	for i := 0; i < 2; i++ {
+		forward, err := transport.Forward("127.0.0.1", echo.Addr().(*net.TCPAddr).Port)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = forward.Write([]byte("ping\n")); err != nil {
+			t.Fatal(err)
+		}
+		reply := make([]byte, 5)
+		if _, err = io.ReadFull(forward, reply); err != nil || string(reply) != "ping\n" {
+			t.Fatalf("forward %d: %q %v", i, reply, err)
+		}
+		_ = forward.Close()
+	}
+	if count := signIns(); count != 1 {
+		t.Fatalf("expected one sign-in for every channel, got %d", count)
+	}
+
+	closed := make(chan struct{})
+	transport.OnClose(func() { close(closed) })
+	transport.mu.Lock()
+	master := transport.master
+	transport.mu.Unlock()
+	_ = master.command.Process.Kill()
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("losing the sign-in did not end the connection")
+	}
+	if _, err = transport.Exec("echo after"); err == nil {
+		t.Fatal("a closed connection opened a channel")
+	}
+	if _, err = os.Stat(master.dir); !os.IsNotExist(err) {
+		t.Fatal("control socket directory outlived the connection")
+	}
+	time.Sleep(200 * time.Millisecond)
+	if count := signIns(); count != 1 {
+		t.Fatalf("connection signed in again after losing its master: %d", count)
 	}
 }

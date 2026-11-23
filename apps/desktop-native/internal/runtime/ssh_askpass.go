@@ -100,7 +100,12 @@ func StartSSHAskpassServer(ask func(context.Context, SSHQuestion) (string, error
 }
 func (s *SSHAskpassServer) Port() string  { return strconv.Itoa(s.listener.Addr().(*net.TCPAddr).Port) }
 func (s *SSHAskpassServer) Token() string { return s.token }
+
+// A nil server belongs to a multiplexed channel that never authenticates.
 func (s *SSHAskpassServer) AuthenticationError() error {
+	if s == nil {
+		return nil
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.lastError
@@ -161,6 +166,9 @@ func (s *SSHAskpassServer) handle(socket net.Conn) {
 // Close releases the listener and every accepted socket, including partial or
 // stalled requests. The transport separately closes its authentication scope.
 func (s *SSHAskpassServer) Close() {
+	if s == nil {
+		return
+	}
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()

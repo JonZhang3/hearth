@@ -13,6 +13,35 @@ import (
 // OpenSSHLaunchArgs applies the same trust policy to exec and direct-tcpip
 // channels. A non-nil override, including an empty slice, replaces target args.
 func OpenSSHLaunchArgs(target SSHExecutionTarget, config c.SSHResolvedConfig, trustPath, command string, forwarding, override []string) []string {
+	return openSSHArgs([]string{"-o", "ControlMaster=no", "-o", "ControlPath=none"}, target, config, trustPath, command, forwarding, override)
+}
+
+// OpenSSHMasterArgs starts the private ControlMaster that authenticates once for
+// every later channel. It keeps the exec trust policy and target arguments.
+func OpenSSHMasterArgs(target SSHExecutionTarget, config c.SSHResolvedConfig, trustPath, socket string) []string {
+	control := []string{"-o", "ControlMaster=yes", "-o", "ControlPath=" + quoteSSHOptionPath(socket), "-o", "ControlPersist=no"}
+	return openSSHArgs(control, target, config, trustPath, "", []string{"-N"}, nil)
+}
+
+// OpenSSHMuxArgs opens a channel through an authenticated master only. `-F none`
+// keeps user configuration out, BatchMode forbids prompts, and ProxyCommand=false
+// fails closed instead of dialing the host when the master has gone away.
+func OpenSSHMuxArgs(socket, command string, forwarding []string) []string {
+	args := []string{"-T", "-F", "none", "-o", "ControlMaster=no", "-o", "ControlPath=" + quoteSSHOptionPath(socket), "-o", "BatchMode=yes", "-o", "ProxyCommand=false"}
+	args = append(args, forwarding...)
+	args = append(args, "--", "hearth-mux")
+	if command != "" {
+		args = append(args, command)
+	}
+	return args
+}
+
+// OpenSSH expands % and ~ in ControlPath and splits unquoted whitespace.
+func quoteSSHOptionPath(path string) string {
+	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, "%", "%%").Replace(path) + `"`
+}
+
+func openSSHArgs(control []string, target SSHExecutionTarget, config c.SSHResolvedConfig, trustPath, command string, forwarding, override []string) []string {
 	paths := []string{}
 	seen := map[string]bool{}
 	for i, path := range append([]string{trustPath}, config.UserKnownHostsFiles...) {
@@ -26,7 +55,8 @@ func OpenSSHLaunchArgs(target SSHExecutionTarget, config c.SSHResolvedConfig, tr
 	if value := strings.ToLower(config.StrictHostKeyChecking); value == "yes" || value == "true" {
 		strict = "yes"
 	}
-	args := []string{"-T", "-o", "ControlMaster=no", "-o", "ControlPath=none", "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=3", "-o", "StrictHostKeyChecking=" + strict, "-o", "UserKnownHostsFile=" + strings.Join(paths, " ")}
+	args := append([]string{"-T"}, control...)
+	args = append(args, "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=3", "-o", "StrictHostKeyChecking="+strict, "-o", "UserKnownHostsFile="+strings.Join(paths, " "))
 	args = append(args, forwarding...)
 	if override != nil {
 		args = append(args, override...)
