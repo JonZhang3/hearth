@@ -165,10 +165,7 @@ func (t *Theme) Command(ctx *n.Context, state *CommandState, query *string, item
 		list.Children(func() {
 			content := n.Column(ctx.Key("command-results")).FillWidth()
 			content.Children(func() {
-				layer := n.Box(ctx).Key("command-highlight").Absolute().IgnoreInput(true).AccessHidden(true)
-				highlight := n.Local(layer, "highlight", func() menuHighlight { return menuHighlight{} })
 				if len(visible) == 0 {
-					*highlight = menuHighlight{}
 					if !o.HideEmpty {
 						t.CommandEmpty(ctx, o.Empty)
 					}
@@ -199,13 +196,11 @@ func (t *Theme) Command(ctx *n.Context, state *CommandState, query *string, item
 				if selectedRow.Valid() {
 					selectedRow.AccessSelected(true)
 					input.ActiveDescendant(selectedRow)
+					// Mark the selected row in place, as context menu items do.
+					selectedRow.Background(t.Tokens.Color("state-hover"))
 					if navigated {
 						selectedRow.ScrollIntoView()
 					}
-					highlight.follow(ctx, content, selectedRow, false)
-					t.drawMenuHighlight(layer, *highlight)
-				} else {
-					*highlight = menuHighlight{}
 				}
 			})
 		})
