@@ -103,11 +103,18 @@ func (d *desktop) archivedSettingsPage(ctx *n.Context, windowWidth float32) {
 				strings.Contains(strings.ToLower(item.Thread.Title), strings.ToLower(query))
 		})
 		if !s.loading && s.err == nil && len(s.failures) == 0 && len(visible) == 0 {
-			label := tr.SettingsArchiveEmpty()
+			label, icon := tr.SettingsArchiveEmpty(), "EmptyInboxIcon"
 			if len(s.items) > 0 {
-				label = tr.SettingsArchiveNoResults()
+				label, icon = tr.SettingsArchiveNoResults(), "Search01Icon"
 			}
-			n.Text(ctx, label).TextColor(t.Tokens.Color("muted-foreground"))
+			t.Empty(ctx).Padding(48, 24).Role(n.RoleStatus).Children(func() {
+				t.EmptyHeader(ctx).Children(func() {
+					t.EmptyMedia(ctx, true).Size(40, 40).Children(func() {
+						n.Icon(ctx, icons.Get(icon, false)).Size(20, 20).AccessHidden(true)
+					})
+					t.EmptyDescription(ctx, label)
+				})
+			})
 		}
 		for _, group := range archiveGroups(visible, func(row c.ArchivedChat) string { return row.ProjectID }) {
 			d.archiveProject(ctx, group)
