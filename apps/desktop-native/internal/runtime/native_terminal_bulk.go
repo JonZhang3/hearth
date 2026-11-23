@@ -420,14 +420,18 @@ func (s *NativeTerminalService) retireLocalTerminal(key nativeTerminalKey) error
 		}
 	}
 	if !s.retired.Contains(key.workspace, key.tab) {
-		for owner, pane := range s.panes {
-			if owner.workspace == key.workspace && owner.tab == key.tab {
-				pane.close()
-				delete(s.panes, owner)
-			}
-		}
+		s.closeTabPanes(key)
 	}
 	return s.finishTerminalRetirement(key)
+}
+
+func (s *NativeTerminalService) closeTabPanes(key nativeTerminalKey) {
+	for owner, pane := range s.panes {
+		if owner.workspace == key.workspace && owner.tab == key.tab {
+			pane.close()
+			delete(s.panes, owner)
+		}
+	}
 }
 
 // CloseAccountTerminals waits for every PTY using the account before removal proceeds.

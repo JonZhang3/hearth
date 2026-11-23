@@ -7,9 +7,9 @@ import (
 	"time"
 )
 
-// requestHostProvider preserves Main's explicit host envelope and extended
+// RequestHostProvider preserves Main's explicit host envelope and extended
 // host-operation timeout. The transport never retries against another host.
-func (client *Client) requestHostProvider(ctx context.Context, host c.ExecutionHost, method string, params any) (json.RawMessage, error) {
+func (client *Client) RequestHostProvider(ctx context.Context, host c.ExecutionHost, method string, params any) (json.RawMessage, error) {
 	raw, err := json.Marshal(host)
 	if err != nil {
 		return nil, err
@@ -36,14 +36,14 @@ func (client *Client) requestHostProvider(ctx context.Context, host c.ExecutionH
 	return result, nil
 }
 func (client *Client) ListHostProviders(ctx context.Context, host c.ExecutionHost) ([]c.ProviderSettingsEntry, error) {
-	raw, err := client.requestHostProvider(ctx, host, "provider.list", struct{}{})
+	raw, err := client.RequestHostProvider(ctx, host, "provider.list", struct{}{})
 	if err != nil {
 		return nil, err
 	}
 	return c.ParseProviderSettingsList(raw)
 }
 func (client *Client) ListHostProviderAccounts(ctx context.Context, host c.ExecutionHost) ([]c.ProviderAccountState, error) {
-	raw, err := client.requestHostProvider(ctx, host, "provider.accounts.list", struct{}{})
+	raw, err := client.RequestHostProvider(ctx, host, "provider.accounts.list", struct{}{})
 	if err != nil {
 		return nil, err
 	}
@@ -75,7 +75,7 @@ func (client *Client) SelectHostProviderAccount(ctx context.Context, host c.Exec
 	if err != nil {
 		return nil, err
 	}
-	result, err := client.requestHostProvider(ctx, host, "provider.accounts.select", checked)
+	result, err := client.RequestHostProvider(ctx, host, "provider.accounts.select", checked)
 	if err != nil {
 		return nil, err
 	}
@@ -99,7 +99,7 @@ func (client *Client) RemoveHostProviderAccount(ctx context.Context, host c.Exec
 	if err != nil {
 		return nil, err
 	}
-	result, err := client.requestHostProvider(ctx, host, "provider.accounts.remove", checked)
+	result, err := client.RequestHostProvider(ctx, host, "provider.accounts.remove", checked)
 	if err != nil {
 		return nil, err
 	}
@@ -124,7 +124,7 @@ func (client *Client) AddHostProviderAccount(ctx context.Context, host c.Executi
 	if err != nil {
 		return nil, err
 	}
-	result, err := client.requestHostProvider(ctx, host, "provider.accounts.add", checked)
+	result, err := client.RequestHostProvider(ctx, host, "provider.accounts.add", checked)
 	if err != nil {
 		return nil, err
 	}
@@ -147,7 +147,7 @@ func (client *Client) ReauthenticateHostProviderAccount(ctx context.Context, hos
 	if err != nil {
 		return nil, err
 	}
-	result, err := client.requestHostProvider(ctx, host, "provider.accounts.reauthenticate", checked)
+	result, err := client.RequestHostProvider(ctx, host, "provider.accounts.reauthenticate", checked)
 	if err != nil {
 		return nil, err
 	}
@@ -170,7 +170,7 @@ func (client *Client) CancelHostProviderAccountLogin(ctx context.Context, host c
 	if err != nil {
 		return nil, err
 	}
-	result, err := client.requestHostProvider(ctx, host, "provider.accounts.cancelAdd", checked)
+	result, err := client.RequestHostProvider(ctx, host, "provider.accounts.cancelAdd", checked)
 	if err != nil {
 		return nil, err
 	}
@@ -193,7 +193,7 @@ func (client *Client) HostProviderAccountLoginProgress(ctx context.Context, host
 	if err != nil {
 		return nil, err
 	}
-	result, err := client.requestHostProvider(ctx, host, "provider.accounts.loginProgress", checked)
+	result, err := client.RequestHostProvider(ctx, host, "provider.accounts.loginProgress", checked)
 	if err != nil {
 		return nil, err
 	}
@@ -216,7 +216,7 @@ func (client *Client) SendHostProviderAccountLoginInput(ctx context.Context, hos
 	if err != nil {
 		return err
 	}
-	result, err := client.requestHostProvider(ctx, host, "provider.accounts.loginInput", checked)
+	result, err := client.RequestHostProvider(ctx, host, "provider.accounts.loginInput", checked)
 	if err != nil {
 		return err
 	}

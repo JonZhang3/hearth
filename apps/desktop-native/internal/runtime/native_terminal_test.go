@@ -649,7 +649,7 @@ func TestNativeTerminalBatchPersistsOnlyConfirmedRetirements(t *testing.T) {
 	if err != nil || len(saved.Tabs) != 3 || saved.Tabs[0].TabIdentity().ID != "wsl" || saved.Tabs[1].TabIdentity().ID != "stopping" || saved.Tabs[2].TabIdentity().ID != "file" {
 		t.Fatalf("batch did not preserve the other tab owners: %+v %v", saved, err)
 	}
-	if err := service.attach(t.Context(), nativeTerminalKey{workspace: session.WorkspaceID, tab: "stopping", pane: "stopping"}, "retry", nil); err == nil {
+	if err := service.attach(t.Context(), nativeTerminalKey{workspace: session.WorkspaceID, tab: "stopping", pane: "stopping"}, "retry", nil, false); err == nil {
 		t.Fatal("reattach launched another PTY before the previous process stopped")
 	}
 	var blocked *c.RuntimeError
@@ -743,5 +743,71 @@ func TestChatExternalFileGrantRequiresUnchangedFile(t *testing.T) {
 	}
 	if _, err := service.handleTerminalLinkFile("nativeTerminal.link.read", read); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Reconnecting must retain shell state and revoke the old stream's write access.
+func TestRelayShellReconnectRetainsWorkingShell(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Getenv("MYGO_GHOSTTY_VT") == "" {
+		t.Skip("requires a Unix PTY and bundled Ghostty library")
+	}
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("SHELL", "/bin/sh")
+	store, _ := sqliteFixture(t)
+	seedSQLiteWorkspaces(t, store, "ssh-shell")
+	sqliteExec(t, store, "UPDATE workspaces SET path=? WHERE id='ssh-shell'", dir)
+	service := NewNativeTerminalService(store, nil, &RetiredTerminalTabs{})
+	service.AttachWorkspaceResources(NewWorkspaceResources(), &KeyedOperationQueue{})
+	in := c.NativeTerminalRequest{WorkspaceID: "ssh-shell", TabID: "shell-tab", PaneID: "shell-pane", StreamID: "original"}
+	call := func(method string, in c.NativeTerminalRequest) (any, error) {
+		t.Helper()
+		raw, err := json.Marshal(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return service.HandleRelayShell(t.Context(), c.Request{Method: "nativeTerminal." + method, Params: raw})
+	}
+	if _, err := call("reattach", in); err == nil {
+		t.Fatal("recovery started an unowned shell")
+	}
+	if _, err := call("attach", in); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { in.ConfirmedRunningProcess = true; _, _ = call("close", in) }()
+	in.Data = []byte("HEARTH_MARKER=owned; echo $$ > before\r")
+	if _, err := call("input", in); err != nil {
+		t.Fatal(err)
+	}
+	waitOutput := func(file string) string {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			data, err := os.ReadFile(filepath.Join(dir, file))
+			if err == nil && len(data) > 0 {
+				return string(bytes.TrimSpace(data))
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("shell did not write %s in the remote Workspace", file)
+		return ""
+	}
+	pid := waitOutput("before")
+	old := in
+	in.StreamID = "reconnected"
+	in.Data = nil
+	if _, err := call("reattach", in); err != nil {
+		t.Fatal(err)
+	}
+	old.Data = []byte("exit\r")
+	if _, err := call("input", old); err == nil {
+		t.Fatal("old attachment could terminate the recovered shell")
+	}
+	in.Data = []byte("echo \"$$:$HEARTH_MARKER\" > after\r")
+	if _, err := call("input", in); err != nil {
+		t.Fatal(err)
+	}
+	if got := waitOutput("after"); got != pid+":owned" {
+		t.Fatalf("reconnect replaced the shell: %q", got)
 	}
 }

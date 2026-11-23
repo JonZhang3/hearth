@@ -53,6 +53,7 @@ type SSHConnectionManager struct {
 	connector   SSHTransportConnector
 	trustPath   string
 	closed      bool
+	editing     map[string]bool
 	connections map[string]*sshManagedConnection
 	order       []string
 	effects     []func()
@@ -152,6 +153,10 @@ func (m *SSHConnectionManager) Connect(ctx context.Context, id string) (c.SSHCon
 	if m.closed {
 		m.mu.Unlock()
 		return c.SSHConnectionState{}, sshPromptError("RUNTIME_CLOSED", "The SSH connection manager is closed.")
+	}
+	if m.editing[id] {
+		m.mu.Unlock()
+		return c.SSHConnectionState{}, sshPromptError("SSH_TARGET_REMOVE_BLOCKED", "The SSH target is being updated.")
 	}
 	conn := m.connections[id]
 	if conn != nil && conn.connecting {
@@ -345,9 +350,29 @@ func (m *SSHConnectionManager) RequireTransport(id string) (SSHTransport, error)
 	}
 	return conn.transport, nil
 }
+
+// ReserveProfileEdit excludes connection admission until the profile change is committed.
+func (m *SSHConnectionManager) ReserveProfileEdit(id string) (func(), error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.assertRemovableLocked(id); err != nil {
+		return nil, err
+	}
+	if m.editing == nil {
+		m.editing = make(map[string]bool)
+	}
+	m.editing[id] = true
+	return func() { m.mu.Lock(); delete(m.editing, id); m.mu.Unlock() }, nil
+}
 func (m *SSHConnectionManager) AssertRemovable(id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.assertRemovableLocked(id)
+}
+func (m *SSHConnectionManager) assertRemovableLocked(id string) error {
+	if m.editing[id] {
+		return sshPromptError("SSH_TARGET_REMOVE_BLOCKED", "The SSH target is being updated.")
+	}
 	conn := m.connections[id]
 	if conn != nil && (conn.state.Status == "connecting" || conn.state.Status == "connected") {
 		return sshPromptError("SSH_TARGET_REMOVE_BLOCKED", "Disconnect the SSH target before removing it.")
@@ -374,15 +399,15 @@ func (m *SSHConnectionManager) Disconnect(id string) {
 	m.mu.Unlock()
 	m.drain()
 }
-func (m *SSHConnectionManager) UpdateManagedIdentity(id, path string) {
+func (m *SSHConnectionManager) updateManagedIdentity(id string, resolve func(c.SSHTarget, c.SSHResolvedConfig) string) {
 	m.mu.Lock()
 	var transport SSHTransport
 	if conn := m.connections[id]; conn != nil {
 		transport = conn.transport
 	}
 	m.mu.Unlock()
-	if updater, ok := transport.(interface{ UpdateManagedIdentity(string) }); ok {
-		updater.UpdateManagedIdentity(path)
+	if updater, ok := transport.(*OpenSSHTransport); ok {
+		updater.updateManagedIdentity(resolve)
 	}
 }
 func (m *SSHConnectionManager) Close() {

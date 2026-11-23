@@ -776,7 +776,7 @@ func (d *desktop) createResourceMenu(ctx *n.Context, trigger n.Element, session 
 		commands[chatID] = func() { d.createChatInGroup(groupID) }
 		items := []u.ContextMenuAction{{ID: chatID, Label: d.tr.TabsNewChat(), Icon: "Chat01Icon"}}
 		for _, entry := range d.sidebarProviders.entries {
-			if !d.canCreateTerminal() || !entry.TerminalLaunchable {
+			if !d.canCreateTerminal() || !d.chatWorkspaceIsLocal(session.WorkspaceID) || !entry.TerminalLaunchable {
 				continue
 			}
 			config := entry.Config

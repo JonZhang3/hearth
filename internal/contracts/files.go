@@ -25,7 +25,11 @@ const NotebookRunTimeout = time.Minute
 
 // RuntimeCancelable identifies operations whose ownership ends with the requesting client.
 func RuntimeCancelable(method string) bool {
-	return method == FileRunNotebookCell || method == MarkdownImageOpenMethod || method == FilePreviewOpenMethod
+	switch method {
+	case FileRunNotebookCell, MarkdownImageOpenMethod, FilePreviewOpenMethod, "nativeTerminal.attach", "nativeTerminal.close":
+		return true
+	}
+	return false
 }
 
 type NotebookRunResult struct {

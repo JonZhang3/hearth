@@ -68,12 +68,12 @@ func TestSSHManualResolutionAndManagedIdentityOwnership(t *testing.T) {
 		t.Fatal(err)
 	}
 	calls := 0
-	manager.SetIdentityResolver(func(profile c.SSHTarget, config *c.SSHResolvedConfig) string {
+	manager.SetIdentityResolver(func(profile c.SSHTarget, config *c.SSHResolvedConfig) (string, error) {
 		calls++
 		if profile.ID != target.ID || config.Hostname != target.Host || config.Port != 2222 || config.User == nil || *config.User != target.Username {
 			t.Error("overlay received wrong destination")
 		}
-		return "/tmp/runtime-managed-key"
+		return "/tmp/runtime-managed-key", nil
 	})
 	execution, config, err := manager.ResolveExecutionTarget(context.Background(), target.ID)
 	if err != nil {
@@ -131,7 +131,7 @@ func TestSSHImportPreservesExistingProfileAndExplicitSelection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(imported) != 1 || imported[0].ID != original.ID || imported[0].CreatedAt != original.CreatedAt || imported[0].Host != "new.example" || imported[0].IdentityFile == nil || *imported[0].IdentityFile != identity || imported[0].IdentityAgent == nil || *imported[0].IdentityAgent != agent {
+	if len(imported) != 1 || imported[0].ID != original.ID || imported[0].CreatedAt != original.CreatedAt || imported[0].Label != original.Label || imported[0].Host != "new.example" || imported[0].IdentityFile == nil || *imported[0].IdentityFile != identity || imported[0].IdentityAgent == nil || *imported[0].IdentityAgent != agent {
 		t.Fatal("reimport replaced identity or cleared omitted settings")
 	}
 	all, err := manager.List()
@@ -141,6 +141,26 @@ func TestSSHImportPreservesExistingProfileAndExplicitSelection(t *testing.T) {
 	saved, err := manager.Require(manual.ID)
 	if err != nil || saved.Host != manual.Host {
 		t.Fatal("import changed unrelated manual profile")
+	}
+}
+
+// Removing an explicit key must survive reopening the profile and must not
+// change the login identity or the host to which existing bindings refer.
+func TestSSHProfileCanRemoveIdentityOverride(t *testing.T) {
+	storage, _ := sqliteFixture(t)
+	manager := NewSSHTargetManager(storage)
+	path := "/fixture/identity"
+	profile, err := manager.Add(c.SSHTargetFields{Source: "manual", Label: "Test", Host: "example.invalid", Port: 2222, Username: "user", IdentityFile: &path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	empty := ""
+	if _, err = manager.Update(profile.ID, c.SSHTargetUpdate{IdentityFile: &empty}); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := manager.Require(profile.ID)
+	if err != nil || saved.IdentityFile != nil || saved.Host != profile.Host || saved.Username != profile.Username || saved.Port != profile.Port {
+		t.Fatal("editing the key retained it or changed the destination", err)
 	}
 }
 

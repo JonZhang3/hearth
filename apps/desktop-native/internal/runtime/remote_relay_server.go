@@ -19,6 +19,9 @@ type RemoteRelayServer struct {
 	handle   func(context.Context, c.Request) (any, error)
 	active   int
 	requests sync.WaitGroup
+	draining bool
+	blockers func() ([]string, error)
+	stopped  chan struct{}
 	Events   *RuntimeEventBus
 	pumps    map[*int]func()
 }
@@ -39,7 +42,7 @@ func NewRemoteRelayServer(hello c.RemoteRelayHello, receipts *RemoteOperationSto
 	if err != nil {
 		return nil, err
 	}
-	server := &RemoteRelayServer{hello: *parsed, receipts: receipts, handle: handle, Events: events, pumps: map[*int]func(){}}
+	server := &RemoteRelayServer{hello: *parsed, receipts: receipts, handle: handle, stopped: make(chan struct{}), Events: events, pumps: map[*int]func(){}}
 	events.On(func(event c.RuntimeEventEnvelope) {
 		if err := receipts.AppendEvent(event); err != nil {
 			panic(err)
@@ -56,7 +59,54 @@ func NewRemoteRelayServer(hello c.RemoteRelayHello, receipts *RemoteOperationSto
 	})
 	return server, nil
 }
+
+// EnableLifecycle installs host-owned blocker inspection before the first attachment.
+func (s *RemoteRelayServer) EnableLifecycle(blockers func() ([]string, error)) <-chan struct{} {
+	s.blockers = blockers
+	s.hello.Capabilities = append(s.hello.Capabilities, "relay-lifecycle")
+	return s.stopped
+}
+
+// Reserve admission before inspecting host state so a mutation cannot slip
+// between the final blocker check and retirement. Call host owners unlocked.
+func (s *RemoteRelayServer) lifecycle(method string) (result any, retire bool, err error) {
+	s.mu.Lock()
+	active := s.active - 1
+	reserved := method != "sshRelay.status" && !s.draining && active == 0
+	if reserved {
+		s.draining = true
+	}
+	s.mu.Unlock()
+	if reserved {
+		defer func() {
+			if !retire {
+				s.mu.Lock()
+				s.draining = false
+				s.mu.Unlock()
+			}
+		}()
+	}
+	blockers, err := s.blockers()
+	if err != nil {
+		return nil, false, err
+	}
+	status := c.RemoteRelayStatus{BuildID: s.hello.BuildID, Incarnation: s.hello.Incarnation, Blockers: blockers, ActiveRequests: float64(active)}
+	if method == "sshRelay.status" {
+		return status, false, nil
+	}
+	stopped := reserved && len(blockers) == 0
+	if method == "sshRelay.stop" {
+		if !stopped {
+			return nil, false, sshPromptError("REMOTE_BUSY", "Remote work must finish before the service can stop.")
+		}
+		return nil, true, nil
+	}
+	return c.RemoteRelayStopResult{RemoteRelayStatus: status, Stopped: stopped}, stopped, nil
+}
 func relayEphemeral(method string) bool {
+	if c.IsRemoteTerminalMethod(method) {
+		return true
+	}
 	for _, suffix := range []string{".list", ".get", ".read", ".getSnapshot", ".agentSnapshot", ".agentHistory", ".createOptions", ".search", ".inspect", ".inspectClose", ".status", ".resolveReference", ".resolveReferences"} {
 		if strings.HasSuffix(method, suffix) {
 			return true
@@ -212,7 +262,7 @@ func (s *RemoteRelayServer) Serve(channel io.ReadWriteCloser) error {
 			s.mu.Unlock()
 			return errors.New("duplicate active relay preview identity")
 		}
-		if s.active >= 128 || active >= 64 {
+		if s.draining || s.active >= 128 || active >= 64 {
 			channelMu.Unlock()
 			s.mu.Unlock()
 			return send(relayFailure(request.ID, &c.RuntimeError{Code: "REMOTE_BUSY", Message: "The SSH relay request limit has been reached.", Retryable: true}))
@@ -252,6 +302,7 @@ func (s *RemoteRelayServer) Serve(channel io.ReadWriteCloser) error {
 				}
 			}
 			began := false
+			retire := false
 			execute := func() c.Response {
 				if err := requestCtx.Err(); err != nil {
 					return relayFailure(request.ID, err)
@@ -266,7 +317,13 @@ func (s *RemoteRelayServer) Serve(channel io.ReadWriteCloser) error {
 					}
 					began = true
 				}
-				result, err := s.handle(requestCtx, request)
+				var result any
+				var err error
+				if s.blockers != nil && (request.Method == "sshRelay.stop" || request.Method == "sshRelay.stopIfIdle" || request.Method == "sshRelay.status") {
+					result, retire, err = s.lifecycle(request.Method)
+				} else {
+					result, err = s.handle(requestCtx, request)
+				}
 				if err != nil {
 					return relayFailure(request.ID, err)
 				}
@@ -287,6 +344,9 @@ func (s *RemoteRelayServer) Serve(channel io.ReadWriteCloser) error {
 				return c.Response{Kind: "response", ID: request.ID, OK: true, Result: raw}
 			}
 			response := execute()
+			if retire {
+				defer close(s.stopped)
+			}
 			if began {
 				if err := s.receipts.Complete(response); err != nil {
 					closePreview()

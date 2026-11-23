@@ -6130,9 +6130,6 @@ func (t Translator) SshHostAccounts() string {
 func (t Translator) SshHostAccountsDescription() string {
 	return catalog.Format(t.Locale, "ssh.hostAccountsDescription", map[string]any{})
 }
-func (t Translator) SshHostFingerprint() string {
-	return catalog.Format(t.Locale, "ssh.hostFingerprint", map[string]any{})
-}
 func (t Translator) SshHostToolsAuthentication() string {
 	return catalog.Format(t.Locale, "ssh.hostToolsAuthentication", map[string]any{})
 }

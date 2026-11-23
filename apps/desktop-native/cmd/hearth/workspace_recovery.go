@@ -67,6 +67,7 @@ func (d *desktop) recoverWorkspaceRuntime() {
 			clear(d.sshAuth.connections)
 			d.sshAuth.controller.Unmount()
 			d.sshAuth.controller.Mount()
+			d.refreshSSHKeys()
 			d.updateSSHAuthenticationScope()
 			for _, view := range d.explorer.views {
 				d.stopExplorerView(view)

@@ -34,6 +34,7 @@ func (d *desktop) settingsProviderBadge(ctx *n.Context, kind, name, disabledDesc
 }
 
 type settingsView struct {
+	ssh                                sshSettingsView
 	skills                             skillSettingsView
 	mcp                                mcpSettingsView
 	skillPlugins                       skillPluginSettingsView
@@ -103,6 +104,7 @@ func (d *desktop) showSettings(ctx *n.Context) {
 	d.settings.focus = ctx.SaveFocus()
 	d.settings.open = true
 	d.external.initialized = false
+	d.settings.ssh.loaded = false
 	if d.settings.section == "notifications" {
 		d.settings.notificationInitialized = false
 	}
@@ -271,6 +273,10 @@ func (d *desktop) settingsPage(ctx *n.Context) {
 								} else {
 									d.settingsSkillPluginsPage(ctx)
 								}
+								return
+							}
+							if state.section == "ssh" && state.open {
+								d.sshSettingsPage(ctx)
 								return
 							}
 							if state.section == "mcp" {
@@ -477,6 +483,11 @@ func (d *desktop) selectSettingsSection(section, reveal string) {
 	if state.section == "git" && section != "git" {
 		d.commitSourcePrompt()
 		state.source.modelOpen = false
+	}
+	if section == "ssh" && state.section != section {
+		state.ssh.loaded = false
+		state.ssh.mode = ""
+		state.ssh.message = ""
 	}
 	state.section, state.query, state.reveal = section, "", reveal
 	if section == "skills" && strings.HasPrefix(reveal, "skill-") {

@@ -139,6 +139,15 @@ func (r *WorkspaceResources) ReleaseFile(workspace, id string) {
 	}
 }
 func (r *WorkspaceResources) Blockers(ctx context.Context, ids []string) ([]string, error) {
+	return r.workspaceBlockers(ctx, ids, true)
+}
+
+// RelayUpgradeBlockers excludes completed plans, which already survive a restart.
+func (r *WorkspaceResources) RelayUpgradeBlockers(ctx context.Context, ids []string) ([]string, error) {
+	return r.workspaceBlockers(ctx, ids, false)
+}
+
+func (r *WorkspaceResources) workspaceBlockers(ctx context.Context, ids []string, includePlans bool) ([]string, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -149,8 +158,10 @@ func (r *WorkspaceResources) Blockers(ctx context.Context, ids []string) ([]stri
 		terminal = terminal || len(r.executions[id]) > 0
 		for _, activity := range r.navigation[id] {
 			switch activity {
-			case "working", "connecting", "waiting-permission", "waiting-input", "plan-ready":
+			case "working", "connecting", "waiting-permission", "waiting-input":
 				agent = true
+			case "plan-ready":
+				agent = agent || includePlans
 			}
 		}
 	}

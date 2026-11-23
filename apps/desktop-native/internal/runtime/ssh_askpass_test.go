@@ -249,3 +249,25 @@ func TestOpenSSHTransportLocalProcessLifecycle(t *testing.T) {
 		}
 	}
 }
+
+func TestOpenSSHTrustIdentifiesPromptedHost(t *testing.T) {
+	message := "The authenticity of host '[jump.example]:2222' can't be established.\nED25519 key fingerprint is SHA256:Abc123.\nContinue connecting (yes/no)?"
+	prompt, err := ParseSSHAskpassRequest([]byte("token\nconfirm\n"+message+"\x00"), "token", "")
+	if err != nil || prompt.Message != message || prompt.Algorithm == nil || *prompt.Algorithm != "ED25519" || prompt.Fingerprint == nil || *prompt.Fingerprint != "SHA256:Abc123" {
+		t.Fatal("host trust evidence lost", err)
+	}
+}
+
+func TestOpenSSHRetryReplacesRejectedAnswer(t *testing.T) {
+	var cache openSSHSecrets
+	q := SSHQuestion{Kind: "password", Message: "Password:"}
+	next := "wrong"
+	child := cache.childPrompt(func(context.Context, SSHQuestion) (string, error) { return next, nil })
+	if v, _ := child(context.Background(), q); v != "wrong" {
+		t.Fatal("missing initial answer")
+	}
+	next = "correct"
+	if v, _ := child(context.Background(), q); v != "correct" {
+		t.Fatal("resent rejected password")
+	}
+}

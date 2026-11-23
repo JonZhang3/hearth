@@ -148,6 +148,12 @@ func FilterSSHConfigHosts(discovered []c.SSHConfigHostSummary, query string) (*c
 // must complete first; parse/read failures must not turn into an empty success.
 // Import is intentionally incremental, matching the original update/add loop.
 func (m *SSHTargetManager) ImportDiscoveredConfig(hosts []c.SSHConfigHostSummary, aliases []string) ([]c.SSHTarget, error) {
+	return m.importDiscoveredConfig(hosts, aliases, nil)
+}
+func (m *SSHTargetManager) importDiscoveredConfig(hosts []c.SSHConfigHostSummary, aliases []string, reserve func(string) (func(), error)) ([]c.SSHTarget, error) {
+	// Serialize alias lookup and upsert so overlapping imports retain a single profile ID.
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	selected := map[string]bool{}
 	for _, alias := range aliases {
 		selected[strings.ToLower(alias)] = true
@@ -156,23 +162,36 @@ func (m *SSHTargetManager) ImportDiscoveredConfig(hosts []c.SSHConfigHostSummary
 	if err != nil {
 		return nil, err
 	}
-	result := []c.SSHTarget{}
+	byAlias := make(map[string]string)
+	for _, target := range existing {
+		if target.Source == "ssh-config" && target.ConfigHost != nil {
+			alias := strings.ToLower(*target.ConfigHost)
+			if byAlias[alias] == "" {
+				byAlias[alias] = target.ID
+			}
+		}
+	}
+	var imports []c.SSHConfigHostSummary
 	for _, host := range hosts {
 		alias := strings.ToLower(host.Alias)
 		if len(selected) > 0 && !selected[alias] {
 			continue
 		}
-		value := c.SSHTargetFields{Label: host.Alias, Source: "ssh-config", ConfigHost: &host.Alias, Host: host.Hostname, Port: host.Port, Username: host.Username, IdentityFile: host.IdentityFile, ProxyCommand: host.ProxyCommand, ProxyJump: host.ProxyJump}
-		var current *c.SSHTarget
-		for _, target := range existing {
-			if target.Source == "ssh-config" && target.ConfigHost != nil && strings.ToLower(*target.ConfigHost) == alias {
-				copy := target
-				current = &copy
-				break
+		if id := byAlias[alias]; id != "" && reserve != nil {
+			release, err := reserve(id)
+			if err != nil {
+				return nil, err
 			}
+			defer release()
 		}
+		imports = append(imports, host)
+	}
+	result := make([]c.SSHTarget, 0, len(imports))
+	for _, host := range imports {
+		id := byAlias[strings.ToLower(host.Alias)]
+		value := c.SSHTargetFields{Label: host.Alias, Source: "ssh-config", ConfigHost: &host.Alias, Host: host.Hostname, Port: host.Port, Username: host.Username, IdentityFile: host.IdentityFile, ProxyCommand: host.ProxyCommand, ProxyJump: host.ProxyJump}
 		var saved *c.SSHTarget
-		if current == nil {
+		if id == "" {
 			saved, err = m.Add(value)
 		} else {
 			raw, encodeErr := json.Marshal(value)
@@ -183,7 +202,9 @@ func (m *SSHTargetManager) ImportDiscoveredConfig(hosts []c.SSHConfigHostSummary
 			if parseErr != nil {
 				return nil, parseErr
 			}
-			saved, err = m.Update(current.ID, patch)
+			// The alias identifies the config entry. Its display label belongs to the user.
+			patch.Label = nil
+			saved, err = m.updateLocked(id, patch)
 		}
 		if err != nil {
 			return nil, err

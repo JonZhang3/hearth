@@ -26,6 +26,12 @@ func ParseMigratedRelayRequest(data []byte) (Request, error) {
 			value.PluginPolicy, _ = json.Marshal(policy)
 		}
 	}
+	if IsRemoteTerminalMethod(value.Method) {
+		in, err := parseRemoteTerminalInput(value.Method, o.fields["params"])
+		o.accept("params", err)
+		value.Params, _ = json.Marshal(in)
+		return value, o.err
+	}
 	switch value.Method {
 	case "workspaceSession.agentHistory":
 		var input AgentHistoryRead
@@ -76,7 +82,7 @@ func ParseMigratedRelayRequest(data []byte) (Request, error) {
 		if err == nil {
 			value.Params, _ = json.Marshal(input)
 		}
-	case "project.directory.resolve":
+	case "project.directory.resolve", "project.directory.list":
 		path, err := ParseProjectDirectoryInput(o.fields["params"])
 		o.accept("params", err)
 		value.Params, _ = json.Marshal(map[string]string{"path": path})
@@ -101,6 +107,14 @@ func ParseMigratedRelayRequest(data []byte) (Request, error) {
 			value.Params, _ = json.Marshal(map[string]string{"projectId": id})
 		}
 
+	case "provider.update":
+		_, err := ParseProviderConfigurationRequest(value.Method, o.fields["params"])
+		o.accept("params", err)
+		value.Params = o.fields["params"]
+	case "provider.refresh":
+		_, err := ParseProviderRefreshRequest(value.Method, o.fields["params"])
+		o.accept("params", err)
+		value.Params = o.fields["params"]
 	case "provider.accounts.add", "provider.accounts.cancelAdd", "provider.accounts.loginProgress":
 		input, err := ParseProviderAccountMutationInput(o.fields["params"])
 		o.accept("params", err)
@@ -148,7 +162,7 @@ func ParseMigratedRelayRequest(data []byte) (Request, error) {
 		if err == nil {
 			value.Params, _ = json.Marshal(policy)
 		}
-	case "provider.list", "provider.accounts.list", "sshRelay.status", "sshRelay.stop", "sshRelay.stopIfIdle":
+	case "workspaceSession.agentSnapshot", "provider.list", "provider.accounts.list", "sshRelay.status", "sshRelay.stop", "sshRelay.stopIfIdle":
 		o.accept("params", ParseEmptySessionInput(o.fields["params"]))
 		value.Params = json.RawMessage(`{}`)
 	default:
@@ -186,6 +200,34 @@ type RemoteRelayStopResult struct {
 
 func ParseMigratedRelayResult(method string, data []byte) (any, error) {
 	switch method {
+	case "nativeTerminal.frame":
+		var frame NativeTerminalFrame
+		err := json.Unmarshal(data, &frame)
+		if err == nil && (len(frame.Data) > 256<<10 || frame.Cols < 1 || frame.Cols > 1000 || frame.Rows < 1 || frame.Rows > 500) {
+			err = errors.New("invalid remote terminal frame")
+		}
+		return &frame, err
+	case "nativeTerminal.close":
+		var result *NativeTerminalCloseResult
+		err := json.Unmarshal(data, &result)
+		if err == nil && result == nil {
+			err = errors.New("missing SSH Terminal close acknowledgement")
+		}
+		return result, err
+	case "workspaceSession.agentSnapshot":
+		var result AgentNavigationSnapshot
+		if err := json.Unmarshal(data, &result); err != nil {
+			return nil, err
+		}
+		if result.RuntimeInstanceID == "" || result.Items == nil {
+			return nil, errors.New("invalid remote Agent snapshot")
+		}
+		for _, item := range result.Items {
+			if err := item.Validate(); err != nil {
+				return nil, err
+			}
+		}
+		return &result, nil
 	case "workspaceSession.agentHistory":
 		var result AgentHistoryResult
 		err := json.Unmarshal(data, &result)
@@ -223,6 +265,8 @@ func ParseMigratedRelayResult(method string, data []byte) (any, error) {
 		return ParseProjectAddResult(data)
 	case "project.directory.resolve":
 		return ParseRemoteProjectDirectory(data)
+	case "project.directory.list":
+		return ParseProjectDirectoryListing(data)
 	case "script.discover":
 		var result ScriptDiscoverResult
 		err := json.Unmarshal(data, &result)
@@ -241,7 +285,9 @@ func ParseMigratedRelayResult(method string, data []byte) (any, error) {
 
 	case "provider.accounts.select", "provider.accounts.remove":
 		return ParseProviderAccountState(data)
-	case "provider.list":
+	case "provider.update":
+		return ParseProviderSettingsEntry(data)
+	case "provider.list", "provider.refresh":
 		return ParseProviderSettingsList(data)
 	case "provider.accounts.list":
 		return ParseProviderAccountList(data)
@@ -283,7 +329,7 @@ func ParseMigratedRelayResult(method string, data []byte) (any, error) {
 			return nil, o.err
 		}
 		return &RemoteRelayStopResult{RemoteRelayStatus: *status, Stopped: stopped}, nil
-	case "plugins.sync", "sshRelay.stop", "provider.accounts.loginInput":
+	case "nativeTerminal.reattach", "nativeTerminal.attach", "nativeTerminal.resize", "nativeTerminal.theme", "nativeTerminal.input", "nativeTerminal.clear", "nativeTerminal.signal", "plugins.sync", "sshRelay.stop", "provider.accounts.loginInput":
 		if !bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
 			return nil, fmt.Errorf("invalid %s result", method)
 		}

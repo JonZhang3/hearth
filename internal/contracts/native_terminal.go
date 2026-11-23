@@ -1,11 +1,17 @@
 package contracts
 
+import (
+	"encoding/json"
+	"errors"
+)
+
 // NativeTerminalScrollbackBytes is the shared budget for the PTY and its view.
 const NativeTerminalScrollbackBytes = 16 << 20
 
 // NativeTerminalRequest identifies a persisted terminal pane. Launch settings
 // are resolved by the Runtime from its Workspace and pane configuration.
 type NativeTerminalRequest struct {
+	ConnectionProfileID     string                    `json:"connectionProfileId,omitempty"`
 	WorkspaceID             string                    `json:"workspaceId"`
 	TabID                   string                    `json:"tabId"`
 	PaneID                  string                    `json:"paneId,omitempty"`
@@ -98,4 +104,24 @@ type NativeTerminalFrame struct {
 	AgentActivity   string `json:"agentActivity,omitempty"`
 	AgentTitle      string `json:"agentTitle,omitempty"`
 	ReturnedToShell bool   `json:"returnedToShell,omitempty"`
+}
+
+// SSH shells expose only the operations owned by the remote terminal.
+func IsRemoteTerminalMethod(method string) bool {
+	switch method {
+	case "nativeTerminal.reattach", "nativeTerminal.attach", "nativeTerminal.close", "nativeTerminal.input", "nativeTerminal.frame", "nativeTerminal.resize", "nativeTerminal.theme", "nativeTerminal.clear", "nativeTerminal.signal":
+		return true
+	}
+	return false
+}
+
+func parseRemoteTerminalInput(method string, raw []byte) (NativeTerminalRequest, error) {
+	var in NativeTerminalRequest
+	if err := json.Unmarshal(raw, &in); err != nil {
+		return in, err
+	}
+	if in.WorkspaceID == "" || in.TabID == "" || len(in.TabID) > 128 || len(in.PaneID) > 128 || len(in.StreamID) > 64 || (method != "nativeTerminal.close" && (in.PaneID == "" || in.StreamID == "")) || len(in.Data) > 64<<10 {
+		return in, errors.New("invalid remote Terminal request")
+	}
+	return in, nil
 }

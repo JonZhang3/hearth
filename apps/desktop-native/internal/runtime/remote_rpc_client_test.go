@@ -236,6 +236,7 @@ func TestRemoteRPCFormalCodecRejectsInvalidPolicyBeforeSend(t *testing.T) {
 	client := NewRemoteRPCClient(local, NativeRemoteRPCCodec{}, time.Second)
 	defer client.Close()
 	hello := relayTestHello()
+	hello.Capabilities = []string{"relay-lifecycle", "native-source-control"}
 	relayTestWrite(t, peer, hello)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
@@ -250,6 +251,13 @@ func TestRemoteRPCFormalCodecRejectsInvalidPolicyBeforeSend(t *testing.T) {
 	if _, err := client.Request(ctx, "unported.method", json.RawMessage(`{}`), RemoteRPCOptions{}); err == nil {
 		t.Fatal("unported method admitted without contracts")
 	}
+	// A healthy transport must not dispatch operations missing from this host's handshake.
+	for _, method := range []string{"files.read", "project.add", "workspace.update", "chat.manage", "chat.thread.get", "provider.update", "git.exportPatch", "git.turnChanges", "git.turnDiffFiles", "git.diff"} {
+		_, err := client.Request(ctx, method, json.RawMessage(`{"source":{"kind":"chat-activity","turnId":"turn"}}`), RemoteRPCOptions{})
+		requireSSHCode(t, err, "REMOTE_METHOD_UNAVAILABLE")
+	}
+	_, err := client.Request(ctx, "script.discover", json.RawMessage(`{"workspaceId":"workspace"}`), RemoteRPCOptions{})
+	requireSSHCode(t, err, "REMOTE_RELAY_UPGRADE_REQUIRED")
 	done := make(chan any, 1)
 	failed := make(chan error, 1)
 	go func() {
@@ -365,4 +373,24 @@ func TestRemoteProviderEventsPreserveDesktopOwnership(t *testing.T) {
 	if _, err = owner.Bind("connected-host", client); err == nil {
 		t.Fatal("closed bridge accepted new binding")
 	}
+}
+
+// A busy old Relay must allow an existing shell to exit before it can upgrade.
+func TestRelayUpgradeCanDrainExistingShell(t *testing.T) {
+	codec := NativeRemoteRPCCodec{}
+	hello := relayTestHello()
+	hello.Capabilities = append(hello.Capabilities, "native-shell")
+	for _, method := range []string{"nativeTerminal.input", "nativeTerminal.frame", "nativeTerminal.close"} {
+		if err := codec.checkRelayMethod(method, nil, false, &hello); err != nil {
+			t.Fatalf("old shell could not drain via %s: %v", method, err)
+		}
+	}
+	requireSSHCode(t, codec.checkRelayMethod("nativeTerminal.reattach", nil, false, &hello), "REMOTE_METHOD_UNAVAILABLE")
+	hello.Capabilities = append(hello.Capabilities, "native-shell-reattach")
+	if err := codec.checkRelayMethod("nativeTerminal.reattach", nil, false, &hello); err != nil {
+		t.Fatal(err)
+	}
+	requireSSHCode(t, codec.checkRelayMethod("nativeTerminal.attach", nil, false, &hello), "REMOTE_RELAY_UPGRADE_PENDING")
+	hello = relayTestHello()
+	requireSSHCode(t, codec.checkRelayMethod("nativeTerminal.close", nil, false, &hello), "REMOTE_METHOD_UNAVAILABLE")
 }

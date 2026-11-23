@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"path/filepath"
@@ -46,6 +47,8 @@ type runtimeRequests struct {
 	storage               *r.SQLiteStorage
 	queue                 *r.KeyedOperationQueue
 	workspaceUpdates      *r.WorkspaceUpdateService
+	keys                  *r.SSHPasswordless
+	forwards              *r.SSHForwards
 	connectionService     *r.SSHConnectionService
 	targets               *r.SSHTargetManager
 	connections           *r.SSHConnectionManager
@@ -67,13 +70,8 @@ func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any,
 			return nil, err
 		}
 		if host.Kind == "ssh" {
-			switch request.Method {
-			case "provider.list", "provider.accounts.list":
-				value, _, err := rpc.remoteProviders.Route(ctx, request)
-				return value, err
-			default:
-				return nil, &c.RuntimeError{Code: "REMOTE_EXECUTION_REQUIRED", Message: "This Provider operation must run on its SSH host."}
-			}
+			value, _, err := rpc.remoteProviders.Route(ctx, request)
+			return value, err
 		}
 	}
 	if request.Method == "provider.generateCommitMessage" || request.Method == "provider.cancelCommitMessageGeneration" {
@@ -89,7 +87,7 @@ func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any,
 		return rpc.fileHosts.Handle(ctx, request)
 	}
 	if strings.HasPrefix(request.Method, "nativeTerminal.") {
-		return rpc.terminals.Handle(ctx, request)
+		return rpc.terminals.HandleHost(ctx, request, rpc.remoteHosts.Relay)
 	}
 	if strings.HasPrefix(request.Method, "chat.") {
 		if result, handled, err := rpc.archives.Handle(ctx, request); handled || err != nil {
@@ -177,11 +175,7 @@ func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any,
 			return nil, err
 		}
 		commit := request.Method == "workspace.detach"
-		result, err := rpc.bindings.HandleWorkspaceDetach(ctx, input.WorkspaceID, commit)
-		if err == nil && commit {
-			rpc.navigation.ForgetWorkspace(input.WorkspaceID)
-		}
-		return result, err
+		return rpc.bindings.HandleWorkspaceDetach(ctx, input.WorkspaceID, commit)
 	case "workspace.remove.inspect", "workspace.remove":
 		var input c.WorkspaceRemoveInput
 		if err := json.Unmarshal(request.Params, &input); err != nil {
@@ -206,8 +200,62 @@ func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any,
 		})
 	case "workspace.update":
 		return rpc.workspaceUpdates.Handle(ctx, request)
+	case "sshPasswordless.list":
+		if err := c.ParseEmptySessionInput(request.Params); err != nil {
+			return nil, err
+		}
+		return rpc.keys.List()
+	case "sshPasswordless.configure", "sshPasswordless.disable", "sshPasswordless.revoke", "sshPasswordless.cancel":
+		id, err := c.ParseSSHConnectionID(request.Params)
+		if err != nil {
+			return nil, err
+		}
+		if request.Method == "sshPasswordless.cancel" {
+			rpc.keys.Cancel(id)
+			return nil, nil
+		}
+		var input c.SSHPasswordlessAction
+		if err = json.Unmarshal(request.Params, &input); err != nil {
+			return nil, err
+		}
+		return nil, rpc.keys.Run(ctx, id, strings.TrimPrefix(request.Method, "sshPasswordless."), input.AuthorizationID)
+	case "sshForward.create":
+		input, err := c.ParseSSHForwardInput(request.Params)
+		if err != nil {
+			return nil, err
+		}
+		return rpc.forwards.Create(ctx, input)
+	case "sshForward.list":
+		if err := c.ParseEmptySessionInput(request.Params); err != nil {
+			return nil, err
+		}
+		return rpc.forwards.List(), nil
+	case "sshForward.remove":
+		id, err := c.ParseSSHConnectionID(request.Params)
+		if err != nil {
+			return nil, err
+		}
+		rpc.forwards.Remove(id)
+		return nil, nil
 	case "sshConnection.connect":
 		return rpc.connectionService.Handle(ctx, request)
+	case "project.host.browse":
+		var host struct {
+			ConnectionProfileID string `json:"connectionProfileId"`
+		}
+		if err := json.Unmarshal(request.Params, &host); err != nil || host.ConnectionProfileID == "" {
+			return nil, &c.RuntimeError{Code: "INVALID_PARAMS", Message: "An SSH host is required."}
+		}
+		path, err := c.ParseProjectDirectoryInput(request.Params)
+		if err != nil {
+			return nil, err
+		}
+		client, err := rpc.remoteHosts.Relay(ctx, host.ConnectionProfileID)
+		if err != nil {
+			return nil, err
+		}
+		params, _ := json.Marshal(map[string]string{"path": path})
+		return client.Request(ctx, "project.directory.list", params, r.RemoteRPCOptions{})
 	case "project.host.add":
 		input, err := c.ParseRemoteProjectAddInput(request.Params)
 		if err != nil {
@@ -230,6 +278,42 @@ func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any,
 		}
 		return rpc.bindings.UnbindProject(ctx, id)
 
+	case "sshTarget.listConfigHosts", "sshTarget.importConfig", "sshTarget.resolve", "sshTarget.update", "sshTarget.remove":
+		input, err := c.ParseSSHTargetParams(request.Method, request.Params)
+		if err != nil {
+			return nil, err
+		}
+		discovery := r.NewSSHConfigDiscovery("")
+		switch request.Method {
+		case "sshTarget.listConfigHosts":
+			return rpc.targets.ListConfigHosts(discovery, input.Query)
+		case "sshTarget.resolve":
+			return rpc.targets.Resolve(ctx, input.ID)
+		case "sshTarget.importConfig":
+			imported, err := rpc.targets.ImportConfigWithReservation(discovery, input.Aliases, rpc.reserveSSHProfileEdit)
+			return c.SSHTargetImportResult{Targets: imported}, err
+		}
+		release, err := rpc.reserveSSHProfileEdit(input.ID)
+		if err != nil {
+			return nil, err
+		}
+		defer release()
+		if request.Method == "sshTarget.update" {
+			return rpc.targets.Update(input.ID, input.Patch)
+		}
+		previous, err := rpc.targets.Require(input.ID)
+		if err != nil {
+			return nil, err
+		}
+		removed, err := rpc.targets.Remove(input.ID)
+		if err != nil {
+			return nil, err
+		}
+		if err = rpc.keys.ForgetReserved(input.ID); err != nil {
+			_, restoreErr := rpc.storage.SaveSSHTarget(*previous)
+			return nil, errors.Join(err, restoreErr)
+		}
+		return c.SSHTargetRemoveResult{Removed: removed}, nil
 	case "sshTarget.add":
 		input, err := c.ParseSSHTargetParams(request.Method, request.Params)
 		if err != nil {
@@ -328,4 +412,17 @@ func (rpc *runtimeRequests) waitUntilReady(ctx context.Context, method string) e
 		}
 	}
 	return nil
+}
+
+func (rpc *runtimeRequests) reserveSSHProfileEdit(id string) (func(), error) {
+	releaseKey, err := rpc.keys.Reserve(id, func() {})
+	if err != nil {
+		return nil, err
+	}
+	releaseConnection, err := rpc.connections.ReserveProfileEdit(id)
+	if err != nil {
+		releaseKey()
+		return nil, err
+	}
+	return func() { releaseConnection(); releaseKey() }, nil
 }

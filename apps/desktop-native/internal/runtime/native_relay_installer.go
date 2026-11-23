@@ -8,10 +8,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	c "github.com/JonZhang3/hearth/internal/contracts"
 	"io"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf16"
@@ -175,8 +177,11 @@ func (i *NativeRelayInstaller) Connect(ctx context.Context, transport SSHTranspo
 		client.SetBuildCompatible(hello.BuildID == manifest.BuildID)
 		return client, nil
 	}
-	if client, err := attachClient(); err == nil {
-		return client, nil
+	if existing, err := attachClient(); err == nil {
+		client, err := retainNativeRelay(ctx, existing)
+		if err != nil || client != nil {
+			return client, err
+		}
 	}
 	upload, cancel := context.WithTimeout(ctx, 120*time.Second)
 	_, err = relayCommand(upload, transport, install, bytes.NewReader(binary))
@@ -184,9 +189,12 @@ func (i *NativeRelayInstaller) Connect(ctx context.Context, transport SSHTranspo
 	if err != nil {
 		return nil, err
 	}
-	// A deployed binary can attach to an older live incarnation without replacing it.
-	if client, err := attachClient(); err == nil {
-		return client, nil
+	// The new binary can now probe an endpoint even when its build was absent.
+	if existing, err := attachClient(); err == nil {
+		client, err := retainNativeRelay(ctx, existing)
+		if err != nil || client != nil {
+			return client, err
+		}
 	}
 	startup, cancel := context.WithTimeout(ctx, 15*time.Second)
 	_, err = relayCommand(startup, transport, start, nil)
@@ -213,4 +221,51 @@ func (i *NativeRelayInstaller) Connect(ctx context.Context, transport SSHTranspo
 		case <-timer.C:
 		}
 	}
+}
+
+// retainNativeRelay keeps busy and pre-lifecycle incarnations intact. A nil
+// result means the old service acknowledged retirement and closed its channel.
+func retainNativeRelay(ctx context.Context, client *RemoteRPCClient) (*RemoteRPCClient, error) {
+	hello := client.Hello()
+	if client.BuildCompatible() || hello == nil || !slices.Contains(hello.Capabilities, "relay-lifecycle") {
+		return client, nil
+	}
+	stopped, err := retireNativeRelayIfIdle(ctx, client)
+	if err != nil {
+		client.Close()
+		return nil, err
+	}
+	if stopped {
+		return nil, nil
+	}
+	return client, nil
+}
+
+func retireNativeRelayIfIdle(ctx context.Context, client *RemoteRPCClient) (bool, error) {
+	closed := make(chan struct{})
+	detach := client.OnClose(func() { close(closed) })
+	defer detach()
+	timeout := 30 * time.Second
+	result, err := client.Request(ctx, "sshRelay.stopIfIdle", json.RawMessage(`{}`), RemoteRPCOptions{Timeout: &timeout})
+	if err != nil {
+		return false, err
+	}
+	status, ok := result.(*c.RemoteRelayStopResult)
+	if !ok {
+		return false, errors.New("invalid relay retirement response")
+	}
+	if !status.Stopped {
+		return false, nil
+	}
+	if !client.IsClosed() {
+		wait, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		select {
+		case <-closed:
+		case <-wait.Done():
+			client.Close()
+			return false, wait.Err()
+		}
+	}
+	return true, nil
 }

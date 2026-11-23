@@ -252,3 +252,31 @@ func ParseRemoteProjectDirectory(raw []byte) (*RemoteProjectDirectory, error) {
 	result := &RemoteProjectDirectory{Path: o.text("path", 1, 4096), ProjectID: o.optionalText("projectId", 1, 256)}
 	return result, o.err
 }
+
+// ProjectDirectoryListing uses the Relay host's path flavor, including for the parent.
+type ProjectDirectoryListing struct {
+	Path       string                  `json:"path"`
+	ParentPath *string                 `json:"parentPath"`
+	PathFlavor string                  `json:"pathFlavor"`
+	Entries    []ProjectDirectoryEntry `json:"entries"`
+}
+type ProjectDirectoryEntry struct {
+	Name string `json:"name"`
+	Path string `json:"path"`
+}
+
+func ParseProjectDirectoryListing(data []byte) (*ProjectDirectoryListing, error) {
+	o := readSchemaObject(data)
+	listing := ProjectDirectoryListing{Path: o.text("path", 1, 4096), PathFlavor: o.oneOf("pathFlavor", "win32", "posix"), Entries: []ProjectDirectoryEntry{}}
+	if string(o.fields["parentPath"]) != "null" {
+		v := o.text("parentPath", 1, 4096)
+		listing.ParentPath = &v
+	}
+	for i, raw := range o.array("entries", 0, 10000) {
+		child := readSchemaObject(raw)
+		entry := ProjectDirectoryEntry{child.text("name", 1, 4096), child.text("path", 1, 4096)}
+		o.acceptIndex("entries", i, child.err)
+		listing.Entries = append(listing.Entries, entry)
+	}
+	return &listing, o.err
+}

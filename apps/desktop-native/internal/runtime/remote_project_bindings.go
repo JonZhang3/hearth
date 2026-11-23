@@ -16,11 +16,13 @@ type RemoteProjectHosts interface {
 	Label(string) (string, error)
 }
 type RemoteProjectBindings struct {
-	storage   *SQLiteStorage
-	hosts     RemoteProjectHosts
-	queue     *KeyedOperationQueue
-	sessions  *SessionSnapshotStore
-	resources *WorkspaceResources
+	refreshAgents func(string)
+	forgetAgents  func([]string)
+	storage       *SQLiteStorage
+	hosts         RemoteProjectHosts
+	queue         *KeyedOperationQueue
+	sessions      *SessionSnapshotStore
+	resources     *WorkspaceResources
 }
 
 func NewRemoteProjectBindings(storage *SQLiteStorage, hosts RemoteProjectHosts, queue *KeyedOperationQueue, sessions *SessionSnapshotStore, resources *WorkspaceResources) *RemoteProjectBindings {
@@ -50,13 +52,6 @@ func (s *RemoteProjectBindings) Bind(ctx context.Context, input c.ProjectHostBin
 		relay, err := s.hosts.Relay(ctx, input.ConnectionProfileID)
 		if err != nil {
 			return nil, err
-		}
-		if !relay.BuildCompatible() {
-			code := "REMOTE_RELAY_UPGRADE_REQUIRED"
-			if hello := relay.Hello(); hello != nil && slices.Contains(hello.Capabilities, "relay-lifecycle") {
-				code = "REMOTE_RELAY_UPGRADE_PENDING"
-			}
-			return nil, sshPromptError(code, "Complete the existing remote sessions before using features that require a newer service.")
 		}
 		var remote *c.ProjectWithWorkspaces
 		if input.Source.Kind == "existing" {
@@ -114,6 +109,9 @@ func (s *RemoteProjectBindings) Bind(ctx context.Context, input c.ProjectHostBin
 		if err != nil {
 			return nil, err
 		}
+		if s.refreshAgents != nil {
+			s.refreshAgents(*binding.Host.ConnectionProfileID)
+		}
 		return result, nil
 	})
 	if err != nil {
@@ -153,6 +151,9 @@ func (s *RemoteProjectBindings) Sync(ctx context.Context, bindingID string) (*c.
 		result, err := s.storage.MirrorRemoteProjectProjection(*current, *remote)
 		if err != nil {
 			return nil, err
+		}
+		if s.refreshAgents != nil {
+			s.refreshAgents(*binding.Host.ConnectionProfileID)
 		}
 		return result, nil
 	})
@@ -280,6 +281,9 @@ func (s *RemoteProjectBindings) unbind(ctx context.Context, binding c.ProjectHos
 		return nil, err
 	}
 	s.resources.ForgetNavigation(ids)
+	if s.forgetAgents != nil {
+		s.forgetAgents(ids)
+	}
 	projects, err = s.storage.ListProjects()
 	if err != nil {
 		return nil, err

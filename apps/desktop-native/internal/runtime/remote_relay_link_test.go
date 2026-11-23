@@ -11,13 +11,15 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
 
 func relayTestHello() c.RemoteRelayHello {
-	return c.RemoteRelayHello{Kind: "relay.hello", ProtocolVersion: 1, BuildID: "test", Incarnation: uuid.NewString(), Platform: "linux", Arch: "arm64", HomePath: "/home/test", Capabilities: []string{"relay-lifecycle"}}
+	return c.RemoteRelayHello{Kind: "relay.hello", ProtocolVersion: 1, BuildID: "test", Incarnation: uuid.NewString(), Platform: "linux", Arch: "arm64", HomePath: "/home/test", Capabilities: []string{"relay-lifecycle", "native-projects", "native-workspace-management", "native-files", "native-providers", "script-discovery"}}
 }
 func relayTestRead(t *testing.T, peer net.Conn) json.RawMessage {
 	t.Helper()
@@ -189,7 +191,12 @@ func TestNativeRemoteServiceAuthenticationAndReplay(t *testing.T) {
 	defer func() { _ = receipts.Close() }()
 	projectRoot := t.TempDir()
 	adder := NewProjectAdder(storage, projectRoot, t.TempDir(), nil)
+	entered, release := make(chan struct{}), make(chan struct{})
+	var releaseOnce, admissionOnce sync.Once
+	finish := func() { releaseOnce.Do(func() { close(release) }) }
 	server, err := NewRemoteRelayServer(relayTestHello(), receipts, func(ctx context.Context, request c.Request) (any, error) {
+		admissionOnce.Do(func() { close(entered) })
+		<-release
 		input, err := c.ParseProjectAddInput(request.Params)
 		if err != nil {
 			return nil, err
@@ -199,11 +206,12 @@ func TestNativeRemoteServiceAuthenticationAndReplay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	server.EnableLifecycle(func() ([]string, error) { return []string{}, nil })
 	service, err := StartNativeRemoteService(root, server)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = service.Close() }()
+	defer func() { finish(); _ = service.Close() }()
 	intruder, err := net.DialTimeout("tcp4", service.endpoint.Address, time.Second)
 	if err != nil {
 		t.Fatal(err)
@@ -230,31 +238,47 @@ func TestNativeRemoteServiceAuthenticationAndReplay(t *testing.T) {
 	defer cancel()
 	params, _ := json.Marshal(c.ProjectAddInput{Path: projectRoot, Mode: "folder"})
 	id := "reconnect-operation"
-	var originalID string
-	for attempt := 0; attempt < 2; attempt++ {
+	attach := func() *RemoteRPCClient {
+		t.Helper()
 		channel, err := AttachNativeRemoteService(ctx, root)
 		if err != nil {
 			t.Fatal(err)
 		}
 		client := NewRemoteRPCClient(channel, NativeRemoteRPCCodec{}, time.Second)
+		t.Cleanup(client.Close)
 		if _, err := client.Ready(ctx); err != nil {
-			client.Close()
 			t.Fatal(err)
 		}
-		value, err := client.Request(ctx, "project.add", params, RemoteRPCOptions{ID: &id})
-		client.Close()
-		if err != nil {
-			t.Fatal(err)
-		}
-		added := value.(*c.ProjectAddResult)
-		if attempt == 0 {
-			originalID = added.Project.Project.ID
-		} else if added.Project.Project.ID != originalID {
-			t.Fatal("reconnect re-executed accepted Project mutation")
-		}
+		return client
 	}
+	first := attach()
+	failed := make(chan error, 1)
+	go func() { _, err := first.Request(ctx, "project.add", params, RemoteRPCOptions{ID: &id}); failed <- err }()
+	select {
+	case <-entered:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	first.Close()
+	assertRemoteReceipt(t, <-failed, id)
+	second := attach()
+	result, err := second.Request(ctx, "sshRelay.stopIfIdle", json.RawMessage(`{}`), RemoteRPCOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop := result.(*c.RemoteRelayStopResult)
+	if stop.Stopped || stop.ActiveRequests < 1 {
+		t.Fatal("disconnected mutation lost upgrade protection", stop)
+	}
+	finish()
+	server.waitRequests()
+	value, err := second.Request(ctx, "project.add", params, RemoteRPCOptions{ID: &id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	added := value.(*c.ProjectAddResult)
 	projects, err = storage.ListProjects()
-	if err != nil || len(projects) != 1 {
+	if err != nil || len(projects) != 1 || projects[0].Project.ID != added.Project.Project.ID {
 		t.Fatal("accepted operation duplicated its Project", projects, err)
 	}
 }
@@ -616,6 +640,23 @@ func TestRemoteFileFlowsPreserveHostAndResourceOwnership(t *testing.T) {
 	if _, err = call("native-target", "files.resolveNativeTarget", c.FileRequest{WorkspaceID: "workspace", RelativePath: "owned.txt", Purpose: "open"}); err == nil {
 		t.Fatal("remote absolute path became a desktop shell grant")
 	}
+	// A busy old Relay must still let the editor save a pending draft to its owning host.
+	client.SetBuildCompatible(false)
+	_, err = call("pending-copy", "files.copyEntry", copyInput)
+	requireSSHCode(t, err, "REMOTE_RELAY_UPGRADE_PENDING")
+	value, err = call("recover-read", "files.read", c.FileRequest{WorkspaceID: "workspace", RelativePath: "owned.txt"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	disk := value.(*c.FileReadResult)
+	_, err = call("recover-save", "files.writeTextConditional", c.FileRequest{WorkspaceID: "workspace", RelativePath: "owned.txt", Content: "recovered draft", Baseline: &c.FileDiskBaseline{Kind: "existing", ETag: disk.ETag, Size: &disk.Size, Mtime: &disk.Mtime}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := os.ReadFile(filepath.Join(hostRoot, "owned.txt"))
+	if err != nil || string(saved) != "recovered draft" {
+		t.Fatal("old Relay lost the editor draft", err)
+	}
 	offline = true
 	if _, err = call("offline-read", "files.read", c.FileRequest{WorkspaceID: "workspace", RelativePath: "owned.txt"}); err == nil {
 		t.Fatal("offline host silently fell back to desktop filesystem")
@@ -623,5 +664,68 @@ func TestRemoteFileFlowsPreserveHostAndResourceOwnership(t *testing.T) {
 	raw, err = os.ReadFile(filepath.Join(desktopRoot, "owned.txt"))
 	if err != nil || string(raw) != "desktop private" {
 		t.Fatal("remote operation touched desktop data", string(raw), err)
+	}
+}
+
+// An upgrade must preserve recoverable drafts and cannot admit a new host
+// mutation once the old incarnation has acknowledged retirement.
+func TestNativeRemoteServiceUpgradePreservesDirtyWork(t *testing.T) {
+	receipts, err := OpenRemoteOperationStore(filepath.Join(t.TempDir(), "receipts.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = receipts.Close() }()
+	server, err := NewRemoteRelayServer(relayTestHello(), receipts, func(context.Context, c.Request) (any, error) { return []c.ProjectWithWorkspaces{}, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	dirty := true
+	var lock sync.Mutex
+	retired := server.EnableLifecycle(func() ([]string, error) {
+		lock.Lock()
+		defer lock.Unlock()
+		if dirty {
+			return []string{"dirty-draft"}, nil
+		}
+		return []string{}, nil
+	})
+	left, right := net.Pipe()
+	go func() { _ = server.Serve(right) }()
+	client := NewRemoteRPCClient(left, NativeRemoteRPCCodec{}, time.Second)
+	defer func() { client.Close(); server.waitRequests() }()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := client.Ready(ctx); err != nil {
+		t.Fatal(err)
+	}
+	stop := func() *c.RemoteRelayStopResult {
+		t.Helper()
+		value, err := client.Request(ctx, "sshRelay.stopIfIdle", json.RawMessage(`{}`), RemoteRPCOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return value.(*c.RemoteRelayStopResult)
+	}
+	if result := stop(); result.Stopped || !slices.Contains(result.Blockers, "dirty-draft") {
+		t.Fatal("upgrade ignored a dirty draft", result)
+	}
+	if _, err := client.Request(ctx, "project.list", json.RawMessage(`{}`), RemoteRPCOptions{}); err != nil {
+		t.Fatal("blocked retirement made the old service unusable", err)
+	}
+	lock.Lock()
+	dirty = false
+	lock.Unlock()
+	for !stop().Stopped {
+		if ctx.Err() != nil {
+			t.Fatal(ctx.Err())
+		}
+	}
+	select {
+	case <-retired:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if _, err := client.Request(ctx, "project.list", json.RawMessage(`{}`), RemoteRPCOptions{}); err == nil {
+		t.Fatal("retired incarnation admitted new work")
 	}
 }

@@ -13,14 +13,7 @@ func (s *RemoteProjectBindings) workspaceSidebarRelay(ctx context.Context, bindi
 	if binding == nil || binding.Host.Kind != "ssh" || binding.Host.ConnectionProfileID == nil || binding.RemoteProjectID == nil {
 		return nil, sshPromptError("PROJECT_HOST_INVALID", "The SSH Workspace binding is unavailable.")
 	}
-	relay, err := s.hosts.Relay(ctx, *binding.Host.ConnectionProfileID)
-	if err != nil {
-		return nil, err
-	}
-	if !relay.BuildCompatible() || relay.Hello() == nil || !slices.Contains(relay.Hello().Capabilities, "native-workspace-management") {
-		return nil, sshPromptError("REMOTE_RELAY_UPGRADE_REQUIRED", "The SSH host needs an updated Relay for Workspace management.")
-	}
-	return relay, nil
+	return s.hosts.Relay(ctx, *binding.Host.ConnectionProfileID)
 }
 
 func (s *RemoteProjectBindings) HandleWorkspaceCreation(ctx context.Context, request c.Request, local *ProjectAdder) (any, error) {
@@ -141,6 +134,9 @@ func (s *RemoteProjectBindings) HandleWorkspaceDetach(ctx context.Context, id st
 			return nil, err
 		}
 		s.resources.ForgetNavigation(ids)
+		if s.forgetAgents != nil {
+			s.forgetAgents(ids)
+		}
 		projects, err := s.storage.ListProjects()
 		return &c.WorkspaceRemoveResult{Projects: projects}, err
 	})

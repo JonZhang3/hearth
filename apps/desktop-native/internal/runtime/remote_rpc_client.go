@@ -7,6 +7,7 @@ import (
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"io"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 )
@@ -36,6 +37,7 @@ type RemoteRPCClient struct {
 	listeners       []*remoteEventListener
 	closeListeners  []*remoteCloseListener
 	buildCompatible bool
+	policy          func(string, json.RawMessage, bool, *c.RemoteRelayHello) error
 	delivering      bool
 	closing         bool
 }
@@ -45,6 +47,11 @@ func NewRemoteRPCClient(channel io.ReadWriteCloser, codec RemoteRPCCodec, handsh
 		panic("remote client requires method contracts")
 	}
 	client := &RemoteRPCClient{buildCompatible: true}
+	if native, ok := codec.(interface {
+		checkRelayMethod(string, json.RawMessage, bool, *c.RemoteRelayHello) error
+	}); ok {
+		client.policy = native.checkRelayMethod
+	}
 	initialized := make(chan struct{})
 	client.link = NewRemoteRelayLink(channel, handshakeTimeout, func(raw json.RawMessage) error { <-initialized; return client.receive(raw) }, func(error) { <-initialized; client.fail() })
 	client.requests = NewRemoteRPCRequests(codec, func(ctx context.Context) error { _, err := client.link.Ready(ctx); return err }, client.link.Send)
@@ -79,7 +86,89 @@ func (client *RemoteRPCClient) CheckHealth(ctx context.Context, timeout time.Dur
 	return client.link.CheckHealth(ctx, timeout)
 }
 func (client *RemoteRPCClient) Request(ctx context.Context, method string, params json.RawMessage, options RemoteRPCOptions) (any, error) {
+	if client.policy != nil {
+		hello, err := client.Ready(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if err := client.policy(method, params, client.BuildCompatible(), hello); err != nil {
+			return nil, err
+		}
+	}
 	return client.requests.Request(ctx, method, params, options)
+}
+
+func relayRecoveryMethod(method string) bool {
+	switch method {
+	case "nativeTerminal.reattach", "nativeTerminal.close", "nativeTerminal.frame", "nativeTerminal.input", "nativeTerminal.resize", "nativeTerminal.signal":
+		return true
+	case "sshRelay.stop", "sshRelay.status", "sshRelay.stopIfIdle", "workspaceSession.agentSnapshot", "files.read", "files.writeTextConditional", "chat.thread.get", "workspaceSession.agentHistory", "workspace.remove.inspect":
+		return true
+	}
+	return false
+}
+
+func (NativeRemoteRPCCodec) checkRelayMethod(method string, params json.RawMessage, compatible bool, hello *c.RemoteRelayHello) error {
+	if !compatible && !relayRecoveryMethod(method) {
+		code := "REMOTE_RELAY_UPGRADE_REQUIRED"
+		if slices.Contains(hello.Capabilities, "relay-lifecycle") {
+			code = "REMOTE_RELAY_UPGRADE_PENDING"
+		}
+		return sshPromptError(code, "The SSH service must finish upgrading before starting this operation.")
+	}
+	var capability string
+	switch {
+	case strings.HasPrefix(method, "sshRelay."):
+		capability = "relay-lifecycle"
+	case method == "nativeTerminal.reattach":
+		capability = "native-shell-reattach"
+	case c.IsRemoteTerminalMethod(method):
+		capability = "native-shell"
+	case c.IsFileRelayMethod(method):
+		capability = "native-files"
+	case c.IsSourceControlMethod(method):
+		capability = "native-source-control"
+	case strings.HasPrefix(method, "project."):
+		capability = "native-projects"
+	case strings.HasPrefix(method, "workspace."):
+		capability = "native-workspace-management"
+	case method == "workspaceSession.agentSnapshot":
+		capability = "native-agent-navigation"
+	case method == "chat.thread.get" || method == "chat.attachments.readImageChunk" || method == "workspaceSession.agentHistory":
+		capability = "native-chat-history"
+	case strings.HasPrefix(method, "chat."):
+		capability = "native-chat-archive"
+	case strings.HasPrefix(method, "provider."):
+		capability = "native-providers"
+	case method == "script.discover":
+		capability = "script-discovery"
+	default:
+		return sshPromptError("REMOTE_METHOD_UNAVAILABLE", "This operation is unavailable on the SSH service.")
+	}
+	if !slices.Contains(hello.Capabilities, capability) {
+		if method == "script.discover" {
+			return sshPromptError("REMOTE_RELAY_UPGRADE_REQUIRED", "Update the SSH service before discovering scripts.")
+		}
+		return sshPromptError("REMOTE_METHOD_UNAVAILABLE", "The SSH service does not support this operation.")
+	}
+	var feature string
+	switch method {
+	case "git.exportPatch":
+		feature = "diff-patch-export"
+	case "git.turnChanges", "git.turnDiffFiles":
+		feature = "turn-diffs"
+	case "git.diff":
+		var input struct {
+			Source c.GitDiffSource `json:"source"`
+		}
+		if json.Unmarshal(params, &input) == nil && input.Source.Kind == "chat-activity" && input.Source.TurnID != nil {
+			feature = "turn-diffs"
+		}
+	}
+	if feature != "" && !slices.Contains(hello.Capabilities, feature) {
+		return sshPromptError("REMOTE_METHOD_UNAVAILABLE", "The SSH service does not support this Git operation.")
+	}
+	return nil
 }
 func (client *RemoteRPCClient) Close() { client.link.Close() }
 func (client *RemoteRPCClient) OnEvent(receive func(c.RuntimeEventEnvelope)) func() {

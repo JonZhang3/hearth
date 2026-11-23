@@ -31,9 +31,6 @@ func (a *RemoteChatArchive) request(ctx context.Context, host, method string, in
 	if err != nil {
 		return nil, err
 	}
-	if !client.BuildCompatible() || client.Hello() == nil || !slices.Contains(client.Hello().Capabilities, "native-chat-archive") {
-		return nil, sshPromptError("REMOTE_RELAY_UPGRADE_REQUIRED", "The SSH host needs an updated Relay for Chat archives.")
-	}
 	raw, err := json.Marshal(input)
 	if err != nil {
 		return nil, err

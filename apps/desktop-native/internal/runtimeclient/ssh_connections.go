@@ -9,6 +9,9 @@ import (
 	"time"
 )
 
+// SSHInteractiveTimeout allows time for host trust, authentication and Relay deployment.
+const SSHInteractiveTimeout = 15 * time.Minute
+
 func (client *Client) ListSSHConnections(ctx context.Context) ([]c.SSHConnectionState, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -26,7 +29,7 @@ func (client *Client) ConnectSSH(ctx context.Context, id string) (*c.SSHConnecti
 	if _, err := c.ParseSSHConnectionID(data); err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, SSHInteractiveTimeout)
 	defer cancel()
 	var raw json.RawMessage
 	if err := client.Request(ctx, "sshConnection.connect", input, &raw); err != nil {

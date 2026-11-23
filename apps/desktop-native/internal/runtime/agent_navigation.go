@@ -17,6 +17,7 @@ import (
 type AgentNavigation struct {
 	mu       sync.Mutex
 	chats    *ChatService
+	events   *RuntimeEventBus
 	active   map[string]c.WorkspaceAgentSummary
 	sequence uint64
 	detach   []func()
@@ -27,7 +28,12 @@ type AgentNavigation struct {
 // NewAgentNavigation attaches before Chat accepts commands, so lifecycle
 // publications cannot race installation of the canonical navigation owner.
 func NewAgentNavigation(chats *ChatService) (*AgentNavigation, error) {
-	n := &AgentNavigation{chats: chats, active: map[string]c.WorkspaceAgentSummary{}, failures: map[string]error{}}
+	return NewHostAgentNavigation(chats, chats.events)
+}
+
+// NewHostAgentNavigation publishes snapshots and navigation deltas on the same host clock.
+func NewHostAgentNavigation(chats *ChatService, events *RuntimeEventBus) (*AgentNavigation, error) {
+	n := &AgentNavigation{chats: chats, events: events, active: map[string]c.WorkspaceAgentSummary{}, failures: map[string]error{}}
 	chats.navigationRefresh = n.refreshThread
 	chats.navigationRemove = n.removeThread
 	n.detach = append(n.detach, chats.events.On(func(e c.RuntimeEventEnvelope) {
@@ -86,7 +92,7 @@ func (n *AgentNavigation) refreshThread(id string) error {
 		var drain func()
 		if exists {
 			version := int64(0)
-			envelope, release, publishErr := n.chats.events.queue(c.RuntimeEvent{Type: "agent.navigation.changed", AgentNavigation: &c.AgentNavigationEvent{Type: "agent.navigation.changed", EventID: uuid.NewString(), CreatedAt: chatNow(), Changes: []c.AgentNavigationChange{{Operation: "invalidate", WorkspaceID: previous.WorkspaceID, Version: &version}}}})
+			envelope, release, publishErr := n.events.queue(c.RuntimeEvent{Type: "agent.navigation.changed", AgentNavigation: &c.AgentNavigationEvent{Type: "agent.navigation.changed", EventID: uuid.NewString(), CreatedAt: chatNow(), Changes: []c.AgentNavigationChange{{Operation: "invalidate", WorkspaceID: previous.WorkspaceID, Version: &version}}}})
 			if publishErr == nil {
 				n.sequence = envelope.Sequence
 				drain = release
@@ -117,7 +123,7 @@ func (n *AgentNavigation) refreshThread(id string) error {
 		}
 	}
 	change := c.AgentNavigationChange{Operation: "upsert", Summary: &summary, Active: &active}
-	envelope, drain, err := n.chats.events.queue(c.RuntimeEvent{Type: "agent.navigation.changed", AgentNavigation: &c.AgentNavigationEvent{Type: "agent.navigation.changed", EventID: uuid.NewString(), CreatedAt: chatNow(), Changes: []c.AgentNavigationChange{change}}})
+	envelope, drain, err := n.events.queue(c.RuntimeEvent{Type: "agent.navigation.changed", AgentNavigation: &c.AgentNavigationEvent{Type: "agent.navigation.changed", EventID: uuid.NewString(), CreatedAt: chatNow(), Changes: []c.AgentNavigationChange{change}}})
 	if err == nil {
 		n.sequence = envelope.Sequence
 	}
@@ -133,7 +139,7 @@ func (n *AgentNavigation) Snapshot() (c.AgentNavigationSnapshot, error) {
 	for _, failure := range n.failures {
 		return c.AgentNavigationSnapshot{}, failure
 	}
-	watermark := n.chats.events.Watermark()
+	watermark := n.events.Watermark()
 	items := make([]c.WorkspaceAgentSummary, 0, len(n.active))
 	for _, item := range n.active {
 		items = append(items, item)
@@ -169,7 +175,7 @@ func (n *AgentNavigation) ApplyRemote(event c.AgentNavigationEvent) error {
 		return nil
 	}
 	event.Changes = changes
-	envelope, drain, err := n.chats.events.queue(c.RuntimeEvent{Type: event.Type, AgentNavigation: &event})
+	envelope, drain, err := n.events.queue(c.RuntimeEvent{Type: event.Type, AgentNavigation: &event})
 	if err == nil {
 		for _, change := range event.Changes {
 			switch change.Operation {
@@ -292,7 +298,7 @@ func (n *AgentNavigation) removeThread(workspace, id string) {
 	key := "chat:" + id
 	delete(n.active, key)
 	delete(n.failures, id)
-	envelope, drain, err := n.chats.events.queue(c.RuntimeEvent{
+	envelope, drain, err := n.events.queue(c.RuntimeEvent{
 		Type: "agent.navigation.changed", AgentNavigation: &c.AgentNavigationEvent{
 			Type: "agent.navigation.changed", EventID: uuid.NewString(), CreatedAt: chatNow(),
 			Changes: []c.AgentNavigationChange{{Operation: "remove", WorkspaceID: workspace, Key: key}},

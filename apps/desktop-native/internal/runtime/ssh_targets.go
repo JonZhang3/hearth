@@ -25,7 +25,7 @@ type SSHTargetManager struct {
 	mu               sync.Mutex
 	storage          SSHTargetStorage
 	now              func() time.Time
-	identityResolver func(c.SSHTarget, *c.SSHResolvedConfig) string
+	identityResolver func(c.SSHTarget, *c.SSHResolvedConfig) (string, error)
 }
 
 func NewSSHTargetManager(storage SSHTargetStorage) *SSHTargetManager {
@@ -64,6 +64,9 @@ func (m *SSHTargetManager) Update(id string, patch c.SSHTargetUpdate) (*c.SSHTar
 	// Original synchronous read/merge/save is atomic relative to other updates.
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.updateLocked(id, patch)
+}
+func (m *SSHTargetManager) updateLocked(id string, patch c.SSHTargetUpdate) (*c.SSHTarget, error) {
 	current, err := m.Require(id)
 	if err != nil {
 		return nil, err
@@ -89,7 +92,7 @@ func (m *SSHTargetManager) Remove(id string) (bool, error) {
 
 // SetIdentityResolver installs the Runtime-only overlay after resolving the
 // actual destination; managed private-key paths never alter durable profiles.
-func (m *SSHTargetManager) SetIdentityResolver(resolve func(c.SSHTarget, *c.SSHResolvedConfig) string) {
+func (m *SSHTargetManager) SetIdentityResolver(resolve func(c.SSHTarget, *c.SSHResolvedConfig) (string, error)) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.identityResolver = resolve
@@ -108,7 +111,10 @@ func (m *SSHTargetManager) ResolveExecutionTarget(ctx context.Context, id string
 	resolve := m.identityResolver
 	m.mu.Unlock()
 	if resolve != nil {
-		execution.ManagedIdentityFile = resolve(*target, config)
+		execution.ManagedIdentityFile, err = resolve(*target, config)
+		if err != nil {
+			return SSHExecutionTarget{}, nil, err
+		}
 	}
 	return execution, config, nil
 }

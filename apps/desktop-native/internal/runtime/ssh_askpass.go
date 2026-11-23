@@ -21,6 +21,8 @@ import (
 var sshAskpassHostQuestion = regexp.MustCompile(`(?i)continue connecting[^\r\n\x{2028}\x{2029}]*yes/no`)
 var sshAskpassFingerprint = regexp.MustCompile(`SHA256:[A-Za-z0-9+/]+`)
 
+var sshFingerprintLine = regexp.MustCompile(`(?m)^([A-Za-z0-9@._+-]+) key fingerprint is:? (SHA256:[A-Za-z0-9+/]+)\.?\r?$`)
+
 func ParseSSHAskpassRequest(input []byte, token, stderr string) (SSHQuestion, error) {
 	end := bytes.IndexByte(input, 0)
 	if end < 0 || len(input) > 64*1024 {
@@ -51,6 +53,9 @@ func ParseSSHAskpassRequest(input []byte, token, stderr string) (SSHQuestion, er
 		}
 		question.Kind = "host-key"
 		question.Fingerprint = &fingerprint
+		if parts := sshFingerprintLine.FindStringSubmatch(prompt); len(parts) == 3 && parts[2] == fingerprint {
+			question.Algorithm = &parts[1]
+		}
 	} else if strings.Contains(strings.ToLower(prompt), "passphrase") {
 		question.Kind = "passphrase"
 	} else if strings.Contains(strings.ToLower(prompt), "password") {

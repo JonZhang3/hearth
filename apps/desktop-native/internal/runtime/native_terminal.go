@@ -79,6 +79,7 @@ type NativeTerminalService struct {
 	linkFiles       map[nativeTerminalFileKey]nativeTerminalFile
 	chatFileTickets map[string]chatFileTicket
 	shutdownDone    chan struct{}
+	remoteStreams   sync.Map
 }
 
 func NewNativeTerminalService(storage *SQLiteStorage, sessions *SessionSnapshotStore, retired *RetiredTerminalTabs) *NativeTerminalService {
@@ -105,6 +106,10 @@ func (s *NativeTerminalService) Handle(ctx context.Context, request c.Request) (
 	if err := json.Unmarshal(request.Params, &in); err != nil {
 		return nil, err
 	}
+	return s.handle(ctx, request, in, false)
+}
+
+func (s *NativeTerminalService) handle(ctx context.Context, request c.Request, in c.NativeTerminalRequest, relayShell bool) (any, error) {
 	if len(request.Host) == 0 {
 		switch request.Method {
 		case "nativeTerminal.inventory":
@@ -150,13 +155,13 @@ func (s *NativeTerminalService) Handle(ctx context.Context, request c.Request) (
 		if err != nil {
 			return nil, err
 		}
-		if workspace == nil {
+		if workspace == nil || relayShell && workspace.Availability != "available" {
 			return nil, errors.New("Terminal Workspace is unavailable")
 		}
 		return s.projectQueue.Run(workspace.ProjectID, func() (any, error) {
 			s.mu.Lock()
 			defer s.mu.Unlock()
-			return nil, s.attach(ctx, key, in.StreamID, in.Colors)
+			return nil, s.attach(ctx, key, in.StreamID, in.Colors, relayShell)
 		})
 	}
 	s.mu.Lock()
@@ -166,13 +171,15 @@ func (s *NativeTerminalService) Handle(ctx context.Context, request c.Request) (
 	}
 	switch request.Method {
 	case "nativeTerminal.attach":
-		return nil, s.attach(ctx, key, in.StreamID, in.Colors)
+		return nil, s.attach(ctx, key, in.StreamID, in.Colors, relayShell)
 	case "nativeTerminal.close":
 		if err := AssertLocalWorkspace(s.storage, in.WorkspaceID); err != nil {
 			return nil, err
 		}
-		if _, err := s.savedTab(key); err != nil && !s.retired.Contains(key.workspace, key.tab) {
-			return nil, err
+		if !relayShell {
+			if _, err := s.savedTab(key); err != nil && !s.retired.Contains(key.workspace, key.tab) {
+				return nil, err
+			}
 		}
 		var result c.NativeTerminalCloseResult
 		if !in.ConfirmedRunningProcess {
@@ -190,6 +197,14 @@ func (s *NativeTerminalService) Handle(ctx context.Context, request c.Request) (
 			if len(result.Processes) > 0 {
 				return result, nil
 			}
+		}
+		if relayShell {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			s.closeTabPanes(key)
+			s.retired.Record(key.workspace, key.tab)
+			return result, nil
 		}
 		return result, s.retireLocalTerminal(key)
 	}
@@ -260,7 +275,7 @@ func (s *NativeTerminalService) Handle(ctx context.Context, request c.Request) (
 	return nil, nil
 }
 
-func (s *NativeTerminalService) attach(ctx context.Context, key nativeTerminalKey, stream string, colors *c.NativeTerminalColors) error {
+func (s *NativeTerminalService) attach(ctx context.Context, key nativeTerminalKey, stream string, colors *c.NativeTerminalColors, relayShell bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -279,15 +294,28 @@ func (s *NativeTerminalService) attach(ctx context.Context, key nativeTerminalKe
 	if err := AssertLocalWorkspace(s.storage, key.workspace); err != nil {
 		return err
 	}
-	tab, err := s.savedTab(key)
-	if err != nil {
-		return err
+	var config c.TerminalPaneConfig
+	var title string
+	if relayShell {
+		for owner := range s.panes {
+			if owner.workspace == key.workspace && owner.tab == key.tab && owner.pane != key.pane {
+				return errors.New("SSH Terminal pane has changed")
+			}
+		}
+		title = "Terminal"
+		config.Target.Kind = "local"
+		config.Cwd.Kind = "workspace"
+	} else {
+		tab, err := s.savedTab(key)
+		if err != nil {
+			return err
+		}
+		index := slices.IndexFunc(tab.Panes, func(pane c.TerminalPaneConfig) bool { return pane.ID == key.pane })
+		if index < 0 {
+			return errors.New("terminal pane is no longer configured")
+		}
+		config, title = tab.Panes[index], tab.Title
 	}
-	index := slices.IndexFunc(tab.Panes, func(pane c.TerminalPaneConfig) bool { return pane.ID == key.pane })
-	if index < 0 {
-		return errors.New("terminal pane is no longer configured")
-	}
-	config := tab.Panes[index]
 	if config.Target.Kind != "local" {
 		return errors.New("pane is not configured for a local Workspace shell")
 	}
@@ -347,7 +375,7 @@ func (s *NativeTerminalService) attach(ctx context.Context, key nativeTerminalKe
 			if config.ProviderInstanceID != nil {
 				kind = "agent"
 			}
-			releaseProcess := s.resources.observeProcess(key.workspace, kind, tab.Title, func() int {
+			releaseProcess := s.resources.observeProcess(key.workspace, kind, title, func() int {
 				select {
 				case <-pane.term.Done():
 					return 0

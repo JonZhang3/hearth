@@ -2,8 +2,6 @@ package main
 
 import (
 	"context"
-	"regexp"
-	"strings"
 
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/app"
 	u "github.com/JonZhang3/hearth/apps/desktop-native/internal/ui"
@@ -18,6 +16,8 @@ type sshAuthenticationView struct {
 	promptID    string
 	value       string
 	hosts       map[string]int
+	keys        map[string][]c.SSHPasswordlessAuthorization
+	keyRevision uint64
 	connections map[string]c.SSHConnectionState
 	stop        func()
 }
@@ -26,6 +26,10 @@ func (d *desktop) mountSSHAuthentication() {
 	d.sshAuth.hosts = map[string]int{}
 	d.sshAuth.connections = map[string]c.SSHConnectionState{}
 	d.sshAuth.stop = d.client.OnSSHConnectionEvent(func(event c.SSHConnectionEvent) {
+		if event.Type == "ssh.passwordless" {
+			mygo.RunOnMain(func() { d.sshAuth.keyRevision++; d.setSSHKeys(event.Authorizations) })
+			return
+		}
 		if event.State == nil {
 			return
 		}
@@ -43,6 +47,47 @@ func (d *desktop) mountSSHAuthentication() {
 		}
 	}, func(err error, fallback string) string { return d.tr.UserError(err, fallback) })
 	d.sshAuth.controller.Mount()
+	d.refreshSSHKeys()
+	go func() {
+		if states, err := d.client.ListSSHConnections(context.Background()); err == nil {
+			mygo.RunOnMain(func() {
+				changed := false
+				for _, state := range states {
+					if _, ok := d.sshAuth.connections[state.ConnectionProfileID]; !ok {
+						d.sshAuth.connections[state.ConnectionProfileID] = state
+						changed = true
+					}
+				}
+				if changed && d.window != nil {
+					d.window.Invalidate()
+				}
+			})
+		}
+	}()
+}
+
+func (d *desktop) refreshSSHKeys() {
+	d.sshAuth.keyRevision++
+	rev := d.sshAuth.keyRevision
+	go func() {
+		var keys []c.SSHPasswordlessAuthorization
+		if err := d.client.Request(context.Background(), "sshPasswordless.list", struct{}{}, &keys); err == nil {
+			mygo.RunOnMain(func() {
+				if rev == d.sshAuth.keyRevision {
+					d.setSSHKeys(keys)
+				}
+			})
+		}
+	}()
+}
+func (d *desktop) setSSHKeys(keys []c.SSHPasswordlessAuthorization) {
+	d.sshAuth.keys = map[string][]c.SSHPasswordlessAuthorization{}
+	for _, k := range keys {
+		d.sshAuth.keys[k.ConnectionProfileID] = append(d.sshAuth.keys[k.ConnectionProfileID], k)
+	}
+	if d.window != nil {
+		d.window.Invalidate()
+	}
 }
 
 // authorizeSSH is scoped to explicit operations, independent of selected Workspace.
@@ -83,18 +128,6 @@ func (d *desktop) updateSSHAuthenticationScope() {
 	d.sshAuth.controller.SetScope(selected, d.sshAuth.hosts)
 }
 
-var sshTrustDetails = regexp.MustCompile(`(?m)^The authenticity of host '([^\r\n]+)' can't be established\.\r?\n\S+ key fingerprint is:?[ \t]+(SHA256:[A-Za-z0-9+/]+)\.?\r?$`)
-
-// The connection profile identifies the destination, while OpenSSH may be
-// asking about a jump host or a HostKeyAlias.
-func sshTrustHostLabel(prompt *c.SSHPrompt) string {
-	details := sshTrustDetails.FindStringSubmatch(prompt.Message)
-	if len(details) == 3 && prompt.Fingerprint != nil && details[2] == *prompt.Fingerprint {
-		return details[1]
-	}
-	return ""
-}
-
 func (d *desktop) sshAuthenticationDialog(ctx *n.Context) {
 	controller := d.sshAuth.controller
 	if controller == nil {
@@ -130,21 +163,16 @@ func (d *desktop) sshAuthenticationDialog(ctx *n.Context) {
 		t.DialogHeader(ctx).Children(func() { t.DialogTitle(ctx, title); t.DialogDescription(ctx, description) })
 		n.Column(ctx).Key(prompt.ID).FillWidth().Gap(16).Children(func() {
 			submitted := false
+			n.Scroll(ctx).FillWidth().MaxHeight(192).Children(func() { n.Text(ctx, prompt.Message).FillWidth().Wrap() })
 			if prompt.Kind == "host-key" {
-				host := sshTrustHostLabel(prompt)
-				if host != "" {
-					n.Text(ctx, tr.SshHost()+" "+host).FillWidth().Wrap()
-				} else {
-					n.Scroll(ctx).FillWidth().MaxHeight(192).Children(func() { n.Text(ctx, prompt.Message).FillWidth().Wrap() })
-				}
-				if prompt.Fingerprint != nil && (host != "" || !strings.Contains(prompt.Message, *prompt.Fingerprint)) {
-					n.Column(ctx).FillWidth().Gap(4).Children(func() {
-						n.Text(ctx, tr.SshHostFingerprint()).TextColor(t.Tokens.Color("muted-foreground"))
-						n.Text(ctx, *prompt.Fingerprint).Font(t.UIMonospaceFont).FontSize(t.CodeFontSize).FillWidth().Wrap()
-					})
+				if prompt.Fingerprint != nil {
+					text := *prompt.Fingerprint
+					if prompt.Algorithm != nil {
+						text = *prompt.Algorithm + "\n" + text
+					}
+					n.Text(ctx, text).Font(t.UIMonospaceFont).FontSize(t.CodeFontSize).FillWidth().Wrap()
 				}
 			} else {
-				n.Scroll(ctx).FillWidth().MaxHeight(192).Children(func() { n.Text(ctx, prompt.Message).FillWidth() })
 				label := tr.SshSecretPassword()
 				switch prompt.Kind {
 				case "passphrase":

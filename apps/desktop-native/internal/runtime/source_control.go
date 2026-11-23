@@ -55,6 +55,12 @@ func (s *SourceControlService) Handle(ctx context.Context, req c.Request) (any, 
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	if req.Method == "git.turnChanges" {
+		return s.readTurnSummaries(ctx, in)
+	}
+	if (req.Method == "git.diff" || req.Method == "git.turnDiffFiles") && in.Source.Kind == "chat-activity" {
+		return s.readTurnDiff(ctx, in)
+	}
 	root, err := s.files.root(in.WorkspaceID)
 	if err != nil {
 		return nil, err

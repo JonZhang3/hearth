@@ -136,8 +136,15 @@ type terminalStream struct {
 	onError                  func(error)
 }
 
+func terminalRequestContext(parent context.Context, method, profile string) (context.Context, context.CancelFunc) {
+	if profile != "" && (method == "attach" || method == "close") {
+		return context.WithTimeout(parent, runtimeclient.SSHInteractiveTimeout)
+	}
+	return context.WithTimeout(parent, 5*time.Second)
+}
+
 func (s *terminalStream) request(method string, input c.NativeTerminalRequest, result any) error {
-	ctx, cancel := context.WithTimeout(s.ctx, 5*time.Second)
+	ctx, cancel := terminalRequestContext(s.ctx, method, input.ConnectionProfileID)
 	defer cancel()
 	return s.client.Request(ctx, "nativeTerminal."+method, input, result)
 }
@@ -249,7 +256,7 @@ func (d *desktop) terminalWorkspaceAvailable() bool {
 			if project.HostBindings != nil {
 				for _, binding := range *project.HostBindings {
 					if binding.ID == *workspace.BindingID {
-						return binding.Host.Kind == "local"
+						return binding.Host.Kind == "local" || binding.Host.Kind == "ssh" && binding.Host.ConnectionProfileID != nil
 					}
 				}
 			}
@@ -279,13 +286,20 @@ func (d *desktop) createTerminalInGroup(instance *string, title string, cwd c.Te
 		return
 	}
 	session := d.data.Session
+	target := c.TerminalExecutionTarget{Kind: "local"}
+	if host, ok := d.chatWorkspaceHost(session.WorkspaceID); ok && host.Kind == "ssh" {
+		if host.ConnectionProfileID == nil || instance != nil || cwd.Kind != "workspace" {
+			return
+		}
+		target = c.TerminalExecutionTarget{Kind: "ssh", ConnectionProfileID: *host.ConnectionProfileID}
+	}
 	paneID := uuid.NewString()
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	tab := &c.TerminalTab{
 		WorkspaceTabBase: c.WorkspaceTabBase{ID: uuid.NewString(), Kind: "terminal", Title: title, CreatedAt: now},
 		ActivePaneID:     paneID,
 		Layout:           c.TerminalLayoutNode{Kind: "leaf", PaneID: paneID},
-		Panes:            []c.TerminalPaneConfig{{ID: paneID, ProviderInstanceID: instance, Target: c.TerminalExecutionTarget{Kind: "local"}, Cwd: cwd, CreatedAt: now}},
+		Panes:            []c.TerminalPaneConfig{{ID: paneID, ProviderInstanceID: instance, Target: target, Cwd: cwd, CreatedAt: now}},
 	}
 	d.changeWorkspaceSession(session.WorkspaceID, func(current *c.WorkspaceSession) (*c.WorkspaceSession, error) {
 		if instance == nil {
@@ -424,7 +438,7 @@ func (view *desktopTerminal) applyAppearance(theme *u.Theme) {
 func (d *desktop) attachTerminal(workspace string, tab *c.TerminalTab, view *desktopTerminal) {
 	ctx, cancel := context.WithCancel(context.Background())
 	view.cancel = cancel
-	input := c.NativeTerminalRequest{WorkspaceID: workspace, TabID: tab.ID, PaneID: tab.ActivePaneID, StreamID: uuid.NewString()}
+	input := c.NativeTerminalRequest{ConnectionProfileID: tab.Panes[0].Target.ConnectionProfileID, WorkspaceID: workspace, TabID: tab.ID, PaneID: tab.ActivePaneID, StreamID: uuid.NewString()}
 	client := d.client
 	s := &terminalStream{client: client, ctx: ctx, cancel: cancel, input: input, ready: make(chan struct{})}
 	view.stream = s
@@ -599,11 +613,15 @@ func (d *desktop) closeTerminalTab(workspaceID, id string, confirmed bool) {
 		d.closingTerminals = make(map[workspaceTabTarget]bool)
 	}
 	d.closingTerminals[target] = true
+	profile := ""
+	if tab := d.terminalTab(workspaceID, id); len(tab.Panes) == 1 {
+		profile = tab.Panes[0].Target.ConnectionProfileID
+	}
 	var result c.NativeTerminalCloseResult
 	d.enqueueWorkspaceOperation(workspaceID, func(ctx context.Context) (*c.WorkspaceSession, error) {
-		requestCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		requestCtx, cancel := terminalRequestContext(ctx, "close", profile)
 		defer cancel()
-		err := d.client.Request(requestCtx, "nativeTerminal.close", c.NativeTerminalRequest{WorkspaceID: workspaceID, TabID: id, ConfirmedRunningProcess: confirmed}, &result)
+		err := d.client.Request(requestCtx, "nativeTerminal.close", c.NativeTerminalRequest{ConnectionProfileID: profile, WorkspaceID: workspaceID, TabID: id, ConfirmedRunningProcess: confirmed}, &result)
 		return nil, err
 	}, func(err error) {
 		delete(d.closingTerminals, target)

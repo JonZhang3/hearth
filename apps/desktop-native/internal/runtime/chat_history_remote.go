@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"slices"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
 )
@@ -27,9 +26,6 @@ func (a *RemoteChatArchive) requestHistory(ctx context.Context, owner archiveOwn
 	client, err := a.relay(ctx, owner.host)
 	if err != nil {
 		return nil, err
-	}
-	if !client.BuildCompatible() || client.Hello() == nil || !slices.Contains(client.Hello().Capabilities, "native-chat-history") {
-		return nil, sshPromptError("REMOTE_RELAY_UPGRADE_REQUIRED", "The SSH host needs an updated Relay for Chat history.")
 	}
 	value, err := client.Request(ctx, method, params, RemoteRPCOptions{})
 	if err != nil {

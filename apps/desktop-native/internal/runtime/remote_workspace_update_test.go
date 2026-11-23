@@ -167,9 +167,19 @@ func TestRemoteProjectAddRetainsIdentityAndScansOnOwningHost(t *testing.T) {
 	}
 	defer func() { _ = receipts.Close() }()
 	hello := relayTestHello()
-	hello.Capabilities = append(hello.Capabilities, "native-workspace-management")
+	hello.Capabilities = append(hello.Capabilities, "native-agent-navigation")
+	snapshotStarted := make(chan struct{})
+	snapshotReply := make(chan c.AgentNavigationSnapshot, 1)
 	server, err := NewRemoteRelayServer(hello, receipts, func(ctx context.Context, request c.Request) (any, error) {
 		switch request.Method {
+		case "workspaceSession.agentSnapshot":
+			close(snapshotStarted)
+			select {
+			case reply := <-snapshotReply:
+				return reply, nil
+			case <-t.Context().Done():
+				return nil, t.Context().Err()
+			}
 		case "project.directory.resolve":
 			path, err := c.ParseProjectDirectoryInput(request.Params)
 			if err != nil {
@@ -192,6 +202,12 @@ func TestRemoteProjectAddRetainsIdentityAndScansOnOwningHost(t *testing.T) {
 			return remoteScripts.Handle(ctx, request)
 		case "workspace.createOptions", "workspace.references.search", "workspace.create":
 			return adder.HandleWorkspaceCreation(ctx, request, remoteQueue)
+		case "workspace.remove.inspect":
+			var input c.WorkspaceRemoveInput
+			if err := json.Unmarshal(request.Params, &input); err != nil {
+				return nil, err
+			}
+			return adder.InspectWorkspaceRemoval(ctx, input.WorkspaceID, remoteSessions, remoteResources)
 		case "workspace.detach.inspect":
 			var input c.WorkspaceRemoveInput
 			if err := json.Unmarshal(request.Params, &input); err != nil {
@@ -336,12 +352,14 @@ func TestRemoteProjectAddRetainsIdentityAndScansOnOwningHost(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer navigation.Close()
-	hosts := &NativeRemoteHosts{storage: desktop, navigation: navigation}
+	attachment := &nativeHostAttachment{}
+	hosts := &NativeRemoteHosts{storage: desktop, navigation: navigation, attachments: map[string]*nativeHostAttachment{target.ID: attachment}}
+	bindings.forgetAgents = hosts.forgetWorkspaceAgents
 	active, seq, tab := true, int64(1), "remote-tab"
 	now := chatNow()
 	event := c.AgentNavigationEvent{Type: "agent.navigation.changed", EventID: uuid.NewString(), CreatedAt: now, Changes: []c.AgentNavigationChange{{
 		Operation: "upsert", Active: &active, Summary: &c.WorkspaceAgentSummary{
-			Kind: "terminal", WorkspaceID: created.ID, TabID: &tab, PaneID: "remote-pane",
+			Kind: "terminal", ExecutionLive: &active, WorkspaceID: created.ID, TabID: &tab, PaneID: "remote-pane",
 			Title: "Remote Terminal", Activity: "working", CreatedAt: now, UpdatedAt: now, StatusSequence: &seq,
 		},
 	}}}
@@ -357,6 +375,34 @@ func TestRemoteProjectAddRetainsIdentityAndScansOnOwningHost(t *testing.T) {
 	if snapshot, err := navigation.Snapshot(); err != nil || len(snapshot.Items) != 1 || snapshot.Items[0].WorkspaceID != created.ID {
 		t.Fatal("snapshot lost the Relay's active row", snapshot, err)
 	}
+	hosts.unconfirmHostAgents(target.ID)
+	if snapshot, err := navigation.Snapshot(); err != nil || len(snapshot.Items) != 1 || snapshot.Items[0].ExecutionLive == nil || *snapshot.Items[0].ExecutionLive {
+		t.Fatal("offline Agent retained live execution ownership", snapshot, err)
+	}
+	// A late snapshot must not resurrect a stopped Agent, even when its tab
+	// still exists in the host's persisted session.
+	refreshed := make(chan error, 1)
+	go func() { refreshed <- hosts.refreshAgentNavigation(t.Context(), target.ID, attachment, client) }()
+	select {
+	case <-snapshotStarted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("host never received navigation snapshot request")
+	}
+	item := *event.Changes[0].Summary
+	removed := c.AgentNavigationEvent{Type: event.Type, EventID: uuid.NewString(), CreatedAt: now, Changes: []c.AgentNavigationChange{{Operation: "remove", WorkspaceID: created.ID, Key: item.Key()}}}
+	if err := hosts.receiveAgentEvent(target.ID, attachment, c.RuntimeEventEnvelope{Sequence: 12, Event: c.RuntimeEvent{AgentNavigation: &removed}}); err != nil {
+		t.Fatal(err)
+	}
+	snapshotReply <- c.AgentNavigationSnapshot{RuntimeInstanceID: hello.Incarnation, Sequence: 11, Items: []c.WorkspaceAgentSummary{item}}
+	if err := <-refreshed; err != nil {
+		t.Fatal(err)
+	}
+	if snapshot, err := navigation.Snapshot(); err != nil || len(snapshot.Items) != 0 {
+		t.Fatal("late snapshot resurrected a stopped Agent", snapshot, err)
+	}
+	if err := hosts.receiveAgentEvent(target.ID, attachment, c.RuntimeEventEnvelope{Sequence: 13, Event: c.RuntimeEvent{AgentNavigation: &event}}); err != nil {
+		t.Fatal(err)
+	}
 	release := remoteResources.RegisterExecution(created.ID, "test-terminal", "terminal")
 	if _, err := bindings.HandleWorkspaceDetach(t.Context(), created.ID, true); err == nil {
 		t.Fatal("detach did not protect the live remote terminal")
@@ -365,7 +411,6 @@ func TestRemoteProjectAddRetainsIdentityAndScansOnOwningHost(t *testing.T) {
 	if _, err := bindings.HandleWorkspaceDetach(t.Context(), created.ID, true); err != nil {
 		t.Fatal(err)
 	}
-	navigation.ForgetWorkspace(created.ID)
 	if snapshot, err := navigation.Snapshot(); err != nil || len(snapshot.Items) != 0 {
 		t.Fatal("a detached Workspace retained an active row", snapshot, err)
 	}
@@ -381,4 +426,26 @@ func TestRemoteProjectAddRetainsIdentityAndScansOnOwningHost(t *testing.T) {
 	if restored, err := desktop.GetWorkspace(created.ID); err != nil || restored != nil {
 		t.Fatal("sync resurrected a detached Workspace", err)
 	}
+	item.WorkspaceID = linkedWorkspace.ID
+	event.Changes[0].Summary = &item
+	if err := hosts.projectAgentEvent(target.ID, &event); err != nil {
+		t.Fatal(err)
+	}
+	remoteResources.SetAgentActivity(item.WorkspaceID, item.Key(), "working")
+	_, err = bindings.UnbindProject(t.Context(), create.BindingID)
+	requireSSHCode(t, err, "PROJECT_HOST_REMOVE_BLOCKED")
+	if snapshot, err := navigation.Snapshot(); err != nil || len(snapshot.Items) != 1 {
+		t.Fatal("blocked unbind discarded the Agent", snapshot, err)
+	}
+	remoteResources.SetAgentActivity(item.WorkspaceID, item.Key(), "idle")
+	if _, err := bindings.UnbindProject(t.Context(), create.BindingID); err != nil {
+		t.Fatal(err)
+	}
+	if snapshot, err := navigation.Snapshot(); err != nil || len(snapshot.Items) != 0 {
+		t.Fatal("unbound host retained a sidebar Agent", snapshot, err)
+	}
+	if _, err := os.Stat(linked); err != nil {
+		t.Fatal("unbinding removed the checkout", err)
+	}
+
 }

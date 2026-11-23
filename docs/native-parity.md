@@ -527,3 +527,110 @@ macOS 上的两个工作台各用独立数据目录。在「设置 → 智能体
 - <a id="second-review-regressions"></a>[第二轮审查回归](native-parity-archive.md#second-review-regressions)
 - <a id="native-review-live-acceptance"></a>[真实窗口复验](native-parity-archive.md#native-review-live-acceptance)
 - <a id="native-preview-markdown-discovery-regressions"></a>[图片取消、Markdown 与命令发现回归](native-parity-archive.md#native-preview-markdown-discovery-regressions)
+
+<a id="ssh-workspace-audit-20261123"></a>
+### H · SSH 与远端 Workspace 复核（2026-11-23）
+
+对照 Electron 的 `features/settings/ssh-settings.tsx`、`ssh-provider-settings.tsx`、`features/projects/remote-project-form.tsx` 与 `project-ssh-dialog.tsx`，逐项追踪当前 Native 的桌面、Runtime 和 Relay 入口。
+
+| 编号 | 已有证据和仍缺的生产路径 |
+| --- | --- |
+| H-01、H-02 | `project_add_ssh.go` 支持新增和选择主机。`ssh_auth.go` 处理指纹、密码、密钥口令、交互挑战及取消。`cmd/hearth-runtime/requests.go` 接入目标新增／列表、连接列表／断开以及认证问答。配置发现、选择导入、更新和删除有独立服务；桌面仍缺原版的主机管理和连接操作页。 |
+| H-03、H-07 | 免密授权在 Native 可见事件类型和删除前的保护接口，未找到部署、验证或撤销授权的生产操作。原版主机设置包含端口转发管理，Native 未找到对应服务、窗口操作或 Browser 转发入口。 |
+| H-04 | `native_relay_installer.go` 按构建标识部署并比较版本，`remote_relay_link.go` 处理握手、心跳与失联。Relay 声明能力；`sshRelay.stopIfIdle` 出现在请求分类中，生产 Relay 未提供对应处理。尚缺完整能力降级、升级和断线后业务恢复证据。 |
+| H-05 | 已有真实 SSH 的新增、克隆、绑定、同步、解绑和移除保护记录，见迁移清单 P-01、P-10、P-11。原版表单可枚举远端目录、向上导航并选取，Native 的 `projectAddSSHForm` 提供路径输入，Relay 的目录解析并未补齐这个交互。 |
+| H-06 | 生产 Relay 路由文件、Git 和脚本发现。F-05-AC-02 已记录远端文件拒写和恢复重试。脚本发现不能证明远端命令已执行。SSH Terminal 见 T-09，SSH Chat 发送与恢复见 R-01-AC-03。 |
+| H-08 | [Provider Host 实测](#provider-host-20261122)覆盖远端实例、账号列表、模型持久化、离线重试和拒绝本地代跑。当前生产 Relay 提供 Provider 和账号读取，Native 缺 Electron 的 Host 配置修改、账号登录提示、登录输入和进度入口。 |
+
+本轮运行了以下定向 Go 检查，54 个顶层测试通过，无跳过。涵盖 SSH 配置导入、主机信任、提示取消、连接所有权、Relay 握手与失联、远端项目／文件及 Provider 读取归属。回环 SSH 与双端窗口结果引用既有记录，本轮未启动桌面或连接外部主机。
+
+```sh
+HEARTH_RUN_NATIVE_RUNTIME_TESTS=1 go test -count=1 \
+  ./apps/desktop-native/internal/{app,runtime,runtimeclient} ./apps/desktop-native/cmd/hearth \
+  -run 'Test(SSH|OpenSSH|RemoteRelay|RemoteFileFlows|NativeRemoteService|.*RemoteProject|.*RemoteProvider|.*SSHWorkspace)'
+```
+
+<a id="ssh-host-live-20261123"></a>
+
+### H — SSH 主机双端实机（2026-11-23，macOS arm64）
+
+Electron 和 MyGo Native 工作台使用独立数据目录、测试 SSH 身份和回环 SSH 服务。两个工作台分别部署了自己的 Relay。测试从产品设置和添加项目窗口发起。
+
+| 编号 | 实际操作和结果 |
+| --- | --- |
+| H-01、H-02 | 新增手动主机、改名、移除；提交空表单，两端均给出名称、地址、用户名及端口的校验提示。点击导入后两端均显示测试 config 别名。通过手动主机连接，取消信任后重新连接，在两端核对相同指纹、信任并断开。导入的测试别名来自隔离 HOME，系统 OpenSSH 没有通过该别名连接成功。 |
+| H-04 | 隔离 Native Relay 回报 buildId、incarnation、阻断项和活动请求数。空闲时响应停止后关闭通道。启动带不同构建标识、支持生命周期协议的旧服务，随后从 Native 工作台进入主机 Provider；旧 PID 退出，新服务使用打包的 buildId，原先修改的远端配置仍可读取。定向 race 测试重复 10 次，覆盖有脏草稿时拒绝退役、仍可服务、清除阻断后拒绝新请求。 |
+| H-05 | 两端选取同一 SSH 主机，浏览到 demo-parent/demo-child，返回上级、再次进入并选择。两端均对非 Git 目录要求确认，随后在工作台打开该目录。Native 的来源选择改为与 Electron 相同的三个纵向选项，并复验了浏览与选择。 |
+| H-07 | 两端弹窗各建立到同一个 HTTP 服务的端口转发。通过两个分配的本地端口分别读取到同一正文 `forward-pass`，在弹窗移除后两个端口均拒绝连接。再次建立后，Native 断开 SSH 即停止监听。远端 Workspace Browser 页面加载未通过双端验收。 |
+| H-08 | 两端均显示 Codex、Claude Code、OpenCode、Pi，以及各自可用的账号操作或 Terminal 认证提示。两个隔离的远端配置分别修改 Codex 可执行路径，重新读取均显示新值。远端测试 CLI 发出验证码提示，两个工作台均从掩码输入提交，测试目录收到两次输入标记。CLI 返回失败后可再试；再次启动后两端均取消并恢复操作。未使用真实第三方账号完成登录。 |
+
+在相同的 1728 × 1003 逻辑视口对照了 Provider 弹窗，Native 已按原版采用 640 宽度上限和 60% 视口高度的滚动区。专用免密密钥的管理按钮和表单选项仍缺；认证弹窗、窄窗、键盘交互及各状态尚未全部验收。H-03、H-04 和 H-06 的生命周期缺口继续保留于清单。
+
+<a id="ssh-profile-live-20261123"></a>
+
+### H-01 · 主机资料与项目入口（2026-11-23，macOS arm64）
+
+两端使用独立的本地数据目录，测试只修改隔离配置。设置和添加项目共用主机资料弹窗。两端均验证了从项目选择器新增、空表单报错、取消返回、保存后自动选中新主机，以及从主机列表取消删除、确认删除和回到空列表。在克隆表单填入 Git URL 后打开并取消新增主机，两端均保留原主机和未提交的 URL。导入 SSH config 后，主机编辑弹窗只允许改名；地址、用户名、端口及密钥路径由配置提供。已在 1728 × 1003 逻辑视口对照断开状态的主机列表。
+
+Native 保留两处交互改进。Electron 重导入会把手动改过的显示名称恢复为别名，Native 刷新连接配置并保留显示名称和原主机 ID。手动配置删除密钥路径并保存后，已从隔离数据库确认身份文件字段被移除。配置发现、Include 和系统 OpenSSH 解析另有定向 Go 检查。免密管理入口、授权状态和复选框仍依赖 H-03。
+
+<a id="ssh-auth-key-live-20261123"></a>
+
+### H-02、H-03 · SSH 认证与免密授权（2026-11-23，macOS arm64）
+
+通过 Electron 和重新编译的 Native 设置窗口操作独立数据目录中的主机资料。三个回环 SSH 服务分别用于密码／加密私钥、交互挑战和变更目的地。直接读取两个测试账户的 `authorized_keys` 核对远端副作用。生产入口为 Electron 的 `ssh-settings.tsx`、`ssh-passwordless-manager.ts` 和 Native 的 `settings_ssh.go`、`ssh_auth.go`、`ssh_profile.go`、Runtime 的 `ssh_passwordless*.go`。
+
+| 验收条件 | 双端实机结果 |
+| --- | --- |
+| H-02-AC-01 主机信任和连接状态 | 弹窗展示主机提示、算法、相同的 SHA256 指纹及取消／信任操作。两端均实际显示连接中、已连接及断开。Native 使用系统 OpenSSH 的提示原文，保留别名、跳板主机和额外信任说明。 |
+| H-02-AC-02 凭据、取消和重试 | 错误密码后可以输入正确密码连接。Native 在同一 SSH 进程再次询问时接受更正。加密私钥口令和 keyboard-interactive 验证码都通过各自带掩码的输入框完成。Native 的独立 OpenSSH 通道可再次要求验证码；验证码不缓存。 |
+| H-03-AC-01 配置和定向验证 | 两端从主机管理弹窗安装不同的 Ed25519 公钥，显示授权状态和指纹。让目标继续接受密码但拒绝公钥，二者均显示配置失败、保留远端可能已有公钥的警告。恢复公钥认证后可以重试成功。 |
+| H-03-AC-02 阶段、取消与停用 | 在认证阶段暂停回环服务，从两端的免密弹窗点击取消，操作退出，远端没有新增公钥；恢复服务后重新保存成功。取消勾选并保存时均显示专用密钥已停用，远端仍保留原行。 |
+| H-03-AC-03 撤销和清理失败 | 两端分别撤销时只移除自己的公钥。改变已安装公钥的归属标记后，撤销失败，其他公钥和被改动的行均保留。恢复原标记后重试成功，本地私钥也已删除。 |
+| H-03-AC-04 同一资料变更目的地 | 保留原主机授权，将端口改到第二个 SSH 服务并保存。两端管理页分别显示旧目的地和新目的地的指纹、状态和操作。撤销旧目的地的授权后，第二个远端文件中的两行均保留。 |
+
+源代码和定向 Go 测试另覆盖 Runtime 在安装后被中断时恢复公钥、原路径和未完成状态，以及拒绝使用其他授权 ID 撤销。Native 还实测了本地专用私钥缺失时连接失败，随后用密码重新认证并撤销原公钥。定向测试确认重试从私钥派生公钥，损坏的公钥副本无法改变授权归属。免密管理弹窗和密钥口令弹窗均对照了真实窗口截图。以上远端均为 macOS 测试账户，Windows OpenSSH 的两类 ACL 及 ProxyJump 多跳链路没有实机验收。
+
+<a id="ssh-alias-live-20261123"></a>
+
+### H-01 · 导入别名后连接（2026-11-23，macOS arm64）
+
+两端从各自的设置页点击「导入 SSH config」，随后从新出现的别名行连接、断开。随机别名指向回环地址的非默认端口，配置指定独立用户名、测试私钥和已固定的主机公钥。服务端只接受该用户和测试公钥。Electron 和 Native 均先显示「已连接」，断开后显示「已断开」。分开操作两端时，服务端分别记录到认证成功和远端探测命令。
+
+上次隔离测试中，应用从临时 HOME 导入配置，系统 OpenSSH 却从登录账户读取配置。本次在两处提供同一个仅匹配测试别名的配置段，用系统 `ssh -G` 核对用户名、地址和端口后再操作窗口。结束后已移除临时配置段，逐字节确认登录账户的配置恢复原状，并关闭两端测试实例及回环 SSH 服务。
+
+<a id="ssh-relay-live-20261123"></a>
+
+### H-04 · Relay 能力、断线与升级（2026-11-23，macOS arm64）
+
+| 场景 | 观察结果 |
+| --- | --- |
+| 繁忙旧构建 | 从 Electron 和 Native 的 SSH 主机设置连接同一个回环 SSH 测试账户。两个独立数据目录各有一份未保存的文件草稿；此时打开主机 Provider 得到等待升级，两个旧进程仍存活。清除测试草稿后，两端无需手动重连即启动打包版本；再次打开 Provider 均读回原来保存的远端可执行文件路径。Native 最终包再次走通该流程。 |
+| 在途请求断线 | 从两个实际窗口点击 Provider 刷新，在回复前切断各自的 Relay 通道。两个窗口均提示「暂时无法确认操作结果，请先检查是否已完成，再决定是否重试」。手动刷新后两端均读回远端配置。另用 Native 真实 TCP 服务和 SQLite 回执库验证：断开发起项目添加的通道后，第二条通道仍能看见活动请求并拒绝退役；原操作完成后以相同 ID 取回已添加的项目。 |
+| 空闲与显式停止 | 双端设置页断开后均显示「已断开」。分别重新附着两个服务，读取到原构建的状态，调用 `sshRelay.stop` 得到成功响应，随后两个通道都收到 EOF。自动退役仅针对待升级的旧构建，当前构建可以跨客户端断开继续工作。 |
+| 能力降级 | Native 请求在发送前检查握手中的方法族和 Git 细分能力。协议测试覆盖能力缺失、脚本发现的升级提示、旧构建阻断新操作，以及从旧服务读取文件并按磁盘基线保存草稿。Terminal／Chat 在 H-06 下尚待迁移的业务继续单独验收。 |
+
+窗口验收使用隔离配置与回环 SSH。脏草稿由测试夹具准备和清除；条件保存另由文件路由集成测试验证。Electron 的 Relay 安装与生命周期测试共 23 项通过。
+
+<a id="ssh-binding-agents-20261123"></a>
+
+### H-05／P-10 · SSH 仓库绑定与 Agent 导航（2026-11-23，macOS arm64）
+
+- 两个完整工作台各用隔离数据目录，从「项目操作 → SSH 仓库」绑定回环 SSH 主机上的同一 Git 路径。两端的远端数据库各预置一个有消息、有打开标签的空闲 Chat，桌面有一个独立的本地 Chat。绑定后查看远端 Workspace，两个窗口均显示远端标题；Native 在绑定前已发生的导航事件也能从 Relay 快照恢复。
+- 两端从绑定行刷新并解绑。选中的远端 Workspace、远端 Chat 入口和标签从工作台消失，本地 Chat 仍在，桌面库只剩本地 Workspace，远端 checkout 仍可读。Native 解绑后弹窗中的绑定行也随即移除。
+- Electron 另从远端 Workspace 的「创建资源 → Codex」打开 Provider Terminal，解绑得到 `PROJECT_HOST_REMOVE_BLOCKED`。关闭终端后再次解绑，桌面绑定记录被移除。使用的是隔离测试配置，未向模型发送消息。
+- Native 的 Relay 与桌面 Runtime 测试覆盖按主机筛选、快照读取期间收到较新的移除事件、断线后取消存活标记、运行中阻止解绑以及成功解绑后清理导航。测试中的运行状态由资源管理器登记。双端窗口实测的 Chat 为已有空闲会话，Native 从 SSH Workspace 启动实际 Agent 到结束的验证仍依赖 H-06。
+
+<a id="ssh-shell-20261123"></a>
+
+### H-06／T-09 · 普通 SSH Terminal（2026-11-23）
+
+在 macOS 上分别启动 Electron 和 Native，使用隔离数据目录、同一回环 SSH 仓库和各自的 Relay，从远端 Workspace 的“新终端”进入。
+
+| 场景 | Electron | Native |
+| --- | --- | --- |
+| 执行位置与交互 | 在终端输入命令，记录的 cwd 为远端 checkout，HOME 为 SSH 测试账号目录，stdin 为 PTY。 | 相同的 cwd 和 HOME，独立 PTY。键盘输入到达前台程序，粘贴执行 `echo H06-keyboard` 后在窗口中读回输出。 |
+| 断开与恢复 | 中断当前 Relay 的 SSH 桥接进程，原 Shell 保留；恢复输入后再次记录的 Shell PID 为 54279。 | 切断当前 SSH 通道后窗口显示连接中断。点击“重试”恢复原终端，Shell PID 55661 及前台 sleep PID 55666 均保留。 |
+| 关闭归属 | 有前台命令时提示“停止正在运行的命令？”，确认后 Shell 和 sleep 均退出。 | 同一关闭提示。取消时两个 PID 继续运行，确认后两个 PID 均消失。 |
+
+Native 由 Relay 持有 MyGo PTY 和终端屏幕，桌面按保存的 Workspace／主机／Pane 重新附加。带真实 PTY 的回归验证重新附加后 Shell 变量和 PID 保留，并拒绝旧输入流。Linux、Windows 远端没有实机验证。已保存项目脚本、Provider Terminal 和 SSH Chat 另行跟踪。

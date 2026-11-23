@@ -7,9 +7,12 @@ import (
 	"errors"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/google/uuid"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"time"
 )
@@ -324,4 +327,54 @@ func projectGit(ctx context.Context, limit int, noninteractive bool, args ...str
 		err = &projectGitFailure{cause: err, stderr: stderr.String()}
 	}
 	return out.String(), err
+}
+
+// ListDirectories resolves symlinked folders on the owning host and bounds the
+// result before returning it to the project picker.
+func (p *ProjectAdder) ListDirectories(ctx context.Context, path string) (*c.ProjectDirectoryListing, error) {
+	dir, err := p.directory(path)
+	if err != nil {
+		return nil, err
+	}
+	f, err := os.Open(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	listing := c.ProjectDirectoryListing{Path: dir, PathFlavor: "posix", Entries: []c.ProjectDirectoryEntry{}}
+	if runtime.GOOS == "windows" {
+		listing.PathFlavor = "win32"
+	}
+	if parent := filepath.Dir(dir); parent != dir {
+		listing.ParentPath = &parent
+	}
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		entries, err := f.ReadDir(256)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		for _, entry := range entries {
+			child := filepath.Join(dir, entry.Name())
+			isDir := entry.IsDir()
+			if entry.Type()&os.ModeSymlink != 0 {
+				info, err := os.Stat(child)
+				isDir = err == nil && info.IsDir()
+			}
+			if !isDir {
+				continue
+			}
+			if len(listing.Entries) >= 10000 {
+				return nil, &c.RuntimeError{Code: "DIRECTORY_TOO_LARGE", Message: "Enter a more specific folder."}
+			}
+			listing.Entries = append(listing.Entries, c.ProjectDirectoryEntry{Name: entry.Name(), Path: child})
+		}
+	}
+	slices.SortFunc(listing.Entries, func(a, b c.ProjectDirectoryEntry) int { return strings.Compare(a.Name, b.Name) })
+	return &listing, nil
 }

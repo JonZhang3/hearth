@@ -83,7 +83,7 @@
 | G — Source Control | 0 | 0 | 10 | Source Control 产品模块未实现。 |
 | T — Terminal | 0 | 0 | 9 | 交互 PTY／Terminal 产品模块未实现。 |
 | B — Browser 与标注 | 0 | 0 | 17 | Browser 标签与标注产品模块未实现。 |
-| H — SSH | 0 | 6 | 2 | SSH 认证和 relay／项目绑定局部已验证；其他远端业务未接通。 |
+| H — SSH | 3 | 5 | 0 | 主机管理、目录浏览、端口转发和远端 Provider 配置已有双端实测，剩余范围见 H 清单。 |
 | X — 命令／GitHub／模拟器／资源 | 0 | 4 | 9 | 只接命令发现／创建；执行、GitHub、模拟器与资源 UI 未接通。 |
 | A — 设置／搜索／扩展 | 0 | 14 | 8 | 设置入口、通用／外观／通知偏好和设置局部搜索已接入；完整导航、全局搜索、扩展及通知的整体验收仍未齐。 |
 | L — 生命周期与发布 | 0 | 10 | 3 | 启动／退出／恢复有基础；正式平台生命周期、更新发布未齐。 |
@@ -150,11 +150,10 @@
 
 | 字段 | 当前工作 |
 | --- | --- |
-| 本次请求 | 对齐 V — Provider 与账号，在 macOS 启动 Electron 与 Native 并核验未完成项。 |
-| 当前编号 | V-12，2026-11-22 验收 Terminal 钩子的离线积压与恢复。 |
-| 当前结果 | macOS 两端工作台已验证同一 pane 的积压恢复与实时状态接续。Windows 命令钩子已接 PowerShell，Windows／WSL 实机仍待验。 |
-| 依赖 | V-08 仅做隔离兑换。V-10 跨机执行与恢复依赖暂缓的 R-01-AC-03；V-12 缺 Windows／WSL 测试机。 |
-| 验收记录 | [Terminal 钩子积压恢复](native-parity.md#agent-hook-replay-20261122)、[SSH Provider 归属](native-parity.md#provider-host-20261122)、[隔离兑换](native-parity.md#codex-reset-isolated-20261122)、[模型拖拽排序](native-parity.md#provider-model-drag-20261122)、[OpenCode 专项实机验收](native-parity.md#opencode-live-20261122)、[Provider 双端验收](native-parity.md#provider-live-20261122)；上轮见 [Composer](native-parity.md#composer-alignment-20261120)。 |
+| 本次请求 | 对齐 H — SSH 与远端 Workspace，包括生产 UI 和 macOS 双端实机验收。 |
+| 当前编号 | H-01、H-02、H-04 已完成。H-03、H-05～H-08 部分对齐。本轮已验收 H-05／P-10 的绑定、刷新及解绑时远端会话投影；Native 实际运行中的远端 Agent 仍依赖 H-06。 |
+| 未完成 | Windows 远端授权文件及多跳路由的实机验收、远端 Terminal／Chat、Browser 的 SSH 代理、真实 Provider 登录及剩余 UI 差异。 |
+| 验收记录 | [SSH 双端实机](native-parity.md#ssh-host-live-20261123)；上轮见 [Terminal 钩子积压恢复](native-parity.md#agent-hook-replay-20261122)。 |
 
 
 
@@ -197,7 +196,8 @@
   - **历史验证证据（非验收勾选）**：原应用使用同一隔离 Git 源完成远端克隆、激活及解绑；核对两端 checkout 文件均保留。
   - **历史验证证据（非验收勾选）**：选中远端 Workspace 后解绑：两端移除远端侧栏项和标签栏，回到“添加项目”空状态；修正 native 误跳到独立 Chat。
   - [x] Native 主窗口通过真实 SSH 验证绑定后的命令发现、同步、解绑后的命令列表和持久化，远端 checkout 保留。
-  - [ ] SSH Workspace 内真实运行的 Agent 随绑定和同步更新，解绑后从侧栏移除并清理历史入口。依赖对应的 SSH Chat／Provider Terminal 启动链路。
+  - [x] 双端从项目菜单绑定含已有 Chat 的 SSH 仓库，刷新后可查看对应会话，解绑后移除远端入口并保留本地 Chat 和远端 checkout。Native 还覆盖快照与较新停止事件交错、断线撤销执行存活状态。[双端记录](native-parity.md#ssh-binding-agents-20261123)。
+  - [ ] 从 Native SSH Workspace 启动真实 Agent，验证运行中刷新、阻止解绑、结束后解绑。Electron 的远端 Codex Terminal 已实测，Native 已通过 Runtime 解绑保护测试；生产启动入口依赖 H-06。
 - [x] P-11 **完成** — 移除项目 → 检查脏草稿／运行中资源／SSH 绑定 → 确认、拒绝、清理状态；保留原磁盘文件语义。
   - 已有 Native 确认、取消与重启证据；真实 PTY、活动 Agent 与脏草稿拦截、真实 SSH 移除保留 checkout 见[项目管理验收](native-parity.md#native-project-management-completion)。
 - [x] P-12 **完成** — 项目刷新／同步、不可用路径和自动图标读取；错误不能伪装为成功或清空已有项目。
@@ -346,7 +346,7 @@ O 系列验收包含 V-08、X-08／X-09 对应服务；服务完成不自动勾�
 - [ ] R-02 **本地已验收，SSH 暂缓** — 新 Terminal → 真实 PTY、正确 cwd／执行主机、可输入输出、标签状态、关闭检查及会话恢复。
   - [x] R-02-AC-01：本地 Shell 和四种 Provider 接入真实 PTY；已验证 cwd、输入输出、失败重试、Workspace 切换后的同一 PTY，以及运行中取消／确认关闭。沿用 Ghostty 与 Runtime 的实现。
   - [x] R-02-AC-02：实际 Codex、Claude Code、OpenCode、Pi TUI 在签名 Native 主窗口创建会话并重启恢复；逐个读取原问答，持久化标签、会话和账号标识一致。
-  - [ ] R-02-AC-03（暂缓）：SSH Terminal 按 T-09 实施。
+  - [ ] R-02-AC-03：普通 SSH Shell 已按 T-09 验收；远端 Provider Terminal 启动仍待 H-06。
 - [ ] R-03 **本地已验收，SSH 暂缓** — 新 Browser → 原生 Browser 标签、地址导航和实际网页、正确配置档、历史／恢复和释放。
   - [x] R-03-AC-01：CEF 加载真实网页，切换保留页面；默认和 Workspace 配置档、最近访问、保存 URL 后重启恢复及关闭选中相邻项已实测。
   - [x] R-03-AC-02：隐私配置档按标签隔离，在隔离 Native 主窗口验证与默认档不共享站点存储、两个隐私标签互不共享、重启恢复 URL 但站点存储清空、关闭后回退到相邻标签。
@@ -632,8 +632,8 @@ O 系列验收包含 V-08、X-08／X-09 对应服务；服务完成不自动勾�
   - [x] T-08-AC-01 — macOS 本地空闲 Shell 直接关闭；前台任务需确认，取消保留进程，确认停止后移除标签。
   - [x] T-08-AC-02 — Native 窗口验证批量终止可取消或确认，Runtime 验证清屏、终止后清理和拒绝过期保存。
   - [x] T-08-AC-03 — 正式 Native 验证取消退出保留草稿及进程，保存后写盘。签名包有活动 CEF 页面及两路 PTY 时以 0 退出，Runtime、Shell 和任务均结束，标签可恢复。Runtime 超时重试等待同一批 PTY。
-- [ ] T-09 **未实现** — SSH Terminal 在正确远端执行，连接丢失／恢复和关闭语义与原应用对应。
-  - 创建入口与 Terminal Runtime 均限制为本地。SSH 已迁移的 Files／Git 不能提供远端 PTY、重连或终止。
+- [x] T-09 **已对齐（普通 Shell）** — SSH Terminal 在正确远端执行，连接丢失／恢复和关闭语义与原应用对应。
+  - 两端从 SSH Workspace 新建普通终端，验证远端 checkout、交互输入、通道断开后恢复同一 Shell，以及关闭正在运行的命令。验证环境为 macOS 回环 SSH。见[实机记录](native-parity.md#ssh-shell-20261123)。
 
 证据见 [Terminal 核心审计](native-parity.md#native-terminal-core-audit)。
 
@@ -683,22 +683,44 @@ O 系列验收包含 V-08、X-08／X-09 对应服务；服务完成不自动勾�
 
 原实现：`features/settings/ssh*.tsx`、`features/projects/remote-project-form.tsx`、`project-ssh-dialog.tsx`；契约：`ssh.ts`、`remote-relay.ts`、`execution-host.ts`。
 
-- [ ] H-01 **部分对齐** — 主机新增／编辑／删除、SSH config 主机发现／导入、配置解析和校验。
-  - 2026-11-09 核查：仅底层／局部：SSH 配置解析、发现／import 与 target service 存在；项目绑定表单可填写目标，完整设置页 CRUD／导入未接通。
-- [ ] H-02 **部分对齐** — 连接／断开、密码／密钥交互、主机信任、取消、失败／重试和连接状态展示。
-  - 2026-11-09 核查：`ssh_auth.go` 与实际 OpenSSH 已接主机信任／密码提示和连接；完整密钥、取消／重试／状态 UI 和平台场景未齐。
-- [ ] H-03 **未实现** — 免密授权开始／取消／禁用、进行中状态与原安全边界。
-  - 2026-11-09 核查：没有生产免密授权／禁用入口及实现。
-- [ ] H-04 **部分对齐** — Relay 启动、握手、能力协商、断线恢复、idle／显式停止和升级兼容。
-  - 2026-11-09 核查：Go relay 上传／启动／握手和绑定重启已实测；全部断线恢复、idle／停止、版本升级兼容未齐。
+2026-11-23 双端实测后，H-01 主机管理和 H-02 认证与连接 UI、H-04 Relay 生命周期已验收，其余 5 项部分对齐。[本轮双端验收](native-parity.md#ssh-host-live-20261123)。[生产入口、自动检查与既有 SSH 验收证据](native-parity.md#ssh-workspace-audit-20261123)。
+
+- [x] H-01 **已对齐** — 主机新增／编辑／删除、SSH config 主机发现／导入、配置解析和校验。
+  - [x] 从添加项目表单手动新增主机，保存后可再次选择。
+  - [x] 设置页新增、编辑、移除、表单校验和一键导入 SSH config。Electron 设置页同样直接导入全部别名。
+  - [x] 从添加项目和设置进入同一主机弹窗；取消返回原页面，保存后选中新建主机。对照空列表、已断开行、导入配置只读字段、校验和删除确认。Native 重导入保留自定义名称，手动配置清空密钥路径后可持久保存。见 [H-01 双端复验](native-parity.md#ssh-profile-live-20261123)。
+  - [x] 设置主机行的免密管理按钮、授权徽标和共用表单的复选框已在两端核对。
+  - [x] 在 Electron 和 Native 设置页导入 SSH 别名，通过该行连接并断开；服务端确认配置指定的用户通过公钥认证并执行远端命令。[别名连接实机记录](native-parity.md#ssh-alias-live-20261123)。
+- [x] H-02 **已对齐** — 连接／断开、密码／密钥交互、主机信任、取消、失败／重试和连接状态展示。
+  - [x] 项目操作触发 SSH 认证，显示主机指纹、密码或密钥口令提示，允许取消。
+  - [x] 两端设置页发起连接、取消信任后重试、核对指纹并连接、显示状态和断开。
+  - [x] 双端核对主机信任、密码、加密私钥口令和交互挑战弹窗，实测错误凭据后重试、连接中和断开状态。见 [H-02／03 实机记录](native-parity.md#ssh-auth-key-live-20261123)。
+- [ ] H-03 **部分对齐** — 免密授权开始／取消／禁用、进行中状态与原安全边界。
+  - [x] macOS 双端从生产窗口配置、取消、重试、停用和撤销。验收覆盖仅专用密钥可通过验证、清理失败后重试、改址后按原目标撤销以及保留其他公钥。
+  - [ ] Windows OpenSSH 的用户／管理员授权文件与 ACL、实际 ProxyJump 链路仍缺实机证据。
+- [x] H-04 **已对齐** — Relay 启动、握手、能力协商、断线恢复、idle／显式停止和升级兼容。
+  - [x] 上传并启动 Relay，接收握手；链路测试覆盖握手失败和心跳失联。
+  - [x] Native Relay 的状态、空闲停止和按生命周期能力升级；回环 SSH 旧构建退出，新构建保留并读取原配置。
+  - [x] 已迁移 RPC 按握手能力降级；旧构建允许恢复性读取和草稿条件保存，新业务等待升级。远端 Terminal 与 Chat 发送的迁移归 H-06。
+  - [x] 双端在途刷新断线后提示结果待确认，手动重试恢复；Native 集成测试覆盖在途项目添加的操作回执与去重。
+  - [x] 双端保留有脏草稿的旧服务，清除阻断后自动升级；当前构建在客户端断开后继续运行，空闲显式停止后退出。[H-04 双端实测](native-parity.md#ssh-relay-live-20261123)。
 - [ ] H-05 **部分对齐** — 远端目录浏览／解析、添加项目、本地主机绑定／同步／解绑及删除阻断。
-  - 2026-11-09 核查：已有远端绑定／sync／unbind／clone及删除 inspection；远端目录浏览、完整新增入口和活动资源阻断未齐。
+  - [x] 按远端路径添加项目或克隆，绑定、同步、解绑并保留 checkout；项目移除保护见 P-11。
+  - [x] 新增项目表单内浏览远端目录、返回上级、选取非 Git 目录并作为普通文件夹打开。
+  - [x] 绑定前已有的远端会话可在绑定后进入侧栏，解绑后清理导航入口并保留远端会话。[H-05／P-10 双端实测](native-parity.md#ssh-binding-agents-20261123)。
+  - [ ] Native 在 SSH Workspace 启动真实 Agent 后的运行中解绑保护，见 P-10、H-06。
 - [ ] H-06 **部分对齐** — 远端文件、Git、脚本、Terminal、Chat／Provider 的 execution host 归属。
-  - 2026-11-09 核查：仅底层／局部：execution host、remote RPC 和 workspace resource ownership 已迁移；用户侧远端文件／Terminal／Chat 等模块未接通。
-- [ ] H-07 **未实现** — 端口转发创建／列表／移除及 Browser 接入。
-  - 2026-11-09 核查：没有端口转发管理和 Browser 接入。
+  - [x] 远端文件读写、保存失败后重试和脚本发现已按 Workspace 主机验证；Git 请求已有 Relay 路由。
+  - [x] 普通 SSH PTY 的启动、交互输入、重连和关闭归属。见 T-09。
+  - [ ] 已保存的项目脚本从命令菜单启动／停止，以及 SSH Chat／Provider 的实际发送、断线恢复和关闭归属。见 R-01-AC-03、P-10。
+- [ ] H-07 **部分对齐** — 端口转发创建／列表／移除及 Browser 接入。
+  - [x] 从设置弹窗创建并列出转发，两个本地地址均通过 SSH 返回目标 HTTP 正文，移除后均拒绝连接。
+  - [ ] SSH Workspace 的 Browser 代理、页面加载及其断开后的资源清理。
 - [ ] H-08 **部分对齐** — SSH Provider 配置、可用性、认证提示和本地／远端能力区分。
-  - 2026-11-09 核查：仅底层：remote provider router／events 已有实现；生产 SSH Provider 设置、探测／认证和 Chat 调用未接通。
+  - [x] 按 Host 读取 Provider 和账号、选择并保存远端模型；离线保留草稿并拒绝本地代跑。
+  - [x] 通过主机行进入 Provider 管理弹窗，显示远端工具和账号，修改并重读远端可执行路径。
+  - [x] 通过隔离远端 CLI 验证双端进度、掩码输入、提交、登录失败和取消。
+  - [ ] 第三方登录成功后的账号刷新；远端发送和恢复另见 H-06。
 
 ### X — 命令、GitHub、模拟器与资源
 
@@ -1067,6 +1089,13 @@ O 系列验收包含 V-08、X-08／X-09 对应服务；服务完成不自动勾�
   - 2026-11-09 核查：`apps/desktop-native/cmd/hearth/chat_timeline.go`：基础 payload／输出；结构化 ToolResult／Diff 未齐。
 
 ## 6. 完成记录
+
+2026-11-23：H-01 完成。设置页导入别名后，两端均通过系统 SSH 配置连接到指定端口，并完成公钥认证和断开。[实机记录](native-parity.md#ssh-alias-live-20261123)。
+
+2026-11-23：H-02 的生产连接与认证交互、H-03 的 macOS 直连授权生命周期通过 Electron／Native 双端实机验收。[认证、免密授权和验收边界](native-parity.md#ssh-auth-key-live-20261123)。
+
+
+2026-11-23：H-01、H-02、H-05、H-07、H-08 的子流程已做双端实机验收，H-04 的繁忙升级与断线恢复已在双端回环 SSH 上验证。覆盖范围和未通过场景见 [SSH 验收记录](native-parity.md#ssh-host-live-20261123)。
 
 2026-11-20：补齐 E-02～E-07、E-10、E-11，并接入 E-09 上下文用量。E-08 和 E-09 的 Browser 引用选择器按用户决定暂缓。见[实施与验证](native-parity.md#composer-alignment-20261120)。
 

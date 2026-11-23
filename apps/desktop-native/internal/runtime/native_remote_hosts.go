@@ -2,15 +2,22 @@ package runtime
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	c "github.com/JonZhang3/hearth/internal/contracts"
+	"slices"
 	"sync"
+	"time"
 )
 
 type nativeHostAttachment struct {
-	done   chan struct{}
-	client *RemoteRPCClient
-	err    error
+	refresh          chan struct{}
+	snapshotSequence uint64
+	reading          bool
+	duringRead       []c.RuntimeEventEnvelope
+	done             chan struct{}
+	client           *RemoteRPCClient
+	err              error
 }
 
 // NativeRemoteHosts owns one shared attachment per SSH connection. Caller
@@ -28,6 +35,8 @@ type NativeRemoteHosts struct {
 	attachments map[string]*nativeHostAttachment
 	bindings    *RemoteProjectBindings
 	navigation  *AgentNavigation
+	agentMu     sync.Mutex
+	remoteRows  map[string]map[string]c.WorkspaceAgentSummary
 }
 
 func (h *NativeRemoteHosts) AttachAgentNavigation(navigation *AgentNavigation) {
@@ -74,9 +83,19 @@ func (h *NativeRemoteHosts) projectAgentEvent(host string, event *c.AgentNavigat
 			filtered.Changes = append(filtered.Changes, change)
 		}
 	}
-	if len(filtered.Changes) > 0 {
-		return navigation.ApplyRemote(filtered)
+	if len(filtered.Changes) == 0 {
+		return nil
 	}
+	if err := navigation.ApplyRemote(filtered); err != nil {
+		return err
+	}
+	if h.remoteRows == nil {
+		h.remoteRows = make(map[string]map[string]c.WorkspaceAgentSummary)
+	}
+	if h.remoteRows[host] == nil {
+		h.remoteRows[host] = make(map[string]c.WorkspaceAgentSummary)
+	}
+	applyHostAgentChanges(h.remoteRows[host], filtered.Changes)
 	return nil
 }
 
@@ -96,6 +115,8 @@ func (h *NativeRemoteHosts) AttachBindings(bindings *RemoteProjectBindings) {
 	if h.bindings != nil {
 		panic("Project bindings already attached")
 	}
+	bindings.refreshAgents = h.requestAgentRefresh
+	bindings.forgetAgents = h.forgetWorkspaceAgents
 	h.bindings = bindings
 }
 func (h *NativeRemoteHosts) Label(id string) (string, error) { return h.connections.Label(id) }
@@ -107,10 +128,10 @@ func (h *NativeRemoteHosts) Relay(ctx context.Context, id string) (*RemoteRPCCli
 	}
 	attachment := h.attachments[id]
 	if attachment == nil {
-		attachment = &nativeHostAttachment{done: make(chan struct{})}
+		attachment = &nativeHostAttachment{done: make(chan struct{}), refresh: make(chan struct{}, 1)}
 		h.attachments[id] = attachment
 		h.workers.Add(1)
-		go h.attach(id, attachment)
+		go h.attach(id, attachment, nil)
 	}
 	h.mu.Unlock()
 	select {
@@ -120,16 +141,23 @@ func (h *NativeRemoteHosts) Relay(ctx context.Context, id string) (*RemoteRPCCli
 		return attachment.client, attachment.err
 	}
 }
-func (h *NativeRemoteHosts) attach(id string, attachment *nativeHostAttachment) {
+func (h *NativeRemoteHosts) attach(id string, attachment *nativeHostAttachment, expected SSHTransport) {
 	defer h.workers.Done()
 	var client *RemoteRPCClient
+	var transport SSHTransport
 	operation := func() error {
-		if _, err := h.connections.Connect(h.ctx, id); err != nil {
-			return err
+		if expected == nil {
+			if _, err := h.connections.Connect(h.ctx, id); err != nil {
+				return err
+			}
 		}
-		transport, err := h.connections.RequireTransport(id)
+		var err error
+		transport, err = h.connections.RequireTransport(id)
 		if err != nil {
 			return err
+		}
+		if expected != nil && expected != transport {
+			return sshPromptError("SSH_CONNECTION_STALE", "This SSH connection is no longer current.")
 		}
 		client, err = h.installer.Connect(h.ctx, transport)
 		if err != nil {
@@ -150,11 +178,18 @@ func (h *NativeRemoteHosts) attach(id string, attachment *nativeHostAttachment) 
 		stop := transport.OnClose(func() { client.Close() })
 		client.OnClose(func() {
 			stop()
+			h.agentMu.Lock()
+			defer h.agentMu.Unlock()
 			h.mu.Lock()
-			if h.attachments[id] == attachment {
+			current := h.attachments[id] == attachment
+			if current {
 				delete(h.attachments, id)
 			}
 			h.mu.Unlock()
+			if current {
+				h.unconfirmHostAgents(id)
+			}
+
 		})
 		client.OnEventChecked(func(envelope c.RuntimeEventEnvelope) error {
 			// Translate execution ownership while preserving the remote event cursor.
@@ -165,7 +200,7 @@ func (h *NativeRemoteHosts) attach(id string, attachment *nativeHostAttachment) 
 				event.CloneProgress = &value
 			}
 			if event.AgentNavigation != nil {
-				if err := h.projectAgentEvent(id, event.AgentNavigation); err != nil {
+				if err := h.receiveAgentEvent(id, attachment, envelope); err != nil {
 					return err
 				}
 			} else {
@@ -180,7 +215,7 @@ func (h *NativeRemoteHosts) attach(id string, attachment *nativeHostAttachment) 
 			client.Close()
 			return err
 		}
-		if err := client.ResumeEvents(cursor, nil); err != nil {
+		if err := client.ResumeEvents(cursor, func() { h.requestAgentRefresh(id) }); err != nil {
 			client.Close()
 			return err
 		}
@@ -201,9 +236,62 @@ func (h *NativeRemoteHosts) attach(id string, attachment *nativeHostAttachment) 
 	}
 	attachment.client = client
 	attachment.err = err
+	if err == nil && !h.closed && slices.Contains(client.Hello().Capabilities, "native-agent-navigation") {
+		h.workers.Add(1)
+		go h.watchAgentNavigation(id, attachment, client)
+	}
 	close(attachment.done)
 	h.mu.Unlock()
+	if err == nil && !client.BuildCompatible() && slices.Contains(client.Hello().Capabilities, "relay-lifecycle") {
+		h.upgradeWhenIdle(id, attachment, transport)
+	}
 }
+
+// Keep recovery requests on the old incarnation until the host can
+// atomically retire it. A disconnected SSH profile must never be redialed by a timer.
+func (h *NativeRemoteHosts) upgradeWhenIdle(id string, old *nativeHostAttachment, transport SSHTransport) {
+	client := old.client
+	ctx, cancel := context.WithCancel(h.ctx)
+	defer cancel()
+	detach := client.OnClose(cancel)
+	defer detach()
+	delay := time.Second
+	for !client.IsClosed() {
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+		delay = 15 * time.Second
+		result, err := client.Request(ctx, "sshRelay.status", json.RawMessage(`{}`), RemoteRPCOptions{})
+		if err != nil {
+			continue
+		}
+		status := result.(*c.RemoteRelayStatus)
+		if len(status.Blockers) != 0 || status.ActiveRequests != 0 {
+			continue
+		}
+		// Work may have started after status. Keep its channel if retirement loses the race.
+		stopped, err := retireNativeRelayIfIdle(h.ctx, client)
+		if err != nil || !stopped {
+			continue
+		}
+		h.mu.Lock()
+		if current := h.attachments[id]; h.closed || (current != nil && current != old) {
+			h.mu.Unlock()
+			return
+		}
+		next := &nativeHostAttachment{done: make(chan struct{}), refresh: make(chan struct{}, 1)}
+		h.attachments[id] = next
+		h.workers.Add(1)
+		go h.attach(id, next, transport)
+		h.mu.Unlock()
+		return
+	}
+}
+
 func (h *NativeRemoteHosts) ConnectHost(ctx context.Context, id string) error {
 	if _, err := h.Relay(ctx, id); err != nil {
 		return err

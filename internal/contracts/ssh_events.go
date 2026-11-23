@@ -27,6 +27,13 @@ type SSHPrompt struct {
 	Fingerprint         *string `json:"fingerprint,omitempty"`
 	Algorithm           *string `json:"algorithm,omitempty"`
 }
+
+// SSHPasswordlessAction scopes a key operation to its profile. Revocation also
+// identifies the original authorization, including after a profile is retargeted.
+type SSHPasswordlessAction struct {
+	ID              string `json:"id"`
+	AuthorizationID string `json:"authorizationId,omitempty"`
+}
 type SSHPasswordlessAuthorization struct {
 	ID                  string    `json:"id"`
 	ConnectionProfileID string    `json:"connectionProfileId"`

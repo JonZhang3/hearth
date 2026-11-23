@@ -122,3 +122,8 @@ func (t Translator) SettingsMcpError(code string) string {
 		return t.SettingsMcpErrorsMCPOPERATIONFAILED()
 	}
 }
+
+// SSHKeyLabel localizes the status or phase carried by a passwordless event.
+func (t Translator) SSHKeyLabel(group, value string) string {
+	return catalog.Format(t.Locale, "ssh.passwordless."+group+"."+value, nil)
+}

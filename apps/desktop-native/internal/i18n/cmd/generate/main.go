@@ -56,15 +56,6 @@ var chatFailureCopy = map[string]struct{ send, interrupted, archived, restored s
 	"ja":    {"送信できませんでした", "応答が中断されました", "セッションはアーカイブ済みです", "メッセージを入力欄に戻しました"},
 }
 
-// Host trust uses concise product copy while preserving the fingerprint for verification.
-var sshHostTrustCopy = map[string][2]string{
-	"en":    {"Check with the server administrator that this fingerprint matches before you connect.", "Host fingerprint"},
-	"zh-CN": {"连接前，请向服务器管理员确认下方的指纹是否一致。", "主机指纹"},
-	"zh-TW": {"連線前，請向伺服器管理員確認下方的指紋是否一致。", "主機指紋"},
-	"zh-HK": {"連線前，請向伺服器管理員確認下方的指紋是否一致。", "主機指紋"},
-	"ja":    {"接続前に、下のフィンガープリントが一致することをサーバー管理者に確認してください。", "ホストのフィンガープリント"},
-}
-
 // Resource restart copy describes the native service and the effect on open work.
 var localServiceRestartCopy = map[string]struct{ label, title, description, success string }{
 	"en":    {"Restart local service", "Restart the local service?", "The app window stays open. Running terminal tasks and conversations will stop. Your projects and chat history are kept.", "Local service restarted."},
@@ -204,9 +195,6 @@ func main() {
 		browserLabels := terminalBrowserDestinations[locale]
 		native["terminal.linkInAppBrowser"] = browserLabels[0]
 		native["terminal.linkSystemBrowser"] = browserLabels[1]
-		trustCopy := sshHostTrustCopy[locale]
-		native["ssh.trustDescription"] = trustCopy[0]
-		native["ssh.hostFingerprint"] = trustCopy[1]
 		restartCopy := localServiceRestartCopy[locale]
 		native["resources.actions.restart"] = restartCopy.label
 		native["resources.actions.restartTitle"] = restartCopy.title

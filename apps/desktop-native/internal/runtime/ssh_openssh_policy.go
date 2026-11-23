@@ -58,6 +58,34 @@ type openSSHSecrets struct {
 	values map[string]string
 }
 
+// A repeated prompt from the same OpenSSH process means its previous answer
+// was rejected. Other channels may still reuse a successful answer.
+func (s *openSSHSecrets) childPrompt(ask func(context.Context, SSHQuestion) (string, error)) func(context.Context, SSHQuestion) (string, error) {
+	var mu sync.Mutex
+	seen := map[string]bool{}
+	var declined error
+	return func(ctx context.Context, q SSHQuestion) (string, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if declined != nil {
+			return "", declined
+		}
+		if q.Kind == "password" || q.Kind == "passphrase" {
+			if seen[q.Message] {
+				s.mu.Lock()
+				delete(s.values, q.Message)
+				s.mu.Unlock()
+			}
+			seen[q.Message] = true
+		}
+		value, err := s.ask(ctx, q, ask)
+		if err != nil {
+			declined = err
+		}
+		return value, err
+	}
+}
+
 func (s *openSSHSecrets) ask(ctx context.Context, question SSHQuestion, ask func(context.Context, SSHQuestion) (string, error)) (string, error) {
 	if question.Kind != "password" && question.Kind != "passphrase" {
 		return ask(ctx, question)

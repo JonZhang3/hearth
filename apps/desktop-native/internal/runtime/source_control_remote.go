@@ -290,12 +290,6 @@ func (s *SourceControlService) HandleHost(ctx context.Context, req c.Request, re
 			return nil, sshPromptError("WORKSPACE_HOST_MISMATCH", "The requested host differs from the Workspace owner")
 		}
 	}
-	if req.Method == "git.turnChanges" {
-		return s.readTurnSummaries(ctx, in)
-	}
-	if (req.Method == "git.diff" || req.Method == "git.turnDiffFiles") && in.Source.Kind == "chat-activity" {
-		return s.readTurnDiff(ctx, in)
-	}
 	if binding.Host.Kind != "ssh" {
 		return s.Handle(ctx, req)
 	}
@@ -306,9 +300,6 @@ func (s *SourceControlService) HandleHost(ctx context.Context, req c.Request, re
 	client, err := relay(ctx, profile)
 	if err != nil {
 		return nil, err
-	}
-	if hello := client.Hello(); hello == nil || !client.BuildCompatible() || !slices.Contains(hello.Capabilities, "native-source-control") {
-		return nil, sshPromptError("REMOTE_RELAY_UPGRADE_REQUIRED", "Update the remote runtime before using Source Control")
 	}
 	timeout := 50 * time.Second
 	if req.Method == "git.remote" {

@@ -112,7 +112,11 @@ func ParseSSHTargetUpdate(data []byte) (SSHTargetUpdate, error) {
 		value.Username = &v
 	}
 	if _, ok := o.fields["identityFile"]; ok {
-		v := o.safeSSHText("identityFile")
+		// In an edit, an empty field removes the previous identity override.
+		v := o.text("identityFile", 0, 4096)
+		if v != "" {
+			v = o.safeSSHText("identityFile")
+		}
 		value.IdentityFile = &v
 	}
 	if _, ok := o.fields["identityAgent"]; ok {
@@ -169,6 +173,9 @@ func (p SSHTargetUpdate) Apply(current SSHTarget, updatedAt string) (*SSHTarget,
 	}
 	if p.IdentityFile != nil {
 		current.IdentityFile = p.IdentityFile
+		if *p.IdentityFile == "" {
+			current.IdentityFile = nil
+		}
 	}
 	if p.IdentityAgent != nil {
 		current.IdentityAgent = p.IdentityAgent

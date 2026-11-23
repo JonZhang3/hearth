@@ -20,9 +20,6 @@ func (s *RemoteProjectBindings) Add(ctx context.Context, input c.RemoteProjectAd
 		if err != nil {
 			return nil, err
 		}
-		if !relay.BuildCompatible() {
-			return nil, sshPromptError("REMOTE_RELAY_UPGRADE_REQUIRED", "Update the SSH Runtime before adding a Project.")
-		}
 		label, err := s.hosts.Label(input.ConnectionProfileID)
 		if err != nil {
 			return nil, err
@@ -104,6 +101,9 @@ func (s *RemoteProjectBindings) Add(ctx context.Context, input c.RemoteProjectAd
 		project, err := s.storage.importRemoteProject(binding, *remote, workspace.Path)
 		if err != nil {
 			return nil, err
+		}
+		if s.refreshAgents != nil {
+			s.refreshAgents(input.ConnectionProfileID)
 		}
 		return &c.ProjectAddResult{Status: "added", Project: project, WorkspaceID: &workspace.ID}, nil
 	})

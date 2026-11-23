@@ -85,6 +85,14 @@ func TestSSHConnectionSharedAttemptAndOwnership(t *testing.T) {
 	})
 	defer manager.Close()
 	id := uuid.NewString()
+	release, err := manager.ReserveProfileEdit(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = manager.Connect(t.Context(), id); err == nil {
+		t.Fatal("connection started while its profile was being edited")
+	}
+	release()
 	first := make(chan error, 1)
 	go func() { _, err := manager.Connect(context.Background(), id); first <- err }()
 	<-targets.entered

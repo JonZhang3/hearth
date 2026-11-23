@@ -95,7 +95,7 @@ func (d *desktop) terminalMenu(ctx *n.Context, trigger n.Element, tab *c.Termina
 			actions = append(actions, u.ContextMenuAction{ID: "openLink", Label: d.tr.TerminalOpenLink(), Icon: "LinkSquare01Icon"})
 		}
 		actions = append(actions,
-			u.ContextMenuAction{ID: "directory", Label: d.tr.ProjectAddSelectDirectory(), Icon: "Folder01Icon", Disabled: !d.canCreateTerminal()},
+			u.ContextMenuAction{ID: "directory", Label: d.tr.ProjectAddSelectDirectory(), Icon: "Folder01Icon", Disabled: !d.canCreateTerminal() || !d.chatWorkspaceIsLocal(view.workspaceID)},
 			u.ContextMenuAction{ID: "interrupt", Label: "Interrupt (SIGINT)", Icon: "StopCircleIcon", Disabled: view.exited},
 		)
 		if view.window == nil {

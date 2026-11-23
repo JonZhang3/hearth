@@ -45,10 +45,10 @@ func NewOpenSSHTransport(target SSHExecutionTarget, config c.SSHResolvedConfig, 
 }
 func (t *OpenSSHTransport) Kind() string { return "openssh" }
 
-// UpdateManagedIdentity affects future channels without disrupting live ones.
-func (t *OpenSSHTransport) UpdateManagedIdentity(path string) {
+// Update only the matching destination. An imported alias can change while a channel is live.
+func (t *OpenSSHTransport) updateManagedIdentity(resolve func(c.SSHTarget, c.SSHResolvedConfig) string) {
 	t.mu.Lock()
-	t.target.ManagedIdentityFile = path
+	t.target.ManagedIdentityFile = resolve(t.target.Target, t.config)
 	t.mu.Unlock()
 }
 func (t *OpenSSHTransport) Exec(command string) (SSHChannel, error) {
@@ -179,7 +179,7 @@ func (t *OpenSSHTransport) launch(remote string, forwarding []string) (*OpenSSHC
 		return nil, sshPromptError("SSH_CLIENT_UNAVAILABLE", "System OpenSSH client is unavailable.")
 	}
 	diagnostic := &sshDiagnosticTail{}
-	server, err := StartSSHAskpassServer(func(ctx context.Context, q SSHQuestion) (string, error) { return t.secrets.ask(ctx, q, t.ask) }, diagnostic.String)
+	server, err := StartSSHAskpassServer(t.secrets.childPrompt(t.ask), diagnostic.String)
 	if err != nil {
 		return nil, err
 	}

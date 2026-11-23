@@ -2,9 +2,7 @@ package runtime
 
 import (
 	"context"
-	"errors"
 	c "github.com/JonZhang3/hearth/internal/contracts"
-	"slices"
 	"time"
 )
 
@@ -26,6 +24,14 @@ func NewRemoteProviderRouter(relay func(context.Context, string) (*RemoteRPCClie
 // Callers must propagate errors before considering local dispatch.
 func (r *RemoteProviderRouter) Route(ctx context.Context, request c.Request) (any, bool, error) {
 	switch request.Method {
+	case "provider.update":
+		if _, err := c.ParseProviderConfigurationRequest(request.Method, request.Params); err != nil {
+			return nil, false, err
+		}
+	case "provider.refresh":
+		if _, err := c.ParseProviderRefreshRequest(request.Method, request.Params); err != nil {
+			return nil, false, err
+		}
 	case "provider.accounts.add", "provider.accounts.cancelAdd", "provider.accounts.loginProgress":
 		if _, err := c.ParseProviderAccountMutationInput(request.Params); err != nil {
 			return nil, false, err
@@ -48,7 +54,7 @@ func (r *RemoteProviderRouter) Route(ctx context.Context, request c.Request) (an
 			return nil, false, err
 		}
 	default:
-		return nil, false, errors.New("unsupported remote Provider operation")
+		return nil, false, sshPromptError("REMOTE_EXECUTION_REQUIRED", "This Provider operation must run on its SSH host.")
 	}
 
 	if len(request.Host) == 0 {
@@ -64,13 +70,6 @@ func (r *RemoteProviderRouter) Route(ctx context.Context, request c.Request) (an
 	client, err := r.relay(ctx, *host.ConnectionProfileID)
 	if err != nil {
 		return nil, true, err
-	}
-	if !client.BuildCompatible() {
-		code := "REMOTE_RELAY_UPGRADE_REQUIRED"
-		if hello := client.Hello(); hello != nil && slices.Contains(hello.Capabilities, "relay-lifecycle") {
-			code = "REMOTE_RELAY_UPGRADE_PENDING"
-		}
-		return nil, true, sshPromptError(code, "Complete the existing remote sessions before using features that require a newer service.")
 	}
 	// Relay requests must shed the desktop host selector to avoid recursive routing
 	// on the remote host. Preserve the operation ID and desktop plugin policy.

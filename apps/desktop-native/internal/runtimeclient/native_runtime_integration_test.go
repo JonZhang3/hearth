@@ -119,10 +119,10 @@ func TestNativeRuntimeOwnsHostPolicyProtocol(t *testing.T) {
 		t.Fatal("remote request exposed the local account inventory")
 	}
 	// A disconnected host must not wake local CLI probes or lift local power constraints.
-	if _, err = client.requestHostProvider(ctx, remote, "provider.refresh", struct{}{}); err == nil {
+	if _, err = client.RequestHostProvider(ctx, remote, "provider.refresh", struct{}{}); err == nil {
 		t.Fatal("an SSH refresh ran against the desktop Provider registry")
 	}
-	if _, err = client.requestHostProvider(ctx, remote, "provider.hostPower.update", c.ProviderHostPowerState{ThermalState: "nominal"}); err == nil {
+	if _, err = client.RequestHostProvider(ctx, remote, "provider.hostPower.update", c.ProviderHostPowerState{ThermalState: "nominal"}); err == nil {
 		t.Fatal("an SSH host changed the desktop power policy")
 	}
 	var quotas []c.ProviderAccountUsage

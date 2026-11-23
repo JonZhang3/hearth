@@ -88,9 +88,6 @@ func (r *FileHostRouter) Handle(ctx context.Context, request c.Request) (any, er
 	if err != nil {
 		return nil, err
 	}
-	if !client.BuildCompatible() {
-		return nil, sshPromptError("REMOTE_RELAY_UPGRADE_REQUIRED", "The SSH service must be upgraded before using this file operation")
-	}
 	timeout := 120 * time.Second
 	value, err := client.Request(ctx, request.Method, request.Params, RemoteRPCOptions{ID: &request.ID, Timeout: &timeout, PluginPolicy: request.PluginPolicy})
 	if err != nil {

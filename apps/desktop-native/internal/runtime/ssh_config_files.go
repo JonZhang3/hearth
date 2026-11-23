@@ -150,6 +150,11 @@ func (m *SSHTargetManager) ListConfigHosts(discovery SSHConfigDiscovery, query s
 	return FilterSSHConfigHosts(hosts, query)
 }
 func (m *SSHTargetManager) ImportConfig(discovery SSHConfigDiscovery, aliases []string) ([]c.SSHTarget, error) {
+	return m.ImportConfigWithReservation(discovery, aliases, nil)
+}
+
+// ImportConfigWithReservation reserves only existing profiles selected for update before the first write.
+func (m *SSHTargetManager) ImportConfigWithReservation(discovery SSHConfigDiscovery, aliases []string, reserve func(string) (func(), error)) ([]c.SSHTarget, error) {
 	existing, err := m.List()
 	if err != nil {
 		return nil, err
@@ -158,5 +163,5 @@ func (m *SSHTargetManager) ImportConfig(discovery SSHConfigDiscovery, aliases []
 	if err != nil {
 		return nil, err
 	}
-	return m.ImportDiscoveredConfig(hosts, aliases)
+	return m.importDiscoveredConfig(hosts, aliases, reserve)
 }

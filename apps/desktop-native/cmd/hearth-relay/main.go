@@ -84,11 +84,7 @@ func run() (err error) {
 	defer archiveEvents.Close()
 	chats := r.NewChatService(storage, snapshots, archiveEvents, nil, resources)
 	defer chats.Close()
-	navigation, err := r.NewAgentNavigation(chats)
-	if err != nil {
-		return err
-	}
-	defer navigation.Close()
+	var navigation *r.AgentNavigation
 	environment := func() map[string]string {
 		env := map[string]string{}
 		for _, entry := range os.Environ() {
@@ -106,13 +102,44 @@ func run() (err error) {
 	}
 	defer providers.Maintenance.Close()
 	defer providers.Registry.StopBackground()
-	executions := r.NewProviderAccountExecutions(storage, filepath.Join(*root, "provider-accounts"), home, home, environment)
-	chats.AttachAccounts(executions)
-	accounts := r.NewNativeProviderAccountSnapshots(storage, executions)
+	queue := &r.KeyedOperationQueue{}
+	terminals := r.NewNativeTerminalService(storage, snapshots, &r.RetiredTerminalTabs{})
+	defer terminals.Close()
+	terminals.AttachWorkspaceResources(resources, queue)
+	var usage *r.ProviderUsage
+	accounts, err := r.NewProviderAccountRuntime(storage, filepath.Join(*root, "provider-accounts"), home, home, environment, r.ProviderAccountRuntimeEffects{
+		Context: probeContext, Queue: queue, CloseTerminals: terminals.CloseAccountTerminals,
+		DisposeAdapter: func(id, account string) error {
+			if err := chats.CloseAccountExecutions(id, account); err != nil {
+				return err
+			}
+			usage.RemoveAccount(id, account)
+			return nil
+		},
+		RefreshProvider:      func(id string) error { _, err := providers.Registry.Refresh(probeContext, id); return err },
+		RefreshAccountUsage:  func(id string, account *string) error { return usage.RefreshAccount(id, account) },
+		RefreshInstanceUsage: func(id string) error { return usage.RefreshInstance(id) }, RefreshAllAccountUsage: func(id string) error { return usage.RefreshAllAccounts(id) },
+		Warn: func(_ string, err error) { log.Print(err) },
+	})
+	if err != nil {
+		return err
+	}
+	usage = r.NewProviderUsage(probeContext, storage, accounts, archiveEvents, r.NewProviderBackgroundPolicy(nil))
+	defer usage.Close()
+	chats.AttachAccounts(accounts.Executions())
+	chats.AttachProviderUsage(usage)
+	terminals.AttachAccounts(accounts.Executions())
+	refresh := r.NewProviderRefreshService(r.ProviderRefreshRegistry{GetApplicationSettings: storage.GetProviderApplicationSettings, RefreshMaintenance: providers.Maintenance.Refresh, ListSettings: providers.Registry.ListNativeSettings, Refresh: func(id *string) ([]c.ProviderSnapshot, error) {
+		instance := ""
+		if id != nil {
+			instance = *id
+		}
+		return providers.Registry.Refresh(probeContext, instance)
+	}})
+	configuration := r.NativeProviderConfiguration{Storage: storage, Registry: providers.Registry, Maintenance: providers.Maintenance, Factory: providers.NewProbe, Chats: chats, Terminals: terminals, Queue: queue, Accounts: accounts, Usage: usage}
 	files := r.NewFileService(storage, resources)
 	sourceControl := r.NewSourceControlService(files)
 	defer files.Close()
-	queue := &r.KeyedOperationQueue{}
 	removal := r.NewProjectRemoval(storage, snapshots, resources, queue)
 	platform := runtime.GOOS
 	arch := runtime.GOARCH
@@ -123,17 +150,26 @@ func run() (err error) {
 		arch = "x64"
 	}
 	var server *r.RemoteRelayServer
-	server, err = r.NewRemoteRelayServer(c.RemoteRelayHello{Kind: "relay.hello", ProtocolVersion: 1, BuildID: buildID, Incarnation: uuid.NewString(), Platform: platform, Arch: arch, HomePath: home, Capabilities: []string{"native-projects", "native-files", "native-source-control", "native-workspace-management", "native-chat-archive", "native-chat-history"}}, receipts, func(ctx context.Context, request c.Request) (any, error) {
+	server, err = r.NewRemoteRelayServer(c.RemoteRelayHello{Kind: "relay.hello", ProtocolVersion: 1, BuildID: buildID, Incarnation: uuid.NewString(), Platform: platform, Arch: arch, HomePath: home, Capabilities: []string{"native-shell", "native-shell-reattach", "turn-diffs", "diff-patch-export", "native-providers", "script-discovery", "native-projects", "native-files", "native-source-control", "native-workspace-management", "native-chat-archive", "native-chat-history", "native-agent-navigation"}}, receipts, func(ctx context.Context, request c.Request) (any, error) {
+		if c.IsRemoteTerminalMethod(request.Method) {
+			return terminals.HandleRelayShell(ctx, request)
+		}
 		switch request.Method {
 		case "provider.list":
 			if _, err := c.ParseProviderListRequest(request.Params); err != nil {
 				return nil, err
 			}
 			return providers.ListOnDemand(ctx)
-		case "provider.accounts.list":
+		case "provider.refresh":
+			return refresh.Handle(ctx, request)
+		case "provider.update":
+			return configuration.Update(ctx, request)
+		case "provider.accounts.list", "provider.accounts.add", "provider.accounts.reauthenticate", "provider.accounts.cancelAdd", "provider.accounts.loginProgress", "provider.accounts.loginInput", "provider.accounts.select", "provider.accounts.remove":
 			return accounts.Handle(request)
 		case "chat.archived.list", "chat.archived.delete", "chat.manage", "chat.thread.get", "chat.attachments.readImageChunk":
 			return chats.Handle(ctx, request)
+		case "workspaceSession.agentSnapshot":
+			return navigation.Snapshot()
 		case "workspaceSession.agentHistory":
 			var input c.AgentHistoryRead
 			if err := json.Unmarshal(request.Params, &input); err != nil {
@@ -156,10 +192,13 @@ func run() (err error) {
 		switch request.Method {
 		case "project.list":
 			return storage.ListProjects()
-		case "project.directory.resolve":
+		case "project.directory.resolve", "project.directory.list":
 			path, err := c.ParseProjectDirectoryInput(request.Params)
 			if err != nil {
 				return nil, err
+			}
+			if request.Method == "project.directory.list" {
+				return projects.ListDirectories(ctx, path)
 			}
 			return projects.ResolveDirectory(path)
 		case "project.create", "project.add", "project.clone":
@@ -221,12 +260,36 @@ func run() (err error) {
 	if err != nil {
 		return err
 	}
-	defer archiveEvents.On(func(event c.RuntimeEventEnvelope) {
-		if event.Event.AgentNavigation != nil {
-			_, _ = server.Events.Publish(event.Event)
-		}
-	})()
+	navigation, err = r.NewHostAgentNavigation(chats, server.Events)
+	if err != nil {
+		return err
+	}
+	defer navigation.Close()
 	files.AttachFileEvents(server.Events)
+	stopped := server.EnableLifecycle(func() ([]string, error) {
+		projects, err := storage.ListProjects()
+		if err != nil {
+			return nil, err
+		}
+		var ids []string
+		for _, project := range projects {
+			for _, workspace := range project.Workspaces {
+				ids = append(ids, workspace.ID)
+			}
+		}
+		blockers, err := resources.RelayUpgradeBlockers(context.Background(), ids)
+		if err != nil {
+			return nil, err
+		}
+		drafts, err := snapshots.ListDirtyDrafts()
+		if err != nil {
+			return nil, err
+		}
+		if len(drafts) > 0 {
+			blockers = append(blockers, "dirty-draft")
+		}
+		return blockers, nil
+	})
 	service, err := r.StartNativeRemoteService(*root, server)
 	if err != nil {
 		return err
@@ -235,6 +298,9 @@ func run() (err error) {
 	signal.Ignore(os.Interrupt)
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
 	defer stop()
-	<-ctx.Done()
+	select {
+	case <-ctx.Done():
+	case <-stopped:
+	}
 	return nil
 }

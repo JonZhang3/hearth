@@ -75,6 +75,10 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 	}
 	connections := r.NewSSHConnectionManager(targets, events, knownHosts, r.OpenSSHConnector(helper))
 	defer connections.Close()
+	keys := r.NewSSHPasswordless(filepath.Join(options.root, "ssh", "managed-keys"), helper, targets, connections)
+	defer keys.Close()
+	forwards := r.NewSSHForwards(connections)
+	defer forwards.Close()
 	sidebar := r.NewSidebarService(storage, events)
 	scripts := r.NewScriptService(storage)
 	resources := r.NewWorkspaceResources()
@@ -312,15 +316,16 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 		storage:               storage,
 		queue:                 queue,
 		workspaceUpdates:      workspaceUpdates,
-		connectionService:     connectionService,
-		targets:               targets,
-		connections:           connections,
-		sidebar:               sidebar,
-		scripts:               scripts,
-		removal:               removal,
-		home:                  home,
-		events:                events,
-		sessions:              sessions,
+		connectionService:     connectionService, keys: keys,
+		targets:     targets,
+		forwards:    forwards,
+		connections: connections,
+		sidebar:     sidebar,
+		scripts:     scripts,
+		removal:     removal,
+		home:        home,
+		events:      events,
+		sessions:    sessions,
 	}
 	err = r.ServeContextWithEvents(ctx, os.Stdin, os.Stdout, events, requests.handle)
 	stopBackground()

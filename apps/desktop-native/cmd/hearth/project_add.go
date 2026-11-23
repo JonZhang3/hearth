@@ -35,7 +35,7 @@ func (d *desktop) openProject() {
 	if d.projectAddBlocked() || d.palette {
 		return
 	}
-	s := &projectAddState{step: "source", remote: projectAddSSH{host: "local", port: "22", parent: "~/hearth"}}
+	s := &projectAddState{step: "source", remote: projectAddSSH{host: "local", parent: "~/hearth"}}
 	d.projectAdd = s
 	d.projectCommands = u.CommandState{}
 	d.palette = true
@@ -205,7 +205,7 @@ func (d *desktop) projectPalette(ctx *n.Context) {
 	if s == nil {
 		return
 	}
-	t.DialogContent(ctx, &d.paletteState, &d.palette, u.DialogOptions{Title: tr.NavigationAddProject(), Width: 576, HideCloseButton: true, AllowDismiss: func(u.DialogDismissReason) bool { return !d.projectAdding && !d.confirmation }}, func(panel n.Element) {
+	t.DialogContent(ctx, &d.paletteState, &d.palette, u.DialogOptions{Title: tr.NavigationAddProject(), Width: 576, HideCloseButton: true, AllowDismiss: func(u.DialogDismissReason) bool { return !d.projectAdding && !d.confirmation && !s.remote.profile.open }}, func(panel n.Element) {
 		panel.Padding(0).Gap(0).Clip()
 		if s.remote.host == "local" && d.projectAdding && s.operationID != "" {
 			panel.TabStop(false).FocusRing(false).Focus()
@@ -251,6 +251,14 @@ func (d *desktop) projectPalette(ctx *n.Context) {
 		if d.failure != "" {
 			t.FieldError(ctx, d.failure).Padding(8, 16)
 		}
+	})
+	d.sshProfileDialog(ctx.Key("project-host-profile"), &s.remote.profile, func(saved c.SSHTarget) {
+		if !d.palette || d.projectAdd != s {
+			return
+		}
+		s.remote.targets = append([]c.SSHTarget{saved}, s.remote.targets...)
+		d.selectProjectAddHost(s, saved.ID)
+		d.loadProjectAddHosts(s)
 	})
 }
 

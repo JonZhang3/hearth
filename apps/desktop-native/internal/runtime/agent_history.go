@@ -52,7 +52,7 @@ func (n *AgentNavigation) History(ctx context.Context, input c.AgentHistoryRead)
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	result := c.AgentHistoryResult{AgentNavigationSnapshot: c.AgentNavigationSnapshot{
-		RuntimeInstanceID: n.chats.events.Watermark().RuntimeInstanceID, Sequence: n.sequence, Items: []c.WorkspaceAgentSummary{},
+		RuntimeInstanceID: n.events.Watermark().RuntimeInstanceID, Sequence: n.sequence, Items: []c.WorkspaceAgentSummary{},
 	}, WorkspaceID: input.WorkspaceID}
 	if len(cursors) > agentHistoryPageSize {
 		result.NextCursor = &cursors[agentHistoryPageSize-1]

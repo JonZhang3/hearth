@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	c "github.com/JonZhang3/hearth/internal/contracts"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -115,14 +114,6 @@ func (r *RemoteWorkspaceUpdateRouter) RouteWorkspaceUpdate(ctx context.Context, 
 	client, err := r.relay(ctx, *binding.Host.ConnectionProfileID)
 	if err != nil {
 		return nil, false, err
-	}
-	if !client.BuildCompatible() {
-		code := "REMOTE_RELAY_UPGRADE_REQUIRED"
-		hello := client.Hello()
-		if hello != nil && slices.Contains(hello.Capabilities, "relay-lifecycle") {
-			code = "REMOTE_RELAY_UPGRADE_PENDING"
-		}
-		return nil, false, sshPromptError(code, "Complete the existing remote sessions before using features that require a newer service.")
 	}
 	params, err := json.Marshal(input)
 	if err != nil {
