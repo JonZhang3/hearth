@@ -9,7 +9,6 @@ import (
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/design"
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/i18n"
 	md "github.com/JonZhang3/hearth/apps/desktop-native/internal/markdown"
-	"github.com/JonZhang3/hearth/apps/desktop-native/internal/platform"
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/shortcuts"
 	u "github.com/JonZhang3/hearth/apps/desktop-native/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
@@ -426,13 +425,12 @@ func TestSettingsColorSubmissionKeepsModeOwnership(t *testing.T) {
 	}
 }
 
-// A color chooser's channel edits and canceled samples must not overwrite an
-// unrelated family or mode, including when a sample finishes after navigation.
-func TestSettingsPickerKeepsColorAndSamplingOwnership(t *testing.T) {
+// A color chooser's channel edits publish only opaque colors, Escape restores
+// the color the chooser opened with, and a display format change never rounds
+// the saved preference.
+func TestSettingsPickerKeepsColorOwnership(t *testing.T) {
 	preferencePath := filepath.Join(t.TempDir(), "preferences.json")
 	d := &desktop{theme: u.NewTheme(false, nil), tr: i18n.Translator{Locale: "en"}, preferences: app.OpenPreferences(preferencePath, nil)}
-	var sample func(string, error)
-	d.sampleScreenColor = func(done func(string, error)) { sample = done }
 	label := d.tr.SettingsColorsAccent()
 	view := n.NewTester(func(ctx *n.Context) { d.theme.Apply(ctx); d.settingColor(ctx, "accent", label) }, 600, 400)
 	click := func(role n.Role, label string) {
@@ -461,38 +459,8 @@ func TestSettingsPickerKeepsColorAndSamplingOwnership(t *testing.T) {
 		t.Fatal("changing display format rounded a saved color")
 	}
 	view.Key(0, n.KeyEscape)
-	click(n.RoleColorWell, label)
-	click(n.RoleButton, d.tr.ColorPickerLabel("eyedropper"))
-	if sample == nil {
-		t.Fatal("screen sampling did not reach its platform boundary")
-	}
-	sample("", nil)
-	if design.ResolveAppearance(d.preferences.Current.Appearance, design.Light).Colors.Accent != "#ca3500" {
-		t.Fatal("canceling the system sampler overwrote a preference")
-	}
-	view.Frame()
-	click(n.RoleButton, d.tr.ColorPickerLabel("eyedropper"))
-	sample("#ffffff", platform.ErrScreenSamplingPermission)
-	view.Frame()
-	if design.ResolveAppearance(d.preferences.Current.Appearance, design.Light).Colors.Accent != "#ca3500" {
-		t.Fatal("a permission failure published an unauthorized color")
-	}
-	click(n.RoleButton, d.tr.ColorPickerLabel("eyedropper"))
-	sample("#323230", nil)
-	view.Frame()
-	click(n.RoleTextField, d.tr.ColorPickerLabel("red"))
-	view.Key(0, n.KeyEnter)
-	view.Frame()
-	if design.ResolveAppearance(app.OpenPreferences(preferencePath, nil).Current.Appearance, design.Light).Colors.Accent != "#323230" {
-		t.Fatal("accepting a screen sample failed to preserve the saved preference")
-	}
-	click(n.RoleColorWell, label)
-	click(n.RoleButton, d.tr.ColorPickerLabel("eyedropper"))
-	d.preferences.Update(func(p *app.Preferences) { p.Appearance.Series = "github" })
-	view.Frame()
-	sample("#123456", nil)
-	if d.preferences.Current.Appearance.Series != "github" || d.preferences.Current.Appearance.Overrides["github"][design.Light]["accent"] != "" || d.preferences.Current.Appearance.Overrides[family][design.Light]["accent"] != "#123456" || d.preferences.Current.Appearance.Overrides[family][design.Dark]["accent"] != "" {
-		t.Fatal("late color sample stole another family or mode's preference ownership")
+	if restored := app.OpenPreferences(preferencePath, nil); design.ResolveAppearance(restored.Current.Appearance, design.Light).Colors.Accent != "#ca3500" {
+		t.Fatal("canceled chooser changed the persisted color")
 	}
 }
 

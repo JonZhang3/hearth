@@ -58,7 +58,11 @@ func (d *desktop) sshSettingsPage(ctx *n.Context) {
 		d.sshSettingsAction(func(context.Context) error { return nil })
 	}
 	n.Column(ctx).FillWidth().Gap(8).Children(func() {
-		n.Text(ctx, tr.SettingsSectionsSsh()).Role(n.RoleHeading).Level(1).FontSize(t.UIFontSize * 2).FixedLineHeight(t.UIFontSize * 2.5).LetterSpacing(-.05 * t.UIFontSize).FontWeight(600)
+		title := n.Text(ctx, tr.SettingsSectionsSsh()).Role(n.RoleHeading).Level(1).FontSize(t.UIFontSize * 2).FixedLineHeight(t.UIFontSize * 2.5).LetterSpacing(-.05 * t.UIFontSize).FontWeight(600)
+		if d.settings.reveal == "ssh-targets" {
+			title.Focus().ScrollIntoView(n.ScrollIntoViewOptions{Block: n.ScrollStart})
+			d.settings.reveal = ""
+		}
 		n.Text(ctx, tr.SshDescription()).Wrap().MaxWidth(672).TextColor(t.Tokens.Color("muted-foreground"))
 	})
 	if s.message != "" && s.mode == "" {

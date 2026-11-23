@@ -1,7 +1,6 @@
 {
   "nativeColorPicker.well": "色井",
   "nativeColorPicker.hueSlider": "色调滑块",
-  "nativeColorPicker.eyedropper": "颜色提取器",
   "nativeColorPicker.red": "红色通道",
   "nativeColorPicker.green": "绿色通道",
   "nativeColorPicker.blue": "蓝色通道",
@@ -9,10 +8,5 @@
   "nativeColorPicker.saturation": "饱和度",
   "nativeColorPicker.lightness": "亮度",
   "nativeColorPicker.hex": "十六进制",
-  "nativeColorPicker.format": "格式切换器",
-  "nativeColorPicker.sampleError": "无法提取屏幕颜色。",
-  "nativeColorPicker.permissionDescription": "此版本 macOS 的屏幕取色需要屏幕录制权限。屏幕截图仅在本次取色期间保存在内存中，结束后释放。授权后请再次点击颜色提取器。",
-  "nativeColorPicker.requestPermission": "请求权限",
-  "nativeColorPicker.openSettings": "打开系统设置",
-  "nativeColorPicker.samplingHelp": "使用方向键逐像素移动，按回车选择颜色，或按 Escape 取消。"
+  "nativeColorPicker.format": "格式切换器"
 }

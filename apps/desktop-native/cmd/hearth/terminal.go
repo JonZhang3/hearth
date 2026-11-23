@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"github.com/JonZhang3/hearth/apps/desktop-native/internal/shortcuts"
 	"io"
 	"path"
 	"regexp"
@@ -45,6 +46,9 @@ type desktopTerminal struct {
 	agentTitle               string
 	returnedToShell          bool
 	title                    string
+	// find mirrors the original ContentFindBar over the terminal.
+	find, focusFind, refocus bool
+	query, searched          string
 }
 
 var terminalTitleSpinner = regexp.MustCompile(`^((?:π|Pi) )?[\x{2800}-\x{28ff}] *`)
@@ -364,10 +368,26 @@ func (d *desktop) terminalContent(ctx *n.Context, workspace string, tab *c.Termi
 }
 
 func (d *desktop) renderTerminalView(ctx *n.Context, tab *c.TerminalTab, view *desktopTerminal) {
-	n.Column(ctx).Fill().MinWidth(0).MinHeight(0).Children(func() {
-		terminal.ViewWithContextMenu(ctx.Key(tab.ID), view.term, func(trigger n.Element, commands terminal.ContextMenu) {
+	frame := n.Column(ctx).Fill().MinWidth(0).MinHeight(0)
+	if d.elementShortcut(frame, shortcuts.TerminalFind) && !ctx.ShortcutRepeated() {
+		view.find, view.focusFind = true, true
+	}
+	frame.Children(func() {
+		if view.find {
+			d.terminalFindBar(ctx, view)
+		}
+		surface := terminal.ViewWithContextMenu(ctx.Key(tab.ID), view.term, func(trigger n.Element, commands terminal.ContextMenu) {
 			d.terminalMenu(ctx, trigger, tab, view, commands)
 		}).Grow(1).FillWidth().MinWidth(0).MinHeight(0).AutoFocus()
+		// Only the main window's dispatch yields to a focused terminal; a
+		// detached terminal window has no workbench shortcuts to yield.
+		if view.window == nil && surface.FocusWithin() {
+			d.keymap.terminalFocusSeen = true
+		}
+		if view.refocus {
+			surface.Focus()
+			view.refocus = false
+		}
 		if view.exited {
 			n.Text(ctx, d.tr.ChatResponseExitCode()).Padding(4, 8)
 			n.Text(ctx, strconv.Itoa(view.exitCode)).Padding(0, 8, 4, 8)

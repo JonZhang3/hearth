@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	md "github.com/JonZhang3/hearth/apps/desktop-native/internal/markdown"
+	"github.com/JonZhang3/hearth/apps/desktop-native/internal/shortcuts"
 	"slices"
 	"strings"
 	"time"
@@ -1009,6 +1010,15 @@ func (d *desktop) chatContent(ctx *n.Context, tab *c.ChatTab) {
 		d.loadWorkspaceChatCatalog(view, host)
 	}
 	frame := n.Box(ctx).Key(tab.ThreadID).Fill().MinWidth(0).MinHeight(0).Background(t.Tokens.Color("background"))
+	if d.elementShortcut(frame, shortcuts.ChatFocus) && !ctx.ShortcutRepeated() {
+		view.focusComposer = true
+	}
+	if d.elementShortcut(frame, shortcuts.ChatArchive) && !ctx.ShortcutRepeated() {
+		// Archive only a ready Chat that navigation reports as archivable.
+		if summary, ok := d.sidebarChats.active["chat:"+tab.ThreadID]; ok && tab.Status == "ready" && summary.CanArchive != nil && *summary.CanArchive {
+			d.runSidebarChatAction(summary, "archive", "", n.Rect{}, ctx.Preferences().ReduceMotion)
+		}
+	}
 	wide := frame.LayoutBounds().W >= 800
 	if wide != view.detailsWide {
 		view.detailsWide = wide

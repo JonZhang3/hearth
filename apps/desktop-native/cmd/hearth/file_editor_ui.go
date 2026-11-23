@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"github.com/JonZhang3/hearth/apps/desktop-native/internal/shortcuts"
 
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/editorappearance"
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/icons"
@@ -203,7 +204,7 @@ func (d *desktop) fileSource(ctx *n.Context, tab *c.FileTab, v *fileView) {
 		d.explorer.autoSave.rendered = v
 	}
 	d.captureFileEditorDraft(tab, v)
-	if input.Shortcut(n.Super, n.KeyS) {
+	if d.elementShortcut(input, shortcuts.FileSave) {
 		d.saveFile(tab, v)
 	}
 }

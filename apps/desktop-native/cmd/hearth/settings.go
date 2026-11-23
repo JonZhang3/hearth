@@ -38,6 +38,7 @@ type settingsView struct {
 	skills                             skillSettingsView
 	mcp                                mcpSettingsView
 	skillPlugins                       skillPluginSettingsView
+	shortcuts                          shortcutSettings
 	source                             sourceSettings
 	providers                          providerSettingsView
 	layoutEvidencePath, layoutEvidence string
@@ -150,7 +151,12 @@ func (d *desktop) settingsPage(ctx *n.Context) {
 	rows := d.settingRows()
 	rows = append(rows, d.providerSettingsSearchRows()...)
 	rows = append(rows, d.skillSearchRows()...)
-	rows = append(rows, settingRow{id: "mcp-overview", section: "mcp", label: "MCP", description: d.tr.SettingsMcpDescription(), searchOnly: true})
+	// Page-level entries of settings-search-items.ts that have no row of their own.
+	rows = append(rows,
+		settingRow{id: "mcp-overview", section: "mcp", label: "MCP", description: d.tr.SettingsMcpDescription(), keywords: []string{"mcp", "model context protocol", "stdio", "http", "Codex", "Claude", "OpenCode", "Pi"}, searchOnly: true},
+		settingRow{id: "plugins-overview", section: "plugins", label: tr.SettingsSectionsPlugins(), description: tr.SettingsPluginsDescription(), keywords: []string{"plugin", "simplify", "code-simplifier"}, searchOnly: true},
+		settingRow{id: "ssh-targets", section: "ssh", label: tr.SshTargets(), description: tr.SshDescription(), keywords: []string{"ssh", "remote", "host", "worktree", "远程", "主机"}, searchOnly: true},
+	)
 	rows = append(rows, settingRow{id: "archived-chats", section: "archived-chats", label: tr.SettingsArchiveTitle(), keywords: []string{"archive", tr.SettingsArchiveRestore()}, searchOnly: true})
 	if strings.TrimSpace(state.query) != "" && (state.skills.inventory == nil && state.skills.err == nil || state.skills.dirty) && !state.skills.loading {
 		d.loadSettingsSkills(false)
@@ -271,7 +277,7 @@ func (d *desktop) settingsPage(ctx *n.Context) {
 								if state.section == "skills" {
 									d.settingsSkillsPage(ctx, min(contentWidth, 768))
 								} else {
-									d.settingsSkillPluginsPage(ctx)
+									d.settingsSkillPluginsPage(ctx, min(contentWidth, 768))
 								}
 								return
 							}
@@ -281,6 +287,10 @@ func (d *desktop) settingsPage(ctx *n.Context) {
 							}
 							if state.section == "mcp" {
 								d.settingsMcpPage(ctx)
+								return
+							}
+							if state.section == "shortcuts" {
+								d.settingsShortcutsPage(ctx, width-256-2*padding)
 								return
 							}
 							if state.section == "providers" {
@@ -496,6 +506,24 @@ func (d *desktop) selectSettingsSection(section, reveal string) {
 	if section == "skills" && strings.HasPrefix(reveal, "skill-") {
 		state.skills.query, state.skills.scope, state.skills.provider = "", "all", "all"
 	}
+}
+
+// normalizeSearch folds a settings query or haystack for case- and
+// width-insensitive matching.
+func normalizeSearch(value string) string {
+	return strings.ToLower(norm.NFKC.String(strings.TrimSpace(value)))
+}
+
+// settingsPageTitle is the heading of a custom settings page; it takes the
+// focus when settings search reveals revealID.
+func (d *desktop) settingsPageTitle(ctx *n.Context, text, revealID string) n.Element {
+	t := d.theme
+	title := n.Text(ctx, text).FontSize(t.UIFontSize * 2).FixedLineHeight(t.UIFontSize * 2 * 1.2).FontWeight(600).LetterSpacing(-.025 * t.UIFontSize * 2).Role(n.RoleHeading).Level(1)
+	if revealID != "" && d.settings.reveal == revealID {
+		title.Focus().ScrollIntoView(n.ScrollIntoViewOptions{Block: n.ScrollStart})
+		d.settings.reveal = ""
+	}
+	return title
 }
 
 func settingRowPadding(width float32) float32 {

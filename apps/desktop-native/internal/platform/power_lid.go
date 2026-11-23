@@ -28,15 +28,22 @@ type LidInhibitor struct {
 	permanent bool
 	retryAt   time.Time
 	changed   func()
-	command   func() *exec.Cmd
+	// command is nil where logind does not exist; timeout bounds the
+	// acknowledgement. Tests replace both to drive a stand-in helper.
+	command func() *exec.Cmd
+	timeout time.Duration
 }
 
 func NewLidInhibitor(changed func()) *LidInhibitor {
-	return &LidInhibitor{changed: changed, status: c.PowerRequest{State: "off"}, command: func() *exec.Cmd {
-		cmd := exec.Command("systemd-inhibit", "--no-ask-password", "--what=sleep:handle-lid-switch", "--mode=block", "--who=Hearth", "--why=Agent tasks are running", "/bin/cat")
-		cmd.Env = append(os.Environ(), "LC_ALL=C")
-		return cmd
-	}}
+	l := &LidInhibitor{changed: changed, status: c.PowerRequest{State: "off"}, timeout: 5 * time.Second}
+	if runtime.GOOS == "linux" {
+		l.command = func() *exec.Cmd {
+			cmd := exec.Command("systemd-inhibit", "--no-ask-password", "--what=sleep:handle-lid-switch", "--mode=block", "--who=Hearth", "--why=Agent tasks are running", "/bin/cat")
+			cmd.Env = append(os.Environ(), "LC_ALL=C")
+			return cmd
+		}
+	}
+	return l
 }
 func (l *LidInhibitor) Status() c.PowerRequest {
 	l.mu.Lock()
@@ -57,7 +64,7 @@ func (l *LidInhibitor) ResetFailure() {
 func (l *LidInhibitor) Start() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if runtime.GOOS != "linux" {
+	if l.command == nil {
 		l.status = c.PowerRequest{State: "unsupported"}
 		return
 	}
@@ -93,7 +100,7 @@ func (l *LidInhibitor) Start() {
 	l.child = cmd
 	l.input = input
 	l.status = c.PowerRequest{State: "requesting"}
-	l.timer = time.AfterFunc(5*time.Second, func() { l.mu.Lock(); defer l.mu.Unlock(); l.failLocked(cmd, "service") })
+	l.timer = time.AfterFunc(l.timeout, func() { l.mu.Lock(); defer l.mu.Unlock(); l.failLocked(cmd, "service") })
 	go func() {
 		scanner := bufio.NewScanner(io.LimitReader(output, 1024))
 		for scanner.Scan() {

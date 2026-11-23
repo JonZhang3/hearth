@@ -250,6 +250,7 @@ func (d *desktop) fileContent(ctx *n.Context, tab *c.FileTab) {
 		v.code.Font = n.Font{Family: t.CodeFont, Size: t.CodeFontSize}
 		v.code.ReadOnly = tab.ExternalPath != nil || d.fileClose.pending && d.fileClose.application || d.fileCloseQueued(tab)
 		v.code.Label = tab.RelativePath
+		v.code.Bindings = d.keymap.editor
 		appearance := d.fileEditorTheme()
 		if v.code.Theme == nil || *appearance != *v.code.Theme {
 			v.code.Theme = appearance

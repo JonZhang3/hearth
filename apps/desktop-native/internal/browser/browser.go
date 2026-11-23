@@ -74,6 +74,13 @@ type Engine interface {
 	Shutdown()
 }
 
+// ShortcutRouter is implemented by engines that route host shortcuts while a
+// guest has the keyboard. Each spec line is "c<codepoint>" (a layout
+// character) or "k<keycode>" (a macOS virtual key), then flags (1 Command,
+// 2 Option, 4 Shift, 8 Control) and the command number a Shortcut event
+// carries in Event.A.
+type ShortcutRouter interface{ SetShortcuts(spec string) }
+
 // Available reports whether the bundled engine is supported without loading it.
 func Available() bool { return available() }
 

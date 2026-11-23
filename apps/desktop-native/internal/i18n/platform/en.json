@@ -1,7 +1,6 @@
 {
   "nativeColorPicker.well": "Color well",
   "nativeColorPicker.hueSlider": "Hue slider",
-  "nativeColorPicker.eyedropper": "Eye dropper",
   "nativeColorPicker.red": "Red channel",
   "nativeColorPicker.green": "Green channel",
   "nativeColorPicker.blue": "Blue channel",
@@ -9,10 +8,5 @@
   "nativeColorPicker.saturation": "Saturation",
   "nativeColorPicker.lightness": "Lightness",
   "nativeColorPicker.hex": "Hexadecimal",
-  "nativeColorPicker.format": "Format toggler",
-  "nativeColorPicker.sampleError": "Unable to sample a screen color.",
-  "nativeColorPicker.permissionDescription": "Screen color sampling on this version of macOS needs Screen Recording access. Screen images stay in memory only for this sampling session and are released when it ends. After granting access, click the eye dropper again.",
-  "nativeColorPicker.requestPermission": "Request access",
-  "nativeColorPicker.openSettings": "Open System Settings",
-  "nativeColorPicker.samplingHelp": "Use arrow keys to move one screen pixel. Press Return to select, or Escape to cancel."
+  "nativeColorPicker.format": "Format toggler"
 }

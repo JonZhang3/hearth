@@ -35,6 +35,12 @@ type ContextMenuState struct {
 	pointerX, pointerY  float32
 }
 
+// OpenFromKeyboard opens the menu at its trigger as a keyboard invocation
+// does, for commands that open it programmatically.
+func (s *ContextMenuState) OpenFromKeyboard() {
+	s.keyboardInvocation, s.Open = true, true
+}
+
 // OpenAt opens on the next frame at a point local to the menu trigger.
 func (s *ContextMenuState) OpenAt(x, y float32) {
 	s.pointerOpen, s.pointerX, s.pointerY = true, x, y

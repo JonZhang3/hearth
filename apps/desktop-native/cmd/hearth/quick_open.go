@@ -23,6 +23,10 @@ type quickOpenState struct {
 	cancel                      context.CancelFunc
 	files                       c.FileSearchResult
 	loading, failed             bool
+	// search and deliver default to the Runtime client and the main thread;
+	// tests replace them to control response order.
+	search  func(ctx context.Context, workspace, query string) (c.FileSearchResult, error)
+	deliver func(func())
 }
 
 type quickOpenItem struct {
@@ -157,44 +161,19 @@ func (d *desktop) quickOpenItems(ctx *n.Context, workspace *c.Workspace, project
 			if d.fileClose.pending && d.fileClose.tabID == identity.ID {
 				continue
 			}
-			item := quickOpenItem{id: "tab:" + identity.ID, label: identity.Title, icon: "Files01Icon",
+			label, icon, detail := d.tabPresentation(tab)
+			item := quickOpenItem{id: "tab:" + identity.ID, label: label, icon: icon, detail: detail,
 				run: func() { d.closeQuickOpenSettings(ctx); d.activateChatTab(identity.ID) }}
 			switch tab := tab.(type) {
 			case *c.FileTab:
-				item.detail = tab.RelativePath
 				if tab.ExternalPath == nil && identity.Status == "ready" {
 					openFiles[tab.RelativePath] = true
-				} else if tab.ExternalPath != nil {
-					item.detail = *tab.ExternalPath
 				}
 				item.drawIcon = func() { d.fileTabIcon(ctx, tab) }
-			case *c.GitDiffTab:
-				item.icon, item.detail = "GitBranchIcon", tab.Source.Path
-			case *c.BrowserTab:
-				item.icon, item.detail = "Globe02Icon", tab.URL
-				if page := d.browser.pages[browserKey{tab.WorkspaceID, tab.ID}]; page != nil {
-					item.label, item.detail = page.tab.Title, page.tab.URL
-				}
-				if item.label == "New Browser" {
-					item.label = tr.TabsNewBrowser()
-				}
-			case *c.TerminalTab:
-				// Chat and terminal tabs have no path or URL to show. Their kind
-				// stays searchable but is not shown: the icon already names it,
-				// and an untranslated "terminal" subtitle reads as debug output.
-				item.icon, item.keywords = "ComputerTerminal01Icon", identity.Kind
-				item.label = d.terminalDisplayTitle(tab)
-				if item.label == "Terminal" {
-					item.label = tr.TabsNewTerminal()
-				}
-			case *c.ChatTab:
-				item.icon, item.keywords = "Chat01Icon", identity.Kind
-				if view := d.chat.views[tab.ThreadID]; view != nil && view.snapshot != nil {
-					item.label = view.snapshot.Thread.Title
-				}
-				if item.label == "New Chat" {
-					item.label = tr.TabsNewChat()
-				}
+			case *c.TerminalTab, *c.ChatTab:
+				// Their kind stays searchable but is not shown: the icon already
+				// names it, and an untranslated subtitle reads as debug output.
+				item.keywords = identity.Kind
 			}
 			if session.ActiveTabID != nil && identity.ID == *session.ActiveTabID {
 				tabs = append([]quickOpenItem{item}, tabs...)
@@ -332,13 +311,65 @@ func (d *desktop) requestQuickOpenFiles(workspace, query string) {
 			return
 		case <-debounce.C:
 		}
-		result, err := d.client.SearchFiles(searchCtx, workspace, query, 50)
-		mygo.RunOnMain(func() {
+		search := s.search
+		if search == nil {
+			search = func(ctx context.Context, workspace, query string) (c.FileSearchResult, error) {
+				return d.client.SearchFiles(ctx, workspace, query, 50)
+			}
+		}
+		deliver := s.deliver
+		if deliver == nil {
+			deliver = mygo.RunOnMain
+		}
+		result, err := search(searchCtx, workspace, query)
+		deliver(func() {
+			// A response for a superseded query or a closed panel is dropped,
+			// so Enter never opens a file from an older search.
 			if searchCtx.Err() != nil || !s.open {
 				return
 			}
 			s.loading, s.failed, s.files = false, err != nil, result
-			d.window.Invalidate()
+			if d.window != nil {
+				d.window.Invalidate()
+			}
 		})
 	}()
+}
+
+// tabPresentation is a tab's display title, icon and secondary detail, shared
+// by global search and the recent-tab switcher.
+func (d *desktop) tabPresentation(tab c.WorkspaceTab) (label, icon, detail string) {
+	tr := d.tr
+	label, icon = tab.TabIdentity().Title, "Files01Icon"
+	switch tab := tab.(type) {
+	case *c.FileTab:
+		detail = tab.RelativePath
+		if tab.ExternalPath != nil {
+			detail = *tab.ExternalPath
+		}
+	case *c.GitDiffTab:
+		icon, detail = "GitBranchIcon", tab.Source.Path
+	case *c.BrowserTab:
+		icon, detail = "Globe02Icon", tab.URL
+		if page := d.browser.pages[browserKey{tab.WorkspaceID, tab.ID}]; page != nil {
+			label, detail = page.tab.Title, page.tab.URL
+		}
+		if label == "New Browser" {
+			label = tr.TabsNewBrowser()
+		}
+	case *c.TerminalTab:
+		icon, label = "ComputerTerminal01Icon", d.terminalDisplayTitle(tab)
+		if label == "Terminal" {
+			label = tr.TabsNewTerminal()
+		}
+	case *c.ChatTab:
+		icon = "Chat01Icon"
+		if view := d.chat.views[tab.ThreadID]; view != nil && view.snapshot != nil {
+			label = view.snapshot.Thread.Title
+		}
+		if label == "New Chat" {
+			label = tr.TabsNewChat()
+		}
+	}
+	return label, icon, detail
 }

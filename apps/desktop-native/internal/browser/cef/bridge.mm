@@ -4,9 +4,12 @@
 #include <algorithm>
 #include <cmath>
 #include <libproc.h>
+#include <cstdlib>
 #include <map>
+#include <sstream>
 #include <string>
 #include <unistd.h>
+#include <vector>
 
 #include "include/cef_app.h"
 #include "include/cef_application_mac.h"
@@ -369,43 +372,49 @@ class Client final : public CefClient,
   IMPLEMENT_REFCOUNTING(Client);
 };
 
+// GuestShortcut is one host command binding: a logical character of the
+// keyboard layout, or a virtual key code for non-character keys, with the
+// exact Command/Option/Shift/Control state, routed to Go as `command`.
+struct GuestShortcut {
+  unichar character = 0;
+  int key_code = -1;
+  int flags = 0;  // 1 Command, 2 Option, 4 Shift, 8 Control
+  int command = 0;
+};
+std::vector<GuestShortcut> guest_shortcuts;
+
+int GuestFlags(NSEventModifierFlags flags) {
+  return ((flags & NSEventModifierFlagCommand) ? 1 : 0) | ((flags & NSEventModifierFlagOption) ? 2 : 0) |
+         ((flags & NSEventModifierFlagShift) ? 4 : 0) | ((flags & NSEventModifierFlagControl) ? 8 : 0);
+}
+
 // AppKit resolves key equivalents before the Chromium view handles keyDown:.
-// Route Hearth shortcuts while the guest owns the window's first responder.
+// Route the host's current bindings while the guest owns the first responder;
+// everything else, including plain typing, stays with the page.
 bool RouteGuestShortcut(NSEvent* event) {
-  if (event.type != NSEventTypeKeyDown || views.empty()) return false;
-  auto flags = event.modifierFlags;
-  bool alt = flags & NSEventModifierFlagOption;
-  bool shift = flags & NSEventModifierFlagShift;
-  bool command = flags & NSEventModifierFlagCommand;
-  if ((flags & NSEventModifierFlagControl) || command == alt) return false;
-  int key = 0;
-  if (alt && !shift) {
-    if (event.keyCode == 123) key = 0x25;
-    if (event.keyCode == 124) key = 0x27;
-  } else if (command) {
-    NSString* characters = event.charactersIgnoringModifiers.lowercaseString;
-    if (characters.length != 1) return false;
-    switch ([characters characterAtIndex:0]) {
-      case 'l': key = 'L'; break;
-      case 'f': key = 'F'; break;
-      case 'r': key = 'R'; break;
-      case 'w': key = 'W'; break;
-      case '=': case '+': key = 0xBB; break;
-      case '-': key = 0xBD; break;
-      case '0': key = '0'; break;
-      case 'a': case 't': case 'b':
-        if (shift) key = [characters characterAtIndex:0] - 'a' + 'A';
-        break;
+  if (event.type != NSEventTypeKeyDown || views.empty() || guest_shortcuts.empty()) return false;
+  int flags = GuestFlags(event.modifierFlags);
+  if (!(flags & (1 | 2 | 8))) return false;
+  // The layout's character without modifiers keeps bindings logical, as
+  // Electron's KeyboardEvent.key matching does.
+  NSString* plain = [event charactersByApplyingModifiers:0].lowercaseString;
+  unichar character = plain.length == 1 ? [plain characterAtIndex:0] : 0;
+  const GuestShortcut* match = nullptr;
+  for (const auto& entry : guest_shortcuts) {
+    if (entry.flags != flags) continue;
+    if ((entry.key_code >= 0 && entry.key_code == event.keyCode) ||
+        (entry.key_code < 0 && entry.character != 0 && entry.character == character)) {
+      match = &entry;
+      break;
     }
   }
-  if (!key || (shift && key != 'R' && key != 0xBB &&
-               key != 'A' && key != 'T' && key != 'B')) return false;
+  if (!match) return false;
   NSResponder* responder = (event.window ?: NSApp.keyWindow).firstResponder;
   if (![responder isKindOfClass:NSView.class]) return false;
   for (NSView* view = (NSView*)responder; view; view = view.superview) {
     auto entry = views.find(view);
     if (entry != views.end()) {
-      entry->second->Notify(10, {}, key, shift);
+      entry->second->Notify(10, {}, match->command, event.isARepeat ? 1 : 0);
       return true;
     }
   }
@@ -513,6 +522,25 @@ void hearth_cef_command(uintptr_t value, int command, const char* text, double n
       break;
     }
     case 12: client->RefreshRendererUsage(); break;
+  }
+}
+
+// hearth_cef_set_shortcuts replaces the guest routing table. Each line is
+// "c<codepoint>|k<keycode> <flags> <command>"; an empty spec routes nothing.
+void hearth_cef_set_shortcuts(const char* spec) {
+  guest_shortcuts.clear();
+  std::istringstream lines(spec ? spec : "");
+  std::string line;
+  while (std::getline(lines, line)) {
+    std::istringstream fields(line);
+    std::string key;
+    GuestShortcut entry;
+    if (!(fields >> key >> entry.flags >> entry.command) || key.size() < 2) continue;
+    long value = std::strtol(key.c_str() + 1, nullptr, 10);
+    if (key[0] == 'k') entry.key_code = static_cast<int>(value);
+    else if (key[0] == 'c') entry.character = static_cast<unichar>(value);
+    else continue;
+    guest_shortcuts.push_back(entry);
   }
 }
 

@@ -1,0 +1,676 @@
+package main
+
+import (
+	"maps"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/JonZhang3/hearth/apps/desktop-native/internal/app"
+	b "github.com/JonZhang3/hearth/apps/desktop-native/internal/browser"
+	"github.com/JonZhang3/hearth/apps/desktop-native/internal/icons"
+	"github.com/JonZhang3/hearth/apps/desktop-native/internal/shortcuts"
+	u "github.com/JonZhang3/hearth/apps/desktop-native/internal/ui"
+	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/JonZhang3/hearth/internal/core"
+	n "github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
+)
+
+// shortcutState owns the effective keymap and the per-frame focus facts that
+// decide which scoped commands may run.
+type shortcutState struct {
+	overrides shortcuts.Overrides
+	// raw is the stored keymap the derived tables below were built from.
+	raw    map[string][]shortcuts.StoredBinding
+	synced bool
+	// chords holds every command's toolkit keys, and window the app and
+	// workbench commands dispatched each frame; both change with the keymap.
+	chords map[shortcuts.CommandID][]shortcuts.Chord
+	window []windowCommand
+	// terminalFocusSeen is observed while building the previous frame; window
+	// dispatch runs before the workbench builds the current one.
+	terminalFocusSeen bool
+	switcher          tabSwitcherState
+	// guest is the command table last sent to the browser engine, and
+	// pendingGuest the window commands it routed, run in the next frame.
+	guest        []guestShortcut
+	editor       []editor.Binding
+	guestSpec    string
+	pendingGuest []guestShortcut
+}
+
+type windowCommand struct {
+	id             shortcuts.CommandID
+	avoidsTerminal bool
+}
+
+type guestShortcut struct {
+	id    shortcuts.CommandID
+	index int
+}
+
+type shortcutSettings struct {
+	query    string
+	editing  shortcuts.CommandID
+	recorded *shortcuts.Binding
+	open     bool
+	dialog   u.DialogState
+}
+
+// menuOwnedShortcuts are delivered by native menu accelerators, which take
+// keys before the window; dispatching them again would run them twice.
+var menuOwnedShortcuts = []shortcuts.CommandID{shortcuts.NewChat, shortcuts.NewTerminal, shortcuts.NewBrowser, shortcuts.TabClose, shortcuts.FileSaveAll}
+
+// syncShortcutPreferences reloads overrides only when the stored document
+// changed, and keeps native menu accelerators in step with them.
+func (d *desktop) syncShortcutPreferences() {
+	if d.preferences == nil {
+		return
+	}
+	p := shortcuts.Current()
+	raw := d.preferences.Current.Shortcuts[p]
+	if d.keymap.synced && maps.EqualFunc(raw, d.keymap.raw, storedChordEqual) {
+		return
+	}
+	d.keymap.synced, d.keymap.raw = true, maps.Clone(raw)
+	d.keymap.overrides = shortcuts.Sanitize(shortcuts.Load(raw), p)
+	d.keymap.chords = make(map[shortcuts.CommandID][]shortcuts.Chord, len(shortcuts.Commands()))
+	d.keymap.window = d.keymap.window[:0]
+	for _, command := range shortcuts.Commands() {
+		d.keymap.chords[command.ID] = shortcuts.Keys(shortcuts.Effective(command.ID, p, d.keymap.overrides))
+		if (command.Scope == shortcuts.App || command.Scope == shortcuts.Workbench) && command.Editable && !slices.Contains(menuOwnedShortcuts, command.ID) {
+			d.keymap.window = append(d.keymap.window, windowCommand{command.ID, shortcuts.AvoidsTerminal(command.ID, p, d.keymap.overrides)})
+		}
+	}
+	d.updateShortcutMenus()
+	d.syncGuestShortcuts()
+	d.keymap.editor = d.editorShortcutBindings()
+}
+
+// editorShortcutBindings rebinds the code editor's own find commands. A
+// customized command loses every default key of its editor command, so the
+// old key no longer opens the find bar, and gains its new key.
+func (d *desktop) editorShortcutBindings() []editor.Binding {
+	var out []editor.Binding
+	for _, pair := range []struct {
+		id      shortcuts.CommandID
+		command editor.Command
+	}{{shortcuts.EditorFind, editor.Find}, {shortcuts.EditorReplace, editor.FindReplace}} {
+		current := d.shortcutBinding(pair.id)
+		if current == shortcuts.Default(pair.id, shortcuts.Current()) {
+			continue
+		}
+		for _, binding := range editor.DefaultBindings() {
+			if binding.Command == pair.command && binding.ThenKey == 0 {
+				out = append(out, editor.Binding{Mods: binding.Mods, Key: binding.Key, Command: editor.NoCommand})
+			}
+		}
+		for _, chord := range shortcuts.Keys(current) {
+			out = append(out, editor.Binding{Mods: chord.Mods, Key: chord.Key, Command: pair.command})
+		}
+	}
+	return out
+}
+
+// macKeyCodes are macOS virtual key codes of keys without a layout character.
+var macKeyCodes = map[n.Key]int{
+	n.KeyTab: 0x30, n.KeyEnter: 0x24, n.KeyEscape: 0x35, n.KeyBackspace: 0x33, n.KeyDelete: 0x75,
+	n.KeyHome: 0x73, n.KeyEnd: 0x77, n.KeyPageUp: 0x74, n.KeyPageDown: 0x79,
+	n.KeyLeft: 0x7B, n.KeyRight: 0x7C, n.KeyDown: 0x7D, n.KeyUp: 0x7E,
+	n.KeyF1: 0x7A, n.KeyF2: 0x78, n.KeyF3: 0x63, n.KeyF4: 0x76, n.KeyF5: 0x60, n.KeyF6: 0x61,
+	n.KeyF7: 0x62, n.KeyF8: 0x64, n.KeyF9: 0x65, n.KeyF10: 0x6D, n.KeyF11: 0x67, n.KeyF12: 0x6F,
+}
+
+// syncGuestShortcuts sends the browser engine every app, workbench and
+// browser binding that holds Command, Option or Control, so they keep
+// working while a page has the keyboard; bare keys stay with the page.
+func (d *desktop) syncGuestShortcuts() {
+	var table []guestShortcut
+	var lines []string
+	for _, command := range shortcuts.Commands() {
+		if !command.Editable || command.Scope != shortcuts.App && command.Scope != shortcuts.Workbench && command.Scope != shortcuts.Browser {
+			continue
+		}
+		for _, chord := range d.keymap.chords[command.ID] {
+			flags := 0
+			for _, m := range []struct {
+				mod  n.Modifiers
+				flag int
+			}{{n.Super, 1}, {n.Alt, 2}, {n.Shift, 4}, {n.Ctrl, 8}} {
+				if chord.Mods&m.mod != 0 {
+					flags |= m.flag
+				}
+			}
+			if flags&(1|2|8) == 0 {
+				continue
+			}
+			key := ""
+			switch character := shortcuts.Character(chord.Key); {
+			case character != 0:
+				key = "c" + strconv.Itoa(int(character))
+			case macKeyCodes[chord.Key] != 0:
+				key = "k" + strconv.Itoa(macKeyCodes[chord.Key])
+			default:
+				continue
+			}
+			lines = append(lines, key+" "+strconv.Itoa(flags)+" "+strconv.Itoa(len(table)))
+			table = append(table, guestShortcut{command.ID, chord.Index})
+		}
+	}
+	d.keymap.guest = table
+	spec := strings.Join(lines, "\n")
+	if router, ok := d.browser.engine.(b.ShortcutRouter); ok && spec != d.keymap.guestSpec {
+		router.SetShortcuts(spec)
+		d.keymap.guestSpec = spec
+	}
+}
+
+func (d *desktop) shortcutBinding(id shortcuts.CommandID) shortcuts.Binding {
+	return shortcuts.Effective(id, shortcuts.Current(), d.keymap.overrides)
+}
+
+// shortcutMayRegister keeps bare and Shift-only keys for the text field that
+// has the focus, so typing "?" or Escape never runs a window command.
+func shortcutMayRegister(ctx *n.Context, b shortcuts.Binding) bool {
+	return b.Mods&(shortcuts.ModCtrl|shortcuts.ModAlt|shortcuts.ModMeta) != 0 || !ctx.FocusTakesText()
+}
+
+// contextShortcut reports a window-level press of id and the 1–9 index it
+// carries, without the text-field guard; editors call it for commands that
+// must work while typing.
+func (d *desktop) contextShortcut(ctx *n.Context, id shortcuts.CommandID) (bool, int) {
+	for _, chord := range d.keymap.chords[id] {
+		if ctx.Shortcut(chord.Mods, chord.Key) {
+			return true, chord.Index
+		}
+	}
+	return false, -1
+}
+
+// windowShortcut is contextShortcut behind the text-field guard.
+func (d *desktop) windowShortcut(ctx *n.Context, id shortcuts.CommandID) (bool, int) {
+	if !shortcutMayRegister(ctx, d.shortcutBinding(id)) {
+		return false, -1
+	}
+	return d.contextShortcut(ctx, id)
+}
+
+// elementShortcut reports a press of id while el or a descendant has the focus.
+func (d *desktop) elementShortcut(el n.Element, id shortcuts.CommandID) bool {
+	for _, chord := range d.keymap.chords[id] {
+		if el.Shortcut(chord.Mods, chord.Key) {
+			return true
+		}
+	}
+	return false
+}
+
+// matchesShortcut tests a key delivered through HandleInput.
+func (d *desktop) matchesShortcut(id shortcuts.CommandID, mods n.Modifiers, key n.Key) bool {
+	return slices.ContainsFunc(d.keymap.chords[id], func(chord shortcuts.Chord) bool { return chord.Mods == mods && chord.Key == key })
+}
+
+// dispatchWindowShortcuts runs app and workbench commands. It must run before
+// the workbench builds so a sidebar toggle lands in the same frame.
+func (d *desktop) dispatchWindowShortcuts(ctx *n.Context) {
+	terminalFocused := d.keymap.terminalFocusSeen
+	d.keymap.terminalFocusSeen = false
+	pending := d.keymap.pendingGuest
+	d.keymap.pendingGuest = nil
+	if d.quitRequest != nil || d.settings.shortcuts.open {
+		return
+	}
+	for _, entry := range pending {
+		d.runWindowShortcut(ctx, entry.id, entry.index)
+	}
+	for _, command := range d.keymap.window {
+		if terminalFocused && command.avoidsTerminal {
+			continue
+		}
+		if command.id == shortcuts.SettingsShortcuts && (ctx.FocusTakesText() || terminalFocused) {
+			continue
+		}
+		pressed, index := d.windowShortcut(ctx, command.id)
+		if !pressed {
+			continue
+		}
+		if ctx.ShortcutRepeated() && command.id != shortcuts.TabRecentNext && command.id != shortcuts.TabRecentPrevious {
+			continue
+		}
+		d.runWindowShortcut(ctx, command.id, index)
+	}
+}
+
+func (d *desktop) runWindowShortcut(ctx *n.Context, id shortcuts.CommandID, index int) {
+	switch id {
+	case shortcuts.QuickOpen:
+		if !d.quickOpen.open && !d.palette {
+			d.openQuickOpen()
+		}
+		return
+	case shortcuts.SettingsToggle:
+		if d.preferences != nil && !d.palette {
+			if d.settings.open {
+				d.closeSettings(ctx)
+			} else {
+				d.showSettings(ctx)
+			}
+		}
+		return
+	case shortcuts.SettingsShortcuts:
+		if d.preferences != nil && !d.palette {
+			d.showSettings(ctx)
+			d.selectSettingsSection("shortcuts", "")
+			ctx.Invalidate()
+		}
+		return
+	case shortcuts.ThemeCycle:
+		if d.preferences != nil {
+			themes := []string{"system", "light", "dark"}
+			next := themes[(slices.Index(themes, d.preferences.Current.Theme)+1)%len(themes)]
+			d.preferences.Update(func(p *app.Preferences) { p.Theme = next })
+			ctx.Invalidate()
+		}
+		return
+	}
+	// Workbench commands act on the visible workbench only.
+	if d.settings.open || d.palette || d.quickOpen.open || d.theme.ModalPresent() {
+		return
+	}
+	session := d.presentedWorkspaceSession()
+	switch id {
+	case shortcuts.ToggleSidebar:
+		d.quickOpen.toggleSidebar = true
+	case shortcuts.ToggleSidebars:
+		d.quickOpen.toggleSidebar = true
+		if session != nil {
+			d.setWorkspaceSidebarVisibility(session.WorkspaceID, !session.Sidebar.Visible)
+		}
+	case shortcuts.TabNew:
+		// Opens the focused group's creation menu, as the original trigger does.
+		if session != nil && !d.workspaceUnavailable(session.WorkspaceID) {
+			d.chat.createMenu.OpenFromKeyboard()
+		}
+	case shortcuts.TabPin:
+		if session != nil && session.ActiveTabID != nil && !d.workspaceUnavailable(session.WorkspaceID) {
+			id := *session.ActiveTabID
+			d.changeWorkspaceSession(session.WorkspaceID, func(current *c.WorkspaceSession) (*c.WorkspaceSession, error) {
+				if !workspaceHasTab(current, id) {
+					return current, nil
+				}
+				return core.PinWorkspaceTab(current, id)
+			})
+		}
+	case shortcuts.ProjectOpen:
+		d.openProject()
+	case shortcuts.WorkspaceNew:
+		if session != nil {
+			if project := d.projectForWorkspace(session.WorkspaceID); project != nil {
+				d.openWorkspaceCreate(*project)
+			}
+		}
+	case shortcuts.WorkspacePrevious, shortcuts.WorkspaceNext, shortcuts.WorkspaceIndex:
+		d.cycleWorkspace(id, index)
+	case shortcuts.TabPrevious, shortcuts.TabNext, shortcuts.TabIndex:
+		d.cycleTab(session, id, index)
+	case shortcuts.TabRecentNext, shortcuts.TabRecentPrevious:
+		direction := 1
+		if id == shortcuts.TabRecentPrevious {
+			direction = -1
+		}
+		d.beginTabSwitch(ctx, direction)
+	case shortcuts.ToggleRightSidebar, shortcuts.ToggleRightSidebarAlt:
+		if session != nil {
+			d.setWorkspaceSidebarVisibility(session.WorkspaceID, !session.Sidebar.Visible)
+		}
+	case shortcuts.ViewFiles, shortcuts.ViewSourceControl:
+		if session != nil {
+			tool := "file-explorer"
+			if id == shortcuts.ViewSourceControl {
+				tool = "source-control"
+				if !d.explorerGitEnabled(session.WorkspaceID) {
+					return
+				}
+			}
+			d.openWorkspaceTool(session.WorkspaceID, tool)
+			d.setWorkspaceSidebarVisibility(session.WorkspaceID, true)
+		}
+	}
+}
+
+// cycleWorkspace follows the sidebar order across projects, as the original does.
+func (d *desktop) cycleWorkspace(id shortcuts.CommandID, index int) {
+	if d.data == nil {
+		return
+	}
+	var ids []string
+	for _, p := range d.data.Projects {
+		for _, w := range p.Workspaces {
+			ids = append(ids, w.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return
+	}
+	target := index
+	if id != shortcuts.WorkspaceIndex {
+		current := -1
+		if d.data.Session != nil {
+			current = slices.Index(ids, d.data.Session.WorkspaceID)
+		}
+		step := 1
+		if id == shortcuts.WorkspacePrevious {
+			step = -1
+		}
+		target = cycleIndex(current, step, len(ids))
+	}
+	if target >= 0 && target < len(ids) && (d.data.Session == nil || ids[target] != d.data.Session.WorkspaceID) {
+		d.selectWorkspace(ids[target])
+	}
+}
+
+// cycleTab moves within the active tab's own group, or the right sidebar when
+// a sidebar tab is active.
+func (d *desktop) cycleTab(session *c.WorkspaceSession, id shortcuts.CommandID, index int) {
+	if session == nil || session.ActiveTabID == nil {
+		return
+	}
+	active := *session.ActiveTabID
+	ids := session.Sidebar.TabIDs
+	if !slices.Contains(ids, active) {
+		ids = nil
+		for _, group := range session.TabGroups {
+			if slices.Contains(group.TabIDs, active) {
+				ids = group.TabIDs
+			}
+		}
+	}
+	if len(ids) == 0 {
+		return
+	}
+	target := index
+	if id != shortcuts.TabIndex {
+		step := 1
+		if id == shortcuts.TabPrevious {
+			step = -1
+		}
+		target = cycleIndex(slices.Index(ids, active), step, len(ids))
+	}
+	if target >= 0 && target < len(ids) && ids[target] != active {
+		d.activateChatTab(ids[target])
+	}
+}
+
+// updateShortcutMenus keeps the File menu accelerators equal to the keymap.
+func (d *desktop) updateShortcutMenus() {
+	for _, item := range d.shortcutMenuItems {
+		item.SetAccelerator(shortcuts.Accelerator(d.shortcutBinding(shortcuts.CommandID(item.ID))))
+	}
+}
+
+// writeShortcutOverrides persists one platform's keymap. It refuses a keymap
+// the storage boundary would alter, so the page never shows an unsaved state.
+func (d *desktop) writeShortcutOverrides(next shortcuts.Overrides) bool {
+	p := shortcuts.Current()
+	if len(shortcuts.Sanitize(next, p)) != len(next) {
+		d.toasts.Show(u.ToastError, d.tr.ShortcutsFailed(), u.ToastOptions{})
+		return false
+	}
+	failed := false
+	previous := d.preferences.Current.Shortcuts[p]
+	d.preferences.UpdateChecked(func(prefs *app.Preferences) {
+		if prefs.Shortcuts == nil {
+			prefs.Shortcuts = map[shortcuts.Platform]map[string][]shortcuts.StoredBinding{}
+		}
+		prefs.Shortcuts[p] = shortcuts.Store(next)
+	}, func(error) { failed = true })
+	if failed {
+		// A failed write never pretends to have saved the keymap.
+		d.preferences.Current.Shortcuts[p] = previous
+		d.toasts.Show(u.ToastError, d.tr.ShortcutsFailed(), u.ToastOptions{})
+	}
+	d.syncShortcutPreferences()
+	return !failed
+}
+
+func (d *desktop) shortcutConflictText(ids []shortcuts.CommandID) string {
+	labels := make([]string, len(ids))
+	for i, id := range ids {
+		labels[i] = d.tr.ShortcutCommand(string(id))
+	}
+	return d.tr.ShortcutsConflict() + " " + strings.Join(labels, ", ")
+}
+
+// settingsShortcutsPage mirrors shortcut-settings.tsx: scoped lists, search,
+// recording with conflict checks, per-command reset/unassign and reset all.
+func (d *desktop) settingsShortcutsPage(ctx *n.Context, width float32) {
+	s, t, tr := &d.settings.shortcuts, d.theme, d.tr
+	p := shortcuts.Current()
+	overrides := d.keymap.overrides
+	query := normalizeSearch(s.query)
+	n.Column(ctx).FillWidth().Gap(32).Children(func() {
+		n.Row(ctx).FillWidth().Gap(12).AlignItems(n.Center).Children(func() {
+			d.settingsPageTitle(ctx, tr.SettingsSectionsShortcuts(), "settings-shortcuts").Grow(1).MinWidth(0)
+			if d.settingButton(ctx, u.ButtonOptions{Label: tr.ShortcutsResetAll(), Variant: u.ButtonSecondary, Size: "sm", Disabled: len(overrides) == 0}).Clicked() {
+				d.writeShortcutOverrides(shortcuts.Overrides{})
+			}
+		})
+		label := tr.ShortcutsSearch()
+		t.InputGroup(ctx, u.InputGroupOptions{Label: label}, func(g *u.InputGroupContent) {
+			g.Addon(u.InlineStart, func() { n.Icon(ctx, icons.Get("Search01Icon", false)).Size(16, 16).AccessHidden(true) }).PaddingStart(12)
+			g.Input(&s.query, u.FieldOptions{Label: label, Placeholder: label})
+		}).FillWidth()
+		n.Text(ctx, tr.ShortcutsDescription()).FillWidth().TextColor(t.Tokens.Color("muted-foreground"))
+		groups := map[shortcuts.Scope][]shortcuts.Command{}
+		for _, command := range shortcuts.Commands() {
+			if query == "" || strings.Contains(normalizeSearch(tr.ShortcutCommand(string(command.ID))+" "+shortcuts.FormatCommand(command.ID, p, overrides)), query) {
+				scope := shortcutDisplayScope(command)
+				groups[scope] = append(groups[scope], command)
+			}
+		}
+		for _, scope := range shortcuts.Scopes {
+			if len(groups[scope]) > 0 {
+				d.shortcutScopeCard(ctx, scope, groups[scope], width)
+			}
+		}
+		if len(groups) == 0 {
+			n.Text(ctx, tr.ShortcutsEmpty()).TextColor(t.Tokens.Color("muted-foreground"))
+		}
+	})
+	d.shortcutRecordDialog(ctx)
+}
+
+func (d *desktop) shortcutScopeCard(ctx *n.Context, scope shortcuts.Scope, rows []shortcuts.Command, width float32) {
+	t, tr := d.theme, d.tr
+	p := shortcuts.Current()
+	n.Column(ctx.Key("shortcut-scope-" + string(scope))).FillWidth().Gap(10).Children(func() {
+		titleColor := t.Tokens.Color("muted-foreground")
+		if t.Tokens.Dark {
+			titleColor = t.Tokens.Color("faint-foreground")
+		}
+		n.Row(ctx).FillWidth().MinHeight(20).PaddingX(4).Gap(8).AlignItems(n.Center).TextColor(titleColor).Children(func() {
+			n.Box(ctx).Width(12).Height(1).Background(t.Tokens.Color("edge-strong"))
+			n.Text(ctx, tr.ShortcutScope(string(scope)))
+		})
+		card := n.Column(ctx).FillWidth().Radius(u.RadiusXL).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("card"))
+		t.Tokens.Elevate(card, "whisper")
+		card.Children(func() {
+			for i, command := range rows {
+				if i > 0 {
+					t.Separator(ctx, false, true)
+				}
+				description := tr.ShortcutScope(string(shortcutDisplayScope(command)))
+				if !command.Editable {
+					description += " · " + tr.ShortcutsReadOnly()
+				}
+				d.settingRow(ctx, settingRow{
+					id: "shortcut-" + strings.ReplaceAll(string(command.ID), ".", "-"), section: "shortcuts",
+					label: tr.ShortcutCommand(string(command.ID)), description: description,
+					control: func(ctx *n.Context) { d.shortcutRowControls(ctx, command, p) },
+				}, width)
+			}
+		})
+	})
+}
+
+func (d *desktop) shortcutRowControls(ctx *n.Context, command shortcuts.Command, p shortcuts.Platform) {
+	t, tr, s := d.theme, d.tr, &d.settings.shortcuts
+	overrides := d.keymap.overrides
+	n.Row(ctx.Key(command.ID)).Gap(8).AlignItems(n.Center).Wrap().Justify(n.End).Children(func() {
+		keys := shortcuts.FormatCommand(command.ID, p, overrides)
+		if keys == "" {
+			keys = tr.ShortcutsUnassigned()
+		}
+		t.Kbd(ctx, keys, false).FontFeatures("tnum")
+		if !command.Editable {
+			return
+		}
+		iconButton := func(label, icon string, disabled bool) bool {
+			button := t.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "icon-sm", Disabled: disabled, Children: func() {
+				n.Icon(ctx, icons.Get(icon, false)).Size(14, 14).AccessHidden(true)
+			}})
+			t.Tooltip(ctx, button, label)
+			return button.Clicked()
+		}
+		if iconButton(tr.ShortcutsEdit(), "Edit02Icon", false) {
+			s.editing, s.recorded, s.open = command.ID, nil, true
+		}
+		_, overridden := overrides[command.ID]
+		if iconButton(tr.ShortcutsReset(), "ReloadIcon", !overridden) {
+			next := maps.Clone(overrides)
+			delete(next, command.ID)
+			if conflicts := shortcuts.Conflicts(command.ID, shortcuts.Default(command.ID, p), p, next); len(conflicts) > 0 {
+				d.toasts.Show(u.ToastError, d.shortcutConflictText(conflicts), u.ToastOptions{})
+			} else {
+				d.writeShortcutOverrides(next)
+			}
+		}
+		if iconButton(tr.ShortcutsUnassign(), "Unlink02Icon", d.shortcutBinding(command.ID).Key == n.KeyUnknown) {
+			d.writeShortcutOverrides(withOverride(overrides, command.ID, shortcuts.Binding{}))
+		}
+	})
+}
+
+// shortcutRecordDialog captures one combination while it is open; window
+// dispatch is paused so the recorded keys never run their current command.
+func (d *desktop) shortcutRecordDialog(ctx *n.Context) {
+	s, t, tr := &d.settings.shortcuts, d.theme, d.tr
+	if !s.open {
+		s.editing, s.recorded = "", nil
+	}
+	p := shortcuts.Current()
+	title := tr.ShortcutsRecord()
+	if s.editing != "" {
+		title += " · " + tr.ShortcutCommand(string(s.editing))
+	}
+	description := tr.ShortcutsInstruction()
+	if shortcuts.IsIndex(s.editing) {
+		description += " " + tr.ShortcutsIndexInvalid()
+	}
+	var normalized shortcuts.Binding
+	valid, invalid := false, false
+	var conflicts []shortcuts.CommandID
+	if s.recorded != nil {
+		normalized, valid = shortcuts.Normalize(s.editing, *s.recorded)
+		invalid = !valid
+		if valid {
+			conflicts = shortcuts.Conflicts(s.editing, normalized, p, d.keymap.overrides)
+		}
+	}
+	opts := u.DialogOptions{Title: title, Description: description, CloseLabel: tr.ShortcutsCancel()}
+	t.DialogContent(ctx, &s.dialog, &s.open, opts, func(_ n.Element) {
+		t.DialogHeader(ctx).Children(func() {
+			t.DialogTitle(ctx, title)
+			t.DialogDescription(ctx, description)
+		})
+		n.Column(ctx).FillWidth().Gap(8).Children(func() {
+			n.Text(ctx, tr.ShortcutsRecord()).FontWeight(500)
+			text := "…"
+			if s.recorded != nil {
+				shown := *s.recorded
+				if valid {
+					shown = normalized
+				}
+				if formatted := shortcuts.Format(shown, p); formatted != "" {
+					text = formatted
+				}
+			}
+			recorder := n.Row(ctx.Key("recorder")).TabStop(true).AutoFocus().Label(tr.ShortcutsRecord())
+			recorder.HandleInput(func(ev n.InputEvent) bool {
+				if ev.Kind != n.InputKeyDown || ev.Repeat {
+					return false
+				}
+				if ev.Key == n.KeyEscape && ev.Mods == 0 {
+					return false // the dialog's own Escape closes it
+				}
+				b, ok := shortcuts.FromToolkit(ev.Mods, ev.Key)
+				if !ok || ev.Key == n.KeyTab && ev.Mods&^n.Shift == 0 {
+					return false // keep Tab for focus movement inside the dialog
+				}
+				if !shortcuts.Recordable(b.Key) {
+					b.Key = n.KeyUnknown
+				}
+				s.recorded = &b
+				return true
+			})
+			recorder.Children(func() { t.Kbd(ctx, text, false) })
+		})
+		if invalid || len(conflicts) > 0 {
+			message := tr.ShortcutsInvalid()
+			if invalid && shortcuts.IsIndex(s.editing) {
+				message = tr.ShortcutsIndexInvalid()
+			} else if !invalid {
+				message = d.shortcutConflictText(conflicts)
+			}
+			t.Alert(ctx, u.AlertOptions{Variant: u.AlertDestructive, Content: func() {
+				n.Text(ctx, message).FillWidth()
+			}})
+		}
+		t.DialogFooter(ctx).Children(func() {
+			if t.Button(ctx, u.ButtonOptions{Label: tr.ShortcutsCancel(), Variant: u.ButtonOutline}).Clicked() {
+				s.open = false
+			}
+			if t.Button(ctx, u.ButtonOptions{Label: tr.ShortcutsSave(), Disabled: !valid || len(conflicts) > 0}).Clicked() {
+				if d.writeShortcutOverrides(withOverride(d.keymap.overrides, s.editing, normalized)) {
+					s.open = false
+				}
+			}
+		})
+	})
+}
+
+// closeActiveTab is tab.close for the visible workbench.
+func (d *desktop) closeActiveTab() {
+	if d.settings.open || d.theme.ModalPresent() {
+		return
+	}
+	if session := d.presentedWorkspaceSession(); session != nil && session.ActiveTabID != nil {
+		d.closeChatTab(*session.ActiveTabID)
+	}
+}
+
+// shortcutDisplayScope files the pointer link commands under Terminal, as
+// the original settings page lists them.
+func shortcutDisplayScope(command shortcuts.Command) shortcuts.Scope {
+	if command.Scope == shortcuts.TerminalLink {
+		return shortcuts.Terminal
+	}
+	return command.Scope
+}
+
+// withOverride returns a copy of o with id bound to b.
+func withOverride(o shortcuts.Overrides, id shortcuts.CommandID, b shortcuts.Binding) shortcuts.Overrides {
+	next := maps.Clone(o)
+	if next == nil {
+		next = shortcuts.Overrides{}
+	}
+	next[id] = b
+	return next
+}
+
+func storedChordEqual(a, b []shortcuts.StoredBinding) bool {
+	return (a == nil) == (b == nil) && slices.EqualFunc(a, b, func(x, y shortcuts.StoredBinding) bool {
+		return x.Type == y.Type && x.Key == y.Key && slices.Equal(x.Modifiers, y.Modifiers)
+	})
+}

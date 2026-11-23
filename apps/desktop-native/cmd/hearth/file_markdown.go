@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"github.com/JonZhang3/hearth/apps/desktop-native/internal/shortcuts"
 	"math"
 	"net/url"
 	"path"
@@ -200,7 +201,7 @@ func (d *desktop) fileEditorBody(ctx *n.Context, tab *c.FileTab, v *fileView) {
 	case "preview":
 		m.synced = false
 		d.fileMarkdownPreview(ctx, tab, v)
-		if ctx.Shortcut(n.Super, n.KeyS) {
+		if saved, _ := d.contextShortcut(ctx, shortcuts.FileSave); saved {
 			d.saveFile(tab, v)
 		}
 	default:

@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	b "github.com/JonZhang3/hearth/apps/desktop-native/internal/browser"
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/icons"
@@ -233,6 +234,9 @@ func (d *desktop) finishBrowserPreparation(root string, err error, start func(st
 		for key, page := range d.browser.pages {
 			if pending(key, page) {
 				d.browser.engine, err = start(root)
+				// A new engine has no routing table yet.
+				d.keymap.guestSpec = ""
+				d.syncGuestShortcuts()
 				break
 			}
 		}
@@ -441,7 +445,7 @@ func (d *desktop) processBrowserEvents() {
 			}
 		case b.Shortcut:
 			if d.browserActive(item.key) {
-				d.browserShortcut(page, event.A, event.B != 0)
+				d.browserGuestShortcut(page, event.A, event.B != 0)
 			}
 		}
 	}
@@ -516,6 +520,9 @@ func (d *desktop) browserActive(key browserKey) bool {
 }
 
 func truncateBrowserText(value string, limit int) string {
+	if utf8.RuneCountInString(value) <= limit {
+		return value
+	}
 	runes := []rune(value)
 	if len(runes) > limit {
 		return string(runes[:limit])
@@ -665,50 +672,62 @@ func (d *desktop) browserZoom(page *browserPage, value float64) {
 	d.saveBrowserSoon(page)
 }
 
-func (d *desktop) browserShortcut(page *browserPage, key int, shift bool) {
-	if shift {
-		for _, command := range shortcuts.Commands() {
-			if command.Scope == shortcuts.Workbench && int(command.Key) == key {
-				d.runResourceShortcut(command.ID)
-				return
+// browserGuestShortcut runs a command the CEF bridge routed from focused web
+// content using the current keymap (see syncGuestShortcuts).
+func (d *desktop) browserGuestShortcut(page *browserPage, command int, repeat bool) {
+	if command < 0 || command >= len(d.keymap.guest) {
+		return
+	}
+	entry := d.keymap.guest[command]
+	definition, _ := shortcuts.Lookup(entry.id)
+	switch {
+	case definition.Scope == shortcuts.Browser:
+		d.browserCommand(page, entry.id)
+	case repeat && entry.id != shortcuts.TabRecentNext && entry.id != shortcuts.TabRecentPrevious:
+	case slices.Contains(menuOwnedShortcuts, entry.id):
+		// AppKit gave the key to the page, so run the menu item it bypassed.
+		for _, item := range d.shortcutMenuItems {
+			if item.ID == string(entry.id) && item.Click != nil {
+				item.Click(item, d.window)
 			}
 		}
+	default:
+		// Window commands need the frame's context; the host takes the
+		// keyboard back so a held modifier's release reaches the switcher.
+		if page.page != nil {
+			page.page.RestoreHostFocus()
+		}
+		d.keymap.pendingGuest = append(d.keymap.pendingGuest, entry)
+		if d.window != nil {
+			d.window.Invalidate()
+		}
 	}
-	switch key {
-	case 'L':
+}
+
+func (d *desktop) browserCommand(page *browserPage, id shortcuts.CommandID) {
+	switch id {
+	case shortcuts.BrowserAddress:
 		if page.page != nil {
 			page.page.RestoreHostFocus()
 		}
 		page.focusAddress = true
-	case 'F':
+	case shortcuts.BrowserFind:
 		if page.page != nil {
 			page.page.RestoreHostFocus()
 		}
 		page.find, page.focusFind = true, true
-	case 0xBB:
+	case shortcuts.BrowserZoomIn:
 		d.browserZoom(page, page.tab.Zoom+.1)
-	case 0xBD:
+	case shortcuts.BrowserZoomOut:
 		d.browserZoom(page, page.tab.Zoom-.1)
-	case '0':
+	case shortcuts.BrowserZoomReset:
 		d.browserZoom(page, 1)
-	case 'W':
-		d.closeChatTab(page.tab.ID)
-	default:
+	case shortcuts.BrowserReload, shortcuts.BrowserHardReload, shortcuts.BrowserBack, shortcuts.BrowserForward:
 		if page.page == nil {
 			return
 		}
-		switch key {
-		case 'R':
-			if shift {
-				page.page.Send(b.HardReload, "", 0)
-			} else {
-				page.page.Send(b.Reload, "", 0)
-			}
-		case 0x25:
-			page.page.Send(b.Back, "", 0)
-		case 0x27:
-			page.page.Send(b.Forward, "", 0)
-		}
+		command := map[shortcuts.CommandID]b.Command{shortcuts.BrowserReload: b.Reload, shortcuts.BrowserHardReload: b.HardReload, shortcuts.BrowserBack: b.Back, shortcuts.BrowserForward: b.Forward}[id]
+		page.page.Send(command, "", 0)
 	}
 }
 
@@ -733,18 +752,9 @@ func (d *desktop) browserContent(ctx *n.Context, tab *c.BrowserTab) {
 	}
 	pane := n.Column(ctx).Fill().MinHeight(0).MinWidth(0)
 	if active && !d.palette && !d.quickOpen.open {
-		for _, binding := range []struct {
-			modifiers n.Modifiers
-			key       n.Key
-			code      int
-		}{
-			{n.Super, n.KeyL, 'L'}, {n.Super, n.KeyF, 'F'}, {n.Super, n.KeyR, 'R'},
-			{n.Super, n.KeyMinus, 0xBD}, {n.Super, n.KeyEqual, 0xBB}, {n.Super, n.Key0, '0'},
-			{n.Super | n.Shift, n.KeyEqual, 0xBB}, {n.Super | n.Shift, n.KeyR, 'R'},
-			{n.Alt, n.KeyLeft, 0x25}, {n.Alt, n.KeyRight, 0x27},
-		} {
-			if pane.Shortcut(binding.modifiers, binding.key) {
-				d.browserShortcut(page, binding.code, binding.modifiers&n.Shift != 0)
+		for _, command := range shortcuts.Commands() {
+			if command.Scope == shortcuts.Browser && d.elementShortcut(pane, command.ID) {
+				d.browserCommand(page, command.ID)
 			}
 		}
 	}
@@ -783,7 +793,7 @@ func (d *desktop) browserContent(ctx *n.Context, tab *c.BrowserTab) {
 				d.browserAddressBar(ctx, page)
 			}
 			if d.browserButton(ctx, tr.EditorFind(), "Search01Icon", page.page == nil) {
-				d.browserShortcut(page, 'F', false)
+				d.browserCommand(page, shortcuts.BrowserFind)
 			}
 			d.browserMenu(ctx, page)
 		})
@@ -952,22 +962,8 @@ func (d *desktop) openBrowserExternal(address string) {
 }
 
 func (d *desktop) browserFindBar(ctx *n.Context, page *browserPage) {
-	t, tr := d.theme, d.tr
-	panel := n.Row(ctx.Key("browser-find")).Absolute().Top(8).Right(8).Width(448).MaxWidthPercent(98).ZIndex(30).
-		Padding(6).Gap(4).AlignItems(n.Center).Radius(u.RadiusLG).Border(1, t.Tokens.Color("edge")).
-		Background(t.Tokens.Color("popover")).TextColor(t.Tokens.Color("popover-foreground")).Label(tr.EditorFind())
-	t.Tokens.Elevate(panel, "overlay")
-	panel.Children(func() {
-		var input n.Element
-		t.InputGroup(ctx.Key("field"), u.InputGroupOptions{Label: tr.EditorFind()}, func(group *u.InputGroupContent) {
-			input = group.Input(&page.query, u.FieldOptions{Label: tr.EditorFind(), Placeholder: tr.EditorFind()})
-			if page.focusFind {
-				input.Focus().SetTextSelection(0, len([]rune(page.query)))
-				page.focusFind = false
-			}
-		}).Width(0).Grow(1)
+	action := d.contentFindBar(ctx, "browser-find", &page.query, &page.focusFind, func(input n.Element) (string, bool) {
 		if page.page != nil && page.searched != page.query && !input.Composing() {
-			page.query = truncateBrowserText(page.query, 2048)
 			page.findCount, page.findIndex = 0, 0
 			page.searched = page.query
 			page.selectFirstMatch = page.query != ""
@@ -977,26 +973,22 @@ func (d *desktop) browserFindBar(ctx *n.Context, page *browserPage) {
 				page.page.Send(b.Find, page.query, 0)
 			}
 		}
-		count := ""
-		if page.query != "" {
-			count = fmt.Sprintf("%d/%d", page.findIndex, page.findCount)
+		if page.query == "" {
+			return "", true
 		}
-		n.Text(ctx, count).Width(56).TextAlign(n.Center).FontFeatures("tnum").FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
-		disabled := page.page == nil || page.query == "" || page.findCount == 0
-		previous := input.Focused() && ctx.Shortcut(n.Shift, n.KeyEnter)
-		if (d.browserButton(ctx, tr.EditorPreviousMatch(), "ArrowUp01Icon", disabled) || previous) && !disabled {
-			page.page.Send(b.Find, page.query, -1)
-		}
-		if (d.browserButton(ctx, tr.EditorNextMatch(), "ArrowDown01Icon", disabled) || input.Submitted() && !previous) && !disabled {
-			page.page.Send(b.Find, page.query, 1)
-		}
-		if d.browserButton(ctx, tr.CommonClose(), "Cancel01Icon", false) || input.Focused() && ctx.Shortcut(0, n.KeyEscape) {
-			page.closeFind()
-			if page.page != nil {
-				page.focusPage = true
-			}
-		}
+		return fmt.Sprintf("%d/%d", page.findIndex, page.findCount), page.page == nil || page.findCount == 0
 	})
+	switch action {
+	case findPrevious:
+		page.page.Send(b.Find, page.query, -1)
+	case findNext:
+		page.page.Send(b.Find, page.query, 1)
+	case findClose:
+		page.closeFind()
+		if page.page != nil {
+			page.focusPage = true
+		}
+	}
 }
 
 func (d *desktop) browserRecent(ctx *n.Context, page *browserPage) {

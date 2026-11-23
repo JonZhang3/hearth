@@ -46,7 +46,7 @@ type chatComposerMenuState struct {
 	mcpDialog           u.DialogState
 	mcpServers          []c.ChatComposerMCPServer
 	mcpError            error
-	artwork             map[string]n.ImageSource
+	artwork             pluginArtwork
 
 	closingItems                      []chatComposerAction
 	resourcesLoading, resourcesFailed bool
@@ -608,7 +608,7 @@ func (d *desktop) chatComposerActionDrawer(ctx *n.Context, view *chatView, compo
 							}
 							return
 						}
-						if image := state.pluginImage(item.art); image != nil {
+						if image := state.artwork.image(item.art); image != nil {
 							n.Image(ctx, image).Fill()
 							return
 						}
@@ -662,22 +662,25 @@ func (d *desktop) chatComposerActionDrawer(ctx *n.Context, view *chatView, compo
 	})
 }
 
-func (s *chatComposerMenuState) pluginImage(data string) n.ImageSource {
+// pluginArtwork decodes bundled plugin data-URL icons once per URL.
+type pluginArtwork map[string]n.ImageSource
+
+func (a *pluginArtwork) image(data string) n.ImageSource {
 	if data == "" {
 		return nil
 	}
-	if image, ok := s.artwork[data]; ok {
+	if image, ok := (*a)[data]; ok {
 		return image
 	}
-	if s.artwork == nil {
-		s.artwork = map[string]n.ImageSource{}
+	if *a == nil {
+		*a = pluginArtwork{}
 	}
 	var image n.ImageSource
 	_, encoded, _ := strings.Cut(data, ",")
 	if bytes, err := base64.StdEncoding.DecodeString(encoded); err == nil {
 		image, _ = n.DecodeImage(bytes)
 	}
-	s.artwork[data] = image
+	(*a)[data] = image
 	return image
 }
 

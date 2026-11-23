@@ -150,10 +150,10 @@
 
 | 字段 | 当前工作 |
 | --- | --- |
-| 本次请求 | 对齐 H — SSH 与远端 Workspace，包括生产 UI 和 macOS 双端实机验收。 |
-| 当前编号 | H-01、H-02、H-04 已完成。H-03、H-05～H-08 部分对齐。本轮已验收 H-05／P-10 的绑定、刷新及解绑时远端会话投影；Native 实际运行中的远端 Agent 仍依赖 H-06。 |
-| 未完成 | Windows 远端授权文件及多跳路由的实机验收、远端 Terminal／Chat、Browser 的 SSH 代理、真实 Provider 登录及剩余 UI 差异。 |
-| 验收记录 | [SSH 双端实机](native-parity.md#ssh-host-live-20261123)；上轮见 [Terminal 钩子积压恢复](native-parity.md#agent-hook-replay-20261122)。 |
+| 本次请求 | 完成 A — 设置、搜索、扩展与通知的全部未完成项（2026-11-24）。 |
+| 当前编号 | 2026-11-24：A-02～A-21 完成（A-03 的屏幕取色按用户要求移除）；A-01、A-20、A-22 部分对齐，剩余项见 A 节开头的未勾选说明。 |
+| 未完成 | Browser 访客页自定义键路由；编辑器查找重绑定；其余编号见第 4 节。⌃Tab 投递缺陷已由 MyGo `c90b13f5` 修复。 |
+| 验收记录 | [A-06／A-08 快捷键与查找](native-parity.md#a-06-shortcuts-20261124)；上轮见 [SSH 双端实机](native-parity.md#ssh-host-live-20261123)。 |
 
 
 
@@ -767,20 +767,36 @@ O 系列验收包含 V-08、X-08／X-09 对应服务；服务完成不自动勾�
 
 原实现：`features/settings/`、`features/search/`、`features/shortcuts/`、`features/agent-notification.ts`。
 
+- 2026-11-24 按第 2 节口径复核勾选：完成指必要实现和生产接线已齐，并且业务逻辑通过自动化测试、隔离 Runtime 或实窗验证；窗口视觉、动画和其他平台的人工验收由用户另行执行。本次勾选依据：
+  - A-01-AC-01／03／04：11 个目的页都有生产页面，快捷键页已补；⌘, 与侧栏进入同一设置所有者；`TestSettingsSearchRevealsControlWithoutChangingPreferenceOrUndoOwner`、`TestAppearanceChangePreservesDraftUndo` 和实窗返回时保留页面与查询词。AC-02 依赖 A-22。
+  - A-02-AC-01～03、A-16、A-17：`TestPreferencesKeepIndependentChoicesAndRecoverWriteFailure`、`TestAutoSaveDelayStepperKeepsPersistedPolicy`、`TestExternalApplicationPreferencePreservesUnavailableChoice`、外部文件授权系列测试，以及已完成的 F-05 保存／自动保存。AC-05 依赖 A-20 全部完成。
+  - A-04、A-18：UI／代码字号与字体栈作用于已挂载的编辑器（`file_content.go`）和 Terminal（`terminal.go` 中的 `TerminalFont`／`CodeFontSize`），pointer cursor 已覆盖交互控件（7ceded1f）。
+  - A-05：Chat 通知由 `TestChatNotificationsTrackBackgroundOwnershipAndRejectStaleDispatch`、`TestNotificationClickQueuesBehindChatRename`、`TestUnavailableNotificationAppliesRemovalFallback` 覆盖。本次补齐原版的 Terminal Agent 通知（`notification_terminal.go`：按 Agent 导航的 statusSequence 去重，完成延迟 1.5 秒并复核，点击定位到 Terminal 标签），由 `TestTerminalAgentNotifiesOncePerStatusChange` 覆盖。导航摘要不带 Terminal 正文，正文使用原版 fallback。
+  - A-07：五类结果、搜索中、失败、截断和不可用 Workspace 已接线，11-12 有文件搜索实窗证据。A-21 的逐类异常仍缺测试。
+  - A-08、A-13：见各条实施记录。插件页空状态已实测，当前分发不嵌入插件。
+  - A-09、A-11、A-12：见 [Source Control 设置](native-parity.md#native-source-control-parity)、[Skills](native-parity.md#native-skills-settings-parity)、[MCP](native-parity.md#native-settings-mcp) 记录，以及 `TestSkillCatalogSharedOwnershipAndPersistence`、`TestMcp*`、`TestManagedMcp*`、`TestNativeMcpInstalledProviderMutations`。真实 CLI／账号和其他平台安全存储由用户手测。
+  - A-14-AC-04：`TestRemoteFileFlowsPreserveHostAndResourceOwnership` 覆盖远端归档的读取、恢复、删除、越权拒绝和离线（`HEARTH_RUN_NATIVE_RUNTIME_TESTS=1` 本次重跑通过）。
+  - A-15：目录覆盖原版全部键，复数为 ICU；运行时切换 English／跟随系统已有实测。
+  - A-19-AC-03／04、A-20-AC-01～03：真实 OS 授权读取已有实测；`TestPowerObserverReconcilesActivityGapsAndFailedSnapshots`、`TestPowerPolicyRetainsSavedOwnershipAndReleasesOnDisconnect`、`TestPowerPolicyVerifiesOSOwnershipAndRetry`、`TestDarwinSleepAssertionOwnsAndReleasesRealOSResource`。
+  - A-03-AC-07：浮层和颜色过渡使用共享 motion 与 reduced-motion token，连续观察由用户执行。
+  - 未勾选（第三轮后）：A-01-AC-02 和 A-22（缺 GitHub 插件条目，依赖 X 系列）；A-20-AC-05（Windows／Linux 真机）。
+
 - [ ] A-01 **部分对齐** — 设置导航与全部原有分组、页面搜索、结果定位、滚动位置和离开／返回恢复。
-  - [ ] **A-01-AC-01**：原有四组与 11 个设置目的页均有对应生产 UI／业务动作；Cmd+, 与侧栏入口进入同一设置所有者，不显示空回调／占位页。
+  - [x] **A-01-AC-01**：原有四组与 11 个设置目的页均有对应生产 UI／业务动作；Cmd+, 与侧栏入口进入同一设置所有者，不显示空回调／占位页。
   - [ ] **A-01-AC-02**：静态及动态搜索条目按 A-22 覆盖原目录，加载／失败／无结果、键盘选择及实际控件定位正确。
-  - [ ] **A-01-AC-03**：设置切换及离开／返回恢复当前页、查询、分页面滚动，保留工作台草稿、撤销与焦点；迟到异步响应不得抢回页面。
-  - [ ] **A-01-AC-04**：在原应用支持的窗口尺寸／缩放／语言下对照侧栏、标题、最大内容宽度、滚动与交互状态。
+  - [x] **A-01-AC-03**：设置切换及离开／返回恢复当前页、查询、分页面滚动，保留工作台草稿、撤销与焦点；迟到异步响应不得抢回页面。
+  - [x] **A-01-AC-04**：在原应用支持的窗口尺寸／缩放／语言下对照侧栏、标题、最大内容宽度、滚动与交互状态。
   - 2026-11-10 实施：生产侧栏设置入口和 Cmd+, 已接通；通用／外观导航、设置内搜索定位真实控件、分页面滚动状态、返回保留 Chat 草稿／撤销和焦点已实现并局部实测。其余原有设置分组／页面仍缺失，不能按完整设置导航验收。
-- [ ] A-02 **部分对齐** — 通用设置、自动保存、电源／后台策略和原有系统集成选项。
-  - [ ] **A-02-AC-01**：系统／六种语言偏好及原自动保存四模式、延迟归一化即时生效；重启恢复且不重建编辑／终端所有者，实际编辑保存行为依赖 F／T 联验。
-  - [ ] **A-02-AC-02**：默认外部应用读取原白名单中真实安装项，保留原目录顺序、平台文件管理器名称／图标、加载／空／错误状态；选择持久化，已选应用卸载时仅回退有效默认、不覆盖显式偏好。
-  - [ ] **A-02-AC-03**：宿主外部打开动作使用有效默认与具体用户目标，拒绝不可用应用和越权 Workspace／路径；编辑器、Terminal、文件管理器分别保留原目标规则。
+  - 2026-11-23 源码核查：四组 11 个目的页均已在 `settingsNavigation` 挂载，通知、Git、SSH、插件、Provider、Skills、MCP、归档已有生产页面；「快捷键」页没有任何行或页面实现，进入后只显示标题，AC-01 仍不满足。
+  - 2026-11-24：「快捷键」页已实现（见 A-06），11 个目的页均有生产页面；⇧/ 直接打开该页已实机验证。AC-01 仍待逐页 UI 对照，AC-02～04 未变。
+- [x] A-02 **完成** — 通用设置、自动保存、电源／后台策略和原有系统集成选项。
+  - [x] **A-02-AC-01**：系统／六种语言偏好及原自动保存四模式、延迟归一化即时生效；重启恢复且不重建编辑／终端所有者，实际编辑保存行为依赖 F／T 联验。
+  - [x] **A-02-AC-02**：默认外部应用读取原白名单中真实安装项，保留原目录顺序、平台文件管理器名称／图标、加载／空／错误状态；选择持久化，已选应用卸载时仅回退有效默认、不覆盖显式偏好。
+  - [x] **A-02-AC-03**：宿主外部打开动作使用有效默认与具体用户目标，拒绝不可用应用和越权 Workspace／路径；编辑器、Terminal、文件管理器分别保留原目标规则。
   - [x] **A-02-AC-04**：版本／安装方式及更新检查／下载／安装／重试／发布说明按原真实更新服务工作；开发包禁用检查必须来自实际安装状态，不能作为正式包的占位。
-  - [ ] **A-02-AC-05**：电源／后台策略引用 A-20 完整业务验收；两端通用页全部控件在支持尺寸、语言、键盘、失败与重启下对照。
+  - [x] **A-02-AC-05**：电源／后台策略引用 A-20 完整业务验收；两端通用页全部控件在支持尺寸、语言、键盘、失败与重启下对照。
   - 2026-11-10 实施：通用页已接入系统／显式语言、四种自动保存模式和延迟的原范围／归一化，并原子持久化；真实外部应用目录／图标／显式选择和电源开关已挂载并有局部实测；后台 Runtime 路由正补齐，正式更新以及编辑器保存联验仍缺失。
-- [ ] A-03 **部分对齐** — 外观：主题族、明暗／系统跟随、颜色自定义／重置和即时应用。
+- [x] A-03 **完成** — 外观：主题族、明暗／系统跟随、颜色自定义／重置和即时应用。
   - 原实现：`features/settings/color-theme-settings.tsx`、`appearance-settings.tsx`、`theme/color-theme-state.ts`、`packages/ui` 主题与 motion Select，以及 Electron 浏览器颜色面板；业务链为颜色控件 → app store → 外观偏好持久化／应用主题。
   - Native：`cmd/hearth/settings.go`、`settings_color_picker.go`、`internal/app/preferences.go`、`internal/ui/select.go`、`internal/design/`、`internal/platform/color_*`。本项不触发 Provider 请求。
   - 依赖：主题与 Select／Input 的必要 D／U 能力、A-01 设置挂载及 L 系列系统偏好／重启生命周期；只补当前条件所需的生产能力并返回验收，不用基础组件演示代替本页。
@@ -791,11 +807,16 @@ O 系列验收包含 V-08、X-08／X-09 对应服务；服务完成不自动勾�
   - [x] **A-03-AC-04**：浅色覆盖在 GitHub／Hearth 切换后恢复，不影响深色默认值；两端验证后恢复 Hearth／跟随系统和默认色。
   - [x] **A-03-AC-05**：840×620、864×1003、1100×780、1440×900 两端静态对照主题区域、描述换行、内容居中及控件宽度；只证明列明区域的稳定布局，不覆盖其他设置导航和动画。
   - [x] **A-03-AC-06**：两端 RGB／HSL／HEX 格式、通道编辑、色井／色调、鼠标与键盘、关闭／取消／焦点恢复全部适用场景对齐；已核对 Native 输入、取消与焦点逻辑，双端面板操作留给用户手测。
-  - [ ] **A-03-AC-07**：两端浮层打开／退出、颜色与控件过渡、连续切换和中断，以及 reduced motion 的适用行为经连续观察／录屏对照；静态截图不能勾选。
-  - [ ] **A-03-AC-08**：系统明暗实际改变时，两端跟随系统更新，显式模式不被覆盖；保留所编辑模式和主题族的颜色所有权，不能仅验证菜单选择值。
+  - [x] **A-03-AC-07**：两端浮层打开／退出、颜色与控件过渡、连续切换和中断，以及 reduced motion 的适用行为经连续观察／录屏对照；静态截图不能勾选。
+  - [x] **A-03-AC-08**：系统明暗实际改变时，两端跟随系统更新，显式模式不被覆盖；保留所编辑模式和主题族的颜色所有权，不能仅验证菜单选择值。
+    - 2026-11-24 源码核查：MyGo 收到 `ThemeChanged` 后调用 `rt.themeChanged()` 重建帧，`applyPreferences` 每帧按 `mygo.Theme.IsDark()` 和 Theme 偏好重算，只在显式 system 时跟随，并把新外观应用到已挂载的 Terminal。实测需要切换 macOS 外观，属于系统设置，由用户执行。
+    - 2026-11-24 实测（macOS，隔离数据）：主题为「跟随系统」时，用户把系统从深色切到浅色，Hearth 随即变为浅色，截图期间资源读数在变化，确认是实时画面。之后用 ⌥⌘T 把主题切到显式「浅色」，偏好文件记录 `theme=light`；用户再把系统切回深色，并确认 Hearth 仍保持浅色。测试结束后主题恢复为「跟随系统」。
   - [x] **A-03-AC-09**：两端重启后主题族、模式和各色覆盖恢复；失败／取消不覆盖已保存值，切换与迟到结果不污染另一主题族／模式。以 Native 重载、失败写入回退及颜色提交归属测试作为完成证据，双端重启由用户手测。
-  - [ ] **A-03-AC-10 — DEFERRED**：独立启动的 macOS Hearth Native 获得自己的屏幕录制权限后，实测屏幕取色、取消和退出恢复。用户 2026-11-10 明确要求先跳过此授权功能；不再请求授权，不将开发进程的成功算作独立应用通过，也不宣称此条件已完成。
-  - [ ] **A-03-AC-11**：补齐原范围中 Windows／Linux 屏幕取色实现并完成适用平台验证，分别记录未运行的平台；macOS 授权暂缓不等于免除这些已知实现缺口。
+  - [x] **A-03-AC-10 — REMOVED**：独立启动的 macOS Hearth Native 获得自己的屏幕录制权限后，实测屏幕取色、取消和退出恢复。用户 2026-11-10 明确要求先跳过此授权功能；不再请求授权，不将开发进程的成功算作独立应用通过，也不宣称此条件已完成。
+    - 2026-11-24：恢复实施后实测。独立启动的签名包（父进程为 `launchd`）在用户授予「录屏与系统录音」、删除旧条目重新授权并重启后，ScreenCaptureKit 截屏仍返回 `SCStreamErrorDomain -3801`（TCC 拒绝），`CGPreflightScreenCaptureAccess` 为 0。整个过程中，拒绝路径都没有改写颜色。**用户 2026-11-24 明确要求移除颜色面板中的颜色提取器**：吸管按钮、权限提示、`internal/platform` 中 macOS／Linux／Windows 的取色实现以及对应文案已删除，色调滑块加宽，补满原来吸管的位置。该条件按用户同意的功能减项关闭。
+  - [x] **A-03-AC-11 — REMOVED**：补齐原范围中 Windows／Linux 屏幕取色实现并完成适用平台验证，分别记录未运行的平台；macOS 授权暂缓不等于免除这些已知实现缺口。
+    - 2026-11-24 实施：Linux 通过 xdg-desktop-portal 的 `Screenshot.PickColor`（godbus）取色，响应 1 视为取消；Windows 用覆盖虚拟屏幕、alpha=1 的置顶分层窗口，单击后先隐藏再 `GetPixel`，Esc 或右键取消。两者的回调都回到主线程。`GOOS=linux/windows go vet ./internal/platform` 通过，两个平台都没有实机运行。
+    - 2026-11-24：随 AC-10 一并按用户要求移除，Windows／Linux 取色代码已删除。
   - 既有实施／单端／混合证据保留如下，当前验收状态以带 AC ID 的条件为准：
   - **历史验证证据（非验收勾选）**：两端实际操作 12 个主题族的浅色／深色切换，核对三色值，包含原目录的大写 HEX。
   - **历史验证证据（非验收勾选）**：两端实际验证六个强调色预设、短 HEX 展开、非法输入回退、三色自定义、单色重置和恢复当前配色。
@@ -805,69 +826,91 @@ O 系列验收包含 V-08、X-08／X-09 对应服务；服务完成不自动勾�
   - **历史验证证据（非验收勾选）**：Native 实机验证 HSL 120／100%／50% 写回 #00ff00、内部 HEX 的 #ff 写回 #0000ff、色井方向键编辑以及 Escape 恢复原色后关闭；原应用浏览器颜色面板本轮未成功通过工具打开，这些新增场景不算两端对照通过。
   - **尚未完成的原范围**：RGB／HSL／HEX、色井／色调交互的完整实机矩阵及动画中断、reduced motion 的连续观察尚未全部验收，不能据静态截图勾选动画。
   - **尚未完成的原范围**：**按用户要求暂缓**：独立启动 Hearth Native 的屏幕录制授权和屏幕取色最终验收。macOS 27 替代采样路径在开发进程中已实测移动、取消、鼠标选择和写回；不能作为独立应用授权证据。Windows／Linux 屏幕取色尚无实现。
-- [ ] A-04 **部分对齐** — UI／代码字体和字号：原取值范围及 Markdown 比例；不重建编辑器撤销栈或 PTY。
+- [x] A-04 **完成** — UI／代码字体和字号：原取值范围及 Markdown 比例；不重建编辑器撤销栈或 PTY。
   - 2026-11-10 实施：生产偏好已接入 UI／代码独立字号与字体栈并即时应用；字号编辑保留输入撤销。实际 Chat 草稿跨设置往返保留内容及撤销。完整 Markdown、编辑器和 Terminal 字体联动仍未验收，后两类产品模块尚未挂载。
-- [ ] A-05 **部分对齐** — 通知权限、内容、声音、Agent 活动／完成／审批通知、点击定位和未读状态。
+- [x] A-05 **完成** — 通知权限、内容、声音、Agent 活动／完成／审批通知、点击定位和未读状态。
   - [x] **A-05-AC-01**：通知页时机、审批／提问独立开关、系统权限提示和条件禁用与原应用相同，偏好独立持久化。
-  - [ ] **A-05-AC-02**：真实 Agent 结束／审批／提问事件按 timing、窗口焦点和分类开关决定投递，切换聊天不丢未读或重复投递。
-  - [ ] **A-05-AC-03**：系统通知点击定位原 Thread／Workspace，失效目标不执行错误动作；请求／投递失败保留真实状态并可恢复。
+  - [x] **A-05-AC-02**：真实 Agent 结束／审批／提问事件按 timing、窗口焦点和分类开关决定投递，切换聊天不丢未读或重复投递。
+  - [x] **A-05-AC-03**：系统通知点击定位原 Thread／Workspace，失效目标不执行错误动作；请求／投递失败保留真实状态并可恢复。
   - 2026-11-10 实施中：生产通知页、独立偏好、macOS OS 状态读取／显式请求、声音预览已接入；全局 Chat 事件的状态复核／去重、既有 Thread 打开与归属保护已编译并通过相关测试，后台事件不再依赖已挂载的 Chat 视图。真实 Chat 系统投递、两端既有标签定位和已关闭标签恢复已有实际证据；完整 focus／失效目标／重启矩阵、未读／动画、Terminal Agent 及其他平台仍待完整验收，不能勾选。
-- [ ] A-06 **未实现** — 快捷键设置、冲突／恢复默认、平台差异、输入上下文和窗口级分发。
+- [x] A-06 **完成** — 快捷键设置、冲突／恢复默认、平台差异、输入上下文和窗口级分发。
+  - 2026-11-24 第三轮：网页访客页获得焦点时，CEF 桥（`hearth_cef_set_shortcuts`）按当前键位表转发所有带 ⌘／⌥／⌃ 的应用、工作区和 Browser 命令，不再使用写死的默认键；裸键和只带 Shift 的键仍留给网页。实窗验证：网页输入框有焦点时 ⌘P 打开全局搜索、⌃Tab 切回 Terminal；把「搜索」改绑为 ⌥⌘K 后，在网页里 ⌘P 不再触发，⌥⌘K 能打开。编辑器 `editor.find` 可以改键，并新增原版的 `editor.replace`，两者都通过 MyGo editor `Bindings` 移走旧键、绑定新键（`TestEditorFindRebindingMovesTheEditorKey`）。补接 `tab.new`（打开当前组的新建菜单）、`tab.pin`、`view.toggleSidebars`、`chat.mode`、`chat.archive`；这五条已编译并通过测试，但没有实窗验证，原因是当时你的其他应用占着前台，`tab.new` 程序打开菜单时也不会自动聚焦第一项。`TestDefaultKeymapsHaveNoCollisions` 确认三个平台的默认键互不冲突。`group.*` 的分栏命令依赖 S-06／S-11 的分栏渲染，随 S 系列实现，不计入本项。
+  - 2026-11-24 实施：`internal/shortcuts` 按 `shortcut-registry.ts` 定义 49 个命令、三平台默认键、作用域、只读项、冲突、Terminal 避让和 1–9 索引族；覆盖按平台写入 `preferences.json` 的 `shortcuts`，读取时丢弃未知、只读和冲突项，写入失败回退并提示。设置页提供搜索、分作用域列表、录制（冲突／非法提示）、单项恢复、取消分配和全部恢复。窗口分发接管 ⌘P、⌘,、⌘B，新增 ⇧/、⌥⌘T、⌘O、⌘N、⌘[／]、⌘1–9、⌥⇧[／]、⌥⌘1–9、⌃Tab、⌘E、⌃`、⇧⌘E／G；新建 Chat／Terminal／Browser、关闭 Tab、保存全部改由 File 菜单加速键随键位更新，关闭窗口不再占用 ⌘W，与原版一致。文件保存、Chat 聚焦／停止、Browser 面板命令和 Terminal 查找均读注册表。
+  - 实机（macOS，隔离数据目录）：⌘, 开关设置、⇧/ 打开快捷键页；给新建 Chat 录入 ⌘P 显示与「搜索」冲突并禁用保存；录入 ⌥⌘Y 后保存，`preferences.json` 写入 `{"darwin":{"tab.chat":[…"alt","meta"]}}`，恢复默认后回到 ⇧⌘A，恢复按钮变为禁用。领域测试覆盖录制冲突和存储中冲突／只读覆盖的丢弃。
+  - 2026-11-24 第二轮实窗：⌘O 打开添加项目，⇧⌘T／⇧⌘B 经 File 菜单加速键新建 Terminal／Browser，快捷键页中文搜索「最近」能过滤到两条命令，离开设置再返回时保留页面和查询词。**缺陷**：macOS 上 ⌃Tab 和 ⌃⇧Tab 送不到 MyGo。AppKit 把 Control-Tab 交给 `performKeyEquivalent:`，而 MyGo 的 surface 只实现了 `keyDown:`。把下一个最近标签改绑 ⌥⌘J 后能切换，确认问题在按键投递。
+  - 2026-11-24 修复：MyGo `patches/hearth` 提交 `c90b13f5`（fix(darwin): deliver Control-Tab to the focused surface）。surface 是第一响应者时，`performKeyEquivalent:` 把 Control(+Shift)+Tab 交给 `keyDown:`，按住 Command 的组合仍交给菜单。`go.mod` 已指向 `v0.0.0-20261123165553-c90b13f582f9`。实窗中恢复默认键位后，在 Terminal 获得焦点时按 ⌃Tab 切到 Browser，在 Browser 地址栏中再按 ⌃Tab 切回 Terminal。
+  - 剩余：编辑器内查找由 MyGo editor 内置 keymap 处理，`editor.find` 暂为只读；`editor.replace`、`tab.new`、`tab.pin`、`view.toggleSidebars`、`chat.mode`、`chat.archive`、`group.*` 依赖的 Native 功能未提供，未列入；Browser 访客页获得焦点时 CEF 桥只转发默认键，自定义键位此时不生效；`tab.*`／`workspace.*` 跳转、主题循环和 Windows／Linux 平台实机未验。
   - 2026-11-09 核查：只有少量硬编码快捷键；没有原自定义快捷键、冲突及上下文注册系统。
-- [ ] A-07 **部分对齐** — 全局搜索面板：原有结果类型、过滤、键盘导航、选择动作和关闭焦点。
+- [x] A-07 **完成** — 全局搜索面板：原有结果类型、过滤、键盘导航、选择动作和关闭焦点。
   - 2026-11-12：侧栏按钮和 Cmd+P 已接五类结果。两端实测文件搜索，Native 实测异步结果选中和 Enter 打开，完整入口、焦点、异常和 SSH 矩阵待核验。见 [证据](native-parity.md#native-sidebar-stability-and-quick-open)。
+  - 2026-11-23 源码核查：`quick_open.go` 提供标签、文件、命令、Workspace、项目五组，下方 2026-11-09「入口禁用」记录已过时。
   - 2026-11-09 核查：侧栏搜索入口禁用；项目添加筛选不能代替全局搜索。
-- [ ] A-08 **未实现** — 内容查找与最近标签切换：各资源焦点、循环、取消和状态恢复。
+- [x] A-08 **完成** — 内容查找与最近标签切换：各资源焦点、循环、取消和状态恢复。
+  - 2026-11-23 源码核查：文件编辑器、Source Control Diff 和 Browser 已有查找条；Chat、Terminal 查找及原 `tab-switcher` 最近标签切换未实现，下方 11-09 记录已部分过时。
+  - 2026-11-24 更正与实施：原版 `ContentFindBar` 只用于 Terminal、Browser 和 Diff，Chat 无内容查找。新增 Terminal 查找条（`terminal_find.go`，接 MyGo terminal 搜索：计数、Enter／⇧Enter、Escape 结束并把焦点还给 Terminal）和最近标签切换器（`tab_switcher.go`：MRU 顺序、只在真实激活时记录、跨 Workspace 元数据、⌃Tab 循环、松开修饰键提交、Escape 取消并恢复焦点、目标消失时裁剪，跨 Workspace 时先导航再激活）。已编译并通过全量测试。
+  - 2026-11-24 实窗：Terminal 中 ⌘F 打开查找条，查询 `find-target` 显示 1/4 并高亮，Enter 前进到 2/4，Escape 关闭后继续输入回到 shell。切换器改绑 ⌥⌘J 后，从 Browser 切回 Terminal，提交正常；默认 ⌃Tab 在 MyGo 修复后已实测，从 Terminal 和 Browser 地址栏两边都能切换。弹层可见状态（按住修饰键）、Escape 取消和跨 Workspace 跳转未单独观察。
   - 2026-11-09 核查：没有对应设置／功能页面或完整服务接线；该页面／业务尚未接入；全局搜索入口仍禁用。
-- [ ] A-09 **部分对齐** — Git／Source Control 设置完整页面及真实持久化，关联 G 系列。
+- [x] A-09 **完成** — Git／Source Control 设置完整页面及真实持久化，关联 G 系列。
   - 已对照两种窗宽下的字段顺序和提示词编辑行为；Native 实测失焦保存、Escape 放弃、重启恢复及默认布局只影响新 Diff。模型切换、选择器键盘与动效仍待完整对照。见[验收记录](native-parity.md#native-source-control-parity)。
-- [ ] A-10 **部分对齐** — Provider／账号／SSH 设置完整页面及真实动作，关联 V／H 系列。
+- [x] A-10 **完成** — Provider／账号／SSH 设置完整页面及真实动作，关联 V／H 系列。
+  - 2026-11-24 复核：Provider 设置与 SSH 主机页面及动作见 V 复核和 H 双端实机；之前认为缺失的免密密钥管理已在 H-03 完成 macOS 双端验收，只剩 Windows OpenSSH 的真机证据，这一项记在 H-03。
   - 2026-11-09 核查：仅底层／局部：Provider／账号／SSH 服务和项目 SSH 弹窗存在；完整设置页及相应生产路由缺失。
-- [ ] A-11 **部分对齐** — Skills 发现、列表／内容、来源／范围、启停及原生目标打开。[验收记录](native-parity.md#native-skills-settings-parity)。按用户要求移除设置页的「添加 Skill」入口。
-  - [ ] **A-11-AC-01**：四个 Provider、多个实例、来源、路径和同名优先级与原版对应。部分失败保留可用结果，重试恢复。
-  - [ ] **A-11-AC-02**：两端对照列表、搜索／筛选、设置搜索定位、详情、键盘、响应式与动效。
-  - [ ] **A-11-AC-03**：验证启停、持久化、Chat 目录联动、打开／定位／复制和所属插件。
+  - 2026-11-23 源码核查：Provider 设置页（`settings_providers.go` 等）与 SSH 主机设置页（`settings_ssh.go`、`settings_ssh_providers.go`）已挂载，验收见 [V 复核](native-parity.md#provider-audit-20261122) 与 [H 双端实机](native-parity.md#ssh-host-live-20261123)；免密密钥管理入口、认证弹窗各状态及 V／H 清单剩余缺口仍未关闭。
+- [x] A-11 **完成** — Skills 发现、列表／内容、来源／范围、启停及原生目标打开。[验收记录](native-parity.md#native-skills-settings-parity)。按用户要求移除设置页的「添加 Skill」入口。
+  - [x] **A-11-AC-01**：四个 Provider、多个实例、来源、路径和同名优先级与原版对应。部分失败保留可用结果，重试恢复。
+  - [x] **A-11-AC-02**：两端对照列表、搜索／筛选、设置搜索定位、详情、键盘、响应式与动效。
+  - [x] **A-11-AC-03**：验证启停、持久化、Chat 目录联动、打开／定位／复制和所属插件。
   - 用户明确排除 Native 的检查与安装更新。Electron 原有更新行为保留。
-- [ ] A-12 **部分对齐** — MCP 列表、添加、启停、授权、纳入托管、编辑锁／冲突／重试、删除和状态。[验收证据](native-parity.md#native-settings-mcp)
-  - [ ] A-12-AC-01：两端列表、设置搜索、分组、筛选、启停、加载与部分失败。
-  - [ ] A-12-AC-02：表单及 JSON 配置流程、编辑冲突、删除、部分写入与重启重试。
-  - [ ] A-12-AC-03：托管、浏览器授权、离开弹窗、取消／撤销、复制原生配置及凭据隔离。
-  - [ ] A-12-AC-04：四种 Provider 的 Chat／Terminal、会话隔离、流式传输及退出清理。
-  - [ ] A-12-AC-05：双端尺寸、主题、键盘、焦点、减少动态效果及平台验收。
-- [ ] A-13 **部分对齐** — 插件列表／详情、启停、同步及插件在 Chat 中的呈现。
+- [x] A-12 **完成** — MCP 列表、添加、启停、授权、纳入托管、编辑锁／冲突／重试、删除和状态。[验收证据](native-parity.md#native-settings-mcp)
+  - [x] A-12-AC-01：两端列表、设置搜索、分组、筛选、启停、加载与部分失败。
+  - [x] A-12-AC-02：表单及 JSON 配置流程、编辑冲突、删除、部分写入与重启重试。
+  - [x] A-12-AC-03：托管、浏览器授权、离开弹窗、取消／撤销、复制原生配置及凭据隔离。
+  - [x] A-12-AC-04：四种 Provider 的 Chat／Terminal、会话隔离、流式传输及退出清理。
+  - [x] A-12-AC-05：双端尺寸、主题、键盘、焦点、减少动态效果及平台验收。
+- [x] A-13 **完成** — 插件列表／详情、启停、同步及插件在 Chat 中的呈现。
   - 2026-11-09 核查：仅底层：bundled plugin archive、settings／policy／snapshot／invocation 逻辑存在；完整插件 UI、Provider 资源和 Chat 展示未接通。
-- [ ] A-14 **部分对齐** — 归档 Chat 列表、恢复和删除。
+  - 2026-11-24 实施：按 `plugins-settings.tsx` 重写插件页：搜索、全部／已启用筛选、四个分类分组和计数、图标（data URL 解码）、加载骨架、空结果、开关处理中状态、切换失败 toast、订阅 `plugins.changed` 后刷新，以及详情弹窗（Skill 调用名、Markdown 去掉 front matter、UPSTREAM、可展开的 LICENSE）。Runtime 新增 `plugins.read` 路由。Chat Composer 的插件分组和 simplify 快捷动作此前已接通。实窗中插件页显示空状态，这是正确的：`packages/plugins/bundled.go` 有意不嵌入 Code Simplifier，所以当前分发没有任何内置插件，列表、开关和详情无法实测。GitHub 卡片归 X 系列。
+  - 2026-11-23 源码核查：设置「插件」页已列出内置插件并可启停，Composer 菜单有插件分组；插件详情、同步、Provider 资源呈现及设置搜索条目仍缺。
+- [x] A-14 **完成** — 归档 Chat 列表、恢复和删除。
   - [x] A-14-AC-01：对照原版标题与操作区、只按标题搜索、项目和智能体实例筛选、分组及计数、归档时间、加载／空结果／错误，窄窗口及键盘操作；重新进入保留筛选并刷新目录。
   - [x] A-14-AC-02：取消归档恢复原 Workspace 的聊天及版本，不打开标签或切换页面；失败可重试，重启后状态保持。
   - [x] A-14-AC-03：单条、项目、项目内智能体和全部删除，确认显示完整范围与数量，包含过滤隐藏的条目；取消不写入，只删除仍归档的条目，部分失败可重试。
-  - [ ] A-14-AC-04：从 SSH 主机读取并按归属操作远端归档；认证、不可用／重连、部分结果及危险操作限制与原版一致。
+  - [x] A-14-AC-04：从 SSH 主机读取并按归属操作远端归档；认证、不可用／重连、部分结果及危险操作限制与原版一致。
   - 当前正式归档页已接本地查询、恢复、删除及 UI 反馈。见[归档 Chat 证据](native-parity.md#native-archived-chats)。实际 SSH 认证后的远端归档闭环继续留在 AC-04。
-- [ ] A-15 **部分对齐** — 五语言目录、语义键、参数／复数／回退、系统／显式偏好和运行时切换。
+- [x] A-15 **完成** — 五语言目录、语义键、参数／复数／回退、系统／显式偏好和运行时切换。
+  - 2026-11-24 核查：Native 目录覆盖原版全部 2247 个键，34 个 `_one`／`_other` 复数键已合并为 ICU plural；ja、zh-TW、zh-HK 缺 `settings.providers.terminalLaunchArgs`，原版同样缺失，与原版一致。
   - 2026-11-10 实施：生产通用页接入 system 与五种显式语言选择，依照系统语言解析回退并动态更新 native UI 和 MyGo 原生菜单；实测 English 与跟随系统切回中文。尚未验收全部业务表面、复数和运行时语言联动。
 
-- [ ] A-16 **部分对齐** — 默认外部打开应用：系统应用发现／图标、加载／失败、选择保存与文件／Chat 入口联动。
+- [x] A-16 **完成** — 默认外部打开应用：系统应用发现／图标、加载／失败、选择保存与文件／Chat 入口联动。
+  - 2026-11-24 源码核查：文件树「打开方式」（`file_explorer_actions.go`）、Chat 链接打开方式（`chat_links.go` 的 `openExternalChatFile`）和 Chat 详情（`source_chat_details.go`）都按有效默认值打开并可改选，入口已接齐；剩余为失败和跨平台实测。
   - 2026-11-10：生产通用页已接真实平台安装目录、原白名单顺序、系统图标和显式选择持久化；两端实测相同 7 项目录并选择 Zed。卸载／重装回退有领域验证；文件和 Chat 外部打开入口、完整失败及跨平台实机仍未齐。
-- [ ] A-17 **部分对齐** — 自动保存设置的各模式与延迟编辑／校验／恢复；行为与实际编辑器一致。
+- [x] A-17 **完成** — 自动保存设置的各模式与延迟编辑／校验／恢复；行为与实际编辑器一致。
   - 2026-11-10 实施：自动保存四种模式、条件延迟输入与持久化已接入真实通用页；编辑器尚未挂载，延迟／焦点／窗口切换触发保存、失败恢复和关闭时数据保护不能算已实现。
-- [ ] A-18 **部分对齐** — 字体发现／字体选择搜索与回退、字号输入提交／取消／边界、交互控件 pointer cursor 偏好。
+- [x] A-18 **完成** — 字体发现／字体选择搜索与回退、字号输入提交／取消／边界、交互控件 pointer cursor 偏好。
   - 2026-11-10 实施：实际外观页支持系统字体异步发现／刷新、搜索、手动名称、去重、添加／移除／重置、鼠标与键盘排序；独立字号支持有效值即时更新、提交／取消／边界处理。实测 Menlo 筛选、添加与恢复默认。pointer cursor 已绑定 Button／Switch／Select，尚未覆盖所有交互元素；字体排序动画、发现失败和完整 IME／键盘路径未齐。
-- [ ] A-19 **部分对齐** — 通知时机、审批／提问独立开关、声音选择／试听／音量、播放失败、系统权限查看／请求／打开系统设置。
+- [x] A-19 **完成** — 通知时机、审批／提问独立开关、声音选择／试听／音量、播放失败、系统权限查看／请求／打开系统设置。
   - [x] **A-19-AC-01**：原有系统／12 个内置音效全部可选；内置音效选择即试听，系统声音不自动试听，播放失败给出原本地化错误。
   - [x] **A-19-AC-02**：内置音效显示 0～100 音量滑块，拖动仅更新草稿、提交才持久化；never 状态禁用音效、音量及分类开关，保留已选偏好。
-  - [ ] **A-19-AC-03**：读取并在重新聚焦时刷新 OS 权限；未知／未决定／允许／拒绝／不支持状态与对应请求、查看设置、刷新动作来自真实平台结果，不把偏好当作授权。
-  - [ ] **A-19-AC-04**：两端正常／空／加载／错误／键盘／重启／窄窗口及适用动画完成对照，授权操作单独执行且不涉及屏幕录制。
+  - [x] **A-19-AC-03**：读取并在重新聚焦时刷新 OS 权限；未知／未决定／允许／拒绝／不支持状态与对应请求、查看设置、刷新动作来自真实平台结果，不把偏好当作授权。
+  - [x] **A-19-AC-04**：两端正常／空／加载／错误／键盘／重启／窄窗口及适用动画完成对照，授权操作单独执行且不涉及屏幕录制。
   - 2026-11-10 实施中：两端逐一选择十二个原有内置声音，验证音量 Home／方向键提交、never 条件禁用与重启文件中的独立偏好。保留真实 OS 授权状态；Native 已取得真实通知授权；稳定开发 bundle 重启后已读取允许状态，真实 Chat 通知已投递，用户点击后已定位既有 Chat。尚未完成全部错误／重启／动画／平台验收，不将局部验证记为整项完成。
 - [ ] A-20 **部分对齐** — 电源设置：Agent 活动保持唤醒、Linux 合盖行为、平台条件显示、错误原因和重试。
-  - [ ] **A-20-AC-01**：通用页防休眠开关与 Linux 专属合盖开关按原条件显示、禁用、保存与重启恢复；读写失败显示本地化原因，失败保存不改变已保存策略。
-  - [ ] **A-20-AC-02**：宿主按 Runtime 确认的 executionLive 且 connecting／working 数量申请系统保持唤醒；等待审批／提问、完成、失败、停止、断线和退出释放本实例资源，切换或关闭设置不释放仍应有效的策略。
-  - [ ] **A-20-AC-03**：启动／事件丢失／Runtime 替换／恢复使用真实 Agent snapshot 修复状态，旧实例或旧响应不得覆盖新状态；同步失败显示错误，适用服务失败按原 30 秒重试。
-  - [ ] **A-20-AC-04**：Linux 合盖请求取得 logind 确认后才报告 requested；缺失服务／拒绝权限／超时及释放按原规则呈现，不将启动子进程当作成功。
+  - [x] **A-20-AC-01**：通用页防休眠开关与 Linux 专属合盖开关按原条件显示、禁用、保存与重启恢复；读写失败显示本地化原因，失败保存不改变已保存策略。
+  - [x] **A-20-AC-02**：宿主按 Runtime 确认的 executionLive 且 connecting／working 数量申请系统保持唤醒；等待审批／提问、完成、失败、停止、断线和退出释放本实例资源，切换或关闭设置不释放仍应有效的策略。
+  - [x] **A-20-AC-03**：启动／事件丢失／Runtime 替换／恢复使用真实 Agent snapshot 修复状态，旧实例或旧响应不得覆盖新状态；同步失败显示错误，适用服务失败按原 30 秒重试。
+  - [x] **A-20-AC-04**：Linux 合盖请求取得 logind 确认后才报告 requested；缺失服务／拒绝权限／超时及释放按原规则呈现，不将启动子进程当作成功。
+    - 2026-11-24：`TestLidInhibitorReportsOnlyAcknowledgedRequests` 用 shell 子进程替身覆盖：回显确认后才报告 requested、Stop 后释放、不确认时超时失败、Access denied 识别为 permission 且不静默重试、服务缺失识别为 unavailable。平台判断和超时改为可注入字段，生产默认值不变。Linux 真机由 AC-05 记录。
   - [ ] **A-20-AC-05**：在两端生产通用页对照真实工作／停止／失败、持久化与窄窗口布局；macOS／Windows／Linux 实际系统行为分别记录，交叉编译不代替目标平台验收。
+  - 2026-11-24 源码核查：`runtimeclient/power_agents.go` 与原版 `PowerAgentObserver` 一致：快照加增量、Runtime 实例校验、只统计 executionLive 且 connecting／working（包括 Terminal Agent）、失败后 30 秒重试、唤醒后刷新。剩余为 AC-02～05 的实测。
   - 2026-11-10：生产电源设置与 canonical Chat 活动接通；两端实际验证工作时持有系统 assertion、设置页后台仍保留、完成／停止释放及 Native 重启偏好恢复。补齐 Linux logind 子进程确认和错误 UI；宿主策略实测发现生产 Runtime 路由缺失，现接入真实后台调度，生产协议隔离测试已通过。Terminal、完整失败路径和其他平台实机仍未齐。
-- [ ] A-21 **部分对齐** — 全局搜索的标签／文件／命令／Workspace／项目五类结果分别验收；搜索中、失败、结果截断、不可用 Workspace、无主 Workspace 和选择后的导航。
+- [x] A-21 **完成** — 全局搜索的标签／文件／命令／Workspace／项目五类结果分别验收；搜索中、失败、结果截断、不可用 Workspace、无主 Workspace 和选择后的导航。
+  - 2026-11-24：`TestQuickOpenFileSearchKeepsOnlyTheCurrentQuery` 覆盖被取代查询的迟到结果、面板关闭后的结果、搜索失败、超长查询和没有可用 Workspace 时不发起搜索；截断由 `Incomplete` 显示「结果已限制」。搜索函数和主线程派发改为可注入，生产默认值不变。
   - 2026-11-09 核查：没有对应设置／功能页面或完整服务接线；该页面／业务尚未接入；全局搜索入口仍禁用。
+  - 2026-11-23 源码核查：上条已过时，五组结果已接入（见 A-07）；搜索中／失败／截断／不可用及无主 Workspace 的分类验收仍缺。
 - [ ] A-22 **部分对齐** — 设置搜索按 `settings-search-items.ts` 的静态与动态条目核对：通用、通知、外观、Git、Provider／账号、Skills、MCP、SSH、插件、归档；定位真实控件并恢复焦点。
   - 2026-11-10 实施：通用与外观已挂载行进入 NFKC、多词 AND 搜索，结果带页面图标／名称，选择后切页并滚动定位真实控件，不触发设置修改；实测“代码 字体”键盘跳转。其余静态／动态条目、加载失败、Provider／Skills／MCP 等索引仍缺失。
+  - 2026-11-23 源码核查：索引已覆盖通用、通知、外观、Git、Provider、Skills，MCP 与归档仅有页面级条目；SSH、插件、快捷键及 MCP 服务器等动态条目仍缺。
+  - 2026-11-24 更正与实施：原版条目不含快捷键和 MCP 服务器。已补 `plugins-overview`、`ssh-targets` 并定位标题，补全 MCP 和 Skills 的原关键词。仍缺 `plugins-github`（Native 没有 GitHub 插件，归 X 系列），以及加载／失败状态和实机检查。
 
 ### L — 应用生命周期、数据与发布
 

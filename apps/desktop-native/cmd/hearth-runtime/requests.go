@@ -133,6 +133,14 @@ func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any,
 		return rpc.skills.Handle(ctx, request)
 	case "plugins.list":
 		return rpc.pluginCatalog.List(ctx, rpc.pluginSettings.Policy()), nil
+	case "plugins.read":
+		var input struct {
+			ID string `json:"pluginId"`
+		}
+		if json.Unmarshal(request.Params, &input) != nil || input.ID == "" {
+			return nil, &c.RuntimeError{Code: "INVALID_REQUEST", Message: "Invalid plugin request."}
+		}
+		return rpc.pluginCatalog.Read(ctx, rpc.pluginSettings.Policy(), input.ID)
 	case "plugins.setEnabled":
 		var input struct {
 			ID      string `json:"pluginId"`

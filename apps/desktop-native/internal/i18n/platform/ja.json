@@ -1,7 +1,6 @@
 {
   "nativeColorPicker.well": "カラーウェル",
   "nativeColorPicker.hueSlider": "色相スライダー",
-  "nativeColorPicker.eyedropper": "スポイト",
   "nativeColorPicker.red": "赤のチャンネル",
   "nativeColorPicker.green": "緑のチャンネル",
   "nativeColorPicker.blue": "青のチャンネル",
@@ -9,10 +8,5 @@
   "nativeColorPicker.saturation": "彩度",
   "nativeColorPicker.lightness": "明度",
   "nativeColorPicker.hex": "16進数",
-  "nativeColorPicker.format": "形式の切り替え",
-  "nativeColorPicker.sampleError": "画面の色を取得できませんでした。",
-  "nativeColorPicker.permissionDescription": "このバージョンの macOS で画面の色を取得するには画面収録の許可が必要です。画像は今回の色取得中のみメモリに保持され、終了時に解放されます。許可後にスポイトをもう一度クリックしてください。",
-  "nativeColorPicker.requestPermission": "アクセスを要求",
-  "nativeColorPicker.openSettings": "システム設定を開く",
-  "nativeColorPicker.samplingHelp": "矢印キーで1ピクセルずつ移動し、Returnで色を選択、Escapeでキャンセルします。"
+  "nativeColorPicker.format": "形式の切り替え"
 }

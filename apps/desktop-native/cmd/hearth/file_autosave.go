@@ -306,16 +306,34 @@ func (d *desktop) installFileMenu() {
 		if item.Role != mygo.RoleFileMenu {
 			continue
 		}
-		d.explorer.autoSave.menu = &mygo.MenuItem{Label: d.tr.ShortcutsCommandsFileSaveAll(), Click: func(*mygo.MenuItem, *mygo.Window) {
+		d.explorer.autoSave.menu = &mygo.MenuItem{ID: string(shortcuts.FileSaveAll), Label: d.tr.ShortcutsCommandsFileSaveAll(), Accelerator: shortcuts.Accelerator(d.shortcutBinding(shortcuts.FileSaveAll)), Click: func(*mygo.MenuItem, *mygo.Window) {
 			if d.quitRequest == nil {
 				d.saveAllFiles()
 			}
 		}}
+		closeTab := &mygo.MenuItem{ID: string(shortcuts.TabClose), Label: d.tr.ShortcutsCommandsTabClose(), Accelerator: shortcuts.Accelerator(d.shortcutBinding(shortcuts.TabClose)), Click: func(_ *mygo.MenuItem, window *mygo.Window) {
+			switch {
+			case d.quitRequest != nil:
+			case window == d.window:
+				d.closeActiveTab()
+			case window != nil:
+				// A detached Terminal window is a single tab: close it, as
+				// the platform close key did before the keymap owned it.
+				window.Close()
+			}
+		}}
 		fileItems := d.resourceMenuShortcuts()
-		fileItems = append(fileItems, mygo.Separator(),
+		d.shortcutMenuItems = append(slices.Clone(fileItems), closeTab, d.explorer.autoSave.menu)
+		// The Electron menu keeps Close Window without an accelerator so the
+		// keymap's tab.close owns the platform close-tab key.
+		fileItems = append(fileItems, closeTab, mygo.Separator(),
 			d.explorer.autoSave.menu,
 			mygo.Separator(),
-			&mygo.MenuItem{Role: mygo.RoleClose},
+			&mygo.MenuItem{Label: d.tr.WindowHeaderCommandsClose(), Click: func(_ *mygo.MenuItem, window *mygo.Window) {
+				if window != nil {
+					window.Close()
+				}
+			}},
 		)
 		items[i] = &mygo.MenuItem{Role: mygo.RoleFileMenu, Submenu: fileItems}
 		mygo.App.SetMenu(mygo.NewMenu(items))
@@ -341,7 +359,7 @@ func (d *desktop) resourceMenuShortcuts() []*mygo.MenuItem {
 			continue
 		}
 		items = append(items, &mygo.MenuItem{
-			ID: string(command.ID), Label: label, Accelerator: command.Accelerator(),
+			ID: string(command.ID), Label: label, Accelerator: shortcuts.Accelerator(d.shortcutBinding(command.ID)),
 			Click: func(_ *mygo.MenuItem, window *mygo.Window) {
 				if d.quitRequest == nil && window == d.window {
 					d.runResourceShortcut(command.ID)

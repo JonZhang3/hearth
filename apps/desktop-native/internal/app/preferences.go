@@ -2,12 +2,12 @@ package app
 
 import (
 	"encoding/json"
-
 	"os"
 	"path/filepath"
 	"slices"
 
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/design"
+	"github.com/JonZhang3/hearth/apps/desktop-native/internal/shortcuts"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
@@ -33,6 +33,9 @@ type Preferences struct {
 	SidebarCollapsedProjects     map[string]bool                    `json:"sidebarCollapsedProjects,omitempty"`
 	SidebarCollapsedWorkspaces   map[string]bool                    `json:"sidebarCollapsedWorkspaces,omitempty"`
 	Notifications                NotificationPreferences            `json:"notifications"`
+	// Shortcuts keeps overrides per platform so a synced file never applies
+	// macOS bindings on Windows or Linux.
+	Shortcuts map[shortcuts.Platform]map[string][]shortcuts.StoredBinding `json:"shortcuts,omitempty"`
 }
 
 // ChatSelectionPreference is the last successful explicit configuration for a Provider.
@@ -84,7 +87,7 @@ func OpenPreferences(path string, report func(error)) *PreferenceStore {
 		// explicit setting, including theme overrides and ordered fallback fonts.
 		var fields map[string]json.RawMessage
 		if json.Unmarshal(raw, &fields) == nil {
-			for key, target := range map[string]any{"lastChatProvider": &value.LastChatProvider, "chatSelections": &value.ChatSelections, "providerModels": &value.ProviderModels, "theme": &value.Theme, "language": &value.Language, "typography": &value.Typography, "pointerCursor": &value.PointerCursor, "defaultDiffLayout": &value.DefaultDiffLayout, "sourceCommitDrafts": &value.SourceCommitDrafts, "sourceDiffTabs": &value.SourceDiffTabs, "autoSaveMode": &value.AutoSaveMode, "autoSaveDelayMs": &value.AutoSaveDelay, "defaultExternalApplicationId": &value.DefaultExternalApplicationID, "sidebarCollapsedProjects": &value.SidebarCollapsedProjects, "sidebarCollapsedWorkspaces": &value.SidebarCollapsedWorkspaces} {
+			for key, target := range map[string]any{"lastChatProvider": &value.LastChatProvider, "chatSelections": &value.ChatSelections, "providerModels": &value.ProviderModels, "theme": &value.Theme, "language": &value.Language, "typography": &value.Typography, "pointerCursor": &value.PointerCursor, "defaultDiffLayout": &value.DefaultDiffLayout, "sourceCommitDrafts": &value.SourceCommitDrafts, "sourceDiffTabs": &value.SourceDiffTabs, "autoSaveMode": &value.AutoSaveMode, "autoSaveDelayMs": &value.AutoSaveDelay, "defaultExternalApplicationId": &value.DefaultExternalApplicationID, "sidebarCollapsedProjects": &value.SidebarCollapsedProjects, "sidebarCollapsedWorkspaces": &value.SidebarCollapsedWorkspaces, "shortcuts": &value.Shortcuts} {
 				_ = json.Unmarshal(fields[key], target)
 			}
 			value.Appearance = design.ReadAppearance(fields["appearance"])
@@ -124,6 +127,13 @@ func normalizePreferences(p *Preferences) {
 	}
 	p.AutoSaveDelay = min(60000, max(100, p.AutoSaveDelay))
 	p.Notifications.Normalize()
+	for platform, raw := range p.Shortcuts {
+		if !slices.Contains([]shortcuts.Platform{shortcuts.Darwin, shortcuts.Windows, shortcuts.Linux}, platform) {
+			delete(p.Shortcuts, platform)
+			continue
+		}
+		p.Shortcuts[platform] = shortcuts.Store(shortcuts.Sanitize(shortcuts.Load(raw), platform))
+	}
 	if p.DefaultExternalApplicationID != nil && !c.IsExternalApplicationID(*p.DefaultExternalApplicationID) {
 		p.DefaultExternalApplicationID = nil
 	}
@@ -132,6 +142,12 @@ func normalizePreferences(p *Preferences) {
 // Update publishes the selected preference even if persistence is unavailable,
 // while reporting the failure. Atomic replacement never leaves half a document.
 func (s *PreferenceStore) Update(edit func(*Preferences)) {
+	s.UpdateChecked(edit, nil)
+}
+
+// UpdateChecked is Update for settings whose page reports a failed save, as
+// the original keymap does. The edit stays published for this session.
+func (s *PreferenceStore) UpdateChecked(edit func(*Preferences), failed func(error)) {
 	edit(&s.Current)
 	normalizePreferences(&s.Current)
 	err := func() error {
@@ -158,6 +174,9 @@ func (s *PreferenceStore) Update(edit func(*Preferences)) {
 	}()
 	if err != nil && s.report != nil {
 		s.report(err)
+	}
+	if err != nil && failed != nil {
+		failed(err)
 	}
 }
 

@@ -18,7 +18,6 @@ import (
 	intl "github.com/egoist/mygo/i18n"
 	n "github.com/egoist/mygo/ui"
 	md "github.com/egoist/mygo/ui/markdown"
-	"golang.org/x/text/unicode/norm"
 )
 
 type skillSettingsView struct {
@@ -76,7 +75,7 @@ func (d *desktop) loadSettingsSkills(force bool) {
 func (d *desktop) skillSearchRows() []settingRow {
 	s := &d.settings.skills
 	tr := d.tr
-	rows := []settingRow{{id: "settings-skills", section: "skills", label: tr.SettingsSkillsTitle(), description: tr.SettingsSkillsDescription(), searchOnly: true}}
+	rows := []settingRow{{id: "settings-skills", section: "skills", label: tr.SettingsSkillsTitle(), description: tr.SettingsSkillsDescription(), keywords: []string{"skills", "agent skills"}, searchOnly: true}}
 	if s.inventory != nil {
 		for _, skill := range s.inventory.Skills {
 			keywords := []string{skill.Scope, d.skillSourceLabel(skill)}
@@ -109,8 +108,7 @@ func (d *desktop) settingsSkillsPage(ctx *n.Context, width float32) {
 	}
 	providers := map[string]c.SkillProvider{}
 	groups := map[string][]c.DiscoveredSkill{}
-	normalize := func(value string) string { return strings.ToLower(norm.NFKC.String(strings.TrimSpace(value))) }
-	query := normalize(s.query)
+	query := normalizeSearch(s.query)
 	for _, skill := range skills {
 		for _, p := range skill.Providers {
 			providers[p.InstanceID] = p
@@ -126,18 +124,14 @@ func (d *desktop) settingsSkillsPage(ctx *n.Context, width float32) {
 			match = match || p.InstanceID == s.provider
 			names = append(names, p.DisplayName)
 		}
-		if match && (s.scope == "all" || s.scope == skill.Scope) && (query == "" || slices.ContainsFunc(names, func(value string) bool { return strings.Contains(normalize(value), query) })) {
+		if match && (s.scope == "all" || s.scope == skill.Scope) && (query == "" || slices.ContainsFunc(names, func(value string) bool { return strings.Contains(normalizeSearch(value), query) })) {
 			groups[skill.Scope] = append(groups[skill.Scope], skill)
 		}
 	}
 	n.Column(ctx).FillWidth().Gap(32).Children(func() {
 		n.Column(ctx).FillWidth().Gap(8).Children(func() {
 			n.Row(ctx).FillWidth().Gap(12).AlignItems(n.Baseline).Children(func() {
-				title := n.Text(ctx, tr.SettingsSkillsTitle()).FontSize(t.UIFontSize * 2).FixedLineHeight(t.UIFontSize * 2 * 1.2).FontWeight(600).LetterSpacing(-.025 * t.UIFontSize * 2).Role(n.RoleHeading).Level(1)
-				if d.settings.reveal == "settings-skills" {
-					title.Focus().ScrollIntoView(n.ScrollIntoViewOptions{Block: n.ScrollStart})
-					d.settings.reveal = ""
-				}
+				d.settingsPageTitle(ctx, tr.SettingsSkillsTitle(), "settings-skills")
 				n.Text(ctx, tr.SettingsSkillsCount(len(skills))).Shrink(0).FontWeight(400).FontFeatures("tnum").TextColor(t.Tokens.Color("muted-foreground"))
 			})
 			n.Text(ctx, tr.SettingsSkillsDescription()).FillWidth().MaxWidth(672).FixedLineHeight(t.UIFontSize * 1.5).TextColor(t.Tokens.Color("muted-foreground"))
@@ -194,7 +188,7 @@ func (d *desktop) settingsSkillsPage(ctx *n.Context, width float32) {
 				sorted = append(sorted, p)
 			}
 			slices.SortFunc(sorted, func(a, b c.SkillProvider) int {
-				if v := strings.Compare(normalize(a.DisplayName), normalize(b.DisplayName)); v != 0 {
+				if v := strings.Compare(normalizeSearch(a.DisplayName), normalizeSearch(b.DisplayName)); v != 0 {
 					return v
 				}
 				return strings.Compare(a.InstanceID, b.InstanceID)

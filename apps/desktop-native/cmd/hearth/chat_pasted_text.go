@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"github.com/JonZhang3/hearth/apps/desktop-native/internal/shortcuts"
 	"slices"
 	"strings"
 	"time"
@@ -194,7 +195,7 @@ func (d *desktop) pastedTextEditor(ctx *n.Context, tab *c.PastedTextTab) {
 			pastes[at].Text = state.text
 			d.saveComposerDocument(view, draft.Text, withComposerPastes(draft.Document, pastes))
 		}
-		if input.Shortcut(n.Super, n.KeyS) {
+		if d.elementShortcut(input, shortcuts.FileSave) {
 			d.flushChat(view)
 		}
 	})

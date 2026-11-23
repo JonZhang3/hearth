@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/JonZhang3/hearth/apps/desktop-native/internal/shortcuts"
 	"path"
 	"slices"
 	"strconv"
@@ -368,7 +369,7 @@ func (d *desktop) fileNotebook(ctx *n.Context, tab *c.FileTab, v *fileView) {
 			})
 		})
 	})
-	if ctx.Shortcut(n.Super, n.KeyS) {
+	if saved, _ := d.contextShortcut(ctx, shortcuts.FileSave); saved {
 		d.saveFile(tab, v)
 	}
 	title := d.tr.ChatResponseRun() + " Python"

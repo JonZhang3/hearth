@@ -54,7 +54,6 @@ type desktop struct {
 	terminalShutdownDone            bool
 	updates                         desktopApplicationUpdates
 	power                           desktopPower
-	sampleScreenColor               func(func(string, error))
 	notificationAudio               func([]byte, int) error
 	preferences                     *app.PreferenceStore
 	settings                        settingsView
@@ -87,6 +86,8 @@ type desktop struct {
 	runtimeRecovering               bool
 	sidebarChats                    sidebarChatState
 	quickOpen                       quickOpenState
+	keymap                          shortcutState
+	shortcutMenuItems               []*mygo.MenuItem
 	sidebarProviders                sidebarProviderUpdatesState
 	providerUsage                   providerUsageView
 	resourceUsage                   resourceUsageView
@@ -494,7 +495,8 @@ func (d *desktop) completeWorkspaceSelection(id string) {
 		if link != nil && d.data.Session.WorkspaceID == link.WorkspaceID {
 			d.openTerminalWorkspaceTarget(*link)
 		}
-		if terminal != nil && d.data.Session.WorkspaceID == terminal.WorkspaceID && d.terminalTab(terminal.WorkspaceID, terminal.TabID) != nil {
+		// The pending target may be any tab kind when the recent-tab switcher navigates.
+		if terminal != nil && d.data.Session.WorkspaceID == terminal.WorkspaceID && workspaceHasTab(d.presentedWorkspaceSession(), terminal.TabID) {
 			d.activateSidebarTerminal(terminal.TabID)
 		}
 	})
@@ -577,14 +579,14 @@ func (d *desktop) render(ctx *n.Context) {
 	t.Apply(ctx)
 	t.InputObserver = d.power.observeActivity
 	t.TransientOverlayProvider(ctx, func() {
-		if d.quitRequest == nil && !d.quickOpen.open && !d.palette && ctx.Shortcut(n.Super, n.KeyP) {
-			d.openQuickOpen()
-		}
+		d.syncShortcutPreferences()
+		d.observeTabVisit()
+		d.dispatchWindowShortcuts(ctx)
 		toggleSidebar := d.quickOpen.toggleSidebar
 		d.quickOpen.toggleSidebar = false
 		workbenchVisible := !d.settings.open
-		n.Box(ctx).Key("retained-workbench").Fill().Hidden(d.settings.open).Children(func() {
-			t.Workbench(ctx, &d.shell, u.WorkbenchOptions{Layout: d.layout, Translate: tr, ToolsVisible: d.explorerVisible(), ToolsWidth: d.explorerWidth(), Mac: true, FullScreen: d.window != nil && d.window.IsFullScreen(), ToggleRequested: toggleSidebar || !d.settings.open && !d.palette && !d.quickOpen.open && ctx.Shortcut(n.Super, n.KeyB)}, u.WorkbenchSlots{
+		n.Box(ctx).Key("retained-workbench").Fill().Hidden(d.settings.open).ObserveInput(func(ev n.InputEvent) { d.tabSwitcherReleased(ev) }).Children(func() {
+			t.Workbench(ctx, &d.shell, u.WorkbenchOptions{Layout: d.layout, Translate: tr, ToolsVisible: d.explorerVisible(), ToolsWidth: d.explorerWidth(), Mac: true, FullScreen: d.window != nil && d.window.IsFullScreen(), ToggleRequested: toggleSidebar}, u.WorkbenchSlots{
 				Sidebar: func() { d.sidebar(ctx) }, Main: func(widths app.ShellWidths) { d.main(ctx, widths) }, Status: func() { d.workbenchStatus(ctx) },
 			})
 			d.dialogs(ctx)
@@ -623,14 +625,8 @@ func (d *desktop) render(ctx *n.Context) {
 			d.settings.focus.Restore(ctx)
 			d.settings.returnFocus = false
 		}
-		if d.preferences != nil && !d.palette && ctx.Shortcut(n.Super, n.KeyComma) {
-			if d.settings.open {
-				d.closeSettings(ctx)
-			} else {
-				d.showSettings(ctx)
-			}
-		}
 		d.quickOpenDialog(ctx)
+		d.tabSwitcherOverlay(ctx)
 		t.Toaster(ctx, d.toasts, &d.toaster, u.ToasterOptions{Label: tr.SettingsSectionsNotifications(), CloseLabel: tr.CommonClose(), SafeTop: 52})
 	})
 }

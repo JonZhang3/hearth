@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"github.com/JonZhang3/hearth/apps/desktop-native/internal/shortcuts"
 	"strings"
 	"time"
 
@@ -138,10 +139,10 @@ func (d *desktop) chatComposer(ctx *n.Context, view *chatView, interactive, focu
 					return true
 				}
 			}
-			if key == n.KeyTab && mods == n.Shift {
+			if d.matchesShortcut(shortcuts.ChatMode, mods, key) {
 				return d.toggleChatPlan(view)
 			}
-			if key == n.KeyEscape && mods == 0 && !view.sending && (view.snapshot.Thread.Status == "running" || composerCompacting(view)) {
+			if d.matchesShortcut(shortcuts.ChatStop, mods, key) && !view.sending && (view.snapshot.Thread.Status == "running" || composerCompacting(view)) {
 				d.stopChatFromComposer(view)
 				return true
 			}

@@ -1,24 +1,20 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"math"
 	"strconv"
 	"strings"
 
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/icons"
-	"github.com/JonZhang3/hearth/apps/desktop-native/internal/platform"
 	u "github.com/JonZhang3/hearth/apps/desktop-native/internal/ui"
 	n "github.com/egoist/mygo/ui"
 )
 
 type settingPickerState struct {
-	color, initial                        n.Color
-	hue, saturation, brightness           float64
-	format                                int
-	sampling, eyeFocused, needsPermission bool
-	sampleGeneration                      uint64
+	color, initial              n.Color
+	hue, saturation, brightness float64
+	format                      int
 }
 
 func colorHSV(color n.Color) (h, s, v float64) {
@@ -67,7 +63,7 @@ func hsvColor(h, s, v float64) n.Color {
 func pickerHex(color n.Color) string { return fmt.Sprintf("#%02x%02x%02x", color.R, color.G, color.B) }
 
 // settingColorPicker replaces Chromium's RGB/HSL/HEX chooser with native drawing.
-// Only opaque colors are published; screen sampling is an explicit user action.
+// Only opaque colors are published.
 func (d *desktop) settingColorPicker(ctx *n.Context, value string, change func(string), closePicker func()) {
 	t, tr := d.theme, d.tr
 	root := t.Modal(n.Column(ctx).Width(232).Height(250).MinWidth(0).Gap(0).FontWeight(400).FontSize(t.UIFontSize).FixedLineHeight(t.UIFontSize * 1.5).TextColor(t.Tokens.Color("popover-foreground")))
@@ -97,7 +93,7 @@ func (d *desktop) settingColorPicker(ctx *n.Context, value string, change func(s
 		ctx.Invalidate()
 	}
 	root.ObserveInput(func(event n.InputEvent) {
-		if event.Kind == n.InputKeyDown && event.Key == n.KeyEnter && event.Mods == 0 && !state.eyeFocused {
+		if event.Kind == n.InputKeyDown && event.Key == n.KeyEnter && event.Mods == 0 {
 			closePicker()
 		}
 	})
@@ -138,49 +134,14 @@ func (d *desktop) settingColorPicker(ctx *n.Context, value string, change func(s
 			}
 		})
 		n.Row(ctx).FillWidth().Height(42).Padding(6, 4, 4, 4).Gap(5).AlignItems(n.Center).Children(func() {
-			eye := t.Button(ctx, u.ButtonOptions{Label: tr.ColorPickerLabel("eyedropper"), Variant: u.ButtonGhost, Size: "icon-sm", Children: func() { n.Icon(ctx, icons.Get("ColorPickerIcon", false)).Size(20, 20) }}).Size(32, 32).Radius(2)
-			state.eyeFocused = eye.Focused()
-			if state.sampling {
-				eye.Background(t.Tokens.Color("state-active"))
-			}
-			if eye.Clicked() && !state.sampling {
-				state.sampling = true
-				state.sampleGeneration++
-				generation := state.sampleGeneration
-				sample := d.sampleScreenColor
-				if sample == nil {
-					sample = func(done func(string, error)) {
-						platform.SampleColor(tr.ColorPickerLabel("eyedropper"), tr.ColorPickerLabel("samplingHelp"), done)
-					}
-				}
-				sample(func(color string, err error) {
-					if generation != state.sampleGeneration {
-						return
-					}
-					state.sampling = false
-					state.needsPermission = errors.Is(err, platform.ErrScreenSamplingPermission)
-					if err != nil && !state.needsPermission {
-						if d.toasts != nil {
-							d.toasts.Show(u.ToastError, tr.ColorPickerLabel("sampleError"), u.ToastOptions{})
-						}
-					} else if err == nil && color != "" {
-						state.color = n.Hex(color)
-						state.hue, state.saturation, state.brightness = colorHSV(state.color)
-						change(color)
-					}
-					if d.window != nil {
-						d.window.Invalidate()
-					}
-				})
-			}
 			n.Box(ctx).Size(32, 32).Radius(u.RadiusFull).Background(state.color).Border(1, t.Tokens.Color("edge"))
-			hue := n.Box(ctx).Width(130).Height(32).Focusable().Role(n.RoleSlider).Label(tr.ColorPickerLabel("hueSlider")).Range(0, 359, state.hue)
+			hue := n.Box(ctx).Width(167).Height(32).Focusable().Role(n.RoleSlider).Label(tr.ColorPickerLabel("hueSlider")).Range(0, 359, state.hue)
 			hue.Dragged()
 			if hue.Pressed() {
 				x, _, _ := hue.PointerPosition()
-				setHSV(min(359, max(0, float64(x)/129*360)), state.saturation, state.brightness)
+				setHSV(min(359, max(0, float64(x)/166*360)), state.saturation, state.brightness)
 			}
-			delta := 360.0 / 129
+			delta := 360.0 / 166
 			if hue.Shortcut(0, n.KeyRight) || hue.Shortcut(0, n.KeyUp) {
 				setHSV(state.hue+delta, state.saturation, state.brightness)
 			}
@@ -199,20 +160,6 @@ func (d *desktop) settingColorPicker(ctx *n.Context, value string, change func(s
 			})
 		})
 		d.settingPickerChannels(ctx, state, publish)
-		if state.needsPermission {
-			root.NaturalHeight()
-			n.Column(ctx).FillWidth().Padding(12).Gap(8).Role(n.RoleAlert).Children(func() {
-				n.Text(ctx, tr.ColorPickerLabel("permissionDescription")).FillWidth().FontSize(t.CaptionFontSize())
-				n.Row(ctx).FillWidth().Wrap().Gap(8).Children(func() {
-					if d.settingButton(ctx, u.ButtonOptions{Label: tr.ColorPickerLabel("requestPermission"), Variant: u.ButtonOutline, Size: "sm"}).Clicked() {
-						state.needsPermission = !platform.RequestScreenSamplingAccess()
-					}
-					if d.settingButton(ctx, u.ButtonOptions{Label: tr.ColorPickerLabel("openSettings"), Variant: u.ButtonGhost, Size: "sm"}).Clicked() {
-						platform.OpenScreenSamplingSettings()
-					}
-				})
-			})
-		}
 	})
 	if root.OverlayShortcut(0, n.KeyEscape) {
 		if state.color != state.initial {

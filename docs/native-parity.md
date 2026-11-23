@@ -550,6 +550,20 @@ HEARTH_RUN_NATIVE_RUNTIME_TESTS=1 go test -count=1 \
   -run 'Test(SSH|OpenSSH|RemoteRelay|RemoteFileFlows|NativeRemoteService|.*RemoteProject|.*RemoteProvider|.*SSHWorkspace)'
 ```
 
+<a id="a-06-shortcuts-20261124"></a>
+
+### A-06／A-08 · 快捷键系统、Terminal 查找与最近标签（2026-11-24，macOS arm64）
+
+对照 `features/shortcuts/` 的 registry、preferences、dispatch、settings 和 tab-switcher，Native 新增 `internal/shortcuts`、`cmd/hearth/shortcuts.go`、`tab_switcher.go`、`terminal_find.go`。
+
+| 范围 | 结果 |
+| --- | --- |
+| 实窗（隔离 `--data-root`） | ⌘, 开关设置；⇧/ 打开快捷键页；录入 ⌘P 时提示与「搜索」冲突，保存被禁用；录入 ⌥⌘Y 保存后写入 `preferences.json` 的 darwin 覆盖；单项恢复默认后显示 ⇧⌘A，恢复按钮禁用。File 菜单项为 新建 Chat／Terminal／Browser、关闭当前 Tab、保存全部修改、关闭窗口。 |
+| 自动化 | `go test -race ./apps/desktop-native/...` 全部通过；新增领域测试覆盖录制冲突和存储中冲突／只读覆盖的丢弃。`golangci-lint` 0 issues。 |
+| 第二轮实窗 | ⌘O 添加项目；⇧⌘T／⇧⌘B 新建 Terminal／Browser；Terminal ⌘F 查找显示 1/4，Enter 前进到 2/4，Escape 关闭后焦点回到 shell；切换器改绑 ⌥⌘J 后从 Browser 切回 Terminal。设置离开再返回时保留快捷键页和查询词。插件页显示空状态，因为当前分发不嵌入任何插件。 |
+| 缺陷与修复 | macOS 上 ⌃Tab／⌃⇧Tab 送不到 MyGo：AppKit 走 `performKeyEquivalent:`，而 surface 只实现了 `keyDown:`。已由 MyGo `c90b13f5` 修复并更新 pin；实窗中 ⌃Tab 从 Terminal 切到 Browser，再从 Browser 地址栏切回 Terminal。MyGo 根包、darwin 和字体检查、`go test -race ./...`、lint 及 `dev --build-only` 通过。 |
+| 未验 | Tab／Workspace 跳转、主题循环、跨 Workspace 切换、插件列表和详情、Linux／Windows 取色及平台快捷键。 |
+
 <a id="ssh-host-live-20261123"></a>
 
 ### H — SSH 主机双端实机（2026-11-23，macOS arm64）

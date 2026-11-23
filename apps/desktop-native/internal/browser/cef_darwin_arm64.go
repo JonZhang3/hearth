@@ -23,6 +23,7 @@ type cefEngine struct {
 	awaitDrain     func() int32
 	onDrained      func()
 	shutdown       func()
+	setShortcuts   func(string)
 	next           uint64
 	listeners      map[uint64]func(Event)
 }
@@ -72,6 +73,7 @@ func loadEngine() (*cefEngine, error) {
 	purego.RegisterLibFunc(&e.releasePrivate, library, "hearth_cef_release_private_profile")
 	purego.RegisterLibFunc(&e.awaitDrain, library, "hearth_cef_await_drain")
 	purego.RegisterLibFunc(&e.shutdown, library, "hearth_cef_shutdown")
+	purego.RegisterLibFunc(&e.setShortcuts, library, "hearth_cef_set_shortcuts")
 	e.callback = purego.NewCallback(func(id uint64, kind EventKind, value *byte, a, b, c int32) {
 		// Page IDs start at one. Zero identifies the engine drain notification.
 		if id == 0 {
@@ -167,6 +169,10 @@ func (e *cefEngine) Drain(ready func()) bool {
 func (e *cefEngine) ReleasePrivateProfile(profile string) {
 	e.releasePrivate(profile)
 }
+
+// SetShortcuts replaces the bindings routed from a focused guest (see
+// ShortcutRouter). Main thread only.
+func (e *cefEngine) SetShortcuts(spec string) { e.setShortcuts(spec) }
 
 func (e *cefEngine) Shutdown() {
 	e.shutdown()

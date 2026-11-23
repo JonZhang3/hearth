@@ -22,6 +22,7 @@ import (
 
 type notificationState struct {
 	chats              *app.ChatNotificationTracker
+	terminals          *app.TerminalNotificationTracker
 	inFlight           map[string]bool
 	shown              []string
 	unread             map[string]string
@@ -63,11 +64,13 @@ func (d *desktop) mountNotifications() {
 	if err := platform.PrepareNotificationIdentity(); err != nil {
 		log.Printf("notification identity: %v", err)
 	}
-	d.notifications = notificationState{chats: app.NewChatNotificationTracker(), inFlight: map[string]bool{}, unread: map[string]string{}}
+	d.notifications = notificationState{chats: app.NewChatNotificationTracker(), terminals: app.NewTerminalNotificationTracker(), inFlight: map[string]bool{}, unread: map[string]string{}}
 	d.notifications.deliveryContext, d.notifications.cancelDelivery = context.WithCancel(context.Background())
 	offClick := mygo.App.OnNotificationClick(func(id string) {
 		if target, ok := parseChatNotificationTarget(id); ok {
 			d.openNotificationChat(target)
+		} else if workspace, tab, _, ok := app.ParseTerminalNotificationTarget(id); ok {
+			mygo.RunOnMain(func() { d.openNotificationTerminal(workspace, tab) })
 		}
 	})
 	offNavigation := d.client.Subscribe(func(envelope c.RuntimeEventEnvelope) {
@@ -84,7 +87,7 @@ func (d *desktop) mountNotifications() {
 				return
 			}
 			if envelope.RuntimeInstanceID != d.notifications.navigationInstance {
-				d.notifications.chats.ResetSummaries()
+				d.resetNotificationTrackers()
 				d.notifications.navigationReady = false
 				d.refreshNotificationNavigation()
 				return
@@ -99,7 +102,7 @@ func (d *desktop) mountNotifications() {
 			}
 			if gap {
 				d.notifications.navigationReady = false
-				d.notifications.chats.ResetSummaries()
+				d.resetNotificationTrackers()
 				d.refreshNotificationNavigation()
 			}
 		})
@@ -123,15 +126,23 @@ func (d *desktop) applyNotificationNavigation(changes []c.AgentNavigationChange,
 	for _, change := range changes {
 		if change.Operation == "remove" {
 			d.notifications.chats.Remove(change.Key)
+			d.notifications.terminals.Remove(change.Key)
 			continue
 		}
 		if change.Operation == "invalidate" {
 			d.notifications.chats.InvalidateWorkspace(change.WorkspaceID)
+			d.notifications.terminals.InvalidateWorkspace(change.WorkspaceID)
 			d.notifications.navigationReady = false
 			d.refreshNotificationNavigation()
 			continue
 		}
 		if change.Operation != "upsert" {
+			continue
+		}
+		if change.Summary.Kind == "terminal" {
+			if observed, shouldNotify := d.notifications.terminals.Observe(*change.Summary, *change.Active, notify); shouldNotify {
+				d.dispatchTerminalNotification(observed)
+			}
 			continue
 		}
 		observed, shouldNotify := d.notifications.chats.ObserveSummary(*change.Summary, *change.Active, notify)
@@ -168,7 +179,7 @@ func (d *desktop) refreshNotificationNavigation() {
 				return
 			}
 			if err != nil {
-				d.notifications.chats.ResetSummaries()
+				d.resetNotificationTrackers()
 				d.notifications.navigationRetry = time.AfterFunc(30*time.Second, func() { mygo.RunOnMain(d.refreshNotificationNavigation) })
 				return
 			}
@@ -179,7 +190,7 @@ func (d *desktop) refreshNotificationNavigation() {
 			}
 			d.notifications.navigationInstance = snapshot.RuntimeInstanceID
 			d.notifications.navigationSequence = snapshot.Sequence
-			d.notifications.chats.ResetSummaries()
+			d.resetNotificationTrackers()
 			for _, summary := range snapshot.Items {
 				d.notifications.chats.ObserveSummary(summary, true, false)
 			}
@@ -229,7 +240,7 @@ func (d *desktop) dispatchChatNotification(observed app.ChatNotificationTransiti
 				}
 				current, valid := d.notifications.chats.Current(observed)
 				prefs := d.preferences.Current.Notifications
-				if !valid || !prefs.Allows(current.Activity, mygo.App.IsActive() && mygo.FocusedWindow() != nil) || permission.Authorization == "not-determined" || permission.Authorization == "denied" || permission.Alert == "disabled" || !mygo.NotificationsSupported() {
+				if !valid || !prefs.Allows(current.Activity, mygo.App.IsActive() && mygo.FocusedWindow() != nil) || !notificationsPermitted(permission) {
 					return
 				}
 				if current.Activity == "done" {
@@ -251,35 +262,7 @@ func (d *desktop) dispatchChatNotification(observed app.ChatNotificationTransiti
 				}
 				d.notifications.inFlight[current.ID] = true
 				title, body := d.chatNotificationCopy(current)
-				notification := mygo.NewNotification(mygo.NotificationOptions{ID: "chat:v2:" + current.WorkspaceID + ":" + strings.TrimPrefix(current.ID, "chat:"), Title: title, Body: body, Silent: prefs.Sound != "system", Group: "chat-status"})
-				go func() {
-					ctx, cancel := context.WithTimeout(deliveryContext, 2500*time.Millisecond)
-					defer cancel()
-					err := notification.ShowContext(ctx)
-					mygo.RunOnMain(func() {
-						delete(d.notifications.inFlight, current.ID)
-						if err != nil || d.notifications.navigationClosed {
-							notification.Release()
-							return
-						}
-						time.AfterFunc(5*time.Minute, notification.Release)
-						d.notifications.shown = append(d.notifications.shown, current.ID)
-						if len(d.notifications.shown) > 512 {
-							d.notifications.shown = d.notifications.shown[len(d.notifications.shown)-512:]
-						}
-						if prefs.Sound != "system" {
-							for _, sound := range app.NotificationSounds {
-								if sound.ID == prefs.Sound {
-									data, err := assets.NotificationSounds.ReadFile("notification-sounds/" + sound.File)
-									if err == nil {
-										_ = platform.PlayNotificationSound(data, prefs.SoundVolume)
-									}
-									break
-								}
-							}
-						}
-					})
-				}()
+				d.deliverSystemNotification(current.ID, "chat:v2:"+current.WorkspaceID+":"+strings.TrimPrefix(current.ID, "chat:"), title, body, "chat-status", prefs)
 			})
 		}()
 	})
@@ -312,45 +295,15 @@ func notificationText(value string, limit int) string {
 
 func (d *desktop) chatNotificationCopy(event app.ChatNotificationTransition) (string, string) {
 	tr := d.tr
-	contextName := tr.NotificationsAgentWorkspace()
-	if d.data != nil {
-		for _, project := range d.data.Projects {
-			for _, workspace := range project.Workspaces {
-				if workspace.ID == event.WorkspaceID {
-					name := filepath.Base(workspace.Path)
-					if workspace.Branch != nil && strings.TrimSpace(*workspace.Branch) != "" {
-						name = *workspace.Branch
-					}
-					contextName = project.Project.Name + " / " + name
-				}
-			}
-		}
-	}
-	provider := tr.NotificationsAgentAssistant()
+	var kind *string
 	if id := event.Snapshot.Thread.ProviderInstanceID; id != nil {
 		for _, entry := range d.chat.catalog {
 			if entry.InstanceID == *id {
-				switch entry.Kind {
-				case "codex":
-					provider = "Codex"
-				case "claude":
-					provider = "Claude Code"
-				case "pi":
-					provider = "Pi"
-				case "opencode":
-					provider = "OpenCode"
-				}
+				kind = &entry.Kind
 			}
 		}
 	}
-	action, fallback := tr.AgentNotificationActionsDone(), tr.NotificationsAgentDone()
-	if event.Activity == "waiting-input" {
-		action, fallback = tr.AgentNotificationActionsQuestion(), tr.NotificationsAgentQuestion()
-	}
-	if event.Activity == "waiting-permission" {
-		action, fallback = tr.AgentNotificationActionsPermission(), tr.NotificationsAgentPermission()
-	}
-	title := notificationText(notificationText(contextName, 80)+" - "+provider+" "+action, 128)
+	title, fallback := d.agentNotificationHeading(event.WorkspaceID, kind, event.Activity)
 	candidate := ""
 	if event.Activity == "done" {
 		for _, message := range slices.Backward(event.Snapshot.Messages) {
@@ -605,4 +558,168 @@ func (d *desktop) requestInitialNotificationPermission() {
 			})
 		})
 	})
+}
+
+// deliverSystemNotification shows one prepared notification. key is the
+// dedupe identity already marked in flight; id is the platform identifier a
+// click reports back.
+func (d *desktop) deliverSystemNotification(key, id, title, body, group string, prefs app.NotificationPreferences) {
+	deliveryContext := d.notifications.deliveryContext
+	notification := mygo.NewNotification(mygo.NotificationOptions{ID: id, Title: title, Body: body, Silent: prefs.Sound != "system", Group: group})
+	go func() {
+		ctx, cancel := context.WithTimeout(deliveryContext, 2500*time.Millisecond)
+		defer cancel()
+		err := notification.ShowContext(ctx)
+		mygo.RunOnMain(func() {
+			delete(d.notifications.inFlight, key)
+			if err != nil || d.notifications.navigationClosed {
+				notification.Release()
+				return
+			}
+			time.AfterFunc(5*time.Minute, notification.Release)
+			d.notifications.shown = append(d.notifications.shown, key)
+			if len(d.notifications.shown) > 512 {
+				d.notifications.shown = d.notifications.shown[len(d.notifications.shown)-512:]
+			}
+			if prefs.Sound != "system" {
+				for _, sound := range app.NotificationSounds {
+					if sound.ID == prefs.Sound {
+						data, err := assets.NotificationSounds.ReadFile("notification-sounds/" + sound.File)
+						if err == nil {
+							_ = platform.PlayNotificationSound(data, prefs.SoundVolume)
+						}
+						break
+					}
+				}
+			}
+		})
+	}()
+}
+
+// terminalCompletionDelay matches AGENT_COMPLETION_NOTIFICATION_DELAY_MS: a
+// Provider that resumes work right after finishing does not notify.
+const terminalCompletionDelay = 1500 * time.Millisecond
+
+// dispatchTerminalNotification is the Terminal counterpart of the Chat
+// dispatch: the same timing, category switches, permission and sound rules,
+// with the pane as the click target.
+func (d *desktop) dispatchTerminalNotification(observed app.TerminalNotificationTransition) {
+	if d.notifications.navigationClosed || d.preferences == nil {
+		return
+	}
+	if observed.Activity == "done" {
+		time.AfterFunc(terminalCompletionDelay, func() {
+			mygo.RunOnMain(func() { d.deliverTerminalNotification(observed) })
+		})
+		return
+	}
+	d.deliverTerminalNotification(observed)
+}
+
+func (d *desktop) deliverTerminalNotification(observed app.TerminalNotificationTransition) {
+	if d.notifications.navigationClosed || !d.notifications.terminals.Current(observed) {
+		return
+	}
+	if !d.preferences.Current.Notifications.Allows(observed.Activity, mygo.App.IsActive() && mygo.FocusedWindow() != nil) {
+		return
+	}
+	if d.notifications.inFlight[observed.ID] || slices.Contains(d.notifications.shown, observed.ID) {
+		return
+	}
+	d.notifications.inFlight[observed.ID] = true
+	platform.ReadNotificationPermission(false, func(permission platform.NotificationPermission) {
+		go mygo.RunOnMain(func() {
+			prefs := d.preferences.Current.Notifications
+			if d.notifications.navigationClosed || !d.notifications.terminals.Current(observed) || !prefs.Allows(observed.Activity, mygo.App.IsActive() && mygo.FocusedWindow() != nil) ||
+				!notificationsPermitted(permission) {
+				delete(d.notifications.inFlight, observed.ID)
+				return
+			}
+			title, body := d.terminalNotificationCopy(observed)
+			d.deliverSystemNotification(observed.ID, observed.ID, title, body, "agent-status", prefs)
+		})
+	})
+}
+
+func (d *desktop) notificationContextName(workspaceID string) string {
+	contextName := d.tr.NotificationsAgentWorkspace()
+	if d.data == nil {
+		return contextName
+	}
+	for _, project := range d.data.Projects {
+		for _, workspace := range project.Workspaces {
+			if workspace.ID == workspaceID {
+				name := filepath.Base(workspace.Path)
+				if workspace.Branch != nil && strings.TrimSpace(*workspace.Branch) != "" {
+					name = *workspace.Branch
+				}
+				contextName = project.Project.Name + " / " + name
+			}
+		}
+	}
+	return contextName
+}
+
+func notificationProviderLabel(kind *string, fallback string) string {
+	if kind == nil {
+		return fallback
+	}
+	switch *kind {
+	case "codex":
+		return "Codex"
+	case "claude":
+		return "Claude Code"
+	case "pi":
+		return "Pi"
+	case "opencode":
+		return "OpenCode"
+	}
+	return fallback
+}
+
+// terminalNotificationCopy follows buildAgentNotification. Navigation
+// carries no transcript text, so the body uses the original fallbacks.
+func (d *desktop) terminalNotificationCopy(event app.TerminalNotificationTransition) (string, string) {
+	title, body := d.agentNotificationHeading(event.WorkspaceID, event.ProviderKind, event.Activity)
+	if event.Activity == "done" && strings.TrimSpace(event.Title) != "" {
+		body = d.tr.AgentNotificationConversation(event.Title)
+	}
+	return title, notificationText(body, 180)
+}
+
+// agentNotificationHeading is buildAgentNotification's title and the
+// activity's fallback body, shared by Chat and Terminal notifications.
+func (d *desktop) agentNotificationHeading(workspaceID string, providerKind *string, activity string) (title, fallback string) {
+	tr := d.tr
+	action, fallback := tr.AgentNotificationActionsDone(), tr.NotificationsAgentDone()
+	switch activity {
+	case "waiting-input":
+		action, fallback = tr.AgentNotificationActionsQuestion(), tr.NotificationsAgentQuestion()
+	case "waiting-permission":
+		action, fallback = tr.AgentNotificationActionsPermission(), tr.NotificationsAgentPermission()
+	}
+	provider := notificationProviderLabel(providerKind, tr.NotificationsAgentAssistant())
+	return notificationText(notificationText(d.notificationContextName(workspaceID), 80)+" - "+provider+" "+action, 128), fallback
+}
+
+func (d *desktop) resetNotificationTrackers() {
+	d.notifications.chats.ResetSummaries()
+	d.notifications.terminals.Reset()
+}
+
+// notificationsPermitted reports whether the OS will show a notification.
+func notificationsPermitted(permission platform.NotificationPermission) bool {
+	return permission.Authorization != "not-determined" && permission.Authorization != "denied" && permission.Alert != "disabled" && mygo.NotificationsSupported()
+}
+
+// openNotificationTerminal activates the clicked pane's tab, navigating to
+// its Workspace first. A tab that no longer exists does nothing.
+func (d *desktop) openNotificationTerminal(workspace, tab string) {
+	if d.quitRequest != nil || d.workspaceUnavailable(workspace) {
+		return
+	}
+	if d.window != nil {
+		d.window.Focus()
+	}
+	d.selectWorkspaceTab(workspace, tab)
 }

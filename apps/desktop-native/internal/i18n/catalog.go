@@ -4,6 +4,7 @@ package i18n
 import (
 	"embed"
 	"io/fs"
+	"strings"
 	"time"
 
 	native "github.com/egoist/mygo/i18n"
@@ -126,4 +127,19 @@ func (t Translator) SettingsMcpError(code string) string {
 // SSHKeyLabel localizes the status or phase carried by a passwordless event.
 func (t Translator) SSHKeyLabel(group, value string) string {
 	return catalog.Format(t.Locale, "ssh.passwordless."+group+"."+value, nil)
+}
+
+// ShortcutCommand resolves a command label by its stable ID, as the original
+// settings page does with the dotted ID turned into one catalog key.
+func (t Translator) ShortcutCommand(id string) string {
+	key := "shortcuts.commands." + strings.ReplaceAll(id, ".", "_")
+	if _, _, ok := catalog.Message(t.Locale, key); !ok {
+		return id
+	}
+	return catalog.Format(t.Locale, key, nil)
+}
+
+// ShortcutScope resolves a shortcut scope label.
+func (t Translator) ShortcutScope(scope string) string {
+	return catalog.Format(t.Locale, "shortcuts.scopes."+scope, nil)
 }
