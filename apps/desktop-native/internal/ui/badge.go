@@ -21,7 +21,7 @@ func (t *Theme) Badge(c *native.Context, o BadgeOptions) native.Element {
 	e := native.Row(c).Center().Role(role).Invalid(o.Invalid)
 	interactive := o.Role == native.RoleLink || o.Role == native.RoleButton
 	if interactive {
-		e.Label(o.Label).Focusable()
+		e.Label(o.Label).Focusable().Cursor(t.ActionCursor(false))
 		_ = e.Clicked()
 	}
 	p := t.Tokens

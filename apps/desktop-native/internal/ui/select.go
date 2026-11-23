@@ -88,10 +88,7 @@ func (t *Theme) selectChoice(c *n.Context, values []string, options []SelectOpti
 	state := n.Local(root, "motion-select", func() selectMotion { return selectMotion{} })
 	var trigger n.Element
 	root.Children(func() {
-		trigger = n.ButtonBase(c).Role(n.RolePopUpButton).HasPopup(n.PopupListBox).Expanded(state.open)
-		if t.PointerCursor != nil && !*t.PointerCursor {
-			trigger.Cursor(n.CursorDefault)
-		}
+		trigger = t.ButtonBase(c, o.Disabled).Role(n.RolePopUpButton).HasPopup(n.PopupListBox).Expanded(state.open)
 		intent := "selected"
 		opening := false
 		if trigger.Clicked() && !o.Disabled {
@@ -131,7 +128,7 @@ func (t *Theme) selectChoice(c *n.Context, values []string, options []SelectOpti
 			}
 			state.query, state.pendingText = "", ""
 		}
-		trigger = trigger.Label(o.Label).Disabled(o.Disabled).DimDisabled(false).Height(32).FillWidth().MinWidth(0).Padding(0, 10, 0, 14).Radius(16).Border(1, n.Transparent).TextColor(t.Tokens.Color("foreground")).FontSize(t.UIFontSize).Gap(8)
+		trigger = trigger.Label(o.Label).DimDisabled(false).Height(32).FillWidth().MinWidth(0).Padding(0, 10, 0, 14).Radius(16).Border(1, n.Transparent).TextColor(t.Tokens.Color("foreground")).FontSize(t.UIFontSize).Gap(8)
 		if o.Inline {
 			trigger.NaturalWidth().MaxWidth(192).Shrink(0)
 		}
@@ -269,7 +266,7 @@ func (t *Theme) selectChoice(c *n.Context, values []string, options []SelectOpti
 				panel.Size(b.W, b.H).Children(func() {
 					n.Scroll(c).Column().FillWidth().FillHeight().TrackScroll(&state.scroll).Gap(4).Children(func() {
 						for _, option := range state.options {
-							t.selectOption(c, n.Row(c), option, slices.Contains(state.selected, option.Value))
+							t.selectOption(c, n.Row(c).Disabled(option.Disabled), option, slices.Contains(state.selected, option.Value))
 						}
 					})
 				})
@@ -302,7 +299,7 @@ func (t *Theme) selectChoice(c *n.Context, values []string, options []SelectOpti
 				active := -1
 				contentHeight := float32(10)
 				for i, option := range options {
-					item := n.ButtonBase(c.Key(option.Value)).Role(n.RoleOption).TabStop(false).AccessSelected(slices.Contains(values, option.Value))
+					item := t.ButtonBase(c.Key(option.Value), option.Disabled || o.Disabled).Role(n.RoleOption).TabStop(false).AccessSelected(slices.Contains(values, option.Value))
 					t.selectOption(c, item, option, slices.Contains(values, option.Value))
 					contentHeight += item.Bounds().H
 					if i > 0 {
@@ -414,7 +411,7 @@ func (t *Theme) selectChoice(c *n.Context, values []string, options []SelectOpti
 	return trigger
 }
 func (t *Theme) selectOption(c *n.Context, item n.Element, option SelectOption, selected bool) {
-	item.Label(option.Label).Disabled(option.Disabled).FocusRing(false).Shrink(0).FillWidth().Padding(6, 10).Radius(10).Gap(8).Row().AlignItems(n.Center).FontSize(t.UIFontSize).LineHeight(1.5)
+	item.Label(option.Label).FocusRing(false).Shrink(0).FillWidth().Padding(6, 10).Radius(10).Gap(8).Row().AlignItems(n.Center).FontSize(t.UIFontSize).LineHeight(1.5)
 	rest := selectColors{}
 	hover := selectColors{fill: t.Tokens.Color("state-hover")}
 	if selected {

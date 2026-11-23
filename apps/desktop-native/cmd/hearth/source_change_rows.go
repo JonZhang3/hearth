@@ -38,7 +38,7 @@ func (d *desktop) sourceChangeGroupRow(ctx *n.Context, s *sourceWorkspace, row s
 	d.sourceChangeRowStyle(ctx, line, false, group && spaced)
 	line.Children(func() {
 		label := fmt.Sprintf("%s %d", row.label, len(row.children))
-		button := n.ButtonBase(ctx).Label(label).Expanded(row.expanded).Grow(1).FillHeight().MinWidth(0).
+		button := t.ButtonBase(ctx, false).Label(label).Expanded(row.expanded).Grow(1).FillHeight().MinWidth(0).
 			PaddingStart(float32(row.depth*16 + 8)).PaddingEnd(16).Gap(4).AlignItems(n.Center).Justify(n.Start).
 			FocusRing(true).FocusRingOffset(-2).FocusRingColor(t.Tokens.Color("ring"))
 		button.Children(func() {

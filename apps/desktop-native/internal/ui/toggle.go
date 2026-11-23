@@ -11,7 +11,7 @@ type ToggleOptions struct {
 
 // Toggle preserves its selected state independently of any tooltip popup state.
 func (t *Theme) Toggle(c *native.Context, value *bool, o ToggleOptions) native.Element {
-	e := native.ToggleBase(c, value).Label(o.Label).Disabled(o.Disabled).DimDisabled(false).Invalid(o.Invalid)
+	e := native.ToggleBase(c, value).Label(o.Label).Disabled(o.Disabled).Cursor(t.ActionCursor(o.Disabled)).DimDisabled(false).Invalid(o.Invalid)
 	p := t.Tokens
 	fill, foreground, border := native.Transparent, p.Color("foreground"), native.Transparent
 	if o.Outline {

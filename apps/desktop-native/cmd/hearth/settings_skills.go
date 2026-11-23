@@ -258,7 +258,7 @@ func (d *desktop) settingsSkillsPage(ctx *n.Context, width float32) {
 					if j > 0 {
 						t.Separator(ctx, false, true)
 					}
-					row := n.ButtonBase(ctx.Key(skill.ID)).Column().FillWidth().Padding(14, settingRowPadding(width)).Gap(6).AlignItems(n.Start).Label(skill.Name)
+					row := d.theme.ButtonBase(ctx.Key(skill.ID), false).Column().FillWidth().Padding(14, settingRowPadding(width)).Gap(6).AlignItems(n.Start).Label(skill.Name)
 					if row.Hovered() || row.FocusVisible() {
 						row.Background(t.Tokens.Color("state-hover"))
 					}
@@ -477,8 +477,8 @@ func (d *desktop) skillMetadata(ctx *n.Context, skill c.DiscoveredSkill) {
 					}
 					return
 				}
-				link := n.ButtonBase(ctx).Label(sourceName).Role(n.RoleLink).MinWidth(0).
-					Justify(n.Start).TextColor(t.Tokens.Color("primary")).Cursor(n.CursorPointer)
+				link := d.theme.ButtonBase(ctx, false).Label(sourceName).Role(n.RoleLink).MinWidth(0).
+					Justify(n.Start).TextColor(t.Tokens.Color("primary"))
 				if singleLine {
 					link.Grow(1)
 				}

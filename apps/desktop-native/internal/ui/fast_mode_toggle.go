@@ -21,7 +21,7 @@ func (t *Theme) FastModeToggle(ctx *n.Context, state *FastModeState, on bool, la
 		state.started = ctx.Now()
 	}
 	state.initialized, state.previous = true, on
-	e := n.ButtonBase(ctx).Key(state).Role(n.RoleToggleButton).Checked(on).Label(label).Height(28).PaddingX(6).Radius(999).AlignItems(n.Center)
+	e := t.ButtonBase(ctx, false).Key(state).Role(n.RoleToggleButton).Checked(on).Label(label).Height(28).PaddingX(6).Radius(999).AlignItems(n.Center)
 	t.focus(e, false)
 	background, color := n.Transparent, t.Tokens.Color("muted-foreground")
 	if on {

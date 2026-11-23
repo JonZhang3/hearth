@@ -105,7 +105,7 @@ func (t *Theme) ProjectIconPicker(ctx *n.Context, s *ProjectIconPickerState, val
 				t.Input(ctx, &s.query, FieldOptions{Label: tr.NavigationProjectIconSearchIcons(), Placeholder: tr.NavigationProjectIconSearchIcons()})
 				n.Row(ctx).FillWidth().Justify(n.SpaceBetween).Padding(0, 4).Label(tr.NavigationProjectIconColor()).Children(func() {
 					for _, color := range []string{"neutral", "red", "orange", "amber", "green", "blue", "violet", "pink"} {
-						b := n.ButtonBase(ctx).Key(color).Label(tr.ProjectIconColor(color)).Size(32, 32).Radius(999).Center().AccessSelected(s.color == color).Disabled(!s.Open)
+						b := t.ButtonBase(ctx, !s.Open).Key(color).Label(tr.ProjectIconColor(color)).Size(32, 32).Radius(999).Center().AccessSelected(s.color == color)
 						if s.color == color {
 							b.Background(t.Tokens.Color("state-selected"))
 						}
@@ -123,7 +123,7 @@ func (t *Theme) ProjectIconPicker(ctx *n.Context, s *ProjectIconPickerState, val
 							if !strings.Contains(strings.ToLower(icon.name+" "+label), strings.ToLower(strings.TrimSpace(s.query))) {
 								continue
 							}
-							b := n.ButtonBase(ctx).Key(icon.name).Label(label).Height(36).Radius(8).Center().Disabled(!s.Open)
+							b := t.ButtonBase(ctx, !s.Open).Key(icon.name).Label(label).Height(36).Radius(8).Center()
 							if value.Kind == "icon" && value.Name == icon.name {
 								b.Background(t.Tokens.Color("state-selected"))
 							} else if b.Hovered() {
@@ -161,7 +161,7 @@ func (t *Theme) ProjectIconPicker(ctx *n.Context, s *ProjectIconPickerState, val
 				n.Row(ctx).FillWidth().Justify(n.SpaceBetween).Children(func() {
 					for i, category := range categories {
 						icon := emojiNavigation[strconv.Itoa(i)]
-						b := n.ButtonBase(ctx).Label(catalog.Categories[category].Name).Size(24, 24).Center().Disabled(!s.Open)
+						b := t.ButtonBase(ctx, !s.Open).Label(catalog.Categories[category].Name).Size(24, 24).Center()
 						b.Children(func() { n.Icon(ctx, icon).Size(16, 16) })
 						if b.Clicked() {
 							s.category = category
@@ -200,7 +200,7 @@ func (t *Theme) ProjectIconPicker(ctx *n.Context, s *ProjectIconPickerState, val
 										label = entry.Names[len(entry.Names)-1]
 									}
 									glyph := emojiGlyph(entry.Code)
-									b := n.ButtonBase(ctx).Key(entry.Code).Label(label).Height(36).Radius(8).Center().Disabled(!s.Open)
+									b := t.ButtonBase(ctx, !s.Open).Key(entry.Code).Label(label).Height(36).Radius(8).Center()
 									if b.Hovered() || b.Focused() {
 										b.Background(t.Tokens.Color("state-hover"))
 									}

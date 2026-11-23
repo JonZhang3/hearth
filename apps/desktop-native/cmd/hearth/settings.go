@@ -741,7 +741,7 @@ func (d *desktop) settingColor(ctx *n.Context, field, label string) {
 				d.theme.InputGroup(ctx, u.InputGroupOptions{Label: label}, func(g *u.InputGroupContent) {
 					g.Addon(u.InlineStart, func() {
 						color := n.Hex(value)
-						anchor := n.ButtonBase(ctx).Size(20, 20).Shrink(0).Radius(999).Background(color).Border(0, n.Transparent).Role(n.RoleColorWell).Label(label).Description(value)
+						anchor := d.theme.ButtonBase(ctx, false).Size(20, 20).Shrink(0).Radius(999).Background(color).Border(0, n.Transparent).Role(n.RoleColorWell).Label(label).Description(value)
 						focus := n.Local(anchor, "focus", func() n.Handle { return n.Handle{} })
 						anchor.Bind(focus)
 						open := n.Local(anchor, "open", func() bool { return false })

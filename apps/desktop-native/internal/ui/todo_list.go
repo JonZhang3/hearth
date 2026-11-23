@@ -137,7 +137,7 @@ func (t *Theme) TodoList(ctx *n.Context, state *TodoListState, items []TodoItem,
 	root := n.Column(ctx.Key(state)).FillWidth().MinWidth(0).Clip().Radius(16).Border(1, t.Tokens.Color("edge")).Role(n.RoleRegion).Label(o.Label)
 	root.Children(func() {
 		var disclosure n.Element
-		header := n.ButtonBase(ctx).FillWidth().Height(44).PaddingX(14).Gap(10).Radius(16).Label(fmt.Sprintf("%s %d of %d tasks completed", o.Title, complete, len(items))).Expanded(open)
+		header := t.ButtonBase(ctx, false).FillWidth().Height(44).PaddingX(14).Gap(10).Radius(16).Label(fmt.Sprintf("%s %d of %d tasks completed", o.Title, complete, len(items))).Expanded(open)
 		t.focus(header, false)
 		header.Children(func() {
 			t.todoHeaderIcon(ctx, all)

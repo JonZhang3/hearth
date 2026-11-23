@@ -11,7 +11,7 @@ func (t *Theme) SegmentedChoice(c *n.Context, selected *int, label string, disab
 	}
 	group.Track.Label(label).Row().Wrap().MaxWidthPercent(100).Padding(2).Gap(2).Radius(18).Background(fill).AlignSelf(n.Start).Children(func() {
 		for i, text := range labels {
-			item := group.Segment(i).Label(text).Disabled(disabled).Height(32).PaddingX(12).Radius(999).FontSize(t.UIFontSize).FontWeight(500)
+			item := group.Segment(i).Label(text).Disabled(disabled).Cursor(t.ActionCursor(disabled)).Height(32).PaddingX(12).Radius(999).FontSize(t.UIFontSize).FontWeight(500)
 			background := n.Transparent
 			if item.Hovered() {
 				background = t.Tokens.Color("state-hover")

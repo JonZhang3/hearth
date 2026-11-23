@@ -500,7 +500,7 @@ func (d *desktop) sidebarChatRow(ctx *n.Context, item c.WorkspaceAgentSummary, c
 	row.Children(func() {
 		canArchive := !compact && item.CanArchive != nil && *item.CanArchive
 		showArchive := canArchive && (row.Hovered() || row.FocusWithin())
-		button := t.SidebarMenuButton(ctx, item.Title, selected, false, func() {
+		button := t.SidebarMenuButton(ctx, item.Title, selected, d.workspaceUnavailable(item.WorkspaceID), func() {
 			d.sidebarChatMark(ctx, item, true)
 			if !compact {
 				n.Text(ctx, item.Title).Grow(1).MinWidth(0).SingleLine()
@@ -520,7 +520,7 @@ func (d *desktop) sidebarChatRow(ctx *n.Context, item c.WorkspaceAgentSummary, c
 					d.sidebarAgentActivity(ctx, d.sidebarVisibleActivity(item), false)
 				})
 			}
-		}).Disabled(d.workspaceUnavailable(item.WorkspaceID)).Grow(1).Width(0).Height(28).FontWeight(400).Padding(0, 6, 0, 10)
+		}).Grow(1).Width(0).Height(28).FontWeight(400).Padding(0, 6, 0, 10)
 		if !selected && !row.Hovered() {
 			button.TextColor(t.Tokens.Color("muted-foreground"))
 		}

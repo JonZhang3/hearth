@@ -153,7 +153,7 @@ func (d *desktop) projectRow(ctx *n.Context, p c.ProjectWithWorkspaces, region s
 					}
 					create = t.Button(ctx, u.ButtonOptions{Label: tr.NavigationCreateWorkspace(), Variant: u.ButtonGhost, Size: "icon-sm", Children: func() { n.Icon(ctx, icons.Get("Add01Icon", false)).Size(14, 14) }}).FocusRingOffset(-2)
 					if p.Project.VCS != "git" {
-						create.AccessDisabled(true).Opacity(.5)
+						create.AccessDisabled(true).Cursor(n.CursorDefault).Opacity(.5)
 					}
 					t.TooltipWithOptions(ctx, create, label, tip)
 					if create.Clicked() && p.Project.VCS == "git" && !d.projectMutationPending(p.Project.ID) {

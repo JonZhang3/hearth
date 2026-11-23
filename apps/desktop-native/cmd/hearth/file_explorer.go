@@ -660,6 +660,7 @@ func (d *desktop) renderFileExplorer(ctx *n.Context, v *explorerView) {
 			rc := r.Context
 			wrapper := r.Element().Label(row.Entry.Name).Background(n.Transparent).TextColor(t.Tokens.Color("foreground")).Level(row.Depth+1).Padding(0, 0, 0, float32(row.Depth)*16)
 			editing := v.edit != nil && (row.Create || v.edit.original == row.Key)
+			wrapper.Cursor(t.ActionCursor(editing))
 			if row.Entry.Kind == "directory" && !editing {
 				wrapper.Role(n.RoleTreeItem).Expanded(v.expanded[row.Key])
 				if open, requested := wrapper.ExpansionRequest(); requested && open != v.expanded[row.Key] {

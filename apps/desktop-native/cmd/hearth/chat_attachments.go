@@ -449,7 +449,7 @@ func (d *desktop) chatAttachmentImage(ctx *n.Context, view *chatView, thread str
 		card.Size(width, 64)
 	}
 	card.Children(func() {
-		frame := n.ButtonBase(ctx).Label(item.Name).Tooltip(item.Name).Disabled(state.image == nil).DimDisabled(false).
+		frame := t.ButtonBase(ctx, state.image == nil).Label(item.Name).Tooltip(item.Name).DimDisabled(false).
 			Fill().Center().Radius(10).Clip().Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("well"))
 		frame.Children(func() {
 			if state.image == nil {

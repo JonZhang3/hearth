@@ -101,7 +101,7 @@ func (t *Theme) PopoverOption(c *native.Context, id, label string, selected, dis
 }
 
 func (t *Theme) popoverOption(c *native.Context, id, label string, selected, disabled, highlight bool, icon func()) native.Element {
-	e := native.ButtonBase(c).Key(id).Label(label).Role(native.RoleOption).AccessSelected(selected).Disabled(disabled).DimDisabled(false).FillWidth().Padding(6, 10).Radius(10).Row().Gap(8).Justify(native.Start).AlignItems(native.Center).FontSize(t.UIFontSize)
+	e := t.ButtonBase(c, disabled).Key(id).Label(label).Role(native.RoleOption).AccessSelected(selected).DimDisabled(false).FillWidth().Padding(6, 10).Radius(10).Row().Gap(8).Justify(native.Start).AlignItems(native.Center).FontSize(t.UIFontSize)
 	if highlight && (e.Hovered() || e.Focused() || selected) {
 		e.Background(t.Tokens.Color("state-hover"))
 	}

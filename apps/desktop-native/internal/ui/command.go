@@ -258,7 +258,7 @@ func (t *Theme) CommandGroup(ctx *n.Context, heading string) n.Element {
 	return group
 }
 func (t *Theme) CommandOption(ctx *n.Context, item CommandItem, disabled bool) n.Element {
-	e := n.Row(ctx).Label(item.Label).Role(n.RoleOption).AccessSelected(false).Disabled(item.Disabled || disabled).DimDisabled(false).FillWidth().Padding(10, 12).Radius(10).Gap(12).AlignItems(n.Center).FontSize(t.UIFontSize)
+	e := n.Row(ctx).Label(item.Label).Role(n.RoleOption).AccessSelected(false).Disabled(item.Disabled || disabled).Cursor(t.ActionCursor(item.Disabled || disabled)).DimDisabled(false).FillWidth().Padding(10, 12).Radius(10).Gap(12).AlignItems(n.Center).FontSize(t.UIFontSize)
 	if item.Disabled || disabled {
 		e.Opacity(.5)
 	}

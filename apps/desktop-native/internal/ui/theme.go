@@ -27,6 +27,19 @@ type Theme struct {
 	modalPresent             bool
 }
 
+// ActionCursor selects the hover cursor for ordinary clickable product controls.
+func (t *Theme) ActionCursor(disabled bool) native.Cursor {
+	if !disabled && (t.PointerCursor == nil || *t.PointerCursor) {
+		return native.CursorPointer
+	}
+	return native.CursorDefault
+}
+
+// ButtonBase gives custom buttons the same cursor policy as themed buttons.
+func (t *Theme) ButtonBase(c *native.Context, disabled bool) native.Element {
+	return native.ButtonBase(c).Disabled(disabled).Cursor(t.ActionCursor(disabled))
+}
+
 // NewTheme uses the original default typography; sizes are DIPs, not physical pixels.
 func NewTheme(dark bool, overrides map[string]string) *Theme {
 	mode := design.Light

@@ -332,7 +332,7 @@ func (d *desktop) settingPickerChannels(ctx *n.Context, state *settingPickerStat
 				}
 			}
 		})
-		format := n.ButtonBase(ctx).Width(200).Height(24).Radius(2).Role(n.RoleStepper).Label(tr.ColorPickerLabel("format")).Range(1, 3, float64(state.format+1))
+		format := d.theme.ButtonBase(ctx, false).Width(200).Height(24).Radius(2).Role(n.RoleStepper).Label(tr.ColorPickerLabel("format")).Range(1, 3, float64(state.format+1))
 		if format.Hovered() {
 			format.Background(t.Tokens.Color("state-hover"))
 		}

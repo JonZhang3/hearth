@@ -135,7 +135,7 @@ func (d *desktop) sourceSection(ctx *n.Context, s *sourceWorkspace, id, label st
 			if count < 0 {
 				countText = "…"
 			}
-			trigger := n.ButtonBase(ctx).Grow(1).MinWidth(0).FillHeight().Justify(n.Start).AlignItems(n.Center).
+			trigger := t.ButtonBase(ctx, false).Grow(1).MinWidth(0).FillHeight().Justify(n.Start).AlignItems(n.Center).
 				Gap(4).PaddingX(6).Radius(10).Label(label + " " + countText).Expanded(!collapsed).
 				TextColor(t.Tokens.Color("foreground")).FocusRingOffset(-2)
 			trigger.Children(func() {

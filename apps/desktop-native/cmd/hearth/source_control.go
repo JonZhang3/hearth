@@ -504,7 +504,7 @@ func (d *desktop) sourceChanges(ctx *n.Context, s *sourceWorkspace) {
 			if tree {
 				inset += 20
 			}
-			button := n.ButtonBase(ctx).Label(e.Path).Role(n.RoleToggleButton).Checked(s.selected[r.key]).Grow(1).MinWidth(0).Height(32).PaddingStart(inset).PaddingEnd(16).Gap(4).AlignItems(n.Center).Justify(n.Start).FocusRing(true).FocusRingOffset(-2).FocusRingColor(t.Tokens.Color("ring"))
+			button := d.theme.ButtonBase(ctx, false).Label(e.Path).Role(n.RoleToggleButton).Checked(s.selected[r.key]).Grow(1).MinWidth(0).Height(32).PaddingStart(inset).PaddingEnd(16).Gap(4).AlignItems(n.Center).Justify(n.Start).FocusRing(true).FocusRingOffset(-2).FocusRingColor(t.Tokens.Color("ring"))
 			button.Children(func() {
 				n.Box(ctx).Size(16, 16).Shrink(0).Children(func() { fileicons.Draw(ctx, e.Path, t.Tokens.Dark) })
 				label := n.Text(ctx, r.label).SingleLine().MinWidth(0)

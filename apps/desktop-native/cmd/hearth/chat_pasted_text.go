@@ -110,7 +110,7 @@ func (d *desktop) composerPasteCard(ctx *n.Context, view *chatView, paste compos
 	preview := paste.preview
 	card := n.Box(ctx).Shrink(0).Width(240).MaxWidth(260).Height(58).Radius(10).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("well"))
 	card.Children(func() {
-		open := n.Row(ctx).Fill().Role(n.RoleButton).Focusable().Label(label+" "+preview).Padding(6, 30, 6, 8).Gap(10).AlignItems(n.Center).Cursor(n.CursorPointer)
+		open := n.Row(ctx).Fill().Role(n.RoleButton).Focusable().Label(label+" "+preview).Padding(6, 30, 6, 8).Gap(10).AlignItems(n.Center).Cursor(t.ActionCursor(!editable))
 		open.Children(func() {
 			n.Box(ctx).Size(36, 36).Radius(8).Center().Background(t.Tokens.Color("sunken")).Children(func() { n.Icon(ctx, icons.Get("File01Icon", false)).Size(20, 20) })
 			n.Column(ctx).Grow(1).MinWidth(0).Gap(3).Children(func() {

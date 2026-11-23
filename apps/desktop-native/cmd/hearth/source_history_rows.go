@@ -170,7 +170,7 @@ func (d *desktop) sourceHistoryPanel(ctx *n.Context, s *sourceWorkspace) {
 			default:
 				line := n.Row(ctx)
 				if row.worktree {
-					line = n.ButtonBase(ctx).Label(row.label).Expanded(r.historyWorktreeExpanded).FocusRing(true).FocusRingOffset(-2).FocusRingColor(t.Tokens.Color("ring"))
+					line = d.theme.ButtonBase(ctx, false).Label(row.label).Expanded(r.historyWorktreeExpanded).FocusRing(true).FocusRingOffset(-2).FocusRingColor(t.Tokens.Color("ring"))
 					if line.Clicked() {
 						r.historyWorktreeExpanded = !r.historyWorktreeExpanded
 					}
@@ -206,7 +206,7 @@ func (d *desktop) sourceHistoryCommitRow(ctx *n.Context, s *sourceWorkspace, gra
 	r, t, tr := &s.refs, d.theme, d.tr
 	commit := graph.item
 	expanded := r.expandedCommits[commit.ID]
-	line := n.ButtonBase(ctx).Label(commit.Subject).Expanded(expanded).HasPopup(n.PopupMenu).FocusRing(true).FocusRingOffset(-2).FocusRingColor(t.Tokens.Color("ring"))
+	line := d.theme.ButtonBase(ctx, false).Label(commit.Subject).Expanded(expanded).HasPopup(n.PopupMenu).FocusRing(true).FocusRingOffset(-2).FocusRingColor(t.Tokens.Color("ring"))
 	menu := n.Local(line, "source-commit-menu", func() u.ContextMenuState { return u.ContextMenuState{Width: 320} })
 	d.sourceHistoryRowStyle(line, line.Hovered() || menu.Open)
 	if line.Clicked() {
@@ -389,7 +389,7 @@ func (d *desktop) sourceRowChevron(ctx *n.Context, expanded bool, size float32) 
 
 func (d *desktop) sourceHistoryFileRow(ctx *n.Context, s *sourceWorkspace, row sourceHistoryRow, tree bool, laneLimit int, laneWidth float32) {
 	file, t := row.file, d.theme
-	line := n.ButtonBase(ctx).Label(file.path).FocusRing(true).FocusRingOffset(-2).FocusRingColor(t.Tokens.Color("ring"))
+	line := d.theme.ButtonBase(ctx, false).Label(file.path).FocusRing(true).FocusRingOffset(-2).FocusRingColor(t.Tokens.Color("ring"))
 	d.sourceHistoryRowStyle(line, line.Hovered())
 	line.Children(func() {
 		d.sourceHistoryGraph(ctx, row.graph, laneLimit, laneWidth)

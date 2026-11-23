@@ -131,7 +131,7 @@ func (d *desktop) renderChatTurnChanges(ctx *n.Context, state *chatTurnChangesSt
 	t, tr := d.theme, d.tr
 	n.Column(ctx).FillWidth().Margin(12, 0).Clip().Radius(16).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("background")).Role(n.RoleRegion).Label(tr.DiffViewerTurn()).Children(func() {
 		n.Row(ctx).FillWidth().MinHeight(40).Wrap().AlignItems(n.Center).Justify(n.SpaceBetween).Gap(4).Padding(6, 12).Background(t.Tokens.Color("sunken")).Children(func() {
-			toggle := n.ButtonBase(ctx).Label(tr.DiffViewerTurn()).Expanded(!state.closed).Grow(1).MinWidth(0).MinHeight(28).Wrap().AlignContent(n.Center).Gap(12).AlignItems(n.Center).Justify(n.Start).FocusRing(true).FocusRingColor(t.Tokens.Color("ring"))
+			toggle := d.theme.ButtonBase(ctx, false).Label(tr.DiffViewerTurn()).Expanded(!state.closed).Grow(1).MinWidth(0).MinHeight(28).Wrap().AlignContent(n.Center).Gap(12).AlignItems(n.Center).Justify(n.Start).FocusRing(true).FocusRingColor(t.Tokens.Color("ring"))
 			toggle.Children(func() {
 				d.sourceRowChevron(ctx, !state.closed, 14)
 				n.Text(ctx, tr.DiffViewerTurnFiles(len(state.files))).FontWeight(500).FontFeatures("tnum")

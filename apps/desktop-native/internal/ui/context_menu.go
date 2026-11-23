@@ -101,7 +101,7 @@ func (t *Theme) contextMenuContentWidth(c *n.Context, actions []ContextMenuActio
 }
 
 func (t *Theme) contextItem(c *n.Context, item n.Element, action ContextMenuAction) {
-	item.Label(action.Label).FillWidth().MinHeight(0).Padding(8, 10).Gap(10).Radius(10).Row().AlignItems(n.Center).Justify(n.Start).FontSize(t.UIFontSize - 1).LineHeight(1.5).FontWeight(400).Disabled(action.Disabled).DimDisabled(false)
+	item.Cursor(t.ActionCursor(action.Disabled)).Label(action.Label).FillWidth().MinHeight(0).Padding(8, 10).Gap(10).Radius(10).Row().AlignItems(n.Center).Justify(n.Start).FontSize(t.UIFontSize - 1).LineHeight(1.5).FontWeight(400).Disabled(action.Disabled).DimDisabled(false)
 	if action.Hint != "" {
 		item.Padding(8, 32, 8, 10)
 	}
@@ -170,7 +170,7 @@ func (t *Theme) contextIconActions(c *n.Context, menu *n.MenuParts, actions []Co
 					} else {
 						item = menu.Item()
 					}
-					item.Label(action.Label).Disabled(action.Disabled).DimDisabled(false)
+					item.Cursor(t.ActionCursor(action.Disabled)).Label(action.Label).Disabled(action.Disabled).DimDisabled(false)
 				} else {
 					item = n.Box(c)
 				}
@@ -333,7 +333,7 @@ func (t *Theme) contextMenu(c *n.Context, s *ContextMenuState, trigger n.Element
 							n.Text(c, control.Label).Width(42).TextAlign(n.Center).FontFeatures("tnum").TextColor(t.Tokens.Color("muted-foreground"))
 							continue
 						}
-						item := m.Item().KeepOpen().Label(control.Label).Size(24, 24).Center().Radius(7).Disabled(action.Disabled)
+						item := m.Item().KeepOpen().Label(control.Label).Size(24, 24).Center().Radius(7).Disabled(action.Disabled).Cursor(t.ActionCursor(action.Disabled))
 						if item.Highlighted() && !action.Disabled {
 							item.Background(t.Tokens.Color("state-hover"))
 						}

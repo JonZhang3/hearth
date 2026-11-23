@@ -570,7 +570,7 @@ func (d *desktop) chatComposerActionDrawer(ctx *n.Context, view *chatView, compo
 					}
 					n.Text(ctx, title).Padding(12, 8, 4, 8).FontSize(t.UIFontSize - 2).FontWeight(500).TextColor(t.Tokens.Color("muted-foreground"))
 				}
-				row := n.ButtonBase(ctx.Key(item.id)).KeepFocus().Role(n.RoleOption).
+				row := d.theme.ButtonBase(ctx.Key(item.id), false).KeepFocus().Role(n.RoleOption).
 					Label(strings.TrimSpace(item.label+" "+item.detail)).Row().FillWidth().Height(32).Radius(10).
 					Padding(0, 10).Gap(8).AlignItems(n.Center).FontWeight(400).FontSize(t.UIFontSize)
 				if row.Hovered() && pointerMoved {

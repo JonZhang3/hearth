@@ -186,7 +186,7 @@ func (t *Theme) MorphingTabs(c *native.Context, v *MorphingTabsView, o MorphingT
 										t.Tokens.Elevate(layer, "raised")
 									}
 								}
-								button := native.ButtonBase(c.Key("tab")).Fill().MinWidth(0).Role(native.RoleTab).Label(item.Label).AccessSelected(id == active).TabStop(id == active).Disabled(item.Disabled).DimDisabled(false).Padding(0, 32, 0, 12).Justify(native.Start).Gap(6).Radius(10, 10, 0, 0).ZIndex(10).FocusRing(false).Clip()
+								button := t.ButtonBase(c.Key("tab"), item.Disabled).Fill().MinWidth(0).Role(native.RoleTab).Label(item.Label).AccessSelected(id == active).TabStop(id == active).DimDisabled(false).Padding(0, 32, 0, 12).Justify(native.Start).Gap(6).Radius(10, 10, 0, 0).ZIndex(10).FocusRing(false).Clip()
 								if id == active {
 									activeButton = button
 								}
@@ -274,7 +274,7 @@ func (t *Theme) MorphingTabs(c *native.Context, v *MorphingTabsView, o MorphingT
 									styleTabs(text, o.StyleLabel, item.StyleLabel)
 								})
 								if o.Callbacks.OnClose != nil && !item.Unclosable {
-									close := native.ButtonBase(c.Key("close")).Absolute().Right(6).Top(6).Size(24, 24).Radius(999).Center().Label("Close " + item.Label).ZIndex(20)
+									close := t.ButtonBase(c.Key("close"), false).Absolute().Right(6).Top(6).Size(24, 24).Radius(999).Center().Label("Close " + item.Label).ZIndex(20)
 									fg, bg := t.Tokens.Color("muted-foreground"), native.Transparent
 									if close.Hovered() {
 										fg, bg = t.Tokens.Color("foreground"), t.Tokens.Color("state-hover")

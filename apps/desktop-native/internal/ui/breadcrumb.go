@@ -16,7 +16,7 @@ func (t *Theme) BreadcrumbItem(ctx *n.Context) n.Element {
 	return n.Row(ctx).AlignItems(n.Center).Gap(4).Role(n.RoleListItem)
 }
 func (t *Theme) BreadcrumbLink(ctx *n.Context, label string) n.Element {
-	e := n.ButtonBase(ctx).Role(n.RoleLink).Label(label).FontSize(t.UIFontSize).Background(n.Transparent)
+	e := t.ButtonBase(ctx, false).Role(n.RoleLink).Label(label).FontSize(t.UIFontSize).Background(n.Transparent)
 	color := t.Tokens.Color("muted-foreground")
 	if e.Hovered() {
 		color = t.Tokens.Color("foreground")

@@ -14,9 +14,9 @@ type CheckboxOptions struct {
 // Checkbox preserves unchecked, checked and indeterminate states. The source uses
 // the same tick indicator for indeterminate, but only checked gets a primary fill.
 func (t *Theme) Checkbox(c *native.Context, value *native.CheckState, o CheckboxOptions) native.Element {
-	e := native.CheckboxStateBase(c, value).Label(o.Label).Disabled(o.Disabled).DimDisabled(false).Invalid(o.Invalid).Size(16, 16).Radius(5).Center()
+	e := native.CheckboxStateBase(c, value).Label(o.Label).Disabled(o.Disabled).Cursor(t.ActionCursor(o.Disabled)).DimDisabled(false).Invalid(o.Invalid).Size(16, 16).Radius(5).Center()
 	e.Children(func() {
-		hit := expandToggleTarget(c, e, o.Label, 16, 16)
+		hit := t.expandToggleTarget(c, e, o.Label, 16, 16)
 		p := t.Tokens
 		fill, border, foreground, shadow := p.Color("raised"), p.Color("foreground").Alpha(.2), p.Color("foreground"), "whisper"
 		if e.Hovered() || hit.Hovered() {
@@ -50,8 +50,8 @@ func (t *Theme) Checkbox(c *native.Context, value *native.CheckState, o Checkbox
 // expandToggleTarget ports the source's transparent ::after hit area without
 // growing layout bounds or adding a second keyboard stop. Label activation lets
 // the native control own the change, so it also respects disabled semantics.
-func expandToggleTarget(c *native.Context, control native.Element, label string, width, height float32) native.Element {
-	hit := native.Box(c).Absolute().Left(-12).Top(-8).Size(width-2+24, height-2+16).Label(label).AccessHidden(true)
+func (t *Theme) expandToggleTarget(c *native.Context, control native.Element, label string, width, height float32) native.Element {
+	hit := native.Box(c).Absolute().Left(-12).Top(-8).Size(width-2+24, height-2+16).Label(label).AccessHidden(true).Cursor(t.ActionCursor(control.IsDisabled()))
 	control.LabelledBy(hit)
 	return hit
 }

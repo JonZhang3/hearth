@@ -83,7 +83,7 @@ func (d *desktop) workspaceRow(ctx *n.Context, project c.ProjectWithWorkspaces, 
 				if region == "pins" {
 					accessibleLabel += " " + project.Project.Name
 				}
-				button := n.ButtonBase(ctx).Label(accessibleLabel).Disabled(d.workspaceUnavailable(w.ID)).DimDisabled(false).Grow(1).Width(0).Height(28).Padding(0, 6, 0, 12).Gap(8).Radius(10).FontSize(t.UIFontSize).FontWeight(400).Justify(n.Start).AlignItems(n.Center).Drag(sidebarDragPayload(target, region))
+				button := d.theme.ButtonBase(ctx, d.workspaceUnavailable(w.ID)).Label(accessibleLabel).DimDisabled(false).Grow(1).Width(0).Height(28).Padding(0, 6, 0, 12).Gap(8).Radius(10).FontSize(t.UIFontSize).FontWeight(400).Justify(n.Start).AlignItems(n.Center).Drag(sidebarDragPayload(target, region))
 				// The first row meets the disclosure clip. Keep the ring inside the button.
 				button.FocusRingOffset(-2)
 				if selected {

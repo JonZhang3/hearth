@@ -72,7 +72,7 @@ func (d *desktop) settingFontFamily(ctx *n.Context, code bool, label string) {
 	root := n.Row(ctx).Width(320).MinHeight(36).MinWidth(0).Padding(4).Gap(4).AlignItems(n.Start).Radius(10).Border(1, t.Tokens.Color("border")).Background(t.Tokens.Color("background"))
 	state := n.Local(root, "picker", func() fontPickerState { return fontPickerState{} })
 	root.Children(func() {
-		n.Row(ctx).Wrap().Grow(1).MinWidth(0).Gap(4).MinHeight(28).Role(n.RoleList).Label(label).Children(func() {
+		n.Row(ctx).Wrap().AlignContent(n.Center).Grow(1).MinWidth(0).Gap(4).MinHeight(28).Role(n.RoleList).Label(label).Children(func() {
 			if len(families) == 0 {
 				n.Text(ctx, fallback).MinWidth(0).Grow(1).SingleLine().PaddingX(8).TextColor(t.Tokens.Color("muted-foreground")).Description(fallback)
 			}

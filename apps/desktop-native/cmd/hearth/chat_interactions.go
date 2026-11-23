@@ -268,7 +268,7 @@ func (d *desktop) chatInteraction(ctx *n.Context, view *chatView, activity *c.Ch
 					}
 					selected := slices.Contains(answer.Selected, value)
 					label := chatQuestionOptionLabel(d, option.Label)
-					button := n.ButtonBase(ctx.Key(value)).Label(label).Description(option.Description).Role(n.RoleRadio).Checked(selected).Disabled(busy).Row().FillWidth().Shrink(0).AlignItems(n.Start).Gap(8).Padding(6, 10).Radius(8)
+					button := d.theme.ButtonBase(ctx.Key(value), busy).Label(label).Description(option.Description).Role(n.RoleRadio).Checked(selected).Row().FillWidth().Shrink(0).AlignItems(n.Start).Gap(8).Padding(6, 10).Radius(8)
 					multiple := q.Multiple || q.MultiSelect
 					if multiple {
 						button.Role(n.RoleCheckBox)

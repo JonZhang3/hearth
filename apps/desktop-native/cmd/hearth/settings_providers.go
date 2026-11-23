@@ -340,7 +340,7 @@ func (d *desktop) providerDefaultModel(ctx *n.Context, title bool) {
 				}
 				if core.ModelHasFastMode(&model) {
 					fast := core.GetFastMode(current) != ""
-					if t.FastModeToggle(ctx, fastState, fast, tr.ChatComposerFastMode(), tr.ChatComposerFastModeShort(), tr.ChatComposerFastModeHint()).Disabled(disabled).Clicked() {
+					if t.FastModeToggle(ctx, fastState, fast, tr.ChatComposerFastMode(), tr.ChatComposerFastModeShort(), tr.ChatComposerFastModeHint()).Disabled(disabled).Cursor(t.ActionCursor(disabled)).Clicked() {
 						d.saveProviderSetting(key, core.ToggleFastModeSelection(*current, model))
 					}
 				}
@@ -610,7 +610,7 @@ func (d *desktop) providerAccountStatus(ctx *n.Context, card *providerSettingsCa
 		if card.revealAccount {
 			label, value = tr.SettingsProviderStatusHideAccount(), auth.Account
 		}
-		button := n.ButtonBase(ctx).Label(label).Role(n.RoleToggleButton).Checked(card.revealAccount).
+		button := d.theme.ButtonBase(ctx, false).Label(label).Role(n.RoleToggleButton).Checked(card.revealAccount).
 			MinWidth(0).Radius(4).FontSize(t.UIFontSize).FontWeight(400)
 		button.FocusRingColor(t.Tokens.Color("ring")).FocusRingOffset(2).FocusRing(button.FocusVisible())
 		color := t.Tokens.Color("muted-foreground")

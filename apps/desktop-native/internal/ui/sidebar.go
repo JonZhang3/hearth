@@ -5,7 +5,7 @@ import native "github.com/egoist/mygo/ui"
 // SidebarMenuButton reproduces the shared sidebar component, including its
 // rectangular selection surface rather than the standalone Button capsule.
 func (t *Theme) SidebarMenuButton(c *native.Context, label string, selected, disabled bool, children func()) native.Element {
-	e := native.ButtonBase(c).Label(label).Disabled(disabled).DimDisabled(false).
+	e := t.ButtonBase(c, disabled).Label(label).DimDisabled(false).
 		FillWidth().Height(32).Padding(8).Gap(8).Radius(10).FontSize(t.UIFontSize).
 		FontWeight(400).AlignItems(native.Center).Justify(native.Start)
 	background, foreground := native.Transparent, t.Tokens.Color("sidebar-foreground")

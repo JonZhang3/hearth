@@ -301,7 +301,7 @@ func (d *desktop) chatWebsiteLinkBody(ctx *n.Context, workspace, href, label str
 
 func (d *desktop) styleChatInlineLink(ctx *n.Context, e n.Element, title string) {
 	t := d.theme
-	e.Role(n.RoleLink).Focusable().Cursor(n.CursorPointer).TextColor(t.Tokens.Color("primary"))
+	e.Role(n.RoleLink).Focusable().Cursor(t.ActionCursor(false)).TextColor(t.Tokens.Color("primary"))
 	if e.Hovered() || e.FocusVisible() {
 		e.DottedUnderline().UnderlineOffset(t.UIFontSize * .16)
 	}
@@ -407,7 +407,7 @@ func (d *desktop) chatInlineFileLabel(ctx *n.Context, e n.Element, workspace, la
 	d.chatInlineLinkContent(ctx, e, label, nil, icon, tint)
 	d.styleChatInlineLink(ctx, e, chatLinkLocation(target))
 	if unavailable {
-		e.AccessDisabled(true)
+		e.AccessDisabled(true).Cursor(n.CursorDefault)
 	}
 	menu := n.Local(e, "file-actions", func() u.ContextMenuState { return u.ContextMenuState{} })
 	action := d.theme.SecondaryContextMenuDynamic(ctx, menu, e, func(bool) []u.ContextMenuAction {

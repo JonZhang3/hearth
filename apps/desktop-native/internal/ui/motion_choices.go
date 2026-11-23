@@ -21,7 +21,7 @@ func (t *Theme) MotionCheckbox(ctx *n.Context, checked *bool, o MotionCheckboxOp
 		if label == "" {
 			label = o.Label
 		}
-		control = n.ButtonBase(ctx).Size(20, 20).Radius(6).Center().Role(n.RoleCheckBox).Checked(*checked).Label(label).Disabled(o.Disabled).DimDisabled(false)
+		control = t.ButtonBase(ctx, o.Disabled).Size(20, 20).Radius(6).Center().Role(n.RoleCheckBox).Checked(*checked).Label(label).DimDisabled(false)
 		if o.Indeterminate {
 			control.Mixed()
 		}
@@ -83,7 +83,7 @@ func (t *Theme) MotionCheckbox(ctx *n.Context, checked *bool, o MotionCheckboxOp
 			if o.Disabled {
 				text.Opacity(.6)
 			}
-			control.LabelledBy(text)
+			control.LabelledBy(text.Cursor(t.ActionCursor(o.Disabled)))
 		}
 	})
 	if control.Clicked() {
@@ -118,7 +118,7 @@ func (t *Theme) MotionRadioGroup(ctx *n.Context, value *string, items []MotionRa
 	root.Children(func() {
 		for _, item := range items {
 			n.Row(ctx.Key(item.Value)).AlignItems(n.Center).Gap(12).Children(func() {
-				control := n.ButtonBase(ctx).Size(20, 20).Radius(999).Center().Role(n.RoleRadio).Checked(*value == item.Value).Label(item.Label).Disabled(item.Disabled).DimDisabled(false).Background(t.Tokens.Color("raised"))
+				control := t.ButtonBase(ctx, item.Disabled).Size(20, 20).Radius(999).Center().Role(n.RoleRadio).Checked(*value == item.Value).Label(item.Label).DimDisabled(false).Background(t.Tokens.Color("raised"))
 				edge := t.Tokens.Color("foreground").Alpha(.2)
 				if control.Hovered() {
 					edge = t.Tokens.Color("foreground").Alpha(.3)
@@ -144,7 +144,7 @@ func (t *Theme) MotionRadioGroup(ctx *n.Context, value *string, items []MotionRa
 					if item.Disabled {
 						label.Opacity(.6)
 					}
-					control.LabelledBy(label)
+					control.LabelledBy(label.Cursor(t.ActionCursor(item.Disabled)))
 				}
 				if control.Clicked() {
 					*value = item.Value

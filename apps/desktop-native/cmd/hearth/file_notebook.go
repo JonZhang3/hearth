@@ -325,7 +325,7 @@ func (d *desktop) fileNotebook(ctx *n.Context, tab *c.FileTab, v *fileView) {
 						d.commitNotebook(tab, v)
 					}
 				} else {
-					view := n.Column(rc.Key("cell-body")).FillWidth().MinHeight(40).Padding(9, 12).Focusable().Role(n.RoleButton).Label(fmt.Sprintf("Cell %d", i+1))
+					view := n.Column(rc.Key("cell-body")).FillWidth().MinHeight(40).Padding(9, 12).Focusable().Cursor(t.ActionCursor(false)).Role(n.RoleButton).Label(fmt.Sprintf("Cell %d", i+1))
 					view.Children(func() {
 						if kind == "markdown" {
 							theme := md.DefaultTheme(rc.Theme())

@@ -174,7 +174,7 @@ func (d *desktop) chatReviewRow(ctx *n.Context, s *chatMarkdownState, c chatRevi
 		}
 	}
 	windowWidth, _ := ctx.Size()
-	row := n.ButtonBase(ctx).FillWidth().MinWidth(0).MinHeight(32).Radius(6).Padding(4, 10).Justify(n.Start).AlignItems(n.Center).Gap(8).Label(c.title).Description(location).FocusRing(true)
+	row := t.ButtonBase(ctx, false).FillWidth().MinWidth(0).MinHeight(32).Radius(6).Padding(4, 10).Justify(n.Start).AlignItems(n.Center).Gap(8).Label(c.title).Description(location).FocusRing(true)
 	if row.Hovered() {
 		row.Background(t.Tokens.Color("state-hover"))
 	}

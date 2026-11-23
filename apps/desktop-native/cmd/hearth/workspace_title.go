@@ -73,7 +73,7 @@ func (d *desktop) workspaceTitlePicker(ctx *n.Context, s *workspaceTitleState, o
 				offset = match[1]
 				continue
 			}
-			button := n.ButtonBase(ctx).Key(part).Label(label).HasPopup(n.PopupDialog).Expanded(open).Disabled(disabled).DimDisabled(false).MinWidth(0).MaxWidth(288).Padding(0).FontWeight(400).FontSize(d.theme.UIFontSize * 30 / 14).Background(n.Transparent)
+			button := d.theme.ButtonBase(ctx, disabled).Key(part).Label(label).HasPopup(n.PopupDialog).Expanded(open).DimDisabled(false).MinWidth(0).MaxWidth(288).Padding(0).FontWeight(400).FontSize(d.theme.UIFontSize * 30 / 14).Background(n.Transparent)
 			d.themeTitleUnderline(ctx, button)
 			button.Children(func() { n.Text(ctx, name).SingleLine() })
 			d.theme.Tooltip(ctx, button, disabledReason)

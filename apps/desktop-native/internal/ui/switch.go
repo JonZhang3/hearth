@@ -10,10 +10,7 @@ type SwitchOptions struct {
 
 // Switch draws the original track and thumb on a keyboard-accessible native base.
 func (t *Theme) Switch(c *native.Context, value *bool, o SwitchOptions) native.Element {
-	e := native.SwitchBase(c, value).Label(o.Label).Disabled(o.Disabled).DimDisabled(false).Invalid(o.Invalid)
-	if t.PointerCursor != nil && !*t.PointerCursor {
-		e.Cursor(native.CursorDefault)
-	}
+	e := native.SwitchBase(c, value).Label(o.Label).Disabled(o.Disabled).Cursor(t.ActionCursor(o.Disabled)).DimDisabled(false).Invalid(o.Invalid)
 	width, height, thumb := float32(32), float32(18.4), float32(16)
 	if o.Small {
 		width, height, thumb = 24, 14, 12
@@ -51,7 +48,7 @@ func (t *Theme) Switch(c *native.Context, value *bool, o SwitchOptions) native.E
 	e.Children(func() {
 		knob := native.Box(c).Size(thumb, thumb).Radius(999).Background(thumbColor).Translate(position, 0)
 		p.Elevate(knob, "thumb")
-		expandToggleTarget(c, e, o.Label, width, height)
+		t.expandToggleTarget(c, e, o.Label, width, height)
 	})
 	return e
 }

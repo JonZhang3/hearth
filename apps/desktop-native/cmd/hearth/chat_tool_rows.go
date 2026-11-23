@@ -351,7 +351,7 @@ func (d *desktop) chatToolActionRow(ctx *n.Context, view *chatView, id, activity
 			n.Row(ctx).FillWidth().MinWidth(0).Height(28).Gap(6).Padding(0, 4, 0, 2).AlignItems(n.Center).TextColor(muted).Children(func() {
 				// Keep the row and path actions as sibling focus stops. The row
 				// trigger is behind the path actions so clicks never invoke both.
-				trigger := n.ButtonBase(ctx).Role(n.RoleButton).Label(details).Expanded(open).
+				trigger := d.theme.ButtonBase(ctx, false).Role(n.RoleButton).Label(details).Expanded(open).
 					Absolute().Left(0).Right(0).Top(0).Bottom(0).Radius(8)
 				if trigger.Hovered() {
 					trigger.Background(t.Tokens.Color("state-hover"))

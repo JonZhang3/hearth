@@ -23,7 +23,7 @@ type buttonRipple struct {
 
 // MotionButton preserves one native action owner while decorating hover/press.
 func (t *Theme) MotionButton(ctx *n.Context, o MotionButtonOptions) n.Element {
-	e := n.ButtonBase(ctx).Label(o.Label).Disabled(o.Disabled).DimDisabled(false).FontWeight(500)
+	e := t.ButtonBase(ctx, o.Disabled).Label(o.Label).DimDisabled(false).FontWeight(500)
 	height, padding, gap, font := float32(40), float32(20), float32(8), t.UIFontSize
 	switch o.Size {
 	case "sm":

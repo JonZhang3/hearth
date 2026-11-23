@@ -85,7 +85,7 @@ func (t *Theme) NumberInput(c *n.Context, text *string, o NumberFieldOptions) n.
 				direction float64
 				glyph     *n.SVG
 			}{{1, numberUp}, {-1, numberDown}} {
-				button := n.ButtonBase(c).Size(16, 8).Padding(0).Radius(0).Border(0, n.Transparent).Background(n.Transparent).TabStop(false).AccessHidden(true).Disabled(o.Disabled || o.ReadOnly)
+				button := t.ButtonBase(c, o.Disabled || o.ReadOnly).Size(16, 8).Padding(0).Radius(0).Border(0, n.Transparent).Background(n.Transparent).TabStop(false).AccessHidden(true)
 				press := n.Local(button, "number-press", func() numberPress { return numberPress{} })
 				if button.Hovered() {
 					button.Background(t.Tokens.Color("state-active"))

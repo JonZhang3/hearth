@@ -310,7 +310,7 @@ func (d *desktop) chatToolImage(ctx *n.Context, data string) {
 			limit = 384
 		}
 		ratio := min(1, limit/max(1, h), 1.5*limit/max(1, w))
-		button := n.ButtonBase(ctx).Role(n.RoleButton).Label(d.tr.ChatResponsePreviewImage()).Expanded(state.expanded).Size(w*ratio, h*ratio)
+		button := d.theme.ButtonBase(ctx, false).Role(n.RoleButton).Label(d.tr.ChatResponsePreviewImage()).Expanded(state.expanded).Size(w*ratio, h*ratio)
 		button.Children(func() { n.Image(ctx, state.bitmap).Fill().Fit(n.ScaleDown) })
 		if button.Clicked() {
 			state.expanded = !state.expanded

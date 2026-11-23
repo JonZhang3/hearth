@@ -479,7 +479,7 @@ func (d *desktop) chatTaskList(ctx *n.Context, view *chatView, activity c.ChatAc
 	panel := n.Local(list, "tasks", func() u.AgentDisclosureState { return u.AgentDisclosureState{} })
 	list.Children(func() {
 		label := fmt.Sprintf("%s · %s: %d/%d", tr.ChatResponseTasks(), tr.ChatResponseDone(), completed, len(steps))
-		header := n.ButtonBase(key).Label(label).Expanded(open).FillWidth().MinHeight(40).
+		header := d.theme.ButtonBase(key, false).Label(label).Expanded(open).FillWidth().MinHeight(40).
 			Padding(8, 16).Gap(12).AlignItems(n.Center).Radius(12).
 			FocusRing(true).FocusRingOffset(-2).FocusRingColor(t.Tokens.Color("ring"))
 		ink := t.Tokens.Color("muted-foreground")

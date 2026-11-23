@@ -45,10 +45,7 @@ func (t *Theme) toggleButtonColors(selected, highlighted bool) (background, fore
 
 // Button uses MyGo only for input/accessibility; all visuals follow the source Button.
 func (t *Theme) Button(c *native.Context, o ButtonOptions) native.Element {
-	e := native.ButtonBase(c).Label(o.Label).Disabled(o.Disabled).DimDisabled(false).Invalid(o.Invalid)
-	if t.PointerCursor != nil && !*t.PointerCursor {
-		e.Cursor(native.CursorDefault)
-	}
+	e := t.ButtonBase(c, o.Disabled).Label(o.Label).DimDisabled(false).Invalid(o.Invalid)
 	if o.Popup != native.Popup(0) {
 		e.HasPopup(o.Popup).Expanded(o.Expanded)
 	}
