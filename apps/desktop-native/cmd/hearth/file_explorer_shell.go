@@ -221,6 +221,8 @@ func (d *desktop) explorerToggle(ctx *n.Context, budget float32, session *c.Work
 			run: func() {
 				if detailsView.detailsWide {
 					detailsView.detailsHidden = !detailsView.detailsHidden
+					// An explicit choice outranks restoring the card hidden for a gone session.
+					detailsView.detailsGoneHid = false
 				} else {
 					detailsView.detailsOpen = !detailsView.detailsOpen
 				}

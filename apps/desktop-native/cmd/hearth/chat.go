@@ -95,17 +95,21 @@ type chatView struct {
 	saveTimer                  *time.Timer
 	detailsHidden, detailsOpen bool
 	detailsWide                bool
-	detailsPopover             u.MorphPopoverState
-	wantedSequence             int64
-	recovering                 bool
-	stopping                   bool
-	queueBusy                  bool
-	focusComposer              bool
-	consumingBrowserReference  bool
-	composing                  bool
-	expanded                   map[string]bool
-	interactionBusy            bool
-	questions                  map[string]*chatQuestionState
+	// detailsGone records that the Provider session was archived or deleted;
+	// detailsGoneHid records whether that hid an inline details card the user
+	// had showing, so restoring the session brings it back.
+	detailsGone, detailsGoneHid bool
+	detailsPopover              u.MorphPopoverState
+	wantedSequence              int64
+	recovering                  bool
+	stopping                    bool
+	queueBusy                   bool
+	focusComposer               bool
+	consumingBrowserReference   bool
+	composing                   bool
+	expanded                    map[string]bool
+	interactionBusy             bool
+	questions                   map[string]*chatQuestionState
 }
 
 func (d *desktop) mountChat() {
@@ -1049,16 +1053,27 @@ func (d *desktop) chatContent(ctx *n.Context, tab *c.ChatTab) {
 		view.detailsOpen = false
 		ctx.AnimationFrame()
 	}
+	// A Chat whose Provider session is gone has nothing to act on in the
+	// details card, so hide it by default; the toolbar toggle still opens it.
+	if gone := view.providerSessionGone(); gone != view.detailsGone {
+		view.detailsGone = gone
+		if gone {
+			view.detailsGoneHid = !view.detailsHidden
+			view.detailsHidden = true
+		} else if view.detailsGoneHid {
+			view.detailsGoneHid, view.detailsHidden = false, false
+		}
+	}
 	frame.Children(func() {
 		detailsPresence := d.chatDetailsPresence(ctx, frame, view, tab.WorkspaceID)
 		// Keep the conversation track stable while the details card exits.
 		var detailsWidth float32
-		if detailsPresence > 0 || (view.detailsWide && !view.detailsHidden && d.projectForWorkspace(tab.WorkspaceID) != nil) {
+		if detailsPresence > 0 || (view.detailsWide && !view.detailsHidden && !view.sessionAccessResolving() && d.projectForWorkspace(tab.WorkspaceID) != nil) {
 			detailsWidth = chatDetailsCardWidth + chatDetailsInset
 		}
 		composerHeight := n.Local(frame, "composer-height", func() float32 { return 0 })
 		readOnly := view.snapshot.Execution == c.ChatExecutionHostHistory
-		if view.sessionAccess == "" && view.sessionAccessInspectable() && (view.snapshot.Thread.MessageCount > 0 || len(view.snapshot.Activities) > 0) {
+		if view.sessionAccessResolving() {
 			d.inspectChatSessionAccess(view)
 		}
 		// Another app may archive or delete the Provider session while this Chat

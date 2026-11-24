@@ -42,6 +42,12 @@ func (d *desktop) chatDetailsPresence(ctx *n.Context, frame n.Element, view *cha
 	if !view.detailsWide || d.projectForWorkspace(workspace) == nil {
 		return 0
 	}
+	// Wait for the first session check so a Chat that turns out to be archived
+	// or deleted never shows the card it hides by default.
+	if view.sessionAccessResolving() {
+		frame.Jump("chat-details", 0)
+		return 0
+	}
 	target := float32(1)
 	duration, easing := "motion-slow", "easing-emphasized"
 	if view.detailsHidden {

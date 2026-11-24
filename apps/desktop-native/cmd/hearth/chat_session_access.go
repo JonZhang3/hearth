@@ -24,6 +24,13 @@ func (view *chatView) sessionAccessInspectable() bool {
 	return view.snapshot.Execution != c.ChatExecutionHostHistory && thread.ComposerBlock != "active-writer" && thread.Status != "running"
 }
 
+// sessionAccessResolving reports a Chat whose first Provider session check is
+// still outstanding, so whether it was archived or deleted is not known yet.
+func (view *chatView) sessionAccessResolving() bool {
+	return view.sessionAccess == "" && view.sessionAccessInspectable() &&
+		(view.snapshot.Thread.MessageCount > 0 || len(view.snapshot.Activities) > 0)
+}
+
 // refreshChatSessionAccess re-checks a Chat that was already inspected, since
 // another app may have archived or deleted its Provider session after the last
 // check. Writer conflicts keep their explicit retry flow, and a recent result
