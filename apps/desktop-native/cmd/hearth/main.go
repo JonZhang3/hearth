@@ -46,6 +46,7 @@ type desktop struct {
 	explorer                        explorerState
 	sourceControl                   sourceControlState
 	terminals                       map[string]*desktopTerminal
+	appIcon                         applicationIcon
 	terminalClose                   terminalCloseState
 	terminalLink                    *c.NativeTerminalLink
 	sidebarTerminal                 *c.NativeTerminalTarget

@@ -16,6 +16,9 @@ import (
 const developmentID = "dev.hearth.native"
 const appName = "Hearth Native.app"
 
+// appIconDir holds the platform icon files shared with the Electron package.
+const appIconDir = "apps/desktop/assets"
+
 var stableVersion = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
 var signingIdentity = regexp.MustCompile(`\b([A-F0-9]{40})\b\s+"Apple Development:[^"]+"`)
 
@@ -162,11 +165,23 @@ func buildDevelopment(root, dataRoot string, update *updateBuild) (string, error
 		}
 	}
 	if contents != "" {
-		body := plistStrings("CFBundleExecutable", "hearth", "CFBundleIdentifier", identifier, "CFBundleName", "Hearth Native", "CFBundlePackageType", "APPL", "CFBundleShortVersionString", version, "CFBundleVersion", version, "CFBundleDevelopmentRegion", "en")
+		if err := copyFile(filepath.Join(root, appIconDir, "Hearth.icns"), filepath.Join(resources, "Hearth.icns")); err != nil {
+			return "", err
+		}
+		body := plistStrings("CFBundleExecutable", "hearth", "CFBundleIdentifier", identifier, "CFBundleName", "Hearth Native", "CFBundlePackageType", "APPL", "CFBundleShortVersionString", version, "CFBundleVersion", version, "CFBundleDevelopmentRegion", "en", "CFBundleIconFile", "Hearth")
 		body += "<key>CFBundleLocalizations</key><array><string>en</string><string>ja</string><string>zh-Hans</string><string>zh-Hant</string></array>" + environment
 		if err := writePlist(filepath.Join(contents, "Info.plist"), body); err != nil {
 			return "", err
 		}
+	}
+	if runtime.GOOS == "windows" {
+		// Explorer, the taskbar and MyGo's default window icon read icon
+		// resource 1 from the executable.
+		syso, err := writeWindowsIconResource(root)
+		if err != nil {
+			return "", err
+		}
+		defer func() { _ = os.Remove(syso) }()
 	}
 	for _, name := range []string{"hearth-ssh-askpass", "hearth-runtime", "hearth"} {
 		args := []string{"build"}

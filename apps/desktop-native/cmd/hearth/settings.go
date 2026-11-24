@@ -78,6 +78,7 @@ func (d *desktop) applyPreferences() {
 		Dark       bool
 		Appearance design.AppearancePreferences
 	}{dark, p.Appearance})
+	d.applyApplicationIcon(dark)
 	if d.settings.appearanceKey != string(key) {
 		d.settings.appearanceKey = string(key)
 		d.theme = u.NewThemeForAppearance(dark, p.Appearance)

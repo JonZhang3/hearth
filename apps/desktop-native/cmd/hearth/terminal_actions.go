@@ -317,6 +317,7 @@ func (d *desktop) detachTerminal(tab *c.TerminalTab, view *desktopTerminal) {
 		d.renderTerminalView(ctx, tab, view)
 	})})
 	view.window = window
+	d.setWindowIcon(window)
 	view.menu = u.ContextMenuState{}
 	window.OnClosed(func() {
 		view.window = nil
