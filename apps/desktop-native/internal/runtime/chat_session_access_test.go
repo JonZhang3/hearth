@@ -813,3 +813,40 @@ func TestKeptServerReaperOnlyEndsOrphanedServers(t *testing.T) {
 		}
 	}
 }
+
+// A Claude CLI another client runs on a session must read as a writer, so a
+// send never resumes it twice; the process this Runtime keeps for the Chat
+// must not, and another session stays available.
+func TestClaudeSessionAccessFindsOtherWriters(t *testing.T) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skip("session writers are read from the process table")
+	}
+	dir := t.TempDir()
+	cli := filepath.Join(dir, "claude")
+	// The shell keeps running with the CLI's arguments, as a script launcher
+	// does, until the test closes its input; it starts no other process.
+	if err := os.WriteFile(cli, []byte("#!/bin/sh\nread _\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	session := uuid.NewString()
+	other := exec.Command("/bin/sh", cli, "--resume", session)
+	input, err := other.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := other.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = input.Close(); _ = other.Process.Kill(); _ = other.Wait() })
+	if status := fileSessionAccess(context.Background(), "claude", session, 0); status != "occupied" {
+		t.Fatalf("another client's Claude on the session read as %s, want occupied", status)
+	}
+	if status := fileSessionAccess(context.Background(), "claude", uuid.NewString(), 0); status != "available" {
+		t.Fatalf("an unrelated session read as %s, want available", status)
+	}
+	ownProviderPIDs.Store(other.Process.Pid, struct{}{})
+	t.Cleanup(func() { ownProviderPIDs.Delete(other.Process.Pid) })
+	if status := fileSessionAccess(context.Background(), "claude", session, 0); status != "available" {
+		t.Fatalf("the Claude process this Runtime keeps read as %s, want available", status)
+	}
+}

@@ -316,60 +316,82 @@ func openCodeWriterAccess(ctx context.Context, call openCodeRequest, id, verifyD
 	}
 }
 
+// processRow is one running process: its PID, parent, executable and argv.
+type processRow struct {
+	pid, ppid int
+	exe       string
+	args      []string
+}
+
+// psProcessTable lists processes with ps where the kernel's tables are not
+// read in process. ps does not keep argument boundaries; whitespace splits them.
+func psProcessTable(ctx context.Context) ([]processRow, bool) {
+	output, err := exec.CommandContext(ctx, "/bin/ps", "-ww", "-axo", "ppid=,pid=,comm=,args=").Output()
+	if err != nil {
+		return nil, false
+	}
+	var rows []processRow
+	for line := range strings.SplitSeq(string(output), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 3 {
+			continue
+		}
+		ppid, _ := strconv.Atoi(fields[0])
+		pid, _ := strconv.Atoi(fields[1])
+		rows = append(rows, processRow{pid: pid, ppid: ppid, exe: fields[2], args: fields[3:]})
+	}
+	return rows, true
+}
+
 func fileSessionAccess(ctx context.Context, kind, id string, ownedPID int) string {
 	if goruntime.GOOS != "darwin" && goruntime.GOOS != "linux" {
 		return "unknown"
 	}
-	output, err := exec.CommandContext(ctx, "/bin/ps", "-ww", "-axo", "ppid=,pid=,comm=,args=").Output()
-	if err != nil {
-		return "unknown"
+	rows, ok := processTable()
+	if !ok {
+		if rows, ok = psProcessTable(ctx); !ok {
+			return "unknown"
+		}
 	}
 	// Pi launchers may retain a shell or node wrapper. Exclude the RPC process
 	// owned by this turn, the processes kept between turns, and their
 	// descendants from the writer check.
-	lines := strings.Split(string(output), "\n")
-	parents := map[string]string{}
-	for i, line := range lines {
-		parent, rest, _ := strings.Cut(strings.TrimSpace(line), " ")
-		rest = strings.TrimSpace(rest)
-		pid, _, _ := strings.Cut(rest, " ")
-		parents[pid] = parent
-		lines[i] = rest
+	parents := make(map[int]int, len(rows))
+	for _, row := range rows {
+		parents[row.pid] = row.ppid
 	}
-	// Processes this Runtime keeps between turns hold the session too.
-	for i, line := range lines {
-		pid, _, _ := strings.Cut(line, " ")
-		for pid != "" && pid != "0" {
-			if id, _ := strconv.Atoi(pid); id != 0 && (id == ownedPID || ownProviderPID(id)) {
-				lines[i] = ""
+	others := rows[:0:0]
+	for _, row := range rows {
+		owned := false
+		for pid := row.pid; pid > 0 && !owned; pid = parents[pid] {
+			owned = pid == ownedPID || ownProviderPID(pid)
+			if parents[pid] == pid {
 				break
 			}
-			pid = parents[pid]
+		}
+		if !owned {
+			others = append(others, row)
 		}
 	}
-	processes := strings.Join(lines, "\n")
 	names := []string{kind}
 	if kind == "pi" {
 		names = append(names, "pi-coding-agent")
 	}
-	if providerSessionProcessMatch(processes, names, id) {
+	if providerSessionProcessMatch(others, names, id) {
 		return "occupied"
 	}
-	if kind == "pi" && providerSessionProcessMatch(processes, names, "") {
+	if kind == "pi" && providerSessionProcessMatch(others, names, "") {
 		return "unknown"
 	}
 	return "available"
 }
 
-func providerSessionProcessMatch(output string, names []string, identity string) bool {
-	for line := range strings.SplitSeq(output, "\n") {
-		columns := strings.Fields(line)
-		if len(columns) < 2 {
-			continue
-		}
-		_, args, _ := strings.Cut(strings.TrimSpace(line), columns[0])
-		_, args, _ = strings.Cut(strings.TrimSpace(args), columns[1])
-		candidates := columns[1:min(4, len(columns))]
+// providerSessionProcessMatch finds a process of the Provider, named by its
+// executable or one of its first two arguments (a script launcher's), whose
+// arguments carry identity; an empty identity matches any such process.
+func providerSessionProcessMatch(rows []processRow, names []string, identity string) bool {
+	for _, row := range rows {
+		candidates := append([]string{row.exe}, row.args[:min(2, len(row.args))]...)
 		provider := slices.ContainsFunc(candidates, func(executable string) bool {
 			name := strings.ToLower(filepath.Base(executable))
 			return slices.ContainsFunc(names, func(candidate string) bool {
@@ -382,13 +404,14 @@ func providerSessionProcessMatch(output string, names []string, identity string)
 		if identity == "" {
 			return true
 		}
-		for _, arg := range strings.Fields(args) {
+		for _, arg := range row.args {
 			value := strings.Trim(arg, "\"'")
 			if value == identity || strings.HasSuffix(value, "="+identity) {
 				return true
 			}
 		}
-		if strings.ContainsAny(identity, "\t ") && (strings.Contains(args, " "+identity+" ") || strings.HasSuffix(args, " "+identity)) {
+		// ps splits an identity with whitespace across arguments.
+		if joined := strings.Join(row.args, " "); strings.ContainsAny(identity, "\t ") && (strings.Contains(joined, " "+identity+" ") || strings.HasSuffix(joined, " "+identity)) {
 			return true
 		}
 	}
