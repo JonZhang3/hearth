@@ -187,15 +187,22 @@ func (t *Theme) shellResize(c *native.Context, state *WorkbenchState, o Workbenc
 			c.Invalidate()
 		}
 	}
+	t.ResizeHighlight(c, e, e.Hovered() || e.FocusVisible(), state.resizing).Left(shown - 1)
+}
+
+// ResizeHighlight draws the vertical gradient line shared by sidebar resize
+// handles: faded at rest, shown on hover or focus, and solid while dragging.
+// Callers position the returned absolute line beside their handle.
+func (t *Theme) ResizeHighlight(c *native.Context, handle native.Element, active, resizing bool) native.Element {
 	opacity, alpha := float32(0), float32(.85)
-	if e.Hovered() || e.FocusVisible() {
+	if active {
 		opacity = .9
 	}
-	if state.resizing {
+	if resizing {
 		opacity, alpha = 1, 1
 	}
-	opacity = e.AnimateTo("highlight", opacity, t.Tokens.Animation("motion-base", "easing-standard"))
-	native.Box(c).Absolute().Left(shown - 1).TopPercent(5).HeightPercent(90).Width(2).Radius(RadiusFull).PassThrough().
+	opacity = handle.AnimateTo("highlight", opacity, t.Tokens.Animation("motion-base", "easing-standard"))
+	return native.Box(c).Absolute().TopPercent(5).HeightPercent(90).Width(2).Radius(RadiusFull).PassThrough().
 		Opacity(opacity).LinearGradient(native.LinearGradient{Angle: 180, Stops: []native.GradientStop{
 		{Color: native.Transparent, At: 0}, {Color: t.Tokens.Color("primary").Alpha(alpha), At: .5}, {Color: native.Transparent, At: 1},
 	}})

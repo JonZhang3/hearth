@@ -757,7 +757,8 @@ func (d *desktop) workspaceContent(ctx *n.Context) {
 			trigger := d.theme.Button(ctx, u.ButtonOptions{Label: d.tr.WorkspaceCreateResource(), Variant: u.ButtonGhost, Size: "icon-sm", Children: func() { n.Icon(ctx, icons.Get("Add01Icon", false)).Size(16, 16) }})
 			d.createResourceMenu(ctx, trigger, session)
 		},
-		StyleRoot: func(e n.Element) { e.Radius(u.Radius2XL) },
+		// The workspace panel already clips its corners. A radius here would
+		// cut a notch where the rail meets the tools sidebar.
 		EmptyContent: func(ctx *n.Context) {
 			d.theme.WorkspaceEmpty(ctx, &d.logo, u.WorkspaceEmptyOptions{Translate: d.tr, OnAddProject: d.openProject, ShowWorkspaceActions: true, OnCreateChat: d.createChat, WorkspaceTitle: func() { d.workspaceTitle(ctx) }})
 		},

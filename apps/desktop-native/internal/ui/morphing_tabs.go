@@ -135,6 +135,8 @@ func (t *Theme) MorphingTabs(c *native.Context, v *MorphingTabsView, o MorphingT
 				c.AnimationFrame()
 			}
 			drag, dragged := s.DragSnapshot()
+			// While a tab follows the pointer, the tabs it passes are not hovered.
+			reordering := dragged && drag.Moved && !drag.External
 			positions := make(map[string]float32, len(s.order))
 			displacedSettled, draggedSettled := true, false
 			surface.Children(func() {
@@ -171,19 +173,26 @@ func (t *Theme) MorphingTabs(c *native.Context, v *MorphingTabsView, o MorphingT
 								displacedSettled = false
 							}
 							wrapper.Translate(left, 0)
+							hovered := wrapper.Hovered() && !reordering
 							wrapper.Children(func() {
+								if id == active && isDragging {
+									// The liquid surface paints under the rail, so the dragged
+									// selected tab needs its own top to hide the tabs it crosses.
+									native.Box(c.Key("lift")).Absolute().Fill().Radius(10, 10, 0, 0).Background(t.Tokens.Color("background")).PassThrough().AccessHidden(true)
+								}
 								if id != active {
-									fill := native.Transparent
-									if wrapper.Hovered() {
-										fill = t.Tokens.Color("state-hover")
-									}
-									if isDragging {
-										fill = t.Tokens.Color("background")
-									}
 									layer := native.Box(c.Key("hover")).Absolute().Fill().Radius(RadiusLG).PassThrough().AccessHidden(true)
-									layer.Background(layer.AnimateColor("fill", fill, t.Tokens.Animation("motion-slow", "easing-standard")))
 									if isDragging {
+										// Opaque from the first moved frame, so the lifted tab never
+										// shows the labels underneath while a fill fades in.
+										layer.Background(t.Tokens.Color("background"))
 										t.Tokens.Elevate(layer, "raised")
+									} else {
+										fill := native.Transparent
+										if hovered {
+											fill = t.Tokens.Color("state-hover")
+										}
+										layer.Background(layer.AnimateColor("fill", fill, t.Tokens.Animation("motion-slow", "easing-standard")))
 									}
 								}
 								button := t.ButtonBase(c.Key("tab"), item.Disabled).Fill().MinWidth(0).Role(native.RoleTab).Label(item.Label).AccessSelected(id == active).TabStop(id == active).DimDisabled(false).Padding(0, 32, 0, 12).Justify(native.Start).Gap(6).Radius(10, 10, 0, 0).ZIndex(10).FocusRing(false).Clip()
@@ -197,7 +206,7 @@ func (t *Theme) MorphingTabs(c *native.Context, v *MorphingTabsView, o MorphingT
 									}
 								}
 								foreground := t.Tokens.Color("muted-foreground")
-								if id == active || button.Hovered() {
+								if id == active || isDragging || button.Hovered() && !reordering {
 									foreground = t.Tokens.Color("foreground")
 								}
 								button.TextColor(t.color(button, "foreground", foreground, false))
@@ -215,9 +224,15 @@ func (t *Theme) MorphingTabs(c *native.Context, v *MorphingTabsView, o MorphingT
 									button.Focus()
 									v.focusID = ""
 								}
-								bounds := button.Bounds()
 								capturedSlots := append([]float32(nil), layout.Slots[:len(s.order)]...)
+								// Input arrives relative to the box this build places, at the
+								// stationary surface plus this build's left. Bounds read while
+								// building lag one frame behind a dragged tab, which fed back
+								// into the drag and made the tab stutter at half speed.
+								origin := surface.Bounds()
+								bounds := native.Rect{X: origin.X + left, Y: origin.Y, W: layout.TabWidth, H: 36}
 								button.HandleInput(func(ev native.InputEvent) bool {
+									x, y := bounds.X+ev.X, bounds.Y+ev.Y
 									switch ev.Kind {
 									case native.InputKeyDown:
 										if ev.Key == native.KeyLeft || ev.Key == native.KeyRight {
@@ -233,20 +248,23 @@ func (t *Theme) MorphingTabs(c *native.Context, v *MorphingTabsView, o MorphingT
 											return false
 										}
 										v.focusID = id
-										s.BeginDrag(id, 0, bounds.X+ev.X, bounds.Y+ev.Y, bounds, capturedSlots)
+										if s.BeginDrag(id, 0, x, y, bounds, capturedSlots) {
+											s.TrackRail(origin.X)
+										}
 										return true
 									case native.InputPointerMove:
 										if ev.Button != 0 {
 											return false
 										}
-										s.MoveDrag(0, bounds.X+ev.X, bounds.Y+ev.Y, layout.TabWidth)
+										s.TrackRail(origin.X)
+										s.MoveDrag(0, x, y, layout.TabWidth)
 										return true
 									case native.InputPointerUp:
 										if ev.Button != 0 {
 											return false
 										}
 										moving := s.drag != nil && s.drag.moved
-										s.EndDrag(0, bounds.X+ev.X, bounds.Y+ev.Y, ev.Canceled)
+										s.EndDrag(0, x, y, ev.Canceled)
 										if !ev.Canceled && !moving && ev.X >= 0 && ev.X < bounds.W && ev.Y >= 0 && ev.Y < bounds.H {
 											s.Click(id)
 											if ev.Clicks == 2 {
@@ -277,7 +295,7 @@ func (t *Theme) MorphingTabs(c *native.Context, v *MorphingTabsView, o MorphingT
 								if title == "" {
 									title, hidden = item.Label, !labelText.Truncated()
 								}
-								t.TooltipWithOptions(c, button, title, TooltipOptions{Hidden: hidden})
+								t.TooltipWithOptions(c, button, title, TooltipOptions{Hidden: hidden || reordering})
 								if o.Callbacks.OnClose != nil && !item.Unclosable {
 									close := t.ButtonBase(c.Key("close"), false).Absolute().Right(6).Top(6).Size(24, 24).Radius(RadiusFull).Center().Label("Close " + item.Label).ZIndex(20)
 									fg, bg := t.Tokens.Color("muted-foreground"), native.Transparent
@@ -289,7 +307,7 @@ func (t *Theme) MorphingTabs(c *native.Context, v *MorphingTabsView, o MorphingT
 									}
 									close.TextColor(t.color(close, "fg", fg, false)).Background(t.color(close, "bg", bg, false))
 									showUnsaved := item.UnsavedDescription != "" && !close.Hovered() && !close.Pressed() && !close.FocusVisible()
-									if !showUnsaved && id != active && !wrapper.Hovered() && !close.FocusVisible() {
+									if !showUnsaved && id != active && !hovered && !isDragging && !close.FocusVisible() {
 										close.Opacity(0)
 									}
 									t.focus(close, false)

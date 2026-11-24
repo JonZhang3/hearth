@@ -480,6 +480,8 @@ func (d *desktop) resizeExplorer(ctx *n.Context, widths app.ShellWidths, shown f
 		d.setWorkspaceToolsWidth(int(max(240, min(d.explorer.width, widths.MaxTools))))
 		ctx.Invalidate()
 	}
+	// Match the left sidebar's line, one point inside the tools pane edge.
+	d.theme.ResizeHighlight(ctx, handle, handle.Hovered() || handle.FocusVisible(), d.explorer.resizing).Right(shown - 2).ZIndex(50)
 	for _, key := range []n.Key{n.KeyLeft, n.KeyRight, n.KeyHome, n.KeyEnd} {
 		if handle.Shortcut(0, key) {
 			w := widths.Tools

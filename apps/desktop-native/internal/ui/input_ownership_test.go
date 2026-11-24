@@ -656,6 +656,32 @@ func TestMorphingTabsExternalTransferOwnership(t *testing.T) {
 	}
 }
 
+// A reorder follows the pointer across the rail, not across the window: when
+// the rail slides under a held tab, as beside an animating sidebar, the drop
+// must not land in a slot the pointer never reached.
+func TestMorphingTabsReorderFollowsMovingRail(t *testing.T) {
+	items := []MorphingTab{{ID: "a"}, {ID: "b"}, {ID: "c"}}
+	s := NewMorphingTabsState(items, nil)
+	var order []string
+	s.Sync(items, nil, MorphingTabsCallbacks{OnOrderChange: func(ids []string, _ string) { order = ids }})
+	s.BeginDrag("a", 1, 10, 0, native.Rect{W: 176, H: 36}, []float32{0, 180, 360})
+	s.TrackRail(0)
+	// The rail and the pointer both move 200 to the right: no move along the rail.
+	s.TrackRail(200)
+	s.MoveDrag(1, 210, 0, 176)
+	if d, _ := s.DragSnapshot(); d.TargetLeft != 0 {
+		t.Fatalf("rail movement reordered the held tab to slot %v", d.TargetLeft)
+	}
+	// Now the pointer moves 190 along the rail: one slot to the right.
+	s.MoveDrag(1, 400, 0, 176)
+	d, _ := s.DragSnapshot()
+	s.FinishDrag(1, false)
+	s.CompleteDrag(d.Generation)
+	if !slices.Equal(order, []string{"b", "a", "c"}) {
+		t.Fatalf("drop ignored the pointer's movement along the rail: %v", order)
+	}
+}
+
 // Real tab input must preserve the workspace's selected document and close
 // veto. A pointer reorder may move a background tab but must not activate it.
 func TestMorphingTabsNativeInputOwnership(t *testing.T) {
@@ -704,12 +730,27 @@ func TestMorphingTabsNativeInputOwnership(t *testing.T) {
 	if commits != 1 || !slices.Equal(order, []string{"a", "c", "b"}) || rail.State.ActiveID() != "a" {
 		t.Fatalf("native drag changed wrong owner: order=%v commits=%d active=%q", order, commits, rail.State.ActiveID())
 	}
+	// A real pointer reports many small moves while the dragged tab follows it.
+	// The drop must land where the pointer went, not where a lagging tab did.
+	r, _ = view.Find("a")
+	view.Press(r.X+30, r.Y+18)
+	for step := float32(1); step <= 38; step++ {
+		view.Move(r.X+30+step*8, r.Y+18)
+		view.Advance(16 * time.Millisecond)
+	}
+	view.Release(r.X+30+38*8, r.Y+18)
+	for range 90 {
+		view.Advance(16 * time.Millisecond)
+	}
+	if commits != 2 || !slices.Equal(order, []string{"c", "b", "a"}) {
+		t.Fatalf("stepwise drag dropped the tab where the pointer did not go: order=%v commits=%d", order, commits)
+	}
 	r, _ = view.Find("b")
 	view.Press(r.X+30, r.Y+18)
 	view.Move(r.X-200, r.Y+18)
 	view.CancelPress()
 	view.Advance(300 * time.Millisecond)
-	if commits != 1 || !slices.Equal(order, []string{"a", "c", "b"}) {
+	if commits != 2 || !slices.Equal(order, []string{"c", "b", "a"}) {
 		t.Fatal("system-canceled pointer gesture persisted a reorder")
 	}
 }

@@ -41,6 +41,8 @@ type morphingTabDrag struct {
 	originX, originY, startLeft, left float32
 	startIndex, targetIndex           int
 	moved, external, finishing        bool
+	railX, railShift                  float32 // rail origin at the press, and its movement since
+	railTracked                       bool
 	startOrder                        []string
 	slots                             []float32
 	last                              MorphingTabDragEvent
@@ -233,7 +235,8 @@ func (s *MorphingTabsState) MoveDrag(pointer int64, x, y, tabWidth float32) {
 	if d == nil || d.finishing || d.pointer != pointer {
 		return
 	}
-	delta := x - d.originX
+	// Measure the pointer against the rail, which can itself move mid-gesture.
+	delta := x - d.originX - d.railShift
 	if !d.moved && math.Hypot(float64(delta), float64(y-d.originY)) < 5 {
 		return
 	}
@@ -276,6 +279,21 @@ func (s *MorphingTabsState) MoveDrag(pointer int64, x, y, tabWidth float32) {
 		}
 	}
 	d.targetIndex = target
+}
+
+// TrackRail reports the rail's window X for the current gesture. The first
+// report is its origin; later ones keep the reorder delta relative to the
+// rail when it moves, as when a sidebar animates beside it, while drag
+// events keep reporting true window coordinates.
+func (s *MorphingTabsState) TrackRail(x float32) {
+	d := s.drag
+	if d == nil {
+		return
+	}
+	if !d.railTracked {
+		d.railX, d.railTracked = x, true
+	}
+	d.railShift = x - d.railX
 }
 
 // FinishDrag starts settling but does not persist the new order. The renderer
