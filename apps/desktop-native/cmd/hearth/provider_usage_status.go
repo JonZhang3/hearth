@@ -260,17 +260,22 @@ func (d *desktop) providerUsageStatus(ctx *n.Context, entries []c.ProviderSettin
 			d.requestProviderUsage(c.ProviderUsageRefresh{AllAccounts: true}, false)
 		}
 	}
-	t.MorphPopover(ctx, &view.popover, anchor, &view.open, min(448, width-16), tr.ProviderUsageTitle(), func() {
+	t.MorphPopover(ctx, &view.popover, anchor, &view.open, min(384, width-16), tr.ProviderUsageTitle(), func() {
 		n.Column(ctx).FillWidth().Children(func() {
-			n.Row(ctx).FillWidth().Height(44).PaddingX(16).Gap(8).AlignItems(n.Center).Children(func() {
-				n.Text(ctx, tr.ProviderUsageTitle()).Grow(1).MinWidth(0).FontWeight(600)
+			n.Row(ctx).FillWidth().Height(40).PaddingStart(16).PaddingEnd(10).Gap(8).AlignItems(n.Center).Children(func() {
+				n.Text(ctx, tr.ProviderUsageTitle()).Grow(1).MinWidth(0).SingleLine().
+					FontSize(t.SmallFontSize()).FontWeight(500).TextColor(t.Tokens.Color("muted-foreground"))
 				if d.providerRefreshButton(ctx, tr.ProviderUsageRefreshAll(), view.refreshing, view.refreshing) {
 					d.requestProviderUsage(c.ProviderUsageRefresh{AllAccounts: true}, false)
 				}
 			})
 			n.Scroll(ctx).FillWidth().MaxHeight(min(544, max(160, height-112))).Children(func() {
-				for _, entry := range entries {
-					n.Box(ctx.Key(entry.Config.InstanceID + "-separator")).FillWidth().Height(1).Background(t.Tokens.Color("edge")).AccessHidden(true)
+				for i, entry := range entries {
+					if i > 0 {
+						n.Box(ctx.Key(entry.Config.InstanceID + "-separator")).FillWidth().PaddingX(16).AccessHidden(true).Children(func() {
+							n.Box(ctx).FillWidth().Height(1).Background(t.Tokens.Color("edge"))
+						})
+					}
 					d.providerQuotaGroup(ctx.Key(entry.Config.InstanceID), entry)
 				}
 			})
@@ -285,7 +290,7 @@ func (d *desktop) providerQuotaGroup(ctx *n.Context, entry c.ProviderSettingsEnt
 	id := entry.Config.InstanceID
 	accounts := &d.settings.providers.accounts
 	index := slices.IndexFunc(accounts.values, func(state c.ProviderAccountState) bool { return state.ProviderInstanceID == id })
-	n.Column(ctx).FillWidth().Padding(12, 16).Gap(8).Children(func() {
+	n.Column(ctx).FillWidth().PaddingStart(16).PaddingEnd(10).PaddingY(12).Gap(14).Children(func() {
 		if index < 0 {
 			n.Text(ctx, tr.ProviderUsageUnavailable()).TextColor(t.Tokens.Color("muted-foreground"))
 			return
@@ -301,21 +306,19 @@ func (d *desktop) providerQuotaGroup(ctx *n.Context, entry c.ProviderSettingsEnt
 			row = &providerAccountRow{revealed: make(map[string]bool)}
 			accounts.rows[id] = row
 		}
-		n.Row(ctx).FillWidth().MinHeight(28).Gap(8).AlignItems(n.Center).Children(func() {
-			assets.ProviderLogo(ctx, entry.Config.Kind, t.Tokens.Dark).Size(20, 20).Shrink(0).AccessHidden(true)
-			n.Text(ctx, entry.Config.DisplayName).Grow(1).MinWidth(0).SingleLine().FontWeight(600)
-			if credits := value.ResetCredits; credits != nil && credits.AvailableCount > 0 {
-				t.Badge(ctx, u.BadgeOptions{Label: tr.ProviderUsageResetCredits(credits.AvailableCount), Variant: u.ButtonSecondary})
-			}
-		})
-		n.Row(ctx).FillWidth().PaddingStart(20).MinHeight(28).Gap(8).AlignItems(n.Center).Children(func() {
-			d.providerQuotaAccountPicker(ctx.Key("account"), state, row, view.resetting)
-			n.Box(ctx).Grow(1).MinWidth(0)
+		n.Row(ctx).FillWidth().MinHeight(28).Gap(4).AlignItems(n.Center).Children(func() {
+			assets.ProviderLogo(ctx, entry.Config.Kind, t.Tokens.Dark).Size(16, 16).MarginEnd(4).Shrink(0).AccessHidden(true)
+			n.Text(ctx, entry.Config.DisplayName).Shrink(0).SingleLine().FontWeight(600)
+			n.Row(ctx).Grow(1).MinWidth(0).Children(func() {
+				d.providerQuotaAccountPicker(ctx.Key("account"), state, row, view.resetting)
+			})
 			if d.providerRefreshButton(ctx, tr.ProviderUsageRefreshProvider(entry.Config.DisplayName), value.Status == "fetching", view.resetting || view.refreshing || value.Status == "fetching") {
 				d.requestProviderUsage(c.ProviderUsageRefresh{ProviderInstanceID: &id, AccountID: &active}, false)
 			}
 		})
-		d.providerQuotaDetails(ctx, id, active, value, row.busy)
+		n.Column(ctx).FillWidth().PaddingEnd(6).Gap(14).Children(func() {
+			d.providerQuotaDetails(ctx, id, active, value, row.busy)
+		})
 	})
 }
 
@@ -357,6 +360,10 @@ func (d *desktop) providerQuotaAccountPicker(ctx *n.Context, state c.ProviderAcc
 	}
 	t.SelectChoiceWithOptions(ctx, &selected, options, u.SelectChoiceOptions{
 		Label: tr.ProviderUsageAccount(), Ghost: true, Small: true, Inline: true, PanelWidth: 288, ChevronSize: 12,
+		// The select resolves the selected option's label before rendering it.
+		RenderValue: func(ctx *n.Context, label string) {
+			n.Text(ctx, label).Grow(1).MinWidth(0).SingleLine().TextColor(t.Tokens.Color("muted-foreground"))
+		},
 		Disabled: row.busy || resetting, Controlled: true, OnValueChange: func(next []string) {
 			if len(next) == 0 || next[0] == selected {
 				return
@@ -386,14 +393,18 @@ func (d *desktop) providerQuotaDetails(ctx *n.Context, instance string, account 
 		if i == 1 {
 			name = tr.ProviderUsageWeeklyLimit()
 		}
-		n.Column(ctx.Key(i)).FillWidth().MinHeight(36).Gap(5).Children(func() {
-			n.Row(ctx).FillWidth().AlignItems(n.Center).Gap(8).Children(func() {
+		n.Column(ctx.Key(i)).FillWidth().Gap(8).Children(func() {
+			n.Row(ctx).FillWidth().AlignItems(n.Center).Gap(10).Children(func() {
 				n.Text(ctx, name).Grow(1).MinWidth(0).Wrap()
 				if reset := providerUsageResetAt(tr, window.ResetsAt, ctx.Now()); reset != "" {
-					n.Text(ctx, reset).SingleLine().Shrink(0).FontFeatures("tnum").TextColor(t.Tokens.Color("muted-foreground"))
+					n.Text(ctx, reset).SingleLine().Shrink(0).FontSize(t.SmallFontSize()).FontFeatures("tnum").TextColor(t.Tokens.Color("muted-foreground"))
+				}
+				tone := t.Tokens.Color("foreground")
+				if providerUsageLow(window) {
+					tone = d.providerUsageTone(window)
 				}
 				n.Text(ctx, fmt.Sprintf("%d%%", int(math.Round(100-window.UsedPercent)))).
-					SingleLine().Shrink(0).FontFeatures("tnum").TextColor(d.providerUsageTone(window))
+					SingleLine().Shrink(0).MinWidth(34).TextAlign(n.End).FontSize(t.SmallFontSize()).FontWeight(500).FontFeatures("tnum").TextColor(tone)
 			})
 			d.providerQuotaBar(ctx, window, name)
 		})
@@ -407,16 +418,25 @@ func (d *desktop) providerQuotaDetails(ctx *n.Context, instance string, account 
 		}
 	}
 	if credits := value.ResetCredits; credits != nil && credits.AvailableCount > 0 {
-		t.Separator(ctx.Key("credit-divider"), false, true)
-		n.Row(ctx.Key("credits")).FillWidth().MinWidth(0).AlignItems(n.Start).Gap(16).Children(func() {
-			n.Text(ctx, tr.ProviderUsageResetCreditItem()).MaxWidthPercent(45).Wrap().FontWeight(500)
-			n.Column(ctx).Grow(1).MinWidth(0).Gap(4).Children(func() {
+		n.Row(ctx.Key("credits")).FillWidth().MinWidth(0).Padding(10, 12).Gap(12).AlignItems(n.Center).
+			Radius(u.RadiusLG).Background(t.Tokens.Color("well")).Border(1, t.Tokens.Color("edge")).Children(func() {
+			n.Column(ctx).Grow(1).MinWidth(0).Gap(3).Children(func() {
+				n.Row(ctx).Gap(8).AlignItems(n.Center).Children(func() {
+					n.Text(ctx, tr.ProviderUsageResetCreditItem()).MinWidth(0).SingleLine().FontWeight(500)
+					if credits.AvailableCount > 1 {
+						n.Text(ctx, tr.ProviderUsageResetCreditsAvailable(credits.AvailableCount)).Shrink(0).SingleLine().
+							FontSize(t.CaptionFontSize()).FontFeatures("tnum").TextColor(t.Tokens.Color("muted-foreground"))
+					}
+				})
+				caption := func(ctx *n.Context, text string) {
+					n.Text(ctx, text).FillWidth().Wrap().FontSize(t.CaptionFontSize()).FontFeatures("tnum").TextColor(t.Tokens.Color("muted-foreground"))
+				}
 				if len(credits.AvailableCredits) == 0 {
 					detail := tr.ProviderUsageResetCreditDetailsUnavailable()
 					if expiry := providerUsageCountdown(credits.NextExpiresAt, ctx.Now()); expiry != "" {
 						detail = tr.ProviderUsageResetCreditNextExpiry(expiry)
 					}
-					n.Text(ctx, detail).FillWidth().Wrap().TextAlign(n.End).TextColor(t.Tokens.Color("muted-foreground"))
+					caption(ctx, detail)
 				}
 				for i, credit := range credits.AvailableCredits {
 					detail := tr.ProviderUsageResetCreditDateUnavailable()
@@ -428,12 +448,10 @@ func (d *desktop) providerQuotaDetails(ctx *n.Context, instance string, account 
 						}
 						detail = tr.ProviderUsageResetCreditExpiresAt(providerUsageLocalDateTime(tr.Locale, stamp, date))
 					}
-					n.Text(ctx.Key(i), detail).FillWidth().Wrap().TextAlign(n.End).FontFeatures("tnum").TextColor(t.Tokens.Color("muted-foreground"))
+					caption(ctx.Key(i), detail)
 				}
 			})
-		})
-		n.Row(ctx).FillWidth().Justify(n.End).Children(func() {
-			if t.Button(ctx, u.ButtonOptions{Label: tr.ProviderUsageResetCreditUse(), Size: "sm", Disabled: view.resetting || selecting || credits.OfferRevision == ""}).Clicked() {
+			if t.Button(ctx, u.ButtonOptions{Label: tr.ProviderUsageResetCreditUse(), Variant: u.ButtonOutline, Size: "xs", Disabled: view.resetting || selecting || credits.OfferRevision == ""}).Shrink(0).Clicked() {
 				view.offer = &c.CodexResetCreditInput{ProviderInstanceID: instance, AccountID: account, OfferRevision: credits.OfferRevision}
 				view.open, view.confirmOpen = false, true
 			}
@@ -538,12 +556,15 @@ func (d *desktop) providerQuotaRing(ctx *n.Context, kind string, value c.Provide
 	})
 }
 
+// providerUsageLow reports a window close enough to its limit to warn about.
+func providerUsageLow(window *c.ProviderUsageWindow) bool { return window.UsedPercent > 80 }
+
 func (d *desktop) providerUsageTone(window *c.ProviderUsageWindow) n.Color {
 	token := "muted-foreground"
 	switch {
 	case window.UsedPercent > 90:
 		token = "destructive"
-	case window.UsedPercent > 80:
+	case providerUsageLow(window):
 		token = "warning-foreground"
 	}
 	return d.theme.Tokens.Color(token)
@@ -560,11 +581,11 @@ func (d *desktop) providerQuotaBar(ctx *n.Context, window *c.ProviderUsageWindow
 		}
 		fill = n.Oklch(lightness, .1, 165)
 	}
-	bar := n.Box(ctx).FillWidth().Height(6).Radius(u.RadiusFull).Clip().Background(t.Tokens.Color("state-selected")).
+	bar := n.Box(ctx).FillWidth().Height(4).Radius(u.RadiusFull).Clip().Background(t.Tokens.Color("state-selected")).
 		Role(n.RoleMeter).Label(label).Range(0, 100, remaining)
 	amount := bar.AnimateTo("remaining", float32(remaining), t.Tokens.Animation("motion-emphasis", "easing-standard"))
 	bar.Children(func() {
-		n.Box(ctx).Height(6).WidthPercent(amount).Radius(u.RadiusFull).Background(fill).AccessHidden(true)
+		n.Box(ctx).Height(4).WidthPercent(amount).Radius(u.RadiusFull).Background(fill).AccessHidden(true)
 	})
 	return bar
 }
