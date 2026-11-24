@@ -30,7 +30,10 @@ func openCodeWorkspace(parent context.Context, config c.ProviderInstanceConfig, 
 	return startOpenCodeWorkspace(parent, config, workspace, env, nil)
 }
 
-func startOpenCodeWorkspace(parent context.Context, config c.ProviderInstanceConfig, workspace string, env map[string]string, register func(int) func()) (openCodeRequest, func(), error) {
+// startOpenCodeWorkspace connects to the configured server or starts one.
+// register, when set, observes a started server: its PID, and a channel
+// closed once the server exits.
+func startOpenCodeWorkspace(parent context.Context, config c.ProviderInstanceConfig, workspace string, env map[string]string, register func(int, <-chan struct{}) func()) (openCodeRequest, func(), error) {
 	ctx, cancel := context.WithCancel(parent)
 	ready := false
 	cleanupChild := func() {}
@@ -55,7 +58,7 @@ func startOpenCodeWorkspace(parent context.Context, config c.ProviderInstanceCon
 		drained := make(chan struct{})
 		cleanupChild = func() { cancel(); <-drained; _ = cmd.Wait() }
 		if register != nil {
-			release := register(cmd.Process.Pid)
+			release := register(cmd.Process.Pid, drained)
 			closeChild := cleanupChild
 			cleanupChild = func() {
 				defer release()
@@ -94,6 +97,11 @@ func startOpenCodeWorkspace(parent context.Context, config c.ProviderInstanceCon
 	}
 	if err != nil || endpoint == nil || endpoint.Host == "" || endpoint.User != nil || (endpoint.Scheme != "http" && endpoint.Scheme != "https") {
 		return nil, nil, errors.New("Invalid OpenCode server URL")
+	}
+	// The request outlives this call with a kept server; hold only the credentials.
+	user, password := env["OPENCODE_SERVER_USERNAME"], env["OPENCODE_SERVER_PASSWORD"]
+	if user == "" {
+		user = "opencode"
 	}
 	client := &http.Client{CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }}
 	request := func(call context.Context, method, path string, input, result any) (*http.Response, error) {
@@ -137,11 +145,7 @@ func startOpenCodeWorkspace(parent context.Context, config c.ProviderInstanceCon
 		} else if input != nil {
 			req.Header.Set("Content-Type", "application/json")
 		}
-		if password := env["OPENCODE_SERVER_PASSWORD"]; password != "" {
-			user := env["OPENCODE_SERVER_USERNAME"]
-			if user == "" {
-				user = "opencode"
-			}
+		if password != "" {
 			req.SetBasicAuth(user, password)
 		}
 		resp, err := client.Do(req)
@@ -247,19 +251,41 @@ func openCodeEvents(ctx context.Context, initial *http.Response, request openCod
 func (p *chatProviderTurn) runOpenCode(parent context.Context) error {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
-	request, closeWorkspace, err := startOpenCodeWorkspace(ctx, p.config, p.workspace, p.env, func(pid int) func() {
-		return p.service.resources.observeProcess(p.thread.WorkspaceID, "chat", p.thread.Title, func() int { return pid })
-	})
-	if err != nil {
-		return err
-	}
+	var request openCodeRequest
+	var err error
 	var firstWriter *ownership.Lock
 	defer func() {
-		closeWorkspace()
 		if firstWriter != nil {
 			_ = firstWriter.Close()
 		}
 	}()
+	if p.config.ServerURL != nil {
+		var closeWorkspace func()
+		if request, closeWorkspace, err = openCodeWorkspace(ctx, p.config, p.workspace, p.env); err != nil {
+			return err
+		}
+		defer closeWorkspace()
+	} else {
+		// The Chat's own server can outlive the turn and serve the next one.
+		fingerprint := p.service.openCodeLaunchFingerprint(p.config, p.workspace, p.env, p.home)
+		process, _ := p.service.providerProcesses.checkout(ctx, p.thread.ID, fingerprint).(*openCodeProcess)
+		if process != nil {
+			p.execution.timing.mark("reuse")
+		} else {
+			if process, err = p.service.startOpenCodeProcess(ctx, p.thread, p.config, p.workspace, p.env); err != nil {
+				return err
+			}
+			p.execution.timing.mark("launch")
+		}
+		request = process.request
+		defer func() {
+			if p.settled && ctx.Err() == nil {
+				p.keep(process, fingerprint, "")
+			} else {
+				go process.close()
+			}
+		}()
+	}
 	call := func(method, path string, input, result any) error {
 		requestCtx, stop := context.WithTimeout(ctx, 20*time.Second)
 		defer stop()

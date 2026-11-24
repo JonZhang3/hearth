@@ -31,6 +31,17 @@ var gitRemoteRules = []userErrorRule{
 	{regexp.MustCompile(`(?i)not possible to fast-forward|cannot fast-forward`), "sourceControl.notifications.fastForwardFailed"},
 	{regexp.MustCompile(`(?i)non-fast-forward|fetch first`), "sourceControl.notifications.pushRejected"},
 }
+
+// chatSendRules explain why a Chat turn could not start. A failed launch
+// reports a missing executable, which the generic rules read as a missing file.
+var chatSendRules = []userErrorRule{
+	{regexp.MustCompile(`\bPROVIDER_SESSION_OCCUPIED\b|\bCHAT_WRITER_CONFLICT\b`), "userErrors.chatSessionOccupied"},
+	{regexp.MustCompile(`\bPROVIDER_SESSION_ARCHIVED\b|(?i) is archived\b`), "userErrors.chatSessionArchived"},
+	{regexp.MustCompile(`\bPROVIDER_SESSION_MISSING\b`), "userErrors.chatSessionMissing"},
+	{regexp.MustCompile(`\bPROVIDER_MODEL_UNAVAILABLE\b`), "userErrors.chatModelUnavailable"},
+	{regexp.MustCompile(`\bMCP_[A-Z_]+\b`), "userErrors.chatMcp"},
+	{regexp.MustCompile(`(?i)executable file not found|fork/exec|exec format error|Codex executable`), "userErrors.chatProviderLaunch"},
+}
 var userErrorRules = []userErrorRule{
 	{regexp.MustCompile(`\bCHAT_ATTACHMENT_UNAVAILABLE\b`), "userErrors.attachmentUnavailable"},
 	{regexp.MustCompile(`\bCHAT_MOVE_CONTEXT_BOUND\b`), "chat.workspaceMoveBlocked"},
@@ -83,6 +94,8 @@ func (t Translator) UserError(reason error, fallback string) string {
 		rules = append(append([]userErrorRule{}, simulatorRules...), rules...)
 	} else if fallback == "userErrors.files" {
 		rules = append([]userErrorRule{filePermissionRule}, rules...)
+	} else if fallback == "userErrors.chatSend" {
+		rules = append(append([]userErrorRule{}, chatSendRules...), rules...)
 	} else if fallback == "userErrors.git" {
 		rules = append(append([]userErrorRule{}, gitRemoteRules...), rules...)
 	}

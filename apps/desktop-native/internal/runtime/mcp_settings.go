@@ -478,3 +478,22 @@ func (s *McpSettings) scheduleMcpExpiry() {
 		s.scheduleMcpExpiry()
 	})
 }
+
+// launchRevisions lists the managed MCP servers a launch of this Provider
+// instance includes, with their revisions.
+func (s *McpSettings) launchRevisions(instanceID string) []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return []string{"closed"}
+	}
+	_ = s.readManaged(context.Background())
+	var result []string
+	for _, id := range slices.Sorted(maps.Keys(s.managed)) {
+		record := s.managed[id]
+		if _, ok := record.Providers[instanceID]; ok {
+			result = append(result, id+"@"+record.Revision)
+		}
+	}
+	return result
+}

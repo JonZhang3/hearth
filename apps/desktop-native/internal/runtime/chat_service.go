@@ -45,6 +45,7 @@ type ChatService struct {
 	accounts              *ProviderAccountExecutions
 	usage                 *ProviderUsage
 	mcp                   *McpSettings
+	providerProcesses     providerProcessPool
 	versionOperations     map[string]chan struct{} // Protected by mu, keyed by version family.
 	uploads               remoteAttachmentUploads
 }
@@ -53,7 +54,7 @@ func NewChatService(storage *SQLiteStorage, sessions *SessionSnapshotStore, even
 	if storage == nil || sessions == nil || events == nil || resources == nil {
 		panic("Chat requires persistence, Workspace ownership and events")
 	}
-	return &ChatService{storage: storage, sessions: sessions, events: events, registry: registry, resources: resources, live: map[string]*chatExecution{}, titles: map[string]*nativeChatTitleTask{}}
+	return &ChatService{providerProcesses: providerProcessPool{pressure: systemMemoryPressure}, storage: storage, sessions: sessions, events: events, registry: registry, resources: resources, live: map[string]*chatExecution{}, titles: map[string]*nativeChatTitleTask{}}
 }
 
 // AttachSkills connects the desktop's shared Skill catalog before serving RPC.
@@ -327,6 +328,13 @@ func (service *ChatService) Handle(ctx context.Context, request c.Request) (any,
 		default:
 			return service.importProviderHistory(ctx, input)
 		}
+	case c.ChatProviderPrewarmMethod:
+		var input struct{ ThreadID string }
+		if err := json.Unmarshal(request.Params, &input); err != nil || input.ThreadID == "" {
+			return nil, errors.New("Invalid Chat session identity.")
+		}
+		go service.prewarmChat(input.ThreadID)
+		return true, nil
 	case "chat.sessionAccess.inspect", "chat.session.retry", c.ChatProviderSessionUnarchiveMethod:
 		var input struct{ ThreadID string }
 		if err := json.Unmarshal(request.Params, &input); err != nil || input.ThreadID == "" {

@@ -324,8 +324,9 @@ func fileSessionAccess(ctx context.Context, kind, id string, ownedPID int) strin
 	if err != nil {
 		return "unknown"
 	}
-	// Pi launchers may retain a shell or node wrapper. Exclude only the RPC
-	// process owned by this turn and its descendants from the writer check.
+	// Pi launchers may retain a shell or node wrapper. Exclude the RPC process
+	// owned by this turn, the processes kept between turns, and their
+	// descendants from the writer check.
 	lines := strings.Split(string(output), "\n")
 	parents := map[string]string{}
 	for i, line := range lines {
@@ -335,17 +336,15 @@ func fileSessionAccess(ctx context.Context, kind, id string, ownedPID int) strin
 		parents[pid] = parent
 		lines[i] = rest
 	}
-	if ownedPID != 0 {
-		owned := strconv.Itoa(ownedPID)
-		for i, line := range lines {
-			pid, _, _ := strings.Cut(line, " ")
-			for pid != "" && pid != "0" {
-				if pid == owned {
-					lines[i] = ""
-					break
-				}
-				pid = parents[pid]
+	// Processes this Runtime keeps between turns hold the session too.
+	for i, line := range lines {
+		pid, _, _ := strings.Cut(line, " ")
+		for pid != "" && pid != "0" {
+			if id, _ := strconv.Atoi(pid); id != 0 && (id == ownedPID || ownProviderPID(id)) {
+				lines[i] = ""
+				break
 			}
+			pid = parents[pid]
 		}
 	}
 	processes := strings.Join(lines, "\n")
@@ -484,7 +483,21 @@ func inspectNativeCodexRollout(ctx context.Context, path string) string {
 	} else if goruntime.GOOS != "darwin" {
 		return "unknown"
 	}
-	output, err := exec.CommandContext(ctx, command, "-n", "-Fpc", "--", path).Output()
+	args := []string{"-n", "-Fpc", "--", path}
+	if candidates, ok := codexProcessCandidates(); ok {
+		var others []string
+		for _, pid := range candidates {
+			if !ownProviderPID(pid) {
+				others = append(others, strconv.Itoa(pid))
+			}
+		}
+		// Only another Codex process can hold the rollout as a writer.
+		if len(others) == 0 {
+			return "available"
+		}
+		args = []string{"-n", "-a", "-p", strings.Join(others, ","), "-Fpc", "--", path}
+	}
+	output, err := exec.CommandContext(ctx, command, args...).Output()
 	if err != nil {
 		var exit *exec.ExitError
 		if errors.As(err, &exit) && exit.ExitCode() == 1 && len(output) == 0 {
@@ -492,8 +505,15 @@ func inspectNativeCodexRollout(ctx context.Context, path string) string {
 		}
 		return "unknown"
 	}
+	// lsof prints each process as a p<pid> line followed by its c<command> line.
+	own := false
 	for line := range strings.SplitSeq(string(output), "\n") {
-		if strings.HasPrefix(line, "c") && strings.Contains(strings.ToLower(line[1:]), "codex") {
+		if pid, ok := strings.CutPrefix(line, "p"); ok {
+			id, _ := strconv.Atoi(pid)
+			own = ownProviderPID(id)
+			continue
+		}
+		if !own && strings.HasPrefix(line, "c") && strings.Contains(strings.ToLower(line[1:]), "codex") {
 			return "occupied"
 		}
 	}

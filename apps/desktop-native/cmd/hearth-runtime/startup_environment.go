@@ -8,7 +8,7 @@ func needsStartupPath(method string) bool {
 	case "provider.list", "provider.applicationSettings.get", "provider.backgroundActivity.report", "provider.hostPower.update",
 		"provider.cancelCommitMessageGeneration", "git.unwatch":
 		return false
-	case "chat.providerHistory.list", "chat.providerHistory.preview", "chat.providerHistory.import", "chat.branch.create", "chat.files.search", "chat.skills.list", "chat.mcp.status", "chat.thread.compact", "chat.session.retry", "chat.turn.start", "chat.queue.action", "chat.manage", "chat.providerSession.unarchive", "nativeTerminal.attach",
+	case "chat.providerHistory.list", "chat.providerHistory.preview", "chat.providerHistory.import", "chat.branch.create", "chat.files.search", "chat.skills.list", "chat.mcp.status", "chat.thread.compact", "chat.session.retry", "chat.turn.start", "chat.queue.action", "chat.manage", "chat.providerSession.unarchive", "chat.provider.prewarm", "nativeTerminal.attach",
 		"project.add", "project.create", "project.clone", "project.remove", "project.remove.inspect",
 		"project.refresh", "project.host.add", "project.host.bind", "project.host.sync", "project.host.unbind", "workspace.createOptions", "workspace.references.search",
 		"workspace.create", "workspace.remove", "workspace.remove.inspect", "workspace.detach", "workspace.detach.inspect", "workspace.update",

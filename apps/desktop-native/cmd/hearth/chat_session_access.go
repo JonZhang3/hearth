@@ -17,6 +17,24 @@ func (view *chatView) invalidateSessionAccess() {
 	view.sessionAccess = ""
 }
 
+// recheckSessionAccessAfterTurn schedules a fresh inspection once a Turn
+// settles. A Turn that just ran proves the session was writable, so an
+// available or unknown result stays presented while the check runs; clearing
+// it would hide the details card and reflow the transcript for one round trip.
+func (view *chatView) recheckSessionAccessAfterTurn() {
+	switch view.sessionAccess {
+	case "", "available", "unknown":
+		view.sessionAccessGeneration++
+		view.sessionAccessPending = false
+		if view.sessionAccess == "" {
+			view.sessionAccess = "available"
+		}
+		view.sessionAccessStale = true
+	default:
+		view.invalidateSessionAccess()
+	}
+}
+
 // sessionAccessInspectable reports a Chat whose Provider session can be
 // inspected: a local, idle Chat outside the explicit writer-retry flow.
 func (view *chatView) sessionAccessInspectable() bool {
@@ -50,6 +68,7 @@ func (d *desktop) inspectChatSessionAccess(view *chatView) {
 	retry := view.snapshot.Thread.ComposerBlock == "active-writer"
 	id := view.snapshot.Thread.ID
 	view.sessionAccessPending = true
+	view.sessionAccessStale = false
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()

@@ -57,6 +57,7 @@ type chatView struct {
 	sessionAccessGeneration    uint64
 	sessionAccessCheckedAt     time.Time // Last completed inspection, to skip repeated tab activations.
 	sessionAccessActive        bool      // The Chat was the focused tab at the last build.
+	sessionAccessStale         bool      // A settled Turn needs a background re-check.
 	workspaceID                string
 	workspaceTitle             workspaceTitleState
 	planBusy                   bool
@@ -93,6 +94,8 @@ type chatView struct {
 	loading, sending, saving   bool
 	movingWorkspace            bool
 	saveTimer                  *time.Timer
+	reloadTimer                *time.Timer // Throttles full reloads while a Turn streams.
+	prewarmedAt                time.Time   // Last Provider warm-up request for this draft.
 	detailsHidden, detailsOpen bool
 	detailsWide                bool
 	// detailsGone records that the Provider session was archived or deleted;
@@ -152,7 +155,7 @@ func (d *desktop) mountChat() {
 		mygo.RunOnMain(func() {
 			if parent := event.Thread.ParentThreadID; event.Thread.CreatedBy == "agent" && parent != nil {
 				if view := d.chat.views[*parent]; view != nil {
-					d.loadChat(*parent, view)
+					d.reloadChat(*parent, view)
 				}
 			}
 			d.refreshSourceTurnDiffs(event)
@@ -168,7 +171,7 @@ func (d *desktop) mountChat() {
 				d.window.Invalidate()
 			}
 			if event.Invalidate {
-				d.loadChat(event.ThreadID, view)
+				d.reloadChat(event.ThreadID, view)
 			}
 		})
 	})
@@ -208,7 +211,7 @@ func (d *desktop) acceptChat(view *chatView, snapshot *c.ChatThreadSnapshot) {
 		}
 	}
 	if view.snapshot != nil && view.snapshot.Thread.Status == "running" && snapshot.Thread.Status != "running" {
-		view.invalidateSessionAccess()
+		view.recheckSessionAccessAfterTurn()
 	}
 	// Plans without a timeline error still report failure at their action surface.
 	if view.snapshot != nil && view.snapshot.Thread.Status == "running" && snapshot.Thread.Status == "failed" && d.toasts != nil {
@@ -295,14 +298,12 @@ func (d *desktop) recoverChatSubmission(view *chatView, submission c.ChatCompose
 				d.showChatError(err)
 			} else {
 				d.acceptChat(view, snapshot)
+				// The message returns to the Composer, or stays marked unsent when
+				// newer text already fills it; either way one toast says why.
+				if submission.Status == "failed" {
+					d.showChatSendFailure(submission.CommandID, errors.New(submission.Error))
+				}
 				if !retain {
-					if submission.Status == "failed" && d.toasts != nil {
-						label := d.tr.ChatFailureSend()
-						if archivedChatFailure(submission.Error) {
-							label = d.tr.ChatFailureArchived()
-						}
-						d.toasts.Show(u.ToastError, label, u.ToastOptions{ID: submission.CommandID, Description: d.tr.ChatFailureRestored()})
-					}
 					d.focusRecoveredChat(view)
 				}
 			}
@@ -325,6 +326,15 @@ func (d *desktop) focusRecoveredChat(view *chatView) {
 		}
 	}
 }
+
+// showChatSendFailure reports a message the Provider never started, in words
+// a user can act on rather than the Provider's raw error.
+func (d *desktop) showChatSendFailure(id string, err error) {
+	if d.toasts != nil {
+		d.toasts.Show(u.ToastError, d.tr.ChatFailureUnsent(), u.ToastOptions{ID: id, Description: d.tr.UserError(err, "userErrors.chatSend")})
+	}
+}
+
 func (d *desktop) showChatError(err error) {
 	if err != nil && d.toasts != nil {
 		d.toasts.Show(u.ToastError, d.tr.UserError(err, "userErrors.chat"), u.ToastOptions{})
@@ -350,7 +360,7 @@ func (d *desktop) loadChat(id string, view *chatView) {
 			} else {
 				d.acceptChat(view, snapshot)
 				if snapshot.SnapshotSequence < view.wantedSequence {
-					d.loadChat(id, view)
+					d.reloadChat(id, view)
 				}
 			}
 			if d.window != nil {
@@ -359,6 +369,42 @@ func (d *desktop) loadChat(id string, view *chatView) {
 		})
 	}()
 }
+
+// chatStreamingReloadInterval bounds full reloads during a running Turn. Each
+// update event already carries the transcript window; the reload only refreshes
+// what the event omits (paging, versions, capabilities), so it can trail.
+const chatStreamingReloadInterval = 400 * time.Millisecond
+
+// reloadChat refreshes the full snapshot after an update event. A running Turn
+// publishes on every Provider delta, so reloads coalesce on a short timer
+// instead of running back to back; a settled Chat reloads immediately.
+func (d *desktop) reloadChat(id string, view *chatView) {
+	if view.snapshot == nil || view.snapshot.Thread.Status != "running" {
+		if view.reloadTimer != nil {
+			view.reloadTimer.Stop()
+			view.reloadTimer = nil
+		}
+		d.loadChat(id, view)
+		return
+	}
+	if view.reloadTimer != nil {
+		return
+	}
+	var timer *time.Timer
+	timer = time.AfterFunc(chatStreamingReloadInterval, func() {
+		mygo.RunOnMain(func() {
+			if view.reloadTimer != timer {
+				return
+			}
+			view.reloadTimer = nil
+			if d.chat.views[id] == view {
+				d.loadChat(id, view)
+			}
+		})
+	})
+	view.reloadTimer = timer
+}
+
 func (d *desktop) createChat() {
 	d.createChatInGroup("")
 }
@@ -955,7 +1001,7 @@ func (d *desktop) sendChat(view *chatView) {
 					view.invalidateSessionAccess()
 					view.sessionAccess = "occupied"
 				} else {
-					d.showChatError(err)
+					d.showChatSendFailure(commandID, err)
 				}
 			}
 			if d.window != nil {
@@ -1073,7 +1119,7 @@ func (d *desktop) chatContent(ctx *n.Context, tab *c.ChatTab) {
 		}
 		composerHeight := n.Local(frame, "composer-height", func() float32 { return 0 })
 		readOnly := view.snapshot.Execution == c.ChatExecutionHostHistory
-		if view.sessionAccessResolving() {
+		if view.sessionAccessResolving() || view.sessionAccessStale && view.sessionAccessInspectable() {
 			d.inspectChatSessionAccess(view)
 		}
 		// Another app may archive or delete the Provider session while this Chat

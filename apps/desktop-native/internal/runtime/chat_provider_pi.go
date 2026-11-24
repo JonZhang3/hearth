@@ -25,22 +25,35 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	p.env["PI_SKIP_VERSION_CHECK"] = "1"
-	args := append(append([]string{}, p.config.LaunchArgs...), "--mode", "rpc")
-	if p.resume != "" {
-		args = append(args, "--session", p.resume)
+	fingerprint := p.service.piLaunchFingerprint(p.config, p.workspace, p.env, p.home)
+	// A kept process of this session serves the turn; each turn still reads
+	// the session state and selects its model before prompting.
+	process, _ := p.service.providerProcesses.checkout(ctx, p.thread.ID, fingerprint).(*piProcess)
+	if process != nil && process.session != p.resume {
+		go process.close()
+		process = nil
 	}
-	cmd, in, out, err := startCatalogCommand(ctx, p.config.BinaryPath, args, p.options())
-	if err != nil {
-		return err
+	var err error
+	if process != nil {
+		p.execution.timing.mark("reuse")
+	} else {
+		if process, err = p.service.startPiProcess(ctx, p.thread, p.config, p.workspace, p.env, p.resume); err != nil {
+			return err
+		}
+		p.execution.timing.mark("launch")
 	}
-	defer p.service.resources.observeProcess(p.thread.WorkspaceID, "chat", p.thread.Title, func() int { return cmd.Process.Pid })()
-	defer func() { cancel(); _ = in.Close(); _ = cmd.Wait() }()
-	var writeMu sync.Mutex
-	send := func(message map[string]any) error {
-		writeMu.Lock()
-		defer writeMu.Unlock()
-		return json.NewEncoder(in).Encode(message)
-	}
+	var sessionFile string
+	defer func() {
+		if p.settled && ctx.Err() == nil && sessionFile != "" {
+			process.session = sessionFile
+			p.keep(process, fingerprint, sessionFile)
+		} else {
+			go process.close()
+		}
+	}()
+	abort := context.AfterFunc(ctx, func() { go process.close() })
+	defer abort()
+	send := process.send
 	stateID, modelID, promptID, commandID := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
 	command := p.command
 	if err = send(map[string]any{"type": "get_state", "id": stateID}); err != nil {
@@ -52,7 +65,6 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 	}
 	block := 0
 	status := "completed"
-	var sessionFile string
 	var journal *os.File
 	defer func() {
 		if journal != nil {
@@ -90,7 +102,7 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 		}
 		if p.resume != "" {
 			check, cancelCheck := context.WithTimeout(ctx, 3*time.Second)
-			access := fileSessionAccess(check, "pi", p.resume, cmd.Process.Pid)
+			access := fileSessionAccess(check, "pi", p.resume, process.PID())
 			cancelCheck()
 			if access != "available" {
 				return piSessionOwnershipError()
@@ -108,38 +120,39 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 			return result
 		}
 		// The turn is already durable. Allow one short local RPC round trip
-		// before releasing this process to the next queued turn.
-		type stats struct{ Tokens, ContextWindow any }
-		done := make(chan stats, 1)
-		go func() {
-			var usage stats
-			defer func() { done <- usage }()
-			statsID := uuid.NewString()
-			if send(map[string]any{"type": "get_session_stats", "id": statsID}) != nil {
-				return
-			}
-
-			for out.Scan() {
+		// before releasing this process to the next queued turn. A late reply
+		// is ignored by whoever reads the process next.
+		statsID := uuid.NewString()
+		if send(map[string]any{"type": "get_session_stats", "id": statsID}) != nil {
+			return result
+		}
+		deadline := time.After(250 * time.Millisecond)
+		for {
+			select {
+			case line, ok := <-process.lines:
+				if !ok {
+					return result
+				}
 				var response struct {
 					ID      string
 					Success bool
-					Data    struct{ ContextUsage stats }
-				}
-				if json.Unmarshal(out.Bytes(), &response) == nil && response.ID == statsID {
-					if response.Success {
-						usage = response.Data.ContextUsage
+					Data    struct {
+						ContextUsage struct{ Tokens, ContextWindow any }
 					}
-					return
 				}
+				if json.Unmarshal(line, &response) != nil || response.ID != statsID {
+					continue
+				}
+				if response.Success {
+					_ = p.reportUsage(contextTokenCount(response.Data.ContextUsage.Tokens), response.Data.ContextUsage.ContextWindow)
+				}
+				return result
+			case <-deadline:
+				return result
+			case <-ctx.Done():
+				return result
 			}
-		}()
-		select {
-		case usage := <-done:
-			_ = p.reportUsage(contextTokenCount(usage.Tokens), usage.ContextWindow)
-		case <-time.After(250 * time.Millisecond):
-		case <-ctx.Done():
 		}
-		return result
 	}
 	stopFiles, filesDone := make(chan struct{}), make(chan struct{})
 	go p.followPiAgents(stopFiles, filesDone)
@@ -152,9 +165,9 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 	}()
 	agentAliases := map[string]string{}
 	awaitChildSettlement := false
-	for out.Scan() {
+	for line := range process.lines {
 		var event map[string]any
-		if err = json.Unmarshal(out.Bytes(), &event); err != nil {
+		if err = json.Unmarshal(line, &event); err != nil {
 			return err
 		}
 		if err = p.piAgent(event, agentAliases); err != nil {
@@ -283,9 +296,6 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 		if err != nil {
 			return err
 		}
-	}
-	if err = out.Err(); err != nil {
-		return err
 	}
 	if err = ctx.Err(); err != nil {
 		return err

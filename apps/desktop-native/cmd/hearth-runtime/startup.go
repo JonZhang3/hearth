@@ -82,6 +82,8 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 	sidebar := r.NewSidebarService(storage, events)
 	scripts := r.NewScriptService(storage)
 	resources := r.NewWorkspaceResources()
+	// End Provider servers a previous Runtime kept and could not close.
+	go r.ReapKeptServers()
 	resourceMonitor := r.NewResourceMonitor(ctx, events.Watermark().RuntimeInstanceID, options.desktopPID, storage, resources)
 	defer resourceMonitor.Close()
 	probeContext, stopProbes := context.WithCancel(ctx)

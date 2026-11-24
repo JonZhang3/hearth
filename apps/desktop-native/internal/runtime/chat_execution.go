@@ -16,7 +16,6 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/JonZhang3/hearth/apps/desktop-native/internal/runtime/providers"
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/runtime/providers/codex"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/JonZhang3/hearth/internal/core"
@@ -50,6 +49,14 @@ type chatExecution struct {
 	turnBaseline                          *sourceTurnBaseline
 	turnPatch                             string
 	turnCaptureActive, turnCaptureOverlap atomic.Bool
+	timing                                *chatTurnTiming
+}
+
+// stopped tells whether the user stopped this turn.
+func (e *chatExecution) stopped() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return !e.stoppedAt.IsZero()
 }
 
 func (e *chatExecution) confirmVersionStart() {
@@ -287,7 +294,7 @@ func (service *ChatService) StartTurn(input c.ChatSendInput) (*c.ChatTurnStartRe
 	}
 	if !queued && !replayed {
 		ctx, cancel := context.WithCancel(context.Background())
-		execution := &chatExecution{managedChild: snapshot.Thread.CreatedBy == "agent", cancel: cancel, done: make(chan struct{}), logicalTurn: logical, input: input, workspaceID: snapshot.Thread.WorkspaceID, providerInstanceID: *snapshot.Thread.ProviderInstanceID}
+		execution := &chatExecution{managedChild: snapshot.Thread.CreatedBy == "agent", cancel: cancel, done: make(chan struct{}), logicalTurn: logical, input: input, workspaceID: snapshot.Thread.WorkspaceID, providerInstanceID: *snapshot.Thread.ProviderInstanceID, timing: newChatTurnTiming(input.ThreadID)}
 		if input.CommandID == input.ThreadID && len(snapshot.Thread.BranchSubmission) > 0 {
 			execution.started = make(chan struct{})
 		}
@@ -347,69 +354,86 @@ func (service *ChatService) chatLaunchEnvironment(thread c.ChatThread, config c.
 	return config, env, home, nil
 }
 
+// chatLaunchTarget is everything a turn or a warm-up needs to start a Chat's
+// Provider: the resolved Workspace, configuration, model and environment.
+type chatLaunchTarget struct {
+	workspace    *c.Workspace
+	config       c.ProviderInstanceConfig
+	selection    *c.ModelSelection
+	env          map[string]string
+	home         string
+	native       *chatNativeSession
+	usageConfig  c.ProviderInstanceConfig
+	usageAccount *string
+	accountID    string // The Chat's Provider account, empty for the default one.
+}
+
+func (service *ChatService) resolveChatLaunch(thread c.ChatThread) (*chatLaunchTarget, error) {
+	workspace, err := service.storage.GetWorkspace(thread.WorkspaceID)
+	if err != nil {
+		return nil, err
+	}
+	binding, err := service.storage.ResolveWorkspaceBinding(thread.WorkspaceID)
+	if err != nil {
+		return nil, err
+	}
+	if workspace == nil || workspace.Availability != "available" || binding == nil || binding.Host.Kind != "local" {
+		return nil, sshPromptError("WORKSPACE_NOT_AVAILABLE", "This Chat requires an available execution host.")
+	}
+	if service.registry == nil {
+		return nil, errors.New("Provider Registry unavailable")
+	}
+	if thread.ProviderInstanceID == nil || thread.ModelID == nil {
+		return nil, sshPromptError("PROVIDER_NOT_READY", "This Provider's native Chat adapter is not ready.")
+	}
+	config, err := service.registry.Config(*thread.ProviderInstanceID)
+	if err != nil {
+		return nil, err
+	}
+	if config == nil || !config.Enabled {
+		return nil, sshPromptError("PROVIDER_NOT_READY", "This Provider's native Chat adapter is not ready.")
+	}
+	target := &chatLaunchTarget{workspace: workspace, usageConfig: *config}
+	_ = json.Unmarshal(thread.ProviderAccountID, &target.usageAccount)
+	if target.usageAccount != nil {
+		target.accountID = *target.usageAccount
+	}
+	view, err := service.registry.Capture()
+	if err != nil {
+		return nil, err
+	}
+	target.selection = view.resolveNativeChatLaunch(c.ModelSelection{InstanceID: *thread.ProviderInstanceID, Model: *thread.ModelID, Options: thread.ModelOptions}, config.Kind)
+	if target.selection == nil {
+		return nil, sshPromptError("PROVIDER_MODEL_UNAVAILABLE", "The selected Provider or model is not ready.")
+	}
+	target.config, target.env, target.home, err = service.chatLaunchEnvironment(thread, *config, workspace.Path)
+	if err != nil {
+		return nil, err
+	}
+	if target.native, err = service.storage.readChatNativeSession(thread.ID); err != nil {
+		return nil, err
+	}
+	if n := target.native; n != nil && (n.CWD != workspace.Path || n.ProviderInstanceID != target.config.InstanceID || n.Provider != target.config.Kind || !equalChatAccounts(n.ProviderAccountID, thread.ProviderAccountID)) {
+		return nil, errors.New("Provider session ownership mismatch")
+	}
+	return target, nil
+}
+
 func (service *ChatService) runTurn(ctx context.Context, execution *chatExecution, thread c.ChatThread) {
 	defer close(execution.done)
 	defer service.releaseExecution(thread.ID, execution)
 	var client *codex.Client
 	finish := func(err error) { service.finishExecution(execution, thread.ID, err) }
-	workspace, err := service.storage.GetWorkspace(thread.WorkspaceID)
+	target, err := service.resolveChatLaunch(thread)
 	if err != nil {
 		finish(err)
 		return
 	}
-	binding, err := service.storage.ResolveWorkspaceBinding(thread.WorkspaceID)
-	if err != nil {
-		finish(err)
-		return
-	}
-	if workspace == nil || workspace.Availability != "available" || binding == nil || binding.Host.Kind != "local" {
-		finish(sshPromptError("WORKSPACE_NOT_AVAILABLE", "This Chat requires an available execution host."))
-		return
-	}
-	if service.registry == nil {
-		finish(errors.New("Provider Registry unavailable"))
-		return
-	}
-	config, err := service.registry.Config(*thread.ProviderInstanceID)
-	if err != nil {
-		finish(err)
-		return
-	}
-	if config == nil || !config.Enabled {
-		finish(sshPromptError("PROVIDER_NOT_READY", "This Provider's native Chat adapter is not ready."))
-		return
-	}
+	workspace, config, selection, env, home, native := target.workspace, &target.config, target.selection, target.env, target.home, target.native
+	usageConfig, usageAccount := target.usageConfig, target.usageAccount
+	execution.timing.mark("prepare")
 
-	usageConfig := *config
-	var usageAccount *string
-	_ = json.Unmarshal(thread.ProviderAccountID, &usageAccount)
-	view, err := service.registry.Capture()
-	if err != nil {
-		finish(err)
-		return
-	}
-	selection := view.resolveNativeChatLaunch(c.ModelSelection{InstanceID: *thread.ProviderInstanceID, Model: *thread.ModelID, Options: thread.ModelOptions}, config.Kind)
-	if selection == nil {
-		finish(sshPromptError("PROVIDER_MODEL_UNAVAILABLE", "The selected Provider or model is not ready."))
-		return
-	}
-	resolved, env, home, err := service.chatLaunchEnvironment(thread, *config, workspace.Path)
-	if err != nil {
-		finish(err)
-		return
-	}
-	config = &resolved
-
-	native, err := service.storage.readChatNativeSession(thread.ID)
-	if err != nil {
-		finish(err)
-		return
-	}
 	if native != nil {
-		if native.CWD != workspace.Path || native.ProviderInstanceID != config.InstanceID || native.Provider != config.Kind || !equalChatAccounts(native.ProviderAccountID, thread.ProviderAccountID) {
-			finish(errors.New("Provider session ownership mismatch"))
-			return
-		}
 		lease, err := acquireChatWriter(*native, *config)
 		if err != nil {
 			finish(err)
@@ -440,61 +464,56 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 			return
 		}
 	}
+	execution.timing.mark("access")
 	if config.Kind != "codex" {
-		failure := service.runOtherChatProvider(ctx, execution, thread, *config, selection, workspace.Path, env)
+		failure := service.runOtherChatProvider(ctx, execution, thread, *config, selection, workspace.Path, env, home)
 		if config.Kind == "claude" && errors.Is(failure, errChatTurnComplete) {
 			service.usage.refreshAfterClaudeTurn(config.InstanceID, usageAccount)
 		}
 		finish(failure)
 		return
 	}
-	launch, err := service.prepareAgentLaunch(ctx, *config, workspace.Path, env, nil, thread.ID)
-	if err != nil {
-		finish(err)
-		return
+	fingerprint := service.codexLaunchFingerprint(*config, workspace.Path, env, home)
+	resume := ""
+	if native != nil && native.ResumeCursor != nil {
+		resume = native.ResumeCursor.ThreadID
 	}
-	defer launch.cleanup()
-	entries := probeEnvironmentEntries(env)
-	err = providers.LaunchProviderProcess(config.BinaryPath, workspace.Path, entries, func(binary string) error {
-		var err error
-		client, err = codex.Start(binary, workspace.Path, entries, launch.codex)
-		return err
-	})
-	if err != nil {
-		finish(err)
-		return
+	process, _ := service.providerProcesses.checkout(ctx, thread.ID, fingerprint).(*codexProcess)
+	// A kept process serves only the session it loaded; another cursor
+	// launches fresh, as one client cannot hold two session pumps.
+	if process != nil && process.session != nil && process.session.ThreadID() != resume {
+		go process.close()
+		process = nil
 	}
+	if process == nil {
+		if process, err = service.startCodexProcess(ctx, thread, *config, workspace.Path, env, usageConfig, usageAccount); err != nil {
+			finish(err)
+			return
+		}
+		execution.timing.mark("launch")
+	} else {
+		execution.timing.mark("reuse")
+	}
+	client = process.client
+	// Only a turn that completes cleanly hands the process back for reuse.
+	retained := false
+	defer func() {
+		if !retained {
+			go process.close()
+		}
+	}()
 	execution.mu.Lock()
 	execution.client = client
 	execution.mu.Unlock()
-	defer client.Close()
-	releaseProcess := service.resources.observeProcess(thread.WorkspaceID, "chat", thread.Title, client.PID)
-	go func() {
-		<-client.Done()
-		releaseProcess()
-	}()
 	abort := context.AfterFunc(ctx, client.Close)
 	defer abort()
-	if err = client.Initialize(ctx); err != nil {
-		finish(err)
-		return
-	}
-	if err = launch.verifyCodex(ctx, client, workspace.Path); err != nil {
-		finish(err)
-		return
-	}
 
-	resume := ""
-	if native != nil {
-		if native.ResumeCursor != nil {
-			resume = native.ResumeCursor.ThreadID
-		}
-	}
 	opened, err := client.OpenThread(ctx, codex.ThreadOptions{CWD: workspace.Path, ResumeID: resume, RuntimeMode: thread.RuntimeMode, Selection: selection})
 	if err != nil {
 		finish(err)
 		return
 	}
+	execution.timing.mark("resume")
 	if native == nil {
 		native = &chatNativeSession{ThreadID: thread.ID, ProviderInstanceID: config.InstanceID, Provider: "codex", ProviderAccountID: thread.ProviderAccountID, CWD: workspace.Path, RuntimeMode: thread.RuntimeMode, CreatedAt: chatNow()}
 	}
@@ -509,11 +528,19 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 		finish(err)
 		return
 	}
-	session, err := codex.NewSession(client, opened.Thread.ID)
-	if err != nil {
-		finish(err)
-		return
+	if process.session == nil || process.session.ThreadID() != opened.Thread.ID {
+		if process.session != nil {
+			// A resumed cursor names a different thread; the old session's
+			// event pump cannot share this client with a new one.
+			finish(errors.New("Codex resumed a different Chat session"))
+			return
+		}
+		if process.session, err = codex.NewSession(client, opened.Thread.ID); err != nil {
+			finish(err)
+			return
+		}
 	}
+	session := process.session
 	service.mu.Lock()
 	execution.turnCaptureActive.Store(true)
 	for _, other := range service.live {
@@ -525,6 +552,7 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 	service.mu.Unlock()
 	defer execution.turnCaptureActive.Store(false)
 	execution.turnBaseline = captureSourceTurnBaseline(ctx, workspace.Path)
+	execution.timing.mark("baseline")
 	// Consume before Start: the Provider may publish a terminal event before the
 	// RPC response. The projection owner serializes those events independently.
 	projected := make(chan error, 1)
@@ -571,12 +599,14 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 		finish(err)
 		return
 	}
+	execution.timing.mark("prompt")
 	result, err := session.Start(ctx, codex.TurnOptions{ThreadID: opened.Thread.ID, RuntimeMode: thread.RuntimeMode, Selection: selection, InteractionMode: thread.InteractionMode, Input: turnInput})
 	if err != nil {
 		stopProjection()
 		finish(err)
 		return
 	}
+	execution.timing.started("start")
 	execution.mu.Lock()
 	execution.session = session
 	execution.mu.Unlock()
@@ -627,6 +657,14 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 	case err = <-projected:
 		if completed, ok := service.navigationCompletions.Load(thread.ID); ok && completed == execution.logicalTurn {
 			service.scheduleNativeChatTitle(*native, execution.logicalTurn, false)
+		}
+		// Hand the process back before finishing, so a queued follow-up that
+		// finishing dispatches can already reuse it.
+		if errors.Is(err, errChatTurnComplete) && !execution.stopped() && ctx.Err() == nil {
+			if rollout := process.rolloutFor(ctx, env, home, opened.Thread.ID); rollout != "" {
+				retained = true
+				service.providerProcesses.checkin(&pooledProcess{threadID: thread.ID, instanceID: config.InstanceID, accountID: execution.providerAccountID, fingerprint: fingerprint, sessionFile: rollout, process: process}, providerKeepTTL)
+			}
 		}
 		finish(err)
 	case <-ctx.Done():
@@ -695,6 +733,7 @@ func (service *ChatService) Close() {
 	for _, execution := range values {
 		<-execution.done
 	}
+	service.providerProcesses.closeAll()
 	service.titleWork.Wait()
 	service.piTranscriptWork.Wait()
 }
@@ -708,6 +747,7 @@ func (service *ChatService) cancelProviderExecutions(instanceID string) {
 			execution.cancel()
 		}
 	}
+	go service.providerProcesses.discard(func(p *pooledProcess) bool { return p.instanceID == instanceID })
 	for e, cancel := range service.piTranscriptReaders {
 		if e.providerInstanceID == instanceID {
 			cancel()
@@ -737,6 +777,7 @@ func (service *ChatService) CloseAccountExecutions(instanceID, accountID string)
 		}
 	}
 	service.mu.Unlock()
+	service.providerProcesses.discard(func(p *pooledProcess) bool { return p.instanceID == instanceID && p.accountID == accountID })
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	for _, done := range owned {

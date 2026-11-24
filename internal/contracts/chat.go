@@ -434,6 +434,10 @@ type ChatTaskStep struct {
 // returns the refreshed ChatSessionAccess.
 const ChatProviderSessionUnarchiveMethod = "chat.providerSession.unarchive"
 
+// ChatProviderPrewarmMethod starts a local Chat's Provider while its draft is
+// being written, so the send that follows skips launch. It never fails.
+const ChatProviderPrewarmMethod = "chat.provider.prewarm"
+
 // ChatSessionAccess is a read-only observation of the native writer boundary.
 // Status is "available", "occupied", "account_missing", "unknown", or, when
 // another Provider client changed the native session, "archived" or "missing".

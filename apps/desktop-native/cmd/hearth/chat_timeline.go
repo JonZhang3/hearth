@@ -29,8 +29,9 @@ type chatTimelineProjection struct {
 	anchorIndex int
 }
 
-// Keep the existing reading position while the provider decides whether to
-// start the turn. A restored draft never acquires a row or a scroll spacer.
+// Show a sent message as soon as the Runtime persists it, without waiting for
+// the Provider to start the turn. Only a message that already failed and is
+// waiting to return to the Composer stays hidden, so it never flashes in.
 func (view *chatView) settleSendTimeline(snapshot *c.ChatThreadSnapshot) {
 	if view.beforeSend == nil {
 		return
@@ -50,10 +51,8 @@ func (view *chatView) settleSendTimeline(snapshot *c.ChatThreadSnapshot) {
 		if m.ID != id {
 			continue
 		}
-		if m.TurnID == "" {
-			if m.Status != "failed" || slices.ContainsFunc(snapshot.Thread.ComposerSubmissions, func(s c.ChatComposerSubmission) bool { return s.MessageID == id && s.Recovery == "pending" }) {
-				return
-			}
+		if m.TurnID == "" && m.Status == "failed" && slices.ContainsFunc(snapshot.Thread.ComposerSubmissions, func(s c.ChatComposerSubmission) bool { return s.MessageID == id && s.Recovery == "pending" }) {
+			return
 		}
 		view.beforeSend, view.pendingSendID = nil, ""
 		view.beginSendScroll(id)
@@ -231,7 +230,27 @@ func (d *desktop) chatTimeline(ctx *n.Context, view *chatView, detailsWidth, com
 		}
 		padding := float32(0)
 		if anchorIndex >= 0 && height > 0 {
-			padding = max(0, height-float32(view.timeline.RowsHeight(anchorIndex, rowCount)))
+			// A row that just came below the anchor has only an estimated
+			// height until it is laid out. A spacer too short for the real
+			// rows lets the list follow its end and move the reading position
+			// for a frame, so size it from the measured rows alone, which is
+			// never too short, and again once every row is measured.
+			// Once the measured rows fill the view the spacer is gone, so later
+			// rows never need waiting for; a reader who scrolled away is not
+			// followed either.
+			var below float64
+			pending := false
+			for i := anchorIndex; i < rowCount && below < float64(height); i++ {
+				if view.timeline.RowMeasured(i) {
+					below += view.timeline.RowsHeight(i, i+1)
+				} else {
+					pending = true
+				}
+			}
+			padding = max(0, height-float32(below))
+			if pending && padding > 0 && !view.sendScroll.interrupted {
+				ctx.AnimationFrame()
+			}
 			view.positionSend(ctx, anchorIndex, rowCount, height, padding)
 		} else if anchorIndex >= 0 || anchored && view.sending {
 			ctx.AnimationFrame()
@@ -493,11 +512,14 @@ func (d *desktop) chatActivity(ctx *n.Context, view *chatView, activity c.ChatAc
 		if detail == "" {
 			detail = activity.Title
 		}
+		if activity.EventType == "turn.failed" && sendFailed {
+			// The toast already explained the failure; the kept message only
+			// needs to read as unsent.
+			n.Text(ctx, tr.ChatFailureUnsentMark()).FontSize(t.UIFontSize).TextColor(t.Tokens.Color("faint-foreground")).Role(n.RoleStatus)
+			return
+		}
 		if activity.EventType == "turn.failed" {
 			label := tr.ChatFailureReply()
-			if sendFailed {
-				label = tr.ChatFailureSend()
-			}
 			if archivedChatFailure(detail) {
 				label += " · " + tr.ChatFailureArchived()
 			}

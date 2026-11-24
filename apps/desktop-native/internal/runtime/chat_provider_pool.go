@@ -1,0 +1,400 @@
+package runtime
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"log"
+	"maps"
+	"os"
+	"slices"
+	"sync"
+	"time"
+
+	c "github.com/JonZhang3/hearth/internal/contracts"
+)
+
+// A Chat's Provider process can outlive a turn, or start before one while the
+// user is still typing, so the next send skips launch and initialization.
+// Writer access is still taken per turn; only the process is kept.
+const (
+	providerKeepTTL   = 3 * time.Minute  // after a turn completes
+	providerWarmTTL   = time.Minute      // started for a send that has not come
+	providerIdleLimit = 4                // idle processes across all Chats
+	providerWarmWait  = 15 * time.Second // a send waits this long for its warm-up
+)
+
+// ownProviderPIDs lists the Provider processes this Runtime keeps between
+// turns. An idle process may still hold its session open, which must not read
+// as another client writing the session.
+var ownProviderPIDs sync.Map
+
+func ownProviderPID(pid int) bool {
+	_, ok := ownProviderPIDs.Load(pid)
+	return ok
+}
+
+// providerProcess is a Provider process that can serve the next turn of one Chat.
+type providerProcess interface {
+	PID() int
+	alive() bool
+	// close stops the process and waits until it exits, so its session is
+	// released before another client opens it.
+	close()
+	// idle consumes output while no turn owns the process, until stop closes.
+	// activity reports output from the process itself.
+	idle(stop <-chan struct{}, activity func())
+}
+
+// sessionFileStamp identifies the session file content an idle process last saw.
+type sessionFileStamp struct {
+	size    int64
+	modTime time.Time
+}
+
+func statSessionFile(path string) (sessionFileStamp, bool) {
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return sessionFileStamp{}, false
+	}
+	return sessionFileStamp{size: info.Size(), modTime: info.ModTime()}, true
+}
+
+// pooledProcess is an idle process with the launch it was started for. When
+// sessionFile is set, a change another client makes to it retires the process.
+type pooledProcess struct {
+	threadID    string
+	instanceID  string
+	accountID   string
+	fingerprint string
+	sessionFile string
+	process     providerProcess
+
+	stamp     sessionFileStamp
+	idleSince time.Time
+	expires   time.Time
+	timer     *time.Timer
+	stopIdle  chan struct{}
+	idled     chan struct{}
+}
+
+type providerProcessPool struct {
+	mu       sync.Mutex
+	idle     map[string]*pooledProcess
+	warming  map[string]chan struct{}
+	closed   bool
+	watching bool
+	// pressure reports system memory pressure; idle processes yield to it.
+	pressure func() bool
+}
+
+// touch keeps a Chat's idle process at least ttl longer, as a draft is still
+// being written for it. It never shortens a longer retention.
+func (pool *providerProcessPool) touch(threadID string, ttl time.Duration) {
+	pool.mu.Lock()
+	defer pool.mu.Unlock()
+	if p := pool.idle[threadID]; p != nil && time.Until(p.expires) < ttl && p.timer.Stop() {
+		p.expires = time.Now().Add(ttl)
+		p.timer.Reset(ttl)
+	}
+}
+
+// canWarm tells whether a warm-up for a Chat could start now, so a request
+// that would be refused skips the launch preparation before reserveWarm.
+func (pool *providerProcessPool) canWarm(threadID string) bool {
+	pool.mu.Lock()
+	defer pool.mu.Unlock()
+	return pool.canWarmLocked(threadID)
+}
+
+func (pool *providerProcessPool) canWarmLocked(threadID string) bool {
+	return !pool.closed && pool.idle[threadID] == nil && pool.warming[threadID] == nil &&
+		len(pool.idle)+len(pool.warming) < providerIdleLimit && !pool.underPressure()
+}
+
+// reserveWarm claims the right to start a process for a Chat before its send.
+// It refuses when one is idle or starting, the pool is full, or memory is
+// under pressure. release must be called once the attempt ends.
+func (pool *providerProcessPool) reserveWarm(threadID string) (release func(), ok bool) {
+	pool.mu.Lock()
+	defer pool.mu.Unlock()
+	if !pool.canWarmLocked(threadID) {
+		return nil, false
+	}
+	if pool.warming == nil {
+		pool.warming = map[string]chan struct{}{}
+	}
+	done := make(chan struct{})
+	pool.warming[threadID] = done
+	return func() {
+		pool.mu.Lock()
+		if pool.warming[threadID] == done {
+			delete(pool.warming, threadID)
+		}
+		pool.mu.Unlock()
+		close(done)
+	}, true
+}
+
+// checkout returns the idle process of a Chat when it can serve the next turn
+// unchanged, waiting briefly for one still warming up unless ctx ends. A
+// different launch, a dead process, or a session file another client changed
+// retires it; the caller then launches a fresh one.
+func (pool *providerProcessPool) checkout(ctx context.Context, threadID, fingerprint string) providerProcess {
+	pool.mu.Lock()
+	warming := pool.warming[threadID]
+	pool.mu.Unlock()
+	if warming != nil {
+		select {
+		case <-warming:
+		case <-time.After(providerWarmWait):
+		case <-ctx.Done():
+			return nil
+		}
+	}
+	pool.mu.Lock()
+	p := pool.idle[threadID]
+	if p != nil {
+		delete(pool.idle, threadID)
+		p.timer.Stop()
+	}
+	pool.mu.Unlock()
+	if p == nil {
+		return nil
+	}
+	close(p.stopIdle)
+	<-p.idled
+	reason := ""
+	switch {
+	case !p.process.alive():
+		reason = "process exited"
+	case p.fingerprint != fingerprint:
+		reason = "launch changed"
+	case p.sessionFile != "":
+		if stamp, ok := statSessionFile(p.sessionFile); !ok || stamp != p.stamp {
+			reason = "session changed"
+		}
+	}
+	if reason != "" {
+		log.Printf("Provider process for Chat %s not reused: %s", threadID, reason)
+		p.process.close()
+		return nil
+	}
+	return p.process
+}
+
+// checkin keeps a process until ttl passes without a turn taking it.
+func (pool *providerProcessPool) checkin(p *pooledProcess, ttl time.Duration) {
+	stamp, stamped := statSessionFile(p.sessionFile)
+	alive := p.process.alive()
+	pool.mu.Lock()
+	if pool.closed || p.sessionFile != "" && !stamped || !alive || pool.underPressure() {
+		pool.mu.Unlock()
+		p.process.close()
+		return
+	}
+	if pool.idle == nil {
+		pool.idle = map[string]*pooledProcess{}
+	}
+	var evicted []*pooledProcess
+	if previous := pool.idle[p.threadID]; previous != nil {
+		delete(pool.idle, p.threadID)
+		previous.timer.Stop()
+		evicted = append(evicted, previous)
+	}
+	p.stamp, p.idleSince, p.expires = stamp, time.Now(), time.Now().Add(ttl)
+	p.stopIdle, p.idled = make(chan struct{}), make(chan struct{})
+	p.timer = time.AfterFunc(ttl, func() { pool.retire(p) })
+	pool.idle[p.threadID] = p
+	for len(pool.idle) > providerIdleLimit {
+		oldest := slices.MinFunc(slices.Collect(maps.Values(pool.idle)), func(a, b *pooledProcess) int { return a.idleSince.Compare(b.idleSince) })
+		delete(pool.idle, oldest.threadID)
+		oldest.timer.Stop()
+		evicted = append(evicted, oldest)
+	}
+	watch := !pool.watching && pool.pressure != nil
+	pool.watching = pool.watching || watch
+	pool.mu.Unlock()
+	go pool.runIdle(p)
+	if watch {
+		go pool.watchPressure()
+	}
+	for _, e := range evicted {
+		go e.process.close()
+	}
+}
+
+// runIdle keeps the process's output flowing; output from the process itself
+// may write its session file, so it refreshes the stamp rather than reading
+// as another client's change.
+func (pool *providerProcessPool) runIdle(p *pooledProcess) {
+	defer close(p.idled)
+	p.process.idle(p.stopIdle, func() {
+		if p.sessionFile == "" {
+			return
+		}
+		if stamp, ok := statSessionFile(p.sessionFile); ok {
+			pool.mu.Lock()
+			if pool.idle[p.threadID] == p {
+				p.stamp = stamp
+			}
+			pool.mu.Unlock()
+		}
+	})
+}
+
+func (pool *providerProcessPool) retire(p *pooledProcess) {
+	pool.mu.Lock()
+	owned := pool.idle[p.threadID] == p
+	if owned {
+		delete(pool.idle, p.threadID)
+	}
+	pool.mu.Unlock()
+	if owned {
+		p.process.close()
+	}
+}
+
+func (pool *providerProcessPool) underPressure() bool {
+	return pool.pressure != nil && pool.pressure()
+}
+
+// watchPressure releases every idle process while the system is short of
+// memory. It runs only while something is idle.
+func (pool *providerProcessPool) watchPressure() {
+	for {
+		time.Sleep(5 * time.Second)
+		pool.mu.Lock()
+		if len(pool.idle) == 0 || pool.closed {
+			pool.watching = false
+			pool.mu.Unlock()
+			return
+		}
+		pool.mu.Unlock()
+		if pool.underPressure() {
+			log.Printf("Releasing idle Provider processes under memory pressure")
+			pool.discard(func(*pooledProcess) bool { return true })
+		}
+	}
+}
+
+// discard closes the idle processes that match, waiting until they exit.
+func (pool *providerProcessPool) discard(match func(*pooledProcess) bool) {
+	pool.mu.Lock()
+	var matched []*pooledProcess
+	for id, p := range pool.idle {
+		if match(p) {
+			delete(pool.idle, id)
+			p.timer.Stop()
+			matched = append(matched, p)
+		}
+	}
+	pool.mu.Unlock()
+	var wait sync.WaitGroup
+	for _, p := range matched {
+		wait.Go(p.process.close)
+	}
+	wait.Wait()
+}
+
+func (pool *providerProcessPool) closeAll() {
+	pool.mu.Lock()
+	pool.closed = true
+	pool.mu.Unlock()
+	pool.discard(func(*pooledProcess) bool { return true })
+}
+
+// releaseIdleProvider closes a Chat's idle process before another client works
+// on its native session, so that work never races a loaded copy of it.
+func (service *ChatService) releaseIdleProvider(threadID string) {
+	service.providerProcesses.discard(func(p *pooledProcess) bool { return p.threadID == threadID })
+}
+
+// prewarmChat starts a Chat's Provider before its send, so the turn that
+// follows skips launch and, for a resumed session, its cold load. It does
+// nothing when the Chat is busy, cannot run locally, or the pool has no room.
+func (service *ChatService) prewarmChat(threadID string) {
+	service.mu.Lock()
+	_, live := service.live[threadID]
+	closed := service.closed
+	service.mu.Unlock()
+	if live || closed {
+		return
+	}
+	// A draft still being written keeps its process warm.
+	service.providerProcesses.touch(threadID, providerWarmTTL)
+	if !service.providerProcesses.canWarm(threadID) {
+		return
+	}
+	snapshot, err := service.storage.ReadChatSnapshot(threadID, 1, nil)
+	if err != nil {
+		return
+	}
+	thread := snapshot.Thread
+	if thread.Status == "running" || thread.ArchivedAt != nil || thread.ComposerBlock != "" {
+		return
+	}
+	target, err := service.resolveChatLaunch(thread)
+	if err != nil {
+		return
+	}
+	switch target.config.Kind {
+	case "codex":
+		service.prewarmCodex(thread, target)
+	case "claude":
+		service.prewarmClaude(thread, target)
+	case "opencode":
+		service.prewarmOpenCode(thread, target)
+	case "pi":
+		service.prewarmPi(thread, target)
+	}
+}
+
+// prewarmProvider starts a Chat's process with start and keeps it for the
+// send that follows. start returns the session file the process loaded, if
+// any, so another client's change to it retires the process.
+func (service *ChatService) prewarmProvider(thread c.ChatThread, target *chatLaunchTarget, fingerprint string, start func(context.Context) (providerProcess, string, error)) {
+	release, ok := service.providerProcesses.reserveWarm(thread.ID)
+	if !ok {
+		return
+	}
+	defer release()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	process, sessionFile, err := start(ctx)
+	if err != nil {
+		log.Printf("%s warm-up for Chat %s: %v", target.config.Kind, thread.ID, err)
+		return
+	}
+	service.providerProcesses.checkin(&pooledProcess{threadID: thread.ID, instanceID: target.config.InstanceID, accountID: target.accountID, fingerprint: fingerprint, sessionFile: sessionFile, process: process}, providerWarmTTL)
+}
+
+// providerLaunchFingerprint captures every input a fresh Provider process
+// reads at launch: its configuration, Workspace, environment, managed MCP
+// servers, and the settings and credential files at paths, so a new sign-in
+// in the Provider's own tools retires a kept process. A process is reused only while
+// all of them are unchanged. Model and permission mode are not inputs; a
+// turn applies them to the process it gets.
+func (service *ChatService) providerLaunchFingerprint(config c.ProviderInstanceConfig, cwd string, env map[string]string, paths ...string) string {
+	var mcp []string
+	if service.mcp != nil {
+		mcp = service.mcp.launchRevisions(config.InstanceID)
+	}
+	var settings []string
+	for _, path := range paths {
+		if info, err := os.Stat(path); err == nil {
+			settings = append(settings, fmt.Sprintf("%s:%d/%d", path, info.ModTime().UnixNano(), info.Size()))
+		}
+	}
+	raw, _ := json.Marshal(struct {
+		Config   c.ProviderInstanceConfig
+		CWD      string
+		Env      []string
+		MCP      []string
+		Settings []string
+	}{config, cwd, probeEnvironmentEntries(env), mcp, settings})
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}

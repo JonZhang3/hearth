@@ -6,48 +6,56 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"sync"
-
-	"github.com/google/uuid"
 )
 
 func (p *chatProviderTurn) runClaude(parent context.Context) error {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
-	mode := map[string]string{"provider-default": "default", "claude-default": "default", "claude-accept-edits": "acceptEdits", "claude-auto": "auto", "claude-bypass": "bypassPermissions"}[p.thread.RuntimeMode]
-	if mode == "" {
-		return errors.New("Claude permission mode is unavailable")
-	}
-	if p.thread.InteractionMode == "plan" {
-		mode = "plan"
-	}
-	p.env["CLAUDE_CODE_ENTRYPOINT"] = "hearth"
-	p.env["CLAUDE_CODE_ENABLE_TODO_TOOLS"] = "1"
-	p.env["CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS"] = "1"
-	args := append(append([]string{}, p.config.LaunchArgs...), "--print", "--verbose", "--input-format", "stream-json", "--output-format", "stream-json", "--include-partial-messages", "--permission-prompt-tool", "stdio", "--permission-mode", mode, "--model", p.selection.Model)
-	if p.claudeFork != nil {
-		args = append(args, "--resume", p.claudeFork.SessionID, "--resume-session-at", p.claudeFork.NativeID, "--fork-session", "--session-id", p.resume)
-	} else if p.resume != "" {
-		args = append(args, "--resume", p.resume)
-	}
-	cmd, in, out, err := startCatalogCommand(ctx, p.config.BinaryPath, args, p.options())
+	mode, err := claudePermissionMode(p.thread)
 	if err != nil {
 		return err
 	}
-	defer p.service.resources.observeProcess(p.thread.WorkspaceID, "chat", p.thread.Title, func() int { return cmd.Process.Pid })()
-	defer func() { cancel(); _ = in.Close(); _ = cmd.Wait() }()
-	var writeMu sync.Mutex
-	send := func(message map[string]any) error {
-		writeMu.Lock()
-		defer writeMu.Unlock()
-		return json.NewEncoder(in).Encode(message)
+	claudeLaunchEnvironment(p.env)
+	fingerprint := p.service.claudeLaunchFingerprint(p.config, p.workspace, p.env, p.home)
+	// A fork starts from its own launch arguments; otherwise a kept process of
+	// this session serves the turn after switching model and permission mode.
+	var process *claudeProcess
+	if p.claudeFork == nil {
+		process, _ = p.service.providerProcesses.checkout(ctx, p.thread.ID, fingerprint).(*claudeProcess)
+		// A command added since the process started is missing from its
+		// catalog; a fresh launch reads the current one.
+		if process != nil && (process.sessionID != p.resume || p.command != "" && !process.hasCommand(p.command) || process.configure(ctx, p.selection.Model, mode) != nil) {
+			go process.close()
+			process = nil
+		}
 	}
+	if process != nil {
+		p.execution.timing.mark("reuse")
+	} else {
+		if process, err = p.service.startClaudeProcess(ctx, p.thread, p.config, p.workspace, p.env, p.selection.Model, mode, claudeResumeArgs(p.claudeFork, p.resume)); err != nil {
+			return err
+		}
+		p.execution.timing.mark("launch")
+	}
+	// Only a turn that settles cleanly hands the process back for reuse,
+	// bound to the session it now holds.
+	defer func() {
+		file := claudeSessionFile(p.env, p.home, p.workspace, p.boundSessionID)
+		if p.settled && ctx.Err() == nil && p.boundSessionID != "" && file != "" {
+			process.sessionID = p.boundSessionID
+			p.keep(process, fingerprint, file)
+		} else {
+			go process.close()
+		}
+	}()
+	abort := context.AfterFunc(ctx, func() { go process.close() })
+	defer abort()
+	send := process.send
 	controls := func(id string, response map[string]any) error {
 		return send(map[string]any{"type": "control_response", "response": map[string]any{"subtype": "success", "request_id": id, "response": response}})
 	}
-	initID := uuid.NewString()
-	if err = send(map[string]any{"type": "control_request", "request_id": initID, "request": map[string]any{"subtype": "initialize"}}); err != nil {
-		return err
+	if p.command != "" && !process.hasCommand(p.command) {
+		return errors.New("The Claude command is unavailable in this Workspace")
 	}
 	blocks := []map[string]any{}
 	for _, input := range p.input {
@@ -63,6 +71,10 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 		}
 	}
 	promptSent, accepted := false, false
+	if err = send(map[string]any{"type": "user", "session_id": p.resume, "parent_tool_use_id": nil, "message": map[string]any{"role": "user", "content": blocks}}); err != nil {
+		return err
+	}
+	promptSent = true
 	messageID := ""
 	lastAssistant := ""
 	lastUsage := -1.0
@@ -71,9 +83,9 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 	visibleTasks := map[string]bool{}
 	projectedTools := map[string]bool{}
 	agentAliases := map[string]string{}
-	for out.Scan() {
+	for line := range process.lines {
 		var event map[string]any
-		if err = json.Unmarshal(out.Bytes(), &event); err != nil {
+		if err = json.Unmarshal(line, &event); err != nil {
 			return err
 		}
 		kind := chatProviderString(event, "type")
@@ -95,31 +107,6 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 			return err
 		}
 		switch chatProviderString(event, "type") {
-		case "control_response":
-			response := chatProviderObject(event, "response")
-			if chatProviderString(response, "request_id") != initID {
-				continue
-			}
-			if chatProviderString(response, "subtype") != "success" {
-				return errors.New("Claude CLI initialization failed")
-			}
-			if command := p.command; command != "" {
-				catalog := chatProviderObject(response, "response")
-				rows, _ := catalog["commands"].([]any)
-				valid := false
-				for _, row := range rows {
-					item, _ := row.(map[string]any)
-					if item["name"] == command {
-						valid = true
-						break
-					}
-				}
-				if !valid {
-					return errors.New("The Claude command is unavailable in this Workspace")
-				}
-			}
-			err = send(map[string]any{"type": "user", "session_id": p.resume, "parent_tool_use_id": nil, "message": map[string]any{"role": "user", "content": blocks}})
-			promptSent = err == nil
 		case "commands_changed", "system":
 			if event["type"] == "commands_changed" || event["subtype"] == "commands_changed" {
 				if catalog := p.service.skills; catalog != nil && catalog.changed != nil {
@@ -283,9 +270,6 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 		if err != nil {
 			return err
 		}
-	}
-	if err = out.Err(); err != nil {
-		return err
 	}
 	if err = ctx.Err(); err != nil {
 		return err

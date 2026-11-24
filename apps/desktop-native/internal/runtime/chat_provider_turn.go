@@ -7,7 +7,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/JonZhang3/hearth/apps/desktop-native/internal/runtime/providers"
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/runtime/providers/codex"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/google/uuid"
@@ -17,6 +16,8 @@ type chatProviderReply func(context.Context, string, map[string][]string) error
 
 type chatProviderTurn struct {
 	sharedAgent                 *openCodeAgentBinding
+	settled                     bool   // The turn completed cleanly, so its process may be kept.
+	home                        string // The home directory the launch environment resolved against.
 	piFiles                     piAgentFiles
 	command                     string
 	priorAssistant              string
@@ -116,6 +117,7 @@ func (p *chatProviderTurn) recordEditBoundary(cursor, kind, nativeID string) err
 }
 
 func (p *chatProviderTurn) started() error {
+	p.execution.timing.started("provider")
 	err := p.service.storage.mutateChat(p.thread.ID, func(thread *c.ChatThread, write *chatWrite) error {
 		if thread.LatestTurn == nil || thread.LatestTurn.TurnID != p.execution.logicalTurn || thread.Status != "running" {
 			return errors.New("Chat Turn is no longer current")
@@ -146,8 +148,16 @@ func (p *chatProviderTurn) started() error {
 	return nil
 }
 
+// keep hands a process whose turn settled to the pool for the Chat's next turn.
+func (p *chatProviderTurn) keep(process providerProcess, fingerprint, sessionFile string) {
+	p.service.providerProcesses.checkin(&pooledProcess{threadID: p.thread.ID, instanceID: p.config.InstanceID, accountID: p.execution.providerAccountID, fingerprint: fingerprint, sessionFile: sessionFile, process: process}, providerKeepTTL)
+}
+
 func (p *chatProviderTurn) complete(status string) error {
 	err := p.emit("turn/completed", map[string]any{"turn": map[string]string{"id": p.execution.logicalTurn, "status": status}}, "")
+	if status == "completed" && (err == nil || errors.Is(err, errChatTurnComplete)) {
+		p.settled = !p.execution.stopped()
+	}
 	if completed, ok := p.service.navigationCompletions.Load(p.thread.ID); ok && completed == p.execution.logicalTurn && status == "completed" {
 		p.scheduleTitle(false)
 	}
@@ -203,7 +213,7 @@ func (p *chatProviderTurn) reply(ctx context.Context, id, decision string, answe
 	return reply(ctx, decision, answers)
 }
 
-func (service *ChatService) runOtherChatProvider(ctx context.Context, execution *chatExecution, thread c.ChatThread, config c.ProviderInstanceConfig, selection *c.ModelSelection, workspace string, env map[string]string) error {
+func (service *ChatService) runOtherChatProvider(ctx context.Context, execution *chatExecution, thread c.ChatThread, config c.ProviderInstanceConfig, selection *c.ModelSelection, workspace string, env map[string]string, home string) error {
 	native, err := service.storage.readChatNativeSession(thread.ID)
 	if err != nil {
 		return err
@@ -229,14 +239,19 @@ func (service *ChatService) runOtherChatProvider(ctx context.Context, execution 
 	if err != nil {
 		return err
 	}
-	launch, err := service.prepareAgentLaunch(ctx, config, workspace, env, config.LaunchArgs, thread.ID)
-	if err != nil {
-		return err
+	execution.timing.mark("prompt")
+	// A Provider process owns its MCP launch, since it can outlive this turn.
+	// A configured OpenCode server is shared instead: this Chat's agent tools
+	// register with it for the turn.
+	var launch mcpLaunch
+	if config.Kind == "opencode" && config.ServerURL != nil {
+		if launch, err = service.prepareAgentLaunch(ctx, config, workspace, env, config.LaunchArgs, thread.ID); err != nil {
+			return err
+		}
+		defer launch.cleanup()
+		config.LaunchArgs = launch.arguments
 	}
-	defer launch.cleanup()
-	config.LaunchArgs = launch.arguments
-
-	p := &chatProviderTurn{sharedAgent: launch.openCodeAgent, command: command, service: service, execution: execution, thread: thread, config: config, selection: selection, workspace: workspace, nativeID: thread.ID, resume: resume, env: env, input: input, replies: map[string]chatProviderReply{}, requestIDs: map[string]string{}}
+	p := &chatProviderTurn{home: home, sharedAgent: launch.openCodeAgent, command: command, service: service, execution: execution, thread: thread, config: config, selection: selection, workspace: workspace, nativeID: thread.ID, resume: resume, env: env, input: input, replies: map[string]chatProviderReply{}, requestIDs: map[string]string{}}
 	if native != nil {
 		p.priorAssistant = native.LastAssistantUUID
 		p.claudeFork = native.ClaudeFork
@@ -266,10 +281,6 @@ func (p *chatProviderTurn) text() string {
 		}
 	}
 	return strings.Join(parts, "\n\n")
-}
-
-func (p *chatProviderTurn) options() providers.ProbeCommandOptions {
-	return providers.ProbeCommandOptions{Cwd: p.workspace, Env: probeEnvironmentEntries(p.env), Kind: p.config.Kind}
 }
 
 func chatProviderString(value map[string]any, keys ...string) string {

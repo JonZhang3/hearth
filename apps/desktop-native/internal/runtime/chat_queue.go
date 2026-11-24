@@ -123,7 +123,7 @@ func (service *ChatService) dispatchQueuedLocked(id string, stopped bool) {
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	execution := &chatExecution{managedChild: snapshot.Thread.CreatedBy == "agent", cancel: cancel, done: make(chan struct{}), logicalTurn: logical, input: *next, workspaceID: snapshot.Thread.WorkspaceID, providerInstanceID: *snapshot.Thread.ProviderInstanceID}
+	execution := &chatExecution{managedChild: snapshot.Thread.CreatedBy == "agent", cancel: cancel, done: make(chan struct{}), logicalTurn: logical, input: *next, workspaceID: snapshot.Thread.WorkspaceID, providerInstanceID: *snapshot.Thread.ProviderInstanceID, timing: newChatTurnTiming(id)}
 	_ = json.Unmarshal(snapshot.Thread.ProviderAccountID, &execution.providerAccountID)
 	service.live[id] = execution
 	service.navigationCompletions.Delete(id)

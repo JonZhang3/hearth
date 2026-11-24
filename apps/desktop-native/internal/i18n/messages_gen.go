@@ -496,11 +496,11 @@ func (t Translator) ChatFailureArchived() string {
 func (t Translator) ChatFailureReply() string {
 	return catalog.Format(t.Locale, "chat.failure.reply", map[string]any{})
 }
-func (t Translator) ChatFailureRestored() string {
-	return catalog.Format(t.Locale, "chat.failure.restored", map[string]any{})
+func (t Translator) ChatFailureUnsent() string {
+	return catalog.Format(t.Locale, "chat.failure.unsent", map[string]any{})
 }
-func (t Translator) ChatFailureSend() string {
-	return catalog.Format(t.Locale, "chat.failure.send", map[string]any{})
+func (t Translator) ChatFailureUnsentMark() string {
+	return catalog.Format(t.Locale, "chat.failure.unsentMark", map[string]any{})
 }
 func (t Translator) ChatFullAccess() string {
 	return catalog.Format(t.Locale, "chat.fullAccess", map[string]any{})
@@ -6453,6 +6453,27 @@ func (t Translator) UserErrorsCancelled() string {
 }
 func (t Translator) UserErrorsChat() string {
 	return catalog.Format(t.Locale, "userErrors.chat", map[string]any{})
+}
+func (t Translator) UserErrorsChatMcp() string {
+	return catalog.Format(t.Locale, "userErrors.chatMcp", map[string]any{})
+}
+func (t Translator) UserErrorsChatModelUnavailable() string {
+	return catalog.Format(t.Locale, "userErrors.chatModelUnavailable", map[string]any{})
+}
+func (t Translator) UserErrorsChatProviderLaunch() string {
+	return catalog.Format(t.Locale, "userErrors.chatProviderLaunch", map[string]any{})
+}
+func (t Translator) UserErrorsChatSend() string {
+	return catalog.Format(t.Locale, "userErrors.chatSend", map[string]any{})
+}
+func (t Translator) UserErrorsChatSessionArchived() string {
+	return catalog.Format(t.Locale, "userErrors.chatSessionArchived", map[string]any{})
+}
+func (t Translator) UserErrorsChatSessionMissing() string {
+	return catalog.Format(t.Locale, "userErrors.chatSessionMissing", map[string]any{})
+}
+func (t Translator) UserErrorsChatSessionOccupied() string {
+	return catalog.Format(t.Locale, "userErrors.chatSessionOccupied", map[string]any{})
 }
 func (t Translator) UserErrorsCopy() string {
 	return catalog.Format(t.Locale, "userErrors.copy", map[string]any{})

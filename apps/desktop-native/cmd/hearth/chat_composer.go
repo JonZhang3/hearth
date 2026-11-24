@@ -9,6 +9,7 @@ import (
 	"time"
 
 	u "github.com/JonZhang3/hearth/apps/desktop-native/internal/ui"
+	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/JonZhang3/hearth/internal/core"
 	"github.com/egoist/mygo"
 	n "github.com/egoist/mygo/ui"
@@ -233,7 +234,9 @@ func (d *desktop) chatComposer(ctx *n.Context, view *chatView, interactive, focu
 
 func composerSubmitBlocked(view *chatView) bool {
 	thread := view.snapshot.Thread
-	return view.sessionAccessPending || view.sessionAccess == "occupied" || view.sessionAccess == "account_missing" || view.composerMenu.importing || view.sending || view.queueBusy || view.movingWorkspace || (view.configuration.busy && (view.configuration.saved == nil || view.configuration.inFlight != view.configuration.desired)) ||
+	// A background re-check of a known-available session keeps the composer
+	// usable; the Runtime still rejects a send into an occupied session.
+	return view.sessionAccessPending && view.sessionAccess == "" || view.sessionAccess == "occupied" || view.sessionAccess == "account_missing" || view.composerMenu.importing || view.sending || view.queueBusy || view.movingWorkspace || (view.configuration.busy && (view.configuration.saved == nil || view.configuration.inFlight != view.configuration.desired)) ||
 		view.messageEdit.draft.MessageID != "" || thread.BranchOperationID != "" ||
 		thread.ComposerBlock != "" || thread.ArchivedAt != nil ||
 		thread.ProviderInstanceID == nil || thread.ModelID == nil || composerCompacting(view)
@@ -270,6 +273,24 @@ func (d *desktop) scheduleChatComposerSave(view *chatView) {
 		view.saveTimer.Stop()
 	}
 	view.saveTimer = time.AfterFunc(180*time.Millisecond, func() { mygo.RunOnMain(func() { d.flushChat(view) }) })
+	d.prewarmChat(view)
+}
+
+// prewarmChat asks the Runtime to start this Chat's Provider while the user is
+// typing, so the send skips the launch. The Runtime decides whether there is
+// room. Asking again well within the Runtime's one-minute warm-up keeps a
+// long draft covered without a request per keystroke.
+func (d *desktop) prewarmChat(view *chatView) {
+	s := view.snapshot
+	if d.client == nil || s == nil || s.Execution != "" || s.Thread.Status == "running" || strings.TrimSpace(view.input) == "" ||
+		time.Since(view.prewarmedAt) < 20*time.Second {
+		return
+	}
+	view.prewarmedAt = time.Now()
+	id := s.Thread.ID
+	go func() {
+		_ = d.client.Request(context.Background(), c.ChatProviderPrewarmMethod, map[string]string{"threadId": id}, nil)
+	}()
 }
 
 func (d *desktop) stopChatFromComposer(view *chatView) {

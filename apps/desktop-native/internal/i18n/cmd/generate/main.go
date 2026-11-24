@@ -64,16 +64,30 @@ var providerUsageNotStartedCopy = map[string]struct{ full, short string }{
 	"ja":    {"最初のメッセージで計測開始", "未開始"},
 }
 
+// chatSendFailureCopy explains a Chat turn that could not start. The Composer
+// gets the message back, so the copy names only what went wrong.
+var chatSendFailureCopy = map[string]map[string]string{
+	"chat.failure.unsent":             {"en": "Message not sent", "zh-CN": "消息未发送", "zh-TW": "訊息未傳送", "zh-HK": "訊息未傳送", "ja": "メッセージを送信できませんでした"},
+	"chat.failure.unsentMark":         {"en": "Not sent", "zh-CN": "未发送", "zh-TW": "未傳送", "zh-HK": "未傳送", "ja": "未送信"},
+	"userErrors.chatSend":             {"en": "The reply could not start. Please try again.", "zh-CN": "未能开始回复，请稍后重试。", "zh-TW": "未能開始回覆，請稍後重試。", "zh-HK": "未能開始回覆，請稍後重試。", "ja": "応答を開始できませんでした。もう一度お試しください。"},
+	"userErrors.chatSessionOccupied":  {"en": "This conversation is in use in another app.", "zh-CN": "该会话正在其他应用中使用。", "zh-TW": "此對話正在其他應用程式中使用。", "zh-HK": "此對話正在其他應用程式中使用。", "ja": "この会話は別のアプリで使用中です。"},
+	"userErrors.chatSessionArchived":  {"en": "Another app archived this conversation.", "zh-CN": "该会话已在其他应用中归档。", "zh-TW": "此對話已在其他應用程式中封存。", "zh-HK": "此對話已在其他應用程式中封存。", "ja": "この会話は別のアプリでアーカイブされました。"},
+	"userErrors.chatSessionMissing":   {"en": "Another app deleted this conversation.", "zh-CN": "该会话已在其他应用中删除。", "zh-TW": "此對話已在其他應用程式中刪除。", "zh-HK": "此對話已在其他應用程式中刪除。", "ja": "この会話は別のアプリで削除されました。"},
+	"userErrors.chatModelUnavailable": {"en": "The selected model is unavailable. Choose another model.", "zh-CN": "所选模型暂不可用，请换一个模型。", "zh-TW": "所選模型暫不可用，請改用其他模型。", "zh-HK": "所選模型暫不可用，請改用其他模型。", "ja": "選択したモデルは利用できません。別のモデルを選んでください。"},
+	"userErrors.chatProviderLaunch":   {"en": "The agent could not start. Check its installation in Settings.", "zh-CN": "智能体未能启动，请在设置中检查安装。", "zh-TW": "智能體未能啟動，請在設定中檢查安裝。", "zh-HK": "智能體未能啟動，請在設定中檢查安裝。", "ja": "エージェントを起動できませんでした。設定でインストールを確認してください。"},
+	"userErrors.chatMcp":              {"en": "An MCP server is misconfigured. Check MCP servers in Settings.", "zh-CN": "MCP 配置有误，请在设置中检查 MCP 服务器。", "zh-TW": "MCP 設定有誤，請在設定中檢查 MCP 伺服器。", "zh-HK": "MCP 設定有誤，請在設定中檢查 MCP 伺服器。", "ja": "MCP の設定に問題があります。設定で MCP サーバーを確認してください。"},
+}
+
 var pauseQueueCopy = map[string]string{
 	"en": "Pause queue", "zh-CN": "暂停队列", "zh-HK": "暫停佇列", "zh-TW": "暫停佇列", "ja": "キューを一時停止",
 }
 
-var chatFailureCopy = map[string]struct{ send, interrupted, archived, restored string }{
-	"en":    {"Message could not be sent", "Reply interrupted", "Session archived", "Message restored to the composer"},
-	"zh-CN": {"发送失败", "回复中断", "会话已归档", "消息已恢复到输入框"},
-	"zh-TW": {"傳送失敗", "回覆中斷", "工作階段已封存", "訊息已恢復至輸入框"},
-	"zh-HK": {"傳送失敗", "回覆中斷", "工作階段已封存", "訊息已還原至輸入框"},
-	"ja":    {"送信できませんでした", "応答が中断されました", "セッションはアーカイブ済みです", "メッセージを入力欄に戻しました"},
+var chatFailureCopy = map[string]struct{ interrupted, archived string }{
+	"en":    {"Reply interrupted", "Session archived"},
+	"zh-CN": {"回复中断", "会话已归档"},
+	"zh-TW": {"回覆中斷", "工作階段已封存"},
+	"zh-HK": {"回覆中斷", "工作階段已封存"},
+	"ja":    {"応答が中断されました", "セッションはアーカイブ済みです"},
 }
 
 // Another client of the same Provider can archive or delete a Chat's native
@@ -222,10 +236,11 @@ func main() {
 		accountCopy := providerAccountCopy[locale]
 		native["settings.providerAccounts.unnamed"], native["settings.providerAccounts.thisAccount"] = accountCopy.unnamed, accountCopy.this
 		failure := chatFailureCopy[locale]
-		native["chat.failure.send"] = failure.send
 		native["chat.failure.reply"] = failure.interrupted
 		native["chat.failure.archived"] = failure.archived
-		native["chat.failure.restored"] = failure.restored
+		for key, copy := range chatSendFailureCopy {
+			native[key] = copy[locale]
+		}
 		session := providerSessionCopy[locale]
 		native["chatResponse.providerArchivedTitle"] = session.archivedTitle
 		native["chatResponse.providerArchivedDescription"] = session.archivedDescription

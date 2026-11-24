@@ -196,6 +196,52 @@ func TestChatHistoryPreservesReadingAcrossRollingSnapshots(t *testing.T) {
 	}
 }
 
+// A sent message shows as soon as the Runtime persists it, before the Provider
+// starts the turn. If the Provider never starts it, the message goes back to the
+// Composer and the timeline keeps neither the message nor an error row; only a
+// failure that is still deciding stays hidden, so it never flashes in.
+func TestSentMessageShowsBeforeTurnStartsAndLeavesNoTraceWhenRestored(t *testing.T) {
+	before := &c.ChatThreadSnapshot{Thread: c.ChatThread{Status: "idle"}}
+	visible := func(view *chatView, id string) (message, failure bool) {
+		for _, row := range view.timelineProjection().rows {
+			for _, member := range append([]chatTurnRow{row}, row.members...) {
+				if entry := member.entry; entry != nil && entry.message != nil && entry.message.ID == id {
+					message = true
+				} else if entry != nil && entry.activity != nil && entry.activity.EventType == "turn.failed" {
+					failure = true
+				}
+			}
+		}
+		return
+	}
+	sent := c.ChatMessage{ID: "sent", LogicalTurnID: "turn", Role: "user", Source: "user", Status: "pending", Content: "question", Ordinal: 1}
+	persisted := &c.ChatThreadSnapshot{Thread: c.ChatThread{Status: "running"}, Messages: []c.ChatMessage{sent}}
+	view := &chatView{snapshot: persisted, beforeSend: before, pendingSendID: sent.ID}
+	view.settleSendTimeline(persisted)
+	if shown, _ := visible(view, sent.ID); !shown || view.sendAnchor != sent.ID {
+		t.Fatal("a persisted message waited for the Provider before appearing")
+	}
+
+	failedMessage := sent
+	failedMessage.Status = "failed"
+	failure := c.ChatActivity{ID: "failure", LogicalTurnID: "turn", Kind: "error", EventType: "turn.failed", Status: "failed", Ordinal: 2}
+	submission := c.ChatComposerSubmission{MessageID: sent.ID, Status: "failed", Recovery: "pending"}
+	deciding := &c.ChatThreadSnapshot{Thread: c.ChatThread{Status: "failed", ComposerSubmissions: []c.ChatComposerSubmission{submission}}, Messages: []c.ChatMessage{failedMessage}, Activities: []c.ChatActivity{failure}}
+	fresh := &chatView{snapshot: deciding, beforeSend: before, pendingSendID: sent.ID}
+	fresh.settleSendTimeline(deciding)
+	if shown, failed := visible(fresh, sent.ID); shown || failed {
+		t.Fatal("a send that failed before appearing flashed into the timeline while it returns to the Composer")
+	}
+
+	submission.Recovery = "restored"
+	restored := &c.ChatThreadSnapshot{Thread: c.ChatThread{Status: "failed", ComposerSubmissions: []c.ChatComposerSubmission{submission}, FailedComposerMessageIDs: []string{sent.ID}}, Messages: []c.ChatMessage{failedMessage}, Activities: []c.ChatActivity{failure}}
+	view.snapshot = restored
+	view.settleSendTimeline(restored)
+	if shown, failed := visible(view, sent.ID); shown || failed {
+		t.Fatal("a message returned to the Composer left a row or an error in the timeline")
+	}
+}
+
 // A provider-confirmed send appears exactly once, and changing versions must drop
 // earlier-page replies and their copy actions together.
 func TestTimelineKeepsPendingMessageAndHistoryOwnership(t *testing.T) {

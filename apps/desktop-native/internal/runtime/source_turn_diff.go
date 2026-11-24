@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -170,6 +171,26 @@ type sourceTurnBaseline struct {
 	dirty      map[string]sourceSnapshot
 }
 
+// sourceStatusPaths lists every current and previous path in porcelain v1 -z
+// status output.
+func sourceStatusPaths(out string) []string {
+	var paths []string
+	fields := strings.Split(out, "\x00")
+	for i := 0; i < len(fields); i++ {
+		row := fields[i]
+		if len(row) < 4 {
+			continue
+		}
+		xy := row[:2]
+		paths = append(paths, row[3:])
+		if strings.ContainsAny(xy, "RC") && i+1 < len(fields) {
+			i++
+			paths = append(paths, fields[i])
+		}
+	}
+	return paths
+}
+
 // captureSourceTurnBaseline samples only the state visible before this turn is
 // dispatched. Clean files use the pinned commit; dirty pre-images are copied.
 func captureSourceTurnBaseline(ctx context.Context, path string) *sourceTurnBaseline {
@@ -180,35 +201,40 @@ func captureSourceTurnBaseline(ctx context.Context, path string) *sourceTurnBase
 		return nil
 	}
 	defer func() { _ = root.Close() }()
-	prefix, err := sourceGit(ctx, path, "rev-parse", "--show-prefix")
-	if err != nil || strings.TrimSpace(prefix) != "" {
-		return nil
-	}
-	status, err := readSourceStatus(ctx, path)
-	if err != nil {
+	// The baseline needs only HEAD and the changed paths. Read them together
+	// rather than the full status, which also asks for branch, upstream,
+	// operation and line counts in sequence.
+	var prefix, status, head string
+	var prefixErr, statusErr, headErr error
+	var wait sync.WaitGroup
+	wait.Go(func() { prefix, prefixErr = sourceGit(ctx, path, "rev-parse", "--show-prefix") })
+	wait.Go(func() {
+		status, statusErr = sourceGit(ctx, path, "--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all")
+	})
+	wait.Go(func() { head, headErr = sourceGit(ctx, path, "rev-parse", "--verify", "HEAD") })
+	wait.Wait()
+	if prefixErr != nil || strings.TrimSpace(prefix) != "" || statusErr != nil {
 		return nil
 	}
 	baseline := &sourceTurnBaseline{root: path, dirty: map[string]sourceSnapshot{}}
-	if status.Head != nil {
-		baseline.head = *status.Head
+	if headErr == nil {
+		baseline.head = strings.TrimSpace(head)
 	}
 	left := 1200000
-	for _, entry := range status.Entries {
-		for _, name := range []string{entry.Path, entry.PreviousPath} {
-			if !sourcePath(name) {
-				continue
-			}
-			if _, known := baseline.dirty[name]; known {
-				continue
-			}
-			baseline.dirty[name] = sourceSnapshot{tooLarge: true}
-			if ctx.Err() != nil || left <= 0 {
-				continue
-			}
-			if f, err := sourceWorking(root, name); err == nil && !f.tooLarge && len(f.data) <= left {
-				baseline.dirty[name] = f
-				left -= len(f.data)
-			}
+	for _, name := range sourceStatusPaths(status) {
+		if !sourcePath(name) {
+			continue
+		}
+		if _, known := baseline.dirty[name]; known {
+			continue
+		}
+		baseline.dirty[name] = sourceSnapshot{tooLarge: true}
+		if ctx.Err() != nil || left <= 0 {
+			continue
+		}
+		if f, err := sourceWorking(root, name); err == nil && !f.tooLarge && len(f.data) <= left {
+			baseline.dirty[name] = f
+			left -= len(f.data)
 		}
 	}
 	return baseline

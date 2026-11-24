@@ -1,7 +1,6 @@
 package main
 
 import (
-	"math"
 	"time"
 
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/icons"
@@ -9,9 +8,8 @@ import (
 	n "github.com/egoist/mygo/ui"
 )
 
-// The routine status paths and timings follow @animateicons/react.
+// The working status path and timing follow @animateicons/react.
 // See apps/desktop-native/third-party/animateicons-LICENSE.txt.
-var sidebarLoadingIcon = n.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18.001 20C16.3295 21.2558 14.2516 22 12 22C6.47715 22 2 17.5228 2 12C2 6.47715 6.47715 2 12 2C17.5228 2 22 6.47715 22 12C22 12.8634 21.8906 13.7011 21.6849 14.5003C21.4617 15.3673 20.5145 15.77 19.6699 15.4728C18.9519 15.2201 18.6221 14.3997 18.802 13.66C18.9314 13.1279 19 12.572 19 12C19 8.13401 15.866 5 12 5C8.13401 5 5 8.13401 5 12C5 15.866 8.13401 19 12 19C13.3197 19 14.554 18.6348 15.6076 18"/></svg>`))
 
 func (d *desktop) sidebarVisibleActivity(item c.WorkspaceAgentSummary) string {
 	if item.Activity == "done" && (item.CompletionID == nil || d.sidebarChats.receipts[item.Key()] == *item.CompletionID) {
@@ -55,16 +53,11 @@ func (d *desktop) sidebarAgentActivity(ctx *n.Context, activity string, showLabe
 func sidebarRoutineActivity(ctx *n.Context, activity string, color n.Color) {
 	reduced := ctx.Preferences().ReduceMotion
 	if activity == "connecting" {
-		icon := n.Icon(ctx, sidebarLoadingIcon).Size(14, 14).AccessHidden(true)
-		start := n.Local(icon, "status-motion", func() time.Time { return ctx.Now() })
-		if !reduced {
-			elapsed := ctx.Now().Sub(*start)
-			spin := float32(elapsed%time.Second) / float32(time.Second)
-			pulse := float32(elapsed%(600*time.Millisecond)) / float32(600*time.Millisecond)
-			scale := 1 + .1*n.CubicBezier(.42, 0, .58, 1)(1-2*float32(math.Abs(float64(pulse-.5))))
-			icon.Rotate(360*spin).Scale(scale, scale)
-			ctx.AnimationFrame()
-		}
+		// Match the Chat tab's connecting ring so both surfaces read as one state.
+		ring := n.Box(ctx).Size(14, 14).AccessHidden(true)
+		state := n.Local(ring, "ring", func() agentRingState { return agentRingState{} })
+		state.set(activity, ctx.Now(), reduced)
+		ring.Draw(func(painter *n.Painter, rect n.Rect) { state.paint(painter, rect, color, reduced) })
 		return
 	}
 	icon := n.Box(ctx).Size(14, 14).AccessHidden(true)

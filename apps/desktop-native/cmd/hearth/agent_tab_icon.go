@@ -112,7 +112,9 @@ type ringPoint struct{ x, y, dx, dy float64 }
 
 // ringPath ports the source's 72 cubic segments and travelling harmonics.
 // Its measured arc length supplies SVG pathLength=100 semantics to native dashes.
+// The geometry is authored on a 24-point box and scaled to rect.
 func (s *agentRingState) ringPath(rect n.Rect) (n.Path, float64) {
+	scale := float64(rect.W) / 24
 	const tau = 2 * math.Pi
 	start := math.Mod(math.Mod(-s.values[5], 100)+100, 100)
 	radiusAt := func(angle float64) float64 {
@@ -129,7 +131,8 @@ func (s *agentRingState) ringPath(rect n.Rect) (n.Path, float64) {
 	point := func(angle float64) ringPoint {
 		radius := radiusAt(angle)
 		slope := (radiusAt(angle+.001) - radiusAt(angle-.001)) / .002
-		return ringPoint{12 + radius*math.Cos(angle), 12 + radius*math.Sin(angle), slope*math.Cos(angle) - radius*math.Sin(angle), slope*math.Sin(angle) + radius*math.Cos(angle)}
+		radius, slope = radius*scale, slope*scale
+		return ringPoint{12*scale + radius*math.Cos(angle), 12*scale + radius*math.Sin(angle), slope*math.Cos(angle) - radius*math.Sin(angle), slope*math.Sin(angle) + radius*math.Cos(angle)}
 	}
 	var path n.Path
 	previous := point(-math.Pi / 2)
@@ -156,6 +159,23 @@ func (s *agentRingState) ringPath(rect n.Rect) (n.Path, float64) {
 	}
 	path.Close().Cap(n.RoundCap).Dash(float32(s.values[5]*length/100), float32(s.values[3]*length/100), float32(s.values[4]*length/100))
 	return path, length
+}
+
+// paint advances and strokes the ring inside rect, requesting another frame
+// while it moves. The stroke stays 1.5 points at every size.
+func (s *agentRingState) paint(painter *n.Painter, rect n.Rect, color n.Color, reduced bool) {
+	moving := s.tick(painter.Now(), reduced)
+	path, _ := s.ringPath(rect)
+	if s.values[2] > .01 && s.values[4] > .5 {
+		start := math.Mod(math.Mod(-s.values[5], 100)+100, 100)
+		tail := color.Alpha(float32(color.A) / 255 * float32(1-.7*s.values[2]))
+		painter.StrokePathConicGradient(&path, 1.5, n.ConicGradient{Angle: float32(start * 3.6), Stops: []n.GradientStop{{Color: tail, At: 0}, {Color: color, At: float32(s.values[3] / 100)}, {Color: color, At: float32((s.values[3]*3.6 + 12) / 360)}, {Color: tail, At: float32((s.values[3]*3.6 + 14) / 360)}}})
+	} else {
+		painter.StrokePath(&path, 1.5, color)
+	}
+	if moving {
+		painter.AnimationFrame()
+	}
 }
 
 func (d *desktop) chatTabStatusIcon(ctx *n.Context, tab *c.ChatTab) {
@@ -196,18 +216,7 @@ func (d *desktop) agentStatusIcon(ctx *n.Context, activity, kind, fallback strin
 		})
 		if activity != "idle" {
 			n.Box(ctx).Absolute().Left(-2).Top(-2).Size(24, 24).PassThrough().AccessHidden(true).Draw(func(painter *n.Painter, rect n.Rect) {
-				moving := state.tick(painter.Now(), reduced)
-				path, _ := state.ringPath(rect)
-				if state.values[2] > .01 && state.values[4] > .5 {
-					start := math.Mod(math.Mod(-state.values[5], 100)+100, 100)
-					tail := color.Alpha(float32(color.A) / 255 * float32(1-.7*state.values[2]))
-					painter.StrokePathConicGradient(&path, 1.5, n.ConicGradient{Angle: float32(start * 3.6), Stops: []n.GradientStop{{Color: tail, At: 0}, {Color: color, At: float32(state.values[3] / 100)}, {Color: color, At: float32((state.values[3]*3.6 + 12) / 360)}, {Color: tail, At: float32((state.values[3]*3.6 + 14) / 360)}}})
-				} else {
-					painter.StrokePath(&path, 1.5, color)
-				}
-				if moving {
-					painter.AnimationFrame()
-				}
+				state.paint(painter, rect, color, reduced)
 			})
 		}
 	})

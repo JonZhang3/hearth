@@ -28,6 +28,10 @@ func (session *composerCodexSession) Close() {
 
 // Only the same local Codex execution context used for Chat can run these actions.
 func (service *ChatService) composerCodexClient(ctx context.Context, thread c.ChatThread, resume, managed bool) (*composerCodexSession, string, error) {
+	if resume {
+		// Another app-server is about to load this thread.
+		service.releaseIdleProvider(thread.ID)
+	}
 	notReady := func() (*composerCodexSession, string, error) {
 		return nil, "", sshPromptError("PROVIDER_NOT_READY", "The selected Chat provider is unavailable for this action.")
 	}
@@ -350,6 +354,8 @@ func (service *ChatService) startComposerCompaction(id string) (*c.ChatThreadSna
 }
 
 func (service *ChatService) runComposerCompaction(ctx context.Context, thread c.ChatThread, execution *chatExecution) error {
+	// Compaction resumes the session in a process of its own.
+	service.releaseIdleProvider(thread.ID)
 	if service.registry == nil || thread.ProviderInstanceID == nil {
 		return errors.New("Chat provider unavailable")
 	}

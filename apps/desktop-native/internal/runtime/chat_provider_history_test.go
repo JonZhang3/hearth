@@ -834,6 +834,91 @@ print(json.dumps({'type':'result','subtype':'success'}),flush=True)
 	}
 }
 
+// A kept Claude process serves the Chat's next turn without relaunching, and
+// a model chosen between turns reaches that process before the prompt does;
+// otherwise the reply would come from the previous model. A command added
+// after the process started must not be rejected as unavailable.
+func TestClaudeNextTurnReusesProcessWithSelectedModel(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix protocol fixture")
+	}
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("Python fixture unavailable")
+	}
+	root := t.TempDir()
+	fixture, launches, models, commands := filepath.Join(root, "fixture"), filepath.Join(root, "launches"), filepath.Join(root, "models"), filepath.Join(root, "commands")
+	if err := os.WriteFile(commands, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	script := "#!" + python + "\n" + `import json, sys, os
+open(os.environ['LAUNCHES'], 'a').write('launch\n')
+args = sys.argv[1:]
+model = args[args.index('--model')+1]
+for line in sys.stdin:
+    event = json.loads(line)
+    if event['type'] == 'control_request':
+        request = event['request']
+        if request['subtype'] == 'set_model':
+            model = request['model']
+        commands = [{'name': name} for name in open(os.environ['COMMANDS']).read().split()]
+        print(json.dumps({'type':'control_response','response':{'request_id':event['request_id'],'subtype':'success','response':{'commands':commands}}}),flush=True)
+    elif event['type'] == 'user':
+        open(os.environ['MODELS'], 'a').write(model + '\n')
+        print(json.dumps({'type':'system','subtype':'init','session_id':'session'}),flush=True)
+        print(json.dumps({'type':'assistant','uuid':'reply','message':{'id':'reply','content':[]}}),flush=True)
+        print(json.dumps({'type':'result','subtype':'success'}),flush=True)
+`
+	if err := os.WriteFile(fixture, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	claudeDir := filepath.Join(root, "claude")
+	if err := os.MkdirAll(filepath.Join(claudeDir, "projects", "workspace"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(claudeDir, "projects", "workspace", "session.jsonl"), []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	db, _ := sqliteFixture(t)
+	seedSQLiteWorkspaces(t, db, "ws")
+	bus, _ := NewRuntimeEventBus("fixture")
+	service := &ChatService{storage: db, events: bus, resources: NewWorkspaceResources()}
+	t.Cleanup(service.providerProcesses.closeAll)
+	seedSQLiteThread(t, db, "ws", "chat", map[string]any{"status": "idle"})
+	turn := func(id, resume, model, command string) {
+		if err := db.mutateChat("chat", func(thread *c.ChatThread, _ *chatWrite) error {
+			thread.Status, thread.ActiveTurnID = "running", &id
+			thread.LatestTurn = &c.ChatLatestTurn{TurnID: id, State: "running"}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		env := map[string]string{"PATH": os.Getenv("PATH"), "CLAUDE_CONFIG_DIR": claudeDir, "LAUNCHES": launches, "MODELS": models, "COMMANDS": commands}
+		p := chatProviderTurn{command: command, service: service, execution: &chatExecution{logicalTurn: id, input: c.ChatSendInput{ThreadID: "chat", MessageID: "user-" + id, Content: "hello"}}, thread: c.ChatThread{ID: "chat", RuntimeMode: "claude-default"}, nativeID: "chat", config: c.ProviderInstanceConfig{Kind: "claude", InstanceID: "claude", BinaryPath: fixture}, workspace: root, env: env, selection: &c.ModelSelection{Model: model}, input: []codex.TurnInput{{Type: "text", Text: "hello"}}, resume: resume, replies: map[string]chatProviderReply{}, requestIDs: map[string]string{}}
+		if err := p.runClaude(t.Context()); err != nil && !errors.Is(err, errChatTurnComplete) {
+			t.Fatal(err)
+		}
+	}
+	turn("first", "", "fixture-1", "")
+	turn("second", "session", "fixture-2", "")
+	started, _ := os.ReadFile(launches)
+	used, _ := os.ReadFile(models)
+	if got := strings.Count(string(started), "launch"); got != 1 {
+		t.Fatalf("Claude launched %d times for two consecutive turns", got)
+	}
+	if string(used) != "fixture-1\nfixture-2\n" {
+		t.Fatalf("turns ran on models %q", used)
+	}
+	// A command the kept process has not seen: a fresh launch reads it.
+	if err := os.WriteFile(commands, []byte("fix"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	turn("third", "session", "fixture-2", "fix")
+	if started, _ := os.ReadFile(launches); strings.Count(string(started), "launch") != 2 {
+		t.Fatal("a command added after launch did not relaunch Claude")
+	}
+}
+
 // An unrelated session's compaction event must not settle this Chat's activity.
 func TestOpenCodeComposerCompactionRequiresOwnedCompletion(t *testing.T) {
 	if os.Getenv("HEARTH_RUN_NATIVE_RUNTIME_TESTS") != "1" {

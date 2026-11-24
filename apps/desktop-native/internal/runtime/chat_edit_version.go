@@ -133,6 +133,7 @@ func (service *ChatService) lockChatVersion(ctx context.Context, threadID string
 }
 
 func (service *ChatService) branchEditedMessage(ctx context.Context, input chatEditVersionInput) (*c.ChatTabCreateResult, error) {
+	service.releaseIdleProvider(input.ThreadID)
 	operation, uuidErr := uuid.Parse(input.OperationID)
 	if uuidErr != nil || operation.String() != input.OperationID || input.TabID == "" || input.OperationID == input.ThreadID {
 		return nil, errors.New("invalid Chat edit operation")

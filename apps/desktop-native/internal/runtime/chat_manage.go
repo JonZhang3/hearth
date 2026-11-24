@@ -33,6 +33,9 @@ func (s *ChatService) manage(ctx context.Context, input c.ChatManageInput, archi
 	if input.Action == "rename" && (title == "" || len(utf16.Encode([]rune(title))) > 160) {
 		return nil, errors.New("invalid Chat title")
 	}
+	if input.Action == "archive" || input.Action == "remove" {
+		s.releaseIdleProvider(input.ThreadID)
+	}
 	s.mu.Lock()
 	if input.Action == "archive" || input.Action == "restore" {
 		if err := s.syncChatArchive(ctx, input.ThreadID, input.Action == "archive"); err != nil {
@@ -470,6 +473,7 @@ func codexThreadRequest(ctx context.Context, cfg c.ProviderInstanceConfig, cwd s
 // archived, leaving Hearth's own archive state unchanged. It is a no-op unless
 // the rollout is still archived.
 func (s *ChatService) unarchiveProviderSession(ctx context.Context, id string) (c.ChatSessionAccess, error) {
+	s.releaseIdleProvider(id)
 	// Check ownership under the Chat lock, then talk to Codex without it so a
 	// slow Provider launch does not stall every other Chat. A send in between is
 	// rejected by the archived-session check in runTurn.

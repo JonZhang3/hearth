@@ -14,9 +14,14 @@ import (
 	"reflect"
 	"runtime"
 	"slices"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
+	"github.com/JonZhang3/hearth/apps/desktop-native/internal/runtime/providers/codex"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/google/uuid"
 )
@@ -550,5 +555,261 @@ func TestOpenCodeRecoveredCommandAcknowledgesDispatch(t *testing.T) {
 	case <-e.started:
 	default:
 		t.Fatal("edit still waiting for an accepted command")
+	}
+}
+
+// TestCodexHolderProcess is the stand-in idle app-server, not a scenario: it
+// keeps the rollout open and waits on stdin like Codex between turns.
+func TestCodexHolderProcess(t *testing.T) {
+	path := os.Getenv("HEARTH_TEST_ROLLOUT")
+	if path == "" {
+		t.Skip("helper process only")
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		os.Exit(2)
+	}
+	_, _ = io.Copy(io.Discard, os.Stdin)
+	_ = file.Close()
+	os.Exit(0)
+}
+
+// startIdleCodexHolder starts a process named like Codex that keeps the rollout
+// open, as an idle app-server does between turns.
+func startIdleCodexHolder(t *testing.T, rollout string) *codex.Client {
+	t.Helper()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	holder := filepath.Join(dir, "codex-holder")
+	if err := os.Link(self, holder); err != nil {
+		t.Skipf("cannot name a stand-in Codex process: %v", err)
+	}
+	script := filepath.Join(dir, "codex")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\nexec \"$HEARTH_TEST_HOLDER\" -test.run='^TestCodexHolderProcess$'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	client, err := codex.Start(script, dir, append(os.Environ(), "HEARTH_TEST_ROLLOUT="+rollout, "HEARTH_TEST_HOLDER="+holder), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(client.Close)
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if out, _ := exec.Command("/usr/sbin/lsof", "-n", "-t", "--", rollout).Output(); strings.Contains(string(out), strconv.Itoa(client.PID())) {
+			return client
+		}
+	}
+	t.Fatal("stand-in Codex process never opened the rollout")
+	return nil
+}
+
+// An idle app-server this Runtime keeps for the next turn still holds the
+// rollout open. Reading that as another writer would lock the Composer of a
+// settled Chat; a Codex process this Runtime does not own still blocks it.
+func TestIdleCodexAppServerIsNotAnotherWriter(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("Codex rollout inspection uses the macOS lsof path")
+	}
+	rollout := filepath.Join(t.TempDir(), "rollout-2026-11-24T10-00-00-"+uuid.NewString()+".jsonl")
+	if err := os.WriteFile(rollout, []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	client := startIdleCodexHolder(t, rollout)
+	if status := inspectNativeCodexRollout(context.Background(), rollout); status != "occupied" {
+		t.Fatalf("another Codex process holding the rollout reported %s, want occupied", status)
+	}
+	process := newCodexProcess(client, mcpLaunch{})
+	t.Cleanup(process.close)
+	if status := inspectNativeCodexRollout(context.Background(), rollout); status != "available" {
+		t.Fatalf("this Runtime's idle app-server reported %s, want available", status)
+	}
+}
+
+// A kept app-server holds the thread as it last loaded it. Once another client
+// writes the rollout, or the launch inputs change, reusing it would continue
+// from stale history or with stale credentials and MCP servers, so the next
+// turn must launch fresh. An unchanged process is reused.
+func TestIdleCodexProcessIsReusedOnlyWhileUnchanged(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("the stand-in Codex process uses the macOS cat binary")
+	}
+	rollout := filepath.Join(t.TempDir(), "rollout-2026-11-24T10-00-00-"+uuid.NewString()+".jsonl")
+	if err := os.WriteFile(rollout, []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pool := &providerProcessPool{}
+	t.Cleanup(pool.closeAll)
+	entry := func(process *codexProcess) *pooledProcess {
+		return &pooledProcess{threadID: "chat", fingerprint: "launch", sessionFile: rollout, process: process}
+	}
+	keep := func() *codexProcess {
+		client := startIdleCodexHolder(t, rollout)
+		process := newCodexProcess(client, mcpLaunch{})
+		process.session, _ = codex.NewSession(client, "native")
+		pool.checkin(entry(process), providerKeepTTL)
+		return process
+	}
+
+	kept := keep()
+	if reused := pool.checkout(context.Background(), "chat", "launch"); reused != kept {
+		t.Fatal("an unchanged idle app-server was not reused")
+	}
+	pool.checkin(entry(kept), providerKeepTTL)
+
+	if pool.checkout(context.Background(), "chat", "other launch") != nil {
+		t.Fatal("an app-server launched with different inputs was reused")
+	}
+	if ownProviderPID(kept.client.PID()) {
+		t.Fatal("a retired app-server still counts as this Runtime's own")
+	}
+
+	kept = keep()
+	file, err := os.OpenFile(rollout, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = file.WriteString("{\"type\":\"external\"}\n")
+	_ = file.Close()
+	if pool.checkout(context.Background(), "chat", "launch") != nil {
+		t.Fatal("an app-server was reused after another client wrote its rollout")
+	}
+	select {
+	case <-kept.client.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("the stale app-server kept running")
+	}
+}
+
+// A send that arrives while its Chat's process is still warming up must take
+// that process. Launching a second one would load the same thread twice, and
+// the Provider rejects the second writer, failing the send. Under memory
+// pressure nothing is warmed or kept, so idle processes never compete with
+// the user's own work.
+func TestWarmUpServesTheSendAndYieldsToMemoryPressure(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("the stand-in Codex process uses the macOS lsof path")
+	}
+	rollout := filepath.Join(t.TempDir(), "rollout-2026-11-24T10-00-00-"+uuid.NewString()+".jsonl")
+	if err := os.WriteFile(rollout, []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var pressure atomic.Bool
+	pool := &providerProcessPool{pressure: pressure.Load}
+	t.Cleanup(pool.closeAll)
+
+	release, ok := pool.reserveWarm("chat")
+	if !ok {
+		t.Fatal("an idle pool refused a warm-up")
+	}
+	if _, again := pool.reserveWarm("chat"); again {
+		t.Fatal("a second warm-up started for the same Chat")
+	}
+	warmed := newCodexProcess(startIdleCodexHolder(t, rollout), mcpLaunch{})
+	go func() {
+		time.Sleep(200 * time.Millisecond)
+		pool.checkin(&pooledProcess{threadID: "chat", fingerprint: "launch", sessionFile: rollout, process: warmed}, providerWarmTTL)
+		release()
+	}()
+	if got := pool.checkout(context.Background(), "chat", "launch"); got != warmed {
+		t.Fatal("a send during warm-up did not take the warmed process")
+	}
+
+	pressure.Store(true)
+	if _, ok := pool.reserveWarm("other"); ok {
+		t.Fatal("a warm-up started under memory pressure")
+	}
+	pool.checkin(&pooledProcess{threadID: "chat", fingerprint: "launch", sessionFile: rollout, process: warmed}, providerKeepTTL)
+	select {
+	case <-warmed.client.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("a process was kept idle under memory pressure")
+	}
+}
+
+// A send waiting for its Chat's warm-up must still yield to a stop, rather
+// than hold the turn until the warm-up ends. A draft still being written keeps
+// its warm process, so a long message does not lose it before the send.
+func TestWarmUpWaitYieldsToStopAndDraftKeepsItWarm(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("the stand-in Codex process uses the macOS lsof path")
+	}
+	pool := &providerProcessPool{}
+	t.Cleanup(pool.closeAll)
+	release, ok := pool.reserveWarm("chat")
+	if !ok {
+		t.Fatal("an idle pool refused a warm-up")
+	}
+	defer release()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	started := time.Now()
+	if pool.checkout(ctx, "chat", "launch") != nil || time.Since(started) > time.Second {
+		t.Fatalf("a stopped send waited %v for a warm-up", time.Since(started))
+	}
+
+	rollout := filepath.Join(t.TempDir(), "rollout-2026-11-24T10-00-00-"+uuid.NewString()+".jsonl")
+	if err := os.WriteFile(rollout, []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	warm := newCodexProcess(startIdleCodexHolder(t, rollout), mcpLaunch{})
+	pool.checkin(&pooledProcess{threadID: "draft", fingerprint: "launch", process: warm}, 200*time.Millisecond)
+	pool.touch("draft", 5*time.Second)
+	time.Sleep(500 * time.Millisecond)
+	if pool.checkout(context.Background(), "draft", "launch") != warm {
+		t.Fatal("a warm process expired while its draft was still being written")
+	}
+}
+
+// After a crash, a server noted as kept is ended only when it is provably the
+// same process and orphaned. A PID now naming another process, or a server a
+// running Runtime still owns, must never be signalled.
+func TestKeptServerReaperOnlyEndsOrphanedServers(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("process start times are read on macOS")
+	}
+	dir := t.TempDir()
+	previous := keptServerDir
+	keptServerDir = func() string { return dir }
+	t.Cleanup(func() { keptServerDir = previous })
+	child := exec.Command("/bin/sleep", "30")
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = child.Process.Kill(); _ = child.Wait() })
+	pid := child.Process.Pid
+
+	// Owned by a running Runtime (this test): noted, but not orphaned.
+	recordKeptServer(pid)
+	ReapKeptServers()
+	if err := child.Process.Signal(syscall.Signal(0)); err != nil {
+		t.Fatal("a server a running Runtime owns was ended")
+	}
+	// A note whose start time does not match: the PID names another process.
+	if err := os.WriteFile(filepath.Join(dir, strconv.Itoa(pid)), []byte("1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ReapKeptServers()
+	if err := child.Process.Signal(syscall.Signal(0)); err != nil {
+		t.Fatal("a reused PID was ended")
+	}
+	if _, err := os.Stat(filepath.Join(dir, strconv.Itoa(pid))); !os.IsNotExist(err) {
+		t.Fatal("a stale note was kept")
+	}
+
+	// A server whose Runtime is gone: adopted by init and still running.
+	out, err := exec.Command("/bin/sh", "-c", "/bin/sleep 30 >/dev/null 2>&1 & echo $!").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	orphan, _ := strconv.Atoi(strings.TrimSpace(string(out)))
+	t.Cleanup(func() { _ = syscall.Kill(orphan, syscall.SIGKILL) })
+	recordKeptServer(orphan)
+	ReapKeptServers()
+	for deadline := time.Now().Add(3 * time.Second); syscall.Kill(orphan, 0) == nil; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("a server left behind by a gone Runtime kept running")
+		}
 	}
 }
