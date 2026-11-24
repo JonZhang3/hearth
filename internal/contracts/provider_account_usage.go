@@ -9,6 +9,13 @@ type ProviderUsageWindow struct {
 	ResetsAt      *time.Time `json:"resetsAt"`
 }
 
+// ProviderUsageLowPercent is the used share at which a window counts as close
+// to its limit: the UI warns and the Runtime polls the account more often.
+const ProviderUsageLowPercent = 80
+
+// Low reports a window close enough to its limit to warn about.
+func (window ProviderUsageWindow) Low() bool { return window.UsedPercent > ProviderUsageLowPercent }
+
 type CodexResetCredit struct {
 	GrantedAt *time.Time `json:"grantedAt"`
 	ExpiresAt *time.Time `json:"expiresAt"`

@@ -1018,6 +1018,8 @@
   "providerUpdates.updateAll": "更新全部",
   "providerUpdates.updating": "正在更新 {name}",
   "providerUsage.account": "账户",
+  "providerUsage.notStarted": "发送首条消息后开始计时",
+  "providerUsage.notStartedShort": "未开始",
   "providerUsage.refreshAll": "刷新全部账户额度",
   "providerUsage.refreshFailed": "未能刷新账户用量。",
   "providerUsage.refreshProvider": "刷新 {provider} 额度",

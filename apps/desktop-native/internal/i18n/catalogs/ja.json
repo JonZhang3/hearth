@@ -1018,6 +1018,8 @@
   "providerUpdates.updateAll": "すべて更新",
   "providerUpdates.updating": "{name} を更新中",
   "providerUsage.account": "アカウント",
+  "providerUsage.notStarted": "最初のメッセージで計測開始",
+  "providerUsage.notStartedShort": "未開始",
   "providerUsage.refreshAll": "すべての使用量を更新",
   "providerUsage.refreshFailed": "アカウントの使用状況を更新できませんでした。",
   "providerUsage.refreshProvider": "{provider} の使用量を更新",

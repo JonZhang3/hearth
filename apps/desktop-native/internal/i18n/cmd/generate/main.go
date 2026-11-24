@@ -54,6 +54,16 @@ var providerAccountCopy = map[string]struct{ unnamed, this string }{
 	"ja":    {"アカウント {index}", "このアカウント"},
 }
 
+// providerUsageNotStartedCopy describes a Claude quota window that has not
+// started: its clock begins with the next message sent on that account.
+var providerUsageNotStartedCopy = map[string]struct{ full, short string }{
+	"en":    {"Starts with your first message", "not started"},
+	"zh-CN": {"发送首条消息后开始计时", "未开始"},
+	"zh-TW": {"傳送第一則訊息後開始計時", "未開始"},
+	"zh-HK": {"傳送第一則訊息後開始計時", "未開始"},
+	"ja":    {"最初のメッセージで計測開始", "未開始"},
+}
+
 var pauseQueueCopy = map[string]string{
 	"en": "Pause queue", "zh-CN": "暂停队列", "zh-HK": "暫停佇列", "zh-TW": "暫停佇列", "ja": "キューを一時停止",
 }
@@ -207,6 +217,8 @@ func main() {
 		native["chat.review.count"], native["chat.review.more"], native["chat.review.less"] = review[0], review[1], review[2]
 		native["chatResponse.denyNetwork"] = map[string]string{"en": "Deny network access", "zh-CN": "拒绝网络访问", "zh-HK": "拒絕網路存取", "zh-TW": "拒絕網路存取", "ja": "ネットワークアクセスを拒否"}[locale]
 		native["chatQueue.pause"] = pauseQueueCopy[locale]
+		notStarted := providerUsageNotStartedCopy[locale]
+		native["providerUsage.notStarted"], native["providerUsage.notStartedShort"] = notStarted.full, notStarted.short
 		accountCopy := providerAccountCopy[locale]
 		native["settings.providerAccounts.unnamed"], native["settings.providerAccounts.thisAccount"] = accountCopy.unnamed, accountCopy.this
 		failure := chatFailureCopy[locale]

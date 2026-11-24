@@ -1018,6 +1018,8 @@
   "providerUpdates.updateAll": "更新全部",
   "providerUpdates.updating": "正在更新 {name}",
   "providerUsage.account": "帳戶",
+  "providerUsage.notStarted": "傳送第一則訊息後開始計時",
+  "providerUsage.notStartedShort": "未開始",
   "providerUsage.refreshAll": "重新整理全部帳戶額度",
   "providerUsage.refreshFailed": "無法重新整理帳戶用量。",
   "providerUsage.refreshProvider": "重新整理 {provider} 額度",

@@ -38,23 +38,39 @@ func (d *desktop) mountProviderUsage() func() {
 			})
 		}
 	})
-	go func() {
-		tick := time.NewTicker(time.Minute)
-		defer tick.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-tick.C:
-				mygo.RunOnMain(func() {
-					if ctx.Err() == nil && d.window != nil {
-						d.window.Invalidate()
-					}
-				})
+	return func() { cancel(); off() }
+}
+
+// providerUsageNextChange returns how long until a shown quota label changes:
+// a countdown crossing a whole minute (window resets and the reset-credit
+// expiry), a window resetting, or local midnight changing a weekday reset
+// label. It is never zero, so a rebuild cannot spin.
+func providerUsageNextChange(values []c.ProviderAccountUsage, now time.Time) time.Duration {
+	year, month, day := now.Date()
+	next := time.Date(year, month, day+1, 0, 0, 0, 0, now.Location()).Sub(now)
+	consider := func(at *time.Time) {
+		if at == nil || !at.After(now) {
+			return
+		}
+		// Countdowns round up to whole minutes, so they change at each minute
+		// boundary measured back from the target time.
+		step := at.Sub(now) % time.Minute
+		if step == 0 {
+			step = time.Minute
+		}
+		next = min(next, step)
+	}
+	for _, value := range values {
+		for _, window := range []*c.ProviderUsageWindow{value.Session, value.Weekly} {
+			if window != nil {
+				consider(window.ResetsAt)
 			}
 		}
-	}()
-	return func() { cancel(); off() }
+		if value.ResetCredits != nil {
+			consider(value.ResetCredits.NextExpiresAt)
+		}
+	}
+	return max(next, time.Second) + 50*time.Millisecond
 }
 
 func sameProviderUsageAccount(a, b *string) bool {
@@ -76,13 +92,36 @@ func (d *desktop) applyProviderUsage(value c.ProviderAccountUsage) {
 	}
 }
 
-func (d *desktop) providerUsageFor(instance string, account *string) c.ProviderAccountUsage {
+// providerUsageFor returns the reading as of the frame time, so every label in
+// one frame agrees on which windows have reset.
+func (d *desktop) providerUsageFor(instance string, account *string, now time.Time) c.ProviderAccountUsage {
 	for _, value := range d.providerUsage.values {
 		if value.ProviderInstanceID == instance && sameProviderUsageAccount(value.AccountID, account) {
-			return value
+			return providerUsageCurrent(value, now)
 		}
 	}
 	return c.ProviderAccountUsage{}
+}
+
+// providerUsageCurrent clears windows that reset since the last reading: their
+// usage starts over, and the Runtime refreshes them shortly after the reset.
+// Until then a Claude window shows as not started, since its next window only
+// begins with the next message.
+func providerUsageCurrent(value c.ProviderAccountUsage, now time.Time) c.ProviderAccountUsage {
+	reset := func(window *c.ProviderUsageWindow) *c.ProviderUsageWindow {
+		if window == nil || window.ResetsAt == nil || window.ResetsAt.After(now) {
+			return window
+		}
+		return &c.ProviderUsageWindow{WindowMinutes: window.WindowMinutes}
+	}
+	value.Session, value.Weekly = reset(value.Session), reset(value.Weekly)
+	return value
+}
+
+// providerUsageNotStarted reports a Claude window whose clock has not started:
+// Claude reports no reset time until the first message opens the window.
+func providerUsageNotStarted(value c.ProviderAccountUsage, window *c.ProviderUsageWindow) bool {
+	return value.Provider == "claude" && window != nil && window.ResetsAt == nil && window.UsedPercent == 0
 }
 
 func (d *desktop) requestProviderUsage(input c.ProviderUsageRefresh, list bool) {
@@ -165,6 +204,9 @@ func (d *desktop) providerUsageStatus(ctx *n.Context, entries []c.ProviderSettin
 		view.lastOpenRefresh = time.Now().Add(-time.Minute)
 		d.requestProviderUsage(c.ProviderUsageRefresh{}, true)
 	}
+	// Rebuild when a shown countdown or reset label changes; the toolkit owns
+	// the timer and its lifetime.
+	ctx.After(providerUsageNextChange(view.values, ctx.Now()))
 	width, height := ctx.Size()
 	type quotaLabel struct {
 		window *c.ProviderUsageWindow
@@ -185,7 +227,7 @@ func (d *desktop) providerUsageStatus(ctx *n.Context, entries []c.ProviderSettin
 	}
 	for i, entry := range entries {
 		item := &summaries[i]
-		item.value = d.providerEntryUsage(entry)
+		item.value = d.providerEntryUsage(entry, ctx.Now())
 		item.tight = tightestProviderUsageWindow(item.value)
 		if item.tight == nil {
 			continue
@@ -201,7 +243,11 @@ func (d *desktop) providerUsageStatus(ctx *n.Context, entries []c.ProviderSettin
 			if len(item.full) != 0 {
 				fullWidth += 5 + measure("·")
 			}
-			label := d.providerUsageWindowLabel(window, providerUsageCountdown(window.ResetsAt, ctx.Now()))
+			countdown := providerUsageCountdown(window.ResetsAt, ctx.Now())
+			if providerUsageNotStarted(item.value, window) {
+				countdown = tr.ProviderUsageNotStartedShort()
+			}
+			label := d.providerUsageWindowLabel(window, countdown)
 			item.full = append(item.full, quotaLabel{window, label})
 			fullWidth += 5 + measure(label)
 		}
@@ -297,7 +343,7 @@ func (d *desktop) providerQuotaGroup(ctx *n.Context, entry c.ProviderSettingsEnt
 		}
 		state := accounts.values[index]
 		active := state.ActiveAccountID
-		value := d.providerUsageFor(id, active)
+		value := d.providerUsageFor(id, active, ctx.Now())
 		row := accounts.rows[id]
 		if row == nil {
 			if accounts.rows == nil {
@@ -334,7 +380,7 @@ func (d *desktop) providerQuotaAccountPicker(ctx *n.Context, state c.ProviderAcc
 	names := map[string]providerAccountName{systemAccount: systemName}
 	option := func(id string, name providerAccountName, account *string) u.SelectOption {
 		names[id] = name
-		window := tightestProviderUsageWindow(d.providerUsageFor(state.ProviderInstanceID, account))
+		window := tightestProviderUsageWindow(d.providerUsageFor(state.ProviderInstanceID, account, ctx.Now()))
 		return u.SelectOption{Value: id, Label: name.label, Render: func(ctx *n.Context, item n.Element) {
 			item.Gap(8)
 			providerAccountNameText(ctx, name)
@@ -389,11 +435,15 @@ func (d *desktop) providerQuotaDetails(ctx *n.Context, instance string, account 
 		n.Column(ctx.Key(i)).FillWidth().Gap(8).Children(func() {
 			n.Row(ctx).FillWidth().AlignItems(n.Center).Gap(10).Children(func() {
 				n.Text(ctx, name).Grow(1).MinWidth(0).Wrap()
-				if reset := providerUsageResetAt(tr, window.ResetsAt, ctx.Now()); reset != "" {
+				reset := providerUsageResetAt(tr, window.ResetsAt, ctx.Now())
+				if providerUsageNotStarted(value, window) {
+					reset = tr.ProviderUsageNotStarted()
+				}
+				if reset != "" {
 					n.Text(ctx, reset).SingleLine().Shrink(0).FontSize(t.SmallFontSize()).FontFeatures("tnum").TextColor(t.Tokens.Color("muted-foreground"))
 				}
 				tone := t.Tokens.Color("foreground")
-				if providerUsageLow(window) {
+				if window.Low() {
 					tone = d.providerUsageTone(window)
 				}
 				n.Text(ctx, fmt.Sprintf("%d%%", int(math.Round(100-window.UsedPercent)))).
@@ -514,7 +564,7 @@ func (d *desktop) consumeProviderReset(input c.CodexResetCreditInput) {
 }
 
 // providerEntryUsage returns the usage of the provider's active account.
-func (d *desktop) providerEntryUsage(entry c.ProviderSettingsEntry) c.ProviderAccountUsage {
+func (d *desktop) providerEntryUsage(entry c.ProviderSettingsEntry, now time.Time) c.ProviderAccountUsage {
 	id := entry.Config.InstanceID
 	var account *string
 	for _, state := range d.settings.providers.accounts.values {
@@ -523,7 +573,7 @@ func (d *desktop) providerEntryUsage(entry c.ProviderSettingsEntry) c.ProviderAc
 			break
 		}
 	}
-	return d.providerUsageFor(id, account)
+	return d.providerUsageFor(id, account, now)
 }
 
 func tightestProviderUsageWindow(value c.ProviderAccountUsage) *c.ProviderUsageWindow {
@@ -549,15 +599,12 @@ func (d *desktop) providerQuotaRing(ctx *n.Context, kind string, value c.Provide
 	})
 }
 
-// providerUsageLow reports a window close enough to its limit to warn about.
-func providerUsageLow(window *c.ProviderUsageWindow) bool { return window.UsedPercent > 80 }
-
 func (d *desktop) providerUsageTone(window *c.ProviderUsageWindow) n.Color {
 	token := "muted-foreground"
 	switch {
 	case window.UsedPercent > 90:
 		token = "destructive"
-	case providerUsageLow(window):
+	case window.Low():
 		token = "warning-foreground"
 	}
 	return d.theme.Tokens.Color(token)

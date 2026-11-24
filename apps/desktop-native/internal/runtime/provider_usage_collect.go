@@ -270,7 +270,20 @@ func parseQuotaCredits(value map[string]any, backend bool) *c.CodexResetCredits 
 	return out
 }
 
+var errProviderQuotaConnection = errors.New("Provider quota connection failed.")
+
 type providerQuotaHTTPError int
+
+// providerUsageTransient reports a failure worth retrying while the last good
+// reading stays visible: no connection, throttling, or a Provider outage.
+// Credential and access failures are shown instead.
+func providerUsageTransient(err error) bool {
+	var status providerQuotaHTTPError
+	if errors.As(err, &status) {
+		return status == 429 || status >= 500
+	}
+	return errors.Is(err, errProviderQuotaConnection) || errors.Is(err, context.DeadlineExceeded)
+}
 
 func (e providerQuotaHTTPError) Error() string {
 	return fmt.Sprintf("Provider quota request returned HTTP %d.", int(e))
@@ -279,7 +292,7 @@ func (e providerQuotaHTTPError) Error() string {
 func (s *ProviderUsage) requestQuotaJSON(request *http.Request) (map[string]any, error) {
 	response, err := s.http.Do(request)
 	if err != nil {
-		return nil, errors.New("Provider quota connection failed.")
+		return nil, errProviderQuotaConnection
 	}
 	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {

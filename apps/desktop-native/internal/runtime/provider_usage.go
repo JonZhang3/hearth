@@ -16,7 +16,15 @@ import (
 	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
-const providerUsageInterval = 15 * time.Minute
+const (
+	providerUsageInterval = 15 * time.Minute
+	// providerUsageLowInterval polls faster once a window is close to its limit,
+	// where a stale reading is most likely to surprise the user.
+	providerUsageLowInterval = 5 * time.Minute
+	// providerUsageResetGrace lets the Provider publish the next window before
+	// the post-reset refresh reads it.
+	providerUsageResetGrace = 30 * time.Second
+)
 
 type providerUsageKey struct{ instance, account string }
 type providerUsageTarget struct {
@@ -45,6 +53,7 @@ type ProviderUsage struct {
 	workers         sync.WaitGroup
 	closed          bool
 	cache           map[providerUsageKey]c.ProviderAccountUsage
+	changed         chan struct{} // wakes the scheduler after the cache changes
 	running         map[providerUsageKey]*providerUsageFetch
 	completed       map[providerUsageKey]providerResetCompletion
 }
@@ -53,7 +62,7 @@ func NewProviderUsage(ctx context.Context, storage *SQLiteStorage, accounts *Pro
 	lifetime, cancel := context.WithCancel(ctx)
 	return &ProviderUsage{ctx: lifetime, cancel: cancel, storage: storage, accounts: accounts, events: events, policy: policy,
 		http:       &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
-		collectors: make(chan struct{}, 4), cache: map[providerUsageKey]c.ProviderAccountUsage{}, running: map[providerUsageKey]*providerUsageFetch{}, completed: map[providerUsageKey]providerResetCompletion{}}
+		collectors: make(chan struct{}, 4), changed: make(chan struct{}, 1), cache: map[providerUsageKey]c.ProviderAccountUsage{}, running: map[providerUsageKey]*providerUsageFetch{}, completed: map[providerUsageKey]providerResetCompletion{}}
 }
 
 func (s *ProviderUsage) Start() {
@@ -62,19 +71,76 @@ func (s *ProviderUsage) Start() {
 	}
 	s.worker(func() {
 		_, _ = s.refresh(s.ctx, c.ProviderUsageRefresh{}, providerUsageInterval)
-		tick := time.NewTicker(providerUsageInterval)
-		defer tick.Stop()
+		timer := time.NewTimer(0)
+		defer timer.Stop()
+		// Read the active accounts from storage only when the timer fires; cache
+		// changes reuse them, since Codex can publish many readings per turn.
+		keys := s.activeUsageKeys()
 		for {
+			interval, wait := s.schedule(keys, time.Now())
+			timer.Reset(wait)
 			select {
 			case <-s.ctx.Done():
 				return
-			case <-tick.C:
+			case <-s.changed:
+				// A new reading may move the next reset or cross the low threshold.
+				timer.Stop()
+			case <-timer.C:
 				if s.policy.ShouldRefresh() {
-					_, _ = s.refresh(s.ctx, c.ProviderUsageRefresh{}, providerUsageInterval)
+					// Leave slack so a timer firing on schedule never skips a due entry.
+					_, _ = s.refresh(s.ctx, c.ProviderUsageRefresh{}, interval-providerUsageResetGrace)
 				}
+				keys = s.activeUsageKeys()
 			}
 		}
 	})
+}
+
+// activeUsageKeys lists the accounts the periodic refresh targets.
+func (s *ProviderUsage) activeUsageKeys() []providerUsageKey {
+	targets, _ := s.targets(c.ProviderUsageRefresh{})
+	keys := make([]providerUsageKey, len(targets))
+	for i, target := range targets {
+		keys[i] = target.key
+	}
+	return keys
+}
+
+// schedule returns the polling interval for the active accounts and how long to
+// wait before the next refresh: the interval, or sooner when a window resets.
+// The interval shortens while any active window is close to its limit.
+func (s *ProviderUsage) schedule(keys []providerUsageKey, now time.Time) (time.Duration, time.Duration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	interval := providerUsageInterval
+	wait := interval
+	for _, key := range keys {
+		value, ok := s.cache[key]
+		if !ok || value.Status != "ok" {
+			continue
+		}
+		for _, window := range []*c.ProviderUsageWindow{value.Session, value.Weekly} {
+			if window == nil || window.ResetsAt == nil || !window.ResetsAt.After(now) {
+				continue
+			}
+			if window.Low() {
+				interval = providerUsageLowInterval
+			}
+			wait = min(wait, window.ResetsAt.Sub(now)+providerUsageResetGrace)
+		}
+	}
+	return interval, min(wait, interval)
+}
+
+// providerUsageExpired reports a reading with a window that has already reset,
+// so its percentages no longer describe the current window.
+func providerUsageExpired(value c.ProviderAccountUsage, now time.Time) bool {
+	for _, window := range []*c.ProviderUsageWindow{value.Session, value.Weekly} {
+		if window != nil && window.ResetsAt != nil && !window.ResetsAt.After(now) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *ProviderUsage) Started() bool { return s.started.Load() }
@@ -284,7 +350,7 @@ func (s *ProviderUsage) beginFetch(target providerUsageTarget, age time.Duration
 	if !s.targetStillOwned(target) {
 		return nil
 	}
-	if cached && time.Since(previous.UpdatedAt) < age {
+	if cached && time.Since(previous.UpdatedAt) < age && !providerUsageExpired(previous, time.Now()) {
 		return nil
 	}
 	fetchContext, cancel := context.WithCancel(s.ctx)
@@ -300,9 +366,10 @@ func (s *ProviderUsage) beginFetch(target providerUsageTarget, age time.Duration
 	s.workers.Go(func() {
 		defer cancel()
 		var value c.ProviderAccountUsage
+		var transient bool
 		select {
 		case s.collectors <- struct{}{}:
-			value = s.fetch(fetchContext, target)
+			value, transient = s.fetch(fetchContext, target)
 			<-s.collectors
 		case <-fetchContext.Done():
 		}
@@ -315,6 +382,13 @@ func (s *ProviderUsage) beginFetch(target providerUsageTarget, age time.Duration
 		delete(s.running, target.key)
 		if s.closed || s.ctx.Err() != nil || !s.targetStillOwned(target) {
 			return
+		}
+		// A transient failure keeps the last good reading on screen. Its old
+		// timestamp keeps it due, so the next poll retries it.
+		if transient && previous.Status == "ok" {
+			kept := previous
+			kept.Error = value.Error
+			value = kept
 		}
 		if current := s.cache[target.key]; current.Status == "ok" && current.UpdatedAt.After(now) {
 			if value.PlanType != nil {
@@ -334,6 +408,10 @@ func (s *ProviderUsage) beginFetch(target providerUsageTarget, age time.Duration
 func (s *ProviderUsage) publish(value c.ProviderAccountUsage) {
 	s.cache[providerQuotaKey(value.ProviderInstanceID, value.AccountID)] = value
 	_, _ = s.events.Publish(c.RuntimeEvent{Type: "provider.accountUsage.updated", ProviderUsage: &value})
+	select {
+	case s.changed <- struct{}{}:
+	default:
+	}
 }
 
 func (s *ProviderUsage) ingestCodexLimits(config c.ProviderInstanceConfig, account *string, raw json.RawMessage) {
@@ -387,7 +465,8 @@ func (s *ProviderUsage) targetStillOwned(target providerUsageTarget) bool {
 	return err == nil && account != nil && account.Summary.ProviderInstanceID == target.key.instance
 }
 
-func (s *ProviderUsage) fetch(parent context.Context, target providerUsageTarget) c.ProviderAccountUsage {
+// fetch reads one account's quota and reports whether a failure was transient.
+func (s *ProviderUsage) fetch(parent context.Context, target providerUsageTarget) (c.ProviderAccountUsage, bool) {
 	value := c.ProviderAccountUsage{ProviderInstanceID: target.key.instance, Provider: target.config.Kind, AccountID: target.account, UpdatedAt: time.Now().UTC(), Status: "ok"}
 	ctx, cancel := context.WithTimeout(parent, 40*time.Second)
 	defer cancel()
@@ -408,7 +487,7 @@ func (s *ProviderUsage) fetch(parent context.Context, target providerUsageTarget
 		message := strings.TrimSpace(err.Error())
 		value.Error = &message
 	}
-	return value
+	return value, err != nil && providerUsageTransient(err)
 }
 
 var errProviderUsageUnavailable = errors.New("Provider account quota is unavailable.")

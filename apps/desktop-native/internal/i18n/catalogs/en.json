@@ -1018,6 +1018,8 @@
   "providerUpdates.updateAll": "Update all",
   "providerUpdates.updating": "Updating {name}",
   "providerUsage.account": "Account",
+  "providerUsage.notStarted": "Starts with your first message",
+  "providerUsage.notStartedShort": "not started",
   "providerUsage.refreshAll": "Refresh all account usage",
   "providerUsage.refreshFailed": "Account usage could not be refreshed.",
   "providerUsage.refreshProvider": "Refresh {provider} usage",

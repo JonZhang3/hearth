@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/i18n"
+	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
 func TestProviderUsageCountdownKeepsSummaryCompact(t *testing.T) {
@@ -42,5 +43,22 @@ func TestProviderUsageResetTimeUsesLocalCalendar(t *testing.T) {
 	}
 	if got := providerUsageResetAt(tr, nil, now); got != "" {
 		t.Fatalf("missing reset time should not render: %q", got)
+	}
+}
+
+// A window that already reset must not keep showing the usage of the window
+// before it; a Claude window then reads as not started until the next message.
+func TestProviderUsageDoesNotReportAResetWindowAsUsed(t *testing.T) {
+	now := time.Date(2026, time.November, 18, 18, 0, 0, 0, time.UTC)
+	past, future := now.Add(-time.Minute), now.Add(time.Hour)
+	value := providerUsageCurrent(c.ProviderAccountUsage{Provider: "claude",
+		Session: &c.ProviderUsageWindow{UsedPercent: 92, WindowMinutes: 300, ResetsAt: &past},
+		Weekly:  &c.ProviderUsageWindow{UsedPercent: 40, WindowMinutes: 10080, ResetsAt: &future},
+	}, now)
+	if value.Session.UsedPercent != 0 || !providerUsageNotStarted(value, value.Session) {
+		t.Fatalf("reset session still reports prior usage: %+v", *value.Session)
+	}
+	if value.Weekly.UsedPercent != 40 || providerUsageNotStarted(value, value.Weekly) {
+		t.Fatalf("running weekly window changed: %+v", *value.Weekly)
 	}
 }

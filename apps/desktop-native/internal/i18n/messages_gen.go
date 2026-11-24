@@ -3052,6 +3052,12 @@ func (t Translator) ProviderUpdatesUpdating(name string) string {
 func (t Translator) ProviderUsageAccount() string {
 	return catalog.Format(t.Locale, "providerUsage.account", map[string]any{})
 }
+func (t Translator) ProviderUsageNotStarted() string {
+	return catalog.Format(t.Locale, "providerUsage.notStarted", map[string]any{})
+}
+func (t Translator) ProviderUsageNotStartedShort() string {
+	return catalog.Format(t.Locale, "providerUsage.notStartedShort", map[string]any{})
+}
 func (t Translator) ProviderUsageRefreshAll() string {
 	return catalog.Format(t.Locale, "providerUsage.refreshAll", map[string]any{})
 }
