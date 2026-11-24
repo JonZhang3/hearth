@@ -426,6 +426,24 @@ func (d *desktop) chatModelPicker(ctx *n.Context, view *chatView) {
 			}
 			lineHeight := t.UIFontSize * 1.5
 			hasFastMode := model != nil && core.ModelHasFastMode(model)
+			hasModels := false
+			for _, entry := range entries {
+				if len(orderedProviderModels(entry.Snapshot.Models, d.preferences.Current.ProviderModels[entry.InstanceID], false)) > 0 {
+					hasModels = true
+					break
+				}
+			}
+			if model == nil && !hasModels {
+				// Without any model there is nothing to navigate to, so show a single status line.
+				text := tr.SettingsProvidersNoModels()
+				if catalogLoading {
+					text = tr.ChatLoading()
+				}
+				n.Column(ctx).Key("model-main-screen").FillWidth().Padding(20, 16).AlignItems(n.Center).Children(func() {
+					n.Text(ctx, text).FixedLineHeight(lineHeight).FontSize(t.UIFontSize).FontWeight(400).TextColor(t.Tokens.Color("muted-foreground"))
+				})
+				return
+			}
 			n.Column(ctx).Key("model-main-screen").FillWidth().Padding(12).Gap(10).Children(func() {
 				modelRow := n.Row(ctx).FillWidth().AlignItems(n.Center)
 				modelRow.Children(func() {
@@ -441,7 +459,7 @@ func (d *desktop) chatModelPicker(ctx *n.Context, view *chatView) {
 					var arrow n.Element
 					modelButton := t.Button(ctx, u.ButtonOptions{Label: tr.ChatComposerSelectModel(), Variant: u.ButtonGhost, Children: func() {
 						n.Column(ctx).MinWidth(0).Gap(2).AlignItems(n.Center).Children(func() {
-							name := tr.SettingsProvidersNoModels()
+							name := tr.ChatComposerSelectModel()
 							if model != nil {
 								name = model.Name
 							}
@@ -522,13 +540,6 @@ func (d *desktop) chatModelPicker(ctx *n.Context, view *chatView) {
 							d.changeChatModelOption(view, *selected, *model, core.ModelVariantOptionID, next)
 						}
 					})
-				}
-				if model == nil {
-					text := tr.SettingsProvidersNoModels()
-					if catalogLoading {
-						text = tr.ChatLoading()
-					}
-					n.Text(ctx, text).FontSize(t.UIFontSize).FontWeight(400).TextColor(t.Tokens.Color("muted-foreground"))
 				}
 			})
 		}
