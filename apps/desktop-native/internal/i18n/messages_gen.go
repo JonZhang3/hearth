@@ -4369,11 +4369,17 @@ func (t Translator) SettingsProviderAccountsSwitched() string {
 func (t Translator) SettingsProviderAccountsSystemDefault() string {
 	return catalog.Format(t.Locale, "settings.providerAccounts.systemDefault", map[string]any{})
 }
+func (t Translator) SettingsProviderAccountsThisAccount() string {
+	return catalog.Format(t.Locale, "settings.providerAccounts.thisAccount", map[string]any{})
+}
 func (t Translator) SettingsProviderAccountsTitle() string {
 	return catalog.Format(t.Locale, "settings.providerAccounts.title", map[string]any{})
 }
 func (t Translator) SettingsProviderAccountsUnknownStatus() string {
 	return catalog.Format(t.Locale, "settings.providerAccounts.unknownStatus", map[string]any{})
+}
+func (t Translator) SettingsProviderAccountsUnnamed(index string) string {
+	return catalog.Format(t.Locale, "settings.providerAccounts.unnamed", map[string]any{"index": index})
 }
 func (t Translator) SettingsProviderAccountsUse() string {
 	return catalog.Format(t.Locale, "settings.providerAccounts.use", map[string]any{})

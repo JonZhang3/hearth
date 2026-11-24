@@ -606,33 +606,41 @@ func (d *desktop) providerAccountStatus(ctx *n.Context, card *providerSettingsCa
 	if auth.Account != "" {
 		divider()
 		n.Text(ctx, tr.SettingsProviderStatusConnectedAs()).SingleLine().TextColor(t.Tokens.Color("muted-foreground"))
-		label, value := tr.SettingsProviderStatusRevealAccount(), redactProviderAccount(auth.Account)
-		if card.revealAccount {
-			label, value = tr.SettingsProviderStatusHideAccount(), auth.Account
-		}
-		button := d.theme.ButtonBase(ctx, false).Label(label).Role(n.RoleToggleButton).Checked(card.revealAccount).
-			MinWidth(0).Radius(u.RadiusXS).FontSize(t.UIFontSize).FontWeight(400)
-		button.FocusRingColor(t.Tokens.Color("ring")).FocusRingOffset(2).FocusRing(button.FocusVisible())
-		color := t.Tokens.Color("muted-foreground")
-		if button.Hovered() {
-			color = t.Tokens.Color("foreground")
-		}
-		button.Children(func() {
-			account := n.Text(ctx, value).MinWidth(0).TextColor(color)
-			if card.revealAccount {
-				account.Wrap()
-			} else {
-				account.SingleLine().Blur(2).AccessHidden(true)
-			}
-		})
-		if t.Tooltip(ctx, button, label).Clicked() {
-			card.revealAccount = !card.revealAccount
-		}
+		d.providerAccountReveal(ctx, auth.Account, &card.revealAccount)
 	}
 	if auth.Label != "" {
 		divider()
 		n.Text(ctx, auth.Label).SingleLine().MinWidth(0).TextColor(t.Tokens.Color("muted-foreground"))
 	}
+}
+
+// providerAccountReveal shows an account email blurred until the user toggles
+// it. The blurred layer only receives the redacted substitute text.
+func (d *desktop) providerAccountReveal(ctx *n.Context, email string, revealed *bool) n.Element {
+	t, tr := d.theme, d.tr
+	label, value := tr.SettingsProviderStatusRevealAccount(), redactProviderAccount(email)
+	if *revealed {
+		label, value = tr.SettingsProviderStatusHideAccount(), email
+	}
+	button := t.ButtonBase(ctx, false).Label(label).Role(n.RoleToggleButton).Checked(*revealed).
+		MinWidth(0).Radius(u.RadiusXS).FontSize(t.UIFontSize).FontWeight(400)
+	button.FocusRingColor(t.Tokens.Color("ring")).FocusRingOffset(2).FocusRing(button.FocusVisible())
+	color := t.Tokens.Color("muted-foreground")
+	if button.Hovered() {
+		color = t.Tokens.Color("foreground")
+	}
+	button.Children(func() {
+		account := n.Text(ctx, value).MinWidth(0).TextColor(color)
+		if *revealed {
+			account.Wrap()
+		} else {
+			account.SingleLine().Blur(2).AccessHidden(true)
+		}
+	})
+	if t.Tooltip(ctx, button, label).Clicked() {
+		*revealed = !*revealed
+	}
+	return button
 }
 
 // Match Electron's redaction so the blurred layer only receives substitute text.

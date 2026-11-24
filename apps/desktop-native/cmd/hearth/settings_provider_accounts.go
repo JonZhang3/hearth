@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -157,16 +158,11 @@ func (d *desktop) providerAccountsGroup(ctx *n.Context, config c.ProviderSetting
 func (d *desktop) providerAccountChoice(ctx *n.Context, row *providerAccountRow, instance, key, title string, email *string, detail string, active bool, managed *c.ProviderManagedAccountSummary) {
 	tr, t := d.tr, d.theme
 	n.Row(ctx).FillWidth().MinWidth(0).Padding(10, 12).Radius(u.RadiusMD).Border(1, t.Tokens.Color("edge")).AlignItems(n.Center).Gap(4).Children(func() {
-		reveal := func() {
-			name, shown := tr.SettingsProviderStatusRevealAccount(), redactProviderAccount(*email)
-			if row.revealed[key] {
-				name, shown = tr.SettingsProviderStatusHideAccount(), *email
-			}
-			if t.Button(ctx.Key("email"), u.ButtonOptions{Label: name, Variant: u.ButtonGhost, Size: "xs", Children: func() {
-				n.Text(ctx, shown).SingleLine().MinWidth(0)
-			}}).MinWidth(0).Padding(0).Height(t.UIFontSize + 6).Justify(n.Start).Clicked() {
-				row.revealed[key] = !row.revealed[key]
-			}
+		reveal := func() n.Element {
+			revealed := row.revealed[key]
+			element := d.providerAccountReveal(ctx.Key("email"), *email, &revealed)
+			row.revealed[key] = revealed
+			return element
 		}
 		n.Column(ctx).MinWidth(0).Grow(1).Margin(0, 12, 0, 0).Children(func() {
 			n.Row(ctx).FillWidth().MinWidth(0).AlignItems(n.Center).Gap(8).Children(func() {
@@ -183,7 +179,8 @@ func (d *desktop) providerAccountChoice(ctx *n.Context, row *providerAccountRow,
 				}
 			})
 			if title != "" && email != nil {
-				reveal()
+				// On its own line the toggle keeps its natural width at the start.
+				reveal().AlignSelf(n.Start)
 			} else {
 				n.Text(ctx, detail).SingleLine().TextColor(t.Tokens.Color("muted-foreground"))
 			}
@@ -328,7 +325,13 @@ func (d *desktop) providerAccountRemoveDialog(ctx *n.Context, instance string, r
 	}
 	t, tr := d.theme, d.tr
 	account := *row.remove
-	email := redactProviderAccount(account.Email)
+	// Name the account without the redacted email, which reads as noise in prose.
+	email := providerAccountDisplayName(account)
+	if email == "" && row.revealed[account.AccountID] {
+		email = account.Email
+	} else if email == "" {
+		email = tr.SettingsProviderAccountsThisAccount()
+	}
 	detail := tr.SettingsProviderAccountsRemoveDescription(email)
 	if account.Provider == "codex" {
 		detail = tr.SettingsProviderAccountsRemoveCodexDescription(email)
@@ -349,4 +352,61 @@ func (d *desktop) providerAccountRemoveDialog(ctx *n.Context, instance string, r
 			}
 		})
 	})
+}
+
+// providerAccountDisplayName is the workspace or organization a managed
+// account belongs to, or "" when the Provider reports neither.
+func providerAccountDisplayName(account c.ProviderManagedAccountSummary) string {
+	switch {
+	case account.WorkspaceName != nil && *account.WorkspaceName != "":
+		return *account.WorkspaceName
+	case account.OrganizationName != nil && *account.OrganizationName != "":
+		return *account.OrganizationName
+	}
+	return ""
+}
+
+// providerAccountName labels a managed account in account pickers without
+// showing its email as text.
+type providerAccountName struct {
+	label  string // accessible and typeahead label
+	name   string // visible workspace or organization name, if any
+	masked string // redacted email, drawn blurred when the name is missing or shared
+}
+
+// providerAccountNames names accounts by workspace or organization. A missing
+// name gets a numbered label, and a name shared by several accounts keeps a
+// blurred email beside it so the choices stay distinguishable.
+func (d *desktop) providerAccountNames(accounts []c.ProviderManagedAccountSummary) []providerAccountName {
+	counts := map[string]int{}
+	for _, account := range accounts {
+		counts[providerAccountDisplayName(account)]++
+	}
+	names := make([]providerAccountName, len(accounts))
+	for i, account := range accounts {
+		name := providerAccountDisplayName(account)
+		names[i] = providerAccountName{label: name, name: name}
+		if name == "" {
+			names[i].label = d.tr.SettingsProviderAccountsUnnamed(strconv.Itoa(i + 1))
+		}
+		if name == "" || counts[name] > 1 {
+			names[i].masked = redactProviderAccount(account.Email)
+		}
+	}
+	return names
+}
+
+// providerAccountNameText draws a picker account name. Color set on the
+// returned row reaches both texts through the native text tree.
+func providerAccountNameText(ctx *n.Context, account providerAccountName) n.Element {
+	row := n.Row(ctx).Grow(1).MinWidth(0).Gap(6).AlignItems(n.Center)
+	row.Children(func() {
+		if account.name != "" {
+			n.Text(ctx, account.name).MinWidth(0).SingleLine()
+		}
+		if account.masked != "" {
+			n.Text(ctx, account.masked).MinWidth(0).SingleLine().Blur(2).AccessHidden(true)
+		}
+	})
+	return row
 }

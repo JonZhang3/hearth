@@ -44,6 +44,16 @@ var reviewCopy = map[string][3]string{
 	"ja":    {"コメント {count} 件", "さらに {count} 件表示", "コメントを折りたたむ"},
 }
 
+// providerAccountCopy names a managed account without exposing its email:
+// a numbered fallback label and a phrase for "this account" in sentences.
+var providerAccountCopy = map[string]struct{ unnamed, this string }{
+	"en":    {"Account {index}", "this account"},
+	"zh-CN": {"账户 {index}", "此账户"},
+	"zh-TW": {"帳戶 {index}", "此帳戶"},
+	"zh-HK": {"帳戶 {index}", "此帳戶"},
+	"ja":    {"アカウント {index}", "このアカウント"},
+}
+
 var pauseQueueCopy = map[string]string{
 	"en": "Pause queue", "zh-CN": "暂停队列", "zh-HK": "暫停佇列", "zh-TW": "暫停佇列", "ja": "キューを一時停止",
 }
@@ -197,6 +207,8 @@ func main() {
 		native["chat.review.count"], native["chat.review.more"], native["chat.review.less"] = review[0], review[1], review[2]
 		native["chatResponse.denyNetwork"] = map[string]string{"en": "Deny network access", "zh-CN": "拒绝网络访问", "zh-HK": "拒絕網路存取", "zh-TW": "拒絕網路存取", "ja": "ネットワークアクセスを拒否"}[locale]
 		native["chatQueue.pause"] = pauseQueueCopy[locale]
+		accountCopy := providerAccountCopy[locale]
+		native["settings.providerAccounts.unnamed"], native["settings.providerAccounts.thisAccount"] = accountCopy.unnamed, accountCopy.this
 		failure := chatFailureCopy[locale]
 		native["chat.failure.send"] = failure.send
 		native["chat.failure.reply"] = failure.interrupted

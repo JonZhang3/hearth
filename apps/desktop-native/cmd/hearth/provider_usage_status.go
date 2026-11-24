@@ -264,7 +264,7 @@ func (d *desktop) providerUsageStatus(ctx *n.Context, entries []c.ProviderSettin
 		n.Column(ctx).FillWidth().Children(func() {
 			n.Row(ctx).FillWidth().Height(40).PaddingStart(16).PaddingEnd(10).Gap(8).AlignItems(n.Center).Children(func() {
 				n.Text(ctx, tr.ProviderUsageTitle()).Grow(1).MinWidth(0).SingleLine().
-					FontSize(t.SmallFontSize()).FontWeight(500).TextColor(t.Tokens.Color("muted-foreground"))
+					FontSize(t.SmallFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
 				if d.providerRefreshButton(ctx, tr.ProviderUsageRefreshAll(), view.refreshing, view.refreshing) {
 					d.requestProviderUsage(c.ProviderUsageRefresh{AllAccounts: true}, false)
 				}
@@ -308,7 +308,7 @@ func (d *desktop) providerQuotaGroup(ctx *n.Context, entry c.ProviderSettingsEnt
 		}
 		n.Row(ctx).FillWidth().MinHeight(28).Gap(4).AlignItems(n.Center).Children(func() {
 			assets.ProviderLogo(ctx, entry.Config.Kind, t.Tokens.Dark).Size(16, 16).MarginEnd(4).Shrink(0).AccessHidden(true)
-			n.Text(ctx, entry.Config.DisplayName).Shrink(0).SingleLine().FontWeight(600)
+			n.Text(ctx, entry.Config.DisplayName).Shrink(0).SingleLine().FontWeight(500)
 			n.Row(ctx).Grow(1).MinWidth(0).Children(func() {
 				d.providerQuotaAccountPicker(ctx.Key("account"), state, row, view.resetting)
 			})
@@ -329,40 +329,33 @@ func (d *desktop) providerQuotaAccountPicker(ctx *n.Context, state c.ProviderAcc
 	if state.ActiveAccountID != nil {
 		selected = *state.ActiveAccountID
 	}
-	option := func(id, label, detail string, account *string) u.SelectOption {
+	// Accounts appear by workspace or organization name, never as email text.
+	systemName := providerAccountName{label: tr.SettingsProviderAccountsSystemDefault(), name: tr.SettingsProviderAccountsSystemDefault()}
+	names := map[string]providerAccountName{systemAccount: systemName}
+	option := func(id string, name providerAccountName, account *string) u.SelectOption {
+		names[id] = name
 		window := tightestProviderUsageWindow(d.providerUsageFor(state.ProviderInstanceID, account))
-		return u.SelectOption{Value: id, Label: label, Description: detail, Render: func(ctx *n.Context, item n.Element) {
+		return u.SelectOption{Value: id, Label: name.label, Render: func(ctx *n.Context, item n.Element) {
 			item.Gap(8)
-			n.Column(ctx).Grow(1).MinWidth(0).Children(func() {
-				n.Text(ctx, label).SingleLine()
-				if detail != "" {
-					n.Text(ctx, detail).SingleLine().TextColor(t.Tokens.Color("muted-foreground"))
-				}
-			})
+			providerAccountNameText(ctx, name)
 			if window != nil {
-				n.Text(ctx, fmt.Sprintf("%d%%", int(math.Round(100-window.UsedPercent)))).TextColor(d.providerUsageTone(window)).Shrink(0)
+				n.Text(ctx, fmt.Sprintf("%d%%", int(math.Round(100-window.UsedPercent)))).FontFeatures("tnum").TextColor(d.providerUsageTone(window)).Shrink(0)
 			}
 		}}
 	}
-	systemDetail := ""
-	if state.SystemDefault.Email != nil {
-		systemDetail = redactProviderAccount(*state.SystemDefault.Email)
-	}
-	options := []u.SelectOption{option(systemAccount, tr.SettingsProviderAccountsSystemDefault(), systemDetail, nil)}
-	for _, account := range state.Accounts {
-		detail := ""
-		if account.WorkspaceName != nil {
-			detail = *account.WorkspaceName
-		} else if account.OrganizationName != nil {
-			detail = *account.OrganizationName
-		}
-		options = append(options, option(account.AccountID, redactProviderAccount(account.Email), detail, &account.AccountID))
+	options := []u.SelectOption{option(systemAccount, systemName, nil)}
+	for i, name := range d.providerAccountNames(state.Accounts) {
+		options = append(options, option(state.Accounts[i].AccountID, name, &state.Accounts[i].AccountID))
 	}
 	t.SelectChoiceWithOptions(ctx, &selected, options, u.SelectChoiceOptions{
 		Label: tr.ProviderUsageAccount(), Ghost: true, Small: true, Inline: true, PanelWidth: 288, ChevronSize: 12,
-		// The select resolves the selected option's label before rendering it.
+		// Labels can repeat, so render the selected account by its value.
 		RenderValue: func(ctx *n.Context, label string) {
-			n.Text(ctx, label).Grow(1).MinWidth(0).SingleLine().TextColor(t.Tokens.Color("muted-foreground"))
+			name, ok := names[selected]
+			if !ok {
+				name = providerAccountName{label: label, name: label}
+			}
+			providerAccountNameText(ctx, name).TextColor(t.Tokens.Color("muted-foreground"))
 		},
 		Disabled: row.busy || resetting, Controlled: true, OnValueChange: func(next []string) {
 			if len(next) == 0 || next[0] == selected {
@@ -404,7 +397,7 @@ func (d *desktop) providerQuotaDetails(ctx *n.Context, instance string, account 
 					tone = d.providerUsageTone(window)
 				}
 				n.Text(ctx, fmt.Sprintf("%d%%", int(math.Round(100-window.UsedPercent)))).
-					SingleLine().Shrink(0).MinWidth(34).TextAlign(n.End).FontSize(t.SmallFontSize()).FontWeight(500).FontFeatures("tnum").TextColor(tone)
+					SingleLine().Shrink(0).MinWidth(34).TextAlign(n.End).FontSize(t.SmallFontSize()).FontFeatures("tnum").TextColor(tone)
 			})
 			d.providerQuotaBar(ctx, window, name)
 		})
@@ -422,7 +415,7 @@ func (d *desktop) providerQuotaDetails(ctx *n.Context, instance string, account 
 			Radius(u.RadiusLG).Background(t.Tokens.Color("well")).Border(1, t.Tokens.Color("edge")).Children(func() {
 			n.Column(ctx).Grow(1).MinWidth(0).Gap(3).Children(func() {
 				n.Row(ctx).Gap(8).AlignItems(n.Center).Children(func() {
-					n.Text(ctx, tr.ProviderUsageResetCreditItem()).MinWidth(0).SingleLine().FontWeight(500)
+					n.Text(ctx, tr.ProviderUsageResetCreditItem()).MinWidth(0).SingleLine()
 					if credits.AvailableCount > 1 {
 						n.Text(ctx, tr.ProviderUsageResetCreditsAvailable(credits.AvailableCount)).Shrink(0).SingleLine().
 							FontSize(t.CaptionFontSize()).FontFeatures("tnum").TextColor(t.Tokens.Color("muted-foreground"))

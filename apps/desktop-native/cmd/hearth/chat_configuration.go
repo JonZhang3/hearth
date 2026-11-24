@@ -1125,36 +1125,33 @@ func (d *desktop) chatAccountPicker(ctx *n.Context, view *chatView, interactive 
 	}
 	t, tr := d.theme, d.tr
 	defaultLabel := tr.SettingsProviderAccountsSystemDefault()
+	// Accounts appear by workspace or organization name, never as email text.
 	options := []u.SelectOption{{Value: systemDefault, Label: defaultLabel}}
-	if accounts.SystemDefault.Email != nil {
-		options[0].Description = redactProviderAccount(*accounts.SystemDefault.Email)
-	}
-	label := defaultLabel
-	if value == systemDefault && options[0].Description != "" {
-		label = options[0].Description
-	}
-	for _, account := range accounts.Accounts {
-		mask := redactProviderAccount(account.Email)
-		choice := u.SelectOption{Value: account.AccountID, Label: mask}
-		switch {
-		case account.AuthStatus != "authenticated":
-			choice.Description = tr.ChatComposerAccountNeedsSignIn()
-		case account.WorkspaceName != nil:
-			choice.Description = *account.WorkspaceName
-		case account.OrganizationName != nil:
-			choice.Description = *account.OrganizationName
+	label := providerAccountName{label: defaultLabel, name: defaultLabel}
+	for i, name := range d.providerAccountNames(accounts.Accounts) {
+		account := accounts.Accounts[i]
+		detail := ""
+		if account.AuthStatus != "authenticated" {
+			detail = tr.ChatComposerAccountNeedsSignIn()
 		}
-		options = append(options, choice)
-		if value == choice.Value {
-			label = mask
+		options = append(options, u.SelectOption{Value: account.AccountID, Label: name.label, Description: detail, Render: func(c *n.Context, item n.Element) {
+			n.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+				providerAccountNameText(c, name).FillWidth()
+				if detail != "" {
+					n.Text(c, detail).FillWidth().FontSize(t.CaptionFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
+				}
+			})
+		}})
+		if value == account.AccountID {
+			label = name
 		}
 	}
 	if missing {
-		label = tr.ChatComposerAccountUnavailable()
+		label = providerAccountName{label: tr.ChatComposerAccountUnavailable(), name: tr.ChatComposerAccountUnavailable()}
 	}
 	render := func(c *n.Context) {
 		n.Icon(c, icons.Get("UserCircleIcon", false)).Size(16, 16).Shrink(0)
-		n.Text(c, label).SingleLine().MinWidth(0).TextColor(t.Tokens.Color("muted-foreground"))
+		providerAccountNameText(c, label).TextColor(t.Tokens.Color("muted-foreground"))
 	}
 	if locked && !missing {
 		button := t.Button(ctx, u.ButtonOptions{Label: tr.ChatComposerAccount(), Disabled: true, Size: "sm", Variant: u.ButtonGhost, Children: func() { render(ctx) }}).MaxWidth(150)
