@@ -124,7 +124,7 @@ func (d *desktop) projectRow(ctx *n.Context, p c.ProjectWithWorkspaces, region s
 			}
 			nameButton := t.SidebarMenuButton(ctx, p.Project.Name, false, false, func() {
 				icon()
-				n.Text(ctx, p.Project.Name).Grow(1).MinWidth(0).SingleLine().FontWeight(500)
+				n.Text(ctx, p.Project.Name).Grow(1).MinWidth(0).SingleLine()
 			}).Grow(1).Width(0).PaddingEnd(4).Background(n.Transparent).Expanded(!d.collapsed[p.Project.ID]).Drag(sidebarDragPayload(target, region))
 			// The project heads its Workspace rows, so at rest it must not read
 			// lighter than them; hover and press keep the menu button's accent.

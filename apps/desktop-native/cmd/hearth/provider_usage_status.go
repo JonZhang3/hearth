@@ -125,12 +125,13 @@ func (d *desktop) workbenchStatus(ctx *n.Context) {
 		})
 		left := n.Row(ctx.Key("provider-lane")).Grow(1).MinWidth(0).AlignItems(n.Center)
 		leftWidth := workbenchStatusWidth(ctx, left)
+		shown := 0
 		left.Children(func() {
-			d.providerUsageStatus(ctx.Key("provider-usage"), entries, leftWidth)
+			shown = d.providerUsageStatus(ctx.Key("provider-usage"), entries, leftWidth)
 		})
 		var quotaMinimum float32
-		if len(entries) > 0 {
-			quotaMinimum = 26 + float32(len(entries))*24 + float32(len(entries)-1)*12
+		if shown > 0 {
+			quotaMinimum = 26 + float32(shown)*24 + float32(shown-1)*12
 		}
 		d.sourceStatusBar(ctx.Key("source-status"), max(0, available-*resourceWidth-quotaMinimum))
 		*resourceWidth = workbenchStatusWidth(ctx, d.resourceUsageSummary(ctx.Key("resources")))
@@ -149,10 +150,12 @@ func workbenchStatusWidth(ctx *n.Context, element n.Element) float32 {
 	return width
 }
 
-func (d *desktop) providerUsageStatus(ctx *n.Context, entries []c.ProviderSettingsEntry, available float32) {
+// providerUsageStatus draws the quota summary and returns how many providers
+// it shows: only those whose active account reports a quota window.
+func (d *desktop) providerUsageStatus(ctx *n.Context, entries []c.ProviderSettingsEntry, available float32) int {
 	t, tr, view := d.theme, d.tr, &d.providerUsage
 	if len(entries) == 0 {
-		return
+		return 0
 	}
 	accounts := &d.settings.providers.accounts
 	if accounts.values == nil && accounts.err == nil {
@@ -174,31 +177,23 @@ func (d *desktop) providerUsageStatus(ctx *n.Context, entries []c.ProviderSettin
 		full  []quotaLabel
 	}
 	summaries := make([]quotaSummary, len(entries))
-	shortWidth := float32(26 + (len(entries)-1)*12)
-	fullWidth := shortWidth
+	shown := 0
+	var shortWidth, fullWidth float32
 	measure := func(text string) float32 {
 		size, _ := ctx.MeasureText(0, n.Span{Text: text, Font: t.UIFont, Size: t.UIFontSize - 1.2, Weight: 400})
 		return size
 	}
 	for i, entry := range entries {
-		id := entry.Config.InstanceID
-		var account *string
-		for _, state := range accounts.values {
-			if state.ProviderInstanceID == id {
-				account = state.ActiveAccountID
-				break
-			}
-		}
 		item := &summaries[i]
-		item.value = d.providerUsageFor(id, account)
+		item.value = d.providerEntryUsage(entry)
 		item.tight = tightestProviderUsageWindow(item.value)
-		shortWidth += 16
-		fullWidth += 16
-		if item.tight != nil {
-			item.short = d.providerUsageWindowLabel(item.tight, "")
-			shortWidth += 5 + measure(item.short)
-			fullWidth += 5 + 48
+		if item.tight == nil {
+			continue
 		}
+		shown++
+		item.short = d.providerUsageWindowLabel(item.tight, "")
+		shortWidth += 16 + 5 + measure(item.short)
+		fullWidth += 16 + 5 + 48
 		for _, window := range []*c.ProviderUsageWindow{item.value.Session, item.value.Weekly} {
 			if window == nil {
 				continue
@@ -211,11 +206,27 @@ func (d *desktop) providerUsageStatus(ctx *n.Context, entries []c.ProviderSettin
 			fullWidth += 5 + measure(label)
 		}
 	}
+	if shown == 0 {
+		// Without quota data the bar shows nothing for these providers. Drop a
+		// pending return to the panel too, or it would reopen once data returns.
+		view.open = false
+		if !view.confirmOpen && !view.resetting {
+			view.offer = nil
+		}
+		d.providerResetConfirm(ctx.Key("reset-confirm"))
+		return 0
+	}
+	// Trigger padding and the gaps between the providers it shows.
+	shortWidth += float32(26 + (shown-1)*12)
+	fullWidth += float32(26 + (shown-1)*12)
 	anchor := t.Button(ctx.Key("trigger"), u.ButtonOptions{Label: tr.ProviderUsageTitle(), Variant: u.ButtonGhost, Size: "sm", Expanded: view.open, Popup: n.PopupDialog, Children: func() {
 		n.Row(ctx).MinWidth(0).Gap(12).AlignItems(n.Center).Clip().Children(func() {
 			for i, entry := range entries {
 				id := entry.Config.InstanceID
 				item := summaries[i]
+				if item.tight == nil {
+					continue
+				}
 				n.Row(ctx.Key(id)).Gap(5).AlignItems(n.Center).Shrink(0).Children(func() {
 					if available < shortWidth {
 						d.providerQuotaRing(ctx, entry.Config.Kind, item.value)
@@ -223,14 +234,10 @@ func (d *desktop) providerUsageStatus(ctx *n.Context, entries []c.ProviderSettin
 					}
 					assets.ProviderLogo(ctx, entry.Config.Kind, t.Tokens.Dark).Size(16, 16).AccessHidden(true)
 					if available < fullWidth {
-						if item.tight != nil {
-							n.Text(ctx, item.short).SingleLine().FontFeatures("tnum").TextColor(d.providerUsageTone(item.tight))
-						}
+						n.Text(ctx, item.short).SingleLine().FontFeatures("tnum").TextColor(d.providerUsageTone(item.tight))
 						return
 					}
-					if item.tight != nil {
-						d.providerQuotaBar(ctx.Key("summary-bar"), item.tight, tr.ProviderUsageTitle()).Width(48).AccessHidden(true)
-					}
+					d.providerQuotaBar(ctx.Key("summary-bar"), item.tight, tr.ProviderUsageTitle()).Width(48).AccessHidden(true)
 					for index, label := range item.full {
 						if index > 0 {
 							n.Text(ctx, "·").TextColor(t.Tokens.Color("muted-foreground")).AccessHidden(true)
@@ -270,6 +277,7 @@ func (d *desktop) providerUsageStatus(ctx *n.Context, entries []c.ProviderSettin
 		})
 	}, u.MorphPopoverOptions{Radius: u.RadiusXL, CollisionPadding: 8, Unpadded: true, Above: true})
 	d.providerResetConfirm(ctx.Key("reset-confirm"))
+	return shown
 }
 
 func (d *desktop) providerQuotaGroup(ctx *n.Context, entry c.ProviderSettingsEntry) {
@@ -492,6 +500,19 @@ func (d *desktop) consumeProviderReset(input c.CodexResetCreditInput) {
 			d.window.Invalidate()
 		})
 	}()
+}
+
+// providerEntryUsage returns the usage of the provider's active account.
+func (d *desktop) providerEntryUsage(entry c.ProviderSettingsEntry) c.ProviderAccountUsage {
+	id := entry.Config.InstanceID
+	var account *string
+	for _, state := range d.settings.providers.accounts.values {
+		if state.ProviderInstanceID == id {
+			account = state.ActiveAccountID
+			break
+		}
+	}
+	return d.providerUsageFor(id, account)
 }
 
 func tightestProviderUsageWindow(value c.ProviderAccountUsage) *c.ProviderUsageWindow {

@@ -375,7 +375,7 @@ func (d *desktop) resourceUsageSummary(ctx *n.Context) n.Element {
 				n.Text(ctx, tr.ResourcesAttention()).TextColor(t.Tokens.Color("warning-foreground")).AccessHidden(true)
 			}
 		},
-	}).Shrink(0).PaddingX(8).Gap(6).Description(status).FontSize(t.UIFontSize).FontFeatures("tnum").FontWeight(400)
+	}).Shrink(0).PaddingX(8).Gap(6).Description(status).FontFeatures("tnum").FontWeight(400)
 	wasOpen := v.open
 	if summary.Clicked() {
 		if !v.open {

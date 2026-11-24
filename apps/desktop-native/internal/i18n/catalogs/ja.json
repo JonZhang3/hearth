@@ -79,7 +79,7 @@
   "browser.profileCurrent": "プロファイル: {profile}",
   "browser.profileDefault": "既定",
   "browser.profilePrivate": "プライベート",
-  "browser.profileWorkspace": "Workspace",
+  "browser.profileWorkspace": "ワークスペース",
   "browser.recentlyUsed": "最近使用",
   "browser.refresh": "再読み込み",
   "browser.removeRecent": "最近使用した項目から削除",

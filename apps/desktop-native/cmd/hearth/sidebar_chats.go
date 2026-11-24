@@ -424,13 +424,11 @@ func (d *desktop) workspaceChatRows(ctx *n.Context, workspace string, expanded b
 				label = tr.NavigationLoadingAgents()
 			}
 			n.Row(ctx.Key("empty-history")).Role(n.RoleStatus).FillWidth().MinHeight(32).MarginX(16).Padding(8, 12).
-				Gap(8).Justify(n.Start).AlignItems(n.Center).FontSize(t.CaptionFontSize()).
+				Gap(8).Justify(n.Center).AlignItems(n.Center).FontSize(t.CaptionFontSize()).
 				TextColor(t.Tokens.Color("muted-foreground")).Children(func() {
 				if loading {
 					t.Spinner(ctx, label).Size(14, 14).Shrink(0).AccessHidden(true)
 				}
-				// Start-aligned with the chat rows it stands in for, not centered
-				// under a left-aligned tree.
 				n.Text(ctx, label)
 			})
 		} else {
