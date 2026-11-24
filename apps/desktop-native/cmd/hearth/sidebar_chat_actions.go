@@ -87,6 +87,12 @@ func (d *desktop) sidebarAgentActionPending(item c.WorkspaceAgentSummary) bool {
 }
 
 func (d *desktop) runSidebarChatAction(item c.WorkspaceAgentSummary, action, title string, bounds n.Rect, reduced bool) {
+	d.runSidebarChatActionThen(item, action, title, bounds, reduced, nil)
+}
+
+// runSidebarChatActionThen runs a Chat action and, when set, calls done on the
+// UI thread after the action's own completion handling.
+func (d *desktop) runSidebarChatActionThen(item c.WorkspaceAgentSummary, action, title string, bounds n.Rect, reduced bool, done func(error)) {
 	s := &d.sidebarChatActions
 	if d.sidebarAgentActionPending(item) {
 		return
@@ -162,6 +168,9 @@ func (d *desktop) runSidebarChatAction(item c.WorkspaceAgentSummary, action, tit
 					s.focusWorkspace = item.WorkspaceID
 				}
 			}
+		}
+		if done != nil {
+			done(err)
 		}
 	})
 }

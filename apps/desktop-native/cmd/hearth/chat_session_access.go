@@ -168,20 +168,62 @@ func (d *desktop) chatProviderSessionNotice(ctx *n.Context, view *chatView) {
 			t.EmptyTitle(ctx, title)
 			t.EmptyDescription(ctx, description)
 		})
-		if !archived {
-			return
-		}
 		t.EmptyContent(ctx).Children(func() {
-			opts := u.ButtonOptions{Label: tr.ChatResponseProviderRestore(), Variant: u.ButtonOutline, Size: "sm", Disabled: view.sessionAccessPending}
-			if view.sessionAccessPending {
-				opts.Children = func() {
-					t.Spinner(ctx, tr.ChatResponseProviderRestore())
-					n.Text(ctx, tr.ChatResponseProviderRestore())
+			n.Row(ctx).Gap(8).Children(func() {
+				// Declining to continue mirrors the Provider state in Hearth.
+				busy := view.sessionAccessPending || d.sidebarAgentActionPending(d.providerSessionAgent(view, nil))
+				if t.Button(ctx.Key("dismiss"), u.ButtonOptions{Label: tr.CommonCancel(), Variant: u.ButtonGhost, Size: "sm", Disabled: busy}).Clicked() {
+					d.mirrorProviderSession(view, nil, ctx.Preferences().ReduceMotion, nil)
 				}
-			}
-			if t.Button(ctx.Key("restore"), opts).Clicked() {
-				d.restoreProviderSession(view)
-			}
+				if !archived {
+					return
+				}
+				opts := u.ButtonOptions{Label: tr.ChatResponseProviderRestore(), Variant: u.ButtonOutline, Size: "sm", Disabled: busy}
+				if view.sessionAccessPending {
+					opts.Children = func() {
+						t.Spinner(ctx, tr.ChatResponseProviderRestore())
+						n.Text(ctx, tr.ChatResponseProviderRestore())
+					}
+				}
+				if t.Button(ctx.Key("restore"), opts).Clicked() {
+					d.restoreProviderSession(view)
+				}
+			})
 		})
 	})
+}
+
+// providerSessionGone reports a local Chat whose Provider session another
+// client archived or deleted.
+func (view *chatView) providerSessionGone() bool {
+	return view != nil && view.snapshot != nil && view.snapshot.Execution != c.ChatExecutionHostHistory &&
+		(view.sessionAccess == "archived" || view.sessionAccess == "missing")
+}
+
+// providerSessionAgent identifies the Chat for the shared navigation actions,
+// preferring the navigation summary so its tab binding stays current.
+func (d *desktop) providerSessionAgent(view *chatView, tab *c.ChatTab) c.WorkspaceAgentSummary {
+	thread := view.snapshot.Thread
+	item, ok := d.sidebarChats.active["chat:"+thread.ID]
+	if !ok {
+		item = c.WorkspaceAgentSummary{Kind: "chat", WorkspaceID: thread.WorkspaceID, ThreadID: thread.ID, Title: thread.Title}
+	}
+	if tab != nil {
+		item.WorkspaceID, item.TabID = tab.WorkspaceID, &tab.ID
+	}
+	return item
+}
+
+// mirrorProviderSession applies the Provider's state to the Hearth Chat when
+// the user declines to continue it: an archived session is archived in Hearth
+// and a deleted one is removed. Both also close the Chat's tabs.
+func (d *desktop) mirrorProviderSession(view *chatView, tab *c.ChatTab, reduced bool, done func(error)) {
+	if !view.providerSessionGone() || view.sessionAccessPending {
+		return
+	}
+	action := "remove"
+	if view.sessionAccess == "archived" {
+		action = "archive"
+	}
+	d.runSidebarChatActionThen(d.providerSessionAgent(view, tab), action, "", n.Rect{}, reduced, done)
 }

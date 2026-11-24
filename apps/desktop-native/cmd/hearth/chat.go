@@ -634,6 +634,28 @@ func (d *desktop) inspectChatClose(tab *c.ChatTab) {
 		d.sidebarChatActions.changing["chat:"+tab.ThreadID] || d.sidebarChatActions.pending["chat:"+tab.ThreadID] != nil {
 		return
 	}
+	// Closing a settled Chat whose Provider session is gone mirrors that state
+	// in Hearth. A running Chat or an in-flight edit keeps the normal close
+	// flow, which confirms the stop and waits for the edit.
+	if view := d.chat.views[tab.ThreadID]; view.providerSessionGone() && !view.sessionAccessPending &&
+		view.snapshot.Thread.Status != "running" && !view.messageEdit.busy && view.messageEdit.writeDone == nil {
+		d.mirrorProviderSession(view, tab, false, func(err error) {
+			// The Runtime rejected the mirror; still honor the close request.
+			if err != nil && d.data.Session != nil && d.data.Session.WorkspaceID == tab.WorkspaceID && workspaceHasTab(d.data.Session, tab.ID) {
+				d.beginChatClose(tab)
+			}
+		})
+		return
+	}
+	d.beginChatClose(tab)
+}
+
+// beginChatClose closes a Chat tab, asking first when its task is running.
+func (d *desktop) beginChatClose(tab *c.ChatTab) {
+	target := workspaceTabTarget{tab.WorkspaceID, tab.ID}
+	if _, closing := d.closingChats[target]; closing || d.workspaceUnavailable(tab.WorkspaceID) || d.chatCloseConfirmationPending(tab.ID) {
+		return
+	}
 	optimistic := false
 	if view := d.chat.views[tab.ThreadID]; view != nil {
 		optimistic = !view.messageEdit.busy && view.snapshot != nil && view.snapshot.Thread.Status != "running"
