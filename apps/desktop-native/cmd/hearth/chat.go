@@ -55,6 +55,8 @@ type chatView struct {
 	sessionAccess              string
 	sessionAccessPending       bool
 	sessionAccessGeneration    uint64
+	sessionAccessCheckedAt     time.Time // Last completed inspection, to skip repeated tab activations.
+	sessionAccessActive        bool      // The Chat was the focused tab at the last build.
 	workspaceID                string
 	workspaceTitle             workspaceTitleState
 	planBusy                   bool
@@ -1034,6 +1036,26 @@ func (d *desktop) chatContent(ctx *n.Context, tab *c.ChatTab) {
 		}
 		composerHeight := n.Local(frame, "composer-height", func() float32 { return 0 })
 		readOnly := view.snapshot.Execution == c.ChatExecutionHostHistory
+		if view.sessionAccess == "" && view.sessionAccessInspectable() && (view.snapshot.Thread.MessageCount > 0 || len(view.snapshot.Activities) > 0) {
+			d.inspectChatSessionAccess(view)
+		}
+		// Another app may archive or delete the Provider session while this Chat
+		// is in the background; re-check whenever it becomes the focused tab.
+		active := mainWorkspaceActiveTab(d.presentedWorkspaceSession())
+		focused := active != nil && *active == tab.ID
+		if focused && !view.sessionAccessActive {
+			d.refreshChatSessionAccess(view)
+		}
+		view.sessionAccessActive = focused
+		// Another Provider client archived or deleted the native session; the
+		// local transcript can no longer be continued, so hide it and the composer.
+		if !readOnly && (view.sessionAccess == "archived" || view.sessionAccess == "missing") {
+			n.Column(ctx).Absolute().Top(0).Left(0).Right(detailsWidth).Bottom(0).MinHeight(0).Center().Padding(24).Children(func() {
+				d.chatProviderSessionNotice(ctx.Key("provider-session"), view)
+			})
+			d.chatDetailsInline(ctx, view, tab.WorkspaceID, detailsPresence)
+			return
+		}
 		if !readOnly && view.sessionAccess != "occupied" && view.emptyTimeline() {
 			n.Column(ctx).Absolute().Top(0).Left(0).Right(detailsWidth).Bottom(*composerHeight).
 				MinHeight(0).Center().Gap(24).Children(func() {
@@ -1079,9 +1101,6 @@ func (d *desktop) chatContent(ctx *n.Context, tab *c.ChatTab) {
 				if readOnly {
 					n.Text(ctx, tr.ChatAgentsReadOnly()).TextColor(t.Tokens.Color("muted-foreground")).Role(n.RoleStatus)
 					return
-				}
-				if view.snapshot.Thread.ComposerBlock != "active-writer" && view.sessionAccess == "" && (view.snapshot.Thread.MessageCount > 0 || len(view.snapshot.Activities) > 0) && view.snapshot.Thread.Status != "running" {
-					d.inspectChatSessionAccess(view)
 				}
 				if view.sessionAccess == "occupied" || view.snapshot.Thread.ComposerBlock == "active-writer" {
 					d.chatWriterNotice(ctx.Key("writer-notice"), view)

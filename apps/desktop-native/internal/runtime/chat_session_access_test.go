@@ -76,6 +76,73 @@ func TestPiHistoryWithOpaqueWriterRetainsDraft(t *testing.T) {
 	}
 }
 
+// Another Codex client can archive (move the rollout to archived_sessions/) or
+// delete a conversation. Reporting it as available would let a send resume a
+// session the Provider no longer serves; only an archived one can be restored.
+func TestCodexSessionAccessReportsExternallyArchivedOrDeletedConversation(t *testing.T) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skip("Codex rollout inspection uses lsof")
+	}
+	home := t.TempDir()
+	day := filepath.Join(home, "sessions", "2026", "11", "24")
+	archived := filepath.Join(home, "archived_sessions")
+	for _, dir := range []string{day, archived} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	active, child, stored := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	for _, file := range []string{
+		filepath.Join(day, "rollout-2026-11-24T10-00-00-"+active+".jsonl"),
+		filepath.Join(day, "rollout-2026-11-24T10-00-00-"+uuid.NewString()+"_"+child+".jsonl"),
+		filepath.Join(archived, "rollout-2026-11-24T09-00-00-"+stored+".jsonl"),
+	} {
+		if err := os.WriteFile(file, []byte("{}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	config := c.ProviderInstanceConfig{Kind: "codex"}
+	env := map[string]string{"CODEX_HOME": home}
+	for id, expected := range map[string]string{active: "available", child: "available", stored: "archived", uuid.NewString(): "missing"} {
+		session := chatNativeSession{CWD: home}
+		session.ResumeCursor = &struct {
+			Provider string `json:"provider"`
+			ThreadID string `json:"threadId"`
+		}{Provider: "codex", ThreadID: id}
+		if status := providerSessionAccess(context.Background(), session, config, env, home); status != expected {
+			t.Fatalf("%s access = %s, want %s", id, status, expected)
+		}
+	}
+
+	// A rollout the scan cannot read is not proof of deletion.
+	if err := os.Symlink(t.TempDir(), filepath.Join(home, "sessions", "linked")); err != nil {
+		t.Fatal(err)
+	}
+	session := chatNativeSession{CWD: home}
+	session.ResumeCursor = &struct {
+		Provider string `json:"provider"`
+		ThreadID string `json:"threadId"`
+	}{Provider: "codex", ThreadID: uuid.NewString()}
+	if status := providerSessionAccess(context.Background(), session, config, env, home); status != "unknown" {
+		t.Fatalf("an incomplete scan reported %s, want unknown", status)
+	}
+
+	// A cursor whose first turn failed before Codex replied may never have had a
+	// transcript; only a Chat Codex has answered can be reported as deleted.
+	storage, _ := sqliteFixture(t)
+	thread := uuid.NewString()
+	seedSQLiteWorkspaces(t, storage, "codex-workspace")
+	seedSQLiteThread(t, storage, "codex-workspace", thread, map[string]any{"messageCount": 1})
+	service := &ChatService{storage: storage}
+	if status := service.confirmSessionAccess(thread, "missing"); status != "unknown" {
+		t.Fatalf("an unanswered Chat was reported %s, want unknown", status)
+	}
+	sqliteExec(t, storage, `INSERT INTO chat_messages(message_id,thread_id,snapshot_json,created_at,updated_at) VALUES('reply',?,'{"role":"assistant","content":"done"}','now','now')`, thread)
+	if status := service.confirmSessionAccess(thread, "missing"); status != "missing" {
+		t.Fatalf("an answered Chat without a rollout was reported %s, want missing", status)
+	}
+}
+
 // Inspection protects a conversation from another writer without obtaining a
 // write lease or conflating a different conversation on the same OpenCode host.
 func TestOpenCodeSessionAccessUsesExactConversationOwnership(t *testing.T) {

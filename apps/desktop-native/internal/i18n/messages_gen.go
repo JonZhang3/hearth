@@ -1234,6 +1234,24 @@ func (t Translator) ChatResponsePrevious() string {
 func (t Translator) ChatResponsePrivateAnswer() string {
 	return catalog.Format(t.Locale, "chatResponse.privateAnswer", map[string]any{})
 }
+func (t Translator) ChatResponseProviderArchivedDescription() string {
+	return catalog.Format(t.Locale, "chatResponse.providerArchivedDescription", map[string]any{})
+}
+func (t Translator) ChatResponseProviderArchivedTitle() string {
+	return catalog.Format(t.Locale, "chatResponse.providerArchivedTitle", map[string]any{})
+}
+func (t Translator) ChatResponseProviderMissingDescription() string {
+	return catalog.Format(t.Locale, "chatResponse.providerMissingDescription", map[string]any{})
+}
+func (t Translator) ChatResponseProviderMissingTitle() string {
+	return catalog.Format(t.Locale, "chatResponse.providerMissingTitle", map[string]any{})
+}
+func (t Translator) ChatResponseProviderRestore() string {
+	return catalog.Format(t.Locale, "chatResponse.providerRestore", map[string]any{})
+}
+func (t Translator) ChatResponseProviderRestoreFailed() string {
+	return catalog.Format(t.Locale, "chatResponse.providerRestoreFailed", map[string]any{})
+}
 func (t Translator) ChatResponseQuestion() string {
 	return catalog.Format(t.Locale, "chatResponse.question", map[string]any{})
 }

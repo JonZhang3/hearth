@@ -412,6 +412,59 @@ done
 		t.Fatal("turn did not resume the owned native cursor", err)
 	}
 
+	// Another Codex client archived the conversation by moving its rollout into
+	// archived_sessions/. A send must fail with a typed error before resuming it
+	// in the Provider, so the Chat view can offer the restore instead.
+	for _, dir := range []string{"sessions", "archived_sessions"} {
+		if err := os.MkdirAll(filepath.Join(root, dir), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, "archived_sessions", "rollout-2026-11-18T12-00-00-native-owned.jsonl"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(root, "resumed")); err != nil {
+		t.Fatal(err)
+	}
+	// The previous execution releases its live slot after its terminal projection.
+	for {
+		_, err = service.StartTurn(c.ChatSendInput{ThreadID: id, CommandID: "archived-send", MessageID: "archived-native-message", CreatedAt: ts, Content: "Send after another app archived it."})
+		var running *c.RuntimeError
+		if !errors.As(err, &running) || running.Code != "CHAT_TURN_RUNNING" {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	for {
+		snapshot, err := db.ReadChatSnapshot(id, 25, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if snapshot.Thread.Status != "running" {
+			if snapshot.Thread.Status != "failed" || !slices.ContainsFunc(snapshot.Activities, func(a c.ChatActivity) bool {
+				return a.EventType == "turn.failed" && strings.HasPrefix(a.Title, "PROVIDER_SESSION_ARCHIVED")
+			}) {
+				t.Fatalf("send to an archived Codex session was not rejected as archived: %+v", snapshot.Thread.LatestTurn)
+			}
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	if _, err = os.Stat(filepath.Join(root, "resumed")); err == nil {
+		t.Fatal("an archived Codex session was resumed in the Provider")
+	}
+
 	// Chats created in Hearth predate the import ledger. A stale client that
 	// still submits their history key must reopen that Chat without copying it.
 	ordinary, err := service.CreateTab(c.ChatTabCreateInput{
@@ -451,6 +504,17 @@ done
 	reopened, err := service.importProviderHistory(ctx, input)
 	if err != nil || reopened.Snapshot.Thread.ID != ordinaryID || len(reopened.WorkspaceSession.Tabs) != 2 {
 		t.Fatalf("stale import did not reuse the original Chat: %+v, %v", reopened, err)
+	}
+
+	// Another Codex client then deleted the conversation. Codex rejects
+	// thread/archive for a missing rollout (and the fixture never answers it),
+	// so Hearth must still archive it locally instead of leaving it stuck.
+	if err := os.Remove(filepath.Join(root, "archived_sessions", "rollout-2026-11-18T12-00-00-native-owned.jsonl")); err != nil {
+		t.Fatal(err)
+	}
+	archived, err := service.Manage(ctx, c.ChatManageInput{ThreadID: id, Action: "archive"})
+	if err != nil || archived.Thread.ArchivedAt == nil {
+		t.Fatalf("a Chat deleted in Codex could not be archived in Hearth: %+v, %v", archived, err)
 	}
 }
 

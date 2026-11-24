@@ -219,8 +219,23 @@ func (s *ChatService) checkChatSessionAccess(ctx context.Context, id string, ret
 		result.Status, err = openCodeWriterAccess(probe, call, native.ResumeCursor.ThreadID, native.CWD)
 		return result, err
 	}
-	result.Status = providerSessionAccess(ctx, *native, *config, env, home)
+	result.Status = s.confirmSessionAccess(id, providerSessionAccess(ctx, *native, *config, env, home))
 	return result, nil
+}
+
+// confirmSessionAccess keeps "missing" only for a Chat the Provider has replied
+// to. Codex writes its transcript no later than its first reply, while a cursor
+// whose first turn failed early may never have had one; calling that deleted
+// would hide a conversation that was never removed.
+func (s *ChatService) confirmSessionAccess(id, status string) string {
+	if status != "missing" {
+		return status
+	}
+	replied, err := s.storage.chatHasAssistantMessage(id)
+	if err != nil || !replied {
+		return "unknown"
+	}
+	return status
 }
 
 // Validation reads the ownership marker without preparing or changing the
@@ -250,14 +265,9 @@ func providerSessionAccess(parent context.Context, session chatNativeSession, co
 	defer cancel()
 	switch config.Kind {
 	case "codex":
-		if path := env["CODEX_HOME"]; filepath.IsAbs(path) {
-			home = path
-		} else {
-			home = filepath.Join(home, ".codex")
-		}
-		rollout := findNativeCodexRollout(ctx, filepath.Join(home, "sessions"), id)
+		rollout, status := locateCodexRollout(ctx, codexHome(env, home), id)
 		if rollout == "" {
-			return "unknown"
+			return status
 		}
 		return inspectNativeCodexRollout(ctx, rollout)
 	case "claude", "pi":
@@ -390,33 +400,77 @@ func piSessionOwnershipError() error {
 	return sshPromptError("PROVIDER_SESSION_OCCUPIED", "Close other Pi processes before resuming this session. Hearth could not confirm it is safe to write.")
 }
 
-func findNativeCodexRollout(ctx context.Context, root, id string) string {
-	if strings.ContainsAny(id, "/\\") || len(id) > 100 {
-		return ""
-	}
-	found := ""
+// findNativeCodexRollout searches the sessions/YYYY/MM/DD tree newest first.
+// complete is false when the scan was cut short or met a layout it does not
+// read, so a missing result cannot prove that the rollout is gone.
+func findNativeCodexRollout(ctx context.Context, root, id string) (found string, complete bool) {
+	complete = true
 	var walk func(string, int)
 	walk = func(path string, depth int) {
-		if found != "" || ctx.Err() != nil {
+		if ctx.Err() != nil {
+			complete = false
 			return
 		}
 		children, err := os.ReadDir(path)
 		if err != nil {
+			complete = false
 			return
 		}
 		for i := len(children) - 1; i >= 0 && found == ""; i-- {
 			entry := children[i]
-			if depth == 3 {
-				if entry.Type().IsRegular() && strings.HasSuffix(entry.Name(), "-"+id+".jsonl") {
+			switch {
+			case entry.Type().IsRegular():
+				if codexRolloutName(entry.Name(), id) {
 					found = filepath.Join(path, entry.Name())
 				}
-			} else if entry.IsDir() {
+			case entry.IsDir() && depth < 3:
 				walk(filepath.Join(path, entry.Name()), depth+1)
+			default:
+				complete = false
 			}
 		}
 	}
 	walk(root, 0)
-	return found
+	return found, complete
+}
+
+// Subagent rollouts are named "<parent>_<child>.jsonl"; the child ID owns the file.
+func codexRolloutName(name, id string) bool {
+	return strings.HasSuffix(name, "-"+id+".jsonl") || strings.HasSuffix(name, "_"+id+".jsonl")
+}
+
+func codexHome(env map[string]string, home string) string {
+	if path := env["CODEX_HOME"]; filepath.IsAbs(path) {
+		return path
+	}
+	return filepath.Join(home, ".codex")
+}
+
+// locateCodexRollout returns the active rollout path of a Codex thread, or an
+// empty path and its status. Another Codex client archives a thread by moving
+// its rollout into the flat archived_sessions/ directory and deletes it by
+// removing the file. "missing" is reported only after a complete scan.
+func locateCodexRollout(ctx context.Context, home, id string) (string, string) {
+	if strings.ContainsAny(id, "/\\") || len(id) > 100 {
+		return "", "unknown"
+	}
+	rollout, complete := findNativeCodexRollout(ctx, filepath.Join(home, "sessions"), id)
+	if rollout != "" {
+		return rollout, ""
+	}
+	if entries, err := os.ReadDir(filepath.Join(home, "archived_sessions")); err == nil {
+		for _, entry := range entries {
+			if entry.Type().IsRegular() && codexRolloutName(entry.Name(), id) {
+				return "", "archived"
+			}
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", "unknown"
+	}
+	if !complete {
+		return "", "unknown"
+	}
+	return "", "missing"
 }
 
 func inspectNativeCodexRollout(ctx context.Context, path string) string {

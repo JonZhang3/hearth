@@ -327,13 +327,16 @@ func (service *ChatService) Handle(ctx context.Context, request c.Request) (any,
 		default:
 			return service.importProviderHistory(ctx, input)
 		}
-	case "chat.sessionAccess.inspect", "chat.session.retry":
+	case "chat.sessionAccess.inspect", "chat.session.retry", c.ChatProviderSessionUnarchiveMethod:
 		var input struct{ ThreadID string }
 		if err := json.Unmarshal(request.Params, &input); err != nil || input.ThreadID == "" {
 			return nil, errors.New("Invalid Chat session identity.")
 		}
-		if request.Method == "chat.session.retry" {
+		switch request.Method {
+		case "chat.session.retry":
 			return service.retryChatWriter(ctx, input.ThreadID)
+		case c.ChatProviderSessionUnarchiveMethod:
+			return service.unarchiveProviderSession(ctx, input.ThreadID)
 		}
 		return service.inspectChatSessionAccess(ctx, input.ThreadID)
 	case "chat.configuration.catalog":

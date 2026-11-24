@@ -429,7 +429,14 @@ type ChatTaskStep struct {
 	Status string `json:"status"`
 }
 
+// ChatProviderSessionUnarchiveMethod restores a Chat's native Provider session
+// that another client of the same Provider archived. It takes {"threadId"} and
+// returns the refreshed ChatSessionAccess.
+const ChatProviderSessionUnarchiveMethod = "chat.providerSession.unarchive"
+
 // ChatSessionAccess is a read-only observation of the native writer boundary.
+// Status is "available", "occupied", "account_missing", "unknown", or, when
+// another Provider client changed the native session, "archived" or "missing".
 type ChatSessionAccess struct {
 	Status    string `json:"status"`
 	CheckedAt string `json:"checkedAt"`

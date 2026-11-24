@@ -423,6 +423,18 @@ func (service *ChatService) runTurn(ctx context.Context, execution *chatExecutio
 			finish(sshPromptError("PROVIDER_SESSION_OCCUPIED", "The Provider session has another writer."))
 			return
 		}
+		// Another client of the Provider archived or deleted this session. Resuming
+		// it would fail inside the Provider; fail the turn with a typed error so the
+		// Chat view re-inspects and shows the restore notice instead.
+		access = service.confirmSessionAccess(thread.ID, access)
+		if access == "archived" {
+			finish(sshPromptError("PROVIDER_SESSION_ARCHIVED", "Another app archived this conversation. Restore it before sending."))
+			return
+		}
+		if access == "missing" {
+			finish(sshPromptError("PROVIDER_SESSION_MISSING", "Another app deleted this conversation."))
+			return
+		}
 		if config.Kind == "pi" && native.ResumeCursor != nil && access != "available" {
 			finish(piSessionOwnershipError())
 			return
@@ -641,6 +653,16 @@ func (s *SQLiteStorage) readChatNativeSessionLocked(id string) (*chatNativeSessi
 	var value chatNativeSession
 	err = json.Unmarshal([]byte(raw), &value)
 	return &value, err
+}
+
+// chatHasAssistantMessage reports whether a Provider turn of the Chat produced
+// an assistant message.
+func (s *SQLiteStorage) chatHasAssistantMessage(id string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var exists bool
+	err := s.conn.QueryRowContext(context.Background(), `SELECT EXISTS(SELECT 1 FROM chat_messages WHERE thread_id=? AND json_extract(snapshot_json,'$.role')='assistant')`, id).Scan(&exists)
+	return exists, err
 }
 
 func (s *SQLiteStorage) writeChatNativeSession(value *chatNativeSession) error {

@@ -348,45 +348,7 @@ func (s *ChatService) syncChatArchive(ctx context.Context, id string, archived b
 	if native.Provider != "codex" && native.Provider != "opencode" {
 		return nil
 	}
-	var cfg *c.ProviderInstanceConfig
-	if s.registry != nil {
-		cfg, err = s.registry.Config(native.ProviderInstanceID)
-	} else {
-		var configs []c.ProviderInstanceConfig
-		configs, err = s.storage.ListProviders()
-		for _, config := range configs {
-			if config.InstanceID == native.ProviderInstanceID {
-				cfg = &config
-				break
-			}
-		}
-	}
-	if err != nil {
-		return err
-	}
-	if cfg == nil || cfg.Kind != native.Provider || native.ResumeCursor.Provider != native.Provider || !cfg.Enabled {
-		return sshPromptError("PROVIDER_NOT_READY", "The conversation's Provider is not available.")
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return err
-	}
-	var overrides map[string]*string
-	if len(native.ProviderAccountID) > 0 && string(native.ProviderAccountID) != "null" {
-		var id *string
-		if s.accounts == nil || json.Unmarshal(native.ProviderAccountID, &id) != nil || id == nil {
-			return sshPromptError("PROVIDER_NOT_READY", "The conversation's Provider account is not available.")
-		}
-		owned, err := s.accounts.Resolve(*cfg, &id)
-		if err != nil {
-			return err
-		}
-		if owned.AccountID == nil || *owned.AccountID != *id {
-			return sshPromptError("PROVIDER_NOT_READY", "The conversation's Provider account is not available.")
-		}
-		cfg, overrides = &owned.Config, owned.EnvironmentOverrides
-	}
-	env, err := BuildProviderEnvironment(*cfg, environmentMap(), overrides, home, native.CWD)
+	cfg, env, home, err := s.nativeSessionEnvironment(native)
 	if err != nil {
 		return err
 	}
@@ -424,23 +386,132 @@ func (s *ChatService) syncChatArchive(ctx context.Context, id string, archived b
 			}
 			_, err = request(call, http.MethodPatch, "/session/"+url.PathEscape(native.ResumeCursor.ThreadID), map[string]any{"time": map[string]int64{"archived": stamp}}, nil)
 		}
+	} else if rollout, status := locateCodexRollout(call, codexHome(env, home), native.ResumeCursor.ThreadID); status == "missing" ||
+		archived && status == "archived" || !archived && rollout != "" {
+		// Another Codex client already reached the requested state or deleted the
+		// thread; Codex would reject the request because no matching rollout exists.
 	} else {
-		entries := probeEnvironmentEntries(env)
-		err = providers.LaunchProviderProcess(cfg.BinaryPath, native.CWD, entries, func(binary string) error {
-			client, err := codex.Start(binary, native.CWD, entries, nil)
-			if err != nil {
-				return err
-			}
-			defer client.Close()
-			if err = client.Initialize(call); err != nil {
-				return err
-			}
-			return client.Request(call, method, map[string]string{"threadId": native.ResumeCursor.ThreadID}, nil)
-		})
+		err = codexThreadRequest(call, *cfg, native.CWD, env, method, native.ResumeCursor.ThreadID)
 	}
 	if err != nil {
 		return errors.Join(err, write(nil))
 	}
 	op.NativeDone = true
 	return write(&op)
+}
+
+// nativeSessionEnvironment resolves the enabled Provider configuration, owned
+// account, launch environment and user home that own a Chat's native session.
+func (s *ChatService) nativeSessionEnvironment(native *chatNativeSession) (*c.ProviderInstanceConfig, map[string]string, string, error) {
+	var err error
+	var cfg *c.ProviderInstanceConfig
+	if s.registry != nil {
+		cfg, err = s.registry.Config(native.ProviderInstanceID)
+	} else {
+		var configs []c.ProviderInstanceConfig
+		configs, err = s.storage.ListProviders()
+		for _, config := range configs {
+			if config.InstanceID == native.ProviderInstanceID {
+				cfg = &config
+				break
+			}
+		}
+	}
+	if err != nil {
+		return nil, nil, "", err
+	}
+	if cfg == nil || cfg.Kind != native.Provider || native.ResumeCursor.Provider != native.Provider || !cfg.Enabled {
+		return nil, nil, "", sshPromptError("PROVIDER_NOT_READY", "The conversation's Provider is not available.")
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, nil, "", err
+	}
+	var overrides map[string]*string
+	if len(native.ProviderAccountID) > 0 && string(native.ProviderAccountID) != "null" {
+		var id *string
+		if s.accounts == nil || json.Unmarshal(native.ProviderAccountID, &id) != nil || id == nil {
+			return nil, nil, "", sshPromptError("PROVIDER_NOT_READY", "The conversation's Provider account is not available.")
+		}
+		owned, err := s.accounts.Resolve(*cfg, &id)
+		if err != nil {
+			return nil, nil, "", err
+		}
+		if owned.AccountID == nil || *owned.AccountID != *id {
+			return nil, nil, "", sshPromptError("PROVIDER_NOT_READY", "The conversation's Provider account is not available.")
+		}
+		cfg, overrides = &owned.Config, owned.EnvironmentOverrides
+	}
+	env, err := BuildProviderEnvironment(*cfg, environmentMap(), overrides, home, native.CWD)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	return cfg, env, home, nil
+}
+
+// codexThreadRequest runs one thread-scoped app-server request in a short-lived
+// Codex process for the Workspace directory.
+func codexThreadRequest(ctx context.Context, cfg c.ProviderInstanceConfig, cwd string, env map[string]string, method, threadID string) error {
+	entries := probeEnvironmentEntries(env)
+	return providers.LaunchProviderProcess(cfg.BinaryPath, cwd, entries, func(binary string) error {
+		client, err := codex.Start(binary, cwd, entries, nil)
+		if err != nil {
+			return err
+		}
+		defer client.Close()
+		if err = client.Initialize(ctx); err != nil {
+			return err
+		}
+		return client.Request(ctx, method, map[string]string{"threadId": threadID}, nil)
+	})
+}
+
+// unarchiveProviderSession restores a Codex thread that another Codex client
+// archived, leaving Hearth's own archive state unchanged. It is a no-op unless
+// the rollout is still archived.
+func (s *ChatService) unarchiveProviderSession(ctx context.Context, id string) (c.ChatSessionAccess, error) {
+	// Check ownership under the Chat lock, then talk to Codex without it so a
+	// slow Provider launch does not stall every other Chat. A send in between is
+	// rejected by the archived-session check in runTurn.
+	native, err := func() (*chatNativeSession, error) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		snapshot, err := s.storage.ReadChatSnapshot(id, 1, nil)
+		if err != nil {
+			return nil, err
+		}
+		thread := snapshot.Thread
+		if thread.ArchivedAt != nil {
+			return nil, sshPromptError("CHAT_ARCHIVED", "Restore the Chat before changing its Provider session.")
+		}
+		if err := AssertLocalWorkspace(s.storage, thread.WorkspaceID); err != nil {
+			return nil, err
+		}
+		if s.live[id] != nil || thread.Status == "running" || thread.ActiveTurnID != nil {
+			return nil, sshPromptError("CHAT_ARCHIVE_BUSY", "Finish the active task before changing this conversation.")
+		}
+		native, err := s.storage.readChatNativeSession(id)
+		if err != nil {
+			return nil, err
+		}
+		if native == nil || native.Provider != "codex" || native.ResumeCursor == nil {
+			return nil, sshPromptError("PROVIDER_NOT_READY", "The conversation's Provider session cannot be restored.")
+		}
+		return native, nil
+	}()
+	if err != nil {
+		return c.ChatSessionAccess{}, err
+	}
+	cfg, env, home, err := s.nativeSessionEnvironment(native)
+	if err != nil {
+		return c.ChatSessionAccess{}, err
+	}
+	call, cancel := context.WithTimeout(ctx, 25*time.Second)
+	defer cancel()
+	if _, status := locateCodexRollout(call, codexHome(env, home), native.ResumeCursor.ThreadID); status == "archived" {
+		if err := codexThreadRequest(call, *cfg, native.CWD, env, "thread/unarchive", native.ResumeCursor.ThreadID); err != nil {
+			return c.ChatSessionAccess{}, err
+		}
+	}
+	return s.checkChatSessionAccess(ctx, id, false)
 }

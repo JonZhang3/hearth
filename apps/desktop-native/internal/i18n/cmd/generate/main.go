@@ -56,6 +56,16 @@ var chatFailureCopy = map[string]struct{ send, interrupted, archived, restored s
 	"ja":    {"送信できませんでした", "応答が中断されました", "セッションはアーカイブ済みです", "メッセージを入力欄に戻しました"},
 }
 
+// Another client of the same Provider can archive or delete a Chat's native
+// session. The Chat view replaces its transcript with this notice.
+var providerSessionCopy = map[string]struct{ archivedTitle, archivedDescription, restore, restoreFailed, missingTitle, missingDescription string }{
+	"en":    {"This conversation was archived", "Restore it from the archive to continue here.", "Restore from archive", "Could not restore this conversation. Please try again.", "This conversation was deleted", "Its history is no longer available, so it can't be continued here."},
+	"zh-CN": {"此对话已归档", "从归档中恢复后即可在这里继续。", "从归档中恢复", "无法恢复此对话，请重试。", "此对话已删除", "其历史记录已不可用，无法在这里继续。"},
+	"zh-TW": {"此對話已封存", "從封存中還原後即可在這裡繼續。", "從封存中還原", "無法還原此對話，請重試。", "此對話已刪除", "其歷史記錄已無法使用，無法在這裡繼續。"},
+	"zh-HK": {"此對話已封存", "從封存中還原後即可在這裡繼續。", "從封存中還原", "無法還原此對話，請重試。", "此對話已刪除", "其歷史記錄已無法使用，無法在這裡繼續。"},
+	"ja":    {"この会話はアーカイブされました", "アーカイブから復元すると、ここで続けられます。", "アーカイブから復元", "この会話を復元できませんでした。もう一度お試しください。", "この会話は削除されました", "履歴が利用できないため、ここでは続けられません。"},
+}
+
 // Resource restart copy describes the native service and the effect on open work.
 var localServiceRestartCopy = map[string]struct{ label, title, description, success string }{
 	"en":    {"Restart local service", "Restart the local service?", "The app window stays open. Running terminal tasks and conversations will stop. Your projects and chat history are kept.", "Local service restarted."},
@@ -192,6 +202,13 @@ func main() {
 		native["chat.failure.reply"] = failure.interrupted
 		native["chat.failure.archived"] = failure.archived
 		native["chat.failure.restored"] = failure.restored
+		session := providerSessionCopy[locale]
+		native["chatResponse.providerArchivedTitle"] = session.archivedTitle
+		native["chatResponse.providerArchivedDescription"] = session.archivedDescription
+		native["chatResponse.providerRestore"] = session.restore
+		native["chatResponse.providerRestoreFailed"] = session.restoreFailed
+		native["chatResponse.providerMissingTitle"] = session.missingTitle
+		native["chatResponse.providerMissingDescription"] = session.missingDescription
 		browserLabels := terminalBrowserDestinations[locale]
 		native["terminal.linkInAppBrowser"] = browserLabels[0]
 		native["terminal.linkSystemBrowser"] = browserLabels[1]

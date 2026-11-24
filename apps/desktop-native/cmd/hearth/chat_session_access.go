@@ -17,6 +17,24 @@ func (view *chatView) invalidateSessionAccess() {
 	view.sessionAccess = ""
 }
 
+// sessionAccessInspectable reports a Chat whose Provider session can be
+// inspected: a local, idle Chat outside the explicit writer-retry flow.
+func (view *chatView) sessionAccessInspectable() bool {
+	thread := view.snapshot.Thread
+	return view.snapshot.Execution != c.ChatExecutionHostHistory && thread.ComposerBlock != "active-writer" && thread.Status != "running"
+}
+
+// refreshChatSessionAccess re-checks a Chat that was already inspected, since
+// another app may have archived or deleted its Provider session after the last
+// check. Writer conflicts keep their explicit retry flow, and a recent result
+// is reused so switching tabs does not rerun the inspection each time.
+func (d *desktop) refreshChatSessionAccess(view *chatView) {
+	if view.sessionAccess != "" && view.sessionAccess != "occupied" && view.sessionAccessInspectable() &&
+		time.Since(view.sessionAccessCheckedAt) >= 5*time.Second {
+		d.inspectChatSessionAccess(view)
+	}
+}
+
 func (d *desktop) inspectChatSessionAccess(view *chatView) {
 	if view.sessionAccessPending {
 		return
@@ -42,6 +60,7 @@ func (d *desktop) inspectChatSessionAccess(view *chatView) {
 				return
 			}
 			view.sessionAccessPending = false
+			view.sessionAccessCheckedAt = time.Now()
 			if retry && err == nil {
 				d.acceptChat(view, snapshot)
 				if view.snapshot.Thread.ComposerBlock == "" {
@@ -57,7 +76,8 @@ func (d *desktop) inspectChatSessionAccess(view *chatView) {
 			} else {
 				if retry || view.sessionAccess == "occupied" || view.sessionAccess == "account_missing" {
 					d.toasts.Show(u.ToastError, d.tr.ChatResponseWriterRetryFailed(), u.ToastOptions{})
-				} else {
+				} else if view.sessionAccess != "archived" && view.sessionAccess != "missing" {
+					// A failed re-check must not reveal a session already known to be gone.
 					view.sessionAccess = "unknown"
 				}
 			}
@@ -99,5 +119,69 @@ func (d *desktop) chatMissingAccountNotice(ctx *n.Context, view *chatView) {
 		if t.Button(ctx, u.ButtonOptions{Label: tr.ChatResponseWriterRetry(), Variant: u.ButtonGhost, Size: "sm", Disabled: view.sessionAccessPending}).Clicked() {
 			d.inspectChatSessionAccess(view)
 		}
+	})
+}
+
+// restoreProviderSession unarchives the native session in its Provider, then
+// shows the transcript again once the Runtime confirms it is no longer archived.
+func (d *desktop) restoreProviderSession(view *chatView) {
+	if view.sessionAccessPending {
+		return
+	}
+	id, generation := view.snapshot.Thread.ID, view.sessionAccessGeneration
+	view.sessionAccessPending = true
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+		defer cancel()
+		var access c.ChatSessionAccess
+		err := d.client.Request(ctx, c.ChatProviderSessionUnarchiveMethod, map[string]string{"threadId": id}, &access)
+		mygo.RunOnMain(func() {
+			if d.chat.views[id] != view || generation != view.sessionAccessGeneration {
+				return
+			}
+			view.sessionAccessPending = false
+			if err == nil {
+				view.sessionAccess = access.Status
+			}
+			if err != nil || access.Status == "archived" {
+				d.toasts.Show(u.ToastError, d.tr.ChatResponseProviderRestoreFailed(), u.ToastOptions{})
+			}
+			d.window.Invalidate()
+		})
+	}()
+}
+
+// chatProviderSessionNotice replaces the transcript of a Chat whose native
+// session another app archived or deleted. Only an archived session can return.
+func (d *desktop) chatProviderSessionNotice(ctx *n.Context, view *chatView) {
+	t, tr := d.theme, d.tr
+	archived := view.sessionAccess == "archived"
+	icon, title, description := "Delete02Icon", tr.ChatResponseProviderMissingTitle(), tr.ChatResponseProviderMissingDescription()
+	if archived {
+		icon, title, description = "Archive02Icon", tr.ChatResponseProviderArchivedTitle(), tr.ChatResponseProviderArchivedDescription()
+	}
+	t.Empty(ctx).Role(n.RoleStatus).Busy(view.sessionAccessPending).Children(func() {
+		t.EmptyHeader(ctx).Children(func() {
+			t.EmptyMedia(ctx, true).Size(40, 40).Children(func() {
+				n.Icon(ctx, icons.Get(icon, false)).Size(20, 20).AccessHidden(true)
+			})
+			t.EmptyTitle(ctx, title)
+			t.EmptyDescription(ctx, description)
+		})
+		if !archived {
+			return
+		}
+		t.EmptyContent(ctx).Children(func() {
+			opts := u.ButtonOptions{Label: tr.ChatResponseProviderRestore(), Variant: u.ButtonOutline, Size: "sm", Disabled: view.sessionAccessPending}
+			if view.sessionAccessPending {
+				opts.Children = func() {
+					t.Spinner(ctx, tr.ChatResponseProviderRestore())
+					n.Text(ctx, tr.ChatResponseProviderRestore())
+				}
+			}
+			if t.Button(ctx.Key("restore"), opts).Clicked() {
+				d.restoreProviderSession(view)
+			}
+		})
 	})
 }
