@@ -57,7 +57,7 @@ func run() error {
 	}
 	var options runtimeOptions
 	flag.StringVar(&options.root, "data-root", "", "absolute native application data directory")
-	flag.StringVar(&options.workRoot, "work-root", "", "absolute managed Workspace directory")
+	flag.StringVar(&options.workRoot, "work-root", "", "absolute managed Worktree directory")
 	flag.StringVar(&options.relayAssets, "relay-assets", "", "packaged native relay assets directory")
 	flag.StringVar(&options.mcpHostPipe, "mcp-host", "", "inherited MCP host pipe handles")
 	flag.IntVar(&options.desktopPID, "desktop-pid", 0, "PID of the supervising desktop")

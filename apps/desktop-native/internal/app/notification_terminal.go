@@ -11,9 +11,9 @@ import (
 // TerminalNotificationTransition is one Provider status change of a Terminal
 // pane, keyed by the pane so a reused tab never inherits another session.
 type TerminalNotificationTransition struct {
-	WorkspaceID, TabID, PaneID, Activity, Title, ID string
-	ProviderKind                                    *string
-	StatusSequence                                  int64
+	WorktreeID, TabID, PaneID, Activity, Title, ID string
+	ProviderKind                                   *string
+	StatusSequence                                 int64
 }
 
 // TerminalNotificationTracker mirrors the original terminal.sessionChanged
@@ -27,18 +27,18 @@ func NewTerminalNotificationTracker() *TerminalNotificationTracker {
 	return &TerminalNotificationTracker{latest: map[string]TerminalNotificationTransition{}}
 }
 
-func terminalNotificationKey(workspace, pane string) string { return workspace + "\x00" + pane }
+func terminalNotificationKey(worktree, pane string) string { return worktree + "\x00" + pane }
 
 func notifiableActivity(activity string) bool {
 	return activity == "done" || activity == "waiting-input" || activity == "waiting-permission"
 }
 
 // Observe follows one Agent navigation upsert for a Terminal pane.
-func (t *TerminalNotificationTracker) Observe(summary c.WorkspaceAgentSummary, active, notify bool) (TerminalNotificationTransition, bool) {
+func (t *TerminalNotificationTracker) Observe(summary c.WorktreeAgentSummary, active, notify bool) (TerminalNotificationTransition, bool) {
 	if summary.Kind != "terminal" || summary.PaneID == "" || summary.TabID == nil || summary.StatusSequence == nil {
 		return TerminalNotificationTransition{}, false
 	}
-	key := terminalNotificationKey(summary.WorkspaceID, summary.PaneID)
+	key := terminalNotificationKey(summary.WorktreeID, summary.PaneID)
 	previous, seen := t.latest[key]
 	if !active {
 		delete(t.latest, key)
@@ -47,30 +47,30 @@ func (t *TerminalNotificationTracker) Observe(summary c.WorkspaceAgentSummary, a
 	if seen && *summary.StatusSequence < previous.StatusSequence {
 		return previous, false
 	}
-	next := TerminalNotificationTransition{WorkspaceID: summary.WorkspaceID, TabID: *summary.TabID, PaneID: summary.PaneID, Activity: summary.Activity, Title: summary.Title, ProviderKind: summary.ProviderKind, StatusSequence: *summary.StatusSequence}
+	next := TerminalNotificationTransition{WorktreeID: summary.WorktreeID, TabID: *summary.TabID, PaneID: summary.PaneID, Activity: summary.Activity, Title: summary.Title, ProviderKind: summary.ProviderKind, StatusSequence: *summary.StatusSequence}
 	// Components are escaped so a ':' inside an ID cannot shift the fields.
-	next.ID = fmt.Sprintf("terminal:v1:%s:%s:%s:%d:%s", url.QueryEscape(next.WorkspaceID), url.QueryEscape(next.TabID), url.QueryEscape(next.PaneID), next.StatusSequence, next.Activity)
+	next.ID = fmt.Sprintf("terminal:v1:%s:%s:%s:%d:%s", url.QueryEscape(next.WorktreeID), url.QueryEscape(next.TabID), url.QueryEscape(next.PaneID), next.StatusSequence, next.Activity)
 	t.latest[key] = next
 	changed := !seen || previous.StatusSequence != next.StatusSequence
 	return next, notify && changed && previous.Activity != next.Activity && notifiableActivity(next.Activity)
 }
 
-// Remove forgets a pane removed from navigation ("terminal:<workspace>:<pane>").
+// Remove forgets a pane removed from navigation ("terminal:<worktree>:<pane>").
 func (t *TerminalNotificationTracker) Remove(key string) {
 	rest, ok := strings.CutPrefix(key, "terminal:")
 	if !ok {
 		return
 	}
-	if workspace, pane, ok := strings.Cut(rest, ":"); ok {
-		delete(t.latest, terminalNotificationKey(workspace, pane))
+	if worktree, pane, ok := strings.Cut(rest, ":"); ok {
+		delete(t.latest, terminalNotificationKey(worktree, pane))
 	}
 }
 
 func (t *TerminalNotificationTracker) Reset() { clear(t.latest) }
 
-func (t *TerminalNotificationTracker) InvalidateWorkspace(workspace string) {
+func (t *TerminalNotificationTracker) InvalidateWorktree(worktree string) {
 	for key, value := range t.latest {
-		if value.WorkspaceID == workspace {
+		if value.WorktreeID == worktree {
 			delete(t.latest, key)
 		}
 	}
@@ -79,13 +79,13 @@ func (t *TerminalNotificationTracker) InvalidateWorkspace(workspace string) {
 // Current revalidates a delayed completion: the pane must still report the
 // same status sequence and activity.
 func (t *TerminalNotificationTracker) Current(observed TerminalNotificationTransition) bool {
-	current, ok := t.latest[terminalNotificationKey(observed.WorkspaceID, observed.PaneID)]
+	current, ok := t.latest[terminalNotificationKey(observed.WorktreeID, observed.PaneID)]
 	return ok && current.ID == observed.ID
 }
 
-// ParseTerminalNotificationTarget reads the workspace, tab and pane a
+// ParseTerminalNotificationTarget reads the worktree, tab and pane a
 // clicked notification names.
-func ParseTerminalNotificationTarget(id string) (workspace, tab, pane string, ok bool) {
+func ParseTerminalNotificationTarget(id string) (worktree, tab, pane string, ok bool) {
 	parts := strings.Split(id, ":")
 	if len(parts) != 7 || parts[0] != "terminal" || parts[1] != "v1" || !notifiableActivity(parts[6]) {
 		return "", "", "", false

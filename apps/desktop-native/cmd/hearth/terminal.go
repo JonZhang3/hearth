@@ -26,7 +26,7 @@ import (
 )
 
 type desktopTerminal struct {
-	workspaceID              string
+	worktreeID               string
 	tab                      *c.TerminalTab
 	term                     *terminal.Terminal
 	stream                   *terminalStream
@@ -239,27 +239,27 @@ func (s *terminalStream) Close() error {
 }
 
 func (d *desktop) canCreateTerminal() bool {
-	return !d.resourceUsage.action.busy && !d.terminalShutdownStarted && !d.terminalShutdownDone && d.terminalWorkspaceAvailable()
+	return !d.resourceUsage.action.busy && !d.terminalShutdownStarted && !d.terminalShutdownDone && d.terminalWorktreeAvailable()
 }
 
-func (d *desktop) terminalWorkspaceAvailable() bool {
+func (d *desktop) terminalWorktreeAvailable() bool {
 	if d.data == nil || d.data.Session == nil {
 		return false
 	}
 	for _, project := range d.data.Projects {
-		for _, workspace := range project.Workspaces {
-			if workspace.ID != d.data.Session.WorkspaceID {
+		for _, worktree := range project.Worktrees {
+			if worktree.ID != d.data.Session.WorktreeID {
 				continue
 			}
-			if workspace.Availability == "unavailable" {
+			if worktree.Availability == "unavailable" {
 				return false
 			}
-			if workspace.BindingID == nil {
+			if worktree.BindingID == nil {
 				return true
 			}
 			if project.HostBindings != nil {
 				for _, binding := range *project.HostBindings {
-					if binding.ID == *workspace.BindingID {
+					if binding.ID == *worktree.BindingID {
 						return binding.Host.Kind == "local" || binding.Host.Kind == "ssh" && binding.Host.ConnectionProfileID != nil
 					}
 				}
@@ -270,7 +270,7 @@ func (d *desktop) terminalWorkspaceAvailable() bool {
 }
 
 func (d *desktop) createTerminal() {
-	d.createTerminalAt(nil, d.tr.TerminalName(), c.TerminalCwd{Kind: "workspace"})
+	d.createTerminalAt(nil, d.tr.TerminalName(), c.TerminalCwd{Kind: "worktree"})
 }
 
 func (d *desktop) createProviderTerminal(instance, title string) {
@@ -278,7 +278,7 @@ func (d *desktop) createProviderTerminal(instance, title string) {
 }
 
 func (d *desktop) createProviderTerminalInGroup(instance, title, group string) {
-	d.createTerminalInGroup(&instance, title, c.TerminalCwd{Kind: "workspace"}, group)
+	d.createTerminalInGroup(&instance, title, c.TerminalCwd{Kind: "worktree"}, group)
 }
 
 func (d *desktop) createTerminalAt(instance *string, title string, cwd c.TerminalCwd) {
@@ -286,13 +286,13 @@ func (d *desktop) createTerminalAt(instance *string, title string, cwd c.Termina
 }
 
 func (d *desktop) createTerminalInGroup(instance *string, title string, cwd c.TerminalCwd, group string) {
-	if !d.canCreateTerminal() || d.workspaceUnavailable(d.data.Session.WorkspaceID) {
+	if !d.canCreateTerminal() || d.worktreeUnavailable(d.data.Session.WorktreeID) {
 		return
 	}
 	session := d.data.Session
 	target := c.TerminalExecutionTarget{Kind: "local"}
-	if host, ok := d.chatWorkspaceHost(session.WorkspaceID); ok && host.Kind == "ssh" {
-		if host.ConnectionProfileID == nil || instance != nil || cwd.Kind != "workspace" {
+	if host, ok := d.chatWorktreeHost(session.WorktreeID); ok && host.Kind == "ssh" {
+		if host.ConnectionProfileID == nil || instance != nil || cwd.Kind != "worktree" {
 			return
 		}
 		target = c.TerminalExecutionTarget{Kind: "ssh", ConnectionProfileID: *host.ConnectionProfileID}
@@ -300,26 +300,26 @@ func (d *desktop) createTerminalInGroup(instance *string, title string, cwd c.Te
 	paneID := uuid.NewString()
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	tab := &c.TerminalTab{
-		WorkspaceTabBase: c.WorkspaceTabBase{ID: uuid.NewString(), Kind: "terminal", Title: title, CreatedAt: now},
-		ActivePaneID:     paneID,
-		Layout:           c.TerminalLayoutNode{Kind: "leaf", PaneID: paneID},
-		Panes:            []c.TerminalPaneConfig{{ID: paneID, ProviderInstanceID: instance, Target: target, Cwd: cwd, CreatedAt: now}},
+		WorktreeTabBase: c.WorktreeTabBase{ID: uuid.NewString(), Kind: "terminal", Title: title, CreatedAt: now},
+		ActivePaneID:    paneID,
+		Layout:          c.TerminalLayoutNode{Kind: "leaf", PaneID: paneID},
+		Panes:           []c.TerminalPaneConfig{{ID: paneID, ProviderInstanceID: instance, Target: target, Cwd: cwd, CreatedAt: now}},
 	}
-	d.changeWorkspaceSession(session.WorkspaceID, func(current *c.WorkspaceSession) (*c.WorkspaceSession, error) {
+	d.changeWorktreeSession(session.WorktreeID, func(current *c.WorktreeSession) (*c.WorktreeSession, error) {
 		if instance == nil {
-			return core.InsertWorkspaceSidebarTab(current, tab)
+			return core.InsertWorktreeSidebarTab(current, tab)
 		}
 		target := group
-		if !slices.ContainsFunc(current.TabGroups, func(g c.WorkspaceTabGroup) bool { return g.ID == target }) {
+		if !slices.ContainsFunc(current.TabGroups, func(g c.WorktreeTabGroup) bool { return g.ID == target }) {
 			target = current.FocusedGroupID
 		}
-		return core.InsertWorkspaceTab(current, tab, target)
+		return core.InsertWorktreeTab(current, tab, target)
 	})
 }
 
-func (d *desktop) terminalContent(ctx *n.Context, workspace string, tab *c.TerminalTab) {
+func (d *desktop) terminalContent(ctx *n.Context, worktree string, tab *c.TerminalTab) {
 	if len(tab.Panes) != 1 || tab.Layout.Kind != "leaf" {
-		n.Text(ctx, d.tr.WorkspaceErrorsTerminalTargetUnavailable())
+		n.Text(ctx, d.tr.WorktreeErrorsTerminalTargetUnavailable())
 		return
 	}
 	if d.terminals == nil {
@@ -330,19 +330,19 @@ func (d *desktop) terminalContent(ctx *n.Context, workspace string, tab *c.Termi
 		if d.terminalShutdownStarted || d.terminalShutdownDone || d.resourceRestartActive() {
 			return
 		}
-		view = &desktopTerminal{workspaceID: workspace, tab: tab}
+		view = &desktopTerminal{worktreeID: worktree, tab: tab}
 		d.terminals[tab.ID] = view
-		d.attachTerminal(workspace, tab, view)
+		d.attachTerminal(worktree, tab, view)
 	}
 	view.tab = tab
 	switch {
 	case view.failure != nil:
 		n.Column(ctx).Fill().Center().Gap(8).Children(func() {
-			n.Text(ctx, d.tr.UserError(view.failure, "workspaceErrors.terminalStartFailed"))
+			n.Text(ctx, d.tr.UserError(view.failure, "worktreeErrors.terminalStartFailed"))
 			var failure *c.RuntimeError
 			if errors.As(view.failure, &failure) && failure.Code == "TERMINAL_SHELL_PROFILE_UNAVAILABLE" &&
-				d.theme.Button(ctx, u.ButtonOptions{Label: d.tr.CommonConfirm(), Variant: u.ButtonOutline, Size: "sm", Disabled: d.workspaceUnavailable(workspace)}).Clicked() {
-				d.resetTerminalShellProfile(workspace, tab)
+				d.theme.Button(ctx, u.ButtonOptions{Label: d.tr.CommonConfirm(), Variant: u.ButtonOutline, Size: "sm", Disabled: d.worktreeUnavailable(worktree)}).Clicked() {
+				d.resetTerminalShellProfile(worktree, tab)
 			}
 			if d.theme.Button(ctx, u.ButtonOptions{Label: d.tr.EditorRetryFile(), Variant: u.ButtonOutline, Size: "sm"}).Clicked() {
 				d.releaseTerminalView(tab.ID)
@@ -455,10 +455,10 @@ func (view *desktopTerminal) applyAppearance(theme *u.Theme) {
 	}
 }
 
-func (d *desktop) attachTerminal(workspace string, tab *c.TerminalTab, view *desktopTerminal) {
+func (d *desktop) attachTerminal(worktree string, tab *c.TerminalTab, view *desktopTerminal) {
 	ctx, cancel := context.WithCancel(context.Background())
 	view.cancel = cancel
-	input := c.NativeTerminalRequest{ConnectionProfileID: tab.Panes[0].Target.ConnectionProfileID, WorkspaceID: workspace, TabID: tab.ID, PaneID: tab.ActivePaneID, StreamID: uuid.NewString()}
+	input := c.NativeTerminalRequest{ConnectionProfileID: tab.Panes[0].Target.ConnectionProfileID, WorktreeID: worktree, TabID: tab.ID, PaneID: tab.ActivePaneID, StreamID: uuid.NewString()}
 	client := d.client
 	s := &terminalStream{client: client, ctx: ctx, cancel: cancel, input: input, ready: make(chan struct{})}
 	view.stream = s
@@ -466,7 +466,7 @@ func (d *desktop) attachTerminal(workspace string, tab *c.TerminalTab, view *des
 		mygo.RunOnMain(func() {
 			var failure *c.RuntimeError
 			if errors.As(err, &failure) && failure.Code == "TERMINAL_RETIRED" && d.terminals[tab.ID] == view {
-				d.applyTerminalRetirements(workspace, []string{tab.ID})
+				d.applyTerminalRetirements(worktree, []string{tab.ID})
 				d.window.Invalidate()
 				return
 			}
@@ -550,9 +550,9 @@ func (d *desktop) attachTerminal(workspace string, tab *c.TerminalTab, view *des
 }
 
 type terminalCloseRequest struct {
-	workspaceID, tabID string
-	processes          []c.NativeTerminalCloseProcess
-	targets            []c.NativeTerminalTarget
+	worktreeID, tabID string
+	processes         []c.NativeTerminalCloseProcess
+	targets           []c.NativeTerminalTarget
 }
 
 type terminalCloseState struct {
@@ -562,10 +562,10 @@ type terminalCloseState struct {
 	dialog              u.DialogState
 }
 
-func (s *terminalCloseState) awaiting(target workspaceTabTarget) bool {
-	return s.open && s.workspaceID == target.workspace && s.tabID == target.tab ||
+func (s *terminalCloseState) awaiting(target worktreeTabTarget) bool {
+	return s.open && s.worktreeID == target.worktree && s.tabID == target.tab ||
 		slices.ContainsFunc(s.queue, func(request terminalCloseRequest) bool {
-			return request.workspaceID == target.workspace && request.tabID == target.tab
+			return request.worktreeID == target.worktree && request.tabID == target.tab
 		})
 }
 
@@ -574,7 +574,7 @@ func (d *desktop) terminalCloseDialog(ctx *n.Context) {
 	for !d.settings.open && !d.resourceUsage.action.open && !state.open && len(state.queue) > 0 {
 		next := state.queue[0]
 		state.queue = slices.Delete(state.queue, 0, 1)
-		if len(next.targets) > 0 || d.terminalTab(next.workspaceID, next.tabID) != nil {
+		if len(next.targets) > 0 || d.terminalTab(next.worktreeID, next.tabID) != nil {
 			state.terminalCloseRequest, state.open = next, true
 		}
 	}
@@ -590,7 +590,7 @@ func (d *desktop) terminalCloseDialog(ctx *n.Context) {
 		})
 		n.Column(ctx).Gap(8).Children(func() {
 			for _, process := range state.processes {
-				name := d.terminalCloseProcessName(state.workspaceID, state.tabID, process.ProcessName)
+				name := d.terminalCloseProcessName(state.worktreeID, state.tabID, process.ProcessName)
 				location := path.Base(strings.ReplaceAll(process.Cwd, "\\", "/"))
 				if location == "." || location == "/" {
 					location = process.Cwd
@@ -607,15 +607,15 @@ func (d *desktop) terminalCloseDialog(ctx *n.Context) {
 				if len(state.targets) > 0 {
 					d.terminateTerminalInventory(state.targets)
 				} else {
-					d.closeTerminalTab(state.workspaceID, state.tabID, true)
+					d.closeTerminalTab(state.worktreeID, state.tabID, true)
 				}
 			}
 		})
 	})
 }
 
-func (d *desktop) terminalCloseProcessName(workspace, id, name string) string {
-	if tab := d.terminalTab(workspace, id); tab != nil && terminalProviderInstance(tab) != nil {
+func (d *desktop) terminalCloseProcessName(worktree, id, name string) string {
+	if tab := d.terminalTab(worktree, id); tab != nil && terminalProviderInstance(tab) != nil {
 		return d.terminalDisplayTitle(tab)
 	}
 	if name == "" {
@@ -624,74 +624,74 @@ func (d *desktop) terminalCloseProcessName(workspace, id, name string) string {
 	return name
 }
 
-func (d *desktop) closeTerminalTab(workspaceID, id string, confirmed bool) {
-	target := workspaceTabTarget{workspaceID, id}
-	if d.workspaceUnavailable(workspaceID) || d.closingTerminals[target] || d.terminatingTerminals[target] || !confirmed && d.terminalClose.awaiting(target) || d.terminalTab(workspaceID, id) == nil {
+func (d *desktop) closeTerminalTab(worktreeID, id string, confirmed bool) {
+	target := worktreeTabTarget{worktreeID, id}
+	if d.worktreeUnavailable(worktreeID) || d.closingTerminals[target] || d.terminatingTerminals[target] || !confirmed && d.terminalClose.awaiting(target) || d.terminalTab(worktreeID, id) == nil {
 		return
 	}
 	if d.closingTerminals == nil {
-		d.closingTerminals = make(map[workspaceTabTarget]bool)
+		d.closingTerminals = make(map[worktreeTabTarget]bool)
 	}
 	d.closingTerminals[target] = true
 	profile := ""
-	if tab := d.terminalTab(workspaceID, id); len(tab.Panes) == 1 {
+	if tab := d.terminalTab(worktreeID, id); len(tab.Panes) == 1 {
 		profile = tab.Panes[0].Target.ConnectionProfileID
 	}
 	var result c.NativeTerminalCloseResult
-	d.enqueueWorkspaceOperation(workspaceID, func(ctx context.Context) (*c.WorkspaceSession, error) {
+	d.enqueueWorktreeOperation(worktreeID, func(ctx context.Context) (*c.WorktreeSession, error) {
 		requestCtx, cancel := terminalRequestContext(ctx, "close", profile)
 		defer cancel()
-		err := d.client.Request(requestCtx, "nativeTerminal.close", c.NativeTerminalRequest{ConnectionProfileID: profile, WorkspaceID: workspaceID, TabID: id, ConfirmedRunningProcess: confirmed}, &result)
+		err := d.client.Request(requestCtx, "nativeTerminal.close", c.NativeTerminalRequest{ConnectionProfileID: profile, WorktreeID: worktreeID, TabID: id, ConfirmedRunningProcess: confirmed}, &result)
 		return nil, err
 	}, func(err error) {
 		delete(d.closingTerminals, target)
 		if err != nil {
-			d.reportWorkspaceError(err, "workspaceErrors.terminalUnavailable")
+			d.reportWorktreeError(err, "worktreeErrors.terminalUnavailable")
 		} else if len(result.Processes) > 0 {
 			if !d.terminatingTerminals[target] {
-				d.terminalClose.queue = append(d.terminalClose.queue, terminalCloseRequest{workspaceID: workspaceID, tabID: id, processes: result.Processes})
+				d.terminalClose.queue = append(d.terminalClose.queue, terminalCloseRequest{worktreeID: worktreeID, tabID: id, processes: result.Processes})
 			}
 		} else {
-			d.applyTerminalRetirements(workspaceID, []string{id})
+			d.applyTerminalRetirements(worktreeID, []string{id})
 		}
 	})
 }
 
 // Acknowledged retirements are final even if the subsequent refresh fails.
-func (d *desktop) applyTerminalRetirements(workspace string, ids []string) {
+func (d *desktop) applyTerminalRetirements(worktree string, ids []string) {
 	if len(ids) == 0 {
 		return
 	}
-	previous := d.workspacePublications[workspace].session
-	if current := d.data.Session; current != nil && current.WorkspaceID == workspace {
+	previous := d.worktreePublications[worktree].session
+	if current := d.data.Session; current != nil && current.WorktreeID == worktree {
 		previous = current
-	} else if fallback := d.navigationFallback; fallback != nil && fallback.Session != nil && fallback.Session.WorkspaceID == workspace {
+	} else if fallback := d.navigationFallback; fallback != nil && fallback.Session != nil && fallback.Session.WorktreeID == worktree {
 		previous = fallback.Session
 	}
 	if d.retiredTerminalTabs == nil {
-		d.retiredTerminalTabs = make(map[workspaceTabTarget]bool)
+		d.retiredTerminalTabs = make(map[worktreeTabTarget]bool)
 	}
 	for _, id := range ids {
-		d.retiredTerminalTabs[workspaceTabTarget{workspace, id}] = true
+		d.retiredTerminalTabs[worktreeTabTarget{worktree, id}] = true
 		d.releaseTerminalView(id)
 	}
 	next := d.withoutRetiredTerminals(previous)
 	if next != previous {
-		d.publishWorkspaceSession(previous, next)
+		d.publishWorktreeSession(previous, next)
 	}
-	d.enqueueWorkspaceOperation(workspace, func(ctx context.Context) (*c.WorkspaceSession, error) {
-		return refreshRetiredTerminalWorkspace(ctx, workspace, d.client.GetWorkspaceSession)
+	d.enqueueWorktreeOperation(worktree, func(ctx context.Context) (*c.WorktreeSession, error) {
+		return refreshRetiredTerminalWorktree(ctx, worktree, d.client.GetWorktreeSession)
 	}, func(error) {})
 }
 
-func (d *desktop) withoutRetiredTerminals(session *c.WorkspaceSession) *c.WorkspaceSession {
+func (d *desktop) withoutRetiredTerminals(session *c.WorktreeSession) *c.WorktreeSession {
 	if session == nil || len(d.retiredTerminalTabs) == 0 {
 		return session
 	}
 	next := session
 	for _, item := range session.Tabs {
-		if tab, ok := item.(*c.TerminalTab); ok && d.retiredTerminalTabs[workspaceTabTarget{session.WorkspaceID, tab.ID}] {
-			if updated, err := core.RemoveWorkspaceTabFromSession(next, tab.ID); err == nil {
+		if tab, ok := item.(*c.TerminalTab); ok && d.retiredTerminalTabs[worktreeTabTarget{session.WorktreeID, tab.ID}] {
+			if updated, err := core.RemoveWorktreeTabFromSession(next, tab.ID); err == nil {
 				next = updated
 			}
 		}
@@ -699,11 +699,11 @@ func (d *desktop) withoutRetiredTerminals(session *c.WorkspaceSession) *c.Worksp
 	return next
 }
 
-func refreshRetiredTerminalWorkspace(ctx context.Context, workspace string, read func(context.Context, string) (*c.WorkspaceSession, error)) (*c.WorkspaceSession, error) {
+func refreshRetiredTerminalWorktree(ctx context.Context, worktree string, read func(context.Context, string) (*c.WorktreeSession, error)) (*c.WorktreeSession, error) {
 	var err error
 	for range 2 {
 		attempt, cancel := context.WithTimeout(ctx, 3*time.Second)
-		session, readErr := read(attempt, workspace)
+		session, readErr := read(attempt, worktree)
 		cancel()
 		if readErr == nil {
 			return session, nil
@@ -716,8 +716,8 @@ func refreshRetiredTerminalWorkspace(ctx context.Context, workspace string, read
 	return nil, err
 }
 
-func (d *desktop) terminalTab(workspace, id string) *c.TerminalTab {
-	if d.data != nil && d.data.Session != nil && d.data.Session.WorkspaceID == workspace {
+func (d *desktop) terminalTab(worktree, id string) *c.TerminalTab {
+	if d.data != nil && d.data.Session != nil && d.data.Session.WorktreeID == worktree {
 		for _, resource := range d.data.Session.Tabs {
 			if tab, ok := resource.(*c.TerminalTab); ok && tab.ID == id {
 				return tab
@@ -725,7 +725,7 @@ func (d *desktop) terminalTab(workspace, id string) *c.TerminalTab {
 		}
 		return nil
 	}
-	if view := d.terminals[id]; view != nil && view.workspaceID == workspace {
+	if view := d.terminals[id]; view != nil && view.worktreeID == worktree {
 		return view.tab
 	}
 	return nil
@@ -735,7 +735,7 @@ func (d *desktop) releaseTerminalView(id string) {
 	if view := d.terminals[id]; view != nil {
 		delete(d.terminals, id)
 		if view.tab != nil {
-			key := c.WorkspaceAgentSummary{Kind: "terminal", WorkspaceID: view.workspaceID, PaneID: view.tab.ActivePaneID}.Key()
+			key := c.WorktreeAgentSummary{Kind: "terminal", WorktreeID: view.worktreeID, PaneID: view.tab.ActivePaneID}.Key()
 			delete(d.sidebarChatActions.menus, key)
 		}
 		if view.window != nil {

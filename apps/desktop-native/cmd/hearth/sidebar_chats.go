@@ -25,8 +25,8 @@ type sidebarChatState struct {
 	anchorLayoutY      *float32
 	layoutScrollY      float32
 	focused            string
-	workspaces         map[string]*sidebarChatHistory
-	active             map[string]c.WorkspaceAgentSummary
+	worktrees          map[string]*sidebarChatHistory
+	active             map[string]c.WorktreeAgentSummary
 	activeSeq          map[string]uint64
 	receipts           map[string]string
 	lifetime           context.Context
@@ -109,7 +109,7 @@ func (d *desktop) sidebarBlock(ctx *n.Context, element n.Element, key string, mi
 }
 
 type sidebarChatHistory struct {
-	items                  []c.WorkspaceAgentSummary
+	items                  []c.WorktreeAgentSummary
 	next                   *c.AgentHistoryCursor
 	loaded, loading, stale bool
 	limit                  int
@@ -121,9 +121,9 @@ type sidebarChatHistory struct {
 
 func (d *desktop) mountSidebarChats() func() {
 	s := &d.sidebarChats
-	s.active = map[string]c.WorkspaceAgentSummary{}
+	s.active = map[string]c.WorktreeAgentSummary{}
 	s.activeSeq = map[string]uint64{}
-	s.workspaces = map[string]*sidebarChatHistory{}
+	s.worktrees = map[string]*sidebarChatHistory{}
 	ctx, cancel := context.WithCancel(context.Background())
 	s.lifetime = ctx
 	s.receipts = map[string]string{}
@@ -137,7 +137,7 @@ func (d *desktop) mountSidebarChats() func() {
 				return
 			}
 			for _, change := range event.Changes {
-				workspace := change.WorkspaceID
+				worktree := change.WorktreeID
 				switch change.Operation {
 				case "upsert":
 					key := change.Summary.Key()
@@ -149,13 +149,13 @@ func (d *desktop) mountSidebarChats() func() {
 							delete(s.active, key)
 						}
 					}
-					workspace = change.Summary.WorkspaceID
+					worktree = change.Summary.WorktreeID
 				case "remove":
 					s.activeSeq[change.Key] = envelope.Sequence
 					delete(s.active, change.Key)
 					delete(s.receipts, change.Key)
-					if history := s.workspaces[workspace]; history != nil {
-						history.items = slices.DeleteFunc(history.items, func(item c.WorkspaceAgentSummary) bool {
+					if history := s.worktrees[worktree]; history != nil {
+						history.items = slices.DeleteFunc(history.items, func(item c.WorktreeAgentSummary) bool {
 							return item.Key() == change.Key
 						})
 					}
@@ -163,12 +163,12 @@ func (d *desktop) mountSidebarChats() func() {
 					s.snapshotDirty = true
 					d.loadSidebarAgentSnapshot()
 					for key, item := range s.active {
-						if item.WorkspaceID == workspace {
+						if item.WorktreeID == worktree {
 							s.activeSeq[key] = envelope.Sequence
 						}
 					}
 				}
-				d.invalidateSidebarHistory(workspace)
+				d.invalidateSidebarHistory(worktree)
 			}
 			if d.window != nil {
 				d.window.Invalidate()
@@ -179,7 +179,7 @@ func (d *desktop) mountSidebarChats() func() {
 	return func() {
 		cancel()
 		unsubscribe()
-		for _, history := range s.workspaces {
+		for _, history := range s.worktrees {
 			if history.refresh != nil {
 				history.refresh.Stop()
 			}
@@ -208,7 +208,7 @@ func (d *desktop) loadSidebarAgentSnapshot() {
 					}
 				}
 				for _, item := range snapshot.Items {
-					if d.projectForWorkspace(item.WorkspaceID) == nil {
+					if d.projectForWorktree(item.WorktreeID) == nil {
 						continue
 					}
 					if key := item.Key(); s.activeSeq[key] <= snapshot.Sequence {
@@ -227,22 +227,22 @@ func (d *desktop) loadSidebarAgentSnapshot() {
 	}()
 }
 
-func (d *desktop) forgetSidebarWorkspaceAgents(workspace string) {
+func (d *desktop) forgetSidebarWorktreeAgents(worktree string) {
 	state := &d.sidebarChats
-	if history := state.workspaces[workspace]; history != nil && history.refresh != nil {
+	if history := state.worktrees[worktree]; history != nil && history.refresh != nil {
 		history.refresh.Stop()
 	}
-	delete(state.workspaces, workspace)
+	delete(state.worktrees, worktree)
 	for key, summary := range state.active {
-		if summary.WorkspaceID == workspace {
+		if summary.WorktreeID == worktree {
 			delete(state.active, key)
 			delete(state.receipts, key)
 		}
 	}
 }
 
-func (d *desktop) invalidateSidebarHistory(workspace string) {
-	h := d.sidebarChats.workspaces[workspace]
+func (d *desktop) invalidateSidebarHistory(worktree string) {
+	h := d.sidebarChats.worktrees[worktree]
 	if h == nil {
 		return
 	}
@@ -251,18 +251,18 @@ func (d *desktop) invalidateSidebarHistory(workspace string) {
 		h.refresh = time.AfterFunc(100*time.Millisecond, func() {
 			mygo.RunOnMain(func() {
 				h.refresh = nil
-				if d.sidebarChats.workspaces[workspace] != h {
+				if d.sidebarChats.worktrees[worktree] != h {
 					return
 				}
-				if h.stale && !h.loading && !d.collapsedWorkspaces[workspace] && d.sidebarHistoryCanLoad(workspace) {
-					d.loadSidebarHistory(workspace, h, false)
+				if h.stale && !h.loading && !d.collapsedWorktrees[worktree] && d.sidebarHistoryCanLoad(worktree) {
+					d.loadSidebarHistory(worktree, h, false)
 				}
 			})
 		})
 	}
 }
 
-func (d *desktop) loadSidebarHistory(workspace string, h *sidebarChatHistory, appendPage bool) {
+func (d *desktop) loadSidebarHistory(worktree string, h *sidebarChatHistory, appendPage bool) {
 	if h.loading {
 		return
 	}
@@ -274,11 +274,11 @@ func (d *desktop) loadSidebarHistory(workspace string, h *sidebarChatHistory, ap
 	}
 	ctx := d.sidebarChats.lifetime
 	go func() {
-		var all []c.WorkspaceAgentSummary
+		var all []c.WorktreeAgentSummary
 		var err error
 		for {
 			var result c.AgentHistoryResult
-			result, err = d.client.AgentHistory(ctx, c.AgentHistoryRead{WorkspaceID: workspace, Cursor: cursor})
+			result, err = d.client.AgentHistory(ctx, c.AgentHistoryRead{WorktreeID: worktree, Cursor: cursor})
 			if err != nil {
 				break
 			}
@@ -289,7 +289,7 @@ func (d *desktop) loadSidebarHistory(workspace string, h *sidebarChatHistory, ap
 			}
 		}
 		mygo.RunOnMain(func() {
-			if ctx.Err() != nil || d.sidebarChats.workspaces[workspace] != h {
+			if ctx.Err() != nil || d.sidebarChats.worktrees[worktree] != h {
 				return
 			}
 			h.loading, h.err, h.footerAction = false, err, ""
@@ -306,7 +306,7 @@ func (d *desktop) loadSidebarHistory(workspace string, h *sidebarChatHistory, ap
 				h.next, h.loaded = cursor, true
 			}
 			if h.stale {
-				d.invalidateSidebarHistory(workspace)
+				d.invalidateSidebarHistory(worktree)
 			}
 			if d.window != nil {
 				d.window.Invalidate()
@@ -315,24 +315,24 @@ func (d *desktop) loadSidebarHistory(workspace string, h *sidebarChatHistory, ap
 	}()
 }
 
-func (d *desktop) expandSidebarHistory(workspace string, h *sidebarChatHistory, label string) {
+func (d *desktop) expandSidebarHistory(worktree string, h *sidebarChatHistory, label string) {
 	if h.err == nil && !h.stale && len(h.items) > h.limit {
 		h.limit += sidebarHistoryPage
 		return
 	}
 	h.footerAction = label
-	d.loadSidebarHistory(workspace, h, h.err == nil || h.retryPage)
+	d.loadSidebarHistory(worktree, h, h.err == nil || h.retryPage)
 }
 
-// A background SSH row must not start authentication for another Workspace.
-func (d *desktop) sidebarHistoryCanLoad(workspace string) bool {
-	if d.data == nil || d.data.Session != nil && d.data.Session.WorkspaceID == workspace {
+// A background SSH row must not start authentication for another Worktree.
+func (d *desktop) sidebarHistoryCanLoad(worktree string) bool {
+	if d.data == nil || d.data.Session != nil && d.data.Session.WorktreeID == worktree {
 		return true
 	}
 	for _, project := range d.data.Projects {
-		for _, candidate := range project.Workspaces {
-			if candidate.ID == workspace {
-				binding := workspaceBinding(project, candidate)
+		for _, candidate := range project.Worktrees {
+			if candidate.ID == worktree {
+				binding := worktreeBinding(project, candidate)
 				return binding == nil || binding.Host.Kind != "ssh"
 			}
 		}
@@ -340,18 +340,18 @@ func (d *desktop) sidebarHistoryCanLoad(workspace string) bool {
 	return true
 }
 
-func (d *desktop) workspaceChatRows(ctx *n.Context, workspace string, expanded bool, selection sidebarAgentSelection) {
+func (d *desktop) worktreeChatRows(ctx *n.Context, worktree string, expanded bool, selection sidebarAgentSelection) {
 	s, t, tr := &d.sidebarChats, d.theme, d.tr
-	canLoad := expanded && d.sidebarHistoryCanLoad(workspace)
-	h := s.workspaces[workspace]
+	canLoad := expanded && d.sidebarHistoryCanLoad(worktree)
+	h := s.worktrees[worktree]
 	if expanded && h == nil {
 		h = &sidebarChatHistory{limit: sidebarHistoryPage}
-		s.workspaces[workspace] = h
+		s.worktrees[worktree] = h
 	}
 	if canLoad && !h.loading && (h.stale || !h.loaded && h.err == nil) {
-		d.loadSidebarHistory(workspace, h, false)
+		d.loadSidebarHistory(worktree, h, false)
 	}
-	items := map[string]c.WorkspaceAgentSummary{}
+	items := map[string]c.WorktreeAgentSummary{}
 	if expanded {
 		for i, item := range h.items {
 			if i >= h.limit {
@@ -361,24 +361,24 @@ func (d *desktop) workspaceChatRows(ctx *n.Context, workspace string, expanded b
 		}
 	}
 	for key, item := range s.active {
-		if item.WorkspaceID == workspace {
+		if item.WorktreeID == worktree {
 			previous := items[key]
 			if previous.Sequence == nil || item.Sequence == nil || *item.Sequence >= *previous.Sequence {
 				items[key] = item
 			}
 		}
 	}
-	for _, item := range d.sidebarTerminalRows(workspace) {
+	for _, item := range d.sidebarTerminalRows(worktree) {
 		items[item.Key()] = item
 	}
 	for key, fx := range d.sidebarChatActions.pending {
-		if fx.item.WorkspaceID == workspace && (expanded || fx.item.TabID != nil) && (fx.settled.IsZero() || fx.success) {
+		if fx.item.WorktreeID == worktree && (expanded || fx.item.TabID != nil) && (fx.settled.IsZero() || fx.success) {
 			items[key] = fx.item
 		}
 	}
-	rows := make([]c.WorkspaceAgentSummary, 0, len(items))
+	rows := make([]c.WorktreeAgentSummary, 0, len(items))
 	for _, item := range items {
-		if item.ReadOnly && d.data != nil && d.data.Session != nil && d.data.Session.WorkspaceID == workspace {
+		if item.ReadOnly && d.data != nil && d.data.Session != nil && d.data.Session.WorktreeID == worktree {
 			item.TabID = nil
 			for _, tab := range d.data.Session.Tabs {
 				if chat, ok := tab.(*c.ChatTab); ok && chat.ThreadID == item.ThreadID {
@@ -389,7 +389,7 @@ func (d *desktop) workspaceChatRows(ctx *n.Context, workspace string, expanded b
 		}
 		rows = append(rows, item)
 	}
-	slices.SortFunc(rows, func(a, b c.WorkspaceAgentSummary) int {
+	slices.SortFunc(rows, func(a, b c.WorktreeAgentSummary) int {
 		if cmp := strings.Compare(b.SortAt, a.SortAt); cmp != 0 {
 			return cmp
 		}
@@ -451,7 +451,7 @@ func (d *desktop) workspaceChatRows(ctx *n.Context, workspace string, expanded b
 						}
 						n.Text(ctx, label).FontWeight(400).SingleLine()
 					}}).Clicked() {
-						d.expandSidebarHistory(workspace, h, label)
+						d.expandSidebarHistory(worktree, h, label)
 					}
 				}
 				n.Box(ctx).Grow(1)
@@ -465,7 +465,7 @@ func (d *desktop) workspaceChatRows(ctx *n.Context, workspace string, expanded b
 	})
 }
 
-func (d *desktop) sidebarChatRow(ctx *n.Context, item c.WorkspaceAgentSummary, compact, keepDepartureSlot, selected bool) {
+func (d *desktop) sidebarChatRow(ctx *n.Context, item c.WorktreeAgentSummary, compact, keepDepartureSlot, selected bool) {
 	t := d.theme
 	row := n.Row(ctx).Key(item.Key()).FillWidth().Height(28).Radius(u.RadiusLG).AlignItems(n.Center)
 	if fx := d.sidebarChatActions.pending[item.Key()]; fx != nil {
@@ -500,7 +500,7 @@ func (d *desktop) sidebarChatRow(ctx *n.Context, item c.WorkspaceAgentSummary, c
 	row.Children(func() {
 		canArchive := !compact && item.CanArchive != nil && *item.CanArchive
 		showArchive := canArchive && (row.Hovered() || row.FocusWithin())
-		button := t.SidebarMenuButton(ctx, item.Title, selected, d.workspaceUnavailable(item.WorkspaceID), func() {
+		button := t.SidebarMenuButton(ctx, item.Title, selected, d.worktreeUnavailable(item.WorktreeID), func() {
 			d.sidebarChatMark(ctx, item, true)
 			if !compact {
 				n.Text(ctx, item.Title).Grow(1).MinWidth(0).SingleLine()
@@ -554,8 +554,8 @@ func (d *desktop) sidebarChatRow(ctx *n.Context, item c.WorkspaceAgentSummary, c
 }
 
 // virtualSidebarChatRows shares the main Sidebar viewport; invisible history
-// uses spans so scrolling a Workspace never introduces a nested scroll area.
-func (d *desktop) virtualSidebarChatRows(ctx *n.Context, list n.Element, rows []c.WorkspaceAgentSummary, keepDepartureSlot bool, selection sidebarAgentSelection) {
+// uses spans so scrolling a Worktree never introduces a nested scroll area.
+func (d *desktop) virtualSidebarChatRows(ctx *n.Context, list n.Element, rows []c.WorktreeAgentSummary, keepDepartureSlot bool, selection sidebarAgentSelection) {
 	s := &d.sidebarChats
 	bounds, view := list.Bounds(), s.viewport
 	prior := n.Local(list, "history-anchor", func() sidebarHistoryAnchor { return sidebarHistoryAnchor{} })
@@ -596,11 +596,11 @@ func (d *desktop) virtualSidebarChatRows(ctx *n.Context, list n.Element, rows []
 	flush()
 }
 
-type sidebarAgentSelection struct{ workspace, tab, kind, thread string }
+type sidebarAgentSelection struct{ worktree, tab, kind, thread string }
 
 // Resolve the presented resource once so sorting and painting rows can share it.
-func sidebarSelection(session *c.WorkspaceSession) sidebarAgentSelection {
-	active := mainWorkspaceActiveTab(session)
+func sidebarSelection(session *c.WorktreeSession) sidebarAgentSelection {
+	active := mainWorktreeActiveTab(session)
 	if active == nil {
 		return sidebarAgentSelection{}
 	}
@@ -610,21 +610,21 @@ func sidebarSelection(session *c.WorkspaceSession) sidebarAgentSelection {
 		}
 		switch tab := item.(type) {
 		case *c.TerminalTab:
-			return sidebarAgentSelection{workspace: session.WorkspaceID, tab: tab.ID, kind: "terminal"}
+			return sidebarAgentSelection{worktree: session.WorktreeID, tab: tab.ID, kind: "terminal"}
 		case *c.ChatTab:
-			return sidebarAgentSelection{workspace: session.WorkspaceID, tab: tab.ID, kind: "chat", thread: tab.ThreadID}
+			return sidebarAgentSelection{worktree: session.WorktreeID, tab: tab.ID, kind: "chat", thread: tab.ThreadID}
 		}
 		break
 	}
 	return sidebarAgentSelection{}
 }
 
-func (s sidebarAgentSelection) matches(item c.WorkspaceAgentSummary) bool {
-	return s.kind != "" && s.workspace == item.WorkspaceID && item.TabID != nil && s.tab == *item.TabID &&
+func (s sidebarAgentSelection) matches(item c.WorktreeAgentSummary) bool {
+	return s.kind != "" && s.worktree == item.WorktreeID && item.TabID != nil && s.tab == *item.TabID &&
 		s.kind == item.Kind && (s.kind == "terminal" || s.thread == item.ThreadID)
 }
 
-func (d *desktop) sidebarChatMark(ctx *n.Context, item c.WorkspaceAgentSummary, showSource bool) {
+func (d *desktop) sidebarChatMark(ctx *n.Context, item c.WorktreeAgentSummary, showSource bool) {
 	base := func() n.Element { return n.Icon(ctx, icons.Get("AiBrain03Icon", false)) }
 	if item.Kind == "terminal" {
 		base = func() n.Element { return n.Icon(ctx, icons.Get("ComputerTerminal01Icon", false)) }
@@ -652,13 +652,13 @@ type sidebarCompactGroups struct {
 	overflow string
 }
 
-func (d *desktop) compactSidebarChats(ctx *n.Context, rows []c.WorkspaceAgentSummary, selection sidebarAgentSelection) {
+func (d *desktop) compactSidebarChats(ctx *n.Context, rows []c.WorktreeAgentSummary, selection sidebarAgentSelection) {
 	if len(rows) == 0 {
 		return
 	}
 	t := d.theme
 	ordered := slices.Clone(rows)
-	slices.SortStableFunc(ordered, func(a, b c.WorkspaceAgentSummary) int {
+	slices.SortStableFunc(ordered, func(a, b c.WorktreeAgentSummary) int {
 		selected := selection.matches(a)
 		if selected == selection.matches(b) {
 			return 0
@@ -669,7 +669,7 @@ func (d *desktop) compactSidebarChats(ctx *n.Context, rows []c.WorkspaceAgentSum
 		return 1
 	})
 	current := map[string][]string{}
-	byKey := make(map[string]c.WorkspaceAgentSummary, len(rows))
+	byKey := make(map[string]c.WorktreeAgentSummary, len(rows))
 	for _, item := range ordered {
 		key := item.Key()
 		byKey[key] = item
@@ -697,7 +697,7 @@ func (d *desktop) compactSidebarChats(ctx *n.Context, rows []c.WorkspaceAgentSum
 	scroll.Children(func() {
 		n.Row(ctx).Gap(6).Padding(2, 6, 6, 16).AlignItems(n.Center).Children(func() {
 			for _, activity := range sidebarActivityPriority {
-				var entries []c.WorkspaceAgentSummary
+				var entries []c.WorktreeAgentSummary
 				for _, key := range state.keys[activity] {
 					if item, ok := byKey[key]; ok {
 						entries = append(entries, item)
@@ -708,7 +708,7 @@ func (d *desktop) compactSidebarChats(ctx *n.Context, rows []c.WorkspaceAgentSum
 				}
 				indicator := "idle"
 				for _, status := range sidebarActivityPriority {
-					if slices.ContainsFunc(entries, func(item c.WorkspaceAgentSummary) bool { return d.sidebarVisibleActivity(item) == status }) {
+					if slices.ContainsFunc(entries, func(item c.WorktreeAgentSummary) bool { return d.sidebarVisibleActivity(item) == status }) {
 						indicator = status
 						break
 					}
@@ -761,7 +761,7 @@ func (d *desktop) compactSidebarChats(ctx *n.Context, rows []c.WorkspaceAgentSum
 	})
 }
 
-func (d *desktop) sidebarChatDetails(ctx *n.Context, state *u.HoverCardState, anchor n.Element, item c.WorkspaceAgentSummary) {
+func (d *desktop) sidebarChatDetails(ctx *n.Context, state *u.HoverCardState, anchor n.Element, item c.WorktreeAgentSummary) {
 	t, tr := d.theme, d.tr
 	source, sourceIcon := tr.NavigationAgentSourceChat(), "Chat01Icon"
 	if item.Kind == "terminal" {

@@ -14,11 +14,11 @@ import (
 )
 
 type filePreview struct {
-	mu                                             sync.Mutex
-	owner, workspace, relative, version, canonical string
-	file                                           *os.File
-	info                                           os.FileInfo
-	closed                                         bool
+	mu                                            sync.Mutex
+	owner, worktree, relative, version, canonical string
+	file                                          *os.File
+	info                                          os.FileInfo
+	closed                                        bool
 }
 
 // OpenPreview retains a bounded, owner-scoped descriptor; a UI path is never
@@ -54,7 +54,7 @@ func (f *FileService) OpenPreview(id, relative, owner string, download bool) (*c
 		_ = handle.Close()
 		return nil, err
 	}
-	preview := &filePreview{canonical: target.AbsolutePath, owner: owner, workspace: id, relative: relative, version: uuid.NewString(), file: handle, info: info}
+	preview := &filePreview{canonical: target.AbsolutePath, owner: owner, worktree: id, relative: relative, version: uuid.NewString(), file: handle, info: info}
 	if err = f.validPreview(preview); err != nil {
 		_ = handle.Close()
 		return nil, err
@@ -83,12 +83,12 @@ func (f *FileService) validPreview(p *filePreview) error {
 	if err != nil {
 		return err
 	}
-	root, err := f.root(p.workspace)
+	root, err := f.root(p.worktree)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = root.Close() }()
-	target, err := f.Target(p.workspace, p.relative, "open")
+	target, err := f.Target(p.worktree, p.relative, "open")
 	if err != nil {
 		return err
 	}
@@ -163,7 +163,7 @@ func (f *FileService) ClosePreview(owner, resource string) {
 	delete(f.previews, resource)
 	f.previewMu.Unlock()
 	if f.resources != nil {
-		f.resources.ReleaseFile(p.workspace, resource)
+		f.resources.ReleaseFile(p.worktree, resource)
 	}
 	p.mu.Lock()
 	p.closed = true

@@ -19,17 +19,17 @@ import (
 // visits reorder only on real activation, never during a preview.
 type tabSwitcherState struct {
 	recent []string
-	// lastWorkspace and lastTab are the last recorded visit.
-	lastWorkspace, lastTab string
-	open                   bool
-	entries                []switcherEntry
-	selected               int
+	// lastWorktree and lastTab are the last recorded visit.
+	lastWorktree, lastTab string
+	open                  bool
+	entries               []switcherEntry
+	selected              int
 	// release are the modifiers whose release commits the selection.
 	release    n.Modifiers
 	focus      n.FocusBookmark
-	metadata   map[string]*c.WorkspaceSession
+	metadata   map[string]*c.WorktreeSession
 	refreshing bool
-	// pending is the cross-workspace target awaiting navigation, so the
+	// pending is the cross-worktree target awaiting navigation, so the
 	// intermediate default tab is not recorded; it expires at pendingUntil
 	// in case the navigation is refused.
 	pending      string
@@ -37,13 +37,13 @@ type tabSwitcherState struct {
 }
 
 type switcherEntry struct {
-	workspaceID, projectName, workspaceName string
-	tab                                     c.WorkspaceTab
+	worktreeID, projectName, worktreeName string
+	tab                                   c.WorktreeTab
 }
 
-func switcherKey(workspace, tab string) string { return workspace + "\x00" + tab }
+func switcherKey(worktree, tab string) string { return worktree + "\x00" + tab }
 
-func (e switcherEntry) key() string { return switcherKey(e.workspaceID, e.tab.TabIdentity().ID) }
+func (e switcherEntry) key() string { return switcherKey(e.worktreeID, e.tab.TabIdentity().ID) }
 
 func (s *tabSwitcherState) recordVisit(key string) {
 	s.recent = slices.DeleteFunc(s.recent, func(k string) bool { return k == key })
@@ -83,55 +83,55 @@ func cycleIndex(index, direction, count int) int {
 // switch navigation is in flight.
 func (d *desktop) observeTabVisit() {
 	s := &d.keymap.switcher
-	session := d.presentedWorkspaceSession()
+	session := d.presentedWorktreeSession()
 	if session == nil || session.ActiveTabID == nil || s.open {
 		return
 	}
-	workspace, tab := session.WorkspaceID, *session.ActiveTabID
+	worktree, tab := session.WorktreeID, *session.ActiveTabID
 	if s.pending != "" && time.Now().After(s.pendingUntil) {
 		s.pending = ""
 	}
-	if s.pending == "" && workspace == s.lastWorkspace && tab == s.lastTab {
+	if s.pending == "" && worktree == s.lastWorktree && tab == s.lastTab {
 		return
 	}
-	key := switcherKey(workspace, tab)
+	key := switcherKey(worktree, tab)
 	if s.pending != "" && s.pending != key {
 		return
 	}
-	s.pending, s.lastWorkspace, s.lastTab = "", workspace, tab
+	s.pending, s.lastWorktree, s.lastTab = "", worktree, tab
 	s.recordVisit(key)
 }
 
-// switcherCandidates collects metadata only; other workspaces are never selected for it.
+// switcherCandidates collects metadata only; other worktrees are never selected for it.
 func (d *desktop) switcherCandidates() []switcherEntry {
 	if d.data == nil {
 		return nil
 	}
-	current := d.presentedWorkspaceSession()
+	current := d.presentedWorktreeSession()
 	var out []switcherEntry
 	for _, project := range d.data.Projects {
-		for _, workspace := range project.Workspaces {
-			if workspace.Availability != "available" || d.workspaceUnavailable(workspace.ID) {
+		for _, worktree := range project.Worktrees {
+			if worktree.Availability != "available" || d.worktreeUnavailable(worktree.ID) {
 				continue
 			}
-			session := d.keymap.switcher.metadata[workspace.ID]
-			if current != nil && current.WorkspaceID == workspace.ID {
+			session := d.keymap.switcher.metadata[worktree.ID]
+			if current != nil && current.WorktreeID == worktree.ID {
 				session = current
 			}
 			if session == nil {
 				continue
 			}
-			for _, tab := range workspaceSwitchableTabs(session) {
-				out = append(out, switcherEntry{workspace.ID, project.Project.Name, workspaceName(workspace), tab})
+			for _, tab := range worktreeSwitchableTabs(session) {
+				out = append(out, switcherEntry{worktree.ID, project.Project.Name, worktreeName(worktree), tab})
 			}
 		}
 	}
 	return out
 }
 
-// workspaceSwitchableTabs lists main-group tabs and then the right sidebar's.
-func workspaceSwitchableTabs(session *c.WorkspaceSession) []c.WorkspaceTab {
-	tabs := workspaceMainTabs(session)
+// worktreeSwitchableTabs lists main-group tabs and then the right sidebar's.
+func worktreeSwitchableTabs(session *c.WorktreeSession) []c.WorktreeTab {
+	tabs := worktreeMainTabs(session)
 	for _, id := range session.Sidebar.TabIDs {
 		for _, tab := range session.Tabs {
 			if tab.TabIdentity().ID == id {
@@ -142,7 +142,7 @@ func workspaceSwitchableTabs(session *c.WorkspaceSession) []c.WorkspaceTab {
 	return tabs
 }
 
-// refreshSwitcherMetadata reads the sessions of other available workspaces;
+// refreshSwitcherMetadata reads the sessions of other available worktrees;
 // one unreachable host never blocks local or already-loaded tabs.
 func (d *desktop) refreshSwitcherMetadata() {
 	s := &d.keymap.switcher
@@ -151,9 +151,9 @@ func (d *desktop) refreshSwitcherMetadata() {
 	}
 	var ids []string
 	for _, project := range d.data.Projects {
-		for _, workspace := range project.Workspaces {
-			if workspace.Availability == "available" && (d.data.Session == nil || d.data.Session.WorkspaceID != workspace.ID) {
-				ids = append(ids, workspace.ID)
+		for _, worktree := range project.Worktrees {
+			if worktree.Availability == "available" && (d.data.Session == nil || d.data.Session.WorktreeID != worktree.ID) {
+				ids = append(ids, worktree.ID)
 			}
 		}
 	}
@@ -161,8 +161,8 @@ func (d *desktop) refreshSwitcherMetadata() {
 	client := d.client
 	go func() {
 		// A bounded, timed fan-out keeps one slow SSH host from holding back
-		// every other Workspace's tabs.
-		found := map[string]*c.WorkspaceSession{}
+		// every other Worktree's tabs.
+		found := map[string]*c.WorktreeSession{}
 		var mu sync.Mutex
 		var wg sync.WaitGroup
 		limit := make(chan struct{}, 4)
@@ -174,7 +174,7 @@ func (d *desktop) refreshSwitcherMetadata() {
 				defer func() { <-limit }()
 				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 				defer cancel()
-				if session, err := client.GetWorkspaceSession(ctx, id); err == nil {
+				if session, err := client.GetWorktreeSession(ctx, id); err == nil {
 					mu.Lock()
 					found[id] = session
 					mu.Unlock()
@@ -202,9 +202,9 @@ func (d *desktop) beginTabSwitch(ctx *n.Context, direction int) {
 		s.selected = cycleIndex(s.selected, direction, len(s.entries))
 		return
 	}
-	session := d.presentedWorkspaceSession()
+	session := d.presentedWorktreeSession()
 	if session != nil && session.ActiveTabID != nil {
-		s.recordVisit(switcherKey(session.WorkspaceID, *session.ActiveTabID))
+		s.recordVisit(switcherKey(session.WorktreeID, *session.ActiveTabID))
 	}
 	candidates := d.switcherCandidates()
 	live := make(map[string]bool, len(candidates))
@@ -220,7 +220,7 @@ func (d *desktop) beginTabSwitch(ctx *n.Context, direction int) {
 	current := 0
 	if session != nil && session.ActiveTabID != nil {
 		current = max(0, slices.IndexFunc(entries, func(e switcherEntry) bool {
-			return e.key() == switcherKey(session.WorkspaceID, *session.ActiveTabID)
+			return e.key() == switcherKey(session.WorktreeID, *session.ActiveTabID)
 		}))
 	}
 	binding := d.shortcutBinding(shortcuts.TabRecentNext)
@@ -293,7 +293,7 @@ func (d *desktop) cancelTabSwitch(ctx *n.Context) {
 }
 
 // commitTabSwitch activates the target if it still exists, navigating to its
-// workspace first when needed. The visit is recorded once it becomes active.
+// worktree first when needed. The visit is recorded once it becomes active.
 func (d *desktop) commitTabSwitch(index int) {
 	s := &d.keymap.switcher
 	entries := s.entries
@@ -306,10 +306,10 @@ func (d *desktop) commitTabSwitch(index int) {
 		return
 	}
 	s.pending = ""
-	if session := d.presentedWorkspaceSession(); session == nil || session.WorkspaceID != target.workspaceID {
+	if session := d.presentedWorktreeSession(); session == nil || session.WorktreeID != target.worktreeID {
 		s.pending, s.pendingUntil = target.key(), time.Now().Add(10*time.Second)
 	}
-	d.selectWorkspaceTab(target.workspaceID, target.tab.TabIdentity().ID)
+	d.selectWorktreeTab(target.worktreeID, target.tab.TabIdentity().ID)
 }
 
 // tabSwitcherOverlay renders tab-switcher.tsx's listbox. It holds the focus
@@ -395,7 +395,7 @@ func (d *desktop) tabSwitcherRow(ctx *n.Context, index int, entry switcherEntry)
 					n.Box(ctx).Size(6, 6).Shrink(0).Radius(3).Background(t.Tokens.Color("muted-foreground")).Role(n.RoleImage).Label(tr.TabSwitcherUnsaved())
 				}
 			})
-			detail := entry.projectName + " · " + entry.workspaceName
+			detail := entry.projectName + " · " + entry.worktreeName
 			if extra != "" {
 				detail += " · " + extra
 			}

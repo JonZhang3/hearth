@@ -15,7 +15,7 @@ type ChatDraftRuntime interface {
 	SaveChatDraft(context.Context, c.ChatDraftUpdateInput) (*c.ChatThreadSnapshot, error)
 }
 
-// ChatDraftOwner survives tab/workspace switching. Flush serializes writes while
+// ChatDraftOwner survives tab/worktree switching. Flush serializes writes while
 // allowing typing to continue, and never replaces a newer local generation with
 // an older asynchronous acknowledgement.
 type ChatDraftOwner struct {

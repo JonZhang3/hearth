@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-// A tool must not continue changing Workspace files after its Provider session
+// A tool must not continue changing Worktree files after its Provider session
 // closes, including when its app-server leader exits before the tool does.
 func TestCloseTerminatesOwnedToolGroup(t *testing.T) {
 	for _, leaderExits := range []bool{false, true} {

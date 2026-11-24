@@ -25,7 +25,7 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	p.env["PI_SKIP_VERSION_CHECK"] = "1"
-	fingerprint := p.service.piLaunchFingerprint(p.config, p.workspace, p.env, p.home)
+	fingerprint := p.service.piLaunchFingerprint(p.config, p.worktree, p.env, p.home)
 	// A kept process of this session serves the turn; each turn still reads
 	// the session state and selects its model before prompting.
 	process, _ := p.service.providerProcesses.checkout(ctx, p.thread.ID, fingerprint).(*piProcess)
@@ -37,7 +37,7 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 	if process != nil {
 		p.execution.timing.mark("reuse")
 	} else {
-		if process, err = p.service.startPiProcess(ctx, p.thread, p.config, p.workspace, p.env, p.resume); err != nil {
+		if process, err = p.service.startPiProcess(ctx, p.thread, p.config, p.worktree, p.env, p.resume); err != nil {
 			return err
 		}
 		p.execution.timing.mark("launch")
@@ -213,7 +213,7 @@ func (p *chatProviderTurn) runPi(parent context.Context) (result error) {
 					}
 				}
 				if !known {
-					return errors.New("The Pi command is unavailable in this Workspace")
+					return errors.New("The Pi command is unavailable in this Worktree")
 				}
 				err = startPrompt()
 			} else {
@@ -382,7 +382,7 @@ func (p *chatProviderTurn) handlePiQuestion(event map[string]any, send func(map[
 }
 
 // Ask Pi to fork before the exact user entry, then confirm the new session file before binding the Chat.
-func forkPiChat(ctx context.Context, cfg c.ProviderInstanceConfig, workspace string, env map[string]string, source, sessionID, entry, operation string, questions *chatProviderTurn) (string, string, error) {
+func forkPiChat(ctx context.Context, cfg c.ProviderInstanceConfig, worktree string, env map[string]string, source, sessionID, entry, operation string, questions *chatProviderTurn) (string, string, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	f, err := os.Open(source)
@@ -392,7 +392,7 @@ func forkPiChat(ctx context.Context, cfg c.ProviderInstanceConfig, workspace str
 	var header struct{ Type, ID, CWD string }
 	line, readErr := bufio.NewReader(io.LimitReader(f, 65536)).ReadBytes('\n')
 	_ = f.Close()
-	if readErr != nil || json.Unmarshal(line, &header) != nil || header.Type != "session" || header.ID != sessionID || !sameHistoryPath(header.CWD, workspace) {
+	if readErr != nil || json.Unmarshal(line, &header) != nil || header.Type != "session" || header.ID != sessionID || !sameHistoryPath(header.CWD, worktree) {
 		return "", "", errors.New("Pi fork source changed")
 	}
 	// Opening the original with --session allows startup events to append to it.
@@ -402,7 +402,7 @@ func forkPiChat(ctx context.Context, cfg c.ProviderInstanceConfig, workspace str
 	}
 	defer func() { _ = os.RemoveAll(stage) }()
 	args := append(append([]string{}, cfg.LaunchArgs...), "--mode", "rpc", "--session-dir", stage, "--fork", source)
-	cmd, in, out, err := startCatalogCommand(ctx, cfg.BinaryPath, args, providers.ProbeCommandOptions{Cwd: workspace, Env: probeEnvironmentEntries(env), Kind: "pi"})
+	cmd, in, out, err := startCatalogCommand(ctx, cfg.BinaryPath, args, providers.ProbeCommandOptions{Cwd: worktree, Env: probeEnvironmentEntries(env), Kind: "pi"})
 	if err != nil {
 		return "", "", err
 	}
@@ -485,7 +485,7 @@ func forkPiChat(ctx context.Context, cfg c.ProviderInstanceConfig, workspace str
 	reader := bufio.NewReader(f)
 	line, err = reader.ReadBytes('\n')
 	var childHeader map[string]json.RawMessage
-	if err != nil || json.Unmarshal(line, &childHeader) != nil || json.Unmarshal(line, &header) != nil || header.ID != id || header.Type != "session" || !sameHistoryPath(header.CWD, workspace) {
+	if err != nil || json.Unmarshal(line, &childHeader) != nil || json.Unmarshal(line, &header) != nil || header.ID != id || header.Type != "session" || !sameHistoryPath(header.CWD, worktree) {
 		return "", "", errors.New("Pi fork header changed")
 	}
 	childHeader["parentSession"], _ = json.Marshal(source)

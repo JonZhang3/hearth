@@ -66,7 +66,7 @@ func (p *ProjectAdder) Add(ctx context.Context, input c.ProjectAddInput) (*c.Pro
 				return nil, err
 			}
 			if existing != nil {
-				removed, err := p.storage.IsLocalWorkspaceRemoved(existing.ID, selected)
+				removed, err := p.storage.IsLocalWorktreeRemoved(existing.ID, selected)
 				if err != nil {
 					return nil, err
 				}
@@ -74,7 +74,7 @@ func (p *ProjectAdder) Add(ctx context.Context, input c.ProjectAddInput) (*c.Pro
 					if err = p.outsideWorkRoot(root); err != nil {
 						return nil, err
 					}
-					if err = p.storage.RestoreLocalWorkspace(selected); err != nil {
+					if err = p.storage.RestoreLocalWorktree(selected); err != nil {
 						return nil, err
 					}
 					return p.save(ctx, records[0].path, "git", records)
@@ -110,7 +110,7 @@ func (p *ProjectAdder) Add(ctx context.Context, input c.ProjectAddInput) (*c.Pro
 	if len(records) == 0 {
 		return &c.ProjectAddResult{Status: "confirmation-required", Path: selected}, nil
 	}
-	if err = p.storage.RestoreLocalWorkspace(selected); err != nil {
+	if err = p.storage.RestoreLocalWorktree(selected); err != nil {
 		return nil, err
 	}
 	return p.save(ctx, records[0].path, "git", records)
@@ -122,13 +122,13 @@ func (p *ProjectAdder) ResolveDirectory(path string) (*c.RemoteProjectDirectory,
 	if err != nil {
 		return nil, err
 	}
-	workspace, err := p.storage.FindLocalWorkspaceByPath(resolved)
+	worktree, err := p.storage.FindLocalWorktreeByPath(resolved)
 	if err != nil {
 		return nil, err
 	}
 	result := &c.RemoteProjectDirectory{Path: resolved}
-	if workspace != nil {
-		result.ProjectID = &workspace.ProjectID
+	if worktree != nil {
+		result.ProjectID = &worktree.ProjectID
 	}
 	return result, nil
 }
@@ -179,7 +179,7 @@ func (p *ProjectAdder) outsideWorkRoot(path string) error {
 		return err == nil && !filepath.IsAbs(rel) && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 	}
 	if contains(project, work) || contains(work, project) {
-		return sshPromptError("PROJECT_PATH_OVERLAPS_WORK_ROOT", "The selected Project overlaps the managed Workspace directory at "+work+". Choose a Project directory outside that path.")
+		return sshPromptError("PROJECT_PATH_OVERLAPS_WORK_ROOT", "The selected Project overlaps the managed Worktree directory at "+work+". Choose a Project directory outside that path.")
 	}
 	return nil
 }
@@ -244,7 +244,7 @@ func (p *ProjectAdder) save(ctx context.Context, path, vcs string, records []pro
 	if vcs == "none" {
 		records = []projectWorktree{{path: root}}
 	}
-	workspaces := []c.Workspace{}
+	worktrees := []c.Worktree{}
 	for index, record := range records {
 		path, availability := record.path, "available"
 		if resolved, err := filepath.EvalSymlinks(path); err == nil {
@@ -253,7 +253,7 @@ func (p *ProjectAdder) save(ctx context.Context, path, vcs string, records []pro
 			availability = "unavailable"
 		}
 		if index != 0 {
-			removed, err := p.storage.IsLocalWorkspaceRemoved(project.ID, path)
+			removed, err := p.storage.IsLocalWorktreeRemoved(project.ID, path)
 			if err != nil {
 				return nil, err
 			}
@@ -261,7 +261,7 @@ func (p *ProjectAdder) save(ctx context.Context, path, vcs string, records []pro
 				continue
 			}
 		}
-		old, err := p.storage.FindLocalWorkspaceByPath(path)
+		old, err := p.storage.FindLocalWorktreeByPath(path)
 		if err != nil {
 			return nil, err
 		}
@@ -269,14 +269,14 @@ func (p *ProjectAdder) save(ctx context.Context, path, vcs string, records []pro
 		if old != nil {
 			id = old.ID
 		}
-		workspace := c.Workspace{ID: id, ProjectID: project.ID, Path: path, Branch: record.branch, IsMainWorktree: index == 0, Availability: availability}
+		worktree := c.Worktree{ID: id, ProjectID: project.ID, Path: path, Branch: record.branch, IsMainWorktree: index == 0, Availability: availability}
 		if record.head != "" {
 			head := record.head
-			workspace.Head = &head
+			worktree.Head = &head
 		}
-		workspaces = append(workspaces, workspace)
+		worktrees = append(worktrees, worktree)
 	}
-	if err = p.storage.SyncLocalWorkspaces(project.ID, workspaces); err != nil {
+	if err = p.storage.SyncLocalWorktrees(project.ID, worktrees); err != nil {
 		return nil, err
 	}
 	projects, err := p.storage.ListProjects()

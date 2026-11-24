@@ -31,7 +31,7 @@ type Project struct {
 	CreatedAt      string                `json:"createdAt"`
 	UpdatedAt      string                `json:"updatedAt"`
 }
-type Workspace struct {
+type Worktree struct {
 	ID             string  `json:"id"`
 	ProjectID      string  `json:"projectId"`
 	BindingID      *string `json:"bindingId,omitempty"`
@@ -57,9 +57,9 @@ type ProjectHostBinding struct {
 	CreatedAt       string        `json:"createdAt"`
 	UpdatedAt       string        `json:"updatedAt"`
 }
-type ProjectWithWorkspaces struct {
+type ProjectWithWorktrees struct {
 	Project      Project               `json:"project"`
-	Workspaces   []Workspace           `json:"workspaces"`
+	Worktrees    []Worktree            `json:"worktrees"`
 	HostBindings *[]ProjectHostBinding `json:"hostBindings,omitempty"`
 }
 
@@ -120,9 +120,9 @@ func ParseProject(data []byte) (*Project, error) {
 	}
 	return project, nil
 }
-func ParseWorkspace(data []byte) (*Workspace, error) {
+func ParseWorktree(data []byte) (*Worktree, error) {
 	o := readSchemaObject(data)
-	workspace := &Workspace{ID: o.text("id", 1, -1), ProjectID: o.text("projectId", 1, -1), BindingID: o.optionalText("bindingId", 1, 256), Path: o.text("path", 1, -1), Branch: o.nullableText("branch", 1, -1), Head: o.nullableText("head", 1, -1), IsMainWorktree: o.boolean("isMainWorktree"), Availability: o.oneOf("availability", "available", "unavailable")}
+	worktree := &Worktree{ID: o.text("id", 1, -1), ProjectID: o.text("projectId", 1, -1), BindingID: o.optionalText("bindingId", 1, 256), Path: o.text("path", 1, -1), Branch: o.nullableText("branch", 1, -1), Head: o.nullableText("head", 1, -1), IsMainWorktree: o.boolean("isMainWorktree"), Availability: o.oneOf("availability", "available", "unavailable")}
 	if _, exists := o.fields["displayName"]; exists {
 		var value *string
 		if !o.isNull("displayName") {
@@ -133,12 +133,12 @@ func ParseWorkspace(data []byte) (*Workspace, error) {
 			o.accept("displayName", check.err)
 			value = &name
 		}
-		workspace.DisplayName = &value
+		worktree.DisplayName = &value
 	}
 	if o.err != nil {
 		return nil, o.err
 	}
-	return workspace, nil
+	return worktree, nil
 }
 func ParseProjectHostBinding(data []byte) (*ProjectHostBinding, error) {
 	o := readSchemaObject(data)
@@ -151,19 +151,19 @@ func ParseProjectHostBinding(data []byte) (*ProjectHostBinding, error) {
 	}
 	return binding, nil
 }
-func ParseProjectWithWorkspaces(data []byte) (*ProjectWithWorkspaces, error) {
+func ParseProjectWithWorktrees(data []byte) (*ProjectWithWorktrees, error) {
 	o := readSchemaObject(data)
-	value := &ProjectWithWorkspaces{Workspaces: []Workspace{}}
+	value := &ProjectWithWorktrees{Worktrees: []Worktree{}}
 	project, err := ParseProject(o.fields["project"])
 	o.accept("project", err)
 	if project != nil {
 		value.Project = *project
 	}
-	for i, raw := range o.array("workspaces", 0, -1) {
-		workspace, err := ParseWorkspace(raw)
-		o.acceptIndex("workspaces", i, err)
-		if workspace != nil {
-			value.Workspaces = append(value.Workspaces, *workspace)
+	for i, raw := range o.array("worktrees", 0, -1) {
+		worktree, err := ParseWorktree(raw)
+		o.acceptIndex("worktrees", i, err)
+		if worktree != nil {
+			value.Worktrees = append(value.Worktrees, *worktree)
 		}
 	}
 	if _, exists := o.fields["hostBindings"]; exists {
@@ -182,8 +182,8 @@ func ParseProjectWithWorkspaces(data []byte) (*ProjectWithWorkspaces, error) {
 	}
 	return value, nil
 }
-func (p *ProjectWithWorkspaces) UnmarshalJSON(data []byte) error {
-	value, err := ParseProjectWithWorkspaces(data)
+func (p *ProjectWithWorktrees) UnmarshalJSON(data []byte) error {
+	value, err := ParseProjectWithWorktrees(data)
 	if err != nil {
 		return err
 	}
@@ -192,11 +192,11 @@ func (p *ProjectWithWorkspaces) UnmarshalJSON(data []byte) error {
 }
 
 // ParseProjectList validates every nested entry before publishing any list update.
-func ParseProjectList(data []byte) ([]ProjectWithWorkspaces, error) {
+func ParseProjectList(data []byte) ([]ProjectWithWorktrees, error) {
 	o := &schemaObject{fields: map[string]json.RawMessage{"projects": data}}
-	projects := []ProjectWithWorkspaces{}
+	projects := []ProjectWithWorktrees{}
 	for i, raw := range o.array("projects", 0, -1) {
-		project, err := ParseProjectWithWorkspaces(raw)
+		project, err := ParseProjectWithWorktrees(raw)
 		o.acceptIndex("projects", i, err)
 		if project != nil {
 			projects = append(projects, *project)

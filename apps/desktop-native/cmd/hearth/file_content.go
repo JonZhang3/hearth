@@ -36,7 +36,7 @@ type fileView struct {
 	compareOpen               bool
 	compareDialog             u.DialogState
 	saveDone                  chan struct{}
-	saveWorkspace, savePath   string
+	saveWorktree, savePath    string
 	draftOwner                string
 	draft                     c.FileDraftUpdateInput
 	savedDraftRevision        uint64
@@ -64,7 +64,7 @@ func (d *desktop) openExplorerFile(v *explorerView, p string) {
 }
 
 func (d *desktop) openExplorerFileAt(v *explorerView, p string, line, column int) {
-	if v == nil || d.workspaceUnavailable(v.workspace) || d.data.Session == nil || d.data.Session.WorkspaceID != v.workspace {
+	if v == nil || d.worktreeUnavailable(v.worktree) || d.data.Session == nil || d.data.Session.WorktreeID != v.worktree {
 		return
 	}
 	for _, tab := range d.data.Session.Tabs {
@@ -82,23 +82,23 @@ func (d *desktop) openExplorerFileAt(v *explorerView, p string, line, column int
 			return
 		}
 	}
-	tab := &c.FileTab{WorkspaceTabBase: c.WorkspaceTabBase{ID: uuid.NewString(), Kind: "file", Title: path.Base(p), CreatedAt: time.Now().UTC().Format(time.RFC3339Nano), Status: "ready"}, WorkspaceID: v.workspace, RelativePath: p, ViewMode: "preview"}
+	tab := &c.FileTab{WorktreeTabBase: c.WorktreeTabBase{ID: uuid.NewString(), Kind: "file", Title: path.Base(p), CreatedAt: time.Now().UTC().Format(time.RFC3339Nano), Status: "ready"}, WorktreeID: v.worktree, RelativePath: p, ViewMode: "preview"}
 	if line > 0 {
 		tab.ViewMode = "source"
 	}
 	// Resolve the path again in the queue so two opens share one file tab.
 	var opened *c.FileTab
-	d.workspaceWrites = append(d.workspaceWrites, workspaceWrite{
-		workspaceID: v.workspace,
-		transform: func(current *c.WorkspaceSession) (*c.WorkspaceSession, error) {
+	d.worktreeWrites = append(d.worktreeWrites, worktreeWrite{
+		worktreeID: v.worktree,
+		transform: func(current *c.WorktreeSession) (*c.WorktreeSession, error) {
 			for _, item := range current.Tabs {
 				if file, ok := item.(*c.FileTab); ok && file.RelativePath == p && file.ExternalPath == nil {
 					opened = file
-					return core.ActivateWorkspaceTab(current, file.ID)
+					return core.ActivateWorktreeTab(current, file.ID)
 				}
 			}
 			opened = tab
-			return core.InsertWorkspaceTab(current, tab, "")
+			return core.InsertWorktreeTab(current, tab, "")
 		},
 		settled: func(err error) {
 			if err != nil {
@@ -112,7 +112,7 @@ func (d *desktop) openExplorerFileAt(v *explorerView, p string, line, column int
 			}
 		},
 	})
-	d.flushWorkspaceWrites()
+	d.flushWorktreeWrites()
 }
 func (d *desktop) fileHasDraft(tab *c.FileTab) bool {
 	view := d.explorer.files[tab.ID]
@@ -154,7 +154,7 @@ func (d *desktop) fileView(tab *c.FileTab) *fileView {
 			err = d.client.Request(ctx, "nativeTerminal.link.read", terminalFileRequest(tab), &external)
 			result = &external
 		} else {
-			result, err = d.client.ReadEditorFile(context.Background(), tab.WorkspaceID, tab.RelativePath, recoverText)
+			result, err = d.client.ReadEditorFile(context.Background(), tab.WorktreeID, tab.RelativePath, recoverText)
 		}
 		mygo.RunOnMain(func() {
 			if d.explorer.files[tab.ID] != v {
@@ -201,8 +201,8 @@ func (d *desktop) fileContent(ctx *n.Context, tab *c.FileTab) {
 			n.Column(ctx).Fill().Center().Gap(8).Children(func() {
 				n.Text(ctx, v.failure).TextColor(t.Tokens.Color("destructive"))
 				if tab.ExternalPath != nil {
-					if d.chatWorkspaceIsLocal(tab.WorkspaceID) && t.Button(ctx, u.ButtonOptions{Label: d.tr.EditorRetryFile(), Variant: u.ButtonOutline, Size: "sm"}).Clicked() {
-						d.openExternalChatFile(tab.WorkspaceID, chatPathTarget{full: *tab.ExternalPath}, "")
+					if d.chatWorktreeIsLocal(tab.WorktreeID) && t.Button(ctx, u.ButtonOptions{Label: d.tr.EditorRetryFile(), Variant: u.ButtonOutline, Size: "sm"}).Clicked() {
+						d.openExternalChatFile(tab.WorktreeID, chatPathTarget{full: *tab.ExternalPath}, "")
 					}
 					d.externalFileSystemButton(ctx, tab)
 				}
@@ -292,24 +292,24 @@ func (d *desktop) saveEncodedFile(tab *c.FileTab, v *fileView) bool {
 }
 
 func (d *desktop) writeFile(tab *c.FileTab, v *fileView, baseline c.FileDiskBaseline) bool {
-	if d.resourceRestartActive() || tab.ExternalPath != nil || d.fileCloseQueued(tab) || v.saving || v.loading || v.result == nil || (v.result.Kind != "text" && tab.DirtyDraftContent == nil) || d.fileClose.pending && d.fileClose.application || d.explorerMutationLocked(tab.WorkspaceID, tab.RelativePath) {
+	if d.resourceRestartActive() || tab.ExternalPath != nil || d.fileCloseQueued(tab) || v.saving || v.loading || v.result == nil || (v.result.Kind != "text" && tab.DirtyDraftContent == nil) || d.fileClose.pending && d.fileClose.application || d.explorerMutationLocked(tab.WorktreeID, tab.RelativePath) {
 		return false
 	}
 	v.saving = true
 	v.diskRead++
 	v.autoSavePending = false
 	v.saveDone = make(chan struct{})
-	v.saveWorkspace, v.savePath = tab.WorkspaceID, tab.RelativePath
+	v.saveWorktree, v.savePath = tab.WorktreeID, tab.RelativePath
 	v.saveFailure = ""
 	content := v.content
-	id, relative := tab.WorkspaceID, tab.RelativePath
+	id, relative := tab.WorktreeID, tab.RelativePath
 	d.runCloseWork(func() {
 		var response struct {
 			Status   string              `json:"status"`
 			Result   *c.FileReadResult   `json:"result"`
 			Baseline *c.FileDiskBaseline `json:"baseline"`
 		}
-		err := d.client.Request(context.Background(), "files.writeTextConditional", c.FileRequest{WorkspaceID: id, RelativePath: relative, Content: content, Baseline: &baseline}, &response)
+		err := d.client.Request(context.Background(), "files.writeTextConditional", c.FileRequest{WorktreeID: id, RelativePath: relative, Content: content, Baseline: &baseline}, &response)
 		mygo.RunOnMain(func() {
 			done := v.saveDone
 			defer close(done)
@@ -324,7 +324,7 @@ func (d *desktop) writeFile(tab *c.FileTab, v *fileView, baseline c.FileDiskBase
 				saved.Mtime, saved.Size, saved.ModifiedAt, saved.ETag = response.Result.Mtime, response.Result.Size, response.Result.ModifiedAt, response.Result.ETag
 				saved.Kind, saved.Content = "text", content
 				v.result, v.diskMissing, v.unbasedDraft = &saved, false, false
-				if d.data.Session != nil && d.data.Session.WorkspaceID == id {
+				if d.data.Session != nil && d.data.Session.WorktreeID == id {
 					for _, current := range d.data.Session.Tabs {
 						if file, ok := current.(*c.FileTab); ok && file.ID == tab.ID {
 							tab = file
@@ -412,7 +412,7 @@ func (d *desktop) downloadExplorerFile(v *explorerView, p string) {
 		owner := "download:" + uuid.NewString()
 		var resource c.FilePreviewResource
 		client := d.client
-		err = client.Request(context.Background(), "files.preview.open", c.FileRequest{WorkspaceID: v.workspace, RelativePath: p, OwnerID: owner, Download: true}, &resource)
+		err = client.Request(context.Background(), "files.preview.open", c.FileRequest{WorktreeID: v.worktree, RelativePath: p, OwnerID: owner, Download: true}, &resource)
 		if err == nil {
 			defer func() {
 				// The transfer already owns its success or failure outcome.
@@ -454,7 +454,7 @@ func (d *desktop) downloadExplorerFile(v *explorerView, p string) {
 }
 
 func (d *desktop) refreshWatchedFiles(v *explorerView, changes []app.ExplorerWatchChange) {
-	if d.data.Session == nil || d.data.Session.WorkspaceID != v.workspace {
+	if d.data.Session == nil || d.data.Session.WorktreeID != v.worktree {
 		return
 	}
 	for _, tab := range d.data.Session.Tabs {

@@ -19,7 +19,7 @@ import (
 
 // The production binding supplies the complete controller API, including restart.
 var _ app.SidebarPreferencesAPI = (*Connection)(nil)
-var _ app.WorkspaceRestoreAPI = (*Connection)(nil)
+var _ app.WorktreeRestoreAPI = (*Connection)(nil)
 
 func TestRuntimeWriteKeepsWaitingAfterDispatchDeadline(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -59,7 +59,7 @@ func TestRuntimeWriteKeepsWaitingAfterDispatchDeadline(t *testing.T) {
 	})
 }
 
-func TestCanceledWorkspacePreviewClosesLateRuntimeGrant(t *testing.T) {
+func TestCanceledWorktreePreviewClosesLateRuntimeGrant(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		requests, input := io.Pipe()
 		output, responses := io.Pipe()
@@ -79,7 +79,7 @@ func TestCanceledWorkspacePreviewClosesLateRuntimeGrant(t *testing.T) {
 		go func() {
 			var preview contracts.FilePreviewResource
 			done <- client.Request(ctx, contracts.FilePreviewOpenMethod, contracts.FileRequest{
-				WorkspaceID: "workspace", RelativePath: "image.png", OwnerID: "image-owner",
+				WorktreeID: "worktree", RelativePath: "image.png", OwnerID: "image-owner",
 			}, &preview)
 		}()
 		var open, cancelFrame contracts.Request
@@ -252,9 +252,9 @@ func TestRuntimeEventChild(t *testing.T) {
 			_ = encoder.Encode(map[string]any{"kind": "event", "runtimeInstanceId": "child", "sequence": 99, "event": map[string]string{"type": "invalid"}})
 			_ = encoder.Encode(contracts.RuntimeEventEnvelope{Kind: "event", RuntimeInstanceID: "child", Sequence: 2, Event: contracts.RuntimeEvent{Type: "sidebar.changed"}})
 		}
-		result := json.RawMessage(`{"projectOrder":["p"],"workspaceOrders":{"p":["w"]},"pins":[{"target":{"kind":"workspace","id":"w"}}]}`)
+		result := json.RawMessage(`{"projectOrder":["p"],"worktreeOrders":{"p":["w"]},"pins":[{"target":{"kind":"worktree","id":"w"}}]}`)
 		if request.Method == "fixture.invalid" {
-			result = json.RawMessage(`{"projectOrder":[],"workspaceOrders":null,"pins":[]}`)
+			result = json.RawMessage(`{"projectOrder":[],"worktreeOrders":null,"pins":[]}`)
 		}
 		_ = encoder.Encode(contracts.Response{Kind: "response", ID: request.ID, OK: true, Result: result})
 	}
@@ -305,7 +305,7 @@ func TestRuntimeEventsCanRefreshAcrossProcessBoundary(t *testing.T) {
 		}
 	}
 	unsubscribe()
-	original := contracts.SidebarState{ProjectOrder: []string{"keep"}, WorkspaceOrders: map[string][]string{}, Pins: []contracts.SidebarPin{}}
+	original := contracts.SidebarState{ProjectOrder: []string{"keep"}, WorktreeOrders: map[string][]string{}, Pins: []contracts.SidebarPin{}}
 	if err := client.Request(ctx, "fixture.invalid", struct{}{}, &original); err == nil {
 		t.Fatal("malformed state accepted")
 	}
@@ -381,7 +381,7 @@ func TestSidebarAPIUsesRuntimeEventTransport(t *testing.T) {
 	})
 	defer dispose()
 	// Unpin after deletion is deliberately idempotent in the original storage.
-	state, err := client.PinSidebarItem(ctx, contracts.SidebarPinInput{Target: contracts.SidebarTarget{Kind: "workspace", ID: "already-deleted"}, Pinned: false})
+	state, err := client.PinSidebarItem(ctx, contracts.SidebarPinInput{Target: contracts.SidebarTarget{Kind: "worktree", ID: "already-deleted"}, Pinned: false})
 	if err != nil || len(state.Pins) != 0 {
 		t.Fatal("idempotent unpin failed", err)
 	}
@@ -543,8 +543,8 @@ func TestRuntimePowerAgentChild(t *testing.T) {
 	threadSequence := int64(0)
 	activity := "idle"
 	fail := false
-	summary := func() contracts.WorkspaceAgentSummary {
-		return contracts.WorkspaceAgentSummary{Kind: "chat", WorkspaceID: "workspace", ThreadID: "thread", Title: "Owned Agent", ExecutionLive: &live, Activity: activity, CreatedAt: "2026-11-10T00:00:00Z", UpdatedAt: "2026-11-10T00:00:00Z", SortAt: "2026-11-10T00:00:00Z", Sequence: &threadSequence}
+	summary := func() contracts.WorktreeAgentSummary {
+		return contracts.WorktreeAgentSummary{Kind: "chat", WorktreeID: "worktree", ThreadID: "thread", Title: "Owned Agent", ExecutionLive: &live, Activity: activity, CreatedAt: "2026-11-10T00:00:00Z", UpdatedAt: "2026-11-10T00:00:00Z", SortAt: "2026-11-10T00:00:00Z", Sequence: &threadSequence}
 	}
 	for {
 		var request contracts.Request
@@ -553,12 +553,12 @@ func TestRuntimePowerAgentChild(t *testing.T) {
 		}
 		var result any = struct{}{}
 		switch request.Method {
-		case "workspaceSession.agentSnapshot":
+		case "worktreeSession.agentSnapshot":
 			if fail {
 				_ = encoder.Encode(contracts.Response{Kind: "response", ID: request.ID, OK: false, Error: &contracts.RuntimeError{Code: "FIXTURE_UNAVAILABLE", Message: "snapshot unavailable"}})
 				continue
 			}
-			result = contracts.AgentNavigationSnapshot{RuntimeInstanceID: "power-child", Sequence: sequence, Items: []contracts.WorkspaceAgentSummary{summary()}}
+			result = contracts.AgentNavigationSnapshot{RuntimeInstanceID: "power-child", Sequence: sequence, Items: []contracts.WorktreeAgentSummary{summary()}}
 		case "fixture.start", "fixture.wait", "fixture.gap", "fixture.recover":
 			sequence++
 			threadSequence++

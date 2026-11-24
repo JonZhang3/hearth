@@ -68,7 +68,7 @@ func chatToolChanges(a c.ChatActivity) []chatToolChange {
 func (d *desktop) chatNonCommandDetails(ctx *n.Context, view *chatView, a c.ChatActivity, changes []chatToolChange, output string) {
 	for i, change := range changes {
 		key := ctx.Key(i)
-		d.chatPathChip(key, view.snapshot.Thread.WorkspaceID, change.path, false)
+		d.chatPathChip(key, view.snapshot.Thread.WorktreeID, change.path, false)
 		if change.patch == "" {
 			continue
 		}
@@ -166,12 +166,12 @@ func (d *desktop) chatNonCommandDetails(ctx *n.Context, view *chatView, a c.Chat
 	section(d.tr.ToolDetailsResult(), structured, true)
 	// Older adapters persisted their native item directly, without normalized sections.
 	web := chatToolWebSearch(a)
-	workspace := view.snapshot.Thread.WorkspaceID
+	worktree := view.snapshot.Thread.WorktreeID
 	if web != nil {
 		render := func(title string, value any) {
 			if text := toolText(value); text != "" {
 				n.Text(ctx, title).FontSize(d.theme.UIFontSize).TextColor(d.theme.Tokens.Color("muted-foreground"))
-				if !d.chatWebsiteLink(ctx, workspace, text, text, false, false) {
+				if !d.chatWebsiteLink(ctx, worktree, text, text, false, false) {
 					n.Text(ctx, text).FontSize(d.theme.UIFontSize).Selectable()
 				}
 			}
@@ -190,7 +190,7 @@ func (d *desktop) chatNonCommandDetails(ctx *n.Context, view *chatView, a c.Chat
 			hit, _ := value.(map[string]any)
 			href := toolText(hit["url"])
 			label := toolText(hit["title"], href)
-			if !d.chatWebsiteLink(ctx, workspace, href, label, false, false) {
+			if !d.chatWebsiteLink(ctx, worktree, href, label, false, false) {
 				n.Text(ctx, label).FontSize(d.theme.UIFontSize).Selectable()
 			}
 			if snippet := toolText(hit["snippet"]); snippet != "" {
@@ -203,7 +203,7 @@ func (d *desktop) chatNonCommandDetails(ctx *n.Context, view *chatView, a c.Chat
 		link, _ := value.(map[string]any)
 		href := toolText(link["url"])
 		label := toolText(link["label"], href)
-		if !d.chatWebsiteLink(ctx, workspace, href, label, false, false) {
+		if !d.chatWebsiteLink(ctx, worktree, href, label, false, false) {
 			n.Text(ctx, label).FontSize(d.theme.UIFontSize).Selectable()
 		}
 	}

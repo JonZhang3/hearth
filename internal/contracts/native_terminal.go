@@ -9,10 +9,10 @@ import (
 const NativeTerminalScrollbackBytes = 16 << 20
 
 // NativeTerminalRequest identifies a persisted terminal pane. Launch settings
-// are resolved by the Runtime from its Workspace and pane configuration.
+// are resolved by the Runtime from its Worktree and pane configuration.
 type NativeTerminalRequest struct {
 	ConnectionProfileID     string                    `json:"connectionProfileId,omitempty"`
-	WorkspaceID             string                    `json:"workspaceId"`
+	WorktreeID              string                    `json:"worktreeId"`
 	TabID                   string                    `json:"tabId"`
 	PaneID                  string                    `json:"paneId,omitempty"`
 	StreamID                string                    `json:"streamId,omitempty"`
@@ -39,9 +39,9 @@ type NativeTerminalAnnotation struct {
 
 // NativeTerminalTarget identifies one local Terminal tab in a bulk operation.
 type NativeTerminalTarget struct {
-	WorkspaceID string `json:"workspaceId"`
-	TabID       string `json:"tabId"`
-	Title       string `json:"title,omitempty"`
+	WorktreeID string `json:"worktreeId"`
+	TabID      string `json:"tabId"`
+	Title      string `json:"title,omitempty"`
 }
 
 // NativeTerminalTermination reports the result for one confirmed target.
@@ -64,7 +64,7 @@ type NativeTerminalLink struct {
 	Kind         string `json:"kind"`
 	URL          string `json:"url,omitempty"`
 	Path         string `json:"path,omitempty"`
-	WorkspaceID  string `json:"workspaceId,omitempty"`
+	WorktreeID   string `json:"worktreeId,omitempty"`
 	RelativePath string `json:"relativePath,omitempty"`
 	Line         int    `json:"line,omitempty"`
 	Column       int    `json:"column,omitempty"`
@@ -120,7 +120,7 @@ func parseRemoteTerminalInput(method string, raw []byte) (NativeTerminalRequest,
 	if err := json.Unmarshal(raw, &in); err != nil {
 		return in, err
 	}
-	if in.WorkspaceID == "" || in.TabID == "" || len(in.TabID) > 128 || len(in.PaneID) > 128 || len(in.StreamID) > 64 || (method != "nativeTerminal.close" && (in.PaneID == "" || in.StreamID == "")) || len(in.Data) > 64<<10 {
+	if in.WorktreeID == "" || in.TabID == "" || len(in.TabID) > 128 || len(in.PaneID) > 128 || len(in.StreamID) > 64 || (method != "nativeTerminal.close" && (in.PaneID == "" || in.StreamID == "")) || len(in.Data) > 64<<10 {
 		return in, errors.New("invalid remote Terminal request")
 	}
 	return in, nil

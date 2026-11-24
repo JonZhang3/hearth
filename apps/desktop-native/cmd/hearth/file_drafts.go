@@ -29,43 +29,43 @@ func (d *desktop) persistFileDraft(tab *c.FileTab, v *fileView, immediate ...boo
 		}
 	}
 	v.draftRevision++
-	v.draft = c.FileDraftUpdateInput{WorkspaceID: tab.WorkspaceID, TabID: tab.ID, OwnerID: v.draftOwner, Revision: int64(v.draftRevision), DirtyDraftContent: tab.DirtyDraftContent, DiskBaseline: tab.DiskBaseline}
+	v.draft = c.FileDraftUpdateInput{WorktreeID: tab.WorktreeID, TabID: tab.ID, OwnerID: v.draftOwner, Revision: int64(v.draftRevision), DirtyDraftContent: tab.DirtyDraftContent, DiskBaseline: tab.DiskBaseline}
 	v.draftFailure = ""
 	if len(immediate) > 0 && immediate[0] {
-		d.flushWorkspaceFileDrafts(tab.WorkspaceID)
+		d.flushWorktreeFileDrafts(tab.WorktreeID)
 		return
 	}
 	if d.explorer.draftTimers == nil {
 		d.explorer.draftTimers = map[string]*time.Timer{}
 	}
-	workspace := tab.WorkspaceID
-	d.stopFileDraftTimer(workspace)
+	worktree := tab.WorktreeID
+	d.stopFileDraftTimer(worktree)
 	var timer *time.Timer
 	timer = time.AfterFunc(400*time.Millisecond, func() {
 		mygo.RunOnMain(func() {
-			if d.explorer.draftTimers[workspace] == timer {
-				d.flushWorkspaceFileDrafts(workspace)
+			if d.explorer.draftTimers[worktree] == timer {
+				d.flushWorktreeFileDrafts(worktree)
 			}
 		})
 	})
-	d.explorer.draftTimers[workspace] = timer
+	d.explorer.draftTimers[worktree] = timer
 }
-func (d *desktop) stopFileDraftTimer(workspace string) {
-	if timer := d.explorer.draftTimers[workspace]; timer != nil {
+func (d *desktop) stopFileDraftTimer(worktree string) {
+	if timer := d.explorer.draftTimers[worktree]; timer != nil {
 		timer.Stop()
-		delete(d.explorer.draftTimers, workspace)
+		delete(d.explorer.draftTimers, worktree)
 	}
 }
-func (d *desktop) flushWorkspaceFileDrafts(workspace string) {
-	d.stopFileDraftTimer(workspace)
+func (d *desktop) flushWorktreeFileDrafts(worktree string) {
+	d.stopFileDraftTimer(worktree)
 	for _, v := range d.explorer.files {
-		if v.draft.WorkspaceID == workspace {
+		if v.draft.WorktreeID == worktree {
 			d.writeFileDraft(v)
 		}
 	}
 }
 func (d *desktop) writeFileDraft(v *fileView) {
-	if d.fileClose.pending && d.fileClose.application || d.queuedFileCloses[workspaceTabTarget{v.draft.WorkspaceID, v.draft.TabID}] || v.persisting || v.draft.Revision == 0 || v.savedDraftRevision >= v.draftRevision {
+	if d.fileClose.pending && d.fileClose.application || d.queuedFileCloses[worktreeTabTarget{v.draft.WorktreeID, v.draft.TabID}] || v.persisting || v.draft.Revision == 0 || v.savedDraftRevision >= v.draftRevision {
 		return
 	}
 	input := v.draft
@@ -88,7 +88,7 @@ func (d *desktop) writeFileDraft(v *fileView) {
 			} else {
 				v.savedDraftRevision = max(v.savedDraftRevision, uint64(ack.Revision))
 			}
-			if err == nil && v.savedDraftRevision < v.draftRevision && d.explorer.draftTimers[input.WorkspaceID] == nil {
+			if err == nil && v.savedDraftRevision < v.draftRevision && d.explorer.draftTimers[input.WorktreeID] == nil {
 				d.writeFileDraft(v)
 			}
 			if d.explorer.closing && !d.pendingFileDrafts() {
@@ -115,22 +115,22 @@ func (d *desktop) flushFilesBeforeClose() bool {
 		return false
 	}
 	d.explorer.closing = true
-	workspaces := map[string]bool{}
+	worktrees := map[string]bool{}
 	for _, v := range d.explorer.files {
 		if v.draftRevision > v.savedDraftRevision {
-			workspaces[v.draft.WorkspaceID] = true
+			worktrees[v.draft.WorktreeID] = true
 		}
 	}
-	for id := range workspaces {
-		d.flushWorkspaceFileDrafts(id)
+	for id := range worktrees {
+		d.flushWorktreeFileDrafts(id)
 	}
 	return true
 }
 
 // releaseClosedFileViews runs only after metadata commit, retaining editor and
 // undo owners throughout a close animation or failed close request.
-func (d *desktop) releaseClosedFileViews(previous, next *c.WorkspaceSession) {
-	if previous == nil || next == nil || previous.WorkspaceID != next.WorkspaceID {
+func (d *desktop) releaseClosedFileViews(previous, next *c.WorktreeSession) {
+	if previous == nil || next == nil || previous.WorktreeID != next.WorktreeID {
 		return
 	}
 	present := map[string]bool{}

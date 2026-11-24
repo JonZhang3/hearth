@@ -18,7 +18,7 @@ import (
 // adopted Threads and runs their Provider turns on the SSH host.
 const RemoteChatExecutionCapability = "native-chat-execution"
 
-// AdoptRemoteThread is the Relay side of the first send from an SSH Workspace.
+// AdoptRemoteThread is the Relay side of the first send from an SSH Worktree.
 // The desktop held the unsent Thread; from here the host owns its transcript and
 // execution. A repeated adoption of the same Thread returns the current state so
 // a desktop that lost the reply can finish its handoff.
@@ -27,16 +27,16 @@ func (service *ChatService) AdoptRemoteThread(input c.ChatRemoteAdoptInput) (*c.
 		return nil, err
 	}
 	thread := input.Thread
-	workspace, err := service.storage.GetWorkspace(thread.WorkspaceID)
+	worktree, err := service.storage.GetWorktree(thread.WorktreeID)
 	if err != nil {
 		return nil, err
 	}
-	binding, err := service.storage.ResolveWorkspaceBinding(thread.WorkspaceID)
+	binding, err := service.storage.ResolveWorktreeBinding(thread.WorktreeID)
 	if err != nil {
 		return nil, err
 	}
-	if workspace == nil || workspace.Availability != "available" || binding == nil || binding.Host.Kind != "local" {
-		return nil, sshPromptError("WORKSPACE_NOT_AVAILABLE", "The Workspace is unavailable on this host.")
+	if worktree == nil || worktree.Availability != "available" || binding == nil || binding.Host.Kind != "local" {
+		return nil, sshPromptError("WORKTREE_NOT_AVAILABLE", "The Worktree is unavailable on this host.")
 	}
 	if thread.ProviderInstanceID != nil {
 		if service.registry == nil {
@@ -71,11 +71,11 @@ func (service *ChatService) AdoptRemoteThread(input c.ChatRemoteAdoptInput) (*c.
 }
 
 func newChatTab(id string, thread c.ChatThread) *c.ChatTab {
-	return &c.ChatTab{WorkspaceTabBase: c.WorkspaceTabBase{ID: id, Kind: "chat", Title: thread.Title, Status: "ready", CreatedAt: thread.CreatedAt}, WorkspaceID: thread.WorkspaceID, ThreadID: thread.ID}
+	return &c.ChatTab{WorktreeTabBase: c.WorktreeTabBase{ID: id, Kind: "chat", Title: thread.Title, Status: "ready", CreatedAt: thread.CreatedAt}, WorktreeID: thread.WorktreeID, ThreadID: thread.ID}
 }
 
-// chatTabForThread returns the Tab placing a Chat in a Workspace session.
-func chatTabForThread(session *c.WorkspaceSession, thread string) *c.ChatTab {
+// chatTabForThread returns the Tab placing a Chat in a Worktree session.
+func chatTabForThread(session *c.WorktreeSession, thread string) *c.ChatTab {
 	for _, item := range session.Tabs {
 		if chat, ok := item.(*c.ChatTab); ok && chat.ThreadID == thread {
 			return chat
@@ -92,19 +92,19 @@ func (s *SQLiteStorage) AdoptChatThread(thread c.ChatThread, sequence int64) err
 	defer s.mu.Unlock()
 	return s.transaction(func() error {
 		ctx := context.Background()
-		owner, err := s.chatThreadWorkspaceLocked(ctx, thread.ID)
+		owner, err := s.chatThreadWorktreeLocked(ctx, thread.ID)
 		if err != nil {
 			return err
 		}
-		if owner != "" && owner != thread.WorkspaceID {
-			return sshPromptError("CHAT_THREAD_ID_CONFLICT", "The Chat already belongs to another Workspace.")
+		if owner != "" && owner != thread.WorktreeID {
+			return sshPromptError("CHAT_THREAD_ID_CONFLICT", "The Chat already belongs to another Worktree.")
 		}
 		if owner == "" {
 			raw, err := json.Marshal(thread)
 			if err != nil {
 				return err
 			}
-			if _, err = s.conn.ExecContext(ctx, `INSERT INTO chat_threads(thread_id,workspace_id,snapshot_json,updated_at) VALUES(?,?,?,?)`, thread.ID, thread.WorkspaceID, string(raw), thread.UpdatedAt); err != nil {
+			if _, err = s.conn.ExecContext(ctx, `INSERT INTO chat_threads(thread_id,worktree_id,snapshot_json,updated_at) VALUES(?,?,?,?)`, thread.ID, thread.WorktreeID, string(raw), thread.UpdatedAt); err != nil {
 				return err
 			}
 			if _, err = s.conn.ExecContext(ctx, `INSERT INTO chat_events(sequence,event_id,thread_id,event_type,payload_json,created_at)
@@ -130,18 +130,18 @@ func (service *ChatService) HandleHosted(ctx context.Context, request c.Request)
 }
 
 // releaseAdoptedChatThread removes the desktop copy once its SSH host owns the
-// Thread. Only an unsent copy in the expected Workspace may be removed.
-func (s *SQLiteStorage) releaseAdoptedChatThread(id, workspace string) error {
+// Thread. Only an unsent copy in the expected Worktree may be removed.
+func (s *SQLiteStorage) releaseAdoptedChatThread(id, worktree string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.transaction(func() error {
-		_, err := s.conn.ExecContext(context.Background(), `DELETE FROM chat_threads WHERE thread_id=? AND workspace_id=?
- AND NOT EXISTS (SELECT 1 FROM chat_messages WHERE chat_messages.thread_id=chat_threads.thread_id)`, id, workspace)
+		_, err := s.conn.ExecContext(context.Background(), `DELETE FROM chat_threads WHERE thread_id=? AND worktree_id=?
+ AND NOT EXISTS (SELECT 1 FROM chat_messages WHERE chat_messages.thread_id=chat_threads.thread_id)`, id, worktree)
 		return err
 	})
 }
 
-// RemoteChatExecution routes Chat operations for SSH Workspaces. An unsent
+// RemoteChatExecution routes Chat operations for SSH Worktrees. An unsent
 // Chat stays on the desktop so drafts survive while the host is offline; its
 // first send hands it to the Relay, which then owns transcript and execution.
 // The desktop keeps only the Tab that places it.
@@ -194,7 +194,7 @@ func (e *RemoteChatExecution) Handle(ctx context.Context, request c.Request) (an
 	var identity struct {
 		ThreadID       string `json:"threadId"`
 		ParentThreadID string `json:"parentThreadId"`
-		WorkspaceID    string `json:"workspaceId"`
+		WorktreeID     string `json:"worktreeId"`
 	}
 	if err := json.Unmarshal(request.Params, &identity); err != nil {
 		return nil, false, nil
@@ -206,26 +206,26 @@ func (e *RemoteChatExecution) Handle(ctx context.Context, request c.Request) (an
 	if identity.ThreadID == "" {
 		return nil, false, nil
 	}
-	workspace, err := e.local.storage.chatThreadWorkspace(ctx, identity.ThreadID)
+	worktree, err := e.local.storage.chatThreadWorktree(ctx, identity.ThreadID)
 	if err != nil {
 		return nil, true, err
 	}
-	if workspace != "" {
-		owner, err := e.archive.historyOwner(workspace)
+	if worktree != "" {
+		owner, err := e.archive.historyOwner(worktree)
 		if err != nil || owner.host == "" {
-			// A local Workspace's Chat needs no routing.
+			// A local Worktree's Chat needs no routing.
 			return nil, err != nil, err
 		}
 		if value, held, err := e.handleDesktopHeld(ctx, request, identity.ThreadID, owner); held || err != nil {
 			return value, true, err
 		}
 	}
-	owner, err := e.archive.threadOwner(identity.ThreadID, identity.WorkspaceID)
+	owner, err := e.archive.threadOwner(identity.ThreadID, identity.WorktreeID)
 	if err != nil || owner.host == "" {
 		return nil, err != nil, err
 	}
 	// A cached owner may predate a binding change; nothing is sent to a host
-	// that no longer owns the Workspace. forward checks again after the reply.
+	// that no longer owns the Worktree. forward checks again after the reply.
 	if err := e.archive.confirmOwner(owner); err != nil {
 		return nil, true, err
 	}
@@ -234,13 +234,13 @@ func (e *RemoteChatExecution) Handle(ctx context.Context, request c.Request) (an
 }
 
 // handleDesktopHeld serves an unsent Chat the desktop still holds for an SSH
-// Workspace. The Thread lock keeps a draft write from landing on the local copy
+// Worktree. The Thread lock keeps a draft write from landing on the local copy
 // while it is being handed over. held=false means the handover finished first.
 func (e *RemoteChatExecution) handleDesktopHeld(ctx context.Context, request c.Request, thread string, owner archiveOwner) (any, bool, error) {
 	lock := e.threadLock(thread)
 	lock.Lock()
 	defer lock.Unlock()
-	if workspace, err := e.local.storage.chatThreadWorkspace(ctx, thread); err != nil || workspace == "" {
+	if worktree, err := e.local.storage.chatThreadWorktree(ctx, thread); err != nil || worktree == "" {
 		return nil, false, err
 	}
 	if !adoptsOnRequest(request.Method) {
@@ -265,7 +265,7 @@ func (e *RemoteChatExecution) routeAdopted(ctx context.Context, request c.Reques
 		if err := json.Unmarshal(request.Params, &input); err != nil {
 			return nil, err
 		}
-		return e.local.searchWorkspacePaths(ctx, request.ID, owner.workspace, input.Query)
+		return e.local.searchWorktreePaths(ctx, request.ID, owner.worktree, input.Query)
 	case "chat.attachments.importNative":
 		var input c.ChatNativeAttachmentImport
 		if err := json.Unmarshal(request.Params, &input); err != nil {
@@ -296,10 +296,10 @@ func (e *RemoteChatExecution) manage(ctx context.Context, request c.Request, own
 		return nil, err
 	}
 	result := value.(*c.ChatManageResult)
-	if result.Thread.ID != thread || result.Thread.WorkspaceID != owner.workspace {
-		return nil, sshPromptError("WORKSPACE_HOST_MISMATCH", "The SSH host returned a different Chat.")
+	if result.Thread.ID != thread || result.Thread.WorktreeID != owner.worktree {
+		return nil, sshPromptError("WORKTREE_HOST_MISMATCH", "The SSH host returned a different Chat.")
 	}
-	result.WorkspaceSession = nil
+	result.WorktreeSession = nil
 	if input.Action != "archive" && input.Action != "remove" {
 		return result, nil
 	}
@@ -307,7 +307,7 @@ func (e *RemoteChatExecution) manage(ctx context.Context, request c.Request, own
 	sessions.mu.Lock()
 	defer sessions.drainNotifications()
 	defer sessions.mu.Unlock()
-	session, err := sessions.getWorkspaceLocked(owner.workspace)
+	session, err := sessions.getWorktreeLocked(owner.worktree)
 	if err != nil {
 		return nil, err
 	}
@@ -321,7 +321,7 @@ func (e *RemoteChatExecution) manage(ctx context.Context, request c.Request, own
 			match = tab.ParentThreadID == thread
 		}
 		if match {
-			if next, err = core.RemoveWorkspaceTabFromSession(next, tab.TabIdentity().ID); err != nil {
+			if next, err = core.RemoveWorktreeTabFromSession(next, tab.TabIdentity().ID); err != nil {
 				return nil, err
 			}
 		}
@@ -331,14 +331,14 @@ func (e *RemoteChatExecution) manage(ctx context.Context, request c.Request, own
 	}
 	e.local.storage.mu.Lock()
 	err = e.local.storage.transaction(func() error {
-		return e.local.storage.writeWorkspaceSessionLocked(ctx, next, next.UpdatedAt)
+		return e.local.storage.writeWorktreeSessionLocked(ctx, next, next.UpdatedAt)
 	})
 	e.local.storage.mu.Unlock()
 	if err != nil {
 		return nil, err
 	}
 	sessions.commitPersistedLocked(next)
-	result.WorkspaceSession = next
+	result.WorktreeSession = next
 	return result, nil
 }
 
@@ -358,15 +358,15 @@ func (e *RemoteChatExecution) changeVersion(ctx context.Context, request c.Reque
 	if request.Method == "chat.version.select" {
 		target = input.VariantThreadID
 	}
-	plan := func(session *c.WorkspaceSession, thread c.ChatThread) (*c.WorkspaceSession, error) {
+	plan := func(session *c.WorktreeSession, thread c.ChatThread) (*c.WorktreeSession, error) {
 		return planVersionTab(session, fork, input.TabID, input.TargetGroupID, source, thread)
 	}
-	session, err := e.local.sessions.GetWorkspace(owner.workspace)
+	session, err := e.local.sessions.GetWorktree(owner.worktree)
 	if err != nil {
 		return nil, err
 	}
 	// The host has not created the result yet; a valid placeholder checks placement.
-	if _, err := plan(session, c.ChatThread{ID: target, WorkspaceID: owner.workspace, Title: "New Chat", CreatedAt: chatNow()}); err != nil {
+	if _, err := plan(session, c.ChatThread{ID: target, WorktreeID: owner.worktree, Title: "New Chat", CreatedAt: chatNow()}); err != nil {
 		return nil, err
 	}
 	value, err := e.forward(ctx, owner, request.ID, request.Method, request.Params, "")
@@ -374,8 +374,8 @@ func (e *RemoteChatExecution) changeVersion(ctx context.Context, request c.Reque
 		return nil, err
 	}
 	result := value.(*c.ChatTabCreateResult)
-	if result.Snapshot.Thread.ID != target || result.Snapshot.Thread.WorkspaceID != owner.workspace {
-		return nil, sshPromptError("WORKSPACE_HOST_MISMATCH", "The SSH host returned a different Chat.")
+	if result.Snapshot.Thread.ID != target || result.Snapshot.Thread.WorktreeID != owner.worktree {
+		return nil, sshPromptError("WORKTREE_HOST_MISMATCH", "The SSH host returned a different Chat.")
 	}
 	result.Snapshot.Execution = c.ChatExecutionHostRun
 	e.archive.remember(target, owner)
@@ -383,7 +383,7 @@ func (e *RemoteChatExecution) changeVersion(ctx context.Context, request c.Reque
 	sessions.mu.Lock()
 	defer sessions.drainNotifications()
 	defer sessions.mu.Unlock()
-	current, err := sessions.getWorkspaceLocked(owner.workspace)
+	current, err := sessions.getWorktreeLocked(owner.worktree)
 	if err != nil {
 		return nil, err
 	}
@@ -394,7 +394,7 @@ func (e *RemoteChatExecution) changeVersion(ctx context.Context, request c.Reque
 	if next != nil {
 		e.local.storage.mu.Lock()
 		err = e.local.storage.transaction(func() error {
-			return e.local.storage.writeWorkspaceSessionLocked(ctx, next, chatNow())
+			return e.local.storage.writeWorktreeSessionLocked(ctx, next, chatNow())
 		})
 		e.local.storage.mu.Unlock()
 		if err != nil {
@@ -403,21 +403,21 @@ func (e *RemoteChatExecution) changeVersion(ctx context.Context, request c.Reque
 		sessions.commitPersistedLocked(next)
 		current = next
 	}
-	result.WorkspaceSession = current
+	result.WorktreeSession = current
 	return result, nil
 }
 
 // planVersionTab returns the desktop session that shows target after a version
 // change, or nil when a retried operation already shows it. A fork opens a new
 // Tab in group; an edit or version switch rebinds the Tab showing source.
-func planVersionTab(session *c.WorkspaceSession, fork bool, tab, group, source string, target c.ChatThread) (*c.WorkspaceSession, error) {
+func planVersionTab(session *c.WorktreeSession, fork bool, tab, group, source string, target c.ChatThread) (*c.WorktreeSession, error) {
 	if shown := chatTabForThread(session, target.ID); shown != nil {
 		if fork || chatTabForThread(session, source) == nil && (tab == "" || shown.ID == tab) {
 			return nil, nil
 		}
 	}
 	if fork {
-		next, err := core.InsertWorkspaceTab(session, newChatTab(tab, target), group)
+		next, err := core.InsertWorktreeTab(session, newChatTab(tab, target), group)
 		if err == nil && next == session {
 			err = errors.New("The target Tab Group or Tab is unavailable")
 		}
@@ -467,7 +467,7 @@ func (e *RemoteChatExecution) adopt(ctx context.Context, id string, owner archiv
 	if _, err := e.forward(ctx, owner, uuid.NewString(), c.ChatRemoteAdoptMethod, params, thread.ID); err != nil {
 		return err
 	}
-	if err := e.local.storage.releaseAdoptedChatThread(thread.ID, owner.workspace); err != nil {
+	if err := e.local.storage.releaseAdoptedChatThread(thread.ID, owner.worktree); err != nil {
 		return err
 	}
 	e.archive.remember(thread.ID, owner)
@@ -475,7 +475,7 @@ func (e *RemoteChatExecution) adopt(ctx context.Context, id string, owner archiv
 }
 
 // forward sends one Chat operation to the owning host and admits only results
-// for that Chat in that Workspace.
+// for that Chat in that Worktree.
 func (e *RemoteChatExecution) forward(ctx context.Context, owner archiveOwner, id, method string, params json.RawMessage, thread string) (any, error) {
 	client, err := e.relay(ctx, owner.host)
 	if err != nil {
@@ -493,8 +493,8 @@ func (e *RemoteChatExecution) forward(ctx context.Context, owner archiveOwner, i
 		if snapshot == nil {
 			return nil
 		}
-		if snapshot.Thread.ID != thread || snapshot.Thread.WorkspaceID != owner.workspace {
-			return sshPromptError("WORKSPACE_HOST_MISMATCH", "The SSH host returned a different Chat.")
+		if snapshot.Thread.ID != thread || snapshot.Thread.WorktreeID != owner.worktree {
+			return sshPromptError("WORKTREE_HOST_MISMATCH", "The SSH host returned a different Chat.")
 		}
 		snapshot.Execution = c.ChatExecutionHostRun
 		return nil
@@ -525,11 +525,11 @@ func (e *RemoteChatExecution) states(ctx context.Context, request c.Request) (an
 	remote := map[archiveOwner][]string{}
 	hosted := map[string]bool{}
 	for _, id := range input.ThreadIDs {
-		workspace, err := e.local.storage.chatThreadWorkspace(ctx, id)
+		worktree, err := e.local.storage.chatThreadWorktree(ctx, id)
 		if err != nil {
 			return nil, true, err
 		}
-		if workspace != "" {
+		if worktree != "" {
 			continue
 		}
 		owner, err := e.archive.threadOwner(id, "")
@@ -568,8 +568,8 @@ func (e *RemoteChatExecution) states(ctx context.Context, request c.Request) (an
 			return nil, true, err
 		}
 		for _, thread := range value.([]c.ChatThread) {
-			if thread.WorkspaceID != owner.workspace || !slices.Contains(ids, thread.ID) {
-				return nil, true, sshPromptError("WORKSPACE_HOST_MISMATCH", "The SSH host returned a different Chat.")
+			if thread.WorktreeID != owner.worktree || !slices.Contains(ids, thread.ID) {
+				return nil, true, sshPromptError("WORKTREE_HOST_MISMATCH", "The SSH host returned a different Chat.")
 			}
 			values[thread.ID] = thread
 		}
@@ -583,23 +583,23 @@ func (e *RemoteChatExecution) states(ctx context.Context, request c.Request) (an
 	return result, true, nil
 }
 
-// hostOwns reports whether host runs the Chat: its Workspace is bound to that
+// hostOwns reports whether host runs the Chat: its Worktree is bound to that
 // host and the desktop holds no Thread with the same identity.
-func (e *RemoteChatExecution) hostOwns(host, workspace, thread string) (archiveOwner, bool) {
-	owner, err := e.archive.historyOwner(workspace)
+func (e *RemoteChatExecution) hostOwns(host, worktree, thread string) (archiveOwner, bool) {
+	owner, err := e.archive.historyOwner(worktree)
 	if err != nil || owner.host != host {
 		return owner, false
 	}
-	held, err := e.local.storage.chatThreadWorkspace(context.Background(), thread)
+	held, err := e.local.storage.chatThreadWorktree(context.Background(), thread)
 	return owner, err == nil && held == ""
 }
 
 // AcceptHostChatEvent admits a Relay Chat update only for a Chat that host runs.
 func (e *RemoteChatExecution) AcceptHostChatEvent(host string, event *c.ChatUpdatedEvent) bool {
-	if event == nil || event.ThreadID == "" || event.Thread.ID != event.ThreadID || event.Thread.WorkspaceID != event.WorkspaceID {
+	if event == nil || event.ThreadID == "" || event.Thread.ID != event.ThreadID || event.Thread.WorktreeID != event.WorktreeID {
 		return false
 	}
-	owner, owns := e.hostOwns(host, event.WorkspaceID, event.ThreadID)
+	owner, owns := e.hostOwns(host, event.WorktreeID, event.ThreadID)
 	if owns {
 		e.archive.remember(event.ThreadID, owner)
 	}
@@ -612,7 +612,7 @@ func (e *RemoteChatExecution) AcceptHostAgentEvent(host string, event *c.ChatAge
 	if event == nil || event.ThreadID == "" {
 		return false
 	}
-	_, owns := e.hostOwns(host, event.WorkspaceID, event.ThreadID)
+	_, owns := e.hostOwns(host, event.WorktreeID, event.ThreadID)
 	return owns
 }
 

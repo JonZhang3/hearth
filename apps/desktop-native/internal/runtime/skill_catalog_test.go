@@ -139,7 +139,7 @@ func TestSkillCatalogSharedOwnershipAndPersistence(t *testing.T) {
 }
 
 // The selected Pi installation must own both discovery and every invoked Skill.
-func TestPiComposerUsesSelectedWorkspaceSkills(t *testing.T) {
+func TestPiComposerUsesSelectedWorktreeSkills(t *testing.T) {
 	if os.Getenv("HEARTH_RUN_NATIVE_RUNTIME_TESTS") != "1" {
 		t.Skip("opt-in isolated Pi CLI check")
 	}
@@ -147,10 +147,10 @@ func TestPiComposerUsesSelectedWorkspaceSkills(t *testing.T) {
 	if err != nil {
 		t.Skip("Pi CLI unavailable")
 	}
-	home, workspace := t.TempDir(), t.TempDir()
+	home, worktree := t.TempDir(), t.TempDir()
 	relative := "selected-agent"
 	for _, name := range []string{"first", "second"} {
-		dir := filepath.Join(workspace, relative, "skills", name)
+		dir := filepath.Join(worktree, relative, "skills", name)
 		if err := os.MkdirAll(dir, 0700); err != nil {
 			t.Fatal(err)
 		}
@@ -159,27 +159,27 @@ func TestPiComposerUsesSelectedWorkspaceSkills(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	env := map[string]string{"HOME": home, "PATH": os.Getenv("PATH"), "PI_CODING_AGENT_DIR": filepath.Join(workspace, relative)}
+	env := map[string]string{"HOME": home, "PATH": os.Getenv("PATH"), "PI_CODING_AGENT_DIR": filepath.Join(worktree, relative)}
 	db, _ := sqliteFixture(t)
 	catalog := NewSkillCatalog(db, home, func() map[string]string { return env }, nil, nil, nil)
 	cfg := c.ProviderInstanceConfig{Kind: "pi", InstanceID: "selected", BinaryPath: binary, AgentDir: &relative}
 	for _, tc := range []struct{ body, command string }{
 		{"/skill:first do this", "skill:first"}, {"use /skill:first and /skill:second", ""},
 	} {
-		prompt, command, err := catalog.resolveComposerInvocation(t.Context(), cfg, workspace, env, c.ChatSendInput{Content: tc.body}, tc.body)
+		prompt, command, err := catalog.resolveComposerInvocation(t.Context(), cfg, worktree, env, c.ChatSendInput{Content: tc.body}, tc.body)
 		if err != nil || command != tc.command || command == "" && (!strings.Contains(prompt, "Instruction owned by first") || !strings.Contains(prompt, "Instruction owned by second")) {
 			t.Fatalf("wrong skill dispatch: %q %q %v", prompt, command, err)
 		}
 	}
 	// A draft may outlive its Skill. Re-discovery must not execute the removed instruction.
-	if err := os.Remove(filepath.Join(workspace, relative, "skills", "first", "SKILL.md")); err != nil {
+	if err := os.Remove(filepath.Join(worktree, relative, "skills", "first", "SKILL.md")); err != nil {
 		t.Fatal(err)
 	}
 	body := "/skill:first run"
-	if _, _, err := catalog.resolveComposerInvocation(t.Context(), cfg, workspace, env, c.ChatSendInput{Content: body}, body); err == nil {
+	if _, _, err := catalog.resolveComposerInvocation(t.Context(), cfg, worktree, env, c.ChatSendInput{Content: body}, body); err == nil {
 		t.Fatal("a removed Skill was still executable")
 	}
-	if env["PI_CODING_AGENT_DIR"] != filepath.Join(workspace, relative) || env["PI_SKIP_VERSION_CHECK"] != "" {
+	if env["PI_CODING_AGENT_DIR"] != filepath.Join(worktree, relative) || env["PI_SKIP_VERSION_CHECK"] != "" {
 		t.Fatal("discovery changed the launch environment")
 	}
 }

@@ -16,14 +16,14 @@ type toastTestTimer struct {
 	canceled bool
 }
 
-// Focusing a different Workspace must leave the current selection unchanged
+// Focusing a different Worktree must leave the current selection unchanged
 // until the user explicitly activates the highlighted destination.
-func TestWorkspacePickerKeyboardActivatesOnlyTheFocusedDestination(t *testing.T) {
+func TestWorktreePickerKeyboardActivatesOnlyTheFocusedDestination(t *testing.T) {
 	theme := NewTheme(false, nil)
 	selected := "first"
 	view := native.NewTester(func(ctx *native.Context) {
 		theme.Apply(ctx)
-		if id := theme.PopoverOptionsList(ctx, "Workspace", selected, true, []PopoverListOption{
+		if id := theme.PopoverOptionsList(ctx, "Worktree", selected, true, []PopoverListOption{
 			{ID: "first", Label: "First"}, {ID: "second", Label: "Second"}, {ID: "third", Label: "Third"},
 		}); id != "" {
 			selected = id
@@ -32,11 +32,11 @@ func TestWorkspacePickerKeyboardActivatesOnlyTheFocusedDestination(t *testing.T)
 	view.Frame()
 	view.Key(0, native.KeyDown)
 	if selected != "first" {
-		t.Fatal("moving focus changed the active Workspace")
+		t.Fatal("moving focus changed the active Worktree")
 	}
 	view.Key(0, native.KeyEnter)
 	if selected != "second" {
-		t.Fatalf("keyboard activated %q instead of the focused Workspace", selected)
+		t.Fatalf("keyboard activated %q instead of the focused Worktree", selected)
 	}
 }
 
@@ -523,9 +523,9 @@ func TestAppearanceChangePreservesDraftUndo(t *testing.T) {
 	}
 }
 
-// A rail requests selection and closure; it must never bypass a workspace's
+// A rail requests selection and closure; it must never bypass a worktree's
 // controlled selection or unsaved-document close decision.
-func TestMorphingTabsPreservesWorkspaceOwnership(t *testing.T) {
+func TestMorphingTabsPreservesWorktreeOwnership(t *testing.T) {
 	items := []MorphingTab{{ID: "chat"}, {ID: "file"}, {ID: "fixed", Fixed: true, Unclosable: true}, {ID: "disabled", Disabled: true}}
 	s := NewMorphingTabsState(items, nil)
 	selected := "chat"
@@ -682,7 +682,7 @@ func TestMorphingTabsReorderFollowsMovingRail(t *testing.T) {
 	}
 }
 
-// Real tab input must preserve the workspace's selected document and close
+// Real tab input must preserve the worktree's selected document and close
 // veto. A pointer reorder may move a background tab but must not activate it.
 func TestMorphingTabsNativeInputOwnership(t *testing.T) {
 	theme := NewTheme(false, nil)
@@ -705,7 +705,7 @@ func TestMorphingTabsNativeInputOwnership(t *testing.T) {
 		t.Fatal(err)
 	}
 	if requested != "b" || rail.State.ActiveID() != "a" {
-		t.Fatal("pointer changed controlled selection before workspace acceptance")
+		t.Fatal("pointer changed controlled selection before worktree acceptance")
 	}
 	view.Key(0, native.KeyRight)
 	if requested != "c" || rail.State.ActiveID() != "a" {
@@ -715,7 +715,7 @@ func TestMorphingTabsNativeInputOwnership(t *testing.T) {
 		t.Fatal(err)
 	}
 	if closed != "b" || rail.State.ActiveID() != "a" || len(order) != 3 {
-		t.Fatal("close action bypassed workspace ownership")
+		t.Fatal("close action bypassed worktree ownership")
 	}
 	r, ok := view.Find("b")
 	if !ok {
@@ -755,9 +755,9 @@ func TestMorphingTabsNativeInputOwnership(t *testing.T) {
 	}
 }
 
-// Workspace-owned mounted content must retain its native editing model and
+// Worktree-owned mounted content must retain its native editing model and
 // undo history while the active tab's transient content enters, exits, or is
-// withdrawn by the workspace during shutdown.
+// withdrawn by the worktree during shutdown.
 func TestMorphingTabsRetainsPanelOverlayDraft(t *testing.T) {
 	theme := NewTheme(false, nil)
 	var rail MorphingTabsView

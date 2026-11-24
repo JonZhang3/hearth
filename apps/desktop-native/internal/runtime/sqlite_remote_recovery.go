@@ -31,25 +31,25 @@ func (s *SQLiteStorage) SaveRemoteEventCursor(hostID, incarnation string, sequen
 	return err
 }
 
-// DetachRemoteWorkspace remembers an explicit user hide across host resyncs.
+// DetachRemoteWorktree remembers an explicit user hide across host resyncs.
 // Paths are remote identifiers; do not clean them with local filesystem rules.
-func (s *SQLiteStorage) DetachRemoteWorkspace(bindingID, path string) error {
+func (s *SQLiteStorage) DetachRemoteWorktree(bindingID, path string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, err := s.conn.ExecContext(context.Background(), `INSERT OR IGNORE INTO detached_remote_workspaces(binding_id, path) VALUES (?, ?)`, bindingID, path)
+	_, err := s.conn.ExecContext(context.Background(), `INSERT OR IGNORE INTO detached_remote_worktrees(binding_id, path) VALUES (?, ?)`, bindingID, path)
 	return err
 }
-func (s *SQLiteStorage) RestoreRemoteWorkspace(bindingID, path string) error {
+func (s *SQLiteStorage) RestoreRemoteWorktree(bindingID, path string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, err := s.conn.ExecContext(context.Background(), `DELETE FROM detached_remote_workspaces WHERE binding_id = ? AND path = ?`, bindingID, path)
+	_, err := s.conn.ExecContext(context.Background(), `DELETE FROM detached_remote_worktrees WHERE binding_id = ? AND path = ?`, bindingID, path)
 	return err
 }
-func (s *SQLiteStorage) IsRemoteWorkspaceDetached(bindingID, path string) (bool, error) {
+func (s *SQLiteStorage) IsRemoteWorktreeDetached(bindingID, path string) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var found int
-	err := s.conn.QueryRowContext(context.Background(), `SELECT 1 FROM detached_remote_workspaces WHERE binding_id = ? AND path = ?`, bindingID, path).Scan(&found)
+	err := s.conn.QueryRowContext(context.Background(), `SELECT 1 FROM detached_remote_worktrees WHERE binding_id = ? AND path = ?`, bindingID, path).Scan(&found)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}

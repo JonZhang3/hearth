@@ -18,7 +18,7 @@ type AgentNavigation struct {
 	mu       sync.Mutex
 	chats    *ChatService
 	events   *RuntimeEventBus
-	active   map[string]c.WorkspaceAgentSummary
+	active   map[string]c.WorktreeAgentSummary
 	sequence uint64
 	detach   []func()
 	closed   bool
@@ -33,7 +33,7 @@ func NewAgentNavigation(chats *ChatService) (*AgentNavigation, error) {
 
 // NewHostAgentNavigation publishes snapshots and navigation deltas on the same host clock.
 func NewHostAgentNavigation(chats *ChatService, events *RuntimeEventBus) (*AgentNavigation, error) {
-	n := &AgentNavigation{chats: chats, events: events, active: map[string]c.WorkspaceAgentSummary{}, failures: map[string]error{}}
+	n := &AgentNavigation{chats: chats, events: events, active: map[string]c.WorktreeAgentSummary{}, failures: map[string]error{}}
 	chats.navigationRefresh = n.refreshThread
 	chats.navigationRemove = n.removeThread
 	n.detach = append(n.detach, chats.events.On(func(e c.RuntimeEventEnvelope) {
@@ -43,14 +43,14 @@ func NewHostAgentNavigation(chats *ChatService, events *RuntimeEventBus) (*Agent
 			_ = n.refreshThread(e.Event.ChatUpdated.ThreadID)
 		}
 	}))
-	n.detach = append(n.detach, chats.sessions.OnWorkspaceChanged(func(w *c.WorkspaceSession) { _ = n.refreshWorkspace(w.WorkspaceID) }))
-	workspaces, err := chats.sessions.ListWorkspaces()
+	n.detach = append(n.detach, chats.sessions.OnWorktreeChanged(func(w *c.WorktreeSession) { _ = n.refreshWorktree(w.WorktreeID) }))
+	worktrees, err := chats.sessions.ListWorktrees()
 	if err != nil {
 		n.Close()
 		return nil, err
 	}
-	for _, w := range workspaces {
-		if err = n.refreshWorkspace(w.WorkspaceID); err != nil {
+	for _, w := range worktrees {
+		if err = n.refreshWorktree(w.WorktreeID); err != nil {
 			n.Close()
 			return nil, err
 		}
@@ -66,7 +66,7 @@ func (n *AgentNavigation) Close() {
 	clear(n.active)
 	n.mu.Unlock()
 }
-func (n *AgentNavigation) refreshWorkspace(id string) error {
+func (n *AgentNavigation) refreshWorktree(id string) error {
 	threads, err := n.chats.storage.ListChatThreads(id)
 	if err != nil {
 		return err
@@ -94,7 +94,7 @@ func (n *AgentNavigation) refreshThread(id string) error {
 		var drain func()
 		if exists {
 			version := int64(0)
-			envelope, release, publishErr := n.events.queue(c.RuntimeEvent{Type: "agent.navigation.changed", AgentNavigation: &c.AgentNavigationEvent{Type: "agent.navigation.changed", EventID: uuid.NewString(), CreatedAt: chatNow(), Changes: []c.AgentNavigationChange{{Operation: "invalidate", WorkspaceID: previous.WorkspaceID, Version: &version}}}})
+			envelope, release, publishErr := n.events.queue(c.RuntimeEvent{Type: "agent.navigation.changed", AgentNavigation: &c.AgentNavigationEvent{Type: "agent.navigation.changed", EventID: uuid.NewString(), CreatedAt: chatNow(), Changes: []c.AgentNavigationChange{{Operation: "invalidate", WorktreeID: previous.WorktreeID, Version: &version}}}})
 			if publishErr == nil {
 				n.sequence = envelope.Sequence
 				drain = release
@@ -142,11 +142,11 @@ func (n *AgentNavigation) Snapshot() (c.AgentNavigationSnapshot, error) {
 		return c.AgentNavigationSnapshot{}, failure
 	}
 	watermark := n.events.Watermark()
-	items := make([]c.WorkspaceAgentSummary, 0, len(n.active))
+	items := make([]c.WorktreeAgentSummary, 0, len(n.active))
 	for _, item := range n.active {
 		items = append(items, item)
 	}
-	slices.SortFunc(items, func(a, b c.WorkspaceAgentSummary) int { return strings.Compare(a.Key(), b.Key()) })
+	slices.SortFunc(items, func(a, b c.WorktreeAgentSummary) int { return strings.Compare(a.Key(), b.Key()) })
 	// Protect cached pointers from in-process consumers just as the RPC codec does.
 	raw, _ := json.Marshal(items)
 	_ = json.Unmarshal(raw, &items)
@@ -163,11 +163,11 @@ func (n *AgentNavigation) ApplyRemote(event c.AgentNavigationEvent) error {
 	}
 	changes := make([]c.AgentNavigationChange, 0, len(event.Changes))
 	for _, change := range event.Changes {
-		key, workspace := change.Key, change.WorkspaceID
+		key, worktree := change.Key, change.WorktreeID
 		if change.Summary != nil {
-			key, workspace = change.Summary.Key(), change.Summary.WorkspaceID
+			key, worktree = change.Summary.Key(), change.Summary.WorktreeID
 		}
-		if item, exists := n.active[key]; exists && item.WorkspaceID != workspace {
+		if item, exists := n.active[key]; exists && item.WorktreeID != worktree {
 			continue
 		}
 		changes = append(changes, change)
@@ -189,12 +189,12 @@ func (n *AgentNavigation) ApplyRemote(event c.AgentNavigationEvent) error {
 					delete(n.active, key)
 				}
 			case "remove":
-				if existing := n.active[change.Key]; existing.WorkspaceID == change.WorkspaceID {
+				if existing := n.active[change.Key]; existing.WorktreeID == change.WorktreeID {
 					delete(n.active, change.Key)
 				}
 			case "invalidate":
 				for key, item := range n.active {
-					if item.WorkspaceID == change.WorkspaceID {
+					if item.WorktreeID == change.WorktreeID {
 						delete(n.active, key)
 					}
 				}
@@ -208,15 +208,15 @@ func (n *AgentNavigation) ApplyRemote(event c.AgentNavigationEvent) error {
 	}
 	return err
 }
-func (service *ChatService) projectAgentSummary(id string) (c.WorkspaceAgentSummary, bool, error) {
+func (service *ChatService) projectAgentSummary(id string) (c.WorktreeAgentSummary, bool, error) {
 	snapshot, err := service.storage.ReadChatSnapshot(id, 1, nil)
 	if err != nil {
-		return c.WorkspaceAgentSummary{}, false, err
+		return c.WorktreeAgentSummary{}, false, err
 	}
 	t := snapshot.Thread
-	w, err := service.sessions.GetWorkspace(t.WorkspaceID)
+	w, err := service.sessions.GetWorktree(t.WorktreeID)
 	if err != nil {
-		return c.WorkspaceAgentSummary{}, false, err
+		return c.WorktreeAgentSummary{}, false, err
 	}
 	var tabID *string
 	for _, tab := range w.Tabs {
@@ -267,10 +267,10 @@ func (service *ChatService) projectAgentSummary(id string) (c.WorkspaceAgentSumm
 	}
 	sortAt, lastResponse, kind, err := service.storage.readAgentNavigationMetadata(t)
 	if err != nil {
-		return c.WorkspaceAgentSummary{}, false, err
+		return c.WorktreeAgentSummary{}, false, err
 	}
 	canArchive := t.MessageCount > 0 && t.ActiveTurnID == nil && t.Status != "running" && activity != "connecting" && !permission && !input
-	summary := c.WorkspaceAgentSummary{Kind: "chat", ExecutionLive: &live, WorkspaceID: t.WorkspaceID, Title: t.Title, ProviderKind: kind, ModelID: t.ModelID, ProviderInstanceID: t.ProviderInstanceID, Activity: activity, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt, LastResponseAt: lastResponse, CompletionID: completion, CanArchive: &canArchive, SortAt: sortAt, TabID: tabID, ThreadID: id, Sequence: &snapshot.SnapshotSequence}
+	summary := c.WorktreeAgentSummary{Kind: "chat", ExecutionLive: &live, WorktreeID: t.WorktreeID, Title: t.Title, ProviderKind: kind, ModelID: t.ModelID, ProviderInstanceID: t.ProviderInstanceID, Activity: activity, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt, LastResponseAt: lastResponse, CompletionID: completion, CanArchive: &canArchive, SortAt: sortAt, TabID: tabID, ThreadID: id, Sequence: &snapshot.SnapshotSequence}
 	active := t.ArchivedAt == nil && (tabID != nil || slices.Contains([]string{"connecting", "working", "waiting-input", "waiting-permission", "plan-ready"}, activity))
 	return summary, active, nil
 }
@@ -291,7 +291,7 @@ func (s *SQLiteStorage) readAgentNavigationMetadata(thread c.ChatThread) (sortAt
 	return sortAt, response, kind, err
 }
 
-func (n *AgentNavigation) removeThread(workspace, id string) {
+func (n *AgentNavigation) removeThread(worktree, id string) {
 	n.mu.Lock()
 	if n.closed {
 		n.mu.Unlock()
@@ -303,7 +303,7 @@ func (n *AgentNavigation) removeThread(workspace, id string) {
 	envelope, drain, err := n.events.queue(c.RuntimeEvent{
 		Type: "agent.navigation.changed", AgentNavigation: &c.AgentNavigationEvent{
 			Type: "agent.navigation.changed", EventID: uuid.NewString(), CreatedAt: chatNow(),
-			Changes: []c.AgentNavigationChange{{Operation: "remove", WorkspaceID: workspace, Key: key}},
+			Changes: []c.AgentNavigationChange{{Operation: "remove", WorktreeID: worktree, Key: key}},
 		},
 	})
 	if err == nil {
@@ -315,21 +315,21 @@ func (n *AgentNavigation) removeThread(workspace, id string) {
 	}
 }
 
-// ForgetWorkspace releases the cached active projection after durable removal.
-func (n *AgentNavigation) ForgetWorkspace(workspace string) {
+// ForgetWorktree releases the cached active projection after durable removal.
+func (n *AgentNavigation) ForgetWorktree(worktree string) {
 	n.mu.Lock()
 	var ids []string
 	for _, item := range n.active {
-		if item.WorkspaceID == workspace && item.Kind == "chat" {
+		if item.WorktreeID == worktree && item.Kind == "chat" {
 			ids = append(ids, item.ThreadID)
 		}
 	}
 	n.mu.Unlock()
 	for _, id := range ids {
-		n.removeThread(workspace, id)
+		n.removeThread(worktree, id)
 	}
 	version := int64(0)
 	_ = n.ApplyRemote(c.AgentNavigationEvent{Type: "agent.navigation.changed", EventID: uuid.NewString(), CreatedAt: chatNow(),
-		Changes: []c.AgentNavigationChange{{Operation: "invalidate", WorkspaceID: workspace, Version: &version}},
+		Changes: []c.AgentNavigationChange{{Operation: "invalidate", WorktreeID: worktree, Version: &version}},
 	})
 }

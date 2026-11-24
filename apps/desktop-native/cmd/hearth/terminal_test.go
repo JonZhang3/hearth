@@ -20,91 +20,91 @@ import (
 )
 
 func TestTerminalLinkUsesVisibleSelectionBeforePersistence(t *testing.T) {
-	workspace, terminalID, otherID := "workspace", "terminal", "other"
+	worktree, terminalID, otherID := "worktree", "terminal", "other"
 	d := &desktop{data: &app.ActivatedProjects{}}
-	stream := &terminalStream{ctx: t.Context(), input: c.NativeTerminalRequest{WorkspaceID: workspace, TabID: terminalID}}
+	stream := &terminalStream{ctx: t.Context(), input: c.NativeTerminalRequest{WorktreeID: worktree, TabID: terminalID}}
 	view := &desktopTerminal{stream: stream}
 	d.terminals = map[string]*desktopTerminal{terminalID: view}
-	_, other := insertTestTerminal(t, workspace, otherID)
-	session, terminal := insertTestTerminal(t, workspace, terminalID)
-	session, err := core.InsertWorkspaceTab(session, other, session.FocusedGroupID)
+	_, other := insertTestTerminal(t, worktree, otherID)
+	session, terminal := insertTestTerminal(t, worktree, terminalID)
+	session, err := core.InsertWorktreeTab(session, other, session.FocusedGroupID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	session, err = core.ActivateWorkspaceTab(session, otherID)
+	session, err = core.ActivateWorktreeTab(session, otherID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	d.data.Session = session
-	d.workspaceTabSelection = map[string]*string{workspace: &terminal.ID}
+	d.worktreeTabSelection = map[string]*string{worktree: &terminal.ID}
 	if !d.terminalLinkVisible(view, stream) {
 		t.Fatal("newly visible Terminal cannot open a link while selection persists")
 	}
-	d.data.Session, err = core.ActivateWorkspaceTab(session, terminalID)
+	d.data.Session, err = core.ActivateWorktreeTab(session, terminalID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	d.workspaceTabSelection[workspace] = &otherID
+	d.worktreeTabSelection[worktree] = &otherID
 	if d.terminalLinkVisible(view, stream) {
 		t.Fatal("a hidden Terminal could complete an old link action")
 	}
 }
 
 func TestRightSidebarToggleHidesOptimisticallyShownTerminal(t *testing.T) {
-	session, err := core.CreateWorkspaceSession("workspace")
+	session, err := core.CreateWorktreeSession("worktree")
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, tab := insertTestTerminal(t, session.WorkspaceID, "terminal")
-	session, err = core.InsertWorkspaceSidebarTab(session, tab)
+	_, tab := insertTestTerminal(t, session.WorktreeID, "terminal")
+	session, err = core.InsertWorktreeSidebarTab(session, tab)
 	if err != nil {
 		t.Fatal(err)
 	}
 	session.Sidebar.Visible = false
 	d := &desktop{
-		data:              &app.ActivatedProjects{Session: session},
-		workspaceInFlight: map[string]bool{session.WorkspaceID: true},
-		theme:             u.NewTheme(false, nil),
-		tr:                i18n.Translator{Locale: "en"},
+		data:             &app.ActivatedProjects{Session: session},
+		worktreeInFlight: map[string]bool{session.WorktreeID: true},
+		theme:            u.NewTheme(false, nil),
+		tr:               i18n.Translator{Locale: "en"},
 	}
 	d.activateChatTab(tab.ID)
-	if d.data.Session.Sidebar.Visible || !d.presentedWorkspaceSession().Sidebar.Visible {
+	if d.data.Session.Sidebar.Visible || !d.presentedWorktreeSession().Sidebar.Visible {
 		t.Fatal("fixture did not present the pending Terminal selection")
 	}
 	tester := n.NewTester(func(ctx *n.Context) {
 		d.theme.Apply(ctx)
-		d.explorerToggle(ctx, 600, d.presentedWorkspaceSession())
+		d.explorerToggle(ctx, 600, d.presentedWorktreeSession())
 	}, 650, 150)
-	if err := tester.Click(d.tr.WorkspaceHideTools()); err != nil {
+	if err := tester.Click(d.tr.WorktreeHideTools()); err != nil {
 		t.Fatal(err)
 	}
-	if len(d.workspaceWrites) != 2 {
+	if len(d.worktreeWrites) != 2 {
 		t.Fatal("hiding the sidebar did not queue behind selection")
 	}
-	shown, err := core.ActivateWorkspaceTab(session, tab.ID)
+	shown, err := core.ActivateWorktreeTab(session, tab.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	hidden, err := d.workspaceWrites[1].transform(shown)
+	hidden, err := d.worktreeWrites[1].transform(shown)
 	if err != nil || hidden.Sidebar.Visible {
 		t.Fatalf("the pending selection prevented hiding the sidebar: %v", err)
 	}
 }
 
-func insertTestTerminal(t *testing.T, workspace, id string) (*c.WorkspaceSession, *c.TerminalTab) {
+func insertTestTerminal(t *testing.T, worktree, id string) (*c.WorktreeSession, *c.TerminalTab) {
 	t.Helper()
-	session, err := core.CreateWorkspaceSession(workspace)
+	session, err := core.CreateWorktreeSession(worktree)
 	if err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	tab := &c.TerminalTab{
-		WorkspaceTabBase: c.WorkspaceTabBase{ID: id, Kind: "terminal", Title: id, CreatedAt: now},
-		ActivePaneID:     "pane-" + id,
-		Layout:           c.TerminalLayoutNode{Kind: "leaf", PaneID: "pane-" + id},
-		Panes:            []c.TerminalPaneConfig{{ID: "pane-" + id, Target: c.TerminalExecutionTarget{Kind: "local"}, Cwd: c.TerminalCwd{Kind: "workspace"}, CreatedAt: now}},
+		WorktreeTabBase: c.WorktreeTabBase{ID: id, Kind: "terminal", Title: id, CreatedAt: now},
+		ActivePaneID:    "pane-" + id,
+		Layout:          c.TerminalLayoutNode{Kind: "leaf", PaneID: "pane-" + id},
+		Panes:           []c.TerminalPaneConfig{{ID: "pane-" + id, Target: c.TerminalExecutionTarget{Kind: "local"}, Cwd: c.TerminalCwd{Kind: "worktree"}, CreatedAt: now}},
 	}
-	session, err = core.InsertWorkspaceTab(session, tab, session.FocusedGroupID)
+	session, err = core.InsertWorktreeTab(session, tab, session.FocusedGroupID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,30 +112,30 @@ func insertTestTerminal(t *testing.T, workspace, id string) (*c.WorkspaceSession
 }
 
 func TestTerminalRetirementSurvivesRefreshFailure(t *testing.T) {
-	session, tab := insertTestTerminal(t, "workspace", "terminal")
+	session, tab := insertTestTerminal(t, "worktree", "terminal")
 	d := &desktop{
-		data:              &app.ActivatedProjects{Session: session},
-		workspaceInFlight: map[string]bool{session.WorkspaceID: true},
-		terminals:         map[string]*desktopTerminal{tab.ID: {cancel: func() {}}},
+		data:             &app.ActivatedProjects{Session: session},
+		worktreeInFlight: map[string]bool{session.WorktreeID: true},
+		terminals:        map[string]*desktopTerminal{tab.ID: {cancel: func() {}}},
 	}
-	d.applyTerminalRetirements(session.WorkspaceID, []string{tab.ID})
-	if d.terminals[tab.ID] != nil || workspaceHasTab(d.data.Session, tab.ID) || len(d.workspaceWrites) != 1 {
+	d.applyTerminalRetirements(session.WorktreeID, []string{tab.ID})
+	if d.terminals[tab.ID] != nil || worktreeHasTab(d.data.Session, tab.ID) || len(d.worktreeWrites) != 1 {
 		t.Fatal("retired Terminal remained visible while its refresh was queued")
 	}
 	attempts := 0
-	saved, err := refreshRetiredTerminalWorkspace(t.Context(), session.WorkspaceID, func(context.Context, string) (*c.WorkspaceSession, error) {
+	saved, err := refreshRetiredTerminalWorktree(t.Context(), session.WorktreeID, func(context.Context, string) (*c.WorktreeSession, error) {
 		attempts++
 		return nil, errors.New("session read failed")
 	})
-	write := d.workspaceWrites[0]
-	d.workspaceWrites = nil
-	d.finishWorkspaceWrite(write, nil, saved, err)
-	if err == nil || attempts != 2 || workspaceHasTab(d.data.Session, tab.ID) {
+	write := d.worktreeWrites[0]
+	d.worktreeWrites = nil
+	d.finishWorktreeWrite(write, nil, saved, err)
+	if err == nil || attempts != 2 || worktreeHasTab(d.data.Session, tab.ID) {
 		t.Fatal("refresh failure did not retry or restored the retired Terminal")
 	}
-	d.publishWorkspaceSession(nil, session)
-	if workspaceHasTab(d.data.Session, tab.ID) {
-		t.Fatal("a stale Workspace snapshot revived an acknowledged retirement")
+	d.publishWorktreeSession(nil, session)
+	if worktreeHasTab(d.data.Session, tab.ID) {
+		t.Fatal("a stale Worktree snapshot revived an acknowledged retirement")
 	}
 }
 
@@ -160,14 +160,14 @@ func TestTerminalLinkShortcutsAreScopedToPrimaryLinkClicks(t *testing.T) {
 	}
 }
 
-func TestExternalMarkdownCannotUseTheWorkspaceGrant(t *testing.T) {
+func TestExternalMarkdownCannotUseTheWorktreeGrant(t *testing.T) {
 	path := "/external/README.md"
-	tab := &c.FileTab{WorkspaceID: "workspace", RelativePath: "README.md", ExternalPath: &path}
+	tab := &c.FileTab{WorktreeID: "worktree", RelativePath: "README.md", ExternalPath: &path}
 	d := &desktop{}
-	// Neither operation can reach Workspace state or its Runtime client.
+	// Neither operation can reach Worktree state or its Runtime client.
 	d.fileMarkdownLink(tab, &fileMarkdownState{}, "./notes.md")
 	if image, err := d.fileMarkdownImage(tab, "./logo.png"); err == nil || image != nil {
-		t.Fatal("external Markdown used Workspace authority to load a relative image")
+		t.Fatal("external Markdown used Worktree authority to load a relative image")
 	}
 }
 
@@ -178,7 +178,7 @@ func TestTerminalLinkMenuOffersActionsForItsTarget(t *testing.T) {
 		want   []string
 	}{
 		{c.NativeTerminalLink{Kind: "file"}, []string{"openLink", "openSystem"}},
-		{c.NativeTerminalLink{Kind: "directory", WorkspaceID: "workspace"}, []string{"openLink", "openSystem"}},
+		{c.NativeTerminalLink{Kind: "directory", WorktreeID: "worktree"}, []string{"openLink", "openSystem"}},
 		{c.NativeTerminalLink{Kind: "directory"}, []string{"addDirectory", "openSystem"}},
 		{c.NativeTerminalLink{Kind: "url"}, []string{"openBrowser", "openSystem"}},
 		{c.NativeTerminalLink{Kind: "reveal"}, []string{"openLink"}},
@@ -194,27 +194,27 @@ func TestTerminalLinkMenuOffersActionsForItsTarget(t *testing.T) {
 }
 
 func TestProviderTerminalSidebarAndCloseUseCurrentSessionTitle(t *testing.T) {
-	session, err := core.CreateWorkspaceSession("other")
+	session, err := core.CreateWorktreeSession("other")
 	if err != nil {
 		t.Fatal(err)
 	}
 	instance := "pi-instance"
 	tab := &c.TerminalTab{
-		WorkspaceTabBase: c.WorkspaceTabBase{ID: "tab", Kind: "terminal", Title: "Pi"},
-		ActivePaneID:     "pane",
-		Panes:            []c.TerminalPaneConfig{{ID: "pane", ProviderInstanceID: &instance}},
+		WorktreeTabBase: c.WorktreeTabBase{ID: "tab", Kind: "terminal", Title: "Pi"},
+		ActivePaneID:    "pane",
+		Panes:           []c.TerminalPaneConfig{{ID: "pane", ProviderInstanceID: &instance}},
 	}
 	_, cancel := context.WithCancel(t.Context())
-	view := &desktopTerminal{workspaceID: "owner", tab: tab, agentKind: "pi", agentTitle: "Resumed conversation", cancel: cancel}
+	view := &desktopTerminal{worktreeID: "owner", tab: tab, agentKind: "pi", agentTitle: "Resumed conversation", cancel: cancel}
 	d := &desktop{data: &app.ActivatedProjects{Session: session}, terminals: map[string]*desktopTerminal{tab.ID: view}}
-	if rows := d.sidebarTerminalRows(session.WorkspaceID); len(rows) != 0 {
-		t.Fatal("terminal appeared under an unrelated Workspace")
+	if rows := d.sidebarTerminalRows(session.WorktreeID); len(rows) != 0 {
+		t.Fatal("terminal appeared under an unrelated Worktree")
 	}
 	verify := func(want string) {
 		t.Helper()
 		rows := d.sidebarTerminalRows("owner")
 		if len(rows) != 1 || rows[0].Title != want || rows[0].TabID == nil || *rows[0].TabID != tab.ID {
-			t.Fatalf("owning Workspace lost the terminal or its title: %v", rows)
+			t.Fatalf("owning Worktree lost the terminal or its title: %v", rows)
 		}
 		if got := d.terminalCloseProcessName("owner", tab.ID, "node"); got != want {
 			t.Fatalf("close confirmation named %q instead of %q", got, want)
@@ -254,7 +254,7 @@ func TestTerminalTabTitleFollowsProgramWithoutOverridingUserTitle(t *testing.T) 
 		t.Fatal(err)
 	}
 	defer func() { _ = term.Close() }()
-	tab := &c.TerminalTab{WorkspaceTabBase: c.WorkspaceTabBase{ID: "claude", Kind: "terminal", Title: "Claude Code"}}
+	tab := &c.TerminalTab{WorktreeTabBase: c.WorktreeTabBase{ID: "claude", Kind: "terminal", Title: "Claude Code"}}
 	view := &desktopTerminal{}
 	d := &desktop{terminals: map[string]*desktopTerminal{tab.ID: view}}
 	sendTitle := func(sequence, want string) {
@@ -297,35 +297,35 @@ func TestTerminalTabTitleFollowsProgramWithoutOverridingUserTitle(t *testing.T) 
 // Launching a Provider from the main menu must select its terminal without
 // replacing the resource the user has open in the sidebar.
 func TestTerminalCreationPreservesSidebarSelectionForProviders(t *testing.T) {
-	session, err := core.CreateWorkspaceSession("workspace")
+	session, err := core.CreateWorktreeSession("worktree")
 	if err != nil {
 		t.Fatal(err)
 	}
 	d := &desktop{
 		data: &app.ActivatedProjects{
 			Session:  session,
-			Projects: []c.ProjectWithWorkspaces{{Workspaces: []c.Workspace{{ID: session.WorkspaceID, Availability: "available"}}}},
+			Projects: []c.ProjectWithWorktrees{{Worktrees: []c.Worktree{{ID: session.WorktreeID, Availability: "available"}}}},
 		},
-		workspaceInFlight: map[string]bool{session.WorkspaceID: true},
+		worktreeInFlight: map[string]bool{session.WorktreeID: true},
 	}
 	d.createTerminal()
-	if d.failure != "" || len(d.workspaceWrites) != 1 {
+	if d.failure != "" || len(d.worktreeWrites) != 1 {
 		t.Fatalf("could not create ordinary terminal: %s", d.failure)
 	}
-	shellSession, err := d.workspaceWrites[0].transform(session)
+	shellSession, err := d.worktreeWrites[0].transform(session)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !shellSession.Sidebar.Visible || len(shellSession.Sidebar.TabIDs) != 1 || mainWorkspaceActiveTab(shellSession) != nil {
+	if !shellSession.Sidebar.Visible || len(shellSession.Sidebar.TabIDs) != 1 || mainWorktreeActiveTab(shellSession) != nil {
 		t.Fatal("ordinary terminal must open in the sidebar")
 	}
 	shellID := shellSession.Sidebar.TabIDs[0]
 	d.data.Session = shellSession
 	d.createProviderTerminal("codex-instance", "Codex")
-	if d.failure != "" || len(d.workspaceWrites) != 2 {
+	if d.failure != "" || len(d.worktreeWrites) != 2 {
 		t.Fatalf("could not create Provider terminal: %s", d.failure)
 	}
-	next, err := d.workspaceWrites[1].transform(shellSession)
+	next, err := d.worktreeWrites[1].transform(shellSession)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -333,22 +333,22 @@ func TestTerminalCreationPreservesSidebarSelectionForProviders(t *testing.T) {
 	if !ok || providerTab.Panes[0].ProviderInstanceID == nil || *providerTab.Panes[0].ProviderInstanceID != "codex-instance" {
 		t.Fatal("Provider terminal lost its execution owner")
 	}
-	if selected := mainWorkspaceActiveTab(next); selected == nil || *selected != providerTab.ID || !slices.Contains(next.TabGroups[0].TabIDs, providerTab.ID) {
+	if selected := mainWorktreeActiveTab(next); selected == nil || *selected != providerTab.ID || !slices.Contains(next.TabGroups[0].TabIDs, providerTab.ID) {
 		t.Fatal("Provider terminal must be created and selected in the main group")
 	}
 	if !next.Sidebar.Visible || !slices.Equal(next.Sidebar.TabIDs, []string{shellID}) || next.Sidebar.ActiveTabID == nil || *next.Sidebar.ActiveTabID != shellID {
 		t.Fatal("creating a Provider terminal disrupted the open sidebar resource")
 	}
 	root := next.FocusedGroupID
-	next, err = core.InsertWorkspaceTab(next, &c.ChatTab{
-		WorkspaceTabBase: c.WorkspaceTabBase{ID: "chat-tab", Kind: "chat", Title: "Chat", Status: "ready", CreatedAt: providerTab.CreatedAt},
-		WorkspaceID:      next.WorkspaceID,
-		ThreadID:         "chat-thread",
+	next, err = core.InsertWorktreeTab(next, &c.ChatTab{
+		WorktreeTabBase: c.WorktreeTabBase{ID: "chat-tab", Kind: "chat", Title: "Chat", Status: "ready", CreatedAt: providerTab.CreatedAt},
+		WorktreeID:      next.WorktreeID,
+		ThreadID:        "chat-thread",
 	}, root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	next, err = core.MoveWorkspaceTab(next, "chat-tab", core.WorkspaceTabMoveTarget{
+	next, err = core.MoveWorktreeTab(next, "chat-tab", core.WorktreeTabMoveTarget{
 		Kind: "split", GroupID: root, Direction: "right", GroupIDHint: "other-group",
 	})
 	if err != nil || next.FocusedGroupID != "other-group" {
@@ -356,15 +356,15 @@ func TestTerminalCreationPreservesSidebarSelectionForProviders(t *testing.T) {
 	}
 	d.data.Session = next
 	d.createProviderTerminalInGroup("codex-instance", "Codex", root)
-	if len(d.workspaceWrites) != 3 {
+	if len(d.worktreeWrites) != 3 {
 		t.Fatalf("could not create Provider terminal in specified group: %s", d.failure)
 	}
-	created, err := d.workspaceWrites[2].transform(next)
+	created, err := d.worktreeWrites[2].transform(next)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if created.FocusedGroupID != root || !slices.Equal(created.Sidebar.TabIDs, []string{shellID}) ||
-		!slices.ContainsFunc(created.TabGroups, func(group c.WorkspaceTabGroup) bool {
+		!slices.ContainsFunc(created.TabGroups, func(group c.WorktreeTabGroup) bool {
 			return group.ID == "other-group" && slices.Equal(group.TabIDs, []string{"chat-tab"})
 		}) {
 		t.Fatal("creating in the specified group disrupted the other group or sidebar")
@@ -372,15 +372,15 @@ func TestTerminalCreationPreservesSidebarSelectionForProviders(t *testing.T) {
 }
 
 func TestQueuedTerminalExternalOpenReusesCommittedPath(t *testing.T) {
-	session, err := core.CreateWorkspaceSession("workspace")
+	session, err := core.CreateWorktreeSession("worktree")
 	if err != nil {
 		t.Fatal(err)
 	}
 	path := "/tmp/external.txt"
 	makeFile := func(id string) *c.FileTab {
 		return &c.FileTab{
-			WorkspaceTabBase: c.WorkspaceTabBase{ID: id, Kind: "file", Title: "external.txt", Status: "ready", CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)},
-			WorkspaceID:      session.WorkspaceID, RelativePath: "external.txt", ExternalPath: &path, ViewMode: "preview",
+			WorktreeTabBase: c.WorktreeTabBase{ID: id, Kind: "file", Title: "external.txt", Status: "ready", CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)},
+			WorktreeID:      session.WorktreeID, RelativePath: "external.txt", ExternalPath: &path, ViewMode: "preview",
 		}
 	}
 	first, session, err := openExternalFileTab(session, makeFile("first"))
@@ -394,39 +394,39 @@ func TestQueuedTerminalExternalOpenReusesCommittedPath(t *testing.T) {
 }
 
 func TestSidebarTerminalSelectionSupersedesNavigation(t *testing.T) {
-	session, err := core.CreateWorkspaceSession("current")
+	session, err := core.CreateWorktreeSession("current")
 	if err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	terminal := &c.TerminalTab{
-		WorkspaceTabBase: c.WorkspaceTabBase{ID: "terminal", Kind: "terminal", Title: "Shell", CreatedAt: now},
-		ActivePaneID:     "pane",
-		Layout:           c.TerminalLayoutNode{Kind: "leaf", PaneID: "pane"},
-		Panes:            []c.TerminalPaneConfig{{ID: "pane", Target: c.TerminalExecutionTarget{Kind: "local"}, Cwd: c.TerminalCwd{Kind: "workspace"}, CreatedAt: now}},
+		WorktreeTabBase: c.WorktreeTabBase{ID: "terminal", Kind: "terminal", Title: "Shell", CreatedAt: now},
+		ActivePaneID:    "pane",
+		Layout:          c.TerminalLayoutNode{Kind: "leaf", PaneID: "pane"},
+		Panes:           []c.TerminalPaneConfig{{ID: "pane", Target: c.TerminalExecutionTarget{Kind: "local"}, Cwd: c.TerminalCwd{Kind: "worktree"}, CreatedAt: now}},
 	}
-	session, err = core.InsertWorkspaceSidebarTab(session, terminal)
+	session, err = core.InsertWorktreeSidebarTab(session, terminal)
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := &desktop{data: &app.ActivatedProjects{Session: session}, workspaceInFlight: map[string]bool{session.WorkspaceID: true}}
-	previous := d.beginWorkspaceNavigation()
-	d.selectWorkspaceTab(session.WorkspaceID, terminal.ID)
-	if previous() || len(d.workspaceWrites) != 2 || d.workspaceTabSelection[session.WorkspaceID] == nil {
-		t.Fatal("sidebar Terminal selection did not supersede the older Workspace request")
+	d := &desktop{data: &app.ActivatedProjects{Session: session}, worktreeInFlight: map[string]bool{session.WorktreeID: true}}
+	previous := d.beginWorktreeNavigation()
+	d.selectWorktreeTab(session.WorktreeID, terminal.ID)
+	if previous() || len(d.worktreeWrites) != 2 || d.worktreeTabSelection[session.WorktreeID] == nil {
+		t.Fatal("sidebar Terminal selection did not supersede the older Worktree request")
 	}
 }
 
 func TestTerminalBulkIncludesTargetStillInCloseInspection(t *testing.T) {
-	target := c.NativeTerminalTarget{WorkspaceID: "workspace", TabID: "terminal", Title: "Shell"}
-	key := workspaceTabTarget{target.WorkspaceID, target.TabID}
+	target := c.NativeTerminalTarget{WorktreeID: "worktree", TabID: "terminal", Title: "Shell"}
+	key := worktreeTabTarget{target.WorktreeID, target.TabID}
 	d := &desktop{
-		workspaceInFlight: map[string]bool{target.WorkspaceID: true},
-		closingTerminals:  map[workspaceTabTarget]bool{key: true},
-		terminalClose:     terminalCloseState{queue: []terminalCloseRequest{{workspaceID: target.WorkspaceID, tabID: target.TabID}}},
+		worktreeInFlight: map[string]bool{target.WorktreeID: true},
+		closingTerminals: map[worktreeTabTarget]bool{key: true},
+		terminalClose:    terminalCloseState{queue: []terminalCloseRequest{{worktreeID: target.WorktreeID, tabID: target.TabID}}},
 	}
 	d.terminateTerminalInventory([]c.NativeTerminalTarget{target})
-	if len(d.workspaceWrites) != 1 || d.workspaceWrites[0].workspaceID != target.WorkspaceID ||
+	if len(d.worktreeWrites) != 1 || d.worktreeWrites[0].worktreeID != target.WorktreeID ||
 		!d.closingTerminals[key] || !d.terminatingTerminals[key] || len(d.terminalClose.queue) != 0 {
 		t.Fatal("confirmed bulk termination lost the terminal already undergoing a close check")
 	}
@@ -437,7 +437,7 @@ func TestTerminalBulkReportsUnavailableTargets(t *testing.T) {
 	toasts := u.NewToastStore(nil)
 	t.Cleanup(toasts.Close)
 	d := &desktop{runtimeRecovering: true, toasts: toasts, tr: tr}
-	d.terminateTerminalInventory([]c.NativeTerminalTarget{{WorkspaceID: "workspace", TabID: "terminal", Title: "Shell"}})
+	d.terminateTerminalInventory([]c.NativeTerminalTarget{{WorktreeID: "worktree", TabID: "terminal", Title: "Shell"}})
 	result := toasts.Snapshot()
 	if len(result) != 1 || result[0].Title != tr.ResourcesActionsPartial(0, "Shell") {
 		t.Fatal("unavailable terminal was omitted from the termination result")

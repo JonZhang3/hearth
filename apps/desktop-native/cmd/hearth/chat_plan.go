@@ -308,18 +308,18 @@ func (d *desktop) restorePlanSourceTab(previous, current *c.ChatThreadSnapshot) 
 }
 
 func (d *desktop) focusFailedPlanSource(source c.ChatThread, target string) {
-	workspace := d.presentedWorkspaceSession()
-	if workspace == nil || workspace.ActiveTabID == nil || workspace.WorkspaceID != source.WorkspaceID {
+	worktree := d.presentedWorktreeSession()
+	if worktree == nil || worktree.ActiveTabID == nil || worktree.WorktreeID != source.WorktreeID {
 		return
 	}
 	var sourceTab string
 	var targetActive bool
-	for _, item := range workspace.Tabs {
+	for _, item := range worktree.Tabs {
 		if tab, ok := item.(*c.ChatTab); ok {
 			if tab.ThreadID == source.ID {
 				sourceTab = tab.ID
 			}
-			if tab.ThreadID == target && tab.ID == *workspace.ActiveTabID {
+			if tab.ThreadID == target && tab.ID == *worktree.ActiveTabID {
 				targetActive = true
 			}
 		}
@@ -335,22 +335,22 @@ func (d *desktop) submitChatPlan(view *chatView, requestID, action string) {
 		return
 	}
 	thread := view.snapshot.Thread
-	workspace := d.data.Session
-	if d.workspaceUnavailable(thread.WorkspaceID) || action == "new" && (workspace == nil || workspace.WorkspaceID != thread.WorkspaceID) {
+	worktree := d.data.Session
+	if d.worktreeUnavailable(thread.WorktreeID) || action == "new" && (worktree == nil || worktree.WorktreeID != thread.WorktreeID) {
 		return
 	}
 	view.planBusy = true
 	var source, next *c.ChatThreadSnapshot
 	var dispatchErr error
 	target := thread.ID
-	d.enqueueWorkspaceOperation(thread.WorkspaceID, func(ctx context.Context) (*c.WorkspaceSession, error) {
+	d.enqueueWorktreeOperation(thread.WorktreeID, func(ctx context.Context) (*c.WorktreeSession, error) {
 		var err error
-		var saved *c.WorkspaceSession
+		var saved *c.WorktreeSession
 		if action != "dismiss" {
-			saved, err = d.persistWorkspaceChange(ctx, thread.WorkspaceID, func(current *c.WorkspaceSession) (*c.WorkspaceSession, error) {
+			saved, err = d.persistWorktreeChange(ctx, thread.WorktreeID, func(current *c.WorktreeSession) (*c.WorktreeSession, error) {
 				for _, item := range current.Tabs {
 					if tab, ok := item.(*c.ChatTab); ok && tab.ThreadID == thread.ID {
-						return core.PinWorkspaceTab(current, tab.ID)
+						return core.PinWorktreeTab(current, tab.ID)
 					}
 				}
 				return current, nil
@@ -361,10 +361,10 @@ func (d *desktop) submitChatPlan(view *chatView, requestID, action string) {
 		}
 		var created *c.ChatTabCreateResult
 		if action == "new" {
-			created, err = d.client.CreateChatTab(ctx, c.ChatTabCreateInput{WorkspaceID: thread.WorkspaceID, TargetGroupID: workspace.FocusedGroupID, TabID: uuid.NewString(), OpenMode: "pinned", ProviderInstanceID: thread.ProviderInstanceID, ProviderAccountID: thread.ProviderAccountID, ModelID: thread.ModelID, ModelOptions: thread.ModelOptions, RuntimeMode: thread.RuntimeMode, InteractionMode: "default"})
+			created, err = d.client.CreateChatTab(ctx, c.ChatTabCreateInput{WorktreeID: thread.WorktreeID, TargetGroupID: worktree.FocusedGroupID, TabID: uuid.NewString(), OpenMode: "pinned", ProviderInstanceID: thread.ProviderInstanceID, ProviderAccountID: thread.ProviderAccountID, ModelID: thread.ModelID, ModelOptions: thread.ModelOptions, RuntimeMode: thread.RuntimeMode, InteractionMode: "default"})
 			if err == nil {
 				target = created.Snapshot.Thread.ID
-				saved = created.WorkspaceSession
+				saved = created.WorktreeSession
 			}
 		}
 		if err == nil && action == "dismiss" {

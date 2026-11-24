@@ -180,11 +180,11 @@ func ParseProjectRemoveInspection(raw []byte) (*ProjectRemoveInspection, error) 
 	return result, o.err
 }
 
-func ParseWorkspaceRemoveInspection(raw []byte) (*WorkspaceRemoveInspection, error) {
+func ParseWorktreeRemoveInspection(raw []byte) (*WorktreeRemoveInspection, error) {
 	o := readSchemaObject(raw)
-	result := &WorkspaceRemoveInspection{WorkspaceID: o.text("workspaceId", 1, -1), Path: o.text("path", 1, -1), Branch: o.nullableText("branch", 1, -1), DefaultBaseRef: o.nullableText("defaultBaseRef", 1, 1100), MergeStatus: o.oneOf("mergeStatus", "merged", "unmerged", "unknown")}
+	result := &WorktreeRemoveInspection{WorktreeID: o.text("worktreeId", 1, -1), Path: o.text("path", 1, -1), Branch: o.nullableText("branch", 1, -1), DefaultBaseRef: o.nullableText("defaultBaseRef", 1, 1100), MergeStatus: o.oneOf("mergeStatus", "merged", "unmerged", "unknown")}
 	// Both inspection contracts share the same closed blocker vocabulary.
-	surrogate, _ := json.Marshal(map[string]any{"projectId": result.WorkspaceID, "blockers": o.fields["blockers"]})
+	surrogate, _ := json.Marshal(map[string]any{"projectId": result.WorktreeID, "blockers": o.fields["blockers"]})
 	blockers, err := ParseProjectRemoveInspection(surrogate)
 	o.accept("blockers", err)
 	if err == nil {

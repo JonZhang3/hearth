@@ -17,7 +17,7 @@ import (
 
 type fileWatchState struct {
 	references int
-	workspace  string
+	worktree   string
 	git        bool
 	watches    []*mygo.FileWatcher
 	cancel     context.CancelFunc
@@ -77,7 +77,7 @@ func (f *FileService) Watch(ctx context.Context, id string, git bool) error {
 		}
 	}
 	life, cancel := context.WithCancel(f.watchContext)
-	state := &fileWatchState{references: 1, workspace: id, git: git, cancel: cancel}
+	state := &fileWatchState{references: 1, worktree: id, git: git, cancel: cancel}
 	for _, p := range paths {
 		options := mygo.FileWatchOptions{Recursive: true, Debounce: 100 * time.Millisecond, MaxDelay: 500 * time.Millisecond, MaxEntries: 100000, Ignore: func(p string, _ bool) bool { return fileWatchExcluded(p) }}
 		if git {
@@ -145,7 +145,7 @@ func (f *FileService) stopWatch(key string, force bool) {
 		<-watcher.Done()
 	}
 	if f.resources != nil {
-		f.resources.ReleaseFile(state.workspace, key)
+		f.resources.ReleaseFile(state.worktree, key)
 	}
 }
 func (f *FileService) closeWatches() {
@@ -165,13 +165,13 @@ func (f *FileService) readWatch(ctx context.Context, state *fileWatchState, watc
 		batch, err := watcher.Next(ctx)
 		if err != nil {
 			if ctx.Err() == nil {
-				log.Printf("Workspace file watch: %v", err)
+				log.Printf("Worktree file watch: %v", err)
 			}
 			return
 		}
 		now := time.Now().UTC().Format(time.RFC3339Nano)
 		if state.git {
-			_, err = f.fileEvents.Publish(c.RuntimeEvent{Type: "git.changed", GitChanged: &c.GitChangedEvent{Type: "git.changed", EventID: uuid.NewString(), CreatedAt: now, WorkspaceID: state.workspace, Origin: "watch"}})
+			_, err = f.fileEvents.Publish(c.RuntimeEvent{Type: "git.changed", GitChanged: &c.GitChangedEvent{Type: "git.changed", EventID: uuid.NewString(), CreatedAt: now, WorktreeID: state.worktree, Origin: "watch"}})
 		} else {
 			changes := []c.FileChange{}
 			overflow := false
@@ -211,10 +211,10 @@ func (f *FileService) readWatch(ctx context.Context, state *fileWatchState, watc
 				continue
 			}
 			origin := "watch"
-			_, err = f.fileEvents.Publish(c.RuntimeEvent{Type: "files.changed", FilesChanged: &c.FileChangedEvent{Type: "files.changed", EventID: uuid.NewString(), CreatedAt: now, WorkspaceID: state.workspace, Origin: &origin, Overflow: overflow, Changes: changes}})
+			_, err = f.fileEvents.Publish(c.RuntimeEvent{Type: "files.changed", FilesChanged: &c.FileChangedEvent{Type: "files.changed", EventID: uuid.NewString(), CreatedAt: now, WorktreeID: state.worktree, Origin: &origin, Overflow: overflow, Changes: changes}})
 		}
 		if err != nil {
-			log.Printf("Workspace file event: %v", err)
+			log.Printf("Worktree file event: %v", err)
 			return
 		}
 	}

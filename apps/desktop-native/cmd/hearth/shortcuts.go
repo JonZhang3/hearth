@@ -278,40 +278,40 @@ func (d *desktop) runWindowShortcut(ctx *n.Context, id shortcuts.CommandID, inde
 	if d.settings.open || d.palette || d.quickOpen.open || d.theme.ModalPresent() {
 		return
 	}
-	session := d.presentedWorkspaceSession()
+	session := d.presentedWorktreeSession()
 	switch id {
 	case shortcuts.ToggleSidebar:
 		d.quickOpen.toggleSidebar = true
 	case shortcuts.ToggleSidebars:
 		d.quickOpen.toggleSidebar = true
 		if session != nil {
-			d.setWorkspaceSidebarVisibility(session.WorkspaceID, !session.Sidebar.Visible)
+			d.setWorktreeSidebarVisibility(session.WorktreeID, !session.Sidebar.Visible)
 		}
 	case shortcuts.TabNew:
 		// Opens the focused group's creation menu, as the original trigger does.
-		if session != nil && !d.workspaceUnavailable(session.WorkspaceID) {
+		if session != nil && !d.worktreeUnavailable(session.WorktreeID) {
 			d.chat.createMenu.OpenFromKeyboard()
 		}
 	case shortcuts.TabPin:
-		if session != nil && session.ActiveTabID != nil && !d.workspaceUnavailable(session.WorkspaceID) {
+		if session != nil && session.ActiveTabID != nil && !d.worktreeUnavailable(session.WorktreeID) {
 			id := *session.ActiveTabID
-			d.changeWorkspaceSession(session.WorkspaceID, func(current *c.WorkspaceSession) (*c.WorkspaceSession, error) {
-				if !workspaceHasTab(current, id) {
+			d.changeWorktreeSession(session.WorktreeID, func(current *c.WorktreeSession) (*c.WorktreeSession, error) {
+				if !worktreeHasTab(current, id) {
 					return current, nil
 				}
-				return core.PinWorkspaceTab(current, id)
+				return core.PinWorktreeTab(current, id)
 			})
 		}
 	case shortcuts.ProjectOpen:
 		d.openProject()
-	case shortcuts.WorkspaceNew:
+	case shortcuts.WorktreeNew:
 		if session != nil {
-			if project := d.projectForWorkspace(session.WorkspaceID); project != nil {
-				d.openWorkspaceCreate(*project)
+			if project := d.projectForWorktree(session.WorktreeID); project != nil {
+				d.openWorktreeCreate(*project)
 			}
 		}
-	case shortcuts.WorkspacePrevious, shortcuts.WorkspaceNext, shortcuts.WorkspaceIndex:
-		d.cycleWorkspace(id, index)
+	case shortcuts.WorktreePrevious, shortcuts.WorktreeNext, shortcuts.WorktreeIndex:
+		d.cycleWorktree(id, index)
 	case shortcuts.TabPrevious, shortcuts.TabNext, shortcuts.TabIndex:
 		d.cycleTab(session, id, index)
 	case shortcuts.TabRecentNext, shortcuts.TabRecentPrevious:
@@ -322,31 +322,31 @@ func (d *desktop) runWindowShortcut(ctx *n.Context, id shortcuts.CommandID, inde
 		d.beginTabSwitch(ctx, direction)
 	case shortcuts.ToggleRightSidebar, shortcuts.ToggleRightSidebarAlt:
 		if session != nil {
-			d.setWorkspaceSidebarVisibility(session.WorkspaceID, !session.Sidebar.Visible)
+			d.setWorktreeSidebarVisibility(session.WorktreeID, !session.Sidebar.Visible)
 		}
 	case shortcuts.ViewFiles, shortcuts.ViewSourceControl:
 		if session != nil {
 			tool := "file-explorer"
 			if id == shortcuts.ViewSourceControl {
 				tool = "source-control"
-				if !d.explorerGitEnabled(session.WorkspaceID) {
+				if !d.explorerGitEnabled(session.WorktreeID) {
 					return
 				}
 			}
-			d.openWorkspaceTool(session.WorkspaceID, tool)
-			d.setWorkspaceSidebarVisibility(session.WorkspaceID, true)
+			d.openWorktreeTool(session.WorktreeID, tool)
+			d.setWorktreeSidebarVisibility(session.WorktreeID, true)
 		}
 	}
 }
 
-// cycleWorkspace follows the sidebar order across projects, as the original does.
-func (d *desktop) cycleWorkspace(id shortcuts.CommandID, index int) {
+// cycleWorktree follows the sidebar order across projects, as the original does.
+func (d *desktop) cycleWorktree(id shortcuts.CommandID, index int) {
 	if d.data == nil {
 		return
 	}
 	var ids []string
 	for _, p := range d.data.Projects {
-		for _, w := range p.Workspaces {
+		for _, w := range p.Worktrees {
 			ids = append(ids, w.ID)
 		}
 	}
@@ -354,25 +354,25 @@ func (d *desktop) cycleWorkspace(id shortcuts.CommandID, index int) {
 		return
 	}
 	target := index
-	if id != shortcuts.WorkspaceIndex {
+	if id != shortcuts.WorktreeIndex {
 		current := -1
 		if d.data.Session != nil {
-			current = slices.Index(ids, d.data.Session.WorkspaceID)
+			current = slices.Index(ids, d.data.Session.WorktreeID)
 		}
 		step := 1
-		if id == shortcuts.WorkspacePrevious {
+		if id == shortcuts.WorktreePrevious {
 			step = -1
 		}
 		target = cycleIndex(current, step, len(ids))
 	}
-	if target >= 0 && target < len(ids) && (d.data.Session == nil || ids[target] != d.data.Session.WorkspaceID) {
-		d.selectWorkspace(ids[target])
+	if target >= 0 && target < len(ids) && (d.data.Session == nil || ids[target] != d.data.Session.WorktreeID) {
+		d.selectWorktree(ids[target])
 	}
 }
 
 // cycleTab moves within the active tab's own group, or the right sidebar when
 // a sidebar tab is active.
-func (d *desktop) cycleTab(session *c.WorkspaceSession, id shortcuts.CommandID, index int) {
+func (d *desktop) cycleTab(session *c.WorktreeSession, id shortcuts.CommandID, index int) {
 	if session == nil || session.ActiveTabID == nil {
 		return
 	}
@@ -645,7 +645,7 @@ func (d *desktop) closeActiveTab() {
 	if d.settings.open || d.theme.ModalPresent() {
 		return
 	}
-	if session := d.presentedWorkspaceSession(); session != nil && session.ActiveTabID != nil {
+	if session := d.presentedWorktreeSession(); session != nil && session.ActiveTabID != nil {
 		d.closeChatTab(*session.ActiveTabID)
 	}
 }

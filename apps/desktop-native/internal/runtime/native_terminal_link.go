@@ -57,11 +57,11 @@ func (s *NativeTerminalService) resolveTerminalLink(ctx context.Context, value s
 	}
 	longest := 0
 	for _, project := range projects {
-		for _, workspace := range project.Workspaces {
-			if workspace.Availability != "available" || AssertLocalWorkspace(s.storage, workspace.ID) != nil {
+		for _, worktree := range project.Worktrees {
+			if worktree.Availability != "available" || AssertLocalWorktree(s.storage, worktree.ID) != nil {
 				continue
 			}
-			root, err := filepath.EvalSymlinks(workspace.Path)
+			root, err := filepath.EvalSymlinks(worktree.Path)
 			if err != nil || len(root) <= longest {
 				continue
 			}
@@ -69,11 +69,11 @@ func (s *NativeTerminalService) resolveTerminalLink(ctx context.Context, value s
 			if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 				continue
 			}
-			longest, target.WorkspaceID, target.RelativePath = len(root), workspace.ID, filepath.ToSlash(rel)
+			longest, target.WorktreeID, target.RelativePath = len(root), worktree.ID, filepath.ToSlash(rel)
 		}
 	}
 	if target.RelativePath == "." {
-		target.Kind = "workspace"
+		target.Kind = "worktree"
 	}
 	return target, nil
 }

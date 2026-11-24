@@ -27,7 +27,7 @@ type projectMenuState struct {
 }
 
 func (d *desktop) projectRows(ctx *n.Context) {
-	selection := sidebarSelection(d.presentedWorkspaceSession())
+	selection := sidebarSelection(d.presentedWorktreeSession())
 	pinned := map[string]bool{}
 	for _, pin := range d.sidebarState.Pins {
 		if pin.Target.Kind == "project" {
@@ -48,10 +48,10 @@ func (d *desktop) projectRows(ctx *n.Context) {
 						d.projectRow(ctx, project, "pins", selection)
 						previousProject = true
 					}
-					if pin.Target.Kind == "workspace" {
-						for _, workspace := range project.Workspaces {
-							if workspace.ID == pin.Target.ID {
-								d.workspaceRow(ctx, project, workspace, "pins", selection)
+					if pin.Target.Kind == "worktree" {
+						for _, worktree := range project.Worktrees {
+							if worktree.ID == pin.Target.ID {
+								d.worktreeRow(ctx, project, worktree, "pins", selection)
 								previousProject = false
 							}
 						}
@@ -71,7 +71,7 @@ func (d *desktop) projectRows(ctx *n.Context) {
 		n.Text(ctx, d.tr.NavigationNoProjects()).Padding(4, 8).TextColor(d.theme.Tokens.Color("muted-foreground"))
 	}
 	// A just-added project can precede the independent Sidebar refresh.
-	projects := app.OrderByIDs(d.data.Projects, d.sidebarState.ProjectOrder, func(p c.ProjectWithWorkspaces) string { return p.Project.ID })
+	projects := app.OrderByIDs(d.data.Projects, d.sidebarState.ProjectOrder, func(p c.ProjectWithWorktrees) string { return p.Project.ID })
 	previousProject := false
 	for _, p := range projects {
 		if pinned[p.Project.ID] {
@@ -103,11 +103,11 @@ func (d *desktop) projectDivider(ctx *n.Context) {
 		Background(d.theme.Tokens.Color("edge")).IgnoreInput(true).AccessHidden(true)
 }
 
-func (d *desktop) projectRow(ctx *n.Context, p c.ProjectWithWorkspaces, region string, selection sidebarAgentSelection) {
+func (d *desktop) projectRow(ctx *n.Context, p c.ProjectWithWorktrees, region string, selection sidebarAgentSelection) {
 	t, tr := d.theme, d.tr
-	workspaces := app.OrderByIDs(p.Workspaces, d.sidebarState.WorkspaceOrders[p.Project.ID], func(w c.Workspace) string { return w.ID })
-	workspaces = slices.DeleteFunc(workspaces, func(w c.Workspace) bool {
-		return slices.ContainsFunc(d.sidebarState.Pins, func(pin c.SidebarPin) bool { return pin.Target.Kind == "workspace" && pin.Target.ID == w.ID })
+	worktrees := app.OrderByIDs(p.Worktrees, d.sidebarState.WorktreeOrders[p.Project.ID], func(w c.Worktree) string { return w.ID })
+	worktrees = slices.DeleteFunc(worktrees, func(w c.Worktree) bool {
+		return slices.ContainsFunc(d.sidebarState.Pins, func(pin c.SidebarPin) bool { return pin.Target.Kind == "worktree" && pin.Target.ID == w.ID })
 	})
 	target := c.SidebarTarget{Kind: "project", ID: p.Project.ID}
 	outer := n.Column(ctx).Key(region + ":" + p.Project.ID).FillWidth().Gap(2)
@@ -126,7 +126,7 @@ func (d *desktop) projectRow(ctx *n.Context, p c.ProjectWithWorkspaces, region s
 				icon()
 				n.Text(ctx, p.Project.Name).Grow(1).MinWidth(0).SingleLine()
 			}).Grow(1).Width(0).PaddingEnd(4).Background(n.Transparent).Expanded(!d.collapsed[p.Project.ID]).Drag(sidebarDragPayload(target, region))
-			// The project heads its Workspace rows, so at rest it must not read
+			// The project heads its Worktree rows, so at rest it must not read
 			// lighter than them; hover and press keep the menu button's accent.
 			if !nameButton.Hovered() && !nameButton.Pressed() {
 				nameButton.TextColor(t.Tokens.Color("foreground"))
@@ -152,17 +152,17 @@ func (d *desktop) projectRow(ctx *n.Context, p c.ProjectWithWorkspaces, region s
 				d.renderProjectMenu(ctx, trigger, p, region)
 				t.TooltipWithOptions(ctx, trigger, tr.NavigationProjectActions(), tip)
 				if p.Project.VCS == "git" || projectHasLocalBinding(p) {
-					label := tr.NavigationCreateWorkspace()
+					label := tr.NavigationCreateWorktree()
 					if p.Project.VCS != "git" {
-						label = tr.NavigationWorkspaceRequiresGit()
+						label = tr.NavigationWorktreeRequiresGit()
 					}
-					create = t.Button(ctx, u.ButtonOptions{Label: tr.NavigationCreateWorkspace(), Variant: u.ButtonGhost, Size: "icon-sm", Children: func() { n.Icon(ctx, icons.Get("Add01Icon", false)).Size(14, 14) }}).FocusRingOffset(-2)
+					create = t.Button(ctx, u.ButtonOptions{Label: tr.NavigationCreateWorktree(), Variant: u.ButtonGhost, Size: "icon-sm", Children: func() { n.Icon(ctx, icons.Get("Add01Icon", false)).Size(14, 14) }}).FocusRingOffset(-2)
 					if p.Project.VCS != "git" {
 						create.AccessDisabled(true).Cursor(n.CursorDefault).Opacity(.5)
 					}
 					t.TooltipWithOptions(ctx, create, label, tip)
 					if create.Clicked() && p.Project.VCS == "git" && !d.projectMutationPending(p.Project.ID) {
-						d.openWorkspaceCreate(p)
+						d.openWorktreeCreate(p)
 					}
 				}
 			})
@@ -198,12 +198,12 @@ func (d *desktop) projectRow(ctx *n.Context, p c.ProjectWithWorkspaces, region s
 
 		})
 
-		if len(workspaces) > 0 {
+		if len(worktrees) > 0 {
 			disclosure := n.Local(row, "project-disclosure", func() u.DisclosureState { return u.DisclosureState{} })
 			t.SidebarDisclosure(ctx, disclosure, !d.collapsed[p.Project.ID], func() {
 				n.Column(ctx).FillWidth().Padding(0, 0, 0, 6).Gap(2).Children(func() {
-					for _, w := range workspaces {
-						d.workspaceRow(ctx, p, w, "tree", selection)
+					for _, w := range worktrees {
+						d.worktreeRow(ctx, p, w, "tree", selection)
 					}
 				})
 			})
@@ -211,7 +211,7 @@ func (d *desktop) projectRow(ctx *n.Context, p c.ProjectWithWorkspaces, region s
 		d.sidebarDrop(ctx, outer, row, target, region)
 	})
 }
-func (d *desktop) renderProjectMenu(ctx *n.Context, trigger n.Element, p c.ProjectWithWorkspaces, region string) {
+func (d *desktop) renderProjectMenu(ctx *n.Context, trigger n.Element, p c.ProjectWithWorktrees, region string) {
 	s, t, tr := &d.projectMenu, d.theme, d.tr
 	if s.menus == nil {
 		s.menus = map[string]*u.ContextMenuState{}
@@ -277,7 +277,7 @@ func (d *desktop) mutateSidebar(target c.SidebarTarget, run func() (*c.SidebarSt
 				if target.Kind == "project" {
 					d.projectMenu.focusProject = target.ID
 				} else {
-					d.sidebarWorkspaceFocus = target.ID
+					d.sidebarWorktreeFocus = target.ID
 				}
 			}
 			d.window.Invalidate()
@@ -286,7 +286,7 @@ func (d *desktop) mutateSidebar(target c.SidebarTarget, run func() (*c.SidebarSt
 }
 func (d *desktop) projectDialogs(ctx *n.Context) {
 	s, t, tr := &d.projectMenu, d.theme, d.tr
-	for _, menu := range d.workspaceMenus {
+	for _, menu := range d.worktreeMenus {
 		t.ContextMenuExit(ctx, menu)
 	}
 	for _, menu := range s.menus {
@@ -308,7 +308,7 @@ func (d *desktop) projectDialogs(ctx *n.Context) {
 		}
 		save := false
 		t.DialogFooter(ctx).Children(func() {
-			save = t.Button(ctx, u.ButtonOptions{Label: tr.WorkspaceSave(), Disabled: s.editBusy || strings.TrimSpace(s.name) == ""}).Clicked()
+			save = t.Button(ctx, u.ButtonOptions{Label: tr.WorktreeSave(), Disabled: s.editBusy || strings.TrimSpace(s.name) == ""}).Clicked()
 		})
 		if (save || input.Submitted()) && !s.editBusy && strings.TrimSpace(s.name) != "" {
 			d.saveProject()

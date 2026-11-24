@@ -14,7 +14,7 @@ type ProjectRemovalOwners interface {
 	Blockers(context.Context, []string) ([]string, error)
 	RemoteBlockers(context.Context, c.ProjectHostBinding) ([]string, error)
 	Unbind(context.Context, c.ProjectHostBinding) error
-	CloseWorkspaceFiles(context.Context, []string) error
+	CloseWorktreeFiles(context.Context, []string) error
 	ForgetNavigation([]string)
 }
 
@@ -46,7 +46,7 @@ func (s *ProjectRemoval) inspect(ctx context.Context, id string, remote bool) (*
 	ids := []string{}
 	for _, p := range projects {
 		if p.Project.ID == id {
-			for _, w := range p.Workspaces {
+			for _, w := range p.Worktrees {
 				ids = append(ids, w.ID)
 			}
 		}
@@ -64,8 +64,8 @@ func (s *ProjectRemoval) inspect(ctx context.Context, id string, remote bool) (*
 		return nil, nil, nil, err
 	}
 	for _, draft := range drafts {
-		for _, workspaceID := range ids {
-			if draft.WorkspaceID == workspaceID {
+		for _, worktreeID := range ids {
+			if draft.WorktreeID == worktreeID {
 				blockers = append(blockers, "dirty-draft")
 			}
 		}
@@ -139,7 +139,7 @@ func (s *ProjectRemoval) Handle(ctx context.Context, request c.Request) (any, er
 				}
 			}
 		}
-		// Unbinding can change the Workspace projection; recheck live ownership.
+		// Unbinding can change the Worktree projection; recheck live ownership.
 		inspection, ids, _, err := s.inspect(ctx, input.ProjectID, false)
 		if err != nil {
 			return nil, err
@@ -147,13 +147,13 @@ func (s *ProjectRemoval) Handle(ctx context.Context, request c.Request) (any, er
 		if len(inspection.Blockers) > 0 {
 			return nil, &c.RuntimeError{Code: "PROJECT_REMOVE_BLOCKED", Message: "Resolve the Project sessions and drafts before removing it.", Details: map[string]any{"blockers": inspection.Blockers}}
 		}
-		if err := s.owners.CloseWorkspaceFiles(ctx, ids); err != nil {
+		if err := s.owners.CloseWorktreeFiles(ctx, ids); err != nil {
 			return nil, err
 		}
 		if _, err := s.storage.DeleteProject(input.ProjectID); err != nil {
 			return nil, err
 		}
-		if err := s.sessions.ForgetWorkspaces(ids, &input.ProjectID); err != nil {
+		if err := s.sessions.ForgetWorktrees(ids, &input.ProjectID); err != nil {
 			return nil, err
 		}
 		s.owners.ForgetNavigation(ids)

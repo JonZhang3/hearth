@@ -11,7 +11,7 @@ import (
 // The working status path and timing follow @animateicons/react.
 // See apps/desktop-native/third-party/animateicons-LICENSE.txt.
 
-func (d *desktop) sidebarVisibleActivity(item c.WorkspaceAgentSummary) string {
+func (d *desktop) sidebarVisibleActivity(item c.WorktreeAgentSummary) string {
 	if item.Activity == "done" && (item.CompletionID == nil || d.sidebarChats.receipts[item.Key()] == *item.CompletionID) {
 		return "idle"
 	}

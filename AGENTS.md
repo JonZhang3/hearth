@@ -29,7 +29,7 @@ Native desktop coding workspace built with Go and MyGo.
 
 ## Architecture
 
-- Let the Native desktop own window lifecycle, platform integration, and Runtime supervision. Keep Provider, Git, PTY, SQLite, and workspace operations in the supervised Go Runtime.
+- Let the Native desktop own window lifecycle, platform integration, and Runtime supervision. Keep Provider, Git, PTY, SQLite, and worktree operations in the supervised Go Runtime.
 - Use typed, transport-neutral contracts across the process boundary. Keep the local Runtime and the SSH Relay entry points distinct.
 - Keep Native product UI and design tokens in `apps/desktop-native`. Move code into shared packages when it has a shared owner and real callers.
 

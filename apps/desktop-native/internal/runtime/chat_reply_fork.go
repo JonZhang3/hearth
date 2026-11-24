@@ -15,7 +15,7 @@ func (service *ChatService) openReplyFork(child c.ChatThread, input chatEditVers
 		snapshot, err := service.storage.ReadChatSnapshot(child.ID, 25, nil)
 		return &c.ChatTabCreateResult{Snapshot: snapshot}, err
 	}
-	return service.OpenTab(c.ChatTabOpenInput{WorkspaceID: child.WorkspaceID, ThreadID: child.ID, TabID: input.TabID, TargetGroupID: input.TargetGroupID, OpenMode: "pinned"})
+	return service.OpenTab(c.ChatTabOpenInput{WorktreeID: child.WorktreeID, ThreadID: child.ID, TabID: input.TabID, TargetGroupID: input.TargetGroupID, OpenMode: "pinned"})
 }
 
 func (s *SQLiteStorage) forkReplyLocked(thread c.ChatThread, id string) (*c.ChatMessage, error) {
@@ -51,7 +51,7 @@ func (service *ChatService) replyForkBoundary(ctx context.Context, thread c.Chat
 	}
 	var account *string
 	_ = json.Unmarshal(thread.ProviderAccountID, &account)
-	history, _, _, err := service.readProviderHistorySelection(ctx, c.ProviderHistoryRequest{WorkspaceID: thread.WorkspaceID, ProviderInstanceID: native.ProviderInstanceID, SessionKey: historyKey{id, account}.encode()}, native)
+	history, _, _, err := service.readProviderHistorySelection(ctx, c.ProviderHistoryRequest{WorktreeID: thread.WorktreeID, ProviderInstanceID: native.ProviderInstanceID, SessionKey: historyKey{id, account}.encode()}, native)
 	if err != nil {
 		return result, nil, err
 	}
@@ -139,7 +139,7 @@ func (service *ChatService) replyForkBoundary(ctx context.Context, thread c.Chat
 func (service *ChatService) verifyReplyFork(ctx context.Context, source c.ChatThread, child chatNativeSession, prefix []c.ChatMessage) (map[string]chatEditBoundary, error) {
 	var account *string
 	_ = json.Unmarshal(child.ProviderAccountID, &account)
-	history, _, _, err := service.readProviderHistorySelection(ctx, c.ProviderHistoryRequest{WorkspaceID: source.WorkspaceID, ProviderInstanceID: child.ProviderInstanceID, SessionKey: historyKey{child.NativeSessionID, account}.encode()}, &child)
+	history, _, _, err := service.readProviderHistorySelection(ctx, c.ProviderHistoryRequest{WorktreeID: source.WorktreeID, ProviderInstanceID: child.ProviderInstanceID, SessionKey: historyKey{child.NativeSessionID, account}.encode()}, &child)
 	if err != nil {
 		return nil, err
 	}

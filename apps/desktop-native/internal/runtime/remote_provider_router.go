@@ -7,7 +7,7 @@ import (
 )
 
 // RemoteProviderRouter implements the explicit-host Provider branches
-// of RemoteWorkspaces.route. The shared connection owner supplies a ready Relay;
+// of RemoteWorktrees.route. The shared connection owner supplies a ready Relay;
 // this router never creates a separate SSH connection or falls back to local.
 type RemoteProviderRouter struct {
 	relay func(context.Context, string) (*RemoteRPCClient, error)

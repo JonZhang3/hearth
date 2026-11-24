@@ -170,15 +170,15 @@ func (d *desktop) saveMessageEdit(view *chatView, cancel bool) {
 }
 
 func (d *desktop) changeChatVersion(view *chatView, method string, params any) {
-	workspace := view.snapshot.Thread.WorkspaceID
-	if view.messageEdit.busy || d.workspaceUnavailable(workspace) {
+	worktree := view.snapshot.Thread.WorktreeID
+	if view.messageEdit.busy || d.worktreeUnavailable(worktree) {
 		return
 	}
 	view.messageEdit.busy = true
 	var result c.ChatTabCreateResult
-	d.enqueueWorkspaceOperation(workspace, func(ctx context.Context) (*c.WorkspaceSession, error) {
+	d.enqueueWorktreeOperation(worktree, func(ctx context.Context) (*c.WorktreeSession, error) {
 		err := d.client.Request(ctx, method, params, &result)
-		return result.WorkspaceSession, err
+		return result.WorktreeSession, err
 	}, func(err error) {
 		view.messageEdit.busy = false
 		if err != nil {
@@ -187,7 +187,7 @@ func (d *desktop) changeChatVersion(view *chatView, method string, params any) {
 				view.messageEdit.operation = ""
 			}
 			d.showChatError(err)
-		} else if result.WorkspaceSession != nil {
+		} else if result.WorktreeSession != nil {
 			view.messageEdit = messageEditState{}
 			if result.Snapshot != nil {
 				if target := d.chat.views[result.Snapshot.Thread.ID]; target != nil {
@@ -257,7 +257,7 @@ func (d *desktop) chatUserMessageEditor(ctx *n.Context, view *chatView) {
 			}
 		}
 		options.OnClipboard = func(command string) bool {
-			return composerEditorClipboard(&state.editor, view.snapshot.Thread.WorkspaceID, command, !state.busy, nil)
+			return composerEditorClipboard(&state.editor, view.snapshot.Thread.WorktreeID, command, !state.busy, nil)
 		}
 		options.OnKey = func(key n.Key, mods n.Modifiers) bool {
 			if state.busy || state.editor.doc != doc {

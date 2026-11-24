@@ -142,8 +142,8 @@ func (d *desktop) reloadSourceDiff(v *sourceDiffView) {
 	v.loading = true
 	tab := v.tab
 	initial := c.SourceControlDiffEntry{GitDiffSource: tab.Source}
-	if workspace := d.sourceControl.workspaces[tab.WorkspaceID]; tab.Source.Kind == "committed" && workspace != nil && workspace.refs.comparison != nil && workspace.refs.comparisonTarget == tab.Source.Target {
-		for _, change := range workspace.refs.comparison.Entries {
+	if worktree := d.sourceControl.worktrees[tab.WorktreeID]; tab.Source.Kind == "committed" && worktree != nil && worktree.refs.comparison != nil && worktree.refs.comparisonTarget == tab.Source.Target {
+		for _, change := range worktree.refs.comparison.Entries {
 			if change.Path == tab.Source.Path {
 				initial.Additions, initial.Deletions = change.Additions, change.Deletions
 				break
@@ -157,7 +157,7 @@ func (d *desktop) reloadSourceDiff(v *sourceDiffView) {
 		var err error
 		if tab.Collection != nil && *tab.Collection == "uncommitted" {
 			var status c.SourceControlStatus
-			err = d.client.Request(ctx, "git.status", c.SourceControlRequest{WorkspaceID: tab.WorkspaceID}, &status)
+			err = d.client.Request(ctx, "git.status", c.SourceControlRequest{WorktreeID: tab.WorktreeID}, &status)
 			entries = entries[:0]
 			for _, entry := range status.Entries {
 				if entry.Area != "committed" {
@@ -165,10 +165,10 @@ func (d *desktop) reloadSourceDiff(v *sourceDiffView) {
 				}
 			}
 		} else if tab.Collection != nil && *tab.Collection == "turn" {
-			err = d.client.Request(ctx, "git.turnDiffFiles", c.SourceControlRequest{WorkspaceID: tab.WorkspaceID, Source: tab.Source, Collection: "turn"}, &entries)
+			err = d.client.Request(ctx, "git.turnDiffFiles", c.SourceControlRequest{WorktreeID: tab.WorktreeID, Source: tab.Source, Collection: "turn"}, &entries)
 		} else if tab.Collection != nil && *tab.Collection == "commit" {
 			var changes []c.SourceControlChange
-			err = d.client.Request(ctx, "git.commitFiles", c.SourceControlRequest{WorkspaceID: tab.WorkspaceID, Commit: tab.Source.Commit}, &changes)
+			err = d.client.Request(ctx, "git.commitFiles", c.SourceControlRequest{WorktreeID: tab.WorktreeID, Commit: tab.Source.Commit}, &changes)
 			entries = make([]c.SourceControlDiffEntry, 0, len(changes))
 			for _, change := range changes {
 				src := c.GitDiffSource{Kind: "commit", Commit: tab.Source.Commit, Path: change.Path}
@@ -256,7 +256,7 @@ func (d *desktop) reloadSourceDiff(v *sourceDiffView) {
 func (d *desktop) refreshSourceTurnDiffs(event *c.ChatUpdatedEvent) {
 	for _, v := range d.sourceControl.diffs {
 		src := v.tab.Source
-		if src.Kind != "chat-activity" || src.TurnID == nil || src.ThreadID != event.ThreadID || v.tab.WorkspaceID != event.WorkspaceID {
+		if src.Kind != "chat-activity" || src.TurnID == nil || src.ThreadID != event.ThreadID || v.tab.WorktreeID != event.WorktreeID {
 			continue
 		}
 		for _, activity := range event.Activities {
@@ -278,12 +278,12 @@ func (d *desktop) loadSourceDiffFile(v *sourceDiffView, src c.GitDiffSource, f *
 		return
 	}
 	f.loading, f.stale = true, false
-	workspace := v.tab.WorkspaceID
+	worktree := v.tab.WorktreeID
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Second)
 		defer cancel()
 		var result c.SourceControlDiff
-		err := d.client.Request(ctx, "git.diff", c.SourceControlRequest{WorkspaceID: workspace, Source: src}, &result)
+		err := d.client.Request(ctx, "git.diff", c.SourceControlRequest{WorktreeID: worktree, Source: src}, &result)
 		mygo.RunOnMain(func() {
 			f.loading = false
 			if err != nil {
@@ -358,7 +358,7 @@ func (d *desktop) copySourcePatch(v *sourceDiffView) {
 		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Second)
 		defer cancel()
 		var result c.SourceControlPatch
-		in := c.SourceControlRequest{WorkspaceID: tab.WorkspaceID, Source: tab.Source}
+		in := c.SourceControlRequest{WorktreeID: tab.WorktreeID, Source: tab.Source}
 		if tab.Collection != nil {
 			in.Collection = *tab.Collection
 		}
@@ -826,10 +826,10 @@ func (d *desktop) writeSourceDiff(v *sourceDiffView) {
 	})
 }
 
-func (d *desktop) releaseClosedDiffs(before, after *c.WorkspaceSession) {
+func (d *desktop) releaseClosedDiffs(before, after *c.WorktreeSession) {
 	for _, tab := range before.Tabs {
 		diff, ok := tab.(*c.GitDiffTab)
-		if ok && !slices.ContainsFunc(after.Tabs, func(tab c.WorkspaceTab) bool {
+		if ok && !slices.ContainsFunc(after.Tabs, func(tab c.WorktreeTab) bool {
 			return tab.TabIdentity().ID == diff.ID
 		}) {
 			d.removeSourceDiff(diff.ID)

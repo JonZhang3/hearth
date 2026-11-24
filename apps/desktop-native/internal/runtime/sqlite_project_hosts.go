@@ -16,7 +16,7 @@ func executionHostKey(host c.ExecutionHost) string {
 }
 
 // SaveProjectHostBinding preserves the immutable Project and host identity.
-// Metadata/path updates cannot silently redirect existing Workspace operations.
+// Metadata/path updates cannot silently redirect existing Worktree operations.
 func (s *SQLiteStorage) SaveProjectHostBinding(binding c.ProjectHostBinding) (*c.ProjectHostBinding, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -91,15 +91,15 @@ func (s *SQLiteStorage) getLocalProjectBindingLocked(projectID string) (*c.Proje
 	return nil, nil
 }
 
-// DeleteProjectHostBinding only removes application metadata. Active Workspace
+// DeleteProjectHostBinding only removes application metadata. Active Worktree
 // records must be removed first, independently of remote host availability.
 func (s *SQLiteStorage) DeleteProjectHostBinding(id string) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var found int
-	err := s.conn.QueryRowContext(context.Background(), `SELECT 1 FROM workspaces WHERE binding_id=? LIMIT 1`, id).Scan(&found)
+	err := s.conn.QueryRowContext(context.Background(), `SELECT 1 FROM worktrees WHERE binding_id=? LIMIT 1`, id).Scan(&found)
 	if err == nil {
-		return false, sshPromptError("PROJECT_HOST_REMOVE_BLOCKED", "Remove the host workspaces before unbinding this host.")
+		return false, sshPromptError("PROJECT_HOST_REMOVE_BLOCKED", "Remove the host worktrees before unbinding this host.")
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return false, err
@@ -111,16 +111,16 @@ func (s *SQLiteStorage) DeleteProjectHostBinding(id string) (bool, error) {
 	count, err := result.RowsAffected()
 	return count > 0, err
 }
-func (s *SQLiteStorage) GetWorkspace(id string) (*c.Workspace, error) {
+func (s *SQLiteStorage) GetWorktree(id string) (*c.Worktree, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.getWorkspaceLocked(id)
+	return s.getWorktreeLocked(id)
 }
-func (s *SQLiteStorage) getWorkspaceLocked(id string) (*c.Workspace, error) {
+func (s *SQLiteStorage) getWorktreeLocked(id string) (*c.Worktree, error) {
 	var project, path, availability string
 	var binding, branch, head, display any
 	var main int
-	err := s.conn.QueryRowContext(context.Background(), `SELECT project_id,binding_id,path,branch,head,is_main_worktree,availability,display_name FROM workspaces WHERE id=?`, id).Scan(&project, &binding, &path, &branch, &head, &main, &availability, &display)
+	err := s.conn.QueryRowContext(context.Background(), `SELECT project_id,binding_id,path,branch,head,is_main_worktree,availability,display_name FROM worktrees WHERE id=?`, id).Scan(&project, &binding, &path, &branch, &head, &main, &availability, &display)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -131,46 +131,46 @@ func (s *SQLiteStorage) getWorkspaceLocked(id string) (*c.Workspace, error) {
 	if err != nil {
 		return nil, err
 	}
-	return c.ParseWorkspace(raw)
+	return c.ParseWorktree(raw)
 }
 
-// ResolveWorkspaceBinding keeps the original synchronous read boundary under
+// ResolveWorktreeBinding keeps the original synchronous read boundary under
 // one storage lock. An explicit missing/mismatched binding never falls back.
-func (s *SQLiteStorage) ResolveWorkspaceBinding(id string) (*c.ProjectHostBinding, error) {
+func (s *SQLiteStorage) ResolveWorktreeBinding(id string) (*c.ProjectHostBinding, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.resolveWorkspaceBindingLocked(id)
+	return s.resolveWorktreeBindingLocked(id)
 }
 
-func (s *SQLiteStorage) resolveWorkspaceBindingLocked(id string) (*c.ProjectHostBinding, error) {
-	workspace, err := s.getWorkspaceLocked(id)
+func (s *SQLiteStorage) resolveWorktreeBindingLocked(id string) (*c.ProjectHostBinding, error) {
+	worktree, err := s.getWorktreeLocked(id)
 	if err != nil {
 		return nil, err
 	}
-	if workspace == nil {
-		return nil, sshPromptError("WORKSPACE_NOT_FOUND", "The Workspace does not exist.")
+	if worktree == nil {
+		return nil, sshPromptError("WORKTREE_NOT_FOUND", "The Worktree does not exist.")
 	}
 	var binding *c.ProjectHostBinding
-	if workspace.BindingID != nil && *workspace.BindingID != "" {
-		binding, err = s.getProjectHostBindingLocked(*workspace.BindingID)
+	if worktree.BindingID != nil && *worktree.BindingID != "" {
+		binding, err = s.getProjectHostBindingLocked(*worktree.BindingID)
 	} else {
-		binding, err = s.getLocalProjectBindingLocked(workspace.ProjectID)
+		binding, err = s.getLocalProjectBindingLocked(worktree.ProjectID)
 	}
 	if err != nil {
 		return nil, err
 	}
-	if binding == nil || binding.ProjectID != workspace.ProjectID {
-		return nil, sshPromptError("WORKSPACE_HOST_UNRESOLVED", "The Workspace execution host cannot be resolved.")
+	if binding == nil || binding.ProjectID != worktree.ProjectID {
+		return nil, sshPromptError("WORKTREE_HOST_UNRESOLVED", "The Worktree execution host cannot be resolved.")
 	}
 	return binding, nil
 }
 
-// UpdateWorkspaceDisplayName changes application metadata only, retaining the
-// branch, directory, Workspace identity and all session ownership.
-func (s *SQLiteStorage) UpdateWorkspaceDisplayName(id, name string) (*c.Workspace, error) {
+// UpdateWorktreeDisplayName changes application metadata only, retaining the
+// branch, directory, Worktree identity and all session ownership.
+func (s *SQLiteStorage) UpdateWorktreeDisplayName(id, name string) (*c.Worktree, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	result, err := s.conn.ExecContext(context.Background(), `UPDATE workspaces SET display_name=? WHERE id=?`, name, id)
+	result, err := s.conn.ExecContext(context.Background(), `UPDATE worktrees SET display_name=? WHERE id=?`, name, id)
 	if err != nil {
 		return nil, err
 	}
@@ -179,7 +179,7 @@ func (s *SQLiteStorage) UpdateWorkspaceDisplayName(id, name string) (*c.Workspac
 		return nil, err
 	}
 	if count == 0 {
-		return nil, sshPromptError("WORKSPACE_NOT_FOUND", "Workspace "+id+" does not exist.")
+		return nil, sshPromptError("WORKTREE_NOT_FOUND", "Worktree "+id+" does not exist.")
 	}
-	return s.getWorkspaceLocked(id)
+	return s.getWorktreeLocked(id)
 }

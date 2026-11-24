@@ -37,7 +37,7 @@ func sourceHistoryDates(r *sourceRefs, now time.Time) (after, before string) {
 	return after, before
 }
 
-func (d *desktop) queueSourceHistorySearch(s *sourceWorkspace) {
+func (d *desktop) queueSourceHistorySearch(s *sourceWorktree) {
 	r := &s.refs
 	if r.historySearchTimer != nil {
 		r.historySearchTimer.Stop()
@@ -55,7 +55,7 @@ func (d *desktop) queueSourceHistorySearch(s *sourceWorkspace) {
 	})
 }
 
-func (d *desktop) sourceHistorySearch(ctx *n.Context, s *sourceWorkspace) {
+func (d *desktop) sourceHistorySearch(ctx *n.Context, s *sourceWorktree) {
 	r, t, tr := &s.refs, d.theme, d.tr
 	previous := r.historyQuery
 	var filter n.Element
@@ -148,7 +148,7 @@ func (d *desktop) sourceHistorySearch(ctx *n.Context, s *sourceWorkspace) {
 	})
 }
 
-func (d *desktop) sourceHistoryScope(ctx *n.Context, s *sourceWorkspace) {
+func (d *desktop) sourceHistoryScope(ctx *n.Context, s *sourceWorktree) {
 	r, t, tr := &s.refs, d.theme, d.tr
 	p := d.sourceHistoryPreferences(s)
 	label := tr.SourceControlHistoryRange()

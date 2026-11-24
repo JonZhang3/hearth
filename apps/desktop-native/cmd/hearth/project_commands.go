@@ -11,20 +11,20 @@ import (
 )
 
 type projectCommandsView struct {
-	dialog      u.DialogState
-	open        bool
-	project     c.ProjectWithWorkspaces
-	workspaceID string
-	items       []c.ScriptDefinition
-	loading     bool
-	failure     string
-	request     uint64
+	dialog     u.DialogState
+	open       bool
+	project    c.ProjectWithWorktrees
+	worktreeID string
+	items      []c.ScriptDefinition
+	loading    bool
+	failure    string
+	request    uint64
 }
 
-func (d *desktop) projectForWorkspace(workspace string) *c.ProjectWithWorkspaces {
+func (d *desktop) projectForWorktree(worktree string) *c.ProjectWithWorktrees {
 	for _, project := range d.data.Projects {
-		for _, candidate := range project.Workspaces {
-			if candidate.ID == workspace {
+		for _, candidate := range project.Worktrees {
+			if candidate.ID == worktree {
 				return &project
 			}
 		}
@@ -32,12 +32,12 @@ func (d *desktop) projectForWorkspace(workspace string) *c.ProjectWithWorkspaces
 	return nil
 }
 
-func (d *desktop) openProjectCommands(project c.ProjectWithWorkspaces, workspace string) {
+func (d *desktop) openProjectCommands(project c.ProjectWithWorktrees, worktree string) {
 	view := &d.projectCommandsView
 	if project.Project.ID != view.project.Project.ID {
 		view.items = nil
 	}
-	view.open, view.project, view.workspaceID = true, project, workspace
+	view.open, view.project, view.worktreeID = true, project, worktree
 	d.loadProjectCommands(view)
 }
 
@@ -62,12 +62,12 @@ func (d *desktop) loadProjectCommands(view *projectCommandsView) {
 	}()
 }
 
-func (d *desktop) updateProjectCommands(project c.ProjectWithWorkspaces) {
+func (d *desktop) updateProjectCommands(project c.ProjectWithWorktrees) {
 	view := &d.projectCommandsView
 	if view.project.Project.ID != project.Project.ID {
 		return
 	}
-	if !slices.ContainsFunc(project.Workspaces, func(w c.Workspace) bool { return w.ID == view.workspaceID }) {
+	if !slices.ContainsFunc(project.Worktrees, func(w c.Worktree) bool { return w.ID == view.worktreeID }) {
 		view.open = false
 		view.request++
 		return

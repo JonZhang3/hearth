@@ -615,8 +615,8 @@ func TestSourceTurnStorageReopensSnapshotsWithoutReadingTheWorktree(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	seedSQLiteWorkspaces(t, storage, "workspace")
-	seedSQLiteThread(t, storage, "workspace", "thread", nil)
+	seedSQLiteWorktrees(t, storage, "worktree")
+	seedSQLiteThread(t, storage, "worktree", "thread", nil)
 	evidence, err := prepareTurnEvidence(files)
 	if err != nil {
 		t.Fatal(err)
@@ -637,19 +637,19 @@ func TestSourceTurnStorageReopensSnapshotsWithoutReadingTheWorktree(t *testing.T
 	}
 	defer func() { _ = storage.Close() }()
 	src := c.GitDiffSource{ThreadID: "thread", TurnID: new("turn"), Path: "tracked.txt"}
-	got, found, err := storage.readStoredTurnEvidence(ctx, "workspace", src, false)
+	got, found, err := storage.readStoredTurnEvidence(ctx, "worktree", src, false)
 	if err != nil || !found || len(got) != 1 || got[0].Original != files[0].Original || got[0].Modified != files[0].Modified {
 		t.Fatalf("reopened evidence: %#v, %v, %v", got, found, err)
 	}
-	summary, found, err := storage.readStoredTurnEvidence(ctx, "workspace", src, true)
+	summary, found, err := storage.readStoredTurnEvidence(ctx, "worktree", src, true)
 	if err != nil || !found || len(summary) != 1 || summary[0].Additions == nil || *summary[0].Additions != 1 || summary[0].Deletions == nil || *summary[0].Deletions != 0 || summary[0].Modified != "" {
 		t.Fatalf("reopened turn metadata must contain counts without reading file contents: %#v, %v", summary, err)
 	}
-	if _, found, err = storage.readStoredTurnEvidence(ctx, "other workspace", src, false); err != nil || found {
-		t.Fatalf("evidence escaped Workspace ownership: %v, %v", found, err)
+	if _, found, err = storage.readStoredTurnEvidence(ctx, "other worktree", src, false); err != nil || found {
+		t.Fatalf("evidence escaped Worktree ownership: %v, %v", found, err)
 	}
 	sqliteExec(t, storage, `UPDATE chat_turn_evidence_blobs SET bytes=x'00'`)
-	if _, _, err = storage.readStoredTurnEvidence(ctx, "workspace", src, false); err == nil {
+	if _, _, err = storage.readStoredTurnEvidence(ctx, "worktree", src, false); err == nil {
 		t.Fatal("corrupt Diff bytes were returned as historical evidence")
 	}
 
@@ -660,8 +660,8 @@ func TestSourceTurnStorageReopensSnapshotsWithoutReadingTheWorktree(t *testing.T
 func TestSourceTurnEvidencePreservesUnchangedAndSharedBlobs(t *testing.T) {
 	ctx := t.Context()
 	store, _ := sqliteFixture(t)
-	seedSQLiteWorkspaces(t, store, "workspace")
-	seedSQLiteThread(t, store, "workspace", "thread", nil)
+	seedSQLiteWorktrees(t, store, "worktree")
+	seedSQLiteThread(t, store, "worktree", "thread", nil)
 	stable := c.SourceControlDiff{Path: "stable.txt", State: "text", Modified: strings.Repeat("unchanged\n", 2048)}
 	changed := c.SourceControlDiff{Path: "changed.txt", State: "text", Modified: "previous"}
 	removed := c.SourceControlDiff{Path: "removed.txt", State: "text", Modified: "removed"}
@@ -692,13 +692,13 @@ func TestSourceTurnEvidencePreservesUnchangedAndSharedBlobs(t *testing.T) {
 		file c.SourceControlDiff
 	}{{"turn", stable}, {"turn", updated}, {"shared-turn", changed}} {
 		src := c.GitDiffSource{ThreadID: "thread", TurnID: &want.turn, Path: want.file.Path}
-		files, found, err := store.readStoredTurnEvidence(ctx, "workspace", src, false)
+		files, found, err := store.readStoredTurnEvidence(ctx, "worktree", src, false)
 		if err != nil || !found || len(files) != 1 || files[0].Modified != want.file.Modified {
 			t.Fatalf("Diff body at %s/%s became unavailable: %v", want.turn, want.file.Path, err)
 		}
 	}
 	src := c.GitDiffSource{ThreadID: "thread", TurnID: new("turn"), Path: removed.Path}
-	if files, _, err := store.readStoredTurnEvidence(ctx, "workspace", src, false); err != nil || len(files) != 0 {
+	if files, _, err := store.readStoredTurnEvidence(ctx, "worktree", src, false); err != nil || len(files) != 0 {
 		t.Fatalf("removed path remained in the latest evidence: %v, %v", files, err)
 	}
 	save("shared-turn", updated)

@@ -6,9 +6,9 @@ import (
 	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
-func terminalSummary(activity string, sequence int64) c.WorkspaceAgentSummary {
+func terminalSummary(activity string, sequence int64) c.WorktreeAgentSummary {
 	tab := "tab-1"
-	return c.WorkspaceAgentSummary{Kind: "terminal", WorkspaceID: "ws", PaneID: "pane:1", TabID: &tab, Activity: activity, StatusSequence: &sequence}
+	return c.WorktreeAgentSummary{Kind: "terminal", WorktreeID: "ws", PaneID: "pane:1", TabID: &tab, Activity: activity, StatusSequence: &sequence}
 }
 
 // A Terminal Agent must notify once per real status change: a startup
@@ -42,8 +42,8 @@ func TestTerminalAgentNotifiesOncePerStatusChange(t *testing.T) {
 	if _, notify := tracker.Observe(terminalSummary("waiting-permission", 5), true, true); !notify {
 		t.Fatal("permission request did not notify")
 	}
-	workspace, tab, pane, ok := ParseTerminalNotificationTarget(done.ID)
-	if !ok || workspace != "ws" || tab != "tab-1" || pane != "pane:1" {
-		t.Fatalf("target = %q %q %q %v", workspace, tab, pane, ok)
+	worktree, tab, pane, ok := ParseTerminalNotificationTarget(done.ID)
+	if !ok || worktree != "ws" || tab != "tab-1" || pane != "pane:1" {
+		t.Fatalf("target = %q %q %q %v", worktree, tab, pane, ok)
 	}
 }

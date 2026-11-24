@@ -21,9 +21,9 @@ const (
 var chatMarkdownMathWorker = make(chan struct{}, 1)
 
 type chatMarkdownMediaKey struct {
-	source, workspace string
-	pixels            int // zero for a formula
-	display           bool
+	source, worktree string
+	pixels           int // zero for a formula
+	display          bool
 }
 
 type chatMarkdownMediaEntry struct {
@@ -194,7 +194,7 @@ func (m *chatMarkdownMedia) start(d *desktop) {
 			var image n.ImageSource
 			var figure *render.Figure
 			if key.pixels != 0 {
-				image, _ = d.loadChatMarkdownImage(ctx, key.workspace, key.source, key.pixels)
+				image, _ = d.loadChatMarkdownImage(ctx, key.worktree, key.source, key.pixels)
 			} else {
 				select {
 				case chatMarkdownMathWorker <- struct{}{}:
@@ -328,7 +328,7 @@ func (d *desktop) chatMarkdownImageURL(ctx *n.Context, state *chatMarkdownState,
 			}
 		}
 		pixels := state.media.imagePixels(d, ctx.Now(), max(available, maxHeight))
-		key := chatMarkdownMediaKey{source: href, workspace: state.workspace, pixels: pixels}
+		key := chatMarkdownMediaKey{source: href, worktree: state.worktree, pixels: pixels}
 		entry := state.media.entries[key]
 		if visible {
 			entry = state.media.get(d, state, key)

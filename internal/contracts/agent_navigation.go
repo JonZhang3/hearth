@@ -7,12 +7,12 @@ import (
 	"time"
 )
 
-// WorkspaceAgentSummary is the transport-neutral navigation projection. Only
+// WorktreeAgentSummary is the transport-neutral navigation projection. Only
 // the owning Runtime may assert executionLive; persisted status cannot do so.
-type WorkspaceAgentSummary struct {
+type WorktreeAgentSummary struct {
 	Kind               string  `json:"kind"`
 	ExecutionLive      *bool   `json:"executionLive,omitempty"`
-	WorkspaceID        string  `json:"workspaceId"`
+	WorktreeID         string  `json:"worktreeId"`
 	Title              string  `json:"title"`
 	ProviderKind       *string `json:"providerKind"`
 	ModelID            *string `json:"modelId,omitempty"`
@@ -36,8 +36,8 @@ type WorkspaceAgentSummary struct {
 
 // MarshalJSON retains the required nullable Terminal session field while the
 // Chat branch omits fields belonging to the other union member.
-func (s WorkspaceAgentSummary) MarshalJSON() ([]byte, error) {
-	type alias WorkspaceAgentSummary
+func (s WorktreeAgentSummary) MarshalJSON() ([]byte, error) {
+	type alias WorktreeAgentSummary
 	if s.Kind == "terminal" {
 		return json.Marshal(struct {
 			alias
@@ -46,14 +46,14 @@ func (s WorkspaceAgentSummary) MarshalJSON() ([]byte, error) {
 	}
 	return json.Marshal(alias(s))
 }
-func (s WorkspaceAgentSummary) Key() string {
+func (s WorktreeAgentSummary) Key() string {
 	if s.Kind == "chat" {
 		return "chat:" + s.ThreadID
 	}
-	return "terminal:" + s.WorkspaceID + ":" + s.PaneID
+	return "terminal:" + s.WorktreeID + ":" + s.PaneID
 }
-func (s WorkspaceAgentSummary) Validate() error {
-	if s.WorkspaceID == "" || s.Title == "" || !slices.Contains([]string{"idle", "connecting", "working", "waiting-input", "waiting-permission", "plan-ready", "failed", "interrupted", "done"}, s.Activity) {
+func (s WorktreeAgentSummary) Validate() error {
+	if s.WorktreeID == "" || s.Title == "" || !slices.Contains([]string{"idle", "connecting", "working", "waiting-input", "waiting-permission", "plan-ready", "failed", "interrupted", "done"}, s.Activity) {
 		return errors.New("invalid Agent ownership/activity")
 	}
 	timestamps := []string{s.CreatedAt, s.UpdatedAt}
@@ -87,18 +87,18 @@ func (s WorkspaceAgentSummary) Validate() error {
 }
 
 type AgentNavigationSnapshot struct {
-	RuntimeInstanceID string                  `json:"runtimeInstanceId"`
-	Sequence          uint64                  `json:"sequence"`
-	Items             []WorkspaceAgentSummary `json:"items"`
+	RuntimeInstanceID string                 `json:"runtimeInstanceId"`
+	Sequence          uint64                 `json:"sequence"`
+	Items             []WorktreeAgentSummary `json:"items"`
 }
 type AgentNavigationChange struct {
-	Operation    string                 `json:"operation"`
-	Summary      *WorkspaceAgentSummary `json:"summary,omitempty"`
-	Active       *bool                  `json:"active,omitempty"`
-	Key          string                 `json:"key,omitempty"`
-	WorkspaceID  string                 `json:"workspaceId,omitempty"`
-	Version      *int64                 `json:"version,omitempty"`
-	RefreshChats *bool                  `json:"refreshChats,omitempty"`
+	Operation    string                `json:"operation"`
+	Summary      *WorktreeAgentSummary `json:"summary,omitempty"`
+	Active       *bool                 `json:"active,omitempty"`
+	Key          string                `json:"key,omitempty"`
+	WorktreeID   string                `json:"worktreeId,omitempty"`
+	Version      *int64                `json:"version,omitempty"`
+	RefreshChats *bool                 `json:"refreshChats,omitempty"`
 }
 type AgentNavigationEvent struct {
 	Type      string                  `json:"type"`
@@ -125,11 +125,11 @@ func ParseAgentNavigationEvent(raw []byte) (*AgentNavigationEvent, error) {
 				return nil, err
 			}
 		case "remove":
-			if change.Key == "" || change.WorkspaceID == "" {
+			if change.Key == "" || change.WorktreeID == "" {
 				return nil, errors.New("incomplete Agent removal")
 			}
 		case "invalidate":
-			if change.WorkspaceID == "" || change.Version == nil || *change.Version < 0 {
+			if change.WorktreeID == "" || change.Version == nil || *change.Version < 0 {
 				return nil, errors.New("incomplete Agent invalidation")
 			}
 		default:
@@ -145,17 +145,17 @@ type AgentHistoryCursor struct {
 }
 
 type AgentHistoryRead struct {
-	WorkspaceID string              `json:"workspaceId"`
-	Cursor      *AgentHistoryCursor `json:"cursor,omitempty"`
+	WorktreeID string              `json:"worktreeId"`
+	Cursor     *AgentHistoryCursor `json:"cursor,omitempty"`
 }
 
 // Valid requires both components of a populated keyset cursor.
 func (input AgentHistoryRead) Valid() bool {
-	return input.WorkspaceID != "" && (input.Cursor == nil || input.Cursor.SortAt != "" && input.Cursor.ThreadID != "")
+	return input.WorktreeID != "" && (input.Cursor == nil || input.Cursor.SortAt != "" && input.Cursor.ThreadID != "")
 }
 
 type AgentHistoryResult struct {
 	AgentNavigationSnapshot
-	WorkspaceID string              `json:"workspaceId"`
-	NextCursor  *AgentHistoryCursor `json:"nextCursor"`
+	WorktreeID string              `json:"worktreeId"`
+	NextCursor *AgentHistoryCursor `json:"nextCursor"`
 }

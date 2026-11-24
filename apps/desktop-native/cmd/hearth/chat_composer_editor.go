@@ -387,10 +387,10 @@ func composerEditorLineBreak(doc *rt.Document) {
 const composerClipboardFormat transfer.Format = "application/x-hearth-composer+json"
 
 type composerClipboard struct {
-	Text      string              `json:"text"`
-	Workspace string              `json:"workspaceId"`
-	Contexts  []c.ChatFileContext `json:"contexts"`
-	Inline    []core.ChatInline   `json:"inline"`
+	Text     string              `json:"text"`
+	Worktree string              `json:"worktreeId"`
+	Contexts []c.ChatFileContext `json:"contexts"`
+	Inline   []core.ChatInline   `json:"inline"`
 }
 
 func (d *desktop) richComposerClipboard(view *chatView, editor *composerEditor, command string, writable bool) bool {
@@ -412,10 +412,10 @@ func (d *desktop) richComposerClipboard(view *chatView, editor *composerEditor, 
 			}
 		}
 	}
-	return composerEditorClipboard(editor, view.snapshot.Thread.WorkspaceID, command, writable, func(text string) { d.addComposerPaste(view, editor, text) })
+	return composerEditorClipboard(editor, view.snapshot.Thread.WorktreeID, command, writable, func(text string) { d.addComposerPaste(view, editor, text) })
 }
 
-func composerEditorClipboard(editor *composerEditor, workspace, command string, writable bool, fold func(string)) bool {
+func composerEditorClipboard(editor *composerEditor, worktree, command string, writable bool, fold func(string)) bool {
 	doc := editor.doc
 	switch command {
 	case "copy", "cut":
@@ -427,7 +427,7 @@ func composerEditorClipboard(editor *composerEditor, workspace, command string, 
 		body, raw := composerEditorSnapshot(selection, "", nil)
 		body = copyComposerImageDefinitions(body, editor.source, selection)
 		selected := core.ReadChatDocument(body, raw)
-		clip, err := json.Marshal(composerClipboard{body, workspace, selected.Contexts, selected.Inline})
+		clip, err := json.Marshal(composerClipboard{body, worktree, selected.Contexts, selected.Inline})
 		if err != nil {
 			return false
 		}
@@ -441,13 +441,13 @@ func composerEditorClipboard(editor *composerEditor, workspace, command string, 
 		if err != nil {
 			return true
 		}
-		pasteComposerText(doc, data, workspace, command, fold)
+		pasteComposerText(doc, data, worktree, command, fold)
 		return true
 	}
 	return false
 }
 
-func pasteComposerText(doc *rt.Document, data transfer.Data, workspace, command string, fold func(string)) {
+func pasteComposerText(doc *rt.Document, data transfer.Data, worktree, command string, fold func(string)) {
 	plain, err := data.Read(transfer.Text)
 	if err != nil || !utf8.Valid(plain) || len(plain) == 0 {
 		return
@@ -464,7 +464,7 @@ func pasteComposerText(doc *rt.Document, data transfer.Data, workspace, command 
 	if fold != nil && len(body) > 1000 && utf8.RuneCountInString(body) > 1000 {
 		// Preserve semantic reference tokens when copying between Hearth editors.
 		var clip composerClipboard
-		if command == "pasteAndMatchStyle" || len(rich) == 0 || json.Unmarshal(rich, &clip) != nil || clip.Workspace != workspace || len(clip.Inline) == 0 && len(clip.Contexts) == 0 {
+		if command == "pasteAndMatchStyle" || len(rich) == 0 || json.Unmarshal(rich, &clip) != nil || clip.Worktree != worktree || len(clip.Inline) == 0 && len(clip.Contexts) == 0 {
 			fold(body)
 			return
 		}
@@ -476,7 +476,7 @@ func pasteComposerText(doc *rt.Document, data transfer.Data, workspace, command 
 	var metadata json.RawMessage
 	if raw := rich; len(raw) > 0 && len(raw) <= 512*1024 {
 		var clip composerClipboard
-		if json.Unmarshal(raw, &clip) == nil && clip.Text == body && clip.Workspace == workspace && len(clip.Contexts) <= 100 && len(clip.Inline) <= 100 {
+		if json.Unmarshal(raw, &clip) == nil && clip.Text == body && clip.Worktree == worktree && len(clip.Contexts) <= 100 && len(clip.Inline) <= 100 {
 			refs := core.ReadChatDocument(body, core.ChatDocument{Contexts: clip.Contexts, Inline: clip.Inline}.Encode())
 			for i := range refs.Contexts {
 				ref := &refs.Contexts[i]

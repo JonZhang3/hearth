@@ -58,7 +58,7 @@ type chatComposerMenuState struct {
 	trigger                           rune
 	query                             string
 	start, end                        int
-	workspace, thread                 string
+	worktree, thread                  string
 	cancel                            context.CancelFunc
 	files                             []c.ChatPathMatch
 	skills                            []c.ChatResource
@@ -71,12 +71,12 @@ type chatComposerMenuState struct {
 }
 
 type composerResourceKey struct {
-	thread, workspace, provider, account, model string
+	thread, worktree, provider, account, model string
 }
 
 func (view *chatView) composerResourceKey() composerResourceKey {
 	thread := &view.snapshot.Thread
-	key := composerResourceKey{thread: thread.ID, workspace: thread.WorkspaceID, account: string(thread.ProviderAccountID)}
+	key := composerResourceKey{thread: thread.ID, worktree: thread.WorktreeID, account: string(thread.ProviderAccountID)}
 	if desired := view.configuration.desired; desired != nil {
 		key.provider, key.account, key.model = desired.ProviderInstanceID, string(desired.ProviderAccountID), desired.ModelID
 		return key
@@ -120,7 +120,7 @@ func (s *chatComposerMenuState) close() {
 	}
 	s.pendingInit = nil
 	s.opened, s.trigger = false, 0
-	s.files, s.query, s.workspace, s.thread = nil, "", "", ""
+	s.files, s.query, s.worktree, s.thread = nil, "", "", ""
 	s.pointerSeen, s.focusRetry = false, false
 	if s.resourcesFailed {
 		s.invalidateResources()
@@ -159,24 +159,24 @@ func (d *desktop) updateComposerTrigger(view *chatView, anchor, caret int) {
 	if state.dismissed != "" && state.dismissed == string(text) {
 		return
 	}
-	if state.opened && state.trigger == text[start] && state.query == query && state.start == start && state.workspace == view.snapshot.Thread.WorkspaceID && state.thread == view.snapshot.Thread.ID {
+	if state.opened && state.trigger == text[start] && state.query == query && state.start == start && state.worktree == view.snapshot.Thread.WorktreeID && state.thread == view.snapshot.Thread.ID {
 		return
 	}
 	if state.opened && state.trigger == '/' && text[start] == '/' && state.start == start &&
-		state.workspace == view.snapshot.Thread.WorkspaceID && state.thread == view.snapshot.Thread.ID {
+		state.worktree == view.snapshot.Thread.WorktreeID && state.thread == view.snapshot.Thread.ID {
 		state.query, state.end, state.cursor = query, caret, 0
 		state.selected, state.reveal = "", true
 		return
 	}
 	if state.opened && state.trigger == '@' && text[start] == '@' && state.start == start &&
-		state.thread == view.snapshot.Thread.ID && state.workspace == view.snapshot.Thread.WorkspaceID {
+		state.thread == view.snapshot.Thread.ID && state.worktree == view.snapshot.Thread.WorktreeID {
 		state.query, state.end = query, caret
 		d.loadComposerPaths(state)
 		return
 	}
 	state.close()
 	state.opened, state.trigger, state.query, state.start, state.end = true, text[start], query, start, caret
-	state.workspace, state.thread = view.snapshot.Thread.WorkspaceID, view.snapshot.Thread.ID
+	state.worktree, state.thread = view.snapshot.Thread.WorktreeID, view.snapshot.Thread.ID
 	state.resetSelection()
 	if state.trigger == '@' {
 		d.loadComposerPaths(state)
@@ -225,7 +225,7 @@ func (d *desktop) loadComposerSkills(view *chatView) {
 		state.invalidateResources()
 		state.resourceKey, state.skills, state.pendingInit = key, nil, nil
 	}
-	if state.resourcesRequested || key.provider == "" || key.thread == "" || key.workspace == "" || d.client == nil {
+	if state.resourcesRequested || key.provider == "" || key.thread == "" || key.worktree == "" || d.client == nil {
 		return
 	}
 	state.resourcesLoading = true
@@ -236,7 +236,7 @@ func (d *desktop) loadComposerSkills(view *chatView) {
 	state.resourcesRequested, state.cancelResources = true, cancel
 	go func() {
 		var skills []c.ChatResource
-		err := d.client.Request(ctx, "chat.skills.list", map[string]string{"workspaceId": key.workspace, "providerInstanceId": key.provider, "threadId": key.thread}, &skills)
+		err := d.client.Request(ctx, "chat.skills.list", map[string]string{"worktreeId": key.worktree, "providerInstanceId": key.provider, "threadId": key.thread}, &skills)
 		mygo.RunOnMain(func() {
 			defer cancel()
 			if ctx.Err() != nil || d.chat.views[key.thread] != view {
@@ -462,7 +462,7 @@ func (d *desktop) chatComposerActionTrigger(ctx *n.Context, view *chatView, inpu
 			a, b := view.composerRich.editor.doc.Selection()
 			state.caret, state.selectionEnd = min(a, b), max(a, b)
 			state.opened = true
-			state.workspace, state.thread = view.snapshot.Thread.WorkspaceID, view.snapshot.Thread.ID
+			state.worktree, state.thread = view.snapshot.Thread.WorktreeID, view.snapshot.Thread.ID
 			state.resetSelection()
 			d.loadComposerSkills(view)
 		}

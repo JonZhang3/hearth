@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-// Workspace aliases must not bypass ownership of the same Runtime data directory.
+// Worktree aliases must not bypass ownership of the same Runtime data directory.
 func TestDirectoryAliasSharesOwnership(t *testing.T) {
 	parent := t.TempDir()
 	path := filepath.Join(parent, "data")

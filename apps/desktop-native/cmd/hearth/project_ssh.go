@@ -17,13 +17,13 @@ import (
 type sshProjectState struct {
 	open, busy                                                    bool
 	dialog                                                        u.DialogState
-	project                                                       c.ProjectWithWorkspaces
+	project                                                       c.ProjectWithWorktrees
 	targets                                                       []c.SSHTarget
 	target, path, remoteURL, failure, receiptSignature, receiptID string
 	mode                                                          int
 }
 
-func (d *desktop) openSSHProject(project c.ProjectWithWorkspaces) {
+func (d *desktop) openSSHProject(project c.ProjectWithWorktrees) {
 	s := &sshProjectState{open: true, project: project}
 	d.sshProject = s
 	go func() {
@@ -194,7 +194,7 @@ func (d *desktop) sshBindingOperation(s *sshProjectState, binding c.ProjectHostB
 	s.failure = ""
 	release := d.authorizeSSH([]string{*binding.Host.ConnectionProfileID})
 	d.runCloseWork(func() {
-		var project *c.ProjectWithWorkspaces
+		var project *c.ProjectWithWorktrees
 		var err error
 		if unbind {
 			project, err = d.client.UnbindProjectHost(context.Background(), binding.ID)
@@ -213,18 +213,18 @@ func (d *desktop) sshBindingOperation(s *sshProjectState, binding c.ProjectHostB
 		})
 	})
 }
-func (d *desktop) replaceSSHProject(s *sshProjectState, project c.ProjectWithWorkspaces) {
+func (d *desktop) replaceSSHProject(s *sshProjectState, project c.ProjectWithWorktrees) {
 	s.project = project
 	live := map[string]bool{}
-	for _, workspace := range project.Workspaces {
-		live[workspace.ID] = true
+	for _, worktree := range project.Worktrees {
+		live[worktree.ID] = true
 	}
-	if index := slices.IndexFunc(d.data.Projects, func(value c.ProjectWithWorkspaces) bool { return value.Project.ID == project.Project.ID }); index >= 0 {
-		for _, workspace := range d.data.Projects[index].Workspaces {
-			if !live[workspace.ID] {
-				delete(d.tabs, workspace.ID)
-				delete(d.collapsedWorkspaces, workspace.ID)
-				d.forgetSidebarWorkspaceAgents(workspace.ID)
+	if index := slices.IndexFunc(d.data.Projects, func(value c.ProjectWithWorktrees) bool { return value.Project.ID == project.Project.ID }); index >= 0 {
+		for _, worktree := range d.data.Projects[index].Worktrees {
+			if !live[worktree.ID] {
+				delete(d.tabs, worktree.ID)
+				delete(d.collapsedWorktrees, worktree.ID)
+				d.forgetSidebarWorktreeAgents(worktree.ID)
 			}
 		}
 		d.data.Projects[index] = project
@@ -232,11 +232,11 @@ func (d *desktop) replaceSSHProject(s *sshProjectState, project c.ProjectWithWor
 	// A single Project replacement does not navigate in the original store.
 	// Hide removed resource owners without turning this into a list-removal
 	// fallback; Runtime separately reconciles the durable restart selection.
-	if d.data.Session != nil && d.data.Session.WorkspaceID != "" {
+	if d.data.Session != nil && d.data.Session.WorktreeID != "" {
 		found := false
 		for _, entry := range d.data.Projects {
-			for _, workspace := range entry.Workspaces {
-				found = found || workspace.ID == d.data.Session.WorkspaceID
+			for _, worktree := range entry.Worktrees {
+				found = found || worktree.ID == d.data.Session.WorktreeID
 			}
 		}
 		if !found {
@@ -244,8 +244,8 @@ func (d *desktop) replaceSSHProject(s *sshProjectState, project c.ProjectWithWor
 		}
 	}
 	d.updateProjectCommands(project)
-	for _, workspace := range project.Workspaces {
-		d.invalidateSidebarHistory(workspace.ID)
+	for _, worktree := range project.Worktrees {
+		d.invalidateSidebarHistory(worktree.ID)
 	}
 	d.sidebarChats.snapshotDirty = true
 	d.loadSidebarAgentSnapshot()

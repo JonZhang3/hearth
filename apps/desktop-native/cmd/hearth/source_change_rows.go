@@ -30,7 +30,7 @@ func (d *desktop) sourceChangeRowStyle(ctx *n.Context, line n.Element, selected,
 	line.Background(background)
 }
 
-func (d *desktop) sourceChangeGroupRow(ctx *n.Context, s *sourceWorkspace, row sourceChangeRow, spaced bool, pose sourceChangePose) {
+func (d *desktop) sourceChangeGroupRow(ctx *n.Context, s *sourceWorktree, row sourceChangeRow, spaced bool, pose sourceChangePose) {
 	t := d.theme
 	area, group := row.area, row.group
 	line := n.Row(ctx)
@@ -132,7 +132,7 @@ func (d *desktop) sourceChangeStats(ctx *n.Context, e c.SourceControlChange) {
 	})
 }
 
-func (d *desktop) sourceChangeActions(ctx *n.Context, s *sourceWorkspace, line n.Element, area string, group bool, paths func() []string, discard func()) {
+func (d *desktop) sourceChangeActions(ctx *n.Context, s *sourceWorktree, line n.Element, area string, group bool, paths func() []string, discard func()) {
 	if area == "committed" {
 		return
 	}
@@ -184,7 +184,7 @@ type sourceChangeRow struct {
 	group     bool
 }
 
-func (d *desktop) sourceChangeProjection(s *sourceWorkspace) ([]sourceChangeRow, bool) {
+func (d *desktop) sourceChangeProjection(s *sourceWorktree) ([]sourceChangeRow, bool) {
 	prefs := d.data.Session.Sidebar.SourceControl
 	if override := s.changeDisclosure; override != nil {
 		prefs.CollapsedBranchPaths, prefs.CollapsedChangeAreas = override.CollapsedBranchPaths, override.CollapsedChangeAreas
@@ -215,7 +215,7 @@ func (d *desktop) sourceChangeProjection(s *sourceWorkspace) ([]sourceChangeRow,
 	return rows, tree
 }
 
-func projectSourceChangeRows(p c.WorkspaceSourceControlState, changes []c.SourceControlChange, allDirectories bool) []sourceChangeRow {
+func projectSourceChangeRows(p c.WorktreeSourceControlState, changes []c.SourceControlChange, allDirectories bool) []sourceChangeRow {
 	var rows []sourceChangeRow
 	closed := make(map[string]bool, len(p.CollapsedBranchPaths))
 	for _, key := range p.CollapsedBranchPaths {
@@ -251,7 +251,7 @@ func projectSourceChangeRows(p c.WorkspaceSourceControlState, changes []c.Source
 
 // Keep a visible file visible when Git moves it, and keep expanded parents
 // expanded when a change causes a directory chain to be compacted.
-func reconcileSourceChangeDisclosure(p *c.WorkspaceSourceControlState, previous []sourceChangeRow, entries []c.SourceControlChange) bool {
+func reconcileSourceChangeDisclosure(p *c.WorktreeSourceControlState, previous []sourceChangeRow, entries []c.SourceControlChange) bool {
 	keys := make(map[string]bool, len(entries))
 	for _, entry := range entries {
 		keys[sourceChangeKey(entry)] = true
@@ -300,9 +300,9 @@ func reconcileSourceChangeDisclosure(p *c.WorkspaceSourceControlState, previous 
 	return changed
 }
 
-func (d *desktop) saveSourceChangeDisclosure(s *sourceWorkspace, prefs c.WorkspaceSourceControlState) {
+func (d *desktop) saveSourceChangeDisclosure(s *sourceWorktree, prefs c.WorktreeSourceControlState) {
 	s.changeDisclosure = &prefs
-	d.reconcileWorkspaceSession(s.id, func(current *c.WorkspaceSession) *c.WorkspaceSession {
+	d.reconcileWorktreeSession(s.id, func(current *c.WorktreeSession) *c.WorktreeSession {
 		if current == nil {
 			return nil
 		}

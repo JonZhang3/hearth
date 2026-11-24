@@ -51,7 +51,7 @@ func (s *ChatService) projectAgent(e *chatExecution, provider string, u provider
 				return err
 			}
 		} else if newAgent {
-			a = c.ChatAgent{ID: u.id, Kind: "provider", ParentThreadID: root, WorkspaceID: t.WorkspaceID, OriginTurnID: &e.logicalTurn, Title: "Agent", Status: "running", DetailMode: "provider-timeline", ProviderKind: &provider, ProviderInstanceID: t.ProviderInstanceID, ModelID: t.ModelID, CreatedAt: now}
+			a = c.ChatAgent{ID: u.id, Kind: "provider", ParentThreadID: root, WorktreeID: t.WorktreeID, OriginTurnID: &e.logicalTurn, Title: "Agent", Status: "running", DetailMode: "provider-timeline", ProviderKind: &provider, ProviderInstanceID: t.ProviderInstanceID, ModelID: t.ModelID, CreatedAt: now}
 		} else {
 			return err
 		}

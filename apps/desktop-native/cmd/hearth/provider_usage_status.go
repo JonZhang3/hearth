@@ -375,7 +375,7 @@ func (d *desktop) providerQuotaAccountPicker(ctx *n.Context, state c.ProviderAcc
 	if state.ActiveAccountID != nil {
 		selected = *state.ActiveAccountID
 	}
-	// Accounts appear by workspace or organization name, never as email text.
+	// Accounts appear by worktree or organization name, never as email text.
 	systemName := providerAccountName{label: tr.SettingsProviderAccountsSystemDefault(), name: tr.SettingsProviderAccountsSystemDefault()}
 	names := map[string]providerAccountName{systemAccount: systemName}
 	option := func(id string, name providerAccountName, account *string) u.SelectOption {

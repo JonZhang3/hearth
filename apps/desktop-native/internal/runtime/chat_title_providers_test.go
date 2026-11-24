@@ -32,7 +32,7 @@ func TestOpenCodeTitleOwnsAndCleansOnlyItsToolDeniedSession(t *testing.T) {
 				mu.Lock()
 				defer mu.Unlock()
 				if request.URL.Query().Get("directory") != root {
-					t.Error("helper requested a directory outside its isolated workspace")
+					t.Error("helper requested a directory outside its isolated worktree")
 				}
 				switch request.Method + " " + request.URL.Path {
 				case "POST /session":

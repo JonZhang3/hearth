@@ -536,12 +536,12 @@ func (service *ChatService) readNativeChatImageChunk(ctx context.Context, input 
 	if !input.Valid() {
 		return nil, errors.New("invalid Chat image chunk")
 	}
-	workspace, err := service.storage.chatThreadWorkspace(ctx, input.ThreadID)
+	worktree, err := service.storage.chatThreadWorktree(ctx, input.ThreadID)
 	if err != nil {
 		return nil, err
 	}
-	if workspace != input.WorkspaceID {
-		return nil, sshPromptError("WORKSPACE_HOST_MISMATCH", "The selected Workspace does not own this Chat.")
+	if worktree != input.WorktreeID {
+		return nil, sshPromptError("WORKTREE_HOST_MISMATCH", "The selected Worktree does not own this Chat.")
 	}
 	root, err := service.openChatAttachmentDirectory(input.ThreadID)
 	if err != nil {

@@ -17,7 +17,7 @@ func (d *desktop) chatBrowserReferencePicker(ctx *n.Context, view *chatView, dis
 		return
 	}
 	session := d.data.Session
-	if session.WorkspaceID != view.snapshot.Thread.WorkspaceID || len(session.Browser.PendingReferences) == 0 {
+	if session.WorktreeID != view.snapshot.Thread.WorktreeID || len(session.Browser.PendingReferences) == 0 {
 		return
 	}
 	refs := session.Browser.PendingReferences
@@ -73,7 +73,7 @@ func (d *desktop) attachBrowserReference(view *chatView, ref c.BrowserPendingRef
 	id := "browser:" + ref.ID
 	if doc.Context(id) == nil {
 		if len(doc.Contexts) >= 100 {
-			d.reportWorkspaceError(nil, "userErrors.chat")
+			d.reportWorktreeError(nil, "userErrors.chat")
 			return
 		}
 		block := "Browser element:\nURL: " + ref.URL + "\nSelector: " + ref.Selector
@@ -92,12 +92,12 @@ func (d *desktop) attachBrowserReference(view *chatView, ref c.BrowserPendingRef
 	}
 	view.focusComposer = true
 	view.consumingBrowserReference = true
-	workspace := view.snapshot.Thread.WorkspaceID
-	d.enqueueWorkspaceOperation(workspace, func(ctx context.Context) (*c.WorkspaceSession, error) {
+	worktree := view.snapshot.Thread.WorktreeID
+	d.enqueueWorktreeOperation(worktree, func(ctx context.Context) (*c.WorktreeSession, error) {
 		if err := owner.Flush(ctx); err != nil {
 			return nil, err
 		}
-		return d.persistWorkspaceChange(ctx, workspace, func(current *c.WorkspaceSession) (*c.WorkspaceSession, error) {
+		return d.persistWorktreeChange(ctx, worktree, func(current *c.WorktreeSession) (*c.WorktreeSession, error) {
 			if !slices.Contains(current.Browser.PendingReferences, ref) {
 				return current, nil
 			}
@@ -108,7 +108,7 @@ func (d *desktop) attachBrowserReference(view *chatView, ref c.BrowserPendingRef
 	}, func(err error) {
 		view.consumingBrowserReference = false
 		if err != nil {
-			d.reportWorkspaceError(err, "userErrors.chat")
+			d.reportWorktreeError(err, "userErrors.chat")
 		}
 	})
 }

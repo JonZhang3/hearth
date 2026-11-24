@@ -34,7 +34,7 @@ func (client *Client) ObservePowerAgents(report func(int, bool)) (refresh func()
 	go func() {
 		defer close(finished)
 		defer report(0, false)
-		items := map[string]c.WorkspaceAgentSummary{}
+		items := map[string]c.WorktreeAgentSummary{}
 		sequence := uint64(0)
 		instance := ""
 		failed := false
@@ -69,7 +69,7 @@ func (client *Client) ObservePowerAgents(report func(int, bool)) (refresh func()
 						delete(items, change.Key)
 					case "invalidate":
 						for k, item := range items {
-							if item.WorkspaceID == change.WorkspaceID {
+							if item.WorktreeID == change.WorktreeID {
 								delete(items, k)
 							}
 						}
@@ -105,7 +105,7 @@ func (client *Client) ObservePowerAgents(report func(int, bool)) (refresh func()
 			}
 			readCtx, stop := context.WithTimeout(ctx, 10*time.Second)
 			var snapshot c.AgentNavigationSnapshot
-			err := client.Request(readCtx, "workspaceSession.agentSnapshot", struct{}{}, &snapshot)
+			err := client.Request(readCtx, "worktreeSession.agentSnapshot", struct{}{}, &snapshot)
 			stop()
 			if ctx.Err() != nil {
 				return

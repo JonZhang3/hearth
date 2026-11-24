@@ -22,36 +22,36 @@ func (service *ChatService) searchComposerPaths(ctx context.Context, requestID, 
 	if err != nil {
 		return nil, err
 	}
-	return service.searchWorkspacePaths(ctx, requestID, thread.WorkspaceID, query)
+	return service.searchWorktreePaths(ctx, requestID, thread.WorktreeID, query)
 }
 
-// searchWorkspacePaths searches the Workspace's owning host, including SSH
-// Workspaces whose Chat lives on the Relay rather than the desktop.
-func (service *ChatService) searchWorkspacePaths(ctx context.Context, requestID, workspaceID, query string) (any, error) {
+// searchWorktreePaths searches the Worktree's owning host, including SSH
+// Worktrees whose Chat lives on the Relay rather than the desktop.
+func (service *ChatService) searchWorktreePaths(ctx context.Context, requestID, worktreeID, query string) (any, error) {
 	if core.UTF16Length(query) > 512 {
 		return nil, sshPromptError("INVALID_REQUEST", "The reference query is too long.")
 	}
 	if service.pathSearch == nil {
-		return nil, sshPromptError("WORKSPACE_NOT_AVAILABLE", "The selected Workspace is unavailable.")
+		return nil, sshPromptError("WORKTREE_NOT_AVAILABLE", "The selected Worktree is unavailable.")
 	}
-	workspace, err := service.storage.GetWorkspace(workspaceID)
+	worktree, err := service.storage.GetWorktree(worktreeID)
 	if err != nil {
 		return nil, err
 	}
-	if workspace == nil || workspace.Availability != "available" {
-		return nil, sshPromptError("WORKSPACE_NOT_AVAILABLE", "The selected Workspace is unavailable.")
+	if worktree == nil || worktree.Availability != "available" {
+		return nil, sshPromptError("WORKTREE_NOT_AVAILABLE", "The selected Worktree is unavailable.")
 	}
-	params, err := json.Marshal(map[string]string{"workspaceId": workspaceID, "query": query})
+	params, err := json.Marshal(map[string]string{"worktreeId": worktreeID, "query": query})
 	if err != nil {
 		return nil, err
 	}
 	return service.pathSearch.Handle(ctx, c.Request{ID: requestID, Method: "files.searchChatPaths", Params: params})
 }
 
-func searchChatPaths(ctx context.Context, workspacePath, query string) ([]c.ChatPathMatch, error) {
+func searchChatPaths(ctx context.Context, worktreePath, query string) ([]c.ChatPathMatch, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	out, err := projectGit(ctx, 16*1024*1024, true, "-C", workspacePath, "ls-files", "-c", "-o", "--exclude-standard", "-z")
+	out, err := projectGit(ctx, 16*1024*1024, true, "-C", worktreePath, "ls-files", "-c", "-o", "--exclude-standard", "-z")
 	if err != nil {
 		return nil, err
 	}

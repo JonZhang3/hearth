@@ -22,17 +22,17 @@ import (
 )
 
 type explorerState struct {
-	autoSave        fileAutoSaveState
-	mutations       map[explorerMutation]bool
-	entryWrites     int
-	closing         bool
-	draftTimers     map[string]*time.Timer
-	activeWorkspace string
-	order           []string
-	files           map[string]*fileView
-	preferencePath  string
-	visibility      map[string]app.ExplorerVisibility
-	views           map[string]*explorerView
+	autoSave       fileAutoSaveState
+	mutations      map[explorerMutation]bool
+	entryWrites    int
+	closing        bool
+	draftTimers    map[string]*time.Timer
+	activeWorktree string
+	order          []string
+	files          map[string]*fileView
+	preferencePath string
+	visibility     map[string]app.ExplorerVisibility
+	views          map[string]*explorerView
 
 	resizing    bool
 	width       float32
@@ -40,7 +40,7 @@ type explorerState struct {
 	tools       *u.MorphingTabsView
 	toolbarMenu u.ContextMenuState
 }
-type explorerCopy struct{ workspace, path, kind string }
+type explorerCopy struct{ worktree, path, kind string }
 type explorerView struct {
 	watchGeneration            uint64
 	loader                     *app.ExplorerDirectoryLoader
@@ -56,7 +56,7 @@ type explorerView struct {
 	rootMenu                   u.ContextMenuState
 	trashing                   bool
 
-	workspace       string
+	worktree        string
 	directories     map[string][]c.DirectoryEntry
 	expanded        map[string]bool
 	loading         map[string]uint64
@@ -92,7 +92,7 @@ func (d *desktop) explorerView() *explorerView {
 	if d.data.Session == nil {
 		return nil
 	}
-	id := d.data.Session.WorkspaceID
+	id := d.data.Session.WorktreeID
 	if d.explorer.views == nil {
 		d.explorer.views = map[string]*explorerView{}
 	}
@@ -102,10 +102,10 @@ func (d *desktop) explorerView() *explorerView {
 		}
 		return v
 	}
-	v := &explorerView{workspace: id, directories: map[string][]c.DirectoryEntry{}, expanded: map[string]bool{}, loading: map[string]uint64{}, visibility: app.ExplorerVisibility{ShowDotfiles: true, ShowIgnoredFiles: true}, selected: -1, dirty: true, git: map[string]c.ExplorerGitDecoration{}}
+	v := &explorerView{worktree: id, directories: map[string][]c.DirectoryEntry{}, expanded: map[string]bool{}, loading: map[string]uint64{}, visibility: app.ExplorerVisibility{ShowDotfiles: true, ShowIgnoredFiles: true}, selected: -1, dirty: true, git: map[string]c.ExplorerGitDecoration{}}
 	v.loader = app.NewExplorerDirectoryLoader(func(p string, entries []c.DirectoryEntry, revision uint64) {
 		mygo.RunOnMain(func() {
-			if d.explorer.views[v.workspace] != v || !v.loader.Current(p, revision) {
+			if d.explorer.views[v.worktree] != v || !v.loader.Current(p, revision) {
 				return
 			}
 			v.directories[p] = entries
@@ -151,10 +151,10 @@ func (d *desktop) loadExplorerDirectory(v *explorerView, p string, force bool) {
 	v.loading[p] = token
 	go func() {
 		_, revision, err := v.loader.Load(context.Background(), p, force, func(ctx context.Context) ([]c.DirectoryEntry, error) {
-			return d.client.ListDirectory(ctx, v.workspace, p)
+			return d.client.ListDirectory(ctx, v.worktree, p)
 		})
 		mygo.RunOnMain(func() {
-			if d.explorer.views[v.workspace] != v || v.loading[p] != token {
+			if d.explorer.views[v.worktree] != v || v.loading[p] != token {
 				return
 			}
 			delete(v.loading, p)
@@ -203,7 +203,7 @@ func (d *desktop) refreshExplorer(v *explorerView) {
 				wg.Go(func() {
 					for p := range jobs {
 						entries, _, err := v.loader.Load(ctx, p, true, func(readContext context.Context) ([]c.DirectoryEntry, error) {
-							return d.client.ListDirectory(readContext, v.workspace, p)
+							return d.client.ListDirectory(readContext, v.worktree, p)
 						})
 						mu.Lock()
 						if err != nil {
@@ -231,7 +231,7 @@ func (d *desktop) refreshExplorer(v *explorerView) {
 			pending = next
 		}
 		mygo.RunOnMain(func() {
-			if ctx.Err() != nil || d.explorer.views[v.workspace] != v {
+			if ctx.Err() != nil || d.explorer.views[v.worktree] != v {
 				return
 			}
 			for p := range v.directories {
@@ -260,7 +260,7 @@ func (d *desktop) refreshExplorer(v *explorerView) {
 	}()
 }
 func (d *desktop) refreshExplorerGit(v *explorerView) {
-	if !d.explorerGitEnabled(v.workspace) {
+	if !d.explorerGitEnabled(v.worktree) {
 		v.gitEntries = nil
 		v.git = map[string]c.ExplorerGitDecoration{}
 		return
@@ -282,17 +282,17 @@ func (d *desktop) scheduleExplorerGit(v *explorerView) {
 	v.gitTimer = time.AfterFunc(delay, func() {
 		mygo.RunOnMain(func() {
 			v.gitTimer = nil
-			if d.explorer.views[v.workspace] != v || !v.watchStarted {
+			if d.explorer.views[v.worktree] != v || !v.watchStarted {
 				return
 			}
 			v.gitPending = false
 			v.gitRefreshing = true
 			go func() {
-				entries, err := d.client.ExplorerDecorations(context.Background(), v.workspace)
+				entries, err := d.client.ExplorerDecorations(context.Background(), v.worktree)
 				mygo.RunOnMain(func() {
 					v.gitRefreshing = false
 					v.gitLastEnded = time.Now()
-					if d.explorer.views[v.workspace] != v {
+					if d.explorer.views[v.worktree] != v {
 						return
 					}
 					if err == nil {
@@ -401,7 +401,7 @@ func (d *desktop) expandExplorer(v *explorerView, p string) {
 				wg.Go(func() {
 					for dir := range jobs {
 						entries, _, err := v.loader.Load(ctx, dir, true, func(readContext context.Context) ([]c.DirectoryEntry, error) {
-							return d.client.ListDirectory(readContext, v.workspace, dir)
+							return d.client.ListDirectory(readContext, v.worktree, dir)
 						})
 						mu.Lock()
 						if err != nil {
@@ -429,7 +429,7 @@ func (d *desktop) expandExplorer(v *explorerView, p string) {
 			done := make(chan struct{})
 			mygo.RunOnMain(func() {
 				defer close(done)
-				if d.explorer.views[v.workspace] != v || generation != v.expansion || ctx.Err() != nil {
+				if d.explorer.views[v.worktree] != v || generation != v.expansion || ctx.Err() != nil {
 					return
 				}
 				for dir, entries := range batch {
@@ -506,7 +506,7 @@ func (d *desktop) submitExplorerEdit(v *explorerView) {
 	var unlock func()
 	if e.original != "" {
 		method = "files.renameEntry"
-		waits, unlock = d.lockExplorerMutation(v.workspace, e.original)
+		waits, unlock = d.lockExplorerMutation(v.worktree, e.original)
 		if unlock == nil {
 			e.pending = false
 			return
@@ -514,7 +514,7 @@ func (d *desktop) submitExplorerEdit(v *explorerView) {
 	} else {
 		d.explorer.entryWrites++
 	}
-	input := c.FileRequest{WorkspaceID: v.workspace, ParentRelativePath: e.parent, RelativePath: e.original, Name: name, Kind: e.kind}
+	input := c.FileRequest{WorktreeID: v.worktree, ParentRelativePath: e.parent, RelativePath: e.original, Name: name, Kind: e.kind}
 	d.runCloseWork(func() {
 		for _, done := range waits {
 			<-done
@@ -607,8 +607,8 @@ func (d *desktop) renderFileExplorer(ctx *n.Context, v *explorerView) {
 		n.Row(ctx).Height(36).Shrink(0).FillWidth().BorderWidth(0, 0, 1, 0).BorderColor(t.Tokens.Color("edge")).Padding(0, 8).AlignItems(n.Center).Children(func() {
 			name := ""
 			for _, p := range d.data.Projects {
-				for _, w := range p.Workspaces {
-					if w.ID == v.workspace {
+				for _, w := range p.Worktrees {
+					if w.ID == v.worktree {
 						name = path.Base(w.Path)
 					}
 				}
@@ -654,7 +654,7 @@ func (d *desktop) renderFileExplorer(ctx *n.Context, v *explorerView) {
 		listTheme.InactiveAccent = listTheme.Accent
 		listTheme.AccentText = t.Tokens.Color("foreground")
 		ctx.SetTheme(&listTheme)
-		list := n.List(ctx.Key(v.workspace+":file-tree"), &v.list, len(v.rows)).Role(n.RoleTree).Label(tr.WorkspaceFiles()).Grow(1).MinHeight(0).FillWidth().Padding(4).RowWidth(d.explorerRowWidth(ctx, v))
+		list := n.List(ctx.Key(v.worktree+":file-tree"), &v.list, len(v.rows)).Role(n.RoleTree).Label(tr.WorktreeFiles()).Grow(1).MinHeight(0).FillWidth().Padding(4).RowWidth(d.explorerRowWidth(ctx, v))
 		list.Rows(func(r n.ListRow) {
 			row := v.rows[r.Index]
 			rc := r.Context
@@ -974,7 +974,7 @@ func (d *desktop) revealActiveExplorerFile(v *explorerView) {
 			parent := strings.Join(parts[:i], "/")
 			target := strings.Join(parts[:i+1], "/")
 			entries, _, err := v.loader.Load(ctx, parent, false, func(readContext context.Context) ([]c.DirectoryEntry, error) {
-				return d.client.ListDirectory(readContext, v.workspace, parent)
+				return d.client.ListDirectory(readContext, v.worktree, parent)
 			})
 			if err != nil {
 				return
@@ -995,7 +995,7 @@ func (d *desktop) revealActiveExplorerFile(v *explorerView) {
 			}
 		}
 		mygo.RunOnMain(func() {
-			if ctx.Err() != nil || d.explorer.views[v.workspace] != v || v.revealKey != key {
+			if ctx.Err() != nil || d.explorer.views[v.worktree] != v || v.revealKey != key {
 				return
 			}
 			for _, parent := range parents {

@@ -7,10 +7,10 @@ import (
 )
 
 // Dropping at either side of the source's current slot must preserve the
-// stored order, including mixed Project and Workspace pins.
+// stored order, including mixed Project and Worktree pins.
 func TestSidebarDropAnchorRejectsUnchangedOrder(t *testing.T) {
 	a := c.SidebarTarget{Kind: "project", ID: "a"}
-	b := c.SidebarTarget{Kind: "workspace", ID: "b"}
+	b := c.SidebarTarget{Kind: "worktree", ID: "b"}
 	candidate := c.SidebarTarget{Kind: "project", ID: "c"}
 	siblings := []c.SidebarTarget{a, b, candidate}
 	for _, scenario := range []struct {

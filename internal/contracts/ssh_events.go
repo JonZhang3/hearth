@@ -52,15 +52,15 @@ type SSHPasswordlessAuthorization struct {
 // SSHConnectionEvent includes every original event variant; MarshalJSON emits
 // only the selected variant so nullable errors differ from omitted metadata.
 type SSHConnectionEvent struct {
-	Type                             string
-	State                            *SSHConnectionState
-	WorkspaceID, ConnectionProfileID string
-	Checking                         *bool
-	Error                            *SSHError
-	Prompt                           *SSHPrompt
-	ID                               string
-	OperationID                      *string
-	Authorizations                   []SSHPasswordlessAuthorization
+	Type                            string
+	State                           *SSHConnectionState
+	WorktreeID, ConnectionProfileID string
+	Checking                        *bool
+	Error                           *SSHError
+	Prompt                          *SSHPrompt
+	ID                              string
+	OperationID                     *string
+	Authorizations                  []SSHPasswordlessAuthorization
 }
 
 func (e SSHConnectionEvent) MarshalJSON() ([]byte, error) {
@@ -68,8 +68,8 @@ func (e SSHConnectionEvent) MarshalJSON() ([]byte, error) {
 	switch e.Type {
 	case "ssh.connection":
 		value["state"] = e.State
-	case "ssh.workspace.status":
-		value["workspaceId"] = e.WorkspaceID
+	case "ssh.worktree.status":
+		value["worktreeId"] = e.WorktreeID
 		value["connectionProfileId"] = e.ConnectionProfileID
 		value["error"] = e.Error
 		if e.Checking != nil {
@@ -146,14 +146,14 @@ func parseSSHAuthorization(data []byte) (SSHPasswordlessAuthorization, error) {
 }
 func ParseSSHConnectionEvent(data []byte) (SSHConnectionEvent, error) {
 	o := readSchemaObject(data)
-	event := SSHConnectionEvent{Type: o.oneOf("type", "ssh.connection", "ssh.workspace.status", "ssh.prompt", "ssh.prompt.closed", "ssh.passwordless")}
+	event := SSHConnectionEvent{Type: o.oneOf("type", "ssh.connection", "ssh.worktree.status", "ssh.prompt", "ssh.prompt.closed", "ssh.passwordless")}
 	switch event.Type {
 	case "ssh.connection":
 		state, err := parseSSHState(o.fields["state"])
 		o.accept("state", err)
 		event.State = state
-	case "ssh.workspace.status":
-		event.WorkspaceID = o.text("workspaceId", 1, -1)
+	case "ssh.worktree.status":
+		event.WorktreeID = o.text("worktreeId", 1, -1)
 		event.ConnectionProfileID = o.text("connectionProfileId", 1, -1)
 		if _, exists := o.fields["checking"]; exists {
 			checking := o.boolean("checking")

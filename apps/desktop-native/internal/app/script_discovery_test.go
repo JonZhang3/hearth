@@ -5,43 +5,43 @@ import (
 	"testing"
 )
 
-// A late scan must never replace another Workspace's choices or save stale command edits.
-func TestScriptDiscoveryWorkspaceOwnership(t *testing.T) {
+// A late scan must never replace another Worktree's choices or save stale command edits.
+func TestScriptDiscoveryWorktreeOwnership(t *testing.T) {
 	s := &ScriptDiscovery{}
-	a := s.Begin("workspace-a")
-	b := s.Begin("workspace-b")
+	a := s.Begin("worktree-a")
+	b := s.Begin("worktree-b")
 	candidate := c.ScriptDiscoveryCandidate{ID: "one", Name: "test", Command: "go test ./...", WorkingDirectory: ".", Ecosystem: "go"}
 	if s.Complete(a, &c.ScriptDiscoverResult{Candidates: []c.ScriptDiscoveryCandidate{candidate}}, nil) {
-		t.Fatal("old Workspace scan accepted")
+		t.Fatal("old Worktree scan accepted")
 	}
 	if !s.Complete(b, &c.ScriptDiscoverResult{Candidates: []c.ScriptDiscoveryCandidate{candidate}}, nil) {
 		t.Fatal("current scan rejected")
 	}
 	s.Drafts["one"].Candidate.Command = "go test -race ./..."
 	s.Select("one", true)
-	refresh := s.Begin("workspace-b")
+	refresh := s.Begin("worktree-b")
 	s.Complete(refresh, &c.ScriptDiscoverResult{Candidates: []c.ScriptDiscoveryCandidate{candidate}}, nil)
 	chosen := s.Chosen("project-b")
 	if len(chosen) != 1 || chosen[0].Command != "go test -race ./..." {
 		t.Fatalf("unchanged refresh lost reviewed edit: %#v", chosen)
 	}
 	candidate.Command = "go test ./new-path/..."
-	refresh = s.Begin("workspace-b")
+	refresh = s.Begin("worktree-b")
 	s.Complete(refresh, &c.ScriptDiscoverResult{Candidates: []c.ScriptDiscoveryCandidate{candidate}}, nil)
 	if len(s.Chosen("project-b")) != 0 {
 		t.Fatal("changed source command remained selected")
 	}
 	s.Select("one", true)
-	s.Begin("workspace-c")
+	s.Begin("worktree-c")
 	if len(s.Chosen("project-c")) != 0 {
-		t.Fatal("selection crossed Workspace ownership")
+		t.Fatal("selection crossed Worktree ownership")
 	}
 }
 
 // Persisted command order must follow explicit selection, and parameterized suggestions need review.
 func TestScriptDiscoverySelectionIntent(t *testing.T) {
 	s := &ScriptDiscovery{}
-	gen := s.Begin("workspace")
+	gen := s.Begin("worktree")
 	s.Complete(gen, &c.ScriptDiscoverResult{Candidates: []c.ScriptDiscoveryCandidate{
 		{ID: "one", Name: "one", Command: "go test ./...", WorkingDirectory: "."},
 		{ID: "two", Name: "two", Command: "go build ./...", WorkingDirectory: "."},

@@ -556,8 +556,8 @@ func TestProviderEventsPreserveRuntimeAndSnapshotOwnership(t *testing.T) {
 	owner.notifyProviderChanged(current, event)
 }
 
-var _ app.WorkspaceProviderAPI = (*Connection)(nil)
-var _ app.WorkspaceProviderAPI = (*Client)(nil)
+var _ app.WorktreeProviderAPI = (*Connection)(nil)
+var _ app.WorktreeProviderAPI = (*Client)(nil)
 
 func TestProviderHostRuntimeChild(t *testing.T) {
 	if os.Args[len(os.Args)-1] != "runtime-provider-host-child" {
@@ -720,17 +720,17 @@ func TestProviderHostRPCPreservesOwnership(t *testing.T) {
 		t.Fatalf("explicit local request failed: %v", err)
 	}
 
-	remote, binding := "workspace-host", "workspace-binding"
-	workspace := c.Workspace{ID: "workspace", ProjectID: "project", BindingID: &binding}
-	state := app.NewWorkspaceProviderState(ctx, owner, func() []c.ProjectWithWorkspaces {
-		return []c.ProjectWithWorkspaces{{Project: c.Project{ID: "project"}, Workspaces: []c.Workspace{workspace}, HostBindings: &[]c.ProjectHostBinding{{ID: binding, Host: c.ExecutionHost{Kind: "ssh", ConnectionProfileID: &remote}}}}}
+	remote, binding := "worktree-host", "worktree-binding"
+	worktree := c.Worktree{ID: "worktree", ProjectID: "project", BindingID: &binding}
+	state := app.NewWorktreeProviderState(ctx, owner, func() []c.ProjectWithWorktrees {
+		return []c.ProjectWithWorktrees{{Project: c.Project{ID: "project"}, Worktrees: []c.Worktree{worktree}, HostBindings: &[]c.ProjectHostBinding{{ID: binding, Host: c.ExecutionHost{Kind: "ssh", ConnectionProfileID: &remote}}}}}
 	})
-	if err := state.Load(ctx, workspace); err != nil {
+	if err := state.Load(ctx, worktree); err != nil {
 		t.Fatal(err)
 	}
 	snapshot, accounts := state.Snapshot()
-	if snapshot.WorkspaceEntries[workspace.ID] == nil || len(accounts[workspace.ID]) != 1 || accounts[workspace.ID][0].ProviderInstanceID != remote {
-		t.Fatal("Workspace loader did not retain explicit remote account ownership")
+	if snapshot.WorktreeEntries[worktree.ID] == nil || len(accounts[worktree.ID]) != 1 || accounts[worktree.ID][0].ProviderInstanceID != remote {
+		t.Fatal("Worktree loader did not retain explicit remote account ownership")
 	}
 	entries, err := owner.ListHostProviders(ctx, c.ExecutionHost{Kind: "local"})
 	if err != nil || entries == nil || len(entries) != 0 {
@@ -787,7 +787,7 @@ func TestDurableAccountRPCSelectionAndRemoval(t *testing.T) {
 	}
 	binary := filepath.Join(root, "isolated-login")
 	script := `#!/bin/sh
-printf '%s' '{"email":"rpc-login@example.com","account_id":"rpc-workspace"}' > "$CODEX_HOME/auth.json"
+printf '%s' '{"email":"rpc-login@example.com","account_id":"rpc-worktree"}' > "$CODEX_HOME/auth.json"
 `
 	if err := os.WriteFile(binary, []byte(script), 0700); err != nil {
 		t.Fatal(err)

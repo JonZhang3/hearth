@@ -256,8 +256,8 @@ func (d *desktop) submitSSHProject(s *projectAddState, mode string) {
 		var activated *app.ActivatedProjects
 		if err == nil && result.Status == "added" {
 			added = result
-			if result.WorkspaceID != nil {
-				activated, err = d.owner.SelectWhileCurrent(ctx, *result.WorkspaceID, current)
+			if result.WorktreeID != nil {
+				activated, err = d.owner.SelectWhileCurrent(ctx, *result.WorktreeID, current)
 			} else {
 				activated, err = d.owner.ActivateProjectWhileCurrent(ctx, result.Project.Project.ID, current)
 			}
@@ -265,7 +265,7 @@ func (d *desktop) submitSSHProject(s *projectAddState, mode string) {
 		activated = d.projectNavigationResult(ctx, current, activated)
 		mygo.RunOnMain(func() {
 			release()
-			var project *c.ProjectWithWorkspaces
+			var project *c.ProjectWithWorktrees
 			if added != nil {
 				project = added.Project
 			}

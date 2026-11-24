@@ -23,9 +23,9 @@ func (client *Client) MoveEmptyChat(ctx context.Context, input c.ChatEmptyTabMov
 	if err := client.Request(ctx, "chat.tab.moveEmpty", input, &result); err != nil {
 		return nil, err
 	}
-	if result.SourceWorkspaceSession == nil || result.TargetWorkspaceSession == nil || result.Snapshot == nil ||
-		result.TargetWorkspaceSession.WorkspaceID != input.TargetWorkspaceID ||
-		result.Snapshot.Thread.ID != input.ThreadID || result.Snapshot.Thread.WorkspaceID != input.TargetWorkspaceID {
+	if result.SourceWorktreeSession == nil || result.TargetWorktreeSession == nil || result.Snapshot == nil ||
+		result.TargetWorktreeSession.WorktreeID != input.TargetWorktreeID ||
+		result.Snapshot.Thread.ID != input.ThreadID || result.Snapshot.Thread.WorktreeID != input.TargetWorktreeID {
 		return nil, errors.New("invalid Chat move acknowledgement")
 	}
 	return &result, nil
@@ -37,27 +37,27 @@ func (client *Client) CreateChatTab(ctx context.Context, input c.ChatTabCreateIn
 	return &result, err
 }
 func (client *Client) ReadChat(ctx context.Context, id string) (*c.ChatThreadSnapshot, error) {
-	return client.ReadWorkspaceChat(ctx, "", id)
+	return client.ReadWorktreeChat(ctx, "", id)
 }
 
-// ReadWorkspaceChat scopes a sidebar open to its owning Workspace.
-func (client *Client) ReadWorkspaceChat(ctx context.Context, workspace, id string) (*c.ChatThreadSnapshot, error) {
-	return client.readChatPage(ctx, workspace, id, nil, nil)
+// ReadWorktreeChat scopes a sidebar open to its owning Worktree.
+func (client *Client) ReadWorktreeChat(ctx context.Context, worktree, id string) (*c.ChatThreadSnapshot, error) {
+	return client.readChatPage(ctx, worktree, id, nil, nil)
 }
 
 // ReadEarlierChat reads transcript rows before the cursor owned by this thread.
-func (client *Client) ReadEarlierChat(ctx context.Context, workspace, id string, before, activity *string) (*c.ChatThreadSnapshot, error) {
-	return client.readChatPage(ctx, workspace, id, before, activity)
+func (client *Client) ReadEarlierChat(ctx context.Context, worktree, id string, before, activity *string) (*c.ChatThreadSnapshot, error) {
+	return client.readChatPage(ctx, worktree, id, before, activity)
 }
 
-func (client *Client) readChatPage(ctx context.Context, workspace, id string, before, activity *string) (*c.ChatThreadSnapshot, error) {
+func (client *Client) readChatPage(ctx context.Context, worktree, id string, before, activity *string) (*c.ChatThreadSnapshot, error) {
 	var result c.ChatThreadSnapshot
 	err := client.Request(ctx, "chat.thread.get", struct {
 		ThreadID             string  `json:"threadId"`
-		WorkspaceID          string  `json:"workspaceId,omitempty"`
+		WorktreeID           string  `json:"worktreeId,omitempty"`
 		BeforeCursor         *string `json:"beforeCursor,omitempty"`
 		BeforeActivityCursor *string `json:"beforeActivityCursor,omitempty"`
-	}{id, workspace, before, activity}, &result)
+	}{id, worktree, before, activity}, &result)
 	return &result, err
 }
 func (client *Client) SaveChatDraft(ctx context.Context, input c.ChatDraftUpdateInput) (*c.ChatThreadSnapshot, error) {
@@ -134,17 +134,17 @@ func (client *Client) OpenChatTab(ctx context.Context, input c.ChatTabOpenInput)
 	return &result, err
 }
 
-// AgentHistory reads a stable page from the Workspace that owns the conversations.
+// AgentHistory reads a stable page from the Worktree that owns the conversations.
 func (client *Client) AgentHistory(ctx context.Context, input c.AgentHistoryRead) (c.AgentHistoryResult, error) {
 	var result c.AgentHistoryResult
-	err := client.Request(ctx, "workspaceSession.agentHistory", input, &result)
+	err := client.Request(ctx, "worktreeSession.agentHistory", input, &result)
 	return result, err
 }
 
 // AgentSnapshot seeds the active projection independently of history pagination.
 func (client *Client) AgentSnapshot(ctx context.Context) (c.AgentNavigationSnapshot, error) {
 	var result c.AgentNavigationSnapshot
-	err := client.Request(ctx, "workspaceSession.agentSnapshot", struct{}{}, &result)
+	err := client.Request(ctx, "worktreeSession.agentSnapshot", struct{}{}, &result)
 	return result, err
 }
 

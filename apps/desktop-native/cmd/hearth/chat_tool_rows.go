@@ -368,7 +368,7 @@ func (d *desktop) chatToolActionRow(ctx *n.Context, view *chatView, id, activity
 						n.Text(ctx, query+" ·").SingleLine().MinWidth(0)
 					}
 				}
-				d.chatPathChip(ctx, view.snapshot.Thread.WorkspaceID, filePath, chatToolPathKind(action, filePath))
+				d.chatPathChip(ctx, view.snapshot.Thread.WorktreeID, filePath, chatToolPathKind(action, filePath))
 				n.Box(ctx).Grow(1)
 				tail()
 			})
@@ -536,9 +536,9 @@ func (d *desktop) chatToolGroup(ctx *n.Context, view *chatView, row chatTurnRow,
 }
 
 // A path chip owns its clicks independently of the surrounding disclosure.
-func (d *desktop) chatPathChip(ctx *n.Context, workspace, value string, directory bool) {
+func (d *desktop) chatPathChip(ctx *n.Context, worktree, value string, directory bool) {
 	t, tr := d.theme, d.tr
-	target, ok := resolveChatPath(value, d.chatWorkspacePath(workspace), false)
+	target, ok := resolveChatPath(value, d.chatWorktreePath(worktree), false)
 	if !ok {
 		n.Text(ctx, value).SingleLine().MinWidth(0)
 		return
@@ -560,7 +560,7 @@ func (d *desktop) chatPathChip(ctx *n.Context, workspace, value string, director
 		// The full path adds information only when the chip shows less of it.
 		t.TooltipWithOptions(ctx, chip, target.full, u.TooltipOptions{Hidden: target.full == display && !displayText.Truncated()})
 		if !directory && chip.Clicked() {
-			d.openChatPath(workspace, target)
+			d.openChatPath(worktree, target)
 		}
 		copy := t.Button(ctx, u.ButtonOptions{Label: tr.ChatResponseCopyFilePath(target.full), Variant: u.ButtonGhost, Size: "icon-xs", Children: func() {
 			n.Icon(ctx, icons.Get("Copy01Icon", false)).Size(14, 14)

@@ -109,11 +109,11 @@ func (s *SourceControlService) readTurnDiff(ctx context.Context, in c.SourceCont
 	if err != nil {
 		return nil, err
 	}
-	if thread.WorkspaceID != in.WorkspaceID {
-		return nil, errors.New("Chat does not belong to this Workspace")
+	if thread.WorktreeID != in.WorktreeID {
+		return nil, errors.New("Chat does not belong to this Worktree")
 	}
 	list := in.Collection == "turn"
-	persisted, found, err := storage.readStoredTurnEvidence(ctx, in.WorkspaceID, src, list)
+	persisted, found, err := storage.readStoredTurnEvidence(ctx, in.WorktreeID, src, list)
 	if err != nil {
 		return nil, err
 	}
@@ -453,12 +453,12 @@ func (s *SourceControlService) readTurnSummaries(ctx context.Context, in c.Sourc
 	if err != nil {
 		return nil, err
 	}
-	if thread.WorkspaceID != in.WorkspaceID {
-		return nil, errors.New("Chat does not belong to this Workspace")
+	if thread.WorktreeID != in.WorktreeID {
+		return nil, errors.New("Chat does not belong to this Worktree")
 	}
 	summaries := make([]c.SourceControlTurnSummary, 0, len(in.TurnIDs))
 	for _, turn := range in.TurnIDs {
-		files, found, err := storage.readStoredTurnEvidence(ctx, in.WorkspaceID, c.GitDiffSource{ThreadID: in.ThreadID, TurnID: &turn}, true)
+		files, found, err := storage.readStoredTurnEvidence(ctx, in.WorktreeID, c.GitDiffSource{ThreadID: in.ThreadID, TurnID: &turn}, true)
 		if err != nil {
 			return nil, err
 		}

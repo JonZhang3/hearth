@@ -15,7 +15,7 @@ type scriptEditorState struct {
 	open, busy                        bool
 	returnToCommands                  bool
 	dialog                            u.DialogState
-	project                           c.ProjectWithWorkspaces
+	project                           c.ProjectWithWorktrees
 	mode                              int
 	name, command, directory, failure string
 	discovery                         app.ScriptDiscovery
@@ -25,22 +25,22 @@ type scriptEditorState struct {
 	filters                           bool
 }
 
-func (d *desktop) openScriptEditor(project c.ProjectWithWorkspaces) {
+func (d *desktop) openScriptEditor(project c.ProjectWithWorktrees) {
 	if d.scriptEditor != nil && d.scriptEditor.scanCancel != nil {
 		d.scriptEditor.scanCancel()
 	}
 	s := &scriptEditorState{open: true, project: project}
 	d.scriptEditor = s
-	var chosen *c.Workspace
-	for i := range project.Workspaces {
-		w := &project.Workspaces[i]
+	var chosen *c.Worktree
+	for i := range project.Worktrees {
+		w := &project.Worktrees[i]
 		if w.Availability != "available" {
 			continue
 		}
 		if chosen == nil || w.IsMainWorktree {
 			chosen = w
 		}
-		if d.data.Application.CurrentWorkspaceID != nil && w.ID == *d.data.Application.CurrentWorkspaceID {
+		if d.data.Application.CurrentWorktreeID != nil && w.ID == *d.data.Application.CurrentWorktreeID {
 			chosen = w
 			break
 		}
@@ -63,20 +63,20 @@ func (d *desktop) openScriptEditor(project c.ProjectWithWorkspaces) {
 		})
 	}()
 }
-func (d *desktop) scanCommands(s *scriptEditorState, workspaceID string) {
+func (d *desktop) scanCommands(s *scriptEditorState, worktreeID string) {
 	if s.scanCancel != nil {
 		s.scanCancel()
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s.scanCancel = cancel
-	generation := s.discovery.Begin(workspaceID)
+	generation := s.discovery.Begin(worktreeID)
 	hosts := []string{}
-	for _, workspace := range s.project.Workspaces {
-		if workspace.ID != workspaceID || s.project.HostBindings == nil || workspace.BindingID == nil {
+	for _, worktree := range s.project.Worktrees {
+		if worktree.ID != worktreeID || s.project.HostBindings == nil || worktree.BindingID == nil {
 			continue
 		}
 		for _, binding := range *s.project.HostBindings {
-			if binding.ID == *workspace.BindingID && binding.Host.ConnectionProfileID != nil {
+			if binding.ID == *worktree.BindingID && binding.Host.ConnectionProfileID != nil {
 				hosts = append(hosts, *binding.Host.ConnectionProfileID)
 			}
 		}
@@ -84,7 +84,7 @@ func (d *desktop) scanCommands(s *scriptEditorState, workspaceID string) {
 	}
 	release := d.authorizeSSH(hosts)
 	go func() {
-		result, err := d.client.DiscoverScripts(ctx, workspaceID)
+		result, err := d.client.DiscoverScripts(ctx, worktreeID)
 		mygo.RunOnMain(func() {
 			release()
 			if d.scriptEditor != s || !s.open {
@@ -122,7 +122,7 @@ func (d *desktop) saveCommands(s *scriptEditorState, items []c.ScriptCreateInput
 			} else {
 				s.open = false
 				if view := &d.projectCommandsView; view.project.Project.ID == s.project.Project.ID {
-					if s.returnToCommands && d.data.Session != nil && d.data.Session.WorkspaceID == view.workspaceID {
+					if s.returnToCommands && d.data.Session != nil && d.data.Session.WorktreeID == view.worktreeID {
 						view.open = true
 					}
 					d.loadProjectCommands(view)

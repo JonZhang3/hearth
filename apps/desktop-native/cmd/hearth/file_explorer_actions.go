@@ -30,7 +30,7 @@ func (d *desktop) explorerActions(v *explorerView, entry *c.DirectoryEntry) []u.
 		actions = append(actions, u.ContextMenuAction{ID: "copy", Label: tr.FileExplorerCopy(), Icon: "Copy01Icon"})
 	}
 	if dir {
-		actions = append(actions, u.ContextMenuAction{ID: "paste", Label: tr.FileExplorerPaste(), Icon: "ClipboardPasteIcon", Disabled: v.copied == nil || v.copied.workspace != v.workspace})
+		actions = append(actions, u.ContextMenuAction{ID: "paste", Label: tr.FileExplorerPaste(), Icon: "ClipboardPasteIcon", Disabled: v.copied == nil || v.copied.worktree != v.worktree})
 	}
 	if mutable || root {
 		actions = append(actions, u.ContextMenuAction{})
@@ -115,11 +115,11 @@ func (d *desktop) explorerAction(v *explorerView, entry *c.DirectoryEntry, actio
 		return
 	case "paste":
 		source := v.copied
-		if source == nil || source.workspace != v.workspace || d.resourceRestartActive() {
+		if source == nil || source.worktree != v.worktree || d.resourceRestartActive() {
 			return
 		}
 		d.explorer.entryWrites++
-		input := c.FileRequest{WorkspaceID: v.workspace, SourceRelativePath: source.path, DestinationDirectoryRelativePath: p}
+		input := c.FileRequest{WorktreeID: v.worktree, SourceRelativePath: source.path, DestinationDirectoryRelativePath: p}
 		d.runCloseWork(func() {
 			_, err := d.client.FileMutation(context.Background(), "files.copyEntry", input)
 			mygo.RunOnMain(func() {
@@ -142,7 +142,7 @@ func (d *desktop) explorerAction(v *explorerView, entry *c.DirectoryEntry, actio
 		purpose = "reveal"
 	}
 	go func() {
-		target, err := d.client.FileTarget(context.Background(), v.workspace, p, purpose)
+		target, err := d.client.FileTarget(context.Background(), v.worktree, p, purpose)
 		mygo.RunOnMain(func() {
 			if err != nil {
 				d.explorerError(v, err)
@@ -153,7 +153,7 @@ func (d *desktop) explorerAction(v *explorerView, entry *c.DirectoryEntry, actio
 			case action == "copy":
 				err = platform.CopyNativeFile(target.AbsolutePath)
 				if err == nil {
-					v.copied = &explorerCopy{workspace: v.workspace, path: p, kind: target.Kind}
+					v.copied = &explorerCopy{worktree: v.worktree, path: p, kind: target.Kind}
 					d.toasts.Show(u.ToastSuccess, d.tr.FileExplorerCopied(), u.ToastOptions{})
 				}
 			case action == "absolute":
@@ -175,16 +175,16 @@ func (d *desktop) explorerAction(v *explorerView, entry *c.DirectoryEntry, actio
 }
 func (d *desktop) reconcileExplorerRename(v *explorerView, old, next string, finished func()) {
 	d.purgeExplorerSubtree(v, old)
-	if copied := v.copied; copied != nil && copied.workspace == v.workspace {
+	if copied := v.copied; copied != nil && copied.worktree == v.worktree {
 		copied.path = app.RenameExplorerPath(copied.path, old, next)
 	}
 	v.dirty = true
-	d.reconcileWorkspaceSession(v.workspace, func(current *c.WorkspaceSession) *c.WorkspaceSession {
+	d.reconcileWorktreeSession(v.worktree, func(current *c.WorktreeSession) *c.WorktreeSession {
 		if current == nil {
 			return nil
 		}
 		session := *current
-		session.Tabs = append([]c.WorkspaceTab{}, session.Tabs...)
+		session.Tabs = append([]c.WorktreeTab{}, session.Tabs...)
 		changed := false
 		for i, tab := range session.Tabs {
 			switch file := tab.(type) {
@@ -229,7 +229,7 @@ func (d *desktop) explorerTrashDialog(ctx *n.Context, v *explorerView) {
 	entry := v.trash
 	description := tr.FileExplorerTrashDescription()
 	open, dirty := 0, 0
-	if d.data.Session != nil && d.data.Session.WorkspaceID == v.workspace {
+	if d.data.Session != nil && d.data.Session.WorktreeID == v.worktree {
 		for _, tab := range d.data.Session.Tabs {
 			if file, ok := tab.(*c.FileTab); ok && file.ExternalPath == nil && (file.RelativePath == entry.RelativePath || strings.HasPrefix(file.RelativePath, entry.RelativePath+"/")) {
 				open++
@@ -252,7 +252,7 @@ func (d *desktop) explorerTrashDialog(ctx *n.Context, v *explorerView) {
 				v.trashOpen = false
 			}
 			if t.Button(ctx, u.ButtonOptions{Label: tr.FileExplorerMoveToTrash(), Variant: u.ButtonDestructive, Disabled: v.trashing}).Clicked() {
-				waits, unlock := d.lockExplorerMutation(v.workspace, entry.RelativePath)
+				waits, unlock := d.lockExplorerMutation(v.worktree, entry.RelativePath)
 				if unlock == nil {
 					return
 				}
@@ -261,7 +261,7 @@ func (d *desktop) explorerTrashDialog(ctx *n.Context, v *explorerView) {
 					for _, done := range waits {
 						<-done
 					}
-					target, err := d.client.FileTarget(context.Background(), v.workspace, entry.RelativePath, "trash")
+					target, err := d.client.FileTarget(context.Background(), v.worktree, entry.RelativePath, "trash")
 					if err == nil {
 						err = mygo.Shell.TrashItem(target.AbsolutePath)
 					}
@@ -289,7 +289,7 @@ func (d *desktop) explorerTrashDialog(ctx *n.Context, v *explorerView) {
 	})
 }
 func (d *desktop) removeExplorerTabs(v *explorerView, p string, finished func()) {
-	d.reconcileWorkspaceSession(v.workspace, func(current *c.WorkspaceSession) *c.WorkspaceSession {
+	d.reconcileWorktreeSession(v.worktree, func(current *c.WorktreeSession) *c.WorktreeSession {
 		if current == nil {
 			return nil
 		}
@@ -298,11 +298,11 @@ func (d *desktop) removeExplorerTabs(v *explorerView, p string, finished func())
 			switch file := tab.(type) {
 			case *c.FileTab:
 				if file.Status == "ready" && file.ExternalPath == nil && explorerPathWithin(file.RelativePath, p) {
-					session, _ = core.RemoveWorkspaceTabFromSession(session, file.ID)
+					session, _ = core.RemoveWorktreeTabFromSession(session, file.ID)
 				}
 			case *c.GitDiffTab:
 				if file.Status == "ready" && explorerPathWithin(file.Source.Path, p) {
-					session, _ = core.RemoveWorkspaceTabFromSession(session, file.ID)
+					session, _ = core.RemoveWorktreeTabFromSession(session, file.ID)
 				}
 			}
 		}
@@ -314,39 +314,39 @@ func explorerPathWithin(relative, parent string) bool {
 	return relative == parent || strings.HasPrefix(relative, parent+"/")
 }
 
-type explorerMutation struct{ workspace, path string }
+type explorerMutation struct{ worktree, path string }
 
-func (d *desktop) explorerMutationLocked(workspace, p string) bool {
+func (d *desktop) explorerMutationLocked(worktree, p string) bool {
 	for mutation := range d.explorer.mutations {
-		if mutation.workspace == workspace && (explorerPathWithin(p, mutation.path) || explorerPathWithin(mutation.path, p)) {
+		if mutation.worktree == worktree && (explorerPathWithin(p, mutation.path) || explorerPathWithin(mutation.path, p)) {
 			return true
 		}
 	}
 	return false
 }
 
-// reserveExplorerMutation excludes overlapping changes to paths in a Workspace.
-func (d *desktop) reserveExplorerMutation(workspace, p string) func() {
-	if d.resourceRestartActive() || d.explorerMutationLocked(workspace, p) {
+// reserveExplorerMutation excludes overlapping changes to paths in a Worktree.
+func (d *desktop) reserveExplorerMutation(worktree, p string) func() {
+	if d.resourceRestartActive() || d.explorerMutationLocked(worktree, p) {
 		return nil
 	}
 	if d.explorer.mutations == nil {
 		d.explorer.mutations = make(map[explorerMutation]bool)
 	}
-	key := explorerMutation{workspace, p}
+	key := explorerMutation{worktree, p}
 	d.explorer.mutations[key] = true
 	return func() { delete(d.explorer.mutations, key); d.resumeApplicationClose() }
 }
 
 // A rename or trash must not race an in-flight save to its old path.
-func (d *desktop) lockExplorerMutation(workspace, p string) ([]<-chan struct{}, func()) {
-	unlock := d.reserveExplorerMutation(workspace, p)
+func (d *desktop) lockExplorerMutation(worktree, p string) ([]<-chan struct{}, func()) {
+	unlock := d.reserveExplorerMutation(worktree, p)
 	if unlock == nil {
 		return nil, nil
 	}
 	var waits []<-chan struct{}
 	for _, view := range d.explorer.files {
-		if view.saving && view.saveWorkspace == workspace && explorerPathWithin(view.savePath, p) {
+		if view.saving && view.saveWorktree == worktree && explorerPathWithin(view.savePath, p) {
 			waits = append(waits, view.saveDone)
 		}
 	}

@@ -68,11 +68,11 @@ func (service *ChatService) startOpenCodeProcess(ctx context.Context, thread c.C
 	// The server outlives this request; its own context ends with close.
 	serverCtx, cancel := context.WithCancel(context.Background())
 	stop := context.AfterFunc(ctx, cancel)
-	request, closeServer, err := startOpenCodeWorkspace(serverCtx, config, cwd, env, func(pid int, exited <-chan struct{}) func() {
+	request, closeServer, err := startOpenCodeWorktree(serverCtx, config, cwd, env, func(pid int, exited <-chan struct{}) func() {
 		p.pid, p.exited = pid, exited
 		ownProviderPIDs.Store(pid, struct{}{})
 		recordKeptServer(pid)
-		return service.resources.observeProcess(thread.WorkspaceID, "chat", thread.Title, func() int { return pid })
+		return service.resources.observeProcess(thread.WorktreeID, "chat", thread.Title, func() int { return pid })
 	})
 	stop()
 	if err != nil {
@@ -91,7 +91,7 @@ func (service *ChatService) prewarmOpenCode(thread c.ChatThread, target *chatLau
 	if target.config.ServerURL != nil {
 		return // A configured server is already running.
 	}
-	cwd := target.workspace.Path
+	cwd := target.worktree.Path
 	fingerprint := service.openCodeLaunchFingerprint(target.config, cwd, target.env, target.home)
 	service.prewarmProvider(thread, target, fingerprint, func(ctx context.Context) (providerProcess, string, error) {
 		process, err := service.startOpenCodeProcess(ctx, thread, target.config, cwd, target.env)

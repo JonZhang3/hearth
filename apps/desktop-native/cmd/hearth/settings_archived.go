@@ -259,7 +259,7 @@ func (d *desktop) archiveChatRow(ctx *n.Context, row c.ArchivedChat) {
 						intl.FormatDate(tr.Locale, stamp.Local(), intl.DateOptions{Skeleton: "jms"})
 				}
 			}
-			n.Text(ctx, row.WorkspaceName+" · "+date).FillWidth().FontSize(t.CaptionFontSize()).FontFeatures("tnum").TextColor(t.Tokens.Color("muted-foreground"))
+			n.Text(ctx, row.WorktreeName+" · "+date).FillWidth().FontSize(t.CaptionFontSize()).FontFeatures("tnum").TextColor(t.Tokens.Color("muted-foreground"))
 		})
 		if t.Button(ctx, u.ButtonOptions{Label: tr.SettingsArchiveDeleteOne(), Variant: u.ButtonGhost, Size: "icon", Disabled: s.pending[row.Thread.ID], Children: func() {
 			n.Icon(ctx, icons.Get("Delete02Icon", false)).Size(14, 14)
@@ -383,13 +383,13 @@ func (d *desktop) archiveProjectIncomplete(project string) bool {
 }
 
 // A nil selection authenticates the complete list. Mutations authorize only
-// the hosts owning the Workspaces included in the confirmed operation.
+// the hosts owning the Worktrees included in the confirmed operation.
 func (d *desktop) authorizeArchive(rows []c.ArchivedChat) func() {
 	hosts := []string{}
 	if d.data != nil {
-		workspaces := map[string]bool{}
+		worktrees := map[string]bool{}
 		for _, row := range rows {
-			workspaces[row.Thread.WorkspaceID] = true
+			worktrees[row.Thread.WorktreeID] = true
 		}
 		for _, p := range d.data.Projects {
 			if p.HostBindings == nil {
@@ -400,7 +400,7 @@ func (d *desktop) authorizeArchive(rows []c.ArchivedChat) func() {
 					continue
 				}
 				id := *b.Host.ConnectionProfileID
-				if !slices.Contains(hosts, id) && (rows == nil || slices.ContainsFunc(p.Workspaces, func(w c.Workspace) bool { return workspaces[w.ID] && w.BindingID != nil && *w.BindingID == b.ID })) {
+				if !slices.Contains(hosts, id) && (rows == nil || slices.ContainsFunc(p.Worktrees, func(w c.Worktree) bool { return worktrees[w.ID] && w.BindingID != nil && *w.BindingID == b.ID })) {
 					hosts = append(hosts, id)
 				}
 			}
@@ -451,16 +451,16 @@ func (d *desktop) loadArchivedChats() {
 func (d *desktop) restoreArchivedChat(item c.ArchivedChat) {
 	s := &d.archived
 	rows := []c.ArchivedChat{item}
-	if d.workspaceUnavailable(item.Thread.WorkspaceID) || !s.beginMutation(rows) {
+	if d.worktreeUnavailable(item.Thread.WorktreeID) || !s.beginMutation(rows) {
 		return
 	}
 	release := d.authorizeArchive(rows)
-	d.enqueueWorkspaceOperation(item.Thread.WorkspaceID, func(ctx context.Context) (*c.WorkspaceSession, error) {
+	d.enqueueWorktreeOperation(item.Thread.WorktreeID, func(ctx context.Context) (*c.WorktreeSession, error) {
 		result, err := d.client.ManageChat(ctx, c.ChatManageInput{Action: "restore", ThreadID: item.Thread.ID})
 		if err != nil {
 			return nil, err
 		}
-		return result.WorkspaceSession, nil
+		return result.WorktreeSession, nil
 	}, func(err error) {
 		release()
 		delete(s.pending, item.Thread.ID)
@@ -468,7 +468,7 @@ func (d *desktop) restoreArchivedChat(item c.ArchivedChat) {
 			d.toasts.Show(u.ToastError, d.tr.UserError(err, "userErrors.chat"), u.ToastOptions{})
 		} else {
 			s.items = slices.DeleteFunc(s.items, func(row c.ArchivedChat) bool { return row.Thread.ID == item.Thread.ID })
-			d.invalidateSidebarHistory(item.Thread.WorkspaceID)
+			d.invalidateSidebarHistory(item.Thread.WorktreeID)
 		}
 		if s.active && (err == nil || len(s.items) == 0) {
 			d.loadArchivedChats()
@@ -508,7 +508,7 @@ func (d *desktop) deleteArchivedChats() {
 				}
 				for _, row := range rows {
 					if slices.Contains(result.Deleted, row.Thread.ID) {
-						d.invalidateSidebarHistory(row.Thread.WorkspaceID)
+						d.invalidateSidebarHistory(row.Thread.WorktreeID)
 					}
 				}
 			}

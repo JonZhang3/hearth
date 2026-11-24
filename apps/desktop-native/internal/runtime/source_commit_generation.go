@@ -32,31 +32,31 @@ type SourceCommitGeneration struct {
 }
 
 func (s *SourceCommitGeneration) Handle(ctx context.Context, req c.Request) (any, error) {
-	var in struct{ WorkspaceID, Scope string }
-	if json.Unmarshal(req.Params, &in) != nil || in.WorkspaceID == "" {
-		return nil, errors.New("Workspace is required")
+	var in struct{ WorktreeID, Scope string }
+	if json.Unmarshal(req.Params, &in) != nil || in.WorktreeID == "" {
+		return nil, errors.New("Worktree is required")
 	}
 	s.mu.Lock()
 	if req.Method == "provider.cancelCommitMessageGeneration" {
-		cancel := s.active[in.WorkspaceID]
+		cancel := s.active[in.WorktreeID]
 		s.mu.Unlock()
 		if cancel != nil {
 			cancel()
 		}
 		return map[string]bool{"cancelled": cancel != nil}, nil
 	}
-	if s.active[in.WorkspaceID] != nil {
+	if s.active[in.WorktreeID] != nil {
 		s.mu.Unlock()
-		return nil, sshPromptError("TEXT_GENERATION_BUSY", "Commit-message generation is already running for this Workspace.")
+		return nil, sshPromptError("TEXT_GENERATION_BUSY", "Commit-message generation is already running for this Worktree.")
 	}
 	generation, cancel := context.WithTimeout(ctx, time.Minute)
 	if s.active == nil {
 		s.active = map[string]context.CancelFunc{}
 	}
-	s.active[in.WorkspaceID] = cancel
+	s.active[in.WorktreeID] = cancel
 	s.mu.Unlock()
-	defer func() { cancel(); s.mu.Lock(); delete(s.active, in.WorkspaceID); s.mu.Unlock() }()
-	message, err := s.generate(generation, req, in.WorkspaceID, in.Scope)
+	defer func() { cancel(); s.mu.Lock(); delete(s.active, in.WorktreeID); s.mu.Unlock() }()
+	message, err := s.generate(generation, req, in.WorktreeID, in.Scope)
 	if errors.Is(generation.Err(), context.DeadlineExceeded) {
 		return nil, sshPromptError("TEXT_GENERATION_TIMEOUT", "Commit-message generation timed out.")
 	}
@@ -69,7 +69,7 @@ func (s *SourceCommitGeneration) Handle(ctx context.Context, req c.Request) (any
 	return map[string]string{"status": "completed", "message": message}, nil
 }
 
-func (s *SourceCommitGeneration) generate(ctx context.Context, req c.Request, workspace, scope string) (string, error) {
+func (s *SourceCommitGeneration) generate(ctx context.Context, req c.Request, worktree, scope string) (string, error) {
 	settings, err := s.Git.files.storage.GetProviderApplicationSettings()
 	if err != nil {
 		return "", err
@@ -110,7 +110,7 @@ func (s *SourceCommitGeneration) generate(ctx context.Context, req c.Request, wo
 	if scope != "" && scope != "auto" && scope != "staged" && scope != "working-tree" {
 		return "", errors.New("Invalid commit message scope")
 	}
-	input, err := readSourceCommitInput(query, workspace, scope)
+	input, err := readSourceCommitInput(query, worktree, scope)
 	if err != nil {
 		return "", err
 	}
@@ -167,7 +167,7 @@ Additional user instructions:
 	if message == "" {
 		return "", errors.New("Provider did not produce a commit message")
 	}
-	current, err := readSourceCommitInput(query, workspace, scope)
+	current, err := readSourceCommitInput(query, worktree, scope)
 	if err != nil {
 		return "", err
 	}
@@ -314,9 +314,9 @@ type sourceCommitInput struct {
 
 // Read the same inputs before generation and before publishing its result so
 // changes from another window, worktree client or terminal are also detected.
-func readSourceCommitInput(query func(string, c.SourceControlRequest, any) error, workspace, scope string) (sourceCommitInput, error) {
+func readSourceCommitInput(query func(string, c.SourceControlRequest, any) error, worktree, scope string) (sourceCommitInput, error) {
 	var status c.SourceControlStatus
-	if err := query("git.status", c.SourceControlRequest{WorkspaceID: workspace}, &status); err != nil {
+	if err := query("git.status", c.SourceControlRequest{WorktreeID: worktree}, &status); err != nil {
 		return sourceCommitInput{}, err
 	}
 	staged := scope == "staged"
@@ -333,7 +333,7 @@ func readSourceCommitInput(query func(string, c.SourceControlRequest, any) error
 		collection, source = "staged", "staged"
 	}
 	var patch c.SourceControlPatch
-	if err := query("git.exportPatch", c.SourceControlRequest{WorkspaceID: workspace, Collection: collection}, &patch); err != nil {
+	if err := query("git.exportPatch", c.SourceControlRequest{WorktreeID: worktree, Collection: collection}, &patch); err != nil {
 		return sourceCommitInput{}, err
 	}
 	var summary strings.Builder

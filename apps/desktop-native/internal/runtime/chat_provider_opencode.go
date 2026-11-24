@@ -26,14 +26,14 @@ import (
 
 type openCodeRequest func(context.Context, string, string, any, any) (*http.Response, error)
 
-func openCodeWorkspace(parent context.Context, config c.ProviderInstanceConfig, workspace string, env map[string]string) (openCodeRequest, func(), error) {
-	return startOpenCodeWorkspace(parent, config, workspace, env, nil)
+func openCodeWorktree(parent context.Context, config c.ProviderInstanceConfig, worktree string, env map[string]string) (openCodeRequest, func(), error) {
+	return startOpenCodeWorktree(parent, config, worktree, env, nil)
 }
 
-// startOpenCodeWorkspace connects to the configured server or starts one.
+// startOpenCodeWorktree connects to the configured server or starts one.
 // register, when set, observes a started server: its PID, and a channel
 // closed once the server exits.
-func startOpenCodeWorkspace(parent context.Context, config c.ProviderInstanceConfig, workspace string, env map[string]string, register func(int, <-chan struct{}) func()) (openCodeRequest, func(), error) {
+func startOpenCodeWorktree(parent context.Context, config c.ProviderInstanceConfig, worktree string, env map[string]string, register func(int, <-chan struct{}) func()) (openCodeRequest, func(), error) {
 	ctx, cancel := context.WithCancel(parent)
 	ready := false
 	cleanupChild := func() {}
@@ -50,7 +50,7 @@ func startOpenCodeWorkspace(parent context.Context, config c.ProviderInstanceCon
 	} else {
 		env["OPENCODE_SERVER_PASSWORD"] = uuid.NewString()
 		args := append(append([]string{}, config.LaunchArgs...), "serve", "--hostname", "127.0.0.1", "--port", "0")
-		cmd, in, out, startErr := startCatalogCommand(ctx, config.BinaryPath, args, providers.ProbeCommandOptions{Cwd: workspace, Env: probeEnvironmentEntries(env), Kind: config.Kind})
+		cmd, in, out, startErr := startCatalogCommand(ctx, config.BinaryPath, args, providers.ProbeCommandOptions{Cwd: worktree, Env: probeEnvironmentEntries(env), Kind: config.Kind})
 		if startErr != nil {
 			return nil, nil, startErr
 		}
@@ -119,7 +119,7 @@ func startOpenCodeWorkspace(parent context.Context, config c.ProviderInstanceCon
 			}
 		}
 		if !strings.HasPrefix(path, "/global/") {
-			q.Set("directory", workspace)
+			q.Set("directory", worktree)
 		}
 		address.RawQuery = q.Encode()
 		var body io.Reader
@@ -260,19 +260,19 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) error {
 		}
 	}()
 	if p.config.ServerURL != nil {
-		var closeWorkspace func()
-		if request, closeWorkspace, err = openCodeWorkspace(ctx, p.config, p.workspace, p.env); err != nil {
+		var closeWorktree func()
+		if request, closeWorktree, err = openCodeWorktree(ctx, p.config, p.worktree, p.env); err != nil {
 			return err
 		}
-		defer closeWorkspace()
+		defer closeWorktree()
 	} else {
 		// The Chat's own server can outlive the turn and serve the next one.
-		fingerprint := p.service.openCodeLaunchFingerprint(p.config, p.workspace, p.env, p.home)
+		fingerprint := p.service.openCodeLaunchFingerprint(p.config, p.worktree, p.env, p.home)
 		process, _ := p.service.providerProcesses.checkout(ctx, p.thread.ID, fingerprint).(*openCodeProcess)
 		if process != nil {
 			p.execution.timing.mark("reuse")
 		} else {
-			if process, err = p.service.startOpenCodeProcess(ctx, p.thread, p.config, p.workspace, p.env); err != nil {
+			if process, err = p.service.startOpenCodeProcess(ctx, p.thread, p.config, p.worktree, p.env); err != nil {
 				return err
 			}
 			p.execution.timing.mark("launch")
@@ -327,7 +327,7 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) error {
 			}
 		}
 		if agent == "" {
-			return errors.New("This OpenCode workspace does not provide a Plan agent")
+			return errors.New("This OpenCode worktree does not provide a Plan agent")
 		}
 	}
 	stream, err := request(ctx, "GET", "/event", nil, nil)
@@ -405,7 +405,7 @@ func (p *chatProviderTurn) runOpenCode(parent context.Context) error {
 			}
 		}
 		if !known {
-			return errors.New("The OpenCode command is unavailable in this Workspace")
+			return errors.New("The OpenCode command is unavailable in this Worktree")
 		}
 		path = "/session/" + session + "/command"
 		var images []map[string]string

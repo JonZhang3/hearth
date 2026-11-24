@@ -20,20 +20,20 @@ type nativeTerminalBatch struct {
 func (s *NativeTerminalService) terminalInventory() ([]c.NativeTerminalTarget, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	workspaces, err := s.sessions.ListWorkspaces()
+	worktrees, err := s.sessions.ListWorktrees()
 	if err != nil {
 		return nil, err
 	}
 	targets := []c.NativeTerminalTarget{}
-	for _, workspace := range workspaces {
-		if AssertLocalWorkspace(s.storage, workspace.WorkspaceID) != nil {
+	for _, worktree := range worktrees {
+		if AssertLocalWorktree(s.storage, worktree.WorktreeID) != nil {
 			continue
 		}
-		for _, item := range workspace.Tabs {
+		for _, item := range worktree.Tabs {
 			tab, ok := item.(*c.TerminalTab)
-			if ok && !s.retired.Contains(workspace.WorkspaceID, tab.ID) &&
+			if ok && !s.retired.Contains(worktree.WorktreeID, tab.ID) &&
 				!slices.ContainsFunc(tab.Panes, func(pane c.TerminalPaneConfig) bool { return pane.Target.Kind != "local" }) {
-				targets = append(targets, c.NativeTerminalTarget{WorkspaceID: workspace.WorkspaceID, TabID: tab.ID, Title: tab.Title})
+				targets = append(targets, c.NativeTerminalTarget{WorktreeID: worktree.WorktreeID, TabID: tab.ID, Title: tab.Title})
 			}
 		}
 	}
@@ -113,7 +113,7 @@ func (s *NativeTerminalService) runTerminalBatch(batch *nativeTerminalBatch) (c.
 func (s *NativeTerminalService) closeTerminalInventory(ctx context.Context) (c.NativeTerminalBatchResult, error) {
 	result := c.NativeTerminalBatchResult{ClosedTabs: []c.NativeTerminalTarget{}}
 	s.mu.Lock()
-	workspaces, err := s.sessions.ListWorkspaces()
+	worktrees, err := s.sessions.ListWorktrees()
 	if err != nil {
 		s.mu.Unlock()
 		return result, err
@@ -125,13 +125,13 @@ func (s *NativeTerminalService) closeTerminalInventory(ctx context.Context) (c.N
 		retries[key] = pending
 	}
 	launch, cancel := context.WithTimeout(ctx, time.Second)
-	for _, workspace := range workspaces {
-		for _, item := range workspace.Tabs {
+	for _, worktree := range worktrees {
+		for _, item := range worktree.Tabs {
 			tab, ok := item.(*c.TerminalTab)
 			if !ok {
 				continue
 			}
-			key := nativeTerminalKey{workspace: workspace.WorkspaceID, tab: tab.ID}
+			key := nativeTerminalKey{worktree: worktree.WorktreeID, tab: tab.ID}
 			if targets[key] != nil {
 				continue
 			}
@@ -158,7 +158,7 @@ func (s *NativeTerminalService) closeTerminalInventory(ctx context.Context) (c.N
 			continue
 		}
 		result.ExitedSessions += count
-		result.ClosedTabs = append(result.ClosedTabs, c.NativeTerminalTarget{WorkspaceID: key.workspace, TabID: key.tab})
+		result.ClosedTabs = append(result.ClosedTabs, c.NativeTerminalTarget{WorktreeID: key.worktree, TabID: key.tab})
 	}
 	result.PersistencePending = s.sessions.Flush() != nil
 	return result, nil
@@ -230,7 +230,7 @@ func (s *NativeTerminalService) beginTerminalRetirement(ctx context.Context, key
 	panes := make(map[nativeTerminalKey]*nativeTerminalPane)
 	sessions := make(map[int]bool)
 	for owner, pane := range s.panes {
-		if owner.workspace != key.workspace || owner.tab != key.tab {
+		if owner.worktree != key.worktree || owner.tab != key.tab {
 			continue
 		}
 		done := pane.term.Done()
@@ -331,7 +331,7 @@ func (s *NativeTerminalService) terminateTerminalTargets(ctx context.Context, ta
 	launch, cancel := context.WithTimeout(ctx, time.Second)
 	for i, target := range targets {
 		results[i].NativeTerminalTarget = target
-		key := nativeTerminalKey{workspace: target.WorkspaceID, tab: target.TabID}
+		key := nativeTerminalKey{worktree: target.WorktreeID, tab: target.TabID}
 		if err := ctx.Err(); err != nil {
 			results[i].Error = err.Error()
 			continue
@@ -359,7 +359,7 @@ func (s *NativeTerminalService) terminateTerminalTargets(ctx context.Context, ta
 		if result.Error != "" {
 			continue
 		}
-		key := nativeTerminalKey{workspace: result.WorkspaceID, tab: result.TabID}
+		key := nativeTerminalKey{worktree: result.WorktreeID, tab: result.TabID}
 		if _, exited := pending[key].confirmed(activeSessions); !exited {
 			results[i].Error = "terminal process has not stopped"
 		} else if err := s.finishTerminalRetirement(key); err != nil {
@@ -370,10 +370,10 @@ func (s *NativeTerminalService) terminateTerminalTargets(ctx context.Context, ta
 }
 
 func (s *NativeTerminalService) checkTerminalRetirement(key nativeTerminalKey) error {
-	if err := AssertLocalWorkspace(s.storage, key.workspace); err != nil {
+	if err := AssertLocalWorktree(s.storage, key.worktree); err != nil {
 		return err
 	}
-	if s.retired.Contains(key.workspace, key.tab) {
+	if s.retired.Contains(key.worktree, key.tab) {
 		return nil
 	}
 	tab, err := s.savedTab(key)
@@ -387,7 +387,7 @@ func (s *NativeTerminalService) checkTerminalRetirement(key nativeTerminalKey) e
 }
 
 func (s *NativeTerminalService) finishTerminalRetirement(key nativeTerminalKey) error {
-	if !s.retired.Contains(key.workspace, key.tab) {
+	if !s.retired.Contains(key.worktree, key.tab) {
 		if err := s.storage.deleteTerminalRecovery(key); err != nil {
 			return err
 		}
@@ -396,9 +396,9 @@ func (s *NativeTerminalService) finishTerminalRetirement(key nativeTerminalKey) 
 				return err
 			}
 		}
-		s.retired.Record(key.workspace, key.tab)
+		s.retired.Record(key.worktree, key.tab)
 	}
-	if err := s.retired.PersistWorkspace(s.sessions, key.workspace); err != nil {
+	if err := s.retired.PersistWorktree(s.sessions, key.worktree); err != nil {
 		return err
 	}
 	delete(s.stopping, key)
@@ -406,7 +406,7 @@ func (s *NativeTerminalService) finishTerminalRetirement(key nativeTerminalKey) 
 }
 
 func (s *NativeTerminalService) retireLocalTerminal(key nativeTerminalKey) error {
-	key = nativeTerminalKey{workspace: key.workspace, tab: key.tab}
+	key = nativeTerminalKey{worktree: key.worktree, tab: key.tab}
 	if err := s.checkTerminalRetirement(key); err != nil {
 		return err
 	}
@@ -419,7 +419,7 @@ func (s *NativeTerminalService) retireLocalTerminal(key nativeTerminalKey) error
 			return errors.New("terminal process has not stopped")
 		}
 	}
-	if !s.retired.Contains(key.workspace, key.tab) {
+	if !s.retired.Contains(key.worktree, key.tab) {
 		s.closeTabPanes(key)
 	}
 	return s.finishTerminalRetirement(key)
@@ -427,7 +427,7 @@ func (s *NativeTerminalService) retireLocalTerminal(key nativeTerminalKey) error
 
 func (s *NativeTerminalService) closeTabPanes(key nativeTerminalKey) {
 	for owner, pane := range s.panes {
-		if owner.workspace == key.workspace && owner.tab == key.tab {
+		if owner.worktree == key.worktree && owner.tab == key.tab {
 			pane.close()
 			delete(s.panes, owner)
 		}
@@ -447,7 +447,7 @@ func (s *NativeTerminalService) closeAccountTerminals(ctx context.Context, provi
 	active := make(map[nativeTerminalKey]bool)
 	for key, pane := range s.panes {
 		if pane.provider == provider && pane.account != nil && *pane.account == account {
-			active[nativeTerminalKey{workspace: key.workspace, tab: key.tab}] = true
+			active[nativeTerminalKey{worktree: key.worktree, tab: key.tab}] = true
 		}
 	}
 	for key := range active {

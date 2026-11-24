@@ -17,11 +17,11 @@ import (
 )
 
 func (d *desktop) mainChatDetails() (*c.ChatTab, *chatView) {
-	session := d.presentedWorkspaceSession()
-	active := mainWorkspaceActiveTab(session)
+	session := d.presentedWorktreeSession()
+	active := mainWorktreeActiveTab(session)
 	if active != nil {
 		for _, item := range session.Tabs {
-			if tab, ok := item.(*c.ChatTab); ok && tab.ID == *active && d.projectForWorkspace(tab.WorkspaceID) != nil {
+			if tab, ok := item.(*c.ChatTab); ok && tab.ID == *active && d.projectForWorktree(tab.WorktreeID) != nil {
 				return tab, d.chat.views[tab.ThreadID]
 			}
 		}
@@ -31,15 +31,15 @@ func (d *desktop) mainChatDetails() (*c.ChatTab, *chatView) {
 
 func (d *desktop) chatDetailsPopup(ctx *n.Context, tab *c.ChatTab, view *chatView, anchor n.Element) {
 	if !view.detailsWide {
-		d.theme.MorphPopover(ctx, &view.detailsPopover, anchor, &view.detailsOpen, 280, d.tr.ChatDetailsTitle(), func() { d.sourceChatDetails(ctx, tab.WorkspaceID, &view.detailsOpen) }, u.MorphPopoverOptions{Radius: u.RadiusXL, CollisionPadding: 12})
+		d.theme.MorphPopover(ctx, &view.detailsPopover, anchor, &view.detailsOpen, 280, d.tr.ChatDetailsTitle(), func() { d.sourceChatDetails(ctx, tab.WorktreeID, &view.detailsOpen) }, u.MorphPopoverOptions{Radius: u.RadiusXL, CollisionPadding: 12})
 	}
 }
 
 const chatDetailsCardWidth float32 = 280
 const chatDetailsInset float32 = 12
 
-func (d *desktop) chatDetailsPresence(ctx *n.Context, frame n.Element, view *chatView, workspace string) float32 {
-	if !view.detailsWide || d.projectForWorkspace(workspace) == nil {
+func (d *desktop) chatDetailsPresence(ctx *n.Context, frame n.Element, view *chatView, worktree string) float32 {
+	if !view.detailsWide || d.projectForWorktree(worktree) == nil {
 		return 0
 	}
 	// Wait for the first session check so a Chat that turns out to be archived
@@ -60,7 +60,7 @@ func (d *desktop) chatDetailsPresence(ctx *n.Context, frame n.Element, view *cha
 	return frame.AnimateTo("chat-details", target, d.theme.Tokens.Animation(duration, easing))
 }
 
-func (d *desktop) chatDetailsInline(ctx *n.Context, view *chatView, workspace string, presence float32) {
+func (d *desktop) chatDetailsInline(ctx *n.Context, view *chatView, worktree string, presence float32) {
 	if presence <= 0 {
 		return
 	}
@@ -68,25 +68,25 @@ func (d *desktop) chatDetailsInline(ctx *n.Context, view *chatView, workspace st
 	n.Box(ctx).Key("chat-details").Absolute().Top(0).Right(0).Bottom(0).Width(chatDetailsCardWidth + chatDetailsInset).Clip().PassThrough().Children(func() {
 		panel := n.Column(ctx).Width(chatDetailsCardWidth).Margin(chatDetailsInset, chatDetailsInset, 0, 0).Padding(10).Gap(4).Opacity(presence).Translate(chatDetailsInset*(1-presence), 0).Radius(u.RadiusXL).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("popover")).IgnoreInput(view.detailsHidden).AccessHidden(view.detailsHidden).Role(n.RoleGroup).Label(d.tr.ChatDetailsTitle())
 		t.Tokens.Elevate(panel, "panel")
-		panel.Children(func() { d.sourceChatDetails(ctx, workspace, nil) })
+		panel.Children(func() { d.sourceChatDetails(ctx, worktree, nil) })
 	})
 }
 
-func (d *desktop) sourceChatDetails(ctx *n.Context, workspace string, popover *bool) {
+func (d *desktop) sourceChatDetails(ctx *n.Context, worktree string, popover *bool) {
 	t, tr := d.theme, d.tr
-	project := d.projectForWorkspace(workspace)
+	project := d.projectForWorktree(worktree)
 	if project == nil {
 		return
 	}
-	var selected c.Workspace
-	for _, w := range project.Workspaces {
-		if w.ID == workspace {
+	var selected c.Worktree
+	for _, w := range project.Worktrees {
+		if w.ID == worktree {
 			selected = w
 			break
 		}
 	}
 	host, icon := tr.ProjectAddLocalHost(), "ComputerIcon"
-	binding := workspaceBinding(*project, selected)
+	binding := worktreeBinding(*project, selected)
 	remote := binding != nil && binding.Host.ConnectionProfileID != nil
 	var connection c.SSHConnectionState
 	if remote {
@@ -101,7 +101,7 @@ func (d *desktop) sourceChatDetails(ctx *n.Context, workspace string, popover *b
 		n.Icon(ctx, icons.Get(icon, false)).Size(16, 16).Shrink(0).TextColor(t.Tokens.Color("muted-foreground")).AccessHidden(true)
 		n.Text(ctx, host).Grow(1).MinWidth(0).SingleLine()
 		if remote {
-			n.Text(ctx, d.workspaceSSHStatusLabel(connection.Status)).Shrink(0).Role(n.RoleStatus).TextColor(t.Tokens.Color("muted-foreground"))
+			n.Text(ctx, d.worktreeSSHStatusLabel(connection.Status)).Shrink(0).Role(n.RoleStatus).TextColor(t.Tokens.Color("muted-foreground"))
 		}
 	})
 	if connection.Error != nil {
@@ -116,9 +116,9 @@ func (d *desktop) sourceChatDetails(ctx *n.Context, workspace string, popover *b
 		}
 		return
 	}
-	var s *sourceWorkspace
-	if d.explorerGitEnabled(workspace) {
-		s = d.sourceWorkspaceFor(workspace)
+	var s *sourceWorktree
+	if d.explorerGitEnabled(worktree) {
+		s = d.sourceWorktreeFor(worktree)
 	}
 	d.chatDetailsProjectMenu(ctx, *project, selected, s, remote)
 	if tab, view := d.mainChatDetails(); !remote && tab != nil && view != nil && view.snapshot != nil {
@@ -132,7 +132,7 @@ func (d *desktop) sourceChatDetails(ctx *n.Context, workspace string, popover *b
 			n.Text(ctx, tr.ChatAgentsTitle()).PaddingX(14).TextColor(t.Tokens.Color("muted-foreground"))
 			row := func(ctx *n.Context, a c.ChatAgent) {
 				if t.Button(ctx.Key(a.ID), u.ButtonOptions{Label: a.Title, Variant: u.ButtonGhost}).FillWidth().Justify(n.Start).Clicked() {
-					d.openChatAgent(tab.WorkspaceID, a)
+					d.openChatAgent(tab.WorktreeID, a)
 				}
 			}
 			if len(agents) > 4 {
@@ -156,10 +156,10 @@ func (d *desktop) sourceChatDetails(ctx *n.Context, workspace string, popover *b
 		return
 	}
 	open := func() {
-		if d.data.Session == nil || d.data.Session.WorkspaceID != workspace {
+		if d.data.Session == nil || d.data.Session.WorktreeID != worktree {
 			return
 		}
-		d.openWorkspaceTool(workspace, "source-control")
+		d.openWorktreeTool(worktree, "source-control")
 	}
 	branch := tr.SourceControlDetachedHead()
 	if s.status.Branch != nil {
@@ -236,7 +236,7 @@ func (d *desktop) sourceChatDetails(ctx *n.Context, workspace string, popover *b
 	}, open)
 }
 
-func (d *desktop) chatDetailsProjectMenu(ctx *n.Context, project c.ProjectWithWorkspaces, w c.Workspace, source *sourceWorkspace, remote bool) {
+func (d *desktop) chatDetailsProjectMenu(ctx *n.Context, project c.ProjectWithWorktrees, w c.Worktree, source *sourceWorktree, remote bool) {
 	t, tr := d.theme, d.tr
 	var repository string
 	if source != nil {

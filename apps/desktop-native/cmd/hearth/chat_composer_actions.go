@@ -205,7 +205,7 @@ func (d *desktop) importComposerAttachments(view *chatView, paths []string, imag
 		}
 
 		mygo.RunOnMain(func() {
-			owner := d.chat.views[thread.ID] == view && view.snapshot.Thread.WorkspaceID == thread.WorkspaceID
+			owner := d.chat.views[thread.ID] == view && view.snapshot.Thread.WorktreeID == thread.WorktreeID
 			batch.Commit = owner && err == nil && job.Err() == nil && len(imported) > 0
 			if job.Err() != nil {
 				err = nil
@@ -222,7 +222,7 @@ func (d *desktop) importComposerAttachments(view *chatView, paths []string, imag
 
 func (d *desktop) finishComposerImport(view *chatView, thread c.ChatThread, commit bool, imported []c.ChatAttachment, err error) {
 	view.composerMenu.importing = false
-	if d.chat.views[thread.ID] != view || view.snapshot.Thread.WorkspaceID != thread.WorkspaceID {
+	if d.chat.views[thread.ID] != view || view.snapshot.Thread.WorktreeID != thread.WorktreeID {
 		return
 	}
 	defer d.window.Invalidate()
@@ -241,7 +241,7 @@ func (d *desktop) finishComposerImport(view *chatView, thread c.ChatThread, comm
 		return
 	}
 	session := d.data.Session
-	if active := mainWorkspaceActiveTab(session); active != nil {
+	if active := mainWorktreeActiveTab(session); active != nil {
 		for _, tab := range session.Tabs {
 			if chat, ok := tab.(*c.ChatTab); ok && chat.ID == *active && chat.ThreadID == thread.ID {
 				view.focusComposer = true
@@ -316,11 +316,11 @@ func hasComposerAttachments(raw json.RawMessage) bool {
 func (d *desktop) composerCanShowMCP(view *chatView, entry *c.ChatConfigurationProvider) bool {
 	thread := view.snapshot.Thread
 	return d.data != nil && entry != nil && (entry.Kind == "codex" || entry.Kind == "opencode" || entry.Kind == "claude") &&
-		d.chatWorkspaceIsLocal(thread.WorkspaceID)
+		d.chatWorktreeIsLocal(thread.WorktreeID)
 }
 
 func (d *desktop) composerCanCompact(view *chatView, entry *c.ChatConfigurationProvider) bool {
-	if entry == nil || d.data == nil || !d.chatWorkspaceIsLocal(view.snapshot.Thread.WorkspaceID) {
+	if entry == nil || d.data == nil || !d.chatWorktreeIsLocal(view.snapshot.Thread.WorktreeID) {
 		return false
 	}
 	switch entry.Kind {

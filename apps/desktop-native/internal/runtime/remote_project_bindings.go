@@ -22,16 +22,16 @@ type RemoteProjectBindings struct {
 	hosts         RemoteProjectHosts
 	queue         *KeyedOperationQueue
 	sessions      *SessionSnapshotStore
-	resources     *WorkspaceResources
+	resources     *WorktreeResources
 }
 
-func NewRemoteProjectBindings(storage *SQLiteStorage, hosts RemoteProjectHosts, queue *KeyedOperationQueue, sessions *SessionSnapshotStore, resources *WorkspaceResources) *RemoteProjectBindings {
+func NewRemoteProjectBindings(storage *SQLiteStorage, hosts RemoteProjectHosts, queue *KeyedOperationQueue, sessions *SessionSnapshotStore, resources *WorktreeResources) *RemoteProjectBindings {
 	if storage == nil || hosts == nil || queue == nil || sessions == nil || resources == nil {
 		panic("remote bindings require storage, authenticated hosts and Project mutation ownership")
 	}
 	return &RemoteProjectBindings{storage: storage, hosts: hosts, queue: queue, sessions: sessions, resources: resources}
 }
-func (s *RemoteProjectBindings) Bind(ctx context.Context, input c.ProjectHostBindInput) (*c.ProjectWithWorkspaces, error) {
+func (s *RemoteProjectBindings) Bind(ctx context.Context, input c.ProjectHostBindInput) (*c.ProjectWithWorktrees, error) {
 	raw, err := json.Marshal(input)
 	if err != nil {
 		return nil, err
@@ -53,7 +53,7 @@ func (s *RemoteProjectBindings) Bind(ctx context.Context, input c.ProjectHostBin
 		if err != nil {
 			return nil, err
 		}
-		var remote *c.ProjectWithWorkspaces
+		var remote *c.ProjectWithWorktrees
 		if input.Source.Kind == "existing" {
 			params, _ := json.Marshal(c.ProjectAddInput{Path: input.Source.Path, Mode: "detect"})
 			timeout := 120 * time.Second
@@ -74,13 +74,13 @@ func (s *RemoteProjectBindings) Bind(ctx context.Context, input c.ProjectHostBin
 				return nil, err
 			}
 			var ok bool
-			remote, ok = value.(*c.ProjectWithWorkspaces)
+			remote, ok = value.(*c.ProjectWithWorktrees)
 			if !ok || remote == nil {
 				return nil, sshPromptError("REMOTE_PROTOCOL_ERROR", "The SSH host returned an invalid Project.")
 			}
 		}
 		if remote.Project.VCS != "git" {
-			return nil, sshPromptError("REMOTE_REPOSITORY_REQUIRED", "SSH workspaces require a Git repository.")
+			return nil, sshPromptError("REMOTE_REPOSITORY_REQUIRED", "SSH worktrees require a Git repository.")
 		}
 		bindings, err := s.storage.ListProjectHostBindings(input.ProjectID)
 		if err != nil {
@@ -117,9 +117,9 @@ func (s *RemoteProjectBindings) Bind(ctx context.Context, input c.ProjectHostBin
 	if err != nil {
 		return nil, err
 	}
-	return result.(*c.ProjectWithWorkspaces), nil
+	return result.(*c.ProjectWithWorktrees), nil
 }
-func (s *RemoteProjectBindings) Sync(ctx context.Context, bindingID string) (*c.ProjectWithWorkspaces, error) {
+func (s *RemoteProjectBindings) Sync(ctx context.Context, bindingID string) (*c.ProjectWithWorktrees, error) {
 	binding, err := s.storage.GetProjectHostBinding(bindingID)
 	if err != nil {
 		return nil, err
@@ -144,7 +144,7 @@ func (s *RemoteProjectBindings) Sync(ctx context.Context, bindingID string) (*c.
 		if err != nil {
 			return nil, err
 		}
-		remote, ok := value.(*c.ProjectWithWorkspaces)
+		remote, ok := value.(*c.ProjectWithWorktrees)
 		if !ok || remote == nil {
 			return nil, sshPromptError("REMOTE_PROTOCOL_ERROR", "The SSH host returned an invalid Project.")
 		}
@@ -160,7 +160,7 @@ func (s *RemoteProjectBindings) Sync(ctx context.Context, bindingID string) (*c.
 	if err != nil {
 		return nil, err
 	}
-	return result.(*c.ProjectWithWorkspaces), nil
+	return result.(*c.ProjectWithWorktrees), nil
 }
 
 func (s *RemoteProjectBindings) RemoteBlockers(ctx context.Context, binding c.ProjectHostBinding) ([]string, error) {
@@ -189,7 +189,7 @@ func (s *RemoteProjectBindings) Unbind(ctx context.Context, binding c.ProjectHos
 	_, err := s.unbind(ctx, binding)
 	return err
 }
-func (s *RemoteProjectBindings) UnbindProject(ctx context.Context, bindingID string) (*c.ProjectWithWorkspaces, error) {
+func (s *RemoteProjectBindings) UnbindProject(ctx context.Context, bindingID string) (*c.ProjectWithWorktrees, error) {
 	binding, err := s.storage.GetProjectHostBinding(bindingID)
 	if err != nil {
 		return nil, err
@@ -210,9 +210,9 @@ func (s *RemoteProjectBindings) UnbindProject(ctx context.Context, bindingID str
 	if err != nil {
 		return nil, err
 	}
-	return value.(*c.ProjectWithWorkspaces), nil
+	return value.(*c.ProjectWithWorktrees), nil
 }
-func (s *RemoteProjectBindings) unbind(ctx context.Context, binding c.ProjectHostBinding) (*c.ProjectWithWorkspaces, error) {
+func (s *RemoteProjectBindings) unbind(ctx context.Context, binding c.ProjectHostBinding) (*c.ProjectWithWorktrees, error) {
 	if binding.Host.Kind != "ssh" || binding.Host.ConnectionProfileID == nil {
 		return nil, sshPromptError("PROJECT_HOST_INVALID", "Only SSH bindings can be unbound.")
 	}
@@ -227,9 +227,9 @@ func (s *RemoteProjectBindings) unbind(ctx context.Context, binding c.ProjectHos
 	ids := []string{}
 	for _, project := range projects {
 		if project.Project.ID == binding.ProjectID {
-			for _, workspace := range project.Workspaces {
-				if workspace.BindingID != nil && *workspace.BindingID == binding.ID {
-					ids = append(ids, workspace.ID)
+			for _, worktree := range project.Worktrees {
+				if worktree.BindingID != nil && *worktree.BindingID == binding.ID {
+					ids = append(ids, worktree.ID)
 				}
 			}
 		}
@@ -239,8 +239,8 @@ func (s *RemoteProjectBindings) unbind(ctx context.Context, binding c.ProjectHos
 		return nil, err
 	}
 	for _, draft := range drafts {
-		if slices.Contains(ids, draft.WorkspaceID) {
-			return nil, sshPromptError("PROJECT_HOST_REMOVE_BLOCKED", "Resolve the Workspace drafts before unbinding this host.")
+		if slices.Contains(ids, draft.WorktreeID) {
+			return nil, sshPromptError("PROJECT_HOST_REMOVE_BLOCKED", "Resolve the Worktree drafts before unbinding this host.")
 		}
 	}
 	blocked := false
@@ -252,14 +252,14 @@ func (s *RemoteProjectBindings) unbind(ctx context.Context, binding c.ProjectHos
 		blocked = len(blockers) > 0
 	} else {
 		for _, id := range ids {
-			params, _ := json.Marshal(map[string]string{"workspaceId": id})
-			value, err := relay.Request(ctx, "workspace.remove.inspect", params, RemoteRPCOptions{})
+			params, _ := json.Marshal(map[string]string{"worktreeId": id})
+			value, err := relay.Request(ctx, "worktree.remove.inspect", params, RemoteRPCOptions{})
 			if err != nil {
 				return nil, err
 			}
-			inspection, ok := value.(*c.WorkspaceRemoveInspection)
+			inspection, ok := value.(*c.WorktreeRemoveInspection)
 			if !ok || inspection == nil {
-				return nil, sshPromptError("REMOTE_PROTOCOL_ERROR", "The SSH host returned an invalid Workspace inspection.")
+				return nil, sshPromptError("REMOTE_PROTOCOL_ERROR", "The SSH host returned an invalid Worktree inspection.")
 			}
 			for _, blocker := range inspection.Blockers {
 				if blocker != "main-worktree" && blocker != "dirty-files" {
@@ -269,15 +269,15 @@ func (s *RemoteProjectBindings) unbind(ctx context.Context, binding c.ProjectHos
 		}
 	}
 	if blocked {
-		return nil, sshPromptError("PROJECT_HOST_REMOVE_BLOCKED", "End the Workspace sessions before unbinding this host.")
+		return nil, sshPromptError("PROJECT_HOST_REMOVE_BLOCKED", "End the Worktree sessions before unbinding this host.")
 	}
-	if err := s.resources.CloseWorkspaceFiles(ctx, ids); err != nil {
+	if err := s.resources.CloseWorktreeFiles(ctx, ids); err != nil {
 		return nil, err
 	}
 	if err := s.storage.DetachProjectHostProjection(binding.ID); err != nil {
 		return nil, err
 	}
-	if err := s.sessions.ForgetWorkspaces(ids, nil); err != nil {
+	if err := s.sessions.ForgetWorktrees(ids, nil); err != nil {
 		return nil, err
 	}
 	s.resources.ForgetNavigation(ids)

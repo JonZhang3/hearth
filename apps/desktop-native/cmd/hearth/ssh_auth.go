@@ -90,7 +90,7 @@ func (d *desktop) setSSHKeys(keys []c.SSHPasswordlessAuthorization) {
 	}
 }
 
-// authorizeSSH is scoped to explicit operations, independent of selected Workspace.
+// authorizeSSH is scoped to explicit operations, independent of selected Worktree.
 func (d *desktop) authorizeSSH(ids []string) func() {
 	for _, id := range ids {
 		d.sshAuth.hosts[id]++
@@ -108,17 +108,17 @@ func (d *desktop) authorizeSSH(ids []string) func() {
 }
 func (d *desktop) updateSSHAuthenticationScope() {
 	selected := ""
-	if d.data != nil && d.data.Application != nil && d.data.Application.CurrentWorkspaceID != nil {
+	if d.data != nil && d.data.Application != nil && d.data.Application.CurrentWorktreeID != nil {
 		for _, project := range d.data.Projects {
 			if project.HostBindings == nil {
 				continue
 			}
-			for _, workspace := range project.Workspaces {
-				if workspace.ID != *d.data.Application.CurrentWorkspaceID || workspace.BindingID == nil {
+			for _, worktree := range project.Worktrees {
+				if worktree.ID != *d.data.Application.CurrentWorktreeID || worktree.BindingID == nil {
 					continue
 				}
 				for _, binding := range *project.HostBindings {
-					if binding.ID == *workspace.BindingID && binding.Host.Kind == "ssh" && binding.Host.ConnectionProfileID != nil {
+					if binding.ID == *worktree.BindingID && binding.Host.Kind == "ssh" && binding.Host.ConnectionProfileID != nil {
 						selected = *binding.Host.ConnectionProfileID
 					}
 				}
@@ -218,7 +218,7 @@ func (d *desktop) sshAlert(ctx *n.Context, message string) {
 }
 
 // projectSSHHosts authorizes only the remote bindings used by this operation.
-func projectSSHHosts(project c.ProjectWithWorkspaces) []string {
+func projectSSHHosts(project c.ProjectWithWorktrees) []string {
 	ids := []string{}
 	if project.HostBindings != nil {
 		for _, binding := range *project.HostBindings {

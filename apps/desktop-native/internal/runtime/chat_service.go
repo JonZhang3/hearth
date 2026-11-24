@@ -18,7 +18,7 @@ import (
 )
 
 // ChatService owns conversation mutations; UI widgets never write SQLite or
-// reconstruct a Thread from whichever Workspace happens to be visible.
+// reconstruct a Thread from whichever Worktree happens to be visible.
 type ChatService struct {
 	watchMu               sync.Mutex
 	watches               map[string]agentWatch
@@ -39,7 +39,7 @@ type ChatService struct {
 	titleWork             sync.WaitGroup
 	piTranscriptReaders   map[*chatExecution]context.CancelFunc
 	piTranscriptWork      sync.WaitGroup
-	resources             *WorkspaceResources
+	resources             *WorktreeResources
 	skills                *SkillCatalog
 	pathSearch            *FileHostRouter
 	accounts              *ProviderAccountExecutions
@@ -50,9 +50,9 @@ type ChatService struct {
 	uploads               remoteAttachmentUploads
 }
 
-func NewChatService(storage *SQLiteStorage, sessions *SessionSnapshotStore, events *RuntimeEventBus, registry *ProviderRegistryState, resources *WorkspaceResources) *ChatService {
+func NewChatService(storage *SQLiteStorage, sessions *SessionSnapshotStore, events *RuntimeEventBus, registry *ProviderRegistryState, resources *WorktreeResources) *ChatService {
 	if storage == nil || sessions == nil || events == nil || resources == nil {
-		panic("Chat requires persistence, Workspace ownership and events")
+		panic("Chat requires persistence, Worktree ownership and events")
 	}
 	return &ChatService{providerProcesses: providerProcessPool{pressure: systemMemoryPressure}, storage: storage, sessions: sessions, events: events, registry: registry, resources: resources, live: map[string]*chatExecution{}, titles: map[string]*nativeChatTitleTask{}}
 }
@@ -68,7 +68,7 @@ func (service *ChatService) AttachAccounts(accounts *ProviderAccountExecutions) 
 // AttachProviderUsage enables account-scoped quotas from live Chat sessions.
 func (service *ChatService) AttachProviderUsage(usage *ProviderUsage) { service.usage = usage }
 
-// AttachPathSearch routes Composer searches to the Workspace's owning host.
+// AttachPathSearch routes Composer searches to the Worktree's owning host.
 func (service *ChatService) AttachPathSearch(router *FileHostRouter) { service.pathSearch = router }
 
 func (service *ChatService) publish(id string) (*c.ChatThreadSnapshot, error) {
@@ -76,7 +76,7 @@ func (service *ChatService) publish(id string) (*c.ChatThreadSnapshot, error) {
 	if err != nil {
 		return nil, err
 	}
-	_, err = service.events.Publish(c.RuntimeEvent{Type: "chat.updated", ChatUpdated: &c.ChatUpdatedEvent{Type: "chat.updated", EventID: uuid.NewString(), CreatedAt: chatNow(), WorkspaceID: snapshot.Thread.WorkspaceID, ThreadID: id, Sequence: snapshot.SnapshotSequence, Thread: snapshot.Thread, Messages: snapshot.Messages, Activities: snapshot.Activities, Agents: snapshot.Agents, PendingInteractions: snapshot.PendingInteractions, ActivePlan: snapshot.ActivePlan, Invalidate: true}})
+	_, err = service.events.Publish(c.RuntimeEvent{Type: "chat.updated", ChatUpdated: &c.ChatUpdatedEvent{Type: "chat.updated", EventID: uuid.NewString(), CreatedAt: chatNow(), WorktreeID: snapshot.Thread.WorktreeID, ThreadID: id, Sequence: snapshot.SnapshotSequence, Thread: snapshot.Thread, Messages: snapshot.Messages, Activities: snapshot.Activities, Agents: snapshot.Agents, PendingInteractions: snapshot.PendingInteractions, ActivePlan: snapshot.ActivePlan, Invalidate: true}})
 	if err == nil {
 		service.publishAgentWatches(snapshot)
 	}
@@ -88,8 +88,8 @@ func (service *ChatService) CreateTab(input c.ChatTabCreateInput) (*c.ChatTabCre
 }
 
 func (service *ChatService) createTab(ctx context.Context, input c.ChatTabCreateInput) (*c.ChatTabCreateResult, error) {
-	if input.WorkspaceID == "" || input.TabID == "" || input.TargetGroupID == "" {
-		return nil, errors.New("Chat requires Workspace, Tab and group identities")
+	if input.WorktreeID == "" || input.TabID == "" || input.TargetGroupID == "" {
+		return nil, errors.New("Chat requires Worktree, Tab and group identities")
 	}
 	if (input.ProviderInstanceID == nil) != (input.ModelID == nil) || input.ModelID == nil && len(input.ModelOptions) > 0 {
 		return nil, errors.New("Provider and model must be selected together")
@@ -109,14 +109,14 @@ func (service *ChatService) createTab(ctx context.Context, input c.ChatTabCreate
 	if input.OpenMode != "pinned" && input.OpenMode != "preview" {
 		return nil, errors.New("invalid Chat open mode")
 	}
-	workspace, err := service.storage.GetWorkspace(input.WorkspaceID)
+	worktree, err := service.storage.GetWorktree(input.WorktreeID)
 	if err != nil {
 		return nil, err
 	}
-	if workspace == nil || workspace.Availability != "available" {
-		return nil, sshPromptError("WORKSPACE_NOT_AVAILABLE", "The selected Workspace is unavailable.")
+	if worktree == nil || worktree.Availability != "available" {
+		return nil, sshPromptError("WORKTREE_NOT_AVAILABLE", "The selected Worktree is unavailable.")
 	}
-	host, err := ResolveWorkspaceHost(service.storage, input.WorkspaceID)
+	host, err := ResolveWorktreeHost(service.storage, input.WorktreeID)
 	if err != nil {
 		return nil, err
 	}
@@ -182,7 +182,7 @@ func (service *ChatService) createTab(ctx context.Context, input c.ChatTabCreate
 		interaction = "default"
 	}
 	now := chatNow()
-	thread := c.ChatThread{ID: uuid.NewString(), WorkspaceID: input.WorkspaceID, CreatedBy: "user", Title: "New Chat", ModelOptions: map[string]any{}, RuntimeMode: mode, InteractionMode: interaction, Status: "idle", CreatedAt: now, UpdatedAt: now}
+	thread := c.ChatThread{ID: uuid.NewString(), WorktreeID: input.WorktreeID, CreatedBy: "user", Title: "New Chat", ModelOptions: map[string]any{}, RuntimeMode: mode, InteractionMode: interaction, Status: "idle", CreatedAt: now, UpdatedAt: now}
 	if selection != nil {
 		thread.ProviderInstanceID = &selection.InstanceID
 		thread.ModelID = &selection.Model
@@ -212,21 +212,21 @@ func (service *ChatService) createTab(ctx context.Context, input c.ChatTabCreate
 	}
 	thread.ProviderAccountID = input.ProviderAccountID
 	thread.AutoAcceptPermissions = input.AutoAcceptPermissions && provider != nil && provider.SupportsAutoAcceptPermissions != nil && *provider.SupportsAutoAcceptPermissions
-	// Serialize against all Workspace snapshot mutations, not just Chat creates.
+	// Serialize against all Worktree snapshot mutations, not just Chat creates.
 	service.sessions.mu.Lock()
-	current, err := service.sessions.getWorkspaceLocked(input.WorkspaceID)
-	var saved *c.WorkspaceSession
+	current, err := service.sessions.getWorktreeLocked(input.WorktreeID)
+	var saved *c.WorktreeSession
 	if err == nil {
-		if slices.ContainsFunc(current.Tabs, func(tab c.WorkspaceTab) bool { return tab.TabIdentity().ID == input.TabID }) {
-			err = sshPromptError("WORKSPACE_TAB_ALREADY_EXISTS", "The Tab already exists.")
-		} else if !slices.ContainsFunc(current.TabGroups, func(group c.WorkspaceTabGroup) bool { return group.ID == input.TargetGroupID }) {
-			err = sshPromptError("WORKSPACE_TAB_GROUP_NOT_FOUND", "The selected Tab Group is unavailable.")
+		if slices.ContainsFunc(current.Tabs, func(tab c.WorktreeTab) bool { return tab.TabIdentity().ID == input.TabID }) {
+			err = sshPromptError("WORKTREE_TAB_ALREADY_EXISTS", "The Tab already exists.")
+		} else if !slices.ContainsFunc(current.TabGroups, func(group c.WorktreeTabGroup) bool { return group.ID == input.TargetGroupID }) {
+			err = sshPromptError("WORKTREE_TAB_GROUP_NOT_FOUND", "The selected Tab Group is unavailable.")
 		} else {
-			tab := &c.ChatTab{WorkspaceTabBase: c.WorkspaceTabBase{ID: input.TabID, Kind: "chat", Title: thread.Title, Status: "ready", CreatedAt: now}, WorkspaceID: thread.WorkspaceID, ThreadID: thread.ID}
+			tab := &c.ChatTab{WorktreeTabBase: c.WorktreeTabBase{ID: input.TabID, Kind: "chat", Title: thread.Title, Status: "ready", CreatedAt: now}, WorktreeID: thread.WorktreeID, ThreadID: thread.ID}
 			if input.OpenMode == "preview" {
-				saved, err = core.InsertWorkspacePreviewTab(current, tab, input.TargetGroupID)
+				saved, err = core.InsertWorktreePreviewTab(current, tab, input.TargetGroupID)
 			} else {
-				saved, err = core.InsertWorkspaceTab(current, tab, input.TargetGroupID)
+				saved, err = core.InsertWorktreeTab(current, tab, input.TargetGroupID)
 			}
 			if err == nil {
 				err = service.storage.CreateChatWithSession(thread, saved)
@@ -242,7 +242,7 @@ func (service *ChatService) createTab(ctx context.Context, input c.ChatTabCreate
 		return nil, err
 	}
 	snapshot, err := service.publish(thread.ID)
-	return &c.ChatTabCreateResult{WorkspaceSession: saved, Snapshot: snapshot}, err
+	return &c.ChatTabCreateResult{WorktreeSession: saved, Snapshot: snapshot}, err
 }
 
 // Handle exposes migrated Chat RPC methods and the native Composer catalog
@@ -250,7 +250,7 @@ func (service *ChatService) createTab(ctx context.Context, input c.ChatTabCreate
 func (service *ChatService) Handle(ctx context.Context, request c.Request) (any, error) {
 	var identity struct {
 		ThreadID             string  `json:"threadId"`
-		WorkspaceID          string  `json:"workspaceId"`
+		WorktreeID           string  `json:"worktreeId"`
 		TurnLimit            int     `json:"turnLimit"`
 		BeforeCursor         *string `json:"beforeCursor"`
 		BeforeActivityCursor *string `json:"beforeActivityCursor"`
@@ -317,12 +317,12 @@ func (service *ChatService) Handle(ctx context.Context, request c.Request) (any,
 		return service.skills.composerResources(ctx, request, service.accounts)
 	case "chat.providerHistory.list", "chat.providerHistory.preview", "chat.providerHistory.import":
 		var input c.ProviderHistoryRequest
-		if err := json.Unmarshal(request.Params, &input); err != nil || input.WorkspaceID == "" {
+		if err := json.Unmarshal(request.Params, &input); err != nil || input.WorktreeID == "" {
 			return nil, errors.New("Invalid Provider history request.")
 		}
 		switch request.Method {
 		case "chat.providerHistory.list":
-			return service.listProviderHistory(ctx, input.WorkspaceID)
+			return service.listProviderHistory(ctx, input.WorktreeID)
 		case "chat.providerHistory.preview":
 			return service.previewProviderHistory(ctx, input)
 		default:
@@ -466,8 +466,8 @@ func (service *ChatService) Handle(ctx context.Context, request c.Request) (any,
 			}
 		}
 		snapshot, err := service.storage.readChatSnapshotPage(identity.ThreadID, identity.TurnLimit, before, activity)
-		if err == nil && identity.WorkspaceID != "" && snapshot.Thread.WorkspaceID != identity.WorkspaceID {
-			return nil, sshPromptError("WORKSPACE_HOST_MISMATCH", "The selected Workspace does not own this Chat.")
+		if err == nil && identity.WorktreeID != "" && snapshot.Thread.WorktreeID != identity.WorktreeID {
+			return nil, sshPromptError("WORKTREE_HOST_MISMATCH", "The selected Worktree does not own this Chat.")
 		}
 		return snapshot, err
 	case "chat.draft.update":
@@ -529,7 +529,7 @@ func (service *ChatService) Handle(ctx context.Context, request c.Request) (any,
 		if err != nil {
 			return nil, err
 		}
-		return service.bindChatVersion(ctx, snapshot.Thread.WorkspaceID, "", input.ThreadID, input.VariantThreadID, input.MessageKey)
+		return service.bindChatVersion(ctx, snapshot.Thread.WorktreeID, "", input.ThreadID, input.VariantThreadID, input.MessageKey)
 	case "chat.editDraft.update":
 		var input c.ChatEditDraftUpdateInput
 		if err := json.Unmarshal(request.Params, &input); err != nil {

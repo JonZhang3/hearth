@@ -346,7 +346,7 @@ func (m *SSHConnectionManager) RequireTransport(id string) (SSHTransport, error)
 	defer m.mu.Unlock()
 	conn := m.connections[id]
 	if conn == nil || conn.state.Status != "connected" || conn.transport == nil {
-		return nil, &c.RuntimeError{Code: "SSH_CONNECTION_REQUIRED", Message: "Connect the SSH target before accessing its workspaces.", Retryable: true}
+		return nil, &c.RuntimeError{Code: "SSH_CONNECTION_REQUIRED", Message: "Connect the SSH target before accessing its worktrees.", Retryable: true}
 	}
 	return conn.transport, nil
 }

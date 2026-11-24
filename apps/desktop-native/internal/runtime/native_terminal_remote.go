@@ -25,15 +25,15 @@ func (s *NativeTerminalService) HandleHost(ctx context.Context, req c.Request, r
 	if len(req.Host) != 0 || !c.IsRemoteTerminalMethod(req.Method) || req.Method == "nativeTerminal.reattach" {
 		return nil, errors.New("operation unavailable in SSH Terminal")
 	}
-	key := nativeTerminalKey{in.WorkspaceID, in.TabID, in.PaneID}
+	key := nativeTerminalKey{in.WorktreeID, in.TabID, in.PaneID}
 	var client *RemoteRPCClient
 	if req.Method == "nativeTerminal.attach" || req.Method == "nativeTerminal.close" {
-		binding, err := s.storage.ResolveWorkspaceBinding(in.WorkspaceID)
+		binding, err := s.storage.ResolveWorktreeBinding(in.WorktreeID)
 		if err != nil {
 			return nil, err
 		}
 		if binding.Host.ConnectionProfileID == nil || binding.Host.Kind != "ssh" || *binding.Host.ConnectionProfileID != in.ConnectionProfileID {
-			return nil, errors.New("Terminal host no longer owns the Workspace")
+			return nil, errors.New("Terminal host no longer owns the Worktree")
 		}
 		tab, err := s.savedTab(key)
 		if err != nil {
@@ -43,11 +43,11 @@ func (s *NativeTerminalService) HandleHost(ctx context.Context, req c.Request, r
 			return nil, errors.New("expected one SSH shell pane")
 		}
 		pane := tab.Panes[0]
-		if pane.Target.Kind != "ssh" || pane.Target.ConnectionProfileID != in.ConnectionProfileID || pane.Cwd.Kind != "workspace" || pane.ProviderInstanceID != nil || pane.ShellProfileID != nil || req.Method == "nativeTerminal.attach" && pane.ID != in.PaneID {
+		if pane.Target.Kind != "ssh" || pane.Target.ConnectionProfileID != in.ConnectionProfileID || pane.Cwd.Kind != "worktree" || pane.ProviderInstanceID != nil || pane.ShellProfileID != nil || req.Method == "nativeTerminal.attach" && pane.ID != in.PaneID {
 			return nil, errors.New("invalid SSH shell configuration")
 		}
 		key.pane = pane.ID
-		if req.Method == "nativeTerminal.attach" && s.retired.Contains(key.workspace, key.tab) {
+		if req.Method == "nativeTerminal.attach" && s.retired.Contains(key.worktree, key.tab) {
 			return nil, sshPromptError("TERMINAL_RETIRED", "The Terminal was closed.")
 		}
 		client, err = relay(ctx, in.ConnectionProfileID)
@@ -86,8 +86,8 @@ func (s *NativeTerminalService) HandleHost(ctx context.Context, req c.Request, r
 	case "nativeTerminal.close":
 		if len(value.(*c.NativeTerminalCloseResult).Processes) == 0 {
 			s.remoteStreams.Delete(key)
-			s.retired.Record(in.WorkspaceID, in.TabID)
-			if err := s.retired.PersistWorkspace(s.sessions, in.WorkspaceID); err != nil {
+			s.retired.Record(in.WorktreeID, in.TabID)
+			if err := s.retired.PersistWorktree(s.sessions, in.WorktreeID); err != nil {
 				return nil, err
 			}
 		}
@@ -95,7 +95,7 @@ func (s *NativeTerminalService) HandleHost(ctx context.Context, req c.Request, r
 	return value, nil
 }
 
-// HandleRelayShell accepts only an interactive shell in the owning Workspace.
+// HandleRelayShell accepts only an interactive shell in the owning Worktree.
 // The Relay retains the PTY and authoritative mirror across SSH channel loss.
 func (s *NativeTerminalService) HandleRelayShell(ctx context.Context, req c.Request) (any, error) {
 	if !c.IsRemoteTerminalMethod(req.Method) || len(req.Host) != 0 {
@@ -108,7 +108,7 @@ func (s *NativeTerminalService) HandleRelayShell(ctx context.Context, req c.Requ
 	if req.Method == "nativeTerminal.reattach" {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		key := nativeTerminalKey{in.WorkspaceID, in.TabID, in.PaneID}
+		key := nativeTerminalKey{in.WorktreeID, in.TabID, in.PaneID}
 		// Check and replace the stream under the same lock as close and ordinary attach.
 		if s.panes[key] == nil {
 			return nil, sshPromptError("REMOTE_RELAY_UPGRADE_PENDING", "The SSH service must upgrade before starting a new Terminal.")

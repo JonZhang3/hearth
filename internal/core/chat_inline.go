@@ -11,9 +11,9 @@ import (
 	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
-// ChatDraftWorkspaceBound reports whether changing Workspace would leave the
-// draft pointing at context owned by a different Workspace.
-func ChatDraftWorkspaceBound(raw json.RawMessage) bool {
+// ChatDraftWorktreeBound reports whether changing Worktree would leave the
+// draft pointing at context owned by a different Worktree.
+func ChatDraftWorktreeBound(raw json.RawMessage) bool {
 	var draft struct {
 		Contexts      []json.RawMessage          `json:"contexts"`
 		References    *chatReferenceRanges       `json:"inlineReferences"`

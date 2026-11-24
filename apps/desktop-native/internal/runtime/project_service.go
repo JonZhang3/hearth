@@ -10,10 +10,10 @@ import (
 // ProjectListStorage is the read-only part of the original RuntimeHost project
 // surface. Mutation and refresh orchestration must be ported before routing them.
 type ProjectListStorage interface {
-	ListProjects() ([]c.ProjectWithWorkspaces, error)
+	ListProjects() ([]c.ProjectWithWorktrees, error)
 }
 
-func HandleProjectList(storage ProjectListStorage, request c.Request) ([]c.ProjectWithWorkspaces, error) {
+func HandleProjectList(storage ProjectListStorage, request c.Request) ([]c.ProjectWithWorktrees, error) {
 	if request.Method != "project.list" {
 		return nil, errors.New("unsupported project list method")
 	}

@@ -12,9 +12,9 @@ type SidebarPin struct {
 	Target SidebarTarget `json:"target"`
 }
 type SidebarState struct {
-	ProjectOrder    []string            `json:"projectOrder"`
-	WorkspaceOrders map[string][]string `json:"workspaceOrders"`
-	Pins            []SidebarPin        `json:"pins"`
+	ProjectOrder   []string            `json:"projectOrder"`
+	WorktreeOrders map[string][]string `json:"worktreeOrders"`
+	Pins           []SidebarPin        `json:"pins"`
 }
 type SidebarPinInput struct {
 	Target SidebarTarget `json:"target"`
@@ -28,7 +28,7 @@ type SidebarMoveInput struct {
 
 func parseSidebarTarget(data []byte) (SidebarTarget, error) {
 	o := readSchemaObject(data)
-	t := SidebarTarget{Kind: o.oneOf("kind", "project", "workspace"), ID: o.text("id", 1, -1)}
+	t := SidebarTarget{Kind: o.oneOf("kind", "project", "worktree"), ID: o.text("id", 1, -1)}
 	return t, o.err
 }
 
@@ -63,12 +63,12 @@ func ParseSidebarGetInput(data []byte) error { return readSchemaObject(data).err
 // preferences. A malformed response must not silently become an empty Sidebar.
 func ParseSidebarState(data []byte) (*SidebarState, error) {
 	o := readSchemaObject(data)
-	state := &SidebarState{ProjectOrder: o.stringArray("projectOrder", -1, 1, -1), WorkspaceOrders: map[string][]string{}, Pins: []SidebarPin{}}
-	orders := o.child("workspaceOrders")
+	state := &SidebarState{ProjectOrder: o.stringArray("projectOrder", -1, 1, -1), WorktreeOrders: map[string][]string{}, Pins: []SidebarPin{}}
+	orders := o.child("worktreeOrders")
 	for key := range orders.fields {
-		state.WorkspaceOrders[key] = orders.stringArray(key, -1, 1, -1)
+		state.WorktreeOrders[key] = orders.stringArray(key, -1, 1, -1)
 	}
-	o.accept("workspaceOrders", orders.err)
+	o.accept("worktreeOrders", orders.err)
 	for i, raw := range o.array("pins", 0, -1) {
 		pin := readSchemaObject(raw)
 		target, err := parseSidebarTarget(pin.fields["target"])

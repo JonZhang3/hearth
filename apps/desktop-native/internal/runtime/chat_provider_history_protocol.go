@@ -128,7 +128,7 @@ func openCodexHistory(ctx context.Context, config c.ProviderInstanceConfig, env 
 			}
 			rows := make([]historySession, 0, len(reply.Data))
 			// Codex can list several rollout records with the same resumable thread ID.
-			// The list is newest first, so keep the first matching workspace record.
+			// The list is newest first, so keep the first matching worktree record.
 			seen := make(map[string]bool, len(reply.Data))
 			for _, row := range reply.Data {
 				id := chatProviderString(row, "id")
@@ -151,7 +151,7 @@ func openCodexHistory(ctx context.Context, config c.ProviderInstanceConfig, env 
 				return value, err
 			}
 			if !sameHistoryPath(chatProviderString(thread, "cwd"), cwd) {
-				return value, errors.New("Provider session belongs to another Workspace.")
+				return value, errors.New("Provider session belongs to another Worktree.")
 			}
 			if title := limitHistoryText(chatProviderString(thread, "name", "title", "preview"), 160); title != "" {
 				value.session.Title = title
@@ -266,7 +266,7 @@ func readCodexHistoryTurns(ctx context.Context, client *codex.Client, id string)
 }
 
 func openOpenCodeHistory(ctx context.Context, config c.ProviderInstanceConfig, env map[string]string, cwd string) (historyAdapter, error) {
-	request, closeClient, err := openCodeWorkspace(ctx, config, cwd, env)
+	request, closeClient, err := openCodeWorktree(ctx, config, cwd, env)
 	if err != nil {
 		return historyAdapter{}, err
 	}
@@ -297,7 +297,7 @@ func openOpenCodeHistory(ctx context.Context, config c.ProviderInstanceConfig, e
 			}
 			owned, ok := openCodeHistorySession(metadata, cwd, config.DisplayName)
 			if !ok || owned.id != session.id {
-				return result, errors.New("OpenCode session is unavailable in this Workspace.")
+				return result, errors.New("OpenCode session is unavailable in this Worktree.")
 			}
 			result.session = owned
 			var rows []struct {
@@ -315,8 +315,8 @@ func openOpenCodeHistory(ctx context.Context, config c.ProviderInstanceConfig, e
 				if before != "" {
 					query.Set("before", before)
 				}
-				// openCodeWorkspace owns the configured server and merges the
-				// Workspace query into every request.
+				// openCodeWorktree owns the configured server and merges the
+				// Worktree query into every request.
 				if _, err := request(ctx, http.MethodGet, path+"/message?"+query.Encode(), nil, &page); err != nil {
 					return result, err
 				}

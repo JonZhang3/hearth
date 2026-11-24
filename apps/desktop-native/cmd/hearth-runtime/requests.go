@@ -43,11 +43,11 @@ type runtimeRequests struct {
 	bindings              *r.RemoteProjectBindings
 	projects              *r.ProjectAdder
 	snapshots             *r.SessionSnapshotStore
-	resources             *r.WorkspaceResources
+	resources             *r.WorktreeResources
 	resourceMonitor       *r.ResourceMonitor
 	storage               *r.SQLiteStorage
 	queue                 *r.KeyedOperationQueue
-	workspaceUpdates      *r.WorkspaceUpdateService
+	worktreeUpdates       *r.WorktreeUpdateService
 	keys                  *r.SSHPasswordless
 	forwards              *r.SSHForwards
 	connectionService     *r.SSHConnectionService
@@ -171,47 +171,47 @@ func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any,
 		return rpc.providerSettings.Handle(ctx, request)
 	case "provider.backgroundActivity.report", "provider.hostPower.update":
 		return rpc.background.Handle(ctx, request)
-	case "workspaceSession.agentHistory":
+	case "worktreeSession.agentHistory":
 		var input c.AgentHistoryRead
 		if err := json.Unmarshal(request.Params, &input); err != nil {
 			return nil, err
 		}
 		return rpc.archives.ReadHistory(ctx, rpc.navigation, input)
-	case "workspaceSession.agentSnapshot":
+	case "worktreeSession.agentSnapshot":
 		return rpc.navigation.Snapshot()
-	case "workspace.createOptions", "workspace.references.search", "workspace.create":
-		return rpc.bindings.HandleWorkspaceCreation(ctx, request, rpc.projects)
-	case "workspace.detach.inspect", "workspace.detach":
-		var input c.WorkspaceRemoveInput
+	case "worktree.createOptions", "worktree.references.search", "worktree.create":
+		return rpc.bindings.HandleWorktreeCreation(ctx, request, rpc.projects)
+	case "worktree.detach.inspect", "worktree.detach":
+		var input c.WorktreeRemoveInput
 		if err := json.Unmarshal(request.Params, &input); err != nil {
 			return nil, err
 		}
-		commit := request.Method == "workspace.detach"
-		return rpc.bindings.HandleWorkspaceDetach(ctx, input.WorkspaceID, commit)
-	case "workspace.remove.inspect", "workspace.remove":
-		var input c.WorkspaceRemoveInput
+		commit := request.Method == "worktree.detach"
+		return rpc.bindings.HandleWorktreeDetach(ctx, input.WorktreeID, commit)
+	case "worktree.remove.inspect", "worktree.remove":
+		var input c.WorktreeRemoveInput
 		if err := json.Unmarshal(request.Params, &input); err != nil {
 			return nil, err
 		}
-		if request.Method == "workspace.remove.inspect" {
-			return rpc.projects.InspectWorkspaceRemoval(ctx, input.WorkspaceID, rpc.snapshots, rpc.resources)
+		if request.Method == "worktree.remove.inspect" {
+			return rpc.projects.InspectWorktreeRemoval(ctx, input.WorktreeID, rpc.snapshots, rpc.resources)
 		}
-		w, err := rpc.storage.GetWorkspace(input.WorkspaceID)
+		w, err := rpc.storage.GetWorktree(input.WorktreeID)
 		if err != nil {
 			return nil, err
 		}
 		if w == nil {
-			return nil, &c.RuntimeError{Code: "WORKSPACE_NOT_FOUND", Message: "The Workspace does not exist."}
+			return nil, &c.RuntimeError{Code: "WORKTREE_NOT_FOUND", Message: "The Worktree does not exist."}
 		}
 		return rpc.queue.Run(w.ProjectID, func() (any, error) {
-			result, err := rpc.projects.RemoveWorkspace(ctx, input, rpc.snapshots, rpc.resources)
+			result, err := rpc.projects.RemoveWorktree(ctx, input, rpc.snapshots, rpc.resources)
 			if err == nil {
-				rpc.navigation.ForgetWorkspace(input.WorkspaceID)
+				rpc.navigation.ForgetWorktree(input.WorktreeID)
 			}
 			return result, err
 		})
-	case "workspace.update":
-		return rpc.workspaceUpdates.Handle(ctx, request)
+	case "worktree.update":
+		return rpc.worktreeUpdates.Handle(ctx, request)
 	case "sshPasswordless.list":
 		if err := c.ParseEmptySessionInput(request.Params); err != nil {
 			return nil, err
@@ -399,7 +399,7 @@ func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any,
 				log.Printf("clone progress: %v", err)
 			}
 		})
-	case "workspaceSession.get", "workspaceSession.update", "workspaceSession.updateFileDraft", "applicationSession.get", "applicationSession.update", "workspaceSession.listDirtyDrafts":
+	case "worktreeSession.get", "worktreeSession.update", "worktreeSession.updateFileDraft", "applicationSession.get", "applicationSession.update", "worktreeSession.listDirtyDrafts":
 		return rpc.sessions.Handle(request)
 	default:
 		return nil, fmt.Errorf("unsupported native method: %s", request.Method)

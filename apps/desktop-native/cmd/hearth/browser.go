@@ -59,7 +59,7 @@ func validBrowserURL(value string) bool {
 	return err == nil && parsed.Hostname() != "" && (strings.EqualFold(parsed.Scheme, "https") || strings.EqualFold(parsed.Scheme, "http"))
 }
 
-type browserKey struct{ workspace, tab string }
+type browserKey struct{ worktree, tab string }
 
 type browserEvent struct {
 	key        browserKey
@@ -67,7 +67,7 @@ type browserEvent struct {
 	event      b.Event
 }
 
-type browserWorkspace struct {
+type browserWorktree struct {
 	startupError  error
 	engine        b.Engine
 	root          string
@@ -82,11 +82,11 @@ type browserWorkspace struct {
 	redrawPending bool
 }
 
-func (browser *browserWorkspace) canOpenLinks() bool {
+func (browser *browserWorktree) canOpenLinks() bool {
 	return browser.available && browser.startupError == nil
 }
 
-func (browser *browserWorkspace) guestStartupBlocked() bool {
+func (browser *browserWorktree) guestStartupBlocked() bool {
 	return browser.quitRequested || browser.closing
 }
 
@@ -120,22 +120,22 @@ func (d *desktop) createBrowser() {
 }
 
 func (d *desktop) createBrowserAt(address string) {
-	if !d.browser.available || d.data == nil || d.data.Session == nil || d.workspaceUnavailable(d.data.Session.WorkspaceID) || !validBrowserURL(address) {
+	if !d.browser.available || d.data == nil || d.data.Session == nil || d.worktreeUnavailable(d.data.Session.WorktreeID) || !validBrowserURL(address) {
 		return
 	}
 	session := d.data.Session
 	tab := &c.BrowserTab{
-		WorkspaceTabBase: c.WorkspaceTabBase{ID: uuid.NewString(), Kind: "browser", Title: "New Browser", Status: "ready", CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)},
-		WorkspaceID:      session.WorkspaceID, URL: address, ProfileID: "default",
+		WorktreeTabBase: c.WorktreeTabBase{ID: uuid.NewString(), Kind: "browser", Title: "New Browser", Status: "ready", CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)},
+		WorktreeID:      session.WorktreeID, URL: address, ProfileID: "default",
 		Viewport: c.BrowserViewport{Mode: "fill"}, Zoom: 1, ColorScheme: "system",
 	}
-	d.changeWorkspaceSession(session.WorkspaceID, func(current *c.WorkspaceSession) (*c.WorkspaceSession, error) {
-		return core.InsertWorkspaceSidebarTab(current, tab)
+	d.changeWorktreeSession(session.WorktreeID, func(current *c.WorktreeSession) (*c.WorktreeSession, error) {
+		return core.InsertWorktreeSidebarTab(current, tab)
 	})
 }
 
 func (d *desktop) browserView(tab *c.BrowserTab) *browserPage {
-	key := browserKey{tab.WorkspaceID, tab.ID}
+	key := browserKey{tab.WorktreeID, tab.ID}
 	if page := d.browser.pages[key]; page != nil {
 		return page
 	}
@@ -155,8 +155,8 @@ func (d *desktop) openBrowserGuest(key browserKey, page *browserPage, address st
 	}
 	profile := page.tab.ProfileID
 	switch profile {
-	case "workspace":
-		profile = fmt.Sprintf("workspace-%x", sha256.Sum256([]byte(key.workspace)))
+	case "worktree":
+		profile = fmt.Sprintf("worktree-%x", sha256.Sum256([]byte(key.worktree)))
 	case "private":
 		profile = privateBrowserProfile(key)
 	case "default":
@@ -291,11 +291,11 @@ func (d *desktop) closeBrowserGuest(page *browserPage) {
 }
 
 func privateBrowserProfile(key browserKey) string {
-	return fmt.Sprintf("private-%x", sha256.Sum256([]byte(key.workspace+"\x00"+key.tab)))
+	return fmt.Sprintf("private-%x", sha256.Sum256([]byte(key.worktree+"\x00"+key.tab)))
 }
 
 func (d *desktop) closeBrowserTab(tab *c.BrowserTab) {
-	key := browserKey{tab.WorkspaceID, tab.ID}
+	key := browserKey{tab.WorktreeID, tab.ID}
 	if d.browser.closingTabs[key] {
 		return
 	}
@@ -304,14 +304,14 @@ func (d *desktop) closeBrowserTab(tab *c.BrowserTab) {
 	}
 	// Suppress guest startup while the tab still exists in the durable session.
 	d.browser.closingTabs[key] = true
-	d.workspaceWrites = append(d.workspaceWrites, workspaceWrite{
-		workspaceID: key.workspace,
-		transform: func(current *c.WorkspaceSession) (*c.WorkspaceSession, error) {
-			return core.RemoveWorkspaceTabFromSession(current, key.tab)
+	d.worktreeWrites = append(d.worktreeWrites, worktreeWrite{
+		worktreeID: key.worktree,
+		transform: func(current *c.WorktreeSession) (*c.WorktreeSession, error) {
+			return core.RemoveWorktreeTabFromSession(current, key.tab)
 		},
 		finished: func() { delete(d.browser.closingTabs, key) },
 	})
-	d.flushWorkspaceWrites()
+	d.flushWorktreeWrites()
 }
 
 func (d *desktop) releaseBrowserPage(key browserKey, page *browserPage) {
@@ -326,12 +326,12 @@ func (d *desktop) releaseBrowserPage(key browserKey, page *browserPage) {
 	delete(d.browser.pages, key)
 }
 
-func (d *desktop) releaseClosedBrowsers(before, after *c.WorkspaceSession) {
-	if before == nil || after == nil || before.WorkspaceID != after.WorkspaceID {
+func (d *desktop) releaseClosedBrowsers(before, after *c.WorktreeSession) {
+	if before == nil || after == nil || before.WorktreeID != after.WorktreeID {
 		return
 	}
 	for key, page := range d.browser.pages {
-		if key.workspace == before.WorkspaceID && !slices.ContainsFunc(after.Tabs, func(tab c.WorkspaceTab) bool { return tab.TabIdentity().ID == key.tab }) {
+		if key.worktree == before.WorktreeID && !slices.ContainsFunc(after.Tabs, func(tab c.WorktreeTab) bool { return tab.TabIdentity().ID == key.tab }) {
 			d.releaseBrowserPage(key, page)
 		}
 	}
@@ -368,7 +368,7 @@ func (d *desktop) processBrowserEvents() {
 		event := item.event
 		switch event.Kind {
 		case b.RendererFrameAttached, b.RendererFrameIdentified, b.RendererFrameDetached:
-			page.trackRendererFrame(item.key.workspace, event)
+			page.trackRendererFrame(item.key.worktree, event)
 		case b.Loading:
 			page.loading, page.back, page.forward = event.A != 0, event.B != 0, event.C != 0
 			if !page.loading && !page.failed {
@@ -451,7 +451,7 @@ func (d *desktop) processBrowserEvents() {
 	}
 }
 
-func (p *browserPage) trackRendererFrame(workspace string, event b.Event) {
+func (p *browserPage) trackRendererFrame(worktree string, event b.Event) {
 	switch event.Kind {
 	case b.RendererFrameAttached:
 		if p.rendererFrames == nil {
@@ -462,14 +462,14 @@ func (p *browserPage) trackRendererFrame(workspace string, event b.Event) {
 		frame, started, ok := strings.Cut(event.Text, "\n")
 		value, err := strconv.ParseInt(started, 10, 64)
 		if _, attached := p.rendererFrames[frame]; ok && attached && err == nil && value > 0 && event.A > 0 {
-			p.rendererFrames[frame] = c.BrowserRendererUsage{PID: event.A, StartedAtUS: value, WorkspaceID: workspace}
+			p.rendererFrames[frame] = c.BrowserRendererUsage{PID: event.A, StartedAtUS: value, WorktreeID: worktree}
 		}
 	case b.RendererFrameDetached:
 		delete(p.rendererFrames, event.Text)
 	}
 }
 
-// Capture all open guests, including hidden pages from other Workspaces.
+// Capture all open guests, including hidden pages from other Worktrees.
 // An in-flight frame handshake may reveal another owner of an existing PID.
 func (d *desktop) browserRendererUsage() ([]c.BrowserRendererUsage, bool) {
 	for _, pending := range d.browser.events {
@@ -505,11 +505,11 @@ func (d *desktop) refreshBrowserRendererUsage() {
 }
 
 func (d *desktop) browserActive(key browserKey) bool {
-	s := d.presentedWorkspaceSession()
-	if d.settings.open || s == nil || s.WorkspaceID != key.workspace {
+	s := d.presentedWorktreeSession()
+	if d.settings.open || s == nil || s.WorktreeID != key.worktree {
 		return false
 	}
-	active := mainWorkspaceActiveTab(s)
+	active := mainWorktreeActiveTab(s)
 	if containsTool(s.Sidebar.TabIDs, key.tab) {
 		if !s.Sidebar.Visible {
 			return false
@@ -537,7 +537,7 @@ func (d *desktop) saveBrowserSoon(page *browserPage) {
 	}
 	page.timer = time.AfterFunc(180*time.Millisecond, func() {
 		mygo.RunOnMain(func() {
-			if d.browser.pages[browserKey{page.tab.WorkspaceID, page.tab.ID}] == page {
+			if d.browser.pages[browserKey{page.tab.WorktreeID, page.tab.ID}] == page {
 				d.saveBrowser(page)
 			}
 		})
@@ -556,9 +556,9 @@ func (d *desktop) saveBrowser(page *browserPage) {
 		page.timer = nil
 	}
 	browser := page.tab
-	d.workspaceWrites = append(d.workspaceWrites, workspaceWrite{
-		workspaceID: browser.WorkspaceID, browserSave: true,
-		transform: func(previous *c.WorkspaceSession) (*c.WorkspaceSession, error) {
+	d.worktreeWrites = append(d.worktreeWrites, worktreeWrite{
+		worktreeID: browser.WorktreeID, browserSave: true,
+		transform: func(previous *c.WorktreeSession) (*c.WorktreeSession, error) {
 			next := *previous
 			for i, item := range previous.Tabs {
 				if current, ok := item.(*c.BrowserTab); ok && current.ID == browser.ID {
@@ -587,7 +587,7 @@ func (d *desktop) saveBrowser(page *browserPage) {
 		},
 		settled: func(err error) {
 			if err != nil {
-				d.reportWorkspaceError(err, "workspace.errors.generic")
+				d.reportWorktreeError(err, "worktree.errors.generic")
 				// Terminal shutdown is irreversible in the Runtime. Once it has
 				// started, canceling the quit would leave the window without
 				// Terminals, so a late Browser change is dropped instead.
@@ -602,14 +602,14 @@ func (d *desktop) saveBrowser(page *browserPage) {
 			}
 		},
 	})
-	d.flushWorkspaceWrites()
+	d.flushWorktreeWrites()
 }
 
 func (d *desktop) flushBrowserBeforeClose() bool {
 	for _, page := range d.browser.pages {
 		d.saveBrowser(page)
 	}
-	return d.workspaceWriting || len(d.workspaceWrites) > 0
+	return d.worktreeWriting || len(d.worktreeWrites) > 0
 }
 
 func (d *desktop) navigateBrowser(page *browserPage, address string) {
@@ -639,7 +639,7 @@ func (d *desktop) navigateBrowser(page *browserPage, address string) {
 			page.recordSubmittedAddress = true
 			d.saveBrowserAddressWithoutGuest(page, address)
 		}
-		d.openBrowserGuest(browserKey{page.tab.WorkspaceID, page.tab.ID}, page, address)
+		d.openBrowserGuest(browserKey{page.tab.WorktreeID, page.tab.ID}, page, address)
 	}
 }
 
@@ -738,7 +738,7 @@ func (d *desktop) browserContent(ctx *n.Context, tab *c.BrowserTab) {
 		return
 	}
 	page := d.browserView(tab)
-	key := browserKey{tab.WorkspaceID, tab.ID}
+	key := browserKey{tab.WorktreeID, tab.ID}
 	active := d.browserActive(key)
 	if address := page.guestAddress(); active && address != "" {
 		d.openBrowserGuest(key, page, address)
@@ -888,13 +888,13 @@ func (d *desktop) browserMenu(ctx *n.Context, page *browserPage) {
 	if trigger.Clicked() && page.page != nil {
 		page.page.RestoreHostFocus()
 	}
-	defaultProfile, workspaceProfile := page.tab.ProfileID == "default", page.tab.ProfileID == "workspace"
+	defaultProfile, worktreeProfile := page.tab.ProfileID == "default", page.tab.ProfileID == "worktree"
 	privateProfile := page.tab.ProfileID == "private"
 	actions := []u.ContextMenuAction{
 		{ID: "hard-reload", Label: tr.BrowserHardReload(), Icon: "ReloadIcon", Disabled: page.page == nil},
 		{}, {ID: "profile", Label: tr.BrowserProfile(), Icon: "UserCircleIcon", Children: []u.ContextMenuAction{
 			{ID: "default", Label: tr.BrowserProfileDefault(), Checked: &defaultProfile},
-			{ID: "workspace", Label: tr.BrowserProfileWorkspace(), Checked: &workspaceProfile},
+			{ID: "worktree", Label: tr.BrowserProfileWorktree(), Checked: &worktreeProfile},
 			{ID: "private", Label: tr.BrowserProfilePrivate(), Checked: &privateProfile},
 		}},
 		{}, {ID: "zoom", Label: tr.BrowserZoom(), Icon: "SearchAreaIcon", Disabled: page.page == nil, Inline: []u.ContextMenuAction{
@@ -913,7 +913,7 @@ func (d *desktop) browserMenu(ctx *n.Context, page *browserPage) {
 		d.browserZoom(page, page.tab.Zoom-.1)
 	case "zoom-reset":
 		d.browserZoom(page, 1)
-	case "default", "workspace", "private":
+	case "default", "worktree", "private":
 		d.switchBrowserProfile(page, action)
 	}
 }
@@ -935,7 +935,7 @@ func (d *desktop) switchBrowserProfile(page *browserPage, profile string) {
 		d.saveBrowserAddressWithoutGuest(page, blankBrowserPage)
 	}
 	if !page.failed && address != "" {
-		d.openBrowserGuest(browserKey{page.tab.WorkspaceID, page.tab.ID}, page, address)
+		d.openBrowserGuest(browserKey{page.tab.WorktreeID, page.tab.ID}, page, address)
 	}
 	d.saveBrowserSoon(page)
 }
@@ -1039,7 +1039,7 @@ func (d *desktop) browserRecent(ctx *n.Context, page *browserPage) {
 								d.navigateBrowser(page, entry.URL)
 							}
 							if d.browserButton(ctx, tr.BrowserRemoveRecent(), "Cancel01Icon", false) {
-								d.reconcileWorkspaceSession(page.tab.WorkspaceID, func(previous *c.WorkspaceSession) *c.WorkspaceSession {
+								d.reconcileWorktreeSession(page.tab.WorktreeID, func(previous *c.WorktreeSession) *c.WorktreeSession {
 									next := *previous
 									next.Browser.RecentEntries = slices.DeleteFunc(slices.Clone(previous.Browser.RecentEntries), func(e c.BrowserRecentEntry) bool { return e.URL == entry.URL })
 									return &next

@@ -10,7 +10,7 @@ import (
 
 // WorkbenchSlots keep mounted feature owners outside the shell. In particular,
 // resizing or collapsing navigation must never reconstruct editors or sessions.
-// Main owns the original WorkspaceTabLayout, including the right tools area.
+// Main owns the original WorktreeTabLayout, including the right tools area.
 type WorkbenchSlots struct {
 	Sidebar func()
 	Main    func(app.ShellWidths)
@@ -32,11 +32,11 @@ type WorkbenchOptions struct {
 	ToolsWidth      float32
 	Mac, FullScreen bool
 	// Shortcut handling belongs to the application dispatcher so Settings and
-	// modal scopes can suppress workspace commands without losing shell state.
+	// modal scopes can suppress worktree commands without losing shell state.
 	ToggleRequested bool
 }
 
-// Workbench ports workspace-shell.tsx's canvas, inset, status area and resize
+// Workbench ports worktree-shell.tsx's canvas, inset, status area and resize
 // boundary. It deliberately requires actual feature slots, not substitute pages.
 func (t *Theme) Workbench(c *native.Context, state *WorkbenchState, o WorkbenchOptions, slots WorkbenchSlots) {
 	if state == nil || o.Layout == nil || slots.Sidebar == nil || slots.Main == nil || slots.Status == nil {
@@ -106,7 +106,7 @@ func (t *Theme) Workbench(c *native.Context, state *WorkbenchState, o WorkbenchO
 				spacing.Padding(0)
 			}
 			spacing.Children(func() {
-				panel := native.Column(c).Key("workspace-content").Fill().MinWidth(0).MinHeight(0).Radius(Radius2XL).
+				panel := native.Column(c).Key("worktree-content").Fill().MinWidth(0).MinHeight(0).Radius(Radius2XL).
 					Background(t.Tokens.Color("background")).Clip()
 				t.Tokens.Elevate(panel, "panel")
 				if mobile {
@@ -116,7 +116,7 @@ func (t *Theme) Workbench(c *native.Context, state *WorkbenchState, o WorkbenchO
 			})
 			if !mobile {
 				// The canvas inset above the rail is part of the title-bar hit region.
-				native.Box(c).Key("workspace-top-drag").Absolute().Left(0).Right(0).Top(0).Height(8).DragWindow()
+				native.Box(c).Key("worktree-top-drag").Absolute().Left(0).Right(0).Top(0).Height(8).DragWindow()
 			}
 			native.Row(c).Key("status").Height(32).Shrink(0).FillWidth().AlignItems(native.Center).Justify(native.End).Children(slots.Status)
 		})

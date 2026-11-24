@@ -16,16 +16,16 @@ import (
 )
 
 type quickOpenState struct {
-	open, toggleSidebar         bool
-	dialog                      u.DialogState
-	command                     u.CommandState
-	query, workspace, requested string
-	cancel                      context.CancelFunc
-	files                       c.FileSearchResult
-	loading, failed             bool
+	open, toggleSidebar        bool
+	dialog                     u.DialogState
+	command                    u.CommandState
+	query, worktree, requested string
+	cancel                     context.CancelFunc
+	files                      c.FileSearchResult
+	loading, failed            bool
 	// search and deliver default to the Runtime client and the main thread;
 	// tests replace them to control response order.
-	search  func(ctx context.Context, workspace, query string) (c.FileSearchResult, error)
+	search  func(ctx context.Context, worktree, query string) (c.FileSearchResult, error)
 	deliver func(func())
 }
 
@@ -49,19 +49,19 @@ func (d *desktop) quickOpenDialog(ctx *n.Context) {
 	if !s.open {
 		d.cancelQuickOpenFiles()
 	}
-	workspace, project := d.quickOpenWorkspace()
+	worktree, project := d.quickOpenWorktree()
 	var choice func()
 	t.DialogContent(ctx, &s.dialog, &s.open, u.DialogOptions{
 		Title: tr.QuickSearchTitle(), Description: tr.QuickSearchDescription(),
 		Width: 672, HideCloseButton: true,
 	}, func(panel n.Element) {
 		panel.Absolute().LeftPercent(50).TopPercent(20).TranslatePercent(-50, 0).Padding(0).Gap(0).Clip()
-		workspaceID := ""
-		if workspace != nil && workspace.Availability == "available" {
-			workspaceID = workspace.ID
+		worktreeID := ""
+		if worktree != nil && worktree.Availability == "available" {
+			worktreeID = worktree.ID
 		}
 		priorQuery := s.query
-		items, actions := d.quickOpenItems(ctx, workspace, project)
+		items, actions := d.quickOpenItems(ctx, worktree, project)
 		_, height := ctx.Size()
 		status := ""
 		switch {
@@ -89,7 +89,7 @@ func (d *desktop) quickOpenDialog(ctx *n.Context) {
 			},
 		})
 		if s.open {
-			d.requestQuickOpenFiles(workspaceID, strings.TrimSpace(s.query))
+			d.requestQuickOpenFiles(worktreeID, strings.TrimSpace(s.query))
 			if s.query == priorQuery {
 				choice = actions[chosen]
 			} else {
@@ -105,14 +105,14 @@ func (d *desktop) quickOpenDialog(ctx *n.Context) {
 	}
 }
 
-func (d *desktop) quickOpenWorkspace() (*c.Workspace, *c.ProjectWithWorkspaces) {
-	if d.data.Application.CurrentWorkspaceID != nil {
+func (d *desktop) quickOpenWorktree() (*c.Worktree, *c.ProjectWithWorktrees) {
+	if d.data.Application.CurrentWorktreeID != nil {
 		for i := range d.data.Projects {
 			project := &d.data.Projects[i]
-			for j := range project.Workspaces {
-				workspace := &project.Workspaces[j]
-				if workspace.ID == *d.data.Application.CurrentWorkspaceID {
-					return workspace, project
+			for j := range project.Worktrees {
+				worktree := &project.Worktrees[j]
+				if worktree.ID == *d.data.Application.CurrentWorktreeID {
+					return worktree, project
 				}
 			}
 		}
@@ -120,7 +120,7 @@ func (d *desktop) quickOpenWorkspace() (*c.Workspace, *c.ProjectWithWorkspaces) 
 	return nil, nil
 }
 
-func (d *desktop) quickOpenItems(ctx *n.Context, workspace *c.Workspace, project *c.ProjectWithWorkspaces) ([]u.CommandItem, map[string]func()) {
+func (d *desktop) quickOpenItems(ctx *n.Context, worktree *c.Worktree, project *c.ProjectWithWorktrees) ([]u.CommandItem, map[string]func()) {
 	s, t, tr := &d.quickOpen, d.theme, d.tr
 	query := strings.TrimSpace(s.query)
 	items := []u.CommandItem{}
@@ -153,7 +153,7 @@ func (d *desktop) quickOpenItems(ctx *n.Context, workspace *c.Workspace, project
 		}
 	}
 	session := d.data.Session
-	if workspace != nil && session != nil && session.WorkspaceID == workspace.ID {
+	if worktree != nil && session != nil && session.WorktreeID == worktree.ID {
 		var tabs, files []quickOpenItem
 		openFiles := map[string]bool{}
 		for _, tab := range session.Tabs {
@@ -181,7 +181,7 @@ func (d *desktop) quickOpenItems(ctx *n.Context, workspace *c.Workspace, project
 				tabs = append(tabs, item)
 			}
 		}
-		if query != "" && query == s.requested && workspace.ID == s.workspace {
+		if query != "" && query == s.requested && worktree.ID == s.worktree {
 			for _, relative := range s.files.Matches {
 				if !openFiles[relative] {
 					files = append(files, quickOpenItem{id: "file:" + relative, label: path.Base(relative), detail: relative,
@@ -195,8 +195,8 @@ func (d *desktop) quickOpenItems(ctx *n.Context, workspace *c.Workspace, project
 		appendGroup(tr.QuickSearchGroupsFiles(), files, 40, false)
 	}
 	var commands []quickOpenItem
-	if workspace != nil && project != nil && workspace.Availability == "available" && session != nil && session.WorkspaceID == workspace.ID {
-		where := project.Project.Name + " / " + workspaceName(*workspace)
+	if worktree != nil && project != nil && worktree.Availability == "available" && session != nil && session.WorktreeID == worktree.ID {
+		where := project.Project.Name + " / " + worktreeName(*worktree)
 		for _, resource := range []struct {
 			id, label, icon string
 			create          func()
@@ -222,30 +222,30 @@ func (d *desktop) quickOpenItems(ctx *n.Context, workspace *c.Workspace, project
 		quickOpenItem{id: "command:sidebar", label: tr.QuickSearchCommandsToggleSidebar(), icon: "PanelLeftCloseIcon", keywords: "navigation left sidebar show hide", run: func() { d.closeQuickOpenSettings(ctx); s.toggleSidebar = true }},
 	)
 	appendGroup(tr.QuickSearchGroupsCommands(), commands, len(commands), true)
-	var workspaces, projects []quickOpenItem
+	var worktrees, projects []quickOpenItem
 	for _, entry := range d.data.Projects {
-		item := quickOpenItem{id: "project:" + entry.Project.ID, label: entry.Project.Name, detail: tr.QuickSearchNoMainWorkspace(), keywords: entry.Project.RootPath, icon: "Folder01Icon"}
+		item := quickOpenItem{id: "project:" + entry.Project.ID, label: entry.Project.Name, detail: tr.QuickSearchNoMainWorktree(), keywords: entry.Project.RootPath, icon: "Folder01Icon"}
 		if entry.Project.VCS == "git" {
 			item.icon = "FolderGitTwoIcon"
 		}
-		for _, candidate := range entry.Workspaces {
-			row := quickOpenItem{id: "workspace:" + candidate.ID, label: workspaceName(candidate), detail: entry.Project.Name, keywords: candidate.Path, icon: "Folder01Icon"}
+		for _, candidate := range entry.Worktrees {
+			row := quickOpenItem{id: "worktree:" + candidate.ID, label: worktreeName(candidate), detail: entry.Project.Name, keywords: candidate.Path, icon: "Folder01Icon"}
 			if candidate.Branch != nil {
 				row.icon = "GitBranchIcon"
 				row.keywords += " " + *candidate.Branch
 			}
 			if candidate.Availability == "available" {
-				row.run = func() { d.closeQuickOpenSettings(ctx); d.selectWorkspace(candidate.ID) }
+				row.run = func() { d.closeQuickOpenSettings(ctx); d.selectWorktree(candidate.ID) }
 				if candidate.IsMainWorktree && item.run == nil {
 					item.detail, item.run = entry.Project.RootPath, row.run
 				}
 			} else {
 				row.detail = tr.QuickSearchUnavailable()
 			}
-			if workspace != nil && candidate.ID == workspace.ID {
-				workspaces = append([]quickOpenItem{row}, workspaces...)
+			if worktree != nil && candidate.ID == worktree.ID {
+				worktrees = append([]quickOpenItem{row}, worktrees...)
 			} else {
-				workspaces = append(workspaces, row)
+				worktrees = append(worktrees, row)
 			}
 		}
 		if project != nil && entry.Project.ID == project.Project.ID {
@@ -254,7 +254,7 @@ func (d *desktop) quickOpenItems(ctx *n.Context, workspace *c.Workspace, project
 			projects = append(projects, item)
 		}
 	}
-	appendGroup(tr.QuickSearchGroupsWorkspaces(), workspaces, 12, true)
+	appendGroup(tr.QuickSearchGroupsWorktrees(), worktrees, 12, true)
 	appendGroup(tr.QuickSearchGroupsProjects(), projects, 8, true)
 	return items, actions
 }
@@ -268,7 +268,7 @@ func (d *desktop) closeQuickOpenSettings(ctx *n.Context) {
 func (d *desktop) quickOpenTool(ctx *n.Context, tool string) {
 	d.closeQuickOpenSettings(ctx)
 	if d.data.Session != nil {
-		d.openWorkspaceTool(d.data.Session.WorkspaceID, tool)
+		d.openWorktreeTool(d.data.Session.WorktreeID, tool)
 	}
 }
 
@@ -278,21 +278,21 @@ func (d *desktop) cancelQuickOpenFiles() {
 		s.cancel()
 		s.cancel = nil
 	}
-	s.workspace, s.requested = "", ""
+	s.worktree, s.requested = "", ""
 	s.loading, s.failed = false, false
 	s.files = c.FileSearchResult{}
 }
 
-func (d *desktop) requestQuickOpenFiles(workspace, query string) {
+func (d *desktop) requestQuickOpenFiles(worktree, query string) {
 	s := &d.quickOpen
-	if workspace == s.workspace && query == s.requested {
+	if worktree == s.worktree && query == s.requested {
 		return
 	}
 	d.cancelQuickOpenFiles()
-	if workspace == "" || query == "" {
+	if worktree == "" || query == "" {
 		return
 	}
-	s.workspace, s.requested = workspace, query
+	s.worktree, s.requested = worktree, query
 	if len(utf16.Encode([]rune(query))) > 256 {
 		s.failed = true
 		return
@@ -313,15 +313,15 @@ func (d *desktop) requestQuickOpenFiles(workspace, query string) {
 		}
 		search := s.search
 		if search == nil {
-			search = func(ctx context.Context, workspace, query string) (c.FileSearchResult, error) {
-				return d.client.SearchFiles(ctx, workspace, query, 50)
+			search = func(ctx context.Context, worktree, query string) (c.FileSearchResult, error) {
+				return d.client.SearchFiles(ctx, worktree, query, 50)
 			}
 		}
 		deliver := s.deliver
 		if deliver == nil {
 			deliver = mygo.RunOnMain
 		}
-		result, err := search(searchCtx, workspace, query)
+		result, err := search(searchCtx, worktree, query)
 		deliver(func() {
 			// A response for a superseded query or a closed panel is dropped,
 			// so Enter never opens a file from an older search.
@@ -338,7 +338,7 @@ func (d *desktop) requestQuickOpenFiles(workspace, query string) {
 
 // tabPresentation is a tab's display title, icon and secondary detail, shared
 // by global search and the recent-tab switcher.
-func (d *desktop) tabPresentation(tab c.WorkspaceTab) (label, icon, detail string) {
+func (d *desktop) tabPresentation(tab c.WorktreeTab) (label, icon, detail string) {
 	tr := d.tr
 	label, icon = tab.TabIdentity().Title, "Files01Icon"
 	switch tab := tab.(type) {
@@ -351,7 +351,7 @@ func (d *desktop) tabPresentation(tab c.WorkspaceTab) (label, icon, detail strin
 		icon, detail = "GitBranchIcon", tab.Source.Path
 	case *c.BrowserTab:
 		icon, detail = "Globe02Icon", tab.URL
-		if page := d.browser.pages[browserKey{tab.WorkspaceID, tab.ID}]; page != nil {
+		if page := d.browser.pages[browserKey{tab.WorktreeID, tab.ID}]; page != nil {
 			label, detail = page.tab.Title, page.tab.URL
 		}
 		if label == "New Browser" {

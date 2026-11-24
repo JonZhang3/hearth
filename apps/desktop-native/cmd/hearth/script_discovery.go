@@ -24,7 +24,7 @@ func (d *desktop) scriptDiscoveryPanel(ctx *n.Context, s *scriptEditorState) {
 	n.Column(ctx).FillWidth().Gap(12).Children(func() {
 		n.Row(ctx).FillWidth().Gap(8).AlignItems(n.Center).Children(func() {
 			before := s.search
-			t.Input(ctx, &s.search, u.FieldOptions{Label: tr.ScriptsSearchCommands(), Placeholder: tr.ScriptsSearchCommands(), Disabled: scan.WorkspaceID == ""}).Grow(1).Width(0)
+			t.Input(ctx, &s.search, u.FieldOptions{Label: tr.ScriptsSearchCommands(), Placeholder: tr.ScriptsSearchCommands(), Disabled: scan.WorktreeID == ""}).Grow(1).Width(0)
 			if before != s.search {
 				s.searchChanged = ctx.Now()
 			}
@@ -34,17 +34,17 @@ func (d *desktop) scriptDiscoveryPanel(ctx *n.Context, s *scriptEditorState) {
 				ctx.AnimationFrame()
 			}
 			options := []u.SelectOption{}
-			for _, w := range s.project.Workspaces {
+			for _, w := range s.project.Worktrees {
 				if w.Availability == "available" {
-					options = append(options, u.SelectOption{Value: w.ID, Label: scriptWorkspaceName(w)})
+					options = append(options, u.SelectOption{Value: w.ID, Label: scriptWorktreeName(w)})
 				}
 			}
 			if len(options) > 0 {
 				n.Box(ctx).WidthPercent(30).Children(func() {
-					old := scan.WorkspaceID
-					t.SelectChoice(ctx, &scan.WorkspaceID, tr.ScriptsScanWorkspace(), s.busy, options)
-					if old != scan.WorkspaceID {
-						d.scanCommands(s, scan.WorkspaceID)
+					old := scan.WorktreeID
+					t.SelectChoice(ctx, &scan.WorktreeID, tr.ScriptsScanWorktree(), s.busy, options)
+					if old != scan.WorktreeID {
+						d.scanCommands(s, scan.WorktreeID)
 					}
 				})
 			} else {
@@ -58,23 +58,23 @@ func (d *desktop) scriptDiscoveryPanel(ctx *n.Context, s *scriptEditorState) {
 			if scan.Ecosystem != "all" && scan.Ecosystem != "" || scan.Status != "all" && scan.Status != "" {
 				variant = u.ButtonSecondary
 			}
-			if t.Button(ctx, u.ButtonOptions{Label: tr.ScriptsFilters(), Variant: variant, Size: "icon", Disabled: scan.WorkspaceID == "", Expanded: s.filters, Children: func() { n.Icon(ctx, icons.Get("FilterHorizontalIcon", false)).Size(16, 16) }}).Clicked() {
+			if t.Button(ctx, u.ButtonOptions{Label: tr.ScriptsFilters(), Variant: variant, Size: "icon", Disabled: scan.WorktreeID == "", Expanded: s.filters, Children: func() { n.Icon(ctx, icons.Get("FilterHorizontalIcon", false)).Size(16, 16) }}).Clicked() {
 				s.filters = !s.filters
 			}
-			if t.Button(ctx, u.ButtonOptions{Label: tr.ScriptsRefresh(), Variant: u.ButtonGhost, Size: "icon", Disabled: s.busy || scan.Loading || scan.WorkspaceID == "", Children: func() {
+			if t.Button(ctx, u.ButtonOptions{Label: tr.ScriptsRefresh(), Variant: u.ButtonGhost, Size: "icon", Disabled: s.busy || scan.Loading || scan.WorktreeID == "", Children: func() {
 				icon := n.Icon(ctx, icons.Get("Refresh01Icon", false)).Size(16, 16)
 				if scan.Loading && !ctx.Preferences().ReduceMotion {
 					icon.Rotate(float32(ctx.Now().UnixMilli()%1000) * .36)
 					ctx.AnimationFrame()
 				}
 			}}).Clicked() {
-				d.scanCommands(s, scan.WorkspaceID)
+				d.scanCommands(s, scan.WorktreeID)
 			}
 		})
 		d.scriptFilters(ctx, s)
 	})
-	if scan.WorkspaceID == "" {
-		d.scriptEmpty(ctx, tr.ScriptsNoWorkspace())
+	if scan.WorktreeID == "" {
+		d.scriptEmpty(ctx, tr.ScriptsNoWorktree())
 	} else {
 		visible := scan.Visible()
 		selectable := []string{}
@@ -362,7 +362,7 @@ func (d *desktop) scriptCandidateDetails(ctx *n.Context, s *scriptEditorState, d
 	})
 }
 
-func scriptWorkspaceName(w c.Workspace) string {
+func scriptWorktreeName(w c.Worktree) string {
 	if w.DisplayName != nil && *w.DisplayName != nil {
 		return **w.DisplayName
 	}

@@ -6,8 +6,8 @@ type ProjectRemoveInspection struct {
 	Blockers  []string `json:"blockers"`
 }
 
-type WorkspaceRemoveInspection struct {
-	WorkspaceID    string   `json:"workspaceId"`
+type WorktreeRemoveInspection struct {
+	WorktreeID     string   `json:"worktreeId"`
 	Path           string   `json:"path"`
 	Branch         *string  `json:"branch"`
 	DefaultBaseRef *string  `json:"defaultBaseRef"`
@@ -15,18 +15,18 @@ type WorkspaceRemoveInspection struct {
 	Blockers       []string `json:"blockers"`
 }
 
-type WorkspaceRemoveInput struct {
-	WorkspaceID    string  `json:"workspaceId"`
+type WorktreeRemoveInput struct {
+	WorktreeID     string  `json:"worktreeId"`
 	DeleteBranch   bool    `json:"deleteBranch"`
 	DeleteWorktree bool    `json:"deleteWorktree"`
 	ExpectedBranch *string `json:"expectedBranch,omitempty"`
 }
-type WorkspacePreservedBranch struct {
+type WorktreePreservedBranch struct {
 	BranchName string  `json:"branchName"`
 	Head       *string `json:"head"`
 }
-type WorkspaceRemoveResult struct {
-	Projects        []ProjectWithWorkspaces   `json:"projects"`
-	DeletedBranch   *string                   `json:"deletedBranch"`
-	PreservedBranch *WorkspacePreservedBranch `json:"preservedBranch"`
+type WorktreeRemoveResult struct {
+	Projects        []ProjectWithWorktrees   `json:"projects"`
+	DeletedBranch   *string                  `json:"deletedBranch"`
+	PreservedBranch *WorktreePreservedBranch `json:"preservedBranch"`
 }

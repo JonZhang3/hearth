@@ -170,7 +170,7 @@ func (p *chatProviderTurn) pollPiRun(owner string, run *piAsyncRun) bool {
 	if json.Unmarshal(data, &status) != nil || status.RunID != run.id ||
 		status.ToolCallID != "" && status.ToolCallID != owner ||
 		status.SessionID != "" && !sameHistoryPath(status.SessionID, p.piFiles.parentSession) ||
-		status.Cwd != "" && !sameHistoryPath(status.Cwd, p.workspace) {
+		status.Cwd != "" && !sameHistoryPath(status.Cwd, p.worktree) {
 		return false
 	}
 	state := piAgentStatus(status.State)

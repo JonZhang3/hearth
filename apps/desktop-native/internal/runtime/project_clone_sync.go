@@ -64,7 +64,7 @@ func (w *cloneProgressWriter) consume(chunk string, flush bool) {
 
 // Clone uses the original noninteractive Git boundary and preserves partial clone
 // directories on failure so existing user files are never recursively cleaned up.
-func (p *ProjectAdder) Clone(ctx context.Context, input c.ProjectCloneInput, progress func(string, int)) (*c.ProjectWithWorkspaces, error) {
+func (p *ProjectAdder) Clone(ctx context.Context, input c.ProjectCloneInput, progress func(string, int)) (*c.ProjectWithWorktrees, error) {
 	raw, err := json.Marshal(input)
 	if err != nil {
 		return nil, err
@@ -141,7 +141,7 @@ func (p *ProjectAdder) Clone(ctx context.Context, input c.ProjectCloneInput, pro
 
 // Sync preserves Project identity even when Git reports a different canonical
 // main-worktree path. It cannot replace a remote binding with local discovery.
-func (p *ProjectAdder) Sync(ctx context.Context, id string) (*c.ProjectWithWorkspaces, error) {
+func (p *ProjectAdder) Sync(ctx context.Context, id string) (*c.ProjectWithWorktrees, error) {
 	project, err := p.storage.GetProject(id)
 	if err != nil {
 		return nil, err
@@ -185,8 +185,8 @@ func (p *ProjectAdder) Sync(ctx context.Context, id string) (*c.ProjectWithWorks
 }
 
 // RefreshLocal refreshes an existing local binding. Missing paths stay in the
-// list with their original Workspace IDs and can recover when mounted again.
-func (p *ProjectAdder) RefreshLocal(ctx context.Context, id string) (*c.ProjectWithWorkspaces, error) {
+// list with their original Worktree IDs and can recover when mounted again.
+func (p *ProjectAdder) RefreshLocal(ctx context.Context, id string) (*c.ProjectWithWorktrees, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -207,7 +207,7 @@ func (p *ProjectAdder) RefreshLocal(ctx context.Context, id string) (*c.ProjectW
 	}
 	info, statErr := os.Stat(binding.RootPath)
 	if errors.Is(statErr, os.ErrNotExist) || statErr == nil && !info.IsDir() {
-		if saveErr := p.storage.SyncLocalWorkspaces(id, nil); saveErr != nil {
+		if saveErr := p.storage.SyncLocalWorktrees(id, nil); saveErr != nil {
 			return nil, saveErr
 		}
 		projects, listErr := p.storage.ListProjects()

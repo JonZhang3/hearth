@@ -10,24 +10,24 @@ import (
 
 // ProjectActivationRuntime is the original project and session transport boundary.
 type ProjectActivationRuntime interface {
-	ListProjects(context.Context) ([]c.ProjectWithWorkspaces, error)
+	ListProjects(context.Context) ([]c.ProjectWithWorktrees, error)
 	AddProject(context.Context, c.ProjectAddInput) (*c.ProjectAddResult, error)
 	GetApplicationSession(context.Context) (*c.ApplicationSession, error)
 	UpdateApplicationSession(context.Context, *c.ApplicationSession) (*c.ApplicationSession, error)
-	GetWorkspaceSession(context.Context, string) (*c.WorkspaceSession, error)
+	GetWorktreeSession(context.Context, string) (*c.WorktreeSession, error)
 }
 
 // ProjectActivation serializes navigation commits, keeping failed reads from
-// changing the selected workspace or persisting a half-activated selection.
+// changing the selected worktree or persisting a half-activated selection.
 // Resource-bearing sessions remain owned by their feature controllers.
 type ProjectActivation struct {
 	mu      sync.Mutex
 	runtime ProjectActivationRuntime
 }
 type ActivatedProjects struct {
-	Projects    []c.ProjectWithWorkspaces
+	Projects    []c.ProjectWithWorktrees
 	Application *c.ApplicationSession
-	Session     *c.WorkspaceSession
+	Session     *c.WorktreeSession
 }
 
 func NewProjectActivation(runtime ProjectActivationRuntime) *ProjectActivation {
@@ -48,11 +48,11 @@ func (a *ProjectActivation) load(ctx context.Context) (*ActivatedProjects, error
 		return nil, err
 	}
 	result := &ActivatedProjects{Projects: projects, Application: application}
-	if application.CurrentWorkspaceID != nil {
+	if application.CurrentWorktreeID != nil {
 		for _, p := range projects {
-			for _, w := range p.Workspaces {
-				if w.ID == *application.CurrentWorkspaceID {
-					result.Session, err = a.runtime.GetWorkspaceSession(ctx, w.ID)
+			for _, w := range p.Worktrees {
+				if w.ID == *application.CurrentWorktreeID {
+					result.Session, err = a.runtime.GetWorktreeSession(ctx, w.ID)
 					return result, err
 				}
 			}
@@ -79,17 +79,17 @@ func (a *ProjectActivation) AddWhileCurrent(ctx context.Context, input c.Project
 	if err != nil {
 		return added, nil, err
 	}
-	var selected *c.Workspace
+	var selected *c.Worktree
 	for _, p := range projects {
 		if p.Project.ID != added.Project.Project.ID {
 			continue
 		}
-		for _, w := range p.Workspaces {
+		for _, w := range p.Worktrees {
 			if selected == nil || w.IsMainWorktree {
 				copy := w
 				selected = &copy
 			}
-			if added.WorkspaceID != nil && w.ID == *added.WorkspaceID {
+			if added.WorktreeID != nil && w.ID == *added.WorktreeID {
 				copy := w
 				selected = &copy
 				break
@@ -97,7 +97,7 @@ func (a *ProjectActivation) AddWhileCurrent(ctx context.Context, input c.Project
 		}
 	}
 	if selected == nil {
-		return added, nil, fmt.Errorf("added project has no workspace")
+		return added, nil, fmt.Errorf("added project has no worktree")
 	}
 	result, err := a.activateWhileCurrent(ctx, projects, *selected, current)
 	return added, result, err
@@ -117,31 +117,31 @@ func (a *ProjectActivation) SelectWhileCurrent(ctx context.Context, id string, c
 		return nil, err
 	}
 	for _, p := range projects {
-		for _, workspace := range p.Workspaces {
-			if workspace.ID != id {
+		for _, worktree := range p.Worktrees {
+			if worktree.ID != id {
 				continue
 			}
-			session, err := a.runtime.GetWorkspaceSession(ctx, id)
+			session, err := a.runtime.GetWorktreeSession(ctx, id)
 			if err != nil {
 				return nil, err
 			}
 			a.mu.Lock()
 			defer a.mu.Unlock()
-			return a.persistActivation(ctx, projects, workspace, session, current)
+			return a.persistActivation(ctx, projects, worktree, session, current)
 		}
 	}
-	return nil, fmt.Errorf("workspace is no longer available")
+	return nil, fmt.Errorf("worktree is no longer available")
 }
 
-func (a *ProjectActivation) activateWhileCurrent(ctx context.Context, projects []c.ProjectWithWorkspaces, w c.Workspace, current func() bool) (*ActivatedProjects, error) {
-	session, err := a.runtime.GetWorkspaceSession(ctx, w.ID)
+func (a *ProjectActivation) activateWhileCurrent(ctx context.Context, projects []c.ProjectWithWorktrees, w c.Worktree, current func() bool) (*ActivatedProjects, error) {
+	session, err := a.runtime.GetWorktreeSession(ctx, w.ID)
 	if err != nil {
 		return nil, err
 	}
 	return a.persistActivation(ctx, projects, w, session, current)
 }
 
-func (a *ProjectActivation) persistActivation(ctx context.Context, projects []c.ProjectWithWorkspaces, w c.Workspace, session *c.WorkspaceSession, current func() bool) (*ActivatedProjects, error) {
+func (a *ProjectActivation) persistActivation(ctx context.Context, projects []c.ProjectWithWorktrees, w c.Worktree, session *c.WorktreeSession, current func() bool) (*ActivatedProjects, error) {
 	if !current() {
 		return nil, nil
 	}
@@ -151,8 +151,8 @@ func (a *ProjectActivation) persistActivation(ctx context.Context, projects []c.
 	}
 	next := *application
 	next.CurrentProjectID = &w.ProjectID
-	next.CurrentWorkspaceID = &w.ID
-	next.CurrentView = "workspace"
+	next.CurrentWorktreeID = &w.ID
+	next.CurrentView = "worktree"
 	next.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
 	if !current() {
 		return nil, nil
@@ -175,19 +175,19 @@ func (a *ProjectActivation) AfterProjectRemoval(ctx context.Context, removedProj
 	return a.selectRemovalFallback(ctx, before.CurrentProjectID, func() bool { return true })
 }
 
-// AfterWorkspaceRemoval keeps unrelated navigation and otherwise selects the
-// nearest available Workspace before falling back to standalone Chat.
-func (a *ProjectActivation) AfterWorkspaceRemoval(ctx context.Context, removedWorkspaceID string, before c.ApplicationSession) (*ActivatedProjects, error) {
+// AfterWorktreeRemoval keeps unrelated navigation and otherwise selects the
+// nearest available Worktree before falling back to standalone Chat.
+func (a *ProjectActivation) AfterWorktreeRemoval(ctx context.Context, removedWorktreeID string, before c.ApplicationSession) (*ActivatedProjects, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if before.CurrentWorkspaceID == nil || *before.CurrentWorkspaceID != removedWorkspaceID {
+	if before.CurrentWorktreeID == nil || *before.CurrentWorktreeID != removedWorktreeID {
 		return a.load(ctx)
 	}
 	return a.selectRemovalFallback(ctx, before.CurrentProjectID, func() bool { return true })
 }
 
-// RecoverMissingWorkspace chooses a fallback only while the recovery intent is current.
-func (a *ProjectActivation) RecoverMissingWorkspace(ctx context.Context, preferredProjectID *string, current func() bool) (*ActivatedProjects, error) {
+// RecoverMissingWorktree chooses a fallback only while the recovery intent is current.
+func (a *ProjectActivation) RecoverMissingWorktree(ctx context.Context, preferredProjectID *string, current func() bool) (*ActivatedProjects, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if !current() {
@@ -207,39 +207,39 @@ func (a *ProjectActivation) selectRemovalFallback(ctx context.Context, preferred
 	if err != nil {
 		return nil, err
 	}
-	if application.CurrentWorkspaceID != nil {
+	if application.CurrentWorktreeID != nil {
 		for _, project := range projects {
-			for _, workspace := range project.Workspaces {
-				if workspace.ID == *application.CurrentWorkspaceID {
-					session, err := a.runtime.GetWorkspaceSession(ctx, workspace.ID)
+			for _, worktree := range project.Worktrees {
+				if worktree.ID == *application.CurrentWorktreeID {
+					session, err := a.runtime.GetWorktreeSession(ctx, worktree.ID)
 					return &ActivatedProjects{Projects: projects, Application: application, Session: session}, err
 				}
 			}
 		}
 	}
-	var fallback *c.Workspace
+	var fallback *c.Worktree
 	for _, project := range projects {
 		if preferredProjectID == nil || project.Project.ID != *preferredProjectID {
 			continue
 		}
-		for _, workspace := range project.Workspaces {
-			if workspace.Availability != "available" {
+		for _, worktree := range project.Worktrees {
+			if worktree.Availability != "available" {
 				continue
 			}
-			if fallback == nil || workspace.IsMainWorktree {
-				value := workspace
+			if fallback == nil || worktree.IsMainWorktree {
+				value := worktree
 				fallback = &value
 			}
-			if workspace.IsMainWorktree {
+			if worktree.IsMainWorktree {
 				break
 			}
 		}
 	}
 	if fallback == nil {
 		for _, project := range projects {
-			for _, workspace := range project.Workspaces {
-				if workspace.Availability == "available" {
-					value := workspace
+			for _, worktree := range project.Worktrees {
+				if worktree.Availability == "available" {
+					value := worktree
 					fallback = &value
 					break
 				}
@@ -254,7 +254,7 @@ func (a *ProjectActivation) selectRemovalFallback(ctx context.Context, preferred
 	}
 	next := *application
 	next.CurrentProjectID = nil
-	next.CurrentWorkspaceID = nil
+	next.CurrentWorktreeID = nil
 	next.CurrentView = "standalone-chat"
 	next.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
 	if !current() {
@@ -267,13 +267,13 @@ func (a *ProjectActivation) selectRemovalFallback(ctx context.Context, preferred
 	return &ActivatedProjects{Projects: projects, Application: persisted}, nil
 }
 
-// ActivateProject selects the persisted main Workspace after clone or creation.
+// ActivateProject selects the persisted main Worktree after clone or creation.
 // Reading the authoritative list keeps registration and navigation ownership separate.
 func (a *ProjectActivation) ActivateProject(ctx context.Context, id string) (*ActivatedProjects, error) {
 	return a.ActivateProjectWhileCurrent(ctx, id, func() bool { return true })
 }
 
-// ActivateProjectWhileCurrent applies the same selection guard as Workspace navigation.
+// ActivateProjectWhileCurrent applies the same selection guard as Worktree navigation.
 func (a *ProjectActivation) ActivateProjectWhileCurrent(ctx context.Context, id string, current func() bool) (*ActivatedProjects, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -288,9 +288,9 @@ func (a *ProjectActivation) ActivateProjectWhileCurrent(ctx context.Context, id 
 		if p.Project.ID != id {
 			continue
 		}
-		var selected *c.Workspace
-		for i := range p.Workspaces {
-			w := &p.Workspaces[i]
+		var selected *c.Worktree
+		for i := range p.Worktrees {
+			w := &p.Worktrees[i]
 			if selected == nil || w.IsMainWorktree {
 				selected = w
 			}
@@ -302,5 +302,5 @@ func (a *ProjectActivation) ActivateProjectWhileCurrent(ctx context.Context, id 
 			return a.activateWhileCurrent(ctx, projects, *selected, current)
 		}
 	}
-	return nil, fmt.Errorf("added project has no workspace")
+	return nil, fmt.Errorf("added project has no worktree")
 }

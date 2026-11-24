@@ -50,7 +50,7 @@ type scriptDiscovery struct {
 	declarations          []discoveryMember
 }
 
-// DiscoverScriptCommands inspects workspace configuration and returns launchers as data.
+// DiscoverScriptCommands inspects worktree configuration and returns launchers as data.
 func DiscoverScriptCommands(ctx context.Context, rootPath string) (*c.ScriptDiscoverResult, error) {
 	return discoverScriptCommands(ctx, rootPath, runtime.GOOS)
 }
@@ -148,7 +148,7 @@ func (d *scriptDiscovery) read(source string) []byte {
 	info, err := d.root.Stat(relative)
 	if err != nil {
 		// os.Root rejects absolute symlinks, including links back into the
-		// workspace. Resolve only after a contained stat fails so ordinary files
+		// worktree. Resolve only after a contained stat fails so ordinary files
 		// avoid a separate filepath walk.
 		canonical, resolveErr := filepath.EvalSymlinks(filepath.Join(d.root.Name(), local))
 		if resolveErr != nil {
@@ -274,7 +274,7 @@ func discoveryParents(dir string) []string {
 	return parents
 }
 
-// discoveryRelative works on slash-separated workspace paths even on Windows.
+// discoveryRelative works on slash-separated worktree paths even on Windows.
 func discoveryRelative(base, name string) string {
 	if base == name {
 		return ""

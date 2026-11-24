@@ -102,7 +102,7 @@ func (service *ChatService) startCodexProcess(ctx context.Context, thread c.Chat
 			service.usage.ingestCodexLimits(usageConfig, usageAccount, message.Params)
 		}
 	}
-	release := service.resources.observeProcess(thread.WorkspaceID, "chat", thread.Title, client.PID)
+	release := service.resources.observeProcess(thread.WorktreeID, "chat", thread.Title, client.PID)
 	go func() {
 		<-client.Done()
 		release()
@@ -133,7 +133,7 @@ func (p *codexProcess) rolloutFor(ctx context.Context, env map[string]string, ho
 }
 
 func (service *ChatService) prewarmCodex(thread c.ChatThread, target *chatLaunchTarget) {
-	cwd := target.workspace.Path
+	cwd := target.worktree.Path
 	fingerprint := service.codexLaunchFingerprint(target.config, cwd, target.env, target.home)
 	service.prewarmProvider(thread, target, fingerprint, func(ctx context.Context) (providerProcess, string, error) {
 		process, err := service.startCodexProcess(ctx, thread, target.config, cwd, target.env, target.usageConfig, target.usageAccount)

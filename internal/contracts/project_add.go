@@ -15,10 +15,10 @@ func ParseProjectAddInput(raw []byte) (*ProjectAddInput, error) {
 }
 
 type ProjectAddResult struct {
-	Status      string                 `json:"status"`
-	Project     *ProjectWithWorkspaces `json:"project,omitempty"`
-	WorkspaceID *string                `json:"workspaceId,omitempty"`
-	Path        string                 `json:"path,omitempty"`
+	Status     string                `json:"status"`
+	Project    *ProjectWithWorktrees `json:"project,omitempty"`
+	WorktreeID *string               `json:"worktreeId,omitempty"`
+	Path       string                `json:"path,omitempty"`
 }
 
 func ParseProjectAddResult(raw []byte) (*ProjectAddResult, error) {
@@ -32,14 +32,14 @@ func ParseProjectAddResult(raw []byte) (*ProjectAddResult, error) {
 		if err := json.Unmarshal(raw, &fields); err != nil {
 			return nil, err
 		}
-		project, err := ParseProjectWithWorkspaces(fields["project"])
+		project, err := ParseProjectWithWorktrees(fields["project"])
 		if err != nil {
 			return nil, err
 		}
 		v.Project = project
-		if _, ok := fields["workspaceId"]; ok {
-			id := o.text("workspaceId", 1, -1)
-			v.WorkspaceID = &id
+		if _, ok := fields["worktreeId"]; ok {
+			id := o.text("worktreeId", 1, -1)
+			v.WorktreeID = &id
 		}
 	}
 	return v, o.err

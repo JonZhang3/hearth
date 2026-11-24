@@ -16,7 +16,7 @@ type SourceControlRequest struct {
 	ThreadID          string                         `json:"threadId,omitempty"`
 	TurnIDs           []string                       `json:"turnIds,omitempty"`
 	IncludeDivergence *bool                          `json:"includeDivergence,omitempty"`
-	WorkspaceID       string                         `json:"workspaceId"`
+	WorktreeID        string                         `json:"worktreeId"`
 	Source            GitDiffSource                  `json:"source"`
 	Collection        string                         `json:"collection,omitempty"`
 	Action            string                         `json:"action,omitempty"`
@@ -158,10 +158,10 @@ type SourceControlRefChange struct {
 }
 
 type SourceControlRemoteChange struct {
-	WorkspaceIDs []string                 `json:"workspaceIds"`
-	Remote       string                   `json:"remote"`
-	NewName      *string                  `json:"newName"`
-	Refs         []SourceControlRefChange `json:"refs"`
+	WorktreeIDs []string                 `json:"worktreeIds"`
+	Remote      string                   `json:"remote"`
+	NewName     *string                  `json:"newName"`
+	Refs        []SourceControlRefChange `json:"refs"`
 }
 
 type SourceControlRemoteResult struct {
@@ -217,18 +217,18 @@ type SourceControlHistory struct {
 	NextCursor  *string                      `json:"nextCursor"`
 }
 type SourceControlBranch struct {
-	WorktreePath          string  `json:"-"`
-	Subject               string  `json:"subject"`
-	CheckedOutWorkspaceID *string `json:"checkedOutWorkspaceId"`
-	Name                  string  `json:"name"`
-	FullName              string  `json:"fullName"`
-	Kind                  string  `json:"kind"`
-	Current               bool    `json:"current"`
-	Target                string  `json:"target"`
-	Upstream              *string `json:"upstream"`
-	Ahead                 *int    `json:"ahead"`
-	Behind                *int    `json:"behind"`
-	Occupied              bool    `json:"occupied"`
+	WorktreePath         string  `json:"-"`
+	Subject              string  `json:"subject"`
+	CheckedOutWorktreeID *string `json:"checkedOutWorktreeId"`
+	Name                 string  `json:"name"`
+	FullName             string  `json:"fullName"`
+	Kind                 string  `json:"kind"`
+	Current              bool    `json:"current"`
+	Target               string  `json:"target"`
+	Upstream             *string `json:"upstream"`
+	Ahead                *int    `json:"ahead"`
+	Behind               *int    `json:"behind"`
+	Occupied             bool    `json:"occupied"`
 }
 type SourceControlComparison struct {
 	LineStats  *SourceControlLineStats `json:"lineStats,omitempty"`

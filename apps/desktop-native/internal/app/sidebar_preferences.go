@@ -34,14 +34,14 @@ type SidebarPreferenceEffect struct {
 
 // NewSidebarPreferencesState starts unloaded, as the original provider does.
 func NewSidebarPreferencesState() *SidebarPreferencesState {
-	return &SidebarPreferencesState{state: c.SidebarState{ProjectOrder: []string{}, WorkspaceOrders: map[string][]string{}, Pins: []c.SidebarPin{}}}
+	return &SidebarPreferencesState{state: c.SidebarState{ProjectOrder: []string{}, WorktreeOrders: map[string][]string{}, Pins: []c.SidebarPin{}}}
 }
 func cloneSidebarState(value c.SidebarState) c.SidebarState {
 	value.ProjectOrder = slices.Clone(value.ProjectOrder)
 	value.Pins = slices.Clone(value.Pins)
-	value.WorkspaceOrders = maps.Clone(value.WorkspaceOrders)
-	for key, ids := range value.WorkspaceOrders {
-		value.WorkspaceOrders[key] = slices.Clone(ids)
+	value.WorktreeOrders = maps.Clone(value.WorktreeOrders)
+	for key, ids := range value.WorktreeOrders {
+		value.WorktreeOrders[key] = slices.Clone(ids)
 	}
 	return value
 }

@@ -127,7 +127,7 @@ func OpenSQLiteStorage(path string) (_ *SQLiteStorage, openErr error) {
 	}
 	if err == nil {
 		// Open-tab filtering remains connection-local.
-		_, err = s.conn.ExecContext(ctx, "CREATE TEMP TABLE IF NOT EXISTS chat_navigation_open (thread_id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL); CREATE INDEX IF NOT EXISTS temp.chat_navigation_open_workspace ON chat_navigation_open(workspace_id);")
+		_, err = s.conn.ExecContext(ctx, "CREATE TEMP TABLE IF NOT EXISTS chat_navigation_open (thread_id TEXT PRIMARY KEY, worktree_id TEXT NOT NULL); CREATE INDEX IF NOT EXISTS temp.chat_navigation_open_worktree ON chat_navigation_open(worktree_id);")
 	}
 	if err != nil {
 		_ = s.Close()
@@ -316,76 +316,76 @@ func (s *SQLiteStorage) installSchema(schema string) error {
 	})
 }
 
-// GetWorkspaceSession reports invalid requested recovery instead of substituting
-// an empty Workspace, so corrupted drafts cannot be silently overwritten.
-func (s *SQLiteStorage) GetWorkspaceSession(id string) (*c.WorkspaceSession, error) {
+// GetWorktreeSession reports invalid requested recovery instead of substituting
+// an empty Worktree, so corrupted drafts cannot be silently overwritten.
+func (s *SQLiteStorage) GetWorktreeSession(id string) (*c.WorktreeSession, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var raw string
-	err := s.conn.QueryRowContext(context.Background(), "SELECT snapshot_json FROM workspace_sessions WHERE workspace_id = ?", id).Scan(&raw)
+	err := s.conn.QueryRowContext(context.Background(), "SELECT snapshot_json FROM worktree_sessions WHERE worktree_id = ?", id).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	session, err := c.ParseWorkspaceSession([]byte(raw))
+	session, err := c.ParseWorktreeSession([]byte(raw))
 	if err != nil {
-		return nil, fmt.Errorf("workspace session %s is invalid: %w", id, err)
+		return nil, fmt.Errorf("worktree session %s is invalid: %w", id, err)
 	}
 	return session, nil
 }
 
-// ListWorkspaceSessions follows the original bounded-cleanup behavior: invalid
-// snapshots are omitted here, while explicit GetWorkspaceSession reports them.
-func (s *SQLiteStorage) ListWorkspaceSessions() ([]*c.WorkspaceSession, error) {
+// ListWorktreeSessions follows the original bounded-cleanup behavior: invalid
+// snapshots are omitted here, while explicit GetWorktreeSession reports them.
+func (s *SQLiteStorage) ListWorktreeSessions() ([]*c.WorktreeSession, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	rows, err := s.conn.QueryContext(context.Background(), "SELECT snapshot_json FROM workspace_sessions")
+	rows, err := s.conn.QueryContext(context.Background(), "SELECT snapshot_json FROM worktree_sessions")
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
-	result := []*c.WorkspaceSession{}
+	result := []*c.WorktreeSession{}
 	for rows.Next() {
 		var raw string
 		if err := rows.Scan(&raw); err != nil {
 			return nil, err
 		}
-		if session, err := c.ParseWorkspaceSession([]byte(raw)); err == nil {
+		if session, err := c.ParseWorktreeSession([]byte(raw)); err == nil {
 			result = append(result, session)
 		}
 	}
 	return result, rows.Err()
 }
 
-// SaveWorkspaceSessions commits snapshots and closed-empty-Chat pruning together.
+// SaveWorktreeSessions commits snapshots and closed-empty-Chat pruning together.
 // A failure in any row or pruning operation rolls back the entire batch.
-func (s *SQLiteStorage) SaveWorkspaceSessions(sessions []*c.WorkspaceSession) error {
+func (s *SQLiteStorage) SaveWorktreeSessions(sessions []*c.WorktreeSession) error {
 	if len(sessions) == 0 {
 		return nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.transaction(func() error {
-		workspaces := []string{}
+		worktrees := []string{}
 		for _, input := range sessions {
 			raw, err := json.Marshal(input)
 			if err != nil {
 				return err
 			}
-			value, err := c.ParseWorkspaceSession(raw)
+			value, err := c.ParseWorktreeSession(raw)
 			if err != nil {
 				return err
 			}
-			if err = s.writeWorkspaceSessionLocked(context.Background(), value, value.UpdatedAt); err != nil {
+			if err = s.writeWorktreeSessionLocked(context.Background(), value, value.UpdatedAt); err != nil {
 				return err
 			}
-			if !slices.Contains(workspaces, value.WorkspaceID) {
-				workspaces = append(workspaces, value.WorkspaceID)
+			if !slices.Contains(worktrees, value.WorktreeID) {
+				worktrees = append(worktrees, value.WorktreeID)
 			}
 		}
-		for _, id := range workspaces {
+		for _, id := range worktrees {
 			if err := s.pruneClosedEmptyChatThreads(id); err != nil {
 				return err
 			}
@@ -394,21 +394,21 @@ func (s *SQLiteStorage) SaveWorkspaceSessions(sessions []*c.WorkspaceSession) er
 	})
 }
 
-// writeWorkspaceSessionLocked upserts one Workspace session inside the caller's
+// writeWorktreeSessionLocked upserts one Worktree session inside the caller's
 // transaction. Runtime-owned changes, such as Chat Tab rebinding that ordinary
 // session updates reject, use it directly; updatedAt is the row timestamp.
-func (s *SQLiteStorage) writeWorkspaceSessionLocked(ctx context.Context, session *c.WorkspaceSession, updatedAt string) error {
+func (s *SQLiteStorage) writeWorktreeSessionLocked(ctx context.Context, session *c.WorktreeSession, updatedAt string) error {
 	raw, err := json.Marshal(session)
 	if err != nil {
 		return err
 	}
-	_, err = s.conn.ExecContext(ctx, `INSERT INTO workspace_sessions(workspace_id,schema_version,snapshot_json,updated_at) VALUES(?,?,?,?) ON CONFLICT(workspace_id) DO UPDATE SET schema_version=excluded.schema_version,snapshot_json=excluded.snapshot_json,updated_at=excluded.updated_at`, session.WorkspaceID, session.SchemaVersion, string(raw), updatedAt)
+	_, err = s.conn.ExecContext(ctx, `INSERT INTO worktree_sessions(worktree_id,schema_version,snapshot_json,updated_at) VALUES(?,?,?,?) ON CONFLICT(worktree_id) DO UPDATE SET schema_version=excluded.schema_version,snapshot_json=excluded.snapshot_json,updated_at=excluded.updated_at`, session.WorktreeID, session.SchemaVersion, string(raw), updatedAt)
 	return err
 }
 
-func (s *SQLiteStorage) pruneClosedEmptyChatThreads(workspaceID string) error {
+func (s *SQLiteStorage) pruneClosedEmptyChatThreads(worktreeID string) error {
 	_, err := s.conn.ExecContext(context.Background(), `DELETE FROM chat_threads
- WHERE workspace_id = ? AND json_extract(snapshot_json, '$.messageCount') = 0
+ WHERE worktree_id = ? AND json_extract(snapshot_json, '$.messageCount') = 0
  AND COALESCE(json_extract(snapshot_json, '$.createdBy'), 'user') <> 'agent'
  AND COALESCE(json_extract(snapshot_json, '$.placedElsewhere'), 0) = 0
  AND NOT EXISTS (SELECT 1 FROM chat_threads child WHERE json_extract(child.snapshot_json,'$.parentThreadId')=chat_threads.thread_id AND json_extract(child.snapshot_json,'$.createdBy')='agent')
@@ -420,16 +420,16 @@ func (s *SQLiteStorage) pruneClosedEmptyChatThreads(workspaceID string) error {
  AND NOT EXISTS (SELECT 1 FROM chat_messages WHERE chat_messages.thread_id = chat_threads.thread_id)
  AND NOT EXISTS (SELECT 1 FROM chat_provider_agents WHERE chat_provider_agents.parent_thread_id = chat_threads.thread_id)
  AND NOT EXISTS (
-   SELECT 1 FROM workspace_sessions, json_each(workspace_sessions.snapshot_json, '$.tabs') AS tab
-   WHERE workspace_sessions.workspace_id = chat_threads.workspace_id
+   SELECT 1 FROM worktree_sessions, json_each(worktree_sessions.snapshot_json, '$.tabs') AS tab
+   WHERE worktree_sessions.worktree_id = chat_threads.worktree_id
    AND json_extract(tab.value, '$.kind') IN ('chat', 'simulator')
    AND json_extract(tab.value, '$.threadId') = chat_threads.thread_id
- )`, workspaceID)
+ )`, worktreeID)
 	return err
 }
 
 // GetApplicationSession treats malformed optional navigation as absent, matching
-// the original recovery policy without weakening Workspace draft validation.
+// the original recovery policy without weakening Worktree draft validation.
 func (s *SQLiteStorage) GetApplicationSession() (*c.ApplicationSession, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

@@ -252,11 +252,11 @@ func TestRemoteRPCFormalCodecRejectsInvalidPolicyBeforeSend(t *testing.T) {
 		t.Fatal("unported method admitted without contracts")
 	}
 	// A healthy transport must not dispatch operations missing from this host's handshake.
-	for _, method := range []string{"files.read", "project.add", "workspace.update", "chat.manage", "chat.thread.get", "provider.update", "git.exportPatch", "git.turnChanges", "git.turnDiffFiles", "git.diff"} {
+	for _, method := range []string{"files.read", "project.add", "worktree.update", "chat.manage", "chat.thread.get", "provider.update", "git.exportPatch", "git.turnChanges", "git.turnDiffFiles", "git.diff"} {
 		_, err := client.Request(ctx, method, json.RawMessage(`{"source":{"kind":"chat-activity","turnId":"turn"}}`), RemoteRPCOptions{})
 		requireSSHCode(t, err, "REMOTE_METHOD_UNAVAILABLE")
 	}
-	_, err := client.Request(ctx, "script.discover", json.RawMessage(`{"workspaceId":"workspace"}`), RemoteRPCOptions{})
+	_, err := client.Request(ctx, "script.discover", json.RawMessage(`{"worktreeId":"worktree"}`), RemoteRPCOptions{})
 	requireSSHCode(t, err, "REMOTE_RELAY_UPGRADE_REQUIRED")
 	done := make(chan any, 1)
 	failed := make(chan error, 1)

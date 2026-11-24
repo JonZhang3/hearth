@@ -43,7 +43,7 @@ func generateOpenCodeNativeTitle(ctx context.Context, config c.ProviderInstanceC
 	// foreground timeout. Cleanup has its own short deadline.
 	lease, cancel := context.WithTimeout(context.WithoutCancel(ctx), 70*time.Second)
 	defer cancel()
-	call, closeServer, err := openCodeWorkspace(lease, config, cwd, env)
+	call, closeServer, err := openCodeWorktree(lease, config, cwd, env)
 	if err != nil {
 		return "", err
 	}

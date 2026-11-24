@@ -35,11 +35,11 @@ type chatPathTarget struct {
 	inside         bool
 }
 
-func (d *desktop) chatWorkspacePath(workspace string) string {
+func (d *desktop) chatWorktreePath(worktree string) string {
 	if d.data != nil {
 		for _, project := range d.data.Projects {
-			for _, candidate := range project.Workspaces {
-				if candidate.ID == workspace {
+			for _, candidate := range project.Worktrees {
+				if candidate.ID == worktree {
 					return candidate.Path
 				}
 			}
@@ -48,23 +48,23 @@ func (d *desktop) chatWorkspacePath(workspace string) string {
 	return ""
 }
 
-// Only a local Workspace may hand an absolute path to the desktop shell.
-func (d *desktop) chatWorkspaceIsLocal(workspace string) bool {
-	host, ok := d.chatWorkspaceHost(workspace)
+// Only a local Worktree may hand an absolute path to the desktop shell.
+func (d *desktop) chatWorktreeIsLocal(worktree string) bool {
+	host, ok := d.chatWorktreeHost(worktree)
 	return ok && host.Kind == "local"
 }
 
-func (d *desktop) chatWorkspaceHost(workspace string) (c.ExecutionHost, bool) {
+func (d *desktop) chatWorktreeHost(worktree string) (c.ExecutionHost, bool) {
 	if d.data != nil {
 		for _, project := range d.data.Projects {
-			for _, candidate := range project.Workspaces {
-				if candidate.ID != workspace {
+			for _, candidate := range project.Worktrees {
+				if candidate.ID != worktree {
 					continue
 				}
 				if candidate.BindingID == nil {
 					return c.ExecutionHost{Kind: "local"}, true
 				}
-				if binding := workspaceBinding(project, candidate); binding != nil {
+				if binding := worktreeBinding(project, candidate); binding != nil {
 					return binding.Host, true
 				}
 				return c.ExecutionHost{}, false
@@ -75,7 +75,7 @@ func (d *desktop) chatWorkspaceHost(workspace string) (c.ExecutionHost, bool) {
 }
 
 // resolveChatPath interprets explicit Markdown destinations and trusted path
-// fields. The runtime still checks Workspace ownership and symlink boundaries.
+// fields. The runtime still checks Worktree ownership and symlink boundaries.
 func resolveChatPath(value, root string, destination bool) (chatPathTarget, bool) {
 	var target chatPathTarget
 	value = strings.TrimSpace(value)
@@ -173,18 +173,18 @@ func (d *desktop) chatLinkError(err error) {
 	d.window.Invalidate()
 }
 
-func (d *desktop) openChatPath(workspace string, target chatPathTarget) {
-	if d.data == nil || d.data.Session == nil || d.data.Session.WorkspaceID != workspace {
+func (d *desktop) openChatPath(worktree string, target chatPathTarget) {
+	if d.data == nil || d.data.Session == nil || d.data.Session.WorktreeID != worktree {
 		return
 	}
-	local := d.chatWorkspaceIsLocal(workspace)
+	local := d.chatWorktreeIsLocal(worktree)
 	if !target.inside {
 		if !local {
 			d.toasts.Show(u.ToastError, d.tr.ChatFileLinkNotFound(), u.ToastOptions{})
 			d.window.Invalidate()
 			return
 		}
-		d.openExternalChatFile(workspace, target, "")
+		d.openExternalChatFile(worktree, target, "")
 		return
 	}
 	go func() {
@@ -192,7 +192,7 @@ func (d *desktop) openChatPath(workspace string, target chatPathTarget) {
 		var err error
 		ctx := context.Background()
 		if local {
-			file, err = d.client.FileTarget(ctx, workspace, target.relative, "open")
+			file, err = d.client.FileTarget(ctx, worktree, target.relative, "open")
 		} else {
 			// Resolve through the relay without treating the remote path as local.
 			file = &c.NativeFileTarget{Kind: "directory"}
@@ -202,7 +202,7 @@ func (d *desktop) openChatPath(workspace string, target chatPathTarget) {
 					parent = ""
 				}
 				var entries []c.DirectoryEntry
-				entries, err = d.client.ListDirectory(ctx, workspace, parent)
+				entries, err = d.client.ListDirectory(ctx, worktree, parent)
 				if err == nil {
 					file.Kind = ""
 					for _, entry := range entries {
@@ -215,7 +215,7 @@ func (d *desktop) openChatPath(workspace string, target chatPathTarget) {
 			}
 		}
 		mygo.RunOnMain(func() {
-			if d.data == nil || d.data.Session == nil || d.data.Session.WorkspaceID != workspace {
+			if d.data == nil || d.data.Session == nil || d.data.Session.WorktreeID != worktree {
 				return
 			}
 			if err != nil {
@@ -236,11 +236,11 @@ func (d *desktop) openChatPath(workspace string, target chatPathTarget) {
 	}()
 }
 
-func (d *desktop) chatWebsiteLink(ctx *n.Context, workspace, href, label string, streaming, replaceable bool) bool {
-	return d.chatWebsiteLinkBody(ctx, workspace, href, label, streaming, replaceable, nil)
+func (d *desktop) chatWebsiteLink(ctx *n.Context, worktree, href, label string, streaming, replaceable bool) bool {
+	return d.chatWebsiteLinkBody(ctx, worktree, href, label, streaming, replaceable, nil)
 }
 
-func (d *desktop) chatWebsiteLinkBody(ctx *n.Context, workspace, href, label string, streaming, replaceable bool, body func()) bool {
+func (d *desktop) chatWebsiteLinkBody(ctx *n.Context, worktree, href, label string, streaming, replaceable bool, body func()) bool {
 	parsed, err := url.Parse(href)
 	if err != nil || parsed.User != nil {
 		return false
@@ -268,7 +268,7 @@ func (d *desktop) chatWebsiteLinkBody(ctx *n.Context, workspace, href, label str
 	d.styleChatInlineLink(ctx, e, title)
 	inApp := website && d.browser.canOpenLinks()
 	open := func() {
-		if d.data != nil && d.data.Session != nil && d.data.Session.WorkspaceID == workspace {
+		if d.data != nil && d.data.Session != nil && d.data.Session.WorktreeID == worktree {
 			d.createBrowserAt(href)
 		}
 	}
@@ -316,8 +316,8 @@ type chatDirectoryInfo struct {
 }
 
 // A single parent lookup identifies directory tags for paths without a
-// trailing slash. Results are scoped to the owning Workspace.
-func (d *desktop) chatPathKind(ctx *n.Context, e n.Element, workspace string, target chatPathTarget) string {
+// trailing slash. Results are scoped to the owning Worktree.
+func (d *desktop) chatPathKind(ctx *n.Context, e n.Element, worktree string, target chatPathTarget) string {
 	if !target.inside || target.relative == "" {
 		if target.inside {
 			return "directory"
@@ -337,7 +337,7 @@ func (d *desktop) chatPathKind(ctx *n.Context, e n.Element, workspace string, ta
 	if parent == "." {
 		parent = ""
 	}
-	key := [2]string{workspace, parent}
+	key := [2]string{worktree, parent}
 	cache := d.chat.linkDirectories
 	if cache == nil {
 		cache = make(map[[2]string]*chatDirectoryInfo)
@@ -366,7 +366,7 @@ func (d *desktop) chatPathKind(ctx *n.Context, e n.Element, workspace string, ta
 		go func() {
 			timeout, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 			defer cancel()
-			entries, err := d.client.ListDirectory(timeout, workspace, parent)
+			entries, err := d.client.ListDirectory(timeout, worktree, parent)
 			var kinds map[string]string
 			if err == nil {
 				kinds = make(map[string]string, len(entries))
@@ -389,12 +389,12 @@ func (d *desktop) chatPathKind(ctx *n.Context, e n.Element, workspace string, ta
 	return ""
 }
 
-func (d *desktop) chatInlineFile(ctx *n.Context, workspace, label string, target chatPathTarget, mono, directory bool) {
+func (d *desktop) chatInlineFile(ctx *n.Context, worktree, label string, target chatPathTarget, mono, directory bool) {
 	e := n.Text(ctx, "")
-	d.chatInlineFileLabel(ctx, e, workspace, label, target, mono, directory, d.chatPathKind(ctx, e, workspace, target))
+	d.chatInlineFileLabel(ctx, e, worktree, label, target, mono, directory, d.chatPathKind(ctx, e, worktree, target))
 }
 
-func (d *desktop) chatInlineFileLabel(ctx *n.Context, e n.Element, workspace, label string, target chatPathTarget, mono, directory bool, kind string) {
+func (d *desktop) chatInlineFileLabel(ctx *n.Context, e n.Element, worktree, label string, target chatPathTarget, mono, directory bool, kind string) {
 	if mono {
 		e.Font(d.theme.CodeFont).FontWeight(500)
 	}
@@ -412,7 +412,7 @@ func (d *desktop) chatInlineFileLabel(ctx *n.Context, e n.Element, workspace, la
 	menu := n.Local(e, "file-actions", func() u.ContextMenuState { return u.ContextMenuState{} })
 	action := d.theme.SecondaryContextMenuDynamic(ctx, menu, e, func(bool) []u.ContextMenuAction {
 		items := []u.ContextMenuAction{{ID: "open", Label: d.tr.ChatFileLinkOpen(), Disabled: unavailable, Icon: "File01Icon"}}
-		if !unavailable && d.data != nil && d.chatWorkspaceIsLocal(workspace) {
+		if !unavailable && d.data != nil && d.chatWorktreeIsLocal(worktree) {
 			items = append(items, d.explorerOpenInActions()...)
 		}
 		if items[len(items)-1].ID != "" {
@@ -425,22 +425,22 @@ func (d *desktop) chatInlineFileLabel(ctx *n.Context, e n.Element, workspace, la
 	})
 	switch action {
 	case "open":
-		d.openChatPath(workspace, target)
+		d.openChatPath(worktree, target)
 	case "relative":
 		mygo.Clipboard.WriteText(target.relative)
 	case "absolute":
 		mygo.Clipboard.WriteText(target.full)
 	default:
-		if strings.HasPrefix(action, "open:") && d.data != nil && d.data.Session != nil && d.data.Session.WorkspaceID == workspace && d.chatWorkspaceIsLocal(workspace) {
+		if strings.HasPrefix(action, "open:") && d.data != nil && d.data.Session != nil && d.data.Session.WorktreeID == worktree && d.chatWorktreeIsLocal(worktree) {
 			if target.inside {
 				d.explorerAction(d.explorerView(), &c.DirectoryEntry{RelativePath: target.relative, Kind: kind}, action)
 			} else {
-				d.openExternalChatFile(workspace, target, strings.TrimPrefix(action, "open:"))
+				d.openExternalChatFile(worktree, target, strings.TrimPrefix(action, "open:"))
 			}
 		}
 	}
 	if e.Clicked() && !unavailable {
-		d.openChatPath(workspace, target)
+		d.openChatPath(worktree, target)
 	}
 }
 
@@ -475,19 +475,19 @@ func (d *desktop) chatInlineLinkContent(ctx *n.Context, link n.Element, label st
 	})
 }
 
-func (d *desktop) openExternalChatFile(workspace string, target chatPathTarget, application string) {
+func (d *desktop) openExternalChatFile(worktree string, target chatPathTarget, application string) {
 	tab := d.data.Session.ActiveTabID
 	visible := func() bool {
-		if d.data == nil || d.data.Session == nil || tab == nil || d.workspaceUnavailable(workspace) {
+		if d.data == nil || d.data.Session == nil || tab == nil || d.worktreeUnavailable(worktree) {
 			return false
 		}
 		session := d.data.Session
-		return session.WorkspaceID == workspace && session.ActiveTabID != nil && *session.ActiveTabID == *tab
+		return session.WorktreeID == worktree && session.ActiveTabID != nil && *session.ActiveTabID == *tab
 	}
 	tr := d.tr
 	go func() {
 		ctx := context.Background()
-		input := c.ExternalChatFileRequest{WorkspaceID: workspace, Path: target.full}
+		input := c.ExternalChatFileRequest{WorktreeID: worktree, Path: target.full}
 		var candidate c.ExternalChatFileCandidate
 		if err := d.client.Request(ctx, "files.external.prepare", input, &candidate); err != nil {
 			mygo.RunOnMain(func() {
@@ -502,7 +502,7 @@ func (d *desktop) openExternalChatFile(workspace string, target chatPathTarget, 
 		var active, allowed bool
 		mygo.RunOnMain(func() {
 			active = visible()
-			for _, root := range d.chat.externalFolders[workspace] {
+			for _, root := range d.chat.externalFolders[worktree] {
 				if relative, e := filepath.Rel(root, folder); e == nil && filepath.IsLocal(relative) {
 					allowed = true
 					break
@@ -544,13 +544,13 @@ func (d *desktop) openExternalChatFile(workspace string, target chatPathTarget, 
 						if d.chat.externalFolders == nil {
 							d.chat.externalFolders = map[string][]string{}
 						}
-						d.chat.externalFolders[workspace] = append(d.chat.externalFolders[workspace], folder)
+						d.chat.externalFolders[worktree] = append(d.chat.externalFolders[worktree], folder)
 					})
 				}
 				return err
 			}
 			if application == "" {
-				d.openLinkedFile(workspace, c.NativeTerminalLink{Kind: "file", Path: candidate.Path, Line: target.line, Column: target.column}, visible, confirm)
+				d.openLinkedFile(worktree, c.NativeTerminalLink{Kind: "file", Path: candidate.Path, Line: target.line, Column: target.column}, visible, confirm)
 				return
 			}
 			go func() {
@@ -558,7 +558,7 @@ func (d *desktop) openExternalChatFile(workspace string, target chatPathTarget, 
 				id := uuid.NewString()
 				err := confirm(ctx, id)
 				if err == nil {
-					grant := c.NativeTerminalRequest{WorkspaceID: workspace, FileTabID: id, ExpectedPath: candidate.Path}
+					grant := c.NativeTerminalRequest{WorktreeID: worktree, FileTabID: id, ExpectedPath: candidate.Path}
 					defer func() { _ = d.client.Request(ctx, "nativeTerminal.link.close", grant, nil) }()
 					var path string
 					err = d.client.Request(ctx, "nativeTerminal.link.system", grant, &path)

@@ -52,7 +52,7 @@ func (d *desktop) fileMarkdownImage(tab *c.FileTab, dest string) (n.ImageSource,
 		return decodeMarkdownImage(base64.NewDecoder(base64.StdEncoding, strings.NewReader(encoded)))
 	case "":
 		if tab.ExternalPath != nil || parsed.Host != "" {
-			return nil, errors.New("invalid workspace image")
+			return nil, errors.New("invalid worktree image")
 		}
 	default:
 		return nil, errors.New("unsupported image scheme")
@@ -63,22 +63,22 @@ func (d *desktop) fileMarkdownImage(tab *c.FileTab, dest string) (n.ImageSource,
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	data, err := d.readMarkdownWorkspaceImage(ctx, tab.WorkspaceID, target)
+	data, err := d.readMarkdownWorktreeImage(ctx, tab.WorktreeID, target)
 	if err != nil {
 		return nil, err
 	}
 	return n.DecodeImage(data)
 }
 
-func (d *desktop) readMarkdownWorkspaceImage(ctx context.Context, workspace, target string) ([]byte, error) {
-	return d.readWorkspacePreview(ctx, workspace, target, "image/", markdownImageLimit)
+func (d *desktop) readMarkdownWorktreeImage(ctx context.Context, worktree, target string) ([]byte, error) {
+	return d.readWorktreePreview(ctx, worktree, target, "image/", markdownImageLimit)
 }
 
-func (d *desktop) readWorkspacePreview(ctx context.Context, workspace, target, mimePrefix string, limit int64) ([]byte, error) {
+func (d *desktop) readWorktreePreview(ctx context.Context, worktree, target, mimePrefix string, limit int64) ([]byte, error) {
 	owner := uuid.NewString()
 	var resource c.FilePreviewResource
 	err := d.client.Request(ctx, c.FilePreviewOpenMethod, c.FileRequest{
-		WorkspaceID: workspace, RelativePath: target, OwnerID: owner,
+		WorktreeID: worktree, RelativePath: target, OwnerID: owner,
 	}, &resource)
 	if err != nil {
 		return nil, err

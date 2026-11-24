@@ -41,11 +41,11 @@ func TestPiHistoryWithOpaqueWriterRetainsDraft(t *testing.T) {
 	}
 	defer func() { _ = process.Process.Kill(); _ = process.Wait() }()
 	storage, _ := sqliteFixture(t)
-	const workspace, instance, draft = "pi-workspace", "pi", "Text that must stay in the composer"
+	const worktree, instance, draft = "pi-worktree", "pi", "Text that must stay in the composer"
 	thread := uuid.NewString()
 	stamp := chatNow()
-	seedSQLiteWorkspaces(t, storage, workspace)
-	sqliteExec(t, storage, "UPDATE workspaces SET path=? WHERE id=?", root, workspace)
+	seedSQLiteWorktrees(t, storage, worktree)
+	sqliteExec(t, storage, "UPDATE worktrees SET path=? WHERE id=?", root, worktree)
 	host, _ := json.Marshal(c.ProjectHostBinding{ID: "binding", ProjectID: "project", Host: c.ExecutionHost{Kind: "local"}, RootPath: root, VCS: "git",
 		State: "ready", PathFlavor: "posix", CreatedAt: stamp, UpdatedAt: stamp})
 	sqliteExec(t, storage, "UPDATE project_host_bindings SET snapshot_json=?,root_path=? WHERE id='binding'", string(host), root)
@@ -58,7 +58,7 @@ func TestPiHistoryWithOpaqueWriterRetainsDraft(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	seedSQLiteThread(t, storage, workspace, thread, map[string]any{"providerInstanceId": instance, "providerAccountId": nil, "draft": draft})
+	seedSQLiteThread(t, storage, worktree, thread, map[string]any{"providerInstanceId": instance, "providerAccountId": nil, "draft": draft})
 	session := chatNativeSession{ThreadID: thread, Provider: "pi", ProviderInstanceID: instance, ProviderAccountID: json.RawMessage("null"), CWD: root, UpdatedAt: stamp}
 	session.ResumeCursor = &struct {
 		Provider string `json:"provider"`
@@ -136,8 +136,8 @@ func TestCodexSessionAccessReportsExternallyArchivedOrDeletedConversation(t *tes
 	// transcript; only a Chat Codex has answered can be reported as deleted.
 	storage, _ := sqliteFixture(t)
 	thread := uuid.NewString()
-	seedSQLiteWorkspaces(t, storage, "codex-workspace")
-	seedSQLiteThread(t, storage, "codex-workspace", thread, map[string]any{"messageCount": 1})
+	seedSQLiteWorktrees(t, storage, "codex-worktree")
+	seedSQLiteThread(t, storage, "codex-worktree", thread, map[string]any{"messageCount": 1})
 	service := &ChatService{storage: storage}
 	if status := service.confirmSessionAccess(thread, "missing"); status != "unknown" {
 		t.Fatalf("an unanswered Chat was reported %s, want unknown", status)
@@ -157,7 +157,7 @@ func TestOpenCodeSessionAccessUsesExactConversationOwnership(t *testing.T) {
 	root := t.TempDir()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		if request.Method != http.MethodGet || request.URL.Path != "/session/status" || request.URL.Query().Get("directory") != root {
-			t.Error("session access did not use the owning Workspace's read-only status endpoint")
+			t.Error("session access did not use the owning Worktree's read-only status endpoint")
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
@@ -186,7 +186,7 @@ func TestLocalOpenCodeRetryAfterWriterReleases(t *testing.T) {
 	id := uuid.NewString()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "GET" || r.URL.Query().Get("directory") != root {
-			http.Error(w, "unexpected workspace request", 400)
+			http.Error(w, "unexpected worktree request", 400)
 			return
 		}
 		switch r.URL.Path {
@@ -204,8 +204,8 @@ func TestLocalOpenCodeRetryAfterWriterReleases(t *testing.T) {
 		t.Fatal(err)
 	}
 	db, _ := sqliteFixture(t)
-	seedSQLiteWorkspaces(t, db, "ws")
-	sqliteExec(t, db, "UPDATE workspaces SET path=? WHERE id='ws'", root)
+	seedSQLiteWorktrees(t, db, "ws")
+	sqliteExec(t, db, "UPDATE worktrees SET path=? WHERE id='ws'", root)
 	cfg := c.ProviderInstanceConfig{InstanceID: "opencode", Kind: "opencode", Enabled: true, BinaryPath: binary, DisplayName: "OpenCode", LaunchArgs: []string{}, EnvironmentVariables: json.RawMessage("{}")}
 	if err := db.UpsertProvider(cfg); err != nil {
 		t.Fatal(err)
@@ -272,10 +272,10 @@ func TestFirstLocalOpenCodeTurnOwnsPublishedCursor(t *testing.T) {
 		t.Fatal(err)
 	}
 	db, _ := sqliteFixture(t)
-	seedSQLiteWorkspaces(t, db, "ws")
+	seedSQLiteWorktrees(t, db, "ws")
 	seedSQLiteThread(t, db, "ws", "root", nil)
 	cfg := c.ProviderInstanceConfig{InstanceID: "opencode", Kind: "opencode", BinaryPath: binary}
-	p := chatProviderTurn{service: &ChatService{storage: db, resources: NewWorkspaceResources()}, execution: &chatExecution{}, thread: c.ChatThread{ID: "root", WorkspaceID: "ws"}, config: cfg, workspace: root, env: environmentMap(), selection: &c.ModelSelection{Model: "test/model"}}
+	p := chatProviderTurn{service: &ChatService{storage: db, resources: NewWorktreeResources()}, execution: &chatExecution{}, thread: c.ChatThread{ID: "root", WorktreeID: "ws"}, config: cfg, worktree: root, env: environmentMap(), selection: &c.ModelSelection{Model: "test/model"}}
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	done := make(chan error, 1)
@@ -333,11 +333,11 @@ func TestOpenCodeResubscriptionPreservesPromptAndDeltaOwnership(t *testing.T) {
 	defer server.Close()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	request, closeWorkspace, err := openCodeWorkspace(ctx, c.ProviderInstanceConfig{ServerURL: &server.URL}, root, nil)
+	request, closeWorktree, err := openCodeWorktree(ctx, c.ProviderInstanceConfig{ServerURL: &server.URL}, root, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer closeWorkspace()
+	defer closeWorktree()
 	initial, err := request(ctx, http.MethodGet, "/event", nil, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -501,11 +501,11 @@ func TestOpenCodeChatDispatchesWhenMCPRegistrationIsForbidden(t *testing.T) {
 	}))
 	defer server.Close()
 	db, _ := sqliteFixture(t)
-	seedSQLiteWorkspaces(t, db, "ws")
+	seedSQLiteWorktrees(t, db, "ws")
 	seedSQLiteThread(t, db, "ws", "root", nil)
 	b := &openCodeAgentBinding{name: "hearth_agents_test"}
 	url := server.URL
-	p := chatProviderTurn{sharedAgent: b, service: &ChatService{storage: db, resources: NewWorkspaceResources()}, execution: &chatExecution{}, thread: c.ChatThread{ID: "root", WorkspaceID: "ws"}, config: c.ProviderInstanceConfig{Kind: "opencode", InstanceID: "test", ServerURL: &url}, workspace: t.TempDir(), selection: &c.ModelSelection{Model: "test/model"}}
+	p := chatProviderTurn{sharedAgent: b, service: &ChatService{storage: db, resources: NewWorktreeResources()}, execution: &chatExecution{}, thread: c.ChatThread{ID: "root", WorktreeID: "ws"}, config: c.ProviderInstanceConfig{Kind: "opencode", InstanceID: "test", ServerURL: &url}, worktree: t.TempDir(), selection: &c.ModelSelection{Model: "test/model"}}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	err := p.runOpenCode(ctx)
@@ -518,7 +518,7 @@ func TestOpenCodeChatDispatchesWhenMCPRegistrationIsForbidden(t *testing.T) {
 // user message and release an edit waiting for its version to start.
 func TestOpenCodeRecoveredCommandAcknowledgesDispatch(t *testing.T) {
 	db, _ := sqliteFixture(t)
-	seedSQLiteWorkspaces(t, db, "ws")
+	seedSQLiteWorktrees(t, db, "ws")
 	seedSQLiteThread(t, db, "ws", "root", map[string]any{
 		"status": "running", "latestTurn": map[string]any{"turnId": "turn", "state": "running", "requestedAt": chatNow()},
 		"composerSubmissions": []c.ChatComposerSubmission{{CommandID: "cmd", MessageID: "user", Status: "starting"}},

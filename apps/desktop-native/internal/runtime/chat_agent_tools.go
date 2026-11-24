@@ -46,7 +46,7 @@ func agentTools() []agentTool {
 }
 
 // Each listener belongs to one Chat execution. The provider cannot select the
-// parent, workspace, account or permissions by supplying tool arguments.
+// parent, worktree, account or permissions by supplying tool arguments.
 func (s *ChatService) prepareAgentLaunch(ctx context.Context, cfg c.ProviderInstanceConfig, cwd string, env map[string]string, args []string, parent string) (mcpLaunch, error) {
 	launch, err := s.mcp.prepareLaunch(ctx, cfg, cwd, env, args)
 	if err != nil {

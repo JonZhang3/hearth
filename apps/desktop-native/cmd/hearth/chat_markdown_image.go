@@ -21,9 +21,9 @@ const (
 	chatMarkdownSVGBytes    = 256 << 10
 )
 
-// loadChatMarkdownImage runs on a media worker. Workspace paths use the same
+// loadChatMarkdownImage runs on a media worker. Worktree paths use the same
 // descriptor ownership and host routing as file previews.
-func (d *desktop) loadChatMarkdownImage(ctx context.Context, workspaceID, dest string, maxSide int) (n.ImageSource, error) {
+func (d *desktop) loadChatMarkdownImage(ctx context.Context, worktreeID, dest string, maxSide int) (n.ImageSource, error) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	if len(dest) > 4096 {
@@ -42,9 +42,9 @@ func (d *desktop) loadChatMarkdownImage(ctx context.Context, workspaceID, dest s
 		data, err = d.readPublicMarkdownImage(ctx, dest)
 	case "":
 		var relative string
-		relative, err = chatMarkdownWorkspaceImagePath(workspaceID, target)
+		relative, err = chatMarkdownWorktreeImagePath(worktreeID, target)
 		if err == nil {
-			data, err = d.readMarkdownWorkspaceImage(ctx, workspaceID, relative)
+			data, err = d.readMarkdownWorktreeImage(ctx, worktreeID, relative)
 		}
 	default:
 		return nil, errors.New("Unsupported Markdown image scheme")
@@ -100,9 +100,9 @@ func (d *desktop) readPublicMarkdownImage(ctx context.Context, dest string) ([]b
 	}
 }
 
-func chatMarkdownWorkspaceImagePath(workspace string, target *url.URL) (string, error) {
-	if workspace == "" || target.Host != "" || strings.HasPrefix(target.Path, "/") {
-		return "", errors.New("Markdown image must use a Workspace-relative path")
+func chatMarkdownWorktreeImagePath(worktree string, target *url.URL) (string, error) {
+	if worktree == "" || target.Host != "" || strings.HasPrefix(target.Path, "/") {
+		return "", errors.New("Markdown image must use a Worktree-relative path")
 	}
 	return markdownRelative("", target.String())
 }

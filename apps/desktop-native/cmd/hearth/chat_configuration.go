@@ -102,7 +102,7 @@ func chatConfigurationInput(view *chatView) c.ChatThreadConfigurationInput {
 // configureChat serializes next-Turn changes and retains the latest intent while
 // an earlier configuration request is in flight. Provider execution remains Runtime-owned.
 func (d *desktop) configureChat(view *chatView, input c.ChatThreadConfigurationInput) {
-	if view.movingWorkspace {
+	if view.movingWorktree {
 		return
 	}
 	input.ModelOptions = maps.Clone(input.ModelOptions)
@@ -152,7 +152,7 @@ func (d *desktop) finishChatConfiguration(view *chatView, input *c.ChatThreadCon
 		d.showChatError(err)
 	} else {
 		d.acceptChat(view, snapshot)
-		if d.chatWorkspaceIsLocal(snapshot.Thread.WorkspaceID) {
+		if d.chatWorktreeIsLocal(snapshot.Thread.WorktreeID) {
 			d.rememberChatSelection(before, snapshot.Thread, sequence)
 		}
 	}
@@ -175,7 +175,7 @@ func (d *desktop) finishChatConfiguration(view *chatView, input *c.ChatThreadCon
 	}
 }
 
-func (s *chatWorkspaceState) afterConfiguration(create func()) {
+func (s *chatWorktreeState) afterConfiguration(create func()) {
 	if s.pendingConfigurations > 0 {
 		s.createAfterConfiguration = append(s.createAfterConfiguration, create)
 		return
@@ -250,7 +250,7 @@ func applyNewChatSelection(input *c.ChatTabCreateInput, entries []c.ChatConfigur
 	}
 }
 
-func (d *desktop) loadWorkspaceChatCatalog(view *chatView, host c.ExecutionHost) {
+func (d *desktop) loadWorktreeChatCatalog(view *chatView, host c.ExecutionHost) {
 	if host.Kind == "local" {
 		d.loadChatCatalog()
 		return
@@ -294,7 +294,7 @@ func (d *desktop) loadWorkspaceChatCatalog(view *chatView, host c.ExecutionHost)
 func (d *desktop) chatCatalogEntries(view *chatView) []c.ChatConfigurationProvider {
 	result := []c.ChatConfigurationProvider{}
 	thread := view.snapshot.Thread
-	host, ok := d.chatWorkspaceHost(thread.WorkspaceID)
+	host, ok := d.chatWorktreeHost(thread.WorktreeID)
 	if !ok {
 		return result
 	}
@@ -335,7 +335,7 @@ func (d *desktop) chooseChatModel(view *chatView, entry c.ChatConfigurationProvi
 	if input.ProviderInstanceID != entry.InstanceID {
 		input.ProviderAccountID = nil
 		saved := app.ChatSelectionPreference{}
-		if d.preferences != nil && d.chatWorkspaceIsLocal(view.snapshot.Thread.WorkspaceID) {
+		if d.preferences != nil && d.chatWorktreeIsLocal(view.snapshot.Thread.WorktreeID) {
 			saved = d.preferences.Current.ChatSelections[entry.InstanceID]
 		}
 		mode := saved.RuntimeMode
@@ -385,7 +385,7 @@ func (d *desktop) chatModelPicker(ctx *n.Context, view *chatView) {
 	thread := view.snapshot.Thread
 	modelChangePending := state.desired != nil && (thread.ProviderInstanceID == nil || *thread.ProviderInstanceID != input.ProviderInstanceID ||
 		thread.ModelID == nil || *thread.ModelID != input.ModelID || !reflect.DeepEqual(thread.ModelOptions, input.ModelOptions))
-	host, resolved := d.chatWorkspaceHost(thread.WorkspaceID)
+	host, resolved := d.chatWorktreeHost(thread.WorktreeID)
 	catalogError, catalogLoading := d.chat.catalogFailure, d.chat.catalogLoading
 	if host.Kind == "ssh" {
 		catalogError, catalogLoading = state.remoteCatalogError, state.remoteCatalogLoading
@@ -405,13 +405,13 @@ func (d *desktop) chatModelPicker(ctx *n.Context, view *chatView) {
 		state.screen = "main"
 		state.motion = chatPickerMotion{}
 		state.query = ""
-		d.loadWorkspaceChatCatalog(view, host)
+		d.loadWorktreeChatCatalog(view, host)
 	}
 	t.MorphPopover(ctx, &state.popover, trigger, &state.open, 340, tr.ChatModel(), func() {
 		if catalogError != nil {
 			t.FieldError(ctx, tr.UserError(catalogError, "userErrors.chat"))
 			if t.Button(ctx, u.ButtonOptions{Label: tr.ChatComposerRetrySearch(), Variant: u.ButtonGhost}).FontSize(t.UIFontSize).FontWeight(400).Clicked() {
-				d.loadWorkspaceChatCatalog(view, host)
+				d.loadWorktreeChatCatalog(view, host)
 			}
 			return
 		}
@@ -1067,13 +1067,13 @@ func rankedChatModels(models []c.ProviderModel, query, provider string) []c.Prov
 	return result
 }
 
-// chatAccountPicker uses the account catalog of the workspace's execution host.
+// chatAccountPicker uses the account catalog of the worktree's execution host.
 func (d *desktop) chatAccountPicker(ctx *n.Context, view *chatView, interactive bool) {
 	input := chatConfigurationInput(view)
 	if input.ProviderInstanceID == "" || d.data == nil {
 		return
 	}
-	host, ok := d.chatWorkspaceHost(view.snapshot.Thread.WorkspaceID)
+	host, ok := d.chatWorktreeHost(view.snapshot.Thread.WorktreeID)
 	if !ok {
 		return
 	}
@@ -1125,7 +1125,7 @@ func (d *desktop) chatAccountPicker(ctx *n.Context, view *chatView, interactive 
 	}
 	t, tr := d.theme, d.tr
 	defaultLabel := tr.SettingsProviderAccountsSystemDefault()
-	// Accounts appear by workspace or organization name, never as email text.
+	// Accounts appear by worktree or organization name, never as email text.
 	options := []u.SelectOption{{Value: systemDefault, Label: defaultLabel}}
 	label := providerAccountName{label: defaultLabel, name: defaultLabel}
 	for i, name := range d.providerAccountNames(accounts.Accounts) {

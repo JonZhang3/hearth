@@ -41,8 +41,8 @@ func TestSQLiteRejectsFutureSchemaWithoutRewritingRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	seedSQLiteWorkspaces(t, storage, "workspace")
-	if err := storage.SaveWorkspaceSessions([]*c.WorkspaceSession{sessionDraft(t, "workspace", "future recovery")}); err != nil {
+	seedSQLiteWorktrees(t, storage, "worktree")
+	if err := storage.SaveWorktreeSessions([]*c.WorktreeSession{sessionDraft(t, "worktree", "future recovery")}); err != nil {
 		t.Fatal(err)
 	}
 	sqliteExec(t, storage, "PRAGMA user_version = 2")
@@ -59,7 +59,7 @@ func TestSQLiteRejectsFutureSchemaWithoutRewritingRecovery(t *testing.T) {
 	}
 	defer func() { _ = db.Close() }()
 	var content string
-	if err := db.QueryRow("SELECT json_extract(snapshot_json,'$.tabs[0].dirtyDraftContent') FROM workspace_sessions WHERE workspace_id='workspace'").Scan(&content); err != nil {
+	if err := db.QueryRow("SELECT json_extract(snapshot_json,'$.tabs[0].dirtyDraftContent') FROM worktree_sessions WHERE worktree_id='worktree'").Scan(&content); err != nil {
 		t.Fatal(err)
 	}
 	var version int
@@ -151,9 +151,9 @@ func TestSQLitePublishKeepsAnExistingDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	seedSQLiteWorkspaces(t, storage, "published")
+	seedSQLiteWorktrees(t, storage, "published")
 	draft := sessionDraft(t, "published", "already committed")
-	if err := storage.SaveWorkspaceSessions([]*c.WorkspaceSession{draft}); err != nil {
+	if err := storage.SaveWorktreeSessions([]*c.WorktreeSession{draft}); err != nil {
 		t.Fatal(err)
 	}
 	// Resume an opener that observed a missing main before this writer published it.
@@ -181,13 +181,13 @@ func TestSQLitePublishKeepsAnExistingDatabase(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = storage.Close() }()
-	saved, err := storage.GetWorkspaceSession("published")
+	saved, err := storage.GetWorktreeSession("published")
 	if err != nil || !reflect.DeepEqual(saved, draft) {
 		t.Fatalf("the competing publisher lost acknowledged data: %v", err)
 	}
 }
 
-func seedSQLiteWorkspaces(t *testing.T, s *SQLiteStorage, ids ...string) {
+func seedSQLiteWorktrees(t *testing.T, s *SQLiteStorage, ids ...string) {
 	t.Helper()
 	sqliteExec(t, s, `INSERT OR IGNORE INTO projects(id,name,root_path,vcs,created_at,updated_at) VALUES ('project','Project','/project','git','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')`)
 	binding := c.ProjectHostBinding{ID: "binding", ProjectID: "project", Host: c.ExecutionHost{Kind: "local"}, RootPath: "/project", VCS: "git", State: "ready", PathFlavor: "posix", CreatedAt: chatNow(), UpdatedAt: chatNow()}
@@ -197,19 +197,19 @@ func seedSQLiteWorkspaces(t *testing.T, s *SQLiteStorage, ids ...string) {
 	}
 	sqliteExec(t, s, `INSERT OR IGNORE INTO project_host_bindings(id,project_id,host_key,root_path,snapshot_json) VALUES ('binding','project','local','/project',?)`, string(raw))
 	for _, id := range ids {
-		sqliteExec(t, s, `INSERT INTO workspaces(id,project_id,binding_id,path,is_main_worktree,availability) VALUES (?,'project','binding',?,0,'available')`, id, "/project/"+id)
+		sqliteExec(t, s, `INSERT INTO worktrees(id,project_id,binding_id,path,is_main_worktree,availability) VALUES (?,'project','binding',?,0,'available')`, id, "/project/"+id)
 	}
 }
 
-// Composer references must stay in the Chat's Workspace and never suggest ignored
+// Composer references must stay in the Chat's Worktree and never suggest ignored
 // content from dependencies or neighboring projects.
-func TestChatReferenceSearchUsesOwningGitWorkspace(t *testing.T) {
+func TestChatReferenceSearchUsesOwningGitWorktree(t *testing.T) {
 	storage, _ := sqliteFixture(t)
-	seedSQLiteWorkspaces(t, storage, "references", "other")
+	seedSQLiteWorktrees(t, storage, "references", "other")
 	seedSQLiteThread(t, storage, "references", "reference-chat", nil)
 	ctx := context.Background()
 	root := t.TempDir()
-	sqliteExec(t, storage, "UPDATE workspaces SET path=? WHERE id='references'", root)
+	sqliteExec(t, storage, "UPDATE worktrees SET path=? WHERE id='references'", root)
 	binding, _ := json.Marshal(c.ProjectHostBinding{ID: "binding", ProjectID: "project", Host: c.ExecutionHost{Kind: "local"}, RootPath: root, VCS: "git", State: "ready", PathFlavor: "posix", CreatedAt: "2026-01-01T00:00:00Z", UpdatedAt: "2026-01-01T00:00:00Z"})
 	sqliteExec(t, storage, "UPDATE project_host_bindings SET snapshot_json=?,root_path=? WHERE id='binding'", string(binding), root)
 	git := func(args ...string) {
@@ -232,11 +232,11 @@ func TestChatReferenceSearchUsesOwningGitWorkspace(t *testing.T) {
 		}
 	}
 	git("add", "-f", "ignored/tracked.txt")
-	files := NewFileService(storage, NewWorkspaceResources())
+	files := NewFileService(storage, NewWorktreeResources())
 	service := &ChatService{storage: storage, pathSearch: NewFileHostRouter(storage, files, nil)}
 	find := func(query string) []c.ChatPathMatch {
 		t.Helper()
-		params, _ := json.Marshal(map[string]string{"threadId": "reference-chat", "workspaceId": "other", "query": query})
+		params, _ := json.Marshal(map[string]string{"threadId": "reference-chat", "worktreeId": "other", "query": query})
 		result, err := service.Handle(ctx, c.Request{Method: "chat.files.search", Params: params})
 		if err != nil {
 			t.Fatal(err)
@@ -281,10 +281,10 @@ func TestOpenCodeComposerPermissionOwnership(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			db, _ := sqliteFixture(t)
-			seedSQLiteWorkspaces(t, db, "permission-ws")
+			seedSQLiteWorktrees(t, db, "permission-ws")
 			seedSQLiteThread(t, db, "permission-ws", "thread", map[string]any{"status": "running", "activeTurnId": "turn", "latestTurn": map[string]string{"turnId": "turn", "state": "running"}})
 			bus, _ := NewRuntimeEventBus("permission-test")
-			service := &ChatService{storage: db, events: bus, resources: NewWorkspaceResources()}
+			service := &ChatService{storage: db, events: bus, resources: NewWorktreeResources()}
 			submitted := make(chan struct{})
 			replies := make(chan string, 4)
 			failNext := tc.fail
@@ -404,18 +404,18 @@ func TestOpenCodeComposerPermissionOwnership(t *testing.T) {
 // an orphan Thread nor an additional navigation entry after reopening SQLite.
 func TestChatCreationAndDraftOwnershipSurviveRestart(t *testing.T) {
 	storage, path := sqliteFixture(t)
-	seedSQLiteWorkspaces(t, storage, "chat-workspace")
+	seedSQLiteWorktrees(t, storage, "chat-worktree")
 	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
 	if err != nil {
 		t.Fatal(err)
 	}
 	bus, _ := NewRuntimeEventBus("chat-runtime")
-	service := NewChatService(storage, sessions, bus, nil, NewWorkspaceResources())
-	workspace, err := sessions.GetWorkspace("chat-workspace")
+	service := NewChatService(storage, sessions, bus, nil, NewWorktreeResources())
+	worktree, err := sessions.GetWorktree("chat-worktree")
 	if err != nil {
 		t.Fatal(err)
 	}
-	input := c.ChatTabCreateInput{WorkspaceID: workspace.WorkspaceID, TabID: "chat-tab", TargetGroupID: workspace.FocusedGroupID}
+	input := c.ChatTabCreateInput{WorktreeID: worktree.WorktreeID, TabID: "chat-tab", TargetGroupID: worktree.FocusedGroupID}
 	created, err := service.CreateTab(input)
 	if err != nil {
 		t.Fatal(err)
@@ -444,14 +444,14 @@ func TestChatCreationAndDraftOwnershipSurviveRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = reopened.Close() }()
-	threads, err := reopened.ListChatThreads("chat-workspace")
+	threads, err := reopened.ListChatThreads("chat-worktree")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(threads) != 1 || threads[0].Draft != oversized || threads[0].DraftRevision != 1 || string(threads[0].DraftDocument) != string(document) {
 		t.Fatal("Chat ownership or draft document lost on restart")
 	}
-	stored, err := reopened.GetWorkspaceSession("chat-workspace")
+	stored, err := reopened.GetWorktreeSession("chat-worktree")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -463,21 +463,21 @@ func TestChatCreationAndDraftOwnershipSurviveRestart(t *testing.T) {
 // An attachment copied for one Chat must never be read or forwarded by another Chat.
 func TestChatAttachmentRemainsOwnedByImportingThread(t *testing.T) {
 	storage, _ := sqliteFixture(t)
-	seedSQLiteWorkspaces(t, storage, "attachment-workspace")
+	seedSQLiteWorktrees(t, storage, "attachment-worktree")
 	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = sessions.Close() }()
 	bus, _ := NewRuntimeEventBus("attachment-runtime")
-	service := NewChatService(storage, sessions, bus, nil, NewWorkspaceResources())
+	service := NewChatService(storage, sessions, bus, nil, NewWorktreeResources())
 	defer service.Close()
-	workspace, err := sessions.GetWorkspace("attachment-workspace")
+	worktree, err := sessions.GetWorktree("attachment-worktree")
 	if err != nil {
 		t.Fatal(err)
 	}
 	create := func(tabID string) string {
-		result, err := service.CreateTab(c.ChatTabCreateInput{WorkspaceID: workspace.WorkspaceID, TabID: tabID, TargetGroupID: workspace.FocusedGroupID})
+		result, err := service.CreateTab(c.ChatTabCreateInput{WorktreeID: worktree.WorktreeID, TabID: tabID, TargetGroupID: worktree.FocusedGroupID})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -658,7 +658,7 @@ func TestChatAttachmentSyncFailureRemovesUnclaimedCopy(t *testing.T) {
 // system selection and legacy conversations keep their original account.
 func TestFirstChatTurnFreezesDefaultAccount(t *testing.T) {
 	storage, _ := sqliteFixture(t)
-	seedSQLiteWorkspaces(t, storage, "account-binding")
+	seedSQLiteWorktrees(t, storage, "account-binding")
 	home := t.TempDir()
 	config := c.ProviderInstanceConfig{InstanceID: "codex", Kind: "codex", DisplayName: "Codex", BinaryPath: "codex", LaunchArgs: []string{}, EnvironmentVariables: json.RawMessage("{}")}
 	if err := storage.UpsertProvider(config); err != nil {
@@ -684,10 +684,10 @@ func TestFirstChatTurnFreezesDefaultAccount(t *testing.T) {
 	defer bus.Close()
 	// No registry means this regression exercises the durable admission
 	// boundary without starting a real CLI with the caller’s configuration.
-	service := NewChatService(storage, sessions, bus, nil, NewWorkspaceResources())
+	service := NewChatService(storage, sessions, bus, nil, NewWorktreeResources())
 	defer service.Close()
 	service.AttachAccounts(NewProviderAccountExecutions(storage, home, home, home, func() map[string]string { return nil }))
-	workspace, err := sessions.GetWorkspace("account-binding")
+	worktree, err := sessions.GetWorktree("account-binding")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -699,7 +699,7 @@ func TestFirstChatTurnFreezesDefaultAccount(t *testing.T) {
 		{"system", "null", "", false},
 		{"existing", "", "", true},
 	} {
-		created, err := service.CreateTab(c.ChatTabCreateInput{WorkspaceID: workspace.WorkspaceID, TabID: scenario.name, TargetGroupID: workspace.FocusedGroupID})
+		created, err := service.CreateTab(c.ChatTabCreateInput{WorktreeID: worktree.WorktreeID, TabID: scenario.name, TargetGroupID: worktree.FocusedGroupID})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -739,20 +739,20 @@ func TestChatStartupFailureRetainsIdempotentDraftRecovery(t *testing.T) {
 func verifyChatStartupFailureRecovery(t *testing.T, queued bool) {
 	t.Helper()
 	storage, _ := sqliteFixture(t)
-	seedSQLiteWorkspaces(t, storage, "startup")
+	seedSQLiteWorktrees(t, storage, "startup")
 	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = sessions.Close() }()
 	bus, _ := NewRuntimeEventBus("failure-runtime")
-	service := NewChatService(storage, sessions, bus, nil, NewWorkspaceResources())
+	service := NewChatService(storage, sessions, bus, nil, NewWorktreeResources())
 	defer service.Close()
-	workspace, err := sessions.GetWorkspace("startup")
+	worktree, err := sessions.GetWorktree("startup")
 	if err != nil {
 		t.Fatal(err)
 	}
-	created, err := service.CreateTab(c.ChatTabCreateInput{WorkspaceID: "startup", TabID: "failure-tab", TargetGroupID: workspace.FocusedGroupID})
+	created, err := service.CreateTab(c.ChatTabCreateInput{WorktreeID: "startup", TabID: "failure-tab", TargetGroupID: worktree.FocusedGroupID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -855,7 +855,7 @@ func verifyChatStartupFailureRecovery(t *testing.T, queued bool) {
 // nor automatically dispatch durable queued work when recovering after a crash.
 func TestChatProjectionAndRestartPreserveExecutionOwnership(t *testing.T) {
 	storage, _ := sqliteFixture(t)
-	seedSQLiteWorkspaces(t, storage, "projection")
+	seedSQLiteWorktrees(t, storage, "projection")
 	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
 	if err != nil {
 		t.Fatal(err)
@@ -867,10 +867,10 @@ func TestChatProjectionAndRestartPreserveExecutionOwnership(t *testing.T) {
 	raw, _ := json.Marshal(binding)
 	sqliteExec(t, storage, `UPDATE project_host_bindings SET snapshot_json=? WHERE id='binding'`, string(raw))
 	bus, _ := NewRuntimeEventBus("projection-runtime")
-	service := NewChatService(storage, sessions, bus, nil, NewWorkspaceResources())
+	service := NewChatService(storage, sessions, bus, nil, NewWorktreeResources())
 	defer service.Close()
-	workspace, _ := sessions.GetWorkspace("projection")
-	created, err := service.CreateTab(c.ChatTabCreateInput{WorkspaceID: "projection", TabID: "projection-tab", TargetGroupID: workspace.FocusedGroupID})
+	worktree, _ := sessions.GetWorktree("projection")
+	created, err := service.CreateTab(c.ChatTabCreateInput{WorktreeID: "projection", TabID: "projection-tab", TargetGroupID: worktree.FocusedGroupID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -965,8 +965,8 @@ func TestChatEvidenceSurvivesProcessExitAtCommitBoundary(t *testing.T) {
 	for _, mode := range []string{"before", "after"} {
 		t.Run(mode, func(t *testing.T) {
 			store, path := sqliteFixture(t)
-			seedSQLiteWorkspaces(t, store, "crash-workspace")
-			seedSQLiteThread(t, store, "crash-workspace", "crash-thread", nil)
+			seedSQLiteWorktrees(t, store, "crash-worktree")
+			seedSQLiteThread(t, store, "crash-worktree", "crash-thread", nil)
 			if _, err := store.UpdateChatDraft(c.ChatDraftUpdateInput{ThreadID: "crash-thread", Draft: "already saved"}); err != nil {
 				t.Fatal(err)
 			}
@@ -1041,8 +1041,8 @@ func writeCrashEvidence(store *SQLiteStorage) error {
 // SQLite reporting a full disk must not confirm or partially save a Chat write.
 func TestChatStorageFullLeavesPreviousDraftAndDiffIntact(t *testing.T) {
 	store, _ := sqliteFixture(t)
-	seedSQLiteWorkspaces(t, store, "crash-workspace")
-	seedSQLiteThread(t, store, "crash-workspace", "crash-thread", nil)
+	seedSQLiteWorktrees(t, store, "crash-worktree")
+	seedSQLiteThread(t, store, "crash-worktree", "crash-thread", nil)
 	if _, err := store.UpdateChatDraft(c.ChatDraftUpdateInput{ThreadID: "crash-thread", Draft: "already saved"}); err != nil {
 		t.Fatal(err)
 	}
@@ -1082,14 +1082,14 @@ func TestChatStorageFullLeavesPreviousDraftAndDiffIntact(t *testing.T) {
 // duplicate output must not reach the main database or its journal.
 func TestChatToolStoragePreservesOutputWithoutPersistingCredentials(t *testing.T) {
 	storage, path := sqliteFixture(t)
-	seedSQLiteWorkspaces(t, storage, "tool-storage")
+	seedSQLiteWorktrees(t, storage, "tool-storage")
 	seedSQLiteThread(t, storage, "tool-storage", "thread", nil)
 	bus, _ := NewRuntimeEventBus("tool-storage")
 	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
 	if err != nil {
 		t.Fatal(err)
 	}
-	service := NewChatService(storage, sessions, bus, nil, NewWorkspaceResources())
+	service := NewChatService(storage, sessions, bus, nil, NewWorktreeResources())
 	defer service.Close()
 	logical := "turn"
 	if err := storage.mutateChat("thread", func(thread *c.ChatThread, _ *chatWrite) error {
@@ -1156,7 +1156,7 @@ func TestChatToolStoragePreservesOutputWithoutPersistingCredentials(t *testing.T
 // it again or overwriting the user's independent feedback draft.
 func TestChatPlanReservationCannotOutliveRuntime(t *testing.T) {
 	storage, _ := sqliteFixture(t)
-	seedSQLiteWorkspaces(t, storage, "plan-workspace")
+	seedSQLiteWorktrees(t, storage, "plan-worktree")
 	binding := c.ProjectHostBinding{ID: "binding", ProjectID: "project", Host: c.ExecutionHost{Kind: "local"}, RootPath: "/project", VCS: "git", State: "ready", PathFlavor: "posix", CreatedAt: chatNow(), UpdatedAt: chatNow()}
 	raw, _ := json.Marshal(binding)
 	sqliteExec(t, storage, `UPDATE project_host_bindings SET snapshot_json=? WHERE id='binding'`, string(raw))
@@ -1166,10 +1166,10 @@ func TestChatPlanReservationCannotOutliveRuntime(t *testing.T) {
 	}
 	defer func() { _ = sessions.Close() }()
 	bus, _ := NewRuntimeEventBus("plan-restart")
-	service := NewChatService(storage, sessions, bus, nil, NewWorkspaceResources())
+	service := NewChatService(storage, sessions, bus, nil, NewWorktreeResources())
 	defer service.Close()
-	workspace, _ := sessions.GetWorkspace("plan-workspace")
-	created, err := service.CreateTab(c.ChatTabCreateInput{WorkspaceID: "plan-workspace", TabID: "plan-tab", TargetGroupID: workspace.FocusedGroupID})
+	worktree, _ := sessions.GetWorktree("plan-worktree")
+	created, err := service.CreateTab(c.ChatTabCreateInput{WorktreeID: "plan-worktree", TabID: "plan-tab", TargetGroupID: worktree.FocusedGroupID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1205,17 +1205,17 @@ func TestChatPlanReservationCannotOutliveRuntime(t *testing.T) {
 // a stale editor cannot consume the queued item or overwrite newer user input.
 func TestChatQueueEditPreservesNewerDraft(t *testing.T) {
 	storage, _ := sqliteFixture(t)
-	seedSQLiteWorkspaces(t, storage, "queue-workspace")
+	seedSQLiteWorktrees(t, storage, "queue-worktree")
 	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = sessions.Close() }()
 	bus, _ := NewRuntimeEventBus("queue-runtime")
-	service := NewChatService(storage, sessions, bus, nil, NewWorkspaceResources())
+	service := NewChatService(storage, sessions, bus, nil, NewWorktreeResources())
 	defer service.Close()
-	workspace, _ := sessions.GetWorkspace("queue-workspace")
-	created, err := service.CreateTab(c.ChatTabCreateInput{WorkspaceID: "queue-workspace", TabID: "queue-tab", TargetGroupID: workspace.FocusedGroupID})
+	worktree, _ := sessions.GetWorktree("queue-worktree")
+	created, err := service.CreateTab(c.ChatTabCreateInput{WorktreeID: "queue-worktree", TabID: "queue-tab", TargetGroupID: worktree.FocusedGroupID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1257,9 +1257,9 @@ func TestChatQueueEditPreservesNewerDraft(t *testing.T) {
 // A new submission must stay behind a paused queue, even with no active turn.
 func TestChatComposerSendRespectsPausedQueue(t *testing.T) {
 	storage, _ := sqliteFixture(t)
-	seedSQLiteWorkspaces(t, storage, "queue-workspace")
+	seedSQLiteWorktrees(t, storage, "queue-worktree")
 	first := c.ChatQueuedMessage{CommandID: "first", MessageID: "first-message", Content: "first", CreatedAt: chatNow()}
-	seedSQLiteThread(t, storage, "queue-workspace", "thread", map[string]any{
+	seedSQLiteThread(t, storage, "queue-worktree", "thread", map[string]any{
 		"providerInstanceId": "provider", "modelId": "model", "messageQueue": c.ChatMessageQueue{Items: []c.ChatQueuedMessage{first}},
 	})
 	bus, _ := NewRuntimeEventBus("queue-runtime")
@@ -1268,7 +1268,7 @@ func TestChatComposerSendRespectsPausedQueue(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = sessions.Close() }()
-	service := NewChatService(storage, sessions, bus, nil, NewWorkspaceResources())
+	service := NewChatService(storage, sessions, bus, nil, NewWorktreeResources())
 	defer service.Close()
 	if _, err := service.queueAction("thread", "pause", "", nil); err != nil {
 		t.Fatal(err)
@@ -1295,8 +1295,8 @@ func TestChatComposerSendRespectsPausedQueue(t *testing.T) {
 // A successful Provider terminal event racing Stop cannot authorize the next queued command.
 func TestChatStopRacingCompletionPreservesQueue(t *testing.T) {
 	storage, _ := sqliteFixture(t)
-	seedSQLiteWorkspaces(t, storage, "workspace")
-	seedSQLiteThread(t, storage, "workspace", "thread", map[string]any{
+	seedSQLiteWorktrees(t, storage, "worktree")
+	seedSQLiteThread(t, storage, "worktree", "thread", map[string]any{
 		"status": "idle", "providerInstanceId": "provider", "modelId": "model",
 		"messageQueue": c.ChatMessageQueue{Items: []c.ChatQueuedMessage{{CommandID: "queued", MessageID: "next", Content: "pending", CreatedAt: chatNow()}}},
 	})
@@ -1306,9 +1306,9 @@ func TestChatStopRacingCompletionPreservesQueue(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = sessions.Close() }()
-	service := NewChatService(storage, sessions, bus, nil, NewWorkspaceResources())
+	service := NewChatService(storage, sessions, bus, nil, NewWorktreeResources())
 	defer service.Close()
-	turn := &chatExecution{stoppedAt: time.Now(), workspaceID: "workspace"}
+	turn := &chatExecution{stoppedAt: time.Now(), worktreeID: "worktree"}
 	service.live["thread"] = turn
 	service.releaseExecution("thread", turn)
 	snapshot, err := storage.ReadChatSnapshot("thread", 25, nil)
@@ -1320,8 +1320,8 @@ func TestChatStopRacingCompletionPreservesQueue(t *testing.T) {
 		t.Fatal("late completion dispatched or lost the queued message")
 	}
 	// With no queued work at stop time, a later child result must still wait.
-	seedSQLiteThread(t, storage, "workspace", "parent", nil)
-	seedSQLiteThread(t, storage, "workspace", "child", map[string]any{
+	seedSQLiteThread(t, storage, "worktree", "parent", nil)
+	seedSQLiteThread(t, storage, "worktree", "child", map[string]any{
 		"createdBy": "agent", "parentThreadId": "parent", "latestTurn": c.ChatLatestTurn{TurnID: "child-turn", State: "running"},
 	})
 	service.live["parent"] = turn
@@ -1346,7 +1346,7 @@ func TestChatStopRacingCompletionPreservesQueue(t *testing.T) {
 // Restart must also recover an older terminal turn exactly once.
 func TestChatAgentCompletionSurvivesRestart(t *testing.T) {
 	db, _ := sqliteFixture(t)
-	seedSQLiteWorkspaces(t, db, "ws")
+	seedSQLiteWorktrees(t, db, "ws")
 	seedSQLiteThread(t, db, "ws", "parent", nil)
 	seed := func(id, state string) {
 		seedSQLiteThread(t, db, "ws", id, map[string]any{
@@ -1403,7 +1403,7 @@ func TestChatAgentCompletionSurvivesRestart(t *testing.T) {
 // A detached child's historical card grants access only to the parent's saved summary.
 func TestChatHistoricalAgentStopsWatch(t *testing.T) {
 	db, _ := sqliteFixture(t)
-	seedSQLiteWorkspaces(t, db, "ws")
+	seedSQLiteWorktrees(t, db, "ws")
 	seedSQLiteThread(t, db, "ws", "parent", nil)
 	seedSQLiteThread(t, db, "ws", "other", nil)
 	child := "detached"
@@ -1454,9 +1454,9 @@ func sqliteFixture(t *testing.T) (*SQLiteStorage, string) {
 	})
 	return storage, path
 }
-func seedSQLiteThread(t *testing.T, s *SQLiteStorage, workspace, id string, fields map[string]any) {
+func seedSQLiteThread(t *testing.T, s *SQLiteStorage, worktree, id string, fields map[string]any) {
 	t.Helper()
-	snapshot := map[string]any{"id": id, "workspaceId": workspace, "messageCount": 0, "status": "idle", "activeTurnId": nil, "createdAt": "2026-01-01T00:00:00Z", "updatedAt": "2026-01-01T00:00:00Z"}
+	snapshot := map[string]any{"id": id, "worktreeId": worktree, "messageCount": 0, "status": "idle", "activeTurnId": nil, "createdAt": "2026-01-01T00:00:00Z", "updatedAt": "2026-01-01T00:00:00Z"}
 	for key, value := range fields {
 		snapshot[key] = value
 	}
@@ -1464,24 +1464,24 @@ func seedSQLiteThread(t *testing.T, s *SQLiteStorage, workspace, id string, fiel
 	if err != nil {
 		t.Fatal(err)
 	}
-	sqliteExec(t, s, `INSERT INTO chat_threads(thread_id,workspace_id,snapshot_json,updated_at) VALUES (?,?,?,'2026-01-01T00:00:00Z')`, id, workspace, string(raw))
+	sqliteExec(t, s, `INSERT INTO chat_threads(thread_id,worktree_id,snapshot_json,updated_at) VALUES (?,?,?,'2026-01-01T00:00:00Z')`, id, worktree, string(raw))
 }
 
 // A successful store close must survive a real database reopen with the exact
 // draft owner/content, including paths that require SQLite URI escaping.
 func TestSQLiteSessionRecoverySurvivesReopen(t *testing.T) {
 	storage, path := sqliteFixture(t)
-	seedSQLiteWorkspaces(t, storage, "workspace")
+	seedSQLiteWorktrees(t, storage, "worktree")
 	store, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = store.UpdateWorkspace(sessionDraft(t, "workspace", "durable 中文 draft")); err != nil {
+	if _, err = store.UpdateWorktree(sessionDraft(t, "worktree", "durable 中文 draft")); err != nil {
 		t.Fatal(err)
 	}
 	app := core.CreateApplicationSession()
-	id := "workspace"
-	app.CurrentWorkspaceID = &id
+	id := "worktree"
+	app.CurrentWorktreeID = &id
 	if _, err = store.UpdateApplication(app); err != nil {
 		t.Fatal(err)
 	}
@@ -1499,7 +1499,7 @@ func TestSQLiteSessionRecoverySurvivesReopen(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = reopened.Close() }()
-	session, err := reopened.GetWorkspaceSession("workspace")
+	session, err := reopened.GetWorktreeSession("worktree")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1508,7 +1508,7 @@ func TestSQLiteSessionRecoverySurvivesReopen(t *testing.T) {
 		t.Fatal("restart lost durable draft ownership")
 	}
 	navigation, err := reopened.GetApplicationSession()
-	if err != nil || navigation.CurrentWorkspaceID == nil || *navigation.CurrentWorkspaceID != "workspace" {
+	if err != nil || navigation.CurrentWorktreeID == nil || *navigation.CurrentWorktreeID != "worktree" {
 		t.Fatal("navigation did not survive reopen", err)
 	}
 }
@@ -1517,34 +1517,34 @@ func TestSQLiteSessionRecoverySurvivesReopen(t *testing.T) {
 // write committed; cleanup and recovery snapshots belong to one transaction.
 func TestSQLiteSessionBatchAndPruningAreAtomic(t *testing.T) {
 	storage, _ := sqliteFixture(t)
-	seedSQLiteWorkspaces(t, storage, "first", "second")
+	seedSQLiteWorktrees(t, storage, "first", "second")
 	original := sessionDraft(t, "first", "original")
-	if err := storage.SaveWorkspaceSessions([]*c.WorkspaceSession{original}); err != nil {
+	if err := storage.SaveWorktreeSessions([]*c.WorktreeSession{original}); err != nil {
 		t.Fatal(err)
 	}
-	sqliteExec(t, storage, `CREATE TRIGGER fail_second BEFORE INSERT ON workspace_sessions WHEN NEW.workspace_id = 'second' BEGIN SELECT RAISE(ABORT,'injected batch failure'); END;`)
-	if err := storage.SaveWorkspaceSessions([]*c.WorkspaceSession{sessionDraft(t, "first", "partial"), sessionDraft(t, "second", "partial")}); err == nil {
+	sqliteExec(t, storage, `CREATE TRIGGER fail_second BEFORE INSERT ON worktree_sessions WHEN NEW.worktree_id = 'second' BEGIN SELECT RAISE(ABORT,'injected batch failure'); END;`)
+	if err := storage.SaveWorktreeSessions([]*c.WorktreeSession{sessionDraft(t, "first", "partial"), sessionDraft(t, "second", "partial")}); err == nil {
 		t.Fatal("partial batch reported success")
 	}
-	restored, err := storage.GetWorkspaceSession("first")
+	restored, err := storage.GetWorktreeSession("first")
 	if err != nil || *restored.Tabs[0].(*c.FileTab).DirtyDraftContent != "original" {
 		t.Fatal("batch failure overwrote earlier draft")
 	}
-	if absent, err := storage.GetWorkspaceSession("second"); err != nil || absent != nil {
+	if absent, err := storage.GetWorktreeSession("second"); err != nil || absent != nil {
 		t.Fatal("failed batch left a partial second snapshot")
 	}
 	sqliteExec(t, storage, `DROP TRIGGER fail_second`)
 	seedSQLiteThread(t, storage, "first", "empty", nil)
 	sqliteExec(t, storage, `CREATE TRIGGER fail_pruning BEFORE DELETE ON chat_threads WHEN OLD.thread_id = 'empty' BEGIN SELECT RAISE(ABORT,'injected prune failure'); END;`)
-	if err := storage.SaveWorkspaceSessions([]*c.WorkspaceSession{sessionDraft(t, "first", "prune partial")}); err == nil {
+	if err := storage.SaveWorktreeSessions([]*c.WorktreeSession{sessionDraft(t, "first", "prune partial")}); err == nil {
 		t.Fatal("failed pruning reported transaction success")
 	}
-	restored, err = storage.GetWorkspaceSession("first")
+	restored, err = storage.GetWorktreeSession("first")
 	if err != nil || *restored.Tabs[0].(*c.FileTab).DirtyDraftContent != "original" || sqliteCount(t, storage, "SELECT count(*) FROM chat_threads WHERE thread_id = 'empty'") != 1 {
 		t.Fatal("pruning failure did not roll back recovery snapshot and thread together")
 	}
 	sqliteExec(t, storage, `DROP TRIGGER fail_pruning`)
-	if err := storage.SaveWorkspaceSessions([]*c.WorkspaceSession{sessionDraft(t, "first", "complete")}); err != nil {
+	if err := storage.SaveWorktreeSessions([]*c.WorktreeSession{sessionDraft(t, "first", "complete")}); err != nil {
 		t.Fatal(err)
 	}
 	if sqliteCount(t, storage, "SELECT count(*) FROM chat_threads WHERE thread_id = 'empty'") != 0 {
@@ -1556,58 +1556,58 @@ func TestSQLiteSessionBatchAndPruningAreAtomic(t *testing.T) {
 // open Chat/Simulator views even if a stale messageCount says the thread is empty.
 func TestSQLitePruningPreservesEveryLiveOrDurableOwner(t *testing.T) {
 	storage, _ := sqliteFixture(t)
-	seedSQLiteWorkspaces(t, storage, "workspace", "other")
+	seedSQLiteWorktrees(t, storage, "worktree", "other")
 	for _, id := range []string{"empty", "open", "simulator", "messages", "child-agent"} {
-		seedSQLiteThread(t, storage, "workspace", id, nil)
+		seedSQLiteThread(t, storage, "worktree", id, nil)
 	}
-	seedSQLiteThread(t, storage, "workspace", "archived", map[string]any{"archivedAt": "2026-01-01T00:00:00Z"})
-	seedSQLiteThread(t, storage, "workspace", "archiving", map[string]any{"archiveOperation": map[string]any{"nativeDone": true}})
-	seedSQLiteThread(t, storage, "workspace", "active", map[string]any{"activeTurnId": "turn"})
-	seedSQLiteThread(t, storage, "workspace", "paste-only", map[string]any{"draftDocument": map[string]any{"pastedTexts": []map[string]string{{"id": "block", "text": "unsent"}}}})
-	seedSQLiteThread(t, storage, "workspace", "draft", map[string]any{"draft": "unsent text"})
-	seedSQLiteThread(t, storage, "workspace", "counted", map[string]any{"messageCount": 1})
-	seedSQLiteThread(t, storage, "other", "other-workspace", nil)
+	seedSQLiteThread(t, storage, "worktree", "archived", map[string]any{"archivedAt": "2026-01-01T00:00:00Z"})
+	seedSQLiteThread(t, storage, "worktree", "archiving", map[string]any{"archiveOperation": map[string]any{"nativeDone": true}})
+	seedSQLiteThread(t, storage, "worktree", "active", map[string]any{"activeTurnId": "turn"})
+	seedSQLiteThread(t, storage, "worktree", "paste-only", map[string]any{"draftDocument": map[string]any{"pastedTexts": []map[string]string{{"id": "block", "text": "unsent"}}}})
+	seedSQLiteThread(t, storage, "worktree", "draft", map[string]any{"draft": "unsent text"})
+	seedSQLiteThread(t, storage, "worktree", "counted", map[string]any{"messageCount": 1})
+	seedSQLiteThread(t, storage, "other", "other-worktree", nil)
 	sqliteExec(t, storage, `INSERT INTO chat_messages(message_id,thread_id,snapshot_json,created_at,updated_at) VALUES ('message','messages','{"role":"user","content":"keep"}','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')`)
 	sqliteExec(t, storage, `INSERT INTO chat_provider_agents(parent_thread_id,agent_id,snapshot_json,created_at,updated_at) VALUES ('child-agent','agent','{}','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')`)
 	sqliteExec(t, storage, `INSERT INTO provider_sessions(thread_id,snapshot_json,updated_at) VALUES ('empty','{"status":"ready"}','2026-01-01T00:00:00Z')`)
-	session := sessionChat(t, "workspace", "open")
+	session := sessionChat(t, "worktree", "open")
 	simulatorThread := "simulator"
-	simulator := &c.SimulatorTab{WorkspaceTabBase: c.WorkspaceTabBase{ID: "simulator-tab", Kind: "simulator", Title: "Simulator", Status: "ready", CreatedAt: "2026-01-01T00:00:00Z"}, WorkspaceID: "workspace", ThreadID: &simulatorThread}
-	session, err := core.InsertWorkspaceTab(session, simulator, "")
+	simulator := &c.SimulatorTab{WorktreeTabBase: c.WorktreeTabBase{ID: "simulator-tab", Kind: "simulator", Title: "Simulator", Status: "ready", CreatedAt: "2026-01-01T00:00:00Z"}, WorktreeID: "worktree", ThreadID: &simulatorThread}
+	session, err := core.InsertWorktreeTab(session, simulator, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = storage.SaveWorkspaceSessions([]*c.WorkspaceSession{session}); err != nil {
+	if err = storage.SaveWorktreeSessions([]*c.WorktreeSession{session}); err != nil {
 		t.Fatal(err)
 	}
 	if sqliteCount(t, storage, "SELECT count(*) FROM chat_threads WHERE thread_id = 'empty'") != 0 || sqliteCount(t, storage, "SELECT count(*) FROM provider_sessions WHERE thread_id = 'empty'") != 0 {
 		t.Fatal("empty thread did not cascade cleanup")
 	}
-	for _, id := range []string{"open", "simulator", "messages", "child-agent", "archived", "archiving", "active", "draft", "paste-only", "counted", "other-workspace"} {
+	for _, id := range []string{"open", "simulator", "messages", "child-agent", "archived", "archiving", "active", "draft", "paste-only", "counted", "other-worktree"} {
 		if sqliteCount(t, storage, "SELECT count(*) FROM chat_threads WHERE thread_id = ?", id) != 1 {
 			t.Fatalf("pruning deleted protected owner %s", id)
 		}
 	}
-	sqliteExec(t, storage, "DELETE FROM workspaces WHERE id = 'workspace'")
-	if sqliteCount(t, storage, "SELECT count(*) FROM workspace_sessions WHERE workspace_id = 'workspace'") != 0 || sqliteCount(t, storage, "SELECT count(*) FROM chat_threads WHERE workspace_id = 'workspace'") != 0 || sqliteCount(t, storage, "SELECT count(*) FROM chat_threads WHERE thread_id = 'other-workspace'") != 1 {
-		t.Fatal("workspace removal violated cascade ownership")
+	sqliteExec(t, storage, "DELETE FROM worktrees WHERE id = 'worktree'")
+	if sqliteCount(t, storage, "SELECT count(*) FROM worktree_sessions WHERE worktree_id = 'worktree'") != 0 || sqliteCount(t, storage, "SELECT count(*) FROM chat_threads WHERE worktree_id = 'worktree'") != 0 || sqliteCount(t, storage, "SELECT count(*) FROM chat_threads WHERE thread_id = 'other-worktree'") != 1 {
+		t.Fatal("worktree removal violated cascade ownership")
 	}
 }
 
 // Corrupt recovery must be reported for explicit reads, not replaced with an
-// empty editable workspace; optional navigation follows the original fallback.
+// empty editable worktree; optional navigation follows the original fallback.
 func TestSQLiteInvalidRecoveryRemainsVisibleAndUnmodified(t *testing.T) {
 	storage, _ := sqliteFixture(t)
-	seedSQLiteWorkspaces(t, storage, "bad", "good")
-	if err := storage.SaveWorkspaceSessions([]*c.WorkspaceSession{sessionDraft(t, "bad", "recover"), sessionDraft(t, "good", "keep")}); err != nil {
+	seedSQLiteWorktrees(t, storage, "bad", "good")
+	if err := storage.SaveWorktreeSessions([]*c.WorktreeSession{sessionDraft(t, "bad", "recover"), sessionDraft(t, "good", "keep")}); err != nil {
 		t.Fatal(err)
 	}
-	sqliteExec(t, storage, `UPDATE workspace_sessions SET snapshot_json='invalid JSON' WHERE workspace_id='bad'`)
-	if _, err := storage.GetWorkspaceSession("bad"); err == nil {
-		t.Fatal("corrupt recovery became an empty workspace")
+	sqliteExec(t, storage, `UPDATE worktree_sessions SET snapshot_json='invalid JSON' WHERE worktree_id='bad'`)
+	if _, err := storage.GetWorktreeSession("bad"); err == nil {
+		t.Fatal("corrupt recovery became an empty worktree")
 	}
-	list, err := storage.ListWorkspaceSessions()
-	if err != nil || len(list) != 1 || list[0].WorkspaceID != "good" {
+	list, err := storage.ListWorktreeSessions()
+	if err != nil || len(list) != 1 || list[0].WorktreeID != "good" {
 		t.Fatal("bounded cleanup did not preserve valid snapshots", err)
 	}
 	sqliteExec(t, storage, `INSERT INTO application_session(singleton_id,schema_version,snapshot_json,updated_at) VALUES (1,1,'invalid JSON','2026-01-01T00:00:00Z')`)
@@ -1615,32 +1615,32 @@ func TestSQLiteInvalidRecoveryRemainsVisibleAndUnmodified(t *testing.T) {
 	if err != nil || app != nil {
 		t.Fatal("optional invalid navigation did not fall back", err)
 	}
-	if sqliteCount(t, storage, `SELECT count(*) FROM workspace_sessions WHERE workspace_id='bad' AND snapshot_json='invalid JSON'`) != 1 {
+	if sqliteCount(t, storage, `SELECT count(*) FROM worktree_sessions WHERE worktree_id='bad' AND snapshot_json='invalid JSON'`) != 1 {
 		t.Fatal("read path changed recoverable invalid data")
 	}
 }
 
 // Tree moves are navigation preferences, not resource transfers: they may reorder
-// siblings but must never move a Workspace into another Project or change its role.
+// siblings but must never move a Worktree into another Project or change its role.
 func TestSQLiteSidebarMovePreservesProjectOwnership(t *testing.T) {
 	storage, _ := sqliteFixture(t)
-	seedSQLiteWorkspaces(t, storage, "a", "b", "c")
-	sqliteExec(t, storage, `UPDATE workspaces SET is_main_worktree=1,branch='renamed-main' WHERE id='a'`)
+	seedSQLiteWorktrees(t, storage, "a", "b", "c")
+	sqliteExec(t, storage, `UPDATE worktrees SET is_main_worktree=1,branch='renamed-main' WHERE id='a'`)
 	sqliteExec(t, storage, `INSERT INTO projects(id,name,root_path,vcs,created_at,updated_at) VALUES ('other','Other','/other','git','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')`)
 	sqliteExec(t, storage, `INSERT INTO project_host_bindings(id,project_id,host_key,root_path,snapshot_json) VALUES ('other-binding','other','local','/other','{}')`)
-	sqliteExec(t, storage, `INSERT INTO workspaces(id,project_id,binding_id,path,is_main_worktree,availability) VALUES ('other-workspace','other','other-binding','/other',1,'available')`)
-	before := c.SidebarTarget{Kind: "workspace", ID: "a"}
-	if err := storage.MoveSidebar(c.SidebarMoveInput{Region: "tree", Target: c.SidebarTarget{Kind: "workspace", ID: "c"}, Before: &before}); err != nil {
+	sqliteExec(t, storage, `INSERT INTO worktrees(id,project_id,binding_id,path,is_main_worktree,availability) VALUES ('other-worktree','other','other-binding','/other',1,'available')`)
+	before := c.SidebarTarget{Kind: "worktree", ID: "a"}
+	if err := storage.MoveSidebar(c.SidebarMoveInput{Region: "tree", Target: c.SidebarTarget{Kind: "worktree", ID: "c"}, Before: &before}); err != nil {
 		t.Fatal(err)
 	}
 	state, err := storage.ReadSidebar()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(state.WorkspaceOrders["project"], []string{"c", "a", "b"}) {
+	if !slices.Equal(state.WorktreeOrders["project"], []string{"c", "a", "b"}) {
 		t.Fatal("sibling move was not reflected in navigation")
 	}
-	destination := c.SidebarTarget{Kind: "workspace", ID: "other-workspace"}
+	destination := c.SidebarTarget{Kind: "worktree", ID: "other-worktree"}
 	if err := storage.MoveSidebar(c.SidebarMoveInput{Region: "tree", Target: before, Before: &destination}); err == nil {
 		t.Fatal("cross-project move was accepted")
 	}
@@ -1648,13 +1648,13 @@ func TestSQLiteSidebarMovePreservesProjectOwnership(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(state, after) || sqliteCount(t, storage, `SELECT count(*) FROM workspaces WHERE id='a' AND project_id='project' AND is_main_worktree=1 AND branch='renamed-main'`) != 1 {
+	if !reflect.DeepEqual(state, after) || sqliteCount(t, storage, `SELECT count(*) FROM worktrees WHERE id='a' AND project_id='project' AND is_main_worktree=1 AND branch='renamed-main'`) != 1 {
 		t.Fatal("navigation move changed resource ownership or a rejected move changed ordering")
 	}
-	cTarget := c.SidebarTarget{Kind: "workspace", ID: "c"}
+	cTarget := c.SidebarTarget{Kind: "worktree", ID: "c"}
 	// A failed sibling update cannot leave the first part of a reorder committed.
-	sqliteExec(t, storage, `CREATE TRIGGER fail_sidebar BEFORE UPDATE ON sidebar_workspace_order WHEN NEW.id='c' BEGIN SELECT RAISE(ABORT,'injected reorder failure'); END;`)
-	if err := storage.MoveSidebar(c.SidebarMoveInput{Region: "tree", Target: c.SidebarTarget{Kind: "workspace", ID: "b"}, Before: &cTarget}); err == nil {
+	sqliteExec(t, storage, `CREATE TRIGGER fail_sidebar BEFORE UPDATE ON sidebar_worktree_order WHEN NEW.id='c' BEGIN SELECT RAISE(ABORT,'injected reorder failure'); END;`)
+	if err := storage.MoveSidebar(c.SidebarMoveInput{Region: "tree", Target: c.SidebarTarget{Kind: "worktree", ID: "b"}, Before: &cTarget}); err == nil {
 		t.Fatal("failed reorder reported success")
 	}
 	after, err = storage.ReadSidebar()
@@ -1663,19 +1663,19 @@ func TestSQLiteSidebarMovePreservesProjectOwnership(t *testing.T) {
 	}
 }
 
-// Project and Workspace IDs can overlap. Pin identity includes kind; repeated
+// Project and Worktree IDs can overlap. Pin identity includes kind; repeated
 // requests must not shuffle shortcuts, and pins must not reorder the tree.
 func TestSQLiteSidebarPinsPreserveIdentityAndIndependentOrder(t *testing.T) {
 	storage, path := sqliteFixture(t)
-	seedSQLiteWorkspaces(t, storage, "project", "another")
+	seedSQLiteWorktrees(t, storage, "project", "another")
 	project := c.SidebarTarget{Kind: "project", ID: "project"}
-	workspace := c.SidebarTarget{Kind: "workspace", ID: "project"}
-	another := c.SidebarTarget{Kind: "workspace", ID: "another"}
+	worktree := c.SidebarTarget{Kind: "worktree", ID: "project"}
+	another := c.SidebarTarget{Kind: "worktree", ID: "another"}
 	original, err := storage.ReadSidebar()
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, target := range []c.SidebarTarget{project, workspace, another, project} {
+	for _, target := range []c.SidebarTarget{project, worktree, another, project} {
 		if err := storage.PinSidebar(c.SidebarPinInput{Target: target, Pinned: true}); err != nil {
 			t.Fatal(err)
 		}
@@ -1684,18 +1684,18 @@ func TestSQLiteSidebarPinsPreserveIdentityAndIndependentOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	expected := []c.SidebarPin{{Target: another}, {Target: workspace}, {Target: project}}
+	expected := []c.SidebarPin{{Target: another}, {Target: worktree}, {Target: project}}
 	if !reflect.DeepEqual(state.Pins, expected) {
 		t.Fatal("repeated pin changed position or collided across resource kinds")
 	}
-	if err := storage.MoveSidebar(c.SidebarMoveInput{Region: "pins", Target: project, Before: &workspace}); err != nil {
+	if err := storage.MoveSidebar(c.SidebarMoveInput{Region: "pins", Target: project, Before: &worktree}); err != nil {
 		t.Fatal(err)
 	}
 	state, err = storage.ReadSidebar()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(state.ProjectOrder, original.ProjectOrder) || !reflect.DeepEqual(state.WorkspaceOrders, original.WorkspaceOrders) || !reflect.DeepEqual(state.Pins, []c.SidebarPin{{Target: another}, {Target: project}, {Target: workspace}}) {
+	if !slices.Equal(state.ProjectOrder, original.ProjectOrder) || !reflect.DeepEqual(state.WorktreeOrders, original.WorktreeOrders) || !reflect.DeepEqual(state.Pins, []c.SidebarPin{{Target: another}, {Target: project}, {Target: worktree}}) {
 		t.Fatal("pin move changed tree ownership or wrong shortcut position")
 	}
 	if err := storage.Close(); err != nil {
@@ -1710,18 +1710,18 @@ func TestSQLiteSidebarPinsPreserveIdentityAndIndependentOrder(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(state, restored) {
 		t.Fatal("shortcut preferences did not survive reopen", err)
 	}
-	sqliteExec(t, reopened, `DELETE FROM workspaces WHERE id='project'`)
+	sqliteExec(t, reopened, `DELETE FROM worktrees WHERE id='project'`)
 	restored, err = reopened.ReadSidebar()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(restored.Pins, []c.SidebarPin{{Target: another}, {Target: project}}) {
-		t.Fatal("workspace removal removed another kind's shortcut or left stale pin")
+		t.Fatal("worktree removal removed another kind's shortcut or left stale pin")
 	}
-	if err := reopened.PinSidebar(c.SidebarPinInput{Target: workspace, Pinned: true}); err == nil {
-		t.Fatal("pinning a removed workspace succeeded")
+	if err := reopened.PinSidebar(c.SidebarPinInput{Target: worktree, Pinned: true}); err == nil {
+		t.Fatal("pinning a removed worktree succeeded")
 	}
-	if err := reopened.PinSidebar(c.SidebarPinInput{Target: workspace, Pinned: false}); err != nil {
+	if err := reopened.PinSidebar(c.SidebarPinInput{Target: worktree, Pinned: false}); err != nil {
 		t.Fatal("unpin after removal was not idempotent", err)
 	}
 }
@@ -1730,7 +1730,7 @@ func TestSQLiteSidebarPinsPreserveIdentityAndIndependentOrder(t *testing.T) {
 // write cannot wake other windows as though the requested pin had succeeded.
 func TestSQLiteSidebarServicePublishesOnlyReadableCommits(t *testing.T) {
 	storage, _ := sqliteFixture(t)
-	seedSQLiteWorkspaces(t, storage, "workspace")
+	seedSQLiteWorktrees(t, storage, "worktree")
 	bus, _ := NewRuntimeEventBus("sidebar-runtime")
 	defer bus.Close()
 	service := NewSidebarService(storage, bus)
@@ -1744,15 +1744,15 @@ func TestSQLiteSidebarServicePublishesOnlyReadableCommits(t *testing.T) {
 		observations = append(observations, state)
 	})
 	defer dispose()
-	state, err := service.Handle(c.Request{Method: "sidebar.pin", Params: json.RawMessage(`{"target":{"kind":"workspace","id":"workspace"},"pinned":true}`)})
+	state, err := service.Handle(c.Request{Method: "sidebar.pin", Params: json.RawMessage(`{"target":{"kind":"worktree","id":"worktree"},"pinned":true}`)})
 	if err != nil || len(state.Pins) != 1 || len(observations) != 1 || !reflect.DeepEqual(state, observations[0]) {
 		t.Fatalf("notification preceded readable commit: %v %v", state, err)
 	}
-	_, err = service.Handle(c.Request{Method: "sidebar.pin", Params: json.RawMessage(`{"target":{"kind":"workspace","id":"missing"},"pinned":true}`)})
+	_, err = service.Handle(c.Request{Method: "sidebar.pin", Params: json.RawMessage(`{"target":{"kind":"worktree","id":"missing"},"pinned":true}`)})
 	if err == nil {
 		t.Fatal("missing resource pinned")
 	}
-	_, err = service.Handle(c.Request{Method: "sidebar.move", Params: json.RawMessage(`{"region":"pins","target":{"kind":"workspace","id":"workspace"}}`)})
+	_, err = service.Handle(c.Request{Method: "sidebar.move", Params: json.RawMessage(`{"region":"pins","target":{"kind":"worktree","id":"worktree"}}`)})
 	if err == nil {
 		t.Fatal("missing append anchor accepted")
 	}
@@ -1766,10 +1766,10 @@ func TestSQLiteSidebarServicePublishesOnlyReadableCommits(t *testing.T) {
 }
 
 // Project navigation must preserve insertion order and host/worktree identity;
-// a secondary worktree on branch main must not become the primary workspace.
+// a secondary worktree on branch main must not become the primary worktree.
 func TestSQLiteProjectListPreservesHostAndWorktreeOwnership(t *testing.T) {
 	storage, _ := sqliteFixture(t)
-	seedSQLiteWorkspaces(t, storage, "primary", "secondary")
+	seedSQLiteWorktrees(t, storage, "primary", "secondary")
 	binding := c.ProjectHostBinding{ID: "binding", ProjectID: "project", Host: c.ExecutionHost{Kind: "local"}, RootPath: "/project", VCS: "git", State: "ready", PathFlavor: "posix", CreatedAt: "2026-01-01T00:00:00Z", UpdatedAt: "2026-01-01T00:00:00Z"}
 	raw, err := json.Marshal(binding)
 	if err != nil {
@@ -1777,8 +1777,8 @@ func TestSQLiteProjectListPreservesHostAndWorktreeOwnership(t *testing.T) {
 	}
 	sqliteExec(t, storage, `UPDATE project_host_bindings SET snapshot_json=? WHERE id='binding'`, string(raw))
 	sqliteExec(t, storage, `INSERT INTO projects(id,name,root_path,vcs,created_at,updated_at) VALUES ('aaa','Second','/second','none','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')`)
-	sqliteExec(t, storage, `UPDATE workspaces SET is_main_worktree=1,branch='feature',path='/project/z' WHERE id='primary'`)
-	sqliteExec(t, storage, `UPDATE workspaces SET branch='main',path='/project/a',display_name='  Named  ',availability='unavailable' WHERE id='secondary'`)
+	sqliteExec(t, storage, `UPDATE worktrees SET is_main_worktree=1,branch='feature',path='/project/z' WHERE id='primary'`)
+	sqliteExec(t, storage, `UPDATE worktrees SET branch='main',path='/project/a',display_name='  Named  ',availability='unavailable' WHERE id='secondary'`)
 	sqliteExec(t, storage, `INSERT INTO ssh_targets(id,source,config_json,updated_at) VALUES ('server','manual','{}','2026-01-01T00:00:00Z')`)
 	profile := "server"
 	remoteID := "remote-project"
@@ -1799,12 +1799,12 @@ func TestSQLiteProjectListPreservesHostAndWorktreeOwnership(t *testing.T) {
 	if len(projects) != 2 || projects[0].Project.ID != "project" || projects[1].Project.ID != "aaa" {
 		t.Fatal("equal-timestamp projects reordered")
 	}
-	workspaces := projects[0].Workspaces
-	if len(workspaces) != 2 || workspaces[0].ID != "primary" || !workspaces[0].IsMainWorktree || workspaces[1].IsMainWorktree || *workspaces[1].Branch != "main" {
+	worktrees := projects[0].Worktrees
+	if len(worktrees) != 2 || worktrees[0].ID != "primary" || !worktrees[0].IsMainWorktree || worktrees[1].IsMainWorktree || *worktrees[1].Branch != "main" {
 		t.Fatal("branch replaced worktree identity")
 	}
-	if workspaces[1].DisplayName == nil || *workspaces[1].DisplayName == nil || **workspaces[1].DisplayName != "Named" || workspaces[1].Availability != "unavailable" {
-		t.Fatal("workspace label or availability lost")
+	if worktrees[1].DisplayName == nil || *worktrees[1].DisplayName == nil || **worktrees[1].DisplayName != "Named" || worktrees[1].Availability != "unavailable" {
+		t.Fatal("worktree label or availability lost")
 	}
 	bindings := projects[0].HostBindings
 	if bindings == nil || len(*bindings) != 2 || (*bindings)[1].Host.Kind != "ssh" || *(*bindings)[1].Host.ConnectionProfileID != "server" || *(*bindings)[1].RemoteProjectID != "remote-project" || (*bindings)[1].State != "error" {
@@ -1820,10 +1820,10 @@ func TestSQLiteProjectListPreservesHostAndWorktreeOwnership(t *testing.T) {
 }
 
 // Failed profile edits and removal must never corrupt an existing remote
-// workspace's connection identity or silently discard its authentication config.
-func TestSQLiteSSHTargetUpdateAndRemovalPreserveWorkspaceOwnership(t *testing.T) {
+// worktree's connection identity or silently discard its authentication config.
+func TestSQLiteSSHTargetUpdateAndRemovalPreserveWorktreeOwnership(t *testing.T) {
 	storage, _ := sqliteFixture(t)
-	seedSQLiteWorkspaces(t, storage, "main")
+	seedSQLiteWorktrees(t, storage, "main")
 	manager := NewSSHTargetManager(storage)
 	manager.now = func() time.Time { return time.Date(2026, 11, 7, 0, 0, 0, 0, time.UTC) }
 	identity := "/keys/existing"
@@ -1927,15 +1927,15 @@ func TestSQLiteRemoteCursorRecoveryOwnership(t *testing.T) {
 // path is scoped to a binding; another host's identical path remains visible.
 func TestSQLiteRemoteDetachRecoveryOwnership(t *testing.T) {
 	storage, path := sqliteFixture(t)
-	seedSQLiteWorkspaces(t, storage)
+	seedSQLiteWorktrees(t, storage)
 	sqliteExec(t, storage, `INSERT INTO project_host_bindings(id,project_id,host_key,root_path,snapshot_json) VALUES ('other-binding','project','ssh:other','/remote','{}')`)
 	remotePath := `C:\remote\中文\branch`
 	for i := 0; i < 2; i++ {
-		if err := storage.DetachRemoteWorkspace("binding", remotePath); err != nil {
+		if err := storage.DetachRemoteWorktree("binding", remotePath); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if hidden, err := storage.IsRemoteWorkspaceDetached("other-binding", remotePath); err != nil || hidden {
+	if hidden, err := storage.IsRemoteWorktreeDetached("other-binding", remotePath); err != nil || hidden {
 		t.Fatal("hide leaked across binding", err)
 	}
 	if err := storage.Close(); err != nil {
@@ -1946,29 +1946,29 @@ func TestSQLiteRemoteDetachRecoveryOwnership(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = reopened.Close() }()
-	if hidden, err := reopened.IsRemoteWorkspaceDetached("binding", remotePath); err != nil || !hidden {
+	if hidden, err := reopened.IsRemoteWorktreeDetached("binding", remotePath); err != nil || !hidden {
 		t.Fatal("hidden directory resurrected", err)
 	}
-	if err := reopened.RestoreRemoteWorkspace("binding", remotePath); err != nil {
+	if err := reopened.RestoreRemoteWorktree("binding", remotePath); err != nil {
 		t.Fatal(err)
 	}
-	if hidden, err := reopened.IsRemoteWorkspaceDetached("binding", remotePath); err != nil || hidden {
+	if hidden, err := reopened.IsRemoteWorktreeDetached("binding", remotePath); err != nil || hidden {
 		t.Fatal("explicit restore did not clear hide", err)
 	}
-	if err := reopened.DetachRemoteWorkspace("binding", remotePath); err != nil {
+	if err := reopened.DetachRemoteWorktree("binding", remotePath); err != nil {
 		t.Fatal(err)
 	}
 	sqliteExec(t, reopened, `DELETE FROM project_host_bindings WHERE id='binding'`)
-	if hidden, err := reopened.IsRemoteWorkspaceDetached("binding", remotePath); err != nil || hidden {
+	if hidden, err := reopened.IsRemoteWorktreeDetached("binding", remotePath); err != nil || hidden {
 		t.Fatal("deleted binding retained hidden directory", err)
 	}
 }
 
 // Remote ownership remains authoritative while a host is unavailable. Neither
 // metadata edits nor an orphaned/cross-Project binding may redirect work locally.
-func TestSQLiteWorkspaceExecutionOwnership(t *testing.T) {
+func TestSQLiteWorktreeExecutionOwnership(t *testing.T) {
 	storage, _ := sqliteFixture(t)
-	seedSQLiteWorkspaces(t, storage)
+	seedSQLiteWorktrees(t, storage)
 	sqliteExec(t, storage, `DELETE FROM project_host_bindings WHERE id='binding'`)
 	target, err := NewSSHTargetManager(storage).Add(c.SSHTargetFields{Label: "Host", Source: "manual", Host: "test.invalid", Username: "tester", Port: 22})
 	if err != nil {
@@ -1985,13 +1985,13 @@ func TestSQLiteWorkspaceExecutionOwnership(t *testing.T) {
 	if _, err := storage.SaveProjectHostBinding(remote); err != nil {
 		t.Fatal(err)
 	}
-	sqliteExec(t, storage, `INSERT INTO workspaces(id,project_id,binding_id,path,is_main_worktree,availability) VALUES ('remote-workspace','project','remote-binding','/remote',1,'unavailable'),('local-workspace','project','local-binding','/project',1,'available')`)
-	host, err := ResolveWorkspaceHost(storage, "remote-workspace")
+	sqliteExec(t, storage, `INSERT INTO worktrees(id,project_id,binding_id,path,is_main_worktree,availability) VALUES ('remote-worktree','project','remote-binding','/remote',1,'unavailable'),('local-worktree','project','local-binding','/project',1,'available')`)
+	host, err := ResolveWorktreeHost(storage, "remote-worktree")
 	if err != nil || host.Kind != "ssh" || *host.ConnectionProfileID != target.ID {
 		t.Fatal("unavailable host redirected", host, err)
 	}
-	requireSSHCode(t, AssertLocalWorkspace(storage, "remote-workspace"), "REMOTE_EXECUTION_REQUIRED")
-	seedSQLiteThread(t, storage, "remote-workspace", "remote-chat", map[string]any{"draft": "keep remote draft"})
+	requireSSHCode(t, AssertLocalWorktree(storage, "remote-worktree"), "REMOTE_EXECUTION_REQUIRED")
+	seedSQLiteThread(t, storage, "remote-worktree", "remote-chat", map[string]any{"draft": "keep remote draft"})
 	_, err = (&ChatService{storage: storage}).StartTurn(c.ChatSendInput{ThreadID: "remote-chat", CommandID: "cmd", MessageID: "msg", Content: "keep remote draft", CreatedAt: chatNow()})
 	requireSSHCode(t, err, "REMOTE_EXECUTION_REQUIRED")
 	snapshot, err := storage.ReadChatSnapshot("remote-chat", 1, nil)
@@ -1999,22 +1999,22 @@ func TestSQLiteWorkspaceExecutionOwnership(t *testing.T) {
 		t.Fatal("local Runtime consumed a draft owned by the disconnected host", err)
 	}
 	// Reachability does not grant the desktop's Provider registry ownership.
-	sqliteExec(t, storage, `UPDATE workspaces SET availability='available' WHERE id='remote-workspace'`)
+	sqliteExec(t, storage, `UPDATE worktrees SET availability='available' WHERE id='remote-worktree'`)
 	registry, err := NewProviderRegistryState(storage, nil, "en")
 	if err != nil {
 		t.Fatal(err)
 	}
 	chat := &ChatService{storage: storage, registry: registry}
 	instance, model := "codex", "local-model"
-	_, err = chat.CreateTab(c.ChatTabCreateInput{WorkspaceID: "remote-workspace", TabID: "tab", TargetGroupID: "group", ProviderInstanceID: &instance, ModelID: &model})
+	_, err = chat.CreateTab(c.ChatTabCreateInput{WorktreeID: "remote-worktree", TabID: "tab", TargetGroupID: "group", ProviderInstanceID: &instance, ModelID: &model})
 	requireSSHCode(t, err, "REMOTE_EXECUTION_REQUIRED")
 	_, err = chat.UpdateConfiguration(c.ChatThreadConfigurationInput{ThreadID: "remote-chat", ProviderInstanceID: "codex", ModelID: "local-model"})
 	requireSSHCode(t, err, "REMOTE_EXECUTION_REQUIRED")
-	if err := AssertLocalWorkspace(storage, "local-workspace"); err != nil {
+	if err := AssertLocalWorktree(storage, "local-worktree"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := storage.DeleteProjectHostBinding(remote.ID); err == nil {
-		t.Fatal("bound workspace lost its owner")
+		t.Fatal("bound worktree lost its owner")
 	}
 	changed := remote
 	changed.Host = local.Host
@@ -2025,7 +2025,7 @@ func TestSQLiteWorkspaceExecutionOwnership(t *testing.T) {
 	if _, err := storage.SaveProjectHostBinding(changed); err != nil {
 		t.Fatal(err)
 	}
-	binding, err := storage.ResolveWorkspaceBinding("remote-workspace")
+	binding, err := storage.ResolveWorktreeBinding("remote-worktree")
 	if err != nil || binding.RootPath != "/remote-renamed" || binding.Host.Kind != "ssh" {
 		t.Fatal(binding, err)
 	}
@@ -2037,10 +2037,10 @@ func TestSQLiteWorkspaceExecutionOwnership(t *testing.T) {
 	if _, err := storage.SaveProjectHostBinding(foreign); err != nil {
 		t.Fatal(err)
 	}
-	sqliteExec(t, storage, `UPDATE workspaces SET binding_id='foreign-binding' WHERE id='remote-workspace'`)
-	_, err = storage.ResolveWorkspaceBinding("remote-workspace")
-	requireSSHCode(t, err, "WORKSPACE_HOST_UNRESOLVED")
-	requireSSHCode(t, AssertLocalWorkspace(storage, "missing-workspace"), "WORKSPACE_NOT_FOUND")
+	sqliteExec(t, storage, `UPDATE worktrees SET binding_id='foreign-binding' WHERE id='remote-worktree'`)
+	_, err = storage.ResolveWorktreeBinding("remote-worktree")
+	requireSSHCode(t, err, "WORKTREE_HOST_UNRESOLVED")
+	requireSSHCode(t, AssertLocalWorktree(storage, "missing-worktree"), "WORKTREE_NOT_FOUND")
 	if deleted, err := storage.DeleteProjectHostBinding(remote.ID); err != nil || !deleted {
 		t.Fatal("unowned binding could not be removed", err)
 	}
@@ -2052,9 +2052,9 @@ func TestSQLiteWorkspaceExecutionOwnership(t *testing.T) {
 
 // Discovery may return a new ID for an existing checkout. Its durable identity,
 // display name, sessions and other hosts' availability must survive reconciliation.
-func TestSQLiteWorkspaceSyncPreservesOwnersAndDrafts(t *testing.T) {
+func TestSQLiteWorktreeSyncPreservesOwnersAndDrafts(t *testing.T) {
 	storage, _ := sqliteFixture(t)
-	seedSQLiteWorkspaces(t, storage, "original", "missing")
+	seedSQLiteWorktrees(t, storage, "original", "missing")
 	local := c.ProjectHostBinding{ID: "binding", ProjectID: "project", Host: c.ExecutionHost{Kind: "local"}, RootPath: "/project", VCS: "git", State: "ready", PathFlavor: "posix", CreatedAt: "2026-01-01T00:00:00Z", UpdatedAt: "2026-01-01T00:00:00Z"}
 	raw, _ := json.Marshal(local)
 	sqliteExec(t, storage, `UPDATE project_host_bindings SET snapshot_json=? WHERE id='binding'`, string(raw))
@@ -2068,34 +2068,34 @@ func TestSQLiteWorkspaceSyncPreservesOwnersAndDrafts(t *testing.T) {
 	if _, err := storage.SaveProjectHostBinding(remote); err != nil {
 		t.Fatal(err)
 	}
-	sqliteExec(t, storage, `INSERT INTO workspaces(id,project_id,binding_id,path,is_main_worktree,availability) VALUES ('remote-checkout','project','remote','/project/original',0,'available')`)
-	sqliteExec(t, storage, `UPDATE workspaces SET display_name='My checkout' WHERE id='original'`)
+	sqliteExec(t, storage, `INSERT INTO worktrees(id,project_id,binding_id,path,is_main_worktree,availability) VALUES ('remote-checkout','project','remote','/project/original',0,'available')`)
+	sqliteExec(t, storage, `UPDATE worktrees SET display_name='My checkout' WHERE id='original'`)
 	seedSQLiteThread(t, storage, "original", "retained-chat", map[string]any{"messageCount": 2})
 	branch := "feature/new"
-	input := c.Workspace{ID: "rediscovered-id", ProjectID: "project", Path: "/project/original", Branch: &branch, Availability: "available", IsMainWorktree: true}
-	if err := storage.SyncWorkspaces("project", []c.Workspace{input}, nil); err != nil {
+	input := c.Worktree{ID: "rediscovered-id", ProjectID: "project", Path: "/project/original", Branch: &branch, Availability: "available", IsMainWorktree: true}
+	if err := storage.SyncWorktrees("project", []c.Worktree{input}, nil); err != nil {
 		t.Fatal(err)
 	}
-	current, err := storage.GetWorkspace("original")
+	current, err := storage.GetWorktree("original")
 	if err != nil || current == nil || current.Branch == nil || *current.Branch != branch || !current.IsMainWorktree || current.DisplayName == nil || *current.DisplayName == nil || **current.DisplayName != "My checkout" {
 		t.Fatal("checkout metadata or identity lost", current, err)
 	}
-	if created, err := storage.GetWorkspace(input.ID); err != nil || created != nil {
+	if created, err := storage.GetWorktree(input.ID); err != nil || created != nil {
 		t.Fatal("path reconciliation created second owner", created, err)
 	}
-	if sqliteCount(t, storage, `SELECT COUNT(*) FROM chat_threads WHERE workspace_id='original'`) != 1 {
+	if sqliteCount(t, storage, `SELECT COUNT(*) FROM chat_threads WHERE worktree_id='original'`) != 1 {
 		t.Fatal("history lost its owner")
 	}
-	missing, _ := storage.GetWorkspace("missing")
-	other, _ := storage.GetWorkspace("remote-checkout")
+	missing, _ := storage.GetWorktree("missing")
+	other, _ := storage.GetWorktree("remote-checkout")
 	if missing.Availability != "unavailable" || other.Availability != "available" {
 		t.Fatal("sync affected wrong binding")
 	}
-	found, err := storage.FindWorkspaceByPath(input.Path, nil)
+	found, err := storage.FindWorktreeByPath(input.Path, nil)
 	if err != nil || found == nil || found.ID != "original" {
 		t.Fatal(found, err)
 	}
-	found, err = storage.FindWorkspaceByPath(input.Path, &remote.Host)
+	found, err = storage.FindWorktreeByPath(input.Path, &remote.Host)
 	if err != nil || found == nil || found.ID != "remote-checkout" {
 		t.Fatal("same remote path selected local owner", found, err)
 	}
@@ -2107,29 +2107,29 @@ func TestSQLiteWorkspaceSyncPreservesOwnersAndDrafts(t *testing.T) {
 	collision := input
 	collision.ID = "remote-checkout"
 	collision.Path = "/project/collision"
-	if err := storage.SyncWorkspaces("project", []c.Workspace{good, collision}, nil); err == nil {
+	if err := storage.SyncWorktrees("project", []c.Worktree{good, collision}, nil); err == nil {
 		t.Fatal("cross-host primary key collision accepted")
 	}
-	if inserted, err := storage.GetWorkspace(good.ID); err != nil || inserted != nil {
+	if inserted, err := storage.GetWorktree(good.ID); err != nil || inserted != nil {
 		t.Fatal("failed sync left partial insert")
 	}
-	current, _ = storage.GetWorkspace("original")
+	current, _ = storage.GetWorktree("original")
 	if current.Availability != "available" {
 		t.Fatal("failed sync changed availability")
 	}
 	foreign := input
 	foreign.BindingID = &remote.ID
-	requireSSHCode(t, storage.SyncWorkspaces("project", []c.Workspace{foreign}, nil), "WORKSPACE_HOST_MISMATCH")
+	requireSSHCode(t, storage.SyncWorktrees("project", []c.Worktree{foreign}, nil), "WORKTREE_HOST_MISMATCH")
 }
 
 // A remote projection preserves desktop-owned labels/icons, filters user-hidden
 // paths, and updates repository facts only from the first host of a remote-only
-// Project. Metadata and Workspace writes must roll back together on failure.
+// Project. Metadata and Worktree writes must roll back together on failure.
 func TestSQLiteRemoteProjectProjectionOwnership(t *testing.T) {
 	for _, mode := range []string{"first-remote", "secondary-remote", "with-local"} {
 		t.Run(mode, func(t *testing.T) {
 			storage, _ := sqliteFixture(t)
-			seedSQLiteWorkspaces(t, storage)
+			seedSQLiteWorktrees(t, storage)
 			sqliteExec(t, storage, `DELETE FROM project_host_bindings WHERE id='binding'`)
 			base := c.ProjectHostBinding{ID: "local", ProjectID: "project", Host: c.ExecutionHost{Kind: "local"}, RootPath: "/project", VCS: "git", State: "ready", PathFlavor: "posix", CreatedAt: "2026-01-01T00:00:00Z", UpdatedAt: "2026-01-01T00:00:00Z"}
 			if mode == "with-local" {
@@ -2159,7 +2159,7 @@ func TestSQLiteRemoteProjectProjectionOwnership(t *testing.T) {
 			if _, err := storage.SaveProjectHostBinding(binding); err != nil {
 				t.Fatal(err)
 			}
-			if err := storage.DetachRemoteWorkspace(binding.ID, "/remote/hidden"); err != nil {
+			if err := storage.DetachRemoteWorktree(binding.ID, "/remote/hidden"); err != nil {
 				t.Fatal(err)
 			}
 			original, err := storage.GetProject("project")
@@ -2171,7 +2171,7 @@ func TestSQLiteRemoteProjectProjectionOwnership(t *testing.T) {
 			remoteProject.Name = "Host supplied name"
 			remoteProject.RootPath = "/remote"
 			remoteProject.UpdatedAt = "2026-02-01T00:00:00Z"
-			remote := c.ProjectWithWorkspaces{Project: remoteProject, Workspaces: []c.Workspace{{ID: "remote-main", ProjectID: "remote-project", Path: "/remote", Availability: "available", IsMainWorktree: true}, {ID: "hidden-id", ProjectID: "remote-project", Path: "/remote/hidden", Availability: "available"}}}
+			remote := c.ProjectWithWorktrees{Project: remoteProject, Worktrees: []c.Worktree{{ID: "remote-main", ProjectID: "remote-project", Path: "/remote", Availability: "available", IsMainWorktree: true}, {ID: "hidden-id", ProjectID: "remote-project", Path: "/remote/hidden", Availability: "available"}}}
 			mirrored, err := storage.MirrorRemoteProjectProjection(binding, remote)
 			if err != nil {
 				t.Fatal(err)
@@ -2186,8 +2186,8 @@ func TestSQLiteRemoteProjectProjectionOwnership(t *testing.T) {
 			if mirrored.Project.RootPath != expectedRoot {
 				t.Fatal("wrong binding changed Project repository facts")
 			}
-			if len(mirrored.Workspaces) != 1 || mirrored.Workspaces[0].ID != "remote-main" || mirrored.Workspaces[0].ProjectID != "project" || *mirrored.Workspaces[0].BindingID != binding.ID {
-				t.Fatal("hidden path restored or mirror ownership changed", mirrored.Workspaces)
+			if len(mirrored.Worktrees) != 1 || mirrored.Worktrees[0].ID != "remote-main" || mirrored.Worktrees[0].ProjectID != "project" || *mirrored.Worktrees[0].BindingID != binding.ID {
+				t.Fatal("hidden path restored or mirror ownership changed", mirrored.Worktrees)
 			}
 			current, err := storage.GetProjectHostBinding(binding.ID)
 			if err != nil || current.RootPath != "/remote" {
@@ -2196,12 +2196,12 @@ func TestSQLiteRemoteProjectProjectionOwnership(t *testing.T) {
 			// The first row succeeds, then the same ID at a different path conflicts.
 			broken := remote
 			broken.Project.RootPath = "/must-rollback"
-			broken.Workspaces = append([]c.Workspace{}, remote.Workspaces[:1]...)
-			broken.Workspaces[0].ID = "partial-insert"
-			broken.Workspaces[0].Path = "/partial"
-			collision := remote.Workspaces[0]
+			broken.Worktrees = append([]c.Worktree{}, remote.Worktrees[:1]...)
+			broken.Worktrees[0].ID = "partial-insert"
+			broken.Worktrees[0].Path = "/partial"
+			collision := remote.Worktrees[0]
 			collision.Path = "/different-path"
-			broken.Workspaces = append(broken.Workspaces, collision)
+			broken.Worktrees = append(broken.Worktrees, collision)
 			if _, err := storage.MirrorRemoteProjectProjection(*current, broken); err == nil {
 				t.Fatal("invalid projection succeeded")
 			}
@@ -2213,10 +2213,10 @@ func TestSQLiteRemoteProjectProjectionOwnership(t *testing.T) {
 			if err != nil || project.RootPath != expectedRoot {
 				t.Fatal("Project metadata was not rolled back", err)
 			}
-			if partial, err := storage.GetWorkspace("partial-insert"); err != nil || partial != nil {
+			if partial, err := storage.GetWorktree("partial-insert"); err != nil || partial != nil {
 				t.Fatal("partial projection survived failure", err)
 			}
-			saved, err := storage.GetWorkspace("remote-main")
+			saved, err := storage.GetWorktree("remote-main")
 			if err != nil || saved.Availability != "available" {
 				t.Fatal("failed projection changed availability", err)
 			}
@@ -2732,8 +2732,8 @@ func TestSQLiteProviderAccountRecoveryAndIsolation(t *testing.T) {
 }
 
 // Confirmation must not register a directory, and reopening a project must not
-// orphan its workspace sessions or replace user-assigned presentation metadata.
-func TestProjectAddConfirmationAndDurableWorkspaceOwnership(t *testing.T) {
+// orphan its worktree sessions or replace user-assigned presentation metadata.
+func TestProjectAddConfirmationAndDurableWorktreeOwnership(t *testing.T) {
 	root := t.TempDir()
 	directory := filepath.Join(root, "project")
 	if err := os.Mkdir(directory, 0700); err != nil {
@@ -2757,11 +2757,11 @@ func TestProjectAddConfirmationAndDurableWorkspaceOwnership(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	projectID, workspaceID := result.Project.Project.ID, result.Project.Workspaces[0].ID
-	// Editing presentation must preserve workspace ownership and recovery data.
+	projectID, worktreeID := result.Project.Project.ID, result.Project.Worktrees[0].ID
+	// Editing presentation must preserve worktree ownership and recovery data.
 	icon := c.ProjectIconPreference{Kind: "icon", Name: "code", Color: "blue"}
 	updated, err := storage.UpdateProjectPresentation(c.ProjectUpdateInput{ProjectID: projectID, Name: "  My project  ", IconPreference: &icon})
-	if err != nil || updated.Project.Name != "My project" || updated.Project.IconPreference != icon || updated.Workspaces[0].ID != workspaceID {
+	if err != nil || updated.Project.Name != "My project" || updated.Project.IconPreference != icon || updated.Worktrees[0].ID != worktreeID {
 		t.Fatal("presentation update changed project ownership", err)
 	}
 	if _, err := storage.UpdateProjectPresentation(c.ProjectUpdateInput{ProjectID: projectID, Name: "   "}); err == nil {
@@ -2770,15 +2770,15 @@ func TestProjectAddConfirmationAndDurableWorkspaceOwnership(t *testing.T) {
 	if _, err := storage.UpdateProjectPresentation(c.ProjectUpdateInput{ProjectID: projectID, Name: "My project"}); err != nil {
 		t.Fatal(err)
 	}
-	sqliteExec(t, storage, "UPDATE workspaces SET display_name='My workspace' WHERE id=?", workspaceID)
-	if err := storage.SaveWorkspaceSessions([]*c.WorkspaceSession{sessionDraft(t, workspaceID, "unsaved work")}); err != nil {
+	sqliteExec(t, storage, "UPDATE worktrees SET display_name='My worktree' WHERE id=?", worktreeID)
+	if err := storage.SaveWorktreeSessions([]*c.WorktreeSession{sessionDraft(t, worktreeID, "unsaved work")}); err != nil {
 		t.Fatal(err)
 	}
 	result, err = adder.Add(context.Background(), c.ProjectAddInput{Path: directory, Mode: "folder"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Project.Project.ID != projectID || result.Project.Project.Name != "My project" || result.Project.Workspaces[0].ID != workspaceID {
+	if result.Project.Project.ID != projectID || result.Project.Project.Name != "My project" || result.Project.Worktrees[0].ID != worktreeID {
 		t.Fatal("duplicate add changed durable identity")
 	}
 	if err := storage.Close(); err != nil {
@@ -2796,12 +2796,12 @@ func TestProjectAddConfirmationAndDurableWorkspaceOwnership(t *testing.T) {
 	if projects[0].Project.IconPreference != icon {
 		t.Fatal("name-only update or restart lost selected icon")
 	}
-	w := projects[0].Workspaces[0]
-	if w.DisplayName == nil || *w.DisplayName == nil || **w.DisplayName != "My workspace" {
-		t.Fatal("duplicate add overwrote workspace presentation")
+	w := projects[0].Worktrees[0]
+	if w.DisplayName == nil || *w.DisplayName == nil || **w.DisplayName != "My worktree" {
+		t.Fatal("duplicate add overwrote worktree presentation")
 	}
 	var draft string
-	if err := storage.conn.QueryRowContext(context.Background(), "SELECT json_extract(snapshot_json,'$.tabs[0].dirtyDraftContent') FROM workspace_sessions WHERE workspace_id=?", workspaceID).Scan(&draft); err != nil || draft != "unsaved work" {
+	if err := storage.conn.QueryRowContext(context.Background(), "SELECT json_extract(snapshot_json,'$.tabs[0].dirtyDraftContent') FROM worktree_sessions WHERE worktree_id=?", worktreeID).Scan(&draft); err != nil || draft != "unsaved work" {
 		t.Fatal("duplicate add lost recovery", err)
 	}
 	adder = NewProjectAdder(storage, root, filepath.Join(root, "managed"), nil)
@@ -2811,7 +2811,7 @@ func TestProjectAddConfirmationAndDurableWorkspaceOwnership(t *testing.T) {
 }
 
 // Initializing Git must create a real repository and retain the same durable
-// workspace when subsequently opened from a child directory.
+// worktree when subsequently opened from a child directory.
 func TestProjectInitializeAndGitSubdirectoryRetainIdentity(t *testing.T) {
 	root := t.TempDir()
 	directory := filepath.Join(root, "repository")
@@ -2828,8 +2828,8 @@ func TestProjectInitializeAndGitSubdirectoryRetainIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if initialized.Status != "added" || initialized.Project.Project.VCS != "git" || len(initialized.Project.Workspaces) != 1 {
-		t.Fatal("Git initialization did not produce an actual workspace")
+	if initialized.Status != "added" || initialized.Project.Project.VCS != "git" || len(initialized.Project.Worktrees) != 1 {
+		t.Fatal("Git initialization did not produce an actual worktree")
 	}
 	if _, err := os.Stat(filepath.Join(directory, ".git")); err != nil {
 		t.Fatal("Git repository was only represented in metadata", err)
@@ -2842,8 +2842,8 @@ func TestProjectInitializeAndGitSubdirectoryRetainIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if reopened.Project.Project.ID != initialized.Project.Project.ID || reopened.Project.Workspaces[0].ID != initialized.Project.Workspaces[0].ID {
-		t.Fatal("opening a Git subdirectory orphaned the original workspace")
+	if reopened.Project.Project.ID != initialized.Project.Project.ID || reopened.Project.Worktrees[0].ID != initialized.Project.Worktrees[0].ID {
+		t.Fatal("opening a Git subdirectory orphaned the original worktree")
 	}
 }
 
@@ -2851,7 +2851,7 @@ func TestProjectInitializeAndGitSubdirectoryRetainIdentity(t *testing.T) {
 // must not partially persist a command that could later run in the wrong cwd.
 func TestSQLiteScriptSelectionIsAtomicAndIdempotent(t *testing.T) {
 	storage, path := sqliteFixture(t)
-	seedSQLiteWorkspaces(t, storage, "workspace")
+	seedSQLiteWorktrees(t, storage, "worktree")
 	input := c.ScriptCreateManyInput{ProjectID: "project", Items: []c.ScriptCreateInput{
 		{Name: "Build", Command: "  printf 'kept literal'  ", WorkingDirectory: `packages\app`},
 		{Name: "Same command", Command: "  printf 'kept literal'", WorkingDirectory: "packages/app"},
@@ -2900,9 +2900,9 @@ func TestSQLiteProjectRemovalPreservesCheckout(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = storage.Close() }()
-	seedSQLiteWorkspaces(t, storage, "remove-workspace", "keep-workspace")
+	seedSQLiteWorktrees(t, storage, "remove-worktree", "keep-worktree")
 	var projectID string
-	if err := storage.conn.QueryRowContext(context.Background(), "SELECT project_id FROM workspaces WHERE id='remove-workspace'").Scan(&projectID); err != nil {
+	if err := storage.conn.QueryRowContext(context.Background(), "SELECT project_id FROM worktrees WHERE id='remove-worktree'").Scan(&projectID); err != nil {
 		t.Fatal(err)
 	}
 	// The seed shares a Project; add an unrelated owner explicitly before removing it.
@@ -2919,8 +2919,8 @@ func TestSQLiteProjectRemovalPreservesCheckout(t *testing.T) {
 	if sqliteCount(t, storage, "SELECT count(*) FROM projects WHERE id='unrelated'") != 1 {
 		t.Fatal("removed another Project")
 	}
-	if sqliteCount(t, storage, "SELECT count(*) FROM workspaces WHERE project_id=?", projectID) != 0 {
-		t.Fatal("orphan Workspace metadata retained")
+	if sqliteCount(t, storage, "SELECT count(*) FROM worktrees WHERE project_id=?", projectID) != 0 {
+		t.Fatal("orphan Worktree metadata retained")
 	}
 }
 
@@ -2939,7 +2939,7 @@ func (o *removalScenarioOwners) RemoteBlockers(context.Context, c.ProjectHostBin
 func (o *removalScenarioOwners) Unbind(context.Context, c.ProjectHostBinding) error {
 	return errors.New("unexpected remote operation")
 }
-func (o *removalScenarioOwners) CloseWorkspaceFiles(_ context.Context, ids []string) error {
+func (o *removalScenarioOwners) CloseWorktreeFiles(_ context.Context, ids []string) error {
 	o.closed = append([]string{}, ids...)
 	return nil
 }
@@ -2957,7 +2957,7 @@ func TestProjectRemovalRechecksOwnershipAndRetiresSnapshots(t *testing.T) {
 		t.Fatal(err)
 	}
 	project := added.Project.Project.ID
-	workspace := added.Project.Workspaces[0].ID
+	worktree := added.Project.Worktrees[0].ID
 	snapshots, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
 	if err != nil {
 		t.Fatal(err)
@@ -2977,7 +2977,7 @@ func TestProjectRemovalRechecksOwnershipAndRetiresSnapshots(t *testing.T) {
 		t.Fatal("inspection bypassed a newly running Agent")
 	}
 	owners.blockers = nil
-	if _, err := snapshots.UpdateWorkspace(sessionDraft(t, workspace, "recover this draft")); err != nil {
+	if _, err := snapshots.UpdateWorktree(sessionDraft(t, worktree, "recover this draft")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := removal.Handle(context.Background(), request); err == nil {
@@ -2986,68 +2986,68 @@ func TestProjectRemovalRechecksOwnershipAndRetiresSnapshots(t *testing.T) {
 	if existing, err := storage.GetProject(project); err != nil || existing == nil {
 		t.Fatal("blocked removal deleted metadata")
 	}
-	clean, err := core.CreateWorkspaceSession(workspace)
+	clean, err := core.CreateWorktreeSession(worktree)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := snapshots.UpdateWorkspace(clean); err != nil {
+	if _, err := snapshots.UpdateWorktree(clean); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := removal.Handle(context.Background(), request); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Contains(owners.closed, workspace) || !slices.Contains(owners.forgotten, workspace) {
-		t.Fatal("removed Workspace retained live resource/navigation ownership")
+	if !slices.Contains(owners.closed, worktree) || !slices.Contains(owners.forgotten, worktree) {
+		t.Fatal("removed Worktree retained live resource/navigation ownership")
 	}
 	if err := snapshots.Flush(); err != nil {
 		t.Fatal(err)
 	}
-	if sqliteCount(t, storage, "SELECT count(*) FROM workspace_sessions WHERE workspace_id=?", workspace) != 0 {
-		t.Fatal("queued snapshot resurrected deleted Workspace")
+	if sqliteCount(t, storage, "SELECT count(*) FROM worktree_sessions WHERE worktree_id=?", worktree) != 0 {
+		t.Fatal("queued snapshot resurrected deleted Worktree")
 	}
 }
 
 // Runtime's real ledger must retain execution and file ownership until the
 // confirmed exit/close path; a failed close must remain retryable.
-func TestWorkspaceResourcesRetainsLiveOwnership(t *testing.T) {
-	resources := NewWorkspaceResources()
-	release := resources.RegisterExecution("workspace", "pty", "terminal")
-	resources.SetAgentActivity("workspace", "thread", "waiting-input")
-	blockers, err := resources.Blockers(context.Background(), []string{"workspace"})
+func TestWorktreeResourcesRetainsLiveOwnership(t *testing.T) {
+	resources := NewWorktreeResources()
+	release := resources.RegisterExecution("worktree", "pty", "terminal")
+	resources.SetAgentActivity("worktree", "thread", "waiting-input")
+	blockers, err := resources.Blockers(context.Background(), []string{"worktree"})
 	if err != nil || !slices.Contains(blockers, "running-terminal") || !slices.Contains(blockers, "running-agent") {
 		t.Fatalf("live owners omitted: %v %v", blockers, err)
 	}
 	release()
 	release()
-	resources.SetAgentActivity("workspace", "thread", "idle")
-	blockers, err = resources.Blockers(context.Background(), []string{"workspace"})
+	resources.SetAgentActivity("worktree", "thread", "idle")
+	blockers, err = resources.Blockers(context.Background(), []string{"worktree"})
 	if err != nil || len(blockers) != 0 {
 		t.Fatalf("confirmed termination remained blocked: %v %v", blockers, err)
 	}
 	fail := true
 	closed := false
-	resources.RegisterFile("workspace", "preview", func(context.Context) error {
+	resources.RegisterFile("worktree", "preview", func(context.Context) error {
 		if fail {
 			return errors.New("close failed")
 		}
 		closed = true
 		return nil
 	})
-	if err := resources.CloseWorkspaceFiles(context.Background(), []string{"workspace"}); err == nil {
+	if err := resources.CloseWorktreeFiles(context.Background(), []string{"worktree"}); err == nil {
 		t.Fatal("failed close reported success")
 	}
 	fail = false
-	if err := resources.CloseWorkspaceFiles(context.Background(), []string{"workspace"}); err != nil || !closed {
+	if err := resources.CloseWorktreeFiles(context.Background(), []string{"worktree"}); err != nil || !closed {
 		t.Fatal("failed file owner was lost before retry")
 	}
-	resources.ForgetNavigation([]string{"workspace"})
+	resources.ForgetNavigation([]string{"worktree"})
 	if _, err := resources.RemoteBlockers(context.Background(), c.ProjectHostBinding{}); err == nil {
 		t.Fatal("unattached SSH owner treated as safe to remove")
 	}
 }
 
-// A failed SSH bind must not leave a binding or partial Workspace projection;
-// remote IDs must never steal a locally owned Workspace.
+// A failed SSH bind must not leave a binding or partial Worktree projection;
+// remote IDs must never steal a locally owned Worktree.
 func TestSQLiteRemoteBindingCommitsOwnershipAtomically(t *testing.T) {
 	storage, _ := sqliteFixture(t)
 	root := t.TempDir()
@@ -3065,50 +3065,50 @@ func TestSQLiteRemoteBindingCommitsOwnershipAtomically(t *testing.T) {
 	remoteProject.VCS = "git"
 	now := "2026-11-08T00:00:00Z"
 	binding := c.ProjectHostBinding{ID: "new-binding", ProjectID: added.Project.Project.ID, Host: c.ExecutionHost{Kind: "ssh", ConnectionProfileID: &target.ID}, RootPath: "/remote", VCS: "git", State: "ready", PathFlavor: "posix", RemoteProjectID: &remoteProject.ID, CreatedAt: now, UpdatedAt: now}
-	remote := c.ProjectWithWorkspaces{Project: remoteProject, Workspaces: []c.Workspace{{ID: "remote-main", ProjectID: remoteProject.ID, Path: "/remote", IsMainWorktree: true, Availability: "available"}, {ID: "broken", ProjectID: remoteProject.ID, Path: "/remote/other", Availability: "invalid"}}}
+	remote := c.ProjectWithWorktrees{Project: remoteProject, Worktrees: []c.Worktree{{ID: "remote-main", ProjectID: remoteProject.ID, Path: "/remote", IsMainWorktree: true, Availability: "available"}, {ID: "broken", ProjectID: remoteProject.ID, Path: "/remote/other", Availability: "invalid"}}}
 	if _, err := storage.BindRemoteProjectProjection(binding, remote); err == nil {
 		t.Fatal("invalid projection bound")
 	}
 	if stored, err := storage.GetProjectHostBinding(binding.ID); err != nil || stored != nil {
 		t.Fatal("failed projection retained binding", stored, err)
 	}
-	if workspace, err := storage.GetWorkspace("remote-main"); err != nil || workspace != nil {
-		t.Fatal("failed projection retained Workspace", workspace, err)
+	if worktree, err := storage.GetWorktree("remote-main"); err != nil || worktree != nil {
+		t.Fatal("failed projection retained Worktree", worktree, err)
 	}
-	remote.Workspaces = remote.Workspaces[:1]
-	remote.Workspaces[0].ID = added.Project.Workspaces[0].ID
+	remote.Worktrees = remote.Worktrees[:1]
+	remote.Worktrees[0].ID = added.Project.Worktrees[0].ID
 	if _, err := storage.BindRemoteProjectProjection(binding, remote); err == nil {
-		t.Fatal("remote binding stole local Workspace identity")
+		t.Fatal("remote binding stole local Worktree identity")
 	}
-	local, err := storage.GetWorkspace(added.Project.Workspaces[0].ID)
-	if err != nil || local == nil || local.Path != "" && local.Path != added.Project.Workspaces[0].Path {
-		t.Fatal("local Workspace changed")
+	local, err := storage.GetWorktree(added.Project.Worktrees[0].ID)
+	if err != nil || local == nil || local.Path != "" && local.Path != added.Project.Worktrees[0].Path {
+		t.Fatal("local Worktree changed")
 	}
-	remote.Workspaces[0].ID = "remote-main"
+	remote.Worktrees[0].ID = "remote-main"
 	result, err := storage.BindRemoteProjectProjection(binding, remote)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(result.Workspaces) != 2 {
-		t.Fatal("binding replaced the local Workspace")
+	if len(result.Worktrees) != 2 {
+		t.Fatal("binding replaced the local Worktree")
 	}
-	mirrored, err := storage.GetWorkspace("remote-main")
+	mirrored, err := storage.GetWorktree("remote-main")
 	if err != nil || mirrored == nil || mirrored.ProjectID != binding.ProjectID || mirrored.BindingID == nil || *mirrored.BindingID != binding.ID {
-		t.Fatal("remote Workspace lost desktop owner", mirrored, err)
+		t.Fatal("remote Worktree lost desktop owner", mirrored, err)
 	}
 
-	if err := storage.DetachProjectHostProjection(*added.Project.Workspaces[0].BindingID); err == nil {
+	if err := storage.DetachProjectHostProjection(*added.Project.Worktrees[0].BindingID); err == nil {
 		t.Fatal("unbind admitted local binding")
 	}
 	if err := storage.DetachProjectHostProjection(binding.ID); err != nil {
 		t.Fatal(err)
 	}
-	if workspace, err := storage.GetWorkspace("remote-main"); err != nil || workspace != nil {
-		t.Fatal("unbound remote Workspace retained", workspace, err)
+	if worktree, err := storage.GetWorktree("remote-main"); err != nil || worktree != nil {
+		t.Fatal("unbound remote Worktree retained", worktree, err)
 	}
-	local, err = storage.GetWorkspace(added.Project.Workspaces[0].ID)
+	local, err = storage.GetWorktree(added.Project.Worktrees[0].ID)
 	if err != nil || local == nil {
-		t.Fatal("unbind deleted the local Workspace", err)
+		t.Fatal("unbind deleted the local Worktree", err)
 	}
 	if project, err := storage.GetProject(binding.ProjectID); err != nil || project == nil {
 		t.Fatal("unbind deleted the logical Project", err)
@@ -3116,7 +3116,7 @@ func TestSQLiteRemoteBindingCommitsOwnershipAtomically(t *testing.T) {
 }
 
 // Remote clone must use the selected parent without overwriting user files;
-// later synchronization must preserve Project/Workspace identity and user labels.
+// later synchronization must preserve Project/Worktree identity and user labels.
 func TestProjectCloneAndSyncPreserveCheckoutOwnership(t *testing.T) {
 	storage, _ := sqliteFixture(t)
 	origin := filepath.Join(t.TempDir(), "origin.git")
@@ -3135,7 +3135,7 @@ func TestProjectCloneAndSyncPreserveCheckoutOwnership(t *testing.T) {
 	if len(progress) < 2 || progress[0] != "preparing" || progress[len(progress)-1] != "finalizing" {
 		t.Fatal("clone completed without its progress lifecycle", progress)
 	}
-	if len(cloned.Workspaces) != 1 || cloned.Project.RootPath != canonicalProjectPath(filepath.Join(parent, "origin")) {
+	if len(cloned.Worktrees) != 1 || cloned.Project.RootPath != canonicalProjectPath(filepath.Join(parent, "origin")) {
 		t.Fatal("clone used the wrong checkout owner", cloned)
 	}
 	label := "user project label"
@@ -3146,7 +3146,7 @@ func TestProjectCloneAndSyncPreserveCheckoutOwnership(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if synced.Project.ID != cloned.Project.ID || synced.Project.Name != label || synced.Workspaces[0].ID != cloned.Workspaces[0].ID {
+	if synced.Project.ID != cloned.Project.ID || synced.Project.Name != label || synced.Worktrees[0].ID != cloned.Worktrees[0].ID {
 		t.Fatal("sync replaced user identity or presentation")
 	}
 	marker := filepath.Join(parent, "origin", "must-keep.txt")
@@ -3165,22 +3165,22 @@ func TestProjectCloneAndSyncPreserveCheckoutOwnership(t *testing.T) {
 		t.Fatal(err)
 	}
 	missing, err := adder.RefreshLocal(t.Context(), cloned.Project.ID)
-	if err != nil || len(missing.Workspaces) != 1 || missing.Workspaces[0].ID != cloned.Workspaces[0].ID || missing.Workspaces[0].Availability != "unavailable" {
-		t.Fatal("missing checkout erased its persistent Workspace", missing, err)
+	if err != nil || len(missing.Worktrees) != 1 || missing.Worktrees[0].ID != cloned.Worktrees[0].ID || missing.Worktrees[0].Availability != "unavailable" {
+		t.Fatal("missing checkout erased its persistent Worktree", missing, err)
 	}
 	if err := os.Rename(relocated, original); err != nil {
 		t.Fatal(err)
 	}
 	restored, err := adder.RefreshLocal(t.Context(), cloned.Project.ID)
-	if err != nil || len(restored.Workspaces) != 1 || restored.Workspaces[0].ID != cloned.Workspaces[0].ID || restored.Workspaces[0].Availability != "available" {
-		t.Fatal("returning checkout did not restore its Workspace", restored, err)
+	if err != nil || len(restored.Worktrees) != 1 || restored.Worktrees[0].ID != cloned.Worktrees[0].ID || restored.Worktrees[0].Availability != "available" {
+		t.Fatal("returning checkout did not restore its Worktree", restored, err)
 	}
 
 }
 
 // SSH unbinding must inspect the actual host checkout and retain dirty drafts
 // and active execution blockers even when filesystem-only blockers are ignored.
-func TestWorkspaceRemovalInspectionPreservesHostSafety(t *testing.T) {
+func TestWorktreeRemovalInspectionPreservesHostSafety(t *testing.T) {
 	storage, _ := sqliteFixture(t)
 	root := t.TempDir()
 	git := func(args ...string) {
@@ -3207,23 +3207,23 @@ func TestWorkspaceRemovalInspectionPreservesHostSafety(t *testing.T) {
 		t.Fatal(err)
 	}
 	var id string
-	for _, w := range synced.Workspaces {
+	for _, w := range synced.Worktrees {
 		if !w.IsMainWorktree {
 			id = w.ID
 		}
 	}
 	if id == "" {
-		t.Fatal("linked Workspace missing")
+		t.Fatal("linked Worktree missing")
 	}
 	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = sessions.Close() }()
-	resources := NewWorkspaceResources()
-	inspect := func() *c.WorkspaceRemoveInspection {
+	resources := NewWorktreeResources()
+	inspect := func() *c.WorktreeRemoveInspection {
 		t.Helper()
-		value, err := adder.InspectWorkspaceRemoval(context.Background(), id, sessions, resources)
+		value, err := adder.InspectWorktreeRemoval(context.Background(), id, sessions, resources)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -3233,14 +3233,14 @@ func TestWorkspaceRemovalInspectionPreservesHostSafety(t *testing.T) {
 		t.Fatal("clean merged checkout misrepresented", value)
 	}
 	// An external branch switch after confirmation must not let a stale
-	// Workspace snapshot remove either checkout or branch.
+	// Worktree snapshot remove either checkout or branch.
 	expected := inspect().Branch
 	git("-C", linked, "switch", "-c", "new-feature")
 	if value := inspect(); value.Branch == nil || *value.Branch != "new-feature" {
 		t.Fatal("inspection used the stored branch after a real switch", value)
 	}
-	if _, err := adder.RemoveWorkspace(t.Context(), c.WorkspaceRemoveInput{
-		WorkspaceID: id, DeleteWorktree: true, DeleteBranch: true, ExpectedBranch: expected,
+	if _, err := adder.RemoveWorktree(t.Context(), c.WorktreeRemoveInput{
+		WorktreeID: id, DeleteWorktree: true, DeleteBranch: true, ExpectedBranch: expected,
 	}, sessions, resources); err == nil {
 		t.Fatal("removal accepted an obsolete branch confirmation")
 	}
@@ -3257,7 +3257,7 @@ func TestWorkspaceRemovalInspectionPreservesHostSafety(t *testing.T) {
 	git("-C", linked, "-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-m", "unmerged")
 	release := resources.RegisterExecution(id, "terminal", "terminal")
 	defer release()
-	if _, err := sessions.UpdateWorkspace(sessionDraft(t, id, "unsaved")); err != nil {
+	if _, err := sessions.UpdateWorktree(sessionDraft(t, id, "unsaved")); err != nil {
 		t.Fatal(err)
 	}
 	value := inspect()
@@ -3268,11 +3268,11 @@ func TestWorkspaceRemovalInspectionPreservesHostSafety(t *testing.T) {
 		t.Fatal("inspection modified checkout", err)
 	}
 	release()
-	clean, err := core.CreateWorkspaceSession(id)
+	clean, err := core.CreateWorktreeSession(id)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := sessions.UpdateWorkspace(clean); err != nil {
+	if _, err := sessions.UpdateWorktree(clean); err != nil {
 		t.Fatal(err)
 	}
 	current := inspect().Branch
@@ -3282,14 +3282,14 @@ func TestWorkspaceRemovalInspectionPreservesHostSafety(t *testing.T) {
 		return nil
 	})
 	git("-C", root, "worktree", "lock", linked)
-	if _, err := adder.RemoveWorkspace(t.Context(), c.WorkspaceRemoveInput{
-		WorkspaceID: id, DeleteWorktree: true, DeleteBranch: true, ExpectedBranch: current,
+	if _, err := adder.RemoveWorktree(t.Context(), c.WorktreeRemoveInput{
+		WorktreeID: id, DeleteWorktree: true, DeleteBranch: true, ExpectedBranch: current,
 	}, sessions, resources); err == nil || resourceClosed {
 		t.Fatalf("rejected worktree removal released a live file resource: %v", err)
 	}
 	git("-C", root, "worktree", "unlock", linked)
-	removed, err := adder.RemoveWorkspace(t.Context(), c.WorkspaceRemoveInput{
-		WorkspaceID: id, DeleteWorktree: true, DeleteBranch: true, ExpectedBranch: current,
+	removed, err := adder.RemoveWorktree(t.Context(), c.WorktreeRemoveInput{
+		WorktreeID: id, DeleteWorktree: true, DeleteBranch: true, ExpectedBranch: current,
 	}, sessions, resources)
 	if err != nil || removed.DeletedBranch == nil || *removed.DeletedBranch != "new-feature" {
 		t.Fatal("the confirmed worktree and branch were not removed", removed, err)
@@ -3310,7 +3310,7 @@ func TestWorkspaceRemovalInspectionPreservesHostSafety(t *testing.T) {
 		t.Fatal(err)
 	}
 	var sharedID string
-	for _, w := range resynced.Workspaces {
+	for _, w := range resynced.Worktrees {
 		if w.Path == canonicalProjectPath(shared) {
 			sharedID = w.ID
 		}
@@ -3319,8 +3319,8 @@ func TestWorkspaceRemovalInspectionPreservesHostSafety(t *testing.T) {
 		t.Fatal("shared branch fixture was not registered")
 	}
 	branch := "feature"
-	preserved, err := adder.RemoveWorkspace(t.Context(), c.WorkspaceRemoveInput{
-		WorkspaceID: sharedID, DeleteWorktree: true, DeleteBranch: true, ExpectedBranch: &branch,
+	preserved, err := adder.RemoveWorktree(t.Context(), c.WorktreeRemoveInput{
+		WorktreeID: sharedID, DeleteWorktree: true, DeleteBranch: true, ExpectedBranch: &branch,
 	}, sessions, resources)
 	if err != nil || preserved.PreservedBranch == nil || preserved.PreservedBranch.BranchName != branch {
 		t.Fatal("removal failed to report the branch still used by another worktree", preserved, err)
@@ -3334,7 +3334,7 @@ func TestWorkspaceRemovalInspectionPreservesHostSafety(t *testing.T) {
 // Turn's execution choices, change its Provider/account owner or erase a draft.
 func TestChatConfigurationPreservesTurnAndDraftOwnership(t *testing.T) {
 	storage, _ := sqliteFixture(t)
-	seedSQLiteWorkspaces(t, storage, "configuration-workspace")
+	seedSQLiteWorktrees(t, storage, "configuration-worktree")
 	config := c.ProviderInstanceConfig{InstanceID: "codex", Kind: "codex", DisplayName: "Codex", Enabled: true, BinaryPath: "codex", LaunchArgs: []string{}, EnvironmentVariables: json.RawMessage(`{}`)}
 	if err := storage.InsertProviderIfMissing(config); err != nil {
 		t.Fatal(err)
@@ -3366,13 +3366,13 @@ func TestChatConfigurationPreservesTurnAndDraftOwnership(t *testing.T) {
 	defer func() { _ = sessions.Close() }()
 	bus, _ := NewRuntimeEventBus("configuration-runtime")
 	defer bus.Close()
-	service := NewChatService(storage, sessions, bus, registry, NewWorkspaceResources())
+	service := NewChatService(storage, sessions, bus, registry, NewWorktreeResources())
 	defer service.Close()
-	workspace, err := sessions.GetWorkspace("configuration-workspace")
+	worktree, err := sessions.GetWorktree("configuration-worktree")
 	if err != nil {
 		t.Fatal(err)
 	}
-	created, err := service.CreateTab(c.ChatTabCreateInput{WorkspaceID: workspace.WorkspaceID, TabID: "configuration-tab", TargetGroupID: workspace.FocusedGroupID})
+	created, err := service.CreateTab(c.ChatTabCreateInput{WorktreeID: worktree.WorktreeID, TabID: "configuration-tab", TargetGroupID: worktree.FocusedGroupID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -3455,36 +3455,36 @@ func TestChatConfigurationPreservesTurnAndDraftOwnership(t *testing.T) {
 }
 
 // Notification and history navigation must reuse the durable conversation and
-// reject stale/cross-Workspace targets without fabricating a replacement Thread.
-func TestChatOpenKeepsThreadAndWorkspaceOwnership(t *testing.T) {
+// reject stale/cross-Worktree targets without fabricating a replacement Thread.
+func TestChatOpenKeepsThreadAndWorktreeOwnership(t *testing.T) {
 	storage, _ := sqliteFixture(t)
-	seedSQLiteWorkspaces(t, storage, "owner", "other")
+	seedSQLiteWorktrees(t, storage, "owner", "other")
 	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = sessions.Close() }()
 	bus, _ := NewRuntimeEventBus("open-runtime")
-	service := NewChatService(storage, sessions, bus, nil, NewWorkspaceResources())
-	workspace, err := sessions.GetWorkspace("owner")
+	service := NewChatService(storage, sessions, bus, nil, NewWorktreeResources())
+	worktree, err := sessions.GetWorktree("owner")
 	if err != nil {
 		t.Fatal(err)
 	}
-	created, err := service.CreateTab(c.ChatTabCreateInput{WorkspaceID: "owner", TabID: "original", TargetGroupID: workspace.FocusedGroupID})
+	created, err := service.CreateTab(c.ChatTabCreateInput{WorktreeID: "owner", TabID: "original", TargetGroupID: worktree.FocusedGroupID})
 	if err != nil {
 		t.Fatal(err)
 	}
 	id := created.Snapshot.Thread.ID
-	input := c.ChatTabOpenInput{WorkspaceID: "owner", ThreadID: id, TabID: "unused", TargetGroupID: workspace.FocusedGroupID, OpenMode: "preview"}
+	input := c.ChatTabOpenInput{WorktreeID: "owner", ThreadID: id, TabID: "unused", TargetGroupID: worktree.FocusedGroupID, OpenMode: "preview"}
 	existing, err := service.OpenTab(input)
-	if err != nil || len(existing.WorkspaceSession.Tabs) != 1 || existing.WorkspaceSession.Tabs[0].TabIdentity().ID != "original" {
+	if err != nil || len(existing.WorktreeSession.Tabs) != 1 || existing.WorktreeSession.Tabs[0].TabIdentity().ID != "original" {
 		t.Fatal("existing conversation was duplicated", err)
 	}
-	closed, err := core.RemoveWorkspaceTabFromSession(existing.WorkspaceSession, "original")
+	closed, err := core.RemoveWorktreeTabFromSession(existing.WorktreeSession, "original")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = sessions.UpdateWorkspace(closed); err != nil {
+	if _, err = sessions.UpdateWorktree(closed); err != nil {
 		t.Fatal(err)
 	}
 	input.TargetGroupID = "removed-group"
@@ -3492,13 +3492,13 @@ func TestChatOpenKeepsThreadAndWorkspaceOwnership(t *testing.T) {
 		t.Fatal("missing group reported a successful open")
 	}
 	input.TargetGroupID = closed.FocusedGroupID
-	input.WorkspaceID = "other"
+	input.WorktreeID = "other"
 	if _, err = service.OpenTab(input); err == nil {
-		t.Fatal("cross-Workspace conversation was rebound")
+		t.Fatal("cross-Worktree conversation was rebound")
 	}
-	input.WorkspaceID = "owner"
+	input.WorktreeID = "owner"
 	opened, err := service.OpenTab(input)
-	if err != nil || opened.Snapshot.Thread.ID != id || len(opened.WorkspaceSession.Tabs) != 1 {
+	if err != nil || opened.Snapshot.Thread.ID != id || len(opened.WorktreeSession.Tabs) != 1 {
 		t.Fatal("closed conversation was not reopened", err)
 	}
 	if count := sqliteCount(t, storage, "SELECT COUNT(*) FROM chat_threads"); count != 1 {
@@ -3522,33 +3522,33 @@ func TestChatOpenKeepsThreadAndWorkspaceOwnership(t *testing.T) {
 // open as a preview. Revisiting a Chat must keep its existing tab identity.
 func TestChatOpenKeepsSeparateHistoryTabs(t *testing.T) {
 	storage, _ := sqliteFixture(t)
-	seedSQLiteWorkspaces(t, storage, "owner")
+	seedSQLiteWorktrees(t, storage, "owner")
 	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = sessions.Close() }()
 	bus, _ := NewRuntimeEventBus("open-history")
-	service := NewChatService(storage, sessions, bus, nil, NewWorkspaceResources())
-	workspace, err := sessions.GetWorkspace("owner")
+	service := NewChatService(storage, sessions, bus, nil, NewWorktreeResources())
+	worktree, err := sessions.GetWorktree("owner")
 	if err != nil {
 		t.Fatal(err)
 	}
-	groupID := workspace.FocusedGroupID
+	groupID := worktree.FocusedGroupID
 	first, second := "history-first", "history-second"
 	for _, id := range []string{first, second} {
 		seedSQLiteThread(t, storage, "owner", id, map[string]any{"title": id, "messageCount": 1})
 	}
-	open := func(threadID, tabID, mode string) *c.WorkspaceSession {
+	open := func(threadID, tabID, mode string) *c.WorktreeSession {
 		t.Helper()
 		result, err := service.OpenTab(c.ChatTabOpenInput{
-			WorkspaceID: "owner", ThreadID: threadID, TabID: tabID,
+			WorktreeID: "owner", ThreadID: threadID, TabID: tabID,
 			TargetGroupID: groupID, OpenMode: mode,
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
-		return result.WorkspaceSession
+		return result.WorktreeSession
 	}
 
 	open(first, "first-tab", "preview")
@@ -3563,7 +3563,7 @@ func TestChatOpenKeepsSeparateHistoryTabs(t *testing.T) {
 
 func TestEmptyChatMovePreservesPreviewAndThreadOwner(t *testing.T) {
 	storage, _ := sqliteFixture(t)
-	seedSQLiteWorkspaces(t, storage, "source", "target")
+	seedSQLiteWorktrees(t, storage, "source", "target")
 	binding := c.ProjectHostBinding{ID: "binding", ProjectID: "project", Host: c.ExecutionHost{Kind: "local"}, RootPath: "/project", VCS: "git", State: "ready", PathFlavor: "posix", CreatedAt: "2026-01-01T00:00:00Z", UpdatedAt: "2026-01-01T00:00:00Z"}
 	raw, _ := json.Marshal(binding)
 	sqliteExec(t, storage, `UPDATE project_host_bindings SET snapshot_json=? WHERE id='binding'`, string(raw))
@@ -3576,21 +3576,21 @@ func TestEmptyChatMovePreservesPreviewAndThreadOwner(t *testing.T) {
 	if _, err := storage.SaveProjectHostBinding(binding); err != nil {
 		t.Fatal(err)
 	}
-	sqliteExec(t, storage, `INSERT INTO workspaces(id,project_id,binding_id,path,is_main_worktree,availability) VALUES ('ssh','project','ssh-binding','/remote',1,'available')`)
+	sqliteExec(t, storage, `INSERT INTO worktrees(id,project_id,binding_id,path,is_main_worktree,availability) VALUES ('ssh','project','ssh-binding','/remote',1,'available')`)
 	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = sessions.Close() }()
 	bus, _ := NewRuntimeEventBus("move-preview")
-	chats := NewChatService(storage, sessions, bus, nil, NewWorkspaceResources())
-	create := func(workspace, tab string) *c.ChatTabCreateResult {
+	chats := NewChatService(storage, sessions, bus, nil, NewWorktreeResources())
+	create := func(worktree, tab string) *c.ChatTabCreateResult {
 		t.Helper()
-		current, err := sessions.GetWorkspace(workspace)
+		current, err := sessions.GetWorktree(worktree)
 		if err != nil {
 			t.Fatal(err)
 		}
-		result, err := chats.CreateTab(c.ChatTabCreateInput{WorkspaceID: workspace, TabID: tab, TargetGroupID: current.FocusedGroupID, OpenMode: "preview"})
+		result, err := chats.CreateTab(c.ChatTabCreateInput{WorktreeID: worktree, TabID: tab, TargetGroupID: current.FocusedGroupID, OpenMode: "preview"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -3599,7 +3599,7 @@ func TestEmptyChatMovePreservesPreviewAndThreadOwner(t *testing.T) {
 	source, target := create("source", "source-preview"), create("target", "target-preview")
 	thread := source.Snapshot.Thread.ID
 	move := c.ChatEmptyTabMoveInput{
-		ThreadID: thread, TabID: "source-preview", TargetWorkspaceID: "target", TargetGroupID: target.WorkspaceSession.FocusedGroupID,
+		ThreadID: thread, TabID: "source-preview", TargetWorktreeID: "target", TargetGroupID: target.WorktreeSession.FocusedGroupID,
 	}
 	draft := c.ChatDraftUpdateInput{
 		ThreadID: thread, Draft: "保留草稿 😀", ExpectedDraftRevision: source.Snapshot.Thread.DraftRevision,
@@ -3611,57 +3611,57 @@ func TestEmptyChatMovePreservesPreviewAndThreadOwner(t *testing.T) {
 	}
 	var blocked *c.RuntimeError
 	if result, err := chats.MoveEmptyTab(move); result != nil || !errors.As(err, &blocked) || blocked.Code != "CHAT_MOVE_CONTEXT_BOUND" {
-		t.Fatalf("Workspace context could move with the source: result=%+v error=%v", result, err)
+		t.Fatalf("Worktree context could move with the source: result=%+v error=%v", result, err)
 	}
 	draft.Document = json.RawMessage(`{"pastedTexts":[{"id":"paste","text":"move this draft"}]}`)
-	paste := &c.PastedTextTab{WorkspaceTabBase: c.WorkspaceTabBase{ID: "paste-editor", Kind: "pasted-text", Title: "Paste", Status: "ready", CreatedAt: chatNow()}, WorkspaceID: "source", ThreadID: thread, PasteID: "paste"}
-	withEditor, err := core.InsertWorkspaceTab(source.WorkspaceSession, paste, source.WorkspaceSession.FocusedGroupID)
+	paste := &c.PastedTextTab{WorktreeTabBase: c.WorktreeTabBase{ID: "paste-editor", Kind: "pasted-text", Title: "Paste", Status: "ready", CreatedAt: chatNow()}, WorktreeID: "source", ThreadID: thread, PasteID: "paste"}
+	withEditor, err := core.InsertWorktreeTab(source.WorktreeSession, paste, source.WorktreeSession.FocusedGroupID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = sessions.UpdateWorkspace(withEditor); err != nil {
+	if _, err = sessions.UpdateWorktree(withEditor); err != nil {
 		t.Fatal(err)
 	}
 	draft.ExpectedDraftRevision = saved.DraftRevision
 	if _, err := storage.UpdateChatDraft(draft); err != nil {
 		t.Fatal(err)
 	}
-	sshSession, err := sessions.GetWorkspace("ssh")
+	sshSession, err := sessions.GetWorktree("ssh")
 	if err != nil {
 		t.Fatal(err)
 	}
 	unsupported := move
-	unsupported.TargetWorkspaceID, unsupported.TargetGroupID = sshSession.WorkspaceID, sshSession.FocusedGroupID
-	if result, err := chats.MoveEmptyTab(unsupported); result != nil || !errors.As(err, &blocked) || blocked.Code != "WORKSPACE_NOT_AVAILABLE" {
+	unsupported.TargetWorktreeID, unsupported.TargetGroupID = sshSession.WorktreeID, sshSession.FocusedGroupID
+	if result, err := chats.MoveEmptyTab(unsupported); result != nil || !errors.As(err, &blocked) || blocked.Code != "WORKTREE_NOT_AVAILABLE" {
 		t.Fatalf("move could strand the draft on the unsupported SSH host: result=%+v error=%v", result, err)
 	}
 	result, err := chats.MoveEmptyTab(move)
 	if err != nil {
 		t.Fatal(err)
 	}
-	group := result.TargetWorkspaceSession.TabGroups[0]
-	if group.PreviewTabID == nil || *group.PreviewTabID != "source-preview" || len(result.SourceWorkspaceSession.Tabs) != 0 ||
+	group := result.TargetWorktreeSession.TabGroups[0]
+	if group.PreviewTabID == nil || *group.PreviewTabID != "source-preview" || len(result.SourceWorktreeSession.Tabs) != 0 ||
 		result.ReplacedTargetTabID == nil || *result.ReplacedTargetTabID != "target-preview" ||
-		result.Snapshot.Thread.ID != thread || result.Snapshot.Thread.WorkspaceID != "target" || result.Snapshot.Thread.Draft != draft.Draft || !bytes.Equal(result.Snapshot.Thread.DraftDocument, draft.Document) {
+		result.Snapshot.Thread.ID != thread || result.Snapshot.Thread.WorktreeID != "target" || result.Snapshot.Thread.Draft != draft.Draft || !bytes.Equal(result.Snapshot.Thread.DraftDocument, draft.Document) {
 		t.Fatal("move lost preview placement or stable Thread ownership", result)
 	}
 
 	// Keep a dirty file preview when an unrelated Chat moves into its group.
 	source = create("source", "second-source")
 	file := &c.FileTab{
-		WorkspaceTabBase: c.WorkspaceTabBase{ID: "file-preview", Kind: "file", Title: "notes.txt", Status: "ready", CreatedAt: chatNow()},
-		WorkspaceID:      "target", RelativePath: "notes.txt", ViewMode: "source",
+		WorktreeTabBase: c.WorktreeTabBase{ID: "file-preview", Kind: "file", Title: "notes.txt", Status: "ready", CreatedAt: chatNow()},
+		WorktreeID:      "target", RelativePath: "notes.txt", ViewMode: "source",
 	}
-	withPreview, err := core.InsertWorkspacePreviewTab(result.TargetWorkspaceSession, file, group.ID)
+	withPreview, err := core.InsertWorktreePreviewTab(result.TargetWorktreeSession, file, group.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := sessions.UpdateWorkspace(withPreview); err != nil {
+	if _, err := sessions.UpdateWorktree(withPreview); err != nil {
 		t.Fatal(err)
 	}
 	unsaved := "unsaved notes"
 	if _, err := sessions.UpdateFileDraft(&c.FileDraftUpdateInput{
-		WorkspaceID: "target", TabID: file.ID, OwnerID: "editor", Revision: 1,
+		WorktreeID: "target", TabID: file.ID, OwnerID: "editor", Revision: 1,
 		DirtyDraftContent: &unsaved, DiskBaseline: &c.FileDiskBaseline{Kind: "missing"},
 	}); err != nil {
 		t.Fatal(err)
@@ -3671,7 +3671,7 @@ func TestEmptyChatMovePreservesPreviewAndThreadOwner(t *testing.T) {
 	if err != nil || result.ReplacedTargetTabID != nil {
 		t.Fatal("move replaced a file preview", err)
 	}
-	durable, err := storage.GetWorkspaceSession("target")
+	durable, err := storage.GetWorktreeSession("target")
 	if err != nil || durable == nil {
 		t.Fatal("target session was not persisted", err)
 	}
@@ -3688,19 +3688,19 @@ func TestEmptyChatMovePreservesPreviewAndThreadOwner(t *testing.T) {
 // the wrong page or losing a live approval would break execution ownership.
 func TestChatPendingInteractionsRemainAvailableOutsideTranscriptPage(t *testing.T) {
 	storage, _ := sqliteFixture(t)
-	seedSQLiteWorkspaces(t, storage, "pending-page")
+	seedSQLiteWorktrees(t, storage, "pending-page")
 	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = sessions.Close() }()
 	bus, _ := NewRuntimeEventBus("pending-runtime")
-	service := NewChatService(storage, sessions, bus, nil, NewWorkspaceResources())
-	workspace, err := sessions.GetWorkspace("pending-page")
+	service := NewChatService(storage, sessions, bus, nil, NewWorktreeResources())
+	worktree, err := sessions.GetWorktree("pending-page")
 	if err != nil {
 		t.Fatal(err)
 	}
-	created, err := service.CreateTab(c.ChatTabCreateInput{WorkspaceID: workspace.WorkspaceID, TabID: "pending-tab", TargetGroupID: workspace.FocusedGroupID})
+	created, err := service.CreateTab(c.ChatTabCreateInput{WorktreeID: worktree.WorktreeID, TabID: "pending-tab", TargetGroupID: worktree.FocusedGroupID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -3768,7 +3768,7 @@ func TestChatPendingInteractionsRemainAvailableOutsideTranscriptPage(t *testing.
 // not replay historical completion as a newly finished Agent.
 func TestAgentNavigationUsesResidentOwnershipAndPendingAttention(t *testing.T) {
 	storage, _ := sqliteFixture(t)
-	seedSQLiteWorkspaces(t, storage, "navigation")
+	seedSQLiteWorktrees(t, storage, "navigation")
 	config := c.ProviderInstanceConfig{InstanceID: "custom-codex", Kind: "codex", DisplayName: "Work Codex", Enabled: true, BinaryPath: "codex", LaunchArgs: []string{}, EnvironmentVariables: json.RawMessage(`{}`)}
 	if err := storage.InsertProviderIfMissing(config); err != nil {
 		t.Fatal(err)
@@ -3783,9 +3783,9 @@ func TestAgentNavigationUsesResidentOwnershipAndPendingAttention(t *testing.T) {
 	}
 	defer func() { _ = sessions.Close() }()
 	bus, _ := NewRuntimeEventBus("navigation-runtime")
-	service := NewChatService(storage, sessions, bus, registry, NewWorkspaceResources())
-	workspace, _ := sessions.GetWorkspace("navigation")
-	created, err := service.CreateTab(c.ChatTabCreateInput{WorkspaceID: "navigation", TabID: "navigation-tab", TargetGroupID: workspace.FocusedGroupID})
+	service := NewChatService(storage, sessions, bus, registry, NewWorktreeResources())
+	worktree, _ := sessions.GetWorktree("navigation")
+	created, err := service.CreateTab(c.ChatTabCreateInput{WorktreeID: "navigation", TabID: "navigation-tab", TargetGroupID: worktree.FocusedGroupID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -3901,8 +3901,8 @@ func TestProjectCreationProtectsFilesAndCommitsBeforeRegistration(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(created.Workspaces) != 1 || !created.Workspaces[0].IsMainWorktree {
-		t.Fatal("missing main Workspace", created)
+	if len(created.Worktrees) != 1 || !created.Worktrees[0].IsMainWorktree {
+		t.Fatal("missing main Worktree", created)
 	}
 	output, err := projectGit(context.Background(), 1024*1024, true, "-C", created.Project.RootPath, "rev-list", "--count", "HEAD")
 	if err != nil || strings.TrimSpace(output) != "1" {
@@ -3979,9 +3979,9 @@ func TestProjectCloneCancellationReleasesTransportAndRegistration(t *testing.T) 
 	}
 }
 
-// File Explorer may never escape its Workspace, overwrite duplicate entries, or
+// File Explorer may never escape its Worktree, overwrite duplicate entries, or
 // lose nested link identity while copying a directory.
-func TestExplorerFileOperationsPreserveWorkspaceOwnershipAndExistingData(t *testing.T) {
+func TestExplorerFileOperationsPreserveWorktreeOwnershipAndExistingData(t *testing.T) {
 	storage, _ := sqliteFixture(t)
 	root := t.TempDir()
 	ctx := context.Background()
@@ -3989,8 +3989,8 @@ func TestExplorerFileOperationsPreserveWorkspaceOwnershipAndExistingData(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	id := added.Project.Workspaces[0].ID
-	files := NewFileService(storage, NewWorkspaceResources())
+	id := added.Project.Worktrees[0].ID
+	files := NewFileService(storage, NewWorktreeResources())
 	if _, err = files.Create(id, "", "folder", "directory"); err != nil {
 		t.Fatal(err)
 	}
@@ -4020,7 +4020,7 @@ func TestExplorerFileOperationsPreserveWorkspaceOwnershipAndExistingData(t *test
 		}
 		result, searchErr := files.Search(ctx, id, "secret", 40)
 		if searchErr != nil || len(result.Matches) != 0 {
-			t.Fatalf("quick open discovered a path outside its Workspace: %+v, %v", result, searchErr)
+			t.Fatalf("quick open discovered a path outside its Worktree: %+v, %v", result, searchErr)
 		}
 		if _, err = files.Read(id, "escape/secret"); err == nil {
 			t.Fatal("symlink read escaped root")
@@ -4113,7 +4113,7 @@ func TestExplorerFileOperationsPreserveWorkspaceOwnershipAndExistingData(t *test
 
 func TestSidebarChatArchiveKeepsDraftAndRemovalDoesNotLeaveTabs(t *testing.T) {
 	storage, _ := sqliteFixture(t)
-	seedSQLiteWorkspaces(t, storage, "owner", "other")
+	seedSQLiteWorktrees(t, storage, "owner", "other")
 	binding := c.ProjectHostBinding{ID: "binding", ProjectID: "project", Host: c.ExecutionHost{Kind: "local"}, RootPath: "/project", VCS: "git", State: "ready", PathFlavor: "posix", CreatedAt: chatNow(), UpdatedAt: chatNow()}
 	raw, err := json.Marshal(binding)
 	if err != nil {
@@ -4126,17 +4126,17 @@ func TestSidebarChatArchiveKeepsDraftAndRemovalDoesNotLeaveTabs(t *testing.T) {
 	}
 	defer func() { _ = sessions.Close() }()
 	bus, _ := NewRuntimeEventBus("sidebar-chat")
-	service := NewChatService(storage, sessions, bus, nil, NewWorkspaceResources())
+	service := NewChatService(storage, sessions, bus, nil, NewWorktreeResources())
 	navigation, err := NewAgentNavigation(service)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer navigation.Close()
-	workspace, err := sessions.GetWorkspace("owner")
+	worktree, err := sessions.GetWorktree("owner")
 	if err != nil {
 		t.Fatal(err)
 	}
-	created, err := service.CreateTab(c.ChatTabCreateInput{WorkspaceID: "owner", TabID: "archive-tab", TargetGroupID: workspace.FocusedGroupID})
+	created, err := service.CreateTab(c.ChatTabCreateInput{WorktreeID: "owner", TabID: "archive-tab", TargetGroupID: worktree.FocusedGroupID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -4149,19 +4149,19 @@ func TestSidebarChatArchiveKeepsDraftAndRemovalDoesNotLeaveTabs(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	page, err := navigation.History(ctx, c.AgentHistoryRead{WorkspaceID: "owner"})
+	page, err := navigation.History(ctx, c.AgentHistoryRead{WorktreeID: "owner"})
 	if err != nil || len(page.Items) != 1 || page.Items[0].ThreadID != id {
 		t.Fatalf("owner cannot find the Chat: %+v, %v", page.Items, err)
 	}
 	archived, err := service.Manage(ctx, c.ChatManageInput{ThreadID: id, Action: "archive"})
-	if err != nil || archived.Thread.ArchivedAt == nil || archived.WorkspaceSession == nil || len(archived.WorkspaceSession.Tabs) != 0 {
+	if err != nil || archived.Thread.ArchivedAt == nil || archived.WorktreeSession == nil || len(archived.WorktreeSession.Tabs) != 0 {
 		t.Fatalf("archive must close the tab and keep the conversation: %+v, %v", archived, err)
 	}
 	archiveList, err := service.Archived(ctx)
 	if err != nil || len(archiveList.Items) != 1 || archiveList.Items[0].Thread.ID != id {
 		t.Fatalf("archive must be recoverable: %+v, %v", archiveList.Items, err)
 	}
-	page, err = navigation.History(ctx, c.AgentHistoryRead{WorkspaceID: "owner"})
+	page, err = navigation.History(ctx, c.AgentHistoryRead{WorktreeID: "owner"})
 	if err != nil || len(page.Items) != 0 {
 		t.Fatalf("archived Chat remains in recent history: %+v, %v", page.Items, err)
 	}
@@ -4169,8 +4169,8 @@ func TestSidebarChatArchiveKeepsDraftAndRemovalDoesNotLeaveTabs(t *testing.T) {
 	if err != nil || restored.Thread.ArchivedAt != nil || restored.Thread.Draft != "draft to recover after restoring" {
 		t.Fatalf("restore lost the unsent draft: %+v, %v", restored, err)
 	}
-	if restored.WorkspaceSession != nil {
-		t.Fatal("restoring an archive must not open or select its Workspace")
+	if restored.WorktreeSession != nil {
+		t.Fatal("restoring an archive must not open or select its Worktree")
 	}
 	stamp := chatNow()
 	seedSQLiteThread(t, storage, "owner", "archived-delete", map[string]any{"archivedAt": stamp})
@@ -4202,7 +4202,7 @@ func TestSidebarChatArchiveKeepsDraftAndRemovalDoesNotLeaveTabs(t *testing.T) {
 		sqliteCount(t, storage, `SELECT COUNT(*) FROM chat_threads WHERE thread_id=?`, "archived-delete") != 0 {
 		t.Fatal("archive deletion affected a protected Chat or left the deleted Chat behind")
 	}
-	if _, err = service.OpenTab(c.ChatTabOpenInput{WorkspaceID: "owner", ThreadID: id, TabID: "reopened", TargetGroupID: workspace.FocusedGroupID, OpenMode: "pinned"}); err != nil {
+	if _, err = service.OpenTab(c.ChatTabOpenInput{WorktreeID: "owner", ThreadID: id, TabID: "reopened", TargetGroupID: worktree.FocusedGroupID, OpenMode: "pinned"}); err != nil {
 		t.Fatal(err)
 	}
 	// A sidebar action must leave a running conversation and its active tab intact.
@@ -4231,13 +4231,13 @@ func TestSidebarChatArchiveKeepsDraftAndRemovalDoesNotLeaveTabs(t *testing.T) {
 	if _, err = service.Manage(ctx, c.ChatManageInput{ThreadID: id, Action: "remove"}); err == nil {
 		t.Fatal("failed deletion reported success")
 	}
-	failed, err := sessions.GetWorkspace("owner")
+	failed, err := sessions.GetWorktree("owner")
 	if err != nil || len(failed.Tabs) != 1 || failed.Tabs[0].TabIdentity().ID != "reopened" {
 		t.Fatalf("failed deletion detached the tab: %+v, %v", failed, err)
 	}
 	sqliteExec(t, storage, `DROP TRIGGER block_chat_removal`)
 	removed, err := service.Manage(ctx, c.ChatManageInput{ThreadID: id, Action: "remove"})
-	if err != nil || removed.WorkspaceSession == nil || len(removed.WorkspaceSession.Tabs) != 0 {
+	if err != nil || removed.WorktreeSession == nil || len(removed.WorktreeSession.Tabs) != 0 {
 		t.Fatalf("deletion left a dangling tab: %+v, %v", removed, err)
 	}
 	snapshot, err := navigation.Snapshot()
@@ -4252,9 +4252,9 @@ func TestSidebarChatArchiveKeepsDraftAndRemovalDoesNotLeaveTabs(t *testing.T) {
 // A delayed editor save or cancellation must not erase another writer's newer edit or the ordinary Composer draft.
 func TestChatEditDraftStaleWriterPreservesBothDrafts(t *testing.T) {
 	storage, _ := sqliteFixture(t)
-	seedSQLiteWorkspaces(t, storage, "workspace")
+	seedSQLiteWorktrees(t, storage, "worktree")
 	latest := json.RawMessage(`{"messageId":"message","content":"newer edit"}`)
-	seedSQLiteThread(t, storage, "workspace", "thread", map[string]any{"editDraft": latest, "draft": "ordinary"})
+	seedSQLiteThread(t, storage, "worktree", "thread", map[string]any{"editDraft": latest, "draft": "ordinary"})
 	service := &ChatService{storage: storage}
 	for _, replacement := range []json.RawMessage{nil, json.RawMessage(`{"messageId":"message","content":"old edit"}`)} {
 		params, err := json.Marshal(map[string]any{"threadId": "thread", "expectedDraft": nil, "draft": replacement})
@@ -4280,7 +4280,7 @@ func TestChatEditDraftStaleWriterPreservesBothDrafts(t *testing.T) {
 // durable acknowledgement and must not send again or clear an unrelated draft.
 func TestChatEditReplayUsesProviderAcknowledgement(t *testing.T) {
 	storage, _ := sqliteFixture(t)
-	seedSQLiteWorkspaces(t, storage, "versions")
+	seedSQLiteWorktrees(t, storage, "versions")
 	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
 	if err != nil {
 		t.Fatal(err)
@@ -4295,12 +4295,12 @@ func TestChatEditReplayUsesProviderAcknowledgement(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer bus.Close()
-	service := NewChatService(storage, sessions, bus, nil, NewWorkspaceResources())
-	ws, err := sessions.GetWorkspace("versions")
+	service := NewChatService(storage, sessions, bus, nil, NewWorktreeResources())
+	ws, err := sessions.GetWorktree("versions")
 	if err != nil {
 		t.Fatal(err)
 	}
-	owner, err := service.CreateTab(c.ChatTabCreateInput{WorkspaceID: "versions", TabID: "source-tab", TargetGroupID: ws.FocusedGroupID})
+	owner, err := service.CreateTab(c.ChatTabCreateInput{WorktreeID: "versions", TabID: "source-tab", TargetGroupID: ws.FocusedGroupID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -4348,7 +4348,7 @@ func TestChatEditReplayUsesProviderAcknowledgement(t *testing.T) {
 // either version's unsent Composer draft or allow selecting an unrelated Chat.
 func TestChatVersionSwitchPreservesIndependentDrafts(t *testing.T) {
 	storage, _ := sqliteFixture(t)
-	seedSQLiteWorkspaces(t, storage, "versions")
+	seedSQLiteWorktrees(t, storage, "versions")
 	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
 	if err != nil {
 		t.Fatal(err)
@@ -4356,12 +4356,12 @@ func TestChatVersionSwitchPreservesIndependentDrafts(t *testing.T) {
 	defer func() { _ = sessions.Close() }()
 	bus, _ := NewRuntimeEventBus("version-runtime")
 	defer bus.Close()
-	service := NewChatService(storage, sessions, bus, nil, NewWorkspaceResources())
-	session, err := sessions.GetWorkspace("versions")
+	service := NewChatService(storage, sessions, bus, nil, NewWorktreeResources())
+	session, err := sessions.GetWorktree("versions")
 	if err != nil {
 		t.Fatal(err)
 	}
-	original, err := service.CreateTab(c.ChatTabCreateInput{WorkspaceID: "versions", TabID: "versions-tab", TargetGroupID: session.FocusedGroupID})
+	original, err := service.CreateTab(c.ChatTabCreateInput{WorktreeID: "versions", TabID: "versions-tab", TargetGroupID: session.FocusedGroupID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -4397,7 +4397,7 @@ func TestChatVersionSwitchPreservesIndependentDrafts(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		tab, ok := result.WorkspaceSession.Tabs[0].(*c.ChatTab)
+		tab, ok := result.WorktreeSession.Tabs[0].(*c.ChatTab)
 		if !ok || tab.ID != "versions-tab" || tab.ThreadID != choice[1] || result.Snapshot.Thread.Draft != choice[2] || len(result.Snapshot.Versions) == 0 {
 			t.Fatalf("incorrect durable version result: %#v", result.Snapshot.Thread)
 		}
@@ -4410,17 +4410,17 @@ func TestUserStopPersistsInterruptedTurn(t *testing.T) {
 	for _, scenario := range []string{"starting", "streaming", "provider failure"} {
 		t.Run(scenario, func(t *testing.T) {
 			storage, _ := sqliteFixture(t)
-			seedSQLiteWorkspaces(t, storage, "stop")
+			seedSQLiteWorktrees(t, storage, "stop")
 			sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer func() { _ = sessions.Close() }()
 			bus, _ := NewRuntimeEventBus("stop-runtime")
-			service := NewChatService(storage, sessions, bus, nil, NewWorkspaceResources())
+			service := NewChatService(storage, sessions, bus, nil, NewWorktreeResources())
 			defer service.Close()
-			workspace, _ := sessions.GetWorkspace("stop")
-			created, err := service.CreateTab(c.ChatTabCreateInput{WorkspaceID: "stop", TabID: "stop-tab", TargetGroupID: workspace.FocusedGroupID})
+			worktree, _ := sessions.GetWorktree("stop")
+			created, err := service.CreateTab(c.ChatTabCreateInput{WorktreeID: "stop", TabID: "stop-tab", TargetGroupID: worktree.FocusedGroupID})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -4569,15 +4569,15 @@ func TestProjectAutomaticIconFollowsRepositoryChanges(t *testing.T) {
 // SQLite owns it, even if navigating to the new version subsequently fails.
 func TestPiEditSessionOwnershipAtCommit(t *testing.T) {
 	db, _ := sqliteFixture(t)
-	seedSQLiteWorkspaces(t, db, "workspace")
-	seedSQLiteThread(t, db, "workspace", "source", nil)
+	seedSQLiteWorktrees(t, db, "worktree")
+	seedSQLiteThread(t, db, "worktree", "source", nil)
 	sessions, err := NewSessionSnapshotStore(db, func(err error) { t.Error(err) })
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = sessions.Close() }()
 	service := &ChatService{storage: db, sessions: sessions}
-	source := c.ChatThread{ID: "source", WorkspaceID: "workspace", CreatedBy: "agent"}
+	source := c.ChatThread{ID: "source", WorktreeID: "worktree", CreatedBy: "agent"}
 	message := c.ChatMessage{ID: "edit", ThreadID: "source", Role: "user", Status: "done", Ordinal: 1}
 	raw, _ := json.Marshal(message)
 	sqliteExec(t, db, `INSERT INTO chat_messages(message_id,thread_id,snapshot_json,created_at,updated_at) VALUES('edit','source',?,'now','now')`, string(raw))
@@ -4627,7 +4627,7 @@ func TestPiEditSessionOwnershipAtCommit(t *testing.T) {
 // A reply in another client closes local authority and never copies private answers to history.
 func TestExternalQuestionReplyRetiresLocalAnswer(t *testing.T) {
 	db, _ := sqliteFixture(t)
-	seedSQLiteWorkspaces(t, db, "ws")
+	seedSQLiteWorktrees(t, db, "ws")
 	seedSQLiteThread(t, db, "ws", "thread", map[string]any{"status": "running", "activeTurnId": "turn", "latestTurn": map[string]string{"turnId": "turn", "state": "running"}})
 	bus, _ := NewRuntimeEventBus("question")
 	p := chatProviderTurn{service: &ChatService{storage: db, events: bus}, thread: c.ChatThread{ID: "thread"}, execution: &chatExecution{logicalTurn: "turn", input: c.ChatSendInput{ThreadID: "thread"}}, config: c.ProviderInstanceConfig{Kind: "opencode"}, nativeID: "owned", requestIDs: map[string]string{}, replies: map[string]chatProviderReply{}}
@@ -4661,7 +4661,7 @@ func TestExternalQuestionReplyRetiresLocalAnswer(t *testing.T) {
 // Reused Provider child IDs cannot disclose or modify another Chat's transcript.
 func TestProviderAgentIdentityIsScopedToAnnouncingParent(t *testing.T) {
 	storage, _ := sqliteFixture(t)
-	seedSQLiteWorkspaces(t, storage, "ws")
+	seedSQLiteWorktrees(t, storage, "ws")
 	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
 	if err != nil {
 		t.Fatal(err)
@@ -4672,7 +4672,7 @@ func TestProviderAgentIdentityIsScopedToAnnouncingParent(t *testing.T) {
 		}
 	}()
 	bus, _ := NewRuntimeEventBus("agent-test")
-	s := NewChatService(storage, sessions, bus, nil, NewWorkspaceResources())
+	s := NewChatService(storage, sessions, bus, nil, NewWorktreeResources())
 	request := func(method string, q chatAgentRequest) (any, error) {
 		raw, _ := json.Marshal(q)
 		return s.handleAgent(t.Context(), c.Request{Method: "chat.agents." + method, Params: raw})
@@ -4711,7 +4711,7 @@ func TestProviderAgentIdentityIsScopedToAnnouncingParent(t *testing.T) {
 // with a link. Neither may put unrelated text into the visible transcript.
 func TestPiAgentTranscriptRequiresMatchingOwner(t *testing.T) {
 	storage, _ := sqliteFixture(t)
-	seedSQLiteWorkspaces(t, storage, "ws")
+	seedSQLiteWorktrees(t, storage, "ws")
 	seedSQLiteThread(t, storage, "ws", "root", map[string]any{"status": "running", "latestTurn": map[string]any{"turnId": "turn", "state": "running", "requestedAt": chatNow()}})
 	bus, _ := NewRuntimeEventBus("pi-child")
 	p := chatProviderTurn{service: &ChatService{storage: storage, events: bus}, execution: &chatExecution{logicalTurn: "turn", input: c.ChatSendInput{ThreadID: "root"}}}
@@ -4786,11 +4786,11 @@ func TestPiAgentTranscriptRequiresMatchingOwner(t *testing.T) {
 // belong to the announced parent, even when two parents use the same cwd.
 func TestPiChildWorktreeJournalRequiresParent(t *testing.T) {
 	storage, _ := sqliteFixture(t)
-	seedSQLiteWorkspaces(t, storage, "ws")
+	seedSQLiteWorktrees(t, storage, "ws")
 	seedSQLiteThread(t, storage, "ws", "root", map[string]any{"status": "running", "latestTurn": map[string]any{"turnId": "turn", "state": "running", "requestedAt": chatNow()}})
 	_, root, git, _ := sourceTestRepo(t)
 	bus, _ := NewRuntimeEventBus("pi-worktree")
-	p := chatProviderTurn{service: &ChatService{storage: storage, events: bus}, execution: &chatExecution{logicalTurn: "turn", input: c.ChatSendInput{ThreadID: "root"}}, workspace: root.Name()}
+	p := chatProviderTurn{service: &ChatService{storage: storage, events: bus}, execution: &chatExecution{logicalTurn: "turn", input: c.ChatSendInput{ThreadID: "root"}}, worktree: root.Name()}
 	dir := t.TempDir()
 	p.piFiles.parentID = "parent"
 	p.piFiles.parentSession = filepath.Join(dir, "parent.jsonl")
@@ -4838,7 +4838,7 @@ func TestPiChildWorktreeJournalRequiresParent(t *testing.T) {
 // run's status file cannot complete it, even after the parent starts a new turn.
 func TestPiAsyncGroupSettlesOnlyFromOwnedRun(t *testing.T) {
 	storage, _ := sqliteFixture(t)
-	seedSQLiteWorkspaces(t, storage, "ws")
+	seedSQLiteWorktrees(t, storage, "ws")
 	seedSQLiteThread(t, storage, "ws", "root", map[string]any{"status": "running", "latestTurn": map[string]any{"turnId": "turn", "state": "running", "requestedAt": chatNow()}})
 	bus, _ := NewRuntimeEventBus("pi-group")
 	p := chatProviderTurn{service: &ChatService{storage: storage, events: bus}, execution: &chatExecution{logicalTurn: "turn", input: c.ChatSendInput{ThreadID: "root"}}}
@@ -4892,7 +4892,7 @@ func TestPiAsyncGroupSettlesOnlyFromOwnedRun(t *testing.T) {
 // runs; a shared headline cannot settle siblings or keep finished runs alive.
 func TestPiBackgroundRunOutcomes(t *testing.T) {
 	storage, _ := sqliteFixture(t)
-	seedSQLiteWorkspaces(t, storage, "ws")
+	seedSQLiteWorktrees(t, storage, "ws")
 	seedSQLiteThread(t, storage, "ws", "root", map[string]any{"status": "running", "latestTurn": map[string]any{"turnId": "turn", "state": "running", "requestedAt": chatNow()}})
 	bus, _ := NewRuntimeEventBus("background")
 	p := chatProviderTurn{service: &ChatService{storage: storage, events: bus}, execution: &chatExecution{logicalTurn: "turn", input: c.ChatSendInput{ThreadID: "root"}}}
@@ -4933,9 +4933,9 @@ func TestPiBackgroundRunOutcomes(t *testing.T) {
 
 func TestReopenRestoresUserOwnershipOnlyForForks(t *testing.T) {
 	store, path := sqliteFixture(t)
-	seedSQLiteWorkspaces(t, store, "workspace")
-	seedSQLiteThread(t, store, "workspace", "agent", map[string]any{"createdBy": "agent", "parentThreadId": "parent"})
-	seedSQLiteThread(t, store, "workspace", "fork", map[string]any{"createdBy": "agent", "parentThreadId": "agent", "branchRequestKey": "source-message"})
+	seedSQLiteWorktrees(t, store, "worktree")
+	seedSQLiteThread(t, store, "worktree", "agent", map[string]any{"createdBy": "agent", "parentThreadId": "parent"})
+	seedSQLiteThread(t, store, "worktree", "fork", map[string]any{"createdBy": "agent", "parentThreadId": "agent", "branchRequestKey": "source-message"})
 	reopened, err := OpenSQLiteStorage(path)
 	if err != nil {
 		t.Fatal(err)
@@ -4957,7 +4957,7 @@ func TestReopenRestoresUserOwnershipOnlyForForks(t *testing.T) {
 
 func TestOpenCodeChildDetailAccumulatesAndCorrectsStream(t *testing.T) {
 	db, _ := sqliteFixture(t)
-	seedSQLiteWorkspaces(t, db, "ws")
+	seedSQLiteWorktrees(t, db, "ws")
 	seedSQLiteThread(t, db, "ws", "root", map[string]any{"status": "running", "latestTurn": c.ChatLatestTurn{TurnID: "turn", State: "running"}})
 	bus, _ := NewRuntimeEventBus("child-stream")
 	p := chatProviderTurn{service: &ChatService{storage: db, events: bus}, execution: &chatExecution{logicalTurn: "turn", input: c.ChatSendInput{ThreadID: "root"}}}
@@ -5011,7 +5011,7 @@ func TestCodexNetworkRuleChoicesRetainActionHostAndDecisionIndex(t *testing.T) {
 
 func TestCodexContinuedAgentRetainsBothTurnAnchors(t *testing.T) {
 	db, _ := sqliteFixture(t)
-	seedSQLiteWorkspaces(t, db, "ws")
+	seedSQLiteWorktrees(t, db, "ws")
 	seedSQLiteThread(t, db, "ws", "root", map[string]any{"status": "running", "latestTurn": c.ChatLatestTurn{TurnID: "first", State: "running"}})
 	bus, _ := NewRuntimeEventBus("continuation")
 	s := ChatService{storage: db, events: bus}
@@ -5060,8 +5060,8 @@ func TestNotebookChangedAfterConfirmationCannotRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	files := NewFileService(storage, NewWorkspaceResources())
-	input := c.FileRequest{WorkspaceID: project.Project.Workspaces[0].ID, RelativePath: "analysis.ipynb", CellID: "selected"}
+	files := NewFileService(storage, NewWorktreeResources())
+	input := c.FileRequest{WorktreeID: project.Project.Worktrees[0].ID, RelativePath: "analysis.ipynb", CellID: "selected"}
 	filename := filepath.Join(root, input.RelativePath)
 	write := func(source string) {
 		t.Helper()
@@ -5074,7 +5074,7 @@ func TestNotebookChangedAfterConfirmationCannotRun(t *testing.T) {
 		}
 	}
 	write("print(42)")
-	read, err := files.Read(input.WorkspaceID, input.RelativePath)
+	read, err := files.Read(input.WorktreeID, input.RelativePath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -5084,7 +5084,7 @@ func TestNotebookChangedAfterConfirmationCannotRun(t *testing.T) {
 		t.Fatal("ran an unconfirmed revision")
 	}
 	if _, err := os.Stat(filepath.Join(root, "unconfirmed")); !os.IsNotExist(err) {
-		t.Fatal("unconfirmed source changed workspace", err)
+		t.Fatal("unconfirmed source changed worktree", err)
 	}
 }
 
@@ -5097,8 +5097,8 @@ func TestRestoredSVGProtectsExternalEdits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	files := NewFileService(storage, NewWorkspaceResources())
-	id, name := project.Project.Workspaces[0].ID, "draft.svg"
+	files := NewFileService(storage, NewWorktreeResources())
+	id, name := project.Project.Worktrees[0].ID, "draft.svg"
 	write := func(content string) {
 		t.Helper()
 		if err := os.WriteFile(filepath.Join(root, name), []byte(content), 0600); err != nil {
@@ -5159,18 +5159,18 @@ func TestNotebookCancellationStopsChildWrites(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	files := NewFileService(storage, NewWorkspaceResources())
+	files := NewFileService(storage, NewWorktreeResources())
 	child := "import pathlib, time; pathlib.Path('ready').touch(); time.sleep(1.5); pathlib.Path('late').touch()"
 	code := fmt.Sprintf("import subprocess, sys, time\nsubprocess.Popen([sys.executable, '-c', %q])\ntime.sleep(20)", child)
 	book, err := json.Marshal(map[string]any{"cells": []map[string]string{{"id": "cell", "cell_type": "code", "source": code}}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	input := c.FileRequest{WorkspaceID: project.Project.Workspaces[0].ID, RelativePath: "cancel.ipynb", CellID: "cell"}
+	input := c.FileRequest{WorktreeID: project.Project.Worktrees[0].ID, RelativePath: "cancel.ipynb", CellID: "cell"}
 	if err = os.WriteFile(filepath.Join(root, input.RelativePath), book, 0600); err != nil {
 		t.Fatal(err)
 	}
-	disk, err := files.Read(input.WorkspaceID, input.RelativePath)
+	disk, err := files.Read(input.WorktreeID, input.RelativePath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -5215,17 +5215,17 @@ func TestNotebookTimeoutRetainsBothStreamsAndTruncation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	files := NewFileService(storage, NewWorkspaceResources())
+	files := NewFileService(storage, NewWorktreeResources())
 	source := "import sys, time\nsys.stdout.write('x' * (2**20 + 1))\nprint('before timeout', file=sys.stderr)\ntime.sleep(30)"
 	raw, err := json.Marshal(map[string]any{"cells": []map[string]string{{"cell_type": "code", "id": "cell", "source": source}}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	input := c.FileRequest{WorkspaceID: project.Project.Workspaces[0].ID, RelativePath: "timed.ipynb", CellID: "cell"}
+	input := c.FileRequest{WorktreeID: project.Project.Worktrees[0].ID, RelativePath: "timed.ipynb", CellID: "cell"}
 	if err = os.WriteFile(filepath.Join(root, input.RelativePath), raw, 0600); err != nil {
 		t.Fatal(err)
 	}
-	file, err := files.Read(input.WorkspaceID, input.RelativePath)
+	file, err := files.Read(input.WorktreeID, input.RelativePath)
 	if err != nil {
 		t.Fatal(err)
 	}

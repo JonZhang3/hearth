@@ -88,14 +88,14 @@ func TestNativeTerminalExternalFileGrantStaysWithTheExactFileAndTab(t *testing.T
 		}
 	}
 	s := &NativeTerminalService{}
-	input := c.NativeTerminalRequest{WorkspaceID: "workspace", FileTabID: "file-tab", ExpectedPath: path}
+	input := c.NativeTerminalRequest{WorktreeID: "worktree", FileTabID: "file-tab", ExpectedPath: path}
 	if _, err := s.handleTerminalLinkFile("nativeTerminal.link.read", input); err == nil {
 		t.Fatal("file tab could read a restored path without an explicit Terminal open")
 	}
 	if target, err := parseNativeTerminalLink("LICENSE", dir); err != nil || target.Path != path {
 		t.Fatalf("the extensionless file did not resolve under the current directory: %v, %v", target, err)
 	}
-	if err := s.grantTerminalLinkFile(input.WorkspaceID, input.FileTabID, path); err != nil {
+	if err := s.grantTerminalLinkFile(input.WorktreeID, input.FileTabID, path); err != nil {
 		t.Fatal(err)
 	}
 	result, err := s.handleTerminalLinkFile("nativeTerminal.link.read", input)
@@ -113,7 +113,7 @@ func TestNativeTerminalExternalFileGrantStaysWithTheExactFileAndTab(t *testing.T
 	if _, err := s.handleTerminalLinkFile("nativeTerminal.link.read", input); err == nil {
 		t.Fatal("closing the tab retained file access")
 	}
-	if err := s.grantTerminalLinkFile(input.WorkspaceID, input.FileTabID, path); err != nil {
+	if err := s.grantTerminalLinkFile(input.WorktreeID, input.FileTabID, path); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Remove(path); err != nil {
@@ -175,7 +175,7 @@ exec /bin/sleep 60
 		t.Fatal(err)
 	}
 	store, dbPath := sqliteFixture(t)
-	seedSQLiteWorkspaces(t, store)
+	seedSQLiteWorktrees(t, store)
 	sqliteExec(t, store, "DELETE FROM project_host_bindings WHERE id = 'binding'")
 	const created = "2026-01-01T00:00:00.000Z"
 	if _, err := store.SaveProjectHostBinding(c.ProjectHostBinding{
@@ -184,7 +184,7 @@ exec /bin/sleep 60
 	}); err != nil {
 		t.Fatal(err)
 	}
-	sqliteExec(t, store, "INSERT INTO workspaces(id,project_id,binding_id,path,is_main_worktree,availability) VALUES ('terminal-test','project','binding',?,1,'available')", dir)
+	sqliteExec(t, store, "INSERT INTO worktrees(id,project_id,binding_id,path,is_main_worktree,availability) VALUES ('terminal-test','project','binding',?,1,'available')", dir)
 	providerID := "test-pi"
 	if err := store.UpsertProvider(c.ProviderInstanceConfig{
 		InstanceID: providerID, Kind: "pi", Enabled: true, BinaryPath: binary, DisplayName: "Pi",
@@ -192,24 +192,24 @@ exec /bin/sleep 60
 	}); err != nil {
 		t.Fatal(err)
 	}
-	session, err := core.CreateWorkspaceSession("terminal-test")
+	session, err := core.CreateWorktreeSession("terminal-test")
 	if err != nil {
 		t.Fatal(err)
 	}
 	tabs := []string{"first", "second"}
 	for _, id := range tabs {
 		tab := &c.TerminalTab{
-			WorkspaceTabBase: c.WorkspaceTabBase{ID: id, Kind: "terminal", Title: id, Status: "ready", CreatedAt: created},
-			ActivePaneID:     id,
-			Layout:           c.TerminalLayoutNode{Kind: "leaf", PaneID: id},
-			Panes:            []c.TerminalPaneConfig{{ID: id, Target: c.TerminalExecutionTarget{Kind: "local"}, Cwd: c.TerminalCwd{Kind: "workspace"}, ProviderInstanceID: &providerID, CreatedAt: created}},
+			WorktreeTabBase: c.WorktreeTabBase{ID: id, Kind: "terminal", Title: id, Status: "ready", CreatedAt: created},
+			ActivePaneID:    id,
+			Layout:          c.TerminalLayoutNode{Kind: "leaf", PaneID: id},
+			Panes:           []c.TerminalPaneConfig{{ID: id, Target: c.TerminalExecutionTarget{Kind: "local"}, Cwd: c.TerminalCwd{Kind: "worktree"}, ProviderInstanceID: &providerID, CreatedAt: created}},
 		}
-		session, err = core.InsertWorkspaceSidebarTab(session, tab)
+		session, err = core.InsertWorktreeSidebarTab(session, tab)
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := store.SaveWorkspaceSessions([]*c.WorkspaceSession{session}); err != nil {
+	if err := store.SaveWorktreeSessions([]*c.WorktreeSession{session}); err != nil {
 		t.Fatal(err)
 	}
 	snapshots, err := NewSessionSnapshotStore(store, func(err error) { t.Error(err) })
@@ -231,9 +231,9 @@ exec /bin/sleep 60
 		t.Fatal(err)
 	}
 	service.AttachAgentHooks(hooks)
-	resources := NewWorkspaceResources()
+	resources := NewWorktreeResources()
 	queue := &KeyedOperationQueue{}
-	service.AttachWorkspaceResources(resources, queue)
+	service.AttachWorktreeResources(resources, queue)
 	removal := NewProjectRemoval(store, snapshots, resources, queue)
 	t.Cleanup(service.Close)
 	ctx := t.Context()
@@ -247,7 +247,7 @@ exec /bin/sleep 60
 	}
 	var panes []*nativeTerminalPane
 	for _, id := range tabs {
-		req := c.NativeTerminalRequest{WorkspaceID: session.WorkspaceID, TabID: id, PaneID: id, StreamID: "old"}
+		req := c.NativeTerminalRequest{WorktreeID: session.WorktreeID, TabID: id, PaneID: id, StreamID: "old"}
 		if _, err = call(ctx, "attach", req); err != nil {
 			t.Fatal(err)
 		}
@@ -258,7 +258,7 @@ exec /bin/sleep 60
 		if _, err := removal.Handle(ctx, c.Request{Method: "project.remove", Params: json.RawMessage(`{"projectId":"project"}`)}); err == nil {
 			t.Fatal("Project removal proceeded with a live PTY")
 		}
-		pane := service.panes[nativeTerminalKey{session.WorkspaceID, id, id}]
+		pane := service.panes[nativeTerminalKey{session.WorktreeID, id, id}]
 		panes = append(panes, pane)
 		deadline := time.Now().Add(5 * time.Second)
 		for !bytes.Contains(pane.term.Snapshot(), []byte("provider-ready")) {
@@ -268,8 +268,8 @@ exec /bin/sleep 60
 			time.Sleep(10 * time.Millisecond)
 		}
 		pid := pane.term.ProcessID()
-		if owner := resources.processRoots()[pid]; owner == nil || owner.workspace != session.WorkspaceID {
-			t.Fatalf("PTY started after attach without a Workspace owner for resource usage: pid %d, owner %+v", pid, owner)
+		if owner := resources.processRoots()[pid]; owner == nil || owner.worktree != session.WorktreeID {
+			t.Fatalf("PTY started after attach without a Worktree owner for resource usage: pid %d, owner %+v", pid, owner)
 		}
 		title := "Conversation in " + id
 		sessionFile := filepath.Join(dir, ".pi", "agent", "sessions", id+".jsonl")
@@ -328,7 +328,7 @@ exec /bin/sleep 60
 		if err != nil {
 			t.Fatal(err)
 		}
-		current := service.panes[nativeTerminalKey{session.WorkspaceID, id, id}]
+		current := service.panes[nativeTerminalKey{session.WorktreeID, id, id}]
 		frame := result.(c.NativeTerminalFrame)
 		if frame.AgentTitle != title {
 			t.Fatalf("reattachment lost the Provider session title: %q", frame.AgentTitle)
@@ -359,11 +359,11 @@ exec /bin/sleep 60
 			t.Fatal("shutdown retry returned with a Provider PTY still running")
 		}
 	}
-	req := c.NativeTerminalRequest{WorkspaceID: session.WorkspaceID, TabID: tabs[0], PaneID: tabs[0], StreamID: "late"}
+	req := c.NativeTerminalRequest{WorktreeID: session.WorktreeID, TabID: tabs[0], PaneID: tabs[0], StreamID: "late"}
 	if _, err = call(ctx, "attach", req); err == nil {
 		t.Fatal("a late view can restart a PTY during shutdown")
 	}
-	restored, err := snapshots.GetWorkspace(session.WorkspaceID)
+	restored, err := snapshots.GetWorktree(session.WorktreeID)
 	if err != nil || len(restored.Tabs) != len(tabs) {
 		t.Fatalf("application shutdown removed restorable tabs: %v, %v", restored, err)
 	}
@@ -395,13 +395,13 @@ exec /bin/sleep 60
 	}
 	externalRequest := req
 	externalRequest.Link, externalRequest.ExpectedPath, externalRequest.FileTabID = external, external, "external-file-tab"
-	if resolved, err := call(ctx, "link", externalRequest); err != nil || resolved.(c.NativeTerminalLink).WorkspaceID != "" {
+	if resolved, err := call(ctx, "link", externalRequest); err != nil || resolved.(c.NativeTerminalLink).WorktreeID != "" {
 		t.Fatalf("the Terminal did not resolve the external target: %v, %v", resolved, err)
 	}
 	if _, err := call(ctx, "link.open", externalRequest); err != nil {
 		t.Fatal(err)
 	}
-	key := nativeTerminalKey{session.WorkspaceID, tabs[0], tabs[0]}
+	key := nativeTerminalKey{session.WorktreeID, tabs[0], tabs[0]}
 	pane := service.panes[key]
 	deadline := time.Now().Add(5 * time.Second)
 	for !bytes.Contains(pane.term.Snapshot(), []byte("resumed:"+tabs[0]+".jsonl")) {
@@ -425,15 +425,15 @@ exec /bin/sleep 60
 	if result, err := call(ctx, "link.read", externalRequest); err != nil || result.(*c.FileReadResult).Content != "external license" {
 		t.Fatalf("closing the source Terminal invalidated the open file tab: %v", err)
 	}
-	if record, err := reopened.terminalRecovery(ctx, nativeTerminalKey{session.WorkspaceID, tabs[1], tabs[1]}); err != nil || record == nil || record.session != tabs[1] {
+	if record, err := reopened.terminalRecovery(ctx, nativeTerminalKey{session.WorktreeID, tabs[1], tabs[1]}); err != nil || record == nil || record.session != tabs[1] {
 		t.Fatalf("closing one Terminal lost another pane's recovery: %v", err)
 	}
 
-	req = c.NativeTerminalRequest{WorkspaceID: session.WorkspaceID, TabID: tabs[1], PaneID: tabs[1], StreamID: "fallback"}
+	req = c.NativeTerminalRequest{WorktreeID: session.WorktreeID, TabID: tabs[1], PaneID: tabs[1], StreamID: "fallback"}
 	if _, err := call(ctx, "attach", req); err != nil {
 		t.Fatal(err)
 	}
-	key = nativeTerminalKey{session.WorkspaceID, tabs[1], tabs[1]}
+	key = nativeTerminalKey{session.WorktreeID, tabs[1], tabs[1]}
 	pane = service.panes[key]
 	waitForOutput := func(pane *nativeTerminalPane, output string) {
 		t.Helper()
@@ -446,7 +446,7 @@ exec /bin/sleep 60
 		}
 	}
 	waitForOutput(pane, "resumed:second.jsonl")
-	staleWorkspace, err := newSnapshots.GetWorkspace(session.WorkspaceID)
+	staleWorktree, err := newSnapshots.GetWorktree(session.WorktreeID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -483,13 +483,13 @@ exec /bin/sleep 60
 	if pane.term.ProcessID() != pid || frame.Exited || !frame.ReturnedToShell {
 		t.Fatal("falling back to the login shell replaced or disconnected the PTY")
 	}
-	if _, err := newSnapshots.UpdateWorkspace(staleWorkspace); err != nil {
+	if _, err := newSnapshots.UpdateWorktree(staleWorktree); err != nil {
 		t.Fatal(err)
 	}
 	if err := newSnapshots.Flush(); err != nil {
 		t.Fatal(err)
 	}
-	saved, err := reopened.GetWorkspaceSession(session.WorkspaceID)
+	saved, err := reopened.GetWorktreeSession(session.WorktreeID)
 	if err != nil || saved == nil {
 		t.Fatalf("could not reload the saved Shell tab: %v", err)
 	}
@@ -507,27 +507,27 @@ exec /bin/sleep 60
 		t.Fatalf("closing the idle login shell required Provider confirmation: %v, %v", result, err)
 	}
 
-	current, err := newSnapshots.GetWorkspace(session.WorkspaceID)
+	current, err := newSnapshots.GetWorktree(session.WorktreeID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	shell := &c.TerminalTab{
-		WorkspaceTabBase: c.WorkspaceTabBase{ID: "shell", Kind: "terminal", Title: "Shell", Status: "ready", CreatedAt: created},
-		ActivePaneID:     "shell", Layout: c.TerminalLayoutNode{Kind: "leaf", PaneID: "shell"},
-		Panes: []c.TerminalPaneConfig{{ID: "shell", Target: c.TerminalExecutionTarget{Kind: "local"}, Cwd: c.TerminalCwd{Kind: "workspace"}, CreatedAt: created}},
+		WorktreeTabBase: c.WorktreeTabBase{ID: "shell", Kind: "terminal", Title: "Shell", Status: "ready", CreatedAt: created},
+		ActivePaneID:    "shell", Layout: c.TerminalLayoutNode{Kind: "leaf", PaneID: "shell"},
+		Panes: []c.TerminalPaneConfig{{ID: "shell", Target: c.TerminalExecutionTarget{Kind: "local"}, Cwd: c.TerminalCwd{Kind: "worktree"}, CreatedAt: created}},
 	}
-	current, err = core.InsertWorkspaceSidebarTab(current, shell)
+	current, err = core.InsertWorktreeSidebarTab(current, shell)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := newSnapshots.UpdateWorkspace(current); err != nil {
+	if _, err := newSnapshots.UpdateWorktree(current); err != nil {
 		t.Fatal(err)
 	}
 	req.TabID, req.PaneID, req.StreamID = "shell", "shell", "ordinary"
 	if _, err := call(ctx, "attach", req); err != nil {
 		t.Fatal(err)
 	}
-	pane = service.panes[nativeTerminalKey{session.WorkspaceID, "shell", "shell"}]
+	pane = service.panes[nativeTerminalKey{session.WorktreeID, "shell", "shell"}]
 	req.Data = []byte("printf '%s:%s:%s\\n' manual-agent \"${NO_COLOR-unset}\" \"$TERM/$COLORTERM\"\n")
 	if _, err := call(ctx, "input", req); err != nil {
 		t.Fatal(err)
@@ -574,7 +574,7 @@ func TestNativeTerminalResumeUsesExactProviderSession(t *testing.T) {
 
 func TestNativeTerminalBatchPersistsOnlyConfirmedRetirements(t *testing.T) {
 	store, _ := sqliteFixture(t)
-	seedSQLiteWorkspaces(t, store, "batch-workspace")
+	seedSQLiteWorktrees(t, store, "batch-worktree")
 	const created = "2026-01-01T00:00:00.000Z"
 	project := t.TempDir()
 	binding, err := json.Marshal(c.ProjectHostBinding{
@@ -585,7 +585,7 @@ func TestNativeTerminalBatchPersistsOnlyConfirmedRetirements(t *testing.T) {
 		t.Fatal(err)
 	}
 	sqliteExec(t, store, "UPDATE project_host_bindings SET snapshot_json=?,root_path=? WHERE id='binding'", string(binding), project)
-	session, err := core.CreateWorkspaceSession("batch-workspace")
+	session, err := core.CreateWorktreeSession("batch-worktree")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -595,24 +595,24 @@ func TestNativeTerminalBatchPersistsOnlyConfirmedRetirements(t *testing.T) {
 			kind = "wsl"
 		}
 		tab := &c.TerminalTab{
-			WorkspaceTabBase: c.WorkspaceTabBase{ID: id, Kind: "terminal", Title: id, Status: "ready", CreatedAt: created},
-			ActivePaneID:     id, Layout: c.TerminalLayoutNode{Kind: "leaf", PaneID: id},
-			Panes: []c.TerminalPaneConfig{{ID: id, Target: c.TerminalExecutionTarget{Kind: kind, Distro: "Fixture"}, Cwd: c.TerminalCwd{Kind: "workspace"}, CreatedAt: created}},
+			WorktreeTabBase: c.WorktreeTabBase{ID: id, Kind: "terminal", Title: id, Status: "ready", CreatedAt: created},
+			ActivePaneID:    id, Layout: c.TerminalLayoutNode{Kind: "leaf", PaneID: id},
+			Panes: []c.TerminalPaneConfig{{ID: id, Target: c.TerminalExecutionTarget{Kind: kind, Distro: "Fixture"}, Cwd: c.TerminalCwd{Kind: "worktree"}, CreatedAt: created}},
 		}
-		session, err = core.InsertWorkspaceTab(session, tab, session.FocusedGroupID)
+		session, err = core.InsertWorktreeTab(session, tab, session.FocusedGroupID)
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
 	file := &c.FileTab{
-		WorkspaceTabBase: c.WorkspaceTabBase{ID: "file", Kind: "file", Title: "File", Status: "ready", CreatedAt: created},
-		WorkspaceID:      session.WorkspaceID, RelativePath: "notes.md", ViewMode: "source",
+		WorktreeTabBase: c.WorktreeTabBase{ID: "file", Kind: "file", Title: "File", Status: "ready", CreatedAt: created},
+		WorktreeID:      session.WorktreeID, RelativePath: "notes.md", ViewMode: "source",
 	}
-	session, err = core.InsertWorkspaceTab(session, file, session.FocusedGroupID)
+	session, err = core.InsertWorktreeTab(session, file, session.FocusedGroupID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.SaveWorkspaceSessions([]*c.WorkspaceSession{session}); err != nil {
+	if err := store.SaveWorktreeSessions([]*c.WorktreeSession{session}); err != nil {
 		t.Fatal(err)
 	}
 	snapshots, err := NewSessionSnapshotStore(store, func(err error) { t.Error(err) })
@@ -634,7 +634,7 @@ func TestNativeTerminalBatchPersistsOnlyConfirmedRetirements(t *testing.T) {
 			close(exit)
 		}
 	}()
-	waiting := nativeTerminalKey{workspace: session.WorkspaceID, tab: "stopping"}
+	waiting := nativeTerminalKey{worktree: session.WorktreeID, tab: "stopping"}
 	service.stopping = map[nativeTerminalKey]*terminalRetirement{waiting: {exits: []terminalExit{{
 		done: exit, live: true, provider: "codex", account: "managed",
 	}}}}
@@ -645,11 +645,11 @@ func TestNativeTerminalBatchPersistsOnlyConfirmedRetirements(t *testing.T) {
 		len(result.ClosedTabs) != 1 || result.ClosedTabs[0].TabID != "local" {
 		t.Fatalf("batch reported an unsupported, inactive, or unconfirmed terminal as exited: %+v %v", result, err)
 	}
-	saved, err := store.GetWorkspaceSession(session.WorkspaceID)
+	saved, err := store.GetWorktreeSession(session.WorktreeID)
 	if err != nil || len(saved.Tabs) != 3 || saved.Tabs[0].TabIdentity().ID != "wsl" || saved.Tabs[1].TabIdentity().ID != "stopping" || saved.Tabs[2].TabIdentity().ID != "file" {
 		t.Fatalf("batch did not preserve the other tab owners: %+v %v", saved, err)
 	}
-	if err := service.attach(t.Context(), nativeTerminalKey{workspace: session.WorkspaceID, tab: "stopping", pane: "stopping"}, "retry", nil, false); err == nil {
+	if err := service.attach(t.Context(), nativeTerminalKey{worktree: session.WorktreeID, tab: "stopping", pane: "stopping"}, "retry", nil, false); err == nil {
 		t.Fatal("reattach launched another PTY before the previous process stopped")
 	}
 	var blocked *c.RuntimeError
@@ -685,13 +685,13 @@ func TestNativeTerminalBatchPersistsOnlyConfirmedRetirements(t *testing.T) {
 // installed under the same name while the user is deciding.
 func TestChatExternalFileGrantRequiresUnchangedFile(t *testing.T) {
 	store, _ := sqliteFixture(t)
-	seedSQLiteWorkspaces(t, store)
+	seedSQLiteWorktrees(t, store)
 	sqliteExec(t, store, "DELETE FROM project_host_bindings WHERE id='binding'")
 	if _, err := store.SaveProjectHostBinding(c.ProjectHostBinding{ID: "binding", ProjectID: "project", Host: c.ExecutionHost{Kind: "local"}, RootPath: "/project", VCS: "git", State: "ready", PathFlavor: "posix", CreatedAt: "2026-01-01T00:00:00Z", UpdatedAt: "2026-01-01T00:00:00Z"}); err != nil {
 		t.Fatal(err)
 	}
 
-	sqliteExec(t, store, "INSERT INTO workspaces(id,project_id,binding_id,path,is_main_worktree,availability) VALUES ('workspace','project','binding','/project',1,'available')")
+	sqliteExec(t, store, "INSERT INTO worktrees(id,project_id,binding_id,path,is_main_worktree,availability) VALUES ('worktree','project','binding','/project',1,'available')")
 	service := &NativeTerminalService{storage: store}
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -701,7 +701,7 @@ func TestChatExternalFileGrantRequiresUnchangedFile(t *testing.T) {
 	if err := os.WriteFile(path, []byte("first"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	in := c.ExternalChatFileRequest{WorkspaceID: "workspace", Path: path, FileTabID: "file"}
+	in := c.ExternalChatFileRequest{WorktreeID: "worktree", Path: path, FileTabID: "file"}
 	request := func(method string) (any, error) {
 		params, err := json.Marshal(in)
 		if err != nil {
@@ -726,7 +726,7 @@ func TestChatExternalFileGrantRequiresUnchangedFile(t *testing.T) {
 	if _, err := request("confirm"); err == nil {
 		t.Fatal("replacement inherited the original file's approval")
 	}
-	read := c.NativeTerminalRequest{WorkspaceID: in.WorkspaceID, FileTabID: in.FileTabID, ExpectedPath: path}
+	read := c.NativeTerminalRequest{WorktreeID: in.WorktreeID, FileTabID: in.FileTabID, ExpectedPath: path}
 	if _, err := service.handleTerminalLinkFile("nativeTerminal.link.read", read); err == nil {
 		t.Fatal("unconfirmed replacement was readable")
 	}
@@ -755,11 +755,11 @@ func TestRelayShellReconnectRetainsWorkingShell(t *testing.T) {
 	t.Setenv("HOME", dir)
 	t.Setenv("SHELL", "/bin/sh")
 	store, _ := sqliteFixture(t)
-	seedSQLiteWorkspaces(t, store, "ssh-shell")
-	sqliteExec(t, store, "UPDATE workspaces SET path=? WHERE id='ssh-shell'", dir)
+	seedSQLiteWorktrees(t, store, "ssh-shell")
+	sqliteExec(t, store, "UPDATE worktrees SET path=? WHERE id='ssh-shell'", dir)
 	service := NewNativeTerminalService(store, nil, &RetiredTerminalTabs{})
-	service.AttachWorkspaceResources(NewWorkspaceResources(), &KeyedOperationQueue{})
-	in := c.NativeTerminalRequest{WorkspaceID: "ssh-shell", TabID: "shell-tab", PaneID: "shell-pane", StreamID: "original"}
+	service.AttachWorktreeResources(NewWorktreeResources(), &KeyedOperationQueue{})
+	in := c.NativeTerminalRequest{WorktreeID: "ssh-shell", TabID: "shell-tab", PaneID: "shell-pane", StreamID: "original"}
 	call := func(method string, in c.NativeTerminalRequest) (any, error) {
 		t.Helper()
 		raw, err := json.Marshal(in)
@@ -789,7 +789,7 @@ func TestRelayShellReconnectRetainsWorkingShell(t *testing.T) {
 			}
 			time.Sleep(10 * time.Millisecond)
 		}
-		t.Fatalf("shell did not write %s in the remote Workspace", file)
+		t.Fatalf("shell did not write %s in the remote Worktree", file)
 		return ""
 	}
 	pid := waitOutput("before")

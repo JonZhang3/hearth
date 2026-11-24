@@ -102,7 +102,7 @@ func relayRecoveryMethod(method string) bool {
 	switch method {
 	case "nativeTerminal.reattach", "nativeTerminal.close", "nativeTerminal.frame", "nativeTerminal.input", "nativeTerminal.resize", "nativeTerminal.signal":
 		return true
-	case "sshRelay.stop", "sshRelay.status", "sshRelay.stopIfIdle", "workspaceSession.agentSnapshot", "files.read", "files.writeTextConditional", "chat.thread.get", "workspaceSession.agentHistory", "workspace.remove.inspect":
+	case "sshRelay.stop", "sshRelay.status", "sshRelay.stopIfIdle", "worktreeSession.agentSnapshot", "files.read", "files.writeTextConditional", "chat.thread.get", "worktreeSession.agentHistory", "worktree.remove.inspect":
 		return true
 	}
 	return false
@@ -130,13 +130,13 @@ func (NativeRemoteRPCCodec) checkRelayMethod(method string, params json.RawMessa
 		capability = "native-source-control"
 	case strings.HasPrefix(method, "project."):
 		capability = "native-projects"
-	case strings.HasPrefix(method, "workspace."):
-		capability = "native-workspace-management"
-	case method == "workspaceSession.agentSnapshot":
+	case strings.HasPrefix(method, "worktree."):
+		capability = "native-worktree-management"
+	case method == "worktreeSession.agentSnapshot":
 		capability = "native-agent-navigation"
 	case c.IsRemoteChatExecutionMethod(method):
 		capability = RemoteChatExecutionCapability
-	case method == "chat.thread.get" || method == "chat.attachments.readImageChunk" || method == "workspaceSession.agentHistory":
+	case method == "chat.thread.get" || method == "chat.attachments.readImageChunk" || method == "worktreeSession.agentHistory":
 		capability = "native-chat-history"
 	case strings.HasPrefix(method, "chat."):
 		capability = "native-chat-archive"

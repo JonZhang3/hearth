@@ -202,7 +202,7 @@ func (d *desktop) fileNotebook(ctx *n.Context, tab *c.FileTab, v *fileView) {
 	}
 	doc := s.doc
 	readonly := v.code.ReadOnly
-	local := d.chatWorkspaceIsLocal(tab.WorkspaceID)
+	local := d.chatWorktreeIsLocal(tab.WorktreeID)
 	t := d.theme
 	n.Row(ctx).FillWidth().AlignItems(n.Center).Gap(8).Padding(4, 14).BorderWidth(0, 0, 1, 0).BorderColor(t.Tokens.Color("edge")).Children(func() {
 		n.Icon(ctx, icons.Get("Notebook01Icon", false)).Size(16, 16).TextColor(t.Tokens.Color("muted-foreground"))
@@ -214,7 +214,7 @@ func (d *desktop) fileNotebook(ctx *n.Context, tab *c.FileTab, v *fileView) {
 		}
 		n.Text(ctx, count+"  ·  "+s.description).SingleLine().MinWidth(0).Grow(1).FontFeatures("tnum").FontSize(t.SmallFontSize()).TextColor(t.Tokens.Color("muted-foreground"))
 		if !local && !readonly {
-			hint := "Python runs in local workspaces only"
+			hint := "Python runs in local worktrees only"
 			if strings.HasPrefix(d.tr.Locale, "zh") {
 				hint = "仅本地工作区支持运行 Python"
 			}
@@ -394,7 +394,7 @@ func (d *desktop) fileNotebook(ctx *n.Context, tab *c.FileTab, v *fileView) {
 
 func (d *desktop) runNotebookCell(tab *c.FileTab, v *fileView, id string) {
 	s := &v.notebook
-	if !d.chatWorkspaceIsLocal(tab.WorkspaceID) || v.code.ReadOnly || v.conflict != nil || v.saving || s.doc == nil || s.source != v.content || tab.RelativePath != s.pendingPath || s.runID != "" {
+	if !d.chatWorktreeIsLocal(tab.WorktreeID) || v.code.ReadOnly || v.conflict != nil || v.saving || s.doc == nil || s.source != v.content || tab.RelativePath != s.pendingPath || s.runID != "" {
 		return
 	}
 	confirmedSource, err := s.doc.PythonThrough(id)
@@ -431,7 +431,7 @@ func (d *desktop) runNotebookCell(tab *c.FileTab, v *fileView, id string) {
 			// Allow process-tree cleanup and transport of the final captured output.
 			ctx, cancel := context.WithTimeout(context.Background(), c.NotebookRunTimeout+15*time.Second)
 			defer cancel()
-			err = d.client.Request(ctx, c.FileRunNotebookCell, c.FileRequest{WorkspaceID: file.WorkspaceID, RelativePath: file.RelativePath, CellID: id, ETag: etag}, &result)
+			err = d.client.Request(ctx, c.FileRunNotebookCell, c.FileRequest{WorktreeID: file.WorktreeID, RelativePath: file.RelativePath, CellID: id, ETag: etag}, &result)
 		}
 		mygo.RunOnMain(func() {
 			s.runID = ""

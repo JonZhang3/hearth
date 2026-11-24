@@ -5,7 +5,7 @@ package contracts
 type ChatAgent struct {
 	ID                 string  `json:"id"`
 	Kind               string  `json:"kind"`
-	WorkspaceID        string  `json:"workspaceId"`
+	WorktreeID         string  `json:"worktreeId"`
 	ParentThreadID     string  `json:"parentThreadId"`
 	ParentAgentID      *string `json:"parentAgentId"`
 	ThreadID           *string `json:"threadId"`
@@ -45,7 +45,7 @@ type ChatAgentUpdatedEvent struct {
 	Type           string    `json:"type"`
 	EventID        string    `json:"eventId"`
 	CreatedAt      string    `json:"createdAt"`
-	WorkspaceID    string    `json:"workspaceId"`
+	WorktreeID     string    `json:"worktreeId"`
 	ThreadID       string    `json:"threadId"`
 	AgentID        string    `json:"agentId"`
 	SubscriptionID string    `json:"subscriptionId"`

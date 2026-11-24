@@ -16,7 +16,7 @@ import (
 	n "github.com/egoist/mygo/ui"
 )
 
-func (d *desktop) saveSourceDraft(s *sourceWorkspace) {
+func (d *desktop) saveSourceDraft(s *sourceWorktree) {
 	if d.preferences == nil {
 		return
 	}
@@ -33,7 +33,7 @@ func (d *desktop) saveSourceDraft(s *sourceWorkspace) {
 }
 
 // sourceCommitMessageInput shares the editor and generation control across both draft owners.
-func (d *desktop) sourceCommitMessageInput(ctx *n.Context, s *sourceWorkspace, message *string, label, placeholder, scope string, disabled, canGenerate bool) n.Element {
+func (d *desktop) sourceCommitMessageInput(ctx *n.Context, s *sourceWorktree, message *string, label, placeholder, scope string, disabled, canGenerate bool) n.Element {
 	t, tr := d.theme, d.tr
 	var input n.Element
 	n.Box(ctx).FillWidth().Children(func() {
@@ -94,7 +94,7 @@ func (d *desktop) sourceCommitMessageInput(ctx *n.Context, s *sourceWorkspace, m
 	return input
 }
 
-func (d *desktop) generateSourceCommitFor(s *sourceWorkspace, scope string, apply func(string)) {
+func (d *desktop) generateSourceCommitFor(s *sourceWorktree, scope string, apply func(string)) {
 	if s.generating {
 		s.generationRevision++
 		sourceRead(d, s, "provider.cancelCommitMessageGeneration", c.SourceControlRequest{}, func(_ struct{ Cancelled bool }, err error) {
@@ -110,7 +110,7 @@ func (d *desktop) generateSourceCommitFor(s *sourceWorkspace, scope string, appl
 		ctx, cancel := context.WithTimeout(context.Background(), 125*time.Second)
 		defer cancel()
 		var result struct{ Status, Message string }
-		err := d.client.Request(ctx, "provider.generateCommitMessage", map[string]string{"workspaceId": s.id, "scope": scope}, &result)
+		err := d.client.Request(ctx, "provider.generateCommitMessage", map[string]string{"worktreeId": s.id, "scope": scope}, &result)
 		mygo.RunOnMain(func() {
 			s.generating = false
 			if s.generationRevision != revision {
@@ -336,7 +336,7 @@ func (d *desktop) sourceGenerationSettingsRows() []settingRow {
 }
 
 // Both status surfaces choose the same action from the last validated Git state.
-func (s *sourceWorkspace) statusPrimary(count int) (push, disabled bool) {
+func (s *sourceWorktree) statusPrimary(count int) (push, disabled bool) {
 	status := s.status
 	push = count == 0 && status.Upstream != nil
 	blocked := s.busy || s.generating || s.statusFailure != "" || status.Operation != "none"
@@ -346,7 +346,7 @@ func (s *sourceWorkspace) statusPrimary(count int) (push, disabled bool) {
 	return false, blocked || count == 0
 }
 
-func (s *sourceWorkspace) openCommitDialog() {
+func (s *sourceWorktree) openCommitDialog() {
 	s.commitDialogMessage = ""
 	s.commitIncludeUnstaged = n.CheckOn
 	s.failure = ""
@@ -354,10 +354,10 @@ func (s *sourceWorkspace) openCommitDialog() {
 }
 
 func (d *desktop) sourceStatusBar(ctx *n.Context, available float32) {
-	if d.data == nil || d.data.Session == nil || !d.explorerGitEnabled(d.data.Session.WorkspaceID) {
+	if d.data == nil || d.data.Session == nil || !d.explorerGitEnabled(d.data.Session.WorktreeID) {
 		return
 	}
-	s := d.sourceWorkspaceFor(d.data.Session.WorkspaceID)
+	s := d.sourceWorktreeFor(d.data.Session.WorktreeID)
 	if s.status == nil {
 		return
 	}
@@ -396,7 +396,7 @@ func (d *desktop) sourceStatusBar(ctx *n.Context, available float32) {
 				t.Tooltip(ctx, changed, changes)
 			}
 			if changed.Clicked() {
-				d.openWorkspaceTool(s.id, "source-control")
+				d.openWorktreeTool(s.id, "source-control")
 			}
 		}
 		tooltip := label
@@ -502,7 +502,7 @@ func (d *desktop) sourceStatusBar(ctx *n.Context, available float32) {
 	})
 }
 
-func (d *desktop) submitSourceCommit(s *sourceWorkspace, all bool, followup string) {
+func (d *desktop) submitSourceCommit(s *sourceWorktree, all bool, followup string) {
 	if s.busy {
 		return
 	}
@@ -521,7 +521,7 @@ func (d *desktop) submitSourceCommit(s *sourceWorkspace, all bool, followup stri
 	})
 }
 
-func (d *desktop) submitSourceDialogCommit(s *sourceWorkspace, scope, followup string) {
+func (d *desktop) submitSourceDialogCommit(s *sourceWorktree, scope, followup string) {
 	if d.resourceRestartActive() {
 		return
 	}

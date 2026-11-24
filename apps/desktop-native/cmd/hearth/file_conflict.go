@@ -37,9 +37,9 @@ func (d *desktop) refreshFileFromDisk(tab *c.FileTab, v *fileView) {
 	}
 	v.diskRead++
 	generation := v.diskRead
-	workspace, relative, id := tab.WorkspaceID, tab.RelativePath, tab.ID
+	worktree, relative, id := tab.WorktreeID, tab.RelativePath, tab.ID
 	go func() {
-		read, err := d.client.ReadFile(context.Background(), workspace, relative)
+		read, err := d.client.ReadFile(context.Background(), worktree, relative)
 		mygo.RunOnMain(func() {
 			tab := d.latestFileTab(v.tab)
 			if d.explorer.files[id] != v || v.diskRead != generation || tab.RelativePath != relative || v.saving || v.notebook.dirty || tab.DirtyDraftContent != nil {
@@ -82,9 +82,9 @@ func (d *desktop) readFileConflict(tab *c.FileTab, v *fileView, revert bool) {
 	}
 	conflict.reading = true
 	revision := v.draftRevision
-	workspace, relative, id := tab.WorkspaceID, tab.RelativePath, tab.ID
+	worktree, relative, id := tab.WorktreeID, tab.RelativePath, tab.ID
 	go func() {
-		disk, err := d.client.ReadEditorFile(context.Background(), workspace, relative, !revert)
+		disk, err := d.client.ReadEditorFile(context.Background(), worktree, relative, !revert)
 		mygo.RunOnMain(func() {
 			conflict.reading = false
 			defer d.window.Invalidate()

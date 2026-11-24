@@ -41,15 +41,15 @@ type notificationState struct {
 	cancelDelivery     context.CancelFunc
 }
 
-type chatNotificationTarget struct{ workspaceID, threadID string }
+type chatNotificationTarget struct{ worktreeID, threadID string }
 
 func parseChatNotificationTarget(id string) (chatNotificationTarget, bool) {
 	parts := strings.Split(id, ":")
 	if len(parts) != 6 || parts[0] != "chat" || parts[1] != "v2" {
 		return chatNotificationTarget{}, false
 	}
-	workspace, thread := parts[2], parts[3]
-	if _, err := uuid.Parse(workspace); err != nil {
+	worktree, thread := parts[2], parts[3]
+	if _, err := uuid.Parse(worktree); err != nil {
 		return chatNotificationTarget{}, false
 	}
 	sequence, sequenceErr := strconv.ParseInt(parts[4], 10, 64)
@@ -57,7 +57,7 @@ func parseChatNotificationTarget(id string) (chatNotificationTarget, bool) {
 		!slices.Contains([]string{"done", "waiting-input", "waiting-permission"}, parts[5]) {
 		return chatNotificationTarget{}, false
 	}
-	return chatNotificationTarget{workspace, thread}, true
+	return chatNotificationTarget{worktree, thread}, true
 }
 
 func (d *desktop) mountNotifications() {
@@ -69,8 +69,8 @@ func (d *desktop) mountNotifications() {
 	offClick := mygo.App.OnNotificationClick(func(id string) {
 		if target, ok := parseChatNotificationTarget(id); ok {
 			d.openNotificationChat(target)
-		} else if workspace, tab, _, ok := app.ParseTerminalNotificationTarget(id); ok {
-			mygo.RunOnMain(func() { d.openNotificationTerminal(workspace, tab) })
+		} else if worktree, tab, _, ok := app.ParseTerminalNotificationTarget(id); ok {
+			mygo.RunOnMain(func() { d.openNotificationTerminal(worktree, tab) })
 		}
 	})
 	offNavigation := d.client.Subscribe(func(envelope c.RuntimeEventEnvelope) {
@@ -130,8 +130,8 @@ func (d *desktop) applyNotificationNavigation(changes []c.AgentNavigationChange,
 			continue
 		}
 		if change.Operation == "invalidate" {
-			d.notifications.chats.InvalidateWorkspace(change.WorkspaceID)
-			d.notifications.terminals.InvalidateWorkspace(change.WorkspaceID)
+			d.notifications.chats.InvalidateWorktree(change.WorktreeID)
+			d.notifications.terminals.InvalidateWorktree(change.WorktreeID)
 			d.notifications.navigationReady = false
 			d.refreshNotificationNavigation()
 			continue
@@ -172,7 +172,7 @@ func (d *desktop) refreshNotificationNavigation() {
 	go func() {
 		defer cancel()
 		var snapshot c.AgentNavigationSnapshot
-		err := d.client.Request(ctx, "workspaceSession.agentSnapshot", struct{}{}, &snapshot)
+		err := d.client.Request(ctx, "worktreeSession.agentSnapshot", struct{}{}, &snapshot)
 		mygo.RunOnMain(func() {
 			d.notifications.navigationReading = false
 			if d.notifications.navigationClosed {
@@ -228,10 +228,10 @@ func (d *desktop) dispatchChatNotification(observed app.ChatNotificationTransiti
 			if deliveryContext.Err() != nil {
 				return
 			}
-			var session *c.WorkspaceSession
+			var session *c.WorktreeSession
 			var readError error
 			if observed.Activity == "done" {
-				session, readError = d.client.GetWorkspaceSession(deliveryContext, observed.WorkspaceID)
+				session, readError = d.client.GetWorktreeSession(deliveryContext, observed.WorktreeID)
 			}
 			mygo.RunOnMain(func() {
 				delete(d.notifications.inFlight, observed.ID)
@@ -247,10 +247,10 @@ func (d *desktop) dispatchChatNotification(observed app.ChatNotificationTransiti
 					if readError != nil || session == nil {
 						return
 					}
-					if d.data != nil && d.data.Session != nil && d.data.Session.WorkspaceID == current.WorkspaceID {
+					if d.data != nil && d.data.Session != nil && d.data.Session.WorktreeID == current.WorktreeID {
 						session = d.data.Session
 					}
-					if !slices.ContainsFunc(session.Tabs, func(tab c.WorkspaceTab) bool {
+					if !slices.ContainsFunc(session.Tabs, func(tab c.WorktreeTab) bool {
 						chat, ok := tab.(*c.ChatTab)
 						return ok && chat.ThreadID == current.ThreadID
 					}) {
@@ -262,7 +262,7 @@ func (d *desktop) dispatchChatNotification(observed app.ChatNotificationTransiti
 				}
 				d.notifications.inFlight[current.ID] = true
 				title, body := d.chatNotificationCopy(current)
-				d.deliverSystemNotification(current.ID, "chat:v2:"+current.WorkspaceID+":"+strings.TrimPrefix(current.ID, "chat:"), title, body, "chat-status", prefs)
+				d.deliverSystemNotification(current.ID, "chat:v2:"+current.WorktreeID+":"+strings.TrimPrefix(current.ID, "chat:"), title, body, "chat-status", prefs)
 			})
 		}()
 	})
@@ -303,7 +303,7 @@ func (d *desktop) chatNotificationCopy(event app.ChatNotificationTransition) (st
 			}
 		}
 	}
-	title, fallback := d.agentNotificationHeading(event.WorkspaceID, kind, event.Activity)
+	title, fallback := d.agentNotificationHeading(event.WorktreeID, kind, event.Activity)
 	candidate := ""
 	if event.Activity == "done" {
 		for _, message := range slices.Backward(event.Snapshot.Messages) {
@@ -347,22 +347,22 @@ func (d *desktop) openNotificationChat(target chatNotificationTarget) {
 		}
 		return
 	}
-	if d.workspaceUnavailable(target.workspaceID) {
+	if d.worktreeUnavailable(target.worktreeID) {
 		d.openExistingChat(target.threadID, "", "preview")
 		return
 	}
-	d.openChatInWorkspace(target.threadID, target.workspaceID, "preview", d.beginWorkspaceNavigation(), true)
+	d.openChatInWorktree(target.threadID, target.worktreeID, "preview", d.beginWorktreeNavigation(), true)
 }
 
-// Recheck ownership when the target Workspace is unavailable or unknown.
-func (d *desktop) openExistingChat(threadID, workspaceID, openMode string) {
-	if d.workspaceUnavailable(workspaceID) || workspaceID != "" && d.sidebarChatActions.changing["chat:"+threadID] {
+// Recheck ownership when the target Worktree is unavailable or unknown.
+func (d *desktop) openExistingChat(threadID, worktreeID, openMode string) {
+	if d.worktreeUnavailable(worktreeID) || worktreeID != "" && d.sidebarChatActions.changing["chat:"+threadID] {
 		d.applyNavigation(nil)
 		return
 	}
-	current := d.beginWorkspaceNavigation()
-	if workspaceID != "" {
-		d.openChatInWorkspace(threadID, workspaceID, openMode, current, false)
+	current := d.beginWorktreeNavigation()
+	if worktreeID != "" {
+		d.openChatInWorktree(threadID, worktreeID, openMode, current, false)
 		return
 	}
 	d.runCloseWork(func() {
@@ -389,53 +389,53 @@ func (d *desktop) finishUnresolvedNotificationNavigation(current func() bool, er
 	d.sidebarNavigating = false
 	d.applyNavigation(nil)
 	if err != nil {
-		d.reportWorkspaceError(err, "userErrors.chat")
+		d.reportWorktreeError(err, "userErrors.chat")
 	}
 }
 
 func (d *desktop) queueResolvedNotificationChat(snapshot *c.ChatThreadSnapshot, threadID, openMode string, current func() bool) bool {
-	if !current() || !chatWorkspaceMatches(snapshot, threadID, "") || d.workspaceUnavailable(snapshot.Thread.WorkspaceID) {
+	if !current() || !chatWorktreeMatches(snapshot, threadID, "") || d.worktreeUnavailable(snapshot.Thread.WorktreeID) {
 		return false
 	}
-	d.openChatInWorkspace(threadID, snapshot.Thread.WorkspaceID, openMode, current, false)
+	d.openChatInWorktree(threadID, snapshot.Thread.WorktreeID, openMode, current, false)
 	return true
 }
 
-func chatWorkspaceMatches(snapshot *c.ChatThreadSnapshot, threadID, workspaceID string) bool {
+func chatWorktreeMatches(snapshot *c.ChatThreadSnapshot, threadID, worktreeID string) bool {
 	if snapshot == nil {
 		return false
 	}
 	thread := snapshot.Thread
-	return thread.ID == threadID && thread.ArchivedAt == nil && thread.WorkspaceID != "" &&
-		thread.WorkspaceID != "standalone" && (workspaceID == "" || thread.WorkspaceID == workspaceID)
+	return thread.ID == threadID && thread.ArchivedAt == nil && thread.WorktreeID != "" &&
+		thread.WorktreeID != "standalone" && (worktreeID == "" || thread.WorktreeID == worktreeID)
 }
 
-func activateOpenedChat(opened *c.ChatTabCreateResult) (*c.WorkspaceSession, error) {
-	for _, tab := range opened.WorkspaceSession.Tabs {
+func activateOpenedChat(opened *c.ChatTabCreateResult) (*c.WorktreeSession, error) {
+	for _, tab := range opened.WorktreeSession.Tabs {
 		if chat, ok := tab.(*c.ChatTab); ok && chat.ThreadID == opened.Snapshot.Thread.ID {
-			return core.ActivateWorkspaceTab(opened.WorkspaceSession, chat.ID)
+			return core.ActivateWorktreeTab(opened.WorktreeSession, chat.ID)
 		}
 	}
-	return opened.WorkspaceSession, nil
+	return opened.WorktreeSession, nil
 }
 
-func (d *desktop) openChatInWorkspace(threadID, workspaceID, openMode string, current func() bool, resolveMoved bool) {
+func (d *desktop) openChatInWorktree(threadID, worktreeID, openMode string, current func() bool, resolveMoved bool) {
 	var data *app.ActivatedProjects
 	var openedThreadID string
 	var navigationErr error
 	var moved *c.ChatThreadSnapshot
-	d.enqueueWorkspaceOperation(workspaceID, func(ctx context.Context) (*c.WorkspaceSession, error) {
-		var saved *c.WorkspaceSession
-		saved, openedThreadID, navigationErr = openWorkspaceChatTab(ctx, d.client, threadID, workspaceID, openMode, current)
+	d.enqueueWorktreeOperation(worktreeID, func(ctx context.Context) (*c.WorktreeSession, error) {
+		var saved *c.WorktreeSession
+		saved, openedThreadID, navigationErr = openWorktreeChatTab(ctx, d.client, threadID, worktreeID, openMode, current)
 		if resolveMoved && saved == nil && current() {
-			moved = readMovedNotificationChat(ctx, d.client.ReadChat, threadID, workspaceID)
+			moved = readMovedNotificationChat(ctx, d.client.ReadChat, threadID, worktreeID)
 			if moved != nil {
 				return nil, nil
 			}
 		}
 		if current() {
 			if navigationErr == nil && saved != nil {
-				data, navigationErr = d.owner.SelectWhileCurrent(ctx, workspaceID, current)
+				data, navigationErr = d.owner.SelectWhileCurrent(ctx, worktreeID, current)
 			}
 			if navigationErr != nil && data == nil {
 				data, _ = d.owner.Load(ctx)
@@ -452,7 +452,7 @@ func (d *desktop) openChatInWorkspace(threadID, workspaceID, openMode string, cu
 		}
 		d.sidebarNavigating = false
 		if navigationErr != nil {
-			d.reportWorkspaceError(navigationErr, "userErrors.chat")
+			d.reportWorktreeError(navigationErr, "userErrors.chat")
 		}
 		if d.applyNavigation(data) && navigationErr == nil {
 			d.settings.open = false
@@ -467,40 +467,40 @@ func (d *desktop) openChatInWorkspace(threadID, workspaceID, openMode string, cu
 	})
 }
 
-func readMovedNotificationChat(ctx context.Context, read func(context.Context, string) (*c.ChatThreadSnapshot, error), threadID, workspaceID string) *c.ChatThreadSnapshot {
+func readMovedNotificationChat(ctx context.Context, read func(context.Context, string) (*c.ChatThreadSnapshot, error), threadID, worktreeID string) *c.ChatThreadSnapshot {
 	snapshot, err := read(ctx, threadID)
-	if err == nil && chatWorkspaceMatches(snapshot, threadID, "") && snapshot.Thread.WorkspaceID != workspaceID {
+	if err == nil && chatWorktreeMatches(snapshot, threadID, "") && snapshot.Thread.WorktreeID != worktreeID {
 		return snapshot
 	}
 	return nil
 }
 
-type workspaceChatOpener interface {
-	ReadWorkspaceChat(context.Context, string, string) (*c.ChatThreadSnapshot, error)
-	GetWorkspaceSession(context.Context, string) (*c.WorkspaceSession, error)
+type worktreeChatOpener interface {
+	ReadWorktreeChat(context.Context, string, string) (*c.ChatThreadSnapshot, error)
+	GetWorktreeSession(context.Context, string) (*c.WorktreeSession, error)
 	OpenChatTab(context.Context, c.ChatTabOpenInput) (*c.ChatTabCreateResult, error)
-	UpdateWorkspaceSession(context.Context, *c.WorkspaceSession) (*c.WorkspaceSession, error)
+	UpdateWorktreeSession(context.Context, *c.WorktreeSession) (*c.WorktreeSession, error)
 }
 
 // Navigation owns the page selection. A committed tab still belongs to its
-// original Workspace after the user chooses another destination.
-func openWorkspaceChatTab(ctx context.Context, runtime workspaceChatOpener, threadID, workspaceID, openMode string, current func() bool) (*c.WorkspaceSession, string, error) {
+// original Worktree after the user chooses another destination.
+func openWorktreeChatTab(ctx context.Context, runtime worktreeChatOpener, threadID, worktreeID, openMode string, current func() bool) (*c.WorktreeSession, string, error) {
 	if !current() {
 		return nil, "", nil
 	}
-	snapshot, err := runtime.ReadWorkspaceChat(ctx, workspaceID, threadID)
-	if err != nil || !chatWorkspaceMatches(snapshot, threadID, workspaceID) {
+	snapshot, err := runtime.ReadWorktreeChat(ctx, worktreeID, threadID)
+	if err != nil || !chatWorktreeMatches(snapshot, threadID, worktreeID) {
 		return nil, "", err
 	}
-	session, err := runtime.GetWorkspaceSession(ctx, workspaceID)
+	session, err := runtime.GetWorktreeSession(ctx, worktreeID)
 	if err != nil || !current() {
 		return nil, "", err
 	}
-	opened, err := runtime.OpenChatTab(ctx, c.ChatTabOpenInput{WorkspaceID: workspaceID, ThreadID: threadID, TabID: uuid.NewString(), TargetGroupID: session.FocusedGroupID, OpenMode: openMode})
+	opened, err := runtime.OpenChatTab(ctx, c.ChatTabOpenInput{WorktreeID: worktreeID, ThreadID: threadID, TabID: uuid.NewString(), TargetGroupID: session.FocusedGroupID, OpenMode: openMode})
 	if err != nil {
 		return nil, "", err
 	}
-	saved, openedThreadID := opened.WorkspaceSession, opened.Snapshot.Thread.ID
+	saved, openedThreadID := opened.WorktreeSession, opened.Snapshot.Thread.ID
 	if !current() {
 		return saved, openedThreadID, nil
 	}
@@ -508,7 +508,7 @@ func openWorkspaceChatTab(ctx context.Context, runtime workspaceChatOpener, thre
 	if err != nil || next == saved || !current() {
 		return saved, openedThreadID, err
 	}
-	updated, err := runtime.UpdateWorkspaceSession(ctx, next)
+	updated, err := runtime.UpdateWorktreeSession(ctx, next)
 	if err != nil {
 		return saved, openedThreadID, err
 	}
@@ -641,17 +641,17 @@ func (d *desktop) deliverTerminalNotification(observed app.TerminalNotificationT
 	})
 }
 
-func (d *desktop) notificationContextName(workspaceID string) string {
-	contextName := d.tr.NotificationsAgentWorkspace()
+func (d *desktop) notificationContextName(worktreeID string) string {
+	contextName := d.tr.NotificationsAgentWorktree()
 	if d.data == nil {
 		return contextName
 	}
 	for _, project := range d.data.Projects {
-		for _, workspace := range project.Workspaces {
-			if workspace.ID == workspaceID {
-				name := filepath.Base(workspace.Path)
-				if workspace.Branch != nil && strings.TrimSpace(*workspace.Branch) != "" {
-					name = *workspace.Branch
+		for _, worktree := range project.Worktrees {
+			if worktree.ID == worktreeID {
+				name := filepath.Base(worktree.Path)
+				if worktree.Branch != nil && strings.TrimSpace(*worktree.Branch) != "" {
+					name = *worktree.Branch
 				}
 				contextName = project.Project.Name + " / " + name
 			}
@@ -680,7 +680,7 @@ func notificationProviderLabel(kind *string, fallback string) string {
 // terminalNotificationCopy follows buildAgentNotification. Navigation
 // carries no transcript text, so the body uses the original fallbacks.
 func (d *desktop) terminalNotificationCopy(event app.TerminalNotificationTransition) (string, string) {
-	title, body := d.agentNotificationHeading(event.WorkspaceID, event.ProviderKind, event.Activity)
+	title, body := d.agentNotificationHeading(event.WorktreeID, event.ProviderKind, event.Activity)
 	if event.Activity == "done" && strings.TrimSpace(event.Title) != "" {
 		body = d.tr.AgentNotificationConversation(event.Title)
 	}
@@ -689,7 +689,7 @@ func (d *desktop) terminalNotificationCopy(event app.TerminalNotificationTransit
 
 // agentNotificationHeading is buildAgentNotification's title and the
 // activity's fallback body, shared by Chat and Terminal notifications.
-func (d *desktop) agentNotificationHeading(workspaceID string, providerKind *string, activity string) (title, fallback string) {
+func (d *desktop) agentNotificationHeading(worktreeID string, providerKind *string, activity string) (title, fallback string) {
 	tr := d.tr
 	action, fallback := tr.AgentNotificationActionsDone(), tr.NotificationsAgentDone()
 	switch activity {
@@ -699,7 +699,7 @@ func (d *desktop) agentNotificationHeading(workspaceID string, providerKind *str
 		action, fallback = tr.AgentNotificationActionsPermission(), tr.NotificationsAgentPermission()
 	}
 	provider := notificationProviderLabel(providerKind, tr.NotificationsAgentAssistant())
-	return notificationText(notificationText(d.notificationContextName(workspaceID), 80)+" - "+provider+" "+action, 128), fallback
+	return notificationText(notificationText(d.notificationContextName(worktreeID), 80)+" - "+provider+" "+action, 128), fallback
 }
 
 func (d *desktop) resetNotificationTrackers() {
@@ -713,13 +713,13 @@ func notificationsPermitted(permission platform.NotificationPermission) bool {
 }
 
 // openNotificationTerminal activates the clicked pane's tab, navigating to
-// its Workspace first. A tab that no longer exists does nothing.
-func (d *desktop) openNotificationTerminal(workspace, tab string) {
-	if d.quitRequest != nil || d.workspaceUnavailable(workspace) {
+// its Worktree first. A tab that no longer exists does nothing.
+func (d *desktop) openNotificationTerminal(worktree, tab string) {
+	if d.quitRequest != nil || d.worktreeUnavailable(worktree) {
 		return
 	}
 	if d.window != nil {
 		d.window.Focus()
 	}
-	d.selectWorkspaceTab(workspace, tab)
+	d.selectWorktreeTab(worktree, tab)
 }

@@ -30,9 +30,9 @@ type ChatAttachment struct {
 }
 
 type ChatImageReadInput struct {
-	ThreadID    string         `json:"threadId"`
-	WorkspaceID string         `json:"workspaceId,omitempty"`
-	Image       ChatAttachment `json:"image"`
+	ThreadID   string         `json:"threadId"`
+	WorktreeID string         `json:"worktreeId,omitempty"`
+	Image      ChatAttachment `json:"image"`
 }
 
 type ChatImageChunkInput struct {
@@ -41,7 +41,7 @@ type ChatImageChunkInput struct {
 }
 
 func (input ChatImageChunkInput) Valid() bool {
-	return input.WorkspaceID != "" && input.ThreadID != "" &&
+	return input.WorktreeID != "" && input.ThreadID != "" &&
 		input.Image.SizeBytes > 0 && input.Image.SizeBytes <= ChatImageAttachmentLimit &&
 		input.Offset >= 0 && input.Offset < input.Image.SizeBytes && input.Offset%ChatImageRelayChunkBytes == 0
 }

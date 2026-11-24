@@ -36,9 +36,9 @@ type resourceUsageView struct {
 	mounted, visible, suspended bool
 	open                        bool
 	popover                     u.MorphPopoverState
-	projects, workspaces        map[string]*resourceDisclosure
+	projects, worktrees         map[string]*resourceDisclosure
 	application                 resourceDisclosure
-	workspace                   string
+	worktree                    string
 	action                      resourceActionView
 	browserFallback             bool
 }
@@ -229,17 +229,17 @@ func (d *desktop) markBrowserUsageUnknown(snapshot *c.ResourceUsageSnapshot) {
 			snapshot.SharedGroups[i].ResourceUsage = c.ResourceUsage{}
 		}
 	}
-	browserWorkspaces := make(map[string]bool)
+	browserWorktrees := make(map[string]bool)
 	for key, page := range d.browser.pages {
 		if page.page != nil {
-			browserWorkspaces[key.workspace] = true
+			browserWorktrees[key.worktree] = true
 		}
 	}
-	for i := range snapshot.Workspaces {
-		workspace := &snapshot.Workspaces[i]
-		if browserWorkspaces[workspace.WorkspaceID] {
-			workspace.ResourceUsage = c.ResourceUsage{}
-			workspace.Sources = append(workspace.Sources, c.ResourceUsageGroup{ID: "browser", Kind: "browser"})
+	for i := range snapshot.Worktrees {
+		worktree := &snapshot.Worktrees[i]
+		if browserWorktrees[worktree.WorktreeID] {
+			worktree.ResourceUsage = c.ResourceUsage{}
+			worktree.Sources = append(worktree.Sources, c.ResourceUsageGroup{ID: "browser", Kind: "browser"})
 		}
 	}
 }
@@ -290,8 +290,8 @@ func sameResourceDisplay(a, b c.ResourceUsageSnapshot, expanded bool) bool {
 		!sameResourceMetrics(a.Shared, b.Shared) || !slices.EqualFunc(a.SharedGroups, b.SharedGroups, sameResourceGroup) {
 		return false
 	}
-	return slices.EqualFunc(a.Workspaces, b.Workspaces, func(a, b c.WorkspaceResourceSummary) bool {
-		return a.WorkspaceID == b.WorkspaceID && a.WorkspaceName == b.WorkspaceName &&
+	return slices.EqualFunc(a.Worktrees, b.Worktrees, func(a, b c.WorktreeResourceSummary) bool {
+		return a.WorktreeID == b.WorktreeID && a.WorktreeName == b.WorktreeName &&
 			a.ProjectID == b.ProjectID && a.ProjectName == b.ProjectName &&
 			sameResourceMetrics(a.ResourceUsage, b.ResourceUsage) &&
 			slices.EqualFunc(a.Sources, b.Sources, sameResourceGroup)
@@ -379,7 +379,7 @@ func (d *desktop) resourceUsageSummary(ctx *n.Context) n.Element {
 	wasOpen := v.open
 	if summary.Clicked() {
 		if !v.open {
-			v.projects, v.workspaces = nil, nil
+			v.projects, v.worktrees = nil, nil
 			v.application = resourceDisclosure{open: true}
 		}
 		v.open = !v.open

@@ -23,7 +23,7 @@ import (
 
 const sourceDiffLimit = 6_000_000
 
-// SourceControlService owns Git operations for workspaces registered on this host.
+// SourceControlService owns Git operations for worktrees registered on this host.
 type SourceControlService struct {
 	files        *FileService
 	mu           sync.Mutex
@@ -46,7 +46,7 @@ func sourcePath(path string) bool {
 
 func (s *SourceControlService) Handle(ctx context.Context, req c.Request) (any, error) {
 	var in c.SourceControlRequest
-	if !c.IsSourceControlMethod(req.Method) || json.Unmarshal(req.Params, &in) != nil || in.WorkspaceID == "" {
+	if !c.IsSourceControlMethod(req.Method) || json.Unmarshal(req.Params, &in) != nil || in.WorktreeID == "" {
 		return nil, errors.New("Invalid Git request")
 	}
 	timeout := 45 * time.Second
@@ -61,7 +61,7 @@ func (s *SourceControlService) Handle(ctx context.Context, req c.Request) (any, 
 	if (req.Method == "git.diff" || req.Method == "git.turnDiffFiles") && in.Source.Kind == "chat-activity" {
 		return s.readTurnDiff(ctx, in)
 	}
-	root, err := s.files.root(in.WorkspaceID)
+	root, err := s.files.root(in.WorktreeID)
 	if err != nil {
 		return nil, err
 	}
@@ -69,7 +69,7 @@ func (s *SourceControlService) Handle(ctx context.Context, req c.Request) (any, 
 	dir := root.Name()
 	prefix, err := sourceGit(ctx, dir, "rev-parse", "--show-prefix")
 	if err != nil || strings.TrimSpace(prefix) != "" {
-		return nil, errors.New("Workspace is not the root of a Git working tree")
+		return nil, errors.New("Worktree is not the root of a Git working tree")
 	}
 	switch req.Method {
 	case "git.status":
@@ -91,7 +91,7 @@ func (s *SourceControlService) Handle(ctx context.Context, req c.Request) (any, 
 		if err != nil {
 			return nil, err
 		}
-		s.attachSourceWorktrees(in.WorkspaceID, rows, in.IncludeDivergence == nil || *in.IncludeDivergence)
+		s.attachSourceWorktrees(in.WorktreeID, rows, in.IncludeDivergence == nil || *in.IncludeDivergence)
 		return rows, nil
 	case "git.compare":
 		return sourceComparison(ctx, dir, in.Target)
@@ -141,7 +141,7 @@ func (s *SourceControlService) Handle(ctx context.Context, req c.Request) (any, 
 			afterRefs := sourceRemoteRefs(ctx, dir)
 			if in.Action == "rename" || in.Action == "remove" {
 				remoteChange = sourceRemoteChanges(in, beforeRefs, afterRefs)
-				remoteChange.WorkspaceIDs = s.sourceRelatedWorkspaces(ctx, in.WorkspaceID, key)
+				remoteChange.WorktreeIDs = s.sourceRelatedWorktrees(ctx, in.WorktreeID, key)
 			} else {
 				remoteSummary = sourceRemoteSummary(ctx, dir, in.Action, before, after, beforeRefs, afterRefs, remoteResults, partial)
 			}
@@ -153,7 +153,7 @@ func (s *SourceControlService) Handle(ctx context.Context, req c.Request) (any, 
 	if s.files.fileEvents != nil {
 		_, _ = s.files.fileEvents.Publish(c.RuntimeEvent{Type: "git.changed", GitChanged: &c.GitChangedEvent{
 			Type: "git.changed", EventID: uuid.NewString(), CreatedAt: time.Now().UTC().Format(time.RFC3339Nano),
-			WorkspaceID: in.WorkspaceID, Origin: "mutation",
+			WorktreeID: in.WorktreeID, Origin: "mutation",
 		}})
 	}
 	if err != nil {
@@ -161,7 +161,7 @@ func (s *SourceControlService) Handle(ctx context.Context, req c.Request) (any, 
 	}
 	status, err := readSourceStatus(ctx, dir)
 	if err == nil {
-		_ = s.files.storage.recordSourceWorkspaceRevision(ctx, in.WorkspaceID, status)
+		_ = s.files.storage.recordSourceWorktreeRevision(ctx, in.WorktreeID, status)
 	}
 	// Git may have committed or pushed successfully before a status refresh
 	// fails. Preserve its outcome so clients never retry the mutation itself.
@@ -860,11 +860,11 @@ func exportSourcePatch(ctx context.Context, root *os.Root, in c.SourceControlReq
 	return c.SourceControlPatch{State: "ready", Patch: patch.String()}, nil
 }
 
-// sourceRelatedWorkspaces only shares remote remaps with worktrees that use the
+// sourceRelatedWorktrees only shares remote remaps with worktrees that use the
 // same Git common directory, never with a clone on a different execution host.
-func (s *SourceControlService) sourceRelatedWorkspaces(ctx context.Context, id, common string) []string {
+func (s *SourceControlService) sourceRelatedWorktrees(ctx context.Context, id, common string) []string {
 	ids := []string{id}
-	owner, err := s.files.storage.GetWorkspace(id)
+	owner, err := s.files.storage.GetWorktree(id)
 	if err != nil || owner == nil {
 		return ids
 	}
@@ -876,21 +876,21 @@ func (s *SourceControlService) sourceRelatedWorkspaces(ctx context.Context, id, 
 		if project.Project.ID != owner.ProjectID {
 			continue
 		}
-		for _, workspace := range project.Workspaces {
-			if workspace.ID == id || workspace.Availability != "available" {
+		for _, worktree := range project.Worktrees {
+			if worktree.ID == id || worktree.Availability != "available" {
 				continue
 			}
-			binding, err := s.files.storage.ResolveWorkspaceBinding(workspace.ID)
+			binding, err := s.files.storage.ResolveWorktreeBinding(worktree.ID)
 			if err != nil || binding == nil || binding.Host.Kind != "local" {
 				continue
 			}
-			value, err := sourceGit(ctx, workspace.Path, "rev-parse", "--path-format=absolute", "--git-common-dir")
+			value, err := sourceGit(ctx, worktree.Path, "rev-parse", "--path-format=absolute", "--git-common-dir")
 			if err != nil {
 				continue
 			}
 			canonical, err := filepath.EvalSymlinks(strings.TrimSpace(value))
 			if err == nil && canonical == common {
-				ids = append(ids, workspace.ID)
+				ids = append(ids, worktree.ID)
 			}
 		}
 	}
@@ -898,7 +898,7 @@ func (s *SourceControlService) sourceRelatedWorkspaces(ctx context.Context, id, 
 }
 
 func (s *SourceControlService) attachSourceWorktrees(id string, branches []c.SourceControlBranch, divergence bool) {
-	owner, err := s.files.storage.GetWorkspace(id)
+	owner, err := s.files.storage.GetWorktree(id)
 	paths := map[string]string{}
 	if err == nil && owner != nil {
 		if projects, err := s.files.storage.ListProjects(); err == nil {
@@ -906,16 +906,16 @@ func (s *SourceControlService) attachSourceWorktrees(id string, branches []c.Sou
 				if project.Project.ID != owner.ProjectID {
 					continue
 				}
-				for _, workspace := range project.Workspaces {
-					if workspace.Availability != "available" {
+				for _, worktree := range project.Worktrees {
+					if worktree.Availability != "available" {
 						continue
 					}
-					binding, err := s.files.storage.ResolveWorkspaceBinding(workspace.ID)
+					binding, err := s.files.storage.ResolveWorktreeBinding(worktree.ID)
 					if err != nil || binding == nil || binding.Host.Kind != "local" {
 						continue
 					}
-					if path, err := filepath.EvalSymlinks(workspace.Path); err == nil {
-						paths[path] = workspace.ID
+					if path, err := filepath.EvalSymlinks(worktree.Path); err == nil {
+						paths[path] = worktree.ID
 					}
 				}
 			}
@@ -931,16 +931,16 @@ func (s *SourceControlService) attachSourceWorktrees(id string, branches []c.Sou
 		}
 		if path, err := filepath.EvalSymlinks(row.WorktreePath); err == nil {
 			if id, ok := paths[path]; ok {
-				row.CheckedOutWorkspaceID = &id
+				row.CheckedOutWorktreeID = &id
 			}
 		}
 	}
 }
 
 // Updating the cached Git revision cannot change primary worktree ownership.
-func (s *SQLiteStorage) recordSourceWorkspaceRevision(ctx context.Context, id string, status c.SourceControlStatus) error {
+func (s *SQLiteStorage) recordSourceWorktreeRevision(ctx context.Context, id string, status c.SourceControlStatus) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, err := s.conn.ExecContext(ctx, `UPDATE workspaces SET branch=?,head=? WHERE id=? AND (branch IS NOT ? OR head IS NOT ?)`, status.Branch, status.Head, id, status.Branch, status.Head)
+	_, err := s.conn.ExecContext(ctx, `UPDATE worktrees SET branch=?,head=? WHERE id=? AND (branch IS NOT ? OR head IS NOT ?)`, status.Branch, status.Head, id, status.Branch, status.Head)
 	return err
 }

@@ -16,17 +16,17 @@ type sidebarChatActions struct {
 	menus              map[string]*u.ContextMenuState
 	pending            map[string]*sidebarChatDeparture
 	changing           map[string]bool
-	rename             c.WorkspaceAgentSummary
+	rename             c.WorktreeAgentSummary
 	renameOpen, saving bool
 	title              string
 	err                error
 	dialog             u.DialogState
 	root               n.Rect
-	focusWorkspace     string
+	focusWorktree      string
 }
 
 type sidebarChatDeparture struct {
-	item             c.WorkspaceAgentSummary
+	item             c.WorktreeAgentSummary
 	kind, title      string
 	rect             n.Rect
 	began, settled   time.Time
@@ -34,7 +34,7 @@ type sidebarChatDeparture struct {
 	selected         bool
 }
 
-func (d *desktop) sidebarChatMenu(ctx *n.Context, anchor n.Element, item c.WorkspaceAgentSummary, bounds n.Rect, archive bool) {
+func (d *desktop) sidebarChatMenu(ctx *n.Context, anchor n.Element, item c.WorktreeAgentSummary, bounds n.Rect, archive bool) {
 	s, t, tr := &d.sidebarChatActions, d.theme, d.tr
 	if s.menus == nil {
 		s.menus = map[string]*u.ContextMenuState{}
@@ -68,31 +68,31 @@ func (d *desktop) sidebarChatMenu(ctx *n.Context, anchor n.Element, item c.Works
 		d.runSidebarChatAction(item, action, "", bounds, ctx.Preferences().ReduceMotion)
 	case "close":
 		if item.Kind == "terminal" {
-			d.closeTerminalTab(item.WorkspaceID, *item.TabID, false)
+			d.closeTerminalTab(item.WorktreeID, *item.TabID, false)
 			return
 		}
-		d.inspectChatClose(&c.ChatTab{WorkspaceTabBase: c.WorkspaceTabBase{ID: *item.TabID, Title: item.Title}, WorkspaceID: item.WorkspaceID, ThreadID: item.ThreadID})
+		d.inspectChatClose(&c.ChatTab{WorktreeTabBase: c.WorktreeTabBase{ID: *item.TabID, Title: item.Title}, WorktreeID: item.WorktreeID, ThreadID: item.ThreadID})
 	}
 }
 
-func (d *desktop) sidebarAgentActionPending(item c.WorkspaceAgentSummary) bool {
-	if d.workspaceUnavailable(item.WorkspaceID) || d.sidebarChatActions.changing[item.Key()] || d.sidebarChatActions.pending[item.Key()] != nil {
+func (d *desktop) sidebarAgentActionPending(item c.WorktreeAgentSummary) bool {
+	if d.worktreeUnavailable(item.WorktreeID) || d.sidebarChatActions.changing[item.Key()] || d.sidebarChatActions.pending[item.Key()] != nil {
 		return true
 	}
 	if item.TabID != nil {
-		_, closing := d.closingChats[workspaceTabTarget{item.WorkspaceID, *item.TabID}]
+		_, closing := d.closingChats[worktreeTabTarget{item.WorktreeID, *item.TabID}]
 		return closing || d.chatCloseConfirmationPending(*item.TabID)
 	}
 	return false
 }
 
-func (d *desktop) runSidebarChatAction(item c.WorkspaceAgentSummary, action, title string, bounds n.Rect, reduced bool) {
+func (d *desktop) runSidebarChatAction(item c.WorktreeAgentSummary, action, title string, bounds n.Rect, reduced bool) {
 	d.runSidebarChatActionThen(item, action, title, bounds, reduced, nil)
 }
 
 // runSidebarChatActionThen runs a Chat action and, when set, calls done on the
 // UI thread after the action's own completion handling.
-func (d *desktop) runSidebarChatActionThen(item c.WorkspaceAgentSummary, action, title string, bounds n.Rect, reduced bool, done func(error)) {
+func (d *desktop) runSidebarChatActionThen(item c.WorktreeAgentSummary, action, title string, bounds n.Rect, reduced bool, done func(error)) {
 	s := &d.sidebarChatActions
 	if d.sidebarAgentActionPending(item) {
 		return
@@ -103,7 +103,7 @@ func (d *desktop) runSidebarChatActionThen(item c.WorkspaceAgentSummary, action,
 	var fx *sidebarChatDeparture
 	if action == "archive" || action == "remove" {
 		fx = &sidebarChatDeparture{item: item, kind: action, title: item.Title, rect: bounds, began: time.Now(), reduced: reduced}
-		if session := d.data.Session; session != nil && session.WorkspaceID == item.WorkspaceID && item.TabID != nil {
+		if session := d.data.Session; session != nil && session.WorktreeID == item.WorktreeID && item.TabID != nil {
 			fx.selected = session.ActiveTabID != nil && *session.ActiveTabID == *item.TabID
 		}
 		s.pending[item.Key()] = fx
@@ -119,7 +119,7 @@ func (d *desktop) runSidebarChatActionThen(item c.WorkspaceAgentSummary, action,
 	if view := d.chat.views[item.ThreadID]; view != nil {
 		draft = view.draft
 	}
-	d.enqueueWorkspaceOperation(item.WorkspaceID, func(ctx context.Context) (*c.WorkspaceSession, error) {
+	d.enqueueWorktreeOperation(item.WorktreeID, func(ctx context.Context) (*c.WorktreeSession, error) {
 		if draft != nil && action != "remove" {
 			if err := draft.Flush(ctx); err != nil {
 				return nil, err
@@ -129,7 +129,7 @@ func (d *desktop) runSidebarChatActionThen(item c.WorkspaceAgentSummary, action,
 		if err != nil {
 			return nil, err
 		}
-		return result.WorkspaceSession, nil
+		return result.WorktreeSession, nil
 	}, func(err error) {
 		delete(s.changing, item.Key())
 		if action == "rename" {
@@ -154,18 +154,18 @@ func (d *desktop) runSidebarChatActionThen(item c.WorkspaceAgentSummary, action,
 				}
 				delete(d.sidebarChats.active, item.Key())
 				delete(d.notifications.unread, item.ThreadID)
-				if h := d.sidebarChats.workspaces[item.WorkspaceID]; h != nil {
-					h.items = slices.DeleteFunc(h.items, func(i c.WorkspaceAgentSummary) bool { return i.Key() == item.Key() })
+				if h := d.sidebarChats.worktrees[item.WorktreeID]; h != nil {
+					h.items = slices.DeleteFunc(h.items, func(i c.WorktreeAgentSummary) bool { return i.Key() == item.Key() })
 				}
-				d.invalidateSidebarHistory(item.WorkspaceID)
+				d.invalidateSidebarHistory(item.WorktreeID)
 				if action == "remove" {
 					if view := d.chat.views[item.ThreadID]; view != nil {
 						view.composerMenu.invalidateResources()
 					}
 					delete(d.chat.views, item.ThreadID)
 				}
-				if !d.sidebarNavigating && d.data.Session != nil && d.data.Session.WorkspaceID == item.WorkspaceID && d.workspaceTabSelection[item.WorkspaceID] == nil {
-					s.focusWorkspace = item.WorkspaceID
+				if !d.sidebarNavigating && d.data.Session != nil && d.data.Session.WorktreeID == item.WorktreeID && d.worktreeTabSelection[item.WorktreeID] == nil {
+					s.focusWorktree = item.WorktreeID
 				}
 			}
 		}

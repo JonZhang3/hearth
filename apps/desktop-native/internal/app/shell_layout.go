@@ -4,7 +4,7 @@ import "math"
 
 // ShellLayout keeps the user's preferred width separate from the width available
 // in this window. A temporary window resize must not overwrite that preference.
-// Source: features/shell/shell-state.ts and workspace-shell.tsx.
+// Source: features/shell/shell-state.ts and worktree-shell.tsx.
 type ShellLayout struct {
 	Open   bool
 	Width  float32

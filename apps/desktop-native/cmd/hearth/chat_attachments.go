@@ -79,11 +79,11 @@ func parseAttachmentStrip(content string, raw json.RawMessage) composerAttachmen
 
 // Keep decoded paste bodies and card previews across unrelated window rebuilds.
 type composerDraftPresentation struct {
-	owner                    *app.ChatDraftOwner
-	snapshot                 app.ChatDraftSnapshot
-	strip                    composerAttachmentStrip
-	workspaceBound, foldText bool
-	editorDocument           json.RawMessage
+	owner                   *app.ChatDraftOwner
+	snapshot                app.ChatDraftSnapshot
+	strip                   composerAttachmentStrip
+	worktreeBound, foldText bool
+	editorDocument          json.RawMessage
 }
 
 func (view *chatView) presentedDraft() composerDraftPresentation {
@@ -102,7 +102,7 @@ func (view *chatView) presentedDraft() composerDraftPresentation {
 				p.editorDocument = core.ReadChatDocument(snapshot.Text, p.editorDocument).Encode()
 			}
 		}
-		p.workspaceBound = core.ChatDraftWorkspaceBound(p.editorDocument)
+		p.worktreeBound = core.ChatDraftWorktreeBound(p.editorDocument)
 	} else if p.strip.hasContext && p.snapshot.Text != snapshot.Text {
 		// Inline ranges (including legacy inferred ranges) depend on the text.
 		p.strip.Contexts = parseAttachmentStrip(snapshot.Text, p.editorDocument).Contexts
@@ -409,11 +409,11 @@ func (d *desktop) chatAttachmentRemove(ctx *n.Context, view *chatView, card n.El
 	d.flushChat(view)
 }
 
-func (d *desktop) readChatAttachmentImage(workspace, thread string, item c.ChatAttachment) ([]byte, error) {
+func (d *desktop) readChatAttachmentImage(worktree, thread string, item c.ChatAttachment) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	var data []byte
-	err := d.client.Request(ctx, "chat.attachments.readImage", c.ChatImageReadInput{ThreadID: thread, WorkspaceID: workspace, Image: item}, &data)
+	err := d.client.Request(ctx, "chat.attachments.readImage", c.ChatImageReadInput{ThreadID: thread, WorktreeID: worktree, Image: item}, &data)
 	return data, err
 }
 
@@ -427,9 +427,9 @@ func (d *desktop) chatAttachmentImage(ctx *n.Context, view *chatView, thread str
 	state := n.Local(card, "image", func() preview { return preview{} })
 	if !state.requested && d.client != nil {
 		state.requested = true
-		workspace := view.workspaceID
+		worktree := view.worktreeID
 		go func() {
-			data, err := d.readChatAttachmentImage(workspace, thread, item)
+			data, err := d.readChatAttachmentImage(worktree, thread, item)
 			if err != nil {
 				return
 			}
@@ -560,7 +560,7 @@ func (d *desktop) chatAttachmentLightbox(ctx *n.Context, view *chatView) {
 		n.Row(ctx).Absolute().Top(16).Right(16).Gap(8).Children(func() {
 			if iconButton(tr.ChatImagePreviewDownload(), "Download01Icon", false).Background(n.Hex("#fafafa")).Clicked() {
 				thread, item := p.thread, p.item
-				go d.saveChatAttachmentImage(view.workspaceID, thread, item)
+				go d.saveChatAttachmentImage(view.worktreeID, thread, item)
 			}
 			if iconButton(tr.ChatComposerClose(), "Cancel01Icon", false).Background(n.Hex("#fafafa")).Clicked() {
 				p.open = false
@@ -583,8 +583,8 @@ func (d *desktop) chatAttachmentLightbox(ctx *n.Context, view *chatView) {
 	})
 }
 
-func (d *desktop) saveChatAttachmentImage(workspace, thread string, item c.ChatAttachment) {
-	data, err := d.readChatAttachmentImage(workspace, thread, item)
+func (d *desktop) saveChatAttachmentImage(worktree, thread string, item c.ChatAttachment) {
+	data, err := d.readChatAttachmentImage(worktree, thread, item)
 	if err == nil {
 		var destination string
 		destination, err = mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: d.window, DefaultPath: item.Name})

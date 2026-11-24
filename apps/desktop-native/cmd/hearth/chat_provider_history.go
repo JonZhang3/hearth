@@ -21,7 +21,7 @@ type nativeProviderHistoryDialog struct {
 	focusSearch                          bool
 	importingKey                         string
 	previews                             map[string]c.ProviderHistoryPreview
-	workspace, group, query, filter      string
+	worktree, group, query, filter       string
 	list                                 c.ProviderHistoryList
 	selected                             *c.ProviderHistorySession
 	preview                              *c.ProviderHistoryPreview
@@ -30,14 +30,14 @@ type nativeProviderHistoryDialog struct {
 	listRequest, previewRequest          context.Context
 }
 
-func (d *desktop) canBrowseProviderHistory(session *c.WorkspaceSession) bool {
+func (d *desktop) canBrowseProviderHistory(session *c.WorktreeSession) bool {
 	if session == nil || d.data == nil {
 		return false
 	}
 	for _, project := range d.data.Projects {
-		for _, workspace := range project.Workspaces {
-			if workspace.ID == session.WorkspaceID {
-				binding := workspaceBinding(project, workspace)
+		for _, worktree := range project.Worktrees {
+			if worktree.ID == session.WorktreeID {
+				binding := worktreeBinding(project, worktree)
 				return binding == nil || binding.Host.Kind == "local"
 			}
 		}
@@ -51,7 +51,7 @@ func (d *desktop) openProviderHistory(group string) {
 	}
 	state := &d.providerHistoryDialog
 	state.open, state.loading, state.previewing = true, false, false
-	state.workspace, state.group = d.data.Session.WorkspaceID, group
+	state.worktree, state.group = d.data.Session.WorktreeID, group
 	state.query, state.filter = "", "all"
 	state.focusSearch = true
 	d.loadChatCatalog()
@@ -80,7 +80,7 @@ func (d *desktop) loadProviderHistoryList() {
 	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 	state.cancelList, state.listRequest = cancel, ctx
 	state.loading, state.err = true, nil
-	input := c.ProviderHistoryRequest{WorkspaceID: state.workspace}
+	input := c.ProviderHistoryRequest{WorktreeID: state.worktree}
 	go func() {
 		var result c.ProviderHistoryList
 		err := d.client.Request(ctx, "chat.providerHistory.list", input, &result)
@@ -144,7 +144,7 @@ func (d *desktop) loadProviderHistoryPreview(row c.ProviderHistorySession) {
 	state.cancelPreview, state.previewRequest = cancel, ctx
 	state.selected, state.preview = &row, nil
 	state.previewing, state.previewErr = true, nil
-	input := c.ProviderHistoryRequest{WorkspaceID: state.workspace, ProviderInstanceID: row.ProviderInstanceID, SessionKey: row.SessionKey}
+	input := c.ProviderHistoryRequest{WorktreeID: state.worktree, ProviderInstanceID: row.ProviderInstanceID, SessionKey: row.SessionKey}
 	go func() {
 		var result c.ProviderHistoryPreview
 		err := d.client.Request(ctx, "chat.providerHistory.preview", input, &result)
@@ -166,18 +166,18 @@ func (d *desktop) loadProviderHistoryPreview(row c.ProviderHistorySession) {
 
 func (d *desktop) importSelectedProviderHistory(row c.ProviderHistorySession) {
 	state := &d.providerHistoryDialog
-	if state.importing || d.workspaceUnavailable(state.workspace) {
+	if state.importing || d.worktreeUnavailable(state.worktree) {
 		return
 	}
 	state.importing, state.importingKey, state.err = true, providerHistoryUIKey(row), nil
-	input := c.ProviderHistoryRequest{WorkspaceID: state.workspace, ProviderInstanceID: row.ProviderInstanceID,
+	input := c.ProviderHistoryRequest{WorktreeID: state.worktree, ProviderInstanceID: row.ProviderInstanceID,
 		SessionKey: row.SessionKey, TargetGroupID: state.group, TabID: uuid.NewString()}
 	var result c.ChatTabCreateResult
-	d.enqueueWorkspaceOperation(state.workspace, func(ctx context.Context) (*c.WorkspaceSession, error) {
+	d.enqueueWorktreeOperation(state.worktree, func(ctx context.Context) (*c.WorktreeSession, error) {
 		ctx, cancel := context.WithTimeout(ctx, 40*time.Second)
 		defer cancel()
 		err := d.client.Request(ctx, "chat.providerHistory.import", input, &result)
-		return result.WorkspaceSession, err
+		return result.WorktreeSession, err
 	}, func(err error) {
 		state.importing, state.importingKey, state.err = false, "", err
 		if err == nil {

@@ -21,7 +21,7 @@ import (
 	"github.com/google/uuid"
 )
 
-type nativeTerminalKey struct{ workspace, tab, pane string }
+type nativeTerminalKey struct{ worktree, tab, pane string }
 
 type nativeTerminalPane struct {
 	term                  *terminal.Terminal
@@ -71,7 +71,7 @@ type NativeTerminalService struct {
 	hooks           *NativeAgentHooks
 	mcp             *McpSettings
 	accounts        *ProviderAccountExecutions
-	resources       *WorkspaceResources
+	resources       *WorktreeResources
 	projectQueue    *KeyedOperationQueue
 	panes           map[nativeTerminalKey]*nativeTerminalPane
 	batch           *nativeTerminalBatch
@@ -96,8 +96,8 @@ func (s *NativeTerminalService) AttachAccounts(accounts *ProviderAccountExecutio
 	s.accounts = accounts
 }
 
-// AttachWorkspaceResources connects live PTY ownership to Project removal.
-func (s *NativeTerminalService) AttachWorkspaceResources(resources *WorkspaceResources, queue *KeyedOperationQueue) {
+// AttachWorktreeResources connects live PTY ownership to Project removal.
+func (s *NativeTerminalService) AttachWorktreeResources(resources *WorktreeResources, queue *KeyedOperationQueue) {
 	s.resources, s.projectQueue = resources, queue
 }
 
@@ -128,13 +128,13 @@ func (s *NativeTerminalService) handle(ctx context.Context, request c.Request, i
 	if request.Method == "nativeTerminal.pasteImage" {
 		dataLimit = nativeTerminalPasteLimit
 	}
-	if in.WorkspaceID == "" || in.TabID == "" || len(in.Data) > dataLimit || len(in.StreamID) > 64 {
+	if in.WorktreeID == "" || in.TabID == "" || len(in.Data) > dataLimit || len(in.StreamID) > 64 {
 		return nil, errors.New("invalid terminal request")
 	}
 	if len(request.Host) != 0 {
 		return nil, errors.New("local terminal cannot target another host")
 	}
-	key := nativeTerminalKey{in.WorkspaceID, in.TabID, in.PaneID}
+	key := nativeTerminalKey{in.WorktreeID, in.TabID, in.PaneID}
 	if request.Method == "nativeTerminal.link.check" {
 		s.mu.Lock()
 		pane := s.panes[key]
@@ -151,14 +151,14 @@ func (s *NativeTerminalService) handle(ctx context.Context, request c.Request, i
 		return err == nil && valid && ctx.Err() == nil, nil
 	}
 	if request.Method == "nativeTerminal.attach" && s.projectQueue != nil {
-		workspace, err := s.storage.GetWorkspace(key.workspace)
+		worktree, err := s.storage.GetWorktree(key.worktree)
 		if err != nil {
 			return nil, err
 		}
-		if workspace == nil || relayShell && workspace.Availability != "available" {
-			return nil, errors.New("Terminal Workspace is unavailable")
+		if worktree == nil || relayShell && worktree.Availability != "available" {
+			return nil, errors.New("Terminal Worktree is unavailable")
 		}
-		return s.projectQueue.Run(workspace.ProjectID, func() (any, error) {
+		return s.projectQueue.Run(worktree.ProjectID, func() (any, error) {
 			s.mu.Lock()
 			defer s.mu.Unlock()
 			return nil, s.attach(ctx, key, in.StreamID, in.Colors, relayShell)
@@ -173,18 +173,18 @@ func (s *NativeTerminalService) handle(ctx context.Context, request c.Request, i
 	case "nativeTerminal.attach":
 		return nil, s.attach(ctx, key, in.StreamID, in.Colors, relayShell)
 	case "nativeTerminal.close":
-		if err := AssertLocalWorkspace(s.storage, in.WorkspaceID); err != nil {
+		if err := AssertLocalWorktree(s.storage, in.WorktreeID); err != nil {
 			return nil, err
 		}
 		if !relayShell {
-			if _, err := s.savedTab(key); err != nil && !s.retired.Contains(key.workspace, key.tab) {
+			if _, err := s.savedTab(key); err != nil && !s.retired.Contains(key.worktree, key.tab) {
 				return nil, err
 			}
 		}
 		var result c.NativeTerminalCloseResult
 		if !in.ConfirmedRunningProcess {
 			for k, pane := range s.panes {
-				if k.workspace != key.workspace || k.tab != key.tab {
+				if k.worktree != key.worktree || k.tab != key.tab {
 					continue
 				}
 				if process, confirm := pane.inspectClose(ctx); confirm {
@@ -203,13 +203,13 @@ func (s *NativeTerminalService) handle(ctx context.Context, request c.Request, i
 				return nil, err
 			}
 			s.closeTabPanes(key)
-			s.retired.Record(key.workspace, key.tab)
+			s.retired.Record(key.worktree, key.tab)
 			return result, nil
 		}
 		return result, s.retireLocalTerminal(key)
 	}
 	pane := s.panes[key]
-	if pane == nil && s.retired.Contains(key.workspace, key.tab) {
+	if pane == nil && s.retired.Contains(key.worktree, key.tab) {
 		return nil, sshPromptError("TERMINAL_RETIRED", "The Terminal was closed.")
 	}
 	if pane == nil || pane.stream != in.StreamID || pane.mirror == nil {
@@ -256,10 +256,10 @@ func (s *NativeTerminalService) handle(ctx context.Context, request c.Request, i
 		if err != nil {
 			return nil, err
 		}
-		if target.Kind != "file" || target.WorkspaceID != "" || target.Path != in.ExpectedPath {
+		if target.Kind != "file" || target.WorktreeID != "" || target.Path != in.ExpectedPath {
 			return nil, errors.New("The Terminal file has changed")
 		}
-		return nil, s.grantTerminalLinkFile(in.WorkspaceID, in.FileTabID, target.Path)
+		return nil, s.grantTerminalLinkFile(in.WorktreeID, in.FileTabID, target.Path)
 	case "nativeTerminal.pasteImage":
 		return pane.stagePasteImage(in.Data)
 	case "nativeTerminal.stageAnnotation":
@@ -285,26 +285,26 @@ func (s *NativeTerminalService) attach(ctx context.Context, key nativeTerminalKe
 	if s.batch != nil {
 		return errors.New("Terminal termination is in progress")
 	}
-	if s.stopping[nativeTerminalKey{workspace: key.workspace, tab: key.tab}] != nil {
+	if s.stopping[nativeTerminalKey{worktree: key.worktree, tab: key.tab}] != nil {
 		return errors.New("terminal process has not stopped")
 	}
-	if key.pane == "" || stream == "" || s.retired.Contains(key.workspace, key.tab) {
+	if key.pane == "" || stream == "" || s.retired.Contains(key.worktree, key.tab) {
 		return errors.New("terminal pane is unavailable")
 	}
-	if err := AssertLocalWorkspace(s.storage, key.workspace); err != nil {
+	if err := AssertLocalWorktree(s.storage, key.worktree); err != nil {
 		return err
 	}
 	var config c.TerminalPaneConfig
 	var title string
 	if relayShell {
 		for owner := range s.panes {
-			if owner.workspace == key.workspace && owner.tab == key.tab && owner.pane != key.pane {
+			if owner.worktree == key.worktree && owner.tab == key.tab && owner.pane != key.pane {
 				return errors.New("SSH Terminal pane has changed")
 			}
 		}
 		title = "Terminal"
 		config.Target.Kind = "local"
-		config.Cwd.Kind = "workspace"
+		config.Cwd.Kind = "worktree"
 	} else {
 		tab, err := s.savedTab(key)
 		if err != nil {
@@ -317,7 +317,7 @@ func (s *NativeTerminalService) attach(ctx context.Context, key nativeTerminalKe
 		config, title = tab.Panes[index], tab.Title
 	}
 	if config.Target.Kind != "local" {
-		return errors.New("pane is not configured for a local Workspace shell")
+		return errors.New("pane is not configured for a local Worktree shell")
 	}
 	if config.ShellProfileID != nil {
 		return sshPromptError("TERMINAL_SHELL_PROFILE_UNAVAILABLE", "This shell profile is unavailable. Select the default shell to continue.")
@@ -330,11 +330,11 @@ func (s *NativeTerminalService) attach(ctx context.Context, key nativeTerminalKe
 		return nil
 	}
 	if pane == nil {
-		workspace, err := s.storage.GetWorkspace(key.workspace)
+		worktree, err := s.storage.GetWorktree(key.worktree)
 		if err != nil {
 			return err
 		}
-		dir := workspace.Path
+		dir := worktree.Path
 		if config.Cwd.Kind == "fixed" {
 			dir = config.Cwd.Path
 			if !filepath.IsAbs(dir) || !nativeTerminalLocalPath(dir) {
@@ -370,12 +370,12 @@ func (s *NativeTerminalService) attach(ctx context.Context, key nativeTerminalKe
 			return err
 		}
 		if s.resources != nil {
-			release := s.resources.RegisterExecution(key.workspace, "native-pty:"+uuid.NewString(), "terminal")
+			release := s.resources.RegisterExecution(key.worktree, "native-pty:"+uuid.NewString(), "terminal")
 			kind := "terminal"
 			if config.ProviderInstanceID != nil {
 				kind = "agent"
 			}
-			releaseProcess := s.resources.observeProcess(key.workspace, kind, title, func() int {
+			releaseProcess := s.resources.observeProcess(key.worktree, kind, title, func() int {
 				select {
 				case <-pane.term.Done():
 					return 0
@@ -623,7 +623,7 @@ func nativeTerminalTheme(colors *c.NativeTerminalColors) *terminal.Theme {
 }
 
 func (s *NativeTerminalService) savedTab(key nativeTerminalKey) (*c.TerminalTab, error) {
-	session, err := s.sessions.GetWorkspace(key.workspace)
+	session, err := s.sessions.GetWorktree(key.worktree)
 	if err != nil {
 		return nil, err
 	}

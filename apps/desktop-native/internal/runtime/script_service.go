@@ -7,13 +7,13 @@ import (
 )
 
 // ScriptService keeps the UI on the original transport-neutral command methods.
-// Remote Workspace discovery must be routed to its host, never to a local path.
+// Remote Worktree discovery must be routed to its host, never to a local path.
 type ScriptService struct {
 	storage *SQLiteStorage
 	relay   func(context.Context, string) (*RemoteRPCClient, error)
 }
 
-// AttachRelay routes read-only discovery to the Workspace's owning host.
+// AttachRelay routes read-only discovery to the Worktree's owning host.
 func (s *ScriptService) AttachRelay(relay func(context.Context, string) (*RemoteRPCClient, error)) {
 	s.relay = relay
 }
@@ -47,24 +47,24 @@ func (s *ScriptService) Handle(ctx context.Context, request c.Request) (any, err
 		}
 		return s.storage.CreateScripts(*input)
 	case "script.discover":
-		id, err := c.ParseWorkspaceSessionGetInput(request.Params)
+		id, err := c.ParseWorktreeSessionGetInput(request.Params)
 		if err != nil {
 			return nil, err
 		}
-		binding, err := s.storage.ResolveWorkspaceBinding(id)
+		binding, err := s.storage.ResolveWorktreeBinding(id)
 		if err != nil {
 			return nil, err
 		}
-		workspace, err := s.storage.GetWorkspace(id)
+		worktree, err := s.storage.GetWorktree(id)
 		if err != nil {
 			return nil, err
 		}
-		if workspace == nil || workspace.Availability != "available" {
-			return nil, sshPromptError("WORKSPACE_NOT_AVAILABLE", "The Workspace is unavailable.")
+		if worktree == nil || worktree.Availability != "available" {
+			return nil, sshPromptError("WORKTREE_NOT_AVAILABLE", "The Worktree is unavailable.")
 		}
 		if binding.Host.Kind != "local" {
 			if s.relay == nil || binding.Host.ConnectionProfileID == nil {
-				return nil, sshPromptError("REMOTE_EXECUTION_REQUIRED", "This operation must run on the Workspace SSH host.")
+				return nil, sshPromptError("REMOTE_EXECUTION_REQUIRED", "This operation must run on the Worktree SSH host.")
 			}
 			client, err := s.relay(ctx, *binding.Host.ConnectionProfileID)
 			if err != nil {
@@ -72,7 +72,7 @@ func (s *ScriptService) Handle(ctx context.Context, request c.Request) (any, err
 			}
 			return client.Request(ctx, request.Method, request.Params, RemoteRPCOptions{})
 		}
-		return DiscoverScriptCommands(ctx, workspace.Path)
+		return DiscoverScriptCommands(ctx, worktree.Path)
 	}
 	return nil, sshPromptError("METHOD_NOT_FOUND", "Unknown command method.")
 }

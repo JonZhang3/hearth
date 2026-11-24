@@ -10,8 +10,8 @@ func needsStartupPath(method string) bool {
 		return false
 	case "chat.providerHistory.list", "chat.providerHistory.preview", "chat.providerHistory.import", "chat.branch.create", "chat.files.search", "chat.skills.list", "chat.mcp.status", "chat.thread.compact", "chat.session.retry", "chat.turn.start", "chat.queue.action", "chat.manage", "chat.providerSession.unarchive", "chat.provider.prewarm", "nativeTerminal.attach",
 		"project.add", "project.create", "project.clone", "project.remove", "project.remove.inspect",
-		"project.refresh", "project.host.add", "project.host.bind", "project.host.sync", "project.host.unbind", "workspace.createOptions", "workspace.references.search",
-		"workspace.create", "workspace.remove", "workspace.remove.inspect", "workspace.detach", "workspace.detach.inspect", "workspace.update",
+		"project.refresh", "project.host.add", "project.host.bind", "project.host.sync", "project.host.unbind", "worktree.createOptions", "worktree.references.search",
+		"worktree.create", "worktree.remove", "worktree.remove.inspect", "worktree.detach", "worktree.detach.inspect", "worktree.update",
 		"sshPasswordless.configure", "sshPasswordless.revoke", "sshForward.create", "project.host.browse", "sshConnection.connect", "script.discover", "files.renameEntry", "files.searchChatPaths":
 		return true
 	}

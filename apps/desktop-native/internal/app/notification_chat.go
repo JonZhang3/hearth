@@ -11,9 +11,9 @@ import (
 // ChatNotificationTransition is keyed by Thread, never by the selected view.
 // Background conversations participate even when their message view is unmounted.
 type ChatNotificationTransition struct {
-	WorkspaceID, ThreadID, Activity, ID string
-	Sequence                            int64
-	Snapshot                            c.ChatThreadSnapshot
+	WorktreeID, ThreadID, Activity, ID string
+	Sequence                           int64
+	Snapshot                           c.ChatThreadSnapshot
 }
 
 type ChatNotificationTracker struct {
@@ -28,7 +28,7 @@ func NewChatNotificationTracker() *ChatNotificationTracker {
 // UpdateTranscript retains content without deriving execution or completion
 // authority from a persisted transcript or the desktop's wall clock.
 func (t *ChatNotificationTracker) UpdateTranscript(event c.ChatUpdatedEvent) {
-	if event.ThreadID == "" || event.Thread.ID != event.ThreadID || event.WorkspaceID != event.Thread.WorkspaceID {
+	if event.ThreadID == "" || event.Thread.ID != event.ThreadID || event.WorktreeID != event.Thread.WorktreeID {
 		return
 	}
 	previous, ok := t.snapshots[event.ThreadID]
@@ -44,7 +44,7 @@ func (t *ChatNotificationTracker) UpdateTranscript(event c.ChatUpdatedEvent) {
 
 // ObserveSummary follows the canonical Runtime navigation upsert. Initial
 // snapshots seed presentation silently; only active status transitions notify.
-func (t *ChatNotificationTracker) ObserveSummary(summary c.WorkspaceAgentSummary, active, notify bool) (ChatNotificationTransition, bool) {
+func (t *ChatNotificationTracker) ObserveSummary(summary c.WorktreeAgentSummary, active, notify bool) (ChatNotificationTransition, bool) {
 	if summary.Kind != "chat" || summary.Sequence == nil {
 		return ChatNotificationTransition{}, false
 	}
@@ -59,11 +59,11 @@ func (t *ChatNotificationTracker) ObserveSummary(summary c.WorkspaceAgentSummary
 	}
 	snapshot := t.snapshots[summary.ThreadID]
 	snapshot.Thread.ID = summary.ThreadID
-	snapshot.Thread.WorkspaceID = summary.WorkspaceID
+	snapshot.Thread.WorktreeID = summary.WorktreeID
 	snapshot.Thread.Title = summary.Title
 	snapshot.Thread.ModelID = summary.ModelID
 	snapshot.Thread.ProviderInstanceID = summary.ProviderInstanceID
-	next := ChatNotificationTransition{WorkspaceID: summary.WorkspaceID, ThreadID: summary.ThreadID, Activity: summary.Activity, Sequence: *summary.Sequence, Snapshot: snapshot}
+	next := ChatNotificationTransition{WorktreeID: summary.WorktreeID, ThreadID: summary.ThreadID, Activity: summary.Activity, Sequence: *summary.Sequence, Snapshot: snapshot}
 	next.ID = fmt.Sprintf("chat:%s:%d:%s", next.ThreadID, next.Sequence, next.Activity)
 	t.latest[next.ThreadID] = next
 	return next, notify && previous.Activity != next.Activity && (next.Activity == "done" || next.Activity == "waiting-input" || next.Activity == "waiting-permission")
@@ -77,9 +77,9 @@ func (t *ChatNotificationTracker) Remove(key string) {
 
 // ResetSummaries invalidates dispatch authority while retaining transcript data.
 func (t *ChatNotificationTracker) ResetSummaries() { clear(t.latest) }
-func (t *ChatNotificationTracker) InvalidateWorkspace(workspace string) {
+func (t *ChatNotificationTracker) InvalidateWorktree(worktree string) {
 	for key, value := range t.latest {
-		if value.WorkspaceID == workspace {
+		if value.WorktreeID == worktree {
 			delete(t.latest, key)
 		}
 	}
@@ -88,7 +88,7 @@ func (t *ChatNotificationTracker) InvalidateWorkspace(workspace string) {
 // Current revalidates delayed dispatch against the latest metadata and activity.
 func (t *ChatNotificationTracker) Current(observed ChatNotificationTransition) (ChatNotificationTransition, bool) {
 	current, ok := t.latest[observed.ThreadID]
-	return current, ok && current.WorkspaceID == observed.WorkspaceID && current.Activity == observed.Activity && current.Sequence >= observed.Sequence
+	return current, ok && current.WorktreeID == observed.WorktreeID && current.Activity == observed.Activity && current.Sequence >= observed.Sequence
 }
 
 // NotificationInteractionMessage uses Provider copy instead of Runtime activity titles.

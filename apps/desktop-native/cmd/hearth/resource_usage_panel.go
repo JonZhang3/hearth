@@ -26,24 +26,24 @@ func resourceBranch(state *map[string]*resourceDisclosure, id string, initial bo
 }
 
 type resourceProject struct {
-	id, name   string
-	workspaces []c.WorkspaceResourceSummary
+	id, name  string
+	worktrees []c.WorktreeResourceSummary
 }
 
-func resourceProjects(workspaces []c.WorkspaceResourceSummary) []resourceProject {
+func resourceProjects(worktrees []c.WorktreeResourceSummary) []resourceProject {
 	var projects []resourceProject
 	index := make(map[string]int)
-	for _, workspace := range workspaces {
-		if len(workspace.Sources) == 0 {
+	for _, worktree := range worktrees {
+		if len(worktree.Sources) == 0 {
 			continue
 		}
-		i, found := index[workspace.ProjectID]
+		i, found := index[worktree.ProjectID]
 		if !found {
 			i = len(projects)
-			index[workspace.ProjectID] = i
-			projects = append(projects, resourceProject{id: workspace.ProjectID, name: workspace.ProjectName})
+			index[worktree.ProjectID] = i
+			projects = append(projects, resourceProject{id: worktree.ProjectID, name: worktree.ProjectName})
 		}
-		projects[i].workspaces = append(projects[i].workspaces, workspace)
+		projects[i].worktrees = append(projects[i].worktrees, worktree)
 	}
 	return projects
 }
@@ -52,10 +52,10 @@ func (d *desktop) resourceUsagePanel(ctx *n.Context, height float32) {
 	v, t, tr := &d.resourceUsage, d.theme, d.tr
 	current := ""
 	if d.data != nil && d.data.Session != nil {
-		current = d.data.Session.WorkspaceID
+		current = d.data.Session.WorktreeID
 	}
-	if v.workspace != current {
-		v.workspace, v.workspaces = current, nil
+	if v.worktree != current {
+		v.worktree, v.worktrees = current, nil
 	}
 	snapshot := v.snapshot
 	n.Column(ctx).FillWidth().MinWidth(0).Children(func() {
@@ -76,7 +76,7 @@ func (d *desktop) resourceUsagePanel(ctx *n.Context, height float32) {
 		case snapshot.CollectedAt == nil:
 			return
 		}
-		projects := resourceProjects(snapshot.Workspaces)
+		projects := resourceProjects(snapshot.Worktrees)
 		if len(projects) == 0 && len(snapshot.SharedGroups) == 0 {
 			n.Column(ctx.Key("resource-empty")).FillWidth().Padding(20, 16).Gap(4).Children(func() {
 				n.Text(ctx, tr.ResourcesEmptyTitle()).FontWeight(600)
@@ -101,16 +101,16 @@ func (d *desktop) resourceUsagePanel(ctx *n.Context, height float32) {
 					branch := resourceBranch(&v.projects, project.id, true)
 					d.resourceRow(ctx.Key("project-"+project.id), 0, branch, project.name, "", "", "", nil, false)
 					t.SidebarDisclosure(ctx.Key("project-body-"+project.id), &branch.motion, branch.open, func() {
-						for _, workspace := range project.workspaces {
-							active := workspace.WorkspaceID == current
-							branch := resourceBranch(&v.workspaces, workspace.WorkspaceID, active)
+						for _, worktree := range project.worktrees {
+							active := worktree.WorktreeID == current
+							branch := resourceBranch(&v.worktrees, worktree.WorktreeID, active)
 							marker := ""
 							if active {
 								marker = tr.ResourcesCurrent()
 							}
-							d.resourceMetricRow(ctx.Key(workspace.WorkspaceID), 12, branch, workspace.WorkspaceName, marker, workspace.ResourceUsage)
-							t.SidebarDisclosure(ctx.Key("workspace-body-"+workspace.WorkspaceID), &branch.motion, branch.open, func() {
-								for _, source := range workspace.Sources {
+							d.resourceMetricRow(ctx.Key(worktree.WorktreeID), 12, branch, worktree.WorktreeName, marker, worktree.ResourceUsage)
+							t.SidebarDisclosure(ctx.Key("worktree-body-"+worktree.WorktreeID), &branch.motion, branch.open, func() {
+								for _, source := range worktree.Sources {
 									d.resourceMetricRow(ctx.Key(source.ID), 34, nil, resourceSourceLabel(tr, source), "", source.ResourceUsage)
 								}
 							})
@@ -139,7 +139,7 @@ func resourceSourceLabel(tr i18n.Translator, source c.ResourceUsageGroup) string
 	case "main":
 		return tr.ResourcesKindsMain()
 	case "browser":
-		return tr.WorkspaceBrowser()
+		return tr.WorktreeBrowser()
 	case "chat":
 		return tr.ResourcesKindsChat()
 	case "agent":

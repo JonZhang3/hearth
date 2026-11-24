@@ -26,7 +26,7 @@ func OrderByIDs[T any](items []T, order []string, key func(T) string) []T {
 
 // SidebarSiblings supplies the original movement scope. Pinned shortcuts remain
 // in their independent region and cannot become hidden tree drop anchors.
-func SidebarSiblings(projects []c.ProjectWithWorkspaces, state c.SidebarState, target c.SidebarTarget, region string) []c.SidebarTarget {
+func SidebarSiblings(projects []c.ProjectWithWorktrees, state c.SidebarState, target c.SidebarTarget, region string) []c.SidebarTarget {
 	result := []c.SidebarTarget{}
 	if region == "pins" {
 		for _, pin := range state.Pins {
@@ -38,7 +38,7 @@ func SidebarSiblings(projects []c.ProjectWithWorkspaces, state c.SidebarState, t
 		return slices.ContainsFunc(state.Pins, func(pin c.SidebarPin) bool { return pin.Target == target })
 	}
 	if target.Kind == "project" {
-		for _, entry := range OrderByIDs(projects, state.ProjectOrder, func(p c.ProjectWithWorkspaces) string { return p.Project.ID }) {
+		for _, entry := range OrderByIDs(projects, state.ProjectOrder, func(p c.ProjectWithWorktrees) string { return p.Project.ID }) {
 			item := c.SidebarTarget{Kind: "project", ID: entry.Project.ID}
 			if !pinned(item) {
 				result = append(result, item)
@@ -47,11 +47,11 @@ func SidebarSiblings(projects []c.ProjectWithWorkspaces, state c.SidebarState, t
 		return result
 	}
 	for _, entry := range projects {
-		if !slices.ContainsFunc(entry.Workspaces, func(w c.Workspace) bool { return w.ID == target.ID }) {
+		if !slices.ContainsFunc(entry.Worktrees, func(w c.Worktree) bool { return w.ID == target.ID }) {
 			continue
 		}
-		for _, workspace := range OrderByIDs(entry.Workspaces, state.WorkspaceOrders[entry.Project.ID], func(w c.Workspace) string { return w.ID }) {
-			item := c.SidebarTarget{Kind: "workspace", ID: workspace.ID}
+		for _, worktree := range OrderByIDs(entry.Worktrees, state.WorktreeOrders[entry.Project.ID], func(w c.Worktree) string { return w.ID }) {
+			item := c.SidebarTarget{Kind: "worktree", ID: worktree.ID}
 			if !pinned(item) {
 				result = append(result, item)
 			}
@@ -60,7 +60,7 @@ func SidebarSiblings(projects []c.ProjectWithWorkspaces, state c.SidebarState, t
 	}
 	return result
 }
-func SidebarScope(projects []c.ProjectWithWorkspaces, target c.SidebarTarget, region string) string {
+func SidebarScope(projects []c.ProjectWithWorktrees, target c.SidebarTarget, region string) string {
 	if region == "pins" {
 		return "pins"
 	}
@@ -68,9 +68,9 @@ func SidebarScope(projects []c.ProjectWithWorkspaces, target c.SidebarTarget, re
 		return "projects"
 	}
 	for _, entry := range projects {
-		if slices.ContainsFunc(entry.Workspaces, func(w c.Workspace) bool { return w.ID == target.ID }) {
-			return "workspaces:" + entry.Project.ID
+		if slices.ContainsFunc(entry.Worktrees, func(w c.Worktree) bool { return w.ID == target.ID }) {
+			return "worktrees:" + entry.Project.ID
 		}
 	}
-	return "workspaces:undefined"
+	return "worktrees:undefined"
 }

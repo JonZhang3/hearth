@@ -9,7 +9,7 @@ import (
 )
 
 // ThreadOptions describe execution choices already resolved by the Runtime.
-// The session owner must validate Workspace ownership before calling this layer.
+// The session owner must validate Worktree ownership before calling this layer.
 type ThreadOptions struct {
 	CWD                              string
 	ResumeID                         string
@@ -101,7 +101,7 @@ func selectionParams(params map[string]any, selection *contracts.ModelSelection)
 func (c *Client) OpenThread(ctx context.Context, options ThreadOptions) (ThreadResult, error) {
 	var result ThreadResult
 	if !filepath.IsAbs(options.CWD) {
-		return result, errors.New("absolute Workspace directory required")
+		return result, errors.New("absolute Worktree directory required")
 	}
 	if options.ForkID != "" && ((options.BeforeTurnID == "") == (options.LastTurnID == "") || options.ResumeID != "" || options.Ephemeral) {
 		return result, errors.New("invalid Codex fork boundary")

@@ -14,19 +14,19 @@ func (client *Client) sessionRequest(ctx context.Context, method string, params 
 	err := client.Request(ctx, method, params, &raw)
 	return raw, err
 }
-func (client *Client) GetWorkspaceSession(ctx context.Context, id string) (*c.WorkspaceSession, error) {
-	raw, err := client.sessionRequest(ctx, "workspaceSession.get", map[string]string{"workspaceId": id})
+func (client *Client) GetWorktreeSession(ctx context.Context, id string) (*c.WorktreeSession, error) {
+	raw, err := client.sessionRequest(ctx, "worktreeSession.get", map[string]string{"worktreeId": id})
 	if err != nil {
 		return nil, err
 	}
-	return c.ParseWorkspaceSession(raw)
+	return c.ParseWorktreeSession(raw)
 }
-func (client *Client) UpdateWorkspaceSession(ctx context.Context, session *c.WorkspaceSession) (*c.WorkspaceSession, error) {
-	raw, err := client.sessionRequest(ctx, "workspaceSession.update", map[string]any{"session": session})
+func (client *Client) UpdateWorktreeSession(ctx context.Context, session *c.WorktreeSession) (*c.WorktreeSession, error) {
+	raw, err := client.sessionRequest(ctx, "worktreeSession.update", map[string]any{"session": session})
 	if err != nil {
 		return nil, err
 	}
-	return c.ParseWorkspaceSession(raw)
+	return c.ParseWorktreeSession(raw)
 }
 func (client *Client) GetApplicationSession(ctx context.Context) (*c.ApplicationSession, error) {
 	raw, err := client.sessionRequest(ctx, "applicationSession.get", struct{}{})
@@ -42,26 +42,26 @@ func (client *Client) UpdateApplicationSession(ctx context.Context, session *c.A
 	}
 	return c.ParseApplicationSession(raw)
 }
-func (client *Client) ListDirtyDrafts(ctx context.Context) ([]c.WorkspaceDirtyDraftRef, error) {
-	raw, err := client.sessionRequest(ctx, "workspaceSession.listDirtyDrafts", struct{}{})
+func (client *Client) ListDirtyDrafts(ctx context.Context) ([]c.WorktreeDirtyDraftRef, error) {
+	raw, err := client.sessionRequest(ctx, "worktreeSession.listDirtyDrafts", struct{}{})
 	if err != nil {
 		return nil, err
 	}
 	return c.ParseDirtyDraftRefs(raw)
 }
-func (owner *Connection) GetWorkspaceSession(ctx context.Context, id string) (*c.WorkspaceSession, error) {
+func (owner *Connection) GetWorktreeSession(ctx context.Context, id string) (*c.WorktreeSession, error) {
 	client, err := owner.Require(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return client.GetWorkspaceSession(ctx, id)
+	return client.GetWorktreeSession(ctx, id)
 }
-func (owner *Connection) UpdateWorkspaceSession(ctx context.Context, session *c.WorkspaceSession) (*c.WorkspaceSession, error) {
+func (owner *Connection) UpdateWorktreeSession(ctx context.Context, session *c.WorktreeSession) (*c.WorktreeSession, error) {
 	client, err := owner.Require(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return client.UpdateWorkspaceSession(ctx, session)
+	return client.UpdateWorktreeSession(ctx, session)
 }
 func (owner *Connection) GetApplicationSession(ctx context.Context) (*c.ApplicationSession, error) {
 	client, err := owner.Require(ctx)
@@ -77,7 +77,7 @@ func (owner *Connection) UpdateApplicationSession(ctx context.Context, session *
 	}
 	return client.UpdateApplicationSession(ctx, session)
 }
-func (owner *Connection) ListDirtyDrafts(ctx context.Context) ([]c.WorkspaceDirtyDraftRef, error) {
+func (owner *Connection) ListDirtyDrafts(ctx context.Context) ([]c.WorktreeDirtyDraftRef, error) {
 	client, err := owner.Require(ctx)
 	if err != nil {
 		return nil, err

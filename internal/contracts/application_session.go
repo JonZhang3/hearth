@@ -4,7 +4,7 @@ package contracts
 type ApplicationSession struct {
 	SchemaVersion        int     `json:"schemaVersion"`
 	CurrentProjectID     *string `json:"currentProjectId"`
-	CurrentWorkspaceID   *string `json:"currentWorkspaceId"`
+	CurrentWorktreeID    *string `json:"currentWorktreeId"`
 	CurrentView          string  `json:"currentView"`
 	StandaloneChatStatus string  `json:"standaloneChatStatus"`
 	UpdatedAt            string  `json:"updatedAt"`
@@ -13,17 +13,17 @@ type ApplicationSession struct {
 // ParseApplicationSession applies the original application navigation schema.
 func ParseApplicationSession(data []byte) (*ApplicationSession, error) {
 	o := readSchemaObject(data)
-	s := &ApplicationSession{SchemaVersion: int(o.number("schemaVersion", 1, 1, true)), CurrentProjectID: o.nullableText("currentProjectId", 1, -1), CurrentWorkspaceID: o.nullableText("currentWorkspaceId", 1, -1), CurrentView: o.oneOf("currentView", "workspace", "standalone-chat"), StandaloneChatStatus: o.oneOf("standaloneChatStatus", "placeholder"), UpdatedAt: o.dateTime("updatedAt")}
+	s := &ApplicationSession{SchemaVersion: int(o.number("schemaVersion", 1, 1, true)), CurrentProjectID: o.nullableText("currentProjectId", 1, -1), CurrentWorktreeID: o.nullableText("currentWorktreeId", 1, -1), CurrentView: o.oneOf("currentView", "worktree", "standalone-chat"), StandaloneChatStatus: o.oneOf("standaloneChatStatus", "placeholder"), UpdatedAt: o.dateTime("updatedAt")}
 	if o.err != nil {
 		return nil, o.err
 	}
 	return s, nil
 }
 
-// WorkspaceDirtyDraftRef identifies a recoverable editor without transferring
+// WorktreeDirtyDraftRef identifies a recoverable editor without transferring
 // the potentially large content or granting write ownership to read-only views.
-type WorkspaceDirtyDraftRef struct {
-	WorkspaceID  string            `json:"workspaceId"`
+type WorktreeDirtyDraftRef struct {
+	WorktreeID   string            `json:"worktreeId"`
 	TabID        string            `json:"tabId"`
 	Owner        string            `json:"owner"`
 	RelativePath string            `json:"relativePath"`

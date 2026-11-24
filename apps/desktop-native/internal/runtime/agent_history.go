@@ -13,20 +13,20 @@ const agentHistoryPageSize = 8
 // ordering and remains valid even when the preceding conversation is removed.
 func (n *AgentNavigation) History(ctx context.Context, input c.AgentHistoryRead) (c.AgentHistoryResult, error) {
 	if !input.Valid() {
-		return c.AgentHistoryResult{}, errors.New("invalid Workspace history cursor")
+		return c.AgentHistoryResult{}, errors.New("invalid Worktree history cursor")
 	}
-	if err := AssertLocalWorkspace(n.chats.storage, input.WorkspaceID); err != nil {
+	if err := AssertLocalWorktree(n.chats.storage, input.WorktreeID); err != nil {
 		return c.AgentHistoryResult{}, err
 	}
 	store := n.chats.storage
 	store.mu.Lock()
 	query := `SELECT nav.thread_id, nav.sort_at FROM chat_navigation nav JOIN chat_threads thread USING(thread_id)
-		WHERE nav.workspace_id=? AND nav.archived=0 AND nav.has_messages=1
+		WHERE nav.worktree_id=? AND nav.archived=0 AND nav.has_messages=1
 		AND coalesce(json_extract(thread.snapshot_json,'$.branch.active'),1)=1
 		AND NOT EXISTS(SELECT 1 FROM chat_threads parent
 			WHERE parent.thread_id=json_extract(thread.snapshot_json,'$.parentThreadId')
-			AND parent.workspace_id=thread.workspace_id)`
-	args := []any{input.WorkspaceID}
+			AND parent.worktree_id=thread.worktree_id)`
+	args := []any{input.WorktreeID}
 	if input.Cursor != nil {
 		query += " AND (nav.sort_at, nav.thread_id) < (?,?)"
 		args = append(args, input.Cursor.SortAt, input.Cursor.ThreadID)
@@ -52,8 +52,8 @@ func (n *AgentNavigation) History(ctx context.Context, input c.AgentHistoryRead)
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	result := c.AgentHistoryResult{AgentNavigationSnapshot: c.AgentNavigationSnapshot{
-		RuntimeInstanceID: n.events.Watermark().RuntimeInstanceID, Sequence: n.sequence, Items: []c.WorkspaceAgentSummary{},
-	}, WorkspaceID: input.WorkspaceID}
+		RuntimeInstanceID: n.events.Watermark().RuntimeInstanceID, Sequence: n.sequence, Items: []c.WorktreeAgentSummary{},
+	}, WorktreeID: input.WorktreeID}
 	if len(cursors) > agentHistoryPageSize {
 		result.NextCursor = &cursors[agentHistoryPageSize-1]
 		cursors = cursors[:agentHistoryPageSize]

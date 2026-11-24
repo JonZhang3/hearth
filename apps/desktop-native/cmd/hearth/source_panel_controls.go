@@ -17,7 +17,7 @@ func (d *desktop) sourceIcon(ctx *n.Context, label, icon string, disabled bool) 
 	return t.Tooltip(ctx, t.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "icon-sm", Disabled: disabled, Children: func() { n.Icon(ctx, icons.Get(icon, false)).Size(16, 16) }}).FocusRingOffset(-2), label)
 }
 
-func (d *desktop) sourceSummary(ctx *n.Context, s *sourceWorkspace) {
+func (d *desktop) sourceSummary(ctx *n.Context, s *sourceWorktree) {
 	t, tr, r := d.theme, d.tr, &s.refs
 	d.loadSourceBranches(s)
 	d.loadSourceRemotes(s)
@@ -151,16 +151,16 @@ func (d *desktop) sourceSummary(ctx *n.Context, s *sourceWorkspace) {
 	})
 }
 
-func (d *desktop) selectSourceComparison(s *sourceWorkspace, target string) {
+func (d *desktop) selectSourceComparison(s *sourceWorktree, target string) {
 	if target == s.refs.comparisonTarget {
 		return
 	}
 	s.refs.comparisonTarget, s.refs.comparison = target, nil
-	d.sourcePrefs(s, func(p *c.WorkspaceSourceControlState) { p.TargetBranch = &target })
+	d.sourcePrefs(s, func(p *c.WorktreeSourceControlState) { p.TargetBranch = &target })
 	d.loadSourceComparison(s, target)
 }
 
-func (d *desktop) sourceChangeMenu(ctx *n.Context, s *sourceWorkspace) {
+func (d *desktop) sourceChangeMenu(ctx *n.Context, s *sourceWorktree) {
 	t, tr := d.theme, d.tr
 	p := d.data.Session.Sidebar.SourceControl
 	button := d.sourceIcon(ctx, tr.SourceControlMoreActions(), "MoreHorizontalIcon", false)
@@ -174,9 +174,9 @@ func (d *desktop) sourceChangeMenu(ctx *n.Context, s *sourceWorkspace) {
 		{ID: "discard", Label: tr.SourceControlDiscardAllChanges(), Icon: "Delete02Icon", Disabled: s.busy || !sourceHasArea(s, "unstaged") && !sourceHasArea(s, "untracked"), Destructive: true},
 	}) {
 	case "tree":
-		d.sourcePrefs(s, func(p *c.WorkspaceSourceControlState) { p.ViewMode = "tree" })
+		d.sourcePrefs(s, func(p *c.WorktreeSourceControlState) { p.ViewMode = "tree" })
 	case "list":
-		d.sourcePrefs(s, func(p *c.WorkspaceSourceControlState) { p.ViewMode = "list" })
+		d.sourcePrefs(s, func(p *c.WorktreeSourceControlState) { p.ViewMode = "list" })
 	case "refresh":
 		s.failure = ""
 		clear(s.refs.loaded)
@@ -193,11 +193,11 @@ func (d *desktop) sourceChangeMenu(ctx *n.Context, s *sourceWorkspace) {
 	}
 }
 
-func sourceHasArea(s *sourceWorkspace, area string) bool {
+func sourceHasArea(s *sourceWorktree, area string) bool {
 	return s.status != nil && slices.ContainsFunc(s.status.Entries, func(e c.SourceControlChange) bool { return e.Area == area })
 }
 
-func (d *desktop) sourceComposer(ctx *n.Context, s *sourceWorkspace) {
+func (d *desktop) sourceComposer(ctx *n.Context, s *sourceWorktree) {
 	t, tr := d.theme, d.tr
 	busy := s.busy || d.resourceRestartActive() || s.statusFailure != ""
 	staged := sourceHasArea(s, "staged")
@@ -298,7 +298,7 @@ func (d *desktop) sourceComposer(ctx *n.Context, s *sourceWorkspace) {
 	})
 }
 
-func (d *desktop) presentSourceRemoteSummary(s *sourceWorkspace, result *c.SourceControlRemoteSummary, fromCommit, refreshFailed bool) {
+func (d *desktop) presentSourceRemoteSummary(s *sourceWorktree, result *c.SourceControlRemoteSummary, fromCommit, refreshFailed bool) {
 	tr := d.tr
 	var title string
 	kind := u.ToastSuccess
@@ -370,8 +370,8 @@ func (d *desktop) applySourceRemoteChange(change *c.SourceControlRemoteChange) {
 	for _, entry := range change.Refs {
 		remap[entry.From] = entry.To
 	}
-	for _, id := range change.WorkspaceIDs {
-		if s := d.sourceControl.workspaces[id]; s != nil {
+	for _, id := range change.WorktreeIDs {
+		if s := d.sourceControl.worktrees[id]; s != nil {
 			clear(s.refs.loaded)
 			s.refs.historySelection = nil
 			if target, ok := remap[s.refs.comparisonTarget]; ok {
@@ -383,7 +383,7 @@ func (d *desktop) applySourceRemoteChange(change *c.SourceControlRemoteChange) {
 				}
 			}
 		}
-		d.changeWorkspaceSession(id, func(current *c.WorkspaceSession) (*c.WorkspaceSession, error) {
+		d.changeWorktreeSession(id, func(current *c.WorktreeSession) (*c.WorktreeSession, error) {
 			next := *current
 			p := &next.Sidebar.SourceControl
 			changed := false
@@ -429,7 +429,7 @@ func (d *desktop) applySourceRemoteChange(change *c.SourceControlRemoteChange) {
 	}
 }
 
-func (d *desktop) openSourcePublish(s *sourceWorkspace) {
+func (d *desktop) openSourcePublish(s *sourceWorktree) {
 	tr := d.tr
 	if len(s.refs.remotes) == 1 {
 		d.sourceAction(s, "git.remote", c.SourceControlRequest{Action: "publish", Remote: s.refs.remotes[0].Name})

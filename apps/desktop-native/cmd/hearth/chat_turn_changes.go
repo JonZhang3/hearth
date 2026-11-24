@@ -32,7 +32,7 @@ func (s *chatTurnChangesState) project() {
 // Load the durable turn, including evidence outside the current transcript page.
 func (d *desktop) chatTurnChanges(ctx *n.Context, view *chatView, turn, revision string) {
 	thread := view.snapshot.Thread
-	// A host-run Chat reads its turn evidence through the Workspace's Relay.
+	// A host-run Chat reads its turn evidence through the Worktree's Relay.
 	if view.snapshot.Execution == c.ChatExecutionHostHistory {
 		return
 	}
@@ -51,7 +51,7 @@ func (d *desktop) chatTurnChanges(ctx *n.Context, view *chatView, turn, revision
 			call, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 			defer cancel()
 			var summaries []c.SourceControlTurnSummary
-			err := d.client.Request(call, "git.turnChanges", c.SourceControlRequest{WorkspaceID: thread.WorkspaceID, ThreadID: thread.ID, TurnIDs: []string{turn}}, &summaries)
+			err := d.client.Request(call, "git.turnChanges", c.SourceControlRequest{WorktreeID: thread.WorktreeID, ThreadID: thread.ID, TurnIDs: []string{turn}}, &summaries)
 			var files []*c.SourceControlChange
 			var total c.SourceControlLineStats
 			var directories map[string]c.SourceControlLineStats
@@ -80,7 +80,7 @@ func (d *desktop) chatTurnChanges(ctx *n.Context, view *chatView, turn, revision
 		return
 	}
 	open := func(path string, all bool) {
-		d.sourceOpenDiffWithExpansion(thread.WorkspaceID, c.GitDiffSource{Kind: "chat-activity", ThreadID: thread.ID, TurnID: &turn, ActivityID: "turn:" + turn, Path: path}, all)
+		d.sourceOpenDiffWithExpansion(thread.WorktreeID, c.GitDiffSource{Kind: "chat-activity", ThreadID: thread.ID, TurnID: &turn, ActivityID: "turn:" + turn, Path: path}, all)
 	}
 	d.renderChatTurnChanges(ctx.Key("changes:"+turn), state, open)
 }

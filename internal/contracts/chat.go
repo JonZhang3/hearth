@@ -7,7 +7,7 @@ import "encoding/json"
 // documents remain lossless until their owning feature interprets them.
 type ChatThread struct {
 	ID                          string                   `json:"id"`
-	WorkspaceID                 string                   `json:"workspaceId"`
+	WorktreeID                  string                   `json:"worktreeId"`
 	ParentThreadID              *string                  `json:"parentThreadId"`
 	CreatedBy                   string                   `json:"createdBy"`
 	Title                       string                   `json:"title"`
@@ -174,7 +174,7 @@ type ChatPage struct {
 }
 type ChatTabCreateInput struct {
 	ProviderAccountID     json.RawMessage `json:"providerAccountId,omitempty"`
-	WorkspaceID           string          `json:"workspaceId"`
+	WorktreeID            string          `json:"worktreeId"`
 	ProviderInstanceID    *string         `json:"providerInstanceId,omitempty"`
 	ModelID               *string         `json:"modelId,omitempty"`
 	ModelOptions          map[string]any  `json:"modelOptions,omitempty"`
@@ -186,20 +186,20 @@ type ChatTabCreateInput struct {
 	OpenMode              string          `json:"openMode"`
 }
 type ChatTabCreateResult struct {
-	WorkspaceSession *WorkspaceSession   `json:"workspaceSession"`
-	Snapshot         *ChatThreadSnapshot `json:"snapshot"`
+	WorktreeSession *WorktreeSession    `json:"worktreeSession"`
+	Snapshot        *ChatThreadSnapshot `json:"snapshot"`
 }
 type ChatEmptyTabMoveInput struct {
-	ThreadID          string `json:"threadId"`
-	TabID             string `json:"tabId"`
-	TargetWorkspaceID string `json:"targetWorkspaceId"`
-	TargetGroupID     string `json:"targetGroupId"`
+	ThreadID         string `json:"threadId"`
+	TabID            string `json:"tabId"`
+	TargetWorktreeID string `json:"targetWorktreeId"`
+	TargetGroupID    string `json:"targetGroupId"`
 }
 type ChatEmptyTabMoveResult struct {
-	SourceWorkspaceSession *WorkspaceSession   `json:"sourceWorkspaceSession"`
-	TargetWorkspaceSession *WorkspaceSession   `json:"targetWorkspaceSession"`
-	Snapshot               *ChatThreadSnapshot `json:"snapshot"`
-	ReplacedTargetTabID    *string             `json:"replacedTargetTabId,omitempty"`
+	SourceWorktreeSession *WorktreeSession    `json:"sourceWorktreeSession"`
+	TargetWorktreeSession *WorktreeSession    `json:"targetWorktreeSession"`
+	Snapshot              *ChatThreadSnapshot `json:"snapshot"`
+	ReplacedTargetTabID   *string             `json:"replacedTargetTabId,omitempty"`
 }
 type ChatMessageEditDraft struct {
 	MessageID string          `json:"messageId"`
@@ -230,7 +230,7 @@ type ChatUpdatedEvent struct {
 	Type                string         `json:"type"`
 	EventID             string         `json:"eventId"`
 	CreatedAt           string         `json:"createdAt"`
-	WorkspaceID         string         `json:"workspaceId"`
+	WorktreeID          string         `json:"worktreeId"`
 	ThreadID            string         `json:"threadId"`
 	Sequence            int64          `json:"sequence"`
 	Thread              ChatThread     `json:"thread"`
@@ -305,7 +305,7 @@ func ParseChatThreadConfigurationInput(data []byte) (*ChatThreadConfigurationInp
 
 // ChatTabOpenInput opens an existing Thread without creating or rebinding it.
 type ChatTabOpenInput struct {
-	WorkspaceID   string `json:"workspaceId"`
+	WorktreeID    string `json:"worktreeId"`
 	ThreadID      string `json:"threadId"`
 	TabID         string `json:"tabId"`
 	TargetGroupID string `json:"targetGroupId"`
@@ -320,8 +320,8 @@ type ChatManageInput struct {
 }
 
 type ChatManageResult struct {
-	Thread           ChatThread        `json:"thread"`
-	WorkspaceSession *WorkspaceSession `json:"workspaceSession"`
+	Thread          ChatThread       `json:"thread"`
+	WorktreeSession *WorktreeSession `json:"worktreeSession"`
 }
 
 // ParseChatManageInput accepts the Chat management actions a Relay serves for
@@ -343,12 +343,12 @@ func ParseArchivedChatRestoreInput(raw []byte) (ChatManageInput, error) {
 }
 
 type ArchivedChat struct {
-	Thread        ChatThread `json:"thread"`
-	ProjectID     string     `json:"projectId"`
-	ProjectName   string     `json:"projectName"`
-	WorkspaceName string     `json:"workspaceName"`
-	ProviderName  string     `json:"providerName"`
-	ProviderKind  *string    `json:"providerKind"`
+	Thread       ChatThread `json:"thread"`
+	ProjectID    string     `json:"projectId"`
+	ProjectName  string     `json:"projectName"`
+	WorktreeName string     `json:"worktreeName"`
+	ProviderName string     `json:"providerName"`
+	ProviderKind *string    `json:"providerKind"`
 }
 type ArchivedChatListResult struct {
 	Items    []ArchivedChat            `json:"items"`
@@ -383,13 +383,13 @@ func ParseArchivedChatDeleteInput(raw []byte) (ArchivedChatDeleteInput, error) {
 	return ArchivedChatDeleteInput{ThreadIDs: ids}, o.err
 }
 
-// ChatPathMatch is a file or directory found inside the Chat's Workspace.
+// ChatPathMatch is a file or directory found inside the Chat's Worktree.
 type ChatPathMatch struct {
 	Path string `json:"path"`
 	Kind string `json:"kind"`
 }
 
-// ChatFileContext is the document entry for a Workspace path reference.
+// ChatFileContext is the document entry for a Worktree path reference.
 type ChatFileContext struct {
 	ID                string                 `json:"id"`
 	Kind              string                 `json:"kind"`

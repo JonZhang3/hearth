@@ -22,7 +22,7 @@ type sourceHistoryRow struct {
 	worktree           bool
 }
 
-func (d *desktop) sourceHistoryRows(s *sourceWorkspace, tree bool) []sourceHistoryRow {
+func (d *desktop) sourceHistoryRows(s *sourceWorktree, tree bool) []sourceHistoryRow {
 	r, tr := &s.refs, d.tr
 	filtered := r.historyQuery != "" || r.historyFilterCount() > 0
 	scope := r.history.Scope
@@ -109,7 +109,7 @@ func (d *desktop) sourceHistoryRows(s *sourceWorkspace, tree bool) []sourceHisto
 	return rows
 }
 
-func (d *desktop) sourceHistoryPanel(ctx *n.Context, s *sourceWorkspace) {
+func (d *desktop) sourceHistoryPanel(ctx *n.Context, s *sourceWorktree) {
 	r, t, tr := &s.refs, d.theme, d.tr
 	d.loadSourceRemotes(s)
 	repositoryURL := sourceGitHubRepositoryURL(r.remotes)
@@ -202,7 +202,7 @@ func (d *desktop) sourceHistoryRowStyle(line n.Element, highlighted bool) {
 	}
 }
 
-func (d *desktop) sourceHistoryCommitRow(ctx *n.Context, s *sourceWorkspace, graph sourceGraphRow, repositoryURL string, width float32, laneLimit int, laneWidth float32) {
+func (d *desktop) sourceHistoryCommitRow(ctx *n.Context, s *sourceWorktree, graph sourceGraphRow, repositoryURL string, width float32, laneLimit int, laneWidth float32) {
 	r, t, tr := &s.refs, d.theme, d.tr
 	commit := graph.item
 	expanded := r.expandedCommits[commit.ID]
@@ -387,7 +387,7 @@ func (d *desktop) sourceRowChevron(ctx *n.Context, expanded bool, size float32) 
 	chevron.Rotate(angle)
 }
 
-func (d *desktop) sourceHistoryFileRow(ctx *n.Context, s *sourceWorkspace, row sourceHistoryRow, tree bool, laneLimit int, laneWidth float32) {
+func (d *desktop) sourceHistoryFileRow(ctx *n.Context, s *sourceWorktree, row sourceHistoryRow, tree bool, laneLimit int, laneWidth float32) {
 	file, t := row.file, d.theme
 	line := d.theme.ButtonBase(ctx, false).Label(file.path).FocusRing(true).FocusRingOffset(-2).FocusRingColor(t.Tokens.Color("ring"))
 	d.sourceHistoryRowStyle(line, line.Hovered())

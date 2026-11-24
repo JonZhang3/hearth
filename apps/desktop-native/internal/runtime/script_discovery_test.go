@@ -12,7 +12,7 @@ import (
 	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
-// Discovery must return launchers with the correct Workspace-relative ownership,
+// Discovery must return launchers with the correct Worktree-relative ownership,
 // without evaluating project scripts or shell expressions during inspection.
 func TestScriptDiscoveryKeepsCommandsAsData(t *testing.T) {
 	root := t.TempDir()
@@ -48,7 +48,7 @@ func TestScriptDiscoveryKeepsCommandsAsData(t *testing.T) {
 	}
 }
 
-// A project cannot use configuration discovery to read outside its Workspace or
+// A project cannot use configuration discovery to read outside its Worktree or
 // expand XML entities; overlarge documents must be reported rather than parsed.
 func TestScriptDiscoveryPreservesReadBoundaries(t *testing.T) {
 	root, outside := t.TempDir(), t.TempDir()
@@ -242,7 +242,7 @@ func scriptDiscoveryEcosystemFixture(t testing.TB) string {
 	return root
 }
 
-// An abandoned scan must not publish candidates for a Workspace the user left.
+// An abandoned scan must not publish candidates for a Worktree the user left.
 func TestScriptDiscoveryCancellationReturnsNoResult(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()

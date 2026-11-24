@@ -37,8 +37,8 @@ func (d *desktop) mountExplorer(root string) {
 	}
 }
 func (d *desktop) stopExplorer() {
-	for workspace := range d.explorer.draftTimers {
-		d.stopFileDraftTimer(workspace)
+	for worktree := range d.explorer.draftTimers {
+		d.stopFileDraftTimer(worktree)
 	}
 	for _, v := range d.explorer.views {
 		d.stopExplorerView(v)
@@ -46,12 +46,12 @@ func (d *desktop) stopExplorer() {
 	}
 }
 func (d *desktop) readExplorerVisibility(v *explorerView) {
-	if p, ok := d.explorer.visibility[v.workspace]; ok {
+	if p, ok := d.explorer.visibility[v.worktree]; ok {
 		v.visibility = p
 	}
 }
 func (d *desktop) writeExplorerVisibility(v *explorerView) {
-	d.explorer.visibility[v.workspace] = v.visibility
+	d.explorer.visibility[v.worktree] = v.visibility
 	raw, err := json.Marshal(d.explorer.visibility)
 	if err == nil {
 		var file *os.File
@@ -80,7 +80,7 @@ func (d *desktop) explorerVisible() bool {
 	if d.data == nil {
 		return false
 	}
-	session := d.presentedWorkspaceSession()
+	session := d.presentedWorktreeSession()
 	return session != nil && session.Sidebar.Visible
 }
 func (d *desktop) explorerWidth() float32 {
@@ -90,51 +90,51 @@ func (d *desktop) explorerWidth() float32 {
 	if d.data.Session == nil {
 		return 320
 	}
-	if width := d.workspaceToolsWidth[d.data.Session.WorkspaceID]; width != nil {
+	if width := d.worktreeToolsWidth[d.data.Session.WorktreeID]; width != nil {
 		return float32(*width)
 	}
 	return float32(d.data.Session.Sidebar.Width)
 }
-func (d *desktop) openWorkspaceTool(workspace, tool string) {
-	if !d.workspaceUnavailable(workspace) {
-		d.changeWorkspaceSession(workspace, func(session *c.WorkspaceSession) (*c.WorkspaceSession, error) {
-			return core.OpenWorkspaceSidebarTool(session, tool)
+func (d *desktop) openWorktreeTool(worktree, tool string) {
+	if !d.worktreeUnavailable(worktree) {
+		d.changeWorktreeSession(worktree, func(session *c.WorktreeSession) (*c.WorktreeSession, error) {
+			return core.OpenWorktreeSidebarTool(session, tool)
 		})
 	}
 }
 
-func closeWorkspaceTool(session *c.WorkspaceSession, tool string) (*c.WorkspaceSession, error) {
-	next, err := core.CloseWorkspaceSidebarTool(session, tool)
+func closeWorktreeTool(session *c.WorktreeSession, tool string) (*c.WorktreeSession, error) {
+	next, err := core.CloseWorktreeSidebarTool(session, tool)
 	if err == nil && next != session && len(next.Sidebar.ItemOrder) == 0 {
 		next.Sidebar.Visible = false
 	}
 	return next, err
 }
 
-func (d *desktop) toggleWorkspaceTool(tool string) {
-	session := d.presentedWorkspaceSession()
-	if session == nil || d.workspaceUnavailable(session.WorkspaceID) {
+func (d *desktop) toggleWorktreeTool(tool string) {
+	session := d.presentedWorktreeSession()
+	if session == nil || d.worktreeUnavailable(session.WorktreeID) {
 		return
 	}
 	// Capture the action represented by the control at click time. Replaying
 	// a toggle against a newer session could reverse a pending click.
 	closing := session.Sidebar.Visible && session.Sidebar.ActiveTabID == nil && containsTool(session.Sidebar.OpenTools, tool)
-	d.changeWorkspaceSession(session.WorkspaceID, func(current *c.WorkspaceSession) (*c.WorkspaceSession, error) {
+	d.changeWorktreeSession(session.WorktreeID, func(current *c.WorktreeSession) (*c.WorktreeSession, error) {
 		if closing {
-			return closeWorkspaceTool(current, tool)
+			return closeWorktreeTool(current, tool)
 		}
 		if current.Sidebar.Visible && current.Sidebar.ActiveTabID == nil && current.Sidebar.ActiveTool != nil && *current.Sidebar.ActiveTool == tool {
 			return current, nil
 		}
-		return core.OpenWorkspaceSidebarTool(current, tool)
+		return core.OpenWorktreeSidebarTool(current, tool)
 	})
 }
 
-func (d *desktop) setWorkspaceSidebarVisibility(workspace string, visible bool) {
-	if d.workspaceUnavailable(workspace) {
+func (d *desktop) setWorktreeSidebarVisibility(worktree string, visible bool) {
+	if d.worktreeUnavailable(worktree) {
 		return
 	}
-	d.changeWorkspaceSession(workspace, func(current *c.WorkspaceSession) (*c.WorkspaceSession, error) {
+	d.changeWorktreeSession(worktree, func(current *c.WorktreeSession) (*c.WorktreeSession, error) {
 		if current.Sidebar.Visible == visible {
 			return current, nil
 		}
@@ -178,13 +178,13 @@ func containsTool(items []string, s string) bool {
 	return false
 }
 
-type workspaceToolbarLayout struct {
-	workspace, focused string
-	visible            int
+type worktreeToolbarLayout struct {
+	worktree, focused string
+	visible           int
 }
 
 // The rail budget excludes the tab slots and the new-tab button.
-func (d *desktop) explorerToggle(ctx *n.Context, budget float32, session *c.WorkspaceSession) {
+func (d *desktop) explorerToggle(ctx *n.Context, budget float32, session *c.WorktreeSession) {
 	sidebar, t, tr := session.Sidebar, d.theme, d.tr
 	tip := u.TooltipOptions{Side: n.AnchorBottom}
 	detailsTab, detailsView := d.mainChatDetails()
@@ -196,19 +196,19 @@ func (d *desktop) explorerToggle(ctx *n.Context, budget float32, session *c.Work
 		selected := sidebar.Visible && containsTool(sidebar.OpenTools, id)
 		return toolbarAction{
 			ContextMenuAction: u.ContextMenuAction{ID: id, Label: label, Icon: icon, Disabled: disabled, Checked: &selected},
-			run:               func() { d.toggleWorkspaceTool(id) },
+			run:               func() { d.toggleWorktreeTool(id) },
 		}
 	}
 	actions := []toolbarAction{
-		tool("file-explorer", tr.WorkspaceFiles(), "Files01Icon", false),
-		tool("source-control", tr.WorkspaceSourceControl(), "GitMergeIcon", !d.explorerGitEnabled(session.WorkspaceID)),
+		tool("file-explorer", tr.WorktreeFiles(), "Files01Icon", false),
+		tool("source-control", tr.WorktreeSourceControl(), "GitMergeIcon", !d.explorerGitEnabled(session.WorktreeID)),
 		{ContextMenuAction: u.ContextMenuAction{ID: "new-terminal", Label: tr.TabsNewTerminal(), Icon: "ComputerTerminal01Icon", Disabled: !d.canCreateTerminal()}, run: d.createTerminal},
 		{ContextMenuAction: u.ContextMenuAction{ID: "new-browser", Label: tr.TabsNewBrowser(), Icon: "Globe02Icon", Disabled: !d.browser.available}, run: d.createBrowser},
 	}
-	if project := d.projectForWorkspace(session.WorkspaceID); project != nil {
+	if project := d.projectForWorktree(session.WorktreeID); project != nil {
 		actions = append([]toolbarAction{{
 			ContextMenuAction: u.ContextMenuAction{ID: "project-commands", Label: tr.ScriptsTitle(), Icon: "PlayIcon"},
-			run:               func() { d.openProjectCommands(*project, session.WorkspaceID) },
+			run:               func() { d.openProjectCommands(*project, session.WorktreeID) },
 		}}, actions...)
 	}
 	if detailsView != nil {
@@ -229,13 +229,13 @@ func (d *desktop) explorerToggle(ctx *n.Context, budget float32, session *c.Work
 			},
 		}}, actions...)
 	}
-	label, icon := tr.WorkspaceShowTools(), "PanelRightOpenIcon"
+	label, icon := tr.WorktreeShowTools(), "PanelRightOpenIcon"
 	if sidebar.Visible {
-		label, icon = tr.WorkspaceHideTools(), "PanelRightCloseIcon"
+		label, icon = tr.WorktreeHideTools(), "PanelRightCloseIcon"
 	}
 	actions = append(actions, toolbarAction{
 		ContextMenuAction: u.ContextMenuAction{ID: "sidebar-visibility", Label: label, Icon: icon, Disabled: len(sidebar.OpenTools) == 0 && len(sidebar.TabIDs) == 0},
-		run:               func() { d.setWorkspaceSidebarVisibility(session.WorkspaceID, !sidebar.Visible) },
+		run:               func() { d.setWorktreeSidebarVisibility(session.WorktreeID, !sidebar.Visible) },
 	})
 	const padding, gap, buttonWidth = 8, 6, 28
 	visible := len(actions)
@@ -246,13 +246,13 @@ func (d *desktop) explorerToggle(ctx *n.Context, budget float32, session *c.Work
 	}
 
 	menu := &d.explorer.toolbarMenu
-	row := n.Row(ctx.Key("workspace-toolbar")).PaddingX(padding).Gap(gap).AlignItems(n.Center)
-	state := n.Local(row, "overflow", func() workspaceToolbarLayout { return workspaceToolbarLayout{} })
+	row := n.Row(ctx.Key("worktree-toolbar")).PaddingX(padding).Gap(gap).AlignItems(n.Center)
+	state := n.Local(row, "overflow", func() worktreeToolbarLayout { return worktreeToolbarLayout{} })
 	focus := ""
-	if state.workspace != session.WorkspaceID || state.visible != visible {
+	if state.worktree != session.WorktreeID || state.visible != visible {
 		menuWasOpen := menu.Open
 		menu.Open = false
-		if state.workspace == session.WorkspaceID {
+		if state.worktree == session.WorktreeID {
 			for i, action := range actions {
 				if i >= visible && action.ID == state.focused {
 					focus = "more"
@@ -266,7 +266,7 @@ func (d *desktop) explorerToggle(ctx *n.Context, budget float32, session *c.Work
 			}
 		}
 	}
-	state.workspace, state.visible, state.focused = session.WorkspaceID, visible, ""
+	state.worktree, state.visible, state.focused = session.WorktreeID, visible, ""
 	row.Children(func() {
 		for _, action := range actions[:visible] {
 			control := ctx.Key(action.ID)
@@ -348,7 +348,7 @@ func (d *desktop) explorerToggle(ctx *n.Context, budget float32, session *c.Work
 func (d *desktop) main(ctx *n.Context, widths app.ShellWidths) {
 	open := d.explorerVisible()
 	var v *explorerView
-	row := n.Row(ctx).Key("workspace-with-tools").Fill().MinWidth(0)
+	row := n.Row(ctx).Key("worktree-with-tools").Fill().MinWidth(0)
 	var shown float32
 	switch {
 	case d.data == nil || d.data.Session == nil:
@@ -363,12 +363,12 @@ func (d *desktop) main(ctx *n.Context, widths app.ShellWidths) {
 		d.explorer.panelWidth = widths.Tools
 	} else {
 		d.explorer.resizing = false
-		if shown > 0 && d.data.Session != nil && d.explorer.activeWorkspace == d.data.Session.WorkspaceID {
-			v = d.explorer.views[d.explorer.activeWorkspace]
+		if shown > 0 && d.data.Session != nil && d.explorer.activeWorktree == d.data.Session.WorktreeID {
+			v = d.explorer.views[d.explorer.activeWorktree]
 		}
 	}
 	watch := v
-	if watch == nil && d.data != nil && d.data.Session != nil && d.explorerGitEnabled(d.data.Session.WorkspaceID) {
+	if watch == nil && d.data != nil && d.data.Session != nil && d.explorerGitEnabled(d.data.Session.WorktreeID) {
 		watch = d.explorerView()
 	}
 	if watch == nil && d.data != nil && d.data.Session != nil {
@@ -383,13 +383,13 @@ func (d *desktop) main(ctx *n.Context, widths app.ShellWidths) {
 	}
 	d.activateExplorerView(watch)
 	row.Children(func() {
-		n.Box(ctx).Key("workspace-main").Grow(1).MinWidth(0).FillHeight().Children(func() { d.workspaceContent(ctx) })
+		n.Box(ctx).Key("worktree-main").Grow(1).MinWidth(0).FillHeight().Children(func() { d.worktreeContent(ctx) })
 		if open {
 			d.resizeExplorer(ctx, widths, shown)
 		}
 		// Clip the expanded contents during close so the tree does not reflow
 		// to zero or receive focus while leaving the screen.
-		n.Box(ctx).Key("workspace-tools-clip").Width(shown).MinWidth(0).MaxWidth(shown).FillHeight().Shrink(0).Clip().
+		n.Box(ctx).Key("worktree-tools-clip").Width(shown).MinWidth(0).MaxWidth(shown).FillHeight().Shrink(0).Clip().
 			Disabled(!open).DimDisabled(false).AccessHidden(!open).Children(func() {
 			if v == nil {
 				return
@@ -399,13 +399,13 @@ func (d *desktop) main(ctx *n.Context, widths app.ShellWidths) {
 				if d.explorer.tools == nil {
 					d.explorer.tools = &u.MorphingTabsView{}
 				}
-				workspace := d.data.Session.WorkspaceID
-				sidebar := d.presentedWorkspaceSession().Sidebar
+				worktree := d.data.Session.WorktreeID
+				sidebar := d.presentedWorktreeSession().Sidebar
 				active := sidebar.ActiveTabID
 				if active == nil {
 					active = sidebar.ActiveTool
 				}
-				resources := make(map[string]c.WorkspaceTab, len(sidebar.TabIDs))
+				resources := make(map[string]c.WorktreeTab, len(sidebar.TabIDs))
 				for _, tab := range d.data.Session.Tabs {
 					if id := tab.TabIdentity().ID; containsTool(sidebar.TabIDs, id) {
 						resources[id] = tab
@@ -415,12 +415,12 @@ func (d *desktop) main(ctx *n.Context, widths app.ShellWidths) {
 				for _, id := range sidebar.ItemOrder {
 					switch id {
 					case "file-explorer":
-						items = append(items, u.MorphingTabsItem{MorphingTab: u.MorphingTab{ID: id, Label: d.tr.WorkspaceFiles(), Title: d.tr.WorkspaceFiles()}, Icon: func(ctx *n.Context) { n.Icon(ctx, icons.Get("Files01Icon", false)).Size(16, 16) }})
+						items = append(items, u.MorphingTabsItem{MorphingTab: u.MorphingTab{ID: id, Label: d.tr.WorktreeFiles(), Title: d.tr.WorktreeFiles()}, Icon: func(ctx *n.Context) { n.Icon(ctx, icons.Get("Files01Icon", false)).Size(16, 16) }})
 					case "source-control":
-						items = append(items, u.MorphingTabsItem{MorphingTab: u.MorphingTab{ID: id, Label: d.tr.WorkspaceSourceControl(), Title: d.tr.WorkspaceSourceControl()}, Icon: func(ctx *n.Context) { n.Icon(ctx, icons.Get("GitMergeIcon", false)).Size(16, 16) }})
+						items = append(items, u.MorphingTabsItem{MorphingTab: u.MorphingTab{ID: id, Label: d.tr.WorktreeSourceControl(), Title: d.tr.WorktreeSourceControl()}, Icon: func(ctx *n.Context) { n.Icon(ctx, icons.Get("GitMergeIcon", false)).Size(16, 16) }})
 					default:
 						if tab := resources[id]; tab != nil {
-							items = append(items, d.workspaceResourceTab(d.data.Session.WorkspaceID, tab))
+							items = append(items, d.worktreeResourceTab(d.data.Session.WorktreeID, tab))
 						}
 					}
 				}
@@ -432,20 +432,20 @@ func (d *desktop) main(ctx *n.Context, widths app.ShellWidths) {
 					case "file-explorer":
 						d.renderFileExplorer(ctx.Key("file-explorer"), v)
 					case "source-control":
-						d.sourcePanel(ctx.Key("source-control"), v.workspace)
+						d.sourcePanel(ctx.Key("source-control"), v.worktree)
 					}
 				}
-				d.theme.MorphingTabs(ctx, d.explorer.tools, u.MorphingTabsOptions{Items: items, Value: active, AriaLabel: d.tr.WorkspaceTools(), PanelOverlay: renderActiveTool, Callbacks: u.MorphingTabsCallbacks{OnValueChange: func(id string) {
+				d.theme.MorphingTabs(ctx, d.explorer.tools, u.MorphingTabsOptions{Items: items, Value: active, AriaLabel: d.tr.WorktreeTools(), PanelOverlay: renderActiveTool, Callbacks: u.MorphingTabsCallbacks{OnValueChange: func(id string) {
 					if resources[id] != nil {
 						d.activateChatTab(id)
 						return
 					}
-					d.openWorkspaceTool(workspace, id)
+					d.openWorktreeTool(worktree, id)
 				}, OnOrderChange: func(ids []string, _ string) {
-					if !d.workspaceUnavailable(workspace) {
+					if !d.worktreeUnavailable(worktree) {
 						requested := slices.Clone(ids)
-						d.changeWorkspaceSession(workspace, func(current *c.WorkspaceSession) (*c.WorkspaceSession, error) {
-							return core.ReorderWorkspaceSidebarTabs(current, rebaseTabOrder(current.Sidebar.ItemOrder, requested))
+						d.changeWorktreeSession(worktree, func(current *c.WorktreeSession) (*c.WorktreeSession, error) {
+							return core.ReorderWorktreeSidebarTabs(current, rebaseTabOrder(current.Sidebar.ItemOrder, requested))
 						})
 					}
 				}, OnClose: func(id string) {
@@ -453,9 +453,9 @@ func (d *desktop) main(ctx *n.Context, widths app.ShellWidths) {
 						d.closeChatTab(id)
 						return
 					}
-					if !d.workspaceUnavailable(workspace) {
-						d.changeWorkspaceSession(workspace, func(current *c.WorkspaceSession) (*c.WorkspaceSession, error) {
-							return closeWorkspaceTool(current, id)
+					if !d.worktreeUnavailable(worktree) {
+						d.changeWorktreeSession(worktree, func(current *c.WorktreeSession) (*c.WorktreeSession, error) {
+							return closeWorktreeTool(current, id)
 						})
 					}
 				}}, StyleRoot: func(e n.Element) { e.Radius(0) }})
@@ -469,7 +469,7 @@ func (d *desktop) main(ctx *n.Context, widths app.ShellWidths) {
 func (d *desktop) resizeExplorer(ctx *n.Context, widths app.ShellWidths, shown float32) {
 	// Keep the hit target inside the tools pane so the adjacent scrollbar can be dragged.
 	const handleWidth = 8
-	handle := n.Box(ctx).Key("workspace-tools-resize").Absolute().Right(shown-handleWidth).Top(0).Bottom(0).Width(handleWidth).ZIndex(50).Role(n.RoleSeparator).Label(d.tr.WorkspaceResizeTools()).Orientation(n.Vertical).Range(240, float64(widths.MaxTools), float64(widths.Tools)).Focusable().Cursor(n.CursorResizeColumn)
+	handle := n.Box(ctx).Key("worktree-tools-resize").Absolute().Right(shown-handleWidth).Top(0).Bottom(0).Width(handleWidth).ZIndex(50).Role(n.RoleSeparator).Label(d.tr.WorktreeResizeTools()).Orientation(n.Vertical).Range(240, float64(widths.MaxTools), float64(widths.Tools)).Focusable().Cursor(n.CursorResizeColumn)
 	if dx, _, down := handle.Dragged(); down {
 		if !d.explorer.resizing {
 			d.explorer.width = max(240, min(shown, widths.MaxTools))
@@ -479,7 +479,7 @@ func (d *desktop) resizeExplorer(ctx *n.Context, widths app.ShellWidths, shown f
 		ctx.Invalidate()
 	} else if d.explorer.resizing {
 		d.explorer.resizing = false
-		d.setWorkspaceToolsWidth(int(max(240, min(d.explorer.width, widths.MaxTools))))
+		d.setWorktreeToolsWidth(int(max(240, min(d.explorer.width, widths.MaxTools))))
 		ctx.Invalidate()
 	}
 	// Match the left sidebar's line, one point inside the tools pane edge.
@@ -497,32 +497,32 @@ func (d *desktop) resizeExplorer(ctx *n.Context, widths app.ShellWidths, shown f
 			case n.KeyEnd:
 				w = widths.MaxTools
 			}
-			d.setWorkspaceToolsWidth(int(max(240, min(w, widths.MaxTools))))
+			d.setWorktreeToolsWidth(int(max(240, min(w, widths.MaxTools))))
 		}
 	}
 }
-func (d *desktop) setWorkspaceToolsWidth(width int) {
-	workspace := d.data.Session.WorkspaceID
-	if d.workspaceUnavailable(workspace) {
+func (d *desktop) setWorktreeToolsWidth(width int) {
+	worktree := d.data.Session.WorktreeID
+	if d.worktreeUnavailable(worktree) {
 		return
 	}
-	if d.workspaceToolsWidth == nil {
-		d.workspaceToolsWidth = make(map[string]*int)
+	if d.worktreeToolsWidth == nil {
+		d.worktreeToolsWidth = make(map[string]*int)
 	}
 	intent := &width
-	d.workspaceToolsWidth[workspace] = intent
-	d.enqueueWorkspaceOperation(workspace, func(ctx context.Context) (*c.WorkspaceSession, error) {
-		return d.persistWorkspaceChange(ctx, workspace, func(current *c.WorkspaceSession) (*c.WorkspaceSession, error) {
+	d.worktreeToolsWidth[worktree] = intent
+	d.enqueueWorktreeOperation(worktree, func(ctx context.Context) (*c.WorktreeSession, error) {
+		return d.persistWorktreeChange(ctx, worktree, func(current *c.WorktreeSession) (*c.WorktreeSession, error) {
 			next := *current
 			next.Sidebar.Width = width
 			return &next, nil
 		})
 	}, func(err error) {
-		if d.workspaceToolsWidth[workspace] == intent {
-			delete(d.workspaceToolsWidth, workspace)
+		if d.worktreeToolsWidth[worktree] == intent {
+			delete(d.worktreeToolsWidth, worktree)
 		}
 		if err != nil {
-			d.reportWorkspaceError(err, "workspace.errors.generic")
+			d.reportWorktreeError(err, "worktree.errors.generic")
 		}
 	})
 }
@@ -534,12 +534,12 @@ func (d *desktop) startExplorerWatch(v *explorerView) {
 	v.watchStarted = true
 	v.watchGeneration++
 	generation := v.watchGeneration
-	gitEnabled := d.explorerGitEnabled(v.workspace)
+	gitEnabled := d.explorerGitEnabled(v.worktree)
 	if gitEnabled {
-		if source := d.sourceControl.workspaces[v.workspace]; source != nil {
+		if source := d.sourceControl.worktrees[v.worktree]; source != nil {
 			d.reloadSourceStatus(source)
 		} else {
-			d.sourceWorkspaceFor(v.workspace)
+			d.sourceWorktreeFor(v.worktree)
 		}
 	}
 	unsubscribe := d.client.Subscribe(func(envelope c.RuntimeEventEnvelope) {
@@ -547,22 +547,22 @@ func (d *desktop) startExplorerWatch(v *explorerView) {
 			return
 		}
 		mygo.RunOnMain(func() {
-			if d.explorer.views[v.workspace] != v || v.watchGeneration != generation {
+			if d.explorer.views[v.worktree] != v || v.watchGeneration != generation {
 				return
 			}
-			if event := envelope.Event.GitChanged; event != nil && event.WorkspaceID == v.workspace {
+			if event := envelope.Event.GitChanged; event != nil && event.WorktreeID == v.worktree {
 				d.refreshExplorerGit(v)
-				if source := d.sourceControl.workspaces[v.workspace]; source != nil {
+				if source := d.sourceControl.worktrees[v.worktree]; source != nil {
 					clear(source.refs.loaded)
-					d.sourceChanged(v.workspace)
+					d.sourceChanged(v.worktree)
 				} else {
 					// The sidebar also needs HEAD metadata when Source Control
-					// has never been opened for this Workspace.
-					d.sourceWorkspaceFor(v.workspace)
+					// has never been opened for this Worktree.
+					d.sourceWorktreeFor(v.worktree)
 				}
 			}
-			if event := envelope.Event.FilesChanged; event != nil && event.WorkspaceID == v.workspace {
-				d.sourceChanged(v.workspace)
+			if event := envelope.Event.FilesChanged; event != nil && event.WorktreeID == v.worktree {
+				d.sourceChanged(v.worktree)
 				changes := []app.ExplorerWatchChange{}
 				for _, change := range event.Changes {
 					changes = append(changes, app.ExplorerWatchChange{Path: change.RelativePath, Change: change.Change, Directory: change.IsDirectory != nil && *change.IsDirectory})
@@ -579,7 +579,7 @@ func (d *desktop) startExplorerWatch(v *explorerView) {
 					}
 					d.refreshExplorerGit(v)
 				}
-				if event.Overflow && d.data.Session != nil && d.data.Session.WorkspaceID == v.workspace {
+				if event.Overflow && d.data.Session != nil && d.data.Session.WorktreeID == v.worktree {
 					for _, tab := range d.data.Session.Tabs {
 						if file, ok := tab.(*c.FileTab); ok && file.ExternalPath == nil {
 							changes = append(changes, app.ExplorerWatchChange{Path: file.RelativePath, Change: "changed"})
@@ -594,21 +594,21 @@ func (d *desktop) startExplorerWatch(v *explorerView) {
 	v.cancel = unsubscribe
 	d.refreshExplorer(v)
 	go func() {
-		err := d.client.Request(context.Background(), "files.watch", c.FileRequest{WorkspaceID: v.workspace}, nil)
+		err := d.client.Request(context.Background(), "files.watch", c.FileRequest{WorktreeID: v.worktree}, nil)
 		filesStarted := err == nil
 		gitStarted := false
 		if err == nil && gitEnabled {
-			err = d.client.Request(context.Background(), "git.watch", c.FileRequest{WorkspaceID: v.workspace}, nil)
+			err = d.client.Request(context.Background(), "git.watch", c.FileRequest{WorktreeID: v.worktree}, nil)
 			gitStarted = err == nil
 		}
 		release := func() {
 			unsubscribe()
 			go func() {
 				if gitStarted {
-					_ = d.client.Request(context.Background(), "git.unwatch", c.FileRequest{WorkspaceID: v.workspace}, nil)
+					_ = d.client.Request(context.Background(), "git.unwatch", c.FileRequest{WorktreeID: v.worktree}, nil)
 				}
 				if filesStarted {
-					_ = d.client.Request(context.Background(), "files.unwatch", c.FileRequest{WorkspaceID: v.workspace}, nil)
+					_ = d.client.Request(context.Background(), "files.unwatch", c.FileRequest{WorktreeID: v.worktree}, nil)
 				}
 			}()
 		}
@@ -625,13 +625,13 @@ func (d *desktop) startExplorerWatch(v *explorerView) {
 		})
 	}()
 }
-func (d *desktop) explorerGitEnabled(workspace string) bool {
+func (d *desktop) explorerGitEnabled(worktree string) bool {
 	if d.data == nil {
 		return false
 	}
 	for _, project := range d.data.Projects {
-		for _, w := range project.Workspaces {
-			if w.ID == workspace {
+		for _, w := range project.Worktrees {
+			if w.ID == worktree {
 				if w.BindingID != nil && project.HostBindings != nil {
 					for _, binding := range *project.HostBindings {
 						if binding.ID == *w.BindingID {
@@ -669,15 +669,15 @@ func (d *desktop) stopExplorerView(v *explorerView) {
 func (d *desktop) activateExplorerView(v *explorerView) {
 	id := ""
 	if v != nil {
-		id = v.workspace
+		id = v.worktree
 	}
-	if d.explorer.activeWorkspace == id {
+	if d.explorer.activeWorktree == id {
 		return
 	}
-	if previous := d.explorer.views[d.explorer.activeWorkspace]; previous != nil {
+	if previous := d.explorer.views[d.explorer.activeWorktree]; previous != nil {
 		d.stopExplorerView(previous)
 	}
-	d.explorer.activeWorkspace = id
+	d.explorer.activeWorktree = id
 }
 
 func (d *desktop) explorerDialogs(ctx *n.Context) {

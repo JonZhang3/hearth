@@ -34,9 +34,9 @@ type resourceBaseline struct {
 }
 
 type resourceProcessOwner struct {
-	workspace string
-	source    *workspaceProcess
-	count     bool
+	worktree string
+	source   *worktreeProcess
+	count    bool
 }
 
 func (o resourceProcessOwner) retainsDetachedProcess() bool {
@@ -53,8 +53,8 @@ type ResourceMonitor struct {
 	desktopPID, runtimePID int
 	read                   func(context.Context) ([]processes.Sample, error)
 	beginFootprint         func() func(processes.Sample) *float64
-	projects               func() ([]c.ProjectWithWorkspaces, error)
-	roots                  func() map[int]*workspaceProcess
+	projects               func() ([]c.ProjectWithWorktrees, error)
+	roots                  func() map[int]*worktreeProcess
 	childStart             func(pid, parent int) int64
 	now                    func() time.Time
 	mu                     sync.Mutex
@@ -64,11 +64,11 @@ type ResourceMonitor struct {
 	attempted              time.Time
 	baseline               resourceBaseline
 	assigned               map[resourceProcessIdentity]resourceProcessOwner
-	pinned                 map[*workspaceProcess]resourceProcessIdentity
+	pinned                 map[*worktreeProcess]resourceProcessIdentity
 }
 
 // NewResourceMonitor binds sampling to one local Runtime instance.
-func NewResourceMonitor(ctx context.Context, instance string, desktopPID int, storage *SQLiteStorage, resources *WorkspaceResources) *ResourceMonitor {
+func NewResourceMonitor(ctx context.Context, instance string, desktopPID int, storage *SQLiteStorage, resources *WorktreeResources) *ResourceMonitor {
 	ctx, cancel := context.WithCancel(ctx)
 	return &ResourceMonitor{
 		ctx: ctx, cancel: cancel, instance: instance, platform: goruntime.GOOS,
@@ -160,7 +160,7 @@ func (m *ResourceMonitor) empty(status string) c.ResourceUsageSnapshot {
 	}
 	return c.ResourceUsageSnapshot{
 		RuntimeInstanceID: m.instance, MemoryMetric: metric, Status: status,
-		Workspaces: []c.WorkspaceResourceSummary{}, SharedGroups: []c.ResourceUsageGroup{},
+		Worktrees: []c.WorktreeResourceSummary{}, SharedGroups: []c.ResourceUsageGroup{},
 	}
 }
 
@@ -225,14 +225,14 @@ func (s resourceSum) usage() c.ResourceUsage {
 	return result
 }
 
-func (m *ResourceMonitor) summarize(at time.Time, rows []processes.Sample, projects []c.ProjectWithWorkspaces, before, after map[int]*workspaceProcess, renderers []c.BrowserRendererUsage, footprint func(processes.Sample) *float64) c.ResourceUsageSnapshot {
+func (m *ResourceMonitor) summarize(at time.Time, rows []processes.Sample, projects []c.ProjectWithWorktrees, before, after map[int]*worktreeProcess, renderers []c.BrowserRendererUsage, footprint func(processes.Sample) *float64) c.ResourceUsageSnapshot {
 	snapshot := m.empty(c.ResourceUsageReady)
 	if footprint != nil {
 		snapshot.MemoryMetric = "physical-footprint"
 	}
 	stamp := at.UnixMilli()
 	snapshot.CollectedAt = &stamp
-	workspaces := make(map[string]*resourceSum)
+	worktrees := make(map[string]*resourceSum)
 	local := make(map[string]bool)
 	for _, project := range projects {
 		localBindings := map[string]bool{}
@@ -241,18 +241,18 @@ func (m *ResourceMonitor) summarize(at time.Time, rows []processes.Sample, proje
 				localBindings[binding.ID] = binding.Host.Kind == "local"
 			}
 		}
-		for _, workspace := range project.Workspaces {
-			workspaces[workspace.ID] = &resourceSum{}
-			local[workspace.ID] = workspace.BindingID == nil || localBindings[*workspace.BindingID]
-			name := filepath.Base(workspace.Path)
-			if workspace.Branch != nil && *workspace.Branch != "" {
-				name = *workspace.Branch
+		for _, worktree := range project.Worktrees {
+			worktrees[worktree.ID] = &resourceSum{}
+			local[worktree.ID] = worktree.BindingID == nil || localBindings[*worktree.BindingID]
+			name := filepath.Base(worktree.Path)
+			if worktree.Branch != nil && *worktree.Branch != "" {
+				name = *worktree.Branch
 			}
-			if workspace.DisplayName != nil && *workspace.DisplayName != nil && **workspace.DisplayName != "" {
-				name = **workspace.DisplayName
+			if worktree.DisplayName != nil && *worktree.DisplayName != nil && **worktree.DisplayName != "" {
+				name = **worktree.DisplayName
 			}
-			snapshot.Workspaces = append(snapshot.Workspaces, c.WorkspaceResourceSummary{
-				WorkspaceID: workspace.ID, WorkspaceName: name, ProjectID: project.Project.ID,
+			snapshot.Worktrees = append(snapshot.Worktrees, c.WorktreeResourceSummary{
+				WorktreeID: worktree.ID, WorktreeName: name, ProjectID: project.Project.ID,
 				ProjectName: project.Project.Name, Sources: []c.ResourceUsageGroup{},
 			})
 		}
@@ -290,9 +290,9 @@ func (m *ResourceMonitor) summarize(at time.Time, rows []processes.Sample, proje
 		}
 		explicit[m.desktopPID] = shared
 	}
-	pinned := make(map[*workspaceProcess]resourceProcessIdentity, len(after))
+	pinned := make(map[*worktreeProcess]resourceProcessIdentity, len(after))
 	for pid, owner := range after {
-		sum, active := workspaces[owner.workspace], local[owner.workspace]
+		sum, active := worktrees[owner.worktree], local[owner.worktree]
 		row, exists := byPID[pid]
 		identity := resourceProcessIdentity{pid, row.StartedAt}
 		previous, known := m.pinned[owner]
@@ -301,7 +301,7 @@ func (m *ResourceMonitor) summarize(at time.Time, rows []processes.Sample, proje
 		}
 		switch {
 		case !active, before[pid] != owner, known && previous != identity:
-			// A removed Workspace, changing registration, or reused PID
+			// A removed Worktree, changing registration, or reused PID
 			// cannot fall through into the shared application group.
 			if exists {
 				explicit[pid] = resourceProcessOwner{}
@@ -313,7 +313,7 @@ func (m *ResourceMonitor) summarize(at time.Time, rows []processes.Sample, proje
 			sum.memoryAbsent = true
 		default:
 			pinned[owner] = identity
-			explicit[pid] = resourceProcessOwner{workspace: owner.workspace, source: owner, count: true}
+			explicit[pid] = resourceProcessOwner{worktree: owner.worktree, source: owner, count: true}
 		}
 	}
 	// Avoid attributing the just-retired root from this sweep to Runtime.
@@ -322,7 +322,7 @@ func (m *ResourceMonitor) summarize(at time.Time, rows []processes.Sample, proje
 			explicit[pid] = resourceProcessOwner{}
 		}
 	}
-	attributeBrowserRenderers(explicit, browserStarts, workspaces, renderers)
+	attributeBrowserRenderers(explicit, browserStarts, worktrees, renderers)
 
 	elapsed := at.Sub(m.baseline.at).Seconds()
 	wallElapsed := float64(at.UnixMilli()-m.baseline.at.UnixMilli()) / 1000
@@ -332,7 +332,7 @@ func (m *ResourceMonitor) summarize(at time.Time, rows []processes.Sample, proje
 	claimed := make(map[int]bool)
 	var sharedSum resourceSum
 	var mainUsage, otherUsage resourceSum
-	sources := make(map[*workspaceProcess]*resourceSum)
+	sources := make(map[*worktreeProcess]*resourceSum)
 	type pendingProcess struct {
 		pid   int
 		owner resourceProcessOwner
@@ -354,10 +354,10 @@ func (m *ResourceMonitor) summarize(at time.Time, rows []processes.Sample, proje
 			claimed[current.pid] = true
 			identity := resourceProcessIdentity{row.PID, row.StartedAt}
 			effective := current.owner
-			if _, root := explicit[row.PID]; !root && effective.count && effective.workspace == "" {
+			if _, root := explicit[row.PID]; !root && effective.count && effective.worktree == "" {
 				if previous, retained := m.assigned[identity]; retained && previous.retainsDetachedProcess() {
 					effective = resourceProcessOwner{}
-					if local[previous.workspace] {
+					if local[previous.worktree] {
 						effective = previous
 					}
 				}
@@ -371,7 +371,7 @@ func (m *ResourceMonitor) summarize(at time.Time, rows []processes.Sample, proje
 					cpu := (*row.CPUMs - *previous.CPUMs) / (elapsed * 1000) * 100
 					usage.CPU = &cpu
 				}
-				if effective.workspace == "" {
+				if effective.worktree == "" {
 					sharedSum.add(usage)
 					if row.PID == m.desktopPID {
 						mainUsage.add(usage)
@@ -379,7 +379,7 @@ func (m *ResourceMonitor) summarize(at time.Time, rows []processes.Sample, proje
 						otherUsage.add(usage)
 					}
 				} else {
-					workspaces[effective.workspace].add(usage)
+					worktrees[effective.worktree].add(usage)
 					if group := sources[effective.source]; group != nil {
 						group.add(usage)
 					} else {
@@ -402,7 +402,7 @@ func (m *ResourceMonitor) summarize(at time.Time, rows []processes.Sample, proje
 	// A detached child can start descendants of its own. Start at the
 	// retained identities first, to keep those descendants in the same group.
 	for _, row := range byPID {
-		if previous, retained := m.assigned[resourceProcessIdentity{row.PID, row.StartedAt}]; retained && previous.retainsDetachedProcess() && local[previous.workspace] {
+		if previous, retained := m.assigned[resourceProcessIdentity{row.PID, row.StartedAt}]; retained && previous.retainsDetachedProcess() && local[previous.worktree] {
 			walk(row.PID, previous)
 		}
 	}
@@ -412,37 +412,37 @@ func (m *ResourceMonitor) summarize(at time.Time, rows []processes.Sample, proje
 		c.ResourceUsageGroup{ID: "main", Kind: "main", ResourceUsage: mainUsage.usage()},
 		c.ResourceUsageGroup{ID: "other", Kind: "other", ResourceUsage: otherUsage.usage()},
 	)
-	orderedSources := make([]*workspaceProcess, 0, len(sources))
+	orderedSources := make([]*worktreeProcess, 0, len(sources))
 	for source := range sources {
 		orderedSources = append(orderedSources, source)
 	}
-	slices.SortFunc(orderedSources, func(a, b *workspaceProcess) int { return cmp.Compare(a.sequence, b.sequence) })
-	byWorkspace := make(map[string][]c.ResourceUsageGroup)
+	slices.SortFunc(orderedSources, func(a, b *worktreeProcess) int { return cmp.Compare(a.sequence, b.sequence) })
+	byWorktree := make(map[string][]c.ResourceUsageGroup)
 	for _, source := range orderedSources {
 		id := strconv.FormatUint(source.sequence, 10)
 		if source.kind == "browser" {
 			id = "browser"
 		}
-		byWorkspace[source.workspace] = append(byWorkspace[source.workspace], c.ResourceUsageGroup{
+		byWorktree[source.worktree] = append(byWorktree[source.worktree], c.ResourceUsageGroup{
 			ID: id, Kind: source.kind, Label: source.label, ResourceUsage: sources[source].usage(),
 		})
 	}
 	var total resourceSum
 	total.add(snapshot.Shared)
-	for i := range snapshot.Workspaces {
-		workspace := &snapshot.Workspaces[i]
-		workspace.ResourceUsage = workspaces[workspace.WorkspaceID].usage()
-		if groups := byWorkspace[workspace.WorkspaceID]; len(groups) > 0 {
-			workspace.Sources = groups
+	for i := range snapshot.Worktrees {
+		worktree := &snapshot.Worktrees[i]
+		worktree.ResourceUsage = worktrees[worktree.WorktreeID].usage()
+		if groups := byWorktree[worktree.WorktreeID]; len(groups) > 0 {
+			worktree.Sources = groups
 		}
-		total.add(workspace.ResourceUsage)
+		total.add(worktree.ResourceUsage)
 	}
 	snapshot.Total = total.usage()
 	m.baseline, m.assigned, m.pinned = baseline, assigned, pinned
 	return snapshot
 }
 
-func attributeBrowserRenderers(explicit map[int]resourceProcessOwner, starts map[int]int64, workspaces map[string]*resourceSum, renderers []c.BrowserRendererUsage) {
+func attributeBrowserRenderers(explicit map[int]resourceProcessOwner, starts map[int]int64, worktrees map[string]*resourceSum, renderers []c.BrowserRendererUsage) {
 	if len(starts) == 0 || len(renderers) == 0 {
 		return
 	}
@@ -456,23 +456,23 @@ func attributeBrowserRenderers(explicit map[int]resourceProcessOwner, starts map
 		if started <= 0 || started != renderer.StartedAtUS {
 			continue
 		}
-		workspace := renderer.WorkspaceID
+		worktree := renderer.WorktreeID
 		previous, exists := owners[pid]
-		if workspaces[workspace] == nil || exists && previous != workspace {
-			workspace = ""
+		if worktrees[worktree] == nil || exists && previous != worktree {
+			worktree = ""
 		}
-		owners[pid] = workspace
+		owners[pid] = worktree
 	}
-	sources := make(map[string]*workspaceProcess)
-	for pid, workspace := range owners {
-		if workspace == "" {
+	sources := make(map[string]*worktreeProcess)
+	for pid, worktree := range owners {
+		if worktree == "" {
 			continue
 		}
-		source := sources[workspace]
+		source := sources[worktree]
 		if source == nil {
-			source = &workspaceProcess{workspace: workspace, kind: "browser"}
-			sources[workspace] = source
+			source = &worktreeProcess{worktree: worktree, kind: "browser"}
+			sources[worktree] = source
 		}
-		explicit[pid] = resourceProcessOwner{workspace: workspace, source: source, count: true}
+		explicit[pid] = resourceProcessOwner{worktree: worktree, source: source, count: true}
 	}
 }

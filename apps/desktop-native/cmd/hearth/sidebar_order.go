@@ -57,23 +57,23 @@ func (d *desktop) applySidebarOrderAction(target c.SidebarTarget, region, action
 
 func (d *desktop) toggleSidebarDisclosure(kind, id string) {
 	disclosure := d.collapsed
-	if kind == "workspace" {
-		disclosure = d.collapsedWorkspaces
+	if kind == "worktree" {
+		disclosure = d.collapsedWorktrees
 	}
 	if disclosure[id] {
 		delete(disclosure, id)
 	} else {
 		disclosure[id] = true
-		if kind == "workspace" {
-			if history := d.sidebarChats.workspaces[id]; history != nil && history.limit > sidebarHistoryPage {
+		if kind == "worktree" {
+			if history := d.sidebarChats.worktrees[id]; history != nil && history.limit > sidebarHistoryPage {
 				history.limit = sidebarHistoryPage
 				d.invalidateSidebarHistory(id)
 			}
 		}
 	}
 	d.preferences.Update(func(p *app.Preferences) {
-		if kind == "workspace" {
-			p.SidebarCollapsedWorkspaces = maps.Clone(disclosure)
+		if kind == "worktree" {
+			p.SidebarCollapsedWorktrees = maps.Clone(disclosure)
 		} else {
 			p.SidebarCollapsedProjects = maps.Clone(disclosure)
 		}
@@ -93,8 +93,8 @@ func (d *desktop) sidebarDrop(ctx *n.Context, bounds, header n.Element, target c
 		b, p := n.Drop[sidebarProjectDrag](bounds)
 		dragged, over, dropped, drop = sidebarDrag(a), o, sidebarDrag(b), p
 	default:
-		a, o := n.DragOver[sidebarWorkspaceDrag](bounds)
-		b, p := n.Drop[sidebarWorkspaceDrag](bounds)
+		a, o := n.DragOver[sidebarWorktreeDrag](bounds)
+		b, p := n.Drop[sidebarWorktreeDrag](bounds)
 		dragged, over, dropped, drop = sidebarDrag(a), o, sidebarDrag(b), p
 	}
 	if !over && !drop {
@@ -219,7 +219,7 @@ type sidebarDrag struct {
 }
 
 type sidebarProjectDrag sidebarDrag
-type sidebarWorkspaceDrag sidebarDrag
+type sidebarWorktreeDrag sidebarDrag
 
 func sidebarDragPayload(target c.SidebarTarget, region string) any {
 	value := sidebarDrag{target, region}
@@ -229,5 +229,5 @@ func sidebarDragPayload(target c.SidebarTarget, region string) any {
 	if target.Kind == "project" {
 		return sidebarProjectDrag(value)
 	}
-	return sidebarWorkspaceDrag(value)
+	return sidebarWorktreeDrag(value)
 }

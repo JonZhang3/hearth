@@ -65,14 +65,14 @@ func (s *RemoteProjectBindings) Add(ctx context.Context, input c.RemoteProjectAd
 		if err != nil {
 			return nil, err
 		}
-		var remote *c.ProjectWithWorkspaces
+		var remote *c.ProjectWithWorktrees
 		switch result := value.(type) {
 		case *c.ProjectAddResult:
 			if result.Status != "added" {
 				return result, nil
 			}
 			remote = result.Project
-		case *c.ProjectWithWorkspaces:
+		case *c.ProjectWithWorktrees:
 			remote = result
 		}
 		if remote == nil {
@@ -82,30 +82,30 @@ func (s *RemoteProjectBindings) Add(ctx context.Context, input c.RemoteProjectAd
 		if hello := relay.Hello(); hello != nil && hello.Platform == "win32" {
 			pathFlavor = "win32"
 		}
-		selected := slices.IndexFunc(remote.Workspaces, func(w c.Workspace) bool { return w.Path == selectedPath })
-		if remoteProjectID != nil && (selected < 0 || remote.Workspaces[selected].Availability != "available") {
-			return nil, sshPromptError("WORKSPACE_NOT_FOUND", "The requested checkout is no longer available on the SSH host.")
+		selected := slices.IndexFunc(remote.Worktrees, func(w c.Worktree) bool { return w.Path == selectedPath })
+		if remoteProjectID != nil && (selected < 0 || remote.Worktrees[selected].Availability != "available") {
+			return nil, sshPromptError("WORKTREE_NOT_FOUND", "The requested checkout is no longer available on the SSH host.")
 		}
 		if selected < 0 {
-			selected = slices.IndexFunc(remote.Workspaces, func(w c.Workspace) bool { return w.IsMainWorktree })
+			selected = slices.IndexFunc(remote.Worktrees, func(w c.Worktree) bool { return w.IsMainWorktree })
 		}
 		if selected < 0 {
-			return nil, sshPromptError("REMOTE_PROTOCOL_ERROR", "The SSH Project has no Workspace to activate.")
+			return nil, sshPromptError("REMOTE_PROTOCOL_ERROR", "The SSH Project has no Worktree to activate.")
 		}
-		workspace := remote.Workspaces[selected]
+		worktree := remote.Worktrees[selected]
 		binding := c.ProjectHostBinding{
 			Host:     c.ExecutionHost{Kind: "ssh", ConnectionProfileID: &input.ConnectionProfileID},
 			RootPath: remote.Project.RootPath, VCS: remote.Project.VCS, State: "ready", PathFlavor: pathFlavor,
 			Label: &label, RemoteProjectID: &remote.Project.ID,
 		}
-		project, err := s.storage.importRemoteProject(binding, *remote, workspace.Path)
+		project, err := s.storage.importRemoteProject(binding, *remote, worktree.Path)
 		if err != nil {
 			return nil, err
 		}
 		if s.refreshAgents != nil {
 			s.refreshAgents(input.ConnectionProfileID)
 		}
-		return &c.ProjectAddResult{Status: "added", Project: project, WorkspaceID: &workspace.ID}, nil
+		return &c.ProjectAddResult{Status: "added", Project: project, WorktreeID: &worktree.ID}, nil
 	})
 }
 
@@ -116,10 +116,10 @@ func (s *SQLiteStorage) findRemoteProjectAtCheckout(profile, path string) (*c.Pr
 	err := s.conn.QueryRowContext(context.Background(), `
 		SELECT b.id FROM project_host_bindings b
 		WHERE b.ssh_target_id=? AND (
-			EXISTS (SELECT 1 FROM workspaces w WHERE w.binding_id=b.id AND w.path=?)
-			OR EXISTS (SELECT 1 FROM detached_remote_workspaces d WHERE d.binding_id=b.id AND d.path=?)
+			EXISTS (SELECT 1 FROM worktrees w WHERE w.binding_id=b.id AND w.path=?)
+			OR EXISTS (SELECT 1 FROM detached_remote_worktrees d WHERE d.binding_id=b.id AND d.path=?)
 		)
-		ORDER BY EXISTS (SELECT 1 FROM workspaces w WHERE w.binding_id=b.id AND w.path=?) DESC, b.id
+		ORDER BY EXISTS (SELECT 1 FROM worktrees w WHERE w.binding_id=b.id AND w.path=?) DESC, b.id
 		LIMIT 1`, profile, path, path, path).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -130,7 +130,7 @@ func (s *SQLiteStorage) findRemoteProjectAtCheckout(profile, path string) (*c.Pr
 	return s.getProjectHostBindingLocked(id)
 }
 
-func (s *SQLiteStorage) importRemoteProject(binding c.ProjectHostBinding, remote c.ProjectWithWorkspaces, selectedPath string) (result *c.ProjectWithWorkspaces, err error) {
+func (s *SQLiteStorage) importRemoteProject(binding c.ProjectHostBinding, remote c.ProjectWithWorktrees, selectedPath string) (result *c.ProjectWithWorktrees, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	ctx := context.Background()
@@ -147,8 +147,8 @@ func (s *SQLiteStorage) importRemoteProject(binding c.ProjectHostBinding, remote
 		if err != nil {
 			return err
 		}
-		for _, workspace := range remote.Workspaces {
-			current, err := s.getWorkspaceLocked(workspace.ID)
+		for _, worktree := range remote.Worktrees {
+			current, err := s.getWorktreeLocked(worktree.ID)
 			if err != nil {
 				return err
 			}
@@ -160,7 +160,7 @@ func (s *SQLiteStorage) importRemoteProject(binding c.ProjectHostBinding, remote
 		if err != nil {
 			return err
 		}
-		if _, err := s.conn.ExecContext(ctx, `DELETE FROM detached_remote_workspaces WHERE binding_id=? AND path=?`, saved.ID, selectedPath); err != nil {
+		if _, err := s.conn.ExecContext(ctx, `DELETE FROM detached_remote_worktrees WHERE binding_id=? AND path=?`, saved.ID, selectedPath); err != nil {
 			return err
 		}
 		result, err = s.mirrorRemoteProjectProjectionLocked(*saved, remote)

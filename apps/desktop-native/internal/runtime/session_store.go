@@ -11,20 +11,20 @@ import (
 	"github.com/JonZhang3/hearth/internal/core"
 )
 
-// SessionStorage is the original snapshot persistence boundary. Workspace batch
+// SessionStorage is the original snapshot persistence boundary. Worktree batch
 // writes must be transactional, including pruning closed empty Chat threads.
 // Implementations return validated snapshots and must not call back into the store.
 type SessionStorage interface {
-	GetWorkspaceSession(string) (*c.WorkspaceSession, error)
-	ListWorkspaceSessions() ([]*c.WorkspaceSession, error)
-	SaveWorkspaceSessions([]*c.WorkspaceSession) error
+	GetWorktreeSession(string) (*c.WorktreeSession, error)
+	ListWorktreeSessions() ([]*c.WorktreeSession, error)
+	SaveWorktreeSessions([]*c.WorktreeSession) error
 	GetApplicationSession() (*c.ApplicationSession, error)
 	SaveApplicationSession(*c.ApplicationSession) error
 }
 
 type ownedSessionStorage interface {
 	SessionStorage
-	GetWorkspace(string) (*c.Workspace, error)
+	GetWorktree(string) (*c.Worktree, error)
 }
 
 type sessionTimer interface{ Stop() bool }
@@ -41,7 +41,7 @@ func (realSessionClock) AfterFunc(d time.Duration, f func()) sessionTimer {
 
 type sessionListener struct {
 	id uint64
-	fn func(*c.WorkspaceSession)
+	fn func(*c.WorktreeSession)
 }
 
 // SessionSnapshotStore owns recoverable state. Operations and synchronous storage
@@ -52,11 +52,11 @@ type SessionSnapshotStore struct {
 	fileDrafts                            map[string]fileDraftState
 	mu                                    sync.Mutex
 	storage                               SessionStorage
-	workspaceOwner                        ownedSessionStorage
+	worktreeOwner                         ownedSessionStorage
 	clock                                 sessionClock
 	onError                               func(error)
-	workspaces                            map[string]*c.WorkspaceSession
-	workspaceOrder                        []string
+	worktrees                             map[string]*c.WorktreeSession
+	worktreeOrder                         []string
 	dirty                                 map[string]bool
 	dirtyOrder                            []string
 	application                           *c.ApplicationSession
@@ -67,7 +67,7 @@ type SessionSnapshotStore struct {
 	trailingGeneration, maximumGeneration uint64
 	listeners                             []sessionListener
 	nextListener                          uint64
-	notifications                         []*c.WorkspaceSession
+	notifications                         []*c.WorktreeSession
 	notifying                             bool
 }
 
@@ -81,32 +81,32 @@ func NewSessionSnapshotStore(storage SessionStorage, onError func(error)) (*Sess
 	return newSessionSnapshotStore(storage, onError, realSessionClock{}), nil
 }
 
-// NewOwnedSessionSnapshotStore binds production snapshots to registered Workspaces.
-// A late desktop write cannot recreate a session after its Workspace was removed.
+// NewOwnedSessionSnapshotStore binds production snapshots to registered Worktrees.
+// A late desktop write cannot recreate a session after its Worktree was removed.
 func NewOwnedSessionSnapshotStore(storage ownedSessionStorage, onError func(error)) (*SessionSnapshotStore, error) {
 	store, err := NewSessionSnapshotStore(storage, onError)
 	if err != nil {
 		return nil, err
 	}
-	store.workspaceOwner = storage
+	store.worktreeOwner = storage
 	return store, nil
 }
 func newSessionSnapshotStore(storage SessionStorage, onError func(error), clock sessionClock) *SessionSnapshotStore {
-	return &SessionSnapshotStore{storage: storage, onError: onError, clock: clock, workspaces: map[string]*c.WorkspaceSession{}, dirty: map[string]bool{}}
+	return &SessionSnapshotStore{storage: storage, onError: onError, clock: clock, worktrees: map[string]*c.WorktreeSession{}, dirty: map[string]bool{}}
 }
-func cloneSession(s *c.WorkspaceSession) (*c.WorkspaceSession, error) {
+func cloneSession(s *c.WorktreeSession) (*c.WorktreeSession, error) {
 	raw, err := json.Marshal(s)
 	if err != nil {
 		return nil, err
 	}
-	return c.ParseWorkspaceSession(raw)
+	return c.ParseWorktreeSession(raw)
 }
-func normalizeSession(s *c.WorkspaceSession) (*c.WorkspaceSession, error) {
+func normalizeSession(s *c.WorktreeSession) (*c.WorktreeSession, error) {
 	raw, err := json.Marshal(s)
 	if err != nil {
 		return nil, err
 	}
-	return core.NormalizeWorkspaceSession(raw)
+	return core.NormalizeWorktreeSession(raw)
 }
 func cloneApplication(s *c.ApplicationSession) (*c.ApplicationSession, error) {
 	raw, err := json.Marshal(s)
@@ -126,11 +126,11 @@ func removeSessionID(ids []string, id string) []string {
 func (s *SessionSnapshotStore) timestamp() string {
 	return s.clock.Now().UTC().Format("2006-01-02T15:04:05.000Z")
 }
-func (s *SessionSnapshotStore) cacheLocked(session *c.WorkspaceSession) {
-	if _, exists := s.workspaces[session.WorkspaceID]; !exists {
-		s.workspaceOrder = append(s.workspaceOrder, session.WorkspaceID)
+func (s *SessionSnapshotStore) cacheLocked(session *c.WorktreeSession) {
+	if _, exists := s.worktrees[session.WorktreeID]; !exists {
+		s.worktreeOrder = append(s.worktreeOrder, session.WorktreeID)
 	}
-	s.workspaces[session.WorkspaceID] = session
+	s.worktrees[session.WorktreeID] = session
 	s.indexLocked(session)
 }
 func (s *SessionSnapshotStore) markDirtyLocked(id string) {
@@ -142,9 +142,9 @@ func (s *SessionSnapshotStore) markDirtyLocked(id string) {
 
 // commitPersistedLocked adopts a session that a Runtime transaction already
 // wrote, so the queued snapshot cannot overwrite it, and notifies observers.
-func (s *SessionSnapshotStore) commitPersistedLocked(session *c.WorkspaceSession) {
+func (s *SessionSnapshotStore) commitPersistedLocked(session *c.WorktreeSession) {
 	s.cacheLocked(session)
-	s.clearDirtyLocked(session.WorkspaceID)
+	s.clearDirtyLocked(session.WorktreeID)
 	s.notifications = append(s.notifications, session)
 }
 
@@ -152,26 +152,26 @@ func (s *SessionSnapshotStore) clearDirtyLocked(id string) {
 	delete(s.dirty, id)
 	s.dirtyOrder = removeSessionID(s.dirtyOrder, id)
 }
-func (s *SessionSnapshotStore) getWorkspaceLocked(id string) (*c.WorkspaceSession, error) {
-	if s.workspaceOwner != nil {
-		workspace, err := s.workspaceOwner.GetWorkspace(id)
+func (s *SessionSnapshotStore) getWorktreeLocked(id string) (*c.WorktreeSession, error) {
+	if s.worktreeOwner != nil {
+		worktree, err := s.worktreeOwner.GetWorktree(id)
 		if err != nil {
 			return nil, err
 		}
-		if workspace == nil {
-			return nil, &c.RuntimeError{Code: "WORKSPACE_NOT_FOUND", Message: "The Workspace does not exist."}
+		if worktree == nil {
+			return nil, &c.RuntimeError{Code: "WORKTREE_NOT_FOUND", Message: "The Worktree does not exist."}
 		}
 	}
-	if cached := s.workspaces[id]; cached != nil {
+	if cached := s.worktrees[id]; cached != nil {
 		return cached, nil
 	}
-	persisted, err := s.storage.GetWorkspaceSession(id)
+	persisted, err := s.storage.GetWorktreeSession(id)
 	if err != nil {
 		return nil, err
 	}
-	var session *c.WorkspaceSession
+	var session *c.WorktreeSession
 	if persisted == nil {
-		session, err = core.CreateWorkspaceSession(id)
+		session, err = core.CreateWorktreeSession(id)
 	} else {
 		session, err = normalizeSession(persisted)
 	}
@@ -179,10 +179,10 @@ func (s *SessionSnapshotStore) getWorkspaceLocked(id string) (*c.WorkspaceSessio
 		return nil, err
 	}
 	// RuntimeStorage owns the lookup key, as in the original implementation.
-	if _, exists := s.workspaces[id]; !exists {
-		s.workspaceOrder = append(s.workspaceOrder, id)
+	if _, exists := s.worktrees[id]; !exists {
+		s.worktreeOrder = append(s.worktreeOrder, id)
 	}
-	s.workspaces[id] = session
+	s.worktrees[id] = session
 	s.indexLocked(session)
 	if persisted != nil && !sameSessionJSON(persisted, session) {
 		s.markDirtyLocked(id)
@@ -191,28 +191,28 @@ func (s *SessionSnapshotStore) getWorkspaceLocked(id string) (*c.WorkspaceSessio
 	return session, nil
 }
 
-// GetWorkspace restores once, scheduling a write only when recovery changes data.
-func (s *SessionSnapshotStore) GetWorkspace(id string) (*c.WorkspaceSession, error) {
+// GetWorktree restores once, scheduling a write only when recovery changes data.
+func (s *SessionSnapshotStore) GetWorktree(id string) (*c.WorktreeSession, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	session, err := s.getWorkspaceLocked(id)
+	session, err := s.getWorktreeLocked(id)
 	if err != nil {
 		return nil, err
 	}
 	return cloneSession(session)
 }
-func (s *SessionSnapshotStore) listLocked() ([]*c.WorkspaceSession, error) {
-	persisted, err := s.storage.ListWorkspaceSessions()
+func (s *SessionSnapshotStore) listLocked() ([]*c.WorktreeSession, error) {
+	persisted, err := s.storage.ListWorktreeSessions()
 	if err != nil {
 		return nil, err
 	}
-	result := []*c.WorkspaceSession{}
+	result := []*c.WorktreeSession{}
 	positions := map[string]int{}
-	put := func(value *c.WorkspaceSession) {
-		if i, exists := positions[value.WorkspaceID]; exists {
+	put := func(value *c.WorktreeSession) {
+		if i, exists := positions[value.WorktreeID]; exists {
 			result[i] = value
 		} else {
-			positions[value.WorkspaceID] = len(result)
+			positions[value.WorktreeID] = len(result)
 			result = append(result, value)
 		}
 	}
@@ -223,21 +223,21 @@ func (s *SessionSnapshotStore) listLocked() ([]*c.WorkspaceSession, error) {
 		}
 		put(normalized)
 	}
-	for _, id := range s.workspaceOrder {
-		put(s.workspaces[id])
+	for _, id := range s.worktreeOrder {
+		put(s.worktrees[id])
 	}
 	return result, nil
 }
 
-// ListWorkspaces prefers accepted in-memory state over older durable snapshots.
-func (s *SessionSnapshotStore) ListWorkspaces() ([]*c.WorkspaceSession, error) {
+// ListWorktrees prefers accepted in-memory state over older durable snapshots.
+func (s *SessionSnapshotStore) ListWorktrees() ([]*c.WorktreeSession, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	values, err := s.listLocked()
 	if err != nil {
 		return nil, err
 	}
-	result := make([]*c.WorkspaceSession, 0, len(values))
+	result := make([]*c.WorktreeSession, 0, len(values))
 	for _, value := range values {
 		copy, err := cloneSession(value)
 		if err != nil {
@@ -247,7 +247,7 @@ func (s *SessionSnapshotStore) ListWorkspaces() ([]*c.WorkspaceSession, error) {
 	}
 	return result, nil
 }
-func (s *SessionSnapshotStore) indexLocked(session *c.WorkspaceSession) {
+func (s *SessionSnapshotStore) indexLocked(session *c.WorktreeSession) {
 	if s.chatIndex == nil {
 		return
 	}
@@ -258,14 +258,14 @@ func (s *SessionSnapshotStore) indexLocked(session *c.WorkspaceSession) {
 		}
 	}
 	if len(ids) == 0 {
-		delete(s.chatIndex, session.WorkspaceID)
-		s.chatOrder = removeSessionID(s.chatOrder, session.WorkspaceID)
+		delete(s.chatIndex, session.WorktreeID)
+		s.chatOrder = removeSessionID(s.chatOrder, session.WorktreeID)
 		return
 	}
-	if _, exists := s.chatIndex[session.WorkspaceID]; !exists {
-		s.chatOrder = append(s.chatOrder, session.WorkspaceID)
+	if _, exists := s.chatIndex[session.WorktreeID]; !exists {
+		s.chatOrder = append(s.chatOrder, session.WorktreeID)
 	}
-	s.chatIndex[session.WorkspaceID] = ids
+	s.chatIndex[session.WorktreeID] = ids
 }
 
 // ListOpenChatThreadIDs maintains the original lazy index used by session cleanup.
@@ -284,8 +284,8 @@ func (s *SessionSnapshotStore) ListOpenChatThreadIDs() ([]string, error) {
 		}
 	}
 	ids := []string{}
-	for _, workspace := range s.chatOrder {
-		for _, id := range s.chatIndex[workspace] {
+	for _, worktree := range s.chatOrder {
+		for _, id := range s.chatIndex[worktree] {
 			if !slices.Contains(ids, id) {
 				ids = append(ids, id)
 			}
@@ -293,8 +293,8 @@ func (s *SessionSnapshotStore) ListOpenChatThreadIDs() ([]string, error) {
 	}
 	return ids, nil
 }
-func (s *SessionSnapshotStore) updateLocked(session *c.WorkspaceSession) (*c.WorkspaceSession, error) {
-	previous, err := s.getWorkspaceLocked(session.WorkspaceID)
+func (s *SessionSnapshotStore) updateLocked(session *c.WorktreeSession) (*c.WorktreeSession, error) {
+	previous, err := s.getWorktreeLocked(session.WorktreeID)
 	if err != nil {
 		return nil, err
 	}
@@ -327,13 +327,13 @@ func (s *SessionSnapshotStore) updateLocked(session *c.WorkspaceSession) (*c.Wor
 				continue
 			}
 			candidate, ok := next.(*c.ChatTab)
-			if !ok || candidate.Status != "ready" || candidate.ThreadID != chat.ThreadID || candidate.WorkspaceID != chat.WorkspaceID {
+			if !ok || candidate.Status != "ready" || candidate.ThreadID != chat.ThreadID || candidate.WorktreeID != chat.WorktreeID {
 				return nil, &c.RuntimeError{Code: "CHAT_TAB_BINDING_IMMUTABLE", Message: "A Chat tab cannot be rebound to another Thread."}
 			}
 		}
 	}
 	s.cacheLocked(session)
-	s.markDirtyLocked(session.WorkspaceID)
+	s.markDirtyLocked(session.WorktreeID)
 	s.scheduleLocked()
 	s.notifications = append(s.notifications, session)
 	return cloneSession(session)
@@ -343,7 +343,7 @@ func (s *SessionSnapshotStore) returnTerminalToShell(key nativeTerminalKey, prov
 	s.mu.Lock()
 	defer s.drainNotifications()
 	defer s.mu.Unlock()
-	current, err := s.getWorkspaceLocked(key.workspace)
+	current, err := s.getWorktreeLocked(key.worktree)
 	if err != nil {
 		return err
 	}
@@ -361,11 +361,11 @@ func (s *SessionSnapshotStore) returnTerminalToShell(key nativeTerminalKey, prov
 				continue
 			}
 			tab.Panes[i].ProviderInstanceID = nil
-			if err := s.storage.SaveWorkspaceSessions([]*c.WorkspaceSession{next}); err != nil {
+			if err := s.storage.SaveWorktreeSessions([]*c.WorktreeSession{next}); err != nil {
 				return err
 			}
 			s.cacheLocked(next)
-			s.clearDirtyLocked(key.workspace)
+			s.clearDirtyLocked(key.worktree)
 			s.notifications = append(s.notifications, next)
 			return nil
 		}
@@ -373,9 +373,9 @@ func (s *SessionSnapshotStore) returnTerminalToShell(key nativeTerminalKey, prov
 	return nil
 }
 
-// UpdateWorkspace accepts a complete normalized snapshot without permitting an
-// existing Chat tab to switch its durable Thread or Workspace binding.
-func (s *SessionSnapshotStore) UpdateWorkspace(input *c.WorkspaceSession) (*c.WorkspaceSession, error) {
+// UpdateWorktree accepts a complete normalized snapshot without permitting an
+// existing Chat tab to switch its durable Thread or Worktree binding.
+func (s *SessionSnapshotStore) UpdateWorktree(input *c.WorktreeSession) (*c.WorktreeSession, error) {
 	session, err := normalizeSession(input)
 	if err != nil {
 		return nil, err
@@ -391,9 +391,9 @@ func (s *SessionSnapshotStore) UpdateWorkspace(input *c.WorkspaceSession) (*c.Wo
 	return result, err
 }
 
-// AdoptPersistedWorkspace accepts an already-committed Runtime transaction and
-// removes any older queued write for that Workspace.
-func (s *SessionSnapshotStore) AdoptPersistedWorkspace(input *c.WorkspaceSession) (*c.WorkspaceSession, error) {
+// AdoptPersistedWorktree accepts an already-committed Runtime transaction and
+// removes any older queued write for that Worktree.
+func (s *SessionSnapshotStore) AdoptPersistedWorktree(input *c.WorktreeSession) (*c.WorktreeSession, error) {
 	session, err := normalizeSession(input)
 	if err != nil {
 		return nil, err
@@ -402,7 +402,7 @@ func (s *SessionSnapshotStore) AdoptPersistedWorkspace(input *c.WorkspaceSession
 	s.overlayFileDraftsLocked(session)
 	s.cacheLocked(session)
 	s.pruneFileDraftsLocked(session)
-	s.clearDirtyLocked(session.WorkspaceID)
+	s.clearDirtyLocked(session.WorktreeID)
 	s.notifications = append(s.notifications, session)
 	result, err := cloneSession(session)
 	s.mu.Unlock()
@@ -410,9 +410,9 @@ func (s *SessionSnapshotStore) AdoptPersistedWorkspace(input *c.WorkspaceSession
 	return result, err
 }
 
-// OnWorkspaceChanged observes accepted state and committed archive transactions.
+// OnWorktreeChanged observes accepted state and committed archive transactions.
 // Listener reentry is supported; notifications remain ordered and independently owned.
-func (s *SessionSnapshotStore) OnWorkspaceChanged(fn func(*c.WorkspaceSession)) func() {
+func (s *SessionSnapshotStore) OnWorktreeChanged(fn func(*c.WorktreeSession)) func() {
 	if fn == nil {
 		return func() {}
 	}
@@ -478,7 +478,7 @@ func (s *SessionSnapshotStore) getApplicationLocked() (*c.ApplicationSession, er
 	return application, nil
 }
 
-// GetApplication restores navigation without changing Workspace resource state.
+// GetApplication restores navigation without changing Worktree resource state.
 func (s *SessionSnapshotStore) GetApplication() (*c.ApplicationSession, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -503,20 +503,20 @@ func (s *SessionSnapshotStore) UpdateApplication(input *c.ApplicationSession) (*
 	return cloneApplication(application)
 }
 
-// ForgetWorkspaces must follow the caller's durable removal transaction. It drops
+// ForgetWorktrees must follow the caller's durable removal transaction. It drops
 // queued snapshots so a subsequent flush cannot recreate removed state, and flushes
 // cleared selected navigation immediately, matching the original removal workflow.
-func (s *SessionSnapshotStore) ForgetWorkspaces(ids []string, removedProjectID *string) error {
+func (s *SessionSnapshotStore) ForgetWorktrees(ids []string, removedProjectID *string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, id := range ids {
 		for key, draft := range s.fileDrafts {
-			if draft.workspace == id {
+			if draft.worktree == id {
 				delete(s.fileDrafts, key)
 			}
 		}
-		delete(s.workspaces, id)
-		s.workspaceOrder = removeSessionID(s.workspaceOrder, id)
+		delete(s.worktrees, id)
+		s.worktreeOrder = removeSessionID(s.worktreeOrder, id)
 		delete(s.chatIndex, id)
 		s.chatOrder = removeSessionID(s.chatOrder, id)
 		s.clearDirtyLocked(id)
@@ -525,10 +525,10 @@ func (s *SessionSnapshotStore) ForgetWorkspaces(ids []string, removedProjectID *
 	if err != nil {
 		return err
 	}
-	if (app.CurrentWorkspaceID != nil && slices.Contains(ids, *app.CurrentWorkspaceID)) || (removedProjectID != nil && *removedProjectID != "" && app.CurrentProjectID != nil && *app.CurrentProjectID == *removedProjectID) {
+	if (app.CurrentWorktreeID != nil && slices.Contains(ids, *app.CurrentWorktreeID)) || (removedProjectID != nil && *removedProjectID != "" && app.CurrentProjectID != nil && *app.CurrentProjectID == *removedProjectID) {
 		next := *app
 		next.CurrentProjectID = nil
-		next.CurrentWorkspaceID = nil
+		next.CurrentWorktreeID = nil
 		next.CurrentView = "standalone-chat"
 		next.UpdatedAt = s.timestamp()
 		s.application = &next
@@ -541,21 +541,21 @@ func (s *SessionSnapshotStore) ForgetWorkspaces(ids []string, removedProjectID *
 
 // ListDirtyDrafts lists recoverable local File owners, including empty content,
 // while excluding external read-only files and without transferring draft text.
-func (s *SessionSnapshotStore) ListDirtyDrafts() ([]c.WorkspaceDirtyDraftRef, error) {
+func (s *SessionSnapshotStore) ListDirtyDrafts() ([]c.WorktreeDirtyDraftRef, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	values, err := s.listLocked()
 	if err != nil {
 		return nil, err
 	}
-	result := []c.WorkspaceDirtyDraftRef{}
+	result := []c.WorktreeDirtyDraftRef{}
 	for _, session := range values {
 		for _, tab := range session.Tabs {
 			file, ok := tab.(*c.FileTab)
 			if !ok || file.Status != "ready" || file.ExternalPath != nil || file.DirtyDraftContent == nil {
 				continue
 			}
-			ref := c.WorkspaceDirtyDraftRef{WorkspaceID: session.WorkspaceID, TabID: file.ID, Owner: "file", RelativePath: file.RelativePath}
+			ref := c.WorktreeDirtyDraftRef{WorktreeID: session.WorktreeID, TabID: file.ID, Owner: "file", RelativePath: file.RelativePath}
 			if file.DiskBaseline != nil {
 				raw, err := json.Marshal(file.DiskBaseline)
 				if err != nil {
@@ -577,7 +577,7 @@ func (s *SessionSnapshotStore) RemapGitRemote(ids []string, changes []c.GitRefCh
 	s.mu.Lock()
 	err := func() error {
 		for _, id := range ids {
-			session, err := s.getWorkspaceLocked(id)
+			session, err := s.getWorktreeLocked(id)
 			if err != nil {
 				return err
 			}
@@ -648,9 +648,9 @@ func (s *SessionSnapshotStore) timedFlush(maximum bool, generation uint64) {
 }
 func (s *SessionSnapshotStore) flushLocked() error {
 	s.clearTimersLocked()
-	values := []*c.WorkspaceSession{}
+	values := []*c.WorktreeSession{}
 	for _, id := range s.dirtyOrder {
-		if value := s.workspaces[id]; value != nil {
+		if value := s.worktrees[id]; value != nil {
 			copy, err := cloneSession(value)
 			if err != nil {
 				return err
@@ -659,7 +659,7 @@ func (s *SessionSnapshotStore) flushLocked() error {
 		}
 	}
 	if len(values) > 0 {
-		if err := s.storage.SaveWorkspaceSessions(values); err != nil {
+		if err := s.storage.SaveWorktreeSessions(values); err != nil {
 			return err
 		}
 	}

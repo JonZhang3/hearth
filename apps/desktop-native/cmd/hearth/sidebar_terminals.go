@@ -39,12 +39,12 @@ func liveTerminalProviderInstance(tab *c.TerminalTab, view *desktopTerminal) *st
 }
 
 // Project only retained Terminal views. A saved tab alone does not represent
-// a running session in another Workspace.
-func (d *desktop) sidebarTerminalRows(workspace string) []c.WorkspaceAgentSummary {
-	var rows []c.WorkspaceAgentSummary
+// a running session in another Worktree.
+func (d *desktop) sidebarTerminalRows(worktree string) []c.WorktreeAgentSummary {
+	var rows []c.WorktreeAgentSummary
 	for _, view := range d.terminals {
 		tab := view.tab
-		if view.workspaceID != workspace || tab == nil || view.exited || view.failure != nil {
+		if view.worktreeID != worktree || tab == nil || view.exited || view.failure != nil {
 			continue
 		}
 		kind := d.terminalProviderKind(tab, view)
@@ -58,8 +58,8 @@ func (d *desktop) sidebarTerminalRows(workspace string) []c.WorkspaceAgentSummar
 		} else if activity == "" || activity == "unknown" {
 			activity = "idle"
 		}
-		row := c.WorkspaceAgentSummary{
-			Kind: "terminal", WorkspaceID: workspace, TabID: &tab.ID, PaneID: tab.ActivePaneID,
+		row := c.WorktreeAgentSummary{
+			Kind: "terminal", WorktreeID: worktree, TabID: &tab.ID, PaneID: tab.ActivePaneID,
 			Title: d.terminalDisplayTitle(tab), ProviderInstanceID: instance, Activity: activity,
 			CreatedAt: tab.CreatedAt, UpdatedAt: tab.CreatedAt, SortAt: tab.CreatedAt,
 		}
@@ -78,13 +78,13 @@ func (d *desktop) activateSidebarTerminal(id string) {
 	d.activateChatTab(id)
 }
 
-func (d *desktop) renameSidebarTerminal(item c.WorkspaceAgentSummary, title string) {
+func (d *desktop) renameSidebarTerminal(item c.WorktreeAgentSummary, title string) {
 	title = strings.TrimSpace(title)
 	if item.TabID == nil || title == "" {
 		return
 	}
 	id := *item.TabID
-	d.reconcileWorkspaceSession(item.WorkspaceID, func(session *c.WorkspaceSession) *c.WorkspaceSession {
+	d.reconcileWorktreeSession(item.WorktreeID, func(session *c.WorktreeSession) *c.WorktreeSession {
 		for i, resource := range session.Tabs {
 			tab, ok := resource.(*c.TerminalTab)
 			if !ok || tab.ID != id {
@@ -92,7 +92,7 @@ func (d *desktop) renameSidebarTerminal(item c.WorkspaceAgentSummary, title stri
 			}
 			next, updated := *session, *tab
 			updated.CustomTitle = &title
-			next.Tabs = append([]c.WorkspaceTab(nil), session.Tabs...)
+			next.Tabs = append([]c.WorktreeTab(nil), session.Tabs...)
 			next.Tabs[i] = &updated
 			return &next
 		}
@@ -100,13 +100,13 @@ func (d *desktop) renameSidebarTerminal(item c.WorkspaceAgentSummary, title stri
 	}, nil)
 }
 
-func (d *desktop) updateTerminalTabMetadata(session *c.WorkspaceSession) {
+func (d *desktop) updateTerminalTabMetadata(session *c.WorktreeSession) {
 	for _, resource := range session.Tabs {
 		tab, ok := resource.(*c.TerminalTab)
 		if !ok {
 			continue
 		}
-		if view := d.terminals[tab.ID]; view != nil && view.workspaceID == session.WorkspaceID {
+		if view := d.terminals[tab.ID]; view != nil && view.worktreeID == session.WorktreeID {
 			view.tab = tab
 			if view.window != nil {
 				view.window.SetTitle(d.terminalDisplayTitle(tab))

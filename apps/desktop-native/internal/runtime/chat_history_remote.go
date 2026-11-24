@@ -8,18 +8,18 @@ import (
 	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
-func (a *RemoteChatArchive) historyOwner(workspace string) (archiveOwner, error) {
-	if workspace == "" || workspace == "standalone" {
+func (a *RemoteChatArchive) historyOwner(worktree string) (archiveOwner, error) {
+	if worktree == "" || worktree == "standalone" {
 		return archiveOwner{}, nil
 	}
-	binding, err := a.local.storage.ResolveWorkspaceBinding(workspace)
+	binding, err := a.local.storage.ResolveWorktreeBinding(worktree)
 	if err != nil {
 		return archiveOwner{}, err
 	}
 	if binding.Host.Kind != "ssh" || binding.Host.ConnectionProfileID == nil {
 		return archiveOwner{}, nil
 	}
-	return archiveOwner{host: *binding.Host.ConnectionProfileID, workspace: workspace}, nil
+	return archiveOwner{host: *binding.Host.ConnectionProfileID, worktree: worktree}, nil
 }
 
 func (a *RemoteChatArchive) requestHistory(ctx context.Context, owner archiveOwner, method string, params json.RawMessage) (any, error) {
@@ -34,26 +34,26 @@ func (a *RemoteChatArchive) requestHistory(ctx context.Context, owner archiveOwn
 	return value, a.confirmOwner(owner)
 }
 
-// confirmOwner rejects a Relay reply when the Workspace changed hosts while the
+// confirmOwner rejects a Relay reply when the Worktree changed hosts while the
 // request was in flight.
 func (a *RemoteChatArchive) confirmOwner(owner archiveOwner) error {
-	current, err := a.historyOwner(owner.workspace)
+	current, err := a.historyOwner(owner.worktree)
 	if err != nil {
 		return err
 	}
 	if current != owner {
-		return sshPromptError("WORKSPACE_HOST_MISMATCH", "The selected host no longer owns this Workspace.")
+		return sshPromptError("WORKTREE_HOST_MISMATCH", "The selected host no longer owns this Worktree.")
 	}
 	return nil
 }
 
 // ReadHistory keeps remote cursors opaque and checks that every row belongs to
-// the same Workspace before admitting it to desktop navigation.
+// the same Worktree before admitting it to desktop navigation.
 func (a *RemoteChatArchive) ReadHistory(ctx context.Context, navigation *AgentNavigation, input c.AgentHistoryRead) (c.AgentHistoryResult, error) {
 	if !input.Valid() {
-		return c.AgentHistoryResult{}, errors.New("invalid Workspace history cursor")
+		return c.AgentHistoryResult{}, errors.New("invalid Worktree history cursor")
 	}
-	owner, err := a.historyOwner(input.WorkspaceID)
+	owner, err := a.historyOwner(input.WorktreeID)
 	if err != nil {
 		return c.AgentHistoryResult{}, err
 	}
@@ -61,16 +61,16 @@ func (a *RemoteChatArchive) ReadHistory(ctx context.Context, navigation *AgentNa
 		return navigation.History(ctx, input)
 	}
 	params, _ := json.Marshal(input)
-	raw, err := a.requestHistory(ctx, owner, "workspaceSession.agentHistory", params)
+	raw, err := a.requestHistory(ctx, owner, "worktreeSession.agentHistory", params)
 	if err != nil {
 		return c.AgentHistoryResult{}, err
 	}
 	result := raw.(*c.AgentHistoryResult)
-	next := c.AgentHistoryRead{WorkspaceID: result.WorkspaceID, Cursor: result.NextCursor}
-	if result.WorkspaceID != owner.workspace || !next.Valid() {
-		return c.AgentHistoryResult{}, errors.New("SSH Relay returned a different Workspace or invalid history cursor")
+	next := c.AgentHistoryRead{WorktreeID: result.WorktreeID, Cursor: result.NextCursor}
+	if result.WorktreeID != owner.worktree || !next.Valid() {
+		return c.AgentHistoryResult{}, errors.New("SSH Relay returned a different Worktree or invalid history cursor")
 	}
-	session, err := a.local.sessions.GetWorkspace(owner.workspace)
+	session, err := a.local.sessions.GetWorktree(owner.worktree)
 	if err != nil {
 		return c.AgentHistoryResult{}, err
 	}
@@ -78,8 +78,8 @@ func (a *RemoteChatArchive) ReadHistory(ctx context.Context, navigation *AgentNa
 	hostRun := err == nil && relaySupports(client, RemoteChatExecutionCapability)
 	for i := range result.Items {
 		item := &result.Items[i]
-		if item.WorkspaceID != owner.workspace || item.Kind != "chat" || item.ThreadID == "" {
-			return c.AgentHistoryResult{}, errors.New("SSH Relay returned a Chat belonging to another Workspace")
+		if item.WorktreeID != owner.worktree || item.Kind != "chat" || item.ThreadID == "" {
+			return c.AgentHistoryResult{}, errors.New("SSH Relay returned a Chat belonging to another Worktree")
 		}
 		projectRemoteHistoryChat(item, session, hostRun)
 	}
@@ -93,7 +93,7 @@ func (a *RemoteChatArchive) ReadHistory(ctx context.Context, navigation *AgentNa
 // The Relay owns transcript history. The desktop owns tab placement. A Relay
 // that runs Chats keeps its archive and edit actions; older Relays only serve
 // read-only history.
-func projectRemoteHistoryChat(item *c.WorkspaceAgentSummary, session *c.WorkspaceSession, hostRun bool) {
+func projectRemoteHistoryChat(item *c.WorktreeAgentSummary, session *c.WorktreeSession, hostRun bool) {
 	if !hostRun {
 		item.CanArchive = nil
 		item.ReadOnly = true
@@ -107,27 +107,27 @@ func projectRemoteHistoryChat(item *c.WorkspaceAgentSummary, session *c.Workspac
 	}
 }
 
-// A desktop-owned thread can have a tab in an SSH Workspace. Its stored
-// ownership takes precedence over routing by the Workspace alone.
-func (a *RemoteChatArchive) historyThreadOwner(ctx context.Context, workspace, thread string) (archiveOwner, error) {
+// A desktop-owned thread can have a tab in an SSH Worktree. Its stored
+// ownership takes precedence over routing by the Worktree alone.
+func (a *RemoteChatArchive) historyThreadOwner(ctx context.Context, worktree, thread string) (archiveOwner, error) {
 	if thread == "" {
 		return archiveOwner{}, errors.New("Chat thread identity required")
 	}
-	localWorkspace, err := a.local.storage.chatThreadWorkspace(ctx, thread)
+	localWorktree, err := a.local.storage.chatThreadWorktree(ctx, thread)
 	if err != nil {
 		return archiveOwner{}, err
 	}
-	if localWorkspace != "" {
-		if workspace != "" && workspace != localWorkspace {
-			return archiveOwner{}, sshPromptError("WORKSPACE_HOST_MISMATCH", "The selected Workspace does not own this Chat.")
+	if localWorktree != "" {
+		if worktree != "" && worktree != localWorktree {
+			return archiveOwner{}, sshPromptError("WORKTREE_HOST_MISMATCH", "The selected Worktree does not own this Chat.")
 		}
 		return archiveOwner{}, nil
 	}
-	if workspace == "" {
-		// A read without a Workspace finds a host-run Chat by its Tab placement.
+	if worktree == "" {
+		// A read without a Worktree finds a host-run Chat by its Tab placement.
 		return a.threadOwner(thread, "")
 	}
-	return a.historyOwner(workspace)
+	return a.historyOwner(worktree)
 }
 
 func (a *RemoteChatArchive) handleHistoryChat(ctx context.Context, request c.Request) (any, bool, error) {
@@ -135,7 +135,7 @@ func (a *RemoteChatArchive) handleHistoryChat(ctx context.Context, request c.Req
 	if err := json.Unmarshal(request.Params, &input); err != nil {
 		return nil, true, err
 	}
-	owner, err := a.historyThreadOwner(ctx, input.WorkspaceID, input.ThreadID)
+	owner, err := a.historyThreadOwner(ctx, input.WorktreeID, input.ThreadID)
 	if err != nil || owner.host == "" {
 		return nil, err != nil, err
 	}
@@ -145,7 +145,7 @@ func (a *RemoteChatArchive) handleHistoryChat(ctx context.Context, request c.Req
 			return nil, true, err
 		}
 	}
-	params["workspaceId"], _ = json.Marshal(owner.workspace)
+	params["worktreeId"], _ = json.Marshal(owner.worktree)
 	params["threadId"], _ = json.Marshal(input.ThreadID)
 	raw, _ := json.Marshal(params)
 	value, err := a.requestHistory(ctx, owner, "chat.thread.get", raw)
@@ -153,8 +153,8 @@ func (a *RemoteChatArchive) handleHistoryChat(ctx context.Context, request c.Req
 		return nil, true, err
 	}
 	snapshot := value.(*c.ChatThreadSnapshot)
-	if snapshot.Thread.WorkspaceID != owner.workspace || snapshot.Thread.ID != input.ThreadID || snapshot.Thread.ArchivedAt != nil {
-		return nil, true, sshPromptError("CHAT_THREAD_NOT_FOUND", "The Chat is unavailable in this Workspace.")
+	if snapshot.Thread.WorktreeID != owner.worktree || snapshot.Thread.ID != input.ThreadID || snapshot.Thread.ArchivedAt != nil {
+		return nil, true, sshPromptError("CHAT_THREAD_NOT_FOUND", "The Chat is unavailable in this Worktree.")
 	}
 	if client, err := a.relay(ctx, owner.host); err == nil && relaySupports(client, RemoteChatExecutionCapability) {
 		// The host runs this Chat; it is not a read-only transcript.
@@ -172,16 +172,16 @@ func (a *RemoteChatArchive) handleHistoryChat(ctx context.Context, request c.Req
 	a.local.sessions.mu.Lock()
 	defer a.local.sessions.drainNotifications()
 	defer a.local.sessions.mu.Unlock()
-	workspace, err := a.local.storage.GetWorkspace(owner.workspace)
+	worktree, err := a.local.storage.GetWorktree(owner.worktree)
 	if err != nil {
 		return nil, true, err
 	}
-	if workspace == nil || workspace.Availability != "available" {
-		return nil, true, sshPromptError("WORKSPACE_NOT_AVAILABLE", "The selected Workspace is unavailable.")
+	if worktree == nil || worktree.Availability != "available" {
+		return nil, true, sshPromptError("WORKTREE_NOT_AVAILABLE", "The selected Worktree is unavailable.")
 	}
-	current, err := a.historyOwner(owner.workspace)
+	current, err := a.historyOwner(owner.worktree)
 	if err != nil || current != owner {
-		return nil, true, sshPromptError("WORKSPACE_HOST_MISMATCH", "The selected host no longer owns this Workspace.")
+		return nil, true, sshPromptError("WORKTREE_HOST_MISMATCH", "The selected host no longer owns this Worktree.")
 	}
 	result, err := a.local.openChatSnapshotLocked(input, snapshot)
 	return result, true, err
@@ -192,7 +192,7 @@ func (a *RemoteChatArchive) handleHistoryImage(ctx context.Context, request c.Re
 	if err := json.Unmarshal(request.Params, &input); err != nil {
 		return nil, true, err
 	}
-	owner, err := a.historyThreadOwner(ctx, input.WorkspaceID, input.ThreadID)
+	owner, err := a.historyThreadOwner(ctx, input.WorktreeID, input.ThreadID)
 	if err != nil || owner.host == "" {
 		return nil, err != nil, err
 	}

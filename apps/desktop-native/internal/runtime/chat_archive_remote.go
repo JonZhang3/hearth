@@ -13,7 +13,7 @@ import (
 
 // RemoteChatArchive routes archive and history operations and resolves which
 // SSH host owns a Chat the desktop does not hold. Relay results are accepted
-// only for Workspaces that the local project bindings assign to that host.
+// only for Worktrees that the local project bindings assign to that host.
 type RemoteChatArchive struct {
 	local  *ChatService
 	relay  func(context.Context, string) (*RemoteRPCClient, error)
@@ -30,38 +30,38 @@ func (a *RemoteChatArchive) remember(thread string, owner archiveOwner) {
 }
 
 // threadOwner finds the SSH host of a Chat the desktop does not hold. Without
-// a Workspace, the desktop's Tab placement names it. A cached owner is not
+// a Worktree, the desktop's Tab placement names it. A cached owner is not
 // re-resolved; callers confirm it with confirmOwner before acting on it.
-func (a *RemoteChatArchive) threadOwner(thread, workspace string) (archiveOwner, error) {
+func (a *RemoteChatArchive) threadOwner(thread, worktree string) (archiveOwner, error) {
 	a.mu.RLock()
 	known, exists := a.owners[thread]
 	a.mu.RUnlock()
 	if exists {
-		if workspace != "" && workspace != known.workspace {
-			return archiveOwner{}, sshPromptError("WORKSPACE_HOST_MISMATCH", "The selected host no longer owns this Chat.")
+		if worktree != "" && worktree != known.worktree {
+			return archiveOwner{}, sshPromptError("WORKTREE_HOST_MISMATCH", "The selected host no longer owns this Chat.")
 		}
 		return known, nil
 	}
-	if workspace == "" {
-		sessions, err := a.local.sessions.ListWorkspaces()
+	if worktree == "" {
+		sessions, err := a.local.sessions.ListWorktrees()
 		if err != nil {
 			return archiveOwner{}, err
 		}
 		for _, session := range sessions {
 			if chatTabForThread(session, thread) != nil {
-				workspace = session.WorkspaceID
+				worktree = session.WorktreeID
 				break
 			}
 		}
 	}
-	owner, err := a.historyOwner(workspace)
+	owner, err := a.historyOwner(worktree)
 	if err == nil && owner.host != "" {
 		a.remember(thread, owner)
 	}
 	return owner, err
 }
 
-type archiveOwner struct{ host, workspace string }
+type archiveOwner struct{ host, worktree string }
 
 func NewRemoteChatArchive(local *ChatService, relay func(context.Context, string) (*RemoteRPCClient, error)) *RemoteChatArchive {
 	return &RemoteChatArchive{local: local, relay: relay, owners: map[string]archiveOwner{}}
@@ -89,7 +89,7 @@ func (a *RemoteChatArchive) list(ctx context.Context) (c.ArchivedChatListResult,
 	if err != nil {
 		return result, err
 	}
-	type projection struct{ project, name, workspace string }
+	type projection struct{ project, name, worktree string }
 	hosts := map[string]map[string]projection{}
 	var order []string
 	for _, p := range projects {
@@ -105,7 +105,7 @@ func (a *RemoteChatArchive) list(ctx context.Context) (c.ArchivedChatListResult,
 				hosts[host] = map[string]projection{}
 				order = append(order, host)
 			}
-			for _, w := range p.Workspaces {
+			for _, w := range p.Worktrees {
 				if w.BindingID != nil && *w.BindingID == binding.ID {
 					name := w.Path
 					if w.Branch != nil {
@@ -149,13 +149,13 @@ func (a *RemoteChatArchive) list(ctx context.Context) (c.ArchivedChatListResult,
 		}
 		a.mu.Lock()
 		for _, row := range reply.value.(*c.ArchivedChatListResult).Items {
-			p, ok := hosts[host][row.Thread.WorkspaceID]
+			p, ok := hosts[host][row.Thread.WorktreeID]
 			if !ok || seen[row.Thread.ID] || row.Thread.ID == "" || row.Thread.ArchivedAt == nil {
 				continue
 			}
 			seen[row.Thread.ID] = true
-			row.ProjectID, row.ProjectName, row.WorkspaceName = p.project, p.name, p.workspace
-			a.owners[row.Thread.ID] = archiveOwner{host, row.Thread.WorkspaceID}
+			row.ProjectID, row.ProjectName, row.WorktreeName = p.project, p.name, p.worktree
+			a.owners[row.Thread.ID] = archiveOwner{host, row.Thread.WorktreeID}
 			result.Items = append(result.Items, row)
 		}
 		a.mu.Unlock()
@@ -175,28 +175,28 @@ func (a *RemoteChatArchive) host(id string) (archiveOwner, error) {
 		return archiveOwner{}, err
 	}
 	if thread != nil {
-		if thread.WorkspaceID == "standalone" {
+		if thread.WorktreeID == "standalone" {
 			return archiveOwner{}, nil
 		}
-		binding, err := a.local.storage.ResolveWorkspaceBinding(thread.WorkspaceID)
+		binding, err := a.local.storage.ResolveWorktreeBinding(thread.WorktreeID)
 		if err != nil {
 			return archiveOwner{}, err
 		}
 		if binding.Host.Kind != "ssh" || binding.Host.ConnectionProfileID == nil {
 			return archiveOwner{}, nil
 		}
-		owner = archiveOwner{*binding.Host.ConnectionProfileID, thread.WorkspaceID}
+		owner = archiveOwner{*binding.Host.ConnectionProfileID, thread.WorktreeID}
 		exists = true
 	}
 	if !exists {
 		return archiveOwner{}, nil
 	}
-	binding, err := a.local.storage.ResolveWorkspaceBinding(owner.workspace)
+	binding, err := a.local.storage.ResolveWorktreeBinding(owner.worktree)
 	if err != nil {
 		return archiveOwner{}, err
 	}
 	if binding.Host.Kind != "ssh" || binding.Host.ConnectionProfileID == nil || *binding.Host.ConnectionProfileID != owner.host {
-		return archiveOwner{}, sshPromptError("WORKSPACE_HOST_MISMATCH", "The selected host no longer owns this Chat.")
+		return archiveOwner{}, sshPromptError("WORKTREE_HOST_MISMATCH", "The selected host no longer owns this Chat.")
 	}
 	return owner, nil
 }
@@ -231,11 +231,11 @@ func (a *RemoteChatArchive) Handle(ctx context.Context, request c.Request) (any,
 			return nil, true, err
 		}
 		result := out.(*c.ChatManageResult)
-		if result.Thread.ID != input.ThreadID || result.Thread.WorkspaceID != owner.workspace || result.Thread.ArchivedAt != nil {
-			return nil, true, sshPromptError("WORKSPACE_HOST_MISMATCH", "The SSH host returned a different Chat.")
+		if result.Thread.ID != input.ThreadID || result.Thread.WorktreeID != owner.worktree || result.Thread.ArchivedAt != nil {
+			return nil, true, sshPromptError("WORKTREE_HOST_MISMATCH", "The SSH host returned a different Chat.")
 		}
-		// Only the remote Runtime owns the Workspace session.
-		result.WorkspaceSession = nil
+		// Only the remote Runtime owns the Worktree session.
+		result.WorktreeSession = nil
 		if err := a.syncMirror(owner, result.Thread, false); err != nil {
 			return nil, true, err
 		}
@@ -315,7 +315,7 @@ func (a *RemoteChatArchive) delete(ctx context.Context, input c.ArchivedChatDele
 			case slices.Contains(reply.value.Deleted, id):
 				if reply.host != "" {
 					owner := group.owners[id]
-					if err := a.syncMirror(owner, c.ChatThread{ID: id, WorkspaceID: owner.workspace}, true); err != nil {
+					if err := a.syncMirror(owner, c.ChatThread{ID: id, WorktreeID: owner.worktree}, true); err != nil {
 						fail[id] = err.Error()
 						continue
 					}
@@ -337,15 +337,15 @@ func (a *RemoteChatArchive) delete(ctx context.Context, input c.ArchivedChatDele
 }
 
 // Mirror updates are conditional on current binding ownership, even after a
-// remote operation was in flight during a project unbind or Workspace move.
+// remote operation was in flight during a project unbind or Worktree move.
 func (a *RemoteChatArchive) syncMirror(owner archiveOwner, thread c.ChatThread, remove bool) error {
 	s := a.local.storage
 	s.mu.Lock()
 	var removed []string
 	err := s.transaction(func() error {
-		where := `workspace_id=? AND workspace_id IN (SELECT w.id FROM workspaces w JOIN project_host_bindings b ON b.id=w.binding_id WHERE b.ssh_target_id=?)`
+		where := `worktree_id=? AND worktree_id IN (SELECT w.id FROM worktrees w JOIN project_host_bindings b ON b.id=w.binding_id WHERE b.ssh_target_id=?)`
 		root := thread.ID
-		if mirror, err := s.chatThreadLocked(thread.ID); err == nil && mirror.WorkspaceID == owner.workspace {
+		if mirror, err := s.chatThreadLocked(thread.ID); err == nil && mirror.WorktreeID == owner.worktree {
 			var branch struct {
 				Root string `json:"rootThreadId"`
 			}
@@ -355,10 +355,10 @@ func (a *RemoteChatArchive) syncMirror(owner archiveOwner, thread c.ChatThread, 
 		}
 		condition := `(thread_id=? OR json_extract(snapshot_json,'$.branch.rootThreadId')=?) AND ` + where
 		if !remove {
-			_, err := s.conn.ExecContext(context.Background(), `UPDATE chat_threads SET snapshot_json=json_set(snapshot_json,'$.archivedAt',NULL,'$.archiveOperation',NULL) WHERE `+condition, root, root, owner.workspace, owner.host)
+			_, err := s.conn.ExecContext(context.Background(), `UPDATE chat_threads SET snapshot_json=json_set(snapshot_json,'$.archivedAt',NULL,'$.archiveOperation',NULL) WHERE `+condition, root, root, owner.worktree, owner.host)
 			return err
 		}
-		rows, err := s.conn.QueryContext(context.Background(), `DELETE FROM chat_threads WHERE `+condition+` RETURNING thread_id`, root, root, owner.workspace, owner.host)
+		rows, err := s.conn.QueryContext(context.Background(), `DELETE FROM chat_threads WHERE `+condition+` RETURNING thread_id`, root, root, owner.worktree, owner.host)
 		if err != nil {
 			return err
 		}
@@ -379,7 +379,7 @@ func (a *RemoteChatArchive) syncMirror(owner archiveOwner, thread c.ChatThread, 
 	if remove {
 		for _, id := range removed {
 			if a.local.navigationRemove != nil {
-				a.local.navigationRemove(owner.workspace, id)
+				a.local.navigationRemove(owner.worktree, id)
 			}
 		}
 	} else {

@@ -85,7 +85,7 @@ func (m *SSHTargetManager) Remove(id string) (bool, error) {
 		return false, err
 	}
 	if bound {
-		return false, sshPromptError("SSH_TARGET_REMOVE_BLOCKED", "Unbind the Project workspaces before removing this SSH target.")
+		return false, sshPromptError("SSH_TARGET_REMOVE_BLOCKED", "Unbind the Project worktrees before removing this SSH target.")
 	}
 	return m.storage.DeleteSSHTarget(id)
 }

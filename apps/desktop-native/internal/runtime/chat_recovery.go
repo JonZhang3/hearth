@@ -15,15 +15,15 @@ func (service *ChatService) RecoverStartup() error {
 		return err
 	}
 	for _, project := range projects {
-		for _, workspace := range project.Workspaces {
-			binding, err := service.storage.ResolveWorkspaceBinding(workspace.ID)
+		for _, worktree := range project.Worktrees {
+			binding, err := service.storage.ResolveWorktreeBinding(worktree.ID)
 			if err != nil {
 				return err
 			}
 			if binding == nil || binding.Host.Kind != "local" {
 				continue
 			}
-			threads, err := service.storage.ListChatThreads(workspace.ID)
+			threads, err := service.storage.ListChatThreads(worktree.ID)
 			if err != nil {
 				return err
 			}

@@ -6,21 +6,21 @@ import (
 	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
-// SSHRemoteHostConnector owns workspace attachment after transport authentication.
+// SSHRemoteHostConnector owns worktree attachment after transport authentication.
 // RPC success waits for it, matching RuntimeHost's connectHost ordering.
 type SSHRemoteHostConnector interface {
 	ConnectHost(context.Context, string) error
 }
 type SSHConnectionService struct {
-	manager    *SSHConnectionManager
-	workspaces SSHRemoteHostConnector
+	manager   *SSHConnectionManager
+	worktrees SSHRemoteHostConnector
 }
 
-func NewSSHConnectionService(manager *SSHConnectionManager, workspaces SSHRemoteHostConnector) *SSHConnectionService {
-	if manager == nil || workspaces == nil {
-		panic("SSH connection service requires connection and remote workspace owners")
+func NewSSHConnectionService(manager *SSHConnectionManager, worktrees SSHRemoteHostConnector) *SSHConnectionService {
+	if manager == nil || worktrees == nil {
+		panic("SSH connection service requires connection and remote worktree owners")
 	}
-	return &SSHConnectionService{manager: manager, workspaces: workspaces}
+	return &SSHConnectionService{manager: manager, worktrees: worktrees}
 }
 func (s *SSHConnectionService) Handle(ctx context.Context, request c.Request) (any, error) {
 	switch request.Method {
@@ -44,7 +44,7 @@ func (s *SSHConnectionService) Handle(ctx context.Context, request c.Request) (a
 		if err != nil {
 			return nil, err
 		}
-		if err = s.workspaces.ConnectHost(ctx, id); err != nil {
+		if err = s.worktrees.ConnectHost(ctx, id); err != nil {
 			return nil, err
 		}
 		return state, nil

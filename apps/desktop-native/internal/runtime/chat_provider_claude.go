@@ -16,7 +16,7 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 		return err
 	}
 	claudeLaunchEnvironment(p.env)
-	fingerprint := p.service.claudeLaunchFingerprint(p.config, p.workspace, p.env, p.home)
+	fingerprint := p.service.claudeLaunchFingerprint(p.config, p.worktree, p.env, p.home)
 	// A fork starts from its own launch arguments; otherwise a kept process of
 	// this session serves the turn after switching model and permission mode.
 	var process *claudeProcess
@@ -32,7 +32,7 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 	if process != nil {
 		p.execution.timing.mark("reuse")
 	} else {
-		if process, err = p.service.startClaudeProcess(ctx, p.thread, p.config, p.workspace, p.env, p.selection.Model, mode, claudeResumeArgs(p.claudeFork, p.resume)); err != nil {
+		if process, err = p.service.startClaudeProcess(ctx, p.thread, p.config, p.worktree, p.env, p.selection.Model, mode, claudeResumeArgs(p.claudeFork, p.resume)); err != nil {
 			return err
 		}
 		p.execution.timing.mark("launch")
@@ -40,7 +40,7 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 	// Only a turn that settles cleanly hands the process back for reuse,
 	// bound to the session it now holds.
 	defer func() {
-		file := claudeSessionFile(p.env, p.home, p.workspace, p.boundSessionID)
+		file := claudeSessionFile(p.env, p.home, p.worktree, p.boundSessionID)
 		if p.settled && ctx.Err() == nil && p.boundSessionID != "" && file != "" {
 			process.sessionID = p.boundSessionID
 			p.keep(process, fingerprint, file)
@@ -55,7 +55,7 @@ func (p *chatProviderTurn) runClaude(parent context.Context) error {
 		return send(map[string]any{"type": "control_response", "response": map[string]any{"subtype": "success", "request_id": id, "response": response}})
 	}
 	if p.command != "" && !process.hasCommand(p.command) {
-		return errors.New("The Claude command is unavailable in this Workspace")
+		return errors.New("The Claude command is unavailable in this Worktree")
 	}
 	blocks := []map[string]any{}
 	for _, input := range p.input {

@@ -11,7 +11,7 @@ import (
 	"github.com/JonZhang3/hearth/internal/core"
 )
 
-// Search enumerates paths inside the owning Workspace. It never follows
+// Search enumerates paths inside the owning Worktree. It never follows
 // symlink entries and bounds the work even if the query returns no matches.
 func (f *FileService) Search(ctx context.Context, id, query string, limit int) (c.FileSearchResult, error) {
 	result := c.FileSearchResult{Matches: []string{}}

@@ -174,15 +174,15 @@ func (service *ChatService) branchEditedMessage(ctx context.Context, input chatE
 	}
 	thread := source.Thread
 	if !thread.PlacedElsewhere {
-		workspaceSession, err := service.sessions.GetWorkspace(thread.WorkspaceID)
+		worktreeSession, err := service.sessions.GetWorktree(thread.WorktreeID)
 		if err != nil {
 			return nil, err
 		}
 		if input.Edit == nil {
-			if !slices.ContainsFunc(workspaceSession.TabGroups, func(group c.WorkspaceTabGroup) bool { return group.ID == input.TargetGroupID }) || slices.ContainsFunc(workspaceSession.Tabs, func(tab c.WorkspaceTab) bool { return tab.TabIdentity().ID == input.TabID }) {
+			if !slices.ContainsFunc(worktreeSession.TabGroups, func(group c.WorktreeTabGroup) bool { return group.ID == input.TargetGroupID }) || slices.ContainsFunc(worktreeSession.Tabs, func(tab c.WorktreeTab) bool { return tab.TabIdentity().ID == input.TabID }) {
 				return nil, errors.New("The target Tab Group or Tab is unavailable")
 			}
-		} else if !slices.ContainsFunc(workspaceSession.Tabs, func(tab c.WorkspaceTab) bool {
+		} else if !slices.ContainsFunc(worktreeSession.Tabs, func(tab c.WorktreeTab) bool {
 			chat, ok := tab.(*c.ChatTab)
 			return ok && chat.ID == input.TabID && chat.ThreadID == thread.ID
 		}) {
@@ -228,12 +228,12 @@ func (service *ChatService) branchEditedMessage(ctx context.Context, input chatE
 		return nil, sshPromptError("CHAT_EDIT_BOUNDARY_UNAVAILABLE", "The edit boundary no longer belongs to this conversation.")
 	}
 	input.sourceCursor = session.ResumeCursor.ThreadID
-	workspace, err := service.historyWorkspace(thread.WorkspaceID)
+	worktree, err := service.historyWorktree(thread.WorktreeID)
 	if err != nil {
 		return nil, err
 	}
-	if workspace == nil || workspace.Path != session.CWD {
-		return nil, errors.New("Chat edit Workspace changed")
+	if worktree == nil || worktree.Path != session.CWD {
+		return nil, errors.New("Chat edit Worktree changed")
 	}
 	timeout := 30 * time.Second
 	if boundary.Provider == "pi" {
@@ -264,7 +264,7 @@ func (service *ChatService) branchEditedMessage(ctx context.Context, input chatE
 		if config == nil || !config.Enabled || config.Kind != boundary.Provider {
 			return nil, errors.New("Chat fork owner is unavailable")
 		}
-		owned, env, home, err := service.chatLaunchEnvironment(thread, *config, workspace.Path)
+		owned, env, home, err := service.chatLaunchEnvironment(thread, *config, worktree.Path)
 		if err != nil {
 			return nil, err
 		}
@@ -273,14 +273,14 @@ func (service *ChatService) branchEditedMessage(ctx context.Context, input chatE
 			if providerSessionAccess(ctx, *session, *config, env, home) != "available" {
 				return nil, piSessionOwnershipError()
 			}
-			child, id, err := service.forkPiVersion(ctx, thread, *config, workspace.Path, env, *session, boundary, input.OperationID)
+			child, id, err := service.forkPiVersion(ctx, thread, *config, worktree.Path, env, *session, boundary, input.OperationID)
 			if err != nil {
 				return nil, err
 			}
 			session.NativeSessionID = id
 			return service.commitEditedVersion(ctx, thread, *message, session, child, input)
 		}
-		request, closeClient, err := openCodeWorkspace(ctx, *config, workspace.Path, env)
+		request, closeClient, err := openCodeWorktree(ctx, *config, worktree.Path, env)
 		if err != nil {
 			return nil, err
 		}
@@ -294,7 +294,7 @@ func (service *ChatService) branchEditedMessage(ctx context.Context, input chatE
 		if err != nil {
 			return nil, err
 		}
-		if child.ID == "" || child.ID == boundary.SessionID || strings.ContainsAny(child.ID, "/\\?#%") || (child.ParentID != "" && child.ParentID != boundary.SessionID) || !sameHistoryPath(child.Directory, workspace.Path) {
+		if child.ID == "" || child.ID == boundary.SessionID || strings.ContainsAny(child.ID, "/\\?#%") || (child.ParentID != "" && child.ParentID != boundary.SessionID) || !sameHistoryPath(child.Directory, worktree.Path) {
 			return nil, errors.New("OpenCode returned an unrelated fork")
 		}
 		return service.commitEditedVersion(ctx, thread, *message, session, child.ID, input)
@@ -308,7 +308,7 @@ func (service *ChatService) branchEditedMessage(ctx context.Context, input chatE
 		client.Close()
 		return nil, errors.New("Chat edit model is unavailable")
 	}
-	options := codex.ThreadOptions{CWD: workspace.Path, RuntimeMode: thread.RuntimeMode, Selection: selection}
+	options := codex.ThreadOptions{CWD: worktree.Path, RuntimeMode: thread.RuntimeMode, Selection: selection}
 	if boundary.Kind == "before-turn" {
 		options.ForkID, options.BeforeTurnID = boundary.SessionID, boundary.NativeID
 	}
@@ -332,7 +332,7 @@ func (service *ChatService) branchEditedMessage(ctx context.Context, input chatE
 func (service *ChatService) forkPiVersion(ctx context.Context, thread c.ChatThread, cfg c.ProviderInstanceConfig, cwd string, env map[string]string, session chatNativeSession, boundary chatEditBoundary, operation string) (string, string, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	execution := &chatExecution{actionQuestions: true, cancel: cancel, done: make(chan struct{}), input: c.ChatSendInput{ThreadID: thread.ID}, logicalTurn: operation, workspaceID: thread.WorkspaceID, providerInstanceID: cfg.InstanceID}
+	execution := &chatExecution{actionQuestions: true, cancel: cancel, done: make(chan struct{}), input: c.ChatSendInput{ThreadID: thread.ID}, logicalTurn: operation, worktreeID: thread.WorktreeID, providerInstanceID: cfg.InstanceID}
 	questions := service.piActionQuestions(execution, thread, cfg)
 	_ = json.Unmarshal(thread.ProviderAccountID, &execution.providerAccountID)
 	service.mu.Lock()
@@ -461,7 +461,7 @@ func (service *ChatService) commitEditedVersion(ctx context.Context, source c.Ch
 		}
 		child.MessageCount = len(prior)
 		raw, _ := json.Marshal(child)
-		if _, e = s.conn.ExecContext(ctx, `INSERT INTO chat_threads(thread_id,workspace_id,snapshot_json,updated_at) VALUES(?,?,?,?)`, child.ID, child.WorkspaceID, raw, now); e != nil {
+		if _, e = s.conn.ExecContext(ctx, `INSERT INTO chat_threads(thread_id,worktree_id,snapshot_json,updated_at) VALUES(?,?,?,?)`, child.ID, child.WorktreeID, raw, now); e != nil {
 			return e
 		}
 		for _, item := range prior {
@@ -623,11 +623,11 @@ func (service *ChatService) resumeEditedVersion(ctx context.Context, child c.Cha
 	// Keep the source editor mounted until the Provider accepts the revised message.
 	// A local command receipt alone cannot distinguish a fork that failed to start.
 	if !child.PlacedElsewhere {
-		workspace, err := service.sessions.GetWorkspace(child.WorkspaceID)
+		worktree, err := service.sessions.GetWorktree(child.WorktreeID)
 		if err != nil {
 			return nil, err
 		}
-		if !slices.ContainsFunc(workspace.Tabs, func(item c.WorkspaceTab) bool {
+		if !slices.ContainsFunc(worktree.Tabs, func(item c.WorktreeTab) bool {
 			current, ok := item.(*c.ChatTab)
 			return ok && current.ID == tab && (current.ThreadID == saved.SourceThreadID || current.ThreadID == child.ID)
 		}) {
@@ -667,10 +667,10 @@ func (service *ChatService) resumeEditedVersion(ctx context.Context, child c.Cha
 	if message == nil || message.ThreadID != child.ID || message.TurnID == "" {
 		return nil, sshPromptError("CHAT_EDIT_START_FAILED", "The revised message could not start. The original conversation and edit are retained.")
 	}
-	return service.bindChatVersion(ctx, child.WorkspaceID, tab, *child.ParentThreadID, child.ID, "")
+	return service.bindChatVersion(ctx, child.WorktreeID, tab, *child.ParentThreadID, child.ID, "")
 }
 
-func (service *ChatService) bindChatVersion(ctx context.Context, workspace, tab, from, to, key string) (*c.ChatTabCreateResult, error) {
+func (service *ChatService) bindChatVersion(ctx context.Context, worktree, tab, from, to, key string) (*c.ChatTabCreateResult, error) {
 	service.sessions.mu.Lock()
 	defer service.sessions.drainNotifications()
 	defer service.sessions.mu.Unlock()
@@ -682,10 +682,10 @@ func (service *ChatService) bindChatVersion(ctx context.Context, workspace, tab,
 		return nil, err
 	}
 	// A Chat placed elsewhere changes only its Threads; its Tab owner rebinds.
-	var sessionCopy *c.WorkspaceSession
+	var sessionCopy *c.WorktreeSession
 	var replacement *c.ChatTab
 	if !source.PlacedElsewhere {
-		session, err := service.sessions.getWorkspaceLocked(workspace)
+		session, err := service.sessions.getWorktreeLocked(worktree)
 		if err != nil {
 			return nil, err
 		}
@@ -704,7 +704,7 @@ func (service *ChatService) bindChatVersion(ctx context.Context, workspace, tab,
 			return e
 		}
 		a, b := versionBranch(*origin), versionBranch(*target)
-		if a.Root != b.Root || origin.WorkspaceID != workspace || target.WorkspaceID != workspace ||
+		if a.Root != b.Root || origin.WorktreeID != worktree || target.WorktreeID != worktree ||
 			origin.ArchivedAt != nil || target.ArchivedAt != nil || key != "" && (chatVersionBusy(origin) || chatVersionBusy(target) || len(origin.EditDraft) > 0 && string(origin.EditDraft) != "null" || a.Path[key] == "" || b.Path[key] == "") {
 			return errors.New("The selected version is unavailable")
 		}
@@ -737,7 +737,7 @@ func (service *ChatService) bindChatVersion(ctx context.Context, workspace, tab,
 		if sessionCopy == nil {
 			return nil
 		}
-		return s.writeWorkspaceSessionLocked(ctx, sessionCopy, chatNow())
+		return s.writeWorktreeSessionLocked(ctx, sessionCopy, chatNow())
 	})
 	s.mu.Unlock()
 	if err != nil {
@@ -747,27 +747,27 @@ func (service *ChatService) bindChatVersion(ctx context.Context, workspace, tab,
 		service.sessions.commitPersistedLocked(sessionCopy)
 	}
 	snapshot, err := service.storage.ReadChatSnapshot(to, 25, nil)
-	return &c.ChatTabCreateResult{WorkspaceSession: sessionCopy, Snapshot: snapshot}, err
+	return &c.ChatTabCreateResult{WorktreeSession: sessionCopy, Snapshot: snapshot}, err
 }
 
 // rebindChatTab returns a copy of session in which a Chat Tab shows Thread to
 // instead of from. tab names the Tab; when empty, the Tab showing from is used.
 // The returned Tab belongs to the copy so the caller can update its title. A
 // Thread may be shown by only one Tab.
-func rebindChatTab(session *c.WorkspaceSession, tab, from, to string) (*c.WorkspaceSession, *c.ChatTab, error) {
+func rebindChatTab(session *c.WorktreeSession, tab, from, to string) (*c.WorktreeSession, *c.ChatTab, error) {
 	if tab == "" {
 		if source := chatTabForThread(session, from); source != nil {
 			tab = source.ID
 		}
 	}
-	index := slices.IndexFunc(session.Tabs, func(item c.WorkspaceTab) bool {
+	index := slices.IndexFunc(session.Tabs, func(item c.WorktreeTab) bool {
 		chat, ok := item.(*c.ChatTab)
 		return ok && chat.ID == tab && (chat.ThreadID == from || chat.ThreadID == to)
 	})
 	if index < 0 {
 		return nil, nil, errors.New("The Chat Tab is unavailable")
 	}
-	if slices.ContainsFunc(session.Tabs, func(item c.WorkspaceTab) bool {
+	if slices.ContainsFunc(session.Tabs, func(item c.WorktreeTab) bool {
 		chat, ok := item.(*c.ChatTab)
 		return ok && chat.ID != tab && chat.ThreadID == to
 	}) {
@@ -786,7 +786,7 @@ func (s *SQLiteStorage) readChatVersionsLocked(thread c.ChatThread) (json.RawMes
 	if len(branch.Path) == 0 {
 		return nil, nil
 	}
-	rows, err := s.conn.QueryContext(context.Background(), `SELECT snapshot_json FROM chat_threads WHERE workspace_id=? AND json_extract(snapshot_json,'$.branch.rootThreadId')=? ORDER BY json_extract(snapshot_json,'$.createdAt'),thread_id`, thread.WorkspaceID, branch.Root)
+	rows, err := s.conn.QueryContext(context.Background(), `SELECT snapshot_json FROM chat_threads WHERE worktree_id=? AND json_extract(snapshot_json,'$.branch.rootThreadId')=? ORDER BY json_extract(snapshot_json,'$.createdAt'),thread_id`, thread.WorktreeID, branch.Root)
 	if err != nil {
 		return nil, err
 	}

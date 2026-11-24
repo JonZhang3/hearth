@@ -11,8 +11,8 @@ CREATE TABLE provider_instances (
             updated_at TEXT NOT NULL
           );
 
-CREATE TABLE workspace_sessions (
-            workspace_id TEXT PRIMARY KEY REFERENCES workspaces(id) ON DELETE CASCADE,
+CREATE TABLE worktree_sessions (
+            worktree_id TEXT PRIMARY KEY REFERENCES worktrees(id) ON DELETE CASCADE,
             schema_version INTEGER NOT NULL,
             snapshot_json TEXT NOT NULL,
             updated_at TEXT NOT NULL
@@ -33,7 +33,7 @@ CREATE TABLE ssh_targets (
           );
 
 CREATE TABLE terminal_agent_recovery (
-            workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+            worktree_id TEXT NOT NULL REFERENCES worktrees(id) ON DELETE CASCADE,
             tab_id TEXT NOT NULL,
             pane_id TEXT NOT NULL,
             agent_kind TEXT NOT NULL CHECK (agent_kind IN ('codex', 'claude', 'pi', 'opencode')),
@@ -45,7 +45,7 @@ CREATE TABLE terminal_agent_recovery (
             captured_at TEXT NOT NULL,
             updated_at TEXT NOT NULL,
             metadata_json TEXT,
-            PRIMARY KEY(workspace_id, tab_id, pane_id)
+            PRIMARY KEY(worktree_id, tab_id, pane_id)
           );
 
 CREATE TABLE provider_application_settings (
@@ -72,7 +72,7 @@ CREATE TABLE provider_snapshot_cache (
 
 CREATE TABLE chat_threads (
             thread_id TEXT PRIMARY KEY,
-            workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+            worktree_id TEXT NOT NULL REFERENCES worktrees(id) ON DELETE CASCADE,
             snapshot_json TEXT NOT NULL,
             updated_at TEXT NOT NULL
           );
@@ -294,7 +294,7 @@ CREATE TABLE project_host_bindings (
       UNIQUE(host_key, root_path)
     );
 
-CREATE TABLE "workspaces" (
+CREATE TABLE "worktrees" (
       id TEXT PRIMARY KEY,
       project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
       binding_id TEXT NOT NULL REFERENCES project_host_bindings(id),
@@ -307,7 +307,7 @@ CREATE TABLE "workspaces" (
       UNIQUE(binding_id, path)
     );
 
-CREATE INDEX workspaces_project_binding ON workspaces(project_id, binding_id);
+CREATE INDEX worktrees_project_binding ON worktrees(project_id, binding_id);
 
 CREATE TABLE "projects" (
             id TEXT PRIMARY KEY, name TEXT NOT NULL, root_path TEXT NOT NULL,
@@ -316,7 +316,7 @@ CREATE TABLE "projects" (
             icon_preference_json TEXT NOT NULL DEFAULT '{"kind":"automatic"}', automatic_icon_json TEXT
           );
 
-CREATE TABLE detached_remote_workspaces (
+CREATE TABLE detached_remote_worktrees (
             binding_id TEXT NOT NULL REFERENCES project_host_bindings(id) ON DELETE CASCADE,
             path TEXT NOT NULL, PRIMARY KEY(binding_id, path)
           );
@@ -345,28 +345,28 @@ CREATE TABLE simulator_device_generations (
 
 CREATE TABLE sidebar_project_order (id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE, position INTEGER NOT NULL);
 
-CREATE TABLE sidebar_workspace_order (id TEXT PRIMARY KEY REFERENCES workspaces(id) ON DELETE CASCADE, position INTEGER NOT NULL);
+CREATE TABLE sidebar_worktree_order (id TEXT PRIMARY KEY REFERENCES worktrees(id) ON DELETE CASCADE, position INTEGER NOT NULL);
 
 CREATE TRIGGER sidebar_project_added AFTER INSERT ON projects BEGIN
             INSERT INTO sidebar_project_order(id, position) VALUES (NEW.id, (SELECT COALESCE(MAX(position), 0) + 1 FROM sidebar_project_order));
           END;
 
-CREATE TRIGGER sidebar_workspace_added AFTER INSERT ON workspaces BEGIN
-            INSERT INTO sidebar_workspace_order(id, position) VALUES (NEW.id, (SELECT COALESCE(MAX(position), 0) + 1 FROM sidebar_workspace_order));
+CREATE TRIGGER sidebar_worktree_added AFTER INSERT ON worktrees BEGIN
+            INSERT INTO sidebar_worktree_order(id, position) VALUES (NEW.id, (SELECT COALESCE(MAX(position), 0) + 1 FROM sidebar_worktree_order));
           END;
 
 CREATE TABLE sidebar_pins (
             kind TEXT NOT NULL, target_id TEXT NOT NULL, position INTEGER NOT NULL,
             project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
-            workspace_id TEXT REFERENCES workspaces(id) ON DELETE CASCADE,
+            worktree_id TEXT REFERENCES worktrees(id) ON DELETE CASCADE,
             PRIMARY KEY(kind, target_id),
-            CHECK ((kind = 'project' AND project_id = target_id AND workspace_id IS NULL)
-              OR (kind = 'workspace' AND workspace_id = target_id AND project_id IS NULL))
+            CHECK ((kind = 'project' AND project_id = target_id AND worktree_id IS NULL)
+              OR (kind = 'worktree' AND worktree_id = target_id AND project_id IS NULL))
           );
 
 CREATE TABLE integration_state (id TEXT PRIMARY KEY, value_json TEXT NOT NULL);
 
-CREATE TABLE removed_local_workspaces (
+CREATE TABLE removed_local_worktrees (
             project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
             path TEXT NOT NULL, PRIMARY KEY(project_id, path)
           );
@@ -396,13 +396,13 @@ CREATE TABLE chat_navigation_schema (version INTEGER PRIMARY KEY);
 
 CREATE TABLE chat_navigation (
         thread_id TEXT PRIMARY KEY REFERENCES chat_threads(thread_id) ON DELETE CASCADE,
-        workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+        worktree_id TEXT NOT NULL REFERENCES worktrees(id) ON DELETE CASCADE,
         archived INTEGER NOT NULL, has_messages INTEGER NOT NULL,
         working INTEGER NOT NULL, attention INTEGER NOT NULL DEFAULT 0, starting INTEGER NOT NULL DEFAULT 0,
         sort_at TEXT NOT NULL, response_at TEXT
       );
 
-CREATE INDEX chat_navigation_order ON chat_navigation(workspace_id, archived, sort_at DESC, thread_id DESC);
+CREATE INDEX chat_navigation_order ON chat_navigation(worktree_id, archived, sort_at DESC, thread_id DESC);
 
 CREATE INDEX chat_navigation_user_message ON chat_messages(thread_id, created_at DESC) WHERE json_extract(snapshot_json, '$.role') = 'user';
 
@@ -418,17 +418,17 @@ CREATE INDEX chat_navigation_pending ON chat_activities(thread_id, json_extract(
 
 CREATE INDEX chat_navigation_activity ON chat_activities(thread_id, json_extract(snapshot_json, '$.kind'), json_extract(snapshot_json, '$.turnId'));
 
-CREATE TABLE chat_navigation_versions (workspace_id TEXT PRIMARY KEY REFERENCES workspaces(id) ON DELETE CASCADE, version INTEGER NOT NULL);
+CREATE TABLE chat_navigation_versions (worktree_id TEXT PRIMARY KEY REFERENCES worktrees(id) ON DELETE CASCADE, version INTEGER NOT NULL);
 
 CREATE TRIGGER chat_navigation_insert AFTER INSERT ON chat_threads BEGIN
-        INSERT INTO chat_navigation(thread_id, workspace_id, archived, has_messages, working, sort_at)
-        VALUES (NEW.thread_id, NEW.workspace_id, json_extract(NEW.snapshot_json, '$.archivedAt') IS NOT NULL,
+        INSERT INTO chat_navigation(thread_id, worktree_id, archived, has_messages, working, sort_at)
+        VALUES (NEW.thread_id, NEW.worktree_id, json_extract(NEW.snapshot_json, '$.archivedAt') IS NOT NULL,
           json_extract(NEW.snapshot_json, '$.messageCount') > 0, json_extract(NEW.snapshot_json, '$.status') = 'running', COALESCE(json_extract(NEW.snapshot_json, '$.updatedAt'), json_extract(NEW.snapshot_json, '$.createdAt')));
       END;
 
 CREATE TRIGGER chat_navigation_update AFTER UPDATE ON chat_threads
       WHEN json_extract(OLD.snapshot_json, '$.branch.active') IS NOT json_extract(NEW.snapshot_json, '$.branch.active')
-        OR OLD.workspace_id IS NOT NEW.workspace_id
+        OR OLD.worktree_id IS NOT NEW.worktree_id
         OR json_extract(OLD.snapshot_json, '$.archivedAt') IS NOT json_extract(NEW.snapshot_json, '$.archivedAt')
         OR json_extract(OLD.snapshot_json, '$.messageCount') IS NOT json_extract(NEW.snapshot_json, '$.messageCount')
         OR json_extract(OLD.snapshot_json, '$.status') IS NOT json_extract(NEW.snapshot_json, '$.status')
@@ -437,7 +437,7 @@ CREATE TRIGGER chat_navigation_update AFTER UPDATE ON chat_threads
         OR json_extract(OLD.snapshot_json, '$.activeTurnId') IS NOT json_extract(NEW.snapshot_json, '$.activeTurnId')
         OR json_extract(OLD.snapshot_json, '$.interactionMode') IS NOT json_extract(NEW.snapshot_json, '$.interactionMode')
       BEGIN
-        UPDATE chat_navigation SET workspace_id = NEW.workspace_id,
+        UPDATE chat_navigation SET worktree_id = NEW.worktree_id,
           archived = json_extract(NEW.snapshot_json, '$.archivedAt') IS NOT NULL,
           has_messages = json_extract(NEW.snapshot_json, '$.messageCount') > 0,
           working = json_extract(NEW.snapshot_json, '$.status') = 'running' WHERE thread_id = NEW.thread_id;
@@ -464,25 +464,25 @@ CREATE TRIGGER chat_navigation_empty_sort_update AFTER UPDATE ON chat_threads
       END;
 
 CREATE TRIGGER chat_navigation_version_insert AFTER INSERT ON chat_navigation BEGIN
-        INSERT INTO chat_navigation_versions VALUES (NEW.workspace_id, 1) ON CONFLICT(workspace_id) DO UPDATE SET version = version + 1;
+        INSERT INTO chat_navigation_versions VALUES (NEW.worktree_id, 1) ON CONFLICT(worktree_id) DO UPDATE SET version = version + 1;
       END;
 
 CREATE TRIGGER chat_branch_navigation_version AFTER UPDATE ON chat_threads
       WHEN json_extract(OLD.snapshot_json, '$.branch.active') IS NOT json_extract(NEW.snapshot_json, '$.branch.active') BEGIN
-        INSERT INTO chat_navigation_versions VALUES (NEW.workspace_id, 1) ON CONFLICT(workspace_id) DO UPDATE SET version = version + 1;
+        INSERT INTO chat_navigation_versions VALUES (NEW.worktree_id, 1) ON CONFLICT(worktree_id) DO UPDATE SET version = version + 1;
       END;
 
 CREATE TRIGGER chat_navigation_version_update AFTER UPDATE ON chat_navigation
-      WHEN OLD.workspace_id IS NOT NEW.workspace_id OR OLD.archived != NEW.archived OR OLD.has_messages != NEW.has_messages OR OLD.sort_at != NEW.sort_at
+      WHEN OLD.worktree_id IS NOT NEW.worktree_id OR OLD.archived != NEW.archived OR OLD.has_messages != NEW.has_messages OR OLD.sort_at != NEW.sort_at
       BEGIN
-        INSERT INTO chat_navigation_versions VALUES (NEW.workspace_id, 1) ON CONFLICT(workspace_id) DO UPDATE SET version = version + 1;
-        INSERT INTO chat_navigation_versions(workspace_id, version)
-          SELECT OLD.workspace_id, 1 WHERE OLD.workspace_id IS NOT NEW.workspace_id
-          ON CONFLICT(workspace_id) DO UPDATE SET version = version + 1;
+        INSERT INTO chat_navigation_versions VALUES (NEW.worktree_id, 1) ON CONFLICT(worktree_id) DO UPDATE SET version = version + 1;
+        INSERT INTO chat_navigation_versions(worktree_id, version)
+          SELECT OLD.worktree_id, 1 WHERE OLD.worktree_id IS NOT NEW.worktree_id
+          ON CONFLICT(worktree_id) DO UPDATE SET version = version + 1;
       END;
 
 CREATE TRIGGER chat_navigation_version_delete AFTER DELETE ON chat_navigation BEGIN
-        UPDATE chat_navigation_versions SET version = version + 1 WHERE workspace_id = OLD.workspace_id;
+        UPDATE chat_navigation_versions SET version = version + 1 WHERE worktree_id = OLD.worktree_id;
       END;
 
 CREATE TRIGGER chat_navigation_activity_INSERT AFTER INSERT ON chat_activities

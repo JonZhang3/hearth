@@ -31,7 +31,7 @@ func (d *desktop) refreshProjects() {
 			after, err := d.client.RefreshProject(ctx, before.Project.ID)
 			cancel()
 			mygo.RunOnMain(func() {
-				index := slices.IndexFunc(d.data.Projects, func(current c.ProjectWithWorkspaces) bool {
+				index := slices.IndexFunc(d.data.Projects, func(current c.ProjectWithWorktrees) bool {
 					return current.Project.ID == before.Project.ID
 				})
 				// Navigation and a concurrent project mutation own the newer projection.

@@ -13,13 +13,13 @@ import (
 
 type projectRemovalState struct {
 	open, busy bool
-	project    c.ProjectWithWorkspaces
+	project    c.ProjectWithWorktrees
 	inspection *c.ProjectRemoveInspection
 	failure    string
 	dialog     u.DialogState
 }
 
-func (d *desktop) openProjectRemoval(project c.ProjectWithWorkspaces) {
+func (d *desktop) openProjectRemoval(project c.ProjectWithWorktrees) {
 	s := &projectRemovalState{open: true, project: project}
 	d.removal = s
 	release := d.authorizeSSH(projectSSHHosts(project))
@@ -74,7 +74,7 @@ func (d *desktop) removeProject(s *projectRemovalState) {
 	s.failure = ""
 	release := d.authorizeSSH(projectSSHHosts(s.project))
 	before := *d.data.Application
-	readVersion := d.workspacePublicationVersion
+	readVersion := d.worktreePublicationVersion
 	d.runCloseWork(func() {
 		next, err := d.client.RemoveProject(context.Background(), s.project.Project.ID)
 		var activated *app.ActivatedProjects
@@ -91,7 +91,7 @@ func (d *desktop) removeProject(s *projectRemovalState) {
 			if removed {
 				d.data.Projects = next
 				if activated != nil && d.data.Application.CurrentProjectID != nil && *d.data.Application.CurrentProjectID == s.project.Project.ID {
-					activated.Session = d.withoutRetiredTerminals(d.workspaceSessionAfterRead(activated.Session, readVersion))
+					activated.Session = d.withoutRetiredTerminals(d.worktreeSessionAfterRead(activated.Session, readVersion))
 					if d.sidebarNavigating {
 						d.navigationFallback = activated
 					} else {
@@ -101,8 +101,8 @@ func (d *desktop) removeProject(s *projectRemovalState) {
 				if sidebar != nil {
 					d.sidebarState = sidebar
 				}
-				for _, workspace := range s.project.Workspaces {
-					d.releaseRemovedWorkspaceViews(workspace.ID)
+				for _, worktree := range s.project.Worktrees {
+					d.releaseRemovedWorktreeViews(worktree.ID)
 				}
 				delete(d.collapsed, s.project.Project.ID)
 				delete(d.projectIcons, s.project.Project.ID)
@@ -126,7 +126,7 @@ func (d *desktop) removeProject(s *projectRemovalState) {
 
 func (d *desktop) projectRemovalBlocked(s *projectRemovalState) bool {
 	return s.busy || s.inspection == nil || len(s.inspection.Blockers) > 0 ||
-		slices.ContainsFunc(s.project.Workspaces, func(workspace c.Workspace) bool {
-			return d.workspaceWritePending(workspace.ID) || d.workspaceUnavailable(workspace.ID)
+		slices.ContainsFunc(s.project.Worktrees, func(worktree c.Worktree) bool {
+			return d.worktreeWritePending(worktree.ID) || d.worktreeUnavailable(worktree.ID)
 		})
 }

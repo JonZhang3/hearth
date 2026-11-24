@@ -27,7 +27,7 @@ type chatMarkdownState struct {
 	content                  *chatMarkdownContent
 	busy                     bool
 	failure                  error
-	workspace, workspacePath string
+	worktree, worktreePath   string
 	document, parsedDocument json.RawMessage
 	references               []chatMarkdownReference
 	copyFormulas             map[rune]string
@@ -59,8 +59,8 @@ func (d *desktop) chatMarkdown(ctx *n.Context, view *chatView, message c.ChatMes
 
 	state.compact = message.Role == "user"
 	state.streaming = message.Status == "streaming"
-	state.workspace = view.snapshot.Thread.WorkspaceID
-	state.workspacePath = d.chatWorkspacePath(state.workspace)
+	state.worktree = view.snapshot.Thread.WorktreeID
+	state.worktreePath = d.chatWorktreePath(state.worktree)
 	state.wanted = message.Content
 	state.document = message.Document
 	if (state.parsed != state.wanted || !bytes.Equal(state.parsedDocument, state.document)) && !state.busy {
@@ -391,16 +391,16 @@ func (d *desktop) markdownInlineRange(ctx *n.Context, state *chatMarkdownState, 
 			d.chatMarkdownImage(ctx.Key(part.offset+part.doc.Offset(v.Pos())), state, part, v, false)
 		case *ast.CodeSpan:
 			value := part.doc.CodeSpan(v)
-			if !linked && chatInlineLooksLikePath(value, state.workspacePath) {
-				if target, ok := resolveChatPath(value, state.workspacePath, true); ok {
-					d.chatInlineFile(ctx, state.workspace, value, target, true, strings.HasSuffix(value, "/"))
+			if !linked && chatInlineLooksLikePath(value, state.worktreePath) {
+				if target, ok := resolveChatPath(value, state.worktreePath, true); ok {
+					d.chatInlineFile(ctx, state.worktree, value, target, true, strings.HasSuffix(value, "/"))
 					continue
 				}
 			}
 			e := n.Text(ctx, "")
 			if !linked && chatDirectoryCandidate.MatchString(value) {
-				if target, ok := resolveChatPath(value, state.workspacePath, true); ok && d.chatPathKind(ctx, e, state.workspace, target) == "directory" {
-					d.chatInlineFileLabel(ctx, e, state.workspace, value, target, true, true, "directory")
+				if target, ok := resolveChatPath(value, state.worktreePath, true); ok && d.chatPathKind(ctx, e, state.worktree, target) == "directory" {
+					d.chatInlineFileLabel(ctx, e, state.worktree, value, target, true, true, "directory")
 					continue
 				}
 			}
@@ -431,11 +431,11 @@ func (d *desktop) markdownLink(ctx *n.Context, state *chatMarkdownState, href, l
 	if label == "" {
 		label = href
 	}
-	if d.chatWebsiteLink(ctx, state.workspace, href, label, state.streaming, plain) {
+	if d.chatWebsiteLink(ctx, state.worktree, href, label, state.streaming, plain) {
 		return
 	}
-	if target, ok := resolveChatPath(href, state.workspacePath, true); ok {
-		d.chatInlineFile(ctx, state.workspace, label, target, false, strings.HasSuffix(href, "/"))
+	if target, ok := resolveChatPath(href, state.worktreePath, true); ok {
+		d.chatInlineFile(ctx, state.worktree, label, target, false, strings.HasSuffix(href, "/"))
 	} else {
 		n.Text(ctx, label)
 	}
@@ -637,14 +637,14 @@ func (d *desktop) markdownMediaLink(ctx *n.Context, state *chatMarkdownState, pa
 		label = href
 	}
 	draw := func() { d.markdownInlineChildren(ctx, state, part, link, true) }
-	if d.chatWebsiteLinkBody(ctx, state.workspace, href, label, state.streaming, false, draw) {
+	if d.chatWebsiteLinkBody(ctx, state.worktree, href, label, state.streaming, false, draw) {
 		return
 	}
-	if target, ok := resolveChatPath(href, state.workspacePath, true); ok {
+	if target, ok := resolveChatPath(href, state.worktreePath, true); ok {
 		element := n.Text(ctx, "").Label(label).Children(draw)
 		d.styleChatInlineLink(ctx, element, chatLinkLocation(target))
 		if element.Clicked() {
-			d.openChatPath(state.workspace, target)
+			d.openChatPath(state.worktree, target)
 		}
 	} else {
 		draw()

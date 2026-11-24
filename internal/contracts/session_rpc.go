@@ -2,14 +2,14 @@ package contracts
 
 import "encoding/json"
 
-func ParseWorkspaceSessionGetInput(data []byte) (string, error) {
+func ParseWorktreeSessionGetInput(data []byte) (string, error) {
 	o := readSchemaObject(data)
-	id := o.text("workspaceId", 1, -1)
+	id := o.text("worktreeId", 1, -1)
 	return id, o.err
 }
-func ParseWorkspaceSessionUpdateInput(data []byte) (*WorkspaceSession, error) {
+func ParseWorktreeSessionUpdateInput(data []byte) (*WorktreeSession, error) {
 	o := readSchemaObject(data)
-	session, err := ParseWorkspaceSession(o.fields["session"])
+	session, err := ParseWorktreeSession(o.fields["session"])
 	o.accept("session", err)
 	if o.err != nil {
 		return nil, o.err
@@ -29,12 +29,12 @@ func ParseEmptySessionInput(data []byte) error { return readSchemaObject(data).e
 
 // ParseDirtyDraftRefs validates the owner and file identity before close prompts
 // use a Runtime result; an invalid response cannot be treated as no dirty drafts.
-func ParseDirtyDraftRefs(data []byte) ([]WorkspaceDirtyDraftRef, error) {
+func ParseDirtyDraftRefs(data []byte) ([]WorktreeDirtyDraftRef, error) {
 	o := &schemaObject{fields: map[string]json.RawMessage{"drafts": data}}
-	drafts := []WorkspaceDirtyDraftRef{}
+	drafts := []WorktreeDirtyDraftRef{}
 	for i, raw := range o.array("drafts", 0, -1) {
 		item := readSchemaObject(raw)
-		draft := WorkspaceDirtyDraftRef{WorkspaceID: item.text("workspaceId", 1, -1), TabID: item.text("tabId", 1, -1), Owner: item.oneOf("owner", "file", "git-diff"), RelativePath: item.text("relativePath", 1, 4096)}
+		draft := WorktreeDirtyDraftRef{WorktreeID: item.text("worktreeId", 1, -1), TabID: item.text("tabId", 1, -1), Owner: item.oneOf("owner", "file", "git-diff"), RelativePath: item.text("relativePath", 1, 4096)}
 		if baseline, exists := item.fields["diskBaseline"]; exists {
 			value, err := ParseFileDiskBaseline(baseline)
 			item.accept("diskBaseline", err)

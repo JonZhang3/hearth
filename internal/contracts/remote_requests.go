@@ -39,17 +39,17 @@ func ParseMigratedRelayRequest(data []byte) (Request, error) {
 		return value, o.err
 	}
 	switch value.Method {
-	case "workspaceSession.agentHistory":
+	case "worktreeSession.agentHistory":
 		var input AgentHistoryRead
 		err := json.Unmarshal(o.fields["params"], &input)
 		o.accept("params", err)
 		if err == nil && !input.Valid() {
-			o.fail("params", "invalid Workspace history cursor")
+			o.fail("params", "invalid Worktree history cursor")
 		}
 		value.Params, _ = json.Marshal(input)
 	case "chat.thread.get":
 		params := readSchemaObject(o.fields["params"])
-		params.text("workspaceId", 1, -1)
+		params.text("worktreeId", 1, -1)
 		params.text("threadId", 1, -1)
 		o.accept("params", params.err)
 		value.Params = o.fields["params"]
@@ -75,11 +75,11 @@ func ParseMigratedRelayRequest(data []byte) (Request, error) {
 	case "project.list":
 		o.accept("params", ParseProjectListInput(o.fields["params"]))
 		value.Params = json.RawMessage(`{}`)
-	case "workspace.remove.inspect":
-		id, err := ParseWorkspaceSessionGetInput(o.fields["params"])
+	case "worktree.remove.inspect":
+		id, err := ParseWorktreeSessionGetInput(o.fields["params"])
 		o.accept("params", err)
 		if err == nil {
-			value.Params, _ = json.Marshal(map[string]string{"workspaceId": id})
+			value.Params, _ = json.Marshal(map[string]string{"worktreeId": id})
 		}
 
 	case "project.add":
@@ -97,9 +97,9 @@ func ParseMigratedRelayRequest(data []byte) (Request, error) {
 		o.accept("params", err)
 		value.Params, _ = json.Marshal(input)
 	case "script.discover":
-		id, err := ParseWorkspaceSessionGetInput(o.fields["params"])
+		id, err := ParseWorktreeSessionGetInput(o.fields["params"])
 		o.accept("params", err)
-		value.Params, _ = json.Marshal(map[string]string{"workspaceId": id})
+		value.Params, _ = json.Marshal(map[string]string{"worktreeId": id})
 	case "project.clone":
 		input, err := ParseProjectCloneInput(o.fields["params"])
 		o.accept("params", err)
@@ -146,18 +146,18 @@ func ParseMigratedRelayRequest(data []byte) (Request, error) {
 		if err == nil {
 			value.Params, _ = json.Marshal(input)
 		}
-	case "workspace.createOptions", "workspace.references.search", "workspace.create":
+	case "worktree.createOptions", "worktree.references.search", "worktree.create":
 		params := readSchemaObject(o.fields["params"])
 		params.text("projectId", 1, -1)
 		o.accept("params", params.err)
 		value.Params = o.fields["params"]
-	case "workspace.detach.inspect":
+	case "worktree.detach.inspect":
 		params := readSchemaObject(o.fields["params"])
-		params.text("workspaceId", 1, -1)
+		params.text("worktreeId", 1, -1)
 		o.accept("params", params.err)
 		value.Params = o.fields["params"]
-	case "workspace.update":
-		input, err := ParseWorkspaceUpdateInput(o.fields["params"])
+	case "worktree.update":
+		input, err := ParseWorktreeUpdateInput(o.fields["params"])
 		o.accept("params", err)
 		if err == nil {
 			value.Params, _ = json.Marshal(input)
@@ -168,7 +168,7 @@ func ParseMigratedRelayRequest(data []byte) (Request, error) {
 		if err == nil {
 			value.Params, _ = json.Marshal(policy)
 		}
-	case "workspaceSession.agentSnapshot", "provider.list", "provider.accounts.list", "sshRelay.status", "sshRelay.stop", "sshRelay.stopIfIdle":
+	case "worktreeSession.agentSnapshot", "provider.list", "provider.accounts.list", "sshRelay.status", "sshRelay.stop", "sshRelay.stopIfIdle":
 		o.accept("params", ParseEmptySessionInput(o.fields["params"]))
 		value.Params = json.RawMessage(`{}`)
 	default:
@@ -176,10 +176,10 @@ func ParseMigratedRelayRequest(data []byte) (Request, error) {
 			var input SourceControlRequest
 			err := json.Unmarshal(o.fields["params"], &input)
 			o.accept("params", err)
-			if err == nil && input.WorkspaceID != "" {
+			if err == nil && input.WorktreeID != "" {
 				value.Params = o.fields["params"]
 			} else if err == nil {
-				o.fail("params", "missing Workspace")
+				o.fail("params", "missing Worktree")
 			}
 		} else if IsFileRelayMethod(value.Method) {
 			input, err := ParseFileRequest(value.Method, o.fields["params"])
@@ -223,7 +223,7 @@ func ParseMigratedRelayResult(method string, data []byte) (any, error) {
 			err = errors.New("missing SSH Terminal close acknowledgement")
 		}
 		return result, err
-	case "workspaceSession.agentSnapshot":
+	case "worktreeSession.agentSnapshot":
 		var result AgentNavigationSnapshot
 		if err := json.Unmarshal(data, &result); err != nil {
 			return nil, err
@@ -237,7 +237,7 @@ func ParseMigratedRelayResult(method string, data []byte) (any, error) {
 			}
 		}
 		return &result, nil
-	case "workspaceSession.agentHistory":
+	case "worktreeSession.agentHistory":
 		var result AgentHistoryResult
 		err := json.Unmarshal(data, &result)
 		return &result, err
@@ -268,8 +268,8 @@ func ParseMigratedRelayResult(method string, data []byte) (any, error) {
 		return &result, err
 	case "project.list":
 		return ParseProjectList(data)
-	case "workspace.remove.inspect":
-		return ParseWorkspaceRemoveInspection(data)
+	case "worktree.remove.inspect":
+		return ParseWorktreeRemoveInspection(data)
 	case "project.add":
 		return ParseProjectAddResult(data)
 	case "project.directory.resolve":
@@ -281,7 +281,7 @@ func ParseMigratedRelayResult(method string, data []byte) (any, error) {
 		err := json.Unmarshal(data, &result)
 		return &result, err
 	case "project.clone", "project.create", "project.sync":
-		return ParseProjectWithWorkspaces(data)
+		return ParseProjectWithWorktrees(data)
 	case "project.remove.inspect":
 		return ParseProjectRemoveInspection(data)
 
@@ -300,33 +300,33 @@ func ParseMigratedRelayResult(method string, data []byte) (any, error) {
 		return ParseProviderSettingsList(data)
 	case "provider.accounts.list":
 		return ParseProviderAccountList(data)
-	case "workspace.createOptions":
-		return parseWorkspaceSidebarResponse[WorkspaceCreateOptions](data)
-	case "workspace.references.search":
-		return parseWorkspaceSidebarResponse[WorkspaceReferenceResult](data)
-	case "workspace.create":
-		var result WorkspaceCreateResult
+	case "worktree.createOptions":
+		return parseWorktreeSidebarResponse[WorktreeCreateOptions](data)
+	case "worktree.references.search":
+		return parseWorktreeSidebarResponse[WorktreeReferenceResult](data)
+	case "worktree.create":
+		var result WorktreeCreateResult
 		if err := json.Unmarshal(data, &result); err != nil {
 			return nil, err
 		}
 		o := readSchemaObject(data)
-		project, err := ParseProjectWithWorkspaces(o.fields["project"])
+		project, err := ParseProjectWithWorktrees(o.fields["project"])
 		if err != nil {
 			return nil, err
 		}
-		workspace, err := ParseWorkspace(o.fields["workspace"])
+		worktree, err := ParseWorktree(o.fields["worktree"])
 		if err != nil {
 			return nil, err
 		}
-		if workspace.ProjectID != project.Project.ID {
-			return nil, fmt.Errorf("Workspace belongs to another Project")
+		if worktree.ProjectID != project.Project.ID {
+			return nil, fmt.Errorf("Worktree belongs to another Project")
 		}
-		result.Project, result.Workspace = *project, *workspace
+		result.Project, result.Worktree = *project, *worktree
 		return &result, nil
-	case "workspace.detach.inspect":
-		return ParseWorkspaceRemoveInspection(data)
-	case "workspace.update":
-		return ParseWorkspace(data)
+	case "worktree.detach.inspect":
+		return ParseWorktreeRemoveInspection(data)
+	case "worktree.update":
+		return ParseWorktree(data)
 	case "sshRelay.status":
 		return ParseRemoteRelayStatus(data)
 	case "sshRelay.stopIfIdle":
@@ -354,7 +354,7 @@ func ParseMigratedRelayResult(method string, data []byte) (any, error) {
 	}
 }
 
-func parseWorkspaceSidebarResponse[T any](data []byte) (*T, error) {
+func parseWorktreeSidebarResponse[T any](data []byte) (*T, error) {
 	var result T
 	err := json.Unmarshal(data, &result)
 	return &result, err

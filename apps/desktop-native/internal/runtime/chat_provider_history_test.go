@@ -82,7 +82,7 @@ func TestProviderHistoryOpenCodeKeepsOptionalSessionActivities(t *testing.T) {
 		t.Run("unavailable="+failed, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 				if request.Method != http.MethodGet || request.URL.Query().Get("directory") != root {
-					t.Error("history request is outside the owning Workspace or is not read-only")
+					t.Error("history request is outside the owning Worktree or is not read-only")
 					http.Error(w, "invalid request", http.StatusBadRequest)
 					return
 				}
@@ -148,7 +148,7 @@ func TestProviderHistoryImportSynchronizesAndResumesTheSameCodexSession(t *testi
 	defer cancel()
 	root := t.TempDir()
 	dbPath := filepath.Join(root, "history.sqlite")
-	cwd := filepath.Join(root, "workspace")
+	cwd := filepath.Join(root, "worktree")
 	if err := os.Mkdir(cwd, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -222,8 +222,8 @@ done
 			t.Fatal(err)
 		}
 		if seed {
-			seedSQLiteWorkspaces(t, db, "history-workspace")
-			sqliteExec(t, db, "UPDATE workspaces SET path=? WHERE id='history-workspace'", cwd)
+			seedSQLiteWorktrees(t, db, "history-worktree")
+			sqliteExec(t, db, "UPDATE worktrees SET path=? WHERE id='history-worktree'", cwd)
 			binding, _ := json.Marshal(c.ProjectHostBinding{ID: "binding", ProjectID: "project", Host: c.ExecutionHost{Kind: "local"}, RootPath: cwd, VCS: "git", State: "ready", PathFlavor: "posix", CreatedAt: ts, UpdatedAt: ts})
 			sqliteExec(t, db, "UPDATE project_host_bindings SET snapshot_json=?,root_path=? WHERE id='binding'", string(binding), cwd)
 			if err = db.UpsertProvider(config); err != nil {
@@ -254,14 +254,14 @@ done
 		}
 		bus.On(func(event c.RuntimeEventEnvelope) {
 			if changed := event.Event.ChatUpdated; changed != nil {
-				// Production observers may load the accepted Workspace while
+				// Production observers may load the accepted Worktree while
 				// consuming an import event.
-				if _, err := sessions.GetWorkspace(changed.WorkspaceID); err != nil {
+				if _, err := sessions.GetWorktree(changed.WorktreeID); err != nil {
 					t.Error(err)
 				}
 			}
 		})
-		service := NewChatService(db, sessions, bus, registry, NewWorkspaceResources())
+		service := NewChatService(db, sessions, bus, registry, NewWorktreeResources())
 		return service, db, func() {
 			service.Close()
 			bus.Close()
@@ -280,16 +280,16 @@ done
 			shutdown()
 		}
 	}()
-	list, err := service.listProviderHistory(ctx, "history-workspace")
+	list, err := service.listProviderHistory(ctx, "history-worktree")
 	if err != nil || len(list.Failures) != 0 || len(list.Sessions) != 1 {
-		t.Fatalf("Workspace history included a foreign session or failed discovery: %+v, %v", list, err)
+		t.Fatalf("Worktree history included a foreign session or failed discovery: %+v, %v", list, err)
 	}
 	session := list.Sessions[0]
-	workspace, err := service.sessions.GetWorkspace("history-workspace")
+	worktree, err := service.sessions.GetWorktree("history-worktree")
 	if err != nil {
 		t.Fatal(err)
 	}
-	input := c.ProviderHistoryRequest{WorkspaceID: workspace.WorkspaceID, ProviderInstanceID: "codex", SessionKey: session.SessionKey, TargetGroupID: workspace.FocusedGroupID, TabID: "import-one"}
+	input := c.ProviderHistoryRequest{WorktreeID: worktree.WorktreeID, ProviderInstanceID: "codex", SessionKey: session.SessionKey, TargetGroupID: worktree.FocusedGroupID, TabID: "import-one"}
 	preview, err := service.previewProviderHistory(ctx, input)
 	if err != nil || preview.FirstPrompt == nil || preview.FirstPrompt.Content != "Historical prompt" {
 		t.Fatalf("unexpected preview: %+v %v", preview, err)
@@ -328,7 +328,7 @@ done
 			request := input
 			request.TabID = tabID
 			result, err := service.importProviderHistory(ctx, request)
-			if err == nil && (result.Snapshot.Thread.ID != id || len(result.WorkspaceSession.Tabs) != 1) {
+			if err == nil && (result.Snapshot.Thread.ID != id || len(result.WorktreeSession.Tabs) != 1) {
 				err = errors.New("concurrent restore changed thread or tab ownership")
 			}
 			races <- err
@@ -352,7 +352,7 @@ done
 	if err != nil {
 		t.Fatal(err)
 	}
-	if repeated.Snapshot.Thread.ID != id || repeated.Snapshot.Thread.Draft != "Retained draft" || len(repeated.Snapshot.Messages) != 3 || len(repeated.WorkspaceSession.Tabs) != 1 {
+	if repeated.Snapshot.Thread.ID != id || repeated.Snapshot.Thread.Draft != "Retained draft" || len(repeated.Snapshot.Messages) != 3 || len(repeated.WorktreeSession.Tabs) != 1 {
 		t.Fatal("repeat import lost the original Chat or draft")
 	}
 	var restoredDocument nativeChatAttachments
@@ -383,8 +383,8 @@ done
 		t.Fatalf("the running Chat App Server had no unambiguous resource owner: %+v", roots)
 	}
 	for _, owner := range roots {
-		if owner.workspace != input.WorkspaceID {
-			t.Fatalf("the Chat App Server was attributed to %q, want %q", owner.workspace, input.WorkspaceID)
+		if owner.worktree != input.WorktreeID {
+			t.Fatalf("the Chat App Server was attributed to %q, want %q", owner.worktree, input.WorktreeID)
 		}
 	}
 	if err := os.WriteFile(filepath.Join(root, "finish-turn"), nil, 0600); err != nil {
@@ -468,7 +468,7 @@ done
 	// Chats created in Hearth predate the import ledger. A stale client that
 	// still submits their history key must reopen that Chat without copying it.
 	ordinary, err := service.CreateTab(c.ChatTabCreateInput{
-		WorkspaceID: input.WorkspaceID, TabID: "ordinary-tab", TargetGroupID: input.TargetGroupID, OpenMode: "pinned",
+		WorktreeID: input.WorktreeID, TabID: "ordinary-tab", TargetGroupID: input.TargetGroupID, OpenMode: "pinned",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -485,7 +485,7 @@ done
 	createdInHearth := map[string]any{"id": "native-chat", "cwd": cwd, "createdAt": ts, "updatedAt": ts}
 	unowned := map[string]any{"id": "native-unowned", "cwd": cwd, "createdAt": ts, "updatedAt": ts}
 	write("list.json", map[string]any{"data": []any{row, createdInHearth, unowned, foreign}})
-	list, err = service.listProviderHistory(ctx, input.WorkspaceID)
+	list, err = service.listProviderHistory(ctx, input.WorktreeID)
 	if err != nil || len(list.Failures) != 0 || len(list.Sessions) != 3 {
 		t.Fatalf("history discovery: %+v, %v", list, err)
 	}
@@ -502,7 +502,7 @@ done
 	write("thread.json", map[string]any{"thread": map[string]any{"id": "native-chat", "cwd": cwd, "turns": []any{}}})
 	input.SessionKey, input.TabID = (historyKey{ID: "native-chat"}).encode(), "stale-import"
 	reopened, err := service.importProviderHistory(ctx, input)
-	if err != nil || reopened.Snapshot.Thread.ID != ordinaryID || len(reopened.WorkspaceSession.Tabs) != 2 {
+	if err != nil || reopened.Snapshot.Thread.ID != ordinaryID || len(reopened.WorktreeSession.Tabs) != 2 {
 		t.Fatalf("stale import did not reuse the original Chat: %+v, %v", reopened, err)
 	}
 
@@ -522,7 +522,7 @@ done
 // ownership uses the transcript path that its existing Chat will resume.
 func TestProviderHistoryOwnersRespectAccountAndResumeCursor(t *testing.T) {
 	db, _ := sqliteFixture(t)
-	seedSQLiteWorkspaces(t, db, "history")
+	seedSQLiteWorktrees(t, db, "history")
 	const account = "a1111111-1111-4111-8111-111111111111"
 	piPath := filepath.Join(t.TempDir(), "session.jsonl")
 	for _, fixture := range []struct {
@@ -605,7 +605,7 @@ for line in sys.stdin:
 		t.Fatal(err)
 	}
 	db, _ := sqliteFixture(t)
-	seedSQLiteWorkspaces(t, db, "ws")
+	seedSQLiteWorktrees(t, db, "ws")
 	seedSQLiteThread(t, db, "ws", "chat", map[string]any{"status": "running", "latestTurn": map[string]string{"turnId": "turn", "state": "running"}, "activeTurnId": "turn"})
 	if err := db.mutateChat("chat", func(thread *c.ChatThread, write *chatWrite) error {
 		write.Messages = append(write.Messages, c.ChatMessage{ID: "user", ThreadID: thread.ID, Role: "user", Status: "pending", Content: "request", CreatedAt: chatNow(), UpdatedAt: chatNow()})
@@ -614,8 +614,8 @@ for line in sys.stdin:
 		t.Fatal(err)
 	}
 	bus, _ := NewRuntimeEventBus("fixture")
-	service := &ChatService{storage: db, events: bus, resources: NewWorkspaceResources()}
-	p := chatProviderTurn{service: service, execution: &chatExecution{logicalTurn: "turn", input: c.ChatSendInput{ThreadID: "chat", MessageID: "user", Content: "request"}}, thread: c.ChatThread{ID: "chat"}, config: c.ProviderInstanceConfig{InstanceID: "pi", Kind: "pi", BinaryPath: fixture}, workspace: root, env: map[string]string{"PATH": os.Getenv("PATH")}, selection: &c.ModelSelection{Model: "provider/model"}, resume: journal, input: []codex.TurnInput{{Type: "text", Text: "request"}}}
+	service := &ChatService{storage: db, events: bus, resources: NewWorktreeResources()}
+	p := chatProviderTurn{service: service, execution: &chatExecution{logicalTurn: "turn", input: c.ChatSendInput{ThreadID: "chat", MessageID: "user", Content: "request"}}, thread: c.ChatThread{ID: "chat"}, config: c.ProviderInstanceConfig{InstanceID: "pi", Kind: "pi", BinaryPath: fixture}, worktree: root, env: map[string]string{"PATH": os.Getenv("PATH")}, selection: &c.ModelSelection{Model: "provider/model"}, resume: journal, input: []codex.TurnInput{{Type: "text", Text: "request"}}}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	p.env["REJECT_PROMPT"] = "1"
@@ -729,10 +729,10 @@ func TestPiComposerForkKeepsSourceTranscript(t *testing.T) {
 		t.Fatal(err)
 	}
 	db, _ := sqliteFixture(t)
-	seedSQLiteWorkspaces(t, db, "fork-ws")
+	seedSQLiteWorktrees(t, db, "fork-ws")
 	seedSQLiteThread(t, db, "fork-ws", "source", nil)
 	bus, _ := NewRuntimeEventBus("fork-test")
-	service := &ChatService{storage: db, events: bus, resources: NewWorkspaceResources(), live: map[string]*chatExecution{}}
+	service := &ChatService{storage: db, events: bus, resources: NewWorktreeResources(), live: map[string]*chatExecution{}}
 	cfg := c.ProviderInstanceConfig{InstanceID: "fixture", Kind: "pi", BinaryPath: binary, LaunchArgs: []string{"--no-extensions", "--no-skills", "--no-prompt-templates", "--extension", extension}}
 	native := chatNativeSession{}
 	native.ResumeCursor = &struct {
@@ -741,7 +741,7 @@ func TestPiComposerForkKeepsSourceTranscript(t *testing.T) {
 	}{"pi", path}
 	outcome := make(chan error, 1)
 	go func() {
-		_, _, err := service.forkPiVersion(ctx, c.ChatThread{ID: "source", WorkspaceID: "fork-ws"}, cfg, cwd, env, native, chatEditBoundary{SessionID: id, NativeID: "entry2"}, "fork-operation")
+		_, _, err := service.forkPiVersion(ctx, c.ChatThread{ID: "source", WorktreeID: "fork-ws"}, cfg, cwd, env, native, chatEditBoundary{SessionID: id, NativeID: "entry2"}, "fork-operation")
 		outcome <- err
 	}()
 	for {
@@ -809,11 +809,11 @@ print(json.dumps({'type':'result','subtype':'success'}),flush=True)
 		t.Fatal(err)
 	}
 	db, _ := sqliteFixture(t)
-	seedSQLiteWorkspaces(t, db, "ws")
+	seedSQLiteWorktrees(t, db, "ws")
 	seedSQLiteThread(t, db, "ws", "child-chat", map[string]any{"status": "running", "latestTurn": map[string]string{"turnId": "turn", "state": "running"}, "activeTurnId": "turn"})
 	bus, _ := NewRuntimeEventBus("fixture")
-	service := &ChatService{storage: db, events: bus, resources: NewWorkspaceResources()}
-	p := chatProviderTurn{command: "fix", service: service, execution: &chatExecution{logicalTurn: "turn", input: c.ChatSendInput{ThreadID: "child-chat", MessageID: "user", Content: "/fix repo", Document: json.RawMessage(`{"nativeCommand":"fix"}`)}}, thread: c.ChatThread{ID: "child-chat", RuntimeMode: "claude-accept-edits"}, nativeID: "child-chat", config: c.ProviderInstanceConfig{Kind: "claude", InstanceID: "claude", BinaryPath: fixture}, workspace: root, env: map[string]string{"PATH": os.Getenv("PATH")}, selection: &c.ModelSelection{Model: "fixture"}, input: []codex.TurnInput{{Type: "text", Text: "/fix repo"}}, resume: "child", priorAssistant: "previous-assistant", claudeFork: &chatEditBoundary{SessionID: "parent", NativeID: "previous-assistant"}}
+	service := &ChatService{storage: db, events: bus, resources: NewWorktreeResources()}
+	p := chatProviderTurn{command: "fix", service: service, execution: &chatExecution{logicalTurn: "turn", input: c.ChatSendInput{ThreadID: "child-chat", MessageID: "user", Content: "/fix repo", Document: json.RawMessage(`{"nativeCommand":"fix"}`)}}, thread: c.ChatThread{ID: "child-chat", RuntimeMode: "claude-accept-edits"}, nativeID: "child-chat", config: c.ProviderInstanceConfig{Kind: "claude", InstanceID: "claude", BinaryPath: fixture}, worktree: root, env: map[string]string{"PATH": os.Getenv("PATH")}, selection: &c.ModelSelection{Model: "fixture"}, input: []codex.TurnInput{{Type: "text", Text: "/fix repo"}}, resume: "child", priorAssistant: "previous-assistant", claudeFork: &chatEditBoundary{SessionID: "parent", NativeID: "previous-assistant"}}
 	p.execution.started = make(chan struct{})
 	p.env["REJECT_PROMPT"] = "1"
 	if err := p.runClaude(t.Context()); err == nil {
@@ -873,16 +873,16 @@ for line in sys.stdin:
 		t.Fatal(err)
 	}
 	claudeDir := filepath.Join(root, "claude")
-	if err := os.MkdirAll(filepath.Join(claudeDir, "projects", "workspace"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(claudeDir, "projects", "worktree"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(claudeDir, "projects", "workspace", "session.jsonl"), []byte("{}\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(claudeDir, "projects", "worktree", "session.jsonl"), []byte("{}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	db, _ := sqliteFixture(t)
-	seedSQLiteWorkspaces(t, db, "ws")
+	seedSQLiteWorktrees(t, db, "ws")
 	bus, _ := NewRuntimeEventBus("fixture")
-	service := &ChatService{storage: db, events: bus, resources: NewWorkspaceResources()}
+	service := &ChatService{storage: db, events: bus, resources: NewWorktreeResources()}
 	t.Cleanup(service.providerProcesses.closeAll)
 	seedSQLiteThread(t, db, "ws", "chat", map[string]any{"status": "idle"})
 	turn := func(id, resume, model, command string) {
@@ -894,7 +894,7 @@ for line in sys.stdin:
 			t.Fatal(err)
 		}
 		env := map[string]string{"PATH": os.Getenv("PATH"), "CLAUDE_CONFIG_DIR": claudeDir, "LAUNCHES": launches, "MODELS": models, "COMMANDS": commands}
-		p := chatProviderTurn{command: command, service: service, execution: &chatExecution{logicalTurn: id, input: c.ChatSendInput{ThreadID: "chat", MessageID: "user-" + id, Content: "hello"}}, thread: c.ChatThread{ID: "chat", RuntimeMode: "claude-default"}, nativeID: "chat", config: c.ProviderInstanceConfig{Kind: "claude", InstanceID: "claude", BinaryPath: fixture}, workspace: root, env: env, selection: &c.ModelSelection{Model: model}, input: []codex.TurnInput{{Type: "text", Text: "hello"}}, resume: resume, replies: map[string]chatProviderReply{}, requestIDs: map[string]string{}}
+		p := chatProviderTurn{command: command, service: service, execution: &chatExecution{logicalTurn: id, input: c.ChatSendInput{ThreadID: "chat", MessageID: "user-" + id, Content: "hello"}}, thread: c.ChatThread{ID: "chat", RuntimeMode: "claude-default"}, nativeID: "chat", config: c.ProviderInstanceConfig{Kind: "claude", InstanceID: "claude", BinaryPath: fixture}, worktree: root, env: env, selection: &c.ModelSelection{Model: model}, input: []codex.TurnInput{{Type: "text", Text: "hello"}}, resume: resume, replies: map[string]chatProviderReply{}, requestIDs: map[string]string{}}
 		if err := p.runClaude(t.Context()); err != nil && !errors.Is(err, errChatTurnComplete) {
 			t.Fatal(err)
 		}

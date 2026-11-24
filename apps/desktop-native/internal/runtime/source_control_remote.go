@@ -274,27 +274,27 @@ func mutateSourceRemote(ctx context.Context, root string, in c.SourceControlRequ
 
 func (s *SourceControlService) HandleHost(ctx context.Context, req c.Request, relay func(context.Context, string) (*RemoteRPCClient, error)) (any, error) {
 	var in c.SourceControlRequest
-	if json.Unmarshal(req.Params, &in) != nil || in.WorkspaceID == "" {
+	if json.Unmarshal(req.Params, &in) != nil || in.WorktreeID == "" {
 		return nil, errors.New("Invalid Git request")
 	}
-	binding, err := s.files.storage.ResolveWorkspaceBinding(in.WorkspaceID)
+	binding, err := s.files.storage.ResolveWorktreeBinding(in.WorktreeID)
 	if err != nil {
 		return nil, err
 	}
 	if binding == nil {
-		return nil, sshPromptError("WORKSPACE_NOT_AVAILABLE", "This Workspace has no execution host")
+		return nil, sshPromptError("WORKTREE_NOT_AVAILABLE", "This Worktree has no execution host")
 	}
 	if len(req.Host) > 0 {
 		var requested c.ExecutionHost
 		if json.Unmarshal(req.Host, &requested) != nil || executionHostKey(requested) != executionHostKey(binding.Host) {
-			return nil, sshPromptError("WORKSPACE_HOST_MISMATCH", "The requested host differs from the Workspace owner")
+			return nil, sshPromptError("WORKTREE_HOST_MISMATCH", "The requested host differs from the Worktree owner")
 		}
 	}
 	if binding.Host.Kind != "ssh" {
 		return s.Handle(ctx, req)
 	}
 	if binding.Host.ConnectionProfileID == nil {
-		return nil, errors.New("SSH Workspace has no connection")
+		return nil, errors.New("SSH Worktree has no connection")
 	}
 	profile := *binding.Host.ConnectionProfileID
 	client, err := relay(ctx, profile)
@@ -309,12 +309,12 @@ func (s *SourceControlService) HandleHost(ctx context.Context, req c.Request, re
 	if err != nil {
 		return nil, err
 	}
-	current, err := s.files.storage.ResolveWorkspaceBinding(in.WorkspaceID)
+	current, err := s.files.storage.ResolveWorktreeBinding(in.WorktreeID)
 	if err != nil || current == nil || executionHostKey(current.Host) != executionHostKey(binding.Host) {
-		return nil, sshPromptError("WORKSPACE_HOST_MISMATCH", "The Workspace host changed during the Git operation")
+		return nil, sshPromptError("WORKTREE_HOST_MISMATCH", "The Worktree host changed during the Git operation")
 	}
 	if mutation, ok := result.(*c.SourceControlMutation); ok && !mutation.StatusUnavailable {
-		_ = s.files.storage.recordSourceWorkspaceRevision(ctx, in.WorkspaceID, mutation.Status)
+		_ = s.files.storage.recordSourceWorktreeRevision(ctx, in.WorktreeID, mutation.Status)
 	}
 	return result, nil
 }

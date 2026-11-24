@@ -111,7 +111,7 @@ func TestSSHConfigParsingPreservesIdentityAndTrustBoundaries(t *testing.T) {
 }
 
 // Reimport must update the same connection identity while retaining omitted
-// options; existing workspace bindings may still point at that identity.
+// options; existing worktree bindings may still point at that identity.
 func TestSSHImportPreservesExistingProfileAndExplicitSelection(t *testing.T) {
 	storage, _ := sqliteFixture(t)
 	manager := NewSSHTargetManager(storage)
@@ -361,7 +361,7 @@ func TestSSHNegativeIncludeExcludesWholeConfigDestination(t *testing.T) {
 }
 
 // The full Include-to-SQLite path must select the intended ASCII/Unicode
-// destination set, and reimport must preserve the identities used by workspaces.
+// destination set, and reimport must preserve the identities used by worktrees.
 func TestSSHNativeGlobDiscoveryImportsSelectedUnicodeProfiles(t *testing.T) {
 	storage, _ := sqliteFixture(t)
 	manager := NewSSHTargetManager(storage)

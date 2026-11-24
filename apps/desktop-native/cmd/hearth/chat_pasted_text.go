@@ -121,17 +121,17 @@ func (d *desktop) composerPasteCard(ctx *n.Context, view *chatView, paste compos
 		})
 		if editable && (open.Clicked() || open.Focused() && (open.Shortcut(0, n.KeyEnter) || open.Shortcut(0, n.KeySpace))) {
 			thread := view.snapshot.Thread
-			d.changeWorkspaceSession(thread.WorkspaceID, func(s *c.WorkspaceSession) (*c.WorkspaceSession, error) {
+			d.changeWorktreeSession(thread.WorktreeID, func(s *c.WorktreeSession) (*c.WorktreeSession, error) {
 				for _, tab := range s.Tabs {
 					if p, ok := tab.(*c.PastedTextTab); ok && p.ThreadID == thread.ID && p.PasteID == paste.ID {
 						if !slices.Contains(s.Sidebar.TabIDs, p.ID) {
-							return core.MoveWorkspaceTab(s, p.ID, core.WorkspaceTabMoveTarget{Kind: "sidebar"})
+							return core.MoveWorktreeTab(s, p.ID, core.WorktreeTabMoveTarget{Kind: "sidebar"})
 						}
-						return core.ActivateWorkspaceTab(s, p.ID)
+						return core.ActivateWorktreeTab(s, p.ID)
 					}
 				}
-				tab := &c.PastedTextTab{WorkspaceTabBase: c.WorkspaceTabBase{ID: uuid.NewString(), Kind: "pasted-text", Title: label + ".txt", Status: "ready", CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)}, WorkspaceID: thread.WorkspaceID, ThreadID: thread.ID, PasteID: paste.ID}
-				return core.InsertWorkspaceSidebarTab(s, tab)
+				tab := &c.PastedTextTab{WorktreeTabBase: c.WorktreeTabBase{ID: uuid.NewString(), Kind: "pasted-text", Title: label + ".txt", Status: "ready", CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)}, WorktreeID: thread.WorktreeID, ThreadID: thread.ID, PasteID: paste.ID}
+				return core.InsertWorktreeSidebarTab(s, tab)
 			})
 		}
 		if editable {
@@ -143,7 +143,7 @@ func (d *desktop) composerPasteCard(ctx *n.Context, view *chatView, paste compos
 func (d *desktop) pastedTextEditor(ctx *n.Context, tab *c.PastedTextTab) {
 	view := d.chat.views[tab.ThreadID]
 	if view == nil {
-		view = &chatView{workspaceID: tab.WorkspaceID}
+		view = &chatView{worktreeID: tab.WorktreeID}
 		d.chat.views[tab.ThreadID] = view
 		d.loadChat(tab.ThreadID, view)
 	}
@@ -157,7 +157,7 @@ func (d *desktop) pastedTextEditor(ctx *n.Context, tab *c.PastedTextTab) {
 		}
 		return
 	}
-	if view.draft == nil || view.snapshot.Thread.WorkspaceID != tab.WorkspaceID {
+	if view.draft == nil || view.snapshot.Thread.WorktreeID != tab.WorktreeID {
 		n.Text(ctx, d.tr.ChatResponseUnavailable())
 		return
 	}
@@ -184,7 +184,7 @@ func (d *desktop) pastedTextEditor(ctx *n.Context, tab *c.PastedTextTab) {
 	state.code.Font = n.Font{Family: d.theme.CodeFont, Size: d.theme.CodeFontSize}
 	state.code.Theme = d.fileEditorTheme()
 	state.code.Label = tab.Title
-	state.code.ReadOnly = view.sending || view.movingWorkspace
+	state.code.ReadOnly = view.sending || view.movingWorktree
 	root.Children(func() {
 		n.Text(ctx, view.snapshot.Thread.Title+"  ›  "+tab.Title).FillWidth().SingleLine().Padding(6, 12).TextColor(d.theme.Tokens.Color("muted-foreground"))
 		input := editor.View(ctx.Key("source"), state.code).Fill().MinHeight(0)

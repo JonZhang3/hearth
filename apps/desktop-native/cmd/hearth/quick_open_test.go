@@ -12,7 +12,7 @@ import (
 
 // Global search must never present or open files from a superseded query,
 // must report a failed search instead of an empty result, and must not search
-// without an available owning Workspace.
+// without an available owning Worktree.
 func TestQuickOpenFileSearchKeepsOnlyTheCurrentQuery(t *testing.T) {
 	d := &desktop{}
 	s := &d.quickOpen
@@ -20,8 +20,8 @@ func TestQuickOpenFileSearchKeepsOnlyTheCurrentQuery(t *testing.T) {
 	calls := make(chan string, 4)
 	deliveries := make(chan func(), 4)
 	failing := false
-	s.search = func(_ context.Context, workspace, query string) (c.FileSearchResult, error) {
-		calls <- workspace + "/" + query
+	s.search = func(_ context.Context, worktree, query string) (c.FileSearchResult, error) {
+		calls <- worktree + "/" + query
 		if failing {
 			return c.FileSearchResult{}, errors.New("search failed")
 		}
@@ -72,7 +72,7 @@ func TestQuickOpenFileSearchKeepsOnlyTheCurrentQuery(t *testing.T) {
 	}
 	d.requestQuickOpenFiles("", "readme")
 	if s.loading || s.failed {
-		t.Fatal("searched without an available Workspace")
+		t.Fatal("searched without an available Worktree")
 	}
 	d.requestQuickOpenFiles("ws", strings.Repeat("x", 257))
 	if !s.failed || s.loading {

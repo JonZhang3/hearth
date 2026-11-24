@@ -15,8 +15,8 @@ import (
 	"github.com/JonZhang3/hearth/internal/core"
 )
 
-// composerSkills resolves discovery against a local workspace and its selected
-// Provider. Settings never calls this workspace-scoped path.
+// composerSkills resolves discovery against a local worktree and its selected
+// Provider. Settings never calls this worktree-scoped path.
 func (s *SkillCatalog) composerSkills(parent context.Context, cfg c.ProviderInstanceConfig, cwd string, env map[string]string) ([]discoveredSkill, error) {
 	ctx, cancel := context.WithTimeout(parent, 20*time.Second)
 	defer cancel()
@@ -40,20 +40,20 @@ func (s *SkillCatalog) composerSkills(parent context.Context, cfg c.ProviderInst
 }
 
 func (s *SkillCatalog) composerResources(ctx context.Context, request c.Request, accounts *ProviderAccountExecutions) ([]c.ChatResource, error) {
-	var input struct{ WorkspaceID, ProviderInstanceID, ThreadID string }
-	if json.Unmarshal(request.Params, &input) != nil || input.WorkspaceID == "" || input.ProviderInstanceID == "" {
-		return nil, skillError("INVALID_REQUEST", "Workspace and Provider are required.")
+	var input struct{ WorktreeID, ProviderInstanceID, ThreadID string }
+	if json.Unmarshal(request.Params, &input) != nil || input.WorktreeID == "" || input.ProviderInstanceID == "" {
+		return nil, skillError("INVALID_REQUEST", "Worktree and Provider are required.")
 	}
-	workspace, err := s.storage.GetWorkspace(input.WorkspaceID)
+	worktree, err := s.storage.GetWorktree(input.WorktreeID)
 	if err != nil {
 		return nil, err
 	}
-	binding, err := s.storage.ResolveWorkspaceBinding(input.WorkspaceID)
+	binding, err := s.storage.ResolveWorktreeBinding(input.WorktreeID)
 	if err != nil {
 		return nil, err
 	}
 	resources := []c.ChatResource{}
-	if workspace == nil || binding == nil || binding.Host.Kind != "local" || workspace.Availability != "available" {
+	if worktree == nil || binding == nil || binding.Host.Kind != "local" || worktree.Availability != "available" {
 		return resources, nil
 	}
 	configs, err := s.storage.ListProviders()
@@ -71,7 +71,7 @@ func (s *SkillCatalog) composerResources(ctx context.Context, request c.Request,
 		if err != nil {
 			return nil, err
 		}
-		if snap.Thread.WorkspaceID != workspace.ID || snap.Thread.ProviderInstanceID == nil || *snap.Thread.ProviderInstanceID != cfg.InstanceID {
+		if snap.Thread.WorktreeID != worktree.ID || snap.Thread.ProviderInstanceID == nil || *snap.Thread.ProviderInstanceID != cfg.InstanceID {
 			return nil, errors.New("Composer resource owner changed")
 		}
 		if len(snap.Thread.ProviderAccountID) > 0 {
@@ -90,11 +90,11 @@ func (s *SkillCatalog) composerResources(ctx context.Context, request c.Request,
 		}
 		cfg, overrides = owned.Config, owned.EnvironmentOverrides
 	}
-	env, err := BuildProviderEnvironment(cfg, s.environment(), overrides, s.home, workspace.Path)
+	env, err := BuildProviderEnvironment(cfg, s.environment(), overrides, s.home, worktree.Path)
 	if err != nil {
 		return nil, err
 	}
-	return s.composerResourcesFor(ctx, cfg, workspace.Path, env, nil)
+	return s.composerResourcesFor(ctx, cfg, worktree.Path, env, nil)
 }
 
 type composerSkillSource struct{ template, path string }
@@ -187,11 +187,11 @@ func (s *SkillCatalog) nativeComposerResources(parent context.Context, cfg c.Pro
 		}
 		return resources, nil
 	}
-	call, closeWorkspace, err := openCodeWorkspace(ctx, cfg, cwd, env)
+	call, closeWorktree, err := openCodeWorktree(ctx, cfg, cwd, env)
 	if err != nil {
 		return nil, err
 	}
-	defer closeWorkspace()
+	defer closeWorktree()
 	var catalog []struct {
 		Name, Description, Source, Template string
 		Hints                               []string
@@ -396,7 +396,7 @@ func (s *SkillCatalog) expandComposerSkills(ctx context.Context, cfg c.ProviderI
 				return "", skillError("SKILL_NOT_MANAGEABLE", "This Skill is disabled. Enable it in Settings → Skills or remove it from your message.")
 			}
 			if !selected && slices.Contains(selectedSkills, name) {
-				return "", skillError("SKILL_NOT_MANAGEABLE", "The selected Skill is unavailable in this Workspace or Provider.")
+				return "", skillError("SKILL_NOT_MANAGEABLE", "The selected Skill is unavailable in this Worktree or Provider.")
 			}
 		}
 		if len(bodies) > 0 {

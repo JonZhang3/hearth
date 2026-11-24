@@ -146,13 +146,13 @@ func (s *ChatService) checkChatSessionAccess(ctx context.Context, id string, ret
 		result.Status = "unknown"
 		return result, nil
 	}
-	binding, err := s.storage.ResolveWorkspaceBinding(thread.WorkspaceID)
+	binding, err := s.storage.ResolveWorktreeBinding(thread.WorktreeID)
 	if err != nil || binding == nil || binding.Host.Kind != "local" {
 		result.Status = "unknown"
 		return result, err
 	}
-	workspace, err := s.storage.GetWorkspace(thread.WorkspaceID)
-	if err != nil || workspace == nil || workspace.Path != native.CWD || workspace.Availability != "available" {
+	worktree, err := s.storage.GetWorktree(thread.WorktreeID)
+	if err != nil || worktree == nil || worktree.Path != native.CWD || worktree.Availability != "available" {
 		result.Status = "unknown"
 		return result, err
 	}
@@ -211,7 +211,7 @@ func (s *ChatService) checkChatSessionAccess(ctx context.Context, id string, ret
 		// Only an explicit retry starts a temporary server. No prompt is sent.
 		probe, cancel := context.WithTimeout(ctx, 20*time.Second)
 		defer cancel()
-		call, closeServer, err := openCodeWorkspace(probe, *config, native.CWD, env)
+		call, closeServer, err := openCodeWorktree(probe, *config, native.CWD, env)
 		if err != nil {
 			return result, err
 		}
@@ -276,7 +276,7 @@ func providerSessionAccess(parent context.Context, session chatNativeSession, co
 		if config.ServerURL == nil {
 			return "unknown"
 		}
-		call, closeClient, err := openCodeWorkspace(ctx, config, session.CWD, env)
+		call, closeClient, err := openCodeWorktree(ctx, config, session.CWD, env)
 		if err != nil {
 			return "unknown"
 		}
@@ -288,7 +288,7 @@ func providerSessionAccess(parent context.Context, session chatNativeSession, co
 }
 
 // A newly launched local server has its own status map. Verify it can read
-// the exact persisted session in this workspace before interpreting an idle status.
+// the exact persisted session in this worktree before interpreting an idle status.
 func openCodeWriterAccess(ctx context.Context, call openCodeRequest, id, verifyDirectory string) (string, error) {
 	if verifyDirectory != "" {
 		if id == "" || strings.ContainsAny(id, "/\\?#%") || id == "." || id == ".." {

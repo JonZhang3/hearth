@@ -372,7 +372,7 @@ func (service *ChatService) prewarmProvider(thread c.ChatThread, target *chatLau
 }
 
 // providerLaunchFingerprint captures every input a fresh Provider process
-// reads at launch: its configuration, Workspace, environment, managed MCP
+// reads at launch: its configuration, Worktree, environment, managed MCP
 // servers, and the settings and credential files at paths, so a new sign-in
 // in the Provider's own tools retires a kept process. A process is reused only while
 // all of them are unchanged. Model and permission mode are not inputs; a

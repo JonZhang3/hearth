@@ -11,7 +11,7 @@ import (
 	"slices"
 )
 
-// AttachRemoteProviders uses the same SSH connection owner as Workspace operations.
+// AttachRemoteProviders uses the same SSH connection owner as Worktree operations.
 func (service *ChatService) AttachRemoteProviders(router *RemoteProviderRouter) {
 	service.remoteProviders = router
 }
@@ -22,7 +22,7 @@ func (service *ChatService) chatHostProviders(ctx context.Context, host c.Execut
 		return view, nil, err
 	}
 	if service.remoteProviders == nil {
-		return nil, nil, sshPromptError("REMOTE_EXECUTION_REQUIRED", "The Workspace Provider catalog requires its SSH host.")
+		return nil, nil, sshPromptError("REMOTE_EXECUTION_REQUIRED", "The Worktree Provider catalog requires its SSH host.")
 	}
 	raw, err := json.Marshal(host)
 	if err != nil {
@@ -70,14 +70,14 @@ func (service *ChatService) updateConfiguration(ctx context.Context, input c.Cha
 	if input.ThreadID == "" || input.ProviderInstanceID == "" || input.ModelID == "" || service.registry == nil {
 		return nil, errors.New("Provider, model and Thread are required")
 	}
-	workspace, err := service.storage.chatThreadWorkspace(ctx, input.ThreadID)
+	worktree, err := service.storage.chatThreadWorktree(ctx, input.ThreadID)
 	if err != nil {
 		return nil, err
 	}
-	if workspace == "" {
+	if worktree == "" {
 		return nil, sshPromptError("CHAT_THREAD_NOT_FOUND", "The Chat is unavailable.")
 	}
-	host, err := ResolveWorkspaceHost(service.storage, workspace)
+	host, err := ResolveWorktreeHost(service.storage, worktree)
 	if err != nil {
 		return nil, err
 	}
@@ -86,12 +86,12 @@ func (service *ChatService) updateConfiguration(ctx context.Context, input c.Cha
 		return nil, err
 	}
 	err = service.storage.mutateChat(input.ThreadID, func(thread *c.ChatThread, write *chatWrite) error {
-		binding, err := service.storage.resolveWorkspaceBindingLocked(thread.WorkspaceID)
+		binding, err := service.storage.resolveWorktreeBindingLocked(thread.WorktreeID)
 		if err != nil {
 			return err
 		}
 		if !reflect.DeepEqual(binding.Host, host) {
-			return sshPromptError("REMOTE_EXECUTION_REQUIRED", "This Chat must be configured on its Workspace host.")
+			return sshPromptError("REMOTE_EXECUTION_REQUIRED", "This Chat must be configured on its Worktree host.")
 		}
 		if thread.ArchivedAt != nil {
 			return sshPromptError("CHAT_ARCHIVED", "Restore the Chat before changing its configuration.")

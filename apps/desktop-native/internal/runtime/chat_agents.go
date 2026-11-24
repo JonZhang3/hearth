@@ -21,7 +21,7 @@ func managedAgent(parent string, t c.ChatThread) c.ChatAgent {
 	if status == "idle" && t.LatestTurn != nil && t.LatestTurn.State == "done" {
 		status = "completed"
 	}
-	a := c.ChatAgent{ID: t.ID, Kind: "managed", WorkspaceID: t.WorkspaceID, ParentThreadID: parent, ThreadID: &t.ID, Title: t.Title, Status: status, ProviderInstanceID: t.ProviderInstanceID, ModelID: t.ModelID, DetailMode: "chat-thread", CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt}
+	a := c.ChatAgent{ID: t.ID, Kind: "managed", WorktreeID: t.WorktreeID, ParentThreadID: parent, ThreadID: &t.ID, Title: t.Title, Status: status, ProviderInstanceID: t.ProviderInstanceID, ModelID: t.ModelID, DetailMode: "chat-thread", CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt}
 	if t.ParentThreadID != nil && *t.ParentThreadID != parent {
 		a.ParentAgentID = t.ParentThreadID
 	}
@@ -68,12 +68,12 @@ func (s *SQLiteStorage) chatAgentsLocked(parent string) ([]c.ChatAgent, error) {
 }
 
 type chatAgentRequest struct {
-	SubscriptionID                                                        string
-	Direction, Cursor                                                     string
-	Limit                                                                 int
-	ParentThreadID, ThreadID, AgentID, Title, Prompt, Action, WorkspaceID string
-	ProviderInstanceID, ModelID                                           *string
-	ModelOptions                                                          map[string]any
+	SubscriptionID                                                       string
+	Direction, Cursor                                                    string
+	Limit                                                                int
+	ParentThreadID, ThreadID, AgentID, Title, Prompt, Action, WorktreeID string
+	ProviderInstanceID, ModelID                                          *string
+	ModelOptions                                                         map[string]any
 }
 
 func (s *ChatService) handleAgent(ctx context.Context, req c.Request) (any, error) {
@@ -222,16 +222,16 @@ func (s *ChatService) createAgent(ctx context.Context, parent c.ChatThread, q ch
 	if title == "" || utf8.RuneCountInString(title) > 160 || prompt == "" || core.ChatMessageTooLong(prompt) {
 		return empty, errors.New("An agent requires a title and a task")
 	}
-	workspace := q.WorkspaceID
-	if workspace == "" {
-		workspace = parent.WorkspaceID
+	worktree := q.WorktreeID
+	if worktree == "" {
+		worktree = parent.WorktreeID
 	}
-	b, err := s.storage.ResolveWorkspaceBinding(workspace)
+	b, err := s.storage.ResolveWorktreeBinding(worktree)
 	if err != nil {
 		return empty, err
 	}
 	if b == nil || b.Host.Kind != "local" {
-		return empty, errors.New("Agent requires a local Workspace")
+		return empty, errors.New("Agent requires a local Worktree")
 	}
 	if parent.Status == "running" && len(parent.TurnConfiguration) > 0 {
 		if err := json.Unmarshal(parent.TurnConfiguration, &parent); err != nil {
@@ -275,7 +275,7 @@ func (s *ChatService) createAgent(ctx context.Context, parent c.ChatThread, q ch
 		command = uuid.NewString()
 	}
 	childID := uuid.NewSHA1(uuid.NameSpaceOID, []byte("hearth/agent/"+parent.ID+"/"+command)).String()
-	thread := c.ChatThread{ID: childID, WorkspaceID: workspace, ParentThreadID: &parent.ID, CreatedBy: "agent", ManualTitle: true, Title: title, ProviderInstanceID: provider, ModelID: model, ModelOptions: options, ProviderAccountID: account, RuntimeMode: parent.RuntimeMode, InteractionMode: "default", AutoAcceptPermissions: parent.AutoAcceptPermissions, Status: "idle", CreatedAt: stamp, UpdatedAt: stamp, NextOrdinal: 1, MessageQueue: &c.ChatMessageQueue{Items: []c.ChatQueuedMessage{{CommandID: command, MessageID: uuid.NewString(), Content: prompt, CreatedAt: stamp}}}}
+	thread := c.ChatThread{ID: childID, WorktreeID: worktree, ParentThreadID: &parent.ID, CreatedBy: "agent", ManualTitle: true, Title: title, ProviderInstanceID: provider, ModelID: model, ModelOptions: options, ProviderAccountID: account, RuntimeMode: parent.RuntimeMode, InteractionMode: "default", AutoAcceptPermissions: parent.AutoAcceptPermissions, Status: "idle", CreatedAt: stamp, UpdatedAt: stamp, NextOrdinal: 1, MessageQueue: &c.ChatMessageQueue{Items: []c.ChatQueuedMessage{{CommandID: command, MessageID: uuid.NewString(), Content: prompt, CreatedAt: stamp}}}}
 	raw, err := json.Marshal(thread)
 	if err != nil {
 		return empty, err
@@ -299,7 +299,7 @@ func (s *ChatService) createAgent(ctx context.Context, parent c.ChatThread, q ch
 		if !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		_, err = s.storage.conn.ExecContext(ctx, "INSERT INTO chat_threads(thread_id,workspace_id,snapshot_json,updated_at) VALUES(?,?,?,?)", thread.ID, workspace, string(raw), stamp)
+		_, err = s.storage.conn.ExecContext(ctx, "INSERT INTO chat_threads(thread_id,worktree_id,snapshot_json,updated_at) VALUES(?,?,?,?)", thread.ID, worktree, string(raw), stamp)
 		if err != nil {
 			return err
 		}

@@ -130,7 +130,7 @@ func (d *desktop) runResourceAction() {
 	switch v.kind {
 	case resourceRestart:
 		// Flush current file recovery copies before disconnecting. The normal
-		// workspace draft writer keeps their revision and owner checks intact.
+		// worktree draft writer keeps their revision and owner checks intact.
 		for _, file := range d.explorer.files {
 			d.writeFileDraft(file)
 		}
@@ -180,7 +180,7 @@ func (d *desktop) restartAfterChatDrafts() {
 	// Recheck after asynchronous draft flushes. The restart action keeps new
 	// file and Git writes out until the replacement is ready.
 	if d.runtimeRestartWritesPending() || d.pendingFileDrafts() || d.runtimeRecoveryPending || d.applicationWorkPending() {
-		d.finishResourceAction(errors.New("Workspace operations are still pending"), u.ToastError, "")
+		d.finishResourceAction(errors.New("Worktree operations are still pending"), u.ToastError, "")
 		return
 	}
 	go func() {
@@ -189,7 +189,7 @@ func (d *desktop) restartAfterChatDrafts() {
 			blocked := true
 			mygo.RunOnMain(func() { blocked = d.runtimeRestartWritesPending() || d.pendingFileDrafts() })
 			if blocked {
-				return errors.New("Provider maintenance or workspace writes are still pending")
+				return errors.New("Provider maintenance or worktree writes are still pending")
 			}
 			return nil
 		})
@@ -205,12 +205,12 @@ func (d *desktop) terminateResourceTerminals() {
 	var result c.NativeTerminalBatchResult
 	err := d.client.Request(ctx, "nativeTerminal.terminateAll", struct{}{}, &result)
 	mygo.RunOnMain(func() {
-		byWorkspace := make(map[string][]string)
+		byWorktree := make(map[string][]string)
 		for _, target := range result.ClosedTabs {
-			byWorkspace[target.WorkspaceID] = append(byWorkspace[target.WorkspaceID], target.TabID)
+			byWorktree[target.WorktreeID] = append(byWorktree[target.WorktreeID], target.TabID)
 		}
-		for workspace, retired := range byWorkspace {
-			d.applyTerminalRetirements(workspace, retired)
+		for worktree, retired := range byWorktree {
+			d.applyTerminalRetirements(worktree, retired)
 		}
 		if result.PersistencePending && err == nil {
 			err = errors.New("Terminal retirements could not be persisted")

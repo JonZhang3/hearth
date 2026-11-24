@@ -45,15 +45,15 @@ func (service *ChatService) composerCodexClient(ctx context.Context, thread c.Ch
 	if config == nil || !config.Enabled || config.Kind != "codex" {
 		return notReady()
 	}
-	workspace, err := service.storage.GetWorkspace(thread.WorkspaceID)
+	worktree, err := service.storage.GetWorktree(thread.WorktreeID)
 	if err != nil {
 		return nil, "", err
 	}
-	binding, err := service.storage.ResolveWorkspaceBinding(thread.WorkspaceID)
+	binding, err := service.storage.ResolveWorktreeBinding(thread.WorktreeID)
 	if err != nil {
 		return nil, "", err
 	}
-	if workspace == nil || workspace.Availability != "available" || binding == nil || binding.Host.Kind != "local" {
+	if worktree == nil || worktree.Availability != "available" || binding == nil || binding.Host.Kind != "local" {
 		return notReady()
 	}
 	var cursor string
@@ -63,12 +63,12 @@ func (service *ChatService) composerCodexClient(ctx context.Context, thread c.Ch
 			return nil, "", err
 		}
 		if session == nil || session.ProviderInstanceID != config.InstanceID || session.Provider != "codex" ||
-			!equalChatAccounts(session.ProviderAccountID, thread.ProviderAccountID) || session.CWD != workspace.Path || session.ResumeCursor == nil || session.ResumeCursor.ThreadID == "" {
+			!equalChatAccounts(session.ProviderAccountID, thread.ProviderAccountID) || session.CWD != worktree.Path || session.ResumeCursor == nil || session.ResumeCursor.ThreadID == "" {
 			return notReady()
 		}
 		cursor = session.ResumeCursor.ThreadID
 	}
-	owned, env, _, err := service.chatLaunchEnvironment(thread, *config, workspace.Path)
+	owned, env, _, err := service.chatLaunchEnvironment(thread, *config, worktree.Path)
 	if err != nil {
 		return nil, "", err
 	}
@@ -76,15 +76,15 @@ func (service *ChatService) composerCodexClient(ctx context.Context, thread c.Ch
 
 	launch := mcpLaunch{cleanup: func() {}}
 	if managed {
-		launch, err = service.mcp.prepareLaunch(ctx, *config, workspace.Path, env, nil)
+		launch, err = service.mcp.prepareLaunch(ctx, *config, worktree.Path, env, nil)
 		if err != nil {
 			return nil, "", err
 		}
 	}
 	entries := probeEnvironmentEntries(env)
 	var client *codex.Client
-	err = providers.LaunchProviderProcess(config.BinaryPath, workspace.Path, entries, func(binary string) error {
-		client, err = codex.Start(binary, workspace.Path, entries, launch.codex)
+	err = providers.LaunchProviderProcess(config.BinaryPath, worktree.Path, entries, func(binary string) error {
+		client, err = codex.Start(binary, worktree.Path, entries, launch.codex)
 		return err
 	})
 	if err != nil {
@@ -98,7 +98,7 @@ func (service *ChatService) composerCodexClient(ctx context.Context, thread c.Ch
 		session.Close()
 		return nil, "", err
 	}
-	if err := launch.verifyCodex(ctx, client, workspace.Path); err != nil {
+	if err := launch.verifyCodex(ctx, client, worktree.Path); err != nil {
 		session.Close()
 		return nil, "", err
 	}
@@ -114,7 +114,7 @@ func (service *ChatService) composerCodexClient(ctx context.Context, thread c.Ch
 			session.Close()
 			return notReady()
 		}
-		opened, err := client.OpenThread(ctx, codex.ThreadOptions{CWD: workspace.Path, ResumeID: cursor, RuntimeMode: thread.RuntimeMode, Selection: selection})
+		opened, err := client.OpenThread(ctx, codex.ThreadOptions{CWD: worktree.Path, ResumeID: cursor, RuntimeMode: thread.RuntimeMode, Selection: selection})
 		if err != nil {
 			session.Close()
 			return nil, "", err
@@ -143,7 +143,7 @@ func composerProviderMCPStatus(ctx context.Context, cfg c.ProviderInstanceConfig
 	var rows []server
 	switch cfg.Kind {
 	case "opencode":
-		call, closeClient, err := openCodeWorkspace(ctx, cfg, cwd, env)
+		call, closeClient, err := openCodeWorktree(ctx, cfg, cwd, env)
 		if err != nil {
 			return nil, err
 		}
@@ -203,21 +203,21 @@ func (service *ChatService) composerMCPStatus(ctx context.Context, id string) ([
 		return nil, errors.New("Provider unavailable")
 	}
 	if cfg.Kind != "codex" {
-		workspace, err := service.historyWorkspace(thread.WorkspaceID)
+		worktree, err := service.historyWorktree(thread.WorktreeID)
 		if err != nil {
 			return nil, err
 		}
-		config, env, _, err := service.chatLaunchEnvironment(thread, *cfg, workspace.Path)
+		config, env, _, err := service.chatLaunchEnvironment(thread, *cfg, worktree.Path)
 		if err != nil {
 			return nil, err
 		}
-		launch, err := service.mcp.prepareLaunch(ctx, config, workspace.Path, env, config.LaunchArgs)
+		launch, err := service.mcp.prepareLaunch(ctx, config, worktree.Path, env, config.LaunchArgs)
 		if err != nil {
 			return nil, err
 		}
 		defer launch.cleanup()
 		config.LaunchArgs = launch.arguments
-		return composerProviderMCPStatus(ctx, config, env, workspace.Path)
+		return composerProviderMCPStatus(ctx, config, env, worktree.Path)
 	}
 	service.mu.Lock()
 	execution := service.live[id]
@@ -314,7 +314,7 @@ func (service *ChatService) startComposerCompaction(id string) (*c.ChatThreadSna
 	}
 	thread := snapshot.Thread
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-	execution := &chatExecution{logicalTurn: uuid.NewString(), input: c.ChatSendInput{ThreadID: id}, actionQuestions: true, cancel: cancel, done: make(chan struct{}), workspaceID: thread.WorkspaceID, providerInstanceID: *thread.ProviderInstanceID}
+	execution := &chatExecution{logicalTurn: uuid.NewString(), input: c.ChatSendInput{ThreadID: id}, actionQuestions: true, cancel: cancel, done: make(chan struct{}), worktreeID: thread.WorktreeID, providerInstanceID: *thread.ProviderInstanceID}
 	_ = json.Unmarshal(thread.ProviderAccountID, &execution.providerAccountID)
 	activity := c.ChatActivity{ID: uuid.NewString(), ThreadID: id, Kind: "compaction", EventType: "context.compaction.started", Status: "running", Payload: map[string]any{}, CreatedAt: chatNow(), UpdatedAt: chatNow()}
 	if err := service.storage.mutateChat(id, func(current *c.ChatThread, write *chatWrite) error {
@@ -367,7 +367,7 @@ func (service *ChatService) runComposerCompaction(ctx context.Context, thread c.
 		return errors.New("Chat provider unavailable")
 	}
 	if cfg.Kind != "codex" {
-		workspace, err := service.historyWorkspace(thread.WorkspaceID)
+		worktree, err := service.historyWorktree(thread.WorktreeID)
 		if err != nil {
 			return err
 		}
@@ -375,10 +375,10 @@ func (service *ChatService) runComposerCompaction(ctx context.Context, thread c.
 		if err != nil {
 			return err
 		}
-		if session == nil || session.ResumeCursor == nil || session.ResumeCursor.ThreadID == "" || session.Provider != cfg.Kind || session.ResumeCursor.Provider != cfg.Kind || session.ProviderInstanceID != cfg.InstanceID || session.CWD != workspace.Path || !equalChatAccounts(session.ProviderAccountID, thread.ProviderAccountID) {
+		if session == nil || session.ResumeCursor == nil || session.ResumeCursor.ThreadID == "" || session.Provider != cfg.Kind || session.ResumeCursor.Provider != cfg.Kind || session.ProviderInstanceID != cfg.InstanceID || session.CWD != worktree.Path || !equalChatAccounts(session.ProviderAccountID, thread.ProviderAccountID) {
 			return errors.New("Chat session changed before compaction")
 		}
-		owned, env, home, err := service.chatLaunchEnvironment(thread, *cfg, workspace.Path)
+		owned, env, home, err := service.chatLaunchEnvironment(thread, *cfg, worktree.Path)
 		if err != nil {
 			return err
 		}
@@ -444,7 +444,7 @@ func compactProviderSession(ctx context.Context, cfg c.ProviderInstanceConfig, e
 		if !ok {
 			return errors.New("Invalid OpenCode model")
 		}
-		call, closeClient, err := openCodeWorkspace(ctx, cfg, session.CWD, env)
+		call, closeClient, err := openCodeWorktree(ctx, cfg, session.CWD, env)
 		if err != nil {
 			return err
 		}

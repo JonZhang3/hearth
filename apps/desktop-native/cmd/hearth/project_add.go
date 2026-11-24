@@ -88,10 +88,10 @@ func (d *desktop) projectParent(s *projectAddState) {
 }
 
 // A project submission owns a selection intent before its asynchronous work
-// starts. Earlier Workspace reads must not commit over the new project.
+// starts. Earlier Worktree reads must not commit over the new project.
 func (d *desktop) beginProjectNavigation() func() bool {
-	d.clearDeferredWorkspaceNavigation()
-	return d.beginWorkspaceNavigation()
+	d.clearDeferredWorktreeNavigation()
+	return d.beginWorktreeNavigation()
 }
 
 func (d *desktop) projectNavigationResult(ctx context.Context, current func() bool, data *app.ActivatedProjects) *app.ActivatedProjects {
@@ -101,9 +101,9 @@ func (d *desktop) projectNavigationResult(ctx context.Context, current func() bo
 	return data
 }
 
-func (d *desktop) finishProjectNavigation(current func() bool, data *app.ActivatedProjects, project *c.ProjectWithWorkspaces) {
+func (d *desktop) finishProjectNavigation(current func() bool, data *app.ActivatedProjects, project *c.ProjectWithWorktrees) {
 	if project != nil && d.data != nil {
-		i := slices.IndexFunc(d.data.Projects, func(item c.ProjectWithWorkspaces) bool { return item.Project.ID == project.Project.ID })
+		i := slices.IndexFunc(d.data.Projects, func(item c.ProjectWithWorktrees) bool { return item.Project.ID == project.Project.ID })
 		if i < 0 {
 			d.data.Projects = append(d.data.Projects, *project)
 		} else if current() {
@@ -164,7 +164,7 @@ func (d *desktop) submitProject(s *projectAddState) {
 	d.runCloseWork(func() {
 		defer stop()
 		ctx := context.Background()
-		var project *c.ProjectWithWorkspaces
+		var project *c.ProjectWithWorktrees
 		var data *app.ActivatedProjects
 		var err error
 		if cloning {

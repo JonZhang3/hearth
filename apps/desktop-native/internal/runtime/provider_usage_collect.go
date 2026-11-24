@@ -324,14 +324,14 @@ func readCodexResetCredentials(home string) codexResetCredentials {
 	scoped := accountObject(claims["https://api.openai.com/auth"])
 	user := firstAccountString(accountString(scoped, "chatgpt_user_id"), accountString(claims, "sub"))
 	account := accountString(tokens, "account_id")
-	workspace := firstAccountString(account, accountString(scoped, "chatgpt_account_id"), accountString(claims, "chatgpt_account_id"))
+	worktree := firstAccountString(account, accountString(scoped, "chatgpt_account_id"), accountString(claims, "chatgpt_account_id"))
 	// An opaque credential can replay only while the exact credential is still present.
 	binding := []string{"token", *token}
-	if workspace != nil {
-		binding = append(binding, *workspace)
+	if worktree != nil {
+		binding = append(binding, *worktree)
 	}
-	if user != nil && workspace != nil {
-		binding = []string{"account", *user, *workspace}
+	if user != nil && worktree != nil {
+		binding = []string{"account", *user, *worktree}
 	}
 	raw, _ := json.Marshal(binding)
 	digest := sha256.Sum256(raw)

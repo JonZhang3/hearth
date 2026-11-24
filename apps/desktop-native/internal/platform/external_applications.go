@@ -126,7 +126,7 @@ func externalCommand(command string) string {
 }
 
 // OpenFileWith uses only a freshly discovered allowlisted desktop installation.
-// The caller must resolve the file through its owning Workspace runtime first.
+// The caller must resolve the file through its owning Worktree runtime first.
 func OpenFileWith(ctx context.Context, path, id string) error {
 	applications, err := ListExternalApplications()
 	if err != nil {

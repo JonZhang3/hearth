@@ -4,12 +4,12 @@ import c "github.com/JonZhang3/hearth/internal/contracts"
 
 // CreateApplicationSession creates navigation only, without inventing resources.
 func CreateApplicationSession() *c.ApplicationSession {
-	return &c.ApplicationSession{SchemaVersion: 1, CurrentView: "workspace", StandaloneChatStatus: "placeholder", UpdatedAt: workspaceTime()}
+	return &c.ApplicationSession{SchemaVersion: 1, CurrentView: "worktree", StandaloneChatStatus: "placeholder", UpdatedAt: worktreeTime()}
 }
 
 // RemapGitRemotePreferences preserves comparison/history through remote renames.
 // Aliases are applied once, with the last change for a source ref taking priority.
-func RemapGitRemotePreferences(p c.WorkspaceSourceControlState, changes []c.GitRefChange) c.WorkspaceSourceControlState {
+func RemapGitRemotePreferences(p c.WorktreeSourceControlState, changes []c.GitRefChange) c.WorktreeSourceControlState {
 	aliases := map[string]*string{}
 	for _, change := range changes {
 		aliases[change.From] = change.To

@@ -161,7 +161,7 @@ func (s *SQLiteStorage) reserveChatPlanLocked(target *c.ChatThread, source *chat
 		}
 	}
 	var request c.ChatPlanRequest
-	if owner.ArchivedAt != nil || owner.Status == "running" || owner.WorkspaceID != target.WorkspaceID ||
+	if owner.ArchivedAt != nil || owner.Status == "running" || owner.WorktreeID != target.WorktreeID ||
 		owner.ProviderInstanceID == nil || target.ProviderInstanceID == nil || *owner.ProviderInstanceID != *target.ProviderInstanceID ||
 		!equalChatAccounts(owner.ProviderAccountID, target.ProviderAccountID) || len(owner.PlanExecution) != 0 || json.Unmarshal(owner.PendingPlanRequest, &request) != nil ||
 		request.ID != source.RequestID || request.MessageID != source.MessageID {

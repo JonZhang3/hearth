@@ -125,7 +125,7 @@ func ParseRuntimeEvent(data []byte) (RuntimeEvent, error) {
 		if err := json.Unmarshal(data, &value); err != nil {
 			o.fail("event", err.Error())
 		}
-		if value.ThreadID == "" || value.Thread.ID != value.ThreadID || value.Thread.WorkspaceID != value.WorkspaceID || value.EventID == "" || value.Sequence < 0 {
+		if value.ThreadID == "" || value.Thread.ID != value.ThreadID || value.Thread.WorktreeID != value.WorktreeID || value.EventID == "" || value.Sequence < 0 {
 			o.fail("event", "invalid Chat event ownership")
 		}
 		event.ChatUpdated = &value

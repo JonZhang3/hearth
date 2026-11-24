@@ -155,7 +155,7 @@ func (d *desktop) chatReviewGroup(ctx *n.Context, s *chatMarkdownState, comments
 
 func (d *desktop) chatReviewRow(ctx *n.Context, s *chatMarkdownState, c chatReviewComment) {
 	t := d.theme
-	target, ok := resolveChatPath(c.file, s.workspacePath, false)
+	target, ok := resolveChatPath(c.file, s.worktreePath, false)
 	location := c.file
 	if ok && target.inside {
 		location = target.relative
@@ -192,6 +192,6 @@ func (d *desktop) chatReviewRow(ctx *n.Context, s *chatMarkdownState, c chatRevi
 		n.Scroll(ctx).FillWidth().MaxHeight(240).Children(func() { n.Text(ctx, c.body).Wrap().FillWidth().Selectable() })
 	})
 	if row.Clicked() && ok && target.inside {
-		d.openChatPath(s.workspace, target)
+		d.openChatPath(s.worktree, target)
 	}
 }

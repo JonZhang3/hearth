@@ -55,8 +55,8 @@ func (s *ChatService) manage(ctx context.Context, input c.ChatManageInput, archi
 		if archivedOnly && (thread.ArchivedAt == nil || (len(thread.ArchiveOperation) != 0 && string(thread.ArchiveOperation) != "null")) {
 			return nil, sshPromptError("CHAT_DELETE_NOT_ARCHIVED", "Only settled archived conversations can be deleted.")
 		}
-		if thread.WorkspaceID != "standalone" {
-			if err := AssertLocalWorkspace(s.storage, thread.WorkspaceID); err != nil {
+		if thread.WorktreeID != "standalone" {
+			if err := AssertLocalWorktree(s.storage, thread.WorktreeID); err != nil {
 				return nil, err
 			}
 		}
@@ -82,7 +82,7 @@ func (s *ChatService) manage(ctx context.Context, input c.ChatManageInput, archi
 		_ = json.Unmarshal(thread.Branch, &branch)
 		members := []c.ChatThread{thread}
 		if branch.RootThreadID != "" {
-			all, err := s.storage.ListChatThreads(thread.WorkspaceID)
+			all, err := s.storage.ListChatThreads(thread.WorktreeID)
 			if err != nil {
 				return nil, err
 			}
@@ -106,9 +106,9 @@ func (s *ChatService) manage(ctx context.Context, input c.ChatManageInput, archi
 		for _, member := range members {
 			owners[member.ID] = true
 		}
-		var next *c.WorkspaceSession
+		var next *c.WorktreeSession
 		if archive || input.Action == "remove" {
-			current, err := s.sessions.getWorkspaceLocked(thread.WorkspaceID)
+			current, err := s.sessions.getWorktreeLocked(thread.WorktreeID)
 			if err != nil {
 				return nil, err
 			}
@@ -124,7 +124,7 @@ func (s *ChatService) manage(ctx context.Context, input c.ChatManageInput, archi
 					if next == nil {
 						next = current
 					}
-					next, err = core.RemoveWorkspaceTabFromSession(next, tab.TabIdentity().ID)
+					next, err = core.RemoveWorktreeTabFromSession(next, tab.TabIdentity().ID)
 					if err != nil {
 						return nil, err
 					}
@@ -191,7 +191,7 @@ func (s *ChatService) manage(ctx context.Context, input c.ChatManageInput, archi
 			if next == nil {
 				return nil
 			}
-			return store.writeWorkspaceSessionLocked(ctx, next, next.UpdatedAt)
+			return store.writeWorktreeSessionLocked(ctx, next, next.UpdatedAt)
 		})
 		store.mu.Unlock()
 		if err != nil {
@@ -207,7 +207,7 @@ func (s *ChatService) manage(ctx context.Context, input c.ChatManageInput, archi
 		if next != nil {
 			s.sessions.commitPersistedLocked(next)
 		}
-		return &c.ChatManageResult{Thread: thread, WorkspaceSession: next}, nil
+		return &c.ChatManageResult{Thread: thread, WorktreeSession: next}, nil
 	}()
 	s.mu.Unlock()
 	s.sessions.drainNotifications()
@@ -222,7 +222,7 @@ func (s *ChatService) manage(ctx context.Context, input c.ChatManageInput, archi
 			}
 			s.navigationCompletions.Delete(id)
 			if s.navigationRemove != nil {
-				s.navigationRemove(result.Thread.WorkspaceID, id)
+				s.navigationRemove(result.Thread.WorktreeID, id)
 			}
 		}
 	} else {
@@ -249,9 +249,9 @@ func (s *ChatService) Archived(ctx context.Context) (c.ArchivedChatListResult, e
 	store := s.storage
 	store.mu.Lock()
 	defer store.mu.Unlock()
-	rows, err := store.conn.QueryContext(ctx, `SELECT thread.snapshot_json, COALESCE(p.id,thread.workspace_id), COALESCE(p.name,''),
+	rows, err := store.conn.QueryContext(ctx, `SELECT thread.snapshot_json, COALESCE(p.id,thread.worktree_id), COALESCE(p.name,''),
 		COALESCE(w.branch,w.path,'')
-		FROM chat_threads thread LEFT JOIN workspaces w ON w.id=thread.workspace_id
+		FROM chat_threads thread LEFT JOIN worktrees w ON w.id=thread.worktree_id
 		LEFT JOIN projects p ON p.id=w.project_id
 		LEFT JOIN project_host_bindings b ON b.id=w.binding_id
 		WHERE json_extract(thread.snapshot_json,'$.archivedAt') IS NOT NULL
@@ -265,7 +265,7 @@ func (s *ChatService) Archived(ctx context.Context) (c.ArchivedChatListResult, e
 	for rows.Next() {
 		var item c.ArchivedChat
 		var raw string
-		if err = rows.Scan(&raw, &item.ProjectID, &item.ProjectName, &item.WorkspaceName); err != nil {
+		if err = rows.Scan(&raw, &item.ProjectID, &item.ProjectName, &item.WorktreeName); err != nil {
 			return result, err
 		}
 		if err = json.Unmarshal([]byte(raw), &item.Thread); err != nil {
@@ -306,15 +306,15 @@ type chatArchiveOperation struct {
 }
 
 // The Chat lock serializes execution against provider archive. Do not hold the
-// workspace lock while talking to the provider; the commit reads its latest tabs.
+// worktree lock while talking to the provider; the commit reads its latest tabs.
 func (s *ChatService) syncChatArchive(ctx context.Context, id string, archived bool) error {
 	snapshot, err := s.storage.ReadChatSnapshot(id, 1, nil)
 	if err != nil {
 		return err
 	}
 	thread := snapshot.Thread
-	if thread.WorkspaceID != "standalone" {
-		if err := AssertLocalWorkspace(s.storage, thread.WorkspaceID); err != nil {
+	if thread.WorktreeID != "standalone" {
+		if err := AssertLocalWorktree(s.storage, thread.WorktreeID); err != nil {
 			return err
 		}
 	}
@@ -380,7 +380,7 @@ func (s *ChatService) syncChatArchive(ctx context.Context, id string, archived b
 	if native.Provider == "opencode" {
 		var request openCodeRequest
 		var closeServer func()
-		request, closeServer, err = openCodeWorkspace(call, *cfg, native.CWD, env)
+		request, closeServer, err = openCodeWorktree(call, *cfg, native.CWD, env)
 		if err == nil {
 			defer closeServer()
 			var stamp int64
@@ -453,7 +453,7 @@ func (s *ChatService) nativeSessionEnvironment(native *chatNativeSession) (*c.Pr
 }
 
 // codexThreadRequest runs one thread-scoped app-server request in a short-lived
-// Codex process for the Workspace directory.
+// Codex process for the Worktree directory.
 func codexThreadRequest(ctx context.Context, cfg c.ProviderInstanceConfig, cwd string, env map[string]string, method, threadID string) error {
 	entries := probeEnvironmentEntries(env)
 	return providers.LaunchProviderProcess(cfg.BinaryPath, cwd, entries, func(binary string) error {
@@ -488,7 +488,7 @@ func (s *ChatService) unarchiveProviderSession(ctx context.Context, id string) (
 		if thread.ArchivedAt != nil {
 			return nil, sshPromptError("CHAT_ARCHIVED", "Restore the Chat before changing its Provider session.")
 		}
-		if err := AssertLocalWorkspace(s.storage, thread.WorkspaceID); err != nil {
+		if err := AssertLocalWorktree(s.storage, thread.WorktreeID); err != nil {
 			return nil, err
 		}
 		if s.live[id] != nil || thread.Status == "running" || thread.ActiveTurnID != nil {

@@ -22,7 +22,7 @@ func (service *ChatService) releaseExecution(id string, execution *chatExecution
 	if service.navigationRefresh != nil {
 		_ = service.navigationRefresh(id)
 	}
-	service.resources.SetAgentActivity(execution.workspaceID, id, "idle")
+	service.resources.SetAgentActivity(execution.worktreeID, id, "idle")
 	if !service.closed {
 		execution.mu.Lock()
 		stopped := !execution.stoppedAt.IsZero()
@@ -67,7 +67,7 @@ func (service *ChatService) dispatchQueuedLocked(id string, stopped bool) {
 		case thread.PendingPlanRequest != nil:
 			reason = "plan"
 		default:
-			binding, err := service.storage.resolveWorkspaceBindingLocked(thread.WorkspaceID)
+			binding, err := service.storage.resolveWorktreeBindingLocked(thread.WorktreeID)
 			if err != nil || binding.Host.Kind != "local" {
 				reason = "blocked"
 			}
@@ -123,7 +123,7 @@ func (service *ChatService) dispatchQueuedLocked(id string, stopped bool) {
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	execution := &chatExecution{managedChild: snapshot.Thread.CreatedBy == "agent", cancel: cancel, done: make(chan struct{}), logicalTurn: logical, input: *next, workspaceID: snapshot.Thread.WorkspaceID, providerInstanceID: *snapshot.Thread.ProviderInstanceID, timing: newChatTurnTiming(id)}
+	execution := &chatExecution{managedChild: snapshot.Thread.CreatedBy == "agent", cancel: cancel, done: make(chan struct{}), logicalTurn: logical, input: *next, worktreeID: snapshot.Thread.WorktreeID, providerInstanceID: *snapshot.Thread.ProviderInstanceID, timing: newChatTurnTiming(id)}
 	_ = json.Unmarshal(snapshot.Thread.ProviderAccountID, &execution.providerAccountID)
 	service.live[id] = execution
 	service.navigationCompletions.Delete(id)
@@ -131,7 +131,7 @@ func (service *ChatService) dispatchQueuedLocked(id string, stopped bool) {
 	if service.navigationRefresh != nil {
 		_ = service.navigationRefresh(id)
 	}
-	service.resources.SetAgentActivity(execution.workspaceID, id, "connecting")
+	service.resources.SetAgentActivity(execution.worktreeID, id, "connecting")
 	go service.runTurn(ctx, execution, snapshot.Thread)
 }
 

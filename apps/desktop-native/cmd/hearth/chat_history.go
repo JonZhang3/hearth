@@ -118,10 +118,10 @@ func (d *desktop) loadEarlierChat(view *chatView) {
 	if (before == nil && activity == nil) || history.loading {
 		return
 	}
-	threadID, workspace, generation := view.snapshot.Thread.ID, view.workspaceID, history.generation
+	threadID, worktree, generation := view.snapshot.Thread.ID, view.worktreeID, history.generation
 	history.loading, history.failed = true, false
 	go func() {
-		result, err := d.client.ReadEarlierChat(context.Background(), workspace, threadID, before, activity)
+		result, err := d.client.ReadEarlierChat(context.Background(), worktree, threadID, before, activity)
 		mygo.RunOnMain(func() {
 			if history.generation != generation || d.chat.views[threadID] != view {
 				return

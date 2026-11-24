@@ -12,7 +12,7 @@ import (
 	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
-type nativeTerminalFileKey struct{ workspace, tab string }
+type nativeTerminalFileKey struct{ worktree, tab string }
 
 type nativeTerminalFile struct {
 	path string
@@ -21,11 +21,11 @@ type nativeTerminalFile struct {
 }
 
 // Grants come from an activated terminal link, never a restored FileTab path.
-func (s *NativeTerminalService) grantTerminalLinkFile(workspace, tab, path string) error {
+func (s *NativeTerminalService) grantTerminalLinkFile(worktree, tab, path string) error {
 	if tab == "" || len(tab) > 64 {
 		return errors.New("Invalid Terminal file tab")
 	}
-	key := nativeTerminalFileKey{workspace, tab}
+	key := nativeTerminalFileKey{worktree, tab}
 	prior, exists := s.linkFiles[key]
 	if !exists && len(s.linkFiles) >= 128 {
 		return errors.New("Too many external file tabs")
@@ -48,7 +48,7 @@ func (s *NativeTerminalService) grantTerminalLinkFile(workspace, tab, path strin
 }
 
 func (s *NativeTerminalService) handleTerminalLinkFile(method string, in c.NativeTerminalRequest) (any, error) {
-	key := nativeTerminalFileKey{in.WorkspaceID, in.FileTabID}
+	key := nativeTerminalFileKey{in.WorktreeID, in.FileTabID}
 	s.mu.Lock()
 	grant, ok := s.linkFiles[key]
 	ok = ok && grant.path == in.ExpectedPath
@@ -96,24 +96,24 @@ func (s *NativeTerminalService) handleTerminalLinkFile(method string, in c.Nativ
 }
 
 type chatFileTicket struct {
-	workspace, requested string
-	file                 nativeTerminalFile
-	expires              time.Time
+	worktree, requested string
+	file                nativeTerminalFile
+	expires             time.Time
 }
 
 // HandleExternalChatFile accepts only local desktop requests. Inspection grants no read
 // access; confirmation checks the same file identity before publishing a tab-scoped grant.
 func (s *NativeTerminalService) HandleExternalChatFile(request c.Request) (any, error) {
 	var in c.ExternalChatFileRequest
-	if len(request.Host) != 0 || json.Unmarshal(request.Params, &in) != nil || !filepath.IsAbs(in.Path) || in.WorkspaceID == "" {
+	if len(request.Host) != 0 || json.Unmarshal(request.Params, &in) != nil || !filepath.IsAbs(in.Path) || in.WorktreeID == "" {
 		return nil, errors.New("Invalid external file request")
 	}
-	if err := AssertLocalWorkspace(s.storage, in.WorkspaceID); err != nil {
+	if err := AssertLocalWorktree(s.storage, in.WorktreeID); err != nil {
 		return nil, err
 	}
 	if request.Method == "files.external.cancel" {
 		s.mu.Lock()
-		if ticket, ok := s.chatFileTickets[in.Ticket]; ok && ticket.workspace == in.WorkspaceID && ticket.requested == in.Path {
+		if ticket, ok := s.chatFileTickets[in.Ticket]; ok && ticket.worktree == in.WorktreeID && ticket.requested == in.Path {
 			delete(s.chatFileTickets, in.Ticket)
 		}
 		s.mu.Unlock()
@@ -147,15 +147,15 @@ func (s *NativeTerminalService) HandleExternalChatFile(request c.Request) (any, 
 			s.chatFileTickets = make(map[string]chatFileTicket)
 		}
 		id := uuid.NewString()
-		s.chatFileTickets[id] = chatFileTicket{workspace: in.WorkspaceID, requested: in.Path, file: nativeTerminalFile{path: path, info: info, chat: true}, expires: now.Add(5 * time.Minute)}
+		s.chatFileTickets[id] = chatFileTicket{worktree: in.WorktreeID, requested: in.Path, file: nativeTerminalFile{path: path, info: info, chat: true}, expires: now.Add(5 * time.Minute)}
 		return c.ExternalChatFileCandidate{Path: path, Ticket: id}, nil
 	case "files.external.confirm":
 		entry, ok := s.chatFileTickets[in.Ticket]
 		delete(s.chatFileTickets, in.Ticket)
-		if !ok || entry.workspace != in.WorkspaceID || entry.requested != in.Path || entry.file.path != path || !os.SameFile(entry.file.info, info) || info.Mode() != entry.file.info.Mode() || in.FileTabID == "" || len(in.FileTabID) > 64 {
+		if !ok || entry.worktree != in.WorktreeID || entry.requested != in.Path || entry.file.path != path || !os.SameFile(entry.file.info, info) || info.Mode() != entry.file.info.Mode() || in.FileTabID == "" || len(in.FileTabID) > 64 {
 			return nil, errors.New("External file changed while awaiting authorization")
 		}
-		key := nativeTerminalFileKey{in.WorkspaceID, in.FileTabID}
+		key := nativeTerminalFileKey{in.WorktreeID, in.FileTabID}
 		if prior, exists := s.linkFiles[key]; exists && prior.path != path || !exists && len(s.linkFiles) >= 128 {
 			return nil, errors.New("External file tab unavailable")
 		}

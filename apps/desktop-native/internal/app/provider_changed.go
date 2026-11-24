@@ -11,15 +11,15 @@ import (
 type ProviderEventState struct {
 	Entries             []c.ProviderSettingsEntry
 	ApplicationSettings c.ProviderApplicationSettings
-	WorkspaceEntries    map[string][]c.ProviderSettingsEntry
+	WorktreeEntries     map[string][]c.ProviderSettingsEntry
 	HostRevisions       map[string]uint64
 }
 
 // ApplyProviderChanged preserves the original local/SSH ownership boundary. The
-// returned workspace requests a host reload, including accounts and configs;
+// returned worktree requests a host reload, including accounts and configs;
 // callers must perform that effect even if no cached entries matched the event.
 // Inputs are validated contracts. The result owns its JSON data independently.
-func ApplyProviderChanged(state ProviderEventState, projects []c.ProjectWithWorkspaces, event c.ProviderChangedEvent) (ProviderEventState, *c.Workspace) {
+func ApplyProviderChanged(state ProviderEventState, projects []c.ProjectWithWorktrees, event c.ProviderChangedEvent) (ProviderEventState, *c.Worktree) {
 	result := cloneProviderEventData(state)
 	event = cloneProviderEventData(event)
 	replace := func(entries []c.ProviderSettingsEntry) {
@@ -42,17 +42,17 @@ func ApplyProviderChanged(state ProviderEventState, projects []c.ProjectWithWork
 		result.HostRevisions = map[string]uint64{}
 	}
 	result.HostRevisions[hostID]++
-	var reload *c.Workspace
+	var reload *c.Worktree
 	for _, project := range projects {
-		for _, workspace := range project.Workspaces {
-			if !workspaceBelongsToProviderHost(project, workspace, hostID) {
+		for _, worktree := range project.Worktrees {
+			if !worktreeBelongsToProviderHost(project, worktree, hostID) {
 				continue
 			}
 			if reload == nil {
-				copy := cloneProviderEventData(workspace)
+				copy := cloneProviderEventData(worktree)
 				reload = &copy
 			}
-			if entries, exists := result.WorkspaceEntries[workspace.ID]; exists {
+			if entries, exists := result.WorktreeEntries[worktree.ID]; exists {
 				replace(entries)
 			}
 		}
@@ -60,12 +60,12 @@ func ApplyProviderChanged(state ProviderEventState, projects []c.ProjectWithWork
 	return result, reload
 }
 
-func workspaceBelongsToProviderHost(project c.ProjectWithWorkspaces, workspace c.Workspace, hostID string) bool {
-	if project.HostBindings == nil || workspace.BindingID == nil {
+func worktreeBelongsToProviderHost(project c.ProjectWithWorktrees, worktree c.Worktree, hostID string) bool {
+	if project.HostBindings == nil || worktree.BindingID == nil {
 		return false
 	}
 	for _, binding := range *project.HostBindings {
-		if binding.ID == *workspace.BindingID {
+		if binding.ID == *worktree.BindingID {
 			return binding.Host.Kind == "ssh" && binding.Host.ConnectionProfileID != nil && *binding.Host.ConnectionProfileID == hostID
 		}
 	}

@@ -23,8 +23,8 @@ type ChatRemoteAdoptInput struct {
 func (input ChatRemoteAdoptInput) Valid() error {
 	t := input.Thread
 	switch {
-	case t.ID == "" || t.WorkspaceID == "" || t.WorkspaceID == "standalone":
-		return errors.New("Chat identity and SSH Workspace required")
+	case t.ID == "" || t.WorktreeID == "" || t.WorktreeID == "standalone":
+		return errors.New("Chat identity and SSH Worktree required")
 	case input.Sequence < 0:
 		return errors.New("invalid Chat sequence")
 	case t.MessageCount != 0 || t.LatestTurn != nil || t.ActiveTurnID != nil || t.ConfigurationLocked:
@@ -70,7 +70,7 @@ type ChatAttachmentUploadCommit struct {
 }
 
 // IsRemoteChatExecutionMethod lists the Chat operations that run on the Relay
-// owning an SSH Workspace Chat after it has been adopted there.
+// owning an SSH Worktree Chat after it has been adopted there.
 func IsRemoteChatExecutionMethod(method string) bool {
 	switch method {
 	case ChatRemoteAdoptMethod, "chat.turn.start", "chat.turn.interrupt", "chat.queue.action",

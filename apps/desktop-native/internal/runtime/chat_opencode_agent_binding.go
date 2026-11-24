@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-// OpenCode registers MCP endpoints per workspace, and tools/call does not carry
+// OpenCode registers MCP endpoints per worktree, and tools/call does not carry
 // its source session. Check the server's running tool records before dispatching
 // a privileged action. An ambiguous or previously consumed call has no authority.
 type openCodeAgentBinding struct {

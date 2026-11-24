@@ -31,21 +31,21 @@ func (s *SQLiteStorage) chatMessageLocked(id string) (*c.ChatMessage, error) {
 	return &message, err
 }
 
-// chatThreadWorkspace returns an empty ID when the thread is absent locally.
-func (s *SQLiteStorage) chatThreadWorkspace(ctx context.Context, id string) (string, error) {
+// chatThreadWorktree returns an empty ID when the thread is absent locally.
+func (s *SQLiteStorage) chatThreadWorktree(ctx context.Context, id string) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.chatThreadWorkspaceLocked(ctx, id)
+	return s.chatThreadWorktreeLocked(ctx, id)
 }
 
-// chatThreadWorkspaceLocked returns "" when no Thread has the identity.
-func (s *SQLiteStorage) chatThreadWorkspaceLocked(ctx context.Context, id string) (string, error) {
-	var workspace string
-	err := s.conn.QueryRowContext(ctx, `SELECT workspace_id FROM chat_threads WHERE thread_id=?`, id).Scan(&workspace)
+// chatThreadWorktreeLocked returns "" when no Thread has the identity.
+func (s *SQLiteStorage) chatThreadWorktreeLocked(ctx context.Context, id string) (string, error) {
+	var worktree string
+	err := s.conn.QueryRowContext(ctx, `SELECT worktree_id FROM chat_threads WHERE thread_id=?`, id).Scan(&worktree)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
-	return workspace, err
+	return worktree, err
 }
 
 func (s *SQLiteStorage) chatThreadLocked(id string) (*c.ChatThread, error) {
@@ -111,7 +111,7 @@ func (s *SQLiteStorage) writeChatThreadLocked(thread *c.ChatThread, event string
 	if err != nil {
 		return 0, err
 	}
-	_, err = s.conn.ExecContext(context.Background(), `UPDATE chat_threads SET snapshot_json=?,updated_at=? WHERE thread_id=? AND workspace_id=?`, string(raw), thread.UpdatedAt, thread.ID, thread.WorkspaceID)
+	_, err = s.conn.ExecContext(context.Background(), `UPDATE chat_threads SET snapshot_json=?,updated_at=? WHERE thread_id=? AND worktree_id=?`, string(raw), thread.UpdatedAt, thread.ID, thread.WorktreeID)
 	if err != nil {
 		return 0, err
 	}
@@ -124,24 +124,24 @@ func (s *SQLiteStorage) writeChatThreadLocked(thread *c.ChatThread, event string
 
 // CreateChatWithSession commits both identities together. A failed Tab write
 // cannot leave an orphan conversation or replace an existing resource owner.
-func (s *SQLiteStorage) CreateChatWithSession(thread c.ChatThread, session *c.WorkspaceSession) error {
+func (s *SQLiteStorage) CreateChatWithSession(thread c.ChatThread, session *c.WorktreeSession) error {
 	return s.createChatWithSession(thread, session, nil)
 }
 
-func (s *SQLiteStorage) createChatWithSession(thread c.ChatThread, session *c.WorkspaceSession, preserveHistory func() error) error {
-	if session == nil || session.WorkspaceID != thread.WorkspaceID {
-		return errors.New("Chat and Tab Workspace ownership mismatch")
+func (s *SQLiteStorage) createChatWithSession(thread c.ChatThread, session *c.WorktreeSession, preserveHistory func() error) error {
+	if session == nil || session.WorktreeID != thread.WorktreeID {
+		return errors.New("Chat and Tab Worktree ownership mismatch")
 	}
 	raw, err := json.Marshal(session)
 	if err != nil {
 		return err
 	}
-	if _, err = c.ParseWorkspaceSession(raw); err != nil {
+	if _, err = c.ParseWorktreeSession(raw); err != nil {
 		return err
 	}
-	if !slices.ContainsFunc(session.Tabs, func(tab c.WorkspaceTab) bool {
+	if !slices.ContainsFunc(session.Tabs, func(tab c.WorktreeTab) bool {
 		chat, ok := tab.(*c.ChatTab)
-		return ok && chat.ThreadID == thread.ID && chat.WorkspaceID == thread.WorkspaceID
+		return ok && chat.ThreadID == thread.ID && chat.WorktreeID == thread.WorktreeID
 	}) {
 		return errors.New("Chat Tab binding missing")
 	}
@@ -152,13 +152,13 @@ func (s *SQLiteStorage) createChatWithSession(thread c.ChatThread, session *c.Wo
 		if err != nil {
 			return err
 		}
-		if _, err = s.conn.ExecContext(context.Background(), `INSERT INTO chat_threads(thread_id,workspace_id,snapshot_json,updated_at) VALUES(?,?,?,?)`, thread.ID, thread.WorkspaceID, string(threadRaw), thread.UpdatedAt); err != nil {
+		if _, err = s.conn.ExecContext(context.Background(), `INSERT INTO chat_threads(thread_id,worktree_id,snapshot_json,updated_at) VALUES(?,?,?,?)`, thread.ID, thread.WorktreeID, string(threadRaw), thread.UpdatedAt); err != nil {
 			return err
 		}
 		if _, err = s.writeChatThreadLocked(&thread, "thread.created"); err != nil {
 			return err
 		}
-		if err = s.writeWorkspaceSessionLocked(context.Background(), session, session.UpdatedAt); err != nil {
+		if err = s.writeWorktreeSessionLocked(context.Background(), session, session.UpdatedAt); err != nil {
 			return err
 		}
 		if preserveHistory != nil {
@@ -166,7 +166,7 @@ func (s *SQLiteStorage) createChatWithSession(thread c.ChatThread, session *c.Wo
 				return err
 			}
 		}
-		return s.pruneClosedEmptyChatThreads(session.WorkspaceID)
+		return s.pruneClosedEmptyChatThreads(session.WorktreeID)
 	})
 }
 
@@ -411,10 +411,10 @@ func queryChatPageRows(conn *sql.Conn, query string, args []any, accept func(raw
 	return rows.Err()
 }
 
-func (s *SQLiteStorage) ListChatThreads(workspaceID string) ([]c.ChatThread, error) {
+func (s *SQLiteStorage) ListChatThreads(worktreeID string) ([]c.ChatThread, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	rows, err := s.conn.QueryContext(context.Background(), `SELECT snapshot_json FROM chat_threads WHERE workspace_id=? ORDER BY updated_at DESC,thread_id`, workspaceID)
+	rows, err := s.conn.QueryContext(context.Background(), `SELECT snapshot_json FROM chat_threads WHERE worktree_id=? ORDER BY updated_at DESC,thread_id`, worktreeID)
 	if err != nil {
 		return nil, err
 	}

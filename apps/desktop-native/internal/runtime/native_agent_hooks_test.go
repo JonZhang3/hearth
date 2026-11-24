@@ -443,12 +443,12 @@ func TestNativeAgentHooksPersistHealthyProviderDespiteAnotherProviderFailure(t *
 		t.Fatal("isolated Codex configuration error went unreported")
 	}
 	store, _ := sqliteFixture(t)
-	seedSQLiteWorkspaces(t, store, "workspace")
+	seedSQLiteWorktrees(t, store, "worktree")
 	token, env, err := hooks.register("claude")
 	if err != nil {
 		t.Fatal(err)
 	}
-	key := nativeTerminalKey{workspace: "workspace", tab: "terminal", pane: "pane"}
+	key := nativeTerminalKey{worktree: "worktree", tab: "terminal", pane: "pane"}
 	hooks.setTerminalRecovery(token, &nativeTerminalRecoveryCapture{
 		storage: store, key: key,
 		base: nativeTerminalRecovery{kind: "claude", cwd: root,
@@ -478,12 +478,12 @@ func TestNativeTerminalOpenCodeRoutePersistsTheSelectedSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	store, _ := sqliteFixture(t)
-	seedSQLiteWorkspaces(t, store, "workspace")
+	seedSQLiteWorktrees(t, store, "worktree")
 	token, _, err := hooks.register("opencode")
 	if err != nil {
 		t.Fatal(err)
 	}
-	key := nativeTerminalKey{"workspace", "tab", "pane"}
+	key := nativeTerminalKey{"worktree", "tab", "pane"}
 	hooks.setTerminalRecovery(token, &nativeTerminalRecoveryCapture{
 		storage: store, key: key, base: nativeTerminalRecovery{
 			kind: "opencode", cwd: dir, metadata: nativeTerminalRecoveryMetadata{ProviderInstanceID: "opencode-instance"},
@@ -528,7 +528,7 @@ func TestNativeHookReplayRetainsOwnerWithoutAuthorizingInput(t *testing.T) {
 		return h
 	}
 	h := open()
-	key := nativeTerminalKey{"workspace", "tab", "pane"}
+	key := nativeTerminalKey{"worktree", "tab", "pane"}
 	register := func(h *NativeAgentHooks, key nativeTerminalKey, account string) (string, string) {
 		token, _, err := h.registerPane("claude", key, "instance", &account)
 		if err != nil {

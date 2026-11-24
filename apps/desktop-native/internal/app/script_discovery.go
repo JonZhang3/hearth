@@ -19,7 +19,7 @@ type ScriptDiscoveryDraft struct {
 
 // ScriptDiscovery owns transient edits and selection; scans never save commands.
 type ScriptDiscovery struct {
-	WorkspaceID                               string
+	WorktreeID                                string
 	Result                                    *c.ScriptDiscoverResult
 	Drafts                                    map[string]*ScriptDiscoveryDraft
 	Selected                                  map[string]bool
@@ -28,20 +28,20 @@ type ScriptDiscovery struct {
 	Expanded, Query, Ecosystem, Status, Error string
 	Loading                                   bool
 	generation                                uint64
-	completedWorkspace                        string
+	completedWorktree                         string
 }
 
-func (s *ScriptDiscovery) Begin(workspaceID string) uint64 {
+func (s *ScriptDiscovery) Begin(worktreeID string) uint64 {
 	s.generation++
-	if s.completedWorkspace != workspaceID {
+	if s.completedWorktree != worktreeID {
 		s.Result = nil
 		s.Drafts = map[string]*ScriptDiscoveryDraft{}
 		s.Selected = map[string]bool{}
 		s.selectionOrder = nil
 		s.Expanded = ""
-		s.completedWorkspace = ""
+		s.completedWorktree = ""
 	}
-	s.WorkspaceID = workspaceID
+	s.WorktreeID = worktreeID
 	s.Loading = true
 	s.Error = ""
 	if s.Ecosystem == "" {
@@ -68,7 +68,7 @@ func (s *ScriptDiscovery) Complete(generation uint64, result *c.ScriptDiscoverRe
 		return false
 	}
 	previous := map[string]c.ScriptDiscoveryCandidate{}
-	if s.completedWorkspace == s.WorkspaceID && s.Result != nil {
+	if s.completedWorktree == s.WorktreeID && s.Result != nil {
 		for _, candidate := range s.Result.Candidates {
 			previous[candidate.ID] = candidate
 		}
@@ -94,7 +94,7 @@ func (s *ScriptDiscovery) Complete(generation uint64, result *c.ScriptDiscoverRe
 	}
 	s.selectionOrder = slices.DeleteFunc(s.selectionOrder, func(id string) bool { return !selected[id] })
 	s.Drafts, s.Selected, s.Result = drafts, selected, result
-	s.completedWorkspace = s.WorkspaceID
+	s.completedWorktree = s.WorktreeID
 	if !hasEcosystem {
 		s.Ecosystem = "all"
 	}

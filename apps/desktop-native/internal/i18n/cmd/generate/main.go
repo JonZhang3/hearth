@@ -191,6 +191,31 @@ var chatAttachmentUnavailableCopy = map[string]string{
 	"ja":    "チャットの添付ファイルを読み込めません。添付を削除して、もう一度追加してください。",
 }
 
+// worktreeTerms maps each locale's reference "Workspace" term to Native's
+// "Worktree". Native has no Workspace concept: a Chat runs in a Worktree of its
+// Project. The reference catalogs keep their wording for the legacy desktop.
+var worktreeTerms = map[string]*strings.Replacer{
+	"en":    strings.NewReplacer("Workspace", "Worktree", "workspace", "worktree"),
+	"zh-CN": strings.NewReplacer("Workspace", "Worktree", "workspace", "worktree", "工作区", "工作树"),
+	"zh-TW": strings.NewReplacer("Workspace", "Worktree", "workspace", "worktree", "工作區", "工作樹", "工作区", "工作樹"),
+	"zh-HK": strings.NewReplacer("Workspace", "Worktree", "workspace", "worktree", "工作區", "工作樹", "工作区", "工作樹"),
+	"ja":    strings.NewReplacer("Workspace", "Worktree", "workspace", "worktree", "ワークスペース", "ワークツリー"),
+}
+
+// renameWorkspaceTerms renames keys, message arguments, and visible copy.
+func renameWorkspaceTerms(locale string, messages map[string]string) map[string]string {
+	keys := strings.NewReplacer("Workspace", "Worktree", "workspace", "worktree", "WORKSPACE", "WORKTREE")
+	renamed := make(map[string]string, len(messages))
+	for key, value := range messages {
+		next := keys.Replace(key)
+		if _, exists := renamed[next]; exists {
+			panic("worktree rename collides with an existing key: " + locale + "/" + next)
+		}
+		renamed[next] = worktreeTerms[locale].Replace(value)
+	}
+	return renamed
+}
+
 func main() {
 	source := flag.String("source", "../../../desktop/src/i18n/locales", "Reference catalogs")
 	output := flag.String("out", "catalogs", "Generated catalogs")
@@ -290,6 +315,7 @@ func main() {
 		native["chat.permission.codex.fullDescription"] = permission.fullDescription
 		native["chatComposer.fileLimit"] = chatFileLimitCopy[locale]
 		native["userErrors.attachmentUnavailable"] = chatAttachmentUnavailableCopy[locale]
+		native = renameWorkspaceTerms(locale, native)
 		for key, message := range native {
 			if _, err := i18n.ParseMessage(message); err != nil {
 				panic(fmt.Sprintf("%s/%s: %v", locale, key, err))

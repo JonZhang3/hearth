@@ -82,7 +82,7 @@ func (service *ChatService) prewarmClaude(thread c.ChatThread, target *chatLaunc
 	if err != nil {
 		return
 	}
-	cwd := target.workspace.Path
+	cwd := target.worktree.Path
 	claudeLaunchEnvironment(target.env)
 	var resume, sessionFile string
 	if native := target.native; native != nil && native.ResumeCursor != nil {

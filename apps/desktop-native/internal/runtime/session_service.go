@@ -15,32 +15,32 @@ type RetiredTerminalTabs struct {
 	keys map[string]bool
 }
 
-func (t *RetiredTerminalTabs) Record(workspaceID, tabID string) {
+func (t *RetiredTerminalTabs) Record(worktreeID, tabID string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.keys == nil {
 		t.keys = map[string]bool{}
 	}
-	t.keys[workspaceID+"\x00"+tabID] = true
+	t.keys[worktreeID+"\x00"+tabID] = true
 }
-func (t *RetiredTerminalTabs) Contains(workspaceID, tabID string) bool {
+func (t *RetiredTerminalTabs) Contains(worktreeID, tabID string) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return t.keys[workspaceID+"\x00"+tabID]
+	return t.keys[worktreeID+"\x00"+tabID]
 }
-func (t *RetiredTerminalTabs) ReconcileWorkspace(session *c.WorkspaceSession) (*c.WorkspaceSession, error) {
+func (t *RetiredTerminalTabs) ReconcileWorktree(session *c.WorktreeSession) (*c.WorktreeSession, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.reconcileLocked(session)
 }
-func (t *RetiredTerminalTabs) reconcileLocked(session *c.WorkspaceSession) (*c.WorkspaceSession, error) {
+func (t *RetiredTerminalTabs) reconcileLocked(session *c.WorktreeSession) (*c.WorktreeSession, error) {
 	result := session
 	for _, tab := range session.Tabs {
 		identity := tab.TabIdentity()
-		if identity.Kind != "terminal" || !t.keys[session.WorkspaceID+"\x00"+identity.ID] {
+		if identity.Kind != "terminal" || !t.keys[session.WorktreeID+"\x00"+identity.ID] {
 			continue
 		}
-		next, err := core.RemoveWorkspaceTabFromSession(result, identity.ID)
+		next, err := core.RemoveWorktreeTabFromSession(result, identity.ID)
 		if err != nil {
 			return nil, err
 		}
@@ -54,7 +54,7 @@ func (t *RetiredTerminalTabs) reconcileLocked(session *c.WorkspaceSession) (*c.W
 // ReconcileAndCommit serializes a stale snapshot against retirement. Holding the
 // ownership gate through commit prevents concurrent RPC dispatch from accepting
 // a tab that was retired between normalization and SessionSnapshotStore update.
-func (t *RetiredTerminalTabs) ReconcileAndCommit(session *c.WorkspaceSession, commit func(*c.WorkspaceSession) (*c.WorkspaceSession, error)) (*c.WorkspaceSession, error) {
+func (t *RetiredTerminalTabs) ReconcileAndCommit(session *c.WorktreeSession, commit func(*c.WorktreeSession) (*c.WorktreeSession, error)) (*c.WorktreeSession, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	reconciled, err := t.reconcileLocked(session)
@@ -64,12 +64,12 @@ func (t *RetiredTerminalTabs) ReconcileAndCommit(session *c.WorkspaceSession, co
 	return commit(reconciled)
 }
 
-// PersistWorkspace removes retired tabs from the latest saved workspace under
+// PersistWorktree removes retired tabs from the latest saved worktree under
 // the same gate as renderer snapshot updates.
-func (t *RetiredTerminalTabs) PersistWorkspace(sessions *SessionSnapshotStore, workspace string) error {
+func (t *RetiredTerminalTabs) PersistWorktree(sessions *SessionSnapshotStore, worktree string) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	session, err := sessions.GetWorkspace(workspace)
+	session, err := sessions.GetWorktree(worktree)
 	if err != nil {
 		return err
 	}
@@ -77,22 +77,22 @@ func (t *RetiredTerminalTabs) PersistWorkspace(sessions *SessionSnapshotStore, w
 	if err != nil || reconciled == session {
 		return err
 	}
-	_, err = sessions.UpdateWorkspace(reconciled)
+	_, err = sessions.UpdateWorktree(reconciled)
 	return err
 }
 
-type WorkspaceSessionReconciler interface {
-	ReconcileAndCommit(*c.WorkspaceSession, func(*c.WorkspaceSession) (*c.WorkspaceSession, error)) (*c.WorkspaceSession, error)
+type WorktreeSessionReconciler interface {
+	ReconcileAndCommit(*c.WorktreeSession, func(*c.WorktreeSession) (*c.WorktreeSession, error)) (*c.WorktreeSession, error)
 }
 
 // SessionService preserves the original host order: validate the contract,
 // reconcile retired Terminal resources, then accept the session snapshot.
 type SessionService struct {
 	sessions  *SessionSnapshotStore
-	terminals WorkspaceSessionReconciler
+	terminals WorktreeSessionReconciler
 }
 
-func NewSessionService(sessions *SessionSnapshotStore, terminals WorkspaceSessionReconciler) *SessionService {
+func NewSessionService(sessions *SessionSnapshotStore, terminals WorktreeSessionReconciler) *SessionService {
 	if sessions == nil || terminals == nil {
 		panic("session service requires snapshot and Terminal reconciliation owners")
 	}
@@ -100,24 +100,24 @@ func NewSessionService(sessions *SessionSnapshotStore, terminals WorkspaceSessio
 }
 func (s *SessionService) Handle(request c.Request) (any, error) {
 	switch request.Method {
-	case "workspaceSession.updateFileDraft":
+	case "worktreeSession.updateFileDraft":
 		input, err := c.ParseFileDraftUpdateInput(request.Params)
 		if err != nil {
 			return nil, err
 		}
 		return s.sessions.UpdateFileDraft(input)
-	case "workspaceSession.get":
-		id, err := c.ParseWorkspaceSessionGetInput(request.Params)
+	case "worktreeSession.get":
+		id, err := c.ParseWorktreeSessionGetInput(request.Params)
 		if err != nil {
 			return nil, err
 		}
-		return s.sessions.GetWorkspace(id)
-	case "workspaceSession.update":
-		session, err := c.ParseWorkspaceSessionUpdateInput(request.Params)
+		return s.sessions.GetWorktree(id)
+	case "worktreeSession.update":
+		session, err := c.ParseWorktreeSessionUpdateInput(request.Params)
 		if err != nil {
 			return nil, err
 		}
-		return s.terminals.ReconcileAndCommit(session, s.sessions.UpdateWorkspace)
+		return s.terminals.ReconcileAndCommit(session, s.sessions.UpdateWorktree)
 	case "applicationSession.get":
 		if err := c.ParseEmptySessionInput(request.Params); err != nil {
 			return nil, err
@@ -129,7 +129,7 @@ func (s *SessionService) Handle(request c.Request) (any, error) {
 			return nil, err
 		}
 		return s.sessions.UpdateApplication(session)
-	case "workspaceSession.listDirtyDrafts":
+	case "worktreeSession.listDirtyDrafts":
 		if err := c.ParseEmptySessionInput(request.Params); err != nil {
 			return nil, err
 		}

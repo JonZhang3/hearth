@@ -136,7 +136,7 @@ func (s *SSHAuthenticationController) remove(id string) {
 	s.prompts = result
 }
 
-// SetScope receives the host of the active native window's Workspace and the
+// SetScope receives the host of the active native window's Worktree and the
 // explicit-operation claims. Explicit operations take precedence over selection.
 func (s *SSHAuthenticationController) SetScope(selectedHost string, authenticationHosts map[string]int) {
 	s.selectedHost = selectedHost
@@ -235,28 +235,28 @@ func (s *SSHAuthenticationController) Answer(accepted bool) {
 }
 
 // SSHAuthenticationHost resolves the requesting window before pending selection
-// and the main workspace. Detached-window identity is supplied by the window owner.
-func SSHAuthenticationHost(projects []c.ProjectWithWorkspaces, navigation ProjectNavigationState, presentedWorkspaceID *string) string {
-	workspaceID := presentedWorkspaceID
-	if workspaceID == nil {
-		workspaceID = navigation.SelectingWorkspaceID
+// and the main worktree. Detached-window identity is supplied by the window owner.
+func SSHAuthenticationHost(projects []c.ProjectWithWorktrees, navigation ProjectNavigationState, presentedWorktreeID *string) string {
+	worktreeID := presentedWorktreeID
+	if worktreeID == nil {
+		worktreeID = navigation.SelectingWorktreeID
 	}
-	if workspaceID == nil && navigation.Application != nil && navigation.Application.CurrentView == "workspace" {
-		workspaceID = navigation.Application.CurrentWorkspaceID
+	if worktreeID == nil && navigation.Application != nil && navigation.Application.CurrentView == "worktree" {
+		worktreeID = navigation.Application.CurrentWorktreeID
 	}
-	if workspaceID == nil {
+	if worktreeID == nil {
 		return ""
 	}
 	for _, project := range projects {
-		for _, workspace := range project.Workspaces {
-			if workspace.ID != *workspaceID {
+		for _, worktree := range project.Worktrees {
+			if worktree.ID != *worktreeID {
 				continue
 			}
-			if workspace.BindingID == nil || project.HostBindings == nil {
+			if worktree.BindingID == nil || project.HostBindings == nil {
 				return ""
 			}
 			for _, binding := range *project.HostBindings {
-				if binding.ID == *workspace.BindingID && binding.Host.Kind == "ssh" && binding.Host.ConnectionProfileID != nil {
+				if binding.ID == *worktree.BindingID && binding.Host.Kind == "ssh" && binding.Host.ConnectionProfileID != nil {
 					return *binding.Host.ConnectionProfileID
 				}
 			}

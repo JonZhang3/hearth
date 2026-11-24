@@ -32,7 +32,7 @@ type sourceRefs struct {
 	history                              c.SourceControlHistory
 	historyQuery, historyFrom, historyTo string
 	historyAuthors                       []string
-	historySelection                     *c.WorkspaceSourceControlState
+	historySelection                     *c.WorktreeSourceControlState
 	historyContext                       c.SourceControlHistoryContext
 	historyLoading                       bool
 	historyGeneration                    int
@@ -63,8 +63,8 @@ type sourceRefDialog struct {
 	destructive                                                   bool
 }
 
-func sourceRead[T any](d *desktop, s *sourceWorkspace, method string, in c.SourceControlRequest, done func(T, error)) {
-	in.WorkspaceID = s.id
+func sourceRead[T any](d *desktop, s *sourceWorktree, method string, in c.SourceControlRequest, done func(T, error)) {
+	in.WorktreeID = s.id
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Second)
 		defer cancel()
@@ -74,18 +74,18 @@ func sourceRead[T any](d *desktop, s *sourceWorkspace, method string, in c.Sourc
 	}()
 }
 
-func (d *desktop) sourcePrefs(s *sourceWorkspace, edit func(*c.WorkspaceSourceControlState)) {
-	if d.data.Session == nil || d.data.Session.WorkspaceID != s.id {
+func (d *desktop) sourcePrefs(s *sourceWorktree, edit func(*c.WorktreeSourceControlState)) {
+	if d.data.Session == nil || d.data.Session.WorktreeID != s.id {
 		return
 	}
-	d.changeWorkspaceSession(s.id, func(current *c.WorkspaceSession) (*c.WorkspaceSession, error) {
+	d.changeWorktreeSession(s.id, func(current *c.WorktreeSession) (*c.WorktreeSession, error) {
 		next := *current
 		edit(&next.Sidebar.SourceControl)
 		return &next, nil
 	})
 }
 
-func (d *desktop) sourceSection(ctx *n.Context, s *sourceWorkspace, id, label string, count int, contents func()) {
+func (d *desktop) sourceSection(ctx *n.Context, s *sourceWorktree, id, label string, count int, contents func()) {
 	prefs := d.data.Session.Sidebar.SourceControl
 	collapsed := slices.Contains(prefs.CollapsedSections, id)
 	t := d.theme
@@ -149,7 +149,7 @@ func (d *desktop) sourceSection(ctx *n.Context, s *sourceWorkspace, id, label st
 				n.Text(ctx, countText).FontSize(t.CaptionFontSize()).FontFeatures("tnum").TextColor(t.Tokens.Color("muted-foreground"))
 			})
 			if trigger.Clicked() {
-				d.sourcePrefs(s, func(p *c.WorkspaceSourceControlState) {
+				d.sourcePrefs(s, func(p *c.WorktreeSourceControlState) {
 					p.CollapsedSections = slices.DeleteFunc(slices.Clone(p.CollapsedSections), func(value string) bool { return value == id })
 					if !collapsed {
 						p.CollapsedSections = append(p.CollapsedSections, id)
@@ -202,7 +202,7 @@ func (d *desktop) sourceSection(ctx *n.Context, s *sourceWorkspace, id, label st
 			handle := n.Box(ctx).Key("resize-" + id).Absolute().Top(0).Left(0).Right(0).Height(6).ZIndex(10).Cursor(n.CursorResizeRow).Role(n.RoleSeparator).Label(tr.SourceControlResizeSection(label)).Orientation(n.Horizontal).Focusable()
 			commit := func(height float32) {
 				value := int(max(float32(minimum), min(4096, height)))
-				d.sourcePrefs(s, func(p *c.WorkspaceSourceControlState) {
+				d.sourcePrefs(s, func(p *c.WorktreeSourceControlState) {
 					switch id {
 					case "commits":
 						p.SectionHeights.Commits = &value
@@ -235,7 +235,7 @@ func (d *desktop) sourceSection(ctx *n.Context, s *sourceWorkspace, id, label st
 	})
 }
 
-func (d *desktop) sourceHistoryPreferences(s *sourceWorkspace) *c.WorkspaceSourceControlState {
+func (d *desktop) sourceHistoryPreferences(s *sourceWorktree) *c.WorktreeSourceControlState {
 	r := &s.refs
 	if r.historySelection == nil {
 		value := d.data.Session.Sidebar.SourceControl
@@ -245,7 +245,7 @@ func (d *desktop) sourceHistoryPreferences(s *sourceWorkspace) *c.WorkspaceSourc
 	return r.historySelection
 }
 
-func (d *desktop) refreshSourceHistory(s *sourceWorkspace, appendPage bool) {
+func (d *desktop) refreshSourceHistory(s *sourceWorktree, appendPage bool) {
 	r := &s.refs
 	if appendPage && (r.historyLoading || r.historySearchTimer != nil || r.history.NextCursor == nil) {
 		return
@@ -300,10 +300,10 @@ func (d *desktop) refreshSourceHistory(s *sourceWorkspace, appendPage bool) {
 	})
 }
 
-func (d *desktop) setSourceHistoryFilter(s *sourceWorkspace, filter c.SourceControlHistoryRefFilter) {
+func (d *desktop) setSourceHistoryFilter(s *sourceWorktree, filter c.SourceControlHistoryRefFilter) {
 	p := d.sourceHistoryPreferences(s)
 	p.HistoryRefFilter = filter
-	d.sourcePrefs(s, func(next *c.WorkspaceSourceControlState) { next.HistoryRefFilter = filter })
+	d.sourcePrefs(s, func(next *c.WorktreeSourceControlState) { next.HistoryRefFilter = filter })
 	d.refreshSourceHistory(s, false)
 }
 
@@ -313,7 +313,7 @@ func (d *desktop) setSourceRefDialog(r *sourceRefs, dialog sourceRefDialog) {
 	r.dialog = dialog
 }
 
-func (d *desktop) openSourcePushTo(s *sourceWorkspace) {
+func (d *desktop) openSourcePushTo(s *sourceWorktree) {
 	if s.status.Branch == nil || s.status.Head == nil || len(s.refs.remotes) == 0 {
 		return
 	}
@@ -335,7 +335,7 @@ func (d *desktop) openSourcePushTo(s *sourceWorkspace) {
 	})
 }
 
-func (d *desktop) sourceRefDialog(ctx *n.Context, s *sourceWorkspace) {
+func (d *desktop) sourceRefDialog(ctx *n.Context, s *sourceWorktree) {
 	dialog, t, tr := &s.refs.dialog, d.theme, d.tr
 	creatingBranch := dialog.method == "git.branch" && dialog.request.Action == "create"
 	settingUpstream := dialog.method == "git.branch" && dialog.request.Action == "set-upstream"
@@ -503,7 +503,7 @@ func (d *desktop) sourceRefDialog(ctx *n.Context, s *sourceWorkspace) {
 	})
 }
 
-func (d *desktop) loadSourceBranches(s *sourceWorkspace) {
+func (d *desktop) loadSourceBranches(s *sourceWorktree) {
 	r := &s.refs
 	if !r.loaded["branches"] {
 		r.loaded["branches"] = true
@@ -517,7 +517,7 @@ func (d *desktop) loadSourceBranches(s *sourceWorkspace) {
 	}
 }
 
-func (d *desktop) sourceBranchesPanel(ctx *n.Context, s *sourceWorkspace) {
+func (d *desktop) sourceBranchesPanel(ctx *n.Context, s *sourceWorktree) {
 	r, t, tr := &s.refs, d.theme, d.tr
 	d.loadSourceBranches(s)
 	n.Column(ctx).MinHeight(0).Grow(1).FillWidth().Children(func() {
@@ -651,7 +651,7 @@ func (d *desktop) sourceBranchStatus(ctx *n.Context, branch c.SourceControlBranc
 	}
 }
 
-func (d *desktop) loadSourceComparison(s *sourceWorkspace, target string) {
+func (d *desktop) loadSourceComparison(s *sourceWorktree, target string) {
 	sourceRead(d, s, "git.compare", c.SourceControlRequest{Target: target}, func(value c.SourceControlComparison, err error) {
 		if s.refs.comparisonTarget != target {
 			return
@@ -660,14 +660,14 @@ func (d *desktop) loadSourceComparison(s *sourceWorkspace, target string) {
 			s.failure = d.tr.UserError(err, "sourceControl.notifications.refreshFailed")
 		} else {
 			s.refs.comparison = &value
-			if s.refs.loaded["commits"] && d.data.Session != nil && d.data.Session.WorkspaceID == s.id && d.data.Session.Sidebar.SourceControl.HistoryFollowComparison {
+			if s.refs.loaded["commits"] && d.data.Session != nil && d.data.Session.WorktreeID == s.id && d.data.Session.Sidebar.SourceControl.HistoryFollowComparison {
 				d.refreshSourceHistory(s, false)
 			}
 		}
 	})
 }
 
-func (d *desktop) loadSourceRemotes(s *sourceWorkspace) {
+func (d *desktop) loadSourceRemotes(s *sourceWorktree) {
 	r := &s.refs
 	if !r.loaded["remotes"] {
 		r.loaded["remotes"] = true
@@ -682,7 +682,7 @@ func (d *desktop) loadSourceRemotes(s *sourceWorkspace) {
 	}
 }
 
-func (d *desktop) sourceRemotesPanel(ctx *n.Context, s *sourceWorkspace) {
+func (d *desktop) sourceRemotesPanel(ctx *n.Context, s *sourceWorktree) {
 	r, t, tr := &s.refs, d.theme, d.tr
 	d.loadSourceRemotes(s)
 	d.loadSourceBranches(s)
@@ -784,7 +784,7 @@ func (d *desktop) sourceRemotesPanel(ctx *n.Context, s *sourceWorkspace) {
 	})
 }
 
-func (d *desktop) openSourceTrackingCheckout(s *sourceWorkspace, remote, branch string) {
+func (d *desktop) openSourceTrackingCheckout(s *sourceWorktree, remote, branch string) {
 	tr := d.tr
 	for _, local := range s.refs.branches {
 		if local.Kind == "local" && local.Name == branch && local.Occupied {
@@ -802,11 +802,11 @@ func (d *desktop) openSourceTrackingCheckout(s *sourceWorkspace, remote, branch 
 	})
 }
 
-func (s *sourceWorkspace) branchCreationBlocked() bool {
+func (s *sourceWorktree) branchCreationBlocked() bool {
 	return s.busy || s.statusFailure != "" || s.status == nil || s.status.Head == nil || s.status.Operation != "none"
 }
 
-func (d *desktop) openSourceCreateBranch(s *sourceWorkspace, baseName, startPoint string) {
+func (d *desktop) openSourceCreateBranch(s *sourceWorktree, baseName, startPoint string) {
 	tr := d.tr
 	d.setSourceRefDialog(&s.refs, sourceRefDialog{
 		title: tr.SourceControlCreateBranch(), description: tr.SourceControlCreateBranchDescription(baseName),
@@ -815,12 +815,12 @@ func (d *desktop) openSourceCreateBranch(s *sourceWorkspace, baseName, startPoin
 	})
 }
 
-func (d *desktop) openSourceAddRemote(s *sourceWorkspace) {
+func (d *desktop) openSourceAddRemote(s *sourceWorktree) {
 	tr := d.tr
 	d.setSourceRefDialog(&s.refs, sourceRefDialog{title: tr.SourceControlAddRemote(), description: tr.SourceControlRemoteFormDescription(), label: tr.SourceControlRemoteName(), secondLabel: tr.SourceControlRemoteUrl(), method: "git.remote", request: c.SourceControlRequest{Action: "add", Fetch: true}})
 }
 
-func (d *desktop) sourceHistoryControls(ctx *n.Context, s *sourceWorkspace) {
+func (d *desktop) sourceHistoryControls(ctx *n.Context, s *sourceWorktree) {
 	p, t, tr := d.sourceHistoryPreferences(s), d.theme, d.tr
 	d.sourceHistoryScope(ctx, s)
 	label := tr.SourceControlHistoryFollowComparison()
@@ -828,7 +828,7 @@ func (d *desktop) sourceHistoryControls(ctx *n.Context, s *sourceWorkspace) {
 	if t.Tooltip(ctx, button, label).Clicked() {
 		follow := !p.HistoryFollowComparison
 		p.HistoryFollowComparison = follow
-		d.sourcePrefs(s, func(p *c.WorkspaceSourceControlState) { p.HistoryFollowComparison = follow })
+		d.sourcePrefs(s, func(p *c.WorktreeSourceControlState) { p.HistoryFollowComparison = follow })
 		if s.refs.loaded["commits"] {
 			d.refreshSourceHistory(s, false)
 		}
@@ -843,7 +843,7 @@ func (d *desktop) sourceHistoryControls(ctx *n.Context, s *sourceWorkspace) {
 	switch action {
 	case "tree", "list":
 		p.HistoryViewMode = action
-		d.sourcePrefs(s, func(p *c.WorkspaceSourceControlState) { p.HistoryViewMode = action })
+		d.sourcePrefs(s, func(p *c.WorktreeSourceControlState) { p.HistoryViewMode = action })
 	case "refresh":
 		d.refreshSourceHistory(s, false)
 	}

@@ -10,7 +10,7 @@ import (
 
 // MorphingTabsItem keeps content and visual overrides beside the source item
 // metadata. Persistent editors and terminals belong in PanelOverlay, as in the
-// original workspace layout, rather than in the swapping Content subtree.
+// original worktree layout, rather than in the swapping Content subtree.
 type MorphingTabsItem struct {
 	MorphingTab
 	Icon, Content                   func(*native.Context)
@@ -47,7 +47,7 @@ type morphingPanel struct {
 }
 
 // MorphingTabsView retains render presence and focus requests, while State
-// retains interaction transactions. Keep one view for each workspace rail.
+// retains interaction transactions. Keep one view for each worktree rail.
 type MorphingTabsView struct {
 	State                   *MorphingTabsState
 	focusID, previousActive string
@@ -85,7 +85,7 @@ func observeTabsSize(c *native.Context, e native.Element) {
 }
 
 // MorphingTabs draws the continuous rail/panel surface with keyed native input
-// targets. It neither creates documents nor saves workspace ordering itself.
+// targets. It neither creates documents nor saves worktree ordering itself.
 func (t *Theme) MorphingTabs(c *native.Context, v *MorphingTabsView, o MorphingTabsOptions) native.Element {
 	metadata := make([]MorphingTab, len(o.Items))
 	items := make(map[string]MorphingTabsItem, len(o.Items))
@@ -408,7 +408,7 @@ func (v *MorphingTabsView) reportInsertion(o MorphingTabsOptions, next *Morphing
 }
 
 // Unmount cancels cross-rail ownership and releases a reported insertion slot.
-// The workspace calls it when disposing this view, not when changing active tabs.
+// The worktree calls it when disposing this view, not when changing active tabs.
 func (v *MorphingTabsView) Unmount(onInsertionRect func(*MorphingTabsInsertionRect)) {
 	if v.State != nil {
 		v.State.Cancel()

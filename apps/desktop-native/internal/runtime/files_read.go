@@ -151,7 +151,7 @@ func (f *FileService) WriteConditional(ctx context.Context, id, p, content strin
 			}
 		} else {
 			// A symbolic-link replacement is never a write target, even when it
-			// points at another file inside the authorized Workspace.
+			// points at another file inside the authorized Worktree.
 			latest, statErr := root.Lstat(p)
 			if errors.Is(statErr, os.ErrNotExist) || statErr == nil && !latest.Mode().IsRegular() {
 				return conflictMissing()

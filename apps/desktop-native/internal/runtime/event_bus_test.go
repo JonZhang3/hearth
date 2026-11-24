@@ -55,7 +55,7 @@ func TestRuntimeEventsKeepReentrantPublicationOrder(t *testing.T) {
 	}
 }
 
-// Concurrent Workspace publishers cannot lose an invalidation or assign the same
+// Concurrent Worktree publishers cannot lose an invalidation or assign the same
 // watermark to two events; canceling one wait cannot consume the next update.
 func TestRuntimeEventsConcurrentPublishAndCanceledWait(t *testing.T) {
 	bus, _ := NewRuntimeEventBus("runtime-b")

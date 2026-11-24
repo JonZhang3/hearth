@@ -13,7 +13,7 @@ import (
 
 // Create validates both Git identities before touching the target. Failed Git
 // initialization is retained for recovery; no caller-owned files are removed.
-func (p *ProjectAdder) Create(ctx context.Context, input c.ProjectCreateInput) (*c.ProjectWithWorkspaces, error) {
+func (p *ProjectAdder) Create(ctx context.Context, input c.ProjectCreateInput) (*c.ProjectWithWorktrees, error) {
 	raw, _ := json.Marshal(input)
 	parsed, err := c.ParseProjectCreateInput(raw)
 	if err != nil {

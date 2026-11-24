@@ -84,7 +84,7 @@ func (d *desktop) fileEditorToolbar(ctx *n.Context, tab *c.FileTab, v *fileView)
 		location := tab.RelativePath
 		if tab.ExternalPath != nil {
 			location = *tab.ExternalPath
-		} else if root, ok := d.explorerWorkspace(tab.WorkspaceID); ok {
+		} else if root, ok := d.explorerWorktree(tab.WorktreeID); ok {
 			location = strings.TrimRight(root, "/") + "/" + location
 		}
 		n.Box(ctx).Grow(1).MinWidth(0).Clip().Children(func() {
@@ -134,9 +134,9 @@ func (d *desktop) fileEditorToolbar(ctx *n.Context, tab *c.FileTab, v *fileView)
 	})
 }
 
-func (d *desktop) explorerWorkspace(id string) (string, bool) {
+func (d *desktop) explorerWorktree(id string) (string, bool) {
 	for _, project := range d.data.Projects {
-		for _, w := range project.Workspaces {
+		for _, w := range project.Worktrees {
 			if w.ID == id {
 				return w.Path, true
 			}
@@ -148,14 +148,14 @@ func (d *desktop) explorerWorkspace(id string) (string, bool) {
 func (d *desktop) setMarkdownMode(tab *c.FileTab, v *fileView, mode string) {
 	id := tab.ID
 	v.markdown.editingMode = true
-	d.reconcileWorkspaceSession(tab.WorkspaceID, func(latest *c.WorkspaceSession) *c.WorkspaceSession {
+	d.reconcileWorktreeSession(tab.WorktreeID, func(latest *c.WorktreeSession) *c.WorktreeSession {
 		if latest == nil {
 			return nil
 		}
 		for i, item := range latest.Tabs {
 			if file, ok := item.(*c.FileTab); ok && file.ID == id && hasFilePreview(file.RelativePath) {
 				next := *latest
-				next.Tabs = append([]c.WorkspaceTab(nil), latest.Tabs...)
+				next.Tabs = append([]c.WorktreeTab(nil), latest.Tabs...)
 				copy := *file
 				copy.ViewMode = mode
 				next.Tabs[i] = &copy
@@ -443,11 +443,11 @@ func (d *desktop) markdownFigure(ctx *n.Context, m *fileMarkdownState, key markd
 func markdownRelative(filename, dest string) (string, error) {
 	parsed, err := url.Parse(dest)
 	if err != nil || parsed.IsAbs() || parsed.Host != "" || parsed.Path == "" || strings.ContainsAny(parsed.Path, "\\\x00") {
-		return "", fmt.Errorf("invalid workspace link")
+		return "", fmt.Errorf("invalid worktree link")
 	}
 	target := path.Clean(path.Join(path.Dir(filename), strings.TrimLeft(parsed.Path, "/")))
 	if target == "." || !c.ValidFileRelativePath(target) {
-		return "", fmt.Errorf("invalid workspace link")
+		return "", fmt.Errorf("invalid worktree link")
 	}
 	return target, nil
 }
@@ -468,7 +468,7 @@ func (d *desktop) fileMarkdownLink(tab *c.FileTab, m *fileMarkdownState, dest st
 	}
 	// The grant covers this file only. A local reference needs its own grant.
 	if tab.ExternalPath != nil {
-		if d.data == nil || d.data.Session == nil || d.data.Session.WorkspaceID != tab.WorkspaceID || !d.chatWorkspaceIsLocal(tab.WorkspaceID) {
+		if d.data == nil || d.data.Session == nil || d.data.Session.WorktreeID != tab.WorktreeID || !d.chatWorktreeIsLocal(tab.WorktreeID) {
 			return
 		}
 		base := filepath.ToSlash(*tab.ExternalPath)
@@ -493,12 +493,12 @@ func (d *desktop) fileMarkdownLink(tab *c.FileTab, m *fileMarkdownState, dest st
 		}
 		target := filepath.FromSlash(name)
 		if filepath.IsAbs(target) {
-			d.openExternalChatFile(tab.WorkspaceID, chatPathTarget{full: target}, "")
+			d.openExternalChatFile(tab.WorktreeID, chatPathTarget{full: target}, "")
 		}
 		return
 	}
 	target, err := markdownRelative(tab.RelativePath, dest)
-	if err == nil && d.data.Session != nil && d.data.Session.WorkspaceID == tab.WorkspaceID {
+	if err == nil && d.data.Session != nil && d.data.Session.WorktreeID == tab.WorktreeID {
 		d.openExplorerFile(d.explorerView(), target)
 	}
 }

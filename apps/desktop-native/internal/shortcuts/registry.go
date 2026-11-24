@@ -36,10 +36,10 @@ var Scopes = []Scope{App, Workbench, Editor, Chat, Terminal, Browser}
 
 const (
 	ProjectOpen              CommandID = "project.open"
-	WorkspaceNew             CommandID = "workspace.new"
-	WorkspacePrevious        CommandID = "workspace.previous"
-	WorkspaceNext            CommandID = "workspace.next"
-	WorkspaceIndex           CommandID = "workspace.index"
+	WorktreeNew              CommandID = "worktree.new"
+	WorktreePrevious         CommandID = "worktree.previous"
+	WorktreeNext             CommandID = "worktree.next"
+	WorktreeIndex            CommandID = "worktree.index"
 	TabNew                   CommandID = "tab.new"
 	TabClose                 CommandID = "tab.close"
 	TabPin                   CommandID = "tab.pin"
@@ -154,10 +154,10 @@ var commands = []Command{
 	{ID: SettingsShortcuts, Scope: App, Editable: true, defaults: same(key(ui.KeySlash, ModShift))},
 	{ID: ThemeCycle, Scope: App, Editable: true, defaults: primary(ui.KeyT, ModAlt)},
 	{ID: ProjectOpen, Scope: Workbench, Editable: true, defaults: primary(ui.KeyO)},
-	{ID: WorkspaceNew, Scope: Workbench, Editable: true, defaults: primary(ui.KeyN)},
-	{ID: WorkspacePrevious, Scope: Workbench, Editable: true, defaults: primary(ui.KeyBracketLeft)},
-	{ID: WorkspaceNext, Scope: Workbench, Editable: true, defaults: primary(ui.KeyBracketRight)},
-	{ID: WorkspaceIndex, Scope: Workbench, Editable: true, defaults: primary(KeyDigit)},
+	{ID: WorktreeNew, Scope: Workbench, Editable: true, defaults: primary(ui.KeyN)},
+	{ID: WorktreePrevious, Scope: Workbench, Editable: true, defaults: primary(ui.KeyBracketLeft)},
+	{ID: WorktreeNext, Scope: Workbench, Editable: true, defaults: primary(ui.KeyBracketRight)},
+	{ID: WorktreeIndex, Scope: Workbench, Editable: true, defaults: primary(KeyDigit)},
 	{ID: TabNew, Scope: Workbench, Editable: true, defaults: primary(ui.KeyT)},
 	{ID: TabClose, Scope: Workbench, Editable: true, defaults: primary(ui.KeyW)},
 	{ID: TabPin, Scope: Workbench, Editable: true, defaults: primary(ui.KeyP, ModShift)},
@@ -260,7 +260,7 @@ func Effective(id CommandID, p Platform, o Overrides) Binding {
 }
 
 // IsIndex reports the 1–9 jump families, which customize modifiers only.
-func IsIndex(id CommandID) bool { return id == TabIndex || id == WorkspaceIndex }
+func IsIndex(id CommandID) bool { return id == TabIndex || id == WorktreeIndex }
 
 func isDigit(k ui.Key) bool { return k >= ui.Key1 && k <= ui.Key9 }
 

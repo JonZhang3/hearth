@@ -81,7 +81,7 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 	defer forwards.Close()
 	sidebar := r.NewSidebarService(storage, events)
 	scripts := r.NewScriptService(storage)
-	resources := r.NewWorkspaceResources()
+	resources := r.NewWorktreeResources()
 	// End Provider servers a previous Runtime kept and could not close.
 	go r.ReapKeptServers()
 	resourceMonitor := r.NewResourceMonitor(ctx, events.Watermark().RuntimeInstanceID, options.desktopPID, storage, resources)
@@ -171,7 +171,7 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 	defer chats.Close()
 	chats.AttachSkills(skills)
 	queue := &r.KeyedOperationQueue{}
-	terminals.AttachWorkspaceResources(resources, queue)
+	terminals.AttachWorktreeResources(resources, queue)
 	var usage *r.ProviderUsage
 	accounts, err := r.NewProviderAccountRuntime(storage, filepath.Join(options.root, "provider-accounts"), home, home, environment, r.ProviderAccountRuntimeEffects{
 		Context: ctx, Queue: queue, CloseTerminals: terminals.CloseAccountTerminals,
@@ -272,7 +272,7 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 	remoteHosts.AttachBindings(bindings)
 	remoteHosts.AttachAgentNavigation(navigation)
 	scripts.AttachRelay(remoteHosts.Relay)
-	workspaceUpdates := r.NewWorkspaceUpdateService(storage, r.NewRemoteWorkspaceUpdateRouter(storage, remoteHosts.Relay, r.NewRemoteWorkspaceStatus(events)), queue)
+	worktreeUpdates := r.NewWorktreeUpdateService(storage, r.NewRemoteWorktreeUpdateRouter(storage, remoteHosts.Relay, r.NewRemoteWorktreeStatus(events)), queue)
 	resources.AttachRemote(bindings)
 	removal := r.NewProjectRemoval(storage, snapshots, resources, queue)
 	connectionService := r.NewSSHConnectionService(connections, remoteHosts)
@@ -320,7 +320,7 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 		resourceMonitor:       resourceMonitor,
 		storage:               storage,
 		queue:                 queue,
-		workspaceUpdates:      workspaceUpdates,
+		worktreeUpdates:       worktreeUpdates,
 		connectionService:     connectionService, keys: keys,
 		targets:     targets,
 		forwards:    forwards,

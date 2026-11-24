@@ -19,13 +19,13 @@ import (
 )
 
 type sourceControlState struct {
-	workspaces map[string]*sourceWorkspace
-	diffs      map[string]*sourceDiffView
-	avatars    map[string]*sourceAuthorAvatar
-	writes     int
+	worktrees map[string]*sourceWorktree
+	diffs     map[string]*sourceDiffView
+	avatars   map[string]*sourceAuthorAvatar
+	writes    int
 }
 
-type sourceWorkspace struct {
+type sourceWorktree struct {
 	id                            string
 	generating                    bool
 	generationRevision            uint64
@@ -37,7 +37,7 @@ type sourceWorkspace struct {
 	message                       string
 	changes                       sourceChangeList
 	changeStatus                  *c.SourceControlStatus
-	changeDisclosure              *c.WorkspaceSourceControlState
+	changeDisclosure              *c.WorktreeSourceControlState
 	amend, signoff                bool
 	rangeAnchor                   string
 	commitDialog                  u.DialogState
@@ -53,13 +53,13 @@ type sourceWorkspace struct {
 	discardLabel                  string
 }
 
-func (d *desktop) sourceWorkspaceFor(id string) *sourceWorkspace {
-	if d.sourceControl.workspaces == nil {
-		d.sourceControl.workspaces = map[string]*sourceWorkspace{}
+func (d *desktop) sourceWorktreeFor(id string) *sourceWorktree {
+	if d.sourceControl.worktrees == nil {
+		d.sourceControl.worktrees = map[string]*sourceWorktree{}
 	}
-	s := d.sourceControl.workspaces[id]
+	s := d.sourceControl.worktrees[id]
 	if s == nil {
-		s = &sourceWorkspace{
+		s = &sourceWorktree{
 			id: id,
 			refs: sourceRefs{
 				loaded: map[string]bool{}, commits: map[string][]c.SourceControlChange{},
@@ -71,13 +71,13 @@ func (d *desktop) sourceWorkspaceFor(id string) *sourceWorkspace {
 		if d.preferences != nil {
 			s.message = d.preferences.Current.SourceCommitDrafts[id]
 		}
-		d.sourceControl.workspaces[id] = s
+		d.sourceControl.worktrees[id] = s
 		d.reloadSourceStatus(s)
 	}
 	return s
 }
 
-func (d *desktop) reloadSourceStatus(s *sourceWorkspace) {
+func (d *desktop) reloadSourceStatus(s *sourceWorktree) {
 	if s.loading || s.busy {
 		s.refreshPending = true
 		return
@@ -88,7 +88,7 @@ func (d *desktop) reloadSourceStatus(s *sourceWorkspace) {
 		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Second)
 		defer cancel()
 		var status c.SourceControlStatus
-		err := d.client.Request(ctx, "git.status", c.SourceControlRequest{WorkspaceID: s.id}, &status)
+		err := d.client.Request(ctx, "git.status", c.SourceControlRequest{WorktreeID: s.id}, &status)
 		mygo.RunOnMain(func() {
 			s.loading = false
 			if revision != s.statusRevision {
@@ -109,7 +109,7 @@ func (d *desktop) reloadSourceStatus(s *sourceWorkspace) {
 					}
 				}
 				s.status = &status
-				d.applySourceWorkspaceRevision(s.id, status)
+				d.applySourceWorktreeRevision(s.id, status)
 				valid := map[string]bool{}
 				for _, entry := range status.Entries {
 					valid[sourceChangeKey(entry)] = true
@@ -129,12 +129,12 @@ func (d *desktop) reloadSourceStatus(s *sourceWorkspace) {
 	}()
 }
 
-func (d *desktop) sourceChanged(workspace string) {
-	if s := d.sourceControl.workspaces[workspace]; s != nil {
+func (d *desktop) sourceChanged(worktree string) {
+	if s := d.sourceControl.worktrees[worktree]; s != nil {
 		d.reloadSourceStatus(s)
 	}
 	for _, v := range d.sourceControl.diffs {
-		if v.tab.WorkspaceID == workspace && (v.tab.Source.Kind == "status" || v.tab.Source.Kind == "committed") {
+		if v.tab.WorktreeID == worktree && (v.tab.Source.Kind == "status" || v.tab.Source.Kind == "committed") {
 			d.reloadSourceDiff(v)
 		}
 	}
@@ -142,31 +142,31 @@ func (d *desktop) sourceChanged(workspace string) {
 
 func sourceChangeKey(entry c.SourceControlChange) string { return entry.Area + "\x00" + entry.Path }
 
-func (d *desktop) sourceAction(s *sourceWorkspace, method string, in c.SourceControlRequest) {
+func (d *desktop) sourceAction(s *sourceWorktree, method string, in c.SourceControlRequest) {
 	d.sourceActionWithOutcome(s, method, in, false)
 }
 
-func (d *desktop) sourceActionWithOutcome(s *sourceWorkspace, method string, in c.SourceControlRequest, fromCommit bool) {
+func (d *desktop) sourceActionWithOutcome(s *sourceWorktree, method string, in c.SourceControlRequest, fromCommit bool) {
 	d.runSourceAction(s, method, in, fromCommit, nil)
 }
 
-func (d *desktop) beginSourceWrite(s *sourceWorkspace) func() {
+func (d *desktop) beginSourceWrite(s *sourceWorktree) func() {
 	if s.busy || d.resourceRestartActive() {
 		return nil
 	}
 	s.busy = true
-	// Track requests through result delivery, even if their Workspace view
+	// Track requests through result delivery, even if their Worktree view
 	// disappears or a commit callback immediately starts a push.
 	d.sourceControl.writes++
 	return func() { d.sourceControl.writes--; d.resumeApplicationClose() }
 }
 
-func (d *desktop) runSourceAction(s *sourceWorkspace, method string, in c.SourceControlRequest, fromCommit bool, done func(error)) bool {
+func (d *desktop) runSourceAction(s *sourceWorktree, method string, in c.SourceControlRequest, fromCommit bool, done func(error)) bool {
 	settled := d.beginSourceWrite(s)
 	if settled == nil {
 		return false
 	}
-	in.WorkspaceID = s.id
+	in.WorktreeID = s.id
 	s.failure = ""
 	s.statusRevision++
 	// Invalidate before dispatch: Git can change the index or HEAD even when it returns an error.
@@ -215,7 +215,7 @@ func (d *desktop) runSourceAction(s *sourceWorkspace, method string, in c.Source
 						d.loadSourceComparison(s, s.refs.comparisonTarget)
 					}
 					s.status = &result.Status
-					d.applySourceWorkspaceRevision(s.id, result.Status)
+					d.applySourceWorktreeRevision(s.id, result.Status)
 				}
 				if result.RemoteChange != nil {
 					d.applySourceRemoteChange(result.RemoteChange)
@@ -252,13 +252,13 @@ func (d *desktop) runSourceAction(s *sourceWorkspace, method string, in c.Source
 	return true
 }
 
-func (d *desktop) sourceOpenDiff(workspace string, src c.GitDiffSource) {
-	d.sourceOpenDiffWithExpansion(workspace, src, false)
+func (d *desktop) sourceOpenDiff(worktree string, src c.GitDiffSource) {
+	d.sourceOpenDiffWithExpansion(worktree, src, false)
 }
 
-func (d *desktop) sourceOpenDiffWithExpansion(workspace string, src c.GitDiffSource, expandAll bool) {
+func (d *desktop) sourceOpenDiffWithExpansion(worktree string, src c.GitDiffSource, expandAll bool) {
 	session := d.data.Session
-	if session == nil || session.WorkspaceID != workspace || d.workspaceUnavailable(workspace) {
+	if session == nil || session.WorktreeID != worktree || d.worktreeUnavailable(worktree) {
 		return
 	}
 	collection := ""
@@ -281,17 +281,17 @@ func (d *desktop) sourceOpenDiffWithExpansion(workspace string, src c.GitDiffSou
 	case "turn":
 		title = d.tr.DiffViewerTurn()
 	}
-	tab := &c.GitDiffTab{WorkspaceTabBase: c.WorkspaceTabBase{ID: uuid.NewString(), Kind: "git-diff", Title: title, Status: "ready", CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)}, WorkspaceID: workspace, Source: src, FocusRequest: &focus}
+	tab := &c.GitDiffTab{WorktreeTabBase: c.WorktreeTabBase{ID: uuid.NewString(), Kind: "git-diff", Title: title, Status: "ready", CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)}, WorktreeID: worktree, Source: src, FocusRequest: &focus}
 	if expandAll {
 		tab.ExpandAll = &expandAll
 	}
 	if collection != "" {
 		tab.Collection = &collection
 	}
-	d.changeWorkspaceSession(workspace, func(current *c.WorkspaceSession) (*c.WorkspaceSession, error) {
+	d.changeWorktreeSession(worktree, func(current *c.WorktreeSession) (*c.WorktreeSession, error) {
 		for _, item := range current.Tabs {
 			tab, ok := item.(*c.GitDiffTab)
-			if !ok || tab.WorkspaceID != workspace || tab.Source.Kind != src.Kind {
+			if !ok || tab.WorktreeID != worktree || tab.Source.Kind != src.Kind {
 				continue
 			}
 			same := tab.Source.Path == src.Path && tab.Source.Area == src.Area && tab.Source.Target == src.Target
@@ -308,7 +308,7 @@ func (d *desktop) sourceOpenDiffWithExpansion(workspace string, src c.GitDiffSou
 			if !same {
 				continue
 			}
-			next, err := core.ActivateWorkspaceTab(current, tab.ID)
+			next, err := core.ActivateWorktreeTab(current, tab.ID)
 			if err != nil {
 				return nil, err
 			}
@@ -326,7 +326,7 @@ func (d *desktop) sourceOpenDiffWithExpansion(workspace string, src c.GitDiffSou
 			}
 			return next, nil
 		}
-		return core.InsertWorkspaceTab(current, tab, "")
+		return core.InsertWorktreeTab(current, tab, "")
 	})
 }
 
@@ -338,7 +338,7 @@ func sourceDiffEntry(entry c.SourceControlChange) c.GitDiffSource {
 	return src
 }
 
-func sourceSelectedChanges(s *sourceWorkspace, entry c.SourceControlChange) []c.SourceControlChange {
+func sourceSelectedChanges(s *sourceWorktree, entry c.SourceControlChange) []c.SourceControlChange {
 	if !s.selected[sourceChangeKey(entry)] {
 		return []c.SourceControlChange{entry}
 	}
@@ -362,7 +362,7 @@ func sourceMutationPaths(entries []c.SourceControlChange) []string {
 	return paths
 }
 
-func (d *desktop) openSourceDiscard(s *sourceWorkspace, name string, entries []c.SourceControlChange) {
+func (d *desktop) openSourceDiscard(s *sourceWorktree, name string, entries []c.SourceControlChange) {
 	if len(entries) == 0 {
 		return
 	}
@@ -381,12 +381,12 @@ func (d *desktop) openSourceDiscard(s *sourceWorkspace, name string, entries []c
 	s.discardTargets, s.discardLabel, s.discardOpen = targets, name, true
 }
 
-func (d *desktop) openSelectedSourceDiscard(s *sourceWorkspace, entry c.SourceControlChange) {
+func (d *desktop) openSelectedSourceDiscard(s *sourceWorktree, entry c.SourceControlChange) {
 	d.openSourceDiscard(s, "", sourceSelectedChanges(s, entry))
 }
 
-func (d *desktop) sourcePanel(ctx *n.Context, workspace string) {
-	s := d.sourceWorkspaceFor(workspace)
+func (d *desktop) sourcePanel(ctx *n.Context, worktree string) {
+	s := d.sourceWorktreeFor(worktree)
 	t, tr := d.theme, d.tr
 	n.Column(ctx).Fill().MinWidth(0).Background(t.Tokens.Color("background")).Children(func() {
 		if s.status == nil {
@@ -460,7 +460,7 @@ func (d *desktop) sourcePanel(ctx *n.Context, workspace string) {
 	t.ContextMenuExit(ctx, &s.commitActionsMenu)
 }
 
-func (d *desktop) sourceChanges(ctx *n.Context, s *sourceWorkspace) {
+func (d *desktop) sourceChanges(ctx *n.Context, s *sourceWorktree) {
 	tr, t := d.tr, d.theme
 	rows, tree := d.sourceChangeProjection(s)
 	motion := &s.changes
@@ -570,15 +570,15 @@ func (d *desktop) sourceChanges(ctx *n.Context, s *sourceWorkspace) {
 	})
 }
 
-func (d *desktop) applySourceWorkspaceRevision(id string, status c.SourceControlStatus) {
+func (d *desktop) applySourceWorktreeRevision(id string, status c.SourceControlStatus) {
 	if d.data == nil {
 		return
 	}
 	for i := range d.data.Projects {
-		for j := range d.data.Projects[i].Workspaces {
-			workspace := &d.data.Projects[i].Workspaces[j]
-			if workspace.ID == id {
-				workspace.Branch, workspace.Head = status.Branch, status.Head
+		for j := range d.data.Projects[i].Worktrees {
+			worktree := &d.data.Projects[i].Worktrees[j]
+			if worktree.ID == id {
+				worktree.Branch, worktree.Head = status.Branch, status.Head
 				return
 			}
 		}

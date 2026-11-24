@@ -10,14 +10,14 @@ import (
 
 // ListProjects preserves original creation/rowid order and includes every local
 // and SSH binding. Main-worktree identity comes from storage, never branch name.
-func (s *SQLiteStorage) ListProjects() ([]c.ProjectWithWorkspaces, error) {
+func (s *SQLiteStorage) ListProjects() ([]c.ProjectWithWorktrees, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	rows, err := s.conn.QueryContext(context.Background(), `SELECT id,name,root_path,vcs,icon_preference_json,automatic_icon_json,created_at,updated_at FROM projects ORDER BY created_at ASC,rowid ASC`)
 	if err != nil {
 		return nil, err
 	}
-	projects := []c.ProjectWithWorkspaces{}
+	projects := []c.ProjectWithWorktrees{}
 	for rows.Next() {
 		var id, name, root, vcs, icon, created, updated string
 		var automatic sql.NullString
@@ -39,7 +39,7 @@ func (s *SQLiteStorage) ListProjects() ([]c.ProjectWithWorkspaces, error) {
 			_ = rows.Close()
 			return nil, err
 		}
-		projects = append(projects, c.ProjectWithWorkspaces{Project: *project})
+		projects = append(projects, c.ProjectWithWorktrees{Project: *project})
 	}
 	err = rows.Err()
 	closeErr := rows.Close()
@@ -50,7 +50,7 @@ func (s *SQLiteStorage) ListProjects() ([]c.ProjectWithWorkspaces, error) {
 		return nil, closeErr
 	}
 	for i := range projects {
-		workspaces, err := s.listProjectWorkspacesLocked(projects[i].Project.ID)
+		worktrees, err := s.listProjectWorktreesLocked(projects[i].Project.ID)
 		if err != nil {
 			return nil, err
 		}
@@ -58,18 +58,18 @@ func (s *SQLiteStorage) ListProjects() ([]c.ProjectWithWorkspaces, error) {
 		if err != nil {
 			return nil, err
 		}
-		projects[i].Workspaces = workspaces
+		projects[i].Worktrees = worktrees
 		projects[i].HostBindings = &bindings
 	}
 	return projects, nil
 }
-func (s *SQLiteStorage) listProjectWorkspacesLocked(projectID string) ([]c.Workspace, error) {
-	rows, err := s.conn.QueryContext(context.Background(), `SELECT id,project_id,binding_id,path,branch,head,is_main_worktree,availability,display_name FROM workspaces WHERE project_id=? ORDER BY is_main_worktree DESC,path`, projectID)
+func (s *SQLiteStorage) listProjectWorktreesLocked(projectID string) ([]c.Worktree, error) {
+	rows, err := s.conn.QueryContext(context.Background(), `SELECT id,project_id,binding_id,path,branch,head,is_main_worktree,availability,display_name FROM worktrees WHERE project_id=? ORDER BY is_main_worktree DESC,path`, projectID)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
-	workspaces := []c.Workspace{}
+	worktrees := []c.Worktree{}
 	for rows.Next() {
 		var id, project, path, availability string
 		var binding, branch, head, display any
@@ -81,13 +81,13 @@ func (s *SQLiteStorage) listProjectWorkspacesLocked(projectID string) ([]c.Works
 		if err != nil {
 			return nil, err
 		}
-		workspace, err := c.ParseWorkspace(raw)
+		worktree, err := c.ParseWorktree(raw)
 		if err != nil {
 			return nil, err
 		}
-		workspaces = append(workspaces, *workspace)
+		worktrees = append(worktrees, *worktree)
 	}
-	return workspaces, rows.Err()
+	return worktrees, rows.Err()
 }
 func (s *SQLiteStorage) listProjectHostBindingsLocked(projectID string) ([]c.ProjectHostBinding, error) {
 	rows, err := s.conn.QueryContext(context.Background(), `SELECT snapshot_json FROM project_host_bindings WHERE project_id=? ORDER BY rowid`, projectID)

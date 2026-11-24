@@ -40,7 +40,7 @@ func (service *ChatService) startLineProcess(thread c.ChatThread, config c.Provi
 	}
 	p := &lineProcess{cmd: cmd, stop: stop, in: in, lines: make(chan []byte, 1024), exited: make(chan struct{}), launch: launch}
 	ownProviderPIDs.Store(cmd.Process.Pid, struct{}{})
-	p.release = service.resources.observeProcess(thread.WorkspaceID, "chat", thread.Title, func() int { return cmd.Process.Pid })
+	p.release = service.resources.observeProcess(thread.WorktreeID, "chat", thread.Title, func() int { return cmd.Process.Pid })
 	go func() {
 		defer close(p.lines)
 		for out.Scan() {

@@ -1,6 +1,6 @@
 package contracts
 
-// ProviderHistorySession is metadata for a Provider session in a Workspace.
+// ProviderHistorySession is metadata for a Provider session in a Worktree.
 type ProviderHistorySession struct {
 	SessionKey         string  `json:"sessionKey"`
 	ProviderInstanceID string  `json:"providerInstanceId"`
@@ -27,7 +27,7 @@ type ProviderHistoryList struct {
 }
 
 type ProviderHistoryRequest struct {
-	WorkspaceID        string `json:"workspaceId"`
+	WorktreeID         string `json:"worktreeId"`
 	ProviderInstanceID string `json:"providerInstanceId,omitempty"`
 	SessionKey         string `json:"sessionKey,omitempty"`
 	TabID              string `json:"tabId,omitempty"`

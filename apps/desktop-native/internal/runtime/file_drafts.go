@@ -7,14 +7,14 @@ import (
 )
 
 type fileDraftState struct {
-	owner          string
-	revision       int64
-	workspace, tab string
-	content        *string
-	baseline       *c.FileDiskBaseline
+	owner         string
+	revision      int64
+	worktree, tab string
+	content       *string
+	baseline      *c.FileDiskBaseline
 }
 
-// UpdateFileDraft rebases recovery data under the same lock as Workspace writes.
+// UpdateFileDraft rebases recovery data under the same lock as Worktree writes.
 // A delayed editor cannot overwrite navigation, recreate a closed Tab, change
 // file identity, or replace a more recent draft accepted from its owner.
 func (s *SessionSnapshotStore) UpdateFileDraft(input *c.FileDraftUpdateInput) (*c.FileDraftUpdateResult, error) {
@@ -38,13 +38,13 @@ func (s *SessionSnapshotStore) UpdateFileDraft(input *c.FileDraftUpdateInput) (*
 	input = &copy
 	s.mu.Lock()
 	revision, err := func() (int64, error) {
-		session, err := s.getWorkspaceLocked(input.WorkspaceID)
+		session, err := s.getWorktreeLocked(input.WorktreeID)
 		if err != nil {
 			return 0, err
 		}
 		var file *c.FileTab
 		for _, tab := range session.Tabs {
-			if current, ok := tab.(*c.FileTab); ok && current.ID == input.TabID && current.WorkspaceID == input.WorkspaceID && current.ExternalPath == nil {
+			if current, ok := tab.(*c.FileTab); ok && current.ID == input.TabID && current.WorktreeID == input.WorktreeID && current.ExternalPath == nil {
 				file = current
 				break
 			}
@@ -55,7 +55,7 @@ func (s *SessionSnapshotStore) UpdateFileDraft(input *c.FileDraftUpdateInput) (*
 		if s.fileDrafts == nil {
 			s.fileDrafts = map[string]fileDraftState{}
 		}
-		key := input.WorkspaceID + ":" + input.TabID
+		key := input.WorktreeID + ":" + input.TabID
 		previous, claimed := s.fileDrafts[key]
 		if claimed && previous.owner != input.OwnerID {
 			if previous.content != nil {
@@ -84,7 +84,7 @@ func (s *SessionSnapshotStore) UpdateFileDraft(input *c.FileDraftUpdateInput) (*
 		if _, err = s.updateLocked(next); err != nil {
 			return 0, err
 		}
-		s.fileDrafts[key] = fileDraftState{owner: input.OwnerID, revision: input.Revision, workspace: input.WorkspaceID, tab: input.TabID, content: input.DirtyDraftContent, baseline: input.DiskBaseline}
+		s.fileDrafts[key] = fileDraftState{owner: input.OwnerID, revision: input.Revision, worktree: input.WorktreeID, tab: input.TabID, content: input.DirtyDraftContent, baseline: input.DiskBaseline}
 		return input.Revision, nil
 	}()
 	s.mu.Unlock()
@@ -98,13 +98,13 @@ func (s *SessionSnapshotStore) UpdateFileDraft(input *c.FileDraftUpdateInput) (*
 	}
 	return &c.FileDraftUpdateResult{Revision: revision}, nil
 }
-func (s *SessionSnapshotStore) overlayFileDraftsLocked(session *c.WorkspaceSession) {
+func (s *SessionSnapshotStore) overlayFileDraftsLocked(session *c.WorktreeSession) {
 	for i, tab := range session.Tabs {
 		file, ok := tab.(*c.FileTab)
-		if !ok || file.ExternalPath != nil || file.WorkspaceID != session.WorkspaceID {
+		if !ok || file.ExternalPath != nil || file.WorktreeID != session.WorktreeID {
 			continue
 		}
-		if draft, ok := s.fileDrafts[session.WorkspaceID+":"+file.ID]; ok {
+		if draft, ok := s.fileDrafts[session.WorktreeID+":"+file.ID]; ok {
 			copy := *file
 			copy.DirtyDraftContent = draft.content
 			copy.DiskBaseline = draft.baseline
@@ -112,7 +112,7 @@ func (s *SessionSnapshotStore) overlayFileDraftsLocked(session *c.WorkspaceSessi
 		}
 	}
 }
-func (s *SessionSnapshotStore) pruneFileDraftsLocked(session *c.WorkspaceSession) {
+func (s *SessionSnapshotStore) pruneFileDraftsLocked(session *c.WorktreeSession) {
 	present := map[string]bool{}
 	for _, tab := range session.Tabs {
 		if file, ok := tab.(*c.FileTab); ok && file.ExternalPath == nil {
@@ -120,7 +120,7 @@ func (s *SessionSnapshotStore) pruneFileDraftsLocked(session *c.WorkspaceSession
 		}
 	}
 	for key, draft := range s.fileDrafts {
-		if draft.workspace == session.WorkspaceID && !present[draft.tab] {
+		if draft.worktree == session.WorktreeID && !present[draft.tab] {
 			delete(s.fileDrafts, key)
 		}
 	}

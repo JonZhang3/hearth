@@ -32,27 +32,27 @@ func (e *testBrowserEngine) Open(_ *mygo.Window, profile, address string, _ func
 
 func browserStartupFixture(t *testing.T) (*desktop, *browserPage, browserKey) {
 	t.Helper()
-	key := browserKey{workspace: "workspace", tab: "browser"}
+	key := browserKey{worktree: "worktree", tab: "browser"}
 	tab := &c.BrowserTab{
-		WorkspaceTabBase: c.WorkspaceTabBase{
+		WorktreeTabBase: c.WorktreeTabBase{
 			ID: key.tab, Kind: "browser", Title: "Saved webpage", Status: "ready", CreatedAt: "2026-11-19T00:00:00Z",
 		},
-		WorkspaceID: key.workspace, ProfileID: "default", URL: "https://old.example",
+		WorktreeID: key.worktree, ProfileID: "default", URL: "https://old.example",
 		Viewport: c.BrowserViewport{Mode: "fill"}, Zoom: 1, ColorScheme: "system",
 	}
-	session, err := core.CreateWorkspaceSession(key.workspace)
+	session, err := core.CreateWorktreeSession(key.worktree)
 	if err != nil {
 		t.Fatal(err)
 	}
-	session, err = core.InsertWorkspaceSidebarTab(session, tab)
+	session, err = core.InsertWorktreeSidebarTab(session, tab)
 	if err != nil {
 		t.Fatal(err)
 	}
 	d := &desktop{
 		data:    &app.ActivatedProjects{Session: session},
-		browser: browserWorkspace{pages: make(map[browserKey]*browserPage), preparing: true},
+		browser: browserWorktree{pages: make(map[browserKey]*browserPage), preparing: true},
 		// Observe the normal persistence transform without starting a Runtime.
-		workspaceInFlight: map[string]bool{key.workspace: true},
+		worktreeInFlight: map[string]bool{key.worktree: true},
 	}
 	page := d.browserView(tab)
 	t.Cleanup(func() {
@@ -64,12 +64,12 @@ func browserStartupFixture(t *testing.T) (*desktop, *browserPage, browserKey) {
 }
 
 func TestBrowserCloseReleasesPrivateStorageAfterProfileSwitch(t *testing.T) {
-	for _, profile := range []string{"default", "workspace"} {
+	for _, profile := range []string{"default", "worktree"} {
 		t.Run(profile, func(t *testing.T) {
 			d, page, key := browserStartupFixture(t)
 			page.tab.ProfileID = profile
 			closed := privateBrowserProfile(key)
-			other := privateBrowserProfile(browserKey{workspace: key.workspace, tab: "other"})
+			other := privateBrowserProfile(browserKey{worktree: key.worktree, tab: "other"})
 			engine := &testBrowserEngine{privateStorage: map[string]string{closed: "private site data", other: "keep"}}
 			d.browser.engine = engine
 			before := d.data.Session
@@ -99,10 +99,10 @@ func TestBrowserClearingAddressWithoutGuestPersistsBlankAndCancelsStartup(t *tes
 		t.Fatal("clearing the address left the old webpage selected for restoration")
 	}
 	d.saveBrowser(page)
-	if len(d.workspaceWrites) != 1 {
+	if len(d.worktreeWrites) != 1 {
 		t.Fatal("the blank destination was not queued for persistence")
 	}
-	saved, err := d.workspaceWrites[0].transform(d.data.Session)
+	saved, err := d.worktreeWrites[0].transform(d.data.Session)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,15 +198,15 @@ func TestBrowserFlushPersistsLatestValidSubmissionWithoutStartingHiddenGuest(t *
 		t.Fatal("preparation started CEF for a hidden tab before quit")
 		return nil, nil
 	})
-	if !d.flushBrowserBeforeClose() || len(d.workspaceWrites) != 1 {
+	if !d.flushBrowserBeforeClose() || len(d.worktreeWrites) != 1 {
 		t.Fatal("quit did not wait for the latest valid navigation to be saved")
 	}
-	saved, err := d.workspaceWrites[0].transform(d.data.Session)
+	saved, err := d.worktreeWrites[0].transform(d.data.Session)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if restored := saved.Tabs[0].(*c.BrowserTab).URL; restored != "https://latest.example" {
-		t.Fatalf("reopening the workspace would restore %q", restored)
+		t.Fatalf("reopening the worktree would restore %q", restored)
 	}
 	if len(saved.Browser.RecentEntries) != 0 {
 		t.Fatal("the submitted webpage was recorded as visited without a guest")
@@ -222,8 +222,8 @@ func TestBrowserQuitWaitsForAddressWriteAndBlocksLateStartup(t *testing.T) {
 			d.navigateBrowser(page, address)
 			d.saveBrowser(page)
 			// Keep the autosave in flight until the quit request has returned.
-			delete(d.workspaceInFlight, key.workspace)
-			write, ok := d.takeWorkspaceWrite()
+			delete(d.worktreeInFlight, key.worktree)
+			write, ok := d.takeWorktreeWrite()
 			if !ok {
 				t.Fatal("the submitted destination was not queued for persistence")
 			}
@@ -238,7 +238,7 @@ func TestBrowserQuitWaitsForAddressWriteAndBlocksLateStartup(t *testing.T) {
 			})
 			before := d.data.Session
 			if scenario == "write failed" {
-				if d.finishWorkspaceWrite(write, before, nil, errors.New("session unavailable")) {
+				if d.finishWorktreeWrite(write, before, nil, errors.New("session unavailable")) {
 					t.Fatal("quit continued after the Browser destination failed to save")
 				}
 				engine := &testBrowserEngine{}
@@ -252,7 +252,7 @@ func TestBrowserQuitWaitsForAddressWriteAndBlocksLateStartup(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !d.finishWorkspaceWrite(write, before, after, nil) {
+			if !d.finishWorktreeWrite(write, before, after, nil) {
 				t.Fatal("the completed save did not resume the accepted quit request")
 			}
 			if saved := d.data.Session.Tabs[0].(*c.BrowserTab).URL; saved != address {
@@ -285,7 +285,7 @@ func TestBrowserQuitWaitsForAddressWriteAndBlocksLateStartup(t *testing.T) {
 // window stays open with dead Terminals and no way to create new ones.
 func TestBrowserSaveFailureDuringTerminalShutdownStillQuits(t *testing.T) {
 	d, page, key := browserStartupFixture(t)
-	delete(d.workspaceInFlight, key.workspace)
+	delete(d.worktreeInFlight, key.worktree)
 	d.fileClose.approved = true
 	d.terminalShutdownStarted = true
 	closeEvent := &mygo.CloseEvent{}
@@ -295,14 +295,14 @@ func TestBrowserSaveFailureDuringTerminalShutdownStillQuits(t *testing.T) {
 	}
 
 	d.navigateBrowser(page, "https://new.example")
-	d.workspaceInFlight[key.workspace] = true
+	d.worktreeInFlight[key.worktree] = true
 	d.saveBrowser(page)
-	delete(d.workspaceInFlight, key.workspace)
-	write, ok := d.takeWorkspaceWrite()
+	delete(d.worktreeInFlight, key.worktree)
+	write, ok := d.takeWorktreeWrite()
 	if !ok {
 		t.Fatal("the Browser destination was not queued for persistence")
 	}
-	d.finishWorkspaceWrite(write, d.data.Session, nil, errors.New("session unavailable"))
+	d.finishWorktreeWrite(write, d.data.Session, nil, errors.New("session unavailable"))
 	if !d.browser.quitRequested {
 		t.Fatal("a late Browser save failure canceled a quit after Terminal shutdown began")
 	}
@@ -343,10 +343,10 @@ func TestBrowserRecordsVisitWhenGuestConfirmsSavedSubmission(t *testing.T) {
 	d.browser.events = []browserEvent{{key: key, generation: page.generation, event: b.Event{Kind: b.Address, Text: address}}}
 	d.processBrowserEvents()
 	d.saveBrowser(page)
-	if len(d.workspaceWrites) != 2 {
+	if len(d.worktreeWrites) != 2 {
 		t.Fatal("CEF confirmed the address but the visit was not saved")
 	}
-	saved, err := d.workspaceWrites[1].transform(d.data.Session)
+	saved, err := d.worktreeWrites[1].transform(d.data.Session)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -355,7 +355,7 @@ func TestBrowserRecordsVisitWhenGuestConfirmsSavedSubmission(t *testing.T) {
 	}
 }
 
-func TestBrowserCloseRequestSuppressesStartupUntilWorkspaceWriteSettles(t *testing.T) {
+func TestBrowserCloseRequestSuppressesStartupUntilWorktreeWriteSettles(t *testing.T) {
 	for _, writeFails := range []bool{false, true} {
 		name := "commit"
 		if writeFails {
@@ -366,7 +366,7 @@ func TestBrowserCloseRequestSuppressesStartupUntilWorkspaceWriteSettles(t *testi
 			d.navigateBrowser(page, page.tab.URL)
 			d.closeChatTab(key.tab)
 			d.closeChatTab(key.tab)
-			if len(d.workspaceWrites) != 1 {
+			if len(d.worktreeWrites) != 1 {
 				t.Fatal("repeated close requests should share a pending removal")
 			}
 			d.finishBrowserPreparation("/prepared", nil, func(string) (b.Engine, error) {
@@ -374,21 +374,21 @@ func TestBrowserCloseRequestSuppressesStartupUntilWorkspaceWriteSettles(t *testi
 				return nil, nil
 			})
 
-			write := d.workspaceWrites[0]
-			d.workspaceWrites = nil
+			write := d.worktreeWrites[0]
+			d.worktreeWrites = nil
 			before := d.data.Session
 			if !writeFails {
 				after, err := write.transform(before)
 				if err != nil {
 					t.Fatal(err)
 				}
-				d.finishWorkspaceWrite(write, before, after, nil)
-				if workspaceHasTab(d.data.Session, key.tab) || d.browser.pages[key] != nil {
+				d.finishWorktreeWrite(write, before, after, nil)
+				if worktreeHasTab(d.data.Session, key.tab) || d.browser.pages[key] != nil {
 					t.Fatal("a committed close did not release the Browser")
 				}
 				return
 			}
-			d.finishWorkspaceWrite(write, before, nil, errors.New("workspace write failed"))
+			d.finishWorktreeWrite(write, before, nil, errors.New("worktree write failed"))
 			engine := &testBrowserEngine{}
 			d.finishBrowserPreparation("/prepared", nil, func(string) (b.Engine, error) { return engine, nil })
 			if engine.openedURL != page.tab.URL {
@@ -416,7 +416,7 @@ func TestBrowserProfileSwitchRecoversLastValidAddressAndPreservesBlank(t *testin
 		page.pendingAddress = blankBrowserPage
 		engine := &testBrowserEngine{}
 		d.browser.engine = engine
-		d.switchBrowserProfile(page, "workspace")
+		d.switchBrowserProfile(page, "worktree")
 		if page.tab.URL != blankBrowserPage || page.displayedAddress() != "" || engine.openedURL != "" {
 			t.Fatal("switching profiles restored a webpage the user cleared")
 		}

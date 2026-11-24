@@ -8,35 +8,35 @@ import (
 	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
-// MirrorRemoteWorkspace keeps the remote Workspace ID and all its facts while
-// substituting the desktop Project/binding owner, as in RemoteWorkspaces.
-func MirrorRemoteWorkspace(binding c.ProjectHostBinding, value c.Workspace) (*c.Workspace, error) {
+// MirrorRemoteWorktree keeps the remote Worktree ID and all its facts while
+// substituting the desktop Project/binding owner, as in RemoteWorktrees.
+func MirrorRemoteWorktree(binding c.ProjectHostBinding, value c.Worktree) (*c.Worktree, error) {
 	raw, err := json.Marshal(value)
 	if err != nil {
 		return nil, err
 	}
-	workspace, err := c.ParseWorkspace(raw)
+	worktree, err := c.ParseWorktree(raw)
 	if err != nil {
 		return nil, err
 	}
-	workspace.ProjectID = binding.ProjectID
-	workspace.BindingID = &binding.ID
-	raw, err = json.Marshal(workspace)
+	worktree.ProjectID = binding.ProjectID
+	worktree.BindingID = &binding.ID
+	raw, err = json.Marshal(worktree)
 	if err != nil {
 		return nil, err
 	}
-	return c.ParseWorkspace(raw)
+	return c.ParseWorktree(raw)
 }
 
 // MirrorRemoteProjectProjection is the transactional storage portion of
-// RemoteWorkspaces.mirrorProject. The router separately owns navigation/script
+// RemoteWorktrees.mirrorProject. The router separately owns navigation/script
 // refreshes; this method never substitutes local filesystem discovery for SSH.
-func (s *SQLiteStorage) MirrorRemoteProjectProjection(binding c.ProjectHostBinding, remote c.ProjectWithWorkspaces) (result *c.ProjectWithWorkspaces, err error) {
+func (s *SQLiteStorage) MirrorRemoteProjectProjection(binding c.ProjectHostBinding, remote c.ProjectWithWorktrees) (result *c.ProjectWithWorktrees, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.mirrorRemoteProjectProjectionLocked(binding, remote)
 }
-func (s *SQLiteStorage) mirrorRemoteProjectProjectionLocked(binding c.ProjectHostBinding, remote c.ProjectWithWorkspaces) (result *c.ProjectWithWorkspaces, err error) {
+func (s *SQLiteStorage) mirrorRemoteProjectProjectionLocked(binding c.ProjectHostBinding, remote c.ProjectWithWorktrees) (result *c.ProjectWithWorktrees, err error) {
 	ctx := context.Background()
 	if _, err = s.conn.ExecContext(ctx, `SAVEPOINT project_host_projection`); err != nil {
 		return nil, err
@@ -94,23 +94,23 @@ func (s *SQLiteStorage) mirrorRemoteProjectProjectionLocked(binding c.ProjectHos
 			return nil, err
 		}
 	}
-	workspaces := []c.Workspace{}
-	for _, value := range remote.Workspaces {
+	worktrees := []c.Worktree{}
+	for _, value := range remote.Worktrees {
 		var hidden int
-		readErr := s.conn.QueryRowContext(ctx, `SELECT 1 FROM detached_remote_workspaces WHERE binding_id=? AND path=?`, binding.ID, value.Path).Scan(&hidden)
+		readErr := s.conn.QueryRowContext(ctx, `SELECT 1 FROM detached_remote_worktrees WHERE binding_id=? AND path=?`, binding.ID, value.Path).Scan(&hidden)
 		if readErr == nil {
 			continue
 		}
 		if !errors.Is(readErr, sql.ErrNoRows) {
 			return nil, readErr
 		}
-		workspace, mirrorErr := MirrorRemoteWorkspace(binding, value)
+		worktree, mirrorErr := MirrorRemoteWorktree(binding, value)
 		if mirrorErr != nil {
 			return nil, mirrorErr
 		}
-		workspaces = append(workspaces, *workspace)
+		worktrees = append(worktrees, *worktree)
 	}
-	if err = s.syncWorkspacesLocked(binding.ProjectID, workspaces, &binding.ID); err != nil {
+	if err = s.syncWorktreesLocked(binding.ProjectID, worktrees, &binding.ID); err != nil {
 		return nil, err
 	}
 	if _, err = s.conn.ExecContext(ctx, `RELEASE project_host_projection`); err != nil {
@@ -126,7 +126,7 @@ func (s *SQLiteStorage) mirrorRemoteProjectProjectionLocked(binding c.ProjectHos
 	if project == nil {
 		return nil, nil
 	}
-	workspaces, readErr = s.listProjectWorkspacesLocked(binding.ProjectID)
+	worktrees, readErr = s.listProjectWorktreesLocked(binding.ProjectID)
 	if readErr != nil {
 		return nil, readErr
 	}
@@ -134,7 +134,7 @@ func (s *SQLiteStorage) mirrorRemoteProjectProjectionLocked(binding c.ProjectHos
 	if readErr != nil {
 		return nil, readErr
 	}
-	return &c.ProjectWithWorkspaces{Project: *project, Workspaces: workspaces, HostBindings: &bindings}, nil
+	return &c.ProjectWithWorktrees{Project: *project, Worktrees: worktrees, HostBindings: &bindings}, nil
 }
 func (s *SQLiteStorage) GetProject(id string) (*c.Project, error) {
 	s.mu.Lock()
@@ -162,14 +162,14 @@ func (s *SQLiteStorage) getProjectLocked(id string) (*c.Project, error) {
 	return c.ParseProject(raw)
 }
 
-// BindRemoteProjectProjection commits binding identity and Workspace ownership
+// BindRemoteProjectProjection commits binding identity and Worktree ownership
 // together; a projection failure must never leave a half-bound SSH repository.
-func (s *SQLiteStorage) BindRemoteProjectProjection(binding c.ProjectHostBinding, remote c.ProjectWithWorkspaces) (result *c.ProjectWithWorkspaces, err error) {
+func (s *SQLiteStorage) BindRemoteProjectProjection(binding c.ProjectHostBinding, remote c.ProjectWithWorktrees) (result *c.ProjectWithWorktrees, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	err = s.transaction(func() error {
-		for _, workspace := range remote.Workspaces {
-			current, err := s.getWorkspaceLocked(workspace.ID)
+		for _, worktree := range remote.Worktrees {
+			current, err := s.getWorktreeLocked(worktree.ID)
 			if err != nil {
 				return err
 			}
@@ -203,7 +203,7 @@ func (s *SQLiteStorage) DetachProjectHostProjection(bindingID string) error {
 		if binding.Host.Kind != "ssh" {
 			return sshPromptError("PROJECT_HOST_INVALID", "Only SSH bindings can be unbound.")
 		}
-		if _, err := s.conn.ExecContext(context.Background(), "DELETE FROM workspaces WHERE binding_id=?", bindingID); err != nil {
+		if _, err := s.conn.ExecContext(context.Background(), "DELETE FROM worktrees WHERE binding_id=?", bindingID); err != nil {
 			return err
 		}
 		_, err = s.conn.ExecContext(context.Background(), "DELETE FROM project_host_bindings WHERE id=?", bindingID)

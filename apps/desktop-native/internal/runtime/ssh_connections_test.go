@@ -118,7 +118,7 @@ func TestSSHConnectionSharedAttemptAndOwnership(t *testing.T) {
 	}
 	transport.Close()
 	if manager.List()[0].Status != "disconnected" {
-		t.Fatal("transport close left workspace connected")
+		t.Fatal("transport close left worktree connected")
 	}
 	if _, err := manager.RequireTransport(id); err == nil {
 		t.Fatal("disconnected transport exposed")
@@ -183,7 +183,7 @@ func TestSSHConnectionProbeBeforeConnected(t *testing.T) {
 	}
 }
 
-// Shutdown owns explicit-operation prompts as well as workspace connections;
+// Shutdown owns explicit-operation prompts as well as worktree connections;
 // credentials must never be accepted into a closed Runtime generation.
 func TestSSHConnectionShutdownCancelsOperationPrompts(t *testing.T) {
 	events, _ := NewRuntimeEventBus("connections")
@@ -213,16 +213,16 @@ type remoteHostTestConnector func(context.Context, string) error
 
 func (f remoteHostTestConnector) ConnectHost(ctx context.Context, id string) error { return f(ctx, id) }
 
-// Authentication alone cannot fulfill connect RPC: workspace attachment must
+// Authentication alone cannot fulfill connect RPC: worktree attachment must
 // finish first, and its failure must propagate without falsifying transport state.
-func TestSSHConnectionRPCWaitsForWorkspaceAttachment(t *testing.T) {
+func TestSSHConnectionRPCWaitsForWorktreeAttachment(t *testing.T) {
 	events, _ := NewRuntimeEventBus("connections")
 	manager := NewSSHConnectionManager(&connectionTestTargets{}, events, "unused", func(context.Context, SSHExecutionTarget, c.SSHResolvedConfig, string, func(context.Context, SSHQuestion) (string, error)) (SSHTransport, error) {
 		return &connectionTestTransport{kind: "ssh2"}, nil
 	})
 	defer manager.Close()
 	entered, release := make(chan string, 1), make(chan struct{})
-	failure := errors.New("workspace relay unavailable")
+	failure := errors.New("worktree relay unavailable")
 	service := NewSSHConnectionService(manager, remoteHostTestConnector(func(_ context.Context, id string) error { entered <- id; <-release; return failure }))
 	id := uuid.NewString()
 	params := []byte(`{"id":"` + id + `"}`)
@@ -236,7 +236,7 @@ func TestSSHConnectionRPCWaitsForWorkspaceAttachment(t *testing.T) {
 	}
 	select {
 	case err := <-done:
-		t.Fatal("connect returned before workspace attachment:", err)
+		t.Fatal("connect returned before worktree attachment:", err)
 	default:
 	}
 	close(release)
@@ -244,7 +244,7 @@ func TestSSHConnectionRPCWaitsForWorkspaceAttachment(t *testing.T) {
 		t.Fatal(err)
 	}
 	if manager.List()[0].Status != "connected" {
-		t.Fatal("workspace failure misrepresented authenticated transport")
+		t.Fatal("worktree failure misrepresented authenticated transport")
 	}
 	if _, err := service.Handle(context.Background(), c.Request{Method: "sshConnection.disconnect", Params: []byte(`{"id":""}`)}); err == nil {
 		t.Fatal("invalid disconnect accepted")

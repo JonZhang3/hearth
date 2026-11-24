@@ -38,7 +38,7 @@ func (s *SQLiteStorage) terminalRecovery(ctx context.Context, key nativeTerminal
 	var config string
 	var metadata, file sql.NullString
 	err := s.conn.QueryRowContext(ctx, `SELECT agent_kind, provider_session_id, session_file, cwd, config_json, metadata_json
-		FROM terminal_agent_recovery WHERE workspace_id=? AND tab_id=? AND pane_id=?`, key.workspace, key.tab, key.pane).
+		FROM terminal_agent_recovery WHERE worktree_id=? AND tab_id=? AND pane_id=?`, key.worktree, key.tab, key.pane).
 		Scan(&recovery.kind, &recovery.session, &file, &recovery.cwd, &config, &metadata)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -71,13 +71,13 @@ func (s *SQLiteStorage) saveTerminalRecovery(key nativeTerminalKey, recovery nat
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	_, err = s.conn.ExecContext(context.Background(), `INSERT INTO terminal_agent_recovery
-		(workspace_id, tab_id, pane_id, agent_kind, provider_session_id, session_file, cwd, config_json, status, captured_at, updated_at, metadata_json)
+		(worktree_id, tab_id, pane_id, agent_kind, provider_session_id, session_file, cwd, config_json, status, captured_at, updated_at, metadata_json)
 		VALUES(?, ?, ?, ?, ?, NULLIF(?, ''), ?, ?, 'live', ?, ?, ?)
-		ON CONFLICT(workspace_id, tab_id, pane_id) DO UPDATE SET
+		ON CONFLICT(worktree_id, tab_id, pane_id) DO UPDATE SET
 			agent_kind=excluded.agent_kind, provider_session_id=excluded.provider_session_id, session_file=excluded.session_file,
 			cwd=excluded.cwd, config_json=excluded.config_json, status=excluded.status, captured_at=excluded.captured_at,
 			updated_at=excluded.updated_at, metadata_json=excluded.metadata_json`,
-		key.workspace, key.tab, key.pane, recovery.kind, recovery.session, recovery.file, recovery.cwd, config, now, now, metadata)
+		key.worktree, key.tab, key.pane, recovery.kind, recovery.session, recovery.file, recovery.cwd, config, now, now, metadata)
 	return err
 }
 
@@ -85,7 +85,7 @@ func (s *SQLiteStorage) deleteTerminalRecovery(key nativeTerminalKey) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	_, err := s.conn.ExecContext(context.Background(), `DELETE FROM terminal_agent_recovery
-		WHERE workspace_id=? AND tab_id=? AND (?='' OR pane_id=?)`, key.workspace, key.tab, key.pane, key.pane)
+		WHERE worktree_id=? AND tab_id=? AND (?='' OR pane_id=?)`, key.worktree, key.tab, key.pane, key.pane)
 	return err
 }
 

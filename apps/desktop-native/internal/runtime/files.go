@@ -24,7 +24,7 @@ import (
 	"golang.org/x/text/language"
 )
 
-// FileService owns Workspace access. os.Root prevents traversal through paths or
+// FileService owns Worktree access. os.Root prevents traversal through paths or
 // symlink replacements from escaping the authorized root during filesystem IO.
 type FileService struct {
 	watchMu        sync.Mutex
@@ -36,12 +36,12 @@ type FileService struct {
 	previews       map[string]*filePreview
 	previewReads   map[string]int
 	previewsClosed bool
-	resources      *WorkspaceResources
+	resources      *WorktreeResources
 	storage        *SQLiteStorage
 	queue          *KeyedOperationQueue
 }
 
-func NewFileService(storage *SQLiteStorage, resources *WorkspaceResources) *FileService {
+func NewFileService(storage *SQLiteStorage, resources *WorktreeResources) *FileService {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &FileService{watchContext: ctx, cancelWatches: cancel, watches: map[string]*fileWatchState{}, resources: resources, storage: storage, queue: &KeyedOperationQueue{}, previews: map[string]*filePreview{}, previewReads: map[string]int{}}
 }
@@ -74,17 +74,17 @@ func fileExcluded(s string) bool {
 	return slices.Contains([]string{".git", ".cache", "__pycache__", ".DS_Store", "Thumbs.db", "desktop.ini"}, s) || strings.HasPrefix(s, "._") || strings.HasPrefix(s, ".hearth-write-")
 }
 func (f *FileService) root(id string) (*os.Root, error) {
-	w, err := f.storage.GetWorkspace(id)
+	w, err := f.storage.GetWorktree(id)
 	if err != nil {
 		return nil, err
 	}
 	if w == nil {
-		return nil, errors.New("Workspace no longer exists")
+		return nil, errors.New("Worktree no longer exists")
 	}
 	if w.Availability != "available" {
-		return nil, errors.New("Workspace is unavailable")
+		return nil, errors.New("Worktree is unavailable")
 	}
-	b, err := f.storage.ResolveWorkspaceBinding(id)
+	b, err := f.storage.ResolveWorktreeBinding(id)
 	if err != nil {
 		return nil, err
 	}
@@ -224,7 +224,7 @@ func (f *FileService) Target(id, p, purpose string) (*c.NativeFileTarget, error)
 	}
 	rel, err := filepath.Rel(root.Name(), absolute)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return nil, errors.New("File target escapes its Workspace")
+		return nil, errors.New("File target escapes its Worktree")
 	}
 	return &c.NativeFileTarget{AbsolutePath: absolute, Kind: kind}, nil
 }
@@ -490,7 +490,7 @@ func (f *FileService) Decorations(ctx context.Context, id string) (*c.GitDecorat
 		return nil, ctx.Err()
 	}
 	if waitErr != nil && !result.DidHitLimit {
-		// A plain local folder is a valid Workspace without Git decoration.
+		// A plain local folder is a valid Worktree without Git decoration.
 		probe := exec.CommandContext(ctx, "git", "-C", root.Name(), "rev-parse", "--is-inside-work-tree")
 		if probe.Run() != nil {
 			return result, nil
@@ -519,27 +519,27 @@ func (f *FileService) Handle(ctx context.Context, r c.Request) (result any, fail
 	p.ParentRelativePath = normalizedFilePath(p.ParentRelativePath)
 	p.SourceRelativePath = normalizedFilePath(p.SourceRelativePath)
 	p.DestinationDirectoryRelativePath = normalizedFilePath(p.DestinationDirectoryRelativePath)
-	if p.WorkspaceID == "" && !strings.HasPrefix(r.Method, "files.preview.") {
-		return nil, errors.New("Workspace is required")
+	if p.WorktreeID == "" && !strings.HasPrefix(r.Method, "files.preview.") {
+		return nil, errors.New("Worktree is required")
 	}
 	switch r.Method {
 	case c.FileRunNotebookCell:
 		return f.runNotebookCell(ctx, p)
 	case "files.watch":
-		return nil, f.Watch(ctx, p.WorkspaceID, false)
+		return nil, f.Watch(ctx, p.WorktreeID, false)
 	case "git.watch":
-		return nil, f.Watch(ctx, p.WorkspaceID, true)
+		return nil, f.Watch(ctx, p.WorktreeID, true)
 	case "files.unwatch":
-		f.Unwatch(p.WorkspaceID, false)
+		f.Unwatch(p.WorktreeID, false)
 		return nil, nil
 	case "git.unwatch":
-		f.Unwatch(p.WorkspaceID, true)
+		f.Unwatch(p.WorktreeID, true)
 		return nil, nil
 	case c.FilePreviewOpenMethod:
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		return f.OpenPreview(p.WorkspaceID, p.RelativePath, p.OwnerID, p.Download)
+		return f.OpenPreview(p.WorktreeID, p.RelativePath, p.OwnerID, p.Download)
 	case "files.preview.read":
 		return f.ReadPreview(ctx, p.OwnerID, p.ResourceID, p.Version, p.Offset, p.Length)
 	case "files.preview.close":
@@ -549,34 +549,34 @@ func (f *FileService) Handle(ctx context.Context, r c.Request) (result any, fail
 		f.ClosePreviewOwner(p.OwnerID)
 		return nil, nil
 	case "files.read":
-		result, err := f.read(p.WorkspaceID, p.RelativePath, p.RecoverText)
+		result, err := f.read(p.WorktreeID, p.RelativePath, p.RecoverText)
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, &c.RuntimeError{Code: "FILE_NOT_FOUND", Message: err.Error()}
 		}
 		return result, err
 	case "files.writeTextConditional":
-		return f.WriteConditional(ctx, p.WorkspaceID, p.RelativePath, p.Content, p.Baseline)
+		return f.WriteConditional(ctx, p.WorktreeID, p.RelativePath, p.Content, p.Baseline)
 	case "files.searchChatPaths":
-		root, err := f.root(p.WorkspaceID)
+		root, err := f.root(p.WorktreeID)
 		if err != nil {
 			return nil, err
 		}
 		defer func() { _ = root.Close() }()
 		return searchChatPaths(ctx, root.Name(), p.Query)
 	case "files.search":
-		return f.Search(ctx, p.WorkspaceID, p.Query, p.Limit)
+		return f.Search(ctx, p.WorktreeID, p.Query, p.Limit)
 	case "files.listDirectory":
-		return f.List(ctx, p.WorkspaceID, p.RelativePath)
+		return f.List(ctx, p.WorktreeID, p.RelativePath)
 	case "files.createEntry":
-		return f.Create(p.WorkspaceID, p.ParentRelativePath, p.Name, p.Kind)
+		return f.Create(p.WorktreeID, p.ParentRelativePath, p.Name, p.Kind)
 	case "files.renameEntry":
-		return f.Rename(ctx, p.WorkspaceID, p.RelativePath, p.Name)
+		return f.Rename(ctx, p.WorktreeID, p.RelativePath, p.Name)
 	case "files.copyEntry":
-		return f.Copy(ctx, p.WorkspaceID, p.SourceRelativePath, p.DestinationDirectoryRelativePath)
+		return f.Copy(ctx, p.WorktreeID, p.SourceRelativePath, p.DestinationDirectoryRelativePath)
 	case "files.resolveNativeTarget":
-		return f.Target(p.WorkspaceID, p.RelativePath, p.Purpose)
+		return f.Target(p.WorktreeID, p.RelativePath, p.Purpose)
 	case "git.decorations":
-		return f.Decorations(ctx, p.WorkspaceID)
+		return f.Decorations(ctx, p.WorktreeID)
 	}
 	return nil, errors.New("Unsupported file operation")
 }

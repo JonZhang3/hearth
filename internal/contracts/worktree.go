@@ -1,0 +1,244 @@
+package contracts
+
+import (
+	"encoding/json"
+)
+
+// WorktreeTab is the original persisted union. Concrete payloads stay typed;
+// only explicit placeholders retain unknown fields for forward recovery.
+type WorktreeTab interface {
+	TabIdentity() WorktreeTabBase
+	worktreeTab()
+}
+
+type WorktreeTabBase struct {
+	ID        string `json:"id"`
+	Kind      string `json:"kind"`
+	Title     string `json:"title"`
+	Status    string `json:"status,omitempty"`
+	CreatedAt string `json:"createdAt"`
+}
+
+func (t WorktreeTabBase) TabIdentity() WorktreeTabBase { return t }
+func (WorktreeTabBase) worktreeTab()                   {}
+
+type ChatTab struct {
+	WorktreeTabBase
+	WorktreeID string `json:"worktreeId"`
+	ThreadID   string `json:"threadId"`
+}
+
+// PastedTextTab edits one block of its owning Chat draft.
+type PastedTextTab struct {
+	WorktreeTabBase
+	WorktreeID string `json:"worktreeId"`
+	ThreadID   string `json:"threadId"`
+	PasteID    string `json:"pasteId"`
+}
+
+type SubagentTab struct {
+	WorktreeTabBase
+	WorktreeID     string `json:"worktreeId"`
+	ParentThreadID string `json:"parentThreadId"`
+	AgentID        string `json:"agentId"`
+}
+type SimulatorTab struct {
+	WorktreeTabBase
+	WorktreeID string  `json:"worktreeId"`
+	ThreadID   *string `json:"threadId"`
+}
+
+type FileDiskBaseline struct {
+	Kind  string   `json:"kind"`
+	Mtime *float64 `json:"mtime,omitempty"`
+	Size  *int64   `json:"size,omitempty"`
+	ETag  string   `json:"etag,omitempty"`
+}
+type FileTab struct {
+	WorktreeTabBase
+	WorktreeID        string            `json:"worktreeId"`
+	RelativePath      string            `json:"relativePath"`
+	ExternalPath      *string           `json:"externalPath,omitempty"`
+	ViewMode          string            `json:"viewMode"`
+	DirtyDraftContent *string           `json:"dirtyDraftContent,omitempty"`
+	DiskBaseline      *FileDiskBaseline `json:"diskBaseline,omitempty"`
+}
+type GitDiffSource struct {
+	Kind         string  `json:"kind"`
+	Area         string  `json:"area,omitempty"`
+	Target       string  `json:"target,omitempty"`
+	Commit       string  `json:"commit,omitempty"`
+	ThreadID     string  `json:"threadId,omitempty"`
+	ActivityID   string  `json:"activityId,omitempty"`
+	TurnID       *string `json:"turnId,omitempty"`
+	Path         string  `json:"path"`
+	PreviousPath *string `json:"previousPath,omitempty"`
+}
+type GitDiffTab struct {
+	WorktreeTabBase
+	WorktreeID   string        `json:"worktreeId"`
+	Collection   *string       `json:"collection,omitempty"`
+	ExpandAll    *bool         `json:"expandAll,omitempty"`
+	FocusRequest *string       `json:"focusRequest,omitempty"`
+	Source       GitDiffSource `json:"source"`
+}
+
+type BrowserViewport struct {
+	Mode   string `json:"mode"`
+	Width  int    `json:"width,omitempty"`
+	Height int    `json:"height,omitempty"`
+}
+type BrowserTab struct {
+	WorktreeTabBase
+	WorktreeID  string          `json:"worktreeId"`
+	URL         string          `json:"url"`
+	ProfileID   string          `json:"profileId"`
+	Viewport    BrowserViewport `json:"viewport"`
+	Zoom        float64         `json:"zoom"`
+	ColorScheme string          `json:"colorScheme"`
+	FaviconURL  *string         `json:"faviconUrl,omitempty"`
+}
+type BrowserPendingReference struct {
+	ID        string `json:"id"`
+	URL       string `json:"url"`
+	Selector  string `json:"selector"`
+	TagName   string `json:"tagName"`
+	Text      string `json:"text"`
+	CreatedAt string `json:"createdAt"`
+}
+type BrowserRecentEntry struct {
+	URL        string  `json:"url"`
+	Title      *string `json:"title,omitempty"`
+	FaviconURL *string `json:"faviconUrl,omitempty"`
+}
+type WorktreeBrowserState struct {
+	PendingReferences []BrowserPendingReference `json:"pendingReferences"`
+	RecentEntries     []BrowserRecentEntry      `json:"recentEntries"`
+}
+
+type TerminalExecutionTarget struct {
+	Kind                string `json:"kind"`
+	Distro              string `json:"distro,omitempty"`
+	ConnectionProfileID string `json:"connectionProfileId,omitempty"`
+}
+type TerminalCwd struct {
+	Kind string `json:"kind"`
+	Path string `json:"path,omitempty"`
+}
+type TerminalPaneConfig struct {
+	ID                 string                  `json:"id"`
+	ProviderInstanceID *string                 `json:"providerInstanceId,omitempty"`
+	Target             TerminalExecutionTarget `json:"target"`
+	ShellProfileID     *string                 `json:"shellProfileId,omitempty"`
+	Cwd                TerminalCwd             `json:"cwd"`
+	CreatedAt          string                  `json:"createdAt"`
+}
+type TerminalLayoutNode struct {
+	Kind      string              `json:"kind"`
+	PaneID    string              `json:"paneId,omitempty"`
+	Direction string              `json:"direction,omitempty"`
+	Ratio     float64             `json:"ratio,omitempty"`
+	First     *TerminalLayoutNode `json:"first,omitempty"`
+	Second    *TerminalLayoutNode `json:"second,omitempty"`
+}
+type TerminalTab struct {
+	WorktreeTabBase
+	CustomTitle  *string              `json:"customTitle"`
+	ActivePaneID string               `json:"activePaneId"`
+	Layout       TerminalLayoutNode   `json:"layout"`
+	Panes        []TerminalPaneConfig `json:"panes"`
+}
+
+type PlaceholderTab struct {
+	WorktreeTabBase
+	Extra map[string]json.RawMessage `json:"-"`
+}
+
+func (t PlaceholderTab) MarshalJSON() ([]byte, error) {
+	fields := make(map[string]json.RawMessage, len(t.Extra)+5)
+	for key, value := range t.Extra {
+		fields[key] = value
+	}
+	base, err := json.Marshal(t.WorktreeTabBase)
+	if err != nil {
+		return nil, err
+	}
+	var known map[string]json.RawMessage
+	if err = json.Unmarshal(base, &known); err != nil {
+		return nil, err
+	}
+	for key, value := range known {
+		fields[key] = value
+	}
+	return json.Marshal(fields)
+}
+
+type WorktreeTabGroup struct {
+	ID                string   `json:"id"`
+	TabIDs            []string `json:"tabIds"`
+	ActiveTabID       *string  `json:"activeTabId"`
+	ActivationHistory []string `json:"activationHistory,omitzero"`
+	PreviewTabID      *string  `json:"previewTabId"`
+}
+
+type WorktreeTabGroupLayoutNode struct {
+	Kind      string                      `json:"kind"`
+	GroupID   string                      `json:"groupId,omitempty"`
+	Direction string                      `json:"direction,omitempty"`
+	Ratio     float64                     `json:"ratio,omitempty"`
+	First     *WorktreeTabGroupLayoutNode `json:"first,omitempty"`
+	Second    *WorktreeTabGroupLayoutNode `json:"second,omitempty"`
+}
+type SourceControlSectionHeights struct {
+	Commits  *int `json:"commits"`
+	Branches *int `json:"branches"`
+	Remotes  *int `json:"remotes"`
+}
+type SourceControlHistoryRefFilter struct {
+	Mode string   `json:"mode"`
+	Refs []string `json:"refs,omitempty"`
+}
+type WorktreeSourceControlState struct {
+	ViewMode                string                        `json:"viewMode"`
+	HistoryViewMode         string                        `json:"historyViewMode"`
+	CollapsedSections       []string                      `json:"collapsedSections"`
+	CollapsedChangeAreas    []string                      `json:"collapsedChangeAreas"`
+	SectionHeights          SourceControlSectionHeights   `json:"sectionHeights"`
+	TargetBranch            *string                       `json:"targetBranch"`
+	HistoryFollowComparison bool                          `json:"historyFollowComparison"`
+	HistoryRefFilter        SourceControlHistoryRefFilter `json:"historyRefFilter"`
+	CollapsedBranchPaths    []string                      `json:"collapsedBranchPaths"`
+}
+type WorktreeSidebarState struct {
+	Visible       bool                       `json:"visible"`
+	Width         int                        `json:"width"`
+	OpenTools     []string                   `json:"openTools"`
+	ItemOrder     []string                   `json:"itemOrder"`
+	ActiveTool    *string                    `json:"activeTool"`
+	TabIDs        []string                   `json:"tabIds"`
+	ActiveTabID   *string                    `json:"activeTabId"`
+	SourceControl WorktreeSourceControlState `json:"sourceControl"`
+}
+type WorktreeSession struct {
+	SchemaVersion  int                        `json:"schemaVersion"`
+	WorktreeID     string                     `json:"worktreeId"`
+	Tabs           []WorktreeTab              `json:"tabs"`
+	ActiveTabID    *string                    `json:"activeTabId"`
+	Browser        WorktreeBrowserState       `json:"browser"`
+	Sidebar        WorktreeSidebarState       `json:"sidebar"`
+	TabGroups      []WorktreeTabGroup         `json:"tabGroups"`
+	MainLayout     WorktreeTabGroupLayoutNode `json:"mainLayout"`
+	FocusedGroupID string                     `json:"focusedGroupId"`
+	UpdatedAt      string                     `json:"updatedAt"`
+}
+
+// UnmarshalJSON uses the complete contract parser and only replaces the receiver
+// after successful validation. Core recovery remains an explicit subsequent step.
+func (s *WorktreeSession) UnmarshalJSON(data []byte) error {
+	next, err := ParseWorktreeSession(data)
+	if err != nil {
+		return err
+	}
+	*s = *next
+	return nil
+}

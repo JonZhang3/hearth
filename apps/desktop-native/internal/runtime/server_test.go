@@ -58,7 +58,7 @@ func TestRuntimeCancelsAbandonedMarkdownDownloadWithoutStoppingOtherWork(t *test
 	}
 }
 
-// A slow operation in one Workspace must not prevent another Chat's save, and
+// A slow operation in one Worktree must not prevent another Chat's save, and
 // EOF must drain both accepted operations before Runtime shutdown completes.
 func TestRuntimeIndependentRequestsAndDrain(t *testing.T) {
 	input, send := io.Pipe()

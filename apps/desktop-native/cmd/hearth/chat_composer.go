@@ -46,7 +46,7 @@ func (d *desktop) chatComposer(ctx *n.Context, view *chatView, interactive, focu
 			ZIndex(-1).PassThrough().AccessHidden(true).Radius(u.Radius3XL).Border(1, border).
 			Background(t.Tokens.Color("raised"))
 		t.Tokens.Elevate(surface, "raised")
-		readOnly := !interactive || view.sending || view.queueBusy || view.movingWorkspace
+		readOnly := !interactive || view.sending || view.queueBusy || view.movingWorktree
 		presentation := view.presentedDraft()
 		if view.sending {
 			presentation = composerDraftPresentation{}
@@ -236,7 +236,7 @@ func composerSubmitBlocked(view *chatView) bool {
 	thread := view.snapshot.Thread
 	// A background re-check of a known-available session keeps the composer
 	// usable; the Runtime still rejects a send into an occupied session.
-	return view.sessionAccessPending && view.sessionAccess == "" || view.sessionAccess == "occupied" || view.sessionAccess == "account_missing" || view.composerMenu.importing || view.sending || view.queueBusy || view.movingWorkspace || (view.configuration.busy && (view.configuration.saved == nil || view.configuration.inFlight != view.configuration.desired)) ||
+	return view.sessionAccessPending && view.sessionAccess == "" || view.sessionAccess == "occupied" || view.sessionAccess == "account_missing" || view.composerMenu.importing || view.sending || view.queueBusy || view.movingWorktree || (view.configuration.busy && (view.configuration.saved == nil || view.configuration.inFlight != view.configuration.desired)) ||
 		view.messageEdit.draft.MessageID != "" || thread.BranchOperationID != "" ||
 		thread.ComposerBlock != "" || thread.ArchivedAt != nil ||
 		thread.ProviderInstanceID == nil || thread.ModelID == nil || composerCompacting(view)

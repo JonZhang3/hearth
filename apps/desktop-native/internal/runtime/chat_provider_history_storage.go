@@ -98,24 +98,24 @@ func (s *ChatService) importProviderHistory(ctx context.Context, input c.Provide
 	if err != nil {
 		return nil, err
 	}
-	workspace, err := s.historyWorkspace(input.WorkspaceID)
+	worktree, err := s.historyWorktree(input.WorktreeID)
 	if err != nil {
 		return nil, err
 	}
-	if workspace.Path != history.workspacePath {
-		return nil, errors.New("Workspace changed while reading Provider history.")
+	if worktree.Path != history.worktreePath {
+		return nil, errors.New("Worktree changed while reading Provider history.")
 	}
 	s.sessions.mu.Lock()
 	defer func() {
 		s.sessions.mu.Unlock()
 		s.sessions.drainNotifications()
-		// Event observers can read the accepted Workspace. Dispatch only
+		// Event observers can read the accepted Worktree. Dispatch only
 		// after releasing the tab/session owner lock.
 		if resultErr == nil && result != nil {
 			result.Snapshot, resultErr = s.publish(result.Snapshot.Thread.ID)
 		}
 	}()
-	current, err := s.sessions.getWorkspaceLocked(input.WorkspaceID)
+	current, err := s.sessions.getWorktreeLocked(input.WorktreeID)
 	if err != nil {
 		return nil, err
 	}
@@ -129,8 +129,8 @@ func (s *ChatService) importProviderHistory(ctx context.Context, input c.Provide
 		if err != nil {
 			return nil, err
 		}
-		if snapshot.Thread.WorkspaceID != input.WorkspaceID || snapshot.Thread.ArchivedAt != nil {
-			return nil, errors.New("This Provider history already belongs to another Workspace or an archived Chat.")
+		if snapshot.Thread.WorktreeID != input.WorktreeID || snapshot.Thread.ArchivedAt != nil {
+			return nil, errors.New("This Provider history already belongs to another Worktree or an archived Chat.")
 		}
 		if err = s.storage.refreshDormantHistory(threadID, history); err != nil {
 			return nil, err
@@ -141,7 +141,7 @@ func (s *ChatService) importProviderHistory(ctx context.Context, input c.Provide
 		}
 		for _, candidate := range current.Tabs {
 			if tab, ok := candidate.(*c.ChatTab); ok && tab.ThreadID == threadID {
-				next, err := core.ActivateWorkspaceTab(current, tab.ID)
+				next, err := core.ActivateWorktreeTab(current, tab.ID)
 				if err != nil {
 					return nil, err
 				}
@@ -149,15 +149,15 @@ func (s *ChatService) importProviderHistory(ctx context.Context, input c.Provide
 				if err != nil {
 					return nil, err
 				}
-				return &c.ChatTabCreateResult{WorkspaceSession: next, Snapshot: snapshot}, nil
+				return &c.ChatTabCreateResult{WorktreeSession: next, Snapshot: snapshot}, nil
 			}
 		}
-		return s.openChatSnapshotLocked(c.ChatTabOpenInput{ThreadID: threadID, WorkspaceID: workspace.ID, TabID: input.TabID, TargetGroupID: input.TargetGroupID, OpenMode: "pinned"}, snapshot)
+		return s.openChatSnapshotLocked(c.ChatTabOpenInput{ThreadID: threadID, WorktreeID: worktree.ID, TabID: input.TabID, TargetGroupID: input.TargetGroupID, OpenMode: "pinned"}, snapshot)
 	}
-	if slices.ContainsFunc(current.Tabs, func(tab c.WorkspaceTab) bool { return tab.TabIdentity().ID == input.TabID }) {
+	if slices.ContainsFunc(current.Tabs, func(tab c.WorktreeTab) bool { return tab.TabIdentity().ID == input.TabID }) {
 		return nil, errors.New("Tab identity already exists.")
 	}
-	if !slices.ContainsFunc(current.TabGroups, func(group c.WorkspaceTabGroup) bool { return group.ID == input.TargetGroupID }) {
+	if !slices.ContainsFunc(current.TabGroups, func(group c.WorktreeTabGroup) bool { return group.ID == input.TargetGroupID }) {
 		return nil, errors.New("The selected Tab Group is unavailable.")
 	}
 	model, mode, err := s.historyModel(*config, history.session.ModelID)
@@ -166,16 +166,16 @@ func (s *ChatService) importProviderHistory(ctx context.Context, input c.Provide
 	}
 	account, _ := json.Marshal(key.Account)
 	now := chatNow()
-	thread := c.ChatThread{ID: uuid.NewString(), WorkspaceID: workspace.ID, CreatedBy: "user", Title: history.session.Title,
+	thread := c.ChatThread{ID: uuid.NewString(), WorktreeID: worktree.ID, CreatedBy: "user", Title: history.session.Title,
 		NativeTitle: true, ProviderInstanceID: &config.InstanceID, ProviderAccountID: account, ModelID: &model.Model, ModelOptions: model.Options,
 		RuntimeMode: mode, InteractionMode: "default", ConfigurationLocked: true, Status: "idle", CreatedAt: history.session.CreatedAt, UpdatedAt: now,
 		MessageCount: len(history.messages), NextOrdinal: history.nextOrdinal}
-	tab := &c.ChatTab{WorkspaceTabBase: c.WorkspaceTabBase{ID: input.TabID, Kind: "chat", Status: "ready", Title: thread.Title, CreatedAt: now}, WorkspaceID: workspace.ID, ThreadID: thread.ID}
-	next, err := core.InsertWorkspaceTab(current, tab, input.TargetGroupID)
+	tab := &c.ChatTab{WorktreeTabBase: c.WorktreeTabBase{ID: input.TabID, Kind: "chat", Status: "ready", Title: thread.Title, CreatedAt: now}, WorktreeID: worktree.ID, ThreadID: thread.ID}
+	next, err := core.InsertWorktreeTab(current, tab, input.TargetGroupID)
 	if err != nil {
 		return nil, err
 	}
-	native := chatNativeSession{NativeSessionID: key.ID, LastAssistantUUID: history.lastClaudeAssistant, ThreadID: thread.ID, Provider: config.Kind, ProviderInstanceID: config.InstanceID, ProviderAccountID: account, CWD: workspace.Path,
+	native := chatNativeSession{NativeSessionID: key.ID, LastAssistantUUID: history.lastClaudeAssistant, ThreadID: thread.ID, Provider: config.Kind, ProviderInstanceID: config.InstanceID, ProviderAccountID: account, CWD: worktree.Path,
 		RuntimeMode: mode, Status: "ready", ModelSelection: &model, CreatedAt: thread.CreatedAt, UpdatedAt: now}
 	native.ResumeCursor = &struct {
 		Provider string `json:"provider"`
@@ -201,7 +201,7 @@ func (s *ChatService) importProviderHistory(ctx context.Context, input c.Provide
 	}
 	s.sessions.commitPersistedLocked(next)
 	snapshot, err := s.storage.ReadChatSnapshot(thread.ID, 25, nil)
-	return &c.ChatTabCreateResult{WorkspaceSession: next, Snapshot: snapshot}, err
+	return &c.ChatTabCreateResult{WorktreeSession: next, Snapshot: snapshot}, err
 }
 
 func (s *ChatService) historyModel(config c.ProviderInstanceConfig, nativeModel string) (c.ModelSelection, string, error) {
@@ -406,7 +406,7 @@ func (s *ChatService) synchronizeHistoryBeforeSend(id string) error {
 	if json.Unmarshal(snapshot.Thread.ProviderAccountID, &account) != nil || historyScope(native.Provider, account) != binding.scope {
 		return errors.New("Provider history account changed.")
 	}
-	history, _, _, err := s.readProviderHistorySelection(ctx, c.ProviderHistoryRequest{WorkspaceID: snapshot.Thread.WorkspaceID,
+	history, _, _, err := s.readProviderHistorySelection(ctx, c.ProviderHistoryRequest{WorktreeID: snapshot.Thread.WorktreeID,
 		ProviderInstanceID: binding.instance, SessionKey: historyKey{binding.id, account}.encode()}, native)
 	if err != nil {
 		return fmt.Errorf("Could not synchronize Provider history: %w", err)

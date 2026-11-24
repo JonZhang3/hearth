@@ -6,16 +6,16 @@ import (
 )
 
 // ProjectNavigationState is the existing app-store selection/session projection;
-// generation is shared with all asynchronous workspace restore/selection work.
+// generation is shared with all asynchronous worktree restore/selection work.
 type ProjectNavigationState struct {
-	Application                 *c.ApplicationSession
-	SelectingWorkspaceID        *string
-	WorkspaceSessions           map[string]*c.WorkspaceSession
-	SelectedWorkspaceSessionID  *string
-	WorkspaceMutationGeneration uint64
+	Application                *c.ApplicationSession
+	SelectingWorktreeID        *string
+	WorktreeSessions           map[string]*c.WorktreeSession
+	SelectedWorktreeSessionID  *string
+	WorktreeMutationGeneration uint64
 }
 type ProjectStateSnapshot struct {
-	Projects   []c.ProjectWithWorkspaces
+	Projects   []c.ProjectWithWorktrees
 	Refreshing bool
 	Navigation ProjectNavigationState
 }
@@ -32,31 +32,31 @@ func cloneNavigation(input ProjectNavigationState) (ProjectNavigationState, erro
 			return output, err
 		}
 	}
-	if input.SelectingWorkspaceID != nil {
-		id := *input.SelectingWorkspaceID
-		output.SelectingWorkspaceID = &id
+	if input.SelectingWorktreeID != nil {
+		id := *input.SelectingWorktreeID
+		output.SelectingWorktreeID = &id
 	}
-	if input.SelectedWorkspaceSessionID != nil {
-		id := *input.SelectedWorkspaceSessionID
-		output.SelectedWorkspaceSessionID = &id
+	if input.SelectedWorktreeSessionID != nil {
+		id := *input.SelectedWorktreeSessionID
+		output.SelectedWorktreeSessionID = &id
 	}
-	output.WorkspaceSessions = map[string]*c.WorkspaceSession{}
-	for id, session := range input.WorkspaceSessions {
+	output.WorktreeSessions = map[string]*c.WorktreeSession{}
+	for id, session := range input.WorktreeSessions {
 		raw, err := json.Marshal(session)
 		if err != nil {
 			return output, err
 		}
-		value, err := c.ParseWorkspaceSession(raw)
+		value, err := c.ParseWorktreeSession(raw)
 		if err != nil {
 			return output, err
 		}
-		output.WorkspaceSessions[id] = value
+		output.WorktreeSessions[id] = value
 	}
 	return output, nil
 }
 
 // SetNavigation installs validated state during Store initialization. Async
-// restoration must instead use CommitWorkspaceRestore with its captured token.
+// restoration must instead use CommitWorktreeRestore with its captured token.
 func (s *ProjectListState) SetNavigation(navigation ProjectNavigationState) error {
 	owned, err := cloneNavigation(navigation)
 	if err != nil {
@@ -83,39 +83,39 @@ func (s *ProjectListState) SnapshotWithNavigation() ProjectStateSnapshot {
 	return ProjectStateSnapshot{Projects: projects, Refreshing: s.refreshing, Navigation: navigation}
 }
 
-// BeginWorkspaceRestore matches initializeWorkspace's generation advance and
-// selectingWorkspaceId reset before Provider discovery and snapshot loading.
-func (s *ProjectListState) BeginWorkspaceRestore() uint64 {
+// BeginWorktreeRestore matches initializeWorktree's generation advance and
+// selectingWorktreeId reset before Provider discovery and snapshot loading.
+func (s *ProjectListState) BeginWorktreeRestore() uint64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.navigation.WorkspaceMutationGeneration++
-	s.navigation.SelectingWorkspaceID = nil
-	return s.navigation.WorkspaceMutationGeneration
+	s.navigation.WorktreeMutationGeneration++
+	s.navigation.SelectingWorktreeID = nil
+	return s.navigation.WorktreeMutationGeneration
 }
-func (s *ProjectListState) IsWorkspaceGeneration(generation uint64) bool {
+func (s *ProjectListState) IsWorktreeGeneration(generation uint64) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return generation == s.navigation.WorkspaceMutationGeneration
+	return generation == s.navigation.WorktreeMutationGeneration
 }
 
-// CommitWorkspaceRestore prevents a late read from reviving a removed selection.
+// CommitWorktreeRestore prevents a late read from reviving a removed selection.
 // The true result authorizes the controller's original Chat hydration follow-up.
-func (s *ProjectListState) CommitWorkspaceRestore(generation uint64, session *c.WorkspaceSession) (bool, error) {
+func (s *ProjectListState) CommitWorktreeRestore(generation uint64, session *c.WorktreeSession) (bool, error) {
 	raw, err := json.Marshal(session)
 	if err != nil {
 		return false, err
 	}
-	owned, err := c.ParseWorkspaceSession(raw)
+	owned, err := c.ParseWorktreeSession(raw)
 	if err != nil {
 		return false, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if generation != s.navigation.WorkspaceMutationGeneration {
+	if generation != s.navigation.WorktreeMutationGeneration {
 		return false, nil
 	}
-	s.navigation.WorkspaceSessions[owned.WorkspaceID] = owned
-	id := owned.WorkspaceID
-	s.navigation.SelectedWorkspaceSessionID = &id
+	s.navigation.WorktreeSessions[owned.WorktreeID] = owned
+	id := owned.WorktreeID
+	s.navigation.SelectedWorktreeSessionID = &id
 	return true, nil
 }

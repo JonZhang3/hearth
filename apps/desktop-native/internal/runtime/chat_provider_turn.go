@@ -15,25 +15,25 @@ import (
 type chatProviderReply func(context.Context, string, map[string][]string) error
 
 type chatProviderTurn struct {
-	sharedAgent                 *openCodeAgentBinding
-	settled                     bool   // The turn completed cleanly, so its process may be kept.
-	home                        string // The home directory the launch environment resolved against.
-	piFiles                     piAgentFiles
-	command                     string
-	priorAssistant              string
-	claudeFork                  *chatEditBoundary
-	service                     *ChatService
-	execution                   *chatExecution
-	thread                      c.ChatThread
-	config                      c.ProviderInstanceConfig
-	selection                   *c.ModelSelection
-	workspace, nativeID, resume string
-	boundSessionID              string
-	env                         map[string]string
-	input                       []codex.TurnInput
-	mu                          sync.Mutex
-	replies                     map[string]chatProviderReply
-	requestIDs                  map[string]string
+	sharedAgent                *openCodeAgentBinding
+	settled                    bool   // The turn completed cleanly, so its process may be kept.
+	home                       string // The home directory the launch environment resolved against.
+	piFiles                    piAgentFiles
+	command                    string
+	priorAssistant             string
+	claudeFork                 *chatEditBoundary
+	service                    *ChatService
+	execution                  *chatExecution
+	thread                     c.ChatThread
+	config                     c.ProviderInstanceConfig
+	selection                  *c.ModelSelection
+	worktree, nativeID, resume string
+	boundSessionID             string
+	env                        map[string]string
+	input                      []codex.TurnInput
+	mu                         sync.Mutex
+	replies                    map[string]chatProviderReply
+	requestIDs                 map[string]string
 }
 
 func (p *chatProviderTurn) emit(method string, fields map[string]any, request string) error {
@@ -78,7 +78,7 @@ func (p *chatProviderTurn) bind(cursor, sessionID string) error {
 		return errors.New("Provider did not return a session identity")
 	}
 	now := chatNow()
-	session := &chatNativeSession{NativeSessionID: sessionID, ThreadID: p.thread.ID, Provider: p.config.Kind, ProviderInstanceID: p.config.InstanceID, ProviderAccountID: p.thread.ProviderAccountID, CWD: p.workspace, RuntimeMode: p.thread.RuntimeMode, ModelSelection: p.selection, Status: "ready", CreatedAt: now, UpdatedAt: now}
+	session := &chatNativeSession{NativeSessionID: sessionID, ThreadID: p.thread.ID, Provider: p.config.Kind, ProviderInstanceID: p.config.InstanceID, ProviderAccountID: p.thread.ProviderAccountID, CWD: p.worktree, RuntimeMode: p.thread.RuntimeMode, ModelSelection: p.selection, Status: "ready", CreatedAt: now, UpdatedAt: now}
 	session.ResumeCursor = &struct {
 		Provider string `json:"provider"`
 		ThreadID string `json:"threadId"`
@@ -213,14 +213,14 @@ func (p *chatProviderTurn) reply(ctx context.Context, id, decision string, answe
 	return reply(ctx, decision, answers)
 }
 
-func (service *ChatService) runOtherChatProvider(ctx context.Context, execution *chatExecution, thread c.ChatThread, config c.ProviderInstanceConfig, selection *c.ModelSelection, workspace string, env map[string]string, home string) error {
+func (service *ChatService) runOtherChatProvider(ctx context.Context, execution *chatExecution, thread c.ChatThread, config c.ProviderInstanceConfig, selection *c.ModelSelection, worktree string, env map[string]string, home string) error {
 	native, err := service.storage.readChatNativeSession(thread.ID)
 	if err != nil {
 		return err
 	}
 	resume := ""
 	if native != nil {
-		if native.ProviderInstanceID != config.InstanceID || native.CWD != workspace || native.Provider != config.Kind || !equalChatAccounts(native.ProviderAccountID, thread.ProviderAccountID) {
+		if native.ProviderInstanceID != config.InstanceID || native.CWD != worktree || native.Provider != config.Kind || !equalChatAccounts(native.ProviderAccountID, thread.ProviderAccountID) {
 			return errors.New("Provider session ownership mismatch")
 		}
 		if native.ResumeCursor != nil {
@@ -230,7 +230,7 @@ func (service *ChatService) runOtherChatProvider(ctx context.Context, execution 
 	prompt, err := chatProviderPrompt(execution.input)
 	command := chatDraftNativeCommand(execution.input)
 	if err == nil && service.skills != nil {
-		prompt, command, err = service.skills.resolveComposerInvocation(ctx, config, workspace, env, execution.input, prompt)
+		prompt, command, err = service.skills.resolveComposerInvocation(ctx, config, worktree, env, execution.input, prompt)
 	}
 	if err != nil {
 		return err
@@ -245,13 +245,13 @@ func (service *ChatService) runOtherChatProvider(ctx context.Context, execution 
 	// register with it for the turn.
 	var launch mcpLaunch
 	if config.Kind == "opencode" && config.ServerURL != nil {
-		if launch, err = service.prepareAgentLaunch(ctx, config, workspace, env, config.LaunchArgs, thread.ID); err != nil {
+		if launch, err = service.prepareAgentLaunch(ctx, config, worktree, env, config.LaunchArgs, thread.ID); err != nil {
 			return err
 		}
 		defer launch.cleanup()
 		config.LaunchArgs = launch.arguments
 	}
-	p := &chatProviderTurn{home: home, sharedAgent: launch.openCodeAgent, command: command, service: service, execution: execution, thread: thread, config: config, selection: selection, workspace: workspace, nativeID: thread.ID, resume: resume, env: env, input: input, replies: map[string]chatProviderReply{}, requestIDs: map[string]string{}}
+	p := &chatProviderTurn{home: home, sharedAgent: launch.openCodeAgent, command: command, service: service, execution: execution, thread: thread, config: config, selection: selection, worktree: worktree, nativeID: thread.ID, resume: resume, env: env, input: input, replies: map[string]chatProviderReply{}, requestIDs: map[string]string{}}
 	if native != nil {
 		p.priorAssistant = native.LastAssistantUUID
 		p.claudeFork = native.ClaudeFork

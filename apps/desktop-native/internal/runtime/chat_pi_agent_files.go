@@ -96,7 +96,7 @@ func (p *chatProviderTurn) followDetachedPiTranscripts(parent context.Context) {
 		e.providerAgents[id] = p.execution.providerAgents[id]
 	}
 	e.piTerminalAt, p.execution.piTerminalAt = p.execution.piTerminalAt, nil
-	reader := &chatProviderTurn{service: s, execution: e, workspace: p.workspace}
+	reader := &chatProviderTurn{service: s, execution: e, worktree: p.worktree}
 	reader.piFiles.files, p.piFiles.files = p.piFiles.files, nil
 	reader.piFiles.runs, p.piFiles.runs = p.piFiles.runs, nil
 	reader.piFiles.parentSession = p.piFiles.parentSession
@@ -210,7 +210,7 @@ func (p *chatProviderTurn) readPiAgentFile(child *piAgentFile) bool {
 			parentTasks := filepath.Join(strings.TrimSuffix(p.piFiles.parentSession, ".jsonl"), "tasks")
 			registeredChild := child.registered && matchesParentID && filepath.IsAbs(entry.Cwd) &&
 				filepath.IsAbs(p.piFiles.parentSession) && sameHistoryPath(filepath.Dir(child.path), parentTasks)
-			child.journal = entry.ID != "" && (registeredChild || sameHistoryPath(entry.Cwd, p.workspace) &&
+			child.journal = entry.ID != "" && (registeredChild || sameHistoryPath(entry.Cwd, p.worktree) &&
 				(entry.ID == child.native || matchesParentID || matchesParentPath))
 			continue
 		}

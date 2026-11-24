@@ -15,8 +15,8 @@ import (
 	n "github.com/egoist/mygo/ui"
 )
 
-func (d *desktop) resetTerminalShellProfile(workspace string, tab *c.TerminalTab) {
-	d.reconcileWorkspaceSession(workspace, func(session *c.WorkspaceSession) *c.WorkspaceSession {
+func (d *desktop) resetTerminalShellProfile(worktree string, tab *c.TerminalTab) {
+	d.reconcileWorktreeSession(worktree, func(session *c.WorktreeSession) *c.WorktreeSession {
 		for i, item := range session.Tabs {
 			current, ok := item.(*c.TerminalTab)
 			if !ok || current.ID != tab.ID {
@@ -36,12 +36,12 @@ func (d *desktop) resetTerminalShellProfile(workspace string, tab *c.TerminalTab
 	}, func() { d.releaseTerminalView(tab.ID) })
 }
 
-func (d *desktop) openTerminalWorkspaceTarget(target c.NativeTerminalLink) {
+func (d *desktop) openTerminalWorktreeTarget(target c.NativeTerminalLink) {
 	if target.Kind == "file" {
 		d.openExplorerFileAt(d.explorerView(), target.RelativePath, target.Line, target.Column)
 		return
 	}
-	if target.Kind == "directory" || target.Kind == "workspace" {
+	if target.Kind == "directory" || target.Kind == "worktree" {
 		v := d.explorerView()
 		if target.Kind == "directory" {
 			d.loadExplorerDirectory(v, "", false)
@@ -57,7 +57,7 @@ func (d *desktop) openTerminalWorkspaceTarget(target c.NativeTerminalLink) {
 			}
 			v.dirty = true
 		}
-		d.openWorkspaceTool(target.WorkspaceID, "file-explorer")
+		d.openWorktreeTool(target.WorktreeID, "file-explorer")
 	}
 }
 
@@ -95,7 +95,7 @@ func (d *desktop) terminalMenu(ctx *n.Context, trigger n.Element, tab *c.Termina
 			actions = append(actions, u.ContextMenuAction{ID: "openLink", Label: d.tr.TerminalOpenLink(), Icon: "LinkSquare01Icon"})
 		}
 		actions = append(actions,
-			u.ContextMenuAction{ID: "directory", Label: d.tr.ProjectAddSelectDirectory(), Icon: "Folder01Icon", Disabled: !d.canCreateTerminal() || !d.chatWorkspaceIsLocal(view.workspaceID)},
+			u.ContextMenuAction{ID: "directory", Label: d.tr.ProjectAddSelectDirectory(), Icon: "Folder01Icon", Disabled: !d.canCreateTerminal() || !d.chatWorktreeIsLocal(view.worktreeID)},
 			u.ContextMenuAction{ID: "interrupt", Label: "Interrupt (SIGINT)", Icon: "StopCircleIcon", Disabled: view.exited},
 		)
 		if view.window == nil {
@@ -166,23 +166,23 @@ func (d *desktop) terminateTerminalInventory(targets []c.NativeTerminalTarget) {
 	if len(targets) == 0 || len(d.terminatingTerminals) != 0 {
 		return
 	}
-	byWorkspace := make(map[string][]c.NativeTerminalTarget)
-	d.terminatingTerminals = make(map[workspaceTabTarget]bool)
+	byWorktree := make(map[string][]c.NativeTerminalTarget)
+	d.terminatingTerminals = make(map[worktreeTabTarget]bool)
 	var failed []string
 	for _, target := range targets {
-		if d.workspaceUnavailable(target.WorkspaceID) {
+		if d.worktreeUnavailable(target.WorktreeID) {
 			failed = append(failed, terminalTerminationName(target))
 			continue
 		}
-		// The Workspace queue lets an earlier single-tab check finish first.
+		// The Worktree queue lets an earlier single-tab check finish first.
 		// Batch confirmation still covers its target, including running tasks.
-		d.terminatingTerminals[workspaceTabTarget{target.WorkspaceID, target.TabID}] = true
-		byWorkspace[target.WorkspaceID] = append(byWorkspace[target.WorkspaceID], target)
+		d.terminatingTerminals[worktreeTabTarget{target.WorktreeID, target.TabID}] = true
+		byWorktree[target.WorktreeID] = append(byWorktree[target.WorktreeID], target)
 	}
 	d.terminalClose.queue = slices.DeleteFunc(d.terminalClose.queue, func(request terminalCloseRequest) bool {
-		return d.terminatingTerminals[workspaceTabTarget{request.workspaceID, request.tabID}]
+		return d.terminatingTerminals[worktreeTabTarget{request.worktreeID, request.tabID}]
 	})
-	pending, count := len(byWorkspace), 0
+	pending, count := len(byWorktree), 0
 	showResult := func() {
 		if len(failed) > 0 {
 			d.toasts.Show(u.ToastError, d.tr.ResourcesActionsPartial(count, strings.Join(failed, ", ")), u.ToastOptions{})
@@ -193,16 +193,16 @@ func (d *desktop) terminateTerminalInventory(targets []c.NativeTerminalTarget) {
 	if pending == 0 {
 		showResult()
 	}
-	for workspace, owned := range byWorkspace {
+	for worktree, owned := range byWorktree {
 		var results []c.NativeTerminalTermination
-		d.enqueueWorkspaceOperation(workspace, func(ctx context.Context) (*c.WorkspaceSession, error) {
+		d.enqueueWorktreeOperation(worktree, func(ctx context.Context) (*c.WorktreeSession, error) {
 			requestCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
 			defer cancel()
 			return nil, d.client.Request(requestCtx, "nativeTerminal.terminate", c.NativeTerminalRequest{Targets: owned}, &results)
 		}, func(error) {
 			var retired []string
 			for _, target := range owned {
-				delete(d.terminatingTerminals, workspaceTabTarget{target.WorkspaceID, target.TabID})
+				delete(d.terminatingTerminals, worktreeTabTarget{target.WorktreeID, target.TabID})
 				i := slices.IndexFunc(results, func(result c.NativeTerminalTermination) bool { return result.TabID == target.TabID })
 				if i < 0 || results[i].Error != "" {
 					failed = append(failed, terminalTerminationName(target))
@@ -211,7 +211,7 @@ func (d *desktop) terminateTerminalInventory(targets []c.NativeTerminalTarget) {
 				retired = append(retired, target.TabID)
 				count++
 			}
-			d.applyTerminalRetirements(workspace, retired)
+			d.applyTerminalRetirements(worktree, retired)
 			pending--
 			if pending == 0 {
 				showResult()
@@ -298,11 +298,11 @@ func (d *desktop) pickTerminalDirectory() {
 	if d.data == nil || d.data.Session == nil {
 		return
 	}
-	workspace := d.data.Session.WorkspaceID
+	worktree := d.data.Session.WorktreeID
 	go func() {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: d.window, Title: d.tr.ProjectAddSelectDirectory(), Directory: true})
 		mygo.RunOnMain(func() {
-			if err == nil && len(paths) == 1 && d.data != nil && d.data.Session != nil && d.data.Session.WorkspaceID == workspace {
+			if err == nil && len(paths) == 1 && d.data != nil && d.data.Session != nil && d.data.Session.WorktreeID == worktree {
 				d.createTerminalAt(nil, d.tr.TerminalName(), c.TerminalCwd{Kind: "fixed", Path: paths[0]})
 			}
 		})

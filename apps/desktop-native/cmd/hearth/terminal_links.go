@@ -30,16 +30,16 @@ func (d *desktop) terminalLinkVisible(view *desktopTerminal, stream *terminalStr
 	if view.window != nil {
 		return true
 	}
-	if d.settings.open || d.data != nil && d.data.Application != nil && d.data.Application.CurrentView != "workspace" {
+	if d.settings.open || d.data != nil && d.data.Application != nil && d.data.Application.CurrentView != "worktree" {
 		return false
 	}
-	session := d.presentedWorkspaceSession()
-	if session == nil || session.WorkspaceID != stream.input.WorkspaceID {
+	session := d.presentedWorktreeSession()
+	if session == nil || session.WorktreeID != stream.input.WorktreeID {
 		return false
 	}
 	id := stream.input.TabID
 	return session.Sidebar.Visible && session.Sidebar.ActiveTabID != nil && *session.Sidebar.ActiveTabID == id ||
-		slices.ContainsFunc(session.TabGroups, func(group c.WorkspaceTabGroup) bool {
+		slices.ContainsFunc(session.TabGroups, func(group c.WorktreeTabGroup) bool {
 			return group.ActiveTabID != nil && *group.ActiveTabID == id
 		})
 }
@@ -133,7 +133,7 @@ func (d *desktop) openTerminalLinkTarget(view *desktopTerminal, in c.NativeTermi
 	case "url":
 		// Fall back to the system browser when the in-app engine cannot start.
 		if action != "openSystem" && d.browser.canOpenLinks() {
-			if d.data != nil && d.data.Session != nil && d.data.Session.WorkspaceID == in.WorkspaceID {
+			if d.data != nil && d.data.Session != nil && d.data.Session.WorktreeID == in.WorktreeID {
 				d.createBrowserAt(target.URL)
 			}
 		} else if err := mygo.Shell.OpenExternal(target.URL); err != nil {
@@ -141,43 +141,43 @@ func (d *desktop) openTerminalLinkTarget(view *desktopTerminal, in c.NativeTermi
 		}
 	case "reveal":
 		mygo.Shell.ShowItemInFolder(target.Path)
-	case "file", "workspace", "directory":
-		if action != "openSystem" && target.Kind == "directory" && target.WorkspaceID == "" {
+	case "file", "worktree", "directory":
+		if action != "openSystem" && target.Kind == "directory" && target.WorktreeID == "" {
 			d.add(target.Path, "detect")
 		} else if action == "openSystem" {
 			if err := mygo.Shell.OpenPath(target.Path); err != nil {
 				d.chatLinkError(err)
 			}
-		} else if target.WorkspaceID == "" {
+		} else if target.WorktreeID == "" {
 			d.openTerminalExternalFile(view, in, target, generation)
-		} else if d.data != nil && d.data.Session != nil && d.data.Session.WorkspaceID == target.WorkspaceID {
-			d.openTerminalWorkspaceTarget(target)
-		} else if !d.workspaceUnavailable(target.WorkspaceID) && !d.fileClose.open && !d.fileClose.pending {
+		} else if d.data != nil && d.data.Session != nil && d.data.Session.WorktreeID == target.WorktreeID {
+			d.openTerminalWorktreeTarget(target)
+		} else if !d.worktreeUnavailable(target.WorktreeID) && !d.fileClose.open && !d.fileClose.pending {
 			d.terminalLink = &target
-			d.selectWorkspace(target.WorkspaceID)
+			d.selectWorktree(target.WorktreeID)
 		}
 	}
 }
 
 func (d *desktop) openTerminalExternalFile(view *desktopTerminal, in c.NativeTerminalRequest, target c.NativeTerminalLink, generation uint64) {
-	if d.workspaceUnavailable(in.WorkspaceID) || d.data == nil || d.data.Session == nil || d.data.Session.WorkspaceID != in.WorkspaceID {
+	if d.worktreeUnavailable(in.WorktreeID) || d.data == nil || d.data.Session == nil || d.data.Session.WorktreeID != in.WorktreeID {
 		return
 	}
 	stream := view.stream
 	if !d.terminalLinkVisible(view, stream) || generation != d.terminalLinkGeneration {
 		return
 	}
-	d.openLinkedFile(in.WorkspaceID, target, func() bool { return generation == d.terminalLinkGeneration && d.terminalLinkVisible(view, stream) }, func(ctx context.Context, id string) error {
+	d.openLinkedFile(in.WorktreeID, target, func() bool { return generation == d.terminalLinkGeneration && d.terminalLinkVisible(view, stream) }, func(ctx context.Context, id string) error {
 		request := in
 		request.FileTabID, request.ExpectedPath = id, target.Path
 		return stream.request("link.open", request, nil)
 	})
 }
 
-func (d *desktop) openLinkedFile(workspace string, target c.NativeTerminalLink, visible func() bool, grant func(context.Context, string) error) {
+func (d *desktop) openLinkedFile(worktree string, target c.NativeTerminalLink, visible func() bool, grant func(context.Context, string) error) {
 	candidate := &c.FileTab{
-		WorkspaceTabBase: c.WorkspaceTabBase{ID: uuid.NewString(), Kind: "file", Title: filepath.Base(target.Path), CreatedAt: time.Now().UTC().Format(time.RFC3339Nano), Status: "ready"},
-		WorkspaceID:      workspace, RelativePath: filepath.Base(target.Path), ExternalPath: &target.Path, ViewMode: "preview",
+		WorktreeTabBase: c.WorktreeTabBase{ID: uuid.NewString(), Kind: "file", Title: filepath.Base(target.Path), CreatedAt: time.Now().UTC().Format(time.RFC3339Nano), Status: "ready"},
+		WorktreeID:      worktree, RelativePath: filepath.Base(target.Path), ExternalPath: &target.Path, ViewMode: "preview",
 	}
 	if target.Line > 0 {
 		candidate.ViewMode = "source"
@@ -187,12 +187,12 @@ func (d *desktop) openLinkedFile(workspace string, target c.NativeTerminalLink, 
 	currentLink := func() bool {
 		valid := false
 		mygo.RunOnMain(func() {
-			valid = visible() && !d.workspaceUnavailable(workspace)
+			valid = visible() && !d.worktreeUnavailable(worktree)
 		})
 		return valid
 	}
-	d.enqueueWorkspaceOperation(workspace, func(ctx context.Context) (*c.WorkspaceSession, error) {
-		return d.persistWorkspaceChange(ctx, workspace, func(current *c.WorkspaceSession) (*c.WorkspaceSession, error) {
+	d.enqueueWorktreeOperation(worktree, func(ctx context.Context) (*c.WorktreeSession, error) {
+		return d.persistWorktreeChange(ctx, worktree, func(current *c.WorktreeSession) (*c.WorktreeSession, error) {
 			if !currentLink() {
 				return current, nil
 			}
@@ -242,19 +242,19 @@ func (d *desktop) openLinkedFile(workspace string, target c.NativeTerminalLink, 
 	})
 }
 
-func openExternalFileTab(current *c.WorkspaceSession, candidate *c.FileTab) (*c.FileTab, *c.WorkspaceSession, error) {
+func openExternalFileTab(current *c.WorktreeSession, candidate *c.FileTab) (*c.FileTab, *c.WorktreeSession, error) {
 	for _, item := range current.Tabs {
 		if file, ok := item.(*c.FileTab); ok && file.ExternalPath != nil && *file.ExternalPath == *candidate.ExternalPath {
-			next, err := core.ActivateWorkspaceTab(current, file.ID)
+			next, err := core.ActivateWorktreeTab(current, file.ID)
 			return file, next, err
 		}
 	}
-	next, err := core.InsertWorkspaceTab(current, candidate, "")
+	next, err := core.InsertWorktreeTab(current, candidate, "")
 	return candidate, next, err
 }
 
 func terminalFileRequest(tab *c.FileTab) c.NativeTerminalRequest {
-	return c.NativeTerminalRequest{WorkspaceID: tab.WorkspaceID, FileTabID: tab.ID, ExpectedPath: *tab.ExternalPath}
+	return c.NativeTerminalRequest{WorktreeID: tab.WorktreeID, FileTabID: tab.ID, ExpectedPath: *tab.ExternalPath}
 }
 
 func (d *desktop) releaseTerminalFileAccess(tab *c.FileTab) {
@@ -298,9 +298,9 @@ func (d *desktop) terminalLinkActions(target c.NativeTerminalLink) []u.ContextMe
 			{ID: "openLink", Label: d.tr.TerminalOpenFileInApp(), Icon: "File01Icon", HintKeys: inAppKeys},
 			{ID: "openSystem", Label: d.tr.TerminalOpenFileWithDefaultApp(), Icon: "LinkSquare01Icon", HintKeys: systemKeys},
 		}
-	case "workspace", "directory":
+	case "worktree", "directory":
 		inApp := u.ContextMenuAction{ID: "openLink", Label: d.tr.TerminalOpenFileInApp(), Icon: "Folder01Icon", HintKeys: inAppKeys}
-		if target.WorkspaceID == "" {
+		if target.WorktreeID == "" {
 			inApp.ID, inApp.Label = "addDirectory", d.tr.NavigationAddProject()
 		}
 		return []u.ContextMenuAction{inApp, {ID: "openSystem", Label: d.tr.TerminalOpenInSystem(), Icon: "LinkSquare01Icon", HintKeys: systemKeys}}

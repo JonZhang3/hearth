@@ -13,7 +13,7 @@ import (
 )
 
 // A window becoming smaller must not permanently discard the user's saved
-// workspace width. Only an explicit resize or toggle may change preferences.
+// worktree width. Only an explicit resize or toggle may change preferences.
 func TestShellPreferencesPreserveExplicitChoicesAcrossWindowChanges(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "shell.json")
 	s := OpenShellLayout(path, func(err error) { t.Fatal(err) })
@@ -45,7 +45,7 @@ func TestShellPreferencesPreserveExplicitChoicesAcrossWindowChanges(t *testing.T
 }
 
 func sidebarFixture(id string) *c.SidebarState {
-	return &c.SidebarState{ProjectOrder: []string{id}, WorkspaceOrders: map[string][]string{id: {"workspace"}}, Pins: []c.SidebarPin{}}
+	return &c.SidebarState{ProjectOrder: []string{id}, WorktreeOrders: map[string][]string{id: {"worktree"}}, Pins: []c.SidebarPin{}}
 }
 
 // A late refresh cannot undo accepted navigation, and a second drag/pin cannot
@@ -87,8 +87,8 @@ func TestSidebarPreferencesRejectsStaleReadsAcrossMutation(t *testing.T) {
 	if snapshot.Busy || snapshot.State.ProjectOrder[0] != "latest" {
 		t.Fatal("latest accepted navigation was lost")
 	}
-	snapshot.State.WorkspaceOrders["latest"][0] = "caller mutation"
-	if s.Snapshot().State.WorkspaceOrders["latest"][0] != "workspace" {
+	snapshot.State.WorktreeOrders["latest"][0] = "caller mutation"
+	if s.Snapshot().State.WorktreeOrders["latest"][0] != "worktree" {
 		t.Fatal("consumer mutated provider-owned preferences")
 	}
 }
@@ -177,7 +177,7 @@ func TestSidebarControllerPreservesAcceptedWriteAcrossUnmount(t *testing.T) {
 			return nil
 		}
 	}
-	empty := c.SidebarState{ProjectOrder: []string{}, WorkspaceOrders: map[string][]string{}, Pins: []c.SidebarPin{}}
+	empty := c.SidebarState{ProjectOrder: []string{}, WorktreeOrders: map[string][]string{}, Pins: []c.SidebarPin{}}
 	p.Mount()
 	first, second := read(), read()
 	first <- sidebarAnswer{value: &empty}
@@ -301,27 +301,27 @@ func (a *sidebarControllerAPI) OnRuntimeRestart(f func()) func() {
 }
 
 // Sidebar moves must stay within the actual project's visible siblings. A
-// project shortcut sharing a workspace ID cannot hide that workspace, and pinned
+// project shortcut sharing a worktree ID cannot hide that worktree, and pinned
 // rows cannot become invisible insertion anchors in the ordinary tree.
 func TestSidebarMovementScopesPreserveVisibleResourceOwnership(t *testing.T) {
-	projects := []c.ProjectWithWorkspaces{
-		{Project: c.Project{ID: "p"}, Workspaces: []c.Workspace{{ID: "a"}, {ID: "b"}, {ID: "c"}}},
-		{Project: c.Project{ID: "q"}, Workspaces: []c.Workspace{{ID: "p"}}},
+	projects := []c.ProjectWithWorktrees{
+		{Project: c.Project{ID: "p"}, Worktrees: []c.Worktree{{ID: "a"}, {ID: "b"}, {ID: "c"}}},
+		{Project: c.Project{ID: "q"}, Worktrees: []c.Worktree{{ID: "p"}}},
 	}
-	state := c.SidebarState{ProjectOrder: []string{"q", "p"}, WorkspaceOrders: map[string][]string{"p": {"c", "a"}}, Pins: []c.SidebarPin{{Target: c.SidebarTarget{Kind: "project", ID: "p"}}, {Target: c.SidebarTarget{Kind: "workspace", ID: "a"}}}}
-	got := SidebarSiblings(projects, state, c.SidebarTarget{Kind: "workspace", ID: "b"}, "tree")
+	state := c.SidebarState{ProjectOrder: []string{"q", "p"}, WorktreeOrders: map[string][]string{"p": {"c", "a"}}, Pins: []c.SidebarPin{{Target: c.SidebarTarget{Kind: "project", ID: "p"}}, {Target: c.SidebarTarget{Kind: "worktree", ID: "a"}}}}
+	got := SidebarSiblings(projects, state, c.SidebarTarget{Kind: "worktree", ID: "b"}, "tree")
 	if len(got) != 2 || got[0].ID != "c" || got[1].ID != "b" {
 		t.Fatal("pinned or wrong-project drop anchors", got)
 	}
-	got = SidebarSiblings(projects, state, c.SidebarTarget{Kind: "workspace", ID: "p"}, "tree")
+	got = SidebarSiblings(projects, state, c.SidebarTarget{Kind: "worktree", ID: "p"}, "tree")
 	if len(got) != 1 || got[0].ID != "p" {
-		t.Fatal("project pin hid same-ID workspace", got)
+		t.Fatal("project pin hid same-ID worktree", got)
 	}
-	if SidebarScope(projects, c.SidebarTarget{Kind: "workspace", ID: "p"}, "tree") == SidebarScope(projects, c.SidebarTarget{Kind: "workspace", ID: "b"}, "tree") {
+	if SidebarScope(projects, c.SidebarTarget{Kind: "worktree", ID: "p"}, "tree") == SidebarScope(projects, c.SidebarTarget{Kind: "worktree", ID: "b"}, "tree") {
 		t.Fatal("different project drag scopes merged")
 	}
 	got = SidebarSiblings(projects, state, c.SidebarTarget{Kind: "project", ID: "q"}, "pins")
-	if len(got) != 2 || got[0].Kind != "project" || got[1].Kind != "workspace" {
+	if len(got) != 2 || got[0].Kind != "project" || got[1].Kind != "worktree" {
 		t.Fatal("mixed pin region lost identity", got)
 	}
 }
@@ -395,10 +395,10 @@ func TestNotificationPreferencesPreserveIndependentChoices(t *testing.T) {
 func TestChatNotificationsTrackBackgroundOwnershipAndRejectStaleDispatch(t *testing.T) {
 	tracker := NewChatNotificationTracker()
 	sequence := int64(1)
-	summary := c.WorkspaceAgentSummary{Kind: "chat", WorkspaceID: "workspace", ThreadID: "background", Title: "Conversation", Sequence: &sequence, Activity: "idle"}
+	summary := c.WorktreeAgentSummary{Kind: "chat", WorktreeID: "worktree", ThreadID: "background", Title: "Conversation", Sequence: &sequence, Activity: "idle"}
 	completed := time.Now().Add(time.Hour).Format(time.RFC3339Nano)
-	thread := c.ChatThread{ID: summary.ThreadID, WorkspaceID: summary.WorkspaceID, Title: summary.Title, Status: "idle", LatestTurn: &c.ChatLatestTurn{State: "done", CompletedAt: &completed}}
-	event := c.ChatUpdatedEvent{ThreadID: thread.ID, WorkspaceID: thread.WorkspaceID, Sequence: 1, Thread: thread}
+	thread := c.ChatThread{ID: summary.ThreadID, WorktreeID: summary.WorktreeID, Title: summary.Title, Status: "idle", LatestTurn: &c.ChatLatestTurn{State: "done", CompletedAt: &completed}}
+	event := c.ChatUpdatedEvent{ThreadID: thread.ID, WorktreeID: thread.WorktreeID, Sequence: 1, Thread: thread}
 	tracker.UpdateTranscript(event)
 	if _, notify := tracker.ObserveSummary(summary, true, false); notify {
 		t.Fatal("transcript date replayed completion without Runtime authority")
@@ -558,7 +558,7 @@ func TestExternalApplicationPreferencePreservesUnavailableChoice(t *testing.T) {
 }
 
 // A refresh or removed subtree must never publish stale filesystem identities
-// back into the current Workspace, even when older IO completes last.
+// back into the current Worktree, even when older IO completes last.
 func TestExplorerReadsCannotResurrectSupersededOrRemovedEntries(t *testing.T) {
 	loader := NewExplorerDirectoryLoader(nil)
 	defer loader.Close()
@@ -606,7 +606,7 @@ func TestExplorerReadsCannotResurrectSupersededOrRemovedEntries(t *testing.T) {
 }
 
 // Cancelling Expand All must not cancel a directory read still needed by a
-// manual expansion in the same Workspace.
+// manual expansion in the same Worktree.
 func TestExplorerCancelledWaiterDoesNotCancelSharedRead(t *testing.T) {
 	loader := NewExplorerDirectoryLoader(nil)
 	defer loader.Close()

@@ -20,19 +20,19 @@ func (h *NativeRemoteHosts) requestAgentRefresh(host string) {
 	}
 }
 
-func (h *NativeRemoteHosts) forgetWorkspaceAgents(ids []string) {
+func (h *NativeRemoteHosts) forgetWorktreeAgents(ids []string) {
 	h.agentMu.Lock()
 	defer h.agentMu.Unlock()
 	for _, id := range ids {
 		for _, rows := range h.remoteRows {
 			for key, w := range rows {
-				if w.WorkspaceID == id {
+				if w.WorktreeID == id {
 					delete(rows, key)
 				}
 			}
 		}
 		if h.navigation != nil {
-			h.navigation.ForgetWorkspace(id)
+			h.navigation.ForgetWorktree(id)
 		}
 	}
 }
@@ -61,7 +61,7 @@ func (h *NativeRemoteHosts) refreshAgentNavigation(ctx context.Context, host str
 	h.agentMu.Lock()
 	a.reading = true
 	h.agentMu.Unlock()
-	value, err := client.Request(ctx, "workspaceSession.agentSnapshot", json.RawMessage(`{}`), RemoteRPCOptions{})
+	value, err := client.Request(ctx, "worktreeSession.agentSnapshot", json.RawMessage(`{}`), RemoteRPCOptions{})
 	h.agentMu.Lock()
 	defer h.agentMu.Unlock()
 	newer := a.duringRead
@@ -74,7 +74,7 @@ func (h *NativeRemoteHosts) refreshAgentNavigation(ctx context.Context, host str
 	if snapshot.RuntimeInstanceID != client.Hello().Incarnation {
 		return sshPromptError("REMOTE_PROTOCOL_ERROR", "The Agent snapshot belongs to another Relay.")
 	}
-	items := map[string]c.WorkspaceAgentSummary{}
+	items := map[string]c.WorktreeAgentSummary{}
 	for _, item := range snapshot.Items {
 		items[item.Key()] = item
 	}
@@ -88,7 +88,7 @@ func (h *NativeRemoteHosts) refreshAgentNavigation(ctx context.Context, host str
 	active := true
 	for key, w := range h.remoteRows[host] {
 		if _, ok := items[key]; !ok {
-			changes = append(changes, c.AgentNavigationChange{Operation: "remove", Key: key, WorkspaceID: w.WorkspaceID})
+			changes = append(changes, c.AgentNavigationChange{Operation: "remove", Key: key, WorktreeID: w.WorktreeID})
 		}
 	}
 	for _, item := range items {
@@ -125,7 +125,7 @@ func (h *NativeRemoteHosts) watchAgentNavigation(host string, a *nativeHostAttac
 	}
 }
 
-func applyHostAgentChanges(items map[string]c.WorkspaceAgentSummary, changes []c.AgentNavigationChange) {
+func applyHostAgentChanges(items map[string]c.WorktreeAgentSummary, changes []c.AgentNavigationChange) {
 	for _, change := range changes {
 		switch change.Operation {
 		case "upsert":
@@ -135,12 +135,12 @@ func applyHostAgentChanges(items map[string]c.WorkspaceAgentSummary, changes []c
 				delete(items, change.Summary.Key())
 			}
 		case "remove":
-			if items[change.Key].WorkspaceID == change.WorkspaceID {
+			if items[change.Key].WorktreeID == change.WorktreeID {
 				delete(items, change.Key)
 			}
 		case "invalidate":
 			for key, item := range items {
-				if item.WorkspaceID == change.WorkspaceID {
+				if item.WorktreeID == change.WorktreeID {
 					delete(items, key)
 				}
 			}

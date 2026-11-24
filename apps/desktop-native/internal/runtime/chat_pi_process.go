@@ -42,7 +42,7 @@ func (service *ChatService) prewarmPi(thread c.ChatThread, target *chatLaunchTar
 	if thread.InteractionMode == "plan" {
 		return
 	}
-	cwd := target.workspace.Path
+	cwd := target.worktree.Path
 	target.env["PI_SKIP_VERSION_CHECK"] = "1"
 	var session string
 	if native := target.native; native != nil && native.ResumeCursor != nil {

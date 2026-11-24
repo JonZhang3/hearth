@@ -17,7 +17,7 @@ type DirectoryEntry struct {
 	Ignored      bool   `json:"ignored"`
 }
 
-// FileRunNotebookCell runs a confirmed cell from a saved workspace file.
+// FileRunNotebookCell runs a confirmed cell from a saved worktree file.
 const FileRunNotebookCell = "files.runNotebookCell"
 
 // NotebookRunTimeout bounds queueing and execution of a confirmed cell.
@@ -39,7 +39,7 @@ type NotebookRunResult struct {
 	ExitCode int    `json:"exitCode"`
 }
 
-// FileRequest keeps file operations scoped to an existing Workspace identity.
+// FileRequest keeps file operations scoped to an existing Worktree identity.
 type FileRequest struct {
 	RecoverText bool              `json:"recoverText,omitempty"`
 	CellID      string            `json:"cellId,omitempty"`
@@ -53,7 +53,7 @@ type FileRequest struct {
 	Content     string            `json:"content"`
 	Baseline    *FileDiskBaseline `json:"baseline"`
 
-	WorkspaceID                      string `json:"workspaceId"`
+	WorktreeID                       string `json:"worktreeId"`
 	RelativePath                     string `json:"relativePath"`
 	ParentRelativePath               string `json:"parentRelativePath"`
 	Name                             string `json:"name"`
@@ -107,7 +107,7 @@ func ParseFileRequest(method string, raw []byte) (*FileRequest, error) {
 	o := readSchemaObject(raw)
 	p := &FileRequest{}
 	if method != "files.preview.read" && method != "files.preview.close" && method != "files.preview.closeOwner" {
-		p.WorkspaceID = o.text("workspaceId", 1, -1)
+		p.WorktreeID = o.text("worktreeId", 1, -1)
 	}
 	if strings.HasPrefix(method, "files.preview.") {
 		p.OwnerID = o.text("ownerId", 1, -1)
@@ -116,11 +116,11 @@ func ParseFileRequest(method string, raw []byte) (*FileRequest, error) {
 		s := o.text(key, 0, 4096)
 		normalized := strings.ReplaceAll(s, "\\", "/")
 		if !ValidFileRelativePath(s) {
-			o.fail(key, "File path must stay relative to its Workspace.")
+			o.fail(key, "File path must stay relative to its Worktree.")
 		}
 		for _, segment := range strings.Split(normalized, "/") {
 			if segment == ".." {
-				o.fail(key, "File path must stay relative to its Workspace.")
+				o.fail(key, "File path must stay relative to its Worktree.")
 			}
 		}
 		return s
@@ -198,12 +198,12 @@ type FilePreviewResource struct {
 	Size       int64  `json:"size"`
 }
 
-// ExternalChatFileRequest binds a desktop-confirmed local preview to a Workspace and file tab.
+// ExternalChatFileRequest binds a desktop-confirmed local preview to a Worktree and file tab.
 type ExternalChatFileRequest struct {
-	WorkspaceID string `json:"workspaceId"`
-	Path        string `json:"path"`
-	Ticket      string `json:"ticket,omitempty"`
-	FileTabID   string `json:"fileTabId,omitempty"`
+	WorktreeID string `json:"worktreeId"`
+	Path       string `json:"path"`
+	Ticket     string `json:"ticket,omitempty"`
+	FileTabID  string `json:"fileTabId,omitempty"`
 }
 type ExternalChatFileCandidate struct {
 	Path   string `json:"path"`

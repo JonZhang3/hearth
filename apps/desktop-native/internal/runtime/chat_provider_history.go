@@ -21,7 +21,7 @@ type historySession struct {
 }
 
 type historyTranscript struct {
-	workspacePath       string
+	worktreePath        string
 	session             historySession
 	messages            []c.ChatMessage
 	activities          []c.ChatActivity
@@ -64,22 +64,22 @@ func parseHistoryKey(value string) (historyKey, error) {
 	return key, nil
 }
 
-func (s *ChatService) historyWorkspace(workspaceID string) (*c.Workspace, error) {
-	workspace, err := s.storage.GetWorkspace(workspaceID)
+func (s *ChatService) historyWorktree(worktreeID string) (*c.Worktree, error) {
+	worktree, err := s.storage.GetWorktree(worktreeID)
 	if err != nil {
 		return nil, err
 	}
-	if workspace == nil || workspace.Availability != "available" {
-		return nil, errors.New("Workspace is unavailable.")
+	if worktree == nil || worktree.Availability != "available" {
+		return nil, errors.New("Worktree is unavailable.")
 	}
-	binding, err := s.storage.ResolveWorkspaceBinding(workspaceID)
+	binding, err := s.storage.ResolveWorktreeBinding(worktreeID)
 	if err != nil {
 		return nil, err
 	}
 	if binding == nil || binding.Host.Kind != "local" {
-		return nil, errors.New("Provider history requires the owning local Workspace.")
+		return nil, errors.New("Provider history requires the owning local Worktree.")
 	}
-	return workspace, nil
+	return worktree, nil
 }
 
 func (s *ChatService) historyAdapter(ctx context.Context, config c.ProviderInstanceConfig, account *string, cwd string) (historyAdapter, error) {
@@ -116,9 +116,9 @@ func (s *ChatService) historyAdapter(ctx context.Context, config c.ProviderInsta
 	}
 }
 
-func (s *ChatService) listProviderHistory(ctx context.Context, workspaceID string) (c.ProviderHistoryList, error) {
+func (s *ChatService) listProviderHistory(ctx context.Context, worktreeID string) (c.ProviderHistoryList, error) {
 	result := c.ProviderHistoryList{Sessions: []c.ProviderHistorySession{}, Failures: []c.ProviderHistoryFailure{}}
-	workspace, err := s.historyWorkspace(workspaceID)
+	worktree, err := s.historyWorktree(worktreeID)
 	if err != nil {
 		return result, err
 	}
@@ -142,7 +142,7 @@ func (s *ChatService) listProviderHistory(ctx context.Context, workspaceID strin
 			defer func() { <-limit }()
 			probe, cancel := context.WithTimeout(ctx, 15*time.Second)
 			defer cancel()
-			rows, err := s.listProviderHistoryInstance(probe, config, workspace.Path)
+			rows, err := s.listProviderHistoryInstance(probe, config, worktree.Path)
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {
@@ -210,7 +210,7 @@ func (s *ChatService) readProviderHistorySelection(ctx context.Context, input c.
 	if err != nil {
 		return historyTranscript{}, nil, key, err
 	}
-	workspace, err := s.historyWorkspace(input.WorkspaceID)
+	worktree, err := s.historyWorktree(input.WorktreeID)
 	if err != nil {
 		return historyTranscript{}, nil, key, err
 	}
@@ -226,20 +226,20 @@ func (s *ChatService) readProviderHistorySelection(ctx context.Context, input c.
 	}
 	if native != nil {
 		account, _ := json.Marshal(key.Account)
-		if native.CWD != workspace.Path || native.Provider != config.Kind || native.ProviderInstanceID != config.InstanceID ||
+		if native.CWD != worktree.Path || native.Provider != config.Kind || native.ProviderInstanceID != config.InstanceID ||
 			!equalChatAccounts(native.ProviderAccountID, account) || native.ResumeCursor == nil ||
 			native.ResumeCursor.Provider != config.Kind || (config.Kind != "pi" && native.ResumeCursor.ThreadID != key.ID) {
 			return historyTranscript{}, nil, key, errors.New("Provider history binding changed.")
 		}
 	}
-	adapter, err := s.historyAdapter(ctx, *config, key.Account, workspace.Path)
+	adapter, err := s.historyAdapter(ctx, *config, key.Account, worktree.Path)
 	if err != nil {
 		return historyTranscript{}, nil, key, err
 	}
 	defer adapter.close()
 	read := func(row historySession) (historyTranscript, *c.ProviderInstanceConfig, historyKey, error) {
 		transcript, err := adapter.read(ctx, row)
-		transcript.workspacePath = workspace.Path
+		transcript.worktreePath = worktree.Path
 		transcript.session.ProviderKind = config.Kind
 		return transcript, config, key, err
 	}
@@ -257,7 +257,7 @@ func (s *ChatService) readProviderHistorySelection(ctx context.Context, input c.
 			return read(row)
 		}
 	}
-	return historyTranscript{}, nil, key, errors.New("Provider session is no longer available in this Workspace.")
+	return historyTranscript{}, nil, key, errors.New("Provider session is no longer available in this Worktree.")
 }
 
 func (s *ChatService) previewProviderHistory(ctx context.Context, input c.ProviderHistoryRequest) (c.ProviderHistoryPreview, error) {

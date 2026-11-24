@@ -39,7 +39,7 @@ type NativeRemoteHosts struct {
 	bindings    *RemoteProjectBindings
 	navigation  *AgentNavigation
 	agentMu     sync.Mutex
-	remoteRows  map[string]map[string]c.WorkspaceAgentSummary
+	remoteRows  map[string]map[string]c.WorktreeAgentSummary
 	chats       *RemoteChatExecution
 }
 
@@ -69,24 +69,24 @@ func (h *NativeRemoteHosts) projectAgentEvent(host string, event *c.AgentNavigat
 	filtered := *event
 	filtered.Changes = nil
 	for _, change := range event.Changes {
-		id := change.WorkspaceID
+		id := change.WorktreeID
 		if change.Summary != nil {
-			id = change.Summary.WorkspaceID
+			id = change.Summary.WorktreeID
 		}
-		workspace, err := h.storage.GetWorkspace(id)
+		worktree, err := h.storage.GetWorktree(id)
 		if err != nil {
 			return err
 		}
-		if workspace == nil || workspace.BindingID == nil {
+		if worktree == nil || worktree.BindingID == nil {
 			continue
 		}
-		binding, err := h.storage.GetProjectHostBinding(*workspace.BindingID)
+		binding, err := h.storage.GetProjectHostBinding(*worktree.BindingID)
 		if err != nil {
 			return err
 		}
 		if binding != nil && binding.Host.Kind == "ssh" && binding.Host.ConnectionProfileID != nil && *binding.Host.ConnectionProfileID == host {
 			if change.Summary != nil && change.Summary.Kind == "chat" {
-				session, err := navigation.chats.sessions.GetWorkspace(id)
+				session, err := navigation.chats.sessions.GetWorktree(id)
 				if err != nil {
 					return err
 				}
@@ -104,10 +104,10 @@ func (h *NativeRemoteHosts) projectAgentEvent(host string, event *c.AgentNavigat
 		return err
 	}
 	if h.remoteRows == nil {
-		h.remoteRows = make(map[string]map[string]c.WorkspaceAgentSummary)
+		h.remoteRows = make(map[string]map[string]c.WorktreeAgentSummary)
 	}
 	if h.remoteRows[host] == nil {
-		h.remoteRows[host] = make(map[string]c.WorkspaceAgentSummary)
+		h.remoteRows[host] = make(map[string]c.WorktreeAgentSummary)
 	}
 	applyHostAgentChanges(h.remoteRows[host], filtered.Changes)
 	return nil
@@ -130,7 +130,7 @@ func (h *NativeRemoteHosts) AttachBindings(bindings *RemoteProjectBindings) {
 		panic("Project bindings already attached")
 	}
 	bindings.refreshAgents = h.requestAgentRefresh
-	bindings.forgetAgents = h.forgetWorkspaceAgents
+	bindings.forgetAgents = h.forgetWorktreeAgents
 	h.bindings = bindings
 }
 func (h *NativeRemoteHosts) Label(id string) (string, error) { return h.connections.Label(id) }
@@ -138,7 +138,7 @@ func (h *NativeRemoteHosts) Relay(ctx context.Context, id string) (*RemoteRPCCli
 	h.mu.Lock()
 	if h.closed {
 		h.mu.Unlock()
-		return nil, sshPromptError("RUNTIME_CLOSED", "SSH Workspace routing is closed.")
+		return nil, sshPromptError("RUNTIME_CLOSED", "SSH Worktree routing is closed.")
 	}
 	attachment := h.attachments[id]
 	if attachment == nil {
@@ -185,7 +185,7 @@ func (h *NativeRemoteHosts) attach(id string, attachment *nativeHostAttachment, 
 		h.mu.Unlock()
 		if closed {
 			client.Close()
-			return sshPromptError("RUNTIME_CLOSED", "SSH Workspace routing is closed.")
+			return sshPromptError("RUNTIME_CLOSED", "SSH Worktree routing is closed.")
 		}
 		current, err := h.connections.RequireTransport(id)
 		if err != nil || current != transport {

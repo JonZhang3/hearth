@@ -14,18 +14,18 @@ import (
 	"github.com/google/uuid"
 )
 
-func (d *desktop) openChatAgent(workspace string, a c.ChatAgent) {
-	d.changeWorkspaceSession(workspace, func(s *c.WorkspaceSession) (*c.WorkspaceSession, error) {
+func (d *desktop) openChatAgent(worktree string, a c.ChatAgent) {
+	d.changeWorktreeSession(worktree, func(s *c.WorktreeSession) (*c.WorktreeSession, error) {
 		for _, item := range s.Tabs {
 			if t, ok := item.(*c.SubagentTab); ok && t.ParentThreadID == a.ParentThreadID && t.AgentID == a.ID {
 				if !slices.Contains(s.Sidebar.TabIDs, t.ID) {
-					return core.MoveWorkspaceTab(s, t.ID, core.WorkspaceTabMoveTarget{Kind: "sidebar"})
+					return core.MoveWorktreeTab(s, t.ID, core.WorktreeTabMoveTarget{Kind: "sidebar"})
 				}
-				return core.ActivateWorkspaceTab(s, t.ID)
+				return core.ActivateWorktreeTab(s, t.ID)
 			}
 		}
-		tab := &c.SubagentTab{WorkspaceTabBase: c.WorkspaceTabBase{ID: uuid.NewString(), Kind: "subagent", Title: a.Title, Status: "ready", CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)}, WorkspaceID: workspace, ParentThreadID: a.ParentThreadID, AgentID: a.ID}
-		return core.InsertWorkspaceSidebarTab(s, tab)
+		tab := &c.SubagentTab{WorktreeTabBase: c.WorktreeTabBase{ID: uuid.NewString(), Kind: "subagent", Title: a.Title, Status: "ready", CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)}, WorktreeID: worktree, ParentThreadID: a.ParentThreadID, AgentID: a.ID}
+		return core.InsertWorktreeSidebarTab(s, tab)
 	})
 }
 
@@ -141,9 +141,9 @@ func (d *desktop) agentContent(ctx *n.Context, tab *c.SubagentTab) {
 	}).Children(func() {
 		if d.theme.Button(ctx, u.ButtonOptions{Label: d.tr.ChatAgentsBackToParent(), Variant: u.ButtonGhost}).Clicked() {
 			if p.detail != nil && p.detail.ParentAgent != nil {
-				d.openChatAgent(tab.WorkspaceID, *p.detail.ParentAgent)
+				d.openChatAgent(tab.WorktreeID, *p.detail.ParentAgent)
 			} else {
-				d.openExistingChat(tab.ParentThreadID, tab.WorkspaceID, "pinned")
+				d.openExistingChat(tab.ParentThreadID, tab.WorktreeID, "pinned")
 			}
 		}
 		if p.detail == nil {
@@ -161,7 +161,7 @@ func (d *desktop) agentContent(ctx *n.Context, tab *c.SubagentTab) {
 		n.Text(ctx, d.tr.ChatAgentsReadOnly()+" · "+d.agentStatusLabel(a.Status)).TextColor(d.theme.Tokens.Color("muted-foreground"))
 		if a.Kind == "managed" && a.ThreadID != nil {
 			if d.theme.Button(ctx, u.ButtonOptions{Label: d.tr.ChatFileLinkOpen(), Variant: u.ButtonGhost}).Clicked() {
-				d.openExistingChat(*a.ThreadID, a.WorkspaceID, "pinned")
+				d.openExistingChat(*a.ThreadID, a.WorktreeID, "pinned")
 			}
 			d.agentActions(ctx, p, a)
 		}
@@ -173,7 +173,7 @@ func (d *desktop) agentContent(ctx *n.Context, tab *c.SubagentTab) {
 		}
 		for _, child := range p.detail.Children {
 			if d.theme.Button(ctx, u.ButtonOptions{Label: child.Title, Variant: u.ButtonGhost}).Clicked() {
-				d.openChatAgent(tab.WorkspaceID, child)
+				d.openChatAgent(tab.WorktreeID, child)
 			}
 		}
 		if p.detail.Page.HasOlder && p.detail.Page.StartCursor != nil {
@@ -202,8 +202,8 @@ func (d *desktop) agentActions(ctx *n.Context, p *agentPane, a c.ChatAgent) {
 				if err != nil {
 					d.showChatError(err)
 				} else if action != "cancel" {
-					d.changeWorkspaceSession(p.tab.WorkspaceID, func(s *c.WorkspaceSession) (*c.WorkspaceSession, error) {
-						return core.RemoveWorkspaceTabFromSession(s, p.tab.ID)
+					d.changeWorktreeSession(p.tab.WorktreeID, func(s *c.WorktreeSession) (*c.WorktreeSession, error) {
+						return core.RemoveWorktreeTabFromSession(s, p.tab.ID)
 					})
 				}
 				if d.window != nil {

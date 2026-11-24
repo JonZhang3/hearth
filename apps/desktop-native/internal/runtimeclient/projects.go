@@ -10,7 +10,7 @@ import (
 
 // ListProjects validates the complete original list response, including remote
 // bindings. It must not substitute refreshAll, which performs additional Git work.
-func (client *Client) ListProjects(ctx context.Context) ([]c.ProjectWithWorkspaces, error) {
+func (client *Client) ListProjects(ctx context.Context) ([]c.ProjectWithWorktrees, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	var raw json.RawMessage
@@ -19,7 +19,7 @@ func (client *Client) ListProjects(ctx context.Context) ([]c.ProjectWithWorkspac
 	}
 	return c.ParseProjectList(raw)
 }
-func (owner *Connection) ListProjects(ctx context.Context) ([]c.ProjectWithWorkspaces, error) {
+func (owner *Connection) ListProjects(ctx context.Context) ([]c.ProjectWithWorktrees, error) {
 	client, err := owner.Require(ctx)
 	if err != nil {
 		return nil, err
@@ -37,12 +37,12 @@ func (client *Client) AddProject(ctx context.Context, input c.ProjectAddInput) (
 }
 
 // UpdateProject preserves the complete original project response.
-func (client *Client) UpdateProject(ctx context.Context, input c.ProjectUpdateInput) (*c.ProjectWithWorkspaces, error) {
+func (client *Client) UpdateProject(ctx context.Context, input c.ProjectUpdateInput) (*c.ProjectWithWorktrees, error) {
 	var raw json.RawMessage
 	if err := client.Request(ctx, "project.update", input, &raw); err != nil {
 		return nil, err
 	}
-	return c.ParseProjectWithWorkspaces(raw)
+	return c.ParseProjectWithWorktrees(raw)
 }
 
 // InspectProjectRemoval reads current blockers; it does not authorize a later mutation.
@@ -58,7 +58,7 @@ func (client *Client) InspectProjectRemoval(ctx context.Context, id string) (*c.
 }
 
 // RemoveProject waits for Runtime's repeated live checks and lifecycle cleanup.
-func (client *Client) RemoveProject(ctx context.Context, id string) ([]c.ProjectWithWorkspaces, error) {
+func (client *Client) RemoveProject(ctx context.Context, id string) ([]c.ProjectWithWorktrees, error) {
 	var raw json.RawMessage
 	if err := client.Request(ctx, "project.remove", map[string]string{"projectId": id}, &raw); err != nil {
 		return nil, err
@@ -74,25 +74,25 @@ func (client *Client) DefaultProjectParentDirectory(ctx context.Context) (string
 }
 
 // CloneProject waits for the mutation and validates the persisted Project response.
-func (client *Client) CloneProject(ctx context.Context, input c.ProjectCloneInput) (*c.ProjectWithWorkspaces, error) {
+func (client *Client) CloneProject(ctx context.Context, input c.ProjectCloneInput) (*c.ProjectWithWorktrees, error) {
 	var raw json.RawMessage
 	if err := client.Request(ctx, "project.clone", input, &raw); err != nil {
 		return nil, err
 	}
-	return c.ParseProjectWithWorkspaces(raw)
+	return c.ParseProjectWithWorktrees(raw)
 }
 
 // CreateProject initializes and registers the repository through its owning Runtime.
-func (client *Client) CreateProject(ctx context.Context, input c.ProjectCreateInput) (*c.ProjectWithWorkspaces, error) {
+func (client *Client) CreateProject(ctx context.Context, input c.ProjectCreateInput) (*c.ProjectWithWorktrees, error) {
 	var raw json.RawMessage
 	if err := client.Request(ctx, "project.create", input, &raw); err != nil {
 		return nil, err
 	}
-	return c.ParseProjectWithWorkspaces(raw)
+	return c.ParseProjectWithWorktrees(raw)
 }
 
 // RefreshProject returns the updated local projection, or nil for an SSH-only Project.
-func (client *Client) RefreshProject(ctx context.Context, id string) (*c.ProjectWithWorkspaces, error) {
+func (client *Client) RefreshProject(ctx context.Context, id string) (*c.ProjectWithWorktrees, error) {
 	var raw json.RawMessage
 	if err := client.Request(ctx, "project.refresh", map[string]string{"projectId": id}, &raw); err != nil {
 		return nil, err
@@ -100,7 +100,7 @@ func (client *Client) RefreshProject(ctx context.Context, id string) (*c.Project
 	if string(raw) == "null" {
 		return nil, nil
 	}
-	return c.ParseProjectWithWorkspaces(raw)
+	return c.ParseProjectWithWorktrees(raw)
 }
 
 // AddRemoteProject uses the SSH host's repository for discovery and mutation.

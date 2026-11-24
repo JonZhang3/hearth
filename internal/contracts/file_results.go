@@ -9,7 +9,7 @@ import (
 )
 
 // IsFileRelayMethod is the source relay's filesystem subset implemented here.
-// Native shell targets intentionally remain unavailable on an SSH Workspace.
+// Native shell targets intentionally remain unavailable on an SSH Worktree.
 func IsFileRelayMethod(method string) bool {
 	switch method {
 	case "files.listDirectory", "files.search", "files.searchChatPaths", "files.read", "files.writeTextConditional", "files.createEntry", "files.renameEntry", "files.copyEntry", "files.watch", "files.unwatch", "git.decorations", "git.watch", "git.unwatch", "files.preview.open", "files.preview.read", "files.preview.close", "files.preview.closeOwner":
@@ -20,7 +20,7 @@ func IsFileRelayMethod(method string) bool {
 func fileResultPath(o *schemaObject, key string) string {
 	p := o.text(key, 0, 4096)
 	if !ValidFileRelativePath(p) {
-		o.fail(key, "File path must stay relative to its Workspace")
+		o.fail(key, "File path must stay relative to its Worktree")
 	}
 	return p
 }
@@ -46,7 +46,7 @@ func ParseFileResult(method string, raw []byte) (any, error) {
 		for _, value := range o.array("matches", 0, 50) {
 			var relative string
 			if json.Unmarshal(value, &relative) != nil || relative == "" || !ValidFileRelativePath(relative) {
-				o.fail("matches", "Search results must stay relative to the Workspace.")
+				o.fail("matches", "Search results must stay relative to the Worktree.")
 			}
 			result.Matches = append(result.Matches, relative)
 		}

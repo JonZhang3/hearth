@@ -15,7 +15,7 @@ import (
 )
 
 func TestChatMarkdownPresentsMediaAndFallbackInNativeMessage(t *testing.T) {
-	const source = "Before $x+1$ after\n\n$$\nx^2\n$$\n\n![Workspace plot][plot]\n\n![Broken image](missing.png)\n\n[View *![Linked plot][plot]*](https://example.com)\n\n[plot]: plot.png"
+	const source = "Before $x+1$ after\n\n$$\nx^2\n$$\n\n![Worktree plot][plot]\n\n![Broken image](missing.png)\n\n[View *![Linked plot][plot]*](https://example.com)\n\n[plot]: plot.png"
 	var parser md.Parser
 	doc, err := parser.ParseDocument(source)
 	if err != nil {
@@ -33,18 +33,18 @@ func TestChatMarkdownPresentsMediaAndFallbackInNativeMessage(t *testing.T) {
 		{source: "x+1"}:                {done: true, figure: inline, owners: make(map[*chatMarkdownState]uint64)},
 		{source: "x^2", display: true}: {done: true, figure: display, owners: make(map[*chatMarkdownState]uint64)},
 	}}
-	state := &chatMarkdownState{workspace: "test", width: 400, media: media}
+	state := &chatMarkdownState{worktree: "test", width: 400, media: media}
 	desktop := &desktop{theme: u.NewTheme(false, nil)}
 	bitmap := n.NewBitmap(image.NewRGBA(image.Rect(0, 0, 160, 100)))
 	view := n.NewTester(func(ctx *n.Context) {
 		desktop.theme.Apply(ctx)
 		pixels := media.imagePixels(desktop, ctx.Now(), max(state.width, desktop.theme.UIFontSize*28))
-		if _, seeded := media.entries[chatMarkdownMediaKey{source: "plot.png", workspace: state.workspace, pixels: pixels}]; !seeded {
-			media.entries[chatMarkdownMediaKey{source: "plot.png", workspace: state.workspace, pixels: pixels}] = &chatMarkdownMediaEntry{done: true, image: bitmap, owners: make(map[*chatMarkdownState]uint64)}
-			media.entries[chatMarkdownMediaKey{source: "missing.png", workspace: state.workspace, pixels: pixels}] = &chatMarkdownMediaEntry{done: true, owners: make(map[*chatMarkdownState]uint64)}
+		if _, seeded := media.entries[chatMarkdownMediaKey{source: "plot.png", worktree: state.worktree, pixels: pixels}]; !seeded {
+			media.entries[chatMarkdownMediaKey{source: "plot.png", worktree: state.worktree, pixels: pixels}] = &chatMarkdownMediaEntry{done: true, image: bitmap, owners: make(map[*chatMarkdownState]uint64)}
+			media.entries[chatMarkdownMediaKey{source: "missing.png", worktree: state.worktree, pixels: pixels}] = &chatMarkdownMediaEntry{done: true, owners: make(map[*chatMarkdownState]uint64)}
 		}
 		inlinePixels := media.imagePixels(desktop, ctx.Now(), desktop.theme.UIFontSize*8)
-		inlineKey := chatMarkdownMediaKey{source: "plot.png", workspace: state.workspace, pixels: inlinePixels}
+		inlineKey := chatMarkdownMediaKey{source: "plot.png", worktree: state.worktree, pixels: inlinePixels}
 		if media.entries[inlineKey] == nil {
 			media.entries[inlineKey] = &chatMarkdownMediaEntry{done: true, image: bitmap, owners: make(map[*chatMarkdownState]uint64)}
 		}
@@ -56,7 +56,7 @@ func TestChatMarkdownPresentsMediaAndFallbackInNativeMessage(t *testing.T) {
 		})
 	}, 620, 600)
 	view.Frame()
-	for _, label := range []string{"x+1", "x^2", "Workspace plot"} {
+	for _, label := range []string{"x+1", "x^2", "Worktree plot"} {
 		if result, ok := view.AccessByRole(n.RoleImage, label); !ok || result.Bounds.W <= 0 || result.Bounds.H <= 0 {
 			t.Fatalf("the rendered media %q has no visible native output", label)
 		}
@@ -83,7 +83,7 @@ func TestChatMarkdownPresentsMediaAndFallbackInNativeMessage(t *testing.T) {
 }
 
 func TestChatMarkdownMediaCancelsOnlyAfterLastVisibleOwnerLeaves(t *testing.T) {
-	key := chatMarkdownMediaKey{source: "plot.png", workspace: "test", pixels: 256}
+	key := chatMarkdownMediaKey{source: "plot.png", worktree: "test", pixels: 256}
 	a, b := &chatMarkdownState{}, &chatMarkdownState{}
 	a.mediaKeys = map[chatMarkdownMediaKey]struct{}{key: {}}
 	b.mediaKeys = map[chatMarkdownMediaKey]struct{}{key: {}}
@@ -102,7 +102,7 @@ func TestChatMarkdownMediaCancelsOnlyAfterLastVisibleOwnerLeaves(t *testing.T) {
 }
 
 func TestChatMarkdownImageCanRetryAfterItLeavesView(t *testing.T) {
-	key := chatMarkdownMediaKey{source: "plot.png", workspace: "test", pixels: 256}
+	key := chatMarkdownMediaKey{source: "plot.png", worktree: "test", pixels: 256}
 	cache := &chatMarkdownMedia{images: chatMarkdownImageJobs}
 	a, b := &chatMarkdownState{}, &chatMarkdownState{}
 	entry := cache.get(nil, a, key)

@@ -82,7 +82,7 @@ func (s *ChatService) publishAgentWatches(snapshot *c.ChatThreadSnapshot) {
 			continue
 		}
 		w.agent = agents[idx]
-		e := &c.ChatAgentUpdatedEvent{Type: "chat.agent.updated", EventID: uuid.NewString(), CreatedAt: chatNow(), ThreadID: w.agent.ParentThreadID, WorkspaceID: w.agent.WorkspaceID, AgentID: w.agent.ID, SubscriptionID: id, BaseSequence: w.sequence, Sequence: snapshot.SnapshotSequence, Agent: w.agent, Invalidate: true}
+		e := &c.ChatAgentUpdatedEvent{Type: "chat.agent.updated", EventID: uuid.NewString(), CreatedAt: chatNow(), ThreadID: w.agent.ParentThreadID, WorktreeID: w.agent.WorktreeID, AgentID: w.agent.ID, SubscriptionID: id, BaseSequence: w.sequence, Sequence: snapshot.SnapshotSequence, Agent: w.agent, Invalidate: true}
 		if _, run, err := s.events.queue(c.RuntimeEvent{Type: e.Type, ChatAgentUpdated: e}); err == nil {
 			if run != nil {
 				drain = run

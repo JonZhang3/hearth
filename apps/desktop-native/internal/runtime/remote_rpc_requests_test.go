@@ -84,7 +84,7 @@ func TestRemoteRPCCancellationPreservesUnknownOutcome(t *testing.T) {
 	}
 }
 
-func TestCanceledWorkspacePreviewClosesLateRelayGrant(t *testing.T) {
+func TestCanceledWorktreePreviewClosesLateRelayGrant(t *testing.T) {
 	local, peer := net.Pipe()
 	defer func() { _ = peer.Close() }()
 	client := NewRemoteRPCClient(local, NativeRemoteRPCCodec{}, time.Second)
@@ -93,7 +93,7 @@ func TestCanceledWorkspacePreviewClosesLateRelayGrant(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	done := make(chan error, 1)
-	params, _ := json.Marshal(c.FileRequest{WorkspaceID: "workspace", RelativePath: "a.png", OwnerID: "image-owner"})
+	params, _ := json.Marshal(c.FileRequest{WorktreeID: "worktree", RelativePath: "a.png", OwnerID: "image-owner"})
 	go func() {
 		_, err := client.Request(ctx, c.FilePreviewOpenMethod, params, RemoteRPCOptions{})
 		done <- err

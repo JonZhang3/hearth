@@ -34,7 +34,7 @@ func (h *NativeAgentHooks) registerPane(kind string, key nativeTerminalKey, inst
 }
 
 func (h *NativeAgentHooks) tabSpool(key nativeTerminalKey) string {
-	owner, _ := json.Marshal([]string{key.workspace, key.tab})
+	owner, _ := json.Marshal([]string{key.worktree, key.tab})
 	return filepath.Join(h.root, "spool", fmt.Sprintf("%x", sha256.Sum256(owner)))
 }
 

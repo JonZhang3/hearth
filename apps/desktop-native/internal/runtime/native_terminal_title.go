@@ -169,7 +169,7 @@ func providerTerminalTitleReader(config c.ProviderInstanceConfig, env map[string
 			if !openCodeTitleID.MatchString(id) {
 				return nativeAgentTitle{}
 			}
-			request, cleanup, err := openCodeWorkspace(ctx, config, cwd, maps.Clone(env))
+			request, cleanup, err := openCodeWorktree(ctx, config, cwd, maps.Clone(env))
 			if err != nil {
 				return nativeAgentTitle{}
 			}

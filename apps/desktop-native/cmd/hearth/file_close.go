@@ -22,7 +22,7 @@ type fileCloseState struct {
 }
 
 func (d *desktop) fileCloseQueued(file *c.FileTab) bool {
-	return d.queuedFileCloses[workspaceTabTarget{file.WorkspaceID, file.ID}]
+	return d.queuedFileCloses[worktreeTabTarget{file.WorktreeID, file.ID}]
 }
 
 func (d *desktop) confirmDirtyFileClose(file *c.FileTab) {
@@ -33,7 +33,7 @@ func (d *desktop) confirmDirtyFileClose(file *c.FileTab) {
 }
 
 func (d *desktop) closeFileTab(file *c.FileTab) {
-	if d.resourceRestartActive() || d.fileCloseQueued(file) || file.ExternalPath == nil && d.explorerMutationLocked(file.WorkspaceID, file.RelativePath) {
+	if d.resourceRestartActive() || d.fileCloseQueued(file) || file.ExternalPath == nil && d.explorerMutationLocked(file.WorktreeID, file.RelativePath) {
 		return
 	}
 	d.captureFileEditorDraft(file, d.explorer.files[file.ID])
@@ -46,9 +46,9 @@ func (d *desktop) closeFileTab(file *c.FileTab) {
 }
 
 func (d *desktop) lockFileClose(file *c.FileTab) {
-	target := workspaceTabTarget{file.WorkspaceID, file.ID}
+	target := worktreeTabTarget{file.WorktreeID, file.ID}
 	if d.queuedFileCloses == nil {
-		d.queuedFileCloses = make(map[workspaceTabTarget]bool)
+		d.queuedFileCloses = make(map[worktreeTabTarget]bool)
 	}
 	d.queuedFileCloses[target] = true
 	if view := d.explorer.files[file.ID]; view != nil && view.code != nil {
@@ -57,13 +57,13 @@ func (d *desktop) lockFileClose(file *c.FileTab) {
 }
 
 func (d *desktop) enqueueFileClose(file *c.FileTab, confirmed, save bool, unlockPath func()) {
-	target := workspaceTabTarget{file.WorkspaceID, file.ID}
+	target := worktreeTabTarget{file.WorktreeID, file.ID}
 	var dirty *c.FileTab
 	var saved *c.FileReadResult
 	var conflict *c.FileDiskBaseline
 	var saveConflict bool
-	d.workspaceWrites = append(d.workspaceWrites, workspaceWrite{workspaceID: target.workspace,
-		transform: func(current *c.WorkspaceSession) (*c.WorkspaceSession, error) {
+	d.worktreeWrites = append(d.worktreeWrites, worktreeWrite{worktreeID: target.worktree,
+		transform: func(current *c.WorktreeSession) (*c.WorktreeSession, error) {
 			for _, item := range current.Tabs {
 				if stored, ok := item.(*c.FileTab); ok && stored.ID == target.tab {
 					var draft *c.FileTab
@@ -81,7 +81,7 @@ func (d *desktop) enqueueFileClose(file *c.FileTab, confirmed, save bool, unlock
 							return nil, err
 						}
 					}
-					return core.RemoveWorkspaceTabFromSession(current, target.tab)
+					return core.RemoveWorktreeTabFromSession(current, target.tab)
 				}
 			}
 			return current, nil
@@ -93,7 +93,7 @@ func (d *desktop) enqueueFileClose(file *c.FileTab, confirmed, save bool, unlock
 			d.unlockFileClose(file)
 			if dirty != nil {
 				d.confirmDirtyFileClose(dirty)
-				d.flushWorkspaceFileDrafts(target.workspace)
+				d.flushWorktreeFileDrafts(target.worktree)
 			} else if err != nil {
 				if view := d.explorer.files[file.ID]; view != nil {
 					if saved != nil {
@@ -109,17 +109,17 @@ func (d *desktop) enqueueFileClose(file *c.FileTab, confirmed, save bool, unlock
 				if saveConflict {
 					d.toasts.Show(u.ToastError, d.tr.EditorSaveConflict(), u.ToastOptions{})
 				} else {
-					d.reportWorkspaceError(err, "userErrors.files")
+					d.reportWorktreeError(err, "userErrors.files")
 				}
-				d.flushWorkspaceFileDrafts(target.workspace)
+				d.flushWorktreeFileDrafts(target.worktree)
 			}
 		},
 	})
-	d.flushWorkspaceWrites()
+	d.flushWorktreeWrites()
 }
 
 func (d *desktop) unlockFileClose(file *c.FileTab) {
-	delete(d.queuedFileCloses, workspaceTabTarget{file.WorkspaceID, file.ID})
+	delete(d.queuedFileCloses, worktreeTabTarget{file.WorktreeID, file.ID})
 	if view := d.explorer.files[file.ID]; view != nil && view.code != nil {
 		view.code.ReadOnly = file.ExternalPath != nil || d.fileClose.application && d.fileClose.pending
 	}
@@ -134,7 +134,7 @@ func (d *desktop) saveFileForClose(file *c.FileTab) (*c.FileReadResult, *c.FileD
 		Result   *c.FileReadResult   `json:"result"`
 		Baseline *c.FileDiskBaseline `json:"baseline"`
 	}
-	err := d.client.Request(context.Background(), "files.writeTextConditional", c.FileRequest{WorkspaceID: file.WorkspaceID, RelativePath: file.RelativePath, Content: *file.DirtyDraftContent, Baseline: file.DiskBaseline}, &response)
+	err := d.client.Request(context.Background(), "files.writeTextConditional", c.FileRequest{WorktreeID: file.WorktreeID, RelativePath: file.RelativePath, Content: *file.DirtyDraftContent, Baseline: file.DiskBaseline}, &response)
 	if err != nil {
 		return nil, nil, false, err
 	}
@@ -160,7 +160,7 @@ func (d *desktop) fileDraftAtClose(stored *c.FileTab) *c.FileTab {
 	return nil
 }
 
-// inspectFilesBeforeClose includes inactive Workspace drafts. Runtime remains
+// inspectFilesBeforeClose includes inactive Worktree drafts. Runtime remains
 // alive until the user's save/discard choice and session persistence complete.
 func (d *desktop) inspectFilesBeforeClose() bool {
 	s := &d.fileClose
@@ -175,8 +175,8 @@ func (d *desktop) inspectFilesBeforeClose() bool {
 	}
 	ids := []string{}
 	for _, project := range d.data.Projects {
-		for _, workspace := range project.Workspaces {
-			ids = append(ids, workspace.ID)
+		for _, worktree := range project.Worktrees {
+			ids = append(ids, worktree.ID)
 		}
 	}
 	request := d.quitRequest
@@ -185,7 +185,7 @@ func (d *desktop) inspectFilesBeforeClose() bool {
 		refs := []*c.FileTab{}
 		var failure error
 		for _, id := range ids {
-			session, err := d.client.GetWorkspaceSession(context.Background(), id)
+			session, err := d.client.GetWorktreeSession(context.Background(), id)
 			if err != nil {
 				failure = err
 				break
@@ -234,7 +234,7 @@ func (d *desktop) advanceFileClose() {
 			d.confirmFileClose(s.saveChoice)
 		}
 	}
-	if s.finishing && !d.workspaceWriting && len(d.workspaceWrites) == 0 && !d.pendingFileDrafts() {
+	if s.finishing && !d.worktreeWriting && len(d.worktreeWrites) == 0 && !d.pendingFileDrafts() {
 		s.finishing = false
 		if s.application && d.quitRequest != nil {
 			s.approved = true
@@ -246,11 +246,11 @@ func (d *desktop) advanceFileClose() {
 func (d *desktop) fileCloseDialog(ctx *n.Context) {
 	s := &d.fileClose
 	t, tr := d.theme, d.tr
-	description := tr.WorkspaceUnsavedTabDescription()
+	description := tr.WorktreeUnsavedTabDescription()
 	if s.application {
-		description = tr.WorkspaceUnsavedApplicationDescription()
+		description = tr.WorktreeUnsavedApplicationDescription()
 	}
-	t.DialogContent(ctx, &s.dialog, &s.open, u.DialogOptions{Title: tr.WorkspaceUnsavedTitle(), Description: description, CloseLabel: tr.CommonClose(), AllowDismiss: func(u.DialogDismissReason) bool {
+	t.DialogContent(ctx, &s.dialog, &s.open, u.DialogOptions{Title: tr.WorktreeUnsavedTitle(), Description: description, CloseLabel: tr.CommonClose(), AllowDismiss: func(u.DialogDismissReason) bool {
 		if s.pending {
 			return false
 		}
@@ -261,7 +261,7 @@ func (d *desktop) fileCloseDialog(ctx *n.Context) {
 		}
 		return true
 	}}, func(n.Element) {
-		t.DialogHeader(ctx).Children(func() { t.DialogTitle(ctx, tr.WorkspaceUnsavedTitle()); t.DialogDescription(ctx, description) })
+		t.DialogHeader(ctx).Children(func() { t.DialogTitle(ctx, tr.WorktreeUnsavedTitle()); t.DialogDescription(ctx, description) })
 		t.DialogFooter(ctx).Children(func() {
 			if t.Button(ctx, u.ButtonOptions{Label: tr.CommonCancel(), Variant: u.ButtonOutline, Disabled: s.pending}).Clicked() {
 				s.open = false
@@ -271,15 +271,15 @@ func (d *desktop) fileCloseDialog(ctx *n.Context) {
 					d.resumeApplicationClose()
 				}
 			}
-			if t.Button(ctx, u.ButtonOptions{Label: tr.WorkspaceDiscard(), Variant: u.ButtonDestructive, Disabled: s.pending}).Clicked() {
+			if t.Button(ctx, u.ButtonOptions{Label: tr.WorktreeDiscard(), Variant: u.ButtonDestructive, Disabled: s.pending}).Clicked() {
 				d.confirmFileClose(false)
 			}
 			saveBlocked := s.pending
 			if !s.application && s.unlockPath == nil && len(s.files) != 0 {
 				file := d.latestFileTab(s.files[0])
-				saveBlocked = saveBlocked || file.ExternalPath == nil && d.explorerMutationLocked(file.WorkspaceID, file.RelativePath)
+				saveBlocked = saveBlocked || file.ExternalPath == nil && d.explorerMutationLocked(file.WorktreeID, file.RelativePath)
 			}
-			if t.Button(ctx, u.ButtonOptions{Label: tr.WorkspaceSave(), Disabled: saveBlocked}).Clicked() {
+			if t.Button(ctx, u.ButtonOptions{Label: tr.WorktreeSave(), Disabled: saveBlocked}).Clicked() {
 				d.confirmFileClose(true)
 			}
 		})
@@ -294,7 +294,7 @@ func (d *desktop) confirmFileClose(save bool) {
 	target := d.latestFileTab(state.files[0])
 	if !application {
 		if save && target.ExternalPath == nil && state.unlockPath == nil {
-			state.unlockPath = d.reserveExplorerMutation(target.WorkspaceID, target.RelativePath)
+			state.unlockPath = d.reserveExplorerMutation(target.WorktreeID, target.RelativePath)
 			if state.unlockPath == nil {
 				return
 			}
@@ -349,7 +349,7 @@ func (d *desktop) confirmFileClose(save bool) {
 		state.open, state.finishing = false, true
 		defer d.advanceFileClose()
 		for _, file := range state.files {
-			d.flushWorkspaceFileDrafts(file.WorkspaceID)
+			d.flushWorktreeFileDrafts(file.WorktreeID)
 		}
 		return
 	}
@@ -360,10 +360,10 @@ func (d *desktop) confirmFileClose(save bool) {
 		original[file.ID] = *file.DirtyDraftContent
 		view := d.fileView(file)
 		view.draftRevision++
-		clearInputs[file.ID] = c.FileDraftUpdateInput{WorkspaceID: file.WorkspaceID, TabID: file.ID, OwnerID: view.draftOwner, Revision: int64(view.draftRevision)}
-		if timer := d.explorer.draftTimers[file.WorkspaceID]; timer != nil {
+		clearInputs[file.ID] = c.FileDraftUpdateInput{WorktreeID: file.WorktreeID, TabID: file.ID, OwnerID: view.draftOwner, Revision: int64(view.draftRevision)}
+		if timer := d.explorer.draftTimers[file.WorktreeID]; timer != nil {
 			timer.Stop()
-			delete(d.explorer.draftTimers, file.WorkspaceID)
+			delete(d.explorer.draftTimers, file.WorktreeID)
 		}
 	}
 	go func() {
@@ -426,7 +426,7 @@ func (d *desktop) confirmFileClose(save bool) {
 					file.DirtyDraftContent = &value
 					d.persistFileDraft(file, view, true)
 				}
-				if d.data.Session != nil && d.data.Session.WorkspaceID == file.WorkspaceID {
+				if d.data.Session != nil && d.data.Session.WorktreeID == file.WorktreeID {
 					for _, tab := range d.data.Session.Tabs {
 						if current, ok := tab.(*c.FileTab); ok && current.ID == file.ID {
 							current.DirtyDraftContent, current.DiskBaseline = file.DirtyDraftContent, file.DiskBaseline
@@ -447,7 +447,7 @@ func (d *desktop) confirmFileClose(save bool) {
 				state.open = false
 				state.approved = false
 				for _, file := range refs {
-					d.flushWorkspaceFileDrafts(file.WorkspaceID)
+					d.flushWorktreeFileDrafts(file.WorktreeID)
 				}
 				d.window.Invalidate()
 				return
@@ -456,13 +456,13 @@ func (d *desktop) confirmFileClose(save bool) {
 			defer d.advanceFileClose()
 			drafts := make(map[string]map[string]bool)
 			for _, file := range refs {
-				if drafts[file.WorkspaceID] == nil {
-					drafts[file.WorkspaceID] = make(map[string]bool)
+				if drafts[file.WorktreeID] == nil {
+					drafts[file.WorktreeID] = make(map[string]bool)
 				}
-				drafts[file.WorkspaceID][file.ID] = true
+				drafts[file.WorktreeID][file.ID] = true
 			}
-			for workspace, ids := range drafts {
-				d.reconcileWorkspaceSession(workspace, func(current *c.WorkspaceSession) *c.WorkspaceSession {
+			for worktree, ids := range drafts {
+				d.reconcileWorktreeSession(worktree, func(current *c.WorktreeSession) *c.WorktreeSession {
 					next := *current
 					next.Tabs = slices.Clone(current.Tabs)
 					for i, tab := range next.Tabs {

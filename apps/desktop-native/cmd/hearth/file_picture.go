@@ -82,7 +82,7 @@ func (d *desktop) filePicture(ctx *n.Context, tab *c.FileTab, v *fileView) {
 			if file.ExternalPath != nil {
 				err = d.client.Request(ctx, "nativeTerminal.link.preview", terminalFileRequest(&file), &data)
 			} else {
-				data, err = d.readWorkspacePreview(ctx, file.WorkspaceID, file.RelativePath, "image/", 50<<20)
+				data, err = d.readWorktreePreview(ctx, file.WorktreeID, file.RelativePath, "image/", 50<<20)
 			}
 			var bitmap n.ImageSource
 			var document string

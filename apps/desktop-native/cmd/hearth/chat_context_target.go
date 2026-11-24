@@ -13,18 +13,18 @@ import (
 )
 
 type chatContextPicker struct {
-	dialog                     u.DialogState
-	open, busy                 bool
-	workspace, comment, target string
-	item                       c.ChatFileContext
+	dialog                    u.DialogState
+	open, busy                bool
+	worktree, comment, target string
+	item                      c.ChatFileContext
 }
 
-func (d *desktop) requestChatContext(workspace string, item c.ChatFileContext) {
-	if d.data.Session == nil || d.data.Session.WorkspaceID != workspace || d.chat.contextPicker != nil && d.chat.contextPicker.busy {
+func (d *desktop) requestChatContext(worktree string, item c.ChatFileContext) {
+	if d.data.Session == nil || d.data.Session.WorktreeID != worktree || d.chat.contextPicker != nil && d.chat.contextPicker.busy {
 		return
 	}
 	item.ID = uuid.NewString()
-	d.chat.contextPicker = &chatContextPicker{open: true, workspace: workspace, item: item}
+	d.chat.contextPicker = &chatContextPicker{open: true, worktree: worktree, item: item}
 	d.window.Show()
 	d.window.Focus()
 	d.window.Invalidate()
@@ -35,7 +35,7 @@ func (d *desktop) chatContextDialog(ctx *n.Context) {
 	if p == nil {
 		return
 	}
-	if d.data.Session == nil || d.data.Session.WorkspaceID != p.workspace {
+	if d.data.Session == nil || d.data.Session.WorktreeID != p.worktree {
 		d.chat.contextPicker = nil
 		return
 	}
@@ -59,7 +59,7 @@ func (d *desktop) chatContextDialog(ctx *n.Context) {
 				}
 			})
 		})
-		if t.Button(ctx, u.ButtonOptions{Label: tr.ChatComposerNewChat(), Disabled: p.busy || p.target != "" || d.workspaceUnavailable(p.workspace)}).FillWidth().Clicked() {
+		if t.Button(ctx, u.ButtonOptions{Label: tr.ChatComposerNewChat(), Disabled: p.busy || p.target != "" || d.worktreeUnavailable(p.worktree)}).FillWidth().Clicked() {
 			p.busy = true
 			d.createChatInGroupWithResult(session.FocusedGroupID, func(result *c.ChatTabCreateResult, err error) {
 				if err != nil {
@@ -67,7 +67,7 @@ func (d *desktop) chatContextDialog(ctx *n.Context) {
 					d.showChatError(err)
 					return
 				}
-				for _, raw := range result.WorkspaceSession.Tabs {
+				for _, raw := range result.WorktreeSession.Tabs {
 					if tab, ok := raw.(*c.ChatTab); ok && tab.ThreadID == result.Snapshot.Thread.ID {
 						p.target = tab.ThreadID
 						d.attachResourceContext(p, tab.ThreadID, tab.ID)
@@ -75,7 +75,7 @@ func (d *desktop) chatContextDialog(ctx *n.Context) {
 					}
 				}
 				p.busy = false
-				d.reportWorkspaceError(nil, "userErrors.chat")
+				d.reportWorktreeError(nil, "userErrors.chat")
 			})
 		}
 	})
@@ -85,26 +85,26 @@ func (d *desktop) chatContextDialog(ctx *n.Context) {
 }
 
 func (d *desktop) attachResourceContext(p *chatContextPicker, thread, tab string) {
-	if d.chat.contextPicker != p || d.data.Session == nil || d.data.Session.WorkspaceID != p.workspace {
+	if d.chat.contextPicker != p || d.data.Session == nil || d.data.Session.WorktreeID != p.worktree {
 		return
 	}
 	view := d.chat.views[thread]
 	if view == nil || view.snapshot == nil {
 		go func() {
-			snap, err := d.client.ReadWorkspaceChat(context.Background(), p.workspace, thread)
+			snap, err := d.client.ReadWorktreeChat(context.Background(), p.worktree, thread)
 			mygo.RunOnMain(func() {
 				if d.chat.contextPicker != p {
 					return
 				}
-				if err != nil || snap == nil || snap.Thread.ID != thread || snap.Thread.WorkspaceID != p.workspace {
+				if err != nil || snap == nil || snap.Thread.ID != thread || snap.Thread.WorktreeID != p.worktree {
 					p.busy = false
-					d.reportWorkspaceError(err, "userErrors.chat")
+					d.reportWorktreeError(err, "userErrors.chat")
 					d.window.Invalidate()
 					return
 				}
 				view := d.chat.views[thread]
 				if view == nil {
-					view = &chatView{workspaceID: p.workspace}
+					view = &chatView{worktreeID: p.worktree}
 					d.chat.views[thread] = view
 				}
 				d.acceptChat(view, snap)
@@ -114,7 +114,7 @@ func (d *desktop) attachResourceContext(p *chatContextPicker, thread, tab string
 		}()
 		return
 	}
-	if view.draft == nil || view.snapshot.Thread.WorkspaceID != p.workspace || view.snapshot.Thread.ArchivedAt != nil || view.sending || view.movingWorkspace || view.queueBusy {
+	if view.draft == nil || view.snapshot.Thread.WorktreeID != p.worktree || view.snapshot.Thread.ArchivedAt != nil || view.sending || view.movingWorktree || view.queueBusy {
 		p.busy = false
 		d.toasts.Show(u.ToastError, d.tr.ChatComposerDraftBusy(), u.ToastOptions{})
 		return
@@ -126,7 +126,7 @@ func (d *desktop) attachResourceContext(p *chatContextPicker, thread, tab string
 	if doc.Context(p.item.ID) == nil {
 		if len(doc.Contexts) >= 100 {
 			p.busy = false
-			d.reportWorkspaceError(nil, "userErrors.attachment")
+			d.reportWorktreeError(nil, "userErrors.attachment")
 			return
 		}
 		item := p.item
@@ -155,7 +155,7 @@ func (d *desktop) attachResourceContext(p *chatContextPicker, thread, tab string
 				d.showChatError(err)
 			} else {
 				p.open = false
-				if d.data.Session != nil && d.data.Session.WorkspaceID == p.workspace {
+				if d.data.Session != nil && d.data.Session.WorktreeID == p.worktree {
 					view.focusComposer = true
 					d.activateChatTab(tab)
 				}

@@ -20,7 +20,7 @@ import (
 	"github.com/google/uuid"
 )
 
-type chatWorkspaceState struct {
+type chatWorktreeState struct {
 	contextPicker                            *chatContextPicker
 	agentPanes                               map[string]*agentPane
 	selectionSequence, lastSelectionSequence uint64
@@ -58,8 +58,8 @@ type chatView struct {
 	sessionAccessCheckedAt     time.Time // Last completed inspection, to skip repeated tab activations.
 	sessionAccessActive        bool      // The Chat was the focused tab at the last build.
 	sessionAccessStale         bool      // A settled Turn needs a background re-check.
-	workspaceID                string
-	workspaceTitle             workspaceTitleState
+	worktreeID                 string
+	worktreeTitle              worktreeTitleState
 	planBusy                   bool
 	planExpanded               map[string]bool
 	planStreaming              map[string]bool
@@ -92,7 +92,7 @@ type chatView struct {
 	input                      string
 	loadFailed                 bool
 	loading, sending, saving   bool
-	movingWorkspace            bool
+	movingWorktree             bool
 	saveTimer                  *time.Timer
 	reloadTimer                *time.Timer // Throttles full reloads while a Turn streams.
 	prewarmedAt                time.Time   // Last Provider warm-up request for this draft.
@@ -207,7 +207,7 @@ func (d *desktop) acceptChat(view *chatView, snapshot *c.ChatThreadSnapshot) {
 	}
 	if d.notifications.chats != nil {
 		if _, exists := d.notifications.chats.Lookup(snapshot.Thread.ID); !exists {
-			d.notifications.chats.UpdateTranscript(c.ChatUpdatedEvent{ThreadID: snapshot.Thread.ID, WorkspaceID: snapshot.Thread.WorkspaceID, Sequence: snapshot.SnapshotSequence, Thread: snapshot.Thread, Messages: snapshot.Messages, Activities: snapshot.Activities, PendingInteractions: snapshot.PendingInteractions})
+			d.notifications.chats.UpdateTranscript(c.ChatUpdatedEvent{ThreadID: snapshot.Thread.ID, WorktreeID: snapshot.Thread.WorktreeID, Sequence: snapshot.SnapshotSequence, Thread: snapshot.Thread, Messages: snapshot.Messages, Activities: snapshot.Activities, PendingInteractions: snapshot.PendingInteractions})
 		}
 	}
 	if view.snapshot != nil && view.snapshot.Thread.Status == "running" && snapshot.Thread.Status != "running" {
@@ -258,7 +258,7 @@ func (d *desktop) acceptChat(view *chatView, snapshot *c.ChatThreadSnapshot) {
 		}
 	}
 	view.settleSendTimeline(snapshot)
-	view.workspaceID = snapshot.Thread.WorkspaceID
+	view.worktreeID = snapshot.Thread.WorktreeID
 	if snapshot.Execution == c.ChatExecutionHostHistory {
 		return
 	}
@@ -315,7 +315,7 @@ func (d *desktop) focusRecoveredChat(view *chatView) {
 	if d.data == nil || d.data.Session == nil {
 		return
 	}
-	session := d.presentedWorkspaceSession()
+	session := d.presentedWorktreeSession()
 	if session == nil || session.ActiveTabID == nil {
 		return
 	}
@@ -346,9 +346,9 @@ func (d *desktop) loadChat(id string, view *chatView) {
 		return
 	}
 	view.loading = true
-	workspace := view.workspaceID
+	worktree := view.worktreeID
 	go func() {
-		snapshot, err := d.client.ReadWorkspaceChat(context.Background(), workspace, id)
+		snapshot, err := d.client.ReadWorktreeChat(context.Background(), worktree, id)
 		mygo.RunOnMain(func() {
 			if d.chat.views[id] != view {
 				return
@@ -412,14 +412,14 @@ func (d *desktop) createChat() {
 func (d *desktop) createChatInGroup(group string) { d.createChatInGroupWithResult(group, nil) }
 
 func (d *desktop) createChatInGroupWithResult(group string, created func(*c.ChatTabCreateResult, error)) {
-	if d.data.Session == nil || d.workspaceUnavailable(d.data.Session.WorkspaceID) {
+	if d.data.Session == nil || d.worktreeUnavailable(d.data.Session.WorktreeID) {
 		return
 	}
 	session := d.data.Session
 	if group == "" {
 		group = session.FocusedGroupID
 	}
-	fallback := c.ChatTabCreateInput{WorkspaceID: session.WorkspaceID, TabID: uuid.NewString(), TargetGroupID: group, OpenMode: "pinned"}
+	fallback := c.ChatTabCreateInput{WorktreeID: session.WorktreeID, TabID: uuid.NewString(), TargetGroupID: group, OpenMode: "pinned"}
 	type selection struct {
 		provider string
 		saved    app.ChatSelectionPreference
@@ -428,21 +428,21 @@ func (d *desktop) createChatInGroupWithResult(group string, created func(*c.Chat
 	ready := make(chan selection, 1)
 	d.chat.afterConfiguration(func() {
 		pick := selection{catalog: d.chat.catalog}
-		if d.preferences != nil && d.chatWorkspaceIsLocal(session.WorkspaceID) {
+		if d.preferences != nil && d.chatWorktreeIsLocal(session.WorktreeID) {
 			pick.provider = d.preferences.Current.LastChatProvider
 			pick.saved = d.preferences.Current.ChatSelections[pick.provider]
 		}
 		ready <- pick
 	})
 	var result *c.ChatTabCreateResult
-	d.enqueueWorkspaceOperation(session.WorkspaceID, func(ctx context.Context) (*c.WorkspaceSession, error) {
+	d.enqueueWorktreeOperation(session.WorktreeID, func(ctx context.Context) (*c.WorktreeSession, error) {
 		pick := <-ready
 		input := fallback
-		latest, err := d.client.GetWorkspaceSession(ctx, input.WorkspaceID)
+		latest, err := d.client.GetWorktreeSession(ctx, input.WorktreeID)
 		if err != nil {
 			return nil, err
 		}
-		if !slices.ContainsFunc(latest.TabGroups, func(group c.WorkspaceTabGroup) bool { return group.ID == input.TargetGroupID }) {
+		if !slices.ContainsFunc(latest.TabGroups, func(group c.WorktreeTabGroup) bool { return group.ID == input.TargetGroupID }) {
 			input.TargetGroupID = latest.FocusedGroupID
 		}
 		defaultInput := input
@@ -461,13 +461,13 @@ func (d *desktop) createChatInGroupWithResult(group string, created func(*c.Chat
 		if err != nil {
 			return nil, err
 		}
-		return result.WorkspaceSession, nil
+		return result.WorktreeSession, nil
 	}, func(err error) {
 		if err != nil {
 			if created != nil {
 				created(nil, err)
 			} else {
-				d.reportWorkspaceError(err, "userErrors.chat")
+				d.reportWorktreeError(err, "userErrors.chat")
 			}
 			return
 		}
@@ -496,13 +496,13 @@ func canMoveEmptyChat(view *chatView) bool {
 }
 
 func (d *desktop) chatMoveBusy(view *chatView) bool {
-	return d.sidebarNavigating || d.workspaceUnavailable(view.workspaceID) || d.workspaceWritePending(view.workspaceID) || d.explorer.autoSave.busy || view.saving || view.sending || view.composing ||
-		view.movingWorkspace || view.queueBusy || view.configuration.busy || view.composerMenu.importing
+	return d.sidebarNavigating || d.worktreeUnavailable(view.worktreeID) || d.worktreeWritePending(view.worktreeID) || d.explorer.autoSave.busy || view.saving || view.sending || view.composing ||
+		view.movingWorktree || view.queueBusy || view.configuration.busy || view.composerMenu.importing
 }
 
 func (d *desktop) moveEmptyChat(tab *c.ChatTab, view *chatView, id string) {
-	if id == tab.WorkspaceID || d.chatMoveBusy(view) || d.workspaceUnavailable(id) || d.workspaceWritePending(id) || !canMoveEmptyChat(view) ||
-		view.snapshot.Thread.WorkspaceID != tab.WorkspaceID || view.presentedDraft().workspaceBound {
+	if id == tab.WorktreeID || d.chatMoveBusy(view) || d.worktreeUnavailable(id) || d.worktreeWritePending(id) || !canMoveEmptyChat(view) ||
+		view.snapshot.Thread.WorktreeID != tab.WorktreeID || view.presentedDraft().worktreeBound {
 		return
 	}
 	if view.saveTimer != nil {
@@ -510,27 +510,27 @@ func (d *desktop) moveEmptyChat(tab *c.ChatTab, view *chatView, id string) {
 		view.saveTimer = nil
 	}
 	view.composerMenu.close()
-	d.movingChatWorkspaces = map[string]bool{tab.WorkspaceID: true, id: true}
-	current := d.beginWorkspaceNavigation()
-	view.movingWorkspace = true
+	d.movingChatWorktrees = map[string]bool{tab.WorktreeID: true, id: true}
+	current := d.beginWorktreeNavigation()
+	view.movingWorktree = true
 	d.runCloseWork(func() {
 		ctx := context.Background()
 		err := view.draft.Flush(ctx)
 		var result *c.ChatEmptyTabMoveResult
-		var target *c.WorkspaceSession
+		var target *c.WorktreeSession
 		var data *app.ActivatedProjects
 		if err == nil {
-			target, err = d.client.GetWorkspaceSession(ctx, id)
+			target, err = d.client.GetWorktreeSession(ctx, id)
 			if err == nil {
-				result, err = d.client.MoveEmptyChat(ctx, c.ChatEmptyTabMoveInput{ThreadID: tab.ThreadID, TabID: tab.ID, TargetWorkspaceID: id, TargetGroupID: target.FocusedGroupID})
+				result, err = d.client.MoveEmptyChat(ctx, c.ChatEmptyTabMoveInput{ThreadID: tab.ThreadID, TabID: tab.ID, TargetWorktreeID: id, TargetGroupID: target.FocusedGroupID})
 			}
 		}
 		if err == nil {
 			data, err = d.owner.SelectWhileCurrent(ctx, id, current)
 		}
 		mygo.RunOnMain(func() {
-			d.movingChatWorkspaces = nil
-			view.movingWorkspace = false
+			d.movingChatWorktrees = nil
+			view.movingWorktree = false
 			d.finishChatMoveNavigation(current, target, result, data)
 			view.focusComposer = true
 			if result == nil {
@@ -538,7 +538,7 @@ func (d *desktop) moveEmptyChat(tab *c.ChatTab, view *chatView, id string) {
 			} else {
 				d.acceptChat(view, result.Snapshot)
 				if err != nil && current() {
-					d.reportWorkspaceError(err, "userErrors.project")
+					d.reportWorktreeError(err, "userErrors.project")
 				}
 			}
 			d.window.Invalidate()
@@ -546,11 +546,11 @@ func (d *desktop) moveEmptyChat(tab *c.ChatTab, view *chatView, id string) {
 	})
 }
 
-func (d *desktop) finishChatMoveNavigation(current func() bool, previousTarget *c.WorkspaceSession, result *c.ChatEmptyTabMoveResult, data *app.ActivatedProjects) {
+func (d *desktop) finishChatMoveNavigation(current func() bool, previousTarget *c.WorktreeSession, result *c.ChatEmptyTabMoveResult, data *app.ActivatedProjects) {
 	if result != nil {
 		// Both sessions committed together, even if destination activation failed.
-		d.publishWorkspaceSession(nil, result.SourceWorkspaceSession)
-		d.publishWorkspaceSession(previousTarget, result.TargetWorkspaceSession)
+		d.publishWorktreeSession(nil, result.SourceWorktreeSession)
+		d.publishWorktreeSession(previousTarget, result.TargetWorktreeSession)
 	}
 	if current() {
 		d.sidebarNavigating = false
@@ -559,7 +559,7 @@ func (d *desktop) finishChatMoveNavigation(current func() bool, previousTarget *
 }
 
 func (d *desktop) activateChatTab(id string) {
-	if d.data.Session == nil || d.workspaceUnavailable(d.data.Session.WorkspaceID) {
+	if d.data.Session == nil || d.worktreeUnavailable(d.data.Session.WorktreeID) {
 		return
 	}
 	previous := d.data.Session.ActiveTabID
@@ -568,37 +568,37 @@ func (d *desktop) activateChatTab(id string) {
 			d.autoSaveFile(view)
 		}
 	}
-	workspace := d.data.Session.WorkspaceID
-	if !workspaceHasTab(d.presentedWorkspaceSession(), id) {
+	worktree := d.data.Session.WorktreeID
+	if !worktreeHasTab(d.presentedWorktreeSession(), id) {
 		return
 	}
-	if d.workspaceTabSelection == nil {
-		d.workspaceTabSelection = make(map[string]*string)
+	if d.worktreeTabSelection == nil {
+		d.worktreeTabSelection = make(map[string]*string)
 	}
 	intent := &id
-	d.workspaceTabSelection[workspace] = intent
-	d.enqueueWorkspaceOperation(workspace, func(ctx context.Context) (*c.WorkspaceSession, error) {
-		return d.persistWorkspaceChange(ctx, workspace, func(current *c.WorkspaceSession) (*c.WorkspaceSession, error) {
-			if !workspaceHasTab(current, id) {
+	d.worktreeTabSelection[worktree] = intent
+	d.enqueueWorktreeOperation(worktree, func(ctx context.Context) (*c.WorktreeSession, error) {
+		return d.persistWorktreeChange(ctx, worktree, func(current *c.WorktreeSession) (*c.WorktreeSession, error) {
+			if !worktreeHasTab(current, id) {
 				return current, nil
 			}
-			return core.ActivateWorkspaceTab(current, id)
+			return core.ActivateWorktreeTab(current, id)
 		})
 	}, func(err error) {
-		if d.workspaceTabSelection[workspace] == intent {
-			delete(d.workspaceTabSelection, workspace)
+		if d.worktreeTabSelection[worktree] == intent {
+			delete(d.worktreeTabSelection, worktree)
 		}
 		if err != nil {
-			d.reportWorkspaceError(err, "userErrors.chat")
+			d.reportWorktreeError(err, "userErrors.chat")
 		}
 	})
 }
 
-func workspaceHasTab(session *c.WorkspaceSession, id string) bool {
-	return session != nil && slices.ContainsFunc(session.Tabs, func(tab c.WorkspaceTab) bool { return tab.TabIdentity().ID == id })
+func worktreeHasTab(session *c.WorktreeSession, id string) bool {
+	return session != nil && slices.ContainsFunc(session.Tabs, func(tab c.WorktreeTab) bool { return tab.TabIdentity().ID == id })
 }
 
-func (d *desktop) mergeCurrentFileDrafts(next *c.WorkspaceSession) {
+func (d *desktop) mergeCurrentFileDrafts(next *c.WorktreeSession) {
 	if next == nil {
 		return
 	}
@@ -607,7 +607,7 @@ func (d *desktop) mergeCurrentFileDrafts(next *c.WorkspaceSession) {
 		if !ok || file.ExternalPath != nil {
 			continue
 		}
-		if v := d.explorer.files[file.ID]; v != nil && v.draftRevision > 0 && v.draft.WorkspaceID == next.WorkspaceID {
+		if v := d.explorer.files[file.ID]; v != nil && v.draftRevision > 0 && v.draft.WorktreeID == next.WorktreeID {
 			copy := *file
 			copy.DirtyDraftContent = v.draft.DirtyDraftContent
 			copy.DiskBaseline = v.draft.DiskBaseline
@@ -616,7 +616,7 @@ func (d *desktop) mergeCurrentFileDrafts(next *c.WorkspaceSession) {
 	}
 }
 func (d *desktop) closeChatTab(id string) {
-	if d.data.Session == nil || d.workspaceUnavailable(d.data.Session.WorkspaceID) {
+	if d.data.Session == nil || d.worktreeUnavailable(d.data.Session.WorktreeID) {
 		return
 	}
 	d.mergeCurrentFileDrafts(d.data.Session)
@@ -627,7 +627,7 @@ func (d *desktop) closeChatTab(id string) {
 				return
 			}
 			if _, ok := tab.(*c.TerminalTab); ok {
-				d.closeTerminalTab(d.data.Session.WorkspaceID, id, false)
+				d.closeTerminalTab(d.data.Session.WorktreeID, id, false)
 				return
 			}
 			if chat, ok := tab.(*c.ChatTab); ok {
@@ -640,31 +640,31 @@ func (d *desktop) closeChatTab(id string) {
 			}
 		}
 	}
-	d.removeWorkspaceTab(d.data.Session.WorkspaceID, id)
+	d.removeWorktreeTab(d.data.Session.WorktreeID, id)
 }
 
-type workspaceTabTarget struct{ workspace, tab string }
+type worktreeTabTarget struct{ worktree, tab string }
 
-// presentedWorkspaceSession hides only optimistic Chat closes. The durable
+// presentedWorktreeSession hides only optimistic Chat closes. The durable
 // session remains the source of truth for rebasing other changes and rollback.
-func (d *desktop) presentedWorkspaceSession() *c.WorkspaceSession {
+func (d *desktop) presentedWorktreeSession() *c.WorktreeSession {
 	if d.data == nil {
 		return nil
 	}
 	session := d.data.Session
-	if session == nil || len(d.closingChats) == 0 && d.workspaceTabSelection[session.WorkspaceID] == nil {
+	if session == nil || len(d.closingChats) == 0 && d.worktreeTabSelection[session.WorktreeID] == nil {
 		return session
 	}
 	for _, tab := range session.Tabs {
 		id := tab.TabIdentity().ID
-		if d.closingChats[workspaceTabTarget{session.WorkspaceID, id}] {
-			if next, err := core.RemoveWorkspaceTabFromSession(session, id); err == nil {
+		if d.closingChats[worktreeTabTarget{session.WorktreeID, id}] {
+			if next, err := core.RemoveWorktreeTabFromSession(session, id); err == nil {
 				session = next
 			}
 		}
 	}
-	if selected := d.workspaceTabSelection[session.WorkspaceID]; selected != nil && workspaceHasTab(session, *selected) {
-		if next, err := core.ActivateWorkspaceTab(session, *selected); err == nil {
+	if selected := d.worktreeTabSelection[session.WorktreeID]; selected != nil && worktreeHasTab(session, *selected) {
+		if next, err := core.ActivateWorktreeTab(session, *selected); err == nil {
 			session = next
 		}
 	}
@@ -679,8 +679,8 @@ func (d *desktop) chatCloseConfirmationPending(id string) bool {
 }
 
 func (d *desktop) inspectChatClose(tab *c.ChatTab) {
-	target := workspaceTabTarget{tab.WorkspaceID, tab.ID}
-	if _, closing := d.closingChats[target]; closing || d.workspaceUnavailable(tab.WorkspaceID) || d.chatCloseConfirmationPending(tab.ID) ||
+	target := worktreeTabTarget{tab.WorktreeID, tab.ID}
+	if _, closing := d.closingChats[target]; closing || d.worktreeUnavailable(tab.WorktreeID) || d.chatCloseConfirmationPending(tab.ID) ||
 		d.sidebarChatActions.changing["chat:"+tab.ThreadID] || d.sidebarChatActions.pending["chat:"+tab.ThreadID] != nil {
 		return
 	}
@@ -691,7 +691,7 @@ func (d *desktop) inspectChatClose(tab *c.ChatTab) {
 		view.snapshot.Thread.Status != "running" && !view.messageEdit.busy && view.messageEdit.writeDone == nil {
 		d.mirrorProviderSession(view, tab, false, func(err error) {
 			// The Runtime rejected the mirror; still honor the close request.
-			if err != nil && d.data.Session != nil && d.data.Session.WorkspaceID == tab.WorkspaceID && workspaceHasTab(d.data.Session, tab.ID) {
+			if err != nil && d.data.Session != nil && d.data.Session.WorktreeID == tab.WorktreeID && worktreeHasTab(d.data.Session, tab.ID) {
 				d.beginChatClose(tab)
 			}
 		})
@@ -702,8 +702,8 @@ func (d *desktop) inspectChatClose(tab *c.ChatTab) {
 
 // beginChatClose closes a Chat tab, asking first when its task is running.
 func (d *desktop) beginChatClose(tab *c.ChatTab) {
-	target := workspaceTabTarget{tab.WorkspaceID, tab.ID}
-	if _, closing := d.closingChats[target]; closing || d.workspaceUnavailable(tab.WorkspaceID) || d.chatCloseConfirmationPending(tab.ID) {
+	target := worktreeTabTarget{tab.WorktreeID, tab.ID}
+	if _, closing := d.closingChats[target]; closing || d.worktreeUnavailable(tab.WorktreeID) || d.chatCloseConfirmationPending(tab.ID) {
 		return
 	}
 	optimistic := false
@@ -711,32 +711,32 @@ func (d *desktop) beginChatClose(tab *c.ChatTab) {
 		optimistic = !view.messageEdit.busy && view.snapshot != nil && view.snapshot.Thread.Status != "running"
 	}
 	if d.closingChats == nil {
-		d.closingChats = make(map[workspaceTabTarget]bool)
+		d.closingChats = make(map[worktreeTabTarget]bool)
 	}
 	d.closingChats[target] = optimistic
 	var confirmation *chatCloseState
-	d.enqueueWorkspaceOperation(target.workspace, func(ctx context.Context) (*c.WorkspaceSession, error) {
-		session, err := d.client.GetWorkspaceSession(ctx, target.workspace)
+	d.enqueueWorktreeOperation(target.worktree, func(ctx context.Context) (*c.WorktreeSession, error) {
+		session, err := d.client.GetWorktreeSession(ctx, target.worktree)
 		if err != nil {
 			return nil, err
 		}
-		next, prompt, err := inspectWorkspaceChatClose(ctx, session, target.tab, d.client.ReadWorkspaceChat, d.flushChatTabDrafts)
+		next, prompt, err := inspectWorktreeChatClose(ctx, session, target.tab, d.client.ReadWorktreeChat, d.flushChatTabDrafts)
 		confirmation = prompt
 		if err != nil || next == nil {
 			return nil, err
 		}
-		return d.client.UpdateWorkspaceSession(ctx, next)
+		return d.client.UpdateWorktreeSession(ctx, next)
 	}, func(err error) {
 		delete(d.closingChats, target)
 		if confirmation != nil {
 			d.chat.closeQueue = append(d.chat.closeQueue, confirmation)
 		} else if err != nil {
-			d.reportWorkspaceError(err, "userErrors.chat")
+			d.reportWorktreeError(err, "userErrors.chat")
 		}
 	})
 }
 
-// Workspace operations run off the UI thread. An edit acknowledgement may start
+// Worktree operations run off the UI thread. An edit acknowledgement may start
 // another save for text typed while the previous request was in flight.
 func (d *desktop) flushChatTabDrafts(ctx context.Context, threadID string) error {
 	var owner *app.ChatDraftOwner
@@ -773,16 +773,16 @@ func (d *desktop) flushChatTabDrafts(ctx context.Context, threadID string) error
 
 // A queued edit can bind the same tab to a new Thread. Resolve the committed
 // binding before checking status, flushing the draft, or offering to stop.
-func inspectWorkspaceChatClose(ctx context.Context, session *c.WorkspaceSession, tabID string,
+func inspectWorktreeChatClose(ctx context.Context, session *c.WorktreeSession, tabID string,
 	read func(context.Context, string, string) (*c.ChatThreadSnapshot, error),
 	flushDraft func(context.Context, string) error,
-) (*c.WorkspaceSession, *chatCloseState, error) {
+) (*c.WorktreeSession, *chatCloseState, error) {
 	for _, item := range session.Tabs {
 		tab, ok := item.(*c.ChatTab)
-		if !ok || tab.ID != tabID || tab.WorkspaceID != session.WorkspaceID {
+		if !ok || tab.ID != tabID || tab.WorktreeID != session.WorktreeID {
 			continue
 		}
-		snapshot, err := read(ctx, tab.WorkspaceID, tab.ThreadID)
+		snapshot, err := read(ctx, tab.WorktreeID, tab.ThreadID)
 		if err == nil && snapshot.Thread.Status == "running" && snapshot.Execution != c.ChatExecutionHostHistory {
 			return nil, &chatCloseState{open: true, tab: tab}, nil
 		}
@@ -792,15 +792,15 @@ func inspectWorkspaceChatClose(ctx context.Context, session *c.WorkspaceSession,
 		if err := flushDraft(ctx, tab.ThreadID); err != nil {
 			return nil, nil, err
 		}
-		next, err := core.RemoveWorkspaceTabFromSession(session, tab.ID)
+		next, err := core.RemoveWorktreeTabFromSession(session, tab.ID)
 		return next, nil, err
 	}
 	return nil, nil, nil
 }
 
-func (d *desktop) removeWorkspaceTab(workspace, id string) {
-	d.reconcileWorkspaceSession(workspace, func(previous *c.WorkspaceSession) *c.WorkspaceSession {
-		next, err := core.RemoveWorkspaceTabFromSession(previous, id)
+func (d *desktop) removeWorktreeTab(worktree, id string) {
+	d.reconcileWorktreeSession(worktree, func(previous *c.WorktreeSession) *c.WorktreeSession {
+		next, err := core.RemoveWorktreeTabFromSession(previous, id)
 		if err != nil {
 			return previous
 		}
@@ -814,7 +814,7 @@ func (d *desktop) chatDialogs(ctx *n.Context) {
 	for !d.settings.open && (s == nil || !s.open && !s.busy) && len(d.chat.closeQueue) != 0 {
 		next := d.chat.closeQueue[0]
 		d.chat.closeQueue = slices.Delete(d.chat.closeQueue, 0, 1)
-		if current := d.data.Session; current == nil || current.WorkspaceID != next.tab.WorkspaceID || workspaceHasTab(current, next.tab.ID) {
+		if current := d.data.Session; current == nil || current.WorktreeID != next.tab.WorktreeID || worktreeHasTab(current, next.tab.ID) {
 			d.chat.close, s = next, next
 		}
 	}
@@ -830,7 +830,7 @@ func (d *desktop) chatDialogs(ctx *n.Context) {
 		t.DialogHeader(ctx).Children(func() {
 			t.DialogTitle(ctx, title)
 			t.DialogDescription(ctx, description)
-			if current := d.data.Session; (current == nil || current.WorkspaceID != s.tab.WorkspaceID) && s.tab.Title != "" {
+			if current := d.data.Session; (current == nil || current.WorktreeID != s.tab.WorktreeID) && s.tab.Title != "" {
 				t.DialogDescription(ctx, s.tab.Title)
 			}
 		})
@@ -844,9 +844,9 @@ func (d *desktop) chatDialogs(ctx *n.Context) {
 			if t.Button(ctx, u.ButtonOptions{Label: action, Variant: u.ButtonDestructive, Disabled: s.busy}).Clicked() {
 				s.busy = true
 
-				d.enqueueWorkspaceOperation(s.tab.WorkspaceID, func(ctx context.Context) (*c.WorkspaceSession, error) {
-					return d.persistWorkspaceChange(ctx, s.tab.WorkspaceID, func(current *c.WorkspaceSession) (*c.WorkspaceSession, error) {
-						if !slices.ContainsFunc(current.Tabs, func(item c.WorkspaceTab) bool {
+				d.enqueueWorktreeOperation(s.tab.WorktreeID, func(ctx context.Context) (*c.WorktreeSession, error) {
+					return d.persistWorktreeChange(ctx, s.tab.WorktreeID, func(current *c.WorktreeSession) (*c.WorktreeSession, error) {
+						if !slices.ContainsFunc(current.Tabs, func(item c.WorktreeTab) bool {
 							tab, ok := item.(*c.ChatTab)
 							return ok && tab.ID == s.tab.ID && tab.ThreadID == s.tab.ThreadID
 						}) {
@@ -858,7 +858,7 @@ func (d *desktop) chatDialogs(ctx *n.Context) {
 						if err := d.flushChatTabDrafts(ctx, s.tab.ThreadID); err != nil {
 							return nil, err
 						}
-						return core.RemoveWorkspaceTabFromSession(current, s.tab.ID)
+						return core.RemoveWorktreeTabFromSession(current, s.tab.ID)
 					})
 				}, func(err error) {
 					s.busy, s.failure = false, err
@@ -881,7 +881,7 @@ func (d *desktop) chatDraftSaveFailed(view *chatView, err error) {
 }
 
 func (d *desktop) flushChat(view *chatView) {
-	if view.saving || view.sending || view.movingWorkspace || view.draft == nil {
+	if view.saving || view.sending || view.movingWorktree || view.draft == nil {
 		return
 	}
 	view.saving = true
@@ -1061,7 +1061,7 @@ func (d *desktop) flushChatsBeforeClose() bool {
 func (d *desktop) chatContent(ctx *n.Context, tab *c.ChatTab) {
 	view := d.chat.views[tab.ThreadID]
 	if view == nil {
-		view = &chatView{workspaceID: tab.WorkspaceID}
+		view = &chatView{worktreeID: tab.WorktreeID}
 		d.chat.views[tab.ThreadID] = view
 		d.loadChat(tab.ThreadID, view)
 	}
@@ -1079,9 +1079,9 @@ func (d *desktop) chatContent(ctx *n.Context, tab *c.ChatTab) {
 		})
 		return
 	}
-	if host, ok := d.chatWorkspaceHost(view.snapshot.Thread.WorkspaceID); ok && host.Kind == "ssh" && host.ConnectionProfileID != nil &&
+	if host, ok := d.chatWorktreeHost(view.snapshot.Thread.WorktreeID); ok && host.Kind == "ssh" && host.ConnectionProfileID != nil &&
 		view.configuration.remoteCatalogHost != *host.ConnectionProfileID && view.snapshot.Execution != c.ChatExecutionHostHistory {
-		d.loadWorkspaceChatCatalog(view, host)
+		d.loadWorktreeChatCatalog(view, host)
 	}
 	frame := n.Box(ctx).Key(tab.ThreadID).Fill().MinWidth(0).MinHeight(0).Background(t.Tokens.Color("background"))
 	if d.elementShortcut(frame, shortcuts.ChatFocus) && !ctx.ShortcutRepeated() {
@@ -1111,10 +1111,10 @@ func (d *desktop) chatContent(ctx *n.Context, tab *c.ChatTab) {
 		}
 	}
 	frame.Children(func() {
-		detailsPresence := d.chatDetailsPresence(ctx, frame, view, tab.WorkspaceID)
+		detailsPresence := d.chatDetailsPresence(ctx, frame, view, tab.WorktreeID)
 		// Keep the conversation track stable while the details card exits.
 		var detailsWidth float32
-		if detailsPresence > 0 || (view.detailsWide && !view.detailsHidden && !view.sessionAccessResolving() && d.projectForWorkspace(tab.WorkspaceID) != nil) {
+		if detailsPresence > 0 || (view.detailsWide && !view.detailsHidden && !view.sessionAccessResolving() && d.projectForWorktree(tab.WorktreeID) != nil) {
 			detailsWidth = chatDetailsCardWidth + chatDetailsInset
 		}
 		composerHeight := n.Local(frame, "composer-height", func() float32 { return 0 })
@@ -1124,7 +1124,7 @@ func (d *desktop) chatContent(ctx *n.Context, tab *c.ChatTab) {
 		}
 		// Another app may archive or delete the Provider session while this Chat
 		// is in the background; re-check whenever it becomes the focused tab.
-		active := mainWorkspaceActiveTab(d.presentedWorkspaceSession())
+		active := mainWorktreeActiveTab(d.presentedWorktreeSession())
 		focused := active != nil && *active == tab.ID
 		if focused && !view.sessionAccessActive {
 			d.refreshChatSessionAccess(view)
@@ -1136,22 +1136,22 @@ func (d *desktop) chatContent(ctx *n.Context, tab *c.ChatTab) {
 			n.Column(ctx).Absolute().Top(0).Left(0).Right(detailsWidth).Bottom(0).MinHeight(0).Center().Padding(24).Children(func() {
 				d.chatProviderSessionNotice(ctx.Key("provider-session"), view)
 			})
-			d.chatDetailsInline(ctx, view, tab.WorkspaceID, detailsPresence)
+			d.chatDetailsInline(ctx, view, tab.WorktreeID, detailsPresence)
 			return
 		}
 		if !readOnly && view.sessionAccess != "occupied" && view.emptyTimeline() {
 			n.Column(ctx).Absolute().Top(0).Left(0).Right(detailsWidth).Bottom(*composerHeight).
 				MinHeight(0).Center().Gap(24).Children(func() {
 				d.logo.Render(ctx, 72)
-				var selectWorkspace func(string)
+				var selectWorktree func(string)
 				var reason string
 				if canMoveEmptyChat(view) {
-					selectWorkspace = func(id string) { d.moveEmptyChat(tab, view, id) }
-					if view.presentedDraft().workspaceBound {
-						reason = d.tr.ChatWorkspaceMoveBlocked()
+					selectWorktree = func(id string) { d.moveEmptyChat(tab, view, id) }
+					if view.presentedDraft().worktreeBound {
+						reason = d.tr.ChatWorktreeMoveBlocked()
 					}
 				}
-				d.workspaceTitlePicker(ctx, &view.workspaceTitle, selectWorkspace, reason != "" || d.chatMoveBusy(view), reason)
+				d.worktreeTitlePicker(ctx, &view.worktreeTitle, selectWorktree, reason != "" || d.chatMoveBusy(view), reason)
 			})
 		} else {
 			d.chatTimeline(ctx, view, detailsWidth, *composerHeight)
@@ -1192,18 +1192,18 @@ func (d *desktop) chatContent(ctx *n.Context, tab *c.ChatTab) {
 				if view.sessionAccess == "account_missing" {
 					d.chatMissingAccountNotice(ctx.Key("session-access"), view)
 				}
-				active := mainWorkspaceActiveTab(d.presentedWorkspaceSession())
+				active := mainWorktreeActiveTab(d.presentedWorktreeSession())
 				d.chatComposerSurface(ctx.Key("chat-composer"), view, active != nil && *active == tab.ID && view.sessionAccess != "account_missing")
 			})
 		})
-		d.chatDetailsInline(ctx, view, tab.WorkspaceID, detailsPresence)
+		d.chatDetailsInline(ctx, view, tab.WorktreeID, detailsPresence)
 		d.chatAttachmentLightbox(ctx, view)
 	})
 }
 
 // chatOnHost reports a Chat whose transcript belongs to its SSH host, either
 // read-only history or a Chat the host runs. Such a Chat cannot move to
-// another Workspace.
+// another Worktree.
 func chatOnHost(snapshot *c.ChatThreadSnapshot) bool {
 	return snapshot != nil && snapshot.Execution != ""
 }

@@ -8,7 +8,7 @@ import (
 )
 
 // MorphingTab describes component-owned interactions only. Document lifetime,
-// preview promotion and unsaved-close decisions remain with the workspace owner.
+// preview promotion and unsaved-close decisions remain with the worktree owner.
 type MorphingTab struct {
 	ID, Label, Title string
 	Disabled         bool
@@ -24,7 +24,7 @@ type MorphingTabDragEvent struct {
 	SourceRect             native.Rect
 }
 
-// MorphingTabsCallbacks lets the workspace accept selection, ordering, preview
+// MorphingTabsCallbacks lets the worktree accept selection, ordering, preview
 // promotion and close requests without moving product ownership into the rail.
 type MorphingTabsCallbacks struct {
 	OnValueChange func(string)

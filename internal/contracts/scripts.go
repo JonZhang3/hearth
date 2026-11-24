@@ -57,10 +57,10 @@ type ScriptDiscoverResult struct {
 	Truncated   bool                        `json:"truncated"`
 }
 
-// NormalizeScriptWorkingDirectory matches the portable Workspace-relative contract.
+// NormalizeScriptWorkingDirectory matches the portable Worktree-relative contract.
 func NormalizeScriptWorkingDirectory(value string) (string, error) {
 	if len([]rune(value)) > 1024 || strings.HasPrefix(value, "/") || strings.HasPrefix(value, `\`) || len(value) >= 2 && ((value[0] >= 'a' && value[0] <= 'z') || (value[0] >= 'A' && value[0] <= 'Z')) && value[1] == ':' {
-		return "", fmt.Errorf("working directory must stay inside the Workspace")
+		return "", fmt.Errorf("working directory must stay inside the Worktree")
 	}
 	for _, r := range value {
 		if r < 32 || r == 127 {
@@ -70,7 +70,7 @@ func NormalizeScriptWorkingDirectory(value string) (string, error) {
 	var parts []string
 	for _, part := range strings.Split(strings.ReplaceAll(value, `\`, "/"), "/") {
 		if part == ".." {
-			return "", fmt.Errorf("working directory must stay inside the Workspace")
+			return "", fmt.Errorf("working directory must stay inside the Worktree")
 		}
 		if part != "" && part != "." {
 			parts = append(parts, part)

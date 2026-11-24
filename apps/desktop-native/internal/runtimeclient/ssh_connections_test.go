@@ -112,7 +112,7 @@ func TestSSHConnectionRPCStateOwnership(t *testing.T) {
 		t.Fatal("reconnect reused detached generation", err)
 	}
 	if _, err = client.ConnectSSH(ctx, "relay-fails"); err == nil {
-		t.Fatal("workspace attachment failure hidden")
+		t.Fatal("worktree attachment failure hidden")
 	}
 	states, err = client.ListSSHConnections(ctx)
 	if err != nil || len(states) != 2 || states[1].Status != "connected" {

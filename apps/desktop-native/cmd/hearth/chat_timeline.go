@@ -431,7 +431,7 @@ func (d *desktop) chatActivity(ctx *n.Context, view *chatView, activity c.ChatAc
 					label = tr.ChatAgentsContinued() + " · " + label
 				}
 				if a.ID != "" && t.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonOutline}).Clicked() {
-					d.openChatAgent(view.snapshot.Thread.WorkspaceID, a)
+					d.openChatAgent(view.snapshot.Thread.WorktreeID, a)
 				}
 			}
 			render(payload.Agent, payload.Continued)

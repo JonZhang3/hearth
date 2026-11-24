@@ -26,9 +26,9 @@ func (client *Client) CreateScripts(ctx context.Context, input c.ScriptCreateMan
 	return &result, err
 }
 
-// DiscoverScripts asks the owning Runtime for a read-only Workspace scan.
-func (client *Client) DiscoverScripts(ctx context.Context, workspaceID string) (*c.ScriptDiscoverResult, error) {
+// DiscoverScripts asks the owning Runtime for a read-only Worktree scan.
+func (client *Client) DiscoverScripts(ctx context.Context, worktreeID string) (*c.ScriptDiscoverResult, error) {
 	var result c.ScriptDiscoverResult
-	err := client.Request(ctx, "script.discover", map[string]string{"workspaceId": workspaceID}, &result)
+	err := client.Request(ctx, "script.discover", map[string]string{"worktreeId": worktreeID}, &result)
 	return &result, err
 }

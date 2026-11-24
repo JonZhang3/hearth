@@ -45,11 +45,11 @@ func (f *FileService) runNotebookCell(ctx context.Context, p c.FileRequest) (*c.
 	if !strings.EqualFold(filepath.Ext(p.RelativePath), ".ipynb") {
 		return nil, errors.New("Expected a notebook")
 	}
-	target, err := f.Target(p.WorkspaceID, p.RelativePath, "open")
+	target, err := f.Target(p.WorktreeID, p.RelativePath, "open")
 	if err != nil {
 		return nil, err
 	}
-	read, err := f.Read(p.WorkspaceID, p.RelativePath)
+	read, err := f.Read(p.WorktreeID, p.RelativePath)
 	if err != nil {
 		return nil, err
 	}

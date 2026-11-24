@@ -19,7 +19,7 @@ import (
 )
 
 func relayTestHello() c.RemoteRelayHello {
-	return c.RemoteRelayHello{Kind: "relay.hello", ProtocolVersion: 1, BuildID: "test", Incarnation: uuid.NewString(), Platform: "linux", Arch: "arm64", HomePath: "/home/test", Capabilities: []string{"relay-lifecycle", "native-projects", "native-workspace-management", "native-files", "native-providers", "script-discovery"}}
+	return c.RemoteRelayHello{Kind: "relay.hello", ProtocolVersion: 1, BuildID: "test", Incarnation: uuid.NewString(), Platform: "linux", Arch: "arm64", HomePath: "/home/test", Capabilities: []string{"relay-lifecycle", "native-projects", "native-worktree-management", "native-files", "native-providers", "script-discovery"}}
 }
 func relayTestRead(t *testing.T, peer net.Conn) json.RawMessage {
 	t.Helper()
@@ -55,7 +55,7 @@ func relayTestWrite(t *testing.T, peer net.Conn, value any) {
 }
 
 // Health probes must match their own nonce; an unrelated pong cannot authorize
-// workspace restoration, and a timeout must preserve existing remote sessions.
+// worktree restoration, and a timeout must preserve existing remote sessions.
 func TestRemoteRelayHealthOwnership(t *testing.T) {
 	local, peer := net.Pipe()
 	defer func() { _ = peer.Close() }()
@@ -283,7 +283,7 @@ func TestNativeRemoteServiceAuthenticationAndReplay(t *testing.T) {
 	}
 }
 
-// File mutations and byte grants belong to the authenticated Workspace host.
+// File mutations and byte grants belong to the authenticated Worktree host.
 // A reconnect receipt must not duplicate a copy, an owner cannot read another
 // owner's grant, and host failure must never expose a same-named desktop file.
 func TestRemoteFileFlowsPreserveHostAndResourceOwnership(t *testing.T) {
@@ -291,11 +291,11 @@ func TestRemoteFileFlowsPreserveHostAndResourceOwnership(t *testing.T) {
 	defer cancel()
 	desktopStore, _ := sqliteFixture(t)
 	hostStore, _ := sqliteFixture(t)
-	seedSQLiteWorkspaces(t, desktopStore, "workspace")
-	seedSQLiteWorkspaces(t, hostStore, "workspace")
+	seedSQLiteWorktrees(t, desktopStore, "worktree")
+	seedSQLiteWorktrees(t, hostStore, "worktree")
 	desktopRoot, hostRoot := t.TempDir(), t.TempDir()
-	sqliteExec(t, desktopStore, `UPDATE workspaces SET path=? WHERE id='workspace'`, desktopRoot)
-	sqliteExec(t, hostStore, `UPDATE workspaces SET path=? WHERE id='workspace'`, hostRoot)
+	sqliteExec(t, desktopStore, `UPDATE worktrees SET path=? WHERE id='worktree'`, desktopRoot)
+	sqliteExec(t, hostStore, `UPDATE worktrees SET path=? WHERE id='worktree'`, hostRoot)
 	hostBinding := c.ProjectHostBinding{ID: "binding", ProjectID: "project", Host: c.ExecutionHost{Kind: "local"}, RootPath: hostRoot, VCS: "git", State: "ready", PathFlavor: "posix", CreatedAt: "2026-01-01T00:00:00Z", UpdatedAt: "2026-01-01T00:00:00Z"}
 	hostBindingJSON, _ := json.Marshal(hostBinding)
 	sqliteExec(t, hostStore, `UPDATE project_host_bindings SET snapshot_json=?,root_path=? WHERE id='binding'`, string(hostBindingJSON), hostRoot)
@@ -319,7 +319,7 @@ func TestRemoteFileFlowsPreserveHostAndResourceOwnership(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(desktopRoot, "local-only.txt"), nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	hostFiles := NewFileService(hostStore, NewWorkspaceResources())
+	hostFiles := NewFileService(hostStore, NewWorktreeResources())
 	defer hostFiles.Close()
 	hostSessions, err := NewSessionSnapshotStore(hostStore, func(err error) { t.Error(err) })
 	if err != nil {
@@ -328,7 +328,7 @@ func TestRemoteFileFlowsPreserveHostAndResourceOwnership(t *testing.T) {
 	defer func() { _ = hostSessions.Close() }()
 	hostEvents, _ := NewRuntimeEventBus("archive-host")
 	defer hostEvents.Close()
-	hostChats := NewChatService(hostStore, hostSessions, hostEvents, nil, NewWorkspaceResources())
+	hostChats := NewChatService(hostStore, hostSessions, hostEvents, nil, NewWorktreeResources())
 	defer hostChats.Close()
 	hostNavigation, err := NewAgentNavigation(hostChats)
 	if err != nil {
@@ -337,7 +337,7 @@ func TestRemoteFileFlowsPreserveHostAndResourceOwnership(t *testing.T) {
 	defer hostNavigation.Close()
 	for i := 0; i < 9; i++ {
 		id := fmt.Sprintf("remote-history-%d", i)
-		seedSQLiteThread(t, hostStore, "workspace", id, map[string]any{"title": id, "messageCount": 1})
+		seedSQLiteThread(t, hostStore, "worktree", id, map[string]any{"title": id, "messageCount": 1})
 	}
 	// Base64 for an image of this size cannot fit in one Relay frame.
 	imageData := make([]byte, c.ChatImageAttachmentLimit)
@@ -349,10 +349,10 @@ func TestRemoteFileFlowsPreserveHostAndResourceOwnership(t *testing.T) {
 	}
 	stamp := chatNow()
 	for _, id := range []string{"remote-archive-restore", "remote-archive-delete"} {
-		seedSQLiteThread(t, hostStore, "workspace", id, map[string]any{"archivedAt": stamp})
-		seedSQLiteThread(t, desktopStore, "workspace", id, map[string]any{"archivedAt": stamp})
+		seedSQLiteThread(t, hostStore, "worktree", id, map[string]any{"archivedAt": stamp})
+		seedSQLiteThread(t, desktopStore, "worktree", id, map[string]any{"archivedAt": stamp})
 	}
-	seedSQLiteWorkspaces(t, hostStore, "unowned")
+	seedSQLiteWorktrees(t, hostStore, "unowned")
 	seedSQLiteThread(t, hostStore, "unowned", "unowned-archive", map[string]any{"archivedAt": stamp})
 	receipts, err := OpenRemoteOperationStore(filepath.Join(t.TempDir(), "receipts.sqlite"))
 	if err != nil {
@@ -368,7 +368,7 @@ func TestRemoteFileFlowsPreserveHostAndResourceOwnership(t *testing.T) {
 		switch request.Method {
 		case "chat.archived.list", "chat.archived.delete", "chat.manage", "chat.thread.get", "chat.attachments.readImageChunk":
 			return hostChats.Handle(ctx, request)
-		case "workspaceSession.agentHistory":
+		case "worktreeSession.agentHistory":
 			var input c.AgentHistoryRead
 			if err := json.Unmarshal(request.Params, &input); err != nil {
 				return nil, err
@@ -410,7 +410,7 @@ func TestRemoteFileFlowsPreserveHostAndResourceOwnership(t *testing.T) {
 	defer func() { _ = desktopSessions.Close() }()
 	desktopEvents, _ := NewRuntimeEventBus("archive-desktop")
 	defer desktopEvents.Close()
-	desktopChats := NewChatService(desktopStore, desktopSessions, desktopEvents, nil, NewWorkspaceResources())
+	desktopChats := NewChatService(desktopStore, desktopSessions, desktopEvents, nil, NewWorktreeResources())
 	defer desktopChats.Close()
 	archiveOffline := false
 	archives := NewRemoteChatArchive(desktopChats, func(_ context.Context, id string) (*RemoteRPCClient, error) {
@@ -427,48 +427,48 @@ func TestRemoteFileFlowsPreserveHostAndResourceOwnership(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer desktopNavigation.Close()
-	history, err := archives.ReadHistory(ctx, desktopNavigation, c.AgentHistoryRead{WorkspaceID: "workspace"})
+	history, err := archives.ReadHistory(ctx, desktopNavigation, c.AgentHistoryRead{WorktreeID: "worktree"})
 	if err != nil || len(history.Items) != 8 || history.NextCursor == nil || history.RuntimeInstanceID != "archive-desktop" {
 		t.Fatalf("desktop did not read the owning Relay's first history page: %+v, %v", history, err)
 	}
-	older, err := archives.ReadHistory(ctx, desktopNavigation, c.AgentHistoryRead{WorkspaceID: "workspace", Cursor: history.NextCursor})
+	older, err := archives.ReadHistory(ctx, desktopNavigation, c.AgentHistoryRead{WorktreeID: "worktree", Cursor: history.NextCursor})
 	if err != nil || len(older.Items) != 1 || older.NextCursor != nil || older.Items[0].ThreadID == history.Items[7].ThreadID {
 		t.Fatalf("remote pagination repeated or lost history: %+v, %v", older, err)
 	}
-	chatSession, err := desktopSessions.GetWorkspace("workspace")
+	chatSession, err := desktopSessions.GetWorktree("worktree")
 	if err != nil {
 		t.Fatal(err)
 	}
-	chatInput := c.ChatTabOpenInput{WorkspaceID: "workspace", ThreadID: older.Items[0].ThreadID, TabID: "desktop-history", TargetGroupID: chatSession.FocusedGroupID, OpenMode: "pinned"}
+	chatInput := c.ChatTabOpenInput{WorktreeID: "worktree", ThreadID: older.Items[0].ThreadID, TabID: "desktop-history", TargetGroupID: chatSession.FocusedGroupID, OpenMode: "pinned"}
 	rawOpen, _ := json.Marshal(chatInput)
 	chatResult, chatHandled, err := archives.Handle(ctx, c.Request{Method: "chat.tab.open", Params: rawOpen})
 	if err != nil || !chatHandled {
 		t.Fatalf("could not open the remote Chat: %v", err)
 	}
 	openedChat := chatResult.(*c.ChatTabCreateResult)
-	if len(openedChat.WorkspaceSession.Tabs) != 1 || openedChat.WorkspaceSession.Tabs[0].TabIdentity().ID != "desktop-history" ||
+	if len(openedChat.WorktreeSession.Tabs) != 1 || openedChat.WorktreeSession.Tabs[0].TabIdentity().ID != "desktop-history" ||
 		openedChat.Snapshot.Execution != c.ChatExecutionHostHistory || sqliteCount(t, desktopStore, `SELECT COUNT(*) FROM chat_threads WHERE thread_id LIKE 'remote-history-%'`) != 0 {
 		t.Fatalf("opening remote history leaked transcript ownership into the desktop: %+v", openedChat)
 	}
-	_, _, err = archives.Handle(ctx, c.Request{Method: "chat.thread.get", Params: json.RawMessage(`{"workspaceId":"workspace","threadId":"unowned-archive"}`)})
+	_, _, err = archives.Handle(ctx, c.Request{Method: "chat.thread.get", Params: json.RawMessage(`{"worktreeId":"worktree","threadId":"unowned-archive"}`)})
 	if err == nil {
-		t.Fatal("the Relay exposed a different Workspace's Chat")
+		t.Fatal("the Relay exposed a different Worktree's Chat")
 	}
-	imageInput := c.ChatImageReadInput{WorkspaceID: "workspace", ThreadID: "remote-history-0", Image: *image}
+	imageInput := c.ChatImageReadInput{WorktreeID: "worktree", ThreadID: "remote-history-0", Image: *image}
 	rawImage, _ := json.Marshal(imageInput)
 	gotImage, handledImage, err := archives.Handle(ctx, c.Request{Method: "chat.attachments.readImage", Params: rawImage})
 	if err != nil || !handledImage || !bytes.Equal(gotImage.([]byte), imageData) {
 		t.Fatalf("failed to read the complete Relay-owned attachment: %v", err)
 	}
 	wrongScope := c.ChatImageChunkInput{ChatImageReadInput: imageInput}
-	wrongScope.WorkspaceID = "unowned"
+	wrongScope.WorktreeID = "unowned"
 	rawChunk, _ := json.Marshal(wrongScope)
 	if _, err := client.Request(ctx, "chat.attachments.readImageChunk", rawChunk, RemoteRPCOptions{}); err == nil {
-		t.Fatal("a different Workspace could read the attachment")
+		t.Fatal("a different Worktree could read the attachment")
 	}
 	archiveOffline = true
 	created, err := desktopChats.CreateTab(c.ChatTabCreateInput{
-		WorkspaceID: "workspace", TabID: "desktop-draft", TargetGroupID: chatSession.FocusedGroupID,
+		WorktreeID: "worktree", TabID: "desktop-draft", TargetGroupID: chatSession.FocusedGroupID,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -505,7 +505,7 @@ func TestRemoteFileFlowsPreserveHostAndResourceOwnership(t *testing.T) {
 	archiveOffline = false
 	list, err := archives.list(ctx)
 	if err != nil || len(list.Failures) != 0 || len(list.Items) != 2 {
-		t.Fatalf("archive must list each owned remote Chat once and exclude unowned Workspace: %+v, %v", list, err)
+		t.Fatalf("archive must list each owned remote Chat once and exclude unowned Worktree: %+v, %v", list, err)
 	}
 	archiveOffline = true
 	partial, err := archives.list(ctx)
@@ -531,7 +531,7 @@ func TestRemoteFileFlowsPreserveHostAndResourceOwnership(t *testing.T) {
 		sqliteCount(t, desktopStore, `SELECT COUNT(*) FROM chat_threads WHERE thread_id='remote-archive-delete'`) != 0 {
 		t.Fatalf("remote archive deletion violated host ownership: %+v", deleted)
 	}
-	desktopFiles := NewFileService(desktopStore, NewWorkspaceResources())
+	desktopFiles := NewFileService(desktopStore, NewWorktreeResources())
 	defer desktopFiles.Close()
 	offline := false
 	router := NewFileHostRouter(desktopStore, desktopFiles, func(_ context.Context, id string) (*RemoteRPCClient, error) {
@@ -548,7 +548,7 @@ func TestRemoteFileFlowsPreserveHostAndResourceOwnership(t *testing.T) {
 		raw, _ := json.Marshal(input)
 		return router.Handle(ctx, c.Request{Kind: "request", ID: id, Method: method, Params: raw})
 	}
-	value, err := call("host-read", "files.read", c.FileRequest{WorkspaceID: "workspace", RelativePath: "owned.txt"})
+	value, err := call("host-read", "files.read", c.FileRequest{WorktreeID: "worktree", RelativePath: "owned.txt"})
 	if err != nil || value.(*c.FileReadResult).Content != "host bytes" {
 		t.Fatal("remote read used desktop identity", value, err)
 	}
@@ -564,7 +564,7 @@ func TestRemoteFileFlowsPreserveHostAndResourceOwnership(t *testing.T) {
 	if len(matches) != 1 || matches[0] != (c.ChatPathMatch{Path: "owned.txt", Kind: "file"}) {
 		t.Fatalf("Chat search leaked paths from the desktop host: %#v", matches)
 	}
-	copyInput := c.FileRequest{WorkspaceID: "workspace", SourceRelativePath: "owned.txt", DestinationDirectoryRelativePath: ""}
+	copyInput := c.FileRequest{WorktreeID: "worktree", SourceRelativePath: "owned.txt", DestinationDirectoryRelativePath: ""}
 	first, err := call("copy-receipt", "files.copyEntry", copyInput)
 	if err != nil {
 		t.Fatal(err)
@@ -586,7 +586,7 @@ func TestRemoteFileFlowsPreserveHostAndResourceOwnership(t *testing.T) {
 	if copies != 1 {
 		t.Fatal("replayed copy produced additional host files", copies)
 	}
-	opened, err := call("preview-open", "files.preview.open", c.FileRequest{WorkspaceID: "workspace", RelativePath: "owned.txt", OwnerID: "window-a", Download: true})
+	opened, err := call("preview-open", "files.preview.open", c.FileRequest{WorktreeID: "worktree", RelativePath: "owned.txt", OwnerID: "window-a", Download: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -609,7 +609,7 @@ func TestRemoteFileFlowsPreserveHostAndResourceOwnership(t *testing.T) {
 	openCtx, cancelOpen := context.WithCancel(ctx)
 	defer cancelOpen()
 	cancelDone := make(chan error, 1)
-	openParams, _ := json.Marshal(c.FileRequest{WorkspaceID: "workspace", RelativePath: "owned.txt", OwnerID: canceledOwner, Download: true})
+	openParams, _ := json.Marshal(c.FileRequest{WorktreeID: "worktree", RelativePath: "owned.txt", OwnerID: canceledOwner, Download: true})
 	go func() {
 		_, err := router.Handle(openCtx, c.Request{Kind: "request", ID: "cancel-preview", Method: c.FilePreviewOpenMethod, Params: openParams})
 		cancelDone <- err
@@ -634,22 +634,22 @@ func TestRemoteFileFlowsPreserveHostAndResourceOwnership(t *testing.T) {
 	if _, err = hostFiles.ReadPreview(ctx, canceledOwner, resource.ResourceID, resource.Version, 0, 4); err == nil {
 		t.Fatal("canceled image kept its descriptor alive")
 	}
-	if _, err = call("read-after-cancel", "files.read", c.FileRequest{WorkspaceID: "workspace", RelativePath: "owned.txt"}); err != nil {
-		t.Fatalf("cancelling the image interrupted other Workspace requests: %v", err)
+	if _, err = call("read-after-cancel", "files.read", c.FileRequest{WorktreeID: "worktree", RelativePath: "owned.txt"}); err != nil {
+		t.Fatalf("cancelling the image interrupted other Worktree requests: %v", err)
 	}
-	if _, err = call("native-target", "files.resolveNativeTarget", c.FileRequest{WorkspaceID: "workspace", RelativePath: "owned.txt", Purpose: "open"}); err == nil {
+	if _, err = call("native-target", "files.resolveNativeTarget", c.FileRequest{WorktreeID: "worktree", RelativePath: "owned.txt", Purpose: "open"}); err == nil {
 		t.Fatal("remote absolute path became a desktop shell grant")
 	}
 	// A busy old Relay must still let the editor save a pending draft to its owning host.
 	client.SetBuildCompatible(false)
 	_, err = call("pending-copy", "files.copyEntry", copyInput)
 	requireSSHCode(t, err, "REMOTE_RELAY_UPGRADE_PENDING")
-	value, err = call("recover-read", "files.read", c.FileRequest{WorkspaceID: "workspace", RelativePath: "owned.txt"})
+	value, err = call("recover-read", "files.read", c.FileRequest{WorktreeID: "worktree", RelativePath: "owned.txt"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	disk := value.(*c.FileReadResult)
-	_, err = call("recover-save", "files.writeTextConditional", c.FileRequest{WorkspaceID: "workspace", RelativePath: "owned.txt", Content: "recovered draft", Baseline: &c.FileDiskBaseline{Kind: "existing", ETag: disk.ETag, Size: &disk.Size, Mtime: &disk.Mtime}})
+	_, err = call("recover-save", "files.writeTextConditional", c.FileRequest{WorktreeID: "worktree", RelativePath: "owned.txt", Content: "recovered draft", Baseline: &c.FileDiskBaseline{Kind: "existing", ETag: disk.ETag, Size: &disk.Size, Mtime: &disk.Mtime}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -658,7 +658,7 @@ func TestRemoteFileFlowsPreserveHostAndResourceOwnership(t *testing.T) {
 		t.Fatal("old Relay lost the editor draft", err)
 	}
 	offline = true
-	if _, err = call("offline-read", "files.read", c.FileRequest{WorkspaceID: "workspace", RelativePath: "owned.txt"}); err == nil {
+	if _, err = call("offline-read", "files.read", c.FileRequest{WorktreeID: "worktree", RelativePath: "owned.txt"}); err == nil {
 		t.Fatal("offline host silently fell back to desktop filesystem")
 	}
 	raw, err = os.ReadFile(filepath.Join(desktopRoot, "owned.txt"))
@@ -675,7 +675,7 @@ func TestNativeRemoteServiceUpgradePreservesDirtyWork(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = receipts.Close() }()
-	server, err := NewRemoteRelayServer(relayTestHello(), receipts, func(context.Context, c.Request) (any, error) { return []c.ProjectWithWorkspaces{}, nil })
+	server, err := NewRemoteRelayServer(relayTestHello(), receipts, func(context.Context, c.Request) (any, error) { return []c.ProjectWithWorktrees{}, nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -730,7 +730,7 @@ func TestNativeRemoteServiceUpgradePreservesDirtyWork(t *testing.T) {
 	}
 }
 
-// An SSH Workspace Chat must run its Provider turn on its host. The first send
+// An SSH Worktree Chat must run its Provider turn on its host. The first send
 // hands the unsent desktop Chat to that host, so the desktop keeps no copy it
 // could run; a retried send cannot duplicate the Chat or its message, and the
 // desktop accepts host updates only for Chats that host owns.
@@ -742,11 +742,11 @@ func TestSSHChatRunsOnItsHostAfterFirstSend(t *testing.T) {
 	defer cancel()
 	desktopStore, _ := sqliteFixture(t)
 	hostStore, _ := sqliteFixture(t)
-	seedSQLiteWorkspaces(t, desktopStore, "workspace")
-	seedSQLiteWorkspaces(t, hostStore, "workspace")
+	seedSQLiteWorktrees(t, desktopStore, "worktree")
+	seedSQLiteWorktrees(t, hostStore, "worktree")
 	hostRoot := t.TempDir()
 	const ts = "2026-11-23T12:00:00.000Z"
-	sqliteExec(t, hostStore, `UPDATE workspaces SET path=? WHERE id='workspace'`, hostRoot)
+	sqliteExec(t, hostStore, `UPDATE worktrees SET path=? WHERE id='worktree'`, hostRoot)
 	hostBinding, _ := json.Marshal(c.ProjectHostBinding{ID: "binding", ProjectID: "project", Host: c.ExecutionHost{Kind: "local"}, RootPath: hostRoot, VCS: "git", State: "ready", PathFlavor: "posix", CreatedAt: ts, UpdatedAt: ts})
 	sqliteExec(t, hostStore, `UPDATE project_host_bindings SET snapshot_json=?,root_path=? WHERE id='binding'`, string(hostBinding), hostRoot)
 	target, err := NewSSHTargetManager(desktopStore).Add(c.SSHTargetFields{Label: "Host", Source: "manual", Host: "host.invalid", Username: "tester", Port: 22})
@@ -810,7 +810,7 @@ done
 	defer func() { _ = hostSessions.Close() }()
 	hostEvents, _ := NewRuntimeEventBus("chat-host")
 	defer hostEvents.Close()
-	hostChats := NewChatService(hostStore, hostSessions, hostEvents, registry, NewWorkspaceResources())
+	hostChats := NewChatService(hostStore, hostSessions, hostEvents, registry, NewWorktreeResources())
 	defer hostChats.Close()
 	receipts, err := OpenRemoteOperationStore(filepath.Join(t.TempDir(), "receipts.sqlite"))
 	if err != nil {
@@ -844,7 +844,7 @@ done
 	defer func() { _ = desktopSessions.Close() }()
 	desktopEvents, _ := NewRuntimeEventBus("chat-desktop")
 	defer desktopEvents.Close()
-	desktopChats := NewChatService(desktopStore, desktopSessions, desktopEvents, nil, NewWorkspaceResources())
+	desktopChats := NewChatService(desktopStore, desktopSessions, desktopEvents, nil, NewWorktreeResources())
 	defer desktopChats.Close()
 	relay := func(_ context.Context, id string) (*RemoteRPCClient, error) {
 		if id != target.ID {
@@ -872,11 +872,11 @@ done
 	}
 
 	// The desktop creates the Chat and keeps its draft while unsent.
-	session, err := desktopSessions.GetWorkspace("workspace")
+	session, err := desktopSessions.GetWorktree("worktree")
 	if err != nil {
 		t.Fatal(err)
 	}
-	created, err := desktopChats.CreateTab(c.ChatTabCreateInput{WorkspaceID: "workspace", TabID: "chat-tab", TargetGroupID: session.FocusedGroupID})
+	created, err := desktopChats.CreateTab(c.ChatTabCreateInput{WorktreeID: "worktree", TabID: "chat-tab", TargetGroupID: session.FocusedGroupID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -922,10 +922,10 @@ done
 	if started.Snapshot != nil && (started.Snapshot.Execution != c.ChatExecutionHostRun || started.Snapshot.SnapshotSequence <= shownSequence) {
 		t.Fatalf("host snapshot would be ignored or read-only: %+v", started.Snapshot)
 	}
-	if workspace, err := desktopStore.chatThreadWorkspace(ctx, thread); err != nil || workspace != "" {
-		t.Fatal("desktop kept a copy of the Chat it handed to its host", workspace, err)
+	if worktree, err := desktopStore.chatThreadWorktree(ctx, thread); err != nil || worktree != "" {
+		t.Fatal("desktop kept a copy of the Chat it handed to its host", worktree, err)
 	}
-	if hosted, err := hostStore.ReadChatSnapshot(thread, 1, nil); err != nil || hosted.Thread.WorkspaceID != "workspace" {
+	if hosted, err := hostStore.ReadChatSnapshot(thread, 1, nil); err != nil || hosted.Thread.WorktreeID != "worktree" {
 		t.Fatal("host did not adopt the Chat", err)
 	}
 	answered := false
@@ -939,7 +939,7 @@ done
 			t.Fatal("the host's answer did not reach the desktop")
 		}
 	}
-	// A restart re-reads the Chat by its Tab, without a Workspace hint.
+	// A restart re-reads the Chat by its Tab, without a Worktree hint.
 	read, handled, err := archives.Handle(ctx, c.Request{Kind: "request", ID: uuid.NewString(), Method: "chat.thread.get", Params: json.RawMessage(`{"threadId":"` + thread + `"}`)})
 	if err != nil || !handled || read.(*c.ChatThreadSnapshot).Execution != c.ChatExecutionHostRun {
 		t.Fatal("desktop could not read the host's Chat", err)
@@ -977,7 +977,7 @@ done
 		t.Fatal("reply fork on the host:", err)
 	}
 	forked := value.(*c.ChatTabCreateResult)
-	if forked.Snapshot.Thread.ID == thread || !slices.ContainsFunc(forked.WorkspaceSession.Tabs, func(item c.WorkspaceTab) bool {
+	if forked.Snapshot.Thread.ID == thread || !slices.ContainsFunc(forked.WorktreeSession.Tabs, func(item c.WorktreeTab) bool {
 		chat, ok := item.(*c.ChatTab)
 		return ok && chat.ID == forkTab && chat.ThreadID == forked.Snapshot.Thread.ID
 	}) {
@@ -986,7 +986,7 @@ done
 	if _, err := hostStore.ReadChatSnapshot(forked.Snapshot.Thread.ID, 1, nil); err != nil {
 		t.Fatal("the fork was not created on the host", err)
 	}
-	if workspace, _ := desktopStore.chatThreadWorkspace(ctx, forked.Snapshot.Thread.ID); workspace != "" {
+	if worktree, _ := desktopStore.chatThreadWorktree(ctx, forked.Snapshot.Thread.ID); worktree != "" {
 		t.Fatal("the desktop holds a copy of the fork")
 	}
 
@@ -1002,24 +1002,24 @@ done
 	if err != nil || value.(*c.ChatAgentDetail).Agent.ID != child.ID {
 		t.Fatal("desktop could not read the host's child agent", err)
 	}
-	if execution.AcceptHostAgentEvent("another-host", &c.ChatAgentUpdatedEvent{WorkspaceID: "workspace", ThreadID: thread, AgentID: child.ID}) {
+	if execution.AcceptHostAgentEvent("another-host", &c.ChatAgentUpdatedEvent{WorktreeID: "worktree", ThreadID: thread, AgentID: child.ID}) {
 		t.Fatal("another host updated this Chat's agent")
 	}
 
 	// An unsent SSH Chat holding only an attachment survives the host's
 	// cleanup of Tab-less empty Chats.
-	empty, err := desktopChats.CreateTab(c.ChatTabCreateInput{WorkspaceID: "workspace", TabID: uuid.NewString(), TargetGroupID: session.FocusedGroupID})
+	empty, err := desktopChats.CreateTab(c.ChatTabCreateInput{WorktreeID: "worktree", TabID: uuid.NewString(), TargetGroupID: session.FocusedGroupID})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err = handle("chat.attachments.importNative", c.ChatNativeAttachmentImport{ThreadID: empty.Snapshot.Thread.ID, Name: "only.txt", Data: []byte("attachment only")}); err != nil {
 		t.Fatal(err)
 	}
-	hostSession, err := hostSessions.GetWorkspace("workspace")
+	hostSession, err := hostSessions.GetWorktree("worktree")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = hostSessions.UpdateWorkspace(hostSession); err != nil {
+	if _, err = hostSessions.UpdateWorktree(hostSession); err != nil {
 		t.Fatal(err)
 	}
 	if err = hostSessions.Flush(); err != nil {
@@ -1058,21 +1058,21 @@ done
 	if archived, err := hostStore.ReadChatSnapshot(fork, 1, nil); err != nil || archived.Thread.ArchivedAt == nil {
 		t.Fatal("archive did not reach the host", err)
 	}
-	if placed, _ := desktopSessions.GetWorkspace("workspace"); chatTabForThread(placed, fork) != nil {
+	if placed, _ := desktopSessions.GetWorktree("worktree"); chatTabForThread(placed, fork) != nil {
 		t.Fatal("the archived Chat's desktop Tab stayed open")
 	}
 
-	foreign := c.ChatUpdatedEvent{ThreadID: thread, WorkspaceID: "workspace", Thread: c.ChatThread{ID: thread, WorkspaceID: "workspace"}}
+	foreign := c.ChatUpdatedEvent{ThreadID: thread, WorktreeID: "worktree", Thread: c.ChatThread{ID: thread, WorktreeID: "worktree"}}
 	if execution.AcceptHostChatEvent("another-host", &foreign) {
 		t.Fatal("another host updated this Chat")
 	}
-	seedSQLiteThread(t, desktopStore, "workspace", "desktop-held", nil)
-	held := c.ChatUpdatedEvent{ThreadID: "desktop-held", WorkspaceID: "workspace", Thread: c.ChatThread{ID: "desktop-held", WorkspaceID: "workspace"}}
+	seedSQLiteThread(t, desktopStore, "worktree", "desktop-held", nil)
+	held := c.ChatUpdatedEvent{ThreadID: "desktop-held", WorktreeID: "worktree", Thread: c.ChatThread{ID: "desktop-held", WorktreeID: "worktree"}}
 	if execution.AcceptHostChatEvent(target.ID, &held) {
 		t.Fatal("host overwrote a Chat the desktop holds")
 	}
 
-	// Once the Workspace is bound to another host, nothing reaches the old host
+	// Once the Worktree is bound to another host, nothing reaches the old host
 	// through its cached ownership.
 	other, err := NewSSHTargetManager(desktopStore).Add(c.SSHTargetFields{Label: "Other", Source: "manual", Host: "other.invalid", Username: "tester", Port: 22})
 	if err != nil {
@@ -1087,8 +1087,8 @@ done
 		t.Fatal(err)
 	}
 	_, err = handle("chat.draft.update", c.ChatDraftUpdateInput{ThreadID: thread, Draft: "stale owner", ExpectedDraftRevision: before.Thread.DraftRevision})
-	requireSSHCode(t, err, "WORKSPACE_HOST_MISMATCH")
+	requireSSHCode(t, err, "WORKTREE_HOST_MISMATCH")
 	if after, _ := hostStore.ReadChatSnapshot(thread, 1, nil); after.Thread.Draft != before.Thread.Draft {
-		t.Fatal("a cached owner sent a draft to the host that no longer owns the Workspace")
+		t.Fatal("a cached owner sent a draft to the host that no longer owns the Worktree")
 	}
 }

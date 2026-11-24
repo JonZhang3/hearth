@@ -11,8 +11,8 @@ import (
 	"time"
 )
 
-func projectListFixture(id, name string) c.ProjectWithWorkspaces {
-	return c.ProjectWithWorkspaces{Project: c.Project{ID: id, Name: name, RootPath: "/" + id, VCS: "git", IconPreference: c.ProjectIconPreference{Kind: "automatic"}, CreatedAt: "2026-01-01T00:00:00Z", UpdatedAt: "2026-01-01T00:00:00Z"}, Workspaces: []c.Workspace{}}
+func projectListFixture(id, name string) c.ProjectWithWorktrees {
+	return c.ProjectWithWorktrees{Project: c.Project{ID: id, Name: name, RootPath: "/" + id, VCS: "git", IconPreference: c.ProjectIconPreference{Kind: "automatic"}, CreatedAt: "2026-01-01T00:00:00Z", UpdatedAt: "2026-01-01T00:00:00Z"}, Worktrees: []c.Worktree{}}
 }
 
 // A stale background list must not revert accepted edits, resurrect a removed
@@ -20,7 +20,7 @@ func projectListFixture(id, name string) c.ProjectWithWorkspaces {
 func TestProjectRefreshRetainsAcceptedMutationsAndDeletion(t *testing.T) {
 	state := NewProjectListState()
 	a, b := projectListFixture("a", "original"), projectListFixture("b", "to remove")
-	if err := state.SetInitial([]c.ProjectWithWorkspaces{a, b}); err != nil {
+	if err := state.SetInitial([]c.ProjectWithWorktrees{a, b}); err != nil {
 		t.Fatal(err)
 	}
 	request, accepted := state.BeginRefresh()
@@ -34,21 +34,21 @@ func TestProjectRefreshRetainsAcceptedMutationsAndDeletion(t *testing.T) {
 	if err := state.ApplyProjectMutation(changed); err != nil {
 		t.Fatal(err)
 	}
-	if err := state.ApplyProjectListMutation([]c.ProjectWithWorkspaces{changed}, "b"); err != nil {
+	if err := state.ApplyProjectListMutation([]c.ProjectWithWorktrees{changed}, "b"); err != nil {
 		t.Fatal(err)
 	}
 	added := projectListFixture("c", "created")
-	if err := state.ApplyProjectListMutation([]c.ProjectWithWorkspaces{changed, added}, "c"); err != nil {
+	if err := state.ApplyProjectListMutation([]c.ProjectWithWorktrees{changed, added}, "c"); err != nil {
 		t.Fatal(err)
 	}
-	state.CompleteRefresh(request, []c.ProjectWithWorkspaces{a, b}, nil)
+	state.CompleteRefresh(request, []c.ProjectWithWorktrees{a, b}, nil)
 	projects, busy := state.Snapshot()
 	if busy || len(projects) != 2 || projects[0].Project.Name != "renamed" || projects[1].Project.ID != "c" {
 		t.Fatal("stale refresh overwrote mutations", projects)
 	}
 	projects[0].Project.Name = "consumer mutation"
 	newer, _ := state.BeginRefresh()
-	state.CompleteRefresh(request, []c.ProjectWithWorkspaces{b}, nil)
+	state.CompleteRefresh(request, []c.ProjectWithWorktrees{b}, nil)
 	if _, busy := state.Snapshot(); !busy {
 		t.Fatal("stale completion released newer refresh")
 	}
@@ -59,7 +59,7 @@ func TestProjectRefreshRetainsAcceptedMutationsAndDeletion(t *testing.T) {
 	}
 	// A later refresh without intervening mutations remains authoritative.
 	final, _ := state.BeginRefresh()
-	state.CompleteRefresh(final, []c.ProjectWithWorkspaces{b}, nil)
+	state.CompleteRefresh(final, []c.ProjectWithWorktrees{b}, nil)
 	projects, _ = state.Snapshot()
 	if len(projects) != 1 || projects[0].Project.ID != "b" {
 		t.Fatal("new authoritative list was suppressed")
@@ -67,42 +67,42 @@ func TestProjectRefreshRetainsAcceptedMutationsAndDeletion(t *testing.T) {
 }
 
 // Offline is not deletion. Only a missing selected identity clears navigation;
-// missing projects/workspaces must both clear so subsequent actions cannot route
+// missing projects/worktrees must both clear so subsequent actions cannot route
 // to a removed owner through a surviving stale selection field.
-func TestProjectReconciliationPreservesOfflineWorkspace(t *testing.T) {
-	projectID, workspaceID := "p", "w"
-	app := &c.ApplicationSession{CurrentProjectID: &projectID, CurrentWorkspaceID: &workspaceID, CurrentView: "workspace", UpdatedAt: "before"}
+func TestProjectReconciliationPreservesOfflineWorktree(t *testing.T) {
+	projectID, worktreeID := "p", "w"
+	app := &c.ApplicationSession{CurrentProjectID: &projectID, CurrentWorktreeID: &worktreeID, CurrentView: "worktree", UpdatedAt: "before"}
 	project := projectListFixture("p", "Project")
-	project.Workspaces = []c.Workspace{{ID: "w", Availability: "unavailable"}}
-	if got := ReconcileApplicationProjects(app, []c.ProjectWithWorkspaces{project}, "after"); got != app {
-		t.Fatal("offline workspace was treated as removed")
+	project.Worktrees = []c.Worktree{{ID: "w", Availability: "unavailable"}}
+	if got := ReconcileApplicationProjects(app, []c.ProjectWithWorktrees{project}, "after"); got != app {
+		t.Fatal("offline worktree was treated as removed")
 	}
-	project.Workspaces = nil
-	got := ReconcileApplicationProjects(app, []c.ProjectWithWorkspaces{project}, "after")
-	if got == app || got.CurrentProjectID != nil || got.CurrentWorkspaceID != nil || got.CurrentView != "standalone-chat" || got.UpdatedAt != "after" {
-		t.Fatal("removed workspace navigation retained", got)
+	project.Worktrees = nil
+	got := ReconcileApplicationProjects(app, []c.ProjectWithWorktrees{project}, "after")
+	if got == app || got.CurrentProjectID != nil || got.CurrentWorktreeID != nil || got.CurrentView != "standalone-chat" || got.UpdatedAt != "after" {
+		t.Fatal("removed worktree navigation retained", got)
 	}
-	if app.CurrentWorkspaceID == nil || app.UpdatedAt != "before" {
+	if app.CurrentWorktreeID == nil || app.UpdatedAt != "before" {
 		t.Fatal("reconciliation mutated caller-owned navigation")
 	}
 }
 
-// Removing a selected or pending Workspace must invalidate its asynchronous
+// Removing a selected or pending Worktree must invalidate its asynchronous
 // restore, while unrelated removal and offline status preserve surviving drafts.
 func TestProjectListMutationReconcilesSelectionAndSessionOwnership(t *testing.T) {
 	for _, scenario := range []string{"active", "pending", "other", "offline"} {
 		t.Run(scenario, func(t *testing.T) {
 			state := NewProjectListState()
 			project := projectListFixture("p", "Project")
-			sessions := map[string]*c.WorkspaceSession{}
+			sessions := map[string]*c.WorktreeSession{}
 			for _, id := range []string{"active", "pending", "other"} {
-				project.Workspaces = append(project.Workspaces, c.Workspace{ID: id, ProjectID: "p", Path: "/p/" + id, Availability: "available"})
-				session, err := core.CreateWorkspaceSession(id)
+				project.Worktrees = append(project.Worktrees, c.Worktree{ID: id, ProjectID: "p", Path: "/p/" + id, Availability: "available"})
+				session, err := core.CreateWorktreeSession(id)
 				if err != nil {
 					t.Fatal(err)
 				}
 				draft := "unsaved " + id
-				session, err = core.InsertWorkspaceTab(session, &c.FileTab{WorkspaceTabBase: c.WorkspaceTabBase{ID: "file-" + id, Kind: "file", Title: "draft", Status: "ready", CreatedAt: "2026-01-01T00:00:00Z"}, WorkspaceID: id, RelativePath: "draft.ts", ViewMode: "source", DirtyDraftContent: &draft}, session.FocusedGroupID)
+				session, err = core.InsertWorktreeTab(session, &c.FileTab{WorktreeTabBase: c.WorktreeTabBase{ID: "file-" + id, Kind: "file", Title: "draft", Status: "ready", CreatedAt: "2026-01-01T00:00:00Z"}, WorktreeID: id, RelativePath: "draft.ts", ViewMode: "source", DirtyDraftContent: &draft}, session.FocusedGroupID)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -111,50 +111,50 @@ func TestProjectListMutationReconcilesSelectionAndSessionOwnership(t *testing.T)
 			projectID, active, pending := "p", "active", "pending"
 			application := core.CreateApplicationSession()
 			application.CurrentProjectID = &projectID
-			application.CurrentWorkspaceID = &active
-			navigation := ProjectNavigationState{Application: application, SelectingWorkspaceID: &pending, SelectedWorkspaceSessionID: &active, WorkspaceSessions: sessions, WorkspaceMutationGeneration: 10}
-			if err := state.SetInitial([]c.ProjectWithWorkspaces{project}); err != nil {
+			application.CurrentWorktreeID = &active
+			navigation := ProjectNavigationState{Application: application, SelectingWorktreeID: &pending, SelectedWorktreeSessionID: &active, WorktreeSessions: sessions, WorktreeMutationGeneration: 10}
+			if err := state.SetInitial([]c.ProjectWithWorktrees{project}); err != nil {
 				t.Fatal(err)
 			}
 			if err := state.SetNavigation(navigation); err != nil {
 				t.Fatal(err)
 			}
-			surviving := []c.Workspace{}
-			for _, workspace := range project.Workspaces {
+			surviving := []c.Worktree{}
+			for _, worktree := range project.Worktrees {
 				if scenario == "offline" {
-					workspace.Availability = "unavailable"
+					worktree.Availability = "unavailable"
 				}
-				if workspace.ID != scenario {
-					surviving = append(surviving, workspace)
+				if worktree.ID != scenario {
+					surviving = append(surviving, worktree)
 				}
 			}
-			project.Workspaces = surviving
-			if err := state.ApplyProjectListMutation([]c.ProjectWithWorkspaces{project}, "p"); err != nil {
+			project.Worktrees = surviving
+			if err := state.ApplyProjectListMutation([]c.ProjectWithWorktrees{project}, "p"); err != nil {
 				t.Fatal(err)
 			}
 			snapshot := state.SnapshotWithNavigation()
 			nav := snapshot.Navigation
 			invalidated := scenario == "active" || scenario == "pending"
-			if state.IsWorkspaceGeneration(10) == invalidated {
+			if state.IsWorktreeGeneration(10) == invalidated {
 				t.Fatal("wrong restore invalidation")
 			}
-			if invalidated && nav.WorkspaceMutationGeneration != 11 {
+			if invalidated && nav.WorktreeMutationGeneration != 11 {
 				t.Fatal("generation did not advance once")
 			}
 			if scenario == "active" {
-				if nav.Application.CurrentProjectID != nil || nav.Application.CurrentWorkspaceID != nil || nav.Application.CurrentView != "standalone-chat" || nav.SelectedWorkspaceSessionID != nil {
+				if nav.Application.CurrentProjectID != nil || nav.Application.CurrentWorktreeID != nil || nav.Application.CurrentView != "standalone-chat" || nav.SelectedWorktreeSessionID != nil {
 					t.Fatal("removed active selection retained")
 				}
-			} else if nav.Application.CurrentWorkspaceID == nil || *nav.Application.CurrentWorkspaceID != "active" || nav.SelectedWorkspaceSessionID == nil {
+			} else if nav.Application.CurrentWorktreeID == nil || *nav.Application.CurrentWorktreeID != "active" || nav.SelectedWorktreeSessionID == nil {
 				t.Fatal("surviving active selection lost")
 			}
-			if (nav.SelectingWorkspaceID == nil) != (scenario == "pending") {
+			if (nav.SelectingWorktreeID == nil) != (scenario == "pending") {
 				t.Fatal("wrong pending-selection cleanup")
 			}
-			if scenario != "offline" && nav.WorkspaceSessions[scenario] != nil {
-				t.Fatal("removed workspace session survived")
+			if scenario != "offline" && nav.WorktreeSessions[scenario] != nil {
+				t.Fatal("removed worktree session survived")
 			}
-			for id, session := range nav.WorkspaceSessions {
+			for id, session := range nav.WorktreeSessions {
 				file := session.Tabs[0].(*c.FileTab)
 				if file.DirtyDraftContent == nil || *file.DirtyDraftContent != "unsaved "+id {
 					t.Fatal("surviving draft changed")
@@ -162,18 +162,18 @@ func TestProjectListMutationReconcilesSelectionAndSessionOwnership(t *testing.T)
 				*file.DirtyDraftContent = "consumer edit"
 			}
 			if invalidated {
-				accepted, err := state.CommitWorkspaceRestore(10, sessions["active"])
+				accepted, err := state.CommitWorktreeRestore(10, sessions["active"])
 				if err != nil || accepted {
 					t.Fatal("late restoration resurrected stale selection", err)
 				}
 			}
 			again := state.SnapshotWithNavigation()
-			for id, session := range again.Navigation.WorkspaceSessions {
+			for id, session := range again.Navigation.WorktreeSessions {
 				if *session.Tabs[0].(*c.FileTab).DirtyDraftContent != "unsaved "+id {
 					t.Fatal("snapshot mutated stored draft")
 				}
 			}
-			if len(snapshot.Projects[0].Workspaces) != len(again.Navigation.WorkspaceSessions) {
+			if len(snapshot.Projects[0].Worktrees) != len(again.Navigation.WorktreeSessions) {
 				t.Fatal("list and session cleanup were inconsistent")
 			}
 		})
@@ -182,49 +182,49 @@ func TestProjectListMutationReconcilesSelectionAndSessionOwnership(t *testing.T)
 
 // Opening a window reconstructs only Browser placeholders. Existing Browser
 // navigation, File recovery content and placement must not be recreated.
-func TestWorkspaceOpenOnlyReconstructsBrowserPlaceholders(t *testing.T) {
-	session, err := core.CreateWorkspaceSession("w")
+func TestWorktreeOpenOnlyReconstructsBrowserPlaceholders(t *testing.T) {
+	session, err := core.CreateWorktreeSession("w")
 	if err != nil {
 		t.Fatal(err)
 	}
-	placeholder := &c.PlaceholderTab{WorkspaceTabBase: c.WorkspaceTabBase{ID: "browser", Kind: "browser", Title: "Browser", Status: "placeholder", CreatedAt: "2026-01-01T00:00:00Z"}, Extra: map[string]json.RawMessage{"url": json.RawMessage(`"https://stale.invalid"`)}}
-	session, err = core.InsertWorkspaceTab(session, placeholder, session.FocusedGroupID)
+	placeholder := &c.PlaceholderTab{WorktreeTabBase: c.WorktreeTabBase{ID: "browser", Kind: "browser", Title: "Browser", Status: "placeholder", CreatedAt: "2026-01-01T00:00:00Z"}, Extra: map[string]json.RawMessage{"url": json.RawMessage(`"https://stale.invalid"`)}}
+	session, err = core.InsertWorktreeTab(session, placeholder, session.FocusedGroupID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	text := "unsaved"
-	session, err = core.InsertWorkspaceTab(session, &c.FileTab{WorkspaceTabBase: c.WorkspaceTabBase{ID: "file", Kind: "file", Title: "draft", Status: "ready", CreatedAt: "2026-01-01T00:00:00Z"}, WorkspaceID: "w", RelativePath: "draft.ts", ViewMode: "source", DirtyDraftContent: &text}, session.FocusedGroupID)
+	session, err = core.InsertWorktreeTab(session, &c.FileTab{WorktreeTabBase: c.WorktreeTabBase{ID: "file", Kind: "file", Title: "draft", Status: "ready", CreatedAt: "2026-01-01T00:00:00Z"}, WorktreeID: "w", RelativePath: "draft.ts", ViewMode: "source", DirtyDraftContent: &text}, session.FocusedGroupID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	restored := PrepareWorkspaceForWindowOpen(session, "2026-01-02T00:00:00Z")
+	restored := PrepareWorktreeForWindowOpen(session, "2026-01-02T00:00:00Z")
 	browser, ok := restored.Tabs[0].(*c.BrowserTab)
-	if restored == session || !ok || browser.URL != "about:blank" || browser.WorkspaceID != "w" || browser.ID != "browser" {
+	if restored == session || !ok || browser.URL != "about:blank" || browser.WorktreeID != "w" || browser.ID != "browser" {
 		t.Fatal("wrong reconstructable resource")
 	}
 	if session.Tabs[0].TabIdentity().Status != "placeholder" || restored.Tabs[1] != session.Tabs[1] || !reflect.DeepEqual(restored.TabGroups, session.TabGroups) {
 		t.Fatal("recovery changed existing resources or placement")
 	}
-	if PrepareWorkspaceForWindowOpen(restored, "2026-01-03T00:00:00Z") != restored {
+	if PrepareWorktreeForWindowOpen(restored, "2026-01-03T00:00:00Z") != restored {
 		t.Fatal("ready Browser caused unnecessary snapshot rewrite")
 	}
 }
 
-type workspaceReadAnswer struct {
-	session *c.WorkspaceSession
+type worktreeReadAnswer struct {
+	session *c.WorktreeSession
 	err     error
 }
-type workspaceWriteCall struct {
-	session *c.WorkspaceSession
-	reply   chan workspaceReadAnswer
+type worktreeWriteCall struct {
+	session *c.WorktreeSession
+	reply   chan worktreeReadAnswer
 }
-type controlledWorkspaceAPI struct {
-	reads  chan chan workspaceReadAnswer
-	writes chan workspaceWriteCall
+type controlledWorktreeAPI struct {
+	reads  chan chan worktreeReadAnswer
+	writes chan worktreeWriteCall
 }
 
-func (a *controlledWorkspaceAPI) GetWorkspaceSession(ctx context.Context, id string) (*c.WorkspaceSession, error) {
-	reply := make(chan workspaceReadAnswer, 1)
+func (a *controlledWorktreeAPI) GetWorktreeSession(ctx context.Context, id string) (*c.WorktreeSession, error) {
+	reply := make(chan worktreeReadAnswer, 1)
 	a.reads <- reply
 	select {
 	case value := <-reply:
@@ -233,9 +233,9 @@ func (a *controlledWorkspaceAPI) GetWorkspaceSession(ctx context.Context, id str
 		return nil, ctx.Err()
 	}
 }
-func (a *controlledWorkspaceAPI) UpdateWorkspaceSession(ctx context.Context, session *c.WorkspaceSession) (*c.WorkspaceSession, error) {
-	reply := make(chan workspaceReadAnswer, 1)
-	a.writes <- workspaceWriteCall{session: session, reply: reply}
+func (a *controlledWorktreeAPI) UpdateWorktreeSession(ctx context.Context, session *c.WorktreeSession) (*c.WorktreeSession, error) {
+	reply := make(chan worktreeReadAnswer, 1)
+	a.writes <- worktreeWriteCall{session: session, reply: reply}
 	select {
 	case value := <-reply:
 		return value.session, value.err
@@ -244,17 +244,17 @@ func (a *controlledWorkspaceAPI) UpdateWorkspaceSession(ctx context.Context, ses
 	}
 }
 
-// Every await in restore belongs to the originating workspace generation. A
+// Every await in restore belongs to the originating worktree generation. A
 // switch during discovery/read/write cannot select or hydrate the old session;
 // a reconstructable resource must be persisted before it is exposed as ready.
-func TestWorkspaceRestoreChecksOwnershipAtEveryAsyncBoundary(t *testing.T) {
+func TestWorktreeRestoreChecksOwnershipAtEveryAsyncBoundary(t *testing.T) {
 	for _, phase := range []string{"provider", "provider-error", "read", "write", "success", "ready", "read-error", "write-error"} {
 		t.Run(phase, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 			state := NewProjectListState()
-			generation := state.BeginWorkspaceRestore()
-			api := &controlledWorkspaceAPI{reads: make(chan chan workspaceReadAnswer, 2), writes: make(chan workspaceWriteCall, 2)}
+			generation := state.BeginWorktreeRestore()
+			api := &controlledWorktreeAPI{reads: make(chan chan worktreeReadAnswer, 2), writes: make(chan worktreeWriteCall, 2)}
 			queue := make(chan func(), 4)
 			providerStarted := make(chan struct{})
 			providerResult := make(chan error, 1)
@@ -262,9 +262,9 @@ func TestWorkspaceRestoreChecksOwnershipAtEveryAsyncBoundary(t *testing.T) {
 				accepted bool
 				err      error
 			}, 1)
-			var hydrated *c.WorkspaceSession
+			var hydrated *c.WorktreeSession
 			renders := 0
-			restorer := NewWorkspaceRestorer(state, api, func(f func()) { queue <- f }, func(ctx context.Context, w c.Workspace) error {
+			restorer := NewWorktreeRestorer(state, api, func(f func()) { queue <- f }, func(ctx context.Context, w c.Worktree) error {
 				close(providerStarted)
 				select {
 				case err := <-providerResult:
@@ -272,7 +272,7 @@ func TestWorkspaceRestoreChecksOwnershipAtEveryAsyncBoundary(t *testing.T) {
 				case <-ctx.Done():
 					return ctx.Err()
 				}
-			}, func(s *c.WorkspaceSession) { hydrated = s }, func() { renders++ })
+			}, func(s *c.WorktreeSession) { hydrated = s }, func() { renders++ })
 			step := func() {
 				t.Helper()
 				select {
@@ -282,7 +282,7 @@ func TestWorkspaceRestoreChecksOwnershipAtEveryAsyncBoundary(t *testing.T) {
 					t.Fatal("missing UI completion")
 				}
 			}
-			restorer.Restore(ctx, &c.Workspace{ID: "w", ProjectID: "p", Path: "/p/w", Availability: "available"}, "w", generation, func(accepted bool, err error) {
+			restorer.Restore(ctx, &c.Worktree{ID: "w", ProjectID: "p", Path: "/p/w", Availability: "available"}, "w", generation, func(accepted bool, err error) {
 				completed <- struct {
 					accepted bool
 					err      error
@@ -294,7 +294,7 @@ func TestWorkspaceRestoreChecksOwnershipAtEveryAsyncBoundary(t *testing.T) {
 				t.Fatal(ctx.Err())
 			}
 			if phase == "provider" {
-				state.BeginWorkspaceRestore()
+				state.BeginWorktreeRestore()
 			}
 			if phase == "provider-error" {
 				providerResult <- errors.New("Provider discovery failed")
@@ -303,49 +303,49 @@ func TestWorkspaceRestoreChecksOwnershipAtEveryAsyncBoundary(t *testing.T) {
 			}
 			step()
 			if phase != "provider" && phase != "provider-error" {
-				var read chan workspaceReadAnswer
+				var read chan worktreeReadAnswer
 				select {
 				case read = <-api.reads:
 				case <-ctx.Done():
 					t.Fatal("missing session read")
 				}
-				session, err := core.CreateWorkspaceSession("w")
+				session, err := core.CreateWorktreeSession("w")
 				if err != nil {
 					t.Fatal(err)
 				}
-				session, err = core.InsertWorkspaceTab(session, &c.PlaceholderTab{WorkspaceTabBase: c.WorkspaceTabBase{ID: "browser", Kind: "browser", Title: "Browser", Status: "placeholder", CreatedAt: "2026-01-01T00:00:00Z"}}, session.FocusedGroupID)
+				session, err = core.InsertWorktreeTab(session, &c.PlaceholderTab{WorktreeTabBase: c.WorktreeTabBase{ID: "browser", Kind: "browser", Title: "Browser", Status: "placeholder", CreatedAt: "2026-01-01T00:00:00Z"}}, session.FocusedGroupID)
 				if err != nil {
 					t.Fatal(err)
 				}
 				if phase == "ready" {
-					session = PrepareWorkspaceForWindowOpen(session, "2026-01-02T00:00:00Z")
+					session = PrepareWorktreeForWindowOpen(session, "2026-01-02T00:00:00Z")
 				}
 				if phase == "read" {
-					state.BeginWorkspaceRestore()
+					state.BeginWorktreeRestore()
 				}
 				if phase == "read-error" {
-					read <- workspaceReadAnswer{err: errors.New("read failed")}
+					read <- worktreeReadAnswer{err: errors.New("read failed")}
 				} else {
-					read <- workspaceReadAnswer{session: session}
+					read <- worktreeReadAnswer{session: session}
 				}
 				step()
 				if phase != "read" && phase != "read-error" && phase != "ready" {
-					var write workspaceWriteCall
+					var write worktreeWriteCall
 					select {
 					case write = <-api.writes:
 					case <-ctx.Done():
 						t.Fatal("missing reconstruction persistence")
 					}
-					if state.SnapshotWithNavigation().Navigation.SelectedWorkspaceSessionID != nil || hydrated != nil {
+					if state.SnapshotWithNavigation().Navigation.SelectedWorktreeSessionID != nil || hydrated != nil {
 						t.Fatal("unpersisted Browser reconstruction exposed")
 					}
 					if phase == "write" {
-						state.BeginWorkspaceRestore()
+						state.BeginWorktreeRestore()
 					}
 					if phase == "write-error" {
-						write.reply <- workspaceReadAnswer{err: errors.New("write failed")}
+						write.reply <- worktreeReadAnswer{err: errors.New("write failed")}
 					} else {
-						write.reply <- workspaceReadAnswer{session: write.session}
+						write.reply <- worktreeReadAnswer{session: write.session}
 					}
 					step()
 				}
@@ -357,10 +357,10 @@ func TestWorkspaceRestoreChecksOwnershipAtEveryAsyncBoundary(t *testing.T) {
 					t.Fatal("wrong restoration result", result)
 				}
 				if success {
-					if hydrated == nil || renders != 1 || state.SnapshotWithNavigation().Navigation.SelectedWorkspaceSessionID == nil {
+					if hydrated == nil || renders != 1 || state.SnapshotWithNavigation().Navigation.SelectedWorktreeSessionID == nil {
 						t.Fatal("accepted restore missing state/hydration")
 					}
-				} else if hydrated != nil || renders != 0 || state.SnapshotWithNavigation().Navigation.SelectedWorkspaceSessionID != nil {
+				} else if hydrated != nil || renders != 0 || state.SnapshotWithNavigation().Navigation.SelectedWorktreeSessionID != nil {
 					t.Fatal("stale or failed restoration published")
 				}
 			case <-ctx.Done():
@@ -378,14 +378,14 @@ func TestWorkspaceRestoreChecksOwnershipAtEveryAsyncBoundary(t *testing.T) {
 }
 
 type activationRuntime struct {
-	projects     []c.ProjectWithWorkspaces
+	projects     []c.ProjectWithWorktrees
 	application  *c.ApplicationSession
-	session      *c.WorkspaceSession
+	session      *c.WorktreeSession
 	readError    error
 	confirmation bool
 }
 
-func (r *activationRuntime) ListProjects(context.Context) ([]c.ProjectWithWorkspaces, error) {
+func (r *activationRuntime) ListProjects(context.Context) ([]c.ProjectWithWorktrees, error) {
 	return r.projects, nil
 }
 func (r *activationRuntime) AddProject(context.Context, c.ProjectAddInput) (*c.ProjectAddResult, error) {
@@ -401,18 +401,18 @@ func (r *activationRuntime) UpdateApplicationSession(_ context.Context, value *c
 	r.application = value
 	return value, nil
 }
-func (r *activationRuntime) GetWorkspaceSession(context.Context, string) (*c.WorkspaceSession, error) {
+func (r *activationRuntime) GetWorktreeSession(context.Context, string) (*c.WorktreeSession, error) {
 	return r.session, r.readError
 }
 
 // A cancelled confirmation or failed session load must never persist selection
-// of the new project; an accepted add activates its main workspace, not list order.
+// of the new project; an accepted add activates its main worktree, not list order.
 func TestAddedProjectActivationPreservesSelectionUntilSessionReady(t *testing.T) {
 	p := projectListFixture("project", "Project")
-	p.Workspaces = []c.Workspace{{ID: "secondary", ProjectID: "project"}, {ID: "main", ProjectID: "project", IsMainWorktree: true}}
+	p.Worktrees = []c.Worktree{{ID: "secondary", ProjectID: "project"}, {ID: "main", ProjectID: "project", IsMainWorktree: true}}
 	previous := "previous"
-	application := &c.ApplicationSession{CurrentWorkspaceID: &previous}
-	runtime := &activationRuntime{projects: []c.ProjectWithWorkspaces{p}, application: application, confirmation: true}
+	application := &c.ApplicationSession{CurrentWorktreeID: &previous}
+	runtime := &activationRuntime{projects: []c.ProjectWithWorktrees{p}, application: application, confirmation: true}
 	owner := NewProjectActivation(runtime)
 	_, data, err := owner.Add(context.Background(), c.ProjectAddInput{Path: "/project", Mode: "detect"})
 	if err != nil || data != nil || runtime.application != application {
@@ -422,103 +422,103 @@ func TestAddedProjectActivationPreservesSelectionUntilSessionReady(t *testing.T)
 	runtime.readError = errors.New("snapshot unreadable")
 	_, _, err = owner.Add(context.Background(), c.ProjectAddInput{Path: "/project", Mode: "folder"})
 	if err == nil || runtime.application != application {
-		t.Fatal("failed read claimed workspace activation")
+		t.Fatal("failed read claimed worktree activation")
 	}
 	runtime.readError = nil
-	runtime.session = &c.WorkspaceSession{WorkspaceID: "main"}
+	runtime.session = &c.WorktreeSession{WorktreeID: "main"}
 	_, data, err = owner.Add(context.Background(), c.ProjectAddInput{Path: "/project", Mode: "folder"})
-	if err != nil || data == nil || *runtime.application.CurrentWorkspaceID != "main" || *runtime.application.CurrentProjectID != "project" || data.Session.WorkspaceID != "main" {
-		t.Fatal("activation did not retain main workspace ownership", err)
+	if err != nil || data == nil || *runtime.application.CurrentWorktreeID != "main" || *runtime.application.CurrentProjectID != "project" || data.Session.WorktreeID != "main" {
+		t.Fatal("activation did not retain main worktree ownership", err)
 	}
 	restored, err := owner.Load(context.Background())
-	if err != nil || restored.Session.WorkspaceID != "main" {
-		t.Fatal("restored navigation lost activated workspace", err)
+	if err != nil || restored.Session.WorktreeID != "main" {
+		t.Fatal("restored navigation lost activated worktree", err)
 	}
 }
 
-func TestSelectedWorkspaceRemovalUsesAvailableFallback(t *testing.T) {
+func TestSelectedWorktreeRemovalUsesAvailableFallback(t *testing.T) {
 	project := projectListFixture("project", "Project")
 	other := projectListFixture("other", "Other")
-	other.Workspaces = []c.Workspace{{ID: "other-main", ProjectID: other.Project.ID, Availability: "available", IsMainWorktree: true}}
+	other.Worktrees = []c.Worktree{{ID: "other-main", ProjectID: other.Project.ID, Availability: "available", IsMainWorktree: true}}
 	removed := "removed"
-	before := c.ApplicationSession{CurrentView: "workspace", CurrentProjectID: &project.Project.ID, CurrentWorkspaceID: &removed}
+	before := c.ApplicationSession{CurrentView: "worktree", CurrentProjectID: &project.Project.ID, CurrentWorktreeID: &removed}
 	for _, tc := range []struct {
 		name         string
-		workspaces   []c.Workspace
+		worktrees    []c.Worktree
 		otherProject bool
 		want         string
 	}{
-		{"main", []c.Workspace{{ID: "linked", Availability: "available"}, {ID: "main", Availability: "available", IsMainWorktree: true}}, true, "main"},
-		{"linked", []c.Workspace{{ID: "main", Availability: "unavailable", IsMainWorktree: true}, {ID: "linked", Availability: "available"}}, true, "linked"},
+		{"main", []c.Worktree{{ID: "linked", Availability: "available"}, {ID: "main", Availability: "available", IsMainWorktree: true}}, true, "main"},
+		{"linked", []c.Worktree{{ID: "main", Availability: "unavailable", IsMainWorktree: true}, {ID: "linked", Availability: "available"}}, true, "linked"},
 		{"other project", nil, true, "other-main"},
 		{"standalone", nil, false, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			current := project
-			current.Workspaces = tc.workspaces
-			for i := range current.Workspaces {
-				current.Workspaces[i].ProjectID = current.Project.ID
+			current.Worktrees = tc.worktrees
+			for i := range current.Worktrees {
+				current.Worktrees[i].ProjectID = current.Project.ID
 			}
-			projects := []c.ProjectWithWorkspaces{current}
+			projects := []c.ProjectWithWorktrees{current}
 			if tc.otherProject {
 				projects = append(projects, other)
 			}
-			runtime := &activationRuntime{projects: projects, application: &c.ApplicationSession{CurrentView: "standalone-chat"}, session: &c.WorkspaceSession{WorkspaceID: tc.want}}
-			data, err := NewProjectActivation(runtime).AfterWorkspaceRemoval(t.Context(), removed, before)
+			runtime := &activationRuntime{projects: projects, application: &c.ApplicationSession{CurrentView: "standalone-chat"}, session: &c.WorktreeSession{WorktreeID: tc.want}}
+			data, err := NewProjectActivation(runtime).AfterWorktreeRemoval(t.Context(), removed, before)
 			if err != nil {
 				t.Fatal(err)
 			}
 			if tc.want == "" {
-				if data.Application.CurrentView != "standalone-chat" || data.Application.CurrentWorkspaceID != nil {
+				if data.Application.CurrentView != "standalone-chat" || data.Application.CurrentWorktreeID != nil {
 					t.Fatal("removed selection survived standalone fallback")
 				}
-			} else if data.Application.CurrentWorkspaceID == nil || *data.Application.CurrentWorkspaceID != tc.want {
-				t.Fatalf("selected %v, expected %s", data.Application.CurrentWorkspaceID, tc.want)
+			} else if data.Application.CurrentWorktreeID == nil || *data.Application.CurrentWorktreeID != tc.want {
+				t.Fatalf("selected %v, expected %s", data.Application.CurrentWorktreeID, tc.want)
 			}
 		})
 	}
 }
 
-// A removal that started on the old Workspace must not replace a selection
+// A removal that started on the old Worktree must not replace a selection
 // committed while that removal was in flight.
-func TestWorkspaceRemovalPreservesConcurrentSelection(t *testing.T) {
+func TestWorktreeRemovalPreservesConcurrentSelection(t *testing.T) {
 	project := projectListFixture("project", "Project")
 	fallback, selected, removed := "fallback", "selected", "removed"
-	project.Workspaces = []c.Workspace{
+	project.Worktrees = []c.Worktree{
 		{ID: fallback, ProjectID: project.Project.ID, Availability: "available", IsMainWorktree: true},
 		{ID: selected, ProjectID: project.Project.ID, Availability: "available"},
 	}
 	runtime := &activationRuntime{
-		projects:    []c.ProjectWithWorkspaces{project},
-		application: &c.ApplicationSession{CurrentView: "workspace", CurrentProjectID: &project.Project.ID, CurrentWorkspaceID: &selected},
-		session:     &c.WorkspaceSession{WorkspaceID: selected},
+		projects:    []c.ProjectWithWorktrees{project},
+		application: &c.ApplicationSession{CurrentView: "worktree", CurrentProjectID: &project.Project.ID, CurrentWorktreeID: &selected},
+		session:     &c.WorktreeSession{WorktreeID: selected},
 	}
-	before := c.ApplicationSession{CurrentView: "workspace", CurrentProjectID: &project.Project.ID, CurrentWorkspaceID: &removed}
-	data, err := NewProjectActivation(runtime).AfterWorkspaceRemoval(t.Context(), removed, before)
+	before := c.ApplicationSession{CurrentView: "worktree", CurrentProjectID: &project.Project.ID, CurrentWorktreeID: &removed}
+	data, err := NewProjectActivation(runtime).AfterWorktreeRemoval(t.Context(), removed, before)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if *data.Application.CurrentWorkspaceID != selected || data.Session.WorkspaceID != selected ||
-		*runtime.application.CurrentWorkspaceID != selected {
-		t.Fatal("removal replaced a newer visible or durable Workspace choice")
+	if *data.Application.CurrentWorktreeID != selected || data.Session.WorktreeID != selected ||
+		*runtime.application.CurrentWorktreeID != selected {
+		t.Fatal("removal replaced a newer visible or durable Worktree choice")
 	}
 }
 
 func TestSupersededNavigationDoesNotPersistItsDestination(t *testing.T) {
 	project := projectListFixture("project", "Project")
 	selected, stale := "selected", "stale"
-	project.Workspaces = []c.Workspace{{ID: stale, ProjectID: project.Project.ID}}
+	project.Worktrees = []c.Worktree{{ID: stale, ProjectID: project.Project.ID}}
 	runtime := &activationRuntime{
-		projects:    []c.ProjectWithWorkspaces{project},
-		application: &c.ApplicationSession{CurrentView: "workspace", CurrentWorkspaceID: &selected},
-		session:     &c.WorkspaceSession{WorkspaceID: stale},
+		projects:    []c.ProjectWithWorktrees{project},
+		application: &c.ApplicationSession{CurrentView: "worktree", CurrentWorktreeID: &selected},
+		session:     &c.WorktreeSession{WorktreeID: stale},
 	}
 	checks := 0
 	data, err := NewProjectActivation(runtime).SelectWhileCurrent(t.Context(), stale, func() bool {
 		checks++
 		return checks == 1
 	})
-	if err != nil || data != nil || *runtime.application.CurrentWorkspaceID != selected {
+	if err != nil || data != nil || *runtime.application.CurrentWorktreeID != selected {
 		t.Fatalf("superseded navigation replaced an existing selection: data=%v err=%v", data, err)
 	}
 }
@@ -526,35 +526,35 @@ func TestSupersededNavigationDoesNotPersistItsDestination(t *testing.T) {
 func TestRecoveryFallbackPersistsOnlyWhileCurrent(t *testing.T) {
 	project := projectListFixture("project", "Project")
 	removed, fallback := "removed", "fallback"
-	project.Workspaces = []c.Workspace{{ID: fallback, ProjectID: project.Project.ID, Availability: "available"}}
+	project.Worktrees = []c.Worktree{{ID: fallback, ProjectID: project.Project.ID, Availability: "available"}}
 	runtime := &activationRuntime{
-		projects:    []c.ProjectWithWorkspaces{project},
-		application: &c.ApplicationSession{CurrentWorkspaceID: &removed},
-		session:     &c.WorkspaceSession{WorkspaceID: fallback},
+		projects:    []c.ProjectWithWorktrees{project},
+		application: &c.ApplicationSession{CurrentWorktreeID: &removed},
+		session:     &c.WorktreeSession{WorktreeID: fallback},
 	}
 	owner := NewProjectActivation(runtime)
 	checks := 0
-	data, err := owner.RecoverMissingWorkspace(t.Context(), &project.Project.ID, func() bool {
+	data, err := owner.RecoverMissingWorktree(t.Context(), &project.Project.ID, func() bool {
 		checks++
 		return checks < 3
 	})
-	if err != nil || data != nil || *runtime.application.CurrentWorkspaceID != removed {
+	if err != nil || data != nil || *runtime.application.CurrentWorktreeID != removed {
 		t.Fatalf("superseded recovery persisted its fallback: data=%v err=%v", data, err)
 	}
-	data, err = owner.RecoverMissingWorkspace(t.Context(), &project.Project.ID, func() bool { return true })
-	if err != nil || data == nil || data.Session.WorkspaceID != fallback || *runtime.application.CurrentWorkspaceID != fallback {
+	data, err = owner.RecoverMissingWorktree(t.Context(), &project.Project.ID, func() bool { return true })
+	if err != nil || data == nil || data.Session.WorktreeID != fallback || *runtime.application.CurrentWorktreeID != fallback {
 		t.Fatalf("current recovery did not persist its fallback: data=%v err=%v", data, err)
 	}
 }
 
 func TestSupersededProjectAddKeepsProjectWithoutOverridingSelection(t *testing.T) {
 	project := projectListFixture("created", "Created")
-	project.Workspaces = []c.Workspace{{ID: "created-main", ProjectID: project.Project.ID, IsMainWorktree: true}}
+	project.Worktrees = []c.Worktree{{ID: "created-main", ProjectID: project.Project.ID, IsMainWorktree: true}}
 	other := "selected-later"
 	rt := &activationRuntime{
-		projects:    []c.ProjectWithWorkspaces{project},
-		application: &c.ApplicationSession{CurrentWorkspaceID: &other},
-		session:     &c.WorkspaceSession{WorkspaceID: "created-main"},
+		projects:    []c.ProjectWithWorktrees{project},
+		application: &c.ApplicationSession{CurrentWorktreeID: &other},
+		session:     &c.WorktreeSession{WorktreeID: "created-main"},
 	}
 	owner := NewProjectActivation(rt)
 	checks := 0
@@ -562,7 +562,7 @@ func TestSupersededProjectAddKeepsProjectWithoutOverridingSelection(t *testing.T
 		checks++
 		return checks == 1
 	})
-	if err != nil || added == nil || added.Status != "added" || data != nil || *rt.application.CurrentWorkspaceID != other {
+	if err != nil || added == nil || added.Status != "added" || data != nil || *rt.application.CurrentWorktreeID != other {
 		t.Fatalf("superseded add lost its project or changed the durable selection: %v", err)
 	}
 }

@@ -295,7 +295,7 @@ func (n mcpNativeConfig) mutate(ctx context.Context, name, mode, revision string
 }
 
 func (n mcpNativeConfig) openCode(ctx context.Context, action func(openCodeRequest, mcpEntries, []mcpDocument) error) error {
-	request, close, err := openCodeWorkspace(ctx, n.config, n.home, n.env)
+	request, close, err := openCodeWorktree(ctx, n.config, n.home, n.env)
 	if err != nil {
 		return err
 	}

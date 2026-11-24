@@ -75,7 +75,7 @@ func run() (err error) {
 	}
 	defer func() { err = errors.Join(err, snapshots.Close()) }()
 	projects := r.NewProjectAdder(storage, home, filepath.Join(*root, "worktrees"), nil)
-	resources := r.NewWorkspaceResources()
+	resources := r.NewWorktreeResources()
 	scripts := r.NewScriptService(storage)
 	archiveEvents, err := r.NewRuntimeEventBus(uuid.NewString())
 	if err != nil {
@@ -106,7 +106,7 @@ func run() (err error) {
 	queue := &r.KeyedOperationQueue{}
 	terminals := r.NewNativeTerminalService(storage, snapshots, &r.RetiredTerminalTabs{})
 	defer terminals.Close()
-	terminals.AttachWorkspaceResources(resources, queue)
+	terminals.AttachWorktreeResources(resources, queue)
 	var usage *r.ProviderUsage
 	accounts, err := r.NewProviderAccountRuntime(storage, filepath.Join(*root, "provider-accounts"), home, home, environment, r.ProviderAccountRuntimeEffects{
 		Context: probeContext, Queue: queue, CloseTerminals: terminals.CloseAccountTerminals,
@@ -151,7 +151,7 @@ func run() (err error) {
 		arch = "x64"
 	}
 	var server *r.RemoteRelayServer
-	server, err = r.NewRemoteRelayServer(c.RemoteRelayHello{Kind: "relay.hello", ProtocolVersion: 1, BuildID: buildID, Incarnation: uuid.NewString(), Platform: platform, Arch: arch, HomePath: home, Capabilities: []string{"native-shell", "native-shell-reattach", "turn-diffs", "diff-patch-export", "native-providers", "script-discovery", "native-projects", "native-files", "native-source-control", "native-workspace-management", "native-chat-archive", "native-chat-history", "native-agent-navigation", r.RemoteChatExecutionCapability}}, receipts, func(ctx context.Context, request c.Request) (any, error) {
+	server, err = r.NewRemoteRelayServer(c.RemoteRelayHello{Kind: "relay.hello", ProtocolVersion: 1, BuildID: buildID, Incarnation: uuid.NewString(), Platform: platform, Arch: arch, HomePath: home, Capabilities: []string{"native-shell", "native-shell-reattach", "turn-diffs", "diff-patch-export", "native-providers", "script-discovery", "native-projects", "native-files", "native-source-control", "native-worktree-management", "native-chat-archive", "native-chat-history", "native-agent-navigation", r.RemoteChatExecutionCapability}}, receipts, func(ctx context.Context, request c.Request) (any, error) {
 		if c.IsRemoteTerminalMethod(request.Method) {
 			return terminals.HandleRelayShell(ctx, request)
 		}
@@ -172,9 +172,9 @@ func run() (err error) {
 			return accounts.Handle(request)
 		case "chat.archived.list", "chat.archived.delete", "chat.manage", "chat.thread.get", "chat.attachments.readImageChunk":
 			return chats.Handle(ctx, request)
-		case "workspaceSession.agentSnapshot":
+		case "worktreeSession.agentSnapshot":
 			return navigation.Snapshot()
-		case "workspaceSession.agentHistory":
+		case "worktreeSession.agentHistory":
 			var input c.AgentHistoryRead
 			if err := json.Unmarshal(request.Params, &input); err != nil {
 				return nil, err
@@ -221,40 +221,40 @@ func run() (err error) {
 			return queue.Run(id, func() (any, error) {
 				return projects.RefreshLocal(ctx, id)
 			})
-		case "workspace.createOptions", "workspace.references.search", "workspace.create":
-			return projects.HandleWorkspaceCreation(ctx, request, queue)
-		case "workspace.update":
-			input, err := c.ParseWorkspaceUpdateInput(request.Params)
+		case "worktree.createOptions", "worktree.references.search", "worktree.create":
+			return projects.HandleWorktreeCreation(ctx, request, queue)
+		case "worktree.update":
+			input, err := c.ParseWorktreeUpdateInput(request.Params)
 			if err != nil {
 				return nil, err
 			}
-			w, err := storage.GetWorkspace(input.WorkspaceID)
+			w, err := storage.GetWorktree(input.WorktreeID)
 			if err != nil {
 				return nil, err
 			}
 			if w == nil {
-				return nil, &c.RuntimeError{Code: "WORKSPACE_NOT_FOUND", Message: "The Workspace does not exist."}
+				return nil, &c.RuntimeError{Code: "WORKTREE_NOT_FOUND", Message: "The Worktree does not exist."}
 			}
 			return queue.Run(w.ProjectID, func() (any, error) {
-				if err := r.AssertLocalWorkspace(storage, input.WorkspaceID); err != nil {
+				if err := r.AssertLocalWorktree(storage, input.WorktreeID); err != nil {
 					return nil, err
 				}
-				return storage.UpdateWorkspaceDisplayName(input.WorkspaceID, input.DisplayName)
+				return storage.UpdateWorktreeDisplayName(input.WorktreeID, input.DisplayName)
 			})
-		case "workspace.detach.inspect":
-			var input c.WorkspaceRemoveInput
+		case "worktree.detach.inspect":
+			var input c.WorktreeRemoveInput
 			if err := json.Unmarshal(request.Params, &input); err != nil {
 				return nil, err
 			}
-			return projects.InspectWorkspaceDetach(ctx, input.WorkspaceID, snapshots, resources)
-		case "workspace.remove.inspect":
+			return projects.InspectWorktreeDetach(ctx, input.WorktreeID, snapshots, resources)
+		case "worktree.remove.inspect":
 			var input struct {
-				WorkspaceID string `json:"workspaceId"`
+				WorktreeID string `json:"worktreeId"`
 			}
 			if err := json.Unmarshal(request.Params, &input); err != nil {
 				return nil, err
 			}
-			return projects.InspectWorkspaceRemoval(ctx, input.WorkspaceID, snapshots, resources)
+			return projects.InspectWorktreeRemoval(ctx, input.WorktreeID, snapshots, resources)
 		case "project.remove.inspect":
 			return removal.Handle(ctx, request)
 		default:
@@ -287,8 +287,8 @@ func run() (err error) {
 		}
 		var ids []string
 		for _, project := range projects {
-			for _, workspace := range project.Workspaces {
-				ids = append(ids, workspace.ID)
+			for _, worktree := range project.Worktrees {
+				ids = append(ids, worktree.ID)
 			}
 		}
 		blockers, err := resources.RelayUpgradeBlockers(context.Background(), ids)

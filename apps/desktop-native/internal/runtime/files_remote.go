@@ -11,13 +11,13 @@ import (
 )
 
 type remoteFilePreview struct {
-	owner, workspace, profile string
-	client                    *RemoteRPCClient
+	owner, worktree, profile string
+	client                   *RemoteRPCClient
 }
 type remoteFileWatch struct {
-	workspace, profile, method string
-	references                 int
-	client                     *RemoteRPCClient
+	worktree, profile, method string
+	references                int
+	client                    *RemoteRPCClient
 }
 
 // FileHostRouter keeps resource capabilities bound to their authenticated host.
@@ -57,21 +57,21 @@ func (r *FileHostRouter) Handle(ctx context.Context, request c.Request) (any, er
 			profile = previous.profile
 		}
 	}
-	if input.WorkspaceID != "" {
-		binding, err := r.storage.ResolveWorkspaceBinding(input.WorkspaceID)
+	if input.WorktreeID != "" {
+		binding, err := r.storage.ResolveWorktreeBinding(input.WorktreeID)
 		if err != nil {
 			return nil, err
 		}
 		if len(request.Host) > 0 {
 			var requested c.ExecutionHost
 			if json.Unmarshal(request.Host, &requested) != nil || executionHostKey(requested) != executionHostKey(binding.Host) {
-				return nil, sshPromptError("WORKSPACE_HOST_MISMATCH", "The requested host differs from the Workspace owner")
+				return nil, sshPromptError("WORKTREE_HOST_MISMATCH", "The requested host differs from the Worktree owner")
 			}
 		}
 		if binding.Host.Kind == "ssh" {
 			profile = *binding.Host.ConnectionProfileID
 			if !c.IsFileRelayMethod(request.Method) {
-				return nil, sshPromptError("REMOTE_METHOD_UNAVAILABLE", "This operation is unavailable on an SSH Workspace")
+				return nil, sshPromptError("REMOTE_METHOD_UNAVAILABLE", "This operation is unavailable on an SSH Worktree")
 			}
 		}
 	}
@@ -93,11 +93,11 @@ func (r *FileHostRouter) Handle(ctx context.Context, request c.Request) (any, er
 	if err != nil {
 		return nil, err
 	}
-	if input.WorkspaceID != "" {
-		current, resolveErr := r.storage.ResolveWorkspaceBinding(input.WorkspaceID)
+	if input.WorktreeID != "" {
+		current, resolveErr := r.storage.ResolveWorktreeBinding(input.WorktreeID)
 		if resolveErr != nil || current.Host.Kind != "ssh" || current.Host.ConnectionProfileID == nil || *current.Host.ConnectionProfileID != profile {
 			// Dispose newly accepted capabilities on their original host; never
-			// publish them into a Workspace whose binding changed during IO.
+			// publish them into a Worktree whose binding changed during IO.
 			if request.Method == c.FilePreviewOpenMethod {
 				if resource, ok := value.(*c.FilePreviewResource); ok {
 					closeRemotePreview(client, input.OwnerID, resource.ResourceID)
@@ -110,7 +110,7 @@ func (r *FileHostRouter) Handle(ctx context.Context, request c.Request) (any, er
 				}
 				_, _ = client.Request(ctx, method, request.Params, RemoteRPCOptions{})
 			}
-			return nil, sshPromptError("WORKSPACE_HOST_MISMATCH", "The Workspace host changed during this operation")
+			return nil, sshPromptError("WORKTREE_HOST_MISMATCH", "The Worktree host changed during this operation")
 		}
 	}
 	switch request.Method {
@@ -123,7 +123,7 @@ func (r *FileHostRouter) Handle(ctx context.Context, request c.Request) (any, er
 			closeRemotePreview(client, input.OwnerID, resource.ResourceID)
 			return nil, err
 		}
-		grant := remoteFilePreview{owner: input.OwnerID, workspace: input.WorkspaceID, profile: profile, client: client}
+		grant := remoteFilePreview{owner: input.OwnerID, worktree: input.WorktreeID, profile: profile, client: client}
 		r.mu.Lock()
 		closed := r.closed
 		_, collision := r.previews[resource.ResourceID]
@@ -141,14 +141,14 @@ func (r *FileHostRouter) Handle(ctx context.Context, request c.Request) (any, er
 			return nil, errors.New("File host routing is closed")
 		}
 		if r.local.resources != nil {
-			r.local.resources.RegisterFile(input.WorkspaceID, "remote-preview:"+resource.ResourceID, func(ctx context.Context) error { return r.releasePreview(ctx, resource.ResourceID, grant) })
+			r.local.resources.RegisterFile(input.WorktreeID, "remote-preview:"+resource.ResourceID, func(ctx context.Context) error { return r.releasePreview(ctx, resource.ResourceID, grant) })
 		}
 	case "files.preview.close":
 		if retained {
 			r.forgetPreview(input.ResourceID, previous)
 		}
 	case "files.watch", "git.watch":
-		key := request.Method + ":" + input.WorkspaceID
+		key := request.Method + ":" + input.WorktreeID
 		r.mu.Lock()
 		if r.closed {
 			r.mu.Unlock()
@@ -161,21 +161,21 @@ func (r *FileHostRouter) Handle(ctx context.Context, request c.Request) (any, er
 		}
 		watch := r.watches[key]
 		if watch == nil {
-			watch = &remoteFileWatch{workspace: input.WorkspaceID, profile: profile, method: request.Method, client: client}
+			watch = &remoteFileWatch{worktree: input.WorktreeID, profile: profile, method: request.Method, client: client}
 			r.watches[key] = watch
 		}
 		watch.references++
 		first := watch.references == 1
 		r.mu.Unlock()
 		if first && r.local.resources != nil {
-			r.local.resources.RegisterFile(input.WorkspaceID, "remote-"+key, func(ctx context.Context) error { return r.releaseWatch(ctx, key, watch) })
+			r.local.resources.RegisterFile(input.WorktreeID, "remote-"+key, func(ctx context.Context) error { return r.releaseWatch(ctx, key, watch) })
 		}
 	case "files.unwatch", "git.unwatch":
 		method := "files.watch"
 		if request.Method == "git.unwatch" {
 			method = "git.watch"
 		}
-		key := method + ":" + input.WorkspaceID
+		key := method + ":" + input.WorktreeID
 		r.mu.Lock()
 		watch := r.watches[key]
 		if watch != nil {
@@ -187,7 +187,7 @@ func (r *FileHostRouter) Handle(ctx context.Context, request c.Request) (any, er
 		finished := watch != nil && watch.references <= 0
 		r.mu.Unlock()
 		if finished && r.local.resources != nil {
-			r.local.resources.ReleaseFile(input.WorkspaceID, "remote-"+key)
+			r.local.resources.ReleaseFile(input.WorktreeID, "remote-"+key)
 		}
 	}
 	return value, nil
@@ -204,7 +204,7 @@ func (r *FileHostRouter) forgetPreview(id string, grant remoteFilePreview) {
 	delete(r.previews, id)
 	r.mu.Unlock()
 	if r.local.resources != nil {
-		r.local.resources.ReleaseFile(grant.workspace, "remote-preview:"+id)
+		r.local.resources.ReleaseFile(grant.worktree, "remote-preview:"+id)
 	}
 }
 func (r *FileHostRouter) releasePreview(ctx context.Context, id string, grant remoteFilePreview) error {
@@ -247,7 +247,7 @@ func (r *FileHostRouter) releaseWatch(ctx context.Context, key string, watch *re
 		if watch.method == "git.watch" {
 			method = "git.unwatch"
 		}
-		params, _ := json.Marshal(c.FileRequest{WorkspaceID: watch.workspace})
+		params, _ := json.Marshal(c.FileRequest{WorktreeID: watch.worktree})
 		for i := 0; i < count; i++ {
 			if _, err := watch.client.Request(ctx, method, params, RemoteRPCOptions{}); err != nil {
 				return err
@@ -255,7 +255,7 @@ func (r *FileHostRouter) releaseWatch(ctx context.Context, key string, watch *re
 		}
 	}
 	if r.local.resources != nil {
-		r.local.resources.ReleaseFile(watch.workspace, "remote-"+key)
+		r.local.resources.ReleaseFile(watch.worktree, "remote-"+key)
 	}
 	return nil
 }

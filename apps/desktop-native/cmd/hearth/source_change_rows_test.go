@@ -24,29 +24,29 @@ func TestSourceDiffFindIncludesCollapsedContextAndRemovedLines(t *testing.T) {
 	}
 }
 
-func TestSourceTurnDiffRefreshDoesNotCrossWorkspaceThreadOrTurn(t *testing.T) {
+func TestSourceTurnDiffRefreshDoesNotCrossWorktreeThreadOrTurn(t *testing.T) {
 	turn, otherTurn := "turn", "other-turn"
 	views := make(map[string]*sourceDiffView)
 	for _, fixture := range []struct {
-		key, workspace, thread string
-		turn                   *string
+		key, worktree, thread string
+		turn                  *string
 	}{
-		{"current", "workspace", "thread", &turn},
-		{"other-workspace", "other-workspace", "thread", &turn},
-		{"other-thread", "workspace", "other-thread", &turn},
-		{"other-turn", "workspace", "thread", &otherTurn},
+		{"current", "worktree", "thread", &turn},
+		{"other-worktree", "other-worktree", "thread", &turn},
+		{"other-thread", "worktree", "other-thread", &turn},
+		{"other-turn", "worktree", "thread", &otherTurn},
 	} {
 		views[fixture.key] = &sourceDiffView{
 			tab: &c.GitDiffTab{
-				WorkspaceID: fixture.workspace,
-				Source:      c.GitDiffSource{Kind: "chat-activity", ThreadID: fixture.thread, TurnID: fixture.turn},
+				WorktreeID: fixture.worktree,
+				Source:     c.GitDiffSource{Kind: "chat-activity", ThreadID: fixture.thread, TurnID: fixture.turn},
 			},
 			loading: true,
 		}
 	}
 	d := &desktop{sourceControl: sourceControlState{diffs: views}}
 	event := c.ChatUpdatedEvent{
-		WorkspaceID: "workspace", ThreadID: "thread",
+		WorktreeID: "worktree", ThreadID: "thread",
 		Activities: []c.ChatActivity{{ID: "activity", LogicalTurnID: turn, EventType: "codex.diff.updated", UpdatedAt: "1"}},
 	}
 	d.refreshSourceTurnDiffs(&event)
@@ -82,7 +82,7 @@ func TestSourceDiffKeepsLateFocusInTheRequestedGitArea(t *testing.T) {
 }
 
 func TestSourceChangesKeepMovedFilesVisible(t *testing.T) {
-	prefs := c.WorkspaceSourceControlState{
+	prefs := c.WorktreeSourceControlState{
 		CollapsedChangeAreas: []string{"staged", "untracked"},
 		CollapsedBranchPaths: []string{"staged:src", "staged:src/nested", "untracked:other"},
 	}
@@ -106,7 +106,7 @@ func TestSourceChangesKeepMovedFilesVisible(t *testing.T) {
 }
 
 func TestSourceChangesKeepExpandedParentWhenDirectoryCompacts(t *testing.T) {
-	prefs := c.WorkspaceSourceControlState{CollapsedBranchPaths: []string{"unstaged:src/nested"}}
+	prefs := c.WorktreeSourceControlState{CollapsedBranchPaths: []string{"unstaged:src/nested"}}
 	before := []c.SourceControlChange{
 		{ExplorerGitDecoration: c.ExplorerGitDecoration{Area: "unstaged", Path: "src/nested/edit.go"}},
 		{ExplorerGitDecoration: c.ExplorerGitDecoration{Area: "unstaged", Path: "src/other.go"}},

@@ -15,7 +15,7 @@ func renameFileExclusive(root *os.Root, source, target string) error {
 	}
 	rel, err := filepath.Rel(root.Name(), parent)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return errors.New("Rename parent escapes its Workspace")
+		return errors.New("Rename parent escapes its Worktree")
 	}
 	from, err := windows.UTF16PtrFromString(filepath.Join(parent, filepath.Base(source)))
 	if err != nil {
