@@ -130,6 +130,11 @@ func (e *cefEngine) Open(window *mygo.Window, profile, url string, notify func(E
 			view.TabOut(event.A != 0)
 			return
 		}
+		if event.Kind == GuestPointerDown {
+			// Close the host's open popovers, as a press on a web view does.
+			view.Pressed()
+			return
+		}
 		notify(event)
 	}
 	handle = e.create(id, parent, profile, url)

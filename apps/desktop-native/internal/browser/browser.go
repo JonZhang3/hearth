@@ -36,6 +36,9 @@ const (
 	RendererFrameAttached
 	RendererFrameIdentified
 	RendererFrameDetached
+	// GuestPointerDown reports a mouse press on the page, which the page's
+	// view takes. The engine hands it to MyGo as a press outside popovers.
+	GuestPointerDown
 )
 
 type Command int32

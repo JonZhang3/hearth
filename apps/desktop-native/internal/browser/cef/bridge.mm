@@ -23,7 +23,8 @@ namespace {
 
 using Event = void (*)(uint64_t, int, const char*, int, int, int);
 // These values extend the Go browser.EventKind ABI.
-enum RendererUsageEvent { kFrameAttached = 13, kFrameIdentified, kFrameDetached };
+// Event kinds after the renderer-usage ones; they match browser.EventKind.
+enum RendererUsageEvent { kFrameAttached = 13, kFrameIdentified, kFrameDetached, kGuestPointerDown };
 Event emit;
 std::map<std::string, CefRefPtr<CefRequestContext>> profiles;
 std::string profile_root;
@@ -46,6 +47,7 @@ void NotifyDrained() {
 
 void SchedulePump(int64_t delay);
 bool RouteGuestShortcut(NSEvent* event);
+void NotifyGuestPointerDown(NSEvent* event);
 
 void Pump() {
   if (!initialized) return;
@@ -100,6 +102,7 @@ void InstallApplicationProtocol() {
   IMP wrapped = imp_implementationWithBlock(^(id self, NSEvent* event) {
     CefScopedSendingEvent scope;
     if (RouteGuestShortcut(event)) return;
+    NotifyGuestPointerDown(event);
     reinterpret_cast<void (*)(id, SEL, NSEvent*)>(original)(self, @selector(sendEvent:), event);
   });
   class_replaceMethod(cls, @selector(sendEvent:), wrapped, "v@:@");
@@ -388,6 +391,26 @@ int GuestFlags(NSEventModifierFlags flags) {
          ((flags & NSEventModifierFlagShift) ? 4 : 0) | ((flags & NSEventModifierFlagControl) ? 8 : 0);
 }
 
+// GuestForView returns the guest whose parent view contains view, or null.
+Client* GuestForView(NSView* view) {
+  for (; view; view = view.superview) {
+    auto entry = views.find(view);
+    if (entry != views.end()) return entry->second;
+  }
+  return nullptr;
+}
+
+// The page's Chromium view takes its own presses, so the host never sees a
+// press outside its open menus. Report presses on a guest so it can close them.
+void NotifyGuestPointerDown(NSEvent* event) {
+  if (views.empty() || (event.type != NSEventTypeLeftMouseDown && event.type != NSEventTypeRightMouseDown &&
+                        event.type != NSEventTypeOtherMouseDown)) return;
+  NSView* content = event.window.contentView;
+  if (!content) return;
+  NSPoint point = [content.superview ?: content convertPoint:event.locationInWindow fromView:nil];
+  if (Client* guest = GuestForView([content hitTest:point])) guest->Notify(kGuestPointerDown);
+}
+
 // AppKit resolves key equivalents before the Chromium view handles keyDown:.
 // Route the host's current bindings while the guest owns the first responder;
 // everything else, including plain typing, stays with the page.
@@ -411,14 +434,10 @@ bool RouteGuestShortcut(NSEvent* event) {
   if (!match) return false;
   NSResponder* responder = (event.window ?: NSApp.keyWindow).firstResponder;
   if (![responder isKindOfClass:NSView.class]) return false;
-  for (NSView* view = (NSView*)responder; view; view = view.superview) {
-    auto entry = views.find(view);
-    if (entry != views.end()) {
-      entry->second->Notify(10, {}, match->command, event.isARepeat ? 1 : 0);
-      return true;
-    }
-  }
-  return false;
+  Client* guest = GuestForView((NSView*)responder);
+  if (!guest) return false;
+  guest->Notify(10, {}, match->command, event.isARepeat ? 1 : 0);
+  return true;
 }
 
 }  // namespace
