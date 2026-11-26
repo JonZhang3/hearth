@@ -170,7 +170,7 @@ func (d *desktop) terminateTerminalInventory(targets []c.NativeTerminalTarget) {
 	d.terminatingTerminals = make(map[worktreeTabTarget]bool)
 	var failed []string
 	for _, target := range targets {
-		if d.worktreeUnavailable(target.WorktreeID) {
+		if d.worktreeBusy(target.WorktreeID) {
 			failed = append(failed, terminalTerminationName(target))
 			continue
 		}

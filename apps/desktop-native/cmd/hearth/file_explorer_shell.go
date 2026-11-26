@@ -96,7 +96,7 @@ func (d *desktop) explorerWidth() float32 {
 	return float32(d.data.Session.Sidebar.Width)
 }
 func (d *desktop) openWorktreeTool(worktree, tool string) {
-	if !d.worktreeUnavailable(worktree) {
+	if !d.worktreeBusy(worktree) && d.worktreeAvailable(worktree) {
 		d.changeWorktreeSession(worktree, func(session *c.WorktreeSession) (*c.WorktreeSession, error) {
 			return core.OpenWorktreeSidebarTool(session, tool)
 		})
@@ -113,7 +113,7 @@ func closeWorktreeTool(session *c.WorktreeSession, tool string) (*c.WorktreeSess
 
 func (d *desktop) toggleWorktreeTool(tool string) {
 	session := d.presentedWorktreeSession()
-	if session == nil || d.worktreeUnavailable(session.WorktreeID) {
+	if session == nil || d.worktreeBusy(session.WorktreeID) {
 		return
 	}
 	// Capture the action represented by the control at click time. Replaying
@@ -123,6 +123,9 @@ func (d *desktop) toggleWorktreeTool(tool string) {
 		if closing {
 			return closeWorktreeTool(current, tool)
 		}
+		if !d.worktreeAvailable(current.WorktreeID) {
+			return current, nil
+		}
 		if current.Sidebar.Visible && current.Sidebar.ActiveTabID == nil && current.Sidebar.ActiveTool != nil && *current.Sidebar.ActiveTool == tool {
 			return current, nil
 		}
@@ -131,7 +134,7 @@ func (d *desktop) toggleWorktreeTool(tool string) {
 }
 
 func (d *desktop) setWorktreeSidebarVisibility(worktree string, visible bool) {
-	if d.worktreeUnavailable(worktree) {
+	if d.worktreeBusy(worktree) {
 		return
 	}
 	d.changeWorktreeSession(worktree, func(current *c.WorktreeSession) (*c.WorktreeSession, error) {
@@ -199,15 +202,25 @@ func (d *desktop) explorerToggle(ctx *n.Context, budget float32, session *c.Work
 			run:               func() { d.toggleWorktreeTool(id) },
 		}
 	}
+	// Tools that read or run inside the checkout are disabled while its
+	// directory is missing; Browser and Chat details do not depend on it.
+	missing := !d.worktreeAvailable(session.WorktreeID)
 	actions := []toolbarAction{
-		tool("file-explorer", tr.WorktreeFiles(), "Files01Icon", false),
-		tool("source-control", tr.WorktreeSourceControl(), "GitMergeIcon", !d.explorerGitEnabled(session.WorktreeID)),
+		tool("file-explorer", tr.WorktreeFiles(), "Files01Icon", missing),
+		tool("source-control", tr.WorktreeSourceControl(), "GitMergeIcon", missing || !d.explorerGitEnabled(session.WorktreeID)),
 		{ContextMenuAction: u.ContextMenuAction{ID: "new-terminal", Label: tr.TabsNewTerminal(), Icon: "ComputerTerminal01Icon", Disabled: !d.canCreateTerminal()}, run: d.createTerminal},
 		{ContextMenuAction: u.ContextMenuAction{ID: "new-browser", Label: tr.TabsNewBrowser(), Icon: "Globe02Icon", Disabled: !d.browser.available}, run: d.createBrowser},
 	}
-	if project := d.projectForWorktree(session.WorktreeID); project != nil {
+	d.watchCommandRuns()
+	project := d.projectForWorktree(session.WorktreeID)
+	commandsLabel := tr.ScriptsTitle()
+	if running := d.runningCommands(session.WorktreeID); running > 0 {
+		commandsLabel += " · " + tr.ScriptsRunningCount(running)
+	}
+	if project != nil {
+		// In the overflow menu, the commands open where they are managed.
 		actions = append([]toolbarAction{{
-			ContextMenuAction: u.ContextMenuAction{ID: "project-commands", Label: tr.ScriptsTitle(), Icon: "PlayIcon"},
+			ContextMenuAction: u.ContextMenuAction{ID: "project-commands", Label: commandsLabel, Icon: "PlayIcon", Disabled: missing},
 			run:               func() { d.openProjectCommands(*project, session.WorktreeID) },
 		}}, actions...)
 	}
@@ -298,6 +311,21 @@ func (d *desktop) explorerToggle(ctx *n.Context, budget float32, session *c.Work
 			}
 			if button.Focused() {
 				state.focused = action.ID
+			}
+			if action.ID == "project-commands" {
+				// The icon turns to the running color while any command runs.
+				if d.runningCommands(session.WorktreeID) > 0 {
+					button.TextColor(t.Tokens.Color("git-added"))
+				}
+				button.Expanded(d.commandRuns.open)
+				if t.TooltipWithOptions(control, button, action.Label, tip).Clicked() {
+					d.commandRuns.open = !d.commandRuns.open
+					if d.commandRuns.open {
+						d.loadCommandRuns(project.Project.ID, session.WorktreeID)
+					}
+				}
+				d.commandsMenu(control, button, *project, session.WorktreeID)
+				continue
 			}
 			if t.TooltipWithOptions(control, button, action.Label, tip).Clicked() {
 				if action.ID == "details" && detailsView.detailsWide {
@@ -442,7 +470,7 @@ func (d *desktop) main(ctx *n.Context, widths app.ShellWidths) {
 					}
 					d.openWorktreeTool(worktree, id)
 				}, OnOrderChange: func(ids []string, _ string) {
-					if !d.worktreeUnavailable(worktree) {
+					if !d.worktreeBusy(worktree) {
 						requested := slices.Clone(ids)
 						d.changeWorktreeSession(worktree, func(current *c.WorktreeSession) (*c.WorktreeSession, error) {
 							return core.ReorderWorktreeSidebarTabs(current, rebaseTabOrder(current.Sidebar.ItemOrder, requested))
@@ -453,7 +481,7 @@ func (d *desktop) main(ctx *n.Context, widths app.ShellWidths) {
 						d.closeChatTab(id)
 						return
 					}
-					if !d.worktreeUnavailable(worktree) {
+					if !d.worktreeBusy(worktree) {
 						d.changeWorktreeSession(worktree, func(current *c.WorktreeSession) (*c.WorktreeSession, error) {
 							return closeWorktreeTool(current, id)
 						})
@@ -462,7 +490,13 @@ func (d *desktop) main(ctx *n.Context, widths app.ShellWidths) {
 			})
 		})
 	})
-	if watch != nil {
+	// A missing or removed checkout has nothing to watch or re-read; trying
+	// would only raise a failure toast whenever its read-only Chat is shown.
+	if watch != nil && !d.worktreeAvailable(watch.worktree) {
+		if watch.watchStarted {
+			d.stopExplorerView(watch)
+		}
+	} else if watch != nil {
 		d.startExplorerWatch(watch)
 	}
 }
@@ -503,7 +537,7 @@ func (d *desktop) resizeExplorer(ctx *n.Context, widths app.ShellWidths, shown f
 }
 func (d *desktop) setWorktreeToolsWidth(width int) {
 	worktree := d.data.Session.WorktreeID
-	if d.worktreeUnavailable(worktree) {
+	if d.worktreeBusy(worktree) {
 		return
 	}
 	if d.worktreeToolsWidth == nil {
@@ -562,6 +596,7 @@ func (d *desktop) startExplorerWatch(v *explorerView) {
 				}
 			}
 			if event := envelope.Event.FilesChanged; event != nil && event.WorktreeID == v.worktree {
+				d.checkWorktreeRootAfterDeletion(v.worktree, event)
 				d.sourceChanged(v.worktree)
 				changes := []app.ExplorerWatchChange{}
 				for _, change := range event.Changes {

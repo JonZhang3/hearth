@@ -149,7 +149,7 @@ func (s *SQLiteStorage) detachSidebarWorktree(ctx context.Context, id, binding, 
 		if _, err := s.conn.ExecContext(ctx, `INSERT OR IGNORE INTO detached_remote_worktrees(binding_id,path) VALUES(?,?)`, binding, path); err != nil {
 			return err
 		}
-		_, err := s.conn.ExecContext(ctx, `DELETE FROM worktrees WHERE id=? AND binding_id=?`, id, binding)
+		_, err := s.conn.ExecContext(ctx, `UPDATE worktrees SET availability='removed' WHERE id=? AND binding_id=?`, id, binding)
 		return err
 	})
 }

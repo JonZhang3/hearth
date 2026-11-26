@@ -170,44 +170,50 @@ func (d *desktop) chatComposer(ctx *n.Context, view *chatView, interactive, focu
 			}
 			return true
 		}
-		n.Column(ctx.Key("composer-input-region")).FillWidth().Padding(12, 12, 0, 12).Children(func() {
-			input := rt.EditorBase(ctx.Key("composer-input"), doc, options).
-				FillWidth().Height(max(3*t.UIFontSize, min(editor.height, 256))).FocusRing(false)
-			if input.FocusLeft() && draft.Dirty {
-				d.flushChat(view)
-			}
-			if interactive && (focus || view.focusComposer) {
-				view.focusComposer = false
-				input.Focus()
-			}
-			if interactive && !readOnly && input.Focused() {
-				d.loadComposerSkills(view)
-				anchor, caret := editor.doc.Selection()
-				d.updateComposerTrigger(view, anchor, caret)
-			}
-			view.composerRich.input = input
-		})
-		input := view.composerRich.input
-		if !readOnly {
-			if composer.FileDragOver() {
-				surface.Border(1, t.Tokens.Color("primary"))
-			}
-			if paths := composer.DroppedFiles(); len(paths) > 0 {
-				d.importComposerAttachments(view, paths, nil, false)
-			}
+		// Attach on the left, send on the right, as in messaging apps. A single
+		// line centers between the buttons; longer input grows upward and the
+		// buttons stay on its last line.
+		line := t.UIFontSize * 1.5
+		const pad, button = float32(6), float32(32)
+		inset := (button - line) / 2
+		// The input follows its content up to 256 points, then scrolls. Growth
+		// applies at once so fast typing never draws past the border; only
+		// shrinking animates.
+		want := max(line, min(editor.height, 256))
+		previous := n.Local(composer, "input-target", func() float32 { return want })
+		if want > *previous {
+			composer.Jump("input-height", want)
 		}
-		n.Row(ctx).FillWidth().MinWidth(0).Padding(8).Gap(4).AlignItems(n.Center).Children(func() {
-			if interactive {
-				d.chatComposerActionTrigger(ctx, view, input, readOnly)
-			}
-			d.chatBrowserReferencePicker(ctx.Key("browser-references"), view, readOnly)
-			d.chatModelPicker(ctx, view)
-			d.chatAccountPicker(ctx.Key("composer-account"), view, !readOnly)
-			d.chatPlanBadge(ctx, view)
-			d.chatAutoAcceptPermissions(ctx, view)
-			d.chatModePicker(ctx, view, width > 0 && width < 620)
-			n.Box(ctx).Grow(1)
-			d.chatContextMeter(ctx.Key("context-usage"), view, interactive)
+		*previous = want
+		height := composer.AnimateTo("input-height", want, t.Tokens.Animation("motion-base", "easing-standard"))
+		var input n.Element
+		n.Row(ctx.Key("composer-row")).FillWidth().MinWidth(0).Padding(pad).Gap(pad).AlignItems(n.End).Children(func() {
+			n.Box(ctx.Key("composer-plus")).Size(button, button).Shrink(0).AlignItems(n.Center).Justify(n.Center).Children(func() {
+				if interactive {
+					d.chatComposerActionTrigger(ctx, view, readOnly)
+				}
+			})
+			n.Column(ctx.Key("composer-input-region")).Grow(1).MinWidth(0).PaddingY(inset).Children(func() {
+				// The editor paints scrolled lines past its own bounds and would
+				// widen to an unbroken CJK run; the box bounds and clips it.
+				n.Box(ctx.Key("composer-input-clip")).FillWidth().MinWidth(0).Height(height).Clip().Children(func() {
+					input = rt.EditorBase(ctx.Key("composer-input"), doc, options).
+						FillWidth().MinWidth(0).Height(height).FocusRing(false)
+				})
+				if input.FocusLeft() && draft.Dirty {
+					d.flushChat(view)
+				}
+				if interactive && (focus || view.focusComposer) {
+					view.focusComposer = false
+					input.Focus()
+				}
+				if interactive && !readOnly && input.Focused() {
+					d.loadComposerSkills(view)
+					anchor, caret := editor.doc.Selection()
+					d.updateComposerTrigger(view, anchor, caret)
+				}
+				view.composerRich.input = input
+			})
 			hasText := !view.sending && (strings.TrimSpace(draft.Text) != "" || presentation.strip.hasContext || presentation.strip.hasAttachments)
 			stop := !view.sending && (composerCompacting(view) || view.snapshot.Thread.Status == "running" && !hasText)
 			label := tr.ChatSend()
@@ -217,18 +223,44 @@ func (d *desktop) chatComposer(ctx *n.Context, view *chatView, interactive, focu
 			action := t.MotionButton(ctx, u.MotionButtonOptions{
 				Label: label, Size: "icon", Disabled: !stop && (!hasText || readOnly || composerSubmitBlocked(view)),
 				Children: func() { chatComposerActionGlyph(ctx, stop) },
-			}).Radius(u.RadiusFull).Shrink(0)
+			}).Size(button, button).Radius(u.RadiusFull).Shrink(0)
 			if interactive && action.Clicked() {
 				if stop {
 					d.stopChatFromComposer(view)
 				} else {
 					d.sendChat(view)
 				}
-				input.Focus()
+				view.focusComposer = true
 			}
 		})
+		if !readOnly {
+			if composer.FileDragOver() {
+				surface.Border(1, t.Tokens.Color("primary"))
+			}
+			if paths := composer.DroppedFiles(); len(paths) > 0 {
+				d.importComposerAttachments(view, paths, nil, false)
+			}
+		}
 		d.chatComposerActionDrawer(ctx, view, composer, input, interactive && !readOnly)
 		d.chatComposerMCPDialog(ctx, view)
+	})
+	// Where the Chat runs sits under the Composer's left edge; its
+	// configuration under the right edge.
+	n.Row(ctx.Key("composer-footer")).FillWidth().MinWidth(0).Padding(6, 4, 0, 4).Gap(4).AlignItems(n.Center).Children(func() {
+		d.chatComposerContextPickers(ctx, view, width)
+		n.Box(ctx).Grow(1).MinWidth(8)
+		if d.chatConfigurationLoading(view) {
+			// Hold the model and permission slots until the catalog can name them.
+			t.Skeleton(ctx.Key("model-skeleton")).Width(112).Height(16).Margin(6)
+			t.Skeleton(ctx.Key("mode-skeleton")).Width(88).Height(16).Margin(6)
+		} else {
+			d.chatPlanBadge(ctx, view)
+			d.chatModelPicker(ctx, view)
+			d.chatAccountPicker(ctx.Key("composer-account"), view, interactive)
+			d.chatAutoAcceptPermissions(ctx, view)
+			d.chatModePicker(ctx, view, composerNarrow(width))
+		}
+		d.chatContextMeter(ctx.Key("context-usage"), view, interactive)
 	})
 }
 

@@ -14,6 +14,14 @@ type ScriptCreateInput struct {
 	Command          string `json:"command"`
 	WorkingDirectory string `json:"workingDirectory,omitempty"`
 }
+
+// ScriptUpdateInput replaces a saved command's name, command line and
+// working directory; its Project does not change.
+type ScriptUpdateInput struct {
+	ID string `json:"id"`
+	ScriptCreateInput
+}
+
 type ScriptDefinition struct {
 	ID               string `json:"id"`
 	ProjectID        string `json:"projectId"`

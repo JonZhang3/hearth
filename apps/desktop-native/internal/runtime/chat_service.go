@@ -88,7 +88,7 @@ func (service *ChatService) CreateTab(input c.ChatTabCreateInput) (*c.ChatTabCre
 }
 
 func (service *ChatService) createTab(ctx context.Context, input c.ChatTabCreateInput) (*c.ChatTabCreateResult, error) {
-	if input.WorktreeID == "" || input.TabID == "" || input.TargetGroupID == "" {
+	if input.WorktreeID == "" || !input.Landing && (input.TabID == "" || input.TargetGroupID == "") {
 		return nil, errors.New("Chat requires Worktree, Tab and group identities")
 	}
 	if (input.ProviderInstanceID == nil) != (input.ModelID == nil) || input.ModelID == nil && len(input.ModelOptions) > 0 {
@@ -103,7 +103,7 @@ func (service *ChatService) createTab(ctx context.Context, input c.ChatTabCreate
 	if input.InteractionMode != "default" && input.InteractionMode != "plan" {
 		return nil, errors.New("invalid interaction mode")
 	}
-	if input.OpenMode == "" {
+	if input.OpenMode == "" || input.Landing {
 		input.OpenMode = "pinned"
 	}
 	if input.OpenMode != "pinned" && input.OpenMode != "preview" {
@@ -182,7 +182,7 @@ func (service *ChatService) createTab(ctx context.Context, input c.ChatTabCreate
 		interaction = "default"
 	}
 	now := chatNow()
-	thread := c.ChatThread{ID: uuid.NewString(), WorktreeID: input.WorktreeID, CreatedBy: "user", Title: "New Chat", ModelOptions: map[string]any{}, RuntimeMode: mode, InteractionMode: interaction, Status: "idle", CreatedAt: now, UpdatedAt: now}
+	thread := c.ChatThread{ID: uuid.NewString(), WorktreeID: input.WorktreeID, CreatedBy: "user", Title: c.DefaultChatTitle, ModelOptions: map[string]any{}, RuntimeMode: mode, InteractionMode: interaction, Status: "idle", CreatedAt: now, UpdatedAt: now}
 	if selection != nil {
 		thread.ProviderInstanceID = &selection.InstanceID
 		thread.ModelID = &selection.Model
@@ -212,30 +212,51 @@ func (service *ChatService) createTab(ctx context.Context, input c.ChatTabCreate
 	}
 	thread.ProviderAccountID = input.ProviderAccountID
 	thread.AutoAcceptPermissions = input.AutoAcceptPermissions && provider != nil && provider.SupportsAutoAcceptPermissions != nil && *provider.SupportsAutoAcceptPermissions
+	if input.Landing {
+		landing, err := service.reusableLanding(input.WorktreeID)
+		if err != nil {
+			return nil, err
+		}
+		if landing != nil {
+			return service.configureLanding(landing, thread)
+		}
+		if err := service.storage.CreateLandingChat(thread); err != nil {
+			return nil, err
+		}
+		current, err := service.sessions.GetActiveView(input.WorktreeID)
+		if err != nil {
+			return nil, err
+		}
+		snapshot, err := service.publish(thread.ID)
+		return &c.ChatTabCreateResult{WorktreeSession: current, Snapshot: snapshot}, err
+	}
 	// Serialize against all Worktree snapshot mutations, not just Chat creates.
 	service.sessions.mu.Lock()
-	current, err := service.sessions.getWorktreeLocked(input.WorktreeID)
 	var saved *c.WorktreeSession
-	if err == nil {
-		if slices.ContainsFunc(current.Tabs, func(tab c.WorktreeTab) bool { return tab.TabIdentity().ID == input.TabID }) {
-			err = sshPromptError("WORKTREE_TAB_ALREADY_EXISTS", "The Tab already exists.")
-		} else if !slices.ContainsFunc(current.TabGroups, func(group c.WorktreeTabGroup) bool { return group.ID == input.TargetGroupID }) {
-			err = sshPromptError("WORKTREE_TAB_GROUP_NOT_FOUND", "The selected Tab Group is unavailable.")
-		} else {
-			tab := &c.ChatTab{WorktreeTabBase: c.WorktreeTabBase{ID: input.TabID, Kind: "chat", Title: thread.Title, Status: "ready", CreatedAt: now}, WorktreeID: thread.WorktreeID, ThreadID: thread.ID}
-			if input.OpenMode == "preview" {
-				saved, err = core.InsertWorktreePreviewTab(current, tab, input.TargetGroupID)
-			} else {
-				saved, err = core.InsertWorktreeTab(current, tab, input.TargetGroupID)
-			}
-			if err == nil {
-				err = service.storage.CreateChatWithSession(thread, saved)
-			}
-			if err == nil {
-				service.sessions.commitPersistedLocked(saved)
-			}
+	err = func() error {
+		all, err := service.sessions.aggregateLocked(input.WorktreeID)
+		if err != nil {
+			return err
 		}
-	}
+		if slices.ContainsFunc(all.Tabs, func(tab c.WorktreeTab) bool { return tab.TabIdentity().ID == input.TabID }) {
+			return sshPromptError("WORKTREE_TAB_ALREADY_EXISTS", "The Tab already exists.")
+		}
+		// A new Chat gets its own view, presented in place of the current one.
+		view, err := service.sessions.newViewLocked(input.WorktreeID, thread.ID)
+		if err != nil {
+			return err
+		}
+		tab := &c.ChatTab{WorktreeTabBase: c.WorktreeTabBase{ID: input.TabID, Kind: "chat", Title: thread.Title, Status: "ready", CreatedAt: now}, WorktreeID: thread.WorktreeID, ThreadID: thread.ID}
+		if view, err = core.InsertWorktreeTab(view, tab, ""); err != nil {
+			return err
+		}
+		if err = service.storage.CreateChatWithSession(thread, view); err != nil {
+			return err
+		}
+		service.sessions.commitPersistedLocked(view)
+		saved, err = service.sessions.activateLocked(view)
+		return err
+	}()
 	service.sessions.mu.Unlock()
 	service.sessions.drainNotifications()
 	if err != nil {
@@ -243,6 +264,62 @@ func (service *ChatService) createTab(ctx context.Context, input c.ChatTabCreate
 	}
 	snapshot, err := service.publish(thread.ID)
 	return &c.ChatTabCreateResult{WorktreeSession: saved, Snapshot: snapshot}, err
+}
+
+// configureLanding gives a reused new-chat page the selection a new Chat would
+// start with when it still has none, as when Providers were not ready yet at
+// startup. A typed draft is kept.
+func (service *ChatService) configureLanding(landing *c.ChatTabCreateResult, fresh c.ChatThread) (*c.ChatTabCreateResult, error) {
+	current := landing.Snapshot.Thread
+	if current.ProviderInstanceID != nil || fresh.ProviderInstanceID == nil {
+		return landing, nil
+	}
+	err := service.storage.mutateChat(current.ID, func(thread *c.ChatThread, _ *chatWrite) error {
+		if thread.ProviderInstanceID != nil || thread.MessageCount != 0 {
+			return nil
+		}
+		thread.ProviderInstanceID, thread.ModelID, thread.ModelOptions = fresh.ProviderInstanceID, fresh.ModelID, fresh.ModelOptions
+		thread.ProviderAccountID = fresh.ProviderAccountID
+		thread.RuntimeMode, thread.InteractionMode = fresh.RuntimeMode, fresh.InteractionMode
+		thread.AutoAcceptPermissions = fresh.AutoAcceptPermissions
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	snapshot, err := service.publish(current.ID)
+	landing.Snapshot = snapshot
+	return landing, err
+}
+
+// reusableLanding returns the Worktree's new-chat page while it is still an
+// unsent Chat without a Tab, or nil once it has been used, moved or opened.
+func (service *ChatService) reusableLanding(worktree string) (*c.ChatTabCreateResult, error) {
+	id, err := service.storage.LandingChat(worktree)
+	if err != nil || id == "" {
+		return nil, err
+	}
+	snapshot, err := service.storage.ReadChatSnapshot(id, 25, nil)
+	if err != nil {
+		return nil, err
+	}
+	t := snapshot.Thread
+	if t.WorktreeID != worktree || t.MessageCount != 0 || t.ArchivedAt != nil || t.ActiveTurnID != nil || len(t.ComposerSubmissions) > 0 {
+		return nil, nil
+	}
+	// A Chat some view already presents is no longer an unsent page.
+	all, err := service.sessions.GetWorktree(worktree)
+	if err != nil {
+		return nil, err
+	}
+	if chatTabForThread(all, id) != nil {
+		return nil, nil
+	}
+	session, err := service.sessions.GetActiveView(worktree)
+	if err != nil {
+		return nil, err
+	}
+	return &c.ChatTabCreateResult{WorktreeSession: session, Snapshot: snapshot}, nil
 }
 
 // Handle exposes migrated Chat RPC methods and the native Composer catalog
@@ -468,6 +545,13 @@ func (service *ChatService) Handle(ctx context.Context, request c.Request) (any,
 		snapshot, err := service.storage.readChatSnapshotPage(identity.ThreadID, identity.TurnLimit, before, activity)
 		if err == nil && identity.WorktreeID != "" && snapshot.Thread.WorktreeID != identity.WorktreeID {
 			return nil, sshPromptError("WORKTREE_HOST_MISMATCH", "The selected Worktree does not own this Chat.")
+		}
+		if err == nil {
+			if worktree, readErr := service.storage.GetWorktree(snapshot.Thread.WorktreeID); readErr != nil {
+				return nil, readErr
+			} else if worktree != nil && worktree.Availability == "removed" {
+				snapshot.Execution = c.ChatExecutionWorktreeRemoved
+			}
 		}
 		return snapshot, err
 	case "chat.draft.update":

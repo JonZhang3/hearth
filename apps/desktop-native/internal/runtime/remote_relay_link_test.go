@@ -1029,14 +1029,6 @@ done
 		t.Fatal("the host discarded an unsent Chat that holds an attachment", err)
 	}
 
-	// A fork the desktop cannot place is refused before the host creates it.
-	badFork := uuid.NewString()
-	if _, err = handle("chat.branch.create", map[string]string{"threadId": thread, "messageId": reply.ID, "operationId": badFork, "tabId": uuid.NewString(), "targetGroupId": "missing-group"}); err == nil || !strings.Contains(err.Error(), "Tab Group or Tab is unavailable") {
-		t.Fatal("a fork into a missing Tab group was not refused on the desktop", err)
-	}
-	if _, err := hostStore.ReadChatSnapshot(badFork, 1, nil); err == nil {
-		t.Fatal("the host created a fork the desktop could not place")
-	}
 	// Switching a Tab to a Chat another Tab already shows is refused locally,
 	// so the host's active version never diverges from what the desktop shows.
 	if _, err = handle("chat.version.select", map[string]string{"threadId": thread, "messageKey": reply.ID, "variantThreadId": forked.Snapshot.Thread.ID}); err == nil || !strings.Contains(err.Error(), "already open") {

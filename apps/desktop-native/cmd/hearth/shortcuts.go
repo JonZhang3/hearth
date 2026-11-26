@@ -288,12 +288,20 @@ func (d *desktop) runWindowShortcut(ctx *n.Context, id shortcuts.CommandID, inde
 			d.setWorktreeSidebarVisibility(session.WorktreeID, !session.Sidebar.Visible)
 		}
 	case shortcuts.TabNew:
-		// Opens the focused group's creation menu, as the original trigger does.
-		if session != nil && !d.worktreeUnavailable(session.WorktreeID) {
-			d.chat.createMenu.OpenFromKeyboard()
+		// Opens the presented Project's menu for starting a conversation.
+		if session == nil {
+			break
+		}
+		if project := d.projectForWorktree(session.WorktreeID); project != nil {
+			for _, region := range []string{"pins", "tree"} {
+				if menu := d.projectMenu.createMenus[region+":"+project.Project.ID]; menu != nil {
+					menu.OpenFromKeyboard()
+					break
+				}
+			}
 		}
 	case shortcuts.TabPin:
-		if session != nil && session.ActiveTabID != nil && !d.worktreeUnavailable(session.WorktreeID) {
+		if session != nil && session.ActiveTabID != nil && !d.worktreeBusy(session.WorktreeID) {
 			id := *session.ActiveTabID
 			d.changeWorktreeSession(session.WorktreeID, func(current *c.WorktreeSession) (*c.WorktreeSession, error) {
 				if !worktreeHasTab(current, id) {
@@ -304,14 +312,8 @@ func (d *desktop) runWindowShortcut(ctx *n.Context, id shortcuts.CommandID, inde
 		}
 	case shortcuts.ProjectOpen:
 		d.openProject()
-	case shortcuts.WorktreeNew:
-		if session != nil {
-			if project := d.projectForWorktree(session.WorktreeID); project != nil {
-				d.openWorktreeCreate(*project)
-			}
-		}
-	case shortcuts.WorktreePrevious, shortcuts.WorktreeNext, shortcuts.WorktreeIndex:
-		d.cycleWorktree(id, index)
+	case shortcuts.ChatPrevious, shortcuts.ChatNext, shortcuts.ChatIndex:
+		d.cycleSidebarChat(id, index)
 	case shortcuts.TabPrevious, shortcuts.TabNext, shortcuts.TabIndex:
 		d.cycleTab(session, id, index)
 	case shortcuts.TabRecentNext, shortcuts.TabRecentPrevious:
@@ -339,39 +341,28 @@ func (d *desktop) runWindowShortcut(ctx *n.Context, id shortcuts.CommandID, inde
 	}
 }
 
-// cycleWorktree follows the sidebar order across projects, as the original does.
-func (d *desktop) cycleWorktree(id shortcuts.CommandID, index int) {
-	if d.data == nil {
+// cycleSidebarChat moves through the Sidebar's rows in their displayed
+// order: pinned Projects first, then the Project list, each newest first.
+func (d *desktop) cycleSidebarChat(id shortcuts.CommandID, index int) {
+	rows := d.sidebarNavigationRows()
+	if len(rows) == 0 {
 		return
 	}
-	var ids []string
-	for _, p := range d.data.Projects {
-		for _, w := range p.Worktrees {
-			ids = append(ids, w.ID)
-		}
-	}
-	if len(ids) == 0 {
-		return
-	}
+	selection := sidebarSelection(d.presentedWorktreeSession())
+	current := slices.IndexFunc(rows, selection.matches)
 	target := index
-	if id != shortcuts.WorktreeIndex {
-		current := -1
-		if d.data.Session != nil {
-			current = slices.Index(ids, d.data.Session.WorktreeID)
-		}
+	if id != shortcuts.ChatIndex {
 		step := 1
-		if id == shortcuts.WorktreePrevious {
+		if id == shortcuts.ChatPrevious {
 			step = -1
 		}
-		target = cycleIndex(current, step, len(ids))
+		target = cycleIndex(current, step, len(rows))
 	}
-	if target >= 0 && target < len(ids) && (d.data.Session == nil || ids[target] != d.data.Session.WorktreeID) {
-		d.selectWorktree(ids[target])
+	if target >= 0 && target < len(rows) && target != current {
+		d.openSidebarChat(rows[target])
 	}
 }
 
-// cycleTab moves within the active tab's own group, or the right sidebar when
-// a sidebar tab is active.
 func (d *desktop) cycleTab(session *c.WorktreeSession, id shortcuts.CommandID, index int) {
 	if session == nil || session.ActiveTabID == nil {
 		return
@@ -484,33 +475,21 @@ func (d *desktop) settingsShortcutsPage(ctx *n.Context, width float32) {
 func (d *desktop) shortcutScopeCard(ctx *n.Context, scope shortcuts.Scope, rows []shortcuts.Command, width float32) {
 	t, tr := d.theme, d.tr
 	p := shortcuts.Current()
-	n.Column(ctx.Key("shortcut-scope-" + string(scope))).FillWidth().Gap(10).Children(func() {
-		titleColor := t.Tokens.Color("muted-foreground")
-		if t.Tokens.Dark {
-			titleColor = t.Tokens.Color("faint-foreground")
-		}
-		n.Row(ctx).FillWidth().MinHeight(20).PaddingX(4).Gap(8).AlignItems(n.Center).TextColor(titleColor).Children(func() {
-			n.Box(ctx).Width(12).Height(1).Background(t.Tokens.Color("edge-strong"))
-			n.Text(ctx, tr.ShortcutScope(string(scope)))
-		})
-		card := n.Column(ctx).FillWidth().Radius(u.RadiusXL).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("card"))
-		t.Tokens.Elevate(card, "whisper")
-		card.Children(func() {
-			for i, command := range rows {
-				if i > 0 {
-					t.Separator(ctx, false, true)
-				}
-				description := tr.ShortcutScope(string(shortcutDisplayScope(command)))
-				if !command.Editable {
-					description += " · " + tr.ShortcutsReadOnly()
-				}
-				d.settingRow(ctx, settingRow{
-					id: "shortcut-" + strings.ReplaceAll(string(command.ID), ".", "-"), section: "shortcuts",
-					label: tr.ShortcutCommand(string(command.ID)), description: description,
-					control: func(ctx *n.Context) { d.shortcutRowControls(ctx, command, p) },
-				}, width)
+	d.settingsGroupCard(ctx, tr.ShortcutScope(string(scope)), nil, func() {
+		for i, command := range rows {
+			if i > 0 {
+				t.Separator(ctx, false, true)
 			}
-		})
+			description := tr.ShortcutScope(string(shortcutDisplayScope(command)))
+			if !command.Editable {
+				description += " · " + tr.ShortcutsReadOnly()
+			}
+			d.settingRow(ctx, settingRow{
+				id: "shortcut-" + strings.ReplaceAll(string(command.ID), ".", "-"), section: "shortcuts",
+				label: tr.ShortcutCommand(string(command.ID)), description: description,
+				control: func(ctx *n.Context) { d.shortcutRowControls(ctx, command, p) },
+			}, width)
+		}
 	})
 }
 

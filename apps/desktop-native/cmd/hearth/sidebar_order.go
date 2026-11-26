@@ -17,7 +17,7 @@ func (d *desktop) sidebarOrderActions(target c.SidebarTarget, region string) []u
 	if pinned {
 		label = d.tr.NavigationUnpin()
 	}
-	list := app.SidebarSiblings(d.data.Projects, *d.sidebarState, target, region)
+	list := app.SidebarSiblings(d.data.Projects, *d.sidebarState, region)
 	index := slices.Index(list, target)
 	return []u.ContextMenuAction{
 		{ID: "pin", Label: label, Icon: "PinIcon", Checked: &pinned, Disabled: d.projectMenu.ordering},
@@ -26,7 +26,7 @@ func (d *desktop) sidebarOrderActions(target c.SidebarTarget, region string) []u
 	}
 }
 
-// applySidebarOrderAction uses the same durable order for both target kinds.
+// applySidebarOrderAction moves or pins a Project in its durable order.
 func (d *desktop) applySidebarOrderAction(target c.SidebarTarget, region, action string) bool {
 	if action == "pin" {
 		d.mutateSidebar(target, func() (*c.SidebarState, error) {
@@ -37,7 +37,7 @@ func (d *desktop) applySidebarOrderAction(target c.SidebarTarget, region, action
 	if action != "up" && action != "down" {
 		return false
 	}
-	list := app.SidebarSiblings(d.data.Projects, *d.sidebarState, target, region)
+	list := app.SidebarSiblings(d.data.Projects, *d.sidebarState, region)
 	index := slices.Index(list, target)
 	var before *c.SidebarTarget
 	if action == "up" && index > 0 {
@@ -57,26 +57,19 @@ func (d *desktop) applySidebarOrderAction(target c.SidebarTarget, region, action
 
 func (d *desktop) toggleSidebarDisclosure(kind, id string) {
 	disclosure := d.collapsed
-	if kind == "worktree" {
-		disclosure = d.collapsedWorktrees
-	}
 	if disclosure[id] {
 		delete(disclosure, id)
 	} else {
 		disclosure[id] = true
-		if kind == "worktree" {
-			if history := d.sidebarChats.worktrees[id]; history != nil && history.limit > sidebarHistoryPage {
+		if kind == "project" {
+			if history := d.sidebarChats.projects[id]; history != nil && history.limit > sidebarHistoryPage {
 				history.limit = sidebarHistoryPage
-				d.invalidateSidebarHistory(id)
+				d.invalidateSidebarProjectHistory(id)
 			}
 		}
 	}
 	d.preferences.Update(func(p *app.Preferences) {
-		if kind == "worktree" {
-			p.SidebarCollapsedWorktrees = maps.Clone(disclosure)
-		} else {
-			p.SidebarCollapsedProjects = maps.Clone(disclosure)
-		}
+		p.SidebarCollapsedProjects = maps.Clone(disclosure)
 	})
 }
 
@@ -84,17 +77,12 @@ func (d *desktop) toggleSidebarDisclosure(kind, id string) {
 func (d *desktop) sidebarDrop(ctx *n.Context, bounds, header n.Element, target c.SidebarTarget, region string) {
 	var dragged, dropped sidebarDrag
 	var over, drop bool
-	switch {
-	case region == "pins":
+	if region == "pins" {
 		dragged, over = n.DragOver[sidebarDrag](bounds)
 		dropped, drop = n.Drop[sidebarDrag](bounds)
-	case target.Kind == "project":
+	} else {
 		a, o := n.DragOver[sidebarProjectDrag](bounds)
 		b, p := n.Drop[sidebarProjectDrag](bounds)
-		dragged, over, dropped, drop = sidebarDrag(a), o, sidebarDrag(b), p
-	default:
-		a, o := n.DragOver[sidebarWorktreeDrag](bounds)
-		b, p := n.Drop[sidebarWorktreeDrag](bounds)
 		dragged, over, dropped, drop = sidebarDrag(a), o, sidebarDrag(b), p
 	}
 	if !over && !drop {
@@ -115,7 +103,7 @@ func (d *desktop) sidebarDrop(ctx *n.Context, bounds, header n.Element, target c
 	}
 	head := header.Bounds()
 	after := y >= head.Y+head.H/2
-	list := app.SidebarSiblings(d.data.Projects, *d.sidebarState, target, region)
+	list := app.SidebarSiblings(d.data.Projects, *d.sidebarState, region)
 	before, moved := sidebarDropAnchor(list, dragged.target, target, after)
 	if !moved {
 		return
@@ -219,15 +207,11 @@ type sidebarDrag struct {
 }
 
 type sidebarProjectDrag sidebarDrag
-type sidebarWorktreeDrag sidebarDrag
 
 func sidebarDragPayload(target c.SidebarTarget, region string) any {
 	value := sidebarDrag{target, region}
 	if region == "pins" {
 		return value
 	}
-	if target.Kind == "project" {
-		return sidebarProjectDrag(value)
-	}
-	return sidebarWorktreeDrag(value)
+	return sidebarProjectDrag(value)
 }

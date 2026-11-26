@@ -57,57 +57,63 @@ func (service *ChatService) MoveEmptyTab(input c.ChatEmptyTabMoveInput) (*c.Chat
 		if err != nil {
 			return nil, err
 		}
-		var owned *c.ChatTab
-		for _, tab := range source.Tabs {
-			if chat, ok := tab.(*c.ChatTab); ok && chat.ID == input.TabID && chat.ThreadID == thread.ID && chat.WorktreeID == thread.WorktreeID && chat.Status == "ready" {
-				copy := *chat
-				owned = &copy
+		// Without a Tab, the Chat must be the source Worktree's new-chat page;
+		// it moves as the target's page so its draft follows the choice.
+		landing := input.TabID == ""
+		if landing {
+			id, err := service.storage.LandingChat(thread.WorktreeID)
+			if err != nil {
+				return nil, err
+			}
+			if id != thread.ID {
+				return nil, sshPromptError("CHAT_TAB_NOT_FOUND", "The Chat Tab is unavailable.")
 			}
 		}
-		if owned == nil {
-			return nil, sshPromptError("CHAT_TAB_NOT_FOUND", "The Chat Tab is unavailable.")
-		}
-		if !slices.ContainsFunc(target.TabGroups, func(group c.WorktreeTabGroup) bool { return group.ID == input.TargetGroupID }) || slices.ContainsFunc(target.Tabs, func(tab c.WorktreeTab) bool { return tab.TabIdentity().ID == input.TabID }) {
-			return nil, errors.New("invalid target Tab Group")
-		}
-		sourceWasPreview := slices.ContainsFunc(source.TabGroups, func(group c.WorktreeTabGroup) bool {
-			return group.PreviewTabID != nil && *group.PreviewTabID == input.TabID
-		})
-		// Paste tabs edit the Chat-owned draft and can be reopened from its cards.
-		for _, tab := range source.Tabs {
-			if paste, ok := tab.(*c.PastedTextTab); ok && paste.ThreadID == thread.ID {
-				source, err = core.RemoveWorktreeTabFromSession(source, paste.ID)
-				if err != nil {
-					return nil, err
-				}
-			}
-		}
-		source, err = core.RemoveWorktreeTabFromSession(source, input.TabID)
-		if err != nil {
-			return nil, err
-		}
-		owned.WorktreeID = input.TargetWorktreeID
 		var replaced *string
-		if sourceWasPreview {
-			index := slices.IndexFunc(target.TabGroups, func(group c.WorktreeTabGroup) bool { return group.ID == input.TargetGroupID })
-			replaced = target.TabGroups[index].PreviewTabID
-			if replaced != nil && slices.ContainsFunc(target.Tabs, func(tab c.WorktreeTab) bool {
-				file, ok := tab.(*c.FileTab)
-				return ok && file.ID == *replaced
-			}) {
-				// The editor may still have a draft that has not reached Runtime.
-				target, err = core.PinWorktreeTab(target, *replaced)
-				if err != nil {
-					return nil, err
-				}
-				replaced = nil
+		var moved *c.WorktreeSession
+		if !landing {
+			// An unsent Chat's view moves with it. Files it opened beside the
+			// Chat stay with the source Worktree; its Terminals run there, so
+			// they end with the old view.
+			view, err := service.sessions.viewForThreadLocked(thread.WorktreeID, thread.ID)
+			if err != nil {
+				return nil, err
 			}
-			target, err = core.InsertWorktreePreviewTab(target, owned, input.TargetGroupID)
-		} else {
-			target, err = core.InsertWorktreeTab(target, owned, input.TargetGroupID)
-		}
-		if err != nil {
-			return nil, err
+			var owned *c.ChatTab
+			if view != nil {
+				for _, tab := range view.Tabs {
+					if chat, ok := tab.(*c.ChatTab); ok && chat.ID == input.TabID && chat.ThreadID == thread.ID && chat.WorktreeID == thread.WorktreeID && chat.Status == "ready" {
+						copy := *chat
+						owned = &copy
+					}
+				}
+			}
+			if owned == nil {
+				return nil, sshPromptError("CHAT_TAB_NOT_FOUND", "The Chat Tab is unavailable.")
+			}
+			all, err := service.sessions.aggregateLocked(input.TargetWorktreeID)
+			if err != nil {
+				return nil, err
+			}
+			if slices.ContainsFunc(all.Tabs, func(tab c.WorktreeTab) bool { return tab.TabIdentity().ID == input.TabID }) {
+				return nil, errors.New("invalid target Tab")
+			}
+			owned.WorktreeID = input.TargetWorktreeID
+			if moved, err = service.sessions.newViewLocked(input.TargetWorktreeID, view.ViewID); err != nil {
+				return nil, err
+			}
+			moved.Sidebar.Width, moved.Sidebar.Visible = view.Sidebar.Width, false
+			moved.Sidebar.SourceControl.ViewMode = view.Sidebar.SourceControl.ViewMode
+			moved.Sidebar.SourceControl.HistoryViewMode = view.Sidebar.SourceControl.HistoryViewMode
+			moved.Sidebar.SourceControl.SectionHeights = view.Sidebar.SourceControl.SectionHeights
+			if moved, err = insertChatTabFirst(moved, owned); err != nil {
+				return nil, err
+			}
+			service.sessions.forgetViewsLocked([]string{view.ViewID}, true)
+			if source, err = service.sessions.getWorktreeLocked(thread.WorktreeID); err != nil {
+				return nil, err
+			}
+			target = moved
 		}
 		thread.WorktreeID = input.TargetWorktreeID
 		thread.UpdatedAt = chatNow()
@@ -123,6 +129,16 @@ func (service *ChatService) MoveEmptyTab(input c.ChatEmptyTabMoveInput) (*c.Chat
 			if _, err = service.storage.writeChatThreadLocked(&thread, "thread.worktree-moved"); err != nil {
 				return err
 			}
+			if landing {
+				// The target's previous unsent page is no longer reserved and is
+				// pruned like any closed empty Chat.
+				if _, err = service.storage.conn.ExecContext(context.Background(), `DELETE FROM chat_landing WHERE thread_id=?`, thread.ID); err != nil {
+					return err
+				}
+				if _, err = service.storage.conn.ExecContext(context.Background(), `INSERT INTO chat_landing(worktree_id,thread_id) VALUES(?,?) ON CONFLICT(worktree_id) DO UPDATE SET thread_id=excluded.thread_id`, thread.WorktreeID, thread.ID); err != nil {
+					return err
+				}
+			}
 			for _, session := range []*c.WorktreeSession{source, target} {
 				if err := service.storage.writeWorktreeSessionLocked(context.Background(), session, session.UpdatedAt); err != nil {
 					return err
@@ -136,6 +152,11 @@ func (service *ChatService) MoveEmptyTab(input c.ChatEmptyTabMoveInput) (*c.Chat
 		}
 		for _, session := range []*c.WorktreeSession{source, target} {
 			service.sessions.commitPersistedLocked(session)
+		}
+		if moved != nil {
+			if target, err = service.sessions.activateLocked(moved); err != nil {
+				return nil, err
+			}
 		}
 		return &c.ChatEmptyTabMoveResult{SourceWorktreeSession: source, TargetWorktreeSession: target, ReplacedTargetTabID: replaced}, nil
 	}()

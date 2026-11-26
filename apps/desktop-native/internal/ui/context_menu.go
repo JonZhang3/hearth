@@ -223,6 +223,12 @@ func (t *Theme) ContextMenu(c *n.Context, s *ContextMenuState, trigger n.Element
 	return t.contextMenu(c, s, trigger, func(bool) []ContextMenuAction { return actions }, true, nil)
 }
 
+// ContextMenuDynamic is ContextMenu with commands built only while the popup
+// is open, for a menu whose entries cost something to prepare.
+func (t *Theme) ContextMenuDynamic(c *n.Context, s *ContextMenuState, trigger n.Element, actions func(opening bool) []ContextMenuAction) string {
+	return t.contextMenu(c, s, trigger, actions, true, nil)
+}
+
 // SecondaryContextMenu opens only for secondary-click or keyboard context actions.
 // Primary activation stays owned by the file or directory row.
 func (t *Theme) SecondaryContextMenu(c *n.Context, s *ContextMenuState, trigger n.Element, actions []ContextMenuAction) string {

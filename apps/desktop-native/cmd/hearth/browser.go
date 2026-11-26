@@ -120,7 +120,7 @@ func (d *desktop) createBrowser() {
 }
 
 func (d *desktop) createBrowserAt(address string) {
-	if !d.browser.available || d.data == nil || d.data.Session == nil || d.worktreeUnavailable(d.data.Session.WorktreeID) || !validBrowserURL(address) {
+	if !d.browser.available || d.data == nil || d.data.Session == nil || d.worktreeBusy(d.data.Session.WorktreeID) || !validBrowserURL(address) {
 		return
 	}
 	session := d.data.Session

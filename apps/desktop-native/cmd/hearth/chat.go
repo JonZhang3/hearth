@@ -21,26 +21,39 @@ import (
 )
 
 type chatWorktreeState struct {
-	contextPicker                            *chatContextPicker
-	agentPanes                               map[string]*agentPane
-	selectionSequence, lastSelectionSequence uint64
-	providerSelectionSequence                map[string]uint64
-	pendingConfigurations                    int
-	createAfterConfiguration                 []func()
+	// frameWidth and composerHeight are the Chat area's last measured width
+	// and Composer height; a newly presented Chat lays out with them before
+	// its own frame is measured.
+	frameWidth, composerHeight float32
+	// unbound configures the Composer shown before any Project exists;
+	// unboundDefault is the default Chat model from Settings it starts with.
+	unbound                                         *chatView
+	unboundDefault                                  *c.ModelSelection
+	unboundDefaultsRequested, unboundDefaultsLoaded bool
+	contextPicker                                   *chatContextPicker
+	agentPanes                                      map[string]*agentPane
+	selectionSequence, lastSelectionSequence        uint64
+	providerSelectionSequence                       map[string]uint64
+	pendingConfigurations                           int
+	createAfterConfiguration                        []func()
 
 	catalog         []c.ChatConfigurationProvider
 	catalogLoading  bool
+	catalogLoaded   bool // a catalog has arrived at least once
 	catalogFailure  error
 	parser          md.Parser
 	websites        map[string]*chatWebsiteResource
 	externalFolders map[string][]string
 	linkDirectories map[[2]string]*chatDirectoryInfo
 	views           map[string]*chatView
-	stop            func()
-	closing         bool
-	createMenu      u.ContextMenuState
-	close           *chatCloseState
-	closeQueue      []*chatCloseState
+	// landing holds each Worktree's new-chat page; landingShown records the
+	// active Tab the page was opened over, so activating any Tab dismisses it.
+	landing      map[string]*chatLanding
+	landingShown map[string]string
+	stop         func()
+	closing      bool
+	close        *chatCloseState
+	closeQueue   []*chatCloseState
 }
 type chatCloseState struct {
 	open, busy, unavailable bool
@@ -49,6 +62,12 @@ type chatCloseState struct {
 	failure                 error
 }
 type chatView struct {
+	// unbound marks the Composer shown before any Project exists: it has no
+	// Thread, and its configuration chooses what a new Chat starts with.
+	unbound bool
+	// context is rebuilt by each Chat build for the Composer's Project and
+	// Worktree pickers.
+	context                    chatComposerContext
 	projection                 chatTimelineProjection
 	turnChanges                map[string]*chatTurnChangesState
 	agentsList                 n.ListState
@@ -108,7 +127,6 @@ type chatView struct {
 	stopping                    bool
 	queueBusy                   bool
 	focusComposer               bool
-	consumingBrowserReference   bool
 	composing                   bool
 	expanded                    map[string]bool
 	interactionBusy             bool
@@ -259,7 +277,7 @@ func (d *desktop) acceptChat(view *chatView, snapshot *c.ChatThreadSnapshot) {
 	}
 	view.settleSendTimeline(snapshot)
 	view.worktreeID = snapshot.Thread.WorktreeID
-	if snapshot.Execution == c.ChatExecutionHostHistory {
+	if snapshot.Execution.TranscriptOnly() {
 		return
 	}
 	if edit := &view.messageEdit; !edit.saving && !edit.busy && edit.saveError == nil && !bytes.Equal(edit.base, snapshot.Thread.EditDraft) {
@@ -405,14 +423,14 @@ func (d *desktop) reloadChat(id string, view *chatView) {
 	view.reloadTimer = timer
 }
 
+// createChat shows the presented Worktree's new-chat page. Its Chat gets a
+// Tab, and a Sidebar row, only once its first message is sent.
 func (d *desktop) createChat() {
-	d.createChatInGroup("")
+	d.showChatLanding()
 }
 
-func (d *desktop) createChatInGroup(group string) { d.createChatInGroupWithResult(group, nil) }
-
 func (d *desktop) createChatInGroupWithResult(group string, created func(*c.ChatTabCreateResult, error)) {
-	if d.data.Session == nil || d.worktreeUnavailable(d.data.Session.WorktreeID) {
+	if d.data.Session == nil || d.worktreeBusy(d.data.Session.WorktreeID) {
 		return
 	}
 	session := d.data.Session
@@ -496,13 +514,18 @@ func canMoveEmptyChat(view *chatView) bool {
 }
 
 func (d *desktop) chatMoveBusy(view *chatView) bool {
-	return d.sidebarNavigating || d.worktreeUnavailable(view.worktreeID) || d.worktreeWritePending(view.worktreeID) || d.explorer.autoSave.busy || view.saving || view.sending || view.composing ||
+	return d.sidebarNavigating || d.worktreeBusy(view.worktreeID) || d.worktreeWritePending(view.worktreeID) || d.explorer.autoSave.busy || view.saving || view.sending || view.composing ||
 		view.movingWorktree || view.queueBusy || view.configuration.busy || view.composerMenu.importing
 }
 
-func (d *desktop) moveEmptyChat(tab *c.ChatTab, view *chatView, id string) {
-	if id == tab.WorktreeID || d.chatMoveBusy(view) || d.worktreeUnavailable(id) || d.worktreeWritePending(id) || !canMoveEmptyChat(view) ||
+// moveEmptyChat moves an unsent Chat to another Worktree; done, when set,
+// learns whether the move committed.
+func (d *desktop) moveEmptyChat(tab *c.ChatTab, view *chatView, id string, done func(bool)) {
+	if id == tab.WorktreeID || d.chatMoveBusy(view) || d.worktreeBusy(id) || d.worktreeWritePending(id) || !canMoveEmptyChat(view) ||
 		view.snapshot.Thread.WorktreeID != tab.WorktreeID || view.presentedDraft().worktreeBound {
+		if done != nil {
+			done(false)
+		}
 		return
 	}
 	if view.saveTimer != nil {
@@ -510,6 +533,7 @@ func (d *desktop) moveEmptyChat(tab *c.ChatTab, view *chatView, id string) {
 		view.saveTimer = nil
 	}
 	view.composerMenu.close()
+	landing := d.isChatLanding(tab)
 	d.movingChatWorktrees = map[string]bool{tab.WorktreeID: true, id: true}
 	current := d.beginWorktreeNavigation()
 	view.movingWorktree = true
@@ -522,7 +546,11 @@ func (d *desktop) moveEmptyChat(tab *c.ChatTab, view *chatView, id string) {
 		if err == nil {
 			target, err = d.client.GetWorktreeSession(ctx, id)
 			if err == nil {
-				result, err = d.client.MoveEmptyChat(ctx, c.ChatEmptyTabMoveInput{ThreadID: tab.ThreadID, TabID: tab.ID, TargetWorktreeID: id, TargetGroupID: target.FocusedGroupID})
+				input := c.ChatEmptyTabMoveInput{ThreadID: tab.ThreadID, TabID: tab.ID, TargetWorktreeID: id, TargetGroupID: target.FocusedGroupID}
+				if landing {
+					input.TabID = ""
+				}
+				result, err = d.client.MoveEmptyChat(ctx, input)
 			}
 		}
 		if err == nil {
@@ -533,10 +561,16 @@ func (d *desktop) moveEmptyChat(tab *c.ChatTab, view *chatView, id string) {
 			view.movingWorktree = false
 			d.finishChatMoveNavigation(current, target, result, data)
 			view.focusComposer = true
+			if done != nil {
+				defer done(result != nil)
+			}
 			if result == nil {
 				d.showChatError(err)
 			} else {
 				d.acceptChat(view, result.Snapshot)
+				if landing {
+					d.moveChatLanding(tab.WorktreeID, id)
+				}
 				if err != nil && current() {
 					d.reportWorktreeError(err, "userErrors.project")
 				}
@@ -559,9 +593,10 @@ func (d *desktop) finishChatMoveNavigation(current func() bool, previousTarget *
 }
 
 func (d *desktop) activateChatTab(id string) {
-	if d.data.Session == nil || d.worktreeUnavailable(d.data.Session.WorktreeID) {
+	if d.data.Session == nil || d.worktreeBusy(d.data.Session.WorktreeID) {
 		return
 	}
+	d.dismissChatLanding(d.data.Session.WorktreeID)
 	previous := d.data.Session.ActiveTabID
 	if d.preferences != nil && d.preferences.Current.AutoSaveMode == "on-focus-change" && previous != nil && *previous != id {
 		if view := d.explorer.files[*previous]; view != nil {
@@ -616,7 +651,7 @@ func (d *desktop) mergeCurrentFileDrafts(next *c.WorktreeSession) {
 	}
 }
 func (d *desktop) closeChatTab(id string) {
-	if d.data.Session == nil || d.worktreeUnavailable(d.data.Session.WorktreeID) {
+	if d.data.Session == nil || d.worktreeBusy(d.data.Session.WorktreeID) {
 		return
 	}
 	d.mergeCurrentFileDrafts(d.data.Session)
@@ -627,11 +662,17 @@ func (d *desktop) closeChatTab(id string) {
 				return
 			}
 			if _, ok := tab.(*c.TerminalTab); ok {
+				// A command keeps running when its output leaves a view;
+				// it stops from the commands menu.
+				if c.IsScriptRunTab(id) {
+					d.removeWorktreeTab(d.data.Session.WorktreeID, id)
+					return
+				}
 				d.closeTerminalTab(d.data.Session.WorktreeID, id, false)
 				return
 			}
-			if chat, ok := tab.(*c.ChatTab); ok {
-				d.inspectChatClose(chat)
+			if _, ok := tab.(*c.ChatTab); ok {
+				// The Chat is what its view presents; it cannot close there.
 				return
 			}
 			if browser, ok := tab.(*c.BrowserTab); ok {
@@ -680,7 +721,7 @@ func (d *desktop) chatCloseConfirmationPending(id string) bool {
 
 func (d *desktop) inspectChatClose(tab *c.ChatTab) {
 	target := worktreeTabTarget{tab.WorktreeID, tab.ID}
-	if _, closing := d.closingChats[target]; closing || d.worktreeUnavailable(tab.WorktreeID) || d.chatCloseConfirmationPending(tab.ID) ||
+	if _, closing := d.closingChats[target]; closing || d.worktreeBusy(tab.WorktreeID) || d.chatCloseConfirmationPending(tab.ID) ||
 		d.sidebarChatActions.changing["chat:"+tab.ThreadID] || d.sidebarChatActions.pending["chat:"+tab.ThreadID] != nil {
 		return
 	}
@@ -703,7 +744,7 @@ func (d *desktop) inspectChatClose(tab *c.ChatTab) {
 // beginChatClose closes a Chat tab, asking first when its task is running.
 func (d *desktop) beginChatClose(tab *c.ChatTab) {
 	target := worktreeTabTarget{tab.WorktreeID, tab.ID}
-	if _, closing := d.closingChats[target]; closing || d.worktreeUnavailable(tab.WorktreeID) || d.chatCloseConfirmationPending(tab.ID) {
+	if _, closing := d.closingChats[target]; closing || d.worktreeBusy(tab.WorktreeID) || d.chatCloseConfirmationPending(tab.ID) {
 		return
 	}
 	optimistic := false
@@ -783,7 +824,7 @@ func inspectWorktreeChatClose(ctx context.Context, session *c.WorktreeSession, t
 			continue
 		}
 		snapshot, err := read(ctx, tab.WorktreeID, tab.ThreadID)
-		if err == nil && snapshot.Thread.Status == "running" && snapshot.Execution != c.ChatExecutionHostHistory {
+		if err == nil && snapshot.Thread.Status == "running" && !snapshot.Execution.TranscriptOnly() {
 			return nil, &chatCloseState{open: true, tab: tab}, nil
 		}
 		if err != nil {
@@ -809,7 +850,6 @@ func (d *desktop) removeWorktreeTab(worktree, id string) {
 }
 
 func (d *desktop) chatDialogs(ctx *n.Context) {
-	d.theme.ContextMenuExit(ctx, &d.chat.createMenu)
 	s := d.chat.close
 	for !d.settings.open && (s == nil || !s.open && !s.busy) && len(d.chat.closeQueue) != 0 {
 		next := d.chat.closeQueue[0]
@@ -982,6 +1022,9 @@ func (d *desktop) sendChat(view *chatView) {
 				view.sendAnchor = ""
 			}
 			view.draft.FinishSubmission(generation, thread, accepted)
+			if accepted {
+				d.promoteChatLanding(threadID)
+			}
 			if !accepted {
 				view.beforeSend, view.pendingSendID = nil, ""
 			}
@@ -1090,11 +1133,21 @@ func (d *desktop) chatContent(ctx *n.Context, tab *c.ChatTab) {
 	if d.elementShortcut(frame, shortcuts.ChatArchive) && !ctx.ShortcutRepeated() {
 		// Archive only a ready Chat that navigation reports as archivable.
 		if summary, ok := d.sidebarChats.active["chat:"+tab.ThreadID]; ok && tab.Status == "ready" && summary.CanArchive != nil && *summary.CanArchive {
-			d.runSidebarChatAction(summary, "archive", "", n.Rect{}, ctx.Preferences().ReduceMotion)
+			reduced := ctx.Preferences().ReduceMotion
+			d.endingChatTerminals(summary.WorktreeID, summary.ThreadID, func() { d.runSidebarChatAction(summary, "archive", "", n.Rect{}, reduced) })
 		}
 	}
-	wide := frame.LayoutBounds().W >= 800
-	if wide != view.detailsWide {
+	// A Chat's frame mounts anew when it is presented, with no width on its
+	// first frame. That is not a narrow window: until it is measured, use the
+	// width the Chat area last had, so the details card keeps its place.
+	width := frame.LayoutBounds().W
+	if width > 0 {
+		d.chat.frameWidth = width
+	} else {
+		width = d.chat.frameWidth
+	}
+	wide := width >= 800
+	if width > 0 && wide != view.detailsWide {
 		view.detailsWide = wide
 		view.detailsOpen = false
 		ctx.AnimationFrame()
@@ -1114,18 +1167,21 @@ func (d *desktop) chatContent(ctx *n.Context, tab *c.ChatTab) {
 		detailsPresence := d.chatDetailsPresence(ctx, frame, view, tab.WorktreeID)
 		// Keep the conversation track stable while the details card exits.
 		var detailsWidth float32
-		if detailsPresence > 0 || (view.detailsWide && !view.detailsHidden && !view.sessionAccessResolving() && d.projectForWorktree(tab.WorktreeID) != nil) {
+		if detailsPresence > 0 || (view.detailsWide && !view.detailsHidden && d.projectForWorktree(tab.WorktreeID) != nil) {
 			detailsWidth = chatDetailsCardWidth + chatDetailsInset
 		}
-		composerHeight := n.Local(frame, "composer-height", func() float32 { return 0 })
-		readOnly := view.snapshot.Execution == c.ChatExecutionHostHistory
+		// Like the width, a newly presented Chat starts from the Composer
+		// height last measured, so its transcript does not jump once measured.
+		composerHeight := n.Local(frame, "composer-height", func() float32 { return d.chat.composerHeight })
+		readOnly := view.snapshot.Execution.TranscriptOnly()
 		if view.sessionAccessResolving() || view.sessionAccessStale && view.sessionAccessInspectable() {
 			d.inspectChatSessionAccess(view)
 		}
 		// Another app may archive or delete the Provider session while this Chat
 		// is in the background; re-check whenever it becomes the focused tab.
 		active := mainWorktreeActiveTab(d.presentedWorktreeSession())
-		focused := active != nil && *active == tab.ID
+		landing := d.isChatLanding(tab)
+		focused := landing || active != nil && *active == tab.ID
 		if focused && !view.sessionAccessActive {
 			d.refreshChatSessionAccess(view)
 		}
@@ -1139,32 +1195,52 @@ func (d *desktop) chatContent(ctx *n.Context, tab *c.ChatTab) {
 			d.chatDetailsInline(ctx, view, tab.WorktreeID, detailsPresence)
 			return
 		}
+		// The Composer's Project and Worktree pickers change where an unsent
+		// Chat runs; once it has a message they only show it.
+		view.context = chatComposerContext{}
+		if landing || canMoveEmptyChat(view) {
+			// The page moves with its draft; Runtime releases the target's own.
+			// An unsent Chat's view moves too, ending its Terminals, which run
+			// in the Worktree it leaves.
+			view.context.choose = func(id string) {
+				if landing {
+					d.moveEmptyChat(tab, view, id, nil)
+					return
+				}
+				d.endingChatTerminals(tab.WorktreeID, tab.ThreadID, func() { d.moveEmptyChat(tab, view, id, nil) })
+			}
+			if view.presentedDraft().worktreeBound {
+				view.context.reason = d.tr.ChatWorktreeMoveBlocked()
+			}
+		} else {
+			view.context.reason = d.tr.ChatContextLocked()
+		}
 		if !readOnly && view.sessionAccess != "occupied" && view.emptyTimeline() {
 			n.Column(ctx).Absolute().Top(0).Left(0).Right(detailsWidth).Bottom(*composerHeight).
 				MinHeight(0).Center().Gap(24).Children(func() {
 				d.logo.Render(ctx, 72)
-				var selectWorktree func(string)
-				var reason string
-				if canMoveEmptyChat(view) {
-					selectWorktree = func(id string) { d.moveEmptyChat(tab, view, id) }
-					if view.presentedDraft().worktreeBound {
-						reason = d.tr.ChatWorktreeMoveBlocked()
-					}
-				}
-				d.worktreeTitlePicker(ctx, &view.worktreeTitle, selectWorktree, reason != "" || d.chatMoveBusy(view), reason)
+				d.worktreeTitlePicker(ctx, &view.worktreeTitle, nil, false, "")
 			})
 		} else {
 			d.chatTimeline(ctx, view, detailsWidth, *composerHeight)
 		}
 		background := t.Tokens.Color("background")
+		// A narrow lane gives the Composer its side margins back.
+		gutter := float32(20)
+		if laneWidth := frame.LayoutBounds().W - detailsWidth; laneWidth > 0 && laneWidth < 560 {
+			gutter = 12
+		}
 		lane := n.Column(ctx).Key("composer-lane").Absolute().Left(0).Right(detailsWidth).Bottom(0).
-			Padding(40, 20, 16, 20).AlignItems(n.Center).PassThrough().
+			Padding(40, gutter, 8, gutter).AlignItems(n.Center).PassThrough().
 			LinearGradient(n.LinearGradient{Angle: 180, Stops: []n.GradientStop{
 				{At: 0, Color: background.Alpha(0)}, {At: .35, Color: background.Alpha(.95)}, {At: 1, Color: background},
 			}})
 		lane.Draw(func(_ *n.Painter, bounds n.Rect) {
 			// Reserve the laid-out overlay height inside the scroll content,
 			// including when an approval, banner or draft changes that height.
+			if bounds.H > 0 {
+				d.chat.composerHeight = bounds.H
+			}
 			if *composerHeight != bounds.H {
 				*composerHeight = bounds.H
 				d.window.Invalidate()
@@ -1181,6 +1257,10 @@ func (d *desktop) chatContent(ctx *n.Context, tab *c.ChatTab) {
 						d.window.Invalidate()
 					}
 				}
+				if view.snapshot.Execution == c.ChatExecutionWorktreeRemoved {
+					d.chatNoticeCard(ctx.Key("worktree-removed-notice"), "FolderRemoveIcon", tr.ChatWorktreeRemovedTitle(), tr.ChatWorktreeRemovedDescription(), false, nil)
+					return
+				}
 				if readOnly {
 					n.Text(ctx, tr.ChatAgentsReadOnly()).TextColor(t.Tokens.Color("muted-foreground")).Role(n.RoleStatus)
 					return
@@ -1192,8 +1272,7 @@ func (d *desktop) chatContent(ctx *n.Context, tab *c.ChatTab) {
 				if view.sessionAccess == "account_missing" {
 					d.chatMissingAccountNotice(ctx.Key("session-access"), view)
 				}
-				active := mainWorktreeActiveTab(d.presentedWorktreeSession())
-				d.chatComposerSurface(ctx.Key("chat-composer"), view, active != nil && *active == tab.ID && view.sessionAccess != "account_missing")
+				d.chatComposerSurface(ctx.Key("chat-composer"), view, focused && view.sessionAccess != "account_missing")
 			})
 		})
 		d.chatDetailsInline(ctx, view, tab.WorktreeID, detailsPresence)

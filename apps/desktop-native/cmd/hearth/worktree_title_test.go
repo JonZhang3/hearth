@@ -11,7 +11,7 @@ import (
 	n "github.com/egoist/mygo/ui"
 )
 
-func TestWorktreeTitleKeyboardCommitsOnlyAvailableWorktree(t *testing.T) {
+func TestChatTitleProjectChoiceUsesPreferredAvailableWorktree(t *testing.T) {
 	for _, reduceMotion := range []bool{false, true} {
 		name := "animated"
 		if reduceMotion {
@@ -46,22 +46,10 @@ func testWorktreeTitleSelection(t *testing.T, reduceMotion bool) {
 		d.theme.Apply(ctx)
 		d.worktreeTitleSelecting(ctx, func(id string) { selected = id })
 	}, 760, 480, n.TesterOptions{Preferences: n.Preferences{ReduceMotion: reduceMotion}})
-	chooseNextProject := func() {
-		t.Helper()
-		if err := view.Click(d.tr.ChatChooseProject()); err != nil {
-			t.Fatal(err)
-		}
-		view.Key(0, n.KeyDown)
-		view.Key(0, n.KeyEnter)
-		for range 20 {
-			view.Advance(16 * time.Millisecond)
-		}
-		if selected != "" || !d.title.worktreeOpen || d.title.pendingProject != "next" {
-			t.Fatal("choosing the project did not wait for Worktree confirmation")
-		}
-	}
 	view.Frame()
-	chooseNextProject()
+	if err := view.Click(d.tr.ChatChooseProject()); err != nil {
+		t.Fatal(err)
+	}
 	view.Key(0, n.KeyEscape)
 	for range 20 {
 		view.Advance(16 * time.Millisecond)
@@ -69,28 +57,19 @@ func testWorktreeTitleSelection(t *testing.T, reduceMotion bool) {
 	if selected != "" {
 		t.Fatal("cancel changed Worktree ownership")
 	}
-	if !view.Focused(d.tr.ChatChooseWorktree()) {
-		t.Fatal("cancel did not return focus to the Worktree trigger")
+	if err := view.Click(d.tr.ChatChooseProject()); err != nil {
+		t.Fatal(err)
 	}
-	chooseNextProject()
-	first, ok := view.AccessByRole(n.RoleOption, "First")
-	if !ok {
-		t.Fatal("first available Worktree is missing")
-	}
-	second, ok := view.AccessByRole(n.RoleOption, "Second")
-	if !ok || second.Description != "SSH · "+d.tr.SshStatusDisconnected() {
-		t.Fatal("SSH status was missing from the Worktree option")
-	}
-	view.Move(first.Bounds.X+first.Bounds.W/2, first.Bounds.Y+first.Bounds.H/2)
 	view.Key(0, n.KeyDown)
-	if !view.Focused("Second") {
-		t.Fatal("pointer hover prevented keyboard navigation")
-	}
 	view.Key(0, n.KeyEnter)
-	if selected != "second" {
-		t.Fatalf("activated %q instead of the second available Worktree", selected)
+	for range 20 {
+		view.Advance(16 * time.Millisecond)
 	}
-	if !view.Focused(d.tr.ChatChooseWorktree()) {
-		t.Fatal("selection did not return focus to the Worktree trigger")
+	// The unavailable checkout is skipped and this computer wins over SSH.
+	if selected != "first" {
+		t.Fatalf("choosing the Project selected %q, want its preferred available Worktree", selected)
+	}
+	if !view.Focused(d.tr.ChatChooseProject()) {
+		t.Fatal("selection did not return focus to the Project trigger")
 	}
 }

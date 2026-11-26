@@ -5,6 +5,9 @@ import "encoding/json"
 // ChatThread retains the original persisted conversation, including independent
 // draft revisions and Provider-native history boundaries. Opaque structured
 // documents remain lossless until their owning feature interprets them.
+// DefaultChatTitle is a Chat's title until it has one of its own.
+const DefaultChatTitle = "New Chat"
+
 type ChatThread struct {
 	ID                          string                   `json:"id"`
 	WorktreeID                  string                   `json:"worktreeId"`
@@ -163,7 +166,15 @@ const (
 	ChatExecutionHostHistory ChatExecution = "host-history"
 	// ChatExecutionHostRun is a Chat its SSH host runs on the desktop's behalf.
 	ChatExecutionHostRun ChatExecution = "host-run"
+	// ChatExecutionWorktreeRemoved is a read-only transcript whose Worktree
+	// has been removed; the Chat outlives its checkout.
+	ChatExecutionWorktreeRemoved ChatExecution = "worktree-removed"
 )
+
+// TranscriptOnly reports whether the desktop may only read the Chat.
+func (e ChatExecution) TranscriptOnly() bool {
+	return e == ChatExecutionHostHistory || e == ChatExecutionWorktreeRemoved
+}
 
 type ChatPage struct {
 	BeforeCursor             *string `json:"beforeCursor"`
@@ -184,6 +195,9 @@ type ChatTabCreateInput struct {
 	TabID                 string          `json:"tabId"`
 	TargetGroupID         string          `json:"targetGroupId"`
 	OpenMode              string          `json:"openMode"`
+	// Landing asks for the Worktree's new-chat page: an empty Chat with no Tab,
+	// reused until its first message. Tab, group and open mode are ignored.
+	Landing bool `json:"landing,omitempty"`
 }
 type ChatTabCreateResult struct {
 	WorktreeSession *WorktreeSession    `json:"worktreeSession"`

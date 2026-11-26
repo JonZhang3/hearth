@@ -451,7 +451,7 @@ func (d *desktop) loadArchivedChats() {
 func (d *desktop) restoreArchivedChat(item c.ArchivedChat) {
 	s := &d.archived
 	rows := []c.ArchivedChat{item}
-	if d.worktreeUnavailable(item.Thread.WorktreeID) || !s.beginMutation(rows) {
+	if d.worktreeBusy(item.Thread.WorktreeID) || !s.beginMutation(rows) {
 		return
 	}
 	release := d.authorizeArchive(rows)

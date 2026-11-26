@@ -30,28 +30,26 @@ type nativeProviderHistoryDialog struct {
 	listRequest, previewRequest          context.Context
 }
 
-func (d *desktop) canBrowseProviderHistory(session *c.WorktreeSession) bool {
-	if session == nil || d.data == nil {
+// canBrowseWorktreeHistory reports a local Worktree, whose Provider sessions
+// live on this computer.
+func (d *desktop) canBrowseWorktreeHistory(id string) bool {
+	project, worktree := d.worktreeByID(id)
+	if worktree == nil {
 		return false
 	}
-	for _, project := range d.data.Projects {
-		for _, worktree := range project.Worktrees {
-			if worktree.ID == session.WorktreeID {
-				binding := worktreeBinding(project, worktree)
-				return binding == nil || binding.Host.Kind == "local"
-			}
-		}
-	}
-	return false
+	binding := worktreeBinding(*project, *worktree)
+	return binding == nil || binding.Host.Kind == "local"
 }
 
-func (d *desktop) openProviderHistory(group string) {
-	if d.data == nil || !d.canBrowseProviderHistory(d.data.Session) {
+// openProviderHistoryIn lists the Provider sessions that can resume in a
+// Worktree; an imported one opens there as its own Chat.
+func (d *desktop) openProviderHistoryIn(worktree, group string) {
+	if !d.canBrowseWorktreeHistory(worktree) || !d.worktreeAvailable(worktree) {
 		return
 	}
 	state := &d.providerHistoryDialog
 	state.open, state.loading, state.previewing = true, false, false
-	state.worktree, state.group = d.data.Session.WorktreeID, group
+	state.worktree, state.group = worktree, group
 	state.query, state.filter = "", "all"
 	state.focusSearch = true
 	d.loadChatCatalog()
@@ -166,7 +164,7 @@ func (d *desktop) loadProviderHistoryPreview(row c.ProviderHistorySession) {
 
 func (d *desktop) importSelectedProviderHistory(row c.ProviderHistorySession) {
 	state := &d.providerHistoryDialog
-	if state.importing || d.worktreeUnavailable(state.worktree) {
+	if state.importing || d.worktreeBusy(state.worktree) {
 		return
 	}
 	state.importing, state.importingKey, state.err = true, providerHistoryUIKey(row), nil
@@ -188,6 +186,11 @@ func (d *desktop) importSelectedProviderHistory(row c.ProviderHistorySession) {
 				d.chat.views[result.Snapshot.Thread.ID] = view
 			}
 			d.acceptChat(view, result.Snapshot)
+			// Resumed from a Project's menu, the Chat may belong to a
+			// Worktree that is not shown yet.
+			if current := d.presentedWorktreeSession(); current == nil || current.WorktreeID != input.WorktreeID {
+				d.selectWorktree(input.WorktreeID)
+			}
 		}
 	})
 }

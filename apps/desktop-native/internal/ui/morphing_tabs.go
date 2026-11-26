@@ -17,6 +17,7 @@ type MorphingTabsItem struct {
 	UnsavedDescription              string // Localized state shown in the close slot and announced on the tab.
 	Lightweight                     bool
 	KeepPreviousPanel               bool // Keep the outgoing surface under this item while it fades in.
+	NoTooltip                       bool // Never show the label as a tooltip, as for a long Chat title.
 	StyleTab, StyleIcon, StyleLabel func(native.Element)
 }
 
@@ -295,7 +296,7 @@ func (t *Theme) MorphingTabs(c *native.Context, v *MorphingTabsView, o MorphingT
 								if title == "" {
 									title, hidden = item.Label, !labelText.Truncated()
 								}
-								t.TooltipWithOptions(c, button, title, TooltipOptions{Hidden: hidden || reordering})
+								t.TooltipWithOptions(c, button, title, TooltipOptions{Hidden: hidden || reordering || item.NoTooltip})
 								if o.Callbacks.OnClose != nil && !item.Unclosable {
 									close := t.ButtonBase(c.Key("close"), false).Absolute().Right(6).Top(6).Size(24, 24).Radius(RadiusFull).Center().Label("Close " + item.Label).ZIndex(20)
 									fg, bg := t.Tokens.Color("muted-foreground"), native.Transparent

@@ -41,6 +41,7 @@ type settingsView struct {
 	shortcuts                          shortcutSettings
 	source                             sourceSettings
 	providers                          providerSettingsView
+	projects                           projectSettingsView
 	layoutEvidencePath, layoutEvidence string
 	layoutEvidenceFrames               int
 	open, returnFocus                  bool
@@ -224,6 +225,10 @@ func (d *desktop) settingsPage(ctx *n.Context) {
 			if strings.TrimSpace(state.query) == "" {
 				n.Scroll(ctx).FillWidth().Grow(1).Children(func() {
 					for _, group := range settingsNavigation {
+						// Projects precede the archive, which closes the list.
+						if group.destinations[0].id == "archived-chats" {
+							d.projectSettingsNavigation(ctx)
+						}
 						n.Column(ctx.Key(group.destinations[0].id)).FillWidth().Padding(6, 8).Children(func() {
 							t.SidebarGroupLabel(ctx, group.label(tr)).Height(24).FontSize(t.UIFontSize).FontWeight(400)
 							n.Column(ctx).FillWidth().Gap(4).Children(func() {
@@ -300,6 +305,14 @@ func (d *desktop) settingsPage(ctx *n.Context) {
 									contentWidth -= 264
 								}
 								d.providerSettingsPage(ctx, min(contentWidth, 768))
+								return
+							}
+							if id, ok := settingsProjectID(state.section); ok {
+								contentWidth := width - 2*padding
+								if width >= 768 {
+									contentWidth -= 264
+								}
+								d.projectSettingsPage(ctx, id, min(contentWidth, 768))
 								return
 							}
 							if state.section == "archived-chats" {
@@ -480,6 +493,11 @@ func settingsDestinationFor(section string) settingsDestination {
 }
 
 func (d *desktop) settingsSectionLabel(section string) string {
+	if id, ok := settingsProjectID(section); ok {
+		if p := d.settingsProject(id); p != nil {
+			return p.Project.Name
+		}
+	}
 	return settingsDestinationFor(section).label(d.tr)
 }
 
@@ -504,6 +522,9 @@ func (d *desktop) selectSettingsSection(section, reveal string) {
 		state.ssh.message = ""
 	}
 	state.section, state.query, state.reveal = section, "", reveal
+	if id, ok := settingsProjectID(section); ok {
+		d.enterProjectSettings(id)
+	}
 	if section == "skills" && strings.HasPrefix(reveal, "skill-") {
 		state.skills.query, state.skills.scope, state.skills.provider = "", "all", "all"
 	}

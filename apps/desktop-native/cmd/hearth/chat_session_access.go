@@ -39,7 +39,7 @@ func (view *chatView) recheckSessionAccessAfterTurn() {
 // inspected: a local, idle Chat outside the explicit writer-retry flow.
 func (view *chatView) sessionAccessInspectable() bool {
 	thread := view.snapshot.Thread
-	return view.snapshot.Execution != c.ChatExecutionHostHistory && thread.ComposerBlock != "active-writer" && thread.Status != "running"
+	return !view.snapshot.Execution.TranscriptOnly() && thread.ComposerBlock != "active-writer" && thread.Status != "running"
 }
 
 // sessionAccessResolving reports a Chat whose first Provider session check is
@@ -113,24 +113,36 @@ func (d *desktop) inspectChatSessionAccess(view *chatView) {
 }
 
 func (d *desktop) chatWriterNotice(ctx *n.Context, view *chatView) {
-	t, tr := d.theme, d.tr
+	tr := d.tr
+	d.chatNoticeCard(ctx, "SquareLock01Icon", tr.ChatResponseWriterTitle(), tr.ChatResponseWriterDescription(), view.sessionAccessPending, func() {
+		t := d.theme
+		opts := u.ButtonOptions{Label: tr.ChatResponseWriterRetry(), Variant: u.ButtonGhost, Size: "sm", Disabled: view.sessionAccessPending}
+		if view.sessionAccessPending {
+			opts.Children = func() { t.Spinner(ctx, tr.ChatResponseWriterRetry()) }
+		}
+		if t.Button(ctx, opts).Clicked() {
+			d.inspectChatSessionAccess(view)
+		}
+	})
+}
+
+// chatNoticeCard replaces the Composer with an explanation of why the Chat
+// cannot continue here. action, when set, renders behind a divider.
+func (d *desktop) chatNoticeCard(ctx *n.Context, icon, title, description string, busy bool, action func()) {
+	t := d.theme
 	n.Row(ctx).FillWidth().MinWidth(0).AlignItems(n.Center).Gap(16).Padding(16, 20).
-		Radius(u.Radius2XL).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("background")).Role(n.RoleStatus).Busy(view.sessionAccessPending).Children(func() {
-		n.Icon(ctx, icons.Get("SquareLock01Icon", false)).Size(20, 20).Shrink(0).TextColor(t.Tokens.Color("muted-foreground")).AccessHidden(true)
+		Radius(u.Radius2XL).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("background")).Role(n.RoleStatus).Busy(busy).Children(func() {
+		n.Icon(ctx, icons.Get(icon, false)).Size(20, 20).Shrink(0).TextColor(t.Tokens.Color("muted-foreground")).AccessHidden(true)
 		n.Column(ctx).Grow(1).MinWidth(0).Gap(4).Children(func() {
-			n.Text(ctx, tr.ChatResponseWriterTitle()).FontSize(t.UIFontSize).FontWeight(500).Wrap()
-			n.Text(ctx, tr.ChatResponseWriterDescription()).FontSize(t.UIFontSize).TextColor(t.Tokens.Color("muted-foreground")).Wrap()
+			n.Text(ctx, title).FontSize(t.UIFontSize).FontWeight(500).Wrap()
+			n.Text(ctx, description).FontSize(t.UIFontSize).TextColor(t.Tokens.Color("muted-foreground")).Wrap()
 		})
-		n.Row(ctx).Shrink(0).Gap(16).AlignItems(n.Center).Children(func() {
-			n.Box(ctx).Width(1).AlignSelf(n.Stretch).Background(t.Tokens.Color("edge")).AccessHidden(true)
-			opts := u.ButtonOptions{Label: tr.ChatResponseWriterRetry(), Variant: u.ButtonGhost, Size: "sm", Disabled: view.sessionAccessPending}
-			if view.sessionAccessPending {
-				opts.Children = func() { t.Spinner(ctx, tr.ChatResponseWriterRetry()) }
-			}
-			if t.Button(ctx, opts).Clicked() {
-				d.inspectChatSessionAccess(view)
-			}
-		})
+		if action != nil {
+			n.Row(ctx).Shrink(0).Gap(16).AlignItems(n.Center).Children(func() {
+				n.Box(ctx).Width(1).AlignSelf(n.Stretch).Background(t.Tokens.Color("edge")).AccessHidden(true)
+				action()
+			})
+		}
 	})
 }
 
@@ -222,7 +234,7 @@ func (d *desktop) chatProviderSessionNotice(ctx *n.Context, view *chatView) {
 // providerSessionGone reports a local Chat whose Provider session another
 // client archived or deleted.
 func (view *chatView) providerSessionGone() bool {
-	return view != nil && view.snapshot != nil && view.snapshot.Execution != c.ChatExecutionHostHistory &&
+	return view != nil && view.snapshot != nil && !view.snapshot.Execution.TranscriptOnly() &&
 		(view.sessionAccess == "archived" || view.sessionAccess == "missing")
 }
 
@@ -251,5 +263,6 @@ func (d *desktop) mirrorProviderSession(view *chatView, tab *c.ChatTab, reduced 
 	if view.sessionAccess == "archived" {
 		action = "archive"
 	}
-	d.runSidebarChatActionThen(d.providerSessionAgent(view, tab), action, "", n.Rect{}, reduced, done)
+	item := d.providerSessionAgent(view, tab)
+	d.endingChatTerminals(item.WorktreeID, item.ThreadID, func() { d.runSidebarChatActionThen(item, action, "", n.Rect{}, reduced, done) })
 }

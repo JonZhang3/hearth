@@ -101,9 +101,16 @@ func (d *desktop) scriptDiscoveryPanel(ctx *n.Context, s *scriptEditorState) {
 			}
 		})
 		_, height := ctx.Size()
-		n.Scroll(ctx).FillWidth().MinHeight(128).MaxHeight(height * .45).Children(func() {
+		// A refresh keeps the last results in place, dimmed, so the dialog
+		// keeps its height; placeholders appear only before the first results.
+		refreshing := scan.Loading && scan.Result != nil
+		list := n.Scroll(ctx).FillWidth().MinHeight(128).MaxHeight(height * .45)
+		if refreshing {
+			list.Opacity(.5).IgnoreInput(true)
+		}
+		list.Children(func() {
 			n.Column(ctx).FillWidth().Padding(0, 0, 8, 0).Children(func() {
-				if scan.Loading {
+				if scan.Loading && !refreshing {
 					n.Column(ctx).FillWidth().Gap(12).Padding(8).Children(func() {
 						for i := 0; i < 3; i++ {
 							t.Skeleton(ctx).Height(56).FillWidth()

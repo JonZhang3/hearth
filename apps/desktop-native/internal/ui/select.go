@@ -14,6 +14,9 @@ type SelectOption struct {
 	Foreground   n.Color
 	Disabled     bool
 	Description  string
+	// SeparatorBefore draws a divider above the option, setting an action such
+	// as "Add…" apart from the choices, as every menu with a footer action does.
+	SeparatorBefore bool
 	// Render replaces the option body while retaining its action and semantics.
 	Render func(*n.Context, n.Element)
 }
@@ -266,6 +269,9 @@ func (t *Theme) selectChoice(c *n.Context, values []string, options []SelectOpti
 				panel.Size(b.W, b.H).Children(func() {
 					n.Scroll(c).Column().FillWidth().FillHeight().TrackScroll(&state.scroll).Gap(4).Children(func() {
 						for _, option := range state.options {
+							if option.SeparatorBefore {
+								t.selectSeparator(c)
+							}
 							t.selectOption(c, n.Row(c).Disabled(option.Disabled), option, slices.Contains(state.selected, option.Value))
 						}
 					})
@@ -299,6 +305,9 @@ func (t *Theme) selectChoice(c *n.Context, values []string, options []SelectOpti
 				active := -1
 				contentHeight := float32(10)
 				for i, option := range options {
+					if option.SeparatorBefore {
+						contentHeight += t.selectSeparator(c).Bounds().H + 4
+					}
 					item := t.ButtonBase(c.Key(option.Value), option.Disabled || o.Disabled).Role(n.RoleOption).TabStop(false).AccessSelected(slices.Contains(values, option.Value))
 					t.selectOption(c, item, option, slices.Contains(values, option.Value))
 					contentHeight += item.Bounds().H
@@ -452,6 +461,11 @@ func (t *Theme) selectOption(c *n.Context, item n.Element, option SelectOption, 
 			n.Icon(c, icons.Get("Tick02Icon", false)).Size(14, 14)
 		}
 	})
+}
+
+// selectSeparator is the same hairline that divides a popover's footer.
+func (t *Theme) selectSeparator(c *n.Context) n.Element {
+	return n.Box(c).FillWidth().Height(1).MarginX(-4).Shrink(0).Background(t.Tokens.Color("edge")).AccessHidden(true)
 }
 
 type selectColors struct{ fill, edge n.Color }

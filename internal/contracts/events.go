@@ -20,6 +20,7 @@ type RuntimeEvent struct {
 	Type             string                     `json:"type"`
 	SSH              *SSHConnectionEvent        `json:"-"`
 	ProviderChanged  *ProviderChangedEvent      `json:"-"`
+	ScriptRun        *ScriptRun                 `json:"-"`
 	// Origin names the SSH host whose Relay published the event, for observers
 	// inside the desktop Runtime. It is not part of the wire format.
 	Origin string `json:"-"`
@@ -86,6 +87,15 @@ func (e RuntimeEvent) MarshalJSON() ([]byte, error) {
 		}
 		return json.Marshal(e.ProviderChanged)
 	}
+	if e.Type == "script.runs.changed" {
+		if e.ScriptRun == nil {
+			return nil, fmt.Errorf("Command run payload missing")
+		}
+		return json.Marshal(struct {
+			Type    string     `json:"type"`
+			Payload *ScriptRun `json:"payload"`
+		}{e.Type, e.ScriptRun})
+	}
 	if strings.HasPrefix(e.Type, "ssh.") {
 		if e.SSH == nil || e.SSH.Type != e.Type {
 			return nil, fmt.Errorf("SSH event payload/type mismatch")
@@ -137,6 +147,10 @@ func ParseRuntimeEvent(data []byte) (RuntimeEvent, error) {
 		ssh, err := ParseSSHConnectionEvent(data)
 		o.accept("event", err)
 		event.SSH = &ssh
+	} else if event.Type == "script.runs.changed" {
+		run, err := parseScriptRun(o.fields["payload"])
+		o.accept("payload", err)
+		event.ScriptRun = run
 	} else if event.Type == "provider.changed" {
 		changed, err := ParseProviderChangedEvent(data)
 		o.accept("event", err)

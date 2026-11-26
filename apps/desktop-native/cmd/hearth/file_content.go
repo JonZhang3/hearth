@@ -64,7 +64,7 @@ func (d *desktop) openExplorerFile(v *explorerView, p string) {
 }
 
 func (d *desktop) openExplorerFileAt(v *explorerView, p string, line, column int) {
-	if v == nil || d.worktreeUnavailable(v.worktree) || d.data.Session == nil || d.data.Session.WorktreeID != v.worktree {
+	if v == nil || d.worktreeBusy(v.worktree) || d.data.Session == nil || d.data.Session.WorktreeID != v.worktree {
 		return
 	}
 	for _, tab := range d.data.Session.Tabs {
@@ -82,7 +82,9 @@ func (d *desktop) openExplorerFileAt(v *explorerView, p string, line, column int
 			return
 		}
 	}
-	tab := &c.FileTab{WorktreeTabBase: c.WorktreeTabBase{ID: uuid.NewString(), Kind: "file", Title: path.Base(p), CreatedAt: time.Now().UTC().Format(time.RFC3339Nano), Status: "ready"}, WorktreeID: v.worktree, RelativePath: p, ViewMode: "preview"}
+	// Every Chat's view names this file's Tab the same way, so they share its
+	// editor and unsaved draft.
+	tab := &c.FileTab{WorktreeTabBase: c.WorktreeTabBase{ID: core.FileTabID(v.worktree, p), Kind: "file", Title: path.Base(p), CreatedAt: time.Now().UTC().Format(time.RFC3339Nano), Status: "ready"}, WorktreeID: v.worktree, RelativePath: p, ViewMode: "preview"}
 	if line > 0 {
 		tab.ViewMode = "source"
 	}

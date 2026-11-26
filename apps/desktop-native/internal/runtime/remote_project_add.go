@@ -116,10 +116,10 @@ func (s *SQLiteStorage) findRemoteProjectAtCheckout(profile, path string) (*c.Pr
 	err := s.conn.QueryRowContext(context.Background(), `
 		SELECT b.id FROM project_host_bindings b
 		WHERE b.ssh_target_id=? AND (
-			EXISTS (SELECT 1 FROM worktrees w WHERE w.binding_id=b.id AND w.path=?)
+			EXISTS (SELECT 1 FROM worktrees w WHERE w.binding_id=b.id AND w.path=? AND w.availability!='removed')
 			OR EXISTS (SELECT 1 FROM detached_remote_worktrees d WHERE d.binding_id=b.id AND d.path=?)
 		)
-		ORDER BY EXISTS (SELECT 1 FROM worktrees w WHERE w.binding_id=b.id AND w.path=?) DESC, b.id
+		ORDER BY EXISTS (SELECT 1 FROM worktrees w WHERE w.binding_id=b.id AND w.path=? AND w.availability!='removed') DESC, b.id
 		LIMIT 1`, profile, path, path, path).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil

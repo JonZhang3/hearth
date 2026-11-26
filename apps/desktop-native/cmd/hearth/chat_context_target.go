@@ -59,7 +59,7 @@ func (d *desktop) chatContextDialog(ctx *n.Context) {
 				}
 			})
 		})
-		if t.Button(ctx, u.ButtonOptions{Label: tr.ChatComposerNewChat(), Disabled: p.busy || p.target != "" || d.worktreeUnavailable(p.worktree)}).FillWidth().Clicked() {
+		if t.Button(ctx, u.ButtonOptions{Label: tr.ChatComposerNewChat(), Disabled: p.busy || p.target != "" || d.worktreeBusy(p.worktree)}).FillWidth().Clicked() {
 			p.busy = true
 			d.createChatInGroupWithResult(session.FocusedGroupID, func(result *c.ChatTabCreateResult, err error) {
 				if err != nil {

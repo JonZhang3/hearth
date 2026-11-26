@@ -13,7 +13,7 @@ import (
 func (s *SQLiteStorage) ListProjects() ([]c.ProjectWithWorktrees, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	rows, err := s.conn.QueryContext(context.Background(), `SELECT id,name,root_path,vcs,icon_preference_json,automatic_icon_json,created_at,updated_at FROM projects ORDER BY created_at ASC,rowid ASC`)
+	rows, err := s.conn.QueryContext(context.Background(), `SELECT id,name,root_path,vcs,icon_preference_json,automatic_icon_json,created_at,updated_at FROM projects WHERE removed_at IS NULL ORDER BY created_at ASC,rowid ASC`)
 	if err != nil {
 		return nil, err
 	}

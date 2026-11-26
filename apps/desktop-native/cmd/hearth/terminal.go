@@ -251,7 +251,8 @@ func (d *desktop) terminalWorktreeAvailable() bool {
 			if worktree.ID != d.data.Session.WorktreeID {
 				continue
 			}
-			if worktree.Availability == "unavailable" {
+			// A removed or missing checkout has no directory to start a shell in.
+			if worktree.Availability != "available" {
 				return false
 			}
 			if worktree.BindingID == nil {
@@ -286,7 +287,7 @@ func (d *desktop) createTerminalAt(instance *string, title string, cwd c.Termina
 }
 
 func (d *desktop) createTerminalInGroup(instance *string, title string, cwd c.TerminalCwd, group string) {
-	if !d.canCreateTerminal() || d.worktreeUnavailable(d.data.Session.WorktreeID) {
+	if !d.canCreateTerminal() || d.worktreeBusy(d.data.Session.WorktreeID) {
 		return
 	}
 	session := d.data.Session
@@ -341,7 +342,7 @@ func (d *desktop) terminalContent(ctx *n.Context, worktree string, tab *c.Termin
 			n.Text(ctx, d.tr.UserError(view.failure, "worktreeErrors.terminalStartFailed"))
 			var failure *c.RuntimeError
 			if errors.As(view.failure, &failure) && failure.Code == "TERMINAL_SHELL_PROFILE_UNAVAILABLE" &&
-				d.theme.Button(ctx, u.ButtonOptions{Label: d.tr.CommonConfirm(), Variant: u.ButtonOutline, Size: "sm", Disabled: d.worktreeUnavailable(worktree)}).Clicked() {
+				d.theme.Button(ctx, u.ButtonOptions{Label: d.tr.CommonConfirm(), Variant: u.ButtonOutline, Size: "sm", Disabled: d.worktreeBusy(worktree)}).Clicked() {
 				d.resetTerminalShellProfile(worktree, tab)
 			}
 			if d.theme.Button(ctx, u.ButtonOptions{Label: d.tr.EditorRetryFile(), Variant: u.ButtonOutline, Size: "sm"}).Clicked() {
@@ -624,9 +625,11 @@ func (d *desktop) terminalCloseProcessName(worktree, id, name string) string {
 	return name
 }
 
+// closeTerminalTab closes a Terminal, ending its process. A Terminal belongs
+// to the one Chat that shows it.
 func (d *desktop) closeTerminalTab(worktreeID, id string, confirmed bool) {
 	target := worktreeTabTarget{worktreeID, id}
-	if d.worktreeUnavailable(worktreeID) || d.closingTerminals[target] || d.terminatingTerminals[target] || !confirmed && d.terminalClose.awaiting(target) || d.terminalTab(worktreeID, id) == nil {
+	if d.worktreeBusy(worktreeID) || d.closingTerminals[target] || d.terminatingTerminals[target] || !confirmed && d.terminalClose.awaiting(target) || d.terminalTab(worktreeID, id) == nil {
 		return
 	}
 	if d.closingTerminals == nil {
@@ -672,8 +675,11 @@ func (d *desktop) applyTerminalRetirements(worktree string, ids []string) {
 		d.retiredTerminalTabs = make(map[worktreeTabTarget]bool)
 	}
 	for _, id := range ids {
-		d.retiredTerminalTabs[worktreeTabTarget{worktree, id}] = true
 		d.releaseTerminalView(id)
+		// A command's output Terminal shows its next run again.
+		if !c.IsScriptRunTab(id) {
+			d.retiredTerminalTabs[worktreeTabTarget{worktree, id}] = true
+		}
 	}
 	next := d.withoutRetiredTerminals(previous)
 	if next != previous {

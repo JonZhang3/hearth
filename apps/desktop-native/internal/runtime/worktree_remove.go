@@ -25,7 +25,7 @@ func (p *ProjectAdder) RemoveWorktree(ctx context.Context, input c.WorktreeRemov
 		(inspection.Branch == nil || *input.ExpectedBranch != *inspection.Branch) {
 		return nil, sshPromptError("WORKTREE_REMOVE_BLOCKED", "The checked-out branch changed. Refresh the inspection before removing it.")
 	}
-	blockers := slices.DeleteFunc(slices.Clone(inspection.Blockers), func(x string) bool { return x == "dirty-files" && !input.DeleteWorktree })
+	blockers := slices.DeleteFunc(slices.Clone(inspection.Blockers), func(x string) bool { return (x == "dirty-files" || x == "locked") && !input.DeleteWorktree })
 	if len(blockers) > 0 {
 		return nil, &c.RuntimeError{Code: "WORKTREE_REMOVE_BLOCKED", Message: "Resolve the Worktree state before removing it.", Details: map[string]any{"blockers": blockers}}
 	}
@@ -53,8 +53,19 @@ func (p *ProjectAdder) RemoveWorktree(ctx context.Context, input c.WorktreeRemov
 		}
 	}
 	ids := []string{w.ID}
+	// Hearth gives up its own lock either way: Git needs it gone to delete the
+	// checkout, and a checkout left on disk is no longer Hearth's to guard.
+	ownLock := recordIndex >= 0 && records[recordIndex].locked && !records[recordIndex].foreignLock()
+	if ownLock && input.DeleteWorktree {
+		if out, err := worktreeGit(ctx, project.RootPath, "worktree", "unlock", "--", w.Path); err != nil {
+			return nil, sshPromptError("WORKTREE_REMOVE_FAILED", strings.TrimSpace(out))
+		}
+	}
 	if input.DeleteWorktree && recordIndex >= 0 {
 		if out, err := worktreeGit(ctx, project.RootPath, "worktree", "remove", "--", w.Path); err != nil {
+			if ownLock {
+				_, _ = worktreeGit(ctx, project.RootPath, "worktree", "lock", "--reason", hearthWorktreeLock, "--", w.Path)
+			}
 			return nil, sshPromptError("WORKTREE_REMOVE_FAILED", strings.TrimSpace(out))
 		}
 	}
@@ -63,6 +74,9 @@ func (p *ProjectAdder) RemoveWorktree(ctx context.Context, input c.WorktreeRemov
 	}
 	if err := p.storage.removeLocalWorktree(ctx, *w, !input.DeleteWorktree); err != nil {
 		return nil, err
+	}
+	if ownLock && !input.DeleteWorktree {
+		_, _ = worktreeGit(ctx, project.RootPath, "worktree", "unlock", "--", w.Path)
 	}
 	if err := sessions.ForgetWorktrees(ids, nil); err != nil {
 		return nil, err
@@ -89,7 +103,7 @@ func (s *SQLiteStorage) removeLocalWorktree(ctx context.Context, w c.Worktree, p
 				return err
 			}
 		}
-		result, err := s.conn.ExecContext(ctx, `DELETE FROM worktrees WHERE id=? AND project_id=? AND is_main_worktree=0`, w.ID, w.ProjectID)
+		result, err := s.conn.ExecContext(ctx, `UPDATE worktrees SET availability='removed' WHERE id=? AND project_id=? AND is_main_worktree=0 AND availability!='removed'`, w.ID, w.ProjectID)
 		if err != nil {
 			return err
 		}

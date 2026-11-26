@@ -187,6 +187,22 @@ func (p *ProjectAdder) outsideWorkRoot(path string) error {
 type projectWorktree struct {
 	path, head string
 	branch     *string
+	// locked is set by `git worktree lock`: by Hearth for the Worktrees it
+	// creates, or by another tool such as one preparing the checkout. Git
+	// refuses to remove or prune it until it is unlocked.
+	locked     bool
+	lockReason string
+}
+
+// hearthWorktreeLock is the reason Hearth locks the Worktrees it creates, so
+// `git worktree remove` and `prune` elsewhere cannot delete a checkout whose
+// Chats, Terminals and drafts Hearth still owns. People see it in
+// `git worktree list`, so it says where to remove the Worktree instead.
+const hearthWorktreeLock = "Managed by Hearth; remove it from Hearth"
+
+// foreignLock reports a lock some other tool holds; only those block Hearth.
+func (w projectWorktree) foreignLock() bool {
+	return w.locked && w.lockReason != hearthWorktreeLock
 }
 
 func (p *ProjectAdder) inspect(ctx context.Context, path string) []projectWorktree {
@@ -210,6 +226,9 @@ func (p *ProjectAdder) inspect(ctx context.Context, path string) []projectWorktr
 		case strings.HasPrefix(line, "branch "):
 			branch := line[min(len(line), len("branch refs/heads/")):]
 			current.branch = &branch
+		case line == "locked" || strings.HasPrefix(line, "locked "):
+			current.locked = true
+			current.lockReason = strings.TrimPrefix(strings.TrimPrefix(line, "locked"), " ")
 		}
 	}
 	return records
@@ -227,6 +246,11 @@ func (p *ProjectAdder) save(ctx context.Context, path, vcs string, records []pro
 	existing, err := p.storage.FindLocalProjectByPath(root)
 	if err != nil {
 		return nil, err
+	}
+	if existing == nil && len(retained) == 0 {
+		if existing, err = p.storage.RestoreRemovedLocalProject(root); err != nil {
+			return nil, err
+		}
 	}
 	if len(retained) > 0 {
 		existing = retained[0]

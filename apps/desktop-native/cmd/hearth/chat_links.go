@@ -55,21 +55,15 @@ func (d *desktop) chatWorktreeIsLocal(worktree string) bool {
 }
 
 func (d *desktop) chatWorktreeHost(worktree string) (c.ExecutionHost, bool) {
-	if d.data != nil {
-		for _, project := range d.data.Projects {
-			for _, candidate := range project.Worktrees {
-				if candidate.ID != worktree {
-					continue
-				}
-				if candidate.BindingID == nil {
-					return c.ExecutionHost{Kind: "local"}, true
-				}
-				if binding := worktreeBinding(project, candidate); binding != nil {
-					return binding.Host, true
-				}
-				return c.ExecutionHost{}, false
-			}
-		}
+	project, candidate := d.worktreeByID(worktree)
+	switch {
+	case candidate == nil:
+		return c.ExecutionHost{}, false
+	case candidate.BindingID == nil:
+		return c.ExecutionHost{Kind: "local"}, true
+	}
+	if binding := worktreeBinding(*project, *candidate); binding != nil {
+		return binding.Host, true
 	}
 	return c.ExecutionHost{}, false
 }
@@ -478,7 +472,7 @@ func (d *desktop) chatInlineLinkContent(ctx *n.Context, link n.Element, label st
 func (d *desktop) openExternalChatFile(worktree string, target chatPathTarget, application string) {
 	tab := d.data.Session.ActiveTabID
 	visible := func() bool {
-		if d.data == nil || d.data.Session == nil || tab == nil || d.worktreeUnavailable(worktree) {
+		if d.data == nil || d.data.Session == nil || tab == nil || d.worktreeBusy(worktree) {
 			return false
 		}
 		session := d.data.Session

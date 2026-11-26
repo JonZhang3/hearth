@@ -36,10 +36,9 @@ var Scopes = []Scope{App, Workbench, Editor, Chat, Terminal, Browser}
 
 const (
 	ProjectOpen              CommandID = "project.open"
-	WorktreeNew              CommandID = "worktree.new"
-	WorktreePrevious         CommandID = "worktree.previous"
-	WorktreeNext             CommandID = "worktree.next"
-	WorktreeIndex            CommandID = "worktree.index"
+	ChatPrevious             CommandID = "chat.previous"
+	ChatNext                 CommandID = "chat.next"
+	ChatIndex                CommandID = "chat.index"
 	TabNew                   CommandID = "tab.new"
 	TabClose                 CommandID = "tab.close"
 	TabPin                   CommandID = "tab.pin"
@@ -154,10 +153,9 @@ var commands = []Command{
 	{ID: SettingsShortcuts, Scope: App, Editable: true, defaults: same(key(ui.KeySlash, ModShift))},
 	{ID: ThemeCycle, Scope: App, Editable: true, defaults: primary(ui.KeyT, ModAlt)},
 	{ID: ProjectOpen, Scope: Workbench, Editable: true, defaults: primary(ui.KeyO)},
-	{ID: WorktreeNew, Scope: Workbench, Editable: true, defaults: primary(ui.KeyN)},
-	{ID: WorktreePrevious, Scope: Workbench, Editable: true, defaults: primary(ui.KeyBracketLeft)},
-	{ID: WorktreeNext, Scope: Workbench, Editable: true, defaults: primary(ui.KeyBracketRight)},
-	{ID: WorktreeIndex, Scope: Workbench, Editable: true, defaults: primary(KeyDigit)},
+	{ID: ChatPrevious, Scope: Workbench, Editable: true, defaults: primary(ui.KeyBracketLeft)},
+	{ID: ChatNext, Scope: Workbench, Editable: true, defaults: primary(ui.KeyBracketRight)},
+	{ID: ChatIndex, Scope: Workbench, Editable: true, defaults: primary(KeyDigit)},
 	{ID: TabNew, Scope: Workbench, Editable: true, defaults: primary(ui.KeyT)},
 	{ID: TabClose, Scope: Workbench, Editable: true, defaults: primary(ui.KeyW)},
 	{ID: TabPin, Scope: Workbench, Editable: true, defaults: primary(ui.KeyP, ModShift)},
@@ -260,7 +258,7 @@ func Effective(id CommandID, p Platform, o Overrides) Binding {
 }
 
 // IsIndex reports the 1–9 jump families, which customize modifiers only.
-func IsIndex(id CommandID) bool { return id == TabIndex || id == WorktreeIndex }
+func IsIndex(id CommandID) bool { return id == TabIndex || id == ChatIndex }
 
 func isDigit(k ui.Key) bool { return k >= ui.Key1 && k <= ui.Key9 }
 

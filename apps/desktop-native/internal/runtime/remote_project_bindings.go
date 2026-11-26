@@ -262,7 +262,7 @@ func (s *RemoteProjectBindings) unbind(ctx context.Context, binding c.ProjectHos
 				return nil, sshPromptError("REMOTE_PROTOCOL_ERROR", "The SSH host returned an invalid Worktree inspection.")
 			}
 			for _, blocker := range inspection.Blockers {
-				if blocker != "main-worktree" && blocker != "dirty-files" {
+				if blocker != "main-worktree" && blocker != "dirty-files" && blocker != "locked" {
 					blocked = true
 				}
 			}

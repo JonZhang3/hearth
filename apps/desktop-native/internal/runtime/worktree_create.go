@@ -267,6 +267,9 @@ func (p *ProjectAdder) CreateWorktree(ctx context.Context, input c.WorktreeCreat
 		if out, e := worktreeGit(ctx, project.RootPath, args...); e != nil {
 			return nil, sshPromptError("WORKTREE_CREATE_FAILED", strings.TrimSpace(out))
 		}
+		// Best effort: the checkout works without the lock, which only keeps
+		// other tools from removing it behind Hearth's back.
+		_, _ = worktreeGit(ctx, project.RootPath, "worktree", "lock", "--reason", hearthWorktreeLock, "--", target)
 		path := canonicalProjectPath(target)
 		if err = p.storage.RestoreLocalWorktree(path); err != nil {
 			return nil, err

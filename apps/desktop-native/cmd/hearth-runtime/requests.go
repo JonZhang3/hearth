@@ -363,7 +363,7 @@ func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any,
 
 	case "sidebar.get", "sidebar.pin", "sidebar.move":
 		return rpc.sidebar.Handle(request)
-	case "script.list", "script.create", "script.createMany", "script.discover":
+	case "script.list", "script.create", "script.update", "script.delete", "script.createMany", "script.discover", "script.run.list", "script.run.start", "script.run.stop", "script.run.stopAll":
 		return rpc.scripts.Handle(ctx, request)
 	case "project.remove.inspect", "project.remove":
 		return rpc.removal.Handle(ctx, request)
@@ -399,7 +399,7 @@ func (rpc *runtimeRequests) handle(ctx context.Context, request c.Request) (any,
 				log.Printf("clone progress: %v", err)
 			}
 		})
-	case "worktreeSession.get", "worktreeSession.update", "worktreeSession.updateFileDraft", "applicationSession.get", "applicationSession.update", "worktreeSession.listDirtyDrafts":
+	case "worktreeSession.get", "worktreeSession.update", "worktreeSession.activate", "worktreeSession.openTerminal", "worktreeSession.updateFileDraft", "applicationSession.get", "applicationSession.update", "worktreeSession.listDirtyDrafts":
 		return rpc.sessions.Handle(request)
 	default:
 		return nil, fmt.Errorf("unsupported native method: %s", request.Method)

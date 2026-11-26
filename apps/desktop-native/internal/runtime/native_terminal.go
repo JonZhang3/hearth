@@ -24,8 +24,13 @@ import (
 type nativeTerminalKey struct{ worktree, tab, pane string }
 
 type nativeTerminalPane struct {
-	term                  *terminal.Terminal
-	mirror                *terminal.Mirror
+	// title names a command's process in the list shown before quitting.
+	title  string
+	term   *terminal.Terminal
+	mirror *terminal.Mirror
+	// settleToken is a resumed session's hook token until its screen is
+	// drawn; only the provider watcher reads it after launch.
+	settleToken           string
 	frame                 NativeTerminalFrameState
 	stream                string
 	provider              string
@@ -64,16 +69,19 @@ func (s *NativeTerminalFrameState) next() c.NativeTerminalFrame {
 // NativeTerminalService owns PTYs and their authoritative screens. Desktop
 // views attach to a pane and cannot start arbitrary commands through the RPC.
 type NativeTerminalService struct {
-	mu              sync.Mutex
-	storage         *SQLiteStorage
-	sessions        *SessionSnapshotStore
-	retired         *RetiredTerminalTabs
-	hooks           *NativeAgentHooks
-	mcp             *McpSettings
-	accounts        *ProviderAccountExecutions
-	resources       *WorktreeResources
-	projectQueue    *KeyedOperationQueue
-	panes           map[nativeTerminalKey]*nativeTerminalPane
+	mu           sync.Mutex
+	storage      *SQLiteStorage
+	sessions     *SessionSnapshotStore
+	retired      *RetiredTerminalTabs
+	hooks        *NativeAgentHooks
+	mcp          *McpSettings
+	accounts     *ProviderAccountExecutions
+	resources    *WorktreeResources
+	projectQueue *KeyedOperationQueue
+	panes        map[nativeTerminalKey]*nativeTerminalPane
+	// commands holds each Worktree's command processes apart from its
+	// Terminals: they belong to the Worktree, not to a view.
+	commands        map[scriptRunKey]*nativeTerminalPane
 	batch           *nativeTerminalBatch
 	stopping        map[nativeTerminalKey]*terminalRetirement
 	linkFiles       map[nativeTerminalFileKey]nativeTerminalFile
@@ -83,7 +91,11 @@ type NativeTerminalService struct {
 }
 
 func NewNativeTerminalService(storage *SQLiteStorage, sessions *SessionSnapshotStore, retired *RetiredTerminalTabs) *NativeTerminalService {
-	return &NativeTerminalService{storage: storage, sessions: sessions, retired: retired, panes: make(map[nativeTerminalKey]*nativeTerminalPane)}
+	s := &NativeTerminalService{storage: storage, sessions: sessions, retired: retired, panes: make(map[nativeTerminalKey]*nativeTerminalPane), commands: make(map[scriptRunKey]*nativeTerminalPane)}
+	if sessions != nil {
+		sessions.OnTerminalsReleased(func(tabs []releasedTerminal) { go s.endReleasedTerminals(tabs) })
+	}
+	return s
 }
 
 // AttachAgentHooks must be called before the Runtime starts serving terminals.
@@ -116,6 +128,8 @@ func (s *NativeTerminalService) handle(ctx context.Context, request c.Request, i
 			return s.terminalInventory()
 		case "nativeTerminal.terminate":
 			return s.terminateTerminalTargets(ctx, in.Targets)
+		case "nativeTerminal.inspectChat":
+			return s.inspectChatTerminals(ctx, in.WorktreeID, in.ThreadID)
 		case "nativeTerminal.terminateAll":
 			return s.terminateAllTerminals(ctx)
 		case "nativeTerminal.shutdown":
@@ -137,7 +151,7 @@ func (s *NativeTerminalService) handle(ctx context.Context, request c.Request, i
 	key := nativeTerminalKey{in.WorktreeID, in.TabID, in.PaneID}
 	if request.Method == "nativeTerminal.link.check" {
 		s.mu.Lock()
-		pane := s.panes[key]
+		pane := s.paneLocked(key)
 		valid := pane != nil && pane.stream == in.StreamID && pane.mirror != nil
 		s.mu.Unlock()
 		if !valid {
@@ -145,7 +159,7 @@ func (s *NativeTerminalService) handle(ctx context.Context, request c.Request, i
 		}
 		_, err := parseNativeTerminalLink(in.Link, terminalLinkDirectory(ctx, pane, in.Link))
 		s.mu.Lock()
-		current := s.panes[key]
+		current := s.paneLocked(key)
 		valid = current == pane && current.stream == in.StreamID && current.mirror != nil
 		s.mu.Unlock()
 		return err == nil && valid && ctx.Err() == nil, nil
@@ -208,7 +222,7 @@ func (s *NativeTerminalService) handle(ctx context.Context, request c.Request, i
 		}
 		return result, s.retireLocalTerminal(key)
 	}
-	pane := s.panes[key]
+	pane := s.paneLocked(key)
 	if pane == nil && s.retired.Contains(key.worktree, key.tab) {
 		return nil, sshPromptError("TERMINAL_RETIRED", "The Terminal was closed.")
 	}
@@ -294,6 +308,16 @@ func (s *NativeTerminalService) attach(ctx context.Context, key nativeTerminalKe
 	if err := AssertLocalWorktree(s.storage, key.worktree); err != nil {
 		return err
 	}
+	// A command's output Terminal shows its running or finished process; it
+	// never starts a shell of its own.
+	if c.IsScriptRunTab(key.tab) {
+		pane := s.paneLocked(key)
+		if pane == nil {
+			return sshPromptError("TERMINAL_TARGET_UNAVAILABLE", "The command has not run in this Worktree.")
+		}
+		pane.term.UseTheme(nativeTerminalTheme(colors))
+		return s.mirrorPane(pane, stream)
+	}
 	var config c.TerminalPaneConfig
 	var title string
 	if relayShell {
@@ -369,32 +393,25 @@ func (s *NativeTerminalService) attach(ctx context.Context, key nativeTerminalKe
 			pane.releaseHooks()
 			return err
 		}
-		if s.resources != nil {
-			release := s.resources.RegisterExecution(key.worktree, "native-pty:"+uuid.NewString(), "terminal")
-			kind := "terminal"
-			if config.ProviderInstanceID != nil {
-				kind = "agent"
-			}
-			releaseProcess := s.resources.observeProcess(key.worktree, kind, title, func() int {
-				select {
-				case <-pane.term.Done():
-					return 0
-				default:
-					return pane.term.ProcessID()
-				}
-			})
-			go func() {
-				<-pane.term.Done()
-				releaseProcess()
-				release()
-			}()
+		kind := "terminal"
+		if config.ProviderInstanceID != nil {
+			kind = "agent"
 		}
+		s.trackPane(key.worktree, kind, title, pane)
 		s.panes[key] = pane
 	} else {
 		pane.term.UseTheme(theme)
 	}
 	if pane.hooks != nil {
 		pane.hooks.replay(pane.activityHookToken())
+	}
+	return s.mirrorPane(pane, stream)
+}
+
+// mirrorPane gives the view attached on stream its own copy of the screen.
+func (s *NativeTerminalService) mirrorPane(pane *nativeTerminalPane, stream string) error {
+	if pane.mirror != nil && pane.stream == stream {
+		return nil
 	}
 	mirror, err := pane.term.NewMirror()
 	if err != nil {
@@ -497,6 +514,9 @@ func (s *NativeTerminalService) launchProviderTerminal(ctx context.Context, key 
 		}
 		providerEnv = append(providerEnv, hookEnv...)
 		s.hooks.setTerminalTitleReader(pane.hookToken, providerTerminalTitleReader(config, env, home, options.Dir, args))
+		if saved != nil {
+			pane.settleToken = pane.hookToken
+		}
 		s.hooks.setTerminalRecovery(pane.hookToken, &nativeTerminalRecoveryCapture{
 			storage: s.storage, key: key, piRoot: piRoot, piExplicitFile: piExplicitFile, last: saved,
 			base: nativeTerminalRecovery{
@@ -549,13 +569,21 @@ func nativeTerminalShellEnvironment() []string {
 func (s *NativeTerminalService) watchProviderTerminal(key nativeTerminalKey, pane *nativeTerminalPane, cleanup func()) {
 	defer cleanup()
 	if pane.providerLaunchDir == "" {
+		// Without a launch directory, as on Windows, only a resumed session's
+		// readiness needs watching.
+		s.settleWhenDrawn(pane)
 		<-pane.term.Done()
 		return
 	}
 	defer func() { _ = os.RemoveAll(pane.providerLaunchDir) }()
 	timer := time.NewTicker(75 * time.Millisecond)
 	defer timer.Stop()
+	ready := recoveryReadiness{started: time.Now()}
 	for {
+		if pane.settleToken != "" && ready.observe(pane.term.Text, time.Now()) {
+			s.hooks.settleRecovered(pane.settleToken)
+			pane.settleToken = ""
+		}
 		if _, err := os.Stat(filepath.Join(pane.providerLaunchDir, "shell")); err == nil {
 			s.mu.Lock()
 			var saveErr error
@@ -697,7 +725,7 @@ func (s *NativeTerminalService) CheckRestart() error {
 	if s.batch != nil || len(s.stopping) != 0 || s.shutdownDone != nil {
 		return &c.RuntimeError{Code: "TERMINAL_RESTART_BLOCKED", Message: "Terminal termination is still pending."}
 	}
-	for _, pane := range s.panes {
+	for _, pane := range s.allPanesLocked() {
 		if pane.term.ProcessID() > 0 {
 			continue
 		}
@@ -726,9 +754,10 @@ func (s *NativeTerminalService) shutdown(ctx context.Context) error {
 		}
 		s.shutdownDone = make(chan struct{})
 		clear(s.linkFiles)
-		panes, done := s.panes, s.shutdownDone
+		panes, done := s.allPanesLocked(), s.shutdownDone
 		stopping := maps.Clone(s.stopping)
 		s.panes = make(map[nativeTerminalKey]*nativeTerminalPane)
+		s.commands = make(map[scriptRunKey]*nativeTerminalPane)
 		// A timed-out caller must be able to wait for the same PTYs on retry.
 		go func() {
 			for _, pane := range panes {
@@ -764,4 +793,97 @@ func (s *NativeTerminalService) closeProviderTerminals(id string) {
 			delete(s.panes, key)
 		}
 	}
+}
+
+// trackPane counts a running pane against its Worktree, so it blocks removing
+// the Worktree and shows in resource usage until its process exits.
+func (s *NativeTerminalService) trackPane(worktree, kind, title string, pane *nativeTerminalPane) {
+	if s.resources == nil {
+		return
+	}
+	release := s.resources.RegisterExecution(worktree, "native-pty:"+uuid.NewString(), "terminal")
+	releaseProcess := s.resources.observeProcess(worktree, kind, title, func() int {
+		select {
+		case <-pane.term.Done():
+			return 0
+		default:
+			return pane.term.ProcessID()
+		}
+	})
+	go func() {
+		<-pane.term.Done()
+		releaseProcess()
+		release()
+	}()
+}
+
+// paneLocked finds a pane by its key: a command's output Terminal reads the
+// command's process, every other Terminal its own pane.
+func (s *NativeTerminalService) paneLocked(key nativeTerminalKey) *nativeTerminalPane {
+	if script, ok := c.ScriptRunScriptID(key.tab); ok {
+		if key.pane != c.ScriptRunPaneID {
+			return nil
+		}
+		return s.commands[scriptRunKey{key.worktree, script}]
+	}
+	return s.panes[key]
+}
+
+// tabPanesLocked lists a Tab's panes by key, whichever map holds them.
+func (s *NativeTerminalService) tabPanesLocked(key nativeTerminalKey) map[nativeTerminalKey]*nativeTerminalPane {
+	result := map[nativeTerminalKey]*nativeTerminalPane{}
+	if script, ok := c.ScriptRunScriptID(key.tab); ok {
+		if pane := s.commands[scriptRunKey{key.worktree, script}]; pane != nil {
+			result[nativeTerminalKey{key.worktree, key.tab, c.ScriptRunPaneID}] = pane
+		}
+		return result
+	}
+	for owner, pane := range s.panes {
+		if owner.worktree == key.worktree && owner.tab == key.tab {
+			result[owner] = pane
+		}
+	}
+	return result
+}
+
+// forgetPaneLocked drops a closed pane from whichever map holds it.
+func (s *NativeTerminalService) forgetPaneLocked(key nativeTerminalKey) {
+	if script, ok := c.ScriptRunScriptID(key.tab); ok {
+		delete(s.commands, scriptRunKey{key.worktree, script})
+		return
+	}
+	delete(s.panes, key)
+}
+
+// allPanesLocked lists Terminals and command processes together, for checks
+// that cover every PTY.
+func (s *NativeTerminalService) allPanesLocked() []*nativeTerminalPane {
+	result := make([]*nativeTerminalPane, 0, len(s.panes)+len(s.commands))
+	for _, pane := range s.panes {
+		result = append(result, pane)
+	}
+	for _, pane := range s.commands {
+		result = append(result, pane)
+	}
+	return result
+}
+
+// settleWhenDrawn marks a resumed session idle once its screen is drawn and
+// quiet, or when its Terminal ends first.
+func (s *NativeTerminalService) settleWhenDrawn(pane *nativeTerminalPane) {
+	if pane.settleToken == "" {
+		return
+	}
+	ticker := time.NewTicker(recoveryCheck)
+	defer ticker.Stop()
+	ready := recoveryReadiness{started: time.Now()}
+	for !ready.observe(pane.term.Text, time.Now()) {
+		select {
+		case <-pane.term.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+	s.hooks.settleRecovered(pane.settleToken)
+	pane.settleToken = ""
 }

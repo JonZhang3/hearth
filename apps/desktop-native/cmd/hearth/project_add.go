@@ -223,7 +223,7 @@ func (d *desktop) projectPalette(ctx *n.Context) {
 		items := []u.CommandItem{}
 		for _, item := range []struct{ title, description, icon, keywords string }{
 			{tr.ProjectAddFolderTitle(), tr.ProjectAddFolderDescription(), "Folder01Icon", "local folder browse disk project"},
-			{tr.ProjectAddGitTitle(), tr.ProjectAddGitDescription(), "FolderGitTwoIcon", "git url clone remote repository"},
+			{tr.ProjectAddCloneFromUrl(), tr.ProjectAddGitDescription(), "FolderGitTwoIcon", "git url clone remote repository"},
 			{tr.ProjectAddSourceCreateTitle(), tr.ProjectAddSourceCreateDescription(), "Add01Icon", "create new project git repository"},
 		} {
 			items = append(items, u.CommandItem{ID: item.icon, Value: item.title + " " + item.description, Keywords: strings.Fields(item.keywords), Group: tr.ProjectAddSources(), Label: item.title, Disabled: d.projectAdding, Content: func() {
@@ -235,7 +235,7 @@ func (d *desktop) projectPalette(ctx *n.Context) {
 			}})
 		}
 		host()
-		chosen := t.Command(ctx, &d.projectCommands, &d.query, items, u.CommandOptions{Label: tr.ProjectAddSearch(), Placeholder: tr.ProjectAddSearch(), Empty: tr.ProjectAddNoMatches(), Disabled: d.projectAddBlocked() || d.confirmation, Loop: true, MinHeight: 208, AfterList: func() { d.projectFooter(ctx, s, true) }})
+		chosen := t.Command(ctx, &d.projectCommands, &d.query, items, u.CommandOptions{Label: tr.ProjectAddSources(), NoInput: true, Disabled: d.projectAddBlocked() || d.confirmation, Loop: true, MinHeight: 208, AfterList: func() { d.projectFooter(ctx, s, true) }})
 		if !d.projectAdding && !d.confirmation {
 			switch chosen {
 			case "Folder01Icon":

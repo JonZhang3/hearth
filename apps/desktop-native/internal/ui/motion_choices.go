@@ -16,6 +16,9 @@ type MotionCheckboxOptions struct {
 // paints the primary material and toggles the caller's boolean, as in the source.
 func (t *Theme) MotionCheckbox(ctx *n.Context, checked *bool, o MotionCheckboxOptions) n.Element {
 	var control n.Element
+	// The box is a button, which a label click only focuses; toggle it here
+	// too so the caption checks it, as a native check box's does.
+	labelClicked := false
 	n.Row(ctx).AlignItems(n.Center).Gap(12).Children(func() {
 		label := o.AriaLabel
 		if label == "" {
@@ -84,9 +87,10 @@ func (t *Theme) MotionCheckbox(ctx *n.Context, checked *bool, o MotionCheckboxOp
 				text.Opacity(.6)
 			}
 			control.LabelledBy(text.Cursor(t.ActionCursor(o.Disabled)))
+			labelClicked = text.Clicked() && !o.Disabled
 		}
 	})
-	if control.Clicked() {
+	if control.Clicked() || labelClicked {
 		*checked = !*checked
 		if o.OnCheckedChange != nil {
 			o.OnCheckedChange(*checked)
@@ -139,14 +143,18 @@ func (t *Theme) MotionRadioGroup(ctx *n.Context, value *string, items []MotionRa
 				}
 				scale = control.AnimateTo("press", scale, n.Animation{Spring: n.SpringOptions{Stiffness: 500, Damping: 30, Mass: .6}})
 				control.Scale(scale, scale)
+				// The radio is a button, which a label click only focuses; choose it
+				// here too so the whole caption selects, as a native radio's does.
+				labelClicked := false
 				if item.Label != "" {
 					label := n.Text(ctx, item.Label).FontSize(t.UIFontSize).FixedLineHeight(t.UIFontSize + 6).TextColor(t.Tokens.Color("foreground")).Unselectable()
 					if item.Disabled {
 						label.Opacity(.6)
 					}
 					control.LabelledBy(label.Cursor(t.ActionCursor(item.Disabled)))
+					labelClicked = label.Clicked() && !item.Disabled
 				}
-				if control.Clicked() {
+				if control.Clicked() || labelClicked {
 					*value = item.Value
 					if o.OnValueChange != nil {
 						o.OnValueChange(item.Value)

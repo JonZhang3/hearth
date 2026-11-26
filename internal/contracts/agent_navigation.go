@@ -139,19 +139,30 @@ func ParseAgentNavigationEvent(raw []byte) (*AgentNavigationEvent, error) {
 	return &e, nil
 }
 
+// AgentHistoryPageSize is how many history rows one page holds. A desktop
+// that merges several Worktrees' pages relies on the same size.
+const AgentHistoryPageSize = 8
+
 type AgentHistoryCursor struct {
 	SortAt   string `json:"sortAt"`
 	ThreadID string `json:"threadId"`
 }
 
+// MaxAgentHistoryLimit bounds the rows one history read may ask for.
+const MaxAgentHistoryLimit = 200
+
 type AgentHistoryRead struct {
 	WorktreeID string              `json:"worktreeId"`
 	Cursor     *AgentHistoryCursor `json:"cursor,omitempty"`
+	// Limit asks for this many rows instead of AgentHistoryPageSize, as when
+	// the Sidebar reloads the rows it already shows in one read.
+	Limit int `json:"limit,omitempty"`
 }
 
 // Valid requires both components of a populated keyset cursor.
 func (input AgentHistoryRead) Valid() bool {
-	return input.WorktreeID != "" && (input.Cursor == nil || input.Cursor.SortAt != "" && input.Cursor.ThreadID != "")
+	return input.WorktreeID != "" && (input.Cursor == nil || input.Cursor.SortAt != "" && input.Cursor.ThreadID != "") &&
+		input.Limit >= 0 && input.Limit <= MaxAgentHistoryLimit
 }
 
 type AgentHistoryResult struct {

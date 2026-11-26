@@ -336,7 +336,7 @@ func (d *desktop) submitChatPlan(view *chatView, requestID, action string) {
 	}
 	thread := view.snapshot.Thread
 	worktree := d.data.Session
-	if d.worktreeUnavailable(thread.WorktreeID) || action == "new" && (worktree == nil || worktree.WorktreeID != thread.WorktreeID) {
+	if d.worktreeBusy(thread.WorktreeID) || action == "new" && (worktree == nil || worktree.WorktreeID != thread.WorktreeID) {
 		return
 	}
 	view.planBusy = true

@@ -122,7 +122,7 @@ func ParseProject(data []byte) (*Project, error) {
 }
 func ParseWorktree(data []byte) (*Worktree, error) {
 	o := readSchemaObject(data)
-	worktree := &Worktree{ID: o.text("id", 1, -1), ProjectID: o.text("projectId", 1, -1), BindingID: o.optionalText("bindingId", 1, 256), Path: o.text("path", 1, -1), Branch: o.nullableText("branch", 1, -1), Head: o.nullableText("head", 1, -1), IsMainWorktree: o.boolean("isMainWorktree"), Availability: o.oneOf("availability", "available", "unavailable")}
+	worktree := &Worktree{ID: o.text("id", 1, -1), ProjectID: o.text("projectId", 1, -1), BindingID: o.optionalText("bindingId", 1, 256), Path: o.text("path", 1, -1), Branch: o.nullableText("branch", 1, -1), Head: o.nullableText("head", 1, -1), IsMainWorktree: o.boolean("isMainWorktree"), Availability: o.oneOf("availability", "available", "unavailable", "removed")}
 	if _, exists := o.fields["displayName"]; exists {
 		var value *string
 		if !o.isNull("displayName") {

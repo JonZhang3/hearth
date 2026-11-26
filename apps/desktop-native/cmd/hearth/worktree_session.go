@@ -153,6 +153,12 @@ func (d *desktop) publishWorktreeSession(previous, saved *c.WorktreeSession) {
 		return
 	}
 	saved = d.withoutRetiredTerminals(saved)
+	// The view read just before this write knows which of its Tabs other
+	// Chats still show; the presented copy may be older.
+	var shared []string
+	if previous != nil {
+		shared = previous.SharedTabIDs
+	}
 	d.recordWorktreePublication(saved.WorktreeID, saved)
 	if fallback := d.navigationFallback; fallback != nil && fallback.Session != nil && fallback.Session.WorktreeID == saved.WorktreeID {
 		fallback.Session = saved
@@ -162,12 +168,28 @@ func (d *desktop) publishWorktreeSession(previous, saved *c.WorktreeSession) {
 		previous = d.data.Session
 		d.mergeCurrentFileDrafts(saved)
 		d.data.Session = saved
+		shared = append(shared, previous.SharedTabIDs...)
+	}
+	// Switching to another Chat's view closes nothing: its Tabs, Terminals
+	// included, stay open in the view that left, and a file may be shared by
+	// both.
+	if previous != nil && previous.ViewID != saved.ViewID {
+		d.onPresentedViewChanged(saved)
+		previous = nil
 	}
 	if previous != nil {
-		d.releaseClosedFileViews(previous, saved)
+		d.releaseClosedFileViews(previous, saved, shared)
 		d.releaseClosedBrowsers(previous, saved)
 		d.releaseClosedDiffs(previous, saved)
 	}
+	d.redirectUnavailableLanding()
+}
+
+// onPresentedViewChanged follows the Worktree switching to another Chat's
+// view: that view's own right Sidebar width and new-chat state apply.
+func (d *desktop) onPresentedViewChanged(saved *c.WorktreeSession) {
+	delete(d.worktreeToolsWidth, saved.WorktreeID)
+	delete(d.chat.landingShown, saved.WorktreeID)
 }
 
 // changeWorktreeSession replays a user action against the committed session

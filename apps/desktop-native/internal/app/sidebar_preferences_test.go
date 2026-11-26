@@ -45,7 +45,7 @@ func TestShellPreferencesPreserveExplicitChoicesAcrossWindowChanges(t *testing.T
 }
 
 func sidebarFixture(id string) *c.SidebarState {
-	return &c.SidebarState{ProjectOrder: []string{id}, WorktreeOrders: map[string][]string{id: {"worktree"}}, Pins: []c.SidebarPin{}}
+	return &c.SidebarState{ProjectOrder: []string{id}, Pins: []c.SidebarPin{}}
 }
 
 // A late refresh cannot undo accepted navigation, and a second drag/pin cannot
@@ -87,8 +87,8 @@ func TestSidebarPreferencesRejectsStaleReadsAcrossMutation(t *testing.T) {
 	if snapshot.Busy || snapshot.State.ProjectOrder[0] != "latest" {
 		t.Fatal("latest accepted navigation was lost")
 	}
-	snapshot.State.WorktreeOrders["latest"][0] = "caller mutation"
-	if s.Snapshot().State.WorktreeOrders["latest"][0] != "worktree" {
+	snapshot.State.ProjectOrder[0] = "caller mutation"
+	if s.Snapshot().State.ProjectOrder[0] != "latest" {
 		t.Fatal("consumer mutated provider-owned preferences")
 	}
 }
@@ -177,7 +177,7 @@ func TestSidebarControllerPreservesAcceptedWriteAcrossUnmount(t *testing.T) {
 			return nil
 		}
 	}
-	empty := c.SidebarState{ProjectOrder: []string{}, WorktreeOrders: map[string][]string{}, Pins: []c.SidebarPin{}}
+	empty := c.SidebarState{ProjectOrder: []string{}, Pins: []c.SidebarPin{}}
 	p.Mount()
 	first, second := read(), read()
 	first <- sidebarAnswer{value: &empty}
@@ -300,29 +300,18 @@ func (a *sidebarControllerAPI) OnRuntimeRestart(f func()) func() {
 	return func() { a.unsubscribed++ }
 }
 
-// Sidebar moves must stay within the actual project's visible siblings. A
-// project shortcut sharing a worktree ID cannot hide that worktree, and pinned
-// rows cannot become invisible insertion anchors in the ordinary tree.
-func TestSidebarMovementScopesPreserveVisibleResourceOwnership(t *testing.T) {
-	projects := []c.ProjectWithWorktrees{
-		{Project: c.Project{ID: "p"}, Worktrees: []c.Worktree{{ID: "a"}, {ID: "b"}, {ID: "c"}}},
-		{Project: c.Project{ID: "q"}, Worktrees: []c.Worktree{{ID: "p"}}},
+// Pinned Projects cannot become invisible insertion anchors in the ordinary
+// Project list, and the pin region keeps its own order.
+func TestSidebarMovementScopesExcludePinnedProjects(t *testing.T) {
+	projects := []c.ProjectWithWorktrees{{Project: c.Project{ID: "p"}}, {Project: c.Project{ID: "q"}}, {Project: c.Project{ID: "r"}}}
+	state := c.SidebarState{ProjectOrder: []string{"r", "q", "p"}, Pins: []c.SidebarPin{{Target: c.SidebarTarget{Kind: "project", ID: "q"}}}}
+	got := SidebarSiblings(projects, state, "tree")
+	if len(got) != 2 || got[0].ID != "r" || got[1].ID != "p" {
+		t.Fatal("pinned Project became a tree drop anchor", got)
 	}
-	state := c.SidebarState{ProjectOrder: []string{"q", "p"}, WorktreeOrders: map[string][]string{"p": {"c", "a"}}, Pins: []c.SidebarPin{{Target: c.SidebarTarget{Kind: "project", ID: "p"}}, {Target: c.SidebarTarget{Kind: "worktree", ID: "a"}}}}
-	got := SidebarSiblings(projects, state, c.SidebarTarget{Kind: "worktree", ID: "b"}, "tree")
-	if len(got) != 2 || got[0].ID != "c" || got[1].ID != "b" {
-		t.Fatal("pinned or wrong-project drop anchors", got)
-	}
-	got = SidebarSiblings(projects, state, c.SidebarTarget{Kind: "worktree", ID: "p"}, "tree")
-	if len(got) != 1 || got[0].ID != "p" {
-		t.Fatal("project pin hid same-ID worktree", got)
-	}
-	if SidebarScope(projects, c.SidebarTarget{Kind: "worktree", ID: "p"}, "tree") == SidebarScope(projects, c.SidebarTarget{Kind: "worktree", ID: "b"}, "tree") {
-		t.Fatal("different project drag scopes merged")
-	}
-	got = SidebarSiblings(projects, state, c.SidebarTarget{Kind: "project", ID: "q"}, "pins")
-	if len(got) != 2 || got[0].Kind != "project" || got[1].Kind != "worktree" {
-		t.Fatal("mixed pin region lost identity", got)
+	got = SidebarSiblings(projects, state, "pins")
+	if len(got) != 1 || got[0].ID != "q" {
+		t.Fatal("pin region lost its shortcut", got)
 	}
 }
 

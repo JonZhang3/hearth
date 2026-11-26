@@ -61,7 +61,7 @@ func (d *desktop) loadChatCatalog() {
 			d.chat.catalogLoading = false
 			d.chat.catalogFailure = err
 			if err == nil {
-				d.chat.catalog = entries
+				d.chat.catalog, d.chat.catalogLoaded = entries, true
 				for _, entry := range entries {
 					if entry.Enabled && entry.Snapshot != nil && entry.Snapshot.Status == "checking" {
 						time.AfterFunc(500*time.Millisecond, func() {
@@ -99,10 +99,24 @@ func chatConfigurationInput(view *chatView) c.ChatThreadConfigurationInput {
 	return input
 }
 
+// chatViewHost is where a Chat's Provider runs. The Composer shown before
+// any Project exists has no Worktree yet; it chooses from this machine's
+// Providers, where a first local Project's Chat starts.
+func (d *desktop) chatViewHost(view *chatView) (c.ExecutionHost, bool) {
+	if view.unbound {
+		return c.ExecutionHost{Kind: "local"}, true
+	}
+	return d.chatWorktreeHost(view.snapshot.Thread.WorktreeID)
+}
+
 // configureChat serializes next-Turn changes and retains the latest intent while
 // an earlier configuration request is in flight. Provider execution remains Runtime-owned.
 func (d *desktop) configureChat(view *chatView, input c.ChatThreadConfigurationInput) {
 	if view.movingWorktree {
+		return
+	}
+	if view.unbound {
+		d.configureUnboundChat(view, input)
 		return
 	}
 	input.ModelOptions = maps.Clone(input.ModelOptions)
@@ -294,7 +308,7 @@ func (d *desktop) loadWorktreeChatCatalog(view *chatView, host c.ExecutionHost) 
 func (d *desktop) chatCatalogEntries(view *chatView) []c.ChatConfigurationProvider {
 	result := []c.ChatConfigurationProvider{}
 	thread := view.snapshot.Thread
-	host, ok := d.chatWorktreeHost(thread.WorktreeID)
+	host, ok := d.chatViewHost(view)
 	if !ok {
 		return result
 	}
@@ -366,6 +380,32 @@ func (d *desktop) changeChatModelOption(view *chatView, entry c.ChatConfiguratio
 	d.configureChat(view, input)
 }
 
+// chatConfigurationLoading reports a Chat whose model cannot be named yet:
+// its host's catalog has not arrived, or its Provider is still probing. An
+// empty or failed catalog is not loading; the picker then asks for a model.
+func (d *desktop) chatConfigurationLoading(view *chatView) bool {
+	input := chatConfigurationInput(view)
+	entries := d.chatCatalogEntries(view)
+	if selected, _ := selectedChatModel(entries, input); selected != nil {
+		return false
+	}
+	state := &view.configuration
+	loaded := d.chat.catalogLoaded || d.chat.catalogFailure != nil
+	if host, ok := d.chatViewHost(view); ok && host.Kind == "ssh" {
+		loaded = host.ConnectionProfileID != nil && state.remoteCatalogHost == *host.ConnectionProfileID && (!state.remoteCatalogLoading || state.remoteCatalogError != nil)
+	}
+	if !loaded {
+		return true
+	}
+	for _, entry := range entries {
+		if entry.Enabled && entry.Snapshot != nil && entry.Snapshot.Status == "checking" &&
+			(input.ProviderInstanceID == "" || entry.InstanceID == input.ProviderInstanceID) {
+			return true
+		}
+	}
+	return false
+}
+
 func (d *desktop) chatModelPicker(ctx *n.Context, view *chatView) {
 	t, tr := d.theme, d.tr
 	state := &view.configuration
@@ -382,24 +422,23 @@ func (d *desktop) chatModelPicker(ctx *n.Context, view *chatView) {
 			label += " " + tr.ReasoningEffortLabel(effort)
 		}
 	}
-	thread := view.snapshot.Thread
-	modelChangePending := state.desired != nil && (thread.ProviderInstanceID == nil || *thread.ProviderInstanceID != input.ProviderInstanceID ||
-		thread.ModelID == nil || *thread.ModelID != input.ModelID || !reflect.DeepEqual(thread.ModelOptions, input.ModelOptions))
-	host, resolved := d.chatWorktreeHost(thread.WorktreeID)
+	// A selection still saving stays enabled: newer choices queue behind it,
+	// and disabling it for the round trip would flash the trigger.
+	host, resolved := d.chatViewHost(view)
 	catalogError, catalogLoading := d.chat.catalogFailure, d.chat.catalogLoading
 	if host.Kind == "ssh" {
 		catalogError, catalogLoading = state.remoteCatalogError, state.remoteCatalogLoading
 	}
-	trigger := t.Button(ctx, u.ButtonOptions{Label: tr.ChatModel(), Variant: u.ButtonGhost, Size: "sm", Disabled: modelChangePending || !resolved, Expanded: state.open, Popup: n.PopupDialog, Children: func() {
+	trigger := t.Button(ctx, u.ButtonOptions{Label: tr.ChatModel(), Variant: u.ButtonGhost, Size: "sm", Disabled: !resolved, Expanded: state.open, Popup: n.PopupDialog, Children: func() {
 		if selected != nil {
 			assets.ProviderLogo(ctx, selected.Kind, t.Tokens.Dark).Size(14, 14)
 		}
-		n.Text(ctx, label).SingleLine().FontSize(t.UIFontSize).FontWeight(400)
+		n.Text(ctx, label).MinWidth(0).SingleLine().FontSize(t.UIFontSize).FontWeight(400)
 		if core.GetFastMode(&c.ModelSelection{Options: input.ModelOptions}) != "" {
 			n.Icon(ctx, icons.Filled("ZapIcon")).Size(12, 12).TextColor(t.Tokens.Color("fast"))
 		}
 		n.Icon(ctx, icons.Get("ArrowDown01Icon", false)).Size(14, 14).TextColor(t.Tokens.Color("muted-foreground"))
-	}})
+	}}).MinWidth(0).Shrink(1) // A narrow Composer shortens the model name.
 	if trigger.Clicked() {
 		state.open = !state.open
 		state.screen = "main"
@@ -763,7 +802,7 @@ func (d *desktop) chatAutoAcceptPermissions(ctx *n.Context, view *chatView) {
 	}
 	enabled := input.AutoAcceptPermissions != nil && *input.AutoAcceptPermissions
 	label := tr.ChatAutoAcceptPermissions()
-	button := t.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "icon-sm", Disabled: view.configuration.busy, Children: func() {
+	button := t.Button(ctx, u.ButtonOptions{Label: label, Variant: u.ButtonGhost, Size: "icon-sm", Children: func() {
 		n.Icon(ctx, icons.Get("ShieldCheckIcon", false)).Size(16, 16)
 	}}).Role(n.RoleToggleButton).Checked(enabled).TextColor(t.Tokens.Color("muted-foreground"))
 	if enabled {
@@ -839,7 +878,7 @@ func (d *desktop) chatModePicker(ctx *n.Context, view *chatView, compact bool) {
 		if chatUnrestrictedPermission(mode) {
 			hoverFill = n.Oklch(.705, .213, 47.604).Alpha(.15)
 		}
-		trigger := t.SelectChoiceWithOptions(ctx, &mode, options, u.SelectChoiceOptions{Label: tr.ChatRuntimeMode(), Disabled: state.busy, Ghost: true, HoverFill: hoverFill, Inline: true, PanelWidth: 360, ChevronSize: 14, RenderValue: func(ctx *n.Context, text string) {
+		trigger := t.SelectChoiceWithOptions(ctx, &mode, options, u.SelectChoiceOptions{Label: tr.ChatRuntimeMode(), Ghost: true, HoverFill: hoverFill, Inline: true, PanelWidth: 360, ChevronSize: 14, RenderValue: func(ctx *n.Context, text string) {
 			n.Row(ctx).Grow(1).MinWidth(0).Gap(6).AlignItems(n.Center).Children(func() {
 				n.Icon(ctx, icons.Get(chatPermissionIcon(mode), false)).Size(14, 14)
 				label := n.Text(ctx, text).Grow(1).MinWidth(0).SingleLine().FontSize(t.UIFontSize).FontWeight(400)
@@ -860,7 +899,7 @@ func (d *desktop) chatModePicker(ctx *n.Context, view *chatView, compact bool) {
 		}
 		return
 	}
-	anchor := t.Button(ctx, u.ButtonOptions{Label: tr.ChatRuntimeMode(), Variant: u.ButtonGhost, Size: "icon-sm", Expanded: state.permissionOpen, Popup: n.PopupDialog, Disabled: state.busy, Children: func() { n.Icon(ctx, icons.Get(chatPermissionIcon(mode), false)).Size(16, 16) }}).Description(name)
+	anchor := t.Button(ctx, u.ButtonOptions{Label: tr.ChatRuntimeMode(), Variant: u.ButtonGhost, Size: "icon-sm", Expanded: state.permissionOpen, Popup: n.PopupDialog, Children: func() { n.Icon(ctx, icons.Get(chatPermissionIcon(mode), false)).Size(16, 16) }}).Description(name)
 	if chatUnrestrictedPermission(mode) {
 		anchor.TextColor(n.Oklch(.705, .213, 47.604))
 	}
@@ -873,7 +912,7 @@ func (d *desktop) chatModePicker(ctx *n.Context, view *chatView, compact bool) {
 			n.Text(ctx, tr.ChatRuntimeMode()).Padding(8, 10).FontSize(t.UIFontSize).FontWeight(400).TextColor(t.Tokens.Color("muted-foreground"))
 			for _, option := range modes {
 				title, _ := tr.ChatPermissionLabel(option)
-				row := t.PopoverOption(ctx, option, title, option == mode, state.busy, func() {
+				row := t.PopoverOption(ctx, option, title, option == mode, false, func() {
 					n.Icon(ctx, icons.Get(chatPermissionIcon(option), false)).Size(16, 16)
 				}).Role(n.RoleToggleButton).Checked(option == mode).Padding(8, 10).Gap(10).FontWeight(400)
 				if option == mode {
@@ -1073,7 +1112,7 @@ func (d *desktop) chatAccountPicker(ctx *n.Context, view *chatView, interactive 
 	if input.ProviderInstanceID == "" || d.data == nil {
 		return
 	}
-	host, ok := d.chatWorktreeHost(view.snapshot.Thread.WorktreeID)
+	host, ok := d.chatViewHost(view)
 	if !ok {
 		return
 	}
@@ -1160,7 +1199,7 @@ func (d *desktop) chatAccountPicker(ctx *n.Context, view *chatView, interactive 
 	}
 	t.SelectChoiceWithOptions(ctx, &value, options, u.SelectChoiceOptions{
 		Label: tr.ChatComposerAccount(), Ghost: true, Small: true, Inline: true, PanelWidth: 288,
-		Disabled: !interactive || view.sending || state.busy || thread.Status == "running", Controlled: true,
+		Disabled: !interactive || thread.Status == "running", Controlled: true,
 		RenderValue: func(c *n.Context, _ string) { render(c) },
 		OnValueChange: func(next []string) {
 			if len(next) != 1 {
@@ -1177,4 +1216,35 @@ func (d *desktop) chatAccountPicker(ctx *n.Context, view *chatView, interactive 
 			d.configureChat(view, input)
 		},
 	}).MaxWidth(150)
+}
+
+// configureUnboundChat applies a choice made before any Chat exists. There is
+// nothing to save it to yet, so it becomes what a new Chat starts with.
+func (d *desktop) configureUnboundChat(view *chatView, input c.ChatThreadConfigurationInput) {
+	before := view.snapshot.Thread
+	thread := before
+	if input.ProviderInstanceID != "" {
+		provider := input.ProviderInstanceID
+		thread.ProviderInstanceID = &provider
+	}
+	if input.ModelID != "" {
+		model := input.ModelID
+		thread.ModelID = &model
+	}
+	thread.ModelOptions = maps.Clone(input.ModelOptions)
+	if input.RuntimeMode != nil {
+		thread.RuntimeMode = *input.RuntimeMode
+	}
+	if input.AutoAcceptPermissions != nil {
+		thread.AutoAcceptPermissions = *input.AutoAcceptPermissions
+	}
+	if input.InteractionMode != nil {
+		thread.InteractionMode = *input.InteractionMode
+	}
+	view.snapshot.Thread = thread
+	d.chat.selectionSequence++
+	d.rememberChatSelection(before, thread, d.chat.selectionSequence)
+	if d.window != nil {
+		d.window.Invalidate()
+	}
 }

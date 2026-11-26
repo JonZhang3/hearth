@@ -18,10 +18,6 @@ type worktreeTitleState struct {
 
 var titleParts = regexp.MustCompile(`(<project\s*/>|<worktree\s*/>)`)
 
-func (d *desktop) worktreeTitle(ctx *n.Context) {
-	d.worktreeTitleSelecting(ctx, d.selectWorktree)
-}
-
 func (d *desktop) worktreeTitleSelecting(ctx *n.Context, onSelect func(string)) {
 	d.worktreeTitlePicker(ctx, &d.title, onSelect, false, "")
 }
@@ -120,8 +116,21 @@ func (d *desktop) worktreeTitlePicker(ctx *n.Context, s *worktreeTitleState, onS
 			options = append(options, u.PopoverListOption{ID: p.Project.ID, Label: p.Project.Name, Icon: func() { d.projectMark(ctx, p.Project.ID, p.Project.IconPreference, false) }})
 		}
 		if id := d.theme.PopoverOptionsList(ctx, d.tr.ChatChooseProject(), project.Project.ID, s.projectOpen, options); id != "" {
-			s.pendingProject = id
 			s.projectOpen = false
+			if !worktreeAnchor.Valid() {
+				// A title without a Worktree picks the Project's preferred
+				// checkout, the one its new Chat button uses.
+				projectAnchor.Focus()
+				for _, p := range d.data.Projects {
+					if p.Project.ID == id && id != project.Project.ID {
+						if w := d.projectChatWorktree(p); w != nil {
+							onSelect(w.ID)
+						}
+					}
+				}
+				return
+			}
+			s.pendingProject = id
 			s.openFrames = 2
 			ctx.AnimationFrame()
 		}

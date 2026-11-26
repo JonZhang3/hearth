@@ -8,11 +8,11 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"path/filepath"
-	"runtime"
 	"strings"
 	"syscall"
 	"time"
+
+	r "github.com/JonZhang3/hearth/apps/desktop-native/internal/runtime"
 )
 
 // resolveStartupPath imports only PATH, matching Electron's Runtime. The
@@ -20,13 +20,7 @@ import (
 func resolveStartupPath(parent context.Context, home string) {
 	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
 	defer cancel()
-	shell := strings.TrimSpace(os.Getenv("SHELL"))
-	if !filepath.IsAbs(shell) {
-		shell = "/bin/sh"
-		if runtime.GOOS == "darwin" {
-			shell = "/bin/zsh"
-		}
-	}
+	shell := r.DefaultLoginShell()
 	const marker = "__HEARTH_AGENT_ENV__"
 	cmd := exec.CommandContext(ctx, shell, "-l", "-i", "-c", `/bin/sh -c 'printf "__HEARTH_AGENT_ENV__%s\000" "$PATH"'`)
 	cmd.Dir = home

@@ -152,7 +152,7 @@ func (d *desktop) openTerminalLinkTarget(view *desktopTerminal, in c.NativeTermi
 			d.openTerminalExternalFile(view, in, target, generation)
 		} else if d.data != nil && d.data.Session != nil && d.data.Session.WorktreeID == target.WorktreeID {
 			d.openTerminalWorktreeTarget(target)
-		} else if !d.worktreeUnavailable(target.WorktreeID) && !d.fileClose.open && !d.fileClose.pending {
+		} else if !d.worktreeBusy(target.WorktreeID) && !d.fileClose.open && !d.fileClose.pending {
 			d.terminalLink = &target
 			d.selectWorktree(target.WorktreeID)
 		}
@@ -160,7 +160,7 @@ func (d *desktop) openTerminalLinkTarget(view *desktopTerminal, in c.NativeTermi
 }
 
 func (d *desktop) openTerminalExternalFile(view *desktopTerminal, in c.NativeTerminalRequest, target c.NativeTerminalLink, generation uint64) {
-	if d.worktreeUnavailable(in.WorktreeID) || d.data == nil || d.data.Session == nil || d.data.Session.WorktreeID != in.WorktreeID {
+	if d.worktreeBusy(in.WorktreeID) || d.data == nil || d.data.Session == nil || d.data.Session.WorktreeID != in.WorktreeID {
 		return
 	}
 	stream := view.stream
@@ -187,7 +187,7 @@ func (d *desktop) openLinkedFile(worktree string, target c.NativeTerminalLink, v
 	currentLink := func() bool {
 		valid := false
 		mygo.RunOnMain(func() {
-			valid = visible() && !d.worktreeUnavailable(worktree)
+			valid = visible() && !d.worktreeBusy(worktree)
 		})
 		return valid
 	}

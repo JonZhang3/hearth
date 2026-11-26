@@ -8,7 +8,6 @@ import (
 	"github.com/egoist/mygo"
 	n "github.com/egoist/mygo/ui"
 	"slices"
-	"strings"
 )
 
 type projectRemovalState struct {
@@ -51,7 +50,7 @@ func (d *desktop) projectRemovalDialog(ctx *n.Context) {
 	t.AlertDialogContent(ctx, &s.dialog, &s.open, options, func(panel n.Element) {
 		t.AlertDialogHeader(ctx, options, nil, func() { t.AlertDialogTitle(ctx, options.Title); t.AlertDialogDescription(ctx, description) })
 		if s.inspection != nil && len(s.inspection.Blockers) > 0 {
-			n.Text(ctx, tr.NavigationRemovalBlocked(strings.Join(s.inspection.Blockers, ", "))).Role(n.RoleAlert).TextColor(t.Tokens.Color("destructive"))
+			d.removalBlockers(ctx, s.inspection.Blockers)
 		}
 		if s.failure != "" {
 			n.Text(ctx, s.failure).Role(n.RoleAlert).TextColor(t.Tokens.Color("destructive"))
@@ -108,9 +107,8 @@ func (d *desktop) removeProject(s *projectRemovalState) {
 				delete(d.projectIcons, s.project.Project.ID)
 				if view := &d.projectCommandsView; view.project.Project.ID == s.project.Project.ID {
 					view.open = false
-					view.request++
-					view.items = nil
 				}
+				d.forgetProjectScripts(s.project.Project.ID)
 			}
 			d.updateSSHAuthenticationScope()
 			s.busy = false
@@ -127,6 +125,6 @@ func (d *desktop) removeProject(s *projectRemovalState) {
 func (d *desktop) projectRemovalBlocked(s *projectRemovalState) bool {
 	return s.busy || s.inspection == nil || len(s.inspection.Blockers) > 0 ||
 		slices.ContainsFunc(s.project.Worktrees, func(worktree c.Worktree) bool {
-			return d.worktreeWritePending(worktree.ID) || d.worktreeUnavailable(worktree.ID)
+			return d.worktreeWritePending(worktree.ID) || d.worktreeBusy(worktree.ID)
 		})
 }

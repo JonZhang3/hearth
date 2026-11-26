@@ -148,7 +148,7 @@ func (d *desktop) saveAllFiles() {
 			}
 			session := sessions[ref.WorktreeID]
 			if session == nil {
-				session, err = d.client.GetWorktreeSession(ctx, ref.WorktreeID)
+				session, err = d.client.GetWorktreeTabs(ctx, ref.WorktreeID)
 				if err != nil {
 					break
 				}
@@ -260,7 +260,7 @@ func (d *desktop) selectWorktreeTab(id, tabID string) {
 		s.pendingNavigation = func() { d.selectWorktreeTab(id, tabID) }
 		return
 	}
-	if d.worktreeUnavailable(id) || d.fileClose.open || d.fileClose.pending {
+	if d.worktreeBusy(id) || d.fileClose.open || d.fileClose.pending {
 		return
 	}
 	s.pendingNavigation = nil
@@ -289,7 +289,7 @@ func (d *desktop) selectWorktreeTab(id, tabID string) {
 }
 
 func (d *desktop) loadSelectedWorktree(id string) {
-	if d.worktreeUnavailable(id) {
+	if d.worktreeBusy(id) {
 		d.applyNavigation(nil)
 		return
 	}
@@ -390,7 +390,7 @@ func (d *desktop) openSidebarChat(item c.WorktreeAgentSummary) {
 		s.pendingNavigation = func() { d.openSidebarChat(item) }
 		return
 	}
-	if d.worktreeUnavailable(item.WorktreeID) || d.fileClose.open || d.fileClose.pending {
+	if d.worktreeBusy(item.WorktreeID) || d.fileClose.open || d.fileClose.pending {
 		return
 	}
 	s.pendingNavigation = nil
@@ -398,7 +398,7 @@ func (d *desktop) openSidebarChat(item c.WorktreeAgentSummary) {
 	d.notifications.pendingChat = chatNotificationTarget{}
 	if item.Kind == "terminal" {
 		if item.TabID != nil {
-			d.selectWorktreeTab(item.WorktreeID, *item.TabID)
+			d.presentTerminalView(item.WorktreeID, *item.TabID, nil)
 		}
 		return
 	}

@@ -56,9 +56,14 @@ type explorerView struct {
 	rootMenu                   u.ContextMenuState
 	trashing                   bool
 
-	worktree        string
-	directories     map[string][]c.DirectoryEntry
+	worktree    string
+	directories map[string][]c.DirectoryEntry
+	// expanded belongs to viewID, the Chat view presenting this Worktree; the
+	// directory listings are shared by every view.
 	expanded        map[string]bool
+	viewID          string
+	savedExpanded   []string
+	expandedTimer   *time.Timer
 	loading         map[string]uint64
 	revision        uint64
 	expansion       uint64
@@ -100,6 +105,7 @@ func (d *desktop) explorerView() *explorerView {
 		if i := slices.Index(d.explorer.order, id); i >= 0 && i != len(d.explorer.order)-1 {
 			d.explorer.order = append(slices.Delete(d.explorer.order, i, i+1), id)
 		}
+		d.presentExplorerView(v, d.data.Session)
 		return v
 	}
 	v := &explorerView{worktree: id, directories: map[string][]c.DirectoryEntry{}, expanded: map[string]bool{}, loading: map[string]uint64{}, visibility: app.ExplorerVisibility{ShowDotfiles: true, ShowIgnoredFiles: true}, selected: -1, dirty: true, git: map[string]c.ExplorerGitDecoration{}}
@@ -114,6 +120,7 @@ func (d *desktop) explorerView() *explorerView {
 		})
 	})
 	d.readExplorerVisibility(v)
+	d.presentExplorerView(v, d.data.Session)
 	d.explorer.views[id] = v
 	d.explorer.order = append(d.explorer.order, id)
 	if len(d.explorer.order) > 12 {
@@ -125,8 +132,19 @@ func (d *desktop) explorerView() *explorerView {
 			delete(d.explorer.views, old)
 		}
 	}
-	d.loadExplorerDirectory(v, "", false)
+	// A missing or removed checkout has nothing to list; reading it would
+	// only surface a failure toast every time its Chat is opened.
+	if d.worktreeAvailable(id) {
+		d.loadExplorerDirectory(v, "", false)
+	}
 	return v
+}
+
+// worktreeAvailable reports whether a Worktree's checkout can be read. An
+// unknown Worktree is assumed readable until the Project list says otherwise.
+func (d *desktop) worktreeAvailable(id string) bool {
+	_, w := d.worktreeByID(id)
+	return w == nil || w.Availability == "available"
 }
 func (d *desktop) explorerError(v *explorerView, err error) {
 	if err != nil {
@@ -370,6 +388,69 @@ func (d *desktop) projectExplorer(v *explorerView) {
 	v.dirty = false
 	v.rowsRevision++
 	d.rebuildExplorerGit(v)
+	d.saveExplorerExpanded(v)
+}
+
+// presentExplorerView shows the expansion the presented Chat view saved. The
+// directories it reopens load like any expanded directory.
+func (d *desktop) presentExplorerView(v *explorerView, session *c.WorktreeSession) {
+	if session == nil || v.viewID == session.ViewID {
+		return
+	}
+	if v.expandedTimer != nil {
+		v.expandedTimer.Stop()
+		v.expandedTimer = nil
+	}
+	v.viewID = session.ViewID
+	v.savedExpanded = slices.Clone(session.Sidebar.ExplorerExpanded)
+	v.expanded = map[string]bool{}
+	for _, dir := range v.savedExpanded {
+		v.expanded[dir] = true
+		if v.loader != nil {
+			d.loadExplorerDirectory(v, dir, false)
+		}
+	}
+	v.expansion++
+	v.dirty = true
+}
+
+// saveExplorerExpanded writes the presented view's expansion back to it a
+// moment after it settles, so a burst of toggles costs one write.
+func (d *desktop) saveExplorerExpanded(v *explorerView) {
+	expanded := make([]string, 0, len(v.expanded))
+	for dir, open := range v.expanded {
+		if open && dir != "" {
+			expanded = append(expanded, dir)
+		}
+	}
+	slices.Sort(expanded)
+	if len(expanded) > c.MaxExplorerExpanded {
+		expanded = expanded[:c.MaxExplorerExpanded]
+	}
+	if slices.Equal(expanded, v.savedExpanded) || v.viewID == "" {
+		return
+	}
+	v.savedExpanded = expanded
+	if v.expandedTimer != nil {
+		v.expandedTimer.Stop()
+	}
+	worktree, view := v.worktree, v.viewID
+	v.expandedTimer = time.AfterFunc(400*time.Millisecond, func() {
+		mygo.RunOnMain(func() {
+			if d.explorer.views[worktree] != v || v.viewID != view {
+				return
+			}
+			v.expandedTimer = nil
+			d.changeWorktreeSession(worktree, func(current *c.WorktreeSession) (*c.WorktreeSession, error) {
+				if current.ViewID != view || slices.Equal(current.Sidebar.ExplorerExpanded, expanded) {
+					return current, nil
+				}
+				next := *current
+				next.Sidebar.ExplorerExpanded = expanded
+				return &next, nil
+			})
+		})
+	})
 }
 func explorerHighCost(p string) bool {
 	for _, s := range strings.Split(p, "/") {

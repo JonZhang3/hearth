@@ -2,6 +2,7 @@ package contracts
 
 import (
 	"encoding/json"
+	"strings"
 )
 
 // WorktreeTab is the original persisted union. Concrete payloads stay typed;
@@ -209,6 +210,9 @@ type WorktreeSourceControlState struct {
 	HistoryRefFilter        SourceControlHistoryRefFilter `json:"historyRefFilter"`
 	CollapsedBranchPaths    []string                      `json:"collapsedBranchPaths"`
 }
+
+// WorktreeSidebarState is one Chat view's right Sidebar: what it shows, how
+// wide it is, and how its tools are arranged, independently of other Chats.
 type WorktreeSidebarState struct {
 	Visible       bool                       `json:"visible"`
 	Width         int                        `json:"width"`
@@ -218,10 +222,37 @@ type WorktreeSidebarState struct {
 	TabIDs        []string                   `json:"tabIds"`
 	ActiveTabID   *string                    `json:"activeTabId"`
 	SourceControl WorktreeSourceControlState `json:"sourceControl"`
+	// ExplorerExpanded lists the File explorer directories this view expanded.
+	ExplorerExpanded []string `json:"explorerExpanded"`
 }
+
+const terminalViewPrefix = "terminal:"
+
+// TerminalViewID names the view an agent Terminal session presents in, like a
+// Chat's view, when chosen from the Sidebar.
+func TerminalViewID(tabID string) string { return terminalViewPrefix + tabID }
+
+// IsBlankView reports whether this is the Worktree's blank view, which holds
+// its new-chat page.
+func (s *WorktreeSession) IsBlankView() bool { return s.ViewID == s.WorktreeID }
+
+// TerminalViewTab names the Terminal Tab this view exists to show, when it is
+// an agent Terminal session's view.
+func (s *WorktreeSession) TerminalViewTab() (string, bool) {
+	return strings.CutPrefix(s.ViewID, terminalViewPrefix)
+}
+
+// WorktreeSession is one Chat's view of its Worktree: its Tabs, their layout
+// and its right Sidebar. A Worktree has one view per Chat plus a blank view,
+// whose ViewID is the Worktree ID, for its new-chat page, and one per agent
+// Terminal session started from a Project's "+" menu. File Tabs are shared:
+// views that show the same file use the same Tab ID, so they share its editor
+// and draft. A Terminal Tab belongs to the one view that opened it and ends
+// with that view.
 type WorktreeSession struct {
 	SchemaVersion  int                        `json:"schemaVersion"`
 	WorktreeID     string                     `json:"worktreeId"`
+	ViewID         string                     `json:"viewId"`
 	Tabs           []WorktreeTab              `json:"tabs"`
 	ActiveTabID    *string                    `json:"activeTabId"`
 	Browser        WorktreeBrowserState       `json:"browser"`
@@ -230,6 +261,10 @@ type WorktreeSession struct {
 	MainLayout     WorktreeTabGroupLayoutNode `json:"mainLayout"`
 	FocusedGroupID string                     `json:"focusedGroupId"`
 	UpdatedAt      string                     `json:"updatedAt"`
+	// SharedTabIDs lists this view's File Tabs that another view also shows.
+	// Runtime reports it on every read and never stores it; closing a shared
+	// Tab only takes it out of this view. A Terminal is never shared.
+	SharedTabIDs []string `json:"sharedTabIds,omitempty"`
 }
 
 // UnmarshalJSON uses the complete contract parser and only replaces the receiver

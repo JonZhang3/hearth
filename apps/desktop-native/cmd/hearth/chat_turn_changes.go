@@ -33,7 +33,7 @@ func (s *chatTurnChangesState) project() {
 func (d *desktop) chatTurnChanges(ctx *n.Context, view *chatView, turn, revision string) {
 	thread := view.snapshot.Thread
 	// A host-run Chat reads its turn evidence through the Worktree's Relay.
-	if view.snapshot.Execution == c.ChatExecutionHostHistory {
+	if view.snapshot.Execution.TranscriptOnly() {
 		return
 	}
 	if view.turnChanges == nil {

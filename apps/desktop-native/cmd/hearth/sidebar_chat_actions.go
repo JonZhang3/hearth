@@ -22,7 +22,6 @@ type sidebarChatActions struct {
 	err                error
 	dialog             u.DialogState
 	root               n.Rect
-	focusWorktree      string
 }
 
 type sidebarChatDeparture struct {
@@ -65,7 +64,8 @@ func (d *desktop) sidebarChatMenu(ctx *n.Context, anchor n.Element, item c.Workt
 	case "rename":
 		s.rename, s.title, s.err, s.renameOpen = item, item.Title, nil, true
 	case "archive", "remove":
-		d.runSidebarChatAction(item, action, "", bounds, ctx.Preferences().ReduceMotion)
+		reduced := ctx.Preferences().ReduceMotion
+		d.endingChatTerminals(item.WorktreeID, item.ThreadID, func() { d.runSidebarChatAction(item, action, "", bounds, reduced) })
 	case "close":
 		if item.Kind == "terminal" {
 			d.closeTerminalTab(item.WorktreeID, *item.TabID, false)
@@ -76,7 +76,7 @@ func (d *desktop) sidebarChatMenu(ctx *n.Context, anchor n.Element, item c.Workt
 }
 
 func (d *desktop) sidebarAgentActionPending(item c.WorktreeAgentSummary) bool {
-	if d.worktreeUnavailable(item.WorktreeID) || d.sidebarChatActions.changing[item.Key()] || d.sidebarChatActions.pending[item.Key()] != nil {
+	if d.worktreeBusy(item.WorktreeID) || d.sidebarChatActions.changing[item.Key()] || d.sidebarChatActions.pending[item.Key()] != nil {
 		return true
 	}
 	if item.TabID != nil {
@@ -154,7 +154,7 @@ func (d *desktop) runSidebarChatActionThen(item c.WorktreeAgentSummary, action, 
 				}
 				delete(d.sidebarChats.active, item.Key())
 				delete(d.notifications.unread, item.ThreadID)
-				if h := d.sidebarChats.worktrees[item.WorktreeID]; h != nil {
+				if h := d.sidebarChats.projects[d.sidebarProjectID(item.WorktreeID)]; h != nil {
 					h.items = slices.DeleteFunc(h.items, func(i c.WorktreeAgentSummary) bool { return i.Key() == item.Key() })
 				}
 				d.invalidateSidebarHistory(item.WorktreeID)
@@ -165,7 +165,7 @@ func (d *desktop) runSidebarChatActionThen(item c.WorktreeAgentSummary, action, 
 					delete(d.chat.views, item.ThreadID)
 				}
 				if !d.sidebarNavigating && d.data.Session != nil && d.data.Session.WorktreeID == item.WorktreeID && d.worktreeTabSelection[item.WorktreeID] == nil {
-					s.focusWorktree = item.WorktreeID
+					d.projectMenu.focusProject = d.sidebarProjectID(item.WorktreeID)
 				}
 			}
 		}

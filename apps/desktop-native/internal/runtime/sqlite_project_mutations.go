@@ -14,10 +14,36 @@ func (s *SQLiteStorage) FindLocalProjectByPath(path string) (*c.Project, error) 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var id string
-	err := s.conn.QueryRowContext(context.Background(), `SELECT p.id FROM projects p JOIN project_host_bindings b ON b.project_id=p.id WHERE b.host_key='local' AND b.root_path=?`, path).Scan(&id)
+	err := s.conn.QueryRowContext(context.Background(), `SELECT p.id FROM projects p JOIN project_host_bindings b ON b.project_id=p.id WHERE b.host_key='local' AND b.root_path=? AND p.removed_at IS NULL`, path).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
+	if err != nil {
+		return nil, err
+	}
+	return s.getProjectLocked(id)
+}
+
+// RestoreRemovedLocalProject revives a Project removed from this directory,
+// so its Worktrees keep their identities and its Chats return with it.
+func (s *SQLiteStorage) RestoreRemovedLocalProject(path string) (*c.Project, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var id string
+	err := s.conn.QueryRowContext(context.Background(), `SELECT p.id FROM projects p JOIN project_host_bindings b ON b.project_id=p.id WHERE b.host_key='local' AND b.root_path=? AND p.removed_at IS NOT NULL`, path).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	err = s.transaction(func() error {
+		if _, err := s.conn.ExecContext(context.Background(), `UPDATE projects SET removed_at=NULL WHERE id=?`, id); err != nil {
+			return err
+		}
+		_, err := s.conn.ExecContext(context.Background(), `INSERT OR IGNORE INTO sidebar_project_order(id, position) VALUES (?, (SELECT COALESCE(MAX(position), 0) + 1 FROM sidebar_project_order))`, id)
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -79,7 +105,7 @@ func (s *SQLiteStorage) FindLocalWorktreeByPath(path string) (*c.Worktree, error
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var id string
-	err := s.conn.QueryRowContext(context.Background(), `SELECT w.id FROM worktrees w JOIN project_host_bindings b ON b.id=w.binding_id WHERE b.host_key='local' AND w.path=?`, path).Scan(&id)
+	err := s.conn.QueryRowContext(context.Background(), `SELECT w.id FROM worktrees w JOIN project_host_bindings b ON b.id=w.binding_id WHERE b.host_key='local' AND w.path=? AND w.availability!='removed'`, path).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -131,7 +157,7 @@ func (s *SQLiteStorage) SyncLocalWorktrees(project string, values []c.Worktree) 
 		}
 	}
 	return s.transaction(func() error {
-		if _, err := s.conn.ExecContext(context.Background(), `UPDATE worktrees SET availability='unavailable' WHERE binding_id=?`, binding.ID); err != nil {
+		if _, err := s.conn.ExecContext(context.Background(), `UPDATE worktrees SET availability='unavailable' WHERE binding_id=? AND availability!='removed'`, binding.ID); err != nil {
 			return err
 		}
 		for _, v := range values {
@@ -139,7 +165,7 @@ func (s *SQLiteStorage) SyncLocalWorktrees(project string, values []c.Worktree) 
 			if v.DisplayName != nil {
 				display = *v.DisplayName
 			}
-			_, err := s.conn.ExecContext(context.Background(), `INSERT INTO worktrees(id,project_id,binding_id,path,branch,head,is_main_worktree,availability,display_name) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(binding_id,path) DO UPDATE SET branch=excluded.branch,head=excluded.head,is_main_worktree=excluded.is_main_worktree,availability=excluded.availability`, v.ID, project, binding.ID, v.Path, v.Branch, v.Head, v.IsMainWorktree, v.Availability, display)
+			_, err := s.conn.ExecContext(context.Background(), `INSERT INTO worktrees(id,project_id,binding_id,path,branch,head,is_main_worktree,availability,display_name) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(binding_id,path) WHERE availability!='removed' DO UPDATE SET branch=excluded.branch,head=excluded.head,is_main_worktree=excluded.is_main_worktree,availability=excluded.availability`, v.ID, project, binding.ID, v.Path, v.Branch, v.Head, v.IsMainWorktree, v.Availability, display)
 			if err != nil {
 				return err
 			}

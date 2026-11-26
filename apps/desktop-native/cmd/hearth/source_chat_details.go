@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net/url"
-	"os"
 	"strings"
 
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/app"
@@ -18,6 +17,16 @@ import (
 
 func (d *desktop) mainChatDetails() (*c.ChatTab, *chatView) {
 	session := d.presentedWorktreeSession()
+	// The new-chat page is an unsent Chat with no Tab in the view; it has
+	// details like any Chat.
+	if d.chatLandingVisible(session) {
+		if l := d.chat.landing[session.WorktreeID]; l != nil && l.ready() && d.projectForWorktree(session.WorktreeID) != nil {
+			if view := d.chat.views[l.tab.ThreadID]; view != nil {
+				return &l.tab, view
+			}
+		}
+		return nil, nil
+	}
 	active := mainWorktreeActiveTab(session)
 	if active != nil {
 		for _, item := range session.Tabs {
@@ -39,13 +48,14 @@ const chatDetailsCardWidth float32 = 280
 const chatDetailsInset float32 = 12
 
 func (d *desktop) chatDetailsPresence(ctx *n.Context, frame n.Element, view *chatView, worktree string) float32 {
+	// Presenting a Chat shows the card as it already is; only a toggle or the
+	// window crossing the wide breakpoint animates it. The layout never waits
+	// for the session check: a Chat whose session turns out to be gone hides
+	// the card afterwards, which is rare.
+	mounted := n.Local(frame, "chat-details-mounted", func() bool { return false })
+	first := !*mounted
+	*mounted = true
 	if !view.detailsWide || d.projectForWorktree(worktree) == nil {
-		return 0
-	}
-	// Wait for the first session check so a Chat that turns out to be archived
-	// or deleted never shows the card it hides by default.
-	if view.sessionAccessResolving() {
-		frame.Jump("chat-details", 0)
 		return 0
 	}
 	target := float32(1)
@@ -53,7 +63,7 @@ func (d *desktop) chatDetailsPresence(ctx *n.Context, frame n.Element, view *cha
 	if view.detailsHidden {
 		target, duration, easing = 0, "motion-base", "easing-exit"
 	}
-	if ctx.Preferences().ReduceMotion {
+	if first || ctx.Preferences().ReduceMotion {
 		frame.Jump("chat-details", target)
 		return target
 	}
@@ -66,7 +76,7 @@ func (d *desktop) chatDetailsInline(ctx *n.Context, view *chatView, worktree str
 	}
 	t := d.theme
 	n.Box(ctx).Key("chat-details").Absolute().Top(0).Right(0).Bottom(0).Width(chatDetailsCardWidth + chatDetailsInset).Clip().PassThrough().Children(func() {
-		panel := n.Column(ctx).Width(chatDetailsCardWidth).Margin(chatDetailsInset, chatDetailsInset, 0, 0).Padding(10).Gap(4).Opacity(presence).Translate(chatDetailsInset*(1-presence), 0).Radius(u.RadiusXL).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("popover")).IgnoreInput(view.detailsHidden).AccessHidden(view.detailsHidden).Role(n.RoleGroup).Label(d.tr.ChatDetailsTitle())
+		panel := n.Column(ctx).Width(chatDetailsCardWidth).Margin(chatDetailsInset, chatDetailsInset, 0, 0).Padding(4).Gap(2).Opacity(presence).Translate(chatDetailsInset*(1-presence), 0).Radius(u.RadiusXL).Border(1, t.Tokens.Color("edge")).Background(t.Tokens.Color("popover")).IgnoreInput(view.detailsHidden).AccessHidden(view.detailsHidden).Role(n.RoleGroup).Label(d.tr.ChatDetailsTitle())
 		t.Tokens.Elevate(panel, "panel")
 		panel.Children(func() { d.sourceChatDetails(ctx, worktree, nil) })
 	})
@@ -108,12 +118,24 @@ func (d *desktop) sourceChatDetails(ctx *n.Context, worktree string, popover *bo
 		t.FieldError(ctx, connection.Error.Message)
 	}
 	if selected.Availability != "available" || remote && connection.Status != "connected" {
-		n.Text(ctx, project.Project.Name).FontWeight(500).Wrap()
-		n.Text(ctx, selected.Path).Wrap().TextColor(t.Tokens.Color("muted-foreground"))
-		n.Text(ctx, tr.ChatDetailsUnavailable()).Wrap().Role(n.RoleStatus)
-		if t.Button(ctx, u.ButtonOptions{Label: tr.FileExplorerCopyPath(), Variant: u.ButtonGhost}).Clicked() {
-			mygo.Clipboard.WriteText(selected.Path)
+		// Keep the rows of a live Worktree so the card reads the same; only the
+		// path stays actionable, and the last row says why nothing else is.
+		d.chatDetailsProjectMenu(ctx, *project, selected, nil, remote)
+		muted := t.Tokens.Color("muted-foreground")
+		if selected.Branch != nil && *selected.Branch != "" {
+			n.Row(ctx).FillWidth().Height(32).PaddingX(14).Gap(6).AlignItems(n.Center).TextColor(muted).Children(func() {
+				n.Icon(ctx, icons.Get("GitBranchIcon", false)).Size(16, 16).Shrink(0).AccessHidden(true)
+				n.Text(ctx, *selected.Branch).Grow(1).MinWidth(0).SingleLine()
+			})
 		}
+		status := tr.ChatDetailsUnavailable()
+		if selected.Availability == "removed" {
+			status = tr.ChatDetailsRemoved()
+		}
+		n.Row(ctx).FillWidth().Height(32).PaddingX(14).Gap(6).AlignItems(n.Center).TextColor(muted).Role(n.RoleStatus).Children(func() {
+			n.Icon(ctx, icons.Get("AlertCircleIcon", false)).Size(16, 16).Shrink(0).AccessHidden(true)
+			n.Text(ctx, status).Grow(1).MinWidth(0).SingleLine()
+		})
 		return
 	}
 	var s *sourceWorktree
@@ -249,9 +271,7 @@ func (d *desktop) chatDetailsProjectMenu(ctx *n.Context, project c.ProjectWithWo
 	}
 	// A remote path belongs to another machine's home, so only local paths shorten.
 	if !remote {
-		if home, err := os.UserHomeDir(); err == nil && (displayPath == home || strings.HasPrefix(displayPath, home+string(os.PathSeparator))) {
-			displayPath = "~" + displayPath[len(home):]
-		}
+		displayPath = homeRelativePath(displayPath)
 	}
 	// Keep the separator with the leaf, so truncating the parent reads
 	// "~/.codex/wor…/hearth" rather than "…cod… hearth".
@@ -267,15 +287,19 @@ func (d *desktop) chatDetailsProjectMenu(ctx *n.Context, project c.ProjectWithWo
 	}}).FillWidth().Justify(n.Start)
 	state := n.Local(trigger, "chat-project-menu", func() u.ContextMenuState { return u.ContextMenuState{FitContent: true} })
 	actions := []u.ContextMenuAction{}
-	if !remote {
+	if w.Availability != "available" {
+		actions = append(actions, u.ContextMenuAction{ID: "copy", Label: tr.FileExplorerCopyPath(), Icon: "CopyLinkIcon"})
+	} else if !remote {
 		actions = d.explorerOpenInActions()
 	}
-	actions = append(actions,
-		u.ContextMenuAction{ID: "repo", Label: tr.ChatDetailsOpenRepository(), Icon: "GithubIcon", Disabled: repository == ""},
-		u.ContextMenuAction{},
-		u.ContextMenuAction{ID: "copy", Label: tr.FileExplorerCopyPath(), Icon: "CopyLinkIcon"},
-		u.ContextMenuAction{ID: "terminal", Label: tr.ChatDetailsOpenTerminal(), Icon: "ComputerTerminal01Icon", Disabled: w.Availability != "available" || !d.canCreateTerminal()},
-	)
+	if w.Availability == "available" {
+		actions = append(actions,
+			u.ContextMenuAction{ID: "repo", Label: tr.ChatDetailsOpenRepository(), Icon: "GithubIcon", Disabled: repository == ""},
+			u.ContextMenuAction{},
+			u.ContextMenuAction{ID: "copy", Label: tr.FileExplorerCopyPath(), Icon: "CopyLinkIcon"},
+			u.ContextMenuAction{ID: "terminal", Label: tr.ChatDetailsOpenTerminal(), Icon: "ComputerTerminal01Icon", Disabled: !d.canCreateTerminal()},
+		)
+	}
 	action := t.ContextMenu(ctx, state, trigger, actions)
 	switch {
 	case action == "copy":
@@ -300,7 +324,7 @@ func (d *desktop) chatDetailsProjectMenu(ctx *n.Context, project c.ProjectWithWo
 			})
 		}()
 	}
-	if repository != "" && source.status != nil && source.status.Branch != nil {
+	if repository != "" && source != nil && source.status != nil && source.status.Branch != nil {
 		if t.Button(ctx, u.ButtonOptions{Label: tr.GithubCreatePR(), Variant: u.ButtonGhost, Children: func() {
 			n.Icon(ctx, icons.Get("GithubIcon", false)).Size(16, 16)
 			n.Text(ctx, tr.GithubCreatePR())

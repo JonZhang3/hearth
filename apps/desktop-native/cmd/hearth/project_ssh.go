@@ -223,7 +223,6 @@ func (d *desktop) replaceSSHProject(s *sshProjectState, project c.ProjectWithWor
 		for _, worktree := range d.data.Projects[index].Worktrees {
 			if !live[worktree.ID] {
 				delete(d.tabs, worktree.ID)
-				delete(d.collapsedWorktrees, worktree.ID)
 				d.forgetSidebarWorktreeAgents(worktree.ID)
 			}
 		}

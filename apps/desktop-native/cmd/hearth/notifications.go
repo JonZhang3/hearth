@@ -294,7 +294,6 @@ func notificationText(value string, limit int) string {
 }
 
 func (d *desktop) chatNotificationCopy(event app.ChatNotificationTransition) (string, string) {
-	tr := d.tr
 	var kind *string
 	if id := event.Snapshot.Thread.ProviderInstanceID; id != nil {
 		for _, entry := range d.chat.catalog {
@@ -303,7 +302,7 @@ func (d *desktop) chatNotificationCopy(event app.ChatNotificationTransition) (st
 			}
 		}
 	}
-	title, fallback := d.agentNotificationHeading(event.WorktreeID, kind, event.Activity)
+	title, fallback := d.agentNotificationHeading(event.WorktreeID, event.Snapshot.Thread.Title, kind, event.Activity)
 	candidate := ""
 	if event.Activity == "done" {
 		for _, message := range slices.Backward(event.Snapshot.Messages) {
@@ -324,16 +323,12 @@ func (d *desktop) chatNotificationCopy(event app.ChatNotificationTransition) (st
 			}
 		}
 	}
-	candidates := []string{candidate, fallback, tr.AgentNotificationConversation(event.Snapshot.Thread.Title)}
-	if event.Activity == "done" {
-		candidates = []string{candidate, tr.AgentNotificationConversation(event.Snapshot.Thread.Title), fallback}
+	// The title already names the Chat; the body leads with where it runs.
+	text := notificationText(candidate, 180)
+	if text == "" {
+		text = fallback
 	}
-	for _, text := range candidates {
-		if body := notificationText(text, 180); body != "" {
-			return title, body
-		}
-	}
-	return title, ""
+	return title, notificationText(d.notificationContextName(event.WorktreeID)+" · "+text, 180)
 }
 
 func (d *desktop) openNotificationChat(target chatNotificationTarget) {
@@ -347,7 +342,7 @@ func (d *desktop) openNotificationChat(target chatNotificationTarget) {
 		}
 		return
 	}
-	if d.worktreeUnavailable(target.worktreeID) {
+	if d.worktreeBusy(target.worktreeID) {
 		d.openExistingChat(target.threadID, "", "preview")
 		return
 	}
@@ -356,7 +351,7 @@ func (d *desktop) openNotificationChat(target chatNotificationTarget) {
 
 // Recheck ownership when the target Worktree is unavailable or unknown.
 func (d *desktop) openExistingChat(threadID, worktreeID, openMode string) {
-	if d.worktreeUnavailable(worktreeID) || worktreeID != "" && d.sidebarChatActions.changing["chat:"+threadID] {
+	if d.worktreeBusy(worktreeID) || worktreeID != "" && d.sidebarChatActions.changing["chat:"+threadID] {
 		d.applyNavigation(nil)
 		return
 	}
@@ -394,7 +389,7 @@ func (d *desktop) finishUnresolvedNotificationNavigation(current func() bool, er
 }
 
 func (d *desktop) queueResolvedNotificationChat(snapshot *c.ChatThreadSnapshot, threadID, openMode string, current func() bool) bool {
-	if !current() || !chatWorktreeMatches(snapshot, threadID, "") || d.worktreeUnavailable(snapshot.Thread.WorktreeID) {
+	if !current() || !chatWorktreeMatches(snapshot, threadID, "") || d.worktreeBusy(snapshot.Thread.WorktreeID) {
 		return false
 	}
 	d.openChatInWorktree(threadID, snapshot.Thread.WorktreeID, openMode, current, false)
@@ -463,6 +458,56 @@ func (d *desktop) openChatInWorktree(threadID, worktreeID, openMode string, curr
 				d.window.Show()
 				d.window.Focus()
 			}
+		}
+	})
+}
+
+// startAgentSession starts a Provider's Terminal session in a Project's
+// Worktree, in its own view like a new Chat.
+func (d *desktop) startAgentSession(worktreeID, instance, title string) {
+	paneID := uuid.NewString()
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	tab := &c.TerminalTab{
+		WorktreeTabBase: c.WorktreeTabBase{ID: uuid.NewString(), Kind: "terminal", Title: title, CreatedAt: now},
+		ActivePaneID:    paneID,
+		Layout:          c.TerminalLayoutNode{Kind: "leaf", PaneID: paneID},
+		Panes:           []c.TerminalPaneConfig{{ID: paneID, ProviderInstanceID: &instance, Target: c.TerminalExecutionTarget{Kind: "local"}, Cwd: c.TerminalCwd{Kind: "worktree"}, CreatedAt: now}},
+	}
+	d.presentTerminalView(worktreeID, tab.ID, tab)
+}
+
+func (d *desktop) presentTerminalView(worktreeID, tabID string, created *c.TerminalTab) {
+	if d.worktreeBusy(worktreeID) {
+		return
+	}
+	current := d.beginWorktreeNavigation()
+	var data *app.ActivatedProjects
+	var navigationErr error
+	d.enqueueWorktreeOperation(worktreeID, func(ctx context.Context) (*c.WorktreeSession, error) {
+		if !current() {
+			return nil, nil
+		}
+		saved, err := d.client.OpenTerminalView(ctx, worktreeID, tabID, created)
+		if err != nil {
+			navigationErr = err
+		} else if current() {
+			data, navigationErr = d.owner.SelectWhileCurrent(ctx, worktreeID, current)
+		}
+		if navigationErr != nil && data == nil && current() {
+			data, _ = d.owner.Load(ctx)
+		}
+		return saved, nil
+	}, func(_ error) {
+		if !current() {
+			return
+		}
+		d.sidebarNavigating = false
+		if navigationErr != nil {
+			d.reportWorktreeError(navigationErr, "worktreeErrors.terminalUnavailable")
+		}
+		if d.applyNavigation(data) && navigationErr == nil {
+			d.settings.open = false
+			d.settings.returnFocus = false
 		}
 	})
 }
@@ -680,16 +725,15 @@ func notificationProviderLabel(kind *string, fallback string) string {
 // terminalNotificationCopy follows buildAgentNotification. Navigation
 // carries no transcript text, so the body uses the original fallbacks.
 func (d *desktop) terminalNotificationCopy(event app.TerminalNotificationTransition) (string, string) {
-	title, body := d.agentNotificationHeading(event.WorktreeID, event.ProviderKind, event.Activity)
-	if event.Activity == "done" && strings.TrimSpace(event.Title) != "" {
-		body = d.tr.AgentNotificationConversation(event.Title)
-	}
-	return title, notificationText(body, 180)
+	title, body := d.agentNotificationHeading(event.WorktreeID, event.Title, event.ProviderKind, event.Activity)
+	return title, notificationText(d.notificationContextName(event.WorktreeID)+" · "+body, 180)
 }
 
-// agentNotificationHeading is buildAgentNotification's title and the
-// activity's fallback body, shared by Chat and Terminal notifications.
-func (d *desktop) agentNotificationHeading(worktreeID string, providerKind *string, activity string) (title, fallback string) {
+// agentNotificationHeading titles a notification by the Chat or Terminal it
+// came from, since the Sidebar lists those rather than Worktrees. An untitled
+// one falls back to its Project and branch. It also returns the activity's
+// fallback body.
+func (d *desktop) agentNotificationHeading(worktreeID, name string, providerKind *string, activity string) (title, fallback string) {
 	tr := d.tr
 	action, fallback := tr.AgentNotificationActionsDone(), tr.NotificationsAgentDone()
 	switch activity {
@@ -699,7 +743,10 @@ func (d *desktop) agentNotificationHeading(worktreeID string, providerKind *stri
 		action, fallback = tr.AgentNotificationActionsPermission(), tr.NotificationsAgentPermission()
 	}
 	provider := notificationProviderLabel(providerKind, tr.NotificationsAgentAssistant())
-	return notificationText(notificationText(d.notificationContextName(worktreeID), 80)+" - "+provider+" "+action, 128), fallback
+	if name = strings.TrimSpace(name); name == "" || name == c.DefaultChatTitle {
+		name = d.notificationContextName(worktreeID)
+	}
+	return notificationText(notificationText(name, 80)+" - "+provider+" "+action, 128), fallback
 }
 
 func (d *desktop) resetNotificationTrackers() {
@@ -715,7 +762,7 @@ func notificationsPermitted(permission platform.NotificationPermission) bool {
 // openNotificationTerminal activates the clicked pane's tab, navigating to
 // its Worktree first. A tab that no longer exists does nothing.
 func (d *desktop) openNotificationTerminal(worktree, tab string) {
-	if d.quitRequest != nil || d.worktreeUnavailable(worktree) {
+	if d.quitRequest != nil || d.worktreeBusy(worktree) {
 		return
 	}
 	if d.window != nil {

@@ -99,7 +99,7 @@ func (d *desktop) projectAddSSHForm(ctx *n.Context, s *projectAddState) {
 			t.CommandGroup(ctx, tr.ProjectAddSources()).Children(func() {
 				for i, option := range []struct{ label, description, icon string }{
 					{tr.ProjectAddRemoteOpen(), tr.ProjectAddRemoteOpenDescription(), "FolderOpenIcon"},
-					{tr.ProjectAddGitTitle(), tr.ProjectAddRemoteCloneDescription(), "FolderGitTwoIcon"},
+					{tr.ProjectAddCloneFromUrl(), tr.ProjectAddRemoteCloneDescription(), "FolderGitTwoIcon"},
 					{tr.ProjectAddSourceCreateTitle(), tr.ProjectAddRemoteCreateDescription(), "Add01Icon"},
 				} {
 					row := t.CommandOption(ctx.Key(option.icon), u.CommandItem{Label: option.label, Content: func() {

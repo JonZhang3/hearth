@@ -43,7 +43,7 @@ func NewHostAgentNavigation(chats *ChatService, events *RuntimeEventBus) (*Agent
 			_ = n.refreshThread(e.Event.ChatUpdated.ThreadID)
 		}
 	}))
-	n.detach = append(n.detach, chats.sessions.OnWorktreeChanged(func(w *c.WorktreeSession) { _ = n.refreshWorktree(w.WorktreeID) }))
+	n.detach = append(n.detach, chats.sessions.OnWorktreeChanged(func(worktree string) { _ = n.refreshWorktree(worktree) }))
 	worktrees, err := chats.sessions.ListWorktrees()
 	if err != nil {
 		n.Close()
@@ -271,7 +271,8 @@ func (service *ChatService) projectAgentSummary(id string) (c.WorktreeAgentSumma
 	}
 	canArchive := t.MessageCount > 0 && t.ActiveTurnID == nil && t.Status != "running" && activity != "connecting" && !permission && !input
 	summary := c.WorktreeAgentSummary{Kind: "chat", ExecutionLive: &live, WorktreeID: t.WorktreeID, Title: t.Title, ProviderKind: kind, ModelID: t.ModelID, ProviderInstanceID: t.ProviderInstanceID, Activity: activity, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt, LastResponseAt: lastResponse, CompletionID: completion, CanArchive: &canArchive, SortAt: sortAt, TabID: tabID, ThreadID: id, Sequence: &snapshot.SnapshotSequence}
-	active := t.ArchivedAt == nil && (tabID != nil || slices.Contains([]string{"connecting", "working", "waiting-input", "waiting-permission", "plan-ready"}, activity))
+	// An unsent Chat joins navigation with its first message, like Codex.
+	active := t.ArchivedAt == nil && (t.MessageCount > 0 || activity != "idle") && (tabID != nil || slices.Contains([]string{"connecting", "working", "waiting-input", "waiting-permission", "plan-ready"}, activity))
 	return summary, active, nil
 }
 func (s *SQLiteStorage) readAgentNavigationMetadata(thread c.ChatThread) (sortAt string, response, kind *string, err error) {

@@ -11,9 +11,11 @@ const NativeTerminalScrollbackBytes = 16 << 20
 // NativeTerminalRequest identifies a persisted terminal pane. Launch settings
 // are resolved by the Runtime from its Worktree and pane configuration.
 type NativeTerminalRequest struct {
-	ConnectionProfileID     string                    `json:"connectionProfileId,omitempty"`
-	WorktreeID              string                    `json:"worktreeId"`
-	TabID                   string                    `json:"tabId"`
+	ConnectionProfileID string `json:"connectionProfileId,omitempty"`
+	WorktreeID          string `json:"worktreeId"`
+	TabID               string `json:"tabId"`
+	// ThreadID names the Chat whose Terminals nativeTerminal.inspectChat reads.
+	ThreadID                string                    `json:"threadId,omitempty"`
 	PaneID                  string                    `json:"paneId,omitempty"`
 	StreamID                string                    `json:"streamId,omitempty"`
 	Data                    []byte                    `json:"data,omitempty"`
@@ -42,6 +44,13 @@ type NativeTerminalTarget struct {
 	WorktreeID string `json:"worktreeId"`
 	TabID      string `json:"tabId"`
 	Title      string `json:"title,omitempty"`
+}
+
+// NativeTerminalBusyTab is a Chat's Terminal with processes still running,
+// which end if the Chat's view is deleted.
+type NativeTerminalBusyTab struct {
+	NativeTerminalTarget
+	Processes []NativeTerminalCloseProcess `json:"processes"`
 }
 
 // NativeTerminalTermination reports the result for one confirmed target.

@@ -272,6 +272,7 @@ func runRuntime(ctx context.Context, options runtimeOptions) (err error) {
 	remoteHosts.AttachBindings(bindings)
 	remoteHosts.AttachAgentNavigation(navigation)
 	scripts.AttachRelay(remoteHosts.Relay)
+	scripts.AttachRuns(terminals, events)
 	worktreeUpdates := r.NewWorktreeUpdateService(storage, r.NewRemoteWorktreeUpdateRouter(storage, remoteHosts.Relay, r.NewRemoteWorktreeStatus(events)), queue)
 	resources.AttachRemote(bindings)
 	removal := r.NewProjectRemoval(storage, snapshots, resources, queue)

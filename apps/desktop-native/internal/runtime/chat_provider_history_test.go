@@ -502,7 +502,7 @@ done
 	write("thread.json", map[string]any{"thread": map[string]any{"id": "native-chat", "cwd": cwd, "turns": []any{}}})
 	input.SessionKey, input.TabID = (historyKey{ID: "native-chat"}).encode(), "stale-import"
 	reopened, err := service.importProviderHistory(ctx, input)
-	if err != nil || reopened.Snapshot.Thread.ID != ordinaryID || len(reopened.WorktreeSession.Tabs) != 2 {
+	if err != nil || reopened.Snapshot.Thread.ID != ordinaryID || chatTabForThread(reopened.WorktreeSession, ordinaryID) == nil {
 		t.Fatalf("stale import did not reuse the original Chat: %+v, %v", reopened, err)
 	}
 

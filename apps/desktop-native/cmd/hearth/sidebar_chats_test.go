@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -23,15 +24,16 @@ func TestSidebarHistoryKeepsVisibleChatWhenNewerRowsArrive(t *testing.T) {
 	for index := 1; index <= 80; index++ {
 		history.items = append(history.items, summary(index))
 	}
-	d := &desktop{data: &app.ActivatedProjects{}, theme: u.NewTheme(false, nil), tr: i18n.Translator{Locale: "en"}}
+	project := c.ProjectWithWorktrees{Project: c.Project{ID: "project"}, Worktrees: []c.Worktree{{ID: worktree, IsMainWorktree: true, Availability: "available"}}}
+	d := &desktop{data: &app.ActivatedProjects{Projects: []c.ProjectWithWorktrees{project}}, theme: u.NewTheme(false, nil), tr: i18n.Translator{Locale: "en"}}
 	s := &d.sidebarChats
-	s.worktrees = map[string]*sidebarChatHistory{worktree: history}
+	s.projects = map[string]*sidebarChatHistory{project.Project.ID: history}
 	view := n.NewTesterWith(func(ctx *n.Context) {
 		d.theme.Apply(ctx)
 		scroll := n.Scroll(ctx).Fill().TrackScroll(&s.scroll)
 		s.viewport = scroll.Bounds()
 		s.beginSidebarFrame()
-		scroll.Children(func() { d.worktreeChatRows(ctx, worktree, true, sidebarSelection(d.presentedWorktreeSession())) })
+		scroll.Children(func() { d.projectChatRows(ctx, project, true, sidebarSelection(d.presentedWorktreeSession())) })
 		s.restoreSidebarAnchor(ctx)
 	}, 310, 230, n.TesterOptions{Preferences: n.Preferences{ReduceMotion: true}})
 	s.scroll.Y = 915
@@ -104,40 +106,47 @@ func TestSidebarChatRemainsNavigableDuringArchive(t *testing.T) {
 	}
 }
 
-func TestSidebarSelectionTracksPendingActivationAndOptimisticClose(t *testing.T) {
-	session, err := core.CreateWorktreeSession("worktree")
+// The Sidebar marks the Chat or Terminal session a view belongs to, so it
+// never points at another conversation while a file beside it is active.
+func TestSidebarSelectionFollowsTheViewOwner(t *testing.T) {
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	view, err := core.CreateWorktreeView("worktree", "thread", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	add := func(id string) c.WorktreeAgentSummary {
-		t.Helper()
-		tab := &c.ChatTab{
-			WorktreeTabBase: c.WorktreeTabBase{ID: id, Kind: "chat", Title: id, Status: "ready", CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)},
-			WorktreeID:      session.WorktreeID, ThreadID: id + "-thread",
-		}
-		session, err = core.InsertWorktreeTab(session, tab, session.FocusedGroupID)
-		if err != nil {
+	chat := &c.ChatTab{WorktreeTabBase: c.WorktreeTabBase{ID: "chat", Kind: "chat", Title: "Chat", Status: "ready", CreatedAt: now}, WorktreeID: "worktree", ThreadID: "thread"}
+	file := &c.FileTab{WorktreeTabBase: c.WorktreeTabBase{ID: "file", Kind: "file", Title: "a.go", Status: "ready", CreatedAt: now}, WorktreeID: "worktree", RelativePath: "a.go", ViewMode: "source"}
+	for _, tab := range []c.WorktreeTab{chat, file} {
+		if view, err = core.InsertWorktreeTab(view, tab, ""); err != nil {
 			t.Fatal(err)
 		}
-		return c.WorktreeAgentSummary{Kind: "chat", WorktreeID: session.WorktreeID, TabID: &tab.ID, ThreadID: tab.ThreadID}
 	}
-	first, second := add("first"), add("second")
-	d := &desktop{
-		data:                 &app.ActivatedProjects{Session: session},
-		worktreeTabSelection: map[string]*string{session.WorktreeID: first.TabID},
+	owner := c.WorktreeAgentSummary{Kind: "chat", WorktreeID: "worktree", TabID: &chat.ID, ThreadID: "thread"}
+	other := owner
+	other.ThreadID = "other-thread"
+	if selection := sidebarSelection(view); !selection.matches(owner) || selection.matches(other) {
+		t.Fatal("a file beside the Chat moved the Sidebar selection")
 	}
-	other := first
-	other.WorktreeID = "other"
-	stale := first
-	stale.ThreadID = "old-version"
-	selection := sidebarSelection(d.presentedWorktreeSession())
-	if !selection.matches(first) || selection.matches(second) || selection.matches(other) || selection.matches(stale) {
-		t.Fatal("sidebar selection lost pending activation or matched a different resource")
+	blank, err := core.CreateWorktreeSession("worktree")
+	if err != nil {
+		t.Fatal(err)
 	}
-	d.closingChats = map[worktreeTabTarget]bool{{session.WorktreeID, *first.TabID}: true}
-	selection = sidebarSelection(d.presentedWorktreeSession())
-	if !selection.matches(second) || selection.matches(first) {
-		t.Fatal("sidebar selection did not follow the optimistic close")
+	if blank, err = core.InsertWorktreeTab(blank, file, ""); err != nil {
+		t.Fatal(err)
+	}
+	if selection := sidebarSelection(blank); selection.matches(owner) || selection.kind != "" {
+		t.Fatal("the new-chat page selected an existing conversation")
+	}
+	terminal := &c.TerminalTab{WorktreeTabBase: c.WorktreeTabBase{ID: "shell", Kind: "terminal", Title: "Terminal", Status: "ready", CreatedAt: now}}
+	session := c.WorktreeAgentSummary{Kind: "terminal", WorktreeID: "worktree", TabID: &terminal.ID}
+	terminalView, err := core.CreateWorktreeView("worktree", c.TerminalViewID(terminal.ID), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	terminalView.Tabs, terminalView.TabGroups[0].TabIDs = []c.WorktreeTab{terminal}, []string{terminal.ID}
+	terminalView.TabGroups[0].ActiveTabID, terminalView.ActiveTabID = &terminal.ID, &terminal.ID
+	if selection := sidebarSelection(terminalView); !selection.matches(session) {
+		t.Fatal("a Terminal session's view did not select it")
 	}
 }
 
@@ -171,5 +180,71 @@ func TestSidebarChatSelectionSupersedesNavigationAndPinsPreview(t *testing.T) {
 		if !preview && (len(d.worktreeWrites) != 2 || d.worktreeTabSelection[session.WorktreeID] == nil) {
 			t.Fatal("existing pinned Chat did not select immediately and restore Worktree ownership")
 		}
+	}
+}
+
+// A Project lists the Chats of all its Worktrees as one history. Paging it
+// must show every Chat exactly once and newest first, even when Worktrees
+// interleave in time; a skipped Chat would vanish from navigation.
+func TestProjectHistoryPagesEveryWorktreeChatOnce(t *testing.T) {
+	stored := map[string][]c.WorktreeAgentSummary{}
+	var want []string
+	for index := range 29 {
+		worktree := "main"
+		if index%3 == 0 {
+			worktree = "linked"
+		}
+		id := fmt.Sprintf("thread-%02d", index)
+		stamp := time.Date(2026, 1, 1, 0, 0, index/2, 0, time.UTC).Format(time.RFC3339Nano)
+		stored[worktree] = append(stored[worktree], c.WorktreeAgentSummary{Kind: "chat", WorktreeID: worktree, ThreadID: id, SortAt: stamp})
+		want = append(want, id)
+	}
+	// Runtime returns one keyset page per Worktree, ordered by (sortAt, threadId).
+	read := func(worktree string, cursor *c.AgentHistoryCursor) c.AgentHistoryResult {
+		items := slices.Clone(stored[worktree])
+		slices.SortFunc(items, compareSidebarHistory)
+		if cursor != nil {
+			items = slices.DeleteFunc(items, func(item c.WorktreeAgentSummary) bool {
+				return compareSidebarHistory(item, c.WorktreeAgentSummary{SortAt: cursor.SortAt, ThreadID: cursor.ThreadID}) <= 0
+			})
+		}
+		result := c.AgentHistoryResult{WorktreeID: worktree}
+		if len(items) > sidebarHistoryPage {
+			last := items[sidebarHistoryPage-1]
+			result.NextCursor = &c.AgentHistoryCursor{SortAt: last.SortAt, ThreadID: last.ThreadID}
+			items = items[:sidebarHistoryPage]
+		}
+		result.Items = items
+		return result
+	}
+	streams := []*sidebarHistoryStream{{source: sidebarHistorySource{worktree: "main"}}, {source: sidebarHistorySource{worktree: "linked"}}}
+	refill := func(empty []*sidebarHistoryStream) error {
+		for _, stream := range empty {
+			result := read(stream.source.worktree, stream.cursor)
+			stream.buffer, stream.cursor, stream.done = result.Items, result.NextCursor, result.NextCursor == nil
+		}
+		return nil
+	}
+	var got []c.WorktreeAgentSummary
+	for page := 0; slices.ContainsFunc(streams, (*sidebarHistoryStream).more); page++ {
+		if page > 10 {
+			t.Fatal("history paging did not finish")
+		}
+		items, err := mergeSidebarHistory(streams, sidebarHistoryPage, refill)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, items...)
+	}
+	if !slices.IsSortedFunc(got, compareSidebarHistory) {
+		t.Fatal("Project history is not newest first")
+	}
+	ids := make([]string, 0, len(got))
+	for _, item := range got {
+		ids = append(ids, item.ThreadID)
+	}
+	slices.Sort(ids)
+	if !slices.Equal(ids, want) {
+		t.Fatalf("Project history lost or repeated Chats:\n got %v\nwant %v", ids, want)
 	}
 }

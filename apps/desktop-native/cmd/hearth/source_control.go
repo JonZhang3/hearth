@@ -258,7 +258,7 @@ func (d *desktop) sourceOpenDiff(worktree string, src c.GitDiffSource) {
 
 func (d *desktop) sourceOpenDiffWithExpansion(worktree string, src c.GitDiffSource, expandAll bool) {
 	session := d.data.Session
-	if session == nil || session.WorktreeID != worktree || d.worktreeUnavailable(worktree) {
+	if session == nil || session.WorktreeID != worktree || d.worktreeBusy(worktree) {
 		return
 	}
 	collection := ""

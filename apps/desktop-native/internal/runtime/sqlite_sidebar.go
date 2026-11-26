@@ -19,8 +19,8 @@ func (s *SQLiteStorage) ReadSidebar() (*c.SidebarState, error) {
 	return s.readSidebarLocked()
 }
 func (s *SQLiteStorage) readSidebarLocked() (*c.SidebarState, error) {
-	state := &c.SidebarState{ProjectOrder: []string{}, WorktreeOrders: map[string][]string{}, Pins: []c.SidebarPin{}}
-	rows, err := s.conn.QueryContext(context.Background(), `SELECT p.id FROM projects p LEFT JOIN sidebar_project_order s ON s.id = p.id ORDER BY s.position IS NULL, s.position, p.created_at, p.rowid`)
+	state := &c.SidebarState{ProjectOrder: []string{}, Pins: []c.SidebarPin{}}
+	rows, err := s.conn.QueryContext(context.Background(), `SELECT p.id FROM projects p LEFT JOIN sidebar_project_order s ON s.id = p.id WHERE p.removed_at IS NULL ORDER BY s.position IS NULL, s.position, p.created_at, p.rowid`)
 	if err != nil {
 		return nil, err
 	}
@@ -35,26 +35,6 @@ func (s *SQLiteStorage) readSidebarLocked() (*c.SidebarState, error) {
 			return nil, fmt.Errorf("invalid Sidebar project identity")
 		}
 		state.ProjectOrder = append(state.ProjectOrder, id)
-		state.WorktreeOrders[id] = []string{}
-	}
-	err = rows.Err()
-	_ = rows.Close()
-	if err != nil {
-		return nil, err
-	}
-	rows, err = s.conn.QueryContext(context.Background(), `SELECT w.id, w.project_id FROM worktrees w LEFT JOIN sidebar_worktree_order s ON s.id = w.id ORDER BY s.position IS NULL, s.position, w.is_main_worktree DESC, w.path`)
-	if err != nil {
-		return nil, err
-	}
-	for rows.Next() {
-		var id, parent string
-		if err = rows.Scan(&id, &parent); err != nil {
-			_ = rows.Close()
-			return nil, err
-		}
-		if _, exists := state.WorktreeOrders[parent]; exists {
-			state.WorktreeOrders[parent] = append(state.WorktreeOrders[parent], id)
-		}
 	}
 	err = rows.Err()
 	_ = rows.Close()
@@ -71,7 +51,7 @@ func (s *SQLiteStorage) readSidebarLocked() (*c.SidebarState, error) {
 			_ = rows.Close()
 			return nil, err
 		}
-		if target.ID == "" || !slices.Contains([]string{"project", "worktree"}, target.Kind) {
+		if target.ID == "" || target.Kind != "project" {
 			_ = rows.Close()
 			return nil, fmt.Errorf("invalid Sidebar pin identity")
 		}
@@ -81,21 +61,13 @@ func (s *SQLiteStorage) readSidebarLocked() (*c.SidebarState, error) {
 	_ = rows.Close()
 	return state, err
 }
-func (s *SQLiteStorage) validateSidebarTarget(target c.SidebarTarget) (string, error) {
-	if target.Kind == "project" {
-		var exists int
-		err := s.conn.QueryRowContext(context.Background(), "SELECT 1 FROM projects WHERE id = ?", target.ID).Scan(&exists)
-		if errors.Is(err, sql.ErrNoRows) {
-			return "", fmt.Errorf("Project no longer exists.")
-		}
-		return "", err
-	}
-	var parent string
-	err := s.conn.QueryRowContext(context.Background(), "SELECT project_id FROM worktrees WHERE id = ?", target.ID).Scan(&parent)
+func (s *SQLiteStorage) validateSidebarTarget(target c.SidebarTarget) error {
+	var exists int
+	err := s.conn.QueryRowContext(context.Background(), "SELECT 1 FROM projects WHERE id = ? AND removed_at IS NULL", target.ID).Scan(&exists)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", fmt.Errorf("Worktree no longer exists.")
+		return fmt.Errorf("Project no longer exists.")
 	}
-	return parent, err
+	return err
 }
 
 // PinSidebar puts a new shortcut first; repeated pin requests preserve its order.
@@ -117,22 +89,16 @@ func (s *SQLiteStorage) PinSidebar(input c.SidebarPinInput) error {
 			_, err := s.conn.ExecContext(context.Background(), "DELETE FROM sidebar_pins WHERE kind = ? AND target_id = ?", target.Kind, target.ID)
 			return err
 		}
-		if _, err := s.validateSidebarTarget(target); err != nil {
+		if err := s.validateSidebarTarget(target); err != nil {
 			return err
 		}
-		var project, worktree any
-		if target.Kind == "project" {
-			project = target.ID
-		} else {
-			worktree = target.ID
-		}
-		_, err := s.conn.ExecContext(context.Background(), `INSERT OR IGNORE INTO sidebar_pins(kind, target_id, project_id, worktree_id, position) VALUES (?, ?, ?, ?, (SELECT COALESCE(MIN(position), 0) - 1 FROM sidebar_pins))`, target.Kind, target.ID, project, worktree)
+		_, err := s.conn.ExecContext(context.Background(), `INSERT OR IGNORE INTO sidebar_pins(kind, target_id, project_id, position) VALUES (?, ?, ?, (SELECT COALESCE(MIN(position), 0) - 1 FROM sidebar_pins))`, target.Kind, target.ID, target.ID)
 		return err
 	})
 }
 
 // MoveSidebar resolves the latest sibling list and commits its complete order in
-// one transaction. Tree moves cannot cross project ownership; pins are independent.
+// one transaction. Pins keep their own order, independent of the Project list.
 func (s *SQLiteStorage) MoveSidebar(input c.SidebarMoveInput) error {
 	raw, err := json.Marshal(input)
 	if err != nil {
@@ -145,8 +111,7 @@ func (s *SQLiteStorage) MoveSidebar(input c.SidebarMoveInput) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.transaction(func() error {
-		parent, err := s.validateSidebarTarget(input.Target)
-		if err != nil {
+		if err := s.validateSidebarTarget(input.Target); err != nil {
 			return err
 		}
 		state, err := s.readSidebarLocked()
@@ -158,13 +123,9 @@ func (s *SQLiteStorage) MoveSidebar(input c.SidebarMoveInput) error {
 			for _, pin := range state.Pins {
 				siblings = append(siblings, pin.Target)
 			}
-		} else if input.Target.Kind == "project" {
+		} else {
 			for _, id := range state.ProjectOrder {
 				siblings = append(siblings, c.SidebarTarget{Kind: "project", ID: id})
-			}
-		} else {
-			for _, id := range state.WorktreeOrders[parent] {
-				siblings = append(siblings, c.SidebarTarget{Kind: "worktree", ID: id})
 			}
 		}
 		if !slices.Contains(siblings, input.Target) {
@@ -186,12 +147,7 @@ func (s *SQLiteStorage) MoveSidebar(input c.SidebarMoveInput) error {
 			if input.Region == "pins" {
 				_, err = s.conn.ExecContext(context.Background(), "UPDATE sidebar_pins SET position = ? WHERE kind = ? AND target_id = ?", position, target.Kind, target.ID)
 			} else {
-				// The table name is selected from constants, never caller-controlled SQL.
-				table := "sidebar_worktree_order"
-				if input.Target.Kind == "project" {
-					table = "sidebar_project_order"
-				}
-				_, err = s.conn.ExecContext(context.Background(), "INSERT INTO "+table+"(id, position) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET position = excluded.position", target.ID, position)
+				_, err = s.conn.ExecContext(context.Background(), "INSERT INTO sidebar_project_order(id, position) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET position = excluded.position", target.ID, position)
 			}
 			if err != nil {
 				return err

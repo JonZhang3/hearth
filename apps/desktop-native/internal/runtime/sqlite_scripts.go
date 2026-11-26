@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -133,4 +134,54 @@ func (s *SQLiteStorage) CreateScripts(input c.ScriptCreateManyInput) (*c.ScriptC
 		return nil, err
 	}
 	return result, nil
+}
+
+// getScriptLocked reads one saved command, or nil when it no longer exists.
+// GetScript reads one saved command; a missing one is nil.
+func (s *SQLiteStorage) GetScript(id string) (*c.ScriptDefinition, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.getScriptLocked(id)
+}
+
+func (s *SQLiteStorage) getScriptLocked(id string) (*c.ScriptDefinition, error) {
+	var value c.ScriptDefinition
+	err := s.conn.QueryRowContext(context.Background(), "SELECT id,project_id,name,command,working_directory,created_at,updated_at FROM project_scripts WHERE id=?", id).
+		Scan(&value.ID, &value.ProjectID, &value.Name, &value.Command, &value.WorkingDirectory, &value.CreatedAt, &value.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return &value, err
+}
+
+// UpdateScript changes a saved command under the same rules as creating one.
+// It never runs or stops the command.
+func (s *SQLiteStorage) UpdateScript(id string, input c.ScriptCreateInput) (*c.ScriptDefinition, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	current, err := s.getScriptLocked(id)
+	if err != nil {
+		return nil, err
+	}
+	if current == nil {
+		return nil, fmt.Errorf("SCRIPT_NOT_FOUND: %s", id)
+	}
+	input.ProjectID = current.ProjectID
+	value, err := normalizeScript(input)
+	if err != nil {
+		return nil, err
+	}
+	current.Name, current.Command, current.WorkingDirectory = value.Name, value.Command, value.WorkingDirectory
+	current.UpdatedAt = time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
+	_, err = s.conn.ExecContext(context.Background(), "UPDATE project_scripts SET name=?,command=?,working_directory=?,updated_at=? WHERE id=?", current.Name, current.Command, current.WorkingDirectory, current.UpdatedAt, id)
+	return current, err
+}
+
+// DeleteScript removes a saved command. A run already in progress keeps
+// running until it is stopped.
+func (s *SQLiteStorage) DeleteScript(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.conn.ExecContext(context.Background(), "DELETE FROM project_scripts WHERE id=?", id)
+	return err
 }

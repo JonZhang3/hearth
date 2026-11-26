@@ -76,30 +76,13 @@ func (s *ChatService) manage(ctx context.Context, input c.ChatManageInput, archi
 		if input.Action == "rename" && thread.ArchivedAt != nil {
 			return nil, sshPromptError("CHAT_ARCHIVED", "Restore the Chat before renaming it.")
 		}
-		var branch struct {
-			RootThreadID string `json:"rootThreadId"`
+		members, err := chatBranchMembers(s.storage, thread)
+		if err != nil {
+			return nil, err
 		}
-		_ = json.Unmarshal(thread.Branch, &branch)
-		members := []c.ChatThread{thread}
-		if branch.RootThreadID != "" {
-			all, err := s.storage.ListChatThreads(thread.WorktreeID)
-			if err != nil {
-				return nil, err
-			}
-			for _, candidate := range all {
-				if candidate.ID == thread.ID {
-					continue
-				}
-				var other struct {
-					RootThreadID string `json:"rootThreadId"`
-				}
-				_ = json.Unmarshal(candidate.Branch, &other)
-				if candidate.ID == branch.RootThreadID || other.RootThreadID == branch.RootThreadID {
-					if input.Action != "rename" && (s.live[candidate.ID] != nil || candidate.ActiveTurnID != nil || candidate.Status == "running" || candidate.BranchOperationID != "") {
-						return nil, sshPromptError("CHAT_ARCHIVE_BUSY", "Finish the active task before removing this conversation.")
-					}
-					members = append(members, candidate)
-				}
+		for _, candidate := range members[1:] {
+			if input.Action != "rename" && (s.live[candidate.ID] != nil || candidate.ActiveTurnID != nil || candidate.Status == "running" || candidate.BranchOperationID != "") {
+				return nil, sshPromptError("CHAT_ARCHIVE_BUSY", "Finish the active task before removing this conversation.")
 			}
 		}
 		owners := map[string]bool{}
@@ -107,10 +90,29 @@ func (s *ChatService) manage(ctx context.Context, input c.ChatManageInput, archi
 			owners[member.ID] = true
 		}
 		var next *c.WorktreeSession
+		// An archived or removed Chat takes its own view with it.
+		doomed := []string{}
+		if archive || input.Action == "remove" {
+			views, err := s.sessions.viewsLocked(thread.WorktreeID)
+			if err != nil {
+				return nil, err
+			}
+			for _, view := range views {
+				if slices.ContainsFunc(view.Tabs, func(tab c.WorktreeTab) bool {
+					chat, ok := tab.(*c.ChatTab)
+					return ok && owners[chat.ThreadID]
+				}) {
+					doomed = append(doomed, view.ViewID)
+				}
+			}
+		}
 		if archive || input.Action == "remove" {
 			current, err := s.sessions.getWorktreeLocked(thread.WorktreeID)
 			if err != nil {
 				return nil, err
+			}
+			if slices.Contains(doomed, current.ViewID) {
+				current = &c.WorktreeSession{}
 			}
 			for _, tab := range current.Tabs {
 				match := false
@@ -188,6 +190,9 @@ func (s *ChatService) manage(ctx context.Context, input c.ChatManageInput, archi
 					thread = member
 				}
 			}
+			if err := store.deleteWorktreeViewsLocked(ctx, doomed); err != nil {
+				return err
+			}
 			if next == nil {
 				return nil
 			}
@@ -206,6 +211,15 @@ func (s *ChatService) manage(ctx context.Context, input c.ChatManageInput, archi
 		}
 		if next != nil {
 			s.sessions.commitPersistedLocked(next)
+		}
+		if len(doomed) > 0 {
+			s.sessions.forgetViewsLocked(doomed, true)
+			if next == nil {
+				// The Worktree now presents its new-chat page.
+				if next, err = s.sessions.getWorktreeLocked(thread.WorktreeID); err != nil {
+					return nil, err
+				}
+			}
 		}
 		return &c.ChatManageResult{Thread: thread, WorktreeSession: next}, nil
 	}()
@@ -257,6 +271,7 @@ func (s *ChatService) Archived(ctx context.Context) (c.ArchivedChatListResult, e
 		WHERE json_extract(thread.snapshot_json,'$.archivedAt') IS NOT NULL
 		AND COALESCE(json_extract(thread.snapshot_json,'$.branch.active'),1)=1
 		AND b.ssh_target_id IS NULL
+		AND p.removed_at IS NULL
 		ORDER BY json_extract(thread.snapshot_json,'$.archivedAt') DESC, thread.thread_id`)
 	if err != nil {
 		return result, err
@@ -518,4 +533,35 @@ func (s *ChatService) unarchiveProviderSession(ctx context.Context, id string) (
 		}
 	}
 	return s.checkChatSessionAccess(ctx, id, false)
+}
+
+// chatBranchMembers is a Chat and the other versions of its conversation,
+// which archiving, restoring or removing it changes together. The Chat
+// comes first.
+func chatBranchMembers(storage *SQLiteStorage, thread c.ChatThread) ([]c.ChatThread, error) {
+	var branch struct {
+		RootThreadID string `json:"rootThreadId"`
+	}
+	_ = json.Unmarshal(thread.Branch, &branch)
+	members := []c.ChatThread{thread}
+	if branch.RootThreadID == "" {
+		return members, nil
+	}
+	all, err := storage.ListChatThreads(thread.WorktreeID)
+	if err != nil {
+		return nil, err
+	}
+	for _, candidate := range all {
+		if candidate.ID == thread.ID {
+			continue
+		}
+		var other struct {
+			RootThreadID string `json:"rootThreadId"`
+		}
+		_ = json.Unmarshal(candidate.Branch, &other)
+		if candidate.ID == branch.RootThreadID || other.RootThreadID == branch.RootThreadID {
+			members = append(members, candidate)
+		}
+	}
+	return members, nil
 }

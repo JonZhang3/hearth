@@ -31,7 +31,6 @@ type Preferences struct {
 	AutoSaveDelay                int                                `json:"autoSaveDelayMs"`
 	DefaultExternalApplicationID *string                            `json:"defaultExternalApplicationId"`
 	SidebarCollapsedProjects     map[string]bool                    `json:"sidebarCollapsedProjects,omitempty"`
-	SidebarCollapsedWorktrees    map[string]bool                    `json:"sidebarCollapsedWorktrees,omitempty"`
 	Notifications                NotificationPreferences            `json:"notifications"`
 	// Shortcuts keeps overrides per platform so a synced file never applies
 	// macOS bindings on Windows or Linux.
@@ -87,7 +86,7 @@ func OpenPreferences(path string, report func(error)) *PreferenceStore {
 		// explicit setting, including theme overrides and ordered fallback fonts.
 		var fields map[string]json.RawMessage
 		if json.Unmarshal(raw, &fields) == nil {
-			for key, target := range map[string]any{"lastChatProvider": &value.LastChatProvider, "chatSelections": &value.ChatSelections, "providerModels": &value.ProviderModels, "theme": &value.Theme, "language": &value.Language, "typography": &value.Typography, "pointerCursor": &value.PointerCursor, "defaultDiffLayout": &value.DefaultDiffLayout, "sourceCommitDrafts": &value.SourceCommitDrafts, "sourceDiffTabs": &value.SourceDiffTabs, "autoSaveMode": &value.AutoSaveMode, "autoSaveDelayMs": &value.AutoSaveDelay, "defaultExternalApplicationId": &value.DefaultExternalApplicationID, "sidebarCollapsedProjects": &value.SidebarCollapsedProjects, "sidebarCollapsedWorktrees": &value.SidebarCollapsedWorktrees, "shortcuts": &value.Shortcuts} {
+			for key, target := range map[string]any{"lastChatProvider": &value.LastChatProvider, "chatSelections": &value.ChatSelections, "providerModels": &value.ProviderModels, "theme": &value.Theme, "language": &value.Language, "typography": &value.Typography, "pointerCursor": &value.PointerCursor, "defaultDiffLayout": &value.DefaultDiffLayout, "sourceCommitDrafts": &value.SourceCommitDrafts, "sourceDiffTabs": &value.SourceDiffTabs, "autoSaveMode": &value.AutoSaveMode, "autoSaveDelayMs": &value.AutoSaveDelay, "defaultExternalApplicationId": &value.DefaultExternalApplicationID, "sidebarCollapsedProjects": &value.SidebarCollapsedProjects, "shortcuts": &value.Shortcuts} {
 				_ = json.Unmarshal(fields[key], target)
 			}
 			value.Appearance = design.ReadAppearance(fields["appearance"])

@@ -82,15 +82,20 @@ func (s *SQLiteStorage) syncWorktreesLocked(projectID string, worktrees []c.Work
 			}
 		}
 	}()
-	if _, err = s.conn.ExecContext(ctx, `UPDATE worktrees SET availability='unavailable' WHERE binding_id=?`, binding.ID); err != nil {
+	if _, err = s.conn.ExecContext(ctx, `UPDATE worktrees SET availability='unavailable' WHERE binding_id=? AND availability!='removed'`, binding.ID); err != nil {
 		return err
 	}
 	for _, value := range values {
+		// A remote host keeps Worktree identities stable, so reopening a
+		// detached checkout revives its tombstone and the Chats that reference it.
+		if _, err = s.conn.ExecContext(ctx, `UPDATE worktrees SET availability='unavailable' WHERE id=? AND binding_id=? AND path=? AND availability='removed'`, value.ID, binding.ID, value.Path); err != nil {
+			return err
+		}
 		var display any
 		if value.DisplayName != nil {
 			display = *value.DisplayName
 		}
-		_, err = s.conn.ExecContext(ctx, `INSERT INTO worktrees(id,project_id,binding_id,path,branch,head,is_main_worktree,availability,display_name) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(binding_id,path) DO UPDATE SET branch=excluded.branch,head=excluded.head,is_main_worktree=excluded.is_main_worktree,availability=excluded.availability`, value.ID, value.ProjectID, binding.ID, value.Path, value.Branch, value.Head, value.IsMainWorktree, value.Availability, display)
+		_, err = s.conn.ExecContext(ctx, `INSERT INTO worktrees(id,project_id,binding_id,path,branch,head,is_main_worktree,availability,display_name) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(binding_id,path) WHERE availability!='removed' DO UPDATE SET branch=excluded.branch,head=excluded.head,is_main_worktree=excluded.is_main_worktree,availability=excluded.availability`, value.ID, value.ProjectID, binding.ID, value.Path, value.Branch, value.Head, value.IsMainWorktree, value.Availability, display)
 		if err != nil {
 			return err
 		}

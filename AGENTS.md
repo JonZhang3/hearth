@@ -46,7 +46,9 @@ Native desktop coding workspace built with Go and MyGo.
 
 ## Lifecycle Invariants
 
+- Give each Chat its own view of its Worktree: Tabs, layout, right Sidebar width and tools, File explorer expansion, and Source Control state. A Worktree's blank view holds its new-chat page and becomes the view of the Chat started there. Share File Tabs across views by Tab ID, so a file has one editor and one draft per Worktree. Give each Terminal Tab to the one view that opened it: closing it ends its process, opening it from elsewhere presents that view, and deleting a Chat's view with the Chat ends its Terminals after the desktop confirms running processes.
 - Keep read-only Diff views mounted and full-width across right Sidebar and Source Control tab switches. Preserve file expansion, selection, and scroll state. Recover legacy Diff drafts in ordinary file tabs before removing their write ownership.
+- Run Project commands per Worktree, not per Chat: one live run per command, shared output Terminal by Tab ID, started without a view. Closing the output in a view leaves the command running; stop it from the commands menu. Never retire a command's output Tab, so it can run again.
 - Keep shutdown owned by the Native desktop. Resolve dirty drafts before Runtime teardown. The Runtime ignores `SIGINT` and handles `SIGTERM` for graceful shutdown.
 
 ## Testing

@@ -23,10 +23,18 @@ type quickOpenState struct {
 	cancel                     context.CancelFunc
 	files                      c.FileSearchResult
 	loading, failed            bool
+	// chats are the Sidebar's conversations with their Projects, read once
+	// when Quick Open opens rather than on every frame it draws.
+	chats []quickOpenChat
 	// search and deliver default to the Runtime client and the main thread;
 	// tests replace them to control response order.
 	search  func(ctx context.Context, worktree, query string) (c.FileSearchResult, error)
 	deliver func(func())
+}
+
+type quickOpenChat struct {
+	row     c.WorktreeAgentSummary
+	project string
 }
 
 type quickOpenItem struct {
@@ -42,6 +50,19 @@ func (d *desktop) openQuickOpen() {
 	}
 	s.open, s.query = true, ""
 	s.command = u.CommandState{}
+	owners := map[string]string{}
+	if d.data == nil {
+		return
+	}
+	for _, project := range d.data.Projects {
+		for _, w := range project.Worktrees {
+			owners[w.ID] = project.Project.Name
+		}
+	}
+	s.chats = s.chats[:0]
+	for _, row := range d.sidebarNavigationRows() {
+		s.chats = append(s.chats, quickOpenChat{row: row, project: owners[row.WorktreeID]})
+	}
 }
 
 func (d *desktop) quickOpenDialog(ctx *n.Context) {
@@ -222,30 +243,30 @@ func (d *desktop) quickOpenItems(ctx *n.Context, worktree *c.Worktree, project *
 		quickOpenItem{id: "command:sidebar", label: tr.QuickSearchCommandsToggleSidebar(), icon: "PanelLeftCloseIcon", keywords: "navigation left sidebar show hide", run: func() { d.closeQuickOpenSettings(ctx); s.toggleSidebar = true }},
 	)
 	appendGroup(tr.QuickSearchGroupsCommands(), commands, len(commands), true)
-	var worktrees, projects []quickOpenItem
+	var chats, projects []quickOpenItem
+	for _, chat := range d.quickOpen.chats {
+		row := chat.row
+		title := row.Title
+		if title == "" {
+			title = tr.TabsNewChat()
+		}
+		item := quickOpenItem{id: "chat:" + row.Key(), label: title, icon: "AiBrain03Icon", keywords: row.Kind,
+			run: func() { d.closeQuickOpenSettings(ctx); d.openSidebarChat(row) }}
+		if row.Kind == "terminal" {
+			item.icon = "ComputerTerminal01Icon"
+		}
+		item.detail = chat.project
+		chats = append(chats, item)
+	}
 	for _, entry := range d.data.Projects {
 		item := quickOpenItem{id: "project:" + entry.Project.ID, label: entry.Project.Name, detail: tr.QuickSearchNoMainWorktree(), keywords: entry.Project.RootPath, icon: "Folder01Icon"}
 		if entry.Project.VCS == "git" {
 			item.icon = "FolderGitTwoIcon"
 		}
+		// A Project opens its main checkout, where a new Chat starts by default.
 		for _, candidate := range entry.Worktrees {
-			row := quickOpenItem{id: "worktree:" + candidate.ID, label: worktreeName(candidate), detail: entry.Project.Name, keywords: candidate.Path, icon: "Folder01Icon"}
-			if candidate.Branch != nil {
-				row.icon = "GitBranchIcon"
-				row.keywords += " " + *candidate.Branch
-			}
-			if candidate.Availability == "available" {
-				row.run = func() { d.closeQuickOpenSettings(ctx); d.selectWorktree(candidate.ID) }
-				if candidate.IsMainWorktree && item.run == nil {
-					item.detail, item.run = entry.Project.RootPath, row.run
-				}
-			} else {
-				row.detail = tr.QuickSearchUnavailable()
-			}
-			if worktree != nil && candidate.ID == worktree.ID {
-				worktrees = append([]quickOpenItem{row}, worktrees...)
-			} else {
-				worktrees = append(worktrees, row)
+			if candidate.IsMainWorktree && candidate.Availability == "available" {
+				item.detail, item.run = projectDisplayPath(entry), func() { d.closeQuickOpenSettings(ctx); d.selectWorktree(candidate.ID) }
 			}
 		}
 		if project != nil && entry.Project.ID == project.Project.ID {
@@ -254,7 +275,7 @@ func (d *desktop) quickOpenItems(ctx *n.Context, worktree *c.Worktree, project *
 			projects = append(projects, item)
 		}
 	}
-	appendGroup(tr.QuickSearchGroupsWorktrees(), worktrees, 12, true)
+	appendGroup(tr.QuickSearchGroupsChats(), chats, 12, true)
 	appendGroup(tr.QuickSearchGroupsProjects(), projects, 8, true)
 	return items, actions
 }
@@ -367,7 +388,7 @@ func (d *desktop) tabPresentation(tab c.WorktreeTab) (label, icon, detail string
 		if view := d.chat.views[tab.ThreadID]; view != nil && view.snapshot != nil {
 			label = view.snapshot.Thread.Title
 		}
-		if label == "New Chat" {
+		if label == c.DefaultChatTitle {
 			label = tr.TabsNewChat()
 		}
 	}

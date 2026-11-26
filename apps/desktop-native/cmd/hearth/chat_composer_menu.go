@@ -444,12 +444,14 @@ func (d *desktop) composerActions(view *chatView) []chatComposerAction {
 	return items
 }
 
-func (d *desktop) chatComposerActionTrigger(ctx *n.Context, view *chatView, input n.Element, disabled bool) {
+// chatComposerActionTrigger sits before the input in the Composer row, so it
+// hands focus back through focusComposer rather than the input element.
+func (d *desktop) chatComposerActionTrigger(ctx *n.Context, view *chatView, disabled bool) {
 	state, t, tr := &view.composerMenu, d.theme, d.tr
 	open := state.opened && state.trigger == 0
 	trigger := t.Button(ctx, u.ButtonOptions{Label: tr.ChatComposerOpenActions(), Variant: u.ButtonGhost, Size: "icon-sm", Disabled: disabled, Expanded: open, Popup: n.PopupListBox, Children: func() {
 		n.Icon(ctx, icons.Get("Add01Icon", false)).Size(16, 16)
-	}}).Radius(u.RadiusFull).KeepFocus()
+	}}).Radius(u.RadiusFull).KeepFocus().DimDisabled(false) // Sending locks it only briefly.
 	if open {
 		trigger.Background(t.Tokens.Color("state-selected"))
 	} else {
@@ -466,7 +468,7 @@ func (d *desktop) chatComposerActionTrigger(ctx *n.Context, view *chatView, inpu
 			state.resetSelection()
 			d.loadComposerSkills(view)
 		}
-		input.Focus()
+		view.focusComposer = true
 		ctx.AnimationFrame()
 	}
 }

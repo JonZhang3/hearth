@@ -50,6 +50,11 @@ func (p *ProjectAdder) InspectWorktreeRemoval(ctx context.Context, id string, se
 	registered := index >= 0
 	if registered {
 		result.Branch = records[index].branch
+		// Like dirty files, a lock only blocks deleting the directory; the
+		// Worktree can still leave Hearth while its checkout stays.
+		if records[index].foreignLock() {
+			result.Blockers = append(result.Blockers, "locked")
+		}
 	}
 	if !worktree.IsMainWorktree && worktree.Availability == "available" && registered {
 		operation, cancel := context.WithTimeout(ctx, 30*time.Second)

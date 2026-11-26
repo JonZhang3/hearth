@@ -11,11 +11,39 @@ CREATE TABLE provider_instances (
             updated_at TEXT NOT NULL
           );
 
-CREATE TABLE worktree_sessions (
-            worktree_id TEXT PRIMARY KEY REFERENCES worktrees(id) ON DELETE CASCADE,
+CREATE TABLE worktree_views (
+            view_id TEXT PRIMARY KEY,
+            worktree_id TEXT NOT NULL REFERENCES worktrees(id) ON DELETE CASCADE,
             schema_version INTEGER NOT NULL,
             snapshot_json TEXT NOT NULL,
             updated_at TEXT NOT NULL
+          );
+
+CREATE INDEX worktree_views_worktree ON worktree_views(worktree_id);
+
+-- A Worktree's File Tabs, shared by every view that shows them, with their
+-- unsaved drafts. Views keep only where each Tab sits.
+CREATE TABLE worktree_file_tabs (
+            worktree_id TEXT NOT NULL REFERENCES worktrees(id) ON DELETE CASCADE,
+            tab_id TEXT NOT NULL,
+            snapshot_json TEXT NOT NULL,
+            PRIMARY KEY (worktree_id, tab_id)
+          );
+
+-- The Chats and simulators each view presents, so cleanup can tell which
+-- empty Chats no view shows without reading every view's Tabs.
+CREATE TABLE worktree_view_threads (
+            view_id TEXT NOT NULL REFERENCES worktree_views(view_id) ON DELETE CASCADE,
+            worktree_id TEXT NOT NULL,
+            thread_id TEXT NOT NULL,
+            PRIMARY KEY (view_id, thread_id)
+          );
+
+CREATE INDEX worktree_view_threads_thread ON worktree_view_threads(worktree_id, thread_id);
+
+CREATE TABLE worktree_active_views (
+            worktree_id TEXT PRIMARY KEY REFERENCES worktrees(id) ON DELETE CASCADE,
+            view_id TEXT NOT NULL
           );
 
 CREATE TABLE application_session (
@@ -302,18 +330,24 @@ CREATE TABLE "worktrees" (
       branch TEXT,
       head TEXT,
       is_main_worktree INTEGER NOT NULL,
-      availability TEXT NOT NULL CHECK (availability IN ('available', 'unavailable')),
-      display_name TEXT,
-      UNIQUE(binding_id, path)
+      availability TEXT NOT NULL CHECK (availability IN ('available', 'unavailable', 'removed')),
+      display_name TEXT
     );
 
 CREATE INDEX worktrees_project_binding ON worktrees(project_id, binding_id);
+
+-- A removed Worktree stays as a tombstone so its Chats survive. It releases
+-- its checkout path, so a later Worktree at that path gets a new identity.
+CREATE UNIQUE INDEX worktrees_live_path ON worktrees(binding_id, path) WHERE availability != 'removed';
 
 CREATE TABLE "projects" (
             id TEXT PRIMARY KEY, name TEXT NOT NULL, root_path TEXT NOT NULL,
             vcs TEXT NOT NULL CHECK (vcs IN ('git', 'none')),
             created_at TEXT NOT NULL, updated_at TEXT NOT NULL, work_root_name TEXT,
-            icon_preference_json TEXT NOT NULL DEFAULT '{"kind":"automatic"}', automatic_icon_json TEXT
+            icon_preference_json TEXT NOT NULL DEFAULT '{"kind":"automatic"}', automatic_icon_json TEXT,
+            -- A removed Project keeps its Worktrees and Chats until the same
+            -- directory is added again, which clears this mark.
+            removed_at TEXT
           );
 
 CREATE TABLE detached_remote_worktrees (
@@ -345,26 +379,25 @@ CREATE TABLE simulator_device_generations (
 
 CREATE TABLE sidebar_project_order (id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE, position INTEGER NOT NULL);
 
-CREATE TABLE sidebar_worktree_order (id TEXT PRIMARY KEY REFERENCES worktrees(id) ON DELETE CASCADE, position INTEGER NOT NULL);
-
 CREATE TRIGGER sidebar_project_added AFTER INSERT ON projects BEGIN
             INSERT INTO sidebar_project_order(id, position) VALUES (NEW.id, (SELECT COALESCE(MAX(position), 0) + 1 FROM sidebar_project_order));
           END;
 
-CREATE TRIGGER sidebar_worktree_added AFTER INSERT ON worktrees BEGIN
-            INSERT INTO sidebar_worktree_order(id, position) VALUES (NEW.id, (SELECT COALESCE(MAX(position), 0) + 1 FROM sidebar_worktree_order));
-          END;
-
 CREATE TABLE sidebar_pins (
             kind TEXT NOT NULL, target_id TEXT NOT NULL, position INTEGER NOT NULL,
-            project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
-            worktree_id TEXT REFERENCES worktrees(id) ON DELETE CASCADE,
+            project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
             PRIMARY KEY(kind, target_id),
-            CHECK ((kind = 'project' AND project_id = target_id AND worktree_id IS NULL)
-              OR (kind = 'worktree' AND worktree_id = target_id AND project_id IS NULL))
+            CHECK (kind = 'project' AND project_id = target_id)
           );
 
 CREATE TABLE integration_state (id TEXT PRIMARY KEY, value_json TEXT NOT NULL);
+
+-- The empty, Tab-less Chat shown as each Worktree's new-chat page. It gets a
+-- Tab with its first message; until then closed-Chat pruning leaves it alone.
+CREATE TABLE chat_landing (
+            worktree_id TEXT PRIMARY KEY REFERENCES worktrees(id) ON DELETE CASCADE,
+            thread_id TEXT NOT NULL REFERENCES chat_threads(thread_id) ON DELETE CASCADE
+          );
 
 CREATE TABLE removed_local_worktrees (
             project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,

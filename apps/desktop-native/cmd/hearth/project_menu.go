@@ -3,9 +3,12 @@ package main
 import (
 	"context"
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/app"
+	"github.com/JonZhang3/hearth/apps/desktop-native/internal/assets"
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/icons"
+	"github.com/JonZhang3/hearth/apps/desktop-native/internal/shortcuts"
 	u "github.com/JonZhang3/hearth/apps/desktop-native/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/JonZhang3/hearth/internal/core"
 	"github.com/egoist/mygo"
 	n "github.com/egoist/mygo/ui"
 	"slices"
@@ -14,16 +17,13 @@ import (
 )
 
 type projectMenuState struct {
-	menus              map[string]*u.ContextMenuState
-	id, region         string
-	focusProject       string
-	open               bool
-	editOpen, editBusy bool
-	ordering           bool
-	editID, name       string
-	icon               c.ProjectIconPreference
-	editDialog         u.DialogState
-	iconPicker         u.ProjectIconPickerState
+	menus map[string]*u.ContextMenuState
+	// createMenus hold each Project row's menu for starting a conversation.
+	createMenus  map[string]*u.ContextMenuState
+	id, region   string
+	focusProject string
+	open         bool
+	ordering     bool
 }
 
 func (d *desktop) projectRows(ctx *n.Context) {
@@ -35,7 +35,7 @@ func (d *desktop) projectRows(ctx *n.Context) {
 		}
 	}
 
-	if len(d.sidebarState.Pins) > 0 {
+	if slices.ContainsFunc(d.sidebarState.Pins, func(pin c.SidebarPin) bool { return pin.Target.Kind == "project" }) {
 		d.theme.SidebarGroupLabel(ctx, d.tr.NavigationPinned())
 		n.Column(ctx).FillWidth().Gap(4).Padding(0, 0, 16, 0).Children(func() {
 			previousProject := false
@@ -47,14 +47,6 @@ func (d *desktop) projectRows(ctx *n.Context) {
 						}
 						d.projectRow(ctx, project, "pins", selection)
 						previousProject = true
-					}
-					if pin.Target.Kind == "worktree" {
-						for _, worktree := range project.Worktrees {
-							if worktree.ID == pin.Target.ID {
-								d.worktreeRow(ctx, project, worktree, "pins", selection)
-								previousProject = false
-							}
-						}
 					}
 				}
 			}
@@ -105,10 +97,6 @@ func (d *desktop) projectDivider(ctx *n.Context) {
 
 func (d *desktop) projectRow(ctx *n.Context, p c.ProjectWithWorktrees, region string, selection sidebarAgentSelection) {
 	t, tr := d.theme, d.tr
-	worktrees := app.OrderByIDs(p.Worktrees, d.sidebarState.WorktreeOrders[p.Project.ID], func(w c.Worktree) string { return w.ID })
-	worktrees = slices.DeleteFunc(worktrees, func(w c.Worktree) bool {
-		return slices.ContainsFunc(d.sidebarState.Pins, func(pin c.SidebarPin) bool { return pin.Target.Kind == "worktree" && pin.Target.ID == w.ID })
-	})
 	target := c.SidebarTarget{Kind: "project", ID: p.Project.ID}
 	outer := n.Column(ctx).Key(region + ":" + p.Project.ID).FillWidth().Gap(2)
 	keep := d.projectMenu.focusProject == p.Project.ID || d.projectMenu.open && d.projectMenu.id == p.Project.ID
@@ -151,23 +139,15 @@ func (d *desktop) projectRow(ctx *n.Context, p c.ProjectWithWorktrees, region st
 				}
 				d.renderProjectMenu(ctx, trigger, p, region)
 				t.TooltipWithOptions(ctx, trigger, tr.NavigationProjectActions(), tip)
-				if p.Project.VCS == "git" || projectHasLocalBinding(p) {
-					label := tr.NavigationCreateWorktree()
-					if p.Project.VCS != "git" {
-						label = tr.NavigationWorktreeRequiresGit()
-					}
-					create = t.Button(ctx, u.ButtonOptions{Label: tr.NavigationCreateWorktree(), Variant: u.ButtonGhost, Size: "icon-sm", Children: func() { n.Icon(ctx, icons.Get("Add01Icon", false)).Size(14, 14) }}).FocusRingOffset(-2)
-					if p.Project.VCS != "git" {
-						create.AccessDisabled(true).Cursor(n.CursorDefault).Opacity(.5)
-					}
-					t.TooltipWithOptions(ctx, create, label, tip)
-					if create.Clicked() && p.Project.VCS == "git" && !d.projectMutationPending(p.Project.ID) {
-						d.openWorktreeCreate(p)
-					}
+				if main := d.projectChatWorktree(p); main != nil {
+					create = t.Button(ctx, u.ButtonOptions{Label: tr.NavigationNewConversation(), Variant: u.ButtonGhost, Size: "icon-sm", Expanded: d.projectCreateMenuOpen(p.Project.ID, region), Popup: n.PopupMenu, Children: func() { n.Icon(ctx, icons.Get("Add01Icon", false)).Size(14, 14) }}).FocusRingOffset(-2)
+					t.TooltipWithOptions(ctx, create, tr.NavigationNewConversation(), tip)
+					d.renderProjectCreateMenu(ctx, create, p, *main, region)
 				}
 			})
 			menuOpen := d.projectMenu.open && d.projectMenu.id == p.Project.ID && d.projectMenu.region == region
-			visible := row.Hovered() || nameButton.FocusVisible() || trigger.FocusVisible() || menuOpen || restoringFocus || create.Focused()
+			createOpen := d.projectCreateMenuOpen(p.Project.ID, region)
+			visible := row.Hovered() || nameButton.FocusVisible() || trigger.FocusVisible() || menuOpen || createOpen || restoringFocus || create.Focused()
 			target := float32(0)
 			duration := 150 * time.Millisecond
 			if visible {
@@ -198,19 +178,72 @@ func (d *desktop) projectRow(ctx *n.Context, p c.ProjectWithWorktrees, region st
 
 		})
 
-		if len(worktrees) > 0 {
-			disclosure := n.Local(row, "project-disclosure", func() u.DisclosureState { return u.DisclosureState{} })
-			t.SidebarDisclosure(ctx, disclosure, !d.collapsed[p.Project.ID], func() {
-				n.Column(ctx).FillWidth().Padding(0, 0, 0, 6).Gap(2).Children(func() {
-					for _, w := range worktrees {
-						d.worktreeRow(ctx, p, w, "tree", selection)
-					}
-				})
-			})
+		collapsed := d.collapsed[p.Project.ID]
+		disclosure := n.Local(row, "project-disclosure", func() u.DisclosureState { return u.DisclosureState{} })
+		t.SidebarDisclosure(ctx, disclosure, !collapsed, func() {
+			d.projectChatRows(ctx, p, true, selection)
+		})
+		if collapsed {
+			d.projectChatRows(ctx, p, false, selection)
 		}
 		d.sidebarDrop(ctx, outer, row, target, region)
 	})
 }
+func (d *desktop) projectCreateMenuOpen(project, region string) bool {
+	menu := d.projectMenu.createMenus[region+":"+project]
+	return menu != nil && menu.Open
+}
+
+// renderProjectCreateMenu starts a conversation in a Project: a Chat first,
+// then an agent Terminal session or a resumed Provider session. Each opens in
+// its own view of the Worktree a new Chat would use.
+func (d *desktop) renderProjectCreateMenu(ctx *n.Context, trigger n.Element, p c.ProjectWithWorktrees, worktree c.Worktree, region string) {
+	t, tr := d.theme, d.tr
+	if d.projectMenu.createMenus == nil {
+		d.projectMenu.createMenus = map[string]*u.ContextMenuState{}
+	}
+	key := region + ":" + p.Project.ID
+	menu := d.projectMenu.createMenus[key]
+	if menu == nil {
+		menu = &u.ContextMenuState{FitContent: true}
+		d.projectMenu.createMenus[key] = menu
+	}
+	available := d.worktreeAvailable(worktree.ID)
+	// Agent Terminals and Provider history run on this computer's checkout.
+	local := available && d.canBrowseWorktreeHistory(worktree.ID)
+	action := t.ContextMenuDynamic(ctx, menu, trigger, func(bool) []u.ContextMenuAction {
+		actions := []u.ContextMenuAction{
+			{ID: "chat", Label: tr.ChatComposerNewChat(), Icon: "Add01Icon", Hint: shortcuts.FormatCommand(shortcuts.NewChat, shortcuts.Current(), d.keymap.overrides), Disabled: !available},
+		}
+		providers := []u.ContextMenuAction{}
+		for _, entry := range d.sidebarProviders.entries {
+			if !entry.TerminalLaunchable {
+				continue
+			}
+			config := entry.Config
+			providers = append(providers, u.ContextMenuAction{ID: "provider:" + config.InstanceID, Label: config.DisplayName, Disabled: !local, RenderIcon: func(ctx *n.Context) {
+				assets.ProviderLogo(ctx, config.Kind, t.Tokens.Dark).Size(16, 16)
+			}})
+		}
+		if len(providers) > 0 {
+			actions = append(append(actions, u.ContextMenuAction{}), providers...)
+		}
+		return append(actions, u.ContextMenuAction{}, u.ContextMenuAction{ID: "history", Label: tr.ProviderHistoryOpenMenu(), Icon: "Chat01Icon", Disabled: !local})
+	})
+	switch id, provider := strings.CutPrefix(action, "provider:"); {
+	case action == "chat":
+		d.createChatInWorktree(worktree.ID)
+	case action == "history":
+		d.openProviderHistoryIn(worktree.ID, core.WorktreeRootGroupID(worktree.ID))
+	case provider:
+		for _, entry := range d.sidebarProviders.entries {
+			if entry.Config.InstanceID == id && entry.TerminalLaunchable {
+				d.startAgentSession(worktree.ID, id, entry.Config.DisplayName)
+			}
+		}
+	}
+}
+
 func (d *desktop) renderProjectMenu(ctx *n.Context, trigger n.Element, p c.ProjectWithWorktrees, region string) {
 	s, t, tr := &d.projectMenu, d.theme, d.tr
 	if s.menus == nil {
@@ -249,12 +282,7 @@ func (d *desktop) renderProjectMenu(ctx *n.Context, trigger n.Element, p c.Proje
 	case "script":
 		d.openScriptEditor(p)
 	case "edit":
-		s.editID = p.Project.ID
-		s.name = p.Project.Name
-		s.icon = p.Project.IconPreference
-		s.iconPicker = u.ProjectIconPickerState{}
-		s.editOpen = true
-		d.failure = ""
+		d.openProjectSettings(ctx, p.Project.ID)
 	}
 }
 func (d *desktop) mutateSidebar(target c.SidebarTarget, run func() (*c.SidebarState, error)) {
@@ -276,8 +304,6 @@ func (d *desktop) mutateSidebar(target c.SidebarTarget, run func() (*c.SidebarSt
 				d.sidebarState = state
 				if target.Kind == "project" {
 					d.projectMenu.focusProject = target.ID
-				} else {
-					d.sidebarWorktreeFocus = target.ID
 				}
 			}
 			d.window.Invalidate()
@@ -285,64 +311,51 @@ func (d *desktop) mutateSidebar(target c.SidebarTarget, run func() (*c.SidebarSt
 	})
 }
 func (d *desktop) projectDialogs(ctx *n.Context) {
-	s, t, tr := &d.projectMenu, d.theme, d.tr
-	for _, menu := range d.worktreeMenus {
-		t.ContextMenuExit(ctx, menu)
-	}
+	s, t := &d.projectMenu, d.theme
 	for _, menu := range s.menus {
 		t.ContextMenuExit(ctx, menu)
 	}
-	t.DialogContent(ctx, &s.editDialog, &s.editOpen, u.DialogOptions{Title: tr.NavigationEditProject(), CloseLabel: tr.CommonClose(), AllowDismiss: func(u.DialogDismissReason) bool { return !s.editBusy && !s.iconPicker.Open }}, func(n.Element) {
-		t.DialogTitle(ctx, tr.NavigationEditProject())
-		var input n.Element
-		t.InputGroup(ctx, u.InputGroupOptions{Label: tr.NavigationProjectName(), Disabled: s.editBusy}, func(group *u.InputGroupContent) {
-			group.Addon(u.InlineStart, func() {
-				t.ProjectIconPicker(ctx, &s.iconPicker, &s.icon, tr, s.editBusy, func() {
-					d.projectMark(ctx, s.editID, s.icon, false)
-				})
-			}).PaddingEnd(0)
-			input = group.Input(&s.name, u.FieldOptions{Label: tr.NavigationProjectName()}).MaxLength(160)
-		})
-		if d.failure != "" {
-			t.FieldError(ctx, d.failure)
-		}
-		save := false
-		t.DialogFooter(ctx).Children(func() {
-			save = t.Button(ctx, u.ButtonOptions{Label: tr.WorktreeSave(), Disabled: s.editBusy || strings.TrimSpace(s.name) == ""}).Clicked()
-		})
-		if (save || input.Submitted()) && !s.editBusy && strings.TrimSpace(s.name) != "" {
-			d.saveProject()
-		}
-	})
-}
-func (d *desktop) saveProject() {
-	s := &d.projectMenu
-	icon := s.icon
-	input := c.ProjectUpdateInput{ProjectID: s.editID, Name: strings.TrimSpace(s.name), IconPreference: &icon}
-	s.editBusy = true
-	d.failure = ""
-	d.runCloseWork(func() {
-		updated, err := d.client.UpdateProject(context.Background(), input)
-		mygo.RunOnMain(func() {
-			s.editBusy = false
-			if err != nil {
-				d.failure = err.Error()
-			} else {
-				for i := range d.data.Projects {
-					if d.data.Projects[i].Project.ID == updated.Project.ID {
-						d.data.Projects[i] = *updated
-					}
-				}
-				delete(d.projectIcons, updated.Project.ID)
-				s.editOpen = false
-			}
-			d.window.Invalidate()
-		})
-	})
 }
 
 func (d *desktop) projectMutationPending(id string) bool {
 	return d.runtimeRecovering ||
-		d.projectMenu.editBusy && d.projectMenu.editID == id ||
+		d.settings.projects.busy && d.settings.projects.projectID == id ||
 		d.removal != nil && d.removal.busy && d.removal.project.Project.ID == id
+}
+
+// projectChatWorktree is where the Project's new Chat button starts a Chat:
+// the main Worktree, preferring this computer over an SSH host.
+func (d *desktop) projectChatWorktree(p c.ProjectWithWorktrees) *c.Worktree {
+	var chosen *c.Worktree
+	rank := func(w c.Worktree) int {
+		score := 0
+		if w.IsMainWorktree {
+			score += 2
+		}
+		if binding := worktreeBinding(p, w); binding == nil || binding.Host.Kind != "ssh" {
+			score++
+		}
+		return score
+	}
+	for i := range p.Worktrees {
+		w := &p.Worktrees[i]
+		if w.Availability != "available" || d.worktreeBusy(w.ID) {
+			continue
+		}
+		if chosen == nil || rank(*w) > rank(*chosen) {
+			chosen = w
+		}
+	}
+	return chosen
+}
+
+// createChatInWorktree opens worktree and creates a Chat there once its
+// session is presented.
+func (d *desktop) createChatInWorktree(worktree string) {
+	if d.data != nil && d.data.Session != nil && d.data.Session.WorktreeID == worktree && !d.sidebarNavigating {
+		d.createChat()
+		return
+	}
+	d.pendingNewChat = worktree
+	d.selectWorktree(worktree)
 }

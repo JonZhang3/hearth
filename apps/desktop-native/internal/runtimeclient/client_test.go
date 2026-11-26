@@ -252,9 +252,9 @@ func TestRuntimeEventChild(t *testing.T) {
 			_ = encoder.Encode(map[string]any{"kind": "event", "runtimeInstanceId": "child", "sequence": 99, "event": map[string]string{"type": "invalid"}})
 			_ = encoder.Encode(contracts.RuntimeEventEnvelope{Kind: "event", RuntimeInstanceID: "child", Sequence: 2, Event: contracts.RuntimeEvent{Type: "sidebar.changed"}})
 		}
-		result := json.RawMessage(`{"projectOrder":["p"],"worktreeOrders":{"p":["w"]},"pins":[{"target":{"kind":"worktree","id":"w"}}]}`)
+		result := json.RawMessage(`{"projectOrder":["p"],"pins":[{"target":{"kind":"project","id":"w"}}]}`)
 		if request.Method == "fixture.invalid" {
-			result = json.RawMessage(`{"projectOrder":[],"worktreeOrders":null,"pins":[]}`)
+			result = json.RawMessage(`{"projectOrder":[],"pins":[{"target":{"kind":"worktree","id":"w"}}]}`)
 		}
 		_ = encoder.Encode(contracts.Response{Kind: "response", ID: request.ID, OK: true, Result: result})
 	}
@@ -305,7 +305,7 @@ func TestRuntimeEventsCanRefreshAcrossProcessBoundary(t *testing.T) {
 		}
 	}
 	unsubscribe()
-	original := contracts.SidebarState{ProjectOrder: []string{"keep"}, WorktreeOrders: map[string][]string{}, Pins: []contracts.SidebarPin{}}
+	original := contracts.SidebarState{ProjectOrder: []string{"keep"}, Pins: []contracts.SidebarPin{}}
 	if err := client.Request(ctx, "fixture.invalid", struct{}{}, &original); err == nil {
 		t.Fatal("malformed state accepted")
 	}
@@ -381,7 +381,7 @@ func TestSidebarAPIUsesRuntimeEventTransport(t *testing.T) {
 	})
 	defer dispose()
 	// Unpin after deletion is deliberately idempotent in the original storage.
-	state, err := client.PinSidebarItem(ctx, contracts.SidebarPinInput{Target: contracts.SidebarTarget{Kind: "worktree", ID: "already-deleted"}, Pinned: false})
+	state, err := client.PinSidebarItem(ctx, contracts.SidebarPinInput{Target: contracts.SidebarTarget{Kind: "project", ID: "already-deleted"}, Pinned: false})
 	if err != nil || len(state.Pins) != 0 {
 		t.Fatal("idempotent unpin failed", err)
 	}

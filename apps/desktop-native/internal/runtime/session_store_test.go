@@ -12,22 +12,46 @@ import (
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/JonZhang3/hearth/internal/core"
+	"github.com/egoist/mygo/plugins/terminal"
 )
 
+// memorySessionStorage keeps views by view ID. worktrees indexes them; the
+// legacy helpers read and write each Worktree's blank view.
 type memorySessionStorage struct {
 	worktrees                     map[string]*c.WorktreeSession
+	files                         map[fileRef]*c.FileTab
 	order                         []string
+	active                        map[string]string
 	application                   *c.ApplicationSession
 	failWorktree, failApplication bool
 }
 
 func (m *memorySessionStorage) GetWorktreeSession(id string) (*c.WorktreeSession, error) {
 	if value := m.worktrees[id]; value != nil {
-		return cloneSession(value)
+		session, err := cloneSession(value)
+		if err != nil {
+			return nil, err
+		}
+		files, _ := m.ListWorktreeFiles(session.WorktreeID)
+		withSharedFiles(session, files)
+		return session, nil
 	}
 	return nil, nil
 }
-func (m *memorySessionStorage) ListWorktreeSessions() ([]*c.WorktreeSession, error) {
+func (m *memorySessionStorage) ListWorktreeViews(worktree string) ([]*c.WorktreeSession, string, error) {
+	result := []*c.WorktreeSession{}
+	for _, id := range m.order {
+		if value := m.worktrees[id]; value != nil && value.WorktreeID == worktree {
+			copy, err := cloneSession(value)
+			if err != nil {
+				return nil, "", err
+			}
+			result = append(result, copy)
+		}
+	}
+	return result, m.active[worktree], nil
+}
+func (m *memorySessionStorage) ListAllWorktreeViews() ([]*c.WorktreeSession, error) {
 	result := []*c.WorktreeSession{}
 	for _, id := range m.order {
 		value, err := m.GetWorktreeSession(id)
@@ -40,19 +64,61 @@ func (m *memorySessionStorage) ListWorktreeSessions() ([]*c.WorktreeSession, err
 	}
 	return result, nil
 }
+func (m *memorySessionStorage) ListWorktreeFiles(worktree string) ([]*c.FileTab, error) {
+	result := []*c.FileTab{}
+	for ref, file := range m.files {
+		if ref.worktree == worktree {
+			result = append(result, cloneFileTab(file))
+		}
+	}
+	return result, nil
+}
+
+// SaveWorktreeSessions saves views as a Runtime transaction would: each
+// File Tab's draft goes to the Worktree's shared File Tabs.
 func (m *memorySessionStorage) SaveWorktreeSessions(values []*c.WorktreeSession) error {
+	files := []worktreeFileWrite{}
+	for _, value := range values {
+		for _, tab := range value.Tabs {
+			if file, ok := tab.(*c.FileTab); ok {
+				files = append(files, worktreeFileWrite{value.WorktreeID, file.ID, cloneFileTab(file)})
+			}
+		}
+	}
+	return m.SaveWorktreeViews(values, nil, nil, files)
+}
+func (m *memorySessionStorage) SaveWorktreeViews(values []*c.WorktreeSession, removed []string, active map[string]string, files []worktreeFileWrite) error {
 	if m.failWorktree {
 		return errors.New("injected worktree write failure")
 	}
+	if m.files == nil {
+		m.files = map[fileRef]*c.FileTab{}
+	}
+	for _, file := range files {
+		if file.tab == nil {
+			delete(m.files, fileRef{file.worktree, file.id})
+		} else {
+			m.files[fileRef{file.worktree, file.id}] = cloneFileTab(file.tab)
+		}
+	}
 	for _, value := range values {
-		copy, err := cloneSession(value)
+		copy, err := cloneSession(withoutFileDrafts(value))
 		if err != nil {
 			return err
 		}
-		if _, exists := m.worktrees[copy.WorktreeID]; !exists {
-			m.order = append(m.order, copy.WorktreeID)
+		if _, exists := m.worktrees[copy.ViewID]; !exists {
+			m.order = append(m.order, copy.ViewID)
 		}
-		m.worktrees[copy.WorktreeID] = copy
+		m.worktrees[copy.ViewID] = copy
+	}
+	for _, id := range removed {
+		delete(m.worktrees, id)
+	}
+	for worktree, view := range active {
+		if m.active == nil {
+			m.active = map[string]string{}
+		}
+		m.active[worktree] = view
 	}
 	return nil
 }
@@ -155,10 +221,14 @@ func savedDraft(t *testing.T, storage *memorySessionStorage, id string) string {
 		t.Fatal("recoverable draft not persisted")
 	}
 	file, ok := s.Tabs[0].(*c.FileTab)
-	if !ok || file.DirtyDraftContent == nil {
+	if !ok {
 		t.Fatal("draft owner missing")
 	}
-	return *file.DirtyDraftContent
+	shared := storage.files[fileRef{s.WorktreeID, file.ID}]
+	if shared == nil || shared.DirtyDraftContent == nil {
+		t.Fatal("draft owner missing")
+	}
+	return *shared.DirtyDraftContent
 }
 
 // A Chat view's durable binding cannot be changed by a delayed or stale update;
@@ -195,10 +265,9 @@ func TestSessionStoreRejectsChatRebinding(t *testing.T) {
 }
 
 // Continuous UI churn must still become recoverable within the bounded flush
-// window. Callers/listeners cannot mutate the cached draft behind the store.
+// window. Callers cannot mutate the cached draft behind the store.
 func TestSessionStoreBoundsDraftDurabilityAndSnapshotOwnership(t *testing.T) {
 	store, storage, clock := newSessionFixture(t)
-	store.OnWorktreeChanged(func(value *c.WorktreeSession) { value.Tabs[0].(*c.FileTab).DirtyDraftContent = nil })
 	for i := 0; i < 6; i++ {
 		snapshot, err := store.UpdateWorktree(sessionDraft(t, "worktree", fmt.Sprint(i)))
 		if err != nil {
@@ -387,19 +456,13 @@ func TestSessionStoreConcurrentAndReentrantNotifications(t *testing.T) {
 	defer func() { _ = store.Close() }()
 	var eventMu sync.Mutex
 	seen := []string{}
-	store.OnWorktreeChanged(func(value *c.WorktreeSession) {
-		if _, err := store.GetWorktree(value.WorktreeID); err != nil {
+	store.OnWorktreeChanged(func(worktree string) {
+		if _, err := store.GetWorktree(worktree); err != nil {
 			t.Error(err)
 		}
 		eventMu.Lock()
-		seen = append(seen, value.WorktreeID)
+		seen = append(seen, worktree)
 		eventMu.Unlock()
-		value.WorktreeID = "changed by listener"
-	})
-	store.OnWorktreeChanged(func(value *c.WorktreeSession) {
-		if value.WorktreeID == "changed by listener" {
-			t.Error("listener payload leaked between subscribers")
-		}
 	})
 	var wg sync.WaitGroup
 	for i := 0; i < 12; i++ {
@@ -481,6 +544,23 @@ func TestSessionServiceReconcilesRetiredTerminalBeforeAcceptingSnapshot(t *testi
 	}
 }
 
+// A view a Runtime transaction saved before the app stopped may hold a file
+// whose shared state was never flushed. After a restart its editor must
+// still save drafts for it, or unsaved edits could not be recovered.
+func TestFileDraftRecoversAViewWrittenWithoutItsSharedFile(t *testing.T) {
+	store, storage, _ := newSessionFixture(t)
+	if err := storage.SaveWorktreeViews([]*c.WorktreeSession{sessionDraft(t, "worktree", "")}, nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	content := "typed after restart"
+	if _, err := store.UpdateFileDraft(&c.FileDraftUpdateInput{WorktreeID: "worktree", TabID: "file", OwnerID: "editor", Revision: 1, DirtyDraftContent: &content}); err != nil {
+		t.Fatal("a restored view's file could not take a draft", err)
+	}
+	if savedDraft(t, storage, "worktree") != content {
+		t.Fatal("the draft was not saved")
+	}
+}
+
 // Background recovery writes cannot replace navigation, accept another editor's
 // content, roll back newer text, resurrect a closed Tab, or ACK failed durability.
 func TestFileDraftOwnershipSurvivesMetadataWritesAndClose(t *testing.T) {
@@ -525,9 +605,8 @@ func TestFileDraftOwnershipSurvivesMetadataWritesAndClose(t *testing.T) {
 	if _, err = store.UpdateFileDraft(input); err != nil {
 		t.Fatal("same revision could not retry durability", err)
 	}
-	persisted, err := storage.GetWorktreeSession("worktree")
-	if err != nil || *persisted.Tabs[0].(*c.FileTab).DirtyDraftContent != newer {
-		t.Fatal("retry did not persist accepted recovery data", err)
+	if savedDraft(t, storage, "worktree") != newer {
+		t.Fatal("retry did not persist accepted recovery data")
 	}
 	current, _ = store.GetWorktree("worktree")
 	closed, err := core.RemoveWorktreeTabFromSession(current, "file")
@@ -543,5 +622,212 @@ func TestFileDraftOwnershipSurvivesMetadataWritesAndClose(t *testing.T) {
 	current, _ = store.GetWorktree("worktree")
 	if len(current.Tabs) != 0 {
 		t.Fatal("closed file reappeared")
+	}
+}
+
+// Two Chats in one Worktree each keep their own Tabs and Sidebar, while a
+// file both show has one unsaved draft: closing it in one Chat keeps it in the
+// other, and quitting lists it once. Views and the presented Chat survive a
+// restart.
+func TestChatViewsShareFilesButKeepTheirOwnLayout(t *testing.T) {
+	store, storage, _ := newSessionFixture(t)
+	now := "2026-01-01T00:00:00Z"
+	file := &c.FileTab{WorktreeTabBase: c.WorktreeTabBase{ID: core.FileTabID("worktree", "a.go"), Kind: "file", Title: "a.go", Status: "ready", CreatedAt: now}, WorktreeID: "worktree", RelativePath: "a.go", ViewMode: "source"}
+	open := func(thread string, width int) *c.WorktreeSession {
+		t.Helper()
+		store.mu.Lock()
+		view, err := store.newViewLocked("worktree", thread)
+		if err == nil {
+			chat := &c.ChatTab{WorktreeTabBase: c.WorktreeTabBase{ID: thread + "-tab", Kind: "chat", Title: thread, Status: "ready", CreatedAt: now}, WorktreeID: "worktree", ThreadID: thread}
+			if view, err = insertChatTabFirst(view, chat); err == nil {
+				view, err = core.InsertWorktreeTab(view, file, "")
+			}
+		}
+		if err == nil {
+			view.Sidebar.Width = width
+			store.putViewLocked(view)
+			view, err = store.activateLocked(view)
+		}
+		store.mu.Unlock()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return view
+	}
+	first, second := open("first", 300), open("second", 480)
+	if !slices.Contains(second.SharedTabIDs, file.ID) {
+		t.Fatal("a file two Chats show was not reported as shared, so closing it could ask to discard the other Chat's edits")
+	}
+	unsaved := "shared edit"
+	if _, err := store.UpdateFileDraft(&c.FileDraftUpdateInput{WorktreeID: "worktree", TabID: file.ID, OwnerID: "editor", Revision: 1, DirtyDraftContent: &unsaved, DiskBaseline: &c.FileDiskBaseline{Kind: "missing"}}); err != nil {
+		t.Fatal(err)
+	}
+	closed, err := core.RemoveWorktreeTabFromSession(second, file.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = store.UpdateWorktree(closed); err != nil {
+		t.Fatal(err)
+	}
+	if active, err := store.ActivateView("worktree", first.ViewID); err != nil || active.Sidebar.Width != 300 {
+		t.Fatal("a Chat's view took another Chat's Sidebar", active, err)
+	} else if !slices.ContainsFunc(active.Tabs, func(tab c.WorktreeTab) bool {
+		saved, ok := tab.(*c.FileTab)
+		return ok && saved.DirtyDraftContent != nil && *saved.DirtyDraftContent == unsaved
+	}) {
+		t.Fatal("closing a file in one Chat lost its draft in another")
+	}
+	drafts, err := store.ListDirtyDrafts()
+	if err != nil || len(drafts) != 1 || drafts[0].TabID != file.ID {
+		t.Fatal("a shared draft was not listed exactly once before quitting", drafts, err)
+	}
+	if err = store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened := newSessionSnapshotStore(storage, func(err error) { t.Error(err) }, realSessionClock{})
+	active, err := reopened.GetActiveView("worktree")
+	if err != nil || active.ViewID != first.ViewID || active.Sidebar.Width != 300 {
+		t.Fatal("the presented Chat or its Sidebar was lost on restart", active, err)
+	}
+	other, err := reopened.ActivateView("worktree", second.ViewID)
+	if err != nil || other.Sidebar.Width != 480 || slices.ContainsFunc(other.Tabs, func(tab c.WorktreeTab) bool { return tab.TabIdentity().ID == file.ID }) {
+		t.Fatal("another Chat's view did not keep its own layout on restart", other, err)
+	}
+	// After a restart, opening the file in another Chat must not erase the
+	// unsaved edits the first Chat still holds.
+	reopenedFile, err := core.InsertWorktreeTab(other, file, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = reopened.UpdateWorktree(reopenedFile); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{first.ViewID, second.ViewID} {
+		view, err := reopened.ActivateView("worktree", id)
+		if err != nil || !slices.ContainsFunc(view.Tabs, func(tab c.WorktreeTab) bool {
+			saved, ok := tab.(*c.FileTab)
+			return ok && saved.DirtyDraftContent != nil && *saved.DirtyDraftContent == unsaved
+		}) {
+			t.Fatal("opening a file in another Chat after a restart erased its unsaved edits", id, err)
+		}
+	}
+}
+
+// testTerminalTab is a local shell Terminal Tab with one pane.
+func testTerminalTab(id string) *c.TerminalTab {
+	const created = "2026-01-01T00:00:00Z"
+	return &c.TerminalTab{WorktreeTabBase: c.WorktreeTabBase{ID: id, Kind: "terminal", Title: id, Status: "ready", CreatedAt: created}, ActivePaneID: "pane", Layout: c.TerminalLayoutNode{Kind: "leaf", PaneID: "pane"}, Panes: []c.TerminalPaneConfig{{ID: "pane", Target: c.TerminalExecutionTarget{Kind: "local"}, Cwd: c.TerminalCwd{Kind: "worktree"}, CreatedAt: created}}}
+}
+
+// An agent Terminal session started from a Project's "+" menu has its own
+// view; once its Terminal is closed there, the Worktree shows its new-chat
+// page instead of an empty view.
+func TestTerminalViewEndsWithItsTerminal(t *testing.T) {
+	store, _, _ := newSessionFixture(t)
+	terminal := testTerminalTab("agent")
+	view, err := store.OpenTerminalView("worktree", terminal.ID, terminal)
+	if err != nil || view.ViewID != c.TerminalViewID(terminal.ID) {
+		t.Fatal("the agent Terminal session did not open in its own view", view, err)
+	}
+	closed, err := core.RemoveWorktreeTabFromSession(view, terminal.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, err := store.UpdateWorktree(closed)
+	if err != nil || after.ViewID != "worktree" {
+		t.Fatal("an empty Terminal view was presented instead of the new-chat page", after, err)
+	}
+}
+
+// A Terminal belongs to the Chat that opened it. No other Chat's view can
+// take it; opening it from the Sidebar returns to its Chat; and deleting the
+// Chat's view ends its process while another Chat's Terminal keeps running.
+// A new-chat page's Terminal stays with the Chat its first message starts.
+func TestTerminalBelongsToItsChat(t *testing.T) {
+	storage, _ := sqliteFixture(t)
+	seedSQLiteWorktrees(t, storage, "worktree")
+	root := t.TempDir()
+	sqliteExec(t, storage, "UPDATE worktrees SET path=? WHERE id='worktree'", root)
+	sessions, err := NewOwnedSessionSnapshotStore(storage, func(err error) { t.Error(err) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sessions.Close() }()
+	terminals := NewNativeTerminalService(storage, sessions, &RetiredTerminalTabs{})
+	defer terminals.Close()
+	put := func(viewID string, tab *c.TerminalTab) {
+		t.Helper()
+		sessions.mu.Lock()
+		view, err := sessions.newViewLocked("worktree", viewID)
+		if err == nil {
+			view, err = core.InsertWorktreeTab(view, tab, "")
+		}
+		if err == nil {
+			sessions.putViewLocked(view)
+		}
+		sessions.mu.Unlock()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := func(tab string) *terminal.Terminal {
+		t.Helper()
+		term, err := terminal.New(terminal.Options{Command: commandShell("sleep 30"), Dir: root, Env: nativeTerminalShellEnvironment(), CleanEnv: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		terminals.mu.Lock()
+		terminals.panes[nativeTerminalKey{"worktree", tab, "pane"}] = &nativeTerminalPane{term: term, title: tab}
+		terminals.mu.Unlock()
+		return term
+	}
+	put("a", testTerminalTab("shell"))
+	put("b", testTerminalTab("other"))
+	put("worktree", testTerminalTab("landing"))
+	shell, other, landing := run("shell"), run("other"), run("landing")
+
+	sessions.mu.Lock()
+	b, err := sessions.hydrateLocked(sessions.views["b"])
+	sessions.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, err = core.InsertWorktreeTab(b, testTerminalTab("shell"), ""); err != nil {
+		t.Fatal(err)
+	}
+	var owned *c.RuntimeError
+	if _, err := sessions.UpdateWorktree(b); !errors.As(err, &owned) || owned.Code != "TERMINAL_TAB_OWNED" {
+		t.Fatal("another Chat's view took a Terminal it does not own", err)
+	}
+	view, err := sessions.OpenTerminalView("worktree", "shell", nil)
+	if err != nil || view.ViewID != "a" || view.ActiveTabID == nil || *view.ActiveTabID != "shell" {
+		t.Fatal("opening a Chat's Terminal did not return to that Chat", view, err)
+	}
+
+	// The new-chat page becomes its first Chat's view, as chat_open does.
+	sessions.mu.Lock()
+	next, err := cloneSession(sessions.views["worktree"])
+	if err == nil {
+		next.ViewID = "thread"
+		sessions.forgetViewsLocked([]string{"worktree"}, false)
+		sessions.putViewLocked(next)
+	}
+	sessions.forgetViewsLocked([]string{"a"}, false)
+	sessions.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessions.drainNotifications()
+	select {
+	case <-shell.Done():
+	case <-time.After(10 * time.Second):
+		t.Fatal("deleting a Chat's view left its Terminal running")
+	}
+	for name, term := range map[string]*terminal.Terminal{"another Chat's": other, "the new Chat's": landing} {
+		select {
+		case <-term.Done():
+			t.Fatalf("%s Terminal ended with a different view", name)
+		default:
+		}
 	}
 }

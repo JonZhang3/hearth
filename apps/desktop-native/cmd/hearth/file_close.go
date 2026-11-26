@@ -38,11 +38,37 @@ func (d *desktop) closeFileTab(file *c.FileTab) {
 	}
 	d.captureFileEditorDraft(file, d.explorer.files[file.ID])
 	if d.fileHasDraft(file) {
-		d.confirmDirtyFileClose(file)
+		// Another Chat that shows the file keeps its unsaved edits; only a
+		// file no other Chat shows asks to save or discard them.
+		d.removeSharedTab(file.WorktreeID, file.ID, func() { d.confirmDirtyFileClose(file) })
 		return
 	}
 	d.lockFileClose(file)
 	d.enqueueFileClose(file, false, false, nil)
+}
+
+// removeSharedTab takes a file out of the presented Chat's view when another
+// Chat's view still shows it, leaving that view its editor and draft.
+// exclusive runs instead when no other view shows it.
+func (d *desktop) removeSharedTab(worktree, id string, exclusive func()) {
+	shared := false
+	d.worktreeWrites = append(d.worktreeWrites, worktreeWrite{worktreeID: worktree,
+		transform: func(current *c.WorktreeSession) (*c.WorktreeSession, error) {
+			if !slices.Contains(current.SharedTabIDs, id) {
+				return current, nil
+			}
+			shared = true
+			return core.RemoveWorktreeTabFromSession(current, id)
+		},
+		settled: func(err error) {
+			if err != nil {
+				d.reportWorktreeError(err, "worktree.errors.generic")
+			} else if !shared {
+				exclusive()
+			}
+		},
+	})
+	d.flushWorktreeWrites()
 }
 
 func (d *desktop) lockFileClose(file *c.FileTab) {
@@ -64,6 +90,11 @@ func (d *desktop) enqueueFileClose(file *c.FileTab, confirmed, save bool, unlock
 	var saveConflict bool
 	d.worktreeWrites = append(d.worktreeWrites, worktreeWrite{worktreeID: target.worktree,
 		transform: func(current *c.WorktreeSession) (*c.WorktreeSession, error) {
+			// A file another Chat still shows leaves only this view; its
+			// draft stays with that Chat.
+			if slices.Contains(current.SharedTabIDs, target.tab) {
+				return core.RemoveWorktreeTabFromSession(current, target.tab)
+			}
 			for _, item := range current.Tabs {
 				if stored, ok := item.(*c.FileTab); ok && stored.ID == target.tab {
 					var draft *c.FileTab
@@ -185,7 +216,7 @@ func (d *desktop) inspectFilesBeforeClose() bool {
 		refs := []*c.FileTab{}
 		var failure error
 		for _, id := range ids {
-			session, err := d.client.GetWorktreeSession(context.Background(), id)
+			session, err := d.client.GetWorktreeTabs(context.Background(), id)
 			if err != nil {
 				failure = err
 				break

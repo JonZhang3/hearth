@@ -111,7 +111,7 @@ func (d *desktop) switcherCandidates() []switcherEntry {
 	var out []switcherEntry
 	for _, project := range d.data.Projects {
 		for _, worktree := range project.Worktrees {
-			if worktree.Availability != "available" || d.worktreeUnavailable(worktree.ID) {
+			if worktree.Availability != "available" || d.worktreeBusy(worktree.ID) {
 				continue
 			}
 			session := d.keymap.switcher.metadata[worktree.ID]

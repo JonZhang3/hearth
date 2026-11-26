@@ -414,8 +414,9 @@ func TestRemoteProjectAddRetainsIdentityAndScansOnOwningHost(t *testing.T) {
 	if snapshot, err := navigation.Snapshot(); err != nil || len(snapshot.Items) != 0 {
 		t.Fatal("a detached Worktree retained an active row", snapshot, err)
 	}
-	if restored, err := desktop.GetWorktree(created.ID); err != nil || restored != nil {
-		t.Fatal("detached Worktree survived in the desktop projection", err)
+	// The detached Worktree stays as a tombstone so its Chats survive.
+	if restored, err := desktop.GetWorktree(created.ID); err != nil || restored == nil || restored.Availability != "removed" {
+		t.Fatal("detach did not retire the Worktree while keeping its identity", restored, err)
 	}
 	if _, err := os.Stat(created.Path); err != nil {
 		t.Fatal("detach removed the remote checkout", err)
@@ -423,8 +424,8 @@ func TestRemoteProjectAddRetainsIdentityAndScansOnOwningHost(t *testing.T) {
 	if _, err := bindings.Sync(t.Context(), create.BindingID); err != nil {
 		t.Fatal(err)
 	}
-	if restored, err := desktop.GetWorktree(created.ID); err != nil || restored != nil {
-		t.Fatal("sync resurrected a detached Worktree", err)
+	if restored, err := desktop.GetWorktree(created.ID); err != nil || restored == nil || restored.Availability != "removed" {
+		t.Fatal("sync resurrected a detached Worktree", restored, err)
 	}
 	item.WorktreeID = linkedWorktree.ID
 	event.Changes[0].Summary = &item

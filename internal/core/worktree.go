@@ -8,6 +8,7 @@ import (
 	"time"
 
 	c "github.com/JonZhang3/hearth/internal/contracts"
+	"github.com/google/uuid"
 )
 
 const DefaultWorktreeSidebarWidth = 320
@@ -38,16 +39,36 @@ func without(ids []string, id string) []string {
 }
 func worktreeTime() string { return time.Now().UTC().Format("2006-01-02T15:04:05.000Z") }
 
-// WorktreeRootGroupID is stable across processes and restarts.
-func WorktreeRootGroupID(worktreeID string) string { return worktreeID + ":root" }
+// WorktreeRootGroupID is stable across processes and restarts. Each view has
+// its own root group, so group-keyed UI state never crosses Chats.
+func WorktreeRootGroupID(viewID string) string { return viewID + ":root" }
 
-// CreateWorktreeSession creates no resource entities or running processes.
+// CreateWorktreeSession creates a Worktree's blank view, whose ViewID is the
+// Worktree ID. It creates no resource entities or running processes.
 func CreateWorktreeSession(worktreeID string) (*c.WorktreeSession, error) {
-	root := WorktreeRootGroupID(worktreeID)
-	s := &c.WorktreeSession{SchemaVersion: 1, WorktreeID: worktreeID, Tabs: []c.WorktreeTab{}, TabGroups: []c.WorktreeTabGroup{{ID: root, TabIDs: []string{}}}, MainLayout: c.WorktreeTabGroupLayoutNode{Kind: "leaf", GroupID: root}, FocusedGroupID: root,
+	return CreateWorktreeView(worktreeID, worktreeID, DefaultWorktreeSidebarWidth)
+}
+
+// CreateWorktreeView creates an empty view of a Worktree for one Chat, with
+// the right Sidebar width the person last chose.
+func CreateWorktreeView(worktreeID, viewID string, sidebarWidth int) (*c.WorktreeSession, error) {
+	root := WorktreeRootGroupID(viewID)
+	if sidebarWidth < c.MinWorktreeSidebarWidth {
+		sidebarWidth = DefaultWorktreeSidebarWidth
+	}
+	s := &c.WorktreeSession{SchemaVersion: 1, WorktreeID: worktreeID, ViewID: viewID, Tabs: []c.WorktreeTab{}, TabGroups: []c.WorktreeTabGroup{{ID: root, TabIDs: []string{}}}, MainLayout: c.WorktreeTabGroupLayoutNode{Kind: "leaf", GroupID: root}, FocusedGroupID: root,
 		Browser: c.WorktreeBrowserState{PendingReferences: []c.BrowserPendingReference{}, RecentEntries: []c.BrowserRecentEntry{}},
-		Sidebar: c.WorktreeSidebarState{Width: 320, OpenTools: []string{}, ItemOrder: []string{}, TabIDs: []string{}, SourceControl: c.WorktreeSourceControlState{ViewMode: "tree", HistoryViewMode: "tree", CollapsedSections: []string{"commits", "branches", "remotes"}, CollapsedChangeAreas: []string{}, HistoryFollowComparison: true, HistoryRefFilter: c.SourceControlHistoryRefFilter{Mode: "auto"}, CollapsedBranchPaths: []string{}}}}
+		Sidebar: c.WorktreeSidebarState{Width: sidebarWidth, OpenTools: []string{}, ItemOrder: []string{}, TabIDs: []string{}, ExplorerExpanded: []string{}, SourceControl: c.WorktreeSourceControlState{ViewMode: "tree", HistoryViewMode: "tree", CollapsedSections: []string{"commits", "branches", "remotes"}, CollapsedChangeAreas: []string{}, HistoryFollowComparison: true, HistoryRefFilter: c.SourceControlHistoryRefFilter{Mode: "auto"}, CollapsedBranchPaths: []string{}}}}
 	return finishWorktree(s)
+}
+
+// fileTabNamespace derives File Tab IDs; see FileTabID.
+var fileTabNamespace = uuid.MustParse("6f3b7c2e-1f0a-5d7e-9c41-2b8e4a9d0c13")
+
+// FileTabID names a Worktree file's Tab the same way in every view, so views
+// that open the same file share one editor and one unsaved draft.
+func FileTabID(worktreeID, relativePath string) string {
+	return uuid.NewSHA1(fileTabNamespace, []byte(worktreeID+"\x00"+relativePath)).String()
 }
 
 func cloneWorktree(s *c.WorktreeSession) *c.WorktreeSession {
@@ -61,6 +82,7 @@ func cloneWorktree(s *c.WorktreeSession) *c.WorktreeSession {
 	next.Sidebar.TabIDs = slices.Clone(s.Sidebar.TabIDs)
 	next.Sidebar.ItemOrder = slices.Clone(s.Sidebar.ItemOrder)
 	next.Sidebar.OpenTools = slices.Clone(s.Sidebar.OpenTools)
+	next.Sidebar.ExplorerExpanded = slices.Clone(s.Sidebar.ExplorerExpanded)
 	return &next
 }
 

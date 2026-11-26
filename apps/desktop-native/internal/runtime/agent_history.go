@@ -7,8 +7,6 @@ import (
 	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
-const agentHistoryPageSize = 8
-
 // History returns durable recent conversations. The cursor uses the indexed
 // ordering and remains valid even when the preceding conversation is removed.
 func (n *AgentNavigation) History(ctx context.Context, input c.AgentHistoryRead) (c.AgentHistoryResult, error) {
@@ -31,8 +29,12 @@ func (n *AgentNavigation) History(ctx context.Context, input c.AgentHistoryRead)
 		query += " AND (nav.sort_at, nav.thread_id) < (?,?)"
 		args = append(args, input.Cursor.SortAt, input.Cursor.ThreadID)
 	}
+	size := c.AgentHistoryPageSize
+	if input.Limit > 0 {
+		size = input.Limit
+	}
 	query += " ORDER BY nav.sort_at DESC, nav.thread_id DESC LIMIT ?"
-	args = append(args, agentHistoryPageSize+1)
+	args = append(args, size+1)
 	rows, err := store.conn.QueryContext(ctx, query, args...)
 	var cursors []c.AgentHistoryCursor
 	if err == nil {
@@ -54,9 +56,9 @@ func (n *AgentNavigation) History(ctx context.Context, input c.AgentHistoryRead)
 	result := c.AgentHistoryResult{AgentNavigationSnapshot: c.AgentNavigationSnapshot{
 		RuntimeInstanceID: n.events.Watermark().RuntimeInstanceID, Sequence: n.sequence, Items: []c.WorktreeAgentSummary{},
 	}, WorktreeID: input.WorktreeID}
-	if len(cursors) > agentHistoryPageSize {
-		result.NextCursor = &cursors[agentHistoryPageSize-1]
-		cursors = cursors[:agentHistoryPageSize]
+	if len(cursors) > size {
+		result.NextCursor = &cursors[size-1]
+		cursors = cursors[:size]
 	}
 	for _, cursor := range cursors {
 		item, _, readErr := n.chats.projectAgentSummary(cursor.ThreadID)

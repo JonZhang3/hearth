@@ -878,26 +878,24 @@ func TestNewChatWaitsForConfigurationBeforeReadingDefaults(t *testing.T) {
 	}
 }
 
-func TestResourceShortcutCannotCreateChatBehindWorktreeRename(t *testing.T) {
+func TestNewChatShortcutWaitsForWorktreeRenameDialog(t *testing.T) {
 	session, err := core.CreateWorktreeSession("worktree")
 	if err != nil {
 		t.Fatal(err)
 	}
 	d := &desktop{data: &app.ActivatedProjects{Session: session}, worktreeInFlight: map[string]bool{session.WorktreeID: true}, theme: u.NewTheme(false, nil), tr: i18n.Translator{Locale: "en"}}
 	d.worktreeRename.open = true
-	// Hold the creation request before Runtime so the test can inspect dispatch.
-	d.chat.pendingConfigurations = 1
 	view := n.NewTesterWith(func(ctx *n.Context) {
 		d.theme.Apply(ctx)
 		d.theme.TransientOverlayProvider(ctx, func() { d.worktreeRenameDialog(ctx) })
 	}, 360, 180, n.TesterOptions{Preferences: n.Preferences{ReduceMotion: true}})
 	d.runResourceShortcut(shortcuts.NewChat)
-	if d.chat.createAfterConfiguration != nil {
-		t.Fatal("resource shortcut initiated Chat creation behind the Worktree rename dialog")
+	if _, shown := d.chat.landingShown[session.WorktreeID]; shown {
+		t.Fatal("resource shortcut opened the new-chat page behind the Worktree rename dialog")
 	}
 	view.Key(0, n.KeyEscape)
 	d.runResourceShortcut(shortcuts.NewChat)
-	if d.chat.createAfterConfiguration == nil {
+	if _, shown := d.chat.landingShown[session.WorktreeID]; !shown {
 		t.Fatal("resource shortcut did not resume after the Worktree rename dialog closed")
 	}
 }

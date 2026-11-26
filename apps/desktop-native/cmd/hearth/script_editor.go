@@ -11,9 +11,14 @@ import (
 )
 
 type scriptEditorState struct {
-	filterMotion                      u.DisclosureState
-	open, busy                        bool
-	returnToCommands                  bool
+	filterMotion     u.DisclosureState
+	open, busy       bool
+	returnToCommands bool
+	// listFailure is the saved-command list error last shown, so a failed
+	// read is reported once rather than over the scan's own result.
+	listFailure error
+	// editing is the saved command being changed; nil adds new ones.
+	editing                           *c.ScriptDefinition
 	dialog                            u.DialogState
 	project                           c.ProjectWithWorktrees
 	mode                              int
@@ -48,21 +53,20 @@ func (d *desktop) openScriptEditor(project c.ProjectWithWorktrees) {
 	if chosen != nil {
 		d.scanCommands(s, chosen.ID)
 	}
-	go func() {
-		saved, err := d.client.ListScripts(context.Background(), project.Project.ID)
-		mygo.RunOnMain(func() {
-			if d.scriptEditor != s || !s.open {
-				return
-			}
-			if err != nil {
-				s.discovery.Error = d.tr.ScriptsDiscoveryFailed()
-			} else {
-				s.discovery.Saved = saved
-			}
-			d.window.Invalidate()
-		})
-	}()
+	// Discovery marks commands already saved; it reads the shared list.
+	d.reloadProjectScripts(project.Project.ID)
 }
+
+// editScript opens the manual form on a saved command, to change its name,
+// command line or directory.
+func (d *desktop) editScript(project c.ProjectWithWorktrees, script c.ScriptDefinition) {
+	if d.scriptEditor != nil && d.scriptEditor.scanCancel != nil {
+		d.scriptEditor.scanCancel()
+	}
+	edited := script
+	d.scriptEditor = &scriptEditorState{open: true, project: project, mode: 1, editing: &edited, name: script.Name, command: script.Command, directory: script.WorkingDirectory}
+}
+
 func (d *desktop) scanCommands(s *scriptEditorState, worktreeID string) {
 	if s.scanCancel != nil {
 		s.scanCancel()
@@ -107,7 +111,10 @@ func (d *desktop) saveCommands(s *scriptEditorState, items []c.ScriptCreateInput
 	s.failure = ""
 	go func() {
 		var err error
-		if discovered {
+		if s.editing != nil {
+			item := items[0]
+			_, err = d.client.UpdateScript(context.Background(), c.ScriptUpdateInput{ID: s.editing.ID, ScriptCreateInput: item})
+		} else if discovered {
 			_, err = d.client.CreateScripts(context.Background(), c.ScriptCreateManyInput{ProjectID: s.project.Project.ID, Items: items})
 		} else {
 			_, err = d.client.CreateScript(context.Background(), items[0])
@@ -121,12 +128,7 @@ func (d *desktop) saveCommands(s *scriptEditorState, items []c.ScriptCreateInput
 				s.failure = d.tr.UserErrorsScripts()
 			} else {
 				s.open = false
-				if view := &d.projectCommandsView; view.project.Project.ID == s.project.Project.ID {
-					if s.returnToCommands && d.data.Session != nil && d.data.Session.WorktreeID == view.worktreeID {
-						view.open = true
-					}
-					d.loadProjectCommands(view)
-				}
+				d.reloadProjectScripts(s.project.Project.ID)
 			}
 			d.window.Invalidate()
 		})
@@ -138,15 +140,30 @@ func (d *desktop) scriptDialog(ctx *n.Context) {
 		return
 	}
 	t, tr := d.theme, d.tr
+	saved := d.projectScripts(s.project.Project.ID)
+	s.discovery.Saved = saved.items
+	if saved.failure != s.listFailure {
+		s.listFailure = saved.failure
+		if saved.failure != nil {
+			s.discovery.Error = tr.ScriptsDiscoveryFailed()
+		}
+	}
 	description := tr.ScriptsDiscoveryDescription()
 	if s.mode == 1 {
 		description = tr.ScriptsEditorDescription()
 	}
-	t.DialogContent(ctx, &s.dialog, &s.open, u.DialogOptions{Title: tr.ScriptsAdd(), Description: description, Width: 672, Scrollable: true, CloseLabel: tr.CommonClose(), AllowDismiss: func(u.DialogDismissReason) bool { return !s.busy }}, func(panel n.Element) {
+	title := tr.ScriptsAdd()
+	if s.editing != nil {
+		title = tr.ScriptsEdit()
+	}
+	t.DialogContent(ctx, &s.dialog, &s.open, u.DialogOptions{Title: title, Description: description, Width: 672, Scrollable: true, CloseLabel: tr.CommonClose(), AllowDismiss: func(u.DialogDismissReason) bool { return !s.busy }}, func(panel n.Element) {
 		_, height := ctx.Size()
 		panel.MaxHeight(height * .9).LineHeight(1.5)
-		t.DialogHeader(ctx).Children(func() { t.DialogTitle(ctx, tr.ScriptsAdd()); t.DialogDescription(ctx, description) })
-		t.SegmentedChoice(ctx, &s.mode, tr.ScriptsAdd(), s.busy, tr.ScriptsDiscover(), tr.ScriptsManual())
+		t.DialogHeader(ctx).Children(func() { t.DialogTitle(ctx, title); t.DialogDescription(ctx, description) })
+		// Editing changes one saved command, so there is nothing to discover.
+		if s.editing == nil {
+			t.SegmentedChoice(ctx, &s.mode, tr.ScriptsAdd(), s.busy, tr.ScriptsDiscover(), tr.ScriptsManual())
+		}
 		if s.mode == 0 {
 			n.Column(ctx).FillWidth().Gap(12).Children(func() { d.scriptDiscoveryPanel(ctx, s) })
 		} else {
@@ -186,5 +203,13 @@ func (d *desktop) scriptDialog(ctx *n.Context) {
 		s.scanCancel()
 		s.scanCancel = nil
 		s.discovery.Cancel()
+	}
+	// Opened from the commands dialog, the editor returns there however it
+	// closes: saved, cancelled or dismissed.
+	if !s.open && !s.busy && s.returnToCommands {
+		s.returnToCommands = false
+		if view := &d.projectCommandsView; view.project.Project.ID == s.project.Project.ID && d.data.Session != nil && d.data.Session.WorktreeID == view.worktreeID {
+			view.open = true
+		}
 	}
 }

@@ -59,7 +59,7 @@ func TestSQLiteRejectsFutureSchemaWithoutRewritingRecovery(t *testing.T) {
 	}
 	defer func() { _ = db.Close() }()
 	var content string
-	if err := db.QueryRow("SELECT json_extract(snapshot_json,'$.tabs[0].dirtyDraftContent') FROM worktree_sessions WHERE worktree_id='worktree'").Scan(&content); err != nil {
+	if err := db.QueryRow("SELECT json_extract(snapshot_json,'$.dirtyDraftContent') FROM worktree_file_tabs WHERE worktree_id='worktree'").Scan(&content); err != nil {
 		t.Fatal(err)
 	}
 	var version int
@@ -451,7 +451,7 @@ func TestChatCreationAndDraftOwnershipSurviveRestart(t *testing.T) {
 	if len(threads) != 1 || threads[0].Draft != oversized || threads[0].DraftRevision != 1 || string(threads[0].DraftDocument) != string(document) {
 		t.Fatal("Chat ownership or draft document lost on restart")
 	}
-	stored, err := reopened.GetWorktreeSession("chat-worktree")
+	stored, err := reopened.GetWorktreeSession(saved.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1456,7 +1456,7 @@ func sqliteFixture(t *testing.T) (*SQLiteStorage, string) {
 }
 func seedSQLiteThread(t *testing.T, s *SQLiteStorage, worktree, id string, fields map[string]any) {
 	t.Helper()
-	snapshot := map[string]any{"id": id, "worktreeId": worktree, "messageCount": 0, "status": "idle", "activeTurnId": nil, "createdAt": "2026-01-01T00:00:00Z", "updatedAt": "2026-01-01T00:00:00Z"}
+	snapshot := map[string]any{"id": id, "worktreeId": worktree, "title": "Seeded Chat", "messageCount": 0, "status": "idle", "activeTurnId": nil, "createdAt": "2026-01-01T00:00:00Z", "updatedAt": "2026-01-01T00:00:00Z"}
 	for key, value := range fields {
 		snapshot[key] = value
 	}
@@ -1522,7 +1522,7 @@ func TestSQLiteSessionBatchAndPruningAreAtomic(t *testing.T) {
 	if err := storage.SaveWorktreeSessions([]*c.WorktreeSession{original}); err != nil {
 		t.Fatal(err)
 	}
-	sqliteExec(t, storage, `CREATE TRIGGER fail_second BEFORE INSERT ON worktree_sessions WHEN NEW.worktree_id = 'second' BEGIN SELECT RAISE(ABORT,'injected batch failure'); END;`)
+	sqliteExec(t, storage, `CREATE TRIGGER fail_second BEFORE INSERT ON worktree_views WHEN NEW.worktree_id = 'second' BEGIN SELECT RAISE(ABORT,'injected batch failure'); END;`)
 	if err := storage.SaveWorktreeSessions([]*c.WorktreeSession{sessionDraft(t, "first", "partial"), sessionDraft(t, "second", "partial")}); err == nil {
 		t.Fatal("partial batch reported success")
 	}
@@ -1549,6 +1549,66 @@ func TestSQLiteSessionBatchAndPruningAreAtomic(t *testing.T) {
 	}
 	if sqliteCount(t, storage, "SELECT count(*) FROM chat_threads WHERE thread_id = 'empty'") != 0 {
 		t.Fatal("successful retry did not prune closed empty thread")
+	}
+}
+
+// The new-chat page is an unsent Chat without a Tab. Closed-Chat pruning must
+// not delete it, so a draft typed there survives; it stays out of Sidebar
+// navigation and is reused until its first message makes it an ordinary Chat.
+func TestLandingChatIsReusedUntilItsFirstMessage(t *testing.T) {
+	storage, _ := sqliteFixture(t)
+	seedSQLiteWorktrees(t, storage, "worktree")
+	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sessions.Close() }()
+	events, _ := NewRuntimeEventBus("landing")
+	defer events.Close()
+	service := NewChatService(storage, sessions, events, nil, NewWorktreeResources())
+	defer service.Close()
+	landing := func() string {
+		t.Helper()
+		result, err := service.CreateTab(c.ChatTabCreateInput{WorktreeID: "worktree", Landing: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result.Snapshot.Thread.ID
+	}
+	first := landing()
+	session, err := sessions.GetWorktree("worktree")
+	if err != nil || slices.ContainsFunc(session.Tabs, func(tab c.WorktreeTab) bool { _, ok := tab.(*c.ChatTab); return ok }) {
+		t.Fatalf("the new-chat page opened a Tab: %v", err)
+	}
+	if err := storage.SaveWorktreeSessions([]*c.WorktreeSession{sessionDraft(t, "worktree", "prune")}); err != nil {
+		t.Fatal(err)
+	}
+	if landing() != first {
+		t.Fatal("pruning or a second request replaced the unsent new-chat page")
+	}
+	if _, active, err := service.projectAgentSummary(first); err != nil || active {
+		t.Fatalf("the unsent new-chat page joined Sidebar navigation: %v", err)
+	}
+	// Choosing another Worktree moves the page with its draft; the source
+	// then starts a fresh page.
+	seedSQLiteWorktrees(t, storage, "other")
+	sqliteExec(t, storage, `UPDATE chat_threads SET snapshot_json=json_set(snapshot_json,'$.draft','keep me') WHERE thread_id=?`, first)
+	moved, err := service.MoveEmptyTab(c.ChatEmptyTabMoveInput{ThreadID: first, TargetWorktreeID: "other"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if moved.Snapshot.Thread.WorktreeID != "other" || moved.Snapshot.Thread.Draft != "keep me" {
+		t.Fatalf("the new-chat page lost its Worktree or draft: %+v", moved.Snapshot.Thread)
+	}
+	if page, err := storage.LandingChat("other"); err != nil || page != first {
+		t.Fatalf("the moved Chat is not the target's new-chat page: %q %v", page, err)
+	}
+	if page, err := storage.LandingChat("worktree"); err != nil || page != "" {
+		t.Fatalf("the source kept a moved new-chat page: %q %v", page, err)
+	}
+	sqliteExec(t, storage, `UPDATE chat_threads SET snapshot_json=json_set(snapshot_json,'$.messageCount',1) WHERE thread_id=?`, first)
+	if result, err := service.CreateTab(c.ChatTabCreateInput{WorktreeID: "other", Landing: true}); err != nil || result.Snapshot.Thread.ID == first {
+		t.Fatalf("a Chat with a message was reused as the new-chat page: %v", err)
 	}
 }
 
@@ -1589,7 +1649,7 @@ func TestSQLitePruningPreservesEveryLiveOrDurableOwner(t *testing.T) {
 		}
 	}
 	sqliteExec(t, storage, "DELETE FROM worktrees WHERE id = 'worktree'")
-	if sqliteCount(t, storage, "SELECT count(*) FROM worktree_sessions WHERE worktree_id = 'worktree'") != 0 || sqliteCount(t, storage, "SELECT count(*) FROM chat_threads WHERE worktree_id = 'worktree'") != 0 || sqliteCount(t, storage, "SELECT count(*) FROM chat_threads WHERE thread_id = 'other-worktree'") != 1 {
+	if sqliteCount(t, storage, "SELECT count(*) FROM worktree_views WHERE worktree_id = 'worktree'") != 0 || sqliteCount(t, storage, "SELECT count(*) FROM chat_threads WHERE worktree_id = 'worktree'") != 0 || sqliteCount(t, storage, "SELECT count(*) FROM chat_threads WHERE thread_id = 'other-worktree'") != 1 {
 		t.Fatal("worktree removal violated cascade ownership")
 	}
 }
@@ -1602,7 +1662,7 @@ func TestSQLiteInvalidRecoveryRemainsVisibleAndUnmodified(t *testing.T) {
 	if err := storage.SaveWorktreeSessions([]*c.WorktreeSession{sessionDraft(t, "bad", "recover"), sessionDraft(t, "good", "keep")}); err != nil {
 		t.Fatal(err)
 	}
-	sqliteExec(t, storage, `UPDATE worktree_sessions SET snapshot_json='invalid JSON' WHERE worktree_id='bad'`)
+	sqliteExec(t, storage, `UPDATE worktree_views SET snapshot_json='invalid JSON' WHERE worktree_id='bad'`)
 	if _, err := storage.GetWorktreeSession("bad"); err == nil {
 		t.Fatal("corrupt recovery became an empty worktree")
 	}
@@ -1615,67 +1675,24 @@ func TestSQLiteInvalidRecoveryRemainsVisibleAndUnmodified(t *testing.T) {
 	if err != nil || app != nil {
 		t.Fatal("optional invalid navigation did not fall back", err)
 	}
-	if sqliteCount(t, storage, `SELECT count(*) FROM worktree_sessions WHERE worktree_id='bad' AND snapshot_json='invalid JSON'`) != 1 {
+	if sqliteCount(t, storage, `SELECT count(*) FROM worktree_views WHERE worktree_id='bad' AND snapshot_json='invalid JSON'`) != 1 {
 		t.Fatal("read path changed recoverable invalid data")
 	}
 }
 
-// Tree moves are navigation preferences, not resource transfers: they may reorder
-// siblings but must never move a Worktree into another Project or change its role.
-func TestSQLiteSidebarMovePreservesProjectOwnership(t *testing.T) {
-	storage, _ := sqliteFixture(t)
-	seedSQLiteWorktrees(t, storage, "a", "b", "c")
-	sqliteExec(t, storage, `UPDATE worktrees SET is_main_worktree=1,branch='renamed-main' WHERE id='a'`)
-	sqliteExec(t, storage, `INSERT INTO projects(id,name,root_path,vcs,created_at,updated_at) VALUES ('other','Other','/other','git','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')`)
-	sqliteExec(t, storage, `INSERT INTO project_host_bindings(id,project_id,host_key,root_path,snapshot_json) VALUES ('other-binding','other','local','/other','{}')`)
-	sqliteExec(t, storage, `INSERT INTO worktrees(id,project_id,binding_id,path,is_main_worktree,availability) VALUES ('other-worktree','other','other-binding','/other',1,'available')`)
-	before := c.SidebarTarget{Kind: "worktree", ID: "a"}
-	if err := storage.MoveSidebar(c.SidebarMoveInput{Region: "tree", Target: c.SidebarTarget{Kind: "worktree", ID: "c"}, Before: &before}); err != nil {
-		t.Fatal(err)
-	}
-	state, err := storage.ReadSidebar()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Equal(state.WorktreeOrders["project"], []string{"c", "a", "b"}) {
-		t.Fatal("sibling move was not reflected in navigation")
-	}
-	destination := c.SidebarTarget{Kind: "worktree", ID: "other-worktree"}
-	if err := storage.MoveSidebar(c.SidebarMoveInput{Region: "tree", Target: before, Before: &destination}); err == nil {
-		t.Fatal("cross-project move was accepted")
-	}
-	after, err := storage.ReadSidebar()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(state, after) || sqliteCount(t, storage, `SELECT count(*) FROM worktrees WHERE id='a' AND project_id='project' AND is_main_worktree=1 AND branch='renamed-main'`) != 1 {
-		t.Fatal("navigation move changed resource ownership or a rejected move changed ordering")
-	}
-	cTarget := c.SidebarTarget{Kind: "worktree", ID: "c"}
-	// A failed sibling update cannot leave the first part of a reorder committed.
-	sqliteExec(t, storage, `CREATE TRIGGER fail_sidebar BEFORE UPDATE ON sidebar_worktree_order WHEN NEW.id='c' BEGIN SELECT RAISE(ABORT,'injected reorder failure'); END;`)
-	if err := storage.MoveSidebar(c.SidebarMoveInput{Region: "tree", Target: c.SidebarTarget{Kind: "worktree", ID: "b"}, Before: &cTarget}); err == nil {
-		t.Fatal("failed reorder reported success")
-	}
-	after, err = storage.ReadSidebar()
-	if err != nil || !reflect.DeepEqual(state, after) {
-		t.Fatal("failed reorder left partial sibling order", err)
-	}
-}
-
-// Project and Worktree IDs can overlap. Pin identity includes kind; repeated
-// requests must not shuffle shortcuts, and pins must not reorder the tree.
-func TestSQLiteSidebarPinsPreserveIdentityAndIndependentOrder(t *testing.T) {
+// Repeated pin requests must not shuffle shortcuts, pins must not reorder the
+// Project list, and a removed Project cannot be pinned again.
+func TestSQLiteSidebarPinsPreserveIndependentOrder(t *testing.T) {
 	storage, path := sqliteFixture(t)
-	seedSQLiteWorktrees(t, storage, "project", "another")
+	seedSQLiteWorktrees(t, storage, "worktree")
+	sqliteExec(t, storage, `INSERT INTO projects(id,name,root_path,vcs,created_at,updated_at) VALUES ('another','Another','/another','git','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')`)
 	project := c.SidebarTarget{Kind: "project", ID: "project"}
-	worktree := c.SidebarTarget{Kind: "worktree", ID: "project"}
-	another := c.SidebarTarget{Kind: "worktree", ID: "another"}
+	another := c.SidebarTarget{Kind: "project", ID: "another"}
 	original, err := storage.ReadSidebar()
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, target := range []c.SidebarTarget{project, worktree, another, project} {
+	for _, target := range []c.SidebarTarget{project, another, project} {
 		if err := storage.PinSidebar(c.SidebarPinInput{Target: target, Pinned: true}); err != nil {
 			t.Fatal(err)
 		}
@@ -1684,19 +1701,18 @@ func TestSQLiteSidebarPinsPreserveIdentityAndIndependentOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	expected := []c.SidebarPin{{Target: another}, {Target: worktree}, {Target: project}}
-	if !reflect.DeepEqual(state.Pins, expected) {
-		t.Fatal("repeated pin changed position or collided across resource kinds")
+	if !reflect.DeepEqual(state.Pins, []c.SidebarPin{{Target: another}, {Target: project}}) {
+		t.Fatal("repeated pin changed position")
 	}
-	if err := storage.MoveSidebar(c.SidebarMoveInput{Region: "pins", Target: project, Before: &worktree}); err != nil {
+	if err := storage.MoveSidebar(c.SidebarMoveInput{Region: "pins", Target: project, Before: &another}); err != nil {
 		t.Fatal(err)
 	}
 	state, err = storage.ReadSidebar()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(state.ProjectOrder, original.ProjectOrder) || !reflect.DeepEqual(state.WorktreeOrders, original.WorktreeOrders) || !reflect.DeepEqual(state.Pins, []c.SidebarPin{{Target: another}, {Target: project}, {Target: worktree}}) {
-		t.Fatal("pin move changed tree ownership or wrong shortcut position")
+	if !slices.Equal(state.ProjectOrder, original.ProjectOrder) || !reflect.DeepEqual(state.Pins, []c.SidebarPin{{Target: project}, {Target: another}}) {
+		t.Fatal("pin move changed the Project order or the wrong shortcut position")
 	}
 	if err := storage.Close(); err != nil {
 		t.Fatal(err)
@@ -1710,18 +1726,13 @@ func TestSQLiteSidebarPinsPreserveIdentityAndIndependentOrder(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(state, restored) {
 		t.Fatal("shortcut preferences did not survive reopen", err)
 	}
-	sqliteExec(t, reopened, `DELETE FROM worktrees WHERE id='project'`)
-	restored, err = reopened.ReadSidebar()
-	if err != nil {
+	if _, err := reopened.DeleteProject("another"); err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(restored.Pins, []c.SidebarPin{{Target: another}, {Target: project}}) {
-		t.Fatal("worktree removal removed another kind's shortcut or left stale pin")
+	if err := reopened.PinSidebar(c.SidebarPinInput{Target: another, Pinned: true}); err == nil {
+		t.Fatal("pinning a removed Project succeeded")
 	}
-	if err := reopened.PinSidebar(c.SidebarPinInput{Target: worktree, Pinned: true}); err == nil {
-		t.Fatal("pinning a removed worktree succeeded")
-	}
-	if err := reopened.PinSidebar(c.SidebarPinInput{Target: worktree, Pinned: false}); err != nil {
+	if err := reopened.PinSidebar(c.SidebarPinInput{Target: another, Pinned: false}); err != nil {
 		t.Fatal("unpin after removal was not idempotent", err)
 	}
 }
@@ -1744,15 +1755,15 @@ func TestSQLiteSidebarServicePublishesOnlyReadableCommits(t *testing.T) {
 		observations = append(observations, state)
 	})
 	defer dispose()
-	state, err := service.Handle(c.Request{Method: "sidebar.pin", Params: json.RawMessage(`{"target":{"kind":"worktree","id":"worktree"},"pinned":true}`)})
+	state, err := service.Handle(c.Request{Method: "sidebar.pin", Params: json.RawMessage(`{"target":{"kind":"project","id":"project"},"pinned":true}`)})
 	if err != nil || len(state.Pins) != 1 || len(observations) != 1 || !reflect.DeepEqual(state, observations[0]) {
 		t.Fatalf("notification preceded readable commit: %v %v", state, err)
 	}
-	_, err = service.Handle(c.Request{Method: "sidebar.pin", Params: json.RawMessage(`{"target":{"kind":"worktree","id":"missing"},"pinned":true}`)})
+	_, err = service.Handle(c.Request{Method: "sidebar.pin", Params: json.RawMessage(`{"target":{"kind":"project","id":"missing"},"pinned":true}`)})
 	if err == nil {
 		t.Fatal("missing resource pinned")
 	}
-	_, err = service.Handle(c.Request{Method: "sidebar.move", Params: json.RawMessage(`{"region":"pins","target":{"kind":"worktree","id":"worktree"}}`)})
+	_, err = service.Handle(c.Request{Method: "sidebar.move", Params: json.RawMessage(`{"region":"pins","target":{"kind":"project","id":"project"}}`)})
 	if err == nil {
 		t.Fatal("missing append anchor accepted")
 	}
@@ -2801,7 +2812,7 @@ func TestProjectAddConfirmationAndDurableWorktreeOwnership(t *testing.T) {
 		t.Fatal("duplicate add overwrote worktree presentation")
 	}
 	var draft string
-	if err := storage.conn.QueryRowContext(context.Background(), "SELECT json_extract(snapshot_json,'$.tabs[0].dirtyDraftContent') FROM worktree_sessions WHERE worktree_id=?", worktreeID).Scan(&draft); err != nil || draft != "unsaved work" {
+	if err := storage.conn.QueryRowContext(context.Background(), "SELECT json_extract(snapshot_json,'$.dirtyDraftContent') FROM worktree_file_tabs WHERE worktree_id=?", worktreeID).Scan(&draft); err != nil || draft != "unsaved work" {
 		t.Fatal("duplicate add lost recovery", err)
 	}
 	adder = NewProjectAdder(storage, root, filepath.Join(root, "managed"), nil)
@@ -2919,8 +2930,50 @@ func TestSQLiteProjectRemovalPreservesCheckout(t *testing.T) {
 	if sqliteCount(t, storage, "SELECT count(*) FROM projects WHERE id='unrelated'") != 1 {
 		t.Fatal("removed another Project")
 	}
-	if sqliteCount(t, storage, "SELECT count(*) FROM worktrees WHERE project_id=?", projectID) != 0 {
-		t.Fatal("orphan Worktree metadata retained")
+	projects, err := storage.ListProjects()
+	if err != nil || slices.ContainsFunc(projects, func(p c.ProjectWithWorktrees) bool { return p.Project.ID == projectID }) {
+		t.Fatalf("removed Project is still listed: %v", err)
+	}
+}
+
+// Removing a Project hides it without deleting its Chats; adding the same
+// directory again must bring back the same Project, Worktree and Chat.
+func TestProjectRemovalKeepsChatsUntilReadded(t *testing.T) {
+	storage, _ := sqliteFixture(t)
+	root := t.TempDir()
+	adder := NewProjectAdder(storage, root, t.TempDir(), nil)
+	added, err := adder.Add(context.Background(), c.ProjectAddInput{Path: root, Mode: "folder"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, worktree := added.Project.Project.ID, added.Project.Worktrees[0].ID
+	seedSQLiteThread(t, storage, worktree, "kept-chat", nil)
+	snapshots, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = snapshots.Close() }()
+	removal := NewProjectRemoval(storage, snapshots, &removalScenarioOwners{}, &KeyedOperationQueue{})
+	params, _ := json.Marshal(map[string]string{"projectId": project})
+	if _, err := removal.Handle(context.Background(), c.Request{Method: "project.remove", Params: params}); err != nil {
+		t.Fatal(err)
+	}
+	if existing, err := storage.GetProject(project); err != nil || existing != nil {
+		t.Fatalf("removed Project is still active: %v %v", existing, err)
+	}
+	if sqliteCount(t, storage, "SELECT count(*) FROM chat_threads WHERE thread_id='kept-chat' AND worktree_id=?", worktree) != 1 {
+		t.Fatal("removing the Project deleted its Chat")
+	}
+	again, err := adder.Add(context.Background(), c.ProjectAddInput{Path: root, Mode: "folder"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.Project.Project.ID != project || len(again.Project.Worktrees) != 1 || again.Project.Worktrees[0].ID != worktree {
+		t.Fatalf("re-adding the directory created a new identity: %#v", again.Project)
+	}
+	state, err := storage.ReadSidebar()
+	if err != nil || !slices.Contains(state.ProjectOrder, project) {
+		t.Fatalf("restored Project is missing from the Sidebar: %v %v", state, err)
 	}
 }
 
@@ -3002,7 +3055,7 @@ func TestProjectRemovalRechecksOwnershipAndRetiresSnapshots(t *testing.T) {
 	if err := snapshots.Flush(); err != nil {
 		t.Fatal(err)
 	}
-	if sqliteCount(t, storage, "SELECT count(*) FROM worktree_sessions WHERE worktree_id=?", worktree) != 0 {
+	if sqliteCount(t, storage, "SELECT count(*) FROM worktree_views WHERE worktree_id=?", worktree) != 0 {
 		t.Fatal("queued snapshot resurrected deleted Worktree")
 	}
 }
@@ -3180,6 +3233,64 @@ func TestProjectCloneAndSyncPreserveCheckoutOwnership(t *testing.T) {
 
 // SSH unbinding must inspect the actual host checkout and retain dirty drafts
 // and active execution blockers even when filesystem-only blockers are ignored.
+// A Worktree Hearth creates holds Chats, Terminals and drafts that only
+// Hearth can retire, so Git elsewhere must not delete it, while Hearth's own
+// removal still can.
+func TestHearthWorktreeLockGuardsItsCheckout(t *testing.T) {
+	storage, _ := sqliteFixture(t)
+	root := t.TempDir()
+	git := func(args ...string) (string, error) {
+		return projectGit(context.Background(), 1024*1024, true, args...)
+	}
+	must := func(args ...string) {
+		t.Helper()
+		if _, err := git(args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	must("init", "-b", "main", root)
+	if err := os.WriteFile(filepath.Join(root, "marker"), []byte("initial"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	must("-C", root, "add", ".")
+	must("-C", root, "-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-m", "fixture")
+	adder := NewProjectAdder(storage, t.TempDir(), canonicalProjectPath(t.TempDir()), nil)
+	added, err := adder.Add(context.Background(), c.ProjectAddInput{Path: root, Mode: "detect"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, err := adder.CreateWorktree(t.Context(), c.WorktreeCreateInput{ProjectID: added.Project.Project.ID, Name: "Cedar", BaseRef: "refs/heads/main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := created.Worktree.Path
+	if _, err := git("-C", root, "worktree", "remove", "--", path); err == nil {
+		t.Fatal("Git deleted a checkout Hearth still owns")
+	}
+	if _, err := os.Stat(filepath.Join(path, "marker")); err != nil {
+		t.Fatal("refused removal lost the checkout", err)
+	}
+	sessions, err := NewSessionSnapshotStore(storage, func(err error) { t.Error(err) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sessions.Close() }()
+	resources := NewWorktreeResources()
+	inspection, err := adder.InspectWorktreeRemoval(t.Context(), created.Worktree.ID, sessions, resources)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(inspection.Blockers, "locked") {
+		t.Fatal("Hearth's own lock blocked its removal", inspection.Blockers)
+	}
+	if _, err := adder.RemoveWorktree(t.Context(), c.WorktreeRemoveInput{WorktreeID: created.Worktree.ID, DeleteWorktree: true}, sessions, resources); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("Hearth did not delete its own checkout", err)
+	}
+}
+
 func TestWorktreeRemovalInspectionPreservesHostSafety(t *testing.T) {
 	storage, _ := sqliteFixture(t)
 	root := t.TempDir()
@@ -3232,6 +3343,19 @@ func TestWorktreeRemovalInspectionPreservesHostSafety(t *testing.T) {
 	if value := inspect(); value.MergeStatus != "merged" || len(value.Blockers) != 0 {
 		t.Fatal("clean merged checkout misrepresented", value)
 	}
+	// Another tool may lock a checkout it is preparing. Removal must say so
+	// before confirmation and refuse to delete it, rather than fail in Git.
+	git("-C", root, "worktree", "lock", "--reason", "another tool", linked)
+	if value := inspect(); !slices.Contains(value.Blockers, "locked") {
+		t.Fatal("locked checkout not reported", value)
+	}
+	if _, err := adder.RemoveWorktree(t.Context(), c.WorktreeRemoveInput{WorktreeID: id, DeleteWorktree: true}, sessions, resources); err == nil {
+		t.Fatal("removal deleted a locked checkout")
+	}
+	if _, err := os.Stat(filepath.Join(linked, "marker")); err != nil {
+		t.Fatal("rejected removal did not preserve the locked checkout", err)
+	}
+	git("-C", root, "worktree", "unlock", linked)
 	// An external branch switch after confirmation must not let a stale
 	// Worktree snapshot remove either checkout or branch.
 	expected := inspect().Branch
@@ -3288,12 +3412,40 @@ func TestWorktreeRemovalInspectionPreservesHostSafety(t *testing.T) {
 		t.Fatalf("rejected worktree removal released a live file resource: %v", err)
 	}
 	git("-C", root, "worktree", "unlock", linked)
+	// Chats outlive their Worktree: removing the checkout keeps the transcript.
+	seedSQLiteThread(t, storage, id, "removed-worktree-chat", nil)
 	removed, err := adder.RemoveWorktree(t.Context(), c.WorktreeRemoveInput{
 		WorktreeID: id, DeleteWorktree: true, DeleteBranch: true, ExpectedBranch: current,
 	}, sessions, resources)
 	if err != nil || removed.DeletedBranch == nil || *removed.DeletedBranch != "new-feature" {
 		t.Fatal("the confirmed worktree and branch were not removed", removed, err)
 	}
+	if snapshot, err := storage.ReadChatSnapshot("removed-worktree-chat", 25, nil); err != nil || snapshot.Thread.WorktreeID != id {
+		t.Fatal("removing a Worktree deleted its Chat", err)
+	}
+	if tombstone, err := storage.GetWorktree(id); err != nil || tombstone == nil || tombstone.Availability != "removed" {
+		t.Fatal("removed Worktree lost the identity its Chats reference", tombstone, err)
+	}
+	// A new checkout at the removed path must not revive the old identity,
+	// or the read-only Chats would become runnable on an unrelated branch.
+	git("-C", root, "worktree", "add", "-b", "reused", linked)
+	reused, err := adder.Sync(t.Context(), added.Project.Project.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	live := ""
+	for _, w := range reused.Worktrees {
+		if w.Path == canonicalProjectPath(linked) && w.Availability != "removed" {
+			live = w.ID
+		}
+	}
+	if live == "" || live == id {
+		t.Fatal("a new checkout revived the removed Worktree identity", live)
+	}
+	if tombstone, err := storage.GetWorktree(id); err != nil || tombstone.Availability != "removed" {
+		t.Fatal("sync revived the removed Worktree", tombstone, err)
+	}
+	git("-C", root, "worktree", "remove", linked)
 	if !resourceClosed {
 		t.Fatal("successful removal retained a file resource")
 	}
@@ -3487,10 +3639,6 @@ func TestChatOpenKeepsThreadAndWorktreeOwnership(t *testing.T) {
 	if _, err = sessions.UpdateWorktree(closed); err != nil {
 		t.Fatal(err)
 	}
-	input.TargetGroupID = "removed-group"
-	if _, err = service.OpenTab(input); err == nil {
-		t.Fatal("missing group reported a successful open")
-	}
 	input.TargetGroupID = closed.FocusedGroupID
 	input.WorktreeID = "other"
 	if _, err = service.OpenTab(input); err == nil {
@@ -3518,8 +3666,8 @@ func TestChatOpenKeepsThreadAndWorktreeOwnership(t *testing.T) {
 	}
 }
 
-// Chats opened from history keep their own tabs, even when one was already
-// open as a preview. Revisiting a Chat must keep its existing tab identity.
+// Chats opened from history each get their own view, even when one was first
+// opened as a preview. Revisiting a Chat must keep its existing tab identity.
 func TestChatOpenKeepsSeparateHistoryTabs(t *testing.T) {
 	storage, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, storage, "owner")
@@ -3553,15 +3701,18 @@ func TestChatOpenKeepsSeparateHistoryTabs(t *testing.T) {
 
 	open(first, "first-tab", "preview")
 	open(first, "duplicate-first", "pinned")
-	open(second, "second-tab", "pinned")
+	other := open(second, "second-tab", "pinned")
 	current := open(first, "duplicate-first", "pinned")
 	group := current.TabGroups[0]
-	if !slices.Equal(group.TabIDs, []string{"first-tab", "second-tab"}) || group.PreviewTabID != nil {
+	if current.ViewID == other.ViewID || !slices.Equal(group.TabIDs, []string{"first-tab"}) || group.PreviewTabID != nil {
 		t.Fatalf("history replaced a tab, duplicated a Chat, or left a preview: %+v", group)
+	}
+	if !slices.Equal(other.TabGroups[0].TabIDs, []string{"second-tab"}) {
+		t.Fatalf("another Chat's view lost its own tab: %+v", other.TabGroups[0])
 	}
 }
 
-func TestEmptyChatMovePreservesPreviewAndThreadOwner(t *testing.T) {
+func TestEmptyChatMoveKeepsItsViewAndThreadOwner(t *testing.T) {
 	storage, _ := sqliteFixture(t)
 	seedSQLiteWorktrees(t, storage, "source", "target")
 	binding := c.ProjectHostBinding{ID: "binding", ProjectID: "project", Host: c.ExecutionHost{Kind: "local"}, RootPath: "/project", VCS: "git", State: "ready", PathFlavor: "posix", CreatedAt: "2026-01-01T00:00:00Z", UpdatedAt: "2026-01-01T00:00:00Z"}
@@ -3635,28 +3786,16 @@ func TestEmptyChatMovePreservesPreviewAndThreadOwner(t *testing.T) {
 	if result, err := chats.MoveEmptyTab(unsupported); result != nil || !errors.As(err, &blocked) || blocked.Code != "WORKTREE_NOT_AVAILABLE" {
 		t.Fatalf("move could strand the draft on the unsupported SSH host: result=%+v error=%v", result, err)
 	}
-	result, err := chats.MoveEmptyTab(move)
-	if err != nil {
-		t.Fatal(err)
-	}
-	group := result.TargetWorktreeSession.TabGroups[0]
-	if group.PreviewTabID == nil || *group.PreviewTabID != "source-preview" || len(result.SourceWorktreeSession.Tabs) != 0 ||
-		result.ReplacedTargetTabID == nil || *result.ReplacedTargetTabID != "target-preview" ||
-		result.Snapshot.Thread.ID != thread || result.Snapshot.Thread.WorktreeID != "target" || result.Snapshot.Thread.Draft != draft.Draft || !bytes.Equal(result.Snapshot.Thread.DraftDocument, draft.Document) {
-		t.Fatal("move lost preview placement or stable Thread ownership", result)
-	}
-
-	// Keep a dirty file preview when an unrelated Chat moves into its group.
-	source = create("source", "second-source")
+	// A dirty file another view of the target shows must survive the move.
 	file := &c.FileTab{
-		WorktreeTabBase: c.WorktreeTabBase{ID: "file-preview", Kind: "file", Title: "notes.txt", Status: "ready", CreatedAt: chatNow()},
+		WorktreeTabBase: c.WorktreeTabBase{ID: "target-file", Kind: "file", Title: "notes.txt", Status: "ready", CreatedAt: chatNow()},
 		WorktreeID:      "target", RelativePath: "notes.txt", ViewMode: "source",
 	}
-	withPreview, err := core.InsertWorktreePreviewTab(result.TargetWorktreeSession, file, group.ID)
+	withFile, err := core.InsertWorktreeTab(target.WorktreeSession, file, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := sessions.UpdateWorktree(withPreview); err != nil {
+	if _, err := sessions.UpdateWorktree(withFile); err != nil {
 		t.Fatal(err)
 	}
 	unsaved := "unsaved notes"
@@ -3666,22 +3805,26 @@ func TestEmptyChatMovePreservesPreviewAndThreadOwner(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	move.ThreadID, move.TabID = source.Snapshot.Thread.ID, "second-source"
-	result, err = chats.MoveEmptyTab(move)
-	if err != nil || result.ReplacedTargetTabID != nil {
-		t.Fatal("move replaced a file preview", err)
+	result, err := chats.MoveEmptyTab(move)
+	if err != nil {
+		t.Fatal(err)
 	}
-	durable, err := storage.GetWorktreeSession("target")
-	if err != nil || durable == nil {
-		t.Fatal("target session was not persisted", err)
+	moved := result.TargetWorktreeSession
+	if moved.WorktreeID != "target" || len(moved.Tabs) != 1 || moved.Tabs[0].TabIdentity().ID != "source-preview" ||
+		slices.ContainsFunc(result.SourceWorktreeSession.Tabs, func(tab c.WorktreeTab) bool { return tab.TabIdentity().ID == "paste-editor" }) ||
+		result.Snapshot.Thread.ID != thread || result.Snapshot.Thread.WorktreeID != "target" || result.Snapshot.Thread.Draft != draft.Draft || !bytes.Equal(result.Snapshot.Thread.DraftDocument, draft.Document) {
+		t.Fatal("move lost the Chat's view or stable Thread ownership", result)
 	}
-	for _, tab := range durable.Tabs {
-		if saved, ok := tab.(*c.FileTab); ok && saved.ID == file.ID && saved.DirtyDraftContent != nil && *saved.DirtyDraftContent == unsaved &&
-			durable.TabGroups[0].PreviewTabID != nil && *durable.TabGroups[0].PreviewTabID == move.TabID {
+	all, err := sessions.GetWorktree("target")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tab := range all.Tabs {
+		if saved, ok := tab.(*c.FileTab); ok && saved.ID == file.ID && saved.DirtyDraftContent != nil && *saved.DirtyDraftContent == unsaved {
 			return
 		}
 	}
-	t.Fatal("move lost the file's durable recovery draft or the new preview")
+	t.Fatal("move lost another view's unsaved file")
 }
 
 // Transcript pagination cannot hide actionable Provider requests: responding to
@@ -3790,8 +3933,10 @@ func TestAgentNavigationUsesResidentOwnershipAndPendingAttention(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := created.Snapshot.Thread.ID
+	// A sent Chat; an unsent one stays out of navigation until its first message.
 	if err = storage.mutateChat(id, func(thread *c.ChatThread, _ *chatWrite) error {
 		thread.ProviderInstanceID = &config.InstanceID
+		thread.MessageCount = 1
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -4154,8 +4299,11 @@ func TestSidebarChatArchiveKeepsDraftAndRemovalDoesNotLeaveTabs(t *testing.T) {
 		t.Fatalf("owner cannot find the Chat: %+v, %v", page.Items, err)
 	}
 	archived, err := service.Manage(ctx, c.ChatManageInput{ThreadID: id, Action: "archive"})
-	if err != nil || archived.Thread.ArchivedAt == nil || archived.WorktreeSession == nil || len(archived.WorktreeSession.Tabs) != 0 {
-		t.Fatalf("archive must close the tab and keep the conversation: %+v, %v", archived, err)
+	if err != nil || archived.Thread.ArchivedAt == nil || archived.WorktreeSession == nil || len(archived.WorktreeSession.Tabs) != 0 || archived.WorktreeSession.ViewID != "owner" {
+		t.Fatalf("archive must close the Chat's view and keep the conversation: %+v, %v", archived, err)
+	}
+	if view, err := storage.GetWorktreeSession(id); err != nil || view != nil {
+		t.Fatal("the archived Chat's view outlived it", view, err)
 	}
 	archiveList, err := service.Archived(ctx)
 	if err != nil || len(archiveList.Items) != 1 || archiveList.Items[0].Thread.ID != id {

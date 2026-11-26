@@ -31,13 +31,13 @@ func (s *NativeTerminalService) terminalInventory() ([]c.NativeTerminalTarget, e
 		}
 		for _, item := range worktree.Tabs {
 			tab, ok := item.(*c.TerminalTab)
-			if ok && !s.retired.Contains(worktree.WorktreeID, tab.ID) &&
+			if ok && !c.IsScriptRunTab(tab.ID) && !s.retired.Contains(worktree.WorktreeID, tab.ID) &&
 				!slices.ContainsFunc(tab.Panes, func(pane c.TerminalPaneConfig) bool { return pane.Target.Kind != "local" }) {
 				targets = append(targets, c.NativeTerminalTarget{WorktreeID: worktree.WorktreeID, TabID: tab.ID, Title: tab.Title})
 			}
 		}
 	}
-	return targets, nil
+	return append(targets, s.commandTargetsLocked()...), nil
 }
 
 // terminateAllTerminals captures the current inventory with admission locked,
@@ -125,10 +125,22 @@ func (s *NativeTerminalService) closeTerminalInventory(ctx context.Context) (c.N
 		retries[key] = pending
 	}
 	launch, cancel := context.WithTimeout(ctx, time.Second)
+	// Running commands stop with every Terminal, whether or not a view shows them.
+	for _, target := range s.commandTargetsLocked() {
+		key := nativeTerminalKey{worktree: target.WorktreeID, tab: target.TabID}
+		if targets[key] != nil {
+			continue
+		}
+		if pending, err := s.closeTabProcessesLocked(launch, key); err != nil {
+			result.RemainingTabs++
+		} else {
+			targets[key] = pending
+		}
+	}
 	for _, worktree := range worktrees {
 		for _, item := range worktree.Tabs {
 			tab, ok := item.(*c.TerminalTab)
-			if !ok {
+			if !ok || c.IsScriptRunTab(tab.ID) {
 				continue
 			}
 			key := nativeTerminalKey{worktree: worktree.WorktreeID, tab: tab.ID}
@@ -223,16 +235,23 @@ func awaitTerminalLaunch(ctx context.Context, term terminalLaunch) (int, error) 
 }
 
 func (s *NativeTerminalService) beginTerminalRetirement(ctx context.Context, key nativeTerminalKey) (*terminalRetirement, error) {
-	if err := s.checkTerminalRetirement(key); err != nil {
-		return nil, err
-	}
-	pending := &terminalRetirement{}
-	panes := make(map[nativeTerminalKey]*nativeTerminalPane)
-	sessions := make(map[int]bool)
-	for owner, pane := range s.panes {
-		if owner.worktree != key.worktree || owner.tab != key.tab {
-			continue
+	// A command's output Terminal may show in no view; it is stopped, never
+	// retired, so the command can run again.
+	if !c.IsScriptRunTab(key.tab) {
+		if err := s.checkTerminalRetirement(key); err != nil {
+			return nil, err
 		}
+	}
+	return s.closeTabProcessesLocked(ctx, key)
+}
+
+// closeTabProcessesLocked closes a Tab's panes and records each process
+// group it must see exit, so a stubborn child can still be forced to stop.
+func (s *NativeTerminalService) closeTabProcessesLocked(ctx context.Context, key nativeTerminalKey) (*terminalRetirement, error) {
+	pending := &terminalRetirement{}
+	panes := s.tabPanesLocked(key)
+	sessions := make(map[int]bool)
+	for _, pane := range panes {
 		done := pane.term.Done()
 		pid, err := awaitTerminalLaunch(ctx, pane.term)
 		if err != nil {
@@ -251,7 +270,6 @@ func (s *NativeTerminalService) beginTerminalRetirement(ctx context.Context, key
 		if exit.session > 0 {
 			sessions[exit.session] = true
 		}
-		panes[owner] = pane
 	}
 	if len(sessions) != 0 {
 		tasks, err := processes.InspectTerminalTasks(ctx, sessions)
@@ -276,7 +294,7 @@ func (s *NativeTerminalService) beginTerminalRetirement(ctx context.Context, key
 	}
 	for owner, pane := range panes {
 		pane.close()
-		delete(s.panes, owner)
+		s.forgetPaneLocked(owner)
 	}
 	if s.stopping == nil {
 		s.stopping = make(map[nativeTerminalKey]*terminalRetirement)
@@ -387,6 +405,10 @@ func (s *NativeTerminalService) checkTerminalRetirement(key nativeTerminalKey) e
 }
 
 func (s *NativeTerminalService) finishTerminalRetirement(key nativeTerminalKey) error {
+	if c.IsScriptRunTab(key.tab) {
+		delete(s.stopping, key)
+		return nil
+	}
 	if !s.retired.Contains(key.worktree, key.tab) {
 		if err := s.storage.deleteTerminalRecovery(key); err != nil {
 			return err

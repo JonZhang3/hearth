@@ -115,7 +115,7 @@ func (s *ChatService) importProviderHistory(ctx context.Context, input c.Provide
 			result.Snapshot, resultErr = s.publish(result.Snapshot.Thread.ID)
 		}
 	}()
-	current, err := s.sessions.getWorktreeLocked(input.WorktreeID)
+	current, err := s.sessions.aggregateLocked(input.WorktreeID)
 	if err != nil {
 		return nil, err
 	}
@@ -139,26 +139,10 @@ func (s *ChatService) importProviderHistory(ctx context.Context, input c.Provide
 		if err != nil {
 			return nil, err
 		}
-		for _, candidate := range current.Tabs {
-			if tab, ok := candidate.(*c.ChatTab); ok && tab.ThreadID == threadID {
-				next, err := core.ActivateWorktreeTab(current, tab.ID)
-				if err != nil {
-					return nil, err
-				}
-				next, err = s.sessions.updateLocked(next)
-				if err != nil {
-					return nil, err
-				}
-				return &c.ChatTabCreateResult{WorktreeSession: next, Snapshot: snapshot}, nil
-			}
-		}
 		return s.openChatSnapshotLocked(c.ChatTabOpenInput{ThreadID: threadID, WorktreeID: worktree.ID, TabID: input.TabID, TargetGroupID: input.TargetGroupID, OpenMode: "pinned"}, snapshot)
 	}
 	if slices.ContainsFunc(current.Tabs, func(tab c.WorktreeTab) bool { return tab.TabIdentity().ID == input.TabID }) {
 		return nil, errors.New("Tab identity already exists.")
-	}
-	if !slices.ContainsFunc(current.TabGroups, func(group c.WorktreeTabGroup) bool { return group.ID == input.TargetGroupID }) {
-		return nil, errors.New("The selected Tab Group is unavailable.")
 	}
 	model, mode, err := s.historyModel(*config, history.session.ModelID)
 	if err != nil {
@@ -171,8 +155,12 @@ func (s *ChatService) importProviderHistory(ctx context.Context, input c.Provide
 		RuntimeMode: mode, InteractionMode: "default", ConfigurationLocked: true, Status: "idle", CreatedAt: history.session.CreatedAt, UpdatedAt: now,
 		MessageCount: len(history.messages), NextOrdinal: history.nextOrdinal}
 	tab := &c.ChatTab{WorktreeTabBase: c.WorktreeTabBase{ID: input.TabID, Kind: "chat", Status: "ready", Title: thread.Title, CreatedAt: now}, WorktreeID: worktree.ID, ThreadID: thread.ID}
-	next, err := core.InsertWorktreeTab(current, tab, input.TargetGroupID)
+	// The imported conversation opens in its own view, like any Chat.
+	next, err := s.sessions.newViewLocked(worktree.ID, thread.ID)
 	if err != nil {
+		return nil, err
+	}
+	if next, err = insertChatTabFirst(next, tab); err != nil {
 		return nil, err
 	}
 	native := chatNativeSession{NativeSessionID: key.ID, LastAssistantUUID: history.lastClaudeAssistant, ThreadID: thread.ID, Provider: config.Kind, ProviderInstanceID: config.InstanceID, ProviderAccountID: account, CWD: worktree.Path,
@@ -200,6 +188,9 @@ func (s *ChatService) importProviderHistory(ctx context.Context, input c.Provide
 		return nil, err
 	}
 	s.sessions.commitPersistedLocked(next)
+	if next, err = s.sessions.activateLocked(next); err != nil {
+		return nil, err
+	}
 	snapshot, err := s.storage.ReadChatSnapshot(thread.ID, 25, nil)
 	return &c.ChatTabCreateResult{WorktreeSession: next, Snapshot: snapshot}, err
 }

@@ -1,11 +1,22 @@
 package contracts
 
+import "fmt"
+
 import "encoding/json"
 
 func ParseWorktreeSessionGetInput(data []byte) (string, error) {
+	id, _, err := ParseWorktreeSessionGetAllInput(data)
+	return id, err
+}
+
+// ParseWorktreeSessionGetAllInput also reports whether the caller asked for
+// every Tab the Worktree's views hold rather than its presented view.
+func ParseWorktreeSessionGetAllInput(data []byte) (string, bool, error) {
 	o := readSchemaObject(data)
+	o.defaultValue("all", `false`)
 	id := o.text("worktreeId", 1, -1)
-	return id, o.err
+	all := o.boolean("all")
+	return id, all, o.err
 }
 func ParseWorktreeSessionUpdateInput(data []byte) (*WorktreeSession, error) {
 	o := readSchemaObject(data)
@@ -55,4 +66,40 @@ func (s *ApplicationSession) UnmarshalJSON(data []byte) error {
 	}
 	*s = *value
 	return nil
+}
+
+// WorktreeTerminalViewInput opens an agent Terminal session's own view. Tab,
+// when set, is a new Terminal the view starts with.
+type WorktreeTerminalViewInput struct {
+	WorktreeID string       `json:"worktreeId"`
+	TabID      string       `json:"tabId"`
+	Tab        *TerminalTab `json:"tab,omitempty"`
+}
+
+func ParseWorktreeTerminalViewInput(data []byte) (WorktreeTerminalViewInput, error) {
+	o := readSchemaObject(data)
+	input := WorktreeTerminalViewInput{WorktreeID: o.text("worktreeId", 1, -1), TabID: o.text("tabId", 1, -1)}
+	if raw, ok := o.fields["tab"]; ok && string(raw) != "null" {
+		tab, err := ParseWorktreeTab(raw)
+		terminal, isTerminal := tab.(*TerminalTab)
+		if err == nil && (!isTerminal || terminal.ID != input.TabID) {
+			err = fmt.Errorf("tab must be the named Terminal")
+		}
+		o.accept("tab", err)
+		input.Tab = terminal
+	}
+	return input, o.err
+}
+
+// WorktreeViewActivateInput presents an existing view, or the Worktree's blank
+// new-chat view when ViewID is the Worktree ID.
+type WorktreeViewActivateInput struct {
+	WorktreeID string `json:"worktreeId"`
+	ViewID     string `json:"viewId"`
+}
+
+func ParseWorktreeViewActivateInput(data []byte) (WorktreeViewActivateInput, error) {
+	o := readSchemaObject(data)
+	input := WorktreeViewActivateInput{WorktreeID: o.text("worktreeId", 1, -1), ViewID: o.text("viewId", 1, -1)}
+	return input, o.err
 }

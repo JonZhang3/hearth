@@ -129,13 +129,18 @@ func (d *desktop) flushFilesBeforeClose() bool {
 
 // releaseClosedFileViews runs only after metadata commit, retaining editor and
 // undo owners throughout a close animation or failed close request.
-func (d *desktop) releaseClosedFileViews(previous, next *c.WorktreeSession) {
+// releaseClosedFileViews frees the editors of files the view closed, except
+// those another Chat's view still shows: they keep their editor and draft.
+func (d *desktop) releaseClosedFileViews(previous, next *c.WorktreeSession, shared []string) {
 	if previous == nil || next == nil || previous.WorktreeID != next.WorktreeID {
 		return
 	}
 	present := map[string]bool{}
 	for _, tab := range next.Tabs {
 		present[tab.TabIdentity().ID] = true
+	}
+	for _, id := range shared {
+		present[id] = true
 	}
 	for _, tab := range previous.Tabs {
 		if file, ok := tab.(*c.FileTab); ok && !present[file.ID] {

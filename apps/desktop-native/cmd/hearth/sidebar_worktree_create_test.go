@@ -37,7 +37,7 @@ func TestWorktreeCreateRetainsSelectedBranchAcrossSearch(t *testing.T) {
 	local := c.WorktreeCreateReference{Name: "release", FullName: "refs/heads/release", Kind: "local"}
 	remote := c.WorktreeCreateReference{Name: "origin/main", FullName: "refs/remotes/origin/main", Kind: "remote"}
 	state := &sidebarWorktreeCreate{
-		open: true, projectName: "Fixture", base: remote.FullName,
+		open: true, projectName: "Fixture", base: remote.FullName, advanced: true,
 		options: &c.WorktreeCreateOptions{SuggestedName: "Badger"},
 		refs:    []c.WorktreeCreateReference{local, remote},
 	}
@@ -46,6 +46,8 @@ func TestWorktreeCreateRetainsSelectedBranchAcrossSearch(t *testing.T) {
 		d.theme.Apply(ctx)
 		d.worktreeCreateDialog(ctx)
 	}, 900, 650, n.TesterOptions{Preferences: n.Preferences{ReduceMotion: true}})
+	state.baseOpen = true
+	view.Frame()
 	branch, ok := view.AccessByRole(n.RoleButton, local.Name)
 	if !ok {
 		t.Fatal("local branch missing")

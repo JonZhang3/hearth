@@ -65,7 +65,11 @@ func (o *schemaObject) stringArray(key string, maxItems, minText, maxText int, a
 // It deliberately does not perform core resource recovery or launch resources.
 func ParseWorktreeSession(data []byte) (*WorktreeSession, error) {
 	o := readSchemaObject(data)
-	s := &WorktreeSession{SchemaVersion: int(o.number("schemaVersion", 1, 1, true)), WorktreeID: o.text("worktreeId", 1, -1), ActiveTabID: o.nullableText("activeTabId", 1, -1), FocusedGroupID: o.text("focusedGroupId", 1, -1), UpdatedAt: o.dateTime("updatedAt"), Tabs: []WorktreeTab{}, TabGroups: []WorktreeTabGroup{}}
+	// A view without an ID is its Worktree's blank view.
+	if _, ok := o.fields["viewId"]; !ok && o.fields != nil {
+		o.fields["viewId"] = o.fields["worktreeId"]
+	}
+	s := &WorktreeSession{SchemaVersion: int(o.number("schemaVersion", 1, 1, true)), WorktreeID: o.text("worktreeId", 1, -1), ViewID: o.text("viewId", 1, -1), ActiveTabID: o.nullableText("activeTabId", 1, -1), FocusedGroupID: o.text("focusedGroupId", 1, -1), UpdatedAt: o.dateTime("updatedAt"), Tabs: []WorktreeTab{}, TabGroups: []WorktreeTabGroup{}}
 	for i, raw := range o.array("tabs", 0, -1) {
 		tab, err := ParseWorktreeTab(raw)
 		o.acceptIndex("tabs", i, err)
@@ -89,6 +93,9 @@ func ParseWorktreeSession(data []byte) (*WorktreeSession, error) {
 	o.accept("browser", err)
 	s.Sidebar, err = parseWorktreeSidebar(o.fields["sidebar"])
 	o.accept("sidebar", err)
+	if _, ok := o.fields["sharedTabIds"]; ok {
+		s.SharedTabIDs = o.stringArray("sharedTabIds", -1, 1, -1)
+	}
 	if o.err != nil {
 		return nil, o.err
 	}
@@ -117,13 +124,13 @@ func parseWorktreeLayout(data []byte) (WorktreeTabGroupLayoutNode, error) {
 
 func parseWorktreeSidebar(data []byte) (WorktreeSidebarState, error) {
 	o := readSchemaObject(data)
-	for _, key := range []string{"openTools", "itemOrder", "tabIds"} {
+	for _, key := range []string{"openTools", "itemOrder", "tabIds", "explorerExpanded"} {
 		o.defaultValue(key, `[]`)
 	}
 	for _, key := range []string{"activeTool", "activeTabId"} {
 		o.defaultValue(key, `null`)
 	}
-	s := WorktreeSidebarState{Visible: o.boolean("visible"), Width: int(o.number("width", 240, 9007199254740991, true)), OpenTools: o.stringArray("openTools", 2, 1, -1, "file-explorer", "source-control"), ItemOrder: o.stringArray("itemOrder", -1, 1, -1), TabIDs: o.stringArray("tabIds", -1, 1, -1), ActiveTabID: o.nullableText("activeTabId", 1, -1)}
+	s := WorktreeSidebarState{Visible: o.boolean("visible"), Width: int(o.number("width", MinWorktreeSidebarWidth, 9007199254740991, true)), OpenTools: o.stringArray("openTools", 2, 1, -1, "file-explorer", "source-control"), ItemOrder: o.stringArray("itemOrder", -1, 1, -1), TabIDs: o.stringArray("tabIds", -1, 1, -1), ActiveTabID: o.nullableText("activeTabId", 1, -1), ExplorerExpanded: o.stringArray("explorerExpanded", MaxExplorerExpanded, 1, 4096)}
 	if !o.isNull("activeTool") {
 		tool := o.oneOf("activeTool", "file-explorer", "source-control")
 		s.ActiveTool = &tool
@@ -138,6 +145,12 @@ func parseWorktreeSidebar(data []byte) (WorktreeSidebarState, error) {
 	NormalizeWorktreeSidebar(&s)
 	return s, nil
 }
+
+// MaxExplorerExpanded bounds the directories one view remembers expanding.
+const MaxExplorerExpanded = 1000
+
+// MinWorktreeSidebarWidth is the narrowest a right Sidebar is kept.
+const MinWorktreeSidebarWidth = 240
 
 func parseSourceControl(data []byte) (WorktreeSourceControlState, error) {
 	o := readSchemaObject(data)

@@ -229,7 +229,7 @@ func (service *ChatService) StartTurn(input c.ChatSendInput) (*c.ChatTurnStartRe
 			if input.Source == "user" && thread.MessageQueue != nil && len(thread.MessageQueue.Items) == 0 {
 				thread.MessageQueue = nil
 			}
-			if thread.MessageCount == 0 && !thread.ManualTitle && thread.Title == "New Chat" {
+			if thread.MessageCount == 0 && !thread.ManualTitle && thread.Title == c.DefaultChatTitle {
 				thread.TitleRead, _ = json.Marshal(nativeChatTitleState{MessageID: input.MessageID, TurnID: logical, Status: "pending"})
 				title := []rune(strings.Join(strings.FieldsFunc(input.Content, func(r rune) bool { return unicode.IsSpace(r) || r == '\ufeff' }), " "))
 				if len(title) > 80 {

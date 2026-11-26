@@ -30,49 +30,52 @@ import (
 )
 
 type desktop struct {
-	quitRequest                     *desktopQuitRequest
-	closeOperations                 int
-	providerHistoryDialog           nativeProviderHistoryDialog
-	browser                         browserWorktree
-	fileClose                       fileCloseState
-	queuedFileCloses                map[worktreeTabTarget]bool
-	worktreeWrites                  []worktreeWrite
-	worktreeWriting                 bool
-	worktreeToolsWidth              map[string]*int
-	worktreeTabSelection            map[string]*string
-	worktreeInFlight                map[string]bool
-	otherWorktreeWritesInFlight     int
-	runtimeRecoveryPending          bool
-	explorer                        explorerState
-	sourceControl                   sourceControlState
-	terminals                       map[string]*desktopTerminal
-	appIcon                         applicationIcon
-	terminalClose                   terminalCloseState
-	terminalLink                    *c.NativeTerminalLink
-	sidebarTerminal                 *c.NativeTerminalTarget
-	terminalLinkGeneration          uint64
-	terminalShutdownStarted         bool
-	terminalShutdownDone            bool
-	updates                         desktopApplicationUpdates
-	power                           desktopPower
-	notificationAudio               func([]byte, int) error
-	preferences                     *app.PreferenceStore
-	settings                        settingsView
-	archived                        archivedSettings
-	notifications                   notificationState
-	toasts                          *u.ToastStore
-	toaster                         u.ToasterState
-	chat                            chatWorktreeState
-	sshAuth                         sshAuthenticationView
-	sshProject                      *sshProjectState
-	removal                         *projectRemovalState
-	client                          *runtimeclient.Client
-	projectMenu                     projectMenuState
-	worktreeMenus                   map[string]*u.ContextMenuState
-	worktreeRename                  worktreeRenameState
-	worktreeRemoval                 *sidebarWorktreeRemoval
-	worktreeCreate                  *sidebarWorktreeCreate
-	sidebarWorktreeFocus            string
+	quitRequest                 *desktopQuitRequest
+	closeOperations             int
+	providerHistoryDialog       nativeProviderHistoryDialog
+	browser                     browserWorktree
+	fileClose                   fileCloseState
+	queuedFileCloses            map[worktreeTabTarget]bool
+	worktreeWrites              []worktreeWrite
+	worktreeWriting             bool
+	worktreeToolsWidth          map[string]*int
+	worktreeTabSelection        map[string]*string
+	worktreeInFlight            map[string]bool
+	otherWorktreeWritesInFlight int
+	runtimeRecoveryPending      bool
+	explorer                    explorerState
+	sourceControl               sourceControlState
+	terminals                   map[string]*desktopTerminal
+	appIcon                     applicationIcon
+	terminalClose               terminalCloseState
+	terminalLink                *c.NativeTerminalLink
+	sidebarTerminal             *c.NativeTerminalTarget
+	terminalLinkGeneration      uint64
+	terminalShutdownStarted     bool
+	terminalShutdownDone        bool
+	updates                     desktopApplicationUpdates
+	power                       desktopPower
+	notificationAudio           func([]byte, int) error
+	preferences                 *app.PreferenceStore
+	settings                    settingsView
+	archived                    archivedSettings
+	notifications               notificationState
+	toasts                      *u.ToastStore
+	toaster                     u.ToasterState
+	chat                        chatWorktreeState
+	sshAuth                     sshAuthenticationView
+	sshProject                  *sshProjectState
+	removal                     *projectRemovalState
+	client                      *runtimeclient.Client
+	projectMenu                 projectMenuState
+	commandRuns                 commandRunsState
+	chatTerminals               chatTerminalsConfirm
+	scriptLists                 map[string]*projectScriptList
+	worktreeRename              worktreeRenameState
+	worktreeRemoval             *sidebarWorktreeRemoval
+	worktreeCreate              *sidebarWorktreeCreate
+	// pendingNewChat is the Worktree whose selection should end in a new Chat.
+	pendingNewChat                  string
 	sidebarNavigating               bool
 	navigationID                    atomic.Uint64
 	navigationFallback              *app.ActivatedProjects
@@ -109,7 +112,6 @@ type desktop struct {
 	logo                            assets.LogoState
 	tabs                            map[string]*u.MorphingTabsView
 	collapsed                       map[string]bool
-	collapsedWorktrees              map[string]bool
 	palette, confirmation           bool
 	projectAdding                   bool
 	paletteState, confirmationState u.DialogState
@@ -207,10 +209,6 @@ func main() {
 	d.preferences = app.OpenPreferences(filepath.Join(*root, "preferences.json"), func(err error) { log.Print(err) })
 	for id := range d.preferences.Current.SidebarCollapsedProjects {
 		d.collapsed[id] = true
-	}
-	d.collapsedWorktrees = map[string]bool{}
-	for id := range d.preferences.Current.SidebarCollapsedWorktrees {
-		d.collapsedWorktrees[id] = true
 	}
 	if os.Getenv("HEARTH_RUN_WINDOW_TESTS") == "1" && os.Getenv("HEARTH_VALIDATE_SETTINGS") == "1" {
 		d.settings.layoutEvidencePath = filepath.Join(*root, "validation-settings-layout.json")
@@ -434,12 +432,15 @@ func (d *desktop) applyNavigation(data *app.ActivatedProjects) bool {
 	d.data = next
 	if next.Session != nil {
 		d.recordWorktreePublication(next.Session.WorktreeID, next.Session)
+		// Restored Terminals of a checkout that vanished while Hearth was away.
+		d.closeMissingWorktreeSession(next.Session)
 	}
 	d.updateSSHAuthenticationScope()
+	d.redirectUnavailableLanding()
 	return data != nil
 }
 
-func (d *desktop) worktreeUnavailable(id string) bool {
+func (d *desktop) worktreeBusy(id string) bool {
 	if d.runtimeRecovering || d.movingChatWorktrees[id] || d.fileClose.application && (d.fileClose.pending || d.fileClose.finishing || d.fileClose.open) || d.terminalShutdownStarted {
 		return true
 	}
@@ -466,14 +467,14 @@ func (d *desktop) newWorktreeNavigationIntent() func() bool {
 func (d *desktop) clearDeferredWorktreeNavigation() {
 	nav := &d.explorer.autoSave
 	nav.pendingNavigation, nav.nextWorktree, nav.nextSidebarChat = nil, "", nil
-	d.terminalLink, d.sidebarTerminal = nil, nil
+	d.terminalLink, d.sidebarTerminal, d.pendingNewChat = nil, nil, ""
 	d.notifications.pendingChat = chatNotificationTarget{}
 }
 
 func (d *desktop) completeWorktreeSelection(id string) {
 	current := d.beginWorktreeNavigation()
-	link, terminal := d.terminalLink, d.sidebarTerminal
-	d.terminalLink, d.sidebarTerminal = nil, nil
+	link, terminal, newChat := d.terminalLink, d.sidebarTerminal, d.pendingNewChat == id
+	d.terminalLink, d.sidebarTerminal, d.pendingNewChat = nil, nil, ""
 	var data *app.ActivatedProjects
 	d.enqueueWorktreeOperation(id, func(ctx context.Context) (*c.WorktreeSession, error) {
 		var err error
@@ -499,6 +500,9 @@ func (d *desktop) completeWorktreeSelection(id string) {
 		// The pending target may be any tab kind when the recent-tab switcher navigates.
 		if terminal != nil && d.data.Session.WorktreeID == terminal.WorktreeID && worktreeHasTab(d.presentedWorktreeSession(), terminal.TabID) {
 			d.activateSidebarTerminal(terminal.TabID)
+		}
+		if newChat && d.data.Session.WorktreeID == id {
+			d.createChat()
 		}
 	})
 }
@@ -553,11 +557,14 @@ func (d *desktop) choose() {
 		})
 	})
 }
+
+// worktreeName is a Worktree's name as people see it: its own name, else its
+// branch, else its directory.
 func worktreeName(w c.Worktree) string {
-	if w.DisplayName != nil && *w.DisplayName != nil {
+	if w.DisplayName != nil && *w.DisplayName != nil && **w.DisplayName != "" {
 		return **w.DisplayName
 	}
-	if w.Branch != nil {
+	if w.Branch != nil && *w.Branch != "" {
 		return *w.Branch
 	}
 	return filepath.Base(w.Path)
@@ -592,15 +599,9 @@ func (d *desktop) render(ctx *n.Context) {
 			})
 			d.dialogs(ctx)
 			d.projectDialogs(ctx)
-			d.worktreeRenameDialog(ctx)
-			d.worktreeRemovalDialog(ctx)
-			d.worktreeCreateDialog(ctx)
 			d.sidebarChatDialogs(ctx)
+			d.chatTerminalsDialog(ctx)
 			d.sidebarChatDepartureLayer(ctx)
-			d.projectRemovalDialog(ctx)
-			d.projectCommandsDialog(ctx)
-			d.scriptDialog(ctx)
-			d.sshProjectDialog(ctx)
 			d.chatDialogs(ctx)
 			d.renderProviderHistoryDialog(ctx.Key("provider-history"))
 			d.chatContextDialog(ctx.Key("chat-context"))
@@ -610,6 +611,15 @@ func (d *desktop) render(ctx *n.Context) {
 				d.settingsPage(ctx)
 			}
 		})
+		// Project and Worktree dialogs open from both the Sidebar and Project settings.
+		d.worktreeRenameDialog(ctx)
+		d.worktreeRemovalDialog(ctx)
+		d.worktreeCreateDialog(ctx)
+		d.projectRemovalDialog(ctx)
+		d.projectCommandsDialog(ctx)
+		d.projectCommandDeleteDialog(ctx)
+		d.scriptDialog(ctx)
+		d.sshProjectDialog(ctx)
 		d.explorerDialogs(ctx)
 		if d.quitRequest != nil && !d.fileClose.open {
 			n.Overlay(ctx, func() {
@@ -671,23 +681,15 @@ func (d *desktop) sidebar(ctx *n.Context) {
 	})
 }
 func (d *desktop) worktreeContent(ctx *n.Context) {
-	if d.data.Application.CurrentView == "standalone-chat" {
-		t := d.theme
-		n.Column(ctx).Fill().Padding(24).Center().Unselectable().Children(func() {
-			t.Empty(ctx).Unselectable().Children(func() {
-				t.EmptyHeader(ctx).Children(func() {
-					t.EmptyMedia(ctx, true).Children(func() { n.Icon(ctx, icons.Get("Chat01Icon", false)).Size(16, 16) })
-					t.EmptyTitle(ctx, d.tr.NavigationStandaloneChat())
-					t.EmptyDescription(ctx, d.tr.WorktreeStandaloneDescription())
-				})
-			})
-		})
-		return
-	}
-
-	if d.data.Session == nil {
+	// Without a Worktree there is no Chat to start yet; the new-chat page
+	// points to a Project until the Composer can choose one itself.
+	if d.data.Application.CurrentView == "standalone-chat" || d.data.Session == nil {
+		hint := d.tr.ChatLandingNoProject()
+		if len(d.data.Projects) > 0 {
+			hint = d.tr.ChatLandingChooseProject()
+		}
 		n.Column(ctx).Fill().Children(func() {
-			d.theme.WorktreeEmpty(ctx, &d.logo, u.WorktreeEmptyOptions{Translate: d.tr, OnAddProject: d.openProject})
+			d.chatLandingPlaceholder(ctx, hint)
 			n.Box(ctx).Key("empty-worktree-header-drag").Absolute().Left(0).Right(0).Top(0).Height(36).DragWindow()
 		})
 		return
@@ -708,12 +710,15 @@ func (d *desktop) worktreeContent(ctx *n.Context) {
 			if view := d.chat.views[chat.ThreadID]; view != nil && view.snapshot != nil {
 				item.Label = view.snapshot.Thread.Title
 			}
-			if item.Label == "New Chat" {
+			if item.Label == c.DefaultChatTitle {
 				item.Label = d.tr.TabsNewChat()
 			}
 			item.Disabled = false
-			item.Unclosable = false
+			// A Chat's own view always shows the Chat; it leaves by archiving.
+			item.Unclosable = true
 			item.KeepPreviousPanel = true
+			// A Chat's title is its first message, often far too long to repeat.
+			item.NoTooltip = true
 			item.Content = func(ctx *n.Context) { d.chatContent(ctx, chat) }
 			item.Icon = func(ctx *n.Context) { d.chatTabStatusIcon(ctx, chat) }
 		}
@@ -731,14 +736,19 @@ func (d *desktop) worktreeContent(ctx *n.Context) {
 			n.Box(ctx).Width(width).Height(36).Shrink(0).AccessHidden(true)
 		}
 	}
-	d.theme.MorphingTabs(ctx, rail, u.MorphingTabsOptions{Items: items, Value: mainWorktreeActiveTab(session), AriaLabel: d.tr.WorktreeTabs(), StartContent: startContent, EndContent: func(ctx *n.Context, budget float32) {
+	activeTab := mainWorktreeActiveTab(session)
+	if d.chatLandingVisible(session) {
+		// No Tab is selected while the new-chat page covers the main area.
+		activeTab = nil
+	}
+	d.theme.MorphingTabs(ctx, rail, u.MorphingTabsOptions{Items: items, Value: activeTab, AriaLabel: d.tr.WorktreeTabs(), StartContent: startContent, EndContent: func(ctx *n.Context, budget float32) {
 		d.explorerToggle(ctx, budget, session)
 	},
 		Callbacks: u.MorphingTabsCallbacks{
 			OnValueChange: d.activateChatTab,
 			OnClose:       d.closeChatTab,
 			OnOrderChange: func(ids []string, moved string) {
-				if d.worktreeUnavailable(session.WorktreeID) {
+				if d.worktreeBusy(session.WorktreeID) {
 					return
 				}
 				requested := slices.Clone(ids)
@@ -753,69 +763,12 @@ func (d *desktop) worktreeContent(ctx *n.Context) {
 				})
 			},
 		},
-		TabEndContent: func(ctx *n.Context) {
-			trigger := d.theme.Button(ctx, u.ButtonOptions{Label: d.tr.WorktreeCreateResource(), Variant: u.ButtonGhost, Size: "icon-sm", Children: func() { n.Icon(ctx, icons.Get("Add01Icon", false)).Size(16, 16) }})
-			d.createResourceMenu(ctx, trigger, session)
-		},
 		// The worktree panel already clips its corners. A radius here would
 		// cut a notch where the rail meets the tools sidebar.
 		EmptyContent: func(ctx *n.Context) {
-			d.theme.WorktreeEmpty(ctx, &d.logo, u.WorktreeEmptyOptions{Translate: d.tr, OnAddProject: d.openProject, ShowWorktreeActions: true, OnCreateChat: d.createChat, WorktreeTitle: func() { d.worktreeTitle(ctx) }})
+			d.chatLandingContent(ctx, session.WorktreeID)
 		},
 	})
-}
-
-// The ordinary Shell and Browser actions always use the sidebar. Only Chat
-// and Provider Terminal take a main tab group as their destination.
-func (d *desktop) createResourceMenu(ctx *n.Context, trigger n.Element, session *c.WorktreeSession) {
-	commands := map[string]func(){}
-	itemsFor := func(groupID string) []u.ContextMenuAction {
-		chatID := "chat:" + groupID
-		commands[chatID] = func() { d.createChatInGroup(groupID) }
-		items := []u.ContextMenuAction{{ID: chatID, Label: d.tr.TabsNewChat(), Icon: "Chat01Icon"}}
-		for _, entry := range d.sidebarProviders.entries {
-			if !d.canCreateTerminal() || !d.chatWorktreeIsLocal(session.WorktreeID) || !entry.TerminalLaunchable {
-				continue
-			}
-			config := entry.Config
-			id := fmt.Sprintf("provider:%d:%s%s", len(groupID), groupID, config.InstanceID)
-			commands[id] = func() { d.createProviderTerminalInGroup(config.InstanceID, config.DisplayName, groupID) }
-			items = append(items, u.ContextMenuAction{ID: id, Label: config.DisplayName, RenderIcon: func(ctx *n.Context) {
-				assets.ProviderLogo(ctx, config.Kind, d.theme.Tokens.Dark).Size(16, 16)
-			}})
-		}
-		if d.canBrowseProviderHistory(session) {
-			id := "provider-history:" + groupID
-			commands[id] = func() { d.openProviderHistory(groupID) }
-			items = append(items, u.ContextMenuAction{}, u.ContextMenuAction{ID: id, Label: d.tr.ProviderHistoryOpenMenu(), Icon: "Chat01Icon"})
-		}
-		return items
-	}
-	actions := itemsFor(session.FocusedGroupID)
-	for index, group := range session.TabGroups {
-		if group.ID == session.FocusedGroupID {
-			continue
-		}
-		label := fmt.Sprint(index + 1)
-		if group.ActiveTabID != nil {
-			for _, tab := range session.Tabs {
-				if identity := tab.TabIdentity(); identity.ID == *group.ActiveTabID {
-					title := d.worktreeResourceTab(session.WorktreeID, tab).Label
-					if title == "New Chat" {
-						title = d.tr.TabsNewChat()
-					}
-					label = fmt.Sprintf("%d · %s", index+1, title)
-					break
-				}
-			}
-		}
-		actions = append(actions, u.ContextMenuAction{
-			ID: "group:" + group.ID, Label: label, Icon: "Folder01Icon", Children: itemsFor(group.ID),
-		})
-	}
-	if run := commands[d.theme.ContextMenu(ctx, &d.chat.createMenu, trigger, actions)]; run != nil {
-		run()
-	}
 }
 
 // The focused main group keeps its selection while a sidebar resource owns focus.
@@ -935,7 +888,7 @@ func (d *desktop) applicationWorkPending() bool {
 
 func (d *desktop) nonWorktreeWorkPending() bool {
 	return d.projectAdding || d.sidebarNavigating || d.runtimeRecovering || d.fileClose.pending ||
-		d.projectMenu.editBusy || d.projectMenu.ordering ||
+		d.settings.projects.busy || d.projectMenu.ordering ||
 		d.worktreeRename.saving || d.terminalClose.inventoryBusy ||
 		d.worktreeCreate != nil && d.worktreeCreate.busy ||
 		d.worktreeRemoval != nil && d.worktreeRemoval.busy ||

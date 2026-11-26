@@ -44,6 +44,8 @@ func (d *desktop) refreshProjects() {
 				}
 				if after != nil {
 					d.data.Projects[index] = *after
+					// A checkout deleted outside Hearth surfaces here first.
+					d.closeMissingWorktreeResources()
 				}
 				if icon := d.projectIcons[before.Project.ID]; icon != nil {
 					d.projectIcons[before.Project.ID] = &desktopProjectIcon{source: icon.source}

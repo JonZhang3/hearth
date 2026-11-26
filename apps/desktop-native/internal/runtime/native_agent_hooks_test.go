@@ -512,6 +512,67 @@ func TestNativeTerminalOpenCodeRoutePersistsTheSelectedSession(t *testing.T) {
 	}
 }
 
+// A resumed Codex session reports no SessionStart, so the sidebar must not
+// keep showing it as still connecting once its screen is drawn and quiet,
+// nor call it ready while it is still drawing; a state a hook did report is
+// left alone.
+func TestNativeAgentHooksSettleQuietResumedSession(t *testing.T) {
+	dir := t.TempDir()
+	hooks, err := NewNativeAgentHooks(filepath.Join(dir, "hooks"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(hooks.Close)
+	hooks.discover = func() []nativeAgentHookTarget { return nil }
+	if err := hooks.SetEnabled(t.Context(), true); err != nil {
+		t.Fatal(err)
+	}
+	resume := func() string {
+		token, _, err := hooks.register("codex")
+		if err != nil {
+			t.Fatal(err)
+		}
+		hooks.setTerminalRecovery(token, &nativeTerminalRecoveryCapture{
+			last: &nativeTerminalRecovery{kind: "codex", session: "codex-previous", cwd: dir},
+			base: nativeTerminalRecovery{kind: "codex", cwd: dir},
+		})
+		if _, activity, _ := hooks.status(token); activity != "connecting" {
+			t.Fatalf("a resumed session started as %q, not connecting", activity)
+		}
+		return token
+	}
+	start := time.Now()
+	ready := recoveryReadiness{started: start}
+	screen := ""
+	at := func(d time.Duration) bool { return ready.observe(func() string { return screen }, start.Add(d)) }
+	if at(time.Second) {
+		t.Fatal("a resumed session was ready before drawing anything")
+	}
+	screen = "Codex\n> "
+	if at(2 * time.Second) {
+		t.Fatal("a resumed session was ready while still drawing")
+	}
+	if !at(3 * time.Second) {
+		t.Fatal("a drawn, quiet resumed session stayed connecting")
+	}
+	if !(&recoveryReadiness{started: start}).observe(func() string { return "" }, start.Add(recoveryDrawLimit)) {
+		t.Fatal("a resumed session that never draws stayed connecting")
+	}
+	quiet := resume()
+	hooks.settleRecovered(quiet)
+	if _, activity, _ := hooks.status(quiet); activity != "idle" {
+		t.Fatalf("a quiet resumed session stayed %q", activity)
+	}
+	busy := resume()
+	hooks.mu.Lock()
+	hooks.bindings[busy].activity.parent = "working"
+	hooks.mu.Unlock()
+	hooks.settleRecovered(busy)
+	if _, activity, _ := hooks.status(busy); activity != "working" {
+		t.Fatalf("settling replaced a reported state with %q", activity)
+	}
+}
+
 // Offline reports belong to the original pane and account. Recovered activity
 // may be displayed, but cannot authorize input or claim historical work is live.
 func TestNativeHookReplayRetainsOwnerWithoutAuthorizingInput(t *testing.T) {

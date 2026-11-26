@@ -316,58 +316,92 @@ func (s *SQLiteStorage) installSchema(schema string) error {
 	})
 }
 
-// GetWorktreeSession reports invalid requested recovery instead of substituting
-// an empty Worktree, so corrupted drafts cannot be silently overwritten.
-func (s *SQLiteStorage) GetWorktreeSession(id string) (*c.WorktreeSession, error) {
+// ListWorktreeViews returns a Worktree's views and its active view ID.
+// Invalid snapshots are reported, so corrupted drafts cannot be silently
+// overwritten by an empty view.
+func (s *SQLiteStorage) ListWorktreeViews(id string) ([]*c.WorktreeSession, string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var raw string
-	err := s.conn.QueryRowContext(context.Background(), "SELECT snapshot_json FROM worktree_sessions WHERE worktree_id = ?", id).Scan(&raw)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
+	ctx := context.Background()
+	views, err := s.scanWorktreeViewsLocked(ctx, true, "SELECT view_id, snapshot_json FROM worktree_views WHERE worktree_id = ? ORDER BY view_id", id)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	session, err := c.ParseWorktreeSession([]byte(raw))
-	if err != nil {
-		return nil, fmt.Errorf("worktree session %s is invalid: %w", id, err)
+	var active string
+	err = s.conn.QueryRowContext(ctx, "SELECT view_id FROM worktree_active_views WHERE worktree_id = ?", id).Scan(&active)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, "", err
 	}
-	return session, nil
+	return views, active, nil
 }
 
-// ListWorktreeSessions follows the original bounded-cleanup behavior: invalid
-// snapshots are omitted here, while explicit GetWorktreeSession reports them.
-func (s *SQLiteStorage) ListWorktreeSessions() ([]*c.WorktreeSession, error) {
+// ListAllWorktreeViews follows the original bounded-cleanup behavior: invalid
+// snapshots are omitted here, while ListWorktreeViews reports them.
+func (s *SQLiteStorage) ListAllWorktreeViews() ([]*c.WorktreeSession, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	rows, err := s.conn.QueryContext(context.Background(), "SELECT snapshot_json FROM worktree_sessions")
+	return s.scanWorktreeViewsLocked(context.Background(), false, "SELECT view_id, snapshot_json FROM worktree_views ORDER BY worktree_id, view_id")
+}
+
+func (s *SQLiteStorage) scanWorktreeViewsLocked(ctx context.Context, strict bool, query string, args ...any) ([]*c.WorktreeSession, error) {
+	rows, err := s.conn.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
 	result := []*c.WorktreeSession{}
 	for rows.Next() {
-		var raw string
-		if err := rows.Scan(&raw); err != nil {
+		var id, raw string
+		if err := rows.Scan(&id, &raw); err != nil {
 			return nil, err
 		}
-		if session, err := c.ParseWorktreeSession([]byte(raw)); err == nil {
-			result = append(result, session)
+		session, err := c.ParseWorktreeSession([]byte(raw))
+		if err != nil {
+			if strict {
+				return nil, fmt.Errorf("worktree view %s is invalid: %w", id, err)
+			}
+			continue
 		}
+		result = append(result, session)
 	}
 	return result, rows.Err()
 }
 
-// SaveWorktreeSessions commits snapshots and closed-empty-Chat pruning together.
-// A failure in any row or pruning operation rolls back the entire batch.
-func (s *SQLiteStorage) SaveWorktreeSessions(sessions []*c.WorktreeSession) error {
-	if len(sessions) == 0 {
+// ListWorktreeFiles returns a Worktree's shared File Tabs with their drafts.
+func (s *SQLiteStorage) ListWorktreeFiles(id string) ([]*c.FileTab, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rows, err := s.conn.QueryContext(context.Background(), "SELECT tab_id, snapshot_json FROM worktree_file_tabs WHERE worktree_id = ? ORDER BY tab_id", id)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	result := []*c.FileTab{}
+	for rows.Next() {
+		var tab, raw string
+		if err := rows.Scan(&tab, &raw); err != nil {
+			return nil, err
+		}
+		file, err := c.ParseFileTab([]byte(raw))
+		if err != nil {
+			return nil, fmt.Errorf("file tab %s is invalid: %w", tab, err)
+		}
+		result = append(result, file)
+	}
+	return result, rows.Err()
+}
+
+// SaveWorktreeViews commits views, removals, active views, shared File Tabs
+// and closed-empty-Chat pruning together. A failure in any part rolls back
+// the entire batch.
+func (s *SQLiteStorage) SaveWorktreeViews(sessions []*c.WorktreeSession, removed []string, active map[string]string, files []worktreeFileWrite) error {
+	if len(sessions) == 0 && len(removed) == 0 && len(active) == 0 && len(files) == 0 {
 		return nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.transaction(func() error {
+		ctx := context.Background()
 		worktrees := []string{}
 		for _, input := range sessions {
 			raw, err := json.Marshal(input)
@@ -378,11 +412,24 @@ func (s *SQLiteStorage) SaveWorktreeSessions(sessions []*c.WorktreeSession) erro
 			if err != nil {
 				return err
 			}
-			if err = s.writeWorktreeSessionLocked(context.Background(), value, value.UpdatedAt); err != nil {
+			if err = s.writeWorktreeSessionLocked(ctx, value, value.UpdatedAt); err != nil {
 				return err
 			}
 			if !slices.Contains(worktrees, value.WorktreeID) {
 				worktrees = append(worktrees, value.WorktreeID)
+			}
+		}
+		if err := s.deleteWorktreeViewsLocked(ctx, removed); err != nil {
+			return err
+		}
+		for worktree, view := range active {
+			if err := s.setActiveWorktreeViewLocked(ctx, worktree, view); err != nil {
+				return err
+			}
+		}
+		for _, file := range files {
+			if err := s.writeWorktreeFileLocked(ctx, file); err != nil {
+				return err
 			}
 		}
 		for _, id := range worktrees {
@@ -394,15 +441,79 @@ func (s *SQLiteStorage) SaveWorktreeSessions(sessions []*c.WorktreeSession) erro
 	})
 }
 
-// writeWorktreeSessionLocked upserts one Worktree session inside the caller's
+// writeWorktreeSessionLocked upserts one view inside the caller's
 // transaction. Runtime-owned changes, such as Chat Tab rebinding that ordinary
 // session updates reject, use it directly; updatedAt is the row timestamp.
+//
+// A File Tab's draft is stored once, with the Worktree's shared File Tabs,
+// so the view keeps the Tab without it.
 func (s *SQLiteStorage) writeWorktreeSessionLocked(ctx context.Context, session *c.WorktreeSession, updatedAt string) error {
-	raw, err := json.Marshal(session)
+	raw, err := json.Marshal(withoutFileDrafts(session))
 	if err != nil {
 		return err
 	}
-	_, err = s.conn.ExecContext(ctx, `INSERT INTO worktree_sessions(worktree_id,schema_version,snapshot_json,updated_at) VALUES(?,?,?,?) ON CONFLICT(worktree_id) DO UPDATE SET schema_version=excluded.schema_version,snapshot_json=excluded.snapshot_json,updated_at=excluded.updated_at`, session.WorktreeID, session.SchemaVersion, string(raw), updatedAt)
+	if _, err = s.conn.ExecContext(ctx, `INSERT INTO worktree_views(view_id,worktree_id,schema_version,snapshot_json,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(view_id) DO UPDATE SET worktree_id=excluded.worktree_id,schema_version=excluded.schema_version,snapshot_json=excluded.snapshot_json,updated_at=excluded.updated_at`, session.ViewID, session.WorktreeID, session.SchemaVersion, string(raw), updatedAt); err != nil {
+		return err
+	}
+	if _, err = s.conn.ExecContext(ctx, `DELETE FROM worktree_view_threads WHERE view_id=?`, session.ViewID); err != nil {
+		return err
+	}
+	for _, thread := range presentedThreads(session) {
+		if _, err = s.conn.ExecContext(ctx, `INSERT OR IGNORE INTO worktree_view_threads(view_id,worktree_id,thread_id) VALUES(?,?,?)`, session.ViewID, session.WorktreeID, thread); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// writeWorktreeFileLocked saves or, without a Tab, deletes one shared File
+// Tab inside the caller's transaction.
+func (s *SQLiteStorage) writeWorktreeFileLocked(ctx context.Context, file worktreeFileWrite) error {
+	if file.tab == nil {
+		_, err := s.conn.ExecContext(ctx, `DELETE FROM worktree_file_tabs WHERE worktree_id=? AND tab_id=?`, file.worktree, file.id)
+		return err
+	}
+	raw, err := json.Marshal(file.tab)
+	if err != nil {
+		return err
+	}
+	_, err = s.conn.ExecContext(ctx, `INSERT INTO worktree_file_tabs(worktree_id,tab_id,snapshot_json) VALUES(?,?,?) ON CONFLICT(worktree_id,tab_id) DO UPDATE SET snapshot_json=excluded.snapshot_json`, file.worktree, file.id, string(raw))
+	return err
+}
+
+// presentedThreads lists the Chats and simulators a view presents.
+func presentedThreads(session *c.WorktreeSession) []string {
+	var threads []string
+	for _, tab := range session.Tabs {
+		switch tab := tab.(type) {
+		case *c.ChatTab:
+			threads = append(threads, tab.ThreadID)
+		case *c.SimulatorTab:
+			if tab.ThreadID != nil {
+				threads = append(threads, *tab.ThreadID)
+			}
+		}
+	}
+	return threads
+}
+
+// deleteWorktreeViewsLocked removes views inside the caller's transaction,
+// such as an archived Chat's.
+func (s *SQLiteStorage) deleteWorktreeViewsLocked(ctx context.Context, ids []string) error {
+	for _, id := range ids {
+		if _, err := s.conn.ExecContext(ctx, `DELETE FROM worktree_views WHERE view_id=?`, id); err != nil {
+			return err
+		}
+		if _, err := s.conn.ExecContext(ctx, `UPDATE worktree_active_views SET view_id=worktree_id WHERE view_id=?`, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// setActiveWorktreeViewLocked records the view a Worktree presents.
+func (s *SQLiteStorage) setActiveWorktreeViewLocked(ctx context.Context, worktree, view string) error {
+	_, err := s.conn.ExecContext(ctx, `INSERT INTO worktree_active_views(worktree_id,view_id) VALUES(?,?) ON CONFLICT(worktree_id) DO UPDATE SET view_id=excluded.view_id`, worktree, view)
 	return err
 }
 
@@ -420,11 +531,11 @@ func (s *SQLiteStorage) pruneClosedEmptyChatThreads(worktreeID string) error {
  AND NOT EXISTS (SELECT 1 FROM chat_messages WHERE chat_messages.thread_id = chat_threads.thread_id)
  AND NOT EXISTS (SELECT 1 FROM chat_provider_agents WHERE chat_provider_agents.parent_thread_id = chat_threads.thread_id)
  AND NOT EXISTS (
-   SELECT 1 FROM worktree_sessions, json_each(worktree_sessions.snapshot_json, '$.tabs') AS tab
-   WHERE worktree_sessions.worktree_id = chat_threads.worktree_id
-   AND json_extract(tab.value, '$.kind') IN ('chat', 'simulator')
-   AND json_extract(tab.value, '$.threadId') = chat_threads.thread_id
- )`, worktreeID)
+   SELECT 1 FROM worktree_view_threads
+   WHERE worktree_view_threads.worktree_id = chat_threads.worktree_id
+   AND worktree_view_threads.thread_id = chat_threads.thread_id
+ )
+ AND NOT EXISTS (SELECT 1 FROM chat_landing WHERE chat_landing.thread_id = chat_threads.thread_id)`, worktreeID)
 	return err
 }
 

@@ -144,7 +144,7 @@ func (s *SQLiteStorage) GetProject(id string) (*c.Project, error) {
 func (s *SQLiteStorage) getProjectLocked(id string) (*c.Project, error) {
 	var name, root, vcs, icon, created, updated string
 	var automatic sql.NullString
-	err := s.conn.QueryRowContext(context.Background(), `SELECT name,root_path,vcs,icon_preference_json,automatic_icon_json,created_at,updated_at FROM projects WHERE id=?`, id).Scan(&name, &root, &vcs, &icon, &automatic, &created, &updated)
+	err := s.conn.QueryRowContext(context.Background(), `SELECT name,root_path,vcs,icon_preference_json,automatic_icon_json,created_at,updated_at FROM projects WHERE id=? AND removed_at IS NULL`, id).Scan(&name, &root, &vcs, &icon, &automatic, &created, &updated)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}

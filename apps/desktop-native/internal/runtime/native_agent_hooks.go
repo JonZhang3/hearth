@@ -251,6 +251,46 @@ func (h *NativeAgentHooks) setTerminalRecovery(token string, capture *nativeTerm
 	}
 }
 
+// Some Providers, such as Codex, resume without a SessionStart event. A
+// resumed session whose screen is drawn and has gone quiet is idle, not still
+// connecting; one that never draws is settled after recoveryDrawLimit.
+const (
+	recoveryQuiet     = 500 * time.Millisecond
+	recoveryDrawLimit = 15 * time.Second
+	recoveryCheck     = 250 * time.Millisecond
+)
+
+// recoveryReadiness watches a resumed session's screen until it is ready.
+type recoveryReadiness struct {
+	started, changed, checked time.Time
+	screen                    string
+	drawn                     bool
+}
+
+// observe reports whether the session is ready. It reads the screen's text
+// at most every recoveryCheck.
+func (r *recoveryReadiness) observe(read func() string, now time.Time) bool {
+	if now.Sub(r.checked) < recoveryCheck {
+		return false
+	}
+	r.checked = now
+	if screen := read(); screen != r.screen {
+		r.screen, r.changed = screen, now
+		r.drawn = r.drawn || strings.TrimSpace(screen) != ""
+	}
+	return r.drawn && now.Sub(r.changed) >= recoveryQuiet || now.Sub(r.started) >= recoveryDrawLimit
+}
+
+// settleRecovered marks a resumed session idle when no hook has said
+// otherwise since it was restored.
+func (h *NativeAgentHooks) settleRecovered(token string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if b := h.bindings[token]; b != nil && b.activity.parent == "connecting" && !b.activity.ended {
+		b.activity.parent = "idle"
+	}
+}
+
 func validNativeHookKind(kind string) bool {
 	switch kind {
 	case "codex", "claude", "opencode", "pi":

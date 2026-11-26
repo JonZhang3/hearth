@@ -33,10 +33,13 @@ type commandPointer struct {
 type CommandOptions struct {
 	// Input keeps the caller's retained field (for example Settings' InputGroup)
 	// as the command input rather than replacing it when results appear.
-	Input                              func(*n.Context, *string) n.Element
-	Inline, HideEmpty, PreserveFocus   bool
-	Label, Placeholder, Empty          string
-	Disabled, Loop, NoFilter           bool
+	Input                            func(*n.Context, *string) n.Element
+	Inline, HideEmpty, PreserveFocus bool
+	Label, Placeholder, Empty        string
+	Disabled, Loop, NoFilter         bool
+	// NoInput drops the search field for a short fixed list. An invisible
+	// focus owner keeps arrow, Home/End and Enter navigation.
+	NoInput                            bool
 	PreferFirstResult                  bool
 	MinHeight, MaxHeight               float32
 	StartContent                       func()
@@ -57,7 +60,9 @@ func (t *Theme) Command(ctx *n.Context, state *CommandState, query *string, item
 			o.BeforeInput()
 		}
 		var input n.Element
-		if o.Input != nil {
+		if o.NoInput {
+			input = n.Box(ctx).Key("command-keys").Size(0, 0).Focusable().TabStop(true).FocusRing(false).Label(o.Label)
+		} else if o.Input != nil {
 			input = o.Input(ctx, query)
 		} else {
 			input = t.CommandInput(ctx, query, o.Label, o.Placeholder, o.StartContent)
@@ -145,7 +150,8 @@ func (t *Theme) Command(ctx *n.Context, state *CommandState, query *string, item
 			if len(active) > 0 && input.Shortcut(0, n.KeyEnd) {
 				state.Selected, navigated = active[len(active)-1], true
 			}
-			if input.Submitted() && slices.Contains(active, state.Selected) {
+			submitted := input.Submitted() || o.NoInput && input.Shortcut(0, n.KeyEnter)
+			if submitted && slices.Contains(active, state.Selected) {
 				chosen = state.Selected
 			}
 		}

@@ -171,7 +171,7 @@ func (d *desktop) saveMessageEdit(view *chatView, cancel bool) {
 
 func (d *desktop) changeChatVersion(view *chatView, method string, params any) {
 	worktree := view.snapshot.Thread.WorktreeID
-	if view.messageEdit.busy || d.worktreeUnavailable(worktree) {
+	if view.messageEdit.busy || d.worktreeBusy(worktree) {
 		return
 	}
 	view.messageEdit.busy = true

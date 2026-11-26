@@ -170,6 +170,40 @@ func (s *SQLiteStorage) createChatWithSession(thread c.ChatThread, session *c.Wo
 	})
 }
 
+// LandingChat returns the Thread reserved as a Worktree's new-chat page, or
+// "" when it has none.
+func (s *SQLiteStorage) LandingChat(worktree string) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var id string
+	err := s.conn.QueryRowContext(context.Background(), `SELECT thread_id FROM chat_landing WHERE worktree_id=?`, worktree).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return id, err
+}
+
+// CreateLandingChat persists an empty Chat without a Tab and makes it the
+// Worktree's new-chat page, replacing a page that has since been used.
+func (s *SQLiteStorage) CreateLandingChat(thread c.ChatThread) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.transaction(func() error {
+		raw, err := json.Marshal(thread)
+		if err != nil {
+			return err
+		}
+		if _, err = s.conn.ExecContext(context.Background(), `INSERT INTO chat_threads(thread_id,worktree_id,snapshot_json,updated_at) VALUES(?,?,?,?)`, thread.ID, thread.WorktreeID, string(raw), thread.UpdatedAt); err != nil {
+			return err
+		}
+		if _, err = s.writeChatThreadLocked(&thread, "thread.created"); err != nil {
+			return err
+		}
+		_, err = s.conn.ExecContext(context.Background(), `INSERT INTO chat_landing(worktree_id,thread_id) VALUES(?,?) ON CONFLICT(worktree_id) DO UPDATE SET thread_id=excluded.thread_id`, thread.WorktreeID, thread.ID)
+		return err
+	})
+}
+
 // UpdateChatDraft uses the original compare-and-swap revision boundary. A stale
 // window must never overwrite a newer draft, including interaction documents.
 func (s *SQLiteStorage) UpdateChatDraft(input c.ChatDraftUpdateInput) (*c.ChatThread, error) {

@@ -21,7 +21,9 @@ func (service *ChatService) OpenTab(input c.ChatTabOpenInput) (*c.ChatTabCreateR
 	if err != nil {
 		return nil, err
 	}
-	if worktree == nil || worktree.Availability != "available" {
+	// A removed Worktree keeps its Chats readable but never runnable.
+	removed := worktree != nil && worktree.Availability == "removed"
+	if worktree == nil || worktree.Availability != "available" && !removed {
 		return nil, sshPromptError("WORKTREE_NOT_AVAILABLE", "The selected Worktree is unavailable.")
 	}
 	service.sessions.mu.Lock()
@@ -58,52 +60,92 @@ func (service *ChatService) OpenTab(input c.ChatTabOpenInput) (*c.ChatTabCreateR
 	if snapshot.Thread.WorktreeID != input.WorktreeID || snapshot.Thread.ArchivedAt != nil {
 		return nil, errors.New("Chat is no longer available in this Worktree")
 	}
+	if removed {
+		snapshot.Execution = c.ChatExecutionWorktreeRemoved
+	}
 	return service.openChatSnapshotLocked(input, snapshot)
 }
 
+// openChatSnapshotLocked presents a Chat's view of its Worktree, creating it
+// the first time the Chat is opened. The Worktree's new-chat page becomes the
+// view of the Chat it started, keeping whatever was opened beside it.
 func (service *ChatService) openChatSnapshotLocked(input c.ChatTabOpenInput, snapshot *c.ChatThreadSnapshot) (*c.ChatTabCreateResult, error) {
-	current, err := service.sessions.getWorktreeLocked(input.WorktreeID)
+	sessions := service.sessions
+	active, err := sessions.getWorktreeLocked(input.WorktreeID)
+	if err != nil {
+		return nil, err
+	}
+	view, err := sessions.viewForThreadLocked(input.WorktreeID, input.ThreadID)
+	if err != nil {
+		return nil, err
+	}
+	if view != nil {
+		current, err := sessions.hydrateLocked(view)
+		if err != nil {
+			return nil, err
+		}
+		next := current
+		if chat := readyChatTabForThread(current, input.ThreadID); chat != nil {
+			if next, err = core.ActivateWorktreeTab(next, chat.ID); err == nil {
+				next, err = core.PinWorktreeTab(next, chat.ID)
+			}
+		}
+		if err != nil {
+			return nil, err
+		}
+		if next != current {
+			if _, err = sessions.updateLocked(next); err != nil {
+				return nil, err
+			}
+		}
+		saved, err := sessions.activateLocked(sessions.views[view.ViewID])
+		if err != nil {
+			return nil, err
+		}
+		return &c.ChatTabCreateResult{WorktreeSession: saved, Snapshot: snapshot}, nil
+	}
+	all, err := sessions.aggregateLocked(input.WorktreeID)
+	if err != nil {
+		return nil, err
+	}
+	if slices.ContainsFunc(all.Tabs, func(tab c.WorktreeTab) bool { return tab.TabIdentity().ID == input.TabID }) {
+		return nil, errors.New("Tab identity already exists")
+	}
+	tab := &c.ChatTab{WorktreeTabBase: c.WorktreeTabBase{ID: input.TabID, Kind: "chat", Title: snapshot.Thread.Title, Status: "ready", CreatedAt: chatNow()}, WorktreeID: input.WorktreeID, ThreadID: input.ThreadID}
+	landing, err := service.storage.LandingChat(input.WorktreeID)
 	if err != nil {
 		return nil, err
 	}
 	var next *c.WorktreeSession
-	for _, candidate := range current.Tabs {
-		if chat, ok := candidate.(*c.ChatTab); ok && chat.ThreadID == input.ThreadID && chat.Status == "ready" {
-			if input.OpenMode == "pinned" {
-				pinned, err := core.PinWorktreeTab(current, chat.ID)
-				if err != nil {
-					return nil, err
-				}
-				if pinned != current {
-					current, err = service.sessions.updateLocked(pinned)
-					if err != nil {
-						return nil, err
-					}
-				}
-			}
-			return &c.ChatTabCreateResult{WorktreeSession: current, Snapshot: snapshot}, nil
-		}
-		if candidate.TabIdentity().ID == input.TabID {
-			return nil, errors.New("Tab identity already exists")
-		}
-	}
-	if !slices.ContainsFunc(current.TabGroups, func(group c.WorktreeTabGroup) bool { return group.ID == input.TargetGroupID }) {
-		return nil, sshPromptError("WORKTREE_TAB_GROUP_NOT_FOUND", "The selected Tab Group is unavailable.")
-	}
-	if next == nil && err == nil {
-		tab := &c.ChatTab{WorktreeTabBase: c.WorktreeTabBase{ID: input.TabID, Kind: "chat", Title: snapshot.Thread.Title, Status: "ready", CreatedAt: chatNow()}, WorktreeID: input.WorktreeID, ThreadID: input.ThreadID}
-		if input.OpenMode == "preview" {
-			next, err = core.InsertWorktreePreviewTab(current, tab, input.TargetGroupID)
-		} else {
-			next, err = core.InsertWorktreeTab(current, tab, input.TargetGroupID)
-		}
-	}
-	if err != nil {
+	if active.IsBlankView() && landing == input.ThreadID {
+		next = active
+		next.ViewID = input.ThreadID
+		sessions.forgetViewsLocked([]string{input.WorktreeID}, false)
+	} else if next, err = sessions.newViewLocked(input.WorktreeID, input.ThreadID); err != nil {
 		return nil, err
 	}
-	saved, err := service.sessions.updateLocked(next)
+	if next, err = insertChatTabFirst(next, tab); err != nil {
+		return nil, err
+	}
+	sessions.putViewLocked(next)
+	saved, err := sessions.activateLocked(next)
 	if err != nil {
 		return nil, err
 	}
 	return &c.ChatTabCreateResult{WorktreeSession: saved, Snapshot: snapshot}, nil
+}
+
+// insertChatTabFirst places a Chat's Tab first in its view's focused group.
+func insertChatTabFirst(view *c.WorktreeSession, tab *c.ChatTab) (*c.WorktreeSession, error) {
+	next, err := core.InsertWorktreeTab(view, tab, "")
+	if err != nil {
+		return nil, err
+	}
+	for _, group := range next.TabGroups {
+		if group.ID == next.FocusedGroupID && len(group.TabIDs) > 1 {
+			order := append([]string{tab.ID}, slices.DeleteFunc(slices.Clone(group.TabIDs), func(id string) bool { return id == tab.ID })...)
+			return core.ReorderWorktreeGroupTabs(next, group.ID, order, "")
+		}
+	}
+	return next, nil
 }

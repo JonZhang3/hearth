@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
+
 	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
@@ -161,15 +163,41 @@ func (s *ProjectRemoval) Handle(ctx context.Context, request c.Request) (any, er
 	})
 }
 
-// DeleteProject removes only application metadata. Repository files and worktrees
-// remain on disk; the owning service must complete live-state checks beforehand.
+// DeleteProject hides a Project from Hearth. Repository files, Worktrees and
+// Chats stay so adding the same directory again restores them; the owning
+// service must complete live-state checks beforehand.
 func (s *SQLiteStorage) DeleteProject(id string) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	result, err := s.conn.ExecContext(context.Background(), "DELETE FROM projects WHERE id=?", id)
-	if err != nil {
-		return false, err
-	}
-	count, err := result.RowsAffected()
-	return count > 0, err
+	removed := false
+	err := s.transaction(func() error {
+		now := time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
+		result, err := s.conn.ExecContext(context.Background(), "UPDATE projects SET removed_at=? WHERE id=? AND removed_at IS NULL", now, id)
+		if err != nil {
+			return err
+		}
+		count, err := result.RowsAffected()
+		if err != nil || count == 0 {
+			return err
+		}
+		removed = true
+		// An SSH-only Project has no binding left after unbinding: its Chats
+		// live on the host and a later add creates a fresh projection, so the
+		// row has nothing to restore.
+		var bound bool
+		if err = s.conn.QueryRowContext(context.Background(), "SELECT EXISTS(SELECT 1 FROM project_host_bindings WHERE project_id=?)", id).Scan(&bound); err != nil {
+			return err
+		}
+		if !bound {
+			_, err = s.conn.ExecContext(context.Background(), "DELETE FROM projects WHERE id=?", id)
+			return err
+		}
+		// Sidebar placement is presentation; a restored Project joins the end.
+		if _, err = s.conn.ExecContext(context.Background(), "DELETE FROM sidebar_pins WHERE kind='project' AND target_id=?", id); err != nil {
+			return err
+		}
+		_, err = s.conn.ExecContext(context.Background(), "DELETE FROM sidebar_project_order WHERE id=?", id)
+		return err
+	})
+	return removed, err
 }

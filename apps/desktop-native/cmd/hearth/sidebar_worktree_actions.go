@@ -2,13 +2,10 @@ package main
 
 import (
 	"context"
-	"path/filepath"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/JonZhang3/hearth/apps/desktop-native/internal/app"
-	"github.com/JonZhang3/hearth/apps/desktop-native/internal/icons"
 	u "github.com/JonZhang3/hearth/apps/desktop-native/internal/ui"
 	c "github.com/JonZhang3/hearth/internal/contracts"
 	"github.com/egoist/mygo"
@@ -20,16 +17,6 @@ type worktreeRenameState struct {
 	open, saving               bool
 	err                        error
 	dialog                     u.DialogState
-}
-
-func worktreeSidebarName(w c.Worktree) string {
-	if w.DisplayName != nil && *w.DisplayName != nil && **w.DisplayName != "" {
-		return **w.DisplayName
-	}
-	if w.Branch != nil && *w.Branch != "" {
-		return *w.Branch
-	}
-	return filepath.Base(w.Path)
 }
 
 func (d *desktop) worktreeRenameDialog(ctx *n.Context) {
@@ -72,70 +59,9 @@ func (d *desktop) commitWorktreeRename() {
 					}
 				}
 				s.open = false
-				d.sidebarWorktreeFocus = input.WorktreeID
 			}
 			d.window.Invalidate()
 		})
-	})
-}
-
-func (d *desktop) worktreeHoverDetails(ctx *n.Context, state *u.HoverCardState, anchor n.Element, project c.ProjectWithWorktrees, worktree c.Worktree, region string) {
-	t, tr := d.theme, d.tr
-	menu := d.worktreeMenus[region+":"+worktree.ID]
-	t.HoverCard(ctx, state, anchor, nil, u.HoverCardOptions{Label: worktreeSidebarName(worktree), Width: 320, Side: u.SheetRight, SideOffset: 8, OpenDelay: 250 * time.Millisecond, CloseDelay: 100 * time.Millisecond, AlignStart: true, Suppressed: d.sidebarNavigating || menu != nil && menu.Open}, func(panel n.Element) {
-		panel.Column().Gap(10).Children(func() {
-			n.Row(ctx).FillWidth().AlignItems(n.Start).Gap(8).Children(func() {
-				n.Text(ctx, worktreeSidebarName(worktree)).Grow(1).MinWidth(0).Wrap()
-				if project.Project.VCS == "git" {
-					label := tr.NavigationLinkedWorktree()
-					if worktree.IsMainWorktree {
-						label = tr.NavigationMainWorktree()
-					}
-					n.Text(ctx, label).Padding(2, 8).Radius(u.RadiusFull).Border(1, t.Tokens.Color("edge")).FontSize(t.CaptionFontSize())
-				}
-			})
-			if project.Project.VCS == "git" {
-				branch := tr.NavigationDetachedHead()
-				if worktree.Branch != nil {
-					branch = *worktree.Branch
-				}
-				d.worktreeDetailLine(ctx, "GitBranchIcon", tr.NavigationBranchName(), branch)
-			}
-			d.worktreeDetailLine(ctx, "Folder01Icon", tr.NavigationWorktreePath(), worktree.Path)
-			if project.HostBindings != nil && worktree.BindingID != nil {
-				for _, binding := range *project.HostBindings {
-					if binding.ID != *worktree.BindingID || binding.Host.Kind != "ssh" || binding.Host.ConnectionProfileID == nil {
-						continue
-					}
-					label := tr.SshStatusDisconnected()
-					switch d.sshAuth.connections[*binding.Host.ConnectionProfileID].Status {
-					case "connected":
-						label = tr.SshStatusConnected()
-					case "connecting":
-						label = tr.SshStatusConnecting()
-					case "error":
-						label = tr.SshStatusError()
-					}
-					state := d.sshAuth.connections[*binding.Host.ConnectionProfileID]
-					n.Column(ctx).FillWidth().Gap(4).Padding(10, 0, 0, 0).BorderWidth(1, 0, 0, 0).BorderColor(t.Tokens.Color("edge")).Children(func() {
-						title := n.Text(ctx, "SSH · "+label).FontWeight(500)
-						if state.Status == "error" {
-							title.TextColor(t.Tokens.Color("destructive"))
-							if state.Error != nil {
-								n.Text(ctx, state.Error.Message).Wrap().Selectable()
-							}
-						}
-					})
-				}
-			}
-		})
-	})
-}
-
-func (d *desktop) worktreeDetailLine(ctx *n.Context, icon, label, value string) {
-	n.Row(ctx).FillWidth().Gap(8).AlignItems(n.Start).Role(n.RoleGroup).Label(label).Children(func() {
-		n.Icon(ctx, icons.Get(icon, false)).Size(14, 14).Shrink(0).TextColor(d.theme.Tokens.Color("muted-foreground"))
-		n.Text(ctx, value).Wrap().Grow(1).MinWidth(0).Selectable()
 	})
 }
 
@@ -146,7 +72,6 @@ type sidebarWorktreeRemoval struct {
 	inspection                   *c.WorktreeRemoveInspection
 	deleteWorktree, deleteBranch n.CheckState
 	dialog                       u.DialogState
-	err                          error
 }
 
 // releaseRemovedWorktreeViews runs after Runtime has retired the session.
@@ -158,7 +83,10 @@ func (d *desktop) releaseRemovedWorktreeViews(worktree string) {
 		}
 	}
 	delete(d.tabs, worktree)
+	// The Worktree's Chats outlive it as read-only transcripts; reload them
+	// with their new origin instead of dropping them from the list.
 	d.forgetSidebarWorktreeAgents(worktree)
+	d.invalidateSidebarHistory(worktree)
 	if view := d.explorer.views[worktree]; view != nil {
 		d.stopExplorerView(view)
 		view.loader.Close()
@@ -215,14 +143,8 @@ func (d *desktop) releaseRemovedWorktreeViews(worktree string) {
 	delete(d.sourceControl.worktrees, worktree)
 }
 
-func (d *desktop) openSidebarWorktreeRemoval(w c.Worktree, host string) {
-	s := &sidebarWorktreeRemoval{open: true, worktree: w, remoteHost: host}
-	d.worktreeRemoval = s
-	d.inspectSidebarWorktreeRemoval(s)
-}
-
 func (d *desktop) inspectSidebarWorktreeRemoval(s *sidebarWorktreeRemoval) {
-	s.busy, s.err, s.inspection = true, nil, nil
+	s.busy, s.inspection = true, nil
 	method, release := "worktree.remove.inspect", func() {}
 	if s.remoteHost != "" {
 		method, release = "worktree.detach.inspect", d.authorizeSSH([]string{s.remoteHost})
@@ -235,8 +157,10 @@ func (d *desktop) inspectSidebarWorktreeRemoval(s *sidebarWorktreeRemoval) {
 			if d.worktreeRemoval != s || !s.open {
 				return
 			}
-			s.busy, s.err = false, err
-			if err == nil {
+			s.busy = false
+			if err != nil {
+				d.toasts.Show(u.ToastError, d.tr.UserError(err, "userErrors.project"), u.ToastOptions{})
+			} else {
 				s.inspection = &result
 				if result.Branch == nil || s.worktree.Branch == nil || *result.Branch != *s.worktree.Branch {
 					s.deleteBranch = n.CheckOff
@@ -258,10 +182,10 @@ func (d *desktop) worktreeRemovalDialog(ctx *n.Context) {
 	if s.deleteWorktree == n.CheckOn {
 		description = tr.NavigationRemoveWorktreeDeleteDescription()
 	}
-	description = strings.NewReplacer("<worktreeName/>", worktreeSidebarName(s.worktree), "<worktreeName>", worktreeSidebarName(s.worktree), "</worktreeName>", "").Replace(description)
+	description = strings.NewReplacer("<worktreeName/>", worktreeName(s.worktree), "<worktreeName>", worktreeName(s.worktree), "</worktreeName>", "").Replace(description)
 	title, label := tr.NavigationRemoveWorktree(), tr.NavigationRemoveWorktree()
 	if s.remoteHost != "" {
-		title, label = tr.NavigationDetachWorktreeTitle(worktreeSidebarName(s.worktree)), tr.NavigationDetachWorktree()
+		title, label = tr.NavigationDetachWorktreeTitle(worktreeName(s.worktree)), tr.NavigationDetachWorktree()
 		description = tr.NavigationDetachWorktreeDescription()
 	}
 	options := u.AlertDialogOptions{Title: title, Description: description, AnimateHeight: true, AllowDismiss: func(u.DialogDismissReason) bool { return !s.busy || s.inspection == nil }}
@@ -270,7 +194,11 @@ func (d *desktop) worktreeRemovalDialog(ctx *n.Context) {
 			t.AlertDialogTitle(ctx, options.Title)
 			t.AlertDialogDescription(ctx, description)
 			if s.worktree.Path != "" {
-				n.Text(ctx, s.worktree.Path).Font(t.CodeFont).FontSize(t.UIFontSize).MaxWidthPercent(100).
+				path := s.worktree.Path
+				if s.remoteHost == "" {
+					path = homeRelativePath(path)
+				}
+				n.Text(ctx, path).Font(t.CodeFont).FontSize(t.UIFontSize).MaxWidthPercent(100).
 					Wrap().Selectable().Background(t.Tokens.Color("muted")).
 					Radius(t.UIFontSize*.375).Padding(t.UIFontSize*.125, t.UIFontSize*.375)
 			}
@@ -279,13 +207,13 @@ func (d *desktop) worktreeRemovalDialog(ctx *n.Context) {
 		if s.inspection != nil {
 			if s.remoteHost == "" {
 				n.Row(ctx).Gap(8).AlignItems(n.Center).Children(func() {
-					t.Checkbox(ctx, &s.deleteWorktree, u.CheckboxOptions{Label: tr.NavigationDeleteWorktreeDirectory(), Disabled: s.busy})
-					n.Text(ctx, tr.NavigationDeleteWorktreeDirectory())
+					t.Checkbox(ctx, &s.deleteWorktree, u.CheckboxOptions{Label: tr.NavigationDeleteWorktreeDirectory(), Disabled: s.busy}).
+						LabelledBy(n.Text(ctx, tr.NavigationDeleteWorktreeDirectory()).Unselectable().Cursor(t.ActionCursor(s.busy)))
 				})
 				if s.deleteWorktree == n.CheckOn && s.inspection.Branch != nil {
 					n.Row(ctx).Gap(8).AlignItems(n.Center).Children(func() {
-						t.Checkbox(ctx, &s.deleteBranch, u.CheckboxOptions{Label: tr.NavigationDeleteLocalBranch(), Disabled: s.busy})
-						n.Text(ctx, tr.NavigationDeleteLocalBranch())
+						t.Checkbox(ctx, &s.deleteBranch, u.CheckboxOptions{Label: tr.NavigationDeleteLocalBranch(), Disabled: s.busy}).
+							LabelledBy(n.Text(ctx, tr.NavigationDeleteLocalBranch()).Unselectable().Cursor(t.ActionCursor(s.busy)))
 					})
 				} else {
 					s.deleteBranch = n.CheckOff
@@ -294,26 +222,39 @@ func (d *desktop) worktreeRemovalDialog(ctx *n.Context) {
 					t.FieldError(ctx, tr.NavigationUnmergedBranchWarning())
 				}
 			}
+			// Dirty files and a lock only stop deleting the directory, so leaving
+			// it in place lets the Worktree go.
+			locked := false
 			for _, blocker := range s.inspection.Blockers {
-				if s.remoteHost != "" || blocker != "dirty-files" || s.deleteWorktree == n.CheckOn {
+				if s.remoteHost == "" && (blocker == "dirty-files" || blocker == "locked") && s.deleteWorktree != n.CheckOn {
+					continue
+				}
+				if blocker == "locked" && s.remoteHost == "" {
+					locked = true
+				} else {
 					blockers = append(blockers, blocker)
 				}
 			}
+			if locked {
+				t.FieldError(ctx, tr.NavigationWorktreeLocked())
+			}
 			if len(blockers) > 0 {
-				message := tr.NavigationRemovalBlocked(strings.Join(blockers, ", "))
 				if s.remoteHost != "" {
-					message = tr.NavigationDetachWorktreeBlocked()
+					t.FieldError(ctx, tr.NavigationDetachWorktreeBlocked())
+				} else {
+					d.removalBlockers(ctx, blockers)
 				}
-				t.FieldError(ctx, message)
+			}
+			if locked {
+				blockers = append(blockers, "locked")
 			}
 		} else if s.busy {
 			n.Row(ctx).FillWidth().MinHeight(24).Center().Children(func() {
 				t.Spinner(ctx, tr.NavigationInspectingRemoval())
 			})
 		}
-		if s.err != nil {
-			t.FieldError(ctx, tr.UserError(s.err, "userErrors.project"))
-		}
+		// Failures show as a toast rather than inline: the dialog keeps its
+		// size, so a failed submit doesn't resize it under the pointer.
 		t.AlertDialogFooter(ctx, options).Children(func() {
 			refresh := t.Button(ctx, u.ButtonOptions{Label: tr.CommonRefresh(), Variant: u.ButtonOutline, Disabled: s.busy})
 			if width, _ := ctx.Size(); width >= 640 {
@@ -333,10 +274,10 @@ func (d *desktop) worktreeRemovalDialog(ctx *n.Context) {
 }
 
 func (d *desktop) commitSidebarWorktreeRemoval(s *sidebarWorktreeRemoval) {
-	if s.busy || d.worktreeWritePending(s.worktree.ID) || d.worktreeUnavailable(s.worktree.ID) {
+	if s.busy || d.worktreeWritePending(s.worktree.ID) || d.worktreeBusy(s.worktree.ID) {
 		return
 	}
-	s.busy, s.err = true, nil
+	s.busy = true
 	in := c.WorktreeRemoveInput{WorktreeID: s.worktree.ID, DeleteWorktree: s.deleteWorktree == n.CheckOn, DeleteBranch: s.deleteBranch == n.CheckOn, ExpectedBranch: s.inspection.Branch}
 	before := *d.data.Application
 	readVersion := d.worktreePublicationVersion
@@ -363,7 +304,10 @@ func (d *desktop) commitSidebarWorktreeRemoval(s *sidebarWorktreeRemoval) {
 		}
 		mygo.RunOnMain(func() {
 			release()
-			s.busy, s.err = false, err
+			s.busy = false
+			if err != nil && result.Projects == nil {
+				d.toasts.Show(u.ToastError, d.tr.UserError(err, "userErrors.project"), u.ToastOptions{})
+			}
 			if result.Projects != nil {
 				if next != nil && d.data.Session != nil && d.data.Session.WorktreeID == s.worktree.ID {
 					next.Session = d.withoutRetiredTerminals(d.worktreeSessionAfterRead(next.Session, readVersion))
@@ -390,18 +334,42 @@ func (d *desktop) commitSidebarWorktreeRemoval(s *sidebarWorktreeRemoval) {
 					d.toasts.Show(u.ToastWarning, d.tr.NavigationBranchPreservedWarning(result.PreservedBranch.BranchName), u.ToastOptions{})
 				}
 				if s.remoteHost != "" {
-					d.toasts.Show(u.ToastSuccess, d.tr.NavigationWorktreeDetached(worktreeSidebarName(s.worktree)), u.ToastOptions{})
+					d.toasts.Show(u.ToastSuccess, d.tr.NavigationWorktreeDetached(worktreeName(s.worktree)), u.ToastOptions{})
 				}
 				if err != nil {
 					d.toasts.Show(u.ToastError, d.tr.UserError(err, "userErrors.project"), u.ToastOptions{})
-				}
-				if d.collapsedWorktrees[s.worktree.ID] {
-					d.toggleSidebarDisclosure("worktree", s.worktree.ID)
 				}
 				s.open = false
 				d.updateSSHAuthenticationScope()
 			}
 			d.window.Invalidate()
 		})
+	})
+}
+
+// removalBlockers lists what stops a Worktree or Project from being removed,
+// one readable line per Runtime blocker code.
+func (d *desktop) removalBlockers(ctx *n.Context, blockers []string) {
+	t, tr := d.theme, d.tr
+	n.Column(ctx).FillWidth().Gap(2).Role(n.RoleAlert).Children(func() {
+		t.FieldError(ctx, tr.NavigationRemovalBlockedTitle()).Role(n.RoleNone)
+		for _, blocker := range blockers {
+			text := blocker
+			switch blocker {
+			case "main-worktree":
+				text = tr.NavigationBlockerMainWorktree()
+			case "dirty-files":
+				text = tr.NavigationBlockerDirtyFiles()
+			case "dirty-draft":
+				text = tr.NavigationBlockerDirtyDraft()
+			case "running-terminal":
+				text = tr.NavigationBlockerRunningTerminal()
+			case "running-agent":
+				text = tr.NavigationBlockerRunningAgent()
+			case "locked":
+				text = tr.NavigationWorktreeLocked()
+			}
+			t.FieldError(ctx, "· "+text).Role(n.RoleNone)
+		}
 	})
 }

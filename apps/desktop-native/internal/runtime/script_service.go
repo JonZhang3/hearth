@@ -11,6 +11,7 @@ import (
 type ScriptService struct {
 	storage *SQLiteStorage
 	relay   func(context.Context, string) (*RemoteRPCClient, error)
+	runs    *scriptRuns
 }
 
 // AttachRelay routes read-only discovery to the Worktree's owning host.
@@ -26,6 +27,8 @@ func NewScriptService(storage *SQLiteStorage) *ScriptService {
 }
 func (s *ScriptService) Handle(ctx context.Context, request c.Request) (any, error) {
 	switch request.Method {
+	case "script.run.list", "script.run.start", "script.run.stop", "script.run.stopAll":
+		return s.handleRun(ctx, request)
 	case "script.list":
 		var input struct {
 			ProjectID string `json:"projectId"`
@@ -40,6 +43,20 @@ func (s *ScriptService) Handle(ctx context.Context, request c.Request) (any, err
 			return nil, err
 		}
 		return s.storage.CreateScript(*input)
+	case "script.update":
+		var input c.ScriptUpdateInput
+		if err := json.Unmarshal(request.Params, &input); err != nil || input.ID == "" {
+			return nil, sshPromptError("SCRIPT_INVALID", "Choose a command to edit.")
+		}
+		return s.storage.UpdateScript(input.ID, input.ScriptCreateInput)
+	case "script.delete":
+		var input struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(request.Params, &input); err != nil || input.ID == "" {
+			return nil, sshPromptError("SCRIPT_INVALID", "Choose a command to delete.")
+		}
+		return nil, s.storage.DeleteScript(input.ID)
 	case "script.createMany":
 		input, err := c.ParseScriptCreateManyInput(request.Params)
 		if err != nil {

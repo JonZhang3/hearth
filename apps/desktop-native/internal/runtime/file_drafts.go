@@ -2,8 +2,9 @@ package runtime
 
 import (
 	"fmt"
-	c "github.com/JonZhang3/hearth/internal/contracts"
 	"reflect"
+
+	c "github.com/JonZhang3/hearth/internal/contracts"
 )
 
 type fileDraftState struct {
@@ -38,18 +39,14 @@ func (s *SessionSnapshotStore) UpdateFileDraft(input *c.FileDraftUpdateInput) (*
 	input = &copy
 	s.mu.Lock()
 	revision, err := func() (int64, error) {
-		session, err := s.getWorktreeLocked(input.WorktreeID)
-		if err != nil {
+		if _, err := s.getWorktreeLocked(input.WorktreeID); err != nil {
 			return 0, err
 		}
-		var file *c.FileTab
-		for _, tab := range session.Tabs {
-			if current, ok := tab.(*c.FileTab); ok && current.ID == input.TabID && current.WorktreeID == input.WorktreeID && current.ExternalPath == nil {
-				file = current
-				break
-			}
-		}
-		if file == nil {
+		// The Worktree's one shared File Tab holds the draft every view of
+		// the file shows; a file no view holds any more takes none.
+		ref := fileRef{input.WorktreeID, input.TabID}
+		current := s.files[ref]
+		if current == nil || current.WorktreeID != input.WorktreeID || current.ExternalPath != nil || s.tabOwnerLocked(input.WorktreeID, input.TabID, "") == "" {
 			return 0, fmt.Errorf("File draft owner is no longer present")
 		}
 		if s.fileDrafts == nil {
@@ -69,22 +66,12 @@ func (s *SessionSnapshotStore) UpdateFileDraft(input *c.FileDraftUpdateInput) (*
 			}
 			return previous.revision, nil
 		}
-		next, err := cloneSession(session)
-		if err != nil {
-			return 0, err
-		}
-		for _, tab := range next.Tabs {
-			if current, ok := tab.(*c.FileTab); ok && current.ID == input.TabID {
-				current.DirtyDraftContent = input.DirtyDraftContent
-				current.DiskBaseline = input.DiskBaseline
-				break
-			}
-		}
-		next.UpdatedAt = s.timestamp()
-		if _, err = s.updateLocked(next); err != nil {
-			return 0, err
-		}
+		next := cloneFileTab(current)
+		next.DirtyDraftContent, next.DiskBaseline = input.DirtyDraftContent, input.DiskBaseline
+		s.files[ref] = next
+		s.dirtyFiles[ref] = true
 		s.fileDrafts[key] = fileDraftState{owner: input.OwnerID, revision: input.Revision, worktree: input.WorktreeID, tab: input.TabID, content: input.DirtyDraftContent, baseline: input.DiskBaseline}
+		s.notifyLocked(input.WorktreeID)
 		return input.Revision, nil
 	}()
 	s.mu.Unlock()
@@ -98,30 +85,29 @@ func (s *SessionSnapshotStore) UpdateFileDraft(input *c.FileDraftUpdateInput) (*
 	}
 	return &c.FileDraftUpdateResult{Revision: revision}, nil
 }
-func (s *SessionSnapshotStore) overlayFileDraftsLocked(session *c.WorktreeSession) {
-	for i, tab := range session.Tabs {
-		file, ok := tab.(*c.FileTab)
-		if !ok || file.ExternalPath != nil || file.WorktreeID != session.WorktreeID {
-			continue
-		}
-		if draft, ok := s.fileDrafts[session.WorktreeID+":"+file.ID]; ok {
-			copy := *file
-			copy.DirtyDraftContent = draft.content
-			copy.DiskBaseline = draft.baseline
-			session.Tabs[i] = &copy
-		}
-	}
-}
-func (s *SessionSnapshotStore) pruneFileDraftsLocked(session *c.WorktreeSession) {
+
+// pruneFilesLocked forgets the File Tabs, and their drafts, that no view of
+// the Worktree still shows.
+func (s *SessionSnapshotStore) pruneFilesLocked(worktree string) {
 	present := map[string]bool{}
-	for _, tab := range session.Tabs {
-		if file, ok := tab.(*c.FileTab); ok && file.ExternalPath == nil {
-			present[file.ID] = true
+	for _, id := range s.worktreeViews[worktree] {
+		if view := s.views[id]; view != nil {
+			for _, tab := range view.Tabs {
+				if file, ok := tab.(*c.FileTab); ok {
+					present[file.ID] = true
+				}
+			}
 		}
 	}
 	for key, draft := range s.fileDrafts {
-		if draft.worktree == session.WorktreeID && !present[draft.tab] {
+		if draft.worktree == worktree && !present[draft.tab] {
 			delete(s.fileDrafts, key)
+		}
+	}
+	for ref := range s.files {
+		if ref.worktree == worktree && !present[ref.id] {
+			delete(s.files, ref)
+			s.dirtyFiles[ref] = true
 		}
 	}
 }

@@ -69,16 +69,8 @@ func (t *RetiredTerminalTabs) ReconcileAndCommit(session *c.WorktreeSession, com
 func (t *RetiredTerminalTabs) PersistWorktree(sessions *SessionSnapshotStore, worktree string) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	session, err := sessions.GetWorktree(worktree)
-	if err != nil {
-		return err
-	}
-	reconciled, err := t.reconcileLocked(session)
-	if err != nil || reconciled == session {
-		return err
-	}
-	_, err = sessions.UpdateWorktree(reconciled)
-	return err
+	// A Terminal shared by several Chats is retired from each of their views.
+	return sessions.UpdateEachView(worktree, t.reconcileLocked)
 }
 
 type WorktreeSessionReconciler interface {
@@ -107,11 +99,26 @@ func (s *SessionService) Handle(request c.Request) (any, error) {
 		}
 		return s.sessions.UpdateFileDraft(input)
 	case "worktreeSession.get":
-		id, err := c.ParseWorktreeSessionGetInput(request.Params)
+		id, all, err := c.ParseWorktreeSessionGetAllInput(request.Params)
 		if err != nil {
 			return nil, err
 		}
-		return s.sessions.GetWorktree(id)
+		if all {
+			return s.sessions.GetWorktree(id)
+		}
+		return s.sessions.GetActiveView(id)
+	case "worktreeSession.activate":
+		input, err := c.ParseWorktreeViewActivateInput(request.Params)
+		if err != nil {
+			return nil, err
+		}
+		return s.sessions.ActivateView(input.WorktreeID, input.ViewID)
+	case "worktreeSession.openTerminal":
+		input, err := c.ParseWorktreeTerminalViewInput(request.Params)
+		if err != nil {
+			return nil, err
+		}
+		return s.sessions.OpenTerminalView(input.WorktreeID, input.TabID, input.Tab)
 	case "worktreeSession.update":
 		session, err := c.ParseWorktreeSessionUpdateInput(request.Params)
 		if err != nil {
